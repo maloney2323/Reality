@@ -107,3 +107,27 @@ test('bounded continuation appears in main Chat when broad shift status is unava
  assert.equal(button.disabled,true);assert.equal(check.disabled,false);
  await button.events.click();assert.equal(calls.length,4);
 });
+
+test('corrective decision is exact, additional preparations only, and cannot replay or duplicate',async()=>{
+ const original='work:'+'1'.repeat(32);
+ const c={status:'CORRECTIVE_STRATEGY_QUALIFIED_ADDITIONAL_AUTHORITY_REQUIRED',qualification_sha256:h('f'),owner_id:id,shift_id:shift,packet_id:packet,
+ original_work_id:original,source_manifest_sha256:h('b'),execution_authorized:false,new_attempt_authorized:false,historical_invocation_replay_authorized:false,
+ budget:{remaining_prepares:0,additional_verify_authority_required:0,additional_prepare_authority_required:3,required_prepares_to_finish:3,remaining_verifications:3},
+ rejections:[1,2,3].map(i=>({child_work_id:'work:'+String(i).repeat(32)}))};
+ const read={...readback,packets:[{...readback.packets[0],parent_original_work_id:original,proposed_scope_count:5,corrective_recovery_qualification:c}]};
+ const request={body:{...body,intent:'APPROVE_CORRECTIVE_SAME_OBLIGATION_RECOVERY',proposal_fingerprint:h('f')}};
+ const result={...approved,status:'FINAL_LOOP_CORRECTIVE_RECOVERY_APPROVED_ONCE',proposal_sha256:h('f')};
+ const ok=await run({request,read,result});assert.equal(ok.res.code,200);assert.equal(ok.calls.length,2);
+ for(const bad of [
+  {...c,historical_invocation_replay_authorized:true},
+  {...c,budget:{...c.budget,additional_verify_authority_required:1}},
+  {...c,rejections:[c.rejections[0],c.rejections[0],c.rejections[2]]},
+  {...c,qualification_sha256:h('e')},
+  {...c,owner_id:packet}
+ ]){
+  const r=await run({request,read:{...read,packets:[{...read.packets[0],corrective_recovery_qualification:bad}]},result});
+  assert.equal(r.res.code,409);assert.equal(r.calls.length,1);
+ }
+ const repeat=await run({request,read:{...read,packets:[{...read.packets[0],corrective_recovery_approval:{approved:true}}]},result});
+ assert.equal(repeat.res.code,409);assert.equal(repeat.calls.length,1);
+});
