@@ -18,7 +18,7 @@ const digest=s=>'sha256:'+createHash('sha256').update(s).digest('hex');
 const safe=(status,extra={})=>Object.freeze({
  version:FINAL_LOOP_PARENT_INTEGRATION_WORKER_VERSION,
  status,external_effect_performed:false,
- parent_original_completed:false,production_changed:false,
+ parent_original_completed:false,original_job_completed:false,production_changed:false,
  parent_obligation_remains_open:true,...extra
 });
 const invalid=reason=>{throw Error('FINAL_LOOP_PARENT_INTEGRATION_'+reason);};
