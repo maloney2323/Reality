@@ -4,6 +4,7 @@
 // After any POST uncertainty, only independent readback is permitted.
 import {createHash} from 'node:crypto';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
+import {verifyCanonicalParentEvent} from './reality-final-loop-parent-integration-worker-v1.js';
 import {inspectLargePrSourceForBoundedReview}
  from './reality-pr-large-source-qualification-v1.js';
 export const REALITY_FINAL_LOOP_PARENT_DELIVERY_WORKER_VERSION=
@@ -193,13 +194,21 @@ async function verifierReadback(c,{env,token,fetchImpl,actorId}){
  return {comment,actorId};
 }
 export async function advanceOneFinalLoopParentDelivery({
- db,shiftId,workerRunId,env=process.env,call=shiftRpc,
+ db,shiftId,workerRunId,env=process.env,call=shiftRpc,canonicalEventId=null,
  fetchImpl=fetch
 }={}){
- if(!enabled(db,env,shiftId,workerRunId)||typeof call!=='function'||
+ const canonical=canonicalEventId?await verifyCanonicalParentEvent({db,env,eventId:canonicalEventId,shiftId,workerRunId,call,fetchImpl}):null;
+ if(canonicalEventId&&!['PUBLISH','VERIFY'].includes(canonical?.stage))
+  return fail('FINAL_LOOP_PARENT_EXACT_CANONICAL_DELIVERY_EVENT_REQUIRED');
+ if((!canonical&&!enabled(db,env,shiftId,workerRunId))||typeof call!=='function'||
     typeof fetchImpl!=='function')
   return fail('FINAL_LOOP_PARENT_DELIVERY_DISABLED_OR_ISOLATED_DB_MISSING');
+ // The canonical route never borrows a production credential. Publication
+ // requires an explicitly configured preview writer AND a separate exact
+ // owner receipt. Check credentials before reserving any provider effect.
  const token=env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN;
+ if(canonical&&canonical.stage==='PUBLISH'&&(env.REALITY_FINAL_LOOP_PARENT_PUBLICATION_ENABLED!=='true'||typeof token!=='string'||token.length<25))
+  return fail('FINAL_LOOP_PARENT_PREVIEW_PUBLICATION_CAPABILITY_UNAVAILABLE_NO_RESERVATION');
  // Reconcile any unknown external POST before considering a new one.
  let pending;
  try{
@@ -210,6 +219,10 @@ export async function advanceOneFinalLoopParentDelivery({
  if(pending?.status==='FINAL_LOOP_PARENT_GITHUB_EFFECT_UNCERTAIN_READBACK_ONLY'){
   let c;try{c=validCandidate(pending,'VERIFY',shiftId,workerRunId);}
   catch{return fail('FINAL_LOOP_PARENT_PENDING_PROVIDER_SCOPE_UNVERIFIED');}
+  if(canonical&&(canonical.stage!=='VERIFY'||c.parent_original_work_id!==canonical.original_work_id||
+   c.owner_id!==canonical.owner_id||c.source_ref!==canonical.source_ref||c.source_head_sha!==canonical.source_head_sha||
+   c.source_manifest_sha256!==canonical.source_manifest_sha256))
+   return fail('FINAL_LOOP_PARENT_CANONICAL_VERIFIER_SCOPE_MISMATCH');
   if(typeof token!=='string'||token.length<25)
    return fail('FINAL_LOOP_PARENT_PROVIDER_READBACK_CREDENTIAL_MISSING');
   let read;
@@ -293,8 +306,9 @@ export async function advanceOneFinalLoopParentDelivery({
   return fail('FINAL_LOOP_PARENT_PUBLISH_PROVIDER_STATE_UNVERIFIED');
  let prep;
  try{
-  prep=await call(db,'reality_prepare_next_final_loop_parent_delivery_v1',{
-   p_shift_id:shiftId,p_worker_run_id:workerRunId
+  if(canonical&&canonical.stage!=='PUBLISH')return fail('FINAL_LOOP_PARENT_CANONICAL_VERIFIER_EFFECT_NOT_FOUND_NO_REPOST');
+  prep=await call(db,canonical?'reality_prepare_final_loop_parent_delivery_v1':'reality_prepare_next_final_loop_parent_delivery_v1',{
+   ...(canonical?{p_plan_id:canonical.plan_id}:{p_shift_id:shiftId}),p_worker_run_id:workerRunId
   },{fetchImpl,timeoutMs:7500});
  }catch{return fail('FINAL_LOOP_PARENT_DELIVERY_PREPARE_DB_UNAVAILABLE');}
  if(prep?.status==='FINAL_LOOP_PARENT_DELIVERY_EXACT_OWNER_PUBLICATION_REQUIRED')
@@ -314,6 +328,7 @@ export async function advanceOneFinalLoopParentDelivery({
    p_shift_id:shiftId,p_worker_run_id:workerRunId
   },{fetchImpl,timeoutMs:6500}),'PUBLISH',shiftId,workerRunId);
  }catch{return fail('FINAL_LOOP_PARENT_PUBLISH_ATOMIC_CLAIM_UNVERIFIED');}
+ if(canonical&&(c.parent_original_work_id!==canonical.original_work_id||c.owner_id!==canonical.owner_id||c.source_ref!==canonical.source_ref||c.source_head_sha!==canonical.source_head_sha||c.source_manifest_sha256!==canonical.source_manifest_sha256))return fail('FINAL_LOOP_PARENT_CANONICAL_PUBLICATION_SCOPE_MISMATCH_NO_POST');
  let actorId;
  try{actorId=await authenticatedGithubActor(token,fetchImpl);}
  catch{return fail('FINAL_LOOP_PARENT_WRITER_IDENTITY_UNVERIFIED_EFFECT_FENCED',{
