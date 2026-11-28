@@ -889,16 +889,18 @@ export default async function handler(req,res){
    // Evidence-only modes already returned above. Preserve the established
    // independent CI/terminal readback routes; never fall through on an
    // unqualified canonical event.
-   const otherQualifiedRoute=[
+   const otherQualifiedRoute=!claimedParentStage&&[
     'FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY',
     'FINAL_LOOP_GOVERNED_TRIGGER_RECONCILIATION_DUE',
     'FINAL_LOOP_GOVERNED_TRIGGER_TERMINAL_EVIDENCE_REQUALIFICATION_DUE'
    ].includes(ingressTrigger.status);
-   if(claimedParentStage||!otherQualifiedRoute){
-    if(!claimedParentStage&&ingressScope!=='EXACT_CLAIMED_REVIEW_CAPABILITY_ONLY'){
+   if(!otherQualifiedRoute){
+    if(!claimedParentStage){
+    if(ingressScope!=='EXACT_CLAIMED_REVIEW_CAPABILITY_ONLY'){
      const reason=String(ingressTrigger.reason||'NO_ROUTE');
      workerStage=/^[A-Z][A-Z0-9_]{5,70}$/.test(reason)?reason:'EXACT_CLAIMED_EVENT_CAPABILITY_UNVERIFIED';
      throw Error('EXACT_CLAIMED_EVENT_CAPABILITY_UNVERIFIED');
+    }
     }
     const currentReviewContinuity=await requireFreshFinalLoopContinuity();
     const exactReviewGraph=assertRealityUnifiedShiftGraph(
@@ -922,27 +924,22 @@ export default async function handler(req,res){
     let exactReviewInvestigation={status:'NO_DETECTED_SHIFT_CONTINUITY_INCIDENT'};
   // The existing router selects the ledger's exact capability. The registry
   // contains trusted adapters only; no model-generated handler or code is run.
-  const selectedEventCapability=claimedParentStage?
-   (signedWorkerDurableReleaseWake.status==='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'&&
-    signedWorkerDurableReleaseWake.worker_run_id===actualWorkerRunId&&
-    signedWorkerDurableReleaseWake.release_sha===governedWakeScope.release_sha&&
-    signedWorkerDurableReleaseWake.shift_id===wakeReceipt.shift_id&&
-    registeredRecoveryActionKeys.includes('VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM')?
-      'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM':null):
-   selectRegisteredSignedEventCapability({
+  const parentContinuation=claimedParentStage?await verifyCanonicalParentEvent({
+   db,env:process.env,eventId:governedWakeScope.event_id,shiftId:wakeReceipt.shift_id,
+   workerRunId:actualWorkerRunId,fetchImpl:fetch}):null;
+  const selectedEventCapability=selectRegisteredSignedEventCapability({
    trigger:finalLoopCategorizedReviewTrigger,delivery:governedWakeScope,
    wake:wakeReceipt,graph:exactReviewGraph,release:signedWorkerDurableReleaseWake,
    workerRunId:actualWorkerRunId,registeredActionKeys:registeredRecoveryActionKeys,
-   env:process.env
+   env:process.env,parentContinuation,claimedParentStage,continuity:currentReviewContinuity
   });
   const registeredEventHandlers=new Map([
    ['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM',async()=>{
     // Reuse the existing registered capability and signed event lane.
     // The database, not the model or caller, selects the exact parent stage.
-    const parent=await verifyCanonicalParentEvent({db,env:process.env,eventId:governedWakeScope.event_id,
-     shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,fetchImpl:fetch});
-    if(!parent)throw Error('FINAL_LOOP_CANONICAL_PARENT_EVENT_PROOF_UNVERIFIED');
-    if(parent.status==='EXACT_PARENT_CONTINUATION_VERIFIED'){
+    const parent=parentContinuation;
+    if(claimedParentStage&&parent?.status!=='EXACT_PARENT_CONTINUATION_VERIFIED')throw Error('FINAL_LOOP_CANONICAL_PARENT_EVENT_PROOF_UNVERIFIED');
+    if(parent?.status==='EXACT_PARENT_CONTINUATION_VERIFIED'){
      const g=currentReviewContinuity.shared_continuity_guard;
      if(!claimedParentStage||parent.stage!==claimedParentStage||parent.owner_id!==exactReviewGraph.owner_id||
       parent.shift_id!==exactReviewGraph.shift_id||parent.owner_id!==governedWakeScope.owner_id||
