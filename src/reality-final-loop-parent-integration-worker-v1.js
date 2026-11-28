@@ -214,11 +214,48 @@ function request(c,providerEvidence,model){
   ]
  };
 }
+// Existing canonical preview boundary; broad isolated-child and publication
+// switches remain off. Only a database-current, exact signed parent event
+// can select the restored parent acceptance connection.
+export function canonicalParentAcceptanceBoundary(db,env){
+ return env?.VERCEL_ENV==='preview'&&
+  env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&
+  env.REALITY_FINAL_LOOP_ENGINE_SHADOW_ENABLED==='true'&&
+  env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED==='true'&&
+  env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='false'&&
+  env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='false'&&
+  db?.strictSecrets===true&&db.project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF&&
+  db.project===env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF&&
+  db.project===env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF;
+}
+export async function verifyCanonicalParentEvent({db,env,eventId,shiftId,workerRunId,call=shiftRpc,fetchImpl=fetch}={}){
+ if(!canonicalParentAcceptanceBoundary(db,env)||![eventId,shiftId,workerRunId].every(x=>UUID.test(x||'')))return null;
+ const x=await call(db,'reality_read_final_loop_claimed_parent_continuation_v1',{
+  p_shift_id:shiftId,p_event_id:eventId,p_worker_run_id:workerRunId
+ },{fetchImpl,timeoutMs:12000});
+ if(x?.status==='NOT_PARENT_CONTINUATION')return x;
+ if(x?.status!=='EXACT_PARENT_CONTINUATION_VERIFIED'||x.event_id!==eventId||
+  x.shift_id!==shiftId||x.worker_run_id!==workerRunId||!UUID.test(x.owner_id||'')||
+  !UUID.test(x.plan_id||'')||!UUID.test(x.packet_id||'')||!UUID.test(x.release_claim_id||'')||
+  !WORK.test(x.original_work_id||'')||!REF.test(x.source_ref||'')||
+  x.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  !HASH.test(x.continuity_head_sha256||'')||!HASH.test(x.child_receipts_sha256||'')||
+  !HASH.test(x.prior_receipt_sha256||'')||!HASH.test(x.source_manifest_sha256||'')||
+  !HASH.test(x.acceptance_contract_sha256||'')||!SHA.test(x.source_head_sha||'')||
+  !Number.isSafeInteger(x.continuity_revision)||x.continuity_revision<1||
+  !Number.isSafeInteger(x.verified_children)||x.verified_children<2||
+  !['INTEGRATE_PREPARE','PUBLISH','VERIFY','RETURN'].includes(x.stage)||
+  x.new_authority_granted!==false||x.original_job_completed!==false||x.production_changed!==false)return null;
+ return Object.freeze(x);
+}
 export async function advanceOneFinalLoopParentIntegration({
- db,shiftId,workerRunId,env=process.env,
+ db,shiftId,workerRunId,env=process.env,canonicalEventId=null,
  call=shiftRpc,fetchImpl=fetch
 }={}){
- if(env.VERCEL_ENV!=='preview'||
+ const canonical=canonicalEventId?await verifyCanonicalParentEvent({db,env,eventId:canonicalEventId,shiftId,workerRunId,call,fetchImpl}):null;
+ if(canonicalEventId&&canonical?.stage!=='INTEGRATE_PREPARE')
+  return safe('FINAL_LOOP_PARENT_EXACT_CANONICAL_EVENT_REQUIRED');
+ if(!canonical&&(env.VERCEL_ENV!=='preview'||
   env.REALITY_FINAL_LOOP_ENGINE_SHADOW_ENABLED!=='true'||
   env.REALITY_FINAL_LOOP_LARGE_PR_QUALIFICATION_SHADOW_ENABLED!=='true'||
   env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED!=='true'||
@@ -228,7 +265,7 @@ export async function advanceOneFinalLoopParentIntegration({
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
   db.project!==env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF||
   !UUID.test(shiftId||'')||!UUID.test(workerRunId||'')||
-  typeof call!=='function'||typeof fetchImpl!=='function')
+  typeof call!=='function'||typeof fetchImpl!=='function'))
   return safe('FINAL_LOOP_PARENT_INTEGRATION_GOVERNED_ISOLATION_NOT_ENABLED');
  let c;try{
   c=validClaim(await call(db,'reality_claim_final_loop_parent_integration_v1',{
@@ -237,6 +274,11 @@ export async function advanceOneFinalLoopParentIntegration({
  }catch{
   return safe('FINAL_LOOP_PARENT_INTEGRATION_CLAIM_OR_PROOF_UNAVAILABLE');
  }
+ if(canonical&&(c.plan_id!==canonical.plan_id||c.owner_id!==canonical.owner_id||
+  c.parent_original_work_id!==canonical.original_work_id||c.source_ref!==canonical.source_ref||
+  c.source_head_sha!==canonical.source_head_sha||c.source_manifest_sha256!==canonical.source_manifest_sha256||
+  c.acceptance_contract_sha256!==canonical.acceptance_contract_sha256))
+  return safe('FINAL_LOOP_PARENT_CANONICAL_CLAIM_SCOPE_CHANGED');
  const token=env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN;
  let provider;
  try{provider=await recheck(c,{env,fetchImpl,token});}
