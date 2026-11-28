@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {shiftRpc} from '../src/reality-governed-shift-boundary-v1.js';
 import {boundedRegisteredCapabilityCheckpoint} from '../src/reality-evidence-driven-capability-router-v1.js';
 import {createHash} from 'node:crypto';
-import {advanceOneFinalLoopChildReview,verifyFinalLoopChildPatch,computeClaimedFinalLoopChildAdvisory,advanceCanonicalFinalLoopChildReview,qualifyBoundedChildReviewStrategy,assembleBoundedChildReview,qualifyDistinctApprovedReviewScopes,verifyBoundedSameObligationClaim}
+import {advanceOneFinalLoopChildReview,verifyFinalLoopChildPatch,computeClaimedFinalLoopChildAdvisory,advanceCanonicalFinalLoopChildReview,qualifyBoundedChildReviewStrategy,assembleBoundedChildReview,qualifyDistinctApprovedReviewScopes,verifyBoundedSameObligationClaim,qualifyFinalLoopChildOutputFormat}
  from '../src/reality-final-loop-child-review-worker-v1.js';
 import {connectExistingIsolatedChildTransport,handleExistingChildTransport}
  from '../src/reality-final-loop-child-transport-v1.js';
@@ -64,6 +64,9 @@ const provider=(output,files=fullFiles(),checkRequest=()=>{})=>async(url,options
   const request=JSON.parse(options.body);
   assert.equal(request.tool_choice,'none');
   assert.equal(request.tools,undefined);
+  assert.equal(request.text.format.type,'json_schema');
+  assert.equal(request.text.format.strict,true);
+  assert.equal(request.text.format.schema.additionalProperties,false);
   checkRequest(request);
   return {ok:true,status:200,json:async()=>({
    id:output.id,status:'completed',
@@ -1118,4 +1121,22 @@ test('a historical invocation remains fenced unless a new exact claim independen
   {evidence:{observations:[{...evidence.observations[0],provider_outcome_verified:true}]}},
   {handoff:{...h,revision:11}}
  ])assert.equal(verifyBoundedSameObligationClaim({...args,...altered}),false);
+});
+
+ test('strict provider format is derived from the frozen scope without loosening local validation',async()=>{
+ const plan=await sourcePlan();const scope=plan.bounded_scopes[0];
+ const budget=qualifyBoundedChildReviewStrategy(scope);
+ const prep=qualifyFinalLoopChildOutputFormat(scope,'PREPARE').format;
+ assert.equal(prep.strict,true);assert.equal(prep.schema.properties.files.minItems,scope.files.length);
+ assert.equal(prep.schema.properties.files.maxItems,scope.files.length);
+ assert.deepEqual(prep.schema.properties.files.items.properties.index.enum,scope.files.map((_,i)=>i));
+ assert.equal(prep.schema.properties.files.items.properties.finding.maxLength,budget.field_max_chars);
+ assert.equal(prep.schema.properties.files.items.additionalProperties,false);
+ const verify=qualifyFinalLoopChildOutputFormat(scope,'VERIFY').format;
+ assert.deepEqual(verify.schema.properties.supported_paths.items.enum,scope.files.map(f=>f.path));
+ assert.deepEqual(verify.schema.properties.verdict.enum,['PASS','FAIL']);
+ assert.ok(assembleBoundedChildReview(structuredReview(scope),scope));
+ const bad=JSON.parse(structuredReview(scope));bad.files[0].finding='x';
+ assert.equal(assembleBoundedChildReview(JSON.stringify(bad),scope),null);
+ assert.equal(qualifyFinalLoopChildOutputFormat({...scope,files:[]},'PREPARE'),null);
 });
