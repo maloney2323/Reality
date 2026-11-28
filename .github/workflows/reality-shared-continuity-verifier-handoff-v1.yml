@@ -167,6 +167,9 @@ jobs:
           node --experimental-strip-types --test test/reality-existing-broker-release-ci-v1.test.js
           node --test test/reality-final-loop-technical-ci-continuity-writer-v1.test.js
           node --test test/reality-final-loop-staged-plan-action-router-v1.test.js
+          node --test test/reality-final-loop-existing-parent-continuation-v1.test.js
+          node --check api/reality/owner-final-loop-parent-delivery.js
+          node --check reality-chat-final-loop-parent-delivery-v1.js
           node --test test/reality-final-loop-universe-feedback-v1.test.js
           node --test test/reality-final-loop-executive-brief-v1.test.js
 
