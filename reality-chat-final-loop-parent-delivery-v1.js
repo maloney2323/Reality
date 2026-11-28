@@ -55,8 +55,8 @@
    HASH.test(p.cross_scope_receipt_sha256||'')&&
    HASH.test(p.delivery_body_sha256||'')&&
    HASH.test(p.proposal_fingerprint||'')&&
-   typeof p.delivery_preview==='string'&&
-   p.delivery_preview.length>50&&p.delivery_preview.length<=1500&&
+   typeof p.delivery_body==='string'&&
+   p.delivery_body.length>=500&&new TextEncoder().encode(p.delivery_body).length<=62000&&
    ['AWAITING_EXACT_PUBLICATION_APPROVAL','APPROVED_ONCE',
     'POST_RESERVED_RECONCILE_ONLY','SETTLED'].includes(p.status)&&
    typeof p.publication_approved==='boolean'&&
@@ -90,7 +90,7 @@
    !Array.isArray(x.deliveries)||x.deliveries.length>12||
    !x.deliveries.every(valid))
    throw Error('PARENT_PUBLICATION_RECEIPTS_UNVERIFIED');
-  return x.deliveries;
+  return x.deliveries.map(p=>({...p,publication_ready:x.publication_ready!==false}));
  }
  async function reload({explicit=false}={}){
   if(!signed()||busy)return;
@@ -112,11 +112,11 @@
     ' is still open. The exact source head is '+p.source_head_sha+
     '. Verified integration receipt: '+p.cross_scope_receipt_sha256+
     '. This is a separate GitHub write approval.';
-   preview.textContent=p.delivery_preview;
+   preview.textContent=p.delivery_body;
    status.textContent=uncertain?
     'Previous response uncertain. Check the current receipt before another action.':
-    'No external publication has been authorized by this card yet.';
-   card.hidden=false;approve.disabled=uncertain;
+    p.publication_ready?'No external publication has been authorized by this card yet.':'The exact review is available, but the preview publication capability is not connected.';
+   card.hidden=false;approve.disabled=uncertain||!p.publication_ready;
   }catch{
    if(selected){card.hidden=false;
     status.textContent='Current source or approval state is unavailable; no action was taken.';}
@@ -132,7 +132,7 @@
    const all=await readPackets(exact.shift_id);
    const current=all.find(x=>x.delivery_id===exact.delivery_id);
    if(!current||current.status!=='AWAITING_EXACT_PUBLICATION_APPROVAL'||
-    current.publication_approved!==false||
+    current.publication_approved!==false||current.publication_ready!==true||current.delivery_body!==exact.delivery_body||
     current.proposal_fingerprint!==exact.proposal_fingerprint||
     current.delivery_body_sha256!==exact.delivery_body_sha256||
     current.source_head_sha!==exact.source_head_sha)
