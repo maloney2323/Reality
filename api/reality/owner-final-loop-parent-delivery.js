@@ -5,7 +5,10 @@ import {privateChatConfig,authenticatedChatSession}
  from '../../src/reality-private-chat-auth-v0.1.js';
 import {shiftDatabase,shiftRpc}
  from '../../src/reality-governed-shift-boundary-v1.js';
+import {canonicalParentAcceptanceBoundary} from '../../src/reality-final-loop-parent-integration-worker-v1.js';
 export const maxDuration=18;
+const publicationReady=env=>env.REALITY_FINAL_LOOP_PARENT_PUBLICATION_ENABLED==='true'&&
+ typeof (env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN)==='string'&&(env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN).length>=25;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const HASH=/^sha256:[a-f0-9]{64}$/;
 const HEAD=/^[a-f0-9]{40}$/;
@@ -33,7 +36,8 @@ export default async function handler(req,res){
   if(!session||!UUID.test(session.user_id||''))
    return error(res,401,'FINAL_LOOP_OWNER_AUTHENTICATION_REQUIRED');
   const db=shiftDatabase(process.env);
-  if(db.url!==session.config?.url||!isolated(db,process.env))
+  const canonical=canonicalParentAcceptanceBoundary(db,process.env);
+  if(db.url!==session.config?.url||(!isolated(db,process.env)&&!canonical))
    return error(res,403,'FINAL_LOOP_PARENT_ISOLATED_OWNER_BOUNDARY_REQUIRED');
   const shiftId=String(req.method==='GET'?
    (req.query||{}).shift_id||(req.query||{}).shiftId||'':req.body?.shift_id||'');
@@ -54,9 +58,11 @@ export default async function handler(req,res){
    return res.status(200).json({
     ok:true,owner_scope_verified:true,
     read_only:true,publication_authorized:false,
-    deliveries:p.deliveries
+    deliveries:p.deliveries,publication_ready:publicationReady(process.env)
    });
   }
+  if(canonical&&!publicationReady(process.env))
+   return error(res,409,'FINAL_LOOP_PARENT_PREVIEW_PUBLICATION_CAPABILITY_NOT_CONNECTED');
   if(Object.keys(req.query||{}).length)
    return error(res,400,'FINAL_LOOP_PARENT_APPROVAL_UNEXPECTED_QUERY');
   const b=req.body||{};
