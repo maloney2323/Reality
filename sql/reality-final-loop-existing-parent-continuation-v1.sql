@@ -1066,3 +1066,572 @@ CREATE TRIGGER final_loop_parent_publication_approval_wake_v1 AFTER UPDATE OF st
  ON reality_internal.final_loop_parent_deliveries_v1 FOR EACH ROW
  WHEN (OLD.status='AWAITING_EXACT_PUBLICATION_APPROVAL' AND NEW.status='APPROVED_ONCE')
  EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+
+CREATE OR REPLACE FUNCTION public.reality_claim_canonical_governed_wake_v1(p_owner_id uuid, p_shift_id uuid, p_plan_fingerprint text, p_event_id uuid, p_nonce uuid, p_kind text, p_release_sha text, p_worker_run_id uuid, p_lease_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE n int:=0; claimed_event record; investigation_only boolean:=false; independent_review_only boolean:=false; terminal_technical_evidence_only boolean:=false; ledger_return_only boolean:=false; evidence jsonb; ledger_condition jsonb; ledger_context jsonb:='{}'::jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'CANONICAL_WAKE_SERVICE_ONLY';END IF;
+ IF p_nonce IS NULL OR p_event_id IS NULL OR p_kind IS NULL OR p_kind NOT IN('START','RESUME','RESUME_WITH_LEDGER_RETURN')
+ OR coalesce(p_release_sha,'') !~ '^[a-f0-9]{40}$'
+ OR coalesce(p_plan_fingerprint,'') !~ '^sha256:[a-f0-9]{64}$'
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 s
+ JOIN reality_internal.governed_employee_completion_warrants_v1 w
+ ON w.owner_id=s.owner_id AND w.shift_id=s.shift_id AND w.plan_fingerprint=s.plan_fingerprint
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease_id
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=p_worker_run_id
+ JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.owner_id=s.owner_id AND a.shift_id=s.shift_id
+ WHERE s.owner_id=p_owner_id AND s.shift_id=p_shift_id AND s.plan_fingerprint=p_plan_fingerprint
+ AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL AND s.planned_start_at<=pg_catalog.clock_timestamp()
+ AND s.planned_end_at>pg_catalog.clock_timestamp() AND w.state='ACTIVE'
+ AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+ AND l.lease_expires_at>pg_catalog.clock_timestamp() AND r.status='STARTED' AND r.finished_at IS NULL
+ AND r.started_at>=l.claimed_at AND r.started_at>pg_catalog.clock_timestamp()-interval '3 minutes'
+ AND a.state='CLAIMED_ONCE' AND a.release_sha=p_release_sha
+ AND a.runtime_scope->>'runtime_database_project_ref'='hvkfreoagbrphwghjajw'
+ AND a.runtime_scope->>'child_execution_enabled'='false'
+ AND a.runtime_scope->>'parent_delivery_enabled'='false')
+ THEN RETURN pg_catalog.jsonb_build_object('status','CANONICAL_GOVERNED_WAKE_SCOPE_UNVERIFIED','execution_authorized',false);END IF;
+ IF p_kind='START' AND p_event_id=p_shift_id THEN
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 w
+ SET governed_start_worker_run_id=p_worker_run_id
+ WHERE w.owner_id=p_owner_id AND w.shift_id=p_shift_id AND w.plan_fingerprint=p_plan_fingerprint
+ AND w.state='ACTIVE' AND w.governed_start_nonce=p_nonce AND w.governed_start_request_id IS NOT NULL
+ AND w.governed_start_worker_run_id IS NULL AND w.governed_start_queued_at>pg_catalog.clock_timestamp()-interval '5 minutes';
+ GET DIAGNOSTICS n=ROW_COUNT;
+ ELSIF p_kind IN ('RESUME','RESUME_WITH_LEDGER_RETURN') THEN
+ UPDATE reality_internal.final_loop_resume_events_v1 e SET governed_wake_worker_run_id=p_worker_run_id
+ WHERE e.owner_id=p_owner_id AND e.shift_id=p_shift_id AND e.event_id=p_event_id
+ AND e.state='SHADOW_PENDING' AND e.governed_wake_nonce=p_nonce AND e.governed_wake_request_id IS NOT NULL
+ -- An older worker cannot claim a ledger-only event or fall through to ordinary work.
+ AND (e.ledger_return_condition_sha256 IS NULL OR p_kind='RESUME_WITH_LEDGER_RETURN')
+ AND (e.release_continuation_claim_id IS NULL OR EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+  WHERE a.claim_id=e.release_continuation_claim_id AND a.release_sha=p_release_sha AND a.state='CLAIMED_ONCE'
+  AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id AND a.runtime_scope->>'original_work_id'=e.original_work_id
+  AND a.runtime_scope->>'source_ref'=e.source_ref AND a.provider_alias_observed_at>=a.claimed_at))
+ AND e.governed_wake_worker_run_id IS NULL AND e.governed_wake_queued_at>pg_catalog.clock_timestamp()-interval '5 minutes'
+ AND EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
+  WHERE c.owner_id=e.owner_id AND c.shift_id=e.shift_id AND c.original_work_id=e.original_work_id AND c.source_ref=e.source_ref
+  AND c.condition_kind=e.signal_kind AND c.continuity_revision=e.continuity_revision
+  AND c.continuity_head_sha256=e.continuity_head_sha256 AND c.subscribed_receipt_sha256=e.previous_receipt_sha256);
+ GET DIAGNOSTICS n=ROW_COUNT;
+ IF n=1 THEN
+  SELECT * INTO claimed_event FROM reality_internal.final_loop_resume_events_v1 e
+   WHERE e.event_id=p_event_id AND e.governed_wake_worker_run_id=p_worker_run_id;
+  IF claimed_event.ledger_return_condition_sha256 IS NOT NULL THEN
+   -- An existing release is never a substitute for event-specific proof.
+   -- Re-evaluate the verifier condition after the one-use event is claimed.
+   ledger_condition:=reality_internal.read_final_loop_ledger_return_condition_v1(
+    claimed_event.shift_id,claimed_event.release_continuation_claim_id,
+    claimed_event.event_id,p_worker_run_id);
+   IF ledger_condition->>'condition_sha256' IS DISTINCT FROM claimed_event.ledger_return_condition_sha256
+   THEN RAISE EXCEPTION 'LEDGER_RETURN_CLAIM_PROOF_UNVERIFIED';END IF;
+   ledger_return_only:=true;
+   ledger_context:=pg_catalog.jsonb_build_object('original_work_id',claimed_event.original_work_id,
+    'source_ref',claimed_event.source_ref,'continuity_head_sha256',claimed_event.continuity_head_sha256,
+    'continuity_revision',claimed_event.continuity_revision,'observation_sha256',ledger_condition->>'observation_sha256');
+  ELSIF claimed_event.signal_kind='VERIFIED_SUSPENSION_INVESTIGATION' THEN
+   IF claimed_event.signal_next_action<>'INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY'
+    OR claimed_event.release_continuation_claim_id IS NULL
+    OR claimed_event.source_receipt_sha256 IS DISTINCT FROM (reality_internal.read_final_loop_verified_suspension_v1(
+      claimed_event.owner_id,claimed_event.shift_id,claimed_event.original_work_id,claimed_event.source_ref,
+      claimed_event.continuity_head_sha256,claimed_event.continuity_revision)->>'receipt_sha256')
+   THEN RAISE EXCEPTION 'SUSPENSION_INVESTIGATION_CLAIM_PROOF_UNVERIFIED';END IF;
+   investigation_only:=true;
+  ELSIF claimed_event.signal_kind='VERIFIED_INVESTIGATION_REVIEW' THEN
+   evidence:=reality_internal.read_final_loop_verified_investigation_v1(
+      claimed_event.owner_id,claimed_event.shift_id,claimed_event.original_work_id,claimed_event.source_ref,
+      claimed_event.continuity_head_sha256,claimed_event.continuity_revision);
+   IF claimed_event.signal_next_action<>'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'
+    OR claimed_event.release_continuation_claim_id IS NULL
+    OR claimed_event.source_receipt_sha256 IS DISTINCT FROM evidence->>'investigation_receipt_sha256'
+    OR claimed_event.previous_receipt_sha256 IS DISTINCT FROM evidence->>'suspension_receipt_sha256'
+    OR evidence->>'investigation_worker_run_id'=p_worker_run_id::text
+   THEN RAISE EXCEPTION 'INDEPENDENT_INVESTIGATION_REVIEW_CLAIM_PROOF_UNVERIFIED';END IF;
+   independent_review_only:=true;
+  ELSIF claimed_event.signal_kind='VERIFIED_REVIEW_TECHNICAL_EVIDENCE' THEN
+   evidence:=reality_internal.read_final_loop_verified_terminal_review_v1(
+    claimed_event.owner_id,claimed_event.shift_id,claimed_event.original_work_id,claimed_event.source_ref,
+    claimed_event.continuity_head_sha256,claimed_event.continuity_revision);
+   IF claimed_event.signal_next_action<>'READ_DISTINCT_TERMINAL_TECHNICAL_EVIDENCE_NO_REPLAY'
+    OR claimed_event.release_continuation_claim_id IS NULL
+    OR claimed_event.source_receipt_sha256 IS DISTINCT FROM evidence->>'review_receipt_sha256'
+    OR claimed_event.previous_receipt_sha256 IS DISTINCT FROM evidence->>'investigation_receipt_sha256'
+    OR evidence->>'review_worker_run_id'=p_worker_run_id::text
+    OR evidence->>'investigation_worker_run_id'=p_worker_run_id::text
+   THEN RAISE EXCEPTION 'TERMINAL_TECHNICAL_EVIDENCE_CLAIM_PROOF_UNVERIFIED';END IF;
+   terminal_technical_evidence_only:=true;
+  END IF;
+ END IF;
+ END IF;
+ RETURN pg_catalog.jsonb_build_object('status',CASE WHEN n=1 THEN 'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED' ELSE 'CANONICAL_GOVERNED_WAKE_MISSING_STALE_OR_CONSUMED' END,
+ 'event_id',p_event_id,'worker_run_id',p_worker_run_id,'shift_id',p_shift_id,
+ 'investigation_only',investigation_only,'independent_review_only',independent_review_only,'terminal_technical_evidence_only',terminal_technical_evidence_only,
+ 'parent_continuation_stage',CASE WHEN n=1 AND p_kind IN ('RESUME','RESUME_WITH_LEDGER_RETURN') THEN claimed_event.parent_continuation_stage ELSE NULL END,
+ 'ledger_return_only',ledger_return_only,
+ 'execution_authorized',false,'original_job_completed',false,'production_changed',false)||ledger_context;
+END $function$
+;
+CREATE OR REPLACE FUNCTION public.reality_read_final_loop_parent_integration_claim_v1(p_batch_id uuid, p_claim_id uuid, p_worker_run_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE v_batch record;v_plan record;v_packet record;v_reviews jsonb;
+ v_current text;v_n integer;v_event record;v_guard jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN
+  RAISE EXCEPTION 'FINAL_LOOP_PARENT_INTEGRATION_READ_SERVICE_ONLY';END IF;
+ SELECT i.* INTO v_batch FROM reality_internal.final_loop_parent_integration_batches_v1 i
+ WHERE i.batch_id=p_batch_id AND i.claim_id=p_claim_id
+  AND i.verifier_worker_run_id=p_worker_run_id AND i.phase='CLAIMED';
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM
+  reality_internal.signed_worker_actual_runs_v1 r
+   WHERE r.run_id=p_worker_run_id AND r.status='STARTED'
+    AND r.finished_at IS NULL
+    AND r.started_at>=pg_catalog.clock_timestamp()-interval '10 minutes')
+ THEN RETURN pg_catalog.jsonb_build_object(
+  'status','FINAL_LOOP_PARENT_INTEGRATION_CURRENT_CLAIM_UNVERIFIED',
+  'integration_model_authorized',false);END IF;
+ SELECT e.* INTO v_event FROM reality_internal.final_loop_resume_events_v1 e
+ WHERE e.governed_wake_worker_run_id=p_worker_run_id AND e.parent_continuation_stage IS NOT NULL;
+ IF FOUND THEN
+  v_guard:=public.reality_read_final_loop_shared_continuity_guard_v1(v_batch.shift_id);
+  IF v_event.parent_continuation_stage<>'INTEGRATE_PREPARE' OR v_event.state<>'SHADOW_PENDING'
+   OR v_event.owner_id<>v_batch.owner_id OR v_event.shift_id<>v_batch.shift_id OR v_event.original_work_id<>v_batch.parent_original_work_id
+   OR v_guard->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
+   OR v_guard->>'continuity_head_sha256' IS DISTINCT FROM v_event.continuity_head_sha256
+   OR v_guard->>'revision' IS DISTINCT FROM v_event.continuity_revision::text
+   OR v_guard->>'worldline_parent_links_verified' IS DISTINCT FROM 'true'
+   OR v_guard->>'execution_authorized' IS DISTINCT FROM 'false'
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+    JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+    WHERE w.worker_run_id=p_worker_run_id AND w.release_claim_id=v_event.release_continuation_claim_id
+    AND w.owner_id=v_batch.owner_id AND w.shift_id=v_batch.shift_id AND w.running_release_sha=a.release_sha
+    AND a.state='CLAIMED_ONCE' AND a.provider_alias_observed_at>=a.claimed_at
+    AND a.runtime_scope->>'continuity_head_sha256'=v_event.continuity_head_sha256
+    AND a.runtime_scope->>'continuity_revision'=v_event.continuity_revision::text
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer WHERE newer.owner_id=a.owner_id
+    AND newer.shift_id=a.shift_id AND newer.capability_key=a.capability_key AND newer.state='CLAIMED_ONCE' AND newer.provider_alias_observed_at>a.provider_alias_observed_at))
+   THEN RETURN pg_catalog.jsonb_build_object('status','FINAL_LOOP_PARENT_INTEGRATION_CANONICAL_SCOPE_STALE','integration_model_authorized',false);END IF;
+ END IF;
+ SELECT * INTO v_plan FROM reality_internal.final_loop_pr_source_plans_v1 p
+ WHERE p.plan_id=v_batch.plan_id AND p.shift_id=v_batch.shift_id
+  AND p.owner_id=v_batch.owner_id
+  AND p.source_manifest_sha256=v_batch.source_manifest_sha256
+  AND p.source_head_sha=v_batch.source_head_sha;
+ SELECT * INTO v_packet FROM reality_internal.final_loop_child_approval_packets_v1 a
+ WHERE a.packet_id=v_batch.packet_id AND a.plan_id=v_batch.plan_id
+  AND a.state='EFFECT_RESERVED_RECONCILE_ONLY'
+  AND a.source_manifest_sha256=v_batch.source_manifest_sha256
+  AND a.acceptance_contract_sha256=v_batch.acceptance_contract_sha256;
+ IF v_plan.plan_id IS NULL OR v_packet.packet_id IS NULL OR
+  NOT EXISTS(SELECT 1 FROM reality_internal.riley_pr_review_originals_v1 parent
+   WHERE parent.original_work_id=v_batch.parent_original_work_id
+    AND parent.shift_id=v_batch.shift_id AND parent.owner_id=v_batch.owner_id
+    AND parent.phase='BLOCKED' AND parent.review_body IS NULL
+    AND parent.provider_comment_id IS NULL
+    AND parent.settlement_receipt_id IS NULL)
+ THEN RETURN pg_catalog.jsonb_build_object(
+  'status','FINAL_LOOP_PARENT_INTEGRATION_PARENT_OR_APPROVAL_STALE',
+  'integration_model_authorized',false);END IF;
+ SELECT pg_catalog.count(*),'sha256:'||pg_catalog.encode(
+  pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.jsonb_agg(
+   pg_catalog.jsonb_build_object(
+    'index',c.scope_index,'child_work_id',c.child_work_id,
+    'review_sha256',c.review_sha256,
+    'independent_receipt_sha256',c.independent_review_receipt_sha256
+   ) ORDER BY c.scope_index)::text,'UTF8')),'hex'),
+  pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+   'index',c.scope_index,'child_work_id',c.child_work_id,
+   'review_excerpt',pg_catalog.left(c.review_body,1300),
+   'review_sha256',c.review_sha256,
+   'independent_receipt_sha256',c.independent_review_receipt_sha256,
+   'scope_sha256',c.scope_sha256,
+   'files',v_plan.source_plan->'bounded_scopes'->c.scope_index->'files'
+  ) ORDER BY c.scope_index)
+ INTO v_n,v_current,v_reviews
+ FROM reality_internal.final_loop_child_review_work_v1 c
+ WHERE c.plan_id=v_batch.plan_id
+  AND c.scope_index BETWEEN v_batch.first_scope_index AND v_batch.last_scope_index
+  AND c.phase='INDEPENDENTLY_VERIFIED'
+  AND c.claimant_worker_run_id<>p_worker_run_id
+  AND c.independent_verifier_run_id<>p_worker_run_id;
+ IF v_n<>(v_batch.last_scope_index-v_batch.first_scope_index+1) OR
+  v_current<>v_batch.verified_child_receipts_sha256 THEN
+  RETURN pg_catalog.jsonb_build_object(
+   'status','FINAL_LOOP_PARENT_INTEGRATION_CHILD_PROOFS_CHANGED',
+   'integration_model_authorized',false);END IF;
+ RETURN pg_catalog.jsonb_build_object(
+  'status','CURRENT_INDEPENDENT_PARENT_INTEGRATION_SCOPE',
+  'owner_id',v_batch.owner_id,'shift_id',v_batch.shift_id,
+  'batch_id',v_batch.batch_id,'claim_id',v_batch.claim_id,
+  'worker_run_id',p_worker_run_id,'plan_id',v_batch.plan_id,
+  'parent_original_work_id',v_batch.parent_original_work_id,
+  'source_ref',v_plan.source_ref,'source_proof_sha256',v_plan.source_proof_sha256,
+  'source_head_sha',v_batch.source_head_sha,
+  'source_base_sha',v_plan.source_base_sha,
+  'source_manifest_sha256',v_batch.source_manifest_sha256,
+  'acceptance_contract_sha256',v_batch.acceptance_contract_sha256,
+  'batch_index',v_batch.batch_index,
+  'first_scope_index',v_batch.first_scope_index,
+  'last_scope_index',v_batch.last_scope_index,
+  'verified_child_receipts_sha256',v_current,
+  'reviews',v_reviews,'read_only',true,'integration_model_authorized',true,
+  'original_job_completed',false,'production_changed',false);
+END $function$
+;
+CREATE OR REPLACE FUNCTION public.reality_record_final_loop_parent_integration_v1(p_batch_id uuid, p_claim_id uuid, p_worker_run_id uuid, p_evidence jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE v_batch record;v_plan record;v_packet record;
+ v_children_sha text;v_receipt text;v_count integer;v_valid integer;
+ v_readback jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN
+  RAISE EXCEPTION 'FINAL_LOOP_INTEGRATION_VERIFY_SERVICE_ONLY';END IF;
+ IF p_batch_id IS NULL OR p_claim_id IS NULL OR p_worker_run_id IS NULL OR
+  pg_catalog.jsonb_typeof(p_evidence)<>'object' OR
+  p_evidence->>'schema'<>'reality-final-loop-independent-integration-batch-v1' OR
+  p_evidence->>'verdict'<>'PASS' OR
+  p_evidence->>'source_manifest_complete'<>'true' OR
+  p_evidence->>'independent_provider_readback'<>'true' OR
+  p_evidence->>'all_child_receipts_verified'<>'true' OR
+  p_evidence->>'read_only'<>'true' OR
+  p_evidence->>'production_changed'<>'false' OR
+  coalesce(p_evidence->>'provider_full_manifest_digest','')
+   !~ '^sha256:[a-f0-9]{64}$' OR
+  coalesce(p_evidence->>'integration_verdict_sha256','')
+   !~ '^sha256:[a-f0-9]{64}$' OR
+  coalesce(p_evidence->>'verifier_model_response_id','')
+   !~ '^resp_[A-Za-z0-9_-]{4,160}$'
+ THEN RETURN pg_catalog.jsonb_build_object(
+  'status','FINAL_LOOP_INTEGRATION_PROOF_INPUT_INVALID',
+  'integration_verified',false,'parent_original_completed',false);END IF;
+ SELECT * INTO v_batch
+ FROM reality_internal.final_loop_parent_integration_batches_v1 i
+ WHERE i.batch_id=p_batch_id AND i.claim_id=p_claim_id
+  AND i.verifier_worker_run_id=p_worker_run_id
+  AND i.phase='CLAIMED' FOR UPDATE;
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM
+  reality_internal.signed_worker_actual_runs_v1 r
+  WHERE r.run_id=p_worker_run_id AND r.status='STARTED'
+   AND r.finished_at IS NULL AND
+   r.started_at>=pg_catalog.clock_timestamp()-interval '10 minutes')
+ THEN RETURN pg_catalog.jsonb_build_object(
+  'status','FINAL_LOOP_INTEGRATION_SIGNED_CLAIM_EXPIRED',
+  'integration_verified',false,'parent_original_completed',false);END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.governed_wake_worker_run_id=p_worker_run_id AND e.parent_continuation_stage IS NOT NULL)
+ AND public.reality_read_final_loop_parent_integration_claim_v1(p_batch_id,p_claim_id,p_worker_run_id)->>'status' IS DISTINCT FROM 'CURRENT_INDEPENDENT_PARENT_INTEGRATION_SCOPE'
+ THEN RETURN pg_catalog.jsonb_build_object('status','FINAL_LOOP_INTEGRATION_CANONICAL_PROOF_STALE','integration_verified',false,'parent_original_completed',false);END IF;
+ SELECT * INTO v_plan FROM reality_internal.final_loop_pr_source_plans_v1
+ WHERE plan_id=v_batch.plan_id AND owner_id=v_batch.owner_id
+  AND shift_id=v_batch.shift_id
+  AND parent_original_work_id=v_batch.parent_original_work_id
+  AND source_manifest_sha256=v_batch.source_manifest_sha256
+  AND source_head_sha=v_batch.source_head_sha;
+ SELECT * INTO v_packet FROM
+  reality_internal.final_loop_child_approval_packets_v1 a
+ WHERE a.packet_id=v_batch.packet_id AND a.plan_id=v_batch.plan_id
+  AND a.state='EFFECT_RESERVED_RECONCILE_ONLY'
+  AND a.acceptance_contract_sha256=v_batch.acceptance_contract_sha256;
+ IF v_plan.plan_id IS NULL OR v_packet.packet_id IS NULL OR
+  p_evidence->>'source_manifest_sha256'<>v_batch.source_manifest_sha256 OR
+  p_evidence->>'source_head_sha'<>v_batch.source_head_sha OR
+  p_evidence->>'batch_id'<>v_batch.batch_id::text OR
+  p_evidence->>'parent_original_work_id'<>v_batch.parent_original_work_id OR
+  p_evidence->>'worker_run_id'<>p_worker_run_id::text OR
+  p_evidence->>'verified_child_receipts_sha256'<>
+   v_batch.verified_child_receipts_sha256 OR
+  p_evidence->>'provider_full_manifest_digest'<>
+   v_batch.source_manifest_sha256 OR
+  NOT EXISTS(SELECT 1 FROM reality_internal.riley_pr_review_originals_v1 r
+   WHERE r.original_work_id=v_batch.parent_original_work_id
+    AND r.owner_id=v_batch.owner_id AND r.shift_id=v_batch.shift_id
+    AND r.phase='BLOCKED' AND r.provider_comment_id IS NULL
+    AND r.settlement_receipt_id IS NULL)
+ THEN RETURN pg_catalog.jsonb_build_object(
+  'status','FINAL_LOOP_INTEGRATION_SOURCE_OR_PARENT_DRIFT',
+  'integration_verified',false,'parent_original_completed',false);END IF;
+ SELECT pg_catalog.count(*),
+  'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+   pg_catalog.convert_to(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+    'index',c.scope_index,'child_work_id',c.child_work_id,
+    'review_sha256',c.review_sha256,
+    'independent_receipt_sha256',c.independent_review_receipt_sha256
+   ) ORDER BY c.scope_index)::text,'UTF8')),'hex')
+ INTO v_count,v_children_sha
+ FROM reality_internal.final_loop_child_review_work_v1 c
+ WHERE c.plan_id=v_batch.plan_id
+  AND c.scope_index BETWEEN v_batch.first_scope_index AND v_batch.last_scope_index
+  AND c.phase='INDEPENDENTLY_VERIFIED'
+  AND c.independent_review_receipt_sha256 IS NOT NULL
+  AND c.claimant_worker_run_id<>p_worker_run_id
+  AND c.independent_verifier_run_id<>p_worker_run_id;
+ IF v_count<>(v_batch.last_scope_index-v_batch.first_scope_index+1) OR
+  v_children_sha<>v_batch.verified_child_receipts_sha256
+ THEN RETURN pg_catalog.jsonb_build_object(
+  'status','FINAL_LOOP_INTEGRATION_CHILD_RECEIPTS_STALE_OR_NOT_INDEPENDENT',
+  'integration_verified',false,'parent_original_completed',false);END IF;
+ v_receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to(pg_catalog.jsonb_build_object(
+   'plan_id',v_batch.plan_id,'batch_index',v_batch.batch_index,
+   'parent_original_work_id',v_batch.parent_original_work_id,
+   'source_manifest_sha256',v_batch.source_manifest_sha256,
+   'verified_child_receipts_sha256',v_children_sha,
+   'verifier_worker_run_id',p_worker_run_id,
+   'integration_verdict_sha256',p_evidence->>'integration_verdict_sha256',
+   'provider_full_manifest_digest',p_evidence->>'provider_full_manifest_digest'
+   )::text,'UTF8')),'hex');
+ UPDATE reality_internal.final_loop_parent_integration_batches_v1
+ SET phase='VERIFIED',cross_scope_receipt_sha256=v_receipt,
+  evidence=p_evidence,verified_at=pg_catalog.clock_timestamp(),
+  updated_at=pg_catalog.clock_timestamp()
+ WHERE batch_id=p_batch_id AND phase='CLAIMED';
+ RETURN pg_catalog.jsonb_build_object(
+  'status','FINAL_LOOP_CROSS_SCOPE_BATCH_INDEPENDENTLY_VERIFIED_PARENT_OPEN',
+  'batch_id',p_batch_id,'parent_original_work_id',
+   v_batch.parent_original_work_id,
+  'receipt_sha256',v_receipt,'integration_verified',true,
+  'parent_obligation_remains_open',true,
+  'original_job_completed',false,'production_changed',false);
+END $function$
+;
+CREATE OR REPLACE FUNCTION public.reality_reconcile_verified_parent_universe_return_v1(p_shift_id uuid, p_worker_run_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE
+ v_shift record; v_proof jsonb; d record; v_tail record;
+ v_root uuid; v_head text; v_now timestamptz; v_iso text;
+ v_event uuid; v_payload jsonb; v_refs jsonb;v_provenance jsonb;
+ v_basis jsonb;v_content_hash text;v_lineage_hash text;
+BEGIN
+ IF current_user<>'service_role' THEN
+   RAISE EXCEPTION 'FINAL_LOOP_VERIFIED_PARENT_RETURN_SERVICE_ONLY';END IF;
+ IF p_shift_id IS NULL OR p_worker_run_id IS NULL THEN
+   RETURN pg_catalog.jsonb_build_object(
+     'status','FINAL_LOOP_VERIFIED_PARENT_RETURN_EXACT_SIGNED_SCOPE_REQUIRED',
+     'return_appended',false,'execution_authorized',false,
+     'original_job_completed',false);END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 r
+     WHERE r.run_id=p_worker_run_id AND r.status='STARTED'
+       AND r.finished_at IS NULL
+       AND r.started_at>=pg_catalog.clock_timestamp()-interval '10 minutes') THEN
+   RETURN pg_catalog.jsonb_build_object(
+     'status','FINAL_LOOP_VERIFIED_PARENT_RETURN_ACTIVE_SIGNED_RUN_REQUIRED',
+     'return_appended',false,'execution_authorized',false,
+     'original_job_completed',false);END IF;
+ SELECT s.shift_id,s.owner_id,s.plan_fingerprint
+ INTO v_shift
+ FROM reality_internal.governed_employee_shifts_v1 s
+ JOIN reality_internal.governed_employee_completion_warrants_v1 w
+ ON w.shift_id=s.shift_id AND w.owner_id=s.owner_id
+   AND w.plan_fingerprint=s.plan_fingerprint
+ WHERE s.shift_id=p_shift_id AND s.authorized_at IS NOT NULL
+   AND s.closed_at IS NULL AND s.planned_end_at='infinity'::timestamptz
+   AND s.status IN('QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK')
+   AND w.state='ACTIVE' AND w.authorized_at IS NOT NULL
+ FOR UPDATE OF s;
+ IF NOT FOUND THEN
+  RETURN pg_catalog.jsonb_build_object(
+   'status','FINAL_LOOP_VERIFIED_PARENT_RETURN_EXISTING_SHIFT_REQUIRED',
+   'return_appended',false,'execution_authorized',false,
+   'original_job_completed',false);END IF;
+ v_proof:=public.reality_read_current_final_loop_proof_envelope_v1(p_shift_id);
+ IF v_proof->>'status'<>
+     'FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING'
+   OR v_proof->>'owner_id'<>v_shift.owner_id::text
+   OR v_proof->>'shift_id'<>p_shift_id::text
+   OR v_proof->>'plan_fingerprint'<>v_shift.plan_fingerprint
+   OR v_proof->>'execution_authorized'<>'false'
+   OR v_proof->>'production_changed'<>'false'
+   OR v_proof->>'continuity_head_sha256' !~ '^sha256:[a-f0-9]{64}$'
+   OR pg_catalog.jsonb_typeof(v_proof->'jobs')<>'array' THEN
+   RETURN pg_catalog.jsonb_build_object(
+    'status','FINAL_LOOP_VERIFIED_PARENT_RETURN_CANONICAL_PROOF_UNVERIFIED',
+    'return_appended',false,'execution_authorized',false,
+    'original_job_completed',false);END IF;
+ v_root:=(v_proof->>'continuity_root_id')::uuid;
+ v_head:=v_proof->>'continuity_head_sha256';
+ -- Do not allow an independent verified goal workline to override the
+ -- canonical shift root. Every candidate must be a REAL previously
+ -- settled, owner-approved parent with a different signed verifier.
+ SELECT delivery.*
+ INTO d FROM reality_internal.final_loop_parent_deliveries_v1 delivery
+ JOIN public.universe_events outcome
+ ON outcome.event_id=delivery.universe_outcome_event_id
+  AND outcome.continuity_root_id=delivery.shift_id
+  AND outcome.worldline_id=delivery.plan_id
+  AND outcome.parent_event_id=delivery.universe_goal_event_id
+  AND outcome.event_kind='OUTCOME'
+  AND outcome.entity_type='reality_final_loop_verified_original_outcome_v1'
+  AND outcome.epistemic_status='VERIFIED'
+  AND outcome.payload->>'schema'=
+    'reality-final-loop-verified-pr-review-outcome-v1'
+  AND outcome.payload->>'owner_id'=delivery.owner_id::text
+  AND outcome.payload->>'shift_id'=delivery.shift_id::text
+  AND outcome.payload->>'original_work_id'=delivery.parent_original_work_id
+  AND outcome.payload->>'source_ref'=delivery.source_ref
+  AND outcome.payload->>'source_head_sha'=delivery.source_head_sha
+  AND outcome.payload->>'source_manifest_sha256'=delivery.source_manifest_sha256
+  AND outcome.payload->>'acceptance_contract_sha256'=delivery.acceptance_contract_sha256
+  AND outcome.payload->>'independent_verifier_worker_run_id'=
+    delivery.independent_verifier_worker_run_id::text
+  AND outcome.payload->>'provider_comment_url'=delivery.provider_comment_url
+  AND outcome.payload->>'independent_outcome_verified'='true'
+  AND outcome.payload->>'original_job_completed'='true'
+  AND outcome.payload->>'production_changed'='false'
+  AND outcome.provenance->>'source'=
+    'SIGNED_FINAL_LOOP_OWNER_APPROVAL_GITHUB_PROVIDER_READBACK'
+  AND outcome.content_hash=pg_catalog.encode(pg_catalog.sha256(
+    pg_catalog.convert_to(public.reality_continuity_canonical_json_v1(
+      outcome.payload),'UTF8')),'hex')
+  AND outcome.lineage_hash~'^[a-f0-9]{64}$'
+ JOIN public.universe_events goal
+ ON goal.event_id=delivery.universe_goal_event_id
+   AND goal.continuity_root_id=delivery.shift_id
+   AND goal.worldline_id=delivery.plan_id
+   AND goal.parent_event_id IS NULL AND goal.event_kind='WORK'
+   AND goal.epistemic_status='VERIFIED'
+   AND goal.payload->>'owner_id'=delivery.owner_id::text
+   AND goal.payload->>'original_work_id'=delivery.parent_original_work_id
+   AND goal.payload->>'acceptance_contract_sha256'=
+     delivery.acceptance_contract_sha256
+ JOIN reality_internal.signed_worker_actual_runs_v1 independent_run
+ ON independent_run.run_id=delivery.independent_verifier_worker_run_id
+   AND independent_run.started_at IS NOT NULL
+   AND independent_run.status='COMPLETED'
+ WHERE delivery.shift_id=p_shift_id
+   AND delivery.owner_id=v_shift.owner_id
+   AND (NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.governed_wake_worker_run_id=p_worker_run_id AND e.parent_continuation_stage IS NOT NULL)
+    OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.governed_wake_worker_run_id=p_worker_run_id
+     AND e.parent_continuation_stage='RETURN' AND e.state='SHADOW_PENDING' AND e.owner_id=delivery.owner_id
+     AND e.shift_id=delivery.shift_id AND e.original_work_id=delivery.parent_original_work_id AND e.source_ref=delivery.source_ref))
+   AND delivery.status='SETTLED'
+   AND delivery.settled_at IS NOT NULL
+   AND delivery.original_settlement_receipt_id IS NOT NULL
+   AND delivery.independent_verifier_worker_run_id IS NOT NULL
+   AND delivery.independent_verifier_worker_run_id IS DISTINCT FROM
+       delivery.publisher_worker_run_id
+   AND delivery.owner_approved_at IS NOT NULL
+   AND delivery.owner_publication_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+   AND delivery.cross_scope_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+   AND delivery.acceptance_contract_sha256~'^sha256:[a-f0-9]{64}$'
+   AND delivery.source_manifest_sha256~'^sha256:[a-f0-9]{64}$'
+   AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(v_proof->'jobs') j
+       WHERE j.value->>'source_ref'=delivery.source_ref
+         AND j.value->>'original_work_id'=delivery.parent_original_work_id
+         AND j.value->>'independent_source_proof_verified'='true')
+   AND NOT EXISTS(SELECT 1 FROM public.universe_events already
+    WHERE already.continuity_root_id=v_root
+      AND already.entity_type='reality_final_loop_verified_cross_worldline_return_v1'
+      AND already.event_kind='OUTCOME'
+      AND already.payload->>'delivery_id'=delivery.delivery_id::text)
+ ORDER BY delivery.settled_at,delivery.delivery_id LIMIT 1;
+ IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object(
+   'status','FINAL_LOOP_NO_NEW_INDEPENDENTLY_SETTLED_PARENT_TO_RETURN',
+   'read_only',true,'return_appended',false,
+   'execution_authorized',false,'original_job_completed',false);END IF;
+ -- Serialize all cross-worldline returns on the existing canonical root.
+ -- The Universe's unique successor index rejects concurrent forks.
+ PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+   'reality:canonical-continuity-return:'||v_root::text,0));
+ IF EXISTS(SELECT 1 FROM public.universe_events already
+    WHERE already.continuity_root_id=v_root
+      AND already.entity_type='reality_final_loop_verified_cross_worldline_return_v1'
+      AND already.payload->>'delivery_id'=d.delivery_id::text) THEN
+   RETURN pg_catalog.jsonb_build_object(
+    'status','FINAL_LOOP_PARENT_ALREADY_RETURNED_NO_REPLAY',
+    'read_only',true,'return_appended',false,
+    'execution_authorized',false,'original_job_completed',false);END IF;
+ SELECT event_id,worldline_id,lineage_hash INTO v_tail
+ FROM public.universe_events e WHERE e.continuity_root_id=v_root
+  AND e.payload->>'owner_id'=v_shift.owner_id::text
+  AND e.payload->>'shift_id'=p_shift_id::text
+ ORDER BY e.assertion_time DESC,e.event_id DESC LIMIT 1 FOR UPDATE;
+ IF NOT FOUND OR 'sha256:'||v_tail.lineage_hash<>v_head OR
+   v_tail.worldline_id IS NULL THEN RETURN pg_catalog.jsonb_build_object(
+    'status','FINAL_LOOP_PARENT_RETURN_CANONICAL_HEAD_CHANGED_NO_REPLAY',
+    'return_appended',false,'execution_authorized',false,
+    'original_job_completed',false);END IF;
+ v_now:=pg_catalog.clock_timestamp();
+ v_iso:=pg_catalog.to_char(v_now AT TIME ZONE 'UTC',
+   'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+ v_event:=pg_catalog.gen_random_uuid();
+ v_payload:=pg_catalog.jsonb_build_object(
+   'schema','reality-final-loop-cross-worldline-verified-return-v1',
+   'owner_id',v_shift.owner_id,'shift_id',p_shift_id,
+   'original_work_id',d.parent_original_work_id,
+   'source_ref',d.source_ref,'delivery_id',d.delivery_id,
+   'source_universe_outcome_event_id',d.universe_outcome_event_id,
+   'source_universe_goal_event_id',d.universe_goal_event_id,
+   'source_worldline_id',d.plan_id,
+   'independent_parent_settlement_receipt_id',d.original_settlement_receipt_id,
+   'cross_scope_receipt_sha256',d.cross_scope_receipt_sha256,
+   'owner_publication_receipt_sha256',d.owner_publication_receipt_sha256,
+   'independent_verifier_worker_run_id',d.independent_verifier_worker_run_id,
+   'independent_outcome_verified',true,
+   'original_job_completed',true,'production_changed',false,
+   'new_authority_granted',false,
+   'effect_executed_by_this_return',false);
+ v_refs:=pg_catalog.jsonb_build_array(
+   'supabase:final_loop_parent_deliveries_v1:'||d.delivery_id::text,
+   'supabase:universe_events:'||d.universe_outcome_event_id::text,
+   d.source_ref,d.cross_scope_receipt_sha256,d.owner_publication_receipt_sha256);
+ v_provenance:=pg_catalog.jsonb_build_object(
+   'source','INDEPENDENT_PARENT_TO_CANONICAL_CONTINUITY_RECONCILIATION',
+   'principal_id',v_shift.owner_id,
+   'independent_verifier_worker_run_id',d.independent_verifier_worker_run_id,
+   'continuity_spine',pg_catalog.jsonb_build_object(
+    'version','reality-continuity-spine-v2.1',
+    'source_event_id',v_tail.event_id::text,
+    'prior_lineage_hash',v_tail.lineage_hash,
+    'transformation_receipt_id',d.original_settlement_receipt_id::text));
+ v_content_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   public.reality_continuity_canonical_json_v1(v_payload),'UTF8')),'hex');
+ v_basis:=pg_catalog.jsonb_build_object(
+   'spine_version','reality-continuity-spine-v2.1',
+   'continuity_root_id',v_root::text,
+   'worldline_id',v_tail.worldline_id::text,
+   'parent_event_id',v_tail.event_id,
+   'prior_lineage_hash',v_tail.lineage_hash,
+   'stage','OUTCOME','entity_id',d.plan_id::text,
+   'evidence_refs',v_refs,'transformation_receipt_id',
+     d.original_settlement_receipt_id::text,
+   'effective_time',v_iso,'assertion_time',v_iso,
+   'epistemic_status','VERIFIED',
+   'payload',v_payload,'provenance',v_provenance);
+ v_lineage_hash:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   public.reality_continuity_canonical_json_v1(v_basis),'UTF8')),'hex');
+ INSERT INTO public.universe_events(
+   event_id,event_kind,entity_type,entity_id,
+   continuity_root_id,worldline_id,parent_event_id,
+   effective_time,assertion_time,epistemic_status,
+   payload,evidence_refs,provenance,content_hash,lineage_hash)
+ VALUES(v_event,'OUTCOME',
+  'reality_final_loop_verified_cross_worldline_return_v1',
+  d.plan_id,v_root,v_tail.worldline_id,v_tail.event_id,
+  v_now,v_now,'VERIFIED',v_payload,v_refs,v_provenance,
+  v_content_hash,v_lineage_hash);
+ RETURN pg_catalog.jsonb_build_object(
+  'schema','reality-final-loop-independent-cross-worldline-return-v1',
+  'status','FINAL_LOOP_VERIFIED_PARENT_RETURN_DURABLY_RECONCILED',
+  'owner_id',v_shift.owner_id,'shift_id',p_shift_id,
+  'original_work_id',d.parent_original_work_id,'source_ref',d.source_ref,
+  'source_parent_delivery_id',d.delivery_id,
+  'source_verified_universe_event_id',d.universe_outcome_event_id,
+  'continuity_root_id',v_root,'canonical_universe_return_event_id',v_event,
+  'same_original_independently_verified',true,
+  'return_appended',true,'new_effect_executed',false,
+  'new_authority_granted',false,'execution_authorized',false,
+  'installation_authorized',false,'production_changed',false,
+  'shift_completed',false);
+END $function$
+;
