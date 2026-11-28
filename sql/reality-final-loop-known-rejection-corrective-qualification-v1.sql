@@ -1,7 +1,7 @@
 -- Qualify a known structured preparation rejection on the existing child
 -- recovery readback. No model calls, retries, new authority or state mutation.
 CREATE OR REPLACE FUNCTION reality_internal.qualify_final_loop_known_rejection_v1(
- p_shift_id uuid,p_plan_id uuid,p_guard jsonb,p_children jsonb)
+ p_shift_id uuid,p_plan_id uuid,p_guard jsonb)
 RETURNS jsonb LANGUAGE plpgsql SET search_path TO '' AS $fn$
 DECLARE a record;c record;r jsonb;obs jsonb;spine jsonb;ob jsonb;
  approval jsonb;proposal jsonb;result jsonb;items jsonb:='[]'::jsonb;
@@ -24,6 +24,9 @@ BEGIN
  OR proposal->>'original_work_id' IS DISTINCT FROM a.parent_original_work_id
  OR proposal->>'source_manifest_sha256' IS DISTINCT FROM a.source_manifest_sha256
  OR proposal->>'acceptance_contract_sha256' IS DISTINCT FROM a.acceptance_contract_sha256
+ OR approval->>'historical_invocation_replay_authorized' IS DISTINCT FROM 'false'
+ OR proposal->>'prior_owner_approval_receipt_sha256' IS DISTINCT FROM a.owner_approval_receipt_sha256
+ OR proposal->>'source_ref' IS DISTINCT FROM a.source_ref
  OR proposal->>'historical_invocation_replay_authorized' IS DISTINCT FROM 'false'
  OR pg_catalog.jsonb_typeof(proposal->'unfinished_scopes') IS DISTINCT FROM 'array'
  THEN RETURN NULL;END IF;
@@ -99,6 +102,9 @@ BEGIN
    OR r->>'worker_run_id' IS DISTINCT FROM c.claimant_worker_run_id::text
    OR r->>'owner_approval_receipt_sha256' IS DISTINCT FROM a.owner_approval_receipt_sha256
    OR r->>'observation_only' IS DISTINCT FROM 'true' OR r->>'accepted_artifact' IS DISTINCT FROM 'false'
+   OR r->>'independent_recovery_verified' IS DISTINCT FROM 'false'
+   OR r->>'original_job_completed' IS DISTINCT FROM 'false' OR r->>'production_changed' IS DISTINCT FROM 'false'
+   OR r->>'continuity_root_id' IS DISTINCT FROM p_guard->>'continuity_root_id'
    OR r->>'provider_effect_replay_authorized' IS DISTINCT FROM 'false'
    OR r->>'independent_verification_committed' IS DISTINCT FROM 'false'
    OR coalesce(r->>'candidate_sha256','')!~'^sha256:[a-f0-9]{64}$'
@@ -146,8 +152,8 @@ BEGIN
   'historical_invocation_replay_authorized',false,'original_job_completed',false,'production_changed',false);
  RETURN result||pg_catalog.jsonb_build_object('qualification_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(result::text,'UTF8')),'hex'));
 END $fn$;
-REVOKE ALL ON FUNCTION reality_internal.qualify_final_loop_known_rejection_v1(uuid,uuid,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION reality_internal.qualify_final_loop_known_rejection_v1(uuid,uuid,jsonb,jsonb) TO service_role;
+REVOKE ALL ON FUNCTION reality_internal.qualify_final_loop_known_rejection_v1(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.qualify_final_loop_known_rejection_v1(uuid,uuid,jsonb) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.reality_read_final_loop_child_recovery_v1(p_shift_id uuid, p_plan_id uuid)
  RETURNS jsonb
@@ -438,7 +444,7 @@ BEGIN
    'status',v_recovery_status,'unfinished_scope_count',v_missing,'uncertain_scope_count',v_uncertain,
    'proposal',v_recovery_proposal,'proposal_sha256',v_proposal_sha256,
    'execution_authorized',false,'new_attempt_authorized',false,'replay_authorized',false),
-  'corrective_recovery_qualification',reality_internal.qualify_final_loop_known_rejection_v1(p_shift_id,p_plan_id,v_guard,v_children),
+  'corrective_recovery_qualification',reality_internal.qualify_final_loop_known_rejection_v1(p_shift_id,p_plan_id,v_guard),
   'children',v_children,
   'cross_scope',pg_catalog.jsonb_build_object(
    'independently_verified',v_integration_receipt IS NOT NULL,
