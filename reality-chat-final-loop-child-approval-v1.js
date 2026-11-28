@@ -74,6 +74,14 @@
    typeof packet.approved==='boolean';
  }
  function recovery(p){
+  const c=p?.corrective_recovery_qualification,b=c?.budget,n=b?.additional_prepare_authority_required;
+  if(!p?.corrective_recovery_approval&&c?.status==='CORRECTIVE_STRATEGY_QUALIFIED_ADDITIONAL_AUTHORITY_REQUIRED'&&
+   HASH.test(c.qualification_sha256||'')&&c.packet_id===p.packet_id&&c.original_work_id===p.parent_original_work_id&&
+   c.source_manifest_sha256===p.source_manifest_sha256&&c.execution_authorized===false&&c.new_attempt_authorized===false&&
+   c.historical_invocation_replay_authorized===false&&b.remaining_prepares===0&&b.additional_verify_authority_required===0&&
+   Number.isSafeInteger(n)&&n>0&&n<=p.proposed_scope_count&&b.required_prepares_to_finish===n&&
+   Array.isArray(c.rejections)&&c.rejections.length===n&&new Set(c.rejections.map(r=>r.child_work_id)).size===n)
+   return {kind:'CORRECTIVE',proposal_sha256:c.qualification_sha256,proposal:c};
   const q=p?.recovery_qualification,v=q?.proposal;
   return q?.status==='SAME_ORIGINAL_MISSING_REVIEW_WORK_QUALIFIED_FOR_EXACT_OWNER_DECISION'&&
    HASH.test(q.proposal_sha256||'')&&q.execution_authorized===false&&q.new_attempt_authorized===false&&q.replay_authorized===false&&
@@ -130,7 +138,10 @@
    if(read.unavailable){selected=null;showCheck('The authenticated review boundary did not accept this request. No approval is available from this response.');return;}
    const shiftId=read.shift_id,packets=read.packets;
    // Reconcile a possibly committed decision before offering any repeat.
-   const recorded=selected?.recovery&&packets.find(p=>p.packet_id===selected.packet_id&&p.recovery_approval?.approved===true&&p.recovery_approval?.proposal_sha256===selected.recovery.proposal_sha256&&HASH.test(p.recovery_approval?.approval_receipt_sha256||''));
+   const recorded=selected?.recovery&&packets.find(p=>{
+    const a=selected.recovery.kind==='CORRECTIVE'?p.corrective_recovery_approval:p.recovery_approval;
+    return p.packet_id===selected.packet_id&&a?.approved===true&&a.proposal_sha256===selected.recovery.proposal_sha256&&HASH.test(a.approval_receipt_sha256||'');
+   });
    if(recorded){message.textContent='Bounded continuation approval independently read back. No further approval is required.';approve.hidden=true;selected=null;uncertain=false;return;}
    const pending=packets.filter(p=>p.state==='AWAITING_EXACT_OWNER_APPROVAL'&&p.approved===false||
     p.state==='EFFECT_RESERVED_RECONCILE_ONLY'&&Boolean(recovery(p)));
@@ -152,7 +163,14 @@
    message.textContent=uncertain?
     'A prior approval response was uncertain. Use Check verified status before another action.':
     'Your approval has not been recorded. Other work continues within existing authority.';
-   if(q){
+   if(q?.kind==='CORRECTIVE'){
+    const v=q.proposal,b=v.budget;
+    title.textContent='Correct rejected reviews for PR #'+p.source_ref.split('/').pop();
+    detail.textContent=v.rejections.length+' rejected preparations remain on the same original. '+(p.proposed_scope_count-v.rejections.length)+' verified scopes are preserved. Reality will use the corrected model-response strategy.';
+    evidence.textContent='Exact corrective qualification: '+q.proposal_sha256+' · frozen manifest: '+p.source_manifest_sha256;
+    limits.textContent='Authorize at most '+b.additional_prepare_authority_required+' additional read-only preparations. '+b.remaining_verifications+' independent verifications are already authorized. Previous invocations remain fenced. No publication, installation, new original or production change.';
+    approve.textContent='Approve corrective preparations';
+   }else if(q){
     const v=q.proposal;
     title.textContent='Continue unfinished review for PR #'+p.source_ref.split('/').pop();
     detail.textContent=v.missing_scope_count+' unfinished scopes remain in the same original. '+v.preserved_verified_scope_count+
@@ -177,7 +195,7 @@
  approve.addEventListener('click',async()=>{
   if(!signed()||busy||uncertain||approve.disabled||!selected)return;
   busy=true;approve.disabled=true;refresh.disabled=true;
-  const exact=selected,recovering=Boolean(exact.recovery);
+  const exact=selected,recovering=Boolean(exact.recovery),correcting=exact.recovery?.kind==='CORRECTIVE';
   message.textContent='Submitting your exact approval once…';
   try{
    // Bounded recovery POST independently re-reads the exact owner packet
@@ -197,7 +215,7 @@
     method:'POST',credentials:'same-origin',cache:'no-store',
     headers:{'content-type':'application/json'},
     body:JSON.stringify({
-     intent:recovering?'APPROVE_BOUNDED_SAME_OBLIGATION_RECOVERY':'APPROVE_READ_ONLY_INTERNAL_PR_REVIEW',
+     intent:correcting?'APPROVE_CORRECTIVE_SAME_OBLIGATION_RECOVERY':recovering?'APPROVE_BOUNDED_SAME_OBLIGATION_RECOVERY':'APPROVE_READ_ONLY_INTERNAL_PR_REVIEW',
      packet_id:exact.packet_id,
      proposal_fingerprint:recovering?exact.recovery.proposal_sha256:exact.approval_fingerprint,
      source_manifest_sha256:exact.source_manifest_sha256
@@ -206,7 +224,7 @@
    });
    const result=await response.json().catch(()=>null);
    if(!response.ok||result?.ok!==true||
-      result.status!==(recovering?'FINAL_LOOP_SAME_OBLIGATION_RECOVERY_APPROVED_ONCE':'FINAL_LOOP_EXACT_CHILD_REVIEW_OWNER_APPROVED_ONCE')||
+      result.status!==(correcting?'FINAL_LOOP_CORRECTIVE_RECOVERY_APPROVED_ONCE':recovering?'FINAL_LOOP_SAME_OBLIGATION_RECOVERY_APPROVED_ONCE':'FINAL_LOOP_EXACT_CHILD_REVIEW_OWNER_APPROVED_ONCE')||
       (recovering&&(result.proposal_sha256!==exact.recovery.proposal_sha256||result.historical_invocation_replay_authorized!==false))||
       result.packet_id!==exact.packet_id||
       result.parent_original_work_id!==exact.parent_original_work_id||
@@ -219,11 +237,13 @@
    uncertain=true;
    const {packets:verified}=await readPackets(exact.shift_id);
    if(!verified.some(p=>p.packet_id===exact.packet_id&&
-      (recovering?p.recovery_approval?.approval_receipt_sha256===result.approval_receipt_sha256&&
+      (correcting?p.corrective_recovery_approval?.approval_receipt_sha256===result.approval_receipt_sha256&&
+        p.corrective_recovery_approval?.proposal_sha256===exact.recovery.proposal_sha256&&p.corrective_recovery_approval?.approved===true:
+       recovering?p.recovery_approval?.approval_receipt_sha256===result.approval_receipt_sha256&&
         p.recovery_approval?.proposal_sha256===exact.recovery.proposal_sha256&&p.recovery_approval?.approved===true:
        p.state!=='AWAITING_EXACT_OWNER_APPROVAL'&&p.approved===true)))
     throw Error('OWNER_APPROVAL_INDEPENDENT_READBACK_UNVERIFIED');
-   message.textContent=recovering?'Bounded continuation approval independently read back. Historical invocations remain fenced; the same original stays open until independent settlement.':'Exact review approval receipted. Child work is still subject to independent admission and verification.';
+   message.textContent=correcting?'Corrective preparation approval independently read back. Existing verification authority and historical fences are preserved.':recovering?'Bounded continuation approval independently read back. Historical invocations remain fenced; the same original stays open until independent settlement.':'Exact review approval receipted. Child work is still subject to independent admission and verification.';
    selected=null;uncertain=false;
   }catch{
    uncertain=true;
