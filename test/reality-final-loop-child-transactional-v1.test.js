@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {shiftRpc} from '../src/reality-governed-shift-boundary-v1.js';
 import {boundedRegisteredCapabilityCheckpoint} from '../src/reality-evidence-driven-capability-router-v1.js';
 import {createHash} from 'node:crypto';
-import {advanceOneFinalLoopChildReview,verifyFinalLoopChildPatch,computeClaimedFinalLoopChildAdvisory,advanceCanonicalFinalLoopChildReview,qualifyBoundedChildReviewStrategy,assembleBoundedChildReview,qualifyDistinctApprovedReviewScopes,verifyBoundedSameObligationClaim,qualifyFinalLoopChildOutputFormat}
+import {advanceOneFinalLoopChildReview,verifyFinalLoopChildPatch,computeClaimedFinalLoopChildAdvisory,advanceCanonicalFinalLoopChildReview,qualifyBoundedChildReviewStrategy,assembleBoundedChildReview,qualifyDistinctApprovedReviewScopes,verifyBoundedSameObligationClaim,qualifyFinalLoopChildOutputFormat,verifyCorrectiveSameObligationClaim}
  from '../src/reality-final-loop-child-review-worker-v1.js';
 import {connectExistingIsolatedChildTransport,handleExistingChildTransport}
  from '../src/reality-final-loop-child-transport-v1.js';
@@ -1139,4 +1139,38 @@ test('a historical invocation remains fenced unless a new exact claim independen
  const bad=JSON.parse(structuredReview(scope));bad.files[0].finding='x';
  assert.equal(assembleBoundedChildReview(JSON.stringify(bad),scope),null);
  assert.equal(qualifyFinalLoopChildOutputFormat({...scope,files:[]},'PREPARE'),null);
+});
+
+test('known rejected preparation has a distinct immutable corrective claim proof',()=>{
+ const plan='11111111-1111-4111-8111-111111111111',packet='22222222-2222-4222-8222-222222222222',
+ root='33333333-3333-4333-8333-333333333333',inv='44444444-4444-4444-8444-444444444444',
+ claimId='55555555-5555-4555-8555-555555555555',oldClaim='66666666-6666-4666-8666-666666666666',
+ previousInv='77777777-7777-4777-8777-777777777777',release='88888888-8888-4888-8888-888888888888';
+ const h={owner_id:owner,shift_id:shift,parent_original_work_id:parent,source_manifest_sha256:hash('a'),
+ source_head_sha:'b'.repeat(40),acceptance_contract_sha256:hash('c'),continuity_head_sha256:hash('d'),revision:15,plan_id:plan,packet_id:packet,continuity_root_id:root,owner_approval_receipt_sha256:hash('1')};
+ const n={child_work_id:child,scope_sha256:hash('e'),scope_index:1,proposal_sha256:hash('f'),approval_receipt_sha256:hash('2'),corrective_approval_receipt_sha256:hash('3'),
+ continuity_head_sha256:h.continuity_head_sha256,continuity_revision:15,historical_invocation_id:inv,historical_worker_run_id:other,rejection_receipt_sha256:hash('4'),
+ release_claim_id:release,historical_invocation_replay_authorized:false,new_original_admitted:false,execution_authorized:false};
+ const old={schema:'reality-final-loop-historical-preparation-fence-v1',invocation_id:previousInv,worker_run_id:root,replay_authorized:false,historical_observation_preserved:true,continuation_approval_receipt_sha256:n.approval_receipt_sha256};
+ const r={schema:'reality-final-loop-advisory-rejection-evidence-v1',reason:'STRUCTURED_FILE_REVIEW_INVALID_OR_INCOMPLETE',mode:'PREPARE',invocation_id:inv,worker_run_id:other,
+ child_work_id:child,parent_original_work_id:parent,scope_sha256:n.scope_sha256,source_head_sha:h.source_head_sha,source_manifest_sha256:h.source_manifest_sha256,
+ owner_id:owner,shift_id:shift,packet_id:packet,plan_id:plan,continuity_root_id:root,continuity_head_sha256:hash('5'),continuity_revision:12,
+ owner_approval_receipt_sha256:h.owner_approval_receipt_sha256,observation_receipt_sha256:n.rejection_receipt_sha256,candidate_sha256:hash('6'),response_id_sha256:hash('7'),provider_evidence_sha256:hash('8'),
+ observation_only:true,accepted_artifact:false,independent_recovery_verified:false,independent_verification_committed:false,provider_effect_replay_authorized:false};
+ const archive={schema:'reality-final-loop-corrective-preparation-fence-v1',provider_outcome:'KNOWN_RESPONSE_REJECTED',invocation_id:inv,worker_run_id:other,
+ claim_id:oldClaim,replay_authorized:false,original_job_completed:false,production_changed:false,corrective_approval_receipt_sha256:n.corrective_approval_receipt_sha256,qualification_sha256:n.proposal_sha256,rejection_receipts:{PREPARE:r}};
+ const claim={child_work_id:child,scope_sha256:n.scope_sha256,scope_index:1,claim_id:claimId,claimant_worker_run_id:run,corrective_continuation:n,corrective_prepare_fence:archive,historical_prepare_fence:old,historical_invocation_replay_authorized:false};
+ const readback={status:'FINAL_LOOP_CANONICAL_CHILD_RECOVERY_PROOF_NOT_PARENT_SETTLEMENT',independent_service_readback_verified:true,
+ owner_id:owner,shift_id:shift,parent_original_work_id:parent,source_manifest_sha256:h.source_manifest_sha256,source_head_sha:h.source_head_sha,acceptance_contract_sha256:h.acceptance_contract_sha256,
+ original_job_completed:false,production_changed:false,approved_recovery_receipt_sha256:n.approval_receipt_sha256,corrective_approval_receipt_sha256:n.corrective_approval_receipt_sha256,
+ children:[{child_original_work_id:child,active_claim_id:claimId,preparation_worker_run_id:run,canonical_prepare_invocation_id:null,prepared_artifact_available:false,historical_prepare_fence:old,corrective_prepare_fence:archive}]};
+ const evidence={observations:[{child_work_id:child,scope_sha256:n.scope_sha256,invocation_id:inv,worker_run_id:other,worker_completed:true,model_artifact_recorded:false,
+ provider_outcome_verified:false,replay_authorized:false,event_head_sha256:r.continuity_head_sha256,event_revision:r.continuity_revision}]};
+ const args={claim,readback,handoff:h,evidence,workerRunId:run};
+ assert.equal(verifyCorrectiveSameObligationClaim(args),true);
+ for(const changed of [{claim:{...claim,claim_id:oldClaim}},{readback:{...readback,corrective_approval_receipt_sha256:hash('9')}},
+ {readback:{...readback,children:[{...readback.children[0],canonical_prepare_invocation_id:inv}]}},
+ {claim:{...claim,corrective_prepare_fence:{...archive,replay_authorized:true}}},
+ {evidence:{observations:[{...evidence.observations[0],model_artifact_recorded:true}]}},
+ {handoff:{...h,revision:16}}])assert.equal(verifyCorrectiveSameObligationClaim({...args,...changed}),false);
 });
