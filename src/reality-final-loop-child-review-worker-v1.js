@@ -641,6 +641,60 @@ export function verifyBoundedSameObligationClaim({claim,readback,handoff,evidenc
   JSON.stringify(canonical(matching[0].historical_prepare_fence))===JSON.stringify(canonical(a)));
 }
 
+// A known rejection is distinct from the original uncertain invocation.
+// Independently read the new claim and immutable rejected response archive;
+// neither the original receipt nor the model grants another attempt.
+export function verifyCorrectiveSameObligationClaim({claim,readback,handoff,evidence,workerRunId}={}){
+ const n=claim?.corrective_continuation,a=claim?.corrective_prepare_fence,old=claim?.historical_prepare_fence;
+ const r=a?.rejection_receipts?.PREPARE;
+ const matching=readback?.children?.filter(x=>x.child_original_work_id===claim?.child_work_id);
+ const prior=evidence?.observations?.filter(x=>x.child_work_id===claim?.child_work_id&&
+  x.scope_sha256===claim?.scope_sha256&&x.invocation_id===n?.historical_invocation_id&&
+  x.worker_run_id===n?.historical_worker_run_id&&x.worker_completed===true&&
+  x.model_artifact_recorded===false&&x.provider_outcome_verified===false&&x.replay_authorized===false);
+ const canonical=x=>Array.isArray(x)?x.map(canonical):
+  x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+ return Boolean(n&&a&&old&&r&&matching?.length===1&&prior?.length===1&&
+  readback.status==='FINAL_LOOP_CANONICAL_CHILD_RECOVERY_PROOF_NOT_PARENT_SETTLEMENT'&&
+  readback.independent_service_readback_verified===true&&readback.owner_id===handoff?.owner_id&&
+  readback.shift_id===handoff.shift_id&&readback.parent_original_work_id===handoff.parent_original_work_id&&
+  readback.source_manifest_sha256===handoff.source_manifest_sha256&&readback.source_head_sha===handoff.source_head_sha&&
+  readback.acceptance_contract_sha256===handoff.acceptance_contract_sha256&&
+  readback.original_job_completed===false&&readback.production_changed===false&&
+  HASH.test(n.proposal_sha256||'')&&HASH.test(n.approval_receipt_sha256||'')&&HASH.test(n.corrective_approval_receipt_sha256||'')&&
+  UUID.test(n.release_claim_id||'')&&
+  readback.approved_recovery_receipt_sha256===n.approval_receipt_sha256&&
+  readback.corrective_approval_receipt_sha256===n.corrective_approval_receipt_sha256&&
+  n.child_work_id===claim.child_work_id&&n.scope_sha256===claim.scope_sha256&&n.scope_index===claim.scope_index&&
+  n.continuity_head_sha256===handoff.continuity_head_sha256&&n.continuity_revision===handoff.revision&&
+  n.historical_invocation_replay_authorized===false&&n.new_original_admitted===false&&n.execution_authorized===false&&
+  old.schema==='reality-final-loop-historical-preparation-fence-v1'&&old.replay_authorized===false&&
+  old.continuation_approval_receipt_sha256===n.approval_receipt_sha256&&old.invocation_id!==n.historical_invocation_id&&
+  old.worker_run_id!==workerRunId&&old.historical_observation_preserved===true&&
+  a.schema==='reality-final-loop-corrective-preparation-fence-v1'&&a.provider_outcome==='KNOWN_RESPONSE_REJECTED'&&
+  a.invocation_id===n.historical_invocation_id&&a.worker_run_id===n.historical_worker_run_id&&
+  a.replay_authorized===false&&a.original_job_completed===false&&a.production_changed===false&&
+  a.corrective_approval_receipt_sha256===n.corrective_approval_receipt_sha256&&a.qualification_sha256===n.proposal_sha256&&
+  UUID.test(a.claim_id||'')&&a.claim_id!==claim.claim_id&&a.worker_run_id!==workerRunId&&
+  claim.claimant_worker_run_id===workerRunId&&claim.historical_invocation_replay_authorized===false&&
+  r.schema==='reality-final-loop-advisory-rejection-evidence-v1'&&r.reason==='STRUCTURED_FILE_REVIEW_INVALID_OR_INCOMPLETE'&&
+  r.mode==='PREPARE'&&r.invocation_id===a.invocation_id&&r.worker_run_id===a.worker_run_id&&
+  r.child_work_id===claim.child_work_id&&r.parent_original_work_id===handoff.parent_original_work_id&&
+  r.scope_sha256===claim.scope_sha256&&r.source_head_sha===handoff.source_head_sha&&
+  r.source_manifest_sha256===handoff.source_manifest_sha256&&r.owner_id===handoff.owner_id&&r.shift_id===handoff.shift_id&&
+  r.packet_id===handoff.packet_id&&r.plan_id===handoff.plan_id&&r.continuity_root_id===handoff.continuity_root_id&&
+  r.continuity_head_sha256===prior[0].event_head_sha256&&r.continuity_revision===prior[0].event_revision&&
+  r.owner_approval_receipt_sha256===handoff.owner_approval_receipt_sha256&&
+  HASH.test(r.observation_receipt_sha256||'')&&r.observation_receipt_sha256===n.rejection_receipt_sha256&&
+  HASH.test(r.candidate_sha256||'')&&HASH.test(r.response_id_sha256||'')&&HASH.test(r.provider_evidence_sha256||'')&&
+  r.observation_only===true&&r.accepted_artifact===false&&r.independent_recovery_verified===false&&
+  r.independent_verification_committed===false&&r.provider_effect_replay_authorized===false&&
+  matching[0].active_claim_id===claim.claim_id&&matching[0].preparation_worker_run_id===workerRunId&&
+  matching[0].canonical_prepare_invocation_id===null&&matching[0].prepared_artifact_available===false&&
+  JSON.stringify(canonical(matching[0].historical_prepare_fence))===JSON.stringify(canonical(old))&&
+  JSON.stringify(canonical(matching[0].corrective_prepare_fence))===JSON.stringify(canonical(a)));
+}
+
 // Canonical half of the EXISTING child worker. A trusted, independently
 // qualified isolated capability must be wired by the signed service before
 // this entry point is usable. No canonical service secret is sent to it.
@@ -816,7 +870,11 @@ export async function advanceCanonicalFinalLoopChildReview({
    // No exceptions for old invocations: only the canonical allocator can
    // return a separately approved, immutable historical fence and new claim.
    let proof=false;
-   if(mode==='PREPARE'&&c.same_obligation_continuation&&c.historical_prepare_fence){
+   if(mode==='PREPARE'&&c.corrective_continuation&&c.corrective_prepare_fence){
+    const recovery=await call(db,'reality_read_final_loop_child_recovery_v1',{
+     p_shift_id:h.shift_id,p_plan_id:h.plan_id},{fetchImpl});
+    proof=verifyCorrectiveSameObligationClaim({claim:c,readback:recovery,handoff:h,evidence,workerRunId});
+   }else if(mode==='PREPARE'&&c.same_obligation_continuation&&c.historical_prepare_fence){
     const recovery=await call(db,'reality_read_final_loop_child_recovery_v1',{
      p_shift_id:h.shift_id,p_plan_id:h.plan_id},{fetchImpl});
     proof=verifyBoundedSameObligationClaim({claim:c,readback:recovery,handoff:h,evidence,workerRunId});
