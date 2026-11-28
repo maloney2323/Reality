@@ -87,14 +87,15 @@ export async function ownerFinalLoopChildApproval(req,res,{
   if(!b||typeof b!=='object'||Array.isArray(b)||
      Object.keys(b).sort().join(',')!==
       'intent,packet_id,proposal_fingerprint,source_manifest_sha256'||
-     !['APPROVE_READ_ONLY_INTERNAL_PR_REVIEW','APPROVE_BOUNDED_SAME_OBLIGATION_RECOVERY'].includes(b.intent)||
+     !['APPROVE_READ_ONLY_INTERNAL_PR_REVIEW','APPROVE_BOUNDED_SAME_OBLIGATION_RECOVERY','APPROVE_CORRECTIVE_SAME_OBLIGATION_RECOVERY'].includes(b.intent)||
      !UUID.test(b.packet_id||'')||
      !HASH.test(b.proposal_fingerprint||'')||
      !HASH.test(b.source_manifest_sha256||''))
    return res.status(400).json({
     ok:false,error:'EXACT_OWNER_CHILD_REVIEW_APPROVAL_REQUIRED'
    });
-  const recovering=b.intent==='APPROVE_BOUNDED_SAME_OBLIGATION_RECOVERY';
+  const correcting=b.intent==='APPROVE_CORRECTIVE_SAME_OBLIGATION_RECOVERY';
+  const recovering=correcting||b.intent==='APPROVE_BOUNDED_SAME_OBLIGATION_RECOVERY';
   if(recovering&&!canonicalPreview)return res.status(403).json({ok:false,error:'EXACT_BENCHMARK_RECOVERY_BOUNDARY_REQUIRED'});
   if(canonicalPreview){
    // A browser-provided hash is never sufficient. Bind this explicit
@@ -104,11 +105,20 @@ export async function ownerFinalLoopChildApproval(req,res,{
     p_owner_id:session.user_id,p_shift_id:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID
    },{timeoutMs:6000});
    const packets=read?.packets?.filter(p=>p.packet_id===b.packet_id&&p.source_manifest_sha256===b.source_manifest_sha256);
-   const packet=packets?.[0],q=packet?.recovery_qualification;
+   const packet=packets?.[0],q=packet?.recovery_qualification,c=packet?.corrective_recovery_qualification;
+   const n=c?.budget?.additional_prepare_authority_required;
+   const correctiveCurrent=correcting&&packet?.state==='EFFECT_RESERVED_RECONCILE_ONLY'&&
+    !packet.corrective_recovery_approval&&c?.status==='CORRECTIVE_STRATEGY_QUALIFIED_ADDITIONAL_AUTHORITY_REQUIRED'&&
+    c.qualification_sha256===b.proposal_fingerprint&&c.owner_id===session.user_id&&c.shift_id===read.shift_id&&
+    c.packet_id===packet.packet_id&&c.original_work_id===packet.parent_original_work_id&&c.source_manifest_sha256===packet.source_manifest_sha256&&
+    c.execution_authorized===false&&c.new_attempt_authorized===false&&c.historical_invocation_replay_authorized===false&&
+    c.budget.remaining_prepares===0&&c.budget.additional_verify_authority_required===0&&
+    Number.isSafeInteger(n)&&n>0&&n<=packet.proposed_scope_count&&Array.isArray(c.rejections)&&c.rejections.length===n&&
+    c.budget.required_prepares_to_finish===n&&new Set(c.rejections.map(r=>r.child_work_id)).size===n;
    if(read?.status!=='FINAL_LOOP_OWNER_EXACT_CHILD_APPROVALS_READ_ONLY'||read.owner_id!==session.user_id||
       read.shift_id!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID||read.read_only!==true||
       read.execution_authorized!==false||packets?.length!==1||
-      (recovering?(packet.state!=='EFFECT_RESERVED_RECONCILE_ONLY'||
+      (correcting?!correctiveCurrent:recovering?(packet.state!=='EFFECT_RESERVED_RECONCILE_ONLY'||
         q?.status!=='SAME_ORIGINAL_MISSING_REVIEW_WORK_QUALIFIED_FOR_EXACT_OWNER_DECISION'||
         q.proposal_sha256!==b.proposal_fingerprint||q.execution_authorized!==false||
         q.new_attempt_authorized!==false||q.replay_authorized!==false||
@@ -126,7 +136,7 @@ export async function ownerFinalLoopChildApproval(req,res,{
     p_approval_request_id:approvalRequestId
    },{timeoutMs:6000});
   stage='VALIDATE_APPROVAL_RECEIPT';
-  if(approved?.status!==(recovering?'FINAL_LOOP_SAME_OBLIGATION_RECOVERY_APPROVED_ONCE':'FINAL_LOOP_EXACT_CHILD_REVIEW_OWNER_APPROVED_ONCE')||
+  if(approved?.status!==(correcting?'FINAL_LOOP_CORRECTIVE_RECOVERY_APPROVED_ONCE':recovering?'FINAL_LOOP_SAME_OBLIGATION_RECOVERY_APPROVED_ONCE':'FINAL_LOOP_EXACT_CHILD_REVIEW_OWNER_APPROVED_ONCE')||
     (recovering&&(approved.proposal_sha256!==b.proposal_fingerprint||
       approved.historical_invocation_replay_authorized!==false||approved.shift_id!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID))||
     approved.owner_id!==session.user_id||
