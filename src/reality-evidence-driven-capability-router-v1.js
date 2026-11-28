@@ -276,8 +276,36 @@ export function planCategorizedContinuityRecovery({
 // The first migrated lane is the exact accepted read-only review. Other
 // event kinds remain on their existing paths until independently qualified.
 export function selectRegisteredSignedEventCapability({
- trigger,delivery,wake,graph,release,workerRunId,registeredActionKeys=[],env=process.env
+ trigger,delivery,wake,graph,release,workerRunId,registeredActionKeys=[],env=process.env,
+ parentContinuation=null,claimedParentStage=null,continuity=null
 }={}){
+ // A parent stage is another exact proof-carrying continuation of the
+ // existing registered review capability. No fallthrough on stale proof.
+ if(claimedParentStage!==null||parentContinuation!==null){
+  const p=parentContinuation,g=continuity?.shared_continuity_guard;
+  const key='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
+  if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+    env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ENABLED!=='true'||env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==key||
+    !Array.isArray(registeredActionKeys)||!registeredActionKeys.includes(key)||
+    !['INTEGRATE_PREPARE','PUBLISH','VERIFY','RETURN'].includes(claimedParentStage)||
+    p?.status!=='EXACT_PARENT_CONTINUATION_VERIFIED'||p.stage!==claimedParentStage||
+    p.new_authority_granted!==false||p.original_job_completed!==false||p.production_changed!==false||
+    delivery?.kind!=='RESUME'||!UUID.test(delivery.event_id||'')||p.event_id!==delivery.event_id||
+    p.owner_id!==delivery.owner_id||p.shift_id!==delivery.shift_id||p.worker_run_id!==workerRunId||
+    p.release_sha!==delivery.release_sha||release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||
+    release.worker_run_id!==workerRunId||release.shift_id!==delivery.shift_id||
+    release.release_sha!==delivery.release_sha||release.release_claim_id!==p.release_claim_id||
+    wake?.status!=='SHIFT_WORKER_PULSE_DURABLY_RECORDED'||wake.shift_id!==p.shift_id||
+    graph?.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||graph.owner_id!==p.owner_id||graph.shift_id!==p.shift_id||
+    graph.plan_fingerprint!==delivery.plan_fingerprint||graph.installation_authorized!==false||graph.production_changed!==false||
+    g?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+    g.owner_id!==p.owner_id||g.shift_id!==p.shift_id||g.execution_authorized!==false||g.original_job_completed!==false||
+    g.continuity_root_id!==p.continuity_root_id||g.continuity_head_sha256!==p.continuity_head_sha256||g.revision!==p.continuity_revision||
+    !Array.isArray(graph.jobs)||graph.jobs.filter(j=>j.original_work_id===p.original_work_id&&j.source_ref===p.source_ref&&
+      j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&j.independent_source_proof_verified===true&&
+      (p.stage==='RETURN'?['BLOCKED','SETTLED'].includes(j.phase):j.phase==='BLOCKED')).length!==1)return null;
+  return key;
+ }
  const key=trigger?.next_action, h=trigger?.canonical_claim_handoff;
  if(env.VERCEL_ENV!=='preview'||
     env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
