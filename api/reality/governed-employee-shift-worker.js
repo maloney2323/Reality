@@ -43,7 +43,7 @@ import {advanceOneFinalLoopChildReview,advanceCanonicalFinalLoopChildReview}
  from '../../src/reality-final-loop-child-review-worker-v1.js';
 import {connectExistingIsolatedChildTransport}
  from '../../src/reality-final-loop-child-transport-v1.js';
-import {advanceOneFinalLoopParentIntegration}
+import {advanceOneFinalLoopParentIntegration,verifyCanonicalParentEvent}
  from '../../src/reality-final-loop-parent-integration-worker-v1.js';
 import {advanceOneFinalLoopParentDelivery}
  from '../../src/reality-final-loop-parent-delivery-worker-v1.js';
@@ -921,6 +921,53 @@ export default async function handler(req,res){
   });
   const registeredEventHandlers=new Map([
    ['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM',async()=>{
+    // Reuse the existing registered capability and signed event lane.
+    // The database, not the model or caller, selects the exact parent stage.
+    const parent=await verifyCanonicalParentEvent({db,env:process.env,eventId:governedWakeScope.event_id,
+     shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,fetchImpl:fetch});
+    if(!parent)throw Error('FINAL_LOOP_CANONICAL_PARENT_EVENT_PROOF_UNVERIFIED');
+    if(parent.status==='EXACT_PARENT_CONTINUATION_VERIFIED'){
+     const h=finalLoopCategorizedReviewTrigger.canonical_claim_handoff;
+     if(!h||parent.owner_id!==exactReviewGraph.owner_id||parent.original_work_id!==h.parent_original_work_id||
+      parent.source_ref!==h.source_ref||parent.plan_id!==h.plan_id||parent.packet_id!==h.packet_id||
+      parent.continuity_head_sha256!==h.continuity_head_sha256||parent.continuity_revision!==h.revision||
+      parent.source_manifest_sha256!==h.source_manifest_sha256||parent.source_head_sha!==h.source_head_sha||
+      parent.acceptance_contract_sha256!==h.acceptance_contract_sha256||
+      parent.release_claim_id!==signedWorkerDurableReleaseWake.release_claim_id)
+       throw Error('FINAL_LOOP_PARENT_ORIGINAL_CONTINUITY_SCOPE_MISMATCH');
+     const opts={db,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
+      canonicalEventId:governedWakeScope.event_id,env:process.env,fetchImpl:fetch};
+     if(parent.stage==='INTEGRATE_PREPARE'){
+      let integration={status:'FINAL_LOOP_EXISTING_CROSS_SCOPE_RECEIPT_REUSED'};
+      if(!parent.cross_scope_verified){
+       integration=await advanceOneFinalLoopParentIntegration(opts);
+       if(integration.independently_verified_integration_batch!==true)return integration;
+      }
+      // The native preparation RPC independently recomputes every proof.
+      // It creates a review packet only, never publication authority.
+      const draft=await shiftRpc(db,'reality_prepare_final_loop_parent_delivery_v1',{
+       p_plan_id:parent.plan_id,p_worker_run_id:actualWorkerRunId},{timeoutMs:12000});
+      if(draft?.status==='FINAL_LOOP_PARENT_DELIVERY_EXACT_OWNER_PUBLICATION_REQUIRED'&&
+       draft.parent_original_work_id===parent.original_work_id&&draft.owner_id===parent.owner_id&&
+       draft.publication_authorized===false&&draft.original_job_completed===false)
+        return {...draft,integration_status:integration.status,production_changed:false};
+      return {...integration,parent_delivery_status:draft?.status||'FINAL_LOOP_PARENT_DRAFT_READBACK_UNAVAILABLE',
+       original_job_completed:false,production_changed:false};
+     }
+     if(['PUBLISH','VERIFY'].includes(parent.stage))
+      return await advanceOneFinalLoopParentDelivery(opts);
+     if(parent.stage==='RETURN'){
+      const result=await shiftRpc(db,'reality_reconcile_verified_parent_universe_return_v1',{
+       p_shift_id:wakeReceipt.shift_id,p_worker_run_id:actualWorkerRunId},{timeoutMs:12000});
+      if(result?.status!=='FINAL_LOOP_VERIFIED_PARENT_RETURN_DURABLY_RECONCILED'||
+       result.original_work_id!==parent.original_work_id||result.owner_id!==parent.owner_id||
+       result.return_appended!==true||result.same_original_independently_verified!==true||
+       result.new_effect_executed!==false||result.new_authority_granted!==false||result.production_changed!==false)
+       throw Error('FINAL_LOOP_PARENT_CANONICAL_RETURN_UNVERIFIED');
+      return {...result,original_job_completed:false,verified_parent_return:true};
+     }
+     throw Error('FINAL_LOOP_PARENT_UNKNOWN_STAGE');
+    }
     const transport=await connectExistingIsolatedChildTransport({db,
      handoff:finalLoopCategorizedReviewTrigger.canonical_claim_handoff,env:process.env,fetchImpl:fetch});
     return transport.ready===true?
