@@ -325,6 +325,7 @@ export default async function handler(req,res){
     throw Error('SIGNED_WORKER_REAL_PROCESS_START_NOT_DURABLE');
   let claimedEvidenceCapability=null;
   let claimedEvidenceReceipt=null;
+  let claimedParentStage=null;
   if(governedWakeScope&&canonicalEventRuntime){
    const receipt=await shiftRpc(db,'reality_claim_canonical_governed_wake_v1',{
     p_owner_id:governedWakeScope.owner_id,p_shift_id:governedWakeScope.shift_id,p_plan_fingerprint:governedWakeScope.plan_fingerprint,
@@ -334,6 +335,11 @@ export default async function handler(req,res){
     receipt,delivery:governedWakeScope,workerRunId:actualWorkerRunId
    });
    if(claimedEvidenceCapability)claimedEvidenceReceipt=receipt;
+   if(receipt.parent_continuation_stage!=null){
+    if(claimedEvidenceCapability||!['INTEGRATE_PREPARE','PUBLISH','VERIFY','RETURN'].includes(receipt.parent_continuation_stage))
+     throw Error('FINAL_LOOP_PARENT_EVENT_STAGE_INVALID');
+    claimedParentStage=receipt.parent_continuation_stage;
+   }
   }
   // Explicitly authenticated, preview-only source staging for the SAME
   // signed worker and its durable lease/run. This is NOT a second worker
@@ -888,8 +894,8 @@ export default async function handler(req,res){
     'FINAL_LOOP_GOVERNED_TRIGGER_RECONCILIATION_DUE',
     'FINAL_LOOP_GOVERNED_TRIGGER_TERMINAL_EVIDENCE_REQUALIFICATION_DUE'
    ].includes(ingressTrigger.status);
-   if(!otherQualifiedRoute){
-    if(ingressScope!=='EXACT_CLAIMED_REVIEW_CAPABILITY_ONLY'){
+   if(claimedParentStage||!otherQualifiedRoute){
+    if(!claimedParentStage&&ingressScope!=='EXACT_CLAIMED_REVIEW_CAPABILITY_ONLY'){
      const reason=String(ingressTrigger.reason||'NO_ROUTE');
      workerStage=/^[A-Z][A-Z0-9_]{5,70}$/.test(reason)?reason:'EXACT_CLAIMED_EVENT_CAPABILITY_UNVERIFIED';
      throw Error('EXACT_CLAIMED_EVENT_CAPABILITY_UNVERIFIED');
@@ -898,13 +904,16 @@ export default async function handler(req,res){
     const exactReviewGraph=assertRealityUnifiedShiftGraph(
      await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
      {expectedShiftId:wakeReceipt.shift_id});
-    const [staged,preflight]=await Promise.all([
+    const [staged,preflight]=claimedParentStage?[null,null]:await Promise.all([
      shiftRpc(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:wakeReceipt.shift_id},{timeoutMs:6000}),
      shiftRpc(db,'reality_read_final_loop_child_approval_preflight_v1',{p_shift_id:wakeReceipt.shift_id},{timeoutMs:6000})
     ]);
-    const finalLoopStagedActionRoutes=classifySignedFinalLoopStagedPlanActions({
+    const finalLoopStagedActionRoutes=claimedParentStage?null:classifySignedFinalLoopStagedPlanActions({
      graph:exactReviewGraph,staged,preflight,continuity:currentReviewContinuity});
-    const finalLoopCategorizedReviewTrigger=routeVerifiedFinalLoopResumeTrigger({
+    const finalLoopCategorizedReviewTrigger=claimedParentStage?{
+     status:'FINAL_LOOP_EXISTING_PARENT_CONTINUATION_SELECTED_BY_SIGNED_EVENT',
+     original_job_completed:false,execution_authorized_by_trigger:false
+    }:routeVerifiedFinalLoopResumeTrigger({
      continuity:currentReviewContinuity,shiftId:wakeReceipt.shift_id,
      claimedEventId:governedWakeScope.event_id,stagedActions:finalLoopStagedActionRoutes});
     const {registeredRecoveryActionKeys,signedWorkerDurableReleaseWake}=await readSignedWorkerReleaseWitness(exactReviewGraph);
@@ -913,7 +922,14 @@ export default async function handler(req,res){
     let exactReviewInvestigation={status:'NO_DETECTED_SHIFT_CONTINUITY_INCIDENT'};
   // The existing router selects the ledger's exact capability. The registry
   // contains trusted adapters only; no model-generated handler or code is run.
-  const selectedEventCapability=selectRegisteredSignedEventCapability({
+  const selectedEventCapability=claimedParentStage?
+   (signedWorkerDurableReleaseWake.status==='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'&&
+    signedWorkerDurableReleaseWake.worker_run_id===actualWorkerRunId&&
+    signedWorkerDurableReleaseWake.release_sha===governedWakeScope.release_sha&&
+    signedWorkerDurableReleaseWake.shift_id===wakeReceipt.shift_id&&
+    registeredRecoveryActionKeys.includes('VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM')?
+      'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM':null):
+   selectRegisteredSignedEventCapability({
    trigger:finalLoopCategorizedReviewTrigger,delivery:governedWakeScope,
    wake:wakeReceipt,graph:exactReviewGraph,release:signedWorkerDurableReleaseWake,
    workerRunId:actualWorkerRunId,registeredActionKeys:registeredRecoveryActionKeys,
@@ -927,13 +943,14 @@ export default async function handler(req,res){
      shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,fetchImpl:fetch});
     if(!parent)throw Error('FINAL_LOOP_CANONICAL_PARENT_EVENT_PROOF_UNVERIFIED');
     if(parent.status==='EXACT_PARENT_CONTINUATION_VERIFIED'){
-     const h=finalLoopCategorizedReviewTrigger.canonical_claim_handoff;
-     if(!h||parent.owner_id!==exactReviewGraph.owner_id||parent.original_work_id!==h.parent_original_work_id||
-      parent.source_ref!==h.source_ref||parent.plan_id!==h.plan_id||parent.packet_id!==h.packet_id||
-      parent.continuity_head_sha256!==h.continuity_head_sha256||parent.continuity_revision!==h.revision||
-      parent.source_manifest_sha256!==h.source_manifest_sha256||parent.source_head_sha!==h.source_head_sha||
-      parent.acceptance_contract_sha256!==h.acceptance_contract_sha256||
-      parent.release_claim_id!==signedWorkerDurableReleaseWake.release_claim_id)
+     const g=currentReviewContinuity.shared_continuity_guard;
+     if(!claimedParentStage||parent.stage!==claimedParentStage||parent.owner_id!==exactReviewGraph.owner_id||
+      parent.shift_id!==exactReviewGraph.shift_id||parent.owner_id!==governedWakeScope.owner_id||
+      parent.continuity_root_id!==g?.continuity_root_id||parent.continuity_head_sha256!==g?.continuity_head_sha256||
+      parent.continuity_revision!==g?.revision||parent.release_claim_id!==signedWorkerDurableReleaseWake.release_claim_id||
+      exactReviewGraph.jobs.filter(j=>j.original_work_id===parent.original_work_id&&j.source_ref===parent.source_ref&&
+       j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&j.independent_source_proof_verified===true&&
+       (parent.stage==='RETURN'?['BLOCKED','SETTLED'].includes(j.phase):j.phase==='BLOCKED')).length!==1)
        throw Error('FINAL_LOOP_PARENT_ORIGINAL_CONTINUITY_SCOPE_MISMATCH');
      const opts={db,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
       canonicalEventId:governedWakeScope.event_id,env:process.env,fetchImpl:fetch};
@@ -968,6 +985,7 @@ export default async function handler(req,res){
      }
      throw Error('FINAL_LOOP_PARENT_UNKNOWN_STAGE');
     }
+    if(claimedParentStage)throw Error('FINAL_LOOP_PARENT_EVENT_NOT_CURRENT_NO_CHILD_REPLAY');
     const transport=await connectExistingIsolatedChildTransport({db,
      handoff:finalLoopCategorizedReviewTrigger.canonical_claim_handoff,env:process.env,fetchImpl:fetch});
     return transport.ready===true?
@@ -988,7 +1006,7 @@ export default async function handler(req,res){
    // Capture only the bounded outcome immediately; a later projection must
    // not erase the capability result or turn it into settlement evidence.
    canonicalReviewCheckpoint=boundedRegisteredCapabilityCheckpoint(
-    selectedEventCapability,finalLoopChildReview);
+    selectedEventCapability,claimedParentStage?{...finalLoopChildReview,original_job_completed:false}:finalLoopChildReview);
    if(canonicalReviewCheckpoint)
     console.info('REALITY_REGISTERED_CAPABILITY_CHECKPOINT',
      JSON.stringify(canonicalReviewCheckpoint));
