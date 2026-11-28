@@ -51,3 +51,23 @@ test('integration uses the successful strict output strategy with exactly the fr
  assert.throws(()=>qualifyParentIntegrationOutputFormat([reviews[0],reviews[0]]));
  assert.throws(()=>qualifyParentIntegrationOutputFormat([]));
 });
+
+import {selectRegisteredSignedEventCapability} from '../src/reality-evidence-driven-capability-router-v1.js';
+test('parent continuation stays inside the same signed registered capability selector',()=>{
+ const key='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
+ const scope={parentContinuation:proof,claimedParentStage:proof.stage,
+  continuity:{shared_continuity_guard:{status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
+   owner_id:proof.owner_id,shift_id:proof.shift_id,continuity_root_id:proof.continuity_root_id,
+   continuity_head_sha256:proof.continuity_head_sha256,revision:proof.continuity_revision,execution_authorized:false,original_job_completed:false}},
+  delivery:{kind:'RESUME',event_id:proof.event_id,owner_id:proof.owner_id,shift_id:proof.shift_id,release_sha:proof.release_sha,plan_fingerprint:hash('6')},
+  wake:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:proof.shift_id},
+  graph:{status:'UNIFIED_OWNER_JOB_CONTROL_READY',owner_id:proof.owner_id,shift_id:proof.shift_id,plan_fingerprint:hash('6'),installation_authorized:false,production_changed:false,
+   jobs:[{original_work_id:proof.original_work_id,source_ref:proof.source_ref,phase:'BLOCKED',original_kind:'REAL_PR_REVIEW_ORIGINAL',independent_source_proof_verified:true}]},
+  release:{status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:proof.worker_run_id,shift_id:proof.shift_id,release_sha:proof.release_sha,release_claim_id:proof.release_claim_id},
+  workerRunId:proof.worker_run_id,registeredActionKeys:[key],env:{...env,REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ENABLED:'true',REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:key}};
+ assert.equal(selectRegisteredSignedEventCapability(scope),key);
+ for(const change of [{parentContinuation:null},{parentContinuation:{...proof,new_authority_granted:true}},
+  {claimedParentStage:'PUBLISH'},{release:{...scope.release,release_claim_id:id(9)}},
+  {graph:{...scope.graph,jobs:[]}},{continuity:{shared_continuity_guard:{...scope.continuity.shared_continuity_guard,revision:22}}}])
+  assert.equal(selectRegisteredSignedEventCapability({...scope,...change}),null);
+});
