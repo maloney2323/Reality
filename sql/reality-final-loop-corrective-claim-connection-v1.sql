@@ -59,6 +59,8 @@ BEGIN
  AND x->>'continuity_identity_verified'='true' AND x->>'qualifier_digest_verified'='true'
  AND x->>'source_proof_verified'='true' AND x->>'independent_original_outcome_verified'='false';
  IF NOT FOUND THEN RETURN NULL;END IF;
+ IF reality_internal.read_final_loop_bounded_release_chain_v1(rel.claim_id,g->>'continuity_head_sha256',(g->>'revision')::bigint)->>'corrective_approval_receipt_sha256'
+  IS DISTINCT FROM ap->>'approval_receipt_sha256' THEN RETURN NULL;END IF;
  spine:=ob->'execution_spine_readback';
  IF spine->>'status' IS DISTINCT FROM 'SIGNED_INVOCATION_OBSERVATIONS_RETURNED_ORIGINAL_OPEN'
  OR spine->>'canonical_return_committed' IS DISTINCT FROM 'true'
@@ -954,3 +956,353 @@ BEGIN
  RETURN a;
 END $function$
 ;
+
+CREATE OR REPLACE FUNCTION reality_internal.read_final_loop_bounded_release_chain_v1(p_claim uuid, p_head text, p_revision bigint)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE a record; packet record; approval jsonb; proposal jsonb; v_head text:=p_head; v_rev bigint:=p_revision;
+ base_rev bigint; edge record; step_count int:=0; max_steps int; receipt jsonb; last_entity text; last_receipt text; corrective jsonb; cq jsonb; corrective_anchor boolean:=false;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') OR p_claim IS NULL OR p_revision IS NULL
+  OR coalesce(p_head,'')!~'^sha256:[a-f0-9]{64}$' THEN RETURN NULL;END IF;
+ SELECT x.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 x
+ WHERE x.claim_id=p_claim AND x.state='CLAIMED_ONCE'
+  AND x.capability_key='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'
+  AND x.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+  AND x.provider_alias_observed_at>=x.claimed_at
+  AND x.provider_alias_observed_deployment_id=x.runtime_scope->>'target_deployment_id'
+  AND x.runtime_scope->>'target_environment'='CANONICAL_BENCHMARK_PREVIEW'
+  AND x.runtime_scope->>'exact_runtime_database_contract_verified'='true'
+  AND x.runtime_scope->>'independent_gateway_ci_verified'='true'
+  AND x.runtime_scope->>'independent_qualification_branch_verified'='true'
+  AND x.runtime_scope->>'independent_transport_proof_sha256'~'^sha256:[a-f0-9]{64}$'
+  AND x.runtime_scope->>'child_execution_enabled'='false'
+  AND x.runtime_scope->>'parent_delivery_enabled'='false'
+  AND x.runtime_scope->>'production_changed'='false'
+  AND x.runtime_scope->>'continuity_revision'~'^[1-9][0-9]{0,8}$';
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ SELECT p.* INTO packet FROM reality_internal.final_loop_child_approval_packets_v1 p
+ WHERE p.owner_id=a.owner_id AND p.shift_id=a.shift_id
+  AND p.parent_original_work_id=a.runtime_scope->>'original_work_id'
+  AND p.source_ref=a.runtime_scope->>'source_ref' AND p.state='EFFECT_RESERVED_RECONCILE_ONLY'
+  AND p.authority_effect='READ_ONLY_INTERNAL_PR_REVIEW' AND p.same_obligation_recovery_approval IS NOT NULL;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ approval:=packet.same_obligation_recovery_approval;proposal:=approval->'proposal';
+ corrective:=packet.corrective_recovery_approval;cq:=corrective->'qualification';
+ corrective_anchor:=coalesce(corrective->>'release_claim_id'=a.claim_id::text
+  AND corrective->>'release_sha'=a.release_sha AND corrective->>'approved'='true'
+  AND corrective->>'schema'='reality-final-loop-corrective-recovery-approval-v1'
+  AND corrective->>'approval_receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((corrective-'approval_receipt_sha256')::text,'UTF8')),'hex')
+  AND cq->>'qualification_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((cq-'qualification_sha256')::text,'UTF8')),'hex')
+  AND cq->>'prior_approval_receipt_sha256'=approval->>'approval_receipt_sha256'
+  AND cq->>'owner_id'=a.owner_id::text AND cq->>'shift_id'=a.shift_id::text
+  AND cq->>'packet_id'=packet.packet_id::text AND cq->>'plan_id'=packet.plan_id::text
+  AND cq->>'original_work_id'=packet.parent_original_work_id AND cq->>'source_manifest_sha256'=packet.source_manifest_sha256
+  AND cq->>'acceptance_contract_sha256'=packet.acceptance_contract_sha256
+  AND cq->>'continuity_root_id'=a.runtime_scope->>'continuity_root_id'
+  AND cq->>'continuity_head_sha256'=a.runtime_scope->>'continuity_head_sha256'
+  AND cq->>'continuity_revision'=a.runtime_scope->>'continuity_revision'
+  AND corrective->>'historical_invocation_replay_authorized'='false'
+  AND cq->>'historical_invocation_replay_authorized'='false'
+  AND corrective->>'additional_verify_calls'='0'
+  AND pg_catalog.jsonb_typeof(cq->'rejections')='array'
+  AND corrective->>'additional_prepare_calls'=pg_catalog.jsonb_array_length(cq->'rejections')::text
+  AND cq->'budget'->>'additional_prepare_authority_required'=corrective->>'additional_prepare_calls',false);
+ IF approval->>'schema' IS DISTINCT FROM 'reality-final-loop-same-obligation-recovery-approval-v1'
+  OR approval->>'approval_receipt_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((approval-'approval_receipt_sha256')::text,'UTF8')),'hex')
+  OR approval->>'proposal_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(proposal::text,'UTF8')),'hex')
+  OR approval->>'approved' IS DISTINCT FROM 'true' OR approval->>'historical_invocation_replay_authorized' IS DISTINCT FROM 'false'
+  OR proposal->>'packet_id' IS DISTINCT FROM packet.packet_id::text OR proposal->>'plan_id' IS DISTINCT FROM packet.plan_id::text
+  OR proposal->>'owner_id' IS DISTINCT FROM a.owner_id::text OR proposal->>'shift_id' IS DISTINCT FROM a.shift_id::text
+  OR proposal->>'original_work_id' IS DISTINCT FROM packet.parent_original_work_id
+  OR proposal->>'source_ref' IS DISTINCT FROM packet.source_ref
+  OR proposal->>'source_manifest_sha256' IS DISTINCT FROM packet.source_manifest_sha256
+  OR proposal->>'acceptance_contract_sha256' IS DISTINCT FROM packet.acceptance_contract_sha256
+  OR proposal->>'prior_owner_approval_receipt_sha256' IS DISTINCT FROM packet.owner_approval_receipt_sha256
+  OR proposal->>'continuity_root_id' IS DISTINCT FROM a.runtime_scope->>'continuity_root_id'
+  OR (NOT corrective_anchor AND (proposal->>'continuity_head_sha256' IS DISTINCT FROM a.runtime_scope->>'continuity_head_sha256'
+  OR proposal->>'continuity_revision' IS DISTINCT FROM a.runtime_scope->>'continuity_revision'))
+  OR proposal->'terminal_recovery_history'->>'remaining_attempts' IS DISTINCT FROM '0'
+  OR proposal->'terminal_recovery_history'->>'replay_permitted' IS DISTINCT FROM 'false'
+  OR proposal->>'historical_invocation_replay_authorized' IS DISTINCT FROM 'false'
+  OR proposal->>'new_budget_authorized' IS DISTINCT FROM 'false'
+  OR pg_catalog.jsonb_typeof(proposal->'unfinished_scopes') IS DISTINCT FROM 'array'
+ THEN RETURN NULL;END IF;
+ base_rev:=(a.runtime_scope->>'continuity_revision')::bigint;
+ max_steps:=2*CASE WHEN corrective_anchor THEN pg_catalog.jsonb_array_length(cq->'rejections') ELSE pg_catalog.jsonb_array_length(proposal->'unfinished_scopes') END;
+ IF max_steps NOT BETWEEN 2 AND 126 OR v_rev<base_rev OR v_rev-base_rev>max_steps THEN RETURN NULL;END IF;
+ WHILE v_rev>base_rev LOOP
+  SELECT u.*,prior.lineage_hash AS previous_lineage,tr.receipt_sha256 AS transition_receipt,
+    ev.event_id AS signed_event_id,run.run_id AS signed_run_id INTO edge
+  FROM public.universe_events u
+  JOIN public.universe_events prior ON prior.event_id=u.parent_event_id
+    AND prior.continuity_root_id=u.continuity_root_id AND prior.worldline_id=u.worldline_id
+  JOIN reality_internal.final_loop_transition_receipts_v1 tr ON tr.owner_id=a.owner_id AND tr.shift_id=a.shift_id
+    AND tr.original_work_id=packet.parent_original_work_id AND tr.source_ref=packet.source_ref
+    AND tr.continuity_root_id=u.continuity_root_id AND tr.continuity_head_sha256='sha256:'||prior.lineage_hash
+    AND tr.expected_revision=v_rev-1 AND tr.worker_run_id::text=u.provenance->>'worker_run_id'
+    AND tr.decision='SUSPEND' AND tr.reason_code='PROVIDER_EFFECT_UNCERTAIN'
+  JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=tr.worker_run_id
+    AND run.status='COMPLETED' AND run.finished_at IS NOT NULL
+  JOIN reality_internal.final_loop_resume_events_v1 ev ON ev.governed_wake_worker_run_id=run.run_id
+    AND ev.shift_id=a.shift_id AND ev.owner_id=a.owner_id AND ev.original_work_id=packet.parent_original_work_id
+    AND ev.source_ref=packet.source_ref AND ev.continuity_head_sha256=tr.continuity_head_sha256
+    AND ev.continuity_revision=tr.expected_revision AND ev.state='SHADOW_OBSERVED'
+    AND ev.release_continuation_claim_id=a.claim_id AND ev.signal_kind='QUALIFIER_PROOF_CHANGED'
+    AND ev.signal_next_action='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'
+    AND ev.source_receipt_sha256=a.runtime_scope->>'qualifier_receipt_sha256'
+    AND ev.governed_wake_nonce IS NOT NULL AND ev.governed_wake_request_id IS NOT NULL
+    AND ev.governed_wake_requested_at<=ev.governed_wake_queued_at AND ev.governed_wake_queued_at<=run.started_at
+  JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=run.run_id
+    AND wake.release_claim_id=a.claim_id AND wake.running_release_sha=a.release_sha AND wake.running_release_ref=a.release_ref
+    AND wake.owner_id=a.owner_id AND wake.shift_id=a.shift_id AND wake.operating_lane='NORMAL_SIGNED_SHIFT'
+    AND wake.release_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+  WHERE 'sha256:'||u.lineage_hash=v_head AND u.continuity_root_id::text=a.runtime_scope->>'continuity_root_id'
+    AND u.event_kind='OBSERVATION' AND u.epistemic_status='OBSERVED'
+    AND u.entity_type IN ('reality_final_loop_invocation_observation_v1','reality_final_loop_independent_child_receipt_observation_v1')
+    AND u.payload->>'owner_id'=a.owner_id::text AND u.payload->>'shift_id'=a.shift_id::text
+    AND u.payload->>'original_work_id'=packet.parent_original_work_id AND u.payload->>'source_ref'=packet.source_ref
+    AND u.payload->>'execution_authorized'='false' AND u.payload->>'original_job_completed'='false'
+    AND u.payload->>'replay_authorized'='false' AND u.payload->>'production_changed'='false'
+    AND u.payload->'terminal_recovery_history'=proposal->'terminal_recovery_history'
+    AND u.payload->>'observation_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((u.payload->'invocation_observations')::text,'UTF8')),'hex')
+    AND u.evidence_refs ? (u.payload->>'observation_sha256')
+    AND u.content_hash=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(public.reality_continuity_canonical_json_v1(u.payload),'UTF8')),'hex')
+    AND u.provenance->'continuity_spine'->>'prior_lineage_hash'=prior.lineage_hash
+    AND u.provenance->'continuity_spine'->>'source_event_id'=prior.event_id::text
+    AND tr.receipt_sha256~'^sha256:[a-f0-9]{64}$'
+    AND (u.entity_type='reality_final_loop_invocation_observation_v1' AND ev.ledger_return_condition_sha256 IS NOT NULL
+      AND run.worker_stage='LEDGER_RETURN_RESPONSE_PUBLICATION'
+      OR u.entity_type='reality_final_loop_independent_child_receipt_observation_v1' AND ev.ledger_return_condition_sha256 IS NULL
+      AND run.worker_stage='WORKER_RESPONSE_PUBLICATION')
+  LIMIT 1;
+  IF NOT FOUND THEN RETURN NULL;END IF;
+  IF edge.entity_type='reality_final_loop_independent_child_receipt_observation_v1' THEN
+   receipt:=edge.payload->'independent_child_receipt';
+   IF receipt->>'release_claim_id' IS DISTINCT FROM a.claim_id::text
+    OR receipt->>'verifier_worker_run_id' IS DISTINCT FROM edge.signed_run_id::text
+    OR receipt->>'prior_head_sha256' IS DISTINCT FROM 'sha256:'||edge.previous_lineage
+    OR receipt->>'prior_revision' IS DISTINCT FROM (v_rev-1)::text
+    OR receipt->>'independently_verified' IS DISTINCT FROM 'true'
+    OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_child_review_work_v1 c
+     WHERE c.packet_id=packet.packet_id AND c.child_work_id=receipt->>'child_work_id'
+      AND c.scope_sha256=receipt->>'scope_sha256' AND c.phase='INDEPENDENTLY_VERIFIED'
+      AND c.independent_review_receipt_sha256=receipt->>'independent_review_receipt_sha256'
+      AND c.canonical_verify_invocation_run_id=edge.signed_run_id AND c.canonical_verify_invocation_id::text=receipt->>'verify_invocation_id'
+      AND c.canonical_prepare_invocation_id::text=receipt->>'prepare_invocation_id'
+      AND c.historical_prepare_fence->>'continuation_approval_receipt_sha256'=approval->>'approval_receipt_sha256')
+   THEN RETURN NULL;END IF;
+  END IF;
+  IF step_count=0 THEN last_entity:=edge.entity_type;last_receipt:=edge.transition_receipt;END IF;
+  v_head:='sha256:'||edge.previous_lineage;v_rev:=v_rev-1;step_count:=step_count+1;
+ END LOOP;
+ IF v_head IS DISTINCT FROM a.runtime_scope->>'continuity_head_sha256' THEN RETURN NULL;END IF;
+ RETURN pg_catalog.jsonb_build_object('release_claim_id',a.claim_id,'owner_id',a.owner_id,'shift_id',a.shift_id,
+  'original_work_id',packet.parent_original_work_id,'source_ref',packet.source_ref,'plan_id',packet.plan_id,'packet_id',packet.packet_id,
+  'continuity_head_sha256',p_head,'continuity_revision',p_revision,'qualifier_receipt_sha256',a.runtime_scope->>'qualifier_receipt_sha256',
+  'approval_receipt_sha256',approval->>'approval_receipt_sha256','bounded_chain_steps',step_count,
+  'corrective_approval_receipt_sha256',CASE WHEN corrective_anchor THEN corrective->>'approval_receipt_sha256' END,
+  'last_entity_type',last_entity,'suspension_receipt_sha256',last_receipt,
+  'execution_authorized',false,'replay_authorized',false,'production_changed',false);
+END $function$
+;
+CREATE OR REPLACE FUNCTION reality_internal.stage_final_loop_bounded_recovery_continuation_v1(p_request_id uuid)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE a record; g jsonb; ob jsonb; spine jsonb; chain jsonb; candidate jsonb; packet record;
+ qsub record; head_event record; prepared record; previous_digest text; qualifier text; causal text; fresh uuid;
+BEGIN
+ IF current_user<>'postgres' OR p_request_id IS NULL THEN RETURN NULL;END IF;
+ SELECT x.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 x
+ JOIN reality_internal.governed_employee_shifts_v1 s ON s.shift_id=x.shift_id AND s.owner_id=x.owner_id
+ JOIN reality_internal.governed_employee_completion_warrants_v1 w ON w.shift_id=s.shift_id AND w.owner_id=s.owner_id
+   AND w.plan_fingerprint=s.plan_fingerprint
+ WHERE x.request_id=p_request_id AND x.state='CLAIMED_ONCE'
+  AND x.capability_key='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'
+  AND x.runtime_scope->>'plan_fingerprint'=s.plan_fingerprint
+  AND s.closed_at IS NULL AND s.authorized_at IS NOT NULL AND s.planned_end_at>pg_catalog.clock_timestamp()
+  AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+  AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) z WHERE z->>'source_ref'=x.runtime_scope->>'source_ref')
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.owner_id=x.owner_id AND newer.shift_id=x.shift_id AND newer.capability_key=x.capability_key
+   AND newer.state='CLAIMED_ONCE' AND newer.provider_alias_observed_at>x.provider_alias_observed_at)
+ FOR UPDATE OF s,w;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ g:=public.reality_read_final_loop_shared_continuity_guard_v1(a.shift_id);
+ IF g->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
+  OR g->>'owner_id' IS DISTINCT FROM a.owner_id::text OR g->>'shift_id' IS DISTINCT FROM a.shift_id::text
+  OR g->>'unverified_handoffs' IS DISTINCT FROM '0' OR g->>'worldline_parent_links_verified' IS DISTINCT FROM 'true'
+  OR g->>'no_new_executable_authority' IS DISTINCT FROM 'true' OR g->>'original_job_completed' IS DISTINCT FROM 'false'
+  OR g->>'execution_authorized' IS DISTINCT FROM 'false' OR g->>'production_changed' IS DISTINCT FROM 'false'
+ THEN RETURN NULL;END IF;
+ chain:=reality_internal.read_final_loop_bounded_release_chain_v1(a.claim_id,g->>'continuity_head_sha256',(g->>'revision')::bigint);
+ IF chain IS NULL THEN RETURN NULL;END IF;
+ SELECT x INTO ob FROM pg_catalog.jsonb_array_elements(g->'obligations') x
+ WHERE x->>'original_work_id'=chain->>'original_work_id' AND x->>'source_ref'=chain->>'source_ref'
+  AND x->>'continuity_identity_verified'='true' AND x->>'qualifier_digest_verified'='true' AND x->>'source_proof_verified'='true'
+  AND x->>'next_qualified_action'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'
+  AND x->>'independent_original_outcome_verified'='false'
+  AND x->>'qualifier_receipt_sha256'=chain->>'qualifier_receipt_sha256';
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ spine:=ob->'execution_spine_readback';qualifier:=ob->>'qualifier_receipt_sha256';
+ IF spine->>'status' IS DISTINCT FROM 'SIGNED_INVOCATION_OBSERVATIONS_RETURNED_ORIGINAL_OPEN'
+  OR spine->>'canonical_return_committed' IS DISTINCT FROM 'true' OR spine->>'replay_authorized' IS DISTINCT FROM 'false'
+  OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.shift_id=a.shift_id AND e.state='SHADOW_PENDING')
+  OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.shift_id=a.shift_id
+     AND e.original_work_id=chain->>'original_work_id' AND e.release_continuation_claim_id=a.claim_id
+     AND e.continuity_revision=(g->>'revision')::bigint)
+ THEN RETURN NULL;END IF;
+ SELECT * INTO packet FROM reality_internal.final_loop_child_approval_packets_v1
+ WHERE packet_id=(chain->>'packet_id')::uuid AND plan_id=(chain->>'plan_id')::uuid;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ IF (chain->>'bounded_chain_steps')::int=0 OR chain->>'last_entity_type'='reality_final_loop_independent_child_receipt_observation_v1' THEN
+  candidate:=reality_internal.read_final_loop_approved_recovery_candidate_v1(a.shift_id,packet.plan_id);
+  IF candidate IS NULL OR candidate->>'approval_receipt_sha256' IS DISTINCT FROM chain->>'approval_receipt_sha256'
+   OR candidate->>'continuity_head_sha256' IS DISTINCT FROM g->>'continuity_head_sha256'
+   OR candidate->>'continuity_revision' IS DISTINCT FROM g->>'revision'
+   OR candidate->>'corrective_approval_receipt_sha256' IS DISTINCT FROM chain->>'corrective_approval_receipt_sha256' THEN RETURN NULL;END IF;
+  IF (chain->>'bounded_chain_steps')::int=0 THEN
+   previous_digest:=coalesce(chain->>'corrective_approval_receipt_sha256',chain->>'approval_receipt_sha256');
+  ELSE
+   SELECT u.* INTO head_event FROM public.universe_events u
+   WHERE u.continuity_root_id::text=g->>'continuity_root_id' AND 'sha256:'||u.lineage_hash=g->>'continuity_head_sha256'
+    AND u.entity_type='reality_final_loop_independent_child_receipt_observation_v1'
+    AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(ob->'independent_child_receipt_readback') rr
+     WHERE rr->>'event_id'=u.event_id::text AND rr->'receipt'=u.payload->'independent_child_receipt');
+   IF NOT FOUND THEN RETURN NULL;END IF;
+   previous_digest:=head_event.payload->'independent_child_receipt'->>'independent_review_receipt_sha256';
+  END IF;
+ ELSIF chain->>'last_entity_type'='reality_final_loop_invocation_observation_v1' THEN
+  -- Only the prepared, approved continuation may enter the existing verifier.
+  SELECT c.* INTO prepared FROM reality_internal.final_loop_child_review_work_v1 c
+  JOIN reality_internal.signed_worker_actual_runs_v1 prep ON prep.run_id=c.claimant_worker_run_id
+   AND prep.status='COMPLETED' AND prep.finished_at IS NOT NULL
+  WHERE c.packet_id=packet.packet_id AND c.phase='PREPARED'
+   AND c.historical_prepare_fence->>'continuation_approval_receipt_sha256'=chain->>'approval_receipt_sha256'
+   AND (chain->>'corrective_approval_receipt_sha256' IS NULL OR c.corrective_prepare_fence->>'corrective_approval_receipt_sha256'=chain->>'corrective_approval_receipt_sha256')
+   AND c.canonical_verify_invocation_id IS NULL AND c.independent_review_receipt_sha256 IS NULL
+   AND c.canonical_prepare_invocation_id IS NOT NULL AND c.model_response_id IS NOT NULL
+   AND c.review_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c.review_body,'UTF8')),'hex')
+   AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(spine->'observations') x
+    WHERE x->>'child_work_id'=c.child_work_id AND x->>'scope_sha256'=c.scope_sha256
+     AND x->>'invocation_id'=c.canonical_prepare_invocation_id::text AND x->>'worker_run_id'=prep.run_id::text
+     AND x->>'model_artifact_recorded'='true' AND x->>'worker_completed'='true' AND x->>'replay_authorized'='false')
+   FOR UPDATE OF c;
+  IF NOT FOUND THEN
+   -- A returned known rejection cannot authorize a second preparation of
+   -- that scope. Continue an entirely different unused approved scope only.
+   IF spine->>'canonical_return_head_sha256' IS DISTINCT FROM g->>'continuity_head_sha256'
+    OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_child_review_work_v1 ch
+     WHERE ch.packet_id=packet.packet_id
+      AND reality_internal.final_loop_known_prepare_rejection_returned_v1(ch.child_work_id,packet.packet_id,spine))
+   THEN RETURN NULL;END IF;
+   candidate:=reality_internal.read_final_loop_approved_recovery_candidate_v1(a.shift_id,packet.plan_id);
+   IF candidate IS NULL OR candidate->>'approval_receipt_sha256' IS DISTINCT FROM chain->>'approval_receipt_sha256'
+    OR candidate->>'continuity_head_sha256' IS DISTINCT FROM g->>'continuity_head_sha256'
+    OR candidate->>'continuity_revision' IS DISTINCT FROM g->>'revision'
+   THEN RETURN NULL;END IF;
+  ELSE
+   IF (SELECT count(*) FROM reality_internal.final_loop_child_review_work_v1 c
+   WHERE c.packet_id=packet.packet_id AND c.phase IN ('ADMITTED','PREPARED'))<>1
+   OR spine->>'canonical_return_head_sha256' IS DISTINCT FROM g->>'continuity_head_sha256'
+   THEN RETURN NULL;END IF;
+  END IF;
+  previous_digest:=spine->>'observation_sha256';
+ ELSE RETURN NULL;END IF;
+ IF coalesce(previous_digest,'')!~'^sha256:[a-f0-9]{64}$' OR previous_digest=qualifier THEN RETURN NULL;END IF;
+ SELECT * INTO qsub FROM reality_internal.final_loop_resume_conditions_v1 sub
+ WHERE sub.shift_id=a.shift_id AND sub.owner_id=a.owner_id AND sub.original_work_id=chain->>'original_work_id'
+  AND sub.source_ref=chain->>'source_ref' AND sub.condition_kind='QUALIFIER_PROOF_CHANGED' AND sub.state='SUSPENDED'
+  AND sub.continuity_head_sha256=g->>'continuity_head_sha256' AND sub.continuity_revision=(g->>'revision')::bigint
+  AND sub.subscribed_receipt_sha256=qualifier
+ FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ UPDATE reality_internal.final_loop_resume_conditions_v1 SET subscribed_receipt_sha256=previous_digest,updated_at=pg_catalog.clock_timestamp()
+ WHERE shift_id=qsub.shift_id AND original_work_id=qsub.original_work_id AND condition_kind=qsub.condition_kind
+  AND subscribed_receipt_sha256=qualifier;
+ IF NOT FOUND THEN RAISE EXCEPTION 'BOUNDED_CONTINUATION_SUBSCRIPTION_RACE';END IF;
+ causal:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+  qsub.shift_id::text||'|'||qsub.original_work_id||'|'||qsub.continuity_head_sha256||'|'||
+  qsub.continuity_revision::text||'|'||previous_digest||'|'||qualifier,'UTF8')),'hex');
+ INSERT INTO reality_internal.final_loop_resume_events_v1(shift_id,owner_id,original_work_id,source_ref,signal_kind,
+  source_receipt_sha256,previous_receipt_sha256,event_causality_sha256,continuity_head_sha256,continuity_revision,
+  signal_next_action,release_continuation_claim_id)
+ VALUES(qsub.shift_id,qsub.owner_id,qsub.original_work_id,qsub.source_ref,'QUALIFIER_PROOF_CHANGED',
+  qualifier,previous_digest,causal,qsub.continuity_head_sha256,qsub.continuity_revision,
+  'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM',a.claim_id)
+ ON CONFLICT DO NOTHING RETURNING event_id INTO fresh;
+ IF fresh IS NULL THEN RAISE EXCEPTION 'BOUNDED_CONTINUATION_EVENT_NOT_STAGED';END IF;
+ RETURN fresh;
+END $function$
+;
+CREATE OR REPLACE FUNCTION public.reality_read_owner_final_loop_child_approvals_v1(p_owner_id uuid, p_shift_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE v_plans jsonb;
+BEGIN
+ IF current_user<>'service_role' OR p_owner_id IS NULL
+  OR p_shift_id IS NULL THEN
+  RAISE EXCEPTION 'FINAL_LOOP_CHILD_OWNER_READBACK_SERVICE_ONLY'; END IF;
+ SELECT coalesce(pg_catalog.jsonb_agg(
+  pg_catalog.jsonb_build_object(
+   'packet_id',a.packet_id,'source_ref',a.source_ref,
+   'source_manifest_sha256',a.source_manifest_sha256,
+   'parent_original_work_id',a.parent_original_work_id,
+   'approval_fingerprint',a.proposal_fingerprint,
+   'acceptance_contract_sha256',a.acceptance_contract_sha256,
+   'effect_type',a.authority_effect,
+   'file_count',p.file_count,
+   'proposed_scope_count',p.proposed_scope_count,
+   'state',a.state,
+   'approved',a.state<>'AWAITING_EXACT_OWNER_APPROVAL',
+   'recovery_qualification',q.readback->'recovery_qualification',
+   'corrective_recovery_qualification',CASE WHEN a.corrective_recovery_approval IS NULL THEN q.readback->'corrective_recovery_qualification' ELSE NULL END,
+   'corrective_recovery_approval',CASE WHEN a.corrective_recovery_approval IS NOT NULL THEN pg_catalog.jsonb_build_object(
+    'approved',a.corrective_recovery_approval->'approved',
+    'proposal_sha256',a.corrective_recovery_approval->'qualification'->>'qualification_sha256',
+    'approval_receipt_sha256',a.corrective_recovery_approval->>'approval_receipt_sha256',
+    'additional_prepare_calls',a.corrective_recovery_approval->'additional_prepare_calls',
+    'additional_verify_calls',a.corrective_recovery_approval->'additional_verify_calls',
+    'historical_invocation_replay_authorized',false) ELSE NULL END,
+   'recovery_approval',CASE WHEN a.same_obligation_recovery_approval IS NOT NULL THEN
+    pg_catalog.jsonb_build_object('approved',a.same_obligation_recovery_approval->'approved',
+     'proposal_sha256',a.same_obligation_recovery_approval->>'proposal_sha256',
+     'approval_receipt_sha256',a.same_obligation_recovery_approval->>'approval_receipt_sha256',
+     'historical_invocation_replay_authorized',false) ELSE NULL END,
+   'original_job_completed',false
+  ) ORDER BY a.created_at),'[]'::jsonb) INTO v_plans
+ FROM reality_internal.final_loop_child_approval_packets_v1 a
+ JOIN reality_internal.final_loop_pr_source_plans_v1 p
+  ON p.plan_id=a.plan_id AND p.shift_id=a.shift_id
+  AND p.owner_id=a.owner_id
+ JOIN reality_internal.governed_employee_shifts_v1 s
+  ON s.shift_id=a.shift_id AND s.owner_id=a.owner_id
+ LEFT JOIN LATERAL (SELECT CASE WHEN a.state='EFFECT_RESERVED_RECONCILE_ONLY'
+    AND EXISTS(SELECT 1 FROM reality_internal.final_loop_child_review_work_v1 c
+       JOIN reality_internal.signed_worker_actual_runs_v1 r
+        ON r.run_id=CASE WHEN c.canonical_verify_invocation_id IS NOT NULL THEN c.canonical_verify_invocation_run_id ELSE c.claimant_worker_run_id END
+       WHERE c.plan_id=a.plan_id AND c.packet_id=a.packet_id AND c.owner_id=a.owner_id AND c.shift_id=a.shift_id
+       AND c.phase<>'INDEPENDENTLY_VERIFIED' AND (c.canonical_prepare_invocation_id IS NOT NULL OR c.canonical_verify_invocation_id IS NOT NULL)
+       AND r.status IN ('COMPLETED','FAILED') AND r.finished_at IS NOT NULL)
+    THEN public.reality_read_final_loop_child_recovery_v1(a.shift_id,a.plan_id) ELSE NULL END AS readback OFFSET 0) q ON true
+ WHERE a.owner_id=p_owner_id AND a.shift_id=p_shift_id
+  AND s.closed_at IS NULL;
+ RETURN pg_catalog.jsonb_build_object(
+  'status','FINAL_LOOP_OWNER_EXACT_CHILD_APPROVALS_READ_ONLY',
+  'owner_id',p_owner_id,'shift_id',p_shift_id,
+  'packets',v_plans,'read_only',true,
+  'execution_authorized',false,'original_job_completed',false);
+END $function$
+;
+-- Use the existing event handler, not a parallel dispatch mechanism.
+DROP TRIGGER IF EXISTS final_loop_corrective_owner_approval_wake_v1 ON reality_internal.final_loop_child_approval_packets_v1;
+CREATE TRIGGER final_loop_corrective_owner_approval_wake_v1 AFTER UPDATE OF corrective_recovery_approval
+ ON reality_internal.final_loop_child_approval_packets_v1 FOR EACH ROW
+ WHEN (OLD.corrective_recovery_approval IS NULL AND NEW.corrective_recovery_approval IS NOT NULL)
+ EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
