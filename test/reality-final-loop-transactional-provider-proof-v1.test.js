@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {randomUUID,generateKeyPairSync} from 'node:crypto';
 import {createTransactionalProviderFixture} from './fixtures/reality-transactional-provider-v1.js';
 import {providerDigest,verifyIndependentProviderOutcome} from '../src/reality-final-loop-provider-outcome-proof-v1.js';
-import {reobserveIndependentProviderOutcome,verifyArchivedProviderReviewEvidence,archiveClaimedProviderReviewEvidence} from '../src/reality-shift-continuity-independent-review-v1.js';
+import {reobserveIndependentProviderOutcome,verifyArchivedProviderReviewEvidence,archiveClaimedProviderReviewEvidence,advanceOneShiftContinuityIndependentReview} from '../src/reality-shift-continuity-independent-review-v1.js';
 const payload='isolated authorized effect';
 const createScope=()=>({provider_id:'isolated-transactional',owner_id:randomUUID(),shift_id:randomUUID(),
  original_work_id:'work:'+randomUUID().replaceAll('-',''),reservation_receipt_sha256:providerDigest('reservation'),
@@ -236,5 +236,57 @@ test('existing reviewer archives signed evidence only against exact typed claim 
    assert.equal(blocked.status,'SIGNED_PROVIDER_REVIEW_ARCHIVE_UNVERIFIED');noAuthority(blocked);
   }
   assert.equal(calls,1);
+ });
+});
+
+test('existing signed reviewer selects provider readback from typed claim without GitHub or execution',async t=>{
+ const scope=createScope(),project='a'.repeat(20),publisherWorkerRunId=randomUUID(),reviewWorkerRunId=randomUUID(),
+  investigationReceiptSha256=providerDigest('recorded investigation');
+ await withFixture(t,{scopes:[scope]},async f=>{
+  assert.equal((await publish(f,scope)).status,200);
+  const known=await review(f,scope);
+  const claim={status:'SIGNED_CONTINUITY_PROVIDER_REVIEW_CLAIMED',incident_id:randomUUID(),claim_id:randomUUID(),
+   event_id:randomUUID(),owner_id:scope.owner_id,shift_id:scope.shift_id,original_work_id:scope.original_work_id,
+   publisher_worker_run_id:publisherWorkerRunId,worker_run_id:reviewWorkerRunId,
+   reviewer:'Independent',reviewer_function_id:'independent',provider_scope:scope,
+   source_ref:'connector:'+scope.provider_id+':'+scope.effect_id,continuity_head_sha256:providerDigest('head'),continuity_revision:7,
+   investigation_receipt_sha256:investigationReceiptSha256,provider_key_sha256:known.provider_key_sha256,
+   execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,
+   installation_authorized:false,original_job_completed:false,production_changed:false};
+  const origin='https://fixture.example.invalid';
+  const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+   REALITY_TRANSACTIONAL_PROVIDER_TRANSPORT_ENABLED:'true',REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:project,
+   REALITY_RELEASE_CONTROL_DB_PROJECT_REF:project,REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
+   REALITY_TRANSACTIONAL_PROVIDER_ID:scope.provider_id,REALITY_TRANSACTIONAL_PROVIDER_PUBLIC_KEY_PEM:f.publicKey,
+   REALITY_TRANSACTIONAL_PROVIDER_ORIGIN:origin,REALITY_TRANSACTIONAL_PROVIDER_INSPECT_TOKEN:f.credentials.inspect};
+  let reads=0,archives=0;
+  const args={db:{strictSecrets:true,secretKey:'fixture-not-live',project},env,shiftId:scope.shift_id,
+   workerRunId:reviewWorkerRunId,reviewEventId:claim.event_id,
+   rolesBuilder:()=>({roles:[{employee_name:'Independent',function_id:'independent'}]}),
+   readSource:async()=>{throw Error('NO_GITHUB_PATH_PERMITTED')},
+   fetchImpl:async(url,options)=>{
+    reads++;assert.equal(url,origin+'/inspect');assert.equal(options.redirect,'error');
+    return fetch(f.url+'/inspect',options);
+   },
+   call:async(_db,name,p)=>{
+    if(name==='reality_claim_shift_continuity_independent_review_v1'){
+     assert.equal(p.p_event_id,claim.event_id);return claim;
+    }
+    assert.equal(name,'reality_record_claimed_provider_review_evidence_v1');archives++;
+    assert.equal(p.p_claim_id,claim.claim_id);
+    return {status:'SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED',
+     incident_id:p.p_incident_id,claim_id:p.p_claim_id,event_id:p.p_event_id,worker_run_id:p.p_worker_run_id,
+     provider_observation_evidence_sha256:providerDigest(JSON.stringify(p.p_evidence)),provider_observation_evidence:p.p_evidence,
+     provider_outcome_verified:false,provider_nonexecution_verified:false,execution_authorized:false,
+     replay_authorized:false,new_attempt_authorized:false,original_job_completed:false,installation_authorized:false,production_changed:false};
+   }};
+  const result=await advanceOneShiftContinuityIndependentReview(args);
+  assert.equal(result.status,'SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED');noAuthority(result);
+  assert.equal(result.provider_outcome_verified,false);assert.equal(reads,2);assert.equal(archives,1);
+  const wrong=await advanceOneShiftContinuityIndependentReview({...args,env:{...env,REALITY_TRANSACTIONAL_PROVIDER_PUBLIC_KEY_PEM:generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'})}});
+  assert.equal(wrong.status,'SIGNED_PROVIDER_REVIEW_OBSERVATION_UNAVAILABLE');assert.equal(reads,2);assert.equal(archives,1);
+  const missing=await advanceOneShiftContinuityIndependentReview({...args,fetchImpl:async()=>{throw Error('TRANSPORT_DROP')}});
+  assert.equal(missing.status,'SIGNED_PROVIDER_REVIEW_OUTCOME_UNRESOLVED');
+  assert.equal(missing.replay_authorized,false);assert.equal(archives,1);
  });
 });
