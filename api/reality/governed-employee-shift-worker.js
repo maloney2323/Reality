@@ -192,7 +192,7 @@ import {executeOneRegisteredMaintenanceAction}
  from '../../src/reality-signed-maintenance-source-requalification-executor-v1.js';
 import {executeOneRegisteredMaintenanceCiWake}
  from '../../src/reality-signed-maintenance-case-ci-executor-v1.js';
-import {planGovernedCapabilitiesFromOwnerReceipts,
+import {validateUniverseAdmissionInventory,planGovernedCapabilitiesFromOwnerReceipts,
  planCategorizedContinuityRecovery,invokeOneRegisteredSignedCapability,
  selectRegisteredSignedEventCapability,boundedRegisteredCapabilityCheckpoint,
  selectClaimedEvidenceCapability,selectEngineeringDispatchScope,selectCorrectiveCiCapability}
@@ -720,6 +720,14 @@ export default async function handler(req,res){
       model_execution_authorized:false,owner_approval_granted:false,
       new_original_admitted:false,new_shift_started:false,
       installation_authorized:false,production_changed:false};
+  // Same signed run and existing source ledger; do not invent a second
+  // admission queue or interpret a missing budget/goal as authority.
+  const universeAdmissionInventory=continuityQualificationRoutes.status===
+   'CONTINUITY_QUALIFICATION_ROUTES_RECONCILED'?
+   await shiftRpc(db,'reality_read_signed_universe_admission_inventory_v1',
+    {p_worker_run_id:actualWorkerRunId},{timeoutMs:5000})
+    .then(r=>validateUniverseAdmissionInventory(r,{workerRunId:actualWorkerRunId}))
+    .catch(()=>null):null;
   // PRE-EFFECT BOUNDARY: after Reality's actual continuous intake and
   // qualifier, but BEFORE its business/maintenance executors and models.
   // Consume the EXISTING Continuity root and independent qualifier/verifier
@@ -4627,6 +4635,7 @@ export default async function handler(req,res){
     actual_worker_completion_receipt:completedPulse,
     continuous_qualification_inbox:continuousQualificationInbox,
     continuity_qualification_routes:continuityQualificationRoutes,
+    universe_admission_inventory:universeAdmissionInventory,
     exact_approved_business_effect_handoff:exactApprovedBusinessEffectHandoff,
     automatic_work_supervisor:automaticWorkSupervisor,
     automatic_work_supervisor_status:automaticWorkSupervisorStatus,

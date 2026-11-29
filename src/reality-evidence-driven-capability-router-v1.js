@@ -619,7 +619,7 @@ export function planUniverseOriginalAdmission({readback,registeredActionKeys=[],
      c.continuity_head_sha256!==r.continuity_head_sha256||
      c.continuity_revision!==r.continuity_revision||
      !identity(c.source_event_id)||seen.get(c.source_event_id)!==1||
-     !safeRef(c.source_ref)||!hash(c.source_epoch_sha256)||
+     !isUniverseAdmissionSourceRef(c.source_ref)||!hash(c.source_epoch_sha256)||
      !hash(c.objective_sha256)||!hash(c.scope_sha256)||
      !hash(c.qualification_receipt_sha256))
    return d('SOURCE_OR_CONTINUITY_BINDING_UNVERIFIED');
@@ -661,4 +661,32 @@ export function planUniverseOriginalAdmission({readback,registeredActionKeys=[],
  });
  return out('UNIVERSE_ADMISSION_DECISIONS_READ_ONLY',{
   owner_id:r.owner_id,shift_id:r.shift_id,decisions:Object.freeze(decisions)});
+}
+
+// Admission source identity is not a callable endpoint. Connector and saved
+// Chat references must be canonical IDs; never accept a provider URL to invoke.
+export function isUniverseAdmissionSourceRef(value){
+ return typeof value==='string'&&(safeRef(value)||
+  /^connector:[a-z][a-z0-9_-]{2,63}:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value)||
+  /^supabase:reality_chat_messages:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value));
+}
+export function validateUniverseAdmissionInventory(r,{ownerId=null,workerRunId=null}={}){
+ if(!r||r.status!=='OWNER_UNIVERSE_ADMISSION_INVENTORY_READ_ONLY'||
+    !UUID.test(r.owner_id||'')||(ownerId!==null&&r.owner_id!==ownerId)||
+    (workerRunId!==null&&r.worker_run_id!==workerRunId)||
+    (r.shift_id!==null&&!UUID.test(r.shift_id||''))||
+    r.read_only!==true||r.original_job_admitted!==false||
+    r.owner_approval_granted!==false||r.warrant_granted!==false||
+    r.execution_authorized!==false||r.installation_authorized!==false||
+    r.production_changed!==false||r.budget_reservation_verified!==false||
+    r.canonical_admission_contract_complete!==false||
+    !Number.isSafeInteger(r.observed_at_ms)||!Array.isArray(r.items)||r.items.length>60||
+    !['route_count','unlinked_nonterminal_count','current_independent_source_review_count',
+      'exact_business_warrant_gap_count','linked_independent_settlement_count','active_shift_count']
+      .every(k=>Number.isSafeInteger(r[k])&&r[k]>=0)||
+    r.items.some(i=>!i||typeof i.intake_family!=='string'||typeof i.intake_key!=='string'||
+      !KEY.test(i.next_admission_gate||'')||i.execution_authorized!==false||
+      i.approval_ready!==false))
+  throw Error('UNIVERSE_ADMISSION_INVENTORY_UNVERIFIED');
+ return r;
 }
