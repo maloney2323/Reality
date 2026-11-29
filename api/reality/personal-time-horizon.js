@@ -7,6 +7,7 @@ import {shiftDatabase,shiftRpc,assertShiftReadback}
 import {projectOwnerFinalLoopTimeReadback,
  projectFinalLoopOwnerReviewedRecoveryGuidance}
  from '../../src/reality-final-loop-owner-time-bridge-v1.js';
+import {projectRealityFinalLoopExecutiveBrief} from '../../src/reality-final-loop-executive-brief-v1.js';
 import {projectFinalLoopUniverseFeedback}
  from '../../src/reality-final-loop-universe-feedback-v1.js';
 import {inspectFinalLoopGovernedEngineering}
@@ -453,9 +454,13 @@ export async function readOwnerTimeHorizonEvidence({
       finalLoopSharedContinuityGuard:null
    });
    if(finalLoopUniverseFeedback.status===
-      'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY')
+      'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'){
+    const executive=finalLoopUniverseFeedback.shared_continuity_guard_crosschecked===true?
+     projectRealityFinalLoopExecutiveBrief({timeHorizon:finalLoopOwner.time_horizon,
+      sharedContinuityGuard:finalLoopSharedContinuityGuard}):finalLoopOwner.executive;
     finalLoopOwner=Object.freeze({...finalLoopOwner,
-     universe_feedback:finalLoopUniverseFeedback});
+     executive,universe_feedback:finalLoopUniverseFeedback});
+   }
   }
 
   // Same original-work service-role maintenance reader already installed

@@ -69,7 +69,7 @@ export function projectRealityFinalLoopExecutiveBrief({
  );
  if(!allowedSupervisor)
   return wrap('EXECUTIVE_SUPERVISOR_SCOPE_CONTRADICTS_FINAL_LOOP');
- const sources=new Set(),items=[];
+ const sources=new Set(),items=[],terminal=new Set();
  for(const item of p.obligations){
   if(!STATES.has(item?.decision)||
      typeof item?.source_ref!=='string'||sources.has(item.source_ref)||
@@ -90,6 +90,12 @@ export function projectRealityFinalLoopExecutiveBrief({
     (s.original_work_id||null)===(item.original_work_id||null)&&
     s.creates_job===false&&s.approved_installation===false))
    return wrap('EXECUTIVE_SUPERVISOR_SOURCE_MISMATCH');
+  const proof=sharedContinuityGuard?.handoffs.find(h=>h.source_ref===item.source_ref&&h.original_work_id===item.original_work_id);
+  if(proof?.universe_return_verified===true){
+   if(item.original_work_id===null||proof.independent_original_outcome_verified!==true||proof.qualifier_digest_verified!==true)
+    return wrap('EXECUTIVE_SHARED_CONTINUITY_VERIFIER_DRIFT_FENCED');
+   terminal.add(item.source_ref);
+  }
   items.push(Object.freeze({
    source_ref:item.source_ref,original_work_id:item.original_work_id,
    source_phase:item.source_phase??null,
@@ -108,23 +114,27 @@ export function projectRealityFinalLoopExecutiveBrief({
  }
  if(timeHorizon.future.preparations.length!==items.length)
   return wrap('EXECUTIVE_FUTURE_SCOPE_CONTRADICTS_PRESENT');
+ const futureSources=new Set();
  for(const future of timeHorizon.future.preparations){
-  if(future?.automatically_executable!==false||
+  if(futureSources.has(future?.source_ref)||future?.automatically_executable!==false||
      future?.expected_outcome_verified!==false||
      !items.some(x=>x.source_ref===future.source_ref&&
       x.original_work_id===future.original_work_id&&
       x.engine_decision===future.basis_decision&&
       x.required_next_evidence_action===future.proposed_next_action))
    return wrap('EXECUTIVE_PREDICTION_CANNOT_AUTHORIZE_NEW_WORK');
+  futureSources.add(future.source_ref);
  }
- items.sort((a,b)=>a.priority_band-b.priority_band||
+ const actionable=items.filter(item=>!terminal.has(item.source_ref));
+ actionable.sort((a,b)=>a.priority_band-b.priority_band||
   a.source_ref.localeCompare(b.source_ref));
- const primary=items[0]||null;
+ const primary=actionable[0]||null;
  const past=timeHorizon.past;
  return wrap('EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY',{
   owner_id:p.owner_id,shift_id:p.shift_id,
-  priority_count:items.length,
-  priority_items:Object.freeze(items),
+  priority_count:actionable.length,
+  priority_items:Object.freeze(actionable),
+  verified_terminal_excluded_count:terminal.size,
   primary_attention:primary,
   past_independent_receipt_count:
    past?.status==='INDEPENDENT_PAST_VERIFIED'?
@@ -132,6 +142,7 @@ export function projectRealityFinalLoopExecutiveBrief({
   historical_receipt_proof_available:
    past?.status==='INDEPENDENT_PAST_VERIFIED',
   future_preparation_count:timeHorizon.future.preparations.length,
+  actionable_future_preparation_count:actionable.length,
   priority_native_diagnostic:primary?.native_next_governed_action||null,
   priority_native_diagnostic_authorizes_nothing:true,
   existing_supervisor_cross_checked:supervisor!==null,

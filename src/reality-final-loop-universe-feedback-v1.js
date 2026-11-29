@@ -160,6 +160,7 @@ export function projectFinalLoopUniverseFeedback({
     recoveryGuidance.original_job_completed===false&&
     recoveryGuidance.future?.automatically_executable===false&&
     ACTION.test(recoveryGuidance.future?.next_governed_action||'')&&
+    !byWork.get(recoveryGuidance.original_work_id)?.original_job_completed&&
     i.obligations.some(o=>o.original_work_id===recoveryGuidance.original_work_id&&
       o.source_ref===recoveryGuidance.source_ref))
   recovery={original_work_id:recoveryGuidance.original_work_id,

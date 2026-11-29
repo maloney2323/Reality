@@ -254,3 +254,12 @@ test('newly acknowledged atomic checkpoint defers Universe and executive publica
  assert.match(section,/if\(finalLoopEvidenceCheckpoint\?\.evidence_checkpoint_acknowledged!==true\)\{[\s\S]*?const universeReturnView=await requireFreshFinalLoopContinuity\(\)/);
  assert.match(section,/\}else\{\s*finalLoopUniverseFeedback=\{\s*status:'FINAL_LOOP_UNIVERSE_CHECKPOINT_REBOUND_NEXT_WAKE_REQUIRED'/);
 });
+
+test('terminal independent Universe outcome supersedes stale recovery guidance and returns attention to the next unfinished source',()=>{
+ const guidance={status:'FINAL_LOOP_OWNER_CANONICAL_RECOVERY_GUIDANCE_READY',owner_id:owner,shift_id:shift,
+  continuity_head_sha256:hash('1'),read_only:true,recovery_verified:false,original_job_completed:false,
+  original_work_id:work,source_ref:pr307,future:{next_governed_action:'PREPARE_EXACT_SOURCE_BOUND_OWNER_APPROVAL_PACKET',automatically_executable:false}};
+ const r=feedback({canonicalView:view,parentOutcomes:outcomes([verified]),recoveryGuidance:guidance});
+ assert.equal(r.verified_parent_count,1);assert.equal(r.next_attention.source_ref,pr308);
+ assert.equal(r.next_attention.original_work_id,null);assert.equal(r.action_dispatched,false);
+});

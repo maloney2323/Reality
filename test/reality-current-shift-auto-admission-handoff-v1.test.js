@@ -128,3 +128,14 @@ test('worker calls the independent service-only bridge under exact existing shif
  assert.match(db,/on conflict\(shift_id,issue_number\) do nothing/);
  assert.doesNotMatch(s,/authorize_employee_completion_shift_v1\(/);
 });
+
+// The frozen #185 case remains exact; a genuine smaller signed source batch must not be excluded.
+test('historical independently pinned repair can be admitted in a single-source shift without changing proof',async()=>{
+ const p=provider();let count=0;
+ const r=await admitCurrentShiftInvestigatedSourceWithFrozenProof({db:{strictSecrets:true,project:'hvkfreoagbrphwghjajw'},
+  graph:{...graph,jobs:[graph.jobs[0]]},investigations:receipts,env,fetchImpl:p.fetchImpl,
+  callRpc:async(_db,name,args)=>{count++;assert.equal(name,'reality_admit_current_shift_verified_repair_v1');assert.equal(args.p_source_ref,source);
+   return {status:'EXACT_OWNER_SHIFT_REPAIR_ORIGINAL_ADMITTED',shift_id:shift,owner_id:owner,source_ref:source,
+    original_work_id:'work:'+'c'.repeat(32),original_job_completed:false,installation_authorized:false,production_changed:false};}});
+ assert.equal(count,1);assert.equal(r.original_job_admitted,true);
+});

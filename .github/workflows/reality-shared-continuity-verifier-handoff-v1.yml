@@ -243,6 +243,7 @@ jobs:
           node --check api/reality/personal-continuous-qualification.js
           node --check reality-chat-continuous-qualification-v1.js
           node --test test/reality-final-loop-executive-brief-v1.test.js
+          node --test test/reality-current-shift-auto-admission-handoff-v1.test.js
 
       - name: Execute genuine historical RED and corrected GREEN for source-bound technical blocker
         env:
@@ -333,3 +334,6 @@ jobs:
 
           createdb reality_universe_admission_inventory_smoke
           PGDATABASE=reality_universe_admission_inventory_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-universe-admission-inventory-v1.sql
+
+          createdb reality_native_pr_admission_continuation_smoke
+          PGDATABASE=reality_native_pr_admission_continuation_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-native-pr-admission-continuation-v1.sql
