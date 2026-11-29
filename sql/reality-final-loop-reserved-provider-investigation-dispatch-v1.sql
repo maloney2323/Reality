@@ -972,4 +972,69 @@ END $function$
 ;
 REVOKE ALL ON FUNCTION public.reality_observe_final_loop_suspension_investigation_v1(uuid,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_observe_final_loop_suspension_investigation_v1(uuid,uuid,uuid,uuid,text) TO service_role;
+CREATE OR REPLACE FUNCTION reality_internal.watch_governed_wake_outbox_v1()
+ RETURNS text
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE stalled reality_internal.governed_execution_wake_outbox_v1%rowtype;
+        count_stalled integer:=0;
+BEGIN
+ -- Existing watchdog observes only expired reserved-provider worker leases.
+ -- No provider mutation or new scheduled execution is introduced.
+ BEGIN
+  PERFORM reality_internal.reconcile_expired_provider_worker_v1(
+   l.claim_id,l.claimed_at,l.lease_expires_at,l.released_at)
+  FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+  WHERE l.worker_key='preview-governed-employee-shift-worker'
+   AND l.released_at IS NULL AND l.lease_expires_at<=pg_catalog.clock_timestamp()
+  FOR UPDATE OF l SKIP LOCKED;
+ EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'EXPIRED_PROVIDER_RESERVATION_RECONCILIATION_PENDING';
+ END;
+ -- The existing watchdog may requalify a durable evidence demand after
+ -- expiry. It never issues a provider operation or resets a consumed event.
+ BEGIN
+  PERFORM reality_internal.notify_final_loop_governed_trigger_v1(d.shift_id)
+  FROM (SELECT DISTINCT i.shift_id FROM reality_internal.owner_shift_continuity_incidents_v1 i
+   WHERE i.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
+    AND i.source_evidence->>'blocker_code'='FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED'
+    AND i.phase IN ('DETECTED','INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF')
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1 r WHERE r.incident_id=i.incident_id)
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+     WHERE l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+     AND l.lease_expires_at>pg_catalog.clock_timestamp())) d;
+ EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'RESERVED_PROVIDER_INVESTIGATION_WAKE_PENDING_DURABLE_EVIDENCE_RETAINED';
+ END;
+ FOR stalled IN SELECT * FROM reality_internal.governed_execution_wake_outbox_v1
+ WHERE wake_state IN ('WORKER_ALIVE','GOVERNANCE_READY','EXECUTING')
+   AND dispatch_lease_expires_at<clock_timestamp()
+ FOR UPDATE SKIP LOCKED LOOP
+  UPDATE reality_internal.governed_execution_wake_outbox_v1
+  SET wake_state='ESCALATED',updated_at=clock_timestamp()
+  WHERE approval_id=stalled.approval_id;
+  INSERT INTO reality_internal.governed_execution_wake_events_v1
+   (approval_id,dispatch_fence,wake_state,detail)
+  VALUES(stalled.approval_id,stalled.dispatch_fence,'ESCALATED',
+   jsonb_build_object('reason','SIGNED_WORKER_STALLED_EFFECTS_UNKNOWN',
+    'automatic_execution_retry',false));
+  count_stalled:=count_stalled+1;
+ END LOOP;
+ IF EXISTS (SELECT 1 FROM reality_internal.governed_execution_wake_outbox_v1
+   WHERE (wake_state IN ('WAKE_PENDING','RETRY_PENDING')
+      AND next_attempt_at<=now())
+    OR (wake_state IN ('DISPATCH_CLAIMED','DISPATCH_ACCEPTED')
+      AND dispatch_lease_expires_at<=now())) THEN
+  BEGIN
+   PERFORM reality_internal.send_governed_wake_hint_v1('watchdog');
+  EXCEPTION WHEN OTHERS THEN
+   RAISE WARNING 'REALITY_WAKE_WATCHDOG_NOTIFICATION_FAILED_RETRY_PERSISTED';
+  END;
+  RETURN 'WAKE_HINT_REQUESTED_STALLED_'||count_stalled;
+ END IF;
+ IF count_stalled>0 THEN RETURN 'STALE_WORKERS_ESCALATED_'||count_stalled; END IF;
+ RETURN 'NO_WAKE_DUE';
+END $function$
+;
 COMMIT;
