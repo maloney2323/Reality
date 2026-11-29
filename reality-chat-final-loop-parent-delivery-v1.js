@@ -6,8 +6,8 @@
  'use strict';
  if(!/^\/chat\/?$/.test(location.pathname))return;
  const auth=document.getElementById('privateReady');
- const panel=document.getElementById('realityChatPanelWork');
- if(!auth||!panel||document.getElementById('realityFinalLoopParentDelivery'))return;
+ const composer=document.getElementById('realityChatComposer');
+ if(!auth||!composer||document.getElementById('realityFinalLoopParentDelivery'))return;
  const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
  const HASH=/^sha256:[a-f0-9]{64}$/;
  const SHA=/^[a-f0-9]{40}$/;
@@ -44,7 +44,10 @@
  status.setAttribute('aria-live','polite');
  actions.append(approve,refresh);
  card.append(title,heading,desc,preview,warning,actions,status);
- panel.prepend(card);
+ composer.parentNode.insertBefore(card,composer);
+ card.style.flexShrink='0';
+ card.style.maxHeight='min(36vh,320px)';
+ card.style.overflowY='auto';
  let selected=null,busy=false,uncertain=false;
  function valid(p){
   return p&&UUID.test(p.delivery_id||'')&&
@@ -80,25 +83,26 @@
   return matches[0]?.shift_id||null;
  }
  async function readPackets(shiftId){
-  const r=await fetch(API+'?shift_id='+encodeURIComponent(shiftId),{
+  const r=await fetch(API+(shiftId?'?shift_id='+encodeURIComponent(shiftId):''),{
    cache:'no-store',credentials:'same-origin',
    signal:AbortSignal.timeout(16000)
   });
   const x=await r.json().catch(()=>null);
-  if(!r.ok||x?.ok!==true||x.owner_scope_verified!==true||
+  if(!shiftId&&r.status===400&&x?.error==='FINAL_LOOP_EXACT_PARENT_SHIFT_REQUIRED')return null;
+  if(!r.ok||x?.ok!==true||!UUID.test(x.shift_id||'')||(shiftId&&x.shift_id!==shiftId)||x.owner_scope_verified!==true||
    x.read_only!==true||x.publication_authorized!==false||
    !Array.isArray(x.deliveries)||x.deliveries.length>12||
    !x.deliveries.every(valid))
    throw Error('PARENT_PUBLICATION_RECEIPTS_UNVERIFIED');
-  return x.deliveries.map(p=>({...p,publication_ready:x.publication_ready!==false}));
+  return {shift_id:x.shift_id,deliveries:x.deliveries.map(p=>({...p,publication_ready:x.publication_ready===true}))};
  }
  async function reload({explicit=false}={}){
   if(!signed()||busy)return;
   busy=true;approve.disabled=true;refresh.disabled=true;
   try{
-   const id=await currentShift();
-   if(!id){selected=null;card.hidden=true;return;}
-   const all=await readPackets(id);
+   let read=await readPackets(null);
+   if(read===null){const id=await currentShift();if(!id){selected=null;card.hidden=true;return;}read=await readPackets(id);}
+   const id=read.shift_id,all=read.deliveries;
    const pending=all.filter(p=>p.status==='AWAITING_EXACT_PUBLICATION_APPROVAL'&&
     p.publication_approved===false&&p.original_job_completed===false);
    if(explicit)uncertain=false;
@@ -118,8 +122,9 @@
     p.publication_ready?'No external publication has been authorized by this card yet.':'The exact review is available, but the preview publication capability is not connected.';
    card.hidden=false;approve.disabled=uncertain||!p.publication_ready;
   }catch{
-   if(selected){card.hidden=false;
-    status.textContent='Current source or approval state is unavailable; no action was taken.';}
+   card.hidden=false;
+   heading.textContent='Reality · publication decision';
+   status.textContent='Current source or approval state is unavailable; no action was taken.';
    approve.disabled=true;
   }finally{busy=false;refresh.disabled=false;}
  }
@@ -129,7 +134,7 @@
   const exact=selected;
   status.textContent='Checking the exact publication packet…';
   try{
-   const all=await readPackets(exact.shift_id);
+   const {deliveries:all}=await readPackets(exact.shift_id);
    const current=all.find(x=>x.delivery_id===exact.delivery_id);
    if(!current||current.status!=='AWAITING_EXACT_PUBLICATION_APPROVAL'||
     current.publication_approved!==false||current.publication_ready!==true||current.delivery_body!==exact.delivery_body||
@@ -159,7 +164,7 @@
     x.production_changed!==false)
     throw Error('OWNER_PUBLICATION_APPROVAL_NOT_RECEIPTED');
    uncertain=true;
-   const read=await readPackets(exact.shift_id);
+   const {deliveries:read}=await readPackets(exact.shift_id);
    if(!read.some(p=>p.delivery_id===exact.delivery_id&&
     p.status!=='AWAITING_EXACT_PUBLICATION_APPROVAL'&&
     p.publication_approved===true))
