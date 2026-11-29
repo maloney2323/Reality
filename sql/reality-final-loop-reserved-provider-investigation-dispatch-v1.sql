@@ -11,6 +11,27 @@ ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD CONSTRAINT final_lo
  CHECK(signal_kind IN ('QUALIFIER_PROOF_CHANGED','INDEPENDENT_FROZEN_CI_RECEIPT','VERIFIED_SUSPENSION_INVESTIGATION',
  'VERIFIED_INVESTIGATION_REVIEW','VERIFIED_REVIEW_TECHNICAL_EVIDENCE','VERIFIED_RESERVED_PROVIDER_INVESTIGATION'));
 
+-- Preserve the existing GitHub source predicate; accept a connector source
+-- only for the two typed evidence-only continuation stages.
+ALTER TABLE reality_internal.final_loop_resume_conditions_v1 DROP CONSTRAINT final_loop_resume_conditions_v1_source_ref_check;
+ALTER TABLE reality_internal.final_loop_resume_conditions_v1 ADD CONSTRAINT final_loop_resume_conditions_v1_source_ref_check CHECK (
+ source_ref~'^https://github[.]com/[^/]+/[^/]+/(pull|issues)/[1-9][0-9]*$'
+ OR (source_ref~'^connector:[a-z][a-z0-9_-]{2,63}:[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$'
+ AND ((condition_kind='VERIFIED_RESERVED_PROVIDER_INVESTIGATION' AND next_qualified_action='INVESTIGATE_RESERVED_PROVIDER_OUTCOME_NO_REPLAY')
+ OR (condition_kind='VERIFIED_INVESTIGATION_REVIEW' AND next_qualified_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'))));
+-- The existing release/revision unique index continues to gate legacy
+-- dispatch. Evidence-only provider investigation has its own once-per-receipt
+-- identity, like the existing independent review event.
+DROP INDEX reality_internal.final_loop_release_continuation_once_v1;
+CREATE UNIQUE INDEX final_loop_release_continuation_once_v1
+ ON reality_internal.final_loop_resume_events_v1(release_continuation_claim_id,continuity_revision)
+ WHERE release_continuation_claim_id IS NOT NULL AND ledger_return_condition_sha256 IS NULL
+ AND parent_continuation_stage IS NULL
+ AND signal_kind NOT IN ('VERIFIED_INVESTIGATION_REVIEW','VERIFIED_REVIEW_TECHNICAL_EVIDENCE','VERIFIED_RESERVED_PROVIDER_INVESTIGATION')
+ AND NOT (signal_kind='VERIFIED_SUSPENSION_INVESTIGATION' AND state='SHADOW_STALE');
+CREATE UNIQUE INDEX final_loop_reserved_provider_investigation_once_v1
+ ON reality_internal.final_loop_resume_events_v1(shift_id,original_work_id,source_receipt_sha256)
+ WHERE signal_kind='VERIFIED_RESERVED_PROVIDER_INVESTIGATION';
 -- A distinct review requires the actual returned investigation and a
 -- completed signed worker whose lease is no longer active.
 CREATE OR REPLACE FUNCTION reality_internal.read_final_loop_verified_provider_investigation_v1(
