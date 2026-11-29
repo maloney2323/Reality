@@ -1,11 +1,63 @@
 -- Extend the same scheduled qualifier. Apply after connector Continuity qualification.
 BEGIN;
+CREATE OR REPLACE FUNCTION reality_internal.reconcile_connector_qualification_proofs_v1(p_shift_id uuid)
+ RETURNS integer LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $$
+DECLARE v_connector_changed integer:=0;
+BEGIN
+ IF current_user<>'postgres' THEN RAISE EXCEPTION 'QUALIFIER_RECONCILIATION_SCHEDULED_POSTGRES_ONLY'; END IF;
+  -- The existing qualifier writes only readback-derived connector proof.
+  -- Do not create a route, a work event, an approval or a dispatch claim.
+  with active_shifts as materialized (
+   select s.shift_id,s.owner_id
+   from reality_internal.governed_employee_shifts_v1 s
+   join reality_internal.governed_employee_completion_warrants_v1 w
+    on w.shift_id=s.shift_id and w.owner_id=s.owner_id and w.plan_fingerprint=s.plan_fingerprint
+   where (p_shift_id is null or s.shift_id=p_shift_id)
+    and s.authorized_at is not null and s.closed_at is null
+    and s.planned_start_at<=pg_catalog.clock_timestamp() and s.planned_end_at>pg_catalog.clock_timestamp()
+    and s.status in ('RUNNING','AWAITING_EXACT_ORIGINAL_WORK')
+    and w.state='ACTIVE' and w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS'
+    and exists(select 1 from reality_internal.governed_employee_shift_steps_v1 st
+      where st.shift_id=s.shift_id and st.source_ref LIKE 'connector:%')
+  ), envelopes as materialized (
+    select a.*,public.reality_read_current_final_loop_proof_envelope_v1(a.shift_id) envelope
+    from active_shifts a
+  ), candidates as materialized (
+    select e.owner_id,e.shift_id,j.value job,
+     reality_internal.read_connector_continuity_qualification_v1(e.owner_id,e.shift_id,
+       (e.envelope->>'continuity_root_id')::uuid,e.envelope->>'continuity_head_sha256',
+       (e.envelope->>'revision')::bigint,j.value) snapshot
+    from envelopes e
+    cross join lateral pg_catalog.jsonb_array_elements(
+      case when pg_catalog.jsonb_typeof(e.envelope->'jobs')='array' then e.envelope->'jobs' else '[]'::jsonb end) j(value)
+    where e.envelope->>'status'='FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING'
+     and e.envelope->>'owner_id'=e.owner_id::text and e.envelope->>'shift_id'=e.shift_id::text
+     and e.envelope->>'execution_authorized'='false'
+     and j.value->>'original_kind'='REAL_REGISTERED_BUSINESS_ORIGINAL'
+  ), signed as (
+    select c.*,'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c.snapshot::text,'UTF8')),'hex') receipt_hash
+    from candidates c where c.snapshot is not null
+  )
+  update reality_internal.owner_continuity_qualification_routes_v1 r
+  set reconciliation_snapshot=s.snapshot,reconciliation_receipt_sha256=s.receipt_hash,
+      reconciliation_next_action=s.snapshot->>'next_action',reconciliation_checked_at=pg_catalog.clock_timestamp()
+  from signed s
+  where r.owner_id=s.owner_id and r.original_work_id=s.job->>'original_work_id'
+   and r.source_ref=s.job->>'source_ref'
+   and (r.reconciliation_receipt_sha256 is distinct from s.receipt_hash
+    or r.reconciliation_checked_at is null
+    or r.reconciliation_checked_at<pg_catalog.clock_timestamp()-interval '10 minutes');
+  GET DIAGNOSTICS v_connector_changed=ROW_COUNT;
+  RETURN v_connector_changed;
+
+END $$;
+REVOKE ALL ON FUNCTION reality_internal.reconcile_connector_qualification_proofs_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 CREATE OR REPLACE FUNCTION reality_internal.reconcile_current_qualification_proofs_v1(p_shift_id uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
  SET search_path TO ''
 AS $function$
-declare v_seen integer:=0; v_changed integer:=0; v_connector_changed integer:=0;
+declare v_seen integer:=0; v_changed integer:=0;
 begin
   if current_user <> 'postgres' then
     raise exception 'QUALIFIER_RECONCILIATION_SCHEDULED_POSTGRES_ONLY';
@@ -299,50 +351,7 @@ begin
     returning r.owner_id,r.reconciliation_receipt_sha256,r.reconciliation_next_action
   ) select count(*)::integer into v_changed from changed;
 
-  -- The existing qualifier writes only readback-derived connector proof.
-  -- Do not create a route, a work event, an approval or a dispatch claim.
-  with active_shifts as materialized (
-   select s.shift_id,s.owner_id
-   from reality_internal.governed_employee_shifts_v1 s
-   join reality_internal.governed_employee_completion_warrants_v1 w
-    on w.shift_id=s.shift_id and w.owner_id=s.owner_id and w.plan_fingerprint=s.plan_fingerprint
-   where (p_shift_id is null or s.shift_id=p_shift_id)
-    and s.authorized_at is not null and s.closed_at is null
-    and s.planned_start_at<=pg_catalog.clock_timestamp() and s.planned_end_at>pg_catalog.clock_timestamp()
-    and s.status in ('RUNNING','AWAITING_EXACT_ORIGINAL_WORK')
-    and w.state='ACTIVE' and w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS'
-    and exists(select 1 from reality_internal.governed_employee_shift_steps_v1 st
-      where st.shift_id=s.shift_id and st.source_ref LIKE 'connector:%')
-  ), envelopes as materialized (
-    select a.*,public.reality_read_current_final_loop_proof_envelope_v1(a.shift_id) envelope
-    from active_shifts a
-  ), candidates as materialized (
-    select e.owner_id,e.shift_id,j.value job,
-     reality_internal.read_connector_continuity_qualification_v1(e.owner_id,e.shift_id,
-       (e.envelope->>'continuity_root_id')::uuid,e.envelope->>'continuity_head_sha256',
-       (e.envelope->>'revision')::bigint,j.value) snapshot
-    from envelopes e
-    cross join lateral pg_catalog.jsonb_array_elements(
-      case when pg_catalog.jsonb_typeof(e.envelope->'jobs')='array' then e.envelope->'jobs' else '[]'::jsonb end) j(value)
-    where e.envelope->>'status'='FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING'
-     and e.envelope->>'owner_id'=e.owner_id::text and e.envelope->>'shift_id'=e.shift_id::text
-     and e.envelope->>'execution_authorized'='false'
-     and j.value->>'original_kind'='REAL_REGISTERED_BUSINESS_ORIGINAL'
-  ), signed as (
-    select c.*,'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c.snapshot::text,'UTF8')),'hex') receipt_hash
-    from candidates c where c.snapshot is not null
-  )
-  update reality_internal.owner_continuity_qualification_routes_v1 r
-  set reconciliation_snapshot=s.snapshot,reconciliation_receipt_sha256=s.receipt_hash,
-      reconciliation_next_action=s.snapshot->>'next_action',reconciliation_checked_at=pg_catalog.clock_timestamp()
-  from signed s
-  where r.owner_id=s.owner_id and r.original_work_id=s.job->>'original_work_id'
-   and r.source_ref=s.job->>'source_ref'
-   and (r.reconciliation_receipt_sha256 is distinct from s.receipt_hash
-    or r.reconciliation_checked_at is null
-    or r.reconciliation_checked_at<pg_catalog.clock_timestamp()-interval '10 minutes');
-  GET DIAGNOSTICS v_connector_changed=ROW_COUNT;
-  v_changed:=v_changed+v_connector_changed;
+  v_changed:=v_changed+reality_internal.reconcile_connector_qualification_proofs_v1(p_shift_id);
 
   select count(*)::integer into v_seen
   from reality_internal.owner_continuity_qualification_routes_v1 r
