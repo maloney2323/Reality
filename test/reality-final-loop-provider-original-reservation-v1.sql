@@ -312,3 +312,85 @@ BEGIN
 END $$;
 RESET ROLE;
 SELECT 'CONNECTOR_ORIGINAL_GRAPH_SOURCE_WITNESS_NO_AUTHORITY_VERIFIED' AS result;
+
+
+-- The actual shared guard and connector predicate must require the same
+-- structural worldline, exact source proof and durable qualifier receipt.
+-- Only the upstream envelope is a fixture; its jobs come from the real graph.
+ALTER TABLE public.universe_events ADD COLUMN parent_event_id uuid,
+ ADD COLUMN created_at timestamptz DEFAULT clock_timestamp();
+ALTER TABLE reality_internal.owner_continuity_qualification_routes_v1
+ ADD COLUMN reconciliation_snapshot jsonb,ADD COLUMN reconciliation_receipt_sha256 text,
+ ADD COLUMN reconciliation_next_action text,ADD COLUMN reconciliation_checked_at timestamptz;
+CREATE TABLE reality_internal.governed_original_independent_final_receipts_v1(
+ owner_id uuid,shift_id uuid,original_work_id text,source_ref text,outcome text);
+CREATE TABLE reality_internal.governed_employee_original_claims_v1(
+ owner_id uuid,shift_id uuid,original_work_id text,source_ref text);
+CREATE FUNCTION public.reality_read_current_final_loop_proof_envelope_v1(p_shift uuid)
+ RETURNS jsonb LANGUAGE sql AS $$
+ SELECT jsonb_build_object('schema','reality-final-loop-canonical-proof-readback-v1',
+ 'status','FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING','owner_id',public.fid(1),
+ 'shift_id',p_shift,'continuity_root_id',public.fid(3),'continuity_head_sha256',public.fhash('d'),
+ 'frozen_shift_scope_sha256',public.fhash('f'),'revision',7,
+ 'read_only',true,'independent_owner_scope_verified',true,'execution_authorized',false,
+ 'installation_authorized',false,'original_job_completed',false,'production_changed',false,
+ 'jobs',public.reality_read_owner_shift_execution_graph_v1(public.fid(1),p_shift)->'jobs')
+ $$;
+\ir ../sql/reality-final-loop-connector-continuity-qualification-v1.sql
+\ir ../sql/reality-final-loop-connector-qualifier-reconciliation-v1.sql
+GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+DO $$
+DECLARE p record; w jsonb; j jsonb; body jsonb; basic jsonb; s jsonb; g jsonb; digest text;
+BEGIN
+ SELECT * INTO p FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE packet_id=public.fid(5);
+ w:=reality_internal.read_final_loop_connector_source_witness_v1(p.owner_id,p.shift_id,p.source_ref,2);
+ j:=public.reality_read_owner_shift_execution_graph_v1(p.owner_id,p.shift_id)#>'{jobs,0}';
+ basic:=jsonb_build_object('owner_id',p.owner_id,'shift_id',p.shift_id);
+ INSERT INTO public.universe_events(event_id,event_kind,epistemic_status,continuity_root_id,worldline_id,payload,provenance,content_hash,lineage_hash,evidence_refs,parent_event_id)
+ VALUES
+ (public.fid(30),'RAW_SIGNAL','OBSERVED',public.fid(3),public.fid(31),basic,'{}',repeat('a',64),repeat('a',64),'[]',NULL),
+ (public.fid(32),'VERIFICATION','VERIFIED',public.fid(3),public.fid(31),basic,'{}',repeat('b',64),repeat('b',64),'["evidence"]',public.fid(30)),
+ (public.fid(33),'AUTHORITY','VERIFIED',public.fid(3),public.fid(31),basic,'{}',repeat('c',64),repeat('c',64),'["authority"]',public.fid(32));
+ IF reality_internal.read_connector_continuity_qualification_v1(p.owner_id,p.shift_id,public.fid(3),public.fhash('d'),7,j) IS NOT NULL
+ THEN RAISE EXCEPTION 'GOAL_WITHOUT_SHIFT_WORK_LINK_ACCEPTED'; END IF;
+ body:=basic||jsonb_build_object('original_work_id',p.original_work_id,'original_source_ref',p.source_ref,
+ 'source_proof_sha256',w->>'source_proof_sha256','acceptance_contract_sha256',w#>>'{source_witness,acceptance_contract_sha256}',
+ 'goal_event_id',w#>>'{source_witness,goal_event_id}','original_job_completed',false,
+ 'next_external_action_authorized_by_classification',false);
+ INSERT INTO public.universe_events(event_id,event_kind,epistemic_status,continuity_root_id,worldline_id,payload,provenance,content_hash,lineage_hash,evidence_refs,parent_event_id)
+ VALUES(public.fid(34),'WORK','VERIFIED',public.fid(3),public.fid(31),body,
+ jsonb_build_object('authoritative_source','service_role_existing_signed_shift','continuity_spine',jsonb_build_object('prior_lineage_hash',repeat('c',64))),
+ encode(sha256(convert_to(public.reality_continuity_canonical_json_v1(body),'UTF8')),'hex'),repeat('d',64),
+ jsonb_build_array(w->>'source_proof_sha256',w#>>'{source_witness,goal_content_sha256}'),public.fid(33));
+ g:=public.reality_read_final_loop_shared_continuity_guard_v1(p.shift_id);
+ IF g->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_HANDOFF_PROOF_GAP' THEN RAISE EXCEPTION 'MISSING_QUALIFIER_ACCEPTED'; END IF;
+ IF reality_internal.reconcile_connector_qualification_proofs_v1(p.shift_id)<>1 THEN RAISE EXCEPTION 'CONNECTOR_QUALIFIER_NOT_RECORDED';END IF;
+ g:=public.reality_read_final_loop_shared_continuity_guard_v1(p.shift_id);
+ IF g->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
+ OR g#>>'{obligations,0,next_qualified_action}' IS DISTINCT FROM 'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY'
+ OR g#>>'{obligations,0,qualifier_digest_verified}' IS DISTINCT FROM 'true'
+ OR g#>>'{obligations,0,original_work_universe_event_verified}' IS DISTINCT FROM 'true'
+ OR g#>>'{obligations,0,original_claim_admitted}' IS DISTINCT FROM 'false'
+ OR g#>>'{obligations,0,execution_permitted_by_handoff}' IS DISTINCT FROM 'false'
+ OR g#>>'{obligations,0,provider_outcome_verified}' IS DISTINCT FROM 'false'
+ OR g->>'execution_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'CONNECTOR_GUARD_QUALIFICATION_FAILED %',g; END IF;
+ digest:=g#>>'{obligations,0,qualifier_receipt_sha256}';
+ IF reality_internal.reconcile_connector_qualification_proofs_v1(p.shift_id)<>0
+ THEN RAISE EXCEPTION 'UNCHANGED_QUALIFIER_REWRITTEN';END IF;
+ UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_receipt_sha256=public.fhash('9');
+ IF public.reality_read_final_loop_shared_continuity_guard_v1(p.shift_id)->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_HANDOFF_PROOF_GAP'
+ THEN RAISE EXCEPTION 'TAMPERED_QUALIFIER_ACCEPTED';END IF;
+ UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_receipt_sha256=digest;
+ UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET worker_lease_id=public.fid(99) WHERE worker_run_id=p.reserved_worker_run_id;
+ IF public.reality_read_final_loop_shared_continuity_guard_v1(p.shift_id)->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_HANDOFF_PROOF_GAP'
+ THEN RAISE EXCEPTION 'WRONG_RESERVATION_LEASE_ACCEPTED';END IF;
+ UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET worker_lease_id=public.fid(17) WHERE worker_run_id=p.reserved_worker_run_id;
+ UPDATE public.universe_events SET parent_event_id=public.fid(98) WHERE event_id=public.fid(34);
+ IF public.reality_read_final_loop_shared_continuity_guard_v1(p.shift_id)->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_FIRST_SIGNAL_OR_WORLDLINE_UNVERIFIED'
+ THEN RAISE EXCEPTION 'BROKEN_STRUCTURAL_WORLDLINE_ACCEPTED';END IF;
+ UPDATE public.universe_events SET parent_event_id=public.fid(33) WHERE event_id=public.fid(34);
+ IF public.reality_read_final_loop_shared_continuity_guard_v1(p.shift_id)->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
+ THEN RAISE EXCEPTION 'RESTORED_EXACT_PROOF_REJECTED';END IF;
+END $$;
+SELECT 'CONNECTOR_SHARED_CONTINUITY_DOMAIN_QUALIFICATION_NO_AUTHORITY_VERIFIED' AS result;
