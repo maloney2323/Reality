@@ -263,3 +263,28 @@ test('terminal independent Universe outcome supersedes stale recovery guidance a
  assert.equal(r.verified_parent_count,1);assert.equal(r.next_attention.source_ref,pr308);
  assert.equal(r.next_attention.original_work_id,null);assert.equal(r.action_dispatched,false);
 });
+
+test('durable verified experience crosses Signal Cleaner and constitutional learning only after matching independent return',()=>{
+ const experience={schema:'reality-final-loop-verified-experience-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
+  source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
+  observation:'ORIGINAL_INDEPENDENTLY_SETTLED',verification_status:'VERIFIED',result:'SUCCESS',expected:true,
+  policy_mutation_authorized:false,capability_improvement_measured:false,execution_authorized:false,production_changed:false};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,
+  original_job_completed:false,handoffs:[{source_ref:pr307,original_work_id:work,continuity_identity_verified:true,execution_authorized:false,
+   independent_original_outcome_verified:true,universe_return_verified:true,qualifier_digest_verified:true},
+   {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,execution_authorized:false,universe_return_verified:false}]};
+ const read=(e,g=guard)=>feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:e}]),sharedContinuityGuard:g});
+ const r=read(experience);
+ assert.equal(r.status,'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY');
+ assert.equal(r.recorded_verified_experience_count,1);
+ assert.equal(r.verified_experiences[0].learning_status,'RECORDED');
+ assert.match(r.verified_experiences[0].signal_cleaner_transformation_receipt_id,/^tr:/);
+ assert.equal(r.persistent_learning_improvement_verified,false);
+ assert.equal(r.next_attention.source_ref,pr308);
+ for(const e of [{...experience,owner_id:shift},{...experience,source_outcome_event_id:root},
+  {...experience,policy_mutation_authorized:true},{...experience,capability_improvement_measured:true}])
+  assert.equal(read(e).status,'FINAL_LOOP_UNIVERSE_VERIFIED_EXPERIENCE_SCOPE_CONFLICT');
+ assert.equal(read(experience,null).status,'FINAL_LOOP_UNIVERSE_VERIFIED_EXPERIENCE_SCOPE_CONFLICT');
+ assert.equal(read(null).recorded_verified_experience_count,0);
+});

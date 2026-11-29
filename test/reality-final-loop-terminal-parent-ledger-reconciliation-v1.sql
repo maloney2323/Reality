@@ -104,6 +104,14 @@ DO $$DECLARE result jsonb; rejected boolean:=false; BEGIN
  OR (SELECT state FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=public.fid(206))<>'SHADOW_OBSERVED'
  OR (SELECT count(*) FROM public.universe_events WHERE continuity_root_id=public.fid(203) AND event_kind='OUTCOME')<>1
  OR (SELECT count(*) FROM reality_internal.final_loop_transition_receipts_v1 WHERE shift_id=public.fid(201))<>1
+ OR NOT EXISTS(SELECT 1 FROM public.universe_events e WHERE e.continuity_root_id=public.fid(203)
+   AND e.entity_type='reality_final_loop_verified_cross_worldline_return_v1'
+   AND e.payload->'verified_experience'->>'source_outcome_event_id'=public.fid(213)::text
+   AND e.payload->'verified_experience'->>'parent_settlement_receipt_id'=public.fid(209)::text
+   AND e.payload->'verified_experience'->>'independent_verifier_worker_run_id'=public.fid(211)::text
+   AND e.payload->'verified_experience'->>'policy_mutation_authorized'='false'
+   AND e.payload->'verified_experience'->>'capability_improvement_measured'='false'
+   AND e.content_hash=encode(sha256(convert_to(public.reality_continuity_canonical_json_v1(e.payload),'UTF8')),'hex'))
  THEN RAISE EXCEPTION 'FUTURE_RETURN_ATOMICITY_FAILED %',result;END IF;
  IF public.reality_reconcile_verified_parent_universe_return_v1(public.fid(201),public.fid(204))->>'status' IS DISTINCT FROM 'FINAL_LOOP_NO_NEW_INDEPENDENTLY_SETTLED_PARENT_TO_RETURN'
  THEN RAISE EXCEPTION 'DUPLICATE_FUTURE_RETURN_ALLOWED';END IF;

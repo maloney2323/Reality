@@ -353,7 +353,18 @@ BEGIN
    'independent_outcome_verified',true,
    'original_job_completed',true,'production_changed',false,
    'new_authority_granted',false,
-   'effect_executed_by_this_return',false);
+   'effect_executed_by_this_return',false,
+   'verified_experience',pg_catalog.jsonb_build_object(
+     'schema','reality-final-loop-verified-experience-v1',
+     'owner_id',v_shift.owner_id,'shift_id',p_shift_id,
+     'original_work_id',d.parent_original_work_id,'source_ref',d.source_ref,
+     'source_outcome_event_id',d.universe_outcome_event_id,
+     'parent_settlement_receipt_id',d.original_settlement_receipt_id,
+     'independent_verifier_worker_run_id',d.independent_verifier_worker_run_id,
+     'observation','ORIGINAL_INDEPENDENTLY_SETTLED',
+     'verification_status','VERIFIED','result','SUCCESS','expected',true,
+     'policy_mutation_authorized',false,'capability_improvement_measured',false,
+     'execution_authorized',false,'production_changed',false));
  v_refs:=pg_catalog.jsonb_build_array(
    'supabase:final_loop_parent_deliveries_v1:'||d.delivery_id::text,
    'supabase:universe_events:'||d.universe_outcome_event_id::text,

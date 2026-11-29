@@ -1,0 +1,56 @@
+\set ON_ERROR_STOP on
+DO $role$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+END $role$;
+CREATE SCHEMA reality_internal;
+GRANT USAGE ON SCHEMA reality_internal TO service_role;
+CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid primary key,owner_id uuid,plan_fingerprint text,status text,authorized_at timestamptz,closed_at timestamptz,planned_start_at timestamptz,planned_end_at timestamptz);
+CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid primary key,owner_id uuid,plan_fingerprint text,state text,mode text,source_scope jsonb);
+CREATE TABLE reality_internal.governed_employee_shift_steps_v1(shift_id uuid,step_index int,state text,source_status text,source_ref text,proof jsonb,proof_sha256 text,primary key(shift_id,step_index));
+CREATE TABLE reality_internal.riley_pr_review_originals_v1(shift_id uuid,owner_id uuid,original_work_id text unique,source_ref text,source_proof_sha256 text,phase text,attempts int,primary key(shift_id,source_ref));
+CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid primary key,status text,started_at timestamptz,finished_at timestamptz);
+CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid primary key,worker_key text,claimed_at timestamptz,lease_expires_at timestamptz,released_at timestamptz);
+CREATE TABLE reality_internal.governed_worker_release_approvals_v1(claim_id uuid primary key,owner_id uuid,shift_id uuid,state text,capability_key text,release_sha text,release_ref text,approval_receipt_sha256 text,runtime_scope jsonb);
+CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid primary key,owner_id uuid,shift_id uuid,operating_lane text,registered_capabilities text[],running_release_sha text,running_release_ref text,release_receipt_sha256 text,release_claim_id uuid,worker_lease_id uuid);
+\ir ../sql/reality-final-loop-pr-source-plans-v1.sql
+\ir ../sql/reality-final-loop-qualified-large-parent-admission-v1.sql
+CREATE FUNCTION public.fid(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid $$;
+CREATE FUNCTION public.fhash(c text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT 'sha256:'||repeat(c,64) $$;
+INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(fid(1),fid(2),fhash('a'),'RUNNING',now()-interval '1 minute',null,now()-interval '1 minute',now()+interval '7 hours');
+INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(fid(1),fid(2),fhash('a'),'ACTIVE','UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',jsonb_build_array(jsonb_build_object('step_index',2,'source_ref','https://github.com/maloney2323/Reality/pull/999')));
+INSERT INTO reality_internal.governed_employee_shift_steps_v1
+ SELECT fid(1),2,'SOURCE_CHECKED','OPEN_PULL_REQUEST','https://github.com/maloney2323/Reality/pull/999',proof,'sha256:'||encode(sha256(convert_to(proof::text,'UTF8')),'hex')
+ FROM (SELECT jsonb_build_object('kind','GITHUB_SOURCE_READBACK','source_url','https://github.com/maloney2323/Reality/pull/999','provider_status','OPEN_PULL_REQUEST','read_only',true,'production_changed',false) proof) q;
+INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(fid(3),'COMPLETED',now()-interval '3 minutes',now()-interval '1 minute'),(fid(4),'STARTED',now(),null);
+INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(fid(5),'preview-governed-employee-shift-worker',now()-interval '1 second',now()+interval '2 minutes',null);
+INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(fid(6),fid(2),fid(1),'CLAIMED_ONCE','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',repeat('a',40),'fixture-release',fhash('b'),jsonb_build_object('plan_fingerprint',fhash('a'),'source_ref','https://github.com/maloney2323/Reality/pull/999','source_manifest_sha256',fhash('c'),'target_environment','CANONICAL_BENCHMARK_PREVIEW','production_changed',false));
+INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(fid(4),fid(2),fid(1),'NORMAL_SIGNED_SHIFT',ARRAY['ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'],repeat('a',40),'fixture-release',fhash('d'),fid(6),fid(5));
+INSERT INTO reality_internal.final_loop_pr_source_plans_v1(plan_id,shift_id,owner_id,plan_fingerprint,source_ref,source_proof_sha256,parent_original_work_id,parent_source_phase,source_head_sha,source_base_sha,source_manifest_sha256,database_plan_digest_sha256,file_count,proposed_scope_count,source_plan,staging_worker_run_id,staged_at)
+ SELECT fid(7),fid(1),fid(2),fhash('a'),t.source_ref,t.proof_sha256,null,'NOT_ADMITTED',repeat('b',40),repeat('c',40),fhash('c'),'sha256:'||encode(sha256(convert_to(p::text,'UTF8')),'hex'),9,2,p,fid(3),now()-interval '2 minutes'
+ FROM reality_internal.governed_employee_shift_steps_v1 t CROSS JOIN LATERAL (SELECT jsonb_build_object('status','FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING','native_phase','NOT_ADMITTED','original_work_id',null,'source_manifest_complete',true,'source_manifest_sha256',fhash('c'),'frozen_source_proof_sha256',t.proof_sha256,'source_ref',t.source_ref,'owner_id',fid(2),'shift_id',fid(1)) p) q;
+GRANT SELECT ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+GRANT EXECUTE ON FUNCTION public.fid(int),public.fhash(text) TO service_role;
+SET ROLE service_role;
+DO $$DECLARE p jsonb;r jsonb;BEGIN
+ SELECT source_plan INTO p FROM reality_internal.final_loop_pr_source_plans_v1 WHERE plan_id=fid(7);
+ r:=public.reality_admit_qualified_large_pr_parent_v1(fid(7),fid(4),p);
+ IF r->>'status' IS DISTINCT FROM 'LARGE_PARENT_EXACT_BUSINESS_WARRANT_REQUIRED' THEN RAISE EXCEPTION 'MAINTENANCE_WARRANT_BYPASSED: %',r;END IF;
+END$$;
+RESET ROLE;
+UPDATE reality_internal.governed_employee_completion_warrants_v1 SET mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS';
+SET ROLE service_role;
+DO $$DECLARE p jsonb;r jsonb;BEGIN
+ SELECT source_plan INTO p FROM reality_internal.final_loop_pr_source_plans_v1 WHERE plan_id=fid(7);
+ r:=public.reality_admit_qualified_large_pr_parent_v1(fid(7),fid(4),p||'{"native_phase":"CLAIMED"}'::jsonb);
+ IF r->>'status' IS DISTINCT FROM 'LARGE_PARENT_INDEPENDENT_CURRENT_MANIFEST_REQUIRED' THEN RAISE EXCEPTION 'DRIFT_BYPASSED: %',r;END IF;
+ r:=public.reality_admit_qualified_large_pr_parent_v1(fid(7),fid(4),p);
+ IF r->>'status' IS DISTINCT FROM 'LARGE_PARENT_NATIVE_ORIGINAL_BOUND_PENDING_ACCEPTANCE' OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR (SELECT count(*) FROM reality_internal.riley_pr_review_originals_v1 WHERE phase='BLOCKED' AND attempts=0)<>1
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_pr_source_plans_v1 WHERE plan_id=fid(7) AND parent_original_work_id=r->>'original_work_id' AND source_plan=p)
+ THEN RAISE EXCEPTION 'ATOMIC_PARENT_ADMISSION_FAILED: %',r;END IF;
+ IF public.reality_admit_qualified_large_pr_parent_v1(fid(7),fid(4),p)->>'status' IS DISTINCT FROM 'LARGE_PARENT_ALREADY_BOUND_NO_REPLAY'
+ THEN RAISE EXCEPTION 'DUPLICATE_PARENT_ADMISSION';END IF;
+END$$;
+RESET ROLE;

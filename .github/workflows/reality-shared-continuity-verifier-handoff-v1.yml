@@ -338,3 +338,5 @@ jobs:
 
           createdb reality_native_pr_admission_continuation_smoke
           PGDATABASE=reality_native_pr_admission_continuation_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-native-pr-admission-continuation-v1.sql
+          createdb reality_large_parent_admission_smoke
+          PGDATABASE=reality_large_parent_admission_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-qualified-large-parent-admission-v1.sql

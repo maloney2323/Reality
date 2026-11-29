@@ -1,3 +1,5 @@
+import {evaluateVerifiedOutcome} from './reality-constitutional-learning-v1.0.js';
+import {createRawSignalPacket,cleanFragmentedSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 // Shared Universe <-> existing Final Loop read-model adapter.
 // The CANONICAL signed shift and independent native+Universe settlement RPC
 // remain the only sources of operational proof. This module never authorizes,
@@ -122,7 +124,7 @@ export function projectFinalLoopUniverseFeedback({
     return output('FINAL_LOOP_UNIVERSE_INDEPENDENT_SETTLEMENT_NOT_RECONCILED');
  }
 
- const byWork=new Map(),seen=new Set();
+ const byWork=new Map(),seen=new Set(),experiences=[];
  for(const p of parentOutcomes.outcomes){
   const matched=i.obligations.find(o=>
    o.original_work_id===p?.original_work_id&&
@@ -143,6 +145,43 @@ export function projectFinalLoopUniverseFeedback({
       p.verified_universe_outcome_event_id!=null||
       p.parent_settlement_receipt_id!=null)))
    return output('FINAL_LOOP_UNIVERSE_OUTCOME_SCOPE_OR_PROOF_CONFLICT');
+  if(p.verified_experience!=null){
+   const e=p.verified_experience;
+   if(!settled||sharedContinuityGuard===null||
+      e.schema!=='reality-final-loop-verified-experience-v1'||
+      e.owner_id!==i.owner_id||e.shift_id!==i.shift_id||
+      e.original_work_id!==p.original_work_id||e.source_ref!==p.source_ref||
+      e.source_outcome_event_id!==p.verified_universe_outcome_event_id||
+      e.parent_settlement_receipt_id!==p.parent_settlement_receipt_id||
+      !UUID.test(e.independent_verifier_worker_run_id||'')||
+      e.observation!=='ORIGINAL_INDEPENDENTLY_SETTLED'||
+      e.verification_status!=='VERIFIED'||e.result!=='SUCCESS'||e.expected!==true||
+      e.policy_mutation_authorized!==false||e.capability_improvement_measured!==false||
+      e.execution_authorized!==false||e.production_changed!==false||
+      !sharedContinuityGuard.handoffs.some(h=>h.original_work_id===p.original_work_id&&
+       h.source_ref===p.source_ref&&h.independent_original_outcome_verified===true&&
+       h.universe_return_verified===true&&h.qualifier_digest_verified===true))
+    return output('FINAL_LOOP_UNIVERSE_VERIFIED_EXPERIENCE_SCOPE_CONFLICT');
+   // The existing learning engine evaluates only an independently read
+   // factual result. The cleaner observes a bounded representation of the
+   // evidence, never an executable instruction or a new claim of truth.
+   const learning=evaluateVerifiedOutcome({outcome:e});
+   if(learning.learning_status!=='RECORDED'||learning.policy_mutation_authorized!==false)
+    return output('FINAL_LOOP_UNIVERSE_LEARNING_RESULT_UNVERIFIED');
+   const signal=cleanFragmentedSignal({packet:createRawSignalPacket({
+    message:JSON.stringify({observation:e.observation,original_work_id:e.original_work_id,
+     source_outcome_event_id:e.source_outcome_event_id,parent_settlement_receipt_id:e.parent_settlement_receipt_id}),
+    source:'CANONICAL_FINAL_LOOP_VERIFIED_EXPERIENCE'
+   })});
+   experiences.push(Object.freeze({original_work_id:e.original_work_id,
+    source_ref:e.source_ref,source_outcome_event_id:e.source_outcome_event_id,
+    parent_settlement_receipt_id:e.parent_settlement_receipt_id,
+    independent_verifier_worker_run_id:e.independent_verifier_worker_run_id,
+    learning_status:learning.learning_status,policy_mutation_authorized:false,
+    capability_improvement_measured:false,execution_authorized:false,
+    signal_cleaner_transformation_receipt_id:signal.transformation_receipt.receipt_id,
+    signal_cleaner_claims_truth:false}));
+  }
   seen.add(p.original_work_id);
   byWork.set(p.original_work_id,p);
  }
@@ -222,6 +261,9 @@ export function projectFinalLoopUniverseFeedback({
   verified_parent_count:verified.length,
   unfinished_obligation_count:pending.length,
   verified_outcomes:verified,unfinished_obligations:pending,
+  recorded_verified_experience_count:experiences.length,
+  verified_experiences:Object.freeze(experiences),
+  persistent_learning_improvement_verified:false,
   observations,
   next_attention:recovery||pending[0]||null,
   universe_readback_verified:true,
