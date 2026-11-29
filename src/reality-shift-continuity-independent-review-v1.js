@@ -198,3 +198,57 @@ export function verifyArchivedProviderReviewEvidence({
    execution_authorized:false,replay_authorized:false,new_attempt_authorized:false});
  }catch{return rejected();}
 }
+
+// Called only after the existing canonical claim producer has issued a typed
+// provider review claim. The archive RPC never creates a claim or a verdict.
+export async function archiveClaimedProviderReviewEvidence({
+ db,env=process.env,claim,review,scope,trustedPublicKey,call=shiftRpc,fetchImpl=fetch
+}={}){
+ const hold=()=>safe('SIGNED_PROVIDER_REVIEW_ARCHIVE_UNVERIFIED',{
+  provider_outcome_verified:false,provider_nonexecution_verified:false,
+  execution_authorized:false,new_attempt_authorized:false,replay_authorized:false});
+ try{
+  if(env.VERCEL_ENV!=='preview'||!db?.strictSecrets||!db.secretKey||
+   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
+   claim?.status!=='SIGNED_CONTINUITY_PROVIDER_REVIEW_CLAIMED'||
+   !UUID.test(claim.incident_id||'')||!UUID.test(claim.claim_id||'')||
+   !UUID.test(claim.worker_run_id||'')||!UUID.test(claim.event_id||'')||
+   !validProviderOutcomeScope(scope)||claim.owner_id!==scope.owner_id||
+   claim.shift_id!==scope.shift_id||claim.original_work_id!==scope.original_work_id||
+   claim.execution_authorized!==false||claim.original_job_completed!==false||claim.production_changed!==false||
+   !UUID.test(claim.publisher_worker_run_id||'')||claim.publisher_worker_run_id===claim.worker_run_id||
+   review?.publisher_worker_run_id!==claim.publisher_worker_run_id||review.review_worker_run_id!==claim.worker_run_id||
+   review.investigation_receipt_sha256!==claim.investigation_receipt_sha256||
+   review.provider_key_sha256!==claim.provider_key_sha256||
+   !SHA.test(claim.investigation_receipt_sha256||'')||
+   typeof call!=='function')return hold();
+  const checked=verifyArchivedProviderReviewEvidence({scope,
+   observations:review.signed_provider_observations,trustedPublicKey,
+   expectedKeySha256:claim.provider_key_sha256,
+   expectedReceiptSha256s:review.provider_observation_receipt_sha256s});
+  if(checked.historical_provider_signatures_verified!==true)return hold();
+  const evidence={schema:'reality-archived-provider-review-evidence-v1',provider_scope:scope,
+   publisher_worker_run_id:claim.publisher_worker_run_id,review_worker_run_id:claim.worker_run_id,
+   investigation_receipt_sha256:claim.investigation_receipt_sha256,provider_key_sha256:claim.provider_key_sha256,
+   signed_provider_observations:review.signed_provider_observations,
+   provider_observation_receipt_sha256s:review.provider_observation_receipt_sha256s};
+  const result=await call(db,'reality_record_claimed_provider_review_evidence_v1',{
+   p_incident_id:claim.incident_id,p_claim_id:claim.claim_id,p_worker_run_id:claim.worker_run_id,
+   p_event_id:claim.event_id,p_evidence:evidence},{fetchImpl});
+  const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+   Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+  if(result?.status!=='SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED'||
+   result.incident_id!==claim.incident_id||result.claim_id!==claim.claim_id||
+   result.event_id!==claim.event_id||result.worker_run_id!==claim.worker_run_id||
+   !SHA.test(result.provider_observation_evidence_sha256||'')||
+   canonical(result.provider_observation_evidence)!==canonical(evidence)||
+   ['provider_outcome_verified','provider_nonexecution_verified','execution_authorized','new_attempt_authorized',
+    'replay_authorized','original_job_completed','installation_authorized','production_changed'].some(k=>result[k]!==false))
+   return hold();
+  return safe(result.status,{incident_id:claim.incident_id,
+   provider_observation_evidence_sha256:result.provider_observation_evidence_sha256,
+   historical_provider_signatures_verified:true,provider_outcome_verified:false,
+   provider_nonexecution_verified:false,execution_authorized:false,new_attempt_authorized:false,
+   replay_authorized:false,current_provider_observation_verified:false});
+ }catch{return hold();}
+}
