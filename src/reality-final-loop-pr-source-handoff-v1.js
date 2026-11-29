@@ -325,7 +325,8 @@ export async function advanceQualifiedLargeParentAdmission({
   claim.plan_fingerprint!==proposal.plan_fingerprint||
   claim.continuity_root_id!==proposal.continuity_root_id||claim.continuity_head_sha256!==proposal.continuity_head_sha256||
   claim.continuity_revision!==proposal.continuity_revision||claim.execution_authorized!==false||
-  !UUID.test(claim.release_claim_id||'')||!UUID.test(claim.event_id||'')||
+  !UUID.test(claim.release_claim_id||'')||claim.event_id!==proposal.source_plan_id||
+  claim.source_head_sha!==proposal.source_head_sha||
   release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==workerRunId||
   release.shift_id!==proposal.shift_id||release.release_claim_id!==claim.release_claim_id||
   release.release_sha!==env.VERCEL_GIT_COMMIT_SHA||claim.release_sha!==release.release_sha||

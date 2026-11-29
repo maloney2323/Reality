@@ -23,7 +23,7 @@ test('existing Auto Trigger can identify exact unadmitted source without inventi
   {guard:{...guard,handoffs:[{...guard.handoffs[0],execution_authorized:true}]}}])
   assert.notEqual(route({graph,staged,guard,...changes}).status,proposal.status);
 });
-const claim={...proposal,status:'EXACT_SOURCE_ADMISSION_EVENT_CLAIMED',capability_key:key,worker_run_id:run,release_claim_id:claimId,event_id:id(7),release_sha:'a'.repeat(40),execution_authorized:false};
+const claim={...proposal,status:'EXACT_SOURCE_ADMISSION_EVENT_CLAIMED',capability_key:key,worker_run_id:run,release_claim_id:claimId,event_id:plan,release_sha:'a'.repeat(40),execution_authorized:false};
 const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,release_claim_id:claimId,release_sha:'a'.repeat(40),original_job_completed:false,release_activated:false};
 const db={strictSecrets:true,project:'hvkfreoagbrphwghjajw'};
 const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED:'true',REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:key,REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:db.project,REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:db.project,VERCEL_GIT_COMMIT_SHA:release.release_sha};
@@ -33,7 +33,7 @@ test('registered admission adapter rejects unclaimed or stale events before prov
  const args={db,graph,proposal,claim,release,workerRunId:run,env,reobserve:async()=>{reads++;return fresh;},call:async(_db,name,payload)=>{writes++;
   assert.equal(name,'reality_admit_qualified_large_pr_parent_v1');assert.equal(payload.p_plan_id,plan);assert.equal(payload.p_worker_run_id,run);assert.equal(payload.p_fresh_plan,fresh);
   return {status:'LARGE_PARENT_NATIVE_ORIGINAL_BOUND_PENDING_ACCEPTANCE',owner_id:owner,shift_id:shift,plan_id:plan,source_ref:source,source_manifest_sha256:proposal.source_manifest_sha256,original_work_id:'work:'+'1'.repeat(32),original_admitted:true,execution_authorized:false,child_original_admitted:false,owner_approval_granted:false,original_job_completed:false,production_changed:false};}};
- for(const x of [{claim:null},{claim:{...claim,continuity_revision:2}},{claim:{...claim,source_plan_id:id(90)}},{release:{...release,release_claim_id:id(91)}},{env:{...env,VERCEL_ENV:'production'}}]){
+ for(const x of [{claim:null},{claim:{...claim,continuity_revision:2}},{claim:{...claim,source_plan_id:id(90)}},{claim:{...claim,event_id:id(90)}},{claim:{...claim,source_head_sha:'f'.repeat(40)}},{release:{...release,release_claim_id:id(91)}},{env:{...env,VERCEL_ENV:'production'}}]){
   assert.equal((await advance({...args,...x})).original_admitted,false);
  }
  assert.equal(reads,0);assert.equal(writes,0);
