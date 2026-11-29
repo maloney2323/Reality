@@ -224,15 +224,15 @@ async function investigateSignedBuilderFailure({claim,db,env,shiftId,workerRunId
 }
 
 export async function investigateOneSignedShiftContinuityIncident({
- db,env=process.env,shiftId,workerRunId=null,suspensionEventId=null,parentProviderEventId=null,call=shiftRpc,fetchImpl=fetch,
+ db,env=process.env,shiftId,workerRunId=null,suspensionEventId=null,parentProviderEventId=null,reservedProviderEventId=null,call=shiftRpc,fetchImpl=fetch,
  invokeModel=null,readSource=readFreshEmployeeInquirySource,
  rolesBuilder=buildRealityProposedEmployeeRoleDiscussionContext
 }={}){
- const exactEventId=suspensionEventId??parentProviderEventId;
- const exactBlocker=parentProviderEventId!==null?'FINAL_LOOP_PARENT_PROVIDER_OUTCOME_INVESTIGATION_REQUIRED':'FINAL_LOOP_VERIFIED_SUSPENSION_INVESTIGATION_REQUIRED';
+ const exactEventId=suspensionEventId??parentProviderEventId??reservedProviderEventId;
+ const exactBlocker=reservedProviderEventId!==null?'FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED':parentProviderEventId!==null?'FINAL_LOOP_PARENT_PROVIDER_OUTCOME_INVESTIGATION_REQUIRED':'FINAL_LOOP_VERIFIED_SUSPENSION_INVESTIGATION_REQUIRED';
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   !db.secretKey||db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
-  !UUID.test(shiftId||'')||(suspensionEventId!==null&&parentProviderEventId!==null)||
+  !UUID.test(shiftId||'')||[suspensionEventId,parentProviderEventId,reservedProviderEventId].filter(x=>x!==null).length>1||
   (exactEventId!==null&&(!UUID.test(exactEventId)||!UUID.test(workerRunId||'')))||typeof call!=='function'||
   typeof fetchImpl!=='function'||typeof readSource!=='function')
   fail('ISOLATED_SIGNED_SHIFT_BOUNDARY_REQUIRED');
@@ -282,6 +282,20 @@ export async function investigateOneSignedShiftContinuityIncident({
     !HASH.test(claim.source_evidence.verified_suspension_receipt_sha256||'')||
     !HASH.test(claim.source_evidence.prior_continuity_head_sha256||'')||
     claim.source_evidence.prior_continuity_head_sha256===claim.source_evidence.continuity_head_sha256||
+    claim.source_evidence.previous_attempt_budget_preserved!==true||
+    claim.source_evidence.new_attempt_authorized!==false))||
+   (claim.source_evidence.blocker_code==='FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED'&&(
+    reservedProviderEventId===null||!UUID.test(claim.source_evidence.publisher_worker_run_id||'')||
+    claim.source_evidence.publisher_worker_run_id===workerRunId||
+    !HASH.test(claim.source_evidence.reserved_provider_investigation_receipt_sha256||'')||
+    !HASH.test(claim.source_evidence.initial_incident_evidence_sha256||'')||
+    !HASH.test(claim.source_evidence.provider_scope?.reservation_receipt_sha256||'')||
+    claim.source_evidence.provider_scope?.owner_id!==claim.owner_id||
+    claim.source_evidence.provider_scope?.shift_id!==shiftId||
+    claim.source_evidence.provider_scope?.original_work_id!==claim.source_evidence.original_work_id||
+    claim.source_evidence.provider_state!=='RESERVED_OUTCOME_UNRESOLVED'||
+    claim.source_evidence.provider_nonexecution_verified!==false||
+    claim.source_evidence.provider_outcome_verified!==false||
     claim.source_evidence.previous_attempt_budget_preserved!==true||
     claim.source_evidence.new_attempt_authorized!==false))||
    (claim.source_evidence.blocker_code==='FINAL_LOOP_PARENT_PROVIDER_OUTCOME_INVESTIGATION_REQUIRED'&&(
@@ -433,6 +447,15 @@ export async function investigateOneSignedShiftContinuityIncident({
    (['SIGNED_GOVERNED_TRANSITION_STALLED','SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'].includes(claim.kind)?
     claim.source_evidence?.source_ref:'')||'');
   let sourceReadback={status:'NO_SOURCE_REF_FOR_CURRENT_INCIDENT'};
+  if(reservedProviderEventId!==null&&claim.source_evidence?.blocker_code==='FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED'){
+   sourceReadback={status:'CANONICAL_PROVIDER_RESERVATION_RECONCILIATION_REQUIRED',
+    source_ref:sourceRef,provider_scope:claim.source_evidence.provider_scope,
+    publisher_worker_run_id:claim.source_evidence.publisher_worker_run_id,
+    publisher_terminal_status:claim.source_evidence.publisher_terminal_status,
+    reservation_receipt_sha256:claim.source_evidence.provider_scope.reservation_receipt_sha256,
+    independently_refreshed:false,provider_outcome_verified:false,provider_nonexecution_verified:false,
+    independent_provider_observation_required:true,execution_authorized:false,replay_authorized:false};
+  }
   if(claim.kind==='SIGNED_GOVERNED_TRANSITION_STALLED'&&
    /^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(sourceRef)&&
    /^[a-f0-9]{64}$/.test(claim.source_evidence?.source_sha256||'')){
