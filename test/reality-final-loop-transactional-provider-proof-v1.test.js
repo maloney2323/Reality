@@ -259,7 +259,7 @@ test('existing signed reviewer selects provider readback from typed claim withou
    REALITY_RELEASE_CONTROL_DB_PROJECT_REF:project,REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
    REALITY_TRANSACTIONAL_PROVIDER_ID:scope.provider_id,REALITY_TRANSACTIONAL_PROVIDER_PUBLIC_KEY_PEM:f.publicKey,
    REALITY_TRANSACTIONAL_PROVIDER_ORIGIN:origin,REALITY_TRANSACTIONAL_PROVIDER_INSPECT_TOKEN:f.credentials.inspect};
-  let reads=0,archives=0;
+  let reads=0,archives=0,stored;
   const args={db:{strictSecrets:true,secretKey:'fixture-not-live',project},env,shiftId:scope.shift_id,
    workerRunId:reviewWorkerRunId,reviewEventId:claim.event_id,
    rolesBuilder:()=>({roles:[{employee_name:'Independent',function_id:'independent'}]}),
@@ -272,8 +272,19 @@ test('existing signed reviewer selects provider readback from typed claim withou
     if(name==='reality_claim_shift_continuity_independent_review_v1'){
      assert.equal(p.p_event_id,claim.event_id);return claim;
     }
+    if(name==='reality_read_claimed_provider_decision_evidence_v1'){
+     assert.equal(p.p_claim_id,claim.claim_id);
+     return {status:'EXACT_ARCHIVED_PROVIDER_DECISION_EVIDENCE_READ_BACK',read_only:true,
+      incident_id:claim.incident_id,claim_id:claim.claim_id,worker_run_id:claim.worker_run_id,event_id:claim.event_id,
+      publisher_worker_run_id:claim.publisher_worker_run_id,investigation_receipt_sha256:claim.investigation_receipt_sha256,
+      provider_key_sha256:claim.provider_key_sha256,provider_scope:claim.provider_scope,
+      continuity_head_sha256:claim.continuity_head_sha256,continuity_revision:claim.continuity_revision,
+      provider_observation_evidence_sha256:providerDigest(JSON.stringify(stored)),provider_observation_evidence:stored,
+      provider_outcome_verified:false,execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,
+      original_job_completed:false,production_changed:false};
+    }
     assert.equal(name,'reality_record_claimed_provider_review_evidence_v1');archives++;
-    assert.equal(p.p_claim_id,claim.claim_id);
+    assert.equal(p.p_claim_id,claim.claim_id);stored=p.p_evidence;
     return {status:'SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED',
      incident_id:p.p_incident_id,claim_id:p.p_claim_id,event_id:p.p_event_id,worker_run_id:p.p_worker_run_id,
      provider_observation_evidence_sha256:providerDigest(JSON.stringify(p.p_evidence)),provider_observation_evidence:p.p_evidence,
@@ -282,9 +293,10 @@ test('existing signed reviewer selects provider readback from typed claim withou
    }};
   const result=await advanceOneShiftContinuityIndependentReview(args);
   assert.equal(result.status,'SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED');noAuthority(result);
-  assert.equal(result.provider_outcome_verified,false);assert.equal(reads,2);assert.equal(archives,1);
+  assert.equal(result.provider_outcome_verified,false);assert.equal(reads,4);assert.equal(archives,1);
+  assert.equal(result.provider_decision.status,'PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED');noAuthority(result.provider_decision);
   const wrong=await advanceOneShiftContinuityIndependentReview({...args,env:{...env,REALITY_TRANSACTIONAL_PROVIDER_PUBLIC_KEY_PEM:generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'})}});
-  assert.equal(wrong.status,'SIGNED_PROVIDER_REVIEW_OBSERVATION_UNAVAILABLE');assert.equal(reads,2);assert.equal(archives,1);
+  assert.equal(wrong.status,'SIGNED_PROVIDER_REVIEW_OBSERVATION_UNAVAILABLE');assert.equal(reads,4);assert.equal(archives,1);
   const missing=await advanceOneShiftContinuityIndependentReview({...args,fetchImpl:async()=>{throw Error('TRANSPORT_DROP')}});
   assert.equal(missing.status,'SIGNED_PROVIDER_REVIEW_OUTCOME_UNRESOLVED');
   assert.equal(missing.replay_authorized,false);assert.equal(archives,1);
@@ -324,6 +336,53 @@ test('read-only HTTPS boundary harness verifies three distinct signed states wit
   assert.equal(unavailable.status,'LIVE_PROVIDER_BOUNDARY_UNQUALIFIED');assert.equal(drops,1);noAuthority(unavailable);
   const wrongState=await qualifyReadOnlyPreviewProvider({...args,scenarios:[{scope:scopes[0],expected_state:'IN_FLIGHT_UNCERTAIN'},{scope:scopes[1],expected_state:'FENCED_UNCOMMITTED'},{scope:scopes[2],expected_state:'COMMITTED'}]});
   assert.equal(wrongState.status,'LIVE_PROVIDER_BOUNDARY_UNQUALIFIED');noAuthority(wrongState);assert.equal(calls,7);
+  assert.equal(f.count(),1);
+ });
+});
+
+test('decision qualification uses canonical archive plus fresh independent evidence, never a successor warrant',async t=>{
+ const {qualifyClaimedProviderDecision}=await import('../src/reality-shift-continuity-independent-review-v1.js');
+ const scope=createScope(),next={...scope,attempt_nonce:randomUUID()},publisherWorkerRunId=randomUUID(),reviewWorkerRunId=randomUUID(),
+ investigationReceiptSha256=providerDigest('recorded investigation');
+ await withFixture(t,{scopes:[scope,next]},async f=>{
+  assert.equal((await fence(f,scope)).status,200);
+  const observed=await review(f,scope,{publisherWorkerRunId,reviewWorkerRunId,investigationReceiptSha256});
+  const claim={status:'SIGNED_CONTINUITY_PROVIDER_REVIEW_CLAIMED',incident_id:randomUUID(),claim_id:randomUUID(),
+   event_id:randomUUID(),provider_scope:scope,publisher_worker_run_id:publisherWorkerRunId,worker_run_id:reviewWorkerRunId,
+   investigation_receipt_sha256:investigationReceiptSha256,provider_key_sha256:observed.provider_key_sha256,
+   continuity_head_sha256:providerDigest('head'),continuity_revision:7,
+   execution_authorized:false,replay_authorized:false,new_attempt_authorized:false};
+  const evidence={schema:'reality-archived-provider-review-evidence-v1',provider_scope:scope,
+   publisher_worker_run_id:publisherWorkerRunId,review_worker_run_id:reviewWorkerRunId,
+   investigation_receipt_sha256:investigationReceiptSha256,provider_key_sha256:observed.provider_key_sha256,
+   signed_provider_observations:observed.signed_provider_observations,
+   provider_observation_receipt_sha256s:observed.provider_observation_receipt_sha256s};
+  const archiveDigest=providerDigest(JSON.stringify(evidence));
+  const row={status:'EXACT_ARCHIVED_PROVIDER_DECISION_EVIDENCE_READ_BACK',read_only:true,
+   incident_id:claim.incident_id,claim_id:claim.claim_id,worker_run_id:reviewWorkerRunId,event_id:claim.event_id,
+   publisher_worker_run_id:publisherWorkerRunId,investigation_receipt_sha256:investigationReceiptSha256,
+   provider_key_sha256:claim.provider_key_sha256,provider_scope:scope,continuity_head_sha256:claim.continuity_head_sha256,
+   continuity_revision:7,provider_observation_evidence_sha256:archiveDigest,provider_observation_evidence:evidence,
+   provider_outcome_verified:false,execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,
+   original_job_completed:false,production_changed:false};
+  let reads=0;const args={claim,archiveDigest,trustedPublicKey:f.publicKey,
+   call:async()=>row,readProviderObservation:({challenge})=>{reads++;return inspect(f,scope,challenge)}};
+  const result=await qualifyClaimedProviderDecision(args);
+  assert.equal(result.status,'PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED');
+  assert.equal(result.successor_allocation_permitted,false);noAuthority(result);assert.equal(reads,2);
+  const forged=structuredClone(row);forged.provider_observation_evidence.signed_provider_observations[0].envelope.receipt.effect_count=1;
+  for(const patch of [{call:async()=>forged},{call:async()=>({...row,continuity_revision:8})},{archiveDigest:providerDigest('wrong archive')}]){
+   const blocked=await qualifyClaimedProviderDecision({...args,...patch});assert.equal(blocked.status,'PROVIDER_DECISION_UNCERTAIN');noAuthority(blocked);
+  }
+  assert.equal(reads,2);
+  const unavailable=await qualifyClaimedProviderDecision({...args,readProviderObservation:async()=>{throw Error('NETWORK_UNAVAILABLE')}});
+  assert.equal(unavailable.status,'PROVIDER_DECISION_UNCERTAIN');noAuthority(unavailable);
+  let calls=0;
+  const drift=await qualifyClaimedProviderDecision({...args,call:async()=>++calls===1?row:{...row,continuity_revision:8}});
+  assert.equal(drift.status,'PROVIDER_DECISION_UNCERTAIN');noAuthority(drift);
+  assert.equal((await publish(f,next)).status,200); // fixture-only mutation
+  const stale=await qualifyClaimedProviderDecision(args);
+  assert.equal(stale.status,'PROVIDER_DECISION_UNCERTAIN');assert.equal(stale.successor_allocation_permitted,false);noAuthority(stale);
   assert.equal(f.count(),1);
  });
 });
