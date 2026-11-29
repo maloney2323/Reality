@@ -111,3 +111,66 @@ BEGIN
 END $$;
 RESET ROLE;
 SELECT 'ATOMIC_ORIGINAL_PROVIDER_RESERVATION_NO_REPLAY_VERIFIED' AS result;
+
+
+-- Exercise the actual terminal notification trigger on the original frozen
+-- reservation. The upstream authority/Continuity witnesses remain fixtures.
+ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN worker_stage text;
+CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(
+ incident_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),owner_id uuid NOT NULL,shift_id uuid NOT NULL,
+ kind text NOT NULL,evidence_key text NOT NULL,evidence_sha256 text NOT NULL,error_summary text NOT NULL,
+ source_evidence jsonb,source_claim_id uuid,phase text NOT NULL,first_detected_at timestamptz NOT NULL,
+ last_observed_at timestamptz NOT NULL,observation_count int NOT NULL,investigation_attempts int NOT NULL,
+ investigation_failure_history jsonb NOT NULL,repair_executed boolean NOT NULL,
+ installation_authorized boolean NOT NULL,production_changed boolean NOT NULL,
+ UNIQUE(owner_id,shift_id,kind,evidence_key));
+-- The pre-existing trigger is replaced by the candidate, not duplicated.
+CREATE FUNCTION reality_internal.on_final_loop_governed_wake_v1() RETURNS trigger
+ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$BEGIN RETURN NEW; END $$;
+CREATE TRIGGER final_loop_completed_investigation_wake_v1 AFTER UPDATE OF status
+ ON reality_internal.signed_worker_actual_runs_v1 FOR EACH ROW
+ WHEN (OLD.status='STARTED' AND NEW.status='COMPLETED')
+ EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+\ir ../sql/reality-final-loop-provider-reservation-incident-v1.sql
+GRANT SELECT,UPDATE ON reality_internal.signed_worker_actual_runs_v1 TO service_role;
+SET ROLE service_role;
+-- A real trigger invocation (not an operator-created incident).
+UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='FAILED',
+ finished_at=clock_timestamp(),worker_stage='PROVIDER_TRANSPORT_INTERRUPTED'
+ WHERE run_id=public.fid(7) AND status='STARTED';
+RESET ROLE;
+DO $$
+DECLARE i record; p record;
+BEGIN
+ SELECT * INTO p FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE packet_id=public.fid(5);
+ SELECT * INTO i FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE source_claim_id=p.packet_id;
+ IF NOT FOUND OR i.phase IS DISTINCT FROM 'DETECTED'
+ OR i.source_evidence->>'blocker_code' IS DISTINCT FROM 'FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED'
+ OR i.source_evidence->'provider_scope' IS DISTINCT FROM p.provider_attempt_scope
+ OR i.source_evidence->'provider_reservation_binding' IS DISTINCT FROM p.provider_reservation_binding
+ OR i.source_evidence->>'publisher_terminal_status' IS DISTINCT FROM 'FAILED'
+ OR i.source_evidence->>'provider_outcome_verified' IS DISTINCT FROM 'false'
+ OR i.source_evidence->>'provider_nonexecution_verified' IS DISTINCT FROM 'false'
+ OR i.source_evidence->>'new_attempt_authorized' IS DISTINCT FROM 'false'
+ OR i.source_evidence->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR i.source_evidence->>'replay_authorized' IS DISTINCT FROM 'false'
+ OR i.source_evidence->>'original_job_completed' IS DISTINCT FROM 'false'
+ OR i.evidence_sha256 IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to(i.source_evidence::text,'UTF8')),'hex')
+ OR p.authority_state IS DISTINCT FROM 'PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'
+ THEN RAISE EXCEPTION 'AUTOMATIC_PROVIDER_INCIDENT_MISSING_OR_AUTHORITY_CHANGED'; END IF;
+ IF reality_internal.reconcile_terminal_provider_reservation_v1(public.fid(7))<>0
+ OR (SELECT count(*) FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE source_claim_id=p.packet_id)<>1
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 WHERE run_id=public.fid(7) AND status='FAILED')
+ THEN RAISE EXCEPTION 'TERMINAL_PROVIDER_INCIDENT_DUPLICATE_OR_HISTORY_LOST'; END IF;
+ IF has_function_privilege('service_role','reality_internal.reconcile_terminal_provider_reservation_v1(uuid)','EXECUTE')
+ OR has_function_privilege('authenticated','reality_internal.reconcile_terminal_provider_reservation_v1(uuid)','EXECUTE')
+ THEN RAISE EXCEPTION 'PROVIDER_INCIDENT_HELPER_EXPOSED'; END IF;
+ -- An unrelated terminal worker cannot create an incident.
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,started_at,finished_at,worker_stage)
+ VALUES(public.fid(10),'STARTED',clock_timestamp(),NULL,'UNRELATED_WORKER_STAGE');
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='FAILED',finished_at=clock_timestamp()
+ WHERE run_id=public.fid(10);
+ IF (SELECT count(*) FROM reality_internal.owner_shift_continuity_incidents_v1)<>1
+ THEN RAISE EXCEPTION 'UNRELATED_TERMINAL_WORKER_CREATED_INCIDENT'; END IF;
+END $$;
+SELECT 'TERMINAL_PROVIDER_RESERVATION_AUTOMATIC_INCIDENT_NO_REPLAY_VERIFIED' AS result;
