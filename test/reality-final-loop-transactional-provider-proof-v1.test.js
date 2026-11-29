@@ -290,3 +290,40 @@ test('existing signed reviewer selects provider readback from typed claim withou
   assert.equal(missing.replay_authorized,false);assert.equal(archives,1);
  });
 });
+
+test('read-only HTTPS boundary harness verifies three distinct signed states without mutations or retries',async t=>{
+ const {qualifyReadOnlyPreviewProvider}=await import('./fixtures/reality-transactional-provider-https-qualification-v1.js');
+ const {createPublicKey}=await import('node:crypto');
+ const scopes=[createScope(),createScope(),createScope()],project='a'.repeat(20);
+ await withFixture(t,{scopes},async f=>{
+  assert.equal((await publish(f,scopes[0])).status,200);
+  assert.equal((await fence(f,scopes[1])).status,200);
+  const scenarios=scopes.map((scope,i)=>({scope,expected_state:['COMMITTED','FENCED_UNCOMMITTED','OPEN'][i]}));
+  const origin='https://isolated-provider.example.invalid';
+  const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+   REALITY_TRANSACTIONAL_PROVIDER_TRANSPORT_ENABLED:'true',REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:project,
+   REALITY_RELEASE_CONTROL_DB_PROJECT_REF:project,REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
+   REALITY_TRANSACTIONAL_PROVIDER_ID:scopes[0].provider_id,REALITY_TRANSACTIONAL_PROVIDER_PUBLIC_KEY_PEM:f.publicKey,
+   REALITY_TRANSACTIONAL_PROVIDER_ORIGIN:origin,REALITY_TRANSACTIONAL_PROVIDER_INSPECT_TOKEN:f.credentials.inspect};
+  let calls=0;
+  const args={env,dbProject:project,scenarios,
+   expectedKeySha256:providerDigest(createPublicKey(f.publicKey).export({format:'der',type:'spki'})),
+   fetchImpl:async(url,options)=>{
+    calls++;assert.equal(url,origin+'/inspect');assert.equal(options.redirect,'error');
+    return fetch(f.url+'/inspect',options);
+   }};
+  const result=await qualifyReadOnlyPreviewProvider(args);
+  assert.equal(result.status,'READ_ONLY_HTTPS_PROVIDER_BOUNDARY_QUALIFIED');
+  assert.equal(result.inspection_calls,6);assert.equal(calls,6);noAuthority(result);
+  assert.deepEqual(result.observed.map(x=>x.terminal_outcome_observed),[true,true,false]);
+  assert.equal(f.count(),1);
+  const wrongKey=await qualifyReadOnlyPreviewProvider({...args,expectedKeySha256:providerDigest('wrong key')});
+  assert.equal(wrongKey.status,'LIVE_PROVIDER_BOUNDARY_UNQUALIFIED');assert.equal(calls,6);
+  let drops=0;
+  const unavailable=await qualifyReadOnlyPreviewProvider({...args,fetchImpl:async()=>{drops++;throw Error('NETWORK_UNAVAILABLE')}});
+  assert.equal(unavailable.status,'LIVE_PROVIDER_BOUNDARY_UNQUALIFIED');assert.equal(drops,1);noAuthority(unavailable);
+  const wrongState=await qualifyReadOnlyPreviewProvider({...args,scenarios:[{scope:scopes[0],expected_state:'OPEN'},{scope:scopes[1],expected_state:'FENCED_UNCOMMITTED'},{scope:scopes[2],expected_state:'COMMITTED'}]});
+  assert.equal(wrongState.status,'LIVE_PROVIDER_BOUNDARY_UNQUALIFIED');noAuthority(wrongState);assert.equal(calls,7);
+  assert.equal(f.count(),1);
+ });
+});
