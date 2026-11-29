@@ -217,7 +217,9 @@ BEGIN
      'unresolved_proof_gates',CASE WHEN qualifier_ok THEN connector_snapshot->'unsatisfied_gates'
        ELSE '["CONNECTOR_CONTINUITY_OR_QUALIFIER_PROOF_UNVERIFIED"]'::jsonb END,
      'terminal_ledger_reconciled',false,'internal_maintenance_independent_frozen_ci_verified',false,
-     'original_claim_admitted',connector_snapshot IS NOT NULL,
+     'canonical_business_original_admitted',connector_snapshot IS NOT NULL,
+     'original_claim_admitted',EXISTS(SELECT 1 FROM reality_internal.governed_employee_original_claims_v1 c
+       WHERE c.shift_id=p_shift_id AND c.owner_id=v_owner AND c.original_work_id=v_work AND c.source_ref=v_source),
      'independent_original_outcome_verified',false,'universe_return_verified',false,
      'provider_outcome_verified',false,'execution_permitted_by_handoff',false,
      'executor_authorized_by_observation',false,'independent_verification_does_not_grant_owner_authority',true,
