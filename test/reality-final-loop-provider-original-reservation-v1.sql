@@ -483,6 +483,13 @@ CREATE TABLE reality_internal.final_loop_resume_events_v1(
  release_continuation_claim_id uuid,ledger_return_condition_sha256 text,parent_continuation_stage text,
  CONSTRAINT final_loop_resume_events_v1_signal_kind_check CHECK(signal_kind IN
  ('QUALIFIER_PROOF_CHANGED','INDEPENDENT_FROZEN_CI_RECEIPT','VERIFIED_SUSPENSION_INVESTIGATION','VERIFIED_INVESTIGATION_REVIEW','VERIFIED_REVIEW_TECHNICAL_EVIDENCE')));
+ALTER TABLE reality_internal.final_loop_resume_conditions_v1 ADD CONSTRAINT final_loop_resume_conditions_v1_source_ref_check
+ CHECK(source_ref~'^https://github[.]com/[^/]+/[^/]+/(pull|issues)/[1-9][0-9]*$');
+CREATE UNIQUE INDEX final_loop_release_continuation_once_v1
+ ON reality_internal.final_loop_resume_events_v1(release_continuation_claim_id,continuity_revision)
+ WHERE release_continuation_claim_id IS NOT NULL AND ledger_return_condition_sha256 IS NULL
+ AND parent_continuation_stage IS NULL AND signal_kind NOT IN ('VERIFIED_INVESTIGATION_REVIEW','VERIFIED_REVIEW_TECHNICAL_EVIDENCE')
+ AND NOT (signal_kind='VERIFIED_SUSPENSION_INVESTIGATION' AND state='SHADOW_STALE');
 CREATE TABLE reality_internal.owner_maintenance_independent_case_ci_v1(owner_id uuid,shift_id uuid,source_ref text,
  case_specific_ci_receipt_sha256 text,source_epoch_frozen_red_verified boolean,code_correction_green_verified boolean,
  original_customer_job_completed boolean,artifact_installation_authorized boolean,production_changed boolean);
