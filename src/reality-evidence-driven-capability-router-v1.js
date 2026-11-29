@@ -515,3 +515,66 @@ export function selectCorrectiveCiCapability({wake,candidate,registeredActionKey
   ...(version===2?{attempt_id:candidate.attempt_id,attempt_number:candidate.attempt_number}:{})
  })});
 }
+
+// Source-backed investigator context, not a capability claim. A historical
+// release witness is usable only for the same owner, shift and running release.
+// A missing witness does not prove that a capability is absent or authorize it.
+export function buildObservedRecoveryContext({
+ ownerId,shiftId,incidentId,runningReleaseSha,releaseReadback,actionReadback,now=Date.now()
+}={}){
+ const absent=Object.freeze({status:'CURRENT_RELEASE_CAPABILITY_WITNESS_UNAVAILABLE',
+  observed_capability_keys:[],execution_authorized:false});
+ const noHistory=Object.freeze({status:'CURRENT_INCIDENT_ACTION_HISTORY_UNAVAILABLE',
+  actions:[],execution_authorized:false});
+ const valid=UUID.test(ownerId||'')&&UUID.test(shiftId||'')&&UUID.test(incidentId||'')&&Number.isFinite(now);
+ let release=absent,history=noHistory;
+ if(valid&&/^[a-f0-9]{40}$/.test(runningReleaseSha||'')&&
+  releaseReadback?.status==='SIGNED_RELEASE_COMPLETED_WORKER_WAKES_READ_ONLY'&&
+  releaseReadback.shift_id===shiftId&&releaseReadback.read_only===true&&
+  releaseReadback.release_activated===false&&releaseReadback.original_job_completed===false&&
+  Array.isArray(releaseReadback.wakes)&&releaseReadback.wakes.length<=10){
+  const matches=releaseReadback.wakes.filter(w=>{
+   const recorded=Date.parse(w?.recorded_at),finished=Date.parse(w?.finished_at);
+   return w?.owner_id===ownerId&&w.shift_id===shiftId&&w.running_release_sha===runningReleaseSha&&
+    w.operating_lane==='NORMAL_SIGNED_SHIFT'&&UUID.test(w.worker_run_id||'')&&
+    UUID.test(w.release_claim_id||'')&&SHA.test(w.release_receipt_sha256||'')&&
+    Number.isFinite(recorded)&&Number.isFinite(finished)&&recorded<=finished&&finished<=now&&
+    now-recorded<=30*60*1000&&Array.isArray(w.registered_capabilities)&&w.registered_capabilities.length<=32&&
+    w.registered_capabilities.every(k=>KEY.test(k))&&
+    new Set(w.registered_capabilities).size===w.registered_capabilities.length;
+  }).sort((a,b)=>Date.parse(b.recorded_at)-Date.parse(a.recorded_at));
+  if(matches.length){
+   const w=matches[0];
+   release=Object.freeze({status:'SAME_RELEASE_COMPLETED_WORKER_CAPABILITIES_OBSERVED',
+    worker_run_id:w.worker_run_id,release_sha:w.running_release_sha,
+    release_receipt_sha256:w.release_receipt_sha256,observed_at:w.recorded_at,
+    observed_capability_keys:[...w.registered_capabilities],
+    current_claim_required:true,execution_authorized:false});
+  }
+ }
+ if(valid&&actionReadback?.status==='OWNER_SIGNED_SHIFT_RECOVERY_ACTIONS_READ_ONLY'&&
+  actionReadback.owner_id===ownerId&&actionReadback.owner_scope_verified===true&&
+  actionReadback.read_only===true&&actionReadback.execution_authorized===false&&
+  actionReadback.owner_approval_granted===false&&actionReadback.installation_authorized===false&&
+  actionReadback.production_changed===false&&Array.isArray(actionReadback.items)&&
+  actionReadback.items.length<=8&&actionReadback.count===actionReadback.items.length){
+  const actions=actionReadback.items.filter(a=>a?.incident_id===incidentId&&a.shift_id===shiftId&&
+    a.read_only===true&&a.original_job_completed===false&&a.owner_approval_granted_by_read===false&&
+    a.installation_authorized===false&&a.production_changed===false&&
+    KEY.test(a.governed_action||'')&&SHA.test(a.action_receipt_sha256||'')&&
+    UUID.test(a.action_worker_run_id||'')&&Number.isFinite(Date.parse(a.action_recorded_at))&&
+    Date.parse(a.action_recorded_at)<=now).map(a=>({
+    action:a.governed_action,action_receipt_sha256:a.action_receipt_sha256,
+    action_worker_run_id:a.action_worker_run_id,recorded_at:a.action_recorded_at,
+    independent_review_receipt_sha256:a.action_independently_rechecked===true&&
+     UUID.test(a.independent_review_worker_run_id||'')&&a.independent_review_worker_run_id!==a.action_worker_run_id&&
+     SHA.test(a.independent_review_receipt_sha256||'')?a.independent_review_receipt_sha256:null,
+    independent_review_status:KEY.test(a.independent_review_status||'')?a.independent_review_status:null
+   }));
+  history=Object.freeze({status:'CURRENT_INCIDENT_RECOVERY_HISTORY_OBSERVED',actions,
+   bounded_recent_owner_history:true,execution_authorized:false});
+ }
+ return Object.freeze({schema:'reality-observed-recovery-context-v1',release,history,
+  read_only:true,execution_authorized:false,new_attempt_authorized:false,
+  original_job_completed:false,production_changed:false});
+}
