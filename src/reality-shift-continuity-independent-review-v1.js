@@ -80,7 +80,11 @@ export async function advanceOneShiftContinuityIndependentReview({
    const archived=await archiveClaimedProviderReviewEvidence({
     db,env,claim,review,scope:claim.provider_scope,trustedPublicKey,call,fetchImpl
    });
-   return safe(archived.status,{...archived,review_event_id:reviewEventId,
+   const decision=archived.status==='SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED'?
+    await qualifyClaimedProviderDecision({db,claim,archiveDigest:archived.provider_observation_evidence_sha256,
+     trustedPublicKey,readProviderObservation:({challenge})=>inspect({scope:claim.provider_scope,challenge}),call,fetchImpl}):
+    providerDecisionHold('CANONICAL_PROVIDER_ARCHIVE_REQUIRED');
+   return safe(archived.status,{...archived,provider_decision:decision,review_event_id:reviewEventId,
     original_work_id:claim.original_work_id,execution_authorized:false,
     replay_authorized:false,new_attempt_authorized:false,
     next_action:'REQUIRE_CANONICAL_PROVIDER_REVIEW_QUALIFICATION_NO_REPLAY'});
@@ -306,4 +310,78 @@ export async function archiveClaimedProviderReviewEvidence({
    provider_nonexecution_verified:false,execution_authorized:false,new_attempt_authorized:false,
    replay_authorized:false,current_provider_observation_verified:false});
  }catch{return hold();}
+}
+
+
+// Evidence selection only. The Final Loop Engine must separately qualify
+// authority and consume a transition receipt; this function cannot allocate
+// a fence, successor, settlement or a re-observation event.
+function providerDecisionHold(reason){
+ return safe('PROVIDER_DECISION_UNCERTAIN',{
+  reason,next_qualified_action:'REQUIRE_BOUNDED_PROVIDER_REOBSERVATION_NO_REPLAY',
+  provider_outcome_verified:false,provider_nonexecution_verified:false,
+  successor_allocation_permitted:false,settlement_permitted:false,
+  execution_authorized:false,replay_authorized:false,new_attempt_authorized:false});
+}
+export async function qualifyClaimedProviderDecision({
+ db,claim,archiveDigest,trustedPublicKey,readProviderObservation,call=shiftRpc,fetchImpl=fetch
+}={}){
+ try{
+  const scope=claim?.provider_scope;
+  if(claim?.status!=='SIGNED_CONTINUITY_PROVIDER_REVIEW_CLAIMED'||
+   !validProviderOutcomeScope(scope)||!SHA.test(archiveDigest||'')||
+   ![claim.incident_id,claim.claim_id,claim.worker_run_id,claim.event_id,claim.publisher_worker_run_id].every(x=>UUID.test(x||''))||
+   claim.publisher_worker_run_id===claim.worker_run_id||
+   !SHA.test(claim.provider_key_sha256||'')||!SHA.test(claim.investigation_receipt_sha256||'')||
+   claim.execution_authorized!==false||claim.new_attempt_authorized!==false||claim.replay_authorized!==false||
+   typeof readProviderObservation!=='function')return providerDecisionHold('EXACT_REVIEW_CLAIM_REQUIRED');
+  const canonical=x=>JSON.stringify(x,(_k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+   Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+  const readback=async()=>call(db,'reality_read_claimed_provider_decision_evidence_v1',{
+   p_incident_id:claim.incident_id,p_claim_id:claim.claim_id,p_worker_run_id:claim.worker_run_id,p_event_id:claim.event_id
+  },{fetchImpl});
+  const row=await readback(),e=row?.provider_observation_evidence;
+  if(row?.status!=='EXACT_ARCHIVED_PROVIDER_DECISION_EVIDENCE_READ_BACK'||
+   row.read_only!==true||row.incident_id!==claim.incident_id||row.claim_id!==claim.claim_id||
+   row.worker_run_id!==claim.worker_run_id||row.event_id!==claim.event_id||
+   row.publisher_worker_run_id!==claim.publisher_worker_run_id||
+   row.investigation_receipt_sha256!==claim.investigation_receipt_sha256||
+   row.provider_key_sha256!==claim.provider_key_sha256||
+   row.continuity_head_sha256!==claim.continuity_head_sha256||row.continuity_revision!==claim.continuity_revision||
+   row.provider_observation_evidence_sha256!==archiveDigest||
+   canonical(row.provider_scope)!==canonical(scope)||e?.schema!=='reality-archived-provider-review-evidence-v1'||
+   canonical(e.provider_scope)!==canonical(scope)||e.provider_key_sha256!==claim.provider_key_sha256||
+   e.publisher_worker_run_id!==claim.publisher_worker_run_id||e.review_worker_run_id!==claim.worker_run_id||
+   e.investigation_receipt_sha256!==claim.investigation_receipt_sha256||
+   ['provider_outcome_verified','execution_authorized','replay_authorized','new_attempt_authorized','original_job_completed','production_changed'].some(k=>row[k]!==false))
+    return providerDecisionHold('CANONICAL_ARCHIVE_READBACK_UNVERIFIED');
+  const historical=verifyArchivedProviderReviewEvidence({scope,observations:e.signed_provider_observations,
+   trustedPublicKey,expectedKeySha256:claim.provider_key_sha256,expectedReceiptSha256s:e.provider_observation_receipt_sha256s});
+  if(historical.historical_provider_signatures_verified!==true)return providerDecisionHold('ARCHIVED_SIGNATURES_UNVERIFIED');
+  const fresh=await reobserveIndependentProviderOutcome({scope,publisherWorkerRunId:claim.publisher_worker_run_id,
+   reviewWorkerRunId:claim.worker_run_id,investigationReceiptSha256:claim.investigation_receipt_sha256,
+   trustedPublicKey,readProviderObservation});
+  if(fresh.provider_outcome_verified!==true||
+   fresh.status!==historical.archived_provider_state||fresh.provider_sequence!==historical.archived_provider_sequence||
+   fresh.provider_key_sha256!==claim.provider_key_sha256||
+   !fresh.signed_provider_observations?.every(o=>!e.signed_provider_observations.some(old=>old.challenge===o.challenge)))
+   return providerDecisionHold('FRESH_PROVIDER_EVIDENCE_UNRESOLVED_OR_CHANGED');
+  // Close the readback window around the new provider observation; later
+  // actual authority/settlement must repeat these obligations under CAS.
+  if(canonical(await readback())!==canonical(row))return providerDecisionHold('CANONICAL_EVIDENCE_CHANGED');
+  const committed=fresh.status==='PROVIDER_EFFECT_COMMITTED_VERIFIED';
+  const fenced=fresh.status==='PROVIDER_NONEXECUTION_FENCED_VERIFIED'&&
+   fresh.provider_nonexecution_verified===true&&fresh.prior_attempt_cannot_commit===true&&fresh.provider_effect_count===0;
+  if(!committed&&!fenced)return providerDecisionHold('TERMINAL_PROVIDER_OUTCOME_UNESTABLISHED');
+  return safe(committed?'PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED':'PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED',{
+   next_qualified_action:committed?'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT':'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY',
+   incident_id:claim.incident_id,claim_id:claim.claim_id,review_event_id:claim.event_id,
+   provider_scope:scope,provider_key_sha256:claim.provider_key_sha256,
+   continuity_head_sha256:claim.continuity_head_sha256,continuity_revision:claim.continuity_revision,
+   provider_observation_evidence_sha256:archiveDigest,fresh_signed_provider_observations:fresh.signed_provider_observations,
+   fresh_provider_receipt_sha256s:fresh.provider_observation_receipt_sha256s,
+   provider_outcome_verified:true,provider_nonexecution_verified:fenced,
+   successor_allocation_permitted:false,settlement_permitted:false,
+   execution_authorized:false,replay_authorized:false,new_attempt_authorized:false});
+ }catch{return providerDecisionHold('PROVIDER_DECISION_EVIDENCE_UNAVAILABLE');}
 }
