@@ -283,6 +283,7 @@ test('existing signed reviewer selects provider readback from typed claim withou
       provider_outcome_verified:false,execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,
       original_job_completed:false,production_changed:false};
     }
+    if(name==='reality_record_claimed_provider_decision_evidence_v1')return decisionArchiveResponse(p,claim);
     assert.equal(name,'reality_record_claimed_provider_review_evidence_v1');archives++;
     assert.equal(p.p_claim_id,claim.claim_id);stored=p.p_evidence;
     return {status:'SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED',
@@ -366,7 +367,7 @@ test('decision qualification uses canonical archive plus fresh independent evide
    provider_outcome_verified:false,execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,
    original_job_completed:false,production_changed:false};
   let reads=0;const args={claim,archiveDigest,trustedPublicKey:f.publicKey,
-   call:async()=>row,readProviderObservation:({challenge})=>{reads++;return inspect(f,scope,challenge)}};
+   call:async(_db,name,p)=>name==='reality_record_claimed_provider_decision_evidence_v1'?decisionArchiveResponse(p,claim):row,readProviderObservation:({challenge})=>{reads++;return inspect(f,scope,challenge)}};
   const result=await qualifyClaimedProviderDecision(args);
   assert.equal(result.status,'PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED');
   assert.equal(result.successor_allocation_permitted,false);noAuthority(result);assert.equal(reads,2);
@@ -375,6 +376,8 @@ test('decision qualification uses canonical archive plus fresh independent evide
    const blocked=await qualifyClaimedProviderDecision({...args,...patch});assert.equal(blocked.status,'PROVIDER_DECISION_UNCERTAIN');noAuthority(blocked);
   }
   assert.equal(reads,2);
+  const unpersisted=await qualifyClaimedProviderDecision({...args,call:async(_db,name)=>name==='reality_record_claimed_provider_decision_evidence_v1'?null:row});
+  assert.equal(unpersisted.status,'PROVIDER_DECISION_UNCERTAIN');noAuthority(unpersisted);
   const unavailable=await qualifyClaimedProviderDecision({...args,readProviderObservation:async()=>{throw Error('NETWORK_UNAVAILABLE')}});
   assert.equal(unavailable.status,'PROVIDER_DECISION_UNCERTAIN');noAuthority(unavailable);
   let calls=0;
@@ -386,3 +389,15 @@ test('decision qualification uses canonical archive plus fresh independent evide
   assert.equal(f.count(),1);
  });
 });
+
+function decisionArchiveResponse(p,claim){
+ const body={schema:'reality-provider-decision-evidence-v1',archive_sha256:p.p_archive_sha256,
+  provider_scope:claim.provider_scope,provider_key_sha256:claim.provider_key_sha256,
+  continuity_head_sha256:claim.continuity_head_sha256,continuity_revision:claim.continuity_revision,
+  incident_id:p.p_incident_id,claim_id:p.p_claim_id,worker_run_id:p.p_worker_run_id,event_id:p.p_event_id,
+  signed_provider_observations:p.p_observations,provider_observation_receipt_sha256s:p.p_receipts};
+ return {status:'PROVIDER_DECISION_EVIDENCE_ARCHIVED_NOT_AUTHORIZED',incident_id:p.p_incident_id,claim_id:p.p_claim_id,
+  worker_run_id:p.p_worker_run_id,event_id:p.p_event_id,provider_decision_evidence:body,
+  provider_decision_evidence_sha256:providerDigest(JSON.stringify(body)),execution_authorized:false,replay_authorized:false,
+  new_attempt_authorized:false,original_job_completed:false,production_changed:false};
+}

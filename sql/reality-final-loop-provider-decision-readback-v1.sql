@@ -76,4 +76,103 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.reality_read_claimed_provider_decision_evidence_v1(uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_claimed_provider_decision_evidence_v1(uuid,uuid,uuid,uuid) TO service_role;
+
+-- Retain the fresh proof pair on the existing independent review row.
+-- This is an immutable evidence record, NOT an authority or settlement receipt.
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
+ ADD COLUMN IF NOT EXISTS provider_decision_evidence jsonb,
+ ADD COLUMN IF NOT EXISTS provider_decision_evidence_sha256 text,
+ ADD COLUMN IF NOT EXISTS provider_decision_recorded_at timestamptz;
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
+ ADD CONSTRAINT provider_decision_evidence_binding_v1 CHECK (
+ (provider_decision_evidence IS NULL AND provider_decision_evidence_sha256 IS NULL AND provider_decision_recorded_at IS NULL)
+ OR ((provider_observation_evidence IS NOT NULL AND provider_decision_recorded_at IS NOT NULL
+ AND provider_decision_evidence->>'archive_sha256'=provider_observation_evidence_sha256
+ AND provider_decision_evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(provider_decision_evidence::text,'UTF8')),'hex')) IS TRUE));
+CREATE OR REPLACE FUNCTION reality_internal.preserve_provider_decision_evidence_v1()
+ RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $
+BEGIN
+ IF OLD.provider_decision_evidence IS NOT NULL AND (
+ NEW.provider_decision_evidence IS DISTINCT FROM OLD.provider_decision_evidence OR
+ NEW.provider_decision_evidence_sha256 IS DISTINCT FROM OLD.provider_decision_evidence_sha256 OR
+ NEW.provider_decision_recorded_at IS DISTINCT FROM OLD.provider_decision_recorded_at)
+ THEN RAISE EXCEPTION 'IMMUTABLE_PROVIDER_DECISION_EVIDENCE'; END IF;
+ RETURN NEW;
+END $;
+CREATE TRIGGER preserve_provider_decision_evidence_v1 BEFORE UPDATE
+ ON reality_internal.shift_continuity_independent_reviews_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.preserve_provider_decision_evidence_v1();
+CREATE OR REPLACE FUNCTION public.reality_record_claimed_provider_decision_evidence_v1(
+ p_incident_id uuid,p_claim_id uuid,p_worker_run_id uuid,p_event_id uuid,p_archive_sha256 text,p_observations jsonb,p_receipts jsonb
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $
+DECLARE r reality_internal.shift_continuity_independent_reviews_v1%rowtype;
+ v jsonb; a jsonb; s jsonb; o jsonb; rec jsonb; h jsonb; f text; n int:=0;
+ body jsonb; digest text; state text; seq text;
+BEGIN
+ IF current_user<>'service_role' OR coalesce(p_archive_sha256,'')!~'^sha256:[a-f0-9]{64}
+
+ OR pg_catalog.jsonb_typeof(p_observations) IS DISTINCT FROM 'array'
+ OR pg_catalog.jsonb_typeof(p_receipts) IS DISTINCT FROM 'array'
+ OR pg_catalog.octet_length(p_observations::text)>18000
+ THEN RAISE EXCEPTION 'PROVIDER_DECISION_EVIDENCE_SCOPE_REQUIRED'; END IF;
+ IF pg_catalog.jsonb_array_length(p_observations)<>2 OR pg_catalog.jsonb_array_length(p_receipts)<>2
+ THEN RAISE EXCEPTION 'PROVIDER_DECISION_PAIR_REQUIRED'; END IF;
+ SELECT * INTO r FROM reality_internal.shift_continuity_independent_reviews_v1
+ WHERE incident_id=p_incident_id AND claim_id=p_claim_id AND worker_run_id=p_worker_run_id
+ AND review_event_id=p_event_id FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'PROVIDER_DECISION_CLAIM_REQUIRED'; END IF;
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=p_event_id FOR UPDATE;
+ v:=public.reality_read_claimed_provider_decision_evidence_v1(p_incident_id,p_claim_id,p_worker_run_id,p_event_id);
+ IF v IS NULL OR v->>'provider_observation_evidence_sha256' IS DISTINCT FROM p_archive_sha256
+ THEN RAISE EXCEPTION 'PROVIDER_DECISION_CANONICAL_ARCHIVE_REQUIRED'; END IF;
+ a:=v->'provider_observation_evidence';s:=v->'provider_scope';
+ state:=a#>>'{signed_provider_observations,0,envelope,receipt,state}';
+ seq:=a#>>'{signed_provider_observations,0,envelope,receipt,sequence}';
+ IF state IS NULL OR state NOT IN ('COMMITTED','FENCED_UNCOMMITTED') OR coalesce(seq,'')!~'^[0-9]+
+
+ OR p_observations#>>'{0,challenge}' IS NOT DISTINCT FROM p_observations#>>'{1,challenge}'
+ THEN RAISE EXCEPTION 'PROVIDER_DECISION_TERMINAL_PAIR_REQUIRED'; END IF;
+ FOR o IN SELECT value FROM pg_catalog.jsonb_array_elements(p_observations) LOOP
+  rec:=o->'envelope'->'receipt';
+  IF coalesce(o->>'challenge','')!~'^[a-f0-9-]{36}
+
+   OR rec->>'challenge' IS DISTINCT FROM o->>'challenge'
+   OR rec->>'schema' IS DISTINCT FROM 'reality-provider-attempt-observation-v1'
+   OR coalesce(o->'envelope'->>'signature','')!~'^[A-Za-z0-9+/]{86}==
+
+   OR coalesce(o->>'verified_at','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+   OR coalesce(p_receipts->>n,'')!~'^sha256:[a-f0-9]{64}
+
+   OR EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(a->'signed_provider_observations') old WHERE old->>'challenge'=o->>'challenge')
+   OR rec->>'state' IS DISTINCT FROM state OR rec->>'sequence' IS DISTINCT FROM seq
+   OR (state='COMMITTED' AND (rec->>'effect_count' IS DISTINCT FROM '1' OR rec->>'committed_attempt_nonce' IS DISTINCT FROM s->>'attempt_nonce'))
+   OR (state='FENCED_UNCOMMITTED' AND (rec->>'effect_count' IS DISTINCT FROM '0' OR rec->>'committed_attempt_nonce' IS NOT NULL))
+  THEN RAISE EXCEPTION 'PROVIDER_DECISION_FRESH_ENVELOPE_REQUIRED'; END IF;
+  FOREACH f IN ARRAY ARRAY['provider_id','owner_id','shift_id','original_work_id','reservation_receipt_sha256','effect_id','attempt_nonce','payload_sha256'] LOOP
+   IF rec->>f IS NULL OR rec->>f IS DISTINCT FROM s->>f THEN RAISE EXCEPTION 'PROVIDER_DECISION_ENVELOPE_SCOPE_DRIFT'; END IF;
+  END LOOP;
+  n:=n+1;
+ END LOOP;
+ body:=pg_catalog.jsonb_build_object('schema','reality-provider-decision-evidence-v1','archive_sha256',p_archive_sha256,
+ 'provider_scope',s,'provider_key_sha256',v->>'provider_key_sha256','continuity_head_sha256',v->>'continuity_head_sha256',
+ 'continuity_revision',v->'continuity_revision','incident_id',p_incident_id,'claim_id',p_claim_id,'worker_run_id',p_worker_run_id,
+ 'event_id',p_event_id,'signed_provider_observations',p_observations,'provider_observation_receipt_sha256s',p_receipts);
+ digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body::text,'UTF8')),'hex');
+ IF r.provider_decision_evidence IS NOT NULL THEN
+  IF r.provider_decision_evidence IS DISTINCT FROM body OR r.provider_decision_evidence_sha256 IS DISTINCT FROM digest
+  THEN RAISE EXCEPTION 'IMMUTABLE_PROVIDER_DECISION_EVIDENCE_CONFLICT'; END IF;
+ ELSE
+  UPDATE reality_internal.shift_continuity_independent_reviews_v1 SET provider_decision_evidence=body,
+  provider_decision_evidence_sha256=digest,provider_decision_recorded_at=pg_catalog.clock_timestamp()
+  WHERE incident_id=p_incident_id AND claim_id=p_claim_id AND provider_decision_evidence IS NULL;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PROVIDER_DECISION_EVIDENCE_CAS_FAILED'; END IF;
+ END IF;
+ RETURN pg_catalog.jsonb_build_object('status','PROVIDER_DECISION_EVIDENCE_ARCHIVED_NOT_AUTHORIZED',
+ 'incident_id',p_incident_id,'claim_id',p_claim_id,'worker_run_id',p_worker_run_id,'event_id',p_event_id,
+ 'provider_decision_evidence_sha256',digest,'provider_decision_evidence',body,
+ 'execution_authorized',false,'replay_authorized',false,'new_attempt_authorized',false,'original_job_completed',false,'production_changed',false);
+END $;
+REVOKE ALL ON FUNCTION public.reality_record_claimed_provider_decision_evidence_v1(uuid,uuid,uuid,uuid,text,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_claimed_provider_decision_evidence_v1(uuid,uuid,uuid,uuid,text,jsonb,jsonb) TO service_role;
+
 COMMIT;

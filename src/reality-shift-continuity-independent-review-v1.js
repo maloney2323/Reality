@@ -373,7 +373,26 @@ export async function qualifyClaimedProviderDecision({
   const fenced=fresh.status==='PROVIDER_NONEXECUTION_FENCED_VERIFIED'&&
    fresh.provider_nonexecution_verified===true&&fresh.prior_attempt_cannot_commit===true&&fresh.provider_effect_count===0;
   if(!committed&&!fenced)return providerDecisionHold('TERMINAL_PROVIDER_OUTCOME_UNESTABLISHED');
+  const persisted=await call(db,'reality_record_claimed_provider_decision_evidence_v1',{
+   p_incident_id:claim.incident_id,p_claim_id:claim.claim_id,p_worker_run_id:claim.worker_run_id,p_event_id:claim.event_id,
+   p_archive_sha256:archiveDigest,p_observations:fresh.signed_provider_observations,
+   p_receipts:fresh.provider_observation_receipt_sha256s
+  },{fetchImpl});
+  const expectedBody={schema:'reality-provider-decision-evidence-v1',archive_sha256:archiveDigest,
+   provider_scope:scope,provider_key_sha256:claim.provider_key_sha256,
+   continuity_head_sha256:claim.continuity_head_sha256,continuity_revision:claim.continuity_revision,
+   incident_id:claim.incident_id,claim_id:claim.claim_id,worker_run_id:claim.worker_run_id,event_id:claim.event_id,
+   signed_provider_observations:fresh.signed_provider_observations,
+   provider_observation_receipt_sha256s:fresh.provider_observation_receipt_sha256s};
+  if(persisted?.status!=='PROVIDER_DECISION_EVIDENCE_ARCHIVED_NOT_AUTHORIZED'||
+   persisted.incident_id!==claim.incident_id||persisted.claim_id!==claim.claim_id||
+   persisted.worker_run_id!==claim.worker_run_id||persisted.event_id!==claim.event_id||
+   !SHA.test(persisted.provider_decision_evidence_sha256||'')||
+   canonical(persisted.provider_decision_evidence)!==canonical(expectedBody)||
+   ['execution_authorized','replay_authorized','new_attempt_authorized','original_job_completed','production_changed'].some(k=>persisted[k]!==false))
+   return providerDecisionHold('DURABLE_PROVIDER_DECISION_EVIDENCE_REQUIRED');
   return safe(committed?'PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED':'PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED',{
+   provider_decision_evidence_sha256:persisted.provider_decision_evidence_sha256,
    next_qualified_action:committed?'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT':'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY',
    incident_id:claim.incident_id,claim_id:claim.claim_id,review_event_id:claim.event_id,
    provider_scope:scope,provider_key_sha256:claim.provider_key_sha256,
