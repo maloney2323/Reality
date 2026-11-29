@@ -8,7 +8,12 @@ const keys=['provider_id','owner_id','shift_id','original_work_id','reservation_
 const receiptKeys=['schema',...keys,'challenge','state','sequence','effect_count','committed_attempt_nonce','observed_at'];
 const encode=r=>JSON.stringify(receiptKeys.map(k=>r[k]));
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-export async function createTransactionalProviderFixture({databasePath,scopes=[],injectFault=()=>null,keyPair=generateKeyPairSync('ed25519')}={}){
+export async function createTransactionalProviderFixture({databasePath,scopes=[],injectFault=()=>null,keyPair=generateKeyPairSync('ed25519'),roleCredentials=null,port=0}={}){
+ const roles=['execute','inspect','fence','register'];
+ if(!Number.isInteger(port)||port<0||port>65535||keyPair?.privateKey?.asymmetricKeyType!=='ed25519'||keyPair?.publicKey?.asymmetricKeyType!=='ed25519'||
+  (roleCredentials!==null&&(Object.keys(roleCredentials).sort().join(',')!==[...roles].sort().join(',')||
+   roles.some(k=>!/^[a-f0-9]{64}$/.test(roleCredentials[k]||''))||
+   new Set(roles.map(k=>roleCredentials[k])).size!==roles.length)))throw Error('FIXTURE_STABLE_ROLE_CONFIGURATION_INVALID');
  if(!databasePath||typeof injectFault!=='function')throw Error('FIXTURE_DATABASE_REQUIRED');
  const db=new DatabaseSync(databasePath);
  db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
@@ -30,7 +35,7 @@ export async function createTransactionalProviderFixture({databasePath,scopes=[]
    if(!existing)db.prepare("INSERT INTO attempts VALUES(?,?,?,'OPEN',0)").run(scope.attempt_nonce,canonical,scope.effect_id);
   });
  }
- const credentials=Object.freeze(Object.fromEntries(['execute','inspect','fence','register'].map(k=>[k,randomBytes(32).toString('hex')])));
+ const credentials=Object.freeze(Object.fromEntries(roles.map(k=>[k,roleCredentials?.[k]??randomBytes(32).toString('hex')])));
  const server=createServer(async(req,res)=>{
   const reply=(status,value)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(value))};
   const op=(req.url||'').slice(1);
@@ -97,7 +102,7 @@ export async function createTransactionalProviderFixture({databasePath,scopes=[]
    return reply(200,{receipt:observed,signature:sign(null,Buffer.from(encode(observed)),keyPair.privateKey).toString('base64')});
   }catch{return reply(400,{error:'FIXTURE_REQUEST_REJECTED'})}
  });
- await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve)});
  return Object.freeze({url:'http://127.0.0.1:'+server.address().port,credentials,
   publicKey:keyPair.publicKey.export({type:'spki',format:'pem'}),
   count:()=>Number(db.prepare('SELECT count(*) AS n FROM effects').get().n),
