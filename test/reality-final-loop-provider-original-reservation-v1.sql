@@ -443,3 +443,265 @@ BEGIN
  THEN RAISE EXCEPTION 'SAME_RESERVATION_INVESTIGATION_PROOF_DRIFT';END IF;
 END $$;
 SELECT 'EXACT_RESERVED_PROVIDER_INVESTIGATION_ELIGIBILITY_NO_REPLAY_VERIFIED' AS result;
+
+
+-- Exercise the actual existing notifier, one-use signed receiver, investigator
+-- claim/receipt and distinct reviewer event. The network queue is deliberately
+-- replaced with a disposable SQL stub. No live provider call, grant or effect.
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN approval_receipt_sha256 text,
+ ADD COLUMN independent_isolation_proof_sha256 text,ADD COLUMN provider_alias_observed_at timestamptz,
+ ADD COLUMN provider_alias_observed_deployment_id text,ADD COLUMN scheduled_alias text;
+ALTER TABLE reality_internal.governed_employee_completion_warrants_v1 ADD COLUMN governed_start_requested_at timestamptz,
+ ADD COLUMN governed_start_request_id bigint,ADD COLUMN governed_start_queued_at timestamptz,
+ ADD COLUMN governed_start_nonce uuid,ADD COLUMN governed_start_worker_run_id uuid;
+ALTER TABLE reality_internal.governed_preview_shift_worker_leases_v1 ADD COLUMN next_wake_at timestamptz;
+ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1 ADD COLUMN qualified_job_id uuid,
+ ADD COLUMN investigation_lease_id uuid,ADD COLUMN investigation_claimed_at timestamptz,
+ ADD COLUMN investigated_at timestamptz,ADD COLUMN assigned_employee text,ADD COLUMN assigned_function_id text,
+ ADD COLUMN independent_reviewer text,ADD COLUMN reviewer_function_id text,ADD COLUMN diagnosis text,
+ ADD COLUMN proposed_upgrade text,ADD COLUMN independent_test_requirement text,ADD COLUMN limitations text,
+ ADD COLUMN model_response_id text,ADD COLUMN investigation_receipt_sha256 text;
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1 ADD COLUMN owner_id uuid,ADD COLUMN shift_id uuid,
+ ADD COLUMN qualified_job_id uuid,ADD COLUMN claim_id uuid,ADD COLUMN worker_run_id uuid,ADD COLUMN reviewer text,
+ ADD COLUMN reviewer_function_id text,ADD COLUMN source_ref text,ADD COLUMN previously_reviewed_sha256 text,
+ ADD COLUMN investigation_receipt_sha256 text,ADD COLUMN original_work_id text,ADD COLUMN continuity_head_sha256 text,
+ ADD COLUMN review_event_id uuid,ADD COLUMN frozen_source_head_sha text,ADD COLUMN provider_review_scope jsonb,
+ ADD COLUMN claimed_at timestamptz DEFAULT clock_timestamp(),ADD COLUMN status text DEFAULT 'REVIEW_CLAIMED';
+CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
+ shift_id uuid,owner_id uuid,original_work_id text,source_ref text,condition_kind text,
+ subscribed_receipt_sha256 text,continuity_head_sha256 text,continuity_revision bigint,next_qualified_action text,
+ unresolved_proof_gates jsonb,proposed_transition text,state text,
+ UNIQUE(shift_id,original_work_id,condition_kind),
+ CONSTRAINT final_loop_resume_conditions_v1_condition_kind_check CHECK(condition_kind IN
+ ('QUALIFIER_PROOF_CHANGED','INDEPENDENT_FROZEN_CI_RECEIPT','VERIFIED_SUSPENSION_INVESTIGATION','VERIFIED_INVESTIGATION_REVIEW','VERIFIED_REVIEW_TECHNICAL_EVIDENCE')));
+CREATE TABLE reality_internal.final_loop_resume_events_v1(
+ event_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),shift_id uuid,owner_id uuid,original_work_id text,source_ref text,signal_kind text,
+ source_receipt_sha256 text,previous_receipt_sha256 text,event_causality_sha256 text UNIQUE,continuity_head_sha256 text,
+ continuity_revision bigint,signal_next_action text,state text DEFAULT 'SHADOW_PENDING',observed_at timestamptz,
+ created_at timestamptz DEFAULT clock_timestamp(),governed_wake_requested_at timestamptz,governed_wake_request_id bigint,
+ governed_wake_queued_at timestamptz,governed_wake_nonce uuid,governed_wake_worker_run_id uuid,
+ release_continuation_claim_id uuid,ledger_return_condition_sha256 text,parent_continuation_stage text,
+ CONSTRAINT final_loop_resume_events_v1_signal_kind_check CHECK(signal_kind IN
+ ('QUALIFIER_PROOF_CHANGED','INDEPENDENT_FROZEN_CI_RECEIPT','VERIFIED_SUSPENSION_INVESTIGATION','VERIFIED_INVESTIGATION_REVIEW','VERIFIED_REVIEW_TECHNICAL_EVIDENCE')));
+CREATE TABLE reality_internal.owner_maintenance_independent_case_ci_v1(owner_id uuid,shift_id uuid,source_ref text,
+ case_specific_ci_receipt_sha256 text,source_epoch_frozen_red_verified boolean,code_correction_green_verified boolean,
+ original_customer_job_completed boolean,artifact_installation_authorized boolean,production_changed boolean);
+-- Legacy domain branches retain their separate regression suites.
+CREATE FUNCTION reality_internal.read_final_loop_parent_continuation_v1(uuid) RETURNS jsonb LANGUAGE sql AS $$SELECT NULL::jsonb$$;
+CREATE FUNCTION reality_internal.read_final_loop_verified_suspension_v1(uuid,uuid,text,text,text,bigint) RETURNS jsonb LANGUAGE sql AS $$SELECT NULL::jsonb$$;
+CREATE FUNCTION reality_internal.read_final_loop_verified_investigation_v1(uuid,uuid,text,text,text,bigint) RETURNS jsonb LANGUAGE sql AS $$SELECT NULL::jsonb$$;
+CREATE FUNCTION reality_internal.read_final_loop_verified_terminal_review_v1(uuid,uuid,text,text,text,bigint) RETURNS jsonb LANGUAGE sql AS $$SELECT NULL::jsonb$$;
+CREATE FUNCTION reality_internal.final_loop_release_successor_matches_v1(uuid,uuid,uuid,text,text,text,bigint) RETURNS boolean LANGUAGE sql AS $$SELECT false$$;
+CREATE FUNCTION reality_internal.read_final_loop_ledger_return_condition_v1(uuid,uuid,uuid,uuid) RETURNS jsonb LANGUAGE sql AS $$SELECT NULL::jsonb$$;
+CREATE FUNCTION reality_internal.try_staged_parent_integration_recovery_v1(uuid,uuid) RETURNS boolean LANGUAGE sql AS $$SELECT false$$;
+CREATE FUNCTION reality_internal.stage_final_loop_independent_investigation_review_v1(uuid) RETURNS uuid LANGUAGE sql AS $$SELECT NULL::uuid$$;
+CREATE SCHEMA vault;
+CREATE TABLE vault.decrypted_secrets(name text,decrypted_secret text);
+INSERT INTO vault.decrypted_secrets VALUES
+ ('reality_riley_preview_worker_token_20261107',repeat('a',64)),('reality_riley_preview_vercel_bypass_20261107','fixture-only-bypass');
+CREATE SCHEMA net;
+CREATE TABLE net.fixture_queued_wakes(id bigint GENERATED ALWAYS AS IDENTITY,event_id uuid,nonce uuid,kind text,release_sha text);
+CREATE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds integer) RETURNS bigint
+ LANGUAGE plpgsql AS $$
+ DECLARE req bigint;BEGIN
+ IF url<>'https://reality-signed-worker-maloney2323-5310s-projects.vercel.app/api/reality/governed-employee-shift-worker'
+ OR body<>'{}'::jsonb OR headers->>'x-reality-governed-wake-kind'<>'RESUME'
+ OR timeout_milliseconds<>45000 THEN RAISE EXCEPTION 'UNEXPECTED_TRANSPORT_SCOPE';END IF;
+ INSERT INTO net.fixture_queued_wakes(event_id,nonce,kind,release_sha) VALUES(
+ (headers->>'x-reality-governed-event-id')::uuid,(headers->>'x-reality-governed-wake-nonce')::uuid,
+ headers->>'x-reality-governed-wake-kind',headers->>'x-reality-governed-release-sha') RETURNING id INTO req;
+ RETURN req;END $$;
+\ir ../sql/reality-final-loop-reserved-provider-investigation-dispatch-v1.sql
+\ir ../sql/reality-final-loop-provider-review-claim-v1.sql
+CREATE TRIGGER fixture_existing_event_notifier AFTER INSERT ON reality_internal.final_loop_resume_events_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+
+-- Existing investigation receipt writer, exact installed contract for this isolated test.
+CREATE OR REPLACE FUNCTION public.reality_record_shift_continuity_investigation_v1(p_owner_id uuid, p_shift_id uuid, p_incident_id uuid, p_lease_id uuid, p_evidence_sha256 text, p_function_id text, p_employee text, p_reviewer_function_id text, p_reviewer text, p_diagnosis text, p_proposed_upgrade text, p_independent_test_requirement text, p_limitations text, p_model_response_id text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare i reality_internal.owner_shift_continuity_incidents_v1%rowtype;
+ proof jsonb;hash text;
+begin
+ if current_user<>'service_role' or
+  p_owner_id is null or p_shift_id is null or
+  p_incident_id is null or p_lease_id is null or
+  p_evidence_sha256 !~ '^sha256:[a-f0-9]{64}$' or
+  p_function_id !~ '^[a-z][a-z0-9_]{2,95}$' or
+  p_reviewer_function_id !~ '^[a-z][a-z0-9_]{2,95}$' or
+  p_function_id=p_reviewer_function_id or
+  length(trim(coalesce(p_employee,''))) not between 2 and 100 or
+  length(trim(coalesce(p_reviewer,''))) not between 2 and 100 or
+  p_employee=p_reviewer or
+  length(trim(coalesce(p_diagnosis,''))) not between 30 and 1500 or
+  length(trim(coalesce(p_proposed_upgrade,''))) not between 30 and 1600 or
+  length(trim(coalesce(p_independent_test_requirement,''))) not between 30 and 1600 or
+  length(trim(coalesce(p_limitations,''))) not between 20 and 1200 or
+  p_model_response_id !~ '^resp_[A-Za-z0-9_-]{4,160}$'
+ then raise exception 'CONTINUITY_INVESTIGATION_EXACT_SOURCE_PROOF_REQUIRED';end if;
+ select * into i from reality_internal.owner_shift_continuity_incidents_v1
+ where incident_id=p_incident_id and owner_id=p_owner_id
+  and shift_id=p_shift_id and investigation_lease_id=p_lease_id
+  and evidence_sha256=p_evidence_sha256 and phase='INVESTIGATION_CLAIMED'
+ for update;
+ if not found then raise exception 'CONTINUITY_INCIDENT_CLAIM_STALE';end if;
+ proof:=pg_catalog.jsonb_build_object(
+  'owner_id',i.owner_id,'incident_id',i.incident_id,
+  'evidence_sha256',i.evidence_sha256,
+  'model_response_id',p_model_response_id,
+  'assigned_employee',p_employee,'reviewer',p_reviewer,
+  'diagnosis',p_diagnosis,'proposed_upgrade',p_proposed_upgrade,
+  'required_independent_test',p_independent_test_requirement,
+  'limitations',p_limitations,
+  'new_original_jobs_created',0,'installation_authorized',false);
+ hash:='sha256:'||pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to(proof::text,'UTF8')),'hex');
+ update reality_internal.owner_shift_continuity_incidents_v1
+ set phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF',
+  assigned_employee=p_employee,assigned_function_id=p_function_id,
+  independent_reviewer=p_reviewer,reviewer_function_id=p_reviewer_function_id,
+  diagnosis=p_diagnosis,proposed_upgrade=p_proposed_upgrade,
+  independent_test_requirement=p_independent_test_requirement,
+  limitations=p_limitations,model_response_id=p_model_response_id,
+  investigation_receipt_sha256=hash,investigated_at=clock_timestamp()
+ where incident_id=i.incident_id and phase='INVESTIGATION_CLAIMED'
+ returning * into i;
+ return pg_catalog.jsonb_build_object(
+  'status','SHIFT_CONTINUITY_INVESTIGATION_RECORDED',
+  'owner_id',i.owner_id,'shift_id',i.shift_id,'incident_id',i.incident_id,
+  'assigned_employee',i.assigned_employee,
+  'independent_reviewer',i.independent_reviewer,
+  'investigation_receipt_sha256',i.investigation_receipt_sha256,
+  'independent_repair_verified',false,
+  'new_original_jobs_created',0,'execution_authorized',false,
+  'installation_authorized',false,'production_changed',false);
+end $function$
+;
+
+GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+-- The release witness is the disposable independently-qualified fixture.
+UPDATE reality_internal.governed_worker_release_approvals_v1 a SET
+ approval_receipt_sha256=public.fhash('a'),independent_isolation_proof_sha256=public.fhash('b'),
+ provider_alias_observed_at=clock_timestamp(),provider_alias_observed_deployment_id='fixture-deployment',
+ scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app',
+ runtime_scope=runtime_scope||jsonb_build_object(
+ 'target_deployment_id','fixture-deployment','exact_runtime_database_contract_verified',true,
+ 'independent_gateway_ci_verified',true,'independent_qualification_branch_verified',true,
+ 'independent_transport_proof_sha256',public.fhash('c'),'child_execution_enabled',false,'parent_delivery_enabled',false,
+ 'production_changed',false,'source_ref',p.source_ref,'original_work_id',p.original_work_id,
+ 'plan_fingerprint',public.fhash('a'),'continuity_head_sha256',public.fhash('d'),'continuity_revision',7)
+ FROM reality_internal.owner_business_original_effect_approvals_v1 p WHERE a.claim_id=public.fid(8) AND p.packet_id=public.fid(5);
+-- The existing watchdog drives the broker; no event/nonce is inserted by the test operator.
+DO $$BEGIN
+ PERFORM reality_internal.watch_governed_wake_outbox_v1();
+ IF (SELECT count(*) FROM net.fixture_queued_wakes)<>1 OR
+ NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e JOIN net.fixture_queued_wakes q
+ ON q.event_id=e.event_id AND q.nonce=e.governed_wake_nonce
+ WHERE e.signal_kind='VERIFIED_RESERVED_PROVIDER_INVESTIGATION' AND e.governed_wake_request_id=q.id
+ AND e.state='SHADOW_PENDING') THEN RAISE EXCEPTION 'WATCHDOG_PROVIDER_INVESTIGATION_NOT_QUEUED';END IF;
+ PERFORM reality_internal.watch_governed_wake_outbox_v1();
+ IF (SELECT count(*) FROM net.fixture_queued_wakes)<>1 THEN RAISE EXCEPTION 'DUPLICATE_PROVIDER_WAKE';END IF;
+END $$;
+-- Simulate a signed receiver starting in the isolated fixture.
+UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET claim_id=public.fid(18),
+ claimed_at=clock_timestamp(),lease_expires_at=clock_timestamp()+interval '3 minutes',released_at=NULL;
+INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,started_at,worker_stage)
+ VALUES(public.fid(40),'STARTED',clock_timestamp(),'EXACT_VERIFIED_SUSPENSION_INVESTIGATION');
+UPDATE reality_internal.governed_employee_shift_worker_pulses_v1 SET last_worker_status='WAKE_RECEIVED',last_worker_seen_at=clock_timestamp();
+SET ROLE service_role;
+DO $$
+DECLARE e record; c jsonb; i jsonb; receipt jsonb; observed jsonb;
+BEGIN
+ SELECT * INTO e FROM reality_internal.final_loop_resume_events_v1 WHERE signal_kind='VERIFIED_RESERVED_PROVIDER_INVESTIGATION';
+ c:=public.reality_claim_canonical_governed_wake_v1(e.owner_id,e.shift_id,public.fhash('a'),e.event_id,public.fid(99),'RESUME',
+ repeat('a',40),public.fid(40),public.fid(18));
+ IF c->>'status' IS DISTINCT FROM 'CANONICAL_GOVERNED_WAKE_MISSING_STALE_OR_CONSUMED' THEN RAISE EXCEPTION 'WRONG_NONCE_ACCEPTED %',c;END IF;
+ c:=public.reality_claim_canonical_governed_wake_v1(e.owner_id,e.shift_id,public.fhash('a'),e.event_id,e.governed_wake_nonce,'RESUME',
+ repeat('a',40),public.fid(40),public.fid(18));
+ IF c->>'status' IS DISTINCT FROM 'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
+ OR c->>'investigation_only' IS DISTINCT FROM 'true' OR c->>'reserved_provider_investigation' IS DISTINCT FROM 'true'
+ OR c->>'execution_authorized' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'CANONICAL_INVESTIGATION_WAKE_UNVERIFIED %',c;END IF;
+ c:=public.reality_claim_canonical_governed_wake_v1(e.owner_id,e.shift_id,public.fhash('a'),e.event_id,e.governed_wake_nonce,'RESUME',
+ repeat('a',40),public.fid(40),public.fid(18));
+ IF c->>'status' IS DISTINCT FROM 'CANONICAL_GOVERNED_WAKE_MISSING_STALE_OR_CONSUMED' THEN RAISE EXCEPTION 'NONCE_REUSED';END IF;
+ PERFORM public.reality_record_signed_worker_release_wake_v1(public.fid(40),e.owner_id,e.shift_id,repeat('a',40),'fixture/qualified',
+ ARRAY['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY'],public.fid(18),'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM');
+ i:=public.reality_claim_next_shift_continuity_investigation_v1(e.shift_id,public.fid(40),e.event_id);
+ IF i->>'status' IS DISTINCT FROM 'SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'
+ OR i#>>'{source_evidence,provider_state}' IS DISTINCT FROM 'RESERVED_OUTCOME_UNRESOLVED'
+ OR i#>>'{source_evidence,provider_nonexecution_verified}' IS DISTINCT FROM 'false'
+ OR i->>'execution_authorized' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'EXACT_INVESTIGATION_INCIDENT_NOT_CLAIMED %',i;END IF;
+ BEGIN
+  PERFORM public.reality_claim_next_shift_continuity_investigation_v1(e.shift_id,public.fid(40),e.event_id);
+  RAISE EXCEPTION 'DUPLICATE_INCIDENT_CLAIM_ACCEPTED';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'RESERVED_PROVIDER_INVESTIGATION_PROOF_CHANGED' THEN RAISE; END IF;END;
+ receipt:=public.reality_record_shift_continuity_investigation_v1(e.owner_id,e.shift_id,(i->>'incident_id')::uuid,(i->>'lease_id')::uuid,
+ i->>'evidence_sha256','investigator','Investigator','reviewer','Reviewer',
+ 'The reserved operation remains unresolved; no effect is independently observed.',
+ 'Read the provider state independently using the frozen scope and the pinned signing key.',
+ 'Independently verify the signed observation and preserve the original reservation.',
+ 'An investigation is not authority or proof of nonexecution.','resp_fixture_investigation');
+ observed:=public.reality_observe_final_loop_suspension_investigation_v1(e.shift_id,e.event_id,public.fid(40),
+ (i->>'incident_id')::uuid,receipt->>'investigation_receipt_sha256');
+ IF observed->>'status' IS DISTINCT FROM 'SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK'
+ OR observed->>'new_attempt_authorized' IS DISTINCT FROM 'false' OR observed->>'execution_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'INVESTIGATION_RETURN_NOT_OBSERVED %',observed;END IF;
+END $$;
+RESET ROLE;
+DO $$BEGIN
+ PERFORM reality_internal.watch_governed_wake_outbox_v1();
+ IF (SELECT count(*) FROM net.fixture_queued_wakes)<>1 THEN RAISE EXCEPTION 'PREMATURE_REVIEW_WAKE';END IF;
+END $$;
+SET ROLE service_role;
+UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp(),
+ worker_stage='SUSPENSION_INVESTIGATION_RESPONSE_PUBLICATION' WHERE run_id=public.fid(40);
+UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp(),lease_expires_at=clock_timestamp()
+ WHERE claim_id=public.fid(18);
+RESET ROLE;
+DO $$BEGIN
+ PERFORM reality_internal.watch_governed_wake_outbox_v1();
+ IF (SELECT count(*) FROM net.fixture_queued_wakes)<>2 OR
+ NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e JOIN net.fixture_queued_wakes q
+ ON q.event_id=e.event_id AND q.nonce=e.governed_wake_nonce WHERE e.signal_kind='VERIFIED_INVESTIGATION_REVIEW'
+ AND e.state='SHADOW_PENDING' AND e.governed_wake_request_id=q.id)
+ THEN RAISE EXCEPTION 'DISTINCT_INDEPENDENT_REVIEW_NOT_QUEUED';END IF;
+ PERFORM reality_internal.watch_governed_wake_outbox_v1();
+ IF (SELECT count(*) FROM net.fixture_queued_wakes)<>2 THEN RAISE EXCEPTION 'DUPLICATE_REVIEW_WAKE';END IF;
+END $$;
+UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET claim_id=public.fid(19),claimed_at=clock_timestamp(),
+ lease_expires_at=clock_timestamp()+interval '3 minutes',released_at=NULL;
+INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,started_at,worker_stage)
+ VALUES(public.fid(41),'STARTED',clock_timestamp(),'EXACT_INDEPENDENT_INVESTIGATION_REVIEW');
+UPDATE reality_internal.governed_employee_shift_worker_pulses_v1 SET last_worker_status='WAKE_RECEIVED',last_worker_seen_at=clock_timestamp();
+SET ROLE service_role;
+DO $$
+DECLARE e record; c jsonb; review jsonb;
+BEGIN
+ SELECT * INTO e FROM reality_internal.final_loop_resume_events_v1 WHERE signal_kind='VERIFIED_INVESTIGATION_REVIEW';
+ c:=public.reality_claim_canonical_governed_wake_v1(e.owner_id,e.shift_id,public.fhash('a'),e.event_id,e.governed_wake_nonce,'RESUME',
+ repeat('a',40),public.fid(41),public.fid(19));
+ IF c->>'status' IS DISTINCT FROM 'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'
+ OR c->>'independent_review_only' IS DISTINCT FROM 'true' OR c->>'execution_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'INDEPENDENT_REVIEW_WAKE_UNVERIFIED %',c;END IF;
+ PERFORM public.reality_record_signed_worker_release_wake_v1(public.fid(41),e.owner_id,e.shift_id,repeat('a',40),'fixture/qualified',
+ ARRAY['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'],public.fid(19),'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM');
+ review:=public.reality_claim_shift_continuity_independent_review_v1(e.shift_id,public.fid(41),e.event_id);
+ IF review->>'status' IS DISTINCT FROM 'SIGNED_CONTINUITY_PROVIDER_REVIEW_CLAIMED'
+ OR review->>'worker_run_id' IS DISTINCT FROM public.fid(41)::text
+ OR review->>'publisher_worker_run_id' IS DISTINCT FROM public.fid(7)::text
+ OR review->>'new_attempt_authorized' IS DISTINCT FROM 'false' OR review->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR review->>'original_job_completed' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'GENERIC_REVIEW_CLAIM_MISSING %',review;END IF;
+END $$;
+RESET ROLE;
+DO $$BEGIN
+ IF (SELECT count(*) FROM reality_internal.owner_shift_continuity_incidents_v1)<>1
+ OR (SELECT count(*) FROM reality_internal.shift_continuity_independent_reviews_v1)<>1
+ OR (SELECT count(*) FROM net.fixture_queued_wakes)<>2
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE packet_id=public.fid(5)
+ AND authority_state='PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY')
+ THEN RAISE EXCEPTION 'BROKER_DUPLICATED_INCIDENT_OR_CHANGED_AUTHORITY';END IF;
+END $$;
+SELECT 'AUTOMATIC_PROVIDER_INVESTIGATION_AND_DISTINCT_REVIEW_BROKER_CLAIM_NO_REPLAY_VERIFIED' AS result;
