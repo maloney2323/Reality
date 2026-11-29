@@ -56,6 +56,8 @@ on:
       - 'sql/reality-final-loop-release-continuation-v1.sql'
       - 'sql/reality-final-loop-parent-pre-model-reconciliation-v1.sql'
       - 'sql/reality-final-loop-settled-parent-return-v1.sql'
+      - 'sql/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
+      - 'test/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
       - 'test/reality-final-loop-settled-parent-return-v1.sql'
       - 'test/reality-final-loop-parent-pre-model-reconciliation-v1.sql'
       - 'supabase/functions/reality-governed-pr-review-publisher-v1/index.ts'
@@ -122,6 +124,8 @@ on:
       - 'sql/reality-final-loop-release-continuation-v1.sql'
       - 'sql/reality-final-loop-parent-pre-model-reconciliation-v1.sql'
       - 'sql/reality-final-loop-settled-parent-return-v1.sql'
+      - 'sql/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
+      - 'test/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
       - 'test/reality-final-loop-settled-parent-return-v1.sql'
       - 'test/reality-final-loop-parent-pre-model-reconciliation-v1.sql'
       - 'supabase/functions/reality-governed-pr-review-publisher-v1/index.ts'
@@ -251,6 +255,8 @@ jobs:
           PGDATABASE=reality_chat_receipt_continuation_smoke node test/reality-final-loop-chat-receipt-continuation-v1.mjs
           createdb reality_settled_parent_return_smoke
           PGDATABASE=reality_settled_parent_return_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-settled-parent-return-v1.sql
+          createdb reality_terminal_parent_ledger_smoke
+          PGDATABASE=reality_terminal_parent_ledger_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql
           createdb reality_parent_pre_model_smoke
           PGDATABASE=reality_parent_pre_model_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-parent-pre-model-reconciliation-v1.sql
           psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql
