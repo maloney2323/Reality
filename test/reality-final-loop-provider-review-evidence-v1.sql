@@ -121,7 +121,7 @@ CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(p_shif
  SELECT jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',e.owner_id,'shift_id',e.shift_id,
  'continuity_head_sha256',e.continuity_head_sha256,'revision',e.continuity_revision,'execution_authorized',false,
  'obligations',jsonb_build_array(jsonb_build_object('original_work_id',e.original_work_id,'source_ref',e.source_ref,
- 'continuity_identity_verified',true,'source_proof_verified',true,'qualifier_digest_verified',true,'independent_original_outcome_verified',false)))
+ 'continuity_identity_verified',true,'source_proof_verified',true,'qualifier_digest_verified',true,'independent_original_outcome_verified',false,'next_qualified_action','RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY')))
  FROM reality_internal.final_loop_resume_events_v1 e WHERE e.shift_id=p_shift_id
  $$;
 \ir ../sql/reality-final-loop-provider-review-claim-v1.sql
@@ -179,3 +179,41 @@ BEGIN
 END $$;
 RESET ROLE;
 SELECT 'EXACT_GENERIC_PROVIDER_REVIEW_CLAIM_NO_AUTHORITY_VERIFIED' AS result;
+
+-- Existing claim and archive with controlled upstream witnesses. SQL readback
+-- validates scope/hash/lease, not the dummy signatures in this fixture.
+\ir ../sql/reality-final-loop-provider-decision-readback-v1.sql
+SET ROLE service_role;
+DO $$
+DECLARE r record; scope jsonb; observations jsonb; evidence jsonb; receipt jsonb; got jsonb;
+BEGIN
+ SELECT * INTO r FROM reality_internal.shift_continuity_independent_reviews_v1 WHERE incident_id=public.fid(6);
+ scope:=r.provider_review_scope->'provider_scope';
+ IF public.reality_read_claimed_provider_decision_evidence_v1(r.incident_id,r.claim_id,r.worker_run_id,r.review_event_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'MISSING_ARCHIVE_ACCEPTED_FOR_DECISION';END IF;
+ SELECT jsonb_agg(jsonb_build_object('challenge',public.fid(n),'verified_at','2026-01-01T00:00:00Z',
+  'envelope',jsonb_build_object('receipt',scope||jsonb_build_object('schema','reality-provider-attempt-observation-v1',
+  'challenge',public.fid(n),'state','FENCED_UNCOMMITTED','effect_count',0,'sequence',1,'committed_attempt_nonce',NULL,
+  'observed_at','2026-01-01T00:00:00Z'),'signature',repeat('A',86)||'==')) ORDER BY n)
+ INTO observations FROM generate_series(20,21) n;
+ evidence:=jsonb_build_object('schema','reality-archived-provider-review-evidence-v1','provider_scope',scope,
+ 'publisher_worker_run_id',r.provider_review_scope->>'publisher_worker_run_id','review_worker_run_id',r.worker_run_id,
+ 'investigation_receipt_sha256',r.investigation_receipt_sha256,'provider_key_sha256',r.provider_review_scope->>'provider_key_sha256',
+ 'signed_provider_observations',observations,'provider_observation_receipt_sha256s',jsonb_build_array(public.fhash('a'),public.fhash('b')));
+ receipt:=public.reality_record_claimed_provider_review_evidence_v1(r.incident_id,r.claim_id,r.worker_run_id,r.review_event_id,evidence);
+ got:=public.reality_read_claimed_provider_decision_evidence_v1(r.incident_id,r.claim_id,r.worker_run_id,r.review_event_id);
+ IF got->>'status' IS DISTINCT FROM 'EXACT_ARCHIVED_PROVIDER_DECISION_EVIDENCE_READ_BACK'
+ OR got->'provider_observation_evidence' IS DISTINCT FROM evidence
+ OR got->>'provider_observation_evidence_sha256' IS DISTINCT FROM receipt->>'provider_observation_evidence_sha256'
+ OR got->>'provider_outcome_verified' IS DISTINCT FROM 'false'
+ OR got->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR got->>'new_attempt_authorized' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'EXACT_DECISION_ARCHIVE_READBACK_INVALID %',got;END IF;
+ IF public.reality_read_claimed_provider_decision_evidence_v1(r.incident_id,public.fid(99),r.worker_run_id,r.review_event_id) IS NOT NULL
+ OR public.reality_read_claimed_provider_decision_evidence_v1(r.incident_id,r.claim_id,public.fid(5),r.review_event_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'CROSS_CLAIM_DECISION_EVIDENCE_ACCEPTED';END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=public.fid(18);
+ IF public.reality_read_claimed_provider_decision_evidence_v1(r.incident_id,r.claim_id,r.worker_run_id,r.review_event_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'RELEASED_REVIEW_LEASE_ACCEPTED_FOR_DECISION';END IF;
+END $$;
+RESET ROLE;
+SELECT 'CANONICAL_PROVIDER_DECISION_ARCHIVE_READBACK_NO_AUTHORITY_VERIFIED' AS result;
