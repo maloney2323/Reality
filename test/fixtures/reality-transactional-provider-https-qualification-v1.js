@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 import {createPinnedPreviewTransactionalProviderTransport} from '../../src/reality-transactional-provider-adapter-v1.js';
 import {providerDigest,validProviderOutcomeScope,canonicalProviderOutcomeReceipt,verifyIndependentProviderOutcome} from '../../src/reality-final-loop-provider-outcome-proof-v1.js';
 const terminal={COMMITTED:'PROVIDER_EFFECT_COMMITTED_VERIFIED',FENCED_UNCOMMITTED:'PROVIDER_NONEXECUTION_FENCED_VERIFIED'};
-const states=new Set(['COMMITTED','FENCED_UNCOMMITTED','OPEN']);
+const states=new Set(['COMMITTED','FENCED_UNCOMMITTED','IN_FLIGHT_UNCERTAIN']);
 const hold=reason=>({status:'LIVE_PROVIDER_BOUNDARY_UNQUALIFIED',reason,provider_outcome_verified:false,execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,original_job_completed:false,production_changed:false});
 export async function qualifyReadOnlyPreviewProvider({env=process.env,dbProject,expectedKeySha256,scenarios,fetchImpl=fetch}={}){
  try{
@@ -39,12 +39,12 @@ export async function qualifyReadOnlyPreviewProvider({env=process.env,dbProject,
     const verified_at=new Date().toISOString();
     const proof=verifyIndependentProviderOutcome({expected:scope,challenge,envelope,trustedPublicKey:key,now:Date.parse(verified_at)});
     const receipt=envelope?.receipt;
-    // A signed OPEN response is authentic observation but not terminal
+    // A signed IN_FLIGHT_UNCERTAIN response is authentic observation but not terminal
     // outcome proof. The existing verifier reaches this reason only after
     // checking signature, exact scope, challenge and freshness.
-    const valid=state==='OPEN'?
+    const valid=state==='IN_FLIGHT_UNCERTAIN'?
       proof.status==='PROVIDER_OUTCOME_UNRESOLVED'&&proof.reason==='PROVIDER_TERMINAL_OUTCOME_NOT_ESTABLISHED'&&
-      receipt?.state==='OPEN'&&receipt.effect_count===0&&receipt.committed_attempt_nonce===null:
+      receipt?.state==='IN_FLIGHT_UNCERTAIN'&&receipt.effect_count===0&&receipt.committed_attempt_nonce===null:
       proof.status===terminal[state]&&proof.provider_outcome_verified===true;
     if(!valid||proof.execution_authorized!==false||proof.replay_authorized!==false||proof.new_attempt_authorized!==false)
      return hold('PROVIDER_OBSERVATION_DID_NOT_MATCH_EXPECTED_STATE');
@@ -55,7 +55,7 @@ export async function qualifyReadOnlyPreviewProvider({env=process.env,dbProject,
       reads[0].envelope.receipt.effect_count!==reads[1].envelope.receipt.effect_count)
     return hold('PROVIDER_OBSERVATION_NOT_STABLE');
    observed.push({expected_state:state,scope,signed_observations:reads,
-    terminal_outcome_observed:state!=='OPEN',execution_authorized:false});
+    terminal_outcome_observed:state!=='IN_FLIGHT_UNCERTAIN',execution_authorized:false});
   }
   if(calls!==6)return hold('EXACT_SIX_INSPECTION_CALLS_REQUIRED');
   return {status:'READ_ONLY_HTTPS_PROVIDER_BOUNDARY_QUALIFIED',provider_key_sha256:keyDigest,
