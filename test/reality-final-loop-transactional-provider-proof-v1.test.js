@@ -1,3 +1,4 @@
+import {createIsolatedTransactionalProviderTransport} from '../src/reality-transactional-provider-adapter-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -103,4 +104,36 @@ test('committed and fenced evidence survive provider restart',async()=>{
   assert.equal((await review(f,fenced)).status,'PROVIDER_NONEXECUTION_FENCED_VERIFIED');
   assert.equal((await publish(f,fenced)).status,409);assert.equal(f.count(),1);
  }finally{if(f)await f.close();await rm(dir,{recursive:true,force:true})}
+});
+
+test('dynamic successor registration preserves immutable effect and role separation',async t=>{
+ const scope=createScope(),successorNonce=randomUUID();
+ await withFixture(t,{scopes:[scope]},async f=>{
+  const send=op=>createIsolatedTransactionalProviderTransport({endpoint:f.url,operation:op,credential:f.credentials[op]});
+  const register=send('register'),inspect=send('inspect'),execute=send('execute'),invalidate=send('fence');
+  assert.equal((await register({scope,successorNonce})).http_status,409,'unfenced predecessor');
+  assert.equal((await request(f,'register',{nonce:scope.attempt_nonce,successor_nonce:successorNonce},f.credentials.inspect)).status,403);
+  assert.equal((await invalidate({scope})).http_status,200);
+  const reviewed=await review(f,scope,{readProviderObservation:({challenge})=>inspect({scope,challenge})});
+  assert.equal(reviewed.status,'PROVIDER_NONEXECUTION_FENCED_VERIFIED');noAuthority(reviewed);
+  assert.equal(reviewed.signed_provider_observations.length,2);
+  assert.notEqual(reviewed.signed_provider_observations[0].challenge,reviewed.signed_provider_observations[1].challenge);
+  for(const [i,observation] of reviewed.signed_provider_observations.entries()){
+   const proof=verifyIndependentProviderOutcome({envelope:observation.envelope,challenge:observation.challenge,
+    expected:scope,trustedPublicKey:f.publicKey});
+   assert.equal(proof.provider_receipt_sha256,reviewed.provider_observation_receipt_sha256s[i]);
+   assert.equal(proof.provider_nonexecution_verified,true);
+  }
+  // CI operator supplies a new nonce. No runtime authority allocated here.
+  const registered=await register({scope,successorNonce});assert.equal(registered.http_status,201);noAuthority(registered);
+  assert.equal((await register({scope,successorNonce})).http_status,200,'registration is idempotent');
+  assert.equal((await execute({scope,payload})).http_status,409,'old request cannot commit');
+  const successor={...scope,attempt_nonce:successorNonce};
+  await assert.rejects(execute({scope:successor,payload:'changed payload'}),/FROZEN_PAYLOAD/);
+  assert.equal((await execute({scope:successor,payload})).http_status,200);
+  assert.equal((await review(f,successor)).status,'PROVIDER_EFFECT_COMMITTED_VERIFIED');
+  assert.equal((await register({scope,successorNonce:randomUUID()})).http_status,409);
+  assert.equal(f.count(),1);
+  assert.throws(()=>createIsolatedTransactionalProviderTransport({endpoint:'https://example.com',operation:'inspect',credential:f.credentials.inspect}),/PINNED_ISOLATED_ROLE/);
+ });
 });
