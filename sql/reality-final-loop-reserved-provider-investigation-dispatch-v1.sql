@@ -512,7 +512,7 @@ CREATE OR REPLACE FUNCTION public.reality_claim_canonical_governed_wake_v1(p_own
  LANGUAGE plpgsql
  SET search_path TO ''
 AS $function$
-DECLARE n int:=0; claimed_event record; investigation_only boolean:=false; reserved_provider_investigation boolean:=false; independent_review_only boolean:=false; terminal_technical_evidence_only boolean:=false; ledger_return_only boolean:=false; evidence jsonb; ledger_condition jsonb; ledger_context jsonb:='{}'::jsonb;
+DECLARE n int:=0; claimed_event reality_internal.final_loop_resume_events_v1%ROWTYPE; investigation_only boolean:=false; reserved_provider_investigation boolean:=false; independent_review_only boolean:=false; terminal_technical_evidence_only boolean:=false; ledger_return_only boolean:=false; evidence jsonb; ledger_condition jsonb; ledger_context jsonb:='{}'::jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'CANONICAL_WAKE_SERVICE_ONLY';END IF;
  IF p_nonce IS NULL OR p_event_id IS NULL OR p_kind IS NULL OR p_kind NOT IN('START','RESUME','RESUME_WITH_LEDGER_RETURN')
