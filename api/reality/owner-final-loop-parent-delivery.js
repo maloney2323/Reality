@@ -1,7 +1,7 @@
 // Existing Reality Chat owner transport for ONE exact parent GitHub delivery.
 // Never grants model agency, bypasses source verification or performs POST.
 import crypto from 'node:crypto';
-import {privateChatConfig,authenticatedChatSession}
+import {privateChatConfig,authenticatedChatSession,assertSameOrigin}
  from '../../src/reality-private-chat-auth-v0.1.js';
 import {shiftDatabase,shiftRpc}
  from '../../src/reality-governed-shift-boundary-v1.js';
@@ -33,6 +33,10 @@ export default async function handler(req,res){
    ok:false,error:'FINAL_LOOP_PARENT_OWNER_METHOD_NOT_ALLOWED'});
  try{
   privateChatConfig();
+  if(req.method==='POST'){
+   if(!req.headers?.origin)return error(res,403,'EXACT_CHAT_ORIGIN_REQUIRED');
+   assertSameOrigin(req);
+  }
   const session=await authenticatedChatSession(req,res);
   if(!session||!UUID.test(session.user_id||''))
    return error(res,401,'FINAL_LOOP_OWNER_AUTHENTICATION_REQUIRED');
@@ -40,12 +44,17 @@ export default async function handler(req,res){
   const canonical=canonicalParentAcceptanceBoundary(db,process.env);
   if(db.url!==session.config?.url||(!isolated(db,process.env)&&!canonical))
    return error(res,403,'FINAL_LOOP_PARENT_ISOLATED_OWNER_BOUNDARY_REQUIRED');
+  const query=req.query||{};
+  const implicit=req.method==='GET'&&canonical&&Object.keys(query).length===0;
   const shiftId=String(req.method==='GET'?
-   (req.query||{}).shift_id||(req.query||{}).shiftId||'':req.body?.shift_id||'');
+   (implicit?process.env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID:query.shift_id||query.shiftId)||'':req.body?.shift_id||'');
+  if(canonical&&(session.user_id!==process.env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID||
+     shiftId!==process.env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID))
+   return error(res,403,'EXACT_BENCHMARK_PARENT_OWNER_SHIFT_REQUIRED');
   if(!UUID.test(shiftId))
    return error(res,400,'FINAL_LOOP_EXACT_PARENT_SHIFT_REQUIRED');
   if(req.method==='GET'){
-   if(Object.keys(req.query||{}).length!==1)
+   if(!implicit&&Object.keys(query).length!==1)
     return error(res,400,'FINAL_LOOP_PARENT_UNEXPECTED_QUERY');
    const p=await shiftRpc(db,
     'reality_read_owner_final_loop_parent_deliveries_v1',{
@@ -70,7 +79,7 @@ export default async function handler(req,res){
     }
    }
    return res.status(200).json({
-    ok:true,owner_scope_verified:true,
+    ok:true,shift_id:shiftId,owner_scope_verified:true,
     read_only:true,publication_authorized:false,
     deliveries:p.deliveries,publication_ready:ready
    });
