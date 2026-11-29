@@ -1042,14 +1042,6 @@ export default async function handler(req,res){
    finalLoopChildReview.automatic_provider_replay_authorized===false;
   // Record the exact transition before worker completion.
   let finalLoopBlockerIncident={status:'NO_FINAL_LOOP_TRANSITION_BLOCKER_OBSERVED'};
-  if(canonicalEventRuntime&&parentProviderInvestigationDue){
-   exactReviewInvestigation=await investigateOneSignedShiftContinuityIncident({
-    db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
-    parentProviderEventId:governedWakeScope.event_id,fetchImpl:fetch
-   }).catch(error=>({status:'SHIFT_CONTINUITY_INVESTIGATION_PROOF_UNAVAILABLE',
-    failure_code:classifySignedContinuityClaimTransportError(error),execution_authorized:false,
-    installation_authorized:false,production_changed:false}));
-  }
   if(canonicalEventRuntime&&(verifiedSuspensionInvestigationDue||unresolvedInvocationInvestigationDue||[
    'FINAL_LOOP_CONTINUITY_RPC_NOT_REGISTERED_UNVERIFIED','FINAL_LOOP_CONTINUITY_RETURN_OUTCOME_UNVERIFIED',
    'FINAL_LOOP_CONTINUITY_RETURN_PROOF_UNVERIFIED','FINAL_LOOP_CONTINUITY_RETURN_READBACK_UNVERIFIED'
@@ -1071,6 +1063,15 @@ export default async function handler(req,res){
     finalLoopBlockerIncident={status:'FINAL_LOOP_BLOCKER_INCIDENT_HANDOFF_UNVERIFIED',
      original_job_completed:false,production_changed:false};
    }
+  }
+
+  if(canonicalEventRuntime&&parentProviderInvestigationDue){
+   exactReviewInvestigation=await investigateOneSignedShiftContinuityIncident({
+    db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
+    parentProviderEventId:governedWakeScope.event_id,fetchImpl:fetch
+   }).catch(error=>({status:'SHIFT_CONTINUITY_INVESTIGATION_PROOF_UNAVAILABLE',
+    failure_code:classifySignedContinuityClaimTransportError(error),execution_authorized:false,
+    installation_authorized:false,production_changed:false}));
   }
 
     // Preserve the selected capability's result, rather than letting an
