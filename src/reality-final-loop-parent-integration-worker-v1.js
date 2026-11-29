@@ -160,7 +160,7 @@ async function recheck(c,{env,fetchImpl,token}){
    if(patches.has(f.filename)||f.sha!==expectedFile.blob_sha||
       f.status!==expectedFile.status||
       typeof f.patch!=='string'||!f.patch.includes('@@')||
-      f.patch.trim().length<20||f.patch.length>18000)
+      f.patch.trim().length<20||f.patch.length>40000)
     invalid('FULL_INTEGRATION_PATCH_PROOF_UNAVAILABLE');
    patches.set(f.filename,{
     path:f.filename,sha:f.sha,status:f.status,patch:f.patch
