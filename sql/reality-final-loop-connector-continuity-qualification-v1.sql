@@ -620,4 +620,105 @@ BEGIN
 END $function$;
 REVOKE ALL ON FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid) TO service_role;
+
+-- The event broker consumes this exact proof of uncertainty. It is not a
+-- legacy maintenance suspension, a provider nonexecution receipt, or a claim.
+CREATE OR REPLACE FUNCTION reality_internal.read_final_loop_reserved_provider_investigation_v1(
+ p_owner_id uuid,p_shift_id uuid,p_original_work_id text,p_source_ref text,p_head text,p_revision bigint
+) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path TO '' AS $$
+DECLARE guard jsonb; ob jsonb; p record; i record; w record; binding jsonb; scope jsonb;
+ n integer; evidence jsonb; cause_digest text;
+BEGIN
+ IF current_user NOT IN ('service_role','postgres') THEN RAISE EXCEPTION 'PROVIDER_INVESTIGATION_READBACK_SERVICE_ONLY'; END IF;
+ IF p_owner_id IS NULL OR p_shift_id IS NULL OR p_original_work_id IS NULL
+ OR p_original_work_id!~'^work:[a-f0-9]{32}$' OR p_source_ref IS NULL OR p_source_ref NOT LIKE 'connector:%'
+ OR p_head IS NULL OR p_head!~'^sha256:[a-f0-9]{64}$' OR p_revision IS NULL OR p_revision<1
+ THEN RETURN NULL;END IF;
+ guard:=public.reality_read_final_loop_shared_continuity_guard_v1(p_shift_id);
+ IF guard->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
+ OR guard->>'owner_id' IS DISTINCT FROM p_owner_id::text OR guard->>'shift_id' IS DISTINCT FROM p_shift_id::text
+ OR guard->>'continuity_head_sha256' IS DISTINCT FROM p_head OR guard->>'revision' IS DISTINCT FROM p_revision::text
+ OR guard->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR pg_catalog.jsonb_typeof(guard->'obligations') IS DISTINCT FROM 'array'
+ THEN RETURN NULL; END IF;
+ SELECT count(*) INTO n FROM pg_catalog.jsonb_array_elements(guard->'obligations') x
+ WHERE x->>'original_work_id'=p_original_work_id AND x->>'source_ref'=p_source_ref;
+ IF n<>1 THEN RETURN NULL; END IF;
+ SELECT x INTO ob FROM pg_catalog.jsonb_array_elements(guard->'obligations') x
+ WHERE x->>'original_work_id'=p_original_work_id AND x->>'source_ref'=p_source_ref;
+ IF ob->>'source_proof_verified' IS DISTINCT FROM 'true' OR ob->>'continuity_identity_verified' IS DISTINCT FROM 'true'
+ OR ob->>'original_work_universe_event_verified' IS DISTINCT FROM 'true'
+ OR ob->>'canonical_business_original_admitted' IS DISTINCT FROM 'true'
+ OR ob->>'qualifier_digest_verified' IS DISTINCT FROM 'true'
+ OR coalesce(ob->>'qualifier_receipt_sha256','')!~'^sha256:[a-f0-9]{64}$'
+ OR ob->>'next_qualified_action' IS DISTINCT FROM 'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY'
+ OR ob->>'independent_original_outcome_verified' IS DISTINCT FROM 'false'
+ OR ob->>'execution_permitted_by_handoff' IS DISTINCT FROM 'false'
+ OR ob->>'terminal_ledger_reconciled' IS DISTINCT FROM 'false'
+ THEN RETURN NULL; END IF;
+ SELECT count(*) INTO n FROM reality_internal.owner_business_original_effect_approvals_v1 b
+ WHERE b.owner_id=p_owner_id AND b.shift_id=p_shift_id AND b.original_work_id=p_original_work_id AND b.source_ref=p_source_ref;
+ IF n<>1 THEN RETURN NULL; END IF;
+ SELECT * INTO p FROM reality_internal.owner_business_original_effect_approvals_v1 b
+ WHERE b.owner_id=p_owner_id AND b.shift_id=p_shift_id AND b.original_work_id=p_original_work_id AND b.source_ref=p_source_ref
+ AND b.authority_state='PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'
+ AND b.provider_attempt_scope IS NOT NULL AND b.provider_reservation_binding IS NOT NULL;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ binding:=p.provider_reservation_binding;scope:=p.provider_attempt_scope;
+ SELECT * INTO w FROM reality_internal.signed_worker_actual_runs_v1 r
+ WHERE r.run_id=p.reserved_worker_run_id AND r.status IN ('FAILED','COMPLETED') AND r.finished_at IS NOT NULL;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+ WHERE l.claim_id::text=binding->>'publisher_worker_lease_id' AND l.released_at IS NULL
+ AND l.lease_expires_at>pg_catalog.clock_timestamp()) THEN RETURN NULL; END IF;
+ SELECT count(*) INTO n FROM reality_internal.owner_shift_continuity_incidents_v1 inc
+ WHERE inc.owner_id=p_owner_id AND inc.shift_id=p_shift_id
+ AND inc.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED' AND inc.source_claim_id=p.packet_id
+ AND inc.source_evidence->>'blocker_code'='FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED';
+ IF n<>1 THEN RETURN NULL; END IF;
+ SELECT * INTO i FROM reality_internal.owner_shift_continuity_incidents_v1 inc
+ WHERE inc.owner_id=p_owner_id AND inc.shift_id=p_shift_id
+ AND inc.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED' AND inc.source_claim_id=p.packet_id
+ AND inc.phase='DETECTED' AND inc.investigation_attempts=0
+ AND inc.source_evidence->>'blocker_code'='FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED'
+ AND inc.source_evidence->'provider_scope'=scope AND inc.source_evidence->'provider_reservation_binding'=binding
+ AND inc.source_evidence->>'owner_id'=p_owner_id::text AND inc.source_evidence->>'shift_id'=p_shift_id::text
+ AND inc.source_evidence->>'original_work_id'=p_original_work_id AND inc.source_evidence->>'source_ref'=p_source_ref
+ AND inc.source_evidence->>'packet_id'=p.packet_id::text
+ AND inc.source_evidence->>'publisher_worker_run_id'=w.run_id::text
+ AND inc.source_evidence->>'publisher_terminal_status'=w.status
+ AND inc.source_evidence->'publisher_finished_at'=pg_catalog.to_jsonb(w.finished_at)
+ AND inc.source_evidence->'publisher_interruption_evidence'=coalesce(w.interrupted_evidence_failure_v1,'null'::jsonb)
+ AND inc.source_evidence->>'provider_state'='RESERVED_OUTCOME_UNRESOLVED'
+ AND inc.source_evidence->>'provider_outcome_verified'='false'
+ AND inc.source_evidence->>'provider_nonexecution_verified'='false'
+ AND inc.source_evidence->>'execution_authorized'='false'
+ AND inc.source_evidence->>'replay_authorized'='false'
+ AND inc.source_evidence->>'new_attempt_authorized'='false'
+ AND inc.source_evidence->>'original_job_completed'='false'
+ AND inc.source_evidence->>'production_changed'='false'
+ AND inc.repair_executed IS FALSE AND inc.installation_authorized IS FALSE AND inc.production_changed IS FALSE
+ AND inc.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(inc.source_evidence::text,'UTF8')),'hex')
+ AND inc.evidence_key=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+ 'reserved-provider-outcome|'||p.packet_id::text||'|'||(scope->>'reservation_receipt_sha256'),'UTF8')),'hex');
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1 r
+ WHERE r.incident_id=i.incident_id) THEN RETURN NULL; END IF;
+ evidence:=pg_catalog.jsonb_build_object('schema','reality-reserved-provider-investigation-proof-v1',
+ 'owner_id',p_owner_id,'shift_id',p_shift_id,'original_work_id',p_original_work_id,'source_ref',p_source_ref,
+ 'continuity_root_id',guard->>'continuity_root_id','continuity_head_sha256',p_head,'continuity_revision',p_revision,
+ 'qualifier_receipt_sha256',ob->>'qualifier_receipt_sha256','incident_id',i.incident_id,'incident_evidence_sha256',i.evidence_sha256,
+ 'packet_id',p.packet_id,'provider_scope',scope,'provider_key_sha256',binding->>'provider_key_sha256',
+ 'publisher_worker_run_id',w.run_id,'publisher_worker_lease_id',binding->>'publisher_worker_lease_id',
+ 'publisher_terminal_status',w.status,'publisher_release_receipt_sha256',binding->>'release_receipt_sha256',
+ 'provider_state','RESERVED_OUTCOME_UNRESOLVED','unresolved_proof_gates',ob->'unresolved_proof_gates',
+ 'next_action','RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY','investigation_only',true,'read_only',true,
+ 'provider_outcome_verified',false,'provider_nonexecution_verified',false,'execution_authorized',false,
+ 'replay_authorized',false,'new_attempt_authorized',false,'original_job_completed',false,
+ 'installation_authorized',false,'production_changed',false);
+ cause_digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(evidence::text,'UTF8')),'hex');
+ RETURN evidence||pg_catalog.jsonb_build_object('status','EXACT_RESERVED_PROVIDER_INVESTIGATION_EVIDENCE_VERIFIED','receipt_sha256',cause_digest);
+END $$;
+REVOKE ALL ON FUNCTION reality_internal.read_final_loop_reserved_provider_investigation_v1(uuid,uuid,text,text,text,bigint) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_final_loop_reserved_provider_investigation_v1(uuid,uuid,text,text,text,bigint) TO service_role;
 COMMIT;
