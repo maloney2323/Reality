@@ -578,3 +578,87 @@ export function buildObservedRecoveryContext({
   read_only:true,execution_authorized:false,new_attempt_authorized:false,
   original_job_completed:false,production_changed:false});
 }
+
+
+// Decision-only contract for the generalized Universe admission handoff.
+// All inputs must come from a future authenticated canonical DB readback, not
+// an LLM, client, or UI. This function validates consistency, not signatures.
+// It never admits, claims, grants authority, consumes budget, or calls a
+// provider. The existing transactional admission gate must recheck all
+// evidence, scope, revocation, head and budget under lock before a write.
+export function planUniverseOriginalAdmission({readback,registeredActionKeys=[],nowMs}={}){
+ const out=(status,other={})=>bounded(status,{...other,read_only:true,
+  original_job_admitted:false,execution_authorized:false,warrant_granted:false});
+ const hash=x=>SHA.test(x||'');
+ const identity=x=>UUID.test(x||'');
+ const validInt=x=>Number.isSafeInteger(x)&&x>=0;
+ const validTime=x=>Number.isSafeInteger(x)&&x>0;
+ const r=readback;
+ if(!r||r.status!=='CANONICAL_UNIVERSE_ADMISSION_READBACK'||
+    !identity(r.owner_id)||!identity(r.shift_id)||!identity(r.continuity_root_id)||
+    !hash(r.continuity_head_sha256)||!validInt(r.continuity_revision)||
+    !validTime(nowMs)||!validTime(r.observed_at_ms)||r.observed_at_ms>nowMs||
+    nowMs-r.observed_at_ms>60_000||
+    !Array.isArray(r.obligations)||r.obligations.length>500||
+    !Array.isArray(registeredActionKeys)||registeredActionKeys.length>32||
+    registeredActionKeys.some(k=>!KEY.test(k))||
+    new Set(registeredActionKeys).size!==registeredActionKeys.length)
+  return out('UNIVERSE_ADMISSION_READBACK_REQUIRED',{decisions:[]});
+ const actions=new Set(registeredActionKeys);
+ const seen=new Map();
+ for(const c of r.obligations){
+  if(c&&identity(c.source_event_id))
+   seen.set(c.source_event_id,(seen.get(c.source_event_id)||0)+1);
+ }
+ const decisions=r.obligations.map(c=>{
+  const d=(decision,next_action=null)=>Object.freeze({
+   source_event_id:identity(c?.source_event_id)?c.source_event_id:null,
+   decision,next_action,original_job_admitted:false,execution_authorized:false});
+  if(!c||c.owner_id!==r.owner_id||c.shift_id!==r.shift_id||
+     c.continuity_root_id!==r.continuity_root_id||
+     c.continuity_head_sha256!==r.continuity_head_sha256||
+     c.continuity_revision!==r.continuity_revision||
+     !identity(c.source_event_id)||seen.get(c.source_event_id)!==1||
+     !safeRef(c.source_ref)||!hash(c.source_epoch_sha256)||
+     !hash(c.objective_sha256)||!hash(c.scope_sha256)||
+     !hash(c.qualification_receipt_sha256))
+   return d('SOURCE_OR_CONTINUITY_BINDING_UNVERIFIED');
+  if(c.original_state==='INDEPENDENTLY_SETTLED')
+   return d('SETTLED_NO_REPLAY');
+  if(c.original_state==='ALREADY_ADMITTED')
+   return d('EXISTING_ORIGINAL_RECONCILE_NO_NEW_ADMISSION');
+  if(c.original_state!=='NOT_ADMITTED')
+   return d('ORIGINAL_STATE_RECHECK_REQUIRED');
+  if(c.source_epoch_sha256!==c.current_source_epoch_sha256)
+   return d('SOURCE_CHANGED_REQUALIFY');
+  if(c.qualification_state!=='INDEPENDENTLY_QUALIFIED')
+   return d('INDEPENDENT_QUALIFICATION_REQUIRED');
+  if(!KEY.test(c.capability_key||'')||!hash(c.capability_qualification_sha256)||
+     !actions.has(c.capability_key))
+   return d('QUALIFIED_REGISTERED_CAPABILITY_REQUIRED');
+  const w=c.warrant;
+  if(!w||w.state!=='ACTIVE'||!identity(w.warrant_id)||
+     !hash(w.policy_or_approval_sha256)||w.owner_id!==r.owner_id||
+     w.shift_id!==r.shift_id||w.source_event_id!==c.source_event_id||
+     w.objective_sha256!==c.objective_sha256||w.scope_sha256!==c.scope_sha256||
+     w.source_epoch_sha256!==c.source_epoch_sha256||
+     w.continuity_root_id!==r.continuity_root_id||
+     w.continuity_head_sha256!==r.continuity_head_sha256||
+     w.continuity_revision!==r.continuity_revision||
+     w.capability_key!==c.capability_key||
+     !validTime(w.starts_at_ms)||!validTime(w.expires_at_ms)||
+     w.starts_at_ms>nowMs||w.expires_at_ms<=nowMs||
+     w.expires_at_ms-w.starts_at_ms>8*60*60*1000)
+   return d('EXACT_BOUNDED_WARRANT_REQUIRED','PREPARE_SCOPED_WARRANT_PROPOSAL');
+  if(!validInt(c.required_budget_units)||c.required_budget_units===0||
+     !validInt(w.remaining_budget_units)||
+     typeof c.budget_unit!=='string'||!c.budget_unit||
+     c.budget_unit!==w.budget_unit||
+     c.required_budget_units>w.remaining_budget_units)
+   return d('BUDGET_RECHECK_REQUIRED');
+  return d('CANDIDATE_REQUIRES_ATOMIC_ADMISSION_RECHECK',
+   'RECHECK_EXISTING_CANONICAL_ADMISSION_GATE');
+ });
+ return out('UNIVERSE_ADMISSION_DECISIONS_READ_ONLY',{
+  owner_id:r.owner_id,shift_id:r.shift_id,decisions:Object.freeze(decisions)});
+}

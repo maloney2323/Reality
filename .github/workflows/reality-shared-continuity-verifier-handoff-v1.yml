@@ -231,6 +231,7 @@ jobs:
           node --check api/reality/owner-final-loop-parent-delivery.js
           node --check reality-chat-final-loop-parent-delivery-v1.js
           node --test test/reality-final-loop-universe-feedback-v1.test.js
+          node --test test/reality-final-loop-universe-admission-contract-v1.test.js
           node --test test/reality-final-loop-executive-brief-v1.test.js
 
       - name: Execute genuine historical RED and corrected GREEN for source-bound technical blocker
