@@ -65,7 +65,17 @@ begin
  if not exists(select 1
   from reality_internal.governed_preview_shift_worker_leases_v1 l
   where l.worker_key='preview-governed-employee-shift-worker'
-    and l.claim_id=p_worker_run_id
+    and (l.claim_id=p_worker_run_id OR EXISTS(
+      SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+      JOIN reality_internal.owner_business_original_effect_approvals_v1 b
+       ON b.packet_id=p_packet_id AND b.owner_id=w.owner_id AND b.shift_id=w.shift_id
+      JOIN reality_internal.business_original_executor_contracts_v1 a
+       ON a.registered_execution_adapter=b.registered_execution_adapter AND a.job_class=b.job_class
+       AND a.provider_review_key_sha256 IS NOT NULL
+      JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
+       AND r.status='STARTED' AND r.finished_at IS NULL AND r.started_at>=l.claimed_at
+      WHERE w.worker_run_id=p_worker_run_id AND w.worker_lease_id=l.claim_id
+       AND w.operating_lane='NORMAL_SIGNED_SHIFT'))
     and l.released_at is null
     and l.lease_expires_at>clock_timestamp())
  then return pg_catalog.jsonb_build_object(
@@ -139,6 +149,9 @@ begin
    AND run.status='STARTED' AND run.finished_at IS NULL AND run.started_at>clock_timestamp()-interval '3 minutes'
   WHERE w.worker_run_id=p_worker_run_id AND w.owner_id=v_p.owner_id AND w.shift_id=v_p.shift_id
    AND w.operating_lane='NORMAL_SIGNED_SHIFT' AND w.release_claim_id IS NOT NULL
+   AND EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+    WHERE l.claim_id=w.worker_lease_id AND l.worker_key='preview-governed-employee-shift-worker'
+     AND l.released_at IS NULL AND l.lease_expires_at>clock_timestamp() AND run.started_at>=l.claimed_at)
    AND w.running_release_sha~'^[a-f0-9]{40}$' AND w.release_receipt_sha256~'^sha256:[a-f0-9]{64}$';
   IF NOT FOUND THEN RAISE EXCEPTION 'EXACT_PROVIDER_SIGNED_RELEASE_REQUIRED'; END IF;
   v_guard:=public.reality_read_final_loop_shared_continuity_guard_v1(v_p.shift_id);
@@ -167,7 +180,7 @@ begin
    'provider_key_sha256',v_provider.provider_review_key_sha256,'registered_execution_adapter',v_p.registered_execution_adapter,
    'effect_authority_policy_sha256',v_provider.effect_authority_policy_sha256,
    'adapter_acceptance_sha256',v_provider.independently_verified_acceptance_sha256,
-   'publisher_worker_run_id',p_worker_run_id,'release_sha',v_wake.running_release_sha,
+   'publisher_worker_run_id',p_worker_run_id,'publisher_worker_lease_id',v_wake.worker_lease_id,'release_sha',v_wake.running_release_sha,
    'release_receipt_sha256',v_wake.release_receipt_sha256,'release_claim_id',v_wake.release_claim_id,
    'continuity_root_id',v_guard->>'continuity_root_id','continuity_head_sha256',v_guard->>'continuity_head_sha256',
    'continuity_revision',(v_guard->>'revision')::bigint);
