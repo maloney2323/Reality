@@ -85,7 +85,7 @@ BEGIN
  'external_witness_independently_validated_by_database',false,
  'model_invocation_replay_authorized',false,'new_owner_authority',false,'original_job_completed',false);
  receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(history::text,'UTF8')),'hex');
- UPDATE reality_internal.final_loop_parent_integration_batches_v1 SET phase='READY',claim_id=NULL,
+ UPDATE reality_internal.final_loop_parent_integration_batches_v1 SET phase='READY',claim_id=pg_catalog.gen_random_uuid(),
  verifier_worker_run_id=NULL,claim_started_at=NULL,updated_at=pg_catalog.clock_timestamp()
  WHERE batch_id=b.batch_id AND phase='CLAIMED' AND claim_id=b.claim_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'PARENT_INTEGRATION_BATCH_RECONCILIATION_RACE';END IF;
