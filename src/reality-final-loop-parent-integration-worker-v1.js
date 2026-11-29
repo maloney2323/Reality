@@ -234,11 +234,16 @@ export async function verifyCanonicalParentEvent({db,env,eventId,shiftId,workerR
   p_shift_id:shiftId,p_event_id:eventId,p_worker_run_id:workerRunId
  },{fetchImpl,timeoutMs:12000});
  if(x?.status==='NOT_PARENT_CONTINUATION')return x;
+ return validateExactParentEventProof(x,{eventId,shiftId,workerRunId,releaseSha:env.VERCEL_GIT_COMMIT_SHA});
+}
+// The proof is always obtained from the service-only exact claimed event
+// RPC. Callers in different trusted runtimes validate the same shape.
+export function validateExactParentEventProof(x,{eventId,shiftId,workerRunId,releaseSha}={}){
  if(x?.status!=='EXACT_PARENT_CONTINUATION_VERIFIED'||x.event_id!==eventId||
   x.shift_id!==shiftId||x.worker_run_id!==workerRunId||!UUID.test(x.owner_id||'')||
   !UUID.test(x.plan_id||'')||!UUID.test(x.packet_id||'')||!UUID.test(x.release_claim_id||'')||
   !WORK.test(x.original_work_id||'')||!REF.test(x.source_ref||'')||
-  x.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  !SHA.test(x.release_sha||'')||x.release_sha!==releaseSha||
   !HASH.test(x.continuity_head_sha256||'')||!HASH.test(x.child_receipts_sha256||'')||
   !HASH.test(x.prior_receipt_sha256||'')||!HASH.test(x.source_manifest_sha256||'')||
   !HASH.test(x.acceptance_contract_sha256||'')||!SHA.test(x.source_head_sha||'')||
