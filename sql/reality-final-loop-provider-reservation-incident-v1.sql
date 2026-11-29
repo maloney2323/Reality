@@ -2,6 +2,63 @@
 -- No provider call, event claim, review verdict, new authority or scheduler.
 -- Requires the original reservation migration and existing incident ledger.
 BEGIN;
+-- A lost acknowledgement is not a verified provider failure. The existing
+-- watchdog or expired-lease replacement may reconcile only the exact signed
+-- run whose reserved attempt is bound to that lease. The old provider
+-- attempt remains RESERVED_RECONCILE_ONLY even if the process later responds.
+CREATE OR REPLACE FUNCTION reality_internal.reconcile_expired_provider_worker_v1(
+ p_lease_id uuid,p_claimed_at timestamptz,p_expires_at timestamptz,p_released_at timestamptz
+) RETURNS integer LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $$
+DECLARE p record; run record; detail jsonb; now_at timestamptz:=pg_catalog.clock_timestamp(); n integer;
+BEGIN
+ IF current_user<>'postgres' OR p_lease_id IS NULL OR p_released_at IS NOT NULL
+ OR p_claimed_at IS NULL OR p_expires_at IS NULL OR p_expires_at<=p_claimed_at
+ OR p_expires_at>now_at THEN RETURN 0; END IF;
+ SELECT b.*,w.worker_run_id,w.release_receipt_sha256,w.release_claim_id,w.running_release_sha
+ INTO p FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+ JOIN reality_internal.owner_business_original_effect_approvals_v1 b
+  ON b.reserved_worker_run_id=w.worker_run_id AND b.owner_id=w.owner_id AND b.shift_id=w.shift_id
+ WHERE w.worker_lease_id=p_lease_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+ AND b.authority_state='PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'
+ AND b.provider_attempt_scope IS NOT NULL AND b.provider_reservation_binding IS NOT NULL
+ AND b.provider_reservation_binding->>'publisher_worker_lease_id'=p_lease_id::text
+ AND b.provider_reservation_binding->>'publisher_worker_run_id'=w.worker_run_id::text
+ AND b.provider_reservation_binding->>'release_receipt_sha256'=w.release_receipt_sha256
+ AND b.provider_reservation_binding->>'release_claim_id'=w.release_claim_id::text
+ AND b.provider_reservation_binding->>'release_sha'=w.running_release_sha
+ AND b.provider_attempt_scope->>'reservation_receipt_sha256'=
+   'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(b.provider_reservation_binding::text,'UTF8')),'hex')
+ AND b.reserved_at>=p_claimed_at AND b.reserved_at<=p_expires_at
+ FOR UPDATE OF b;
+ IF NOT FOUND THEN RETURN 0; END IF;
+ SELECT * INTO run FROM reality_internal.signed_worker_actual_runs_v1 r
+ WHERE r.run_id=p.worker_run_id AND r.status='STARTED' AND r.finished_at IS NULL
+ AND r.interrupted_evidence_failure_v1 IS NULL AND r.started_at>=p_claimed_at
+ AND r.started_at<=p.reserved_at FOR UPDATE;
+ IF NOT FOUND THEN RETURN 0; END IF;
+ detail:=pg_catalog.jsonb_build_object(
+  'schema','reality-interrupted-provider-reservation-v1',
+  'reason','SIGNED_PROVIDER_WORKER_LEASE_EXPIRED_ACKNOWLEDGEMENT_MISSING',
+  'run_id',run.run_id,'worker_stage',run.worker_stage,'owner_id',p.owner_id,'shift_id',p.shift_id,
+  'original_work_id',p.original_work_id,'source_ref',p.source_ref,'packet_id',p.packet_id,
+  'lease_claim_id',p_lease_id,'lease_claimed_at',p_claimed_at,'lease_expires_at',p_expires_at,
+  'release_claim_id',p.release_claim_id,'release_sha',p.running_release_sha,
+  'release_receipt_sha256',p.release_receipt_sha256,
+  'reservation_receipt_sha256',p.provider_attempt_scope->>'reservation_receipt_sha256',
+  'reconciled_at',now_at,'worker_terminal_acknowledgement_observed',false,
+  'provider_outcome_verified',false,'provider_nonexecution_verified',false,
+  'prior_attempt_cannot_commit',false,'execution_authorized',false,'replay_authorized',false,
+  'new_attempt_authorized',false,'original_job_completed',false,'production_changed',false);
+ UPDATE reality_internal.signed_worker_actual_runs_v1
+ SET status='FAILED',finished_at=now_at,
+ interrupted_evidence_failure_v1=detail||pg_catalog.jsonb_build_object('receipt_sha256',
+  'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(detail::text,'UTF8')),'hex'))
+ WHERE run_id=run.run_id AND status='STARTED' AND finished_at IS NULL AND interrupted_evidence_failure_v1 IS NULL;
+ GET DIAGNOSTICS n=ROW_COUNT;
+ RETURN n;
+END $$;
+REVOKE ALL ON FUNCTION reality_internal.reconcile_expired_provider_worker_v1(uuid,timestamptz,timestamptz,timestamptz)
+ FROM PUBLIC,anon,authenticated,service_role;
 CREATE OR REPLACE FUNCTION reality_internal.reconcile_terminal_provider_reservation_v1(p_run_id uuid)
  RETURNS integer LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $$
 DECLARE p record; w record; binding jsonb; scope jsonb; incident_evidence jsonb;
@@ -50,6 +107,7 @@ BEGIN
    'source_ref',p.source_ref,'packet_id',p.packet_id,
    'publisher_worker_run_id',p_run_id,'publisher_terminal_status',w.status,
    'publisher_finished_at',w.finished_at,
+   'publisher_interruption_evidence',w.interrupted_evidence_failure_v1,
    'provider_scope',scope,'provider_reservation_binding',binding,
    'provider_state','RESERVED_OUTCOME_UNRESOLVED',
    'provider_outcome_verified',false,'provider_nonexecution_verified',false,
@@ -230,6 +288,11 @@ BEGIN
     WHERE w.worker_run_id=NEW.run_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
    END IF;
   ELSIF TG_TABLE_NAME='governed_preview_shift_worker_leases_v1' THEN
+   IF NEW.claim_id IS DISTINCT FROM OLD.claim_id THEN
+    -- The old lease identity remains observable in OLD during replacement.
+    PERFORM reality_internal.reconcile_expired_provider_worker_v1(
+     OLD.claim_id,OLD.claimed_at,OLD.lease_expires_at,OLD.released_at);
+   END IF;
    IF NEW.released_at IS NOT NULL AND OLD.released_at IS DISTINCT FROM NEW.released_at THEN
     PERFORM reality_internal.reconcile_terminal_provider_reservation_v1(w.worker_run_id)
     FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.worker_lease_id=NEW.claim_id;
@@ -248,9 +311,63 @@ BEGIN
  RETURN NEW;
 END $function$
 ;
+DROP TRIGGER IF EXISTS final_loop_governed_release_v1 ON reality_internal.governed_preview_shift_worker_leases_v1;
+CREATE TRIGGER final_loop_governed_release_v1 AFTER UPDATE OF released_at,claim_id
+ ON reality_internal.governed_preview_shift_worker_leases_v1 FOR EACH ROW
+ EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
 DROP TRIGGER final_loop_completed_investigation_wake_v1 ON reality_internal.signed_worker_actual_runs_v1;
 CREATE TRIGGER final_loop_completed_investigation_wake_v1 AFTER UPDATE OF status
  ON reality_internal.signed_worker_actual_runs_v1 FOR EACH ROW
  WHEN (OLD.status='STARTED' AND NEW.status IN ('COMPLETED','FAILED'))
  EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+CREATE OR REPLACE FUNCTION reality_internal.watch_governed_wake_outbox_v1()
+ RETURNS text
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE stalled reality_internal.governed_execution_wake_outbox_v1%rowtype;
+        count_stalled integer:=0;
+BEGIN
+ -- Existing watchdog observes only expired reserved-provider worker leases.
+ -- No provider mutation or new scheduled execution is introduced.
+ BEGIN
+  PERFORM reality_internal.reconcile_expired_provider_worker_v1(
+   l.claim_id,l.claimed_at,l.lease_expires_at,l.released_at)
+  FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+  WHERE l.worker_key='preview-governed-employee-shift-worker'
+   AND l.released_at IS NULL AND l.lease_expires_at<=pg_catalog.clock_timestamp()
+  FOR UPDATE OF l SKIP LOCKED;
+ EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'EXPIRED_PROVIDER_RESERVATION_RECONCILIATION_PENDING';
+ END;
+ FOR stalled IN SELECT * FROM reality_internal.governed_execution_wake_outbox_v1
+ WHERE wake_state IN ('WORKER_ALIVE','GOVERNANCE_READY','EXECUTING')
+   AND dispatch_lease_expires_at<clock_timestamp()
+ FOR UPDATE SKIP LOCKED LOOP
+  UPDATE reality_internal.governed_execution_wake_outbox_v1
+  SET wake_state='ESCALATED',updated_at=clock_timestamp()
+  WHERE approval_id=stalled.approval_id;
+  INSERT INTO reality_internal.governed_execution_wake_events_v1
+   (approval_id,dispatch_fence,wake_state,detail)
+  VALUES(stalled.approval_id,stalled.dispatch_fence,'ESCALATED',
+   jsonb_build_object('reason','SIGNED_WORKER_STALLED_EFFECTS_UNKNOWN',
+    'automatic_execution_retry',false));
+  count_stalled:=count_stalled+1;
+ END LOOP;
+ IF EXISTS (SELECT 1 FROM reality_internal.governed_execution_wake_outbox_v1
+   WHERE (wake_state IN ('WAKE_PENDING','RETRY_PENDING')
+      AND next_attempt_at<=now())
+    OR (wake_state IN ('DISPATCH_CLAIMED','DISPATCH_ACCEPTED')
+      AND dispatch_lease_expires_at<=now())) THEN
+  BEGIN
+   PERFORM reality_internal.send_governed_wake_hint_v1('watchdog');
+  EXCEPTION WHEN OTHERS THEN
+   RAISE WARNING 'REALITY_WAKE_WATCHDOG_NOTIFICATION_FAILED_RETRY_PERSISTED';
+  END;
+  RETURN 'WAKE_HINT_REQUESTED_STALLED_'||count_stalled;
+ END IF;
+ IF count_stalled>0 THEN RETURN 'STALE_WORKERS_ESCALATED_'||count_stalled; END IF;
+ RETURN 'NO_WAKE_DUE';
+END $function$
+;
 COMMIT;
