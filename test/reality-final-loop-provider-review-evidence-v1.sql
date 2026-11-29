@@ -129,11 +129,16 @@ CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(p_shif
 GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 SET ROLE service_role;
 DO $$
-DECLARE s jsonb; scope jsonb; claimed jsonb;
+DECLARE s jsonb; scope jsonb; claimed jsonb; frozen_binding jsonb;
 BEGIN
  SELECT provider_review_scope INTO s FROM reality_internal.shift_continuity_independent_reviews_v1 WHERE incident_id=public.fid(6);
  scope:=s->'provider_scope';
- s:=s||jsonb_build_object('continuity_head_sha256',public.fhash('f'),'investigation_worker_run_id',public.fid(12));
+ frozen_binding:=jsonb_build_object('schema','reality-canonical-provider-reservation-v1',
+ 'provider_key_sha256',s->>'provider_key_sha256','publisher_worker_run_id',s->>'publisher_worker_run_id',
+ 'release_sha',s->>'release_sha','attempt_nonce',scope->>'attempt_nonce','effect_id',scope->>'effect_id',
+ 'payload_sha256',scope->>'payload_sha256');
+ scope:=jsonb_set(scope,'{reservation_receipt_sha256}',to_jsonb('sha256:'||encode(sha256(convert_to(frozen_binding::text,'UTF8')),'hex')));
+ s:=s||jsonb_build_object('provider_scope',scope,'continuity_head_sha256',public.fhash('f'),'investigation_worker_run_id',public.fid(12));
  -- Disposable test reset only: never delete live review history.
  DELETE FROM reality_internal.shift_continuity_independent_reviews_v1 WHERE incident_id=public.fid(6);
  UPDATE reality_internal.owner_shift_continuity_incidents_v1
@@ -153,7 +158,7 @@ BEGIN
  INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
  VALUES(public.fid(1),public.fid(2),scope->>'original_work_id','connector:isolated-transactional:'||public.fid(3),
  'PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY',public.fid(5),scope->>'payload_sha256',public.fhash('a'),clock_timestamp(),
- 'reality_transactional_v1','benchmark','INTERNAL_DRAFT',scope);
+ 'reality_transactional_v1','benchmark','INTERNAL_DRAFT',scope,frozen_binding);
  INSERT INTO reality_internal.business_original_executor_contracts_v1 VALUES
  ('reality_transactional_v1','isolated-transactional','benchmark',true,'["INTERNAL_DRAFT"]',clock_timestamp(),public.fhash('a'),public.fhash('d'));
  BEGIN
