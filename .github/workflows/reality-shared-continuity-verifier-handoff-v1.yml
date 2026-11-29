@@ -61,6 +61,9 @@ on:
       - 'test/reality-maintenance-chat-operational-eligibility-smoke-v1.sql'
       - 'src/reality-signed-chat-to-work-v1.js'
       - 'sql/reality-final-loop-blocker-incident-handoff-v1.sql'
+      - 'sql/reality-final-loop-parent-uncertainty-investigation-v1.sql'
+      - 'test/reality-final-loop-parent-uncertainty-investigation-v1.sql'
+      - 'src/reality-shift-continuity-auto-investigation-v1.js'
       - 'src/reality-governed-shift-boundary-v1.js'
       - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
   pull_request:
@@ -122,6 +125,9 @@ on:
       - 'test/reality-maintenance-chat-operational-eligibility-smoke-v1.sql'
       - 'src/reality-signed-chat-to-work-v1.js'
       - 'sql/reality-final-loop-blocker-incident-handoff-v1.sql'
+      - 'sql/reality-final-loop-parent-uncertainty-investigation-v1.sql'
+      - 'test/reality-final-loop-parent-uncertainty-investigation-v1.sql'
+      - 'src/reality-shift-continuity-auto-investigation-v1.js'
       - 'src/reality-governed-shift-boundary-v1.js'
       - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
   workflow_dispatch:
@@ -240,6 +246,8 @@ jobs:
           PGDATABASE=reality_chat_receipt_continuation_smoke node test/reality-final-loop-chat-receipt-continuation-v1.mjs
           createdb reality_parent_pre_model_smoke
           PGDATABASE=reality_parent_pre_model_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-parent-pre-model-reconciliation-v1.sql
+          createdb reality_parent_uncertainty_smoke
+          PGDATABASE=reality_parent_uncertainty_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-parent-uncertainty-investigation-v1.sql
           psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql
           psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-governed-start-smoke-v1.sql
           createdb reality_identity_red

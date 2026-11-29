@@ -211,25 +211,28 @@ async function investigateSignedBuilderFailure({claim,db,env,shiftId,workerRunId
 }
 
 export async function investigateOneSignedShiftContinuityIncident({
- db,env=process.env,shiftId,workerRunId=null,suspensionEventId=null,call=shiftRpc,fetchImpl=fetch,
+ db,env=process.env,shiftId,workerRunId=null,suspensionEventId=null,parentProviderEventId=null,call=shiftRpc,fetchImpl=fetch,
  invokeModel=null,readSource=readFreshEmployeeInquirySource,
  rolesBuilder=buildRealityProposedEmployeeRoleDiscussionContext
 }={}){
+ const exactEventId=suspensionEventId??parentProviderEventId;
+ const exactBlocker=parentProviderEventId!==null?'FINAL_LOOP_PARENT_PROVIDER_OUTCOME_INVESTIGATION_REQUIRED':'FINAL_LOOP_VERIFIED_SUSPENSION_INVESTIGATION_REQUIRED';
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   !db.secretKey||db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
-  !UUID.test(shiftId||'')||(suspensionEventId!==null&&(!UUID.test(suspensionEventId)||!UUID.test(workerRunId||'')))||typeof call!=='function'||
+  !UUID.test(shiftId||'')||(suspensionEventId!==null&&parentProviderEventId!==null)||
+  (exactEventId!==null&&(!UUID.test(exactEventId)||!UUID.test(workerRunId||'')))||typeof call!=='function'||
   typeof fetchImpl!=='function'||typeof readSource!=='function')
   fail('ISOLATED_SIGNED_SHIFT_BOUNDARY_REQUIRED');
  const claim=await call(db,'reality_claim_next_shift_continuity_investigation_v1',{
   p_shift_id:shiftId,...(workerRunId?{p_worker_run_id:workerRunId}:{}),
-  ...(suspensionEventId?{p_event_id:suspensionEventId}:{})
+  ...(exactEventId?{p_event_id:exactEventId}:{})
  },{fetchImpl});
- if(suspensionEventId!==null&&claim?.status==='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'&&
-  (claim.kind!=='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'||claim.source_evidence?.event_id!==suspensionEventId||
+ if(exactEventId!==null&&claim?.status==='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'&&
+  (claim.kind!=='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'||claim.source_evidence?.event_id!==exactEventId||
    claim.source_evidence?.worker_run_id!==workerRunId||
-   claim.source_evidence?.blocker_code!=='FINAL_LOOP_VERIFIED_SUSPENSION_INVESTIGATION_REQUIRED'))
+   claim.source_evidence?.blocker_code!==exactBlocker))
   fail('EXACT_SUSPENSION_INVESTIGATION_SCOPE_UNVERIFIED');
- if(suspensionEventId!==null&&claim?.status==='SIGNED_BUILDER_FAILURE_INVESTIGATION_CLAIMED')
+ if(exactEventId!==null&&claim?.status==='SIGNED_BUILDER_FAILURE_INVESTIGATION_CLAIMED')
   fail('SUSPENSION_INVESTIGATION_CANNOT_CLAIM_BUILDER');
  if(claim?.status==='SIGNED_BUILDER_FAILURE_INVESTIGATION_CLAIMED')
   return investigateSignedBuilderFailure({claim,db,env,shiftId,workerRunId,call,fetchImpl});
@@ -266,6 +269,19 @@ export async function investigateOneSignedShiftContinuityIncident({
     !HASH.test(claim.source_evidence.verified_suspension_receipt_sha256||'')||
     !HASH.test(claim.source_evidence.prior_continuity_head_sha256||'')||
     claim.source_evidence.prior_continuity_head_sha256===claim.source_evidence.continuity_head_sha256||
+    claim.source_evidence.previous_attempt_budget_preserved!==true||
+    claim.source_evidence.new_attempt_authorized!==false))||
+   (claim.source_evidence.blocker_code==='FINAL_LOOP_PARENT_PROVIDER_OUTCOME_INVESTIGATION_REQUIRED'&&(
+    parentProviderEventId===null||!UUID.test(claim.source_evidence.delivery_id||'')||
+    !UUID.test(claim.source_evidence.publication_claim_id||'')||
+    !UUID.test(claim.source_evidence.publisher_worker_run_id||'')||
+    claim.source_evidence.publisher_worker_run_id===workerRunId||
+    !HASH.test(claim.source_evidence.reservation_receipt_sha256||'')||
+    !HASH.test(claim.source_evidence.delivery_body_sha256||'')||
+    !/^[a-f0-9]{40}$/.test(claim.source_evidence.source_head_sha||'')||
+    claim.source_evidence.provider_state!=='RESERVED_OUTCOME_UNRESOLVED'||
+    claim.source_evidence.provider_nonexecution_verified!==false||
+    claim.source_evidence.provider_outcome_verified!==false||
     claim.source_evidence.previous_attempt_budget_preserved!==true||
     claim.source_evidence.new_attempt_authorized!==false))||
    claim.source_evidence.investigation_only!==true||claim.source_evidence.replay_authorized!==false||
