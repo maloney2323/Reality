@@ -42,6 +42,7 @@ BEGIN
  IF NOT FOUND OR r.status<>'COMPLETED' OR r.finished_at IS NULL
  OR r.worker_stage<>'WORKER_RESPONSE_PUBLICATION' OR r.started_at<e.governed_wake_queued_at
  OR b.claim_started_at<r.started_at OR b.claim_started_at>r.finished_at OR l.released_at<r.finished_at
+ OR p_provider_witness->>'observed_at' IS NULL
  OR (p_provider_witness->>'observed_at')::timestamptz NOT BETWEEN b.claim_started_at AND r.finished_at
  THEN RAISE EXCEPTION 'PARENT_INTEGRATION_TERMINAL_RUN_NOT_VERIFIED';END IF;
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id=e.release_continuation_claim_id;
@@ -60,6 +61,7 @@ BEGIN
  THEN RAISE EXCEPTION 'PARENT_INTEGRATION_OTHER_EFFECT_PRESENT_NO_REPLAY';END IF;
  SELECT * INTO n FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id=p_successor_claim_id;
  IF NOT FOUND OR n.state<>'CLAIMED_ONCE' OR n.claim_id=a.claim_id OR n.previous_release_sha<>a.release_sha
+ OR n.release_sha=a.release_sha OR n.approval_receipt_sha256 IS NULL
  OR n.shift_id<>e.shift_id OR n.owner_id<>e.owner_id OR n.capability_key<>a.capability_key
  OR n.scheduled_alias<>a.scheduled_alias OR n.provider_alias_observed_at IS NULL OR n.provider_alias_observed_at<=a.provider_alias_observed_at
  OR n.provider_alias_observed_deployment_id IS DISTINCT FROM n.runtime_scope->>'target_deployment_id'
@@ -69,6 +71,8 @@ BEGIN
  OR n.runtime_scope->>'continuity_revision' IS DISTINCT FROM e.continuity_revision::text
  OR n.runtime_scope->>'production_changed' IS DISTINCT FROM 'false'
  THEN RAISE EXCEPTION 'PARENT_INTEGRATION_CORRECTED_RELEASE_NOT_ACTIVE';END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 other WHERE other.shift_id=e.shift_id AND other.state='SHADOW_PENDING' AND other.event_id<>e.event_id)
+ THEN RAISE EXCEPTION 'PARENT_INTEGRATION_OTHER_PENDING_EVENT_NO_REPLAY';END IF;
  -- Archive the original attempt in the existing immutable recovery receipt
  -- before assigning any successor. Old run/claim identities never authorize it.
  history:=pg_catalog.jsonb_build_object('schema','reality-final-loop-parent-pre-model-reconciliation-v1',
