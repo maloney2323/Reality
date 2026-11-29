@@ -90,7 +90,7 @@ ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
  AND provider_decision_evidence->>'archive_sha256'=provider_observation_evidence_sha256
  AND provider_decision_evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(provider_decision_evidence::text,'UTF8')),'hex')) IS TRUE));
 CREATE OR REPLACE FUNCTION reality_internal.preserve_provider_decision_evidence_v1()
- RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $
+ RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $fn$
 BEGIN
  IF OLD.provider_decision_evidence IS NOT NULL AND (
  NEW.provider_decision_evidence IS DISTINCT FROM OLD.provider_decision_evidence OR
@@ -98,18 +98,18 @@ BEGIN
  NEW.provider_decision_recorded_at IS DISTINCT FROM OLD.provider_decision_recorded_at)
  THEN RAISE EXCEPTION 'IMMUTABLE_PROVIDER_DECISION_EVIDENCE'; END IF;
  RETURN NEW;
-END $;
+END $fn$;
 CREATE TRIGGER preserve_provider_decision_evidence_v1 BEFORE UPDATE
  ON reality_internal.shift_continuity_independent_reviews_v1
  FOR EACH ROW EXECUTE FUNCTION reality_internal.preserve_provider_decision_evidence_v1();
 CREATE OR REPLACE FUNCTION public.reality_record_claimed_provider_decision_evidence_v1(
  p_incident_id uuid,p_claim_id uuid,p_worker_run_id uuid,p_event_id uuid,p_archive_sha256 text,p_observations jsonb,p_receipts jsonb
-) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $fn$
 DECLARE r reality_internal.shift_continuity_independent_reviews_v1%rowtype;
  v jsonb; a jsonb; s jsonb; o jsonb; rec jsonb; h jsonb; f text; n int:=0;
  body jsonb; digest text; state text; seq text;
 BEGIN
- IF current_user<>'service_role' OR coalesce(p_archive_sha256,'')!~'^sha256:[a-f0-9]{64}
+ IF current_user<>'service_role' OR coalesce(p_archive_sha256,'')!~'^sha256:[a-f0-9]{64}$'
 
  OR pg_catalog.jsonb_typeof(p_observations) IS DISTINCT FROM 'array'
  OR pg_catalog.jsonb_typeof(p_receipts) IS DISTINCT FROM 'array'
@@ -128,20 +128,20 @@ BEGIN
  a:=v->'provider_observation_evidence';s:=v->'provider_scope';
  state:=a#>>'{signed_provider_observations,0,envelope,receipt,state}';
  seq:=a#>>'{signed_provider_observations,0,envelope,receipt,sequence}';
- IF state IS NULL OR state NOT IN ('COMMITTED','FENCED_UNCOMMITTED') OR coalesce(seq,'')!~'^[0-9]+
+ IF state IS NULL OR state NOT IN ('COMMITTED','FENCED_UNCOMMITTED') OR coalesce(seq,'')!~'^[0-9]+$'
 
  OR p_observations#>>'{0,challenge}' IS NOT DISTINCT FROM p_observations#>>'{1,challenge}'
  THEN RAISE EXCEPTION 'PROVIDER_DECISION_TERMINAL_PAIR_REQUIRED'; END IF;
  FOR o IN SELECT value FROM pg_catalog.jsonb_array_elements(p_observations) LOOP
   rec:=o->'envelope'->'receipt';
-  IF coalesce(o->>'challenge','')!~'^[a-f0-9-]{36}
+  IF coalesce(o->>'challenge','')!~'^[a-f0-9-]{36}$'
 
    OR rec->>'challenge' IS DISTINCT FROM o->>'challenge'
    OR rec->>'schema' IS DISTINCT FROM 'reality-provider-attempt-observation-v1'
-   OR coalesce(o->'envelope'->>'signature','')!~'^[A-Za-z0-9+/]{86}==
+   OR coalesce(o->'envelope'->>'signature','')!~'^[A-Za-z0-9+/]{86}==$'
 
    OR coalesce(o->>'verified_at','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
-   OR coalesce(p_receipts->>n,'')!~'^sha256:[a-f0-9]{64}
+   OR coalesce(p_receipts->>n,'')!~'^sha256:[a-f0-9]{64}$'
 
    OR EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(a->'signed_provider_observations') old WHERE old->>'challenge'=o->>'challenge')
    OR rec->>'state' IS DISTINCT FROM state OR rec->>'sequence' IS DISTINCT FROM seq
@@ -171,7 +171,7 @@ BEGIN
  'incident_id',p_incident_id,'claim_id',p_claim_id,'worker_run_id',p_worker_run_id,'event_id',p_event_id,
  'provider_decision_evidence_sha256',digest,'provider_decision_evidence',body,
  'execution_authorized',false,'replay_authorized',false,'new_attempt_authorized',false,'original_job_completed',false,'production_changed',false);
-END $;
+END $fn$;
 REVOKE ALL ON FUNCTION public.reality_record_claimed_provider_decision_evidence_v1(uuid,uuid,uuid,uuid,text,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_record_claimed_provider_decision_evidence_v1(uuid,uuid,uuid,uuid,text,jsonb,jsonb) TO service_role;
 
