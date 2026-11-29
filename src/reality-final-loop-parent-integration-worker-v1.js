@@ -79,6 +79,35 @@ async function github(path,{fetchImpl,token}){
  if(!response?.ok)invalid('GITHUB_PROVIDER_UNAVAILABLE');
  return response.json();
 }
+// Canonical source retrieval uses the existing authenticated parent broker.
+ // The broker derives the allowed PR from the live signed batch claim.
+export function parentIntegrationBrokerFetch({db,claim,fetchImpl=fetch}={}){
+ const prefix='https://api.github.com/repos/maloney2323/Reality';
+ const number=REF.exec(claim?.source_ref||'')?.[1];
+ return async(url,options={})=>{
+  const path=typeof url==='string'&&url.startsWith(prefix)?url.slice(prefix.length):'';
+  if(!number||!db?.strictSecrets||db.url!=='https://'+db.project+'.supabase.co'||
+   typeof db.secretKey!=='string'||db.secretKey.length<25||
+   options.method!=='GET'||!(path==='/pulls/'+number||
+    new RegExp('^/pulls/'+number+'/files[?]per_page=100&page=[1-5]$').test(path)))
+   invalid('EXACT_BROKER_READ_SCOPE_REQUIRED');
+  const r=await fetchImpl(db.url+'/functions/v1/reality-governed-pr-review-publisher-v1',{
+   method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(16000),
+   headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
+   body:JSON.stringify({version:5,action:'INTEGRATION_SOURCE',shift_id:claim.shift_id,
+    worker_run_id:claim.worker_run_id,batch_id:claim.batch_id,claim_id:claim.claim_id,path})
+  });
+  const x=await r.json();
+  if(!r.ok||x?.status!=='FINAL_LOOP_PARENT_INTEGRATION_SOURCE_READ_VERIFIED'||
+   x.shift_id!==claim.shift_id||x.worker_run_id!==claim.worker_run_id||
+   x.batch_id!==claim.batch_id||x.claim_id!==claim.claim_id||x.path!==path||
+   x.read_only!==true||x.production_changed!==false||x.automatic_provider_replay_authorized!==false||
+   x.source_head_sha!==claim.source_head_sha||x.source_manifest_sha256!==claim.source_manifest_sha256)
+   invalid('BROKER_SOURCE_READ_UNVERIFIED');
+  return {ok:true,json:async()=>x.provider_data};
+ };
+}
+
 async function recheck(c,{env,fetchImpl,token}){
  const number=Number(REF.exec(c.source_ref)[1]);
  const before=await github('/pulls/'+number,{fetchImpl,token});
@@ -284,9 +313,10 @@ export async function advanceOneFinalLoopParentIntegration({
   c.source_head_sha!==canonical.source_head_sha||c.source_manifest_sha256!==canonical.source_manifest_sha256||
   c.acceptance_contract_sha256!==canonical.acceptance_contract_sha256))
   return safe('FINAL_LOOP_PARENT_CANONICAL_CLAIM_SCOPE_CHANGED');
- const token=env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN;
+ const token=canonical?undefined:(env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN);
+ const sourceFetch=canonical?parentIntegrationBrokerFetch({db,claim:c,fetchImpl}):fetchImpl;
  let provider;
- try{provider=await recheck(c,{env,fetchImpl,token});}
+ try{provider=await recheck(c,{env,fetchImpl:sourceFetch,token});}
  catch{return safe('FINAL_LOOP_PARENT_INTEGRATION_PROVIDER_OR_PATCH_UNVERIFIED',{
   batch_id:c.batch_id
  });}
@@ -316,7 +346,7 @@ export async function advanceOneFinalLoopParentIntegration({
   },{fetchImpl,timeoutMs:7000});
  const readCurrentSource=async()=>{
   const number=Number(REF.exec(c.source_ref)[1]);
-  const current=await github('/pulls/'+number,{fetchImpl,token});
+  const current=await github('/pulls/'+number,{fetchImpl:sourceFetch,token});
   if(current?.number!==number||current.html_url!==c.source_ref||
     current.state!=='open'||current.head?.sha!==c.source_head_sha||
     current.base?.sha!==c.source_base_sha||
