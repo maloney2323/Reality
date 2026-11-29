@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {parentIntegrationBrokerFetch} from '../src/reality-final-loop-parent-integration-worker-v1.js';
 import {inspectExactLargePrProviderManifest} from '../src/reality-pr-large-source-qualification-v1.js';
 const project='hvkfreoagbrphwghjajw',root='https://'+project+'.supabase.co';
 const api='https://api.github.com/repos/maloney2323/Reality';
@@ -115,5 +116,44 @@ test('actual existing broker validates exact packet, writes once, independently 
   assert.equal(r.value.original_job_completed,true);assert.equal(settlements,1);assert.equal(posts,1);assert.equal(state,'SETTLED');
   r=await invoke(runBody(verifier,verifyEvent));assert.equal(r.value.status,'FINAL_LOOP_PARENT_BROKER_EXACT_SIGNED_EVENT_UNVERIFIED');
   assert.equal(settlements,1);assert.equal(posts,1);
+ }finally{globalThis.fetch=nativeFetch;}
+});
+
+
+test('parent integration uses existing authenticated broker GET-only with current claim readbacks',async()=>{
+ const batch=id(21),run=id(22),integrationClaim=id(23);
+ const c={status:'CURRENT_INDEPENDENT_PARENT_INTEGRATION_SCOPE',read_only:true,integration_model_authorized:true,
+  original_job_completed:false,production_changed:false,batch_id:batch,claim_id:integrationClaim,
+  worker_run_id:run,shift_id:shift,source_ref:source,source_head_sha:head,
+  source_manifest_sha256:frozen.source_manifest_sha256,verified_child_receipts_sha256:h('1')};
+ let reads=0,gets=0,stale=false,changeAfter=false;
+ globalThis.fetch=async(url,init={})=>{
+  url=String(url);
+  if(url===root+'/rest/v1/rpc/reality_read_final_loop_parent_integration_claim_v1'){
+   assert.equal(init.headers.authorization,'Bearer '+service);
+   assert.deepEqual(JSON.parse(init.body),{p_batch_id:batch,p_claim_id:integrationClaim,p_worker_run_id:run});
+   reads++;return response(200,stale?{status:'STALE'}:changeAfter&&reads%2===0?{...c,verified_child_receipts_sha256:h('2')}:c);
+  }
+  assert.equal(init.method,'GET');assert.equal(init.headers.authorization,'Bearer '+token);gets++;
+  assert.ok([api+'/pulls/99',api+'/pulls/99/files?per_page=100&page=1'].includes(url));
+  return response(200,url.includes('/files?')?files:pr);
+ };
+ const transport=async(url,init)=>{
+  assert.equal(url,root+'/functions/v1/reality-governed-pr-review-publisher-v1');
+  return handler(new Request(url,init));
+ };
+ const read=parentIntegrationBrokerFetch({db:{url:root,project,strictSecrets:true,secretKey:service},claim:c,fetchImpl:transport});
+ try{
+  assert.deepEqual(await (await read(api+'/pulls/99',{method:'GET'})).json(),pr);
+  assert.deepEqual(await (await read(api+'/pulls/99/files?per_page=100&page=1',{method:'GET'})).json(),files);
+  assert.equal(gets,2);assert.equal(reads,4);
+  await assert.rejects(read(api+'/pulls/98',{method:'GET'}),/EXACT_BROKER_READ_SCOPE_REQUIRED/);
+  await assert.rejects(read(api+'/pulls/99',{method:'POST'}),/EXACT_BROKER_READ_SCOPE_REQUIRED/);
+  const bad=await handler(new Request(root+'/functions/v1/reality-governed-pr-review-publisher-v1',{
+   method:'POST',headers:{apikey:service,authorization:'Bearer '+service,'content-type':'application/json'},
+   body:JSON.stringify({version:5,action:'INTEGRATION_SOURCE',shift_id:shift,worker_run_id:run,batch_id:batch,claim_id:integrationClaim,path:'/pulls/98'})}));
+  assert.equal(bad.status,403);assert.equal(gets,2);
+  stale=true;await assert.rejects(read(api+'/pulls/99',{method:'GET'}));assert.equal(gets,2);
+  stale=false;reads=0;changeAfter=true;await assert.rejects(read(api+'/pulls/99',{method:'GET'}));assert.equal(gets,3);
  }finally{globalThis.fetch=nativeFetch;}
 });
