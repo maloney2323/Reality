@@ -67,6 +67,8 @@ on:
       - 'sql/reality-final-loop-parent-uncertainty-investigation-v1.sql'
       - 'sql/reality-final-loop-provider-review-evidence-v1.sql'
       - 'sql/reality-final-loop-provider-review-claim-v1.sql'
+      - 'sql/reality-final-loop-provider-original-reservation-v1.sql'
+      - 'test/reality-final-loop-provider-original-reservation-v1.sql'
       - 'test/reality-final-loop-provider-review-evidence-v1.sql'
       - 'sql/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
       - 'test/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
@@ -141,6 +143,8 @@ on:
       - 'sql/reality-final-loop-parent-uncertainty-investigation-v1.sql'
       - 'sql/reality-final-loop-provider-review-evidence-v1.sql'
       - 'sql/reality-final-loop-provider-review-claim-v1.sql'
+      - 'sql/reality-final-loop-provider-original-reservation-v1.sql'
+      - 'test/reality-final-loop-provider-original-reservation-v1.sql'
       - 'test/reality-final-loop-provider-review-evidence-v1.sql'
       - 'sql/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
       - 'test/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
@@ -292,3 +296,5 @@ jobs:
           PGDATABASE=reality_governed_chat_connection_smoke psql -v ON_ERROR_STOP=1 -f test/reality-governed-chat-continuation-connection-smoke-v1.sql
           createdb reality_provider_review_archive_smoke
           PGDATABASE=reality_provider_review_archive_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-provider-review-evidence-v1.sql
+          createdb reality_provider_original_reservation_smoke
+          PGDATABASE=reality_provider_original_reservation_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-provider-original-reservation-v1.sql
