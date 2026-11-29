@@ -33,7 +33,7 @@ const files=()=>Array.from({length:17},(_,i)=>({
  filename:'src/test-file-'+String(i).padStart(2,'0')+'.js',
  sha:'a'.repeat(40),status:'modified',
  additions:1,deletions:1,
- patch:'@@ -1 +1 @@\n-old\n+new '+i+' independent patch evidence'
+ patch:'@@ -1 +1 @@\n-old\n+new '+i+' independent patch evidence'+(i===0?'x'.repeat(32000):'')
 }));
 let responseText='';
 const provider=async(url,options)=>{

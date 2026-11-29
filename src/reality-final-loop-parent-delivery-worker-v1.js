@@ -3,8 +3,10 @@
 // A separate owner approval permits exactly one GitHub review comment.
 // After any POST uncertainty, only independent readback is permitted.
 import {createHash} from 'node:crypto';
+import {Buffer} from 'node:buffer';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
-import {inspectLargePrSourceForBoundedReview}
+import {verifyCanonicalParentEvent,validateExactParentEventProof} from './reality-final-loop-parent-integration-worker-v1.js';
+import {inspectExactLargePrProviderManifest}
  from './reality-pr-large-source-qualification-v1.js';
 export const REALITY_FINAL_LOOP_PARENT_DELIVERY_WORKER_VERSION=
  'reality-final-loop-parent-delivery-worker-v1';
@@ -99,12 +101,12 @@ async function exactSource(c,env,token,fetchImpl){
   !Number.isInteger(current.changed_files)||current.changed_files<=8||
   current.changed_files>500)
   deny('PR_IDENTITY_HEAD_OR_BASE_CHANGED');
- const manifest=await inspectLargePrSourceForBoundedReview({
+ const manifest=await inspectExactLargePrProviderManifest({
   job:{source_ref:c.source_ref,
    original_work_id:c.parent_original_work_id,
    source_proof_sha256:c.source_proof_sha256,phase:'BLOCKED'},
   ownerId:c.owner_id,shiftId:c.shift_id,
-  metadata:current,env,fetchImpl,githubToken:token
+  metadata:current,fetchImpl,githubToken:token
  });
  if(manifest.source_manifest_complete!==true||
   manifest.source_manifest_sha256!==c.source_manifest_sha256||
@@ -193,13 +195,90 @@ async function verifierReadback(c,{env,token,fetchImpl,actorId}){
  return {comment,actorId};
 }
 export async function advanceOneFinalLoopParentDelivery({
- db,shiftId,workerRunId,env=process.env,call=shiftRpc,
+ db,shiftId,workerRunId,env=process.env,call=shiftRpc,canonicalEventId=null,
  fetchImpl=fetch
 }={}){
- if(!enabled(db,env,shiftId,workerRunId)||typeof call!=='function'||
+ const canonical=canonicalEventId?await verifyCanonicalParentEvent({db,env,eventId:canonicalEventId,shiftId,workerRunId,call,fetchImpl}):null;
+ if(canonicalEventId&&!['PUBLISH','VERIFY'].includes(canonical?.stage))
+  return fail('FINAL_LOOP_PARENT_EXACT_CANONICAL_DELIVERY_EVENT_REQUIRED');
+ if((!canonical&&!enabled(db,env,shiftId,workerRunId))||typeof call!=='function'||
     typeof fetchImpl!=='function')
   return fail('FINAL_LOOP_PARENT_DELIVERY_DISABLED_OR_ISOLATED_DB_MISSING');
- const token=env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN;
+ // Canonical operations use the existing credential-holding provider broker.
+ // The Vercel worker never sees a GitHub writer token.
+ if(canonical){
+  if(canonical.stage==='PUBLISH'&&env.REALITY_FINAL_LOOP_PARENT_PUBLICATION_ENABLED!=='true')
+   return fail('FINAL_LOOP_PARENT_PREVIEW_PUBLICATION_CAPABILITY_UNAVAILABLE_NO_RESERVATION');
+  return await invokeExistingParentBroker({db,action:'CONTINUE',shiftId,workerRunId,eventId:canonicalEventId,
+   releaseSha:canonical.release_sha,fetchImpl});
+ }
+ return advanceParentDeliveryCore({db,shiftId,workerRunId,env,call,fetchImpl,canonical:null,
+  token:env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN});
+}
+
+// Existing broker transport, not a new capability or scheduler. All
+// credentials remain in the service boundary; payload carries identity only.
+export async function invokeExistingParentBroker({db,action,shiftId,workerRunId,eventId,releaseSha,ownerId,deliveryId,fetchImpl=fetch}={}){
+ if(!db?.strictSecrets||typeof db.secretKey!=='string'||db.secretKey.length<25||
+  db.url!=='https://'+db.project+'.supabase.co'||
+  !['CONTINUE','PREFLIGHT'].includes(action)||!UUID.test(shiftId||'')||
+  (action==='CONTINUE'&&(!UUID.test(workerRunId||'')||!UUID.test(eventId||'')||!SHA.test(releaseSha||'')))||
+  (action==='PREFLIGHT'&&(!UUID.test(ownerId||'')||!UUID.test(deliveryId||''))))
+  return fail('FINAL_LOOP_PARENT_BROKER_TRANSPORT_SCOPE_UNVERIFIED');
+ let r,x;try{
+  r=await fetchImpl(db.url+'/functions/v1/reality-governed-pr-review-publisher-v1',{
+   method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(65000),
+   headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
+   body:JSON.stringify({version:5,action,shift_id:shiftId,...(action==='CONTINUE'?
+    {worker_run_id:workerRunId,event_id:eventId,release_sha:releaseSha}:{owner_id:ownerId,delivery_id:deliveryId})})
+  });x=await r.json();
+ }catch{return fail('FINAL_LOOP_PARENT_BROKER_TRANSPORT_UNCERTAIN_NO_REPLAY');}
+ if(!r.ok||typeof x?.status!=='string'||!/^FINAL_LOOP_PARENT_[A-Z0-9_]{3,100}$/.test(x.status)||
+  x.production_changed!==false||x.automatic_provider_replay_authorized!==false||
+  x.shift_id!==shiftId||(action==='CONTINUE'&&(x.event_id!==eventId||x.worker_run_id!==workerRunId))||
+  (action==='PREFLIGHT'&&(x.owner_id!==ownerId||x.delivery_id!==deliveryId||x.original_job_completed!==false)))
+  return fail('FINAL_LOOP_PARENT_BROKER_RESPONSE_UNVERIFIED_NO_REPLAY');
+ return x;
+}
+
+// Called only by the existing provider broker after service-role RPC
+// authentication. Re-read the exact claimed event, never trust the body.
+export async function advanceBrokerFinalLoopParentDelivery({db,shiftId,workerRunId,eventId,releaseSha,token,call=shiftRpc,fetchImpl=fetch}={}){
+ if(!UUID.test(shiftId||'')||!UUID.test(workerRunId||'')||!UUID.test(eventId||'')||
+  !SHA.test(releaseSha||'')||typeof token!=='string'||token.length<25)
+  return fail('FINAL_LOOP_PARENT_BROKER_CREDENTIAL_OR_SCOPE_UNAVAILABLE_NO_RESERVATION');
+ const raw=await call(db,'reality_read_final_loop_claimed_parent_continuation_v1',{
+  p_shift_id:shiftId,p_event_id:eventId,p_worker_run_id:workerRunId
+ },{fetchImpl,timeoutMs:12000});
+ const canonical=validateExactParentEventProof(raw,{eventId,shiftId,workerRunId,releaseSha});
+ if(!canonical||!['PUBLISH','VERIFY'].includes(canonical.stage))
+  return fail('FINAL_LOOP_PARENT_BROKER_EXACT_SIGNED_EVENT_UNVERIFIED');
+ return advanceParentDeliveryCore({db,shiftId,workerRunId,canonical,token,call,fetchImpl,env:{}});
+}
+
+// Readiness is an independent provider GET against the exact frozen packet.
+// This cannot reserve the effect or publish anything.
+export async function preflightBrokerFinalLoopParentDelivery({db,ownerId,shiftId,deliveryId,token,call=shiftRpc,fetchImpl=fetch}={}){
+ if(![ownerId,shiftId,deliveryId].every(x=>UUID.test(x||''))||typeof token!=='string'||token.length<25)
+  return fail('FINAL_LOOP_PARENT_BROKER_CREDENTIAL_OR_SCOPE_UNAVAILABLE_NO_RESERVATION');
+ const p=await call(db,'reality_read_owner_final_loop_parent_deliveries_v1',{
+  p_owner_id:ownerId,p_shift_id:shiftId
+ },{fetchImpl,timeoutMs:6500});
+ const d=p?.deliveries?.find(x=>x.delivery_id===deliveryId);
+ if(p?.status!=='FINAL_LOOP_OWNER_PARENT_DELIVERY_PACKET_READ_ONLY'||p.owner_id!==ownerId||p.shift_id!==shiftId||
+  p.read_only!==true||p.publication_authorized!==false||d?.status!=='AWAITING_EXACT_PUBLICATION_APPROVAL'||
+  d.publication_approved!==false||!PR.test(d.source_ref||'')||!SHA.test(d.source_head_sha||'')||
+  !HASH.test(d.delivery_body_sha256||'')||typeof d.delivery_body!=='string'||md(d.delivery_body)!==d.delivery_body_sha256)
+  return fail('FINAL_LOOP_PARENT_BROKER_PREFLIGHT_PACKET_UNVERIFIED');
+ const number=Number(PR.exec(d.source_ref)[1]);
+ const [actor,pr]=await Promise.all([authenticatedGithubActor(token,fetchImpl),get(api+'/pulls/'+number,token,fetchImpl)]);
+ if(!actor||pr?.number!==number||pr.html_url!==d.source_ref||pr.state!=='open'||pr.head?.sha!==d.source_head_sha)
+  return fail('FINAL_LOOP_PARENT_BROKER_PREFLIGHT_SOURCE_UNVERIFIED');
+ return fail('FINAL_LOOP_PARENT_BROKER_CURRENT_PACKET_READBACK_VERIFIED',{
+  publication_ready:true,source_head_sha:d.source_head_sha,delivery_body_sha256:d.delivery_body_sha256});
+}
+
+async function advanceParentDeliveryCore({db,shiftId,workerRunId,env,call,fetchImpl,canonical,token}){
  // Reconcile any unknown external POST before considering a new one.
  let pending;
  try{
@@ -210,6 +289,10 @@ export async function advanceOneFinalLoopParentDelivery({
  if(pending?.status==='FINAL_LOOP_PARENT_GITHUB_EFFECT_UNCERTAIN_READBACK_ONLY'){
   let c;try{c=validCandidate(pending,'VERIFY',shiftId,workerRunId);}
   catch{return fail('FINAL_LOOP_PARENT_PENDING_PROVIDER_SCOPE_UNVERIFIED');}
+  if(canonical&&(canonical.stage!=='VERIFY'||c.parent_original_work_id!==canonical.original_work_id||
+   c.owner_id!==canonical.owner_id||c.source_ref!==canonical.source_ref||c.source_head_sha!==canonical.source_head_sha||
+   c.source_manifest_sha256!==canonical.source_manifest_sha256))
+   return fail('FINAL_LOOP_PARENT_CANONICAL_VERIFIER_SCOPE_MISMATCH');
   if(typeof token!=='string'||token.length<25)
    return fail('FINAL_LOOP_PARENT_PROVIDER_READBACK_CREDENTIAL_MISSING');
   let read;
@@ -293,8 +376,9 @@ export async function advanceOneFinalLoopParentDelivery({
   return fail('FINAL_LOOP_PARENT_PUBLISH_PROVIDER_STATE_UNVERIFIED');
  let prep;
  try{
-  prep=await call(db,'reality_prepare_next_final_loop_parent_delivery_v1',{
-   p_shift_id:shiftId,p_worker_run_id:workerRunId
+  if(canonical&&canonical.stage!=='PUBLISH')return fail('FINAL_LOOP_PARENT_CANONICAL_VERIFIER_EFFECT_NOT_FOUND_NO_REPOST');
+  prep=await call(db,canonical?'reality_prepare_final_loop_parent_delivery_v1':'reality_prepare_next_final_loop_parent_delivery_v1',{
+   ...(canonical?{p_plan_id:canonical.plan_id}:{p_shift_id:shiftId}),p_worker_run_id:workerRunId
   },{fetchImpl,timeoutMs:7500});
  }catch{return fail('FINAL_LOOP_PARENT_DELIVERY_PREPARE_DB_UNAVAILABLE');}
  if(prep?.status==='FINAL_LOOP_PARENT_DELIVERY_EXACT_OWNER_PUBLICATION_REQUIRED')
@@ -304,20 +388,20 @@ export async function advanceOneFinalLoopParentDelivery({
  if(prep?.status!=='FINAL_LOOP_PARENT_DELIVERY_ALREADY_APPROVED_OR_RESERVED')
   return fail(prep?.status?.startsWith('FINAL_LOOP_')?
    prep.status:'FINAL_LOOP_PARENT_DELIVERY_NOT_READBACK_ELIGIBLE');
- if(env.REALITY_FINAL_LOOP_PARENT_PUBLICATION_ENABLED!=='true')
+ if(!canonical&&env.REALITY_FINAL_LOOP_PARENT_PUBLICATION_ENABLED!=='true')
   return fail('FINAL_LOOP_PARENT_EXTERNAL_PUBLICATION_FEATURE_NOT_AUTHORIZED');
  if(typeof token!=='string'||token.length<25)
   return fail('FINAL_LOOP_PARENT_GITHUB_WRITER_NOT_CONFIGURED');
+ let actorId;
+ try{actorId=await authenticatedGithubActor(token,fetchImpl);}
+ catch{return fail('FINAL_LOOP_PARENT_WRITER_IDENTITY_UNVERIFIED_NO_RESERVATION');}
  let c;
  try{
   c=validCandidate(await call(db,'reality_claim_final_loop_parent_publish_v1',{
    p_shift_id:shiftId,p_worker_run_id:workerRunId
   },{fetchImpl,timeoutMs:6500}),'PUBLISH',shiftId,workerRunId);
  }catch{return fail('FINAL_LOOP_PARENT_PUBLISH_ATOMIC_CLAIM_UNVERIFIED');}
- let actorId;
- try{actorId=await authenticatedGithubActor(token,fetchImpl);}
- catch{return fail('FINAL_LOOP_PARENT_WRITER_IDENTITY_UNVERIFIED_EFFECT_FENCED',{
-  delivery_id:c.delivery_id});}
+ if(canonical&&(c.parent_original_work_id!==canonical.original_work_id||c.owner_id!==canonical.owner_id||c.source_ref!==canonical.source_ref||c.source_head_sha!==canonical.source_head_sha||c.source_manifest_sha256!==canonical.source_manifest_sha256))return fail('FINAL_LOOP_PARENT_CANONICAL_PUBLICATION_SCOPE_MISMATCH_NO_POST');
  try{
   const {number}=await exactSource(c,env,token,fetchImpl);
   const existing=await scanComments(c,number,actorId,token,fetchImpl);
