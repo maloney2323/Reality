@@ -84,6 +84,8 @@ on:
       - 'test/reality-final-loop-terminal-handoff-projection-v1.sql'
       - 'test/reality-final-loop-parent-uncertainty-investigation-v1.sql'
       - 'src/reality-shift-continuity-auto-investigation-v1.js'
+      - 'src/reality-riley-service-original-runtime-v1.js'
+      - 'test/reality-riley-service-original-runtime-v1.test.js'
       - 'src/reality-governed-shift-boundary-v1.js'
       - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
   pull_request:
@@ -168,6 +170,8 @@ on:
       - 'test/reality-final-loop-terminal-handoff-projection-v1.sql'
       - 'test/reality-final-loop-parent-uncertainty-investigation-v1.sql'
       - 'src/reality-shift-continuity-auto-investigation-v1.js'
+      - 'src/reality-riley-service-original-runtime-v1.js'
+      - 'test/reality-riley-service-original-runtime-v1.test.js'
       - 'src/reality-governed-shift-boundary-v1.js'
       - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
   workflow_dispatch:
@@ -200,6 +204,7 @@ jobs:
           node --test test/reality-governed-auto-trigger-v1.0.test.js
           node --test test/reality-final-loop-governed-start-v1.test.js
           node --test test/reality-final-loop-signed-worker-bridge-v1.test.js
+          node --test --test-name-pattern='working-version read-only preflight' test/reality-riley-service-original-runtime-v1.test.js
           node --test test/reality-shift-continuity-independent-review-v1.test.js
           node --test test/reality-chat-self-visibility-v1.test.js
           node --test test/reality-chat-optional-evidence-v1.test.js
