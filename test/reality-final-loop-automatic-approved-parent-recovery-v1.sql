@@ -75,7 +75,7 @@ BEGIN
  AND predispatch_delivery_recovery_receipt->>'old_run_id'=pg_temp.id(2)::text
  AND parent_pre_model_recovery_witness->>'witness_sha256'=h)
  OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_parent_integration_batches_v1
- WHERE batch_id=pg_temp.id(6) AND phase='READY' AND claim_id IS NOT NULL AND claim_id<>pg_temp.id(7) AND verified_child_receipts_sha256='children')
+ WHERE batch_id=pg_temp.id(6) AND phase='READY' AND claim_id IS NOT NULL AND claim_id<>pg_temp.id(7) AND verifier_worker_run_id IS NULL AND claim_started_at IS NULL AND verified_child_receipts_sha256='children')
  OR (SELECT n FROM reality_internal.fixture_notification_count)<>1
  THEN RAISE EXCEPTION 'AUTOMATIC_SAME_EVENT_RECONCILIATION_FAILED';END IF;
  IF reality_internal.try_staged_parent_integration_recovery_v1(pg_temp.id(3),pg_temp.id(9))
