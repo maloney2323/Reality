@@ -85,10 +85,13 @@ BEGIN
  -- No new notification route, no direct HTTP call, no execution grant.
  IF TG_TABLE_NAME='signed_worker_actual_runs_v1' THEN
   IF OLD.status='STARTED' AND NEW.status IN ('COMPLETED','FAILED') THEN
-   -- Let a failure roll back the terminal update, rather than silently lose
-   -- the incident. The existing worker failure/lease reconciliation retains
-   -- the reservation, so no external effect can be inferred from this state.
-   PERFORM reality_internal.reconcile_terminal_provider_reservation_v1(NEW.run_id);
+   -- Retain terminal worker history even if incident projection fails.
+   -- The existing lease release retries only this idempotent readback.
+   BEGIN
+    PERFORM reality_internal.reconcile_terminal_provider_reservation_v1(NEW.run_id);
+   EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'PROVIDER_RESERVATION_INCIDENT_PENDING_DURABLE_RESERVATION_RETAINED';
+   END;
   END IF;
   -- Preserve the exact legacy trigger admission conditions.
   IF NOT (OLD.status='STARTED' AND NEW.status='COMPLETED'
@@ -227,6 +230,7 @@ BEGIN
    END IF;
   ELSIF TG_TABLE_NAME='governed_preview_shift_worker_leases_v1' THEN
    IF NEW.released_at IS NOT NULL AND OLD.released_at IS DISTINCT FROM NEW.released_at THEN
+    PERFORM reality_internal.reconcile_terminal_provider_reservation_v1(NEW.claim_id);
     -- A lease-release event is the existing missed-wake recovery boundary.
     -- Never create a second scheduler or repeat a consumed claim.
     IF reality_internal.try_staged_parent_integration_recovery_v1(NULL,NULL)
