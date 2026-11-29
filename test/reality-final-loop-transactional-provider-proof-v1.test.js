@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {randomUUID,generateKeyPairSync} from 'node:crypto';
 import {createTransactionalProviderFixture} from './fixtures/reality-transactional-provider-v1.js';
 import {providerDigest,verifyIndependentProviderOutcome} from '../src/reality-final-loop-provider-outcome-proof-v1.js';
-import {reobserveIndependentProviderOutcome,verifyArchivedProviderReviewEvidence} from '../src/reality-shift-continuity-independent-review-v1.js';
+import {reobserveIndependentProviderOutcome,verifyArchivedProviderReviewEvidence,archiveClaimedProviderReviewEvidence} from '../src/reality-shift-continuity-independent-review-v1.js';
 const payload='isolated authorized effect';
 const createScope=()=>({provider_id:'isolated-transactional',owner_id:randomUUID(),shift_id:randomUUID(),
  original_work_id:'work:'+randomUUID().replaceAll('-',''),reservation_receipt_sha256:providerDigest('reservation'),
@@ -200,4 +200,41 @@ test('stable hosted role credentials and key survive provider restart',async()=>
   assert.equal((await review(f,scope)).status,'PROVIDER_EFFECT_COMMITTED_VERIFIED');assert.equal(f.count(),1);
   await assert.rejects(createTransactionalProviderFixture({databasePath,scopes:[scope],keyPair,roleCredentials:{...roleCredentials,fence:roleCredentials.inspect}}),/FIXTURE_STABLE_ROLE_CONFIGURATION_INVALID/);
  }finally{if(f)await f.close();await rm(dir,{recursive:true,force:true})}
+});
+
+test('existing reviewer archives signed evidence only against exact typed claim and refuses tampered bytes',async t=>{
+ const scope=createScope(),project='a'.repeat(20),publisherWorkerRunId=randomUUID(),reviewWorkerRunId=randomUUID(),
+  investigationReceiptSha256=providerDigest('recorded investigation');
+ await withFixture(t,{scopes:[scope]},async f=>{
+  assert.equal((await publish(f,scope)).status,200);
+  const observed=await review(f,scope,{publisherWorkerRunId,reviewWorkerRunId,investigationReceiptSha256});
+  const claim={status:'SIGNED_CONTINUITY_PROVIDER_REVIEW_CLAIMED',incident_id:randomUUID(),claim_id:randomUUID(),
+   event_id:randomUUID(),owner_id:scope.owner_id,shift_id:scope.shift_id,original_work_id:scope.original_work_id,
+   publisher_worker_run_id:publisherWorkerRunId,worker_run_id:reviewWorkerRunId,
+   investigation_receipt_sha256:investigationReceiptSha256,provider_key_sha256:observed.provider_key_sha256,
+   execution_authorized:false,original_job_completed:false,production_changed:false};
+  let calls=0;
+  const args={db:{strictSecrets:true,secretKey:'fixture-not-live',project},
+   env:{VERCEL_ENV:'preview',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project},
+   claim,review:observed,scope,trustedPublicKey:f.publicKey,
+   call:async(_db,name,p)=>{
+    calls++;assert.equal(name,'reality_record_claimed_provider_review_evidence_v1');
+    assert.equal(p.p_claim_id,claim.claim_id);assert.equal(p.p_event_id,claim.event_id);
+    assert.deepEqual(p.p_evidence.signed_provider_observations,observed.signed_provider_observations);
+    return {status:'SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED',
+     incident_id:p.p_incident_id,claim_id:p.p_claim_id,event_id:p.p_event_id,worker_run_id:p.p_worker_run_id,
+     provider_observation_evidence_sha256:providerDigest(JSON.stringify(p.p_evidence)),provider_observation_evidence:p.p_evidence,
+     provider_outcome_verified:false,provider_nonexecution_verified:false,execution_authorized:false,
+     replay_authorized:false,new_attempt_authorized:false,original_job_completed:false,installation_authorized:false,production_changed:false};
+   }};
+  const result=await archiveClaimedProviderReviewEvidence(args);
+  assert.equal(result.status,'SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED');noAuthority(result);
+  assert.equal(result.provider_outcome_verified,false);
+  const forged=JSON.parse(JSON.stringify(observed));forged.signed_provider_observations[0].envelope.receipt.effect_count=0;
+  for(const patch of [{review:forged},{claim:{...claim,worker_run_id:publisherWorkerRunId}},{claim:{...claim,provider_key_sha256:providerDigest('wrong key')}}]){
+   const blocked=await archiveClaimedProviderReviewEvidence({...args,...patch});
+   assert.equal(blocked.status,'SIGNED_PROVIDER_REVIEW_ARCHIVE_UNVERIFIED');noAuthority(blocked);
+  }
+  assert.equal(calls,1);
+ });
 });
