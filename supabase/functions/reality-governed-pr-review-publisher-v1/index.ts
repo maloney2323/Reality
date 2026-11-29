@@ -614,7 +614,51 @@ async function native263ContentsCanaryV2(key:string){
 // Version 5 is the same provider broker, not a second provider or worker.
 // The only accepted inputs identify an existing owner packet or a live
 // signed event. The shared implementation obtains authority from the DB.
+// The existing broker accepts only a current signed integration claim.
+ // It independently derives the one allowed PR and performs GET only.
+async function exactParentIntegrationSource(payload:any,key:string){
+ if(Object.keys(payload).sort().join(',')!=='action,batch_id,claim_id,path,shift_id,version,worker_run_id'||
+    payload.version!==5||![payload.batch_id,payload.claim_id,payload.shift_id,payload.worker_run_id].every(x=>UUID.test(x||''))||
+    typeof payload.path!=='string')
+  return respond('EXACT_PARENT_INTEGRATION_SOURCE_REQUEST_REQUIRED',false,400);
+ const readClaim=async()=>{
+  const r=await fetch('https://'+PROJECT+'.supabase.co/rest/v1/rpc/reality_read_final_loop_parent_integration_claim_v1',{
+   method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000),
+   headers:{apikey:key,authorization:'Bearer '+key,'content-type':'application/json'},
+   body:JSON.stringify({p_batch_id:payload.batch_id,p_claim_id:payload.claim_id,p_worker_run_id:payload.worker_run_id})});
+  if(!r.ok)fail('PARENT_INTEGRATION_CLAIM_READ_REJECTED');
+  const c=await r.json();
+  if(c?.status!=='CURRENT_INDEPENDENT_PARENT_INTEGRATION_SCOPE'||c.read_only!==true||
+   c.integration_model_authorized!==true||c.original_job_completed!==false||c.production_changed!==false||
+   c.batch_id!==payload.batch_id||c.claim_id!==payload.claim_id||c.shift_id!==payload.shift_id||
+   c.worker_run_id!==payload.worker_run_id||!SHA.test(c.source_head_sha||'')||!HASH.test(c.source_manifest_sha256||''))
+   fail('PARENT_INTEGRATION_CURRENT_CLAIM_UNVERIFIED');
+  return c;
+ };
+ const c=await readClaim();
+ const number=/^https:\/\/github\.com\/maloney2323\/Reality\/pull\/([1-9]\d{0,7})$/.exec(c.source_ref||'')?.[1];
+ if(!number||!(payload.path==='/pulls/'+number||new RegExp('^/pulls/'+number+'/files[?]per_page=100&page=[1-5]$').test(payload.path)))
+  return respond('PARENT_INTEGRATION_SOURCE_PATH_REJECTED',false,403);
+ const token=Deno.env.get('REALITY_GITHUB_BROKER_TOKEN')||'';
+ if(token.length<25)return respond('PARENT_INTEGRATION_SOURCE_CREDENTIAL_UNAVAILABLE',false,503);
+ const provider=await fetch(ROOT+payload.path,{
+  method:'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000),
+  headers:{authorization:'Bearer '+token,accept:'application/vnd.github+json',
+   'x-github-api-version':'2022-11-28','user-agent':'Reality-Parent-Integration-ReadOnly'}});
+ if(!provider.ok)return respond('PARENT_INTEGRATION_SOURCE_PROVIDER_READ_UNAVAILABLE',false,503,{provider_http_status:provider.status});
+ const data=await provider.json();
+ const after=await readClaim();
+ if(after.source_head_sha!==c.source_head_sha||after.source_manifest_sha256!==c.source_manifest_sha256||
+    after.verified_child_receipts_sha256!==c.verified_child_receipts_sha256)
+  return respond('PARENT_INTEGRATION_SOURCE_SCOPE_CHANGED',false,409);
+ return respond('FINAL_LOOP_PARENT_INTEGRATION_SOURCE_READ_VERIFIED',true,200,{
+  shift_id:payload.shift_id,batch_id:payload.batch_id,claim_id:payload.claim_id,worker_run_id:payload.worker_run_id,
+  path:payload.path,source_head_sha:c.source_head_sha,source_manifest_sha256:c.source_manifest_sha256,
+  provider_data:data,read_only:true,automatic_provider_replay_authorized:false});
+}
+
 async function exactParentDeliveryRequest(payload:any,key:string){
+ if(payload?.action==='INTEGRATION_SOURCE')return await exactParentIntegrationSource(payload,key);
  const action=payload?.action;
  const fields=action==='CONTINUE'?'action,event_id,release_sha,shift_id,version,worker_run_id':
   action==='PREFLIGHT'?'action,delivery_id,owner_id,shift_id,version':null;
