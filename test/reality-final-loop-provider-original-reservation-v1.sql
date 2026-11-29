@@ -225,3 +225,90 @@ BEGIN
  THEN RAISE EXCEPTION 'UNRELATED_TERMINAL_WORKER_CREATED_INCIDENT'; END IF;
 END $$;
 SELECT 'TERMINAL_PROVIDER_RESERVATION_AUTOMATIC_INCIDENT_NO_REPLAY_VERIFIED' AS result;
+
+
+-- Actual owner execution graph with a connector source. These are disposable
+-- canonical source/goal/consent witnesses, not a live provider admission.
+ALTER TABLE reality_internal.governed_employee_shifts_v1
+ ADD COLUMN plan_fingerprint text, ADD COLUMN planned_start_at timestamptz,
+ ADD COLUMN planned_end_at timestamptz, ADD COLUMN status text;
+CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(
+ owner_id uuid,shift_id uuid,plan_fingerprint text,source_scope jsonb,state text,mode text);
+CREATE TABLE reality_internal.governed_employee_shift_steps_v1(
+ shift_id uuid,step_index smallint,source_ref text,source_status text,state text,proof_sha256 text,proof jsonb);
+ALTER TABLE reality_internal.owner_continuity_qualification_routes_v1
+ ADD COLUMN intake_family text, ADD COLUMN intake_key text, ADD COLUMN last_checked_at timestamptz;
+CREATE TABLE reality_internal.owner_continuous_qualification_inbox_v1(
+ owner_id uuid,intake_family text,intake_key text,source_ref text,evidence_fingerprint text,
+ terminal_observation boolean,last_seen_at timestamptz);
+CREATE TABLE reality_internal.owner_connector_setup_requests_v1(
+ owner_id uuid,provider_id text,credential_saved boolean,oauth_consent_granted boolean,provider_access_verified boolean);
+CREATE TABLE public.universe_events(event_id uuid, event_kind text, epistemic_status text,
+ continuity_root_id uuid,worldline_id uuid,payload jsonb,provenance jsonb,content_hash text,lineage_hash text,evidence_refs jsonb);
+CREATE FUNCTION public.reality_continuity_canonical_json_v1(jsonb)
+ RETURNS text LANGUAGE sql IMMUTABLE AS $$SELECT $1::text$$;
+-- Legacy graph's unchanged CASE subquery requires its original table even
+-- though this test selects only a connector source.
+CREATE TABLE reality_internal.riley_commit_reference_triage_originals_v1(
+ final_receipt_id uuid,shift_id uuid,owner_id uuid,source_ref text,source_proof_sha256 text,
+ original_work_id text,phase text,execution_origin text,provider_comment_id bigint,production_changed boolean);
+\ir ../sql/reality-final-loop-connector-source-graph-v1.sql
+GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+GRANT SELECT,INSERT,UPDATE ON public.universe_events TO service_role;
+SET ROLE service_role;
+DO $$
+DECLARE p record; goal jsonb; witness jsonb; graph jsonb; prior_digest text; source text;
+BEGIN
+ SELECT * INTO p FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE packet_id=public.fid(5);
+ source:=p.source_ref;
+ UPDATE reality_internal.governed_employee_shifts_v1 SET plan_fingerprint=public.fhash('a'),
+ planned_start_at=clock_timestamp()-interval '1 minute',planned_end_at='infinity',status='RUNNING';
+ INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES
+ (p.owner_id,p.shift_id,public.fhash('a'),jsonb_build_array(jsonb_build_object('step_index',2,'source_ref',source)),
+ 'ACTIVE','UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS');
+ INSERT INTO reality_internal.governed_employee_shift_steps_v1 VALUES(p.shift_id,2,source,'UNVERIFIED','QUEUED',NULL,NULL);
+ UPDATE reality_internal.owner_continuity_qualification_routes_v1
+ SET intake_family='BUSINESS_SOURCE',intake_key='exact-source',last_checked_at=clock_timestamp();
+ INSERT INTO reality_internal.owner_continuous_qualification_inbox_v1 VALUES
+ (p.owner_id,'BUSINESS_SOURCE','exact-source',source,p.source_epoch_fingerprint,false,clock_timestamp());
+ INSERT INTO reality_internal.owner_connector_setup_requests_v1 VALUES(p.owner_id,'isolated-transactional',true,true,true);
+ goal:=jsonb_build_object('principal_id',p.owner_id,'original_work_id',p.original_work_id,
+ 'source_ref',source,'acceptance_contract_sha256',public.fhash('b'));
+ INSERT INTO public.universe_events VALUES(public.fid(20),'WORK','VERIFIED',public.fid(21),public.fid(22),
+ goal,'{}',''||encode(sha256(convert_to(public.reality_continuity_canonical_json_v1(goal),'UTF8')),'hex'),
+ repeat('c',64),jsonb_build_array('independent-goal-acceptance'));
+ witness:=reality_internal.read_final_loop_connector_source_witness_v1(p.owner_id,p.shift_id,source,2);
+ graph:=public.reality_read_owner_shift_execution_graph_v1(p.owner_id,p.shift_id);
+ prior_digest:=witness->>'source_proof_sha256';
+ IF witness->>'status' IS DISTINCT FROM 'EXACT_CONNECTOR_ORIGINAL_SOURCE_OBSERVED'
+ OR prior_digest IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to((witness->'source_witness')::text,'UTF8')),'hex')
+ OR graph#>>'{jobs,0,original_kind}' IS DISTINCT FROM 'REAL_REGISTERED_BUSINESS_ORIGINAL'
+ OR graph#>>'{jobs,0,original_work_id}' IS DISTINCT FROM p.original_work_id
+ OR graph#>>'{jobs,0,source_proof_sha256}' IS DISTINCT FROM prior_digest
+ OR graph#>>'{jobs,0,independent_source_proof_verified}' IS DISTINCT FROM 'true'
+ OR graph#>>'{jobs,0,next_governed_action}' IS DISTINCT FROM 'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY'
+ OR graph#>>'{jobs,0,provider_effect_claimed_by_graph}' IS DISTINCT FROM 'false'
+ OR graph->>'original_job_completed_by_graph' IS DISTINCT FROM 'false'
+ OR witness->>'execution_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'CONNECTOR_SOURCE_GRAPH_PROJECTION_UNVERIFIED'; END IF;
+ IF reality_internal.read_final_loop_connector_source_witness_v1(public.fid(99),p.shift_id,source,2) IS NOT NULL
+ OR reality_internal.read_final_loop_connector_source_witness_v1(p.owner_id,p.shift_id,source,3) IS NOT NULL
+ THEN RAISE EXCEPTION 'CROSS_SCOPE_CONNECTOR_WITNESS_ACCEPTED'; END IF;
+ UPDATE reality_internal.owner_connector_setup_requests_v1 SET provider_access_verified=false;
+ graph:=public.reality_read_owner_shift_execution_graph_v1(p.owner_id,p.shift_id);
+ IF graph#>>'{jobs,0,independent_source_proof_verified}' IS DISTINCT FROM 'false'
+ OR graph#>>'{jobs,0,original_work_id}' IS NOT NULL THEN RAISE EXCEPTION 'UNVERIFIED_CONNECTOR_ACCEPTED'; END IF;
+ UPDATE reality_internal.owner_connector_setup_requests_v1 SET provider_access_verified=true;
+ UPDATE public.universe_events SET content_hash=repeat('d',64);
+ IF reality_internal.read_final_loop_connector_source_witness_v1(p.owner_id,p.shift_id,source,2) IS NOT NULL
+ THEN RAISE EXCEPTION 'TAMPERED_GOAL_ACCEPTED'; END IF;
+ UPDATE public.universe_events SET content_hash=encode(sha256(convert_to(public.reality_continuity_canonical_json_v1(goal),'UTF8')),'hex');
+ UPDATE reality_internal.owner_continuous_qualification_inbox_v1 SET evidence_fingerprint=repeat('a',64);
+ IF reality_internal.read_final_loop_connector_source_witness_v1(p.owner_id,p.shift_id,source,2) IS NOT NULL
+ THEN RAISE EXCEPTION 'WRONG_SOURCE_EPOCH_ACCEPTED'; END IF;
+ UPDATE reality_internal.owner_continuous_qualification_inbox_v1 SET evidence_fingerprint=p.source_epoch_fingerprint;
+ IF (reality_internal.read_final_loop_connector_source_witness_v1(p.owner_id,p.shift_id,source,2))->>'source_proof_sha256'
+ IS DISTINCT FROM prior_digest THEN RAISE EXCEPTION 'SAME_SOURCE_WITNESS_IDENTITY_DRIFT'; END IF;
+END $$;
+RESET ROLE;
+SELECT 'CONNECTOR_ORIGINAL_GRAPH_SOURCE_WITNESS_NO_AUTHORITY_VERIFIED' AS result;
