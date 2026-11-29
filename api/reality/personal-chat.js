@@ -319,7 +319,7 @@ export default async function handler(req,res){
    // read, detector, or authority path. Keep current incidents in the bounded
    // context; unavailable evidence stays unknown.
    const incidentObservations=incidentChatUniverseObservations(ctx.values.owner_handoff);
-   const observations=[...projectUniverseAdmissionObservations(t?.universe_admission_inventory,session.user_id),...incidentObservations,...selfVisibilityObservations,...(ctx.values.verified_work||[]),...(ctx.values.active_shift||[]),...(ctx.values.worker_observation||[])].slice(0,90);
+   const observations=[...incidentObservations,...selfVisibilityObservations,...projectUniverseAdmissionObservations(t?.universe_admission_inventory,session.user_id),...(ctx.values.verified_work||[]),...(ctx.values.active_shift||[]),...(ctx.values.worker_observation||[])].slice(0,90);
    const operationalHorizon=wantsContext?projectChatOperationalHorizon({visibility:ctx.values.self_visibility,settlements:ctx.values.verified_work||[]}):null;
    const mission=ctx.values.mission?.state?.active_goal;
    const ownerUniverse=makeOwnerUniverseReadModel({observations});
