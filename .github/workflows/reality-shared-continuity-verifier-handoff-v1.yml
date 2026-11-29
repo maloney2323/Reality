@@ -16,6 +16,7 @@ on:
       - 'api/reality/personal-time-horizon.js'
       - 'api/reality/personal-chat.js'
       - 'test/reality-final-loop-*.test.js'
+      - 'test/fixtures/reality-transactional-provider-v1.js'
       - 'src/reality-signed-maintenance-case-ci-live-verifier-v1.js'
       - 'test/reality-signed-maintenance-case-ci-live-verifier-v1.test.js'
       - 'supabase/functions/reality-signed-maintenance-repair-source-broker-v1/index.ts'
@@ -80,6 +81,7 @@ on:
       - 'api/reality/personal-time-horizon.js'
       - 'api/reality/personal-chat.js'
       - 'test/reality-final-loop-*.test.js'
+      - 'test/fixtures/reality-transactional-provider-v1.js'
       - 'src/reality-signed-maintenance-case-ci-live-verifier-v1.js'
       - 'test/reality-signed-maintenance-case-ci-live-verifier-v1.test.js'
       - 'supabase/functions/reality-signed-maintenance-repair-source-broker-v1/index.ts'
@@ -181,6 +183,7 @@ jobs:
           node --test test/reality-final-loop-staged-plan-action-router-v1.test.js
           node --test test/reality-final-loop-existing-parent-continuation-v1.test.js
           node --experimental-strip-types --test test/reality-final-loop-existing-parent-broker-v1.test.js
+          node --test test/reality-final-loop-transactional-provider-proof-v1.test.js
           node --check api/reality/owner-final-loop-parent-delivery.js
           node --check reality-chat-final-loop-parent-delivery-v1.js
           node --test test/reality-final-loop-universe-feedback-v1.test.js
