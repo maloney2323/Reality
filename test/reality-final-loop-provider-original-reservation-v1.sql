@@ -22,11 +22,11 @@ CREATE TABLE reality_internal.business_original_executor_contracts_v1(
 CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(
  owner_id uuid,original_work_id text,source_ref text,continuity_ref text,source_epoch_fingerprint text);
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(
- claim_id uuid,worker_key text,released_at timestamptz,lease_expires_at timestamptz);
+ claim_id uuid,worker_key text,released_at timestamptz,lease_expires_at timestamptz,claimed_at timestamptz);
 CREATE TABLE reality_internal.signed_worker_actual_runs_v1(
  run_id uuid PRIMARY KEY,status text,finished_at timestamptz,started_at timestamptz);
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(
- worker_run_id uuid,owner_id uuid,shift_id uuid,operating_lane text,release_claim_id uuid,running_release_sha text,release_receipt_sha256 text);
+ worker_run_id uuid,owner_id uuid,shift_id uuid,operating_lane text,release_claim_id uuid,running_release_sha text,release_receipt_sha256 text,worker_lease_id uuid);
 CREATE TABLE reality_internal.reservation_fixture_witnesses(warrant_ok boolean,continuity_ok boolean);
 INSERT INTO reality_internal.reservation_fixture_witnesses VALUES(true,true);
 CREATE FUNCTION public.reality_read_owner_exact_business_effect_preflight_v1(uuid,text,text,text)
@@ -69,9 +69,9 @@ BEGIN
  INSERT INTO reality_internal.business_original_executor_contracts_v1 VALUES
  ('reality_transactional_v1','isolated-transactional','benchmark',true,'["INTERNAL_DRAFT"]',clock_timestamp(),
  public.fhash('a'),public.fhash('b'),public.fhash('d'));
- INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(public.fid(7),'preview-governed-employee-shift-worker',NULL,clock_timestamp()+interval '3 minutes');
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(public.fid(17),'preview-governed-employee-shift-worker',NULL,clock_timestamp()+interval '3 minutes',clock_timestamp()-interval '1 second');
  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(public.fid(7),'STARTED',NULL,clock_timestamp());
- INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(public.fid(7),public.fid(1),public.fid(2),'NORMAL_SIGNED_SHIFT',public.fid(8),repeat('a',40),public.fhash('e'));
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(public.fid(7),public.fid(1),public.fid(2),'NORMAL_SIGNED_SHIFT',public.fid(8),repeat('a',40),public.fhash('e'),public.fid(17));
  BEGIN
   UPDATE reality_internal.reservation_fixture_witnesses SET warrant_ok=false;
   PERFORM public.reality_claim_approved_business_original_effect_v1(public.fid(5),public.fid(7),'reality_transactional_v1');
@@ -84,9 +84,10 @@ BEGIN
  EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'EXACT_PROVIDER_RESERVATION_CONTINUITY_REQUIRED' THEN RAISE; END IF; END;
  BEGIN
   UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET owner_id=public.fid(9);
-  PERFORM public.reality_claim_approved_business_original_effect_v1(public.fid(5),public.fid(7),'reality_transactional_v1');
-  RAISE EXCEPTION 'TEST_CROSS_OWNER_RELEASE_ACCEPTED';
- EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'EXACT_PROVIDER_SIGNED_RELEASE_REQUIRED' THEN RAISE; END IF; END;
+  IF (public.reality_claim_approved_business_original_effect_v1(public.fid(5),public.fid(7),'reality_transactional_v1'))->>'status'
+   IS DISTINCT FROM 'EXACT_BUSINESS_EFFECT_SIGNED_WORKER_LEASE_REQUIRED' THEN RAISE EXCEPTION 'TEST_CROSS_OWNER_RELEASE_ACCEPTED'; END IF;
+  RAISE EXCEPTION 'EXPECTED_NEGATIVE_CONTROL_ROLLBACK';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'EXPECTED_NEGATIVE_CONTROL_ROLLBACK' THEN RAISE; END IF; END;
  IF NOT EXISTS(SELECT 1 FROM reality_internal.owner_business_original_effect_approvals_v1
  WHERE packet_id=public.fid(5) AND authority_state='APPROVED_ONE_USE_NOT_EXECUTED' AND provider_attempt_scope IS NULL)
  THEN RAISE EXCEPTION 'NEGATIVE_CONTROL_CONSUMED_APPROVAL'; END IF;
@@ -96,6 +97,7 @@ BEGIN
  OR receipt->>'execution_authorized' IS DISTINCT FROM 'false' OR receipt->>'new_attempt_authorized' IS DISTINCT FROM 'false'
  OR receipt->>'provider_effect_performed' IS DISTINCT FROM 'false' OR receipt->>'provider_registration_verified' IS DISTINCT FROM 'false'
  OR binding->>'provider_key_sha256' IS DISTINCT FROM public.fhash('d')
+ OR binding->>'publisher_worker_lease_id' IS DISTINCT FROM public.fid(17)::text
  OR binding->>'continuity_revision' IS DISTINCT FROM '7' OR attempt->>'effect_id' IS DISTINCT FROM public.fid(4)::text
  OR attempt->>'reservation_receipt_sha256' IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to(binding::text,'UTF8')),'hex')
  OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_business_original_effect_approvals_v1
