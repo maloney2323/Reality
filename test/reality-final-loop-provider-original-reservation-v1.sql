@@ -26,7 +26,12 @@ CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(
 CREATE TABLE reality_internal.signed_worker_actual_runs_v1(
  run_id uuid PRIMARY KEY,status text,finished_at timestamptz,started_at timestamptz);
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(
- worker_run_id uuid,owner_id uuid,shift_id uuid,operating_lane text,release_claim_id uuid,running_release_sha text,release_receipt_sha256 text,worker_lease_id uuid);
+ worker_run_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,operating_lane text,release_claim_id uuid,running_release_sha text,release_receipt_sha256 text,
+ running_release_ref text,registered_capabilities text[]);
+CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,authorized_at timestamptz,closed_at timestamptz);
+CREATE TABLE reality_internal.governed_worker_release_approvals_v1(claim_id uuid,owner_id uuid,shift_id uuid,claimed_at timestamptz,
+ release_sha text,release_ref text,capability_key text,state text,runtime_scope jsonb);
+CREATE TABLE reality_internal.governed_employee_shift_worker_pulses_v1(owner_id uuid,shift_id uuid,last_worker_status text,last_worker_seen_at timestamptz);
 CREATE TABLE reality_internal.reservation_fixture_witnesses(warrant_ok boolean,continuity_ok boolean);
 INSERT INTO reality_internal.reservation_fixture_witnesses VALUES(true,true);
 CREATE FUNCTION public.reality_read_owner_exact_business_effect_preflight_v1(uuid,text,text,text)
@@ -48,6 +53,7 @@ CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid)
  'source_proof_verified',true,'qualifier_digest_verified',true,'independent_original_outcome_verified',false)))
  FROM reality_internal.reservation_fixture_witnesses w
  $$;
+\ir ../sql/reality-final-loop-provider-worker-lease-binding-v1.sql
 \ir ../sql/reality-final-loop-provider-original-reservation-v1.sql
 GRANT USAGE ON SCHEMA reality_internal TO service_role;
 GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
@@ -71,7 +77,14 @@ BEGIN
  public.fhash('a'),public.fhash('b'),public.fhash('d'));
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(public.fid(17),'preview-governed-employee-shift-worker',NULL,clock_timestamp()+interval '3 minutes',clock_timestamp()-interval '1 second');
  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(public.fid(7),'STARTED',NULL,clock_timestamp());
- INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(public.fid(7),public.fid(1),public.fid(2),'NORMAL_SIGNED_SHIFT',public.fid(8),repeat('a',40),public.fhash('e'),public.fid(17));
+ INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(public.fid(2),public.fid(1),clock_timestamp()-interval '1 minute',NULL);
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(public.fid(8),public.fid(1),public.fid(2),clock_timestamp()-interval '1 minute',
+ repeat('a',40),'fixture/qualified','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','CLAIMED_ONCE',
+ '{"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_database_project_ref":"hvkfreoagbrphwghjajw"}');
+ INSERT INTO reality_internal.governed_employee_shift_worker_pulses_v1 VALUES(public.fid(1),public.fid(2),'WAKE_RECEIVED',clock_timestamp());
+ IF (public.reality_record_signed_worker_release_wake_v1(public.fid(7),public.fid(1),public.fid(2),repeat('a',40),'fixture/qualified',
+ ARRAY['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'],public.fid(17),'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'))->>'worker_lease_id'
+ IS DISTINCT FROM public.fid(17)::text THEN RAISE EXCEPTION 'ACTUAL_LEASE_BINDING_WITNESS_MISSING'; END IF;
  BEGIN
   UPDATE reality_internal.reservation_fixture_witnesses SET warrant_ok=false;
   PERFORM public.reality_claim_approved_business_original_effect_v1(public.fid(5),public.fid(7),'reality_transactional_v1');
@@ -117,7 +130,11 @@ SELECT 'ATOMIC_ORIGINAL_PROVIDER_RESERVATION_NO_REPLAY_VERIFIED' AS result;
 
 -- Exercise the actual terminal notification trigger on the original frozen
 -- reservation. The upstream authority/Continuity witnesses remain fixtures.
-ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN worker_stage text;
+ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN worker_stage text,
+ ADD COLUMN interrupted_evidence_failure_v1 jsonb;
+CREATE TABLE reality_internal.governed_execution_wake_outbox_v1(
+ approval_id uuid,wake_state text,dispatch_lease_expires_at timestamptz,next_attempt_at timestamptz,dispatch_fence bigint,updated_at timestamptz);
+CREATE TABLE reality_internal.governed_execution_wake_events_v1(approval_id uuid,dispatch_fence bigint,wake_state text,detail jsonb);
 CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(
  incident_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),owner_id uuid NOT NULL,shift_id uuid NOT NULL,
  kind text NOT NULL,evidence_key text NOT NULL,evidence_sha256 text NOT NULL,error_summary text NOT NULL,
@@ -134,6 +151,38 @@ CREATE TRIGGER final_loop_completed_investigation_wake_v1 AFTER UPDATE OF status
  WHEN (OLD.status='STARTED' AND NEW.status='COMPLETED')
  EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
 \ir ../sql/reality-final-loop-provider-reservation-incident-v1.sql
+-- Verify watchdog recovery of a missing acknowledgement, then roll back only
+-- this disposable subcase to exercise explicit terminal failure separately.
+DO $$
+DECLARE r record; p record; i record; detail jsonb; expired_at timestamptz;
+BEGIN
+ BEGIN
+  IF reality_internal.reconcile_expired_provider_worker_v1(public.fid(17),clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 minute',NULL)<>0
+  THEN RAISE EXCEPTION 'LIVE_LEASE_RECONCILED'; END IF;
+  UPDATE reality_internal.governed_preview_shift_worker_leases_v1
+   SET lease_expires_at=clock_timestamp() WHERE claim_id=public.fid(17);
+  PERFORM reality_internal.watch_governed_wake_outbox_v1();
+  SELECT * INTO r FROM reality_internal.signed_worker_actual_runs_v1 WHERE run_id=public.fid(7);
+  SELECT * INTO p FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE packet_id=public.fid(5);
+  SELECT * INTO i FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE source_claim_id=p.packet_id;
+  detail:=r.interrupted_evidence_failure_v1;
+  IF r.status IS DISTINCT FROM 'FAILED' OR detail->>'reason' IS DISTINCT FROM 'SIGNED_PROVIDER_WORKER_LEASE_EXPIRED_ACKNOWLEDGEMENT_MISSING'
+   OR detail->>'lease_claim_id' IS DISTINCT FROM public.fid(17)::text
+   OR detail->>'worker_terminal_acknowledgement_observed' IS DISTINCT FROM 'false'
+   OR detail->>'prior_attempt_cannot_commit' IS DISTINCT FROM 'false'
+   OR detail->>'provider_nonexecution_verified' IS DISTINCT FROM 'false'
+   OR detail->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to((detail-'receipt_sha256')::text,'UTF8')),'hex')
+   OR i.source_evidence->'publisher_interruption_evidence' IS DISTINCT FROM detail
+   OR i.source_evidence->>'new_attempt_authorized' IS DISTINCT FROM 'false'
+   OR p.authority_state IS DISTINCT FROM 'PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'
+  THEN RAISE EXCEPTION 'EXPIRED_PROVIDER_WORKER_RECONCILIATION_UNVERIFIED';END IF;
+  PERFORM reality_internal.watch_governed_wake_outbox_v1();
+  IF (SELECT count(*) FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE source_claim_id=p.packet_id)<>1
+  THEN RAISE EXCEPTION 'EXPIRED_PROVIDER_INCIDENT_DUPLICATED';END IF;
+  RAISE EXCEPTION 'EXPECTED_DISPOSABLE_WATCHDOG_ROLLBACK';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'EXPECTED_DISPOSABLE_WATCHDOG_ROLLBACK' THEN RAISE;END IF;END;
+END $$;
+SELECT 'EXACT_PROVIDER_LEASE_EXPIRY_RECONCILED_NO_EFFECT_REPLAY_VERIFIED' AS result;
 GRANT SELECT,UPDATE ON reality_internal.signed_worker_actual_runs_v1 TO service_role;
 SET ROLE service_role;
 -- A real trigger invocation (not an operator-created incident).
