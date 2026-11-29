@@ -3,7 +3,8 @@
 -- registered and no initial attempt or event is admitted by this migration.
 BEGIN;
 ALTER TABLE reality_internal.owner_business_original_effect_approvals_v1
- ADD COLUMN IF NOT EXISTS provider_attempt_scope jsonb;
+ ADD COLUMN IF NOT EXISTS provider_attempt_scope jsonb,
+ ADD COLUMN IF NOT EXISTS provider_reservation_binding jsonb;
 ALTER TABLE reality_internal.business_original_executor_contracts_v1
  ADD COLUMN IF NOT EXISTS provider_review_key_sha256 text;
 CREATE OR REPLACE FUNCTION public.reality_claim_shift_continuity_independent_review_v1(p_shift_id uuid, p_worker_run_id uuid, p_event_id uuid)
@@ -68,6 +69,15 @@ BEGIN
    AND b.source_ref=e.source_ref AND b.authority_state='PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'
    AND b.reserved_worker_run_id::text=s->>'publisher_worker_run_id'
    AND b.payload_sha256=scope->>'payload_sha256' AND b.provider_attempt_scope=scope
+   AND b.provider_reservation_binding->>'schema'='reality-canonical-provider-reservation-v1'
+   AND b.provider_reservation_binding->>'provider_key_sha256'=s->>'provider_key_sha256'
+   AND b.provider_reservation_binding->>'publisher_worker_run_id'=s->>'publisher_worker_run_id'
+   AND b.provider_reservation_binding->>'release_sha'=s->>'release_sha'
+   AND b.provider_reservation_binding->>'attempt_nonce'=scope->>'attempt_nonce'
+   AND b.provider_reservation_binding->>'effect_id'=scope->>'effect_id'
+   AND b.provider_reservation_binding->>'payload_sha256'=scope->>'payload_sha256'
+   AND scope->>'reservation_receipt_sha256'=
+      'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(b.provider_reservation_binding::text,'UTF8')),'hex')
    AND b.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
    AND b.reserved_at IS NOT NULL
   FOR UPDATE OF b;
