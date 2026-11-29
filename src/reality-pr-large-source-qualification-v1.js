@@ -80,11 +80,21 @@ export async function inspectLargePrSourceForBoundedReview({
  job,ownerId,shiftId,metadata,fetchImpl=fetch,githubToken,
  env=process.env,capturePatchPaths=null
 }={}){
- const m=REF.exec(job?.source_ref||'');
  if(env.VERCEL_ENV!=='preview'||
     env.REALITY_FINAL_LOOP_ENGINE_SHADOW_ENABLED!=='true'||
-    env.REALITY_FINAL_LOOP_LARGE_PR_QUALIFICATION_SHADOW_ENABLED!=='true'||
-    !UUID.test(ownerId||'')||!UUID.test(shiftId||'')||
+    env.REALITY_FINAL_LOOP_LARGE_PR_QUALIFICATION_SHADOW_ENABLED!=='true')
+  return denied('SIGNED_PREVIEW_SCOPE_OR_FEATURE_GATE_UNVERIFIED',job);
+ return inspectExactLargePrProviderManifest({job,ownerId,shiftId,metadata,fetchImpl,githubToken,capturePatchPaths});
+}
+
+// The same deterministic read-only manifest algorithm is used by the
+// trusted provider broker after it independently verifies a signed event.
+// No effect, claim, or authority is available from this source reader.
+export async function inspectExactLargePrProviderManifest({
+ job,ownerId,shiftId,metadata,fetchImpl=fetch,githubToken,capturePatchPaths=null
+}={}){
+ const m=REF.exec(job?.source_ref||'');
+ if(!UUID.test(ownerId||'')||!UUID.test(shiftId||'')||
     !m||!PROOF.test(job?.source_proof_sha256||'')||
     (job.original_work_id!==null&&!WORK.test(job.original_work_id||''))||
     !['BLOCKED','NOT_ADMITTED','SOURCE_ADMITTED','CLAIMED','PREPARED','PUBLISHING'].includes(job.phase)||
