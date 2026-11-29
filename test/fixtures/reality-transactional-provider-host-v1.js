@@ -15,6 +15,7 @@ const root=dirname(resolve(configPath));
 if(typeof config.database_path!=='string'||!config.database_path.startsWith(root+'/')||
  resolve(config.database_path)!==config.database_path||!config.database_path.endsWith('.sqlite')||
  !Array.isArray(config.initial_scopes)||config.initial_scopes.length>12||
+ !config.role_credentials||typeof config.role_credentials!=='object'||
  !Number.isInteger(config.port)||config.port<1024||config.port>65535)
  throw Error('EXACT_ISOLATED_FIXTURE_CONFIG_REQUIRED');
 const privateKey=createPrivateKey(config.signing_private_key_pem);
