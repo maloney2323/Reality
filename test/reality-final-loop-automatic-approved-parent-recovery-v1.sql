@@ -9,7 +9,7 @@ END $$;
 CREATE SCHEMA reality_internal;
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(worker_key text PRIMARY KEY,released_at timestamptz,lease_expires_at timestamptz);
 CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid PRIMARY KEY,state text,observed_at timestamptz,parent_continuation_stage text,governed_wake_worker_run_id uuid,governed_wake_request_id bigint,governed_wake_nonce text,governed_wake_queued_at timestamptz,predispatch_delivery_recovery_receipt jsonb,shift_id uuid,owner_id uuid,original_work_id text,source_ref text,release_continuation_claim_id uuid,continuity_head_sha256 text,continuity_revision bigint,previous_receipt_sha256 text,source_receipt_sha256 text,governed_wake_requested_at timestamptz);
-CREATE TABLE reality_internal.final_loop_parent_integration_batches_v1(batch_id uuid PRIMARY KEY,phase text,claim_id uuid,verifier_worker_run_id uuid,shift_id uuid,owner_id uuid,parent_original_work_id text,claim_started_at timestamptz,evidence jsonb,cross_scope_receipt_sha256 text,verified_at timestamptz,plan_id uuid,verified_child_receipts_sha256 text,source_manifest_sha256 text,acceptance_contract_sha256 text,updated_at timestamptz);
+CREATE TABLE reality_internal.final_loop_parent_integration_batches_v1(batch_id uuid PRIMARY KEY,phase text,claim_id uuid NOT NULL DEFAULT gen_random_uuid(),verifier_worker_run_id uuid,shift_id uuid,owner_id uuid,parent_original_work_id text,claim_started_at timestamptz,evidence jsonb,cross_scope_receipt_sha256 text,verified_at timestamptz,plan_id uuid,verified_child_receipts_sha256 text,source_manifest_sha256 text,acceptance_contract_sha256 text,updated_at timestamptz);
 CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid PRIMARY KEY,status text,finished_at timestamptz,worker_stage text,started_at timestamptz);
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(claim_id uuid PRIMARY KEY,state text,shift_id uuid,owner_id uuid,release_sha text,provider_alias_observed_deployment_id text,provider_alias_observed_at timestamptz,claimed_at timestamptz,previous_release_sha text,capability_key text,scheduled_alias text,runtime_scope jsonb,approval_receipt_sha256 text);
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid,release_claim_id uuid,running_release_sha text,shift_id uuid,owner_id uuid,operating_lane text);
@@ -75,7 +75,7 @@ BEGIN
  AND predispatch_delivery_recovery_receipt->>'old_run_id'=pg_temp.id(2)::text
  AND parent_pre_model_recovery_witness->>'witness_sha256'=h)
  OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_parent_integration_batches_v1
- WHERE batch_id=pg_temp.id(6) AND phase='READY' AND claim_id IS NULL AND verified_child_receipts_sha256='children')
+ WHERE batch_id=pg_temp.id(6) AND phase='READY' AND claim_id IS NOT NULL AND claim_id<>pg_temp.id(7) AND verified_child_receipts_sha256='children')
  OR (SELECT n FROM reality_internal.fixture_notification_count)<>1
  THEN RAISE EXCEPTION 'AUTOMATIC_SAME_EVENT_RECONCILIATION_FAILED';END IF;
  IF reality_internal.try_staged_parent_integration_recovery_v1(pg_temp.id(3),pg_temp.id(9))
