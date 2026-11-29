@@ -298,7 +298,7 @@ test('read-only HTTPS boundary harness verifies three distinct signed states wit
  await withFixture(t,{scopes},async f=>{
   assert.equal((await publish(f,scopes[0])).status,200);
   assert.equal((await fence(f,scopes[1])).status,200);
-  const scenarios=scopes.map((scope,i)=>({scope,expected_state:['COMMITTED','FENCED_UNCOMMITTED','OPEN'][i]}));
+  const scenarios=scopes.map((scope,i)=>({scope,expected_state:['COMMITTED','FENCED_UNCOMMITTED','IN_FLIGHT_UNCERTAIN'][i]}));
   const origin='https://isolated-provider.example.invalid';
   const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
    REALITY_TRANSACTIONAL_PROVIDER_TRANSPORT_ENABLED:'true',REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:project,
@@ -322,7 +322,7 @@ test('read-only HTTPS boundary harness verifies three distinct signed states wit
   let drops=0;
   const unavailable=await qualifyReadOnlyPreviewProvider({...args,fetchImpl:async()=>{drops++;throw Error('NETWORK_UNAVAILABLE')}});
   assert.equal(unavailable.status,'LIVE_PROVIDER_BOUNDARY_UNQUALIFIED');assert.equal(drops,1);noAuthority(unavailable);
-  const wrongState=await qualifyReadOnlyPreviewProvider({...args,scenarios:[{scope:scopes[0],expected_state:'OPEN'},{scope:scopes[1],expected_state:'FENCED_UNCOMMITTED'},{scope:scopes[2],expected_state:'COMMITTED'}]});
+  const wrongState=await qualifyReadOnlyPreviewProvider({...args,scenarios:[{scope:scopes[0],expected_state:'IN_FLIGHT_UNCERTAIN'},{scope:scopes[1],expected_state:'FENCED_UNCOMMITTED'},{scope:scopes[2],expected_state:'COMMITTED'}]});
   assert.equal(wrongState.status,'LIVE_PROVIDER_BOUNDARY_UNQUALIFIED');noAuthority(wrongState);assert.equal(calls,7);
   assert.equal(f.count(),1);
  });
