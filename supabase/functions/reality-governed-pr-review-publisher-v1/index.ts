@@ -3,6 +3,8 @@
 // Reality, not OpenAI or any virtual employee, holds provider credentials.
 // No install/production write, no new shift/job, no model-granted authority.
 // Legacy standalone worker token is deliberately NOT used here.
+import {advanceBrokerFinalLoopParentDelivery,preflightBrokerFinalLoopParentDelivery}
+ from '../../../src/reality-final-loop-parent-delivery-worker-v1.js';
 const PROJECT='hvkfreoagbrphwghjajw';
 const REPO='maloney2323/Reality';
 const ROOT='https://api.github.com/repos/'+REPO;
@@ -609,13 +611,60 @@ async function native263ContentsCanaryV2(key:string){
  return await finish('WRITE_READBACK_VERIFIED',201,commit,blob);
 }
 
+// Version 5 is the same provider broker, not a second provider or worker.
+// The only accepted inputs identify an existing owner packet or a live
+// signed event. The shared implementation obtains authority from the DB.
+async function exactParentDeliveryRequest(payload:any,key:string){
+ const action=payload?.action;
+ const fields=action==='CONTINUE'?'action,event_id,release_sha,shift_id,version,worker_run_id':
+  action==='PREFLIGHT'?'action,delivery_id,owner_id,shift_id,version':null;
+ if(!fields||Object.keys(payload).sort().join(',')!==fields||payload.version!==5||
+    !UUID.test(payload.shift_id||'')||
+    (action==='CONTINUE'&&(!UUID.test(payload.worker_run_id||'')||!UUID.test(payload.event_id||'')||!SHA.test(payload.release_sha||'')))||
+    (action==='PREFLIGHT'&&(!UUID.test(payload.owner_id||'')||!UUID.test(payload.delivery_id||''))))
+  return respond('EXACT_PARENT_DELIVERY_REQUEST_REQUIRED',false,400);
+ const db=Object.freeze({url:'https://'+PROJECT+'.supabase.co',project:PROJECT,strictSecrets:true,secretKey:key});
+ // Explicit allowlist at the credential-holding edge, in addition to the
+ // worker RPC allowlist. No arbitrary RPC names or GitHub paths supplied.
+ const allowed=new Set(action==='PREFLIGHT'?['reality_read_owner_final_loop_parent_deliveries_v1']:
+  ['reality_read_final_loop_claimed_parent_continuation_v1','reality_read_final_loop_parent_publish_verify_v1',
+   'reality_prepare_final_loop_parent_delivery_v1','reality_claim_final_loop_parent_publish_v1',
+   'reality_record_final_loop_parent_settlement_v1','reality_read_final_loop_parent_settlement_v1']);
+ const call=async(_db:any,name:string,args:any,{timeoutMs=12000}:any={})=>{
+  if(!allowed.has(name))throw Error('PARENT_BROKER_RPC_SCOPE_REJECTED');
+  const response=await fetch(db.url+'/rest/v1/rpc/'+name,{
+   method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(timeoutMs),
+   headers:{apikey:key,authorization:'Bearer '+key,'content-type':'application/json',accept:'application/json'},
+   body:JSON.stringify(args)});
+  if(!response.ok)throw Error('PARENT_BROKER_DB_AUTHORITY_UNVERIFIED');
+  return response.json();
+ };
+ const scope={shift_id:payload.shift_id,...(action==='CONTINUE'?
+  {event_id:payload.event_id,worker_run_id:payload.worker_run_id}:
+  {owner_id:payload.owner_id,delivery_id:payload.delivery_id})};
+ let result;
+ try{
+  const token=Deno.env.get('REALITY_GITHUB_BROKER_TOKEN')||'';
+  result=action==='CONTINUE'?
+   await advanceBrokerFinalLoopParentDelivery({db,shiftId:payload.shift_id,workerRunId:payload.worker_run_id,eventId:payload.event_id,releaseSha:payload.release_sha,token,call}):
+   await preflightBrokerFinalLoopParentDelivery({db,ownerId:payload.owner_id,shiftId:payload.shift_id,deliveryId:payload.delivery_id,token,call});
+ }catch{
+  result={status:'FINAL_LOOP_PARENT_BROKER_AUTHORITY_OR_PROVIDER_UNVERIFIED_NO_REPLAY',original_job_completed:false,production_changed:false,automatic_provider_replay_authorized:false};
+ }
+ return new Response(JSON.stringify({...result,...scope,automatic_provider_replay_authorized:false,production_changed:false}),{
+  status:200,headers:{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'}});
+}
+
 Deno.serve(async req=>{
  try{
   if(req.method!=='POST')return respond('SERVICE_POST_REQUIRED',false,405);
   if(req.headers.get('content-type')!=='application/json')
    return respond('SERVICE_JSON_REQUIRED',false,415);
   const raw=await req.text();
-  if(raw!=='{"version":1}'&&raw!=='{"version":2,"action":"native_263_install_preflight"}'&&
+  if(raw.length>4000)return respond('EXACT_VERSION_ONLY_REQUEST_REQUIRED',false,400);
+  let parsed:any=null;try{parsed=JSON.parse(raw)}catch{/* exact legacy gate below */}
+  const parent=parsed?.version===5&&parsed&&typeof parsed==='object'&&!Array.isArray(parsed);
+  if(!parent&&raw!=='{"version":1}'&&raw!=='{"version":2,"action":"native_263_install_preflight"}'&&
      raw!=='{"version":3,"action":"native_263_contents_canary"}'&&
      raw!=='{"version":4,"action":"native_263_contents_canary_v2"}')
    return respond('EXACT_VERSION_ONLY_REQUEST_REQUIRED',false,400);
@@ -625,6 +674,7 @@ Deno.serve(async req=>{
   const key=req.headers.get('apikey')||'';
   if(key.length<25||req.headers.get('authorization')!=='Bearer '+key)
    return respond('REALITY_SERVICE_CREDENTIAL_REQUIRED',false,403);
+  if(parent)return await exactParentDeliveryRequest(parsed,key);
   if(raw==='{"version":2,"action":"native_263_install_preflight"}')
    return await nativeInstallPreflight(key);
   if(raw==='{"version":3,"action":"native_263_contents_canary"}')
