@@ -92,3 +92,86 @@ BEGIN
 END $$;
 RESET ROLE;
 SELECT 'CLAIM_BOUND_PROVIDER_REVIEW_EVIDENCE_ARCHIVED_NO_AUTHORITY' AS result;
+
+-- Extend the disposable fixture with the actual canonical claim branch.
+-- Upstream reservation, incident and guard witnesses are synthetic; this is
+-- not a live provider admission or a zero-touch benchmark.
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
+ ADD COLUMN reviewer text, ADD COLUMN reviewer_function_id text;
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
+ ALTER COLUMN claimed_at SET DEFAULT clock_timestamp(), ALTER COLUMN status SET DEFAULT 'REVIEW_CLAIMED';
+ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1
+ ADD COLUMN qualified_job_id uuid, ADD COLUMN independent_reviewer text,
+ ADD COLUMN reviewer_function_id text, ADD COLUMN assigned_function_id text;
+ALTER TABLE reality_internal.final_loop_resume_events_v1
+ ADD COLUMN previous_receipt_sha256 text, ADD COLUMN release_continuation_claim_id uuid, ADD COLUMN signal_next_action text,
+ ADD COLUMN governed_wake_queued_at timestamptz;
+ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN started_at timestamptz;
+ALTER TABLE reality_internal.governed_signed_worker_release_wakes_v1 ADD COLUMN release_claim_id uuid;
+CREATE TABLE reality_internal.governed_employee_shift_worker_pulses_v1(shift_id uuid,owner_id uuid,last_worker_status text,last_worker_seen_at timestamptz);
+CREATE TABLE reality_internal.owner_business_original_effect_approvals_v1(
+ owner_id uuid,shift_id uuid,original_work_id text,source_ref text,authority_state text,reserved_worker_run_id uuid,
+ payload_sha256 text,approval_receipt_sha256 text,reserved_at timestamptz,registered_execution_adapter text,job_class text,effect_type text);
+CREATE TABLE reality_internal.business_original_executor_contracts_v1(
+ registered_execution_adapter text,provider_id text,job_class text,enabled boolean,supported_effect_types jsonb,
+ evidence_checked_at timestamptz,independently_verified_acceptance_sha256 text);
+CREATE FUNCTION reality_internal.read_final_loop_verified_investigation_v1(uuid,uuid,text,text,text,bigint)
+ RETURNS jsonb LANGUAGE sql AS $$SELECT NULL::jsonb$$;
+CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(p_shift_id uuid)
+ RETURNS jsonb LANGUAGE sql AS $$
+ SELECT jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',e.owner_id,'shift_id',e.shift_id,
+ 'continuity_head_sha256',e.continuity_head_sha256,'revision',e.continuity_revision,'execution_authorized',false,
+ 'obligations',jsonb_build_array(jsonb_build_object('original_work_id',e.original_work_id,'source_ref',e.source_ref,
+ 'continuity_identity_verified',true,'source_proof_verified',true,'qualifier_digest_verified',true,'independent_original_outcome_verified',false)))
+ FROM reality_internal.final_loop_resume_events_v1 e WHERE e.shift_id=p_shift_id
+ $$;
+\ir ../sql/reality-final-loop-provider-review-claim-v1.sql
+GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+SET ROLE service_role;
+DO $$
+DECLARE s jsonb; scope jsonb; claimed jsonb;
+BEGIN
+ SELECT provider_review_scope INTO s FROM reality_internal.shift_continuity_independent_reviews_v1 WHERE incident_id=public.fid(6);
+ scope:=s->'provider_scope';
+ s:=s||jsonb_build_object('continuity_head_sha256',public.fhash('f'),'investigation_worker_run_id',public.fid(12));
+ -- Disposable test reset only: never delete live review history.
+ DELETE FROM reality_internal.shift_continuity_independent_reviews_v1 WHERE incident_id=public.fid(6);
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1
+ SET source_evidence=jsonb_build_object('provider_review_scope',s),
+ independent_reviewer='Independent',reviewer_function_id='independent',assigned_function_id='investigator'
+ WHERE incident_id=public.fid(6);
+ UPDATE reality_internal.final_loop_resume_events_v1 SET release_continuation_claim_id=public.fid(13),
+ signal_next_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',governed_wake_queued_at=clock_timestamp(),
+ previous_receipt_sha256=scope->>'reservation_receipt_sha256' WHERE event_id=public.fid(9);
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET started_at=clock_timestamp() WHERE run_id=public.fid(8);
+ UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET release_claim_id=public.fid(13) WHERE worker_run_id=public.fid(8);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,finished_at,started_at)
+ VALUES(public.fid(12),'COMPLETED',clock_timestamp(),clock_timestamp()-interval '1 second');
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id,owner_id,shift_id,running_release_sha,operating_lane,release_claim_id)
+ VALUES(public.fid(12),public.fid(1),public.fid(2),repeat('a',40),'NORMAL_SIGNED_SHIFT',public.fid(14));
+ INSERT INTO reality_internal.governed_employee_shift_worker_pulses_v1 VALUES(public.fid(2),public.fid(1),'WAKE_RECEIVED',clock_timestamp());
+ INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
+ VALUES(public.fid(1),public.fid(2),scope->>'original_work_id','connector:isolated-transactional:'||public.fid(3),
+ 'PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY',public.fid(5),scope->>'payload_sha256',public.fhash('a'),clock_timestamp(),
+ 'reality_transactional_v1','benchmark','INTERNAL_DRAFT',scope);
+ INSERT INTO reality_internal.business_original_executor_contracts_v1 VALUES
+ ('reality_transactional_v1','isolated-transactional','benchmark',true,'["INTERNAL_DRAFT"]',clock_timestamp(),public.fhash('a'),public.fhash('d'));
+ BEGIN
+  UPDATE reality_internal.owner_business_original_effect_approvals_v1 SET provider_attempt_scope=NULL;
+  PERFORM public.reality_claim_shift_continuity_independent_review_v1(public.fid(2),public.fid(8),public.fid(9));
+  RAISE EXCEPTION 'TEST_MISSING_FROZEN_SCOPE_ACCEPTED';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM='TEST_MISSING_FROZEN_SCOPE_ACCEPTED' OR SQLERRM<>'FROZEN_ORIGINAL_PROVIDER_RESERVATION_REQUIRED' THEN RAISE; END IF; END;
+ BEGIN
+  UPDATE reality_internal.business_original_executor_contracts_v1 SET provider_review_key_sha256=public.fhash('f');
+  PERFORM public.reality_claim_shift_continuity_independent_review_v1(public.fid(2),public.fid(8),public.fid(9));
+  RAISE EXCEPTION 'TEST_WRONG_KEY_ACCEPTED';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM='TEST_WRONG_KEY_ACCEPTED' OR SQLERRM<>'QUALIFIED_PROVIDER_KEY_REQUIRED' THEN RAISE; END IF; END;
+ claimed:=public.reality_claim_shift_continuity_independent_review_v1(public.fid(2),public.fid(8),public.fid(9));
+ IF claimed->>'status'<>'SIGNED_CONTINUITY_PROVIDER_REVIEW_CLAIMED' OR claimed->'provider_scope'<>scope
+ OR claimed->>'new_attempt_authorized'<>'false' OR claimed->>'execution_authorized'<>'false'
+ OR claimed->>'original_job_completed'<>'false' THEN RAISE EXCEPTION 'GENERIC_CLAIM_RECEIPT_INVALID';END IF;
+ IF (public.reality_claim_shift_continuity_independent_review_v1(public.fid(2),public.fid(8),public.fid(9)))->>'status'
+ <>'NO_CONTINUITY_INDEPENDENT_REVIEW_READY' THEN RAISE EXCEPTION 'GENERIC_DUPLICATE_CLAIM_ACCEPTED';END IF;
+END $$;
+RESET ROLE;
+SELECT 'EXACT_GENERIC_PROVIDER_REVIEW_CLAIM_NO_AUTHORITY_VERIFIED' AS result;
