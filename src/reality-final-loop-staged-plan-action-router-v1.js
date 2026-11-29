@@ -22,6 +22,29 @@ const result=(status,routes=[])=>Object.freeze({
  parent_admission_required_count:routes.filter(x=>
   x.next_governed_action==='QUALIFY_AND_ADMIT_EXACT_PARENT_ORIGINAL').length
 });
+// Historical staged plans remain immutable. Only the existing independent
+// Continuity return may identify a terminal original as non-executable.
+function hasVerifiedTerminalReturn({graph,plan,continuity}){
+ const g=continuity?.shared_continuity_guard,c=continuity?.canonical_continuity_handoff;
+ return continuity?.status==='FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING'&&
+  continuity.owner_id===graph.owner_id&&continuity.shift_id===graph.shift_id&&
+  continuity.original_job_completed===false&&
+  c?.canonical_handoff_verified===true&&c.execution_authorized===false&&
+  g?.status==='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'&&
+  g.owner_id===graph.owner_id&&g.shift_id===graph.shift_id&&
+  g.read_only===true&&g.execution_authorized===false&&g.transition_committed===false&&
+  g.original_job_completed===false&&UUID.test(g.continuity_root_id||'')&&
+  g.continuity_root_id===c.continuity_root_id&&HASH.test(g.continuity_head_sha256||'')&&
+  g.continuity_head_sha256===c.continuity_head_sha256&&
+  g.continuity_head_sha256===continuity.continuity_head_sha256&&
+  Number.isSafeInteger(g.revision)&&g.revision>0&&g.revision===c.revision&&g.revision===continuity.revision&&
+  HASH.test(g.observation_sha256||'')&&Array.isArray(g.handoffs)&&
+  g.handoffs.filter(h=>h.source_ref===plan.source_ref&&h.original_work_id===plan.parent_original_work_id).length===1&&
+  g.handoffs.some(h=>h.source_ref===plan.source_ref&&h.original_work_id===plan.parent_original_work_id&&
+   h.continuity_identity_verified===true&&h.qualifier_digest_verified===true&&
+   h.independent_original_outcome_verified===true&&h.universe_return_verified===true&&
+   h.execution_authorized===false&&h.original_job_completed===false);
+}
 export function classifySignedFinalLoopStagedPlanActions({
  graph,staged,preflight,continuity
 }={}){
@@ -70,18 +93,43 @@ export function classifySignedFinalLoopStagedPlanActions({
      !WORK.test(plan.parent_original_work_id||''):
      plan.parent_original_work_id!==null))
    return result('FINAL_LOOP_STAGED_SOURCE_IDENTITY_OR_PHASE_DRIFT');
+  const terminal=graph.jobs.filter(j=>j.source_ref===plan.source_ref&&
+   j.original_work_id===plan.parent_original_work_id&&j.phase==='SETTLED'&&
+   j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&j.independent_source_proof_verified===true);
+  const settled=plan.parent_source_phase==='BLOCKED'&&terminal.length===1&&
+   hasVerifiedTerminalReturn({graph,plan,continuity});
   const found=graph.jobs.filter(j=>j.source_ref===plan.source_ref&&
    j.phase===plan.parent_source_phase&&
    (j.original_work_id??null)===plan.parent_original_work_id&&
    j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&
    j.independent_source_proof_verified===true);
-  if(found.length!==1)
+  if(!settled&&found.length!==1||settled&&found.length!==0)
    return result('FINAL_LOOP_STAGED_PARENT_ORIGINAL_GRAPH_MISMATCH');
   usedPlans.add(plan.plan_id);usedSources.add(plan.source_ref);
   const matching=preflight.plans.filter(p=>p.plan_id===plan.plan_id);
   if(matching.length>1)
    return result('FINAL_LOOP_STAGED_GOAL_PREFLIGHT_DUPLICATED');
   const p=matching[0];
+  if(settled){
+   if(p&&(p.source_ref!==plan.source_ref||p.parent_original_work_id!==plan.parent_original_work_id||
+    p.source_manifest_sha256!==plan.source_manifest_sha256||
+    !HASH.test(p.acceptance_contract_sha256||'')||p.child_review_automatically_authorized!==false))
+    return result('FINAL_LOOP_STAGED_GOAL_CONTRACT_OR_SOURCE_DRIFT');
+   if(p)matched.add(p.plan_id);
+   routes.push(Object.freeze({
+    plan_id:plan.plan_id,source_ref:plan.source_ref,parent_original_work_id:plan.parent_original_work_id,
+    source_manifest_sha256:plan.source_manifest_sha256,source_head_sha:plan.source_head_sha,
+    parent_source_phase:'SETTLED',proposed_scope_count:plan.proposed_scope_count,
+    acceptance_contract_sha256:p?.acceptance_contract_sha256??null,
+    operation_category:'TERMINAL',authority_scope:'NO_EXECUTION_AUTHORITY',
+    next_governed_action:'PRESERVE_VERIFIED_UNIVERSE_RETURN_NO_REPLAY',next_registered_handler:null,
+    handler_requires_isolated_service_claim:false,existing_owner_goal_acceptance_verified:false,
+    canonical_execution_handoff:null,source_plan_only:true,owner_action_required:false,
+    independently_settled_universe_return:true,handler_dispatched:false,owner_approval_granted:false,
+    child_execution_authorized:false,original_job_completed:false
+   }));
+   continue;
+  }
   const accepted=p?.independent_goal_acceptance_verified===true&&
    p.owner_goal_acceptance_pending===false&&
    p.pending_exact_owner_approval===false&&

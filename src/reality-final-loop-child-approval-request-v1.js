@@ -81,18 +81,22 @@ export async function requestFinalLoopChildApprovalFromAcceptedOriginal({
   return fail('FINAL_LOOP_CHILD_SELECTED_PACKET_SCOPE_CHANGED');
  const seen=new Set(),status=[];
  for(const plan of current.plans){
+  // Validate the entire preflight's unique identity, but do not let a
+  // historical non-selected plan invalidate an independently matched selection.
+  if(!UUID.test(plan?.plan_id||'')||seen.has(plan.plan_id))
+   return fail('FINAL_LOOP_CHILD_PARENT_OR_PLAN_SCOPE_DRIFT');
+  seen.add(plan.plan_id);
+  if(selectedRoutes!==null&&!selectedRoutes.some(r=>r.plan_id===plan.plan_id))continue;
   if(!UUID.test(plan?.plan_id||'')||
    !HASH.test(plan.source_manifest_sha256||'')||
    !/^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/.test(
     plan.source_ref||'')||
    !WORK.test(plan.parent_original_work_id||'')||
-   seen.has(plan.plan_id)||!graph.jobs.some(j=>
+   !graph.jobs.some(j=>
     j.original_work_id===plan.parent_original_work_id&&
     j.source_ref===plan.source_ref&&j.phase==='BLOCKED'&&
     j.independent_source_proof_verified===true))
    return fail('FINAL_LOOP_CHILD_PARENT_OR_PLAN_SCOPE_DRIFT');
-  seen.add(plan.plan_id);
-  if(selectedRoutes!==null&&!selectedRoutes.some(r=>r.plan_id===plan.plan_id))continue;
   if(plan.verified_signed_source_goal_contract_prepared!==true||
      plan.owner_goal_acceptance_pending!==true||
      plan.independent_goal_acceptance_verified!==false||
