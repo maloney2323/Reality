@@ -559,3 +559,62 @@ export function resolveFinalLoopShiftStart(mode,plannedStart,nowMs=Date.now()){
   fail('START_TIME_INVALID');
  return chosen;
 }
+
+
+// Pre-admission differs from same-original RESUME. The exact source plan is
+// the causal identity until the existing admission transaction creates an
+// original. This is a proposal for the existing broker, not a wake claim.
+export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard}={}){
+ const key='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
+ const safe=(status,fields={})=>Object.freeze({status,...fields,read_only:true,
+  original_work_id:null,execution_authorized_by_trigger:false,
+  dispatch_permitted:false,owner_approval_granted:false,original_job_completed:false,production_changed:false});
+ if(graph?.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||!signedShiftUUID.test(graph.owner_id||'')||
+  !signedShiftUUID.test(graph.shift_id||'')||!signedShiftSHA.test(graph.plan_fingerprint||'')||
+  graph.installation_authorized!==false||graph.production_changed!==false||!Array.isArray(graph.jobs)||
+  staged?.status!=='FINAL_LOOP_PROPOSED_SOURCE_PLANS_NOT_EXECUTABLE'||staged.owner_id!==graph.owner_id||
+  staged.shift_id!==graph.shift_id||staged.plan_fingerprint!==graph.plan_fingerprint||
+  staged.read_only!==true||staged.execution_authorized!==false||staged.original_job_completed!==false||
+  !Array.isArray(staged.plans)||staged.plans.length>10||
+  guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+  guard.owner_id!==graph.owner_id||guard.shift_id!==graph.shift_id||guard.read_only!==true||
+  guard.execution_authorized!==false||guard.transition_committed!==false||guard.original_job_completed!==false||
+  !signedShiftUUID.test(guard.continuity_root_id||'')||!signedShiftSHA.test(guard.continuity_head_sha256||'')||
+  !signedShiftSHA.test(guard.observation_sha256||'')||!Number.isSafeInteger(guard.revision)||guard.revision<1||
+  !Array.isArray(guard.handoffs)||guard.handoffs.length!==graph.jobs.length)
+  return safe('FINAL_LOOP_ADMISSION_TRIGGER_SCOPE_UNVERIFIED');
+ if(new Set(staged.plans.map(p=>p?.plan_id)).size!==staged.plans.length||
+  new Set(staged.plans.map(p=>p?.source_ref)).size!==staged.plans.length)
+  return safe('FINAL_LOOP_ADMISSION_TRIGGER_AMBIGUOUS_SOURCE_PLAN');
+ const candidates=[];
+ for(const p of staged.plans){
+  if(p.parent_original_work_id!==null||p.parent_source_phase!=='NOT_ADMITTED')continue;
+  const jobs=graph.jobs.filter(j=>j.source_ref===p.source_ref&&j.original_work_id===null&&
+   j.phase==='NOT_ADMITTED'&&j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&
+   j.independent_source_proof_verified===true&&signedShiftSHA.test(j.source_proof_sha256||''));
+  const hs=guard.handoffs.filter(h=>h.source_ref===p.source_ref&&h.original_work_id===null&&
+   h.status==='SOURCE_NOT_ADMITTED'&&h.continuity_identity_verified===true&&
+   h.execution_authorized===false&&h.original_job_completed===false);
+  if(jobs.length!==1||hs.length!==1||!signedShiftUUID.test(p.plan_id||'')||
+   !/^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/.test(p.source_ref||'')||
+   !SHA.test(p.source_head_sha||'')||!signedShiftSHA.test(p.source_manifest_sha256||'')||
+   !signedShiftSHA.test(p.source_plan_digest_sha256||'')||
+   p.state!=='PROPOSED_SOURCE_PLAN_AWAITING_INDEPENDENT_ADMISSION'||
+   p.independent_source_review_verified!==false||p.owner_acceptance_verified!==false||
+   p.child_originals_admitted!==0||!Number.isSafeInteger(p.file_count)||p.file_count<9||p.file_count>500||
+   !Number.isSafeInteger(p.proposed_scope_count)||p.proposed_scope_count!==Math.ceil(p.file_count/8))
+   return safe('FINAL_LOOP_ADMISSION_TRIGGER_SOURCE_OR_CONTINUITY_DRIFT');
+  candidates.push(Object.freeze({source_plan_id:p.plan_id,source_ref:p.source_ref,
+   source_proof_sha256:jobs[0].source_proof_sha256,source_head_sha:p.source_head_sha,
+   source_manifest_sha256:p.source_manifest_sha256,source_plan_digest_sha256:p.source_plan_digest_sha256,
+   original_work_id:null}));
+ }
+ if(candidates.length!==1)return safe(candidates.length?'FINAL_LOOP_ADMISSION_TRIGGER_EXACT_SOURCE_SELECTION_REQUIRED':
+  'FINAL_LOOP_ADMISSION_TRIGGER_NO_ELIGIBLE_UNADMITTED_SOURCE',{candidate_count:candidates.length});
+ return safe('FINAL_LOOP_GOVERNED_ADMISSION_SOURCE_BOUND_PROPOSAL',{
+  ...candidates[0],owner_id:graph.owner_id,shift_id:graph.shift_id,plan_fingerprint:graph.plan_fingerprint,
+  continuity_root_id:guard.continuity_root_id,continuity_head_sha256:guard.continuity_head_sha256,
+  continuity_revision:guard.revision,guard_observation_sha256:guard.observation_sha256,
+  required_registered_capability:key,next_action:'VERIFY_EXACT_SOURCE_BOUND_RELEASE_WARRANT_AND_EVENT_CLAIM',
+  canonical_source_claim_required:true,candidate_count:1});
+}

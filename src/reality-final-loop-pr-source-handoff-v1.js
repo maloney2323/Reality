@@ -1,3 +1,4 @@
+import {reobserveQualifiedLargePrManifest} from './reality-pr-large-source-qualification-v1.js';
 // Canonical signed-worker -> native-scope -> evidence-only DB -> Continuity
 // handoff for large PRs. This NEVER dispatches a child or overrides the
 // existing <=8-file native admission gate; no parallel engine or worker.
@@ -292,4 +293,69 @@ export async function connectFinalLoopPrSourcePlanToSignedShift({
   staging_target:sharedBenchmark?'SHARED_BENCHMARK_PROPOSALS_ONLY':'ISOLATED_PREVIEW',
   next_governed_action:'INDEPENDENTLY_QUALIFY_PARENT_ACCEPTANCE_AUTHORITY_AND_CHILD_REVIEW'
  });
+}
+
+
+// The registered admission adapter is deliberately unusable without a fresh
+// source-bound trigger, an independently claimed event and actual signed
+// release wake. The DB transaction independently rechecks all bindings.
+export async function advanceQualifiedLargeParentAdmission({
+ db,graph,proposal,claim,release,workerRunId,env=process.env,
+ call=shiftRpc,fetchImpl=fetch,githubToken,reobserve=reobserveQualifiedLargePrManifest
+}={}){
+ const key='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
+ const out=(status,extra={})=>Object.freeze({status,...extra,execution_authorized:false,
+  child_original_admitted:false,owner_approval_granted:false,original_job_completed:false,production_changed:false});
+ if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED!=='true'||env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==key||
+  db?.strictSecrets!==true||db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
+  db.project!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF||
+  proposal?.status!=='FINAL_LOOP_GOVERNED_ADMISSION_SOURCE_BOUND_PROPOSAL'||
+  proposal.required_registered_capability!==key||proposal.original_work_id!==null||
+  proposal.dispatch_permitted!==false||proposal.execution_authorized_by_trigger!==false||
+  graph?.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||graph.owner_id!==proposal.owner_id||
+  graph.shift_id!==proposal.shift_id||graph.plan_fingerprint!==proposal.plan_fingerprint||
+  graph.installation_authorized!==false||graph.production_changed!==false||
+  !UUID.test(workerRunId||'')||!UUID.test(proposal.source_plan_id||'')||
+  claim?.status!=='EXACT_SOURCE_ADMISSION_EVENT_CLAIMED'||claim.capability_key!==key||
+  claim.worker_run_id!==workerRunId||claim.owner_id!==proposal.owner_id||claim.shift_id!==proposal.shift_id||
+  claim.source_plan_id!==proposal.source_plan_id||claim.source_ref!==proposal.source_ref||
+  claim.source_proof_sha256!==proposal.source_proof_sha256||claim.source_plan_digest_sha256!==proposal.source_plan_digest_sha256||
+  claim.source_manifest_sha256!==proposal.source_manifest_sha256||claim.original_work_id!==null||
+  claim.plan_fingerprint!==proposal.plan_fingerprint||
+  claim.continuity_root_id!==proposal.continuity_root_id||claim.continuity_head_sha256!==proposal.continuity_head_sha256||
+  claim.continuity_revision!==proposal.continuity_revision||claim.execution_authorized!==false||
+  !UUID.test(claim.release_claim_id||'')||!UUID.test(claim.event_id||'')||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==workerRunId||
+  release.shift_id!==proposal.shift_id||release.release_claim_id!==claim.release_claim_id||
+  release.release_sha!==env.VERCEL_GIT_COMMIT_SHA||claim.release_sha!==release.release_sha||
+  release.original_job_completed!==false||release.release_activated!==false)
+  return out('LARGE_PARENT_EXACT_SIGNED_ADMISSION_EVENT_REQUIRED',{original_admitted:false});
+ const jobs=graph.jobs.filter(j=>j.source_ref===proposal.source_ref&&j.original_work_id===null&&
+  j.phase==='NOT_ADMITTED'&&j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&
+  j.independent_source_proof_verified===true&&j.source_proof_sha256===proposal.source_proof_sha256);
+ if(jobs.length!==1)return out('LARGE_PARENT_SOURCE_GRAPH_CHANGED',{original_admitted:false});
+ const fresh=await reobserve({job:jobs[0],ownerId:graph.owner_id,shiftId:graph.shift_id,fetchImpl,githubToken});
+ if(fresh?.status!=='FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING'||
+  fresh.source_manifest_complete!==true||fresh.source_manifest_sha256!==proposal.source_manifest_sha256||
+  fresh.live_head_sha!==proposal.source_head_sha||fresh.source_ref!==proposal.source_ref||
+  fresh.owner_id!==proposal.owner_id||fresh.shift_id!==proposal.shift_id||
+  fresh.frozen_source_proof_sha256!==proposal.source_proof_sha256||fresh.original_work_id!==null||
+  fresh.native_phase!=='NOT_ADMITTED'||fresh.read_only!==true||fresh.model_invoked!==false||
+  fresh.github_write_performed!==false||fresh.owner_approval_granted!==false)
+  return out('LARGE_PARENT_CURRENT_MANIFEST_REQUALIFICATION_REQUIRED',{original_admitted:false});
+ let receipt;
+ try{receipt=await call(db,'reality_admit_qualified_large_pr_parent_v1',{
+  p_plan_id:proposal.source_plan_id,p_worker_run_id:workerRunId,p_fresh_plan:fresh
+ },{fetchImpl,timeoutMs:6000});}
+ catch{return out('LARGE_PARENT_ADMISSION_WRITE_OUTCOME_UNKNOWN_READBACK_REQUIRED',{original_admitted:null,automatic_retry_permitted:false});}
+ if(receipt?.status==='LARGE_PARENT_NATIVE_ORIGINAL_BOUND_PENDING_ACCEPTANCE'&&
+  receipt.owner_id===graph.owner_id&&receipt.shift_id===graph.shift_id&&
+  receipt.plan_id===proposal.source_plan_id&&receipt.source_ref===proposal.source_ref&&
+  receipt.source_manifest_sha256===proposal.source_manifest_sha256&&WORK.test(receipt.original_work_id||'')&&
+  receipt.original_admitted===true&&receipt.execution_authorized===false&&receipt.child_original_admitted===false&&
+  receipt.owner_approval_granted===false&&receipt.original_job_completed===false&&receipt.production_changed===false)
+  return out(receipt.status,{original_admitted:true,original_work_id:receipt.original_work_id,
+   source_plan_id:proposal.source_plan_id,next_action:'REOBSERVE_CANONICAL_ADMISSION_AND_QUALIFY_EXISTING_PARENT_GOAL'});
+ return out('LARGE_PARENT_ADMISSION_REQUIRES_CANONICAL_READBACK',{original_admitted:false,automatic_retry_permitted:false});
 }

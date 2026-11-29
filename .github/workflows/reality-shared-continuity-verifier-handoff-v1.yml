@@ -243,6 +243,7 @@ jobs:
           node --check api/reality/personal-continuous-qualification.js
           node --check reality-chat-continuous-qualification-v1.js
           node --test test/reality-final-loop-executive-brief-v1.test.js
+          node --test test/reality-final-loop-source-admission-trigger-v1.test.js
           node --test test/reality-final-loop-canonical-handoff-v1.test.js test/reality-unified-shift-execution-controller-v1.test.js test/reality-final-loop-time-horizon-v1.test.js
           node --test test/reality-current-shift-auto-admission-handoff-v1.test.js
 

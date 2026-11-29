@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION public.reality_admit_qualified_large_pr_parent_v1(
  p_plan_id uuid,p_worker_run_id uuid,p_fresh_plan jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $fn$
 DECLARE p reality_internal.final_loop_pr_source_plans_v1%ROWTYPE;
- s record;w record;t record;j record;work text;
+ s record;w record;t record;work text;g jsonb;scope jsonb;
 BEGIN
  IF pg_catalog.current_setting('role',true) IS DISTINCT FROM 'service_role' THEN
   RAISE EXCEPTION 'LARGE_PARENT_ADMISSION_SIGNED_SERVICE_REQUIRED';END IF;
@@ -36,9 +36,25 @@ BEGIN
  AND EXISTS(SELECT 1 FROM jsonb_array_elements(w.source_scope) sc WHERE sc->>'source_ref'=p.source_ref AND sc->>'step_index'=step.step_index::text);
  IF NOT FOUND OR p.source_ref !~ '^https://github[.]com/maloney2323/Reality/pull/[1-9][0-9]*$'
  THEN RETURN jsonb_build_object('status','LARGE_PARENT_EXACT_SOURCE_WARRANT_REQUIRED','original_admitted',false,'execution_authorized',false);END IF;
+ -- The current shared guard binds the unadmitted source and exact head. A
+ -- source plan is an obligation candidate, not an already admitted work ID.
+ g:=public.reality_read_final_loop_shared_continuity_guard_v1(p.shift_id);
+ IF g->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
+ OR g->>'owner_id' IS DISTINCT FROM p.owner_id::text OR g->>'shift_id' IS DISTINCT FROM p.shift_id::text
+ OR coalesce(g->>'continuity_root_id','') !~ '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+ OR coalesce(g->>'continuity_head_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+ OR coalesce(g->>'revision','') !~ '^[1-9][0-9]{0,8}$'
+ OR g->>'first_signal_anchor_verified' IS DISTINCT FROM 'true'
+ OR g->>'worldline_parent_links_verified' IS DISTINCT FROM 'true'
+ OR g->>'shift_scope_authority_event_present' IS DISTINCT FROM 'true'
+ OR g->>'unverified_handoffs' IS DISTINCT FROM '0'
+ OR g->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR g->>'production_changed' IS DISTINCT FROM 'false'
+ OR jsonb_typeof(g->'obligations') IS DISTINCT FROM 'array'
+ THEN RETURN jsonb_build_object('status','LARGE_PARENT_CURRENT_CONTINUITY_REQUIRED','original_admitted',false,'execution_authorized',false);END IF;
  -- Neither a caller-selected plan nor a started worker alone is authority.
  -- Require the actual exact release, one-use approval, and unexpired lease.
- IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 x
+ SELECT approval.runtime_scope INTO scope FROM reality_internal.governed_signed_worker_release_wakes_v1 x
   JOIN reality_internal.signed_worker_actual_runs_v1 a ON a.run_id=x.worker_run_id
   JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=x.worker_lease_id
   JOIN reality_internal.governed_worker_release_approvals_v1 approval ON approval.claim_id=x.release_claim_id
@@ -51,14 +67,21 @@ BEGIN
    AND approval.capability_key='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'
    AND approval.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
    AND approval.runtime_scope->>'plan_fingerprint'=p.plan_fingerprint
+   AND approval.runtime_scope->>'source_plan_id'=p.plan_id::text
+   AND approval.runtime_scope->>'source_plan_digest_sha256'=p.database_plan_digest_sha256
+   AND approval.runtime_scope->>'source_proof_sha256'=p.source_proof_sha256
+   AND approval.runtime_scope->>'original_work_id' IS NULL
+   AND approval.runtime_scope->>'continuity_root_id'=g->>'continuity_root_id'
+   AND approval.runtime_scope->>'continuity_head_sha256'=g->>'continuity_head_sha256'
+   AND approval.runtime_scope->>'continuity_revision'=g->>'revision'
    AND approval.runtime_scope->>'source_ref'=p.source_ref
    AND approval.runtime_scope->>'source_manifest_sha256'=p.source_manifest_sha256
    AND approval.runtime_scope->>'target_environment'='CANONICAL_BENCHMARK_PREVIEW'
    AND approval.runtime_scope->>'production_changed'='false'
    AND a.status='STARTED' AND a.finished_at IS NULL AND a.started_at>=clock_timestamp()-interval '3 minutes'
    AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
-   AND l.lease_expires_at>clock_timestamp() AND a.started_at>=l.claimed_at)
- THEN RETURN jsonb_build_object('status','LARGE_PARENT_REGISTERED_SIGNED_ADMISSION_CAPABILITY_REQUIRED','original_admitted',false,'execution_authorized',false);END IF;
+   AND l.lease_expires_at>clock_timestamp() AND a.started_at>=l.claimed_at;
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','LARGE_PARENT_REGISTERED_SIGNED_ADMISSION_CAPABILITY_REQUIRED','original_admitted',false,'execution_authorized',false);END IF;
  work:='work:'||left(encode(sha256(convert_to('reality:riley:pr-review-original-v1:'||p.owner_id::text||':'||
   p.shift_id::text||':'||p.source_ref||':'||p.source_proof_sha256,'UTF8')),'hex'),32);
  IF p.parent_original_work_id IS NOT NULL THEN
@@ -66,6 +89,11 @@ BEGIN
   THEN RETURN jsonb_build_object('status','LARGE_PARENT_ALREADY_BOUND_NO_REPLAY','original_admitted',false,'original_work_id',work,'execution_authorized',false);END IF;
   RAISE EXCEPTION 'LARGE_PARENT_EXISTING_BINDING_CONFLICT';
  END IF;
+ IF (SELECT count(*) FROM jsonb_array_elements(g->'obligations') ob
+  WHERE ob->>'source_ref'=p.source_ref AND ob->>'original_work_id' IS NULL
+  AND ob->>'status'='SOURCE_NOT_ADMITTED' AND ob->>'source_proof_verified'='true'
+  AND ob->>'continuity_identity_verified'='true' AND ob->>'execution_permitted_by_handoff'='false')<>1
+ THEN RETURN jsonb_build_object('status','LARGE_PARENT_EXACT_UNADMITTED_CONTINUITY_SOURCE_REQUIRED','original_admitted',false,'execution_authorized',false);END IF;
  -- A second signed worker must independently reobserve the complete identical
  -- non-draft manifest. The historical source_plan and digest never change.
  IF p.parent_source_phase IS DISTINCT FROM 'NOT_ADMITTED'

@@ -1,3 +1,4 @@
+import {routeQualifiedSourceAdmissionTrigger} from './reality-governed-auto-trigger-v1.0.js';
 // Trusted service-side Supabase/Vercel adapters for the independent release
 // control plane. No LLM callbacks, browser credentials, arbitrary endpoints,
 // automatic alias retries or owner-approval fabrication.
@@ -275,7 +276,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
  const serviceRpc=async(name,payload)=>{
   // Static allowlist: never put caller input into an RPC pathname.
   const readRpcs=['reality_read_governed_worker_release_schedule_v1',
-   'reality_read_current_shift_execution_graph_v1','reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1'];
+   'reality_read_current_shift_execution_graph_v1','reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1','reality_read_final_loop_pr_source_plans_v1'];
   if(inspectionOnly===true&&!readRpcs.includes(name))throw Error('RELEASE_INSPECTION_MUTATION_FORBIDDEN');
   if(![...readRpcs,'reality_record_governed_provider_checkpoint_v1','reality_read_governed_provider_checkpoint_v1',
     'reality_claim_governed_signed_worker_release_v1',
@@ -379,6 +380,16 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   const guard=verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId});
   if(guard.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY')
    return safe('GOVERNED_RELEASE_CONTINUITY_SCOPE_NOT_VERIFIED',{proof_status:guard.status});
+  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'){
+   const staged=await serviceRpc('reality_read_final_loop_pr_source_plans_v1',{p_shift_id:shiftId});
+   const admission=routeQualifiedSourceAdmissionTrigger({graph,staged,guard});
+   // Do not route an unrelated existing original to satisfy a release gate.
+   // The current broker still needs a source-bound event/claim contract.
+   return safe('GOVERNED_RELEASE_SOURCE_ADMISSION_EVENT_CONTRACT_REQUIRED',{
+    owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
+    original_work_id:null,admission_trigger:admission,
+    next_governed_action:admission.next_action??'REQUALIFY_EXACT_UNADMITTED_SOURCE'});
+  }
   const schedule=await readSchedule();
   const alias=await observeAlias(schedule.host);
   const target=env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA;

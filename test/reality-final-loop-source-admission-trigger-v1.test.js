@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {routeQualifiedSourceAdmissionTrigger as route} from '../src/reality-governed-auto-trigger-v1.0.js';
+import {advanceQualifiedLargeParentAdmission as advance} from '../src/reality-final-loop-pr-source-handoff-v1.js';
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const hash=x=>'sha256:'+x.repeat(64);
+const owner=id(1),shift=id(2),root=id(3),plan=id(4),run=id(5),claimId=id(6);
+const source='https://github.com/maloney2323/Reality/pull/999',key='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
+const graph={status:'UNIFIED_OWNER_JOB_CONTROL_READY',owner_id:owner,shift_id:shift,plan_fingerprint:hash('a'),installation_authorized:false,production_changed:false,jobs:[
+ {source_ref:source,original_work_id:null,phase:'NOT_ADMITTED',original_kind:'REAL_PR_REVIEW_ORIGINAL',independent_source_proof_verified:true,source_proof_sha256:hash('b')}]};
+const staged={status:'FINAL_LOOP_PROPOSED_SOURCE_PLANS_NOT_EXECUTABLE',owner_id:owner,shift_id:shift,plan_fingerprint:hash('a'),read_only:true,execution_authorized:false,original_job_completed:false,plans:[{
+ plan_id:plan,source_ref:source,parent_original_work_id:null,parent_source_phase:'NOT_ADMITTED',source_head_sha:'c'.repeat(40),source_manifest_sha256:hash('d'),source_plan_digest_sha256:hash('e'),
+ state:'PROPOSED_SOURCE_PLAN_AWAITING_INDEPENDENT_ADMISSION',independent_source_review_verified:false,owner_acceptance_verified:false,child_originals_admitted:0,file_count:9,proposed_scope_count:2}]};
+const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('f'),revision:3,observation_sha256:hash('1'),read_only:true,execution_authorized:false,transition_committed:false,original_job_completed:false,handoffs:[{
+ source_ref:source,original_work_id:null,status:'SOURCE_NOT_ADMITTED',continuity_identity_verified:true,execution_authorized:false,original_job_completed:false}]};
+const proposal=route({graph,staged,guard});
+test('existing Auto Trigger can identify exact unadmitted source without inventing original or authority',()=>{
+ assert.equal(proposal.status,'FINAL_LOOP_GOVERNED_ADMISSION_SOURCE_BOUND_PROPOSAL');
+ assert.equal(proposal.original_work_id,null);assert.equal(proposal.source_plan_id,plan);assert.equal(proposal.required_registered_capability,key);
+ assert.equal(proposal.dispatch_permitted,false);assert.equal(proposal.execution_authorized_by_trigger,false);
+ for(const changes of [{guard:{...guard,owner_id:id(99)}},{staged:{...staged,plans:[staged.plans[0],staged.plans[0]]}},
+  {graph:{...graph,jobs:[{...graph.jobs[0],independent_source_proof_verified:false}]}},
+  {guard:{...guard,handoffs:[{...guard.handoffs[0],execution_authorized:true}]}}])
+  assert.notEqual(route({graph,staged,guard,...changes}).status,proposal.status);
+});
+const claim={...proposal,status:'EXACT_SOURCE_ADMISSION_EVENT_CLAIMED',capability_key:key,worker_run_id:run,release_claim_id:claimId,event_id:id(7),release_sha:'a'.repeat(40),execution_authorized:false};
+const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,release_claim_id:claimId,release_sha:'a'.repeat(40),original_job_completed:false,release_activated:false};
+const db={strictSecrets:true,project:'hvkfreoagbrphwghjajw'};
+const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED:'true',REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:key,REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:db.project,REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:db.project,VERCEL_GIT_COMMIT_SHA:release.release_sha};
+const fresh={status:'FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING',source_manifest_complete:true,source_manifest_sha256:proposal.source_manifest_sha256,live_head_sha:proposal.source_head_sha,source_ref:source,owner_id:owner,shift_id:shift,frozen_source_proof_sha256:proposal.source_proof_sha256,original_work_id:null,native_phase:'NOT_ADMITTED',read_only:true,model_invoked:false,github_write_performed:false,owner_approval_granted:false};
+test('registered admission adapter rejects unclaimed or stale events before provider/DB and calls existing atomic transaction once on exact claim',async()=>{
+ let reads=0,writes=0;
+ const args={db,graph,proposal,claim,release,workerRunId:run,env,reobserve:async()=>{reads++;return fresh;},call:async(_db,name,payload)=>{writes++;
+  assert.equal(name,'reality_admit_qualified_large_pr_parent_v1');assert.equal(payload.p_plan_id,plan);assert.equal(payload.p_worker_run_id,run);assert.equal(payload.p_fresh_plan,fresh);
+  return {status:'LARGE_PARENT_NATIVE_ORIGINAL_BOUND_PENDING_ACCEPTANCE',owner_id:owner,shift_id:shift,plan_id:plan,source_ref:source,source_manifest_sha256:proposal.source_manifest_sha256,original_work_id:'work:'+'1'.repeat(32),original_admitted:true,execution_authorized:false,child_original_admitted:false,owner_approval_granted:false,original_job_completed:false,production_changed:false};}};
+ for(const x of [{claim:null},{claim:{...claim,continuity_revision:2}},{claim:{...claim,source_plan_id:id(90)}},{release:{...release,release_claim_id:id(91)}},{env:{...env,VERCEL_ENV:'production'}}]){
+  assert.equal((await advance({...args,...x})).original_admitted,false);
+ }
+ assert.equal(reads,0);assert.equal(writes,0);
+ assert.equal((await advance({...args,reobserve:async()=>({...fresh,source_manifest_sha256:hash('9')})})).original_admitted,false);assert.equal(writes,0);
+ const result=await advance(args);assert.equal(result.original_admitted,true);assert.equal(result.execution_authorized,false);assert.equal(reads,1);assert.equal(writes,1);
+ const ambiguous=await advance({...args,call:async()=>{throw Error('transport lost')}});
+ assert.equal(ambiguous.original_admitted,null);assert.equal(ambiguous.automatic_retry_permitted,false);
+});
