@@ -64,8 +64,9 @@ BEGIN
  IF NOT FOUND OR s->>'continuity_revision' IS DISTINCT FROM e.continuity_revision::text THEN
   RAISE EXCEPTION 'PROVIDER_REVIEW_EVENT_UNVERIFIED'; END IF;
  IF NOT EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 w
- JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.run_id
  JOIN reality_internal.governed_signed_worker_release_wakes_v1 a ON a.worker_run_id=w.run_id
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=a.worker_lease_id
+  AND w.started_at>=l.claimed_at
  WHERE w.run_id=p_worker_run_id AND w.status='STARTED' AND w.finished_at IS NULL
  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp()
  AND a.owner_id=r.owner_id AND a.shift_id=r.shift_id AND a.running_release_sha=s->>'release_sha'
