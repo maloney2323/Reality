@@ -1,4 +1,4 @@
-import {createIsolatedTransactionalProviderTransport} from '../src/reality-transactional-provider-adapter-v1.js';
+import {createIsolatedTransactionalProviderTransport,createPinnedPreviewTransactionalProviderTransport} from '../src/reality-transactional-provider-adapter-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {randomUUID,generateKeyPairSync} from 'node:crypto';
 import {createTransactionalProviderFixture} from './fixtures/reality-transactional-provider-v1.js';
 import {providerDigest,verifyIndependentProviderOutcome} from '../src/reality-final-loop-provider-outcome-proof-v1.js';
-import {reobserveIndependentProviderOutcome} from '../src/reality-shift-continuity-independent-review-v1.js';
+import {reobserveIndependentProviderOutcome,verifyArchivedProviderReviewEvidence} from '../src/reality-shift-continuity-independent-review-v1.js';
 const payload='isolated authorized effect';
 const createScope=()=>({provider_id:'isolated-transactional',owner_id:randomUUID(),shift_id:randomUUID(),
  original_work_id:'work:'+randomUUID().replaceAll('-',''),reservation_receipt_sha256:providerDigest('reservation'),
@@ -136,4 +136,68 @@ test('dynamic successor registration preserves immutable effect and role separat
   assert.equal(f.count(),1);
   assert.throws(()=>createIsolatedTransactionalProviderTransport({endpoint:'https://example.com',operation:'inspect',credential:f.credentials.inspect}),/PINNED_ISOLATED_ROLE/);
  });
+});
+
+test('preview provider transport uses a trusted HTTPS origin and exactly one role without granting authority',async()=>{
+ const project='a'.repeat(20),scope=createScope(),token='a'.repeat(64),origin='https://fixture.example.invalid';
+ const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_TRANSACTIONAL_PROVIDER_TRANSPORT_ENABLED:'true',REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:project,
+  REALITY_RELEASE_CONTROL_DB_PROJECT_REF:project,REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
+  REALITY_TRANSACTIONAL_PROVIDER_ORIGIN:origin,REALITY_TRANSACTIONAL_PROVIDER_EXECUTE_TOKEN:token};
+ let calls=0;
+ const fetchImpl=async(url,options)=>{
+  calls++;assert.equal(url,origin+'/execute');assert.equal(options.redirect,'error');
+  assert.equal(options.headers.authorization,'Bearer '+token);
+  assert.deepEqual(JSON.parse(options.body),{nonce:scope.attempt_nonce,payload});
+  return {status:200};
+ };
+ const send=createPinnedPreviewTransactionalProviderTransport({env,dbProject:project,operation:'execute',fetchImpl});
+ const result=await send({scope,payload});noAuthority(result);assert.equal(result.provider_outcome_verified,false);assert.equal(calls,1);
+ for(const patch of [{VERCEL_ENV:'production'},{REALITY_TRANSACTIONAL_PROVIDER_TRANSPORT_ENABLED:'false'},
+  {REALITY_TRANSACTIONAL_PROVIDER_INSPECT_TOKEN:'b'.repeat(64)},
+  {REALITY_TRANSACTIONAL_PROVIDER_ORIGIN:'http://fixture.example.invalid'},
+  {REALITY_TRANSACTIONAL_PROVIDER_ORIGIN:'https://127.0.0.1'},
+  {REALITY_TRANSACTIONAL_PROVIDER_ORIGIN:origin+'/untrusted'}]){
+  assert.throws(()=>createPinnedPreviewTransactionalProviderTransport({env:{...env,...patch},dbProject:project,operation:'execute',fetchImpl}),/TRANSACTIONAL_PROVIDER_TRANSPORT_/);
+ }
+ assert.throws(()=>createPinnedPreviewTransactionalProviderTransport({env,dbProject:'b'.repeat(20),operation:'execute',fetchImpl}),/TRANSACTIONAL_PROVIDER_TRANSPORT_/);
+ assert.equal(calls,1);
+});
+test('archived complete signed evidence survives JSON persistence and rejects tampering without fresh authority',async t=>{
+ const scope=createScope();
+ await withFixture(t,{scopes:[scope]},async f=>{
+  assert.equal((await publish(f,scope)).status,200);
+  const reviewed=await review(f,scope);
+  assert.equal(reviewed.status,'PROVIDER_EFFECT_COMMITTED_VERIFIED');
+  const stored=JSON.parse(JSON.stringify(reviewed));
+  const args={scope,observations:stored.signed_provider_observations,trustedPublicKey:f.publicKey,
+   expectedKeySha256:reviewed.provider_key_sha256,expectedReceiptSha256s:reviewed.provider_observation_receipt_sha256s};
+  const proof=verifyArchivedProviderReviewEvidence(args);
+  assert.equal(proof.status,'ARCHIVED_PROVIDER_REVIEW_SIGNATURES_VERIFIED');
+  assert.equal(proof.historical_provider_signatures_verified,true);
+  assert.equal(proof.current_provider_observation_verified,false);
+  assert.equal(proof.provider_outcome_verified,false);noAuthority(proof);
+  const tampered=JSON.parse(JSON.stringify(args.observations));tampered[0].envelope.receipt.effect_count=0;
+  for(const patch of [{observations:tampered},{expectedKeySha256:providerDigest('wrong key')},
+    {expectedReceiptSha256s:[providerDigest('wrong receipt'),args.expectedReceiptSha256s[1]]},
+    {observations:[args.observations[0],args.observations[0]]},
+    {scope:{...scope,original_work_id:'work:'+randomUUID().replaceAll('-','')}}]){
+   const r=verifyArchivedProviderReviewEvidence({...args,...patch});
+   assert.equal(r.status,'ARCHIVED_PROVIDER_REVIEW_EVIDENCE_UNVERIFIED');noAuthority(r);
+  }
+ });
+});
+test('stable hosted role credentials and key survive provider restart',async()=>{
+ const scope=createScope(),keyPair=generateKeyPairSync('ed25519');
+ const roleCredentials={execute:'a'.repeat(64),inspect:'b'.repeat(64),fence:'c'.repeat(64),register:'d'.repeat(64)};
+ const dir=await mkdtemp(join(tmpdir(),'reality-provider-host-')),databasePath=join(dir,'provider.sqlite');let f;
+ try{
+  f=await createTransactionalProviderFixture({databasePath,scopes:[scope],keyPair,roleCredentials});
+  assert.equal((await publish(f,scope)).status,200);const key=f.publicKey,port=Number(new URL(f.url).port);
+  await f.close();f=null;
+  f=await createTransactionalProviderFixture({databasePath,scopes:[scope],keyPair,roleCredentials,port});
+  assert.deepEqual(f.credentials,roleCredentials);assert.equal(f.publicKey,key);
+  assert.equal((await review(f,scope)).status,'PROVIDER_EFFECT_COMMITTED_VERIFIED');assert.equal(f.count(),1);
+  await assert.rejects(createTransactionalProviderFixture({databasePath,scopes:[scope],keyPair,roleCredentials:{...roleCredentials,fence:roleCredentials.inspect}}),/FIXTURE_STABLE_ROLE_CONFIGURATION_INVALID/);
+ }finally{if(f)await f.close();await rm(dir,{recursive:true,force:true})}
 });
