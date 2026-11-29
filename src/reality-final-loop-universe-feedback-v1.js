@@ -8,6 +8,10 @@ const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const HASH=/^sha256:[a-f0-9]{64}$/;
 const WORK=/^work:[a-f0-9]{32}$/;
 const REF=/^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/;
+// Only extend the identity of unfinished obligations. A connector settlement
+// still requires its own canonical signed outcome reader; do not reuse a
+// GitHub comment as generic proof or weaken the historical settlement checks.
+const PENDING_SOURCE=/^(?:https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull)\/[1-9]\d*|connector:[a-z][a-z0-9_-]{2,63}:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/;
 const COMMENT=/^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*#issuecomment-[1-9]\d*$/;
 const ACTION=/^[A-Z][A-Z0-9_]{6,130}$/;
 const base=Object.freeze({
@@ -49,7 +53,7 @@ const identity=view=>{
   return null;
  const unique=new Set();
  for(const x of p.obligations){
-  if(!REF.test(x?.source_ref||'')||
+  if(!PENDING_SOURCE.test(x?.source_ref||'')||
      !(x.original_work_id===null||WORK.test(x.original_work_id||''))||
      typeof x?.decision!=='string'||!['ADVANCE','RECOVER','REFRESH',
       'SUSPEND','SETTLE'].includes(x.decision)||
@@ -167,7 +171,7 @@ export function projectFinalLoopUniverseFeedback({
   status:o.original_work_id?'ORIGINAL_WORK_STILL_OPEN':
    'SOURCE_NOT_INDEPENDENTLY_ADMITTED',
   decision:o.decision,next_governed_action:
-   recovery?.original_work_id===o.original_work_id?
+   recovery!==null&&recovery.original_work_id===o.original_work_id&&recovery.source_ref===o.source_ref?
     recovery.next_governed_action:o.next_governed_action,
   evidence_not_authority:true
  })));

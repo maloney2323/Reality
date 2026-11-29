@@ -183,6 +183,7 @@ export default async function handler(req,res){
    employee_capability_investigations,
    employee_inquiry_receipts,
    employee_time_inquiry_context,
+   universe_admission_inventory:timeEvidence?.universe_admission_inventory||null,
    employee_time_inquiry_status:employee_time_inquiry_context?.status||
     'TIME_EVIDENCE_OR_DISCOVERY_NOT_VERIFIED',
    fresh_catalog_observed_at:catalog.observed_at,

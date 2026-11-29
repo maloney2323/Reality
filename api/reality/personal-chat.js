@@ -8,6 +8,8 @@ import {collectOptionalChatEvidence} from '../../src/reality-chat-optional-evide
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
  needsRealityCapabilityInspection,reconcileOwnerOriginalStatesForChat}
  from '../../src/reality-chat-self-visibility-v1.js';
+import {projectUniverseAdmissionObservations}
+ from '../../src/reality-evidence-driven-capability-router-v1.js';
 import {projectOwnerRealityUniverseForChat}
  from '../../src/reality-chat-universe-cognitive-projection-v1.js';
 import {readOwnerTimeHorizonEvidence}
@@ -317,7 +319,7 @@ export default async function handler(req,res){
    // read, detector, or authority path. Keep current incidents in the bounded
    // context; unavailable evidence stays unknown.
    const incidentObservations=incidentChatUniverseObservations(ctx.values.owner_handoff);
-   const observations=[...incidentObservations,...selfVisibilityObservations,...(ctx.values.verified_work||[]),...(ctx.values.active_shift||[]),...(ctx.values.worker_observation||[])].slice(0,90);
+   const observations=[...projectUniverseAdmissionObservations(t?.universe_admission_inventory,session.user_id),...incidentObservations,...selfVisibilityObservations,...(ctx.values.verified_work||[]),...(ctx.values.active_shift||[]),...(ctx.values.worker_observation||[])].slice(0,90);
    const operationalHorizon=wantsContext?projectChatOperationalHorizon({visibility:ctx.values.self_visibility,settlements:ctx.values.verified_work||[]}):null;
    const mission=ctx.values.mission?.state?.active_goal;
    const ownerUniverse=makeOwnerUniverseReadModel({observations});
@@ -635,6 +637,7 @@ export default async function handler(req,res){
       x.source_kind))?
    feedback.observations:[];
   const ownerCurrentUniverseObservations=[
+   ...projectUniverseAdmissionObservations(optionalContext.values.final_loop_universe?.universe_admission_inventory,session.user_id),
    ...(primaryMissionObservation?[primaryMissionObservation]:[]),
    ...selfVisibilityObservations,
    ...finalLoopUniverseObservations,

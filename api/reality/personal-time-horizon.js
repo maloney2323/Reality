@@ -11,6 +11,8 @@ import {projectFinalLoopUniverseFeedback}
  from '../../src/reality-final-loop-universe-feedback-v1.js';
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
+import {validateUniverseAdmissionInventory}
+ from '../../src/reality-evidence-driven-capability-router-v1.js';
 export const maxDuration=18;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^sha256:[a-f0-9]{64}$/;
@@ -120,7 +122,9 @@ export async function readOwnerTimeHorizonEvidence({
    call(db,'reality_read_owner_employee_shifts_v1',
     {p_owner_id:ownerId}),
    call(db,'reality_read_owner_employee_discovery_v1',
-    {p_owner_id:ownerId})
+    {p_owner_id:ownerId}),
+   env.VERCEL_ENV==='preview'&&env.REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED==='true'?
+    call(db,'reality_read_owner_universe_admission_inventory_v1',{p_owner_id:ownerId},{timeoutMs:3500}):null
   ]);
   const past=checks[0].status==='fulfilled'?
    pastReceiptProjection(checks[0].value):null;
@@ -129,6 +133,11 @@ export async function readOwnerTimeHorizonEvidence({
   const potential=checks[2].status==='fulfilled'&&
    checks[2].value?.owner_id===ownerId?
    futureDiscoveryProjection(checks[2].value,now):null;
+  let universeAdmissionInventory=null;
+  if(checks[3]?.status==='fulfilled'&&checks[3].value){
+   try{universeAdmissionInventory=validateUniverseAdmissionInventory(checks[3].value,{ownerId});}
+   catch{/* Missing or invalid evidence is not a zero backlog. */}
+  }
   // Existing owner-visible Past / Present / Future remains sourced from
   // the original three readbacks. This optional FOURTH read is a strict
   // same-owner, same-active-shift Final Loop proof projection, not a new
@@ -493,6 +502,7 @@ export async function readOwnerTimeHorizonEvidence({
    past:past||{status:'PAST_RECEIPTS_NOT_VERIFIED'},
    present:present||{status:'PRESENT_SHIFT_NOT_VERIFIED'},
    future:potential||{status:'FUTURE_DISCOVERY_NOT_VERIFIED'},
+   universe_admission_inventory:universeAdmissionInventory,
    final_loop_owner:finalLoopOwner,
    final_loop_source_plans:finalLoopSourcePlans,
    final_loop_parent_outcomes:finalLoopParentOutcomes,

@@ -690,3 +690,27 @@ export function validateUniverseAdmissionInventory(r,{ownerId=null,workerRunId=n
   throw Error('UNIVERSE_ADMISSION_INVENTORY_UNVERIFIED');
  return r;
 }
+
+
+// Shared projection for both governed and ordinary conversational cognition.
+// The inventory is not a verified outcome, a job or an authorization.
+export function projectUniverseAdmissionObservations(inventory,ownerId){
+ let r;try{r=validateUniverseAdmissionInventory(inventory,{ownerId});}
+ catch{return [];}
+ if(!UUID.test(ownerId||'')||Date.now()-r.observed_at_ms>60_000||
+    r.observed_at_ms>Date.now()+1000)return [];
+ const item=Object.freeze({
+  entry_id:'reality:universe:admission:'+ownerId,
+  event_kind:'owner_universe_admission_inventory_observed',
+  source_kind:'CANONICAL_OWNER_ADMISSION_INVENTORY_READBACK',
+  source_ref:'reality:qualification:owner:'+ownerId,
+  epistemic_status:'OBSERVED_READBACK_NOT_EXECUTION_PROOF',
+  summary:r.unlinked_nonterminal_count+' nonterminal qualification records lack a linked original; '+
+   r.current_independent_source_review_count+' have independently reviewed current source evidence; '+
+   r.exact_business_warrant_gap_count+' records have an identified exact business warrant gap. Counts are records, not distinct jobs. '+
+   'Bounded budget and canonical admission are not yet established by this read. No approval, job admission, execution or settlement inferred.',
+  execution_authorized:false,installation_authorized:false,production_changed:false,
+  original_job_completed:false
+ });
+ return [item];
+}
