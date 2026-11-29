@@ -30,7 +30,7 @@ export async function createTransactionalProviderFixture({databasePath,scopes=[]
    if(!existing)db.prepare("INSERT INTO attempts VALUES(?,?,?,'OPEN',0)").run(scope.attempt_nonce,canonical,scope.effect_id);
   });
  }
- const credentials=Object.freeze(Object.fromEntries(['execute','inspect','fence'].map(k=>[k,randomBytes(32).toString('hex')])));
+ const credentials=Object.freeze(Object.fromEntries(['execute','inspect','fence','register'].map(k=>[k,randomBytes(32).toString('hex')])));
  const server=createServer(async(req,res)=>{
   const reply=(status,value)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(value))};
   const op=(req.url||'').slice(1);
@@ -40,6 +40,26 @@ export async function createTransactionalProviderFixture({databasePath,scopes=[]
    const body=JSON.parse(raw);
    if(!body||!uuid.test(body.nonce||''))return reply(400,{error:'FIXTURE_NONCE_REQUIRED'});
    const r=row(body.nonce);if(!r)return reply(404,{error:'FIXTURE_NONCE_UNKNOWN'});
+   // Registration is an explicit provider operation. The caller chooses the
+   // successor nonce. The provider checks its own immutable scope and
+   // transactional state only; it never allocates Reality authority.
+   if(op==='register'){
+    if(Object.keys(body).sort().join(',')!=='nonce,successor_nonce'||!uuid.test(body.successor_nonce||'')||
+       body.successor_nonce===body.nonce)return reply(400,{error:'FIXTURE_REGISTRATION_SCOPE_INVALID'});
+    const result=tx(()=>{
+     const current=row(body.nonce),prior=effect(current.effect_id),next=row(body.successor_nonce);
+     const oldScope=JSON.parse(current.scope_json);
+     const canonical=JSON.stringify({...oldScope,attempt_nonce:body.successor_nonce});
+     if(current.state!=='FENCED_UNCOMMITTED'||prior)
+      return {status:409,value:{state:'PRIOR_ATTEMPT_NOT_FENCED_OR_EFFECT_EXISTS'}};
+     if(next)return next.scope_json===canonical&&next.state==='OPEN'?
+      {status:200,value:{state:'OPEN',attempt_nonce:body.successor_nonce}}:
+      {status:409,value:{state:'SUCCESSOR_NONCE_CONFLICT'}};
+     db.prepare("INSERT INTO attempts VALUES(?,?,?,'OPEN',0)").run(body.successor_nonce,canonical,current.effect_id);
+     return {status:201,value:{state:'OPEN',attempt_nonce:body.successor_nonce}};
+    });
+    return reply(result.status,result.value);
+   }
    if(op==='execute'){
     if(Object.keys(body).sort().join(',')!=='nonce,payload'||typeof body.payload!=='string'||hash(body.payload)!==JSON.parse(r.scope_json).payload_sha256)return reply(409,{error:'FIXTURE_PAYLOAD_SCOPE_MISMATCH'});
     const fault=injectFault(body.nonce);
