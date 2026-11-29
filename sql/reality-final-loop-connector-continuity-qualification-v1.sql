@@ -711,6 +711,7 @@ BEGIN
  'packet_id',p.packet_id,'provider_scope',scope,'provider_key_sha256',binding->>'provider_key_sha256',
  'publisher_worker_run_id',w.run_id,'publisher_worker_lease_id',binding->>'publisher_worker_lease_id',
  'publisher_terminal_status',w.status,'publisher_release_receipt_sha256',binding->>'release_receipt_sha256',
+ 'publisher_release_sha',binding->>'release_sha',
  'provider_state','RESERVED_OUTCOME_UNRESOLVED','unresolved_proof_gates',ob->'unresolved_proof_gates',
  'next_action','RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY','investigation_only',true,'read_only',true,
  'provider_outcome_verified',false,'provider_nonexecution_verified',false,'execution_authorized',false,
