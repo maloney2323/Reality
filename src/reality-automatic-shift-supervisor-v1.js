@@ -45,14 +45,14 @@ export function projectRealityAutomaticShiftSupervisor(graph,mixedReceipts){
  }
  const seen=new Set(),proposals=[];
  let existingUnfinished=0,needsQualification=0,approvalPending=0,
-  verificationPending=0;
+  verificationPending=0,sourceProofPending=0;
  for(const j of graph.jobs){
   if(!REF.test(j?.source_ref||'')||seen.has(j.source_ref)||
    !Number.isInteger(j.source_step_index)||
    j.source_step_index<2||j.source_step_index>5||
    !KINDS.has(j.original_kind)||
-   !SHA.test(j.source_proof_sha256||'')||
-   j.independent_source_proof_verified!==true||
+   (j.independent_source_proof_verified===true?!SHA.test(j.source_proof_sha256||''):
+    j.independent_source_proof_verified!==false||j.original_kind!=='UNVERIFIED_SOURCE'||j.original_work_id!==null)||
    j.installation_authorized!==false&&
     j.capability_installation_authorized!==false||
    j.original_job_completed_by_graph===true||
@@ -61,7 +61,12 @@ export function projectRealityAutomaticShiftSupervisor(graph,mixedReceipts){
   seen.add(j.source_ref);
   const existing=completed.get(j.source_ref);
   let status,next;
-  if(existing){
+  if(j.independent_source_proof_verified===false){
+   if(existing)fail('SETTLED_ORIGINAL_NOT_MATCHED_TO_CURRENT_GRAPH');
+   status='SOURCE_PROOF_PENDING_OTHER_AUTHORIZED_WORK_CONTINUES';
+   next='VERIFY_EXACT_SOURCE_EVIDENCE';
+   sourceProofPending++;
+  }else if(existing){
    if(j.source_proof_sha256!==existing.source_proof_sha256||
       j.original_work_id!==existing.original_work_id||
       !PHASE_COMPLETED.has(j.phase))
@@ -123,6 +128,8 @@ export function projectRealityAutomaticShiftSupervisor(graph,mixedReceipts){
   'AUTO_TRIAGE_'+settled+'_SETTLED_'+existingUnfinished+'_ORIGINALS_READY_TO_RECHECK':
   verificationPending?
   'AUTO_TRIAGE_'+settled+'_SETTLED_'+verificationPending+'_RECEIPTS_TO_VERIFY':
+  sourceProofPending?
+  'AUTO_TRIAGE_'+settled+'_SETTLED_'+sourceProofPending+'_SOURCE_PROOFS_PENDING':
   'AUTO_TRIAGE_ALL_SOURCE_RECEIPTS_VERIFIED_WAIT_FOR_CLOSER';
  if(code.length>100||!/^[A-Z0-9_]+$/.test(code))fail('PULSE_CODE_INVALID');
  return Object.freeze({
@@ -132,6 +139,7 @@ export function projectRealityAutomaticShiftSupervisor(graph,mixedReceipts){
   selected_source_count:seen.size,
   independently_settled_originals:settled,
   sources_needing_distinct_qualification:needsQualification,
+  sources_awaiting_independent_source_proof:sourceProofPending,
   existing_originals_to_continue:existingUnfinished,
   sources_awaiting_exact_owner_upgrade_approval:approvalPending,
   sources_awaiting_final_receipt_verification:verificationPending,

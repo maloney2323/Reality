@@ -22,6 +22,10 @@ export function reconcileRealityMixedShiftReceipts(shift,{
   fail('EXACT_SHIFT_SOURCE_REQUIRED');
  const selected=new Map();
  for(const step of shift.steps.slice(1,5)){
+  // Empty slots are explicitly reconciled by the existing source reader.
+  // They are not original obligations or permission to discover new effects.
+  if(step.source_ref===null&&step.state==='SOURCE_CHECKED'&&
+     step.source_status==='UNASSIGNED_NO_SOURCE')continue;
   if(typeof step.source_ref!=='string'||
     !(ISSUE.test(step.source_ref)||PR.test(step.source_ref))||
     !['SOURCE_CHECKED','BLOCKED_PROVIDER'].includes(step.state)||
@@ -104,7 +108,9 @@ export function reconcileRealityMixedShiftReceipts(shift,{
   if(unifiedGraph.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||
    unifiedGraph.shift_id!==shift.shift_id||
    !Array.isArray(unifiedGraph.jobs)||
-   unifiedGraph.jobs.length!==selected.size)
+   unifiedGraph.jobs.length!==selected.size||
+   new Set(unifiedGraph.jobs.map(j=>j?.source_ref)).size!==selected.size||
+   unifiedGraph.jobs.some(j=>!selected.has(j?.source_ref)))
    fail('TRIAGE_GRAPH_OWNER_SHIFT_READBACK_UNVERIFIED');
   for(const job of unifiedGraph.jobs){
    if(job.original_kind!=='REAL_COMMIT_REFERENCE_TRIAGE_ORIGINAL'||

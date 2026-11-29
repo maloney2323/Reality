@@ -51,6 +51,12 @@ export async function connectFinalLoopPrSourcePlanToSignedShift({
  if(!jobs.length||jobs.length!==inspection.source_diagnostics.length)
   return result('FINAL_LOOP_CHILD_SOURCE_EXACT_GRAPH_MISMATCH');
  const proposals=[];
+ // A corrupt cross-owner/source identity remains a whole-batch rejection.
+ // A genuine provider read failure is instead local to that exact source.
+ if(new Set(inspection.source_diagnostics.map(d=>d?.source_ref)).size!==jobs.length||
+    inspection.source_diagnostics.some(d=>jobs.filter(j=>j.source_ref===d?.source_ref&&
+      j.original_work_id===d.original_work_id&&j.phase===d.native_phase).length!==1))
+  return result('FINAL_LOOP_CHILD_SOURCE_MANIFEST_SCOPE_MISMATCH');
  for(const d of inspection.source_diagnostics){
   const parents=jobs.filter(j=>
    j.source_ref===d.source_ref&&j.original_work_id===d.original_work_id&&
@@ -64,6 +70,20 @@ export async function connectFinalLoopPrSourcePlanToSignedShift({
     native_phase:d.native_phase,proposed_scope_count:0,
     next_governed_action:actionFor(d.native_phase)
    }));
+   continue;
+  }
+  if(p.status==='LARGE_PR_FULL_SOURCE_QUALIFICATION_UNVERIFIED'&&
+     p.source_ref===d.source_ref&&p.read_only===true&&
+     p.source_manifest_complete===false&&p.bounded_scope_count===0&&
+     Array.isArray(p.bounded_scopes)&&p.bounded_scopes.length===0&&
+     p.parent_obligation_remains_open===true&&p.native_admission_unchanged===true&&
+     p.owner_approval_granted===false&&p.worker_claim_consumed===false&&
+     p.model_invoked===false&&p.github_write_performed===false&&
+     p.independent_review_completed===false&&p.original_job_completed===false&&
+     p.installation_authorized===false&&p.production_changed===false){
+   proposals.push(Object.freeze({source_ref:d.source_ref,
+    status:'FULL_SOURCE_MANIFEST_NOT_YET_VERIFIED',native_phase:d.native_phase,
+    proposed_scope_count:0,next_governed_action:actionFor(d.native_phase)}));
    continue;
   }
   const complete=p.source_manifest_complete===true&&

@@ -100,3 +100,27 @@ test('supervisor is integrated in authenticated owner read and the current servi
  assert.match(worker,/validSecret\(req,process\.env\)/);
  assert.doesNotMatch(worker,/reality_authorize_employee_shift_v1/);
 });
+
+test('a source-local proof failure preserves independent settlements and other qualified originals',()=>{
+ const g={...graph,jobs:graph.jobs.map((j,i)=>i===1?
+  {...j,original_kind:'UNVERIFIED_SOURCE',original_work_id:null,
+   phase:'BLOCKED_PROVIDER',independent_source_proof_verified:false,source_proof_sha256:null}:
+  i===3?{...j,original_kind:'GENUINE_UNIVERSE_CAPABILITY_ORIGINAL',
+   original_work_id:'work:'+'f'.repeat(32),phase:'PENDING_FROZEN_REPRODUCTION'}:j)};
+ const r=projectRealityAutomaticShiftSupervisor(g,mixed);
+ assert.equal(r.independently_settled_originals,2);
+ assert.equal(r.sources_awaiting_independent_source_proof,1);
+ assert.equal(r.existing_originals_to_continue,1);
+ assert.equal(r.jobs[1].next_action,'VERIFY_EXACT_SOURCE_EVIDENCE');
+ assert.equal(r.jobs[3].next_action,'USE_CURRENT_TRUSTED_WORKER_PREWAKE_AND_ATOMIC_CLAIM');
+ assert.equal(r.original_job_admission_authorized_by_triage,false);
+ assert.throws(()=>projectRealityAutomaticShiftSupervisor({...g,jobs:g.jobs.map((j,i)=>i===1?{...j,original_work_id:'work:'+'e'.repeat(32)}:j)},mixed),/SIGNED_SOURCE_GRAPH_UNTRUSTED/);
+});
+test('only unverified sources cannot be reported as all settled',()=>{
+ const g={...graph,jobs:graph.jobs.map((j,i)=>[1,3].includes(i)?{
+  ...j,original_kind:'UNVERIFIED_SOURCE',phase:'BLOCKED_PROVIDER',
+  independent_source_proof_verified:false,source_proof_sha256:null}:j)};
+ const r=projectRealityAutomaticShiftSupervisor(g,mixed);
+ assert.equal(r.next_worker_pulse_code,'AUTO_TRIAGE_2_SETTLED_2_SOURCE_PROOFS_PENDING');
+ assert.equal(r.shift_completed_by_triage,false);
+});
