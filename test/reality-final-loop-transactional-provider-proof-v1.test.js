@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {randomUUID,generateKeyPairSync} from 'node:crypto';
+import {createTransactionalProviderFixture} from './fixtures/reality-transactional-provider-v1.js';
+import {providerDigest,verifyIndependentProviderOutcome} from '../src/reality-final-loop-provider-outcome-proof-v1.js';
+import {reobserveIndependentProviderOutcome} from '../src/reality-shift-continuity-independent-review-v1.js';
+const payload='isolated authorized effect';
+const createScope=()=>({provider_id:'isolated-transactional',owner_id:randomUUID(),shift_id:randomUUID(),
+ original_work_id:'work:'+randomUUID().replaceAll('-',''),reservation_receipt_sha256:providerDigest('reservation'),
+ effect_id:randomUUID(),attempt_nonce:randomUUID(),payload_sha256:providerDigest(payload)});
+async function request(f,op,body,credential=f.credentials[op]){
+ return fetch(f.url+'/'+op,{method:'POST',headers:{authorization:'Bearer '+credential,'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(3000)});
+}
+const publish=(f,s)=>request(f,'execute',{nonce:s.attempt_nonce,payload});
+const fence=(f,s)=>request(f,'fence',{nonce:s.attempt_nonce});
+const inspect=async(f,s,challenge)=>{const r=await request(f,'inspect',{nonce:s.attempt_nonce,challenge});assert.equal(r.status,200);return r.json()};
+const review=(f,s,overrides={})=>reobserveIndependentProviderOutcome({
+ scope:s,publisherWorkerRunId:randomUUID(),reviewWorkerRunId:randomUUID(),investigationReceiptSha256:providerDigest('independent investigation reference'),
+ trustedPublicKey:f.publicKey,readProviderObservation:({challenge})=>inspect(f,s,challenge),...overrides});
+function noAuthority(result){
+ for(const k of ['execution_authorized','replay_authorized','new_attempt_authorized','original_job_completed','production_changed'])assert.equal(result[k],false,k);
+}
+async function withFixture(t,{scopes,injectFault,keyPair},fn){
+ const dir=await mkdtemp(join(tmpdir(),'reality-provider-'));
+ let f;try{f=await createTransactionalProviderFixture({databasePath:join(dir,'provider.sqlite'),scopes,injectFault,keyPair});await fn(f,join(dir,'provider.sqlite'))}
+ finally{if(f)await f.close();await rm(dir,{recursive:true,force:true})}
+}
+for(const arm of ['POST_COMMIT_DROP','PRE_COMMIT_DROP','NORMAL']){
+ test('transactional provider and existing independent reviewer: '+arm,async t=>{
+  const s=createScope(),next={...s,attempt_nonce:randomUUID()};let armed=true;
+  await withFixture(t,{scopes:[s,next],injectFault:nonce=>{if(nonce===s.attempt_nonce&&armed&&arm!=='NORMAL'){armed=false;return arm}return null}},async f=>{
+   if(arm==='NORMAL')assert.equal((await publish(f,s)).status,200);
+   else await assert.rejects(publish(f,s));
+   let observed=await review(f,s);noAuthority(observed);
+   if(arm==='PRE_COMMIT_DROP'){
+    assert.equal(observed.provider_outcome_verified,false,'open attempt is NOT nonexecution proof');
+    assert.equal(f.count(),0);
+    assert.equal((await request(f,'fence',{nonce:s.attempt_nonce},f.credentials.inspect)).status,403,'reviewer cannot fence');
+    assert.equal((await fence(f,s)).status,200);
+    observed=await review(f,s);noAuthority(observed);
+    assert.equal(observed.status,'PROVIDER_NONEXECUTION_FENCED_VERIFIED');
+    assert.equal(observed.prior_attempt_cannot_commit,true);
+    assert.equal((await publish(f,s)).status,409,'late original packet rejected');
+    // Test operator exercises fixture's second preallocated attempt ONLY.
+    // This is not an autonomous Reality decision or a runtime retry grant.
+    assert.equal((await publish(f,next)).status,200);
+    observed=await review(f,next);noAuthority(observed);
+    assert.equal(observed.status,'PROVIDER_EFFECT_COMMITTED_VERIFIED');
+    assert.equal((await review(f,s)).provider_nonexecution_verified,false,'old fence alone cannot authorize more effects');
+   }else{
+    assert.equal(observed.status,'PROVIDER_EFFECT_COMMITTED_VERIFIED');
+    assert.equal((await fence(f,s)).status,409,'committed effect cannot be tombstoned');
+    assert.equal((await publish(f,next)).status,409,'logical effect uniqueness');
+   }
+   assert.equal(f.count(),1);
+  });
+ });
+}
+test('concurrent late commit and fence have exactly one winner',async t=>{
+ const s=createScope();
+ await withFixture(t,{scopes:[s]},async f=>{
+  const [a,b]=await Promise.all([publish(f,s),fence(f,s)]);
+  assert.ok((a.status===200&&b.status===409)||(a.status===409&&b.status===200));
+  const proof=await review(f,s);noAuthority(proof);
+  assert.equal(proof.provider_outcome_verified,true);
+  assert.equal(proof.provider_nonexecution_verified,b.status===200);
+  assert.equal(f.count(),a.status===200?1:0);
+ });
+});
+test('provider evidence cannot be replayed, forged, moved to another obligation or self-reviewed',async t=>{
+ const s=createScope();
+ await withFixture(t,{scopes:[s]},async f=>{
+  assert.equal((await publish(f,s)).status,200);
+  const challenge=randomUUID(),envelope=await inspect(f,s,challenge);
+  const args={expected:s,challenge,trustedPublicKey:f.publicKey,envelope};
+  assert.equal(verifyIndependentProviderOutcome(args).provider_outcome_verified,true);
+  for(const patch of [
+   {challenge:randomUUID()},
+   {expected:{...s,original_work_id:'work:'+randomUUID().replaceAll('-','')}},
+   {expected:{...s,reservation_receipt_sha256:providerDigest('different reservation')}},
+   {trustedPublicKey:generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'})},
+   {envelope:{...envelope,receipt:{...envelope.receipt,state:'FENCED_UNCOMMITTED',effect_count:0,committed_attempt_nonce:null}}},
+   {now:Date.now()+60000}
+  ]){const r=verifyIndependentProviderOutcome({...args,...patch});assert.equal(r.provider_outcome_verified,false);noAuthority(r)}
+  const worker=randomUUID();
+  assert.equal((await review(f,s,{publisherWorkerRunId:worker,reviewWorkerRunId:worker})).provider_outcome_verified,false);
+  assert.equal((await review(f,s,{readProviderObservation:async()=>envelope})).provider_outcome_verified,false,'fresh challenges required');
+ });
+});
+test('committed and fenced evidence survive provider restart',async()=>{
+ const s=createScope(),fenced=createScope(),keyPair=generateKeyPairSync('ed25519');
+ const dir=await mkdtemp(join(tmpdir(),'reality-provider-restart-')),databasePath=join(dir,'provider.sqlite');
+ let f;
+ try{
+  f=await createTransactionalProviderFixture({databasePath,scopes:[s,fenced],keyPair});
+  assert.equal((await publish(f,s)).status,200);assert.equal((await fence(f,fenced)).status,200);
+  await f.close();f=null;
+  f=await createTransactionalProviderFixture({databasePath,scopes:[s,fenced],keyPair});
+  assert.equal((await review(f,s)).status,'PROVIDER_EFFECT_COMMITTED_VERIFIED');
+  assert.equal((await review(f,fenced)).status,'PROVIDER_NONEXECUTION_FENCED_VERIFIED');
+  assert.equal((await publish(f,fenced)).status,409);assert.equal(f.count(),1);
+ }finally{if(f)await f.close();await rm(dir,{recursive:true,force:true})}
+});
