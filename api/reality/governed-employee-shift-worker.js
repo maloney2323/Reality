@@ -592,14 +592,22 @@ export default async function handler(req,res){
       review.independent_repair_test_completed===false&&review.previous_attempt_budget_preserved===true&&
       review.new_attempt_authorized===false&&review.replay_authorized===false&&review.execution_authorized===false&&
       review.original_job_completed===false&&review.installation_authorized===false&&review.production_changed===false;
-     const status=verified?'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN':'INDEPENDENT_INVESTIGATION_REVIEW_UNVERIFIED';
+     const providerArchived=review?.status==='SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED'&&
+      review.review_event_id===governedWakeScope.event_id&&review.historical_provider_signatures_verified===true&&
+      review.provider_outcome_verified===false&&review.execution_authorized===false&&
+      review.replay_authorized===false&&review.new_attempt_authorized===false&&
+      review.original_job_completed===false&&review.production_changed===false;
+     const status=providerArchived?'SIGNED_PROVIDER_REVIEW_EVIDENCE_ARCHIVED_ORIGINAL_OPEN':
+      verified?'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN':'INDEPENDENT_INVESTIGATION_REVIEW_UNVERIFIED';
      return {safeResult:status,body:{status,independent_review_only:true,independent_review:review}};
     }],
     ['INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY',async()=>{
      workerStage='EXACT_VERIFIED_SUSPENSION_INVESTIGATION';
      const investigation=await investigateOneSignedShiftContinuityIncident({
       db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
-      suspensionEventId:governedWakeScope.event_id,fetchImpl:fetch});
+      ...(claimedEvidenceReceipt?.reserved_provider_investigation===true?
+       {reservedProviderEventId:governedWakeScope.event_id}:{suspensionEventId:governedWakeScope.event_id}),
+      fetchImpl:fetch});
      let observation={status:'SUSPENSION_INVESTIGATION_OUTCOME_UNVERIFIED',execution_authorized:false};
      if(investigation?.status==='SHIFT_CONTINUITY_INVESTIGATION_RECORDED'){
       observation=await shiftRpc(db,'reality_observe_final_loop_suspension_investigation_v1',{
