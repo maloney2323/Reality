@@ -10,7 +10,7 @@ const fail=code=>{throw Error('REALITY_CHAT_WORK_'+code)};
 const safe=status=>Object.freeze({status,model_invocation_authorized:false,
  original_job_completed:false,installation_authorized:false,
  production_changed:false,new_shift_started:false});
-function validateClaim(claim,db,env){
+function validateClaim(claim,db,env,{maintenance=false}={}){
  if(env.VERCEL_ENV!=='preview'||!db?.strictSecrets||
     !db.secretKey||db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF)
   fail('ISOLATED_WORKER_DATABASE_REQUIRED');
@@ -33,6 +33,8 @@ function validateClaim(claim,db,env){
       !Number.isSafeInteger(x.step_index))||
     new Set(claim.source_scope.map(x=>x.source_ref)).size!==
       claim.source_scope.length||
+    claim.original_job_completed===true||
+    (maintenance&&(claim.investigation_only!==true||claim.new_job_created!==false||claim.original_job_completed!==false))||
     claim.execution_authorized!==false||
     claim.installation_authorized!==false||
     claim.new_shift_started!==false||
@@ -63,6 +65,7 @@ export async function investigateAuthenticatedChatUnderExistingShift({
 }={}){
  if(typeof fetchImpl!=='function'||typeof callRpc!=='function')
   fail('TRUSTED_WORKER_TOOLS_REQUIRED');
+ let maintenanceClaim=false;
  let claimed=await callRpc(db,'reality_claim_chat_work_for_shift_v1',{},
   {fetchImpl});
  // The ordinary Chat claim requires a final-receipt warrant. When Reality
@@ -82,8 +85,9 @@ export async function investigateAuthenticatedChatUnderExistingShift({
      maintenance.production_changed===false)
    return safe('NO_PENDING_CHAT_WITH_CURRENT_OWNER_WARRANT');
   claimed=maintenance;
+  maintenanceClaim=true;
  }
- const c=validateClaim(claimed,db,env);
+ const c=validateClaim(claimed,db,env,{maintenance:maintenanceClaim});
  if(!c)return safe('NO_PENDING_CHAT_WITH_CURRENT_OWNER_WARRANT');
  let cause='MODEL_PROVIDER_OR_DIAGNOSIS_UNVERIFIED';
  try{
