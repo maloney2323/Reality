@@ -59,7 +59,13 @@ BEGIN
    OR coalesce(s->>'release_sha','')!~'^[a-f0-9]{40}$'
    OR s->>'publisher_worker_run_id'=p_worker_run_id::text
    OR s->>'investigation_worker_run_id'=p_worker_run_id::text
-   OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l WHERE l.claim_id=p_worker_run_id AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL AND l.lease_expires_at>clock_timestamp())
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+    JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+    JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
+    WHERE w.worker_run_id=p_worker_run_id AND w.owner_id=e.owner_id AND w.shift_id=e.shift_id
+     AND w.release_claim_id=e.release_continuation_claim_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+     AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+     AND l.lease_expires_at>clock_timestamp() AND r.started_at>=l.claimed_at)
    OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.worker_run_id=p_worker_run_id AND w.running_release_sha=s->>'release_sha')
    THEN RAISE EXCEPTION 'GENERIC_PROVIDER_REVIEW_SCOPE_DRIFT'; END IF;
   -- Reservation scope is frozen by the original effect reservation writer,
