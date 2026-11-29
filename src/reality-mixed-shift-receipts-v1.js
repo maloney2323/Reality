@@ -1,3 +1,4 @@
+import {isCanonicalConnectorSourceRef} from './reality-final-loop-canonical-handoff-v1.js';
 // Cross-type final-receipt projection for an already-authorized employee
 // shift. Read only. New native and PR originals coexist with the older Universe
 // original-claim ledger; an empty legacy claims table must not erase them.
@@ -27,7 +28,7 @@ export function reconcileRealityMixedShiftReceipts(shift,{
   if(step.source_ref===null&&step.state==='SOURCE_CHECKED'&&
      step.source_status==='UNASSIGNED_NO_SOURCE')continue;
   if(typeof step.source_ref!=='string'||
-    !(ISSUE.test(step.source_ref)||PR.test(step.source_ref))||
+    !(ISSUE.test(step.source_ref)||PR.test(step.source_ref)||isCanonicalConnectorSourceRef(step.source_ref))||
     !['SOURCE_CHECKED','BLOCKED_PROVIDER'].includes(step.state)||
     selected.has(step.source_ref))
    fail('SOURCE_SCOPE_MUST_BE_FROZEN_AND_UNIQUE');

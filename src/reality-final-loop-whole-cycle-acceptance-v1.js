@@ -205,7 +205,11 @@ export function evaluateRealityWholeCycleAcceptance({
  const allAccepted=reports.every(r=>r.full_cycle_accepted===true);
  // Do not quietly exclude another source selected by the original shift.
  const unadmitted=graph.jobs.filter(j=>j.original_work_id===null).length;
- return result(allAccepted&&unadmitted===0?
+ // This evaluator proves PR-review originals only. Never silently omit an
+ // admitted non-PR business or engineering original from a whole-shift verdict.
+ const unassessed=graph.jobs.filter(j=>j.original_work_id!==null&&!originals.includes(j)).length;
+ const coverageComplete=unadmitted===0&&unassessed===0&&reports.length===graph.jobs.length;
+ return result(allAccepted&&coverageComplete?
   'FULL_CYCLE_INDEPENDENT_ACCEPTANCE_PASS':
   'FULL_CYCLE_ACCEPTANCE_OPEN_WITH_EXACT_BLOCKERS',{
    owner_id:graph.owner_id,shift_id:graph.shift_id,
@@ -213,11 +217,13 @@ export function evaluateRealityWholeCycleAcceptance({
    continuity_revision:continuityReturn.revision,
    original_count:originals.length,
    unadmitted_source_count:unadmitted,
+   unassessed_original_count:unassessed,
    original_reports:Object.freeze(reports),
-   full_cycle_accepted:allAccepted&&unadmitted===0,
+   full_cycle_accepted:allAccepted&&coverageComplete,
    next_governed_action:reports.find(r=>!r.full_cycle_accepted)?
     reports.find(r=>!r.full_cycle_accepted).next_governed_action:
-    unadmitted>0?'QUALIFY_NEXT_UNADMITTED_SOURCE':'FULL_CYCLE_ACCEPTED'
+    unadmitted>0?'QUALIFY_NEXT_UNADMITTED_SOURCE':
+    unassessed>0?'VERIFY_UNASSESSED_ORIGINAL_WITH_REGISTERED_INDEPENDENT_OUTCOME_ADAPTER':'FULL_CYCLE_ACCEPTED'
   });
 }
 function continuationIsUntrusted(c){

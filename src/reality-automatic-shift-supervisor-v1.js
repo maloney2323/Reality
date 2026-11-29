@@ -1,3 +1,4 @@
+import {isCanonicalFinalLoopSourceRef,isCanonicalConnectorSourceRef} from './reality-final-loop-canonical-handoff-v1.js';
 // Pure, bounded supervisor for ONE existing owner-authorized employee shift.
 // It automates receipt reconciliation and next-work classification, not
 // source admission, capability installation, replay, or execution authority.
@@ -11,7 +12,7 @@ const fail=code=>{throw Error('REALITY_AUTOMATIC_SHIFT_SUPERVISOR_'+code)};
 const KINDS=new Set(['REAL_ENGINEERING_REPAIR_ORIGINAL',
  'REAL_PR_REVIEW_ORIGINAL','REAL_COMMIT_REFERENCE_TRIAGE_ORIGINAL',
  'GENUINE_UNIVERSE_CAPABILITY_ORIGINAL',
- 'SOURCE_REVIEW_NOT_YET_AN_EXECUTABLE_ORIGINAL','UNVERIFIED_SOURCE']);
+ 'SOURCE_REVIEW_NOT_YET_AN_EXECUTABLE_ORIGINAL','UNVERIFIED_SOURCE','REAL_REGISTERED_BUSINESS_ORIGINAL']);
 const REF=/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull)\/[1-9]\d*$/;
 const PHASE_COMPLETED=new Set(['SETTLED','SETTLED_ISOLATED']);
 const OWNER_REVIEW=new Set(['AWAITING_OWNER_APPROVAL',
@@ -47,7 +48,7 @@ export function projectRealityAutomaticShiftSupervisor(graph,mixedReceipts){
  let existingUnfinished=0,needsQualification=0,approvalPending=0,
   verificationPending=0,sourceProofPending=0;
  for(const j of graph.jobs){
-  if(!REF.test(j?.source_ref||'')||seen.has(j.source_ref)||
+  if(!isCanonicalFinalLoopSourceRef(j?.source_ref)||seen.has(j.source_ref)||
    !Number.isInteger(j.source_step_index)||
    j.source_step_index<2||j.source_step_index>5||
    !KINDS.has(j.original_kind)||
@@ -82,6 +83,14 @@ export function projectRealityAutomaticShiftSupervisor(graph,mixedReceipts){
    status='SOURCE_VALIDATED_ORIGINAL_JOB_NOT_QUALIFIED';
    next='INDEPENDENTLY_VALIDATE_DISTINCT_ORIGINAL_SCOPE';
    needsQualification++;
+  }else if(j.original_kind==='REAL_REGISTERED_BUSINESS_ORIGINAL'){
+   if(!isCanonicalConnectorSourceRef(j.source_ref)||!WORK.test(j.original_work_id||'')||
+      !['APPROVED_ONE_USE_NOT_EXECUTED','PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'].includes(j.phase))
+    fail('SIGNED_SOURCE_GRAPH_UNTRUSTED');
+   status='REGISTERED_BUSINESS_ORIGINAL_REQUIRES_CANONICAL_PROVIDER_GATE';
+   next=j.phase==='PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'?
+    'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY':'RECHECK_REGISTERED_BUSINESS_ORIGINAL_QUALIFICATION_NO_REPLAY';
+   existingUnfinished++;
   }else if(j.original_kind==='REAL_COMMIT_REFERENCE_TRIAGE_ORIGINAL'){
    status=j.phase==='EVIDENCE_VERIFIED'?
     'INDEPENDENT_COMMIT_TRIAGE_EVIDENCE_RECORDED_AWAITING_DISPOSITION':

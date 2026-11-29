@@ -199,3 +199,12 @@ test('existing event-triggered independent CI result is bound to exact canonical
     handoffs:[{...full,independent_internal_ci_verified:false}]}}}
  ])assert.equal(reconcile({...inputs,...change}),null);
 });
+
+test('an admitted non-PR original cannot be silently dropped from whole-cycle acceptance',()=>{
+ const full={...handoff,independent_internal_ci_verified:true,original_claim_admitted:true,independent_original_outcome_verified:true,universe_return_verified:true};
+ const next={status:'FINAL_LOOP_INDEPENDENT_NEXT_ACTION_EXECUTED_AND_VERIFIED',owner_id:owner,shift_id:shift,original_work_id:original,source_ref:src,continuity_root_id:root,independent_resume_receipt_verified:true};
+ const connector={source_ref:'connector:calendar:dddddddd-dddd-4ddd-8ddd-dddddddddddd',original_work_id:'work:'+'2'.repeat(32),independent_source_proof_verified:true};
+ const r=assess({...args,verifiedContinuation:next,graph:{...graph,jobs:[...graph.jobs,connector]},ownerPackets:{...packets,packets:[{...packets.packets[0],state:'APPROVED_ONCE',approved:true}]},continuityReturn:{...checkpoint,shared_continuity_guard:{...verifiedGuard,handoffs:[full]}}});
+ assert.equal(r.full_cycle_accepted,false);assert.equal(r.unassessed_original_count,1);
+ assert.equal(r.next_governed_action,'VERIFY_UNASSESSED_ORIGINAL_WITH_REGISTERED_INDEPENDENT_OUTCOME_ADAPTER');
+});

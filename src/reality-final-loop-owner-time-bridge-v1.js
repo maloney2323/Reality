@@ -6,14 +6,13 @@ import {projectRealityFinalLoopTimeHorizon}
 import {projectRealityFinalLoopExecutiveBrief}
  from './reality-final-loop-executive-brief-v1.js';
 import {verifyFinalLoopCanonicalContinuityHandoff,
- derivePendingFinalLoopSourceDecisions}
+ derivePendingFinalLoopSourceDecisions,isCanonicalFinalLoopSourceRef,hasCanonicalFinalLoopSourceEvidence}
  from './reality-final-loop-canonical-handoff-v1.js';
 export const FINAL_LOOP_OWNER_TIME_BRIDGE_VERSION=
  'reality-final-loop-owner-time-bridge-v1';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const HASH=/^sha256:[a-f0-9]{64}$/;
 const WORK=/^work:[a-f0-9]{32}$/;
-const REF=/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull)\/[1-9]\d*$/;
 const blocked=(status)=>Object.freeze({
  schema:FINAL_LOOP_OWNER_TIME_BRIDGE_VERSION,status,
  read_only:true,owner_scope_verified:false,executive:null,
@@ -53,10 +52,10 @@ export function projectOwnerFinalLoopTimeReadback({
   return blocked('FINAL_LOOP_OWNER_VERIFIED_CANONICAL_PROOF_REQUIRED');
  const seenSource=new Set(),seenWork=new Set(),decisions=[];
  for(const p of proof.jobs){
-  if(!REF.test(p?.source_ref||'')||seenSource.has(p.source_ref)||
+  if(!isCanonicalFinalLoopSourceRef(p?.source_ref)||seenSource.has(p.source_ref)||
    (p.original_work_id!=null&&!WORK.test(p.original_work_id))||
    (p.original_work_id!=null&&seenWork.has(p.original_work_id))||
-   !HASH.test(p.source_proof_sha256||'')||
+   !hasCanonicalFinalLoopSourceEvidence(p)||
    p.original_acceptance_verified!==false||
    p.authority_proof_verified!==false||
    p.capacity_proof_verified!==false||

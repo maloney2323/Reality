@@ -1,3 +1,4 @@
+import {isCanonicalFinalLoopSourceRef} from './reality-final-loop-canonical-handoff-v1.js';
 // One read-only temporal interpretation of the EXISTING Final Loop Engine.
 // Past is admitted ONLY from independent final receipts; Present from exact
 // owner-scoped lifecycle decisions; Future is preparation, never authority.
@@ -57,7 +58,7 @@ export function projectRealityFinalLoopTimeHorizon({
     engine.schema!=='reality-final-loop-signed-worker-bridge-v1'&&
     engine.schema!=='reality-final-loop-owner-readback-v1'))
   return safeUnbound(past);
- const seen=new Set();
+ const seen=new Set(),sources=new Set();
  const obligations=[];
  for(const item of engine.decisions){
   const id=item?.original_work_id;
@@ -65,9 +66,9 @@ export function projectRealityFinalLoopTimeHorizon({
    item?.decision==='REFRESH');
   const identity=sourceOnly?item?.source_ref:id;
   if((!WORK.test(id||'')&&!sourceOnly)||seen.has(identity)||
-   !DECISIONS.has(item?.decision)||
+   !DECISIONS.has(item?.decision)||sources.has(item?.source_ref)||
    typeof item?.source_ref!=='string'||
-   !/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull)\/[1-9]\d*$/.test(item.source_ref)||
+   !isCanonicalFinalLoopSourceRef(item.source_ref)||
    !/^[A-Z][A-Z0-9_]{6,130}$/.test(item.next_governed_action||'')||
    (item.source_step_index!==undefined&&
     (!Number.isInteger(item.source_step_index)||
@@ -80,7 +81,7 @@ export function projectRealityFinalLoopTimeHorizon({
    typeof item.reason!=='string'||
    item.transition_committed!==false)
     return safeUnbound(past);
-  seen.add(identity);
+  seen.add(identity);sources.add(item.source_ref);
   obligations.push(frozen({
    original_work_id:id,source_ref:item.source_ref,
    source_step_index:item.source_step_index??null,

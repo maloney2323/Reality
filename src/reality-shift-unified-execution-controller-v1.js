@@ -1,3 +1,4 @@
+import {isCanonicalFinalLoopSourceRef,isCanonicalConnectorSourceRef,hasCanonicalFinalLoopSourceEvidence} from './reality-final-loop-canonical-handoff-v1.js';
 import {projectRealityFinalLoopTimeHorizon}
  from './reality-final-loop-time-horizon-v1.js';
 // One trusted view of the WHOLE authorized Reality employee shift.
@@ -9,11 +10,10 @@ export const REALITY_UNIFIED_SHIFT_CONTROLLER_VERSION=
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^sha256:[a-f0-9]{64}$/;
 const WORK=/^work:[a-f0-9]{32}$/;
-const URL=/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull)\/[1-9]\d*$/;
 const KINDS=new Set(['REAL_ENGINEERING_REPAIR_ORIGINAL',
  'REAL_PR_REVIEW_ORIGINAL','REAL_COMMIT_REFERENCE_TRIAGE_ORIGINAL',
  'GENUINE_UNIVERSE_CAPABILITY_ORIGINAL',
- 'SOURCE_REVIEW_NOT_YET_AN_EXECUTABLE_ORIGINAL','UNVERIFIED_SOURCE']);
+ 'SOURCE_REVIEW_NOT_YET_AN_EXECUTABLE_ORIGINAL','UNVERIFIED_SOURCE','REAL_REGISTERED_BUSINESS_ORIGINAL']);
 const fail=x=>{throw Error('REALITY_UNIFIED_SHIFT_'+x)};
 
 export function assertRealityUnifiedShiftGraph(graph,{expectedShiftId=null}={}){
@@ -48,7 +48,7 @@ export function assertRealityUnifiedShiftGraph(graph,{expectedShiftId=null}={}){
  const all=graph.jobs.map(item=>{
   if(!Number.isInteger(item?.source_step_index)||
      item.source_step_index<2||item.source_step_index>5||
-     !URL.test(item.source_ref||'')||
+     !isCanonicalFinalLoopSourceRef(item.source_ref)||
      !KINDS.has(item.original_kind)||
      !['SOURCE_CHECKED','QUEUED','CLAIMED','BLOCKED_PROVIDER',
        'REPORTED','NOT_ADMITTED','SOURCE_ADMITTED','PREPARED','SETTLED',
@@ -58,7 +58,8 @@ export function assertRealityUnifiedShiftGraph(graph,{expectedShiftId=null}={}){
        'FROZEN_REPRODUCED_AWAITING_CANDIDATE',
        'PUBLISHING','EVIDENCE_VERIFIED','BLOCKED',
        'LEASED_FOR_INDEPENDENT_REPRODUCTION','AWAITING_OWNER_APPROVAL',
-       'ISOLATED_INSTALLED_PROBATION','SETTLED_ISOLATED'].includes(item.phase)||
+       'ISOLATED_INSTALLED_PROBATION','SETTLED_ISOLATED',
+       'APPROVED_ONE_USE_NOT_EXECUTED','PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'].includes(item.phase)||
      !/^[A-Z0-9_]{8,100}$/.test(item.next_governed_action||'')||
      item.capability_installation_authorized!==false||
      item.original_job_completed_by_graph!==false||
@@ -67,7 +68,7 @@ export function assertRealityUnifiedShiftGraph(graph,{expectedShiftId=null}={}){
    fail('EXACT_SOURCE_IDENTITY_OR_RESULT_UNVERIFIED');
   seenSources.add(item.source_ref);
   if(item.independent_source_proof_verified!==true){
-   if(item.original_kind!=='UNVERIFIED_SOURCE')
+   if(item.original_kind!=='UNVERIFIED_SOURCE'||!hasCanonicalFinalLoopSourceEvidence(item))
     fail('UNVERIFIED_SOURCE_CANNOT_DISPATCH');
   }else if(!SHA.test(item.source_proof_sha256||'')){
    fail('INDEPENDENT_SOURCE_PROOF_MISSING');
@@ -81,6 +82,16 @@ export function assertRealityUnifiedShiftGraph(graph,{expectedShiftId=null}={}){
            item.phase==='SOURCE_ADMITTED'){
    fail('ADMITTED_REPAIR_MUST_HAVE_ORIGINAL_ID');
   }
+  const connector=isCanonicalConnectorSourceRef(item.source_ref);
+  if(connector){
+   if(item.independent_source_proof_verified===true?
+      item.original_kind!=='REAL_REGISTERED_BUSINESS_ORIGINAL'||!WORK.test(item.original_work_id||'')||
+      !['APPROVED_ONE_USE_NOT_EXECUTED','PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'].includes(item.phase):
+      item.original_kind!=='UNVERIFIED_SOURCE'||item.phase!=='NOT_ADMITTED')
+    fail('CONNECTOR_SOURCE_OR_ORIGINAL_READBACK_INVALID');
+  }else if(item.original_kind==='REAL_REGISTERED_BUSINESS_ORIGINAL'||
+      ['APPROVED_ONE_USE_NOT_EXECUTED','PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'].includes(item.phase))
+   fail('CONNECTOR_SOURCE_OR_ORIGINAL_READBACK_INVALID');
   const is263=item.source_ref===
    'https://github.com/maloney2323/Reality/issues/263';
   // Engineering originals are not specific to historical issue #263.
@@ -115,11 +126,13 @@ export function assertRealityUnifiedShiftGraph(graph,{expectedShiftId=null}={}){
  const unverified=all.some(x=>x.independent_source_proof_verified!==true);
  // Do not infer "settled" from source checks, worker wakes or model advice.
  // Whole shift completion remains the independent DB receipt closer's job.
+ const connectorPending=all.some(x=>x.original_kind==='REAL_REGISTERED_BUSINESS_ORIGINAL');
  const next=unverified?'VERIFY_EXACT_SOURCE_EVIDENCE':
   engineeringReady?'GENERATE_AND_INDEPENDENTLY_TEST_SAME_REPAIR':
   testedNativeCandidate?'VERIFY_NATIVE_INSTALL_AND_RESUME_PATH_BEFORE_OWNER_APPROVAL':
   prReady?'CONTINUE_INDEPENDENT_PR_REVIEW':
   waiting.length?'QUALIFY_UNADMITTED_ORIGINAL_WORK':
+  connectorPending?'RECHECK_REGISTERED_BUSINESS_ORIGINAL_QUALIFICATION_NO_REPLAY':
   'RECONCILE_FINAL_INDEPENDENT_RECEIPTS';
  return Object.freeze({
   status:'UNIFIED_OWNER_JOB_CONTROL_READY',
