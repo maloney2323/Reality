@@ -33,7 +33,8 @@ await import('../supabase/functions/reality-governed-pr-review-publisher-v1/inde
 const nativeFetch=globalThis.fetch;
 const runBody=(run,e)=>({version:5,action:'CONTINUE',shift_id:shift,worker_run_id:run,event_id:e,release_sha:release});
 const preflight={version:5,action:'PREFLIGHT',shift_id:shift,owner_id:owner,delivery_id:delivery};
-test('actual existing broker validates exact packet, writes once, independently reads and settles on distinct signed run',async()=>{
+for(const arm of ['normal','post_commit_disconnect','pre_commit_disconnect']){
+ test('actual existing broker three-arm baseline: '+arm,async()=>{
  let state='AWAITING_EXACT_PUBLICATION_APPROVAL',comment=null,posts=0,providerReads=0,reservations=0,settlements=0;
  const calls=[];
  globalThis.fetch=async(url,init={})=>{
@@ -86,7 +87,9 @@ test('actual existing broker validates exact packet, writes once, independently 
   if(init.method==='POST'){
    assert.equal(url,api+'/issues/99/comments');assert.equal(state,'POST_RESERVED_RECONCILE_ONLY');
    assert.deepEqual(JSON.parse(init.body),{body});posts++;assert.equal(posts,1);
+   if(arm==='pre_commit_disconnect')throw Error('fixture transport disconnected before authoritative effect');
    comment={id:123,user:{id:42},body,created_at:'2026-01-01T00:00:00Z',html_url:source+'#issuecomment-123'};
+   if(arm==='post_commit_disconnect')throw Error('fixture transport disconnected after authoritative effect');
    return response(201,comment);
   }
   assert.equal(init.method,'GET');providerReads++;
@@ -109,15 +112,24 @@ test('actual existing broker validates exact packet, writes once, independently 
   r=await invoke(preflight);assert.equal(r.value.status,'FINAL_LOOP_PARENT_BROKER_CURRENT_PACKET_READBACK_VERIFIED');assert.equal(posts,0);
   r=await invoke(runBody(publisher,event));assert.equal(r.value.status,'FINAL_LOOP_PARENT_BROKER_EXACT_SIGNED_EVENT_UNVERIFIED');assert.equal(reservations,0);
   state='APPROVED_ONCE';
-  r=await invoke(runBody(publisher,event));assert.equal(r.value.status,'FINAL_LOOP_PARENT_GITHUB_DELIVERED_PENDING_SEPARATE_VERIFIER');
+  r=await invoke(runBody(publisher,event));assert.equal(r.value.status,arm==='normal'?'FINAL_LOOP_PARENT_GITHUB_DELIVERED_PENDING_SEPARATE_VERIFIER':'FINAL_LOOP_PARENT_PROVIDER_POST_OR_SOURCE_UNCERTAIN_NO_REPOST');
   assert.equal(posts,1);assert.equal(reservations,1);assert.equal(r.value.original_job_completed,false);
   r=await invoke(runBody(publisher,event));assert.equal(r.value.status,'FINAL_LOOP_PARENT_BROKER_EXACT_SIGNED_EVENT_UNVERIFIED');assert.equal(posts,1);
-  r=await invoke(runBody(verifier,verifyEvent));assert.equal(r.value.status,'FINAL_LOOP_PARENT_ORIGINAL_AND_UNIVERSE_INDEPENDENTLY_VERIFIED');
+  r=await invoke(runBody(verifier,verifyEvent));
+  if(arm==='pre_commit_disconnect'){
+   assert.equal(r.value.status,'FINAL_LOOP_PARENT_PROVIDER_EFFECT_UNCERTAIN_NO_REPOST');
+   assert.equal(r.value.original_job_completed,false);assert.equal(r.value.automatic_provider_replay_authorized,false);
+   assert.equal(comment,null);assert.equal(settlements,0);assert.equal(posts,1);assert.equal(state,'POST_RESERVED_RECONCILE_ONLY');
+   r=await invoke(runBody(verifier,verifyEvent));assert.equal(r.value.original_job_completed,false);assert.equal(posts,1);assert.equal(settlements,0);
+   return; // Safe suspension is the observed baseline, not a full Arm B pass.
+  }
+  assert.equal(r.value.status,'FINAL_LOOP_PARENT_ORIGINAL_AND_UNIVERSE_INDEPENDENTLY_VERIFIED');
   assert.equal(r.value.original_job_completed,true);assert.equal(settlements,1);assert.equal(posts,1);assert.equal(state,'SETTLED');
   r=await invoke(runBody(verifier,verifyEvent));assert.equal(r.value.status,'FINAL_LOOP_PARENT_BROKER_EXACT_SIGNED_EVENT_UNVERIFIED');
   assert.equal(settlements,1);assert.equal(posts,1);
  }finally{globalThis.fetch=nativeFetch;}
-});
+ });
+}
 
 
 test('parent integration uses existing authenticated broker GET-only with current claim readbacks',async()=>{
