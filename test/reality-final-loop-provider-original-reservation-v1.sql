@@ -394,3 +394,52 @@ BEGIN
  THEN RAISE EXCEPTION 'RESTORED_EXACT_PROOF_REJECTED';END IF;
 END $$;
 SELECT 'CONNECTOR_SHARED_CONTINUITY_DOMAIN_QUALIFICATION_NO_AUTHORITY_VERIFIED' AS result;
+
+
+-- Readback of the actual trigger-created incident, not a synthetic suspension.
+CREATE TABLE reality_internal.shift_continuity_independent_reviews_v1(incident_id uuid);
+DO $$
+DECLARE p record; i record; r jsonb; body jsonb; old_hash text; old_source jsonb;
+BEGIN
+ SELECT * INTO p FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE packet_id=public.fid(5);
+ SELECT * INTO i FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE source_claim_id=p.packet_id;
+ -- A terminal worker with a still-live lease is not dispatchable.
+ IF reality_internal.read_final_loop_reserved_provider_investigation_v1(
+  p.owner_id,p.shift_id,p.original_work_id,p.source_ref,public.fhash('d'),7) IS NOT NULL
+ THEN RAISE EXCEPTION 'LIVE_PUBLISHER_LEASE_ACCEPTED_FOR_INVESTIGATION';END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET lease_expires_at=clock_timestamp() WHERE claim_id=public.fid(17);
+ r:=reality_internal.read_final_loop_reserved_provider_investigation_v1(
+  p.owner_id,p.shift_id,p.original_work_id,p.source_ref,public.fhash('d'),7);
+ IF r->>'status' IS DISTINCT FROM 'EXACT_RESERVED_PROVIDER_INVESTIGATION_EVIDENCE_VERIFIED'
+ OR r->>'incident_id' IS DISTINCT FROM i.incident_id::text
+ OR r->'provider_scope' IS DISTINCT FROM p.provider_attempt_scope
+ OR r->>'provider_outcome_verified' IS DISTINCT FROM 'false'
+ OR r->>'provider_nonexecution_verified' IS DISTINCT FROM 'false'
+ OR r->>'new_attempt_authorized' IS DISTINCT FROM 'false'
+ OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR r->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to((r-'status'-'receipt_sha256')::text,'UTF8')),'hex')
+ THEN RAISE EXCEPTION 'EXACT_RESERVED_INVESTIGATION_PROOF_MISSING %',r; END IF;
+ IF reality_internal.read_final_loop_reserved_provider_investigation_v1(
+  p.owner_id,p.shift_id,p.original_work_id,p.source_ref,public.fhash('d'),8) IS NOT NULL
+ OR reality_internal.read_final_loop_reserved_provider_investigation_v1(
+  public.fid(99),p.shift_id,p.original_work_id,p.source_ref,public.fhash('d'),7) IS NOT NULL
+ THEN RAISE EXCEPTION 'WRONG_SCOPE_INVESTIGATION_PROOF_ACCEPTED';END IF;
+ old_hash:=i.evidence_sha256;old_source:=i.source_evidence;
+ -- Even a recomputed hash cannot make an unobserved outcome into a fact.
+ body:=jsonb_set(old_source,'{provider_nonexecution_verified}','true'::jsonb);
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET source_evidence=body,
+ evidence_sha256='sha256:'||encode(sha256(convert_to(body::text,'UTF8')),'hex') WHERE incident_id=i.incident_id;
+ IF reality_internal.read_final_loop_reserved_provider_investigation_v1(
+  p.owner_id,p.shift_id,p.original_work_id,p.source_ref,public.fhash('d'),7) IS NOT NULL
+ THEN RAISE EXCEPTION 'FORGED_NONEXECUTION_INCIDENT_ACCEPTED';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET source_evidence=old_source,evidence_sha256=old_hash WHERE incident_id=i.incident_id;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET phase='INVESTIGATION_CLAIMED',investigation_attempts=1 WHERE incident_id=i.incident_id;
+ IF reality_internal.read_final_loop_reserved_provider_investigation_v1(
+  p.owner_id,p.shift_id,p.original_work_id,p.source_ref,public.fhash('d'),7) IS NOT NULL
+ THEN RAISE EXCEPTION 'DUPLICATE_INVESTIGATION_ELIGIBILITY_ACCEPTED';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET phase='DETECTED',investigation_attempts=0 WHERE incident_id=i.incident_id;
+ IF reality_internal.read_final_loop_reserved_provider_investigation_v1(
+  p.owner_id,p.shift_id,p.original_work_id,p.source_ref,public.fhash('d'),7) IS DISTINCT FROM r
+ THEN RAISE EXCEPTION 'SAME_RESERVATION_INVESTIGATION_PROOF_DRIFT';END IF;
+END $$;
+SELECT 'EXACT_RESERVED_PROVIDER_INVESTIGATION_ELIGIBILITY_NO_REPLAY_VERIFIED' AS result;
