@@ -8,6 +8,7 @@ import {buildRealityProposedEmployeeRoleDiscussionContext}
 import {outputText} from './reality-riley-native-model-draft-v1.js';
 import {readFreshEmployeeInquirySource}
  from './reality-dynamic-employee-inquiry-worker-v1.js';
+import {buildObservedRecoveryContext} from './reality-evidence-driven-capability-router-v1.js';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const HASH=/^sha256:[a-f0-9]{64}$/;
 const MODEL=/^resp_[A-Za-z0-9_-]{4,160}$/;
@@ -493,6 +494,23 @@ export async function investigateOneSignedShiftContinuityIncident({
     }
    }catch{/* Unavailable readback cannot become positive source proof. */}
   }
+  // Evidence is read from the existing signed ledgers, not a guessed tool list.
+  // No new claims, executions, release activations or approvals are made here.
+  let releaseReadback=null,actionReadback=null;
+  if(guidedRecovery&&/^[a-f0-9]{40}$/.test(env.VERCEL_GIT_COMMIT_SHA||'')&&workerRunId){
+   [releaseReadback,actionReadback]=await Promise.all([
+    call(db,'reality_read_signed_worker_release_wakes_v1',{
+     p_shift_id:shiftId,p_after:new Date(Date.now()-30*60*1000).toISOString()
+    },{fetchImpl,timeoutMs:6000}).catch(()=>null),
+    call(db,'reality_read_owner_signed_shift_recovery_actions_v1',{
+     p_owner_id:claim.owner_id
+    },{fetchImpl,timeoutMs:6000}).catch(()=>null)
+   ]);
+  }
+  const observedRecoveryContext=buildObservedRecoveryContext({
+   ownerId:claim.owner_id,shiftId,incidentId:claim.incident_id,
+   runningReleaseSha:env.VERCEL_GIT_COMMIT_SHA,releaseReadback,actionReadback
+  });
   // Independent GET-only ref observation. A 404 is NOT proof no provider
   // operation was attempted or that replay is authorized. Never use the
   // assistant's GitHub credentials or infer broker-token permissions here.
@@ -622,6 +640,7 @@ export async function investigateOneSignedShiftContinuityIncident({
      independent_current_source_readback:sourceReadback,
      independent_unsettled_transition_readback:unsettledTransitionReadback,
      owner_signed_current_original_preflight:liveWorkPreflight,
+      observed_same_release_capabilities_and_incident_history:observedRecoveryContext,
      self_inquiry_questions:CONTINUITY_SELF_INQUIRY_QUESTIONS,
      known_evidence_is_not_independent_root_cause_proof:true,
      code_changes_not_authorized_by_this_claim:true,
