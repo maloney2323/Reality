@@ -20,6 +20,17 @@ CREATE TABLE reality_internal.final_loop_parent_deliveries_v1(delivery_id uuid,p
 CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,finished_at timestamptz);
 CREATE TABLE reality_internal.riley_pr_review_originals_v1(shift_id uuid,owner_id uuid,original_work_id text,source_ref text,phase text,settlement_receipt_id uuid,provider_comment_id bigint,provider_comment_url text,independent_provider_digest text);
 CREATE TABLE public.universe_events(event_id uuid,continuity_root_id uuid,worldline_id uuid,parent_event_id uuid,event_kind text,entity_type text,epistemic_status text,payload jsonb,content_hash text);
+CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
+ shift_id uuid,owner_id uuid,original_work_id text,source_ref text,condition_kind text,
+ state text,continuity_head_sha256 text,continuity_revision bigint,subscribed_receipt_sha256 text,
+ last_signaled_receipt_sha256 text,updated_at timestamptz);
+CREATE TABLE reality_internal.final_loop_resume_events_v1(
+ event_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),shift_id uuid,owner_id uuid,original_work_id text,
+ source_ref text,signal_kind text,source_receipt_sha256 text,previous_receipt_sha256 text,event_causality_sha256 text,
+ continuity_head_sha256 text,continuity_revision bigint,signal_next_action text,release_continuation_claim_id uuid,
+ parent_continuation_stage text,state text DEFAULT 'SHADOW_PENDING',observed_at timestamptz,
+ ledger_return_condition_sha256 text,governed_wake_request_id bigint,governed_wake_nonce uuid,
+ governed_wake_queued_at timestamptz,governed_wake_worker_run_id uuid,predispatch_delivery_recovery_receipt jsonb);
 CREATE TABLE reality_internal.fixture_guard(v jsonb);
 CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid) RETURNS jsonb LANGUAGE sql AS $$SELECT v FROM reality_internal.fixture_guard$$;
 CREATE FUNCTION public.reality_read_final_loop_child_recovery_v1(uuid,uuid) RETURNS jsonb LANGUAGE sql AS $$SELECT jsonb_build_object('status','FINAL_LOOP_PARENT_CHILD_ACCEPTANCE_NOT_VERIFIED','independent_service_readback_verified',false)$$;
@@ -28,7 +39,7 @@ CREATE FUNCTION public.reality_continuity_canonical_json_v1(jsonb) RETURNS text 
 DO $$
 DECLARE w text:='work:'||repeat('a',32);src text:='https://github.com/maloney2323/Reality/pull/99';
  url text:='https://github.com/maloney2323/Reality/pull/99#issuecomment-123';
- goal jsonb; outcome jsonb; g jsonb; scope jsonb; s jsonb;
+ goal jsonb; outcome jsonb; g jsonb; scope jsonb; s jsonb; fresh uuid; prior text; causal text;
 BEGIN
  scope:=jsonb_build_object('target_deployment_id','dpl_fixture','target_environment','CANONICAL_BENCHMARK_PREVIEW','exact_runtime_database_contract_verified',true,'independent_gateway_ci_verified',true,'independent_qualification_branch_verified',true,'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,'plan_fingerprint','plan','source_ref',src,'original_work_id',w,'continuity_root_id',pg_temp.id(8),'continuity_head_sha256',pg_temp.h('1'),'continuity_revision',21,'qualifier_receipt_sha256',pg_temp.h('2'));
  INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(pg_temp.id(7),'CLAIMED_ONCE','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM',pg_temp.id(2),pg_temp.id(4),clock_timestamp(),clock_timestamp()-interval '1 minute','dpl_fixture',scope,repeat('a',40));
@@ -57,6 +68,32 @@ BEGIN
  UPDATE reality_internal.final_loop_child_review_work_v1 SET phase='CLAIMED';
  IF reality_internal.read_final_loop_parent_continuation_v1(pg_temp.id(7)) IS NOT NULL THEN RAISE EXCEPTION 'MISSING_CHILD_PROOF_ALLOWED';END IF;
  UPDATE reality_internal.final_loop_child_review_work_v1 SET phase='INDEPENDENTLY_VERIFIED';
+ -- The current qualifier can legitimately change after settlement; the
+ -- historical approved review digest remains the frozen release identity.
+ UPDATE reality_internal.fixture_guard SET v=jsonb_set(v,'{obligations,0,qualifier_receipt_sha256}',to_jsonb(pg_temp.h('f')));
+ s:=reality_internal.read_final_loop_parent_continuation_v1(pg_temp.id(7));
+ IF s->>'stage' IS DISTINCT FROM 'RETURN' OR s->>'current_qualifier_receipt_sha256' IS DISTINCT FROM pg_temp.h('f')
+  OR s->>'qualifier_receipt_sha256' IS DISTINCT FROM pg_temp.h('2') THEN RAISE EXCEPTION 'REFRESHED_QUALIFIER_BLOCKED_RECEIPT_ONLY_RETURN %',s;END IF;
+ prior:=pg_temp.h('e');
+ causal:='sha256:'||encode(sha256(convert_to(pg_temp.id(2)::text||'|'||w||'|'||pg_temp.h('1')||'|21|'||prior||'|'||pg_temp.h('f'),'UTF8')),'hex');
+ INSERT INTO reality_internal.final_loop_resume_conditions_v1 VALUES(pg_temp.id(2),pg_temp.id(4),w,src,'QUALIFIER_PROOF_CHANGED','SHADOW_SIGNALED',pg_temp.h('1'),21,prior,pg_temp.h('f'),clock_timestamp());
+ INSERT INTO reality_internal.final_loop_resume_events_v1(event_id,shift_id,owner_id,original_work_id,source_ref,signal_kind,
+ source_receipt_sha256,previous_receipt_sha256,event_causality_sha256,continuity_head_sha256,continuity_revision,signal_next_action,governed_wake_request_id)
+ VALUES(pg_temp.id(19),pg_temp.id(2),pg_temp.id(4),w,src,'QUALIFIER_PROOF_CHANGED',pg_temp.h('f'),prior,causal,pg_temp.h('1'),21,'QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY',100);
+ IF reality_internal.stage_final_loop_parent_continuation_v1(pg_temp.id(7)) IS NOT NULL
+ OR (SELECT state FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=pg_temp.id(19))<>'SHADOW_PENDING'
+ THEN RAISE EXCEPTION 'DISPATCHED_OBSOLETE_SIGNAL_WRONGLY_RETIRED';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_request_id=NULL WHERE event_id=pg_temp.id(19);
+ fresh:=reality_internal.stage_final_loop_parent_continuation_v1(pg_temp.id(7));
+ IF fresh IS NULL OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.event_id=fresh
+  AND e.parent_continuation_stage='RETURN' AND e.release_continuation_claim_id=pg_temp.id(7)
+  AND e.source_receipt_sha256=pg_temp.h('2') AND e.previous_receipt_sha256=s->>'prior_receipt_sha256'
+  AND e.state='SHADOW_PENDING' AND e.governed_wake_worker_run_id IS NULL)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.event_id=pg_temp.id(19)
+  AND e.state='SHADOW_STALE' AND e.predispatch_delivery_recovery_receipt->>'no_worker_dispatched'='true'
+  AND e.predispatch_delivery_recovery_receipt->>'parent_settlement_receipt_id'=pg_temp.id(11)::text)
+ OR reality_internal.stage_final_loop_parent_continuation_v1(pg_temp.id(7)) IS NOT NULL
+ THEN RAISE EXCEPTION 'SAME_ORIGINAL_RETURN_STAGING_NOT_EXACT';END IF;
  INSERT INTO public.universe_events VALUES(pg_temp.id(17),pg_temp.id(8),pg_temp.id(8),pg_temp.id(18),'OUTCOME','reality_final_loop_verified_cross_worldline_return_v1','VERIFIED',jsonb_build_object('delivery_id',pg_temp.id(10)),'returned');
  IF reality_internal.read_final_loop_parent_continuation_v1(pg_temp.id(7)) IS NOT NULL THEN RAISE EXCEPTION 'DUPLICATE_RETURN_ALLOWED';END IF;
 END $$;
