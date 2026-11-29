@@ -41,7 +41,7 @@ export async function ownerFinalLoopParentDelivery(req,res,{
    if(!req.headers?.origin)return error(res,403,'EXACT_CHAT_ORIGIN_REQUIRED');
    originCheck(req);
   }
-  const session=await authenticate(req,res);
+  const session=await (authenticate===authenticatedChatSession?authenticatedChatSession(req,res):authenticate(req,res));
   if(!session||!UUID.test(session.user_id||''))
    return error(res,401,'FINAL_LOOP_OWNER_AUTHENTICATION_REQUIRED');
   const db=database(env);
@@ -181,4 +181,4 @@ export async function ownerFinalLoopParentDelivery(req,res,{
  }
 }
 
-export default ownerFinalLoopParentDelivery;
+export default async function handler(req,res){return ownerFinalLoopParentDelivery(req,res);}
