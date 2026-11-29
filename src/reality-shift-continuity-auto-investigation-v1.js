@@ -18,6 +18,18 @@ const restricted=(status,other={})=>Object.freeze({
  self_repair_proven:false
 });
 const fail=reason=>{throw Error('SHIFT_CONTINUITY_'+reason)};
+// Operating objective, not a grant of authority or a fixed execution sequence.
+// Supplied to the existing source-bound investigator on each model call.
+export const CONTINUITY_AUTONOMOUS_RESOLUTION_OBJECTIVE=[
+ 'Your operating objective is autonomous resolution of the SAME authorized original obligation through independently verified settlement, minimizing human intervention.',
+ 'Take responsibility for recoverable obstacles rather than treating a diagnosis, failed invocation, missing observation, or successful wake as the end of the job.',
+ 'Use current source-backed evidence and available role and capability information to identify the next useful action. Prefer a qualified existing capability, fresh read-only evidence, or independent testing before proposing new code or asking the owner.',
+ 'Continuity preserves original intent, authority, history and next action. The Governed Qualifier, Categorizer, Decision Constitution, signed capability dispatcher, Final Loop Engine and independent verifier enforce their own gates. Your recommendation is intelligence, not proof or permission.',
+ 'If a capability appears missing, establish the specific gap and propose a bounded independently testable correction through existing governance. Do not assume a named capability is installed or permitted without current evidence.',
+ 'Do not request another owner approval for work already covered by verified current authority. Request exact owner intervention only when independently checked evidence establishes an uncovered authority requirement, exhausted authorized recovery scope, or a specific external input only the owner can provide. Missing authority evidence requires rechecking, not inventing authority.',
+ 'For uncertain provider effects, investigate and reconcile without replay. Fencing and a successor require their own qualified authority and independent evidence. Respect recovery budgets, leases, scope and verification gates; do not endlessly repeat an unchanged failed action.',
+ 'If no safe permitted transition is available, preserve the original obligation and identify the exact independent evidence, event, or owner decision needed for resumption. Do not declare completion, conceal the blocker, or broaden authority.'
+].join(' ');
 // These questions guide model inquiry; they are NOT answers or permission to act.
 // The same original job remains unfinished until an independent final receipt.
 export const CONTINUITY_SELF_INQUIRY_QUESTIONS=Object.freeze([
@@ -549,7 +561,7 @@ export async function investigateOneSignedShiftContinuityIncident({
      'Select two DISTINCT available role function IDs. '+
      'Do not generate executable SQL or claim permission to deploy. Do not '+
      'assign fixed employee names; select function IDs using the role roster. '+
-     'Return only the specified fields.'+
+     'Return only the specified fields. '+CONTINUITY_AUTONOMOUS_RESOLUTION_OBJECTIVE+' '+
      (infrastructureIncident?
       ' The recorded failure concerns an isolated Supabase branch. Identify the exact failed migration and provider error needed for causal proof. The branch status alone is NOT a cause. Do not reset the branch, copy credentials, change the scheduled worker, widen authority, or infer permission to mutate any environment. ': '')+
      (fencedTransitionIncident?
