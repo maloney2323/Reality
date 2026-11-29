@@ -37,6 +37,7 @@ BEGIN
     WHERE a.worker_run_id=p_run_id AND a.owner_id=p.owner_id AND a.shift_id=p.shift_id
     AND a.operating_lane='NORMAL_SIGNED_SHIFT'
     AND a.release_claim_id::text=binding->>'release_claim_id'
+     AND a.worker_lease_id::text=binding->>'publisher_worker_lease_id'
     AND a.running_release_sha=binding->>'release_sha'
     AND a.release_receipt_sha256=binding->>'release_receipt_sha256')
   THEN CONTINUE; END IF;
@@ -230,7 +231,8 @@ BEGIN
    END IF;
   ELSIF TG_TABLE_NAME='governed_preview_shift_worker_leases_v1' THEN
    IF NEW.released_at IS NOT NULL AND OLD.released_at IS DISTINCT FROM NEW.released_at THEN
-    PERFORM reality_internal.reconcile_terminal_provider_reservation_v1(NEW.claim_id);
+    PERFORM reality_internal.reconcile_terminal_provider_reservation_v1(w.worker_run_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.worker_lease_id=NEW.claim_id;
     -- A lease-release event is the existing missed-wake recovery boundary.
     -- Never create a second scheduler or repeat a consumed claim.
     IF reality_internal.try_staged_parent_integration_recovery_v1(NULL,NULL)
