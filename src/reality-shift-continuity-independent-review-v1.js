@@ -142,9 +142,11 @@ export async function reobserveIndependentProviderOutcome({
   const read=async()=>{
    const challenge=randomUUID();
    const envelope=await readProviderObservation({attempt_nonce:scope.attempt_nonce,challenge});
-   return verifyIndependentProviderOutcome({envelope,expected:scope,challenge,trustedPublicKey});
+   const proof=verifyIndependentProviderOutcome({envelope,expected:scope,challenge,trustedPublicKey});
+   return {proof,challenge,envelope};
   };
-  const first=await read(),second=await read();
+  const firstRead=await read(),secondRead=await read();
+  const first=firstRead.proof,second=secondRead.proof;
   if(first.provider_outcome_verified!==true||second.provider_outcome_verified!==true||
     first.status!==second.status||first.provider_sequence!==second.provider_sequence||
     first.provider_effect_count!==second.provider_effect_count)
@@ -152,6 +154,9 @@ export async function reobserveIndependentProviderOutcome({
   return safe(second.status,{...second,investigation_receipt_sha256:investigationReceiptSha256,
    publisher_worker_run_id:publisherWorkerRunId,review_worker_run_id:reviewWorkerRunId,
    provider_observation_receipt_sha256s:[first.provider_receipt_sha256,second.provider_receipt_sha256],
+   // Retain the original signed bytes and challenges, not just derived flags.
+   // The canonical signed review writer must validate and persist this evidence.
+   signed_provider_observations:[firstRead,secondRead].map(({challenge,envelope})=>({challenge,envelope})),
    provider_observation_evidence_only:true});
  }catch{return withheld('PROVIDER_EVIDENCE_UNAVAILABLE');}
 }
