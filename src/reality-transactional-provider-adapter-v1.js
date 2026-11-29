@@ -39,7 +39,7 @@ export function createPinnedPreviewTransactionalProviderTransport({
 function createProviderTransport({endpoint,operation,credential,fetchImpl,remote}){
  let url;try{url=new URL(endpoint)}catch{fail('PINNED_ISOLATED_ROLE_REQUIRED')}
  const validOrigin=remote?url.protocol==='https:'&&url.port===''&&
-   /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(url.hostname)&&
+   /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:[.][a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(url.hostname)&&
    !/^[0-9.]+$/.test(url.hostname)&&!url.hostname.endsWith('.localhost')&&
    !url.hostname.endsWith('.local')&&url.hostname!=='localhost':
    url.protocol==='http:'&&url.hostname==='127.0.0.1'&&!!url.port;
