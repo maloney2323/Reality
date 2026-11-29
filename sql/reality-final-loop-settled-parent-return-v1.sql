@@ -44,7 +44,7 @@ BEGIN
  THEN RETURN NULL;END IF;
  SELECT x INTO ob FROM pg_catalog.jsonb_array_elements(g->'obligations') x
  WHERE x->>'original_work_id'=packet.parent_original_work_id AND x->>'source_ref'=packet.source_ref
- AND x->>'qualifier_receipt_sha256'=a.runtime_scope->>'qualifier_receipt_sha256'
+ AND x->>'qualifier_receipt_sha256'~'^sha256:[a-f0-9]{64}$'
  AND x->>'continuity_identity_verified'='true' AND x->>'qualifier_digest_verified'='true'
  AND x->>'source_proof_verified'='true' AND x->>'independent_original_outcome_verified'='false';
  IF NOT FOUND THEN RETURN NULL;END IF;
@@ -122,10 +122,14 @@ BEGIN
    'plan_id',plan.plan_id,'packet_id',packet.packet_id,'original_work_id',packet.parent_original_work_id,'source_ref',packet.source_ref,
    'source_manifest_sha256',packet.source_manifest_sha256,'source_head_sha',plan.source_head_sha,'acceptance_contract_sha256',packet.acceptance_contract_sha256,
    'release_claim_id',a.claim_id,'release_sha',a.release_sha,'continuity_root_id',g->>'continuity_root_id',
-   'continuity_head_sha256',g->>'continuity_head_sha256','continuity_revision',g->'revision','qualifier_receipt_sha256',a.runtime_scope->>'qualifier_receipt_sha256',
+   'continuity_head_sha256',g->>'continuity_head_sha256','continuity_revision',g->'revision','qualifier_receipt_sha256',ob->>'qualifier_receipt_sha256',
    'prior_receipt_sha256',prior,'child_receipts_sha256',children_digest,'verified_children',verified_count,
    'cross_scope_verified',true,'new_authority_granted',false,'original_job_completed',false,'production_changed',false);
  END IF;
+ -- Only a receipt-only settled RETURN may survive a changed qualifier.
+ -- Every non-settled parent execution still requires its exact release digest.
+ IF ob->>'qualifier_receipt_sha256' IS DISTINCT FROM a.runtime_scope->>'qualifier_receipt_sha256'
+ THEN RETURN NULL;END IF;
  r:=public.reality_read_final_loop_child_recovery_v1(packet.shift_id,packet.plan_id);
  IF r->>'status' IS DISTINCT FROM 'FINAL_LOOP_CANONICAL_CHILD_RECOVERY_PROOF_NOT_PARENT_SETTLEMENT'
  OR r->>'independent_service_readback_verified' IS DISTINCT FROM 'true'
