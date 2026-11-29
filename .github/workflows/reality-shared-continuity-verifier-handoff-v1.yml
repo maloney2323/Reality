@@ -268,8 +268,6 @@ jobs:
           PGDATABASE=reality_parent_pre_model_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-parent-pre-model-reconciliation-v1.sql
           createdb reality_parent_uncertainty_smoke
           PGDATABASE=reality_parent_uncertainty_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-parent-uncertainty-investigation-v1.sql
-          createdb reality_provider_review_archive_smoke
-          PGDATABASE=reality_provider_review_archive_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-provider-review-evidence-v1.sql
           createdb reality_terminal_reconciliation_smoke
           PGDATABASE=reality_terminal_reconciliation_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql
           createdb reality_terminal_projection_smoke
@@ -290,3 +288,5 @@ jobs:
           PGDATABASE=reality_maintenance_chat_smoke psql -v ON_ERROR_STOP=1 -f test/reality-maintenance-chat-operational-eligibility-smoke-v1.sql
           createdb reality_governed_chat_connection_smoke
           PGDATABASE=reality_governed_chat_connection_smoke psql -v ON_ERROR_STOP=1 -f test/reality-governed-chat-continuation-connection-smoke-v1.sql
+          createdb reality_provider_review_archive_smoke
+          PGDATABASE=reality_provider_review_archive_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-provider-review-evidence-v1.sql
