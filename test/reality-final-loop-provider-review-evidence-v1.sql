@@ -20,9 +20,9 @@ CREATE TABLE reality_internal.shift_continuity_independent_reviews_v1(
  AND frozen_source_head_sha IS NOT NULL AND frozen_source_head_sha~'^[a-f0-9]{40}$')));
 CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(incident_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,phase text,investigation_receipt_sha256 text,source_evidence jsonb);
 CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,original_work_id text,source_ref text,continuity_head_sha256 text,state text,signal_kind text,governed_wake_worker_run_id uuid,source_receipt_sha256 text,continuity_revision bigint);
-CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid PRIMARY KEY,status text,finished_at timestamptz);
-CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid,worker_key text,released_at timestamptz,lease_expires_at timestamptz);
-CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid,owner_id uuid,shift_id uuid,running_release_sha text,operating_lane text);
+CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid PRIMARY KEY,status text,finished_at timestamptz,started_at timestamptz);
+CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid,worker_key text,released_at timestamptz,lease_expires_at timestamptz,claimed_at timestamptz);
+CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid,owner_id uuid,shift_id uuid,running_release_sha text,operating_lane text,worker_lease_id uuid);
 CREATE FUNCTION public.fid(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$SELECT (lpad(n::text,8,'0')||'-1111-4111-8111-111111111111')::uuid$$;
 CREATE FUNCTION public.fhash(n text) RETURNS text LANGUAGE sql IMMUTABLE AS $$SELECT 'sha256:'||repeat(n,64)$$;
 -- Existing legacy review stays valid after the extension.
@@ -51,11 +51,11 @@ BEGIN
  scope->>'original_work_id',public.fhash('f'),public.fid(9),binding);
  INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(public.fid(9),public.fid(1),public.fid(2),scope->>'original_work_id',
  'connector:isolated-transactional:'||public.fid(3),public.fhash('f'),'SHADOW_PENDING','VERIFIED_INVESTIGATION_REVIEW',public.fid(8),public.fhash('e'),7);
- INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(public.fid(5),'FAILED',clock_timestamp()),(public.fid(8),'STARTED',NULL);
- INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(public.fid(8),'preview-governed-employee-shift-worker',NULL,clock_timestamp()+interval '3 minutes');
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(public.fid(5),'FAILED',clock_timestamp(),clock_timestamp()-interval '2 seconds'),(public.fid(8),'STARTED',NULL,clock_timestamp());
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(public.fid(18),'preview-governed-employee-shift-worker',NULL,clock_timestamp()+interval '3 minutes',clock_timestamp()-interval '1 second');
  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES
- (public.fid(5),public.fid(1),public.fid(2),repeat('a',40),'NORMAL_SIGNED_SHIFT'),
- (public.fid(8),public.fid(1),public.fid(2),repeat('a',40),'NORMAL_SIGNED_SHIFT');
+ (public.fid(5),public.fid(1),public.fid(2),repeat('a',40),'NORMAL_SIGNED_SHIFT',public.fid(15)),
+ (public.fid(8),public.fid(1),public.fid(2),repeat('a',40),'NORMAL_SIGNED_SHIFT',public.fid(18));
  SELECT jsonb_agg(jsonb_build_object('challenge',public.fid(n),'verified_at','2026-01-01T00:00:00Z',
   'envelope',jsonb_build_object('receipt',scope||jsonb_build_object('schema','reality-provider-attempt-observation-v1',
   'challenge',public.fid(n),'state','FENCED_UNCOMMITTED','effect_count',0,'sequence',1,'committed_attempt_nonce',NULL,
@@ -106,7 +106,6 @@ ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1
 ALTER TABLE reality_internal.final_loop_resume_events_v1
  ADD COLUMN previous_receipt_sha256 text, ADD COLUMN release_continuation_claim_id uuid, ADD COLUMN signal_next_action text,
  ADD COLUMN governed_wake_queued_at timestamptz;
-ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN started_at timestamptz;
 ALTER TABLE reality_internal.governed_signed_worker_release_wakes_v1 ADD COLUMN release_claim_id uuid;
 CREATE TABLE reality_internal.governed_employee_shift_worker_pulses_v1(shift_id uuid,owner_id uuid,last_worker_status text,last_worker_seen_at timestamptz);
 CREATE TABLE reality_internal.owner_business_original_effect_approvals_v1(
