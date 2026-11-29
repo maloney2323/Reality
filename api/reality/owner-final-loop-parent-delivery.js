@@ -6,8 +6,9 @@ import {privateChatConfig,authenticatedChatSession}
 import {shiftDatabase,shiftRpc}
  from '../../src/reality-governed-shift-boundary-v1.js';
 import {canonicalParentAcceptanceBoundary} from '../../src/reality-final-loop-parent-integration-worker-v1.js';
-export const maxDuration=18;
-const publicationReady=env=>env.REALITY_FINAL_LOOP_PARENT_PUBLICATION_ENABLED==='true'&&
+import {invokeExistingParentBroker} from '../../src/reality-final-loop-parent-delivery-worker-v1.js';
+export const maxDuration=35;
+const legacyPublicationReady=env=>env.REALITY_FINAL_LOOP_PARENT_PUBLICATION_ENABLED==='true'&&
  typeof (env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN)==='string'&&(env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN).length>=25;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const HASH=/^sha256:[a-f0-9]{64}$/;
@@ -55,13 +56,26 @@ export default async function handler(req,res){
      p.read_only!==true||p.publication_authorized!==false||
      !Array.isArray(p.deliveries)||p.deliveries.length>12)
     return error(res,503,'FINAL_LOOP_PARENT_OWNER_RECEIPTS_UNVERIFIED');
+   const pending=p.deliveries.filter(d=>d.status==='AWAITING_EXACT_PUBLICATION_APPROVAL');
+   let ready=legacyPublicationReady(process.env);
+   if(canonical){
+    ready=false;
+    // Only the exact pending packet may request the existing broker's
+    // read-only provider preflight. Never poll or prepare another review.
+    if(pending.length===1&&process.env.REALITY_FINAL_LOOP_PARENT_PUBLICATION_ENABLED==='true'){
+     const exact=pending[0];
+     const proof=await invokeExistingParentBroker({db,action:'PREFLIGHT',shiftId,ownerId:session.user_id,deliveryId:exact.delivery_id});
+     ready=proof?.status==='FINAL_LOOP_PARENT_BROKER_CURRENT_PACKET_READBACK_VERIFIED'&&
+      proof.publication_ready===true&&proof.source_head_sha===exact.source_head_sha&&proof.delivery_body_sha256===exact.delivery_body_sha256;
+    }
+   }
    return res.status(200).json({
     ok:true,owner_scope_verified:true,
     read_only:true,publication_authorized:false,
-    deliveries:p.deliveries,publication_ready:publicationReady(process.env)
+    deliveries:p.deliveries,publication_ready:ready
    });
   }
-  if(canonical&&!publicationReady(process.env))
+  if(canonical&&process.env.REALITY_FINAL_LOOP_PARENT_PUBLICATION_ENABLED!=='true')
    return error(res,409,'FINAL_LOOP_PARENT_PREVIEW_PUBLICATION_CAPABILITY_NOT_CONNECTED');
   if(Object.keys(req.query||{}).length)
    return error(res,400,'FINAL_LOOP_PARENT_APPROVAL_UNEXPECTED_QUERY');
@@ -93,7 +107,14 @@ export default async function handler(req,res){
      p.source_head_sha!==b.source_head_sha||
      !ref)
    return error(res,409,'FINAL_LOOP_PARENT_PUBLICATION_PACKET_STALE');
-  // Independent GET immediately before the exact owner click.
+  // Independent provider read immediately before the exact owner click.
+  // The canonical runtime uses the existing credential-holding broker.
+  if(canonical){
+   const proof=await invokeExistingParentBroker({db,action:'PREFLIGHT',shiftId,ownerId:session.user_id,deliveryId:p.delivery_id});
+   if(proof?.status!=='FINAL_LOOP_PARENT_BROKER_CURRENT_PACKET_READBACK_VERIFIED'||
+     proof.publication_ready!==true||proof.source_head_sha!==p.source_head_sha||proof.delivery_body_sha256!==p.delivery_body_sha256)
+    return error(res,409,'FINAL_LOOP_PARENT_BROKER_PREFLIGHT_UNVERIFIED');
+  }else{
   const token=process.env.REALITY_GITHUB_TOKEN||process.env.GITHUB_TOKEN;
   const response=await fetch(
    'https://api.github.com/repos/maloney2323/Reality/pulls/'+Number(ref[1]),{
@@ -113,6 +134,7 @@ export default async function handler(req,res){
      !Number.isInteger(current.changed_files)||current.changed_files<=8||
      current.changed_files>500)
    return error(res,409,'FINAL_LOOP_PARENT_SOURCE_CHANGED_REQUALIFY_REQUIRED');
+  }
   const approved=await shiftRpc(db,
    'reality_owner_approve_final_loop_parent_delivery_v1',{
     p_owner_id:session.user_id,
