@@ -160,7 +160,9 @@ async function recheck(c,{env,fetchImpl,token}){
    if(patches.has(f.filename)||f.sha!==expectedFile.blob_sha||
       f.status!==expectedFile.status||
       typeof f.patch!=='string'||!f.patch.includes('@@')||
-      f.patch.trim().length<20||f.patch.length>40000)
+      f.patch.trim().length<20||f.patch.length>40000||
+      f.patch.split('\n').filter(line=>line.startsWith('+')).length!==expectedFile.additions||
+      f.patch.split('\n').filter(line=>line.startsWith('-')).length!==expectedFile.deletions)
     invalid('FULL_INTEGRATION_PATCH_PROOF_UNAVAILABLE');
    patches.set(f.filename,{
     path:f.filename,sha:f.sha,status:f.status,patch:f.patch
