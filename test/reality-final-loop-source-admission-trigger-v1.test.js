@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {routeQualifiedSourceAdmissionTrigger as route} from '../src/reality-governed-auto-trigger-v1.0.js';
+import {routeQualifiedSourceAdmissionTrigger as route,parseFinalLoopGovernedWake,verifyCanonicalGovernedWakeDelivery} from '../src/reality-governed-auto-trigger-v1.0.js';
 import {advanceQualifiedLargeParentAdmission as advance} from '../src/reality-final-loop-pr-source-handoff-v1.js';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const hash=x=>'sha256:'+x.repeat(64);
@@ -41,4 +41,18 @@ test('registered admission adapter rejects unclaimed or stale events before prov
  const result=await advance(args);assert.equal(result.original_admitted,true);assert.equal(result.execution_authorized,false);assert.equal(reads,1);assert.equal(writes,1);
  const ambiguous=await advance({...args,call:async()=>{throw Error('transport lost')}});
  assert.equal(ambiguous.original_admitted,null);assert.equal(ambiguous.automatic_retry_permitted,false);
+});
+
+test('source admission is a distinct signed event, never a START or ordinary RESUME',()=>{
+ const headers={'x-reality-governed-owner-id':owner,'x-reality-governed-shift-id':shift,
+  'x-reality-governed-plan-fingerprint':graph.plan_fingerprint,'x-reality-governed-event-id':plan,
+  'x-reality-governed-wake-nonce':id(8),'x-reality-governed-wake-kind':'SOURCE_ADMISSION','x-reality-governed-release-sha':release.release_sha};
+ const scope=parseFinalLoopGovernedWake(headers);
+ const e={...env,REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID:owner,REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID:shift};
+ assert.equal(verifyCanonicalGovernedWakeDelivery(scope,e),true);
+ assert.equal(verifyCanonicalGovernedWakeDelivery(scope,{...e,REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED:'false'}),false);
+ assert.equal(verifyCanonicalGovernedWakeDelivery(scope,{...e,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'}),false);
+ assert.equal(verifyCanonicalGovernedWakeDelivery({...scope,kind:'RESUME'},e),false);
+ assert.equal(verifyCanonicalGovernedWakeDelivery({...scope,event_id:shift},e),false);
+ assert.equal(verifyCanonicalGovernedWakeDelivery({...scope,release_sha:'f'.repeat(40)},e),false);
 });

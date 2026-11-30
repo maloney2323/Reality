@@ -22,6 +22,7 @@ CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(sh uui
  SELECT jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',s.owner_id,'shift_id',s.shift_id,
  'continuity_root_id','00000000-0000-4000-8000-000000000010','continuity_head_sha256','sha256:'||repeat('e',64),'revision',3,
  'first_signal_anchor_verified',true,'worldline_parent_links_verified',true,'shift_scope_authority_event_present',true,
+ 'frozen_shift_scope_sha256','sha256:'||repeat('9',64),'read_only',true,'no_new_executable_authority',true,'original_job_completed',false,
  'unverified_handoffs',0,'execution_authorized',false,'production_changed',false,
  'obligations',jsonb_build_array(jsonb_build_object('source_ref',t.source_ref,'original_work_id',null,'status','SOURCE_NOT_ADMITTED',
  'source_proof_verified',true,'continuity_identity_verified',true,'execution_permitted_by_handoff',false)))
@@ -47,7 +48,56 @@ UPDATE reality_internal.governed_worker_release_approvals_v1 a SET runtime_scope
  'source_plan_id',p.plan_id,'source_plan_digest_sha256',p.database_plan_digest_sha256,'source_proof_sha256',p.source_proof_sha256,
  'capability_key','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','owner_id',p.owner_id,'shift_id',p.shift_id,'original_work_id',null,'continuity_root_id',fid(10),'continuity_head_sha256',fhash('e'),'continuity_revision',3,'source_head_sha',p.source_head_sha)
  FROM reality_internal.final_loop_pr_source_plans_v1 p WHERE p.plan_id=fid(7);
+-- Disposable broker fixture: the actual transport functions use a fake pg_net
+-- endpoint, with no real secrets or network effects.
+CREATE SCHEMA vault;
+CREATE SCHEMA net;
+CREATE TABLE vault.decrypted_secrets(name text,decrypted_secret text);
+INSERT INTO vault.decrypted_secrets VALUES
+ ('reality_riley_preview_worker_token_20261107',repeat('a',64)),
+ ('reality_riley_preview_vercel_bypass_20261107','fixture-only-bypass');
+CREATE TABLE net.fake_requests(id bigint GENERATED ALWAYS AS IDENTITY,target text,headers jsonb);
+CREATE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds integer)
+ RETURNS bigint LANGUAGE sql AS 'INSERT INTO net.fake_requests(target,headers) VALUES(url,headers) RETURNING id';
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1
+ ADD COLUMN request_id uuid, ADD COLUMN scheduled_alias text,
+ ADD COLUMN provider_alias_observed_at timestamptz, ADD COLUMN provider_alias_observed_deployment_id text,
+ ADD COLUMN claimed_at timestamptz;
+ALTER TABLE reality_internal.governed_preview_shift_worker_leases_v1 ADD COLUMN next_wake_at timestamptz;
+CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid,owner_id uuid,shift_id uuid,original_work_id text,source_ref text,
+ signal_kind text,source_receipt_sha256 text,previous_receipt_sha256 text,continuity_head_sha256 text,
+ continuity_revision bigint,signal_next_action text,ledger_return_condition_sha256 text,release_continuation_claim_id uuid,
+ parent_continuation_stage text,governed_wake_worker_run_id uuid,state text);
+CREATE FUNCTION public.reality_read_current_final_loop_proof_envelope_v1(sh uuid) RETURNS jsonb LANGUAGE sql AS $proof$
+ SELECT jsonb_build_object('status','FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING',
+ 'owner_id',s.owner_id,'shift_id',s.shift_id,'plan_fingerprint',s.plan_fingerprint,
+ 'continuity_root_id','00000000-0000-4000-8000-000000000010','continuity_head_sha256','sha256:'||repeat('e',64),
+ 'revision',3,'frozen_shift_scope_sha256','sha256:'||repeat('9',64))
+ FROM reality_internal.governed_employee_shifts_v1 s WHERE s.shift_id=sh
+$proof$;
+CREATE FUNCTION public.reality_read_governed_worker_release_schedule_v1(bigint) RETURNS jsonb LANGUAGE sql AS $schedule$
+ SELECT jsonb_build_object('status','GOVERNED_RELEASE_CRON_SCHEDULE_READ_ONLY',
+ 'host','reality-signed-worker-maloney2323-5310s-projects.vercel.app','active',true,'credential_values_exposed',false,
+ 'method','POST','endpoint_path','/api/reality/governed-employee-shift-worker','read_only',true)
+$schedule$;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET request_id=fid(13),
+ scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app',claimed_at=clock_timestamp()-interval '1 minute',
+ runtime_scope=runtime_scope||jsonb_build_object(
+ 'scheduled_alias','reality-signed-worker-maloney2323-5310s-projects.vercel.app',
+ 'runtime_database_project_ref','hvkfreoagbrphwghjajw','qualification_database_project_ref','abcdefghijklmnopqrst',
+ 'target_deployment_id','dpl_fixture0001','runtime_same_shift_verified',true,
+ 'independent_qualification_branch_verified',true,'independent_gateway_ci_verified',true,
+ 'child_execution_enabled',false,'parent_delivery_enabled',false,'cron_job_id',1,'gateway_ci_run_id',2);
+\ir ../sql/reality-final-loop-source-admission-release-scope-v1.sql
+\ir ../sql/reality-final-loop-source-admission-claim-v1.sql
+\ir ../sql/reality-final-loop-source-admission-broker-v1.sql
+CREATE TRIGGER fixture_existing_alias_observed AFTER UPDATE OF provider_alias_observed_at ON reality_internal.governed_worker_release_approvals_v1
+ FOR EACH ROW WHEN (OLD.provider_alias_observed_at IS NULL AND NEW.provider_alias_observed_at IS NOT NULL)
+ EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+CREATE TRIGGER fixture_existing_lease_release AFTER UPDATE OF released_at ON reality_internal.governed_preview_shift_worker_leases_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
 GRANT SELECT ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+GRANT UPDATE ON reality_internal.governed_worker_release_approvals_v1 TO service_role;
 GRANT EXECUTE ON FUNCTION public.fid(int),public.fhash(text) TO service_role;
 SET ROLE service_role;
 DO $$DECLARE p jsonb;r jsonb;BEGIN
@@ -74,18 +124,57 @@ DO $DECLARE p jsonb;r jsonb;BEGIN
  THEN RAISE EXCEPTION 'UNCLAIMED_SOURCE_EVENT_BYPASSED: %',r;END IF;
 END$;
 RESET ROLE;
--- Fixture-only broker evidence, not proof of the actual emitter.
-UPDATE reality_internal.governed_worker_release_approvals_v1
- SET source_admission_event_id=fid(7),source_admission_nonce=fid(11),
- source_admission_network_request_id=1,source_admission_queued_at=now()-interval '10 seconds',
- source_admission_worker_run_id=fid(4),source_admission_worker_lease_id=fid(12);
+-- The active lease must prevent delivery even after alias observation.
 SET ROLE service_role;
-DO $DECLARE p jsonb;r jsonb;BEGIN
+DO $$DECLARE r jsonb; s jsonb;BEGIN
+ SELECT runtime_scope INTO STRICT s FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id=fid(6);
+ IF reality_internal.canonical_worker_release_scope_current_v1(fid(2),fid(1),'reality-signed-worker-maloney2323-5310s-projects.vercel.app',s) IS DISTINCT FROM true
+ THEN RAISE EXCEPTION 'CANONICAL_SOURCE_RELEASE_SCOPE_NOT_QUALIFIED';END IF;
+ r:=public.reality_record_review_release_alias_observation_v1(fid(2),fid(1),repeat('a',40),'fixture-release','reality-signed-worker-maloney2323-5310s-projects.vercel.app','dpl_fixture0001');
+ IF r->>'status' IS DISTINCT FROM 'SOURCE_ADMISSION_RELEASE_ALIAS_OBSERVED_GOVERNED_TRIGGER_NOTIFIED'
+ OR r->>'wake_queued' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'ALIAS_OBSERVATION_OR_SINGLEFLIGHT_FAILED: %',r;END IF;
+END$$;
+RESET ROLE;
+-- Existing lease-release trigger must drain the exact persisted event once.
+UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET lease_expires_at=clock_timestamp()-interval '1 second',released_at=clock_timestamp() WHERE claim_id=fid(5);
+DO $$DECLARE x record;BEGIN
+ SELECT * INTO STRICT x FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id=fid(6);
+ IF x.source_admission_event_id IS DISTINCT FROM fid(7) OR x.source_admission_nonce IS NULL
+ OR x.source_admission_network_request_id IS NULL
+ OR (SELECT count(*) FROM net.fake_requests WHERE headers->>'x-reality-governed-wake-kind'='SOURCE_ADMISSION'
+ AND headers->>'x-reality-governed-event-id'=fid(7)::text
+ AND headers->>'x-reality-governed-wake-nonce'=x.source_admission_nonce::text)<>1
+ THEN RAISE EXCEPTION 'SOURCE_ADMISSION_BROKER_TRANSPORT_NOT_QUEUED';END IF;
+ IF reality_internal.notify_final_loop_governed_trigger_v1(fid(1)) IS NOT NULL
+ OR (SELECT count(*) FROM net.fake_requests)<>1 THEN RAISE EXCEPTION 'SOURCE_ADMISSION_DUPLICATE_TRANSPORT';END IF;
+END$$;
+-- Start the fixture receiver after the broker's persisted queue time.
+UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=null,claimed_at=clock_timestamp(),lease_expires_at=clock_timestamp()+interval '2 minutes' WHERE claim_id=fid(5);
+UPDATE reality_internal.signed_worker_actual_runs_v1 SET started_at=clock_timestamp() WHERE run_id=fid(4);
+SET ROLE service_role;
+DO $$DECLARE r jsonb; nonce uuid;BEGIN
+ SELECT source_admission_nonce INTO STRICT nonce FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id=fid(6);
+ r:=public.reality_claim_canonical_governed_wake_v1(fid(2),fid(1),fhash('a'),fid(7),fid(11),'SOURCE_ADMISSION',repeat('a',40),fid(4),fid(5));
+ IF r->>'status' IS DISTINCT FROM 'SOURCE_ADMISSION_EVENT_NOT_CLAIMED_NO_REPLAY' THEN RAISE EXCEPTION 'FOREIGN_NONCE_BYPASSED: %',r;END IF;
+ r:=public.reality_claim_canonical_governed_wake_v1(fid(2),fid(1),fhash('a'),fid(7),nonce,'SOURCE_ADMISSION',repeat('a',40),fid(4),fid(12));
+ IF r->>'status' IS DISTINCT FROM 'SOURCE_ADMISSION_EVENT_NOT_CLAIMED_NO_REPLAY' THEN RAISE EXCEPTION 'FOREIGN_LEASE_BYPASSED: %',r;END IF;
+ r:=public.reality_claim_canonical_governed_wake_v1(fid(2),fid(1),fhash('a'),fid(7),nonce,'SOURCE_ADMISSION',repeat('a',40),fid(4),fid(5));
+ IF r->>'status' IS DISTINCT FROM 'EXACT_SOURCE_ADMISSION_EVENT_CLAIMED' OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR r->>'source_plan_id' IS DISTINCT FROM fid(7)::text OR r->>'original_work_id' IS NOT NULL THEN RAISE EXCEPTION 'EXACT_CLAIM_FAILED: %',r;END IF;
+ r:=public.reality_claim_canonical_governed_wake_v1(fid(2),fid(1),fhash('a'),fid(7),nonce,'SOURCE_ADMISSION',repeat('a',40),fid(4),fid(5));
+ IF r->>'status' IS DISTINCT FROM 'SOURCE_ADMISSION_EVENT_NOT_CLAIMED_NO_REPLAY' THEN RAISE EXCEPTION 'DUPLICATE_NONCE_CLAIM';END IF;
+END$$;
+RESET ROLE;
+-- Deliberately corrupt the fixture lease witness and ensure the final writer
+-- independently rejects it even after the broker consumed the event.
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET source_admission_worker_lease_id=fid(12);
+SET ROLE service_role;
+DO $$DECLARE p jsonb;r jsonb;BEGIN
  SELECT source_plan INTO STRICT p FROM reality_internal.final_loop_pr_source_plans_v1 WHERE plan_id=fid(7);
  r:=public.reality_admit_qualified_large_pr_parent_v1(fid(7),fid(4),p);
  IF r->>'status' IS DISTINCT FROM 'LARGE_PARENT_REGISTERED_SIGNED_ADMISSION_CAPABILITY_REQUIRED'
  THEN RAISE EXCEPTION 'FOREIGN_SOURCE_EVENT_LEASE_BYPASSED: %',r;END IF;
-END$;
+END$$;
 RESET ROLE;
 UPDATE reality_internal.governed_worker_release_approvals_v1 SET source_admission_worker_lease_id=fid(5);
 UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=jsonb_set(runtime_scope,'{continuity_revision}','2');
