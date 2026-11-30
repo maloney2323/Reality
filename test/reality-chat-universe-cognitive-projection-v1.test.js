@@ -137,3 +137,30 @@ test('Chat cognition sees actual registered adapters without inferring live read
  }
  assert.equal(result.cognition_context.capability_registration_is_not_execution_authority,true);
 });
+
+
+test('canonical Chat lineage records one exact saved pair and never promotes it to truth',async()=>{
+ const {recordPublishedConversationSignalLineage}=await import('../src/reality-continuity-spine-runtime-v0.1.js');
+ const rows=[];
+ const requestId='11111111-1111-4111-8111-111111111111',
+ conversationId='22222222-2222-4222-8222-222222222222',
+ sourceRef='supabase:reality_chat_messages:33333333-3333-4333-8333-333333333333',
+ assistantRef='supabase:reality_chat_messages:44444444-4444-4444-8444-444444444444',
+ userText='This is a possible future, not a fact.',answer='That is a hypothesis.';
+ const input={scopedRoot:world,conversationId,requestId,sourceRef,assistantRef,userText,answer,
+  exactReadback:{status:'AUTHENTICATED_EXACT_REQUEST_RLS_READBACK',conversation_id:conversationId,request_id:requestId,
+   messages:[{role:'user',request_id:requestId,source_ref:sourceRef,text:userText},
+    {role:'assistant',request_id:requestId,source_ref:assistantRef,text:answer}]},
+  persistence:{reconstruct:async()=>rows,appendEvent:async node=>{
+   rows.push({...node,provenance:{...node.provenance,continuity_spine:{
+    prior_lineage_hash:node.prior_lineage_hash,transformation_receipt_id:node.transformation_receipt_id}}});
+  }}};
+ const result=await recordPublishedConversationSignalLineage(input);
+ assert.equal(result.readback_verified,true);assert.equal(rows.length,1);
+ assert.equal(rows[0].epistemic_status,'UNVERIFIED');assert.equal(rows[0].payload.external_truth_verified,false);
+ assert.equal(rows[0].payload.execution_authorized,false);
+ assert.equal((await recordPublishedConversationSignalLineage(input)).status,'CONVERSATIONAL_LINEAGE_ALREADY_RECORDED');
+ assert.equal(rows.length,1);
+ await assert.rejects(()=>recordPublishedConversationSignalLineage({...input,answer:'forged'}),/CONVERSATIONAL_SIGNAL_LINEAGE_UNVERIFIED/);
+ assert.equal(rows.length,1);
+});

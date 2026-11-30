@@ -42,7 +42,7 @@ import {resolvePrivateChatContinuity} from '../../src/reality-private-chat-conti
 import {isPublicResearchRequest,publishedReferencesForChat} from '../../src/reality-chat-research-bridge-v1.js';
 import {assertFinalChatPublicationProof,summarizeOutputClaimAssessment,recordReadOnlyOutputClaimAssessment,requiresSourceRenderedOperationalReply}
  from '../../src/reality-final-chat-publication-proof-v0.1.js';
-import {startContinuityRuntime} from '../../src/reality-continuity-spine-runtime-v0.1.js';
+import {startContinuityRuntime,recordPublishedConversationSignalLineage} from '../../src/reality-continuity-spine-runtime-v0.1.js';
 import {buildGovernedChatSignal} from '../../src/reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {appendAuthenticatedUserGoalCommand,projectAuthoritativeUserGoals,
  compareAuthenticatedGoalSnapshots} from '../../src/reality-authoritative-user-goal-ledger-v0.1.js';
@@ -395,6 +395,23 @@ export default async function handler(req,res){
     if(isolated)publication=await publishPrivateConversationReply(session,{
      conversationId,requestId,sourceRef:recordedUser.source_ref,text:advisory.answer,db:isolated});
    }catch(e){if(Number(e?.status)!==503)throw e;}
+   // Preserve one compact lineage event for the exact saved exchange
+   // using the SAME existing canonical Spine. Never withhold an already
+   // committed ordinary reply if the separate lineage read is unavailable.
+   let conversationLineage={status:'CONVERSATIONAL_LINEAGE_UNAVAILABLE',readback_verified:false};
+   if(publication&&isolated?.strictSecrets&&isolated.url===session.config.url&&
+      process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED==='true'&&Date.now()-chatStartedAt<54000){
+    try{
+     const deadline=AbortSignal.timeout(3000);
+     const boundedFetch=(url,options={})=>fetch(url,{...options,signal:options.signal?
+       AbortSignal.any([deadline,options.signal]):deadline});
+     const exactReadback=await readPrivateChatRequest(session,{conversationId,requestId},{fetchImpl:boundedFetch});
+     conversationLineage=await recordPublishedConversationSignalLineage({
+      scopedRoot,conversationId,requestId,sourceRef:recordedUser.source_ref,
+      assistantRef:publication.source_ref,userText:text,answer:advisory.answer,exactReadback,
+      persistence:createUniversePostgresPersistence({...isolated,fetchImpl:boundedFetch})});
+    }catch{/* Separate lineage may be unavailable or uncertain; no replay. */}
+   }
    // The exact committed INSERT receipt is the save acknowledgement.
    // A failed write is not called saved; the current request remains recoverable.
    return res.status(200).json({ok:true,conversation_id:conversationId,answer:advisory.answer,
@@ -405,7 +422,8 @@ export default async function handler(req,res){
      coverage:history.history_status,recovered_messages:history.messages.length,
      older_messages_may_be_missing:history.older_missing,
      goal_publication_atomicity:publication?'CONVERSATIONAL_EXACT_REQUEST_ATOMIC_INSERT':'UNAVAILABLE',
-     reply_recovery_requires_exact_saved_request:!publication},
+     reply_recovery_requires_exact_saved_request:!publication,
+     conversational_signal_lineage:conversationLineage},
     reliability:{chat_lane:'PROPORTIONAL_READ_ONLY',transient_answer_not_a_receipt:!publication,
      canonical_epistemic_state:{status:'NOT_ASSERTED_FOR_READ_ONLY_CHAT'},
      output_claim_assessment:advisory.output_claim_assessment,

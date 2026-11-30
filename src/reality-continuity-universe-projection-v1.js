@@ -90,6 +90,16 @@ export function projectCanonicalContinuityIntoUniverse({
    event_kind:event.event_kind,
    event_type:sourceType,
    epistemic_kind:epistemic,
+   // Exact saved exchanges are lineage, not independent facts. Only hashes
+   // and source references are projected; no quarantined model text.
+   conversational_signal_lineage:sourceType==='AUTHENTICATED_CONVERSATIONAL_SIGNAL_LINEAGE'&&
+    epistemic==='UNVERIFIED'&&event.payload?.semantic_accuracy_verified===false&&
+    event.payload?.execution_authorized===false?{
+     user_source_ref:event.payload.user_source_ref,
+     assistant_source_ref:event.payload.assistant_source_ref,
+     input_digest:event.payload.input_signal?.raw_content_digest,
+     return_digest:event.payload.return_signal?.raw_content_digest,
+     semantic_accuracy_verified:false}:null,
    // These are derived read-only facts, NOT new authority or outcome receipts.
    independently_verified_internal_repair:
     verifiedMaintenanceType==='INTERNAL_MAINTENANCE_REPAIR_INDEPENDENTLY_VERIFIED',
