@@ -108,6 +108,9 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   });
  const gatewayId=Number(env.REALITY_SIGNED_WORKER_RELEASE_GATEWAY_CI_RUN_ID);
  const gatewayPath=env.REALITY_SIGNED_WORKER_RELEASE_GATEWAY_CI_WORKFLOW_PATH;
+ const admissionId=Number(env.REALITY_SIGNED_WORKER_RELEASE_ADMISSION_CI_RUN_ID);
+ const admissionPath='.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml';
+ const admissionName='Reality shared Continuity and independent verifier handoff acceptance';
  if(canonical&&(
   env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF!==dbProject||
   env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==dbProject||
@@ -130,7 +133,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   !UUID.test(direction.continuity_root_id||'')||!Number.isSafeInteger(direction.continuity_revision)||direction.continuity_revision<1||
   !/^sha256:[a-f0-9]{64}$/.test(direction.plan_fingerprint||'')||
   !/^sha256:[a-f0-9]{64}$/.test(direction.continuity_head_sha256||'')||
-  (admission?(!validSourceAdmissionScope({...direction,capability_key:cap})||env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED!=='true'||brokerCI):
+  (admission?(!validSourceAdmissionScope({...direction,capability_key:cap})||env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED!=='true'||
+   direction.next_qualified_action!==cap||!Number.isSafeInteger(admissionId)||admissionId<1||admissionId===ciId||admissionId===gatewayId):
    (!/^sha256:[a-f0-9]{64}$/.test(direction.qualifier_receipt_sha256||'')||!/^work:[a-f0-9]{32}$/.test(direction.original_work_id||'')))||
   !/^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(direction.source_ref||'')))
   return safe('CANONICAL_RUNTIME_SAME_SHIFT_OR_GATEWAY_CONFIG_NOT_VERIFIED');
@@ -167,8 +171,11 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    original_work_id:direction.original_work_id,source_ref:direction.source_ref,
    continuity_root_id:direction.continuity_root_id,continuity_revision:direction.continuity_revision,
    continuity_head_sha256:direction.continuity_head_sha256,plan_fingerprint:direction.plan_fingerprint,
-   qualifier_receipt_sha256:direction.qualifier_receipt_sha256,release_ref:branch,release_sha:sha,
-   lifecycle_run_id:ciId,gateway_run_id:gatewayId};
+   ...(admission?{source_plan_id:direction.source_plan_id,source_head_sha:direction.source_head_sha,
+    source_proof_sha256:direction.source_proof_sha256,source_manifest_sha256:direction.source_manifest_sha256,
+    source_plan_digest_sha256:direction.source_plan_digest_sha256,admission_run_id:admissionId}:
+    {qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
+   release_ref:branch,release_sha:sha,lifecycle_run_id:ciId,gateway_run_id:gatewayId};
   try{
    const r=await fetchImpl(db.url.replace(/\/$/,'')+'/functions/v1/reality-signed-maintenance-repair-source-broker-v1',{
     method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(25000),
@@ -180,7 +187,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
     brokerRead.installation_authorized!==false||brokerRead.original_job_completed!==false||
     brokerRead.production_changed!==false||!brokerRead.scope||
     Object.keys(scope).some(k=>brokerRead.scope[k]!==scope[k])||
-    brokerRead.lifecycle?.repository?.full_name!==repo||brokerRead.gateway?.repository?.full_name!==repo)
+    brokerRead.lifecycle?.repository?.full_name!==repo||brokerRead.gateway?.repository?.full_name!==repo||
+    (admission&&brokerRead.admission?.repository?.full_name!==repo))
     return safe('EXISTING_GOVERNED_BROKER_EVIDENCE_UNVERIFIED');
   }catch{return safe('EXISTING_GOVERNED_BROKER_READBACK_BLOCKED')}
  }
@@ -217,6 +225,16 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    gateway.name!=='Reality — Isolated governed OpenAI gateway proof'||gateway.path!==gatewayPath||
    gateway.status!=='completed'||gateway.conclusion!=='success'||!['push','pull_request'].includes(gateway.event))
    return safe('INDEPENDENT_GATEWAY_CI_NOT_PASSED',identityFailure('GITHUB_GATEWAY_CI_READ',gateway,[...(gateway?.head_sha!==sha?['release_sha']:[]),...(gateway?.head_branch!==branch?['release_ref']:[]),...(gateway?.id!==gatewayId||gateway?.name!=='Reality — Isolated governed OpenAI gateway proof'||gateway?.path!==gatewayPath?['ci_identity']:[]),...(gateway?.status!=='completed'||gateway?.conclusion!=='success'||!['push','pull_request'].includes(gateway?.event)?['ci_result']:[])]));
+ }
+ let admissionCI=null;
+ if(canonical&&admission){
+  try{admissionCI=brokerCI?brokerRead.admission:await getJson(fetchImpl,githubBase+'/actions/runs/'+admissionId,githubToken,'GITHUB_ADMISSION_CI_READ')}
+  catch(error){return safe('INDEPENDENT_ADMISSION_CI_READ_UNAVAILABLE',providerFailure(error));}
+  if((publicCI&&!publicRunMatches(admissionCI,repo,publicIdentity))||
+   admissionCI?.repository?.full_name!==repo||admissionCI.id!==admissionId||admissionCI.head_sha!==sha||
+   admissionCI.head_branch!==branch||admissionCI.name!==admissionName||admissionCI.path!==admissionPath||
+   admissionCI.status!=='completed'||admissionCI.conclusion!=='success'||!['push','pull_request'].includes(admissionCI.event))
+   return safe('INDEPENDENT_SOURCE_ADMISSION_CI_NOT_PASSED');
  }
  let d;
  try{
@@ -264,6 +282,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const providerProof=digest([repo,sha,branch,ci.id,ci.path,ci.status,ci.conclusion,d.id,d.project?.id??d.projectId,verifiedVercelDeploymentReadiness(d),d.target??null,
   ...(transport?[transport.isolated_deployment_id,transport.independent_transport_proof_sha256]:[]),
   ...(canonical?[gateway.id,gateway.path,gateway.status,gateway.conclusion]:[]),
+  ...(admissionCI?[admissionCI.id,admissionCI.path,admissionCI.status,admissionCI.conclusion]:[]),
   ...(publicCI?['PUBLIC_ONLY',publicIdentity.id]:[])]);
  const isolationProof=digest([exact[0].project_ref,exact[0].parent_project_ref,exact[0].is_default,exact[0].status,
   exact[0].preview_project_status,dbProject]);
@@ -272,7 +291,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   qualification_database_project_ref:isolated,original_work_id:direction.original_work_id,source_ref:direction.source_ref,
   ...(admission?{source_plan_id:direction.source_plan_id,source_head_sha:direction.source_head_sha,
    source_proof_sha256:direction.source_proof_sha256,source_manifest_sha256:direction.source_manifest_sha256,
-   source_plan_digest_sha256:direction.source_plan_digest_sha256}:{qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
+   source_plan_digest_sha256:direction.source_plan_digest_sha256,admission_ci_run_id:admissionId,
+   independent_admission_ci_verified:true}:{qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
   plan_fingerprint:direction.plan_fingerprint,
   continuity_root_id:direction.continuity_root_id,continuity_head_sha256:direction.continuity_head_sha256,
   continuity_revision:direction.continuity_revision,cron_job_id:direction.cron_job_id,gateway_ci_run_id:gatewayId,

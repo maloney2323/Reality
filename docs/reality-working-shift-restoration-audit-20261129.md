@@ -50,3 +50,7 @@ Added SOURCE_ADMISSION to the existing canonical broker, using the existing rele
 
 ## Source admission broker fixture
 Corrected the earlier fixture delimiter failure. The existing alias-observation and lease-release trigger now route the source-bound event without attempting original-bound staging. The PostgreSQL fixture loads the actual candidate release scope, broker, event claim and atomic admission functions; fake pg_net captures the delivery, then tests an active lease, one queue, duplicate queue, foreign nonce/lease, exact claim, duplicate claim, stale Continuity and atomic admission. It does not establish live provider delivery or a full original settlement. No new authority. The earlier branch's PostgreSQL test failed before reaching these assertions; this commit must receive independent green CI.
+
+
+## Admission release CI evidence
+Fixed the remaining single-dollar fixture delimiter in 5f5a709. The source-bound release must independently verify the exact shared Continuity/PostgreSQL acceptance workflow alongside lifecycle and gateway workflows. The existing read-only CI broker recognizes a pre-original source scope, and rechecks it before and after provider reads. No fabricated original ID, new authority, installation or live acceptance. Full original execution, autonomous recovery and settlement remain unproven.

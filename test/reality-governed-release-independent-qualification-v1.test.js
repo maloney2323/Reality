@@ -174,6 +174,32 @@ test('canonical benchmark qualification is a distinct topology, requires same cu
  tampered=true;assert.equal((await br()).status,'EXISTING_GOVERNED_BROKER_EVIDENCE_UNVERIFIED');
  tampered=false;blockedBroker=true;assert.equal((await br()).status,'EXISTING_GOVERNED_BROKER_READBACK_BLOCKED');
  assert.equal(brokerCalls,3);
+ const admissionCap='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
+ const ad={...direction,original_work_id:null,next_qualified_action:admissionCap,
+  source_plan_id:shift,source_head_sha:'b'.repeat(40),source_proof_sha256:'sha256:'+'a'.repeat(64),
+  source_manifest_sha256:'sha256:'+'b'.repeat(64),source_plan_digest_sha256:'sha256:'+'c'.repeat(64)};
+ const ae={...be,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:admissionCap,
+  REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED:'true',REALITY_SIGNED_WORKER_RELEASE_ADMISSION_CI_RUN_ID:'2006'};
+ let admissionConclusion='failure';
+ const af=async(url,init)=>{
+  if(!String(url).includes('/functions/v1/'))return fetchImpl(url,init);
+  const scope=JSON.parse(init.body);
+  assert.equal(scope.original_work_id,null);assert.equal(scope.source_plan_id,shift);
+  assert.equal(scope.admission_run_id,2006);assert.equal(Object.hasOwn(scope,'qualifier_receipt_sha256'),false);
+  const mk=(id,name,path,conclusion='success')=>({id,head_sha:sha,head_branch:branch,name,path,status:'completed',conclusion,event:'push',repository:{full_name:'org/repo'}});
+  return {ok:true,json:async()=>({status:'RELEASE_CI_BROKER_EXACT_READBACK',provider_read_observed:true,
+   credential_values_exposed:false,source_read_only:true,installation_authorized:false,original_job_completed:false,production_changed:false,
+   scope,lifecycle:mk(2004,'Reality Final Loop Engine lifecycle acceptance','.github/workflows/reality-final-loop-engine-v1-ci.yml'),
+   gateway:mk(2005,'Reality — Isolated governed OpenAI gateway proof',brokerPath),
+   admission:mk(2006,'Reality shared Continuity and independent verifier handoff acceptance','.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml',admissionConclusion)})};
+ };
+ const ar=()=>run({env:ae,direction:ad,db:bd,fetchImpl:af});
+ assert.equal((await ar()).status,'INDEPENDENT_SOURCE_ADMISSION_CI_NOT_PASSED');
+ admissionConclusion='success';
+ const qualifiedAdmission=await ar();
+ assert.equal(qualifiedAdmission.status,'QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY');
+ assert.equal(qualifiedAdmission.candidate.runtime_scope.admission_ci_run_id,2006);
+ assert.equal(qualifiedAdmission.candidate.runtime_scope.original_work_id,null);
  const rejected=()=>run({fetchImpl:async(url,init)=>String(url).endsWith('/2004')?
   {ok:false,status:401}:fetchImpl(url,init)});
  const blocked=await rejected(),checkpoint=blocked.connection_recovery_checkpoint;

@@ -16,6 +16,9 @@ BEGIN
   OR coalesce(p_scope->>'qualification_database_project_ref','') !~ '^[a-z0-9]{20}$'
   OR p_scope->>'runtime_database_project_ref'=p_scope->>'qualification_database_project_ref'
   OR p_scope->>'runtime_database_project_ref' IS DISTINCT FROM 'hvkfreoagbrphwghjajw'
+  OR (admission AND (p_scope->>'independent_admission_ci_verified' IS DISTINCT FROM 'true'
+   OR coalesce(p_scope->>'admission_ci_run_id','') !~ '^[1-9][0-9]{0,17}$'
+   OR p_scope->>'admission_ci_run_id'=p_scope->>'gateway_ci_run_id'))
   OR (NOT admission AND coalesce(p_scope->>'original_work_id','') !~ '^work:[a-f0-9]{32}$')
   OR coalesce(p_scope->>'source_ref','') !~ '^https://github[.]com/maloney2323/Reality/(issues|pull)/[1-9][0-9]*$'
   OR (NOT admission AND coalesce(p_scope->>'qualifier_receipt_sha256','') !~ '^sha256:[a-f0-9]{64}$')

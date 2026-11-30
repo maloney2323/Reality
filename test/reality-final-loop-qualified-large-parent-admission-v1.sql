@@ -87,7 +87,8 @@ UPDATE reality_internal.governed_worker_release_approvals_v1 SET request_id=fid(
  'runtime_database_project_ref','hvkfreoagbrphwghjajw','qualification_database_project_ref','abcdefghijklmnopqrst',
  'target_deployment_id','dpl_fixture0001','runtime_same_shift_verified',true,
  'independent_qualification_branch_verified',true,'independent_gateway_ci_verified',true,
- 'child_execution_enabled',false,'parent_delivery_enabled',false,'cron_job_id',1,'gateway_ci_run_id',2);
+ 'child_execution_enabled',false,'parent_delivery_enabled',false,'cron_job_id',1,'gateway_ci_run_id',2,
+ 'admission_ci_run_id',3,'independent_admission_ci_verified',true);
 \ir ../sql/reality-final-loop-source-admission-release-scope-v1.sql
 \ir ../sql/reality-final-loop-source-admission-claim-v1.sql
 \ir ../sql/reality-final-loop-source-admission-broker-v1.sql

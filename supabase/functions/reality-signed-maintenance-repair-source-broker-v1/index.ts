@@ -36,6 +36,7 @@ async function rpc(c:{url:string,key:string},name:string,args:Record<string,unkn
   'reality_read_current_final_loop_proof_envelope_v1',
   'reality_read_final_loop_terminal_technical_context_v1',
   'reality_read_final_loop_shared_continuity_guard_v1',
+  'reality_read_final_loop_pr_source_plans_v1',
   'reality_read_signed_maintenance_repair_source_scope_v1',
   'reality_read_signed_maintenance_frozen_test_draft_scope_v1',
   'reality_read_signed_existing_maintenance_case_ci_scope_v1',
@@ -546,11 +547,18 @@ async function verifiedTarget(c:{url:string,key:string,github:string},b:any){
 // Read-only release evidence through the existing protected broker.
 // No generic URL, new credential, provider write or authority grant.
 async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
- const keys='continuity_head_sha256,continuity_revision,continuity_root_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,qualifier_receipt_sha256,release_ref,release_sha,shift_id,source_ref';
+ const admission=b.original_work_id===null;
+ const keys=admission?
+  'admission_run_id,continuity_head_sha256,continuity_revision,continuity_root_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,release_ref,release_sha,shift_id,source_head_sha,source_manifest_sha256,source_plan_digest_sha256,source_plan_id,source_proof_sha256,source_ref':
+  'continuity_head_sha256,continuity_revision,continuity_root_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,qualifier_receipt_sha256,release_ref,release_sha,shift_id,source_ref';
  if(Object.keys(b).sort().join(',')!==keys||
   !UUID.test(b.owner_id||'')||!UUID.test(b.shift_id||'')||!UUID.test(b.continuity_root_id||'')||
-  !/^work:[a-f0-9]{32}$/.test(b.original_work_id||'')||
-  !HASH.test(b.continuity_head_sha256||'')||!HASH.test(b.plan_fingerprint||'')||!HASH.test(b.qualifier_receipt_sha256||'')||
+  (admission?(!UUID.test(b.source_plan_id||'')||!SHA.test(b.source_head_sha||'')||
+   !HASH.test(b.source_proof_sha256||'')||!HASH.test(b.source_manifest_sha256||'')||!HASH.test(b.source_plan_digest_sha256||'')||
+   !Number.isSafeInteger(b.admission_run_id)||b.admission_run_id<1||b.admission_run_id===b.lifecycle_run_id||b.admission_run_id===b.gateway_run_id||
+   !/^https:\/\/github[.]com\/maloney2323\/Reality\/pull\/[1-9][0-9]*$/.test(b.source_ref||'')):
+   (!/^work:[a-f0-9]{32}$/.test(b.original_work_id||'')||!HASH.test(b.qualifier_receipt_sha256||'')))||
+  !HASH.test(b.continuity_head_sha256||'')||!HASH.test(b.plan_fingerprint||'')||
   !Number.isSafeInteger(b.continuity_revision)||b.continuity_revision<1||
   !SHA.test(b.release_sha||'')||!(/^[A-Za-z0-9][A-Za-z0-9/_-]{3,145}$/).test(b.release_ref||'')||
   !/^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(b.source_ref||'')||
@@ -562,14 +570,31 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
   const g=await rpc(c,'reality_read_final_loop_shared_continuity_guard_v1',{p_shift_id:b.shift_id});
   const jobs=Array.isArray(p.jobs)?p.jobs.filter((j:any)=>j.original_work_id===b.original_work_id&&j.source_ref===b.source_ref):[];
   const hs=Array.isArray(g.obligations)?g.obligations.filter((j:any)=>j.original_work_id===b.original_work_id&&j.source_ref===b.source_ref):[];
-  return p.status==='FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING'&&
+  const common=p.status==='FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING'&&
    p.read_only===true&&p.independent_owner_scope_verified===true&&g.status==='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'&&
    p.owner_id===b.owner_id&&g.owner_id===b.owner_id&&p.shift_id===b.shift_id&&g.shift_id===b.shift_id&&
    p.plan_fingerprint===b.plan_fingerprint&&p.continuity_root_id===b.continuity_root_id&&g.continuity_root_id===b.continuity_root_id&&
    p.continuity_head_sha256===b.continuity_head_sha256&&g.continuity_head_sha256===b.continuity_head_sha256&&
    p.revision===b.continuity_revision&&g.revision===b.continuity_revision&&
-   jobs.length===1&&jobs[0].independent_source_proof_verified===true&&
-   hs.length===1&&hs[0].qualifier_digest_verified===true&&hs[0].continuity_identity_verified===true&&
+   jobs.length===1&&jobs[0].independent_source_proof_verified===true&&hs.length===1;
+  if(!common)return false;
+  if(admission){
+   const staged=await rpc(c,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:b.shift_id});
+   const plans=Array.isArray(staged.plans)?staged.plans.filter((x:any)=>x.plan_id===b.source_plan_id&&x.source_ref===b.source_ref):[];
+   return p.execution_authorized===false&&p.production_changed===false&&g.read_only===true&&g.execution_authorized===false&&
+    g.production_changed===false&&g.first_signal_anchor_verified===true&&g.worldline_parent_links_verified===true&&
+    g.shift_scope_authority_event_present===true&&g.unverified_handoffs===0&&
+    jobs[0].phase==='NOT_ADMITTED'&&jobs[0].source_proof_sha256===b.source_proof_sha256&&
+    hs[0].status==='SOURCE_NOT_ADMITTED'&&hs[0].source_proof_verified===true&&
+    hs[0].continuity_identity_verified===true&&hs[0].execution_permitted_by_handoff===false&&
+    staged.status==='FINAL_LOOP_PROPOSED_SOURCE_PLANS_NOT_EXECUTABLE'&&staged.owner_id===b.owner_id&&
+    staged.shift_id===b.shift_id&&staged.plan_fingerprint===b.plan_fingerprint&&staged.read_only===true&&staged.execution_authorized===false&&
+    plans.length===1&&plans[0].parent_original_work_id===null&&plans[0].parent_source_phase==='NOT_ADMITTED'&&
+    plans[0].source_head_sha===b.source_head_sha&&plans[0].source_manifest_sha256===b.source_manifest_sha256&&
+    plans[0].source_plan_digest_sha256===b.source_plan_digest_sha256&&
+    plans[0].state==='PROPOSED_SOURCE_PLAN_AWAITING_INDEPENDENT_ADMISSION';
+  }
+  return hs[0].qualifier_digest_verified===true&&hs[0].continuity_identity_verified===true&&
    hs[0].independent_original_outcome_verified===false&&hs[0].qualifier_receipt_sha256===b.qualifier_receipt_sha256;
  }
  if(!await scopeCurrent())return response(409,'RELEASE_CI_BROKER_CURRENT_AUTHORITY_UNVERIFIED');
@@ -577,11 +602,12 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
  const paths=['.github/workflows/reality-final-loop-engine-v1-ci.yml','.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml'];
  const names=['Reality Final Loop Engine lifecycle acceptance','Reality — Isolated governed OpenAI gateway proof'];
  const ids=[b.lifecycle_run_id,b.gateway_run_id];
+ if(admission){ids.push(b.admission_run_id);paths.push('.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml');names.push('Reality shared Continuity and independent verifier handoff acceptance');}
  const runs=[];
  for(let i=0;i<ids.length;i++){
   let r:any;
   try{r=await github(c,'/actions/runs/'+ids[i])}
-  catch{return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',{failed_operation:i===0?'GITHUB_LIFECYCLE_CI_READ':'GITHUB_GATEWAY_CI_READ'})}
+  catch{return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',{failed_operation:i===0?'GITHUB_LIFECYCLE_CI_READ':i===1?'GITHUB_GATEWAY_CI_READ':'GITHUB_ADMISSION_CI_READ'})}
   if(r.id!==ids[i]||r.head_sha!==b.release_sha||r.head_branch!==b.release_ref||
    r.repository?.full_name!==repo||r.name!==names[i]||r.path!==paths[i]||
    r.status!=='completed'||r.conclusion!=='success'||!['push','pull_request'].includes(r.event))
@@ -590,7 +616,7 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
    status:r.status,conclusion:r.conclusion,event:r.event,repository:{full_name:repo}});
  }
  if(!await scopeCurrent())return response(409,'RELEASE_CI_BROKER_CONTINUITY_CHANGED');
- return response(200,'RELEASE_CI_BROKER_EXACT_READBACK',{scope:b,lifecycle:runs[0],gateway:runs[1],
+ return response(200,'RELEASE_CI_BROKER_EXACT_READBACK',{scope:b,lifecycle:runs[0],gateway:runs[1],...(admission?{admission:runs[2]}:{}),
   provider_read_observed:true,credential_values_exposed:false});
 }
 // Exact signed terminal evidence transport. The existing verifier, not this
