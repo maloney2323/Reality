@@ -740,6 +740,13 @@ export default async function handler(req,res){
   });
   const result=await runLiveIntelligenceOrchestration({
    message:text,requestedBy:session.user_id,
+   // Server closure, not client context: reuse the exact current observations
+   // and the runtime's existing verified Spine read, with no extra DB call.
+   rehydrateOwnerUniverse:({history,rootId,worldlineId})=>{
+    if(rootId!==interfaceSpine.continuity_root_id||worldlineId!==interfaceSpine.worldline_id)
+     fail('CHAT_UNIVERSE_REENTRY_SCOPE_MISMATCH',503);
+    return universe.observe({continuityHistory:history,currentObservations:ownerCurrentUniverseObservations,reconciledOriginals});
+   },
    // The signed-in user's current request can permit read-only public search;
    // model text cannot authorize installation, worker execution or any account action.
    publicResearchEnabled:isPublicResearchRequest(text),

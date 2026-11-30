@@ -3,6 +3,7 @@
 import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry}
  from './reality-chat-universe-cognitive-projection-v1.js';
 import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
+import {buildRealityCapabilityOperatingContext} from './reality-capability-operating-context-v1.js';
 import {orderContinuityHistory} from './reality-continuous-reliability-v0.1.js';
 import {inspectFinalChatSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {recordPublishedConversationSignalLineage} from './reality-continuity-spine-runtime-v0.1.js';
@@ -171,6 +172,9 @@ function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
   execution_authorized:false,capability_improvement_measured:false});
 }
 export const Universe=freeze({
+ // The gateway receives Reality's foundation-owned capability description;
+ // this does not prove runtime readiness or grant operational authority.
+ modelCapabilityContext:buildRealityCapabilityOperatingContext,
  projectFinalLoopProviderReviewTransition,
  projectEmployeeSourceExperience,
  boundedRegisteredCapabilityCheckpoint,selectClaimedEvidenceCapability,selectEngineeringDispatchScope,

@@ -1,6 +1,6 @@
 import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
 import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
-import {buildRealityCapabilityOperatingContext} from './reality-capability-operating-context-v1.js';
+import {Universe} from './reality-universe-interface-v1.js';
 import {publishedReferencesForChat,containsPrivateResearchCue} from './reality-chat-research-bridge-v1.js';
 import {currentAuthenticatedQuestion,releaseCurrentTurnAnswer} from './reality-current-turn-release-v1.js';
 
@@ -89,7 +89,7 @@ export function buildModelInput({ governedSignal, systemContext = null } = {}) {
       ...(systemContext && typeof systemContext === 'object' &&
           !Array.isArray(systemContext) ? clone(systemContext) : {}),
       // Trusted foundation-owned playbook; caller cannot impersonate it.
-      reality_capability_operating_context:buildRealityCapabilityOperatingContext(),
+      reality_capability_operating_context:Universe.modelCapabilityContext(),
     },
     authority: {
       granted: false,

@@ -225,3 +225,16 @@ test('unified interface validates scoped read envelopes, historical boundaries a
  assert.equal(past.capability_manifest.length,0);
  assert.equal(view.universe_envelope.epistemic_frame[0].status,'PROPOSED');
 });
+
+
+test('full owner cognition refreshes one Universe projection from existing runtime Spine read before model calls',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const api=read('api/reality/personal-chat.js'),live=read('src/reality-live-intelligence-orchestration-v0.1.js');
+ assert.match(api,/rehydrateOwnerUniverse:\(\{history,rootId,worldlineId\}\)=>\{/);
+ assert.match(api,/rootId!==interfaceSpine.continuity_root_id\|\|worldlineId!==interfaceSpine.worldline_id/);
+ assert.match(live,/rehydrateOwnerUniverse\(\{history:priorGoalContinuityHistory,/);
+ assert.match(live,/universe_cognitive_state:unifiedOwnerProjection.cognition_context/);
+ assert.match(live,/entries:unifiedOwnerProjection.observations/);
+ assert.match(live,/canonicalSpineUniverse=!unifiedOwnerProjection&&continuityRuntime/);
+ assert.match(read('src/reality-model-gateway-v0.1.js'),/Universe.modelCapabilityContext\(\)/);
+});

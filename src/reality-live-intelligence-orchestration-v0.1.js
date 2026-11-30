@@ -166,6 +166,9 @@ export async function runLiveIntelligenceOrchestration({
   // This parameter is supplied ONLY by a trusted server-side history adapter.
   // Client-provided systemContext cannot impersonate authenticated past turns.
   verifiedConversationTurns = null,
+  // Trusted authenticated owner route supplies a scoped Universe reader.
+  // Never derive a callback or scope from model/client text.
+  rehydrateOwnerUniverse = null,
   // Trusted server-only opt-in; never inferred from model statements.
   publicResearchEnabled = false,
   // Server-controlled model effort; browser text cannot override governance.
@@ -320,7 +323,40 @@ export async function runLiveIntelligenceOrchestration({
   // The same hash-verified, root-bound Spine used for goal reconciliation
   // becomes the next Universe read model. This includes prior recorded
   // outcomes and learning, but never promotes a model claim to truth.
-  const canonicalSpineUniverse=continuityRuntime?.enabled?
+  const unifiedOwnerProjection=continuityRuntime?.enabled&&
+    systemContext?.canonical_continuity_is_universe_source===true&&
+    typeof rehydrateOwnerUniverse==='function'?
+    rehydrateOwnerUniverse({history:priorGoalContinuityHistory,
+     rootId:continuityRuntime.spine.continuity_root_id,
+     worldlineId:continuityRuntime.spine.worldline_id}):null;
+  if(unifiedOwnerProjection){
+   const lens=unifiedOwnerProjection.universe_envelope?.lens_scope;
+   if(unifiedOwnerProjection.status!=='EXISTING_UNIVERSE_PROJECTION_FOR_OWNER_CHAT'||
+    lens?.continuity_root_id!==continuityRuntime.spine.continuity_root_id||
+    lens?.worldline_id!==continuityRuntime.spine.worldline_id||
+    lens?.world_id!==systemContext.world_id||
+    unifiedOwnerProjection.universe_envelope.execution_authorized!==false||
+    unifiedOwnerProjection.authority_granted!==false||
+    !Array.isArray(unifiedOwnerProjection.observations)||
+    unifiedOwnerProjection.durable_continuity?.verified_history_event_count===null||
+    !Number.isSafeInteger(unifiedOwnerProjection.durable_continuity?.verified_history_event_count))
+    throw Error('UNIVERSE_OWNER_REENTRY_PROJECTION_INVALID');
+   // One refreshed Universe projection supplies BOTH the structured cognitive
+   // state and model evidence window. Do not merge the stale current-only
+   // projection back into it or reconstruct a second history for cognition.
+   systemContext={...systemContext,
+    universe_cognitive_state:unifiedOwnerProjection.cognition_context,
+    universe_cognitive_state_id:unifiedOwnerProjection.state_id,
+    connected_world_observations:unifiedOwnerProjection.observations};
+   universeContext=Object.freeze({...universeContext,
+    status:'VERIFIED_CANONICAL_SPINE_UNIVERSE_REENTRY',
+    canonical_source:'HASH_VERIFIED_CONTINUITY_SPINE_OWNER_SCOPE',
+    canonical_continuity_event_count:unifiedOwnerProjection.durable_continuity.verified_history_event_count,
+    count:unifiedOwnerProjection.observations.length,entries:unifiedOwnerProjection.observations});
+   persistedContinuity=buildContinuityRehydration({continuityRootId:explicitContinuityRootId,
+    entries:universeContext.entries,trigger:'CURRENT_REQUEST'});
+  }
+  const canonicalSpineUniverse=!unifiedOwnerProjection&&continuityRuntime?.enabled?
     projectCanonicalContinuityIntoUniverse({
      history:priorGoalContinuityHistory,
      rootId:continuityRuntime.spine.continuity_root_id,
