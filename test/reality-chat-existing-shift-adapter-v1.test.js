@@ -252,3 +252,12 @@ test('natural-language signed intent is recoverable by exact read-only source wi
  await assert.rejects(()=>readSignedExistingShiftWakeStatus({...natural,env,dbFactory:()=>db,
  callRpc:async()=>({...receipt,owner_id:requestId})}),/CHAT_WORK_EXISTING_SHIFT_READBACK_UNVERIFIED/);
 });
+
+
+test('existing Chat timeline can restore the durable intent without reporting worker execution',()=>{
+ const js=readFileSync(new URL('../reality-chat-direct-work-handoff-v1.js',import.meta.url),'utf8');
+ assert.match(js,/possibleShiftIntent\(m\.text\)/);
+ assert.match(js,/CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED/);
+ assert.match(js,/Durable continuation intent recorded \(not execution\)/);
+ assert.match(js,/Awaiting governed qualification and independent worker delivery/);
+});

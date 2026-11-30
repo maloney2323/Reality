@@ -157,14 +157,16 @@
    const displayedSteps=isExistingShift?[
     'Authenticated owner instruction saved',
     'Existing active shift warrant and maintenance scope verified',
-    'Existing signed worker wake enqueued (not execution)',
+    result.intent_recorded===true?
+     'Durable continuation intent recorded (not execution)':
+     'Existing signed worker wake enqueued (not execution)',
     'Independent signed worker run and original failure evidence',
     'Independent repair, original resumption and final receipts'
    ]:steps;
    for(let i=0;i<displayedSteps.length;i++){
     const row=document.createElement('div');
     let mark=isExistingShift?
-     (i<3&&result.wake_enqueued===true?'✓':'○'):
+     (i<3&&(result.wake_enqueued===true||result.intent_recorded===true)?'✓':'○'):
      (i<4&&idx>=i?'✓':'○');
     if(!isExistingShift&&i===4&&verifiedComplete)mark='✓';
     row.textContent=mark+' '+displayedSteps[i];
@@ -335,6 +337,10 @@
  function explain(result){
   const id=WORK.test(result.original_work_id||'')?
    result.original_work_id:null;
+  if(result.status==='CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED')
+   return 'EXISTING SHIFT INTENT RECORDED · '+String(result.shift_id||'')+
+    '. The exact saved instruction is bound to the existing authorized shift. '+
+    'Awaiting governed qualification and independent worker delivery; no execution or completion is claimed.';
   if(result.status==='CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED')
    return 'SIGNED EXISTING SHIFT HANDOFF VERIFIED · '+String(result.shift_id||'')+
     ' · Network request '+String(result.network_request_id||'')+
@@ -614,10 +620,14 @@
   const signedShiftCommand=text=>
    /^(?:reality\s*[,.:]?\s*)?(?:please\s+)?(?:continue|resume|run|finish|execute)\s+.{0,140}(?:shift|existing|original)/i.test(text)&&
    !/\b(?:install|deploy|production|approve)\b/i.test(text);
+  // This broad hint chooses a READ ONLY status query, never authority or
+  // execution. The server binds the actual persisted receipt to the source.
+  const possibleShiftIntent=text=>signedShiftCommand(text)||
+   /\b(?:existing|authorized|active|current)\s+(?:(?:authorized|existing|maintenance|employee)\s+){0,2}shift\b/i.test(text);
   const recent=x.messages.filter(m=>m?.role==='user'&&
    UUID.test(m.request_id||'')&&SOURCE.test(m.source_ref||'')&&
    typeof m.text==='string'&&
-   (signedShiftCommand(m.text)||
+   (possibleShiftIntent(m.text)||
     /\b(?:build|implement|code|repair|fix|develop|upgrade|generate)\b/i.test(m.text)))
    .sort((a,b)=>Date.parse(b.created_at||'')-Date.parse(a.created_at||''))
    .slice(0,4);
@@ -629,14 +639,16 @@
      request_id:m.request_id,source_ref:m.source_ref};
     if(lastRestored===key(ref.conversation_id,ref.request_id)&&activeRef?.request_id===ref.request_id)
      return;
-    const existingShift=signedShiftCommand(m.text);
-    const result=await call(existingShift?
+    const existingShift=signedShiftCommand(m.text)||possibleShiftIntent(m.text);
+    let result=await call(existingShift?
      'READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS':
      'READ_SIGNED_NEW_DEVELOPMENT_STATUS',ref);
-    if(!((existingShift&&result.status===
-      'CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED')||
-      (!existingShift&&result.status===
-      'CHAT_WORK_NEW_DEVELOPMENT_STATUS_READBACK')))
+    if(existingShift&&result.status==='CHAT_EXISTING_SHIFT_NO_WAKE_RECEIPT'&&
+       !signedShiftCommand(m.text))
+     result=await call('READ_SIGNED_NEW_DEVELOPMENT_STATUS',ref);
+    if(!['CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED',
+      'CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED',
+      'CHAT_WORK_NEW_DEVELOPMENT_STATUS_READBACK'].includes(result.status))
      continue;
     lastRestored=key(ref.conversation_id,ref.request_id);
     showCheckedResult(result,ref);
