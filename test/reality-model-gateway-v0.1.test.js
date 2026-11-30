@@ -219,3 +219,35 @@ test('optional public research gives the model a choice without claiming a searc
  assert.equal(payload.tool_choice,'auto');assert.deepEqual(payload.tools,[{type:'web_search',search_context_size:'low'}]);
  assert.equal(result.answer,'An ordinary answer.');assert.equal(result.execution_authorized,false);
 });
+
+
+test('shared gateway expands only selected current Universe handles; no raw dump or effects',async()=>{
+ const requests=[];
+ const entry={source_ref:'reality:receipt:fixture',summary:'Previous independent receipt',epistemic_status:'VERIFIED',detail:'unique-full-payload'};
+ const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',universeHandleAccess:true,
+  systemContext:{universe_context_entries:[entry,{summary:'Future objective',detail:'unselected-full-payload'}]},
+  fetchImpl:async(_url,options)=>{
+   const payload=JSON.parse(options.body);requests.push(payload);
+   if(requests.length===1)return {ok:true,json:async()=>({id:'resp_handles_1',status:'completed',output:[{type:'function_call',name:'resolve_universe_handles',call_id:'call_one',arguments:JSON.stringify({handles:['u1']})}]})};
+   return {ok:true,json:async()=>({id:'resp_handles_2',status:'completed',output_text:'I inspected the existing receipt.'})};
+  }});
+ assert.equal(requests.length,2);assert.equal(requests[0].tool_choice,'auto');
+ assert.equal(requests[0].store,false);assert.doesNotMatch(JSON.stringify(requests[0]),/unique-full-payload|unselected-full-payload/);
+ assert.match(JSON.stringify(requests[1].input.at(-1)),/unique-full-payload/);
+ assert.doesNotMatch(JSON.stringify(requests[1]),/unselected-full-payload/);
+ assert.equal(requests[1].tool_choice,'none');assert.equal(result.universe_handle_access.resolved,1);
+ assert.equal(result.execution_authorized,false);
+});
+test('unknown and foreign Universe handles cannot be expanded',async()=>{
+ let calls=0;
+ await assert.rejects(()=>invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',universeHandleAccess:true,
+  systemContext:{universe_context_entries:[{summary:'local'}]},
+  fetchImpl:async()=>{calls++;return {ok:true,json:async()=>({status:'completed',output:[{type:'function_call',name:'resolve_universe_handles',call_id:'call_x',arguments:'{"handles":["foreign"]}'}]})}}}),/UNIVERSE_HANDLE_NOT_IN_CURRENT_SCOPE/);
+ assert.equal(calls,1);
+});
+test('hosted web research cannot be combined with private handle expansion',async()=>{
+ let payload;
+ const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',universeHandleAccess:true,publicResearchAvailable:true,
+ systemContext:{universe_context_entries:[{summary:'fixture'}]},fetchImpl:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({status:'completed',output_text:'Public answer.'})}}});
+ assert.equal(payload.tools.length,1);assert.equal(payload.tools[0].type,'web_search');assert.equal(result.universe_handle_access,null);
+});

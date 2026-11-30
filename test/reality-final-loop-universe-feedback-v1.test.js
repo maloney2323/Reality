@@ -214,7 +214,9 @@ test('owner Chat and temporal Universe readback require same service-only Contin
  assert.match(ownerTime,/final_loop_shared_continuity_guard:finalLoopSharedContinuityGuard/);
  assert.match(ownerTime,/sharedContinuityGuard:finalLoopSharedContinuityGuard\.status/);
  assert.match(ownerTime,/REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED/);
- assert.match(chat,/x\.final_loop_shared_continuity_guard\?\.status/);
+ assert.match(chat,/ownerTime\?\.final_loop_shared_continuity_guard\?\.status==='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'/);
+ assert.match(chat,/feedback\.owner_id===session\.user_id/);
+ assert.match(chat,/feedback\.shift_id===verifiedOwnerShift\?\.active_owner_shift_id/);
  assert.match(chat,/feedback\.shared_continuity_guard_crosschecked===true/);
  assert.doesNotMatch(ownerTime,/cron\.schedule\(|net\.http_post/);
 });
