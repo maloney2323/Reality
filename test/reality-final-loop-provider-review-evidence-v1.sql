@@ -380,7 +380,9 @@ BEGIN
   RAISE EXCEPTION 'TEST_SELF_REGISTERED';
  EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'PROVIDER_SUCCESSOR_FRESH_FENCE_AND_BOUNDED_GRANT_REQUIRED' THEN RAISE;END IF;END;
  BEGIN
-  PERFORM public.reality_settle_claimed_provider_original_v1(public.fid(6),public.fid(7),public.fid(8),public.fid(9),current_setting('fixture.preparation'));
+  PERFORM public.reality_settle_claimed_provider_original_v1(public.fid(6),
+   (SELECT claim_id FROM reality_internal.shift_continuity_independent_reviews_v1 WHERE incident_id=public.fid(6)),
+   public.fid(8),public.fid(9),current_setting('fixture.preparation'));
   RAISE EXCEPTION 'TEST_FENCED_ORIGINAL_SETTLED';
  EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'PROVIDER_SETTLEMENT_FRESH_INDEPENDENT_COMMIT_REQUIRED' THEN RAISE;END IF;END;
  IF reality_internal.read_provider_neutral_original_settlement_v1(public.fid(1),public.fid(2),'connector:isolated-transactional:'||public.fid(3)) IS NOT NULL
