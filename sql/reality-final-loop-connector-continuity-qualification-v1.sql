@@ -111,7 +111,7 @@ DECLARE
  v_broken_links integer;v_worldline_count integer;v_work_event boolean;
  v_work text;v_source text;v_qual_next text;
  v_fenced_count integer;v_observations jsonb;v_observation_count integer;
- connector_snapshot jsonb; connector_digest text;
+ connector_snapshot jsonb; connector_digest text; provider_terminal jsonb;
  v_invocation_observation_hash text;v_return_event uuid;v_return_head text;
 BEGIN
  IF current_user NOT IN ('service_role','postgres') THEN RAISE EXCEPTION 'FINAL_LOOP_SHARED_CONTINUITY_SERVICE_ONLY';END IF;
@@ -195,6 +195,27 @@ BEGIN
    -- Connector proof is rederived from current records and matched to the
    -- existing qualifier receipt. No maintenance evidence is substituted.
    IF j->>'original_kind'='REAL_REGISTERED_BUSINESS_ORIGINAL' OR v_source LIKE 'connector:%' THEN
+    provider_terminal:=NULL;
+    IF pg_catalog.to_regprocedure('reality_internal.read_provider_neutral_original_settlement_v1(uuid,uuid,text)') IS NOT NULL THEN
+     provider_terminal:=reality_internal.read_provider_neutral_original_settlement_v1(v_owner,p_shift_id,v_source);
+    END IF;
+    IF provider_terminal->>'status'='INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK'
+     AND provider_terminal#>>'{receipt,original_work_id}'=v_work
+     AND provider_terminal#>>'{receipt,source_proof_sha256}'=j->>'source_proof_sha256'
+     AND provider_terminal#>>'{receipt,continuity_root_id}'=v_root::text
+     AND (provider_terminal#>>'{receipt,prior_revision}')::bigint<v_revision
+    THEN
+     v_items:=v_items||pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+      'original_work_id',v_work,'source_ref',v_source,'status','INDEPENDENTLY_SETTLED_WITH_UNIVERSE',
+      'source_proof_verified',true,'original_work_universe_event_verified',true,'continuity_identity_verified',true,
+      'qualifier_digest_verified',true,'qualifier_receipt_sha256',provider_terminal#>>'{receipt,qualifier_receipt_sha256}',
+      'next_qualified_action','READ_VERIFIED_PROVIDER_ORIGINAL_SETTLEMENT_NO_REPLAY','unresolved_proof_gates','[]'::jsonb,
+      'terminal_ledger_reconciled',true,'internal_maintenance_independent_frozen_ci_verified',false,'canonical_business_original_admitted',true,
+      'original_claim_admitted',true,'independent_original_outcome_verified',true,'universe_return_verified',true,'provider_outcome_verified',true,
+      'provider_terminal_receipt',provider_terminal,'execution_permitted_by_handoff',false,'executor_authorized_by_observation',false,
+      'independent_verification_does_not_grant_owner_authority',true,'independent_child_receipt_readback','[]'::jsonb));
+     CONTINUE;
+    END IF;
     connector_snapshot:=reality_internal.read_connector_continuity_qualification_v1(
       v_owner,p_shift_id,v_root,v_head,v_revision,j);
     connector_digest:=CASE WHEN connector_snapshot IS NOT NULL THEN 'sha256:'||

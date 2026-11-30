@@ -175,15 +175,23 @@ export function projectFinalLoopUniverseFeedback({
    o.original_work_id===p?.original_work_id&&
    o.source_ref===p.source_ref);
   const settled=p?.status==='INDEPENDENTLY_SETTLED_UNIVERSE_PAST';
+  const connector=typeof p?.source_ref==='string'&&p.source_ref.startsWith('connector:')&&PENDING_SOURCE.test(p.source_ref);
+  const ph=connector?sharedContinuityGuard?.handoffs?.find(h=>h.original_work_id===p.original_work_id&&h.source_ref===p.source_ref)?.provider_terminal_receipt:null;
+  const providerVerified=connector&&settled&&ph?.status==='INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK'&&
+   ph.receipt_sha256===p.provider_settlement_sha256&&HASH.test(p.provider_settlement_sha256||'')&&
+   ph.receipt?.source_proof_sha256===p.source_proof_sha256&&HASH.test(p.source_proof_sha256||'')&&
+   ph.receipt?.receipt_id===p.parent_settlement_receipt_id&&ph.receipt?.universe_event_id===p.verified_universe_outcome_event_id&&
+   ph.receipt?.original_work_id===p.original_work_id&&ph.receipt?.source_ref===p.source_ref&&p.verified_provider_comment_url==null&&
+   p.verified_experience!=null&&ph.receipt?.independent_verifier_worker_run_id===p.verified_experience.independent_verifier_worker_run_id&&
+   ph.independent_original_outcome_verified===true&&ph.universe_return_verified===true&&ph.execution_authorized===false;
   if(!matched||!WORK.test(p.original_work_id||'')||
-     !REF.test(p.source_ref||'')||seen.has(p.original_work_id)||
-     !HASH.test(p.source_manifest_sha256||'')||
+     !(connector?providerVerified:REF.test(p.source_ref||'')&&HASH.test(p.source_manifest_sha256||''))||seen.has(p.original_work_id)||
      p.independent_universe_verified!==settled||
      p.original_job_completed!==settled||
      (settled&&![
        UUID.test(p.verified_universe_outcome_event_id||''),
        UUID.test(p.parent_settlement_receipt_id||''),
-       COMMENT.test(p.verified_provider_comment_url||'')
+       connector?providerVerified:COMMENT.test(p.verified_provider_comment_url||'')
       ].every(Boolean))||
      (!settled&&(p.status!=='PARENT_DELIVERY_UNFINISHED_PRESENT'||
       p.verified_provider_comment_url!=null||

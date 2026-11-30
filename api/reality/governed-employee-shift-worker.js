@@ -614,7 +614,9 @@ export default async function handler(req,res){
       next.replay_authorized===false&&next.new_attempt_authorized===false&&
       next.original_job_completed===false&&next.verified_learning_eligible===false&&
       ['PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED','PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED'].includes(next.status);
-     const status=providerRoute?next.status:
+     const settlement=providerRoute&&review.provider_settlement?.status==='PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK'&&
+      review.provider_settlement.original_job_completed===false&&review.provider_settlement.execution_authorized===false;
+     const status=settlement?review.provider_settlement.status:providerRoute?next.status:
       providerArchived?'SIGNED_PROVIDER_REVIEW_EVIDENCE_ARCHIVED_ORIGINAL_OPEN':
       verified?'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN':'INDEPENDENT_INVESTIGATION_REVIEW_UNVERIFIED';
      return {safeResult:status,body:{status,independent_review_only:true,independent_review:review,

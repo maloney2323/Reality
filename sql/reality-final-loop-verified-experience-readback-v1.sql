@@ -81,6 +81,24 @@ BEGIN
       CASE WHEN v_done THEN v->>'parent_settlement_receipt_id'
        ELSE null END));
  END LOOP;
+ -- Same owner outcome readback, not a second learning store.
+ IF pg_catalog.to_regprocedure('reality_internal.read_provider_neutral_original_settlement_v1(uuid,uuid,text)') IS NOT NULL THEN
+  FOR d IN SELECT DISTINCT r.source_ref FROM reality_internal.shift_continuity_independent_reviews_v1 r
+    WHERE r.owner_id=p_owner_id AND r.shift_id=p_shift_id AND r.source_ref LIKE 'connector:%'
+    AND r.provider_original_settlement IS NOT NULL ORDER BY r.source_ref LIMIT 8 LOOP
+   v:=reality_internal.read_provider_neutral_original_settlement_v1(p_owner_id,p_shift_id,d.source_ref);
+   IF v->>'status'='INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK' THEN
+    v_count:=v_count+1;v_verified:=v_verified+1;
+    v_entries:=v_entries||pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+      'original_work_id',v#>>'{receipt,original_work_id}','source_ref',d.source_ref,
+      'source_proof_sha256',v#>>'{receipt,source_proof_sha256}','provider_settlement_sha256',v->>'receipt_sha256',
+      'status','INDEPENDENTLY_SETTLED_UNIVERSE_PAST','delivery_phase','SETTLED',
+      'verified_experience',v->'verified_experience','original_job_completed',true,'independent_universe_verified',true,
+      'verified_provider_comment_url',NULL,'verified_universe_outcome_event_id',v#>>'{receipt,universe_event_id}',
+      'parent_settlement_receipt_id',v#>>'{receipt,receipt_id}'));
+   END IF;
+  END LOOP;
+ END IF;
  RETURN pg_catalog.jsonb_build_object(
   'status','FINAL_LOOP_OWNER_PARENT_OUTCOMES_READ_ONLY',
   'owner_id',p_owner_id,'shift_id',p_shift_id,

@@ -208,3 +208,35 @@ test('an admitted non-PR original cannot be silently dropped from whole-cycle ac
  assert.equal(r.full_cycle_accepted,false);assert.equal(r.unassessed_original_count,1);
  assert.equal(r.next_governed_action,'VERIFY_UNASSESSED_ORIGINAL_WITH_REGISTERED_INDEPENDENT_OUTCOME_ADAPTER');
 });
+
+test('typed connector original is covered without synthetic PR or learning evidence',()=>{
+ const connector={source_ref:'connector:isolated-transactional:dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+ original_work_id:'work:'+'2'.repeat(32),original_kind:'REAL_REGISTERED_BUSINESS_ORIGINAL',independent_source_proof_verified:true,source_proof_sha256:digest('c')};
+ const ch={...handoff,source_ref:connector.source_ref,original_work_id:connector.original_work_id,
+  next_qualified_action:'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY',original_claim_admitted:true,
+  independent_original_outcome_verified:true,universe_return_verified:true};
+ const input={...args,graph:{...graph,jobs:[connector]},continuityReturn:{...checkpoint,
+  shared_continuity_guard:{...verifiedGuard,handoffs:[ch]}},ownerPackets:null};
+ const r=assess(input);
+ assert.equal(r.original_count,1);assert.equal(r.unassessed_original_count,0);
+ assert.equal(r.original_reports[0].status,'FULL_CYCLE_PROVIDER_ORIGINAL_REQUIRES_INDEPENDENT_TERMINAL_READBACK');
+ assert.equal(r.full_cycle_accepted,false);
+ const receipt={schema:'reality-provider-neutral-original-settlement-v1',owner_id:owner,shift_id:shift,
+ original_work_id:connector.original_work_id,source_ref:connector.source_ref,continuity_root_id:root,prior_revision:1,
+ receipt_id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',universe_event_id:'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+ source_proof_sha256:connector.source_proof_sha256,acceptance_contract_sha256:digest('d'),verified_effect_count:1,
+ independent_verifier_worker_run_id:'11111111-1111-4111-8111-111111111111',publisher_worker_run_id:'22222222-2222-4222-8222-222222222222',
+ execution_authorized:false,production_changed:false};
+ const terminal={status:'INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK',receipt,receipt_sha256:digest('e'),return_head_sha256:digest('b'),
+ original_job_completed:true,independent_original_outcome_verified:true,universe_return_verified:true,read_only:true,execution_authorized:false,production_changed:false};
+ const complete={...input,continuityReturn:{...checkpoint,shared_continuity_guard:{...verifiedGuard,handoffs:[{...ch,provider_terminal_receipt:terminal}]}}};
+ assert.equal(assess(complete).original_reports[0].status,'FULL_CYCLE_PROVIDER_UNIVERSE_FEEDBACK_REQUIRED');
+ const f={status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+ continuity_head_sha256:digest('b'),revision:2,shared_continuity_guard_crosschecked:true,read_only:true,execution_authorized:false,
+ observations:[{original_work_id:connector.original_work_id,source_ref:connector.source_ref,original_job_completed:true,
+ independent_original_settlement_verified:true,execution_authorized:false,verified_experience:{parent_settlement_receipt_id:receipt.receipt_id,
+ source_outcome_event_id:receipt.universe_event_id,learning_status:'RECORDED',policy_mutation_authorized:false}}]};
+ const v=assess({...complete,universeFeedback:f});
+ assert.equal(v.original_reports[0].status,'FULL_CYCLE_PROVIDER_VERIFIED_EXPERIENCE_CONTINUATION_REQUIRED');
+ assert.equal(v.full_cycle_accepted,false);assert.equal(v.original_job_completed_by_evaluator,false);
+});

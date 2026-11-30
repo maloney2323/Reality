@@ -87,6 +87,25 @@ export async function advanceOneShiftContinuityIndependentReview({
     await qualifyClaimedProviderDecision({db,claim,archiveDigest:archived.provider_observation_evidence_sha256,
      trustedPublicKey,readProviderObservation:({challenge})=>inspect({scope:claim.provider_scope,challenge}),call,fetchImpl}):
     providerDecisionHold('CANONICAL_PROVIDER_ARCHIVE_REQUIRED');
+   // Existing independent verifier, exact benchmark opt-in only. The
+   // writer derives acceptance from the preexisting verified goal, not LLM.
+   if(env.REALITY_FINAL_LOOP_PROVIDER_SETTLEMENT_ENABLED==='true'&&
+    decision.status==='PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED'&&
+    SHA.test(decision.final_loop_transition?.durable_transition_preparation_sha256||'')){
+    const s=await call(db,'reality_settle_claimed_provider_original_v1',{
+     p_incident_id:claim.incident_id,p_claim_id:claim.claim_id,p_worker_run_id:workerRunId,
+     p_event_id:reviewEventId,p_preparation_sha256:decision.final_loop_transition.durable_transition_preparation_sha256
+    },{fetchImpl});
+    if(s?.status==='PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK'&&
+     UUID.test(s.receipt_id||'')&&UUID.test(s.universe_event_id||'')&&SHA.test(s.settlement_sha256||'')&&
+     SHA.test(s.continuity_head_sha256||'')&&s.revision===claim.continuity_revision+1&&
+     s.execution_authorized===false&&s.original_job_completed===false&&s.production_changed===false)
+     return safe(archived.status,{...archived,provider_decision:decision,provider_settlement:s,
+      review_event_id:reviewEventId,original_work_id:claim.original_work_id,execution_authorized:false,
+      replay_authorized:false,new_attempt_authorized:false,original_obligation_remains_open:true,
+      verified_learning_eligible:false,settlement_disposition:'SETTLEMENT_PENDING_VERIFICATION',
+      next_action:'READ_INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_NO_REPLAY'});
+   }
    return safe(archived.status,{...archived,provider_decision:decision,review_event_id:reviewEventId,
     original_work_id:claim.original_work_id,execution_authorized:false,
     replay_authorized:false,new_attempt_authorized:false,

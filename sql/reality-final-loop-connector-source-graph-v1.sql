@@ -123,7 +123,7 @@ declare
  v_shift record;v_step record;v_count int:=0;v_items jsonb:='[]'::jsonb;
  v_source text;v_work text;v_phase text;v_kind text;v_next text;
  v_source_count int;v_matches int;v_verified boolean;
- v_connector jsonb;v_source_proof text;
+ v_connector jsonb;v_source_proof text;v_terminal jsonb;
 begin
  if current_user NOT IN ('service_role','postgres') then
   raise exception 'UNIFIED_SHIFT_EXECUTION_SERVICE_ONLY';end if;
@@ -175,14 +175,25 @@ begin
   if v_source LIKE 'connector:%' then
    -- Project a typed, source-backed original from the existing business
    -- evidence. Never reinterpret it as a GitHub source readback.
-   v_connector:=reality_internal.read_final_loop_connector_source_witness_v1(
+   v_terminal:=NULL;
+   IF pg_catalog.to_regprocedure('reality_internal.read_provider_neutral_original_settlement_v1(uuid,uuid,text)') IS NOT NULL THEN
+    v_terminal:=reality_internal.read_provider_neutral_original_settlement_v1(v_shift.owner_id,v_shift.shift_id,v_source);
+   END IF;
+   IF v_terminal->>'status'='INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK' THEN
+    v_connector:=pg_catalog.jsonb_build_object('status','EXACT_CONNECTOR_ORIGINAL_SOURCE_OBSERVED',
+     'source_proof_sha256',v_terminal#>>'{receipt,source_proof_sha256}','original_work_id',v_terminal#>>'{receipt,original_work_id}',
+     'authority_state','SETTLED');
+   ELSE
+    v_connector:=reality_internal.read_final_loop_connector_source_witness_v1(
      v_shift.owner_id,v_shift.shift_id,v_source,v_step.step_index::integer);
+   END IF;
    v_verified:=coalesce(v_connector->>'status'='EXACT_CONNECTOR_ORIGINAL_SOURCE_OBSERVED',false);
    v_source_proof:=CASE WHEN v_verified THEN v_connector->>'source_proof_sha256' ELSE NULL END;
    v_kind:=CASE WHEN v_verified THEN 'REAL_REGISTERED_BUSINESS_ORIGINAL' ELSE 'UNVERIFIED_SOURCE' END;
    v_work:=CASE WHEN v_verified THEN v_connector->>'original_work_id' ELSE NULL END;
    v_phase:=CASE WHEN v_verified THEN v_connector->>'authority_state' ELSE 'NOT_ADMITTED' END;
    v_next:=CASE WHEN NOT v_verified THEN 'QUALIFY_ORIGINAL_SOURCE'
+     WHEN v_phase='SETTLED' THEN 'READ_VERIFIED_PROVIDER_ORIGINAL_SETTLEMENT_NO_REPLAY'
      WHEN v_phase='PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY' THEN 'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY'
      ELSE 'QUALIFY_EXACT_PROVIDER_REGISTRATION_AND_DISPATCH_NO_REPLAY' END;
   elsif not v_verified then

@@ -360,3 +360,33 @@ DO $$BEGIN
  THEN RAISE EXCEPTION 'INITIAL_RESERVATION_NOT_PRESERVED';END IF;
 END$$;
 SELECT 'ONE_EXACT_PROVIDER_RECOVERY_GRANT_RECORDED_WITHOUT_EXECUTION_VERIFIED' AS result;
+
+-- Candidate migrations compile against the actual disposable review ledger.
+-- Existing fixture is fenced, not committed. Neither wrong scope nor a stale
+-- fence may allocate a new nonce or manufacture settlement.
+\ir ../sql/reality-final-loop-provider-terminal-transitions-v1.sql
+\ir ../sql/reality-final-loop-provider-terminal-readback-v1.sql
+SELECT set_config('fixture.grant',(SELECT provider_recovery_grant_sha256
+ FROM reality_internal.shift_continuity_independent_reviews_v1 WHERE incident_id=public.fid(6)),false);
+SET ROLE service_role;
+DO $$
+BEGIN
+ BEGIN
+  PERFORM public.reality_claim_fenced_provider_successor_v1(public.fid(6),public.fhash('9'),public.fid(88),public.fid(89));
+  RAISE EXCEPTION 'TEST_WRONG_GRANT_RESERVED';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'EXACT_PROVIDER_RECOVERY_GRANT_REQUIRED' THEN RAISE;END IF;END;
+ BEGIN
+  PERFORM public.reality_claim_fenced_provider_successor_v1(public.fid(6),current_setting('fixture.grant'),public.fid(8),public.fid(9));
+  RAISE EXCEPTION 'TEST_SELF_REGISTERED';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'PROVIDER_SUCCESSOR_FRESH_FENCE_AND_BOUNDED_GRANT_REQUIRED' THEN RAISE;END IF;END;
+ BEGIN
+  PERFORM public.reality_settle_claimed_provider_original_v1(public.fid(6),public.fid(7),public.fid(8),public.fid(9),current_setting('fixture.preparation'));
+  RAISE EXCEPTION 'TEST_FENCED_ORIGINAL_SETTLED';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'PROVIDER_SETTLEMENT_FRESH_INDEPENDENT_COMMIT_REQUIRED' THEN RAISE;END IF;END;
+ IF reality_internal.read_provider_neutral_original_settlement_v1(public.fid(1),public.fid(2),'connector:isolated-transactional:'||public.fid(3)) IS NOT NULL
+ OR EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1
+ WHERE provider_successor_reservation IS NOT NULL OR provider_original_settlement IS NOT NULL)
+ THEN RAISE EXCEPTION 'INVALID_PROVIDER_TERMINAL_TRANSITION_CREATED';END IF;
+END $$;
+RESET ROLE;
+SELECT 'PROVIDER_TERMINAL_NEGATIVE_CONTROLS_VERIFIED' AS result;

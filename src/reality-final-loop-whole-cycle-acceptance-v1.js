@@ -6,6 +6,7 @@ const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const HASH=/^sha256:[a-f0-9]{64}$/;
 const WORK=/^work:[a-f0-9]{32}$/;
 const PR=/^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/pull\/[1-9]\d*$/i;
+const CONNECTOR=/^connector:[a-z][a-z0-9_-]{2,63}:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const base=Object.freeze({
  schema:WHOLE_CYCLE_ACCEPTANCE_VERSION,read_only:true,
  full_cycle_accepted:false,owner_approval_granted_by_evaluator:false,
@@ -66,7 +67,7 @@ export function reconcileVerifiedFinalLoopContinuation({graph,trigger,caseCi,con
 }
 export function evaluateRealityWholeCycleAcceptance({
  graph,ingress,continuityReturn,ownerPackets,recovery,
- parentReturn,verifiedContinuation
+ parentReturn,verifiedContinuation,universeFeedback=null
 }={}){
  if(graph?.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||
   !UUID.test(graph.owner_id||'')||!UUID.test(graph.shift_id||'')||
@@ -101,18 +102,20 @@ export function evaluateRealityWholeCycleAcceptance({
 
  const handoffs=continuityReturn.shared_continuity_guard.handoffs;
  const originals=graph.jobs.filter(j=>WORK.test(j.original_work_id||'')&&
-  PR.test(j.source_ref||'')&&
+  PR.test(j.source_ref||'')&&j.independent_source_proof_verified===true);
+ const connectors=graph.jobs.filter(j=>WORK.test(j.original_work_id||'')&&
+  j.original_kind==='REAL_REGISTERED_BUSINESS_ORIGINAL'&&CONNECTOR.test(j.source_ref||'')&&
   j.independent_source_proof_verified===true);
- if(originals.length<1||originals.length>10)
+ if(originals.length+connectors.length<1||originals.length+connectors.length>10)
   return result('FULL_CYCLE_NO_INDEPENDENTLY_QUALIFIED_ORIGINAL',{
    next_governed_action:'QUALIFY_REAL_ORIGINAL_WITH_INDEPENDENT_SOURCE_PROOF'
   });
- if(ownerPackets?.status!=='FINAL_LOOP_OWNER_EXACT_CHILD_APPROVALS_READ_ONLY'||
+ if(originals.length>0&&(ownerPackets?.status!=='FINAL_LOOP_OWNER_EXACT_CHILD_APPROVALS_READ_ONLY'||
   ownerPackets.read_only!==true||
   ownerPackets.execution_authorized!==false||
   ownerPackets.owner_id!==graph.owner_id||
   ownerPackets.shift_id!==graph.shift_id||
-  !Array.isArray(ownerPackets.packets)||ownerPackets.packets.length>25)
+  !Array.isArray(ownerPackets.packets)||ownerPackets.packets.length>25))
   return result('FULL_CYCLE_OWNER_PACKET_INDEPENDENT_READBACK_UNAVAILABLE',{
    next_governed_action:'RETRY_EXISTING_OWNER_PACKET_READBACK',
    continuity_revision:continuityReturn.revision
@@ -202,12 +205,51 @@ export function evaluateRealityWholeCycleAcceptance({
    owner_approval_granted_by_evaluator:false
   }));
  }
+ // Connector settlement must use the same current guard and receipt as
+ // Universe feedback, never the PR publication/CI evidence contract.
+ for(const j of connectors){
+  const hs=handoffs.filter(h=>h.original_work_id===j.original_work_id&&h.source_ref===j.source_ref);
+  const h=hs.length===1?hs[0]:null,p=h?.provider_terminal_receipt,r=p?.receipt;
+  const bound=h?.continuity_identity_verified===true&&h.qualifier_digest_verified===true;
+  const terminal=bound&&h.original_claim_admitted===true&&h.independent_original_outcome_verified===true&&h.universe_return_verified===true&&
+   p?.status==='INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK'&&p.read_only===true&&p.execution_authorized===false&&p.production_changed===false&&
+   p.original_job_completed===true&&p.independent_original_outcome_verified===true&&p.universe_return_verified===true&&
+   HASH.test(p.receipt_sha256||'')&&HASH.test(p.return_head_sha256||'')&&r?.schema==='reality-provider-neutral-original-settlement-v1'&&
+   r.owner_id===graph.owner_id&&r.shift_id===graph.shift_id&&r.original_work_id===j.original_work_id&&r.source_ref===j.source_ref&&
+   r.continuity_root_id===continuityReturn.shared_continuity_guard.continuity_root_id&&Number.isSafeInteger(r.prior_revision)&&r.prior_revision<continuityReturn.revision&&
+   UUID.test(r.receipt_id||'')&&UUID.test(r.universe_event_id||'')&&HASH.test(r.acceptance_contract_sha256||'')&&
+   HASH.test(r.source_proof_sha256||'')&&r.source_proof_sha256===j.source_proof_sha256&&r.verified_effect_count===1&&
+   UUID.test(r.independent_verifier_worker_run_id||'')&&UUID.test(r.publisher_worker_run_id||'')&&r.independent_verifier_worker_run_id!==r.publisher_worker_run_id&&
+   r.execution_authorized===false&&r.production_changed===false;
+  const f=universeFeedback;
+  const returned=terminal&&f?.status==='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
+   f.owner_id===graph.owner_id&&f.shift_id===graph.shift_id&&f.continuity_root_id===r.continuity_root_id&&
+   f.continuity_head_sha256===continuityReturn.continuity_head_sha256&&f.revision===continuityReturn.revision&&
+   f.shared_continuity_guard_crosschecked===true&&f.read_only===true&&f.execution_authorized===false&&
+   Array.isArray(f.observations)&&f.observations.filter(o=>o.original_work_id===j.original_work_id&&o.source_ref===j.source_ref&&
+    o.original_job_completed===true&&o.independent_original_settlement_verified===true&&o.execution_authorized===false&&
+    o.verified_experience?.parent_settlement_receipt_id===r.receipt_id&&o.verified_experience?.source_outcome_event_id===r.universe_event_id&&
+    o.verified_experience?.learning_status==='RECORDED'&&o.verified_experience?.policy_mutation_authorized===false).length===1;
+  // Existing PR continuation receipts attest CI, not a subsequent provider
+  // action informed by this receipt. Do not pass that missing proof.
+  const stages=[stage('Original source and goal',bound?'VERIFIED':'NOT_VERIFIED',bound),
+   stage('Continuity and independent verifier',bound?'VERIFIED':'NOT_VERIFIED',bound),
+   stage('Original acceptance and independent outcome',terminal?'VERIFIED':'CANONICAL_PROVIDER_SETTLEMENT_READBACK_REQUIRED',terminal===true),
+   stage('Universe return and verified experience',returned?'VERIFIED':'CANONICAL_PROVIDER_RETURN_READBACK_REQUIRED',returned===true),
+   stage('Subsequent operation using verified experience','INDEPENDENT_LEARNING_AND_CONTINUATION_REQUIRED')];
+  reports.push(Object.freeze({source_ref:j.source_ref,original_work_id:j.original_work_id,
+   status:returned?'FULL_CYCLE_PROVIDER_VERIFIED_EXPERIENCE_CONTINUATION_REQUIRED':
+    terminal?'FULL_CYCLE_PROVIDER_UNIVERSE_FEEDBACK_REQUIRED':'FULL_CYCLE_PROVIDER_ORIGINAL_REQUIRES_INDEPENDENT_TERMINAL_READBACK',
+   stages:Object.freeze(stages),full_cycle_accepted:false,owner_approval_granted_by_evaluator:false,
+   next_governed_action:returned?'VERIFY_NEXT_OPERATION_USING_VERIFIED_EXPERIENCE':terminal?'RECONCILE_VERIFIED_PROVIDER_OUTCOME_TO_UNIVERSE':
+    bound?(h.next_qualified_action||'READ_INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_NO_REPLAY'):'VERIFY_SAME_ORIGINAL_CONTINUITY_AND_INDEPENDENT_RETURN'}));
+ }
  const allAccepted=reports.every(r=>r.full_cycle_accepted===true);
  // Do not quietly exclude another source selected by the original shift.
  const unadmitted=graph.jobs.filter(j=>j.original_work_id===null).length;
  // This evaluator proves PR-review originals only. Never silently omit an
  // admitted non-PR business or engineering original from a whole-shift verdict.
- const unassessed=graph.jobs.filter(j=>j.original_work_id!==null&&!originals.includes(j)).length;
+ const unassessed=graph.jobs.filter(j=>j.original_work_id!==null&&!originals.includes(j)&&!connectors.includes(j)).length;
  const coverageComplete=unadmitted===0&&unassessed===0&&reports.length===graph.jobs.length;
  return result(allAccepted&&coverageComplete?
   'FULL_CYCLE_INDEPENDENT_ACCEPTANCE_PASS':
@@ -215,7 +257,7 @@ export function evaluateRealityWholeCycleAcceptance({
    owner_id:graph.owner_id,shift_id:graph.shift_id,
    continuity_root_id:continuityReturn.shared_continuity_guard.continuity_root_id,
    continuity_revision:continuityReturn.revision,
-   original_count:originals.length,
+   original_count:originals.length+connectors.length,
    unadmitted_source_count:unadmitted,
    unassessed_original_count:unassessed,
    original_reports:Object.freeze(reports),
