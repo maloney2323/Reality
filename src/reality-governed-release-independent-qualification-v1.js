@@ -28,6 +28,32 @@ async function getJson(fetchImpl,url,token,operation){
  if(token!==null)headers.Authorization='Bearer '+token;
  return requestReleaseProviderJson(fetchImpl,url,{method:'GET',headers},operation);
 }
+
+ // This branch's original queue migration was repaired in-place; its
+ // provider workflow still reports failure. Admission runs only against
+ // the canonical benchmark. Qualify the isolated acceptance boundary from
+ // the exact recorded repair and fresh provider read-only database evidence,
+ // not a flag, a caller-supplied receipt, or an assumed migration success.
+const admissionRepairQuery="select current_user::text as observed_role,\n (select rolbypassrls from pg_roles where rolname=current_user) as full_row_visibility,\n (select encode(sha256(convert_to(array_to_string(statements,E'\\n'),'UTF8')),'hex') from supabase_migrations.schema_migrations where version='20261125150112' and name='isolated_acceptance_queue_phase_replay_repair_v1') as repair_sha256,\n (select pg_get_constraintdef(oid) from pg_constraint where conrelid='reality_internal.governed_build_queue_v1'::regclass and conname='governed_build_queue_v1_phase_check' and convalidated) as queue_constraint,\n (select count(*) from reality_internal.governed_build_queue_v1)::int as queue_rows,\n (select count(*) from reality_internal.governed_employee_shifts_v1 where authorized_at is not null and closed_at is null)::int as active_shifts,\n (select count(*) from reality_internal.governed_preview_shift_worker_leases_v1 where released_at is null and lease_expires_at>clock_timestamp())::int as active_leases,\n to_regclass('cron.job') is not null as scheduler_present";
+const admissionRepairSha="4ddf23251ecbca96412bfdace15b363fedc5464fbd9a3b15e0e5ed66f2c6c37f";
+const admissionRepairConstraint="CHECK ((phase = ANY (ARRAY['QUEUED_DISCOVERY'::text, 'CLAIMED_DISCOVERY'::text, 'BLOCKED_MISSING_EVIDENCE'::text, 'BLOCKED_OWNER_AUTHORITY'::text, 'BUILD_TICKET_VERIFIED'::text, 'AWAITING_SANDBOX'::text, 'SANDBOX_REJECTED'::text, 'AWAITING_OWNER_APPROVAL'::text, 'FAILED'::text, 'CANCELLED'::text, 'RUNNING_CONSTITUTIONAL'::text, 'ESCALATED'::text, 'EXECUTION_UNRESOLVED'::text])))";
+async function readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,branch}){
+ const rows=await requestReleaseProviderJson(fetchImpl,
+  'https://api.supabase.com/v1/projects/'+encodeURIComponent(isolated)+'/database/query/read-only',
+  {method:'POST',headers:{Accept:'application/json','Content-Type':'application/json',
+   Authorization:'Bearer '+env.REALITY_RELEASE_CONTROL_SUPABASE_MANAGEMENT_TOKEN},
+   body:JSON.stringify({query:admissionRepairQuery})},'SUPABASE_ADMISSION_ISOLATION_REPAIR_READ');
+ const x=Array.isArray(rows)&&rows.length===1?rows[0]:null;
+ if(x?.observed_role!=='supabase_read_only_user'||x.full_row_visibility!==true||
+  x.repair_sha256!==admissionRepairSha||x.queue_constraint!==admissionRepairConstraint||
+  x.queue_rows!==0||x.active_shifts!==0||x.active_leases!==0||x.scheduler_present!==false)return null;
+ return Object.freeze({provider_migration_status:'MIGRATIONS_FAILED',
+  historical_migration_repair_verified:true,provider_migration_workflow_passed:false,
+  isolated_admission_repair_proof_sha256:digest([isolated,parent,sha,branch,'MIGRATIONS_FAILED',
+   x.observed_role,x.full_row_visibility,x.repair_sha256,x.queue_constraint,
+   x.queue_rows,x.active_shifts,x.active_leases,x.scheduler_present])});
+}
+
 // Explicit public-only policy, never an automatic fallback after denied access.
 // An anonymous read cannot grant private access, write authority, or approval.
 const publicRepoMatches=(r,repo)=>r?.full_name===repo&&r.private===false&&
@@ -155,10 +181,16 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    // A historical migration workflow is not the exact runtime contract.
    // Only the existing read-only review capability may proceed to live
    // independent qualification; the provider's failure remains recorded.
-   (canonical&&reviewTransport&&b.status==='MIGRATIONS_FAILED')));
+   (canonical&&(reviewTransport||admission)&&b.status==='MIGRATIONS_FAILED')));
  if(exact.length!==1)
   return safe('ISOLATED_SUPABASE_DEVELOPMENT_BRANCH_NOT_VERIFIED',identityFailure('SUPABASE_BRANCH_READ',branches,['branch_ancestry']));
  const migrationStatus=exact[0].status;
+ let admissionIsolationRepair=null;
+ if(canonical&&admission&&migrationStatus==='MIGRATIONS_FAILED'){
+  try{admissionIsolationRepair=await readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,branch});}
+  catch(error){return safe('INDEPENDENT_ADMISSION_ISOLATION_REPAIR_READ_UNAVAILABLE',providerFailure(error));}
+  if(!admissionIsolationRepair)return safe('INDEPENDENT_ADMISSION_ISOLATION_REPAIR_UNVERIFIED');
+ }
  if(reviewTransport&&env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_PROBE_ONLY==='true')
   return safe('REVIEW_TRANSPORT_DIAGNOSTIC_ONLY_NOT_RELEASE_CAPACITY');
  const [org,name]=repo.split('/');
@@ -285,7 +317,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   ...(admissionCI?[admissionCI.id,admissionCI.path,admissionCI.status,admissionCI.conclusion]:[]),
   ...(publicCI?['PUBLIC_ONLY',publicIdentity.id]:[])]);
  const isolationProof=digest([exact[0].project_ref,exact[0].parent_project_ref,exact[0].is_default,exact[0].status,
-  exact[0].preview_project_status,dbProject]);
+  exact[0].preview_project_status,dbProject,...(admissionIsolationRepair?[admissionIsolationRepair.isolated_admission_repair_proof_sha256]:[])]);
  const runtimeScope=canonical?Object.freeze({target_environment:'CANONICAL_BENCHMARK_PREVIEW',owner_id:direction.owner_id,
   shift_id:direction.shift_id,scheduled_alias:direction.scheduled_host,runtime_database_project_ref:dbProject,
   qualification_database_project_ref:isolated,original_work_id:direction.original_work_id,source_ref:direction.source_ref,
@@ -302,7 +334,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   provider_release_proof_sha256:providerProof,independent_isolation_proof_sha256:isolationProof,
   runtime_same_shift_verified:true,independent_qualification_branch_verified:true,independent_gateway_ci_verified:true,
   child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false,
-  ...(transport||{})}):null;
+  ...(transport||{}),...(admissionIsolationRepair||{})}):null;
  const candidate=Object.freeze({
   sha,branch,shift_id:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
   capability_key:cap,scheduled_alias:env.REALITY_SIGNED_WORKER_STABLE_ALIAS,
@@ -324,6 +356,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   branch_project_ref:isolated,
   provider_migration_status:migrationStatus,
   provider_migration_workflow_passed:['FUNCTIONS_DEPLOYED','MIGRATIONS_PASSED'].includes(migrationStatus),
+  ...(admissionIsolationRepair||{}),
   provider_deployment_id:vercelId,
   // Hash only the stable, independently read provider identity fields. No
   // time-varying timestamp or secret can change the existing packet identity.

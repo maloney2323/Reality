@@ -181,7 +181,19 @@ test('canonical benchmark qualification is a distinct topology, requires same cu
  const ae={...be,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:admissionCap,
   REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED:'true',REALITY_SIGNED_WORKER_RELEASE_ADMISSION_CI_RUN_ID:'2006'};
  let admissionConclusion='failure';
+ let repairRows=[{"observed_role":"supabase_read_only_user","full_row_visibility":true,"repair_sha256":"4ddf23251ecbca96412bfdace15b363fedc5464fbd9a3b15e0e5ed66f2c6c37f","queue_constraint":"CHECK ((phase = ANY (ARRAY['QUEUED_DISCOVERY'::text, 'CLAIMED_DISCOVERY'::text, 'BLOCKED_MISSING_EVIDENCE'::text, 'BLOCKED_OWNER_AUTHORITY'::text, 'BUILD_TICKET_VERIFIED'::text, 'AWAITING_SANDBOX'::text, 'SANDBOX_REJECTED'::text, 'AWAITING_OWNER_APPROVAL'::text, 'FAILED'::text, 'CANCELLED'::text, 'RUNNING_CONSTITUTIONAL'::text, 'ESCALATED'::text, 'EXECUTION_UNRESOLVED'::text])))","queue_rows":0,"active_shifts":0,"active_leases":0,"scheduler_present":false}],repairHttp=200,repairReads=0;
+
  const af=async(url,init)=>{
+  if(String(url).endsWith('/database/query/read-only')){
+   repairReads++;
+   assert.equal(String(url),'https://api.supabase.com/v1/projects/'+project+'/database/query/read-only');
+   assert.equal(init.method,'POST');
+   assert.equal(init.headers.Authorization,'Bearer '+ae.REALITY_RELEASE_CONTROL_SUPABASE_MANAGEMENT_TOKEN);
+   const query=JSON.parse(init.body).query;
+   assert.match(query,/^select current_user/);
+   assert.match(query,/20261125150112/);
+   return {ok:repairHttp===200,status:repairHttp,json:async()=>repairRows};
+  }
   if(!String(url).includes('/functions/v1/'))return fetchImpl(url,init);
   const scope=JSON.parse(init.body);
   assert.equal(scope.original_work_id,null);assert.equal(scope.source_plan_id,shift);
@@ -200,6 +212,30 @@ test('canonical benchmark qualification is a distinct topology, requires same cu
  assert.equal(qualifiedAdmission.status,'QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY');
  assert.equal(qualifiedAdmission.candidate.runtime_scope.admission_ci_run_id,2006);
  assert.equal(qualifiedAdmission.candidate.runtime_scope.original_work_id,null);
+ assert.equal(repairReads,0);
+ branchStatus='MIGRATIONS_FAILED';
+ const validRepair=repairRows[0];
+ const repaired=await ar();
+ assert.equal(repaired.status,'QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY');
+ assert.equal(repaired.provider_migration_status,'MIGRATIONS_FAILED');
+ assert.equal(repaired.provider_migration_workflow_passed,false);
+ assert.equal(repaired.candidate.runtime_scope.historical_migration_repair_verified,true);
+ assert.match(repaired.candidate.runtime_scope.isolated_admission_repair_proof_sha256,/^sha256:[a-f0-9]{64}$/);
+ assert.notEqual(repaired.independent_isolation_proof_sha256,qualifiedAdmission.independent_isolation_proof_sha256);
+ assert.equal((await ar()).independent_isolation_proof_sha256,repaired.independent_isolation_proof_sha256);
+ assert.equal(repaired.release_activated,false);
+ for(const bad of [{observed_role:'postgres'},{full_row_visibility:false},{repair_sha256:'bad'},
+  {queue_constraint:'CHECK (true)'},{queue_rows:1},{active_shifts:1},{active_leases:1},{scheduler_present:true}]){
+  repairRows=[{...validRepair,...bad}];
+  assert.equal((await ar()).status,'INDEPENDENT_ADMISSION_ISOLATION_REPAIR_UNVERIFIED');
+ }
+ repairRows=[];assert.equal((await ar()).status,'INDEPENDENT_ADMISSION_ISOLATION_REPAIR_UNVERIFIED');
+ repairRows=[validRepair,validRepair];assert.equal((await ar()).status,'INDEPENDENT_ADMISSION_ISOLATION_REPAIR_UNVERIFIED');
+ repairRows=[validRepair];repairHttp=403;
+ assert.equal((await ar()).status,'INDEPENDENT_ADMISSION_ISOLATION_REPAIR_READ_UNAVAILABLE');
+ repairHttp=200;admissionConclusion='failure';
+ assert.equal((await ar()).status,'INDEPENDENT_SOURCE_ADMISSION_CI_NOT_PASSED');
+ admissionConclusion='success';branchStatus='FUNCTIONS_DEPLOYED';
  const rejected=()=>run({fetchImpl:async(url,init)=>String(url).endsWith('/2004')?
   {ok:false,status:401}:fetchImpl(url,init)});
  const blocked=await rejected(),checkpoint=blocked.connection_recovery_checkpoint;
