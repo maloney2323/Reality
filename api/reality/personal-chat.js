@@ -11,8 +11,8 @@ import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
 import {projectUniverseAdmissionObservations}
  from '../../src/reality-evidence-driven-capability-router-v1.js';
 import {readOwnerRegisteredCapabilities} from '../../src/reality-general-preview-capability-registry-v1.0.js';
-import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry}
- from '../../src/reality-chat-universe-cognitive-projection-v1.js';
+import {createUniverseInterface,projectOwnerCapabilityRegistry}
+ from '../../src/reality-universe-interface-v1.js';
 import {readChatOwnerTimeHorizonEvidence}
  from './personal-time-horizon.js';
 import {resolveReliabilityBenchmarkDb} from '../../src/reality-reliability-db-boundary-v0.1.js';
@@ -43,7 +43,7 @@ import {resolvePrivateChatContinuity} from '../../src/reality-private-chat-conti
 import {isPublicResearchRequest,isStandalonePublicResearchCandidate,publishedReferencesForChat} from '../../src/reality-chat-research-bridge-v1.js';
 import {assertFinalChatPublicationProof,summarizeOutputClaimAssessment,recordReadOnlyOutputClaimAssessment,requiresSourceRenderedOperationalReply}
  from '../../src/reality-final-chat-publication-proof-v0.1.js';
-import {startContinuityRuntime,recordPublishedConversationSignalLineage} from '../../src/reality-continuity-spine-runtime-v0.1.js';
+import {startContinuityRuntime} from '../../src/reality-continuity-spine-runtime-v0.1.js';
 import {buildGovernedChatSignal,inspectFinalChatSignal} from '../../src/reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {appendAuthenticatedUserGoalCommand,projectAuthoritativeUserGoals,
  compareAuthenticatedGoalSnapshots} from '../../src/reality-authoritative-user-goal-ledger-v0.1.js';
@@ -276,12 +276,13 @@ export default async function handler(req,res){
     continuityRootId:scopedRoot,worldlineId:scopedRoot,
     subjectId:session.user_id
    });
-   return projectOwnerRealityUniverseForChat({
-    rootId:spine.continuity_root_id,worldlineId:spine.worldline_id,
-    worldId:scopedRoot,continuityHistory,
-    currentObservations:observations,reconciledOriginals
-   });
+   return createUniverseInterface({
+    rootId:spine.continuity_root_id,worldlineId:spine.worldline_id,worldId:scopedRoot
+   }).observe({continuityHistory,currentObservations:observations,reconciledOriginals});
   };
+  const interfaceSpine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id});
+  const universe=createUniverseInterface({rootId:interfaceSpine.continuity_root_id,
+   worldlineId:interfaceSpine.worldline_id,worldId:scopedRoot});
   if(continuity.fork_recovery&&goalCommand)
    fail('CHAT_FORK_GOAL_MUTATION_REQUIRES_INDEPENDENT_RECONCILIATION',409);
   const key=String(process.env.REALITY_STANDALONE_OPENAI_API_KEY||process.env.OPENAI_API_KEY||'');
@@ -336,7 +337,7 @@ export default async function handler(req,res){
    // read, detector, or authority path. Keep current incidents in the bounded
    // context; unavailable evidence stays unknown.
    const incidentObservations=incidentChatUniverseObservations(ctx.values.owner_handoff);
-   const observations=[...projectOwnerCapabilityRegistry(ctx.values.registered_capabilities),...incidentObservations,...selfVisibilityObservations,...projectUniverseAdmissionObservations(t?.universe_admission_inventory,session.user_id),...(ctx.values.verified_work||[]),...(ctx.values.active_shift||[]),...(ctx.values.worker_observation||[])].slice(0,90);
+   const observations=[...incidentObservations,...selfVisibilityObservations,...projectOwnerCapabilityRegistry(ctx.values.registered_capabilities),...projectUniverseAdmissionObservations(t?.universe_admission_inventory,session.user_id),...(ctx.values.verified_work||[]),...(ctx.values.active_shift||[]),...(ctx.values.worker_observation||[])].slice(0,90);
    const operationalHorizon=wantsContext?projectChatOperationalHorizon({visibility:ctx.values.self_visibility,settlements:ctx.values.verified_work||[]}):null;
    const mission=ctx.values.mission?.state?.active_goal;
    const ownerUniverse=makeOwnerUniverseReadModel({observations,continuityHistory:ctx.values.durable_universe??null});
@@ -352,18 +353,14 @@ export default async function handler(req,res){
    }):await generateProportionalReadOnlyReply({
     message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,
     verifiedPriorTurns:recent,worldlineId:scopedRoot,apiKey:key,
-    authenticatedChatMemory:projectAuthenticatedChatMemory({messages:history.messages,requestId,
-     rootId:createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id}).continuity_root_id,
-     worldlineId:createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id}).worldline_id}),
+    authenticatedChatMemory:universe.projectAuthenticatedChatMemory({messages:history.messages,requestId}),
     readAuthenticatedChatHistory:async({terms,signal})=>{
      const timeout=AbortSignal.timeout(3000);
      const observed=await searchPrivateChatHistory(session,{conversationId,requestId,terms},{
       fetchImpl:(url,options={})=>fetch(url,{...options,signal:signal?AbortSignal.any([signal,timeout]):timeout})
      });
-     const spine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id});
      return {status:observed.status,more_matches:observed.more_matches,
-      entries:projectAuthenticatedChatMemory({messages:observed.messages,requestId,
-       rootId:spine.continuity_root_id,worldlineId:spine.worldline_id})};
+      entries:universe.projectAuthenticatedChatMemory({messages:observed.messages,requestId})};
     },
     operationalTimeHorizon:operationalHorizon,
     currentWorkHandoff:currentHandoff,
@@ -413,7 +410,7 @@ export default async function handler(req,res){
    stage='READ_ONLY_CONVERSATION_PUBLICATION';
    // Every exit, including deterministic continuation acknowledgements,
    // has one exact final signal after all reasoning/fallback decisions.
-   const finalSignal=inspectFinalChatSignal({message:text,answer:advisory.answer,requestId,
+   const finalSignal=universe.contribute({message:text,answer:advisory.answer,requestId,
     sourceRef:recordedUser.source_ref,
     expectedAnswerHash:advisory.output_claim_assessment?.durable_continuity_receipt_verified===true?
       advisory.output_claim_assessment.released_answer_hash:null});
@@ -433,7 +430,7 @@ export default async function handler(req,res){
      const boundedFetch=(url,options={})=>fetch(url,{...options,signal:options.signal?
        AbortSignal.any([deadline,options.signal]):deadline});
      const exactReadback=await readPrivateChatRequest(session,{conversationId,requestId},{fetchImpl:boundedFetch});
-     conversationLineage=await recordPublishedConversationSignalLineage({
+     conversationLineage=await universe.reconcile({
       scopedRoot,conversationId,requestId,sourceRef:recordedUser.source_ref,
       assistantRef:publication.source_ref,userText:text,answer:advisory.answer,exactReadback,finalSignal,
       persistence:createUniversePostgresPersistence({...isolated,fetchImpl:boundedFetch})});
@@ -903,7 +900,7 @@ export default async function handler(req,res){
   // This atomic RPC reads the same conversation/goal revision while inserting
   // the EXACT answer checked by the final Integrity publication decision.
   stage='ATOMIC_ASSISTANT_PUBLICATION';
-  const finalSignal=inspectFinalChatSignal({message:text,answer,requestId,
+  const finalSignal=universe.contribute({message:text,answer,requestId,
    sourceRef:recordedUser.source_ref,expectedAnswerHash:finalPublicationProof.final_answer_hash});
   const publication=await publishPrivateAssistantAtomically(session,{
     conversationId,requestId,text:answer,isolatedDb:isolated,

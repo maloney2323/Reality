@@ -28,8 +28,7 @@ import {createRileyTrustedOriginalDriver}
 import {connectFinalLoopPrSourcePlanToSignedShift,advanceQualifiedLargeParentAdmission,verifyQualifiedSourceAdmissionReadback,
  returnAdmittedOriginalToExistingQualifier}
  from '../../src/reality-final-loop-pr-source-handoff-v1.js';
-import {projectFinalLoopUniverseFeedback}
- from '../../src/reality-final-loop-universe-feedback-v1.js';
+import {signedUniverse} from '../../src/reality-universe-interface-v1.js';
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
 import {classifySignedFinalLoopStagedPlanActions,
@@ -193,8 +192,8 @@ import {executeOneRegisteredMaintenanceAction}
  from '../../src/reality-signed-maintenance-source-requalification-executor-v1.js';
 import {executeOneRegisteredMaintenanceCiWake}
  from '../../src/reality-signed-maintenance-case-ci-executor-v1.js';
-import {validateUniverseAdmissionInventory,planGovernedCapabilitiesFromOwnerReceipts,
- planCategorizedContinuityRecovery,invokeOneRegisteredSignedCapability,
+import {validateUniverseAdmissionInventory,
+ planCategorizedContinuityRecovery,
  selectRegisteredSignedEventCapability,boundedRegisteredCapabilityCheckpoint,
  selectClaimedEvidenceCapability,selectEngineeringDispatchScope,selectCorrectiveCiCapability}
  from '../../src/reality-evidence-driven-capability-router-v1.js';
@@ -1720,7 +1719,7 @@ export default async function handler(req,res){
      signedMaintenanceExecutorHandoff.next_action===
       registeredMaintenanceCiAction));
   const signedMaintenanceCaseCi=ciRegistrationReady?
-   await invokeOneRegisteredSignedCapability({
+   await signedUniverse.executeRegisteredCapability({
     wake:wakeReceipt,
      // Re-read the existing signed shift before invoking its registered
      // capability. The later unifiedGraph declaration is not yet initialized.
@@ -4367,7 +4366,7 @@ export default async function handler(req,res){
      'reality_read_owner_shift_handoff_health_v1',{
       p_owner_id:unifiedGraph.owner_id
      });
-    governedCapabilityPlan=planGovernedCapabilitiesFromOwnerReceipts({
+    governedCapabilityPlan=signedUniverse.discover({
      health:exactHealth,ownerId:unifiedGraph.owner_id,
      shiftId:wakeReceipt.shift_id,
      registeredActionKeys:process.env.REALITY_MAINTENANCE_EXECUTOR_CONNECTED===
@@ -4627,7 +4626,7 @@ export default async function handler(req,res){
       p_owner_id:universeReturnView.owner_id,
       p_shift_id:wakeReceipt.shift_id
      },{timeoutMs:6000});
-    finalLoopUniverseFeedback=projectFinalLoopUniverseFeedback({
+    finalLoopUniverseFeedback=signedUniverse.reconcile({
      canonicalView:universeReturnView,
      parentOutcomes:universeOutcomes,
      sharedContinuityGuard:universeReturnView.shared_continuity_guard

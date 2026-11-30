@@ -113,7 +113,7 @@ test('the Chat passes the SAME Universe projection into both existing model lane
  assert.equal((api.match(/const makeOwnerUniverseReadModel=/g)||[]).length,1);
  assert.match(api,/makeOwnerUniverseReadModel\(\{observations,continuityHistory:ctx\.values\.durable_universe\?\?null\}\)/);
  assert.match(api,/makeOwnerUniverseReadModel\(\{\s*observations:ownerCurrentUniverseObservations,reconciledOriginals\s*\}\)/);
- assert.match(api,/projectOwnerRealityUniverseForChat\(\{[\s\S]*?currentObservations:observations,reconciledOriginals/);
+ assert.match(api,/createUniverseInterface\(\{[\s\S]*?\.observe\(\{continuityHistory,currentObservations:observations,reconciledOriginals\}/);
  assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);
  assert.match(api,/connected_world_observations:ownerUniverse\.observations/);
  assert.match(projector,/createUniverseSnapshot/);
@@ -207,4 +207,19 @@ test('actual owner-scoped registry reaches Universe without granting live readin
  assert.equal(found.registration_status,'ACTIVE');assert.equal(found.can_claim_live,false);assert.equal(found.execution_authorized,false);
  assert.doesNotMatch(JSON.stringify(projection),/fixture-only-secret/);
  await assert.rejects(()=>readOwnerRegisteredCapabilities({session,db,env,fetchImpl:async()=>({ok:true,json:async()=>[{...row,verification_basis:{owner_id:id}}]})}),/DISCOVERY_READBACK_SCOPE_MISMATCH/);
+});
+
+test('unified interface validates scoped read envelopes, historical boundaries and no truth promotion',async()=>{
+ const {createUniverseInterface,validateUniverseEnvelope}=await import('../src/reality-universe-interface-v1.js');
+ const u=createUniverseInterface(base);
+ const view=u.observe({currentObservations:[visibility],continuityHistory:[]});
+ assert.equal(view.universe_envelope.execution_authorized,false);
+ assert.equal(view.universe_envelope.lens_scope.continuity_root_id,ownerRoot);
+ assert.ok(view.universe_envelope.capability_manifest.length>0);
+ assert(view.universe_envelope.capability_manifest.every(c=>c.execution_authorized===false&&c.readiness==='UNQUALIFIED'));
+ assert.throws(()=>validateUniverseEnvelope({...view.universe_envelope,epistemic_frame:[{status:'ATTESTED'}]}),/EPISTEMIC_RECORD_INVALID/);
+ assert.throws(()=>u.observe({currentObservations:[visibility],continuityHistory:[],temporalBounds:{continuity_rev:0}}),/HISTORICAL_VIEW_REQUIRES/);
+ const past=u.observe({continuityHistory:[],temporalBounds:{continuity_rev:0}});
+ assert.equal(past.operation,'observe');assert.equal(past.epistemic_frame.length,0);
+ assert.equal(past.cognition_context,undefined);
 });

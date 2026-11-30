@@ -1,0 +1,110 @@
+// Thin Universe logical contract. Existing sources, scope fences and
+// independent verification remain authoritative. No new storage or dispatcher.
+import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry}
+ from './reality-chat-universe-cognitive-projection-v1.js';
+import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
+import {orderContinuityHistory} from './reality-continuous-reliability-v0.1.js';
+import {inspectFinalChatSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {recordPublishedConversationSignalLineage} from './reality-continuity-spine-runtime-v0.1.js';
+import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapability}
+ from './reality-evidence-driven-capability-router-v1.js';
+import {projectFinalLoopUniverseFeedback} from './reality-final-loop-universe-feedback-v1.js';
+export const UNIVERSE_INTERFACE_VERSION='reality-universe-interface-v1';
+const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const fail=x=>{throw Error('UNIVERSE_INTERFACE_'+x)};
+const time=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
+const validRef=x=>typeof x==='string'&&x.length>8&&x.length<=1000;
+const freeze=x=>Object.freeze(x);
+export function validateUniverseEnvelope(envelope){
+ if(envelope?.schema!==UNIVERSE_INTERFACE_VERSION||
+  !['observe','discover'].includes(envelope.operation)||
+  !UUID.test(envelope.lens_scope?.continuity_root_id||'')||
+  !UUID.test(envelope.lens_scope?.worldline_id||'')||
+  envelope.execution_authorized!==false||
+  !Array.isArray(envelope.epistemic_frame)||!Array.isArray(envelope.capability_manifest))
+  fail('ENVELOPE_INVALID');
+ for(const x of envelope.epistemic_frame){
+  if(!['ATTESTED','PROPOSED','CONTESTED','UNKNOWN'].includes(x.status)||
+   !validRef(x.source_ref)||!['CURRENT','HISTORICAL','FUTURE','STALE','UNKNOWN'].includes(x.freshness)||
+   !(x.valid_time===null||time(x.valid_time))||
+   !(x.known_at===null||time(x.known_at))||
+   !(x.continuity_rev===null||Number.isInteger(x.continuity_rev)&&x.continuity_rev>0)||
+   x.execution_authorized!==false||
+   x.status==='ATTESTED'&&(!validRef(x.independent_receipt_ref)||!time(x.known_at)))
+   fail('EPISTEMIC_RECORD_INVALID');
+ }
+ for(const c of envelope.capability_manifest){
+  if(!validRef(c.source_ref)||!['READY','BLOCKED_PRECONDITION','BLOCKED_AUTHORITY','UNQUALIFIED','UNKNOWN'].includes(c.readiness)||
+   !['AUTHORIZED','RESTRICTED','UNAUTHORIZED','UNKNOWN'].includes(c.authority)||
+   !Array.isArray(c.missing_prerequisites)||c.execution_authorized!==false)
+   fail('CAPABILITY_RECORD_INVALID');
+ }
+ return freeze(envelope);
+}
+// Server-bound root/worldline; no caller-supplied lens or client authority.
+// Existing authenticated route derives scope from its session and conversation.
+export function createUniverseInterface({rootId,worldlineId,worldId}={}){
+ if(!UUID.test(rootId||'')||!UUID.test(worldlineId||'')||typeof worldId!=='string'||!worldId.startsWith('personal:chat:'))fail('SCOPE_REQUIRED');
+ const scope=freeze({continuity_root_id:rootId,worldline_id:worldlineId,world_id:worldId,
+  projection:'EXISTING_AUTHENTICATED_OWNER_CONVERSATION',permission_granted_by_interface:false});
+ function discover({projection}={}){
+  if(projection?.cognition_context?.world_id!==worldId)fail('DISCOVERY_SCOPE_MISMATCH');
+  const capabilities=projection.cognition_context.existing_capabilities||[];
+  return validateUniverseEnvelope({schema:UNIVERSE_INTERFACE_VERSION,operation:'discover',lens_scope:scope,epistemic_frame:[],
+   capability_manifest:capabilities.filter(c=>validRef(c.source_ref)).map(c=>freeze({
+    id:c.id,source_ref:c.source_ref,registration_status:c.registration_status||null,
+    readiness:'UNQUALIFIED',authority:'UNKNOWN',missing_prerequisites:['EXACT_CURRENT_CAPABILITY_QUALIFICATION','EXACT_OPERATIONAL_AUTHORITY_IF_CONSEQUENTIAL'],
+    execution_authorized:false
+   })),coverage:projection.cognition_context.capability_coverage,execution_authorized:false});
+ }
+ function observe({currentObservations=[],continuityHistory=null,reconciledOriginals=null,temporalBounds=null}={}){
+  let history=continuityHistory;
+  if(temporalBounds){
+   if(!Array.isArray(history)||currentObservations.length||reconciledOriginals!==null)fail('HISTORICAL_VIEW_REQUIRES_SCOPED_DURABLE_HISTORY_ONLY');
+   if(history.some(e=>e.continuity_root_id!==rootId||e.worldline_id!==worldlineId))fail('HISTORY_SCOPE_MISMATCH');
+   const ordered=orderContinuityHistory(history);
+   const rev=temporalBounds.continuity_rev??ordered.length,known=temporalBounds.known_at??null;
+   if(!Number.isInteger(rev)||rev<0||rev>ordered.length||known!==null&&!time(known))fail('TEMPORAL_BOUND_INVALID');
+   history=ordered.slice(0,rev).filter(e=>known===null||Date.parse(e.assertion_time)<=Date.parse(known));
+   // Must be a real contiguous prefix, never remove an intermediate node.
+   if(history.some((e,i)=>e.event_id!==ordered[i].event_id))fail('HISTORICAL_PREFIX_REQUIRED');
+  }
+  const projection=projectOwnerRealityUniverseForChat({rootId,worldlineId,worldId,continuityHistory:history,currentObservations,reconciledOriginals});
+  const manifest=discover({projection});
+  const entries=projection.durable_continuity.entries||[];
+  const window=temporalBounds?retrieveUniverseMemory(entries,{continuityRootId:rootId,worldlineId,
+   from:temporalBounds.valid_from??null,to:temporalBounds.valid_to??null,assertionTime:temporalBounds.known_at??null,limit:48}).entries:entries;
+  const frame=window.filter(e=>validRef(e.source_ref)).map(e=>freeze({
+   source_ref:e.source_ref,status:e.epistemic_kind==='CONTESTED'?'CONTESTED':'PROPOSED',
+   // A hash-valid event is not independent evidence of external truth.
+   valid_time:time(e.effective_time)?e.effective_time:null,known_at:time(e.assertion_time)?e.assertion_time:null,
+   freshness:time(e.effective_time)&&Date.parse(e.effective_time)>Date.now()?'FUTURE':'HISTORICAL',
+   continuity_rev:Array.isArray(history)?history.findIndex(h=>h.event_id===e.event_id)+1||null:null,
+   execution_authorized:false
+  }));
+  const envelope=validateUniverseEnvelope({schema:UNIVERSE_INTERFACE_VERSION,operation:'observe',lens_scope:scope,
+   epistemic_frame:frame,capability_manifest:manifest.capability_manifest,coverage:manifest.coverage,execution_authorized:false});
+  // Historical queries return only the selected durable envelope, not the
+  // current live projection or current knowledge summary.
+  if(temporalBounds)return envelope;
+  return freeze({...projection,universe_envelope:envelope,cognition_context:freeze({...projection.cognition_context,universe_envelope:envelope})});
+ }
+ const contribute=({message,answer,requestId,sourceRef,expectedAnswerHash=null,replayed=false})=>
+  inspectFinalChatSignal({message,answer,requestId,sourceRef,expectedAnswerHash,replayed});
+ async function reconcile(args){
+  if(args?.scopedRoot!==worldId||!args.finalSignal)fail('RECONCILIATION_SCOPE_REQUIRED');
+  assertFinalChatSignal({receipt:args.finalSignal,message:args.userText,answer:args.answer,requestId:args.requestId,sourceRef:args.sourceRef});
+  return recordPublishedConversationSignalLineage(args);
+ }
+ return freeze({observe,discover,contribute,reconcile,
+  projectAuthenticatedChatMemory:args=>projectAuthenticatedChatMemory({...args,rootId,worldlineId})});
+}
+// Signed operational adapters: existing worker supplies the trusted graph,
+// exact warrant, registered handler and independent provider readback.
+// Preserve existing result contracts and sole dispatch point.
+export const signedUniverse=freeze({
+ discover:args=>planGovernedCapabilitiesFromOwnerReceipts(args),
+ executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
+ reconcile:args=>projectFinalLoopUniverseFeedback(args)
+});
+export {projectOwnerCapabilityRegistry};
