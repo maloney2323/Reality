@@ -643,9 +643,28 @@
     let result=await call(existingShift?
      'READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS':
      'READ_SIGNED_NEW_DEVELOPMENT_STATUS',ref);
-    if(existingShift&&result.status==='CHAT_EXISTING_SHIFT_NO_WAKE_RECEIPT'&&
-       !signedShiftCommand(m.text))
-     result=await call('READ_SIGNED_NEW_DEVELOPMENT_STATUS',ref);
+    if(existingShift&&result.status==='CHAT_EXISTING_SHIFT_NO_WAKE_RECEIPT'){
+     // A read-only history restore must not silently claim or classify work.
+     // The explicit recovery action can only bind the already saved source
+     // to the existing shift; it cannot route into new development.
+     const inline=inlineWork(ref,'Saved instruction preserved. No continuation receipt exists yet. Recover the exact instruction without resending it.',{
+      ...result,capability_id:'governed-existing-shift-continuation'});
+     if(inline){
+      const recover=document.createElement('button');
+      recover.type='button';recover.textContent='Recover existing shift instruction (no resend)';
+      recover.onclick=async()=>{
+       if(recover.disabled)return;recover.disabled=true;
+       try{showCheckedResult(await call('RECOVER_SIGNED_EXISTING_SHIFT_INTENT',ref),ref)}
+       catch{inlineWork(ref,'Existing shift recovery could not be verified. The original instruction remains saved.',{
+        ...result,capability_id:'governed-existing-shift-continuation'})}
+       finally{recover.disabled=false}
+      };
+      inline.actions.append(recover);
+      lastRestored=key(ref.conversation_id,ref.request_id);
+      return;
+     }
+     continue;
+    }
     if(!['CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED',
       'CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED',
       'CHAT_WORK_NEW_DEVELOPMENT_STATUS_READBACK'].includes(result.status))
