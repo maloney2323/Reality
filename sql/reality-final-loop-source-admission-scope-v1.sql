@@ -32,7 +32,10 @@ BEGIN
  AND p.source_proof_sha256=p_scope->>'source_proof_sha256'
  AND p.parent_original_work_id IS NULL AND p.parent_source_phase='NOT_ADMITTED'
  AND p.state='PROPOSED_SOURCE_PLAN_AWAITING_INDEPENDENT_ADMISSION'
- AND p.source_plan->>'status'='FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING'
+ -- The stored inventory may have been observed while draft. This read-only
+ -- scope is not permission to review a draft: the signed worker must
+ -- independently reobserve current non-draft status before any admission.
+ AND p.source_plan->>'status' IN ('FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING','FULL_DRAFT_MANIFEST_READ_REVIEW_AUTHORITY_PENDING')
  AND p.source_plan->>'source_manifest_complete'='true'
  AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL
  AND s.status IN ('RUNNING','QUEUED','AWAITING_EXACT_ORIGINAL_WORK')

@@ -113,7 +113,8 @@ BEGIN
  -- non-draft manifest. The historical source_plan and digest never change.
  IF p.parent_source_phase IS DISTINCT FROM 'NOT_ADMITTED'
  OR p.state IS DISTINCT FROM 'PROPOSED_SOURCE_PLAN_AWAITING_INDEPENDENT_ADMISSION'
- OR p.source_plan->>'status' IS DISTINCT FROM 'FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING'
+ OR coalesce(p.source_plan->>'status','') NOT IN
+  ('FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING','FULL_DRAFT_MANIFEST_READ_REVIEW_AUTHORITY_PENDING')
  OR p.source_plan->>'native_phase' IS DISTINCT FROM 'NOT_ADMITTED'
  OR p.source_plan->>'original_work_id' IS NOT NULL
  OR p.source_plan->>'source_manifest_complete' IS DISTINCT FROM 'true'
@@ -123,7 +124,10 @@ BEGIN
  OR p.source_plan->>'owner_id' IS DISTINCT FROM p.owner_id::text
  OR p.source_plan->>'shift_id' IS DISTINCT FROM p.shift_id::text
  OR p.database_plan_digest_sha256 IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to(p.source_plan::text,'UTF8')),'hex')
- OR p_fresh_plan IS DISTINCT FROM p.source_plan
+ -- Only draft -> non-draft eligibility may change; every other byte of the
+ -- independently reobserved manifest/identity must match the frozen plan.
+ OR p_fresh_plan->>'status' IS DISTINCT FROM 'FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING'
+ OR (p_fresh_plan-'status') IS DISTINCT FROM (p.source_plan-'status')
  OR p.staging_worker_run_id=p_worker_run_id
  OR NOT EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 a WHERE a.run_id=p.staging_worker_run_id AND a.status='COMPLETED' AND a.finished_at>=p.staged_at)
  THEN RETURN jsonb_build_object('status','LARGE_PARENT_INDEPENDENT_CURRENT_MANIFEST_REQUIRED','original_admitted',false,'execution_authorized',false);END IF;

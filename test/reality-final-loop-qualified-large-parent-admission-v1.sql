@@ -43,7 +43,7 @@ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(fid(6),
 INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(fid(4),fid(2),fid(1),'NORMAL_SIGNED_SHIFT',ARRAY['ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'],repeat('a',40),'fixture-release',fhash('d'),fid(6),fid(5));
 INSERT INTO reality_internal.final_loop_pr_source_plans_v1(plan_id,shift_id,owner_id,plan_fingerprint,source_ref,source_proof_sha256,parent_original_work_id,parent_source_phase,source_head_sha,source_base_sha,source_manifest_sha256,database_plan_digest_sha256,file_count,proposed_scope_count,source_plan,staging_worker_run_id,staged_at)
  SELECT fid(7),fid(1),fid(2),fhash('a'),t.source_ref,t.proof_sha256,null,'NOT_ADMITTED',repeat('b',40),repeat('c',40),fhash('c'),'sha256:'||encode(sha256(convert_to(p::text,'UTF8')),'hex'),9,2,p,fid(3),now()-interval '2 minutes'
- FROM reality_internal.governed_employee_shift_steps_v1 t CROSS JOIN LATERAL (SELECT jsonb_build_object('status','FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING','native_phase','NOT_ADMITTED','original_work_id',null,'source_manifest_complete',true,'source_manifest_sha256',fhash('c'),'frozen_source_proof_sha256',t.proof_sha256,'source_ref',t.source_ref,'owner_id',fid(2),'shift_id',fid(1)) p) q;
+ FROM reality_internal.governed_employee_shift_steps_v1 t CROSS JOIN LATERAL (SELECT jsonb_build_object('status','FULL_DRAFT_MANIFEST_READ_REVIEW_AUTHORITY_PENDING','native_phase','NOT_ADMITTED','original_work_id',null,'source_manifest_complete',true,'source_manifest_sha256',fhash('c'),'frozen_source_proof_sha256',t.proof_sha256,'source_ref',t.source_ref,'owner_id',fid(2),'shift_id',fid(1)) p) q;
 UPDATE reality_internal.governed_worker_release_approvals_v1 a SET runtime_scope=a.runtime_scope||jsonb_build_object(
  'source_plan_id',p.plan_id,'source_plan_digest_sha256',p.database_plan_digest_sha256,'source_proof_sha256',p.source_proof_sha256,
  'capability_key','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','owner_id',p.owner_id,'shift_id',p.shift_id,'original_work_id',null,'continuity_root_id',fid(10),'continuity_head_sha256',fhash('e'),'continuity_revision',3,'source_head_sha',p.source_head_sha)
@@ -196,9 +196,15 @@ SET ROLE service_role;
 DO $$DECLARE p jsonb;r jsonb;BEGIN
  SELECT source_plan INTO STRICT p FROM reality_internal.final_loop_pr_source_plans_v1 WHERE plan_id=fid(7);
  IF p IS NULL OR jsonb_typeof(p)<>'object' THEN RAISE EXCEPTION 'FIXTURE_SERVICE_ROLE_MANIFEST_READ_FAILED';END IF;
- r:=public.reality_admit_qualified_large_pr_parent_v1(fid(7),fid(4),p||'{"native_phase":"CLAIMED"}'::jsonb);
- IF r->>'status' IS DISTINCT FROM 'LARGE_PARENT_INDEPENDENT_CURRENT_MANIFEST_REQUIRED' THEN RAISE EXCEPTION 'DRIFT_BYPASSED: %',r;END IF;
+ -- A historical draft inventory remains unchanged. Still-draft and drifted
+ -- observations must fail even after the exact admission event was claimed.
  r:=public.reality_admit_qualified_large_pr_parent_v1(fid(7),fid(4),p);
+ IF r->>'status' IS DISTINCT FROM 'LARGE_PARENT_INDEPENDENT_CURRENT_MANIFEST_REQUIRED' THEN RAISE EXCEPTION 'DRAFT_ADMISSION_BYPASSED: %',r;END IF;
+ r:=public.reality_admit_qualified_large_pr_parent_v1(fid(7),fid(4),jsonb_set(p,'{status}','"FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING"')||'{"native_phase":"CLAIMED"}'::jsonb);
+ IF r->>'status' IS DISTINCT FROM 'LARGE_PARENT_INDEPENDENT_CURRENT_MANIFEST_REQUIRED' THEN RAISE EXCEPTION 'DRIFT_BYPASSED: %',r;END IF;
+ r:=public.reality_admit_qualified_large_pr_parent_v1(fid(7),fid(4),jsonb_set(p,'{status}','"FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING"')||jsonb_build_object('source_manifest_sha256',fhash('f')));
+ IF r->>'status' IS DISTINCT FROM 'LARGE_PARENT_INDEPENDENT_CURRENT_MANIFEST_REQUIRED' THEN RAISE EXCEPTION 'CHANGED_MANIFEST_BYPASSED: %',r;END IF;
+ r:=public.reality_admit_qualified_large_pr_parent_v1(fid(7),fid(4),jsonb_set(p,'{status}','"FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING"'));
  IF r->>'status' IS DISTINCT FROM 'LARGE_PARENT_NATIVE_ORIGINAL_BOUND_PENDING_ACCEPTANCE' OR r->>'execution_authorized' IS DISTINCT FROM 'false'
  OR (SELECT count(*) FROM reality_internal.riley_pr_review_originals_v1 WHERE phase='BLOCKED' AND attempts=0)<>1
  OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_pr_source_plans_v1 WHERE plan_id=fid(7) AND parent_original_work_id=r->>'original_work_id' AND source_plan=p)
