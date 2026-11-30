@@ -164,3 +164,15 @@ test('canonical Chat lineage records one exact saved pair and never promotes it 
  await assert.rejects(()=>recordPublishedConversationSignalLineage({...input,answer:'forged'}),/CONVERSATIONAL_SIGNAL_LINEAGE_UNVERIFIED/);
  assert.equal(rows.length,1);
 });
+
+
+test('older authenticated statements are retained as retrievable history, not current directives',async()=>{
+ const {projectAuthenticatedChatMemory}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const requestId='11111111-1111-4111-8111-111111111111';
+ const earlier='22222222-2222-4222-8222-222222222222';
+ const row={role:'user',request_id:earlier,source_ref:'supabase:reality_chat_messages:33333333-3333-4333-8333-333333333333',
+ text:'Actually, the objective is different now.',created_at:'2026-11-24T12:00:00Z'};
+ const result=projectAuthenticatedChatMemory({messages:[row,{...row,request_id:requestId}],requestId,rootId:ownerRoot,worldlineId:ownerRoot});
+ assert.equal(result.length,1);assert.equal(result[0].payload.text,row.text);
+ assert.equal(result[0].epistemic_kind,'UNVERIFIED');assert.equal(result[0].metadata.execution_authorized,false);
+});

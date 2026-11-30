@@ -10,7 +10,7 @@ import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
  from '../../src/reality-chat-self-visibility-v1.js';
 import {projectUniverseAdmissionObservations}
  from '../../src/reality-evidence-driven-capability-router-v1.js';
-import {projectOwnerRealityUniverseForChat}
+import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory}
  from '../../src/reality-chat-universe-cognitive-projection-v1.js';
 import {readChatOwnerTimeHorizonEvidence}
  from './personal-time-horizon.js';
@@ -345,6 +345,9 @@ export default async function handler(req,res){
    }):await generateProportionalReadOnlyReply({
     message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,
     verifiedPriorTurns:recent,worldlineId:scopedRoot,apiKey:key,
+    authenticatedChatMemory:projectAuthenticatedChatMemory({messages:history.messages,requestId,
+     rootId:createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id}).continuity_root_id,
+     worldlineId:createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id}).worldline_id}),
     operationalTimeHorizon:operationalHorizon,
     currentWorkHandoff:currentHandoff,
     // Optional hosted public research for general conversation. Owner-scoped

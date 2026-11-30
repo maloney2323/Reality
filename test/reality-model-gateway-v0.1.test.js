@@ -266,3 +266,24 @@ test('return signal uses existing cleaner and preserves exact released text, not
  assert.equal(result.signal_integrity.released.semantic_accuracy_verified,false);
  assert.equal(result.signal_integrity.released.execution_authorized,false);
 });
+
+
+test('authenticated historical search reaches beyond the recent window without preloading private history or granting authority',async()=>{
+ const entries=Array.from({length:30},(_,i)=>({entry_id:'e'+i,source_ref:'saved:'+i,
+  effective_time:'2026-11-01T00:00:00Z',assertion_time:'2026-11-01T00:00:00Z',
+  event_kind:'HISTORICAL_USER_STATEMENT',epistemic_kind:'UNVERIFIED',
+  payload:{text:i===0?'ORCHID original project preference':'UNRELATED_PRIVATE_'+i}}));
+ const requests=[];
+ const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',universeHandleAccess:true,
+  systemContext:{authenticated_chat_memory:entries},fetchImpl:async(_url,options)=>{
+   requests.push(JSON.parse(options.body));
+   return {ok:true,json:async()=>requests.length===1?{status:'completed',output:[{type:'function_call',name:'search_universe_history',
+    call_id:'history_one',arguments:'{"terms":["orchid"]}'}]}:{status:'completed',output_text:'The earlier statement was about ORCHID.'}};
+  }});
+ assert.equal(requests.length,2);
+ assert.doesNotMatch(JSON.stringify(requests[0]),/ORCHID|UNRELATED_PRIVATE/);
+ assert.match(JSON.stringify(requests[1].input.at(-1)),/ORCHID original project preference/);
+ assert.doesNotMatch(JSON.stringify(requests[1]),/UNRELATED_PRIVATE/);
+ assert.equal(result.universe_history_access.search_used,true);
+ assert.equal(result.execution_authorized,false);
+});

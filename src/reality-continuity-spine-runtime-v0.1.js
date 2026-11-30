@@ -3,7 +3,7 @@ import {
   appendContinuityNode,
   advanceSpine,continuityUuidFromSource,
 } from './reality-continuity-spine-v2.0.js';
-import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {inspectSignalIntegrity,createRawSignalPacket,cleanFragmentedSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {createHash} from 'node:crypto';
 import { createUniversePostgresPersistence } from './reality-universe-postgres-persistence-v0.1.js';
 import { orderContinuityHistory } from './reality-continuous-reliability-v0.1.js';
@@ -256,6 +256,13 @@ export async function recordPublishedConversationSignalLineage({
   fail();
  const hash=x=>'sha256:'+createHash('sha256').update(JSON.stringify(x)).digest('hex');
  const input=inspectSignalIntegrity({message:userText,source:'AUTHENTICATED_SAVED_USER_MESSAGE',sourceRef,observedAt});
+ const typed=cleanFragmentedSignal({packet:createRawSignalPacket({message:userText,
+  source:'AUTHENTICATED_SAVED_USER_MESSAGE',observedAt})}).typed_epistemic_intake;
+ const knowledgeCandidates=typed.clauses.filter(c=>c.exact_source_text.length<=1200).slice(0,16).map(c=>({
+  source_ref:sourceRef,source_span:c.source_span,source_text_digest:c.source_text_digest,
+  exact_source_text:c.exact_source_text,kind:c.kind,modalities:c.epistemic_modalities,
+  candidate_relations:c.candidate_relations,epistemic_status:'USER_STATEMENT_INTERPRETATION_CANDIDATE',
+  external_truth_verified:false,execution_authorized:false}));
  const output=inspectSignalIntegrity({message:answer,source:'MODEL_RELEASED_RESPONSE',
   sourceRef:assistantRef,parentPacketId:input?.packet_id,observedAt});
  if(input?.raw_content_digest!==hash(userText)||output?.raw_content_digest!==hash(answer))fail();
@@ -288,6 +295,7 @@ export async function recordPublishedConversationSignalLineage({
   effectiveTime:observedAt,assertionTime:observedAt,epistemicStatus:'UNVERIFIED',
   payload:{event_type:'AUTHENTICATED_CONVERSATIONAL_SIGNAL_LINEAGE',request_id:requestId,
    user_source_ref:sourceRef,assistant_source_ref:assistantRef,input_signal:input,return_signal:output,
+   knowledge_candidates:knowledgeCandidates,knowledge_candidate_coverage:'BOUNDED_TYPED_USER_SIGNAL_ONLY',
    inspection_kind:'POST_PUBLICATION_EXACT_SAVED_BYTES_REINSPECTED',
    semantic_accuracy_verified:false,external_truth_verified:false,execution_authorized:false},
   provenance:{source:'EXACT_AUTHENTICATED_SAVED_CHAT_READBACK'}});

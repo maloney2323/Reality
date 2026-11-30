@@ -222,7 +222,7 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
 
 export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,
- verifiedPriorTurns=[],worldlineId,ownerContext=null,
+ verifiedPriorTurns=[],authenticatedChatMemory=[],worldlineId,ownerContext=null,
  verifiedUniverseObservations=[],operationalTimeHorizon=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
  runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false
 }={}){
@@ -261,6 +261,7 @@ export async function generateProportionalReadOnlyReply({
     source_message_count:prior.length,
     recent_exchanges:prior
    },
+   authenticated_chat_memory:authenticatedChatMemory,
    owner_business_context:ownerContext,
    current_authenticated_work_handoff:currentWorkHandoff,
    cognitive_instruction:'Answer the current question naturally. Explain hypotheses, decisions and recommendations as such, distinct from live facts. A saved inbox entry is not worker execution. Never claim completed investigation or installation without independent evidence.',

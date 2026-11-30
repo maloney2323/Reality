@@ -164,3 +164,22 @@ export function projectOwnerRealityUniverseForChat({
   authority_granted:false,installation_authorized:false
  });
 }
+
+// Adapt the existing authenticated RLS conversation readback to the
+// existing bitemporal memory retriever. Neither prior user statements nor
+// assistant replies are externally verified facts or current instructions.
+export function projectAuthenticatedChatMemory({messages,requestId,rootId,worldlineId}={}){
+ if(!UUID.test(rootId||'')||!UUID.test(worldlineId||'')||!UUID.test(requestId||'')||
+ !Array.isArray(messages)||messages.length>240)fail('CHAT_MEMORY_SCOPE_INVALID');
+ return Object.freeze(messages.filter(x=>x.request_id!==requestId&&
+  UUID.test(x.request_id||'')&&['user','assistant'].includes(x.role)&&
+  /^supabase:reality_chat_messages:[0-9a-f-]{36}$/i.test(x.source_ref||'')&&
+  typeof x.text==='string'&&x.text.length<=12000&&Number.isFinite(Date.parse(x.created_at||'')))
+ .map(x=>Object.freeze({
+  entry_id:x.source_ref,source_ref:x.source_ref,continuity_root_id:rootId,worldline_id:worldlineId,
+  effective_time:x.created_at,assertion_time:x.created_at,
+  event_kind:x.role==='user'?'HISTORICAL_USER_STATEMENT':'HISTORICAL_ASSISTANT_RESPONSE',
+  epistemic_kind:'UNVERIFIED',payload:{text:x.text,role:x.role,request_id:x.request_id},
+  metadata:{historical_only:true,execution_authorized:false,external_truth_verified:false}
+ })));
+}

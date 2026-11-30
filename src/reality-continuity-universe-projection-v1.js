@@ -99,7 +99,12 @@ export function projectCanonicalContinuityIntoUniverse({
      assistant_source_ref:event.payload.assistant_source_ref,
      input_digest:event.payload.input_signal?.raw_content_digest,
      return_digest:event.payload.return_signal?.raw_content_digest,
-     semantic_accuracy_verified:false}:null,
+     semantic_accuracy_verified:false,
+     knowledge_candidates:Array.isArray(event.payload.knowledge_candidates)?
+      event.payload.knowledge_candidates.slice(0,16).filter(c=>c?.source_ref===event.payload.user_source_ref&&
+       typeof c.exact_source_text==='string'&&c.exact_source_text.length<=1200&&
+       c.epistemic_status==='USER_STATEMENT_INTERPRETATION_CANDIDATE'&&
+       c.external_truth_verified===false&&c.execution_authorized===false):[]}:null,
    // These are derived read-only facts, NOT new authority or outcome receipts.
    independently_verified_internal_repair:
     verifiedMaintenanceType==='INTERNAL_MAINTENANCE_REPAIR_INDEPENDENTLY_VERIFIED',
