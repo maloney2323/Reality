@@ -3,7 +3,7 @@
 -- No new worker, execution authority, budget reset, or historical replay.
 -- Installation must be separately authorized for the benchmark database.
 
-CREATE OR REPLACE FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(p_owner_id uuid, p_conversation_id uuid, p_request_id uuid)
+CREATE OR REPLACE FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(p_owner_id uuid, p_conversation_id uuid, p_request_id uuid, p_intent jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
  SET search_path TO ''
@@ -23,8 +23,22 @@ begin
   and m.request_id=p_request_id and m.role='user' limit 1;
  if not found or v_message.content is null or
     length(v_message.content)>6000 or
-    v_message.content !~*
-     '^[[:space:]]*(reality[[:space:]]*[,.:]?[[:space:]]*)?(please[[:space:]]+)?(continue|resume|run|finish|execute)[[:space:]]+.{0,140}(shift|existing|original)' then
+    (v_message.content !~*
+     '^[[:space:]]*(reality[[:space:]]*[,.:]?[[:space:]]*)?(please[[:space:]]+)?(continue|resume|run|finish|execute)[[:space:]]+.{0,140}(shift|existing|original)'
+     AND NOT coalesce(
+       pg_catalog.jsonb_typeof(p_intent)='object'
+       AND p_intent->>'kind'='WORK_REQUEST'
+       AND p_intent->>'capability_id'='governed-existing-shift-continuation'
+       AND p_intent->'explicit_request'='true'::jsonb
+       AND p_intent->>'source_ref'='supabase:reality_chat_messages:'||v_message.id::text
+       AND p_intent->>'request_id'=p_request_id::text
+       AND char_length(p_intent->>'source_quote') BETWEEN 1 AND 500
+       AND pg_catalog.btrim(p_intent->>'source_quote')<>''
+       AND pg_catalog.strpos(v_message.content,p_intent->>'source_quote')>0
+       AND NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_object_keys(
+           CASE WHEN pg_catalog.jsonb_typeof(p_intent)='object' THEN p_intent ELSE '{}'::jsonb END) AS k
+           WHERE k NOT IN ('kind','capability_id','explicit_request','source_ref','request_id','source_quote')),
+       false)) then
   return jsonb_build_object('status','CHAT_EXISTING_SHIFT_EXPLICIT_SIGNED_COMMAND_REQUIRED',
    'installation_authorized',false,'production_changed',false,
    'original_job_completed',false,'new_shift_started',false);
@@ -131,6 +145,14 @@ begin
   'installation_authorized',false,'production_changed',false,
   'original_job_completed',false,'new_shift_started',false);
 end $function$;
+REVOKE ALL ON FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(uuid,uuid,uuid,jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(uuid,uuid,uuid,jsonb) TO service_role;
+-- The established three-argument ABI retains its exact-command behavior.
+-- Both call shapes use the same existing signed intent implementation.
+CREATE OR REPLACE FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(p_owner_id uuid,p_conversation_id uuid,p_request_id uuid)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $fn$
+ SELECT public.reality_dispatch_existing_chat_maintenance_shift_v1($1,$2,$3,NULL::jsonb)
+$fn$;
 REVOKE ALL ON FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(uuid,uuid,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(uuid,uuid,uuid) TO service_role;
 

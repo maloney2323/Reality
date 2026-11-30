@@ -213,3 +213,27 @@ test('saved continuation intent is not mislabeled as a worker wake or an executi
   await assert.rejects(()=>continueSignedExistingEmployeeShift({...args,env,dbFactory:()=>db,callRpc:async()=>({...receipt,...bad})}),/CHAT_WORK_EXISTING_SHIFT_INTENT_RECEIPT_UNVERIFIED/);
  }
 });
+
+
+test('natural authenticated operational objective selects the existing intent adapter, not a new job',async()=>{
+ const text='Your objective is to restore continuous autonomous operation. Begin using your existing authorized shift and capabilities.';
+ const input={...args,messages:[{...args.messages[0],text}]};
+ const eligible={status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',intent_kind:'WORK_REQUEST',
+  capability_id:'governed-existing-shift-continuation',explicit_request:true,action_eligible:true,
+  request_id:requestId,source_ref:sourceRef,source_quote:'Begin using your existing authorized shift and capabilities.',
+  installation_authorized:false,production_changed:false};
+ const result=await processSignedSavedChatWork({...input,inspect:async()=>eligible,
+  admitNew:async()=>{throw Error('NEW_JOB_MUST_NOT_BE_ADMITTED')},
+  continueExistingShift:async params=>continueSignedExistingEmployeeShift({...params,env,dbFactory:()=>db,
+   callRpc:async(_db,rpc,payload)=>{
+    assert.equal(rpc,'reality_dispatch_existing_chat_maintenance_shift_v1');
+    assert.equal(payload.p_intent.source_quote,eligible.source_quote);
+    assert.equal(payload.p_intent.source_ref,sourceRef);
+    return {...verifiedReceipt('CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED'),intent_recorded:true,wake_enqueued:false,execution_authorized:false};
+   }})});
+ assert.equal(result.intent_recorded,true);assert.equal(result.wake_enqueued,false);assert.equal(result.execution_authorized,false);
+ for(const bad of [{source_quote:'invented'},{source_ref:'foreign'},{explicit_request:false},{installation_authorized:true}]){
+  await assert.rejects(()=>continueSignedExistingEmployeeShift({...input,env,dbFactory:()=>db,classifiedIntent:{...eligible,...bad},
+   callRpc:async()=>{throw Error('MUST_NOT_DISPATCH')}}),/CHAT_WORK_EXISTING_SHIFT_EXPLICIT_CONTINUATION_REQUIRED/);
+ }
+});
