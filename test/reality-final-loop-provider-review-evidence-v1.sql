@@ -544,3 +544,59 @@ BEGIN
 END $$;
 RESET ROLE;
 SELECT 'PROVIDER_SETTLEMENT_ATOMIC_RETURN_AND_INDEPENDENT_READBACK_VERIFIED' AS result;
+
+-- Same receipt must reach the existing closeout function, without software
+-- artifacts, and only after a completed signed worker on the exact shift.
+ALTER TABLE reality_internal.governed_employee_shifts_v1 ADD COLUMN created_at timestamptz DEFAULT clock_timestamp(),
+ ADD COLUMN close_report jsonb,ADD COLUMN last_progress_at timestamptz;
+ALTER TABLE reality_internal.governed_employee_completion_warrants_v1 ADD COLUMN settled_at timestamptz,ADD COLUMN completion_receipt jsonb;
+CREATE TABLE reality_internal.governed_employee_shift_steps_v1(shift_id uuid,step_index integer,source_ref text,state text,proof jsonb,proof_sha256 text,completed_at timestamptz);
+INSERT INTO reality_internal.governed_employee_shift_steps_v1(shift_id,step_index,source_ref,state) VALUES
+ (public.fid(102),1,NULL,'SOURCE_CHECKED'),(public.fid(102),2,'connector:isolated-transactional:'||public.fid(103),'SOURCE_CHECKED'),
+ (public.fid(102),6,NULL,'QUEUED'),(public.fid(102),7,NULL,'QUEUED'),(public.fid(102),8,NULL,'QUEUED');
+GRANT SELECT,INSERT,UPDATE ON reality_internal.governed_employee_shift_steps_v1 TO service_role;
+\ir ../sql/reality-final-loop-provider-shift-closeout-v1.sql
+SET ROLE service_role;
+DO $$
+DECLARE v jsonb;
+BEGIN
+ BEGIN
+  PERFORM public.reality_close_employee_completion_shift_v1(public.fid(1),public.fid(102),public.fid(108));
+  RAISE EXCEPTION 'TEST_FOREIGN_SHIFT_CLOSED';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'COMPLETION_EXACT_SIGNED_WORKER_REQUIRED' THEN RAISE;END IF;END;
+ -- A finite warrant cannot be picked by the legacy global closeout.
+ IF public.reality_close_employee_completion_shift_v1()->>'status' IS DISTINCT FROM 'NO_COMPLETION_BOUND_SHIFT_READY'
+ THEN RAISE EXCEPTION 'TEST_FINITE_SHIFT_SELECTED_WITHOUT_EXACT_SCOPE';END IF;
+ -- Add a second frozen source with no final receipt; one verified job is
+ -- insufficient to close the shift. Restore the disposable fixture only.
+ BEGIN
+  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET source_scope=source_scope||jsonb_build_array(
+   jsonb_build_object('source_ref','connector:isolated-transactional:'||public.fid(199),'step_index',3)) WHERE shift_id=public.fid(102);
+  INSERT INTO reality_internal.governed_employee_shift_steps_v1(shift_id,step_index,source_ref,state)
+   VALUES(public.fid(102),3,'connector:isolated-transactional:'||public.fid(199),'SOURCE_CHECKED');
+  v:=public.reality_close_employee_completion_shift_v1(public.fid(101),public.fid(102),public.fid(108));
+  IF v->>'status' IS DISTINCT FROM 'COMPLETION_WAITING_FOR_FINAL_JOB_RECEIPTS'
+  OR EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 WHERE shift_id=public.fid(102) AND closed_at IS NOT NULL)
+  THEN RAISE EXCEPTION 'TEST_PARTIAL_SHIFT_CLOSED';END IF;
+  RAISE EXCEPTION 'ROLL_BACK_DISPOSABLE_EXTRA_SOURCE';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'ROLL_BACK_DISPOSABLE_EXTRA_SOURCE' THEN RAISE;END IF;END;
+ v:=public.reality_close_employee_completion_shift_v1(public.fid(101),public.fid(102),public.fid(108));
+ IF v->>'status' IS DISTINCT FROM 'EMPLOYEE_SHIFT_EVIDENCE_REPORT'
+ OR v->>'authorized_source_job_count' IS DISTINCT FROM '1'
+ OR v->>'original_jobs_independently_settled_in_this_shift' IS DISTINCT FROM '1'
+ OR v->>'provider_neutral_original_receipt_count' IS DISTINCT FROM '1'
+ OR v->>'fully_unattended_shift_verified' IS DISTINCT FROM 'false'
+ OR v#>>'{verified_original_receipts,0,receipt_kind}' IS DISTINCT FROM 'PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT'
+ OR v#>>'{verified_original_receipts,0,settlement_receipt_sha256}' IS DISTINCT FROM
+  (SELECT provider_original_settlement_sha256 FROM reality_internal.shift_continuity_independent_reviews_v1 WHERE incident_id=public.fid(106))
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 WHERE shift_id=public.fid(102)
+  AND closed_at IS NOT NULL AND status='ENDED_WITH_VERIFIED_JOB' AND close_report=v)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_completion_warrants_v1 WHERE shift_id=public.fid(102)
+  AND state='SETTLED' AND completion_receipt=v)
+ THEN RAISE EXCEPTION 'PROVIDER_SHIFT_CLOSEOUT_RECEIPT_INVALID %',v;END IF;
+ IF public.reality_close_employee_completion_shift_v1(public.fid(101),public.fid(102),public.fid(108))->>'status'
+ IS DISTINCT FROM 'NO_COMPLETION_BOUND_SHIFT_READY'
+ THEN RAISE EXCEPTION 'TEST_SHIFT_CLOSED_TWICE';END IF;
+END $$;
+RESET ROLE;
+SELECT 'PROVIDER_ORIGINAL_INCLUDED_IN_EXACT_SHIFT_CLOSEOUT_RECEIPT_VERIFIED' AS result;

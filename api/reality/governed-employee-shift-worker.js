@@ -676,7 +676,26 @@ export default async function handler(req,res){
    const released=await shiftRpc(db,'reality_release_governed_shift_worker_run_v1',{p_claim_id:governedWakeClaimId});
    wakeLeaseReleasedBeforeResponse=released?.status==='WAKE_RELEASED'&&released.original_job_completed===false&&released.installation_authorized===false;
    if(!wakeLeaseReleasedBeforeResponse)throw Error(mode.errorPrefix+'_LEASE_RELEASE_UNVERIFIED');
+   // The existing receipt closeout can now consider the same connector
+   // settlement AFTER the independent review worker has a durable terminal
+   // acknowledgement. No extra wake, global shift selection or replay.
+   let exactShiftClose=null;
+   if(process.env.REALITY_FINAL_LOOP_PROVIDER_SETTLEMENT_ENABLED==='true'&&
+     outcome.safeResult==='PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK'){
+    exactShiftClose=await shiftRpc(db,'reality_close_employee_completion_shift_v1',{
+     p_owner_id:governedWakeScope.owner_id,p_shift_id:wakeReceipt.shift_id,p_worker_run_id:actualWorkerRunId
+    }).then(c=>{
+     if(c?.shift_id!==wakeReceipt.shift_id||
+      !['COMPLETION_WAITING_FOR_SOURCE_VALIDATION','COMPLETION_WAITING_FOR_FINAL_JOB_RECEIPTS','EMPLOYEE_SHIFT_EVIDENCE_REPORT'].includes(c.status)||
+      (c.status==='EMPLOYEE_SHIFT_EVIDENCE_REPORT'&&(c.completion_bound!==true||
+       c.original_jobs_independently_settled_in_this_shift!==c.authorized_source_job_count||
+       c.authorized_source_job_count<1||c.production_changed!==false||c.fully_unattended_shift_verified!==false)))
+      return {status:'EXACT_SHIFT_CLOSEOUT_READBACK_UNVERIFIED'};
+     return c;
+    }).catch(()=>({status:'EXACT_SHIFT_CLOSEOUT_READBACK_UNAVAILABLE'}));
+   }
    return res.status(200).json({...outcome.body,signed_worker_release_wake:witness,
+    ...(exactShiftClose?{completion_bound_work:exactShiftClose}:{}),
     original_job_completed:false,execution_authorized:false,installation_authorized:false,
     replay_authorized:false,production_changed:false,new_shift_started:false});
   }
