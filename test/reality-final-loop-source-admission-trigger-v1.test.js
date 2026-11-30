@@ -94,3 +94,30 @@ test('post-admission qualification uses the existing two evidence-only RPCs, nev
  await assert.rejects(()=>qualifyReturn({db,workerRunId:run,call:async()=>({...intake,execution_authorized:true})}),/AUTHORITY_READBACK_INVALID/);
  assert.equal(await returnOriginal({db,workerRunId:run,readback:{status:'SOURCE_ADMISSION_CANONICAL_READBACK_REQUIRED'},call:async()=>{throw Error('unexpected call')}}),null);
 });
+
+test('admitted original uses the existing packet adapter and independently reads its pending owner decision, without model execution',async()=>{
+ const work='work:'+'1'.repeat(32),packetId=id(21),acceptance=hash('8');
+ const current={...graph,jobs:[{...graph.jobs[0],original_work_id:work,phase:'BLOCKED'}]};
+ const plans={...staged,schema:'reality-final-loop-pr-source-plans-readback-v1',child_originals_admitted:0,plans:[{...staged.plans[0],parent_original_work_id:work,parent_source_phase:'BLOCKED'}]};
+ const readback=reconcile({proposal,admission:{original_admitted:true,original_work_id:work},graph:current,staged:plans});
+ const row={plan_id:plan,source_ref:source,parent_original_work_id:work,source_manifest_sha256:proposal.source_manifest_sha256,
+  acceptance_contract_sha256:acceptance,verified_signed_source_goal_contract_prepared:true,owner_goal_acceptance_pending:true,
+  independent_goal_acceptance_verified:false,pending_exact_owner_approval:true,child_review_automatically_authorized:false};
+ const preflight={status:'FINAL_LOOP_CHILD_GOAL_ACCEPTANCE_PREFLIGHT_READ_ONLY',owner_id:owner,shift_id:shift,plan_fingerprint:graph.plan_fingerprint,read_only:true,execution_authorized:false,original_job_completed:false,plans:[row]};
+ const pending={...preflight,plans:[{...row,pending_exact_owner_approval:false,existing_exact_owner_packet_pending:true,existing_exact_owner_packet_id:packetId}]};
+ const e={...env,REALITY_FINAL_LOOP_ENGINE_SHADOW_ENABLED:'true',REALITY_FINAL_LOOP_PR_SOURCE_PLAN_STAGING_ENABLED:'true',REALITY_FINAL_LOOP_CHILD_APPROVAL_PREPARATION_ENABLED:'true',REALITY_FINAL_LOOP_SHARED_BENCHMARK_STAGING_ENABLED:'true',REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID:owner,REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID:shift};
+ let prepared=0;const names=[];
+ const call=async(_db,name,args)=>{names.push(name);switch(name){
+ case 'reality_reconcile_continuous_qualification_inbox_v1':return {status:'CONTINUOUS_QUALIFICATION_INBOX_DURABLY_RECONCILED',worker_run_id:run,new_shift_started:false,new_original_job_admitted:false,owner_approval_granted:false,execution_authorized:false,installation_authorized:false,production_changed:false};
+ case 'reality_reconcile_continuity_qualification_routes_v1':return {status:'CONTINUITY_QUALIFICATION_ROUTES_RECONCILED',worker_run_id:run,model_execution_authorized:false,owner_approval_granted:false,new_original_admitted:false,new_shift_started:false,installation_authorized:false,production_changed:false};
+ case 'reality_read_final_loop_pr_source_plans_v1':return plans;
+ case 'reality_read_final_loop_child_approval_preflight_v1':return prepared?pending:preflight;
+ case 'reality_prepare_final_loop_child_approval_v1':assert.equal(args.p_plan_id,plan);assert.equal(args.p_worker_run_id,run);prepared++;return {status:'FINAL_LOOP_CHILD_EXACT_OWNER_APPROVAL_REQUIRED',packet_id:packetId,owner_id:owner,shift_id:shift,parent_original_work_id:work,source_ref:source,source_manifest_sha256:proposal.source_manifest_sha256,acceptance_contract_sha256:acceptance,proposal_fingerprint:hash('9'),effect_type:'READ_ONLY_INTERNAL_PR_REVIEW',owner_approval_granted:false,execution_authorized:false,original_job_completed:false};
+ default:throw Error('unexpected RPC '+name);}};
+ const opts={db,workerRunId:run,readback,readGraph:async()=>current,readCurrentContinuity:async()=>({owner_id:owner,shift_id:shift}),registeredActionKeys:['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'],env:e,call};
+ const result=await returnOriginal(opts);
+ assert.equal(result.status,'SOURCE_ADMISSION_EXISTING_OWNER_PACKET_INDEPENDENTLY_REOBSERVED');
+ assert.equal(result.packet_id,packetId);assert.equal(result.execution_authorized,false);assert.equal(result.owner_approval_granted,false);
+ const second=await returnOriginal(opts);assert.equal(second.next_governed_action,'AWAIT_EXISTING_EXACT_OWNER_APPROVAL');assert.equal(prepared,1);
+ assert.equal(names.filter(n=>n==='reality_prepare_final_loop_child_approval_v1').length,1);
+});

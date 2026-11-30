@@ -207,3 +207,65 @@ DO $$DECLARE p jsonb;r jsonb;BEGIN
  THEN RAISE EXCEPTION 'DUPLICATE_PARENT_ADMISSION';END IF;
 END$$;
 RESET ROLE;
+
+-- Reuse the exact admitted original, including the same finite business shift.
+-- These fixture columns model the existing native review and approval tables.
+ALTER TABLE reality_internal.riley_pr_review_originals_v1 ADD COLUMN model_response_id text,ADD COLUMN review_body text,ADD COLUMN provider_comment_id text,ADD COLUMN settlement_receipt_id uuid;
+CREATE TABLE IF NOT EXISTS reality_internal.final_loop_child_approval_packets_v1 (
+ packet_id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
+ plan_id uuid NOT NULL REFERENCES reality_internal.final_loop_pr_source_plans_v1(plan_id),
+ shift_id uuid NOT NULL,
+ owner_id uuid NOT NULL,
+ parent_original_work_id text NOT NULL CHECK
+  (parent_original_work_id ~ '^work:[a-f0-9]{32}$'),
+ source_ref text NOT NULL,
+ source_manifest_sha256 text NOT NULL CHECK
+  (source_manifest_sha256 ~ '^sha256:[a-f0-9]{64}$'),
+ acceptance_contract_sha256 text NOT NULL CHECK
+  (acceptance_contract_sha256 ~ '^sha256:[a-f0-9]{64}$'),
+ authority_effect text NOT NULL DEFAULT 'READ_ONLY_INTERNAL_PR_REVIEW'
+  CHECK(authority_effect='READ_ONLY_INTERNAL_PR_REVIEW'),
+ state text NOT NULL DEFAULT 'AWAITING_EXACT_OWNER_APPROVAL'
+  CHECK(state IN ('AWAITING_EXACT_OWNER_APPROVAL','APPROVED_ONCE',
+                  'EFFECT_RESERVED_RECONCILE_ONLY')),
+ proposal_fingerprint text NOT NULL CHECK
+  (proposal_fingerprint ~ '^sha256:[a-f0-9]{64}$'),
+ owner_approval_request_id uuid,
+ owner_approval_receipt_sha256 text CHECK
+  (owner_approval_receipt_sha256 IS NULL OR
+   owner_approval_receipt_sha256 ~ '^sha256:[a-f0-9]{64}$'),
+ approved_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp(),
+ UNIQUE(plan_id,acceptance_contract_sha256)
+);
+
+GRANT SELECT,INSERT,UPDATE ON reality_internal.final_loop_child_approval_packets_v1 TO service_role;
+CREATE SCHEMA extensions;
+CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
+GRANT USAGE ON SCHEMA extensions TO service_role;
+CREATE TABLE public.universe_events(event_id uuid,continuity_root_id uuid,worldline_id uuid,entity_id uuid,entity_type text,epistemic_status text,event_kind text,payload jsonb,content_hash text);
+CREATE FUNCTION public.reality_continuity_canonical_json_v1(p jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$SELECT p::text$$;
+GRANT SELECT ON public.universe_events TO service_role;
+\ir ../sql/reality-final-loop-bounded-original-qualification-v1.sql
+UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET registered_capabilities=array_append(registered_capabilities,'PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET') WHERE worker_run_id=fid(4);
+SET ROLE service_role;
+DO $$DECLARE d text; b jsonb; p jsonb; packet uuid;BEGIN
+ d:=reality_internal.final_loop_pr_review_acceptance_digest_v1(fid(7));
+ IF d IS NULL THEN RAISE EXCEPTION 'BOUNDED_ORIGINAL_DIGEST_NOT_RESTORED';END IF;
+ b:=reality_internal.read_final_loop_child_approval_preflight_v1(fid(1));
+ IF b#>>'{plans,0,pending_exact_owner_approval}' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'BOUNDED_ORIGINAL_PREFLIGHT_NOT_RESTORED: %',b;END IF;
+ p:=public.reality_prepare_final_loop_child_approval_v1(fid(7),d,fid(3));
+ IF p->>'status' IS DISTINCT FROM 'FINAL_LOOP_INDEPENDENT_PARENT_ACCEPTANCE_OR_SOURCE_NOT_VERIFIED' THEN RAISE EXCEPTION 'FOREIGN_WORKER_PACKET_BYPASS: %',p;END IF;
+ p:=public.reality_prepare_final_loop_child_approval_v1(fid(7),d,fid(4));
+ IF p->>'status' IS DISTINCT FROM 'FINAL_LOOP_CHILD_EXACT_OWNER_APPROVAL_REQUIRED' OR p->>'execution_authorized' IS DISTINCT FROM 'false' OR p->>'owner_approval_granted' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'BOUNDED_ORIGINAL_PACKET_NOT_RESTORED: %',p;END IF;
+ packet:=(p->>'packet_id')::uuid;
+ b:=reality_internal.read_final_loop_child_approval_preflight_v1(fid(1));
+ IF b#>>'{plans,0,existing_exact_owner_packet_pending}' IS DISTINCT FROM 'true' OR b#>>'{plans,0,existing_exact_owner_packet_id}' IS DISTINCT FROM packet::text OR b#>>'{plans,0,pending_exact_owner_approval}' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'EXISTING_PACKET_READBACK_FAILED: %',b;END IF;
+ p:=public.reality_prepare_final_loop_child_approval_v1(fid(7),d,fid(4));
+ IF p->>'packet_id' IS DISTINCT FROM packet::text OR (SELECT count(*) FROM reality_internal.final_loop_child_approval_packets_v1)<>1 THEN RAISE EXCEPTION 'DUPLICATE_PACKET';END IF;
+END$$;
+RESET ROLE;
+UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at=clock_timestamp()-interval '1 second' WHERE shift_id=fid(1);
+SET ROLE service_role;
+DO $$BEGIN IF reality_internal.final_loop_pr_review_acceptance_digest_v1(fid(7)) IS NOT NULL THEN RAISE EXCEPTION 'EXPIRED_SHIFT_GOAL_BYPASS';END IF;END$$;
+RESET ROLE;

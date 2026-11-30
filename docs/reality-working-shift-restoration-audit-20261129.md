@@ -62,3 +62,7 @@ The corrected fixture reached the actual lease-release transport assertion and f
 
 ## Restoration-first worker dispatch
 Preserve existing execution/recovery/settlement adapters. Source admission now uses the same existing registered-event selector; its original readback returns via the existing Qualifier RPCs and Categorizer in the source handoff module. No new worker, scheduler or execution authority. Existing broad worker intake remains unchanged for compatibility; this extracts the post-admission duplicate validation and classification from the HTTP worker. The successor event remains to be bound to exact native authority, not inferred from classification. CI and live installation pending.
+
+
+## Bounded original qualification restoration
+The exact source-admission event can now reach the pre-existing acceptance digest, preflight and proposal-only owner packet capability on a finite active business warrant. Candidate SQL `sql/reality-final-loop-bounded-original-qualification-v1.sql` replaces those three functions after source admission broker/claim; independently compare deployed function definitions first. A pending packet is recognized instead of re-created. No owner consent or model execution is created. The owner approval/approved-event release transport, recovery and independent final settlement still need finite-shift integrated qualification; do not activate this package as a complete shift.

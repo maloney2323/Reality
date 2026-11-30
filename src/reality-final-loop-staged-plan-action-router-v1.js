@@ -138,6 +138,8 @@ export function classifySignedFinalLoopStagedPlanActions({
   const pending=p?.independent_goal_acceptance_verified===false&&
    p.owner_goal_acceptance_pending===true&&
    p.pending_exact_owner_approval===true;
+  const awaiting=p?.independent_goal_acceptance_verified===false&&p.owner_goal_acceptance_pending===true&&
+   p.pending_exact_owner_approval===false&&p.existing_exact_owner_packet_pending===true&&UUID.test(p.existing_exact_owner_packet_id||'');
   if(p){
    if(plan.parent_source_phase!=='BLOCKED'||
     p.source_ref!==plan.source_ref||
@@ -145,7 +147,7 @@ export function classifySignedFinalLoopStagedPlanActions({
     p.source_manifest_sha256!==plan.source_manifest_sha256||
     !HASH.test(p.acceptance_contract_sha256||'')||
     p.verified_signed_source_goal_contract_prepared!==true||
-    (!pending&&!accepted)||
+    (!pending&&!accepted&&!awaiting)||
     p.child_review_automatically_authorized!==false)
     return result('FINAL_LOOP_STAGED_GOAL_CONTRACT_OR_SOURCE_DRIFT');
    matched.add(p.plan_id);
@@ -153,6 +155,7 @@ export function classifySignedFinalLoopStagedPlanActions({
   const next=plan.parent_source_phase==='NOT_ADMITTED'?
    'QUALIFY_AND_ADMIT_EXACT_PARENT_ORIGINAL':
    accepted?'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM':
+   awaiting?'AWAIT_EXISTING_EXACT_OWNER_APPROVAL':
    p?'PREPARE_EXACT_SOURCE_BOUND_OWNER_APPROVAL_PACKET':
     'PREPARE_VERIFIED_PARENT_GOAL_ACCEPTANCE_CONTRACT';
   routes.push(Object.freeze({
@@ -166,9 +169,9 @@ export function classifySignedFinalLoopStagedPlanActions({
    // Keep review execution distinct from repair/recovery and owner consent.
    // Classification does not assert readiness of a live executor or a warrant.
    operation_category:plan.parent_source_phase==='NOT_ADMITTED'?'QUALIFICATION':
-    accepted?'EXECUTION':pending?'AUTHORITY_REQUIRED':'QUALIFICATION',
+    accepted?'EXECUTION':pending||awaiting?'AUTHORITY_REQUIRED':'QUALIFICATION',
    authority_scope:accepted?'EXACT_ACCEPTED_READ_ONLY_REVIEW':
-    pending?'EXACT_OWNER_APPROVAL_PENDING':'NO_EXECUTION_AUTHORITY',
+    pending||awaiting?'EXACT_OWNER_APPROVAL_PENDING':'NO_EXECUTION_AUTHORITY',
    next_governed_action:next,
    next_registered_handler:pending?
     'PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET':
@@ -178,7 +181,8 @@ export function classifySignedFinalLoopStagedPlanActions({
    canonical_execution_handoff:accepted?projectCanonicalApprovedReviewHandoff({
     graph,plan,approval:p,continuity
    }):null,
-   source_plan_only:true,owner_action_required:pending,
+   source_plan_only:true,owner_action_required:pending||awaiting,
+   existing_exact_owner_packet_id:awaiting?p.existing_exact_owner_packet_id:null,
    handler_dispatched:false,owner_approval_granted:false,
    child_execution_authorized:false,original_job_completed:false
   }));

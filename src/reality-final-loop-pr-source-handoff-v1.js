@@ -4,6 +4,7 @@ import {reobserveQualifiedLargePrManifest} from './reality-pr-large-source-quali
 // existing <=8-file native admission gate; no parallel engine or worker.
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
 import {classifySignedFinalLoopStagedPlanActions} from './reality-final-loop-staged-plan-action-router-v1.js';
+import {requestFinalLoopChildApprovalFromAcceptedOriginal} from './reality-final-loop-child-approval-request-v1.js';
 import {evaluateRealityFinalLoopChildRecovery}
  from './reality-shift-unified-execution-controller-v1.js';
 export const FINAL_LOOP_PR_SOURCE_HANDOFF_VERSION=
@@ -415,7 +416,7 @@ export async function reconcileExistingOperationalQualification({db,workerRunId,
 
 // Connect admitted original to the EXISTING Categorizer; exact original and
 // source binding are preserved. Missing proof is not an executable action.
-export async function returnAdmittedOriginalToExistingQualifier({db,workerRunId,readback,readCurrentContinuity,readGraph,call=shiftRpc,fetchImpl=fetch}={}){
+export async function returnAdmittedOriginalToExistingQualifier({db,workerRunId,readback,readCurrentContinuity,readGraph,registeredActionKeys=[],env=process.env,call=shiftRpc,fetchImpl=fetch}={}){
  if(readback?.status!=='SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED'||
   readback.original_admitted!==true||readback.execution_authorized!==false||!WORK.test(readback.original_work_id||'')||
   !UUID.test(readback.source_plan_id||'')||typeof readGraph!=='function'||typeof readCurrentContinuity!=='function')return null;
@@ -432,6 +433,27 @@ export async function returnAdmittedOriginalToExistingQualifier({db,workerRunId,
  const classified=classifySignedFinalLoopStagedPlanActions({graph,staged,preflight,continuity});
  const exact=classified.routes?.filter(r=>r.plan_id===readback.source_plan_id&&r.parent_original_work_id===readback.original_work_id&&r.source_ref===readback.source_ref);
  if(classified.status!=='FINAL_LOOP_STAGED_PLANS_VERIFIED_AND_NEXT_HANDLERS_CLASSIFIED'||exact?.length!==1)return null;
+ const chosen=exact[0];
+ // An existing registered proposal-only adapter may prepare the selected
+ // packet under the same signed admission run. It cannot approve or execute.
+ if(chosen.next_registered_handler==='PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'&&
+  registeredActionKeys.includes(chosen.next_registered_handler)){
+  const packet=await requestFinalLoopChildApprovalFromAcceptedOriginal({db,graph,workerRunId,selectedRoutes:[chosen],env,call,fetchImpl});
+  const receipt=packet.approvals?.filter(a=>a.plan_id===chosen.plan_id&&a.source_ref===chosen.source_ref&&
+   a.status==='FINAL_LOOP_CHILD_EXACT_OWNER_APPROVAL_REQUIRED'&&UUID.test(a.packet_id||'')&&a.owner_approval_granted===false);
+  if(receipt?.length===1){
+   const observed=await call(db,'reality_read_final_loop_child_approval_preflight_v1',{p_shift_id:graph.shift_id},{fetchImpl,timeoutMs:6000});
+   const next=classifySignedFinalLoopStagedPlanActions({graph,staged,preflight:observed,continuity});
+   const matches=next.routes?.filter(x=>x.plan_id===chosen.plan_id&&x.parent_original_work_id===readback.original_work_id&&x.source_ref===readback.source_ref&&
+    x.next_governed_action==='AWAIT_EXISTING_EXACT_OWNER_APPROVAL'&&x.existing_exact_owner_packet_id===receipt[0].packet_id);
+   if(next.status==='FINAL_LOOP_STAGED_PLANS_VERIFIED_AND_NEXT_HANDLERS_CLASSIFIED'&&matches?.length===1)
+    return Object.freeze({status:'SOURCE_ADMISSION_EXISTING_OWNER_PACKET_INDEPENDENTLY_REOBSERVED',
+     original_work_id:readback.original_work_id,packet_id:receipt[0].packet_id,next_governed_action:matches[0].next_governed_action,
+     next_registered_handler:null,owner_approval_granted:false,execution_authorized:false,original_job_completed:false,production_changed:false});
+  }
+  return Object.freeze({status:'SOURCE_ADMISSION_OWNER_PACKET_READBACK_REQUIRED_NO_REPLAY',original_work_id:readback.original_work_id,
+   execution_authorized:false,original_job_completed:false,production_changed:false});
+ }
  return Object.freeze({status:'SOURCE_ADMISSION_RETURNED_TO_EXISTING_QUALIFIER',original_work_id:readback.original_work_id,
   next_governed_action:exact[0].next_governed_action,next_registered_handler:exact[0].next_registered_handler,
   execution_authorized:false,original_job_completed:false,production_changed:false});

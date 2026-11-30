@@ -932,6 +932,7 @@ export default async function handler(req,res){
     if(readback.status==='SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED'){
      workerStage='SOURCE_ADMISSION_EXISTING_QUALIFIER_RETURN';
      successor=await returnAdmittedOriginalToExistingQualifier({db,workerRunId:actualWorkerRunId,readback,
+      registeredActionKeys:witness.registeredRecoveryActionKeys,env:process.env,
       readCurrentContinuity:requireFreshFinalLoopContinuity,
       readGraph:async()=>assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
        {expectedShiftId:wakeReceipt.shift_id})});
