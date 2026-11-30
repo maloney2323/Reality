@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {authorizedReleaseOperator,validOwnerReleaseIntent,ownerReleaseScopeMatches,default as handler}
+import {authorizedReleaseOperator,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,default as handler}
  from '../api/reality/governed-worker-release-control-plane.js';
 import {readFileSync} from 'node:fs';
 
@@ -191,4 +191,26 @@ test('release explanation separates verified delivery from completion and preser
  const chat=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  assert.match(chat,/id:'worker_observation',read:\(\)=>readVerifiedIndependentWorkerForChat/);
  assert.match(chat,/ctx.values.worker_observation\|\|\[\]/);
+});
+
+
+test('canonical admission binds the actual provider deployment, never an old pin or caller identity',()=>{
+ const base=Object.freeze({VERCEL_ENV:'preview',VERCEL_DEPLOYMENT_ID:'dpl_current12345',
+  REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',
+  REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA:'a'.repeat(40),
+  REALITY_SIGNED_WORKER_TARGET_RELEASE_REF:'feature/exact-admission',
+  REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID:'dpl_previous12345'});
+ const actual=resolveCanonicalReleaseDeployment(base);
+ assert.equal(actual.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,base.VERCEL_DEPLOYMENT_ID);
+ assert.equal(actual.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA,base.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA);
+ assert.equal(actual.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF,base.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF);
+ assert.equal(base.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,'dpl_previous12345');
+ assert.equal(resolveCanonicalReleaseDeployment({...base,VERCEL_DEPLOYMENT_ID:undefined}).REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,undefined);
+ for(const other of [{VERCEL_ENV:'production'},{REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'ISOLATED_PREVIEW'},
+  {REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'}]){
+  const input={...base,...other};assert.equal(resolveCanonicalReleaseDeployment(input),input);
+ }
+ const review={...base,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'};
+ assert.equal(resolveCanonicalReleaseDeployment(review).REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,base.VERCEL_DEPLOYMENT_ID);
 });

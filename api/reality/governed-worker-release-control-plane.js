@@ -66,17 +66,24 @@ async function approveOwnerPacket(session,packet,additionalSourceAdmission=false
  if(!response.ok)throw Error('OWNER_RELEASE_APPROVAL_RESPONSE_UNVERIFIED');
  return response.json();
 }
+// The target SHA and branch remain pinned; the independent provider read
+// verifies the exact preview deployment before any durable proposal or switch.
+// Canonical source admission uses the same self-binding as review transport,
+// avoiding a deployment ID that cannot exist until after the build.
+export function resolveCanonicalReleaseDeployment(env){
+ const cap=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
+ const selfBound=cap==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'||
+  (cap==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&
+   env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&env.VERCEL_ENV==='preview');
+ return selfBound?{...env,REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID:env.VERCEL_DEPLOYMENT_ID}:env;
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private,no-store');
  res.setHeader('X-Content-Type-Options','nosniff');
  if(req.method!=='POST')
   return res.status(405).setHeader('Allow','POST').json({
    status:'GOVERNED_RELEASE_CONTROL_POST_ONLY'});
- // The target SHA/branch remain explicitly pinned. For a transport release
- // only, the current provider deployment ID is authoritative; a deploy
- // cannot contain its own as-yet-unassigned ID at build time.
- const env=process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'?
-  {...process.env,REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID:process.env.VERCEL_DEPLOYMENT_ID}:process.env;
+ const env=resolveCanonicalReleaseDeployment(process.env);
  const ownerChannel=['OWNER_PREPARE_EXACT_RELEASE','OWNER_APPROVE_EXACT_RELEASE','OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE'].includes(req.body?.intent);
  const sourceAdmissionApproval=req.body?.intent==='OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE';
  const ownerApprove=ownerChannel&&(req.body.intent==='OWNER_APPROVE_EXACT_RELEASE'||sourceAdmissionApproval);
