@@ -21,7 +21,7 @@ export function requiresSourceRenderedOperationalReply(message){
  // retains the stricter contract. No new authority is inferred.
  const advisory=/^\s*(?:reality[, :]\s*)?(?:(?:can|could|would) you (?:explain|describe|compare|help me understand)|(?:why|how) (?:does|do|should|could|would|can)|what (?:is the difference|would happen|are the options))\b/i.test(t);
  const actualEffect=/\b(?:now (?:execute|install|deploy|publish|approve|run)|(?:execute|install|deploy|publish|approve|run) (?:it|the (?:worker|shift|release)) now|(?:verify|show|report) (?:the )?(?:actual|current|verified) (?:status|receipt|outcome|completion))\b/i.test(t);
- return domain&&action&&(!advisory||actualEffect);
+ return domain&&(actualEffect||(action&&!advisory));
 }
 
 // Compile the exact extracted assertions against the existing source verifier.
