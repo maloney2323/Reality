@@ -27,6 +27,14 @@ function operationalClaimSnapshot({worldId,ownerContext,horizon}){
  if(shift?.owner_shift_authorization_recorded===true&&UUID.test(shift.active_owner_shift_id||''))
   add('shift.',{active_owner_shift_id:shift.active_owner_shift_id,shift_status:shift.shift_status,
    owner_shift_authorization_recorded:true},'reality:employee-shift:'+shift.active_owner_shift_id);
+ // Reserve space for exact historical settlement facts before the
+ // potentially long current event trace. Historical receipts never prove
+ // a current shift completed or a new action executed.
+ for(const s of (horizon?.past?.independent_original_settlements||[]).slice(0,5))
+  if(UUID.test(s.receipt_id||'')&&/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')&&
+     /^[a-f0-9]{40}$/.test(s.installed_commit_sha||'')&&Number.isFinite(Date.parse(s.verified_at||''))&&
+     s.shift_membership_not_inferred===true)
+   add('settlement.'+s.original_work_id+'.',s,s.receipt_id);
  for(const o of horizon?.present?.obligations||[]){
   if(!UUID.test(o.shift_id||'')||!/^work:[a-f0-9]{32}$/.test(o.original_work_id||'')||
    !/^sha256:[a-f0-9]{64}$/.test(o.guard_receipt_sha256||'')||o.existing_shift_authorized!==true)continue;
@@ -36,9 +44,6 @@ function operationalClaimSnapshot({worldId,ownerContext,horizon}){
   for(const e of o.current_events||[])if(UUID.test(e.event_id||''))
    add('event.'+e.event_id+'.',e,e.event_id);
  }
- for(const s of horizon?.past?.independent_original_settlements||[])
-  if(UUID.test(s.receipt_id||''))
-   add('settlement.'+s.original_work_id+'.',s,s.receipt_id);
  return {world_id:worldId,facts:facts.slice(0,100),obligations:[],authorities:[],receipts:[],
   source_receipt_ids:[...refs]};
 }
@@ -154,7 +159,10 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
    const id=snapshot.facts.find(f=>f.key==='shift.active_owner_shift_id');
    const statusVerified=fact&&id&&fact.evidence_ref===id.evidence_ref&&
     UUID.test(id.value||'')&&['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(fact.value);
-   let released='I cannot independently establish the operational assertions in my draft. I have withheld it. ';
+   let released='I have withheld the unverified draft. Here is what the available independent evidence establishes. ';
+   if(claimAssessment?.unsupported_assertion_detected===true||
+      claimAssessment?.status==='CLAIM_COVERAGE_UNVERIFIED')
+    released='Some operational assertions in my draft could not be independently established, so I have withheld the draft. Here is the available evidence. ';
    if(currentWorkHandoff?.status==='PENDING'&&UUID.test(currentWorkHandoff.request_id||'')&&
       SOURCE.test(currentWorkHandoff.source_ref||'')&&currentWorkHandoff.execution_authorized_by_chat===false&&
       currentWorkHandoff.installation_authorized===false&&currentWorkHandoff.production_changed===false){
@@ -172,6 +180,19 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
    // infer a shift status or outcome from an original's admission.
    const originals=(operationalTimeHorizon?.present?.obligations||[]).slice(0,3);
    const recordedFacts=[];
+   const past=(operationalTimeHorizon?.past?.independent_original_settlements||[]).slice(0,3);
+   for(const s of past){
+    if(!UUID.test(s.receipt_id||'')||!/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')||
+       !/^[a-f0-9]{40}$/.test(s.installed_commit_sha||'')||!Number.isFinite(Date.parse(s.verified_at||''))||
+       s.shift_membership_not_inferred!==true)continue;
+    const prefix='settlement.'+s.original_work_id+'.';
+    const fields=['original_work_id','receipt_id','verified_at','installed_commit_sha','shift_membership_not_inferred'];
+    const rows=fields.map(key=>snapshot.facts.find(f=>f.key===prefix+key&&f.value===s[key]&&f.evidence_ref===s.receipt_id));
+    if(rows.some(f=>!f))continue;
+    released+='Past: independently settled original '+s.original_work_id+' on '+new Date(s.verified_at).toISOString()+
+     ' (receipt '+s.receipt_id+'). This is historical settlement, not current-shift completion. ';
+    recordedFacts.push(...rows.map(f=>({key:f.key,value:f.value,evidence_ref:f.evidence_ref})));
+   }
    for(const o of originals){
     if(o.existing_shift_authorized!==true||o.read_only!==true||
        o.execution_authorized!==false||o.installation_authorized!==false||
@@ -187,7 +208,7 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
     released+='The current guarded original '+o.original_work_id+' is at Continuity revision '+o.continuity_revision+
      ' under existing authorized shift '+o.shift_id+'. ';
     if(fields.includes('operational_next_action'))
-     released+='The recorded next action is '+o.operational_next_action.toLowerCase().replaceAll('_',' ')+'. ';
+     released+='The recorded next action is '+o.operational_next_action.toLowerCase().replaceAll('_',' ')+'. It is an outstanding evidence requirement, not a completed action. ';
     recordedFacts.push(...rows.map(f=>({key:f.key,value:f.value,evidence_ref:f.evidence_ref})));
    }
    if(recordedFacts.length){

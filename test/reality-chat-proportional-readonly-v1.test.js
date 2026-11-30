@@ -413,3 +413,20 @@ test('optional public research is a separate non-authorizing cognitive option',a
   runtime:async params=>{assert.equal(params.publicResearchAvailable,true);assert.equal(params.publicResearchEnabled,false);return {mode:'FAST',authority_granted:false,execution_authorized:false,answer:'General public facts may be researched.'}}});
  assert.equal(r.execution_authorized,false);assert.equal(r.installation_authorized,false);
 });
+
+
+test('strict operational report preserves exact historical settlement and distinguishes outstanding next action',async()=>{
+ const past={original_work_id:'work:'+'a'.repeat(32),receipt_id:'11111111-1111-4111-8111-111111111111',verified_at:'2026-11-24T14:00:00Z',installed_commit_sha:'b'.repeat(40),shift_membership_not_inferred:true};
+ const result=await generateProportionalReadOnlyReply({...args,message:'Show me the current shift status and verified receipts.',
+  operationalTimeHorizon:{past:{independent_original_settlements:[past]},present:{obligations:[]}},
+  runtime:async()=>({mode:'FAST',authority_granted:false,execution_authorized:false,answer:'The worker has completed every job.'}),
+  fetchImpl:async()=>({ok:true,json:async()=>({id:'resp_fixture',output_text:JSON.stringify({claims:[],actions:[],operational:true,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}})})}),
+  recordClaimAssessment:async({answer,assessment})=>{
+   assert.match(answer,/historical settlement, not current-shift completion/);
+   assert.ok(assessment.released_source_fact_refs.includes(past.receipt_id));
+   return {...assessment,readback_verified:true,ledger_receipt_id:'receipt'};
+  }});
+ assert.match(result.answer,new RegExp(past.receipt_id));
+ assert.doesNotMatch(result.answer,/completed every job/);
+ assert.equal(result.execution_authorized,false);
+});
