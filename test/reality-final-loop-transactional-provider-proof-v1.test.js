@@ -356,7 +356,9 @@ test('decision qualification uses canonical archive plus fresh independent evide
   assert.equal((await fence(f,scope)).status,200);
   const observed=await review(f,scope,{publisherWorkerRunId,reviewWorkerRunId,investigationReceiptSha256});
   const claim={status:'SIGNED_CONTINUITY_PROVIDER_REVIEW_CLAIMED',incident_id:randomUUID(),claim_id:randomUUID(),
-   event_id:randomUUID(),provider_scope:scope,publisher_worker_run_id:publisherWorkerRunId,worker_run_id:reviewWorkerRunId,
+   event_id:randomUUID(),owner_id:scope.owner_id,shift_id:scope.shift_id,original_work_id:scope.original_work_id,
+   source_ref:'connector:'+scope.provider_id+':'+scope.effect_id,
+   provider_scope:scope,publisher_worker_run_id:publisherWorkerRunId,worker_run_id:reviewWorkerRunId,
    investigation_receipt_sha256:investigationReceiptSha256,provider_key_sha256:observed.provider_key_sha256,
    continuity_head_sha256:providerDigest('head'),continuity_revision:7,
    execution_authorized:false,replay_authorized:false,new_attempt_authorized:false};
