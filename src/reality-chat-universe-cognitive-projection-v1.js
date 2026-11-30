@@ -57,6 +57,15 @@ export function projectOwnerRealityUniverseForChat({
  }));
  const seen=new Set(caps.map(c=>c.id));
  for(const entry of current){
+  if(entry.event_kind==='reality_owner_bound_capability_registry'&&
+     entry.source_kind==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&Array.isArray(entry.registrations)){
+   for(const c of entry.registrations.slice(0,100)){
+    if(!UUID.test(c?.id||'')||seen.has(c.id)||c.source_ref!=='supabase:universe_capabilities:'+c.id||
+       c.execution_authorized!==false||c.installation_authorized!==false||c.can_claim_live!==false)continue;
+    seen.add(c.id);
+    caps.push({...c,status:'DATABASE_REGISTERED_RUNTIME_UNVERIFIED'});
+   }
+  }
   if(entry.event_kind==='reality_owner_scoped_existing_capability_audit'&&
      Array.isArray(entry.capabilities)){
    for(const c of entry.capabilities.slice(0,30)){
@@ -82,6 +91,7 @@ export function projectOwnerRealityUniverseForChat({
    }
   }
  }
+ const knowledge=durable.knowledge_reconciliation||null;
  const evidence=current.map((e,i)=>({
   id:e.entry_id||e.source_ref,
   kind:'OBSERVED',
@@ -139,6 +149,7 @@ export function projectOwnerRealityUniverseForChat({
   universe_state_id:state.state_id,
   universe_evidence_refs:current.map(x=>x.source_ref).slice(0,30),
   existing_capabilities:caps,
+  conversational_knowledge_reconciliation:knowledge,
   derived_consequences:reasoner.derived_consequences,
   source_projection_disagreements:
    reconciledOriginals?.source_projection_disagreements||[],
@@ -151,7 +162,10 @@ export function projectOwnerRealityUniverseForChat({
   status:'EXISTING_UNIVERSE_PROJECTION_FOR_OWNER_CHAT',
   cognition_context:Object.freeze({...reasoner,
    existing_capabilities:caps,
-   capability_coverage:'REGISTERED_CHAT_ADAPTERS_AND_AVAILABLE_OWNER_EVIDENCE_ONLY',
+   capability_coverage:current.some(x=>x.event_kind==='reality_owner_bound_capability_registry')?
+    'REGISTERED_CHAT_ADAPTERS_OWNER_DATABASE_REGISTRATIONS_AND_AVAILABLE_SOURCE_EVIDENCE':
+    'REGISTERED_CHAT_ADAPTERS_AND_AVAILABLE_OWNER_EVIDENCE_ONLY',
+   conversational_knowledge_reconciliation:knowledge,
    capability_registration_is_not_execution_authority:true}),
   durable_continuity:durable,
   observations:mergeCurrentAndDurableUniverseForCognition({
@@ -182,4 +196,21 @@ export function projectAuthenticatedChatMemory({messages,requestId,rootId,worldl
   epistemic_kind:'UNVERIFIED',payload:{text:x.text,role:x.role,request_id:x.request_id},
   metadata:{historical_only:true,execution_authorized:false,external_truth_verified:false}
  })));
+}
+
+
+export function projectOwnerCapabilityRegistry(readback){
+ if(readback?.status!=='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'||
+    readback.execution_authorized!==false||!Array.isArray(readback.registrations))return [];
+ return [Object.freeze({
+  entry_id:'reality:owner:registered-capabilities',
+  event_kind:'reality_owner_bound_capability_registry',
+  source_kind:'OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',
+  source_ref:'supabase:universe_capabilities:owner-scoped',
+  summary:'Authenticated existing capability registrations: '+readback.registrations.length+
+   '. Coverage: '+readback.coverage+'. Registration does not establish present runtime readiness or permission.',
+  registrations:readback.registrations,registry_coverage:readback.coverage,
+  epistemic_status:'DATABASE_REGISTRATION_OBSERVED_RUNTIME_UNVERIFIED',
+  execution_authorized:false,installation_authorized:false,production_changed:false
+ })];
 }

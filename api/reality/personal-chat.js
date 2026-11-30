@@ -10,7 +10,8 @@ import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
  from '../../src/reality-chat-self-visibility-v1.js';
 import {projectUniverseAdmissionObservations}
  from '../../src/reality-evidence-driven-capability-router-v1.js';
-import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory}
+import {readOwnerRegisteredCapabilities} from '../../src/reality-general-preview-capability-registry-v1.0.js';
+import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry}
  from '../../src/reality-chat-universe-cognitive-projection-v1.js';
 import {readChatOwnerTimeHorizonEvidence}
  from './personal-time-horizon.js';
@@ -301,6 +302,8 @@ export default async function handler(req,res){
    // relevance decision cannot create work. Greetings need only conversation.
    const wantsContext=text.length>35||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|it|that|this|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text);
    const ctx=(wantsContext||continuationReply)&&isolated?await collectOptionalChatEvidence([
+    {id:'registered_capabilities',read:()=>readOwnerRegisteredCapabilities({session,db:isolated}),
+     validate:v=>v?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&v.execution_authorized===false,fallback:null},
     {id:'continuation_handoff',timeoutMs:5000,
      read:()=>readOwnerChatWorkHandoff({session,conversationId}),
      validate:v=>v?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK'&&v.owner_id===session.user_id&&v.conversation_id===conversationId,fallback:null},
@@ -333,7 +336,7 @@ export default async function handler(req,res){
    // read, detector, or authority path. Keep current incidents in the bounded
    // context; unavailable evidence stays unknown.
    const incidentObservations=incidentChatUniverseObservations(ctx.values.owner_handoff);
-   const observations=[...incidentObservations,...selfVisibilityObservations,...projectUniverseAdmissionObservations(t?.universe_admission_inventory,session.user_id),...(ctx.values.verified_work||[]),...(ctx.values.active_shift||[]),...(ctx.values.worker_observation||[])].slice(0,90);
+   const observations=[...projectOwnerCapabilityRegistry(ctx.values.registered_capabilities),...incidentObservations,...selfVisibilityObservations,...projectUniverseAdmissionObservations(t?.universe_admission_inventory,session.user_id),...(ctx.values.verified_work||[]),...(ctx.values.active_shift||[]),...(ctx.values.worker_observation||[])].slice(0,90);
    const operationalHorizon=wantsContext?projectChatOperationalHorizon({visibility:ctx.values.self_visibility,settlements:ctx.values.verified_work||[]}):null;
    const mission=ctx.values.mission?.state?.active_goal;
    const ownerUniverse=makeOwnerUniverseReadModel({observations,continuityHistory:ctx.values.durable_universe??null});
@@ -474,6 +477,8 @@ export default async function handler(req,res){
   // optional sources and existing read-only governance.
   const wantsWorkerHealth=/(?:\bwatchdog\b|\bauto[ -]?wake\b|\bwake(?:up)?\s+(?:status|health|failure|trigger)\b|\bworker\s+(?:health|status|wake|failed)\b)/i.test(text);
   const optionalContextPromise=collectOptionalChatEvidence([
+   {id:'registered_capabilities',read:()=>readOwnerRegisteredCapabilities({session,db:isolated}),
+    validate:v=>v?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&v.execution_authorized===false,fallback:null},
    {id:'operational_incidents',
     read:()=>readOwnerOperationalIncidentChatBriefing({session,db:isolated}),
     validate:v=>v?.status==='OWNER_OPERATIONAL_INCIDENT_CHAT_BRIEFING_READ_ONLY'&&
@@ -704,6 +709,7 @@ export default async function handler(req,res){
       x.source_kind))?
    feedback.observations:[];
   const ownerCurrentUniverseObservations=[
+   ...projectOwnerCapabilityRegistry(optionalContext.values.registered_capabilities),
    ...projectUniverseAdmissionObservations(optionalContext.values.final_loop_universe?.universe_admission_inventory,session.user_id),
    ...(primaryMissionObservation?[primaryMissionObservation]:[]),
    ...selfVisibilityObservations,

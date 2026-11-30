@@ -161,6 +161,12 @@ test('canonical Chat lineage records one exact saved pair and never promotes it 
  assert.equal(result.readback_verified,true);assert.equal(rows.length,1);
  assert.equal(result.final_signal_bound_to_saved_exchange,true);
  assert.equal(rows[0].payload.final_publication_signal.output.transformation_receipt_id,input.finalSignal.output.transformation_receipt_id);
+ const projection=projectOwnerRealityUniverseForChat({rootId:rows[0].continuity_root_id,worldlineId:rows[0].worldline_id,worldId:world,continuityHistory:rows});
+ const knowledge=projection.cognition_context.conversational_knowledge_reconciliation;
+ assert.equal(knowledge.status,'SOURCE_BOUND_CONVERSATIONAL_KNOWLEDGE_RECONCILIATION');
+ assert.ok(knowledge.unique_statement_candidates>0);
+ assert.equal(knowledge.external_truth_verified,false);
+ assert.equal(knowledge.execution_authorized,false);
  assert.equal(rows[0].epistemic_status,'UNVERIFIED');assert.equal(rows[0].payload.external_truth_verified,false);
  assert.equal(rows[0].payload.execution_authorized,false);
  assert.equal((await recordPublishedConversationSignalLineage(input)).status,'CONVERSATIONAL_LINEAGE_ALREADY_RECORDED');
@@ -179,4 +185,26 @@ test('older authenticated statements are retained as retrievable history, not cu
  const result=projectAuthenticatedChatMemory({messages:[row,{...row,request_id:requestId}],requestId,rootId:ownerRoot,worldlineId:ownerRoot});
  assert.equal(result.length,1);assert.equal(result[0].payload.text,row.text);
  assert.equal(result[0].epistemic_kind,'UNVERIFIED');assert.equal(result[0].metadata.execution_authorized,false);
+});
+
+
+test('actual owner-scoped registry reaches Universe without granting live readiness or authority',async()=>{
+ const {readOwnerRegisteredCapabilities}=await import('../src/reality-general-preview-capability-registry-v1.0.js');
+ const {projectOwnerCapabilityRegistry}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const project='fixture',url='https://fixture.supabase.co',env={VERCEL_ENV:'preview',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project};
+ const id='77777777-7777-4777-8777-777777777777';
+ const row={capability_id:id,capability_version:'abc',status:'ACTIVE',purpose:'Verified repair registration',
+  admitted_event_id:'88888888-8888-4888-8888-888888888888',verification_basis:{owner_id:ownerRoot}};
+ const session={user_id:ownerRoot,config:{url}},db={project,url,strictSecrets:true,secretKey:'fixture-only-secret'};
+ const fetchImpl=async(input,opts)=>{
+  assert.equal(opts.method,'GET');assert.equal(new URL(input).searchParams.get('verification_basis->>owner_id'),'eq.'+ownerRoot);
+  return {ok:true,json:async()=>[row]};
+ };
+ const readback=await readOwnerRegisteredCapabilities({session,db,env,fetchImpl});
+ const projection=projectOwnerRealityUniverseForChat({...base,continuityHistory:[],
+  currentObservations:projectOwnerCapabilityRegistry(readback)});
+ const found=projection.cognition_context.existing_capabilities.find(c=>c.id===id);
+ assert.equal(found.registration_status,'ACTIVE');assert.equal(found.can_claim_live,false);assert.equal(found.execution_authorized,false);
+ assert.doesNotMatch(JSON.stringify(projection),/fixture-only-secret/);
+ await assert.rejects(()=>readOwnerRegisteredCapabilities({session,db,env,fetchImpl:async()=>({ok:true,json:async()=>[{...row,verification_basis:{owner_id:id}}]})}),/DISCOVERY_READBACK_SCOPE_MISMATCH/);
 });
