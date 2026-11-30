@@ -119,6 +119,30 @@ export function projectOwnerRealityUniverseForChat({
    source_refs:[e.source_ref],worldline_id:worldlineId,
    continuity_root_id:rootId,status:'EXACT_ORIGINAL_TERMINAL_RECEIPT'
   }));
+ // Use only the bounded, receipt-linked evidence passed by the authenticated
+ // Final Loop return adapter. This is recall, not policy mutation or new proof.
+ const verifiedExperiences=Object.freeze(current.filter(e=>{
+  const x=e.verified_experience;
+  return e.source_kind==='CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK'&&
+   e.original_job_completed===true&&e.independent_original_settlement_verified===true&&
+   e.execution_authorized===false&&e.installation_authorized===false&&e.production_changed===false&&
+   x?.source_ref===e.source_ref&&WORK.test(x.original_work_id||'')&&
+   x.original_work_id===e.original_work_id&&UUID.test(x.source_outcome_event_id||'')&&
+   e.entry_id==='reality:final-loop:universe:'+x.source_outcome_event_id&&
+   UUID.test(x.parent_settlement_receipt_id||'')&&UUID.test(x.independent_verifier_worker_run_id||'')&&
+   x.learning_status==='RECORDED'&&x.policy_mutation_authorized===false&&
+   x.capability_improvement_measured===false&&x.execution_authorized===false&&
+   typeof x.signal_cleaner_transformation_receipt_id==='string'&&
+   x.signal_cleaner_transformation_receipt_id.startsWith('tr:')&&x.signal_cleaner_claims_truth===false;
+ }).slice(0,16).map(e=>{
+  const x=e.verified_experience;
+  return Object.freeze({original_work_id:x.original_work_id,source_ref:x.source_ref,
+   source_outcome_event_id:x.source_outcome_event_id,parent_settlement_receipt_id:x.parent_settlement_receipt_id,
+   independent_verifier_worker_run_id:x.independent_verifier_worker_run_id,
+   signal_cleaner_transformation_receipt_id:x.signal_cleaner_transformation_receipt_id,
+   learning_status:x.learning_status,policy_mutation_authorized:false,
+   capability_improvement_measured:false,execution_authorized:false});
+ }));
  const snapshot=createUniverseSnapshot({
   worldId,continuityRootId:rootId,worldlineId,
   evidence,capabilities:caps,work:jobs,outcomes,
@@ -162,6 +186,8 @@ export function projectOwnerRealityUniverseForChat({
   status:'EXISTING_UNIVERSE_PROJECTION_FOR_OWNER_CHAT',
   cognition_context:Object.freeze({...reasoner,
    existing_capabilities:caps,
+   verified_operational_experiences:verifiedExperiences,
+   persistent_learning_improvement_verified:false,
    capability_coverage:current.some(x=>x.event_kind==='reality_owner_bound_capability_registry')?
     'REGISTERED_CHAT_ADAPTERS_OWNER_DATABASE_REGISTRATIONS_AND_AVAILABLE_SOURCE_EVIDENCE':
     'REGISTERED_CHAT_ADAPTERS_AND_AVAILABLE_OWNER_EVIDENCE_ONLY',

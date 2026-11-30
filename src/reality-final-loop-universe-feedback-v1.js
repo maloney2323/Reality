@@ -233,6 +233,10 @@ export function projectFinalLoopUniverseFeedback({
    source_kind:'CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
    source_ref:x.source_ref,original_work_id:x.original_work_id,
    independent_original_settlement_verified:true,
+   // Carry the already crosschecked learning evidence on this same receipt;
+   // do not create a second observation or imply an improved capability.
+   verified_experience:experiences.find(e=>e.original_work_id===x.original_work_id&&
+    e.source_ref===x.source_ref&&e.source_outcome_event_id===x.universe_outcome_event_id)||null,
    original_job_completed:true,execution_authorized:false,
    installation_authorized:false,production_changed:false,
    summary:'Independently settled original '+x.original_work_id+

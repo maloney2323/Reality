@@ -283,6 +283,7 @@ test('durable verified experience crosses Signal Cleaner and constitutional lear
  assert.equal(r.status,'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY');
  assert.equal(r.recorded_verified_experience_count,1);
  assert.equal(r.verified_experiences[0].learning_status,'RECORDED');
+ assert.deepEqual(r.observations[0].verified_experience,r.verified_experiences[0]);
  assert.match(r.verified_experiences[0].signal_cleaner_transformation_receipt_id,/^tr:/);
  assert.equal(r.persistent_learning_improvement_verified,false);
  assert.equal(r.next_attention.source_ref,pr308);
@@ -291,4 +292,32 @@ test('durable verified experience crosses Signal Cleaner and constitutional lear
   assert.equal(read(e).status,'FINAL_LOOP_UNIVERSE_VERIFIED_EXPERIENCE_SCOPE_CONFLICT');
  assert.equal(read(experience,null).status,'FINAL_LOOP_UNIVERSE_VERIFIED_EXPERIENCE_SCOPE_CONFLICT');
  assert.equal(read(null).recorded_verified_experience_count,0);
+});
+
+
+test('same guarded receipt enters subsequent Universe cognition without promoting authority',async()=>{
+ const {projectOwnerRealityUniverseForChat}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const experience={schema:'reality-final-loop-verified-experience-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
+  source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
+  observation:'ORIGINAL_INDEPENDENTLY_SETTLED',verification_status:'VERIFIED',result:'SUCCESS',expected:true,
+  policy_mutation_authorized:false,capability_improvement_measured:false,execution_authorized:false,production_changed:false};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,
+  original_job_completed:false,handoffs:[{source_ref:pr307,original_work_id:work,continuity_identity_verified:true,execution_authorized:false,
+   independent_original_outcome_verified:true,universe_return_verified:true,qualifier_digest_verified:true},
+   {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,execution_authorized:false,universe_return_verified:false}]};
+ const result=feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:experience}]),sharedContinuityGuard:guard});
+ const project=observations=>projectOwnerRealityUniverseForChat({rootId:root,worldlineId:root,worldId:'personal:chat:'+'a'.repeat(64),continuityHistory:[],currentObservations:observations}).cognition_context;
+ const context=project(result.observations);
+ assert.equal(context.verified_operational_experiences.length,1);
+ assert.equal(context.verified_operational_experiences[0].source_outcome_event_id,universe);
+ assert.equal(context.verified_operational_experiences[0].execution_authorized,false);
+ assert.equal(context.persistent_learning_improvement_verified,false);
+ for(const patch of [{source_ref:pr308},{policy_mutation_authorized:true},{source_outcome_event_id:root},{capability_improvement_measured:true}])
+  assert.equal(project([{...result.observations[0],verified_experience:{...result.observations[0].verified_experience,...patch}}]).verified_operational_experiences.length,0);
+ const chat=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
+ assert.match(chat,/const scopedReturn=readScopedUniverseReturn\(t,readExactOwnerShift\(ctx.values.active_shift\)\)/);
+ assert.match(chat,/const observations=\[\.\.\.scopedReturn,/);
+ assert.match(chat,/const finalLoopUniverseObservations=readScopedUniverseReturn\(ownerTime,verifiedOwnerShift\)/);
+ assert.match(chat,/universe_feedback:scopedReturn.length\?t.final_loop_universe_feedback:/);
 });

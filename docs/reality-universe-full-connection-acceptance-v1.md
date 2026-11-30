@@ -13,3 +13,5 @@ Single release; preserve historical working execution, no duplicate scheduler, a
 - Acceptance: independent CI plus live isolated multi-original shift across distinct sources, signed authority and budget, actual recovery, settlement and feedback. Only then declare the whole system connected.
 
 The new PostgreSQL fixture is an isolated projection test, not an actual multi-job execution or full learning acceptance. No activation, production changes or grants.
+## Shared verified return consumption
+The bounded and full Chat lanes now consume the same guarded owner/shift Final Loop observation projection. A verified experience is carried on its existing independently reconciled receipt into the shared cognition context; this is read-only recall, not measured improvement or authorization. The new regression exercises the existing feedback-to-cognition path and rejects mismatched receipt identity and authority claims. This does not complete live provider registration, canonical provider review persistence, atomic successor authority, provider-neutral settlement, generalized capability qualification, or runtime acceptance. No activation is authorized by this change.

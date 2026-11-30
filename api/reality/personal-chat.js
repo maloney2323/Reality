@@ -280,6 +280,43 @@ export default async function handler(req,res){
     rootId:spine.continuity_root_id,worldlineId:spine.worldline_id,worldId:scopedRoot
    }).observe({continuityHistory,currentObservations:observations,reconciledOriginals});
   };
+  // Both cognitive lanes accept the same uniquely identified owner shift and
+  // the same guarded Final Loop return; absence is not evidence of completion.
+  const readExactOwnerShift=employeeShiftObservations=>{
+   const ownerShiftFacts=(employeeShiftObservations||[]).filter(x=>
+   x?.event_kind==='owner_governed_employee_shift_briefing'&&
+   x?.source_kind==='AUTHENTICATED_OWNER_SCOPED_SUPABASE_READBACK'&&
+   x?.owner_shift_authorization_recorded===true&&
+   x?.shift_start_command_already_satisfied===true&&
+   ['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(x.shift_status)&&
+   /^reality:employee-shift:[a-f0-9-]{36}$/i.test(x.source_ref||'')&&
+   x.active_owner_shift_id===x.source_ref.slice('reality:employee-shift:'.length));
+   return ownerShiftFacts.length===1?ownerShiftFacts[0]:null;
+  };
+  const readScopedUniverseReturn=(ownerTime,verifiedOwnerShift)=>{
+   const feedback=ownerTime?.final_loop_universe_feedback;
+   return 
+   feedback?.status===
+     'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
+   (process.env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
+    (ownerTime?.final_loop_shared_continuity_guard?.status==='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'&&
+     feedback.shared_continuity_guard_crosschecked===true))&&
+   feedback.owner_id===session.user_id&&
+   feedback.shift_id===verifiedOwnerShift?.active_owner_shift_id&&
+   feedback.read_only===true&&feedback.execution_authorized===false&&
+   feedback.original_job_completed===false&&
+   feedback.future_is_not_execution_authority===true&&
+   Array.isArray(feedback.observations)&&
+   feedback.observations.length<=24&&
+   feedback.observations.every(x=>
+    x?.execution_authorized===false&&
+    x.installation_authorized===false&&
+    x.production_changed===false&&
+    ['CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
+     'CANONICAL_SIGNED_FINAL_LOOP_UNFINISHED_READBACK'].includes(
+      x.source_kind))?
+   feedback.observations:[];
+  };
   const interfaceSpine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id});
   const universe=createUniverseInterface({rootId:interfaceSpine.continuity_root_id,
    worldlineId:interfaceSpine.worldline_id,worldId:scopedRoot});
@@ -337,7 +374,8 @@ export default async function handler(req,res){
    // read, detector, or authority path. Keep current incidents in the bounded
    // context; unavailable evidence stays unknown.
    const incidentObservations=incidentChatUniverseObservations(ctx.values.owner_handoff);
-   const observations=[...incidentObservations,...selfVisibilityObservations,...projectOwnerCapabilityRegistry(ctx.values.registered_capabilities),...projectUniverseAdmissionObservations(t?.universe_admission_inventory,session.user_id),...(ctx.values.verified_work||[]),...(ctx.values.active_shift||[]),...(ctx.values.worker_observation||[])].slice(0,90);
+   const scopedReturn=readScopedUniverseReturn(t,readExactOwnerShift(ctx.values.active_shift));
+   const observations=[...scopedReturn,...incidentObservations,...selfVisibilityObservations,...projectOwnerCapabilityRegistry(ctx.values.registered_capabilities),...projectUniverseAdmissionObservations(t?.universe_admission_inventory,session.user_id),...(ctx.values.verified_work||[]),...(ctx.values.active_shift||[]),...(ctx.values.worker_observation||[])].slice(0,90);
    const operationalHorizon=wantsContext?projectChatOperationalHorizon({visibility:ctx.values.self_visibility,settlements:ctx.values.verified_work||[]}):null;
    const mission=ctx.values.mission?.state?.active_goal;
    const ownerUniverse=makeOwnerUniverseReadModel({observations,continuityHistory:ctx.values.durable_universe??null});
@@ -380,7 +418,7 @@ export default async function handler(req,res){
      temporal_intelligence:t?{past:t.past,present:t.present,future:t.future,
       detail_status:t.detail_status||'OPTIONAL_DETAIL_READ_COMPLETED',
       final_loop:t.final_loop_owner,ceo:t.final_loop_owner?.executive||null,
-      recovery:t.final_loop_recovery_guidance,universe_feedback:t.final_loop_universe_feedback,
+      recovery:t.final_loop_recovery_guidance,universe_feedback:scopedReturn.length?t.final_loop_universe_feedback:{status:'UNAVAILABLE_OR_UNVERIFIED'},
       expected_outcomes_are_not_verified_facts:true}:{status:'UNAVAILABLE_NOT_ABSENCE'},
      active_owner_mission:mission?.user_confirmed===true&&mission.status==='ACTIVE'?{title:mission.title,source_user_message_ref:mission.source_user_message_ref,grants_execution_authority:false}:null,
      owner_operational_incidents:ctx.values.owner_handoff?.items?.slice(0,3)||null,
@@ -615,15 +653,7 @@ export default async function handler(req,res){
   // the verified owner-bound shift readback reports RUNNING/QUEUED. A chat
   // model must NEVER turn a missing original-repair admission into a demand
   // that the owner re-authorize the EXISTING shift.
-  const ownerShiftFacts=employeeShiftObservations.filter(x=>
-   x?.event_kind==='owner_governed_employee_shift_briefing'&&
-   x?.source_kind==='AUTHENTICATED_OWNER_SCOPED_SUPABASE_READBACK'&&
-   x?.owner_shift_authorization_recorded===true&&
-   x?.shift_start_command_already_satisfied===true&&
-   ['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(x.shift_status)&&
-   /^reality:employee-shift:[a-f0-9-]{36}$/i.test(x.source_ref||'')&&
-   x.active_owner_shift_id===x.source_ref.slice('reality:employee-shift:'.length));
-  const verifiedOwnerShift=ownerShiftFacts.length===1?ownerShiftFacts[0]:null;
+  const verifiedOwnerShift=readExactOwnerShift(employeeShiftObservations);
   stage='OWNER_ORIGINAL_WORK_READBACK';
   const ownerOriginalWork=scopeOwnerOriginalWorkToShift(
    optionalContext.values.originals,verifiedOwnerShift?.active_owner_shift_id||null);
@@ -684,27 +714,7 @@ export default async function handler(req,res){
   }):null;
   const ownerTime=optionalContext.values.final_loop_universe;
   const feedback=ownerTime?.final_loop_universe_feedback;
-  const finalLoopUniverseObservations=
-   feedback?.status===
-     'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
-   (process.env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
-    (ownerTime?.final_loop_shared_continuity_guard?.status==='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'&&
-     feedback.shared_continuity_guard_crosschecked===true))&&
-   feedback.owner_id===session.user_id&&
-   feedback.shift_id===verifiedOwnerShift?.active_owner_shift_id&&
-   feedback.read_only===true&&feedback.execution_authorized===false&&
-   feedback.original_job_completed===false&&
-   feedback.future_is_not_execution_authority===true&&
-   Array.isArray(feedback.observations)&&
-   feedback.observations.length<=24&&
-   feedback.observations.every(x=>
-    x?.execution_authorized===false&&
-    x.installation_authorized===false&&
-    x.production_changed===false&&
-    ['CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
-     'CANONICAL_SIGNED_FINAL_LOOP_UNFINISHED_READBACK'].includes(
-      x.source_kind))?
-   feedback.observations:[];
+  const finalLoopUniverseObservations=readScopedUniverseReturn(ownerTime,verifiedOwnerShift);
   const ownerCurrentUniverseObservations=[
    ...projectOwnerCapabilityRegistry(optionalContext.values.registered_capabilities),
    ...projectUniverseAdmissionObservations(optionalContext.values.final_loop_universe?.universe_admission_inventory,session.user_id),
