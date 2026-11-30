@@ -451,6 +451,16 @@ export function evaluateRealityFinalLoopEngine({
   // Independent outcome plus Universe reconciliation are required before
   // *requesting* settlement. A model, install, diagnosis or source check is
   // never an independently completed customer original.
+  const o=p.outcome;
+  // Explicit unresolved disposition cannot be treated as NOT_VERIFIED (an
+  // ordinary pre-dispatch state) or as a terminal receipt. Keep the original
+  // open and evaluate the remaining independently scoped jobs normally.
+  if(['SETTLEMENT_PENDING_VERIFICATION','UNRESOLVED_RECOVERY'].includes(o?.status))
+   return makeLoopDecision(item,'SUSPEND','RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY',
+    'PENDING_OUTCOME_REQUIRES_INDEPENDENT_EVIDENCE',{
+     settlement_disposition:o.status,original_obligation_remains_open:true,
+     reconciliation_claim_required:true,reexecution_grant_required:true,
+     verified_learning_eligible:false});
   const childRecovery=p.child_recovery===undefined?null:
    evaluateRealityFinalLoopChildRecovery({
     parent:item,sourcePlan:p.child_recovery?.source_plan??null,
@@ -472,16 +482,7 @@ export function evaluateRealityFinalLoopEngine({
     childRecovery.next_governed_action,childRecovery.reason,{
      parent_obligation_remains_open:true
     });
-  const o=p.outcome;
-  // Explicit unresolved disposition cannot be treated as NOT_VERIFIED (an
-  // ordinary pre-dispatch state) or as a terminal receipt. Keep the original
-  // open and evaluate the remaining independently scoped jobs normally.
-  if(['SETTLEMENT_PENDING_VERIFICATION','UNRESOLVED_RECOVERY'].includes(o?.status))
-   return makeLoopDecision(item,'SUSPEND','RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY',
-    'PENDING_OUTCOME_REQUIRES_INDEPENDENT_EVIDENCE',{
-     settlement_disposition:o.status,original_obligation_remains_open:true,
-     reconciliation_claim_required:true,reexecution_grant_required:true,
-     verified_learning_eligible:false});
+
   if(childRecovery&&o?.status!=='INDEPENDENT_FINAL_VERIFIED')
    return makeLoopDecision(item,'ADVANCE',
     'INDEPENDENTLY_VERIFY_PARENT_ACCEPTANCE_AND_UNIVERSE',

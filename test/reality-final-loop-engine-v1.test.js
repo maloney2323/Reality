@@ -441,3 +441,15 @@ test('explicit pending settlement and unresolved recovery never become another e
   assert.equal(r.shift_completed,false);
  }
 });
+
+
+test('pending outcome takes precedence over parent child recovery routing',()=>{
+ const parent={...jobs[0],phase:'BLOCKED'};
+ const plan=parentSourcePlan(parent);
+ const p=jobs.map(proof);p[0].child_recovery={source_plan:plan};
+ p[0].outcome={status:'SETTLEMENT_PENDING_VERIFICATION'};
+ const r=run(ledger(p),{...graph,jobs:[parent,jobs[1]]});
+ assert.equal(r.decisions[0].next_governed_action,'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY');
+ assert.equal(r.decisions[0].settlement_disposition,'SETTLEMENT_PENDING_VERIFICATION');
+ assert.equal(r.decisions[1].decision,'ADVANCE');
+});
