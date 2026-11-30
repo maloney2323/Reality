@@ -175,4 +175,98 @@ END $fn$;
 REVOKE ALL ON FUNCTION public.reality_record_claimed_provider_decision_evidence_v1(uuid,uuid,uuid,uuid,text,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_record_claimed_provider_decision_evidence_v1(uuid,uuid,uuid,uuid,text,jsonb,jsonb) TO service_role;
 
+-- A durable, typed preparation on the existing independent review row, not a
+-- second job/receipt ledger. The signed pair is immutable evidence, not a
+-- substitute for cryptographic verification, owner authority or acceptance.
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
+ ADD COLUMN IF NOT EXISTS provider_transition_preparation jsonb,
+ ADD COLUMN IF NOT EXISTS provider_transition_preparation_sha256 text;
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
+ ADD CONSTRAINT provider_transition_preparation_binding_v1 CHECK (
+ (provider_transition_preparation IS NULL AND provider_transition_preparation_sha256 IS NULL)
+ OR ((provider_decision_evidence IS NOT NULL AND
+ provider_transition_preparation->>'decision_evidence_sha256'=provider_decision_evidence_sha256 AND
+ provider_transition_preparation->>'execution_authorized'='false' AND
+ provider_transition_preparation->>'recovery_grant_issued'='false' AND
+ provider_transition_preparation->>'settlement_receipt_issued'='false' AND
+ provider_transition_preparation_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(
+ pg_catalog.convert_to(provider_transition_preparation::text,'UTF8')),'hex')) IS TRUE));
+CREATE OR REPLACE FUNCTION reality_internal.preserve_provider_transition_preparation_v1()
+ RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $fn$
+BEGIN
+ IF OLD.provider_transition_preparation IS NOT NULL AND (
+ NEW.provider_transition_preparation IS DISTINCT FROM OLD.provider_transition_preparation OR
+ NEW.provider_transition_preparation_sha256 IS DISTINCT FROM OLD.provider_transition_preparation_sha256)
+ THEN RAISE EXCEPTION 'IMMUTABLE_PROVIDER_TRANSITION_PREPARATION'; END IF;
+ RETURN NEW;
+END $fn$;
+CREATE TRIGGER preserve_provider_transition_preparation_v1 BEFORE UPDATE
+ ON reality_internal.shift_continuity_independent_reviews_v1 FOR EACH ROW
+ EXECUTE FUNCTION reality_internal.preserve_provider_transition_preparation_v1();
+
+-- The signed reviewer has already verified the provider signatures twice.
+-- This RPC independently rechecks identity and the archived digest under
+-- the same active claim/lease and locks the event, then freezes the required
+-- next transition on that review. No effect or new wake is authorized.
+CREATE OR REPLACE FUNCTION public.reality_prepare_claimed_provider_transition_v1(
+ p_incident_id uuid,p_claim_id uuid,p_worker_run_id uuid,p_event_id uuid,p_decision_sha256 text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $fn$
+DECLARE r reality_internal.shift_continuity_independent_reviews_v1%rowtype;
+ v jsonb; b jsonb; s jsonb; state text; body jsonb; digest text;
+BEGIN
+ IF current_user<>'service_role' OR coalesce(p_decision_sha256,'')!~'^sha256:[a-f0-9]{64}
+ THEN RAISE EXCEPTION 'PROVIDER_TRANSITION_PREPARATION_EXACT_SCOPE_REQUIRED'; END IF;
+ SELECT * INTO r FROM reality_internal.shift_continuity_independent_reviews_v1
+ WHERE incident_id=p_incident_id AND claim_id=p_claim_id AND worker_run_id=p_worker_run_id
+ AND review_event_id=p_event_id FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'PROVIDER_TRANSITION_PREPARATION_CLAIM_REQUIRED'; END IF;
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=p_event_id FOR UPDATE;
+ v:=public.reality_read_claimed_provider_decision_evidence_v1(p_incident_id,p_claim_id,p_worker_run_id,p_event_id);
+ b:=r.provider_decision_evidence;s:=v->'provider_scope';
+ IF v IS NULL OR b IS NULL OR r.provider_decision_evidence_sha256 IS DISTINCT FROM p_decision_sha256
+ OR p_decision_sha256 IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(b::text,'UTF8')),'hex')
+ OR b->>'archive_sha256' IS DISTINCT FROM v->>'provider_observation_evidence_sha256'
+ OR b->'provider_scope' IS DISTINCT FROM s
+ OR b->>'provider_key_sha256' IS DISTINCT FROM v->>'provider_key_sha256'
+ OR b->>'continuity_head_sha256' IS DISTINCT FROM v->>'continuity_head_sha256'
+ OR b->'continuity_revision' IS DISTINCT FROM v->'continuity_revision'
+ OR b->>'incident_id' IS DISTINCT FROM p_incident_id::text OR b->>'claim_id' IS DISTINCT FROM p_claim_id::text
+ OR b->>'worker_run_id' IS DISTINCT FROM p_worker_run_id::text OR b->>'event_id' IS DISTINCT FROM p_event_id::text
+ THEN RAISE EXCEPTION 'PROVIDER_TRANSITION_PREPARATION_ARCHIVE_OR_HEAD_DRIFT'; END IF;
+ state:=b#>>'{signed_provider_observations,0,envelope,receipt,state}';
+ IF state IS NULL OR state NOT IN ('COMMITTED','FENCED_UNCOMMITTED')
+ OR b#>>'{signed_provider_observations,1,envelope,receipt,state}' IS DISTINCT FROM state
+ OR b#>>'{signed_provider_observations,0,challenge}' IS NOT DISTINCT FROM b#>>'{signed_provider_observations,1,challenge}'
+ OR b#>>'{provider_observation_receipt_sha256s,0}' IS NOT DISTINCT FROM b#>>'{provider_observation_receipt_sha256s,1}'
+ THEN RAISE EXCEPTION 'PROVIDER_TRANSITION_PREPARATION_TERMINAL_PAIR_REQUIRED';END IF;
+ body:=pg_catalog.jsonb_build_object('schema','reality-provider-transition-preparation-v1',
+ 'decision_evidence_sha256',p_decision_sha256,'owner_id',r.owner_id,'shift_id',r.shift_id,
+ 'original_work_id',r.original_work_id,'source_ref',r.source_ref,'provider_scope',s,
+ 'continuity_head_sha256',v->>'continuity_head_sha256','continuity_revision',v->'continuity_revision',
+ 'incident_id',p_incident_id,'claim_id',p_claim_id,'worker_run_id',p_worker_run_id,'event_id',p_event_id,
+ 'archived_post_state',state,
+ 'required_transition',CASE WHEN state='COMMITTED' THEN 'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT'
+ ELSE 'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY' END,
+ 'additional_exact_recovery_authority_required',state='FENCED_UNCOMMITTED',
+ 'independent_original_acceptance_required',state='COMMITTED',
+ 'provider_signature_reverification_required_before_transition',true,
+ 'initial_approval_preserved',true,'original_obligation_remains_open',true,
+ 'execution_authorized',false,'replay_authorized',false,'new_attempt_authorized',false,
+ 'recovery_grant_issued',false,'settlement_receipt_issued',false,'verified_learning_eligible',false,
+ 'original_job_completed',false,'production_changed',false);
+ digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body::text,'UTF8')),'hex');
+ IF r.provider_transition_preparation IS NOT NULL THEN
+  IF r.provider_transition_preparation IS DISTINCT FROM body OR r.provider_transition_preparation_sha256 IS DISTINCT FROM digest
+  THEN RAISE EXCEPTION 'PROVIDER_TRANSITION_PREPARATION_CONFLICT'; END IF;
+ ELSE
+  UPDATE reality_internal.shift_continuity_independent_reviews_v1 SET
+   provider_transition_preparation=body,provider_transition_preparation_sha256=digest
+  WHERE incident_id=p_incident_id AND claim_id=p_claim_id AND provider_transition_preparation IS NULL;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PROVIDER_TRANSITION_PREPARATION_CAS_LOST'; END IF;
+ END IF;
+ RETURN pg_catalog.jsonb_build_object('status','PROVIDER_TRANSITION_PREPARATION_DURABLY_RECORDED',
+ 'preparation',body,'preparation_sha256',digest,'execution_authorized',false,'original_job_completed',false);
+END $fn$;
+REVOKE ALL ON FUNCTION public.reality_prepare_claimed_provider_transition_v1(uuid,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_prepare_claimed_provider_transition_v1(uuid,uuid,uuid,uuid,text) TO service_role;
 COMMIT;

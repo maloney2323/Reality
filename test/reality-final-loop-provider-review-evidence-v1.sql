@@ -239,6 +239,25 @@ BEGIN
    got->>'provider_observation_evidence_sha256',fresh,jsonb_build_array(public.fhash('d'),public.fhash('c')));
   RAISE EXCEPTION 'TEST_DECISION_OVERWRITE_ACCEPTED';
  EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'IMMUTABLE_PROVIDER_DECISION_EVIDENCE_CONFLICT' THEN RAISE; END IF; END;
+ got:=public.reality_prepare_claimed_provider_transition_v1(r.incident_id,r.claim_id,r.worker_run_id,r.review_event_id,
+  decision->>'provider_decision_evidence_sha256');
+ IF got->>'status' IS DISTINCT FROM 'PROVIDER_TRANSITION_PREPARATION_DURABLY_RECORDED'
+ OR got#>>'{preparation,required_transition}' IS DISTINCT FROM 'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY'
+ OR got#>>'{preparation,additional_exact_recovery_authority_required}' IS DISTINCT FROM 'true'
+ OR got#>>'{preparation,recovery_grant_issued}' IS DISTINCT FROM 'false'
+ OR got#>>'{preparation,settlement_receipt_issued}' IS DISTINCT FROM 'false'
+ OR got#>>'{preparation,initial_approval_preserved}' IS DISTINCT FROM 'true'
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1
+  WHERE incident_id=r.incident_id AND provider_transition_preparation_sha256=got->>'preparation_sha256'
+  AND status='REVIEW_CLAIMED' AND independent_verdict IS NULL AND completed_at IS NULL)
+ THEN RAISE EXCEPTION 'DURABLE_PROVIDER_TRANSITION_PREPARATION_INVALID'; END IF;
+ IF public.reality_prepare_claimed_provider_transition_v1(r.incident_id,r.claim_id,r.worker_run_id,r.review_event_id,
+  decision->>'provider_decision_evidence_sha256') IS DISTINCT FROM got
+ THEN RAISE EXCEPTION 'PROVIDER_TRANSITION_PREPARATION_NOT_IDEMPOTENT'; END IF;
+ BEGIN
+  PERFORM public.reality_prepare_claimed_provider_transition_v1(r.incident_id,r.claim_id,r.worker_run_id,r.review_event_id,public.fhash('9'));
+  RAISE EXCEPTION 'TEST_WRONG_DECISION_ACCEPTED';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'PROVIDER_TRANSITION_PREPARATION_ARCHIVE_OR_HEAD_DRIFT' THEN RAISE;END IF;END;
  UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=public.fid(18);
  IF public.reality_read_claimed_provider_decision_evidence_v1(r.incident_id,r.claim_id,r.worker_run_id,r.review_event_id) IS NOT NULL
  THEN RAISE EXCEPTION 'RELEASED_REVIEW_LEASE_ACCEPTED_FOR_DECISION';END IF;

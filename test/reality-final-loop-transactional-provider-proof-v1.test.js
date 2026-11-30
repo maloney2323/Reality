@@ -284,6 +284,7 @@ test('existing signed reviewer selects provider readback from typed claim withou
       original_job_completed:false,production_changed:false};
     }
     if(name==='reality_record_claimed_provider_decision_evidence_v1')return decisionArchiveResponse(p,claim);
+    if(name==='reality_prepare_claimed_provider_transition_v1')return transitionPreparationResponse(p,claim,'COMMITTED');
     assert.equal(name,'reality_record_claimed_provider_review_evidence_v1');archives++;
     assert.equal(p.p_claim_id,claim.claim_id);stored=p.p_evidence;
     return {status:'SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED',
@@ -303,6 +304,7 @@ test('existing signed reviewer selects provider readback from typed claim withou
   assert.equal(result.provider_decision.final_loop_transition.next_qualified_action,'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT');
   assert.equal(result.next_action,'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT');
   assert.equal(result.provider_decision.final_loop_transition.execution_authorized,false);
+  assert.match(result.provider_decision.final_loop_transition.durable_transition_preparation_sha256,/^sha256:[a-f0-9]{64}$/);
   const wrong=await advanceOneShiftContinuityIndependentReview({...args,env:{...env,REALITY_TRANSACTIONAL_PROVIDER_PUBLIC_KEY_PEM:generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'})}});
   assert.equal(wrong.status,'SIGNED_PROVIDER_REVIEW_OBSERVATION_UNAVAILABLE');assert.equal(reads,4);assert.equal(archives,1);
   const missing=await advanceOneShiftContinuityIndependentReview({...args,fetchImpl:async()=>{throw Error('TRANSPORT_DROP')}});
@@ -376,7 +378,7 @@ test('decision qualification uses canonical archive plus fresh independent evide
    provider_outcome_verified:false,execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,
    original_job_completed:false,production_changed:false};
   let reads=0;const args={claim,archiveDigest,trustedPublicKey:f.publicKey,
-   call:async(_db,name,p)=>name==='reality_record_claimed_provider_decision_evidence_v1'?decisionArchiveResponse(p,claim):row,readProviderObservation:({challenge})=>{reads++;return inspect(f,scope,challenge)}};
+   call:async(_db,name,p)=>name==='reality_record_claimed_provider_decision_evidence_v1'?decisionArchiveResponse(p,claim):name==='reality_prepare_claimed_provider_transition_v1'?transitionPreparationResponse(p,claim,'FENCED_UNCOMMITTED'):row,readProviderObservation:({challenge})=>{reads++;return inspect(f,scope,challenge)}};
   const result=await qualifyClaimedProviderDecision(args);
   assert.equal(result.status,'PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED');
   assert.equal(result.successor_allocation_permitted,false);noAuthority(result);assert.equal(reads,2);
@@ -420,4 +422,19 @@ function decisionArchiveResponse(p,claim){
   worker_run_id:p.p_worker_run_id,event_id:p.p_event_id,provider_decision_evidence:body,
   provider_decision_evidence_sha256:providerDigest(JSON.stringify(body)),execution_authorized:false,replay_authorized:false,
   new_attempt_authorized:false,original_job_completed:false,production_changed:false};
+}
+
+function transitionPreparationResponse(p,claim,state){
+ const scope=claim.provider_scope,committed=state==='COMMITTED';
+ const body={schema:'reality-provider-transition-preparation-v1',decision_evidence_sha256:p.p_decision_sha256,
+ owner_id:scope.owner_id,shift_id:scope.shift_id,original_work_id:scope.original_work_id,source_ref:claim.source_ref,
+ provider_scope:scope,continuity_head_sha256:claim.continuity_head_sha256,continuity_revision:claim.continuity_revision,
+ incident_id:claim.incident_id,claim_id:claim.claim_id,worker_run_id:claim.worker_run_id,event_id:claim.event_id,
+ archived_post_state:state,required_transition:committed?'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT':'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY',
+ additional_exact_recovery_authority_required:!committed,independent_original_acceptance_required:committed,
+ provider_signature_reverification_required_before_transition:true,initial_approval_preserved:true,
+ original_obligation_remains_open:true,execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,
+ recovery_grant_issued:false,settlement_receipt_issued:false,verified_learning_eligible:false,original_job_completed:false,production_changed:false};
+ return {status:'PROVIDER_TRANSITION_PREPARATION_DURABLY_RECORDED',preparation:body,
+ preparation_sha256:providerDigest(JSON.stringify(body)),execution_authorized:false,original_job_completed:false};
 }

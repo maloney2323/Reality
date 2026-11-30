@@ -417,7 +417,28 @@ export async function qualifyClaimedProviderDecision({
    reexecution_grant_required:true,atomic_successor_claim_required:fenced,
    settlement_receipt_issued:false,recovery_grant_issued:false,verified_learning_eligible:false,
    execution_authorized:false});
-  const route=Universe.projectFinalLoopProviderReviewTransition({claim,evidence:transitionEvidence});
+  const prepared=await call(db,'reality_prepare_claimed_provider_transition_v1',{
+   p_incident_id:claim.incident_id,p_claim_id:claim.claim_id,p_worker_run_id:claim.worker_run_id,
+   p_event_id:claim.event_id,p_decision_sha256:persisted.provider_decision_evidence_sha256
+  },{fetchImpl});
+  const expectedPreparation={schema:'reality-provider-transition-preparation-v1',
+   decision_evidence_sha256:persisted.provider_decision_evidence_sha256,owner_id:scope.owner_id,shift_id:scope.shift_id,
+   original_work_id:scope.original_work_id,source_ref:claim.source_ref,provider_scope:scope,
+   continuity_head_sha256:claim.continuity_head_sha256,continuity_revision:claim.continuity_revision,
+   incident_id:claim.incident_id,claim_id:claim.claim_id,worker_run_id:claim.worker_run_id,event_id:claim.event_id,
+   archived_post_state:committed?'COMMITTED':'FENCED_UNCOMMITTED',
+   required_transition:committed?'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT':'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY',
+   additional_exact_recovery_authority_required:fenced,independent_original_acceptance_required:committed,
+   provider_signature_reverification_required_before_transition:true,initial_approval_preserved:true,
+   original_obligation_remains_open:true,execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,
+   recovery_grant_issued:false,settlement_receipt_issued:false,verified_learning_eligible:false,
+   original_job_completed:false,production_changed:false};
+  if(prepared?.status!=='PROVIDER_TRANSITION_PREPARATION_DURABLY_RECORDED'||
+   !SHA.test(prepared.preparation_sha256||'')||prepared.execution_authorized!==false||
+   prepared.original_job_completed!==false||canonical(prepared.preparation)!==canonical(expectedPreparation))
+   return providerDecisionHold('DURABLE_PROVIDER_TRANSITION_PREPARATION_REQUIRED');
+  const route=Universe.projectFinalLoopProviderReviewTransition({claim,evidence:transitionEvidence,
+   preparation:prepared});
   if(route.status==='PROVIDER_DECISION_UNCERTAIN')return providerDecisionHold(route.reason);
   return safe(route.status,{
    transition_evidence:transitionEvidence,final_loop_transition:route,settlement_disposition:route.settlement_disposition,

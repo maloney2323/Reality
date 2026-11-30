@@ -19,7 +19,7 @@ const fail=x=>{throw Error('REALITY_UNIFIED_SHIFT_'+x)};
 // Decision only, after the existing independent reviewer has archived and
 // reverified the exact provider attempt. A route is never a dispatch grant,
 // a new recovery attempt, a settlement receipt, or proof of learning.
-export function projectFinalLoopProviderReviewTransition({claim,evidence}={}){
+export function projectFinalLoopProviderReviewTransition({claim,evidence,preparation}={}){
  const hold=reason=>Object.freeze({status:'PROVIDER_DECISION_UNCERTAIN',reason,
   next_qualified_action:'REQUIRE_BOUNDED_PROVIDER_REOBSERVATION_NO_REPLAY',
   settlement_disposition:'UNRESOLVED_RECOVERY',original_obligation_remains_open:true,
@@ -62,7 +62,24 @@ export function projectFinalLoopProviderReviewTransition({claim,evidence}={}){
  if((!committed&&!fenced)||e.atomic_successor_claim_required!==fenced||
   e.settlement_disposition!==(committed?'SETTLEMENT_PENDING_VERIFICATION':'UNRESOLVED_RECOVERY'))
   return hold('PROVIDER_DISPOSITION_CONTRADICTION');
+ const p=preparation?.preparation;
+ if(preparation?.status!=='PROVIDER_TRANSITION_PREPARATION_DURABLY_RECORDED'||
+  !SHA.test(preparation.preparation_sha256||'')||preparation.execution_authorized!==false||
+  preparation.original_job_completed!==false||p?.schema!=='reality-provider-transition-preparation-v1'||
+  p.decision_evidence_sha256!==e.proof_sha256||p.owner_id!==scope.owner_id||p.shift_id!==scope.shift_id||
+  p.original_work_id!==scope.original_work_id||p.source_ref!==claim.source_ref||
+  p.continuity_head_sha256!==claim.continuity_head_sha256||p.continuity_revision!==claim.continuity_revision||
+  p.incident_id!==claim.incident_id||p.claim_id!==claim.claim_id||p.worker_run_id!==claim.worker_run_id||p.event_id!==claim.event_id||
+  p.archived_post_state!==e.observed_post_state||
+  p.required_transition!==(committed?'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT':'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY')||
+  p.additional_exact_recovery_authority_required!==fenced||p.independent_original_acceptance_required!==committed||
+  p.provider_signature_reverification_required_before_transition!==true||p.initial_approval_preserved!==true||
+  p.original_obligation_remains_open!==true||
+  ['execution_authorized','replay_authorized','new_attempt_authorized','recovery_grant_issued','settlement_receipt_issued',
+  'verified_learning_eligible','original_job_completed','production_changed'].some(k=>p[k]!==false))
+  return hold('DURABLE_PROVIDER_TRANSITION_PREPARATION_REQUIRED');
  return Object.freeze({...hold('CANONICAL_TRANSITION_WRITER_REQUIRED'),
+  durable_transition_preparation_sha256:preparation.preparation_sha256,
   status:committed?'PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED':'PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED',
   next_qualified_action:committed?'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT':'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY',
   settlement_disposition:e.settlement_disposition,provider_transition_proof_sha256:e.proof_sha256,
