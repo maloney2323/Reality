@@ -430,6 +430,8 @@ export default async function handler(req,res){
      output_claim_assessment:advisory.output_claim_assessment,
      signal_integrity:advisory.signal_integrity||null,
      universe_handle_access:advisory.universe_handle_access||null,
+     research_readback:advisory.research_readback||null,
+     advisory_repair:advisory.advisory_repair||null,
      independently_verified_semantic_correctness:false,business_outcome_verified:false,external_actions_authorized:false},
     contextual_readback_status:{evidence:ctx.status,unavailable_sources:ctx.unavailable,grants_execution_authority:false},
     execution:{status:'NOT_EXECUTED',external_actions_authorized:false,installation_authorized:false},

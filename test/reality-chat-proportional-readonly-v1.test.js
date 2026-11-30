@@ -430,3 +430,27 @@ test('strict operational report preserves exact historical settlement and distin
  assert.doesNotMatch(result.answer,/completed every job/);
  assert.equal(result.execution_authorized,false);
 });
+
+
+test('explanatory mixed draft may be revised once, but an unassessed operational assertion cannot be recovered',async()=>{
+ const message='Why should we independently verify the proposed repair?';
+ const shift={owner_shift_authorization_recorded:true,shift_start_command_already_satisfied:true,
+  shift_status:'AWAITING_EXACT_ORIGINAL_WORK',active_owner_shift_id:'ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce'};
+ for(const rejected of [false,true]){
+  let calls=0,extracts=0;
+  const answer='If a repair changes behavior, compare its results against an independent acceptance criterion.';
+  const initial='The supplier credited our account yesterday.';
+  const later=rejected?initial:answer;
+  const result=await generateProportionalReadOnlyReply({...args,message,
+   ownerContext:{currently_authorized_shift:shift},
+   runtime:async()=>({mode:'FAST',authority_granted:false,execution_authorized:false,answer:++calls===1?initial:later}),
+   fetchImpl:async()=>({ok:true,json:async()=>({id:'resp_fixture',output_text:JSON.stringify({
+    claims:[],actions:[],operational:++extracts===1||rejected,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}})})}),
+   recordClaimAssessment:async({assessment})=>({...assessment,readback_verified:true,ledger_receipt_id:'receipt'})});
+  assert.equal(calls,2);assert.equal(extracts,2);
+  if(rejected){assert.match(result.answer,/withheld/);assert.equal(result.advisory_repair.status,'ADVISORY_REVISION_NOT_ACCEPTED');}
+  else{assert.equal(result.answer,answer);assert.equal(result.advisory_repair.status,'ADVISORY_REVISION_REASSESSED_COVERAGE_LIMITED');}
+  assert.doesNotMatch(result.answer,/supplier credited/);
+  assert.equal(result.execution_authorized,false);
+ }
+});
