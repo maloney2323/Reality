@@ -11,6 +11,7 @@ import {projectCanonicalContinuityIntoUniverse}
  from './reality-continuity-universe-projection-v1.js';
 import {mergeCurrentAndDurableUniverseForCognition}
  from './reality-native-universe-v1.0.js';
+import {CHAT_WORK_CAPABILITIES} from './reality-saved-chat-work-adapter-v1.js';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^[a-f0-9]{40}$/i;
 const WORK=/^work:[a-f0-9]{32}$/;
@@ -46,8 +47,15 @@ export function projectOwnerRealityUniverseForChat({
  // evidence stays first, but cannot crowd the Past out of a full window.
  const reservedPast=Math.min(32,durable.entries.length);
  const current=currentObservations.filter(providerEvidence).slice(0,Math.min(76,89-reservedPast));
- const caps=[];
- const seen=new Set();
+ // Actual adapter registrations in the current server release, not a
+ // model-authored capability inventory. Registration is NOT live readiness.
+ const caps=CHAT_WORK_CAPABILITIES.map(c=>({
+  id:c.id,status:'REGISTERED_CHAT_ADAPTER_RUNTIME_UNVERIFIED',
+  source_ref:'src/reality-saved-chat-work-adapter-v1.js',
+  description:c.description,effect:c.effect,can_claim_live:false,
+  execution_authorized:false,installation_authorized:false
+ }));
+ const seen=new Set(caps.map(c=>c.id));
  for(const entry of current){
   if(entry.event_kind==='reality_owner_scoped_existing_capability_audit'&&
      Array.isArray(entry.capabilities)){
@@ -141,7 +149,10 @@ export function projectOwnerRealityUniverseForChat({
  });
  return Object.freeze({
   status:'EXISTING_UNIVERSE_PROJECTION_FOR_OWNER_CHAT',
-  cognition_context:reasoner,
+  cognition_context:Object.freeze({...reasoner,
+   existing_capabilities:caps,
+   capability_coverage:'REGISTERED_CHAT_ADAPTERS_AND_AVAILABLE_OWNER_EVIDENCE_ONLY',
+   capability_registration_is_not_execution_authority:true}),
   durable_continuity:durable,
   observations:mergeCurrentAndDurableUniverseForCognition({
    current:[projection,...current],

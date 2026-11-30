@@ -123,3 +123,17 @@ test('the Chat passes the SAME Universe projection into both existing model lane
  assert.match(projector,/mergeCurrentAndDurableUniverseForCognition/);
  assert.doesNotMatch(projector,/appendEvent|persistUniverseEntry|grantAuthorization|installCapability/);
 });
+
+
+test('Chat cognition sees actual registered adapters without inferring live readiness',async()=>{
+ const {CHAT_WORK_CAPABILITIES}=await import('../src/reality-saved-chat-work-adapter-v1.js');
+ const result=projectOwnerRealityUniverseForChat({...base,continuityHistory:[]});
+ for(const registered of CHAT_WORK_CAPABILITIES){
+  const found=result.cognition_context.existing_capabilities.find(x=>x.id===registered.id);
+  assert.equal(found.status,'REGISTERED_CHAT_ADAPTER_RUNTIME_UNVERIFIED');
+  assert.equal(found.can_claim_live,false);
+  assert.equal(found.execution_authorized,false);
+  assert.equal(found.installation_authorized,false);
+ }
+ assert.equal(result.cognition_context.capability_registration_is_not_execution_authority,true);
+});

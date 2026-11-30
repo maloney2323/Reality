@@ -136,7 +136,9 @@ test('owner and Chat use one optional authenticated Universe feedback projection
  assert.match(ownerApi,/projectFinalLoopUniverseFeedback/);
  assert.match(ownerApi,/final_loop_universe_feedback:finalLoopUniverseFeedback/);
  assert.match(ownerApi,/REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED/);
- assert.match(chat,/readOwnerTimeHorizonEvidence/);
+ assert.match(chat,/readChatOwnerTimeHorizonEvidence/);
+ assert.match(ownerApi,/export async function readChatOwnerTimeHorizonEvidence/);
+ assert.match(ownerApi,/readOwnerTimeHorizonEvidence\(\{ownerId,db,call:boundedCall/);
  assert.match(chat,/REALITY_FINAL_LOOP_UNIVERSE_CHAT_CONTEXT_ENABLED/);
  assert.match(chat,/\.\.\.finalLoopUniverseObservations/);
  assert.match(chat,/feedback\.owner_id===session\.user_id/);
