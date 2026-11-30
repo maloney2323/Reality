@@ -78,6 +78,10 @@ const exactBody={intent:'OWNER_APPROVE_EXACT_RELEASE',request_id:exactRequest,pr
 test('owner release accepts only same-origin exact explicit request, never arbitrary targets or identities',()=>{
  assert.equal(validOwnerReleaseIntent(request({intent:'OWNER_PREPARE_EXACT_RELEASE'})),true);
  assert.equal(validOwnerReleaseIntent(request(exactBody)),true);
+ const admission={...exactBody,intent:'OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE'};
+ assert.equal(validOwnerReleaseIntent(request(admission)),true);
+ for(const b of [{...admission,source_ref:'https://github.com/example/repo/pull/1'},{...admission,additional_source_authority_minutes:481},{...admission,owner_id:owner},{...admission,proposal_fingerprint:'wrong'}])assert.equal(validOwnerReleaseIntent(request(b)),false);
+ assert.equal(validOwnerReleaseIntent({...request(admission),headers:{...browserHeaders,origin:'https://foreign.example'}}),false);
  for(const body of [{...exactBody,release_sha:'a'.repeat(40)},{...exactBody,owner_id:owner},
   {...exactBody,proposal_fingerprint:'wrong'},{...exactBody,request_id:'wrong'},
   {intent:'OWNER_APPROVE_EXACT_RELEASE'},{intent:'SWITCH_EXACT_APPROVED_RELEASE'},
@@ -136,10 +140,13 @@ test('Chat consent requalifies and reads exact approval back before original fen
  const qualify=s.indexOf('await qualifyCurrentIsolatedSignedWorkerRelease(');
  const prepare=s.indexOf('await adapters.prepareExactRelease(');
  const compare=s.indexOf('packet.proposal_fingerprint!==req.body.proposal_fingerprint');
- const approve=s.indexOf('await approveOwnerPacket(session,packet)');
+ const intent=s.indexOf('if(sourceAdmissionApproval!==marked)');
+ const approve=s.indexOf('await approveOwnerPacket(session,packet,sourceAdmissionApproval)');
  const verify=s.indexOf('approval?.receipt_sha256!==approved.receipt_sha256');
  const deliver=s.indexOf('await triggerOneGovernedSignedWorkerReleaseSwitch(');
- assert.ok(qualify<prepare&&prepare<compare&&compare<approve&&approve<verify&&verify<deliver);
+ assert.ok(qualify>=0&&qualify<prepare&&prepare<compare&&compare<intent&&intent<approve&&approve<verify&&verify<deliver);
+ assert.match(s,/p_authority_intent:'APPROVE_EXACT_SOURCE_ADMISSION_RELEASE'/);
+ assert.match(s,/additional_source_authority_minutes===480/);
  assert.match(s,/Authorization:'Bearer '\+session.access_token/);
  assert.match(s,/GOVERNED_RELEASE_CHAT_EXISTING_APPROVAL_RECONCILE_NO_REPLAY/);
  const ui=readFileSync(new URL('../reality-chat-governed-release-v1.js',import.meta.url),'utf8');
@@ -147,6 +154,9 @@ test('Chat consent requalifies and reads exact approval back before original fen
  assert.ok(html.includes('/reality-chat-governed-release-v1.js'));
  assert.match(ui,/request\(\{intent:'OWNER_PREPARE_EXACT_RELEASE'\}\)/);
  assert.match(ui,/intent:'OWNER_APPROVE_EXACT_RELEASE',request_id:p.request_id/);
+ assert.match(ui,/intent:'OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE',request_id:p.request_id/);
+ assert.match(ui,/await request\(decision\)/);
+ assert.match(ui,/Source admission only, for at most 8 hours/);
  assert.match(ui,/if\(!signed\(\)\|\|busy\|\|uncertain/);
  assert.doesNotMatch(ui,/setInterval|localStorage|OPERATOR_TOKEN/);
 });
