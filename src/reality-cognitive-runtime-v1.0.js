@@ -122,6 +122,8 @@ export async function runRealityCognitiveRuntime({
       answer: result.answer,
       model: result.model,
       response_id: result.response_id,
+      signal_integrity:result.signal_integrity||null,
+      universe_handle_access:result.universe_handle_access||null,
       materiality: result.materiality,
       lanes: [],
       synthesis: null,
@@ -153,7 +155,8 @@ export async function runRealityCognitiveRuntime({
         apiKey,
         fetchImpl,
       });
-      return { name, answer: lane.answer, response_id: lane.response_id, model: lane.model };
+      return { name, answer: lane.answer, response_id: lane.response_id, model: lane.model,
+        signal_integrity:lane.signal_integrity||null };
     }),
   );
   const lanes = laneResults;
@@ -177,6 +180,8 @@ export async function runRealityCognitiveRuntime({
     answer: synthesis.answer,
     model: synthesis.model,
     response_id: synthesis.response_id,
+    signal_integrity:synthesis.signal_integrity||null,
+    universe_handle_access:synthesis.universe_handle_access||null,
     materiality: synthesis.materiality,
     lanes,
     synthesis: {

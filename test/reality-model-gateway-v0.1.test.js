@@ -251,3 +251,17 @@ test('hosted web research cannot be combined with private handle expansion',asyn
  systemContext:{universe_context_entries:[{summary:'fixture'}]},fetchImpl:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({status:'completed',output_text:'Public answer.'})}}});
  assert.equal(payload.tools.length,1);assert.equal(payload.tools[0].type,'web_search');assert.equal(result.universe_handle_access,null);
 });
+
+
+test('return signal uses existing cleaner and preserves exact released text, not authority',async()=>{
+ const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',
+  fetchImpl:async()=>({ok:true,json:async()=>({id:'resp_signal_fixture',status:'completed',output_text:'A possible explanation, not a verified outcome.'})})});
+ const {createHash}=await import('node:crypto');
+ const hash=s=>'sha256:'+createHash('sha256').update(JSON.stringify(s)).digest('hex');
+ assert.equal(result.signal_integrity.candidate.source,'MODEL_RESPONSE');
+ assert.equal(result.signal_integrity.released.source,'MODEL_RELEASED_RESPONSE');
+ assert.equal(result.signal_integrity.released.raw_content_digest,hash(result.answer));
+ assert.equal(result.signal_integrity.candidate.parent_packet_id,signal.packet.packet_id);
+ assert.equal(result.signal_integrity.released.semantic_accuracy_verified,false);
+ assert.equal(result.signal_integrity.released.execution_authorized,false);
+});

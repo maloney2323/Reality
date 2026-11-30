@@ -191,3 +191,19 @@ export function cleanFragmentedSignal({packet,cleanerVersion=GOVERNED_FRAGMENTED
 export function buildGovernedChatSignal({message,observedAt}={}){
   return cleanFragmentedSignal({packet:createRawSignalPacket({message,observedAt})});
 }
+
+// Source-typed receipt for returning signals. Keep the original bytes;
+// transformation is not semantic verification or execution authority.
+export function inspectSignalIntegrity({message,source,sourceRef=null,observedAt,parentPacketId=null}={}){
+ if(!['USER_MESSAGE','AUTHENTICATED_SAVED_USER_MESSAGE','MODEL_RESPONSE','MODEL_RELEASED_RESPONSE','MODEL_INVESTIGATION','PROVIDER_OBSERVATION'].includes(source))
+  throw Error('SIGNAL_INTEGRITY_SOURCE_REQUIRED');
+ if(typeof message!=='string'||!message.trim())return null;
+ const signal=cleanFragmentedSignal({packet:createRawSignalPacket({message,source,observedAt})});
+ return frozen({schema:'reality-signal-integrity-receipt-v1',source,source_ref:sourceRef,
+  parent_packet_id:parentPacketId,packet_id:signal.packet.packet_id,
+  transformation_receipt_id:signal.transformation_receipt.receipt_id,
+  raw_content_digest:signal.packet.raw_content_digest,
+  typed_intake_projection_digest:signal.typed_epistemic_intake.projection_digest,
+  fragment_count:signal.fragments.length,markers:signal.intake_semantics.markers,
+  interpretation_status:'CANDIDATE_NOT_VERIFIED',semantic_accuracy_verified:false,execution_authorized:false});
+}

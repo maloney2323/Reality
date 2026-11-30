@@ -3,7 +3,7 @@
 // without creating another shift, job, installation or authority engine.
 // Final saved-reply authority remains the existing atomic owner/goal CAS
 // in /api/reality/personal-chat. This module has NO provider write tools.
-import {buildGovernedChatSignal}
+import {buildGovernedChatSignal,inspectSignalIntegrity}
  from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {runRealityCognitiveRuntime}
  from './reality-cognitive-runtime-v1.0.js';
@@ -325,6 +325,13 @@ export async function generateProportionalReadOnlyReply({
  return Object.freeze({
   status:'READ_ONLY_AUTHENTICATED_MODEL_REPLY_PREPARED',
   answer:released,
+  signal_integrity:{input:{packet_id:signal.packet.packet_id,
+   transformation_receipt_id:signal.transformation_receipt.receipt_id,
+   raw_content_digest:signal.packet.raw_content_digest},
+   candidate:result.signal_integrity?.candidate||null,
+   released:inspectSignalIntegrity({message:released,source:'MODEL_RELEASED_RESPONSE',
+    sourceRef:result.response_id||null,parentPacketId:signal.packet.packet_id})},
+  universe_handle_access:result.universe_handle_access||null,
   output_claim_assessment:summarizeOutputClaimAssessment(claimAssessment),
   model:result.model||model,
   semantic_correctness_independently_verified:false,

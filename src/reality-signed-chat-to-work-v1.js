@@ -1,3 +1,4 @@
+import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 // Signed-in human Chat -> existing owner shift. A separate model call performs
 // an ACTUAL bounded employee investigation of the current warranted work.
 // This is source-limited advice, not execution authority or a code repair.
@@ -112,8 +113,9 @@ export async function investigateAuthenticatedChatUnderExistingShift({
   const model=String(env.REALITY_OPENAI_MODEL||'gpt-4.1-mini');
   if(key.length<20||!/^[A-Za-z0-9][A-Za-z0-9._-]{2,64}$/.test(model))
    fail('ISOLATED_OPENAI_KEY_OR_MODEL_MISSING');
+  const inputSignal=inspectSignalIntegrity({message:c.message,source:'AUTHENTICATED_SAVED_USER_MESSAGE',sourceRef:c.message_id});
   const message=JSON.stringify({
-   authenticated_user_instruction:c.message,
+   authenticated_user_instruction:c.message,signal_integrity:inputSignal,
    evidence_class:'AUTHENTICATED_SAVED_USER_CHAT_PLUS_SIGNED_OWNER_SHIFT',
    existing_shift_id:c.shift_id,
    authorized_source_scope:c.source_scope,
@@ -170,6 +172,8 @@ export async function investigateAuthenticatedChatUnderExistingShift({
   if(!response.ok)fail('OPENAI_RESPONSE_UNAVAILABLE');
   const data=await response.json().catch(()=>null);
   const result=parseModel(data);
+  const outputSignal=inspectSignalIntegrity({message:outputText(data),source:'MODEL_INVESTIGATION',
+   sourceRef:data.id,parentPacketId:inputSignal.packet_id});
   if(result.selected_source_refs.some(x=>!allowed.has(x))||
      new Set(result.selected_source_refs).size!==result.selected_source_refs.length)
    fail('MODEL_SELECTED_SOURCE_NOT_IN_EXISTING_WARRANT');
@@ -200,6 +204,7 @@ export async function investigateAuthenticatedChatUnderExistingShift({
    request_id:c.request_id,source_message_id:c.message_id,
    shift_id:c.shift_id,work_status:record.work_status,
    selected_source_count:record.selected_source_count,
+   signal_integrity:{input:inputSignal,output:outputSignal,continuity_receipt_persisted:false},
    model_advisory_recorded:true,execution_authorized:false,
    original_job_completed:false,installation_authorized:false,
    production_changed:false,new_shift_started:false});

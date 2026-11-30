@@ -1,3 +1,4 @@
+import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 // Exact-answer publication contract at authenticated private-chat boundary.
 // This is a final cross-check of the EXISTING Continuity/Integrity decision,
 // not an extra reviewer, detached guardrail, or parallel truth database.
@@ -109,7 +110,9 @@ export async function recordReadOnlyOutputClaimAssessment({
  require(assessment.publication_contract!=='SOURCE_RENDERED_OPERATIONAL_REPORT'||
   assessment.candidate_answer_hash!==released,
   'CHAT_OPERATIONAL_SOURCE_RENDER_REQUIRED');
- const publication={...assessment,released_answer_hash:released,
+ const returnSignal=inspectSignalIntegrity({message:answer,source:'MODEL_RELEASED_RESPONSE',sourceRef:sourceRef});
+ require(returnSignal?.raw_content_digest===released,'CHAT_RETURN_SIGNAL_DIGEST_MISMATCH');
+ const publication={...assessment,released_answer_hash:released,return_signal_integrity:returnSignal,
   disposition:assessment.candidate_answer_hash===released?'CANDIDATE_RELEASED_COVERAGE_LIMITED':'UNSUPPORTED_CANDIDATE_WITHHELD'};
  const digest=hashOutputClaimAssessment(publication);
  const event=await runtime.appendStage({

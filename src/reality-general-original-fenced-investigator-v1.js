@@ -1,3 +1,4 @@
+import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 // Same-original, model-assisted diagnosis after a witnessed fenced install.
 // Runs inside Reality's existing scheduled owner shift. A model hypothesis
 // cannot issue another GitHub write, create approval, pass CI or settle work.
@@ -80,6 +81,8 @@ export async function investigateGeneralOriginalFencedRecovery({
   return hold('FENCED_RECOVERY_MODEL_LEASE_AUTHORITY_DRIFT');
  try{
   const file=await readSource({sha:env.VERCEL_GIT_COMMIT_SHA,fetchImpl});
+  const inputSignal=inspectSignalIntegrity({message:file,source:'PROVIDER_OBSERVATION',
+   sourceRef:env.VERCEL_GIT_COMMIT_SHA});
   const response=await fetchImpl('https://api.openai.com/v1/responses',{
    method:'POST',redirect:'error',cache:'no-store',
    signal:AbortSignal.timeout(22000),
@@ -140,6 +143,8 @@ export async function investigateGeneralOriginalFencedRecovery({
      x.repair_proposal.length<12||x.repair_proposal.length>2500||
      x.independent_test_plan.length<12||x.independent_test_plan.length>2000)
    throw Error('OPENAI_MODEL_BOUNDS_UNVERIFIED');
+  const outputSignal=inspectSignalIntegrity({message:outputText(v),source:'MODEL_INVESTIGATION',
+   sourceRef:v.id,parentPacketId:inputSignal.packet_id});
   const recorded=await callRpc(db,
    'reality_record_general_original_fenced_hypothesis_v1',{
     p_investigation_id:claim.investigation_id,
@@ -161,7 +166,8 @@ export async function investigateGeneralOriginalFencedRecovery({
    throw Error('MODEL_HYPOTHESIS_DURABLE_READBACK_UNVERIFIED');
   return hold(recorded.status,{original_work_id:claim.original_work_id,
    investigation_id:claim.investigation_id,model_response_id:v.id,
-   next_gate:recorded.next_gate});
+   next_gate:recorded.next_gate,
+   signal_integrity:{input:inputSignal,output:outputSignal,continuity_receipt_persisted:false}});
  }catch{
   try{await callRpc(db,
    'reality_mark_general_original_fenced_model_uncertain_v1',{

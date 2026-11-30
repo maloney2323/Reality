@@ -5,7 +5,7 @@ import {buildUserGoalContinuityState,recoverPriorUserGoalState,projectProvisiona
 import {projectAuthoritativeUserGoals,compareAuthenticatedGoalSnapshots} from './reality-authoritative-user-goal-ledger-v0.1.js';
 import {projectAuthoritativeGoalRelationshipGraph} from './reality-authoritative-goal-relationship-graph-v0.1.js';
 import {projectAssistantTrajectoryBoundary,resolveAmbiguousGoalReturn,ambiguousGoalReturnQuestion} from './reality-assistant-trajectory-boundary-v0.1.js';
-import { buildGovernedChatSignal } from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import { buildGovernedChatSignal, inspectSignalIntegrity } from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import { buildNativeUniverseContext, mergeCurrentAndDurableUniverseForCognition } from './reality-native-universe-v1.0.js';
 import {projectCanonicalContinuityIntoUniverse} from './reality-continuity-universe-projection-v1.js';
 import { retrievePersistedUniverse, retrieveDormantContinuitySummaries, persistContinuityEvent } from './reality-native-universe-persistence-v1.0.js';
@@ -1285,7 +1285,12 @@ export async function runLiveIntelligenceOrchestration({
     const releasedAnswer=String(modelResult.answer||'');
     const releasedHash='sha256:'+createHash('sha256').update(
       JSON.stringify(releasedAnswer)).digest('hex');
-    const claimPublication={...outputClaimAssessment,released_answer_hash:releasedHash,disposition:claimDisposition};
+    const returnSignal=inspectSignalIntegrity({message:releasedAnswer,source:'MODEL_RELEASED_RESPONSE',
+      sourceRef:modelResult.response_id||null,parentPacketId:governedSignal.packet.packet_id,
+      observedAt:observedAt||new Date().toISOString()});
+    if(returnSignal?.raw_content_digest!==releasedHash)throw Error('FINAL_RETURN_SIGNAL_DIGEST_MISMATCH');
+    const claimPublication={...outputClaimAssessment,released_answer_hash:releasedHash,
+      return_signal_integrity:returnSignal,disposition:claimDisposition};
     const claimAssessmentHash=hashOutputClaimAssessment(claimPublication);
     // Compile all three existing user-goal / assistant-proposal contracts
     // against the exact final bytes and freshness readback BEFORE admitting

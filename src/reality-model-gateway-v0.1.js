@@ -1,3 +1,4 @@
+import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {buildRealityCapabilityOperatingContext} from './reality-capability-operating-context-v1.js';
 import {currentAuthenticatedQuestion,releaseCurrentTurnAnswer} from './reality-current-turn-release-v1.js';
 
@@ -315,6 +316,8 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
    throw new Error('PUBLIC_WEB_RESEARCH_NOT_VERIFIED');
   const searched=(body.output||[]).some(x=>x?.type==='web_search_call'&&x?.status==='completed');
   const sources=(publicResearchEnabled===true||publicResearchAvailable===true)&&searched?extractWebSourceLinks(body):[];
+  const candidateSignal=inspectSignalIntegrity({message:rawAnswer,source:'MODEL_RESPONSE',
+   sourceRef:completedBody.id||null,parentPacketId:governedSignal.packet.packet_id});
   const release=releaseCurrentTurnAnswer({
    question:currentQuestion,answer:rawAnswer,
    publicResearchEnabled:publicResearchEnabled===true,sourceUrls:sources,
@@ -330,6 +333,9 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
     continued_from_output_limit:continuedFromTruncation,
     universe_handle_access:handles?{scope:'CURRENT_SERVER_PROJECTED_WINDOW_ONLY',available:handles.size,resolved:resolvedHandleCount,read_only:true}:null,
     answer: release.answer+sourceSummary,
+    signal_integrity:{candidate:candidateSignal,released:inspectSignalIntegrity({
+     message:release.answer+sourceSummary,source:'MODEL_RELEASED_RESPONSE',
+     sourceRef:completedBody.id||null,parentPacketId:governedSignal.packet.packet_id})},
     current_turn_release_disposition:release.disposition,
     materiality: input.materiality,
     signal_lineage: input.governed_signal.lineage,
@@ -367,5 +373,8 @@ export async function retrieveRealityModelResponse({responseId,apiKey=process.en
   const response=await fetchImpl(`https://api.openai.com/v1/responses/${encodeURIComponent(responseId)}`,{headers:{authorization:`Bearer ${apiKey}`}});
   const body=await response.json();
   if(!response.ok) throw new Error(body?.error?.message||'OPENAI_RESPONSE_RETRIEVAL_FAILED');
-  return {response_id:body.id,status:body.status,answer:extractOutputText(body),model:body.model||null,completed_at:body.completed_at||null};
+  const answer=extractOutputText(body);
+  return {response_id:body.id,status:body.status,answer,model:body.model||null,completed_at:body.completed_at||null,
+   signal_integrity:body.status==='completed'?inspectSignalIntegrity({message:answer,
+    source:'MODEL_RESPONSE',sourceRef:body.id||responseId}):null};
 }
