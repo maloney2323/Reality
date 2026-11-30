@@ -58,8 +58,9 @@ BEGIN
   AND x.state='ACTIVE' AND x.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS'
   FOR UPDATE OF x SKIP LOCKED;
   IF NOT FOUND THEN RETURN NULL;END IF;
+  release_claim:=admission.claim_id;
   SELECT a.* INTO admission FROM reality_internal.governed_worker_release_approvals_v1 a
-  WHERE a.claim_id=admission.claim_id AND a.source_admission_network_request_id IS NULL
+  WHERE a.claim_id=release_claim AND a.source_admission_network_request_id IS NULL
   FOR UPDATE OF a SKIP LOCKED;
   IF NOT FOUND THEN RETURN NULL;END IF;
   IF NOT coalesce(reality_internal.source_admission_scope_current_v1(admission.owner_id,admission.shift_id,admission.runtime_scope),false) THEN RETURN NULL;END IF;
@@ -308,7 +309,15 @@ BEGIN
  SET next_wake_at=now_at WHERE worker_key='preview-governed-employee-shift-worker'
   AND lease_expires_at<=now_at;
  nonce:=pg_catalog.gen_random_uuid();
- wake_event_id:=CASE WHEN admission_release THEN (admission.runtime_scope->>'source_plan_id')::uuid WHEN is_start THEN w.shift_id ELSE e.event_id END;
+ -- A pre-original event has no legacy resume row. PL/pgSQL must not
+ -- resolve fields of an unassigned record in a CASE expression.
+ IF admission_release THEN
+  wake_event_id:=(admission.runtime_scope->>'source_plan_id')::uuid;
+ ELSIF is_start THEN
+  wake_event_id:=w.shift_id;
+ ELSE
+  wake_event_id:=e.event_id;
+ END IF;
  req:=net.http_post(url:=target,body:='{}'::jsonb,headers:=pg_catalog.jsonb_build_object(
   'Authorization','Bearer '||token,'x-vercel-protection-bypass',bypass,
   'Content-Type','application/json','x-reality-governed-owner-id',w.owner_id::text,
@@ -687,7 +696,7 @@ BEGIN
    PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
   END IF;
  EXCEPTION WHEN OTHERS THEN
-  RAISE WARNING 'GOVERNED_WAKE_NOT_QUEUED_DURABLE_STATE_RETAINED';
+  RAISE WARNING 'GOVERNED_WAKE_NOT_QUEUED_DURABLE_STATE_RETAINED SQLSTATE=%',SQLSTATE;
  END;
  RETURN NEW;
 END $function$

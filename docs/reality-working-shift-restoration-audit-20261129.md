@@ -54,3 +54,7 @@ Corrected the earlier fixture delimiter failure. The existing alias-observation 
 
 ## Admission release CI evidence
 Fixed the remaining single-dollar fixture delimiter in 5f5a709. The source-bound release must independently verify the exact shared Continuity/PostgreSQL acceptance workflow alongside lifecycle and gateway workflows. The existing read-only CI broker recognizes a pre-original source scope, and rechecks it before and after provider reads. No fabricated original ID, new authority, installation or live acceptance. Full original execution, autonomous recovery and settlement remain unproven.
+
+
+## Broker queue and same-original qualifier return candidate
+The corrected fixture reached the actual lease-release transport assertion and failed. Avoided resolving an unassigned legacy resume record for source-bound delivery and added SQLSTATE-only diagnostics plus an independent fixture failure diagnostic (never a passing retry). After admitted or ambiguous transaction response the existing signed worker now independently reads both durable plan binding and native graph, then returns the observed original to the existing qualification inbox, Continuity guard and categorizer. No execution warrant is granted by this classification, and original-bound successor event/actual execution and settlement are not yet verified. CI must establish the broker and return behavior.

@@ -360,3 +360,36 @@ export async function advanceQualifiedLargeParentAdmission({
    source_plan_id:proposal.source_plan_id,next_action:'REOBSERVE_CANONICAL_ADMISSION_AND_QUALIFY_EXISTING_PARENT_GOAL'});
  return out('LARGE_PARENT_ADMISSION_REQUIRES_CANONICAL_READBACK',{original_admitted:false,automatic_retry_permitted:false});
 }
+
+
+// Reconcile one possibly committed admission by reading the existing plan
+// and original graph independently. No retry, successor warrant or effect.
+export function verifyQualifiedSourceAdmissionReadback({proposal,admission,graph,staged}={}){
+ const safe=(status,extra={})=>Object.freeze({status,...extra,read_only:true,
+  execution_authorized:false,original_job_completed:false,production_changed:false,automatic_retry_permitted:false});
+ if(proposal?.status!=='FINAL_LOOP_GOVERNED_ADMISSION_SOURCE_BOUND_PROPOSAL'||
+  !UUID.test(proposal.source_plan_id||'')||
+  ![true,null].includes(admission?.original_admitted)||
+  graph?.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||graph.owner_id!==proposal.owner_id||
+  graph.shift_id!==proposal.shift_id||graph.plan_fingerprint!==proposal.plan_fingerprint||
+  graph.installation_authorized!==false||graph.production_changed!==false||!Array.isArray(graph.jobs)||
+  staged?.status!=='FINAL_LOOP_PROPOSED_SOURCE_PLANS_NOT_EXECUTABLE'||staged.owner_id!==graph.owner_id||
+  staged.shift_id!==graph.shift_id||staged.plan_fingerprint!==graph.plan_fingerprint||
+  staged.read_only!==true||staged.execution_authorized!==false||staged.original_job_completed!==false||
+  !Array.isArray(staged.plans))return safe('SOURCE_ADMISSION_CANONICAL_READBACK_REQUIRED');
+ const plans=staged.plans.filter(p=>p.plan_id===proposal.source_plan_id&&p.source_ref===proposal.source_ref);
+ if(plans.length!==1)return safe('SOURCE_ADMISSION_CANONICAL_READBACK_REQUIRED');
+ const p=plans[0];
+ if(!WORK.test(p.parent_original_work_id||'')||p.parent_source_phase!=='BLOCKED'||
+  p.source_manifest_sha256!==proposal.source_manifest_sha256||p.source_head_sha!==proposal.source_head_sha||
+  p.source_plan_digest_sha256!==proposal.source_plan_digest_sha256||
+  (admission.original_admitted===true&&admission.original_work_id!==p.parent_original_work_id))
+  return safe('SOURCE_ADMISSION_CANONICAL_READBACK_REQUIRED');
+ const matches=graph.jobs.filter(j=>j.source_ref===proposal.source_ref&&j.original_work_id===p.parent_original_work_id&&
+  j.source_proof_sha256===proposal.source_proof_sha256&&j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&
+  j.phase==='BLOCKED'&&j.independent_source_proof_verified===true);
+ if(matches.length!==1)return safe('SOURCE_ADMISSION_CANONICAL_READBACK_REQUIRED');
+ return safe('SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED',{
+  original_work_id:p.parent_original_work_id,source_plan_id:p.plan_id,source_ref:p.source_ref,
+  original_admitted:true,next_governed_action:'QUALIFY_EXISTING_PARENT_GOAL_UNDER_CURRENT_AUTHORITY'});
+}

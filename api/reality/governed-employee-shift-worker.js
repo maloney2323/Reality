@@ -25,7 +25,7 @@ import {createRileyServiceOriginalRuntime}
  from '../../src/reality-riley-service-original-runtime-v1.js';
 import {createRileyTrustedOriginalDriver}
  from '../../src/reality-riley-trusted-original-driver-bridge-v1.js';
-import {connectFinalLoopPrSourcePlanToSignedShift,advanceQualifiedLargeParentAdmission}
+import {connectFinalLoopPrSourcePlanToSignedShift,advanceQualifiedLargeParentAdmission,verifyQualifiedSourceAdmissionReadback}
  from '../../src/reality-final-loop-pr-source-handoff-v1.js';
 import {projectFinalLoopUniverseFeedback}
  from '../../src/reality-final-loop-universe-feedback-v1.js';
@@ -917,17 +917,43 @@ export default async function handler(req,res){
     throw Error('SOURCE_ADMISSION_REGISTERED_RELEASE_UNVERIFIED');
    const admission=await advanceQualifiedLargeParentAdmission({db,graph,proposal,claim:claimedSourceAdmission,
     release:witness.signedWorkerDurableReleaseWake,workerRunId:actualWorkerRunId,env:process.env,fetchImpl:fetch});
-   // A write receipt alone is not an independently observed original.
-   let readback=null;
-   if(admission.original_admitted===true){
+   // Reconcile even an ambiguous write through independent reads, never
+   // by repeating the admission transaction. Then return the new identity
+   // into the SAME continuous qualifier and categorizer before releasing.
+   let readback=null,successor=null;
+   if([true,null].includes(admission.original_admitted)){
+    workerStage='SOURCE_ADMISSION_CANONICAL_RETURN';
     const after=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
-    const matches=after.jobs.filter(j=>j.original_work_id===admission.original_work_id&&j.source_ref===proposal.source_ref&&j.source_proof_sha256===proposal.source_proof_sha256);
-    if(after.owner_id===graph.owner_id&&after.shift_id===graph.shift_id&&matches.length===1)
-     readback={status:'SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED',original_work_id:admission.original_work_id,
-      next_governed_action:'QUALIFY_EXISTING_PARENT_GOAL_UNDER_CURRENT_AUTHORITY'};
+    const afterPlans=await shiftRpc(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:wakeReceipt.shift_id});
+    readback=verifyQualifiedSourceAdmissionReadback({proposal,admission,graph:after,staged:afterPlans});
+    if(readback.status==='SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED'){
+     workerStage='SOURCE_ADMISSION_EXISTING_QUALIFIER_RETURN';
+     const intake=await shiftRpc(db,'reality_reconcile_continuous_qualification_inbox_v1',{p_worker_run_id:actualWorkerRunId},{timeoutMs:12000});
+     if(intake?.status!=='CONTINUOUS_QUALIFICATION_INBOX_DURABLY_RECONCILED'||intake.worker_run_id!==actualWorkerRunId||
+      intake.new_shift_started!==false||intake.new_original_job_admitted!==false||intake.owner_approval_granted!==false||
+      intake.execution_authorized!==false||intake.installation_authorized!==false||intake.production_changed!==false)
+      throw Error('SOURCE_ADMISSION_QUALIFIER_INTAKE_UNVERIFIED');
+     const qualified=await shiftRpc(db,'reality_reconcile_continuity_qualification_routes_v1',{p_worker_run_id:actualWorkerRunId},{timeoutMs:12000});
+     if(qualified?.status!=='CONTINUITY_QUALIFICATION_ROUTES_RECONCILED'||qualified.worker_run_id!==actualWorkerRunId||
+      qualified.model_execution_authorized!==false||qualified.owner_approval_granted!==false||qualified.new_original_admitted!==false||
+      qualified.new_shift_started!==false||qualified.installation_authorized!==false||qualified.production_changed!==false)
+      throw Error('SOURCE_ADMISSION_QUALIFIER_RETURN_UNVERIFIED');
+     const fresh=await requireFreshFinalLoopContinuity();
+     const current=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
+     const [plans,preflight]=await Promise.all([
+      shiftRpc(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:wakeReceipt.shift_id}),
+      shiftRpc(db,'reality_read_final_loop_child_approval_preflight_v1',{p_shift_id:wakeReceipt.shift_id})
+     ]);
+     const routes=classifySignedFinalLoopStagedPlanActions({graph:current,staged:plans,preflight,continuity:fresh});
+     const exact=routes.routes?.filter(r=>r.plan_id===readback.source_plan_id&&r.parent_original_work_id===readback.original_work_id&&r.source_ref===readback.source_ref);
+     if(routes.status==='FINAL_LOOP_STAGED_PLANS_VERIFIED_AND_NEXT_HANDLERS_CLASSIFIED'&&exact?.length===1)
+      successor={status:'SOURCE_ADMISSION_RETURNED_TO_EXISTING_QUALIFIER',original_work_id:readback.original_work_id,
+       next_governed_action:exact[0].next_governed_action,next_registered_handler:exact[0].next_registered_handler,
+       execution_authorized:false,original_job_completed:false,production_changed:false};
+    }
    }
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
-    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:readback?.status??admission.status});
+    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:successor?.status??readback?.status??admission.status});
    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))throw Error('SOURCE_ADMISSION_PULSE_UNVERIFIED');
    durableWorkerCompletion=pulse;
    workerStage='WORKER_RESPONSE_PUBLICATION';
@@ -939,7 +965,7 @@ export default async function handler(req,res){
    const released=await shiftRpc(db,'reality_release_governed_shift_worker_run_v1',{p_claim_id:governedWakeClaimId});
    wakeLeaseReleasedBeforeResponse=released?.status==='WAKE_RELEASED'&&released.original_job_completed===false&&released.installation_authorized===false;
    if(!wakeLeaseReleasedBeforeResponse)throw Error('SOURCE_ADMISSION_LEASE_RELEASE_UNVERIFIED');
-   return res.status(200).json({status:readback?.status??admission.status,admission,readback,
+   return res.status(200).json({status:successor?.status??readback?.status??admission.status,admission,readback,successor,
     execution_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false,new_shift_started:false});
   }
   // A canonical RESUME is already one exact signed event, not a general

@@ -145,7 +145,12 @@ DO $$DECLARE x record;BEGIN
  OR (SELECT count(*) FROM net.fake_requests WHERE headers->>'x-reality-governed-wake-kind'='SOURCE_ADMISSION'
  AND headers->>'x-reality-governed-event-id'=fid(7)::text
  AND headers->>'x-reality-governed-wake-nonce'=x.source_admission_nonce::text)<>1
- THEN RAISE EXCEPTION 'SOURCE_ADMISSION_BROKER_TRANSPORT_NOT_QUEUED';END IF;
+ THEN
+  -- Diagnostic only in this disposable fixture. Never let a later manual
+  -- invocation turn a failed lease-release trigger into a passing test.
+  PERFORM reality_internal.notify_final_loop_governed_trigger_v1(fid(1));
+  RAISE EXCEPTION 'SOURCE_ADMISSION_BROKER_TRANSPORT_NOT_QUEUED';
+ END IF;
  IF reality_internal.notify_final_loop_governed_trigger_v1(fid(1)) IS NOT NULL
  OR (SELECT count(*) FROM net.fake_requests)<>1 THEN RAISE EXCEPTION 'SOURCE_ADMISSION_DUPLICATE_TRANSPORT';END IF;
 END$$;

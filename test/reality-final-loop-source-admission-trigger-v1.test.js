@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeQualifiedSourceAdmissionTrigger as route,parseFinalLoopGovernedWake,verifyCanonicalGovernedWakeDelivery} from '../src/reality-governed-auto-trigger-v1.0.js';
-import {advanceQualifiedLargeParentAdmission as advance} from '../src/reality-final-loop-pr-source-handoff-v1.js';
+import {advanceQualifiedLargeParentAdmission as advance,verifyQualifiedSourceAdmissionReadback as reconcile} from '../src/reality-final-loop-pr-source-handoff-v1.js';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const hash=x=>'sha256:'+x.repeat(64);
 const owner=id(1),shift=id(2),root=id(3),plan=id(4),run=id(5),claimId=id(6);
@@ -55,4 +55,19 @@ test('source admission is a distinct signed event, never a START or ordinary RES
  assert.equal(verifyCanonicalGovernedWakeDelivery({...scope,kind:'RESUME'},e),false);
  assert.equal(verifyCanonicalGovernedWakeDelivery({...scope,event_id:shift},e),false);
  assert.equal(verifyCanonicalGovernedWakeDelivery({...scope,release_sha:'f'.repeat(40)},e),false);
+});
+
+
+test('uncertain admission returns only the exact independently bound original without replay',()=>{
+ const work='work:'+'1'.repeat(32);
+ const current={...graph,jobs:[{...graph.jobs[0],original_work_id:work,phase:'BLOCKED'}]};
+ const plans={...staged,plans:[{...staged.plans[0],parent_original_work_id:work,parent_source_phase:'BLOCKED'}]};
+ const args={proposal,admission:{original_admitted:null},graph:current,staged:plans};
+ const r=reconcile(args);
+ assert.equal(r.status,'SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED');
+ assert.equal(r.original_work_id,work);assert.equal(r.execution_authorized,false);assert.equal(r.automatic_retry_permitted,false);
+ for(const changed of [{graph},{staged},{staged:{...plans,plans:[{...plans.plans[0],source_head_sha:'e'.repeat(40)}]}},
+  {admission:{original_admitted:true,original_work_id:'work:'+'2'.repeat(32)}},
+  {graph:{...current,jobs:[current.jobs[0],current.jobs[0]]}}])
+  assert.equal(reconcile({...args,...changed}).status,'SOURCE_ADMISSION_CANONICAL_READBACK_REQUIRED');
 });
