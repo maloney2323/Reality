@@ -222,7 +222,7 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
 
 export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,
- verifiedPriorTurns=[],authenticatedChatMemory=[],worldlineId,ownerContext=null,
+ verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,
  verifiedUniverseObservations=[],operationalTimeHorizon=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
  runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false
 }={}){
@@ -278,7 +278,7 @@ export async function generateProportionalReadOnlyReply({
    }
   },
   universeEntries:verifiedUniverseObservations.slice(0,90),
-  cognitionEffort:'CONVERSATION',model,apiKey,
+  cognitionEffort:'CONVERSATION',model,apiKey,readAuthenticatedChatHistory,
   publicResearchEnabled:false,
   publicResearchAvailable:publicResearchAvailable===true
  };
@@ -396,6 +396,7 @@ export async function generateProportionalReadOnlyReply({
    released:inspectSignalIntegrity({message:released,source:'MODEL_RELEASED_RESPONSE',
     sourceRef:result.response_id||null,parentPacketId:signal.packet.packet_id})},
   universe_handle_access:result.universe_handle_access||null,
+  universe_history_access:result.universe_history_access||null,
   research_readback:result.research_readback||null,
   advisory_repair:advisoryRepair,
   output_claim_assessment:summarizeOutputClaimAssessment(claimAssessment),

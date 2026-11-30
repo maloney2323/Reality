@@ -93,6 +93,7 @@ export async function runRealityCognitiveRuntime({
   publicResearchEnabled = false,
   publicResearchAvailable = false,
   cognitionEffort = 'AUTO',
+  readAuthenticatedChatHistory=null,
 } = {}) {
   if (!textOf(message)) throw new Error('MESSAGE_REQUIRED');
 
@@ -111,6 +112,7 @@ export async function runRealityCognitiveRuntime({
       systemContext: cognitionContext,
       publicResearchEnabled: publicResearchEnabled === true,
       publicResearchAvailable: publicResearchAvailable === true,
+      readAuthenticatedChatHistory,
       model,
       apiKey,
       fetchImpl,
@@ -124,6 +126,7 @@ export async function runRealityCognitiveRuntime({
       response_id: result.response_id,
       signal_integrity:result.signal_integrity||null,
       universe_handle_access:result.universe_handle_access||null,
+      universe_history_access:result.universe_history_access||null,
       research_readback:result.research_readback||null,
       materiality: result.materiality,
       lanes: [],

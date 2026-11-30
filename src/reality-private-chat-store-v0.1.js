@@ -291,3 +291,30 @@ export async function publishPrivateConversationReply(session,{
  return Object.freeze({source_ref:'supabase:reality_chat_messages:'+value,
   conversational_reply_persisted:true,execution_authorized:false});
 }
+
+
+// Existing RLS storage, exact current conversation; no service role or
+// arbitrary model-selected owner, URL, column, or SQL. Literal search
+// terms only; limit plus one communicates incomplete result coverage.
+export async function searchPrivateChatHistory(session,{conversationId,requestId,terms},
+ {fetchImpl=fetch}={}){
+ if(!validUuid(session?.user_id)||!validUuid(conversationId)||!validUuid(requestId)||
+    !session?.access_token||!session?.config||!Array.isArray(terms)||terms.length<1||terms.length>4||
+    terms.some(t=>typeof t!=='string'||!t.trim()||t.length>80||!/^[-\p{L}\p{N} ]+$/u.test(t)))
+  throw Error('CHAT_HISTORY_SEARCH_SCOPE_INVALID');
+ const query=new URLSearchParams({select:'id,user_id,conversation_id,role,content,created_at,request_id',
+  user_id:'eq.'+session.user_id,conversation_id:'eq.'+conversationId,request_id:'neq.'+requestId,
+  order:'created_at.desc,id.desc',limit:'5'});
+ for(const term of terms)query.append('content','ilike.*'+term.trim()+'*');
+ const rows=await storageRequest(session,'?'+query.toString(),{fetchImpl});
+ if(rows.length>5||rows.some(row=>!validUuid(row.id)||!validUuid(row.request_id)||
+   row.request_id===requestId||row.user_id!==session.user_id||row.conversation_id!==conversationId||
+   !['user','assistant'].includes(row.role)||typeof row.content!=='string'||row.content.length>12000||
+   !Number.isFinite(Date.parse(row.created_at))||
+   !terms.every(term=>row.content.toLowerCase().includes(term.trim().toLowerCase()))))
+  throw Error('CHAT_HISTORY_SEARCH_ROWS_INVALID');
+ return Object.freeze({status:'AUTHENTICATED_CURRENT_CONVERSATION_SEARCH',more_matches:rows.length>4,
+  messages:rows.slice(0,4).map(row=>({role:row.role,text:row.content,created_at:row.created_at,
+   source_ref:'supabase:reality_chat_messages:'+row.id,request_id:row.request_id})),
+  execution_authorized:false});
+}

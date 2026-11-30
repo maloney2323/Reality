@@ -287,3 +287,41 @@ test('authenticated historical search reaches beyond the recent window without p
  assert.equal(result.universe_history_access.search_used,true);
  assert.equal(result.execution_authorized,false);
 });
+
+
+test('model history search reaches authenticated storage outside the prefetched window without owner or service credentials in model input',async()=>{
+ const {searchPrivateChatHistory}=await import('../src/reality-private-chat-store-v0.1.js');
+ const {projectAuthenticatedChatMemory}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const owner='11111111-1111-4111-8111-111111111111',conversationId='22222222-2222-4222-8222-222222222222',
+ requestId='33333333-3333-4333-8333-333333333333';
+ const row={id:'44444444-4444-4444-8444-444444444444',user_id:owner,conversation_id:conversationId,
+ request_id:'55555555-5555-4555-8555-555555555555',role:'user',content:'Old preference: ORCHID.',
+ created_at:'2026-10-01T00:00:00Z'};
+ const session={user_id:owner,access_token:'PRIVATE_RLS_TOKEN',config:{url:'https://fixture.supabase.co',key:'public-key'}};
+ let storageCalls=0;const requests=[];
+ const readAuthenticatedChatHistory=async({terms})=>{
+  const found=await searchPrivateChatHistory(session,{conversationId,requestId,terms},{fetchImpl:async(url,options)=>{
+   storageCalls++;const q=new URL(url).searchParams;
+   assert.equal(q.get('user_id'),'eq.'+owner);assert.equal(q.get('conversation_id'),'eq.'+conversationId);
+   assert.equal(q.get('request_id'),'neq.'+requestId);assert.equal(q.get('content'),'ilike.*orchid*');
+   assert.equal(options.method,'GET');return {ok:true,json:async()=>[row]};
+  }});
+  return {status:found.status,more_matches:found.more_matches,entries:projectAuthenticatedChatMemory({
+   messages:found.messages,requestId,rootId:owner,worldlineId:owner})};
+ };
+ const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',
+  universeHandleAccess:true,readAuthenticatedChatHistory,fetchImpl:async(_url,options)=>{
+  requests.push(JSON.parse(options.body));return {ok:true,json:async()=>requests.length===1?
+   {status:'completed',output:[{type:'function_call',name:'search_universe_history',call_id:'history',arguments:'{"terms":["orchid"]}'}]}:
+   {status:'completed',output_text:'Your earlier preference was ORCHID.'}};
+ }});
+ assert.equal(storageCalls,1);assert.equal(requests.length,2);
+ assert.doesNotMatch(JSON.stringify(requests),/PRIVATE_RLS_TOKEN|fixture\.supabase\.co/);
+ assert.match(requests[1].input.at(-1).output,/AUTHENTICATED_STORAGE_SEARCH/);
+ assert.match(requests[1].input.at(-1).output,/Old preference: ORCHID/);
+ assert.equal(result.execution_authorized,false);
+ await assert.rejects(()=>searchPrivateChatHistory(session,{conversationId,requestId,terms:['*']}),
+ /CHAT_HISTORY_SEARCH_SCOPE_INVALID/);
+ await assert.rejects(()=>searchPrivateChatHistory(session,{conversationId,requestId,terms:['orchid']},
+ {fetchImpl:async()=>({ok:true,json:async()=>[{...row,user_id:requestId}]})}),/CHAT_HISTORY_SEARCH_ROWS_INVALID/);
+});

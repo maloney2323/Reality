@@ -1,6 +1,6 @@
 // Isolated, authenticated Personal Reality conversation. No customer actions.
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
-import {readPrivateChat,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,readPrivateChatGoalPublicationEpoch,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
+import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,readPrivateChatGoalPublicationEpoch,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
 import {runLiveIntelligenceOrchestration} from '../../src/reality-live-intelligence-orchestration-v0.1.js';
 import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,isExistingWorkContinuationReply,prepareExistingWorkContinuationReply}
  from '../../src/reality-chat-proportional-readonly-v1.js';
@@ -348,6 +348,16 @@ export default async function handler(req,res){
     authenticatedChatMemory:projectAuthenticatedChatMemory({messages:history.messages,requestId,
      rootId:createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id}).continuity_root_id,
      worldlineId:createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id}).worldline_id}),
+    readAuthenticatedChatHistory:async({terms,signal})=>{
+     const timeout=AbortSignal.timeout(3000);
+     const observed=await searchPrivateChatHistory(session,{conversationId,requestId,terms},{
+      fetchImpl:(url,options={})=>fetch(url,{...options,signal:signal?AbortSignal.any([signal,timeout]):timeout})
+     });
+     const spine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id});
+     return {status:observed.status,more_matches:observed.more_matches,
+      entries:projectAuthenticatedChatMemory({messages:observed.messages,requestId,
+       rootId:spine.continuity_root_id,worldlineId:spine.worldline_id})};
+    },
     operationalTimeHorizon:operationalHorizon,
     currentWorkHandoff:currentHandoff,
     // Optional hosted public research for general conversation. Owner-scoped
@@ -433,6 +443,7 @@ export default async function handler(req,res){
      output_claim_assessment:advisory.output_claim_assessment,
      signal_integrity:advisory.signal_integrity||null,
      universe_handle_access:advisory.universe_handle_access||null,
+     universe_history_access:advisory.universe_history_access||null,
      research_readback:advisory.research_readback||null,
      advisory_repair:advisory.advisory_repair||null,
      independently_verified_semantic_correctness:false,business_outcome_verified:false,external_actions_authorized:false},
