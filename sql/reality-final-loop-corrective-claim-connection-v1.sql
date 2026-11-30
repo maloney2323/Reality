@@ -1126,25 +1126,30 @@ BEGIN
   AND x.runtime_scope->>'plan_fingerprint'=s.plan_fingerprint
   AND s.closed_at IS NULL AND s.authorized_at IS NOT NULL AND s.planned_end_at>pg_catalog.clock_timestamp()
   AND s.planned_start_at<=pg_catalog.clock_timestamp()
-  AND w.state='ACTIVE' AND (w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS' OR
-    (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' AND EXISTS(
-     SELECT 1 FROM pg_catalog.jsonb_array_elements(reality_internal.read_final_loop_child_approval_preflight_v1(x.shift_id)->'plans') q
-     WHERE q->>'parent_original_work_id'=x.runtime_scope->>'original_work_id'
-      AND q->>'source_ref'=x.runtime_scope->>'source_ref'
-      AND q->>'independent_goal_acceptance_verified'='true'
-      AND q->>'owner_approval_claim_window_current'='true'
-      AND q->'canonical_review_handoff'->>'owner_id'=x.owner_id::text
-      AND q->'canonical_review_handoff'->>'shift_id'=x.shift_id::text
-      AND q->'canonical_review_handoff'->>'plan_fingerprint'=s.plan_fingerprint
-      AND q->'canonical_review_handoff'->>'effect_type'='READ_ONLY_INTERNAL_PR_REVIEW'
-      AND q->'canonical_review_handoff'->>'owner_approval_receipt_sha256'~'^sha256:[a-f0-9]{64}$'
-      AND q->'canonical_review_handoff'->>'execution_authorized'='false')))
+  AND w.state='ACTIVE' AND w.mode IN ('UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS','UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS')
   AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) z WHERE z->>'source_ref'=x.runtime_scope->>'source_ref')
   AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
    WHERE newer.owner_id=x.owner_id AND newer.shift_id=x.shift_id AND newer.capability_key=x.capability_key
    AND newer.state='CLAIMED_ONCE' AND newer.provider_alias_observed_at>x.provider_alias_observed_at)
  FOR UPDATE OF s,w;
  IF NOT FOUND THEN RETURN NULL;END IF;
+ -- The maintenance lane does not depend on the business acceptance reader.
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_employee_completion_warrants_v1 w
+  WHERE w.owner_id=a.owner_id AND w.shift_id=a.shift_id AND w.plan_fingerprint=a.runtime_scope->>'plan_fingerprint'
+   AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS') THEN
+  IF NOT EXISTS(
+     SELECT 1 FROM pg_catalog.jsonb_array_elements(reality_internal.read_final_loop_child_approval_preflight_v1(a.shift_id)->'plans') q
+     WHERE q->>'parent_original_work_id'=a.runtime_scope->>'original_work_id'
+      AND q->>'source_ref'=a.runtime_scope->>'source_ref'
+      AND q->>'independent_goal_acceptance_verified'='true'
+      AND q->>'owner_approval_claim_window_current'='true'
+      AND q->'canonical_review_handoff'->>'owner_id'=a.owner_id::text
+      AND q->'canonical_review_handoff'->>'shift_id'=a.shift_id::text
+      AND q->'canonical_review_handoff'->>'plan_fingerprint'=(a.runtime_scope->>'plan_fingerprint')
+      AND q->'canonical_review_handoff'->>'effect_type'='READ_ONLY_INTERNAL_PR_REVIEW'
+      AND q->'canonical_review_handoff'->>'owner_approval_receipt_sha256'~'^sha256:[a-f0-9]{64}$'
+      AND q->'canonical_review_handoff'->>'execution_authorized'='false') THEN RETURN NULL;END IF;
+ END IF;
  g:=public.reality_read_final_loop_shared_continuity_guard_v1(a.shift_id);
  IF g->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
   OR g->>'owner_id' IS DISTINCT FROM a.owner_id::text OR g->>'shift_id' IS DISTINCT FROM a.shift_id::text

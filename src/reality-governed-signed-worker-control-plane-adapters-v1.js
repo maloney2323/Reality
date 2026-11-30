@@ -394,7 +394,13 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   const targetPinned=SHA.test(target||'')&&BRANCH.test(targetRef||'');
   const unfinished=guard.handoffs.filter(h=>/^work:[a-f0-9]{32}$/.test(h.original_work_id||'')&&h.qualifier_digest_verified===true&&
    h.independent_original_outcome_verified===false&&h.original_job_completed===false);
-  const exact=unfinished.length===1?unfinished[0]:null;
+  const targetCapability=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
+  const candidates=targetCapability==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'?
+   unfinished.filter(h=>h.next_qualified_action===targetCapability&&h.continuity_identity_verified===true&&
+    Array.isArray(h.unresolved_proof_gates)&&
+    !h.unresolved_proof_gates.includes('OWNER_GOAL_ACCEPTANCE_EVENT_MISSING')&&
+    !h.unresolved_proof_gates.includes('EXACT_ACCEPTANCE_APPROVAL_MISSING')):unfinished;
+  const exact=candidates.length===1?candidates[0]:null;
   const current={original_work_id:admission?null:exact?.original_work_id??null,source_ref:admission?.source_ref??exact?.source_ref??null,
    ...(admission?{source_plan_id:admission.source_plan_id,source_head_sha:admission.source_head_sha,
     source_proof_sha256:admission.source_proof_sha256,source_manifest_sha256:admission.source_manifest_sha256,
