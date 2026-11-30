@@ -72,8 +72,21 @@ END $$;
 
 SELECT public.seed_terminal_fixture(100,true);
 UPDATE reality_internal.governed_employee_shifts_v1 SET planned_start_at=clock_timestamp()-interval '1 hour';
-UPDATE reality_internal.governed_employee_completion_warrants_v1 SET mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',source_scope='[]'::jsonb;
+UPDATE reality_internal.governed_employee_completion_warrants_v1 SET mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS',source_scope='[]'::jsonb;
+UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at=clock_timestamp()+interval '7 hours';
+
 UPDATE public.universe_events SET event_kind='RAW_SIGNAL' WHERE event_id=public.fid(114);
+DO $$DECLARE sh uuid:=public.fid(101);BEGIN
+ IF public.reality_read_current_final_loop_proof_envelope_v1(sh)->>'status' IS DISTINCT FROM 'FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING' THEN RAISE EXCEPTION 'ACTIVE_FINITE_PROOF_READER_REJECTED';END IF;
+ UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at=clock_timestamp()-interval '1 second';
+ IF public.reality_read_current_final_loop_proof_envelope_v1(sh)->>'status' IS DISTINCT FROM 'FINAL_LOOP_NO_ACTIVE_AUTHORIZED_SHIFT' THEN RAISE EXCEPTION 'EXPIRED_PROOF_SCOPE_ACCEPTED';END IF;
+ UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at=clock_timestamp()+interval '7 hours',planned_start_at=clock_timestamp()+interval '1 hour';
+ IF public.reality_read_current_final_loop_proof_envelope_v1(sh)->>'status' IS DISTINCT FROM 'FINAL_LOOP_NO_ACTIVE_AUTHORIZED_SHIFT' THEN RAISE EXCEPTION 'FUTURE_PROOF_SCOPE_ACCEPTED';END IF;
+ UPDATE reality_internal.governed_employee_shifts_v1 SET planned_start_at=clock_timestamp()-interval '1 hour';
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS';
+ IF public.reality_read_current_final_loop_proof_envelope_v1(sh)->>'status' IS DISTINCT FROM 'FINAL_LOOP_NO_ACTIVE_AUTHORIZED_SHIFT' THEN RAISE EXCEPTION 'FINITE_MAINTENANCE_SCOPE_WIDENED';END IF;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS';
+END$$;
 INSERT INTO reality_internal.riley_pr_review_originals_v1
  SELECT shift_id,owner_id,parent_original_work_id,source_ref,'SETTLED',original_settlement_receipt_id,provider_comment_id,delivery_body_sha256 FROM reality_internal.final_loop_parent_deliveries_v1;
 INSERT INTO reality_internal.owner_continuity_qualification_routes_v1

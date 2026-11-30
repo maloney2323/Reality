@@ -71,6 +71,12 @@ BEGIN
  END IF;
 END $$;
 SELECT public.seed_terminal_fixture(100,true),public.seed_terminal_fixture(200,false),public.seed_terminal_fixture(300,false);
+ALTER TABLE reality_internal.governed_employee_shifts_v1 ADD COLUMN planned_start_at timestamptz;
+ALTER TABLE reality_internal.governed_employee_completion_warrants_v1 ADD COLUMN mode text, ADD COLUMN source_scope jsonb;
+UPDATE reality_internal.governed_employee_shifts_v1 SET planned_start_at=clock_timestamp()-interval '1 hour';
+UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at=clock_timestamp()+interval '7 hours' WHERE shift_id IN(public.fid(201),public.fid(301));
+UPDATE reality_internal.governed_employee_completion_warrants_v1 w SET mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS',source_scope=jsonb_build_array(jsonb_build_object('source_ref',f.source_ref))
+ FROM reality_internal.fixture_scope f WHERE f.shift_id=w.shift_id;
 DO $$DECLARE result jsonb; rejected boolean:=false; BEGIN
  IF has_function_privilege('anon','public.reality_reconcile_verified_parent_universe_return_v1(uuid,uuid)','EXECUTE')
  OR has_function_privilege('authenticated','reality_internal.reconcile_final_loop_terminal_parent_ledger_v1(uuid,uuid,boolean)','EXECUTE') THEN RAISE EXCEPTION 'UNAUTHORIZED_ACCESS';END IF;
@@ -90,6 +96,14 @@ DO $$DECLARE result jsonb; rejected boolean:=false; BEGIN
 END$$;
 SET LOCAL ROLE service_role;
 DO $$DECLARE result jsonb; rejected boolean:=false; BEGIN
+ -- An expired finite shift must not append a new operational return.
+ UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at=clock_timestamp()-interval '1 second' WHERE shift_id=public.fid(201);
+ IF public.reality_reconcile_verified_parent_universe_return_v1(public.fid(201),public.fid(204))->>'status' IS DISTINCT FROM 'FINAL_LOOP_VERIFIED_PARENT_RETURN_EXISTING_SHIFT_REQUIRED' THEN RAISE EXCEPTION 'EXPIRED_TERMINAL_RETURN_ALLOWED';END IF;
+ UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at=clock_timestamp()+interval '7 hours' WHERE shift_id=public.fid(201);
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET source_scope='[]' WHERE shift_id=public.fid(201);
+ IF public.reality_reconcile_verified_parent_universe_return_v1(public.fid(201),public.fid(204))->>'status' IS DISTINCT FROM 'FINAL_LOOP_NO_NEW_INDEPENDENTLY_SETTLED_PARENT_TO_RETURN' THEN RAISE EXCEPTION 'FOREIGN_TERMINAL_SOURCE_ALLOWED';END IF;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 w SET source_scope=jsonb_build_array(jsonb_build_object('source_ref',f.source_ref))
+ FROM reality_internal.fixture_scope f WHERE f.shift_id=w.shift_id AND w.shift_id=public.fid(201);
  -- A real service-role RETURN uses the existing writer; failing its ledger proof
  -- rolls back the Universe append as part of the same transaction.
  UPDATE reality_internal.fixture_scope SET proof_ok=false WHERE shift_id=public.fid(301);

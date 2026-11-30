@@ -36,7 +36,19 @@ BEGIN
   AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL
   AND s.planned_start_at<=pg_catalog.clock_timestamp() AND s.planned_end_at>pg_catalog.clock_timestamp()
   AND s.status IN ('RUNNING','QUEUED','AWAITING_EXACT_ORIGINAL_WORK')
-  AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+  AND w.state='ACTIVE' AND (w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS' OR
+    (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' AND EXISTS(
+     SELECT 1 FROM pg_catalog.jsonb_array_elements(reality_internal.read_final_loop_child_approval_preflight_v1(r.shift_id)->'plans') q
+     WHERE q->>'parent_original_work_id'=r.runtime_scope->>'original_work_id'
+      AND q->>'source_ref'=r.runtime_scope->>'source_ref'
+      AND q->>'independent_goal_acceptance_verified'='true'
+      AND q->>'owner_approval_claim_window_current'='true'
+      AND q->'canonical_review_handoff'->>'owner_id'=r.owner_id::text
+      AND q->'canonical_review_handoff'->>'shift_id'=r.shift_id::text
+      AND q->'canonical_review_handoff'->>'plan_fingerprint'=s.plan_fingerprint
+      AND q->'canonical_review_handoff'->>'effect_type'='READ_ONLY_INTERNAL_PR_REVIEW'
+      AND q->'canonical_review_handoff'->>'owner_approval_receipt_sha256'~'^sha256:[a-f0-9]{64}$'
+      AND q->'canonical_review_handoff'->>'execution_authorized'='false')))
   AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) z WHERE z->>'source_ref'=r.runtime_scope->>'source_ref')
   AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer WHERE newer.owner_id=r.owner_id AND newer.shift_id=r.shift_id AND newer.capability_key=r.capability_key AND newer.state='CLAIMED_ONCE' AND newer.provider_alias_observed_at>r.provider_alias_observed_at);
  IF NOT FOUND THEN RETURN NULL; END IF;

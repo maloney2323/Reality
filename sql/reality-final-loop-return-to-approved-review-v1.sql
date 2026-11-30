@@ -45,7 +45,8 @@ BEGIN
  WHERE sh.shift_id=ev.shift_id AND sh.owner_id=ev.owner_id
  AND sh.plan_fingerprint=a.runtime_scope->>'plan_fingerprint' AND sh.authorized_at IS NOT NULL
  AND sh.closed_at IS NULL AND sh.planned_start_at<=pg_catalog.clock_timestamp() AND sh.planned_end_at>pg_catalog.clock_timestamp()
- AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+ AND w.state='ACTIVE' AND (w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS' OR
+  w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS')
  AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) z WHERE z->>'source_ref'=ev.source_ref)
  FOR UPDATE OF sh,w;
  IF NOT FOUND THEN RETURN NULL;END IF;

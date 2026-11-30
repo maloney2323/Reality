@@ -209,7 +209,9 @@ BEGIN
  ON w.shift_id=s.shift_id AND w.owner_id=s.owner_id
    AND w.plan_fingerprint=s.plan_fingerprint
  WHERE s.shift_id=p_shift_id AND s.authorized_at IS NOT NULL
-   AND s.closed_at IS NULL AND s.planned_end_at='infinity'::timestamptz
+   AND s.closed_at IS NULL AND s.planned_start_at<=pg_catalog.clock_timestamp()
+  AND s.planned_end_at>pg_catalog.clock_timestamp()
+  AND (s.planned_end_at='infinity'::timestamptz OR w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS')
    AND s.status IN('QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK')
    AND w.state='ACTIVE' AND w.authorized_at IS NOT NULL
  FOR UPDATE OF s;
@@ -284,6 +286,12 @@ BEGIN
    AND independent_run.status='COMPLETED'
  WHERE delivery.shift_id=p_shift_id
    AND delivery.owner_id=v_shift.owner_id
+   AND EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 sh
+    JOIN reality_internal.governed_employee_completion_warrants_v1 w
+     ON w.shift_id=sh.shift_id AND w.owner_id=sh.owner_id AND w.plan_fingerprint=sh.plan_fingerprint
+    WHERE sh.shift_id=delivery.shift_id AND sh.owner_id=delivery.owner_id AND w.state='ACTIVE'
+     AND (sh.planned_end_at='infinity'::timestamptz OR (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS'
+      AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) x WHERE x->>'source_ref'=delivery.source_ref))))
    AND EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.governed_wake_worker_run_id=p_worker_run_id
      AND e.parent_continuation_stage='RETURN' AND e.state='SHADOW_PENDING' AND e.owner_id=delivery.owner_id
      AND e.shift_id=delivery.shift_id AND e.original_work_id=delivery.parent_original_work_id AND e.source_ref=delivery.source_ref)

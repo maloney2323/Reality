@@ -78,7 +78,8 @@ BEGIN
   AND w.plan_fingerprint=s.plan_fingerprint
  WHERE s.shift_id=p_shift_id AND s.authorized_at IS NOT NULL
   AND s.closed_at IS NULL AND s.planned_start_at<=pg_catalog.clock_timestamp()
-  AND s.planned_end_at='infinity'::timestamptz
+  AND s.planned_end_at>pg_catalog.clock_timestamp()
+  AND (s.planned_end_at='infinity'::timestamptz OR w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS')
   AND s.status IN ('QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK')
   AND w.state='ACTIVE' AND w.authorized_at IS NOT NULL;
  IF NOT FOUND THEN
