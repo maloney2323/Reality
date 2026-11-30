@@ -389,8 +389,12 @@ test('decision qualification uses canonical archive plus fresh independent evide
   assert.equal(t.verified_learning_eligible,false);
   assert.equal(result.final_loop_transition.next_qualified_action,'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY');
   const {Universe}=await import('../src/reality-universe-interface-v1.js');
+  const preparation=transitionPreparationResponse({p_decision_sha256:t.proof_sha256,p_incident_id:claim.incident_id,p_claim_id:claim.claim_id,p_worker_run_id:claim.worker_run_id,p_event_id:claim.event_id},claim,'FENCED_UNCOMMITTED');
+  assert.equal(Universe.projectFinalLoopProviderReviewTransition({claim,evidence:t,preparation}).status,'PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED');
+  assert.equal(Universe.projectFinalLoopProviderReviewTransition({claim,evidence:t}).status,'PROVIDER_DECISION_UNCERTAIN');
+  assert.equal(Universe.projectFinalLoopProviderReviewTransition({claim,evidence:t,preparation:{...preparation,preparation:{...preparation.preparation,required_transition:'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT'}}}).status,'PROVIDER_DECISION_UNCERTAIN');
   for(const patch of [{attempt_nonce:claim.event_id},{continuity_revision:0},{execution_authorized:true},{observed_post_state:'COMMITTED'},{provider_observation_receipt_sha256s:[t.proof_sha256,t.proof_sha256]}]){
-   const denied=Universe.projectFinalLoopProviderReviewTransition({claim,evidence:{...t,...patch}});
+   const denied=Universe.projectFinalLoopProviderReviewTransition({claim,evidence:{...t,...patch},preparation});
    assert.equal(denied.status,'PROVIDER_DECISION_UNCERTAIN');assert.equal(denied.execution_authorized,false);assert.equal(denied.verified_learning_eligible,false);
   }
   const forged=structuredClone(row);forged.provider_observation_evidence.signed_provider_observations[0].envelope.receipt.effect_count=1;
