@@ -72,7 +72,9 @@ test('actual previous 49s Continuity blockage is bypassed ONLY for read-only rep
  assert.ok(readOnly.length>0);
  assert.match(readOnly,/publishPrivateConversationReply\(session/);
  assert.match(readOnly,/timeoutMs:1800/);
- assert.match(api,/continuityHistory:null/);
+ assert.match(readOnly,/continuityHistory:ctx\.values\.durable_universe\?\?null/);
+ assert.match(readOnly,/AbortSignal\.timeout\(4500\)/);
+ assert.match(readOnly,/id:'durable_universe',timeoutMs:5000/);
  assert.doesNotMatch(readOnly,/readPrivateChatGoalPublicationEpoch\(|resolvePrivateChatContinuity\(|publishPrivateAssistantAtomically\(|runLiveIntelligenceOrchestration\(/);
  assert.match(readOnly,/current_answer_persisted:Boolean\(publication\)/);
  assert.match(api,/stage='GOAL_SNAPSHOT_RECONCILIATION'/);
