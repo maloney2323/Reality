@@ -146,7 +146,7 @@ export function prepareExistingWorkContinuationReply({ownerId,conversationId,req
 }
 // The existing owner-scoped fallback is also the deterministic publication
 // renderer for operational requests. No model-authored bytes are appended.
-function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment}){
+function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment,currentWorkHandoff=null}){
    // Do not repeat unverified model prose. A source-attested status can
    // still be reported from the exact existing owner readback, not from
    // the failed extractor. The original draft's coverage remains unknown.
@@ -155,6 +155,12 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
    const statusVerified=fact&&id&&fact.evidence_ref===id.evidence_ref&&
     UUID.test(id.value||'')&&['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(fact.value);
    let released='I cannot independently establish the operational assertions in my draft. I have withheld it. ';
+   if(currentWorkHandoff?.status==='PENDING'&&UUID.test(currentWorkHandoff.request_id||'')&&
+      SOURCE.test(currentWorkHandoff.source_ref||'')&&currentWorkHandoff.execution_authorized_by_chat===false&&
+      currentWorkHandoff.installation_authorized===false&&currentWorkHandoff.production_changed===false){
+    released='Your instruction is saved in my existing work inbox. The worker has not claimed it yet. ';
+    claimAssessment=Object.freeze({...claimAssessment,verified_chat_work_handoff:currentWorkHandoff});
+   }
    if(statusVerified){
     const statusText={QUEUED:'queued',RUNNING:'running',AWAITING_EXACT_ORIGINAL_WORK:'awaiting exact original work'}[fact.value];
     released+='The authenticated shift record '+id.value+' is '+statusText+'. ';
@@ -196,7 +202,7 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
 export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,
  verifiedPriorTurns=[],worldlineId,ownerContext=null,
- verifiedUniverseObservations=[],operationalTimeHorizon=null,apiKey,model='gpt-4.1-mini',
+ verifiedUniverseObservations=[],operationalTimeHorizon=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
  runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null
 }={}){
  if(typeof message!=='string'||!message.trim()||
@@ -207,6 +213,8 @@ export async function generateProportionalReadOnlyReply({
     !Array.isArray(verifiedUniverseObservations)||
     verifiedUniverseObservations.length>150)
   fail('TRUSTED_CURRENT_TURN_REQUIRED');
+ if(currentWorkHandoff&&(currentWorkHandoff.request_id!==requestId||currentWorkHandoff.source_ref!==sourceRef||
+  currentWorkHandoff.execution_authorized_by_chat!==false||currentWorkHandoff.installation_authorized!==false||currentWorkHandoff.production_changed!==false))currentWorkHandoff=null;
  const prior=verifiedPriorTurns.filter(t=>
   ['user','assistant'].includes(t?.role)&&
   typeof t.text==='string'&&
@@ -232,6 +240,8 @@ export async function generateProportionalReadOnlyReply({
     recent_exchanges:prior
    },
    owner_business_context:ownerContext,
+   current_authenticated_work_handoff:currentWorkHandoff,
+   cognitive_instruction:'Answer the current question naturally. Explain hypotheses, decisions and recommendations as such, distinct from live facts. A saved inbox entry is not worker execution. Never claim completed investigation or installation without independent evidence.',
    operational_time_horizon:operationalTimeHorizon,
    governance_proportionality:{
     mode:'READ_ONLY_CONVERSATION',
@@ -279,7 +289,7 @@ export async function generateProportionalReadOnlyReply({
     // permit free-form operational assertions. Retain the model assessment
     // as diagnostic evidence, then publish only exact source facts.
     claimAssessment=Object.freeze({...claimAssessment,publication_contract:'SOURCE_RENDERED_OPERATIONAL_REPORT'});
-    ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment}));
+    ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment,currentWorkHandoff}));
    }else if(claimAssessment.unsupported_assertion_detected||missingOperationalCoverage)
     released='The available owner-scoped evidence does not establish the operational assertion in my draft. I have withheld that assertion; the actual outcome remains unverified.';
   }catch(error){
@@ -292,7 +302,7 @@ export async function generateProportionalReadOnlyReply({
    claimAssessment=Object.freeze({...compileFinalOutputClaimAssessment({
     answer:draft,snapshot,extractionStatus:'EXTRACTION_UNAVAILABLE'}),extraction_failure_code:failureCode,
     ...(strictOperational?{publication_contract:'SOURCE_RENDERED_OPERATIONAL_REPORT'}:{})});
-   ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment}));
+   ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment,currentWorkHandoff}));
   }
  }
  // The server adapter supplies the existing durable ledger writer. Pure
@@ -307,7 +317,7 @@ export async function generateProportionalReadOnlyReply({
    // An unavailable secondary audit write must not silence authenticated
    // source facts. Do not release the unverified model draft.
    const snapshot=operationalClaimSnapshot({worldId:worldlineId,ownerContext,horizon:operationalTimeHorizon});
-   ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment}));
+   ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment,currentWorkHandoff}));
    released+=' The separate output-audit receipt is unavailable.';
   }
  }

@@ -266,14 +266,14 @@ export default async function handler(req,res){
   // Both model lanes use the existing Universe projector. A bounded
   // conversation passes only its available owner-scoped observations; the
   // operational pipeline still reconstructs and verifies its durable spine.
-  const makeOwnerUniverseReadModel=({observations,reconciledOriginals=null}={})=>{
+  const makeOwnerUniverseReadModel=({observations,reconciledOriginals=null,continuityHistory=null}={})=>{
    const spine=createContinuitySpine({
     continuityRootId:scopedRoot,worldlineId:scopedRoot,
     subjectId:session.user_id
    });
    return projectOwnerRealityUniverseForChat({
     rootId:spine.continuity_root_id,worldlineId:spine.worldline_id,
-    worldId:scopedRoot,continuityHistory:null,
+    worldId:scopedRoot,continuityHistory,
     currentObservations:observations,reconciledOriginals
    });
   };
@@ -297,10 +297,20 @@ export default async function handler(req,res){
    // relevance decision cannot create work. Greetings need only conversation.
    const wantsContext=text.length>35||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|it|that|this|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text);
    const ctx=(wantsContext||continuationReply)&&isolated?await collectOptionalChatEvidence([
-    ...(continuationReply?[{id:'continuation_handoff',
+    {id:'continuation_handoff',timeoutMs:5000,
      read:()=>readOwnerChatWorkHandoff({session,conversationId}),
-     validate:v=>v?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK',fallback:null}]:[]),
-    {id:'time_horizon',read:()=>readOwnerTimeHorizonEvidence({ownerId:session.user_id,db:isolated,env:process.env}),
+     validate:v=>v?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK'&&v.owner_id===session.user_id&&v.conversation_id===conversationId,fallback:null},
+    {id:'durable_universe',timeoutMs:5000,read:async()=>{
+     if(process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true'||!isolated.strictSecrets||
+      isolated.project!==process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||isolated.url!==session.config.url)return null;
+     const spine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id});
+     const deadline=AbortSignal.timeout(4500);
+     const history=await createUniversePostgresPersistence({...isolated,fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?AbortSignal.any([deadline,options.signal]):deadline})}).reconstruct({continuityRootId:spine.continuity_root_id,worldlineId:spine.worldline_id});
+     // The existing projector validates every supplied event's lineage.
+     makeOwnerUniverseReadModel({observations:[],continuityHistory:history});
+     return history;
+    },validate:v=>Array.isArray(v)&&v.length<=1000,fallback:null},
+    {id:'time_horizon',timeoutMs:5000,read:()=>readOwnerTimeHorizonEvidence({ownerId:session.user_id,db:isolated,env:process.env}),
      validate:v=>v?.status==='REALITY_OWNER_TIME_HORIZON_READ_ONLY'&&v.owner_scope_verified===true&&v.read_only===true&&v.approved_new_work_by_read===false,
      fallback:null},
     {id:'owner_handoff',read:()=>readOwnerOperationalIncidentChatBriefing({session,db:isolated}),
@@ -322,7 +332,11 @@ export default async function handler(req,res){
    const observations=[...incidentObservations,...selfVisibilityObservations,...projectUniverseAdmissionObservations(t?.universe_admission_inventory,session.user_id),...(ctx.values.verified_work||[]),...(ctx.values.active_shift||[]),...(ctx.values.worker_observation||[])].slice(0,90);
    const operationalHorizon=wantsContext?projectChatOperationalHorizon({visibility:ctx.values.self_visibility,settlements:ctx.values.verified_work||[]}):null;
    const mission=ctx.values.mission?.state?.active_goal;
-   const ownerUniverse=makeOwnerUniverseReadModel({observations});
+   const ownerUniverse=makeOwnerUniverseReadModel({observations,continuityHistory:ctx.values.durable_universe??null});
+   const currentHandoff=prepareExistingWorkContinuationReply({
+    ownerId:session.user_id,conversationId,requestId,sourceRef:recordedUser.source_ref,
+    handoff:ctx.values.continuation_handoff,shift
+   }).work_handoff;
    stage='READ_ONLY_MODEL_COGNITION';
    const quickStart=Date.now();
    const advisory=continuationReply?prepareExistingWorkContinuationReply({
@@ -332,9 +346,13 @@ export default async function handler(req,res){
     message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,
     verifiedPriorTurns:recent,worldlineId:scopedRoot,apiKey:key,
     operationalTimeHorizon:operationalHorizon,
+    currentWorkHandoff:currentHandoff,
     model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini',
     ownerContext:{source_status:ctx.status,unavailable_sources:ctx.unavailable,
      currently_authorized_shift:shift,
+     current_authenticated_work_handoff:currentHandoff,
+     durable_universe_history_status:ctx.values.durable_universe==null?'UNAVAILABLE_NOT_ABSENCE':ownerUniverse.durable_continuity?.status,
+     universe_cognitive_state:ownerUniverse.cognition_context,
       current_operational_self_visibility:selfVisibilityObservations.filter(x=>x.event_kind==='reality_current_verified_operational_self_visibility').slice(0,12).map(x=>x.current_operational_facts),
       current_operational_receipts_take_precedence_over_legacy_audit_or_prior_conversation:true,
      temporal_intelligence:t?{past:t.past,present:t.present,future:t.future,
@@ -376,7 +394,7 @@ export default async function handler(req,res){
    // A failed write is not called saved; the current request remains recoverable.
    return res.status(200).json({ok:true,conversation_id:conversationId,answer:advisory.answer,
     read_only_conversation:true,transient_answer_only:!publication,
-    ...(continuationReply?{work_handoff:advisory.work_handoff}:{}),
+    ...(currentHandoff?{work_handoff:currentHandoff}:continuationReply?{work_handoff:advisory.work_handoff}:{}),
     original_request_id:requestId,replayed:false,
     continuity:{history_source:'AUTHENTICATED_SUPABASE_RLS',current_answer_persisted:Boolean(publication),
      coverage:history.history_status,recovered_messages:history.messages.length,

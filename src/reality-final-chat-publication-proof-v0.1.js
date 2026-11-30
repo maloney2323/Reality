@@ -16,7 +16,12 @@ export function requiresSourceRenderedOperationalReply(message){
  const t=String(message||'');
  const domain=/\b(?:shift|worker|employee|invocation|continuity|ledger|receipt|warrant|review scope|original (?:work|job|obligation)|release|deployment|production|PR\s*#?\d+)\b/i.test(t);
  const action=/\b(?:investigat\w*|reconcil\w*|verif\w*|qualif\w*|resum\w*|continu\w*|recover\w*|fix|repair\w*|perform\w*|execut\w*|test\w*|install\w*|deploy\w*|activat\w*|complet\w*|progress|status|happened|receipt\w*|done|working|block\w*)\b/i.test(t);
- return domain&&action;
+ // Distinguish an explanatory question from a request for actual
+ // operational facts or a consequential instruction. A mixed instruction
+ // retains the stricter contract. No new authority is inferred.
+ const advisory=/^\s*(?:reality[, :]\s*)?(?:(?:can|could|would) you (?:explain|describe|compare|help me understand)|(?:why|how) (?:does|do|should|could|would|can)|what (?:is the difference|would happen|are the options))\b/i.test(t);
+ const actualEffect=/\b(?:now (?:execute|install|deploy|publish|approve|run)|(?:execute|install|deploy|publish|approve|run) (?:it|the (?:worker|shift|release)) now|(?:verify|show|report) (?:the )?(?:actual|current|verified) (?:status|receipt|outcome|completion))\b/i.test(t);
+ return domain&&action&&(!advisory||actualEffect);
 }
 
 // Compile the exact extracted assertions against the existing source verifier.

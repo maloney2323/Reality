@@ -133,3 +133,11 @@ test('server-selected operational reports cannot be downgraded by a clean conver
  const withheld=mock({allow:false});Object.assign(withheld.final_direction_release.output_claim_assessment,{publication_contract:'SOURCE_RENDERED_OPERATIONAL_REPORT',status:'CLAIM_COVERAGE_UNVERIFIED',candidate_scope:'CONVERSATIONAL'});seal(withheld);
  assert.equal(check({answer,reliability:withheld,atomicGoalPublicationEnabled:true,sourceRenderedOperationalRequired:true}).final_answer_hash,digest(answer));
 });
+
+
+test('advisory questions do not require templated operational reports',()=>{
+ assert.equal(requiresSourceRenderedOperationalReply('Could you explain how to fix the shift handoff?'),false);
+ assert.equal(requiresSourceRenderedOperationalReply('Why does the worker stop recovering the existing original job?'),false);
+ assert.equal(requiresSourceRenderedOperationalReply('Investigate the interrupted worker review invocations and restore automatic continuation of the existing authorized shift'),true);
+ assert.equal(requiresSourceRenderedOperationalReply('Could you explain the shift handoff and run the worker now?'),true);
+});

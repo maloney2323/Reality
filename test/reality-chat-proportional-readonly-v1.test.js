@@ -391,3 +391,18 @@ test('existing work continuation acknowledgement does not require the action pub
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  assert.ok(api.includes('})||continuationReply;'));assert.ok(api.includes('continuationReply?prepareExistingWorkContinuationReply'));
 });
+
+
+test('exact saved pending instruction is visible instead of an unexplained withheld response',async()=>{
+ const pending={status:'PENDING',request_id:request,source_ref:source,shift_id:null,execution_authorized_by_chat:false,installation_authorized:false,production_changed:false};
+ const run=currentWorkHandoff=>generateProportionalReadOnlyReply({...args,message:'Investigate the existing authorized shift and restore automatic continuation',currentWorkHandoff,
+  runtime:async()=>({mode:'FAST',authority_granted:false,execution_authorized:false,answer:'The worker finished the repair.'}),
+  fetchImpl:async()=>({ok:true,json:async()=>({id:'resp_fixture',output_text:JSON.stringify({claims:[],actions:[],operational:false,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}})})})});
+ const result=await run(pending);
+ assert.match(result.answer,/instruction is saved in my existing work inbox/);
+ assert.match(result.answer,/worker has not claimed it yet/);
+ assert.doesNotMatch(result.answer,/worker finished the repair/);
+ assert.equal(result.execution_authorized,false);
+ const foreign=await run({...pending,request_id:conv});
+ assert.doesNotMatch(foreign.answer,/instruction is saved in my existing work inbox/);
+});
