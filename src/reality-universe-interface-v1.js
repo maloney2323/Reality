@@ -6,7 +6,8 @@ import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.j
 import {orderContinuityHistory} from './reality-continuous-reliability-v0.1.js';
 import {inspectFinalChatSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {recordPublishedConversationSignalLineage} from './reality-continuity-spine-runtime-v0.1.js';
-import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapability}
+import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapability,
+ planCategorizedContinuityRecovery,selectRegisteredSignedEventCapability}
  from './reality-evidence-driven-capability-router-v1.js';
 import {projectFinalLoopUniverseFeedback} from './reality-final-loop-universe-feedback-v1.js';
 export const UNIVERSE_INTERFACE_VERSION='reality-universe-interface-v1';
@@ -120,6 +121,10 @@ export function createUniverseInterface({rootId,worldlineId,worldId}={}){
 // Preserve existing result contracts and sole dispatch point.
 export const signedUniverse=freeze({
  discover:args=>planGovernedCapabilitiesFromOwnerReceipts(args),
+ // These remain the existing categorizer and signed event selector. No
+ // capability is qualified merely by its presence in the Universe manifest.
+ discoverRecovery:args=>planCategorizedContinuityRecovery(args),
+ qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });

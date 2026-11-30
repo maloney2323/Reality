@@ -33,6 +33,8 @@ import {signedUniverse} from '../../src/reality-universe-interface-v1.js';
 // signed execution or independent settlement implementation.
 const {discover:planGovernedCapabilitiesFromOwnerReceipts,
  executeRegisteredCapability:invokeOneRegisteredSignedCapability,
+ discoverRecovery:planCategorizedContinuityRecovery,
+ qualifySignedEvent:selectRegisteredSignedEventCapability,
  reconcile:projectFinalLoopUniverseFeedback}=signedUniverse;
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
@@ -197,9 +199,7 @@ import {executeOneRegisteredMaintenanceAction}
  from '../../src/reality-signed-maintenance-source-requalification-executor-v1.js';
 import {executeOneRegisteredMaintenanceCiWake}
  from '../../src/reality-signed-maintenance-case-ci-executor-v1.js';
-import {validateUniverseAdmissionInventory,
- planCategorizedContinuityRecovery,
- selectRegisteredSignedEventCapability,boundedRegisteredCapabilityCheckpoint,
+import {validateUniverseAdmissionInventory,boundedRegisteredCapabilityCheckpoint,
  selectClaimedEvidenceCapability,selectEngineeringDispatchScope,selectCorrectiveCiCapability}
  from '../../src/reality-evidence-driven-capability-router-v1.js';
 import {attestSignedWorkerLoadedCapabilities}

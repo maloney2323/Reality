@@ -337,3 +337,13 @@ test('the shared Universe boundary delegates a signed execution once and preserv
  const plan=signedUniverse.discover({health:base,ownerId:owner,shiftId:shift,registeredActionKeys:[ACTION]});
  assert.equal(plan.original_job_completed,false);assert.ok(plan.candidate_count>0);
 });
+
+
+test('signed Universe shares the existing event qualification and recovery categorizer without authority expansion',async()=>{
+ const {signedUniverse}=await import('../src/reality-universe-interface-v1.js');
+ const {selectRegisteredSignedEventCapability,planCategorizedContinuityRecovery}=await import('../src/reality-evidence-driven-capability-router-v1.js');
+ assert.equal(signedUniverse.qualifySignedEvent({env:{VERCEL_ENV:'production'}}),null);
+ assert.equal(signedUniverse.qualifySignedEvent({env,registeredActionKeys:[ACTION]}),selectRegisteredSignedEventCapability({env,registeredActionKeys:[ACTION]}));
+ const read={};
+ assert.deepEqual(signedUniverse.discoverRecovery(read),planCategorizedContinuityRecovery(read));
+});
