@@ -58,3 +58,7 @@ Fixed the remaining single-dollar fixture delimiter in 5f5a709. The source-bound
 
 ## Broker queue and same-original qualifier return candidate
 The corrected fixture reached the actual lease-release transport assertion and failed. Avoided resolving an unassigned legacy resume record for source-bound delivery and added SQLSTATE-only diagnostics plus an independent fixture failure diagnostic (never a passing retry). After admitted or ambiguous transaction response the existing signed worker now independently reads both durable plan binding and native graph, then returns the observed original to the existing qualification inbox, Continuity guard and categorizer. No execution warrant is granted by this classification, and original-bound successor event/actual execution and settlement are not yet verified. CI must establish the broker and return behavior.
+
+
+## Restoration-first worker dispatch
+Preserve existing execution/recovery/settlement adapters. Source admission now uses the same existing registered-event selector; its original readback returns via the existing Qualifier RPCs and Categorizer in the source handoff module. No new worker, scheduler or execution authority. Existing broad worker intake remains unchanged for compatibility; this extracts the post-admission duplicate validation and classification from the HTTP worker. The successor event remains to be bound to exact native authority, not inferred from classification. CI and live installation pending.

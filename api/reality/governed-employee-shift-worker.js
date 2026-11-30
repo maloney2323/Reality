@@ -25,7 +25,8 @@ import {createRileyServiceOriginalRuntime}
  from '../../src/reality-riley-service-original-runtime-v1.js';
 import {createRileyTrustedOriginalDriver}
  from '../../src/reality-riley-trusted-original-driver-bridge-v1.js';
-import {connectFinalLoopPrSourcePlanToSignedShift,advanceQualifiedLargeParentAdmission,verifyQualifiedSourceAdmissionReadback}
+import {connectFinalLoopPrSourcePlanToSignedShift,advanceQualifiedLargeParentAdmission,verifyQualifiedSourceAdmissionReadback,
+ returnAdmittedOriginalToExistingQualifier}
  from '../../src/reality-final-loop-pr-source-handoff-v1.js';
 import {projectFinalLoopUniverseFeedback}
  from '../../src/reality-final-loop-universe-feedback-v1.js';
@@ -912,11 +913,13 @@ export default async function handler(req,res){
    const staged=await shiftRpc(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:wakeReceipt.shift_id});
    const proposal=routeQualifiedSourceAdmissionTrigger({graph,staged,guard:continuity.shared_continuity_guard});
    const witness=await readSignedWorkerReleaseWitness(graph);
-   if(!witness.registeredRecoveryActionKeys.includes('ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL')||
-    witness.signedWorkerDurableReleaseWake.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED')
-    throw Error('SOURCE_ADMISSION_REGISTERED_RELEASE_UNVERIFIED');
+   const selected=selectRegisteredSignedEventCapability({trigger:proposal,delivery:governedWakeScope,
+    wake:wakeReceipt,graph,release:witness.signedWorkerDurableReleaseWake,workerRunId:actualWorkerRunId,
+    registeredActionKeys:witness.registeredRecoveryActionKeys,env:process.env,sourceAdmissionClaim:claimedSourceAdmission});
+   if(!selected)throw Error('SOURCE_ADMISSION_REGISTERED_RELEASE_UNVERIFIED');
    const admission=await advanceQualifiedLargeParentAdmission({db,graph,proposal,claim:claimedSourceAdmission,
-    release:witness.signedWorkerDurableReleaseWake,workerRunId:actualWorkerRunId,env:process.env,fetchImpl:fetch});
+    release:witness.signedWorkerDurableReleaseWake,workerRunId:actualWorkerRunId,env:process.env,fetchImpl:fetch,
+    githubToken:process.env.REALITY_BUILDER_DISPATCH_GITHUB_TOKEN||process.env.GITHUB_TOKEN||null});
    // Reconcile even an ambiguous write through independent reads, never
    // by repeating the admission transaction. Then return the new identity
    // into the SAME continuous qualifier and categorizer before releasing.
@@ -928,28 +931,11 @@ export default async function handler(req,res){
     readback=verifyQualifiedSourceAdmissionReadback({proposal,admission,graph:after,staged:afterPlans});
     if(readback.status==='SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED'){
      workerStage='SOURCE_ADMISSION_EXISTING_QUALIFIER_RETURN';
-     const intake=await shiftRpc(db,'reality_reconcile_continuous_qualification_inbox_v1',{p_worker_run_id:actualWorkerRunId},{timeoutMs:12000});
-     if(intake?.status!=='CONTINUOUS_QUALIFICATION_INBOX_DURABLY_RECONCILED'||intake.worker_run_id!==actualWorkerRunId||
-      intake.new_shift_started!==false||intake.new_original_job_admitted!==false||intake.owner_approval_granted!==false||
-      intake.execution_authorized!==false||intake.installation_authorized!==false||intake.production_changed!==false)
-      throw Error('SOURCE_ADMISSION_QUALIFIER_INTAKE_UNVERIFIED');
-     const qualified=await shiftRpc(db,'reality_reconcile_continuity_qualification_routes_v1',{p_worker_run_id:actualWorkerRunId},{timeoutMs:12000});
-     if(qualified?.status!=='CONTINUITY_QUALIFICATION_ROUTES_RECONCILED'||qualified.worker_run_id!==actualWorkerRunId||
-      qualified.model_execution_authorized!==false||qualified.owner_approval_granted!==false||qualified.new_original_admitted!==false||
-      qualified.new_shift_started!==false||qualified.installation_authorized!==false||qualified.production_changed!==false)
-      throw Error('SOURCE_ADMISSION_QUALIFIER_RETURN_UNVERIFIED');
-     const fresh=await requireFreshFinalLoopContinuity();
-     const current=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
-     const [plans,preflight]=await Promise.all([
-      shiftRpc(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:wakeReceipt.shift_id}),
-      shiftRpc(db,'reality_read_final_loop_child_approval_preflight_v1',{p_shift_id:wakeReceipt.shift_id})
-     ]);
-     const routes=classifySignedFinalLoopStagedPlanActions({graph:current,staged:plans,preflight,continuity:fresh});
-     const exact=routes.routes?.filter(r=>r.plan_id===readback.source_plan_id&&r.parent_original_work_id===readback.original_work_id&&r.source_ref===readback.source_ref);
-     if(routes.status==='FINAL_LOOP_STAGED_PLANS_VERIFIED_AND_NEXT_HANDLERS_CLASSIFIED'&&exact?.length===1)
-      successor={status:'SOURCE_ADMISSION_RETURNED_TO_EXISTING_QUALIFIER',original_work_id:readback.original_work_id,
-       next_governed_action:exact[0].next_governed_action,next_registered_handler:exact[0].next_registered_handler,
-       execution_authorized:false,original_job_completed:false,production_changed:false};
+     successor=await returnAdmittedOriginalToExistingQualifier({db,workerRunId:actualWorkerRunId,readback,
+      readCurrentContinuity:requireFreshFinalLoopContinuity,
+      readGraph:async()=>assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
+       {expectedShiftId:wakeReceipt.shift_id})});
+
     }
    }
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{

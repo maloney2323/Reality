@@ -277,8 +277,33 @@ export function planCategorizedContinuityRecovery({
 // event kinds remain on their existing paths until independently qualified.
 export function selectRegisteredSignedEventCapability({
  trigger,delivery,wake,graph,release,workerRunId,registeredActionKeys=[],env=process.env,
- parentContinuation=null,claimedParentStage=null,continuity=null
+ parentContinuation=null,claimedParentStage=null,continuity=null,sourceAdmissionClaim=null
 }={}){
+ // Source admission is selected by the same installed registry. Its durable
+ // one-use claim is distinct from ordinary original-bound continuation.
+ if(delivery?.kind==='SOURCE_ADMISSION'||sourceAdmissionClaim!==null){
+  const c=sourceAdmissionClaim,p=trigger,key=p?.required_registered_capability;
+  if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+   env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED!=='true'||key!=='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'||
+   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==key||!Array.isArray(registeredActionKeys)||!registeredActionKeys.includes(key)||
+   p.status!=='FINAL_LOOP_GOVERNED_ADMISSION_SOURCE_BOUND_PROPOSAL'||p.original_work_id!==null||p.dispatch_permitted!==false||
+   p.execution_authorized_by_trigger!==false||p.original_job_completed!==false||p.production_changed!==false||
+   delivery?.kind!=='SOURCE_ADMISSION'||!UUID.test(delivery.event_id||'')||p.source_plan_id!==delivery.event_id||
+   c?.status!=='EXACT_SOURCE_ADMISSION_EVENT_CLAIMED'||c.capability_key!==key||c.original_work_id!==null||
+   c.event_id!==delivery.event_id||c.source_plan_id!==p.source_plan_id||c.worker_run_id!==workerRunId||
+   c.release_sha!==delivery.release_sha||c.execution_authorized!==false||c.original_job_completed!==false||c.production_changed!==false||
+   !UUID.test(c.release_claim_id||'')||!UUID.test(workerRunId||'')||
+   ['owner_id','shift_id','plan_fingerprint','source_ref','source_head_sha','source_proof_sha256','source_manifest_sha256','source_plan_digest_sha256',
+    'continuity_root_id','continuity_head_sha256','continuity_revision'].some(k=>c[k]!==p[k])||
+   graph?.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||graph.owner_id!==delivery.owner_id||graph.shift_id!==delivery.shift_id||
+   graph.owner_id!==p.owner_id||graph.shift_id!==p.shift_id||graph.plan_fingerprint!==delivery.plan_fingerprint||
+   graph.plan_fingerprint!==p.plan_fingerprint||graph.installation_authorized!==false||graph.production_changed!==false||
+   wake?.status!=='SHIFT_WORKER_PULSE_DURABLY_RECORDED'||wake.shift_id!==graph.shift_id||
+   release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==workerRunId||
+   release.shift_id!==graph.shift_id||release.release_sha!==delivery.release_sha||release.release_claim_id!==c.release_claim_id||
+   release.original_job_completed!==false||release.release_activated!==false)return null;
+  return key;
+ }
  // A parent stage is another exact proof-carrying continuation of the
  // existing registered review capability. No fallthrough on stale proof.
  if(claimedParentStage!==null||parentContinuation!==null){

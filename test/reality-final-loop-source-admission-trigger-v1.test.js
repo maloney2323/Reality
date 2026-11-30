@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeQualifiedSourceAdmissionTrigger as route,parseFinalLoopGovernedWake,verifyCanonicalGovernedWakeDelivery} from '../src/reality-governed-auto-trigger-v1.0.js';
-import {advanceQualifiedLargeParentAdmission as advance,verifyQualifiedSourceAdmissionReadback as reconcile} from '../src/reality-final-loop-pr-source-handoff-v1.js';
+import {advanceQualifiedLargeParentAdmission as advance,verifyQualifiedSourceAdmissionReadback as reconcile,reconcileExistingOperationalQualification as qualifyReturn,returnAdmittedOriginalToExistingQualifier as returnOriginal} from '../src/reality-final-loop-pr-source-handoff-v1.js';
+import {selectRegisteredSignedEventCapability as select} from '../src/reality-evidence-driven-capability-router-v1.js';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const hash=x=>'sha256:'+x.repeat(64);
 const owner=id(1),shift=id(2),root=id(3),plan=id(4),run=id(5),claimId=id(6);
@@ -70,4 +71,26 @@ test('uncertain admission returns only the exact independently bound original wi
   {admission:{original_admitted:true,original_work_id:'work:'+'2'.repeat(32)}},
   {graph:{...current,jobs:[current.jobs[0],current.jobs[0]]}}])
   assert.equal(reconcile({...args,...changed}).status,'SOURCE_ADMISSION_CANONICAL_READBACK_REQUIRED');
+});
+
+test('same registered event selector admits only exact source claim and installed capability',()=>{
+ const delivery={kind:'SOURCE_ADMISSION',event_id:plan,owner_id:owner,shift_id:shift,plan_fingerprint:graph.plan_fingerprint,release_sha:release.release_sha};
+ const args={trigger:proposal,delivery,wake:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
+  graph,release,workerRunId:run,registeredActionKeys:[key],env,sourceAdmissionClaim:{...claim,original_job_completed:false,production_changed:false}};
+ assert.equal(select(args),key);
+ for(const changed of [{registeredActionKeys:[]},{sourceAdmissionClaim:{...args.sourceAdmissionClaim,source_head_sha:'e'.repeat(40)}},
+  {delivery:{...delivery,kind:'RESUME'}},{release:{...release,release_claim_id:id(99)}},
+  {graph:{...graph,owner_id:id(99)}},{env:{...env,VERCEL_ENV:'production'}}])assert.equal(select({...args,...changed}),null);
+});
+test('post-admission qualification uses the existing two evidence-only RPCs, never repeats admission or grants authority',async()=>{
+ const seen=[];
+ const intake={status:'CONTINUOUS_QUALIFICATION_INBOX_DURABLY_RECONCILED',worker_run_id:run,new_shift_started:false,
+  new_original_job_admitted:false,owner_approval_granted:false,execution_authorized:false,installation_authorized:false,production_changed:false};
+ const routes={status:'CONTINUITY_QUALIFICATION_ROUTES_RECONCILED',worker_run_id:run,model_execution_authorized:false,
+  owner_approval_granted:false,new_original_admitted:false,new_shift_started:false,installation_authorized:false,production_changed:false};
+ const call=async(_db,name,args)=>{seen.push(name);assert.equal(args.p_worker_run_id,run);return seen.length===1?intake:routes;};
+ assert.deepEqual(await qualifyReturn({db,workerRunId:run,call}),{intake,routes});
+ assert.deepEqual(seen,['reality_reconcile_continuous_qualification_inbox_v1','reality_reconcile_continuity_qualification_routes_v1']);
+ await assert.rejects(()=>qualifyReturn({db,workerRunId:run,call:async()=>({...intake,execution_authorized:true})}),/AUTHORITY_READBACK_INVALID/);
+ assert.equal(await returnOriginal({db,workerRunId:run,readback:{status:'SOURCE_ADMISSION_CANONICAL_READBACK_REQUIRED'},call:async()=>{throw Error('unexpected call')}}),null);
 });

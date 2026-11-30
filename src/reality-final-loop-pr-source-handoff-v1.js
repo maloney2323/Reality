@@ -3,6 +3,7 @@ import {reobserveQualifiedLargePrManifest} from './reality-pr-large-source-quali
 // handoff for large PRs. This NEVER dispatches a child or overrides the
 // existing <=8-file native admission gate; no parallel engine or worker.
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
+import {classifySignedFinalLoopStagedPlanActions} from './reality-final-loop-staged-plan-action-router-v1.js';
 import {evaluateRealityFinalLoopChildRecovery}
  from './reality-shift-unified-execution-controller-v1.js';
 export const FINAL_LOOP_PR_SOURCE_HANDOFF_VERSION=
@@ -392,4 +393,46 @@ export function verifyQualifiedSourceAdmissionReadback({proposal,admission,graph
  return safe('SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED',{
   original_work_id:p.parent_original_work_id,source_plan_id:p.plan_id,source_ref:p.source_ref,
   original_admitted:true,next_governed_action:'QUALIFY_EXISTING_PARENT_GOAL_UNDER_CURRENT_AUTHORITY'});
+}
+
+// Shared existing Qualifier return. The worker supplies authenticated reads;
+// neither this adapter nor the Categorizer grants a successor execution.
+export async function reconcileExistingOperationalQualification({db,workerRunId,call=shiftRpc,fetchImpl=fetch}={}){
+ if(!UUID.test(workerRunId||'')||typeof call!=='function')throw Error('QUALIFIER_SIGNED_RUN_REQUIRED');
+ const args={p_worker_run_id:workerRunId},opts={timeoutMs:12000,fetchImpl};
+ const intake=await call(db,'reality_reconcile_continuous_qualification_inbox_v1',args,opts);
+ if(intake?.status!=='CONTINUOUS_QUALIFICATION_INBOX_DURABLY_RECONCILED'||intake.worker_run_id!==workerRunId||
+  intake.new_shift_started!==false||intake.new_original_job_admitted!==false||intake.owner_approval_granted!==false||
+  intake.execution_authorized!==false||intake.installation_authorized!==false||intake.production_changed!==false)
+  throw Error('CONTINUOUS_QUALIFIER_AUTHORITY_READBACK_INVALID');
+ const routes=await call(db,'reality_reconcile_continuity_qualification_routes_v1',args,opts);
+ if(routes?.status!=='CONTINUITY_QUALIFICATION_ROUTES_RECONCILED'||routes.worker_run_id!==workerRunId||
+  routes.model_execution_authorized!==false||routes.owner_approval_granted!==false||routes.new_original_admitted!==false||
+  routes.new_shift_started!==false||routes.installation_authorized!==false||routes.production_changed!==false)
+  throw Error('CONTINUITY_QUALIFICATION_ROUTE_AUTHORITY_INVALID');
+ return {intake,routes};
+}
+
+// Connect admitted original to the EXISTING Categorizer; exact original and
+// source binding are preserved. Missing proof is not an executable action.
+export async function returnAdmittedOriginalToExistingQualifier({db,workerRunId,readback,readCurrentContinuity,readGraph,call=shiftRpc,fetchImpl=fetch}={}){
+ if(readback?.status!=='SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED'||
+  readback.original_admitted!==true||readback.execution_authorized!==false||!WORK.test(readback.original_work_id||'')||
+  !UUID.test(readback.source_plan_id||'')||typeof readGraph!=='function'||typeof readCurrentContinuity!=='function')return null;
+ await reconcileExistingOperationalQualification({db,workerRunId,call,fetchImpl});
+ const continuity=await readCurrentContinuity(),graph=await readGraph();
+ if(graph?.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||graph.installation_authorized!==false||graph.production_changed!==false||
+  continuity?.owner_id!==graph.owner_id||continuity.shift_id!==graph.shift_id||
+  !Array.isArray(graph.jobs)||graph.jobs.filter(j=>j.original_work_id===readback.original_work_id&&j.source_ref===readback.source_ref&&
+   j.phase==='BLOCKED'&&j.independent_source_proof_verified===true).length!==1)return null;
+ const [staged,preflight]=await Promise.all([
+  call(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:graph.shift_id},{fetchImpl,timeoutMs:6000}),
+  call(db,'reality_read_final_loop_child_approval_preflight_v1',{p_shift_id:graph.shift_id},{fetchImpl,timeoutMs:6000})
+ ]);
+ const classified=classifySignedFinalLoopStagedPlanActions({graph,staged,preflight,continuity});
+ const exact=classified.routes?.filter(r=>r.plan_id===readback.source_plan_id&&r.parent_original_work_id===readback.original_work_id&&r.source_ref===readback.source_ref);
+ if(classified.status!=='FINAL_LOOP_STAGED_PLANS_VERIFIED_AND_NEXT_HANDLERS_CLASSIFIED'||exact?.length!==1)return null;
+ return Object.freeze({status:'SOURCE_ADMISSION_RETURNED_TO_EXISTING_QUALIFIER',original_work_id:readback.original_work_id,
+  next_governed_action:exact[0].next_governed_action,next_registered_handler:exact[0].next_registered_handler,
+  execution_authorized:false,original_job_completed:false,production_changed:false});
 }
