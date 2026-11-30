@@ -234,6 +234,8 @@ const loopEnvelope=(view,ledger,decisions,status)=>{const envelope={
  plan_fingerprint:view.plan_fingerprint,
  continuity_root_id:ledger?.continuity_root_id||null,
  continuity_head_sha256:ledger?.head_sha256||null,
+ revision:ledger?.revision??null,
+ acceptance_contract_sha256:ledger?.acceptance_contract_sha256??null,
  decisions:Object.freeze(decisions),decision_count:decisions.length,
  available_decisions:LOOP_CHOICES,
  all_originals_independently_settlement_eligible:

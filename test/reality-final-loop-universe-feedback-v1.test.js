@@ -361,3 +361,31 @@ test('employee Universe experience uses only same-owner guarded source receipt',
   assert.equal(U.projectEmployeeSourceExperience({ownerId:owner,sourceRef:pr307,time:{...time,...patch}}).verified_source_experiences.length,0);
  assert.equal(U.projectEmployeeSourceExperience({ownerId:owner,sourceRef:pr308,time}).verified_source_experiences.length,0);
 });
+
+
+test('executive and employee use the same guarded experience rather than separate memory',async()=>{
+ const {Universe:U}=await import('../src/reality-universe-interface-v1.js');
+ const {projectGuardedUniverseExperience}=await import('../src/reality-final-loop-universe-feedback-v1.js');
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,
+  original_job_completed:false,handoffs:[{source_ref:pr307,original_work_id:work,continuity_identity_verified:true,execution_authorized:false,
+   independent_original_outcome_verified:true,universe_return_verified:true,qualifier_digest_verified:true},
+   {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,execution_authorized:false,universe_return_verified:false}]};
+ const x={schema:'reality-final-loop-verified-experience-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
+  source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
+  observation:'ORIGINAL_INDEPENDENTLY_SETTLED',verification_status:'VERIFIED',result:'SUCCESS',expected:true,
+  policy_mutation_authorized:false,capability_improvement_measured:false,execution_authorized:false,production_changed:false};
+ const f=feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:x}]),sharedContinuityGuard:guard});
+ const shared=projectGuardedUniverseExperience({ownerId:owner,feedback:f,guard});
+ assert.equal(shared.verified_experiences.length,1);
+ const h={...view.time_horizon,schema:'reality-final-loop-time-horizon-v1',installation_authorized:false,shift_completed:false,
+  future:{status:'GOVERNED_PREPARATIONS_NOT_AUTHORIZED_EXECUTION',preparations:obligations.map(o=>({source_ref:o.source_ref,
+   original_work_id:o.original_work_id,basis_decision:o.decision,proposed_next_action:o.next_governed_action,
+   automatically_executable:false,expected_outcome_verified:false}))}};
+ const ceo=U.projectRealityFinalLoopExecutiveBrief({timeHorizon:h,sharedContinuityGuard:guard,universeFeedback:f});
+ assert.equal(ceo.status,'EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY');
+ assert.deepEqual(ceo.universe_verified_experience,shared);assert.equal(ceo.verified_terminal_excluded_count,1);
+ assert.equal(ceo.primary_attention.source_ref,pr308);assert.equal(ceo.execution_authorized,false);
+ assert.equal(projectGuardedUniverseExperience({ownerId:shift,feedback:f,guard}).verified_experiences.length,0);
+ assert.equal(projectGuardedUniverseExperience({ownerId:owner,feedback:{...f,observations:[f.observations[0],f.observations[0]]},guard}).verified_experiences.length,0);
+});

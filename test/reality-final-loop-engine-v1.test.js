@@ -453,3 +453,23 @@ test('pending outcome takes precedence over parent child recovery routing',()=>{
  assert.equal(r.decisions[0].settlement_disposition,'SETTLEMENT_PENDING_VERIFICATION');
  assert.equal(r.decisions[1].decision,'ADVANCE');
 });
+
+
+test('same Final Loop qualification and pending disposition reach executive attention without granting claims',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const p=jobs.map(proof);p[0].outcome={status:'UNRESOLVED_RECOVERY'};
+ const r=run(ledger(p)),h=r.time_horizon;
+ assert.equal(h.present.pending_provider_outcome_count,1);
+ assert.equal(h.present.atomic_claim_candidate_count,1);
+ assert.equal(h.present.obligations[0].settlement_disposition,'UNRESOLVED_RECOVERY');
+ assert.equal(h.present.obligations[1].qualification_verdict.continuity_revision,1);
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',read_only:true,execution_authorized:false,
+  transition_committed:false,original_job_completed:false,owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('e'),revision:1,observation_sha256:hash('2'),handoffs:jobs.map(j=>({source_ref:j.source_ref,
+   original_work_id:j.original_work_id,continuity_identity_verified:true,qualifier_digest_verified:true,
+   independent_original_outcome_verified:false,execution_authorized:false}))};
+ const x=Universe.projectRealityFinalLoopExecutiveBrief({timeHorizon:h,sharedContinuityGuard:guard});
+ assert.equal(x.primary_attention.original_work_id,work1);
+ assert.equal(x.atomic_claim_candidates.length,1);assert.equal(x.atomic_claim_candidates[0].original_work_id,work2);
+ assert.equal(x.dependency_and_current_authority_recheck_required,true);assert.equal(x.execution_authorized,false);
+});

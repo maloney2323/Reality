@@ -69,6 +69,51 @@ const identity=view=>{
   continuity_head_sha256:c.continuity_head_sha256,
   revision:c.revision,obligations:p.obligations};
 };
+// Shared receipt projection for scoped operational consumers. The caller must
+// supply a server-read same-owner/shift/head guard and the existing feedback,
+// not model-supplied facts. No source filter means the authenticated executive
+// shift scope; an employee MUST provide its exact claimed source.
+export function projectGuardedUniverseExperience({ownerId,feedback:f,guard:g,sourceRef=null}={}){
+ const absent=()=>Object.freeze({status:'GUARDED_UNIVERSE_EXPERIENCE_UNAVAILABLE',verified_experiences:Object.freeze([]),
+  execution_authorized:false,capability_improvement_measured:false});
+ if(!UUID.test(ownerId||'')||(sourceRef!==null&&!PENDING_SOURCE.test(sourceRef))||
+  f?.status!=='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'||
+  f.owner_id!==ownerId||!UUID.test(f.shift_id||'')||!UUID.test(f.continuity_root_id||'')||
+  !HASH.test(f.continuity_head_sha256||'')||!Number.isSafeInteger(f.revision)||f.revision<1||
+  f.read_only!==true||f.execution_authorized!==false||f.original_job_completed!==false||
+  f.shared_continuity_guard_crosschecked!==true||g?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+  g.owner_id!==ownerId||g.shift_id!==f.shift_id||g.continuity_root_id!==f.continuity_root_id||
+  g.continuity_head_sha256!==f.continuity_head_sha256||g.revision!==f.revision||
+  !HASH.test(g.observation_sha256||'')||g.read_only!==true||g.execution_authorized!==false||
+  g.transition_committed!==false||g.original_job_completed!==false||
+  !Array.isArray(f.observations)||f.observations.length>24||!Array.isArray(g.handoffs))return absent();
+ const rows=[],seen=new Set();
+ for(const e of f.observations){
+  const x=e?.verified_experience,source=e?.source_ref;
+  if((sourceRef!==null&&source!==sourceRef)||!PENDING_SOURCE.test(source||'')||
+   e.source_kind!=='CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK'||
+   e.original_job_completed!==true||e.independent_original_settlement_verified!==true||
+   e.execution_authorized!==false||e.installation_authorized!==false||e.production_changed!==false||
+   x?.source_ref!==source||!WORK.test(e.original_work_id||'')||x.original_work_id!==e.original_work_id||
+   !UUID.test(x.source_outcome_event_id||'')||e.entry_id!=='reality:final-loop:universe:'+x.source_outcome_event_id||
+   !UUID.test(x.parent_settlement_receipt_id||'')||!UUID.test(x.independent_verifier_worker_run_id||'')||
+   x.learning_status!=='RECORDED'||x.policy_mutation_authorized!==false||
+   x.capability_improvement_measured!==false||x.execution_authorized!==false||
+   typeof x.signal_cleaner_transformation_receipt_id!=='string'||
+   !x.signal_cleaner_transformation_receipt_id.startsWith('tr:')||x.signal_cleaner_claims_truth!==false||
+   g.handoffs.filter(h=>h.source_ref===source&&h.original_work_id===e.original_work_id&&
+    h.continuity_identity_verified===true&&h.qualifier_digest_verified===true&&
+    h.independent_original_outcome_verified===true&&h.universe_return_verified===true&&h.execution_authorized===false).length!==1)continue;
+  if(seen.has(x.source_outcome_event_id))return absent();
+  seen.add(x.source_outcome_event_id);
+  rows.push(Object.freeze({source_ref:source,original_work_id:e.original_work_id,
+   source_outcome_event_id:x.source_outcome_event_id,parent_settlement_receipt_id:x.parent_settlement_receipt_id,
+   disposition:'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY',execution_authorized:false}));
+ }
+ return Object.freeze({status:'GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY',verified_experiences:Object.freeze(rows.slice(0,8)),
+  execution_authorized:false,capability_improvement_measured:false});
+}
+
 export function projectFinalLoopUniverseFeedback({
  canonicalView,parentOutcomes,recoveryGuidance=null,
  sharedContinuityGuard=null

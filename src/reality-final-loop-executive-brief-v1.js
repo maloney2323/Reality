@@ -2,6 +2,7 @@
 // This is a view for the owner and CEO-like prioritization, not a replacement
 // for a separately installed CEO implementation or a second control plane.
 // No model output, future prediction, or role recommendation can grant authority.
+import {projectGuardedUniverseExperience} from './reality-final-loop-universe-feedback-v1.js';
 export const REALITY_FINAL_LOOP_EXECUTIVE_BRIEF_VERSION=
  'reality-final-loop-executive-brief-v1';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -20,7 +21,7 @@ const wrap=(status,fields={})=>Object.freeze({
  shift_completed:false,production_changed:false
 });
 export function projectRealityFinalLoopExecutiveBrief({
- timeHorizon,supervisor=null,sharedContinuityGuard=null
+ timeHorizon,supervisor=null,sharedContinuityGuard=null,universeFeedback=null
 }={}){
  if(timeHorizon?.schema!=='reality-final-loop-time-horizon-v1'||
     timeHorizon.status!=='FINAL_LOOP_TIME_HORIZONS_PROJECTED_READ_ONLY'||
@@ -103,6 +104,9 @@ export function projectRealityFinalLoopExecutiveBrief({
    native_next_action_is_diagnostic_only:true,
    priority_band:priority[item.decision],
    engine_decision:item.decision,
+   settlement_disposition:item.settlement_disposition??null,
+   qualification_disposition:item.qualification_verdict?.disposition??null,
+   dispatch_claim_required:true,
    original_admission_pending:item.source_admission_verified===false,
    required_next_evidence_action:item.next_governed_action,
    independent_original_acceptance_pending:
@@ -129,6 +133,16 @@ export function projectRealityFinalLoopExecutiveBrief({
  actionable.sort((a,b)=>a.priority_band-b.priority_band||
   a.source_ref.localeCompare(b.source_ref));
  const primary=actionable[0]||null;
+ // Keep urgent recovery attention separate from evidence of eligibility for
+ // an atomic claim. Do not turn executive ranking into a scheduler or claim.
+ const candidates=sharedContinuityGuard===null?[]:actionable.filter(x=>
+  x.engine_decision==='ADVANCE'&&x.qualification_disposition==='ELIGIBLE_FOR_ATOMIC_CLAIM'&&
+  x.settlement_disposition===null&&!x.original_admission_pending&&
+  !x.independent_original_acceptance_pending&&sharedContinuityGuard.handoffs.some(h=>
+   h.source_ref===x.source_ref&&h.original_work_id===x.original_work_id&&
+   h.continuity_identity_verified===true&&h.qualifier_digest_verified===true&&
+   h.independent_original_outcome_verified===false&&h.execution_authorized===false));
+ const experience=projectGuardedUniverseExperience({ownerId:p.owner_id,feedback:universeFeedback,guard:sharedContinuityGuard});
  const past=timeHorizon.past;
  return wrap('EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY',{
   owner_id:p.owner_id,shift_id:p.shift_id,
@@ -136,6 +150,10 @@ export function projectRealityFinalLoopExecutiveBrief({
   priority_items:Object.freeze(actionable),
   verified_terminal_excluded_count:terminal.size,
   primary_attention:primary,
+  atomic_claim_candidates:Object.freeze(candidates),
+  dependency_and_current_authority_recheck_required:true,
+  candidates_are_not_dispatch_authority:true,
+  universe_verified_experience:experience,
   past_independent_receipt_count:
    past?.status==='INDEPENDENT_PAST_VERIFIED'?
     past.independently_verified_full_loop_receipts:null,

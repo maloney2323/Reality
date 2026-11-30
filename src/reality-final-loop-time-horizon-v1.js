@@ -81,6 +81,24 @@ export function projectRealityFinalLoopTimeHorizon({
    typeof item.reason!=='string'||
    item.transition_committed!==false)
     return safeUnbound(past);
+  // Carry exact qualification and pending outcome evidence from the same
+  // controller. Reject inconsistent metadata rather than silently dropping it.
+  const q=item.qualification_verdict,d=item.settlement_disposition;
+  if(q!=null&&(item.decision!=='ADVANCE'||sourceOnly||
+   q.schema!=='reality-qualification-verdict-v1'||q.disposition!=='ELIGIBLE_FOR_ATOMIC_CLAIM'||
+   q.owner_id!==engine.owner_id||q.shift_id!==engine.shift_id||
+   q.original_work_id!==id||q.source_ref!==item.source_ref||
+   !UUID.test(engine.continuity_root_id||'')||q.continuity_root_id!==engine.continuity_root_id||
+   !hash.test(engine.continuity_head_sha256||'')||q.continuity_head_sha256!==engine.continuity_head_sha256||
+   !Number.isSafeInteger(engine.revision)||engine.revision<1||q.continuity_revision!==engine.revision||
+   !hash.test(engine.acceptance_contract_sha256||'')||q.acceptance_contract_sha256!==engine.acceptance_contract_sha256||
+   ![q.epistemic_receipt_sha256,q.authority_receipt_sha256,q.capacity_receipt_sha256].every(x=>hash.test(x||''))||
+   q.execution_authorized!==false||q.current_dispatch_grant_required!==true||
+   q.provider_idempotency_posture_verified!==false))return safeUnbound(past);
+  if(d!=null&&(!['SETTLEMENT_PENDING_VERIFICATION','UNRESOLVED_RECOVERY'].includes(d)||
+   item.decision!=='SUSPEND'||sourceOnly||q!=null||
+   item.original_obligation_remains_open!==true||item.reconciliation_claim_required!==true||
+   item.reexecution_grant_required!==true||item.verified_learning_eligible!==false))return safeUnbound(past);
   seen.add(identity);sources.add(item.source_ref);
   obligations.push(frozen({
    original_work_id:id,source_ref:item.source_ref,
@@ -92,6 +110,9 @@ export function projectRealityFinalLoopTimeHorizon({
    decision:item.decision,
    next_governed_action:item.next_governed_action,
    reason:item.reason,
+   ...(q?{qualification_verdict:frozen({...q})}:{}),
+   ...(d?{settlement_disposition:d,original_obligation_remains_open:true,
+    reconciliation_claim_required:true,reexecution_grant_required:true,verified_learning_eligible:false}:{}),
    // This is operational intent, not the independently durable effect.
    action_executed:false,
    settlement_committed:false,
@@ -123,7 +144,9 @@ export function projectRealityFinalLoopTimeHorizon({
   recovery_candidate_count:obligations.filter(x=>
    x.decision==='RECOVER').length,
   uncommitted_settlement_requests:obligations.filter(x=>
-   x.decision==='SETTLE').length
+   x.decision==='SETTLE').length,
+  pending_provider_outcome_count:obligations.filter(x=>x.settlement_disposition!=null).length,
+  atomic_claim_candidate_count:obligations.filter(x=>x.qualification_verdict!=null).length
  });
  const future=frozen({
   status:'GOVERNED_PREPARATIONS_NOT_AUTHORIZED_EXECUTION',
@@ -132,6 +155,8 @@ export function projectRealityFinalLoopTimeHorizon({
    source_ref:item.source_ref,
    proposed_next_action:item.next_governed_action,
    basis_decision:item.decision,
+   ...(item.settlement_disposition?{settlement_disposition:item.settlement_disposition,replay_authorized:false}:{}),
+   ...(item.qualification_verdict?{qualification_disposition:item.qualification_verdict.disposition,current_dispatch_grant_required:true}:{}),
    confidence:'NOT_INDEPENDENT_OUTCOME_PROOF',
    owner_authorization_required_when_applicable:true,
    automatically_executable:false,

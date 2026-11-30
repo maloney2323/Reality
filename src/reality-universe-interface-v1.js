@@ -13,7 +13,7 @@ import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapab
  boundedRegisteredCapabilityCheckpoint,selectClaimedEvidenceCapability,selectEngineeringDispatchScope,
  selectCorrectiveCiCapability,resolveQualifiedCapabilityKey,selectRegisteredCapabilityKey}
  from './reality-evidence-driven-capability-router-v1.js';
-import {projectFinalLoopUniverseFeedback} from './reality-final-loop-universe-feedback-v1.js';
+import {projectFinalLoopUniverseFeedback,projectGuardedUniverseExperience} from './reality-final-loop-universe-feedback-v1.js';
 import {projectFinalLoopProviderReviewTransition} from './reality-shift-unified-execution-controller-v1.js';
 import {projectRealityFinalLoopExecutiveBrief} from './reality-final-loop-executive-brief-v1.js';
 import {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGuidance} from './reality-final-loop-owner-time-bridge-v1.js';
@@ -139,36 +139,10 @@ function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
   ownerTime?.status!=='REALITY_OWNER_TIME_HORIZON_READ_ONLY'||ownerTime.owner_id!==ownerId||
   ownerTime.owner_scope_verified!==true||ownerTime.read_only!==true||
   ownerTime.approved_new_work_by_read!==false||ownerTime.shift_started_by_read!==false)return absent();
- const f=ownerTime.final_loop_universe_feedback,g=ownerTime.final_loop_shared_continuity_guard;
- if(f?.status!=='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'||
-  f.owner_id!==ownerId||!UUID.test(f.shift_id||'')||!UUID.test(f.continuity_root_id||'')||
-  f.read_only!==true||f.execution_authorized!==false||f.original_job_completed!==false||
-  f.shared_continuity_guard_crosschecked!==true||g?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
-  g.owner_id!==ownerId||g.shift_id!==f.shift_id||g.continuity_root_id!==f.continuity_root_id||
-  g.continuity_head_sha256!==f.continuity_head_sha256||g.revision!==f.revision||
-  g.read_only!==true||g.execution_authorized!==false||
-  !Array.isArray(f.observations)||f.observations.length>24||!Array.isArray(g.handoffs))return absent();
- const rows=f.observations.filter(e=>{
-  const x=e?.verified_experience;
-  return e?.source_ref===sourceRef&&e.source_kind==='CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK'&&
-   e.original_job_completed===true&&e.independent_original_settlement_verified===true&&
-   e.execution_authorized===false&&e.installation_authorized===false&&e.production_changed===false&&
-   x?.source_ref===sourceRef&&/^work:[a-f0-9]{32}$/.test(e.original_work_id||'')&&
-   x.original_work_id===e.original_work_id&&UUID.test(x.source_outcome_event_id||'')&&
-   e.entry_id==='reality:final-loop:universe:'+x.source_outcome_event_id&&
-   UUID.test(x.parent_settlement_receipt_id||'')&&UUID.test(x.independent_verifier_worker_run_id||'')&&
-   x.learning_status==='RECORDED'&&x.policy_mutation_authorized===false&&
-   x.capability_improvement_measured===false&&x.execution_authorized===false&&
-   typeof x.signal_cleaner_transformation_receipt_id==='string'&&
-   x.signal_cleaner_transformation_receipt_id.startsWith('tr:')&&x.signal_cleaner_claims_truth===false&&
-   g.handoffs.filter(h=>h.source_ref===sourceRef&&h.original_work_id===e.original_work_id&&
-    h.continuity_identity_verified===true&&h.qualifier_digest_verified===true&&
-    h.independent_original_outcome_verified===true&&h.universe_return_verified===true&&h.execution_authorized===false).length===1;
- }).slice(0,8).map(e=>freeze({source_ref:sourceRef,original_work_id:e.original_work_id,
-  source_outcome_event_id:e.verified_experience.source_outcome_event_id,
-  parent_settlement_receipt_id:e.verified_experience.parent_settlement_receipt_id,
-  disposition:'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY',execution_authorized:false}));
- return freeze({status:'SOURCE_SCOPED_UNIVERSE_EXPERIENCE_READ_ONLY',verified_source_experiences:freeze(rows),
+ const scoped=projectGuardedUniverseExperience({ownerId,sourceRef,
+  feedback:ownerTime.final_loop_universe_feedback,guard:ownerTime.final_loop_shared_continuity_guard});
+ if(scoped.status!=='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY')return absent();
+ return freeze({status:'SOURCE_SCOPED_UNIVERSE_EXPERIENCE_READ_ONLY',verified_source_experiences:scoped.verified_experiences,
   execution_authorized:false,capability_improvement_measured:false});
 }
 export const Universe=freeze({

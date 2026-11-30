@@ -4647,7 +4647,8 @@ export default async function handler(req,res){
        finalLoopUniverseFeedback.shared_continuity_guard_crosschecked===true)
      finalLoopExecutiveBrief=projectRealityFinalLoopExecutiveBrief({
       timeHorizon:universeReturnView.time_horizon,
-      sharedContinuityGuard:universeReturnView.shared_continuity_guard
+      sharedContinuityGuard:universeReturnView.shared_continuity_guard,
+      universeFeedback:finalLoopUniverseFeedback
      });
    }catch{
     finalLoopUniverseFeedback={
