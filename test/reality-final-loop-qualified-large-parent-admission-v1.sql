@@ -246,7 +246,12 @@ GRANT USAGE ON SCHEMA extensions TO service_role;
 CREATE TABLE public.universe_events(event_id uuid,continuity_root_id uuid,worldline_id uuid,entity_id uuid,entity_type text,epistemic_status text,event_kind text,payload jsonb,content_hash text);
 CREATE FUNCTION public.reality_continuity_canonical_json_v1(p jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$SELECT p::text$$;
 GRANT SELECT ON public.universe_events TO service_role;
+ALTER TABLE reality_internal.final_loop_child_approval_packets_v1 ADD COLUMN same_obligation_recovery_approval jsonb, ADD COLUMN corrective_recovery_approval jsonb;
+ALTER TABLE public.universe_events ADD COLUMN parent_event_id uuid, ADD COLUMN effective_time timestamptz,ADD COLUMN assertion_time timestamptz,ADD COLUMN evidence_refs jsonb,ADD COLUMN provenance jsonb,ADD COLUMN lineage_hash text;
+GRANT INSERT ON public.universe_events TO service_role;
 \ir ../sql/reality-final-loop-bounded-original-qualification-v1.sql
+CREATE TRIGGER fixture_exact_owner_goal AFTER UPDATE OF state ON reality_internal.final_loop_child_approval_packets_v1
+ FOR EACH ROW WHEN (OLD.state IS DISTINCT FROM NEW.state) EXECUTE FUNCTION reality_internal.reality_final_loop_record_owner_goal_acceptance_v1();
 UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET registered_capabilities=array_append(registered_capabilities,'PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET') WHERE worker_run_id=fid(4);
 SET ROLE service_role;
 DO $$DECLARE d text; b jsonb; p jsonb; packet uuid;BEGIN
@@ -263,6 +268,22 @@ DO $$DECLARE d text; b jsonb; p jsonb; packet uuid;BEGIN
  IF b#>>'{plans,0,existing_exact_owner_packet_pending}' IS DISTINCT FROM 'true' OR b#>>'{plans,0,existing_exact_owner_packet_id}' IS DISTINCT FROM packet::text OR b#>>'{plans,0,pending_exact_owner_approval}' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'EXISTING_PACKET_READBACK_FAILED: %',b;END IF;
  p:=public.reality_prepare_final_loop_child_approval_v1(fid(7),d,fid(4));
  IF p->>'packet_id' IS DISTINCT FROM packet::text OR (SELECT count(*) FROM reality_internal.final_loop_child_approval_packets_v1)<>1 THEN RAISE EXCEPTION 'DUPLICATE_PACKET';END IF;
+END$$;
+-- Exact authenticated approval remains a separate decision. The actual
+-- transaction and existing Universe trigger are exercised together.
+DO $$DECLARE a record;r jsonb;b jsonb;BEGIN
+ SELECT * INTO STRICT a FROM reality_internal.final_loop_child_approval_packets_v1;
+ r:=public.reality_owner_approve_final_loop_child_v1(fid(99),a.packet_id,a.proposal_fingerprint,a.source_manifest_sha256,fid(23));
+ IF r->>'approved' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'FOREIGN_OWNER_APPROVAL_BYPASS';END IF;
+ r:=public.reality_owner_approve_final_loop_child_v1(a.owner_id,a.packet_id,a.proposal_fingerprint,a.source_manifest_sha256,fid(23));
+ IF r->>'status' IS DISTINCT FROM 'FINAL_LOOP_EXACT_CHILD_REVIEW_OWNER_APPROVED_ONCE' OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR (SELECT count(*) FROM public.universe_events WHERE entity_type='reality_final_loop_owner_accepted_goal_v1' AND payload->>'owner_approval_receipt_sha256'=r->>'approval_receipt_sha256')<>1
+ THEN RAISE EXCEPTION 'BOUNDED_OWNER_APPROVAL_ATOMIC_EVENT_FAILED: %',r;END IF;
+ b:=reality_internal.read_final_loop_child_approval_preflight_v1(fid(1));
+ IF b#>>'{plans,0,independent_goal_acceptance_verified}' IS DISTINCT FROM 'true' OR b#>>'{plans,0,canonical_review_handoff,parent_original_work_id}' IS DISTINCT FROM a.parent_original_work_id
+ THEN RAISE EXCEPTION 'BOUNDED_APPROVAL_INDEPENDENT_READBACK_FAILED: %',b;END IF;
+ r:=public.reality_owner_approve_final_loop_child_v1(a.owner_id,a.packet_id,a.proposal_fingerprint,a.source_manifest_sha256,fid(24));
+ IF r->>'approved' IS DISTINCT FROM 'false' OR (SELECT count(*) FROM public.universe_events)<>1 THEN RAISE EXCEPTION 'DUPLICATE_OWNER_ACCEPTANCE';END IF;
 END$$;
 RESET ROLE;
 UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at=clock_timestamp()-interval '1 second' WHERE shift_id=fid(1);
