@@ -477,23 +477,18 @@ export default async function handler(req,res){
    // Bounded optional Universe feedback from SAME owner, signed shift,
    // canonical Continuity and independently verified Final Loop settlement.
    // An unavailable read is UNKNOWN; it never blocks ordinary owner Chat.
-   {id:'final_loop_universe',read:()=>process.env.VERCEL_ENV==='preview'&&
+   {id:'final_loop_universe',timeoutMs:5000,read:()=>process.env.VERCEL_ENV==='preview'&&
      process.env.REALITY_FINAL_LOOP_UNIVERSE_CHAT_CONTEXT_ENABLED==='true'?
       readOwnerTimeHorizonEvidence({
        ownerId:session.user_id,db:isolated,env:process.env
       }):null,
+    // Each horizon has its own explicit unknown status. Keep the
+    // owner-scoped read-only projection even if its optional feedback is
+    // unavailable; only verified feedback enters the outcome observations.
     validate:x=>x?.status==='REALITY_OWNER_TIME_HORIZON_READ_ONLY'&&
-     x.owner_scope_verified===true&&
-     x.final_loop_universe_feedback?.status===
-      'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
-     x.final_loop_universe_feedback.owner_id===session.user_id&&
-     x.final_loop_universe_feedback.read_only===true&&
-     x.final_loop_universe_feedback.execution_authorized===false&&
-     x.final_loop_universe_feedback.original_job_completed===false&&
-     (process.env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
-       (x.final_loop_shared_continuity_guard?.status===
-        'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'&&
-        x.final_loop_universe_feedback.shared_continuity_guard_crosschecked===true)),
+     x.owner_scope_verified===true&&x.read_only===true&&
+     x.approved_new_work_by_read===false&&x.shift_started_by_read===false&&
+     x.deployment_changed_by_read===false&&x.new_jobs_created_by_read===0,
     fallback:null},
    {id:'weekly_queue',read:()=>readOwnerWeeklyCandidateQueueForChat({session}),
       validate:v=>typeof v?.status==='string'&&
@@ -636,13 +631,14 @@ export default async function handler(req,res){
    execution_authorized:false,installation_authorized:false,
    production_changed:false
   }):null;
-  const feedback=optionalContext.values.final_loop_universe
-   ?.final_loop_universe_feedback;
+  const ownerTime=optionalContext.values.final_loop_universe;
+  const feedback=ownerTime?.final_loop_universe_feedback;
   const finalLoopUniverseObservations=
    feedback?.status===
      'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
    (process.env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
-    feedback.shared_continuity_guard_crosschecked===true)&&
+    (ownerTime?.final_loop_shared_continuity_guard?.status==='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'&&
+     feedback.shared_continuity_guard_crosschecked===true))&&
    feedback.owner_id===session.user_id&&
    feedback.shift_id===verifiedOwnerShift?.active_owner_shift_id&&
    feedback.read_only===true&&feedback.execution_authorized===false&&
@@ -696,6 +692,15 @@ export default async function handler(req,res){
     // Signed-in owner Chat consumes the verified canonical Spine, not the
     // stale, independently stored legacy Universe entry collection.
     canonical_continuity_is_universe_source:true,
+    universe_cognitive_state:ownerUniverse.cognition_context,
+    temporal_intelligence:ownerTime?{
+     past:ownerTime.past,present:ownerTime.present,future:ownerTime.future,
+     final_loop:ownerTime.final_loop_owner,ceo:ownerTime.final_loop_owner?.executive||null,
+     recovery:ownerTime.final_loop_recovery_guidance,
+     engineering:ownerTime.final_loop_governed_engineering,
+     universe_feedback:finalLoopUniverseObservations.length?feedback:{status:'UNAVAILABLE_OR_UNVERIFIED'},
+     expected_outcomes_are_not_verified_facts:true
+    }:{status:'UNAVAILABLE_NOT_ABSENCE'},
     operational_time_horizon:operationalHorizon,
     fork_recovery_audit:continuity.fork_recovery,
     conversation_history_source:'AUTHENTICATED_SUPABASE_RLS',
