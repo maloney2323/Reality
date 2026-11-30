@@ -117,12 +117,12 @@ DO $$DECLARE s jsonb;BEGIN
 END$$;
 RESET ROLE;
 SET ROLE service_role;
-DO $DECLARE p jsonb;r jsonb;BEGIN
+DO $missing_claim$DECLARE p jsonb;r jsonb;BEGIN
  SELECT source_plan INTO STRICT p FROM reality_internal.final_loop_pr_source_plans_v1 WHERE plan_id=fid(7);
  r:=public.reality_admit_qualified_large_pr_parent_v1(fid(7),fid(4),p);
  IF r->>'status' IS DISTINCT FROM 'LARGE_PARENT_REGISTERED_SIGNED_ADMISSION_CAPABILITY_REQUIRED'
  THEN RAISE EXCEPTION 'UNCLAIMED_SOURCE_EVENT_BYPASSED: %',r;END IF;
-END$;
+END$missing_claim$;
 RESET ROLE;
 -- The active lease must prevent delivery even after alias observation.
 SET ROLE service_role;
