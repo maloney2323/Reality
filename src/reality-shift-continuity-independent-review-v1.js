@@ -75,6 +75,8 @@ export async function advanceOneShiftContinuityIndependentReview({
    if(review.provider_outcome_verified!==true)return safe('SIGNED_PROVIDER_REVIEW_OUTCOME_UNRESOLVED',{
     incident_id:claim.incident_id,review_event_id:reviewEventId,
     provider_outcome_verified:false,execution_authorized:false,replay_authorized:false,
+    settlement_disposition:'UNRESOLVED_RECOVERY',original_obligation_remains_open:true,
+    reconciliation_claim_required:true,reexecution_grant_required:true,verified_learning_eligible:false,
     new_attempt_authorized:false,next_action:'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY'
    });
    const archived=await archiveClaimedProviderReviewEvidence({
@@ -319,6 +321,8 @@ export async function archiveClaimedProviderReviewEvidence({
 function providerDecisionHold(reason){
  return safe('PROVIDER_DECISION_UNCERTAIN',{
   reason,next_qualified_action:'REQUIRE_BOUNDED_PROVIDER_REOBSERVATION_NO_REPLAY',
+  settlement_disposition:'UNRESOLVED_RECOVERY',original_obligation_remains_open:true,
+  reconciliation_claim_required:true,reexecution_grant_required:true,verified_learning_eligible:false,
   provider_outcome_verified:false,provider_nonexecution_verified:false,
   successor_allocation_permitted:false,settlement_permitted:false,
   execution_authorized:false,replay_authorized:false,new_attempt_authorized:false});
@@ -391,7 +395,28 @@ export async function qualifyClaimedProviderDecision({
    canonical(persisted.provider_decision_evidence)!==canonical(expectedBody)||
    ['execution_authorized','replay_authorized','new_attempt_authorized','original_job_completed','production_changed'].some(k=>persisted[k]!==false))
    return providerDecisionHold('DURABLE_PROVIDER_DECISION_EVIDENCE_REQUIRED');
+  // This is an input to the existing Final Loop's canonical transition,
+  // never the RecoveryGrant or SettlementReceipt itself. The proof remains
+  // bound to this immutable logical effect, attempt and exact revision.
+  const transitionEvidence=Object.freeze({schema:'reality-provider-transition-evidence-v1',
+   operation_key:scope.effect_id,provider_ref:'connector:'+scope.provider_id+':'+scope.effect_id,
+   owner_id:scope.owner_id,shift_id:scope.shift_id,original_work_id:scope.original_work_id,
+   attempt_nonce:scope.attempt_nonce,payload_sha256:scope.payload_sha256,
+   reservation_receipt_sha256:scope.reservation_receipt_sha256,
+   continuity_head_sha256:claim.continuity_head_sha256,continuity_revision:claim.continuity_revision,
+   observed_post_state:committed?'COMMITTED':'FENCED_UNCOMMITTED',
+   verification_method:'DISTINCT_SIGNED_CHALLENGES_CANONICAL_ARCHIVE_RECHECKED',
+   proof_sha256:persisted.provider_decision_evidence_sha256,
+   provider_key_sha256:claim.provider_key_sha256,
+   provider_observation_receipt_sha256s:Object.freeze([...fresh.provider_observation_receipt_sha256s]),
+   settlement_disposition:committed?'SETTLEMENT_PENDING_VERIFICATION':'UNRESOLVED_RECOVERY',
+   prior_attempt_cannot_commit:true,reconciliation_claim_required:true,
+   reexecution_grant_required:true,atomic_successor_claim_required:fenced,
+   settlement_receipt_issued:false,recovery_grant_issued:false,verified_learning_eligible:false,
+   execution_authorized:false});
   return safe(committed?'PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED':'PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED',{
+   transition_evidence:transitionEvidence,settlement_disposition:transitionEvidence.settlement_disposition,
+   original_obligation_remains_open:true,verified_learning_eligible:false,
    provider_decision_evidence_sha256:persisted.provider_decision_evidence_sha256,
    next_qualified_action:committed?'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT':'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY',
    incident_id:claim.incident_id,claim_id:claim.claim_id,review_event_id:claim.event_id,

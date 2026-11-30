@@ -70,6 +70,9 @@ test('Final Loop Engine is bound to existing unified shift, not a new worker or 
   'CLAIM_ONE_USE_GOVERNED_EXECUTION_FOR_SAME_ORIGINAL');
  assert.equal(r.decisions[0].execution_authorized_by_engine,false);
  assert.equal(r.decisions[0].atomic_service_transition_required,true);
+ assert.equal(r.decisions[0].qualification_verdict.disposition,'ELIGIBLE_FOR_ATOMIC_CLAIM');
+ assert.equal(r.decisions[0].qualification_verdict.execution_authorized,false);
+ assert.equal(r.decisions[0].qualification_verdict.provider_idempotency_posture_verified,false);
  assert.equal(r.canonical_ledger_mutated,false);
  assert.equal(r.all_selected_settled,false);
  assert.equal(r.shift_completed,false);
@@ -422,4 +425,19 @@ test('child effects cannot widen parent owner authority or bypass uncertain pare
  assert.equal(r.decisions[0].next_governed_action,
   'RECONCILE_PARENT_PROVIDER_EFFECT_WITHOUT_REPLAY');
  assert.equal(r.decisions[1].decision,'ADVANCE');
+});
+
+
+test('explicit pending settlement and unresolved recovery never become another execution claim',()=>{
+ for(const status of ['SETTLEMENT_PENDING_VERIFICATION','UNRESOLVED_RECOVERY']){
+  const p=jobs.map(proof);p[0].outcome={status};
+  const r=run(ledger(p));
+  assert.equal(r.decisions[0].settlement_disposition,status);
+  assert.equal(r.decisions[0].decision,'SUSPEND');
+  assert.equal(r.decisions[0].reexecution_grant_required,true);
+  assert.equal(r.decisions[0].retry_external_effects_authorized,false);
+  assert.equal(r.decisions[0].verified_learning_eligible,false);
+  assert.equal(r.decisions[1].decision,'ADVANCE');
+  assert.equal(r.shift_completed,false);
+ }
 });

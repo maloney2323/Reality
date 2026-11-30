@@ -461,7 +461,9 @@ export function evaluateRealityFinalLoopEngine({
   if(childRecovery&&p.blocker?.provider_effect_uncertain===true)
    return makeLoopDecision(item,'SUSPEND',
     'RECONCILE_PARENT_PROVIDER_EFFECT_WITHOUT_REPLAY',
-    'PARENT_PROVIDER_EFFECT_UNCERTAIN_SINGLE_USE_FENCE');
+    'PARENT_PROVIDER_EFFECT_UNCERTAIN_SINGLE_USE_FENCE',{
+     settlement_disposition:'UNRESOLVED_RECOVERY',original_obligation_remains_open:true,
+     reconciliation_claim_required:true,reexecution_grant_required:true,verified_learning_eligible:false});
   if(childRecovery&&(
     childRecovery.decision!=='ADVANCE'||
     childRecovery.next_governed_action!==
@@ -471,6 +473,15 @@ export function evaluateRealityFinalLoopEngine({
      parent_obligation_remains_open:true
     });
   const o=p.outcome;
+  // Explicit unresolved disposition cannot be treated as NOT_VERIFIED (an
+  // ordinary pre-dispatch state) or as a terminal receipt. Keep the original
+  // open and evaluate the remaining independently scoped jobs normally.
+  if(['SETTLEMENT_PENDING_VERIFICATION','UNRESOLVED_RECOVERY'].includes(o?.status))
+   return makeLoopDecision(item,'SUSPEND','RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY',
+    'PENDING_OUTCOME_REQUIRES_INDEPENDENT_EVIDENCE',{
+     settlement_disposition:o.status,original_obligation_remains_open:true,
+     reconciliation_claim_required:true,reexecution_grant_required:true,
+     verified_learning_eligible:false});
   if(childRecovery&&o?.status!=='INDEPENDENT_FINAL_VERIFIED')
    return makeLoopDecision(item,'ADVANCE',
     'INDEPENDENTLY_VERIFY_PARENT_ACCEPTANCE_AND_UNIVERSE',
@@ -534,7 +545,9 @@ export function evaluateRealityFinalLoopEngine({
      'BLOCKER_NOT_INDEPENDENTLY_ATTESTED');
    if(blocker.provider_effect_uncertain===true)
     return makeLoopDecision(item,'SUSPEND','RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY',
-     'PROVIDER_EFFECT_UNCERTAIN_SINGLE_USE_FENCE');
+     'PROVIDER_EFFECT_UNCERTAIN_SINGLE_USE_FENCE',{
+      settlement_disposition:'UNRESOLVED_RECOVERY',original_obligation_remains_open:true,
+      reconciliation_claim_required:true,reexecution_grant_required:true,verified_learning_eligible:false});
    if(blocker.recovery_permitted_without_new_authority!==true)
     return makeLoopDecision(item,'SUSPEND','REQUEST_EXACT_GOVERNED_RECOVERY_AUTHORITY',
      'RECOVERY_SCOPE_EXCEEDS_EXISTING_WARRANT');
@@ -569,7 +582,17 @@ export function evaluateRealityFinalLoopEngine({
     'CAPACITY_NOT_INDEPENDENTLY_VERIFIED');
   return makeLoopDecision(item,'ADVANCE',
    'CLAIM_ONE_USE_GOVERNED_EXECUTION_FOR_SAME_ORIGINAL',
-   'EPISTEMIC_AUTHORITY_CAPACITY_PROOFS_VERIFIED_OUTCOME_PENDING');
+   'EPISTEMIC_AUTHORITY_CAPACITY_PROOFS_VERIFIED_OUTCOME_PENDING',{
+    // Qualification is evidence of eligibility for an atomic claim, not
+    // a dispatch grant. The existing writer still checks current authority.
+    qualification_verdict:Object.freeze({schema:'reality-qualification-verdict-v1',
+     disposition:'ELIGIBLE_FOR_ATOMIC_CLAIM',owner_id:view.owner_id,shift_id:view.shift_id,
+     original_work_id:item.original_work_id,source_ref:item.source_ref,
+     continuity_root_id:ledger.continuity_root_id,continuity_head_sha256:ledger.head_sha256,
+     continuity_revision:ledger.revision,acceptance_contract_sha256:ledger.acceptance_contract_sha256,
+     epistemic_receipt_sha256:p.evidence.receipt_sha256,authority_receipt_sha256:p.authority.receipt_sha256,
+     capacity_receipt_sha256:p.capacity.receipt_sha256,execution_authorized:false,
+     current_dispatch_grant_required:true,provider_idempotency_posture_verified:false})});
  });
  return loopEnvelope(view,ledger,decisions,
   decisions.some(x=>x.decision==='SUSPEND')?'ACTIVE_WITH_FENCED_OBLIGATIONS':

@@ -296,6 +296,10 @@ test('existing signed reviewer selects provider readback from typed claim withou
   assert.equal(result.status,'SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED');noAuthority(result);
   assert.equal(result.provider_outcome_verified,false);assert.equal(reads,4);assert.equal(archives,1);
   assert.equal(result.provider_decision.status,'PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED');noAuthority(result.provider_decision);
+  assert.equal(result.provider_decision.transition_evidence.observed_post_state,'COMMITTED');
+  assert.equal(result.provider_decision.transition_evidence.settlement_disposition,'SETTLEMENT_PENDING_VERIFICATION');
+  assert.equal(result.provider_decision.transition_evidence.settlement_receipt_issued,false);
+  assert.equal(result.provider_decision.transition_evidence.verified_learning_eligible,false);
   const wrong=await advanceOneShiftContinuityIndependentReview({...args,env:{...env,REALITY_TRANSACTIONAL_PROVIDER_PUBLIC_KEY_PEM:generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'})}});
   assert.equal(wrong.status,'SIGNED_PROVIDER_REVIEW_OBSERVATION_UNAVAILABLE');assert.equal(reads,4);assert.equal(archives,1);
   const missing=await advanceOneShiftContinuityIndependentReview({...args,fetchImpl:async()=>{throw Error('TRANSPORT_DROP')}});
@@ -371,6 +375,11 @@ test('decision qualification uses canonical archive plus fresh independent evide
   const result=await qualifyClaimedProviderDecision(args);
   assert.equal(result.status,'PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED');
   assert.equal(result.successor_allocation_permitted,false);noAuthority(result);assert.equal(reads,2);
+  const t=result.transition_evidence;
+  assert.equal(t.operation_key,scope.effect_id);assert.equal(t.attempt_nonce,scope.attempt_nonce);
+  assert.equal(t.observed_post_state,'FENCED_UNCOMMITTED');assert.equal(t.atomic_successor_claim_required,true);
+  assert.equal(t.recovery_grant_issued,false);assert.equal(t.reexecution_grant_required,true);
+  assert.equal(t.verified_learning_eligible,false);
   const forged=structuredClone(row);forged.provider_observation_evidence.signed_provider_observations[0].envelope.receipt.effect_count=1;
   for(const patch of [{call:async()=>forged},{call:async()=>({...row,continuity_revision:8})},{archiveDigest:providerDigest('wrong archive')}]){
    const blocked=await qualifyClaimedProviderDecision({...args,...patch});assert.equal(blocked.status,'PROVIDER_DECISION_UNCERTAIN');noAuthority(blocked);
