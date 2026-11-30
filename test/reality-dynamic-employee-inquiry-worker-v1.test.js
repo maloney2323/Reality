@@ -260,3 +260,14 @@ test('dynamic questioning is connected to the existing signed shift and employee
  assert.match(db,/security invoker/i);
  assert.match(db,/revoke execute on function public.reality_claim_owner_employee_time_inquiry_v1/);
 });
+
+
+test('employee inquiry consumes bounded Universe experience rather than a second memory store',async()=>{
+ const f=stub();let seen;
+ const original=f.options.invokeModel;
+ f.options.invokeModel=async payload=>{seen=JSON.parse(payload.input[1].content[0].text);return original(payload)};
+ await generate(f.options);
+ assert.equal(seen.source_scoped_verified_experience.status,'SOURCE_EXPERIENCE_UNAVAILABLE');
+ assert.deepEqual(seen.source_scoped_verified_experience.verified_source_experiences,[]);
+ assert.equal(seen.source_scoped_verified_experience.execution_authorized,false);
+});

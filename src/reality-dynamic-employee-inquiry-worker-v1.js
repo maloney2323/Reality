@@ -7,6 +7,7 @@ import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
 import {buildRealityProposedEmployeeRoleDiscussionContext}
  from './reality-employee-identity-roster-v1.js';
 import {outputText} from './reality-riley-native-model-draft-v1.js';
+import {Universe} from './reality-universe-interface-v1.js';
 import {readOwnerTimeHorizonEvidence}
  from '../api/reality/personal-time-horizon.js';
 export const REALITY_DYNAMIC_EMPLOYEE_INQUIRY_VERSION=
@@ -204,6 +205,7 @@ export async function generateOneEmployeeTemporalInquiry({
     responsibilities:role.responsibilities},
    past_independently_verified_final_receipts:past,
    present_active_shifts:present,
+   source_scoped_verified_experience:Universe.projectEmployeeSourceExperience({ownerId,sourceRef:claimed.source_ref,time}),
    future:claimed.source_title,
    discovery_evidence_hash:claimed.evidence_sha256,
    discovery_disposition:'UNSETTLED_NEEDS_CURRENT_QUALIFICATION',

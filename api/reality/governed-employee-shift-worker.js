@@ -36,7 +36,8 @@ const {discover:planGovernedCapabilitiesFromOwnerReceipts,
  discoverRecovery:planCategorizedContinuityRecovery,
  qualifySignedEvent:selectRegisteredSignedEventCapability,
  reconcile:projectFinalLoopUniverseFeedback,projectRealityFinalLoopExecutiveBrief,
- validateUniverseAdmissionInventory}=Universe;
+ validateUniverseAdmissionInventory,boundedRegisteredCapabilityCheckpoint,
+ selectClaimedEvidenceCapability,selectEngineeringDispatchScope,selectCorrectiveCiCapability}=Universe;
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
 import {classifySignedFinalLoopStagedPlanActions,
@@ -198,9 +199,6 @@ import {executeOneRegisteredMaintenanceAction}
  from '../../src/reality-signed-maintenance-source-requalification-executor-v1.js';
 import {executeOneRegisteredMaintenanceCiWake}
  from '../../src/reality-signed-maintenance-case-ci-executor-v1.js';
-import {boundedRegisteredCapabilityCheckpoint,
- selectClaimedEvidenceCapability,selectEngineeringDispatchScope,selectCorrectiveCiCapability}
- from '../../src/reality-evidence-driven-capability-router-v1.js';
 import {attestSignedWorkerLoadedCapabilities}
  from '../../src/reality-signed-worker-capability-delivery-v1.js';
 import {createTrustedSignedWorkerReleaseControlPlaneAdapters}

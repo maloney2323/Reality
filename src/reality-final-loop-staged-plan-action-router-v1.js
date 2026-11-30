@@ -1,7 +1,7 @@
 // Existing signed Final Loop: durable source plans -> classified next handler.
 // This is a read model, never a substitute for an original admission, owner
 // approval, one-use service-role claim, executor, or independent final receipt.
-import {selectRegisteredCapabilityKey} from './reality-evidence-driven-capability-router-v1.js';
+import {Universe} from './reality-universe-interface-v1.js';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const HASH=/^sha256:[a-f0-9]{64}$/;
 const SHA=/^[a-f0-9]{40}$/;
@@ -306,7 +306,7 @@ export function selectStagedRegisteredCapabilities({routes,operatingLane,graph,
     graph.installation_authorized!==false||graph.production_changed!==false||
     !Array.isArray(graph.jobs)||!Array.isArray(routes.routes))return Object.freeze([]);
  const candidates=routes.routes.filter(r=>
-  selectRegisteredCapabilityKey({key:r.next_registered_handler,registeredActionKeys})!==null&&
+  Universe.selectRegisteredCapabilityKey({key:r.next_registered_handler,registeredActionKeys})!==null&&
   r.handler_dispatched===false&&r.child_execution_authorized===false&&
   r.original_job_completed===false&&r.handler_requires_isolated_service_claim===true&&
   UUID.test(r.plan_id||'')&&WORK.test(r.parent_original_work_id||'')&&

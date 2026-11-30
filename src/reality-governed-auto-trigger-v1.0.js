@@ -5,7 +5,7 @@ import {resolveReliabilityBenchmarkDb}
  from './reality-reliability-db-boundary-v0.1.js';
 import {validUuid} from './reality-private-chat-store-v0.1.js';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
-import {resolveQualifiedCapabilityKey} from './reality-evidence-driven-capability-router-v1.js';
+import {Universe} from './reality-universe-interface-v1.js';
 
 export const GOVERNED_AUTO_TRIGGER_VERSION='reality-governed-auto-trigger-v1.0';
 const WORK=/^work:[a-f0-9]{32}$/;
@@ -373,7 +373,7 @@ export function routeVerifiedFinalLoopResumeTrigger({continuity:c,shiftId,claime
  // Existing installed capability types, not an execution sequence. The
  // exact current qualifier and event select the type; each adapter below
  // independently enforces its own effect/authority contract.
- const selectedCapability=resolveQualifiedCapabilityKey({event:r,handoff:h,
+ const selectedCapability=Universe.resolveQualifiedCapabilityKey({event:r,handoff:h,
   qualifications:qualified,registeredActionKeys:[reviewAction,terminalAction,action]});
  // An exact review route is independently accepted, READ-ONLY review scope.
  // Its trigger is not the maintenance verifier and cannot renew repair budget.

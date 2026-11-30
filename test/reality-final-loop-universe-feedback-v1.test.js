@@ -337,3 +337,27 @@ test('owner time, Chat, workforce, executive and signed worker consume the share
  assert.equal(Universe.projectRealityFinalLoopExecutiveBrief({}).execution_authorized,false);
  assert.throws(()=>Universe.projectRealityEmployeeTimeInquiryContext({ownerId:owner}),/OWNER_ROSTER_NOT_VERIFIED/);
 });
+
+
+test('employee Universe experience uses only same-owner guarded source receipt',async()=>{
+ const {Universe:U}=await import('../src/reality-universe-interface-v1.js');
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,
+  original_job_completed:false,handoffs:[{source_ref:pr307,original_work_id:work,continuity_identity_verified:true,execution_authorized:false,
+   independent_original_outcome_verified:true,universe_return_verified:true,qualifier_digest_verified:true},
+   {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,execution_authorized:false,universe_return_verified:false}]};
+ const x={schema:'reality-final-loop-verified-experience-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
+  source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
+  observation:'ORIGINAL_INDEPENDENTLY_SETTLED',verification_status:'VERIFIED',result:'SUCCESS',expected:true,
+  policy_mutation_authorized:false,capability_improvement_measured:false,execution_authorized:false,production_changed:false};
+ const f=feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:x}]),sharedContinuityGuard:guard});
+ const time={status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_id:owner,owner_scope_verified:true,read_only:true,
+  approved_new_work_by_read:false,shift_started_by_read:false,final_loop_universe_feedback:f,final_loop_shared_continuity_guard:guard};
+ const got=U.projectEmployeeSourceExperience({ownerId:owner,sourceRef:pr307,time});
+ assert.equal(got.verified_source_experiences.length,1);
+ assert.equal(got.verified_source_experiences[0].disposition,'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY');
+ for(const patch of [{owner_id:shift},{final_loop_shared_continuity_guard:{...guard,revision:4}},
+  {final_loop_universe_feedback:{...f,shared_continuity_guard_crosschecked:false}}])
+  assert.equal(U.projectEmployeeSourceExperience({ownerId:owner,sourceRef:pr307,time:{...time,...patch}}).verified_source_experiences.length,0);
+ assert.equal(U.projectEmployeeSourceExperience({ownerId:owner,sourceRef:pr308,time}).verified_source_experiences.length,0);
+});

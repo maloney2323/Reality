@@ -139,7 +139,7 @@ export async function readOwnerTimeHorizonEvidence({
   // optional downstream Final Loop/CEO read. This is the same projection,
   // not a separate store or alternate source of truth.
   if(typeof onCore==='function')onCore(Object.freeze({
-   ok:true,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',
+   ok:true,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_id:ownerId,
    owner_scope_verified:true,read_only:true,checked_at:new Date(now).toISOString(),
    past:past||{status:'PAST_RECEIPTS_NOT_VERIFIED'},
    present:present||{status:'PRESENT_SHIFT_NOT_VERIFIED'},
@@ -512,7 +512,7 @@ export async function readOwnerTimeHorizonEvidence({
   // Each horizon can fail independently; never represent missing evidence as
   // zero jobs, zero receipts, a completed task, or a fresh plan.
   return Object.freeze({
-   ok:true,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',
+   ok:true,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_id:ownerId,
    owner_scope_verified:true,read_only:true,
    checked_at:new Date(now).toISOString(),
    past:past||{status:'PAST_RECEIPTS_NOT_VERIFIED'},

@@ -893,3 +893,12 @@ test('signed event selects one installed evidence-only capability, not a fixed w
  assert.throws(()=>selectClaimedEvidenceCapability({...args,receipt:{...receipt,
   terminal_technical_evidence_only:true,independent_review_only:true}}),/CONFLICTING_EVIDENCE_LANES/);
 });
+
+
+test('signed Final Loop bridge does not discard the qualification and unresolved-state evidence',()=>{
+ const source=readFileSync(new URL('../src/reality-final-loop-signed-worker-bridge-v1.js',import.meta.url),'utf8');
+ assert.match(source,/qualification_verdict:d.qualification_verdict/);
+ assert.match(source,/settlement_disposition:d.settlement_disposition/);
+ assert.match(source,/reexecution_grant_required:true,verified_learning_eligible:false/);
+ assert.match(source,/execution_authorized_by_engine:false,retry_external_effects_authorized:false/);
+});

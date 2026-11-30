@@ -546,7 +546,12 @@ export async function inspectFinalLoopOnExistingSignedWorker({
   decisions:evaluation.decisions.map(d=>({
    original_work_id:d.original_work_id,source_ref:d.source_ref,
    decision:d.decision,next_governed_action:d.next_governed_action,
-   reason:d.reason,transition_committed:false
+   reason:d.reason,transition_committed:false,
+   ...(d.qualification_verdict?{qualification_verdict:d.qualification_verdict}:{}),
+   ...(d.settlement_disposition?{settlement_disposition:d.settlement_disposition,
+    original_obligation_remains_open:true,reconciliation_claim_required:true,
+    reexecution_grant_required:true,verified_learning_eligible:false}:{}),
+   execution_authorized_by_engine:false,retry_external_effects_authorized:false
   })),
   all_originals_independently_settlement_eligible:
    evaluation.all_originals_independently_settlement_eligible,
