@@ -269,4 +269,160 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION public.reality_prepare_claimed_provider_transition_v1(uuid,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_prepare_claimed_provider_transition_v1(uuid,uuid,uuid,uuid,text) TO service_role;
+
+-- One explicit, bounded successor grant. Reuse the existing review ledger.
+-- No initial approval reset, successor registration, dispatch, or settlement.
+-- The authenticated owner may grant one opportunity for the exact same
+-- INTERNAL_DRAFT effect; any later execution must independently reverify
+-- the signed tombstone and consume the grant under a distinct signed claim.
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
+ ADD COLUMN IF NOT EXISTS provider_recovery_grant jsonb,
+ ADD COLUMN IF NOT EXISTS provider_recovery_grant_sha256 text;
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
+ ADD CONSTRAINT provider_recovery_grant_binding_v1 CHECK (
+ (provider_recovery_grant IS NULL AND provider_recovery_grant_sha256 IS NULL)
+ OR ((provider_transition_preparation IS NOT NULL AND
+ provider_transition_preparation->>'archived_post_state'='FENCED_UNCOMMITTED' AND
+ provider_recovery_grant->>'preparation_sha256'=provider_transition_preparation_sha256 AND
+ provider_recovery_grant->>'owner_id'=owner_id::text AND
+ provider_recovery_grant->>'shift_id'=shift_id::text AND
+ provider_recovery_grant->>'original_work_id'=original_work_id AND
+ provider_recovery_grant->>'source_ref'=source_ref AND
+ provider_recovery_grant->>'maximum_successor_attempts'='1' AND
+ provider_recovery_grant->>'execution_authorized'='false' AND
+ provider_recovery_grant->>'initial_approval_preserved'='true' AND
+ provider_recovery_grant_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(
+ pg_catalog.convert_to(provider_recovery_grant::text,'UTF8')),'hex')) IS TRUE));
+CREATE UNIQUE INDEX final_loop_one_provider_recovery_grant_per_original_v1
+ ON reality_internal.shift_continuity_independent_reviews_v1(owner_id,original_work_id)
+ WHERE provider_recovery_grant IS NOT NULL;
+CREATE UNIQUE INDEX final_loop_provider_recovery_owner_request_v1
+ ON reality_internal.shift_continuity_independent_reviews_v1((provider_recovery_grant->>'owner_request_id'))
+ WHERE provider_recovery_grant IS NOT NULL;
+CREATE OR REPLACE FUNCTION reality_internal.preserve_provider_recovery_grant_v1()
+ RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $fn$
+BEGIN
+ IF OLD.provider_recovery_grant IS NOT NULL AND (
+ NEW.provider_recovery_grant IS DISTINCT FROM OLD.provider_recovery_grant OR
+ NEW.provider_recovery_grant_sha256 IS DISTINCT FROM OLD.provider_recovery_grant_sha256)
+ THEN RAISE EXCEPTION 'IMMUTABLE_PROVIDER_RECOVERY_GRANT';END IF;
+ RETURN NEW;
+END $fn$;
+CREATE TRIGGER preserve_provider_recovery_grant_v1 BEFORE UPDATE
+ ON reality_internal.shift_continuity_independent_reviews_v1 FOR EACH ROW
+ EXECUTE FUNCTION reality_internal.preserve_provider_recovery_grant_v1();
+
+CREATE OR REPLACE FUNCTION public.reality_owner_grant_one_provider_successor_v1(
+ p_incident_id uuid,p_preparation_sha256 text,p_owner_request_id uuid,p_intent text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $fn$
+DECLARE v_owner uuid:=auth.uid(); r reality_internal.shift_continuity_independent_reviews_v1%rowtype;
+ b record; sh record; g jsonb; prep jsonb; scope jsonb; witness jsonb; src jsonb;
+ body jsonb; digest text; stamp timestamptz:=pg_catalog.clock_timestamp(); expires timestamptz;
+BEGIN
+ IF v_owner IS NULL OR auth.jwt()->>'role' IS DISTINCT FROM 'authenticated'
+ OR coalesce(auth.jwt()->>'is_anonymous','false')<>'false'
+ OR p_incident_id IS NULL OR p_owner_request_id IS NULL
+ OR p_intent IS DISTINCT FROM 'OWNER_APPROVE_ONE_EXACT_FENCED_PROVIDER_SUCCESSOR'
+ OR coalesce(p_preparation_sha256,'')!~'^sha256:[a-f0-9]{64}$'
+ THEN RAISE EXCEPTION 'PROVIDER_RECOVERY_EXACT_AUTHENTICATED_OWNER_REQUIRED';END IF;
+ SELECT * INTO r FROM reality_internal.shift_continuity_independent_reviews_v1
+ WHERE incident_id=p_incident_id AND owner_id=v_owner FOR UPDATE;
+ IF NOT FOUND OR r.provider_transition_preparation_sha256 IS DISTINCT FROM p_preparation_sha256
+ OR r.provider_transition_preparation IS NULL
+ OR p_preparation_sha256 IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+ pg_catalog.convert_to(r.provider_transition_preparation::text,'UTF8')),'hex')
+ THEN RAISE EXCEPTION 'PROVIDER_RECOVERY_EXACT_PREPARATION_REQUIRED';END IF;
+ -- Repeated owner request reads its existing receipt without new allocation.
+ IF r.provider_recovery_grant IS NOT NULL THEN
+  IF r.provider_recovery_grant->>'owner_request_id' IS DISTINCT FROM p_owner_request_id::text
+  THEN RAISE EXCEPTION 'PROVIDER_RECOVERY_GRANT_ALREADY_ALLOCATED';END IF;
+  RETURN pg_catalog.jsonb_build_object('status','PROVIDER_RECOVERY_GRANT_ALREADY_RECORDED_NO_REPLAY',
+   'grant',r.provider_recovery_grant,'grant_sha256',r.provider_recovery_grant_sha256,
+   'new_grant_allocated',false,'execution_authorized',false,'original_job_completed',false);
+ END IF;
+ prep:=r.provider_transition_preparation;scope:=prep->'provider_scope';
+ IF prep->>'schema' IS DISTINCT FROM 'reality-provider-transition-preparation-v1'
+ OR prep->>'archived_post_state' IS DISTINCT FROM 'FENCED_UNCOMMITTED'
+ OR prep->>'required_transition' IS DISTINCT FROM 'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY'
+ OR prep->>'additional_exact_recovery_authority_required' IS DISTINCT FROM 'true'
+ OR prep->>'decision_evidence_sha256' IS DISTINCT FROM r.provider_decision_evidence_sha256
+ OR prep->>'owner_id' IS DISTINCT FROM v_owner::text OR prep->>'shift_id' IS DISTINCT FROM r.shift_id::text
+ OR prep->>'original_work_id' IS DISTINCT FROM r.original_work_id OR prep->>'source_ref' IS DISTINCT FROM r.source_ref
+ OR prep->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR prep->>'original_obligation_remains_open' IS DISTINCT FROM 'true'
+ OR r.provider_decision_recorded_at IS NULL OR r.provider_decision_recorded_at<stamp-interval '30 minutes'
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 run
+  JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=run.run_id
+  WHERE run.run_id=r.worker_run_id AND run.status='COMPLETED' AND run.finished_at IS NOT NULL
+  AND run.finished_at>=r.provider_decision_recorded_at AND wake.owner_id=v_owner AND wake.shift_id=r.shift_id
+  AND wake.operating_lane='NORMAL_SIGNED_SHIFT')
+ THEN RAISE EXCEPTION 'PROVIDER_RECOVERY_FENCED_SIGNED_REVIEW_REQUIRED';END IF;
+ SELECT s.planned_end_at,w.source_scope INTO sh
+ FROM reality_internal.governed_employee_shifts_v1 s
+ JOIN reality_internal.governed_employee_completion_warrants_v1 w ON w.shift_id=s.shift_id
+ AND w.owner_id=s.owner_id AND w.plan_fingerprint=s.plan_fingerprint
+ WHERE s.shift_id=r.shift_id AND s.owner_id=v_owner AND s.authorized_at IS NOT NULL
+ AND s.closed_at IS NULL AND s.planned_start_at<=stamp AND s.planned_end_at>stamp
+ AND s.status IN ('QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK')
+ AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' FOR UPDATE OF s,w;
+ IF NOT FOUND THEN RAISE EXCEPTION 'PROVIDER_RECOVERY_CURRENT_BUSINESS_WARRANT_REQUIRED';END IF;
+ SELECT x INTO src FROM pg_catalog.jsonb_array_elements(sh.source_scope) x
+ WHERE x->>'source_ref'=r.source_ref AND coalesce(x->>'step_index','')~'^[2-5]$';
+ IF NOT FOUND OR (SELECT count(*) FROM pg_catalog.jsonb_array_elements(sh.source_scope) x
+ WHERE x->>'source_ref'=r.source_ref)<>1
+ THEN RAISE EXCEPTION 'PROVIDER_RECOVERY_EXACT_WARRANT_SOURCE_REQUIRED';END IF;
+ SELECT a.* INTO STRICT b FROM reality_internal.owner_business_original_effect_approvals_v1 a
+ WHERE a.owner_id=v_owner AND a.shift_id=r.shift_id AND a.original_work_id=r.original_work_id AND a.source_ref=r.source_ref
+ AND a.authority_state='PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY' AND a.provider_attempt_scope=scope
+ AND a.effect_type='INTERNAL_DRAFT' AND a.approval_request_id IS NOT NULL AND a.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+ AND a.payload_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(a.effect_payload,'UTF8')),'hex')
+ AND a.provider_reservation_binding->>'provider_key_sha256'=r.provider_review_scope->>'provider_key_sha256'
+ AND scope->>'reservation_receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(a.provider_reservation_binding::text,'UTF8')),'hex')
+ FOR UPDATE;
+ witness:=reality_internal.read_final_loop_connector_source_witness_v1(v_owner,r.shift_id,r.source_ref,(src->>'step_index')::int);
+ IF witness->>'status' IS DISTINCT FROM 'EXACT_CONNECTOR_ORIGINAL_SOURCE_OBSERVED'
+ OR witness->>'original_work_id' IS DISTINCT FROM r.original_work_id
+ OR witness#>>'{source_witness,packet_id}' IS DISTINCT FROM b.packet_id::text
+ OR witness#>>'{source_witness,payload_sha256}' IS DISTINCT FROM b.payload_sha256
+ OR witness#>>'{source_witness,approval_receipt_sha256}' IS DISTINCT FROM b.approval_receipt_sha256
+ OR witness#>>'{source_witness,source_epoch_fingerprint}' IS DISTINCT FROM b.source_epoch_fingerprint
+ OR witness#>>'{source_witness,provider_review_key_sha256}' IS DISTINCT FROM r.provider_review_scope->>'provider_key_sha256'
+ THEN RAISE EXCEPTION 'PROVIDER_RECOVERY_CURRENT_SOURCE_WITNESS_REQUIRED';END IF;
+ g:=public.reality_read_final_loop_shared_continuity_guard_v1(r.shift_id);
+ IF g->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
+ OR g->>'owner_id' IS DISTINCT FROM v_owner::text OR g->>'shift_id' IS DISTINCT FROM r.shift_id::text
+ OR g->>'continuity_root_id' IS DISTINCT FROM b.provider_reservation_binding->>'continuity_root_id'
+ OR g->>'continuity_head_sha256' IS DISTINCT FROM prep->>'continuity_head_sha256'
+ OR g->>'revision' IS DISTINCT FROM prep->>'continuity_revision'
+ OR g->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR (SELECT count(*) FROM pg_catalog.jsonb_array_elements(g->'obligations') o
+ WHERE o->>'source_ref'=r.source_ref AND o->>'original_work_id'=r.original_work_id
+ AND o->>'continuity_identity_verified'='true' AND o->>'source_proof_verified'='true'
+ AND o->>'qualifier_digest_verified'='true' AND o->>'independent_original_outcome_verified'='false'
+ AND o->>'next_qualified_action'='RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY')<>1
+ THEN RAISE EXCEPTION 'PROVIDER_RECOVERY_CURRENT_CONTINUITY_REQUIRED';END IF;
+ expires:=least(sh.planned_end_at,stamp+interval '30 minutes');
+ body:=pg_catalog.jsonb_build_object('schema','reality-bounded-provider-recovery-grant-v1',
+ 'grant_id',pg_catalog.gen_random_uuid(),'owner_request_id',p_owner_request_id,'owner_id',v_owner,
+ 'shift_id',r.shift_id,'original_work_id',r.original_work_id,'source_ref',r.source_ref,
+ 'packet_id',b.packet_id,'initial_approval_receipt_sha256',b.approval_receipt_sha256,
+ 'initial_approval_preserved',true,'preparation_sha256',p_preparation_sha256,
+ 'prior_attempt_nonce',scope->>'attempt_nonce','effect_id',scope->>'effect_id',
+ 'provider_key_sha256',r.provider_review_scope->>'provider_key_sha256',
+ 'payload_sha256',b.payload_sha256,'target_ref',b.target_ref,'effect_type',b.effect_type,
+ 'source_epoch_fingerprint',b.source_epoch_fingerprint,'continuity_head_sha256',prep->>'continuity_head_sha256',
+ 'continuity_revision',prep->'continuity_revision','maximum_successor_attempts',1,
+ 'granted_at',stamp,'expires_at',expires,'successor_claim_required',true,
+ 'fresh_independent_provider_fence_required',true,'execution_authorized',false,'replay_authorized',false,
+ 'new_attempt_reserved',false,'original_job_completed',false,'production_changed',false);
+ digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body::text,'UTF8')),'hex');
+ UPDATE reality_internal.shift_continuity_independent_reviews_v1 SET provider_recovery_grant=body,
+ provider_recovery_grant_sha256=digest WHERE incident_id=r.incident_id AND provider_recovery_grant IS NULL;
+ IF NOT FOUND THEN RAISE EXCEPTION 'PROVIDER_RECOVERY_GRANT_CAS_LOST';END IF;
+ RETURN pg_catalog.jsonb_build_object('status','ONE_EXACT_PROVIDER_RECOVERY_GRANT_RECORDED',
+ 'grant',body,'grant_sha256',digest,'new_grant_allocated',true,'execution_authorized',false,
+ 'original_job_completed',false);
+END $fn$;
+REVOKE ALL ON FUNCTION public.reality_owner_grant_one_provider_successor_v1(uuid,text,uuid,text) FROM PUBLIC,anon,service_role;
+GRANT EXECUTE ON FUNCTION public.reality_owner_grant_one_provider_successor_v1(uuid,text,uuid,text) TO authenticated;
 COMMIT;

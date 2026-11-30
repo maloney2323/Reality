@@ -264,3 +264,47 @@ BEGIN
 END $$;
 RESET ROLE;
 SELECT 'CANONICAL_PROVIDER_DECISION_ARCHIVE_READBACK_NO_AUTHORITY_VERIFIED' AS result;
+
+-- Disposable owner JWT and current source/shift witnesses for the real grant
+-- writer. They do not simulate a live authorization or prove a signature.
+CREATE SCHEMA auth;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+ SELECT nullif(current_setting('fixture.owner',true),'')::uuid $$;
+CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
+ SELECT jsonb_build_object('role','authenticated','is_anonymous',false) $$;
+CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,
+ authorized_at timestamptz,closed_at timestamptz,planned_start_at timestamptz,planned_end_at timestamptz,status text);
+CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,
+ source_scope jsonb,state text,mode text);
+ALTER TABLE reality_internal.owner_business_original_effect_approvals_v1
+ ADD COLUMN packet_id uuid,ADD COLUMN approval_request_id uuid,ADD COLUMN effect_payload text,
+ ADD COLUMN source_epoch_fingerprint text,ADD COLUMN target_ref text;
+-- The previous disposable fixture used arbitrary payload digest. Give the
+-- real grant writer the exact payload digest and recompute ALL of the
+-- upstream evidence using a separate test transaction below, never modify
+-- immutable archives. First exercise rejection of that invalid binding.
+UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp() WHERE run_id=public.fid(8);
+INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES
+ (public.fid(2),public.fid(1),public.fhash('a'),clock_timestamp(),NULL,clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','RUNNING');
+INSERT INTO reality_internal.governed_employee_completion_warrants_v1
+ SELECT public.fid(2),public.fid(1),public.fhash('a'),jsonb_build_array(jsonb_build_object('source_ref',source_ref,'step_index',2)),
+ 'ACTIVE','UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' FROM reality_internal.owner_business_original_effect_approvals_v1;
+CREATE FUNCTION reality_internal.read_final_loop_connector_source_witness_v1(uuid,uuid,text,integer)
+ RETURNS jsonb LANGUAGE sql AS $$SELECT NULL::jsonb$$;
+GRANT USAGE ON SCHEMA auth TO authenticated;
+SELECT set_config('fixture.owner',public.fid(1)::text,false);
+SET ROLE authenticated;
+DO $$
+BEGIN
+ BEGIN
+  PERFORM public.reality_owner_grant_one_provider_successor_v1(public.fid(6),public.fhash('9'),public.fid(55),
+   'OWNER_APPROVE_ONE_EXACT_FENCED_PROVIDER_SUCCESSOR');
+  RAISE EXCEPTION 'TEST_WRONG_PREPARATION_ACCEPTED';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'PROVIDER_RECOVERY_EXACT_PREPARATION_REQUIRED' THEN RAISE;END IF;END;
+END $$;
+RESET ROLE;
+DO $$BEGIN
+ IF EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1 WHERE provider_recovery_grant IS NOT NULL)
+ THEN RAISE EXCEPTION 'INVALID_RECOVERY_GRANT_MINTED';END IF;
+END$$;
+SELECT 'EXACT_OWNER_RECOVERY_GRANT_NEGATIVE_CONTROL_VERIFIED' AS result;
