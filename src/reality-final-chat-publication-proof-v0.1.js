@@ -139,7 +139,7 @@ export async function recordReadOnlyOutputClaimAssessment({
 }
 
 export function assertFinalChatPublicationProof({
- answer,reliability,atomicGoalPublicationEnabled=false,sourceRenderedOperationalRequired=false,
+ answer,reliability,atomicGoalPublicationEnabled=false,sourceRenderedOperationalRequired=false,requireReturnSignalIntegrity=false,
 }={}){
  require(atomicGoalPublicationEnabled===true,
   'CHAT_ATOMIC_GOAL_PUBLICATION_REQUIRED');
@@ -173,6 +173,13 @@ export function assertFinalChatPublicationProof({
   claims.extraction_completeness_verified===false&&claims.semantic_accuracy_independently_verified===false&&
   claims.external_execution_authorized===false,
   'CHAT_FINAL_OUTPUT_CLAIM_RECEIPT_REQUIRED');
+ if(requireReturnSignalIntegrity){
+  const signal=claims.return_signal_integrity;
+  require(signal?.schema==='reality-signal-integrity-receipt-v1'&&
+   signal.source==='MODEL_RELEASED_RESPONSE'&&signal.raw_content_digest===gate.final_answer_hash&&
+   typeof signal.transformation_receipt_id==='string'&&signal.semantic_accuracy_verified===false&&
+   signal.execution_authorized===false,'CHAT_FINAL_RETURN_SIGNAL_PROOF_REQUIRED');
+ }
  const {assessment_hash,ledger_receipt_id,readback_verified,...assessedPayload}=claims;
  require(typeof claims.unsupported_assertion_detected==='boolean'&&
   hashOutputClaimAssessment(assessedPayload)===assessment_hash,

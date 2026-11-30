@@ -141,3 +141,31 @@ test('advisory questions do not require templated operational reports',()=>{
  assert.equal(requiresSourceRenderedOperationalReply('Investigate the interrupted worker review invocations and restore automatic continuation of the existing authorized shift'),true);
  assert.equal(requiresSourceRenderedOperationalReply('Could you explain the shift handoff and run the worker now?'),true);
 });
+
+
+test('last-mile inspection preserves exact released text and rejects mutation or source substitution',async()=>{
+ const {inspectFinalChatSignal,assertFinalChatSignal}=await import('../src/reality-governed-fragmented-signal-cleaner-v0.1.js');
+ const requestId='11111111-1111-4111-8111-111111111111',
+ sourceRef='supabase:reality_chat_messages:22222222-2222-4222-8222-222222222222';
+ const params={message:'Could the outcome be different?',answer:'It could be different.  ',requestId,sourceRef};
+ const receipt=inspectFinalChatSignal({...params,expectedAnswerHash:digest(params.answer)});
+ assert.equal(receipt.prior_verification_hash_matched,true);
+ assert.equal(receipt.output.parent_packet_id,receipt.input.packet_id);
+ assert.equal(receipt.semantic_accuracy_verified,false);
+ assert.equal(receipt.execution_authorized,false);
+ assert.equal(assertFinalChatSignal({...params,receipt}),receipt);
+ assert.throws(()=>inspectFinalChatSignal({...params,answer:params.answer.trim(),expectedAnswerHash:digest(params.answer)}),/CHAT_FINAL_SIGNAL_ANSWER_MISMATCH/);
+ assert.throws(()=>assertFinalChatSignal({...params,message:'Different request',receipt}),/CHAT_FINAL_SIGNAL_LINEAGE_MISMATCH/);
+ assert.throws(()=>assertFinalChatSignal({...params,sourceRef:'supabase:reality_chat_messages:33333333-3333-4333-8333-333333333333',receipt}),/CHAT_FINAL_SIGNAL_LINEAGE_MISMATCH/);
+ assert.equal(inspectFinalChatSignal({...params,replayed:true}).status,'SAVED_REPLY_REINSPECTED');
+});
+test('strict publication requires a final Cleaner receipt in the already verified assessment',async()=>{
+ const {inspectSignalIntegrity}=await import('../src/reality-governed-fragmented-signal-cleaner-v0.1.js');
+ const reliability=mock(),params={answer,reliability,atomicGoalPublicationEnabled:true,requireReturnSignalIntegrity:true};
+ assert.throws(()=>check(params),/CHAT_FINAL_RETURN_SIGNAL_PROOF_REQUIRED/);
+ const assessment=reliability.final_direction_release.output_claim_assessment;
+ assessment.return_signal_integrity=inspectSignalIntegrity({message:answer,source:'MODEL_RELEASED_RESPONSE'});seal(reliability);
+ assert.equal(check(params).final_answer_hash,digest(answer));
+ assessment.return_signal_integrity={...assessment.return_signal_integrity,raw_content_digest:digest('different')};seal(reliability);
+ assert.throws(()=>check(params),/CHAT_FINAL_RETURN_SIGNAL_PROOF_REQUIRED/);
+});

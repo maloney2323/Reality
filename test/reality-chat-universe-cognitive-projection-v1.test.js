@@ -155,8 +155,12 @@ test('canonical Chat lineage records one exact saved pair and never promotes it 
    rows.push({...node,provenance:{...node.provenance,continuity_spine:{
     prior_lineage_hash:node.prior_lineage_hash,transformation_receipt_id:node.transformation_receipt_id}}});
   }}};
+ const {inspectFinalChatSignal}=await import('../src/reality-governed-fragmented-signal-cleaner-v0.1.js');
+ input.finalSignal=inspectFinalChatSignal({message:userText,answer,requestId,sourceRef});
  const result=await recordPublishedConversationSignalLineage(input);
  assert.equal(result.readback_verified,true);assert.equal(rows.length,1);
+ assert.equal(result.final_signal_bound_to_saved_exchange,true);
+ assert.equal(rows[0].payload.final_publication_signal.output.transformation_receipt_id,input.finalSignal.output.transformation_receipt_id);
  assert.equal(rows[0].epistemic_status,'UNVERIFIED');assert.equal(rows[0].payload.external_truth_verified,false);
  assert.equal(rows[0].payload.execution_authorized,false);
  assert.equal((await recordPublishedConversationSignalLineage(input)).status,'CONVERSATIONAL_LINEAGE_ALREADY_RECORDED');

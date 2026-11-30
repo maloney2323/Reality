@@ -43,7 +43,7 @@ import {isPublicResearchRequest,isStandalonePublicResearchCandidate,publishedRef
 import {assertFinalChatPublicationProof,summarizeOutputClaimAssessment,recordReadOnlyOutputClaimAssessment,requiresSourceRenderedOperationalReply}
  from '../../src/reality-final-chat-publication-proof-v0.1.js';
 import {startContinuityRuntime,recordPublishedConversationSignalLineage} from '../../src/reality-continuity-spine-runtime-v0.1.js';
-import {buildGovernedChatSignal} from '../../src/reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {buildGovernedChatSignal,inspectFinalChatSignal} from '../../src/reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {appendAuthenticatedUserGoalCommand,projectAuthoritativeUserGoals,
  compareAuthenticatedGoalSnapshots} from '../../src/reality-authoritative-user-goal-ledger-v0.1.js';
 import {createUniversePostgresPersistence}
@@ -206,12 +206,16 @@ export default async function handler(req,res){
    fail('CHAT_REQUEST_ID_CONTENT_MISMATCH',409);
   if(existing.length){
    const prior=existing.find(x=>x.role==='assistant');
-   if(prior)return res.status(200).json({ok:true,conversation_id:conversationId,
-     answer:prior.text,replayed:true,continuity:{
+   if(prior){
+    const finalSignal=inspectFinalChatSignal({message:text,answer:prior.text,requestId,
+     sourceRef:previouslySavedUser.source_ref,replayed:true});
+    return res.status(200).json({ok:true,conversation_id:conversationId,
+     answer:prior.text,replayed:true,final_signal_integrity:finalSignal,continuity:{
       history_source:'AUTHENTICATED_SUPABASE_RLS',
       current_answer_persisted:true,coverage:history.history_status,
       recovered_messages:history.messages.length,older_messages_may_be_missing:history.older_missing},
      execution:{status:'NOT_EXECUTED',external_actions_authorized:false}});
+   }
    // A user turn durably saved by the fast intake can continue through
    // governed cognition with the SAME request ID, without another insert.
   }
@@ -404,6 +408,12 @@ export default async function handler(req,res){
    });
    governedCognitionMs=Date.now()-quickStart;
    stage='READ_ONLY_CONVERSATION_PUBLICATION';
+   // Every exit, including deterministic continuation acknowledgements,
+   // has one exact final signal after all reasoning/fallback decisions.
+   const finalSignal=inspectFinalChatSignal({message:text,answer:advisory.answer,requestId,
+    sourceRef:recordedUser.source_ref,
+    expectedAnswerHash:advisory.output_claim_assessment?.durable_continuity_receipt_verified===true?
+      advisory.output_claim_assessment.released_answer_hash:null});
    let publication=null;
    try{
     if(isolated)publication=await publishPrivateConversationReply(session,{
@@ -422,7 +432,7 @@ export default async function handler(req,res){
      const exactReadback=await readPrivateChatRequest(session,{conversationId,requestId},{fetchImpl:boundedFetch});
      conversationLineage=await recordPublishedConversationSignalLineage({
       scopedRoot,conversationId,requestId,sourceRef:recordedUser.source_ref,
-      assistantRef:publication.source_ref,userText:text,answer:advisory.answer,exactReadback,
+      assistantRef:publication.source_ref,userText:text,answer:advisory.answer,exactReadback,finalSignal,
       persistence:createUniversePostgresPersistence({...isolated,fetchImpl:boundedFetch})});
     }catch{/* Separate lineage may be unavailable or uncertain; no replay. */}
    }
@@ -430,6 +440,7 @@ export default async function handler(req,res){
    // A failed write is not called saved; the current request remains recoverable.
    return res.status(200).json({ok:true,conversation_id:conversationId,answer:advisory.answer,
     read_only_conversation:true,transient_answer_only:!publication,
+    final_signal_integrity:finalSignal,
     ...(currentHandoff?{work_handoff:currentHandoff}:continuationReply?{work_handoff:advisory.work_handoff}:{}),
     original_request_id:requestId,replayed:false,
     continuity:{history_source:'AUTHENTICATED_SUPABASE_RLS',current_answer_persisted:Boolean(publication),
@@ -848,6 +859,7 @@ export default async function handler(req,res){
    answer,reliability:result?.reliability,
    atomicGoalPublicationEnabled:true,
    sourceRenderedOperationalRequired:requiresSourceRenderedOperationalReply(text),
+   requireReturnSignalIntegrity:true,
   });
   if(result?.reliability?.canonical_epistemic_state?.status!=='PERSISTED_AND_READBACK_VERIFIED'||
      result?.reliability?.readback_verified!==true)
@@ -885,6 +897,8 @@ export default async function handler(req,res){
   // This atomic RPC reads the same conversation/goal revision while inserting
   // the EXACT answer checked by the final Integrity publication decision.
   stage='ATOMIC_ASSISTANT_PUBLICATION';
+  const finalSignal=inspectFinalChatSignal({message:text,answer,requestId,
+   sourceRef:recordedUser.source_ref,expectedAnswerHash:finalPublicationProof.final_answer_hash});
   const publication=await publishPrivateAssistantAtomically(session,{
     conversationId,requestId,text:answer,isolatedDb:isolated,
     // On a recovered fork, keep the *original* independently verified goal
@@ -901,6 +915,7 @@ export default async function handler(req,res){
   if(!check.messages.some(x=>x.role==='assistant'&&x.request_id===requestId&&x.text===answer))
    fail('CHAT_ASSISTANT_DURABILITY_NOT_VERIFIED',503);
   return res.status(200).json({ok:true,conversation_id:conversationId,answer,replayed:false,
+   final_signal_integrity:finalSignal,
    continuity:{history_source:'AUTHENTICATED_SUPABASE_RLS',
     recovered_messages:check.messages.length,coverage:check.history_status,
     older_messages_may_be_missing:check.older_missing,

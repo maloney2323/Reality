@@ -3,7 +3,7 @@ import {
   appendContinuityNode,
   advanceSpine,continuityUuidFromSource,
 } from './reality-continuity-spine-v2.0.js';
-import {inspectSignalIntegrity,createRawSignalPacket,cleanFragmentedSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {inspectSignalIntegrity,createRawSignalPacket,cleanFragmentedSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {createHash} from 'node:crypto';
 import { createUniversePostgresPersistence } from './reality-universe-postgres-persistence-v0.1.js';
 import { orderContinuityHistory } from './reality-continuous-reliability-v0.1.js';
@@ -239,7 +239,7 @@ export async function startContinuityRuntime({
 // transition, external truth promotion, or operational job.
 export async function recordPublishedConversationSignalLineage({
  scopedRoot,conversationId,requestId,sourceRef,assistantRef,userText,answer,
- exactReadback,persistence,observedAt=new Date().toISOString()
+ exactReadback,persistence,finalSignal=null,observedAt=new Date().toISOString()
 }={}){
  const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
  const source=/^supabase:reality_chat_messages:[0-9a-f-]{36}$/i;
@@ -255,7 +255,8 @@ export async function recordPublishedConversationSignalLineage({
     typeof persistence?.reconstruct!=='function'||typeof persistence?.appendEvent!=='function')
   fail();
  const hash=x=>'sha256:'+createHash('sha256').update(JSON.stringify(x)).digest('hex');
- const input=inspectSignalIntegrity({message:userText,source:'AUTHENTICATED_SAVED_USER_MESSAGE',sourceRef,observedAt});
+ if(finalSignal)assertFinalChatSignal({receipt:finalSignal,message:userText,answer,requestId,sourceRef});
+ const input=finalSignal?.input||inspectSignalIntegrity({message:userText,source:'AUTHENTICATED_SAVED_USER_MESSAGE',sourceRef,observedAt});
  const typed=cleanFragmentedSignal({packet:createRawSignalPacket({message:userText,
   source:'AUTHENTICATED_SAVED_USER_MESSAGE',observedAt})}).typed_epistemic_intake;
  const knowledgeCandidates=typed.clauses.filter(c=>c.exact_source_text.length<=1200).slice(0,16).map(c=>({
@@ -263,7 +264,7 @@ export async function recordPublishedConversationSignalLineage({
   exact_source_text:c.exact_source_text,kind:c.kind,modalities:c.epistemic_modalities,
   candidate_relations:c.candidate_relations,epistemic_status:'USER_STATEMENT_INTERPRETATION_CANDIDATE',
   external_truth_verified:false,execution_authorized:false}));
- const output=inspectSignalIntegrity({message:answer,source:'MODEL_RELEASED_RESPONSE',
+ const output=finalSignal?.output||inspectSignalIntegrity({message:answer,source:'MODEL_RELEASED_RESPONSE',
   sourceRef:assistantRef,parentPacketId:input?.packet_id,observedAt});
  if(input?.raw_content_digest!==hash(userText)||output?.raw_content_digest!==hash(answer))fail();
  let spine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:conversationId});
@@ -295,12 +296,15 @@ export async function recordPublishedConversationSignalLineage({
   effectiveTime:observedAt,assertionTime:observedAt,epistemicStatus:'UNVERIFIED',
   payload:{event_type:'AUTHENTICATED_CONVERSATIONAL_SIGNAL_LINEAGE',request_id:requestId,
    user_source_ref:sourceRef,assistant_source_ref:assistantRef,input_signal:input,return_signal:output,
+   final_publication_signal:finalSignal||null,
    knowledge_candidates:knowledgeCandidates,knowledge_candidate_coverage:'BOUNDED_TYPED_USER_SIGNAL_ONLY',
-   inspection_kind:'POST_PUBLICATION_EXACT_SAVED_BYTES_REINSPECTED',
+   inspection_kind:finalSignal?'PREPUBLICATION_SIGNAL_BOUND_TO_EXACT_SAVED_BYTES':'POST_PUBLICATION_EXACT_SAVED_BYTES_REINSPECTED',
    semantic_accuracy_verified:false,external_truth_verified:false,execution_authorized:false},
   provenance:{source:'EXACT_AUTHENTICATED_SAVED_CHAT_READBACK'}});
  await persistence.appendEvent(node);
  const after=await read();
- if(!after.some(e=>matches(e)&&e.lineage_hash===node.lineage_hash))fail();
- return Object.freeze({status:'CONVERSATIONAL_LINEAGE_RECORDED',receipt_id:eventId,readback_verified:true,semantic_accuracy_verified:false});
+ if(!after.some(e=>matches(e)&&e.lineage_hash===node.lineage_hash&&
+   (!finalSignal||e.payload.final_publication_signal?.output?.transformation_receipt_id===finalSignal.output.transformation_receipt_id)))fail();
+ return Object.freeze({status:'CONVERSATIONAL_LINEAGE_RECORDED',receipt_id:eventId,readback_verified:true,
+  final_signal_bound_to_saved_exchange:Boolean(finalSignal),semantic_accuracy_verified:false});
 }

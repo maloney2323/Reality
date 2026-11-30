@@ -207,3 +207,43 @@ export function inspectSignalIntegrity({message,source,sourceRef=null,observedAt
   fragment_count:signal.fragments.length,markers:signal.intake_semantics.markers,
   interpretation_status:'CANDIDATE_NOT_VERIFIED',semantic_accuracy_verified:false,execution_authorized:false});
 }
+
+
+// Last-mile inspection of the exact bytes Chat will publish or replay.
+// This is the existing Cleaner, not a truth verifier or another model call.
+// Bind both sides to the authenticated request; never rewrite approved text.
+export function inspectFinalChatSignal({message,answer,requestId,sourceRef,
+ expectedAnswerHash=null,replayed=false,observedAt=new Date().toISOString()}={}){
+ const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+ if(!uuid.test(requestId||'')||!/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(sourceRef||'')||
+ typeof message!=='string'||!message.trim()||message.length>12000||
+ typeof answer!=='string'||!answer.trim()||answer.length>12000)
+  throw Error('CHAT_FINAL_SIGNAL_SOURCE_REQUIRED');
+ const input=inspectSignalIntegrity({message,source:'AUTHENTICATED_SAVED_USER_MESSAGE',sourceRef,observedAt});
+ const output=inspectSignalIntegrity({message:answer,source:'MODEL_RELEASED_RESPONSE',
+  sourceRef:'chat-request:'+requestId,parentPacketId:input.packet_id,observedAt});
+ const answerHash='sha256:'+hash(answer);
+ if(output.raw_content_digest!==answerHash||(expectedAnswerHash!==null&&expectedAnswerHash!==answerHash))
+  throw Error('CHAT_FINAL_SIGNAL_ANSWER_MISMATCH');
+ return frozen({schema:'reality-final-chat-signal-v1',
+  status:replayed?'SAVED_REPLY_REINSPECTED':'EXACT_OUTGOING_SIGNAL_INSPECTED',
+  request_id:requestId,user_source_ref:sourceRef,input,output,
+  exact_answer_hash:answerHash,prior_verification_hash_matched:expectedAnswerHash!==null,
+  semantic_accuracy_verified:false,execution_authorized:false});
+}
+export function assertFinalChatSignal({receipt,message,answer,requestId,sourceRef}={}){
+ const valid=receipt?.schema==='reality-final-chat-signal-v1'&&
+  ['EXACT_OUTGOING_SIGNAL_INSPECTED','SAVED_REPLY_REINSPECTED'].includes(receipt.status)&&
+  receipt.request_id===requestId&&receipt.user_source_ref===sourceRef&&
+  receipt.input?.source==='AUTHENTICATED_SAVED_USER_MESSAGE'&&receipt.input.source_ref===sourceRef&&
+  receipt.output?.source==='MODEL_RELEASED_RESPONSE'&&receipt.output.source_ref==='chat-request:'+requestId&&
+  receipt.input.raw_content_digest==='sha256:'+hash(message)&&
+  receipt.output.raw_content_digest==='sha256:'+hash(answer)&&
+  receipt.exact_answer_hash===receipt.output.raw_content_digest&&
+  typeof receipt.input.packet_id==='string'&&receipt.output.parent_packet_id===receipt.input.packet_id&&
+  typeof receipt.output.transformation_receipt_id==='string'&&
+  receipt.input.execution_authorized===false&&receipt.output.execution_authorized===false&&
+  receipt.semantic_accuracy_verified===false&&receipt.execution_authorized===false;
+ if(!valid)throw Error('CHAT_FINAL_SIGNAL_LINEAGE_MISMATCH');
+ return receipt;
+}
