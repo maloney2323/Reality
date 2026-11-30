@@ -1860,7 +1860,12 @@ export default async function handler(req,res){
   workerStage='SIGNED_MAINTENANCE_FROZEN_TEST_CAPABILITY_BUILD';
   const signedMaintenanceFrozenTestBuild=
    wakeReceipt.status==='SHIFT_WORKER_PULSE_DURABLY_RECORDED'&&
-   process.env.REALITY_MAINTENANCE_EXECUTOR_CONNECTED==='true'?
+   process.env.REALITY_MAINTENANCE_EXECUTOR_CONNECTED==='true'&&
+   !(process.env.REALITY_FINAL_LOOP_EXACT_RECOVERY_BUILD_ENABLED==='true'&&
+     process.env.REALITY_FINAL_LOOP_PROOF_RECOVERY_ENABLED==='true'&&
+     process.env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_DB_ISOLATED==='true'&&
+     db.project===process.env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF&&
+     db.project!==process.env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF)?
     (async()=>{
      if(strictContinuityCycle)await requireFreshFinalLoopContinuity();
      return await generateOneSignedMaintenanceFrozenTestDraft({

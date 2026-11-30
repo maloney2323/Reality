@@ -150,7 +150,7 @@ async function askFrozenTest({apiKey,model,claim,source,path,fetchImpl}){
  return {...v,model_response_id:d.id};
 }
 export async function generateOneSignedMaintenanceFrozenTestDraft({
- db,env=process.env,shiftId,workerRunId,fetchImpl=fetch,call=shiftRpc
+ db,env=process.env,shiftId,workerRunId,fetchImpl=fetch,call=shiftRpc,exactRecovery=null
 }={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
@@ -159,8 +159,21 @@ export async function generateOneSignedMaintenanceFrozenTestDraft({
  const apiKey=String(env.REALITY_STANDALONE_OPENAI_API_KEY||env.OPENAI_API_KEY||'');
  const model=String(env.REALITY_OPENAI_MODEL||'gpt-4.1-mini');
  if(apiKey.length<20)return hold('FROZEN_TEST_MODEL_PROVIDER_NOT_CONFIGURED');
+ if(exactRecovery!==null&&(
+  env.REALITY_FINAL_LOOP_EXACT_RECOVERY_BUILD_ENABLED!=='true'||
+  env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_DB_ISOLATED!=='true'||
+  db.project!==env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF||
+  db.project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF||
+  exactRecovery.shift_id!==shiftId||!UUID.test(exactRecovery.owner_id||'')||
+  !UUID.test(exactRecovery.maintenance_id||'')||!HASH.test(exactRecovery.contract_id||'')||
+  !HASH.test(exactRecovery.freeze_receipt_sha256||'')||!HASH.test(exactRecovery.diagnostic_receipt_sha256||'')||
+  !/^work:[a-f0-9]{32}$/.test(exactRecovery.original_work_id||'')||!SOURCE.test(exactRecovery.source_ref||'')
+ ))return hold('FROZEN_TEST_EXACT_RECOVERY_SCOPE_UNVERIFIED');
+ // Same existing one-use builder lease. Exact mode never falls back to a
+ // global claim if the selected original is no longer eligible.
  const c=await call(db,'reality_claim_signed_maintenance_frozen_test_draft_v1',{
-  p_shift_id:shiftId,p_worker_run_id:workerRunId,p_release_sha:env.VERCEL_GIT_COMMIT_SHA
+  p_shift_id:shiftId,p_worker_run_id:workerRunId,p_release_sha:env.VERCEL_GIT_COMMIT_SHA,
+  ...(exactRecovery===null?{}:{p_exact_recovery:exactRecovery})
  },{fetchImpl,timeoutMs:6000});
  if(c?.status==='NO_NEW_SIGNED_FROZEN_TEST_DRAFT_READY'&&c.model_invocation_authorized===false)
   return hold(c.status);
@@ -174,6 +187,13 @@ export async function generateOneSignedMaintenanceFrozenTestDraft({
   c.model_invocation_authorized!==true||c.independent_ci_verified!==false||
   c.installation_authorized!==false||c.original_job_completed!==false||c.production_changed!==false)
   fail('FROZEN_TEST_AUTHORITY_LEASE_UNVERIFIED');
+ if(exactRecovery!==null&&(
+  c.owner_id!==exactRecovery.owner_id||c.maintenance_id!==exactRecovery.maintenance_id||
+  c.existing_original_work_id!==exactRecovery.original_work_id||c.source_ref!==exactRecovery.source_ref||
+  c.independent_diagnostic_receipt_sha256!==exactRecovery.diagnostic_receipt_sha256||
+  c.authority_basis!=='SIGNED_EXISTING_WARRANT'||c.action!=='RUN_CASE_SPECIFIC_FROZEN_RED_AND_RECHECK_SOURCE'||
+  c.recovery_contract_id!==exactRecovery.contract_id||c.recovery_freeze_receipt_sha256!==exactRecovery.freeze_receipt_sha256
+ ))fail('FROZEN_TEST_EXACT_RECOVERY_LEASE_MISMATCH');
  let candidate;
  if(c.authority_basis==='SIGNED_EXISTING_WARRANT'&&!hasBoundHistoricalFailureEvidence(c)){
   candidate={state:'INSUFFICIENT_EVIDENCE',
@@ -215,6 +235,8 @@ export async function generateOneSignedMaintenanceFrozenTestDraft({
   out.independent_ci_verified!==false||out.installation_authorized!==false||
   out.original_job_completed!==false||out.production_changed!==false)fail('FROZEN_TEST_DURABLE_RESULT_UNVERIFIED');
  return Object.freeze({...out,source_ref:c.source_ref,action:c.action,
+  ...(exactRecovery===null?{}:{recovery_contract_id:exactRecovery.contract_id,
+   original_work_id:exactRecovery.original_work_id,owner_id:exactRecovery.owner_id,shift_id:shiftId}),
   model_generated:candidate.state==='DRAFT',repair_executed:false,new_shift_started:false,
   next_action:candidate.state==='DRAFT'?'INDEPENDENTLY_QUALIFY_AND_RUN_INERT_FROZEN_TEST_CANDIDATE':'INVESTIGATE_NEW_EVIDENCE_BEFORE_REENTRY'});
 }
