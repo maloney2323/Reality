@@ -237,3 +237,18 @@ test('natural authenticated operational objective selects the existing intent ad
    callRpc:async()=>{throw Error('MUST_NOT_DISPATCH')}}),/CHAT_WORK_EXISTING_SHIFT_EXPLICIT_CONTINUATION_REQUIRED/);
  }
 });
+
+
+test('natural-language signed intent is recoverable by exact read-only source without a network wake',async()=>{
+ const natural={...args,messages:[{...args.messages[0],text:'Please investigate the remaining operational limitations using your existing authorized shift.'}]};
+ let calls=0;
+ const receipt={status:'CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED',
+ owner_id:owner,conversation_id:conversationId,request_id:requestId,source_ref:sourceRef,shift_id:shiftId,
+ intent_recorded:true,wake_enqueued:false,worker_execution_verified:false,execution_authorized:false,
+ installation_authorized:false,original_job_completed:false,production_changed:false,new_shift_started:false};
+ const result=await readSignedExistingShiftWakeStatus({...natural,env,dbFactory:()=>db,
+ callRpc:async(_db,name)=>{calls++;assert.equal(name,'reality_read_existing_chat_maintenance_wake_v1');return receipt}});
+ assert.equal(calls,1);assert.equal(result.intent_recorded,true);assert.equal(result.execution_started,false);
+ await assert.rejects(()=>readSignedExistingShiftWakeStatus({...natural,env,dbFactory:()=>db,
+ callRpc:async()=>({...receipt,owner_id:requestId})}),/CHAT_WORK_EXISTING_SHIFT_READBACK_UNVERIFIED/);
+});

@@ -708,8 +708,8 @@ export async function readSignedExistingShiftWakeStatus({
  env=process.env,dbFactory=shiftDatabase,callRpc=shiftRpc
 }={}){
  const signed=sourceTurn({session,conversationId,requestId,messages});
- if(!isExplicitSignedShiftContinuation(signed.text))
-  fail('CHAT_WORK_EXISTING_SHIFT_NOT_A_CONTINUATION',409);
+ // Readback is not intent classification or permission. The saved owner
+ // source and exact independently persisted intent receipt determine status.
  if(env.VERCEL_ENV!=='preview')
   fail('CHAT_WORK_EXISTING_SHIFT_PREVIEW_ONLY',403);
  const db=dbFactory(env);
@@ -728,6 +728,17 @@ export async function readSignedExistingShiftWakeStatus({
   return Object.freeze({...result,request_id:requestId,
    source_ref:signed.source_ref,wake_enqueued:false,
    worker_execution_verified:false});
+ if(result?.status==='CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED'){
+  if(result.owner_id!==session.user_id||result.conversation_id!==conversationId||
+     result.request_id!==requestId||result.source_ref!==signed.source_ref||
+     !validUuid(result.shift_id)||result.intent_recorded!==true||result.wake_enqueued!==false||
+     result.worker_execution_verified!==false||result.execution_authorized!==false||
+     result.installation_authorized!==false||result.original_job_completed!==false||
+     result.production_changed!==false||result.new_shift_started!==false)
+   fail('CHAT_WORK_EXISTING_SHIFT_READBACK_UNVERIFIED',503);
+  return Object.freeze({...result,capability_id:'governed-existing-shift-continuation',
+    worker_execution_verified:false,execution_started:false});
+ }
  if(result?.status!=='CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED'||
     result.owner_id!==session.user_id||
     result.conversation_id!==conversationId||
