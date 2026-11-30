@@ -25,6 +25,8 @@
  card.id='realityFinalLoopChildApproval';
  card.hidden=true;card.setAttribute('aria-label','Final Loop exact owner review approval');
  const label=node('span','label','REALITY · GOVERNED FINAL LOOP');
+ const dismiss=node('button','reality-final-loop-child-refresh','Dismiss');
+ dismiss.type='button';dismiss.setAttribute('aria-label','Dismiss review decision');
  const title=node('strong','reality-final-loop-child-title',
   'One unfinished original needs an exact review decision');
  const detail=node('p','reality-final-loop-child-detail','');
@@ -40,18 +42,24 @@
  const refresh=node('button','reality-final-loop-child-refresh',
   'Check verified status');
  refresh.type='button';
- actions.append(approve,refresh);
+ actions.append(approve,refresh,dismiss);
  const message=node('p','reality-final-loop-child-message','');
  message.setAttribute('role','status');message.setAttribute('aria-live','polite');
  card.append(label,title,detail,evidence,limits,actions,message);
- // Keep the same approval control outside the transcript, which history reads replace.
- // The composer already resides in the main Chat workspace, including on mobile.
- composer.parentNode.insertBefore(card,composer);
- card.style.flexShrink='0';
- card.style.maxHeight='min(36vh,280px)';
- card.style.overflowY='auto';
+ // Mount only on an explicit conversation request, within the scrollable thread.
+ let opened=false;
+ function mount(){if(opened&&signed()&&!thread.contains(card))thread.append(card);}
+ function hide(){opened=false;card.hidden=true;card.remove();}
+ new MutationObserver(mount).observe(thread,{childList:true});
+ dismiss.addEventListener('click',hide);
+ window.addEventListener('reality:chat-release-requested',hide);
+ window.addEventListener('reality:chat-review-requested',()=>{
+  if(!signed())return;
+  opened=true;showCheck();mount();card.scrollIntoView({block:'nearest'});
+ });
+
  function showCheck(text='Check the exact current review decision after Chat loads.'){
-  card.hidden=false;title.textContent='Reality · review decision';detail.textContent=text;
+  card.hidden=!opened;title.textContent='Reality · review decision';detail.textContent=text;
   evidence.textContent='';limits.textContent='Read-only status check. No work starts until you explicitly approve an exact proposal.';
   approve.hidden=true;approve.disabled=true;message.textContent='';
   refresh.textContent='Check review decision';
@@ -152,7 +160,7 @@
    const p=pending[0];
    const q=recovery(p);
    selected={...p,shift_id:shiftId,recovery:q};
-   card.hidden=false;approve.hidden=false;refresh.textContent='Check verified status';
+   card.hidden=!opened;approve.hidden=false;refresh.textContent='Check verified status';
    title.textContent='Review request for PR #'+p.source_ref.split('/').pop();
    detail.textContent='Original '+p.parent_original_work_id+
     ' remains open. Reality has identified '+p.file_count+
@@ -186,7 +194,7 @@
    }
    approve.disabled=uncertain;
   }catch{
-   card.hidden=false;
+   card.hidden=!opened;
    if(!selected)showCheck('Reality could not independently read your current exact review decision.');
    message.textContent='The exact read failed or timed out. Check again after Chat finishes loading. No action taken.';
    approve.disabled=true;
@@ -252,15 +260,9 @@
  });
  refresh.addEventListener('click',()=>void reload({explicit:true}));
  const auth=new MutationObserver(()=>{
-  if(signed()){if(card.hidden)showCheck();}
-  else{selected=null;uncertain=false;card.hidden=true;approve.disabled=true;}
+  if(!signed()){selected=null;uncertain=false;hide();approve.disabled=true;}
  });
  auth.observe(ready,{attributes:true,attributeFilter:['style']});
- // Do not add another database read to the concurrent Chat startup wave.
- // An explicit read-only check can be repeated after a timeout; POST is never automatic.
- if(signed())showCheck();
- window.addEventListener('pageshow',()=>{if(signed()&&card.hidden)showCheck()});
- document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState==='visible'&&signed()&&card.hidden)showCheck();
- });
+ // Sign-in, page restoration and visibility changes never open an approval card.
+ // The exact review read and the approval remain separate explicit actions.
 })();

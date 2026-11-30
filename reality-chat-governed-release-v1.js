@@ -43,8 +43,15 @@
  const discuss=node('button','reality-final-loop-child-refresh','Ask Reality what happens next');
  discuss.type='button';discuss.hidden=true;
  actions.append(check,approve,discuss);card.append(header,detail,limits,actions,message,evidenceDetails);
- thread.append(card);
- let packet=null,busy=false,uncertain=false,dismissed=false,epoch=0;
+ let packet=null,busy=false,uncertain=false,dismissed=true,epoch=0;
+ function hide(){dismissed=true;card.hidden=true;card.remove();}
+ window.addEventListener('reality:chat-review-requested',hide);
+ window.addEventListener('reality:chat-release-requested',()=>{
+  if(!signed())return;
+  dismissed=false;card.hidden=false;
+  if(!thread.contains(card))thread.append(card);
+  card.scrollIntoView({block:'nearest'});
+ });
  // Keep the visible Chat decision through saved-history rerenders.
  // Never force scroll, open a drawer, or perform a network read on render.
  new MutationObserver(()=>{if(signed()&&!card.hidden&&!thread.contains(card))thread.append(card);})
@@ -147,9 +154,9 @@
   }catch{if(started===epoch)message.textContent='Approval or delivery outcome uncertain. Do not repeat. Check verified status.';}
   finally{busy=false;clear();check.disabled=false;}
  });
- dismiss.addEventListener('click',()=>{dismissed=true;card.hidden=true;});
+ dismiss.addEventListener('click',hide);
  function sync(){
-  if(!signed()){epoch++;clear();card.hidden=true;dismissed=false;discussionSubject=null;discuss.hidden=true;evidenceDetails.hidden=true;evidence.textContent='';receipt.textContent='';message.textContent='';title.textContent='Reality · release qualification';detail.textContent='Check the independently tested release for your existing authorized shift.';check.textContent='Check release qualification';return;}
+  if(!signed()){epoch++;clear();hide();discussionSubject=null;discuss.hidden=true;evidenceDetails.hidden=true;evidence.textContent='';receipt.textContent='';message.textContent='';title.textContent='Reality · release qualification';detail.textContent='Check the independently tested release for your existing authorized shift.';check.textContent='Check release qualification';return;}
   card.hidden=dismissed;
   if(!dismissed&&!thread.contains(card))thread.append(card);
  }

@@ -214,3 +214,19 @@ test('canonical admission binds the actual provider deployment, never an old pin
  const review={...base,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'};
  assert.equal(resolveCanonicalReleaseDeployment(review).REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,base.VERCEL_DEPLOYMENT_ID);
 });
+
+
+test('operational decisions are optional inline conversation tools, never startup cards',()=>{
+ const workspace=readFileSync(new URL('../reality-chat-workspace-v1.js',import.meta.url),'utf8');
+ const release=readFileSync(new URL('../reality-chat-governed-release-v1.js',import.meta.url),'utf8');
+ const review=readFileSync(new URL('../reality-chat-final-loop-child-approval-v1.js',import.meta.url),'utf8');
+ assert.match(workspace,/realityChatInlineDecisions/);
+ assert.match(workspace,/composerControls.append\(decisions\)/);
+ assert.match(release,/dismissed=true,epoch=0/);
+ assert.match(release,/reality:chat-release-requested/);
+ assert.match(review,/reality:chat-review-requested/);
+ for(const ui of [release,review]){
+  assert.match(ui,/card\.remove\(\)/);
+  assert.match(ui,/thread\.append\(card\)/);
+ }
+});
