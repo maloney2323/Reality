@@ -13,6 +13,7 @@ import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapab
  selectCorrectiveCiCapability,resolveQualifiedCapabilityKey,selectRegisteredCapabilityKey}
  from './reality-evidence-driven-capability-router-v1.js';
 import {projectFinalLoopUniverseFeedback} from './reality-final-loop-universe-feedback-v1.js';
+import {projectFinalLoopProviderReviewTransition} from './reality-shift-unified-execution-controller-v1.js';
 import {projectRealityFinalLoopExecutiveBrief} from './reality-final-loop-executive-brief-v1.js';
 import {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGuidance} from './reality-final-loop-owner-time-bridge-v1.js';
 import {projectRealityEmployeeTimeInquiryContext} from './reality-employee-time-inquiry-context-v1.js';
@@ -170,6 +171,7 @@ function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
   execution_authorized:false,capability_improvement_measured:false});
 }
 export const Universe=freeze({
+ projectFinalLoopProviderReviewTransition,
  projectEmployeeSourceExperience,
  boundedRegisteredCapabilityCheckpoint,selectClaimedEvidenceCapability,selectEngineeringDispatchScope,
  selectCorrectiveCiCapability,resolveQualifiedCapabilityKey,selectRegisteredCapabilityKey,

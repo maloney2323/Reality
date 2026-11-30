@@ -607,9 +607,18 @@ export default async function handler(req,res){
       review.provider_outcome_verified===false&&review.execution_authorized===false&&
       review.replay_authorized===false&&review.new_attempt_authorized===false&&
       review.original_job_completed===false&&review.production_changed===false;
-     const status=providerArchived?'SIGNED_PROVIDER_REVIEW_EVIDENCE_ARCHIVED_ORIGINAL_OPEN':
+     const next=review?.provider_decision?.final_loop_transition;
+     const providerRoute=providerArchived&&next?.owner_id===governedWakeScope.owner_id&&
+      next.shift_id===wakeReceipt.shift_id&&next.review_event_id===governedWakeScope.event_id&&
+      next.original_work_id===review.original_work_id&&next.execution_authorized===false&&
+      next.replay_authorized===false&&next.new_attempt_authorized===false&&
+      next.original_job_completed===false&&next.verified_learning_eligible===false&&
+      ['PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED','PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED'].includes(next.status);
+     const status=providerRoute?next.status:
+      providerArchived?'SIGNED_PROVIDER_REVIEW_EVIDENCE_ARCHIVED_ORIGINAL_OPEN':
       verified?'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN':'INDEPENDENT_INVESTIGATION_REVIEW_UNVERIFIED';
-     return {safeResult:status,body:{status,independent_review_only:true,independent_review:review}};
+     return {safeResult:status,body:{status,independent_review_only:true,independent_review:review,
+      ...(providerRoute?{final_loop_next_qualification:next}:{} )}};
     }],
     ['INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY',async()=>{
      workerStage='EXACT_VERIFIED_SUSPENSION_INVESTIGATION';

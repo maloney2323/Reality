@@ -300,6 +300,9 @@ test('existing signed reviewer selects provider readback from typed claim withou
   assert.equal(result.provider_decision.transition_evidence.settlement_disposition,'SETTLEMENT_PENDING_VERIFICATION');
   assert.equal(result.provider_decision.transition_evidence.settlement_receipt_issued,false);
   assert.equal(result.provider_decision.transition_evidence.verified_learning_eligible,false);
+  assert.equal(result.provider_decision.final_loop_transition.next_qualified_action,'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT');
+  assert.equal(result.next_action,'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT');
+  assert.equal(result.provider_decision.final_loop_transition.execution_authorized,false);
   const wrong=await advanceOneShiftContinuityIndependentReview({...args,env:{...env,REALITY_TRANSACTIONAL_PROVIDER_PUBLIC_KEY_PEM:generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'})}});
   assert.equal(wrong.status,'SIGNED_PROVIDER_REVIEW_OBSERVATION_UNAVAILABLE');assert.equal(reads,4);assert.equal(archives,1);
   const missing=await advanceOneShiftContinuityIndependentReview({...args,fetchImpl:async()=>{throw Error('TRANSPORT_DROP')}});
@@ -380,6 +383,12 @@ test('decision qualification uses canonical archive plus fresh independent evide
   assert.equal(t.observed_post_state,'FENCED_UNCOMMITTED');assert.equal(t.atomic_successor_claim_required,true);
   assert.equal(t.recovery_grant_issued,false);assert.equal(t.reexecution_grant_required,true);
   assert.equal(t.verified_learning_eligible,false);
+  assert.equal(result.final_loop_transition.next_qualified_action,'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY');
+  const {Universe}=await import('../src/reality-universe-interface-v1.js');
+  for(const patch of [{attempt_nonce:claim.event_id},{continuity_revision:0},{execution_authorized:true},{observed_post_state:'COMMITTED'},{provider_observation_receipt_sha256s:[t.proof_sha256,t.proof_sha256]}]){
+   const denied=Universe.projectFinalLoopProviderReviewTransition({claim,evidence:{...t,...patch}});
+   assert.equal(denied.status,'PROVIDER_DECISION_UNCERTAIN');assert.equal(denied.execution_authorized,false);assert.equal(denied.verified_learning_eligible,false);
+  }
   const forged=structuredClone(row);forged.provider_observation_evidence.signed_provider_observations[0].envelope.receipt.effect_count=1;
   for(const patch of [{call:async()=>forged},{call:async()=>({...row,continuity_revision:8})},{archiveDigest:providerDigest('wrong archive')}]){
    const blocked=await qualifyClaimedProviderDecision({...args,...patch});assert.equal(blocked.status,'PROVIDER_DECISION_UNCERTAIN');noAuthority(blocked);
