@@ -113,7 +113,7 @@ function futureDiscoveryProjection(value,now){
 // Shared owner-scoped readback for Home and employee inquiry context.
 // This reads existing ledgers; it cannot qualify, approve, create or dispatch work.
 export async function readOwnerTimeHorizonEvidence({
- ownerId,db,call=shiftRpc,now=Date.now(),env=process.env
+ ownerId,db,call=shiftRpc,now=Date.now(),env=process.env,onCore=null
 }={}){
  if(!UUID.test(ownerId||'')||!db||!Number.isFinite(now))
   throw Error('REALITY_TIME_OWNER_READ_INPUT_UNVERIFIED');
@@ -139,6 +139,21 @@ export async function readOwnerTimeHorizonEvidence({
    try{universeAdmissionInventory=validateUniverseAdmissionInventory(checks[3].value,{ownerId});}
    catch{/* Missing or invalid evidence is not a zero backlog. */}
   }
+  // Make the three independent temporal sources available before any
+  // optional downstream Final Loop/CEO read. This is the same projection,
+  // not a separate store or alternate source of truth.
+  if(typeof onCore==='function')onCore(Object.freeze({
+   ok:true,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',
+   owner_scope_verified:true,read_only:true,checked_at:new Date(now).toISOString(),
+   past:past||{status:'PAST_RECEIPTS_NOT_VERIFIED'},
+   present:present||{status:'PRESENT_SHIFT_NOT_VERIFIED'},
+   future:potential||{status:'FUTURE_DISCOVERY_NOT_VERIFIED'},
+   universe_admission_inventory:universeAdmissionInventory,
+   detail_status:'OPTIONAL_FINAL_LOOP_DETAILS_NOT_YET_AVAILABLE',
+   approved_new_work_by_read:false,shift_started_by_read:false,
+   deployment_changed_by_read:false,billing_changed_by_read:false,
+   new_jobs_created_by_read:0,verified_cash_savings_usd:null
+  }));
   // Existing owner-visible Past / Present / Future remains sourced from
   // the original three readbacks. This optional FOURTH read is a strict
   // same-owner, same-active-shift Final Loop proof projection, not a new
@@ -519,6 +534,34 @@ export async function readOwnerTimeHorizonEvidence({
    deployment_changed_by_read:false,billing_changed_by_read:false,
    new_jobs_created_by_read:0,verified_cash_savings_usd:null
   });
+}
+// Chat has one bounded deadline, including all downstream reads. Retain
+// the core projection if optional proof enrichment does not finish in time.
+// The same underlying read calls are shared; no duplicate dashboard fetch.
+export async function readChatOwnerTimeHorizonEvidence({
+ ownerId,db,call=shiftRpc,now=Date.now(),env=process.env,budgetMs=4400
+}={}){
+ if(!Number.isInteger(budgetMs)||budgetMs<10||budgetMs>4500)
+  throw Error('CHAT_TEMPORAL_BUDGET_INVALID');
+ const deadline=Date.now()+budgetMs;
+ const baseRpc=new Set(['reality_read_owner_final_receipts_v1',
+  'reality_read_owner_employee_shifts_v1','reality_read_owner_employee_discovery_v1',
+  'reality_read_owner_universe_admission_inventory_v1']);
+ let core=null,timer;
+ const boundedCall=async(database,rpc,args,options={})=>{
+  const left=deadline-Date.now()-25;
+  if(left<1)throw Error('CHAT_TEMPORAL_DETAIL_BUDGET_EXHAUSTED');
+  return call(database,rpc,args,{...options,
+   timeoutMs:Math.max(1,Math.min(left,options.timeoutMs||8000,
+    baseRpc.has(rpc)?Math.max(1,Math.floor(budgetMs*0.55)):4500))});
+ };
+ try{
+  return await Promise.race([
+   readOwnerTimeHorizonEvidence({ownerId,db,call:boundedCall,now,env,
+    onCore:value=>{core=value}}).catch(()=>core),
+   new Promise(resolve=>{timer=setTimeout(()=>resolve(core),budgetMs)})
+  ]);
+ }finally{clearTimeout(timer)}
 }
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private, no-store');

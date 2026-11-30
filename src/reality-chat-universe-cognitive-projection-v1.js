@@ -40,12 +40,12 @@ export function projectOwnerRealityUniverseForChat({
   status:'DURABLE_CONTINUITY_FETCHED_BY_EXISTING_FULL_RUNTIME',
   verified_history_event_count:null,entries:[]
  }:projectCanonicalContinuityIntoUniverse({
-  history:continuityHistory,rootId,worldlineId,limit:24
+  history:continuityHistory,rootId,worldlineId,limit:48
  });
- const current=currentObservations.filter(providerEvidence).slice(0,76);
- const window=mergeCurrentAndDurableUniverseForCognition({
-  current,durable:durable.entries,limit:90
- });
+ // Reserve room for up to 32 historical events when available. Current
+ // evidence stays first, but cannot crowd the Past out of a full window.
+ const reservedPast=Math.min(32,durable.entries.length);
+ const current=currentObservations.filter(providerEvidence).slice(0,Math.min(76,89-reservedPast));
  const caps=[];
  const seen=new Set();
  for(const entry of current){

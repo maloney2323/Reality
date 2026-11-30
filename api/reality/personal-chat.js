@@ -12,7 +12,7 @@ import {projectUniverseAdmissionObservations}
  from '../../src/reality-evidence-driven-capability-router-v1.js';
 import {projectOwnerRealityUniverseForChat}
  from '../../src/reality-chat-universe-cognitive-projection-v1.js';
-import {readOwnerTimeHorizonEvidence}
+import {readChatOwnerTimeHorizonEvidence}
  from './personal-time-horizon.js';
 import {resolveReliabilityBenchmarkDb} from '../../src/reality-reliability-db-boundary-v0.1.js';
 import {readVerifiedMarketStageForChat}
@@ -310,7 +310,7 @@ export default async function handler(req,res){
      makeOwnerUniverseReadModel({observations:[],continuityHistory:history});
      return history;
     },validate:v=>Array.isArray(v)&&v.length<=1000,fallback:null},
-    {id:'time_horizon',timeoutMs:5000,read:()=>readOwnerTimeHorizonEvidence({ownerId:session.user_id,db:isolated,env:process.env}),
+    {id:'time_horizon',timeoutMs:5000,read:()=>readChatOwnerTimeHorizonEvidence({ownerId:session.user_id,db:isolated,env:process.env}),
      validate:v=>v?.status==='REALITY_OWNER_TIME_HORIZON_READ_ONLY'&&v.owner_scope_verified===true&&v.read_only===true&&v.approved_new_work_by_read===false,
      fallback:null},
     {id:'owner_handoff',read:()=>readOwnerOperationalIncidentChatBriefing({session,db:isolated}),
@@ -360,9 +360,10 @@ export default async function handler(req,res){
       current_operational_self_visibility:selfVisibilityObservations.filter(x=>x.event_kind==='reality_current_verified_operational_self_visibility').slice(0,12).map(x=>x.current_operational_facts),
       current_operational_receipts_take_precedence_over_legacy_audit_or_prior_conversation:true,
      temporal_intelligence:t?{past:t.past,present:t.present,future:t.future,
+      detail_status:t.detail_status||'OPTIONAL_DETAIL_READ_COMPLETED',
       final_loop:t.final_loop_owner,ceo:t.final_loop_owner?.executive||null,
       recovery:t.final_loop_recovery_guidance,universe_feedback:t.final_loop_universe_feedback,
-      expected_outcomes_are_not_verified_facts:true}:null,
+      expected_outcomes_are_not_verified_facts:true}:{status:'UNAVAILABLE_NOT_ABSENCE'},
      active_owner_mission:mission?.user_confirmed===true&&mission.status==='ACTIVE'?{title:mission.title,source_user_message_ref:mission.source_user_message_ref,grants_execution_authority:false}:null,
      owner_operational_incidents:ctx.values.owner_handoff?.items?.slice(0,3)||null,
      owner_incident_evidence_status:ctx.values.owner_handoff?'OWNER_SCOPED_READBACK':'UNAVAILABLE_NOT_ABSENCE',
@@ -481,7 +482,7 @@ export default async function handler(req,res){
    // An unavailable read is UNKNOWN; it never blocks ordinary owner Chat.
    {id:'final_loop_universe',timeoutMs:5000,read:()=>process.env.VERCEL_ENV==='preview'&&
      process.env.REALITY_FINAL_LOOP_UNIVERSE_CHAT_CONTEXT_ENABLED==='true'?
-      readOwnerTimeHorizonEvidence({
+      readChatOwnerTimeHorizonEvidence({
        ownerId:session.user_id,db:isolated,env:process.env
       }):null,
     // Each horizon has its own explicit unknown status. Keep the
@@ -697,6 +698,7 @@ export default async function handler(req,res){
     universe_cognitive_state:ownerUniverse.cognition_context,
     temporal_intelligence:ownerTime?{
      past:ownerTime.past,present:ownerTime.present,future:ownerTime.future,
+     detail_status:ownerTime.detail_status||'OPTIONAL_DETAIL_READ_COMPLETED',
      final_loop:ownerTime.final_loop_owner,ceo:ownerTime.final_loop_owner?.executive||null,
      recovery:ownerTime.final_loop_recovery_guidance,
      engineering:ownerTime.final_loop_governed_engineering,

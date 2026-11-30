@@ -113,7 +113,14 @@ function compileUniverseHandleWindow(input){
   return {handle,summary:summary.slice(0,200),
    event_kind:String(entry?.event_kind||entry?.kind||'UNSPECIFIED').slice(0,100),
    source_ref:String(entry?.source_ref||'').slice(0,240),
-   epistemic_status:String(entry?.epistemic_status||entry?.status||'UNKNOWN').slice(0,100)};
+   epistemic_status:String(entry?.epistemic_status||entry?.epistemic_kind||entry?.status||'UNKNOWN').slice(0,100),
+   source_kind:String(entry?.source_kind||'UNKNOWN').slice(0,120),
+   effective_time:typeof entry?.effective_time==='string'?entry.effective_time.slice(0,48):null,
+   assertion_time:typeof entry?.assertion_time==='string'?entry.assertion_time.slice(0,48):null,
+   temporal_dimension:entry?.event_kind==='owner_independent_original_job_final_receipt'||
+    entry?.source_kind==='ROOT_BOUND_HASH_CHAIN_VERIFIED_READ_MODEL'?'PAST':
+    entry?.event_kind==='owner_universe_admission_inventory_observed'?'FUTURE_CANDIDATES':
+    'CURRENT_PROJECTION_OR_UNCLASSIFIED'};
  });
  delete input.system_context.universe_context_entries;
  input.system_context.universe_access={
