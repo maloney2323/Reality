@@ -390,3 +390,155 @@ BEGIN
 END $$;
 RESET ROLE;
 SELECT 'PROVIDER_TERMINAL_NEGATIVE_CONTROLS_VERIFIED' AS result;
+
+-- Positive atomic settlement on a SECOND disposable original. The provider
+-- envelopes here are synthetic database contract witnesses; real signature
+-- verification is exercised separately against the transactional host in Node.
+CREATE TABLE public.universe_events(event_id uuid PRIMARY KEY,event_kind text,entity_type text,entity_id uuid,
+ continuity_root_id uuid,worldline_id uuid,parent_event_id uuid,effective_time timestamptz,assertion_time timestamptz,
+ epistemic_status text,payload jsonb,evidence_refs jsonb,provenance jsonb,content_hash text,lineage_hash text);
+CREATE FUNCTION public.reality_continuity_canonical_json_v1(jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $$SELECT $1::text$$;
+CREATE TABLE reality_internal.governed_employee_original_claims_v1(
+ owner_id uuid,shift_id uuid,original_work_id text,source_ref text,source_event_id uuid,source_proof_sha256 text,
+ phase text,independent_receipt_event_id uuid,updated_at timestamptz,PRIMARY KEY(shift_id,original_work_id));
+CREATE TABLE reality_internal.final_loop_transition_receipts_v1(
+ shift_id uuid,owner_id uuid,original_work_id text,source_ref text,plan_fingerprint text,frozen_shift_scope_sha256 text,
+ continuity_root_id uuid,continuity_head_sha256 text,expected_revision bigint,worker_run_id uuid,decision text,reason_code text,receipt_sha256 text UNIQUE);
+CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
+ shift_id uuid,owner_id uuid,original_work_id text,continuity_head_sha256 text,continuity_revision bigint,state text,updated_at timestamptz);
+ALTER TABLE reality_internal.owner_business_original_effect_approvals_v1 ADD COLUMN approved_at timestamptz;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN observed_at timestamptz;
+CREATE TABLE reality_internal.provider_terminal_fixture_control(force_readback_failure boolean);
+INSERT INTO reality_internal.provider_terminal_fixture_control VALUES(false);
+CREATE FUNCTION public.reality_read_current_final_loop_proof_envelope_v1(uuid)
+ RETURNS jsonb LANGUAGE sql AS $$
+ SELECT jsonb_build_object('continuity_head_sha256','sha256:'||u.lineage_hash,
+ 'revision',(SELECT count(*)+1 FROM reality_internal.final_loop_transition_receipts_v1 t WHERE t.shift_id=$1)+6+
+ (SELECT CASE WHEN force_readback_failure THEN 1 ELSE 0 END FROM reality_internal.provider_terminal_fixture_control))
+ FROM public.universe_events u WHERE u.payload->>'shift_id'=$1::text ORDER BY u.assertion_time DESC,u.event_id DESC LIMIT 1
+ $$;
+CREATE OR REPLACE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(p_shift_id uuid)
+ RETURNS jsonb LANGUAGE sql AS $$
+ SELECT jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',e.owner_id,'shift_id',e.shift_id,
+ 'continuity_head_sha256',e.continuity_head_sha256,'continuity_root_id',public.fid(166),'revision',e.continuity_revision,
+ 'frozen_shift_scope_sha256',public.fhash('9'),'execution_authorized',false,
+ 'obligations',jsonb_build_array(jsonb_build_object('original_work_id',e.original_work_id,'source_ref',e.source_ref,
+ 'continuity_identity_verified',true,'source_proof_verified',true,'qualifier_digest_verified',true,
+ 'qualifier_receipt_sha256',public.fhash('8'),'independent_original_outcome_verified',false,
+ 'next_qualified_action','RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY')))
+ FROM reality_internal.final_loop_resume_events_v1 e WHERE e.shift_id=p_shift_id
+ $$;
+GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+GRANT SELECT,INSERT,UPDATE ON public.universe_events TO service_role;
+SET ROLE service_role;
+DO $$
+DECLARE scope jsonb; binding jsonb; s jsonb; evidence jsonb; observations jsonb; fresh jsonb; archive jsonb; decision jsonb; prep jsonb;
+ ct jsonb; goal_payload jsonb; result jsonb; readback jsonb; stamp timestamptz; iso text; work text:='work:'||repeat('c',32);
+ source text:='connector:isolated-transactional:'||public.fid(103); head text:=public.fhash('f');
+BEGIN
+ stamp:=clock_timestamp();iso:=to_char(stamp AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+ scope:=jsonb_build_object('provider_id','isolated-transactional','owner_id',public.fid(101),'shift_id',public.fid(102),
+ 'original_work_id',work,'effect_id',public.fid(103),'attempt_nonce',public.fid(104),
+ 'payload_sha256','sha256:'||encode(sha256(convert_to('one frozen committed draft','UTF8')),'hex'));
+ binding:=jsonb_build_object('schema','reality-canonical-provider-reservation-v1','provider_key_sha256',public.fhash('d'),
+ 'publisher_worker_run_id',public.fid(105),'release_sha',repeat('a',40),'attempt_nonce',scope->>'attempt_nonce',
+ 'effect_id',scope->>'effect_id','payload_sha256',scope->>'payload_sha256','continuity_root_id',public.fid(166));
+ scope:=scope||jsonb_build_object('reservation_receipt_sha256','sha256:'||encode(sha256(convert_to(binding::text,'UTF8')),'hex'));
+ s:=jsonb_build_object('schema','reality-canonical-provider-review-scope-v1','provider_scope',scope,'publisher_worker_run_id',public.fid(105),
+ 'provider_key_sha256',public.fhash('d'),'continuity_revision',7,'release_sha',repeat('a',40),
+ 'continuity_head_sha256',head,'investigation_worker_run_id',public.fid(112));
+ INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(public.fid(102),public.fid(101),public.fhash('a'),
+ stamp-interval '1 minute',NULL,stamp-interval '1 minute',stamp+interval '1 hour','RUNNING');
+ INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(public.fid(102),public.fid(101),public.fhash('a'),
+ jsonb_build_array(jsonb_build_object('source_ref',source,'step_index',2)),'ACTIVE','UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS');
+ INSERT INTO reality_internal.owner_business_original_effect_approvals_v1(owner_id,shift_id,original_work_id,source_ref,authority_state,
+ reserved_worker_run_id,payload_sha256,approval_receipt_sha256,reserved_at,registered_execution_adapter,job_class,effect_type,
+ provider_attempt_scope,provider_reservation_binding,packet_id,approval_request_id,effect_payload,source_epoch_fingerprint,target_ref,approved_at)
+ VALUES(public.fid(101),public.fid(102),work,source,'PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY',public.fid(105),
+ scope->>'payload_sha256',public.fhash('a'),stamp,'reality_transactional_v1','benchmark','INTERNAL_DRAFT',scope,binding,
+ public.fid(156),public.fid(157),'one frozen committed draft',repeat('a',64),'isolated-target',stamp);
+ INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(incident_id,owner_id,shift_id,phase,investigation_receipt_sha256,source_evidence)
+ VALUES(public.fid(106),public.fid(101),public.fid(102),'INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF',public.fhash('e'),jsonb_build_object('provider_review_scope',s));
+ INSERT INTO reality_internal.shift_continuity_independent_reviews_v1(incident_id,owner_id,shift_id,claim_id,worker_run_id,source_ref,
+ investigation_receipt_sha256,claimed_at,status,original_work_id,continuity_head_sha256,review_event_id,provider_review_scope)
+ VALUES(public.fid(106),public.fid(101),public.fid(102),public.fid(107),public.fid(108),source,public.fhash('e'),stamp,
+ 'REVIEW_CLAIMED',work,head,public.fid(109),s);
+ INSERT INTO reality_internal.final_loop_resume_events_v1(event_id,owner_id,shift_id,original_work_id,source_ref,continuity_head_sha256,state,
+ signal_kind,governed_wake_worker_run_id,source_receipt_sha256,continuity_revision,previous_receipt_sha256,release_continuation_claim_id,signal_next_action,governed_wake_queued_at)
+ VALUES(public.fid(109),public.fid(101),public.fid(102),work,source,head,'SHADOW_PENDING','VERIFIED_INVESTIGATION_REVIEW',public.fid(108),
+ public.fhash('e'),7,scope->>'reservation_receipt_sha256',public.fid(113),'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',stamp);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(public.fid(105),'FAILED',stamp-interval '1 second',stamp-interval '2 seconds'),
+ (public.fid(108),'STARTED',NULL,stamp);
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(public.fid(118),'preview-governed-employee-shift-worker',NULL,
+ stamp+interval '3 minutes',stamp-interval '1 second');
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id,owner_id,shift_id,running_release_sha,operating_lane,worker_lease_id,release_claim_id)
+ VALUES(public.fid(105),public.fid(101),public.fid(102),repeat('a',40),'NORMAL_SIGNED_SHIFT',public.fid(115),public.fid(114)),
+ (public.fid(108),public.fid(101),public.fid(102),repeat('a',40),'NORMAL_SIGNED_SHIFT',public.fid(118),public.fid(113));
+ INSERT INTO reality_internal.final_loop_resume_conditions_v1 VALUES(public.fid(102),public.fid(101),work,head,7,'SUSPENDED',stamp);
+ ct:=jsonb_build_object('schema','reality-provider-original-acceptance-v1','acceptance_kind','EXACT_REGISTERED_DRAFT_COMMIT',
+ 'effect_type','INTERNAL_DRAFT','target_ref','isolated-target','provider_id',scope->>'provider_id','effect_id',scope->>'effect_id',
+ 'payload_sha256',scope->>'payload_sha256','required_state','COMMITTED','required_effect_count',1);
+ goal_payload:=jsonb_build_object('principal_id',public.fid(101),'original_work_id',work,'source_ref',source,'provider_acceptance_contract',ct,
+ 'acceptance_contract_sha256','sha256:'||encode(sha256(convert_to(public.reality_continuity_canonical_json_v1(ct),'UTF8')),'hex'));
+ INSERT INTO public.universe_events VALUES(public.fid(170),'WORK','fixture_goal',public.fid(170),public.fid(171),public.fid(172),NULL,
+ stamp-interval '1 minute',stamp-interval '1 minute','VERIFIED',goal_payload,'[]','{}',
+ encode(sha256(convert_to(public.reality_continuity_canonical_json_v1(goal_payload),'UTF8')),'hex'),repeat('2',64));
+ INSERT INTO public.universe_events VALUES(public.fid(169),'WORK','fixture_shift_tail',public.fid(169),public.fid(166),public.fid(167),NULL,
+ stamp-interval '1 second',stamp-interval '1 second','VERIFIED',jsonb_build_object('owner_id',public.fid(101),'shift_id',public.fid(102)),
+ '[]','{}',repeat('3',64),repeat('f',64));
+ INSERT INTO reality_internal.governed_employee_original_claims_v1 VALUES(public.fid(101),public.fid(102),work,source,public.fid(170),
+ public.fhash('7'),'PROVIDER_OUTCOME_RECONCILIATION_REQUIRED',NULL,stamp);
+ SELECT jsonb_agg(jsonb_build_object('challenge',public.fid(n),'verified_at',iso,'envelope',jsonb_build_object('receipt',scope||
+ jsonb_build_object('schema','reality-provider-attempt-observation-v1','challenge',public.fid(n),'state','COMMITTED','effect_count',1,
+ 'sequence',1,'committed_attempt_nonce',scope->>'attempt_nonce','observed_at',iso),'signature',repeat('A',86)||'==')) ORDER BY n)
+ INTO observations FROM generate_series(120,121) n;
+ evidence:=jsonb_build_object('schema','reality-archived-provider-review-evidence-v1','provider_scope',scope,
+ 'publisher_worker_run_id',public.fid(105),'review_worker_run_id',public.fid(108),'investigation_receipt_sha256',public.fhash('e'),
+ 'provider_key_sha256',public.fhash('d'),'signed_provider_observations',observations,'provider_observation_receipt_sha256s',jsonb_build_array(public.fhash('a'),public.fhash('b')));
+ archive:=public.reality_record_claimed_provider_review_evidence_v1(public.fid(106),public.fid(107),public.fid(108),public.fid(109),evidence);
+ SELECT jsonb_agg(jsonb_build_object('challenge',public.fid(n),'verified_at',iso,'envelope',jsonb_build_object('receipt',scope||
+ jsonb_build_object('schema','reality-provider-attempt-observation-v1','challenge',public.fid(n),'state','COMMITTED','effect_count',1,
+ 'sequence',1,'committed_attempt_nonce',scope->>'attempt_nonce','observed_at',iso),'signature',repeat('A',86)||'==')) ORDER BY n)
+ INTO fresh FROM generate_series(130,131) n;
+ decision:=public.reality_record_claimed_provider_decision_evidence_v1(public.fid(106),public.fid(107),public.fid(108),public.fid(109),
+ archive->>'provider_observation_evidence_sha256',fresh,jsonb_build_array(public.fhash('c'),public.fhash('d')));
+ prep:=public.reality_prepare_claimed_provider_transition_v1(public.fid(106),public.fid(107),public.fid(108),public.fid(109),
+ decision->>'provider_decision_evidence_sha256');
+ -- Wrong canonical return revision must roll back every write, not just
+ -- mark the worker failed after an outcome or receipt already committed.
+ BEGIN
+  UPDATE reality_internal.provider_terminal_fixture_control SET force_readback_failure=true;
+  PERFORM public.reality_settle_claimed_provider_original_v1(public.fid(106),public.fid(107),public.fid(108),public.fid(109),prep->>'preparation_sha256');
+  RAISE EXCEPTION 'TEST_BAD_RETURN_ACCEPTED';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'PROVIDER_SETTLEMENT_ATOMIC_RETURN_CAS_FAILED' THEN RAISE;END IF;END;
+ IF EXISTS(SELECT 1 FROM reality_internal.final_loop_transition_receipts_v1 WHERE shift_id=public.fid(102))
+ OR EXISTS(SELECT 1 FROM public.universe_events WHERE event_kind='OUTCOME')
+ OR EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1 WHERE incident_id=public.fid(106) AND provider_original_settlement IS NOT NULL)
+ THEN RAISE EXCEPTION 'PROVIDER_SETTLEMENT_ROLLBACK_NOT_ATOMIC';END IF;
+ result:=public.reality_settle_claimed_provider_original_v1(public.fid(106),public.fid(107),public.fid(108),public.fid(109),prep->>'preparation_sha256');
+ IF result->>'status' IS DISTINCT FROM 'PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK'
+ OR result->>'revision' IS DISTINCT FROM '8' OR result->>'original_job_completed' IS DISTINCT FROM 'false'
+ OR result->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR reality_internal.read_provider_neutral_original_settlement_v1(public.fid(101),public.fid(102),source) IS NOT NULL
+ THEN RAISE EXCEPTION 'PROVIDER_SETTLEMENT_BEFORE_VERIFIER_ACK_INVALID %',result;END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp() WHERE run_id=public.fid(108);
+ readback:=reality_internal.read_provider_neutral_original_settlement_v1(public.fid(101),public.fid(102),source);
+ IF readback->>'status' IS DISTINCT FROM 'INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK'
+ OR readback->>'receipt_sha256' IS DISTINCT FROM result->>'settlement_sha256'
+ OR readback#>>'{receipt,universe_event_id}' IS DISTINCT FROM result->>'universe_event_id'
+ OR readback#>>'{verified_experience,source_outcome_event_id}' IS DISTINCT FROM result->>'universe_event_id'
+ OR readback->>'original_job_completed' IS DISTINCT FROM 'true'
+ OR reality_internal.read_provider_neutral_original_settlement_v1(public.fid(99),public.fid(102),source) IS NOT NULL
+ THEN RAISE EXCEPTION 'PROVIDER_SETTLEMENT_INDEPENDENT_READBACK_INVALID %',readback;END IF;
+ IF public.reality_settle_claimed_provider_original_v1(public.fid(106),public.fid(107),public.fid(108),public.fid(109),prep->>'preparation_sha256')->>'status'
+ IS DISTINCT FROM 'PROVIDER_ORIGINAL_ALREADY_RECORDED_READBACK_REQUIRED'
+ OR (SELECT count(*) FROM public.universe_events WHERE event_kind='OUTCOME')<>1
+ OR (SELECT count(*) FROM reality_internal.final_loop_transition_receipts_v1 WHERE shift_id=public.fid(102))<>1
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 WHERE shift_id=public.fid(102) AND continuity_revision=8
+ AND continuity_head_sha256=result->>'continuity_head_sha256')
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_business_original_effect_approvals_v1 WHERE owner_id=public.fid(101)
+ AND authority_state='PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY' AND provider_attempt_scope=scope)
+ THEN RAISE EXCEPTION 'PROVIDER_SETTLEMENT_REPLAY_OR_AUTHORITY_REGRESSION';END IF;
+END $$;
+RESET ROLE;
+SELECT 'PROVIDER_SETTLEMENT_ATOMIC_RETURN_AND_INDEPENDENT_READBACK_VERIFIED' AS result;
