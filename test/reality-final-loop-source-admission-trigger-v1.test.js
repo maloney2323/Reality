@@ -121,3 +121,20 @@ test('admitted original uses the existing packet adapter and independently reads
  const second=await returnOriginal(opts);assert.equal(second.next_governed_action,'AWAIT_EXISTING_EXACT_OWNER_APPROVAL');assert.equal(prepared,1);
  assert.equal(names.filter(n=>n==='reality_prepare_final_loop_child_approval_v1').length,1);
 });
+
+
+test('combined broker retains original-specific recovery return and all parent continuation proofs',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const broker=await readFile(new URL('../sql/reality-final-loop-source-admission-broker-v1.sql',import.meta.url),'utf8');
+ const scope=await readFile(new URL('../sql/reality-final-loop-source-admission-release-scope-v1.sql',import.meta.url),'utf8');
+ assert.match(broker,/ev\.parent_continuation_stage IN \('INTEGRATE_PREPARE','PUBLISH','VERIFY','RETURN'\)/);
+ assert.match(broker,/ev\.parent_continuation_stage IS NULL AND \(\(ev\.signal_kind/);
+ assert.match(broker,/PARENT_CONTINUATION_CLAIM_PROOF_UNVERIFIED/);
+ assert.match(broker,/stage_final_loop_verified_review_return_v1\(NEW\.run_id\)/);
+ assert.match(broker,/read_final_loop_release_successor_scope_v1\(a\.claim_id\) IS NOT NULL/);
+ assert.match(broker,/finite business warrant cannot fall through/);
+ assert.match(scope,/IF business_review THEN/);
+ assert.match(scope,/independent_goal_acceptance_verified'='true'/);
+ assert.match(scope,/owner_approval_claim_window_current'='true'/);
+ assert.match(scope,/canonical_review_handoff'->>'execution_authorized'='false'/);
+});

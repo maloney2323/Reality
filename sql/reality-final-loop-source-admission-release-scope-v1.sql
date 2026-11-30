@@ -2,7 +2,7 @@
 CREATE OR REPLACE FUNCTION reality_internal.canonical_worker_release_scope_current_v1(
  p_owner_id uuid,p_shift_id uuid,p_scheduled_alias text,p_scope jsonb
 ) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
-DECLARE g jsonb; p jsonb; s jsonb; n int;
+DECLARE g jsonb; p jsonb; s jsonb; n int; business_review boolean:=false; accepted jsonb;
  admission boolean:=coalesce(p_scope->>'capability_key'='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',false);
 BEGIN
  IF current_user<>'service_role' OR p_owner_id IS NULL OR p_shift_id IS NULL
@@ -51,8 +51,29 @@ BEGIN
    AND sh.planned_start_at<=pg_catalog.clock_timestamp()
    AND sh.planned_end_at>pg_catalog.clock_timestamp()
    AND sh.status IN('RUNNING','QUEUED','AWAITING_EXACT_ORIGINAL_WORK')
-   AND w.state='ACTIVE' AND w.mode=CASE WHEN admission THEN 'UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' ELSE 'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS' END)
+   AND w.state='ACTIVE' AND (CASE WHEN admission THEN w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS'
+    ELSE w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+     OR (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' AND p_scope->>'capability_key'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM') END)
+   AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) z WHERE z->>'source_ref'=p_scope->>'source_ref'))
  THEN RETURN false; END IF;
+ SELECT EXISTS(SELECT 1 FROM reality_internal.governed_employee_completion_warrants_v1 w
+  WHERE w.owner_id=p_owner_id AND w.shift_id=p_shift_id AND w.plan_fingerprint=p_scope->>'plan_fingerprint'
+   AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS') AND NOT admission INTO business_review;
+ IF business_review THEN
+  accepted:=reality_internal.read_final_loop_child_approval_preflight_v1(p_shift_id);
+  IF accepted->>'status' IS DISTINCT FROM 'FINAL_LOOP_CHILD_GOAL_ACCEPTANCE_PREFLIGHT_READ_ONLY'
+   OR accepted->>'owner_id' IS DISTINCT FROM p_owner_id::text OR accepted->>'shift_id' IS DISTINCT FROM p_shift_id::text
+   OR accepted->>'plan_fingerprint' IS DISTINCT FROM p_scope->>'plan_fingerprint'
+   OR accepted->>'execution_authorized' IS DISTINCT FROM 'false'
+   OR pg_catalog.jsonb_typeof(accepted->'plans') IS DISTINCT FROM 'array' THEN RETURN false;END IF;
+  SELECT count(*) INTO n FROM pg_catalog.jsonb_array_elements(accepted->'plans') a
+   WHERE a->>'parent_original_work_id'=p_scope->>'original_work_id' AND a->>'source_ref'=p_scope->>'source_ref'
+    AND a->>'independent_goal_acceptance_verified'='true' AND a->>'owner_approval_claim_window_current'='true'
+    AND a->'canonical_review_handoff'->>'owner_approval_receipt_sha256'~'^sha256:[a-f0-9]{64}$'
+    AND a->'canonical_review_handoff'->>'effect_type'='READ_ONLY_INTERNAL_PR_REVIEW'
+    AND a->'canonical_review_handoff'->>'execution_authorized'='false';
+  IF n<>1 THEN RETURN false;END IF;
+ END IF;
  g:=public.reality_read_final_loop_shared_continuity_guard_v1(p_shift_id);
  p:=public.reality_read_current_final_loop_proof_envelope_v1(p_shift_id);
  IF g->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'

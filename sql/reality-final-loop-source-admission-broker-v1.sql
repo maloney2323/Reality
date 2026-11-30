@@ -73,7 +73,16 @@ BEGIN
        ON x.shift_id=s.shift_id AND x.owner_id=s.owner_id AND x.plan_fingerprint=s.plan_fingerprint
      WHERE s.closed_at IS NULL AND s.authorized_at IS NOT NULL
        AND s.status IN ('QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK')
-       AND s.planned_start_at<=now_at AND s.planned_end_at='infinity'::timestamptz
+       AND s.planned_start_at<=now_at AND s.planned_end_at>now_at
+       AND (s.planned_end_at='infinity'::timestamptz OR (x.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' AND EXISTS(
+        SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+        WHERE a.owner_id=s.owner_id AND a.shift_id=s.shift_id AND a.state='CLAIMED_ONCE'
+         AND a.capability_key='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'
+         AND a.runtime_scope->>'plan_fingerprint'=s.plan_fingerprint
+         AND a.provider_alias_observed_at>=a.claimed_at
+         AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+         AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+          WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>a.provider_alias_observed_at))))
        AND x.state='ACTIVE')<>1 THEN RETURN NULL; END IF;
  SELECT x.* INTO w FROM reality_internal.governed_employee_completion_warrants_v1 x
  JOIN reality_internal.governed_employee_shifts_v1 s
@@ -81,7 +90,16 @@ BEGIN
  WHERE (p_shift_id IS NULL OR x.shift_id=p_shift_id)
   AND s.closed_at IS NULL AND s.authorized_at IS NOT NULL
   AND s.status IN ('QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK')
-  AND s.planned_start_at<=now_at AND s.planned_end_at='infinity'::timestamptz
+  AND s.planned_start_at<=now_at AND s.planned_end_at>now_at
+  AND (s.planned_end_at='infinity'::timestamptz OR (x.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' AND EXISTS(
+   SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+   WHERE a.owner_id=s.owner_id AND a.shift_id=s.shift_id AND a.state='CLAIMED_ONCE'
+    AND a.capability_key='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'
+    AND a.runtime_scope->>'plan_fingerprint'=s.plan_fingerprint
+    AND a.provider_alias_observed_at>=a.claimed_at
+    AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+     WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>a.provider_alias_observed_at))))
   AND x.state='ACTIVE' AND x.mode IN ('UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS',
    'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS')
   AND x.plan_fingerprint ~ '^sha256:[a-f0-9]{64}$'
@@ -102,11 +120,17 @@ BEGIN
  AND a.runtime_scope->>'runtime_database_project_ref'='hvkfreoagbrphwghjajw'
  AND a.runtime_scope->>'child_execution_enabled'='false'
  AND a.runtime_scope->>'parent_delivery_enabled'='false'
+ AND a.runtime_scope->>'plan_fingerprint'=w.plan_fingerprint
+ AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+  WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>a.provider_alias_observed_at)
  ORDER BY a.provider_alias_observed_at DESC LIMIT 1;
  IF FOUND THEN
   review_release:=true;
   target:='https://'||'reality-signed-worker-maloney2323-5310s-projects.vercel.app'||'/api/reality/governed-employee-shift-worker';
  ELSE
+ -- A finite business warrant cannot fall through to the generic legacy wake.
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 sh
+  WHERE sh.shift_id=w.shift_id AND sh.planned_end_at<>'infinity'::timestamptz) THEN RETURN NULL;END IF;
  -- Legacy releases still require their existing Vault pin and completed witness.
  SELECT max(decrypted_secret) FILTER(WHERE name='reality_final_loop_canonical_worker_url_v1'),
         max(decrypted_secret) FILTER(WHERE name='reality_final_loop_canonical_worker_release_sha_v1')
@@ -204,15 +228,15 @@ BEGIN
        ev.source_ref,ev.continuity_head_sha256,ev.continuity_revision) @>
        pg_catalog.jsonb_build_object('investigation_receipt_sha256',ev.source_receipt_sha256,'reservation_receipt_sha256',ev.previous_receipt_sha256,
         'execution_authorized',false,'new_attempt_authorized',false,'replay_authorized',false))
-    OR (ev.parent_continuation_stage='RETURN' AND review_release
+    OR (ev.parent_continuation_stage IN ('INTEGRATE_PREPARE','PUBLISH','VERIFY','RETURN') AND review_release
      AND ev.release_continuation_claim_id=release_claim
      AND reality_internal.read_final_loop_parent_continuation_v1(release_claim) @>
-       pg_catalog.jsonb_build_object('stage','RETURN','shift_id',ev.shift_id,'owner_id',ev.owner_id,
+       pg_catalog.jsonb_build_object('stage',ev.parent_continuation_stage,'shift_id',ev.shift_id,'owner_id',ev.owner_id,
         'original_work_id',ev.original_work_id,'source_ref',ev.source_ref,
         'continuity_head_sha256',ev.continuity_head_sha256,'continuity_revision',ev.continuity_revision,
         'prior_receipt_sha256',ev.previous_receipt_sha256,'qualifier_receipt_sha256',ev.source_receipt_sha256,
         'new_authority_granted',false,'production_changed',false))
-    OR (ev.parent_continuation_stage IS DISTINCT FROM 'RETURN' AND ((ev.signal_kind='QUALIFIER_PROOF_CHANGED' AND EXISTS(
+    OR (ev.parent_continuation_stage IS NULL AND ((ev.signal_kind='QUALIFIER_PROOF_CHANGED' AND EXISTS(
      SELECT 1 FROM reality_internal.owner_continuity_qualification_routes_v1 q
      WHERE q.owner_id=ev.owner_id AND q.source_ref=ev.source_ref
       AND q.reconciliation_receipt_sha256=ev.source_receipt_sha256
@@ -371,6 +395,10 @@ BEGIN
  AND r.started_at>=l.claimed_at AND r.started_at>pg_catalog.clock_timestamp()-interval '3 minutes'
  AND a.state='CLAIMED_ONCE' AND a.release_sha=p_release_sha
  AND a.capability_key<>'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'
+ AND (s.planned_end_at='infinity'::timestamptz OR (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS'
+  AND a.capability_key='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM' AND p_kind IN ('RESUME','RESUME_WITH_LEDGER_RETURN')))
+ AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+  WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>a.provider_alias_observed_at)
  AND a.runtime_scope->>'runtime_database_project_ref'='hvkfreoagbrphwghjajw'
  AND a.runtime_scope->>'child_execution_enabled'='false'
  AND a.runtime_scope->>'parent_delivery_enabled'='false')
@@ -401,7 +429,21 @@ BEGIN
  IF n=1 THEN
   SELECT * INTO claimed_event FROM reality_internal.final_loop_resume_events_v1 e
    WHERE e.event_id=p_event_id AND e.governed_wake_worker_run_id=p_worker_run_id;
-  IF claimed_event.ledger_return_condition_sha256 IS NOT NULL THEN
+  IF claimed_event.parent_continuation_stage IS NOT NULL THEN
+   evidence:=reality_internal.read_final_loop_parent_continuation_v1(claimed_event.release_continuation_claim_id);
+   IF claimed_event.ledger_return_condition_sha256 IS NOT NULL
+    OR claimed_event.signal_kind IS DISTINCT FROM 'QUALIFIER_PROOF_CHANGED'
+    OR claimed_event.signal_next_action IS DISTINCT FROM 'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'
+    OR claimed_event.release_continuation_claim_id IS NULL
+    OR NOT coalesce(evidence @> pg_catalog.jsonb_build_object(
+     'stage',claimed_event.parent_continuation_stage,'owner_id',claimed_event.owner_id,'shift_id',claimed_event.shift_id,
+     'original_work_id',claimed_event.original_work_id,'source_ref',claimed_event.source_ref,
+     'continuity_head_sha256',claimed_event.continuity_head_sha256,'continuity_revision',claimed_event.continuity_revision,
+     'prior_receipt_sha256',claimed_event.previous_receipt_sha256,'qualifier_receipt_sha256',claimed_event.source_receipt_sha256,
+     'release_claim_id',claimed_event.release_continuation_claim_id,'release_sha',p_release_sha,
+     'new_authority_granted',false,'production_changed',false),false)
+   THEN RAISE EXCEPTION 'PARENT_CONTINUATION_CLAIM_PROOF_UNVERIFIED';END IF;
+  ELSIF claimed_event.ledger_return_condition_sha256 IS NOT NULL THEN
    -- An existing release is never a substitute for event-specific proof.
    -- Re-evaluate the verifier condition after the one-use event is claimed.
    ledger_condition:=reality_internal.read_final_loop_ledger_return_condition_v1(
@@ -618,6 +660,21 @@ BEGIN
      FROM reality_internal.final_loop_resume_events_v1 e WHERE e.governed_wake_worker_run_id=NEW.run_id AND e.parent_continuation_stage IS NOT NULL) THEN
     PERFORM reality_internal.finish_final_loop_parent_continuation_v1(NEW.run_id);
     RETURN NEW;
+   END IF;
+   -- Restore the previously qualified technical-evidence -> original review return.
+   IF NEW.status='COMPLETED' AND OLD.status='STARTED' AND NEW.worker_stage='TERMINAL_TECHNICAL_EVIDENCE_RESPONSE_PUBLICATION' THEN
+    PERFORM reality_internal.reconcile_current_qualification_proofs_v1(w.shift_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.worker_run_id=NEW.run_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
+    PERFORM reality_internal.stage_final_loop_verified_review_return_v1(NEW.run_id);
+   END IF;
+   IF NEW.status='COMPLETED' AND OLD.status='STARTED' AND NEW.worker_stage='LEDGER_RETURN_RESPONSE_PUBLICATION' THEN
+    PERFORM reality_internal.reconcile_current_qualification_proofs_v1(w.shift_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.worker_run_id=NEW.run_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
+    PERFORM reality_internal.stage_final_loop_release_continuation_v1(a.request_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+    JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+    WHERE w.worker_run_id=NEW.run_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+     AND reality_internal.read_final_loop_release_successor_scope_v1(a.claim_id) IS NOT NULL;
    END IF;
    -- Return the actual independent receipt on the same signed completion.
    -- No model call, worker dispatch, new authority or parent settlement.
