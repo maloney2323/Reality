@@ -91,6 +91,7 @@ export async function runRealityCognitiveRuntime({
   fetchImpl = fetch,
   governedSignal,
   publicResearchEnabled = false,
+  publicResearchAvailable = false,
   cognitionEffort = 'AUTO',
 } = {}) {
   if (!textOf(message)) throw new Error('MESSAGE_REQUIRED');
@@ -109,6 +110,7 @@ export async function runRealityCognitiveRuntime({
       governedSignal,
       systemContext: cognitionContext,
       publicResearchEnabled: publicResearchEnabled === true,
+      publicResearchAvailable: publicResearchAvailable === true,
       model,
       apiKey,
       fetchImpl,

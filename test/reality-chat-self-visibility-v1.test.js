@@ -144,7 +144,7 @@ test('model receives self visibility in both Chat lanes, not solely if employee 
  assert.match(api,/\.\.\.selfVisibilityObservations/);
  assert.match(api,/currentObservations:observations,reconciledOriginals/);
  assert.match(api,/makeOwnerUniverseReadModel\(\{\s*observations:ownerCurrentUniverseObservations,reconciledOriginals/);
- assert.match(api,/makeOwnerUniverseReadModel\(\{observations\}\)/);
+ assert.match(api,/makeOwnerUniverseReadModel\(\{observations,continuityHistory:ctx\.values\.durable_universe\?\?null\}\)/);
  assert.match(api,/ctx\.values\.self_visibility\?\.observations\|\|\[\]/);
  assert.match(api,/operationalTimeHorizon:operationalHorizon/);
  assert.match(api,/operational_time_horizon:operationalHorizon/);

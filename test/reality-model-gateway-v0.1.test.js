@@ -210,3 +210,12 @@ test('natural conversation instructions distinguish operational evidence from pe
  assert.equal(result.execution_authorized,false);
  assert.equal(payload.tools,undefined);
 });
+
+
+test('optional public research gives the model a choice without claiming a search occurred',async()=>{
+ let payload;
+ const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',publicResearchAvailable:true,
+  fetchImpl:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({id:'resp_optional_123',status:'completed',output_text:'An ordinary answer.'})}}});
+ assert.equal(payload.tool_choice,'auto');assert.deepEqual(payload.tools,[{type:'web_search',search_context_size:'low'}]);
+ assert.equal(result.answer,'An ordinary answer.');assert.equal(result.execution_authorized,false);
+});

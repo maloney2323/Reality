@@ -203,7 +203,7 @@ export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,
  verifiedPriorTurns=[],worldlineId,ownerContext=null,
  verifiedUniverseObservations=[],operationalTimeHorizon=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
- runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null
+ runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false
 }={}){
  if(typeof message!=='string'||!message.trim()||
     !UUID.test(conversationId||'')||!UUID.test(requestId||'')||
@@ -256,7 +256,8 @@ export async function generateProportionalReadOnlyReply({
   },
   universeEntries:verifiedUniverseObservations.slice(0,90),
   cognitionEffort:'CONVERSATION',model,apiKey,
-  publicResearchEnabled:false
+  publicResearchEnabled:false,
+  publicResearchAvailable:publicResearchAvailable===true
  });
  if(result?.mode!=='FAST'||result?.authority_granted!==false||
     result?.execution_authorized!==false||

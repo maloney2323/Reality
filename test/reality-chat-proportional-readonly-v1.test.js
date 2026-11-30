@@ -406,3 +406,10 @@ test('exact saved pending instruction is visible instead of an unexplained withh
  const foreign=await run({...pending,request_id:conv});
  assert.doesNotMatch(foreign.answer,/instruction is saved in my existing work inbox/);
 });
+
+
+test('optional public research is a separate non-authorizing cognitive option',async()=>{
+ const r=await generateProportionalReadOnlyReply({...args,publicResearchAvailable:true,
+  runtime:async params=>{assert.equal(params.publicResearchAvailable,true);assert.equal(params.publicResearchEnabled,false);return {mode:'FAST',authority_granted:false,execution_authorized:false,answer:'General public facts may be researched.'}}});
+ assert.equal(r.execution_authorized,false);assert.equal(r.installation_authorized,false);
+});

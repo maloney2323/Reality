@@ -347,6 +347,10 @@ export default async function handler(req,res){
     verifiedPriorTurns:recent,worldlineId:scopedRoot,apiKey:key,
     operationalTimeHorizon:operationalHorizon,
     currentWorkHandoff:currentHandoff,
+    // Optional hosted public research for general conversation. Owner-scoped
+    // operational evidence and private history are never submitted to the
+    // optional search lane; explicit public research retains the old route.
+    publicResearchAvailable:process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'&&!wantsContext&&recent.length===0,
     model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini',
     ownerContext:{source_status:ctx.status,unavailable_sources:ctx.unavailable,
      currently_authorized_shift:shift,
