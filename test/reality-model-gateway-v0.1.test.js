@@ -248,8 +248,9 @@ test('unknown and foreign Universe handles cannot be expanded',async()=>{
 test('hosted web research cannot be combined with private handle expansion',async()=>{
  let payload;
  const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',universeHandleAccess:true,publicResearchAvailable:true,
- systemContext:{universe_context_entries:[{summary:'fixture'}]},fetchImpl:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({status:'completed',output_text:'Public answer.'})}}});
+ systemContext:{universe_context_entries:[{summary:'PRIVATE_UNIVERSE_FIXTURE'}]},fetchImpl:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({status:'completed',output_text:'Public answer.'})}}});
  assert.equal(payload.tools.length,1);assert.equal(payload.tools[0].type,'web_search');assert.equal(result.universe_handle_access,null);
+ assert.doesNotMatch(JSON.stringify(payload),/PRIVATE_UNIVERSE_FIXTURE/);
 });
 
 

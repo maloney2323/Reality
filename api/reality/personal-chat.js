@@ -39,7 +39,7 @@ import {readOwnerOriginalWorkForChat,originalWorkObservation,
  from '../../src/reality-owner-original-work-chat-readback-v1.js';
 import {createHash} from 'node:crypto';
 import {resolvePrivateChatContinuity} from '../../src/reality-private-chat-continuity-recovery-v1.js';
-import {isPublicResearchRequest,publishedReferencesForChat} from '../../src/reality-chat-research-bridge-v1.js';
+import {isPublicResearchRequest,isStandalonePublicResearchCandidate,publishedReferencesForChat} from '../../src/reality-chat-research-bridge-v1.js';
 import {assertFinalChatPublicationProof,summarizeOutputClaimAssessment,recordReadOnlyOutputClaimAssessment,requiresSourceRenderedOperationalReply}
  from '../../src/reality-final-chat-publication-proof-v0.1.js';
 import {startContinuityRuntime,recordPublishedConversationSignalLineage} from '../../src/reality-continuity-spine-runtime-v0.1.js';
@@ -350,7 +350,8 @@ export default async function handler(req,res){
     // Optional hosted public research for general conversation. Owner-scoped
     // operational evidence and private history are never submitted to the
     // optional search lane; explicit public research retains the old route.
-    publicResearchAvailable:process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'&&!wantsContext&&recent.length===0,
+    publicResearchAvailable:process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'&&
+      isStandalonePublicResearchCandidate(text),
     model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini',
     ownerContext:{source_status:ctx.status,unavailable_sources:ctx.unavailable,
      currently_authorized_shift:shift,
