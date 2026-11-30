@@ -39,7 +39,7 @@ export function validOwnerReleaseIntent(req){
   !b||Object.getPrototypeOf(b)!==Object.prototype)return false;
  const keys=Object.keys(b).sort().join(',');
  return (keys==='intent'&&b.intent==='OWNER_PREPARE_EXACT_RELEASE')||
-  (keys==='intent,proposal_fingerprint,request_id'&&b.intent==='OWNER_APPROVE_EXACT_RELEASE'&&
+  (keys==='intent,proposal_fingerprint,request_id'&&['OWNER_APPROVE_EXACT_RELEASE','OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE'].includes(b.intent)&&
    UUID.test(b.request_id||'')&&HASH.test(b.proposal_fingerprint||''));
 }
 export function ownerReleaseScopeMatches(session,db,env){
@@ -53,14 +53,15 @@ export function ownerReleaseScopeMatches(session,db,env){
   db.project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF&&
   db.url===session.config?.url;
 }
-async function approveOwnerPacket(session,packet){
+async function approveOwnerPacket(session,packet,additionalSourceAdmission=false){
  // Existing SECURITY DEFINER RPC requires the authenticated user's JWT
  // and locks the exact unexpired packet. No service-role approval.
  const response=await fetch(session.config.url+'/rest/v1/rpc/reality_owner_approve_governed_signed_worker_release_v1',{
   method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000),
   headers:{apikey:session.config.key,Authorization:'Bearer '+session.access_token,
    'Content-Type':'application/json',Accept:'application/json'},
-  body:JSON.stringify({p_request_id:packet.request_id,p_proposal_fingerprint:packet.proposal_fingerprint})
+  body:JSON.stringify({p_request_id:packet.request_id,p_proposal_fingerprint:packet.proposal_fingerprint,
+   ...(additionalSourceAdmission?{p_authority_intent:'APPROVE_EXACT_SOURCE_ADMISSION_RELEASE'}:{})})
  });
  if(!response.ok)throw Error('OWNER_RELEASE_APPROVAL_RESPONSE_UNVERIFIED');
  return response.json();
@@ -76,8 +77,9 @@ export default async function handler(req,res){
  // cannot contain its own as-yet-unassigned ID at build time.
  const env=process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'?
   {...process.env,REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID:process.env.VERCEL_DEPLOYMENT_ID}:process.env;
- const ownerChannel=['OWNER_PREPARE_EXACT_RELEASE','OWNER_APPROVE_EXACT_RELEASE'].includes(req.body?.intent);
- const ownerApprove=ownerChannel&&req.body.intent==='OWNER_APPROVE_EXACT_RELEASE';
+ const ownerChannel=['OWNER_PREPARE_EXACT_RELEASE','OWNER_APPROVE_EXACT_RELEASE','OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE'].includes(req.body?.intent);
+ const sourceAdmissionApproval=req.body?.intent==='OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE';
+ const ownerApprove=ownerChannel&&(req.body.intent==='OWNER_APPROVE_EXACT_RELEASE'||sourceAdmissionApproval);
  if(env.VERCEL_ENV!=='preview'||(!ownerChannel&&
    !authorizedReleaseOperator(req.headers?.authorization,env.REALITY_RELEASE_CONTROL_OPERATOR_TOKEN)))
   return result(res,403,'GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED');
@@ -194,7 +196,10 @@ export default async function handler(req,res){
       packet.request_id!==req.body.request_id||
       packet.proposal_fingerprint!==req.body.proposal_fingerprint)
     return result(res,409,'GOVERNED_RELEASE_CHAT_PACKET_CHANGED_NO_APPROVAL',{release_switch_attempted:false});
-   const approved=await approveOwnerPacket(session,packet);
+   const scope=packet.runtime_scope;
+   const marked=scope?.additional_source_authority==='EXACT_SOURCE_ADMISSION_ONLY'&&scope?.additional_source_authority_minutes===480&&packet.capability_key==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
+   if(sourceAdmissionApproval!==marked)return result(res,409,'GOVERNED_RELEASE_EXACT_ADDITIONAL_SOURCE_AUTHORITY_INTENT_REQUIRED',{release_switch_attempted:false});
+   const approved=await approveOwnerPacket(session,packet,sourceAdmissionApproval);
    if(approved?.status!=='EXACT_PREVIEW_RELEASE_OWNER_APPROVED'||
       approved.owner_id!==session.user_id||approved.shift_id!==packet.shift_id||
       approved.release_sha!==packet.release_sha||approved.release_ref!==packet.release_ref||

@@ -292,7 +292,9 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   ...(admission?{source_plan_id:direction.source_plan_id,source_head_sha:direction.source_head_sha,
    source_proof_sha256:direction.source_proof_sha256,source_manifest_sha256:direction.source_manifest_sha256,
    source_plan_digest_sha256:direction.source_plan_digest_sha256,admission_ci_run_id:admissionId,
-   independent_admission_ci_verified:true}:{qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
+   independent_admission_ci_verified:true,
+   ...(env.REALITY_FINAL_LOOP_SOURCE_ADMISSION_AUTHORITY_EXTENSION_ENABLED==='true'?
+    {additional_source_authority:'EXACT_SOURCE_ADMISSION_ONLY',additional_source_authority_minutes:480}:{})}:{qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
   plan_fingerprint:direction.plan_fingerprint,
   continuity_root_id:direction.continuity_root_id,continuity_head_sha256:direction.continuity_head_sha256,
   continuity_revision:direction.continuity_revision,cron_job_id:direction.cron_job_id,gateway_ci_run_id:gatewayId,

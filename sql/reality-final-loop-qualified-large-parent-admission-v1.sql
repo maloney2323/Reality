@@ -29,7 +29,15 @@ BEGIN
  IF NOT FOUND THEN RETURN jsonb_build_object('status','LARGE_PARENT_SHIFT_NOT_CURRENT','original_admitted',false,'execution_authorized',false);END IF;
  SELECT * INTO w FROM reality_internal.governed_employee_completion_warrants_v1
  WHERE shift_id=s.shift_id AND owner_id=s.owner_id AND plan_fingerprint=s.plan_fingerprint
- AND state='ACTIVE' AND mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' FOR UPDATE;
+ AND state='ACTIVE' AND (mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' OR
+  (mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS' AND EXISTS(
+   SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 ar
+   WHERE ar.owner_id=p.owner_id AND ar.shift_id=p.shift_id
+    AND ar.runtime_scope->>'source_plan_id'=p.plan_id::text
+    AND ar.runtime_scope->>'source_ref'=p.source_ref
+    AND (ar.runtime_scope->>'additional_source_authority'='EXACT_SOURCE_ADMISSION_ONLY' AND ar.runtime_scope->>'additional_source_authority_minutes'='480')
+    AND reality_internal.source_admission_release_authority_current_v1(ar.claim_id))))
+ FOR UPDATE;
  IF NOT FOUND THEN RETURN jsonb_build_object('status','LARGE_PARENT_EXACT_BUSINESS_WARRANT_REQUIRED','original_admitted',false,'execution_authorized',false);END IF;
  SELECT * INTO STRICT p FROM reality_internal.final_loop_pr_source_plans_v1 WHERE plan_id=p_plan_id FOR UPDATE;
  SELECT step.* INTO t FROM reality_internal.governed_employee_shift_steps_v1 step
@@ -72,6 +80,7 @@ BEGIN
    AND x.release_receipt_sha256~'^sha256:[a-f0-9]{64}$'
    AND approval.owner_id=p.owner_id AND approval.shift_id=p.shift_id AND approval.state='CLAIMED_ONCE'
    AND approval.capability_key='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'
+   AND reality_internal.source_admission_release_authority_current_v1(approval.claim_id)
    AND approval.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
    AND approval.source_admission_event_id=p.plan_id
    AND approval.source_admission_nonce IS NOT NULL

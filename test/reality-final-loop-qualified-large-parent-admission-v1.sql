@@ -62,7 +62,7 @@ CREATE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_millisec
 ALTER TABLE reality_internal.governed_worker_release_approvals_v1
  ADD COLUMN request_id uuid, ADD COLUMN scheduled_alias text,
  ADD COLUMN provider_alias_observed_at timestamptz, ADD COLUMN provider_alias_observed_deployment_id text,
- ADD COLUMN claimed_at timestamptz;
+ ADD COLUMN claimed_at timestamptz, ADD COLUMN approved_at timestamptz, ADD COLUMN expires_at timestamptz, ADD COLUMN proposal_fingerprint text;
 ALTER TABLE reality_internal.governed_preview_shift_worker_leases_v1 ADD COLUMN next_wake_at timestamptz;
 CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid,owner_id uuid,shift_id uuid,original_work_id text,source_ref text,
  signal_kind text,source_receipt_sha256 text,previous_receipt_sha256 text,continuity_head_sha256 text,
@@ -92,6 +92,10 @@ UPDATE reality_internal.governed_worker_release_approvals_v1 SET request_id=fid(
 \ir ../sql/reality-final-loop-source-admission-release-scope-v1.sql
 \ir ../sql/reality-final-loop-source-admission-claim-v1.sql
 \ir ../sql/reality-final-loop-source-admission-broker-v1.sql
+CREATE SCHEMA auth;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT jsonb_build_object('role',current_setting('request.jwt.claim.role',true)) $$;
+\ir ../sql/reality-final-loop-midshift-source-admission-approval-v1.sql
 CREATE TRIGGER fixture_existing_alias_observed AFTER UPDATE OF provider_alias_observed_at ON reality_internal.governed_worker_release_approvals_v1
  FOR EACH ROW WHEN (OLD.provider_alias_observed_at IS NULL AND NEW.provider_alias_observed_at IS NOT NULL)
  EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
@@ -108,6 +112,46 @@ DO $$DECLARE p jsonb;r jsonb;BEGIN
  IF reality_internal.source_admission_scope_current_v1(fid(2),fid(1),(SELECT runtime_scope FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id=fid(6))) IS DISTINCT FROM false THEN RAISE EXCEPTION 'MAINTENANCE_SCOPE_BYPASSED';END IF;
 END$$;
 RESET ROLE;
+-- Real authenticated approval function, on the same immutable maintenance
+-- warrant. Generic approval, wrong principal, missing claim and expiry fail.
+BEGIN;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET state='PREPARED',approved_at=NULL,expires_at=clock_timestamp()+interval '15 minutes',proposal_fingerprint=fhash('7'),
+ runtime_scope=runtime_scope||jsonb_build_object('additional_source_authority','EXACT_SOURCE_ADMISSION_ONLY','additional_source_authority_minutes',480);
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.sub',fid(99)::text,true);
+DO $$DECLARE r jsonb;BEGIN
+ r:=public.reality_owner_approve_governed_signed_worker_release_v1(fid(13),fhash('7'),'APPROVE_EXACT_SOURCE_ADMISSION_RELEASE');
+ IF r->>'owner_approval_granted' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'FOREIGN_OWNER_SOURCE_AUTHORITY';END IF;
+END$$;
+SELECT set_config('request.jwt.claim.sub',fid(2)::text,true);
+DO $$DECLARE r jsonb;BEGIN
+ r:=public.reality_owner_approve_governed_signed_worker_release_v1(fid(13),fhash('7'));
+ IF r->>'owner_approval_granted' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'GENERIC_APPROVAL_EXPANDED_AUTHORITY';END IF;
+ r:=public.reality_owner_approve_governed_signed_worker_release_v1(fid(13),fhash('7'),'APPROVE_EXACT_SOURCE_ADMISSION_RELEASE');
+ IF r->>'status' IS DISTINCT FROM 'EXACT_PREVIEW_RELEASE_OWNER_APPROVED' THEN RAISE EXCEPTION 'EXACT_SOURCE_APPROVAL_REJECTED %',r;END IF;
+END$$;
+RESET ROLE;
+SET LOCAL ROLE service_role;
+DO $$DECLARE s jsonb;BEGIN
+ SELECT runtime_scope INTO s FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id=fid(6);
+ IF NOT reality_internal.source_admission_scope_current_v1(fid(2),fid(1),s) OR reality_internal.source_admission_release_authority_current_v1(fid(6))
+ THEN RAISE EXCEPTION 'PROPOSAL_OR_UNCLAIMED_APPROVAL_GRANTED_EFFECT';END IF;
+END$$;
+RESET ROLE;
+-- Model the existing release controller's successful one-use claim.
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET state='CLAIMED_ONCE',claimed_at=clock_timestamp();
+SET LOCAL ROLE service_role;
+DO $$BEGIN
+ IF NOT reality_internal.source_admission_release_authority_current_v1(fid(6))
+ OR (SELECT mode FROM reality_internal.governed_employee_completion_warrants_v1 WHERE shift_id=fid(1))<>'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+ THEN RAISE EXCEPTION 'EXACT_MIDSHIFT_SOURCE_AUTHORITY_NOT_BOUND';END IF;
+END$$;
+RESET ROLE;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET approved_at=clock_timestamp()-interval '8 hours 1 minute';
+SET LOCAL ROLE service_role;
+DO $$BEGIN IF reality_internal.source_admission_release_authority_current_v1(fid(6)) THEN RAISE EXCEPTION 'EXPIRED_SOURCE_AUTHORITY_ACCEPTED';END IF;END$$;
+RESET ROLE;
+ROLLBACK;
 UPDATE reality_internal.governed_employee_completion_warrants_v1 SET mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS';
 -- Missing claim and foreign lease are separate negative controls.
 SET ROLE service_role;

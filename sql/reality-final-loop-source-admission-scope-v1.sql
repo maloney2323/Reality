@@ -18,6 +18,8 @@ BEGIN
  OR coalesce(p_scope->>'source_ref','') !~ '^https://github[.]com/maloney2323/Reality/pull/[1-9][0-9]*$'
  OR p_scope->>'target_environment' IS DISTINCT FROM 'CANONICAL_BENCHMARK_PREVIEW'
  OR p_scope->>'production_changed' IS DISTINCT FROM 'false'
+ OR ((p_scope ? 'additional_source_authority' OR p_scope ? 'additional_source_authority_minutes')
+  AND NOT coalesce((p_scope->>'additional_source_authority'='EXACT_SOURCE_ADMISSION_ONLY' AND p_scope->>'additional_source_authority_minutes'='480'),false))
  THEN RETURN false; END IF;
  SELECT count(*) INTO n FROM reality_internal.final_loop_pr_source_plans_v1 p
  JOIN reality_internal.governed_employee_shifts_v1 s ON s.shift_id=p.shift_id AND s.owner_id=p.owner_id AND s.plan_fingerprint=p.plan_fingerprint
@@ -40,7 +42,8 @@ BEGIN
  AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL
  AND s.status IN ('RUNNING','QUEUED','AWAITING_EXACT_ORIGINAL_WORK')
  AND s.planned_start_at<=pg_catalog.clock_timestamp() AND s.planned_end_at>pg_catalog.clock_timestamp()
- AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS'
+ AND w.state='ACTIVE' AND (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS'
+  OR (w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS' AND (p_scope->>'additional_source_authority'='EXACT_SOURCE_ADMISSION_ONLY' AND p_scope->>'additional_source_authority_minutes'='480')))
  AND t.step_index BETWEEN 2 AND 5 AND t.state='SOURCE_CHECKED' AND t.source_status='OPEN_PULL_REQUEST'
  AND t.proof_sha256=p.source_proof_sha256
  AND t.proof_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(t.proof::text,'UTF8')),'hex')
@@ -70,3 +73,44 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION reality_internal.source_admission_scope_current_v1(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.source_admission_scope_current_v1(uuid,uuid,jsonb) TO service_role;
+
+
+-- An authenticated, exact release approval can additionally authorize only
+-- source admission for the already selected source. This is not a business
+-- completion warrant, does not extend the shift and cannot authorize review
+-- execution, installation, publication or another source. Read-only
+-- qualification above can prepare a proposal; dispatch/claim/write below
+-- must independently observe this durable approved release.
+CREATE OR REPLACE FUNCTION reality_internal.source_admission_release_authority_current_v1(p_claim_id uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
+BEGIN
+ IF current_user NOT IN ('service_role','postgres') OR p_claim_id IS NULL THEN RETURN false;END IF;
+ RETURN EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+  JOIN reality_internal.governed_employee_completion_warrants_v1 w
+   ON w.shift_id=a.shift_id AND w.owner_id=a.owner_id AND w.plan_fingerprint=a.runtime_scope->>'plan_fingerprint'
+  JOIN reality_internal.governed_employee_shifts_v1 sh
+   ON sh.shift_id=w.shift_id AND sh.owner_id=w.owner_id AND sh.plan_fingerprint=w.plan_fingerprint
+  WHERE a.claim_id=p_claim_id AND a.state='CLAIMED_ONCE'
+   AND a.capability_key='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'
+   AND a.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+   AND w.state='ACTIVE' AND sh.authorized_at IS NOT NULL AND sh.closed_at IS NULL
+   AND sh.planned_start_at<=pg_catalog.clock_timestamp() AND sh.planned_end_at>pg_catalog.clock_timestamp()
+   AND sh.status IN ('QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK')
+   AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) z WHERE z->>'source_ref'=a.runtime_scope->>'source_ref')
+   AND (CASE WHEN a.runtime_scope ? 'additional_source_authority' OR a.runtime_scope ? 'additional_source_authority_minutes'
+     THEN coalesce((a.runtime_scope->>'additional_source_authority'='EXACT_SOURCE_ADMISSION_ONLY' AND a.runtime_scope->>'additional_source_authority_minutes'='480'),false)
+      AND a.approved_at IS NOT NULL AND a.claimed_at>=a.approved_at
+      AND a.approved_at<=pg_catalog.clock_timestamp()
+      AND pg_catalog.clock_timestamp()<a.approved_at+interval '8 hours'
+     ELSE w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' END)
+   AND (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' OR w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS')
+   AND a.runtime_scope->>'capability_key'=a.capability_key
+   AND a.runtime_scope->>'owner_id'=a.owner_id::text
+   AND a.runtime_scope->>'shift_id'=a.shift_id::text
+   AND a.runtime_scope->>'target_environment'='CANONICAL_BENCHMARK_PREVIEW'
+   AND a.runtime_scope->>'production_changed'='false'
+   AND a.runtime_scope->>'child_execution_enabled'='false'
+   AND a.runtime_scope->>'parent_delivery_enabled'='false');
+END $fn$;
+REVOKE ALL ON FUNCTION reality_internal.source_admission_release_authority_current_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.source_admission_release_authority_current_v1(uuid) TO service_role;

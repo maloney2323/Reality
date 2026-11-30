@@ -51,7 +51,8 @@ BEGIN
    AND sh.planned_start_at<=pg_catalog.clock_timestamp()
    AND sh.planned_end_at>pg_catalog.clock_timestamp()
    AND sh.status IN('RUNNING','QUEUED','AWAITING_EXACT_ORIGINAL_WORK')
-   AND w.state='ACTIVE' AND (CASE WHEN admission THEN w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS'
+   AND w.state='ACTIVE' AND (CASE WHEN admission THEN (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' OR
+    (w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS' AND (p_scope->>'additional_source_authority'='EXACT_SOURCE_ADMISSION_ONLY' AND p_scope->>'additional_source_authority_minutes'='480')))
     ELSE w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
      OR (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' AND p_scope->>'capability_key'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM') END)
    AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) z WHERE z->>'source_ref'=p_scope->>'source_ref'))

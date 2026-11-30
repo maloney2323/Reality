@@ -102,6 +102,15 @@
      ' · target '+p.scheduled_alias+' · original '+(p.runtime_scope.original_work_id||'unverified')+
      ' · packet '+p.request_id+' · fingerprint '+p.proposal_fingerprint;
     if(uncertain){message.textContent='An earlier approval outcome is uncertain. No repeat approval is allowed here.';return;}
+    const extra=p.runtime_scope.additional_source_authority==='EXACT_SOURCE_ADMISSION_ONLY'&&p.runtime_scope.additional_source_authority_minutes===480;
+    if(extra){
+     detail.textContent='Authorize admission of this exact previously selected source and activate its tested Preview worker: '+p.runtime_scope.source_ref;
+     limits.textContent='Source admission only, for at most 8 hours after approval. Existing shift and maintenance warrant preserved. No review execution, publication, installation or production change authorized.';
+     approve.textContent='Approve exact source admission and Preview release';
+    }else{
+     limits.textContent='Preview only. No new shift, production change, original-job settlement or extra work authority.';
+     approve.textContent='Approve exact Preview release';
+    }
     packet=p;approve.hidden=false;approve.disabled=false;
     message.textContent='Independently qualified. Your exact approval is required. Nothing has been activated.';
    }else{
@@ -116,8 +125,10 @@
   approve.disabled=true;check.disabled=true;
   message.textContent='Requalifying and recording your exact approval once…';
   try{
-   const {data}=await request({intent:'OWNER_APPROVE_EXACT_RELEASE',request_id:p.request_id,
-    proposal_fingerprint:p.proposal_fingerprint});
+   const extra=p.runtime_scope.additional_source_authority==='EXACT_SOURCE_ADMISSION_ONLY'&&p.runtime_scope.additional_source_authority_minutes===480;
+   const decision=extra?{intent:'OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE',request_id:p.request_id,proposal_fingerprint:p.proposal_fingerprint}:
+    {intent:'OWNER_APPROVE_EXACT_RELEASE',request_id:p.request_id,proposal_fingerprint:p.proposal_fingerprint};
+   const {data}=await request(decision);
    if(started!==epoch||!signed())return;
    if(data?.production_changed!==false||data.original_job_completed!==false)throw Error('Unverified');
    if(data.status==='GOVERNED_RELEASE_SWITCH_DELIVERED_AWAITING_SIGNED_WORKER_WAKE'&&

@@ -26,6 +26,7 @@ BEGIN
  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
   WHERE newer.scheduled_alias=x.scheduled_alias AND newer.provider_alias_observed_at>x.provider_alias_observed_at)
  AND coalesce(reality_internal.source_admission_scope_current_v1(p_owner_id,p_shift_id,x.runtime_scope),false)
+ AND coalesce(reality_internal.source_admission_release_authority_current_v1(x.claim_id),false)
  AND EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 r
  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease_id
  WHERE r.run_id=p_worker_run_id AND r.status='STARTED' AND r.finished_at IS NULL

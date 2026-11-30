@@ -24,6 +24,8 @@ const safe=(status,detail={})=>Object.freeze({
 // as interchangeable, and never permit child execution in the shared lane.
 export function validSourceAdmissionScope(s){
  return s?.capability_key==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&s.original_work_id===null&&
+  ((!Object.hasOwn(s,'additional_source_authority')&&!Object.hasOwn(s,'additional_source_authority_minutes'))||
+   (s.additional_source_authority==='EXACT_SOURCE_ADMISSION_ONLY'&&s.additional_source_authority_minutes===480))&&
   UUID.test(s.source_plan_id||'')&&SHA.test(s.source_head_sha||'')&&
   HASH.test(s.source_proof_sha256||'')&&HASH.test(s.source_manifest_sha256||'')&&HASH.test(s.source_plan_digest_sha256||'')&&
   /^https:\/\/github[.]com\/maloney2323\/Reality\/pull\/[1-9][0-9]*$/.test(s.source_ref||'');

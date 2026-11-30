@@ -46,7 +46,8 @@ BEGIN
  IF FOUND THEN
   admission_release:=true;
   IF p_shift_id IS NOT NULL AND p_shift_id<>admission.shift_id THEN RETURN NULL;END IF;
-  IF admission.source_admission_network_request_id IS NOT NULL THEN RETURN NULL;END IF;
+  IF admission.source_admission_network_request_id IS NOT NULL OR
+   NOT coalesce(reality_internal.source_admission_release_authority_current_v1(admission.claim_id),false) THEN RETURN NULL;END IF;
   IF NOT coalesce(reality_internal.source_admission_scope_current_v1(admission.owner_id,admission.shift_id,admission.runtime_scope),false)
   OR admission.runtime_scope->>'runtime_database_project_ref' IS DISTINCT FROM 'hvkfreoagbrphwghjajw'
   OR admission.runtime_scope->>'child_execution_enabled' IS DISTINCT FROM 'false'
@@ -55,7 +56,8 @@ BEGIN
   SELECT x.* INTO w FROM reality_internal.governed_employee_completion_warrants_v1 x
   WHERE x.owner_id=admission.owner_id AND x.shift_id=admission.shift_id
   AND x.plan_fingerprint=admission.runtime_scope->>'plan_fingerprint'
-  AND x.state='ACTIVE' AND x.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS'
+  AND x.state='ACTIVE' AND (x.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' OR
+   (x.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS' AND (admission.runtime_scope->>'additional_source_authority'='EXACT_SOURCE_ADMISSION_ONLY' AND admission.runtime_scope->>'additional_source_authority_minutes'='480')))
   FOR UPDATE OF x SKIP LOCKED;
   IF NOT FOUND THEN RETURN NULL;END IF;
   release_claim:=admission.claim_id;
@@ -63,7 +65,8 @@ BEGIN
   WHERE a.claim_id=release_claim AND a.source_admission_network_request_id IS NULL
   FOR UPDATE OF a SKIP LOCKED;
   IF NOT FOUND THEN RETURN NULL;END IF;
-  IF NOT coalesce(reality_internal.source_admission_scope_current_v1(admission.owner_id,admission.shift_id,admission.runtime_scope),false) THEN RETURN NULL;END IF;
+  IF NOT coalesce(reality_internal.source_admission_scope_current_v1(admission.owner_id,admission.shift_id,admission.runtime_scope),false)
+   OR NOT coalesce(reality_internal.source_admission_release_authority_current_v1(admission.claim_id),false) THEN RETURN NULL;END IF;
   target:='https://'||admission.scheduled_alias||'/api/reality/governed-employee-shift-worker';
   approved_sha:=admission.release_sha;
   is_start:=false;
@@ -538,6 +541,7 @@ BEGIN
   IF a.provider_alias_observed_at IS NOT NULL THEN
    RETURN jsonb_build_object('status','SOURCE_ADMISSION_RELEASE_ALIAS_ALREADY_OBSERVED_NO_REPLAY','original_job_completed',false);END IF;
   IF NOT coalesce(reality_internal.canonical_worker_release_scope_current_v1(p_owner_id,p_shift_id,p_scheduled_alias,a.runtime_scope),false)
+   OR NOT coalesce(reality_internal.source_admission_release_authority_current_v1(a.claim_id),false)
    THEN RETURN jsonb_build_object('status','SOURCE_ADMISSION_RELEASE_CONTINUITY_DRIFT');END IF;
   UPDATE reality_internal.governed_worker_release_approvals_v1
   SET provider_alias_observed_at=pg_catalog.clock_timestamp(),provider_alias_observed_deployment_id=p_deployment_id
