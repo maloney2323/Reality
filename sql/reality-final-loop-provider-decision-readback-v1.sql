@@ -214,7 +214,7 @@ CREATE OR REPLACE FUNCTION public.reality_prepare_claimed_provider_transition_v1
 DECLARE r reality_internal.shift_continuity_independent_reviews_v1%rowtype;
  v jsonb; b jsonb; s jsonb; state text; body jsonb; digest text;
 BEGIN
- IF current_user<>'service_role' OR coalesce(p_decision_sha256,'')!~'^sha256:[a-f0-9]{64}
+ IF current_user<>'service_role' OR coalesce(p_decision_sha256,'')!~'^sha256:[a-f0-9]{64}$'
  THEN RAISE EXCEPTION 'PROVIDER_TRANSITION_PREPARATION_EXACT_SCOPE_REQUIRED'; END IF;
  SELECT * INTO r FROM reality_internal.shift_continuity_independent_reviews_v1
  WHERE incident_id=p_incident_id AND claim_id=p_claim_id AND worker_run_id=p_worker_run_id
