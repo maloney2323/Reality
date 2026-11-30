@@ -917,12 +917,27 @@ export default async function handler(req,res){
   const check=await readPrivateChat(session,conversationId);
   if(!check.messages.some(x=>x.role==='assistant'&&x.request_id===requestId&&x.text===answer))
    fail('CHAT_ASSISTANT_DURABILITY_NOT_VERIFIED',503);
+  // Same exact saved-pair return for strict replies. Do not replay a
+  // committed answer if the separate conversational lineage is unavailable.
+  let conversationLineage={status:'CONVERSATIONAL_LINEAGE_UNAVAILABLE',readback_verified:false};
+  if(process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED==='true'&&Date.now()-chatStartedAt<54000){
+   try{
+    const deadline=AbortSignal.timeout(3000);
+    const boundedFetch=(url,options={})=>fetch(url,{...options,signal:options.signal?
+      AbortSignal.any([deadline,options.signal]):deadline});
+    const exactReadback=await readPrivateChatRequest(session,{conversationId,requestId},{fetchImpl:boundedFetch});
+    conversationLineage=await universe.reconcile({scopedRoot,conversationId,requestId,
+     sourceRef:recordedUser.source_ref,assistantRef:publication.source_ref,userText:text,answer,finalSignal,exactReadback,
+     persistence:createUniversePostgresPersistence({...isolated,fetchImpl:boundedFetch})});
+   }catch{/* Existing exact publication remains authoritative. */}
+  }
   return res.status(200).json({ok:true,conversation_id:conversationId,answer,replayed:false,
    final_signal_integrity:finalSignal,
    continuity:{history_source:'AUTHENTICATED_SUPABASE_RLS',
     recovered_messages:check.messages.length,coverage:check.history_status,
     older_messages_may_be_missing:check.older_missing,
     current_answer_persisted:true,
+    conversational_signal_lineage:conversationLineage,
     goal_publication_atomicity:publication?.atomic_goal_revision_checked===true?
       'ATOMIC_DATABASE_GOAL_REVISION_AND_ASSISTANT_INSERT':
       'ATOMIC_GOAL_PUBLICATION_NOT_CONFIRMED'},

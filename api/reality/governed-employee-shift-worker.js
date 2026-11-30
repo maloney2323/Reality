@@ -29,6 +29,11 @@ import {connectFinalLoopPrSourcePlanToSignedShift,advanceQualifiedLargeParentAdm
  returnAdmittedOriginalToExistingQualifier}
  from '../../src/reality-final-loop-pr-source-handoff-v1.js';
 import {signedUniverse} from '../../src/reality-universe-interface-v1.js';
+// The same named contracts now enter through Universe, without changing the
+// signed execution or independent settlement implementation.
+const {discover:planGovernedCapabilitiesFromOwnerReceipts,
+ executeRegisteredCapability:invokeOneRegisteredSignedCapability,
+ reconcile:projectFinalLoopUniverseFeedback}=signedUniverse;
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
 import {classifySignedFinalLoopStagedPlanActions,
@@ -1719,7 +1724,7 @@ export default async function handler(req,res){
      signedMaintenanceExecutorHandoff.next_action===
       registeredMaintenanceCiAction));
   const signedMaintenanceCaseCi=ciRegistrationReady?
-   await signedUniverse.executeRegisteredCapability({
+   await invokeOneRegisteredSignedCapability({
     wake:wakeReceipt,
      // Re-read the existing signed shift before invoking its registered
      // capability. The later unifiedGraph declaration is not yet initialized.
@@ -4366,7 +4371,7 @@ export default async function handler(req,res){
      'reality_read_owner_shift_handoff_health_v1',{
       p_owner_id:unifiedGraph.owner_id
      });
-    governedCapabilityPlan=signedUniverse.discover({
+    governedCapabilityPlan=planGovernedCapabilitiesFromOwnerReceipts({
      health:exactHealth,ownerId:unifiedGraph.owner_id,
      shiftId:wakeReceipt.shift_id,
      registeredActionKeys:process.env.REALITY_MAINTENANCE_EXECUTOR_CONNECTED===
@@ -4626,7 +4631,7 @@ export default async function handler(req,res){
       p_owner_id:universeReturnView.owner_id,
       p_shift_id:wakeReceipt.shift_id
      },{timeoutMs:6000});
-    finalLoopUniverseFeedback=signedUniverse.reconcile({
+    finalLoopUniverseFeedback=projectFinalLoopUniverseFeedback({
      canonicalView:universeReturnView,
      parentOutcomes:universeOutcomes,
      sharedContinuityGuard:universeReturnView.shared_continuity_guard

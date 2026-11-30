@@ -222,4 +222,6 @@ test('unified interface validates scoped read envelopes, historical boundaries a
  const past=u.observe({continuityHistory:[],temporalBounds:{continuity_rev:0}});
  assert.equal(past.operation,'observe');assert.equal(past.epistemic_frame.length,0);
  assert.equal(past.cognition_context,undefined);
+ assert.equal(past.capability_manifest.length,0);
+ assert.equal(view.universe_envelope.epistemic_frame[0].status,'PROPOSED');
 });

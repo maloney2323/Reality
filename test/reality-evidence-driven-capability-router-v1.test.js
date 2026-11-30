@@ -321,3 +321,19 @@ test('registered route never double executes reviewed or settled original work',
  assert.equal(plan.ready_for_registered_handler_count,0);
  assert.equal(plan.action_dispatched,false);
 });
+
+
+test('the shared Universe boundary delegates a signed execution once and preserves native refusal',async()=>{
+ const {signedUniverse}=await import('../src/reality-universe-interface-v1.js');
+ let calls=0;
+ const handler=async()=>{calls++;return {status:'SIGNED_MAINTENANCE_CASE_CI_DISPATCH_CONFIRMED_RED_NOT_VERIFIED',
+  installation_authorized:false,repair_executed:false,original_job_completed:false,production_changed:false,case_ci_dispatch_confirmed:true};};
+ const args={wake,graph,env,action:ACTION,authorityBasis:'SIGNED_EXISTING_WARRANT',handler};
+ const blocked=await signedUniverse.executeRegisteredCapability({...args,authorityBasis:'NONE'});
+ assert.equal(blocked.executor_invoked,false);assert.equal(calls,0);
+ const accepted=await signedUniverse.executeRegisteredCapability(args);
+ assert.equal(calls,1);assert.equal(accepted.case_ci_dispatch_confirmed,true);
+ assert.equal(accepted.original_job_completed,false);
+ const plan=signedUniverse.discover({health:base,ownerId:owner,shiftId:shift,registeredActionKeys:[ACTION]});
+ assert.equal(plan.original_job_completed,false);assert.ok(plan.candidate_count>0);
+});

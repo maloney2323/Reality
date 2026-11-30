@@ -74,16 +74,32 @@ export function createUniverseInterface({rootId,worldlineId,worldId}={}){
   const entries=projection.durable_continuity.entries||[];
   const window=temporalBounds?retrieveUniverseMemory(entries,{continuityRootId:rootId,worldlineId,
    from:temporalBounds.valid_from??null,to:temporalBounds.valid_to??null,assertionTime:temporalBounds.known_at??null,limit:48}).entries:entries;
+  const revisions=Array.isArray(history)?new Map(orderContinuityHistory(history).map((e,i)=>[e.event_id,i+1])):new Map();
   const frame=window.filter(e=>validRef(e.source_ref)).map(e=>freeze({
    source_ref:e.source_ref,status:e.epistemic_kind==='CONTESTED'?'CONTESTED':'PROPOSED',
    // A hash-valid event is not independent evidence of external truth.
    valid_time:time(e.effective_time)?e.effective_time:null,known_at:time(e.assertion_time)?e.assertion_time:null,
    freshness:time(e.effective_time)&&Date.parse(e.effective_time)>Date.now()?'FUTURE':'HISTORICAL',
-   continuity_rev:Array.isArray(history)?history.findIndex(h=>h.event_id===e.event_id)+1||null:null,
+   continuity_rev:revisions.get(e.event_id)||null,
    execution_authorized:false
   }));
+  // A current source observation is not automatically a present-tense fact.
+  // Only the existing independently validated final receipt adapter can
+  // attest an exact original's historical settlement. Unknown freshness stays unknown.
+  const present=temporalBounds?[]:currentObservations.filter(e=>validRef(e?.source_ref)&&
+    typeof e.summary==='string'&&e.execution_authorized!==true&&e.installation_authorized!==true&&e.production_changed!==true).map(e=>{
+    const settled=e.source_kind==='SERVICE_VERIFIED_OWNER_SCOPED_EXISTING_FINAL_RECEIPT_LEDGER'&&
+     e.epistemic_status==='INDEPENDENT_ORIGINAL_JOB_SETTLEMENT_VERIFIED'&&e.original_job_completed===true&&
+     UUID.test(e.independent_settlement_event_id||'')&&e.source_ref==='supabase:genuine_independent_final_receipts_v1:'+e.independent_settlement_event_id&&time(e.assertion_time);
+    const known=time(e.assertion_time)?e.assertion_time:null;
+    return freeze({source_ref:e.source_ref,status:settled?'ATTESTED':e.epistemic_status==='CONTESTED'?'CONTESTED':'PROPOSED',
+     independent_receipt_ref:settled?e.source_ref:null,
+     valid_time:time(e.effective_time)?e.effective_time:settled?known:null,known_at:known,
+     freshness:settled?'HISTORICAL':'UNKNOWN',continuity_rev:null,execution_authorized:false});
+  });
   const envelope=validateUniverseEnvelope({schema:UNIVERSE_INTERFACE_VERSION,operation:'observe',lens_scope:scope,
-   epistemic_frame:frame,capability_manifest:manifest.capability_manifest,coverage:manifest.coverage,execution_authorized:false});
+   epistemic_frame:[...frame,...present],capability_manifest:temporalBounds?[]:manifest.capability_manifest,
+   coverage:temporalBounds?'BOUNDED_HISTORICAL_CONTINUITY_ONLY':manifest.coverage,execution_authorized:false});
   // Historical queries return only the selected durable envelope, not the
   // current live projection or current knowledge summary.
   if(temporalBounds)return envelope;
