@@ -28,6 +28,7 @@ CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(sh uui
  FROM reality_internal.governed_employee_shifts_v1 s JOIN reality_internal.governed_employee_shift_steps_v1 t ON t.shift_id=s.shift_id WHERE s.shift_id=sh
 $guard$;
 \ir ../sql/reality-final-loop-qualified-large-parent-admission-v1.sql
+\ir ../sql/reality-final-loop-source-admission-scope-v1.sql
 CREATE FUNCTION public.fid(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid $$;
 CREATE FUNCTION public.fhash(c text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT 'sha256:'||repeat(c,64) $$;
 INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(fid(1),fid(2),fhash('a'),'RUNNING',now()-interval '1 minute',null,now()-interval '1 minute',now()+interval '7 hours');
@@ -44,7 +45,7 @@ INSERT INTO reality_internal.final_loop_pr_source_plans_v1(plan_id,shift_id,owne
  FROM reality_internal.governed_employee_shift_steps_v1 t CROSS JOIN LATERAL (SELECT jsonb_build_object('status','FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING','native_phase','NOT_ADMITTED','original_work_id',null,'source_manifest_complete',true,'source_manifest_sha256',fhash('c'),'frozen_source_proof_sha256',t.proof_sha256,'source_ref',t.source_ref,'owner_id',fid(2),'shift_id',fid(1)) p) q;
 UPDATE reality_internal.governed_worker_release_approvals_v1 a SET runtime_scope=a.runtime_scope||jsonb_build_object(
  'source_plan_id',p.plan_id,'source_plan_digest_sha256',p.database_plan_digest_sha256,'source_proof_sha256',p.source_proof_sha256,
- 'original_work_id',null,'continuity_root_id',fid(10),'continuity_head_sha256',fhash('e'),'continuity_revision',3,'source_head_sha',p.source_head_sha)
+ 'capability_key','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','owner_id',p.owner_id,'shift_id',p.shift_id,'original_work_id',null,'continuity_root_id',fid(10),'continuity_head_sha256',fhash('e'),'continuity_revision',3,'source_head_sha',p.source_head_sha)
  FROM reality_internal.final_loop_pr_source_plans_v1 p WHERE p.plan_id=fid(7);
 GRANT SELECT ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 GRANT EXECUTE ON FUNCTION public.fid(int),public.fhash(text) TO service_role;
@@ -53,10 +54,18 @@ DO $$DECLARE p jsonb;r jsonb;BEGIN
  SELECT source_plan INTO p FROM reality_internal.final_loop_pr_source_plans_v1 WHERE plan_id=fid(7);
  r:=public.reality_admit_qualified_large_pr_parent_v1(fid(7),fid(4),p);
  IF r->>'status' IS DISTINCT FROM 'LARGE_PARENT_EXACT_BUSINESS_WARRANT_REQUIRED' THEN RAISE EXCEPTION 'MAINTENANCE_WARRANT_BYPASSED: %',r;END IF;
+ IF reality_internal.source_admission_scope_current_v1(fid(2),fid(1),(SELECT runtime_scope FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id=fid(6))) IS DISTINCT FROM false THEN RAISE EXCEPTION 'MAINTENANCE_SCOPE_BYPASSED';END IF;
 END$$;
 RESET ROLE;
 UPDATE reality_internal.governed_employee_completion_warrants_v1 SET mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS';
 -- Missing claim and foreign lease are separate negative controls.
+SET ROLE service_role;
+DO $$DECLARE s jsonb;BEGIN
+ SELECT runtime_scope INTO STRICT s FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id=fid(6);
+ IF reality_internal.source_admission_scope_current_v1(fid(2),fid(1),s) IS DISTINCT FROM true THEN RAISE EXCEPTION 'BUSINESS_SOURCE_SCOPE_NOT_QUALIFIED';END IF;
+ IF reality_internal.source_admission_scope_current_v1(fid(2),fid(1),s||jsonb_build_object('source_head_sha',repeat('f',40))) IS DISTINCT FROM false THEN RAISE EXCEPTION 'SOURCE_HEAD_DRIFT_BYPASSED';END IF;
+END$$;
+RESET ROLE;
 SET ROLE service_role;
 DO $DECLARE p jsonb;r jsonb;BEGIN
  SELECT source_plan INTO STRICT p FROM reality_internal.final_loop_pr_source_plans_v1 WHERE plan_id=fid(7);

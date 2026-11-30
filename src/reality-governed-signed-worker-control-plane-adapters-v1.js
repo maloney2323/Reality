@@ -380,15 +380,12 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   const guard=verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId});
   if(guard.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY')
    return safe('GOVERNED_RELEASE_CONTINUITY_SCOPE_NOT_VERIFIED',{proof_status:guard.status});
+  let admission=null;
   if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'){
    const staged=await serviceRpc('reality_read_final_loop_pr_source_plans_v1',{p_shift_id:shiftId});
-   const admission=routeQualifiedSourceAdmissionTrigger({graph,staged,guard});
-   // Do not route an unrelated existing original to satisfy a release gate.
-   // The current broker still needs a source-bound event/claim contract.
-   return safe('GOVERNED_RELEASE_SOURCE_ADMISSION_EVENT_CONTRACT_REQUIRED',{
-    owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
-    original_work_id:null,admission_trigger:admission,
-    next_governed_action:admission.next_action??'REQUALIFY_EXACT_UNADMITTED_SOURCE'});
+   admission=routeQualifiedSourceAdmissionTrigger({graph,staged,guard});
+   if(admission.status!=='FINAL_LOOP_GOVERNED_ADMISSION_SOURCE_BOUND_PROPOSAL')
+    return safe('GOVERNED_RELEASE_SOURCE_ADMISSION_SCOPE_UNVERIFIED',{admission_trigger:admission});
   }
   const schedule=await readSchedule();
   const alias=await observeAlias(schedule.host);
@@ -398,8 +395,11 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   const unfinished=guard.handoffs.filter(h=>/^work:[a-f0-9]{32}$/.test(h.original_work_id||'')&&h.qualifier_digest_verified===true&&
    h.independent_original_outcome_verified===false&&h.original_job_completed===false);
   const exact=unfinished.length===1?unfinished[0]:null;
-  const current={original_work_id:exact?.original_work_id??null,source_ref:exact?.source_ref??null,
-   qualifier_receipt_sha256:exact?.qualifier_receipt_sha256??null,next_qualified_action:exact?.next_qualified_action??null,owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
+  const current={original_work_id:admission?null:exact?.original_work_id??null,source_ref:admission?.source_ref??exact?.source_ref??null,
+   ...(admission?{source_plan_id:admission.source_plan_id,source_head_sha:admission.source_head_sha,
+    source_proof_sha256:admission.source_proof_sha256,source_manifest_sha256:admission.source_manifest_sha256,
+    source_plan_digest_sha256:admission.source_plan_digest_sha256}:{}),
+   qualifier_receipt_sha256:admission?null:exact?.qualifier_receipt_sha256??null,next_qualified_action:admission?'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL':exact?.next_qualified_action??null,owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
    plan_fingerprint:graph.plan_fingerprint,continuity_root_id:guard.continuity_root_id,
    continuity_head_sha256:guard.continuity_head_sha256,continuity_revision:guard.revision,
    scheduled_host:schedule.host,cron_job_id:schedule.job_id,

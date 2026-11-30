@@ -3,6 +3,7 @@
 // Checks exact current process, CI head, Vercel deployment and actual
 // Supabase development branch ancestry. Does not invoke the worker.
 import {createHash} from 'node:crypto';
+import {validSourceAdmissionScope} from './reality-signed-worker-capability-delivery-v1.js';
 import {inspectFinalLoopSignedWorkerOperatingLane}
  from './reality-signed-worker-operating-lane-v1.js';
 import {connectExistingIsolatedChildTransport} from './reality-final-loop-child-transport-v1.js';
@@ -72,6 +73,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const vercelId=env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID;
  const cap=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
  const reviewTransport=cap==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
+ const admission=cap==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
  const repo=env.REALITY_VERIFIED_GITHUB_REPOSITORY;
  const ciReadMode=env.REALITY_RELEASE_GITHUB_CI_READ_MODE??'AUTHENTICATED';
  const publicCI=ciReadMode==='PUBLIC_ONLY';
@@ -113,7 +115,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
   env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true'||
   env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true'||
-  !['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','REQUALIFY_EXISTING_CONTINUITY_SOURCE','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'].includes(cap)||
+  !['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','REQUALIFY_EXISTING_CONTINUITY_SOURCE','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(cap)||
   (reviewTransport&&(direction?.next_qualified_action!==cap||db?.project!==dbProject||db.strictSecrets!==true||
    env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ROLE!=='CANONICAL'))||
   !Number.isSafeInteger(gatewayId)||gatewayId<1||gatewayId===ciId||
@@ -128,8 +130,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   !UUID.test(direction.continuity_root_id||'')||!Number.isSafeInteger(direction.continuity_revision)||direction.continuity_revision<1||
   !/^sha256:[a-f0-9]{64}$/.test(direction.plan_fingerprint||'')||
   !/^sha256:[a-f0-9]{64}$/.test(direction.continuity_head_sha256||'')||
-  !/^sha256:[a-f0-9]{64}$/.test(direction.qualifier_receipt_sha256||'')||
-  !/^work:[a-f0-9]{32}$/.test(direction.original_work_id||'')||
+  (admission?(!validSourceAdmissionScope({...direction,capability_key:cap})||env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED!=='true'||brokerCI):
+   (!/^sha256:[a-f0-9]{64}$/.test(direction.qualifier_receipt_sha256||'')||!/^work:[a-f0-9]{32}$/.test(direction.original_work_id||'')))||
   !/^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(direction.source_ref||'')))
   return safe('CANONICAL_RUNTIME_SAME_SHIFT_OR_GATEWAY_CONFIG_NOT_VERIFIED');
  let branches;
@@ -268,7 +270,10 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const runtimeScope=canonical?Object.freeze({target_environment:'CANONICAL_BENCHMARK_PREVIEW',owner_id:direction.owner_id,
   shift_id:direction.shift_id,scheduled_alias:direction.scheduled_host,runtime_database_project_ref:dbProject,
   qualification_database_project_ref:isolated,original_work_id:direction.original_work_id,source_ref:direction.source_ref,
-  qualifier_receipt_sha256:direction.qualifier_receipt_sha256,plan_fingerprint:direction.plan_fingerprint,
+  ...(admission?{source_plan_id:direction.source_plan_id,source_head_sha:direction.source_head_sha,
+   source_proof_sha256:direction.source_proof_sha256,source_manifest_sha256:direction.source_manifest_sha256,
+   source_plan_digest_sha256:direction.source_plan_digest_sha256}:{qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
+  plan_fingerprint:direction.plan_fingerprint,
   continuity_root_id:direction.continuity_root_id,continuity_head_sha256:direction.continuity_head_sha256,
   continuity_revision:direction.continuity_revision,cron_job_id:direction.cron_job_id,gateway_ci_run_id:gatewayId,
   target_deployment_id:vercelId,release_sha:sha,release_ref:branch,capability_key:cap,

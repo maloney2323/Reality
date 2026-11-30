@@ -1,0 +1,103 @@
+-- Candidate replacement of existing canonical scope function only. No release grant.
+CREATE OR REPLACE FUNCTION reality_internal.canonical_worker_release_scope_current_v1(
+ p_owner_id uuid,p_shift_id uuid,p_scheduled_alias text,p_scope jsonb
+) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
+DECLARE g jsonb; p jsonb; s jsonb; n int;
+ admission boolean:=coalesce(p_scope->>'capability_key'='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',false);
+BEGIN
+ IF current_user<>'service_role' OR p_owner_id IS NULL OR p_shift_id IS NULL
+  OR pg_catalog.jsonb_typeof(p_scope) IS DISTINCT FROM 'object'
+  OR pg_catalog.length(p_scope::text)>4500
+  OR p_scope->>'target_environment' IS DISTINCT FROM 'CANONICAL_BENCHMARK_PREVIEW'
+  OR p_scope->>'owner_id' IS DISTINCT FROM p_owner_id::text
+  OR p_scope->>'shift_id' IS DISTINCT FROM p_shift_id::text
+  OR p_scope->>'scheduled_alias' IS DISTINCT FROM p_scheduled_alias
+  OR coalesce(p_scope->>'runtime_database_project_ref','') !~ '^[a-z0-9]{20}$'
+  OR coalesce(p_scope->>'qualification_database_project_ref','') !~ '^[a-z0-9]{20}$'
+  OR p_scope->>'runtime_database_project_ref'=p_scope->>'qualification_database_project_ref'
+  OR p_scope->>'runtime_database_project_ref' IS DISTINCT FROM 'hvkfreoagbrphwghjajw'
+  OR (NOT admission AND coalesce(p_scope->>'original_work_id','') !~ '^work:[a-f0-9]{32}$')
+  OR coalesce(p_scope->>'source_ref','') !~ '^https://github[.]com/maloney2323/Reality/(issues|pull)/[1-9][0-9]*$'
+  OR (NOT admission AND coalesce(p_scope->>'qualifier_receipt_sha256','') !~ '^sha256:[a-f0-9]{64}$')
+  OR coalesce(p_scope->>'plan_fingerprint','') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(p_scope->>'continuity_head_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(p_scope->>'continuity_revision','') !~ '^[1-9][0-9]{0,8}$'
+  OR coalesce(p_scope->>'cron_job_id','') !~ '^[1-9][0-9]{0,8}$'
+  OR coalesce(p_scope->>'gateway_ci_run_id','') !~ '^[1-9][0-9]{0,17}$'
+  OR coalesce(p_scope->>'target_deployment_id','') !~ '^dpl_[A-Za-z0-9_-]{8,75}$'
+  OR p_scope->>'runtime_same_shift_verified' IS DISTINCT FROM 'true'
+  OR p_scope->>'independent_qualification_branch_verified' IS DISTINCT FROM 'true'
+  OR p_scope->>'independent_gateway_ci_verified' IS DISTINCT FROM 'true'
+  OR p_scope->>'child_execution_enabled' IS DISTINCT FROM 'false'
+  OR p_scope->>'parent_delivery_enabled' IS DISTINCT FROM 'false'
+  OR p_scope->>'production_changed' IS DISTINCT FROM 'false'
+  OR coalesce(p_scope->>'capability_key','') NOT IN
+   ('REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL')
+  OR (p_scope->>'capability_key'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM' AND (
+   coalesce(p_scope->>'isolated_deployment_id','') !~ '^dpl_[A-Za-z0-9_-]{8,75}$'
+   OR p_scope->>'isolated_deployment_id'=p_scope->>'target_deployment_id'
+   OR coalesce(p_scope->>'isolated_transport_host','') !~ '^[-a-z0-9]+[.]vercel[.]app$'
+   OR coalesce(p_scope->>'independent_transport_proof_sha256','') !~ '^sha256:[a-f0-9]{64}$'))
+ THEN RETURN false; END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 sh
+  JOIN reality_internal.governed_employee_completion_warrants_v1 w
+   ON w.shift_id=sh.shift_id AND w.owner_id=sh.owner_id AND w.plan_fingerprint=sh.plan_fingerprint
+  WHERE sh.shift_id=p_shift_id AND sh.owner_id=p_owner_id
+   AND sh.plan_fingerprint=p_scope->>'plan_fingerprint'
+   AND sh.authorized_at IS NOT NULL AND sh.closed_at IS NULL
+   AND sh.planned_start_at<=pg_catalog.clock_timestamp()
+   AND sh.planned_end_at>pg_catalog.clock_timestamp()
+   AND sh.status IN('RUNNING','QUEUED','AWAITING_EXACT_ORIGINAL_WORK')
+   AND w.state='ACTIVE' AND w.mode=CASE WHEN admission THEN 'UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' ELSE 'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS' END)
+ THEN RETURN false; END IF;
+ g:=public.reality_read_final_loop_shared_continuity_guard_v1(p_shift_id);
+ p:=public.reality_read_current_final_loop_proof_envelope_v1(p_shift_id);
+ IF g->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
+  OR g->>'owner_id' IS DISTINCT FROM p_owner_id::text OR g->>'shift_id' IS DISTINCT FROM p_shift_id::text
+  OR p->>'status' IS DISTINCT FROM 'FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING'
+  OR p->>'owner_id' IS DISTINCT FROM p_owner_id::text OR p->>'shift_id' IS DISTINCT FROM p_shift_id::text
+  OR p->>'plan_fingerprint' IS DISTINCT FROM p_scope->>'plan_fingerprint'
+  OR g->>'continuity_root_id' IS DISTINCT FROM p_scope->>'continuity_root_id'
+  OR g->>'continuity_head_sha256' IS DISTINCT FROM p_scope->>'continuity_head_sha256'
+  OR g->>'revision' IS DISTINCT FROM p_scope->>'continuity_revision'
+  OR p->>'continuity_root_id' IS DISTINCT FROM g->>'continuity_root_id'
+  OR p->>'continuity_head_sha256' IS DISTINCT FROM g->>'continuity_head_sha256'
+  OR p->>'revision' IS DISTINCT FROM g->>'revision'
+  OR p->>'frozen_shift_scope_sha256' IS DISTINCT FROM g->>'frozen_shift_scope_sha256'
+  OR g->>'unverified_handoffs' IS DISTINCT FROM '0'
+  OR g->>'first_signal_anchor_verified' IS DISTINCT FROM 'true'
+  OR g->>'worldline_parent_links_verified' IS DISTINCT FROM 'true'
+  OR g->>'shift_scope_authority_event_present' IS DISTINCT FROM 'true'
+  OR g->>'read_only' IS DISTINCT FROM 'true'
+  OR g->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR g->>'no_new_executable_authority' IS DISTINCT FROM 'true'
+  OR g->>'original_job_completed' IS DISTINCT FROM 'false'
+  OR g->>'production_changed' IS DISTINCT FROM 'false'
+  OR pg_catalog.jsonb_typeof(g->'obligations') IS DISTINCT FROM 'array'
+ THEN RETURN false; END IF;
+ IF admission THEN
+  IF NOT coalesce(reality_internal.source_admission_scope_current_v1(p_owner_id,p_shift_id,p_scope),false) THEN RETURN false;END IF;
+ ELSE
+ SELECT count(*) INTO n FROM pg_catalog.jsonb_array_elements(g->'obligations') o
+ WHERE o->>'original_work_id'=p_scope->>'original_work_id'
+  AND o->>'source_ref'=p_scope->>'source_ref'
+  AND o->>'qualifier_receipt_sha256'=p_scope->>'qualifier_receipt_sha256'
+  AND o->>'qualifier_digest_verified'='true'
+  AND o->>'continuity_identity_verified'='true'
+  AND o->>'source_proof_verified'='true'
+  AND o->>'execution_permitted_by_handoff'='false'
+  AND o->>'independent_original_outcome_verified'='false'
+  AND (p_scope->>'capability_key'<>'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM' OR
+       o->>'next_qualified_action'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM');
+ IF n<>1 THEN RETURN false;END IF;
+ END IF;
+ s:=public.reality_read_governed_worker_release_schedule_v1((p_scope->>'cron_job_id')::bigint);
+ RETURN s->>'status'='GOVERNED_RELEASE_CRON_SCHEDULE_READ_ONLY'
+  AND s->>'host'=p_scheduled_alias AND s->>'active'='true'
+  AND s->>'credential_values_exposed'='false' AND s->>'method'='POST'
+  AND s->>'endpoint_path'='/api/reality/governed-employee-shift-worker'
+  AND s->>'read_only'='true';
+END $fn$;
+REVOKE ALL ON FUNCTION reality_internal.canonical_worker_release_scope_current_v1(uuid,uuid,text,jsonb)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.canonical_worker_release_scope_current_v1(uuid,uuid,text,jsonb) TO service_role;

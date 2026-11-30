@@ -38,3 +38,7 @@ The previous SQL fixture had service-role SELECT hidden by source-plan RLS (fixt
 
 ## Durable pre-original claim fence (development only)
 Atomic admission now requires a persisted exact source event (the staged plan UUID), queued nonce/request/time, and matching actual signed worker run and lease on the existing release approval. Source head is pinned in the adapter and SQL. Added missing-claim and foreign-lease negative controls; positive fixture seeds broker fields, not transport acceptance. The broker emitter/claim and independent release qualification still must be connected. No installation, new authority, live admission or settlement. Do not activate before integrated qualification.
+
+
+## Source-bound release qualification candidate
+Corrected the malformed SQL from f5823c52 (PostgreSQL parsing failure). The existing release direction and independent qualifier can now describe a staged source without a fabricated original ID. Added the separate read-only source scope function and candidate replacement for the existing canonical authority function; exact business warrant, source evidence and Continuity are required. Existing review and maintenance scope remains unchanged. The pre-original broker transport, receiver claim and registered runtime dispatch still require integration; broker CI mode remains blocked for admission until its original-only source contract is extended. No activation. Install scope and ordering require independent qualification.

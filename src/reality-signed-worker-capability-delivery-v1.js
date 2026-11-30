@@ -22,6 +22,12 @@ const safe=(status,detail={})=>Object.freeze({
 // Distinguish the isolated-runtime proof from a separately isolated
 // qualification of an exact canonical benchmark runtime. Never treat them
 // as interchangeable, and never permit child execution in the shared lane.
+export function validSourceAdmissionScope(s){
+ return s?.capability_key==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&s.original_work_id===null&&
+  UUID.test(s.source_plan_id||'')&&SHA.test(s.source_head_sha||'')&&
+  HASH.test(s.source_proof_sha256||'')&&HASH.test(s.source_manifest_sha256||'')&&HASH.test(s.source_plan_digest_sha256||'')&&
+  /^https:\/\/github[.]com\/maloney2323\/Reality\/pull\/[1-9][0-9]*$/.test(s.source_ref||'');
+}
 export function qualifiedWorkerRuntime(candidate,env){
  if(candidate?.environment==='ISOLATED_PREVIEW')return candidate.isolated_database_independently_verified===true;
  if(candidate?.environment!=='CANONICAL_BENCHMARK_PREVIEW'||candidate.isolated_database_independently_verified!==false||
@@ -35,11 +41,11 @@ export function qualifiedWorkerRuntime(candidate,env){
   s.runtime_same_shift_verified===true&&s.independent_qualification_branch_verified===true&&s.independent_gateway_ci_verified===true&&
   s.child_execution_enabled===false&&s.parent_delivery_enabled===false&&s.production_changed===false&&
   HASH.test(s.provider_release_proof_sha256||'')&&HASH.test(s.independent_isolation_proof_sha256||'')&&
-  HASH.test(s.plan_fingerprint||'')&&HASH.test(s.continuity_head_sha256||'')&&HASH.test(s.qualifier_receipt_sha256||'')&&
+  HASH.test(s.plan_fingerprint||'')&&HASH.test(s.continuity_head_sha256||'')&&
   UUID.test(s.continuity_root_id||'')&&Number.isSafeInteger(s.continuity_revision)&&s.continuity_revision>0&&
   Number.isSafeInteger(s.cron_job_id)&&s.cron_job_id>0&&Number.isSafeInteger(s.gateway_ci_run_id)&&s.gateway_ci_run_id>0&&
-  /^work:[a-f0-9]{32}$/.test(s.original_work_id||'')&&/^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(s.source_ref||'')&&
-  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'].includes(s.capability_key)&&
+  (s.capability_key==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'?validSourceAdmissionScope(s):(HASH.test(s.qualifier_receipt_sha256||'')&&/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')))&&/^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(s.source_ref||'')&&
+  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(s.capability_key)&&
   (s.capability_key!=='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'||(
    /^dpl_[A-Za-z0-9_-]{8,75}$/.test(s.isolated_deployment_id||'')&&s.isolated_deployment_id!==s.target_deployment_id&&
    /^[-a-z0-9]+\.vercel\.app$/.test(s.isolated_transport_host||'')&&HASH.test(s.independent_transport_proof_sha256||'')&&
