@@ -295,13 +295,13 @@ export default async function handler(req,res){
   };
   const readScopedUniverseReturn=(ownerTime,verifiedOwnerShift)=>{
    const feedback=ownerTime?.final_loop_universe_feedback;
-   return 
-   feedback?.status===
+   return feedback?.status===
      'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
    (process.env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
     (ownerTime?.final_loop_shared_continuity_guard?.status==='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'&&
      feedback.shared_continuity_guard_crosschecked===true))&&
    feedback.owner_id===session.user_id&&
+   verifiedOwnerShift!==null&&
    feedback.shift_id===verifiedOwnerShift?.active_owner_shift_id&&
    feedback.read_only===true&&feedback.execution_authorized===false&&
    feedback.original_job_completed===false&&
