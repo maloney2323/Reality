@@ -321,3 +321,19 @@ test('same guarded receipt enters subsequent Universe cognition without promotin
  assert.match(chat,/const finalLoopUniverseObservations=readScopedUniverseReturn\(ownerTime,verifiedOwnerShift\)/);
  assert.match(chat,/universe_feedback:scopedReturn.length\?t.final_loop_universe_feedback:/);
 });
+
+
+test('owner time, Chat, workforce, executive and signed worker consume the shared Universe entry point',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const {projectRealityFinalLoopExecutiveBrief}=await import('../src/reality-final-loop-executive-brief-v1.js');
+ const {projectRealityEmployeeTimeInquiryContext}=await import('../src/reality-employee-time-inquiry-context-v1.js');
+ assert.equal(Universe.projectRealityFinalLoopExecutiveBrief,projectRealityFinalLoopExecutiveBrief);
+ assert.equal(Universe.projectRealityEmployeeTimeInquiryContext,projectRealityEmployeeTimeInquiryContext);
+ assert.deepEqual(Universe.reconcile({canonicalView:view,parentOutcomes:outcomes([verified])}),feedback({canonicalView:view,parentOutcomes:outcomes([verified])}));
+ for(const path of ['personal-chat','personal-time-horizon','personal-employee-roster','personal-employee-work-audit','governed-employee-shift-worker']){
+  const source=readFileSync(new URL('../api/reality/'+path+'.js',import.meta.url),'utf8');
+  assert.match(source,/import \{Universe\} from ['"]\.\.\/\.\.\/src\/reality-universe-interface-v1\.js['"]/);
+ }
+ assert.equal(Universe.projectRealityFinalLoopExecutiveBrief({}).execution_authorized,false);
+ assert.throws(()=>Universe.projectRealityEmployeeTimeInquiryContext({ownerId:owner}),/OWNER_ROSTER_NOT_VERIFIED/);
+});

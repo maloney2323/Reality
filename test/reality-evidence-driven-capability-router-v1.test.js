@@ -347,3 +347,17 @@ test('signed Universe shares the existing event qualification and recovery categ
  const read={};
  assert.deepEqual(signedUniverse.discoverRecovery(read),planCategorizedContinuityRecovery(read));
 });
+
+
+test('one Universe entry point preserves operation-specific scope and signed execution refusal',async()=>{
+ const {Universe,signedUniverse,createUniverseInterface}=await import('../src/reality-universe-interface-v1.js');
+ assert.equal(Universe,signedUniverse);
+ assert.equal(Universe.forConversation,createUniverseInterface);
+ assert.throws(()=>Universe.forConversation({rootId:owner,worldlineId:shift,worldId:'business:unverified'}),/UNIVERSE_INTERFACE_SCOPE_REQUIRED/);
+ const lens=Universe.forConversation({rootId:owner,worldlineId:shift,worldId:'personal:chat:'+'a'.repeat(64)});
+ assert.throws(()=>lens.discover({projection:{cognition_context:{world_id:'personal:chat:'+'b'.repeat(64)}}}),/DISCOVERY_SCOPE_MISMATCH/);
+ let calls=0;
+ const r=await Universe.executeRegisteredCapability({wake,graph,env,action:ACTION,authorityBasis:'NONE',handler:async()=>{calls++}});
+ assert.equal(calls,0);assert.equal(r.executor_invoked,false);
+ assert.equal(Universe.qualifySignedEvent({env:{VERCEL_ENV:'production'}}),null);
+});

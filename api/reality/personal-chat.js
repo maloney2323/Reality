@@ -8,11 +8,10 @@ import {collectOptionalChatEvidence} from '../../src/reality-chat-optional-evide
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
  needsRealityCapabilityInspection,reconcileOwnerOriginalStatesForChat}
  from '../../src/reality-chat-self-visibility-v1.js';
-import {projectUniverseAdmissionObservations}
- from '../../src/reality-evidence-driven-capability-router-v1.js';
 import {readOwnerRegisteredCapabilities} from '../../src/reality-general-preview-capability-registry-v1.0.js';
-import {createUniverseInterface,projectOwnerCapabilityRegistry}
- from '../../src/reality-universe-interface-v1.js';
+import {Universe} from '../../src/reality-universe-interface-v1.js';
+const {forConversation:createUniverseInterface,projectOwnerCapabilityRegistry,
+ projectUniverseAdmissionObservations}=Universe;
 import {readChatOwnerTimeHorizonEvidence}
  from './personal-time-horizon.js';
 import {resolveReliabilityBenchmarkDb} from '../../src/reality-reliability-db-boundary-v0.1.js';

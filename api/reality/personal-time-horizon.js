@@ -4,16 +4,12 @@ import {privateChatConfig,authenticatedChatSession}
  from '../../src/reality-private-chat-auth-v0.1.js';
 import {shiftDatabase,shiftRpc,assertShiftReadback}
  from '../../src/reality-governed-shift-boundary-v1.js';
-import {projectOwnerFinalLoopTimeReadback,
- projectFinalLoopOwnerReviewedRecoveryGuidance}
- from '../../src/reality-final-loop-owner-time-bridge-v1.js';
-import {projectRealityFinalLoopExecutiveBrief} from '../../src/reality-final-loop-executive-brief-v1.js';
-import {projectFinalLoopUniverseFeedback}
- from '../../src/reality-final-loop-universe-feedback-v1.js';
+import {Universe} from '../../src/reality-universe-interface-v1.js';
+const {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGuidance,
+ projectRealityFinalLoopExecutiveBrief,reconcile:projectFinalLoopUniverseFeedback,
+ validateUniverseAdmissionInventory}=Universe;
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
-import {validateUniverseAdmissionInventory}
- from '../../src/reality-evidence-driven-capability-router-v1.js';
 export const maxDuration=18;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^sha256:[a-f0-9]{64}$/;

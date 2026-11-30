@@ -7,9 +7,13 @@ import {orderContinuityHistory} from './reality-continuous-reliability-v0.1.js';
 import {inspectFinalChatSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {recordPublishedConversationSignalLineage} from './reality-continuity-spine-runtime-v0.1.js';
 import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapability,
- planCategorizedContinuityRecovery,selectRegisteredSignedEventCapability}
+ planCategorizedContinuityRecovery,selectRegisteredSignedEventCapability,
+ validateUniverseAdmissionInventory,projectUniverseAdmissionObservations}
  from './reality-evidence-driven-capability-router-v1.js';
 import {projectFinalLoopUniverseFeedback} from './reality-final-loop-universe-feedback-v1.js';
+import {projectRealityFinalLoopExecutiveBrief} from './reality-final-loop-executive-brief-v1.js';
+import {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGuidance} from './reality-final-loop-owner-time-bridge-v1.js';
+import {projectRealityEmployeeTimeInquiryContext} from './reality-employee-time-inquiry-context-v1.js';
 export const UNIVERSE_INTERFACE_VERSION='reality-universe-interface-v1';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const fail=x=>{throw Error('UNIVERSE_INTERFACE_'+x)};
@@ -116,10 +120,20 @@ export function createUniverseInterface({rootId,worldlineId,worldId}={}){
  return freeze({observe,discover,contribute,reconcile,
   projectAuthenticatedChatMemory:args=>projectAuthenticatedChatMemory({...args,rootId,worldlineId})});
 }
-// Signed operational adapters: existing worker supplies the trusted graph,
-// exact warrant, registered handler and independent provider readback.
-// Preserve existing result contracts and sole dispatch point.
-export const signedUniverse=freeze({
+// One logical entry point, with operation-specific scope and proof checks.
+// Conversation, owner projections and signed operational adapters are not
+// separate sources of intelligence or authority. Each delegates to its
+// existing authenticated projector or signed claim boundary. Never send
+// this server-side object to a model or client, and never treat it as a grant.
+export const Universe=freeze({
+ forConversation:createUniverseInterface,
+ projectOwnerCapabilityRegistry,
+ projectUniverseAdmissionObservations,
+ validateUniverseAdmissionInventory,
+ projectOwnerFinalLoopTimeReadback,
+ projectFinalLoopOwnerReviewedRecoveryGuidance,
+ projectRealityFinalLoopExecutiveBrief,
+ projectRealityEmployeeTimeInquiryContext,
  discover:args=>planGovernedCapabilitiesFromOwnerReceipts(args),
  // These remain the existing categorizer and signed event selector. No
  // capability is qualified merely by its presence in the Universe manifest.
@@ -128,4 +142,6 @@ export const signedUniverse=freeze({
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
+// Compatibility names refer to the SAME implementation, not another path.
+export const signedUniverse=Universe;
 export {projectOwnerCapabilityRegistry};

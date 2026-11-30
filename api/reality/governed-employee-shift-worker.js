@@ -28,14 +28,15 @@ import {createRileyTrustedOriginalDriver}
 import {connectFinalLoopPrSourcePlanToSignedShift,advanceQualifiedLargeParentAdmission,verifyQualifiedSourceAdmissionReadback,
  returnAdmittedOriginalToExistingQualifier}
  from '../../src/reality-final-loop-pr-source-handoff-v1.js';
-import {signedUniverse} from '../../src/reality-universe-interface-v1.js';
+import {Universe} from '../../src/reality-universe-interface-v1.js';
 // The same named contracts now enter through Universe, without changing the
 // signed execution or independent settlement implementation.
 const {discover:planGovernedCapabilitiesFromOwnerReceipts,
  executeRegisteredCapability:invokeOneRegisteredSignedCapability,
  discoverRecovery:planCategorizedContinuityRecovery,
  qualifySignedEvent:selectRegisteredSignedEventCapability,
- reconcile:projectFinalLoopUniverseFeedback}=signedUniverse;
+ reconcile:projectFinalLoopUniverseFeedback,projectRealityFinalLoopExecutiveBrief,
+ validateUniverseAdmissionInventory}=Universe;
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
 import {classifySignedFinalLoopStagedPlanActions,
@@ -106,8 +107,6 @@ import {reconcileRealityMixedShiftReceipts}
  from '../../src/reality-mixed-shift-receipts-v1.js';
 import {projectRealityAutomaticShiftSupervisor}
  from '../../src/reality-automatic-shift-supervisor-v1.js';
-import {projectRealityFinalLoopExecutiveBrief}
- from '../../src/reality-final-loop-executive-brief-v1.js';
 import {projectRealityExistingShiftIntegratedIntake}
  from '../../src/reality-existing-shift-integrated-intake-v1.js';
 import {automaticallyQualifyVerifiedRepairOpportunity,
@@ -199,7 +198,7 @@ import {executeOneRegisteredMaintenanceAction}
  from '../../src/reality-signed-maintenance-source-requalification-executor-v1.js';
 import {executeOneRegisteredMaintenanceCiWake}
  from '../../src/reality-signed-maintenance-case-ci-executor-v1.js';
-import {validateUniverseAdmissionInventory,boundedRegisteredCapabilityCheckpoint,
+import {boundedRegisteredCapabilityCheckpoint,
  selectClaimedEvidenceCapability,selectEngineeringDispatchScope,selectCorrectiveCiCapability}
  from '../../src/reality-evidence-driven-capability-router-v1.js';
 import {attestSignedWorkerLoadedCapabilities}
