@@ -38,7 +38,7 @@ export function projectOwnerRealityUniverseForChat({
  // The existing Spine verifier hashes the full chain; it excludes any
  // prior assistant text from external-fact assertions.
  const durable=continuityHistory===null?{
-  status:'DURABLE_CONTINUITY_FETCHED_BY_EXISTING_FULL_RUNTIME',
+  status:'DURABLE_CONTINUITY_UNAVAILABLE_NOT_ABSENCE',
   verified_history_event_count:null,entries:[]
  }:projectCanonicalContinuityIntoUniverse({
   history:continuityHistory,rootId,worldlineId,limit:48
@@ -162,7 +162,7 @@ export function projectOwnerRealityUniverseForChat({
    '. Current authenticated source observations '+current.length+
    ', validated durable Continuity events '+
    (durable.verified_history_event_count===null?
-    'OWNED_BY_FULL_UNIVERSE_RUNTIME':durable.verified_history_event_count)+
+    'UNAVAILABLE_NOT_ABSENCE':durable.verified_history_event_count)+
    ', source or runtime capability entries '+caps.length+
    ', contradictions '+state.contradictions.length+
    ', unsettled original jobs '+jobs.filter(j=>j.status!=='SETTLED').length+

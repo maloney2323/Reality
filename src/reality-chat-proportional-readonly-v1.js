@@ -3,8 +3,6 @@
 // without creating another shift, job, installation or authority engine.
 // Final saved-reply authority remains the existing atomic owner/goal CAS
 // in /api/reality/personal-chat. This module has NO provider write tools.
-import {buildGovernedChatSignal,inspectSignalIntegrity}
- from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {Universe} from './reality-universe-interface-v1.js';
 import {runRealityCognitiveRuntime}
  from './reality-cognitive-runtime-v1.0.js';
@@ -228,7 +226,7 @@ export async function generateProportionalReadOnlyReply({
  if(!strictOperational&&!requireClaimAssessment)currentWorkHandoff=null;
  const universeEntries=verifiedUniverseObservations.slice(0,90);
  const snapshot=Universe.projectClaimSnapshot({worldId:worldlineId,ownerContext,horizon:operationalTimeHorizon,observations:universeEntries});
- const signal=buildGovernedChatSignal({message,observedAt:new Date().toISOString()});
+ const signal=Universe.receiveSignal({message,observedAt:new Date().toISOString()});
  const started=Date.now();
  const runtimeInput={
   message,governedSignal:signal,
@@ -246,6 +244,8 @@ export async function generateProportionalReadOnlyReply({
    },
    authenticated_chat_memory:authenticatedChatMemory,
    owner_business_context:ownerContext?{...ownerContext,current_authenticated_work_handoff:currentWorkHandoff}:null,
+   chat_work_execution_bridge:ownerContext?.chat_work_execution_bridge??{plain_chat_can_dispatch_workers:false},
+   owner_completed_work_context_status:ownerContext?.owner_completed_work_context_status??'NO_INDEPENDENT_OWNER_RECEIPT_AVAILABLE_THIS_TURN',
    published_research_references:publishedResearchReferences,
    current_authenticated_work_handoff:currentWorkHandoff,
    cognitive_instruction:'Answer the current question naturally and fully. Synthesize available Universe evidence across Past, Present and Future. Distinguish source observations and verified outcomes from analysis, hypotheses, recommendations and possible futures. Explain gaps in evidence without abandoning the analytical question. Never substitute an inbox acknowledgement for reasoning or claim completed work without independent evidence.',
@@ -399,10 +399,11 @@ export async function generateProportionalReadOnlyReply({
    transformation_receipt_id:signal.transformation_receipt.receipt_id,
    raw_content_digest:signal.packet.raw_content_digest},
    candidate:result.signal_integrity?.candidate||null,
-   released:inspectSignalIntegrity({message:released,source:'MODEL_RELEASED_RESPONSE',
+   released:Universe.inspectSignal({message:released,source:'MODEL_RELEASED_RESPONSE',
     sourceRef:result.response_id||null,parentPacketId:signal.packet.packet_id})},
   universe_handle_access:result.universe_handle_access||null,
   universe_history_access:result.universe_history_access||null,
+  universe_read_session:result.universe_read_session||null,
   research_readback:result.research_readback||null,
   advisory_repair:advisoryRepair,
   output_claim_assessment:summarizeOutputClaimAssessment(claimAssessment),

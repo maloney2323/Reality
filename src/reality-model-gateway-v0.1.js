@@ -1,5 +1,4 @@
 import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
-import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {Universe} from './reality-universe-interface-v1.js';
 import {publishedReferencesForChat,containsPrivateResearchCue} from './reality-chat-research-bridge-v1.js';
 import {currentAuthenticatedQuestion,releaseCurrentTurnAnswer} from './reality-current-turn-release-v1.js';
@@ -412,7 +411,7 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
    throw new Error('PUBLIC_WEB_RESEARCH_NOT_VERIFIED');
   const searched=(body.output||[]).some(x=>x?.type==='web_search_call'&&x?.status==='completed');
   const sources=(publicResearchEnabled===true||publicResearchAvailable===true)&&searched?extractWebSourceLinks(body):[];
-  const candidateSignal=inspectSignalIntegrity({message:rawAnswer,source:'MODEL_RESPONSE',
+  const candidateSignal=Universe.inspectSignal({message:rawAnswer,source:'MODEL_RESPONSE',
    sourceRef:completedBody.id||null,parentPacketId:governedSignal.packet.packet_id});
   const release=releaseCurrentTurnAnswer({
    question:currentQuestion,answer:rawAnswer,
@@ -440,7 +439,7 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
      source_count:sources.length,semantic_accuracy_independently_verified:false},
     answer: release.answer+sourceSummary+(blockedResearch&&requestedResearch?
      '\n\nPublic web search was not used because the request contains private or mixed-context cues. This answer is not a newly researched result.':''),
-    signal_integrity:{candidate:candidateSignal,released:inspectSignalIntegrity({
+    signal_integrity:{candidate:candidateSignal,released:Universe.inspectSignal({
      message:release.answer+sourceSummary+(blockedResearch&&requestedResearch?
       '\n\nPublic web search was not used because the request contains private or mixed-context cues. This answer is not a newly researched result.':''),source:'MODEL_RELEASED_RESPONSE',
      sourceRef:completedBody.id||null,parentPacketId:governedSignal.packet.packet_id})},
@@ -483,6 +482,6 @@ export async function retrieveRealityModelResponse({responseId,apiKey=process.en
   if(!response.ok) throw new Error(body?.error?.message||'OPENAI_RESPONSE_RETRIEVAL_FAILED');
   const answer=extractOutputText(body);
   return {response_id:body.id,status:body.status,answer,model:body.model||null,completed_at:body.completed_at||null,
-   signal_integrity:body.status==='completed'?inspectSignalIntegrity({message:answer,
+   signal_integrity:body.status==='completed'?Universe.inspectSignal({message:answer,
     source:'MODEL_RESPONSE',sourceRef:body.id||responseId}):null};
 }

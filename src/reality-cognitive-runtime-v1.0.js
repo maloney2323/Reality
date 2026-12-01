@@ -127,6 +127,7 @@ export async function runRealityCognitiveRuntime({
       signal_integrity:result.signal_integrity||null,
       universe_handle_access:result.universe_handle_access||null,
       universe_history_access:result.universe_history_access||null,
+      universe_read_session:result.universe_read_session||null,
       research_readback:result.research_readback||null,
       materiality: result.materiality,
       lanes: [],

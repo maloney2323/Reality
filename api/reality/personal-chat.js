@@ -42,7 +42,6 @@ import {isPublicResearchRequest,isStandalonePublicResearchCandidate,publishedRef
 import {recordReadOnlyOutputClaimAssessment,requiresSourceRenderedOperationalReply}
  from '../../src/reality-final-chat-publication-proof-v0.1.js';
 import {startContinuityRuntime} from '../../src/reality-continuity-spine-runtime-v0.1.js';
-import {buildGovernedChatSignal,inspectFinalChatSignal} from '../../src/reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {appendAuthenticatedUserGoalCommand,projectAuthoritativeUserGoals,
  compareAuthenticatedGoalSnapshots} from '../../src/reality-authoritative-user-goal-ledger-v0.1.js';
 import {createUniversePostgresPersistence}
@@ -206,7 +205,7 @@ export default async function handler(req,res){
   if(existing.length){
    const prior=existing.find(x=>x.role==='assistant');
    if(prior){
-    const finalSignal=inspectFinalChatSignal({message:text,answer:prior.text,requestId,
+    const finalSignal=Universe.inspectConversationReturn({message:text,answer:prior.text,requestId,
      sourceRef:previouslySavedUser.source_ref,replayed:true});
     return res.status(200).json({ok:true,conversation_id:conversationId,
      answer:prior.text,replayed:true,final_signal_integrity:finalSignal,continuity:{
@@ -347,7 +346,7 @@ export default async function handler(req,res){
    const writer=await startContinuityRuntime({
     continuityRootSource:scopedRoot,worldlineSource:scopedRoot,
     subjectId:conversationId,
-    signal:buildGovernedChatSignal({
+    signal:Universe.receiveSignal({
      message:'User explicitly selected ongoing goal for saved message '+requestId,
      observedAt,
     }),observedAt,
@@ -430,11 +429,10 @@ export default async function handler(req,res){
    });
   }
   if(!key)fail('CHAT_MODEL_KEY_NOT_CONFIGURED',503);
-  // ONE shared owner-bound evidence window for all conversation text and
-  // explicit goal transactions. Context relevance changes reads, not cognition.
+  // One shared evidence window. The explicit goal transaction has already returned.
   stage='READ_ONLY_BOUNDED_CONTEXT';
   const recent=history.messages.filter(x=>x.request_id!==requestId).slice(-18);
-  const wantsContext=!readOnlyTurn||text.length>35||workInstruction||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|it|that|this|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text);
+  const wantsContext=text.length>35||workInstruction||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|it|that|this|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text);
   const comprehensiveRead=needsRealityCapabilityInspection(text,recent);
   const evidenceBudgetMs=comprehensiveRead?12000:5000;
   const contextStarted=Date.now();
@@ -442,7 +440,7 @@ export default async function handler(req,res){
    {id:'registered_capabilities',read:()=>readOwnerRegisteredCapabilities({session,db:isolated}),
     validate:v=>v?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&v.execution_authorized===false,fallback:null},
    {id:'durable_universe',timeoutMs:evidenceBudgetMs,read:async()=>{
-     if(!readOnlyTurn||process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true'||!isolated.strictSecrets||
+     if(process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true'||!isolated?.strictSecrets||
       isolated.project!==process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||isolated.url!==session.config.url)return null;
      const spine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id});
      const deadline=AbortSignal.timeout(evidenceBudgetMs-500);
@@ -604,13 +602,13 @@ export default async function handler(req,res){
    requireSharedGuard:process.env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED==='true'
   });
   const ownerCurrentUniverseObservations=wantsContext?[
+   ...native263TemporalObservations,...ownerCompletedWorkObservations,
    ...projectOwnerCapabilityRegistry(optionalContext.values.registered_capabilities),
    ...projectUniverseAdmissionObservations(optionalContext.values.final_loop_universe?.universe_admission_inventory,session.user_id),
    ...(primaryMissionObservation?[primaryMissionObservation]:[]),
    ...selfVisibilityObservations,
    ...finalLoopUniverseObservations,
    buildRealityProposedEmployeeRoleDiscussionContext(),
-   ...native263TemporalObservations,...ownerCompletedWorkObservations,
    ...marketStageObservations,...verifiedUpgradeObservations,
    ...employeeShiftObservations,...workerWakeObservations,
    ...companyWorkforceObservations,...rileySourceWorkObservations,
@@ -661,24 +659,14 @@ export default async function handler(req,res){
     publicResearchAvailable:process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'&&
       isStandalonePublicResearchCandidate(text),
     model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini',
-    ownerContext:{source_status:ctx.status,unavailable_sources:ctx.unavailable,
-     currently_authorized_shift:shift,
-     current_authenticated_work_handoff:currentHandoff,
-     durable_universe_history_status:ctx.values.durable_universe==null?'UNAVAILABLE_NOT_ABSENCE':ownerUniverse.durable_continuity?.status,
-     universe_cognitive_state:ownerUniverse.cognition_context,
-     authoritative_conversation_goal:conversationGoal,
-      current_operational_self_visibility:selfVisibilityObservations.filter(x=>x.event_kind==='reality_current_verified_operational_self_visibility').slice(0,12).map(x=>x.current_operational_facts),
-      current_operational_receipts_take_precedence_over_legacy_audit_or_prior_conversation:true,
-     temporal_intelligence:t?{past:t.past,present:t.present,future:t.future,
-      detail_status:t.detail_status||'OPTIONAL_DETAIL_READ_COMPLETED',
-      final_loop:t.final_loop_owner,ceo:t.final_loop_owner?.executive||null,
-      recovery:t.final_loop_recovery_guidance,universe_feedback:scopedReturn.length?t.final_loop_universe_feedback:{status:'UNAVAILABLE_OR_UNVERIFIED'},
-      expected_outcomes_are_not_verified_facts:true}:{status:'UNAVAILABLE_NOT_ABSENCE'},
-     active_owner_mission:mission?.user_confirmed===true&&mission.status==='ACTIVE'?{title:mission.title,source_user_message_ref:mission.source_user_message_ref,grants_execution_authority:false}:null,
-     owner_operational_incidents:operationalIncidentsReadback?.items?.slice(0,3)||null,
-     owner_incident_evidence_status:operationalIncidentsReadback?'OWNER_SCOPED_READBACK':'UNAVAILABLE_NOT_ABSENCE',
-     owner_shift_continuity_incidents:operationalIncidentsReadback?.shift_continuity_incidents?.slice(0,3)||null,
-     conversation_never_grants_execution_authority:true},
+    ownerContext:Universe.projectOwnerConversationContext({
+     projection:ownerUniverse,conversationGoal,shift,handoff:currentHandoff,
+     selfVisibilityObservations,ownerTime:t,finalLoopObservations:scopedReturn,
+     mission,incidents:operationalIncidentsReadback,
+     weeklyWorkload:weeklyWorkloadObservations[0]?.weekly_workload_insight,
+     originalWork:ownerOriginalWork,reconciledOriginals,weeklyQueue:ownerWeeklyQueue,
+     sourceStatus:ctx.status,unavailableSources:ctx.unavailable
+    }),
     verifiedUniverseObservations:ownerUniverse.observations,
     recordClaimAssessment:async({answer,assessment})=>{
      // Only assessed operational replies use the canonical writer. Ordinary
@@ -691,7 +679,7 @@ export default async function handler(req,res){
      const observedAt=new Date().toISOString();
      const runtime=await startContinuityRuntime({
       continuityRootSource:scopedRoot,worldlineSource:scopedRoot,subjectId:conversationId,
-      signal:buildGovernedChatSignal({message:text,observedAt}),observedAt,
+      signal:Universe.receiveSignal({message:text,observedAt}),observedAt,
       fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?
        AbortSignal.any([deadline,options.signal]):deadline})
      });
@@ -731,6 +719,7 @@ export default async function handler(req,res){
      signal_integrity:advisory.signal_integrity||null,
      universe_handle_access:advisory.universe_handle_access||null,
      universe_history_access:advisory.universe_history_access||null,
+     universe_read_session:advisory.universe_read_session||null,
      research_readback:advisory.research_readback||null,
      advisory_repair:advisory.advisory_repair||null,
      independently_verified_semantic_correctness:false,business_outcome_verified:false,external_actions_authorized:false},

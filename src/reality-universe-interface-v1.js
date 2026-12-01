@@ -6,7 +6,7 @@ import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.j
 import {buildRealityCapabilityOperatingContext} from './reality-capability-operating-context-v1.js';
 import {orderContinuityHistory} from './reality-continuous-reliability-v0.1.js';
 import {projectAuthoritativeUserGoals} from './reality-authoritative-user-goal-ledger-v0.1.js';
-import {inspectFinalChatSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {buildGovernedChatSignal,inspectSignalIntegrity,inspectFinalChatSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {recordPublishedConversationSignalLineage} from './reality-continuity-spine-runtime-v0.1.js';
 import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapability,
  planCategorizedContinuityRecovery,selectRegisteredSignedEventCapability,
@@ -207,11 +207,80 @@ function projectConversationGoalContext({continuityHistory,continuityRootId,worl
    assistant_can_mutate_goals:false,external_execution_authorized:false});
  }catch{return unavailable;}
 }
+// One source-derived conversational context. The existing readers own
+// authentication, source proof and availability; this projection owns
+// distribution, not dispatch. Restore context formerly duplicated by Chat.
+function projectOwnerConversationContext({projection,conversationGoal,shift,handoff,
+ selfVisibilityObservations=[],ownerTime=null,finalLoopObservations=[],mission=null,
+ incidents=null,weeklyWorkload=null,originalWork=null,reconciledOriginals=null,
+ weeklyQueue=null,sourceStatus,unavailableSources=[]}={}){
+ const observations=projection?.observations||[];
+ const verifiedOwnerReceipt=observations.some(x=>
+  x.event_kind==='owner_independent_original_job_final_receipt'&&
+  x.original_job_completed===true&&x.production_changed===false);
+ const activeShift=shift?.owner_shift_authorization_recorded===true&&
+  shift.shift_start_command_already_satisfied===true&&UUID.test(shift.active_owner_shift_id||'')?shift:null;
+ return freeze({
+  source_status:sourceStatus,unavailable_sources:unavailableSources,
+  canonical_continuity_is_universe_source:true,
+  universe_cognitive_state:projection?.cognition_context||null,
+  authoritative_conversation_goal:conversationGoal,
+  currently_authorized_shift:activeShift,current_authenticated_work_handoff:handoff,
+  owner_completed_work_context_status:verifiedOwnerReceipt?
+   'OWNER_SCOPED_INDEPENDENT_RECEIPT_CONTEXT_AVAILABLE':'NO_INDEPENDENT_OWNER_RECEIPT_AVAILABLE_THIS_TURN',
+  owner_weekly_workload_gap:weeklyWorkload??{status:'OWNER_WEEKLY_SOURCE_ALLOCATION_UNAVAILABLE_NOT_ZERO_WORK'},
+  owner_original_work_current_state:originalWork?{
+   source:'AUTHENTICATED_OWNER_SCOPED_DATABASE_READBACK',
+   existing_authorized_shift_id:originalWork.current_shift_id,
+   unfinished_originals:reconciledOriginals?.effectively_unsettled_original_count??originalWork.observed_unfinished_count,
+   jobs:reconciledOriginals?.jobs??originalWork.jobs,
+   cross_ledger_disagreements:reconciledOriginals?.source_projection_disagreements||[],
+   no_new_authorization_granted:true
+  }:{status:'READBACK_UNAVAILABLE_DO_NOT_CLAIM_ZERO_UNFINISHED'},
+  owner_weekly_employee_queue_state:weeklyQueue?{
+   source:'AUTHENTICATED_OWNER_SCOPED_FROZEN_WEEKLY_QUEUE',
+   shift_id:weeklyQueue.shift_id||null,candidate_count:weeklyQueue.source_candidate_count??null,
+   candidates:weeklyQueue.source_candidates||[],qualification_needed:true,work_authorized_by_read:false
+  }:{status:'WEEKLY_QUEUE_READBACK_UNAVAILABLE_DO_NOT_CLAIM_NO_WORK'},
+  durable_universe_history_status:projection?.durable_continuity?.verified_history_event_count==null?
+   'UNAVAILABLE_NOT_ABSENCE':projection.durable_continuity.status,
+  current_operational_self_visibility:selfVisibilityObservations.filter(x=>x.event_kind==='reality_current_verified_operational_self_visibility').slice(0,12).map(x=>x.current_operational_facts),
+  current_operational_receipts_take_precedence_over_legacy_audit_or_prior_conversation:true,
+  temporal_intelligence:ownerTime?{past:ownerTime.past,present:ownerTime.present,future:ownerTime.future,
+   detail_status:ownerTime.detail_status||'OPTIONAL_DETAIL_READ_COMPLETED',
+   final_loop:ownerTime.final_loop_owner,ceo:ownerTime.final_loop_owner?.executive||null,
+   recovery:ownerTime.final_loop_recovery_guidance,engineering:ownerTime.final_loop_governed_engineering,
+   universe_feedback:finalLoopObservations.length?ownerTime.final_loop_universe_feedback:{status:'UNAVAILABLE_OR_UNVERIFIED'},
+   expected_outcomes_are_not_verified_facts:true}:{status:'UNAVAILABLE_NOT_ABSENCE'},
+  active_owner_mission:mission?.user_confirmed===true&&mission.status==='ACTIVE'?{
+   title:mission.title,source_user_message_ref:mission.source_user_message_ref,grants_execution_authority:false}:null,
+  owner_operational_incidents:incidents?.items?.slice(0,3)||null,
+  owner_incident_evidence_status:incidents?'OWNER_SCOPED_READBACK':'UNAVAILABLE_NOT_ABSENCE',
+  owner_shift_continuity_incidents:incidents?.shift_continuity_incidents?.slice(0,3)||null,
+  chat_work_execution_bridge:freeze({
+   plain_chat_can_dispatch_workers:false,
+   authenticated_message_entered_existing_shift_intake:Boolean(handoff),
+   owner_already_authorized_current_shift:Boolean(activeShift),
+   current_owner_authorized_shift_id:activeShift?.active_owner_shift_id||null,
+   current_owner_shift_status:activeShift?.shift_status||null,
+   another_shift_start_or_approval_required:activeShift?false:null,
+   shift_owner_authorization_requires_explicit_button_click:false,
+   explicit_signed_in_start_message_is_first_shift_authorization:true,
+   existing_shift_is_not_new_original_repair_admission:true,
+   original_job_queued_by_this_chat_turn:false,worker_acknowledgment_verified_by_this_chat_turn:false,
+   current_work_inventory_does_not_require_active_shift:true,prior_settled_jobs_must_not_be_readmitted:true,
+   installed_capabilities_require_separate_exact_authorization:true
+  }),
+  conversation_never_grants_execution_authority:true
+ });
+}
 export const Universe=freeze({
  // The gateway receives Reality's foundation-owned capability description;
  // this does not prove runtime readiness or grant operational authority.
  modelCapabilityContext:buildRealityCapabilityOperatingContext,
- projectClaimSnapshot:projectUniverseClaimSnapshot,projectConversationGoalContext,
+ projectClaimSnapshot:projectUniverseClaimSnapshot,projectConversationGoalContext,projectOwnerConversationContext,
+ // Same existing cleaner, both directions. Not a new engine or proof source.
+ receiveSignal:buildGovernedChatSignal,inspectSignal:inspectSignalIntegrity,inspectConversationReturn:inspectFinalChatSignal,
  projectFinalLoopOperationalIntelligence,projectOwnerScopedFinalLoopObservations,
  projectFinalLoopProviderReviewTransition,
  projectEmployeeSourceExperience,
