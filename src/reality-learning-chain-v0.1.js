@@ -42,6 +42,50 @@ export function createLearningDeltaRecord({ learningDeltaId, verifiedOutcome, ch
   return freeze({ ...delta, learning_delta_hash: digest(delta) });
 }
 
+// Canonical independently verified settlement is a distinct evidence input.
+// It is NOT a raw execution receipt, a recorded prior model state, or proof
+// of a measured capability gain. The trusted Universe return adapter must
+// crosscheck the exact owner/shift/root and independently read settlement.
+export function projectVerifiedSettlementLearning({ experience: e, anchor: a, ownerId, shiftId, rootId } = {}) {
+  const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+  const hash = /^sha256:[a-f0-9]{64}$/;
+  const missing = () => freeze({ status: 'VERIFIED_SETTLEMENT_LEARNING_BASIS_UNAVAILABLE', learning_delta: null, execution_authorized: false, policy_mutation_authorized: false, capability_improvement_measured: false });
+  if (a?.schema !== 'reality-verified-experience-anchor-v1' ||
+      !uuid.test(ownerId || '') || !uuid.test(shiftId || '') || !uuid.test(rootId || '') ||
+      a.owner_id !== ownerId || a.shift_id !== shiftId || a.continuity_root_id !== rootId ||
+      a.read_only !== true || a.execution_authorized !== false || a.policy_mutation_authorized !== false ||
+      e?.owner_id !== ownerId || e.shift_id !== shiftId || !/^work:[a-f0-9]{32}$/.test(e.original_work_id || '') ||
+      typeof e.source_ref !== 'string' || !e.source_ref ||
+      a.original_work_id !== e.original_work_id || a.source_ref !== e.source_ref ||
+      a.source_outcome_event_id !== e.source_outcome_event_id || a.parent_settlement_receipt_id !== e.parent_settlement_receipt_id ||
+      a.independent_verifier_worker_run_id !== e.independent_verifier_worker_run_id ||
+      ![a.return_event_id,a.parent_event_id,a.worldline_id,a.source_outcome_event_id,a.parent_settlement_receipt_id,a.independent_verifier_worker_run_id].every(x => uuid.test(x || '')) ||
+      a.return_event_id === a.parent_event_id || ![a.content_sha256,a.lineage_sha256,a.prior_lineage_sha256].every(x => hash.test(x || '')) ||
+      !Number.isFinite(Date.parse(a.assertion_time || '')) || !Number.isFinite(Date.parse(a.effective_time || '')) ||
+      e.verification_status !== 'VERIFIED' || e.observation !== 'ORIGINAL_INDEPENDENTLY_SETTLED' ||
+      e.result !== 'SUCCESS' || e.expected !== true || e.policy_mutation_authorized !== false ||
+      e.capability_improvement_measured !== false || e.execution_authorized !== false || e.production_changed !== false) return missing();
+  const references = [e.source_ref, 'universe-event:'+a.return_event_id, 'universe-event:'+a.source_outcome_event_id,
+    'independent-settlement:'+a.parent_settlement_receipt_id, a.content_sha256, a.lineage_sha256, a.prior_lineage_sha256];
+  const record = {
+    chain_version: LEARNING_CHAIN_VERSION, kind: 'VERIFIED_OUTCOME', outcome_id: e.source_outcome_event_id,
+    execution_receipt_hash: null, verification_basis: 'CANONICAL_INDEPENDENT_SETTLEMENT_RETURN',
+    settlement_return_content_sha256: a.content_sha256, settlement_return_event_id: a.return_event_id,
+    target_observation_id: a.source_outcome_event_id, independent_verification_id: a.parent_settlement_receipt_id,
+    verification_result: 'VERIFIED_INDEPENDENT_SETTLEMENT', evidence_references: references,
+    prior_state_id: a.prior_lineage_sha256, prior_state_kind: 'CANONICAL_CONTINUITY_LEDGER_HEAD_NOT_MODEL_STATE',
+    world_id: shiftId, world_id_kind: 'SIGNED_SHIFT_SCOPE', continuity_root_id: rootId, worldline_id: a.worldline_id
+  };
+  const outcome = freeze({ ...record, outcome_hash: digest(record) });
+  const delta = createLearningDeltaRecord({ learningDeltaId: 'learning-delta:'+a.return_event_id,
+    verifiedOutcome: outcome, changedClaims: [{ kind: 'VERIFIED_ORIGINAL_SETTLEMENT', original_work_id: e.original_work_id,
+      source_ref: e.source_ref, source_outcome_event_id: e.source_outcome_event_id, disposition: 'DO_NOT_REPLAY_SETTLED_ORIGINAL' }] });
+  return freeze({ status: 'LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT', verified_outcome: outcome, learning_delta: delta,
+    return_event_id: a.return_event_id, predecessor_learning_hash_verified: false,
+    derived_delta_persisted: false, next_qualification_application_verified: false,
+    execution_authorized: false, policy_mutation_authorized: false, capability_improvement_measured: false });
+}
+
 export function assertLearningChainLink(previousRecord, nextRecord) {
   if (!previousRecord) return true;
   if (!nextRecord) throw new Error('NEXT_LEARNING_RECORD_REQUIRED');
