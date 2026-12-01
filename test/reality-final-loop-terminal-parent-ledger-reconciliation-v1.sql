@@ -162,10 +162,16 @@ DO $experience$DECLARE fresh jsonb; historical jsonb; foreign_read jsonb; BEGIN
  OR fresh#>>'{outcomes,0,verified_experience,parent_settlement_receipt_id}' IS DISTINCT FROM public.fid(209)::text
  OR fresh#>>'{outcomes,0,verified_experience,execution_authorized}' IS DISTINCT FROM 'false'
  OR fresh#>>'{outcomes,0,verified_experience,capability_improvement_measured}' IS DISTINCT FROM 'false'
+ OR fresh#>>'{outcomes,0,verified_experience_anchor,parent_event_id}' IS DISTINCT FROM public.fid(214)::text
+ OR fresh#>>'{outcomes,0,verified_experience_anchor,continuity_root_id}' IS DISTINCT FROM public.fid(203)::text
+ OR fresh#>>'{outcomes,0,verified_experience_anchor,prior_lineage_sha256}' IS DISTINCT FROM public.fhash('1')
+ OR fresh#>>'{outcomes,0,verified_experience_anchor,return_event_id}' IS DISTINCT FROM (SELECT event_id::text FROM public.universe_events WHERE continuity_root_id=public.fid(203) AND entity_type='reality_final_loop_verified_cross_worldline_return_v1')
+ OR fresh#>>'{outcomes,0,verified_experience_anchor,content_sha256}' IS DISTINCT FROM (SELECT 'sha256:'||content_hash FROM public.universe_events WHERE continuity_root_id=public.fid(203) AND entity_type='reality_final_loop_verified_cross_worldline_return_v1')
  OR fresh->>'execution_authorized' IS DISTINCT FROM 'false'
  THEN RAISE EXCEPTION 'DURABLE_EXPERIENCE_NOT_RETURNED: %',fresh;END IF;
  IF historical->>'verified_parent_count' IS DISTINCT FROM '1'
  OR historical#>'{outcomes,0,verified_experience}' IS DISTINCT FROM 'null'::jsonb
+ OR historical#>'{outcomes,0,verified_experience_anchor}' IS DISTINCT FROM 'null'::jsonb
  THEN RAISE EXCEPTION 'HISTORICAL_EXPERIENCE_FABRICATED: %',historical;END IF;
  IF foreign_read->>'owner_scope_verified' IS DISTINCT FROM 'false' OR foreign_read->'outcomes' IS DISTINCT FROM '[]'::jsonb
  THEN RAISE EXCEPTION 'FOREIGN_EXPERIENCE_LEAK';END IF;
@@ -175,6 +181,7 @@ DO $experience$DECLARE fresh jsonb; historical jsonb; foreign_read jsonb; BEGIN
  WHERE continuity_root_id=public.fid(203) AND entity_type='reality_final_loop_verified_cross_worldline_return_v1';
  fresh:=public.reality_read_owner_final_loop_parent_outcomes_v1(public.fid(202),public.fid(201));
  IF fresh#>'{outcomes,0,verified_experience}' IS DISTINCT FROM 'null'::jsonb
+ OR fresh#>'{outcomes,0,verified_experience_anchor}' IS DISTINCT FROM 'null'::jsonb
  THEN RAISE EXCEPTION 'INVALID_EXPERIENCE_HASH_ACCEPTED';END IF;
 END$experience$;
 RESET ROLE;
