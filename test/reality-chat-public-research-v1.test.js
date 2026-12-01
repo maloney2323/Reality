@@ -98,7 +98,9 @@ test('public research permission originates in server-side Chat adapter, not bro
  const handler=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  const source=readFileSync(new URL('../src/reality-live-intelligence-orchestration-v0.1.js',import.meta.url),'utf8');
  assert.match(handler,/publicResearchEnabled:isPublicResearchRequest\(text\)/);
- assert.match(handler,/published_research_references:publishedReferencesForChat\(text\)/);
+ assert.match(handler,/publishedResearchReferences:publishedReferencesForChat\(text\)/);
+ const shared=readFileSync(new URL('../src/reality-chat-proportional-readonly-v1.js',import.meta.url),'utf8');
+ assert.match(shared,/published_research_references:publishedResearchReferences/);
  assert.match(source,/publicResearchEnabled: publicResearchEnabled === true/);
  assert.doesNotMatch(handler,/req\.body\?\.publicResearchEnabled/);
 });

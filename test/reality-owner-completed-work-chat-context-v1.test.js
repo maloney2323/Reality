@@ -72,7 +72,11 @@ test('chat hands recent verified work and original evidence into cognition on ev
  assert.match(api,/readVerifiedNative263TemporalForChat\(\{\s*session,db:isolated\s*\}\)/);
  assert.match(api,/readVerifiedOwnerCompletedWorkForChat\(\{\s*session,db:isolated\s*\}\)/);
  assert.match(api,/\.\.\.native263TemporalObservations,\.\.\.ownerCompletedWorkObservations/);
- assert.match(api,/owner_completed_work_context_status:/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const shared=readFileSync(new URL('../src/reality-chat-proportional-readonly-v1.js',import.meta.url),'utf8');
+ assert.match(api,/Universe\.projectOwnerConversationContext/);
+ assert.match(universe,/owner_completed_work_context_status:/);
+ assert.match(shared,/owner_completed_work_context_status:ownerContext\?\.owner_completed_work_context_status/);
  assert.match(model,/VERIFIED OWNER WORK MEMORY CONTRACT/);
  assert.match(model,/No exact job ID, keyword phrase, or repeated user-provided evidence is required/);
  assert.doesNotMatch(native,/native263ConversationRelevant|if\(!native263ConversationRelevant/);

@@ -115,7 +115,8 @@ test('the Chat passes the SAME Universe projection into its single model lane',(
  assert.equal((api.match(/const ownerUniverse=makeOwnerUniverseReadModel\(/g)||[]).length,1);
  assert.match(api,/createUniverseInterface\(\{[\s\S]*?\.observe\(\{continuityHistory,currentObservations:observations,reconciledOriginals\}/);
  assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);
- assert.match(api,/authoritative_conversation_goal:conversationGoal/);
+ assert.match(api,/Universe\.projectOwnerConversationContext/);
+ assert.match(get('src/reality-universe-interface-v1.js'),/authoritative_conversation_goal:conversationGoal/);
  assert.match(api,/Universe\.projectConversationGoalContext/);
  assert.doesNotMatch(api,/runLiveIntelligenceOrchestration/);
  assert.match(projector,/createUniverseSnapshot/);
@@ -254,4 +255,41 @@ test('Universe projects authenticated conversational goal state without authorit
  assert.equal(empty.active_goal,null);
  assert.equal(empty.assistant_can_mutate_goals,false);
  assert.equal(empty.external_execution_authorized,false);
+});
+
+
+test('one Universe projection distributes verified evidence and both signal boundaries without granting authority',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const cleaner=await import('../src/reality-governed-fragmented-signal-cleaner-v0.1.js');
+ assert.equal(Universe.receiveSignal,cleaner.buildGovernedChatSignal);
+ assert.equal(Universe.inspectSignal,cleaner.inspectSignalIntegrity);
+ assert.equal(Universe.inspectConversationReturn,cleaner.inspectFinalChatSignal);
+ const signal=Universe.receiveSignal({message:'Do not authorize a new shift.'});
+ const outgoing=Universe.inspectSignal({message:'The existing shift remains in scope.',source:'MODEL_RESPONSE',
+  parentPacketId:signal.packet.packet_id});
+ assert.equal(outgoing.parent_packet_id,signal.packet.packet_id);
+ assert.equal(outgoing.execution_authorized,false);
+ assert.equal(outgoing.semantic_accuracy_verified,false);
+ const goal={status:'AUTHORITATIVE_CONVERSATION_GOAL_UNAVAILABLE',external_execution_authorized:false};
+ const shift={owner_shift_authorization_recorded:true,shift_start_command_already_satisfied:true,
+  active_owner_shift_id:'11111111-1111-4111-8111-111111111111',shift_status:'RUNNING'};
+ const observation={event_kind:'owner_independent_original_job_final_receipt',
+  original_job_completed:true,production_changed:false};
+ const context=Universe.projectOwnerConversationContext({projection:{observations:[observation],
+  cognition_context:{test:'same'}},conversationGoal:goal,shift,weeklyWorkload:{status:'SOURCE_VERIFIED'},
+  originalWork:{current_shift_id:shift.active_owner_shift_id,observed_unfinished_count:2,jobs:[]},
+  reconciledOriginals:{effectively_unsettled_original_count:1,jobs:[],source_projection_disagreements:[]}});
+ assert.equal(context.authoritative_conversation_goal,goal);
+ assert.equal(context.owner_completed_work_context_status,'OWNER_SCOPED_INDEPENDENT_RECEIPT_CONTEXT_AVAILABLE');
+ assert.equal(context.owner_original_work_current_state.unfinished_originals,1);
+ assert.equal(context.owner_weekly_workload_gap.status,'SOURCE_VERIFIED');
+ assert.equal(context.chat_work_execution_bridge.owner_already_authorized_current_shift,true);
+ assert.equal(context.chat_work_execution_bridge.another_shift_start_or_approval_required,false);
+ assert.equal(context.chat_work_execution_bridge.plain_chat_can_dispatch_workers,false);
+ assert.equal(context.conversation_never_grants_execution_authority,true);
+ const absent=Universe.projectOwnerConversationContext({});
+ assert.equal(absent.durable_universe_history_status,'UNAVAILABLE_NOT_ABSENCE');
+ assert.equal(absent.owner_completed_work_context_status,'NO_INDEPENDENT_OWNER_RECEIPT_AVAILABLE_THIS_TURN');
+ assert.equal(absent.chat_work_execution_bridge.owner_already_authorized_current_shift,false);
+ assert.equal(absent.chat_work_execution_bridge.another_shift_start_or_approval_required,null);
 });
