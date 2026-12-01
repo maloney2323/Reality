@@ -1,6 +1,6 @@
 // Thin Universe logical contract. Existing sources, scope fences and
 // independent verification remain authoritative. No new storage or dispatcher.
-import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry}
+import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry,projectUniverseClaimSnapshot}
  from './reality-chat-universe-cognitive-projection-v1.js';
 import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
 import {buildRealityCapabilityOperatingContext} from './reality-capability-operating-context-v1.js';
@@ -149,6 +149,7 @@ export const Universe=freeze({
  // The gateway receives Reality's foundation-owned capability description;
  // this does not prove runtime readiness or grant operational authority.
  modelCapabilityContext:buildRealityCapabilityOperatingContext,
+ projectClaimSnapshot:projectUniverseClaimSnapshot,
  projectFinalLoopProviderReviewTransition,
  projectEmployeeSourceExperience,
  boundedRegisteredCapabilityCheckpoint,selectClaimedEvidenceCapability,selectEngineeringDispatchScope,

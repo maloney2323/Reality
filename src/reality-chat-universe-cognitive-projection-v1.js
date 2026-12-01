@@ -240,3 +240,160 @@ export function projectOwnerCapabilityRegistry(readback){
   execution_authorized:false,installation_authorized:false,production_changed:false
  })];
 }
+
+// Reuse only the already authenticated, structured current operational
+// observations. This is a bounded comparison input, not another truth ledger.
+// A missing field or missing receipt remains unknown.
+export function projectUniverseClaimSnapshot({worldId,ownerContext,horizon,observations=[]}){
+ const facts=[],refs=new Set();
+ if(typeof worldId!=='string'||!worldId.startsWith('personal:chat:')||!Array.isArray(observations)||observations.length>90)fail('CLAIM_SNAPSHOT_SCOPE_INVALID');
+ const add=(prefix,object,ref)=>{
+  if(!object||typeof ref!=='string'||!ref)return;
+  refs.add(ref);
+  for(const [key,value] of Object.entries(object)){
+   if(!['string','number','boolean'].includes(typeof value)||String(value).length>600)continue;
+   facts.push({key:prefix+key,value,world_id:worldId,evidence_ref:ref});
+  }
+ };
+ const shift=ownerContext?.currently_authorized_shift;
+ if(shift?.owner_shift_authorization_recorded===true&&UUID.test(shift.active_owner_shift_id||''))
+  add('shift.',{active_owner_shift_id:shift.active_owner_shift_id,shift_status:shift.shift_status,
+   owner_shift_authorization_recorded:true},'reality:employee-shift:'+shift.active_owner_shift_id);
+ // Reserve space for exact historical settlement facts before the
+ // potentially long current event trace. Historical receipts never prove
+ // a current shift completed or a new action executed.
+ for(const s of (horizon?.past?.independent_original_settlements||[]).slice(0,5))
+  if(UUID.test(s.receipt_id||'')&&/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')&&
+     /^[a-f0-9]{40}$/.test(s.installed_commit_sha||'')&&Number.isFinite(Date.parse(s.verified_at||''))&&
+     s.shift_membership_not_inferred===true)
+   add('settlement.'+s.original_work_id+'.',s,s.receipt_id);
+ for(const o of horizon?.present?.obligations||[]){
+  if(!UUID.test(o.shift_id||'')||!/^work:[a-f0-9]{32}$/.test(o.original_work_id||'')||
+   !/^sha256:[a-f0-9]{64}$/.test(o.guard_receipt_sha256||'')||o.existing_shift_authorized!==true)continue;
+  add('original.'+o.original_work_id+'.',o,o.guard_receipt_sha256);
+  if(o.active_release_observation?.approval_receipt_sha256)
+   add('release.'+o.original_work_id+'.',o.active_release_observation,o.active_release_observation.approval_receipt_sha256);
+  for(const e of o.current_events||[])if(UUID.test(e.event_id||''))
+   add('event.'+e.event_id+'.',e,e.event_id);
+ }
+ // Preserve the existing exact operational facts, then use the SAME
+ // authenticated Universe observations provided to conversational cognition.
+ // Typed source presence, registration and observed status are not proof
+ // of live readiness. Never turn arbitrary prose or model memory into truth.
+ const existing=facts.splice(0);
+ facts.push(...existing.slice(0,100));
+ const byKey=new Map(facts.map(f=>[f.key,f]));
+ const conflicted=new Set();
+ const record=(key,value,ref,basis)=>{
+  if(typeof ref!=='string'||ref.length<8||ref.length>2048||
+     !['string','number','boolean'].includes(typeof value)||String(value).length>600||
+     (typeof value==='number'&&!Number.isFinite(value)))return;
+  if(conflicted.has(key))return;
+  const old=byKey.get(key);
+  if(old){
+   if(old.value!==value){conflicted.add(key);byKey.delete(key);}
+   return;
+  }
+  if(byKey.size>=600)return;
+  byKey.set(key,{key,value,world_id:worldId,evidence_ref:ref,epistemic_basis:basis});
+ };
+ const fields=(prefix,object,keys,ref,basis)=>{
+  for(const key of keys)if(object&&Object.hasOwn(object,key))record(prefix+'.'+key,object[key],ref,basis);
+ };
+ const safeId=x=>typeof x==='string'&&/^[a-zA-Z0-9_:/.-]{1,180}$/.test(x);
+ const sha=x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x);
+ const validPath=x=>typeof x==='string'&&/^(?:src\/|api\/reality\/|test\/)[a-z0-9_./-]+\.(?:js|mjs|css)$/i.test(x)&&!x.includes('..');
+ for(const e of observations){
+  // Inputs originate only in the authenticated server projector. An
+  // observation must retain its existing explicit non-authorizing boundary.
+  if(!e||e.execution_authorized!==false||e.installation_authorized!==false||e.production_changed!==false)continue;
+  if(e.event_kind==='reality_pinned_provider_source_capability_inventory'&&
+     e.source_kind==='GITHUB_PINNED_DEPLOYMENT_SOURCE_TREE_READBACK'&&
+     e.epistemic_status==='SOURCE_PATHS_VERIFIED_RUNTIME_EFFECTS_NOT_INFERRED'&&
+     typeof e.source_ref==='string'&&e.source_ref.startsWith('https://github.com/maloney2323/Reality/tree/')&&
+     sha(e.source_ref.split('/').at(-1))&&Array.isArray(e.relevant_existing_source_paths)){
+   const ref=e.source_ref,basis='PINNED_SOURCE_PRESENT_NOT_RUNTIME_PROOF';
+   record('source_tree.commit',ref.split('/').at(-1),ref,basis);
+   fields('source_tree',e,['inspectable_source_file_count','selected_source_path_count'],ref,basis);
+   for(const path of e.relevant_existing_source_paths)if(validPath(path))
+    record('source_path.'+path+'.present',true,ref,basis);
+  }else if(e.event_kind==='reality_owner_bound_capability_registry'&&
+     e.source_kind==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&Array.isArray(e.registrations)&&
+     e.source_ref==='supabase:universe_capabilities:owner-scoped'){
+   const basis='OWNER_REGISTRATION_OBSERVED_NOT_RUNTIME_PROOF';
+   fields('capability_registry',e,['registry_coverage'],e.source_ref,basis);
+   record('capability_registry.returned_registration_count',e.registrations.length,e.source_ref,basis);
+   for(const c of e.registrations){
+    if(!UUID.test(c?.id||'')||c.source_ref!=='supabase:universe_capabilities:'+c.id||
+       c.execution_authorized!==false||c.installation_authorized!==false||c.can_claim_live!==false)continue;
+    fields('registered_capability.'+c.id,c,['registration_status','version','purpose'],c.source_ref,basis);
+   }
+  }else if(e.event_kind==='reality_owner_scoped_existing_capability_audit'&&
+     e.source_kind==='AUTHENTICATED_OWNER_SHIFT_AND_CAPABILITY_LEDGER'&&
+     e.source_ref==='reality:self-audit:owner-readback'&&Array.isArray(e.capabilities)&&
+     Number.isFinite(Date.parse(e.assertion_time||''))){
+   const basis='OWNER_AUDIT_OBSERVED_STATUS_NOT_NEW_OUTCOME';
+   fields('self_audit',e,['owner_active_shift_count','full_shift_automation_proven','assertion_time'],e.source_ref,basis);
+   for(const c of e.capabilities)if(safeId(c?.id)&&typeof c.proof_level==='string')
+    record('audited_capability.'+c.id+'.proof_level',c.proof_level,e.source_ref,basis);
+  }else if(e.event_kind==='owner_independent_original_job_final_receipt'&&
+     e.source_kind==='SERVICE_VERIFIED_OWNER_SCOPED_EXISTING_FINAL_RECEIPT_LEDGER'&&
+     e.epistemic_status==='INDEPENDENT_ORIGINAL_JOB_SETTLEMENT_VERIFIED'&&
+     e.original_job_completed===true&&/^work:[a-f0-9]{32}$/.test(e.original_work_id||'')&&
+     UUID.test(e.independent_settlement_event_id||'')&&sha(e.installed_commit_sha)&&
+     e.source_ref==='supabase:genuine_independent_final_receipts_v1:'+e.independent_settlement_event_id&&
+     Number.isFinite(Date.parse(e.assertion_time||''))){
+   const key='settlement.'+e.original_work_id,ref=e.independent_settlement_event_id;
+   const basis='INDEPENDENT_HISTORICAL_ORIGINAL_SETTLEMENT_NOT_CURRENT_SHIFT_COMPLETION';
+   fields(key,{original_work_id:e.original_work_id,receipt_id:ref,verified_at:e.assertion_time,
+    installed_commit_sha:e.installed_commit_sha,shift_membership_not_inferred:true},
+    ['original_work_id','receipt_id','verified_at','installed_commit_sha','shift_membership_not_inferred'],ref,basis);
+  }else if(e.event_kind==='owner_independent_original_job_final_receipt'&&
+     e.source_kind==='CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK'&&
+     e.original_job_completed===true&&e.independent_original_settlement_verified===true&&
+     /^work:[a-f0-9]{32}$/.test(e.original_work_id||'')&&
+     typeof e.entry_id==='string'&&UUID.test(e.entry_id.replace('reality:final-loop:universe:',''))&&
+     e.entry_id.startsWith('reality:final-loop:universe:')){
+   const key='universe_settlement.'+e.original_work_id,ref=e.entry_id;
+   const basis='CANONICAL_HISTORICAL_SETTLEMENT_NOT_CURRENT_SHIFT_COMPLETION';
+   fields(key,e,['original_work_id','source_ref','independent_original_settlement_verified'],ref,basis);
+   const x=e.verified_experience;
+   if(x?.original_work_id===e.original_work_id&&x.source_ref===e.source_ref&&
+      'reality:final-loop:universe:'+x.source_outcome_event_id===e.entry_id&&
+      UUID.test(x.parent_settlement_receipt_id||'')&&x.learning_status==='RECORDED'&&
+      x.policy_mutation_authorized===false&&x.capability_improvement_measured===false&&x.execution_authorized===false){
+    fields(key,x,['parent_settlement_receipt_id','learning_status','capability_improvement_measured'],x.parent_settlement_receipt_id,basis);
+   }
+  }else if(e.event_kind==='reality_current_verified_operational_self_visibility'&&
+     e.source_kind==='OWNER_SCOPED_CANONICAL_CONTINUITY_AND_SIGNED_RECEIPT_READBACK'){
+   const o=e.current_operational_facts;
+   if(!o||o.original_work_id!==e.original_work_id||!/^work:[a-f0-9]{32}$/.test(o.original_work_id||'')||
+      !UUID.test(o.shift_id||'')||e.source_ref!=='reality:employee-shift:'+o.shift_id||
+      !/^sha256:[a-f0-9]{64}$/.test(o.guard_receipt_sha256||'')||o.read_only!==true||
+      o.execution_authorized!==false||o.installation_authorized!==false||o.production_changed!==false||
+      o.existing_shift_authorized!==true)continue;
+   const key='original.'+o.original_work_id;
+   fields(key,o,['shift_id','original_work_id','continuity_revision','existing_shift_authorized','warrant_mode'],
+    o.guard_receipt_sha256,'CURRENT_GUARDED_CONTINUITY_OBSERVATION');
+   fields('future.'+o.original_work_id,o,['operational_next_action','qualifier_next_action'],
+    o.guard_receipt_sha256,'RECORDED_NEXT_EVIDENCE_ACTION_NOT_EXECUTION_AUTHORITY');
+   const i=o.verified_investigation,r=o.verified_independent_review;
+   if(i&&/^sha256:[a-f0-9]{64}$/.test(i.investigation_receipt_sha256||'')&&UUID.test(i.investigation_worker_run_id||''))
+    fields('investigation.'+o.original_work_id,i,['incident_id','investigation_worker_run_id','investigation_receipt_sha256'],
+     i.investigation_receipt_sha256,'VERIFIED_INVESTIGATION_NOT_ORIGINAL_SETTLEMENT');
+   if(r&&i&&r.investigation_worker_run_id===i.investigation_worker_run_id&&
+      r.review_worker_run_id!==i.investigation_worker_run_id&&UUID.test(r.review_worker_run_id||'')&&
+      /^sha256:[a-f0-9]{64}$/.test(r.receipt_sha256||'')&&r.original_work_id===o.original_work_id&&
+      r.continuity_revision===o.continuity_revision&&r.continuity_head_sha256===o.continuity_head_sha256&&
+      r.original_job_completed===false&&r.execution_authorized===false)
+    fields('review.'+o.original_work_id,r,['review_status','receipt_sha256','review_worker_run_id'],
+     r.receipt_sha256,'VERIFIED_DISTINCT_REVIEW_NOT_REPAIR_OR_SETTLEMENT');
+  }
+ }
+ const sharedFacts=[...byKey.values()];
+ return {world_id:worldId,facts:sharedFacts,obligations:[],authorities:[],receipts:[],
+  source_receipt_ids:[...new Set(sharedFacts.map(f=>f.evidence_ref))],
+  coverage:'BOUNDED_AUTHENTICATED_UNIVERSE_PROJECTION_NOT_COMPLETE_INVENTORY',
+  conflicting_fact_keys:[...conflicted]};
+}
+

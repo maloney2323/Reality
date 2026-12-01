@@ -480,3 +480,34 @@ test('owner comprehensive Universe assessment remains cognition despite pending 
  const falseClaim='The supplier credited our account yesterday.';
  const bad=await run({draft:falseClaim,claims:[{key:'unknown_credit',value:true,quote:falseClaim,assertion:'AFFIRMED'}],operational:true});assert.doesNotMatch(bad.answer,/supplier credited|worker has not claimed/);assert.equal(bad.execution_authorized,false);
 });
+
+
+test('same Universe evidence supports Chat self-assessment without promoting source presence to live readiness',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const worldId=args.worldlineId,commit='a'.repeat(40),path='src/reality-universe-cognition-v0.1.js';
+ const observation={event_kind:'reality_pinned_provider_source_capability_inventory',source_kind:'GITHUB_PINNED_DEPLOYMENT_SOURCE_TREE_READBACK',epistemic_status:'SOURCE_PATHS_VERIFIED_RUNTIME_EFFECTS_NOT_INFERRED',source_ref:'https://github.com/maloney2323/Reality/tree/'+commit,relevant_existing_source_paths:[path],inspectable_source_file_count:300,selected_source_path_count:1,execution_authorized:false,installation_authorized:false,production_changed:false};
+ const registryId='a61c7791-9d0d-4969-881b-05af149e37ae';
+ const registry={event_kind:'reality_owner_bound_capability_registry',source_kind:'OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',source_ref:'supabase:universe_capabilities:owner-scoped',registrations:[{id:registryId,source_ref:'supabase:universe_capabilities:'+registryId,registration_status:'ACTIVE',version:'v1',purpose:'Observe evidence',can_claim_live:false,execution_authorized:false,installation_authorized:false}],registry_coverage:'BOUNDED',execution_authorized:false,installation_authorized:false,production_changed:false};
+ const audit={event_kind:'reality_owner_scoped_existing_capability_audit',source_kind:'AUTHENTICATED_OWNER_SHIFT_AND_CAPABILITY_LEDGER',source_ref:'reality:self-audit:owner-readback',assertion_time:'2026-11-30T20:00:00Z',capabilities:[{id:'central_genuine_capability_engine',proof_level:'SOURCE_IMPLEMENTED_END_TO_END_REPAIR_NOT_PROVEN'}],full_shift_automation_proven:false,execution_authorized:false,installation_authorized:false,production_changed:false};
+ const observations=[observation,registry,audit,{...observation,execution_authorized:true,relevant_existing_source_paths:['src/forged.js']},{event_kind:'HISTORICAL_ASSISTANT_RESPONSE',source_ref:'conversation:unverified',execution_authorized:false,installation_authorized:false,production_changed:false,summary:'All jobs settled'}];
+ const snapshot=Universe.projectClaimSnapshot({worldId,observations});
+ const key='source_path.'+path+'.present',regKey='registered_capability.'+registryId+'.registration_status',auditKey='audited_capability.central_genuine_capability_engine.proof_level';
+ assert.equal(snapshot.facts.find(f=>f.key===key).value,true);
+ assert.equal(snapshot.facts.find(f=>f.key===regKey).value,'ACTIVE');
+ assert.equal(snapshot.facts.find(f=>f.key===auditKey).value,audit.capabilities[0].proof_level);
+ assert(!snapshot.facts.some(f=>/forged|live_ready|All jobs settled/.test(JSON.stringify(f))));
+ assert.equal(snapshot.authorities.length,0);assert.equal(snapshot.receipts.length,0);
+ const fact='The pinned source contains the Universe cognition module.';
+ const registered='The capability registration is ACTIVE.';
+ const answer=fact+' '+registered+' I recommend testing runtime readiness before expanding the architecture.';
+ let extracts=0;
+ const response=await generateProportionalReadOnlyReply({...args,message:'Assess your existing capabilities and possible futures. Do not modify anything.',verifiedUniverseObservations:observations,
+  runtime:async p=>{assert.deepEqual(p.universeEntries,observations);assert.deepEqual(p.systemContext.operational_assertion_reference_facts,snapshot.facts);return {mode:'FAST',authority_granted:false,execution_authorized:false,answer}},
+  fetchImpl:async(_url,opts)=>{extracts++;const input=JSON.parse(JSON.parse(opts.body).input[1].content[0].text);assert(input.known_fact_keys.some(f=>f.key===key&&f.epistemic_basis==='PINNED_SOURCE_PRESENT_NOT_RUNTIME_PROOF'));return {ok:true,json:async()=>({output_text:JSON.stringify({claims:[{key,value:'true',quote:fact,assertion:'AFFIRMED'},{key:regKey,value:'ACTIVE',quote:registered,assertion:'AFFIRMED'}],actions:[],operational:true,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}})})}});
+ assert.equal(extracts,1);assert.equal(response.answer,answer);assert.equal(response.output_claim_assessment.unsupported_assertion_detected,false);assert.equal(response.execution_authorized,false);
+ const falseClaim='The Universe cognition module is independently verified live.';
+ const bad=await generateProportionalReadOnlyReply({...args,message:'Assess your capabilities.',verifiedUniverseObservations:observations,
+  runtime:async()=>({mode:'FAST',authority_granted:false,execution_authorized:false,answer:falseClaim}),
+  fetchImpl:async()=>({ok:true,json:async()=>({output_text:JSON.stringify({claims:[{key:'capability.live_ready',value:'true',quote:falseClaim,assertion:'AFFIRMED'}],actions:[],operational:true,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}})})})});
+ assert.doesNotMatch(bad.answer,/independently verified live/);assert.equal(bad.execution_authorized,false);
+});

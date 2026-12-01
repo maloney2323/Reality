@@ -225,7 +225,7 @@ export async function readRealitySelfVisibilityForChat({
  // Read-only context cannot hold ordinary Chat hostage if the GitHub
  // provider or owner audit is slow. The best verified result wins.
  const bounded=p=>Promise.race([p,new Promise(resolve=>
-  setTimeout(()=>resolve(null),1750))]);
+  setTimeout(()=>resolve(null),4000))]);
  // Independent budgets: a slow owner audit does not conceal an already
  // verified GitHub source tree, and vice versa.
  const [source,audit,current]=await Promise.all([
@@ -253,6 +253,8 @@ export async function readRealitySelfVisibilityForChat({
     '. Source presence is NOT independent proof of runtime availability or completed work.'+
     ' Investigate existing implementations before proposing a NEW engine.',
    relevant_existing_source_paths:selected.paths,
+   inspectable_source_file_count:source.files.length,
+   selected_source_path_count:selected.paths.length,
    topics:selected.topics,
    installed_capability_proven_by_source_tree:false,
    current_operational_readback_status:current?'OWNER_SCOPED_READBACK_AVAILABLE':'UNKNOWN_CURRENT_OPERATIONAL_READBACK_UNAVAILABLE',
