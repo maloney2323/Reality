@@ -161,7 +161,9 @@ test('ordinary conversation is routed before operational flags and never needs g
  assert.match(lane,/publishPrivateConversationReply/);
  assert.match(lane,/current_answer_persisted:Boolean\(publication\)/);
  assert.match(lane,/transient_answer_only:!publication/);
- assert.match(lane,/temporal_intelligence/);
+ assert.match(lane,/Universe\.projectOwnerConversationContext/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(universe,/temporal_intelligence:ownerTime\?/);
  assert.doesNotMatch(lane,/readPrivateChatGoalPublicationEpoch\(|runLiveIntelligenceOrchestration\(|appendAuthenticatedUserGoalCommand\(/);
  assert.match(lane,/external_actions_authorized:false/);
 });
@@ -244,10 +246,12 @@ test('shared Chat preserves owner incident evidence without another read or auth
  assert.match(lane,/operational_incidents:operationalIncidentsReadback/);
  assert.match(lane,/\.\.\.incidentChatUniverseObservations\(operationalIncidentsReadback\)/);
  assert.match(lane,/\.\.\.selfVisibilityObservations/);
- assert.match(lane,/owner_incident_evidence_status:operationalIncidentsReadback\?'OWNER_SCOPED_READBACK':'UNAVAILABLE_NOT_ABSENCE'/);
- assert.match(lane,/owner_shift_continuity_incidents:operationalIncidentsReadback\?\.shift_continuity_incidents/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(lane,/incidents:operationalIncidentsReadback/);
+ assert.match(universe,/owner_incident_evidence_status:incidents\?'OWNER_SCOPED_READBACK':'UNAVAILABLE_NOT_ABSENCE'/);
+ assert.match(universe,/owner_shift_continuity_incidents:incidents\?\.shift_continuity_incidents/);
  assert.equal((lane.match(/readOwnerOperationalIncidentChatBriefing\(/g)||[]).length,1);
- assert.match(lane,/conversation_never_grants_execution_authority:true/);
+ assert.match(universe,/conversation_never_grants_execution_authority:true/);
  assert.match(lane,/external_actions_authorized:false/);
  assert.match(api,/incidentChatUniverseObservations\(operationalIncidentsReadback\)/);
 });

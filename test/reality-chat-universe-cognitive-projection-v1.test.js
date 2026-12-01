@@ -85,12 +85,13 @@ test('owner original settlement reconciliation is available to the Universe with
  assert.equal(result.observations[0].summary.includes('unsettled original jobs 0'),true);
  assert.equal(raw.jobs[0].phase,'SOURCE_ADMITTED');
 });
-test('full operational pipeline keeps its existing durable history retrieval rather than inventing an empty ledger',()=>{
+test('missing durable history remains unknown rather than inventing an empty ledger',()=>{
  const result=projectOwnerRealityUniverseForChat({
   ...base,currentObservations:[visibility],continuityHistory:null
  });
  assert.equal(result.durable_continuity.verified_history_event_count,null);
- assert.match(result.observations[0].summary,/OWNED_BY_FULL_UNIVERSE_RUNTIME/);
+ assert.equal(result.durable_continuity.status,'DURABLE_CONTINUITY_UNAVAILABLE_NOT_ABSENCE');
+ assert.match(result.observations[0].summary,/UNAVAILABLE_NOT_ABSENCE/);
  assert.equal(result.new_ledger_created,false);
 });
 test('invalid cross-owner root or unverified history cannot be passed to the underlying model',()=>{

@@ -326,7 +326,9 @@ test('same guarded receipt enters subsequent Universe cognition without promotin
  const chat=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  assert.match(chat,/const finalLoopUniverseObservations=Universe\.projectOwnerScopedFinalLoopObservations\(/);
  assert.match(chat,/\.\.\.finalLoopUniverseObservations/);
- assert.match(chat,/universe_feedback:scopedReturn.length\?t.final_loop_universe_feedback:/);
+ const universeInterface=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(chat,/finalLoopObservations:scopedReturn/);
+ assert.match(universeInterface,/universe_feedback:finalLoopObservations\.length\?ownerTime\.final_loop_universe_feedback:/);
 });
 
 
