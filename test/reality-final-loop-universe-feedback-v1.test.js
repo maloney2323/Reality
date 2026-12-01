@@ -474,3 +474,45 @@ test('existing operational anchors cross recovery and independent settlement wit
   assert.equal(r.state,'INDETERMINATE_MISSING_EVIDENCE');assert.equal(r.original_anchor_event_id,undefined);assert.equal(r.execution_authorized,false);
  }
 });
+
+test('durable return anchor produces a stable Learning Chain projection, not a new signal or authority',async()=>{
+ const e={schema:'reality-final-loop-verified-experience-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
+  source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
+  observation:'ORIGINAL_INDEPENDENTLY_SETTLED',verification_status:'VERIFIED',result:'SUCCESS',expected:true,
+  policy_mutation_authorized:false,capability_improvement_measured:false,execution_authorized:false,production_changed:false};
+ const a={schema:'reality-verified-experience-anchor-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
+  source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
+  return_event_id:'11111111-1111-4111-8111-111111111111',parent_event_id:'22222222-2222-4222-8222-222222222222',
+  continuity_root_id:root,worldline_id:root,content_sha256:hash('3'),lineage_sha256:hash('4'),prior_lineage_sha256:hash('5'),
+  assertion_time:'2026-12-01T12:00:00.000Z',effective_time:'2026-12-01T12:00:00.000Z',
+  read_only:true,execution_authorized:false,policy_mutation_authorized:false};
+ const g={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,
+  original_job_completed:false,handoffs:[{source_ref:pr307,original_work_id:work,continuity_identity_verified:true,
+   qualifier_digest_verified:true,independent_original_outcome_verified:true,universe_return_verified:true,execution_authorized:false},
+   {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,universe_return_verified:false,execution_authorized:false}]};
+ const read=anchor=>feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:e,verified_experience_anchor:anchor}]),sharedContinuityGuard:g});
+ const f=read(a),x=f.verified_experiences[0],c=x.learning_chain_projection;
+ assert.equal(c.status,'LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT');
+ assert.equal(c.verified_outcome.execution_receipt_hash,null);
+ assert.equal(c.verified_outcome.prior_state_kind,'CANONICAL_CONTINUITY_LEDGER_HEAD_NOT_MODEL_STATE');
+ assert.equal(c.learning_delta.source_outcome_id,universe);
+ assert.equal(c.learning_delta.source_outcome_hash,c.verified_outcome.outcome_hash);
+ assert.equal(c.learning_delta.changed_claims[0].disposition,'DO_NOT_REPLAY_SETTLED_ORIGINAL');
+ assert.equal(c.derived_delta_persisted,false);assert.equal(c.next_qualification_application_verified,false);
+ assert.equal(c.policy_mutation_authorized,false);assert.equal(c.capability_improvement_measured,false);
+ assert.deepEqual(read(a).verified_experiences[0],x);
+ const {projectGuardedUniverseExperience}=await import('../src/reality-final-loop-universe-feedback-v1.js');
+ assert.deepEqual(projectGuardedUniverseExperience({ownerId:owner,feedback:f,guard:g}).verified_experiences[0].learning_chain_projection,c);
+ const {projectOwnerRealityUniverseForChat}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const cognition=projectOwnerRealityUniverseForChat({rootId:root,worldlineId:root,worldId:'personal:chat:'+'a'.repeat(64),continuityHistory:[],currentObservations:f.observations}).cognition_context;
+ assert.deepEqual(cognition.verified_operational_experiences[0].learning_chain_projection,c);
+ assert.equal(f.next_attention.source_ref,pr308);
+ for(const bad of [null,{...a,owner_id:shift},{...a,continuity_root_id:shift},{...a,parent_settlement_receipt_id:root},{...a,content_sha256:'bad'},{...a,policy_mutation_authorized:true}]){
+  const unknown=read(bad).verified_experiences[0];
+  assert.equal(unknown.learning_chain_projection,undefined);
+  assert.equal(unknown.signal_origin_status,'PERSISTED_RETURN_ANCHOR_UNAVAILABLE');
+  assert.equal(unknown.next_qualification_application_verified,false);
+ }
+ assert.deepEqual(read(null).verified_experiences[0],read(null).verified_experiences[0]);
+});
