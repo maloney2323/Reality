@@ -52,7 +52,7 @@ import {createContinuitySpine}
  from '../../src/reality-continuity-spine-v2.0.js';
 import {readFreshPersonalAccountMissionState}
  from '../../src/reality-personal-goal-readback-v0.1.js';
-export const maxDuration=60;
+export const maxDuration=90;
 function fail(code,status){const e=new Error(code);e.status=status;throw e}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
@@ -338,34 +338,41 @@ export default async function handler(req,res){
    // This selects read-only context, NEVER action authority. Even a mistaken
    // relevance decision cannot create work. Greetings need only conversation.
    const wantsContext=text.length>35||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|it|that|this|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text);
+   // Comprehensive self-assessment uses the existing parallel owner reads.
+   // Ordinary greetings retain the fast budget. Missing evidence is not absence.
+   const comprehensiveRead=needsRealityCapabilityInspection(text,recent)&&!continuationReply;
+   const evidenceBudgetMs=comprehensiveRead?12000:5000;
+   const contextStarted=Date.now();
    const ctx=(wantsContext||continuationReply)&&isolated?await collectOptionalChatEvidence([
     {id:'registered_capabilities',read:()=>readOwnerRegisteredCapabilities({session,db:isolated}),
      validate:v=>v?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&v.execution_authorized===false,fallback:null},
-    {id:'continuation_handoff',timeoutMs:5000,
+    {id:'continuation_handoff',timeoutMs:evidenceBudgetMs,
      read:()=>readOwnerChatWorkHandoff({session,conversationId}),
      validate:v=>v?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK'&&v.owner_id===session.user_id&&v.conversation_id===conversationId,fallback:null},
-    {id:'durable_universe',timeoutMs:5000,read:async()=>{
+    {id:'durable_universe',timeoutMs:evidenceBudgetMs,read:async()=>{
      if(process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true'||!isolated.strictSecrets||
       isolated.project!==process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||isolated.url!==session.config.url)return null;
      const spine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id});
-     const deadline=AbortSignal.timeout(4500);
+     const deadline=AbortSignal.timeout(evidenceBudgetMs-500);
      const history=await createUniversePostgresPersistence({...isolated,fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?AbortSignal.any([deadline,options.signal]):deadline})}).reconstruct({continuityRootId:spine.continuity_root_id,worldlineId:spine.worldline_id});
      // The existing projector validates every supplied event's lineage.
      makeOwnerUniverseReadModel({observations:[],continuityHistory:history});
      return history;
     },validate:v=>Array.isArray(v)&&v.length<=1000,fallback:null},
-    {id:'time_horizon',timeoutMs:5000,read:()=>readChatOwnerTimeHorizonEvidence({ownerId:session.user_id,db:isolated,env:process.env}),
+    {id:'time_horizon',timeoutMs:evidenceBudgetMs,read:()=>readChatOwnerTimeHorizonEvidence({ownerId:session.user_id,db:isolated,env:process.env}),
      validate:v=>v?.status==='REALITY_OWNER_TIME_HORIZON_READ_ONLY'&&v.owner_scope_verified===true&&v.read_only===true&&v.approved_new_work_by_read===false,
      fallback:null},
     {id:'owner_handoff',read:()=>readOwnerOperationalIncidentChatBriefing({session,db:isolated}),
      validate:v=>v?.status==='OWNER_OPERATIONAL_INCIDENT_CHAT_BRIEFING_READ_ONLY'&&v.owner_scope_verified===true&&v.original_job_authorized_by_chat===false,fallback:null},
     {id:'verified_work',read:()=>readVerifiedOwnerCompletedWorkForChat({session,db:isolated}),validate:Array.isArray,fallback:[]},
-    {id:'self_visibility',timeoutMs:5000,read:()=>readOperationalSelfVisibilityForChat({session,message:text,priorTurns:recent,db:isolated}),validate:v=>Array.isArray(v?.observations),fallback:null},
-    {id:'active_shift',timeoutMs:5000,read:()=>readVerifiedEmployeeShiftForChat({session,message:text,db:isolated,briefOnly:true}),validate:Array.isArray,fallback:[]},
+    {id:'self_visibility',timeoutMs:evidenceBudgetMs,read:()=>readOperationalSelfVisibilityForChat({session,message:text,priorTurns:recent,db:isolated,readBudgetMs:evidenceBudgetMs-1000}),validate:v=>Array.isArray(v?.observations),fallback:null},
+    {id:'active_shift',timeoutMs:evidenceBudgetMs,read:()=>readVerifiedEmployeeShiftForChat({session,message:text,db:isolated,briefOnly:true}),validate:Array.isArray,fallback:[]},
     {id:'worker_observation',read:()=>readVerifiedIndependentWorkerForChat({session,message:text,db:isolated}),validate:Array.isArray,fallback:[]},
     {id:'mission',read:()=>readFreshPersonalAccountMissionState({session}),
      validate:v=>v?.principal_id===session.user_id&&v.source==='OWNER_ACCOUNT_SCOPED_SIGNED_CONTINUITY'&&v.execution_authorized===false&&v.state?.assistant_can_mutate_goals===false,fallback:null}
-   ],{timeoutMs:1800}):{values:{},unavailable:wantsContext?['owner_context']:[],status:wantsContext?'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE':'CONVERSATION_ONLY_CONTEXT'};
+   ],{timeoutMs:comprehensiveRead?evidenceBudgetMs:1800}):{values:{},unavailable:wantsContext?['owner_context']:[],status:wantsContext?'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE':'CONVERSATION_ONLY_CONTEXT'};
+   if(comprehensiveRead)console.info('REALITY_CHAT_UNIVERSE_READBACK',ctx.status,
+    'unavailable_sources',ctx.unavailable.join(','),'elapsed_ms',Date.now()-contextStarted);
    const t=ctx.values.time_horizon;
    const shift=ctx.values.active_shift?.find(x=>x?.source_kind==='AUTHENTICATED_OWNER_SCOPED_SUPABASE_READBACK'&&x.owner_shift_authorization_recorded===true)||null;
    const selfVisibilityObservations=ctx.values.self_visibility?.observations||[];
@@ -401,6 +408,7 @@ export default async function handler(req,res){
     },
     operationalTimeHorizon:operationalHorizon,
     currentWorkHandoff:currentHandoff,
+    comprehensiveRead,
     // Optional hosted public research for general conversation. Owner-scoped
     // operational evidence and private history are never submitted to the
     // optional search lane; explicit public research retains the old route.

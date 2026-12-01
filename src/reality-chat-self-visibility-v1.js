@@ -198,18 +198,18 @@ export function projectCurrentContinuitySelfVisibility(value,ownerId){
  return Object.freeze({observed_at:value.observed_at,active_shift_count:value.active_shift_count,
   unverified_guard_count:value.unverified_guard_count,observations:entries});
 }
-export async function readCurrentContinuitySelfVisibility({session,db,env=process.env,callRpc=shiftRpc,fetchImpl=fetch}={}){
+export async function readCurrentContinuitySelfVisibility({session,db,env=process.env,callRpc=shiftRpc,fetchImpl=fetch,readBudgetMs=4500}={}){
  if(!UUID.test(session?.user_id||'')||!db?.strictSecrets||db.url!==session?.config?.url||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||env.VERCEL_ENV!=='preview')return null;
  try{
   const v=await callRpc(db,'reality_read_owner_current_continuity_self_visibility_v1',
-   {p_owner_id:session.user_id},{fetchImpl,timeoutMs:4500});
+   {p_owner_id:session.user_id},{fetchImpl,timeoutMs:Math.min(12000,Math.max(1000,readBudgetMs))});
   return projectCurrentContinuitySelfVisibility(v,session.user_id);
  }catch{return null}
 }
 export async function readRealitySelfVisibilityForChat({
  session,message,priorTurns=[],env=process.env,db=null,
- fetchImpl=fetch,callRpc=shiftRpc,
+ fetchImpl=fetch,callRpc=shiftRpc,readBudgetMs=4000,
  readSource=sourceManifest,readAudit=ownerAudit,readCurrent=readCurrentContinuitySelfVisibility
 }={}){
  if(!needsRealityCapabilityInspection(message,priorTurns)||
@@ -225,12 +225,12 @@ export async function readRealitySelfVisibilityForChat({
  // Read-only context cannot hold ordinary Chat hostage if the GitHub
  // provider or owner audit is slow. The best verified result wins.
  const bounded=p=>Promise.race([p,new Promise(resolve=>
-  setTimeout(()=>resolve(null),4000))]);
+  setTimeout(()=>resolve(null),Math.min(12000,Math.max(1000,readBudgetMs))))]);
  // Independent budgets: a slow owner audit does not conceal an already
  // verified GitHub source tree, and vice versa.
  const [source,audit,current]=await Promise.all([
   bounded(sourcePending),bounded(auditPending),
-  Promise.resolve().then(()=>readCurrent({session,db,env,callRpc,fetchImpl})).catch(()=>null)
+  Promise.resolve().then(()=>readCurrent({session,db,env,callRpc,fetchImpl,readBudgetMs})).catch(()=>null)
  ]);
  const observations=[...(current?.observations||[])];
  if(source?.sha===env.VERCEL_GIT_COMMIT_SHA&&

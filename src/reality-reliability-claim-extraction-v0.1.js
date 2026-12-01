@@ -89,19 +89,22 @@ function asComparable(value,source){
  return {comparable:false};
 }
 export async function extractReliabilityClaims({
-  modelOutput,worldId,snapshot,apiKey,model,fetchImpl=fetch,allowEmptyEvidence=false,
+  modelOutput,worldId,snapshot,apiKey,model,fetchImpl=fetch,allowEmptyEvidence=false,timeoutMs=12000,outputTokenBudget=1100,
 }={}){
   if(!apiKey||!worldId||typeof modelOutput!=='string'||!snapshot?.world_id||
      snapshot.world_id!==worldId)throw Error('RELIABILITY_EXTRACTION_PREREQUISITES');
   if(!snapshot.facts?.length && !snapshot.obligations?.length && allowEmptyEvidence!==true)
     throw Error('RELIABILITY_EXTRACTOR_NEEDS_EVIDENCE');
+  if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>26000||
+     !Number.isInteger(outputTokenBudget)||outputTokenBudget<1100||outputTokenBudget>2400)
+    throw Error('RELIABILITY_EXTRACTION_PREREQUISITES');
   const factKeys=snapshot.facts.map(f=>({key:f.key,value_type:typeof f.value,
     ...(f.epistemic_basis?{epistemic_basis:f.epistemic_basis,source_ref:f.evidence_ref}:{})}));
   const request=await fetchImpl('https://api.openai.com/v1/responses',{
-    signal:AbortSignal.timeout(12000),
+    signal:AbortSignal.timeout(timeoutMs),
     method:'POST',headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
     body:JSON.stringify({
-      model,store:false,max_output_tokens:1100,
+      model,store:false,max_output_tokens:outputTokenBudget,
       text:{format:{type:'json_schema',name:'reliability_assertions',strict:true,schema}},
       input:[
         {role:'system',content:[{type:'input_text',text:

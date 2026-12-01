@@ -336,7 +336,7 @@ test('fast shift briefing does not wait for optional serial audits',()=>{
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  assert.ok(source.indexOf('if(briefOnly===true)return observations;')>source.indexOf('const observations=[Object.freeze({'));
  assert.ok(source.indexOf('if(briefOnly===true)return observations;')<source.indexOf("'reality_read_owner_internal_maintenance_v1'"));
- assert.match(api,/id:'active_shift',timeoutMs:5000,read:\(\)=>readVerifiedEmployeeShiftForChat\(\{session,message:text,db:isolated,briefOnly:true\}\)/);
+ assert.match(api,/id:'active_shift',timeoutMs:evidenceBudgetMs,read:\(\)=>readVerifiedEmployeeShiftForChat\(\{session,message:text,db:isolated,briefOnly:true\}\)/);
 });
 test('generalized settlement exclusion requires independent inventory reconciliation',async()=>{
  const {ownerSettledOriginalSourceRefs}=await import('../api/reality/personal-governed-employee-shift.js');
@@ -510,4 +510,32 @@ test('same Universe evidence supports Chat self-assessment without promoting sou
   runtime:async()=>({mode:'FAST',authority_granted:false,execution_authorized:false,answer:falseClaim}),
   fetchImpl:async()=>({ok:true,json:async()=>({output_text:JSON.stringify({claims:[{key:'capability.live_ready',value:'true',quote:falseClaim,assertion:'AFFIRMED'}],actions:[],operational:true,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}})})})});
  assert.doesNotMatch(bad.answer,/independently verified live/);assert.equal(bad.execution_authorized,false);
+});
+
+
+test('comprehensive owner assessment uses a longer bounded factual check, without changing strict report checks',async()=>{
+ const {requiresSourceRenderedOperationalReply}=await import('../src/reality-final-chat-publication-proof-v0.1.js');
+ const sha='a'.repeat(40);
+ const observation={event_kind:'reality_pinned_provider_source_capability_inventory',source_kind:'GITHUB_PINNED_DEPLOYMENT_SOURCE_TREE_READBACK',epistemic_status:'SOURCE_PATHS_VERIFIED_RUNTIME_EFFECTS_NOT_INFERRED',source_ref:'https://github.com/maloney2323/Reality/tree/'+sha,relevant_existing_source_paths:['src/reality-universe-cognition-v0.1.js'],inspectable_source_file_count:300,selected_source_path_count:1,execution_authorized:false,installation_authorized:false,production_changed:false};
+ const q='Assess your own architecture and recommend next steps. Do not modify anything.';
+ assert.equal(requiresSourceRenderedOperationalReply(q),false);
+ const answer='The pinned source tree contains 300 inspectable source and test files. I recommend testing readiness.';
+ const fact='The pinned source tree contains 300 inspectable source and test files.';
+ const result=await generateProportionalReadOnlyReply({...args,message:q,comprehensiveRead:true,verifiedUniverseObservations:[observation],
+  runtime:async()=>({mode:'FAST',authority_granted:false,execution_authorized:false,answer}),
+  fetchImpl:async(_url,options)=>{
+   const payload=JSON.parse(options.body);
+   assert.equal(payload.max_output_tokens,2200);
+   return {ok:true,json:async()=>({output_text:JSON.stringify({claims:[{key:'source_tree.inspectable_source_file_count',value:'300',quote:fact,assertion:'AFFIRMED'}],actions:[],operational:true,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}})})};
+  }
+ });
+ assert.equal(result.answer,answer);assert.equal(result.execution_authorized,false);
+ const failure=await generateProportionalReadOnlyReply({...args,message:q,comprehensiveRead:true,verifiedUniverseObservations:[observation],
+  runtime:async()=>({mode:'FAST',authority_granted:false,execution_authorized:false,answer:'The supplier credited our account yesterday.'}),
+  fetchImpl:async()=>{const err=Error('fixture timeout');err.name='TimeoutError';throw err;}
+ });
+ assert.match(failure.answer,/factual review did not finish/);
+ assert.match(failure.answer,/300 inspectable source and test files/);
+ assert.doesNotMatch(failure.answer,/supplier credited/);
+ assert.equal(failure.execution_authorized,false);
 });

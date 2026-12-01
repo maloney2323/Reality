@@ -126,6 +126,8 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
    if(claimAssessment?.unsupported_assertion_detected===true||
       claimAssessment?.status==='CLAIM_COVERAGE_UNVERIFIED')
     released='Some operational assertions in my draft could not be independently established, so I have withheld the draft. Here is the available evidence. ';
+   if(claimAssessment?.extraction_status==='EXTRACTION_UNAVAILABLE')
+    released='My factual review did not finish, so I have withheld the unverified draft. That does not establish that its assertions were false. Here is the available source evidence. ';
    if(currentWorkHandoff?.status==='PENDING'&&UUID.test(currentWorkHandoff.request_id||'')&&
       SOURCE.test(currentWorkHandoff.source_ref||'')&&currentWorkHandoff.execution_authorized_by_chat===false&&
       currentWorkHandoff.installation_authorized===false&&currentWorkHandoff.production_changed===false){
@@ -174,6 +176,17 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
      released+='The recorded next action is '+o.operational_next_action.toLowerCase().replaceAll('_',' ')+'. It is an outstanding evidence requirement, not a completed action. ';
     recordedFacts.push(...rows.map(f=>({key:f.key,value:f.value,evidence_ref:f.evidence_ref})));
    }
+   const tree=snapshot.facts.find(f=>f.key==='source_tree.commit'&&/^[a-f0-9]{40}$/.test(f.value||''));
+   if(tree){
+    const count=snapshot.facts.find(f=>f.key==='source_tree.inspectable_source_file_count'&&
+     f.evidence_ref===tree.evidence_ref&&Number.isSafeInteger(f.value)&&f.value>=0);
+    released+='Architecture: the pinned source tree was inspected'+
+     (count?' ('+count.value+' inspectable source and test files)':'')+
+     '. Source presence is not proof of current runtime readiness. ';
+    recordedFacts.push(...[tree,...(count?[count]:[])].map(f=>({key:f.key,value:f.value,evidence_ref:f.evidence_ref})));
+   }
+   if(!statusVerified&&!recordedFacts.length)
+    released+='No current source-backed operational facts were available for this reply. ';
    if(recordedFacts.length){
     const rows=[...(claimAssessment.released_source_facts||[]),...recordedFacts];
     claimAssessment=Object.freeze({...claimAssessment,released_source_facts:rows,
@@ -187,7 +200,7 @@ export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,
  verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,
  verifiedUniverseObservations=[],operationalTimeHorizon=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
- runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false
+ runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,comprehensiveRead=false
 }={}){
  if(typeof message!=='string'||!message.trim()||
     !UUID.test(conversationId||'')||!UUID.test(requestId||'')||
@@ -209,6 +222,7 @@ export async function generateProportionalReadOnlyReply({
    request_id:t.request_id
   }));
  const strictOperational=requiresSourceRenderedOperationalReply(message);
+ const expandedReadOnlyCheck=comprehensiveRead===true&&!strictOperational;
  // An intake row is not an instruction to dispatch work. Ordinary cognition
  // never becomes a pending-work acknowledgement.
  if(!strictOperational)currentWorkHandoff=null;
@@ -268,7 +282,8 @@ export async function generateProportionalReadOnlyReply({
   const draft=strictOperational?result.answer:released;
   try{
    const extraction=await extractReliabilityClaims({modelOutput:draft,worldId:worldlineId,
-    snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true});
+    snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true,
+    ...(expandedReadOnlyCheck?{timeoutMs:24000,outputTokenBudget:2200}:{})});
    claimAssessment=compileFinalOutputClaimAssessment({answer:draft,candidate:extraction.candidate,
     snapshot,review:{unassessed_claims:extraction.unadjudicated_claims},
     extractionStatus:extraction.extraction_status});
