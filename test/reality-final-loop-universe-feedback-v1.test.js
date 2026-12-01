@@ -215,10 +215,18 @@ test('owner Chat and temporal Universe readback require same service-only Contin
  assert.match(ownerTime,/final_loop_shared_continuity_guard:finalLoopSharedContinuityGuard/);
  assert.match(ownerTime,/sharedContinuityGuard:finalLoopSharedContinuityGuard\.status/);
  assert.match(ownerTime,/REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED/);
- assert.match(chat,/ownerTime\?\.final_loop_shared_continuity_guard\?\.status==='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'/);
- assert.match(chat,/feedback\.owner_id===session\.user_id/);
- assert.match(chat,/feedback\.shift_id===verifiedOwnerShift\?\.active_owner_shift_id/);
- assert.match(chat,/feedback\.shared_continuity_guard_crosschecked===true/);
+ // Guard validation has moved from the Chat consumer into Universe.
+ const universe=readFileSync(new URL(
+  '../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(chat,/Universe\.projectOwnerScopedFinalLoopObservations\(\{/);
+ assert.match(chat,/ownerId:session\.user_id,shiftId:verifiedOwnerShift\?\.active_owner_shift_id/);
+ assert.match(chat,/requireSharedGuard:process\.env\.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED==='true'/);
+ const projection=universe.slice(universe.indexOf('function projectOwnerScopedFinalLoopObservations'),universe.indexOf('export const Universe='));
+ assert.match(projection,/const g=ownerTime\?\.final_loop_shared_continuity_guard/);
+ assert.match(projection,/g\?\.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'/);
+ assert.match(projection,/f\.owner_id!==ownerId\|\|f\.shift_id!==shiftId/);
+ assert.match(projection,/f\.shared_continuity_guard_crosschecked!==true/);
+ assert.match(projection,/g\.continuity_head_sha256!==f\.continuity_head_sha256\|\|g\.revision!==f\.revision/);
  assert.doesNotMatch(ownerTime,/cron\.schedule\(|net\.http_post/);
 });
 
@@ -416,6 +424,8 @@ test('Universe distributes one canonical operational return and rejects stale or
  assert.deepEqual(Universe.projectOwnerScopedFinalLoopObservations(scope),returned.feedback.observations);
  for(const mismatch of [{ownerId:root},{shiftId:root},
   {time:{...time,owner_id:root}},
+  {time:{...time,final_loop_shared_continuity_guard:null}},
+  {time:{...time,final_loop_universe_feedback:{...returned.feedback,shared_continuity_guard_crosschecked:false}}},
   {time:{...time,final_loop_shared_continuity_guard:{...guard,revision:2}}},
   {time:{...time,final_loop_shared_continuity_guard:{...guard,continuity_head_sha256:hash('2')}}},
   {time:{...time,final_loop_universe_feedback:{...returned.feedback,execution_authorized:true}}},
