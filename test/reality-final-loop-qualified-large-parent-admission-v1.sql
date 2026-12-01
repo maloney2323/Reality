@@ -13,6 +13,7 @@ CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid primary 
 CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid primary key,owner_id uuid,plan_fingerprint text,state text,mode text,source_scope jsonb);
 CREATE TABLE reality_internal.governed_employee_shift_steps_v1(shift_id uuid,step_index int,state text,source_status text,source_ref text,proof jsonb,proof_sha256 text,primary key(shift_id,step_index));
 CREATE TABLE reality_internal.riley_pr_review_originals_v1(shift_id uuid,owner_id uuid,original_work_id text unique,source_ref text,source_proof_sha256 text,phase text,attempts int,primary key(shift_id,source_ref));
+ALTER TABLE reality_internal.riley_pr_review_originals_v1 ADD COLUMN model_response_id text,ADD COLUMN review_body text,ADD COLUMN provider_comment_id text,ADD COLUMN settlement_receipt_id uuid;
 CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid primary key,status text,started_at timestamptz,finished_at timestamptz);
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid primary key,worker_key text,claimed_at timestamptz,lease_expires_at timestamptz,released_at timestamptz);
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(claim_id uuid primary key,owner_id uuid,shift_id uuid,state text,capability_key text,release_sha text,release_ref text,approval_receipt_sha256 text,runtime_scope jsonb);
@@ -97,11 +98,11 @@ UPDATE reality_internal.governed_worker_release_approvals_v1 SET request_id=fid(
 -- with the same source-admission broker and its signed trigger.
 CREATE TABLE reality_internal.fixture_wake_reconciliation_calls(kind text,identity uuid);
 CREATE FUNCTION reality_internal.reconcile_terminal_provider_reservation_v1(p_run_id uuid)
- RETURNS integer LANGUAGE plpgsql AS $BEGIN INSERT INTO reality_internal.fixture_wake_reconciliation_calls VALUES('TERMINAL',p_run_id); RETURN 0; END$;
+ RETURNS integer LANGUAGE plpgsql AS $fixture$BEGIN INSERT INTO reality_internal.fixture_wake_reconciliation_calls VALUES('TERMINAL',p_run_id); RETURN 0; END$fixture$;
 CREATE FUNCTION reality_internal.reconcile_expired_provider_worker_v1(p_lease_id uuid,p_claimed_at timestamptz,p_expires_at timestamptz,p_released_at timestamptz)
- RETURNS integer LANGUAGE plpgsql AS $BEGIN INSERT INTO reality_internal.fixture_wake_reconciliation_calls VALUES('EXPIRED_LEASE',p_lease_id); RETURN 0; END$;
+ RETURNS integer LANGUAGE plpgsql AS $fixture$BEGIN INSERT INTO reality_internal.fixture_wake_reconciliation_calls VALUES('EXPIRED_LEASE',p_lease_id); RETURN 0; END$fixture$;
 CREATE FUNCTION reality_internal.try_staged_parent_integration_recovery_v1(p_shift_id uuid,p_successor_claim_id uuid)
- RETURNS boolean LANGUAGE plpgsql AS $BEGIN INSERT INTO reality_internal.fixture_wake_reconciliation_calls VALUES('PARENT',p_successor_claim_id); RETURN false; END$;
+ RETURNS boolean LANGUAGE plpgsql AS $fixture$BEGIN INSERT INTO reality_internal.fixture_wake_reconciliation_calls VALUES('PARENT',p_successor_claim_id); RETURN false; END$fixture$;
 \ir ../sql/reality-final-loop-source-admission-broker-v1.sql
 CREATE SCHEMA auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
@@ -209,11 +210,11 @@ DO $$DECLARE x record;BEGIN
  IF reality_internal.notify_final_loop_governed_trigger_v1(fid(1)) IS NOT NULL
  OR (SELECT count(*) FROM net.fake_requests)<>1 THEN RAISE EXCEPTION 'SOURCE_ADMISSION_DUPLICATE_TRANSPORT';END IF;
 END$$;
-DO $BEGIN
+DO $combined$BEGIN
  IF (SELECT count(*) FROM reality_internal.fixture_wake_reconciliation_calls WHERE kind='TERMINAL' AND identity=fid(4))<>1
  OR (SELECT count(*) FROM reality_internal.fixture_wake_reconciliation_calls WHERE kind='PARENT' AND identity IS NULL)<>1
  THEN RAISE EXCEPTION 'COMBINED_LEASE_RELEASE_RECONCILIATION_LOST';END IF;
-END$;
+END$combined$;
 -- Start the fixture receiver after the broker's persisted queue time.
 UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=null,claimed_at=clock_timestamp(),lease_expires_at=clock_timestamp()+interval '2 minutes' WHERE claim_id=fid(5);
 UPDATE reality_internal.signed_worker_actual_runs_v1 SET started_at=clock_timestamp() WHERE run_id=fid(4);
@@ -276,7 +277,6 @@ RESET ROLE;
 
 -- Reuse the exact admitted original, including the same finite business shift.
 -- These fixture columns model the existing native review and approval tables.
-ALTER TABLE reality_internal.riley_pr_review_originals_v1 ADD COLUMN model_response_id text,ADD COLUMN review_body text,ADD COLUMN provider_comment_id text,ADD COLUMN settlement_receipt_id uuid;
 CREATE TABLE IF NOT EXISTS reality_internal.final_loop_child_approval_packets_v1 (
  packet_id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
  plan_id uuid NOT NULL REFERENCES reality_internal.final_loop_pr_source_plans_v1(plan_id),
