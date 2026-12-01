@@ -131,5 +131,52 @@ DO $$DECLARE result jsonb; rejected boolean:=false; BEGIN
  THEN RAISE EXCEPTION 'DUPLICATE_FUTURE_RETURN_ALLOWED';END IF;
 END$$;
 RESET ROLE;
+-- Exercise the existing durable return and outcome reader together. The
+-- independently settled native readback is a fixture double, not a new
+-- settlement implementation. The actual writer above has already executed.
+ALTER TABLE reality_internal.final_loop_parent_deliveries_v1 ADD COLUMN prepared_at timestamptz DEFAULT clock_timestamp();
+CREATE FUNCTION public.reality_read_final_loop_parent_settlement_v1(p_owner_id uuid,p_original_work_id text)
+ RETURNS jsonb LANGUAGE sql AS $native_fixture$
+ SELECT jsonb_build_object('status','FINAL_LOOP_PARENT_AND_UNIVERSE_INDEPENDENT_READBACK_SETTLED',
+ 'independent_database_readback',true,'original_job_completed',true,'universe_reconciled',true,
+ 'verified_provider_comment_url',d.provider_comment_url,
+ 'verified_universe_outcome_event_id',d.universe_outcome_event_id,
+ 'parent_settlement_receipt_id',d.original_settlement_receipt_id)
+ FROM reality_internal.final_loop_parent_deliveries_v1 d
+ WHERE d.owner_id=p_owner_id AND d.parent_original_work_id=p_original_work_id AND d.status='SETTLED'
+$native_fixture$;
+\ir ../sql/reality-final-loop-verified-experience-readback-v1.sql
+DO $privilege$BEGIN
+ IF has_function_privilege('anon','public.reality_read_owner_final_loop_parent_outcomes_v1(uuid,uuid)','EXECUTE')
+ OR has_function_privilege('authenticated','public.reality_read_owner_final_loop_parent_outcomes_v1(uuid,uuid)','EXECUTE')
+ OR NOT has_function_privilege('service_role','public.reality_read_owner_final_loop_parent_outcomes_v1(uuid,uuid)','EXECUTE')
+ THEN RAISE EXCEPTION 'EXPERIENCE_READER_AUTHORITY_REGRESSION';END IF;
+END$privilege$;
+SET LOCAL ROLE service_role;
+DO $experience$DECLARE fresh jsonb; historical jsonb; foreign_read jsonb; BEGIN
+ fresh:=public.reality_read_owner_final_loop_parent_outcomes_v1(public.fid(202),public.fid(201));
+ historical:=public.reality_read_owner_final_loop_parent_outcomes_v1(public.fid(102),public.fid(101));
+ foreign_read:=public.reality_read_owner_final_loop_parent_outcomes_v1(public.fid(102),public.fid(201));
+ IF fresh->>'verified_parent_count' IS DISTINCT FROM '1'
+ OR fresh#>>'{outcomes,0,verified_experience,source_outcome_event_id}' IS DISTINCT FROM public.fid(213)::text
+ OR fresh#>>'{outcomes,0,verified_experience,parent_settlement_receipt_id}' IS DISTINCT FROM public.fid(209)::text
+ OR fresh#>>'{outcomes,0,verified_experience,execution_authorized}' IS DISTINCT FROM 'false'
+ OR fresh#>>'{outcomes,0,verified_experience,capability_improvement_measured}' IS DISTINCT FROM 'false'
+ OR fresh->>'execution_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'DURABLE_EXPERIENCE_NOT_RETURNED: %',fresh;END IF;
+ IF historical->>'verified_parent_count' IS DISTINCT FROM '1'
+ OR historical#>'{outcomes,0,verified_experience}' IS DISTINCT FROM 'null'::jsonb
+ THEN RAISE EXCEPTION 'HISTORICAL_EXPERIENCE_FABRICATED: %',historical;END IF;
+ IF foreign_read->>'owner_scope_verified' IS DISTINCT FROM 'false' OR foreign_read->'outcomes' IS DISTINCT FROM '[]'::jsonb
+ THEN RAISE EXCEPTION 'FOREIGN_EXPERIENCE_LEAK';END IF;
+ -- Corrupt only the disposable fixture content digest, retaining the same
+ -- settled native receipt. The reader must withhold learning, not invent it.
+ UPDATE public.universe_events SET content_hash=repeat('0',64)
+ WHERE continuity_root_id=public.fid(203) AND entity_type='reality_final_loop_verified_cross_worldline_return_v1';
+ fresh:=public.reality_read_owner_final_loop_parent_outcomes_v1(public.fid(202),public.fid(201));
+ IF fresh#>'{outcomes,0,verified_experience}' IS DISTINCT FROM 'null'::jsonb
+ THEN RAISE EXCEPTION 'INVALID_EXPERIENCE_HASH_ACCEPTED';END IF;
+END$experience$;
+RESET ROLE;
 SELECT 'TERMINAL_PARENT_LEDGER_HISTORICAL_AND_FUTURE_ATOMICITY_VERIFIED';
 ROLLBACK;
