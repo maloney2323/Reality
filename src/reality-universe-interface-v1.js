@@ -6,7 +6,7 @@ import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.j
 import {buildRealityCapabilityOperatingContext} from './reality-capability-operating-context-v1.js';
 import {orderContinuityHistory} from './reality-continuous-reliability-v0.1.js';
 import {projectAuthoritativeUserGoals} from './reality-authoritative-user-goal-ledger-v0.1.js';
-import {buildGovernedChatSignal,inspectSignalIntegrity,inspectFinalChatSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {buildGovernedChatSignal,buildAuthenticatedChatOrigin,assertAuthenticatedChatOrigin,inspectSignalIntegrity,inspectFinalChatSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {recordPublishedConversationSignalLineage} from './reality-continuity-spine-runtime-v0.1.js';
 import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapability,
  planCategorizedContinuityRecovery,selectRegisteredSignedEventCapability,
@@ -115,8 +115,8 @@ export function createUniverseInterface({rootId,worldlineId,worldId}={}){
   if(temporalBounds)return envelope;
   return freeze({...projection,universe_envelope:envelope,cognition_context:freeze({...projection.cognition_context,universe_envelope:envelope})});
  }
- const contribute=({message,answer,requestId,sourceRef,expectedAnswerHash=null,replayed=false})=>
-  inspectFinalChatSignal({message,answer,requestId,sourceRef,expectedAnswerHash,replayed});
+ const contribute=({message,answer,requestId,sourceRef,expectedAnswerHash=null,replayed=false,originSignal=null})=>
+  inspectFinalChatSignal({message,answer,requestId,sourceRef,expectedAnswerHash,replayed,originSignal});
  async function reconcile(args){
   if(args?.scopedRoot!==worldId||!args.finalSignal)fail('RECONCILIATION_SCOPE_REQUIRED');
   assertFinalChatSignal({receipt:args.finalSignal,message:args.userText,answer:args.answer,requestId:args.requestId,sourceRef:args.sourceRef});
@@ -280,7 +280,9 @@ export const Universe=freeze({
  modelCapabilityContext:buildRealityCapabilityOperatingContext,
  projectClaimSnapshot:projectUniverseClaimSnapshot,projectConversationGoalContext,projectOwnerConversationContext,
  // Same existing cleaner, both directions. Not a new engine or proof source.
- receiveSignal:buildGovernedChatSignal,inspectSignal:inspectSignalIntegrity,inspectConversationReturn:inspectFinalChatSignal,
+ receiveSignal:buildGovernedChatSignal,receiveAuthenticatedOrigin:buildAuthenticatedChatOrigin,
+ assertAuthenticatedOrigin:assertAuthenticatedChatOrigin,
+ inspectSignal:inspectSignalIntegrity,inspectConversationReturn:inspectFinalChatSignal,
  projectFinalLoopOperationalIntelligence,projectOwnerScopedFinalLoopObservations,
  projectFinalLoopProviderReviewTransition,
  projectEmployeeSourceExperience,

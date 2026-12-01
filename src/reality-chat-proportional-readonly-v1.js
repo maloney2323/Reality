@@ -195,7 +195,7 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
 }
 
 export async function generateProportionalReadOnlyReply({
- message,conversationId,requestId,ownerId,sourceRef,
+ message,conversationId,requestId,ownerId,sourceRef,originSignal=null,
  verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,
  verifiedUniverseObservations=[],operationalTimeHorizon=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
  runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false
@@ -226,7 +226,8 @@ export async function generateProportionalReadOnlyReply({
  if(!strictOperational&&!requireClaimAssessment)currentWorkHandoff=null;
  const universeEntries=verifiedUniverseObservations.slice(0,90);
  const snapshot=Universe.projectClaimSnapshot({worldId:worldlineId,ownerContext,horizon:operationalTimeHorizon,observations:universeEntries});
- const signal=Universe.receiveSignal({message,observedAt:new Date().toISOString()});
+ // The authenticated route always passes its existing saved-source origin.
+ const signal=originSignal?Universe.assertAuthenticatedOrigin({origin:originSignal,message,requestId,sourceRef}):Universe.receiveAuthenticatedOrigin({message,requestId,sourceRef,observedAt:new Date().toISOString()});
  const started=Date.now();
  const runtimeInput={
   message,governedSignal:signal,

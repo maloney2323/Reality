@@ -55,7 +55,7 @@ export async function recordPrivateMessage(session,{conversationId,requestId,rol
   },...opts,
  });
  if(rows.length!==1||!validUuid(rows[0].id))throw Error('CHAT_WRITE_READBACK_FAILED');
- return {source_ref:'supabase:reality_chat_messages:'+rows[0].id};
+ return {source_ref:'supabase:reality_chat_messages:'+rows[0].id,...(rows[0].created_at?{created_at:rows[0].created_at}:{})};
 }
 
 

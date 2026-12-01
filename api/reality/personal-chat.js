@@ -206,7 +206,9 @@ export default async function handler(req,res){
    const prior=existing.find(x=>x.role==='assistant');
    if(prior){
     const finalSignal=Universe.inspectConversationReturn({message:text,answer:prior.text,requestId,
-     sourceRef:previouslySavedUser.source_ref,replayed:true});
+     sourceRef:previouslySavedUser.source_ref,replayed:true,
+     originSignal:Number.isFinite(Date.parse(previouslySavedUser.created_at||''))?Universe.receiveAuthenticatedOrigin({
+      message:text,requestId,sourceRef:previouslySavedUser.source_ref,observedAt:previouslySavedUser.created_at}):null});
     return res.status(200).json({ok:true,conversation_id:conversationId,
      answer:prior.text,replayed:true,final_signal_integrity:finalSignal,continuity:{
       history_source:'AUTHENTICATED_SUPABASE_RLS',
@@ -299,11 +301,14 @@ export default async function handler(req,res){
   // Save the human utterance BEFORE any cognition, and do not hallucinate
   // continuity success when source persistence fails.
   const recordedUser=previouslySavedUser?
-   {source_ref:previouslySavedUser.source_ref}:
+   {source_ref:previouslySavedUser.source_ref,created_at:previouslySavedUser.created_at}:
    await recordPrivateMessage(session,{
     conversationId,requestId,role:'user',text,
    });
-  const reconcileSavedConversation=async({publication,answer,finalSignal})=>{
+  // The immutable saved row fixes identity across retry and publication.
+  const originSignal=Universe.receiveAuthenticatedOrigin({message:text,requestId,
+   sourceRef:recordedUser.source_ref,observedAt:recordedUser.created_at});
+  const reconcileSavedConversation=async({publication,answer,finalSignal,discrepancy=null})=>{
    let lineage={status:'CONVERSATIONAL_LINEAGE_UNAVAILABLE',readback_verified:false};
    if(publication&&isolated?.strictSecrets&&isolated.url===session.config.url&&
       process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED==='true'&&Date.now()-chatStartedAt<54000){
@@ -313,7 +318,7 @@ export default async function handler(req,res){
        AbortSignal.any([deadline,options.signal]):deadline});
      const exactReadback=await readPrivateChatRequest(session,{conversationId,requestId},{fetchImpl:boundedFetch});
      lineage=await universe.reconcile({scopedRoot,conversationId,requestId,sourceRef:recordedUser.source_ref,
-      assistantRef:publication.source_ref,userText:text,answer,exactReadback,finalSignal,
+      assistantRef:publication.source_ref,userText:text,answer,exactReadback,finalSignal,originSignal,discrepancy,
       persistence:createUniversePostgresPersistence({...isolated,fetchImpl:boundedFetch})});
     }catch{/* A committed reply is never replayed because lineage readback is unavailable. */}
    }
@@ -346,10 +351,7 @@ export default async function handler(req,res){
    const writer=await startContinuityRuntime({
     continuityRootSource:scopedRoot,worldlineSource:scopedRoot,
     subjectId:conversationId,
-    signal:Universe.receiveSignal({
-     message:'User explicitly selected ongoing goal for saved message '+requestId,
-     observedAt,
-    }),observedAt,
+    signal:originSignal,observedAt,
    });
    // Recover the same already committed goal command after a lost reply;
    // never append a second transition for the same authenticated request.
@@ -401,7 +403,7 @@ export default async function handler(req,res){
     'Your temporary conversational objective is recorded. Your previous objective is preserved. No external action was authorized.':
     'Your ongoing conversational objective is recorded. No external action was authorized.';
    const finalSignal=universe.contribute({message:text,answer,requestId,
-    sourceRef:recordedUser.source_ref});
+    sourceRef:recordedUser.source_ref,originSignal});
    stage='ATOMIC_ASSISTANT_PUBLICATION';
    const publication=await publishPrivateAssistantAtomically(session,{
     conversationId,requestId,text:answer,isolatedDb:isolated,
@@ -637,7 +639,7 @@ export default async function handler(req,res){
    stage='READ_ONLY_MODEL_COGNITION';
    const quickStart=Date.now();
    const advisory=await generateProportionalReadOnlyReply({
-    message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,
+    message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,originSignal,
     verifiedPriorTurns:recent,worldlineId:scopedRoot,apiKey:key,
     authenticatedChatMemory:universe.projectAuthenticatedChatMemory({messages:history.messages,requestId}),
     readAuthenticatedChatHistory:async({terms,signal})=>{
@@ -679,7 +681,7 @@ export default async function handler(req,res){
      const observedAt=new Date().toISOString();
      const runtime=await startContinuityRuntime({
       continuityRootSource:scopedRoot,worldlineSource:scopedRoot,subjectId:conversationId,
-      signal:Universe.receiveSignal({message:text,observedAt}),observedAt,
+      signal:originSignal,observedAt,
       fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?
        AbortSignal.any([deadline,options.signal]):deadline})
      });
@@ -691,7 +693,7 @@ export default async function handler(req,res){
    // Every exit, including deterministic continuation acknowledgements,
    // has one exact final signal after all reasoning/fallback decisions.
    const finalSignal=universe.contribute({message:text,answer:advisory.answer,requestId,
-    sourceRef:recordedUser.source_ref,
+    sourceRef:recordedUser.source_ref,originSignal,
     expectedAnswerHash:advisory.output_claim_assessment?.durable_continuity_receipt_verified===true?
       advisory.output_claim_assessment.released_answer_hash:null});
    let publication=null;
@@ -699,7 +701,7 @@ export default async function handler(req,res){
     if(isolated)publication=await publishPrivateConversationReply(session,{
      conversationId,requestId,sourceRef:recordedUser.source_ref,text:advisory.answer,db:isolated});
    }catch(e){if(Number(e?.status)!==503)throw e;}
-   const conversationLineage=await reconcileSavedConversation({publication,answer:advisory.answer,finalSignal});
+   const conversationLineage=await reconcileSavedConversation({publication,answer:advisory.answer,finalSignal,discrepancy:advisory.signal_discrepancy});
    // The exact committed INSERT receipt is the save acknowledgement.
    // A failed write is not called saved; the current request remains recoverable.
    return res.status(200).json({ok:true,conversation_id:conversationId,answer:advisory.answer,
@@ -717,6 +719,7 @@ export default async function handler(req,res){
      canonical_epistemic_state:{status:'NOT_ASSERTED_FOR_READ_ONLY_CHAT'},
      output_claim_assessment:advisory.output_claim_assessment,
      signal_integrity:advisory.signal_integrity||null,
+     signal_discrepancy:advisory.signal_discrepancy||null,
      universe_handle_access:advisory.universe_handle_access||null,
      universe_history_access:advisory.universe_history_access||null,
      universe_read_session:advisory.universe_read_session||null,

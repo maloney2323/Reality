@@ -192,6 +192,40 @@ export function buildGovernedChatSignal({message,observedAt}={}){
   return cleanFragmentedSignal({packet:createRawSignalPacket({message,observedAt})});
 }
 
+// The authenticated saved row is the stable origin anchor, not a model
+// response, publication clock or client-supplied identity.
+const CHAT_SOURCE=/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i;
+const CHAT_UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+function savedChatPacket({message,requestId,sourceRef,observedAt}={}){
+ if(!CHAT_UUID.test(requestId||'')||!CHAT_SOURCE.test(sourceRef||'')||
+    typeof message!=='string'||!message.trim()||message.length>12000||
+    !Number.isFinite(Date.parse(observedAt||'')))throw Error('CHAT_ORIGIN_SAVED_SOURCE_REQUIRED');
+ const time=new Date(observedAt).toISOString();
+ const packet=createRawSignalPacket({message,source:'AUTHENTICATED_SAVED_USER_MESSAGE',observedAt:time});
+ const identity={source_ref:sourceRef,request_id:requestId,raw_content_digest:packet.raw_content_digest,observed_at:time};
+ return frozen({...packet,packet_id:'rsp:'+hash(identity).slice(0,32),
+  origin_source_ref:sourceRef,origin_request_id:requestId});
+}
+export function buildAuthenticatedChatOrigin(args){
+ return cleanFragmentedSignal({packet:savedChatPacket(args)});
+}
+export function assertAuthenticatedChatOrigin({origin,message,requestId,sourceRef}={}){
+ const p=origin?.packet,t=origin?.transformation_receipt,typed=origin?.typed_epistemic_intake;
+ if(!p||!t||!typed)throw Error('CHAT_ORIGIN_LINEAGE_REQUIRED');
+ const expected=savedChatPacket({message,requestId,sourceRef,observedAt:p.observed_at});
+ const {projection_digest,...unsigned}=typed;
+ if(p.packet_id!==expected.packet_id||p.raw_content!==message||
+    p.raw_content_digest!==expected.raw_content_digest||p.source!==expected.source||
+    p.origin_source_ref!==sourceRef||p.origin_request_id!==requestId||
+    t.packet_id!==p.packet_id||t.input_digest!==p.raw_content_digest||
+    typed.packet_id!==p.packet_id||typed.source_digest!==p.raw_content_digest||
+    projection_digest!=='sha256:'+hash(unsigned)||t.typed_intake_projection_digest!==projection_digest||
+    t.receipt_id!=='tr:'+hash({packet_id:p.packet_id,cleanerVersion:origin.cleaner_version,
+     fragments:origin.fragments,intake:origin.intake_semantics,typed_digest:projection_digest}).slice(0,32))
+  throw Error('CHAT_ORIGIN_INTEGRITY_MISMATCH');
+ return frozen(origin);
+}
+
 // Source-typed receipt for returning signals. Keep the original bytes;
 // transformation is not semantic verification or execution authority.
 export function inspectSignalIntegrity({message,source,sourceRef=null,observedAt,parentPacketId=null}={}){
@@ -199,7 +233,10 @@ export function inspectSignalIntegrity({message,source,sourceRef=null,observedAt
   throw Error('SIGNAL_INTEGRITY_SOURCE_REQUIRED');
  if(typeof message!=='string'||!message.trim())return null;
  const signal=cleanFragmentedSignal({packet:createRawSignalPacket({message,source,observedAt})});
- return frozen({schema:'reality-signal-integrity-receipt-v1',source,source_ref:sourceRef,
+ return projectSignalIntegrity({signal,sourceRef,parentPacketId});
+}
+function projectSignalIntegrity({signal,sourceRef,parentPacketId=null}){
+ return frozen({schema:'reality-signal-integrity-receipt-v1',source:signal.packet.source,source_ref:sourceRef,
   parent_packet_id:parentPacketId,packet_id:signal.packet.packet_id,
   transformation_receipt_id:signal.transformation_receipt.receipt_id,
   raw_content_digest:signal.packet.raw_content_digest,
@@ -213,13 +250,15 @@ export function inspectSignalIntegrity({message,source,sourceRef=null,observedAt
 // This is the existing Cleaner, not a truth verifier or another model call.
 // Bind both sides to the authenticated request; never rewrite approved text.
 export function inspectFinalChatSignal({message,answer,requestId,sourceRef,
- expectedAnswerHash=null,replayed=false,observedAt=new Date().toISOString()}={}){
+ expectedAnswerHash=null,replayed=false,originSignal=null,observedAt=new Date().toISOString()}={}){
  const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
  if(!uuid.test(requestId||'')||!/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(sourceRef||'')||
  typeof message!=='string'||!message.trim()||message.length>12000||
  typeof answer!=='string'||!answer.trim()||answer.length>12000)
   throw Error('CHAT_FINAL_SIGNAL_SOURCE_REQUIRED');
- const input=inspectSignalIntegrity({message,source:'AUTHENTICATED_SAVED_USER_MESSAGE',sourceRef,observedAt});
+ const origin=originSignal?assertAuthenticatedChatOrigin({origin:originSignal,message,requestId,sourceRef}):null;
+ const input=origin?projectSignalIntegrity({signal:origin,sourceRef}):
+  inspectSignalIntegrity({message,source:'AUTHENTICATED_SAVED_USER_MESSAGE',sourceRef,observedAt});
  const output=inspectSignalIntegrity({message:answer,source:'MODEL_RELEASED_RESPONSE',
   sourceRef:'chat-request:'+requestId,parentPacketId:input.packet_id,observedAt});
  const answerHash='sha256:'+hash(answer);
@@ -228,6 +267,8 @@ export function inspectFinalChatSignal({message,answer,requestId,sourceRef,
  return frozen({schema:'reality-final-chat-signal-v1',
   status:replayed?'SAVED_REPLY_REINSPECTED':'EXACT_OUTGOING_SIGNAL_INSPECTED',
   request_id:requestId,user_source_ref:sourceRef,input,output,
+  origin_packet_id:origin?.packet.packet_id||null,origin_observed_at:origin?.packet.observed_at||null,
+  origin_status:origin?(replayed?'SOURCE_BOUND_REINSPECTION_NOT_PRIOR_COGNITION_PROOF':'SAME_AUTHENTICATED_ORIGIN'):'LEGACY_REINSPECTION_ORIGIN_UNPROVEN',
   exact_answer_hash:answerHash,prior_verification_hash_matched:expectedAnswerHash!==null,
   semantic_accuracy_verified:false,execution_authorized:false});
 }
@@ -245,5 +286,11 @@ export function assertFinalChatSignal({receipt,message,answer,requestId,sourceRe
   receipt.input.execution_authorized===false&&receipt.output.execution_authorized===false&&
   receipt.semantic_accuracy_verified===false&&receipt.execution_authorized===false;
  if(!valid)throw Error('CHAT_FINAL_SIGNAL_LINEAGE_MISMATCH');
+ if(receipt.origin_packet_id){
+  const expected=savedChatPacket({message,requestId,sourceRef,observedAt:receipt.origin_observed_at});
+  if(receipt.origin_packet_id!==expected.packet_id||receipt.input.packet_id!==expected.packet_id||
+     receipt.output.parent_packet_id!==expected.packet_id)
+   throw Error('CHAT_FINAL_SIGNAL_ORIGIN_MISMATCH');
+ }
  return receipt;
 }
