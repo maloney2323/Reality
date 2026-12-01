@@ -1,4 +1,5 @@
 import {evaluateVerifiedOutcome} from './reality-constitutional-learning-v1.0.js';
+import {projectVerifiedSettlementLearning} from './reality-learning-chain-v0.1.js';
 import {createRawSignalPacket,cleanFragmentedSignal,inspectOperationalSignalReturn} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 // Shared Universe <-> existing Final Loop read-model adapter.
 // The CANONICAL signed shift and independent native+Universe settlement RPC
@@ -108,7 +109,12 @@ export function projectGuardedUniverseExperience({ownerId,feedback:f,guard:g,sou
   seen.add(x.source_outcome_event_id);
   rows.push(Object.freeze({source_ref:source,original_work_id:e.original_work_id,
    source_outcome_event_id:x.source_outcome_event_id,parent_settlement_receipt_id:x.parent_settlement_receipt_id,
-   disposition:'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY',execution_authorized:false}));
+   disposition:'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY',execution_authorized:false,
+   ...(x.learning_chain_projection?.status==='LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT'&&
+     x.learning_chain_projection.learning_delta?.source_outcome_id===x.source_outcome_event_id&&
+     x.learning_chain_projection.execution_authorized===false&&x.learning_chain_projection.policy_mutation_authorized===false&&
+     x.learning_chain_projection.derived_delta_persisted===false&&x.learning_chain_projection.capability_improvement_measured===false?
+      {learning_chain_projection:x.learning_chain_projection}:{})}));
  }
  return Object.freeze({status:'GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY',verified_experiences:Object.freeze(rows.slice(0,8)),
   execution_authorized:false,capability_improvement_measured:false});
@@ -221,10 +227,18 @@ export function projectFinalLoopUniverseFeedback({
    const learning=evaluateVerifiedOutcome({outcome:e});
    if(learning.learning_status!=='RECORDED'||learning.policy_mutation_authorized!==false)
     return output('FINAL_LOOP_UNIVERSE_LEARNING_RESULT_UNVERIFIED');
+   const anchor=p.verified_experience_anchor??null;
+   const chain=projectVerifiedSettlementLearning({experience:e,anchor,ownerId:i.owner_id,shiftId:i.shift_id,rootId:i.continuity_root_id});
+   const anchored=chain.status==='LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT';
+   // Reinspect a durable observation, never mint a new current-time origin.
+   // Legacy projections keep their settlement evidence but unknown time and
+   // missing anchor cannot establish a Learning Chain delta.
    const signal=cleanFragmentedSignal({packet:createRawSignalPacket({
     message:JSON.stringify({observation:e.observation,original_work_id:e.original_work_id,
-     source_outcome_event_id:e.source_outcome_event_id,parent_settlement_receipt_id:e.parent_settlement_receipt_id}),
-    source:'CANONICAL_FINAL_LOOP_VERIFIED_EXPERIENCE'
+     source_outcome_event_id:e.source_outcome_event_id,parent_settlement_receipt_id:e.parent_settlement_receipt_id,
+     ...(anchored?{return_event_id:anchor.return_event_id,content_sha256:anchor.content_sha256,lineage_sha256:anchor.lineage_sha256}:{})}),
+    source:anchored?'CANONICAL_FINAL_LOOP_VERIFIED_EXPERIENCE':'LEGACY_VERIFIED_EXPERIENCE_READBACK_TIME_UNKNOWN',
+    observedAt:anchored?new Date(anchor.assertion_time).toISOString():null
    })});
    experiences.push(Object.freeze({original_work_id:e.original_work_id,
     source_ref:e.source_ref,source_outcome_event_id:e.source_outcome_event_id,
@@ -233,7 +247,10 @@ export function projectFinalLoopUniverseFeedback({
     learning_status:learning.learning_status,policy_mutation_authorized:false,
     capability_improvement_measured:false,execution_authorized:false,
     signal_cleaner_transformation_receipt_id:signal.transformation_receipt.receipt_id,
-    signal_cleaner_claims_truth:false}));
+    signal_cleaner_claims_truth:false,
+    signal_origin_status:anchored?'PERSISTED_RETURN_EVENT_REINSPECTED':'PERSISTED_RETURN_ANCHOR_UNAVAILABLE',
+    ...(anchored?{verified_experience_anchor:anchor,learning_chain_projection:chain}:{}),
+    learning_delta_persisted:false,next_qualification_application_verified:false}));
   }
   seen.add(p.original_work_id);
   byWork.set(p.original_work_id,p);
