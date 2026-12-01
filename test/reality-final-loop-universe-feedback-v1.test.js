@@ -442,7 +442,7 @@ test('Universe distributes one canonical operational return and rejects stale or
 
 test('existing operational anchors cross recovery and independent settlement without minting an original or claiming constraint alignment',async()=>{
  const {inspectOperationalSignalReturn}=await import('../src/reality-governed-fragmented-signal-cleaner-v0.1.js');
- const anchor={event_id:'11111111-1111-4111-8111-111111111111',content_sha256:hash('a'),lineage_sha256:hash('b'),source_proof_sha256:hash('5')};
+ const anchor={event_id:'11111111-1111-4111-8111-111111111111',content_sha256:hash('a'),lineage_sha256:hash('b'),assertion_time:'2026-12-01T12:00:00Z',source_proof_sha256:hash('5')};
  const h={source_ref:pr307,original_work_id:work,continuity_identity_verified:true,qualifier_digest_verified:true,execution_authorized:false,
   source_proof_sha256:hash('5'),original_signal_anchor:anchor,independent_original_outcome_verified:false,universe_return_verified:false,
   execution_spine_readback:{observations:[{event_id:'22222222-2222-4222-8222-222222222222'}]}};
@@ -456,7 +456,9 @@ test('existing operational anchors cross recovery and independent settlement wit
  assert.equal(first.recovery_observation_count,1);
  assert.equal(first.state,'INDETERMINATE_MISSING_EVIDENCE');
  assert.equal(first.execution_authorized,false);
- assert.equal(first.return_signal.parent_packet_id,anchor.event_id);
+ assert.equal(first.return_signal.parent_packet_id,null);
+ assert.equal(first.return_signal.parent_continuity_event_id,anchor.event_id);
+ assert.equal(first.return_signal.source,'OPERATIONAL_CONTINUITY_READBACK');
  assert.deepEqual(inspectOperationalSignalReturn(args),first);
  const settledGuard={...guard,handoffs:[{...h,independent_original_outcome_verified:true,universe_return_verified:true},guard.handoffs[1]]};
  const result=feedback({canonicalView:view,parentOutcomes:outcomes([verified]),sharedContinuityGuard:settledGuard});

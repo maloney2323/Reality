@@ -1157,6 +1157,7 @@ COMMIT;
    SELECT CASE WHEN count(*)=1 THEN (pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
     'event_id',e.event_id,'content_sha256','sha256:'||e.content_hash,
     'lineage_sha256','sha256:'||e.lineage_hash,
+    'assertion_time',e.assertion_time,
     'source_proof_sha256',j->>'source_proof_sha256',
     'goal_event_id',e.payload->>'goal_event_id',
     'acceptance_contract_sha256',e.payload->>'acceptance_contract_sha256')))->0 END

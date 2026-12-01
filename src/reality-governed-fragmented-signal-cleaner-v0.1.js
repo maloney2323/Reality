@@ -236,7 +236,7 @@ export function assertAuthenticatedChatOrigin({origin,message,requestId,sourceRe
 // Source-typed receipt for returning signals. Keep the original bytes;
 // transformation is not semantic verification or execution authority.
 export function inspectSignalIntegrity({message,source,sourceRef=null,observedAt,parentPacketId=null}={}){
- if(!['USER_MESSAGE','AUTHENTICATED_SAVED_USER_MESSAGE','MODEL_RESPONSE','MODEL_RELEASED_RESPONSE','MODEL_INVESTIGATION','PROVIDER_OBSERVATION'].includes(source))
+ if(!['USER_MESSAGE','AUTHENTICATED_SAVED_USER_MESSAGE','MODEL_RESPONSE','MODEL_RELEASED_RESPONSE','MODEL_INVESTIGATION','PROVIDER_OBSERVATION','OPERATIONAL_CONTINUITY_READBACK'].includes(source))
   throw Error('SIGNAL_INTEGRITY_SOURCE_REQUIRED');
  if(typeof message!=='string'||!message.trim())return null;
  const signal=cleanFragmentedSignal({packet:createRawSignalPacket({message,source,observedAt})});
@@ -312,14 +312,16 @@ export function inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,hea
  const unknown=reason=>frozen({schema:'reality-operational-signal-return-v1',state:'INDETERMINATE_MISSING_EVIDENCE',
   reason,origin_status:'ORIGINAL_SIGNAL_COVERAGE_UNVERIFIED',checked_constraint_types:[],
   actual_execution_receipt_verified:false,semantic_accuracy_verified:false,execution_authorized:false,policy_mutation_authorized:false});
- if(guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||guard.owner_id!==ownerId||
+ if(!uuid.test(ownerId||'')||!uuid.test(shiftId||'')||!uuid.test(rootId||'')||!digest.test(head||'')||
+  !Number.isSafeInteger(revision)||revision<1||typeof sourceRef!=='string'||!/^work:[a-f0-9]{32}$/.test(originalWorkId||'')||
+  guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||guard.owner_id!==ownerId||
   guard.shift_id!==shiftId||guard.continuity_root_id!==rootId||guard.continuity_head_sha256!==head||guard.revision!==revision||
   guard.read_only!==true||guard.execution_authorized!==false||guard.transition_committed!==false||!Array.isArray(guard.handoffs))
   return unknown('EXACT_SHARED_CONTINUITY_REQUIRED');
  const matches=guard.handoffs.filter(h=>h.source_ref===sourceRef&&h.original_work_id===originalWorkId);
  const h=matches[0],s=guard.shift_signal_anchor,a=h?.original_signal_anchor;
  if(matches.length!==1||!originalWorkId||h.continuity_identity_verified!==true||h.qualifier_digest_verified!==true||h.execution_authorized!==false||
-  !anchorOk(s)||!uuid.test(s.worldline_id||'')||!anchorOk(a)||!digest.test(h.source_proof_sha256||'')||a.source_proof_sha256!==h.source_proof_sha256||a.event_id===s.event_id)
+  !anchorOk(s)||!uuid.test(s.worldline_id||'')||!anchorOk(a)||!Number.isFinite(Date.parse(a.assertion_time||''))||!digest.test(h.source_proof_sha256||'')||a.source_proof_sha256!==h.source_proof_sha256||a.event_id===s.event_id)
   return unknown('ORIGINAL_SOURCE_ANCHOR_UNAVAILABLE_OR_MISMATCHED');
  const provider=h.provider_terminal_receipt;
  const settled=outcome!==null&&outcome.original_work_id===originalWorkId&&outcome.source_ref===sourceRef&&
@@ -328,8 +330,11 @@ export function inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,hea
   (!sourceRef.startsWith('connector:')||(provider?.receipt?.source_proof_sha256===a.source_proof_sha256&&
    provider.receipt.goal_event_id===a.goal_event_id&&provider.receipt.acceptance_contract_sha256===a.acceptance_contract_sha256&&
    provider.receipt.receipt_id===outcome.parent_settlement_receipt_id&&provider.receipt.universe_event_id===outcome.verified_universe_outcome_event_id));
- const returned=inspectSignalIntegrity({source:'PROVIDER_OBSERVATION',sourceRef,
-  parentPacketId:a.event_id,observedAt:'1970-01-01T00:00:00.000Z',message:JSON.stringify({
+ // The existing WORK event is an event anchor, not a raw-signal packet ID.
+ // Use its recorded assertion time only as a deterministic projection basis;
+ // the returned projection is not a newly observed provider effect.
+ const returned=inspectSignalIntegrity({source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:'continuity-spine:'+a.event_id,
+  observedAt:new Date(a.assertion_time).toISOString(),message:JSON.stringify({
    original_anchor_event_id:a.event_id,source_proof_sha256:a.source_proof_sha256,
    continuity_head_sha256:head,revision,settlement_receipt_id:settled?outcome.parent_settlement_receipt_id:null,
    signed_observation_event_ids:(h.execution_spine_readback?.observations||[]).map(x=>x.event_id)})});
@@ -337,7 +342,8 @@ export function inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,hea
   origin_status:'EXISTING_ORIGINAL_WORK_ANCHOR_LINKED',shift_origin_event_id:s.event_id,
   shift_origin_packet_id:s.packet_id||null,shift_origin_content_sha256:s.content_sha256,
   original_anchor_event_id:a.event_id,original_anchor_content_sha256:a.content_sha256,
-  source_proof_sha256:a.source_proof_sha256,return_signal:returned,
+  source_proof_sha256:a.source_proof_sha256,
+  return_signal:{...returned,parent_continuity_event_id:a.event_id,projection_basis_assertion_time:new Date(a.assertion_time).toISOString()},
   independent_settlement_receipt_linked:Boolean(settled),
   recovery_observation_count:h.execution_spine_readback?.observations?.length||0,
   provider_source_exposure:sourceRef.startsWith('connector:')?'EXTERNAL_SOURCE_OBSERVED_NOT_CAUSATION':'SOURCE_REFERENCE_OBSERVED',
