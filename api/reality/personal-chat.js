@@ -2,7 +2,7 @@
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,readPrivateChatGoalPublicationEpoch,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
 import {runLiveIntelligenceOrchestration} from '../../src/reality-live-intelligence-orchestration-v0.1.js';
-import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,isExistingWorkContinuationReply,prepareExistingWorkContinuationReply}
+import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply}
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {collectOptionalChatEvidence} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
@@ -223,14 +223,11 @@ export default async function handler(req,res){
   // message. Only a fully hash-verified non-consequential terminal fork may
   // start a new, explicitly linked read-only recovery segment.
   const scope=createHash('sha256').update(session.user_id+'|'+conversationId).digest('hex');
-  const continuationReply=isExistingWorkContinuationReply({
-   message:text,goalCommand,publicResearch:isPublicResearchRequest(text)
-  });
-  const readOnlyTurn=isProportionalReadOnlyChat({
-   message:text,goalCommand,publicResearch:isPublicResearchRequest(text)
-  })||continuationReply;
-  // Read-only conversational identity and storage are independent of work
-  // configuration; action and goal mutation still require every old gate.
+  // Text never selects another intelligence pipeline. The only separate
+  // transaction is an explicit authenticated UI command that changes a goal.
+  const readOnlyTurn=goalCommand==null;
+  // Conversation identity and storage are independent of worker configuration.
+  // Explicit goal mutation retains every existing goal/authority gate.
   let isolated=null;
   if(readOnlyTurn){
    isolated=resolvePrivateConversationDatabase(session);
@@ -267,9 +264,8 @@ export default async function handler(req,res){
    scopedRoot:'personal:chat:'+scope,principalId:session.user_id,db:isolated
   });
   const scopedRoot=continuity.scopedRoot;
-  // Both model lanes use the existing Universe projector. A bounded
-  // conversation passes only its available owner-scoped observations; the
-  // operational pipeline still reconstructs and verifies its durable spine.
+  // Shared Universe projection. Explicit goal mutations still reconstruct
+  // and verify the durable spine at their existing authority boundary.
   const makeOwnerUniverseReadModel=({observations,reconciledOriginals=null,continuityHistory=null}={})=>{
    const spine=createContinuitySpine({
     continuityRootId:scopedRoot,worldlineId:scopedRoot,
@@ -279,7 +275,7 @@ export default async function handler(req,res){
     rootId:spine.continuity_root_id,worldlineId:spine.worldline_id,worldId:scopedRoot
    }).observe({continuityHistory,currentObservations:observations,reconciledOriginals});
   };
-  // Both cognitive lanes accept the same uniquely identified owner shift and
+  // The shared evidence projection accepts the uniquely identified owner shift and
   // the same guarded Final Loop return; absence is not evidence of completion.
   const readExactOwnerShift=employeeShiftObservations=>{
    const ownerShiftFacts=(employeeShiftObservations||[]).filter(x=>
@@ -329,28 +325,22 @@ export default async function handler(req,res){
    await recordPrivateMessage(session,{
     conversationId,requestId,role:'user',text,
    });
-  if(!key&&!continuationReply)fail('CHAT_MODEL_KEY_NOT_CONFIGURED',503);
-  // Conversation: use recent authenticated history and selectively collect
-  // existing evidence. No work qualification, goal epoch, or full spine replay.
-  if(readOnlyTurn){
-   stage='READ_ONLY_BOUNDED_CONTEXT';
-   const recent=history.messages.filter(x=>x.request_id!==requestId).slice(-18);
-   // This selects read-only context, NEVER action authority. Even a mistaken
-   // relevance decision cannot create work. Greetings need only conversation.
-   const wantsContext=text.length>35||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|it|that|this|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text);
-   // Comprehensive self-assessment uses the existing parallel owner reads.
-   // Ordinary greetings retain the fast budget. Missing evidence is not absence.
-   const comprehensiveRead=needsRealityCapabilityInspection(text,recent)&&!continuationReply;
-   const evidenceBudgetMs=comprehensiveRead?12000:5000;
-   const contextStarted=Date.now();
-   const ctx=(wantsContext||continuationReply)&&isolated?await collectOptionalChatEvidence([
-    {id:'registered_capabilities',read:()=>readOwnerRegisteredCapabilities({session,db:isolated}),
-     validate:v=>v?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&v.execution_authorized===false,fallback:null},
-    {id:'continuation_handoff',timeoutMs:evidenceBudgetMs,
-     read:()=>readOwnerChatWorkHandoff({session,conversationId}),
-     validate:v=>v?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK'&&v.owner_id===session.user_id&&v.conversation_id===conversationId,fallback:null},
-    {id:'durable_universe',timeoutMs:evidenceBudgetMs,read:async()=>{
-     if(process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true'||!isolated.strictSecrets||
+  if(!key)fail('CHAT_MODEL_KEY_NOT_CONFIGURED',503);
+  // ONE shared owner-bound evidence window for all conversation text and
+  // explicit goal transactions. Context relevance changes reads, not cognition.
+  stage='READ_ONLY_BOUNDED_CONTEXT';
+  const recent=history.messages.filter(x=>x.request_id!==requestId).slice(-18);
+  const workInstruction=!isProportionalReadOnlyChat({message:text});
+  const wantsContext=!readOnlyTurn||text.length>35||workInstruction||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|it|that|this|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text);
+  const comprehensiveRead=needsRealityCapabilityInspection(text,recent);
+  const evidenceBudgetMs=comprehensiveRead?12000:5000;
+  const wantsWorkerHealth=/(?:\bwatchdog\b|\bauto[ -]?wake\b|\bwake(?:up)?\s+(?:status|health|failure|trigger)\b|\bworker\s+(?:health|status|wake|failed)\b)/i.test(text);
+  const contextStarted=Date.now();
+  const contextReaders=[
+   {id:'registered_capabilities',read:()=>readOwnerRegisteredCapabilities({session,db:isolated}),
+    validate:v=>v?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&v.execution_authorized===false,fallback:null},
+   {id:'durable_universe',timeoutMs:evidenceBudgetMs,read:async()=>{
+     if(!readOnlyTurn||process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true'||!isolated.strictSecrets||
       isolated.project!==process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||isolated.url!==session.config.url)return null;
      const spine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id});
      const deadline=AbortSignal.timeout(evidenceBudgetMs-500);
@@ -359,168 +349,6 @@ export default async function handler(req,res){
      makeOwnerUniverseReadModel({observations:[],continuityHistory:history});
      return history;
     },validate:v=>Array.isArray(v)&&v.length<=1000,fallback:null},
-    {id:'time_horizon',timeoutMs:evidenceBudgetMs,read:()=>readChatOwnerTimeHorizonEvidence({ownerId:session.user_id,db:isolated,env:process.env}),
-     validate:v=>v?.status==='REALITY_OWNER_TIME_HORIZON_READ_ONLY'&&v.owner_scope_verified===true&&v.read_only===true&&v.approved_new_work_by_read===false,
-     fallback:null},
-    {id:'owner_handoff',read:()=>readOwnerOperationalIncidentChatBriefing({session,db:isolated}),
-     validate:v=>v?.status==='OWNER_OPERATIONAL_INCIDENT_CHAT_BRIEFING_READ_ONLY'&&v.owner_scope_verified===true&&v.original_job_authorized_by_chat===false,fallback:null},
-    {id:'verified_work',read:()=>readVerifiedOwnerCompletedWorkForChat({session,db:isolated}),validate:Array.isArray,fallback:[]},
-    {id:'self_visibility',timeoutMs:evidenceBudgetMs,read:()=>readOperationalSelfVisibilityForChat({session,message:text,priorTurns:recent,db:isolated,readBudgetMs:evidenceBudgetMs-1000}),validate:v=>Array.isArray(v?.observations),fallback:null},
-    {id:'active_shift',timeoutMs:evidenceBudgetMs,read:()=>readVerifiedEmployeeShiftForChat({session,message:text,db:isolated,briefOnly:true}),validate:Array.isArray,fallback:[]},
-    {id:'worker_observation',read:()=>readVerifiedIndependentWorkerForChat({session,message:text,db:isolated}),validate:Array.isArray,fallback:[]},
-    {id:'mission',read:()=>readFreshPersonalAccountMissionState({session}),
-     validate:v=>v?.principal_id===session.user_id&&v.source==='OWNER_ACCOUNT_SCOPED_SIGNED_CONTINUITY'&&v.execution_authorized===false&&v.state?.assistant_can_mutate_goals===false,fallback:null}
-   ],{timeoutMs:comprehensiveRead?evidenceBudgetMs:1800}):{values:{},unavailable:wantsContext?['owner_context']:[],status:wantsContext?'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE':'CONVERSATION_ONLY_CONTEXT'};
-   if(comprehensiveRead)console.info('REALITY_CHAT_UNIVERSE_READBACK',ctx.status,
-    'unavailable_sources',ctx.unavailable.join(','),'elapsed_ms',Date.now()-contextStarted);
-   const t=ctx.values.time_horizon;
-   const shift=ctx.values.active_shift?.find(x=>x?.source_kind==='AUTHENTICATED_OWNER_SCOPED_SUPABASE_READBACK'&&x.owner_shift_authorization_recorded===true)||null;
-   const selfVisibilityObservations=ctx.values.self_visibility?.observations||[];
-   // Reuse the full lane's authenticated incident projection, not a second
-   // read, detector, or authority path. Keep current incidents in the bounded
-   // context; unavailable evidence stays unknown.
-   const incidentObservations=incidentChatUniverseObservations(ctx.values.owner_handoff);
-   const scopedReturn=readScopedUniverseReturn(t,readExactOwnerShift(ctx.values.active_shift));
-   const observations=[...incidentObservations,...selfVisibilityObservations,...scopedReturn,...projectOwnerCapabilityRegistry(ctx.values.registered_capabilities),...projectUniverseAdmissionObservations(t?.universe_admission_inventory,session.user_id),...(ctx.values.verified_work||[]),...(ctx.values.active_shift||[]),...(ctx.values.worker_observation||[])].slice(0,90);
-   const operationalHorizon=wantsContext?projectChatOperationalHorizon({visibility:ctx.values.self_visibility,settlements:ctx.values.verified_work||[]}):null;
-   const mission=ctx.values.mission?.state?.active_goal;
-   const ownerUniverse=makeOwnerUniverseReadModel({observations,continuityHistory:ctx.values.durable_universe??null});
-   const currentHandoff=prepareExistingWorkContinuationReply({
-    ownerId:session.user_id,conversationId,requestId,sourceRef:recordedUser.source_ref,
-    handoff:ctx.values.continuation_handoff,shift
-   }).work_handoff;
-   stage='READ_ONLY_MODEL_COGNITION';
-   const quickStart=Date.now();
-   const advisory=continuationReply?prepareExistingWorkContinuationReply({
-    ownerId:session.user_id,conversationId,requestId,sourceRef:recordedUser.source_ref,
-    handoff:ctx.values.continuation_handoff,shift
-   }):await generateProportionalReadOnlyReply({
-    message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,
-    verifiedPriorTurns:recent,worldlineId:scopedRoot,apiKey:key,
-    authenticatedChatMemory:universe.projectAuthenticatedChatMemory({messages:history.messages,requestId}),
-    readAuthenticatedChatHistory:async({terms,signal})=>{
-     const timeout=AbortSignal.timeout(3000);
-     const observed=await searchPrivateChatHistory(session,{conversationId,requestId,terms},{
-      fetchImpl:(url,options={})=>fetch(url,{...options,signal:signal?AbortSignal.any([signal,timeout]):timeout})
-     });
-     return {status:observed.status,more_matches:observed.more_matches,
-      entries:universe.projectAuthenticatedChatMemory({messages:observed.messages,requestId})};
-    },
-    operationalTimeHorizon:operationalHorizon,
-    currentWorkHandoff:currentHandoff,
-    comprehensiveRead,
-    // Optional hosted public research for general conversation. Owner-scoped
-    // operational evidence and private history are never submitted to the
-    // optional search lane; explicit public research retains the old route.
-    publicResearchAvailable:process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'&&
-      isStandalonePublicResearchCandidate(text),
-    model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini',
-    ownerContext:{source_status:ctx.status,unavailable_sources:ctx.unavailable,
-     currently_authorized_shift:shift,
-     current_authenticated_work_handoff:currentHandoff,
-     durable_universe_history_status:ctx.values.durable_universe==null?'UNAVAILABLE_NOT_ABSENCE':ownerUniverse.durable_continuity?.status,
-     universe_cognitive_state:ownerUniverse.cognition_context,
-      current_operational_self_visibility:selfVisibilityObservations.filter(x=>x.event_kind==='reality_current_verified_operational_self_visibility').slice(0,12).map(x=>x.current_operational_facts),
-      current_operational_receipts_take_precedence_over_legacy_audit_or_prior_conversation:true,
-     temporal_intelligence:t?{past:t.past,present:t.present,future:t.future,
-      detail_status:t.detail_status||'OPTIONAL_DETAIL_READ_COMPLETED',
-      final_loop:t.final_loop_owner,ceo:t.final_loop_owner?.executive||null,
-      recovery:t.final_loop_recovery_guidance,universe_feedback:scopedReturn.length?t.final_loop_universe_feedback:{status:'UNAVAILABLE_OR_UNVERIFIED'},
-      expected_outcomes_are_not_verified_facts:true}:{status:'UNAVAILABLE_NOT_ABSENCE'},
-     active_owner_mission:mission?.user_confirmed===true&&mission.status==='ACTIVE'?{title:mission.title,source_user_message_ref:mission.source_user_message_ref,grants_execution_authority:false}:null,
-     owner_operational_incidents:ctx.values.owner_handoff?.items?.slice(0,3)||null,
-     owner_incident_evidence_status:ctx.values.owner_handoff?'OWNER_SCOPED_READBACK':'UNAVAILABLE_NOT_ABSENCE',
-     owner_shift_continuity_incidents:ctx.values.owner_handoff?.shift_continuity_incidents?.slice(0,3)||null,
-     conversation_never_grants_execution_authority:true},
-    verifiedUniverseObservations:ownerUniverse.observations,
-    recordClaimAssessment:async({answer,assessment})=>{
-     // Only assessed operational replies use the canonical writer. Ordinary
-     // Chat never waits on a history reconstruction. Enforce a shared time
-     // budget and exact preview credentials; never fall back to production.
-     const ledgerDb=resolveReliabilityBenchmarkDb();
-     if(!isolated||!ledgerDb||ledgerDb.url!==isolated.url||
-        process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true')throw Error('CHAT_READ_ONLY_CLAIM_LEDGER_UNAVAILABLE');
-     const deadline=AbortSignal.timeout(5000);
-     const observedAt=new Date().toISOString();
-     const runtime=await startContinuityRuntime({
-      continuityRootSource:scopedRoot,worldlineSource:scopedRoot,subjectId:conversationId,
-      signal:buildGovernedChatSignal({message:text,observedAt}),observedAt,
-      fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?
-       AbortSignal.any([deadline,options.signal]):deadline})
-     });
-     return recordReadOnlyOutputClaimAssessment({runtime,requestId,sourceRef:recordedUser.source_ref,answer,assessment});
-    }
-   });
-   governedCognitionMs=Date.now()-quickStart;
-   stage='READ_ONLY_CONVERSATION_PUBLICATION';
-   // Every exit, including deterministic continuation acknowledgements,
-   // has one exact final signal after all reasoning/fallback decisions.
-   const finalSignal=universe.contribute({message:text,answer:advisory.answer,requestId,
-    sourceRef:recordedUser.source_ref,
-    expectedAnswerHash:advisory.output_claim_assessment?.durable_continuity_receipt_verified===true?
-      advisory.output_claim_assessment.released_answer_hash:null});
-   let publication=null;
-   try{
-    if(isolated)publication=await publishPrivateConversationReply(session,{
-     conversationId,requestId,sourceRef:recordedUser.source_ref,text:advisory.answer,db:isolated});
-   }catch(e){if(Number(e?.status)!==503)throw e;}
-   // Preserve one compact lineage event for the exact saved exchange
-   // using the SAME existing canonical Spine. Never withhold an already
-   // committed ordinary reply if the separate lineage read is unavailable.
-   let conversationLineage={status:'CONVERSATIONAL_LINEAGE_UNAVAILABLE',readback_verified:false};
-   if(publication&&isolated?.strictSecrets&&isolated.url===session.config.url&&
-      process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED==='true'&&Date.now()-chatStartedAt<54000){
-    try{
-     const deadline=AbortSignal.timeout(3000);
-     const boundedFetch=(url,options={})=>fetch(url,{...options,signal:options.signal?
-       AbortSignal.any([deadline,options.signal]):deadline});
-     const exactReadback=await readPrivateChatRequest(session,{conversationId,requestId},{fetchImpl:boundedFetch});
-     conversationLineage=await universe.reconcile({
-      scopedRoot,conversationId,requestId,sourceRef:recordedUser.source_ref,
-      assistantRef:publication.source_ref,userText:text,answer:advisory.answer,exactReadback,finalSignal,
-      persistence:createUniversePostgresPersistence({...isolated,fetchImpl:boundedFetch})});
-    }catch{/* Separate lineage may be unavailable or uncertain; no replay. */}
-   }
-   // The exact committed INSERT receipt is the save acknowledgement.
-   // A failed write is not called saved; the current request remains recoverable.
-   return res.status(200).json({ok:true,conversation_id:conversationId,answer:advisory.answer,
-    read_only_conversation:true,transient_answer_only:!publication,
-    final_signal_integrity:finalSignal,
-    ...(currentHandoff?{work_handoff:currentHandoff}:continuationReply?{work_handoff:advisory.work_handoff}:{}),
-    original_request_id:requestId,replayed:false,
-    continuity:{history_source:'AUTHENTICATED_SUPABASE_RLS',current_answer_persisted:Boolean(publication),
-     coverage:history.history_status,recovered_messages:history.messages.length,
-     older_messages_may_be_missing:history.older_missing,
-     goal_publication_atomicity:publication?'CONVERSATIONAL_EXACT_REQUEST_ATOMIC_INSERT':'UNAVAILABLE',
-     reply_recovery_requires_exact_saved_request:!publication,
-     conversational_signal_lineage:conversationLineage},
-    reliability:{chat_lane:'PROPORTIONAL_READ_ONLY',transient_answer_not_a_receipt:!publication,
-     canonical_epistemic_state:{status:'NOT_ASSERTED_FOR_READ_ONLY_CHAT'},
-     output_claim_assessment:advisory.output_claim_assessment,
-     signal_integrity:advisory.signal_integrity||null,
-     universe_handle_access:advisory.universe_handle_access||null,
-     universe_history_access:advisory.universe_history_access||null,
-     research_readback:advisory.research_readback||null,
-     advisory_repair:advisory.advisory_repair||null,
-     independently_verified_semantic_correctness:false,business_outcome_verified:false,external_actions_authorized:false},
-    contextual_readback_status:{evidence:ctx.status,unavailable_sources:ctx.unavailable,grants_execution_authority:false},
-    execution:{status:'NOT_EXECUTED',external_actions_authorized:false,installation_authorized:false},
-    response_timing:{total_ms:Date.now()-chatStartedAt,governed_cognition_ms:governedCognitionMs}});
-  }
-  // The signed human message entered the governed durable work inbox via
-  // AFTER INSERT, independently of Chat cognition or assistant publication.
-  stage='SIGNED_CHAT_WORK_READBACK';
-  // Start all optional context reads together. Independent sources share one
-  // short wall-clock budget instead of serially delaying the model 3 times.
-  // The goal/authority CAS and mandatory final publication are separate.
-  // A scheduled-worker health probe must not delay ordinary answers.
-  // Direct worker-health questions still receive the independently read
-  // wake evidence, while regular conversation uses the other grounded
-  // optional sources and existing read-only governance.
-  const wantsWorkerHealth=/(?:\bwatchdog\b|\bauto[ -]?wake\b|\bwake(?:up)?\s+(?:status|health|failure|trigger)\b|\bworker\s+(?:health|status|wake|failed)\b)/i.test(text);
-  const optionalContextPromise=collectOptionalChatEvidence([
-   {id:'registered_capabilities',read:()=>readOwnerRegisteredCapabilities({session,db:isolated}),
-    validate:v=>v?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&v.execution_authorized===false,fallback:null},
    {id:'operational_incidents',
     read:()=>readOwnerOperationalIncidentChatBriefing({session,db:isolated}),
     validate:v=>v?.status==='OWNER_OPERATIONAL_INCIDENT_CHAT_BRIEFING_READ_ONLY'&&
@@ -535,22 +363,21 @@ export default async function handler(req,res){
      x.execution_authorized===false&&x.external_actions_authorized===false&&
      x.state?.assistant_can_mutate_goals===false,
     fallback:null},
-   {id:'work_handoff',read:()=>readOwnerChatWorkHandoff({
-      session,conversationId}),validate:v=>v!==null&&typeof v==='object',
+   {id:'work_handoff',timeoutMs:evidenceBudgetMs,read:()=>readOwnerChatWorkHandoff({
+      session,conversationId}),validate:v=>v?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK'&&v.owner_id===session.user_id&&v.conversation_id===conversationId,
       fallback:null},
    // Existing self-audit + exact pinned GitHub source tree. Fast and
    // independent of the employee-shift dashboard's readback success.
    // A model MUST NOT infer "missing engine" from absent optional evidence.
-   {id:'self_visibility',timeoutMs:5000,read:()=>readOperationalSelfVisibilityForChat({
-      session,message:text,
-      priorTurns:history.messages.filter(x=>x.request_id!==requestId),
-      db:isolated}),validate:v=>Array.isArray(v?.observations),fallback:null},
+   {id:'self_visibility',timeoutMs:evidenceBudgetMs,read:()=>readOperationalSelfVisibilityForChat({
+      session,message:text,priorTurns:recent,
+      db:isolated,readBudgetMs:evidenceBudgetMs-1000}),validate:v=>Array.isArray(v?.observations),fallback:null},
    {id:'market',read:()=>readVerifiedMarketStageForChat({
       session,message:text,db:isolated}),validate:Array.isArray,fallback:[]},
    {id:'upgrade',read:()=>readVerifiedResearchUpgradeForChat({
       session,message:text,db:isolated}),validate:Array.isArray,fallback:[]},
-   {id:'employee_shift',read:()=>readVerifiedEmployeeShiftForChat({
-      session,message:text,db:isolated}),validate:Array.isArray,fallback:[]},
+   {id:'employee_shift',timeoutMs:evidenceBudgetMs,read:()=>readVerifiedEmployeeShiftForChat({
+      session,message:text,db:isolated,briefOnly:true}),validate:Array.isArray,fallback:[]},
    // Same canonical source-review allocation read model as Home. An optional
    // failure may not prevent Chat from replying or become zero scheduled work.
    {id:'weekly_workload',read:()=>readVerifiedWeeklyWorkloadForChat({
@@ -573,11 +400,9 @@ export default async function handler(req,res){
    // Bounded optional Universe feedback from SAME owner, signed shift,
    // canonical Continuity and independently verified Final Loop settlement.
    // An unavailable read is UNKNOWN; it never blocks ordinary owner Chat.
-   {id:'final_loop_universe',timeoutMs:5000,read:()=>process.env.VERCEL_ENV==='preview'&&
-     process.env.REALITY_FINAL_LOOP_UNIVERSE_CHAT_CONTEXT_ENABLED==='true'?
-      readChatOwnerTimeHorizonEvidence({
+   {id:'final_loop_universe',timeoutMs:evidenceBudgetMs,read:()=>readChatOwnerTimeHorizonEvidence({
        ownerId:session.user_id,db:isolated,env:process.env
-      }):null,
+      }),
     // Each horizon has its own explicit unknown status. Keep the
     // owner-scoped read-only projection even if its optional feedback is
     // unavailable; only verified feedback enters the outcome observations.
@@ -590,51 +415,16 @@ export default async function handler(req,res){
       validate:v=>typeof v?.status==='string'&&
        (v.status.startsWith('CHAT_WEEKLY_QUEUE_')||
         v.status==='CHAT_WEEKLY_SOURCE_CANDIDATES_VERIFIED'),fallback:null},
-  ],{timeoutMs:2500});
-  // RLS readback is the authentication evidence for a USER goal directive.
-  // A supplied model answer, client source_ref or username is never accepted.
-  let verifiedUserGoalCommand=null;
-  if(goalCommand){
-   const verified=await readPrivateChat(session,conversationId);
-   const saved=verified.messages.find(x=>x.role==='user'&&
-    x.request_id===requestId&&x.source_ref===recordedUser.source_ref&&
-    x.text===text);
-   if(!saved)fail('CHAT_GOAL_SOURCE_READBACK_REQUIRED',503);
-   verifiedUserGoalCommand={command:goalCommand,
-    user_message:saved.text,source_ref:saved.source_ref,
-    request_id:requestId};
-  }
-  // Root/world scope cannot be forged by the browser or shared across users.
-  let goalCommandReceipt=null;
-  if(verifiedUserGoalCommand){
-   // Commit an authoritative CONVERSATIONAL GOAL only through existing
-   // append-only Continuity, before the LLM sees the next state.
-   const observedAt=new Date().toISOString();
-   const writer=await startContinuityRuntime({
-    continuityRootSource:scopedRoot,worldlineSource:scopedRoot,
-    subjectId:conversationId,
-    signal:buildGovernedChatSignal({
-     message:'User explicitly selected ongoing goal for saved message '+requestId,
-     observedAt,
-    }),observedAt,
-   });
-   goalCommandReceipt=await appendAuthenticatedUserGoalCommand({
-    continuityRuntime:writer,worldId:scopedRoot,principalId:session.user_id,
-    command:verifiedUserGoalCommand.command,
-    sourceUserMessage:verifiedUserGoalCommand.user_message,
-    sourceUserMessageRef:verifiedUserGoalCommand.source_ref,
-    sourceRequestId:verifiedUserGoalCommand.request_id,observedAt,
-   });
-   if(!goalCommandReceipt?.event_id||
-      goalCommandReceipt.state?.active_goal?.source_user_message_ref!==
-       verifiedUserGoalCommand.source_ref)
-    fail('CHAT_AUTHORIZED_GOAL_READBACK_FAILED',503);
-  }
-  // Context comes only from trusted owner-scoped database stage receipts.
-  stage='OWNER_EVIDENCE_COLLECTION';
-  const optionalContextWaitStart=Date.now();
-  const optionalContext=await optionalContextPromise;
-  optionalContextWaitMs=Date.now()-optionalContextWaitStart;
+  ];
+  const ctx=wantsContext&&isolated?await collectOptionalChatEvidence(contextReaders,{
+   timeoutMs:comprehensiveRead?evidenceBudgetMs:1800
+  }):{values:Object.fromEntries(contextReaders.map(e=>[e.id,e.fallback])),
+   unavailable:wantsContext?['owner_context']:[],
+   status:wantsContext?'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE':'CONVERSATION_ONLY_CONTEXT'};
+  optionalContextWaitMs=Date.now()-contextStarted;
+  if(comprehensiveRead)console.info('REALITY_CHAT_UNIVERSE_READBACK',ctx.status,
+   'unavailable_sources',ctx.unavailable.join(','),'elapsed_ms',optionalContextWaitMs);
+  const optionalContext=ctx;
   const {
    primary_mission:ownerMissionReadback,
    operational_incidents:operationalIncidentsReadback,
@@ -647,7 +437,7 @@ export default async function handler(req,res){
    self_visibility:selfVisibilityReadback
   }=optionalContext.values;
   const selfVisibilityObservations=selfVisibilityReadback?.observations||[];
-  const operationalHorizon=projectChatOperationalHorizon({visibility:selfVisibilityReadback,settlements:ownerCompletedWorkObservations});
+  const operationalHorizon=wantsContext?projectChatOperationalHorizon({visibility:selfVisibilityReadback,settlements:ownerCompletedWorkObservations}):null;
   const signedIntake=chatWorkReadback?.items?.find(x=>
    x.request_id===requestId&&x.source_ref===recordedUser.source_ref)||null;
   const evidence=optionalContext;
@@ -722,7 +512,7 @@ export default async function handler(req,res){
   const ownerTime=optionalContext.values.final_loop_universe;
   const feedback=ownerTime?.final_loop_universe_feedback;
   const finalLoopUniverseObservations=readScopedUniverseReturn(ownerTime,verifiedOwnerShift);
-  const ownerCurrentUniverseObservations=[
+  const ownerCurrentUniverseObservations=wantsContext?[
    ...projectOwnerCapabilityRegistry(optionalContext.values.registered_capabilities),
    ...projectUniverseAdmissionObservations(optionalContext.values.final_loop_universe?.universe_admission_inventory,session.user_id),
    ...(primaryMissionObservation?[primaryMissionObservation]:[]),
@@ -737,15 +527,183 @@ export default async function handler(req,res){
    ...incidentChatUniverseObservations(operationalIncidentsReadback),
    ...originalWorkObservation(ownerOriginalWork),
    ...reconciliationObservation,...weeklyQueueObservation(ownerWeeklyQueue)
-  ];
+  ].slice(0,90):[];
+  const ownerUniverse=makeOwnerUniverseReadModel({observations:ownerCurrentUniverseObservations,
+   reconciledOriginals,continuityHistory:readOnlyTurn?ctx.values.durable_universe??null:null});
+  // Only an actual goal mutation enters the existing authority transaction.
+  // Work requests still enter the existing signed work inbox on user INSERT.
+  if(readOnlyTurn){
+   const t=ownerTime;
+   const shift=verifiedOwnerShift;
+   const mission=activePrimaryMission;
+   const scopedReturn=finalLoopUniverseObservations;
+   const currentHandoff=prepareExistingWorkContinuationReply({
+    ownerId:session.user_id,conversationId,requestId,sourceRef:recordedUser.source_ref,
+    handoff:chatWorkReadback,shift
+   }).work_handoff;
+   stage='READ_ONLY_MODEL_COGNITION';
+   const quickStart=Date.now();
+   const advisory=await generateProportionalReadOnlyReply({
+    message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,
+    verifiedPriorTurns:recent,worldlineId:scopedRoot,apiKey:key,
+    authenticatedChatMemory:universe.projectAuthenticatedChatMemory({messages:history.messages,requestId}),
+    readAuthenticatedChatHistory:async({terms,signal})=>{
+     const timeout=AbortSignal.timeout(3000);
+     const observed=await searchPrivateChatHistory(session,{conversationId,requestId,terms},{
+      fetchImpl:(url,options={})=>fetch(url,{...options,signal:signal?AbortSignal.any([signal,timeout]):timeout})
+     });
+     return {status:observed.status,more_matches:observed.more_matches,
+      entries:universe.projectAuthenticatedChatMemory({messages:observed.messages,requestId})};
+    },
+    operationalTimeHorizon:operationalHorizon,
+    currentWorkHandoff:currentHandoff,
+    comprehensiveRead,requireClaimAssessment:workInstruction,
+    publicResearchEnabled:isPublicResearchRequest(text),
+    publishedResearchReferences:publishedReferencesForChat(text),
+    // Optional hosted public research for general conversation. Owner-scoped
+    // operational evidence and private history are never submitted to the
+    // hosted search lane; the same cognitive runtime selects its read tool.
+    publicResearchAvailable:process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'&&
+      isStandalonePublicResearchCandidate(text),
+    model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini',
+    ownerContext:{source_status:ctx.status,unavailable_sources:ctx.unavailable,
+     currently_authorized_shift:shift,
+     current_authenticated_work_handoff:currentHandoff,
+     durable_universe_history_status:ctx.values.durable_universe==null?'UNAVAILABLE_NOT_ABSENCE':ownerUniverse.durable_continuity?.status,
+     universe_cognitive_state:ownerUniverse.cognition_context,
+      current_operational_self_visibility:selfVisibilityObservations.filter(x=>x.event_kind==='reality_current_verified_operational_self_visibility').slice(0,12).map(x=>x.current_operational_facts),
+      current_operational_receipts_take_precedence_over_legacy_audit_or_prior_conversation:true,
+     temporal_intelligence:t?{past:t.past,present:t.present,future:t.future,
+      detail_status:t.detail_status||'OPTIONAL_DETAIL_READ_COMPLETED',
+      final_loop:t.final_loop_owner,ceo:t.final_loop_owner?.executive||null,
+      recovery:t.final_loop_recovery_guidance,universe_feedback:scopedReturn.length?t.final_loop_universe_feedback:{status:'UNAVAILABLE_OR_UNVERIFIED'},
+      expected_outcomes_are_not_verified_facts:true}:{status:'UNAVAILABLE_NOT_ABSENCE'},
+     active_owner_mission:mission?.user_confirmed===true&&mission.status==='ACTIVE'?{title:mission.title,source_user_message_ref:mission.source_user_message_ref,grants_execution_authority:false}:null,
+     owner_operational_incidents:operationalIncidentsReadback?.items?.slice(0,3)||null,
+     owner_incident_evidence_status:operationalIncidentsReadback?'OWNER_SCOPED_READBACK':'UNAVAILABLE_NOT_ABSENCE',
+     owner_shift_continuity_incidents:operationalIncidentsReadback?.shift_continuity_incidents?.slice(0,3)||null,
+     conversation_never_grants_execution_authority:true},
+    verifiedUniverseObservations:ownerUniverse.observations,
+    recordClaimAssessment:async({answer,assessment})=>{
+     // Only assessed operational replies use the canonical writer. Ordinary
+     // Chat never waits on a history reconstruction. Enforce a shared time
+     // budget and exact preview credentials; never fall back to production.
+     const ledgerDb=resolveReliabilityBenchmarkDb();
+     if(!isolated||!ledgerDb||ledgerDb.url!==isolated.url||
+        process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true')throw Error('CHAT_READ_ONLY_CLAIM_LEDGER_UNAVAILABLE');
+     const deadline=AbortSignal.timeout(5000);
+     const observedAt=new Date().toISOString();
+     const runtime=await startContinuityRuntime({
+      continuityRootSource:scopedRoot,worldlineSource:scopedRoot,subjectId:conversationId,
+      signal:buildGovernedChatSignal({message:text,observedAt}),observedAt,
+      fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?
+       AbortSignal.any([deadline,options.signal]):deadline})
+     });
+     return recordReadOnlyOutputClaimAssessment({runtime,requestId,sourceRef:recordedUser.source_ref,answer,assessment});
+    }
+   });
+   governedCognitionMs=Date.now()-quickStart;
+   stage='READ_ONLY_CONVERSATION_PUBLICATION';
+   // Every exit, including deterministic continuation acknowledgements,
+   // has one exact final signal after all reasoning/fallback decisions.
+   const finalSignal=universe.contribute({message:text,answer:advisory.answer,requestId,
+    sourceRef:recordedUser.source_ref,
+    expectedAnswerHash:advisory.output_claim_assessment?.durable_continuity_receipt_verified===true?
+      advisory.output_claim_assessment.released_answer_hash:null});
+   let publication=null;
+   try{
+    if(isolated)publication=await publishPrivateConversationReply(session,{
+     conversationId,requestId,sourceRef:recordedUser.source_ref,text:advisory.answer,db:isolated});
+   }catch(e){if(Number(e?.status)!==503)throw e;}
+   // Preserve one compact lineage event for the exact saved exchange
+   // using the SAME existing canonical Spine. Never withhold an already
+   // committed ordinary reply if the separate lineage read is unavailable.
+   let conversationLineage={status:'CONVERSATIONAL_LINEAGE_UNAVAILABLE',readback_verified:false};
+   if(publication&&isolated?.strictSecrets&&isolated.url===session.config.url&&
+      process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED==='true'&&Date.now()-chatStartedAt<54000){
+    try{
+     const deadline=AbortSignal.timeout(3000);
+     const boundedFetch=(url,options={})=>fetch(url,{...options,signal:options.signal?
+       AbortSignal.any([deadline,options.signal]):deadline});
+     const exactReadback=await readPrivateChatRequest(session,{conversationId,requestId},{fetchImpl:boundedFetch});
+     conversationLineage=await universe.reconcile({
+      scopedRoot,conversationId,requestId,sourceRef:recordedUser.source_ref,
+      assistantRef:publication.source_ref,userText:text,answer:advisory.answer,exactReadback,finalSignal,
+      persistence:createUniversePostgresPersistence({...isolated,fetchImpl:boundedFetch})});
+    }catch{/* Separate lineage may be unavailable or uncertain; no replay. */}
+   }
+   // The exact committed INSERT receipt is the save acknowledgement.
+   // A failed write is not called saved; the current request remains recoverable.
+   return res.status(200).json({ok:true,conversation_id:conversationId,answer:advisory.answer,
+    read_only_conversation:true,transient_answer_only:!publication,
+    final_signal_integrity:finalSignal,
+    ...(currentHandoff&&(workInstruction||requiresSourceRenderedOperationalReply(text))?{work_handoff:currentHandoff}:{}),
+    original_request_id:requestId,replayed:false,
+    continuity:{history_source:'AUTHENTICATED_SUPABASE_RLS',current_answer_persisted:Boolean(publication),
+     coverage:history.history_status,recovered_messages:history.messages.length,
+     older_messages_may_be_missing:history.older_missing,
+     goal_publication_atomicity:publication?'CONVERSATIONAL_EXACT_REQUEST_ATOMIC_INSERT':'UNAVAILABLE',
+     reply_recovery_requires_exact_saved_request:!publication,
+     conversational_signal_lineage:conversationLineage},
+    reliability:{chat_lane:'PROPORTIONAL_READ_ONLY',transient_answer_not_a_receipt:!publication,
+     canonical_epistemic_state:{status:'NOT_ASSERTED_FOR_READ_ONLY_CHAT'},
+     output_claim_assessment:advisory.output_claim_assessment,
+     signal_integrity:advisory.signal_integrity||null,
+     universe_handle_access:advisory.universe_handle_access||null,
+     universe_history_access:advisory.universe_history_access||null,
+     research_readback:advisory.research_readback||null,
+     advisory_repair:advisory.advisory_repair||null,
+     independently_verified_semantic_correctness:false,business_outcome_verified:false,external_actions_authorized:false},
+    contextual_readback_status:{evidence:ctx.status,unavailable_sources:ctx.unavailable,grants_execution_authority:false},
+    execution:{status:'NOT_EXECUTED',external_actions_authorized:false,installation_authorized:false},
+    response_timing:{total_ms:Date.now()-chatStartedAt,governed_cognition_ms:governedCognitionMs}});
+  }
+  // Explicit, authenticated goal mutation only. This is not a second
+  // ordinary Chat route. Keep the original exact goal and publication proofs.
+  if(!goalCommand)fail('CHAT_EXPLICIT_GOAL_COMMAND_REQUIRED',400);
+  // RLS readback is the authentication evidence for a USER goal directive.
+  // A supplied model answer, client source_ref or username is never accepted.
+  let verifiedUserGoalCommand=null;
+  if(goalCommand){
+   const verified=await readPrivateChat(session,conversationId);
+   const saved=verified.messages.find(x=>x.role==='user'&&
+    x.request_id===requestId&&x.source_ref===recordedUser.source_ref&&
+    x.text===text);
+   if(!saved)fail('CHAT_GOAL_SOURCE_READBACK_REQUIRED',503);
+   verifiedUserGoalCommand={command:goalCommand,
+    user_message:saved.text,source_ref:saved.source_ref,
+    request_id:requestId};
+  }
+  // Root/world scope cannot be forged by the browser or shared across users.
+  let goalCommandReceipt=null;
+  if(verifiedUserGoalCommand){
+   // Commit an authoritative CONVERSATIONAL GOAL only through existing
+   // append-only Continuity, before the LLM sees the next state.
+   const observedAt=new Date().toISOString();
+   const writer=await startContinuityRuntime({
+    continuityRootSource:scopedRoot,worldlineSource:scopedRoot,
+    subjectId:conversationId,
+    signal:buildGovernedChatSignal({
+     message:'User explicitly selected ongoing goal for saved message '+requestId,
+     observedAt,
+    }),observedAt,
+   });
+   goalCommandReceipt=await appendAuthenticatedUserGoalCommand({
+    continuityRuntime:writer,worldId:scopedRoot,principalId:session.user_id,
+    command:verifiedUserGoalCommand.command,
+    sourceUserMessage:verifiedUserGoalCommand.user_message,
+    sourceUserMessageRef:verifiedUserGoalCommand.source_ref,
+    sourceRequestId:verifiedUserGoalCommand.request_id,observedAt,
+   });
+   if(!goalCommandReceipt?.event_id||
+      goalCommandReceipt.state?.active_goal?.source_user_message_ref!==
+       verifiedUserGoalCommand.source_ref)
+    fail('CHAT_AUTHORIZED_GOAL_READBACK_FAILED',503);
+  }
   stage='COGNITION_AND_RELIABILITY';
   const governedCognitionStart=Date.now();
-  // The full operational pipeline already reconstructs durable Universe
-  // history itself. Supply the SAME current owner cognitive read model,
-  // without issuing another persistence query or creating a second ledger.
-  const ownerUniverse=makeOwnerUniverseReadModel({
-   observations:ownerCurrentUniverseObservations,reconciledOriginals
-  });
+  // The explicit goal transaction rehydrates the same shared projection
+  // against its post-mutation canonical Continuity history.
   const result=await runLiveIntelligenceOrchestration({
    message:text,requestedBy:session.user_id,
    // Server closure, not client context: reuse the exact current observations

@@ -3,7 +3,7 @@
 // Message identity, goal authority, model integrity review and atomic
 // assistant publication remain mandatory and are NOT handled here.
 export async function collectOptionalChatEvidence(entries,{timeoutMs=12000}={}){
- if(!Array.isArray(entries)||entries.length<1||entries.length>16||
+ if(!Array.isArray(entries)||entries.length<1||entries.length>20||
     !Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)
   throw Error('CHAT_OPTIONAL_EVIDENCE_CONTRACT_INVALID');
  const ids=new Set();

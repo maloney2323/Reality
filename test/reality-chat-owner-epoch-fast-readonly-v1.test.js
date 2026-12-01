@@ -68,14 +68,14 @@ test('actual previous 49s Continuity blockage is bypassed ONLY for read-only rep
  const store=readFileSync(new URL('../src/reality-private-chat-store-v0.1.js',import.meta.url),'utf8');
  assert.match(api,/const continuity=readOnlyTurn\?Object\.freeze\(/);
  assert.match(api,/await resolvePrivateChatContinuity\(/);
- const readOnly=api.slice(api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'"),api.indexOf('// The signed human message entered'));
+ const readOnly=api.slice(api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'"),api.indexOf('// Explicit, authenticated goal mutation only.'));
  assert.ok(readOnly.length>0);
  assert.match(readOnly,/publishPrivateConversationReply\(session/);
  // Preserve the old fast path and the bounded comprehensive assessment path.
- assert.match(readOnly,/const comprehensiveRead=needsRealityCapabilityInspection\(text,recent\)&&!continuationReply/);
+ assert.match(readOnly,/const comprehensiveRead=needsRealityCapabilityInspection\(text,recent\)/);
  assert.match(readOnly,/const evidenceBudgetMs=comprehensiveRead\?12000:5000/);
  assert.match(readOnly,/timeoutMs:comprehensiveRead\?evidenceBudgetMs:1800/);
- assert.match(readOnly,/continuityHistory:ctx\.values\.durable_universe\?\?null/);
+ assert.match(readOnly,/continuityHistory:readOnlyTurn\?ctx\.values\.durable_universe\?\?null:null/);
  assert.match(readOnly,/AbortSignal\.timeout\(evidenceBudgetMs-500\)/);
  assert.match(readOnly,/id:'durable_universe',timeoutMs:evidenceBudgetMs/);
  assert.match(readOnly,/readBudgetMs:evidenceBudgetMs-1000/);

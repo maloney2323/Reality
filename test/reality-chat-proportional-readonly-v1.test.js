@@ -151,13 +151,13 @@ test('owner session and genuine saved message are prerequisites to any model cal
 });
 test('ordinary conversation is routed before operational flags and never needs goal epoch',()=>{
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
- const classify=api.indexOf('const readOnlyTurn=isProportionalReadOnlyChat');
+ const classify=api.indexOf('const readOnlyTurn=goalCommand==null;');
  const gate=api.indexOf("fail('CHAT_ATOMIC_GOAL_PUBLICATION_REQUIRED'",classify);
  const conversation=api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'",gate);
  const action=api.indexOf("stage='COGNITION_AND_RELIABILITY'",conversation);
  assert.ok(classify>=0&&gate>classify&&conversation>gate&&action>conversation);
  assert.match(api.slice(classify,gate),/if\(readOnlyTurn\)[\s\S]*resolvePrivateConversationDatabase\(session\)[\s\S]*else\{/);
- const lane=api.slice(conversation,action).split('// The signed human message entered')[0];
+ const lane=api.slice(conversation,action).split('// Explicit, authenticated goal mutation only.')[0];
  assert.match(lane,/publishPrivateConversationReply/);
  assert.match(lane,/current_answer_persisted:Boolean\(publication\)/);
  assert.match(lane,/transient_answer_only:!publication/);
@@ -171,7 +171,8 @@ test('read-only HTTP publication preserves exact saved turn while consequential 
  const model=readFileSync(new URL('../src/reality-model-gateway-v0.1.js',import.meta.url),'utf8');
  const sql=readFileSync(new URL('../supabase/migrations/20261115020000_indexed_governed_wake_health_readback_v1.sql',import.meta.url),'utf8');
  const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- assert.match(api,/isProportionalReadOnlyChat/);
+ assert.match(api,/const readOnlyTurn=goalCommand==null;/);
+ assert.match(api,/const workInstruction=!isProportionalReadOnlyChat\(\{message:text\}\)/);
  assert.match(api,/generateProportionalReadOnlyReply/);
  assert.match(api,/READ_ONLY_CONVERSATION_PUBLICATION/);
  assert.match(api,/publishPrivateAssistantAtomically/);
@@ -336,7 +337,7 @@ test('fast shift briefing does not wait for optional serial audits',()=>{
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  assert.ok(source.indexOf('if(briefOnly===true)return observations;')>source.indexOf('const observations=[Object.freeze({'));
  assert.ok(source.indexOf('if(briefOnly===true)return observations;')<source.indexOf("'reality_read_owner_internal_maintenance_v1'"));
- assert.match(api,/id:'active_shift',timeoutMs:evidenceBudgetMs,read:\(\)=>readVerifiedEmployeeShiftForChat\(\{session,message:text,db:isolated,briefOnly:true\}\)/);
+ assert.match(api,/id:'employee_shift',timeoutMs:evidenceBudgetMs,read:\(\)=>readVerifiedEmployeeShiftForChat\(\{\s*session,message:text,db:isolated,briefOnly:true\}\)/);
 });
 test('generalized settlement exclusion requires independent inventory reconciliation',async()=>{
  const {ownerSettledOriginalSourceRefs}=await import('../api/reality/personal-governed-employee-shift.js');
@@ -392,7 +393,9 @@ test('existing work continuation acknowledgement does not require the action pub
   const missing=prepareExistingWorkContinuationReply({...input,handoff:invalid});assert.match(missing.answer,/could not confirm/);assert.equal(missing.work_handoff,null);
  }
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
- assert.ok(api.includes('})||continuationReply;'));assert.ok(api.includes('continuationReply?prepareExistingWorkContinuationReply'));
+ assert.match(api,/const readOnlyTurn=goalCommand==null;/);
+ assert.match(api,/const advisory=await generateProportionalReadOnlyReply\(/);
+ assert.doesNotMatch(api,/continuationReply\?prepareExistingWorkContinuationReply/);
 });
 
 
@@ -538,4 +541,27 @@ test('comprehensive owner assessment uses a longer bounded factual check, withou
  assert.match(failure.answer,/300 inspectable source and test files/);
  assert.doesNotMatch(failure.answer,/supplier credited/);
  assert.equal(failure.execution_authorized,false);
+});
+
+
+test('one shared conversational route for questions, work instructions and public research',async()=>{
+ const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
+ assert.match(api,/const readOnlyTurn=goalCommand==null;/);
+ assert.equal((api.match(/const contextReaders=\[/g)||[]).length,1);
+ assert.equal((api.match(/await generateProportionalReadOnlyReply\(/g)||[]).length,1);
+ assert.match(api,/if\(!goalCommand\)fail\('CHAT_EXPLICIT_GOAL_COMMAND_REQUIRED',400\);[\s\S]*?runLiveIntelligenceOrchestration\(/);
+ assert.doesNotMatch(api,/const continuationReply=|continuationReply\?prepareExistingWorkContinuationReply/);
+ const readOnly=api.slice(api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'"),api.indexOf('// Explicit, authenticated goal mutation only.'));
+ assert.match(readOnly,/verifiedUniverseObservations:ownerUniverse\.observations/);
+ assert.match(readOnly,/publicResearchEnabled:isPublicResearchRequest\(text\)/);
+ assert.match(readOnly,/requireClaimAssessment:workInstruction/);
+ assert.doesNotMatch(readOnly,/runLiveIntelligenceOrchestration\(|appendAuthenticatedUserGoalCommand\(/);
+ for(const message of ['Hello','Continue the existing original job','Build a dashboard now','Research public labor statistics']){
+  let calls=0;
+  const publicResearchEnabled=message.startsWith('Research');
+  const result=await generateProportionalReadOnlyReply({...args,message,publicResearchEnabled,requireClaimAssessment:message.startsWith('Build'),
+   runtime:async p=>{calls++;assert.equal(p.message,message);assert.equal(p.publicResearchEnabled,publicResearchEnabled);assert.equal(p.systemContext.governance_proportionality.execution_authorized,false);return {mode:'FAST',authority_granted:false,execution_authorized:false,answer:'I can explain the next steps.'}},
+   fetchImpl:async()=>({ok:true,json:async()=>({output_text:JSON.stringify({claims:[],actions:[],operational:false,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}})})})});
+  assert.equal(calls,1);assert.equal(result.execution_authorized,false);assert.equal(result.installation_authorized,false);
+ }
 });

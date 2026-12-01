@@ -111,8 +111,8 @@ test('the Chat passes the SAME Universe projection into both existing model lane
  const projector=get('src/reality-chat-universe-cognitive-projection-v1.js');
  assert.match(api,/const makeOwnerUniverseReadModel=/);
  assert.equal((api.match(/const makeOwnerUniverseReadModel=/g)||[]).length,1);
- assert.match(api,/makeOwnerUniverseReadModel\(\{observations,continuityHistory:ctx\.values\.durable_universe\?\?null\}\)/);
- assert.match(api,/makeOwnerUniverseReadModel\(\{\s*observations:ownerCurrentUniverseObservations,reconciledOriginals\s*\}\)/);
+ assert.match(api,/makeOwnerUniverseReadModel\(\{observations:ownerCurrentUniverseObservations,\s*reconciledOriginals,continuityHistory:readOnlyTurn\?ctx\.values\.durable_universe\?\?null:null\}\)/);
+ assert.equal((api.match(/const ownerUniverse=makeOwnerUniverseReadModel\(/g)||[]).length,1);
  assert.match(api,/createUniverseInterface\(\{[\s\S]*?\.observe\(\{continuityHistory,currentObservations:observations,reconciledOriginals\}/);
  assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);
  assert.match(api,/connected_world_observations:ownerUniverse\.observations/);
