@@ -606,6 +606,25 @@ CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()
 AS $function$
 DECLARE ledger_stage jsonb; demand record; child_return jsonb;
 BEGIN
+ -- Preserve reserved provider uncertainty on actual terminal worker records.
+ -- No new notification route, no direct HTTP call, no execution grant.
+ IF TG_TABLE_NAME='signed_worker_actual_runs_v1' THEN
+  IF OLD.status='STARTED' AND NEW.status IN ('COMPLETED','FAILED') THEN
+   -- Retain terminal worker history even if incident projection fails.
+   -- The existing lease release retries only this idempotent readback.
+   BEGIN
+    PERFORM reality_internal.reconcile_terminal_provider_reservation_v1(NEW.run_id);
+   EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'PROVIDER_RESERVATION_INCIDENT_PENDING_DURABLE_RESERVATION_RETAINED';
+   END;
+  END IF;
+  -- Preserve the exact legacy trigger admission conditions.
+  IF NOT (OLD.status='STARTED' AND NEW.status='COMPLETED'
+   AND NEW.worker_stage IN ('SUSPENSION_INVESTIGATION_RESPONSE_PUBLICATION',
+    'INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION','WORKER_RESPONSE_PUBLICATION',
+    'SHARED_CONTINUITY_VERIFIER_RETURN_FENCE','LEDGER_RETURN_RESPONSE_PUBLICATION',
+    'TERMINAL_TECHNICAL_EVIDENCE_RESPONSE_PUBLICATION')) THEN RETURN NEW; END IF;
+ END IF;
  -- Reuse the existing governed qualifier on receipt of a saved continuation.
  -- This is not a second executor, a direct HTTP wake, or an authority grant.
  IF TG_TABLE_NAME='owner_chat_existing_shift_wakes_v1' THEN
@@ -638,6 +657,11 @@ BEGIN
     PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
     RETURN NEW;
    END IF;
+   -- An exact staged operator witness can be consumed only after the
+   -- already-authorized successor release is independently observed.
+   -- The existing reconciliation function owns the single notifier call.
+   IF reality_internal.try_staged_parent_integration_recovery_v1(NEW.shift_id,NEW.claim_id)
+   THEN RETURN NEW;END IF;
    -- A verified release observation is a concrete proof demand. Recompute the
    -- existing source inventory for this shift before either continuation path.
    PERFORM reality_internal.reconcile_current_qualification_proofs_v1(NEW.shift_id);
@@ -750,7 +774,18 @@ BEGIN
     WHERE w.worker_run_id=NEW.run_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
    END IF;
   ELSIF TG_TABLE_NAME='governed_preview_shift_worker_leases_v1' THEN
+   IF NEW.claim_id IS DISTINCT FROM OLD.claim_id THEN
+    -- The old lease identity remains observable in OLD during replacement.
+    PERFORM reality_internal.reconcile_expired_provider_worker_v1(
+     OLD.claim_id,OLD.claimed_at,OLD.lease_expires_at,OLD.released_at);
+   END IF;
    IF NEW.released_at IS NOT NULL AND OLD.released_at IS DISTINCT FROM NEW.released_at THEN
+    PERFORM reality_internal.reconcile_terminal_provider_reservation_v1(w.worker_run_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.worker_lease_id=NEW.claim_id;
+    -- A lease-release event is the existing missed-wake recovery boundary.
+    -- Never create a second scheduler or repeat a consumed claim.
+    IF reality_internal.try_staged_parent_integration_recovery_v1(NULL,NULL)
+    THEN RETURN NEW;END IF;
     PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NULL);
    END IF;
   ELSE
