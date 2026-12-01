@@ -235,7 +235,8 @@ test('shared gateway expands only selected current Universe handles; no raw dump
  assert.equal(requests[0].store,false);assert.doesNotMatch(JSON.stringify(requests[0]),/unique-full-payload|unselected-full-payload/);
  assert.match(JSON.stringify(requests[1].input.at(-1)),/unique-full-payload/);
  assert.doesNotMatch(JSON.stringify(requests[1]),/unselected-full-payload/);
- assert.equal(requests[1].tool_choice,'none');assert.equal(result.universe_handle_access.resolved,1);
+ assert.equal(requests[1].tool_choice,'auto');assert.equal(result.universe_handle_access.resolved,1);
+ assert.equal(result.universe_read_session.read_operations,1);
  assert.equal(result.execution_authorized,false);
 });
 test('unknown and foreign Universe handles cannot be expanded',async()=>{
@@ -324,4 +325,78 @@ test('model history search reaches authenticated storage outside the prefetched 
  /CHAT_HISTORY_SEARCH_SCOPE_INVALID/);
  await assert.rejects(()=>searchPrivateChatHistory(session,{conversationId,requestId,terms:['orchid']},
  {fetchImpl:async()=>({ok:true,json:async()=>[{...row,user_id:requestId}]})}),/CHAT_HISTORY_SEARCH_ROWS_INVALID/);
+});
+
+
+test('one governed reasoning session can inspect Present, search Past and revisit Future evidence',async()=>{
+ const requests=[],historyQueries=[];
+ const entries=[
+  {source_ref:'fixture:present',summary:'Present condition',detail:'CURRENT_VERIFIED_CONTEXT'},
+  {source_ref:'fixture:future',summary:'Future candidate',detail:'FUTURE_OPTION_NOT_AUTHORITY'},
+  {source_ref:'fixture:unselected',summary:'Unrelated entry',detail:'UNRELATED_PRIVATE_RECORD'}
+ ];
+ const history=[{entry_id:'past1',source_ref:'saved:past1',effective_time:'2026-11-01T00:00:00Z',
+  assertion_time:'2026-11-01T00:00:00Z',event_kind:'HISTORICAL_USER_STATEMENT',
+  epistemic_kind:'UNVERIFIED',payload:{text:'Earlier objective: reduce duplicate work.'}}];
+ const call=(name,id,args)=>({status:'completed',output:[{type:'function_call',name,call_id:id,arguments:JSON.stringify(args)}]});
+ const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',universeHandleAccess:true,
+  systemContext:{universe_context_entries:entries,authenticated_chat_memory:history},
+  readAuthenticatedChatHistory:async({terms})=>{
+   historyQueries.push(terms);return {status:'AUTHENTICATED_CURRENT_CONVERSATION_SEARCH',entries:history,more_matches:false};
+  },
+  fetchImpl:async(_url,options)=>{
+   requests.push(JSON.parse(options.body));
+   const bodies=[
+    call('resolve_universe_handles','present',{handles:['u1']}),
+    call('search_universe_history','past',{terms:['duplicate']}),
+    call('resolve_universe_handles','future',{handles:['u2']}),
+    {status:'completed',output_text:'The earlier objective and current condition support evaluating the proposed future option.'}
+   ];
+   return {ok:true,json:async()=>bodies[requests.length-1]};
+  }});
+ assert.equal(requests.length,4);
+ assert.equal(result.universe_handle_access.resolved,2);
+ assert.equal(result.universe_history_access.search_used,true);
+ assert.equal(result.universe_read_session.read_operations,3);
+ assert.deepEqual(historyQueries,[['duplicate']]);
+ assert(requests.every(p=>p.store===false&&p.tool_choice==='auto'));
+ const finalInput=JSON.stringify(requests.at(-1).input);
+ assert.match(finalInput,/CURRENT_VERIFIED_CONTEXT/);
+ assert.match(finalInput,/Earlier objective: reduce duplicate work/);
+ assert.match(finalInput,/FUTURE_OPTION_NOT_AUTHORITY/);
+ assert.doesNotMatch(finalInput,/UNRELATED_PRIVATE_RECORD/);
+ assert.equal(result.execution_authorized,false);
+});
+
+test('iterative read authority stays bounded and rejects foreign handles on later turns',async()=>{
+ const entry={summary:'Local evidence',detail:'fixture'};
+ const base={governedSignal:signal,apiKey:'fixture',model:'fixture',universeHandleAccess:true,
+  systemContext:{universe_context_entries:[entry]}};
+ const call=(id,handle='u1')=>({status:'completed',output:[{type:'function_call',name:'resolve_universe_handles',call_id:id,arguments:JSON.stringify({handles:[handle]})}]});
+ const requests=[];
+ const result=await invokeRealityModel({...base,fetchImpl:async(_url,options)=>{
+  requests.push(JSON.parse(options.body));
+  return {ok:true,json:async()=>requests.length<=4?call('read'+requests.length):
+   {status:'completed',output_text:'I reached the available evidence limit.'}};
+ }});
+ assert.equal(requests.length,5);
+ assert.equal(requests.at(-1).tool_choice,'none');
+ assert.equal(result.universe_read_session.budget_exhausted,true);
+ assert.equal(result.universe_handle_access.resolved,1);
+ assert.equal(result.execution_authorized,false);
+ let n=0;
+ await assert.rejects(()=>invokeRealityModel({...base,fetchImpl:async()=>{
+  n++;return {ok:true,json:async()=>call('read'+n,n===1?'u1':'foreign')};
+ }}),/UNIVERSE_HANDLE_NOT_IN_CURRENT_SCOPE/);
+ assert.equal(n,2);
+ n=0;
+ await assert.rejects(()=>invokeRealityModel({...base,fetchImpl:async()=>{
+  n++;return {ok:true,json:async()=>call('replayed-call')};
+ }}),/UNIVERSE_TOOL_RESPONSE_UNVERIFIED/);
+ assert.equal(n,2);
+ n=0;
+ await assert.rejects(()=>invokeRealityModel({...base,fetchImpl:async()=>{
+  n++;return {ok:true,json:async()=>call('read'+n)};
+ }}),/UNIVERSE_TOOL_FINAL_RESPONSE_UNVERIFIED/);
+ assert.equal(n,5);
 });
