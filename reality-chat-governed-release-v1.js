@@ -46,11 +46,13 @@
  let packet=null,busy=false,uncertain=false,dismissed=true,epoch=0;
  function hide(){dismissed=true;card.hidden=true;card.remove();}
  window.addEventListener('reality:chat-review-requested',hide);
- window.addEventListener('reality:chat-release-requested',()=>{
+ window.addEventListener('reality:chat-release-requested',event=>{
   if(!signed())return;
   dismissed=false;card.hidden=false;
   if(!thread.contains(card))thread.append(card);
   card.scrollIntoView({block:'nearest'});
+  // This explicit Chat button checks the existing packet, never approves it.
+  if(event.detail?.check===true&&!busy&&!packet&&!uncertain)check.click();
  });
  // Keep the visible Chat decision through saved-history rerenders.
  // Never force scroll, open a drawer, or perform a network read on render.

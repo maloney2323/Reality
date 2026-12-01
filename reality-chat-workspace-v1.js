@@ -218,15 +218,16 @@
   const composerControls=node('div','reality-chat-composer-controls');
   composerControls.append(goalOptions);
   // Decisions are optional conversation tools, not startup cards or overlays.
-  const decisions=node('details','reality-chat-goal-options');
+  const decisions=node('div','reality-chat-inline-decisions');
   decisions.id='realityChatInlineDecisions';
-  const decisionSummary=node('summary','','Decisions');
+  decisions.setAttribute('role','group');
+  decisions.setAttribute('aria-label','Operational decisions');
   const releaseDecision=node('button','simple-secondary','Check release qualification');
   const reviewDecision=node('button','simple-secondary','Check review decision');
   releaseDecision.type=reviewDecision.type='button';
-  releaseDecision.addEventListener('click',()=>{decisions.open=false;window.dispatchEvent(new Event('reality:chat-release-requested'));});
-  reviewDecision.addEventListener('click',()=>{decisions.open=false;window.dispatchEvent(new Event('reality:chat-review-requested'));});
-  decisions.append(decisionSummary,releaseDecision,reviewDecision);
+  releaseDecision.addEventListener('click',()=>{window.dispatchEvent(new CustomEvent('reality:chat-release-requested',{detail:{check:true}}));});
+  reviewDecision.addEventListener('click',()=>{window.dispatchEvent(new Event('reality:chat-review-requested'));});
+  decisions.append(releaseDecision,reviewDecision);
   composerControls.append(decisions);
   composer.append(composerControls);
   composer.append(node('p','reality-chat-typing-note','Enter to send on desktop · Shift+Enter for a new line · No message grants installation permission.'));

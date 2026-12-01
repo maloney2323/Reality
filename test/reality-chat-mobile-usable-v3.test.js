@@ -114,3 +114,16 @@ test('Chat status and Work panels are inline messages; no mobile modal or mid-ch
  assert.match(frame,/\.reality-chat-status-bar\[hidden\]/);
  assert.doesNotMatch(workspace,/\bfetch\s*\(/);
 });
+
+test('existing inline release and review buttons survive the last-loaded mobile composer rules',()=>{
+ const release=read('reality-chat-governed-release-v1.js');
+ assert.match(workspace,/const decisions=node\('div','reality-chat-inline-decisions'\)/);
+ assert.match(workspace,/decisions\.append\(releaseDecision,reviewDecision\)/);
+ assert.match(workspace,/new CustomEvent\('reality:chat-release-requested',\{detail:\{check:true\}\}\)/);
+ const last=css.lastIndexOf('@media(max-width:900px)');
+ assert.ok(last>css.indexOf('.reality-chat-composer-controls,'));
+ assert.match(css.slice(last),/\.reality-chat-composer-controls\{\s*display:flex!important/);
+ assert.match(css.slice(last),/#realityChatInlineDecisions\{display:flex!important/);
+ assert.match(release,/if\(event\.detail\?\.check===true&&!busy&&!packet&&!uncertain\)check\.click\(\)/);
+ assert.doesNotThrow(()=>new Script(release));
+});
