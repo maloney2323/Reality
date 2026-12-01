@@ -132,7 +132,13 @@ test('live signed worker publishes whole-cycle verdict AFTER independent return 
  const returnFence=s.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_RETURN_FENCE'");
  const acceptance=s.indexOf("workerStage='FINAL_LOOP_WHOLE_CYCLE_INDEPENDENT_ACCEPTANCE_CHECK'");
  const publication=s.indexOf("workerStage='WORKER_RESPONSE_PUBLICATION'",acceptance);
- assert.ok(returnFence>0&&acceptance>returnFence&&publication>acceptance);
+ const feedback=s.indexOf("workerStage='FINAL_LOOP_POST_RECOVERY_UNIVERSE_RETURN'");
+ assert.ok(returnFence>0&&feedback>returnFence&&acceptance>feedback&&publication>acceptance);
+ const call=s.slice(acceptance,publication);
+ assert.match(call,/graph:finalAcceptanceGraph/);
+ assert.match(call,/universeFeedback:finalLoopUniverseFeedback/);
+ assert.match(s,/finalLoopContinuityReturn=universeReturnView/);
+ assert.doesNotMatch(s,/REALITY_FINAL_LOOP_EXACT_RECOVERY_BUILD_ENABLED/);
  const investigationStart=s.indexOf('if(claimedEvidenceCapability){');
  const investigationEnd=s.indexOf('// Continuous, standing EVIDENCE qualification intake',investigationStart);
  assert.ok(investigationStart>0&&investigationEnd>investigationStart&&investigationEnd<returnFence);

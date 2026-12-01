@@ -823,11 +823,11 @@ export default async function handler(req,res){
   // each Final Loop executor. Earlier executor evidence may have changed the
   // Continuity head; the ingress readback is not reusable permission.
   let lastFinalLoopContinuity=finalLoopContinuityIngress;
-  const requireFreshFinalLoopContinuity=async()=>{
+  const requireFreshFinalLoopContinuity=async(scopedGraph=null)=>{
    if(!strictContinuityCycle)
     throw Error('FINAL_LOOP_EFFECTS_REQUIRE_SHARED_CONTINUITY_FENCE');
    const currentGraph=assertRealityUnifiedShiftGraph(
-    await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{
+    scopedGraph??await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{
      expectedShiftId:wakeReceipt.shift_id
     });
    const fresh=await inspectFinalLoopOnExistingSignedWorker({
@@ -1860,12 +1860,7 @@ export default async function handler(req,res){
   workerStage='SIGNED_MAINTENANCE_FROZEN_TEST_CAPABILITY_BUILD';
   const signedMaintenanceFrozenTestBuild=
    wakeReceipt.status==='SHIFT_WORKER_PULSE_DURABLY_RECORDED'&&
-   process.env.REALITY_MAINTENANCE_EXECUTOR_CONNECTED==='true'&&
-   !(process.env.REALITY_FINAL_LOOP_EXACT_RECOVERY_BUILD_ENABLED==='true'&&
-     process.env.REALITY_FINAL_LOOP_PROOF_RECOVERY_ENABLED==='true'&&
-     process.env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_DB_ISOLATED==='true'&&
-     db.project===process.env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF&&
-     db.project!==process.env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF)?
+   process.env.REALITY_MAINTENANCE_EXECUTOR_CONNECTED==='true'?
     (async()=>{
      if(strictContinuityCycle)await requireFreshFinalLoopContinuity();
      return await generateOneSignedMaintenanceFrozenTestDraft({
@@ -4348,6 +4343,7 @@ export default async function handler(req,res){
   // Cross-layer audit on the SAME signed wake. This does not promote an
   // evidence pack, repair, or Universe entry to original-job completion.
   // Health read failures cannot stop a governed shift.
+  let exactOwnerHandoffHealth=null;
   let signedOwnerHandoffHealth={status:'SIGNED_OWNER_HANDOFF_HEALTH_UNVERIFIED',
    read_only:true,installation_authorized:false,
    original_job_completed:false,production_changed:false};
@@ -4366,6 +4362,7 @@ export default async function handler(req,res){
        Number.isSafeInteger(h.original_independent_final_receipt_count)&&
        Number.isSafeInteger(h.employee_independently_verified_evidence_jobs)&&
        Array.isArray(h.maintenance_handoffs)){
+      exactOwnerHandoffHealth=h;
       signedOwnerHandoffHealth={
        status:h.status,owner_id:h.owner_id,shift_id:h.shift_id,
        worker_status:h.worker_status,
@@ -4399,12 +4396,8 @@ export default async function handler(req,res){
   if(signedOwnerHandoffHealth?.status===
      'SIGNED_OWNER_SHIFT_HANDOFF_HEALTH_READ_ONLY'){
    try{
-    const exactHealth=await shiftRpc(db,
-     'reality_read_owner_shift_handoff_health_v1',{
-      p_owner_id:unifiedGraph.owner_id
-     });
     governedCapabilityPlan=planGovernedCapabilitiesFromOwnerReceipts({
-     health:exactHealth,ownerId:unifiedGraph.owner_id,
+     health:exactOwnerHandoffHealth,ownerId:unifiedGraph.owner_id,
      shiftId:wakeReceipt.shift_id,
      registeredActionKeys:process.env.REALITY_MAINTENANCE_EXECUTOR_CONNECTED===
       'true'?[registeredMaintenanceCiAction]:[]
@@ -4434,6 +4427,7 @@ export default async function handler(req,res){
   // Continuity again. A changed head must be reverified; a previous wake
   // or LLM conclusion is not proof of a settled original. No new effect.
   workerStage='SHARED_CONTINUITY_VERIFIER_RETURN_FENCE';
+  let finalAcceptanceGraph=unifiedGraph;
   let finalLoopContinuityReturn={
    status:'SHARED_CONTINUITY_RETURN_FENCE_NOT_ENABLED',
    read_only:true,execution_authorized:false,
@@ -4444,6 +4438,7 @@ export default async function handler(req,res){
     'reality_read_current_shift_execution_graph_v1',{}),{
      expectedShiftId:wakeReceipt.shift_id
     });
+   finalAcceptanceGraph=returnGraph;
    finalLoopContinuityReturn=await inspectFinalLoopOnExistingSignedWorker({
     db,wake:wakeReceipt,graph:returnGraph,env:process.env,fetchImpl:fetch
    });
@@ -4468,7 +4463,7 @@ export default async function handler(req,res){
   // the independently checked original Continuity return and the existing
   // owner-scoped approval table. This is a READ MODEL only: no approval,
   // executor claim, new shift, settlement, or repeat work.
-  workerStage='FINAL_LOOP_WHOLE_CYCLE_INDEPENDENT_ACCEPTANCE_CHECK';
+  workerStage='FINAL_LOOP_OWNER_PACKET_INDEPENDENT_READBACK';
   let finalLoopOwnerPacketReadback={
    status:'FINAL_LOOP_OWNER_PACKETS_NOT_VERIFIED',packets:[],
    read_only:true,execution_authorized:false
@@ -4486,20 +4481,7 @@ export default async function handler(req,res){
     };
    }
   }
-  const finalLoopWholeCycleAcceptance=evaluateRealityWholeCycleAcceptance({
-   graph:unifiedGraph,
-   ingress:finalLoopContinuityIngress,
-   continuityReturn:finalLoopContinuityReturn,
-   ownerPackets:finalLoopOwnerPacketReadback,
-   recovery:finalLoopRecoveryContinuation,
-   parentReturn:finalLoopVerifiedCanonicalReturn,
-   // Consume the independently recorded outcome from the existing signed
-   // event handler only if the same canonical post-action readback agrees.
-   verifiedContinuation:reconcileVerifiedFinalLoopContinuation({
-    graph:unifiedGraph,trigger:finalLoopGovernedResumeTrigger,
-    caseCi:signedMaintenanceCaseCiReconciliation,
-    continuityReturn:finalLoopContinuityReturn})
-  });
+
 
   // Reuse the SAME original, current source and independent Continuity
   // verifier readbacks to identify a recovery proof contract. A proposed
@@ -4657,7 +4639,12 @@ export default async function handler(req,res){
    // publish no Universe/executive projection until the next signed wake.
    if(finalLoopEvidenceCheckpoint?.evidence_checkpoint_acknowledged!==true){
    try{
-    const universeReturnView=await requireFreshFinalLoopContinuity();
+    const universeReturnGraph=assertRealityUnifiedShiftGraph(
+     await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{
+      expectedShiftId:wakeReceipt.shift_id});
+    const universeReturnView=await requireFreshFinalLoopContinuity(universeReturnGraph);
+    finalAcceptanceGraph=universeReturnGraph;
+    finalLoopContinuityReturn=universeReturnView;
     const universeOutcomes=await shiftRpc(db,
      'reality_read_owner_final_loop_parent_outcomes_v1',{
       p_owner_id:universeReturnView.owner_id,
@@ -4691,6 +4678,25 @@ export default async function handler(req,res){
     };
    }
   }
+
+  // Evaluate the actual post-recovery Universe return, not the earlier
+  // pre-feedback snapshot. The existing evaluator remains read-only.
+  workerStage='FINAL_LOOP_WHOLE_CYCLE_INDEPENDENT_ACCEPTANCE_CHECK';
+  const finalLoopWholeCycleAcceptance=evaluateRealityWholeCycleAcceptance({
+   graph:finalAcceptanceGraph,
+   ingress:finalLoopContinuityIngress,
+   continuityReturn:finalLoopContinuityReturn,
+   ownerPackets:finalLoopOwnerPacketReadback,
+   universeFeedback:finalLoopUniverseFeedback,
+   recovery:finalLoopRecoveryContinuation,
+   parentReturn:finalLoopVerifiedCanonicalReturn,
+   // Consume the independently recorded outcome from the existing signed
+   // event handler only if the same canonical post-action readback agrees.
+   verifiedContinuation:reconcileVerifiedFinalLoopContinuation({
+    graph:finalAcceptanceGraph,trigger:finalLoopGovernedResumeTrigger,
+    caseCi:signedMaintenanceCaseCiReconciliation,
+    continuityReturn:finalLoopContinuityReturn})
+  });
 
   workerStage='WORKER_RESPONSE_PUBLICATION';
   // Finish the signed wake lifecycle BEFORE responding: serverless execution

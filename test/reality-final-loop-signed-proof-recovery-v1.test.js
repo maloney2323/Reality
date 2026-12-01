@@ -246,27 +246,3 @@ test('canonical exhausted legacy builder cannot acquire a fresh budget by switch
  assert.equal(projectRecoveryContractFromFinalLoop({...input,continuityReturn:conflict}).status,
   'RECOVERY_TERMINAL_QUALIFICATION_RECEIPT_CONFLICT');
 });
-
-test('exact missing test capability invokes the existing builder lease, never a global claim',async()=>{
- const maintenance='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
- const route={status:'RECOVERY_REUSE_VERIFIED_CI_DIAGNOSTIC_FROZEN_CASE_SPEC_MISSING',
-  owner_id:owner,shift_id:shift,contract_id:candidate.contract_id,obligation_id:id,source_ref:source,
-  registered_existing_capability:'RUN_CASE_SPECIFIC_INDEPENDENT_MAINTENANCE_CI_RED',
-  prior_diagnostic_verified:true,repeat_prior_ci_dispatch_permitted:false,case_specific_frozen_red_verified:false,
-  maintenance_id:maintenance,existing_diagnostic_receipt_sha256:sha('e')};
- const calls=[];
- const res=await advanceOneSignedProofRecovery({...args,env:{...env,REALITY_FINAL_LOOP_EXACT_RECOVERY_BUILD_ENABLED:'true',
-  VERCEL_GIT_COMMIT_SHA:head,OPENAI_API_KEY:'fixture_not_a_real_secret_value'},existingCiRoute:route,
-  call:async(_db,name,p)=>{
-   calls.push(name);
-   if(name==='reality_read_final_loop_recovery_contract_v1')return frozen;
-   if(name==='reality_read_final_loop_recovery_capability_v1')return {status:'RECOVERY_CAPABILITY_NOT_INDEPENDENTLY_REGISTERED'};
-   assert.equal(name,'reality_claim_signed_maintenance_frozen_test_draft_v1');
-   assert.deepEqual(p.p_exact_recovery,{owner_id:owner,shift_id:shift,original_work_id:id,source_ref:source,
-    maintenance_id:maintenance,contract_id:candidate.contract_id,freeze_receipt_sha256:sha('b'),diagnostic_receipt_sha256:sha('e')});
-   return {status:'NO_NEW_SIGNED_FROZEN_TEST_DRAFT_READY',model_invocation_authorized:false};
-  },fetchImpl:async()=>{throw Error('no provider without claim')}});
- assert.equal(res.status,'RECOVERY_EXACT_BUILDER_EXISTING_RECEIPT_OR_SCOPE_RECHECK_REQUIRED');
- assert.equal(res.original_job_completed,false);
- assert.equal(calls.filter(x=>x==='reality_claim_signed_maintenance_frozen_test_draft_v1').length,1);
-});

@@ -1,7 +1,6 @@
 // Signed Final Loop continuation for the existing original obligation.
 // This is NOT a second scheduler, executor, verifier or approval authority.
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
-import {generateOneSignedMaintenanceFrozenTestDraft} from './reality-signed-maintenance-repair-model-candidate-v1.js';
 import {projectRecoveryContractFromFinalLoop,decideNextRecoveryTransition}
  from './reality-final-loop-proof-carrying-recovery-v1.js';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -66,7 +65,7 @@ function evaluateDurableRecovery(c,durable){
 }
 export async function advanceOneSignedProofRecovery({
  db,env=process.env,wake,graph,continuityReturn,stagedRoutes,
- ownerPackets,workerRunId,existingCiRoute=null,call=shiftRpc,fetchImpl=fetch
+ ownerPackets,workerRunId,existingCiRoute=null,call=shiftRpc
 }={}){
  const proposal=projectRecoveryContractFromFinalLoop({
   graph,continuityReturn,stagedRoutes,ownerPackets});
@@ -208,43 +207,7 @@ export async function advanceOneSignedProofRecovery({
      'RUN_CASE_SPECIFIC_INDEPENDENT_MAINTENANCE_CI_RED'&&
    existingCiRoute.prior_diagnostic_verified===true&&
    existingCiRoute.repeat_prior_ci_dispatch_permitted===false&&
-   existingCiRoute.case_specific_frozen_red_verified===false){
-  // Existing capability builder, not a new model runner. Restrict this
-  // first acquisition to an untouched recovery strategy ledger and original
-  // builder budget. Existing attempts are reconciled, never replenished.
-  if(env.REALITY_FINAL_LOOP_EXACT_RECOVERY_BUILD_ENABLED==='true'&&
-   cap?.status==='RECOVERY_CAPABILITY_NOT_INDEPENDENTLY_REGISTERED'&&
-   durable.attempts.length===0&&durable.budgetLedger.total_attempts===0&&
-   UUID.test(existingCiRoute.maintenance_id||'')&&HASH.test(existingCiRoute.existing_diagnostic_receipt_sha256||'')){
-   const exactRecovery=Object.freeze({owner_id:c.owner_id,shift_id:c.shift_id,original_work_id:c.obligation_id,
-    source_ref:c.source_ref,maintenance_id:existingCiRoute.maintenance_id,contract_id:c.contract_id,
-    freeze_receipt_sha256:durable.durableFreeze.freeze_receipt_sha256,
-    diagnostic_receipt_sha256:existingCiRoute.existing_diagnostic_receipt_sha256});
-   let draft;
-   try{draft=await generateOneSignedMaintenanceFrozenTestDraft({
-    db,env,shiftId:c.shift_id,workerRunId,exactRecovery,call,fetchImpl
-   })}catch{return no('RECOVERY_EXACT_BUILDER_OUTCOME_UNCERTAIN_NO_REPLAY',{
-    contract_id:c.contract_id,contract_frozen:true,next_required_proof:'RED',
-    next_governed_action:'RECONCILE_EXISTING_SIGNED_BUILDER_RECEIPT_NO_REPLAY'})}
-   if(draft?.status==='SIGNED_FROZEN_TEST_BUILD_RESULT_RECORDED'&&draft.maintenance_id===exactRecovery.maintenance_id&&
-    draft.recovery_contract_id===c.contract_id&&draft.original_work_id===c.obligation_id&&
-    draft.source_ref===c.source_ref&&draft.owner_id===c.owner_id&&draft.shift_id===c.shift_id&&
-    UUID.test(draft.request_id||'')&&HASH.test(draft.receipt_sha256||'')&&
-    ['DRAFT','INSUFFICIENT_EVIDENCE','PROVIDER_UNVERIFIED'].includes(draft.draft_state)&&
-    draft.independent_ci_verified===false&&draft.installation_authorized===false&&
-    draft.original_job_completed===false&&draft.production_changed===false)
-    return no(draft.draft_state==='DRAFT'?'RECOVERY_EXACT_FROZEN_TEST_DRAFT_RECORDED':
-     'RECOVERY_EXACT_BUILDER_NEEDS_INDEPENDENT_INVESTIGATION',{
-     read_only:false,contract_id:c.contract_id,contract_frozen:true,
-     obligation_id:c.obligation_id,source_ref:c.source_ref,
-     builder_request_id:draft.request_id,builder_receipt_sha256:draft.receipt_sha256,
-     capability_draft_generated:draft.draft_state==='DRAFT',builder_attempt_recorded:true,
-     next_required_proof:'RED',repeat_ci_dispatch_permitted:false,
-     next_governed_action:draft.next_action});
-   return no('RECOVERY_EXACT_BUILDER_EXISTING_RECEIPT_OR_SCOPE_RECHECK_REQUIRED',{
-    contract_id:c.contract_id,contract_frozen:true,next_required_proof:'RED',
-    next_governed_action:'RECONCILE_EXISTING_SIGNED_BUILDER_RECEIPT_NO_REPLAY'});
-  }
+   existingCiRoute.case_specific_frozen_red_verified===false)
   return no('RECOVERY_EXISTING_REGISTERED_CI_CASE_SPEC_PROOF_REQUIRED',{
    contract_id:c.contract_id,contract_frozen:true,
    freeze_receipt_sha256:durable.durableFreeze.freeze_receipt_sha256,
@@ -255,7 +218,6 @@ export async function advanceOneSignedProofRecovery({
    next_required_proof:'RED',
    next_governed_action:
     'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'});
- }
 
  if(cap?.status!=='RECOVERY_CAPABILITY_SIGNED_REGISTRATION_EXISTS'||
   cap.capability_id!==CAP||

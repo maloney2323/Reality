@@ -525,23 +525,3 @@ test('existing signed SQL resolves independently observed facts before granting 
   "'historical_observation',facts","'root_cause_verified',false","'frozen_red_verified',false",
   "'failure_evidence',failure_evidence"])assert.ok(sql.includes(term),term);
 });
-
-test('exact recovery lease cannot silently switch original or maintenance source',async()=>{
- const exact={owner_id:claim.owner_id,shift_id:shift,original_work_id:claim.original_work_id,source_ref:claim.source_ref,
-  maintenance_id:maint,contract_id:hash('a'),freeze_receipt_sha256:hash('b'),diagnostic_receipt_sha256:hash('c')};
- let claims=0,provider=0;
- const exactEnv={...env,REALITY_FINAL_LOOP_EXACT_RECOVERY_BUILD_ENABLED:'true',
-  REALITY_FINAL_LOOP_PR_SOURCE_PLANS_DB_ISOLATED:'true',REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF:db.project,
-  REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:'separatebenchmark'};
- await assert.rejects(generateOneSignedMaintenanceFrozenTestDraft({db,env:exactEnv,shiftId:shift,workerRunId:run,exactRecovery:exact,
-  call:async(_db,name,p)=>{
-   claims++;assert.equal(name,'reality_claim_signed_maintenance_frozen_test_draft_v1');
-   assert.deepEqual(p.p_exact_recovery,exact);
-   return {...claim,status:'SIGNED_FROZEN_TEST_DRAFT_LEASED',source_revision:sha,authority_receipt_sha256:hash('1'),
-    action:'RUN_CASE_SPECIFIC_FROZEN_RED_AND_RECHECK_SOURCE',authority_basis:'SIGNED_EXISTING_WARRANT',
-    independent_diagnostic_receipt_sha256:hash('c'),existing_original_work_id:'work:'+'0'.repeat(32),
-    recovery_contract_id:exact.contract_id,recovery_freeze_receipt_sha256:exact.freeze_receipt_sha256,
-    independent_ci_verified:false,model_invocation_authorized:true};
-  },fetchImpl:async()=>{provider++;throw Error('unexpected')}}),/FROZEN_TEST_(?:EXACT_RECOVERY_LEASE_MISMATCH|AUTHORITY_LEASE_UNVERIFIED)/);
- assert.equal(claims,1);assert.equal(provider,0);
-});
