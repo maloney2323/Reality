@@ -584,7 +584,7 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
    return p.execution_authorized===false&&p.production_changed===false&&g.read_only===true&&g.execution_authorized===false&&
     g.production_changed===false&&g.first_signal_anchor_verified===true&&g.worldline_parent_links_verified===true&&
     g.shift_scope_authority_event_present===true&&g.unverified_handoffs===0&&
-    jobs[0].phase==='NOT_ADMITTED'&&jobs[0].source_proof_sha256===b.source_proof_sha256&&
+    jobs[0].source_phase==='NOT_ADMITTED'&&jobs[0].source_proof_sha256===b.source_proof_sha256&&
     hs[0].status==='SOURCE_NOT_ADMITTED'&&hs[0].source_proof_verified===true&&
     hs[0].continuity_identity_verified===true&&hs[0].execution_permitted_by_handoff===false&&
     staged.status==='FINAL_LOOP_PROPOSED_SOURCE_PLANS_NOT_EXECUTABLE'&&staged.owner_id===b.owner_id&&
