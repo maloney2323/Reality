@@ -132,7 +132,7 @@ test('wrong owner project or production cannot request repository inspection',as
  assert.equal(called,0);
 });
 
-test('model receives self visibility in both Chat lanes, not solely if employee shift succeeds',()=>{
+test('model receives shared self visibility independently of employee shift success',()=>{
  const file=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
  const api=file('api/reality/personal-chat.js');
  const gateway=file('src/reality-model-gateway-v0.1.js');
@@ -140,12 +140,11 @@ test('model receives self visibility in both Chat lanes, not solely if employee 
  assert.match(api,/id:'self_visibility'/);
  assert.match(api,/self_visibility:selfVisibilityReadback/);
  assert.match(api,/readOperationalSelfVisibilityForChat/);
- assert.equal((api.match(/projectChatOperationalHorizon\(\{/g)||[]).length,2);
+ assert.equal((api.match(/projectChatOperationalHorizon\(\{/g)||[]).length,1);
  assert.match(api,/\.\.\.selfVisibilityObservations/);
  assert.match(api,/currentObservations:observations,reconciledOriginals/);
- assert.match(api,/makeOwnerUniverseReadModel\(\{\s*observations:ownerCurrentUniverseObservations,reconciledOriginals/);
- assert.match(api,/makeOwnerUniverseReadModel\(\{observations,continuityHistory:ctx\.values\.durable_universe\?\?null\}\)/);
- assert.match(api,/ctx\.values\.self_visibility\?\.observations\|\|\[\]/);
+ assert.match(api,/makeOwnerUniverseReadModel\(\{\s*observations:ownerCurrentUniverseObservations,\s*reconciledOriginals,continuityHistory:readOnlyTurn\?ctx\.values\.durable_universe\?\?null:null/);
+ assert.match(api,/selfVisibilityReadback\?\.observations\|\|\[\]/);
  assert.match(api,/operationalTimeHorizon:operationalHorizon/);
  assert.match(api,/operational_time_horizon:operationalHorizon/);
  assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);

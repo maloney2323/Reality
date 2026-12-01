@@ -156,7 +156,7 @@ test('ordinary conversation is routed before operational flags and never needs g
  const conversation=api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'",gate);
  const action=api.indexOf("stage='COGNITION_AND_RELIABILITY'",conversation);
  assert.ok(classify>=0&&gate>classify&&conversation>gate&&action>conversation);
- assert.match(api.slice(classify,gate),/if\(readOnlyTurn\)[\s\S]*resolvePrivateConversationDatabase\(session\)[\s\S]*else\{/);
+ assert.match(api.slice(classify,gate),/if\(readOnlyTurn&&!workInstruction\)[\s\S]*resolvePrivateConversationDatabase\(session\)[\s\S]*else\{/);
  const lane=api.slice(conversation,action).split('// Explicit, authenticated goal mutation only.')[0];
  assert.match(lane,/publishPrivateConversationReply/);
  assert.match(lane,/current_answer_persisted:Boolean\(publication\)/);
@@ -236,13 +236,14 @@ test('read-only intelligence receives the same operational temporal projection a
 });
 
 
-test('fast Chat preserves the same owner incident evidence as full cognition without another read or authority',()=>{
+test('shared Chat preserves owner incident evidence without another read or authority',()=>{
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
- const lane=api.split("stage='READ_ONLY_BOUNDED_CONTEXT'")[1].split('// The signed human message entered')[0];
- assert.match(lane,/const incidentObservations=incidentChatUniverseObservations\(ctx\.values\.owner_handoff\)/);
- assert.match(lane,/const observations=\[\.\.\.incidentObservations,\.\.\.selfVisibilityObservations/);
- assert.match(lane,/owner_incident_evidence_status:ctx\.values\.owner_handoff\?'OWNER_SCOPED_READBACK':'UNAVAILABLE_NOT_ABSENCE'/);
- assert.match(lane,/owner_shift_continuity_incidents:ctx\.values\.owner_handoff\?\.shift_continuity_incidents/);
+ const lane=api.split("stage='READ_ONLY_BOUNDED_CONTEXT'")[1] .split('// Explicit, authenticated goal mutation only.')[0];
+ assert.match(lane,/operational_incidents:operationalIncidentsReadback/);
+ assert.match(lane,/\.\.\.incidentChatUniverseObservations\(operationalIncidentsReadback\)/);
+ assert.match(lane,/\.\.\.selfVisibilityObservations/);
+ assert.match(lane,/owner_incident_evidence_status:operationalIncidentsReadback\?'OWNER_SCOPED_READBACK':'UNAVAILABLE_NOT_ABSENCE'/);
+ assert.match(lane,/owner_shift_continuity_incidents:operationalIncidentsReadback\?\.shift_continuity_incidents/);
  assert.equal((lane.match(/readOwnerOperationalIncidentChatBriefing\(/g)||[]).length,1);
  assert.match(lane,/conversation_never_grants_execution_authority:true/);
  assert.match(lane,/external_actions_authorized:false/);

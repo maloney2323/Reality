@@ -226,10 +226,14 @@ export default async function handler(req,res){
   // Text never selects another intelligence pipeline. The only separate
   // transaction is an explicit authenticated UI command that changes a goal.
   const readOnlyTurn=goalCommand==null;
+  const workInstruction=!isProportionalReadOnlyChat({message:text});
+  // Qualify the existing signed work-intake environment BEFORE saving a
+  // consequential instruction. This is a precondition for admission, not a
+  // second cognition route or a grant of execution authority.
   // Conversation identity and storage are independent of worker configuration.
   // Explicit goal mutation retains every existing goal/authority gate.
   let isolated=null;
-  if(readOnlyTurn){
+  if(readOnlyTurn&&!workInstruction){
    isolated=resolvePrivateConversationDatabase(session);
   }else{
   // The isolated preview has the database's shared goal/user publication
@@ -330,7 +334,6 @@ export default async function handler(req,res){
   // explicit goal transactions. Context relevance changes reads, not cognition.
   stage='READ_ONLY_BOUNDED_CONTEXT';
   const recent=history.messages.filter(x=>x.request_id!==requestId).slice(-18);
-  const workInstruction=!isProportionalReadOnlyChat({message:text});
   const wantsContext=!readOnlyTurn||text.length>35||workInstruction||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|it|that|this|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text);
   const comprehensiveRead=needsRealityCapabilityInspection(text,recent);
   const evidenceBudgetMs=comprehensiveRead?12000:5000;

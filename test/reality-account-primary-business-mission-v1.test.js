@@ -47,7 +47,7 @@ test('Chat sees verified account mission as observation, not as an execution war
  assert.match(chat,/grants_execution_authority:false/);
  assert.match(chat,/installation_authorized:false/);
  assert.match(chat,/currentObservations:observations,reconciledOriginals/);
- assert.match(chat,/makeOwnerUniverseReadModel\(\{\s*observations:ownerCurrentUniverseObservations,reconciledOriginals/);
+ assert.match(chat,/makeOwnerUniverseReadModel\(\{\s*observations:ownerCurrentUniverseObservations,\s*reconciledOriginals/);
  assert.match(chat,/\.\.\.\(primaryMissionObservation\?\[primaryMissionObservation\]:\[\]\)/);
 });
 test('Chat restores saved permanent mission across logins and never silently saves its default proposal',()=>{
