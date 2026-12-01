@@ -220,6 +220,13 @@ export function assertAuthenticatedChatOrigin({origin,message,requestId,sourceRe
     t.packet_id!==p.packet_id||t.input_digest!==p.raw_content_digest||
     typed.packet_id!==p.packet_id||typed.source_digest!==p.raw_content_digest||
     projection_digest!=='sha256:'+hash(unsigned)||t.typed_intake_projection_digest!==projection_digest||
+    t.output_digest!=='sha256:'+hash(origin.fragments.map(x=>x.cleaned_text_digest))||
+    t.intake_observation_digest!=='sha256:'+hash(origin.intake_semantics)||
+    t.fragment_count!==origin.fragments.length||t.typed_clause_count!==typed.clause_count||
+    origin.fragments.some(f=>f.packet_id!==p.packet_id||
+      f.raw_text_digest!=='sha256:'+hash(message.slice(f.raw_span.start,f.raw_span.end))||
+      f.cleaned_text!==normalize(message.slice(f.raw_span.start,f.raw_span.end))||
+      f.cleaned_text_digest!=='sha256:'+hash(f.cleaned_text))||
     t.receipt_id!=='tr:'+hash({packet_id:p.packet_id,cleanerVersion:origin.cleaner_version,
      fragments:origin.fragments,intake:origin.intake_semantics,typed_digest:projection_digest}).slice(0,32))
   throw Error('CHAT_ORIGIN_INTEGRITY_MISMATCH');

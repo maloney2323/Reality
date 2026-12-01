@@ -55,6 +55,9 @@ export async function recordPrivateMessage(session,{conversationId,requestId,rol
   },...opts,
  });
  if(rows.length!==1||!validUuid(rows[0].id))throw Error('CHAT_WRITE_READBACK_FAILED');
+ if(rows[0].created_at&&(rows[0].user_id!==session.user_id||rows[0].conversation_id!==conversationId||
+   rows[0].request_id!==requestId||rows[0].role!==role||rows[0].content!==text||
+   !Number.isFinite(Date.parse(rows[0].created_at))))throw Error('CHAT_WRITE_READBACK_SOURCE_MISMATCH');
  return {source_ref:'supabase:reality_chat_messages:'+rows[0].id,...(rows[0].created_at?{created_at:rows[0].created_at}:{})};
 }
 

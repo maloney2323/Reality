@@ -6,7 +6,7 @@ import {
 import {inspectSignalIntegrity,createRawSignalPacket,cleanFragmentedSignal,assertFinalChatSignal,assertAuthenticatedChatOrigin} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {createHash} from 'node:crypto';
 import {trackConversationalDriftAccumulation} from './reality-conversation-drift-integrity-v0.1.js';
-import {createEvidenceWarrant} from './reality-evidence-warrant-v1.0.js';
+import {createEvidenceWarrant,verifyEvidenceWarrant} from './reality-evidence-warrant-v1.0.js';
 import { createUniversePostgresPersistence } from './reality-universe-postgres-persistence-v0.1.js';
 import { orderContinuityHistory } from './reality-continuous-reliability-v0.1.js';
 import { resolveReliabilityBenchmarkDb } from './reality-reliability-db-boundary-v0.1.js';
@@ -343,7 +343,10 @@ export async function recordPublishedConversationSignalLineage({
   payload:{event_type:'AUTHENTICATED_CONVERSATIONAL_SIGNAL_LINEAGE',request_id:requestId,
    user_source_ref:sourceRef,assistant_source_ref:assistantRef,input_signal:input,return_signal:output,
    final_publication_signal:finalSignal||null,
-   ...(diagnostic?{signal_discrepancy:diagnostic,signal_evidence_warrant:warrant}:{}),
+   ...(diagnostic?{signal_discrepancy:diagnostic,
+    // Keep exact warrant serialization: the existing hash commits to key order;
+    // PostgreSQL JSONB may reorder object keys on readback.
+    signal_evidence_warrant_json:warrant?JSON.stringify(warrant):null}:{}),
    knowledge_candidates:knowledgeCandidates,knowledge_candidate_coverage:'BOUNDED_TYPED_USER_SIGNAL_ONLY',
    inspection_kind:finalSignal?'PREPUBLICATION_SIGNAL_BOUND_TO_EXACT_SAVED_BYTES':'POST_PUBLICATION_EXACT_SAVED_BYTES_REINSPECTED',
    semantic_accuracy_verified:false,external_truth_verified:false,execution_authorized:false},
@@ -351,6 +354,9 @@ export async function recordPublishedConversationSignalLineage({
  await persistence.appendEvent(node);
  const after=await read();
  if(!after.some(e=>matches(e)&&e.lineage_hash===node.lineage_hash&&
+   (!warrant||(typeof e.payload.signal_evidence_warrant_json==='string'&&
+    verifyEvidenceWarrant(JSON.parse(e.payload.signal_evidence_warrant_json)).valid===true&&
+    JSON.parse(e.payload.signal_evidence_warrant_json).warrant_hash===warrant.warrant_hash))&&
    (!finalSignal||e.payload.final_publication_signal?.output?.transformation_receipt_id===finalSignal.output.transformation_receipt_id)))fail();
  return Object.freeze({status:'CONVERSATIONAL_LINEAGE_RECORDED',receipt_id:eventId,readback_verified:true,
   final_signal_bound_to_saved_exchange:Boolean(finalSignal),origin_lineage_verified:Boolean(origin),

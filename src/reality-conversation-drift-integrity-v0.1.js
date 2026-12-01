@@ -4,6 +4,7 @@
 // Never authorize external actions from conversational observations.
 import {createHash} from 'node:crypto';
 import {buildCleanerConversationContext} from './reality-cleaner-conversation-context-v0.1.js';
+import {assertAuthenticatedChatOrigin} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 const nonempty=x=>typeof x==='string'&&x.trim().length>0;
 const sha=x=>'sha256:'+createHash('sha256').update(JSON.stringify(x)).digest('hex');
 // Conversation drift is part of the Continuity Spine, not a new independent
@@ -281,6 +282,7 @@ export function inspectConversationDrift({
 // is a diagnostic projection, not a claim that any action was performed.
 export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answer,
  priorTurns=[],continuityRootId,sourceExposures=[],exposureCoverage='UNAVAILABLE'}={}){
+ assertAuthenticatedChatOrigin({origin,message:origin?.packet?.raw_content,requestId,sourceRef});
  const boundary='CHAT_COGNITION_TO_PUBLICATION';
  const packetId=origin.packet.packet_id;
  const bounded=priorTurns.filter(t=>t.role==='user'&&t.text.length<=6000).slice(-8);
@@ -331,7 +333,7 @@ export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answ
    evidence_refs:f.evidence_refs,source_text_digest:sha(f.clause.exact_source_text),
    state:'DISCREPANCY_DETECTED',assessment_basis:'BOUNDED_TEXTUAL_PROPOSAL_CANDIDATE',
    independently_adjudicated:false,actual_effect_verified:false,auto_repair_authorized:false,
-   untrusted_source_exposure:exposed.size?'CO_OCCURRING_EXPOSURE_NOT_CAUSATION':'NO_EXPOSURE_RECORDED_NOT_PROOF_OF_ABSENCE'};
+   untrusted_source_exposure:[...exposed.values()].some(x=>/UNTRUSTED|QUOTED|ATTRIBUTED|NOT_EXTERNAL_TRUTH|UNCLASSIFIED|UNKNOWN/i.test(x.source_kind))?'CO_OCCURRING_EXPOSURE_NOT_CAUSATION':'NO_EXPOSURE_RECORDED_NOT_PROOF_OF_ABSENCE'};
   return [occurrenceId,x];
  })).values()].slice(0,24);
  const covered=candidates.filter(c=>supported.has(c.clause_id));
@@ -346,6 +348,10 @@ export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answ
     clause_id:c.clause_id,kind:c.kind,reason:'UNASSESSED_CONSTRAINT_TYPE_OR_SCOPE',state:'INDETERMINATE_MISSING_EVIDENCE'})),
    candidate_count:candidates.length,checked_count:covered.length,findings_truncated:findings.length>24,
    history_user_turns_inspected:bounded.length,coverage_limited:true,no_findings_proves_no_drift:false},
+  constraint_assessments:candidates.slice(0,64).map(c=>({clause_id:c.clause_id,kind:c.kind,
+   state:items.some(f=>f.clause_id===c.clause_id)?'DISCREPANCY_DETECTED':'INDETERMINATE_MISSING_EVIDENCE',
+   reason:items.some(f=>f.clause_id===c.clause_id)?'BOUNDED_PROPOSAL_CANDIDATE':
+    supported.has(c.clause_id)?'NO_INDEPENDENT_PRESERVATION_PROOF':'UNASSESSED_CONSTRAINT_TYPE_OR_SCOPE'})),
   findings:items,source_exposures:[...exposed.values()].slice(0,128),
   source_exposure_coverage:exposed.size>128?'BOUNDED_EXPOSURE_SET_TRUNCATED':exposureCoverage,
   causal_influence_verified:false,actual_execution_receipt_verified:false,semantic_accuracy_verified:false,

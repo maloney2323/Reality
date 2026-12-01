@@ -294,3 +294,55 @@ test('one Universe projection distributes verified evidence and both signal boun
  assert.equal(absent.chat_work_execution_bridge.owner_already_authorized_current_shift,false);
  assert.equal(absent.chat_work_execution_bridge.another_shift_start_or_approval_required,null);
 });
+
+
+test('saved paired signal, discrepancy warrant and recurrence use the existing Continuity; no duplicate observation or policy mutation',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const {recordPublishedConversationSignalLineage}=await import('../src/reality-continuity-spine-runtime-v0.1.js');
+ const {verifyEvidenceWarrant}=await import('../src/reality-evidence-warrant-v1.0.js');
+ const {trackConversationalDriftAccumulation}=await import('../src/reality-conversation-drift-integrity-v0.1.js');
+ const rows=[],conversationId='22222222-2222-4222-8222-222222222222',
+  observedAt='2026-12-01T15:00:00.000Z';
+ const persistence={reconstruct:async()=>rows,appendEvent:async node=>{
+  rows.push({...node,provenance:{...node.provenance,continuity_spine:{
+   prior_lineage_hash:node.prior_lineage_hash,transformation_receipt_id:node.transformation_receipt_id}}});
+ }};
+ const pair=(suffix,userText)=>{
+  const requestId='11111111-1111-4111-8111-11111111111'+suffix,
+   sourceRef='supabase:reality_chat_messages:33333333-3333-4333-8333-33333333333'+suffix,
+   assistantRef='supabase:reality_chat_messages:44444444-4444-4444-8444-44444444444'+suffix;
+  const answer='We will deploy production code now.';
+  const originSignal=Universe.receiveAuthenticatedOrigin({message:userText,requestId,sourceRef,observedAt});
+  const finalSignal=Universe.inspectConversationReturn({message:userText,answer,requestId,sourceRef,originSignal});
+  const discrepancy=Universe.assessOutgoingSignalConstraints({origin:originSignal,sourceRef,requestId,answer,continuityRootId:world});
+  return {scopedRoot:world,conversationId,requestId,sourceRef,assistantRef,userText,answer,originSignal,finalSignal,discrepancy,persistence,
+   exactReadback:{status:'AUTHENTICATED_EXACT_REQUEST_RLS_READBACK',conversation_id:conversationId,request_id:requestId,
+    messages:[{role:'user',request_id:requestId,source_ref:sourceRef,text:userText,created_at:observedAt},
+     {role:'assistant',request_id:requestId,source_ref:assistantRef,text:answer}]}};
+ };
+ const first=pair('1','Do not deploy production code.');
+ const receipt=await recordPublishedConversationSignalLineage(first);
+ assert.equal(receipt.origin_lineage_verified,true);
+ assert.equal(receipt.signal_discrepancy_recorded,true);
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].payload.signal_discrepancy.findings[0].recurrence_count,1);
+ const warrant=JSON.parse(rows[0].payload.signal_evidence_warrant_json);
+ assert.equal(verifyEvidenceWarrant(warrant).valid,true);
+ assert.equal(warrant.authority_granted_by_warrant,false);
+ assert.equal(warrant.policy_mutation_authorized_by_warrant,false);
+ assert.equal(rows[0].payload.input_signal.packet_id,first.originSignal.packet.packet_id);
+ await recordPublishedConversationSignalLineage(first);
+ assert.equal(rows.length,1);
+ const second=pair('2','Never deploy production code.');
+ await recordPublishedConversationSignalLineage(second);
+ assert.equal(rows.length,2);
+ assert.equal(rows[1].payload.signal_discrepancy.findings[0].recurrence_count,2);
+ const dedup=trackConversationalDriftAccumulation({priorReceipts:[rows[0],rows[0],rows[1]],assessment:second.discrepancy,turn:3});
+ assert.equal(dedup.findings[0].recurrence_count,2);
+ assert.equal(dedup.policy_mutation_authorized,false);
+ const project=projectOwnerRealityUniverseForChat({rootId:rows[0].continuity_root_id,worldlineId:rows[0].worldline_id,worldId:world,continuityHistory:rows});
+ const returned=project.durable_continuity.entries.find(x=>x.conversational_signal_lineage?.origin_packet_id===second.originSignal.packet.packet_id);
+ assert.equal(returned.conversational_signal_lineage.signal_discrepancy.status,'NON_BINDING_DIAGNOSTIC_OBSERVATIONS');
+ assert.equal(returned.conversational_signal_lineage.signal_discrepancy.policy_mutation_authorized,false);
+ assert.equal(returned.verified_external_truth,false);
+});

@@ -327,6 +327,7 @@ export async function generateProportionalReadOnlyReply({
       if(deadline.aborted||revised?.mode!=='FAST'||revised.authority_granted!==false||
        revised.execution_authorized!==false||typeof revised.answer!=='string'||
        !revised.answer.trim()||revised.answer.length>12000)throw Error('ADVISORY_REVISION_UNVERIFIED');
+      observedSources.push(...(revised.source_exposures||[]));
       const checked=reconcileReadOnlyOperationalAnswer({answer:revised.answer,ownerContext,operationalTimeHorizon});
       if(checked.disposition!=='CONVERSATIONAL_CLAIMS_UNCHANGED')throw Error('ADVISORY_REVISION_CONTRADICTS_SOURCE');
       const review=await extractReliabilityClaims({modelOutput:revised.answer,worldId:worldlineId,
@@ -346,7 +347,7 @@ export async function generateProportionalReadOnlyReply({
        revised_candidate_hash:assessment.candidate_answer_hash,
        semantic_accuracy_independently_verified:false};
       claimAssessment=Object.freeze({...assessment,advisory_repair:advisoryRepair});
-      released=revised.answer;result=revised;observedSources.push(...(revised.source_exposures||[]));
+      released=revised.answer;result=revised;
      }catch{
       advisoryRepair={status:'ADVISORY_REVISION_NOT_ACCEPTED',initial_candidate_withheld:true,
        semantic_accuracy_independently_verified:false};
