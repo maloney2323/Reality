@@ -141,7 +141,12 @@ export function projectOwnerRealityUniverseForChat({
    independent_verifier_worker_run_id:x.independent_verifier_worker_run_id,
    signal_cleaner_transformation_receipt_id:x.signal_cleaner_transformation_receipt_id,
    learning_status:x.learning_status,policy_mutation_authorized:false,
-   capability_improvement_measured:false,execution_authorized:false});
+   capability_improvement_measured:false,execution_authorized:false,
+   ...(x.learning_chain_projection?.status==='LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT'&&
+     x.learning_chain_projection.learning_delta?.source_outcome_id===x.source_outcome_event_id&&
+     x.learning_chain_projection.execution_authorized===false&&x.learning_chain_projection.policy_mutation_authorized===false&&
+     x.learning_chain_projection.derived_delta_persisted===false&&x.learning_chain_projection.capability_improvement_measured===false?
+      {learning_chain_projection:x.learning_chain_projection}:{})});
  }));
  const snapshot=createUniverseSnapshot({
   worldId,continuityRootId:rootId,worldlineId,
