@@ -282,7 +282,10 @@ test('assessed operational output requires server-provided receipt before public
  const r=await generateProportionalReadOnlyReply({...props,recordClaimAssessment});
  assert.equal(r.answer,supported);assert.equal(r.output_claim_assessment.durable_continuity_receipt_verified,true);assert.equal(calls,1);
  const failed=await generateProportionalReadOnlyReply({...props,recordClaimAssessment:async()=>{throw Error('readback unavailable')}});
- assert.equal(failed.output_claim_assessment.durable_continuity_receipt_verified,false);assert.equal(JSON.stringify(failed).includes(supported),false);
+ assert.equal(failed.output_claim_assessment.durable_continuity_receipt_verified,false);
+ assert.ok(failed.answer.includes(supported));
+ assert.match(failed.answer,/output-audit receipt is unavailable/);
+ assert.equal(failed.execution_authorized,false);
  const ordinary=await generateProportionalReadOnlyReply({...args,runtime:async()=>({mode:'FAST',authority_granted:false,execution_authorized:false,answer:'Hello!'}),recordClaimAssessment});
  assert.equal(ordinary.answer,'Hello!');assert.equal(calls,1);
 });
@@ -453,4 +456,27 @@ test('explanatory mixed draft may be revised once, but an unassessed operational
   assert.doesNotMatch(result.answer,/supplier credited/);
   assert.equal(result.execution_authorized,false);
  }
+});
+
+
+test('owner comprehensive Universe assessment remains cognition despite pending intake and unavailable audit',async()=>{
+ const message="Reality, take a comprehensive look at your own world and everything you know about me, our business, our previous work, our current situation, and our future objectives.\n\nTell me what we have accomplished, what we have learned, what is currently happening, what remains unfinished, and what you believe our most valuable next move is and why.\n\nIdentify your existing capabilities and intelligence that could help accomplish our objectives. Determine which capabilities are available, which need to be connected or activated, and which are genuinely missing.\n\nLook for contradictions, outdated information, previous mistakes, unresolved problems, missed opportunities, and anything that may have caused us to drift from our original objectives.\n\nConsider alternative future outcomes, their potential consequences, and what you would recommend based on everything you know.\n\nDistinguish independently verified facts from assumptions and predictions. Think freely, use your existing intelligence, and give me your own assessment rather than simply repeating previous conversations.\n\nDo not modify anything or initiate external actions. I want to understand how intelligently you can assess our world.";
+ const shift={owner_shift_authorization_recorded:true,shift_start_command_already_satisfied:true,shift_status:'AWAITING_EXACT_ORIGINAL_WORK',active_owner_shift_id:'ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce'};
+ const currentWorkHandoff={status:'PENDING',request_id:request,source_ref:source,shift_id:null,execution_authorized_by_chat:false,installation_authorized:false,production_changed:false};
+ const horizon={past:{independent_original_settlements:[]},present:{obligations:[]},future:{next_action_is_not_execution_authority:true}};
+ const fact='The shift status is AWAITING_EXACT_ORIGINAL_WORK.';
+ const answer=fact+' My recommendation is to test existing Chat connections before expanding architecture. If evidence is incomplete, compare alternative futures.';
+ assert.equal(isProportionalReadOnlyChat({message}),true);
+ const {requiresSourceRenderedOperationalReply}=await import('../src/reality-final-chat-publication-proof-v0.1.js');
+ assert.equal(requiresSourceRenderedOperationalReply(message),false);
+ const run=async({draft,claims=[],operational=false})=>generateProportionalReadOnlyReply({...args,message,currentWorkHandoff,operationalTimeHorizon:horizon,ownerContext:{currently_authorized_shift:shift},
+ runtime:async p=>{assert.equal(p.systemContext.current_authenticated_work_handoff,null);assert.equal(p.systemContext.operational_time_horizon,horizon);assert(p.systemContext.operational_assertion_reference_facts.some(f=>f.key==='shift.shift_status'));return {mode:'FAST',authority_granted:false,execution_authorized:false,answer:draft}},
+ fetchImpl:async()=>({ok:true,json:async()=>({id:'resp_fixture',output_text:JSON.stringify({claims,actions:[],operational,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}})})}),
+ recordClaimAssessment:async()=>{throw Error('secondary audit unavailable')}});
+ const safe=await run({draft:answer,claims:[{key:'shift.shift_status',value:shift.shift_status,quote:fact,assertion:'AFFIRMED'}],operational:true});
+ assert.ok(safe.answer.includes(answer));assert.doesNotMatch(safe.answer,/worker has not claimed|work inbox/);assert.equal(safe.execution_authorized,false);assert.equal(safe.output_claim_assessment.durable_continuity_receipt_verified,false);
+ const analysis='I recommend comparing possible futures against actual evidence before making changes.';
+ const advice=await run({draft:analysis});assert.equal(advice.answer,analysis);assert.equal(advice.execution_authorized,false);
+ const falseClaim='The supplier credited our account yesterday.';
+ const bad=await run({draft:falseClaim,claims:[{key:'unknown_credit',value:true,quote:falseClaim,assertion:'AFFIRMED'}],operational:true});assert.doesNotMatch(bad.answer,/supplier credited|worker has not claimed/);assert.equal(bad.execution_authorized,false);
 });

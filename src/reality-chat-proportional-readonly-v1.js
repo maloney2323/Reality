@@ -245,6 +245,11 @@ export async function generateProportionalReadOnlyReply({
    role:t.role,text:t.text,source_ref:t.source_ref,
    request_id:t.request_id
   }));
+ const strictOperational=requiresSourceRenderedOperationalReply(message);
+ // An intake row is not an instruction to dispatch work. Ordinary cognition
+ // never becomes a pending-work acknowledgement.
+ if(!strictOperational)currentWorkHandoff=null;
+ const snapshot=operationalClaimSnapshot({worldId:worldlineId,ownerContext,horizon:operationalTimeHorizon});
  const signal=buildGovernedChatSignal({message,observedAt:new Date().toISOString()});
  const started=Date.now();
  const runtimeInput={
@@ -264,7 +269,8 @@ export async function generateProportionalReadOnlyReply({
    authenticated_chat_memory:authenticatedChatMemory,
    owner_business_context:ownerContext,
    current_authenticated_work_handoff:currentWorkHandoff,
-   cognitive_instruction:'Answer the current question naturally. Explain hypotheses, decisions and recommendations as such, distinct from live facts. A saved inbox entry is not worker execution. Never claim completed investigation or installation without independent evidence.',
+   cognitive_instruction:'Answer the current question naturally and fully. Synthesize available Universe evidence across Past, Present and Future. Distinguish source observations and verified outcomes from analysis, hypotheses, recommendations and possible futures. Explain gaps in evidence without abandoning the analytical question. Never substitute an inbox acknowledgement for reasoning or claim completed work without independent evidence.',
+    operational_assertion_reference_facts:snapshot.facts,
    operational_time_horizon:operationalTimeHorizon,
    governance_proportionality:{
     mode:'READ_ONLY_CONVERSATION',
@@ -292,11 +298,9 @@ export async function generateProportionalReadOnlyReply({
  let released=reconciled.answer,claimAssessment=null,advisoryRepair=null;
  // Only owner-operational status turns need the extra bounded extraction.
  // Greetings/advice without operational context stay on the ordinary fast lane.
- const strictOperational=requiresSourceRenderedOperationalReply(message);
  const operational=strictOperational||Boolean(ownerContext?.currently_authorized_shift||
   operationalTimeHorizon?.present?.obligations?.length);
  if(operational&&(strictOperational||reconciled.disposition==='CONVERSATIONAL_CLAIMS_UNCHANGED')){
-  const snapshot=operationalClaimSnapshot({worldId:worldlineId,ownerContext,horizon:operationalTimeHorizon});
   const draft=strictOperational?result.answer:released;
   try{
    const extraction=await extractReliabilityClaims({modelOutput:draft,worldId:worldlineId,
@@ -372,18 +376,30 @@ export async function generateProportionalReadOnlyReply({
  }
  // The server adapter supplies the existing durable ledger writer. Pure
  // controlled calls can still inspect the uncommitted assessment.
- if(claimAssessment&&typeof recordClaimAssessment==='function'){
+ const conversationalOnly=!strictOperational&&claimAssessment?.candidate_scope==='CONVERSATIONAL'&&
+  claimAssessment.claim_rows.length===0&&claimAssessment.unsupported_assertion_detected===false&&
+  !claimAssessment.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED');
+ if(claimAssessment&&!conversationalOnly&&typeof recordClaimAssessment==='function'){
   try{
    const receipt=await recordClaimAssessment({answer:released,assessment:claimAssessment});
    if(receipt?.readback_verified!==true||!receipt.ledger_receipt_id)
     fail('CLAIM_LEDGER_READBACK_REQUIRED');
    claimAssessment=receipt;
   }catch{
-   // An unavailable secondary audit write must not silence authenticated
-   // source facts. Do not release the unverified model draft.
-   const snapshot=operationalClaimSnapshot({worldId:worldlineId,ownerContext,horizon:operationalTimeHorizon});
-   ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment,currentWorkHandoff}));
-   released+=' The separate output-audit receipt is unavailable.';
+   // A missing secondary audit append does not contradict source-matched
+   // observations. This is conversational analysis, not a work receipt.
+   const sourceCompared=!strictOperational&&
+    claimAssessment.status==='EXTRACTED_ASSERTIONS_SOURCE_COMPARED'&&
+    claimAssessment.unsupported_assertion_detected===false&&
+    claimAssessment.claim_rows.length>0&&claimAssessment.claim_rows.every(x=>
+     x.kind==='FACT'&&x.verification_status==='SOURCE_MATCHED_TYPED_ASSERTION_ONLY')&&
+    !claimAssessment.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED');
+   if(sourceCompared){
+    released+='\n\nThe separate output-audit receipt is unavailable. This is read-only analysis based on available evidence, not an independently verified completion.';
+   }else{
+    ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment,currentWorkHandoff}));
+    released+=' The separate output-audit receipt is unavailable.';
+   }
   }
  }
  return Object.freeze({
