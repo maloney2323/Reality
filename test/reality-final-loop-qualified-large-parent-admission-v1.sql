@@ -91,6 +91,17 @@ UPDATE reality_internal.governed_worker_release_approvals_v1 SET request_id=fid(
  'admission_ci_run_id',3,'independent_admission_ci_verified',true);
 \ir ../sql/reality-final-loop-source-admission-release-scope-v1.sql
 \ir ../sql/reality-final-loop-source-admission-claim-v1.sql
+-- Test-only observation doubles for the existing reservation and parent
+-- reconciliation adapters. Their actual implementations are exercised in
+-- the separate provider-reservation fixture; this fixture proves composition
+-- with the same source-admission broker and its signed trigger.
+CREATE TABLE reality_internal.fixture_wake_reconciliation_calls(kind text,identity uuid);
+CREATE FUNCTION reality_internal.reconcile_terminal_provider_reservation_v1(p_run_id uuid)
+ RETURNS integer LANGUAGE plpgsql AS $BEGIN INSERT INTO reality_internal.fixture_wake_reconciliation_calls VALUES('TERMINAL',p_run_id); RETURN 0; END$;
+CREATE FUNCTION reality_internal.reconcile_expired_provider_worker_v1(p_lease_id uuid,p_claimed_at timestamptz,p_expires_at timestamptz,p_released_at timestamptz)
+ RETURNS integer LANGUAGE plpgsql AS $BEGIN INSERT INTO reality_internal.fixture_wake_reconciliation_calls VALUES('EXPIRED_LEASE',p_lease_id); RETURN 0; END$;
+CREATE FUNCTION reality_internal.try_staged_parent_integration_recovery_v1(p_shift_id uuid,p_successor_claim_id uuid)
+ RETURNS boolean LANGUAGE plpgsql AS $BEGIN INSERT INTO reality_internal.fixture_wake_reconciliation_calls VALUES('PARENT',p_successor_claim_id); RETURN false; END$;
 \ir ../sql/reality-final-loop-source-admission-broker-v1.sql
 CREATE SCHEMA auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
@@ -99,7 +110,7 @@ CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT jsonb_
 CREATE TRIGGER fixture_existing_alias_observed AFTER UPDATE OF provider_alias_observed_at ON reality_internal.governed_worker_release_approvals_v1
  FOR EACH ROW WHEN (OLD.provider_alias_observed_at IS NULL AND NEW.provider_alias_observed_at IS NOT NULL)
  EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
-CREATE TRIGGER fixture_existing_lease_release AFTER UPDATE OF released_at ON reality_internal.governed_preview_shift_worker_leases_v1
+CREATE TRIGGER fixture_existing_lease_release AFTER UPDATE OF released_at,claim_id ON reality_internal.governed_preview_shift_worker_leases_v1
  FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
 GRANT SELECT ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 GRANT UPDATE ON reality_internal.governed_worker_release_approvals_v1 TO service_role;
@@ -198,6 +209,11 @@ DO $$DECLARE x record;BEGIN
  IF reality_internal.notify_final_loop_governed_trigger_v1(fid(1)) IS NOT NULL
  OR (SELECT count(*) FROM net.fake_requests)<>1 THEN RAISE EXCEPTION 'SOURCE_ADMISSION_DUPLICATE_TRANSPORT';END IF;
 END$$;
+DO $BEGIN
+ IF (SELECT count(*) FROM reality_internal.fixture_wake_reconciliation_calls WHERE kind='TERMINAL' AND identity=fid(4))<>1
+ OR (SELECT count(*) FROM reality_internal.fixture_wake_reconciliation_calls WHERE kind='PARENT' AND identity IS NULL)<>1
+ THEN RAISE EXCEPTION 'COMBINED_LEASE_RELEASE_RECONCILIATION_LOST';END IF;
+END$;
 -- Start the fixture receiver after the broker's persisted queue time.
 UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=null,claimed_at=clock_timestamp(),lease_expires_at=clock_timestamp()+interval '2 minutes' WHERE claim_id=fid(5);
 UPDATE reality_internal.signed_worker_actual_runs_v1 SET started_at=clock_timestamp() WHERE run_id=fid(4);
@@ -340,3 +356,18 @@ UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at=clock_tim
 SET ROLE service_role;
 DO $$BEGIN IF reality_internal.final_loop_pr_review_acceptance_digest_v1(fid(7)) IS NOT NULL THEN RAISE EXCEPTION 'EXPIRED_SHIFT_GOAL_BYPASS';END IF;END$$;
 RESET ROLE;
+
+-- The same final broker must retain failed-worker reservation reconciliation
+-- and old-lease identity after the source event has been consumed.
+ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN worker_stage text;
+CREATE TRIGGER fixture_terminal_worker AFTER UPDATE OF status ON reality_internal.signed_worker_actual_runs_v1
+ FOR EACH ROW WHEN (OLD.status='STARTED' AND NEW.status IN ('COMPLETED','FAILED'))
+ EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='FAILED',finished_at=clock_timestamp() WHERE run_id=fid(4);
+UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET claim_id=fid(12) WHERE claim_id=fid(5);
+DO $$BEGIN
+ IF (SELECT count(*) FROM reality_internal.fixture_wake_reconciliation_calls WHERE kind='TERMINAL' AND identity=fid(4))<>2
+ OR (SELECT count(*) FROM reality_internal.fixture_wake_reconciliation_calls WHERE kind='EXPIRED_LEASE' AND identity=fid(5))<>1
+ OR (SELECT count(*) FROM net.fake_requests)<>1
+ THEN RAISE EXCEPTION 'COMBINED_WAKE_RECOVERY_OR_REPLAY_REGRESSION';END IF;
+END$$;
