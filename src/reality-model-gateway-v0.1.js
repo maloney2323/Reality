@@ -311,6 +311,17 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
     throw error;
   }
 
+  const exposures=new Map();
+  const observeSource=(ref,kind)=>{
+   if(typeof ref==='string'&&ref.length>0&&ref.length<=1000&&typeof kind==='string'&&kind.length<=120)
+    exposures.set(kind+'|'+ref,{source_ref:ref,source_kind:kind});
+  };
+  if(!hostedResearch){
+   for(const x of input.system_context.universe_access?.manifest||input.system_context.universe_context_entries||[])
+    observeSource(x.source_ref,x.source_kind||'UNCLASSIFIED_UNIVERSE_SOURCE');
+   for(const x of input.system_context.conversation_continuity?.recent_exchanges||[])
+    observeSource(x.source_ref,'AUTHENTICATED_HISTORY_NOT_EXTERNAL_TRUTH');
+  }
   const resolvedHandles=new Set(),seenCallIds=new Set();
   let historySearchUsed=false,evidenceReads=0,evidenceChars=0;
   let evidenceInput=payload.input;
@@ -343,6 +354,10 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
       records:[],execution_authorized:false,installation_authorized:false})};
     evidenceChars=maxEvidenceChars;
    }else evidenceChars+=outputChars;
+   for(const x of JSON.parse(result.output).records||[]){
+    if(x.record)observeSource(x.record.source_ref,x.record.source_kind||'UNCLASSIFIED_UNIVERSE_SOURCE');
+    else if(x.status==='EXACT_HISTORICAL_TEXT')observeSource(x.source_ref,'AUTHENTICATED_HISTORY_NOT_EXTERNAL_TRUTH');
+   }
    evidenceInput=[...evidenceInput,...body.output,result];
    const moreReads=evidenceReads<maxEvidenceReads&&evidenceChars<maxEvidenceChars;
    const next=await fetchImpl('https://api.openai.com/v1/responses',{
@@ -411,6 +426,7 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
    throw new Error('PUBLIC_WEB_RESEARCH_NOT_VERIFIED');
   const searched=(body.output||[]).some(x=>x?.type==='web_search_call'&&x?.status==='completed');
   const sources=(publicResearchEnabled===true||publicResearchAvailable===true)&&searched?extractWebSourceLinks(body):[];
+  for(const x of sources)observeSource(x.url,'PUBLIC_PROVIDER_CITATION_UNTRUSTED');
   const candidateSignal=Universe.inspectSignal({message:rawAnswer,source:'MODEL_RESPONSE',
    sourceRef:completedBody.id||null,parentPacketId:governedSignal.packet.packet_id});
   const release=releaseCurrentTurnAnswer({
@@ -426,6 +442,8 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
     model,
     response_id: completedBody.id || null,
     continued_from_output_limit:continuedFromTruncation,
+    source_exposures:[...exposures.values()].slice(0,128),
+    source_exposure_coverage:exposures.size>128?'BOUNDED_EXPOSURE_SET_TRUNCATED':'VISIBLE_CONTEXT_AND_RETURNED_SOURCE_REFS_ONLY',
     universe_handle_access:handles?{scope:'CURRENT_SERVER_PROJECTED_WINDOW_ONLY',available:handles.size,resolved:resolvedHandles.size,read_only:true}:null,
     universe_history_access:memoryAvailable?{scope:'AUTHENTICATED_CURRENT_CONVERSATION_HISTORY_ONLY',available:memory.length,search_used:historySearchUsed,read_only:true}:null,
     universe_read_session:readTools.length?{read_operations:evidenceReads,max_read_operations:maxEvidenceReads,

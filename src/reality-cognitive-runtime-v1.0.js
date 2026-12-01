@@ -128,6 +128,7 @@ export async function runRealityCognitiveRuntime({
       universe_handle_access:result.universe_handle_access||null,
       universe_history_access:result.universe_history_access||null,
       universe_read_session:result.universe_read_session||null,
+      source_exposures:result.source_exposures||[],source_exposure_coverage:result.source_exposure_coverage||'UNAVAILABLE',
       research_readback:result.research_readback||null,
       materiality: result.materiality,
       lanes: [],

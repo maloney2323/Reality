@@ -7,6 +7,7 @@ import {buildRealityCapabilityOperatingContext} from './reality-capability-opera
 import {orderContinuityHistory} from './reality-continuous-reliability-v0.1.js';
 import {projectAuthoritativeUserGoals} from './reality-authoritative-user-goal-ledger-v0.1.js';
 import {buildGovernedChatSignal,buildAuthenticatedChatOrigin,assertAuthenticatedChatOrigin,inspectSignalIntegrity,inspectFinalChatSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {assessOutgoingSignalConstraints} from './reality-conversation-drift-integrity-v0.1.js';
 import {recordPublishedConversationSignalLineage} from './reality-continuity-spine-runtime-v0.1.js';
 import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapability,
  planCategorizedContinuityRecovery,selectRegisteredSignedEventCapability,
@@ -281,7 +282,7 @@ export const Universe=freeze({
  projectClaimSnapshot:projectUniverseClaimSnapshot,projectConversationGoalContext,projectOwnerConversationContext,
  // Same existing cleaner, both directions. Not a new engine or proof source.
  receiveSignal:buildGovernedChatSignal,receiveAuthenticatedOrigin:buildAuthenticatedChatOrigin,
- assertAuthenticatedOrigin:assertAuthenticatedChatOrigin,
+ assertAuthenticatedOrigin:assertAuthenticatedChatOrigin,assessOutgoingSignalConstraints,
  inspectSignal:inspectSignalIntegrity,inspectConversationReturn:inspectFinalChatSignal,
  projectFinalLoopOperationalIntelligence,projectOwnerScopedFinalLoopObservations,
  projectFinalLoopProviderReviewTransition,

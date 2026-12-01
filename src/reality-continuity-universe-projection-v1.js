@@ -103,6 +103,15 @@ export function projectCanonicalContinuityIntoUniverse({
      assistant_source_ref:event.payload.assistant_source_ref,
      input_digest:event.payload.input_signal?.raw_content_digest,
      return_digest:event.payload.return_signal?.raw_content_digest,
+     origin_packet_id:event.payload.final_publication_signal?.origin_packet_id||null,
+     signal_discrepancy:event.payload.signal_discrepancy?.schema==='reality-signal-discrepancy-v1'&&
+      event.payload.signal_discrepancy.policy_mutation_authorized===false?{
+      state:event.payload.signal_discrepancy.state,coverage:event.payload.signal_discrepancy.coverage,
+      findings:(event.payload.signal_discrepancy.findings||[]).slice(0,24).map(f=>({
+       occurrence_id:f.occurrence_id,origin_constraint_type:f.origin_constraint_type,
+       boundary_transition:f.boundary_transition,classification:f.classification,recurrence_count:f.recurrence_count,
+       independently_adjudicated:false,policy_mutation_authorized:false})),
+      status:'NON_BINDING_DIAGNOSTIC_OBSERVATIONS',execution_authorized:false,policy_mutation_authorized:false}:null,
      semantic_accuracy_verified:false,
      knowledge_candidates:Array.isArray(event.payload.knowledge_candidates)?
       event.payload.knowledge_candidates.slice(0,16).filter(c=>c?.source_ref===event.payload.user_source_ref&&

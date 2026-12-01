@@ -269,6 +269,7 @@ export async function generateProportionalReadOnlyReply({
   publicResearchAvailable:publicResearchAvailable===true
  };
  let result=await runtime(runtimeInput);
+ const observedSources=[...(result?.source_exposures||[])];
  if(result?.mode!=='FAST'||result?.authority_granted!==false||
     result?.execution_authorized!==false||
     typeof result.answer!=='string'||!result.answer.trim()||
@@ -345,7 +346,7 @@ export async function generateProportionalReadOnlyReply({
        revised_candidate_hash:assessment.candidate_answer_hash,
        semantic_accuracy_independently_verified:false};
       claimAssessment=Object.freeze({...assessment,advisory_repair:advisoryRepair});
-      released=revised.answer;result=revised;
+      released=revised.answer;result=revised;observedSources.push(...(revised.source_exposures||[]));
      }catch{
       advisoryRepair={status:'ADVISORY_REVISION_NOT_ACCEPTED',initial_candidate_withheld:true,
        semantic_accuracy_independently_verified:false};
@@ -393,8 +394,12 @@ export async function generateProportionalReadOnlyReply({
    }
   }
  }
+ const signalDiscrepancy=Universe.assessOutgoingSignalConstraints({origin:signal,sourceRef,requestId,
+  answer:released,priorTurns:prior,continuityRootId:worldlineId,sourceExposures:observedSources,
+  exposureCoverage:result.source_exposure_coverage||'UNAVAILABLE'});
  return Object.freeze({
   status:'READ_ONLY_AUTHENTICATED_MODEL_REPLY_PREPARED',
+  signal_discrepancy:signalDiscrepancy,
   answer:released,
   signal_integrity:{input:{packet_id:signal.packet.packet_id,
    transformation_receipt_id:signal.transformation_receipt.receipt_id,
