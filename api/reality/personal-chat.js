@@ -313,7 +313,6 @@ export default async function handler(req,res){
   const wantsContext=!readOnlyTurn||text.length>35||workInstruction||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|it|that|this|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text);
   const comprehensiveRead=needsRealityCapabilityInspection(text,recent);
   const evidenceBudgetMs=comprehensiveRead?12000:5000;
-  const wantsWorkerHealth=/(?:\bwatchdog\b|\bauto[ -]?wake\b|\bwake(?:up)?\s+(?:status|health|failure|trigger)\b|\bworker\s+(?:health|status|wake|failed)\b)/i.test(text);
   const contextStarted=Date.now();
   const contextReaders=[
    {id:'registered_capabilities',read:()=>readOwnerRegisteredCapabilities({session,db:isolated}),
@@ -361,9 +360,8 @@ export default async function handler(req,res){
    // failure may not prevent Chat from replying or become zero scheduled work.
    {id:'weekly_workload',read:()=>readVerifiedWeeklyWorkloadForChat({
       session,message:text}),validate:Array.isArray,fallback:[]},
-   {id:'worker_wake',read:()=>wantsWorkerHealth?
-     readVerifiedIndependentWorkerForChat({
-      session,message:text,db:isolated}):[],
+   {id:'worker_wake',read:()=>readVerifiedIndependentWorkerForChat({
+      session,message:text,db:isolated}),
      validate:Array.isArray,fallback:[]},
    {id:'workforce',read:()=>readVerifiedRealityCompanyWorkforceForChat({
       session,message:text,db:isolated}),validate:Array.isArray,fallback:[]},

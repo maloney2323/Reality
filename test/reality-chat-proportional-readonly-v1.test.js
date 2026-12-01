@@ -181,7 +181,9 @@ test('read-only HTTP publication preserves exact saved turn while consequential 
  assert.equal((api.match(/readPrivateChatRequest\(session,\{\s*conversationId,requestId:targetRequestId\}\)/g)||[]).length,2);
  assert.equal((api.match(/if\(!validUuid\(targetRequestId\)\)fail\('CHAT_REQUEST_ID_INVALID',400\)/g)||[]).length,2);
  assert.match(api,/external_actions_authorized:false/);
- assert.match(api,/wantsWorkerHealth\?/);
+ assert.equal((api.match(/id:'worker_wake'/g)||[]).length,1);
+ assert.match(api,/id:'worker_wake',read:\(\)=>readVerifiedIndependentWorkerForChat/);
+ assert.doesNotMatch(api,/const wantsWorkerHealth=/);
  assert.match(helper,/runRealityCognitiveRuntime/);
  assert.match(model,/PROPORTIONAL INTELLIGENCE GOVERNANCE CONTRACT/);
  assert.match(sql,/ORDER BY d\.runid DESC LIMIT 1/);

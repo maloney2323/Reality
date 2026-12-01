@@ -189,8 +189,13 @@ test('release explanation separates verified delivery from completion and preser
  assert.match(followup,/prompt.value=/);
  assert.doesNotMatch(followup,/fetch\(|\.click\(|request\(/);
  const chat=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
- assert.match(chat,/id:'worker_observation',read:\(\)=>readVerifiedIndependentWorkerForChat/);
- assert.match(chat,/ctx.values.worker_observation\|\|\[\]/);
+ assert.match(chat,/id:'worker_wake',read:\(\)=>readVerifiedIndependentWorkerForChat/);
+ assert.match(chat,/employee_shift:employeeShiftObservations,worker_wake:workerWakeObservations/);
+ assert.match(chat,/\.\.\.workerWakeObservations/);
+ const reader=readFileSync(new URL('../src/reality-independent-worker-chat-context-v1.js',import.meta.url),'utf8');
+ assert.match(reader,/if\(!relevant\(message\)\|\|env\.VERCEL_ENV!=='preview'/);
+ assert.match(reader,/db\.url!==session\?\.config\?\.url/);
+ assert.match(reader,/execution_authorized_by_read!==false/);
 });
 
 
