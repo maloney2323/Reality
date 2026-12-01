@@ -810,8 +810,9 @@ test('signed checkpoint acknowledges only independently rebounded event subscrip
 test('effect-capable Final Loop cannot bypass shared Continuity or reuse stale ingress between executors',()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  assert.match(worker,/if\(finalLoopEffectsRequested&&!strictContinuityCycle\)\s*throw Error\('FINAL_LOOP_EFFECTS_REQUIRE_SHARED_CONTINUITY_FENCE'\)/);
- const helper=worker.slice(worker.indexOf('const requireFreshFinalLoopContinuity=async()=>'),worker.indexOf('// Existing signed worker performs ONLY independent readback before choosing'));
- assert.match(helper,/reality_read_current_shift_execution_graph_v1/);
+ const helper=worker.slice(worker.indexOf('const requireFreshFinalLoopContinuity=async(scopedGraph=null)=>'),worker.indexOf('// Existing signed worker performs ONLY independent readback before choosing'));
+ assert.match(helper,/scopedGraph\?\?await shiftRpc\(db,'reality_read_current_shift_execution_graph_v1'/);
+ assert.match(helper,/expectedShiftId:wakeReceipt\.shift_id/);
  assert.match(helper,/await inspectFinalLoopOnExistingSignedWorker/);
  assert.match(helper,/guard\.continuity_root_id!==prior\?\.continuity_root_id/);
  assert.match(helper,/fresh\.revision<prior\.revision/);

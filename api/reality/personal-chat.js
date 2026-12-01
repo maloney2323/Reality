@@ -292,30 +292,6 @@ export default async function handler(req,res){
    x.active_owner_shift_id===x.source_ref.slice('reality:employee-shift:'.length));
    return ownerShiftFacts.length===1?ownerShiftFacts[0]:null;
   };
-  const readScopedUniverseReturn=(ownerTime,verifiedOwnerShift)=>{
-   const feedback=ownerTime?.final_loop_universe_feedback;
-   return feedback?.status===
-     'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
-   (process.env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
-    (ownerTime?.final_loop_shared_continuity_guard?.status==='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'&&
-     feedback.shared_continuity_guard_crosschecked===true))&&
-   feedback.owner_id===session.user_id&&
-   verifiedOwnerShift!==null&&
-   feedback.shift_id===verifiedOwnerShift?.active_owner_shift_id&&
-   feedback.read_only===true&&feedback.execution_authorized===false&&
-   feedback.original_job_completed===false&&
-   feedback.future_is_not_execution_authority===true&&
-   Array.isArray(feedback.observations)&&
-   feedback.observations.length<=24&&
-   feedback.observations.every(x=>
-    x?.execution_authorized===false&&
-    x.installation_authorized===false&&
-    x.production_changed===false&&
-    ['CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
-     'CANONICAL_SIGNED_FINAL_LOOP_UNFINISHED_READBACK'].includes(
-      x.source_kind))?
-   feedback.observations:[];
-  };
   const interfaceSpine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id});
   const universe=createUniverseInterface({rootId:interfaceSpine.continuity_root_id,
    worldlineId:interfaceSpine.worldline_id,worldId:scopedRoot});
@@ -514,7 +490,11 @@ export default async function handler(req,res){
   }):null;
   const ownerTime=optionalContext.values.final_loop_universe;
   const feedback=ownerTime?.final_loop_universe_feedback;
-  const finalLoopUniverseObservations=readScopedUniverseReturn(ownerTime,verifiedOwnerShift);
+  const finalLoopUniverseObservations=Universe.projectOwnerScopedFinalLoopObservations({
+   ownerId:session.user_id,shiftId:verifiedOwnerShift?.active_owner_shift_id,
+   time:ownerTime,
+   requireSharedGuard:process.env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED==='true'
+  });
   const ownerCurrentUniverseObservations=wantsContext?[
    ...projectOwnerCapabilityRegistry(optionalContext.values.registered_capabilities),
    ...projectUniverseAdmissionObservations(optionalContext.values.final_loop_universe?.universe_admission_inventory,session.user_id),

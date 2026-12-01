@@ -145,11 +145,57 @@ function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
  return freeze({status:'SOURCE_SCOPED_UNIVERSE_EXPERIENCE_READ_ONLY',verified_source_experiences:scoped.verified_experiences,
   execution_authorized:false,capability_improvement_measured:false});
 }
+// Reuse the existing outcome/experience projection and executive intelligence.
+ // Both the owner and signed worker receive one result from the same evidence.
+ // No independent provider call, storage, dispatch or authority is introduced.
+function projectFinalLoopOperationalIntelligence({canonicalView,parentOutcomes,
+ recoveryGuidance=null,sharedContinuityGuard=null}={}){
+ const feedback=projectFinalLoopUniverseFeedback({canonicalView,parentOutcomes,
+  recoveryGuidance,sharedContinuityGuard});
+ const executive=feedback.status==='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
+  feedback.shared_continuity_guard_crosschecked===true?
+  projectRealityFinalLoopExecutiveBrief({timeHorizon:canonicalView.time_horizon,
+   sharedContinuityGuard,universeFeedback:feedback}):null;
+ return freeze({feedback,executive});
+}
+ // Distribute only the already authenticated owner/shift feedback. When a
+ // current shared guard is required, match the actual root/head/revision,
+ // not just the presence of a status label.
+function projectOwnerScopedFinalLoopObservations({ownerId,shiftId,time:ownerTime,
+ requireSharedGuard=false}={}){
+ const f=ownerTime?.final_loop_universe_feedback;
+ const g=ownerTime?.final_loop_shared_continuity_guard;
+ if(!UUID.test(ownerId||'')||!UUID.test(shiftId||'')||
+  ownerTime?.status!=='REALITY_OWNER_TIME_HORIZON_READ_ONLY'||
+  ownerTime.owner_id!==ownerId||ownerTime.owner_scope_verified!==true||
+  ownerTime.read_only!==true||ownerTime.approved_new_work_by_read!==false||
+  f?.status!=='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'||
+  f.owner_id!==ownerId||f.shift_id!==shiftId||
+  f.read_only!==true||f.execution_authorized!==false||
+  f.original_job_completed!==false||f.future_is_not_execution_authority!==true||
+  !Array.isArray(f.observations)||f.observations.length>24||
+  f.observations.some(x=>x?.execution_authorized!==false||
+   x.installation_authorized!==false||x.production_changed!==false||
+   !['CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
+     'CANONICAL_SIGNED_FINAL_LOOP_UNFINISHED_READBACK'].includes(x.source_kind)))
+  return freeze([]);
+ if((requireSharedGuard||f.shared_continuity_guard_crosschecked===true)&&
+  (f.shared_continuity_guard_crosschecked!==true||
+   g?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+   g.owner_id!==ownerId||g.shift_id!==shiftId||
+   g.continuity_root_id!==f.continuity_root_id||
+   g.continuity_head_sha256!==f.continuity_head_sha256||g.revision!==f.revision||
+   g.read_only!==true||g.execution_authorized!==false||
+   g.original_job_completed!==false||g.transition_committed!==false))
+  return freeze([]);
+ return freeze([...f.observations]);
+}
 export const Universe=freeze({
  // The gateway receives Reality's foundation-owned capability description;
  // this does not prove runtime readiness or grant operational authority.
  modelCapabilityContext:buildRealityCapabilityOperatingContext,
  projectClaimSnapshot:projectUniverseClaimSnapshot,
+ projectFinalLoopOperationalIntelligence,projectOwnerScopedFinalLoopObservations,
  projectFinalLoopProviderReviewTransition,
  projectEmployeeSourceExperience,
  boundedRegisteredCapabilityCheckpoint,selectClaimedEvidenceCapability,selectEngineeringDispatchScope,

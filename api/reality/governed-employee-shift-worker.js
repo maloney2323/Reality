@@ -35,7 +35,7 @@ const {discover:planGovernedCapabilitiesFromOwnerReceipts,
  executeRegisteredCapability:invokeOneRegisteredSignedCapability,
  discoverRecovery:planCategorizedContinuityRecovery,
  qualifySignedEvent:selectRegisteredSignedEventCapability,
- reconcile:projectFinalLoopUniverseFeedback,projectRealityFinalLoopExecutiveBrief,
+ projectFinalLoopOperationalIntelligence,projectRealityFinalLoopExecutiveBrief,
  validateUniverseAdmissionInventory,boundedRegisteredCapabilityCheckpoint,
  selectClaimedEvidenceCapability,selectEngineeringDispatchScope,selectCorrectiveCiCapability}=Universe;
 import {inspectFinalLoopGovernedEngineering}
@@ -4650,19 +4650,14 @@ export default async function handler(req,res){
       p_owner_id:universeReturnView.owner_id,
       p_shift_id:wakeReceipt.shift_id
      },{timeoutMs:6000});
-    finalLoopUniverseFeedback=projectFinalLoopUniverseFeedback({
+    const operationalIntelligence=projectFinalLoopOperationalIntelligence({
      canonicalView:universeReturnView,
      parentOutcomes:universeOutcomes,
      sharedContinuityGuard:universeReturnView.shared_continuity_guard
     });
-    if(finalLoopUniverseFeedback.status===
-       'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
-       finalLoopUniverseFeedback.shared_continuity_guard_crosschecked===true)
-     finalLoopExecutiveBrief=projectRealityFinalLoopExecutiveBrief({
-      timeHorizon:universeReturnView.time_horizon,
-      sharedContinuityGuard:universeReturnView.shared_continuity_guard,
-      universeFeedback:finalLoopUniverseFeedback
-     });
+    finalLoopUniverseFeedback=operationalIntelligence.feedback;
+    if(operationalIntelligence.executive)
+     finalLoopExecutiveBrief=operationalIntelligence.executive;
    }catch{
     finalLoopUniverseFeedback={
      status:'FINAL_LOOP_UNIVERSE_OUTCOME_READBACK_UNAVAILABLE',

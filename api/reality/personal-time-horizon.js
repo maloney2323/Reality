@@ -6,7 +6,7 @@ import {shiftDatabase,shiftRpc,assertShiftReadback}
  from '../../src/reality-governed-shift-boundary-v1.js';
 import {Universe} from '../../src/reality-universe-interface-v1.js';
 const {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGuidance,
- projectRealityFinalLoopExecutiveBrief,reconcile:projectFinalLoopUniverseFeedback,
+ projectFinalLoopOperationalIntelligence,
  validateUniverseAdmissionInventory}=Universe;
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
@@ -457,21 +457,19 @@ export async function readOwnerTimeHorizonEvidence({
      (env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
       finalLoopSharedContinuityGuard.status===
        'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY')){
-   finalLoopUniverseFeedback=projectFinalLoopUniverseFeedback({
+   const operationalIntelligence=projectFinalLoopOperationalIntelligence({
     canonicalView:finalLoopOwner,parentOutcomes:finalLoopParentOutcomes,
     recoveryGuidance:finalLoopRecoveryGuidance,
     sharedContinuityGuard:finalLoopSharedContinuityGuard.status===
      'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'?
       finalLoopSharedContinuityGuard:null
    });
+   finalLoopUniverseFeedback=operationalIntelligence.feedback;
    if(finalLoopUniverseFeedback.status===
-      'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'){
-    const executive=finalLoopUniverseFeedback.shared_continuity_guard_crosschecked===true?
-     projectRealityFinalLoopExecutiveBrief({timeHorizon:finalLoopOwner.time_horizon,
-      sharedContinuityGuard:finalLoopSharedContinuityGuard,universeFeedback:finalLoopUniverseFeedback}):finalLoopOwner.executive;
+      'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY')
     finalLoopOwner=Object.freeze({...finalLoopOwner,
-     executive,universe_feedback:finalLoopUniverseFeedback});
-   }
+     executive:operationalIntelligence.executive??finalLoopOwner.executive,
+     universe_feedback:finalLoopUniverseFeedback});
   }
 
   // Same original-work service-role maintenance reader already installed
