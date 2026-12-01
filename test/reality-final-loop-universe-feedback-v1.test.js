@@ -438,3 +438,37 @@ test('Universe distributes one canonical operational return and rejects stale or
  assert.equal(rejected.executive,null);
  assert.notEqual(rejected.feedback.status,'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY');
 });
+
+
+test('existing operational anchors cross recovery and independent settlement without minting an original or claiming constraint alignment',async()=>{
+ const {inspectOperationalSignalReturn}=await import('../src/reality-governed-fragmented-signal-cleaner-v0.1.js');
+ const anchor={event_id:'11111111-1111-4111-8111-111111111111',content_sha256:hash('a'),lineage_sha256:hash('b'),source_proof_sha256:hash('5')};
+ const h={source_ref:pr307,original_work_id:work,continuity_identity_verified:true,qualifier_digest_verified:true,execution_authorized:false,
+  source_proof_sha256:hash('5'),original_signal_anchor:anchor,independent_original_outcome_verified:false,universe_return_verified:false,
+  execution_spine_readback:{observations:[{event_id:'22222222-2222-4222-8222-222222222222'}]}};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,original_job_completed:false,
+  shift_signal_anchor:{event_id:'33333333-3333-4333-8333-333333333333',worldline_id:root,content_sha256:hash('c'),lineage_sha256:hash('d')},
+  handoffs:[h,{source_ref:pr308,original_work_id:null,continuity_identity_verified:true,execution_authorized:false,universe_return_verified:false}]};
+ const args={guard,ownerId:owner,shiftId:shift,rootId:root,head:hash('1'),revision:3,sourceRef:pr307,originalWorkId:work};
+ const first=inspectOperationalSignalReturn(args);
+ assert.equal(first.original_anchor_event_id,anchor.event_id);
+ assert.equal(first.recovery_observation_count,1);
+ assert.equal(first.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(first.execution_authorized,false);
+ assert.equal(first.return_signal.parent_packet_id,anchor.event_id);
+ assert.deepEqual(inspectOperationalSignalReturn(args),first);
+ const settledGuard={...guard,handoffs:[{...h,independent_original_outcome_verified:true,universe_return_verified:true},guard.handoffs[1]]};
+ const result=feedback({canonicalView:view,parentOutcomes:outcomes([verified]),sharedContinuityGuard:settledGuard});
+ assert.equal(result.status,'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY');
+ const returned=result.observations[0].operational_signal_integrity;
+ assert.equal(returned.original_anchor_event_id,anchor.event_id);
+ assert.equal(returned.independent_settlement_receipt_linked,true);
+ assert.equal(returned.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(returned.raw_original_intent_preserved,null);
+ assert.equal(returned.policy_mutation_authorized,false);
+ for(const wrong of [{...args,head:hash('2')},{...args,sourceRef:pr308},{...args,guard:{...guard,handoffs:[{...h,source_proof_sha256:hash('6')}]}},{...args,guard:{...guard,shift_signal_anchor:null}}]){
+  const r=inspectOperationalSignalReturn(wrong);
+  assert.equal(r.state,'INDETERMINATE_MISSING_EVIDENCE');assert.equal(r.original_anchor_event_id,undefined);assert.equal(r.execution_authorized,false);
+ }
+});

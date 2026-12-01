@@ -229,6 +229,8 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
       o.internal_maintenance_independent_frozen_ci_verified===true?
        o.internal_maintenance_verifier_receipt_sha256:null,
      execution_spine_readback:executionReadback,
+     source_proof_sha256:j.source_proof_sha256,
+     original_signal_anchor:o.original_signal_anchor??null,
      ...(provider?{provider_terminal_receipt:provider}:{}),
      original_claim_admitted:o.original_claim_admitted===true,
      independent_original_outcome_verified:
@@ -244,6 +246,7 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
     continuity_head_sha256:p.continuity_head_sha256,
     revision:p.revision,
     observation_sha256:g.handoff_observation_sha256,
+    shift_signal_anchor:g.shift_signal_anchor??null,
     handoffs:Object.freeze(verifiedHandoffs),
     read_only:true,execution_authorized:false,
     transition_committed:false,original_job_completed:false

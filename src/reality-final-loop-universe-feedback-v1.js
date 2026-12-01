@@ -1,5 +1,5 @@
 import {evaluateVerifiedOutcome} from './reality-constitutional-learning-v1.0.js';
-import {createRawSignalPacket,cleanFragmentedSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {createRawSignalPacket,cleanFragmentedSignal,inspectOperationalSignalReturn} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 // Shared Universe <-> existing Final Loop read-model adapter.
 // The CANONICAL signed shift and independent native+Universe settlement RPC
 // remain the only sources of operational proof. This module never authorizes,
@@ -279,6 +279,9 @@ export function projectFinalLoopUniverseFeedback({
  })));
  // These are deliberately bounded, source-bound Universe observations.
  // Ordinary Chat may use them as evidence, but must not execute their hints.
+ const signalReturn=(x)=>inspectOperationalSignalReturn({guard:sharedContinuityGuard,ownerId:i.owner_id,shiftId:i.shift_id,
+  rootId:i.continuity_root_id,head:i.continuity_head_sha256,revision:i.revision,sourceRef:x.source_ref,originalWorkId:x.original_work_id,
+  outcome:byWork.get(x.original_work_id)||null});
  const observations=frozen([
   ...verified.map(x=>({
    entry_id:'reality:final-loop:universe:'+x.universe_outcome_event_id,
@@ -290,6 +293,7 @@ export function projectFinalLoopUniverseFeedback({
    // do not create a second observation or imply an improved capability.
    verified_experience:experiences.find(e=>e.original_work_id===x.original_work_id&&
     e.source_ref===x.source_ref&&e.source_outcome_event_id===x.universe_outcome_event_id)||null,
+   operational_signal_integrity:signalReturn(x),
    original_job_completed:true,execution_authorized:false,
    installation_authorized:false,production_changed:false,
    summary:'Independently settled original '+x.original_work_id+
@@ -303,6 +307,7 @@ export function projectFinalLoopUniverseFeedback({
    source_kind:'CANONICAL_SIGNED_FINAL_LOOP_UNFINISHED_READBACK',
    source_ref:x.source_ref,original_work_id:x.original_work_id,
    independent_original_settlement_verified:false,
+   operational_signal_integrity:signalReturn(x),
    original_job_completed:false,execution_authorized:false,
    installation_authorized:false,production_changed:false,
    summary:'Unfinished Final Loop '+(x.original_work_id||'source')+
