@@ -68,10 +68,15 @@ test('authenticated chat chooses conversation lane and includes standing roster 
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  const orch=readFileSync(new URL('../src/reality-live-intelligence-orchestration-v0.1.js',import.meta.url),'utf8');
  const model=readFileSync(new URL('../src/reality-model-gateway-v0.1.js',import.meta.url),'utf8');
- assert.match(api,/cognitionEffort:'CONVERSATION'/);
+ const shared=readFileSync(new URL('../src/reality-chat-proportional-readonly-v1.js',import.meta.url),'utf8');
+ assert.match(shared,/cognitionEffort:'CONVERSATION'/);
+ assert.match(api,/generateProportionalReadOnlyReply\(/);
  assert.match(api,/buildRealityProposedEmployeeRoleDiscussionContext\(\)/);
  assert.match(api,/publishPrivateAssistantAtomically\(session/);
- assert.match(api,/assertFinalChatPublicationProof\(/);
+ assert.match(api,/compareAuthenticatedGoalSnapshots\(/);
+ assert.match(api,/model_invoked:false,goal_snapshot_reconciled:true/);
+ assert.doesNotMatch(api,/runLiveIntelligenceOrchestration/);
+ assert.match(orch,/assertFinalChatPublicationProof|final_direction_release/);
  assert.match(orch,/cognitionEffort,/);
  assert.match(model,/WEEKLY WORK DISCUSSION CONTRACT/);
  assert.match(model,/No separate permission is required merely to talk about the plan/);

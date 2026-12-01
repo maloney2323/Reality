@@ -115,7 +115,7 @@ test('one independently reviewed blocker guides Past Present Future and CEO with
 
 
 test('Universe feedback shows verified outcomes without treating Future as authority',()=>{
- assert.match(api,/projectFinalLoopUniverseFeedback/);
+ assert.match(api,/projectFinalLoopOperationalIntelligence/);
  assert.match(api,/final_loop_universe_feedback:finalLoopUniverseFeedback/);
  assert.match(ui,/data\.final_loop_universe_feedback/);
  assert.match(ui,/FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY/);

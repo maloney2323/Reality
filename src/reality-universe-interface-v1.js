@@ -5,6 +5,7 @@ import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projec
 import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
 import {buildRealityCapabilityOperatingContext} from './reality-capability-operating-context-v1.js';
 import {orderContinuityHistory} from './reality-continuous-reliability-v0.1.js';
+import {projectAuthoritativeUserGoals} from './reality-authoritative-user-goal-ledger-v0.1.js';
 import {inspectFinalChatSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {recordPublishedConversationSignalLineage} from './reality-continuity-spine-runtime-v0.1.js';
 import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapability,
@@ -190,11 +191,27 @@ function projectOwnerScopedFinalLoopObservations({ownerId,shiftId,time:ownerTime
   return freeze([]);
  return freeze([...f.observations]);
 }
+// Active owner intent is a view of the existing authenticated goal ledger,
+// not model inference, an additional goal store, or execution authority.
+function projectConversationGoalContext({continuityHistory,continuityRootId,worldId,principalId}={}){
+ const unavailable=freeze({status:'AUTHORITATIVE_CONVERSATION_GOAL_UNAVAILABLE',
+  assistant_can_mutate_goals:false,external_execution_authorized:false});
+ if(!Array.isArray(continuityHistory))return unavailable;
+ try{
+  const state=projectAuthoritativeUserGoals({continuityHistory,continuityRootId,worldId,principalId});
+  const active=state.active_goal;
+  return freeze({status:state.status,revision:state.transition_count,
+   active_goal:active?freeze({goal_id:active.goal_id,title:active.title,
+    source_user_message_ref:active.source_user_message_ref,parent_id:active.parent_id,
+    last_transition_receipt_id:active.last_transition_receipt_id,user_confirmed:true}):null,
+   assistant_can_mutate_goals:false,external_execution_authorized:false});
+ }catch{return unavailable;}
+}
 export const Universe=freeze({
  // The gateway receives Reality's foundation-owned capability description;
  // this does not prove runtime readiness or grant operational authority.
  modelCapabilityContext:buildRealityCapabilityOperatingContext,
- projectClaimSnapshot:projectUniverseClaimSnapshot,
+ projectClaimSnapshot:projectUniverseClaimSnapshot,projectConversationGoalContext,
  projectFinalLoopOperationalIntelligence,projectOwnerScopedFinalLoopObservations,
  projectFinalLoopProviderReviewTransition,
  projectEmployeeSourceExperience,

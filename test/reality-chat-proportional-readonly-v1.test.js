@@ -154,10 +154,10 @@ test('ordinary conversation is routed before operational flags and never needs g
  const classify=api.indexOf('const readOnlyTurn=goalCommand==null;');
  const gate=api.indexOf("fail('CHAT_ATOMIC_GOAL_PUBLICATION_REQUIRED'",classify);
  const conversation=api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'",gate);
- const action=api.indexOf("stage='COGNITION_AND_RELIABILITY'",conversation);
- assert.ok(classify>=0&&gate>classify&&conversation>gate&&action>conversation);
+ const action=api.indexOf("stage='AUTHENTICATED_GOAL_TRANSACTION'",gate);
+ assert.ok(classify>=0&&gate>classify&&action>gate&&conversation>action);
  assert.match(api.slice(classify,gate),/if\(readOnlyTurn&&!workInstruction\)[\s\S]*resolvePrivateConversationDatabase\(session\)[\s\S]*else\{/);
- const lane=api.slice(conversation,action).split('// Explicit, authenticated goal mutation only.')[0];
+ const lane=api.slice(conversation);
  assert.match(lane,/publishPrivateConversationReply/);
  assert.match(lane,/current_answer_persisted:Boolean\(publication\)/);
  assert.match(lane,/transient_answer_only:!publication/);
@@ -552,9 +552,10 @@ test('one shared conversational route for questions, work instructions and publi
  assert.match(api,/const readOnlyTurn=goalCommand==null;/);
  assert.equal((api.match(/const contextReaders=\[/g)||[]).length,1);
  assert.equal((api.match(/await generateProportionalReadOnlyReply\(/g)||[]).length,1);
- assert.match(api,/if\(!goalCommand\)fail\('CHAT_EXPLICIT_GOAL_COMMAND_REQUIRED',400\);[\s\S]*?runLiveIntelligenceOrchestration\(/);
+ assert.doesNotMatch(api,/runLiveIntelligenceOrchestration/);
+ assert.match(api,/if\(goalCommand\)\{\s*stage='AUTHENTICATED_GOAL_TRANSACTION'/);
  assert.doesNotMatch(api,/const continuationReply=|continuationReply\?prepareExistingWorkContinuationReply/);
- const readOnly=api.slice(api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'"),api.indexOf('// Explicit, authenticated goal mutation only.'));
+ const readOnly=api.slice(api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'"));
  assert.match(readOnly,/verifiedUniverseObservations:ownerUniverse\.observations/);
  assert.match(readOnly,/publicResearchEnabled:isPublicResearchRequest\(text\)/);
  assert.match(readOnly,/requireClaimAssessment:workInstruction/);
@@ -567,4 +568,21 @@ test('one shared conversational route for questions, work instructions and publi
    fetchImpl:async()=>({ok:true,json:async()=>({output_text:JSON.stringify({claims:[],actions:[],operational:false,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}})})})});
   assert.equal(calls,1);assert.equal(result.execution_authorized,false);assert.equal(result.installation_authorized,false);
  }
+});
+
+
+test('explicit goal transaction verifies its own receipt and returns before any model call',()=>{
+ const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
+ const tx=api.slice(api.indexOf("stage='AUTHENTICATED_GOAL_TRANSACTION'"),api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'"));
+ assert.match(tx,/saved\.text|x\.text===text/);
+ assert.match(tx,/appendAuthenticatedUserGoalCommand/);
+ assert.match(tx,/projectAuthoritativeUserGoals/);
+ assert.match(tx,/priorReceipt\.operation!==goalCommand\|\|priorReceipt\.source_ref!==recordedUser\.source_ref/);
+ assert.match(tx,/compareAuthenticatedGoalSnapshots/);
+ assert.match(tx,/publishPrivateAssistantAtomically\(session/);
+ assert.match(tx,/expectedRevision:goalAtGeneration\.transition_count/);
+ assert.match(tx,/check\.messages\.some\(x=>x\.role==='assistant'&&x\.request_id===requestId&&x\.text===answer\)/);
+ assert.match(tx,/return res\.status\(200\)/);
+ assert.match(tx,/model_invoked:false/);
+ assert.doesNotMatch(tx,/runLiveIntelligenceOrchestration|generateProportionalReadOnlyReply|invokeRealityModel/);
 });

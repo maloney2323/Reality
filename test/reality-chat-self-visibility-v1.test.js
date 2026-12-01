@@ -143,12 +143,12 @@ test('model receives shared self visibility independently of employee shift succ
  assert.equal((api.match(/projectChatOperationalHorizon\(\{/g)||[]).length,1);
  assert.match(api,/\.\.\.selfVisibilityObservations/);
  assert.match(api,/currentObservations:observations,reconciledOriginals/);
- assert.match(api,/makeOwnerUniverseReadModel\(\{\s*observations:ownerCurrentUniverseObservations,\s*reconciledOriginals,continuityHistory:readOnlyTurn\?ctx\.values\.durable_universe\?\?null:null/);
+ assert.match(api,/makeOwnerUniverseReadModel\(\{\s*observations:ownerCurrentUniverseObservations,\s*reconciledOriginals,continuityHistory:ctx\.values\.durable_universe\?\?null/);
  assert.match(api,/selfVisibilityReadback\?\.observations\|\|\[\]/);
  assert.match(api,/operationalTimeHorizon:operationalHorizon/);
  assert.match(api,/operational_time_horizon:operationalHorizon/);
  assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);
- assert.match(api,/connected_world_observations:ownerUniverse\.observations/);
+ assert.match(api,/authoritative_conversation_goal:conversationGoal/);
  assert.match(gateway,/REALITY SELF-VISIBILITY AND SELF-CORRECTION CONTRACT/);
  assert.match(gateway,/INSPECT -> TEST -> RECONNECT\/REPAIR -> VERIFY/);
  assert.doesNotMatch(self,/createGitHubBranch|writeGitHubFile|installation_authorized:true/);

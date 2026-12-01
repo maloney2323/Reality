@@ -105,17 +105,19 @@ test('invalid cross-owner root or unverified history cannot be passed to the und
   }),/REALITY_CHAT_UNIVERSE_|UNIVERSE_CANONICAL_SPINE_/);
  }
 });
-test('the Chat passes the SAME Universe projection into both existing model lanes',()=>{
+test('the Chat passes the SAME Universe projection into its single model lane',()=>{
  const get=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
  const api=get('api/reality/personal-chat.js');
  const projector=get('src/reality-chat-universe-cognitive-projection-v1.js');
  assert.match(api,/const makeOwnerUniverseReadModel=/);
  assert.equal((api.match(/const makeOwnerUniverseReadModel=/g)||[]).length,1);
- assert.match(api,/makeOwnerUniverseReadModel\(\{observations:ownerCurrentUniverseObservations,\s*reconciledOriginals,continuityHistory:readOnlyTurn\?ctx\.values\.durable_universe\?\?null:null\}\)/);
+ assert.match(api,/makeOwnerUniverseReadModel\(\{observations:ownerCurrentUniverseObservations,\s*reconciledOriginals,continuityHistory:ctx\.values\.durable_universe\?\?null\}\)/);
  assert.equal((api.match(/const ownerUniverse=makeOwnerUniverseReadModel\(/g)||[]).length,1);
  assert.match(api,/createUniverseInterface\(\{[\s\S]*?\.observe\(\{continuityHistory,currentObservations:observations,reconciledOriginals\}/);
  assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);
- assert.match(api,/connected_world_observations:ownerUniverse\.observations/);
+ assert.match(api,/authoritative_conversation_goal:conversationGoal/);
+ assert.match(api,/Universe\.projectConversationGoalContext/);
+ assert.doesNotMatch(api,/runLiveIntelligenceOrchestration/);
  assert.match(projector,/createUniverseSnapshot/);
  assert.match(projector,/materializeCognitiveState/);
  assert.match(projector,/deriveCognitiveConsequences/);
@@ -230,11 +232,26 @@ test('unified interface validates scoped read envelopes, historical boundaries a
 test('full owner cognition refreshes one Universe projection from existing runtime Spine read before model calls',()=>{
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  const api=read('api/reality/personal-chat.js'),live=read('src/reality-live-intelligence-orchestration-v0.1.js');
- assert.match(api,/rehydrateOwnerUniverse:\(\{history,rootId,worldlineId\}\)=>\{/);
- assert.match(api,/rootId!==interfaceSpine.continuity_root_id\|\|worldlineId!==interfaceSpine.worldline_id/);
+ assert.doesNotMatch(api,/rehydrateOwnerUniverse:|runLiveIntelligenceOrchestration/);
+ assert.match(api,/continuityRootId:interfaceSpine\.continuity_root_id,worldId:scopedRoot,principalId:session\.user_id/);
  assert.match(live,/rehydrateOwnerUniverse\(\{history:priorGoalContinuityHistory,/);
  assert.match(live,/universe_cognitive_state:unifiedOwnerProjection.cognition_context/);
  assert.match(live,/entries:unifiedOwnerProjection.observations/);
  assert.match(live,/canonicalSpineUniverse=!unifiedOwnerProjection&&continuityRuntime/);
  assert.match(read('src/reality-model-gateway-v0.1.js'),/Universe.modelCapabilityContext\(\)/);
+});
+
+
+test('Universe projects authenticated conversational goal state without authority or fabricated absence',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const scoped={continuityRootId:'11111111-1111-4111-8111-111111111111',worldId:'personal:chat:'+'a'.repeat(64),
+  principalId:'22222222-2222-4222-8222-222222222222'};
+ const unknown=Universe.projectConversationGoalContext({...scoped,continuityHistory:null});
+ assert.equal(unknown.status,'AUTHORITATIVE_CONVERSATION_GOAL_UNAVAILABLE');
+ assert.equal(unknown.external_execution_authorized,false);
+ const empty=Universe.projectConversationGoalContext({...scoped,continuityHistory:[]});
+ assert.equal(empty.status,'NO_EXPLICIT_USER_GOAL_COMMAND_RECORDED');
+ assert.equal(empty.active_goal,null);
+ assert.equal(empty.assistant_can_mutate_goals,false);
+ assert.equal(empty.external_execution_authorized,false);
 });

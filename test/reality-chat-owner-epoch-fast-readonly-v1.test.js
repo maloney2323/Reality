@@ -68,14 +68,14 @@ test('actual previous 49s Continuity blockage is bypassed ONLY for read-only rep
  const store=readFileSync(new URL('../src/reality-private-chat-store-v0.1.js',import.meta.url),'utf8');
  assert.match(api,/const continuity=readOnlyTurn\?Object\.freeze\(/);
  assert.match(api,/await resolvePrivateChatContinuity\(/);
- const readOnly=api.slice(api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'"),api.indexOf('// Explicit, authenticated goal mutation only.'));
+ const readOnly=api.slice(api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'"));
  assert.ok(readOnly.length>0);
  assert.match(readOnly,/publishPrivateConversationReply\(session/);
  // Preserve the old fast path and the bounded comprehensive assessment path.
  assert.match(readOnly,/const comprehensiveRead=needsRealityCapabilityInspection\(text,recent\)/);
  assert.match(readOnly,/const evidenceBudgetMs=comprehensiveRead\?12000:5000/);
  assert.match(readOnly,/timeoutMs:comprehensiveRead\?evidenceBudgetMs:1800/);
- assert.match(readOnly,/continuityHistory:readOnlyTurn\?ctx\.values\.durable_universe\?\?null:null/);
+ assert.match(readOnly,/continuityHistory:ctx\.values\.durable_universe\?\?null/);
  assert.match(readOnly,/AbortSignal\.timeout\(evidenceBudgetMs-500\)/);
  assert.match(readOnly,/id:'durable_universe',timeoutMs:evidenceBudgetMs/);
  assert.match(readOnly,/readBudgetMs:evidenceBudgetMs-1000/);
@@ -84,8 +84,10 @@ test('actual previous 49s Continuity blockage is bypassed ONLY for read-only rep
  assert.match(api,/stage='GOAL_SNAPSHOT_RECONCILIATION'/);
  assert.match(api,/compareAuthenticatedGoalSnapshots\(/);
  assert.match(api,/publishPrivateAssistantAtomically\(session/);
- assert.match(api,/expectedRevision:continuity\.verified_prior_goal_cas\?/);
- assert.match(api,/expectedLastEventId:continuity\.verified_prior_goal_cas\?/);
+ assert.match(api,/expectedRevision:goalAtGeneration\.transition_count/);
+ assert.match(api,/expectedLastEventId:goalAtGeneration\.recent_transition_receipts\.at\(-1\)\?\.event_id\|\|null/);
+ assert.match(api,/continuity\.fork_recovery&&goalCommand/);
+ assert.match(api,/goalCommandReceipt\.state\?\.active_goal\?\.last_transition_receipt_id!==goalCommandReceipt\.event_id/);
  assert.match(api,/stage='ASSISTANT_DURABILITY_READBACK'/);
  assert.match(store,/reality_read_execution_epoch/);
  assert.doesNotMatch(store,/grant.*authorization|auto.*install/i);
