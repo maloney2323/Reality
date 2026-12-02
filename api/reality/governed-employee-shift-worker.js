@@ -3109,7 +3109,9 @@ export default async function handler(req,res){
   const continuityRecoveryRegisteredRouting=planCategorizedContinuityRecovery({
    classification:continuityRecoveryHandoffClassification,
    ownerId:unifiedGraph.owner_id,shiftId:wakeReceipt.shift_id,
-   registeredActionKeys:registeredRecoveryActionKeys
+   registeredActionKeys:registeredRecoveryActionKeys,
+   architecture:architecturalSelfKnowledge,workerRunId:actualWorkerRunId,
+   releaseSha:process.env.VERCEL_GIT_COMMIT_SHA
   });
   // Reuse THIS signed worker wake, THIS owner-scoped shift graph, and the
   // existing employee discovery inventory. One bounded model inquiry at most
@@ -4404,6 +4406,8 @@ export default async function handler(req,res){
     governedCapabilityPlan=planGovernedCapabilitiesFromOwnerReceipts({
      health:exactOwnerHandoffHealth,ownerId:unifiedGraph.owner_id,
      shiftId:wakeReceipt.shift_id,
+     architecture:architecturalSelfKnowledge,workerRunId:actualWorkerRunId,
+     releaseSha:process.env.VERCEL_GIT_COMMIT_SHA,
      registeredActionKeys:process.env.REALITY_MAINTENANCE_EXECUTOR_CONNECTED===
       'true'?[registeredMaintenanceCiAction]:[]
     });

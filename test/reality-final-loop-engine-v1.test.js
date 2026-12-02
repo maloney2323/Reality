@@ -124,6 +124,9 @@ test('capability acquisition remains gated on independent missing-capacity evide
  assert.equal(r.decisions[0].decision,'RECOVER');
  assert.equal(r.decisions[0].next_governed_action,
   'QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE');
+ assert.equal(r.decisions[0].required_capability_review,'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD');
+ assert.equal(r.decisions[0].implementation_absence_proven,false);
+ assert.equal(r.decisions[0].capability_development_authorized,false);
  assert.equal(r.decisions[0].installation_authorized,false);
  p[0].capacity={status:'INDEPENDENT_CAPABILITY_MISSING',
   independently_attested:false,receipt_sha256:hash('9')};

@@ -648,7 +648,9 @@ export function evaluateRealityFinalLoopEngine({
    digest(p.capacity.receipt_sha256))
    return makeLoopDecision(item,'RECOVER',
     'QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE',
-    'CAPACITY_GAP_INDEPENDENTLY_PROVEN');
+    'CAPACITY_GAP_INDEPENDENTLY_PROVEN',{
+     required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+     implementation_absence_proven:false,capability_development_authorized:false});
   if(p.capacity?.status!=='SIGNED_WORKER_HANDLER_ATTESTED'||
    p.capacity.independently_attested!==true||
    !digest(p.capacity.receipt_sha256)||

@@ -216,7 +216,18 @@ export function summarizeRealitySelfAuditForModel(audit){
    Array.isArray(discovery.candidates)&&discovery.candidates.length<=12;
   const signed=signedRegistration?.status==='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'&&
    signedRegistration.original_job_completed===false&&signedRegistration.release_activated===false&&
+   signedRegistration.production_changed===false&&signedRegistration.operating_lane==='NORMAL_SIGNED_SHIFT'&&
+   /^[a-f0-9-]{36}$/.test(signedRegistration.owner_id||'')&&
+   /^[a-f0-9-]{36}$/.test(signedRegistration.shift_id||'')&&
+   /^[a-f0-9-]{36}$/.test(signedRegistration.worker_run_id||'')&&
+   /^sha256:[a-f0-9]{64}$/.test(signedRegistration.release_receipt_sha256||'')&&
    validCensus&&signedRegistration.release_sha===census.release_sha&&
+   admissionInventory?.status==='OWNER_UNIVERSE_ADMISSION_INVENTORY_READ_ONLY'&&
+   admissionInventory.read_only===true&&admissionInventory.execution_authorized===false&&
+   admissionInventory.owner_id===signedRegistration.owner_id&&admissionInventory.shift_id===signedRegistration.shift_id&&
+   admissionInventory.worker_run_id===signedRegistration.worker_run_id&&
+   Number.isSafeInteger(admissionInventory.observed_at_ms)&&Date.now()-admissionInventory.observed_at_ms<=60000&&
+   admissionInventory.observed_at_ms<=Date.now()+1000&&
    Array.isArray(signedRegistration.registeredActionKeys)&&signedRegistration.registeredActionKeys.length<=32&&
    signedRegistration.registeredActionKeys.every(x=>typeof x==='string'&&/^[A-Z][A-Z0-9_]{2,100}$/.test(x));
   const backlog=admissionInventory?.status==='OWNER_UNIVERSE_ADMISSION_INVENTORY_READ_ONLY'&&
@@ -229,6 +240,11 @@ export function summarizeRealitySelfAuditForModel(audit){
    owner_registrations:registered?registry.registrations:null,
    registry_coverage:registered?registry.coverage:'UNAVAILABLE_NOT_ABSENCE',
    signed_registered_action_keys:signed?Object.freeze([...signedRegistration.registeredActionKeys]):null,
+   signed_registration_scope:signed?Object.freeze({
+    owner_id:signedRegistration.owner_id,shift_id:signedRegistration.shift_id,
+    worker_run_id:signedRegistration.worker_run_id,release_sha:signedRegistration.release_sha,
+    release_receipt_sha256:signedRegistration.release_receipt_sha256,
+    observed_at_ms:admissionInventory.observed_at_ms}):null,
    discovery_receipt:discovered?Object.freeze({audit_id:discovery.audit_id,report_sha256:discovery.report_sha256,
     source_coverage:discovery.source_coverage,candidate_count:discovery.candidates.length,
     source_checked_at:discovery.source_checked_at,review_only:true}):null,

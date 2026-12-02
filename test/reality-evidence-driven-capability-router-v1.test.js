@@ -361,3 +361,31 @@ test('one Universe entry point preserves operation-specific scope and signed exe
  assert.equal(calls,0);assert.equal(r.executor_invoked,false);
  assert.equal(Universe.qualifySignedEvent({env:{VERCEL_ENV:'production'}}),null);
 });
+
+test('same signed architecture distinguishes current registered capability from local connection gap without dispatch or development',()=>{
+ const releaseSha='a'.repeat(40),workerRunId=UUID;
+ const architecture={status:'ARCHITECTURAL_SELF_KNOWLEDGE_READ_ONLY',read_only:true,
+  execution_authorized:false,installation_authorized:false,production_changed:false,
+  source_census:{release_sha:releaseSha},
+  signed_registration_scope:{owner_id:owner,shift_id:shift,worker_run_id:workerRunId,
+   release_sha:releaseSha,release_receipt_sha256:HASH,observed_at_ms:Date.now()},
+  signed_registered_action_keys:[scope.next_action]};
+ const args={health:base,ownerId:owner,shiftId:shift,workerRunId,releaseSha,
+  registeredActionKeys:[],architecture};
+ const p=planGovernedCapabilitiesFromOwnerReceipts(args);
+ assert.equal(p.source_actions[0].capability_qualification.status,'CURRENT_RELEASE_REGISTRATION_OBSERVED_CONNECTION_RECHECK_REQUIRED');
+ assert.equal(p.source_actions[0].next_qualification_action,'RECHECK_EXISTING_REGISTERED_CAPABILITY_CONNECTION_AND_ACTIVATION');
+ assert.equal(p.source_actions[0].capability_qualification.development_authorized,false);
+ assert.equal(p.source_actions[1].capability_qualification.status,'IMPLEMENTATION_AND_CONNECTION_UNKNOWN');
+ assert.equal(p.executable_registered_count,0);
+ assert.equal(p.executor_invoked,false);
+ for(const s of [{owner_id:shift},{shift_id:owner},{worker_run_id:owner},
+   {release_sha:'b'.repeat(40)},{observed_at_ms:Date.now()-61000}]){
+  const a={...architecture,signed_registration_scope:{...architecture.signed_registration_scope,...s}};
+  const r=planGovernedCapabilitiesFromOwnerReceipts({...args,architecture:a});
+  assert.equal(r.source_actions[0].capability_qualification.status,'IMPLEMENTATION_AND_CONNECTION_UNKNOWN');
+ }
+ const available=planGovernedCapabilitiesFromOwnerReceipts({...args,registeredActionKeys:[scope.next_action]});
+ assert.equal(available.source_actions[0].capability_qualification.status,'LANE_HANDLER_REGISTERED_CURRENT_CLAIM_REQUIRED');
+ assert.equal(available.source_actions[0].capability_qualification.execution_authorized,false);
+});

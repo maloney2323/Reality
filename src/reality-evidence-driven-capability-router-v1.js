@@ -27,11 +27,42 @@ const rightOwner=(h,ownerId,shiftId)=>h&&
  Number.isSafeInteger(h.original_claim_count)&&
  Number.isSafeInteger(h.original_independent_final_receipt_count);
 
+// A registered slot, a connected handler and a proven implementation are
+// different observations. Only a matching current signed architecture census
+// may establish registration elsewhere in this release. Absence from a lane
+// or bounded registry does NOT establish a missing implementation.
+function qualifyActionAvailability({action,registered,architecture,ownerId,shiftId,workerRunId,releaseSha}){
+ const scope=architecture?.signed_registration_scope;
+ const witness=architecture?.status==='ARCHITECTURAL_SELF_KNOWLEDGE_READ_ONLY'&&
+  architecture.read_only===true&&architecture.execution_authorized===false&&
+  architecture.installation_authorized===false&&architecture.production_changed===false&&
+  UUID.test(workerRunId||'')&&/^[a-f0-9]{40}$/.test(releaseSha||'')&&
+  scope?.owner_id===ownerId&&scope?.shift_id===shiftId&&scope.worker_run_id===workerRunId&&
+  scope.release_sha===releaseSha&&architecture.source_census?.release_sha===releaseSha&&
+  SHA.test(scope.release_receipt_sha256||'')&&Number.isSafeInteger(scope.observed_at_ms)&&
+  Date.now()-scope.observed_at_ms<=60000&&scope.observed_at_ms<=Date.now()+1000&&
+  Array.isArray(architecture.signed_registered_action_keys)&&
+  architecture.signed_registered_action_keys.length<=32&&
+  architecture.signed_registered_action_keys.every(k=>KEY.test(k));
+ const available=registered.has(action);
+ const presentElsewhere=witness&&architecture.signed_registered_action_keys.includes(action);
+ return Object.freeze({
+  status:available?'LANE_HANDLER_REGISTERED_CURRENT_CLAIM_REQUIRED':
+   presentElsewhere?'CURRENT_RELEASE_REGISTRATION_OBSERVED_CONNECTION_RECHECK_REQUIRED':
+    'IMPLEMENTATION_AND_CONNECTION_UNKNOWN',
+  next_qualification_action:available?'RECHECK_CURRENT_AUTHORITY_AND_EXACT_REGISTERED_HANDLER':
+   presentElsewhere?'RECHECK_EXISTING_REGISTERED_CAPABILITY_CONNECTION_AND_ACTIVATION':
+    'INSPECT_EXISTING_IMPLEMENTATION_AND_REGISTRATION_BEFORE_CAPABILITY_DEVELOPMENT',
+  implementation_absence_proven:false,
+  development_authorized:false,execution_authorized:false
+ });
+}
+
 // This is a single common obligation evaluator for an arbitrary collection of
 // verified work. It reads the DB's next-action receipt rather than assigning a
 // procedural chain based on an issue number, source domain or work title.
 export function planGovernedCapabilitiesFromOwnerReceipts({
- health,ownerId,shiftId,registeredActionKeys=[]
+ health,ownerId,shiftId,registeredActionKeys=[],architecture=null,workerRunId=null,releaseSha=null
 }={}){
  if(!UUID.test(ownerId||'')||!UUID.test(shiftId||'')||
     !rightOwner(health,ownerId,shiftId)||
@@ -52,6 +83,7 @@ export function planGovernedCapabilitiesFromOwnerReceipts({
   // warrant adapter.
   if(pending.some(p=>p.source_ref===sourceRef&&p.next_action===action))return;
   const ownerRequired=proof==='OWNER_AUTHORITY_PENDING';
+  const availability=qualifyActionAvailability({action,registered,architecture,ownerId,shiftId,workerRunId,releaseSha});
   pending.push(Object.freeze({
    source_ref:sourceRef,capability_key:action,next_action:action,
    authority_basis:authority,evidence_state:proof,origin,
@@ -59,6 +91,8 @@ export function planGovernedCapabilitiesFromOwnerReceipts({
     registered.has(action)?'REGISTERED_CAPABILITY_AVAILABLE':
      'REGISTERED_CAPABILITY_MISSING',
    next_actor:ownerRequired?'OWNER':'REALITY',
+   capability_qualification:availability,
+   next_qualification_action:ownerRequired?'PREPARE_OR_PRESENT_EXACT_BOUNDED_AUTHORITY_PROPOSAL':availability.next_qualification_action,
    installation_authorized:false,original_job_completed:false,
    production_changed:false,new_shift_started:false
   }));
@@ -170,7 +204,7 @@ export async function invokeOneRegisteredSignedCapability({
 // cannot grant authority, claim an executor effect, or settle an original.
 // Registered action types are supplied by the installed signed worker.
 export function planCategorizedContinuityRecovery({
- classification,ownerId,shiftId,registeredActionKeys=[]
+ classification,ownerId,shiftId,registeredActionKeys=[],architecture=null,workerRunId=null,releaseSha=null
 }={}){
  const base=Object.freeze({
   schema:'reality-categorized-continuity-registered-action-route-v1',
@@ -223,6 +257,7 @@ export function planCategorizedContinuityRecovery({
   seen.add(i.incident_id);
   let route='WAIT_FOR_NEW_INDEPENDENT_EVIDENCE';
   let next='REQUIRE_INDEPENDENT_DIAGNOSIS_AND_ACTION_PROOF';
+  let capabilityQualification=null;
   if(i.continuity_state==='DIAGNOSIS_RECORDED_CORRECTIVE_ACTION_UNVERIFIED'&&
    SHA.test(i.investigation_receipt_sha256||'')&&
    i.governed_action_receipt_sha256==null&&
@@ -231,12 +266,15 @@ export function planCategorizedContinuityRecovery({
       i.proposed_action==='REQUEST_EXACT_OWNER_APPROVAL'){
     route='INDEPENDENT_PROVIDER_AUTHORITY_PROOF_REQUIRED';
     next='VERIFY_EXACT_PROVIDER_SCOPE_THEN_REQUEST_OWNER_AUTHORITY';
-   }else if(registered.has(i.proposed_action)){
-    route='REGISTERED_HANDLER_REQUIRES_SIGNED_CLAIM';
-    next='RECHECK_OWNER_SHIFT_WARRANT_AND_CLAIM_EXACT_INCIDENT';
    }else{
-    route='REGISTERED_HANDLER_MISSING';
-    next='INDEPENDENTLY_QUALIFY_AND_REGISTER_RECOVERY_ADAPTER';
+    capabilityQualification=qualifyActionAvailability({action:i.proposed_action,registered,architecture,ownerId,shiftId,workerRunId,releaseSha});
+    if(registered.has(i.proposed_action)){
+     route='REGISTERED_HANDLER_REQUIRES_SIGNED_CLAIM';
+     next='RECHECK_OWNER_SHIFT_WARRANT_AND_CLAIM_EXACT_INCIDENT';
+    }else{
+     route='REGISTERED_HANDLER_MISSING';
+     next=capabilityQualification.next_qualification_action;
+    }
    }
   }else if(i.continuity_state===
     'GOVERNED_ACTION_RECORDED_INDEPENDENT_REVIEW_PENDING'&&
@@ -261,6 +299,7 @@ export function planCategorizedContinuityRecovery({
    investigation_receipt_sha256:SHA.test(
     i.investigation_receipt_sha256||'')?i.investigation_receipt_sha256:null,
    route,next_governed_action:next,
+   capability_qualification:capabilityQualification,
    handler_registered:route==='REGISTERED_HANDLER_REQUIRES_SIGNED_CLAIM',
    execution_authorized:false,action_executed:false,
    independent_repair_verified:false,original_job_completed:false
