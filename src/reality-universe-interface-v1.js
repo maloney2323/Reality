@@ -279,6 +279,8 @@ export const Universe=freeze({
  // The gateway receives Reality's foundation-owned capability description;
  // this does not prove runtime readiness or grant operational authority.
  modelCapabilityContext:buildRealityCapabilityOperatingContext,
+ // Same bounded memory reader; the gateway supplies its authenticated selected entries.
+ retrieveMemory:retrieveUniverseMemory,
  projectClaimSnapshot:projectUniverseClaimSnapshot,projectConversationGoalContext,projectOwnerConversationContext,
  // Same existing cleaner, both directions. Not a new engine or proof source.
  receiveSignal:buildGovernedChatSignal,receiveAuthenticatedOrigin:buildAuthenticatedChatOrigin,

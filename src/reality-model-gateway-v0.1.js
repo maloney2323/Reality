@@ -1,4 +1,3 @@
-import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
 import {Universe} from './reality-universe-interface-v1.js';
 import {publishedReferencesForChat,containsPrivateResearchCue} from './reality-chat-research-bridge-v1.js';
 import {currentAuthenticatedQuestion,releaseCurrentTurnAnswer} from './reality-current-turn-release-v1.js';
@@ -152,7 +151,7 @@ async function resolveHistoryCall(call,entries,readHistory,deadline){
    selected=observed.entries;coverage='AUTHENTICATED_STORAGE_SEARCH';moreMatches=observed.more_matches;
   }catch{coverage='STORAGE_SEARCH_UNAVAILABLE_PREFETCHED_WINDOW_ONLY';}
  }
- const result=retrieveUniverseMemory(selected,{terms:args.terms,limit:4});
+ const result=Universe.retrieveMemory(selected,{terms:args.terms,limit:4});
  const records=result.entries.map(e=>({source_ref:e.source_ref,effective_time:e.effective_time,
   event_kind:e.event_kind,epistemic_kind:'UNVERIFIED',text:e.payload.text.length<=3000?
    e.payload.text:null,status:e.payload.text.length<=3000?'EXACT_HISTORICAL_TEXT':'ENTRY_TOO_LARGE_FOR_BOUNDED_READ',
@@ -436,6 +435,8 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
   });
   const sourceSummary=sources.length&&release.disposition==='ORIGINAL_ANSWER_WITHIN_BOUNDED_CHECK'?
    '\n\nPublic sources consulted:\n'+sources.map(x=>'- '+x.title+': '+x.url).join('\n'):'';
+  const releasedAnswer=release.answer+sourceSummary+(blockedResearch&&requestedResearch?
+     '\n\nPublic web search was not used because the request contains private or mixed-context cues. This answer is not a newly researched result.':'');
   return {
     gateway_version: REALITY_MODEL_GATEWAY_VERSION,
     transport_authority: MODEL_TRANSPORT_AUTHORITY,
@@ -455,11 +456,9 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
       hostedResearch?'SEARCH_NOT_USED':'NOT_REQUESTED',
      private_universe_context_sent_to_hosted_search:false,
      source_count:sources.length,semantic_accuracy_independently_verified:false},
-    answer: release.answer+sourceSummary+(blockedResearch&&requestedResearch?
-     '\n\nPublic web search was not used because the request contains private or mixed-context cues. This answer is not a newly researched result.':''),
+    answer: releasedAnswer,
     signal_integrity:{candidate:candidateSignal,released:Universe.inspectSignal({
-     message:release.answer+sourceSummary+(blockedResearch&&requestedResearch?
-      '\n\nPublic web search was not used because the request contains private or mixed-context cues. This answer is not a newly researched result.':''),source:'MODEL_RELEASED_RESPONSE',
+     message:releasedAnswer,source:'MODEL_RELEASED_RESPONSE',
      sourceRef:completedBody.id||null,parentPacketId:governedSignal.packet.packet_id})},
     current_turn_release_disposition:release.disposition,
     materiality: input.materiality,
