@@ -240,6 +240,11 @@ export async function investigateOneSignedShiftContinuityIncident({
   p_shift_id:shiftId,...(workerRunId?{p_worker_run_id:workerRunId}:{}),
   ...(exactEventId?{p_event_id:exactEventId}:{})
  },{fetchImpl});
+ // The scheduled Qualifier can observe a pre-dispatch architectural gap
+ // without a historical worker event. This is a distinct evidence-only
+ // incident variant, never a fabricated suspension or provider receipt.
+ const architectureBlocker=claim?.kind==='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'&&
+  claim.source_evidence?.schema==='reality-qualifier-architecture-blocker-v1';
  if(exactEventId!==null&&claim?.status==='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'&&
   (claim.kind!=='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'||claim.source_evidence?.event_id!==exactEventId||
    claim.source_evidence?.worker_run_id!==workerRunId||
@@ -267,7 +272,29 @@ export async function investigateOneSignedShiftContinuityIncident({
     'SIGNED_SHIFT_REPEATED_NO_PROGRESS','SIGNED_CHAT_RECOVERY_REVIEW_STALLED','SIGNED_CHAT_RECOVERY_SYNTAX_STALLED',
     'SIGNED_CHAT_RECOVERY_MODEL_REJECTED','SIGNED_GOVERNED_TRANSITION_STALLED',
     'SIGNED_INFRASTRUCTURE_PROVISIONING_FAILED','SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'].includes(claim.kind)||
-  (claim.kind==='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'&&(
+  (architectureBlocker&&(exactEventId!==null||!UUID.test(workerRunId||'')||
+   claim.source_evidence.owner_id!==claim.owner_id||claim.source_evidence.shift_id!==shiftId||
+   !UUID.test(claim.source_evidence.plan_id||'')||!UUID.test(claim.source_evidence.continuity_root_id||'')||
+   !/^work:[a-f0-9]{32}$/.test(claim.source_evidence.original_work_id||'')||
+   !/^https:\/\/github[.]com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/.test(claim.source_evidence.source_ref||'')||
+   !HASH.test(claim.source_evidence.source_proof_sha256||'')||
+   !HASH.test(claim.source_evidence.continuity_head_sha256||'')||
+   !HASH.test(claim.source_evidence.qualifier_receipt_sha256||'')||
+   !HASH.test(claim.source_evidence.acceptance_contract_sha256||'')||
+   !/^[a-f0-9]{40}$/.test(claim.source_evidence.source_head_sha||'')||
+   !/^[1-9][0-9]*$/.test(claim.source_evidence.continuity_revision||'')||
+   claim.source_evidence.blocker_code!=='QUALIFIER_SOURCE_LINEAGE_CONNECTION_UNVERIFIED'||
+   claim.source_evidence.next_qualified_action!=='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'||
+   claim.source_evidence.required_capability_review!=='REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD'||
+   !Array.isArray(claim.source_evidence.unresolved_proof_gates)||
+   !claim.source_evidence.unresolved_proof_gates.includes('SOURCE_LINEAGE_UNVERIFIED')||
+   claim.source_evidence.signal_integrity_state!=='INDETERMINATE_MISSING_EVIDENCE'||
+   claim.source_evidence.raw_original_intent_preserved!==null||
+   claim.source_evidence.investigation_only!==true||claim.source_evidence.root_cause_verified!==false||
+   claim.source_evidence.replay_authorized!==false||claim.source_evidence.execution_authorized!==false||
+   claim.source_evidence.original_job_completed!==false||claim.source_evidence.installation_authorized!==false||
+   claim.source_evidence.production_changed!==false))||
+  (claim.kind==='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'&&!architectureBlocker&&(
    claim.source_evidence?.schema!=='reality-signed-final-loop-blocker-v1'||
    claim.source_evidence.owner_id!==claim.owner_id||claim.source_evidence.shift_id!==shiftId||
    !/^work:[a-f0-9]{32}$/.test(claim.source_evidence.original_work_id||'')||
