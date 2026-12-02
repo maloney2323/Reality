@@ -171,6 +171,10 @@ test('canonical Chat lineage records one exact saved pair and never promotes it 
  assert.ok(knowledge.unique_statement_candidates>0);
  assert.equal(knowledge.external_truth_verified,false);
  assert.equal(knowledge.execution_authorized,false);
+ assert.equal(projection.cognition_context.temporal_evidence.historical_lineage.length,1);
+ assert.equal(projection.cognition_context.temporal_evidence.historical_lineage[0].kind,'DERIVED');
+ assert.equal(projection.cognition_context.temporal_evidence.historical_lineage[0].external_truth_inferred,false);
+ assert.equal(projection.cognition_context.temporal_evidence.execution_authorized,false);
  assert.equal(rows[0].epistemic_status,'UNVERIFIED');assert.equal(rows[0].payload.external_truth_verified,false);
  assert.equal(rows[0].payload.execution_authorized,false);
  assert.equal((await recordPublishedConversationSignalLineage(input)).status,'CONVERSATIONAL_LINEAGE_ALREADY_RECORDED');
@@ -345,4 +349,27 @@ test('saved paired signal, discrepancy warrant and recurrence use the existing C
  assert.equal(returned.conversational_signal_lineage.signal_discrepancy.status,'NON_BINDING_DIAGNOSTIC_OBSERVATIONS');
  assert.equal(returned.conversational_signal_lineage.signal_discrepancy.policy_mutation_authorized,false);
  assert.equal(returned.verified_external_truth,false);
+});
+
+
+test('one cognitive state reasons over temporal evidence and existing architecture without inventing capability absence',async()=>{
+ const {createUniverseSnapshot,materializeCognitiveState,deriveCognitiveConsequences,buildReasonerContext}=await import('../src/reality-universe-cognition-v0.1.js');
+ const {projectArchitectureSelfKnowledge}=await import('../src/reality-evidence-grounded-self-audit-v1.js');
+ const architecture=projectArchitectureSelfKnowledge({capabilityAudit:[{id:'existing',evidence_ref:'src/existing.js',proof_level:'SOURCE_PRESENT',can_claim_live:false}]});
+ const snapshot=createUniverseSnapshot({worldId:world,continuityRootId:ownerRoot,worldlineId:ownerRoot,architecture,
+  work:[{status:'BLOCKED',required_capabilities:['existing','unobserved']}],
+  evidence:[{id:'history',kind:'DERIVED',claim:'Historical lineage',evidence_window:'HISTORICAL_LINEAGE',effective_time:'2026-11-01T00:00:00Z',assertion_time:'2026-11-02T00:00:00Z',source_refs:['continuity-spine:history']},
+   {id:'present',kind:'OBSERVED',claim:'Current source window',evidence_window:'CURRENT_SOURCE_WINDOW',source_refs:['provider:current']},
+   {id:'future',kind:'PREDICTION',claim:'Future preparation',source_refs:['prediction:future']}]});
+ const state=materializeCognitiveState(snapshot),consequences=deriveCognitiveConsequences(state),context=buildReasonerContext(state,consequences);
+ assert.deepEqual(state.derived.missing_capabilities,[]);
+ assert.deepEqual(state.derived.unverified_capability_requirements,['unobserved']);
+ assert.equal(context.architectural_self_knowledge,architecture);
+ assert.equal(context.temporal_evidence.historical_lineage[0].kind,'DERIVED');
+ assert.equal(context.temporal_evidence.current_source_window[0].current_validity_verified,false);
+ assert.equal(context.temporal_evidence.predictions[0].id,'future');
+ assert.equal(context.verified_outcomes.length,0);
+ assert.equal(consequences.find(c=>c.subject==='existing').qualification.status,'EXISTING_CAPABILITY_ENTRY_OBSERVED_RUNTIME_RECHECK_REQUIRED');
+ assert.equal(consequences.find(c=>c.subject==='unobserved').qualification.status,'IMPLEMENTATION_AND_CONNECTION_UNKNOWN');
+ assert.ok(consequences.every(c=>c.qualification?.development_authorized===false&&c.qualification?.implementation_absence_proven===false));
 });

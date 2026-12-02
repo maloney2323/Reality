@@ -75,6 +75,7 @@ export function createUniverseSnapshot({
   work = [],
   authority = [],
   outcomes = [],
+  architecture = null,
 } = {}) {
   if (!text(worldId)) throw new Error('WORLD_ID_REQUIRED');
   if (!text(continuityRootId)) throw new Error('CONTINUITY_ROOT_ID_REQUIRED');
@@ -91,6 +92,10 @@ export function createUniverseSnapshot({
     work: list(work),
     authority: list(authority),
     outcomes: list(outcomes),
+    ...(architecture?.status==='ARCHITECTURAL_SELF_KNOWLEDGE_READ_ONLY'&&
+      architecture.read_only===true&&architecture.execution_authorized===false&&
+      architecture.installation_authorized===false&&architecture.production_changed===false?
+      {architectural_self_knowledge:architecture}:{}),
   };
 
   return Object.freeze({
@@ -114,6 +119,11 @@ function normalizeClaim(item, defaultKind = 'OBSERVED') {
     continuity_root_id: ref(item.continuity_root_id),
     confidence: Number.isFinite(Number(item.confidence)) ? Number(item.confidence) : null,
     status: ref(item.status),
+    ...(item.evidence_window==='HISTORICAL_LINEAGE'||item.evidence_window==='CURRENT_SOURCE_WINDOW'?
+      {evidence_window:item.evidence_window,
+       effective_time:Number.isFinite(Date.parse(item.effective_time||''))?item.effective_time:null,
+       assertion_time:Number.isFinite(Date.parse(item.assertion_time||''))?item.assertion_time:null,
+       external_truth_inferred:false,execution_authorized:false}:{}),
   };
 }
 
@@ -177,9 +187,24 @@ function deriveState(snapshot, claimGroups, contradictions) {
     ['BLOCKED', 'UNRESOLVED', 'AWAITING_AUTHORIZATION'].includes(item?.status),
   );
 
-  const missingCapabilities = unresolvedWork
-    .flatMap((item) => list(item?.missing_capabilities || item?.required_capabilities))
-    .filter((capability) => !knownCapabilities.has(capability));
+  // A bounded inventory cannot prove implementation absence. Preserve exact
+  // source and registration observations and send unknowns to inspection.
+  const requiredCapabilities = [...new Set(unresolvedWork
+    .flatMap(item=>[...list(item?.missing_capabilities),...list(item?.required_capabilities)])
+    .filter(x=>typeof x==='string'&&x.trim()&&x.length<=200))];
+  const architecture=snapshot.architectural_self_knowledge;
+  const capabilityReviews=requiredCapabilities.map(capability=>{
+    const matches=[...snapshot.capabilities,...list(architecture?.current_capability_audit),
+      ...list(architecture?.owner_registrations)].filter(c=>text(c?.id||c?.name)===capability);
+    const evidenceRefs=[...new Set(matches.map(c=>ref(c.source_ref||c.evidence_ref)).filter(Boolean))];
+    const observed=matches.length>0;
+    return {capability,status:observed?'EXISTING_CAPABILITY_ENTRY_OBSERVED_RUNTIME_RECHECK_REQUIRED':
+      'IMPLEMENTATION_AND_CONNECTION_UNKNOWN',
+      evidence_refs:evidenceRefs,
+      next_qualification_action:observed?'RECHECK_EXISTING_IMPLEMENTATION_CONNECTION_ACTIVATION_AND_HEALTH':
+        'INSPECT_EXISTING_IMPLEMENTATION_AND_REGISTRATION_BEFORE_CAPABILITY_DEVELOPMENT',
+      implementation_absence_proven:false,development_authorized:false,execution_authorized:false};
+  });
 
   const missingEvidence = snapshot.work
     .flatMap((item) => list(item?.required_information || item?.missing_evidence))
@@ -190,7 +215,9 @@ function deriveState(snapshot, claimGroups, contradictions) {
     contradiction_count: contradictions.length,
     known_capability_count: knownCapabilities.size,
     unresolved_work_count: unresolvedWork.length,
-    missing_capabilities: [...new Set(missingCapabilities)],
+    missing_capabilities: [], // no independent implementation-absence proof in this read model
+    unverified_capability_requirements:capabilityReviews.filter(x=>x.status==='IMPLEMENTATION_AND_CONNECTION_UNKNOWN').map(x=>x.capability),
+    capability_reviews:capabilityReviews,
     missing_evidence: [...new Set(missingEvidence)],
   };
 }
@@ -201,6 +228,7 @@ export function materializeCognitiveState(snapshot) {
   const claimGroups = buildClaimIndex(snapshot);
   const contradictions = detectContradictions(claimGroups);
   const derived = deriveState(snapshot, claimGroups, contradictions);
+  const claims=[...claimGroups.values()].flat();
 
   return Object.freeze({
     state_id: `cognitive_state:${digest([snapshot.snapshot_id, derived])}`,
@@ -209,7 +237,18 @@ export function materializeCognitiveState(snapshot) {
     continuity_root_id: snapshot.continuity_root_id,
     worldline_id: snapshot.worldline_id,
     observations: [...claimGroups.values()].flat().filter((claim) => claim.kind === 'OBSERVED'),
-    verified_outcomes: [...claimGroups.values()].flat().filter((claim) => claim.kind === 'VERIFIED_OUTCOME'),
+    verified_outcomes: claims.filter(claim => claim.kind === 'VERIFIED_OUTCOME'),
+    // These are source windows, not new truth stores or a forecast engine.
+    temporal_evidence: Object.freeze({
+      historical_lineage:claims.filter(c=>c.evidence_window==='HISTORICAL_LINEAGE'),
+      current_source_window:claims.filter(c=>c.evidence_window==='CURRENT_SOURCE_WINDOW').map(c=>({...c,current_validity_verified:false})),
+      predictions:claims.filter(c=>c.kind==='PREDICTION'),
+      hypotheses:claims.filter(c=>c.kind==='HYPOTHESIS'),
+      decisions:claims.filter(c=>c.kind==='DECISION'),
+      historical_lineage_is_not_external_truth:true,
+      predictions_are_not_observations:true,execution_authorized:false
+    }),
+    architectural_self_knowledge:snapshot.architectural_self_knowledge||null,
     contradictions,
     derived,
     epistemic_status: contradictions.length ? 'CONTESTED' : 'COHERENT',
@@ -221,14 +260,14 @@ export function deriveCognitiveConsequences(state) {
 
   const consequences = [];
 
-  for (const capability of state.derived.missing_capabilities) {
+  for (const review of state.derived.capability_reviews||[]) {
     consequences.push({
-      kind: 'DERIVED',
-      type: 'CAPABILITY_GAP',
-      gap: 'MISSING_CAPABILITY',
-      subject: capability,
-      basis_refs: state.derived.missing_capabilities,
-      consequence: `Capability "${capability}" is required by unresolved work but is not registered.`,
+      kind:'DERIVED',type:'CAPABILITY_QUALIFICATION_REQUIRED',gap:'AMBIGUITY',
+      subject:review.capability,basis_refs:review.evidence_refs,
+      qualification:review,
+      consequence:review.status==='IMPLEMENTATION_AND_CONNECTION_UNKNOWN'?
+        'Required capability is not established in the available inventory; inspect existing implementation and registration.':
+        'An existing capability entry is observed; recheck connection, activation and health before development.'
     });
   }
 
@@ -268,6 +307,8 @@ export function buildReasonerContext(state, consequences = []) {
     observations: state.observations,
     verified_outcomes: state.verified_outcomes,
     contradictions: state.contradictions,
+    temporal_evidence:state.temporal_evidence,
+    architectural_self_knowledge:state.architectural_self_knowledge,
     derived_consequences: consequences,
     instruction: 'Reason over this state. Do not convert hypotheses into observations. Return uncertainty explicitly.',
   });

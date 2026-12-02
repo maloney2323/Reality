@@ -109,7 +109,15 @@ export function projectOwnerRealityUniverseForChat({
   claim:e.summary.slice(0,1400),
   source_refs:[e.source_ref],
   worldline_id:worldlineId,continuity_root_id:rootId,
-  status:e.epistemic_status||'CURRENT_SOURCE_OBSERVATION'
+  status:e.epistemic_status||'CURRENT_SOURCE_OBSERVATION',
+  evidence_window:'CURRENT_SOURCE_WINDOW',effective_time:e.effective_time??null,assertion_time:e.assertion_time??null
+ }));
+ // Include the same bounded, hash-verified historical window BEFORE materializing
+ // cognition. Lineage summaries are derived evidence, never external facts or directives.
+ const historyEvidence=durable.entries.slice(-Math.min(durable.entries.length,89-current.length)).map(e=>({
+  id:e.entry_id,kind:'DERIVED',claim:e.summary,source_refs:[e.source_ref],
+  worldline_id:worldlineId,continuity_root_id:rootId,status:e.epistemic_kind,
+  evidence_window:'HISTORICAL_LINEAGE',effective_time:e.effective_time,assertion_time:e.assertion_time
  }));
  const jobs=Array.isArray(reconciledOriginals?.jobs)?
   reconciledOriginals.jobs.filter(j=>WORK.test(j?.original_work_id||''))
@@ -161,7 +169,7 @@ export function projectOwnerRealityUniverseForChat({
  }));
  const snapshot=createUniverseSnapshot({
   worldId,continuityRootId:rootId,worldlineId,
-  evidence,capabilities:caps,work:jobs,outcomes,
+  evidence:[...evidence,...historyEvidence],capabilities:caps,work:jobs,outcomes,architecture,
   authority:[] // A read model never creates execution authority.
  });
  const state=materializeCognitiveState(snapshot);
@@ -202,7 +210,6 @@ export function projectOwnerRealityUniverseForChat({
   status:'EXISTING_UNIVERSE_PROJECTION_FOR_OWNER_CHAT',
   cognition_context:Object.freeze({...reasoner,
    existing_capabilities:caps,
-   architectural_self_knowledge:architecture,
    verified_operational_experiences:verifiedExperiences,
    persistent_learning_improvement_verified:false,
    capability_coverage:current.some(x=>x.event_kind==='reality_owner_bound_capability_registry')?
