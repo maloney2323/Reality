@@ -78,9 +78,25 @@ test('same registered event selector admits only exact source claim and installe
  const args={trigger:proposal,delivery,wake:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
   graph,release,workerRunId:run,registeredActionKeys:[key],env,sourceAdmissionClaim:{...claim,original_job_completed:false,production_changed:false}};
  assert.equal(select(args),key);
+ const planThroughUniverse=async changes=>{
+  const {Universe}=await import('../src/reality-universe-interface-v1.js');
+  const {registeredActionKeys,...signedSourceAdmission}={...args,...changes};
+  return Universe.planOriginalAdmission({signedSourceAdmission,registeredActionKeys});
+ };
+ return (async()=>{
+ const planned=await planThroughUniverse({});
+ assert.equal(planned.decisions.length,1);
+ assert.equal(planned.decisions[0].capability_key,key);
+ assert.equal(planned.decisions[0].source_event_id,plan);
+ assert.equal(planned.decisions[0].proof_basis,'EXACT_SIGNED_NATIVE_ADMISSION_CLAIM');
+ assert.equal(planned.original_job_admitted,false);assert.equal(planned.execution_authorized,false);
  for(const changed of [{registeredActionKeys:[]},{sourceAdmissionClaim:{...args.sourceAdmissionClaim,source_head_sha:'e'.repeat(40)}},
   {delivery:{...delivery,kind:'RESUME'}},{release:{...release,release_claim_id:id(99)}},
-  {graph:{...graph,owner_id:id(99)}},{env:{...env,VERCEL_ENV:'production'}}])assert.equal(select({...args,...changed}),null);
+  {graph:{...graph,owner_id:id(99)}},{env:{...env,VERCEL_ENV:'production'}}]){
+  assert.equal(select({...args,...changed}),null);
+  assert.equal((await planThroughUniverse(changed)).decisions.length,0);
+ }
+ })();
 });
 test('post-admission qualification uses the existing two evidence-only RPCs, never repeats admission or grants authority',async()=>{
  const seen=[];

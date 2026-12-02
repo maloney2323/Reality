@@ -26,6 +26,7 @@ CREATE TABLE reality_internal.fixture_scope(shift_id uuid,root uuid,owner_id uui
 CREATE FUNCTION public.reality_read_current_final_loop_proof_envelope_v1(p_shift_id uuid) RETURNS jsonb LANGUAGE sql AS $$
  SELECT jsonb_build_object('status','FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING','owner_id',f.owner_id,'shift_id',f.shift_id,
  'plan_fingerprint',public.fhash('a'),'execution_authorized',false,'production_changed',false,'continuity_root_id',f.root,
+ 'read_only',true,'independent_owner_scope_verified',true,
  'continuity_head_sha256','sha256:'||(SELECT lineage_hash FROM public.universe_events u WHERE u.continuity_root_id=f.root ORDER BY assertion_time DESC,event_id DESC LIMIT 1),
  'revision',1+(SELECT count(*) FROM reality_internal.final_loop_transition_receipts_v1 t WHERE t.shift_id=f.shift_id),
  'frozen_shift_scope_sha256',public.fhash('b'),'jobs',jsonb_build_array(jsonb_build_object('source_ref',f.source_ref,'original_work_id',f.work_id,'independent_source_proof_verified',true)))
@@ -154,7 +155,7 @@ DO $privilege$BEGIN
  THEN RAISE EXCEPTION 'EXPERIENCE_READER_AUTHORITY_REGRESSION';END IF;
 END$privilege$;
 SET LOCAL ROLE service_role;
-DO $experience$DECLARE fresh jsonb; historical jsonb; foreign_read jsonb; BEGIN
+DO $experience$DECLARE fresh jsonb; historical jsonb; foreign_read jsonb; learning jsonb; BEGIN
  fresh:=public.reality_read_owner_final_loop_parent_outcomes_v1(public.fid(202),public.fid(201));
  historical:=public.reality_read_owner_final_loop_parent_outcomes_v1(public.fid(102),public.fid(101));
  foreign_read:=public.reality_read_owner_final_loop_parent_outcomes_v1(public.fid(102),public.fid(201));
@@ -178,6 +179,15 @@ DO $experience$DECLARE fresh jsonb; historical jsonb; foreign_read jsonb; BEGIN
  THEN RAISE EXCEPTION 'HISTORICAL_EXPERIENCE_FABRICATED: %',historical;END IF;
  IF foreign_read->>'owner_scope_verified' IS DISTINCT FROM 'false' OR foreign_read->'outcomes' IS DISTINCT FROM '[]'::jsonb
  THEN RAISE EXCEPTION 'FOREIGN_EXPERIENCE_LEAK';END IF;
+ learning:=reality_internal.read_current_qualification_learning_v1(public.fid(202),public.fid(201),NULL,NULL,NULL);
+ IF learning->>'status' IS DISTINCT FROM 'VERIFIED_SETTLEMENT_LEARNING_INPUT_READ_ONLY'
+ OR pg_catalog.jsonb_array_length(learning->'verified_learning') IS DISTINCT FROM 1
+ OR learning#>>'{verified_learning,0,learning_delta_hash}' IS DISTINCT FROM fresh#>>'{outcomes,0,verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}'
+ OR learning#>>'{verified_learning,0,disposition}' IS DISTINCT FROM 'DO_NOT_REPLAY_SETTLED_ORIGINAL'
+ OR reality_internal.read_current_qualification_learning_v1(public.fid(102),public.fid(201),NULL,NULL,NULL) IS NOT NULL
+ OR reality_internal.read_current_qualification_learning_v1(public.fid(102),public.fid(101),NULL,NULL,NULL) IS NOT NULL
+ OR reality_internal.read_current_qualification_learning_v1(public.fid(202),public.fid(201),public.fid(203),public.fhash('0'),2) IS NOT NULL
+ THEN RAISE EXCEPTION 'CANONICAL_QUALIFICATION_LEARNING_SCOPE_INVALID %',learning;END IF;
  -- Corrupt only the disposable fixture content digest, retaining the same
  -- settled native receipt. The reader must withhold learning, not invent it.
  UPDATE public.universe_events SET content_hash=repeat('0',64)
@@ -186,6 +196,8 @@ DO $experience$DECLARE fresh jsonb; historical jsonb; foreign_read jsonb; BEGIN
  IF fresh#>'{outcomes,0,verified_experience}' IS DISTINCT FROM 'null'::jsonb
  OR fresh#>'{outcomes,0,verified_experience_anchor}' IS DISTINCT FROM 'null'::jsonb
  THEN RAISE EXCEPTION 'INVALID_EXPERIENCE_HASH_ACCEPTED';END IF;
+ IF reality_internal.read_current_qualification_learning_v1(public.fid(202),public.fid(201),NULL,NULL,NULL) IS NOT NULL
+ THEN RAISE EXCEPTION 'CORRUPTED_LEARNING_QUALIFICATION_ACCEPTED';END IF;
 END$experience$;
 RESET ROLE;
 SELECT 'TERMINAL_PARENT_LEDGER_HISTORICAL_AND_FUTURE_ATOMICITY_VERIFIED';

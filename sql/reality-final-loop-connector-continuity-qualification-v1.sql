@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION reality_internal.read_connector_continuity_qualificat
  p_owner uuid,p_shift uuid,p_root uuid,p_head text,p_revision bigint,p_job jsonb
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path TO '' AS $$
 DECLARE witness jsonb; w jsonb; p record; ev record; scope jsonb; binding jsonb;
- action text; source text; work text; proof text; n integer; snapshot jsonb;
+ action text; source text; work text; proof text; n integer; snapshot jsonb; learning jsonb;
 BEGIN
  IF current_user NOT IN ('service_role','postgres') THEN RAISE EXCEPTION 'CONNECTOR_CONTINUITY_SERVICE_ONLY'; END IF;
  source:=p_job->>'source_ref';work:=p_job->>'original_work_id';proof:=p_job->>'source_proof_sha256';
@@ -75,6 +75,11 @@ BEGIN
  AND p.provider_reservation_binding IS NULL THEN
   action:='QUALIFY_EXACT_PROVIDER_REGISTRATION_AND_DISPATCH_NO_REPLAY';
  ELSE RETURN NULL; END IF;
+ IF pg_catalog.to_regprocedure('reality_internal.read_current_qualification_learning_v1(uuid,uuid,uuid,text,bigint)') IS NOT NULL THEN
+  learning:=reality_internal.read_current_qualification_learning_v1(p_owner,p_shift,p_root,p_head,p_revision);
+  IF EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(learning->'verified_learning') l
+   WHERE l->>'original_work_id'=work AND l->>'source_ref'=source) THEN RETURN NULL;END IF;
+ END IF;
  snapshot:=pg_catalog.jsonb_build_object(
  'schema','reality-governed-qualifier-connector-proof-v1','owner_id',p_owner,'shift_id',p_shift,
  'original_candidate_work_id',work,'source_ref',source,'source_proof_sha256',proof,
@@ -86,6 +91,8 @@ BEGIN
  CASE WHEN scope IS NULL THEN 'EXACT_PROVIDER_REGISTRATION_AND_DISPATCH_REQUIRED' ELSE 'INDEPENDENT_PROVIDER_OUTCOME_REQUIRED' END),
  'claim_created',false,'execution_authorized',false,'owner_approval_granted',false,'warrant_modified',false,
  'original_job_completed',false,'production_changed',false);
+ IF learning IS NOT NULL THEN snapshot:=snapshot||pg_catalog.jsonb_build_object(
+  'verified_learning_input',learning,'settled_learning_no_replay_applied',false);END IF;
  RETURN snapshot;
 END $$;
 REVOKE ALL ON FUNCTION reality_internal.read_connector_continuity_qualification_v1(uuid,uuid,uuid,text,bigint,jsonb) FROM PUBLIC,anon,authenticated;

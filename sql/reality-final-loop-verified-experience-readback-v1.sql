@@ -57,7 +57,7 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $fn$
 DECLARE d record;v jsonb;v_entries jsonb:='[]'::jsonb;
  v_verified integer:=0;v_count integer:=0;v_done boolean;v_experience jsonb;v_anchor jsonb;
 BEGIN
- IF current_user<>'service_role' OR p_owner_id IS NULL OR
+ IF current_user NOT IN ('service_role','postgres') OR p_owner_id IS NULL OR
   p_shift_id IS NULL THEN
   RAISE EXCEPTION 'FINAL_LOOP_OWNER_OUTCOMES_SERVICE_ONLY';END IF;
  IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 s
@@ -221,3 +221,83 @@ REVOKE ALL ON FUNCTION
 GRANT EXECUTE ON FUNCTION
  public.reality_read_owner_final_loop_parent_outcomes_v1(uuid,uuid)
  TO service_role;
+
+-- One shared evidence-only projection for the existing scheduled qualifier.
+-- A learning record is usable only if the original is independently settled,
+-- its exact persisted delta was reconstructed by the existing outcome reader,
+-- and the return is on the current owner/shift Continuity ancestry. Missing
+-- records are not manufactured; no caller supplies a learning assertion.
+CREATE OR REPLACE FUNCTION reality_internal.read_current_qualification_learning_v1(
+ p_owner uuid,p_shift uuid,p_root uuid,p_head text,p_revision bigint)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $qualification$
+DECLARE v jsonb; o jsonb; r jsonb; current_root uuid; current_head text; current_revision bigint;
+BEGIN
+ IF current_user NOT IN ('service_role','postgres') OR p_owner IS NULL OR p_shift IS NULL
+ THEN RETURN NULL; END IF;
+ v:=public.reality_read_current_final_loop_proof_envelope_v1(p_shift);
+ IF v->>'status' IS DISTINCT FROM 'FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING'
+ OR v->>'owner_id' IS DISTINCT FROM p_owner::text OR v->>'shift_id' IS DISTINCT FROM p_shift::text
+ OR v->>'read_only' IS DISTINCT FROM 'true'
+ OR v->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR v->>'production_changed' IS DISTINCT FROM 'false'
+ OR v->>'independent_owner_scope_verified' IS DISTINCT FROM 'true'
+ OR coalesce(v->>'continuity_root_id','') !~ '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+ OR coalesce(v->>'continuity_head_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+ OR coalesce(v->>'revision','') !~ '^[1-9][0-9]{0,14}$'
+ OR pg_catalog.jsonb_typeof(v->'jobs') IS DISTINCT FROM 'array'
+ THEN RETURN NULL; END IF;
+ current_root:=(v->>'continuity_root_id')::uuid;current_head:=v->>'continuity_head_sha256';
+ current_revision:=(v->>'revision')::bigint;
+ IF (p_root IS NOT NULL OR p_head IS NOT NULL OR p_revision IS NOT NULL)
+ AND (p_root IS DISTINCT FROM current_root OR p_head IS DISTINCT FROM current_head OR p_revision IS DISTINCT FROM current_revision)
+ THEN RETURN NULL;END IF;
+ o:=public.reality_read_owner_final_loop_parent_outcomes_v1(p_owner,p_shift);
+ IF o->>'status' IS DISTINCT FROM 'FINAL_LOOP_OWNER_PARENT_OUTCOMES_READ_ONLY'
+ OR o->>'owner_scope_verified' IS DISTINCT FROM 'true' OR o->>'owner_id' IS DISTINCT FROM p_owner::text
+ OR o->>'shift_id' IS DISTINCT FROM p_shift::text OR o->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR pg_catalog.jsonb_typeof(o->'outcomes') IS DISTINCT FROM 'array' THEN RETURN NULL;END IF;
+ -- A disconnected or forked return with a plausible digest is not Past.
+ -- Bound ancestry traversal and require exact existing parent links.
+ WITH RECURSIVE ancestry AS (
+  SELECT e.event_id,e.parent_event_id,e.worldline_id,e.lineage_hash,e.provenance,ARRAY[e.event_id] path
+  FROM public.universe_events e
+  WHERE e.continuity_root_id=current_root AND 'sha256:'||e.lineage_hash=current_head
+   AND e.payload->>'owner_id'=p_owner::text AND e.payload->>'shift_id'=p_shift::text
+  UNION ALL
+  SELECT e.event_id,e.parent_event_id,e.worldline_id,e.lineage_hash,e.provenance,a.path||e.event_id
+  FROM ancestry a JOIN public.universe_events e ON e.event_id=a.parent_event_id
+   AND e.continuity_root_id=current_root AND e.worldline_id=a.worldline_id
+   AND e.lineage_hash=a.provenance#>>'{continuity_spine,prior_lineage_hash}'
+   AND e.payload->>'owner_id'=p_owner::text AND e.payload->>'shift_id'=p_shift::text
+  WHERE NOT e.event_id=ANY(a.path) AND pg_catalog.cardinality(a.path)<1024
+ ), verified AS (
+  SELECT x.value AS item,a.event_id
+  FROM pg_catalog.jsonb_array_elements(o->'outcomes') x(value)
+  JOIN ancestry a ON a.event_id::text=x.value#>>'{verified_experience_anchor,return_event_id}'
+  WHERE x.value->>'original_job_completed'='true' AND x.value->>'independent_universe_verified'='true'
+   AND x.value#>>'{verified_experience_anchor,continuity_root_id}'=current_root::text
+   AND x.value#>>'{verified_experience_anchor,lineage_sha256}'='sha256:'||a.lineage_hash
+   AND x.value#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}'~'^[a-f0-9]{64}$'
+   AND x.value#>>'{verified_experience_anchor,stored_learning,learning_delta,changed_claims,0,disposition}'='DO_NOT_REPLAY_SETTLED_ORIGINAL'
+   AND x.value#>>'{verified_experience_anchor,stored_learning,learning_delta,changed_claims,0,original_work_id}'=x.value->>'original_work_id'
+   AND x.value#>>'{verified_experience_anchor,stored_learning,learning_delta,changed_claims,0,source_ref}'=x.value->>'source_ref'
+   AND (SELECT count(*) FROM pg_catalog.jsonb_array_elements(v->'jobs') j
+    WHERE j->>'original_work_id'=x.value->>'original_work_id' AND j->>'source_ref'=x.value->>'source_ref'
+     AND j->>'independent_source_proof_verified'='true')=1
+ ), unique_returns AS (
+  SELECT item,event_id FROM verified q
+  WHERE (SELECT count(*) FROM verified z WHERE z.item->>'original_work_id'=q.item->>'original_work_id')=1
+ )
+ SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+  'original_work_id',item->>'original_work_id','source_ref',item->>'source_ref',
+  'return_event_id',event_id,'independent_settlement_receipt_id',item->>'parent_settlement_receipt_id',
+  'learning_delta_hash',item#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}',
+  'disposition','DO_NOT_REPLAY_SETTLED_ORIGINAL') ORDER BY event_id),'[]'::jsonb) INTO r FROM unique_returns;
+ IF r='[]'::jsonb THEN RETURN NULL;END IF;
+ RETURN pg_catalog.jsonb_build_object('status','VERIFIED_SETTLEMENT_LEARNING_INPUT_READ_ONLY',
+  'owner_id',p_owner,'shift_id',p_shift,'continuity_root_id',current_root,
+  'continuity_head_sha256',current_head,'continuity_revision',current_revision,'verified_learning',r,
+  'execution_authorized',false,'policy_mutation_authorized',false,'capability_improvement_measured',false);
+END $qualification$;
+REVOKE ALL ON FUNCTION reality_internal.read_current_qualification_learning_v1(uuid,uuid,uuid,text,bigint) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_current_qualification_learning_v1(uuid,uuid,uuid,text,bigint) TO service_role;

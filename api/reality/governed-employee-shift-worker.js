@@ -944,10 +944,16 @@ export default async function handler(req,res){
    const staged=await shiftRpc(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:wakeReceipt.shift_id});
    const proposal=routeQualifiedSourceAdmissionTrigger({graph,staged,guard:continuity.shared_continuity_guard});
    const witness=await readSignedWorkerReleaseWitness(graph);
-   const selected=selectRegisteredSignedEventCapability({trigger:proposal,delivery:governedWakeScope,
-    wake:wakeReceipt,graph,release:witness.signedWorkerDurableReleaseWake,workerRunId:actualWorkerRunId,
-    registeredActionKeys:witness.registeredRecoveryActionKeys,env:process.env,sourceAdmissionClaim:claimedSourceAdmission});
-   if(!selected)throw Error('SOURCE_ADMISSION_REGISTERED_RELEASE_UNVERIFIED');
+   const admissionPlan=Universe.planOriginalAdmission({signedSourceAdmission:{
+    trigger:proposal,delivery:governedWakeScope,wake:wakeReceipt,graph,
+    release:witness.signedWorkerDurableReleaseWake,workerRunId:actualWorkerRunId,
+    env:process.env,sourceAdmissionClaim:claimedSourceAdmission},
+    registeredActionKeys:witness.registeredRecoveryActionKeys});
+   const selected=admissionPlan.decisions[0];
+   if(admissionPlan.decisions.length!==1||selected?.source_event_id!==proposal.source_plan_id||
+    selected.capability_key!==proposal.required_registered_capability||
+    selected.decision!=='CANDIDATE_REQUIRES_ATOMIC_ADMISSION_RECHECK')
+    throw Error('SOURCE_ADMISSION_REGISTERED_RELEASE_UNVERIFIED');
    const admission=await advanceQualifiedLargeParentAdmission({db,graph,proposal,claim:claimedSourceAdmission,
     release:witness.signedWorkerDurableReleaseWake,workerRunId:actualWorkerRunId,env:process.env,fetchImpl:fetch,
     githubToken:process.env.REALITY_BUILDER_DISPATCH_GITHUB_TOKEN||process.env.GITHUB_TOKEN||null});

@@ -611,9 +611,30 @@ export function buildObservedRecoveryContext({
 // It never admits, claims, grants authority, consumes budget, or calls a
 // provider. The existing transactional admission gate must recheck all
 // evidence, scope, revocation, head and budget under lock before a write.
-export function planUniverseOriginalAdmission({readback,registeredActionKeys=[],nowMs}={}){
+export function planUniverseOriginalAdmission({readback,signedSourceAdmission=null,registeredActionKeys=[],nowMs}={}){
  const out=(status,other={})=>bounded(status,{...other,read_only:true,
   original_job_admitted:false,execution_authorized:false,warrant_granted:false});
+ // Existing one-use source admission uses its native, independently bound
+ // event/lease/authority contract. Do not turn it into a fictional generic
+ // business warrant or budget. Both contracts require the native atomic gate.
+ if(signedSourceAdmission!==null){
+  const s=signedSourceAdmission;
+  if(readback!=null||s?.delivery?.kind!=='SOURCE_ADMISSION'||
+     !Array.isArray(registeredActionKeys)||registeredActionKeys.length>32||
+     registeredActionKeys.some(k=>!KEY.test(k||''))||
+     new Set(registeredActionKeys).size!==registeredActionKeys.length)
+   return out('UNIVERSE_ADMISSION_READBACK_REQUIRED',{decisions:[]});
+  const key=selectRegisteredSignedEventCapability({...s,registeredActionKeys});
+  if(!key)return out('UNIVERSE_ADMISSION_READBACK_REQUIRED',{decisions:[]});
+  return out('UNIVERSE_ADMISSION_DECISIONS_READ_ONLY',{
+   owner_id:s.graph.owner_id,shift_id:s.graph.shift_id,
+   decisions:Object.freeze([Object.freeze({
+    source_event_id:s.delivery.event_id,capability_key:key,
+    proof_basis:'EXACT_SIGNED_NATIVE_ADMISSION_CLAIM',
+    decision:'CANDIDATE_REQUIRES_ATOMIC_ADMISSION_RECHECK',
+    next_action:'RECHECK_EXISTING_CANONICAL_ADMISSION_GATE',
+    original_job_admitted:false,execution_authorized:false})])});
+ }
  const hash=x=>SHA.test(x||'');
  const identity=x=>UUID.test(x||'');
  const validInt=x=>Number.isSafeInteger(x)&&x>=0;
@@ -638,6 +659,8 @@ export function planUniverseOriginalAdmission({readback,registeredActionKeys=[],
  const decisions=r.obligations.map(c=>{
   const d=(decision,next_action=null)=>Object.freeze({
    source_event_id:identity(c?.source_event_id)?c.source_event_id:null,
+   ...(decision==='CANDIDATE_REQUIRES_ATOMIC_ADMISSION_RECHECK'?{capability_key:c.capability_key,
+    proof_basis:'CANONICAL_SOURCE_WARRANT_AND_BUDGET_READBACK'}:{}),
    decision,next_action,original_job_admitted:false,execution_authorized:false});
   if(!c||c.owner_id!==r.owner_id||c.shift_id!==r.shift_id||
      c.continuity_root_id!==r.continuity_root_id||

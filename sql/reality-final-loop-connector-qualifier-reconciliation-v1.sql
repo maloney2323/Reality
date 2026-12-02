@@ -120,6 +120,10 @@ begin
   ), observed as (
     select c.*,
       accepted.scope as accepted_review_scope,
+      learning.input as verified_learning_input,
+      coalesce((select count(*)=1 from pg_catalog.jsonb_array_elements(learning.input->'verified_learning') l
+       where l->>'original_work_id'=c.parent_original_work_id and l->>'source_ref'=c.source_ref),false)
+       as settled_learning_no_replay,
       coalesce(recovery.exact_history,'null'::jsonb) as recovery_terminal_history,
       (recovery.exact_history is not null) as recovery_terminal_boundary,
       (c.source_proof_sha256=c.shift_source_sha) source_proof_bound,
@@ -166,6 +170,14 @@ begin
         and f.final_evidence_sha256 ~ '^sha256:[a-f0-9]{64}$')
          original_final_receipt_verified
     from candidates c
+    -- The same prior verified Universe return informs both current routing
+    -- and the next qualification receipt. Older installs without the reader
+    -- retain their existing proof path; no synthetic learning is supplied.
+    left join lateral (
+      select case when pg_catalog.to_regprocedure('reality_internal.read_current_qualification_learning_v1(uuid,uuid,uuid,text,bigint)') is not null
+       then reality_internal.read_current_qualification_learning_v1(c.owner_id,c.shift_id,NULL,NULL,NULL)
+       else null end as input
+    ) learning on true
     -- Reuse the exact canonical preflight proof, not an owner approval
     -- inferred from maintenance or an independently accepted source alone.
     left join lateral (
@@ -243,7 +255,7 @@ begin
       (o.warrant_mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS')
          business_original_warrant_present,
       case
-        when o.original_final_receipt_verified
+        when o.original_final_receipt_verified or o.settled_learning_no_replay
           then 'RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY'
         when not o.source_proof_bound or not o.lineage_packet_found
           then 'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
@@ -266,7 +278,7 @@ begin
       (o.accepted_review_scope is not null and o.source_proof_bound
        and o.lineage_packet_found and o.exact_goal_event_verified
        and o.exact_acceptance_approval_verified
-       and not o.original_final_receipt_verified) as review_scope_qualified
+       and not o.original_final_receipt_verified and not o.settled_learning_no_replay) as review_scope_qualified
     from observed o
   ), categorized as (
     select d.*,
@@ -319,12 +331,15 @@ begin
           (6,'BUSINESS_ORIGINAL_WARRANT_MISMATCH',not d.business_original_warrant_present),
           (7,'ORIGINAL_CLAIM_NOT_ADMITTED',not d.original_claim_admitted),
           (9,'EXACT_CANONICAL_REVIEW_CLAIM_REQUIRED',d.review_scope_qualified)
-         ) as gates(priority,gate,unmet) where unmet and not d.original_final_receipt_verified),
+         ) as gates(priority,gate,unmet) where unmet and not d.original_final_receipt_verified and not d.settled_learning_no_replay),
       'next_action',d.next_action,
       'claim_created',false,'owner_approval_granted',false,
       'warrant_modified',false,'execution_authorized',false,
       'production_changed',false
-    ) || case when chat.intent_receipt is null then '{}'::jsonb else
+    ) || case when d.verified_learning_input is null then '{}'::jsonb else
+      pg_catalog.jsonb_build_object('verified_learning_input',d.verified_learning_input,
+       'settled_learning_no_replay_applied',d.settled_learning_no_replay) end
+      || case when chat.intent_receipt is null then '{}'::jsonb else
       pg_catalog.jsonb_build_object('authenticated_chat_continuation',chat.intent_receipt) end as snapshot
     from categorized d
     -- Chat supplies only a new independently read saved-intent receipt. Its
