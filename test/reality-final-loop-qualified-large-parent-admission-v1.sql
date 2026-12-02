@@ -326,13 +326,13 @@ ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN worker_stag
 BEGIN;
 UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp(),worker_stage='WORKER_RESPONSE_PUBLICATION' WHERE run_id=fid(4);
 SET LOCAL ROLE service_role;
-DO $DECLARE d text;r jsonb;BEGIN
+DO $$DECLARE d text;r jsonb;BEGIN
  d:=reality_internal.final_loop_pr_review_acceptance_digest_v1(fid(7));
  r:=public.reality_prepare_final_loop_child_approval_v1(fid(7),d,fid(4));
  IF r->>'status' IS DISTINCT FROM 'FINAL_LOOP_INDEPENDENT_PARENT_ACCEPTANCE_OR_SOURCE_NOT_VERIFIED' THEN RAISE EXCEPTION 'COMPLETED_RUN_REUSED_AS_ACTIVE_LEASE: %',r;END IF;
-END$;
+END$$;
 RESET ROLE;
-DO $DECLARE d text;r jsonb;packet uuid;BEGIN
+DO $$DECLARE d text;r jsonb;packet uuid;BEGIN
  d:=reality_internal.final_loop_pr_review_acceptance_digest_v1(fid(7));
  r:=public.reality_prepare_final_loop_child_approval_v1(fid(7),d,fid(3));
  IF r->>'status' IS DISTINCT FROM 'FINAL_LOOP_INDEPENDENT_PARENT_ACCEPTANCE_OR_SOURCE_NOT_VERIFIED' THEN RAISE EXCEPTION 'UNBOUND_COMPLETED_RUN_ACCEPTED: %',r;END IF;
@@ -348,7 +348,7 @@ DO $DECLARE d text;r jsonb;packet uuid;BEGIN
  OR (SELECT count(*) FROM net.fake_requests)<>1
  OR (SELECT count(*) FROM public.universe_events)<>0
  THEN RAISE EXCEPTION 'DURABLE_ADMISSION_RETURN_REPLAY_OR_AUTHORITY';END IF;
-END$;
+END$$;
 ROLLBACK;
 SET ROLE service_role;
 DO $$DECLARE d text; b jsonb; p jsonb; packet uuid;BEGIN
