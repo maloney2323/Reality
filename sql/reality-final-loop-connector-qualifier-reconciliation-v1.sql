@@ -57,11 +57,37 @@ CREATE OR REPLACE FUNCTION reality_internal.reconcile_current_qualification_proo
  LANGUAGE plpgsql
  SET search_path TO ''
 AS $function$
-declare v_seen integer:=0; v_changed integer:=0;
+declare v_seen integer:=0; v_changed integer:=0; v_return record; v_proposal jsonb; v_prepared integer:=0;
 begin
   if current_user <> 'postgres' then
     raise exception 'QUALIFIER_RECONCILIATION_SCHEDULED_POSTGRES_ONLY';
   end if;
+  -- Reconcile consumed admission receipts before classifying current
+  -- obligations. The same proposal adapter rechecks exact signed identity,
+  -- scope, current Continuity and the native original; it never grants review
+  -- execution. This also repairs missed immediate returns without a new wake.
+  FOR v_return IN
+    SELECT DISTINCT p.plan_id,p.shift_id,a.source_admission_worker_run_id AS run_id,
+      reality_internal.final_loop_pr_review_acceptance_digest_v1(p.plan_id) AS digest
+    FROM reality_internal.final_loop_pr_source_plans_v1 p
+    JOIN reality_internal.governed_worker_release_approvals_v1 a
+      ON a.source_admission_event_id=p.plan_id AND a.owner_id=p.owner_id AND a.shift_id=p.shift_id
+    JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=a.source_admission_worker_run_id
+    WHERE (p_shift_id IS NULL OR p.shift_id=p_shift_id)
+      AND p.parent_original_work_id IS NOT NULL AND p.parent_source_phase='BLOCKED'
+      AND a.state='CLAIMED_ONCE' AND r.status='COMPLETED'
+      AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_child_approval_packets_v1 x
+        WHERE x.plan_id=p.plan_id)
+  LOOP
+    IF v_return.digest IS NOT NULL THEN
+      v_proposal:=public.reality_prepare_final_loop_child_approval_v1(v_return.plan_id,v_return.digest,v_return.run_id);
+      IF v_proposal->>'status'='FINAL_LOOP_CHILD_EXACT_OWNER_APPROVAL_REQUIRED'
+       AND v_proposal->>'owner_approval_granted'='false'
+       AND v_proposal->>'execution_authorized'='false' THEN
+        v_prepared:=v_prepared+1;
+      END IF;
+    END IF;
+  END LOOP;
   -- This extends existing qualification routing with a current independent
   -- proof inventory. It does not admit originals, grant authority, execute
   -- models, replay an existing receipt, or modify an established warrant.
@@ -362,6 +388,7 @@ begin
     'status','GOVERNED_QUALIFIER_PROOF_RECONCILIATION_COMPLETE',
     'reconciled_sources_last_24h',v_seen,
     'updated_sources',v_changed,
+    'pending_owner_proposals_reobserved',v_prepared,
     'scope','EVIDENCE_ONLY_NO_AUTHORITY_CHANGE',
     'automatic_execution_authorized',false,
     'new_original_admitted',false,

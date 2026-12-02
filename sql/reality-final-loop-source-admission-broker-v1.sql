@@ -684,6 +684,134 @@ BEGIN
      AND a.runtime_scope->>'original_work_id'=NEW.parent_original_work_id AND a.runtime_scope->>'source_ref'=NEW.source_ref;
    END IF;
   ELSIF TG_TABLE_NAME='signed_worker_actual_runs_v1' THEN
+   -- Every durably completed signed capability returns to the existing
+   -- Qualifier under its witnessed owner/shift. No fixed next action, no
+   -- replay of the consumed claim, and no new execution authority.
+   IF NEW.status='COMPLETED' AND OLD.status='STARTED' THEN
+    BEGIN
+     PERFORM reality_internal.reconcile_current_qualification_proofs_v1(w.shift_id)
+     FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+     WHERE w.worker_run_id=NEW.run_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+      AND w.release_receipt_sha256~'^sha256:[a-f0-9]{64}(SELECT 1
+     FROM reality_internal.final_loop_resume_events_v1 e WHERE e.governed_wake_worker_run_id=NEW.run_id AND e.parent_continuation_stage IS NOT NULL) THEN
+    PERFORM reality_internal.finish_final_loop_parent_continuation_v1(NEW.run_id);
+    RETURN NEW;
+   END IF;
+   -- Restore the previously qualified technical-evidence -> original review return.
+   IF NEW.status='COMPLETED' AND OLD.status='STARTED' AND NEW.worker_stage='TERMINAL_TECHNICAL_EVIDENCE_RESPONSE_PUBLICATION' THEN
+    PERFORM reality_internal.reconcile_current_qualification_proofs_v1(w.shift_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.worker_run_id=NEW.run_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
+    PERFORM reality_internal.stage_final_loop_verified_review_return_v1(NEW.run_id);
+   END IF;
+   IF NEW.status='COMPLETED' AND OLD.status='STARTED' AND NEW.worker_stage='LEDGER_RETURN_RESPONSE_PUBLICATION' THEN
+    PERFORM reality_internal.reconcile_current_qualification_proofs_v1(w.shift_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.worker_run_id=NEW.run_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
+    PERFORM reality_internal.stage_final_loop_release_continuation_v1(a.request_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+    JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+    WHERE w.worker_run_id=NEW.run_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+     AND reality_internal.read_final_loop_release_successor_scope_v1(a.claim_id) IS NOT NULL;
+   END IF;
+   -- Return the actual independent receipt on the same signed completion.
+   -- No model call, worker dispatch, new authority or parent settlement.
+   IF NEW.status='COMPLETED' AND OLD.status='STARTED' AND NEW.worker_stage='WORKER_RESPONSE_PUBLICATION' THEN
+    FOR demand IN SELECT DISTINCT e.shift_id,e.original_work_id,e.continuity_head_sha256,e.continuity_revision
+     FROM reality_internal.final_loop_resume_events_v1 e
+     JOIN reality_internal.final_loop_child_review_work_v1 c ON c.independent_verifier_run_id=NEW.run_id
+      AND c.canonical_verify_invocation_run_id=NEW.run_id AND c.shift_id=e.shift_id
+      AND c.parent_original_work_id=e.original_work_id AND c.phase='INDEPENDENTLY_VERIFIED'
+     WHERE e.governed_wake_worker_run_id=NEW.run_id AND e.state='SHADOW_PENDING'
+    LOOP
+     PERFORM reality_internal.reconcile_current_qualification_proofs_v1(demand.shift_id);
+     child_return:=public.reality_return_final_loop_invocation_observations_v1(demand.shift_id,
+       demand.original_work_id,NEW.run_id,demand.continuity_head_sha256,demand.continuity_revision);
+    END LOOP;
+   END IF;
+   -- A completed signed worker with an unobserved qualifier event is a
+   -- proof demand, not permission to rerun that worker or its provider effect.
+   -- Recompute for the exact witnessed shift before trying the existing
+   -- evidence-only stage. Its verifier independently checks the complete scope.
+   IF NEW.status='COMPLETED' AND OLD.status='STARTED'
+    AND NEW.worker_stage IN ('SHARED_CONTINUITY_VERIFIER_RETURN_FENCE','WORKER_RESPONSE_PUBLICATION') THEN
+    FOR demand IN
+     SELECT DISTINCT e.shift_id,a.claim_id
+     FROM reality_internal.final_loop_resume_events_v1 e
+     JOIN reality_internal.governed_signed_worker_release_wakes_v1 w
+      ON w.worker_run_id=NEW.run_id AND w.owner_id=e.owner_id AND w.shift_id=e.shift_id
+     JOIN reality_internal.governed_worker_release_approvals_v1 a
+      ON a.claim_id=w.release_claim_id AND a.claim_id=e.release_continuation_claim_id
+       AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id AND a.release_sha=w.running_release_sha
+     WHERE e.governed_wake_worker_run_id=NEW.run_id AND e.state='SHADOW_PENDING'
+      AND e.signal_kind='QUALIFIER_PROOF_CHANGED'
+      AND e.ledger_return_condition_sha256 IS NULL
+      AND e.signal_next_action='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'
+      AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+      AND a.state='CLAIMED_ONCE' AND a.provider_alias_observed_at IS NOT NULL
+      AND a.capability_key='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'
+    LOOP
+     PERFORM reality_internal.reconcile_current_qualification_proofs_v1(demand.shift_id);
+     PERFORM public.reality_stage_final_loop_ledger_return_v1(demand.shift_id,demand.claim_id);
+    END LOOP;
+   END IF;
+   -- A returned preparation or independently verified receipt may
+   -- stage exactly one subsequent event; all checks are repeated.
+   IF NEW.status='COMPLETED' AND OLD.status='STARTED'
+    AND NEW.worker_stage IN ('LEDGER_RETURN_RESPONSE_PUBLICATION','WORKER_RESPONSE_PUBLICATION') THEN
+    PERFORM reality_internal.stage_final_loop_bounded_recovery_continuation_v1(a.request_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+    JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+    WHERE w.worker_run_id=NEW.run_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
+   END IF;
+   -- Only a completed investigation may request a distinct review run.
+   IF NEW.status='COMPLETED' AND OLD.status='STARTED'
+    AND (NEW.worker_stage='SUSPENSION_INVESTIGATION_RESPONSE_PUBLICATION'
+     OR (NEW.worker_stage='WORKER_RESPONSE_PUBLICATION' AND EXISTS(
+       SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i
+        WHERE i.source_evidence->>'worker_run_id'=NEW.run_id::text
+         AND i.source_evidence->>'blocker_code'='FINAL_LOOP_UNRESOLVED_INVOCATION_INVESTIGATION_REQUIRED'
+         AND i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'))) THEN
+    PERFORM reality_internal.stage_final_loop_independent_investigation_review_v1(a.request_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+    JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+    WHERE w.worker_run_id=NEW.run_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
+   ELSIF NEW.status='COMPLETED' AND OLD.status='STARTED'
+    AND NEW.worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION' THEN
+    PERFORM reality_internal.stage_final_loop_terminal_technical_evidence_v1(a.request_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+    JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+    WHERE w.worker_run_id=NEW.run_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
+   END IF;
+  ELSIF TG_TABLE_NAME='governed_preview_shift_worker_leases_v1' THEN
+   IF NEW.claim_id IS DISTINCT FROM OLD.claim_id THEN
+    -- The old lease identity remains observable in OLD during replacement.
+    PERFORM reality_internal.reconcile_expired_provider_worker_v1(
+     OLD.claim_id,OLD.claimed_at,OLD.lease_expires_at,OLD.released_at);
+   END IF;
+   IF NEW.released_at IS NOT NULL AND OLD.released_at IS DISTINCT FROM NEW.released_at THEN
+    PERFORM reality_internal.reconcile_terminal_provider_reservation_v1(w.worker_run_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.worker_lease_id=NEW.claim_id;
+    -- A lease-release event is the existing missed-wake recovery boundary.
+    -- Never create a second scheduler or repeat a consumed claim.
+    IF reality_internal.try_staged_parent_integration_recovery_v1(NULL,NULL)
+    THEN RETURN NEW;END IF;
+    PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NULL);
+   END IF;
+  ELSE
+   PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
+  END IF;
+ EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'GOVERNED_WAKE_NOT_QUEUED_DURABLE_STATE_RETAINED SQLSTATE=%',SQLSTATE;
+ END;
+ RETURN NEW;
+END $function$
+;
+REVOKE ALL ON FUNCTION reality_internal.on_final_loop_governed_wake_v1() FROM PUBLIC,anon,authenticated,service_role;
+COMMIT;
+;
+    EXCEPTION WHEN OTHERS THEN
+     RAISE WARNING 'COMPLETED_CAPABILITY_QUALIFICATION_RETURN_PENDING';
+    END;
+   END IF;
    IF NEW.status='COMPLETED' AND OLD.status='STARTED' AND EXISTS(SELECT 1
      FROM reality_internal.final_loop_resume_events_v1 e WHERE e.governed_wake_worker_run_id=NEW.run_id AND e.parent_continuation_stage IS NOT NULL) THEN
     PERFORM reality_internal.finish_final_loop_parent_continuation_v1(NEW.run_id);

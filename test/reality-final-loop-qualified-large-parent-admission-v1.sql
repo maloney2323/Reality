@@ -319,6 +319,37 @@ GRANT INSERT ON public.universe_events TO service_role;
 CREATE TRIGGER fixture_exact_owner_goal AFTER UPDATE OF state ON reality_internal.final_loop_child_approval_packets_v1
  FOR EACH ROW WHEN (OLD.state IS DISTINCT FROM NEW.state) EXECUTE FUNCTION reality_internal.reality_final_loop_record_owner_goal_acceptance_v1();
 UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET registered_capabilities=array_append(registered_capabilities,'PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET') WHERE worker_run_id=fid(4);
+-- Exercise the durable return after a committed admission lost its response.
+-- Roll back only the disposable test branch to preserve the existing active-run
+-- and owner-approval regressions below.
+ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN worker_stage text;
+BEGIN;
+UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp(),worker_stage='WORKER_RESPONSE_PUBLICATION' WHERE run_id=fid(4);
+SET LOCAL ROLE service_role;
+DO $DECLARE d text;r jsonb;BEGIN
+ d:=reality_internal.final_loop_pr_review_acceptance_digest_v1(fid(7));
+ r:=public.reality_prepare_final_loop_child_approval_v1(fid(7),d,fid(4));
+ IF r->>'status' IS DISTINCT FROM 'FINAL_LOOP_INDEPENDENT_PARENT_ACCEPTANCE_OR_SOURCE_NOT_VERIFIED' THEN RAISE EXCEPTION 'COMPLETED_RUN_REUSED_AS_ACTIVE_LEASE: %',r;END IF;
+END$;
+RESET ROLE;
+DO $DECLARE d text;r jsonb;packet uuid;BEGIN
+ d:=reality_internal.final_loop_pr_review_acceptance_digest_v1(fid(7));
+ r:=public.reality_prepare_final_loop_child_approval_v1(fid(7),d,fid(3));
+ IF r->>'status' IS DISTINCT FROM 'FINAL_LOOP_INDEPENDENT_PARENT_ACCEPTANCE_OR_SOURCE_NOT_VERIFIED' THEN RAISE EXCEPTION 'UNBOUND_COMPLETED_RUN_ACCEPTED: %',r;END IF;
+ r:=public.reality_prepare_final_loop_child_approval_v1(fid(7),d,fid(4));
+ IF r->>'status' IS DISTINCT FROM 'FINAL_LOOP_CHILD_EXACT_OWNER_APPROVAL_REQUIRED'
+ OR r->>'execution_authorized' IS DISTINCT FROM 'false' OR r->>'owner_approval_granted' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'DURABLE_ADMISSION_RETURN_NOT_PREPARED: %',r;END IF;
+ packet:=(r->>'packet_id')::uuid;
+ r:=public.reality_prepare_final_loop_child_approval_v1(fid(7),d,fid(4));
+ IF r->>'packet_id' IS DISTINCT FROM packet::text
+ OR (SELECT count(*) FROM reality_internal.final_loop_child_approval_packets_v1)<>1
+ OR (SELECT count(*) FROM reality_internal.riley_pr_review_originals_v1)<>1
+ OR (SELECT count(*) FROM net.fake_requests)<>1
+ OR (SELECT count(*) FROM public.universe_events)<>0
+ THEN RAISE EXCEPTION 'DURABLE_ADMISSION_RETURN_REPLAY_OR_AUTHORITY';END IF;
+END$;
+ROLLBACK;
 SET ROLE service_role;
 DO $$DECLARE d text; b jsonb; p jsonb; packet uuid;BEGIN
  d:=reality_internal.final_loop_pr_review_acceptance_digest_v1(fid(7));
@@ -359,7 +390,6 @@ RESET ROLE;
 
 -- The same final broker must retain failed-worker reservation reconciliation
 -- and old-lease identity after the source event has been consumed.
-ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN worker_stage text;
 CREATE TRIGGER fixture_terminal_worker AFTER UPDATE OF status ON reality_internal.signed_worker_actual_runs_v1
  FOR EACH ROW WHEN (OLD.status='STARTED' AND NEW.status IN ('COMPLETED','FAILED'))
  EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
