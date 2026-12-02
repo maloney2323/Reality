@@ -1,3 +1,54 @@
+-- Pure deterministic encoding of the existing Learning Chain record. This
+-- runs only inside the existing canonical settlement writers and readback.
+-- The experience digest (rather than the containing event hash) avoids a
+-- circular hash. No extra event, ledger, claim, permission or policy mutation.
+CREATE OR REPLACE FUNCTION reality_internal.build_verified_settlement_learning_v1(
+ e jsonb, event_id uuid, root_id uuid, worldline_id uuid, prior_lineage text)
+RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path TO '' AS $learning$
+DECLARE refs jsonb; outcome jsonb; delta jsonb; experience_hash text;
+BEGIN
+ IF e->>'schema' IS DISTINCT FROM 'reality-final-loop-verified-experience-v1'
+ OR e->>'verification_status' IS DISTINCT FROM 'VERIFIED'
+ OR e->>'observation' IS DISTINCT FROM 'ORIGINAL_INDEPENDENTLY_SETTLED'
+ OR e->>'policy_mutation_authorized' IS DISTINCT FROM 'false'
+ OR e->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR e->>'capability_improvement_measured' IS DISTINCT FROM 'false'
+ OR e->>'production_changed' IS DISTINCT FROM 'false'
+ OR e->>'original_work_id' !~ '^work:[a-f0-9]{32}$'
+ OR event_id IS NULL OR root_id IS NULL OR worldline_id IS NULL
+ OR COALESCE(prior_lineage,'') !~ '^[a-f0-9]{64}$' THEN
+  RAISE EXCEPTION 'LEARNING_REQUIRES_CANONICAL_VERIFIED_EXPERIENCE';
+ END IF;
+ experience_hash:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   public.reality_continuity_canonical_json_v1(e),'UTF8')),'hex');
+ refs:=pg_catalog.jsonb_build_array(e->>'source_ref','universe-event:'||event_id::text,
+  'universe-event:'||(e->>'source_outcome_event_id'),
+  'independent-settlement:'||(e->>'parent_settlement_receipt_id'),experience_hash,'sha256:'||prior_lineage);
+ outcome:=pg_catalog.jsonb_build_object(
+  'chain_version','0.1.1','kind','VERIFIED_OUTCOME','outcome_id',e->>'source_outcome_event_id',
+  'execution_receipt_hash',NULL,'verification_basis','CANONICAL_INDEPENDENT_SETTLEMENT_EXPERIENCE',
+  'settlement_experience_content_sha256',experience_hash,'settlement_return_event_id',event_id,
+  'target_observation_id',e->>'source_outcome_event_id','independent_verification_id',e->>'parent_settlement_receipt_id',
+  'verification_result','VERIFIED_INDEPENDENT_SETTLEMENT','evidence_references',refs,
+  'prior_state_id','sha256:'||prior_lineage,'prior_state_kind','CANONICAL_CONTINUITY_LEDGER_HEAD_NOT_MODEL_STATE',
+  'world_id',e->>'shift_id','world_id_kind','SIGNED_SHIFT_SCOPE','continuity_root_id',root_id,'worldline_id',worldline_id);
+ outcome:=outcome||pg_catalog.jsonb_build_object('outcome_hash',pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to(public.reality_continuity_canonical_json_v1(outcome),'UTF8')),'hex'));
+ delta:=pg_catalog.jsonb_build_object('chain_version','0.1.1','kind','LEARNING_DELTA',
+  'learning_delta_id','learning-delta:'||event_id::text,'source_outcome_id',outcome->>'outcome_id',
+  'source_outcome_hash',outcome->>'outcome_hash','prior_state_id',outcome->>'prior_state_id',
+  'world_id',outcome->>'world_id','continuity_root_id',root_id,'worldline_id',worldline_id,
+  'changed_claims',pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+    'kind','VERIFIED_ORIGINAL_SETTLEMENT','original_work_id',e->>'original_work_id','source_ref',e->>'source_ref',
+    'source_outcome_event_id',e->>'source_outcome_event_id','disposition','DO_NOT_REPLAY_SETTLED_ORIGINAL')),
+  'capability_effects','[]'::jsonb,'falsification_results','[]'::jsonb,'evidence_references',refs,'prior_learning_hash',NULL);
+ delta:=delta||pg_catalog.jsonb_build_object('learning_delta_hash',pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to(public.reality_continuity_canonical_json_v1(delta),'UTF8')),'hex'));
+ RETURN pg_catalog.jsonb_build_object('verified_outcome',outcome,'learning_delta',delta);
+END $learning$;
+REVOKE ALL ON FUNCTION reality_internal.build_verified_settlement_learning_v1(jsonb,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.build_verified_settlement_learning_v1(jsonb,uuid,uuid,uuid,text) TO service_role;
+
 -- Replace the existing same-owner outcome reader only after the atomic return release.
 -- Historical returns lacking an experience payload stay historical; no backfill or new authority.
 CREATE OR REPLACE FUNCTION public.reality_read_owner_final_loop_parent_outcomes_v1(
@@ -41,6 +92,9 @@ BEGIN
       'continuity_root_id',e.continuity_root_id,'worldline_id',e.worldline_id,
       'content_sha256','sha256:'||e.content_hash,'lineage_sha256','sha256:'||e.lineage_hash,
       'prior_lineage_sha256','sha256:'||prior.lineage_hash,
+      'stored_learning',CASE WHEN e.payload->'learning_chain' IS NOT NULL THEN CASE WHEN e.payload->'learning_chain'=reality_internal.build_verified_settlement_learning_v1(
+        e.payload->'verified_experience',e.event_id,e.continuity_root_id,e.worldline_id,prior.lineage_hash)
+        THEN e.payload->'learning_chain' ELSE NULL END ELSE NULL END,
       'assertion_time',pg_catalog.to_char(e.assertion_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
       'effective_time',pg_catalog.to_char(e.effective_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
       'read_only',true,'execution_authorized',false,'policy_mutation_authorized',false))->0 ELSE NULL END
@@ -118,6 +172,9 @@ BEGIN
       'continuity_root_id',e.continuity_root_id,'worldline_id',e.worldline_id,
       'content_sha256','sha256:'||e.content_hash,'lineage_sha256','sha256:'||e.lineage_hash,
       'prior_lineage_sha256','sha256:'||prior.lineage_hash,
+      'stored_learning',CASE WHEN e.payload->'learning_chain' IS NOT NULL THEN CASE WHEN e.payload->'learning_chain'=reality_internal.build_verified_settlement_learning_v1(
+        e.payload->'verified_experience',e.event_id,e.continuity_root_id,e.worldline_id,prior.lineage_hash)
+        THEN e.payload->'learning_chain' ELSE NULL END ELSE NULL END,
       'assertion_time',pg_catalog.to_char(e.assertion_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
       'effective_time',pg_catalog.to_char(e.effective_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
       'read_only',true,'execution_authorized',false,'policy_mutation_authorized',false) INTO v_anchor

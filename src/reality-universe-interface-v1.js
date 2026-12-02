@@ -11,7 +11,7 @@ import {assessOutgoingSignalConstraints} from './reality-conversation-drift-inte
 import {recordPublishedConversationSignalLineage} from './reality-continuity-spine-runtime-v0.1.js';
 import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapability,
  planCategorizedContinuityRecovery,selectRegisteredSignedEventCapability,
- validateUniverseAdmissionInventory,projectUniverseAdmissionObservations,
+ validateUniverseAdmissionInventory,projectUniverseAdmissionObservations,planUniverseOriginalAdmission,
  boundedRegisteredCapabilityCheckpoint,selectClaimedEvidenceCapability,selectEngineeringDispatchScope,
  selectCorrectiveCiCapability,resolveQualifiedCapabilityKey,selectRegisteredCapabilityKey}
  from './reality-evidence-driven-capability-router-v1.js';
@@ -294,7 +294,7 @@ export const Universe=freeze({
  forConversation:createUniverseInterface,
  projectOwnerCapabilityRegistry,
  projectUniverseAdmissionObservations,
- validateUniverseAdmissionInventory,
+ validateUniverseAdmissionInventory,planOriginalAdmission:planUniverseOriginalAdmission,
  projectOwnerFinalLoopTimeReadback,
  projectFinalLoopOwnerReviewedRecoveryGuidance,
  projectRealityFinalLoopExecutiveBrief,

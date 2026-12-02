@@ -39,6 +39,7 @@ CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(p_shif
 $$;
 GRANT USAGE ON SCHEMA reality_internal TO service_role;
 GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal,public TO service_role;
+\ir ../sql/reality-final-loop-verified-experience-readback-v1.sql
 \ir ../sql/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql
 CREATE FUNCTION public.seed_terminal_fixture(b int,historical boolean) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE sh uuid:=public.fid(b+1); ow uuid:=public.fid(b+2); root uuid:=public.fid(b+3); run uuid:=public.fid(b+4);
@@ -167,6 +168,8 @@ DO $experience$DECLARE fresh jsonb; historical jsonb; foreign_read jsonb; BEGIN
  OR fresh#>>'{outcomes,0,verified_experience_anchor,prior_lineage_sha256}' IS DISTINCT FROM public.fhash('1')
  OR fresh#>>'{outcomes,0,verified_experience_anchor,return_event_id}' IS DISTINCT FROM (SELECT event_id::text FROM public.universe_events WHERE continuity_root_id=public.fid(203) AND entity_type='reality_final_loop_verified_cross_worldline_return_v1')
  OR fresh#>>'{outcomes,0,verified_experience_anchor,content_sha256}' IS DISTINCT FROM (SELECT 'sha256:'||content_hash FROM public.universe_events WHERE continuity_root_id=public.fid(203) AND entity_type='reality_final_loop_verified_cross_worldline_return_v1')
+ OR fresh#>>'{outcomes,0,verified_experience_anchor,stored_learning,learning_delta,changed_claims,0,disposition}' IS DISTINCT FROM 'DO_NOT_REPLAY_SETTLED_ORIGINAL'
+ OR fresh#>>'{outcomes,0,verified_experience_anchor,stored_learning,learning_delta,source_outcome_hash}' IS DISTINCT FROM fresh#>>'{outcomes,0,verified_experience_anchor,stored_learning,verified_outcome,outcome_hash}'
  OR fresh->>'execution_authorized' IS DISTINCT FROM 'false'
  THEN RAISE EXCEPTION 'DURABLE_EXPERIENCE_NOT_RETURNED: %',fresh;END IF;
  IF historical->>'verified_parent_count' IS DISTINCT FROM '1'

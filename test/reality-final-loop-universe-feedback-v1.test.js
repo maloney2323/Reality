@@ -514,5 +514,23 @@ test('durable return anchor produces a stable Learning Chain projection, not a n
   assert.equal(unknown.signal_origin_status,'PERSISTED_RETURN_ANCHOR_UNAVAILABLE');
   assert.equal(unknown.next_qualification_application_verified,false);
  }
+ const crypto=await import('node:crypto');
+ const stable=v=>v===null||typeof v!=='object'?v:Array.isArray(v)?v.map(stable):Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])]));
+ const digest=v=>crypto.createHash('sha256').update(JSON.stringify(stable(v))).digest('hex');
+ const {outcome_hash,settlement_return_content_sha256,...record}=c.verified_outcome;
+ const experienceHash='sha256:'+digest(e);
+ const persistedOutcome={...record,verification_basis:'CANONICAL_INDEPENDENT_SETTLEMENT_EXPERIENCE',
+  settlement_experience_content_sha256:experienceHash,evidence_references:[e.source_ref,'universe-event:'+a.return_event_id,
+   'universe-event:'+e.source_outcome_event_id,'independent-settlement:'+e.parent_settlement_receipt_id,experienceHash,a.prior_lineage_sha256]};
+ persistedOutcome.outcome_hash=digest(persistedOutcome);
+ const {learning_delta_hash,...delta}=c.learning_delta;
+ const persistedDelta={...delta,source_outcome_hash:persistedOutcome.outcome_hash,evidence_references:persistedOutcome.evidence_references};
+ persistedDelta.learning_delta_hash=digest(persistedDelta);
+ const stored={verified_outcome:persistedOutcome,learning_delta:persistedDelta};
+ const persisted=read({...a,stored_learning:stored});
+ assert.equal(persisted.verified_experiences[0].learning_delta_persisted,true);
+ assert.equal(persisted.verified_experiences[0].next_qualification_application_verified,false);
+ assert.equal(projectGuardedUniverseExperience({ownerId:owner,feedback:persisted,guard:g}).verified_experiences[0].learning_chain_projection.derived_delta_persisted,true);
+ assert.equal(read({...a,stored_learning:{...stored,learning_delta:{...persistedDelta,learning_delta_hash:'bad'}}}).verified_experiences[0].learning_delta_persisted,false);
  assert.deepEqual(read(null).verified_experiences[0],read(null).verified_experiences[0]);
 });

@@ -113,7 +113,7 @@ export function projectGuardedUniverseExperience({ownerId,feedback:f,guard:g,sou
    ...(x.learning_chain_projection?.status==='LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT'&&
      x.learning_chain_projection.learning_delta?.source_outcome_id===x.source_outcome_event_id&&
      x.learning_chain_projection.execution_authorized===false&&x.learning_chain_projection.policy_mutation_authorized===false&&
-     x.learning_chain_projection.derived_delta_persisted===false&&x.learning_chain_projection.capability_improvement_measured===false?
+     typeof x.learning_chain_projection.derived_delta_persisted==='boolean'&&x.learning_chain_projection.capability_improvement_measured===false?
       {learning_chain_projection:x.learning_chain_projection}:{})}));
  }
  return Object.freeze({status:'GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY',verified_experiences:Object.freeze(rows.slice(0,8)),
@@ -250,7 +250,7 @@ export function projectFinalLoopUniverseFeedback({
     signal_cleaner_claims_truth:false,
     signal_origin_status:anchored?'PERSISTED_RETURN_EVENT_REINSPECTED':'PERSISTED_RETURN_ANCHOR_UNAVAILABLE',
     ...(anchored?{verified_experience_anchor:anchor,learning_chain_projection:chain}:{}),
-    learning_delta_persisted:false,next_qualification_application_verified:false}));
+    learning_delta_persisted:anchored&&chain.derived_delta_persisted===true,next_qualification_application_verified:false}));
   }
   seen.add(p.original_work_id);
   byWork.set(p.original_work_id,p);

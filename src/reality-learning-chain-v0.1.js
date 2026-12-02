@@ -65,12 +65,18 @@ export function projectVerifiedSettlementLearning({ experience: e, anchor: a, ow
       e.verification_status !== 'VERIFIED' || e.observation !== 'ORIGINAL_INDEPENDENTLY_SETTLED' ||
       e.result !== 'SUCCESS' || e.expected !== true || e.policy_mutation_authorized !== false ||
       e.capability_improvement_measured !== false || e.execution_authorized !== false || e.production_changed !== false) return missing();
+  // Verify the persisted factual delta against the same independently read
+  // experience and canonical parent. The legacy projection remains read-only.
+  const stored = a.stored_learning;
+  const experienceHash = 'sha256:'+digest(e);
   const references = [e.source_ref, 'universe-event:'+a.return_event_id, 'universe-event:'+a.source_outcome_event_id,
-    'independent-settlement:'+a.parent_settlement_receipt_id, a.content_sha256, a.lineage_sha256, a.prior_lineage_sha256];
+    'independent-settlement:'+a.parent_settlement_receipt_id,
+    ...(stored?[experienceHash]:[a.content_sha256,a.lineage_sha256]),a.prior_lineage_sha256];
   const record = {
     chain_version: LEARNING_CHAIN_VERSION, kind: 'VERIFIED_OUTCOME', outcome_id: e.source_outcome_event_id,
-    execution_receipt_hash: null, verification_basis: 'CANONICAL_INDEPENDENT_SETTLEMENT_RETURN',
-    settlement_return_content_sha256: a.content_sha256, settlement_return_event_id: a.return_event_id,
+    execution_receipt_hash: null, verification_basis: stored?'CANONICAL_INDEPENDENT_SETTLEMENT_EXPERIENCE':'CANONICAL_INDEPENDENT_SETTLEMENT_RETURN',
+    ...(stored?{settlement_experience_content_sha256:experienceHash}:{settlement_return_content_sha256:a.content_sha256}),
+    settlement_return_event_id: a.return_event_id,
     target_observation_id: a.source_outcome_event_id, independent_verification_id: a.parent_settlement_receipt_id,
     verification_result: 'VERIFIED_INDEPENDENT_SETTLEMENT', evidence_references: references,
     prior_state_id: a.prior_lineage_sha256, prior_state_kind: 'CANONICAL_CONTINUITY_LEDGER_HEAD_NOT_MODEL_STATE',
@@ -80,9 +86,11 @@ export function projectVerifiedSettlementLearning({ experience: e, anchor: a, ow
   const delta = createLearningDeltaRecord({ learningDeltaId: 'learning-delta:'+a.return_event_id,
     verifiedOutcome: outcome, changedClaims: [{ kind: 'VERIFIED_ORIGINAL_SETTLEMENT', original_work_id: e.original_work_id,
       source_ref: e.source_ref, source_outcome_event_id: e.source_outcome_event_id, disposition: 'DO_NOT_REPLAY_SETTLED_ORIGINAL' }] });
+  const persisted=stored!=null;
+  if(persisted&&digest(stored)!==digest({verified_outcome:outcome,learning_delta:delta}))return missing();
   return freeze({ status: 'LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT', verified_outcome: outcome, learning_delta: delta,
     return_event_id: a.return_event_id, predecessor_learning_hash_verified: false,
-    derived_delta_persisted: false, next_qualification_application_verified: false,
+    derived_delta_persisted: persisted, next_qualification_application_verified: false,
     execution_authorized: false, policy_mutation_authorized: false, capability_improvement_measured: false });
 }
 

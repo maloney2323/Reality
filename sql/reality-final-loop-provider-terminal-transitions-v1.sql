@@ -248,6 +248,8 @@ BEGIN
  'parent_settlement_receipt_id',receipt,'independent_verifier_worker_run_id',p_worker_run_id,'observation','ORIGINAL_INDEPENDENTLY_SETTLED',
  'verification_status','VERIFIED','result','SUCCESS','expected',true,'policy_mutation_authorized',false,
  'capability_improvement_measured',false,'execution_authorized',false,'production_changed',false));
+ payload:=payload||pg_catalog.jsonb_build_object('learning_chain',
+  reality_internal.build_verified_settlement_learning_v1(payload->'verified_experience',event,root,tail.worldline_id,tail.lineage_hash));
  refs:=pg_catalog.jsonb_build_array(digest,r.provider_decision_evidence_sha256,goal.payload->>'acceptance_contract_sha256',c.source_proof_sha256);
  provenance:=pg_catalog.jsonb_build_object('source','SIGNED_INDEPENDENT_PROVIDER_ORIGINAL_ACCEPTANCE','principal_id',r.owner_id,
  'independent_verifier_worker_run_id',p_worker_run_id,'continuity_spine',pg_catalog.jsonb_build_object('version','reality-continuity-spine-v2.1',

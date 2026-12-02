@@ -145,7 +145,7 @@ export function projectOwnerRealityUniverseForChat({
    ...(x.learning_chain_projection?.status==='LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT'&&
      x.learning_chain_projection.learning_delta?.source_outcome_id===x.source_outcome_event_id&&
      x.learning_chain_projection.execution_authorized===false&&x.learning_chain_projection.policy_mutation_authorized===false&&
-     x.learning_chain_projection.derived_delta_persisted===false&&x.learning_chain_projection.capability_improvement_measured===false?
+     typeof x.learning_chain_projection.derived_delta_persisted==='boolean'&&x.learning_chain_projection.capability_improvement_measured===false?
       {learning_chain_projection:x.learning_chain_projection}:{})});
  }));
  const snapshot=createUniverseSnapshot({

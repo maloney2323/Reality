@@ -364,6 +364,7 @@ SELECT 'ONE_EXACT_PROVIDER_RECOVERY_GRANT_RECORDED_WITHOUT_EXECUTION_VERIFIED' A
 -- Candidate migrations compile against the actual disposable review ledger.
 -- Existing fixture is fenced, not committed. Neither wrong scope nor a stale
 -- fence may allocate a new nonce or manufacture settlement.
+\ir ../sql/reality-final-loop-verified-experience-readback-v1.sql
 \ir ../sql/reality-final-loop-provider-terminal-transitions-v1.sql
 \ir ../sql/reality-final-loop-provider-terminal-readback-v1.sql
 SELECT set_config('fixture.grant',(SELECT provider_recovery_grant_sha256
@@ -529,6 +530,10 @@ BEGIN
  OR readback->>'receipt_sha256' IS DISTINCT FROM result->>'settlement_sha256'
  OR readback#>>'{receipt,universe_event_id}' IS DISTINCT FROM result->>'universe_event_id'
  OR readback#>>'{verified_experience,source_outcome_event_id}' IS DISTINCT FROM result->>'universe_event_id'
+ OR NOT EXISTS(SELECT 1 FROM public.universe_events u WHERE u.event_id::text=result->>'universe_event_id'
+  AND u.payload->'learning_chain'=reality_internal.build_verified_settlement_learning_v1(
+   u.payload->'verified_experience',u.event_id,u.continuity_root_id,u.worldline_id,
+   u.provenance#>>'{continuity_spine,prior_lineage_hash}'))
  OR readback->>'original_job_completed' IS DISTINCT FROM 'true'
  OR reality_internal.read_provider_neutral_original_settlement_v1(public.fid(99),public.fid(102),source) IS NOT NULL
  THEN RAISE EXCEPTION 'PROVIDER_SETTLEMENT_INDEPENDENT_READBACK_INVALID %',readback;END IF;

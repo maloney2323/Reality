@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planUniverseOriginalAdmission} from '../src/reality-evidence-driven-capability-router-v1.js';
+import {Universe} from '../src/reality-universe-interface-v1.js';
+const planUniverseOriginalAdmission=Universe.planOriginalAdmission;
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const h=n=>'sha256:'+String(n).padStart(64,'0');
 const now=1780000000000;

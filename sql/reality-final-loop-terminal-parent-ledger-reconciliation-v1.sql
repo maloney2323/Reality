@@ -373,6 +373,8 @@ BEGIN
      'verification_status','VERIFIED','result','SUCCESS','expected',true,
      'policy_mutation_authorized',false,'capability_improvement_measured',false,
      'execution_authorized',false,'production_changed',false));
+ v_payload:=v_payload||pg_catalog.jsonb_build_object('learning_chain',
+   reality_internal.build_verified_settlement_learning_v1(v_payload->'verified_experience',v_event,v_root,v_tail.worldline_id,v_tail.lineage_hash));
  v_refs:=pg_catalog.jsonb_build_array(
    'supabase:final_loop_parent_deliveries_v1:'||d.delivery_id::text,
    'supabase:universe_events:'||d.universe_outcome_event_id::text,
