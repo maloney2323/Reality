@@ -152,7 +152,29 @@ BEGIN
     AND a.runtime_scope->>'original_work_id' IS NULL
     AND 'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'=ANY(sw.registered_capabilities)
     AND 'PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'=ANY(sw.registered_capabilities)
-    AND reality_internal.source_admission_release_authority_current_v1(a.claim_id)
+    -- Historical authorization is checked at the actual completed run,
+    -- not at the time this evidence-only owner proposal is prepared.
+    -- Do NOT extend, renew or reuse its expired one-use execution authority.
+    AND a.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+    AND a.runtime_scope->>'capability_key'=a.capability_key
+    AND a.runtime_scope->>'owner_id'=a.owner_id::text
+    AND a.runtime_scope->>'shift_id'=a.shift_id::text
+    AND a.runtime_scope->>'target_environment'='CANONICAL_BENCHMARK_PREVIEW'
+    AND a.runtime_scope->>'production_changed'='false'
+    AND a.runtime_scope->>'child_execution_enabled'='false'
+    AND a.runtime_scope->>'parent_delivery_enabled'='false'
+    AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) z
+      WHERE z->>'source_ref'=p.source_ref)
+    AND CASE WHEN a.runtime_scope ? 'additional_source_authority' OR a.runtime_scope ? 'additional_source_authority_minutes'
+      THEN coalesce((a.runtime_scope->>'additional_source_authority'='EXACT_SOURCE_ADMISSION_ONLY'
+        AND a.runtime_scope->>'additional_source_authority_minutes'='480'),false)
+        AND a.approved_at IS NOT NULL AND a.approved_at<=a.claimed_at
+        AND a.claimed_at<=a.provider_alias_observed_at
+        AND a.provider_alias_observed_at<=a.source_admission_queued_at
+        AND r.started_at>=a.approved_at AND r.finished_at<a.approved_at+interval '8 hours'
+        AND r.finished_at<=pg_catalog.clock_timestamp()
+      ELSE reality_internal.source_admission_release_authority_current_v1(a.claim_id)
+      END
     AND current_proof.proof->>'status'='FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING'
     AND current_proof.proof->>'owner_id'=p.owner_id::text
     AND current_proof.proof->>'shift_id'=p.shift_id::text

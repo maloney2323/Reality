@@ -323,6 +323,41 @@ UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET registered_c
 -- Roll back only the disposable test branch to preserve the existing active-run
 -- and owner-approval regressions below.
 ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN worker_stage text;
+-- Past authorization is evidence, not current authority: test an admission
+-- that really completed inside a now-expired exact eight-hour grant.
+BEGIN;
+UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at='infinity'::timestamptz WHERE shift_id=fid(1);
+UPDATE reality_internal.governed_employee_completion_warrants_v1 SET mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS' WHERE shift_id=fid(1);
+UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET approved_at=clock_timestamp()-interval '9 hours',claimed_at=clock_timestamp()-interval '9 hours'+interval '1 second',
+ provider_alias_observed_at=clock_timestamp()-interval '9 hours'+interval '2 seconds',
+ source_admission_queued_at=clock_timestamp()-interval '9 hours'+interval '3 seconds',
+ runtime_scope=runtime_scope||jsonb_build_object('additional_source_authority','EXACT_SOURCE_ADMISSION_ONLY','additional_source_authority_minutes',480)
+ WHERE claim_id=fid(6);
+UPDATE reality_internal.signed_worker_actual_runs_v1
+ SET status='COMPLETED',started_at=clock_timestamp()-interval '9 hours'+interval '4 seconds',
+ finished_at=clock_timestamp()-interval '9 hours'+interval '30 seconds',worker_stage='WORKER_RESPONSE_PUBLICATION'
+ WHERE run_id=fid(4);
+DO $$DECLARE d text;r jsonb;BEGIN
+ d:=reality_internal.final_loop_pr_review_acceptance_digest_v1(fid(7));
+ IF reality_internal.source_admission_release_authority_current_v1(fid(6)) THEN
+  RAISE EXCEPTION 'EXPIRED_SOURCE_ADMISSION_REAUTHORIZED';END IF;
+ -- A completed run outside the original authorized interval is not proof.
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET finished_at=clock_timestamp()-interval '30 minutes' WHERE run_id=fid(4);
+ r:=public.reality_prepare_final_loop_child_approval_v1(fid(7),d,fid(4));
+ IF r->>'status' IS DISTINCT FROM 'FINAL_LOOP_INDEPENDENT_PARENT_ACCEPTANCE_OR_SOURCE_NOT_VERIFIED'
+  THEN RAISE EXCEPTION 'OUT_OF_WINDOW_ADMISSION_ACCEPTED %',r;END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET finished_at=clock_timestamp()-interval '9 hours'+interval '30 seconds' WHERE run_id=fid(4);
+ r:=public.reality_prepare_final_loop_child_approval_v1(fid(7),d,fid(4));
+ IF r->>'status' IS DISTINCT FROM 'FINAL_LOOP_CHILD_EXACT_OWNER_APPROVAL_REQUIRED'
+ OR r->>'owner_approval_granted' IS DISTINCT FROM 'false' OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR (SELECT count(*) FROM reality_internal.final_loop_child_approval_packets_v1)<>1
+ OR (SELECT count(*) FROM reality_internal.riley_pr_review_originals_v1)<>1
+ OR (SELECT count(*) FROM net.fake_requests)<>1 OR (SELECT count(*) FROM public.universe_events)<>0
+ OR reality_internal.source_admission_release_authority_current_v1(fid(6))
+ THEN RAISE EXCEPTION 'EXPIRED_HISTORICAL_ADMISSION_PROPOSAL_INVALID %',r;END IF;
+END$$;
+ROLLBACK;
 BEGIN;
 UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp(),worker_stage='WORKER_RESPONSE_PUBLICATION' WHERE run_id=fid(4);
 SET LOCAL ROLE service_role;
