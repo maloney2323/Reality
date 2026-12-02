@@ -884,3 +884,69 @@ test('owner Chat retains repeated no-progress incident and independently reviewe
   }),/OPERATIONAL_CHAT_OWNER_INCIDENT_PROOF_REQUIRED/);
  }
 });
+
+test('scheduled architectural blocker reaches existing investigator with original and signal evidence, not execution authority',async()=>{
+ const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+ const hash=x=>'sha256:'+x.repeat(64),owner=id(1),shift=id(2),root=id(3),plan=id(4),run=id(5);
+ const source='https://github.com/maloney2323/Reality/pull/999';
+ const {investigateOneSignedShiftContinuityIncident:investigate}=await import('../src/reality-shift-continuity-auto-investigation-v1.js');
+ const original='work:'+'a'.repeat(32),incident=id(25),lease=id(26);
+ const evidence={schema:'reality-qualifier-architecture-blocker-v1',owner_id:owner,shift_id:shift,plan_id:plan,
+  original_work_id:original,source_ref:source,source_proof_sha256:hash('1'),source_head_sha:'a'.repeat(40),
+  continuity_root_id:root,continuity_head_sha256:hash('2'),continuity_revision:'3',qualifier_receipt_sha256:hash('3'),
+  acceptance_contract_sha256:hash('4'),blocker_code:'QUALIFIER_SOURCE_LINEAGE_CONNECTION_UNVERIFIED',
+  next_qualified_action:'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
+  required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+  unresolved_proof_gates:['SOURCE_LINEAGE_UNVERIFIED','ORIGINAL_CLAIM_NOT_ADMITTED'],
+  signal_origin_anchor:{event_id:id(27),packet_id:null},signal_integrity_state:'INDETERMINATE_MISSING_EVIDENCE',
+  raw_original_intent_preserved:null,investigation_only:true,root_cause_verified:false,replay_authorized:false,
+  original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false};
+ const base={status:'SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED',owner_id:owner,shift_id:shift,incident_id:incident,lease_id:lease,
+  kind:'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED',source_evidence:evidence,evidence_sha256:hash('5'),
+  scope:'SOURCE_BACKED_SHIFT_FAILURE_INVESTIGATION_ONLY',model_inquiry_authorized:true,new_original_jobs_created:0,
+  execution_authorized:false,installation_authorized:false,production_changed:false,
+  error_summary:'Current source-bound lineage evidence needs investigation.',investigation_attempt:1,failure_history:[]};
+ let modelCalls=0,recordCalls=0;
+ const options=claim=>({
+  db:{strictSecrets:true,secretKey:'fixture-only',project:'fixture'},env:{VERCEL_ENV:'preview',
+   REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:'fixture',OPENAI_API_KEY:'fixture-only-not-a-live-api-key'},
+  shiftId:shift,workerRunId:run,fetchImpl:async()=>{throw Error('fixture prohibits network')},
+  rolesBuilder:()=>({roles:[{function_id:'repair',employee_name:'Repair',role:'Developer',responsibilities:'Inspect existing architecture'},{function_id:'review',employee_name:'Review',role:'Verifier',responsibilities:'Verify independently'}]}),
+  readSource:async ref=>({source_ref:ref,provider_proof_sha256:hash('6'),checked_at:'2026-12-02T00:00:00Z',source_body:'fixture'}),
+  call:async(_db,key,args)=>{
+   if(key==='reality_claim_next_shift_continuity_investigation_v1')return claim;
+   if(key==='reality_record_shift_continuity_investigation_v1'){
+    recordCalls++;assert.equal(args.p_incident_id,incident);assert.equal(args.p_evidence_sha256,base.evidence_sha256);
+    return {status:'SHIFT_CONTINUITY_INVESTIGATION_RECORDED',owner_id:owner,shift_id:shift,incident_id:incident,
+     assigned_employee:'Repair',independent_reviewer:'Review',investigation_receipt_sha256:hash('7'),
+     independent_repair_verified:false,new_original_jobs_created:0,execution_authorized:false,installation_authorized:false,production_changed:false};
+   }
+   if(key==='reality_read_owner_multi_original_shift_preflight_v1')return null;
+   throw Error('unexpected RPC '+key);
+  },
+  invokeModel:async payload=>{
+   modelCalls++;
+   const input=JSON.parse(payload.input[1].content[0].text);
+   assert.deepEqual(input.source_evidence,evidence);
+   assert.equal(input.code_changes_not_authorized_by_this_claim,true);
+   return {status:'completed',id:'resp_fixture',output_text:JSON.stringify({
+    employee_function_id:'repair',reviewer_function_id:'review',
+    diagnosis:'The current signed source has no verified legacy lineage packet; independently check existing admission evidence before concluding a defect.',
+    proposed_upgrade:'Reobserve the existing admission and recovery connection using the canonical source and original identity.',
+    independent_test_requirement:'Compare the frozen original and signed source receipts before any change or independent correction acceptance.',
+    limitations:'No provider effect or repair is independently established.',
+    blocker_class:'CONTINUITY_HANDOFF_DEFECT',next_governed_action:'INVESTIGATE_EXISTING_HANDOFF',
+    resume_acceptance_condition:'Independently verify the same original source and the required lineage qualification evidence.'})};
+  }
+ });
+ const result=await investigate(options(base));
+ assert.equal(result.status,'SHIFT_CONTINUITY_INVESTIGATION_RECORDED');
+ assert.equal(result.execution_authorized,false);assert.equal(result.original_work_resumed,false);
+ assert.equal(result.self_repair_proven,false);assert.equal(modelCalls,1);assert.equal(recordCalls,1);
+ for(const delta of [{owner_id:id(99)},{replay_authorized:true},{execution_authorized:true},{raw_original_intent_preserved:true},
+  {qualifier_receipt_sha256:'invalid'},{unresolved_proof_gates:[]}]){
+  await assert.rejects(investigate(options({...base,source_evidence:{...evidence,...delta}})),/SOURCE_BOUND_INCIDENT_LEASE_UNVERIFIED/);
+ }
+ await assert.rejects(investigate({...options(base),suspensionEventId:id(29)}),/EXACT_SUSPENSION_INVESTIGATION_SCOPE_UNVERIFIED/);
+ assert.equal(modelCalls,1);assert.equal(recordCalls,1);
+});
