@@ -2592,18 +2592,18 @@ export default async function handler(req,res){
   // still records its own durable worker outcome before responding.
   let boundedCorrectiveCheckpoint=null;
   const correctiveCiCapabilityKeys=['RUN_INDEPENDENT_CORRECTIVE_CI'];
+  // One existing broker for both evidence-selected protocol versions.
+  // The Universe selector binds the exact scope; the broker independently
+  // fences the effect. No retry, branch-specific sequence or new authority.
+  const dispatchCorrectiveCi=selected=>continueRileyCorrectiveModelIntoIndependentCI({
+   db,env:process.env,fetchImpl:fetch,version:selected.version,expectedScope:selected.expectedScope
+  }).catch(()=>({status:'ISOLATED_CORRECTIVE_CI_BROKER_EFFECT_UNVERIFIED',
+   original_job_completed:false,installation_authorized:false,production_changed:false,new_shift_started:false}));
   const boundedCorrectiveCapability=selectCorrectiveCiCapability({wake:wakeReceipt,
    candidate:boundedCorrectiveScope,registeredActionKeys:correctiveCiCapabilityKeys});
   if(boundedCorrectiveCapability){
    workerStage='CORRECTIVE_CI_BOUNDED';
-   const corrective=await continueRileyCorrectiveModelIntoIndependentCI({
-    db,env:process.env,fetchImpl:fetch,version:boundedCorrectiveCapability.version,
-    expectedScope:boundedCorrectiveCapability.expectedScope
-   }).catch(()=>({
-    status:'ISOLATED_CORRECTIVE_CI_BROKER_EFFECT_UNVERIFIED',
-    original_job_completed:false,installation_authorized:false,
-    production_changed:false,new_shift_started:false
-   }));
+   const corrective=await dispatchCorrectiveCi(boundedCorrectiveCapability);
    const classification=classifyCorrectiveProofTick(corrective);
    boundedCorrectiveCheckpoint={
     status:'BOUNDED_OWNER_SHIFT_CORRECTIVE_CI_RECONCILED',
@@ -2664,14 +2664,7 @@ export default async function handler(req,res){
    candidate:recoveryCiScope,registeredActionKeys:correctiveCiCapabilityKeys});
   if(!boundedCorrectiveCheckpoint&&recoveryCiCapability?.version===2){
    workerStage='SAME_ORIGINAL_RECOVERY_CI_BROKER';
-   const retryCi=await continueRileyCorrectiveModelIntoIndependentCI({
-    db,env:process.env,fetchImpl:fetch,version:recoveryCiCapability.version,
-    expectedScope:recoveryCiCapability.expectedScope
-   }).catch(()=>({
-    status:'ISOLATED_CORRECTIVE_CI_BROKER_EFFECT_UNVERIFIED',
-    original_job_completed:false,new_shift_started:false,
-    installation_authorized:false,production_changed:false
-   }));
+   const retryCi=await dispatchCorrectiveCi(recoveryCiCapability);
    const expectedBranch='reality/riley/auto-corrective-'+
      recoveryCiScope.original_work_id.slice(5)+'-a'+
      recoveryCiScope.attempt_number;
@@ -2848,14 +2841,7 @@ export default async function handler(req,res){
      original_job_completed:false,installation_authorized:false,
      production_changed:false,new_shift_started:false
     };
-    return continueRileyCorrectiveModelIntoIndependentCI({
-     db,env:process.env,fetchImpl:fetch,version:selected.version,
-     expectedScope:selected.expectedScope
-    }).catch(()=>({
-     status:'ISOLATED_CORRECTIVE_CI_BROKER_EFFECT_UNVERIFIED',
-     original_job_completed:false,installation_authorized:false,
-     production_changed:false,new_shift_started:false
-    }));
+    return dispatchCorrectiveCi(selected);
    })();
   
   // The signed shift step is already a DB-fenced, owner-authorized read.

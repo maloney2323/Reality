@@ -77,7 +77,12 @@ test('exact source-bound Edge function has service-only access, frozen CI and se
  assert.match(sql,/w\.state='ACTIVE'/);
  assert.match(sql,/riley_auto_corrective_ci_proofs_v1 enable row level security/);
  assert.match(sql,/original_job_completed boolean not null default false check\(not original_job_completed\)/);
- assert.match(worker,/const correctiveCiPromise=[\s\S]*?selectCorrectiveCiCapability\(\{[\s\S]*?expectedScope:selected.expectedScope/);
+ assert.match(worker,/const correctiveCiPromise=[\s\S]*?selectCorrectiveCiCapability\(\{[\s\S]*?return dispatchCorrectiveCi\(selected\)/);
+ assert.match(worker,/const dispatchCorrectiveCi=selected=>continueRileyCorrectiveModelIntoIndependentCI\(\{[\s\S]*?version:selected\.version,expectedScope:selected\.expectedScope/);
+ assert.equal((worker.match(/continueRileyCorrectiveModelIntoIndependentCI\(\{/g)||[]).length,1);
+ assert.match(worker,/await dispatchCorrectiveCi\(boundedCorrectiveCapability\)/);
+ assert.match(worker,/await dispatchCorrectiveCi\(recoveryCiCapability\)/);
+ assert.match(worker,/boundedCorrectiveCheckpoint\?[\s\S]*?sameOriginalRecoveryCiCheckpoint\?/);
  assert.match(worker,/riley_auto_corrective_independent_ci:correctiveCiResult/);
  assert.doesNotMatch(source,/process\.env\.REALITY_GITHUB_TOKEN/);
 });
