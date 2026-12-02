@@ -184,3 +184,26 @@ test('independent terminal return becomes history and CEO attention advances to 
  assert.equal(brief({timeHorizon:h,sharedContinuityGuard:{...guard,handoffs:[{...guard.handoffs[0],independent_original_outcome_verified:false},guard.handoffs[1]]}}).status,'EXECUTIVE_SHARED_CONTINUITY_VERIFIER_DRIFT_FENCED');
  assert.equal(brief({timeHorizon:h,sharedContinuityGuard:{...guard,handoffs:[{...guard.handoffs[0],universe_return_verified:false},guard.handoffs[1]]}}).priority_count,2);
 });
+
+
+test('Universe temporal foundation carries reuse-before-build through Present, Future and executive attention without authority',()=>{
+ const decision={...engine.decisions[0],next_governed_action:'QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE',
+  reason:'CAPACITY_GAP_INDEPENDENTLY_PROVEN',required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+    implementation_absence_proven:false,capability_development_authorized:false};
+ const h=horizon({engine:{...engine,decisions:[decision]},independentHistory:past});
+ const b=brief({timeHorizon:h});
+ assert.equal(h.past.independently_verified_full_loop_receipts,2);
+ assert.equal(b.status,'EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY');
+ for(const row of [h.present.obligations[0],h.future.preparations[0],b.primary_attention]){
+  assert.equal(row.required_capability_review,decision.required_capability_review);
+  assert.equal(row.implementation_absence_proven,false);
+  assert.equal(row.capability_development_authorized,false);
+ }
+ assert.equal(b.execution_authorized,false);
+ assert.equal(h.future.preparations[0].automatically_executable,false);
+ for(const change of [{implementation_absence_proven:true},{capability_development_authorized:true},{required_capability_review:'BUILD_NOW'}]){
+  assert.equal(horizon({engine:{...engine,decisions:[{...decision,...change}]}}).status,'NO_SIGNED_FINAL_LOOP_ENGINE_READBACK');
+  assert.equal(brief({timeHorizon:{...h,present:{...h.present,obligations:[{...h.present.obligations[0],...change}]}}}).status,'EXECUTIVE_FINAL_LOOP_OBLIGATION_UNVERIFIED');
+  assert.equal(brief({timeHorizon:{...h,future:{...h.future,preparations:[{...h.future.preparations[0],...change}]}}}).status,'EXECUTIVE_PREDICTION_CANNOT_AUTHORIZE_NEW_WORK');
+ }
+});

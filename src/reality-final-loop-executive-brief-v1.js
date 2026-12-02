@@ -97,6 +97,14 @@ export function projectRealityFinalLoopExecutiveBrief({
     return wrap('EXECUTIVE_SHARED_CONTINUITY_VERIFIER_DRIFT_FENCED');
    terminal.add(item.source_ref);
   }
+  const review=item.required_capability_review;
+  if((review!==undefined||item.implementation_absence_proven!==undefined||
+      item.capability_development_authorized!==undefined)&&
+     (review!=='REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD'||item.decision!=='RECOVER'||
+      item.original_work_id===null||item.next_governed_action!=='QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE'||
+      item.reason!=='CAPACITY_GAP_INDEPENDENTLY_PROVEN'||
+      item.implementation_absence_proven!==false||item.capability_development_authorized!==false))
+   return wrap('EXECUTIVE_FINAL_LOOP_OBLIGATION_UNVERIFIED');
   items.push(Object.freeze({
    source_ref:item.source_ref,original_work_id:item.original_work_id,
    source_phase:item.source_phase??null,
@@ -109,6 +117,8 @@ export function projectRealityFinalLoopExecutiveBrief({
    dispatch_claim_required:true,
    original_admission_pending:item.source_admission_verified===false,
    required_next_evidence_action:item.next_governed_action,
+   ...(review?{required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+    implementation_absence_proven:false,capability_development_authorized:false}:{}),
    independent_original_acceptance_pending:
     item.source_admission_verified===false||
     p.status==='CURRENT_VERIFIED_SHIFT_ACCEPTANCE_PENDING',
@@ -125,7 +135,10 @@ export function projectRealityFinalLoopExecutiveBrief({
      !items.some(x=>x.source_ref===future.source_ref&&
       x.original_work_id===future.original_work_id&&
       x.engine_decision===future.basis_decision&&
-      x.required_next_evidence_action===future.proposed_next_action))
+      x.required_next_evidence_action===future.proposed_next_action&&
+      x.required_capability_review===future.required_capability_review&&
+      x.implementation_absence_proven===future.implementation_absence_proven&&
+      x.capability_development_authorized===future.capability_development_authorized))
    return wrap('EXECUTIVE_PREDICTION_CANNOT_AUTHORIZE_NEW_WORK');
   futureSources.add(future.source_ref);
  }

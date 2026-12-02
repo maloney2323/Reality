@@ -99,6 +99,13 @@ export function projectRealityFinalLoopTimeHorizon({
    item.decision!=='SUSPEND'||sourceOnly||q!=null||
    item.original_obligation_remains_open!==true||item.reconciliation_claim_required!==true||
    item.reexecution_grant_required!==true||item.verified_learning_eligible!==false))return safeUnbound(past);
+  const review=item.required_capability_review;
+  if((review!==undefined||item.implementation_absence_proven!==undefined||
+      item.capability_development_authorized!==undefined)&&
+     (review!=='REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD'||item.decision!=='RECOVER'||
+      item.original_work_id===null||item.next_governed_action!=='QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE'||
+      item.reason!=='CAPACITY_GAP_INDEPENDENTLY_PROVEN'||
+      item.implementation_absence_proven!==false||item.capability_development_authorized!==false))return safeUnbound(past);
   seen.add(identity);sources.add(item.source_ref);
   obligations.push(frozen({
    original_work_id:id,source_ref:item.source_ref,
@@ -110,6 +117,8 @@ export function projectRealityFinalLoopTimeHorizon({
    decision:item.decision,
    next_governed_action:item.next_governed_action,
    reason:item.reason,
+   ...(review?{required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+    implementation_absence_proven:false,capability_development_authorized:false}:{}),
    ...(q?{qualification_verdict:frozen({...q})}:{}),
    ...(d?{settlement_disposition:d,original_obligation_remains_open:true,
     reconciliation_claim_required:true,reexecution_grant_required:true,verified_learning_eligible:false}:{}),
@@ -155,6 +164,8 @@ export function projectRealityFinalLoopTimeHorizon({
    source_ref:item.source_ref,
    proposed_next_action:item.next_governed_action,
    basis_decision:item.decision,
+   ...(item.required_capability_review?{required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+    implementation_absence_proven:false,capability_development_authorized:false}:{}),
    ...(item.settlement_disposition?{settlement_disposition:item.settlement_disposition,replay_authorized:false}:{}),
    ...(item.qualification_verdict?{qualification_disposition:item.qualification_verdict.disposition,current_dispatch_grant_required:true}:{}),
    confidence:'NOT_INDEPENDENT_OUTCOME_PROOF',
