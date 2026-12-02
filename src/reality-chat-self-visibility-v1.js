@@ -81,7 +81,7 @@ async function githubGet(path,{fetchImpl,token}){
   throw Error('SELF_VISIBILITY_GITHUB_RESPONSE_UNVERIFIED');
  return body;
 }
-export async function readPinnedArchitectureManifest({sha,env,fetchImpl=fetch,dependencyRoots=[],readSource=path=>readFile(new URL('../'+path,import.meta.url),'utf8')}){
+export async function readPinnedArchitectureManifest({sha,env,fetchImpl=fetch,dependencyRoots=['api/reality/personal-chat.js','api/reality/governed-employee-shift-worker.js'],readSource=path=>readFile(new URL('../'+path,import.meta.url),'utf8')}){
  if(env?.VERCEL_ENV!=='preview'||!SHA.test(sha||'')||sha!==env.VERCEL_GIT_COMMIT_SHA)
   throw Error('SELF_VISIBILITY_EXACT_PREVIEW_RELEASE_REQUIRED');
  const cacheKey=sha+'|'+JSON.stringify(dependencyRoots);

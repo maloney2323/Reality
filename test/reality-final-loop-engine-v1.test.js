@@ -127,6 +127,11 @@ test('capability acquisition remains gated on independent missing-capacity evide
  assert.equal(r.decisions[0].required_capability_review,'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD');
  assert.equal(r.decisions[0].implementation_absence_proven,false);
  assert.equal(r.decisions[0].capability_development_authorized,false);
+ for(const row of [r.time_horizon.present.obligations[0],r.time_horizon.future.preparations[0]]){
+  assert.equal(row.required_capability_review,'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD');
+  assert.equal(row.implementation_absence_proven,false);
+  assert.equal(row.capability_development_authorized,false);
+ }
  assert.equal(r.decisions[0].installation_authorized,false);
  p[0].capacity={status:'INDEPENDENT_CAPABILITY_MISSING',
   independently_attested:false,receipt_sha256:hash('9')};

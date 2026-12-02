@@ -201,7 +201,7 @@ test('Universe temporal foundation carries reuse-before-build through Present, F
  }
  assert.equal(b.execution_authorized,false);
  assert.equal(h.future.preparations[0].automatically_executable,false);
- for(const change of [{implementation_absence_proven:true},{capability_development_authorized:true},{required_capability_review:'BUILD_NOW'}]){
+ for(const change of [{implementation_absence_proven:true},{capability_development_authorized:true},{required_capability_review:'BUILD_NOW'},{required_capability_review:undefined,implementation_absence_proven:undefined,capability_development_authorized:undefined}]){
   assert.equal(horizon({engine:{...engine,decisions:[{...decision,...change}]}}).status,'NO_SIGNED_FINAL_LOOP_ENGINE_READBACK');
   assert.equal(brief({timeHorizon:{...h,present:{...h.present,obligations:[{...h.present.obligations[0],...change}]}}}).status,'EXECUTIVE_FINAL_LOOP_OBLIGATION_UNVERIFIED');
   assert.equal(brief({timeHorizon:{...h,future:{...h.future,preparations:[{...h.future.preparations[0],...change}]}}}).status,'EXECUTIVE_PREDICTION_CANNOT_AUTHORIZE_NEW_WORK');

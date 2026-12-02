@@ -12,6 +12,7 @@ import {projectCanonicalContinuityIntoUniverse}
 import {mergeCurrentAndDurableUniverseForCognition}
  from './reality-native-universe-v1.0.js';
 import {projectArchitectureSelfKnowledge} from './reality-evidence-grounded-self-audit-v1.js';
+import {projectComparisonEvidence} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {CHAT_WORK_CAPABILITIES} from './reality-saved-chat-work-adapter-v1.js';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^[a-f0-9]{40}$/i;
@@ -159,6 +160,7 @@ export function projectOwnerRealityUniverseForChat({
    source_outcome_event_id:x.source_outcome_event_id,parent_settlement_receipt_id:x.parent_settlement_receipt_id,
    independent_verifier_worker_run_id:x.independent_verifier_worker_run_id,
    signal_cleaner_transformation_receipt_id:x.signal_cleaner_transformation_receipt_id,
+   expectation_comparison:projectComparisonEvidence({kind:'EXPECTATION_OUTCOME',observationRef:'independent-settlement:'+x.parent_settlement_receipt_id}),
    learning_status:x.learning_status,policy_mutation_authorized:false,
    capability_improvement_measured:false,execution_authorized:false,
    ...(x.learning_chain_projection?.status==='LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT'&&

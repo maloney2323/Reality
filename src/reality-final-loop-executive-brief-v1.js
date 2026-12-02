@@ -98,7 +98,8 @@ export function projectRealityFinalLoopExecutiveBrief({
    terminal.add(item.source_ref);
   }
   const review=item.required_capability_review;
-  if((review!==undefined||item.implementation_absence_proven!==undefined||
+  if((item.next_governed_action==='QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE'||
+      item.reason==='CAPACITY_GAP_INDEPENDENTLY_PROVEN'||review!==undefined||item.implementation_absence_proven!==undefined||
       item.capability_development_authorized!==undefined)&&
      (review!=='REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD'||item.decision!=='RECOVER'||
       item.original_work_id===null||item.next_governed_action!=='QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE'||

@@ -3086,7 +3086,7 @@ export default async function handler(req,res){
   let architecturalSelfKnowledge=null;
   if(signedWorkerDurableReleaseWake.status==='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'&&universeAdmissionInventory){
    const [manifest,registry]=await Promise.all([
-    Universe.readPinnedArchitectureManifest({sha:process.env.VERCEL_GIT_COMMIT_SHA,env:process.env,fetchImpl:fetch,dependencyRoots:['api/reality/governed-employee-shift-worker.js']}).catch(()=>null),
+    Universe.readPinnedArchitectureManifest({sha:process.env.VERCEL_GIT_COMMIT_SHA,env:process.env,fetchImpl:fetch}).catch(()=>null),
     Universe.readSignedOwnerRegisteredCapabilities({inventory:universeAdmissionInventory,workerRunId:actualWorkerRunId,
      ownerId:unifiedGraph.owner_id,shiftId:wakeReceipt.shift_id,db,env:process.env,fetchImpl:fetch}).catch(()=>null)
    ]);

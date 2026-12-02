@@ -323,6 +323,11 @@ test('same guarded receipt enters subsequent Universe cognition without promotin
  assert.equal(context.verified_operational_experiences.length,1);
  assert.equal(context.verified_operational_experiences[0].source_outcome_event_id,universe);
  assert.equal(context.verified_operational_experiences[0].execution_authorized,false);
+ const comparison=result.verified_experiences[0].expectation_comparison;
+ assert.deepEqual(context.verified_operational_experiences[0].expectation_comparison,comparison);
+ assert.equal(comparison.state,'INDETERMINATE_MISSING_EVIDENCE');
+ const forged={...result.observations[0],verified_experience:{...result.observations[0].verified_experience,expectation_comparison:{...comparison,state:'ALIGNED',forecast_accuracy_measured:true,execution_authorized:true}}};
+ assert.deepEqual(project([forged]).verified_operational_experiences[0].expectation_comparison,comparison);
  assert.equal(context.persistent_learning_improvement_verified,false);
  for(const patch of [{source_ref:pr308},{policy_mutation_authorized:true},{source_outcome_event_id:root},{capability_improvement_measured:true}])
   assert.equal(project([{...result.observations[0],verified_experience:{...result.observations[0].verified_experience,...patch}}]).verified_operational_experiences.length,0);
