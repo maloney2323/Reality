@@ -46,7 +46,7 @@ export async function inspectPinnedSourceDependencies({sourceTree=[],roots=[],re
   inspected.push(path);
   // Deliberately limited to literal static/dynamic ESM syntax. These are
   // candidate source references, not parsed semantic dependencies.
-  const pattern=/(?:\\bfrom\\s*|\\bimport\\s*(?:\\(\\s*)?)["'](\\.{1,2}\\/[^"'\\r\\n]+)["']/g;
+  const pattern=/(?:\bfrom\s*|\bimport\s*(?:\(\s*)?)["'](\.{1,2}\/[^"'\r\n]+)["']/g;
   for(const m of source.matchAll(pattern)){
    const target=posix.normalize(posix.join(posix.dirname(path),m[1]));
    if(!eligible(target))continue;
