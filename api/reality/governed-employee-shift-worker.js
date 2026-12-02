@@ -3081,6 +3081,19 @@ export default async function handler(req,res){
   // Missing provider authority is a proof/owner boundary, NOT an excuse
   // to synthesize a successful repair or restart the fenced GitHub write.
   const {signedWorkerReleaseOperatingLane,registeredRecoveryActionKeys,signedWorkerCapabilityDelivery,signedWorkerDurableReleaseWake}=await readSignedWorkerReleaseWitness(unifiedGraph);
+  // Reuse existing source inspection and owner registry on a witnessed
+  // operational wake. These are bounded reads, never dispatch decisions.
+  let architecturalSelfKnowledge=null;
+  if(signedWorkerDurableReleaseWake.status==='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'&&universeAdmissionInventory){
+   const [manifest,registry]=await Promise.all([
+    Universe.readPinnedArchitectureManifest({sha:process.env.VERCEL_GIT_COMMIT_SHA,env:process.env,fetchImpl:fetch}).catch(()=>null),
+    Universe.readSignedOwnerRegisteredCapabilities({inventory:universeAdmissionInventory,workerRunId:actualWorkerRunId,
+     ownerId:unifiedGraph.owner_id,shiftId:wakeReceipt.shift_id,db,env:process.env,fetchImpl:fetch}).catch(()=>null)
+   ]);
+   architecturalSelfKnowledge=Universe.projectArchitectureSelfKnowledge({census:manifest?.architecture_census,
+    registry,admissionInventory:universeAdmissionInventory,
+    signedRegistration:{...signedWorkerDurableReleaseWake,registeredActionKeys:registeredRecoveryActionKeys}});
+  }
   // The current signed worker may independently observe release direction,
   // never switch itself or grant deployment authority. Existing schedule only.
   let signedWorkerReleaseDirection={status:'GOVERNED_RELEASE_DIRECTION_OBSERVATION_NOT_ENABLED',release_activated:false};
@@ -4730,6 +4743,7 @@ export default async function handler(req,res){
     continuous_qualification_inbox:continuousQualificationInbox,
     continuity_qualification_routes:continuityQualificationRoutes,
     universe_admission_inventory:universeAdmissionInventory,
+    architectural_self_knowledge:architecturalSelfKnowledge,
     exact_approved_business_effect_handoff:exactApprovedBusinessEffectHandoff,
     automatic_work_supervisor:automaticWorkSupervisor,
     automatic_work_supervisor_status:automaticWorkSupervisorStatus,

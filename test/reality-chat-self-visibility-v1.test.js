@@ -63,6 +63,10 @@ test('read-only pinned repository tree actually identifies existing ROI/drift co
  assert.equal(x.event_kind,'reality_pinned_provider_source_capability_inventory');
  assert.equal(x.source_kind,'GITHUB_PINNED_DEPLOYMENT_SOURCE_TREE_READBACK');
  assert.equal(x.source_ref,'https://github.com/maloney2323/Reality/tree/'+sha);
+ assert.equal(x.architecture_census.tracked_blob_count,paths.length);
+ assert.equal(x.architecture_census.groups.src,8);
+ assert.equal(x.architecture_census.dependency_graph_verified,false);
+ assert.match(x.architecture_census.source_index_sha256,/^sha256:[a-f0-9]{64}$/);
  assert(x.relevant_existing_source_paths.some(p=>p.includes('drift')));
  assert(x.relevant_existing_source_paths.some(p=>p.includes('roi')));
  assert(x.relevant_existing_source_paths.some(p=>p.includes('self-audit')));
@@ -309,4 +313,24 @@ test('past settlement cannot replace current original, recorded approval, or pen
  assert.equal(t.future.obligations[0].next_action,ob.operational_next_action);
  assert.equal(t.future.next_action_is_not_execution_authority,true);
  assert.equal(t.installation_authorized,false);
+});
+
+test('Universe shares source, registration, discovery and signed admission observations without inferring readiness',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const manifest=await Universe.readPinnedArchitectureManifest({sha,env,fetchImpl:sourceGet});
+ const cap='11111111-2222-4333-8444-555555555555';
+ const registry={status:'OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',coverage:'RETURNED_OWNER_BOUND_REGISTRATIONS',
+  execution_authorized:false,registrations:[{id:cap,can_claim_live:false,execution_authorized:false,installation_authorized:false}]};
+ const discovery={status:'GOVERNED_AUDIT_RECORDED',audit_executed:true,review_only:true,installation_authorized:false,
+  job_started:false,production_changed:false,audit_id:cap,report_sha256:'a'.repeat(64),candidates:[]};
+ const result=Universe.projectArchitectureSelfKnowledge({census:manifest.architecture_census,registry,discovery});
+ assert.equal(result.source_census.tracked_blob_count,paths.length);
+ assert.equal(result.owner_registrations.length,1);
+ assert.equal(result.discovery_receipt.candidate_count,0);
+ assert.equal(result.complete_architecture_understanding,false);
+ assert.equal(result.execution_authorized,false);
+ assert.equal(Universe.projectArchitectureSelfKnowledge({registry:{...registry,execution_authorized:true}}).owner_registrations,null);
+ assert.equal(Universe.projectArchitectureSelfKnowledge({discovery:{...discovery,job_started:true}}).discovery_receipt,null);
+ assert.equal(Universe.projectArchitectureSelfKnowledge({}).missing_observation_is_not_missing_capability,true);
+ await assert.rejects(()=>Universe.readPinnedArchitectureManifest({sha:'c'.repeat(40),env,fetchImpl:sourceGet}),/EXACT_PREVIEW_RELEASE_REQUIRED/);
 });

@@ -3,6 +3,9 @@
 import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry,projectUniverseClaimSnapshot}
  from './reality-chat-universe-cognitive-projection-v1.js';
 import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
+import {projectArchitectureSelfKnowledge} from './reality-evidence-grounded-self-audit-v1.js';
+import {readPinnedArchitectureManifest} from './reality-chat-self-visibility-v1.js';
+import {readSignedOwnerRegisteredCapabilities} from './reality-general-preview-capability-registry-v1.0.js';
 import {buildRealityCapabilityOperatingContext} from './reality-capability-operating-context-v1.js';
 import {orderContinuityHistory} from './reality-continuous-reliability-v0.1.js';
 import {projectAuthoritativeUserGoals} from './reality-authoritative-user-goal-ledger-v0.1.js';
@@ -279,6 +282,7 @@ export const Universe=freeze({
  // The gateway receives Reality's foundation-owned capability description;
  // this does not prove runtime readiness or grant operational authority.
  modelCapabilityContext:buildRealityCapabilityOperatingContext,
+ projectArchitectureSelfKnowledge,readPinnedArchitectureManifest,readSignedOwnerRegisteredCapabilities,
  // Same bounded memory reader; the gateway supplies its authenticated selected entries.
  retrieveMemory:retrieveUniverseMemory,
  projectClaimSnapshot:projectUniverseClaimSnapshot,projectConversationGoalContext,projectOwnerConversationContext,

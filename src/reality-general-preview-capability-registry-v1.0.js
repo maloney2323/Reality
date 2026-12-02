@@ -3,6 +3,7 @@
 // ACTIVE. Requires owner-authorized constitutional checkpoint + separate
 // independently observed ORIGINAL frozen acceptance at the exact install SHA.
 import {createHash} from 'node:crypto';
+import {validateUniverseAdmissionInventory} from './reality-evidence-driven-capability-router-v1.js';
 import {continuityUuidFromSource} from './reality-continuity-spine-v2.0.js';
 const SHA40=/^[a-f0-9]{40}$/,SHA64=/^[a-f0-9]{64}$/,WORK=/^work:[a-f0-9]{32}$/;
 const UUID=/^[a-f0-9]{8}-[a-f0-9-]{27,28}$/i;
@@ -139,6 +140,21 @@ export async function readOwnerRegisteredCapabilities({session,db,env=process.en
    db.url!==session?.config?.url||db.url!=='https://'+db.project+'.supabase.co'||
    typeof db.secretKey!=='string'||db.secretKey.length<10)
   fail('DISCOVERY_OWNER_SCOPE_REQUIRED');
+ return readBoundRegistrations({owner,db,fetchImpl});
+}
+// Signed operational read uses the actual current worker/owner/shift inventory,
+// never an invented authenticated Chat session or a model-provided owner.
+export async function readSignedOwnerRegisteredCapabilities({inventory,workerRunId,ownerId,shiftId,db,env=process.env,fetchImpl=fetch}={}){
+ const v=validateUniverseAdmissionInventory(inventory,{ownerId,workerRunId});
+ if(!UUID.test(workerRunId||'')||!UUID.test(ownerId||'')||v.shift_id!==shiftId||
+   Date.now()-v.observed_at_ms>60000||v.observed_at_ms>Date.now()+1000||
+   env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
+   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||db.url!=='https://'+db.project+'.supabase.co'||
+   typeof db.secretKey!=='string'||db.secretKey.length<10)
+  fail('DISCOVERY_SIGNED_OWNER_SCOPE_REQUIRED');
+ return readBoundRegistrations({owner:ownerId,db,fetchImpl});
+}
+async function readBoundRegistrations({owner,db,fetchImpl}){
  const q=new URLSearchParams({select:'capability_id,capability_version,status,purpose,verification_basis,admitted_event_id',
   'verification_basis->>owner_id':'eq.'+owner,order:'capability_id.asc',limit:'101'});
  const r=await fetchImpl(db.url+'/rest/v1/universe_capabilities?'+q,{

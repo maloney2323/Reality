@@ -2,6 +2,7 @@
 // into a fast, read-only Chat context. This is NOT a new capability engine.
 // Source existence, owner-scoped runtime evidence and actual execution proof
 // are distinct. Never obtain credentials from the model or allow a write.
+import {createHash} from 'node:crypto';
 import {assertShiftReadback,shiftRpc}
  from './reality-governed-shift-boundary-v1.js';
 import {buildRealityEvidenceGroundedSelfAudit}
@@ -78,7 +79,9 @@ async function githubGet(path,{fetchImpl,token}){
   throw Error('SELF_VISIBILITY_GITHUB_RESPONSE_UNVERIFIED');
  return body;
 }
-async function sourceManifest({sha,env,fetchImpl}){
+export async function readPinnedArchitectureManifest({sha,env,fetchImpl=fetch}){
+ if(env?.VERCEL_ENV!=='preview'||!SHA.test(sha||'')||sha!==env.VERCEL_GIT_COMMIT_SHA)
+  throw Error('SELF_VISIBILITY_EXACT_PREVIEW_RELEASE_REQUIRED');
  const cached=repoCache.get(sha);
  if(cached&&cached.expires>Date.now())return cached.value;
  const token=env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN||'';
@@ -94,7 +97,26 @@ async function sourceManifest({sha,env,fetchImpl}){
   /^(src\/|api\/reality\/|test\/)/.test(x.path)&&
   /\.(?:js|css|mjs)$/.test(x.path)&&
   SHA.test(x.sha||'')).map(x=>x.path);
- const value=Object.freeze({sha,tree_sha:tree.sha,files:Object.freeze(files)});
+ // A complete repository census is not an inventory of executable abilities.
+ // Git blob identities allow future release comparisons without treating file
+ // names as proof of connections. Keep the complete index server-side.
+ const inventory=tree.tree.filter(x=>x?.type==='blob').map(x=>({path:x.path,sha:x.sha}));
+ if(inventory.some(x=>typeof x.path!=='string'||!x.path||x.path.length>2048||!SHA.test(x.sha||''))||
+  new Set(inventory.map(x=>x.path)).size!==inventory.length)
+  throw Error('SELF_VISIBILITY_SOURCE_CENSUS_UNVERIFIED');
+ inventory.sort((a,b)=>a.path.localeCompare(b.path));
+ const groups={};
+ for(const item of inventory){
+  const group=item.path.startsWith('supabase/migrations/')?'supabase/migrations':
+   item.path.includes('/')?item.path.split('/')[0]:'root';
+  groups[group]=(groups[group]||0)+1;
+ }
+ const architecture_census=Object.freeze({release_sha:sha,tree_sha:tree.sha,
+  source_index_sha256:'sha256:'+createHash('sha256').update(JSON.stringify(inventory)).digest('hex'),
+  tracked_blob_count:inventory.length,groups:Object.freeze(groups),
+  source_coverage:'COMPLETE_PINNED_TREE_NOT_DEPENDENCY_OR_RUNTIME_PROOF',
+  dependency_graph_verified:false,execution_authorized:false});
+ const value=Object.freeze({sha,tree_sha:tree.sha,files:Object.freeze(files),architecture_census});
  if(repoCache.size>8)repoCache.clear();
  repoCache.set(sha,{value,expires:Date.now()+45000});
  return value;
@@ -210,7 +232,7 @@ export async function readCurrentContinuitySelfVisibility({session,db,env=proces
 export async function readRealitySelfVisibilityForChat({
  session,message,priorTurns=[],env=process.env,db=null,
  fetchImpl=fetch,callRpc=shiftRpc,readBudgetMs=4000,
- readSource=sourceManifest,readAudit=ownerAudit,readCurrent=readCurrentContinuitySelfVisibility
+ readSource=readPinnedArchitectureManifest,readAudit=ownerAudit,readCurrent=readCurrentContinuitySelfVisibility
 }={}){
  if(!needsRealityCapabilityInspection(message,priorTurns)||
    env.VERCEL_ENV!=='preview'||!SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')||
@@ -254,6 +276,7 @@ export async function readRealitySelfVisibilityForChat({
     ' Investigate existing implementations before proposing a NEW engine.',
    relevant_existing_source_paths:selected.paths,
    inspectable_source_file_count:source.files.length,
+   architecture_census:source.architecture_census??null,
    selected_source_path_count:selected.paths.length,
    topics:selected.topics,
    installed_capability_proven_by_source_tree:false,

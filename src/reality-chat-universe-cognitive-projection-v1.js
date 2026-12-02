@@ -11,6 +11,7 @@ import {projectCanonicalContinuityIntoUniverse}
  from './reality-continuity-universe-projection-v1.js';
 import {mergeCurrentAndDurableUniverseForCognition}
  from './reality-native-universe-v1.0.js';
+import {projectArchitectureSelfKnowledge} from './reality-evidence-grounded-self-audit-v1.js';
 import {CHAT_WORK_CAPABILITIES} from './reality-saved-chat-work-adapter-v1.js';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^[a-f0-9]{40}$/i;
@@ -91,6 +92,16 @@ export function projectOwnerRealityUniverseForChat({
    }
   }
  }
+ const source=current.find(e=>e.event_kind==='reality_pinned_provider_source_capability_inventory'&&
+  e.source_kind==='GITHUB_PINNED_DEPLOYMENT_SOURCE_TREE_READBACK');
+ const legacyAudit=current.find(e=>e.event_kind==='reality_owner_scoped_existing_capability_audit'&&
+  e.source_kind==='AUTHENTICATED_OWNER_SHIFT_AND_CAPABILITY_LEDGER');
+ const ownerRegistry=current.find(e=>e.event_kind==='reality_owner_bound_capability_registry'&&
+  e.source_kind==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK');
+ const architecture=projectArchitectureSelfKnowledge({census:source?.architecture_census,
+  capabilityAudit:legacyAudit?.capabilities,registry:ownerRegistry?{
+   status:'OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',registrations:ownerRegistry.registrations,
+   coverage:ownerRegistry.registry_coverage,execution_authorized:false}:null});
  const knowledge=durable.knowledge_reconciliation||null;
  const evidence=current.map((e,i)=>({
   id:e.entry_id||e.source_ref,
@@ -191,6 +202,7 @@ export function projectOwnerRealityUniverseForChat({
   status:'EXISTING_UNIVERSE_PROJECTION_FOR_OWNER_CHAT',
   cognition_context:Object.freeze({...reasoner,
    existing_capabilities:caps,
+   architectural_self_knowledge:architecture,
    verified_operational_experiences:verifiedExperiences,
    persistent_learning_improvement_verified:false,
    capability_coverage:current.some(x=>x.event_kind==='reality_owner_bound_capability_registry')?
