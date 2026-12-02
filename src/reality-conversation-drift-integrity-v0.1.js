@@ -4,7 +4,7 @@
 // Never authorize external actions from conversational observations.
 import {createHash} from 'node:crypto';
 import {buildCleanerConversationContext} from './reality-cleaner-conversation-context-v0.1.js';
-import {assertAuthenticatedChatOrigin} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {assertAuthenticatedChatOrigin,projectComparisonEvidence} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 const nonempty=x=>typeof x==='string'&&x.trim().length>0;
 const sha=x=>'sha256:'+createHash('sha256').update(JSON.stringify(x)).digest('hex');
 // Conversation drift is part of the Continuity Spine, not a new independent
@@ -341,6 +341,8 @@ export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answ
   origin_digest:origin.packet.raw_content_digest,origin_transformation_receipt_id:origin.transformation_receipt.receipt_id,
   origin_source_ref:sourceRef,request_id:requestId,answer_digest:sha(answer),boundary_transition:boundary,
   origin_integrity_status:'ALIGNED',state:items.length?'DISCREPANCY_DETECTED':'INDETERMINATE_MISSING_EVIDENCE',
+  comparison_evidence:projectComparisonEvidence({kind:'INTENT_PRESERVATION',referenceRef:packetId,observationRef:'chat-request:'+requestId,
+   findings:items.map(x=>({reference_ref:x.constraint_id,observation_ref:'chat-request:'+requestId,finding_ref:x.occurrence_id}))}),
   coverage:{detector_version:CONVERSATIONAL_CONTINUITY_VERSION,typed_intake_version:origin.typed_epistemic_intake.version,
    checked_constraint_types:[...new Set(covered.map(c=>c.kind))],
    checked_clause_ids:covered.slice(0,64).map(c=>c.clause_id),

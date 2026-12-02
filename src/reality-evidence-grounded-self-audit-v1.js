@@ -253,7 +253,7 @@ export function summarizeRealitySelfAuditForModel(audit){
     current_independent_source_review_count:admissionInventory.current_independent_source_review_count,
     exact_business_warrant_gap_count:admissionInventory.exact_business_warrant_gap_count,
     canonical_admission_contract_complete:false}):null,
-   dependency_coverage:'NOT_YET_VERIFIED',
+   dependency_coverage:validCensus&&census.dependency_observation?.status==='BOUNDED_PINNED_SOURCE_REFERENCE_CANDIDATES'&&census.dependency_observation.inspected_file_count>0&&census.dependency_observation.complete_dependency_graph===false&&census.dependency_observation.runtime_connection_verified===false&&census.dependency_observation.execution_authorized===false?'BOUNDED_SOURCE_REFERENCES_OBSERVED_RUNTIME_UNVERIFIED':'NOT_YET_VERIFIED',
    complete_architecture_understanding:false,
    missing_observation_is_not_missing_capability:true,
    next_justified_action:'INSPECT_EXISTING_IMPLEMENTATION_CONNECTION_AND_VERIFICATION_BEFORE_DEVELOPMENT',

@@ -3,6 +3,8 @@
 // Source existence, owner-scoped runtime evidence and actual execution proof
 // are distinct. Never obtain credentials from the model or allow a write.
 import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {inspectPinnedSourceDependencies} from './reality-system-discovery-v0.1.js';
 import {assertShiftReadback,shiftRpc}
  from './reality-governed-shift-boundary-v1.js';
 import {buildRealityEvidenceGroundedSelfAudit}
@@ -79,10 +81,11 @@ async function githubGet(path,{fetchImpl,token}){
   throw Error('SELF_VISIBILITY_GITHUB_RESPONSE_UNVERIFIED');
  return body;
 }
-export async function readPinnedArchitectureManifest({sha,env,fetchImpl=fetch}){
+export async function readPinnedArchitectureManifest({sha,env,fetchImpl=fetch,dependencyRoots=[],readSource=path=>readFile(new URL('../'+path,import.meta.url),'utf8')}){
  if(env?.VERCEL_ENV!=='preview'||!SHA.test(sha||'')||sha!==env.VERCEL_GIT_COMMIT_SHA)
   throw Error('SELF_VISIBILITY_EXACT_PREVIEW_RELEASE_REQUIRED');
- const cached=repoCache.get(sha);
+ const cacheKey=sha+'|'+JSON.stringify(dependencyRoots);
+ const cached=repoCache.get(cacheKey);
  if(cached&&cached.expires>Date.now())return cached.value;
  const token=env.REALITY_GITHUB_TOKEN||env.GITHUB_TOKEN||'';
  const c=await githubGet('/git/commits/'+sha,{fetchImpl,token});
@@ -111,14 +114,16 @@ export async function readPinnedArchitectureManifest({sha,env,fetchImpl=fetch}){
    item.path.includes('/')?item.path.split('/')[0]:'root';
   groups[group]=(groups[group]||0)+1;
  }
+ const dependency_observation=dependencyRoots.length?await inspectPinnedSourceDependencies({sourceTree:inventory,roots:dependencyRoots,readSource}):null;
  const architecture_census=Object.freeze({release_sha:sha,tree_sha:tree.sha,
   source_index_sha256:'sha256:'+createHash('sha256').update(JSON.stringify(inventory)).digest('hex'),
   tracked_blob_count:inventory.length,groups:Object.freeze(groups),
   source_coverage:'COMPLETE_PINNED_TREE_NOT_DEPENDENCY_OR_RUNTIME_PROOF',
-  dependency_graph_verified:false,execution_authorized:false});
+  dependency_graph_verified:false,execution_authorized:false,
+  ...(dependency_observation?{dependency_observation}:{})});
  const value=Object.freeze({sha,tree_sha:tree.sha,files:Object.freeze(files),architecture_census});
  if(repoCache.size>8)repoCache.clear();
- repoCache.set(sha,{value,expires:Date.now()+45000});
+ repoCache.set(cacheKey,{value,expires:Date.now()+45000});
  return value;
 }
 async function ownerAudit({session,db,env,callRpc,fetchImpl}){

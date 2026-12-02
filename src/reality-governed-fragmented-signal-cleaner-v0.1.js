@@ -18,6 +18,22 @@ function frozen(value){
   }
   return value;
 }
+// Shared comparison evidence vocabulary; each caller retains its own proof
+// and identity boundary. An unassessed expectation is never an alignment.
+export function projectComparisonEvidence({kind,referenceRef=null,observationRef=null,
+ findings=[],coverageComplete=false,alignmentIndependentlyEstablished=false}={}){
+ if(!['INTENT_PRESERVATION','EXPECTATION_OUTCOME'].includes(kind))throw Error('COMPARISON_KIND_REQUIRED');
+ const ref=x=>typeof x==='string'&&x.length>0&&x.length<=1000;
+ const evidence=Array.isArray(findings)?findings.filter(x=>ref(x?.reference_ref)&&ref(x?.observation_ref)&&ref(x?.finding_ref)).slice(0,64).map(x=>({reference_ref:x.reference_ref,observation_ref:x.observation_ref,finding_ref:x.finding_ref})):[];
+ const bound=ref(referenceRef)&&ref(observationRef);
+ return frozen({schema:'reality-comparison-evidence-v1',kind,
+  reference_ref:ref(referenceRef)?referenceRef:null,observation_ref:ref(observationRef)?observationRef:null,
+  state:bound&&evidence.length?'DISCREPANCY_DETECTED':bound&&coverageComplete===true&&alignmentIndependentlyEstablished===true?'ALIGNED':'INDETERMINATE_MISSING_EVIDENCE',
+  findings:evidence,coverage_complete:bound&&coverageComplete===true,
+  independent_alignment_established:bound&&coverageComplete===true&&alignmentIndependentlyEstablished===true&&evidence.length===0,
+  forecast_accuracy_measured:false,causal_influence_verified:false,settlement_proven_by_comparison:false,
+  policy_mutation_authorized:false,execution_authorized:false});
+}
 // Extract exact slices, never split a quoted external "SYSTEM" message into
 // an apparent command from the user. Raw span offsets are end-exclusive.
 function segmentRaw(raw){

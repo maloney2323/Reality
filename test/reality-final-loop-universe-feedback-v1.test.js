@@ -291,6 +291,9 @@ test('durable verified experience crosses Signal Cleaner and constitutional lear
  assert.equal(r.status,'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY');
  assert.equal(r.recorded_verified_experience_count,1);
  assert.equal(r.verified_experiences[0].learning_status,'RECORDED');
+ assert.equal(r.verified_experiences[0].expectation_comparison.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(r.verified_experiences[0].expectation_comparison.settlement_proven_by_comparison,false);
+ assert.equal(r.verified_experiences[0].expectation_comparison.policy_mutation_authorized,false);
  assert.deepEqual(r.observations[0].verified_experience,r.verified_experiences[0]);
  assert.match(r.verified_experiences[0].signal_cleaner_transformation_receipt_id,/^tr:/);
  assert.equal(r.persistent_learning_improvement_verified,false);

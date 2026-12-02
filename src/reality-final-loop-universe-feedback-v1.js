@@ -1,6 +1,6 @@
 import {evaluateVerifiedOutcome} from './reality-constitutional-learning-v1.0.js';
 import {projectVerifiedSettlementLearning} from './reality-learning-chain-v0.1.js';
-import {createRawSignalPacket,cleanFragmentedSignal,inspectOperationalSignalReturn} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {createRawSignalPacket,cleanFragmentedSignal,inspectOperationalSignalReturn,projectComparisonEvidence} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 // Shared Universe <-> existing Final Loop read-model adapter.
 // The CANONICAL signed shift and independent native+Universe settlement RPC
 // remain the only sources of operational proof. This module never authorizes,
@@ -244,6 +244,9 @@ export function projectFinalLoopUniverseFeedback({
     source_ref:e.source_ref,source_outcome_event_id:e.source_outcome_event_id,
     parent_settlement_receipt_id:e.parent_settlement_receipt_id,
     independent_verifier_worker_run_id:e.independent_verifier_worker_run_id,
+    // A settled original is not an independently evaluated prior forecast.
+    // No immutable forecast identity is supplied by this existing receipt.
+    expectation_comparison:projectComparisonEvidence({kind:'EXPECTATION_OUTCOME',observationRef:'independent-settlement:'+e.parent_settlement_receipt_id}),
     learning_status:learning.learning_status,policy_mutation_authorized:false,
     capability_improvement_measured:false,execution_authorized:false,
     signal_cleaner_transformation_receipt_id:signal.transformation_receipt.receipt_id,
