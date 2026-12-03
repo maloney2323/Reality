@@ -1,7 +1,7 @@
 // Isolated, authenticated Personal Reality conversation. No customer actions.
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
-import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,isRoutineSocialTurn}
+import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,isRoutineSocialTurn,isArchitectureDesignDiscussion}
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {collectOptionalChatEvidence} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
@@ -455,7 +455,8 @@ export default async function handler(req,res){
   stage='READ_ONLY_BOUNDED_CONTEXT';
   const recent=history.messages.filter(x=>x.request_id!==requestId).slice(-18);
   const routineSocial=isRoutineSocialTurn(text);
-  const wantsContext=!routineSocial&&(workInstruction||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text)||
+  const designDiscussion=isArchitectureDesignDiscussion(text,recent);
+  const wantsContext=!routineSocial&&!designDiscussion&&(workInstruction||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text)||
    (/\b(it|that|this|they|them)\b/i.test(text)&&recent.some(t=>t.role==='user'&&needsRealityCapabilityInspection(t.text,[]))));
   const comprehensiveRead=wantsContext&&needsRealityCapabilityInspection(text,recent);
   const evidenceBudgetMs=comprehensiveRead?12000:5000;
