@@ -33,6 +33,19 @@ export function isRoutineSocialTurn(message){
  const t=String(message||'').toLowerCase().replace(/[’']/g,'').replace(/\breality\b/g,' ').replace(/[.,!?…]+/g,' ').replace(/\s+/g,' ').trim();
  return /^(?:(?:hello|hi|hey|good morning|good afternoon|good evening)(?: (?:hows it going|how are you|how are you doing|how are you doing today|how is it going|how you doing|whats up))?|(?:hows it going|how are you|how are you doing|how is it going|whats up))$/.test(t);
 }
+// Design questions and corrections use the foundation-owned description
+// rather than the live owner-wide operational inventory. This selects
+// context only, never authority, and does not generate a canned response.
+// Mixed or current-runtime requests retain the existing proof path.
+export function isArchitectureDesignDiscussion(message,priorTurns=[]){
+ const t=String(message||'');
+ if(!isProportionalReadOnlyChat({message:t})||requiresSourceRenderedOperationalReply(t))return false;
+ const design=/\b(?:architectur\w*|foundation|past[\s,–—-]+present[\s,–—-]+future|temporal intelligence|underlying (?:llm|model))\b/i;
+ const correction=/\b(?:not|instead|rather|missing|important|didn.t see|forgot|correc\w*)\b/i;
+ const runtime=/\b(?:currently|live|readiness|operational status|actually|verify|verified|independent|inspect|audit|self.assessment|evidence.grounded|connected|disconnected|inactive|activated|failing|failure|missing capabilit\w*|complete(?:d|tion)|install\w*|deploy\w*|execut\w*|shift|worker|receipt|backlog|authoriz\w*)\b/i;
+ if(runtime.test(t))return false;
+ return design.test(t)||(correction.test(t)&&Array.isArray(priorTurns)&&priorTurns.slice(-4).some(x=>design.test(x?.text||'')));
+}
 export function reconcileReadOnlyOperationalAnswer({answer,ownerContext,operationalTimeHorizon=null}={}){
  const a=String(answer||'');
  const s=ownerContext?.currently_authorized_shift;
@@ -256,7 +269,7 @@ export async function generateProportionalReadOnlyReply({
    owner_completed_work_context_status:ownerContext?.owner_completed_work_context_status??'NO_INDEPENDENT_OWNER_RECEIPT_AVAILABLE_THIS_TURN',
    published_research_references:publishedResearchReferences,
    current_authenticated_work_handoff:currentWorkHandoff,
-   cognitive_instruction:(isRoutineSocialTurn(message)?'Respond to the social greeting naturally. Do not introduce an operational status claim, report, authorization or past job receipt unless the user asks for one. ':'')+'Answer the current question naturally and fully. Synthesize available Universe evidence across Past, Present and Future. Distinguish source observations and verified outcomes from analysis, hypotheses, recommendations and possible futures. Explain gaps in evidence without abandoning the analytical question. Never substitute an inbox acknowledgement for reasoning or claim completed work without independent evidence.',
+   cognitive_instruction:(isArchitectureDesignDiscussion(message,prior)?'Explain or acknowledge the design using Reality-owned architectural knowledge. Distinguish design from live readiness. Do not introduce claims about actual work, approval, installation, or settlement. The current user correction supersedes prior model descriptions. ':'')+(isRoutineSocialTurn(message)?'Respond to the social greeting naturally. Do not introduce an operational status claim, report, authorization or past job receipt unless the user asks for one. ':'')+'Answer the current question naturally and fully. Synthesize available Universe evidence across Past, Present and Future. Distinguish source observations and verified outcomes from analysis, hypotheses, recommendations and possible futures. Explain gaps in evidence without abandoning the analytical question. Never substitute an inbox acknowledgement for reasoning or claim completed work without independent evidence.',
     operational_assertion_reference_facts:snapshot.facts,
    operational_time_horizon:operationalTimeHorizon,
    governance_proportionality:{
