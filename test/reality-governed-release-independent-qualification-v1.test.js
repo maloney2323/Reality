@@ -240,19 +240,21 @@ test('canonical benchmark qualification is a distinct topology, requires same cu
  const dd={...direction,next_qualified_action:diagnosticCap,diagnostic_only:true,diagnostic_incident_id:shift,
   diagnostic_evidence_sha256:'sha256:'+'d'.repeat(64)};
  const de={...be,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:diagnosticCap,REALITY_SIGNED_WORKER_RELEASE_DIAGNOSTIC_CI_RUN_ID:'2007'};
- let diagnosticConclusion='success',diagnosticTamper=false,diagnosticOmitted=false;
+ let diagnosticConclusion='success',diagnosticTamper=false,diagnosticOmitted=false,qualificationCount=44;
  const df=async(url,init)=>{
   if(String(url).endsWith('/database/query/read-only'))return af(url,init);
   assert.ok(!String(url).includes('api.github.com'));
   if(!String(url).includes('/functions/v1/'))return fetchImpl(url,init);
   const scope=JSON.parse(init.body);
   assert.equal(scope.diagnostic_only,true);assert.equal(scope.diagnostic_incident_id,dd.diagnostic_incident_id);
-  assert.equal(scope.diagnostic_evidence_sha256,dd.diagnostic_evidence_sha256);assert.equal(scope.diagnostic_run_id,2007);
+  assert.equal(scope.diagnostic_evidence_sha256,dd.diagnostic_evidence_sha256);assert.equal(scope.diagnostic_run_id,null);
+  assert.equal(scope.lifecycle_run_id,null);assert.equal(scope.gateway_run_id,null);
   assert.equal(scope.original_work_id,dd.original_work_id);assert.equal(Object.hasOwn(scope,'admission_run_id'),false);
   const mk=(id,name,path,conclusion='success')=>({id,head_sha:sha,head_branch:branch,name,path,status:'completed',conclusion,event:'push',repository:{full_name:'org/repo'}});
   return {ok:true,json:async()=>({status:'RELEASE_CI_BROKER_EXACT_READBACK',provider_read_observed:true,
    credential_values_exposed:false,source_read_only:true,installation_authorized:false,original_job_completed:false,production_changed:false,
    scope:diagnosticTamper?{...scope,diagnostic_evidence_sha256:'sha256:'+'e'.repeat(64)}:scope,
+   qualification_set:{release_sha:sha,release_ref:branch,workflow_count:44,passed_count:qualificationCount,complete:true},
    lifecycle:mk(2004,'Reality Final Loop Engine lifecycle acceptance','.github/workflows/reality-final-loop-engine-v1-ci.yml'),
    gateway:mk(2005,'Reality — Isolated governed OpenAI gateway proof',brokerPath),
    ...(diagnosticOmitted?{}:{diagnostic:mk(2007,'Reality shared Continuity and independent verifier handoff acceptance','.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml',diagnosticConclusion)})})};
@@ -271,7 +273,8 @@ test('canonical benchmark qualification is a distinct topology, requires same cu
  diagnosticConclusion='success';diagnosticTamper=true;assert.equal((await dr()).status,'EXISTING_GOVERNED_BROKER_EVIDENCE_UNVERIFIED');
  diagnosticTamper=false;diagnosticOmitted=true;assert.equal((await dr()).status,'EXISTING_GOVERNED_BROKER_EVIDENCE_UNVERIFIED');
  diagnosticOmitted=false;
- assert.equal((await dr({REALITY_SIGNED_WORKER_RELEASE_DIAGNOSTIC_CI_RUN_ID:'2005'})).status,'EXACT_DIAGNOSTIC_RELEASE_PROOF_CONFIG_MISSING');
+ assert.equal((await dr({REALITY_SIGNED_WORKER_RELEASE_CI_RUN_ID:'1',REALITY_SIGNED_WORKER_RELEASE_GATEWAY_CI_RUN_ID:'2',REALITY_SIGNED_WORKER_RELEASE_DIAGNOSTIC_CI_RUN_ID:'2005'})).status,'QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY');
+ qualificationCount=43;assert.equal((await dr()).status,'EXACT_RELEASE_QUALIFICATION_SET_NOT_PASSED');qualificationCount=44;
  branchStatus='MIGRATIONS_FAILED';
  const diagnosticRepair=await dr();
  assert.equal(diagnosticRepair.status,'QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY');

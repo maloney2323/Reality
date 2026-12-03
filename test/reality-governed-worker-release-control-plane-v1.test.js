@@ -220,6 +220,11 @@ test('canonical admission binds the actual provider deployment, never an old pin
  assert.equal(resolveCanonicalReleaseDeployment(review).REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,base.VERCEL_DEPLOYMENT_ID);
  const diagnostic={...base,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'};
  assert.equal(resolveCanonicalReleaseDeployment(diagnostic).REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,base.VERCEL_DEPLOYMENT_ID);
+ const discover={...diagnostic,REALITY_RELEASE_GITHUB_CI_READ_MODE:'EXISTING_GOVERNED_BROKER',
+  VERCEL_GIT_COMMIT_SHA:'b'.repeat(40),VERCEL_GIT_COMMIT_REF:base.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF};
+ assert.equal(resolveCanonicalReleaseDeployment(discover).REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA,'b'.repeat(40));
+ assert.equal(resolveCanonicalReleaseDeployment({...discover,VERCEL_GIT_COMMIT_REF:'feature/foreign'}).REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA,undefined);
+ assert.equal(resolveCanonicalReleaseDeployment({...discover,VERCEL_GIT_COMMIT_SHA:undefined}).REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA,undefined);
  for(const bad of [{VERCEL_ENV:'production'},{REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'ISOLATED_PREVIEW'}]){
   const input={...diagnostic,...bad};assert.equal(resolveCanonicalReleaseDeployment(input),input);
  }

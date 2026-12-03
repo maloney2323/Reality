@@ -95,7 +95,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const sha=env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA;
  const isolated=env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF;
  const parent=env.REALITY_RELEASE_CONTROL_PARENT_BENCHMARK_PROJECT_REF;
- const ciId=Number(env.REALITY_SIGNED_WORKER_RELEASE_CI_RUN_ID);
+ let ciId=Number(env.REALITY_SIGNED_WORKER_RELEASE_CI_RUN_ID);
  const vercelId=env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID;
  const cap=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
  const reviewTransport=cap==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
@@ -105,6 +105,9 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const ciReadMode=env.REALITY_RELEASE_GITHUB_CI_READ_MODE??'AUTHENTICATED';
  const publicCI=ciReadMode==='PUBLIC_ONLY';
  const brokerCI=ciReadMode==='EXISTING_GOVERNED_BROKER';
+ const discoverCI=canonical&&diagnostic&&brokerCI&&cap==='REQUALIFY_EXISTING_CONTINUITY_SOURCE';
+ if(discoverCI&&(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_SHA!==sha||env.VERCEL_GIT_COMMIT_REF!==branch))
+  return safe('EXACT_DIAGNOSTIC_DEPLOYMENT_IDENTITY_UNVERIFIED');
  if(!['AUTHENTICATED','PUBLIC_ONLY','EXISTING_GOVERNED_BROKER'].includes(ciReadMode)||typeof fetchImpl!=='function'||!SHA.test(sha||'')||
   !REF.test(branch||'')||!PROJECT.test(dbProject||'')||
   !PROJECT.test(isolated||'')||!PROJECT.test(parent||'')||
@@ -112,7 +115,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   !UUID.test(env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||'')||
   !UUID.test(env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||'')||
   !ID.test(vercelId||'')||!KEY.test(cap||'')||
-  !Number.isSafeInteger(ciId)||ciId<1||
+  (!discoverCI&&(!Number.isSafeInteger(ciId)||ciId<1))||
   !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo||'')||
   typeof env.REALITY_RELEASE_CONTROL_SUPABASE_MANAGEMENT_TOKEN!=='string'||
   env.REALITY_RELEASE_CONTROL_SUPABASE_MANAGEMENT_TOKEN.length<20||
@@ -133,16 +136,16 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   return safe('QUALIFIED_NORMAL_SIGNED_WORKER_RUNTIME_NOT_PRESENT',{
    operating_lane_status:lane.status
   });
- const gatewayId=Number(env.REALITY_SIGNED_WORKER_RELEASE_GATEWAY_CI_RUN_ID);
+ let gatewayId=Number(env.REALITY_SIGNED_WORKER_RELEASE_GATEWAY_CI_RUN_ID);
  const gatewayPath=env.REALITY_SIGNED_WORKER_RELEASE_GATEWAY_CI_WORKFLOW_PATH;
  const admissionId=Number(env.REALITY_SIGNED_WORKER_RELEASE_ADMISSION_CI_RUN_ID);
  const admissionPath='.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml';
  const admissionName='Reality shared Continuity and independent verifier handoff acceptance';
  // The diagnostic path requires the exact independent cross-layer CI too.
- const diagnosticId=Number(env.REALITY_SIGNED_WORKER_RELEASE_DIAGNOSTIC_CI_RUN_ID);
+ let diagnosticId=Number(env.REALITY_SIGNED_WORKER_RELEASE_DIAGNOSTIC_CI_RUN_ID);
  if(diagnostic&&(!canonical||cap!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||direction.next_qualified_action!==cap||
   !UUID.test(direction.diagnostic_incident_id||'')||!/^sha256:[a-f0-9]{64}$/.test(direction.diagnostic_evidence_sha256||'')||
-  !Number.isSafeInteger(diagnosticId)||diagnosticId<1||diagnosticId===ciId||diagnosticId===gatewayId))
+  (!discoverCI&&(!Number.isSafeInteger(diagnosticId)||diagnosticId<1||diagnosticId===ciId||diagnosticId===gatewayId))))
   return safe('EXACT_DIAGNOSTIC_RELEASE_PROOF_CONFIG_MISSING');
  if(canonical&&(
   env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF!==dbProject||
@@ -154,7 +157,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   !['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','REQUALIFY_EXISTING_CONTINUITY_SOURCE','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(cap)||
   (reviewTransport&&(direction?.next_qualified_action!==cap||db?.project!==dbProject||db.strictSecrets!==true||
    env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ROLE!=='CANONICAL'))||
-  !Number.isSafeInteger(gatewayId)||gatewayId<1||gatewayId===ciId||
+  (!discoverCI&&(!Number.isSafeInteger(gatewayId)||gatewayId<1||gatewayId===ciId))||
   !/^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/.test(gatewayPath||'')||
   !['GOVERNED_RELEASE_DIRECTION_DRIFT_OBSERVED','GOVERNED_RELEASE_DIRECTION_MATCHES_PIN_UNVERIFIED_ACTIVATION'].includes(direction?.status)||
   direction.read_only!==true||direction.release_activated!==false||direction.production_changed!==false||
@@ -215,8 +218,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
     source_plan_digest_sha256:direction.source_plan_digest_sha256,admission_run_id:admissionId}:
     {qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
    ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:direction.diagnostic_incident_id,
-    diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_run_id:diagnosticId}:{}),
-   release_ref:branch,release_sha:sha,lifecycle_run_id:ciId,gateway_run_id:gatewayId};
+    diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_run_id:discoverCI?null:diagnosticId}:{}),
+   release_ref:branch,release_sha:sha,lifecycle_run_id:discoverCI?null:ciId,gateway_run_id:discoverCI?null:gatewayId};
   try{
    const r=await fetchImpl(db.url.replace(/\/$/,'')+'/functions/v1/reality-signed-maintenance-repair-source-broker-v1',{
     method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(25000),
@@ -232,6 +235,15 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
     (admission&&brokerRead.admission?.repository?.full_name!==repo)||
     (diagnostic&&brokerRead.diagnostic?.repository?.full_name!==repo))
     return safe('EXISTING_GOVERNED_BROKER_EVIDENCE_UNVERIFIED');
+   if(discoverCI){
+    const set=brokerRead.qualification_set;
+    const ids=[brokerRead.lifecycle?.id,brokerRead.gateway?.id,brokerRead.diagnostic?.id];
+    if(set?.release_sha!==sha||set.release_ref!==branch||set.complete!==true||
+     !Number.isSafeInteger(set.workflow_count)||set.workflow_count<44||set.passed_count!==set.workflow_count||
+     ids.some(id=>!Number.isSafeInteger(id)||id<1)||new Set(ids).size!==3)
+     return safe('EXACT_RELEASE_QUALIFICATION_SET_NOT_PASSED');
+    [ciId,gatewayId,diagnosticId]=ids;
+   }
   }catch{return safe('EXISTING_GOVERNED_BROKER_READBACK_BLOCKED')}
  }
  let publicIdentity=null;

@@ -134,7 +134,16 @@ export function resolveCanonicalReleaseDeployment(env){
  const selfBound=cap==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'||
   (['ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','REQUALIFY_EXISTING_CONTINUITY_SOURCE'].includes(cap)&&
    env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&env.VERCEL_ENV==='preview');
- return selfBound?{...env,REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID:env.VERCEL_DEPLOYMENT_ID}:env;
+ if(!selfBound)return env;
+ const discovery=cap==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
+  env.REALITY_RELEASE_GITHUB_CI_READ_MODE==='EXISTING_GOVERNED_BROKER'&&
+  env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&env.VERCEL_ENV==='preview';
+ // The registered branch remains the scope boundary. The immutable running
+ // commit is independently checked against the provider deployment and CI.
+ return {...env,REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID:env.VERCEL_DEPLOYMENT_ID,
+  ...(discovery?{REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA:
+   env.VERCEL_GIT_COMMIT_REF===env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF&&SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')?
+    env.VERCEL_GIT_COMMIT_SHA:undefined}:{})};
 }
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private,no-store');
