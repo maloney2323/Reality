@@ -677,3 +677,18 @@ test('routine cognition emits no qualification stages; evidence review stages re
   fetchImpl:async()=>{throw Error('unnecessary review')}});
  assert.equal(r.answer,'Hello!');assert.deepEqual(activity,[]);
 });
+
+test('ordinary social greeting addressed to Reality is not an operational context request',async()=>{
+ const {isRoutineSocialTurn}=await import('../src/reality-chat-proportional-readonly-v1.js');
+ assert.equal(isRoutineSocialTurn('Hello reality... hows it going?'),true);
+ assert.equal(isRoutineSocialTurn('Hello Reality, how is the shift going?'),false);
+ assert.equal(isRoutineSocialTurn('Hello Reality, deploy the release now.'),false);
+ const activity=[];
+ const r=await generateProportionalReadOnlyReply({...args,message:'Hello reality... hows it going?',ownerContext:null,verifiedUniverseObservations:[],onActivity:x=>activity.push(x),runtime:async p=>{
+  assert.equal(p.systemContext.owner_business_context,null);
+  assert.match(p.systemContext.cognitive_instruction,/social greeting naturally/);
+  return {mode:'FAST',authority_granted:false,execution_authorized:false,answer:'Hello! Good to hear from you.'};
+ },fetchImpl:async()=>{throw Error('Unnecessary operational review')}});
+ assert.equal(r.answer,'Hello! Good to hear from you.');
+ assert.deepEqual(activity,[]);
+});
