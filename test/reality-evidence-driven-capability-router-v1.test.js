@@ -389,3 +389,38 @@ test('same signed architecture distinguishes current registered capability from 
  assert.equal(available.source_actions[0].capability_qualification.status,'LANE_HANDLER_REGISTERED_CURRENT_CLAIM_REQUIRED');
  assert.equal(available.source_actions[0].capability_qualification.execution_authorized,false);
 });
+
+
+test('Universe is the single parent continuation selection gate; identity, source and release drift cannot select an adapter',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const key='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
+ const source='https://github.com/example/repository/pull/17',work='work:'+'a'.repeat(32);
+ const sha='b'.repeat(40),root='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',claim='bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+ const parent={status:'EXACT_PARENT_CONTINUATION_VERIFIED',stage:'VERIFY',owner_id:owner,shift_id:shift,
+  worker_run_id:UUID,event_id:UUID,release_sha:sha,release_claim_id:claim,continuity_root_id:root,
+  continuity_head_sha256:HASH,continuity_revision:3,original_work_id:work,source_ref:source,
+  new_authority_granted:false,original_job_completed:false,production_changed:false};
+ const args={claimedParentStage:'VERIFY',parentContinuation:parent,workerRunId:UUID,
+  registeredActionKeys:[key],env:{VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+   REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ENABLED:'true',REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:key},
+  delivery:{kind:'RESUME',owner_id:owner,shift_id:shift,event_id:UUID,release_sha:sha,plan_fingerprint:HASH},
+  wake:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
+  graph:{status:'UNIFIED_OWNER_JOB_CONTROL_READY',owner_id:owner,shift_id:shift,plan_fingerprint:HASH,
+   installation_authorized:false,production_changed:false,jobs:[{original_work_id:work,source_ref:source,
+    original_kind:'REAL_PR_REVIEW_ORIGINAL',independent_source_proof_verified:true,phase:'BLOCKED'}]},
+  release:{status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:UUID,shift_id:shift,release_sha:sha,release_claim_id:claim},
+  continuity:{shared_continuity_guard:{status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
+   owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:HASH,revision:3,
+   execution_authorized:false,original_job_completed:false}}};
+ assert.equal(Universe.qualifySignedEvent(args),key);
+ for(const delta of [{stage:'PUBLISH'},{owner_id:shift},{shift_id:owner},{continuity_root_id:shift},
+  {continuity_head_sha256:'sha256:'+'c'.repeat(64)},{continuity_revision:4},{release_claim_id:root},
+  {source_ref:source+'0'},{original_work_id:'work:'+'c'.repeat(32)},{new_authority_granted:true}]){
+  assert.equal(Universe.qualifySignedEvent({...args,parentContinuation:{...parent,...delta}}),null);
+ }
+ assert.equal(Universe.qualifySignedEvent({...args,graph:{...args.graph,jobs:[]}}),null);
+ assert.equal(Universe.qualifySignedEvent({...args,graph:{...args.graph,jobs:[...args.graph.jobs,...args.graph.jobs]}}),null);
+ assert.equal(Universe.qualifySignedEvent({...args,graph:{...args.graph,jobs:[{...args.graph.jobs[0],phase:'SETTLED'}]}}),null);
+ assert.equal(Universe.qualifySignedEvent({...args,claimedParentStage:'RETURN',
+  parentContinuation:{...parent,stage:'RETURN'},graph:{...args.graph,jobs:[{...args.graph.jobs[0],phase:'SETTLED'}]}}),key);
+});
