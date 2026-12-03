@@ -704,3 +704,47 @@ test('architecture design and owner corrections do not load operational reports 
  for(const message of ['Inspect your architecture and identify missing capabilities','Verify the current deployment of the Universe','Explain your architecture and execute the release now','What is the current shift status?'])
   assert.equal(isArchitectureDesignDiscussion(message),false,message);
 });
+
+test('one-pass contextual cognition compares candidate claims without a second model request',async()=>{
+ const shift={owner_shift_authorization_recorded:true,shift_start_command_already_satisfied:true,
+  shift_status:'AWAITING_EXACT_ORIGINAL_WORK',active_owner_shift_id:'ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce'};
+ const fact='The shift status is AWAITING_EXACT_ORIGINAL_WORK.';
+ const answer='My foundation is Reality Universe. '+fact+' I recommend investigating existing capability connections before developing new ones.';
+ const assertions={claims:[{key:'shift.shift_status',value:shift.shift_status,quote:fact,assertion:'AFFIRMED'}],
+  actions:[],operational:true,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}};
+ let calls=0;
+ const props={...args,message:'Explain your architecture and evaluate your readiness. Do not modify anything.',
+  ownerContext:{currently_authorized_shift:shift},integratedClaimReview:true,comprehensiveRead:true,
+  runtime:async p=>{calls++;assert.equal(p.systemContext.integrated_read_only_claim_review,true);
+   return {mode:'FAST',authority_granted:false,execution_authorized:false,answer,integrated_claim_candidate:assertions}},
+  fetchImpl:async()=>{throw Error('SECOND_PROVIDER_CALL_NOT_PERMITTED')}};
+ const result=await generateProportionalReadOnlyReply(props);
+ assert.equal(calls,1);assert.equal(result.answer,answer);
+ assert.equal(result.output_claim_assessment.unsupported_assertion_detected,false);
+ assert.equal(result.semantic_correctness_independently_verified,false);
+ assert.equal(result.execution_authorized,false);
+ const fabricated='The supplier credited our account yesterday.';
+ const bad=await generateProportionalReadOnlyReply({...props,runtime:async()=>({
+  mode:'FAST',authority_granted:false,execution_authorized:false,answer:fabricated,
+  integrated_claim_candidate:{...assertions,claims:[{key:'supplier.credit',value:'true',quote:fabricated,assertion:'AFFIRMED'}]}})});
+ assert.doesNotMatch(bad.answer,/supplier credited/);
+ assert.equal(bad.execution_authorized,false);
+ const discussion='Reality Universe is the intended foundation; models contribute reasoning. I recommend qualifying existing connections.';
+ const good=await generateProportionalReadOnlyReply({...props,runtime:async()=>({
+  mode:'FAST',authority_granted:false,execution_authorized:false,answer:discussion,
+  integrated_claim_candidate:{...assertions,claims:[],operational:false}})});
+ assert.equal(good.answer,discussion);
+});
+test('the actual gateway returns natural answer and candidate assertions in one response',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const {invokeRealityModel}=await import('../src/reality-model-gateway-v0.1.js');
+ const governedSignal=Universe.receiveAuthenticatedOrigin({message:'Explain your architecture.',requestId:request,sourceRef:source,observedAt:'2026-12-02T20:00:00Z'});
+ const answer='My design is grounded in Reality Universe.';
+ const assertions={claims:[],actions:[],operational:false,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}};
+ let calls=0;
+ const result=await invokeRealityModel({governedSignal,systemContext:{integrated_read_only_claim_review:true},
+  apiKey:args.apiKey,model:'gpt-4.1-mini',universeHandleAccess:false,
+  fetchImpl:async(_url,opts)=>{calls++;const p=JSON.parse(opts.body);assert.equal(p.text.format.name,'reality_read_only_answer');
+   return {ok:true,json:async()=>({id:'resp_fixture',status:'completed',output_text:JSON.stringify({answer,assertions})})}}});
+ assert.equal(calls,1);assert.equal(result.answer,answer);assert.deepEqual(result.integrated_claim_candidate,assertions);
+});
