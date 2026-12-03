@@ -91,7 +91,8 @@
    Array.isArray(c.rejections)&&c.rejections.length===n&&new Set(c.rejections.map(r=>r.child_work_id)).size===n)
    return {kind:'CORRECTIVE',proposal_sha256:c.qualification_sha256,proposal:c};
   const q=p?.recovery_qualification,v=q?.proposal;
-  return q?.status==='SAME_ORIGINAL_MISSING_REVIEW_WORK_QUALIFIED_FOR_EXACT_OWNER_DECISION'&&
+  return !(p?.recovery_approval?.approved===true&&p.recovery_approval.proposal_sha256===q?.proposal_sha256)&&
+   q?.status==='SAME_ORIGINAL_MISSING_REVIEW_WORK_QUALIFIED_FOR_EXACT_OWNER_DECISION'&&
    HASH.test(q.proposal_sha256||'')&&q.execution_authorized===false&&q.new_attempt_authorized===false&&q.replay_authorized===false&&
    v?.packet_id===p.packet_id&&v.original_work_id===p.parent_original_work_id&&
    v.source_manifest_sha256===p.source_manifest_sha256&&v.historical_invocation_replay_authorized===false&&
