@@ -299,7 +299,8 @@ test('qualified authority gap preserves exact evidence and never authorizes acti
 });
 
 
-test('signed-in Chat automatically prepares only, presents a verified pending decision, and never approves on load',async()=>{
+for(const scenario of ['prepared','blocked','sign-in','unavailable','existing']) {
+test('signed-in Chat automatically prepares only and truthfully presents '+scenario,async()=>{
  const vm=await import('node:vm');
  class Node{
   constructor(){this.children=[];this.style={};this.hidden=false;this.disabled=false;this.events={};this.textContent='';}
@@ -319,13 +320,28 @@ test('signed-in Chat automatically prepares only, presents a verified pending de
   window:{addEventListener(k,f){events[k]=f;},dispatchEvent(e){if(e.type==='reality:pending-decisions-readback')counts.push(e.detail.count);}},
   CustomEvent:class{constructor(type,options){this.type=type;this.detail=options?.detail;}},
   MutationObserver:class{constructor(f){this.f=f;}observe(n){n.observe=this.f;}},AbortSignal,
-  fetch:async(_url,o)=>{calls.push(JSON.parse(o.body));return {status:409,json:async()=>({status:packet.status,release_preparation:packet,production_changed:false,original_job_completed:false,release_switch_attempted:false})};}
+  fetch:async(_url,o)=>{
+   calls.push(JSON.parse(o.body));
+   if(scenario==='unavailable')throw Error('offline');
+   const status=scenario==='prepared'?packet.status:scenario==='blocked'?'GOVERNED_RELEASE_STABLE_ALIAS_MIGRATION_REQUIRED':scenario==='sign-in'?'GOVERNED_RELEASE_CHAT_SIGN_IN_REQUIRED':'GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ';
+   return {status:scenario==='sign-in'?401:409,json:async()=>({status,release_preparation:scenario==='prepared'?packet:null,production_changed:false,original_job_completed:false,release_switch_attempted:false})};
+  }
  });
  await new Promise(r=>setImmediate(r));
  assert.deepEqual(calls,[{intent:'OWNER_PREPARE_EXACT_RELEASE'}]);
- assert.equal(counts.at(-1),1);
  const flat=n=>[n,...n.children.flatMap(flat)];
- assert.ok(flat(thread).some(n=>n.textContent==='Authorize qualified diagnostic activation until warrant completion'&&!n.hidden&&!n.disabled));
+ const visible=flat(thread);
+ const approval=visible.some(n=>n.textContent==='Authorize qualified diagnostic activation until warrant completion'&&!n.hidden&&!n.disabled);
+ assert.equal(counts.at(-1),scenario==='prepared'?1:scenario==='existing'?0:null);
+ assert.equal(approval,scenario==='prepared');
+ if(scenario==='prepared')assert.ok(visible.some(n=>n.textContent.includes('I need your standing authorization')));
+ else if(scenario==='existing')assert.equal(thread.children.length,0);
+ else {
+  assert.ok(visible.some(n=>n.textContent==='Reality · continuation blocked'));
+  assert.ok(visible.some(n=>n.textContent==='Recheck release qualification'&&!n.disabled));
+  assert.ok(visible.some(n=>n.textContent.includes(scenario==='sign-in'?'sign in again':scenario==='unavailable'?'response unavailable':'STABLE ALIAS MIGRATION REQUIRED')));
+ }
  ready.observe();thread.observe();await new Promise(r=>setImmediate(r));
  assert.equal(calls.length,1,'rerenders never reprepare or approve');
 });
+}

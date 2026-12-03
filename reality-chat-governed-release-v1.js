@@ -90,6 +90,18 @@
    signal:AbortSignal.timeout(65000)});
   return {status:r.status,data:await r.json().catch(()=>null)};
  }
+ function presentPreparationBlocker(data){
+  presentDecision();
+  title.textContent='Reality · continuation blocked';
+  detail.textContent=data?.status==='GOVERNED_RELEASE_CHAT_SIGN_IN_REQUIRED'?
+   'I need you to sign in again so I can check the existing shift. No approval is available yet.':
+   'I could not verify the next activation decision. I need to reconcile the existing release and authority evidence before asking you to approve anything.';
+  check.textContent='Recheck release qualification';
+  limits.textContent='Preview only. No activation or additional authority is confirmed. Rechecking does not approve or activate a release.';
+  evidenceDetails.hidden=true;
+  discuss.hidden=true;
+  message.textContent=data?report(data):'Qualification response unavailable. No approval or release activation is confirmed.';
+ }
  function report(data){
   const status=typeof data?.status==='string'?data.status:'UNVERIFIED_RESPONSE';
   const reason=typeof data?.qualification_status==='string'?data.qualification_status:'';
@@ -112,6 +124,8 @@
     // A verified outstanding decision is surfaced directly in the existing chat.
     // No synthetic conversation turn, automatic approval, or automatic scroll.
     presentDecision();
+    title.textContent='Reality · approval required';
+    check.textContent='Recheck release qualification';
     detail.textContent='The tested worker is ready for an exact approval. If you approve, Reality will attempt to activate this version for your existing shift.';
     evidenceDetails.hidden=false;
     evidenceDetails.open=!automatic;
@@ -132,18 +146,16 @@
     packet=p;approve.hidden=false;approve.disabled=false;
     if(p.runtime_scope.diagnostic_only===true&&p.runtime_scope.activation_artifact?.artifact_sha256){
      delegate.hidden=false;delegate.disabled=false;
+     detail.textContent='I need your standing authorization to activate independently qualified diagnostic releases for this existing maintenance warrant, so I can investigate and resolve my own blockers without asking you to approve every release.';
      limits.textContent+=' Optional standing grant: qualified diagnostic Preview activation for this exact original and existing maintenance warrant until its completion, earlier revocation or its authorized end. Each release still requires independent qualification and a fresh one-use activation claim. No production, schema installation or business execution.';
     }
     message.textContent='Independently qualified. Your exact approval is required. Nothing has been activated.';
    }else{
     publishPending(data.status==='GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ'?0:null);
-    if(automatic&&data.status==='GOVERNED_RELEASE_INDEPENDENT_QUALIFICATION_BLOCKED'){
-     presentDecision();title.textContent='Reality · continuation blocked';
-     detail.textContent='I could not independently qualify the next step for the existing shift. No approval or activation has occurred.';
-    }
-    message.textContent=report(data);
+    if(data.status!=='GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ')presentPreparationBlocker(data);
+    else message.textContent=report(data);
    }
-  }catch{if(started===epoch){publishPending(null);message.textContent='Qualification response unavailable. No approval or release activation is confirmed.';}}
+  }catch{if(started===epoch&&signed()){publishPending(null);presentPreparationBlocker(null);}}
   finally{busy=false;check.disabled=false;if(started!==epoch&&signed())sync();}
  }
  check.addEventListener('click',()=>void prepareRelease());
