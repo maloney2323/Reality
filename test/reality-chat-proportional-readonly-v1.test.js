@@ -705,46 +705,58 @@ test('architecture design and owner corrections do not load operational reports 
   assert.equal(isArchitectureDesignDiscussion(message),false,message);
 });
 
-test('one-pass contextual cognition compares candidate claims without a second model request',async()=>{
+
+test('contextual conversation preserves independently compared facts and useful reasoning without a second model request',async()=>{
  const shift={owner_shift_authorization_recorded:true,shift_start_command_already_satisfied:true,
   shift_status:'AWAITING_EXACT_ORIGINAL_WORK',active_owner_shift_id:'ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce'};
  const fact='The shift status is AWAITING_EXACT_ORIGINAL_WORK.';
- const answer='My foundation is Reality Universe. '+fact+' I recommend investigating existing capability connections before developing new ones.';
- const assertions={claims:[{key:'shift.shift_status',value:shift.shift_status,quote:fact,assertion:'AFFIRMED'}],
-  actions:[],operational:true,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}};
+ const advice='My foundation is Reality Universe. I recommend investigating existing capability connections before developing new ones.';
+ const empty={claims:[],actions:[],operational:false,provenance_assertions:[],recipient_scope:{target_id:'',assertion:'UNCERTAIN'}};
+ const sections=[{text:advice,assertions:empty},{text:fact,assertions:{...empty,operational:true,
+  claims:[{key:'shift.shift_status',value:shift.shift_status,assertion:'AFFIRMED'}]}}];
  let calls=0;
- const props={...args,message:'Explain your architecture and evaluate your readiness. Do not modify anything.',
+ const props={...args,message:'Reality, I want you to independently demonstrate your understanding of yourself, your architecture, and your purpose. Explain how your capabilities work together. Evaluate operational readiness and recommend the next step. If I authorized you to maintain and repair your architecture, how would you accomplish that objective? Do not modify anything.',
   ownerContext:{currently_authorized_shift:shift},integratedClaimReview:true,comprehensiveRead:true,
   runtime:async p=>{calls++;assert.equal(p.systemContext.integrated_read_only_claim_review,true);
-   return {mode:'FAST',authority_granted:false,execution_authorized:false,answer,integrated_claim_candidate:assertions}},
+   return {mode:'FAST',authority_granted:false,execution_authorized:false,answer:sections.map(s=>s.text).join('\n\n'),integrated_sections:sections}},
   fetchImpl:async()=>{throw Error('SECOND_PROVIDER_CALL_NOT_PERMITTED')}};
  const result=await generateProportionalReadOnlyReply(props);
- assert.equal(calls,1);assert.equal(result.answer,answer);
+ assert.equal(calls,1);assert.equal(result.answer,sections.map(s=>s.text).join('\n\n'));
  assert.equal(result.output_claim_assessment.unsupported_assertion_detected,false);
  assert.equal(result.semantic_correctness_independently_verified,false);
  assert.equal(result.execution_authorized,false);
- const fabricated='The supplier credited our account yesterday.';
- const bad=await generateProportionalReadOnlyReply({...props,runtime:async()=>({
-  mode:'FAST',authority_granted:false,execution_authorized:false,answer:fabricated,
-  integrated_claim_candidate:{...assertions,claims:[{key:'supplier.credit',value:'true',quote:fabricated,assertion:'AFFIRMED'}]}})});
- assert.doesNotMatch(bad.answer,/supplier credited/);
+ const fabricated={text:'The supplier credited our account yesterday.',assertions:{...empty,operational:true,
+  claims:[{key:'supplier.credit',value:'true',assertion:'AFFIRMED'}]}};
+ const mixed=[sections[0],fabricated];
+ const bad=await generateProportionalReadOnlyReply({...props,
+  recordClaimAssessment:async()=>{throw Error('optional audit unavailable')},
+  runtime:async()=>({mode:'FAST',authority_granted:false,execution_authorized:false,
+   answer:mixed.map(s=>s.text).join('\n\n'),integrated_sections:mixed})});
+ assert.match(bad.answer,/investigating existing capability connections/);
+ assert.doesNotMatch(bad.answer,/supplier credited|worker has not claimed/);
+ assert.equal(bad.output_claim_assessment.unsupported_assertion_detected,true);
  assert.equal(bad.execution_authorized,false);
- const discussion='Reality Universe is the intended foundation; models contribute reasoning. I recommend qualifying existing connections.';
- const good=await generateProportionalReadOnlyReply({...props,runtime:async()=>({
-  mode:'FAST',authority_granted:false,execution_authorized:false,answer:discussion,
-  integrated_claim_candidate:{...assertions,claims:[],operational:false}})});
- assert.equal(good.answer,discussion);
 });
-test('the actual gateway returns natural answer and candidate assertions in one response',async()=>{
+test('the actual gateway binds the exact answer passages without asking the model to repeat quotations',async()=>{
  const {Universe}=await import('../src/reality-universe-interface-v1.js');
  const {invokeRealityModel}=await import('../src/reality-model-gateway-v0.1.js');
  const governedSignal=Universe.receiveAuthenticatedOrigin({message:'Explain your architecture.',requestId:request,sourceRef:source,observedAt:'2026-12-02T20:00:00Z'});
  const answer='My design is grounded in Reality Universe.';
- const assertions={claims:[],actions:[],operational:false,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}};
+ const assertions={claims:[],actions:[],operational:false,provenance_assertions:[],recipient_scope:{target_id:'',assertion:'UNCERTAIN'}};
+ const sections=[{text:answer,assertions}];
  let calls=0;
  const result=await invokeRealityModel({governedSignal,systemContext:{integrated_read_only_claim_review:true},
   apiKey:args.apiKey,model:'gpt-4.1-mini',universeHandleAccess:false,
   fetchImpl:async(_url,opts)=>{calls++;const p=JSON.parse(opts.body);assert.equal(p.text.format.name,'reality_read_only_answer');
-   return {ok:true,json:async()=>({id:'resp_fixture',status:'completed',output_text:JSON.stringify({answer,assertions})})}}});
- assert.equal(calls,1);assert.equal(result.answer,answer);assert.deepEqual(result.integrated_claim_candidate,assertions);
+   assert.equal(p.text.format.schema.properties.sections.items.properties.assertions.properties.claims.items.properties.quote,undefined);
+   return {ok:true,json:async()=>({id:'resp_fixture',status:'completed',output_text:JSON.stringify({sections})})}}});
+ assert.equal(calls,1);assert.equal(result.answer,answer);assert.deepEqual(result.integrated_sections,sections);
+});
+test('questions about continuous shift design are not work instructions or strict operational reports',async()=>{
+ const {requiresSourceRenderedOperationalReply}=await import('../src/reality-final-chat-publication-proof-v0.1.js');
+ for(const q of ['So whats the most valuable next step to get you running full automated shift without stopping even when you hi a blocker. You fix the blocker and continue to finish shift with receipt?','Reality, I want you to independently demonstrate your understanding of yourself, your architecture, your intelligence, and your purpose. Evaluate current operational readiness, explain how you would fix a shift blocker if authorized, and do not modify anything.'])
+  assert.equal(requiresSourceRenderedOperationalReply(q),false,q);
+ assert.equal(requiresSourceRenderedOperationalReply('Investigate the interrupted worker review invocations and restore automatic continuation of the existing authorized shift'),true);
+ assert.equal(requiresSourceRenderedOperationalReply('Show me the current shift status and verified receipts.'),true);
+ assert.equal(requiresSourceRenderedOperationalReply('Explain your architecture and execute the release now.'),true);
 });
