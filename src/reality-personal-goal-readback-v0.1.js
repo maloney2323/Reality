@@ -94,7 +94,7 @@ export function projectScopedOwnerMission({ownerId,readback}={}){
  const s=readback.state,g=s.active_goal;
  if(g===null&&s.active_goal_id===null)
   return absent(s.transition_count===0?'NO_EXPLICIT_ACCOUNT_MISSION_RECORDED':'NO_ACTIVE_CONFIRMED_ACCOUNT_MISSION');
- if(g?.goal_id!==s.active_goal_id||g.user_confirmed!==true||g.status!=='ACTIVE'||
+ if(!g||g.goal_id!==s.active_goal_id||g.user_confirmed!==true||g.status!=='ACTIVE'||
     g.external_execution_authorized!==false||
     typeof g.title!=='string'||!g.title.trim()||g.title.length>700||
     !/^supabase:reality_chat_messages:[0-9a-f-]{36}$/i.test(g.source_user_message_ref||'')||

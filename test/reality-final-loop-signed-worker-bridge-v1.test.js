@@ -903,3 +903,36 @@ test('signed Final Loop bridge does not discard the qualification and unresolved
  assert.match(source,/reexecution_grant_required:true,verified_learning_eligible:false/);
  assert.match(source,/execution_authorized_by_engine:false,retry_external_effects_authorized:false/);
 });
+
+test('qualified handoff consumes the same original goal and excludes independently returned terminal work without altering authority',async()=>{
+ const {reconcileGuardedQualificationHandoffs}=await import('../src/reality-final-loop-signed-worker-bridge-v1.js');
+ const root='11111111-1111-4111-8111-111111111111';
+ const event='22222222-2222-4222-8222-222222222222';
+ const goalEvent='33333333-3333-4333-8333-333333333333';
+ const second='work:'+'e'.repeat(32);
+ const secondSource='https://github.com/maloney2323/Reality/pull/308';
+ const anchor={event_id:event,content_sha256:sha('a'),lineage_sha256:sha('b'),
+  assertion_time:'2026-12-01T12:00:00Z',source_proof_sha256:sha('c'),
+  goal_event_id:goalEvent,acceptance_contract_sha256:sha('d')};
+ const h={source_ref:source,original_work_id:work,continuity_identity_verified:true,qualifier_digest_verified:true,
+  source_proof_sha256:sha('c'),original_signal_anchor:anchor,independent_original_outcome_verified:false,universe_return_verified:false,execution_authorized:false};
+ const settled={...h,source_ref:secondSource,original_work_id:second,independent_original_outcome_verified:true,universe_return_verified:true};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
+  continuity_root_id:root,continuity_head_sha256:sha('1'),revision:2,read_only:true,execution_authorized:false,transition_committed:false,
+  shift_signal_anchor:{event_id:'44444444-4444-4444-8444-444444444444',worldline_id:root,content_sha256:sha('e'),lineage_sha256:sha('f')},
+  handoffs:[h,settled]};
+ const pending=[{source_ref:source,original_work_id:work,execution_authorized:false},{source_ref:secondSource,original_work_id:second,execution_authorized:false}];
+ const args={handoffs:pending,guard,ownerId:owner,shiftId:shift,rootId:root,head:sha('1'),revision:2};
+ const r=reconcileGuardedQualificationHandoffs(args);
+ assert.equal(r.handoffs.length,1);
+ assert.equal(r.handoffs[0].original_goal_contract_reference.goal_event_id,goalEvent);
+ assert.equal(r.handoffs[0].goal_alignment_independently_verified,false);
+ assert.deepEqual(r.settled_original_keys,[secondSource+'|'+second]);
+ assert.equal(r.execution_authorized,false);
+ assert.equal(pending.length,2);
+ assert.equal(reconcileGuardedQualificationHandoffs({...args,revision:3}),null);
+ assert.equal(reconcileGuardedQualificationHandoffs({...args,guard:{...guard,handoffs:[h]}}),null);
+ const missing=reconcileGuardedQualificationHandoffs({...args,guard:{...guard,handoffs:[{...h,original_signal_anchor:null},settled]}});
+ assert.equal(missing.handoffs[0].goal_lineage_status,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(missing.handoffs[0].execution_authorized,false);
+});

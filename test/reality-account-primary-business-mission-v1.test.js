@@ -94,3 +94,16 @@ test('optional mission preserves owner scope and revision without granting autho
  assert.equal(projectScopedOwnerMission({ownerId:a,readback:{...r,state:{...r.state,
   active_goal:null,active_goal_id:null,transition_count:0}}}).status,'NO_EXPLICIT_ACCOUNT_MISSION_RECORDED');
 });
+
+test('malformed owner mission is unavailable rather than throwing or becoming authority',async()=>{
+ const {projectScopedOwnerMission}=await import('../src/reality-personal-goal-readback-v0.1.js');
+ const id='11111111-1111-4111-8111-111111111111';
+ const scope=personalAccountMissionScope({userId:id});
+ const readback={version:'reality-account-primary-business-mission-v1',principal_id:id,scope,
+  source:'OWNER_ACCOUNT_SCOPED_SIGNED_CONTINUITY',execution_authorized:false,external_actions_authorized:false,
+  state:{principal_id:id,world_id:scope.root,assistant_can_mutate_goals:false,transition_count:1}};
+ const result=projectScopedOwnerMission({ownerId:id,readback});
+ assert.equal(result.status,'CUSTOMER_MISSION_UNAVAILABLE_NOT_ABSENCE');
+ assert.equal(result.execution_authorized,false);
+ assert.equal(result.mission,null);
+});

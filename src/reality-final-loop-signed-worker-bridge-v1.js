@@ -3,6 +3,7 @@
 // proof-envelope RPC and atomic transition writer are independently installed.
 // Nothing here invokes a model, claims work, writes to the ledger, or settles.
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
+import {inspectOperationalSignalReturn} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {projectRealityFinalLoopTimeHorizon}
  from './reality-final-loop-time-horizon-v1.js';
 import {verifyFinalLoopCanonicalContinuityHandoff,
@@ -84,6 +85,38 @@ function verifyCanonicalQualificationHandoffs(proof,graph){
   }));
  }
  return Object.freeze(out);
+}
+
+// Reconcile the existing qualified/categorized handoff with the same independent
+// Continuity readback. A settled original must not generate a stale qualifier
+// or event wake. A frozen goal reference is evidence, not execution authority.
+export function reconcileGuardedQualificationHandoffs({handoffs,guard,ownerId,shiftId,rootId,head,revision}={}){
+ if(!Array.isArray(handoffs)||guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+    guard.owner_id!==ownerId||guard.shift_id!==shiftId||guard.continuity_root_id!==rootId||
+    guard.continuity_head_sha256!==head||guard.revision!==revision||guard.read_only!==true||
+    guard.execution_authorized!==false||guard.transition_committed!==false||!Array.isArray(guard.handoffs))return null;
+ const terminal=new Set(),active=[];
+ const exactKey=h=>h.source_ref+'|'+h.original_work_id;
+ for(const h of guard.handoffs){
+  if(h.continuity_identity_verified===true&&h.qualifier_digest_verified===true&&
+     h.independent_original_outcome_verified===true&&h.universe_return_verified===true&&
+     h.execution_authorized===false&&/^work:[a-f0-9]{32}$/.test(h.original_work_id||''))
+   terminal.add(exactKey(h));
+ }
+ for(const h of handoffs){
+  const matches=guard.handoffs.filter(x=>x.source_ref===h.source_ref&&x.original_work_id===h.original_work_id);
+  if(matches.length!==1||matches[0].continuity_identity_verified!==true||
+     matches[0].qualifier_digest_verified!==true||matches[0].execution_authorized!==false)return null;
+  if(terminal.has(exactKey(h)))continue;
+  const signal=inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,head,revision,
+    sourceRef:h.source_ref,originalWorkId:h.original_work_id});
+  active.push(Object.freeze({...h,
+    original_goal_contract_reference:signal.original_goal_contract_reference??null,
+    goal_lineage_status:signal.original_goal_contract_reference?'FROZEN_ORIGINAL_GOAL_REFERENCE_LINKED':'INDETERMINATE_MISSING_EVIDENCE',
+    goal_alignment_independently_verified:false}));
+ }
+ return Object.freeze({handoffs:Object.freeze(active),
+   settled_original_keys:Object.freeze([...terminal]),execution_authorized:false});
 }
 
 // Shared pure guard verifier: both read-only release inspection and the signed
@@ -350,7 +383,7 @@ export async function inspectFinalLoopOnExistingSignedWorker({
      source_ref:item.source_ref
     }));
   }
-  const governedQualificationHandoffs=
+  let governedQualificationHandoffs=
    verifyCanonicalQualificationHandoffs(p,refreshed);
   if(governedQualificationHandoffs===null)
    return safe('FINAL_LOOP_GOVERNED_QUALIFICATION_HANDOFF_INVALID');
@@ -376,6 +409,18 @@ export async function inspectFinalLoopOnExistingSignedWorker({
    }
    sharedContinuityGuard=verifySharedFinalLoopContinuityGuard({g,p,graph:refreshed,shiftId:wake.shift_id});
    if(sharedContinuityGuard.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY')return sharedContinuityGuard;
+  }
+
+  // Apply independently verified original completion as an operational
+  // qualification exclusion, without deleting any ledger history.
+  let terminalQualificationKeys=new Set();
+  if(sharedContinuityGuard.status==='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'){
+   const reconciled=reconcileGuardedQualificationHandoffs({handoffs:governedQualificationHandoffs,
+    guard:sharedContinuityGuard,ownerId:graph.owner_id,shiftId:wake.shift_id,
+    rootId:p.continuity_root_id,head:p.continuity_head_sha256,revision:p.revision});
+   if(reconciled===null)return safe('FINAL_LOOP_GOVERNED_QUALIFICATION_HANDOFF_INVALID');
+   governedQualificationHandoffs=reconciled.handoffs;
+   terminalQualificationKeys=new Set(reconciled.settled_original_keys);
   }
 
   // The Final Loop's durable event inbox lives in the same service-only
@@ -476,6 +521,8 @@ export async function inspectFinalLoopOnExistingSignedWorker({
        current.length===1&&current[0].next_qualified_action==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'&&
        !current[0].unresolved_proof_gates.includes('OWNER_GOAL_ACCEPTANCE_EVENT_MISSING')&&
        !current[0].unresolved_proof_gates.includes('EXACT_ACCEPTANCE_APPROVAL_MISSING');
+      // The independent terminal return takes precedence over a stale subscription.
+      if(terminalQualificationKeys.has(e.source_ref+'|'+e.original_work_id))continue;
       ready.push(Object.freeze({
        event_id:e.event_id,source_ref:e.source_ref,
        original_work_id:e.original_work_id,event_kind:e.event_kind,
@@ -533,7 +580,7 @@ export async function inspectFinalLoopOnExistingSignedWorker({
    time_horizon:temporal,
    frozen_shift_scope_sha256:p.frozen_shift_scope_sha256,
    continuity_head_sha256:p.continuity_head_sha256,
-   revision:p.revision,checkpoint_candidates:Object.freeze(pending),
+   revision:p.revision,checkpoint_candidates:Object.freeze(pending.filter(x=>!terminalQualificationKeys.has(x.source_ref+'|'+x.original_work_id))),
    governed_qualification_handoffs:governedQualificationHandoffs,
    event_resume_shadow:eventResumeShadow,
    shared_continuity_guard:sharedContinuityGuard,
