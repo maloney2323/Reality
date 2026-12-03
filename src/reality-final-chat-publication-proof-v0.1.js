@@ -30,7 +30,11 @@ export function requiresSourceRenderedOperationalReply(message){
  // decision can supply or enlarge actual execution authority.
  const separateEffect=/(?:^|[.!?;\n]\s*|\band\s+|\bthen\s+)(?:please\s+|go ahead and\s+)?(?:execute|install|deploy|publish|approve|merge|delete|send|run|start|implement|modify)\b(?!\s+(?:nothing|no\b))/i.test(t);
  const analysisOnly=assessment&&noEffects&&!actualEffect&&!separateEffect;
- return domain&&(actualEffect||(action&&!advisory&&!analysisOnly));
+ // Topic words are insufficient to infer a request for a status report.
+ // Questions about future work, diagnosis or architecture remain cognition.
+ const directInstruction=/^\s*(?:reality[, :]+\s*)?(?:please\s+|go ahead and\s+|i (?:want|need) you to\s+)?(?:investigate|reconcile|verify|qualify|resume|continue|recover|fix|repair|perform|execute|test|install|deploy|activate|complete|start|run|finish|report|show|check)\b/i.test(t);
+ const statusRequest=/^\s*(?:reality[, :]+\s*)?(?:(?:show|give|tell|report|check|verify)(?:\s+me)?\s+(?:the\s+)?(?:current|actual|verified)\b|(?:what(?:'s| is)|how is)\s+(?:the\s+|your\s+|our\s+)?(?:current\s+)?(?:shift|worker|deployment|release|original (?:work|job))\s+(?:status|progress|doing)\b)/i.test(t);
+ return domain&&(actualEffect||separateEffect&&!analysisOnly||statusRequest||action&&directInstruction&&!advisory&&!analysisOnly);
 }
 
 // Compile the exact extracted assertions against the existing source verifier.
