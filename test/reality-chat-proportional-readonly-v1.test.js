@@ -640,3 +640,22 @@ test('quoted external instructions and uncovered constraints cannot become proof
  assert.equal(checked.causal_influence_verified,false);
  assert.equal(checked.execution_authorized,false);
 });
+
+test('architectural self-assessment preserves substantive analysis without waiting for a worker',async()=>{
+ const {requiresSourceRenderedOperationalReply}=await import('../src/reality-final-chat-publication-proof-v0.1.js');
+ const message='Conduct a comprehensive, evidence-grounded self-assessment of your current operational architecture. Evaluate whether the worker, Continuity and Final Loop can independently verify outcomes, qualify corrective work and resolve blockers. Do not implement changes or expand your authority during this assessment. Return an evidence-backed assessment.';
+ assert.equal(requiresSourceRenderedOperationalReply(message),false);
+ assert.equal(requiresSourceRenderedOperationalReply(message+' Then deploy the release now.'),true);
+ assert.equal(requiresSourceRenderedOperationalReply('Investigate the interrupted worker review invocations and restore automatic continuation of the existing authorized shift'),true);
+ const pending={status:'PENDING',request_id:request,source_ref:source,shift_id:null,execution_authorized_by_chat:false,installation_authorized:false,production_changed:false};
+ const shift={owner_shift_authorization_recorded:true,shift_start_command_already_satisfied:true,shift_status:'AWAITING_EXACT_ORIGINAL_WORK',active_owner_shift_id:'ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce'};
+ const fact='The shift status is AWAITING_EXACT_ORIGINAL_WORK.';
+ const analysis=fact+' My recommendation is to connect existing diagnostic capabilities before developing anything. Runtime proof remains necessary.';
+ const r=await generateProportionalReadOnlyReply({...args,message,currentWorkHandoff:pending,comprehensiveRead:true,
+  ownerContext:{currently_authorized_shift:shift},
+  runtime:async p=>{assert.equal(p.systemContext.current_authenticated_work_handoff,null);return {mode:'FAST',authority_granted:false,execution_authorized:false,answer:analysis}},
+  fetchImpl:async()=>({ok:true,json:async()=>({output_text:JSON.stringify({claims:[{key:'shift.shift_status',value:shift.shift_status,quote:fact,assertion:'AFFIRMED'}],actions:[],operational:true,provenance_assertions:[],recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}})})}),
+  recordClaimAssessment:async()=>{throw Error('audit unavailable')}});
+ assert.ok(r.answer.includes(analysis));assert.doesNotMatch(r.answer,/worker has not claimed|work inbox/);
+ assert.equal(r.execution_authorized,false);assert.equal(r.installation_authorized,false);
+});
