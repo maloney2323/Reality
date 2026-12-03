@@ -7315,8 +7315,10 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
  el('privateReportGoal').onclick=()=>changeActiveGoal('REPORT_COMPLETE','privateReportGoal');
 
  async function loadSaved(){
-  const r=await fetch('/api/reality/personal-chat?conversation_id='+encodeURIComponent(conversationId()),{cache:'no-store',signal:AbortSignal.timeout(12000)});
+  const requestedConversation=conversationId();
+  const r=await fetch('/api/reality/personal-chat?conversation_id='+encodeURIComponent(requestedConversation),{cache:'no-store',signal:AbortSignal.timeout(12000)});
   const data=await r.json();if(!r.ok)throw Error(data.error||'Could not read saved conversation.');
+  if(requestedConversation!==conversationId()||data.conversation_id!==requestedConversation)return;
   const thread=el('privateTranscript');
   const atBottom=thread.scrollHeight-thread.scrollTop-thread.clientHeight<=90;
   const previousTop=thread.scrollTop,previousHeight=thread.scrollHeight;
@@ -7973,6 +7975,8 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
  el('privateNew').onclick=async()=>{
   if(!confirm('Start a new conversation? The previous one remains saved under its earlier conversation ID.'))return;
   localStorage.setItem('reality.private.chat.conversation.v1',crypto.randomUUID());
+  window.realitySavedUnansweredTurns=[];
+  window.realityJustSavedWorkRequest=null;
   el('privateTranscript').replaceChildren();await loadConversations();void wcLoadCompletionReports();status('New conversation ready.');
  };
  // Receive real server activity on the same response, never an additional POST.
@@ -8417,8 +8421,8 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
   <script defer src="/reality-chat-final-loop-parent-delivery-v1.js"></script>
   <script defer src="/reality-chat-handoff-health-v1.js"></script>
 <script defer src="/reality-chat-installation-status-v1.js"></script>
- <script defer src="/reality-chat-first-contact-v1.js"></script>
- <script defer src="/reality-chat-proactive-operational-v1.js"></script>
+ <!-- New conversations remain empty until the owner sends a message. -->
+ <!-- Operational updates are surfaced through existing notifications/work/approval readbacks, not injected as Chat turns. -->
 <script defer src="/reality-chat-operational-incident-briefing-v1.js"></script>
 <script defer src="/reality-chat-direct-work-handoff-v1.js"></script>
 <script defer src="/reality-chat-existing-shift-status-v1.js"></script>
