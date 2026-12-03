@@ -6,7 +6,7 @@
 import {Universe} from './reality-universe-interface-v1.js';
 import {runRealityCognitiveRuntime}
  from './reality-cognitive-runtime-v1.0.js';
-import {extractReliabilityClaims,normalizeReliabilityClaims} from './reality-reliability-claim-extraction-v0.1.js';
+import {extractReliabilityClaims,normalizeReliabilityClaims,bindReadOnlySectionAssertions} from './reality-reliability-claim-extraction-v0.1.js';
 import {compileFinalOutputClaimAssessment,summarizeOutputClaimAssessment,requiresSourceRenderedOperationalReply} from './reality-final-chat-publication-proof-v0.1.js';
 
 // Questions about capability or feasibility are conversation, not execution.
@@ -298,7 +298,12 @@ export async function generateProportionalReadOnlyReply({
     typeof result.answer!=='string'||!result.answer.trim()||
     result.answer.length>12000)
   fail('MODEL_OUTPUT_OR_EXECUTION_BOUNDARY_UNVERIFIED');
- const reconciled=reconcileReadOnlyOperationalAnswer({answer:result.answer,ownerContext,operationalTimeHorizon});
+ // Apply the existing checks to each returned passage instead of treating
+ // the entire conversation as one operational assertion.
+ const sectionReview=useIntegratedClaims&&Array.isArray(result.integrated_sections)&&result.integrated_sections.length>0&&
+  result.integrated_sections.map(s=>s.text).join('\n\n')===result.answer;
+ const reconciled=sectionReview?{answer:result.answer,disposition:'CONVERSATIONAL_CLAIMS_UNCHANGED'}:
+  reconcileReadOnlyOperationalAnswer({answer:result.answer,ownerContext,operationalTimeHorizon});
  let released=reconciled.answer,claimAssessment=null,advisoryRepair=null;
  // Only owner-operational status turns need the extra bounded extraction.
  // Greetings/advice without operational context stay on the ordinary fast lane.
@@ -311,12 +316,47 @@ export async function generateProportionalReadOnlyReply({
  const operational=strictOperational||requireClaimAssessment||(!publicOnly&&(
   snapshot.facts.length>0||Boolean(ownerContext?.currently_authorized_shift||
   operationalTimeHorizon?.present?.obligations?.length)));
- if(operational&&(strictOperational||reconciled.disposition==='CONVERSATIONAL_CLAIMS_UNCHANGED')){
+ if(sectionReview){
+  onActivity('CHECKING_RESPONSE_EVIDENCE');
+  const accepted=[],checks=[],withheld=[];
+  for(const section of result.integrated_sections){
+   try{
+    const check=reconcileReadOnlyOperationalAnswer({answer:section.text,ownerContext,operationalTimeHorizon});
+    const parsed=bindReadOnlySectionAssertions(section.text,section.assertions);
+    const extraction=normalizeReliabilityClaims({modelOutput:section.text,worldId:worldlineId,snapshot,parsed});
+    const assessment=compileFinalOutputClaimAssessment({answer:section.text,candidate:extraction.candidate,
+     snapshot,review:{unassessed_claims:extraction.unadjudicated_claims},extractionStatus:extraction.extraction_status});
+    checks.push(assessment);
+    const unsupported=check.disposition!=='CONVERSATIONAL_CLAIMS_UNCHANGED'||
+     assessment.unsupported_assertion_detected||
+     assessment.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED')||
+     (assessment.candidate_scope==='OPERATIONAL'&&assessment.status==='CLAIM_COVERAGE_UNVERIFIED')||
+     assessment.claim_rows.some(x=>x.kind==='ACTION');
+    if(unsupported){withheld.push(assessment.candidate_answer_hash);continue;}
+    accepted.push(section.text);
+   }catch{
+    const assessment=compileFinalOutputClaimAssessment({answer:section.text,snapshot,extractionStatus:'EXTRACTION_UNAVAILABLE'});
+    checks.push(assessment);withheld.push(assessment.candidate_answer_hash);
+   }
+  }
+  released=accepted.join('\n\n');
+  if(withheld.length)released+=(released?'\n\n':'')+'Some operational details could not be established from the available evidence, so I have left them unconfirmed.';
+  const base=compileFinalOutputClaimAssessment({answer:result.answer,snapshot,extractionStatus:'SECTION_BOUND_CANDIDATE_REVIEW'});
+  const retained=checks.filter(c=>!withheld.includes(c.candidate_answer_hash));
+  const rows=retained.flatMap(c=>c.claim_rows);
+  claimAssessment=Object.freeze({...base,candidate_scope:rows.length||withheld.length?'OPERATIONAL':'CONVERSATIONAL',
+   claim_rows:rows,unassessed_claims:retained.flatMap(c=>c.unassessed_claims),
+   status:withheld.length?'UNSUPPORTED_ASSERTIONS_REQUIRE_WITHHOLDING':rows.length?'EXTRACTED_ASSERTIONS_SOURCE_COMPARED':'CLAIM_COVERAGE_UNVERIFIED',
+   unsupported_assertion_detected:withheld.length>0,
+   deterministic_violation_codes:[...new Set(checks.flatMap(c=>c.deterministic_violation_codes))],
+   section_review:{reviewed:checks.length,released:accepted.length,withheld:withheld.length,withheld_section_hashes:withheld},
+   extraction_completeness_verified:false,semantic_accuracy_independently_verified:false});
+ }else if(operational&&(strictOperational||reconciled.disposition==='CONVERSATIONAL_CLAIMS_UNCHANGED')){
   const draft=strictOperational?result.answer:released;
   onActivity('CHECKING_RESPONSE_EVIDENCE');
   try{
    const extraction=useIntegratedClaims?
-    normalizeReliabilityClaims({modelOutput:draft,worldId:worldlineId,snapshot,parsed:result.integrated_claim_candidate}):
+    normalizeReliabilityClaims({modelOutput:draft,worldId:worldlineId,snapshot,parsed:null}):
     await extractReliabilityClaims({modelOutput:draft,worldId:worldlineId,
      snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true,
      ...(expandedReadOnlyCheck?{timeoutMs:24000,outputTokenBudget:2200}:{})});
@@ -414,7 +454,11 @@ export async function generateProportionalReadOnlyReply({
     claimAssessment.claim_rows.length>0&&claimAssessment.claim_rows.every(x=>
      x.kind==='FACT'&&x.verification_status==='SOURCE_MATCHED_TYPED_ASSERTION_ONLY')&&
     !claimAssessment.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED');
-   if(sourceCompared){
+   if(sectionReview){
+    // A failed optional audit append cannot turn independently compared
+    // source assertions and non-effect analysis into an operational report.
+    claimAssessment=Object.freeze({...claimAssessment,readback_verified:false});
+   }else if(sourceCompared){
     released+='\n\nThe separate output-audit receipt is unavailable. This is read-only analysis based on available evidence, not an independently verified completion.';
    }else{
     ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment,currentWorkHandoff}));
