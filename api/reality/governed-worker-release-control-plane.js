@@ -251,6 +251,7 @@ export default async function handler(req,res){
   return result(res,200,action.status,{
    governed_trigger_observation:governedTrigger,
    delivery_status:action.delivery_status??null,
+   provider_reconciliation:action.provider_reconciliation??null,
    provider_failure:adapters.readLastProviderFailure(),
    provider_write_attempted:action.provider_write_attempted===true,
    next_governed_action:action.next_governed_action??

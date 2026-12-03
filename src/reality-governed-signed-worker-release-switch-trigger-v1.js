@@ -125,6 +125,7 @@ export async function triggerOneGovernedSignedWorkerReleaseSwitch({
     delivery.status!=='SIGNED_CAPABILITY_DELIVERY_ALIAS_ALREADY_TARGET_NO_REPLAY')
   return response('GOVERNED_RELEASE_SWITCH_DELIVERY_NOT_CONFIRMED',{
    delivery_status:delivery.status,
+   provider_reconciliation:delivery.provider_reconciliation??null,
    next_governed_action:delivery.next_governed_action||
     'RECONCILE_EXACT_RELEASE_DELIVERY',
    provider_write_attempted:delivery.provider_assignment_attempted===true

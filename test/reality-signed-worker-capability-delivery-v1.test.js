@@ -230,8 +230,42 @@ test('provider write timeout is uncertain effect, never replay',async()=>{
  assert.equal(v.status,
   'SIGNED_CAPABILITY_DELIVERY_PROVIDER_EFFECT_UNKNOWN_NO_REPLAY');
  assert.equal(v.provider_assignment_attempted,true);
- assert.equal(attempts,1);assert.equal(reads,2);
+ assert.equal(attempts,1);assert.equal(reads,3);
+ assert.equal(v.provider_reconciliation.claim_id,claimId);
+ assert.equal(v.provider_reconciliation.provider_readback,'PREVIOUS_OBSERVED');
+ assert.equal(v.provider_reconciliation.external_effect_state,'INDETERMINATE');
+ assert.equal(v.provider_reconciliation.replay_permitted,false);
  assert.equal(v.original_job_completed,false);
+});
+test('timeout after provider applies alias reconciles target without claiming runtime health or closure',async()=>{
+ let attempts=0,reads=0;
+ const v=await deliver(deliveryArgs({
+  observeAlias:async()=>++reads===3?validNewAlias:validOldAlias,
+  assignAlias:async()=>{attempts++;throw Error('ack lost')}
+ }));
+ assert.equal(v.status,'SIGNED_CAPABILITY_DELIVERY_PROVIDER_EFFECT_UNKNOWN_NO_REPLAY');
+ assert.equal(v.provider_reconciliation.provider_readback,'TARGET_OBSERVED');
+ assert.equal(v.provider_reconciliation.external_effect_state,'INDETERMINATE');
+ assert.equal(v.provider_reconciliation.runtime_health_verified,false);
+ assert.equal(v.provider_reconciliation.deficiency_resolved,false);
+ assert.equal(v.provider_reconciliation.replay_permitted,false);
+ assert.equal(v.original_job_completed,false);
+ assert.equal(attempts,1);assert.equal(reads,3);
+});
+test('missing or malformed provider acknowledgement cannot authorize replay',async()=>{
+ for(const failedRead of [true,false]){
+  let attempts=0,reads=0;
+  const v=await deliver(deliveryArgs({
+   observeAlias:async()=>{reads++;if(reads===3&&failedRead)throw Error('unavailable');return reads===3?validNewAlias:validOldAlias},
+   assignAlias:async()=>{attempts++;return {provider:'VERCEL',alias:aliasName,release_sha:old,claim_id:claimId}}
+  }));
+  assert.equal(v.status,'SIGNED_CAPABILITY_DELIVERY_PROVIDER_RESULT_UNVERIFIED_NO_REPLAY');
+  assert.equal(v.provider_reconciliation.provider_readback,failedRead?'UNVERIFIED':'TARGET_OBSERVED');
+  assert.equal(v.provider_reconciliation.reconciliation_required,true);
+  assert.equal(v.provider_reconciliation.replay_permitted,false);
+  assert.equal(v.provider_reconciliation.deficiency_resolved,false);
+  assert.equal(attempts,1);assert.equal(reads,3);
+ }
 });
 test('provider response does not bypass independent alias proof',async()=>{
  let reads=0;

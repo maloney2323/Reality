@@ -334,6 +334,35 @@ export async function deliverOnceApprovedSignedWorkerCapability({
   return base('SIGNED_CAPABILITY_DELIVERY_OLD_ALIAS_DRIFT_NO_WRITE',{
    provider_assignment_attempted:false
   });
+ // The existing one-use claim is durable before provider mutation. If the
+ // acknowledgement is lost, read the actual provider state immediately.
+ // An unchanged alias is NOT proof the timed-out write never executed;
+ // a target observation is NOT attribution, runtime health or settlement.
+ // Do not issue a second POST under any reconciliation outcome.
+ const reconcileUncertainAssignment=async()=>{
+  let observed;
+  try{observed=await observeAlias(scheduledAlias)}catch{}
+  const verified=observed?.provider==='VERCEL'&&
+   observed.independently_observed===true&&observed.preview_only===true&&
+   observed.project_verified===true&&SHA.test(observed.resolved_release_sha||'')&&
+   REF.test(observed.resolved_branch||'');
+  const targetDeployment=releaseCandidate.runtime_scope?.target_deployment_id;
+  const targetObserved=verified&&observed.resolved_release_sha===targetReleaseSha&&
+   observed.resolved_branch===targetReleaseRef&&
+   (!targetDeployment||observed.deployment_id===targetDeployment);
+  const previousObserved=verified&&observed.resolved_release_sha===oldAlias.resolved_release_sha&&
+   observed.resolved_branch===oldAlias.resolved_branch;
+  return Object.freeze({
+   claim_id:claim.claim_id,
+   modification_surface:'PREVIEW_RELEASE_ALIAS',
+   reversibility:'COMPENSATING_PROVIDER_WRITE_REQUIRED',
+   provider_readback:targetObserved?'TARGET_OBSERVED':
+    previousObserved?'PREVIOUS_OBSERVED':verified?'OTHER_OBSERVED':'UNVERIFIED',
+   external_effect_state:'INDETERMINATE',
+   reconciliation_required:true,replay_permitted:false,
+   runtime_health_verified:false,deficiency_resolved:false
+  });
+ };
  let attempt;
  try{
   attempt=await assignAlias({
@@ -346,7 +375,8 @@ export async function deliverOnceApprovedSignedWorkerCapability({
   // Never replay a potentially successful write. Independent GET only.
   return base('SIGNED_CAPABILITY_DELIVERY_PROVIDER_EFFECT_UNKNOWN_NO_REPLAY',{
    provider_assignment_attempted:true,
-   next_governed_action:'INDEPENDENTLY_READ_SCHEDULED_ALIAS_WITHOUT_RETRY'
+   provider_reconciliation:await reconcileUncertainAssignment(),
+   next_governed_action:'RECONCILE_EXACT_RELEASE_DELIVERY_WITHOUT_REPLAY'
   });
  }
  // Do not equate HTTP 200 or alias API ack with actual worker activation.
@@ -354,7 +384,9 @@ export async function deliverOnceApprovedSignedWorkerCapability({
   attempt.release_sha!==targetReleaseSha||
   attempt.claim_id!==claim.claim_id)
   return base('SIGNED_CAPABILITY_DELIVERY_PROVIDER_RESULT_UNVERIFIED_NO_REPLAY',{
-   provider_assignment_attempted:true
+   provider_assignment_attempted:true,
+   provider_reconciliation:await reconcileUncertainAssignment(),
+   next_governed_action:'RECONCILE_EXACT_RELEASE_DELIVERY_WITHOUT_REPLAY'
   });
  let after;
  try{after=await observeAlias(scheduledAlias)}
