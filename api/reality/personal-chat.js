@@ -677,7 +677,7 @@ export default async function handler(req,res){
     },
     operationalTimeHorizon:operationalHorizon,
     currentWorkHandoff:currentHandoff,
-    comprehensiveRead,requireClaimAssessment:workInstruction,onActivity:activity,
+    comprehensiveRead,requireClaimAssessment:workInstruction,integratedClaimReview:true,onActivity:activity,
     publicResearchEnabled:isPublicResearchRequest(text),
     publishedResearchReferences:publishedReferencesForChat(text),
     // Optional hosted public research for general conversation. Owner-scoped
