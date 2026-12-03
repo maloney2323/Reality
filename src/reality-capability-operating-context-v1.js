@@ -14,6 +14,14 @@ export function buildRealityCapabilityOperatingContext(){
    foundation:'REALITY_UNIVERSE',
    temporal_intelligence:Object.freeze({past:'Experience, evidence, decisions and learning',present:'Current observations, intent, resources and obligations',future:'Objectives, possible worldlines and expected consequences'}),
    shared_foundation:Object.freeze(['Signal Cleaner','Continuous Continuity','Consequence-aware governance','Authority and independent verification']),
+   signal_cycle:Object.freeze({
+    ingress:'Signal Cleaner 1 — preserve original meaning, intent, constraints, uncertainty and authenticated immutable origin packet identity before cognition or operational admission.',
+    egress:'Signal Cleaner 2 — inspect returned signals against the same original lineage and typed constraints, including independently verified outcomes where available.',
+    relationship:'Two connected boundaries of the same existing Cleaner, not two independent engines. Preserve the original packet across handoffs and recovery; return evidence through Continuous Continuity to Universe. No finding or missing coverage is not proof of alignment.',
+    operational_acceptance:'Chat origin and return are connected in source; complete workforce, provider, interrupted-work and effect-constraint propagation requires independent operational evidence.'
+   }),
+   continuity_relationship:'Continuous Continuity spans the whole Universe and preserves original obligations, evidence, authority and next actions across interruptions. Every capability uses the shared scoped Universe; the cycle is not a mandatory sequence for ordinary conversation.',
+   customer_mission:'Optional owner-confirmed persistent objective within Past–Present–Future; guides relevance and prioritization without displacing the current conversational intent or granting execution authority.',
    operational_intelligence:Object.freeze(['Self-inspection','Capability discovery','Qualifier','Categorizer','Reality CEO','Employee organization and allocation','Governed Auto Trigger','Final Loop','Learning Chain']),
    provider_relationship:'Reality owns its Universe, governance, capabilities and persistent knowledge. Language models operate within Reality through its governed gateway as replaceable reasoning providers. OpenAI is the currently integrated provider, not the foundation of Reality.',
    runtime_readiness:'Implementation, connection, activation and independently verified outcomes require separate source evidence.'
