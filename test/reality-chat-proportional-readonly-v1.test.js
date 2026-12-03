@@ -692,3 +692,15 @@ test('ordinary social greeting addressed to Reality is not an operational contex
  assert.equal(r.answer,'Hello! Good to hear from you.');
  assert.deepEqual(activity,[]);
 });
+
+test('architecture design and owner corrections do not load operational reports merely because they mention the Universe',async()=>{
+ const {isArchitectureDesignDiscussion}=await import('../src/reality-chat-proportional-readonly-v1.js');
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const design=Universe.modelCapabilityContext().architecture;
+ assert.equal(design.foundation,'REALITY_UNIVERSE');
+ assert.match(design.provider_relationship,/not the foundation of Reality/);
+ for(const message of ['What does you foundation and architecture consist of from top to bottom',"Ok I didn't see past present future in there. Thats an important part","Also you're foundation is not open ai its Reality's universe past present future ang governance the operate open ai"])
+  assert.equal(isArchitectureDesignDiscussion(message),true,message);
+ for(const message of ['Inspect your architecture and identify missing capabilities','Verify the current deployment of the Universe','Explain your architecture and execute the release now','What is the current shift status?'])
+  assert.equal(isArchitectureDesignDiscussion(message),false,message);
+});
