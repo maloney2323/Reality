@@ -19,6 +19,23 @@ test('model input preserves signal lineage and does not grant authority', () => 
   assert.equal(input.materiality.mode, 'CONVERSATIONAL');
 });
 
+test('trusted Universe architecture supplies connected signal boundaries and optional mission without authority', () => {
+  const input = buildModelInput({ governedSignal: signal, systemContext: {
+    reality_capability_operating_context: { architecture: { foundation: 'CALLER_OVERRIDE' } }
+  } });
+  const architecture = input.system_context.reality_capability_operating_context.architecture;
+  assert.equal(architecture.foundation, 'REALITY_UNIVERSE');
+  assert.equal(architecture.epistemic_basis, 'INTENDED_ARCHITECTURE_NOT_RUNTIME_ACCEPTANCE');
+  assert.match(architecture.signal_cycle.ingress, /Signal Cleaner 1.*immutable origin packet/);
+  assert.match(architecture.signal_cycle.egress, /Signal Cleaner 2.*same original lineage and typed constraints/);
+  assert.match(architecture.signal_cycle.relationship, /Preserve the original packet across handoffs and recovery/);
+  assert.match(architecture.signal_cycle.operational_acceptance, /requires independent operational evidence/);
+  assert.match(architecture.customer_mission, /Optional owner-confirmed/);
+  assert.match(architecture.customer_mission, /without.*granting execution authority/);
+  assert.equal(input.authority.granted, false);
+  assert.equal(input.authority.execution_authorized, false);
+});
+
 test('consequential language is classified without blocking intelligence', () => {
   const input = buildModelInput({
     governedSignal: {
