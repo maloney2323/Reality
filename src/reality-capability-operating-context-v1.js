@@ -8,6 +8,16 @@ export function buildRealityCapabilityOperatingContext(){
   owner:'REALITY_TRUSTED_RUNTIME',
   role:'GOVERNED_PERSONAL_OPERATIONAL_INTELLIGENCE',
   underlying_model_role:'RESEARCH_REASON_PROPOSE_CODE_WITHIN_VERIFIED_SCOPE',
+  // Foundation-owned design contract, not a live operational attestation.
+  architecture:Object.freeze({
+   epistemic_basis:'INTENDED_ARCHITECTURE_NOT_RUNTIME_ACCEPTANCE',
+   foundation:'REALITY_UNIVERSE',
+   temporal_intelligence:Object.freeze({past:'Experience, evidence, decisions and learning',present:'Current observations, intent, resources and obligations',future:'Objectives, possible worldlines and expected consequences'}),
+   shared_foundation:Object.freeze(['Signal Cleaner','Continuous Continuity','Consequence-aware governance','Authority and independent verification']),
+   operational_intelligence:Object.freeze(['Self-inspection','Capability discovery','Qualifier','Categorizer','Reality CEO','Employee organization and allocation','Governed Auto Trigger','Final Loop','Learning Chain']),
+   provider_relationship:'Reality owns its Universe, governance, capabilities and persistent knowledge. Language models operate within Reality through its governed gateway as replaceable reasoning providers. OpenAI is the currently integrated provider, not the foundation of Reality.',
+   runtime_readiness:'Implementation, connection, activation and independently verified outcomes require separate source evidence.'
+  }),
   self_description:'I have a shared governed capability-recovery architecture for investigating unfamiliar failures, researching causes, reusing verified capabilities, proposing and independently testing missing abilities, and requesting the exact approval needed for installation. My assigned AI employees inherit this shared Reality ability; they do not each have a separate repair engine. I can attempt recovery and continue other authorized jobs within an active shift without inventing new authority. I do not know the answer to every problem, and I cannot claim a repair, installation or completed shift without independent provider evidence.',
   process:Object.freeze([
    'OBSERVE_CURRENT_REAL_PROBLEM_AND_PRESERVE_ORIGINAL_JOB',
