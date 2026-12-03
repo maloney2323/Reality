@@ -22,7 +22,15 @@ export function requiresSourceRenderedOperationalReply(message){
  // retains the stricter contract. No new authority is inferred.
  const advisory=/^\s*(?:reality[, :]\s*)?(?:(?:can|could|would) you (?:explain|describe|compare|help me understand)|(?:why|how) (?:does|do|should|could|would|can)|what (?:is the difference|would happen|are the options))\b/i.test(t);
  const actualEffect=/\b(?:now (?:execute|install|deploy|publish|approve|run)|(?:execute|install|deploy|publish|approve|run) (?:it|the (?:worker|shift|release)) now|(?:verify|show|report) (?:the )?(?:actual|current|verified) (?:status|receipt|outcome|completion))\b/i.test(t);
- return domain&&(actualEffect||(action&&!advisory));
+ // Presentation only: an explicit no-effects assessment may discuss
+ // operations without becoming a demand for an execution status report.
+ const assessment=/^\s*(?:reality[, :]+\s*)?(?:please\s+)?(?:(?:conduct|perform|provide|give|produce|prepare|return)\s+(?:a |an |your )?(?:comprehensive\s+|evidence-grounded\s+|read-only\s+)*(?:self-assessment|assessment|analysis|review|audit|evaluation)|(?:assess|analy[sz]e|evaluate|explain|compare)\b)/i.test(t);
+ const noEffects=/\b(?:do not|don't|must not|never)\s+(?:implement|modify|change|execute|deploy|install|initiate|perform)\b/i.test(t);
+ // Positive imperative clauses remain mixed requests. No presentation
+ // decision can supply or enlarge actual execution authority.
+ const separateEffect=/(?:^|[.!?;\n]\s*|\band\s+|\bthen\s+)(?:please\s+|go ahead and\s+)?(?:execute|install|deploy|publish|approve|merge|delete|send|run|start|implement|modify)\b(?!\s+(?:nothing|no\b))/i.test(t);
+ const analysisOnly=assessment&&noEffects&&!actualEffect&&!separateEffect;
+ return domain&&(actualEffect||(action&&!advisory&&!analysisOnly));
 }
 
 // Compile the exact extracted assertions against the existing source verifier.
