@@ -58,6 +58,18 @@ export default async function handler(req,res){
  let stage='AUTHENTICATION';
  let optionalContextWaitMs=null;
  let governedCognitionMs=null;
+ // Opt-in activity events use the original authenticated response transport.
+ // They are observations of actual stages, not separate requests or authority.
+ let live=null;
+ const activity=(name)=>{
+  if(!live||res.writableEnded||res.destroyed)return;
+  res.write(JSON.stringify({type:'activity',...live,stage:name})+'\n');
+ };
+ const finish=(status,body)=>{
+  if(!live)return res.status(status).json(body);
+  if(!res.writableEnded&&!res.destroyed)
+   res.end(JSON.stringify({type:'result',...live,http_status:status,body})+'\n');
+ };
  try{
   privateChatConfig();
   if(!['GET','POST'].includes(req.method))
@@ -308,6 +320,14 @@ export default async function handler(req,res){
   // The immutable saved row fixes identity across retry and publication.
   const originSignal=Universe.receiveAuthenticatedOrigin({message:text,requestId,
    sourceRef:recordedUser.source_ref,observedAt:recordedUser.created_at});
+  if(readOnlyTurn&&String(req.headers?.accept||'').includes('application/x-ndjson')&&
+     typeof res.write==='function'&&typeof res.end==='function'){
+   live={conversation_id:conversationId,request_id:requestId};
+   res.status(200);
+   res.setHeader('Content-Type','application/x-ndjson; charset=utf-8');
+   res.setHeader('X-Content-Type-Options','nosniff');
+   activity('ORIGIN_PRESERVED');
+  }
   const reconcileSavedConversation=async({publication,answer,finalSignal,discrepancy=null})=>{
    let lineage={status:'CONVERSATIONAL_LINEAGE_UNAVAILABLE',readback_verified:false};
    if(publication&&isolated?.strictSecrets&&isolated.url===session.config.url&&
@@ -518,6 +538,7 @@ export default async function handler(req,res){
        (v.status.startsWith('CHAT_WEEKLY_QUEUE_')||
         v.status==='CHAT_WEEKLY_SOURCE_CANDIDATES_VERIFIED'),fallback:null},
   ];
+  if(wantsContext&&isolated)activity('SCOPED_UNIVERSE_READ');
   const ctx=wantsContext&&isolated?await collectOptionalChatEvidence(contextReaders,{
    timeoutMs:comprehensiveRead?evidenceBudgetMs:1800
   }):{values:Object.fromEntries(contextReaders.map(e=>[e.id,e.fallback])),
@@ -638,6 +659,7 @@ export default async function handler(req,res){
     handoff:chatWorkReadback,shift
    }).work_handoff;
    stage='READ_ONLY_MODEL_COGNITION';
+   activity('DRAFTING_RESPONSE');
    const quickStart=Date.now();
    const advisory=await generateProportionalReadOnlyReply({
     message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,originSignal,
@@ -653,7 +675,7 @@ export default async function handler(req,res){
     },
     operationalTimeHorizon:operationalHorizon,
     currentWorkHandoff:currentHandoff,
-    comprehensiveRead,requireClaimAssessment:workInstruction,
+    comprehensiveRead,requireClaimAssessment:workInstruction,onActivity:activity,
     publicResearchEnabled:isPublicResearchRequest(text),
     publishedResearchReferences:publishedReferencesForChat(text),
     // Optional hosted public research for general conversation. Owner-scoped
@@ -691,6 +713,7 @@ export default async function handler(req,res){
    });
    governedCognitionMs=Date.now()-quickStart;
    stage='READ_ONLY_CONVERSATION_PUBLICATION';
+   activity('PRESERVING_RESPONSE');
    // Every exit, including deterministic continuation acknowledgements,
    // has one exact final signal after all reasoning/fallback decisions.
    const finalSignal=universe.contribute({message:text,answer:advisory.answer,requestId,
@@ -705,7 +728,7 @@ export default async function handler(req,res){
    const conversationLineage=await reconcileSavedConversation({publication,answer:advisory.answer,finalSignal,discrepancy:advisory.signal_discrepancy});
    // The exact committed INSERT receipt is the save acknowledgement.
    // A failed write is not called saved; the current request remains recoverable.
-   return res.status(200).json({ok:true,conversation_id:conversationId,answer:advisory.answer,
+   return finish(200,{ok:true,conversation_id:conversationId,answer:advisory.answer,
     read_only_conversation:true,transient_answer_only:!publication,
     final_signal_integrity:finalSignal,
     ...(currentHandoff&&(workInstruction||requiresSourceRenderedOperationalReply(text))?{work_handoff:currentHandoff}:{}),
@@ -754,7 +777,7 @@ export default async function handler(req,res){
   }
   console.warn('REALITY_CHAT_STAGE_FAILURE',stage,code,
    'elapsed_ms',Date.now()-chatStartedAt);
-  return res.status(status).json({ok:false,error:code,
+  return finish(status,{ok:false,error:code,
    stage,response_timing:{total_ms:Date.now()-chatStartedAt,
     optional_context_wait_ms:optionalContextWaitMs,
     governed_cognition_ms:governedCognitionMs},
