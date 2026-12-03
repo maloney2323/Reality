@@ -373,6 +373,14 @@ test('employee Universe experience uses only same-owner guarded source receipt',
  const got=U.projectEmployeeSourceExperience({ownerId:owner,sourceRef:pr307,time});
  assert.equal(got.verified_source_experiences.length,1);
  assert.equal(got.verified_source_experiences[0].disposition,'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY');
+ // A historical settlement is not evidence of complete original intent.
+ const signal=got.verified_source_experiences[0].operational_signal_integrity;
+ assert.equal(signal.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(signal.execution_authorized,false);
+ const forged={...f,observations:f.observations.map(o=>({...o,
+  operational_signal_integrity:{state:'ALIGNED',raw_original_intent_preserved:true,execution_authorized:true}}))};
+ assert.deepEqual(U.projectEmployeeSourceExperience({ownerId:owner,sourceRef:pr307,
+  time:{...time,final_loop_universe_feedback:forged}}).verified_source_experiences[0].operational_signal_integrity,signal);
  for(const patch of [{owner_id:shift},{final_loop_shared_continuity_guard:{...guard,revision:4}},
   {final_loop_universe_feedback:{...f,shared_continuity_guard_crosschecked:false}}])
   assert.equal(U.projectEmployeeSourceExperience({ownerId:owner,sourceRef:pr307,time:{...time,...patch}}).verified_source_experiences.length,0);
@@ -395,6 +403,7 @@ test('executive and employee use the same guarded experience rather than separat
  const f=feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:x}]),sharedContinuityGuard:guard});
  const shared=projectGuardedUniverseExperience({ownerId:owner,feedback:f,guard});
  assert.equal(shared.verified_experiences.length,1);
+ assert.equal(shared.verified_experiences[0].operational_signal_integrity.state,'INDETERMINATE_MISSING_EVIDENCE');
  const h={...view.time_horizon,schema:'reality-final-loop-time-horizon-v1',installation_authorized:false,shift_completed:false,
   future:{status:'GOVERNED_PREPARATIONS_NOT_AUTHORIZED_EXECUTION',preparations:obligations.map(o=>({source_ref:o.source_ref,
    original_work_id:o.original_work_id,basis_decision:o.decision,proposed_next_action:o.next_governed_action,
