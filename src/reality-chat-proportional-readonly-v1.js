@@ -6,7 +6,7 @@
 import {Universe} from './reality-universe-interface-v1.js';
 import {runRealityCognitiveRuntime}
  from './reality-cognitive-runtime-v1.0.js';
-import {extractReliabilityClaims} from './reality-reliability-claim-extraction-v0.1.js';
+import {extractReliabilityClaims,normalizeReliabilityClaims} from './reality-reliability-claim-extraction-v0.1.js';
 import {compileFinalOutputClaimAssessment,summarizeOutputClaimAssessment,requiresSourceRenderedOperationalReply} from './reality-final-chat-publication-proof-v0.1.js';
 
 // Questions about capability or feasibility are conversation, not execution.
@@ -218,7 +218,7 @@ export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,originSignal=null,
  verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,
  verifiedUniverseObservations=[],operationalTimeHorizon=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
- runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false,onActivity=()=>{}
+ runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false,integratedClaimReview=false,onActivity=()=>{}
 }={}){
  if(typeof message!=='string'||!message.trim()||
     !UUID.test(conversationId||'')||!UUID.test(requestId||'')||
@@ -249,6 +249,8 @@ export async function generateProportionalReadOnlyReply({
  // The authenticated route always passes its existing saved-source origin.
  const signal=originSignal?Universe.assertAuthenticatedOrigin({origin:originSignal,message,requestId,sourceRef}):Universe.receiveAuthenticatedOrigin({message,requestId,sourceRef,observedAt:new Date().toISOString()});
  const started=Date.now();
+ const useIntegratedClaims=integratedClaimReview===true&&!strictOperational&&publicResearchEnabled!==true&&publicResearchAvailable!==true&&
+  (requireClaimAssessment||snapshot.facts.length>0||Boolean(ownerContext?.currently_authorized_shift||operationalTimeHorizon?.present?.obligations?.length));
  const runtimeInput={
   message,governedSignal:signal,
   systemContext:{
@@ -257,6 +259,7 @@ export async function generateProportionalReadOnlyReply({
    current_owner_request_id:requestId,
    exact_authenticated_user_source_ref:sourceRef,
    current_message_authenticated:true,
+   integrated_read_only_claim_review:useIntegratedClaims,
    conversation_continuity:{
     status:'AUTHENTICATED_SAVED_CONVERSATION_HISTORY',
     source:'OWNER_RLS_READBACK',
@@ -312,9 +315,11 @@ export async function generateProportionalReadOnlyReply({
   const draft=strictOperational?result.answer:released;
   onActivity('CHECKING_RESPONSE_EVIDENCE');
   try{
-   const extraction=await extractReliabilityClaims({modelOutput:draft,worldId:worldlineId,
-    snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true,
-    ...(expandedReadOnlyCheck?{timeoutMs:24000,outputTokenBudget:2200}:{})});
+   const extraction=useIntegratedClaims?
+    normalizeReliabilityClaims({modelOutput:draft,worldId:worldlineId,snapshot,parsed:result.integrated_claim_candidate}):
+    await extractReliabilityClaims({modelOutput:draft,worldId:worldlineId,
+     snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true,
+     ...(expandedReadOnlyCheck?{timeoutMs:24000,outputTokenBudget:2200}:{})});
    claimAssessment=compileFinalOutputClaimAssessment({answer:draft,candidate:extraction.candidate,
     snapshot,review:{unassessed_claims:extraction.unadjudicated_claims},
     extractionStatus:extraction.extraction_status});
@@ -333,7 +338,7 @@ export async function generateProportionalReadOnlyReply({
     released='The available owner-scoped evidence does not establish the operational assertion in my draft. I have withheld that assertion; the actual outcome remains unverified.';
     // One bounded advice-only revision. Never relax strict source rendering,
     // use hosted search during repair, or retry a slow request.
-    if(/\b(?:explain|recommend|advice|options|why|how|what should)\b/i.test(message)&&
+    if(!useIntegratedClaims&&/\b(?:explain|recommend|advice|options|why|how|what should)\b/i.test(message)&&
        publicResearchEnabled!==true&&publicResearchAvailable!==true&&Date.now()-started<18000){
      const initial=claimAssessment;
      const deadline=AbortSignal.timeout(12000);
