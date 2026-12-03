@@ -376,10 +376,30 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    p.owner_acceptance_verified!==false||p.execution_authorized!==false||
    p.installation_authorized!==false||p.original_job_completed!==false||p.production_changed!==false)
    return safe('GOVERNED_RELEASE_CONTINUITY_SCOPE_NOT_VERIFIED');
-  const g=await serviceRpc('reality_read_final_loop_shared_continuity_guard_v1',{p_shift_id:shiftId});
-  const guard=verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId});
-  if(guard.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY')
-   return safe('GOVERNED_RELEASE_CONTINUITY_SCOPE_NOT_VERIFIED',{proof_status:guard.status});
+  // Diagnostic qualification observes a current incident, not a verified
+  // original execution handoff. Other release targets use the full guard.
+  let diagnostic=null;
+  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'){
+   const observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId}).catch(()=>null);
+   if(observed?.status==='EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY'&&
+    observed.owner_id===ownerId&&observed.shift_id===shiftId&&observed.plan_fingerprint===graph.plan_fingerprint&&
+    observed.continuity_root_id===p.continuity_root_id&&observed.continuity_head_sha256===p.continuity_head_sha256&&
+    observed.continuity_revision===p.revision&&UUID.test(observed.diagnostic_incident_id||'')&&
+    /^sha256:[a-f0-9]{64}$/.test(observed.diagnostic_evidence_sha256||'')&&
+    /^sha256:[a-f0-9]{64}$/.test(observed.qualifier_receipt_sha256||'')&&
+    /^work:[a-f0-9]{32}$/.test(observed.original_work_id||'')&&
+    typeof observed.source_ref==='string'&&observed.diagnostic_only===true&&observed.read_only===true&&
+    observed.execution_authorized===false&&observed.replay_authorized===false&&
+    observed.installation_authorized===false&&observed.original_job_completed===false&&observed.production_changed===false&&
+    observed.signal_integrity_state==='INDETERMINATE_MISSING_EVIDENCE')diagnostic=observed;
+  }
+  let guard=null;
+  if(!diagnostic){
+   const g=await serviceRpc('reality_read_final_loop_shared_continuity_guard_v1',{p_shift_id:shiftId});
+   guard=verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId});
+   if(guard.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY')
+    return safe('GOVERNED_RELEASE_CONTINUITY_SCOPE_NOT_VERIFIED',{proof_status:guard.status});
+  }
   let admission=null;
   if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'){
    const staged=await serviceRpc('reality_read_final_loop_pr_source_plans_v1',{p_shift_id:shiftId});
@@ -392,7 +412,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   const target=env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA;
   const targetRef=env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF;
   const targetPinned=SHA.test(target||'')&&BRANCH.test(targetRef||'');
-  const unfinished=guard.handoffs.filter(h=>/^work:[a-f0-9]{32}$/.test(h.original_work_id||'')&&h.qualifier_digest_verified===true&&
+  const unfinished=(guard?.handoffs??[]).filter(h=>/^work:[a-f0-9]{32}$/.test(h.original_work_id||'')&&h.qualifier_digest_verified===true&&
    h.independent_original_outcome_verified===false&&h.original_job_completed===false);
   const targetCapability=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
   const candidates=targetCapability==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'?
@@ -400,14 +420,15 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     Array.isArray(h.unresolved_proof_gates)&&
     !h.unresolved_proof_gates.includes('OWNER_GOAL_ACCEPTANCE_EVENT_MISSING')&&
     !h.unresolved_proof_gates.includes('EXACT_ACCEPTANCE_APPROVAL_MISSING')):unfinished;
-  const exact=candidates.length===1?candidates[0]:null;
+  const exact=diagnostic??(candidates.length===1?candidates[0]:null);
   const current={original_work_id:admission?null:exact?.original_work_id??null,source_ref:admission?.source_ref??exact?.source_ref??null,
    ...(admission?{source_plan_id:admission.source_plan_id,source_head_sha:admission.source_head_sha,
     source_proof_sha256:admission.source_proof_sha256,source_manifest_sha256:admission.source_manifest_sha256,
     source_plan_digest_sha256:admission.source_plan_digest_sha256}:{}),
-   qualifier_receipt_sha256:admission?null:exact?.qualifier_receipt_sha256??null,next_qualified_action:admission?'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL':exact?.next_qualified_action??null,owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
-   plan_fingerprint:graph.plan_fingerprint,continuity_root_id:guard.continuity_root_id,
-   continuity_head_sha256:guard.continuity_head_sha256,continuity_revision:guard.revision,
+   qualifier_receipt_sha256:admission?null:exact?.qualifier_receipt_sha256??null,next_qualified_action:admission?'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL':diagnostic?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':exact?.next_qualified_action??null,owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
+   ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:diagnostic.diagnostic_incident_id,diagnostic_evidence_sha256:diagnostic.diagnostic_evidence_sha256}:{}),
+   plan_fingerprint:graph.plan_fingerprint,continuity_root_id:diagnostic?.continuity_root_id??guard?.continuity_root_id,
+   continuity_head_sha256:diagnostic?.continuity_head_sha256??guard?.continuity_head_sha256,continuity_revision:diagnostic?.continuity_revision??guard?.revision,
    scheduled_host:schedule.host,cron_job_id:schedule.job_id,
    observed_alias_release_sha:alias.resolved_release_sha,observed_alias_release_ref:alias.resolved_branch,
    running_release_sha:SHA.test(runningReleaseSha||'')?runningReleaseSha:null,
