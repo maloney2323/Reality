@@ -422,6 +422,15 @@ export function boundedRegisteredCapabilityCheckpoint(action,result){
 // These are installed capability types, not a hard-coded sequence of jobs.
 // An ordinary claim selects none; conflicting evidence modes fail closed.
 const evidenceModes=Object.freeze({
+ diagnostic_only:Object.freeze({
+  key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+  releaseStage:'DIAGNOSTIC_INVESTIGATION_RELEASE_ATTESTATION',
+  publicationStage:'DIAGNOSTIC_INVESTIGATION_RESPONSE_PUBLICATION',
+  errorPrefix:'DIAGNOSTIC_INVESTIGATION',
+  fenceError:'DIAGNOSTIC_INVESTIGATION_RUNTIME_FENCE_REJECTED',
+  witnessError:'DIAGNOSTIC_INVESTIGATION_WITNESS_UNVERIFIED',
+  attestationError:'DIAGNOSTIC_INVESTIGATION_COMPLETION_ATTESTATION_UNVERIFIED'
+ }),
  ledger_return_only:Object.freeze({
   key:'RETURN_VERIFIED_INVOCATION_OBSERVATIONS_NO_REPLAY',
   releaseStage:'LEDGER_RETURN_RELEASE_ATTESTATION',
@@ -469,9 +478,18 @@ export function selectClaimedEvidenceCapability({receipt,delivery,workerRunId}={
   throw Error('CANONICAL_GOVERNED_WAKE_NOT_DURABLY_CLAIMED');
  const modes=Object.keys(evidenceModes).filter(k=>receipt[k]===true);
  if(modes.length>1)throw Error('GOVERNED_WAKE_CONFLICTING_EVIDENCE_LANES');
- if(modes.length===0)return null;
+ if(modes.length===0){
+  if(delivery.kind==='DIAGNOSTIC')throw Error('DIAGNOSTIC_EVENT_CLAIM_MISSING');
+  return null;
+ }
  const mode=evidenceModes[modes[0]];
- if(delivery.kind!=='RESUME')throw Error(mode.fenceError);
+ if(modes[0]==='diagnostic_only'){
+  if(delivery.kind!=='DIAGNOSTIC'||receipt.owner_id!==delivery.owner_id||
+   !UUID.test(receipt.diagnostic_incident_id||'')||!/^sha256:[a-f0-9]{64}$/.test(receipt.diagnostic_evidence_sha256||'')||
+   !/^work:[a-f0-9]{32}$/.test(receipt.original_work_id||'')||typeof receipt.source_ref!=='string'||
+   receipt.replay_authorized!==false||receipt.installation_authorized!==false||receipt.parent_continuation_stage!=null)
+   throw Error(mode.fenceError);
+ }else if(delivery.kind!=='RESUME')throw Error(mode.fenceError);
  return mode;
 }
 
