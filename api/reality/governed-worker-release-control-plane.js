@@ -243,8 +243,9 @@ export default async function handler(req,res){
   });
   let governedTrigger=null;
   if(action.status==='GOVERNED_RELEASE_SWITCH_DELIVERED_AWAITING_SIGNED_WORKER_WAKE'&&
-   canonical&&['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)){
-   try{governedTrigger=await adapters.recordObservedReviewDelivery();}
+   canonical&&(['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
+    (env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&proof.candidate.runtime_scope?.diagnostic_only===true))){
+   try{governedTrigger=await adapters.recordObservedReviewDelivery({diagnosticOnly:proof.candidate.runtime_scope?.diagnostic_only===true});}
    catch(error){governedTrigger={status:'REVIEW_RELEASE_ALIAS_OBSERVATION_UNVERIFIED_NO_REPLAY',wake_queued:false,provider_failure:releaseFailureReceipt(error)??adapters.readLastProviderFailure()};}
   }
   return result(res,200,action.status,{
