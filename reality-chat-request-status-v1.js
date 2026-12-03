@@ -105,7 +105,7 @@
     'Message delivery not verified';
    line.hidden=false;
    line.textContent=state.saved?
-    'Reality saved this message. Recover its reply using the saved message; do not send it again.':
+    'Your message is saved. Check for an existing answer; Reality will not restart it automatically.':
     'Reality could not verify delivery. Your draft is preserved.';
   }else if(state.complete&&!state.answer){
    title.textContent='Checking saved reply…';
