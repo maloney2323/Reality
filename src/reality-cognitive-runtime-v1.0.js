@@ -117,6 +117,7 @@ export async function runRealityCognitiveRuntime({
       apiKey,
       fetchImpl,
       maxOutputTokens:cognitionEffort==='CONVERSATION'?1700:300,
+      ...(cognitionEffort==='CONVERSATION'?{conversationalReadBudgetMs:42000}:{})
     });
     return {
       runtime_version: REALITY_COGNITIVE_RUNTIME_VERSION,
