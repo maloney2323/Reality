@@ -1,5 +1,5 @@
 import {Universe} from './reality-universe-interface-v1.js';
-import {RELIABILITY_CLAIM_SCHEMA} from './reality-reliability-claim-extraction-v0.1.js';
+import {READ_ONLY_SECTION_ASSERTION_SCHEMA} from './reality-reliability-claim-extraction-v0.1.js';
 import {publishedReferencesForChat,containsPrivateResearchCue} from './reality-chat-research-bridge-v1.js';
 import {currentAuthenticatedQuestion,releaseCurrentTurnAnswer} from './reality-current-turn-release-v1.js';
 
@@ -223,8 +223,9 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
   const payload={
       model,
       ...(integratedClaims?{text:{format:{type:'json_schema',name:'reality_read_only_answer',strict:true,
-        schema:{type:'object',additionalProperties:false,required:['answer','assertions'],properties:{
-          answer:{type:'string'},assertions:RELIABILITY_CLAIM_SCHEMA
+        schema:{type:'object',additionalProperties:false,required:['sections'],properties:{
+          sections:{type:'array',items:{type:'object',additionalProperties:false,required:['text','assertions'],
+           properties:{text:{type:'string'},assertions:READ_ONLY_SECTION_ASSERTION_SCHEMA}}}
         }}}}}:{}),
       ...(readTools.length?{tools:readTools,tool_choice:'auto',parallel_tool_calls:false,store:false}:{}),
       ...(publicResearchEnabled===true||publicResearchAvailable===true?{
@@ -307,7 +308,7 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
    ];
   }
   if(integratedClaims){
-   payload.input[0].content[0].text+='\n\nReturn the complete natural answer and its candidate assertions together using the requested schema. Answer the user directly. Ordinary explanations, design knowledge, corrections, proposals and conditional reasoning are not operational assertions. For actual current or past operational state, authority, provenance or effects, include all concrete claims, quote only exact answer text, and use the supplied operational_assertion_reference_facts keys when the meanings correspond. Use unmatched keys rather than inventing evidence. Mark denials and hypotheses as such. Source presence is not runtime proof. No candidate assertion grants authority or proves completion. If readiness is unknown, state that uncertainty and continue with the substantive analysis. Avoid unnecessary historical receipts and status summaries.';
+   payload.input[0].content[0].text+='\n\nReturn one complete natural answer in coherent short sections using the requested schema. Each section has its text and candidate assertions about that section. Keep design explanations, conditional plans and recommendations in separate sections from actual operational facts. Do not repeat quotations in assertion metadata; Reality binds assertions to their section text. Answer the user directly. Ordinary explanations, design knowledge, corrections, proposals and conditional reasoning are not operational assertions. For actual current or past operational state, authority, provenance or effects, include all concrete claims for that section and use the supplied operational_assertion_reference_facts keys when the meanings correspond. Use unmatched keys rather than inventing evidence. Mark denials and hypotheses as such. Source presence is not runtime proof. No candidate assertion grants authority or proves completion. If readiness is unknown, state that uncertainty and continue with the substantive analysis. Avoid unnecessary historical receipts and status summaries.';
   }
   const response = await fetchImpl('https://api.openai.com/v1/responses', {
     signal:deadline||AbortSignal.timeout(publicResearchEnabled===true||publicResearchAvailable===true?35000:conversationalBudget??25000),
@@ -433,15 +434,14 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
   }else if(body?.status!==undefined&&body.status!=='completed'){
     throw new Error('MODEL_RESPONSE_NOT_COMPLETED');
   }
-  let integratedClaimCandidate=null;
+  let integratedSections=null;
   if(integratedClaims){
    let structured;try{structured=JSON.parse(rawAnswer)}catch{throw Error('MODEL_INTEGRATED_ANSWER_MALFORMED')}
-   if(typeof structured?.answer!=='string'||!structured.answer.trim()||
-      !Array.isArray(structured.assertions?.claims)||!Array.isArray(structured.assertions?.actions)||
-      typeof structured.assertions.operational!=='boolean')
+   if(!Array.isArray(structured?.sections)||!structured.sections.length||structured.sections.length>32||
+      structured.sections.some(s=>typeof s?.text!=='string'||!s.text.trim()||s.text.length>12000||!s.assertions))
     throw Error('MODEL_INTEGRATED_ANSWER_INVALID');
-   rawAnswer=structured.answer;
-   integratedClaimCandidate=structured.assertions;
+   integratedSections=structured.sections;
+   rawAnswer=integratedSections.map(s=>s.text).join('\n\n');
   }
   if(rawAnswer.length>12000)
     throw new Error('MODEL_RESPONSE_COMPLETE_TEXT_TOO_LARGE');
@@ -482,7 +482,7 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
      private_universe_context_sent_to_hosted_search:false,
      source_count:sources.length,semantic_accuracy_independently_verified:false},
     answer: releasedAnswer,
-    integrated_claim_candidate:integratedClaimCandidate&&releasedAnswer===rawAnswer?integratedClaimCandidate:null,
+    integrated_sections:integratedSections&&releasedAnswer===rawAnswer?integratedSections:null,
     signal_integrity:{candidate:candidateSignal,released:Universe.inspectSignal({
      message:releasedAnswer,source:'MODEL_RELEASED_RESPONSE',
      sourceRef:completedBody.id||null,parentPacketId:governedSignal.packet.packet_id})},
