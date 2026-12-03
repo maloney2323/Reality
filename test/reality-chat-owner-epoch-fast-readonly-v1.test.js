@@ -72,7 +72,8 @@ test('actual previous 49s Continuity blockage is bypassed ONLY for read-only rep
  assert.ok(readOnly.length>0);
  assert.match(readOnly,/publishPrivateConversationReply\(session/);
  // Preserve the old fast path and the bounded comprehensive assessment path.
- assert.match(readOnly,/const comprehensiveRead=needsRealityCapabilityInspection\(text,recent\)/);
+ assert.match(readOnly,/const comprehensiveRead=wantsContext&&needsRealityCapabilityInspection\(text,recent\)/);
+ assert.match(readOnly,/const wantsContext=!routineSocial&&!designDiscussion&&/);
  assert.match(readOnly,/const evidenceBudgetMs=comprehensiveRead\?12000:5000/);
  assert.match(readOnly,/timeoutMs:comprehensiveRead\?evidenceBudgetMs:1800/);
  assert.match(readOnly,/continuityHistory:ctx\.values\.durable_universe\?\?null/);
