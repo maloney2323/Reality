@@ -270,7 +270,7 @@
   const closeInspector = node('button','reality-chat-panel-close','Close work panel');
   closeInspector.type='button';
   inspector.append(closeInspector);
-  inspector.append(heading('Notifications', 'Review operational updates, exact approvals and verified receipts here.'));
+  inspector.append(heading('Notifications', 'Source-backed status and decisions. Review exact approvals and verified receipts here. No simulated progress.'));
   const tabs = node('div', 'reality-chat-inspector-nav');
   tabs.setAttribute('role', 'tablist');
   tabs.setAttribute('aria-label', 'Reality operational context');
@@ -331,7 +331,8 @@
     const existing=get(id);
     if(existing) panels.work.append(existing);
   }
-  panels.approvals.append(get('realityChatApprovalInbox'),decisions);
+  panels.approvals.append(get('realityChatApprovalInbox'));
+  panels.approvals.append(decisions);
   const proofLead = node('p','reality-chat-proof-note',
     'A passing test, provider observation or model statement is not a completed business job. Review only original-job evidence independently verified by Reality.');
   panels.proof.append(proofLead);
