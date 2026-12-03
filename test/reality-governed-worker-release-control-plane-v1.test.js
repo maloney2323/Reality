@@ -226,7 +226,7 @@ test('canonical admission binds the actual provider deployment, never an old pin
 });
 
 
-test('operational decisions are in the existing approval panel, never startup cards or composer controls',()=>{
+test('operational decisions remain in the existing approval flow; only qualified pending release decisions enter Chat',()=>{
  const workspace=readFileSync(new URL('../reality-chat-workspace-v1.js',import.meta.url),'utf8');
  const release=readFileSync(new URL('../reality-chat-governed-release-v1.js',import.meta.url),'utf8');
  const review=readFileSync(new URL('../reality-chat-final-loop-child-approval-v1.js',import.meta.url),'utf8');
@@ -291,4 +291,36 @@ test('qualified authority gap preserves exact evidence and never authorizes acti
  assert.match(sql,/AND a\.state='APPROVED_ONCE'/);
  assert.match(sql,/interval '60 seconds'/);
  assert.match(sql,/RESTORE_VERIFIED_PREVIOUS_PREVIEW_AFTER_INDEPENDENT_FAILURE_ONLY/);
+});
+
+
+test('signed-in Chat automatically prepares only, presents a verified pending decision, and never approves on load',async()=>{
+ const vm=await import('node:vm');
+ class Node{
+  constructor(){this.children=[];this.style={};this.hidden=false;this.disabled=false;this.events={};this.textContent='';}
+  append(...children){for(const n of children){n.remove();this.children.push(n);n.parent=this;}}
+  remove(){if(this.parent){this.parent.children=this.parent.children.filter(n=>n!==this);this.parent=null;}}
+  contains(n){return this.children.includes(n);}
+  setAttribute(){}
+  addEventListener(k,f){this.events[k]=f;}
+  scrollIntoView(){throw Error('automatic scroll forbidden');}
+ }
+ const ready=new Node(),thread=new Node();ready.style.display='block';
+ const calls=[],counts=[],events={};
+ const shift='22222222-2222-4222-8222-222222222222',id='33333333-3333-4333-8333-333333333333',sha='a'.repeat(40),hash='sha256:'+'b'.repeat(64);
+ const packet={status:'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',request_id:id,shift_id:shift,release_sha:sha,proposal_fingerprint:hash,capability_key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',scheduled_alias:'reality-worker.vercel.app',release_ref:'fix/qualified',target_environment:'CANONICAL_BENCHMARK_PREVIEW',owner_approval_granted:false,release_changed:false,original_job_completed:false,runtime_scope:{shift_id:shift,release_sha:sha,child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false,diagnostic_only:true,activation_artifact:{artifact_sha256:hash}}};
+ vm.runInNewContext(readFileSync(new URL('../reality-chat-governed-release-v1.js',import.meta.url),'utf8'),{
+  location:{pathname:'/chat'},document:{getElementById:k=>k==='privateReady'?ready:k==='privateTranscript'?thread:null,createElement:()=>new Node()},
+  window:{addEventListener(k,f){events[k]=f;},dispatchEvent(e){if(e.type==='reality:pending-decisions-readback')counts.push(e.detail.count);}},
+  CustomEvent:class{constructor(type,options){this.type=type;this.detail=options?.detail;}},
+  MutationObserver:class{constructor(f){this.f=f;}observe(n){n.observe=this.f;}},AbortSignal,
+  fetch:async(_url,o)=>{calls.push(JSON.parse(o.body));return {status:409,json:async()=>({status:packet.status,release_preparation:packet,production_changed:false,original_job_completed:false,release_switch_attempted:false})};}
+ });
+ await new Promise(r=>setImmediate(r));
+ assert.deepEqual(calls,[{intent:'OWNER_PREPARE_EXACT_RELEASE'}]);
+ assert.equal(counts.at(-1),1);
+ const flat=n=>[n,...n.children.flatMap(flat)];
+ assert.ok(flat(thread).some(n=>n.textContent==='Authorize qualified diagnostic activation until warrant completion'&&!n.hidden&&!n.disabled));
+ ready.observe();thread.observe();await new Promise(r=>setImmediate(r));
+ assert.equal(calls.length,1,'rerenders never reprepare or approve');
 });
