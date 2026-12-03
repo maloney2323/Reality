@@ -123,7 +123,7 @@ export async function runRealityCognitiveRuntime({
       runtime_version: REALITY_COGNITIVE_RUNTIME_VERSION,
       mode: 'FAST',
       answer: result.answer,
-      integrated_claim_candidate:result.integrated_claim_candidate||null,
+      integrated_sections:result.integrated_sections||null,
       model: result.model,
       response_id: result.response_id,
       signal_integrity:result.signal_integrity||null,
