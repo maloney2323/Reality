@@ -10,7 +10,7 @@ CREATE OR REPLACE FUNCTION reality_internal.notify_final_loop_governed_trigger_v
 AS $function$
 DECLARE w record; l record; e record; target text; token text; bypass text;
         req bigint; now_at timestamptz:=pg_catalog.clock_timestamp(); is_start boolean;
-        approved_sha text; nonce uuid; wake_event_id uuid; release_claim uuid; review_release boolean:=false; admission_release boolean:=false; admission record;
+        approved_sha text; nonce uuid; wake_event_id uuid; release_claim uuid; review_release boolean:=false; admission_release boolean:=false; admission record; diagnostic_release boolean:=false; diagnostic record; diagnostic_event uuid;
 BEGIN
  -- Reuse the existing Vault credentials; never expose or copy their values.
  -- Transport is deliberately inert until an independently qualified canonical
@@ -35,6 +35,40 @@ BEGIN
  now_at:=pg_catalog.clock_timestamp();
  -- Select only the independently observed current alias binding. The same
  -- broker and worker lease are used before or after an original exists.
+ -- A diagnostic release has a separate evidence-only event, using the same
+ -- single-flight broker, alias, nonce, transport and existing incident.
+ SELECT a.* INTO diagnostic FROM reality_internal.governed_worker_release_approvals_v1 a
+ WHERE a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE' AND a.runtime_scope->>'diagnostic_only'='true'
+ AND a.state='CLAIMED_ONCE'
+ AND a.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
+ AND a.provider_alias_observed_at>=a.claimed_at
+ AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+ AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+  WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>a.provider_alias_observed_at)
+ ORDER BY a.provider_alias_observed_at DESC LIMIT 1;
+ IF FOUND THEN
+  diagnostic_release:=true;
+  IF p_shift_id IS NOT NULL AND p_shift_id<>diagnostic.shift_id THEN RETURN NULL;END IF;
+  SELECT x.* INTO w FROM reality_internal.governed_employee_completion_warrants_v1 x
+   WHERE x.owner_id=diagnostic.owner_id AND x.shift_id=diagnostic.shift_id
+   AND x.plan_fingerprint=diagnostic.runtime_scope->>'plan_fingerprint'
+   AND x.state='ACTIVE' AND x.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+   FOR UPDATE OF x SKIP LOCKED;
+  IF NOT FOUND THEN RETURN NULL;END IF;
+  release_claim:=diagnostic.claim_id;
+  diagnostic_event:=reality_internal.stage_qualifier_diagnostic_event_v1(release_claim);
+  IF diagnostic_event IS NULL THEN RETURN NULL;END IF;
+  SELECT ev.* INTO e FROM reality_internal.final_loop_resume_events_v1 ev
+   WHERE ev.event_id=diagnostic_event AND ev.owner_id=w.owner_id AND ev.shift_id=w.shift_id
+   AND ev.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+   AND ev.release_continuation_claim_id=release_claim AND ev.state='SHADOW_PENDING'
+   AND ev.governed_wake_request_id IS NULL AND ev.governed_wake_worker_run_id IS NULL
+   FOR UPDATE OF ev SKIP LOCKED;
+  IF NOT FOUND THEN RETURN NULL;END IF;
+  target:='https://'||diagnostic.scheduled_alias||'/api/reality/governed-employee-shift-worker';
+  approved_sha:=diagnostic.release_sha;
+  is_start:=false;
+ ELSE
  SELECT a.* INTO admission FROM reality_internal.governed_worker_release_approvals_v1 a
  WHERE a.capability_key='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL' AND a.state='CLAIMED_ONCE'
  AND a.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
@@ -331,6 +365,7 @@ BEGIN
   IF NOT FOUND THEN RETURN NULL;END IF;
  END IF;
  END IF; -- end legacy original-bound selection
+ END IF; -- end diagnostic vs existing release selection
  -- A new authorized start or current evidence can clear only the idle cooldown.
  UPDATE reality_internal.governed_preview_shift_worker_leases_v1
  SET next_wake_at=now_at WHERE worker_key='preview-governed-employee-shift-worker'
@@ -350,7 +385,7 @@ BEGIN
   'Content-Type','application/json','x-reality-governed-owner-id',w.owner_id::text,
   'x-reality-governed-shift-id',w.shift_id::text,'x-reality-governed-plan-fingerprint',w.plan_fingerprint,
   'x-reality-governed-event-id',wake_event_id::text,'x-reality-governed-wake-nonce',nonce::text,
-  'x-reality-governed-wake-kind',CASE WHEN admission_release THEN 'SOURCE_ADMISSION' WHEN is_start THEN 'START' ELSE 'RESUME' END,
+  'x-reality-governed-wake-kind',CASE WHEN diagnostic_release THEN 'DIAGNOSTIC' WHEN admission_release THEN 'SOURCE_ADMISSION' WHEN is_start THEN 'START' ELSE 'RESUME' END,
   'x-reality-governed-release-sha',approved_sha),
   timeout_milliseconds:=45000);
  IF req IS NULL OR req<1 THEN RAISE EXCEPTION 'GOVERNED_WAKE_TRANSPORT_UNVERIFIED';END IF;
@@ -381,7 +416,7 @@ BEGIN
  IF p_kind='SOURCE_ADMISSION' THEN
   RETURN reality_internal.claim_exact_source_admission_event_v1(p_owner_id,p_shift_id,p_plan_fingerprint,p_event_id,p_nonce,p_release_sha,p_worker_run_id,p_lease_id);
  END IF;
- IF p_nonce IS NULL OR p_event_id IS NULL OR p_kind IS NULL OR p_kind NOT IN('START','RESUME','RESUME_WITH_LEDGER_RETURN')
+ IF p_nonce IS NULL OR p_event_id IS NULL OR p_kind IS NULL OR p_kind NOT IN('START','RESUME','RESUME_WITH_LEDGER_RETURN','DIAGNOSTIC')
  OR coalesce(p_release_sha,'') !~ '^[a-f0-9]{40}$'
  OR coalesce(p_plan_fingerprint,'') !~ '^sha256:[a-f0-9]{64}$'
  OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 s
@@ -398,6 +433,9 @@ BEGIN
  AND r.started_at>=l.claimed_at AND r.started_at>pg_catalog.clock_timestamp()-interval '3 minutes'
  AND a.state='CLAIMED_ONCE' AND a.release_sha=p_release_sha
  AND a.capability_key<>'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'
+ AND ((p_kind='DIAGNOSTIC' AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+       AND a.runtime_scope->>'diagnostic_only'='true' AND w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS')
+      OR (p_kind<>'DIAGNOSTIC' AND a.runtime_scope->>'diagnostic_only' IS DISTINCT FROM 'true'))
  AND (s.planned_end_at='infinity'::timestamptz OR (w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS'
   AND a.capability_key='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM' AND p_kind IN ('RESUME','RESUME_WITH_LEDGER_RETURN')))
  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
@@ -413,10 +451,45 @@ BEGIN
  AND w.state='ACTIVE' AND w.governed_start_nonce=p_nonce AND w.governed_start_request_id IS NOT NULL
  AND w.governed_start_worker_run_id IS NULL AND w.governed_start_queued_at>pg_catalog.clock_timestamp()-interval '5 minutes';
  GET DIAGNOSTICS n=ROW_COUNT;
+ ELSIF p_kind='DIAGNOSTIC' THEN
+  SELECT e.* INTO claimed_event FROM reality_internal.final_loop_resume_events_v1 e
+   JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=e.release_continuation_claim_id
+    AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id AND a.release_sha=p_release_sha
+   WHERE e.owner_id=p_owner_id AND e.shift_id=p_shift_id AND e.event_id=p_event_id
+    AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND e.signal_next_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+    AND e.state='SHADOW_PENDING' AND e.governed_wake_nonce=p_nonce AND e.governed_wake_request_id IS NOT NULL
+    AND e.governed_wake_worker_run_id IS NULL AND e.governed_wake_queued_at>pg_catalog.clock_timestamp()-interval '5 minutes'
+    AND e.parent_continuation_stage IS NULL AND e.ledger_return_condition_sha256 IS NULL
+    AND e.event_causality_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+     e.shift_id::text||'|'||e.original_work_id||'|'||e.continuity_head_sha256||'|'||e.continuity_revision::text||'|'||
+     e.previous_receipt_sha256||'|'||e.source_receipt_sha256,'UTF8')),'hex')
+    AND EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 k
+     WHERE k.owner_id=e.owner_id AND k.shift_id=e.shift_id AND k.original_work_id=e.original_work_id
+     AND k.source_ref=e.source_ref AND k.condition_kind=e.signal_kind AND k.continuity_revision=e.continuity_revision
+     AND k.continuity_head_sha256=e.continuity_head_sha256 AND k.subscribed_receipt_sha256=e.previous_receipt_sha256
+     AND k.next_qualified_action=e.signal_next_action)
+   FOR UPDATE OF e;
+  IF FOUND THEN
+   evidence:=reality_internal.read_qualifier_diagnostic_release_v1(claimed_event.release_continuation_claim_id);
+   IF coalesce(evidence @> pg_catalog.jsonb_build_object('owner_id',p_owner_id,'shift_id',p_shift_id,
+    'plan_fingerprint',p_plan_fingerprint,'release_sha',p_release_sha,
+    'original_work_id',claimed_event.original_work_id,'source_ref',claimed_event.source_ref,
+    'continuity_head_sha256',claimed_event.continuity_head_sha256,'continuity_revision',claimed_event.continuity_revision,
+    'qualifier_receipt_sha256',claimed_event.previous_receipt_sha256,'diagnostic_evidence_sha256',claimed_event.source_receipt_sha256,
+    'diagnostic_only',true,'execution_authorized',false,'replay_authorized',false),false) THEN
+    UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_worker_run_id=p_worker_run_id
+     WHERE event_id=p_event_id AND governed_wake_worker_run_id IS NULL;
+    GET DIAGNOSTICS n=ROW_COUNT;
+    IF n=1 THEN ledger_context:=pg_catalog.jsonb_build_object('diagnostic_only',true,
+     'diagnostic_incident_id',evidence->>'diagnostic_incident_id','diagnostic_evidence_sha256',claimed_event.source_receipt_sha256,
+     'owner_id',p_owner_id,'original_work_id',claimed_event.original_work_id,'source_ref',claimed_event.source_ref,
+     'replay_authorized',false,'installation_authorized',false);END IF;
+   END IF;
+  END IF;
  ELSIF p_kind IN ('RESUME','RESUME_WITH_LEDGER_RETURN') THEN
  UPDATE reality_internal.final_loop_resume_events_v1 e SET governed_wake_worker_run_id=p_worker_run_id
  WHERE e.owner_id=p_owner_id AND e.shift_id=p_shift_id AND e.event_id=p_event_id
- AND e.state='SHADOW_PENDING' AND e.governed_wake_nonce=p_nonce AND e.governed_wake_request_id IS NOT NULL
+ AND e.state='SHADOW_PENDING' AND e.signal_kind<>'QUALIFIER_DIAGNOSTIC_DEMAND' AND e.governed_wake_nonce=p_nonce AND e.governed_wake_request_id IS NOT NULL
  -- An older worker cannot claim a ledger-only event or fall through to ordinary work.
  AND (e.ledger_return_condition_sha256 IS NULL OR p_kind='RESUME_WITH_LEDGER_RETURN')
  AND (e.release_continuation_claim_id IS NULL OR EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
@@ -530,6 +603,28 @@ BEGIN
  OR coalesce(p_release_sha,'') !~ '^[a-f0-9]{40}$'
  OR coalesce(p_deployment_id,'') !~ '^dpl_[A-Za-z0-9_-]{8,75}$'
  THEN RETURN jsonb_build_object('status','REVIEW_RELEASE_ALIAS_SCOPE_UNVERIFIED');END IF;
+ -- Reuse the same independently observed alias boundary for diagnostics.
+ SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.owner_id=p_owner_id AND r.shift_id=p_shift_id AND r.release_sha=p_release_sha
+ AND r.release_ref=p_release_ref AND r.scheduled_alias=p_scheduled_alias
+ AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE' AND r.runtime_scope->>'diagnostic_only'='true'
+ AND r.state='CLAIMED_ONCE' AND r.claim_id IS NOT NULL AND r.approval_receipt_sha256 IS NOT NULL
+ AND r.runtime_scope->>'target_deployment_id'=p_deployment_id FOR UPDATE;
+ IF FOUND THEN
+  IF a.provider_alias_observed_at IS NOT NULL THEN
+   RETURN jsonb_build_object('status','DIAGNOSTIC_RELEASE_ALIAS_ALREADY_OBSERVED_NO_REPLAY','original_job_completed',false);END IF;
+  IF NOT coalesce(reality_internal.canonical_worker_release_scope_current_v1(p_owner_id,p_shift_id,p_scheduled_alias,a.runtime_scope),false)
+   THEN RETURN jsonb_build_object('status','DIAGNOSTIC_RELEASE_CONTINUITY_DRIFT');END IF;
+  UPDATE reality_internal.governed_worker_release_approvals_v1
+   SET provider_alias_observed_at=pg_catalog.clock_timestamp(),provider_alias_observed_deployment_id=p_deployment_id
+   WHERE request_id=a.request_id AND provider_alias_observed_at IS NULL;
+  RETURN jsonb_build_object('status','DIAGNOSTIC_RELEASE_ALIAS_OBSERVED_GOVERNED_TRIGGER_NOTIFIED',
+   'shift_id',p_shift_id,'release_sha',p_release_sha,'deployment_id',p_deployment_id,
+   'wake_queued',EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+    WHERE e.shift_id=p_shift_id AND e.owner_id=p_owner_id AND e.release_continuation_claim_id=a.claim_id
+    AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND e.governed_wake_request_id IS NOT NULL),
+   'owner_approval_granted',false,'execution_authorized',false,'original_job_completed',false,'production_changed',false);
+ END IF;
  -- Same provider observation boundary for the new typed source admission.
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
  WHERE r.owner_id=p_owner_id AND r.shift_id=p_shift_id AND r.release_sha=p_release_sha
@@ -623,7 +718,7 @@ BEGIN
    AND NEW.worker_stage IN ('SUSPENSION_INVESTIGATION_RESPONSE_PUBLICATION',
     'INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION','WORKER_RESPONSE_PUBLICATION',
     'SHARED_CONTINUITY_VERIFIER_RETURN_FENCE','LEDGER_RETURN_RESPONSE_PUBLICATION',
-    'TERMINAL_TECHNICAL_EVIDENCE_RESPONSE_PUBLICATION')) THEN RETURN NEW; END IF;
+    'TERMINAL_TECHNICAL_EVIDENCE_RESPONSE_PUBLICATION','DIAGNOSTIC_INVESTIGATION_RESPONSE_PUBLICATION')) THEN RETURN NEW; END IF;
  END IF;
  -- Reuse the existing governed qualifier on receipt of a saved continuation.
  -- This is not a second executor, a direct HTTP wake, or an authority grant.
@@ -652,6 +747,10 @@ BEGIN
    WHERE a.owner_id=NEW.owner_id AND a.shift_id=NEW.shift_id AND a.state='CLAIMED_ONCE'
     AND a.runtime_scope->>'original_work_id'=NEW.parent_original_work_id AND a.runtime_scope->>'source_ref'=NEW.source_ref;
   ELSIF TG_TABLE_NAME='governed_worker_release_approvals_v1' THEN
+   IF NEW.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE' AND NEW.runtime_scope->>'diagnostic_only'='true' THEN
+    PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
+    RETURN NEW;
+   END IF;
    IF NEW.capability_key='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL' THEN
     -- This is not an original-bound continuation. Do not synthesize one.
     PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
