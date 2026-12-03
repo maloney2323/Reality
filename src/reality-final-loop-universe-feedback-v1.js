@@ -113,6 +113,14 @@ export function projectGuardedUniverseExperience({ownerId,feedback:f,guard:g,sou
    // Reconstruct only from this exact guarded settlement; a supplied forecast
    // assertion cannot promote the result to an independent comparison.
    expectation_comparison:projectComparisonEvidence({kind:'EXPECTATION_OUTCOME',observationRef:'independent-settlement:'+x.parent_settlement_receipt_id}),
+   // Reproject the original lineage from the same current guard and settled
+   // receipt. Do not trust a supplied comparison or mint a replacement origin.
+   operational_signal_integrity:inspectOperationalSignalReturn({guard:g,ownerId,shiftId:f.shift_id,
+    rootId:f.continuity_root_id,head:f.continuity_head_sha256,revision:f.revision,
+    sourceRef:source,originalWorkId:e.original_work_id,outcome:{
+     original_work_id:e.original_work_id,source_ref:source,independent_universe_verified:true,
+     original_job_completed:true,verified_universe_outcome_event_id:x.source_outcome_event_id,
+     parent_settlement_receipt_id:x.parent_settlement_receipt_id}}),
    ...(x.learning_chain_projection?.status==='LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT'&&
      x.learning_chain_projection.learning_delta?.source_outcome_id===x.source_outcome_event_id&&
      x.learning_chain_projection.execution_authorized===false&&x.learning_chain_projection.policy_mutation_authorized===false&&
