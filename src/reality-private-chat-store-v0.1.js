@@ -3,15 +3,19 @@ const table='reality_chat_messages';
 export function validUuid(s){return typeof s==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(s)}
 function asRows(value){if(!Array.isArray(value))throw Error('CHAT_HISTORY_NOT_ARRAY');return value}
 async function storageRequest(session,query,{method='GET',body,fetchImpl=fetch}={}){
- const response=await fetchImpl(session.config.url+'/rest/v1/'+table+query,{
-  method,
+ let response;
+ try{response=await fetchImpl(session.config.url+'/rest/v1/'+table+query,{
+  method,signal:AbortSignal.timeout(method==='GET'?10000:15000),
   headers:{
    apikey:session.config.key,authorization:'Bearer '+session.access_token,
    accept:'application/json',
    ...(body?{'content-type':'application/json',Prefer:'return=representation'}:{}),
   },
   ...(body?{body:JSON.stringify(body)}:{}),
- });
+ });}catch(error){
+  const code=['TimeoutError','AbortError'].includes(error?.name)?'CHAT_STORAGE_REQUEST_TIMEOUT':'CHAT_STORAGE_TRANSPORT_UNAVAILABLE';
+  throw Object.assign(Error(code),{status:503});
+ }
  const result=await response.json().catch(()=>null);
  if(!response.ok){
   const err=new Error(response.status===401||response.status===403?'CHAT_STORAGE_ACCESS_DENIED':'CHAT_STORAGE_UNAVAILABLE');
