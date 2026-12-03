@@ -221,12 +221,13 @@ test('canonical admission binds the actual provider deployment, never an old pin
 });
 
 
-test('operational decisions are optional inline conversation tools, never startup cards',()=>{
+test('operational decisions are in the existing approval panel, never startup cards or composer controls',()=>{
  const workspace=readFileSync(new URL('../reality-chat-workspace-v1.js',import.meta.url),'utf8');
  const release=readFileSync(new URL('../reality-chat-governed-release-v1.js',import.meta.url),'utf8');
  const review=readFileSync(new URL('../reality-chat-final-loop-child-approval-v1.js',import.meta.url),'utf8');
  assert.match(workspace,/realityChatInlineDecisions/);
- assert.match(workspace,/composerControls.append\(decisions\)/);
+ assert.match(workspace,/panels\.approvals\.append\(decisions\)/);
+ assert.doesNotMatch(workspace,/composerControls\.append\(decisions\)/);
  assert.match(release,/dismissed=true,epoch=0/);
  assert.match(release,/reality:chat-release-requested/);
  assert.match(review,/reality:chat-review-requested/);
