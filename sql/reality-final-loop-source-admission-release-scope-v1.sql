@@ -2,7 +2,7 @@
 CREATE OR REPLACE FUNCTION reality_internal.canonical_worker_release_scope_current_v1(
  p_owner_id uuid,p_shift_id uuid,p_scheduled_alias text,p_scope jsonb
 ) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
-DECLARE g jsonb; p jsonb; s jsonb; n int; business_review boolean:=false; accepted jsonb;
+DECLARE g jsonb; p jsonb; s jsonb; n int; business_review boolean:=false; accepted jsonb; diagnostic jsonb;
  admission boolean:=coalesce(p_scope->>'capability_key'='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',false);
 BEGIN
  IF current_user<>'service_role' OR p_owner_id IS NULL OR p_shift_id IS NULL
@@ -75,6 +75,29 @@ BEGIN
     AND a->'canonical_review_handoff'->>'execution_authorized'='false';
   IF n<>1 THEN RETURN false;END IF;
  END IF;
+ -- A diagnostic release is scoped to the exact independently reobserved
+ -- maintenance incident, not an execution-qualified handoff. Preserve all
+ -- common preview, release, warrant and schedule checks above and below.
+ IF p_scope->>'diagnostic_only'='true' THEN
+  IF p_scope->>'capability_key' IS DISTINCT FROM 'REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+   OR business_review OR p_scope->>'diagnostic_incident_id' IS NULL
+   OR coalesce(p_scope->>'diagnostic_evidence_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+  THEN RETURN false;END IF;
+  diagnostic:=public.reality_read_qualifier_architecture_diagnostic_v1(p_shift_id);
+  IF NOT coalesce(diagnostic @> pg_catalog.jsonb_build_object(
+   'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',p_owner_id,'shift_id',p_shift_id,
+   'original_work_id',p_scope->>'original_work_id','source_ref',p_scope->>'source_ref',
+   'plan_fingerprint',p_scope->>'plan_fingerprint','continuity_root_id',p_scope->>'continuity_root_id',
+   'continuity_head_sha256',p_scope->>'continuity_head_sha256',
+   'continuity_revision',(p_scope->>'continuity_revision')::bigint,
+   'qualifier_receipt_sha256',p_scope->>'qualifier_receipt_sha256',
+   'diagnostic_incident_id',p_scope->>'diagnostic_incident_id',
+   'diagnostic_evidence_sha256',p_scope->>'diagnostic_evidence_sha256',
+   'diagnostic_only',true,'read_only',true,'execution_authorized',false,
+   'replay_authorized',false,'installation_authorized',false,'original_job_completed',false,
+   'production_changed',false),false) THEN RETURN false;END IF;
+ ELSE
+  -- All ordinary release paths retain their original full proof gates.
  g:=public.reality_read_final_loop_shared_continuity_guard_v1(p_shift_id);
  p:=public.reality_read_current_final_loop_proof_envelope_v1(p_shift_id);
  IF g->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
@@ -116,6 +139,7 @@ BEGIN
        o->>'next_qualified_action'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM');
  IF n<>1 THEN RETURN false;END IF;
  END IF;
+ END IF; -- diagnostic vs original full handoff
  s:=public.reality_read_governed_worker_release_schedule_v1((p_scope->>'cron_job_id')::bigint);
  RETURN s->>'status'='GOVERNED_RELEASE_CRON_SCHEDULE_READ_ONLY'
   AND s->>'host'=p_scheduled_alias AND s->>'active'='true'
