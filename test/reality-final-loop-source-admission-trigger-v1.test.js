@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeQualifiedSourceAdmissionTrigger as route,parseFinalLoopGovernedWake,verifyCanonicalGovernedWakeDelivery} from '../src/reality-governed-auto-trigger-v1.0.js';
 import {advanceQualifiedLargeParentAdmission as advance,verifyQualifiedSourceAdmissionReadback as reconcile,reconcileExistingOperationalQualification as qualifyReturn,returnAdmittedOriginalToExistingQualifier as returnOriginal} from '../src/reality-final-loop-pr-source-handoff-v1.js';
-import {selectRegisteredSignedEventCapability as select} from '../src/reality-evidence-driven-capability-router-v1.js';
+import {selectRegisteredSignedEventCapability as select,selectClaimedEvidenceCapability} from '../src/reality-evidence-driven-capability-router-v1.js';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const hash=x=>'sha256:'+x.repeat(64);
 const owner=id(1),shift=id(2),root=id(3),plan=id(4),run=id(5),claimId=id(6);
@@ -153,4 +153,28 @@ test('combined broker retains original-specific recovery return and all parent c
  assert.match(scope,/independent_goal_acceptance_verified'='true'/);
  assert.match(scope,/owner_approval_claim_window_current'='true'/);
  assert.match(scope,/canonical_review_handoff'->>'execution_authorized'='false'/);
+});
+
+test('diagnostic-only canonical wake selects the existing investigator, never an ordinary effect lane',()=>{
+ const delivery=parseFinalLoopGovernedWake({
+  'x-reality-governed-owner-id':owner,'x-reality-governed-shift-id':shift,
+  'x-reality-governed-plan-fingerprint':graph.plan_fingerprint,'x-reality-governed-event-id':plan,
+  'x-reality-governed-wake-nonce':id(8),'x-reality-governed-wake-kind':'DIAGNOSTIC',
+  'x-reality-governed-release-sha':release.release_sha});
+ const e={...env,REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID:owner,REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID:shift,
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'};
+ assert.equal(verifyCanonicalGovernedWakeDelivery(delivery,e),true);
+ assert.equal(verifyCanonicalGovernedWakeDelivery(delivery,{...e,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:key}),false);
+ assert.equal(verifyCanonicalGovernedWakeDelivery({...delivery,event_id:shift},e),false);
+ const receipt={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:plan,worker_run_id:run,
+  shift_id:shift,owner_id:owner,diagnostic_only:true,diagnostic_incident_id:id(12),diagnostic_evidence_sha256:hash('a'),
+  original_work_id:'work:'+'e'.repeat(32),source_ref:source,execution_authorized:false,
+  installation_authorized:false,replay_authorized:false,original_job_completed:false,production_changed:false};
+ assert.equal(selectClaimedEvidenceCapability({receipt,delivery,workerRunId:run}).key,'REQUALIFY_EXISTING_CONTINUITY_SOURCE');
+ for(const patch of [{diagnostic_only:false},{diagnostic_incident_id:null},{owner_id:id(99)},
+  {execution_authorized:true},{replay_authorized:true},{installation_authorized:true},
+  {investigation_only:true},{parent_continuation_stage:'PUBLISH'},{diagnostic_evidence_sha256:'invalid'}])
+  assert.throws(()=>selectClaimedEvidenceCapability({receipt:{...receipt,...patch},delivery,workerRunId:run}));
+ assert.throws(()=>selectClaimedEvidenceCapability({receipt,delivery:{...delivery,kind:'RESUME'},workerRunId:run}));
+ assert.throws(()=>selectClaimedEvidenceCapability({receipt,delivery,workerRunId:id(99)}));
 });
