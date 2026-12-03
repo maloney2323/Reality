@@ -81,6 +81,9 @@ BEGIN
  IF p_scope->>'diagnostic_only'='true' THEN
   IF p_scope->>'capability_key' IS DISTINCT FROM 'REQUALIFY_EXISTING_CONTINUITY_SOURCE'
    OR business_review OR p_scope->>'diagnostic_incident_id' IS NULL
+   OR p_scope->>'independent_diagnostic_ci_verified' IS DISTINCT FROM 'true'
+   OR coalesce(p_scope->>'diagnostic_ci_run_id','') !~ '^[1-9][0-9]{0,17}$'
+   OR p_scope->>'diagnostic_ci_run_id'=p_scope->>'gateway_ci_run_id'
    OR coalesce(p_scope->>'diagnostic_evidence_sha256','') !~ '^sha256:[a-f0-9]{64}$'
   THEN RETURN false;END IF;
   diagnostic:=public.reality_read_qualifier_architecture_diagnostic_v1(p_shift_id);
