@@ -8317,9 +8317,14 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
     detail:{request_id:sentRequest,code:safeCode,
      ...(responseFailureStage?{stage:responseFailureStage}:{})}
    }));
-   status((savedUser||intakeVerified)?
-    'Your message is saved in Reality. Its reply was not verified ('+safeCode+'). Check for a saved answer; no automatic response retry or work execution.':
-    'Reality could not verify this Chat turn ('+safeCode+'). Your draft is preserved. Check saved history before sending again.');
+   const providerFailure=['CHAT_MODEL_RATE_LIMITED','CHAT_MODEL_INSUFFICIENT_QUOTA',
+    'CHAT_MODEL_AUTHENTICATION_FAILED','CHAT_MODEL_PROVIDER_UNAVAILABLE'].includes(safeCode);
+   const reason=providerFailure?'Reality could not reach its AI provider ('+safeCode+'). ':
+    safeCode==='CHAT_MODEL_REQUEST_TIMEOUT'?'Reality could not finish its response before the model deadline. ':
+    'Reality could not finish this Chat response ('+safeCode+'). ';
+   status(reason+((savedUser||intakeVerified)?
+    'Your message is saved. Check for an existing answer; no response retry is triggered.':
+    'Your draft is preserved. Check saved history before sending again.'));
   }finally{
    privateChatSending=false;
    el('privateSend').disabled=false;
