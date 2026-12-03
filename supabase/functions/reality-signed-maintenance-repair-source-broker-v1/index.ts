@@ -34,6 +34,7 @@ function config(){
 async function rpc(c:{url:string,key:string},name:string,args:Record<string,unknown>){
  if(![
   'reality_read_current_final_loop_proof_envelope_v1',
+  'reality_read_qualifier_architecture_diagnostic_v1',
   'reality_read_final_loop_terminal_technical_context_v1',
   'reality_read_final_loop_shared_continuity_guard_v1',
   'reality_read_final_loop_pr_source_plans_v1',
