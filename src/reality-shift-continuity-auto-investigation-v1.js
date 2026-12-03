@@ -224,21 +224,26 @@ async function investigateSignedBuilderFailure({claim,db,env,shiftId,workerRunId
 }
 
 export async function investigateOneSignedShiftContinuityIncident({
- db,env=process.env,shiftId,workerRunId=null,suspensionEventId=null,parentProviderEventId=null,reservedProviderEventId=null,call=shiftRpc,fetchImpl=fetch,
+ db,env=process.env,shiftId,workerRunId=null,suspensionEventId=null,parentProviderEventId=null,reservedProviderEventId=null,diagnosticEvent=null,call=shiftRpc,fetchImpl=fetch,
  invokeModel=null,readSource=readFreshEmployeeInquirySource,
  rolesBuilder=buildRealityProposedEmployeeRoleDiscussionContext
 }={}){
  const exactEventId=suspensionEventId??parentProviderEventId??reservedProviderEventId;
+ const diagnosticEventId=diagnosticEvent?.event_id??null;
  const exactBlocker=reservedProviderEventId!==null?'FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED':parentProviderEventId!==null?'FINAL_LOOP_PARENT_PROVIDER_OUTCOME_INVESTIGATION_REQUIRED':'FINAL_LOOP_VERIFIED_SUSPENSION_INVESTIGATION_REQUIRED';
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   !db.secretKey||db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
   !UUID.test(shiftId||'')||[suspensionEventId,parentProviderEventId,reservedProviderEventId].filter(x=>x!==null).length>1||
-  (exactEventId!==null&&(!UUID.test(exactEventId)||!UUID.test(workerRunId||'')))||typeof call!=='function'||
+  (exactEventId!==null&&(!UUID.test(exactEventId)||!UUID.test(workerRunId||'')))||
+  (diagnosticEvent!==null&&(exactEventId!==null||!UUID.test(diagnosticEventId||'')||!UUID.test(workerRunId||'')||
+   !UUID.test(diagnosticEvent.diagnostic_incident_id||'')||!HASH.test(diagnosticEvent.diagnostic_evidence_sha256||'')||
+   diagnosticEvent.diagnostic_only!==true||diagnosticEvent.worker_run_id!==workerRunId||diagnosticEvent.shift_id!==shiftId||
+   diagnosticEvent.execution_authorized!==false||diagnosticEvent.replay_authorized!==false))||typeof call!=='function'||
   typeof fetchImpl!=='function'||typeof readSource!=='function')
   fail('ISOLATED_SIGNED_SHIFT_BOUNDARY_REQUIRED');
- const claim=await call(db,'reality_claim_next_shift_continuity_investigation_v1',{
+ const claim=await call(db,diagnosticEventId?'reality_claim_qualifier_architecture_diagnostic_v1':'reality_claim_next_shift_continuity_investigation_v1',{
   p_shift_id:shiftId,...(workerRunId?{p_worker_run_id:workerRunId}:{}),
-  ...(exactEventId?{p_event_id:exactEventId}:{})
+  ...(diagnosticEventId||exactEventId?{p_event_id:diagnosticEventId??exactEventId}:{})
  },{fetchImpl});
  // The scheduled Qualifier can observe a pre-dispatch architectural gap
  // without a historical worker event. This is a distinct evidence-only
@@ -250,7 +255,13 @@ export async function investigateOneSignedShiftContinuityIncident({
    claim.source_evidence?.worker_run_id!==workerRunId||
    claim.source_evidence?.blocker_code!==exactBlocker))
   fail('EXACT_SUSPENSION_INVESTIGATION_SCOPE_UNVERIFIED');
- if(exactEventId!==null&&claim?.status==='SIGNED_BUILDER_FAILURE_INVESTIGATION_CLAIMED')
+ if(diagnosticEventId!==null&&claim?.status==='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'&&
+  (!architectureBlocker||claim.diagnostic_only!==true||claim.diagnostic_event_id!==diagnosticEventId||
+   claim.diagnostic_worker_run_id!==workerRunId||claim.incident_id!==diagnosticEvent.diagnostic_incident_id||
+   claim.evidence_sha256!==diagnosticEvent.diagnostic_evidence_sha256||claim.owner_id!==diagnosticEvent.owner_id||
+   claim.source_evidence.original_work_id!==diagnosticEvent.original_work_id||claim.source_evidence.source_ref!==diagnosticEvent.source_ref))
+  fail('EXACT_DIAGNOSTIC_INVESTIGATION_SCOPE_UNVERIFIED');
+ if((exactEventId!==null||diagnosticEventId!==null)&&claim?.status==='SIGNED_BUILDER_FAILURE_INVESTIGATION_CLAIMED')
   fail('SUSPENSION_INVESTIGATION_CANNOT_CLAIM_BUILDER');
  if(claim?.status==='SIGNED_BUILDER_FAILURE_INVESTIGATION_CLAIMED')
   return investigateSignedBuilderFailure({claim,db,env,shiftId,workerRunId,call,fetchImpl});
