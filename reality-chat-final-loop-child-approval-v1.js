@@ -134,6 +134,7 @@
    throw Error('EXACT_OWNER_APPROVAL_PACKETS_UNVERIFIED');
   return {shift_id:data.shift_id,packets:data.packets};
  }
+ const publishPending=count=>window.dispatchEvent(new CustomEvent('reality:pending-decisions-readback',{detail:{source:'review',count}}));
  async function reload({explicit=false}={}){
   if(!signed()||busy)return;
   busy=true;refresh.disabled=true;approve.disabled=true;
@@ -145,14 +146,15 @@
    if(read===null){const active=await readActive();if(!active){selected=null;card.hidden=true;return;}read=await readPackets(active);}
    if(read.unavailable){selected=null;showCheck('The authenticated review boundary did not accept this request. No approval is available from this response.');return;}
    const shiftId=read.shift_id,packets=read.packets;
+   const pending=packets.filter(p=>p.state==='AWAITING_EXACT_OWNER_APPROVAL'&&p.approved===false||
+    p.state==='EFFECT_RESERVED_RECONCILE_ONLY'&&Boolean(recovery(p)));
+   publishPending(pending.length);
    // Reconcile a possibly committed decision before offering any repeat.
    const recorded=selected?.recovery&&packets.find(p=>{
     const a=selected.recovery.kind==='CORRECTIVE'?p.corrective_recovery_approval:p.recovery_approval;
     return p.packet_id===selected.packet_id&&a?.approved===true&&a.proposal_sha256===selected.recovery.proposal_sha256&&HASH.test(a.approval_receipt_sha256||'');
    });
    if(recorded){message.textContent='Bounded continuation approval independently read back. No further approval is required.';approve.hidden=true;selected=null;uncertain=false;return;}
-   const pending=packets.filter(p=>p.state==='AWAITING_EXACT_OWNER_APPROVAL'&&p.approved===false||
-    p.state==='EFFECT_RESERVED_RECONCILE_ONLY'&&Boolean(recovery(p)));
    if(explicit)uncertain=false;
    if(!pending.length){
     selected=null;showCheck('No current exact review decision was returned. Existing work remains governed.');return;
@@ -251,6 +253,7 @@
         p.recovery_approval?.proposal_sha256===exact.recovery.proposal_sha256&&p.recovery_approval?.approved===true:
        p.state!=='AWAITING_EXACT_OWNER_APPROVAL'&&p.approved===true)))
     throw Error('OWNER_APPROVAL_INDEPENDENT_READBACK_UNVERIFIED');
+   publishPending(verified.filter(p=>p.state==='AWAITING_EXACT_OWNER_APPROVAL'&&p.approved===false||p.state==='EFFECT_RESERVED_RECONCILE_ONLY'&&Boolean(recovery(p))).length);
    message.textContent=correcting?'Corrective preparation approval independently read back. Existing verification authority and historical fences are preserved.':recovering?'Bounded continuation approval independently read back. Historical invocations remain fenced; the same original stays open until independent settlement.':'Exact review approval receipted. Child work is still subject to independent admission and verification.';
    selected=null;uncertain=false;
   }catch{

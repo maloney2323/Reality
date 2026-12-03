@@ -46,6 +46,7 @@
  discuss.type='button';discuss.hidden=true;
  actions.append(check,approve,delegate,discuss);card.append(header,detail,limits,actions,message,evidenceDetails);
  let packet=null,busy=false,uncertain=false,dismissed=true,epoch=0;
+ const publishPending=count=>window.dispatchEvent(new CustomEvent('reality:pending-decisions-readback',{detail:{source:'release',count}}));
  function hide(){dismissed=true;card.hidden=true;card.remove();}
  window.addEventListener('reality:chat-review-requested',hide);
  window.addEventListener('reality:chat-release-requested',event=>{
@@ -105,6 +106,7 @@
    if(data.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'&&
       data.release_switch_attempted===false&&valid(data.release_preparation)){
     const p=data.release_preparation;
+    publishPending(1);
     detail.textContent='The tested worker is ready for an exact approval. If you approve, Reality will attempt to activate this version for your existing shift.';
     evidenceDetails.hidden=false;
     evidenceDetails.open=true;
@@ -129,9 +131,10 @@
     }
     message.textContent='Independently qualified. Your exact approval is required. Nothing has been activated.';
    }else{
+    publishPending(null);
     message.textContent=report(data);
    }
-  }catch{if(started===epoch)message.textContent='Qualification response unavailable. No approval or release activation is confirmed.';}
+  }catch{if(started===epoch){publishPending(null);message.textContent='Qualification response unavailable. No approval or release activation is confirmed.';}}
   finally{busy=false;check.disabled=false;}
  });
  approve.addEventListener('click',async()=>{
@@ -148,6 +151,7 @@
    if(data?.production_changed!==false||data.original_job_completed!==false)throw Error('Unverified');
    if(data.status==='GOVERNED_RELEASE_SWITCH_DELIVERED_AWAITING_SIGNED_WORKER_WAKE'&&
       HASH.test(data.owner_approval_receipt_sha256||'')&&data.signed_worker_new_release_observed===false){
+    publishPending(0);
     title.textContent='Reality · Upgrade delivered';
     detail.textContent='Your approval was recorded, and Reality reported delivery of the corrected Preview worker.';
     const queued=data.governed_trigger_observation?.wake_queued===true;
@@ -159,7 +163,7 @@
     discussionSubject=p.shift_id;discuss.hidden=false;
     check.textContent='Recheck release qualification';
    }else message.textContent=report(data)+'. Do not repeat approval; reconcile existing authority and effects.';
-  }catch{if(started===epoch)message.textContent='Approval or delivery outcome uncertain. Do not repeat. Check verified status.';}
+  }catch{if(started===epoch){publishPending(null);message.textContent='Approval or delivery outcome uncertain. Do not repeat. Check verified status.';}}
   finally{busy=false;clear();check.disabled=false;}
  });
  delegate.addEventListener('click',async()=>{
@@ -170,8 +174,10 @@
   try{
    const {data}=await request({intent:'OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION',request_id:p.request_id,proposal_fingerprint:p.proposal_fingerprint});
    if(started!==epoch||!signed())return;
+   if(['DELEGATED_ACTIVATION_QUEUED_AWAITING_INDEPENDENT_READBACK','DELEGATED_ACTIVATION_GRANT_RECORDED_DISPATCH_UNVERIFIED'].includes(data.status))publishPending(0);
+   else publishPending(null);
    message.textContent=report(data)+'. Check independent worker evidence; activation is not settlement.';
-  }catch{if(started===epoch)message.textContent='Delegation or activation outcome uncertain. Do not repeat; reconcile verified state.';}
+  }catch{if(started===epoch){publishPending(null);message.textContent='Delegation or activation outcome uncertain. Do not repeat; reconcile verified state.';}}
   finally{busy=false;clear();check.disabled=false;}
  });
  dismiss.addEventListener('click',hide);

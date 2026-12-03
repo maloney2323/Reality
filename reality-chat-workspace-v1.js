@@ -139,6 +139,37 @@
   inspectorToggle.setAttribute('aria-label','Open work, approvals and supporting evidence');
   inspectorToggle.setAttribute('aria-controls','realityChatInspector');
   inspectorToggle.setAttribute('aria-expanded','false');
+  // Count only the existing authenticated, verified outstanding decision readbacks.
+  // The same release packet can offer two approval options; it is still one decision.
+  const notificationCount=node('span','','');
+  notificationCount.id='realityChatNotificationCount';notificationCount.hidden=true;
+  notificationCount.setAttribute('aria-hidden','true');
+  inspectorToggle.append(notificationCount);
+  const pendingReadbacks=new Map();
+  function syncNotificationCount(){
+    const signed=ready.style.display==='block';
+    if(!signed)pendingReadbacks.clear();
+    const raw=get('homeOwnerCount')?.textContent?.trim()||'';
+    const match=raw.match(/^(\d+) awaiting approval$/);
+    const installation=signed&&match?Number(match[1]):0;
+    const total=installation+[...pendingReadbacks.values()].reduce((sum,n)=>sum+n,0);
+    notificationCount.textContent=String(total);
+    notificationCount.hidden=total===0;
+    inspectorToggle.setAttribute('aria-label',total?
+      'Notifications: '+total+' verified pending decision'+(total===1?'':'s'):
+      'Notifications: open work, approvals and supporting evidence');
+  }
+  window.addEventListener('reality:pending-decisions-readback',event=>{
+    const d=event.detail;
+    if(ready.style.display!=='block'||!['release','review','repair-scope'].includes(d?.source))return;
+    if(Number.isSafeInteger(d.count)&&d.count>=0)pendingReadbacks.set(d.source,d.count);
+    else pendingReadbacks.delete(d.source);
+    syncNotificationCount();
+  });
+  const countReadback=get('homeOwnerCount');
+  if(countReadback)new MutationObserver(syncNotificationCount).observe(countReadback,{subtree:true,childList:true,characterData:true});
+  new MutationObserver(syncNotificationCount).observe(ready,{attributes:true,attributeFilter:['style']});
+  syncNotificationCount();
   const focusToggle = node('button', 'reality-chat-size-toggle');
   focusToggle.type = 'button';
   focusToggle.id = 'realityChatFocusToggle';
@@ -154,7 +185,6 @@
   });
   const smallScreen = () => window.matchMedia('(max-width:600px)').matches;
   function updateFocusLabel(){
-    inspectorToggle.textContent = 'Notifications';
     if(smallScreen()){
       const expanded = !document.body.classList.contains('reality-chat-compact');
       focusToggle.textContent = expanded ? 'Minimize' : 'Expand chat';
@@ -225,8 +255,8 @@
   const releaseDecision=node('button','simple-secondary','Check release qualification');
   const reviewDecision=node('button','simple-secondary','Check review decision');
   releaseDecision.type=reviewDecision.type='button';
-  releaseDecision.addEventListener('click',()=>{window.dispatchEvent(new CustomEvent('reality:chat-release-requested',{detail:{check:true}}));});
-  reviewDecision.addEventListener('click',()=>{window.dispatchEvent(new Event('reality:chat-review-requested'));});
+  releaseDecision.addEventListener('click',()=>{closePanel();window.dispatchEvent(new CustomEvent('reality:chat-release-requested',{detail:{check:true}}));});
+  reviewDecision.addEventListener('click',()=>{closePanel();window.dispatchEvent(new Event('reality:chat-review-requested'));});
   decisions.append(releaseDecision,reviewDecision);
   // Operational decisions belong in the notification/approval area, not the composer.
   composer.append(composerControls);
@@ -477,7 +507,7 @@
     }
   }
   historyToggle.addEventListener('click',()=>openPanel('history'));
-  inspectorToggle.addEventListener('click',()=>openPanel('work'));
+  inspectorToggle.addEventListener('click',()=>{selectTab('approvals');openPanel('work');});
   // A keyboard/viewport resize must not close a user-requested panel.
   closeSidebar.addEventListener('click',closePanel);
   closeInspector.addEventListener('click',closePanel);
