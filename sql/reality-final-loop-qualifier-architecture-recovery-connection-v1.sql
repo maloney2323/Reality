@@ -138,6 +138,163 @@ END $diagnostic$;
 REVOKE ALL ON FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(uuid) TO service_role;
 
+-- A distinct evidence-only event type on the SAME Continuity inbox. This
+-- cannot be consumed as an ordinary resume or a verified execution receipt.
+ALTER TABLE reality_internal.final_loop_resume_conditions_v1 DROP CONSTRAINT final_loop_resume_conditions_v1_condition_kind_check;
+ALTER TABLE reality_internal.final_loop_resume_conditions_v1 ADD CONSTRAINT final_loop_resume_conditions_v1_condition_kind_check
+ CHECK(condition_kind IN ('QUALIFIER_PROOF_CHANGED','INDEPENDENT_FROZEN_CI_RECEIPT','VERIFIED_SUSPENSION_INVESTIGATION',
+ 'VERIFIED_INVESTIGATION_REVIEW','VERIFIED_REVIEW_TECHNICAL_EVIDENCE','VERIFIED_RESERVED_PROVIDER_INVESTIGATION','QUALIFIER_DIAGNOSTIC_DEMAND'));
+ALTER TABLE reality_internal.final_loop_resume_events_v1 DROP CONSTRAINT final_loop_resume_events_v1_signal_kind_check;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD CONSTRAINT final_loop_resume_events_v1_signal_kind_check
+ CHECK(signal_kind IN ('QUALIFIER_PROOF_CHANGED','INDEPENDENT_FROZEN_CI_RECEIPT','VERIFIED_SUSPENSION_INVESTIGATION',
+ 'VERIFIED_INVESTIGATION_REVIEW','VERIFIED_REVIEW_TECHNICAL_EVIDENCE','VERIFIED_RESERVED_PROVIDER_INVESTIGATION','QUALIFIER_DIAGNOSTIC_DEMAND'));
+
+CREATE OR REPLACE FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(p_release_claim uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $diagnostic_release$
+DECLARE a record; d jsonb;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') OR p_release_claim IS NULL THEN RETURN NULL;END IF;
+ SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.claim_id=p_release_claim AND r.state='CLAIMED_ONCE'
+  AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+  AND r.runtime_scope->>'diagnostic_only'='true'
+  AND r.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+  AND r.independent_isolation_proof_sha256~'^sha256:[a-f0-9]{64}$'
+  AND r.release_sha~'^[a-f0-9]{40}$'
+  AND r.runtime_scope->>'release_sha'=r.release_sha
+  AND r.runtime_scope->>'release_ref'=r.release_ref
+  AND r.runtime_scope->>'owner_id'=r.owner_id::text
+  AND r.runtime_scope->>'shift_id'=r.shift_id::text
+  AND r.runtime_scope->>'capability_key'=r.capability_key
+  AND r.scheduled_alias=r.runtime_scope->>'scheduled_alias'
+  AND r.provider_alias_observed_at>=r.claimed_at
+  AND r.provider_alias_observed_deployment_id=r.runtime_scope->>'target_deployment_id'
+  AND r.runtime_scope->>'target_environment'='CANONICAL_BENCHMARK_PREVIEW'
+  AND r.runtime_scope->>'runtime_database_project_ref'='hvkfreoagbrphwghjajw'
+  AND r.runtime_scope->>'runtime_same_shift_verified'='true'
+  AND r.runtime_scope->>'independent_qualification_branch_verified'='true'
+  AND r.runtime_scope->>'independent_gateway_ci_verified'='true'
+  AND r.runtime_scope->>'child_execution_enabled'='false'
+  AND r.runtime_scope->>'parent_delivery_enabled'='false'
+  AND r.runtime_scope->>'production_changed'='false'
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=r.scheduled_alias AND newer.provider_alias_observed_at>r.provider_alias_observed_at);
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ d:=public.reality_read_qualifier_architecture_diagnostic_v1(a.shift_id);
+ IF NOT coalesce(d @> pg_catalog.jsonb_build_object(
+  'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',a.owner_id,'shift_id',a.shift_id,
+  'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+  'plan_fingerprint',a.runtime_scope->>'plan_fingerprint','continuity_root_id',a.runtime_scope->>'continuity_root_id',
+  'continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
+  'continuity_revision',a.runtime_scope->'continuity_revision',
+  'qualifier_receipt_sha256',a.runtime_scope->>'qualifier_receipt_sha256',
+  'diagnostic_incident_id',a.runtime_scope->>'diagnostic_incident_id',
+  'diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256',
+  'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false),false)
+ THEN RETURN NULL;END IF;
+ RETURN d||pg_catalog.jsonb_build_object('release_claim_id',a.claim_id,'release_sha',a.release_sha,'release_ref',a.release_ref);
+END $diagnostic_release$;
+REVOKE ALL ON FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(uuid) TO postgres,service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.stage_qualifier_diagnostic_event_v1(p_release_claim uuid)
+RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $stage_diagnostic$
+DECLARE d jsonb; fresh uuid; causal text; prev text; receipt text; sh uuid; own uuid; rev bigint;
+BEGIN
+ IF current_user<>'postgres' THEN RETURN NULL;END IF;
+ d:=reality_internal.read_qualifier_diagnostic_release_v1(p_release_claim);
+ IF d IS NULL THEN RETURN NULL;END IF;
+ sh:=(d->>'shift_id')::uuid;own:=(d->>'owner_id')::uuid;rev:=(d->>'continuity_revision')::bigint;
+ prev:=d->>'qualifier_receipt_sha256';receipt:=d->>'diagnostic_evidence_sha256';
+ IF prev IS NULL OR receipt IS NULL OR prev=receipt THEN RETURN NULL;END IF;
+ -- Never retry a consumed event or create a sibling event for this incident.
+ IF EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+  WHERE e.owner_id=own AND e.shift_id=sh AND e.original_work_id=d->>'original_work_id'
+  AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND e.source_receipt_sha256=receipt)
+ THEN
+  SELECT e.event_id INTO fresh FROM reality_internal.final_loop_resume_events_v1 e
+   WHERE e.owner_id=own AND e.shift_id=sh AND e.original_work_id=d->>'original_work_id'
+   AND e.source_ref=d->>'source_ref' AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+   AND e.source_receipt_sha256=receipt AND e.previous_receipt_sha256=prev
+   AND e.release_continuation_claim_id=p_release_claim AND e.state='SHADOW_PENDING'
+   AND e.governed_wake_request_id IS NULL AND e.governed_wake_worker_run_id IS NULL;
+  RETURN fresh;
+ END IF;
+ INSERT INTO reality_internal.final_loop_resume_conditions_v1(shift_id,owner_id,original_work_id,source_ref,condition_kind,
+ subscribed_receipt_sha256,continuity_head_sha256,continuity_revision,next_qualified_action,unresolved_proof_gates,proposed_transition,state)
+ VALUES(sh,own,d->>'original_work_id',d->>'source_ref','QUALIFIER_DIAGNOSTIC_DEMAND',
+ prev,d->>'continuity_head_sha256',rev,'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
+ pg_catalog.jsonb_build_array('SOURCE_LINEAGE_UNVERIFIED'),'RECOVER','SUSPENDED') ON CONFLICT DO NOTHING;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
+  WHERE c.owner_id=own AND c.shift_id=sh AND c.original_work_id=d->>'original_work_id'
+  AND c.source_ref=d->>'source_ref' AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+  AND c.subscribed_receipt_sha256=prev AND c.continuity_head_sha256=d->>'continuity_head_sha256'
+  AND c.continuity_revision=rev AND c.next_qualified_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+  AND c.state='SUSPENDED') THEN RETURN NULL;END IF;
+ causal:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+  sh::text||'|'||(d->>'original_work_id')||'|'||(d->>'continuity_head_sha256')||'|'||rev::text||'|'||prev||'|'||receipt,'UTF8')),'hex');
+ INSERT INTO reality_internal.final_loop_resume_events_v1(shift_id,owner_id,original_work_id,source_ref,signal_kind,
+ source_receipt_sha256,previous_receipt_sha256,event_causality_sha256,continuity_head_sha256,continuity_revision,
+ signal_next_action,release_continuation_claim_id)
+ VALUES(sh,own,d->>'original_work_id',d->>'source_ref','QUALIFIER_DIAGNOSTIC_DEMAND',receipt,prev,causal,
+ d->>'continuity_head_sha256',rev,'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',p_release_claim)
+ ON CONFLICT DO NOTHING RETURNING event_id INTO fresh;
+ RETURN fresh;
+END $stage_diagnostic$;
+REVOKE ALL ON FUNCTION reality_internal.stage_qualifier_diagnostic_event_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_claim_qualifier_architecture_diagnostic_v1(p_shift_id uuid,p_worker_run_id uuid,p_event_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $claim_diagnostic$
+DECLARE e record; d jsonb; i reality_internal.owner_shift_continuity_incidents_v1%ROWTYPE;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'DIAGNOSTIC_CLAIM_SERVICE_ONLY';END IF;
+ SELECT ev.* INTO e FROM reality_internal.final_loop_resume_events_v1 ev
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w
+  ON w.worker_run_id=p_worker_run_id AND w.owner_id=ev.owner_id AND w.shift_id=ev.shift_id
+  AND w.release_claim_id=ev.release_continuation_claim_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+  AND 'REQUALIFY_EXISTING_CONTINUITY_SOURCE'=ANY(w.registered_capabilities)
+ JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=w.worker_run_id AND run.status='STARTED' AND run.finished_at IS NULL
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp() AND run.started_at>=l.claimed_at
+ WHERE ev.shift_id=p_shift_id AND ev.event_id=p_event_id AND ev.governed_wake_worker_run_id=p_worker_run_id
+  AND ev.state='SHADOW_PENDING' AND ev.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+  AND ev.signal_next_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+  AND ev.governed_wake_queued_at>pg_catalog.clock_timestamp()-interval '5 minutes'
+ FOR UPDATE OF ev;
+ IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','NO_CURRENT_SIGNED_SHIFT_CONTINUITY_SCOPE',
+  'model_inquiry_authorized',false,'execution_authorized',false,'installation_authorized',false,'production_changed',false);END IF;
+ d:=reality_internal.read_qualifier_diagnostic_release_v1(e.release_continuation_claim_id);
+ IF NOT coalesce(d @> pg_catalog.jsonb_build_object('owner_id',e.owner_id,'shift_id',e.shift_id,
+  'original_work_id',e.original_work_id,'source_ref',e.source_ref,'continuity_head_sha256',e.continuity_head_sha256,
+  'continuity_revision',e.continuity_revision,'qualifier_receipt_sha256',e.previous_receipt_sha256,
+  'diagnostic_evidence_sha256',e.source_receipt_sha256,'diagnostic_only',true,'execution_authorized',false),false)
+ THEN RETURN pg_catalog.jsonb_build_object('status','NO_CURRENT_SIGNED_SHIFT_CONTINUITY_SCOPE',
+  'model_inquiry_authorized',false,'execution_authorized',false,'installation_authorized',false,'production_changed',false);END IF;
+ -- Compare-and-set the EXISTING incident; the immutable evidence stays intact.
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET phase='INVESTIGATION_CLAIMED',
+  investigation_lease_id=pg_catalog.gen_random_uuid(),investigation_claimed_at=pg_catalog.clock_timestamp(),
+  investigation_attempts=investigation_attempts+1,next_investigation_at=NULL
+ WHERE incident_id=(d->>'diagnostic_incident_id')::uuid AND owner_id=e.owner_id AND shift_id=e.shift_id
+  AND evidence_sha256=e.source_receipt_sha256 AND phase IN ('DETECTED','BLOCKED_NEEDS_EVIDENCE')
+  AND investigation_attempts<3 AND (next_investigation_at IS NULL OR next_investigation_at<=pg_catalog.clock_timestamp())
+ RETURNING * INTO i;
+ IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','NO_DETECTED_SHIFT_CONTINUITY_INCIDENT',
+  'model_inquiry_authorized',false,'execution_authorized',false,'installation_authorized',false,'production_changed',false);END IF;
+ RETURN pg_catalog.jsonb_build_object('status','SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED',
+  'owner_id',i.owner_id,'shift_id',i.shift_id,'incident_id',i.incident_id,'lease_id',i.investigation_lease_id,
+  'kind',i.kind,'source_claim_id',i.source_claim_id,'source_evidence',i.source_evidence,
+  'error_summary',i.error_summary,'evidence_sha256',i.evidence_sha256,'first_detected_at',i.first_detected_at,
+  'investigation_attempt',i.investigation_attempts,'failed_source_ref',e.source_ref,
+  'previous_failure_reason',i.limitations,'failure_history',i.investigation_failure_history,
+  'diagnostic_only',true,'diagnostic_event_id',p_event_id,'diagnostic_worker_run_id',p_worker_run_id,
+  'scope','SOURCE_BACKED_SHIFT_FAILURE_INVESTIGATION_ONLY','model_inquiry_authorized',true,
+  'new_original_jobs_created',0,'execution_authorized',false,'installation_authorized',false,'production_changed',false);
+END $claim_diagnostic$;
+REVOKE ALL ON FUNCTION public.reality_claim_qualifier_architecture_diagnostic_v1(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_claim_qualifier_architecture_diagnostic_v1(uuid,uuid,uuid) TO service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.reconcile_current_qualification_proofs_v1(p_shift_id uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
