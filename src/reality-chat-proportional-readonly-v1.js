@@ -198,7 +198,7 @@ export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,originSignal=null,
  verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,
  verifiedUniverseObservations=[],operationalTimeHorizon=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
- runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false
+ runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false,onActivity=()=>{}
 }={}){
  if(typeof message!=='string'||!message.trim()||
     !UUID.test(conversationId||'')||!UUID.test(requestId||'')||
@@ -290,6 +290,7 @@ export async function generateProportionalReadOnlyReply({
   operationalTimeHorizon?.present?.obligations?.length)));
  if(operational&&(strictOperational||reconciled.disposition==='CONVERSATIONAL_CLAIMS_UNCHANGED')){
   const draft=strictOperational?result.answer:released;
+  onActivity('CHECKING_RESPONSE_EVIDENCE');
   try{
    const extraction=await extractReliabilityClaims({modelOutput:draft,worldId:worldlineId,
     snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true,
@@ -373,6 +374,7 @@ export async function generateProportionalReadOnlyReply({
   claimAssessment.claim_rows.length===0&&claimAssessment.unsupported_assertion_detected===false&&
   !claimAssessment.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED');
  if(claimAssessment&&!conversationalOnly&&typeof recordClaimAssessment==='function'){
+  onActivity('RECORDING_RESPONSE_EVIDENCE');
   try{
    const receipt=await recordClaimAssessment({answer:released,assessment:claimAssessment});
    if(receipt?.readback_verified!==true||!receipt.ledger_receipt_id)
