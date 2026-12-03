@@ -9,6 +9,7 @@ import {outputText} from './reality-riley-native-model-draft-v1.js';
 import {readFreshEmployeeInquirySource}
  from './reality-dynamic-employee-inquiry-worker-v1.js';
 import {buildObservedRecoveryContext} from './reality-evidence-driven-capability-router-v1.js';
+import {Universe} from './reality-universe-interface-v1.js';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const HASH=/^sha256:[a-f0-9]{64}$/;
 const MODEL=/^resp_[A-Za-z0-9_-]{4,160}$/;
@@ -465,6 +466,7 @@ export async function investigateOneSignedShiftContinuityIncident({
   fail('SOURCE_BOUND_INCIDENT_LEASE_UNVERIFIED');
  let stage='MODEL_PROOF_UNAVAILABLE';
  try{
+  const customerMission=await Universe.readOwnerCustomerMission({ownerId:claim.owner_id,db,env,fetchImpl});
   const roles=rolesBuilder({observedAt:new Date()}).roles;
   if(!Array.isArray(roles)||roles.length<2||roles.length>30||
    roles.some(x=>!x.function_id||!x.employee_name||
@@ -637,6 +639,7 @@ export async function investigateOneSignedShiftContinuityIncident({
      'If prior validation failed, adapt the response format to the supplied field-level '+
      'evidence, or if older evidence is coarse, check every bounded field. Do not change '+
      'the original goal, invent evidence, or weaken the validation contract. '+
+     'If an optional confirmed customer mission is available, assess the original blocker and proposed proof against it. Prefer existing connected capabilities and the smallest relevant correction. Never alter the original obligation, scope, independent proof or authority. An absent mission cannot block investigation. '+
      'Select two DISTINCT available role function IDs. '+
      'Do not generate executable SQL or claim permission to deploy. Do not '+
      'assign fixed employee names; select function IDs using the role roster. '+
@@ -680,6 +683,7 @@ export async function investigateOneSignedShiftContinuityIncident({
     {role:'user',content:[{type:'input_text',text:JSON.stringify({
      owner_shift_id:claim.shift_id,incident_id:claim.incident_id,
      kind:claim.kind,evidence_sha256:claim.evidence_sha256,
+     customer_mission:customerMission,
      source_evidence:chatReviewIncident||finalLoopIncident?claim.source_evidence:null,
      infrastructure_source_evidence:infrastructureIncident?claim.source_evidence:null,
      error_summary:claim.error_summary,

@@ -121,8 +121,10 @@ export async function readOwnerTimeHorizonEvidence({
    call(db,'reality_read_owner_employee_discovery_v1',
     {p_owner_id:ownerId}),
    env.VERCEL_ENV==='preview'&&env.REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED==='true'?
-    call(db,'reality_read_owner_universe_admission_inventory_v1',{p_owner_id:ownerId},{timeoutMs:3500}):null
+    call(db,'reality_read_owner_universe_admission_inventory_v1',{p_owner_id:ownerId},{timeoutMs:3500}):null,
+   Universe.readOwnerCustomerMission({ownerId,db,env})
   ]);
+  const customerMission=checks[4].status==='fulfilled'?checks[4].value:null;
   const past=checks[0].status==='fulfilled'?
    pastReceiptProjection(checks[0].value):null;
   const present=checks[1].status==='fulfilled'?
@@ -145,6 +147,7 @@ export async function readOwnerTimeHorizonEvidence({
    present:present||{status:'PRESENT_SHIFT_NOT_VERIFIED'},
    future:potential||{status:'FUTURE_DISCOVERY_NOT_VERIFIED'},
    universe_admission_inventory:universeAdmissionInventory,
+   customer_mission:customerMission,
    detail_status:'OPTIONAL_FINAL_LOOP_DETAILS_NOT_YET_AVAILABLE',
    approved_new_work_by_read:false,shift_started_by_read:false,
    deployment_changed_by_read:false,billing_changed_by_read:false,
@@ -182,7 +185,7 @@ export async function readOwnerTimeHorizonEvidence({
      finalLoopOwner=projectOwnerFinalLoopTimeReadback({
       ownerId,shiftId:active[0].shift_id,
       expectedPlanFingerprint:active[0].plan_fingerprint,
-      proof,independentHistory:past,now
+      proof,independentHistory:past,now,customerMission
      });
     }
    }catch{
@@ -459,7 +462,7 @@ export async function readOwnerTimeHorizonEvidence({
        'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY')){
    const operationalIntelligence=projectFinalLoopOperationalIntelligence({
     canonicalView:finalLoopOwner,parentOutcomes:finalLoopParentOutcomes,
-    recoveryGuidance:finalLoopRecoveryGuidance,
+    recoveryGuidance:finalLoopRecoveryGuidance,customerMission,
     sharedContinuityGuard:finalLoopSharedContinuityGuard.status===
      'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'?
       finalLoopSharedContinuityGuard:null
@@ -517,6 +520,7 @@ export async function readOwnerTimeHorizonEvidence({
    present:present||{status:'PRESENT_SHIFT_NOT_VERIFIED'},
    future:potential||{status:'FUTURE_DISCOVERY_NOT_VERIFIED'},
    universe_admission_inventory:universeAdmissionInventory,
+   customer_mission:customerMission,
    final_loop_owner:finalLoopOwner,
    final_loop_source_plans:finalLoopSourcePlans,
    final_loop_parent_outcomes:finalLoopParentOutcomes,

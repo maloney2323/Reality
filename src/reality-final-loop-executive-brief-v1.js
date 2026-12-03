@@ -21,7 +21,7 @@ const wrap=(status,fields={})=>Object.freeze({
  shift_completed:false,production_changed:false
 });
 export function projectRealityFinalLoopExecutiveBrief({
- timeHorizon,supervisor=null,sharedContinuityGuard=null,universeFeedback=null
+ timeHorizon,supervisor=null,sharedContinuityGuard=null,universeFeedback=null,customerMission=null
 }={}){
  if(timeHorizon?.schema!=='reality-final-loop-time-horizon-v1'||
     timeHorizon.status!=='FINAL_LOOP_TIME_HORIZONS_PROJECTED_READ_ONLY'||
@@ -37,6 +37,11 @@ export function projectRealityFinalLoopExecutiveBrief({
     !UUID.test(timeHorizon.present.shift_id||''))
   return wrap('EXECUTIVE_FINAL_LOOP_EVIDENCE_NOT_CONNECTED');
  const p=timeHorizon.present;
+ const mission=customerMission?.owner_id===p.owner_id&&
+  customerMission.status==='OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY'&&
+  customerMission.execution_authorized===false&&customerMission.goal_mutation_authorized===false&&
+  customerMission.goal_outcome_verified===false&&customerMission.mission?.user_confirmed===true?
+  customerMission.mission:null;
 
  if(sharedContinuityGuard!==null){
   const g=sharedContinuityGuard;
@@ -168,6 +173,10 @@ export function projectRealityFinalLoopExecutiveBrief({
   dependency_and_current_authority_recheck_required:true,
   candidates_are_not_dispatch_authority:true,
   universe_verified_experience:experience,
+  customer_mission:mission,
+  mission_alignment_status:mission?'REQUIRES_SOURCE_BOUND_INDEPENDENT_GOAL_OUTCOME_COMPARISON':'NO_CONFIRMED_MISSION_EVIDENCE_AVAILABLE',
+  mission_outcome_verified:false,
+  mission_can_change_dispatch_authority:false,
   past_independent_receipt_count:
    past?.status==='INDEPENDENT_PAST_VERIFIED'?
     past.independently_verified_full_loop_receipts:null,

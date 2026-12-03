@@ -4675,8 +4675,9 @@ export default async function handler(req,res){
       p_owner_id:universeReturnView.owner_id,
       p_shift_id:wakeReceipt.shift_id
      },{timeoutMs:6000});
+    const customerMission=await Universe.readOwnerCustomerMission({ownerId:universeReturnView.owner_id,db});
     const operationalIntelligence=projectFinalLoopOperationalIntelligence({
-     canonicalView:universeReturnView,
+     canonicalView:universeReturnView,customerMission,
      parentOutcomes:universeOutcomes,
      sharedContinuityGuard:universeReturnView.shared_continuity_guard
     });

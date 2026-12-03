@@ -34,10 +34,15 @@ export async function readFreshPersonalAccountMissionState({
  if(!db||db.url!==session.config.url||
    db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF)
   throw Error('ACCOUNT_MISSION_PRIVATE_PROJECT_MISMATCH');
- const scope=personalAccountMissionScope({userId:session.user_id});
+ return reconstructOwnerAccountMission({ownerId:session.user_id,db,createPersistence});
+}
+
+// Reuse the same owner-account Continuity reconstruction from verified server scope.
+async function reconstructOwnerAccountMission({ownerId,db,createPersistence}){
+ const scope=personalAccountMissionScope({userId:ownerId});
  const spine=createContinuitySpine({
   continuityRootId:scope.root,worldlineId:scope.worldline,
-  subjectId:session.user_id
+  subjectId:ownerId
  });
  const events=await createPersistence({...db}).reconstruct({
   continuityRootId:spine.continuity_root_id,
@@ -45,11 +50,11 @@ export async function readFreshPersonalAccountMissionState({
  });
  const state=projectAuthoritativeUserGoals({
   continuityHistory:events,continuityRootId:spine.continuity_root_id,
-  worldId:scope.world,principalId:session.user_id
+  worldId:scope.world,principalId:ownerId
  });
  return Object.freeze({
   version:'reality-account-primary-business-mission-v1',
-  principal_id:session.user_id,scope,state,
+  principal_id:ownerId,scope,state,
   readback_at:new Date().toISOString(),
   source:'OWNER_ACCOUNT_SCOPED_SIGNED_CONTINUITY',
   execution_authorized:false,
@@ -57,6 +62,51 @@ export async function readFreshPersonalAccountMissionState({
  });
 }
 
+
+// Server-only read: caller must already have an authenticated owner or exact signed claim.
+export async function readScopedOwnerMissionEvidence({ownerId,db,env=process.env,fetchImpl=fetch}={}){
+ if(!validUuid(ownerId)||env.VERCEL_ENV!=='preview'||
+    env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true'||
+    !db?.strictSecrets||!db.secretKey||typeof fetchImpl!=='function')return null;
+ try{
+  const expected=resolveReliabilityBenchmarkDb(env);
+  if(!expected||expected.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
+     expected.project!==db.project||expected.url!==db.url)return null;
+  const deadline=AbortSignal.timeout(1200);
+  return await reconstructOwnerAccountMission({ownerId,db:expected,
+   createPersistence:config=>createUniversePostgresPersistence({...config,
+    fetchImpl:(url,options={})=>fetchImpl(url,{...options,signal:options.signal?
+      AbortSignal.any([deadline,options.signal]):deadline})})});
+ }catch{return null;}
+}
+
+export function projectScopedOwnerMission({ownerId,readback}={}){
+ const absent=status=>Object.freeze({status,owner_id:ownerId||null,mission:null,
+  execution_authorized:false,goal_mutation_authorized:false,goal_outcome_verified:false});
+ if(!validUuid(ownerId)||readback?.version!=='reality-account-primary-business-mission-v1'||
+    readback.principal_id!==ownerId||readback.source!=='OWNER_ACCOUNT_SCOPED_SIGNED_CONTINUITY'||
+    readback.scope?.root!==personalAccountMissionScope({userId:ownerId}).root||
+    readback.execution_authorized!==false||readback.external_actions_authorized!==false||
+    readback.state?.principal_id!==ownerId||readback.state.world_id!==readback.scope.root||
+    readback.state.assistant_can_mutate_goals!==false||
+    !Number.isSafeInteger(readback.state.transition_count)||readback.state.transition_count<0)
+  return absent('CUSTOMER_MISSION_UNAVAILABLE_NOT_ABSENCE');
+ const s=readback.state,g=s.active_goal;
+ if(g===null&&s.active_goal_id===null)
+  return absent(s.transition_count===0?'NO_EXPLICIT_ACCOUNT_MISSION_RECORDED':'NO_ACTIVE_CONFIRMED_ACCOUNT_MISSION');
+ if(g?.goal_id!==s.active_goal_id||g.user_confirmed!==true||g.status!=='ACTIVE'||
+    g.external_execution_authorized!==false||
+    typeof g.title!=='string'||!g.title.trim()||g.title.length>700||
+    !/^supabase:reality_chat_messages:[0-9a-f-]{36}$/i.test(g.source_user_message_ref||'')||
+    !Array.isArray(s.recent_transition_receipts)||!s.recent_transition_receipts.some(r=>r.event_id===g.last_transition_receipt_id&&
+      r.goal_id===g.goal_id&&r.principal_id===ownerId&&r.confirmed_by_user===true&&
+      r.external_execution_authorized===false))
+  return absent('CUSTOMER_MISSION_UNAVAILABLE_NOT_ABSENCE');
+ return Object.freeze({status:'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY',owner_id:ownerId,
+  mission:Object.freeze({goal_id:g.goal_id,title:g.title,source_ref:g.source_user_message_ref,
+   goal_revision:s.transition_count,goal_transition_receipt_id:g.last_transition_receipt_id,user_confirmed:true}),
+  execution_authorized:false,goal_mutation_authorized:false,goal_outcome_verified:false});
+}
 
 export function personalGoalScope({userId,conversationId}={}){
  if(!validUuid(userId)||!validUuid(conversationId))

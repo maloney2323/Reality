@@ -70,3 +70,27 @@ test('Chat restores saved permanent mission across logins and never silently sav
  assert.match(html,/Past, Present, and Future/);
  assert.doesNotMatch(html,/autoConfirmPermanentMission|confirmMissionAtStartup/);
 });
+
+test('optional mission preserves owner scope and revision without granting authority',async()=>{
+ const {projectScopedOwnerMission}=await import('../src/reality-personal-goal-readback-v0.1.js');
+ const scope=personalAccountMissionScope({userId:a});
+ const g={goal_id:'user-goal:'+'c'.repeat(32),title:'Finish the existing architecture.',
+  user_confirmed:true,status:'ACTIVE',external_execution_authorized:false,
+  source_user_message_ref:'supabase:reality_chat_messages:'+chat1,last_transition_receipt_id:'receipt-1'};
+ const r={version:'reality-account-primary-business-mission-v1',principal_id:a,scope,
+  source:'OWNER_ACCOUNT_SCOPED_SIGNED_CONTINUITY',execution_authorized:false,external_actions_authorized:false,
+  state:{principal_id:a,world_id:scope.root,assistant_can_mutate_goals:false,transition_count:1,
+   active_goal:g,active_goal_id:g.goal_id,recent_transition_receipts:[{event_id:'receipt-1',goal_id:g.goal_id,
+    principal_id:a,confirmed_by_user:true,external_execution_authorized:false}]}};
+ const ctx=projectScopedOwnerMission({ownerId:a,readback:r});
+ assert.equal(ctx.status,'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY');
+ assert.equal(ctx.mission.goal_revision,1);
+ assert.equal(ctx.mission.title,g.title);
+ assert.equal(ctx.execution_authorized,false);
+ assert.equal(ctx.goal_outcome_verified,false);
+ assert.equal(projectScopedOwnerMission({ownerId:b,readback:r}).mission,null);
+ assert.equal(projectScopedOwnerMission({ownerId:a,readback:{...r,execution_authorized:true}}).mission,null);
+ assert.equal(projectScopedOwnerMission({ownerId:a,readback:null}).status,'CUSTOMER_MISSION_UNAVAILABLE_NOT_ABSENCE');
+ assert.equal(projectScopedOwnerMission({ownerId:a,readback:{...r,state:{...r.state,
+  active_goal:null,active_goal_id:null,transition_count:0}}}).status,'NO_EXPLICIT_ACCOUNT_MISSION_RECORDED');
+});

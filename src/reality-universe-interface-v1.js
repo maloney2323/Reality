@@ -9,6 +9,7 @@ import {readSignedOwnerRegisteredCapabilities} from './reality-general-preview-c
 import {buildRealityCapabilityOperatingContext} from './reality-capability-operating-context-v1.js';
 import {orderContinuityHistory} from './reality-continuous-reliability-v0.1.js';
 import {projectAuthoritativeUserGoals} from './reality-authoritative-user-goal-ledger-v0.1.js';
+import {readScopedOwnerMissionEvidence,projectScopedOwnerMission} from './reality-personal-goal-readback-v0.1.js';
 import {buildUserGoalContinuityState,recoverPriorUserGoalState,projectProvisionalGoalLifecycle} from './reality-user-goal-continuity-state-v0.1.js';
 import {projectGoalStateContract} from './reality-goal-authority-contracts-v0.1.js';
 import {buildGovernedChatSignal,buildAuthenticatedChatOrigin,assertAuthenticatedChatOrigin,inspectSignalIntegrity,inspectFinalChatSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
@@ -139,6 +140,10 @@ export function createUniverseInterface({rootId,worldlineId,worldId}={}){
 // A bounded employee context is derived from the existing authenticated owner
 // time readback. Never pass another employee's work, a whole owner's memory,
 // authority receipts or unverified learning to a role-specific model.
+async function readOwnerCustomerMission({ownerId,db,env=process.env,fetchImpl=fetch}={}){
+ const readback=await readScopedOwnerMissionEvidence({ownerId,db,env,fetchImpl});
+ return projectScopedOwnerMission({ownerId,readback});
+}
 function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
  const absent=()=>freeze({status:'SOURCE_EXPERIENCE_UNAVAILABLE',verified_source_experiences:freeze([]),
   execution_authorized:false,capability_improvement_measured:false});
@@ -156,13 +161,13 @@ function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
  // Both the owner and signed worker receive one result from the same evidence.
  // No independent provider call, storage, dispatch or authority is introduced.
 function projectFinalLoopOperationalIntelligence({canonicalView,parentOutcomes,
- recoveryGuidance=null,sharedContinuityGuard=null}={}){
+ recoveryGuidance=null,sharedContinuityGuard=null,customerMission=null}={}){
  const feedback=projectFinalLoopUniverseFeedback({canonicalView,parentOutcomes,
   recoveryGuidance,sharedContinuityGuard});
  const executive=feedback.status==='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
   feedback.shared_continuity_guard_crosschecked===true?
   projectRealityFinalLoopExecutiveBrief({timeHorizon:canonicalView.time_horizon,
-   sharedContinuityGuard,universeFeedback:feedback}):null;
+   sharedContinuityGuard,universeFeedback:feedback,customerMission}):null;
  return freeze({feedback,executive});
 }
  // Distribute only the already authenticated owner/shift feedback. When a
@@ -318,6 +323,7 @@ function projectOwnerConversationContext({projection,conversationGoal,shift,hand
  });
 }
 export const Universe=freeze({
+ readOwnerCustomerMission,projectScopedOwnerMission,
  // The gateway receives Reality's foundation-owned capability description;
  // this does not prove runtime readiness or grant operational authority.
  modelCapabilityContext:buildRealityCapabilityOperatingContext,

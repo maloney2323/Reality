@@ -22,7 +22,7 @@ const blocked=(status)=>Object.freeze({
 });
 export function projectOwnerFinalLoopTimeReadback({
  ownerId,shiftId,expectedPlanFingerprint,proof,
- independentHistory=null,now=Date.now()
+ independentHistory=null,now=Date.now(),customerMission=null
 }={}){
  if(!UUID.test(ownerId||'')||!UUID.test(shiftId||'')||
   !HASH.test(expectedPlanFingerprint||'')||
@@ -88,7 +88,7 @@ export function projectOwnerFinalLoopTimeReadback({
   },independentHistory
  });
  const executive=projectRealityFinalLoopExecutiveBrief({
-  timeHorizon
+  timeHorizon,customerMission
  });
  const handoff=verifyFinalLoopCanonicalContinuityHandoff({
   proof,expectedOwnerId:ownerId,expectedShiftId:shiftId,
