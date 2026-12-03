@@ -28,6 +28,55 @@ const result=(res,code,status,extra={})=>res.status(code).json({
  status,...extra,production_changed:false,original_job_completed:false,
  owner_approval_granted_by_controller:false,new_shift_started:false
 });
+// Return an exact, reviewable authority gap from already-qualified evidence.
+ // The escalation is advisory: neither a model nor a service operator can
+ // convert it into an owner grant. Do not confuse a provider identity digest
+ // with an independently hashed artifact or a Continuity root with an Origin ID.
+export function describeQualifiedReleaseAuthorityGap({qualification,packet,direction}={}){
+ const c=qualification?.candidate,s=c?.runtime_scope,ci=qualification?.ci;
+ if(qualification?.status!=='QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY'||
+  qualification.read_only!==true||qualification.production_changed!==false||
+  c?.preview_only!==true||c?.production_changed!==false||
+  s?.target_environment!=='CANONICAL_BENCHMARK_PREVIEW'||
+  !UUID.test(s.owner_id||'')||!UUID.test(s.shift_id||'')||
+  !SHA.test(c.sha||'')||s.release_sha!==c.sha||s.shift_id!==c.shift_id||
+  s.capability_key!==c.capability_key||s.scheduled_alias!==c.scheduled_alias||
+  s.child_execution_enabled!==false||s.parent_delivery_enabled!==false||
+  s.production_changed!==false||
+  ci?.status!=='INDEPENDENT_FROZEN_CI_PASSED'||ci.release_sha!==c.sha||
+  ci.independently_verified!==true||ci.test_source_pinned!==true||
+  !Number.isSafeInteger(ci.run_id)||ci.run_id<1||
+  !HASH.test(qualification.provider_release_proof_sha256||'')||
+  !HASH.test(qualification.independent_isolation_proof_sha256||'')||
+  packet?.status!=='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'||
+  packet.owner_id!==s.owner_id||packet.shift_id!==s.shift_id||
+  packet.release_sha!==c.sha||packet.capability_key!==c.capability_key||
+  !UUID.test(packet.request_id||'')||!HASH.test(packet.proposal_fingerprint||'')||
+  packet.owner_approval_granted!==false||packet.release_changed!==false)return null;
+ const diagnostic=s.diagnostic_only===true&&c.capability_key==='REQUALIFY_EXISTING_CONTINUITY_SOURCE';
+ const origin=direction?.origin_packet_id??null;
+ return Object.freeze({
+  status:'QUALIFIED_RELEASE_AUTHORITY_GAP',
+  source_ref:s.source_ref,original_work_id:s.original_work_id??null,
+  origin_packet_id:origin,origin_identity_verified:false,
+  continuity_root_id:s.continuity_root_id,continuity_revision:s.continuity_revision,
+  boundary:diagnostic?'BENCHMARK_ACTIVATION_DELEGATION_NOT_ESTABLISHED':'ADDITIONAL_OPERATIONAL_AUTHORITY_REQUIRED',
+  qualification_evidence:Object.freeze({release_sha:c.sha,independent_ci_run_id:ci.run_id,
+   qualifier_receipt_sha256:s.qualifier_receipt_sha256??null,
+   provider_release_proof_sha256:qualification.provider_release_proof_sha256,
+   independent_isolation_proof_sha256:qualification.independent_isolation_proof_sha256}),
+  exact_existing_packet:Object.freeze({request_id:packet.request_id,proposal_fingerprint:packet.proposal_fingerprint}),
+  requested_warrant_delta:Object.freeze({target_environment:'CANONICAL_BENCHMARK_PREVIEW',
+   shift_id:s.shift_id,owner_id:s.owner_id,source_ref:s.source_ref,
+   capability_key:c.capability_key,release_sha:c.sha,scheduled_alias:c.scheduled_alias,
+   diagnostic_only:diagnostic,one_use:true,activation_window_seconds:60,
+   artifact_sha256_required:true,rollback_rights_required:true,
+   additional_authority_requires_authenticated_owner:true,
+   production_permitted:false,child_execution_permitted:false,parent_delivery_permitted:false}),
+  owner_approval_granted:false,activation_authorized:false,release_switch_attempted:false,
+  continuity_persisted:false,original_job_completed:false,production_changed:false
+ });
+}
 // Separate authenticated-owner channel. Never accept owner identity, target,
  // provider credential or authority from a browser or the model.
 export function validOwnerReleaseIntent(req){
@@ -194,6 +243,7 @@ export default async function handler(req,res){
    });
    if(!ownerApprove)return result(res,409,packet.status,{
     release_preparation:packet,release_switch_attempted:false,
+    authority_gap:describeQualifiedReleaseAuthorityGap({qualification:proof,packet,direction}),
     next_governed_action:packet.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?
      'PRESENT_EXACT_OWNER_RELEASE_PACKET':
      'RECONCILE_EXISTING_RELEASE_PACKET_WITHOUT_REPLAY'
