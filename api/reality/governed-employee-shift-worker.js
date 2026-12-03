@@ -506,15 +506,39 @@ export default async function handler(req,res){
   // never entered for an evidence-only event.
   if(claimedEvidenceCapability){
    const mode=claimedEvidenceCapability;
+   const diagnosticMode=mode.key==='REQUALIFY_EXISTING_CONTINUITY_SOURCE';
+   const releaseCapability=diagnosticMode?mode.key:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
    workerStage=mode.releaseStage;
-   if(!canonicalEventRuntime||governedWakeScope?.kind!=='RESUME'||
+   if(!canonicalEventRuntime||governedWakeScope?.kind!==(diagnosticMode?'DIAGNOSTIC':'RESUME')||
       wakeReceipt.status!=='SHIFT_WORKER_PULSE_DURABLY_RECORDED'||
       process.env.REALITY_SIGNED_WORKER_RELEASE_ATTESTATION_ENABLED!=='true'||
-      process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'||
+      process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==releaseCapability||
       process.env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true'||
       process.env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true')
     throw Error(mode.fenceError);
    const evidenceHandlers=new Map([
+    ['REQUALIFY_EXISTING_CONTINUITY_SOURCE',async()=>{
+     workerStage='EXACT_QUALIFIER_DIAGNOSTIC_INVESTIGATION';
+     const investigation=await investigateOneSignedShiftContinuityIncident({
+      db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
+      diagnosticEvent:claimedEvidenceReceipt,fetchImpl:fetch});
+     let observation={status:'DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED',execution_authorized:false};
+     if(investigation?.status==='SHIFT_CONTINUITY_INVESTIGATION_RECORDED'&&
+      investigation.incident_id===claimedEvidenceReceipt.diagnostic_incident_id){
+      observation=await shiftRpc(db,'reality_observe_qualifier_architecture_diagnostic_v1',{
+       p_shift_id:wakeReceipt.shift_id,p_event_id:governedWakeScope.event_id,p_worker_run_id:actualWorkerRunId,
+       p_incident_id:investigation.incident_id,p_receipt_sha256:investigation.investigation_receipt_sha256});
+     }
+     const verified=observation?.status==='DIAGNOSTIC_INVESTIGATION_RECEIPT_READ_BACK_ORIGINAL_OPEN'&&
+      observation.event_id===governedWakeScope.event_id&&observation.worker_run_id===actualWorkerRunId&&
+      observation.incident_id===investigation.incident_id&&
+      observation.investigation_receipt_sha256===investigation.investigation_receipt_sha256&&
+      observation.independent_root_cause_verified===false&&observation.independent_review_required===true&&
+      observation.execution_authorized===false&&observation.installation_authorized===false&&
+      observation.replay_authorized===false&&observation.original_job_completed===false&&observation.production_changed===false;
+     const status=verified?'DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED':'DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED';
+     return {safeResult:status,body:{status,diagnostic_only:true,investigation,observation}};
+    }],
     ['RETURN_VERIFIED_INVOCATION_OBSERVATIONS_NO_REPLAY',async()=>{
      workerStage='LEDGER_RETURN_EXACT_CONTEXT';
      const scope=claimedEvidenceReceipt;
@@ -654,8 +678,8 @@ export default async function handler(req,res){
     p_worker_run_id:actualWorkerRunId,p_owner_id:governedWakeScope.owner_id,
     p_shift_id:wakeReceipt.shift_id,p_release_sha:governedWakeScope.release_sha,
     p_release_ref:process.env.VERCEL_GIT_COMMIT_REF,
-    p_registered_capabilities:['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM',mode.key],
-    p_wake_claim_id:governedWakeClaimId,p_capability_key:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'});
+    p_registered_capabilities:[...new Set([releaseCapability,mode.key])],
+    p_wake_claim_id:governedWakeClaimId,p_capability_key:releaseCapability});
    if(witness?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||
       witness.worker_run_id!==actualWorkerRunId||witness.shift_id!==wakeReceipt.shift_id||
       witness.release_sha!==governedWakeScope.release_sha||witness.original_job_completed!==false||
