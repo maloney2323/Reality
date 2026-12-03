@@ -7975,6 +7975,42 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
   localStorage.setItem('reality.private.chat.conversation.v1',crypto.randomUUID());
   el('privateTranscript').replaceChildren();await loadConversations();void wcLoadCompletionReports();status('New conversation ready.');
  };
+ // Receive real server activity on the same response, never an additional POST.
+ async function readRealityChatResponse(response,conversationId,requestId){
+  if(!String(response.headers.get('content-type')||'').includes('application/x-ndjson'))
+   return response.json().catch(()=>null);
+  if(!response.body)throw Error('CHAT_RESPONSE_STREAM_UNAVAILABLE');
+  const reader=response.body.getReader(),decoder=new TextDecoder();
+  let buffer='',total=0,result=null;
+  function readLine(line){
+   if(!line.trim())return;
+   let event;try{event=JSON.parse(line)}catch{throw Error('CHAT_RESPONSE_STREAM_INVALID')}
+   if(event?.conversation_id!==conversationId||event?.request_id!==requestId||result)
+    throw Error('CHAT_RESPONSE_STREAM_SCOPE_INVALID');
+   if(event.type==='activity'){
+    window.dispatchEvent(new CustomEvent('reality:chat-activity',{detail:event}));
+   }else if(event.type==='result'&&event.body&&typeof event.body.ok==='boolean'){
+    result=event.body;
+   }else throw Error('CHAT_RESPONSE_STREAM_INVALID');
+  }
+  try{
+   while(true){
+    const {done,value}=await reader.read();
+    if(done)break;
+    total+=value.byteLength;
+    if(total>2*1024*1024)throw Error('CHAT_RESPONSE_STREAM_OVERSIZED');
+    buffer+=decoder.decode(value,{stream:true});
+    let next;
+    while((next=buffer.indexOf('\n'))>=0){
+     readLine(buffer.slice(0,next));buffer=buffer.slice(next+1);
+    }
+   }
+   buffer+=decoder.decode();
+   if(buffer.trim())readLine(buffer);
+   if(!result)throw Error('CHAT_RESPONSE_STREAM_INTERRUPTED');
+   return result;
+  }finally{reader.releaseLock()}
+ }
  let privateChatSending=false;
  el('privateSend').onclick=async()=>{
   // A disabled control is not enough to prevent a second Enter/click event
@@ -8100,10 +8136,10 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
    status('Your message is saved in Reality. Preparing the conversation answer.');
    const r=await fetch('/api/reality/personal-chat',{method:'POST',
     credentials:'same-origin',signal:AbortSignal.timeout(95000),
-    headers:{'content-type':'application/json'},
+    headers:{'content-type':'application/json',accept:goalCommand?'application/json':'application/x-ndjson'},
     body:JSON.stringify({conversation_id:sentConversation,request_id:sentRequest,
       message:value,...(goalCommand?{goal_command:goalCommand}:{})})});
-   const data=await r.json().catch(()=>null);
+   const data=await readRealityChatResponse(r,sentConversation,sentRequest);
    if(typeof data?.stage==='string'&&/^[A-Z][A-Z0-9_]{3,80}$/.test(data.stage))
     responseFailureStage=data.stage;
    if(!r.ok||data?.ok!==true){
@@ -8141,7 +8177,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
     // Do not reload history here: the temporary answer is intentionally not
     // persisted, and a reload would silently erase it. The original user turn
     // remains saved and is eligible for the existing exact-ID recovery control.
-    status('Reality answered, but its goal-state provider could not verify a saved reply. This is temporary advice, not an approval or work receipt. Use Retry this saved reply under the original message after recovery.');
+    status('Reality answered, but its goal-state provider could not verify a saved reply. This is temporary advice, not an approval or work receipt. Check for an existing saved answer under the original message.');
     return;
    }
    void Promise.allSettled([loadSaved(),loadConversations()]).then(results=>{
