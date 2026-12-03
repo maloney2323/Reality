@@ -24,7 +24,7 @@ export function requiresSourceRenderedOperationalReply(message){
  const actualEffect=/\b(?:now (?:execute|install|deploy|publish|approve|run)|(?:execute|install|deploy|publish|approve|run) (?:it|the (?:worker|shift|release)) now|(?:verify|show|report) (?:the )?(?:actual|current|verified) (?:status|receipt|outcome|completion))\b/i.test(t);
  // Presentation only: an explicit no-effects assessment may discuss
  // operations without becoming a demand for an execution status report.
- const assessment=/^\s*(?:reality[, :]+\s*)?(?:please\s+)?(?:(?:conduct|perform|provide|give|produce|prepare|return)\s+(?:a |an |your )?(?:comprehensive\s+|evidence-grounded\s+|read-only\s+)*(?:self-assessment|assessment|analysis|review|audit|evaluation)|(?:assess|analy[sz]e|evaluate|explain|compare)\b)/i.test(t);
+ const assessment=/^\s*(?:reality[, :]+\s*)?(?:please\s+)?(?:(?:conduct|perform|provide|give|produce|prepare|return)\s+(?:a |an |your )?(?:(?:comprehensive|evidence-grounded|read-only)(?:,\s*|\s+))*(?:self-assessment|assessment|analysis|review|audit|evaluation)|(?:assess|analy[sz]e|evaluate|explain|compare)\b)/i.test(t);
  const noEffects=/\b(?:do not|don't|must not|never)\s+(?:implement|modify|change|execute|deploy|install|initiate|perform)\b/i.test(t);
  // Positive imperative clauses remain mixed requests. No presentation
  // decision can supply or enlarge actual execution authority.
