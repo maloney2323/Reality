@@ -284,6 +284,7 @@ test('qualified authority gap preserves exact evidence and never authorizes acti
  const s=readFileSync(new URL('../api/reality/governed-worker-release-control-plane.js',import.meta.url),'utf8');
  assert.match(s,/await adapters\.deriveBenchmarkActivation\(packet\)/);
  assert.match(s,/await delegateDiagnosticActivation\(session,packet\)/);
+ assert.match(s,/AUTHORIZE_DIAGNOSTIC_BENCHMARK_ACTIVATION_UNTIL_WARRANT_COMPLETE/);
  assert.match(s,/OWNER_STANDING_BENCHMARK_DELEGATION/);
  const sql=readFileSync(new URL('../sql/reality-governed-benchmark-activation-delegation-v1.sql',import.meta.url),'utf8');
  assert.match(sql,/auth\.uid\(\)/);

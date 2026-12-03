@@ -38,7 +38,7 @@
  const check=node('button','reality-final-loop-child-refresh','Check release qualification');
  const approve=node('button','reality-final-loop-child-approve','Approve exact Preview release');
  check.type=approve.type='button';approve.hidden=true;approve.disabled=true;
- const delegate=node('button','reality-final-loop-child-approve','Authorize qualified diagnostic activation for 8 hours');
+ const delegate=node('button','reality-final-loop-child-approve','Authorize qualified diagnostic activation until warrant completion');
  delegate.type='button';delegate.hidden=true;delegate.disabled=true;
  const message=node('p','reality-final-loop-child-message','');
  message.setAttribute('role','status');message.setAttribute('aria-live','polite');
@@ -125,7 +125,7 @@
     packet=p;approve.hidden=false;approve.disabled=false;
     if(p.runtime_scope.diagnostic_only===true&&p.runtime_scope.activation_artifact?.artifact_sha256){
      delegate.hidden=false;delegate.disabled=false;
-     limits.textContent+=' Optional standing grant: qualified diagnostic Preview activation only, for this existing maintenance shift, for at most 8 hours. No production, schema installation or business execution.';
+     limits.textContent+=' Optional standing grant: qualified diagnostic Preview activation for this exact original and existing maintenance warrant until its completion, earlier revocation or its authorized end. Each release still requires independent qualification and a fresh one-use activation claim. No production, schema installation or business execution.';
     }
     message.textContent='Independently qualified. Your exact approval is required. Nothing has been activated.';
    }else{

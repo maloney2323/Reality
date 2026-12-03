@@ -107,7 +107,7 @@ async function delegateDiagnosticActivation(session,packet){
   method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000),
   headers:{apikey:session.config.key,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json',Accept:'application/json'},
   body:JSON.stringify({p_shift_id:packet.shift_id,p_request_id:packet.request_id,
-   p_proposal_fingerprint:packet.proposal_fingerprint,p_intent:'AUTHORIZE_DIAGNOSTIC_BENCHMARK_ACTIVATION_8H'})
+   p_proposal_fingerprint:packet.proposal_fingerprint,p_intent:'AUTHORIZE_DIAGNOSTIC_BENCHMARK_ACTIVATION_UNTIL_WARRANT_COMPLETE'})
  });
  if(!response.ok)throw Error('OWNER_BENCHMARK_DELEGATION_RESPONSE_UNVERIFIED');
  return response.json();
