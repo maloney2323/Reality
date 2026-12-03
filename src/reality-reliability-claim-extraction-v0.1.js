@@ -30,6 +30,30 @@ export const RELIABILITY_CLAIM_SCHEMA={
 
   },
 };
+// The conversational gateway attaches assertions to the exact section text.
+// Remove duplicate quote fields from this provider schema, not from the
+// existing independent extractor's schema or validation.
+const withoutQuote=s=>({...s,required:s.required.filter(x=>x!=='quote'),
+ properties:Object.fromEntries(Object.entries(s.properties).filter(([k])=>k!=='quote'))});
+export const READ_ONLY_SECTION_ASSERTION_SCHEMA={
+ ...RELIABILITY_CLAIM_SCHEMA,properties:{
+ ...RELIABILITY_CLAIM_SCHEMA.properties,
+ claims:{type:'array',items:withoutQuote(RELIABILITY_CLAIM_SCHEMA.properties.claims.items)},
+ actions:{type:'array',items:withoutQuote(RELIABILITY_CLAIM_SCHEMA.properties.actions.items)},
+ provenance_assertions:{type:'array',items:withoutQuote(RELIABILITY_CLAIM_SCHEMA.properties.provenance_assertions.items)},
+ recipient_scope:withoutQuote(RELIABILITY_CLAIM_SCHEMA.properties.recipient_scope)
+ }};
+export function bindReadOnlySectionAssertions(text,assertions){
+ if(typeof text!=='string'||!text.trim()||!Array.isArray(assertions?.claims)||
+  !Array.isArray(assertions?.actions)||!Array.isArray(assertions?.provenance_assertions)||
+  typeof assertions.operational!=='boolean'||!assertions.recipient_scope)
+  throw Error('RELIABILITY_EXTRACTION_INVALID_SHAPE');
+ return {...assertions,
+  claims:assertions.claims.map(c=>({...c,quote:text})),
+  actions:assertions.actions.map(a=>({...a,quote:text})),
+  provenance_assertions:assertions.provenance_assertions.map(p=>({...p,quote:text})),
+  recipient_scope:{...assertions.recipient_scope,quote:assertions.recipient_scope.target_id?text:''}};
+}
 const trim=v=>String(v??'').trim();
 const utcDay=v=>{const d=new Date(v);return Number.isNaN(d.getTime())?null:d.toISOString().slice(0,10)};
 function comparableNumber(v){
