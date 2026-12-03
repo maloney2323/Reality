@@ -49,6 +49,10 @@ export function qualifiedWorkerRuntime(candidate,env){
   (s.capability_key==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'?(validSourceAdmissionScope(s)&&s.independent_admission_ci_verified===true&&
    Number.isSafeInteger(s.admission_ci_run_id)&&s.admission_ci_run_id>0&&s.admission_ci_run_id!==s.gateway_ci_run_id):(HASH.test(s.qualifier_receipt_sha256||'')&&/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')))&&/^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(s.source_ref||'')&&
   ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(s.capability_key)&&
+  (s.diagnostic_only!==true||(s.capability_key==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
+   UUID.test(s.diagnostic_incident_id||'')&&HASH.test(s.diagnostic_evidence_sha256||'')&&
+   s.independent_diagnostic_ci_verified===true&&Number.isSafeInteger(s.diagnostic_ci_run_id)&&
+   s.diagnostic_ci_run_id>0&&s.diagnostic_ci_run_id!==s.gateway_ci_run_id))&&
   (s.capability_key!=='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'||(
    /^dpl_[A-Za-z0-9_-]{8,75}$/.test(s.isolated_deployment_id||'')&&s.isolated_deployment_id!==s.target_deployment_id&&
    /^[-a-z0-9]+\.vercel\.app$/.test(s.isolated_transport_host||'')&&HASH.test(s.independent_transport_proof_sha256||'')&&
