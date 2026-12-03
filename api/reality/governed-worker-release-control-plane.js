@@ -285,10 +285,14 @@ export default async function handler(req,res){
     if(grant?.status!=='OWNER_BENCHMARK_ACTIVATION_DELEGATION_ACTIVE'||grant.owner_id!==session.user_id||
        grant.shift_id!==packet.shift_id||grant.production_permitted!==false)
      return result(res,409,'BENCHMARK_DELEGATION_READBACK_UNVERIFIED',{release_switch_attempted:false});
-    const derived=await adapters.deriveBenchmarkActivation(packet);
-    if(derived?.status!=='EXACT_BENCHMARK_DELEGATED_RELEASE_APPROVED')
-     return result(res,409,derived?.status??'DELEGATED_ACTIVATION_NOT_AUTHORIZED',{release_switch_attempted:false});
-    approved={...derived,status:'EXACT_PREVIEW_RELEASE_OWNER_APPROVED'};
+    // The standing grant's durable event queues the existing independent
+    // controller. Do not race the queued one-use activation in this request.
+    if(grant.activation_dispatch?.state==='QUEUED')
+     return result(res,200,'DELEGATED_ACTIVATION_QUEUED_AWAITING_INDEPENDENT_READBACK',{
+      release_switch_attempted:false,activation_dispatch:grant.activation_dispatch,
+      signed_worker_new_release_observed:false});
+    return result(res,409,'DELEGATED_ACTIVATION_GRANT_RECORDED_DISPATCH_UNVERIFIED',{
+     release_switch_attempted:false,activation_dispatch:grant.activation_dispatch??null});
    }else{
     approved=await approveOwnerPacket(session,packet,sourceAdmissionApproval);
    }

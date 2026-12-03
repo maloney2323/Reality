@@ -364,3 +364,5 @@ jobs:
           PGDATABASE=reality_large_parent_admission_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-qualified-large-parent-admission-v1.sql
           createdb reality_qualifier_diagnostic_demand_smoke
           PGDATABASE=reality_qualifier_diagnostic_demand_smoke node test/reality-qualifier-diagnostic-demand-v1.mjs
+          createdb reality_qualified_activation_event_smoke
+          PGDATABASE=reality_qualified_activation_event_smoke node test/reality-governed-benchmark-activation-event-connection-v1.mjs
