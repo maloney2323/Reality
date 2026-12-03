@@ -28,6 +28,14 @@ BEGIN
  AND NOT runtime_scope ? 'additional_source_authority'
  FOR UPDATE;
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('state','NO_CURRENT_UNDISPATCHED_QUALIFIED_PACKET');END IF;
+ -- Serialise competing release events for the same stable alias. A prior
+ -- unresolved provider delivery must be reconciled, not overtaken.
+ IF NOT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('reality:qualified-activation:'||a.scheduled_alias,0))
+ OR EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 prior
+  WHERE prior.scheduled_alias=a.scheduled_alias AND prior.request_id<>a.request_id
+   AND prior.activation_dispatch->>'state' IN ('CLAIMED_FOR_QUEUE','QUEUED','QUEUE_OUTCOME_UNVERIFIED_NO_REPLAY')
+   AND prior.provider_alias_observed_at IS NULL)
+ THEN RETURN pg_catalog.jsonb_build_object('state','EARLIER_ACTIVATION_DELIVERY_RECONCILIATION_REQUIRED');END IF;
  SELECT x.* INTO w FROM reality_internal.governed_employee_completion_warrants_v1 x
  JOIN reality_internal.governed_employee_shifts_v1 s ON s.shift_id=x.shift_id AND s.owner_id=x.owner_id AND s.plan_fingerprint=x.plan_fingerprint
  WHERE x.shift_id=a.shift_id AND x.owner_id=a.owner_id AND x.state='ACTIVE'
