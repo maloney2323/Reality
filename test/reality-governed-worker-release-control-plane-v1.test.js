@@ -218,6 +218,11 @@ test('canonical admission binds the actual provider deployment, never an old pin
  }
  const review={...base,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'};
  assert.equal(resolveCanonicalReleaseDeployment(review).REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,base.VERCEL_DEPLOYMENT_ID);
+ const diagnostic={...base,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'};
+ assert.equal(resolveCanonicalReleaseDeployment(diagnostic).REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,base.VERCEL_DEPLOYMENT_ID);
+ for(const bad of [{VERCEL_ENV:'production'},{REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'ISOLATED_PREVIEW'}]){
+  const input={...diagnostic,...bad};assert.equal(resolveCanonicalReleaseDeployment(input),input);
+ }
 });
 
 

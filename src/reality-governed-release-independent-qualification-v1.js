@@ -188,12 +188,12 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    // A historical migration workflow is not the exact runtime contract.
    // Only the existing read-only review capability may proceed to live
    // independent qualification; the provider's failure remains recorded.
-   (canonical&&(reviewTransport||admission)&&b.status==='MIGRATIONS_FAILED')));
+   (canonical&&(reviewTransport||admission||diagnostic)&&b.status==='MIGRATIONS_FAILED')));
  if(exact.length!==1)
   return safe('ISOLATED_SUPABASE_DEVELOPMENT_BRANCH_NOT_VERIFIED',identityFailure('SUPABASE_BRANCH_READ',branches,['branch_ancestry']));
  const migrationStatus=exact[0].status;
  let admissionIsolationRepair=null;
- if(canonical&&admission&&migrationStatus==='MIGRATIONS_FAILED'){
+ if(canonical&&(admission||diagnostic)&&migrationStatus==='MIGRATIONS_FAILED'){
   try{admissionIsolationRepair=await readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,branch});}
   catch(error){return safe('INDEPENDENT_ADMISSION_ISOLATION_REPAIR_READ_UNAVAILABLE',providerFailure(error));}
   if(!admissionIsolationRepair)return safe('INDEPENDENT_ADMISSION_ISOLATION_REPAIR_UNVERIFIED');
@@ -214,6 +214,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
     source_proof_sha256:direction.source_proof_sha256,source_manifest_sha256:direction.source_manifest_sha256,
     source_plan_digest_sha256:direction.source_plan_digest_sha256,admission_run_id:admissionId}:
     {qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
+   ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:direction.diagnostic_incident_id,
+    diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_run_id:diagnosticId}:{}),
    release_ref:branch,release_sha:sha,lifecycle_run_id:ciId,gateway_run_id:gatewayId};
   try{
    const r=await fetchImpl(db.url.replace(/\/$/,'')+'/functions/v1/reality-signed-maintenance-repair-source-broker-v1',{
@@ -227,7 +229,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
     brokerRead.production_changed!==false||!brokerRead.scope||
     Object.keys(scope).some(k=>brokerRead.scope[k]!==scope[k])||
     brokerRead.lifecycle?.repository?.full_name!==repo||brokerRead.gateway?.repository?.full_name!==repo||
-    (admission&&brokerRead.admission?.repository?.full_name!==repo))
+    (admission&&brokerRead.admission?.repository?.full_name!==repo)||
+    (diagnostic&&brokerRead.diagnostic?.repository?.full_name!==repo))
     return safe('EXISTING_GOVERNED_BROKER_EVIDENCE_UNVERIFIED');
   }catch{return safe('EXISTING_GOVERNED_BROKER_READBACK_BLOCKED')}
  }
@@ -277,10 +280,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  }
  let diagnosticCI=null;
  if(diagnostic){
-  // Reuse the registered provider CI reader. Broker mode must first expose
-  // the exact diagnostic CI receipt; do not substitute an admission result.
-  if(brokerCI)return safe('EXACT_DIAGNOSTIC_CI_BROKER_READBACK_REQUIRED');
-  try{diagnosticCI=await getJson(fetchImpl,githubBase+'/actions/runs/'+diagnosticId,githubToken,'GITHUB_DIAGNOSTIC_CI_READ')}
+  // Require the exact diagnostic receipt from the registered CI reader.
+  try{diagnosticCI=brokerCI?brokerRead.diagnostic:await getJson(fetchImpl,githubBase+'/actions/runs/'+diagnosticId,githubToken,'GITHUB_DIAGNOSTIC_CI_READ')}
   catch(error){return safe('INDEPENDENT_DIAGNOSTIC_CI_READ_UNAVAILABLE',providerFailure(error));}
   if((publicCI&&!publicRunMatches(diagnosticCI,repo,publicIdentity))||
    diagnosticCI?.repository?.full_name!==repo||diagnosticCI.id!==diagnosticId||diagnosticCI.head_sha!==sha||

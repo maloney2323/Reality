@@ -73,7 +73,7 @@ async function approveOwnerPacket(session,packet,additionalSourceAdmission=false
 export function resolveCanonicalReleaseDeployment(env){
  const cap=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
  const selfBound=cap==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'||
-  (cap==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&
+  (['ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','REQUALIFY_EXISTING_CONTINUITY_SOURCE'].includes(cap)&&
    env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&env.VERCEL_ENV==='preview');
  return selfBound?{...env,REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID:env.VERCEL_DEPLOYMENT_ID}:env;
 }

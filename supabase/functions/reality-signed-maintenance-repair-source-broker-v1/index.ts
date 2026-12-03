@@ -548,10 +548,14 @@ async function verifiedTarget(c:{url:string,key:string,github:string},b:any){
 // No generic URL, new credential, provider write or authority grant.
 async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
  const admission=b.original_work_id===null;
- const keys=admission?
+ const diagnostic=b.diagnostic_only===true;
+ const keys=diagnostic?
+  'continuity_head_sha256,continuity_revision,continuity_root_id,diagnostic_evidence_sha256,diagnostic_incident_id,diagnostic_only,diagnostic_run_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,qualifier_receipt_sha256,release_ref,release_sha,shift_id,source_ref':admission?
   'admission_run_id,continuity_head_sha256,continuity_revision,continuity_root_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,release_ref,release_sha,shift_id,source_head_sha,source_manifest_sha256,source_plan_digest_sha256,source_plan_id,source_proof_sha256,source_ref':
   'continuity_head_sha256,continuity_revision,continuity_root_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,qualifier_receipt_sha256,release_ref,release_sha,shift_id,source_ref';
  if(Object.keys(b).sort().join(',')!==keys||
+  (diagnostic&&(admission||!UUID.test(b.diagnostic_incident_id||'')||!HASH.test(b.diagnostic_evidence_sha256||'')||
+   !Number.isSafeInteger(b.diagnostic_run_id)||b.diagnostic_run_id<1||b.diagnostic_run_id===b.lifecycle_run_id||b.diagnostic_run_id===b.gateway_run_id))||
   !UUID.test(b.owner_id||'')||!UUID.test(b.shift_id||'')||!UUID.test(b.continuity_root_id||'')||
   (admission?(!UUID.test(b.source_plan_id||'')||!SHA.test(b.source_head_sha||'')||
    !HASH.test(b.source_proof_sha256||'')||!HASH.test(b.source_manifest_sha256||'')||!HASH.test(b.source_plan_digest_sha256||'')||
@@ -571,13 +575,28 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
   const jobs=Array.isArray(p.jobs)?p.jobs.filter((j:any)=>j.original_work_id===b.original_work_id&&j.source_ref===b.source_ref):[];
   const hs=Array.isArray(g.obligations)?g.obligations.filter((j:any)=>j.original_work_id===b.original_work_id&&j.source_ref===b.source_ref):[];
   const common=p.status==='FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING'&&
-   p.read_only===true&&p.independent_owner_scope_verified===true&&g.status==='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'&&
+   p.read_only===true&&p.independent_owner_scope_verified===true&&
+   (g.status==='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'||(diagnostic&&g.status==='FINAL_LOOP_SHARED_CONTINUITY_HANDOFF_PROOF_GAP'))&&
    p.owner_id===b.owner_id&&g.owner_id===b.owner_id&&p.shift_id===b.shift_id&&g.shift_id===b.shift_id&&
    p.plan_fingerprint===b.plan_fingerprint&&p.continuity_root_id===b.continuity_root_id&&g.continuity_root_id===b.continuity_root_id&&
    p.continuity_head_sha256===b.continuity_head_sha256&&g.continuity_head_sha256===b.continuity_head_sha256&&
    p.revision===b.continuity_revision&&g.revision===b.continuity_revision&&
    jobs.length===1&&jobs[0].independent_source_proof_verified===true&&hs.length===1;
   if(!common)return false;
+  if(diagnostic){
+   const d=await rpc(c,'reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:b.shift_id});
+   // A current exact diagnostic incident is investigation evidence, not execution authority.
+   return p.execution_authorized===false&&p.installation_authorized===false&&p.production_changed===false&&
+    g.read_only===true&&g.execution_authorized===false&&g.production_changed===false&&
+    jobs[0].source_phase==='BLOCKED'&&hs[0].source_proof_verified===true&&
+    d?.status==='EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY'&&d.owner_id===b.owner_id&&d.shift_id===b.shift_id&&
+    d.original_work_id===b.original_work_id&&d.source_ref===b.source_ref&&d.plan_fingerprint===b.plan_fingerprint&&
+    d.continuity_root_id===b.continuity_root_id&&d.continuity_revision===b.continuity_revision&&d.continuity_head_sha256===b.continuity_head_sha256&&
+    d.qualifier_receipt_sha256===b.qualifier_receipt_sha256&&d.diagnostic_incident_id===b.diagnostic_incident_id&&
+    d.diagnostic_evidence_sha256===b.diagnostic_evidence_sha256&&d.signal_integrity_state==='INDETERMINATE_MISSING_EVIDENCE'&&
+    d.diagnostic_only===true&&d.read_only===true&&d.execution_authorized===false&&d.replay_authorized===false&&
+    d.installation_authorized===false&&d.original_job_completed===false&&d.production_changed===false;
+  }
   if(admission){
    const staged=await rpc(c,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:b.shift_id});
    const plans=Array.isArray(staged.plans)?staged.plans.filter((x:any)=>x.plan_id===b.source_plan_id&&x.source_ref===b.source_ref):[];
@@ -602,12 +621,12 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
  const paths=['.github/workflows/reality-final-loop-engine-v1-ci.yml','.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml'];
  const names=['Reality Final Loop Engine lifecycle acceptance','Reality — Isolated governed OpenAI gateway proof'];
  const ids=[b.lifecycle_run_id,b.gateway_run_id];
- if(admission){ids.push(b.admission_run_id);paths.push('.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml');names.push('Reality shared Continuity and independent verifier handoff acceptance');}
+ if(admission||diagnostic){ids.push(diagnostic?b.diagnostic_run_id:b.admission_run_id);paths.push('.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml');names.push('Reality shared Continuity and independent verifier handoff acceptance');}
  const runs=[];
  for(let i=0;i<ids.length;i++){
   let r:any;
   try{r=await github(c,'/actions/runs/'+ids[i])}
-  catch{return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',{failed_operation:i===0?'GITHUB_LIFECYCLE_CI_READ':i===1?'GITHUB_GATEWAY_CI_READ':'GITHUB_ADMISSION_CI_READ'})}
+  catch{return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',{failed_operation:i===0?'GITHUB_LIFECYCLE_CI_READ':i===1?'GITHUB_GATEWAY_CI_READ':diagnostic?'GITHUB_DIAGNOSTIC_CI_READ':'GITHUB_ADMISSION_CI_READ'})}
   if(r.id!==ids[i]||r.head_sha!==b.release_sha||r.head_branch!==b.release_ref||
    r.repository?.full_name!==repo||r.name!==names[i]||r.path!==paths[i]||
    r.status!=='completed'||r.conclusion!=='success'||!['push','pull_request'].includes(r.event))
@@ -616,7 +635,7 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
    status:r.status,conclusion:r.conclusion,event:r.event,repository:{full_name:repo}});
  }
  if(!await scopeCurrent())return response(409,'RELEASE_CI_BROKER_CONTINUITY_CHANGED');
- return response(200,'RELEASE_CI_BROKER_EXACT_READBACK',{scope:b,lifecycle:runs[0],gateway:runs[1],...(admission?{admission:runs[2]}:{}),
+ return response(200,'RELEASE_CI_BROKER_EXACT_READBACK',{scope:b,lifecycle:runs[0],gateway:runs[1],...(admission?{admission:runs[2]}:{}),...(diagnostic?{diagnostic:runs[2]}:{}),
   provider_read_observed:true,credential_values_exposed:false});
 }
 // Exact signed terminal evidence transport. The existing verifier, not this
