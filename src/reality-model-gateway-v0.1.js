@@ -183,7 +183,7 @@ function resolveUniverseCall(call,items){
    execution_authorized:false,installation_authorized:false})};
 }
 
-export async function invokeRealityModel({ governedSignal, systemContext = null, model = DEFAULT_MODEL, apiKey = process.env.OPENAI_API_KEY, fetchImpl = fetch, maxOutputTokens = 300, publicResearchEnabled = false, publicResearchAvailable = false, universeHandleAccess = process.env.REALITY_UNIVERSE_HANDLE_ACCESS_ENABLED === 'true', readAuthenticatedChatHistory=null } = {}) {
+export async function invokeRealityModel({ governedSignal, systemContext = null, model = DEFAULT_MODEL, apiKey = process.env.OPENAI_API_KEY, fetchImpl = fetch, maxOutputTokens = 300, publicResearchEnabled = false, publicResearchAvailable = false, universeHandleAccess = process.env.REALITY_UNIVERSE_HANDLE_ACCESS_ENABLED === 'true', readAuthenticatedChatHistory=null, conversationalReadBudgetMs=null } = {}) {
   requireField(apiKey, 'OPENAI_API_KEY_REQUIRED');
   const input = buildModelInput({ governedSignal, systemContext });
   const currentQuestion=currentAuthenticatedQuestion(governedSignal);
@@ -209,7 +209,11 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
   // Retain the existing provider deadline and bound both calls and input size.
   const maxEvidenceReads=4;
   const maxEvidenceChars=96000;
-  const deadline=readTools.length?AbortSignal.timeout(30000):null;
+  // Preserve time for synthesis within the single bounded read session.
+  const conversationalBudget=conversationalReadBudgetMs===42000?42000:null;
+  const readBudget=conversationalBudget??30000;
+  const readStarted=Date.now();
+  const deadline=readTools.length?AbortSignal.timeout(readBudget):null;
 
   // A stalled model provider must not hold an authenticated Chat request
   // until Vercel terminates the function. Preserve fail-closed governance:
@@ -297,7 +301,7 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
    ];
   }
   const response = await fetchImpl('https://api.openai.com/v1/responses', {
-    signal:deadline||AbortSignal.timeout(publicResearchEnabled===true||publicResearchAvailable===true?35000:25000),
+    signal:deadline||AbortSignal.timeout(publicResearchEnabled===true||publicResearchAvailable===true?35000:conversationalBudget??25000),
     method:'POST',headers:{authorization:`Bearer ${apiKey}`,'content-type':'application/json'},
     body:JSON.stringify(payload)
   });
@@ -358,7 +362,8 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
     else if(x.status==='EXACT_HISTORICAL_TEXT')observeSource(x.source_ref,'AUTHENTICATED_HISTORY_NOT_EXTERNAL_TRUTH');
    }
    evidenceInput=[...evidenceInput,...body.output,result];
-   const moreReads=evidenceReads<maxEvidenceReads&&evidenceChars<maxEvidenceChars;
+   const moreReads=evidenceReads<maxEvidenceReads&&evidenceChars<maxEvidenceChars&&
+    (!conversationalBudget||Date.now()-readStarted<readBudget-18000);
    const next=await fetchImpl('https://api.openai.com/v1/responses',{
     method:'POST',signal:deadline,headers:{authorization:`Bearer ${apiKey}`,'content-type':'application/json'},
     body:JSON.stringify({...payload,tools:readTools,tool_choice:moreReads?'auto':'none',
