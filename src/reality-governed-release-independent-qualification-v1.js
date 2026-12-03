@@ -100,6 +100,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const cap=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
  const reviewTransport=cap==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
  const admission=cap==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
+ const diagnostic=direction?.diagnostic_only===true;
  const repo=env.REALITY_VERIFIED_GITHUB_REPOSITORY;
  const ciReadMode=env.REALITY_RELEASE_GITHUB_CI_READ_MODE??'AUTHENTICATED';
  const publicCI=ciReadMode==='PUBLIC_ONLY';
@@ -137,6 +138,12 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const admissionId=Number(env.REALITY_SIGNED_WORKER_RELEASE_ADMISSION_CI_RUN_ID);
  const admissionPath='.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml';
  const admissionName='Reality shared Continuity and independent verifier handoff acceptance';
+ // The diagnostic path requires the exact independent cross-layer CI too.
+ const diagnosticId=Number(env.REALITY_SIGNED_WORKER_RELEASE_DIAGNOSTIC_CI_RUN_ID);
+ if(diagnostic&&(!canonical||cap!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||direction.next_qualified_action!==cap||
+  !UUID.test(direction.diagnostic_incident_id||'')||!/^sha256:[a-f0-9]{64}$/.test(direction.diagnostic_evidence_sha256||'')||
+  !Number.isSafeInteger(diagnosticId)||diagnosticId<1||diagnosticId===ciId||diagnosticId===gatewayId))
+  return safe('EXACT_DIAGNOSTIC_RELEASE_PROOF_CONFIG_MISSING');
  if(canonical&&(
   env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF!==dbProject||
   env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==dbProject||
@@ -268,6 +275,19 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    admissionCI.status!=='completed'||admissionCI.conclusion!=='success'||!['push','pull_request'].includes(admissionCI.event))
    return safe('INDEPENDENT_SOURCE_ADMISSION_CI_NOT_PASSED');
  }
+ let diagnosticCI=null;
+ if(diagnostic){
+  // Reuse the registered provider CI reader. Broker mode must first expose
+  // the exact diagnostic CI receipt; do not substitute an admission result.
+  if(brokerCI)return safe('EXACT_DIAGNOSTIC_CI_BROKER_READBACK_REQUIRED');
+  try{diagnosticCI=await getJson(fetchImpl,githubBase+'/actions/runs/'+diagnosticId,githubToken,'GITHUB_DIAGNOSTIC_CI_READ')}
+  catch(error){return safe('INDEPENDENT_DIAGNOSTIC_CI_READ_UNAVAILABLE',providerFailure(error));}
+  if((publicCI&&!publicRunMatches(diagnosticCI,repo,publicIdentity))||
+   diagnosticCI?.repository?.full_name!==repo||diagnosticCI.id!==diagnosticId||diagnosticCI.head_sha!==sha||
+   diagnosticCI.head_branch!==branch||diagnosticCI.name!==admissionName||diagnosticCI.path!==admissionPath||
+   diagnosticCI.status!=='completed'||diagnosticCI.conclusion!=='success'||!['push','pull_request'].includes(diagnosticCI.event))
+   return safe('INDEPENDENT_DIAGNOSTIC_CI_NOT_PASSED');
+ }
  let d;
  try{
   const data=await getJson(fetchImpl,
@@ -315,6 +335,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   ...(transport?[transport.isolated_deployment_id,transport.independent_transport_proof_sha256]:[]),
   ...(canonical?[gateway.id,gateway.path,gateway.status,gateway.conclusion]:[]),
   ...(admissionCI?[admissionCI.id,admissionCI.path,admissionCI.status,admissionCI.conclusion]:[]),
+  ...(diagnosticCI?[diagnosticCI.id,diagnosticCI.path,diagnosticCI.status,diagnosticCI.conclusion,direction.diagnostic_incident_id,direction.diagnostic_evidence_sha256]:[]),
   ...(publicCI?['PUBLIC_ONLY',publicIdentity.id]:[])]);
  const isolationProof=digest([exact[0].project_ref,exact[0].parent_project_ref,exact[0].is_default,exact[0].status,
   exact[0].preview_project_status,dbProject,...(admissionIsolationRepair?[admissionIsolationRepair.isolated_admission_repair_proof_sha256]:[])]);
@@ -327,6 +348,9 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    independent_admission_ci_verified:true,
    ...(env.REALITY_FINAL_LOOP_SOURCE_ADMISSION_AUTHORITY_EXTENSION_ENABLED==='true'?
     {additional_source_authority:'EXACT_SOURCE_ADMISSION_ONLY',additional_source_authority_minutes:480}:{})}:{qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
+  ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:direction.diagnostic_incident_id,
+   diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_ci_run_id:diagnosticId,
+   independent_diagnostic_ci_verified:true}:{}),
   plan_fingerprint:direction.plan_fingerprint,
   continuity_root_id:direction.continuity_root_id,continuity_head_sha256:direction.continuity_head_sha256,
   continuity_revision:direction.continuity_revision,cron_job_id:direction.cron_job_id,gateway_ci_run_id:gatewayId,
