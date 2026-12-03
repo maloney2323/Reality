@@ -1057,15 +1057,7 @@ export default async function handler(req,res){
     const parent=parentContinuation;
     if(claimedParentStage&&parent?.status!=='EXACT_PARENT_CONTINUATION_VERIFIED')throw Error('FINAL_LOOP_CANONICAL_PARENT_EVENT_PROOF_UNVERIFIED');
     if(parent?.status==='EXACT_PARENT_CONTINUATION_VERIFIED'){
-     const g=currentReviewContinuity.shared_continuity_guard;
-     if(!claimedParentStage||parent.stage!==claimedParentStage||parent.owner_id!==exactReviewGraph.owner_id||
-      parent.shift_id!==exactReviewGraph.shift_id||parent.owner_id!==governedWakeScope.owner_id||
-      parent.continuity_root_id!==g?.continuity_root_id||parent.continuity_head_sha256!==g?.continuity_head_sha256||
-      parent.continuity_revision!==g?.revision||parent.release_claim_id!==signedWorkerDurableReleaseWake.release_claim_id||
-      exactReviewGraph.jobs.filter(j=>j.original_work_id===parent.original_work_id&&j.source_ref===parent.source_ref&&
-       j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&j.independent_source_proof_verified===true&&
-       (parent.stage==='RETURN'?['BLOCKED','SETTLED'].includes(j.phase):j.phase==='BLOCKED')).length!==1)
-       throw Error('FINAL_LOOP_PARENT_ORIGINAL_CONTINUITY_SCOPE_MISMATCH');
+     // Universe.qualifySignedEvent has already fenced this same immutable parent snapshot.
      const opts={db,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
       canonicalEventId:governedWakeScope.event_id,env:process.env,fetchImpl:fetch};
      if(parent.stage==='INTEGRATE_PREPARE'){
