@@ -659,3 +659,21 @@ test('architectural self-assessment preserves substantive analysis without waiti
  assert.ok(r.answer.includes(analysis));assert.doesNotMatch(r.answer,/worker has not claimed|work inbox/);
  assert.equal(r.execution_authorized,false);assert.equal(r.installation_authorized,false);
 });
+
+test('same-request activity is opt-in and sourced from real Chat processing stages',()=>{
+ const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const ui=readFileSync(new URL('../reality-chat-request-status-v1.js',import.meta.url),'utf8');
+ assert.match(api,/application\/x-ndjson/);
+ assert.ok(api.indexOf("activity('ORIGIN_PRESERVED')")>api.indexOf('const originSignal=Universe.receiveAuthenticatedOrigin'));
+ assert.ok(api.indexOf("activity('DRAFTING_RESPONSE')")<api.indexOf('await generateProportionalReadOnlyReply'));
+ assert.match(html,/event\?\.conversation_id!==conversationId\|\|event\?\.request_id!==requestId/);
+ assert.match(ui,/d\.request_id!==state\.requestId\|\|!Object\.hasOwn\(activityLabels,d\.stage\)/);
+});
+test('routine cognition emits no qualification stages; evidence review stages reflect actual review',async()=>{
+ const activity=[];
+ const r=await generateProportionalReadOnlyReply({...args,onActivity:x=>activity.push(x),
+  runtime:async()=>({mode:'FAST',authority_granted:false,execution_authorized:false,answer:'Hello!'}),
+  fetchImpl:async()=>{throw Error('unnecessary review')}});
+ assert.equal(r.answer,'Hello!');assert.deepEqual(activity,[]);
+});
