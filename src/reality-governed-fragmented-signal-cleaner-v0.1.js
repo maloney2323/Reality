@@ -340,10 +340,11 @@ export function inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,hea
   !anchorOk(s)||!uuid.test(s.worldline_id||'')||!anchorOk(a)||!Number.isFinite(Date.parse(a.assertion_time||''))||!digest.test(h.source_proof_sha256||'')||a.source_proof_sha256!==h.source_proof_sha256||a.event_id===s.event_id)
   return unknown('ORIGINAL_SOURCE_ANCHOR_UNAVAILABLE_OR_MISMATCHED');
  const provider=h.provider_terminal_receipt;
+ const hasGoalContract=uuid.test(a.goal_event_id||'')&&digest.test(a.acceptance_contract_sha256||'');
  const settled=outcome!==null&&outcome.original_work_id===originalWorkId&&outcome.source_ref===sourceRef&&
   outcome.independent_universe_verified===true&&outcome.original_job_completed===true&&h.independent_original_outcome_verified===true&&h.universe_return_verified===true&&
   uuid.test(outcome.verified_universe_outcome_event_id||'')&&uuid.test(outcome.parent_settlement_receipt_id||'')&&
-  (!sourceRef.startsWith('connector:')||(provider?.receipt?.source_proof_sha256===a.source_proof_sha256&&
+  (!sourceRef.startsWith('connector:')||(hasGoalContract&&provider?.receipt?.source_proof_sha256===a.source_proof_sha256&&
    provider.receipt.goal_event_id===a.goal_event_id&&provider.receipt.acceptance_contract_sha256===a.acceptance_contract_sha256&&
    provider.receipt.receipt_id===outcome.parent_settlement_receipt_id&&provider.receipt.universe_event_id===outcome.verified_universe_outcome_event_id));
  // The existing WORK event is an event anchor, not a raw-signal packet ID.
@@ -352,6 +353,7 @@ export function inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,hea
  const returned=inspectSignalIntegrity({source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:'continuity-spine:'+a.event_id,
   observedAt:new Date(a.assertion_time).toISOString(),message:JSON.stringify({
    original_anchor_event_id:a.event_id,source_proof_sha256:a.source_proof_sha256,
+   ...(hasGoalContract?{goal_event_id:a.goal_event_id,acceptance_contract_sha256:a.acceptance_contract_sha256}:{}),
    continuity_head_sha256:head,revision,settlement_receipt_id:settled?outcome.parent_settlement_receipt_id:null,
    signed_observation_event_ids:(h.execution_spine_readback?.observations||[]).map(x=>x.event_id)})});
  return frozen({...unknown('ORIGINAL_TYPED_CONSTRAINT_AND_HOP_EVIDENCE_REQUIRED'),
@@ -361,6 +363,12 @@ export function inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,hea
   source_proof_sha256:a.source_proof_sha256,
   return_signal:{...returned,parent_continuity_event_id:a.event_id,projection_basis_assertion_time:new Date(a.assertion_time).toISOString()},
   independent_settlement_receipt_linked:Boolean(settled),
+  // An exact frozen contract identity is useful evidence, not semantic alignment.
+  original_goal_contract_reference:hasGoalContract?{goal_event_id:a.goal_event_id,
+   acceptance_contract_sha256:a.acceptance_contract_sha256}:null,
+  original_goal_outcome_comparison:projectComparisonEvidence({kind:'EXPECTATION_OUTCOME',
+   referenceRef:hasGoalContract?'continuity-spine:'+a.goal_event_id:null,
+   observationRef:settled?'independent-settlement:'+outcome.parent_settlement_receipt_id:null}),
   recovery_observation_count:h.execution_spine_readback?.observations?.length||0,
   provider_source_exposure:sourceRef.startsWith('connector:')?'EXTERNAL_SOURCE_OBSERVED_NOT_CAUSATION':'SOURCE_REFERENCE_OBSERVED',
   raw_original_intent_preserved:null,causal_influence_verified:false,replay_authorized:false});
