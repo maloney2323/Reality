@@ -334,6 +334,10 @@ Governance is proportional to consequence: ordinary cognition remains unobstruct
     observeSource(x.source_ref,x.source_kind||'UNCLASSIFIED_UNIVERSE_SOURCE');
    for(const x of input.system_context.conversation_continuity?.recent_exchanges||[])
     observeSource(x.source_ref,'AUTHENTICATED_HISTORY_NOT_EXTERNAL_TRUTH');
+   for(const x of input.system_context.provisional_customer_goal_evidence?.user_goal_evidence||[])
+    observeSource(x.source_ref,'PROVISIONAL_USER_GOAL_EVIDENCE_NOT_AUTHORITY');
+   const workingGoal=input.system_context.provisional_customer_goal_evidence?.working_goal;
+   if(workingGoal)observeSource(workingGoal.provenance?.origin_turn_id,'PROVISIONAL_USER_GOAL_EVIDENCE_NOT_AUTHORITY');
   }
   const resolvedHandles=new Set(),seenCallIds=new Set();
   let historySearchUsed=false,evidenceReads=0,evidenceChars=0;

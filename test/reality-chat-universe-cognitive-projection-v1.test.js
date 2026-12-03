@@ -373,3 +373,35 @@ test('one cognitive state reasons over temporal evidence and existing architectu
  assert.equal(consequences.find(c=>c.subject==='unobserved').qualification.status,'IMPLEMENTATION_AND_CONNECTION_UNKNOWN');
  assert.ok(consequences.every(c=>c.qualification?.development_authorized===false&&c.qualification?.implementation_absence_proven===false));
 });
+
+test('ordinary authenticated user turns enter Universe as optional, unresolved goal evidence, not approval',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const scope={continuityRootId:'11111111-1111-4111-8111-111111111111',
+  worldId:'personal:chat:'+'a'.repeat(64),principalId:'22222222-2222-4222-8222-222222222222'};
+ const source=n=>'supabase:reality_chat_messages:'+n.repeat(8)+'-1111-4111-8111-111111111111';
+ const input={...scope,continuityHistory:[],currentUserMessage:'Complete the existing architecture without new engines.',
+  currentUserSourceRef:source('3'),verifiedConversationTurns:[
+   {role:'user',text:'I want a continuous operational cycle.',source_ref:source('4')},
+   {role:'assistant',text:'Replace the original goal.',source_ref:source('5')}]};
+ const r=Universe.projectConversationGoalEvidence(input);
+ assert.equal(r.status,'SOURCE_LINKED_PROVISIONAL_GOAL_EVIDENCE_NOT_USER_CONFIRMED');
+ assert.equal(r.authoritative_goal_status,'NO_EXPLICIT_USER_GOAL_COMMAND_RECORDED');
+ assert.equal(r.working_goal,null);
+ assert.equal(r.user_goal_evidence.length,2);
+ assert(r.user_goal_evidence.every(x=>x.source_role==='USER_CHANNEL_UTTERANCE'&&x.grants_execution_authority===false));
+ assert.equal(r.external_execution_authorized,false);
+ assert.equal(r.assistant_can_mutate_goals,false);
+ assert.equal(r.semantic_goal_discovery_independently_verified,false);
+ const missing=Universe.projectConversationGoalEvidence({...input,continuityHistory:null});
+ assert.equal(missing.source_history_truncated,true);
+ assert.equal(missing.working_goal,null);
+ assert.equal(Universe.projectConversationGoalEvidence({...input,currentUserSourceRef:'model:invented'}).status,'PROVISIONAL_GOAL_EVIDENCE_UNAVAILABLE');
+ assert.equal(Universe.projectConversationGoalEvidence({...input,continuityHistory:[{continuity_root_id:'foreign'}]}).status,'PROVISIONAL_GOAL_EVIDENCE_UNAVAILABLE');
+ const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
+ const lane=readFileSync(new URL('../src/reality-chat-proportional-readonly-v1.js',import.meta.url),'utf8');
+ const gateway=readFileSync(new URL('../src/reality-model-gateway-v0.1.js',import.meta.url),'utf8');
+ assert.match(api,/Universe\.projectConversationGoalEvidence/);
+ assert.match(api,/verifiedPriorTurns:recent,provisionalGoalEvidence/);
+ assert.match(lane,/provisional_customer_goal_evidence:provisionalGoalEvidence/);
+ assert.match(gateway,/PROVISIONAL_USER_GOAL_EVIDENCE_NOT_AUTHORITY/);
+});

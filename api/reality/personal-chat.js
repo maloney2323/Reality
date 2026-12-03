@@ -649,6 +649,14 @@ export default async function handler(req,res){
    continuityHistory:ctx.values.durable_universe??null,
    continuityRootId:interfaceSpine.continuity_root_id,worldId:scopedRoot,principalId:session.user_id
   });
+  const provisionalGoalEvidence=Universe.projectConversationGoalEvidence({
+   continuityHistory:ctx.values.durable_universe??null,
+   continuityRootId:interfaceSpine.continuity_root_id,worldId:scopedRoot,principalId:session.user_id,
+   currentUserMessage:text,currentUserSourceRef:recordedUser.source_ref,
+   verifiedConversationTurns:history.messages.filter(x=>x.request_id!==requestId&&x.role==='user')
+    .slice(-240).map(x=>({role:x.role,text:x.text,source_ref:x.source_ref})),
+   conversationHistoryMayBeIncomplete:history.older_missing===true
+  });
   // All conversational model replies use this one route. Explicit goal
   // transactions have already returned their independently checked receipt.
   {
@@ -665,7 +673,7 @@ export default async function handler(req,res){
    const quickStart=Date.now();
    const advisory=await generateProportionalReadOnlyReply({
     message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,originSignal,
-    verifiedPriorTurns:recent,worldlineId:scopedRoot,apiKey:key,
+    verifiedPriorTurns:recent,provisionalGoalEvidence,worldlineId:scopedRoot,apiKey:key,
     authenticatedChatMemory:universe.projectAuthenticatedChatMemory({messages:history.messages,requestId}),
     readAuthenticatedChatHistory:async({terms,signal})=>{
      const timeout=AbortSignal.timeout(3000);

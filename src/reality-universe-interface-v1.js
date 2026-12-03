@@ -9,6 +9,8 @@ import {readSignedOwnerRegisteredCapabilities} from './reality-general-preview-c
 import {buildRealityCapabilityOperatingContext} from './reality-capability-operating-context-v1.js';
 import {orderContinuityHistory} from './reality-continuous-reliability-v0.1.js';
 import {projectAuthoritativeUserGoals} from './reality-authoritative-user-goal-ledger-v0.1.js';
+import {buildUserGoalContinuityState,recoverPriorUserGoalState,projectProvisionalGoalLifecycle} from './reality-user-goal-continuity-state-v0.1.js';
+import {projectGoalStateContract} from './reality-goal-authority-contracts-v0.1.js';
 import {buildGovernedChatSignal,buildAuthenticatedChatOrigin,assertAuthenticatedChatOrigin,inspectSignalIntegrity,inspectFinalChatSignal,assertFinalChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {assessOutgoingSignalConstraints} from './reality-conversation-drift-integrity-v0.1.js';
 import {recordPublishedConversationSignalLineage} from './reality-continuity-spine-runtime-v0.1.js';
@@ -211,6 +213,43 @@ function projectConversationGoalContext({continuityHistory,continuityRootId,worl
    assistant_can_mutate_goals:false,external_execution_authorized:false});
  }catch{return unavailable;}
 }
+// Reuse existing goal discovery, not another goal ledger or classifier.
+// Only the authenticated Chat adapter supplies saved turns. Missing semantic
+// reviews remain unknown: a first utterance is not an established goal.
+function projectConversationGoalEvidence({continuityHistory,continuityRootId,worldId,principalId,
+ currentUserMessage,currentUserSourceRef,verifiedConversationTurns=[],conversationHistoryMayBeIncomplete=false}={}){
+ const unavailable=freeze({status:'PROVISIONAL_GOAL_EVIDENCE_UNAVAILABLE',working_goal:null,
+  assistant_can_mutate_goals:false,external_execution_authorized:false});
+ const source=/^supabase:reality_chat_messages:[0-9a-f-]{36}$/i;
+ if(!UUID.test(continuityRootId||'')||!UUID.test(principalId||'')||
+  typeof worldId!=='string'||!worldId.startsWith('personal:chat:')||
+  !source.test(currentUserSourceRef||'')||!Array.isArray(verifiedConversationTurns)||
+  verifiedConversationTurns.length>240||verifiedConversationTurns.some(x=>!source.test(x?.source_ref||'')))
+  return unavailable;
+ try{
+  const durable=Array.isArray(continuityHistory);
+  if(durable&&continuityHistory.some(e=>e?.continuity_root_id!==continuityRootId))return unavailable;
+  const prior=durable?recoverPriorUserGoalState({continuityHistory,continuityRootId,worldId}):null;
+  const evidence=buildUserGoalContinuityState({continuityRootId,worldId,verifiedConversationTurns,
+   currentUserMessage,currentUserSourceRef,priorState:prior,
+   conversationHistoryMayBeIncomplete:conversationHistoryMayBeIncomplete||!durable});
+  const authoritative=projectConversationGoalContext({continuityHistory,continuityRootId,worldId,principalId});
+  const lifecycle=durable?projectProvisionalGoalLifecycle({continuityHistory,continuityRootId,worldId,goalState:evidence}):null;
+  const permittedWorkingCandidate=authoritative.status==='NO_EXPLICIT_USER_GOAL_COMMAND_RECORDED'&&
+   lifecycle?.applied_provisional_transitions>0;
+  return freeze({status:'SOURCE_LINKED_PROVISIONAL_GOAL_EVIDENCE_NOT_USER_CONFIRMED',
+   authoritative_goal_status:authoritative.status,
+   source_history_truncated:evidence.source_history_truncated,
+   user_goal_evidence:evidence.user_goal_evidence,
+   current_user_evidence_id:evidence.current_user_evidence_id,
+   working_goal:permittedWorkingCandidate?projectGoalStateContract({lifecycle,goalEvidence:evidence,worldId}):null,
+   lifecycle_review_available:Boolean(lifecycle?.applied_provisional_transitions>0),
+   current_user_direction_takes_precedence:true,
+   confirmed_goal_or_explicit_pause_cannot_be_overridden:true,
+   semantic_goal_discovery_independently_verified:false,
+   assistant_can_mutate_goals:false,external_execution_authorized:false});
+ }catch{return unavailable;}
+}
 // One source-derived conversational context. The existing readers own
 // authentication, source proof and availability; this projection owns
 // distribution, not dispatch. Restore context formerly duplicated by Chat.
@@ -285,7 +324,7 @@ export const Universe=freeze({
  projectArchitectureSelfKnowledge,readPinnedArchitectureManifest,readSignedOwnerRegisteredCapabilities,
  // Same bounded memory reader; the gateway supplies its authenticated selected entries.
  retrieveMemory:retrieveUniverseMemory,
- projectClaimSnapshot:projectUniverseClaimSnapshot,projectConversationGoalContext,projectOwnerConversationContext,
+ projectClaimSnapshot:projectUniverseClaimSnapshot,projectConversationGoalContext,projectConversationGoalEvidence,projectOwnerConversationContext,
  // Same existing cleaner, both directions. Not a new engine or proof source.
  receiveSignal:buildGovernedChatSignal,receiveAuthenticatedOrigin:buildAuthenticatedChatOrigin,
  assertAuthenticatedOrigin:assertAuthenticatedChatOrigin,assessOutgoingSignalConstraints,

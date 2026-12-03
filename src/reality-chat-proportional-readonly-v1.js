@@ -216,7 +216,7 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
 
 export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,originSignal=null,
- verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,
+ verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,provisionalGoalEvidence=null,
  verifiedUniverseObservations=[],operationalTimeHorizon=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
  runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false,integratedClaimReview=false,onActivity=()=>{}
 }={}){
@@ -267,6 +267,7 @@ export async function generateProportionalReadOnlyReply({
     recent_exchanges:prior
    },
    authenticated_chat_memory:authenticatedChatMemory,
+   provisional_customer_goal_evidence:provisionalGoalEvidence,
    owner_business_context:ownerContext?{...ownerContext,current_authenticated_work_handoff:currentWorkHandoff}:null,
    chat_work_execution_bridge:ownerContext?.chat_work_execution_bridge??{plain_chat_can_dispatch_workers:false},
    owner_completed_work_context_status:ownerContext?.owner_completed_work_context_status??'NO_INDEPENDENT_OWNER_RECEIPT_AVAILABLE_THIS_TURN',
