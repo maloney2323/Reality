@@ -600,6 +600,28 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   if(target.meta.githubCommitSha!==release_sha||
    target.meta.githubCommitRef!==release_ref)
    fail(releaseIdentityFailure('RELEASE_PROVIDER_PINNED_DEPLOYMENT_DRIFT','VERCEL_DEPLOYMENT_READ',target,[...(target.meta.githubCommitSha!==release_sha?['release_sha']:[]),...(target.meta.githubCommitRef!==release_ref?['release_ref']:[])]));
+  // An earlier claim is not standing release authority. The canonical
+  // controller must independently re-read the exact claimed packet after
+  // verifying the target deployment, immediately before the provider write.
+  // Missing, stale, observed/consumed or drifted authority fails closed.
+  if(env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'){
+   const approval=await readApprovedRelease({owner_id,shift_id,release_sha,
+    scheduled_alias:alias,capability_key});
+   const now=Date.now(),claimed=Date.parse(approval?.claimed_at||''),
+    approved=Date.parse(approval?.approved_at||''),expires=Date.parse(approval?.activation_expires_at||'');
+   if(approval?.status!=='EXACT_PREVIEW_RELEASE_OWNER_APPROVED'||
+    approval.decision_state!=='CLAIMED_ONCE'||approval.activation_claim_current!==true||
+    approval.claim_id!==claim_id||approval.owner_id!==owner_id||approval.shift_id!==shift_id||
+    approval.release_sha!==release_sha||approval.release_ref!==release_ref||
+    approval.capability_key!==capability_key||approval.scheduled_alias!==alias||
+    approval.target_environment!=='CANONICAL_BENCHMARK_PREVIEW'||
+    approval.runtime_scope?.target_deployment_id!==id||
+    approval.runtime_scope?.runtime_database_project_ref!==db.project||
+    approval.production_change_permitted!==false||!HASH.test(approval.receipt_sha256||'')||
+    !Number.isFinite(claimed)||!Number.isFinite(approved)||!Number.isFinite(expires)||
+    approved>claimed||claimed>now||now-claimed>=60000||expires<=now)
+    throw Error('RELEASE_PROVIDER_CURRENT_ACTIVATION_CLAIM_REQUIRED_NO_WRITE');
+  }
   // Exactly one provider POST after the caller consumed a database-backed
   // one-use approval. No retry here, including on timeout.
   const result=await requestJson(fetchImpl,

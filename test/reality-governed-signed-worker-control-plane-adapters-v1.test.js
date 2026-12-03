@@ -30,7 +30,7 @@ const schedule={status:'GOVERNED_RELEASE_CRON_SCHEDULE_READ_ONLY',
  method:'POST',endpoint_path:'/api/reality/governed-employee-shift-worker',
  schedule:'*/5 * * * *',credential_values_exposed:false};
 function fixture({config={},cron=schedule,wrongProject=false,
- wrongSha=false,failWrite=false}={}){
+ wrongSha=false,failWrite=false,approvalRead=null}={}){
  const calls=[];
  const fetchImpl=async(address,options)=>{
   const url=String(address),method=options.method;
@@ -38,7 +38,7 @@ function fixture({config={},cron=schedule,wrongProject=false,
   if(url.includes('/rest/v1/rpc/reality_read_governed_worker_release_schedule_v1'))
    return {ok:true,json:async()=>cron};
   if(url.includes('/rest/v1/rpc/reality_read_governed_signed_worker_release_approval_v1'))
-   return {ok:true,json:async()=>({status:'EXACT_PREVIEW_RELEASE_OWNER_APPROVED'})};
+   return {ok:true,json:async()=>approvalRead??({status:'EXACT_PREVIEW_RELEASE_OWNER_APPROVED'})};
   if(url.includes('/rest/v1/rpc/reality_prepare_governed_signed_worker_release_v1')){
    const p=JSON.parse(options.body);
    return {ok:true,json:async()=>({status:'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',
@@ -124,6 +124,41 @@ test('approved provider assignment checks deployment SHA before exactly one POST
  await assert.rejects(()=>broken.adapter.assignAlias(args),
   /RELEASE_PROVIDER_PINNED_DEPLOYMENT_DRIFT/);
  assert.equal(broken.calls.filter(x=>x.url.includes('/v2/deployments/')).length,0);
+});
+test('canonical provider write independently rechecks exact current activation claim before POST',async()=>{
+ const args={alias,release_sha:sha,release_ref:branch,
+  owner_id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+  shift_id:'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb',
+  capability_key:'PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET',
+  claim_id:'cccccccc-cccc-4ccc-cccc-cccccccccccc'};
+ const now=Date.now(),iso=n=>new Date(n).toISOString();
+ const approval={status:'EXACT_PREVIEW_RELEASE_OWNER_APPROVED',
+  decision_state:'CLAIMED_ONCE',activation_claim_current:true,
+  claim_id:args.claim_id,owner_id:args.owner_id,shift_id:args.shift_id,
+  release_sha:sha,release_ref:branch,capability_key:args.capability_key,
+  scheduled_alias:alias,receipt_sha256:'sha256:'+'c'.repeat(64),
+  approved_at:iso(now-2000),claimed_at:iso(now-1000),activation_expires_at:iso(now+120000),
+  target_environment:'CANONICAL_BENCHMARK_PREVIEW',production_change_permitted:false,
+  runtime_scope:{target_deployment_id:deploymentId,runtime_database_project_ref:project}};
+ const config={REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'};
+ const good=fixture({config,approvalRead:approval});
+ assert.equal((await good.adapter.assignAlias(args)).claim_id,args.claim_id);
+ const reads=good.calls.findIndex(c=>c.url.includes('reality_read_governed_signed_worker_release_approval_v1'));
+ const write=good.calls.findIndex(c=>c.url.includes('/v2/deployments/'));
+ assert.ok(reads>=0&&write>reads);
+ for(const patch of [
+  {activation_claim_current:false},{activation_claim_current:undefined},
+  {decision_state:'APPROVED_ONCE'},{claim_id:'dddddddd-dddd-4ddd-dddd-dddddddddddd'},
+  {activation_expires_at:iso(now-1)},{activation_expires_at:'invalid'},
+  {claimed_at:iso(now-61000),approved_at:iso(now-62000)},
+  {claimed_at:iso(now+30000)},{production_change_permitted:true},
+  {owner_id:'dddddddd-dddd-4ddd-dddd-dddddddddddd'},
+  {runtime_scope:{...approval.runtime_scope,target_deployment_id:oldDeployment}}
+ ]){
+  const f=fixture({config,approvalRead:{...approval,...patch}});
+  await assert.rejects(()=>f.adapter.assignAlias(args),/RELEASE_PROVIDER_CURRENT_ACTIVATION_CLAIM_REQUIRED_NO_WRITE/);
+  assert.equal(f.calls.filter(c=>c.url.includes('/v2/deployments/')).length,0);
+ }
 });
 test('ambiguous provider result is never automatically retried',async()=>{
  const f=fixture({failWrite:true});

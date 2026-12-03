@@ -153,3 +153,55 @@ END $fn$;
 REVOKE ALL ON FUNCTION reality_internal.canonical_worker_release_scope_current_v1(uuid,uuid,text,jsonb)
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.canonical_worker_release_scope_current_v1(uuid,uuid,text,jsonb) TO service_role;
+
+-- Preserve the existing exact approval read contract while separating a
+-- current single-use activation window from historical claim evidence.
+CREATE OR REPLACE FUNCTION public.reality_read_governed_signed_worker_release_approval_v1(p_owner_id uuid, p_shift_id uuid, p_release_sha text, p_scheduled_alias text, p_capability_key text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE a record;
+BEGIN
+ IF current_user<>'service_role' THEN
+  RAISE EXCEPTION 'SIGNED_RELEASE_APPROVAL_READ_SERVICE_ONLY';
+ END IF;
+ SELECT * INTO a FROM
+  reality_internal.governed_worker_release_approvals_v1
+ WHERE owner_id=p_owner_id AND shift_id=p_shift_id
+   AND release_sha=p_release_sha AND scheduled_alias=p_scheduled_alias
+   AND capability_key=p_capability_key
+   AND ((state='APPROVED_ONCE' AND expires_at>pg_catalog.clock_timestamp()
+    AND reality_internal.canonical_worker_release_scope_current_v1(owner_id,shift_id,scheduled_alias,runtime_scope))
+    OR (state='CLAIMED_ONCE' AND claim_id IS NOT NULL AND claimed_at IS NOT NULL));
+ IF NOT FOUND THEN
+  RETURN pg_catalog.jsonb_build_object(
+   'status','SIGNED_RELEASE_EXACT_OWNER_APPROVAL_NOT_FOUND',
+   'owner_approval_granted',false);
+ END IF;
+ RETURN pg_catalog.jsonb_build_object(
+  'status','EXACT_PREVIEW_RELEASE_OWNER_APPROVED',
+  'owner_id',a.owner_id,'shift_id',a.shift_id,
+  'release_sha',a.release_sha,'release_ref',a.release_ref,
+  'scheduled_alias',a.scheduled_alias,
+  'capability_key',a.capability_key,
+  'receipt_sha256',a.approval_receipt_sha256,
+  'approved_at',a.approved_at,'runtime_scope',a.runtime_scope,'claim_id',a.claim_id,'claimed_at',a.claimed_at,'decision_state',a.state,
+  -- Historical claimed receipts remain readable after expiry. They are not
+  -- reusable activation authority. The provider adapter requires this
+  -- separate fresh authorization before the actual external write.
+  'activation_expires_at',a.expires_at,
+  'activation_claim_current',coalesce(a.state='CLAIMED_ONCE'
+    AND a.claim_id IS NOT NULL AND a.claimed_at IS NOT NULL
+    AND a.claimed_at>=a.approved_at
+    AND a.claimed_at>pg_catalog.clock_timestamp()-interval '60 seconds'
+    AND a.claimed_at<=pg_catalog.clock_timestamp()
+    AND a.expires_at>pg_catalog.clock_timestamp()
+    AND a.provider_alias_observed_at IS NULL
+    AND a.provider_alias_observed_deployment_id IS NULL
+    AND reality_internal.canonical_worker_release_scope_current_v1(a.owner_id,a.shift_id,a.scheduled_alias,a.runtime_scope),false),
+  'target_environment','CANONICAL_BENCHMARK_PREVIEW',
+  'production_change_permitted',false);
+END $function$;
+REVOKE ALL ON FUNCTION public.reality_read_governed_signed_worker_release_approval_v1(uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_governed_signed_worker_release_approval_v1(uuid,uuid,text,text,text) TO service_role;
