@@ -26,6 +26,13 @@ const fail=code=>{throw Error('CHAT_READ_ONLY_'+code)};
 // is explicitly returned by a separate work adapter. Historical quotations and
 // suggestions are not authority. Reconcile the saved owner shift before any
 // model-authored claim that the owner must start or authorize a new shift.
+// A social opening needs no owner-wide operational inventory. This narrow
+// presentation hint does not grant authority or bypass any effect boundary.
+// The model still generates the actual answer from the original signal.
+export function isRoutineSocialTurn(message){
+ const t=String(message||'').toLowerCase().replace(/[’']/g,'').replace(/\breality\b/g,' ').replace(/[.,!?…]+/g,' ').replace(/\s+/g,' ').trim();
+ return /^(?:(?:hello|hi|hey|good morning|good afternoon|good evening)(?: (?:hows it going|how are you|how are you doing|how are you doing today|how is it going|how you doing|whats up))?|(?:hows it going|how are you|how are you doing|how is it going|whats up))$/.test(t);
+}
 export function reconcileReadOnlyOperationalAnswer({answer,ownerContext,operationalTimeHorizon=null}={}){
  const a=String(answer||'');
  const s=ownerContext?.currently_authorized_shift;
@@ -249,7 +256,7 @@ export async function generateProportionalReadOnlyReply({
    owner_completed_work_context_status:ownerContext?.owner_completed_work_context_status??'NO_INDEPENDENT_OWNER_RECEIPT_AVAILABLE_THIS_TURN',
    published_research_references:publishedResearchReferences,
    current_authenticated_work_handoff:currentWorkHandoff,
-   cognitive_instruction:'Answer the current question naturally and fully. Synthesize available Universe evidence across Past, Present and Future. Distinguish source observations and verified outcomes from analysis, hypotheses, recommendations and possible futures. Explain gaps in evidence without abandoning the analytical question. Never substitute an inbox acknowledgement for reasoning or claim completed work without independent evidence.',
+   cognitive_instruction:(isRoutineSocialTurn(message)?'Respond to the social greeting naturally. Do not introduce an operational status claim, report, authorization or past job receipt unless the user asks for one. ':'')+'Answer the current question naturally and fully. Synthesize available Universe evidence across Past, Present and Future. Distinguish source observations and verified outcomes from analysis, hypotheses, recommendations and possible futures. Explain gaps in evidence without abandoning the analytical question. Never substitute an inbox acknowledgement for reasoning or claim completed work without independent evidence.',
     operational_assertion_reference_facts:snapshot.facts,
    operational_time_horizon:operationalTimeHorizon,
    governance_proportionality:{
