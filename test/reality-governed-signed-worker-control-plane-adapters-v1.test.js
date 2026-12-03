@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createTrustedSignedWorkerReleaseControlPlaneAdapters as create,releaseFailureReceipt,requestReleaseProviderJson,verifiedVercelDeploymentReadiness,decideProviderRecoveryContinuation}
@@ -471,4 +472,10 @@ test('integrated provider recovery contract fails closed across every missing or
   assert.equal(r.dispatch_permitted,false);
   assert.equal(r.original_job_completed,false);
  }
+});
+
+ test('diagnostic qualification is allowed by the actual trusted adapter boundary',()=>{
+ const s=readFileSync(new URL('../src/reality-governed-signed-worker-control-plane-adapters-v1.js',import.meta.url),'utf8');
+ const list=s.slice(s.indexOf('const readRpcs='),s.indexOf('if(inspectionOnly===true&&!readRpcs.includes(name))'));
+ assert.match(list,/reality_read_qualifier_architecture_diagnostic_v1/);
 });

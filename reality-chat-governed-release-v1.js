@@ -38,11 +38,13 @@
  const check=node('button','reality-final-loop-child-refresh','Check release qualification');
  const approve=node('button','reality-final-loop-child-approve','Approve exact Preview release');
  check.type=approve.type='button';approve.hidden=true;approve.disabled=true;
+ const delegate=node('button','reality-final-loop-child-approve','Authorize qualified diagnostic activation for 8 hours');
+ delegate.type='button';delegate.hidden=true;delegate.disabled=true;
  const message=node('p','reality-final-loop-child-message','');
  message.setAttribute('role','status');message.setAttribute('aria-live','polite');
  const discuss=node('button','reality-final-loop-child-refresh','Ask Reality what happens next');
  discuss.type='button';discuss.hidden=true;
- actions.append(check,approve,discuss);card.append(header,detail,limits,actions,message,evidenceDetails);
+ actions.append(check,approve,delegate,discuss);card.append(header,detail,limits,actions,message,evidenceDetails);
  let packet=null,busy=false,uncertain=false,dismissed=true,epoch=0;
  function hide(){dismissed=true;card.hidden=true;card.remove();}
  window.addEventListener('reality:chat-review-requested',hide);
@@ -58,7 +60,7 @@
  // Never force scroll, open a drawer, or perform a network read on render.
  new MutationObserver(()=>{if(signed()&&!card.hidden&&!thread.contains(card))thread.append(card);})
   .observe(thread,{childList:true});
- const clear=()=>{packet=null;approve.hidden=true;approve.disabled=true;};
+ const clear=()=>{packet=null;approve.hidden=true;approve.disabled=true;delegate.hidden=true;delegate.disabled=true;};
  let discussionSubject=null;
  discuss.addEventListener('click',()=>{
   if(!signed()||!discussionSubject)return;
@@ -121,6 +123,10 @@
      approve.textContent='Approve exact Preview release';
     }
     packet=p;approve.hidden=false;approve.disabled=false;
+    if(p.runtime_scope.diagnostic_only===true&&p.runtime_scope.activation_artifact?.artifact_sha256){
+     delegate.hidden=false;delegate.disabled=false;
+     limits.textContent+=' Optional standing grant: qualified diagnostic Preview activation only, for this existing maintenance shift, for at most 8 hours. No production, schema installation or business execution.';
+    }
     message.textContent='Independently qualified. Your exact approval is required. Nothing has been activated.';
    }else{
     message.textContent=report(data);
@@ -154,6 +160,18 @@
     check.textContent='Recheck release qualification';
    }else message.textContent=report(data)+'. Do not repeat approval; reconcile existing authority and effects.';
   }catch{if(started===epoch)message.textContent='Approval or delivery outcome uncertain. Do not repeat. Check verified status.';}
+  finally{busy=false;clear();check.disabled=false;}
+ });
+ delegate.addEventListener('click',async()=>{
+  if(!signed()||busy||uncertain||!packet||delegate.disabled)return;
+  const p=packet,started=epoch;busy=true;uncertain=true;
+  delegate.disabled=true;approve.disabled=true;check.disabled=true;
+  message.textContent='Recording your bounded standing authority and activating the independently qualified diagnostic release…';
+  try{
+   const {data}=await request({intent:'OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION',request_id:p.request_id,proposal_fingerprint:p.proposal_fingerprint});
+   if(started!==epoch||!signed())return;
+   message.textContent=report(data)+'. Check independent worker evidence; activation is not settlement.';
+  }catch{if(started===epoch)message.textContent='Delegation or activation outcome uncertain. Do not repeat; reconcile verified state.';}
   finally{busy=false;clear();check.disabled=false;}
  });
  dismiss.addEventListener('click',hide);

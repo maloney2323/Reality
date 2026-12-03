@@ -269,6 +269,17 @@ jobs:
           fi
           node --check scripts/reality-final-loop-technical-frozen-case-ci-v1.mjs
           node scripts/reality-final-loop-technical-frozen-case-ci-v1.mjs reality-final-loop-recovery-case-specs/pr307-uncertain-provider-technical-recovery-v1.json
+      - name: Freeze exact tested release source bundle
+        run: |
+          git archive --format=tar --output=/tmp/reality-qualified-release-source-bundle.tar HEAD
+      - name: Preserve exact source bundle for release qualification
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reality-qualified-release-source-bundle
+          path: /tmp/reality-qualified-release-source-bundle.tar
+          if-no-files-found: error
+          retention-days: 2
+
       - name: Preserve case-specific RED and GREEN proof as CI artifact only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

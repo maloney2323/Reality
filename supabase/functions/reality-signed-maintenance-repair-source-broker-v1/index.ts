@@ -634,8 +634,18 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
   runs.push({id:r.id,head_sha:r.head_sha,head_branch:r.head_branch,name:r.name,path:r.path,
    status:r.status,conclusion:r.conclusion,event:r.event,repository:{full_name:repo}});
  }
+ let activationArtifact=null;
+ if(diagnostic){
+  const result=await github(c,'/actions/runs/'+b.diagnostic_run_id+'/artifacts?per_page=100');
+  const artifacts=(Array.isArray(result?.artifacts)?result.artifacts:[]).filter((x:any)=>
+   x.name==='reality-qualified-release-source-bundle'&&x.expired===false&&
+   Number.isSafeInteger(x.id)&&x.id>0&&HASH.test(x.digest||'')&&
+   (!x.workflow_run||(x.workflow_run.id===b.diagnostic_run_id&&x.workflow_run.head_sha===b.release_sha)));
+  if(artifacts.length===1)activationArtifact={artifact_id:artifacts[0].id,artifact_sha256:artifacts[0].digest,
+   artifact_kind:'GITHUB_CI_SOURCE_BUNDLE',release_sha:b.release_sha,run_id:b.diagnostic_run_id};
+ }
  if(!await scopeCurrent())return response(409,'RELEASE_CI_BROKER_CONTINUITY_CHANGED');
- return response(200,'RELEASE_CI_BROKER_EXACT_READBACK',{scope:b,lifecycle:runs[0],gateway:runs[1],...(admission?{admission:runs[2]}:{}),...(diagnostic?{diagnostic:runs[2]}:{}),
+ return response(200,'RELEASE_CI_BROKER_EXACT_READBACK',{scope:b,lifecycle:runs[0],gateway:runs[1],...(admission?{admission:runs[2]}:{}),...(diagnostic?{diagnostic:runs[2],activation_artifact:activationArtifact}:{}),
   provider_read_observed:true,credential_values_exposed:false});
 }
 // Exact signed terminal evidence transport. The existing verifier, not this

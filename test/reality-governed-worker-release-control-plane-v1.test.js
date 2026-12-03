@@ -275,3 +275,19 @@ test('qualified authority gap preserves exact evidence and never authorizes acti
  assert.equal(describeQualifiedReleaseAuthorityGap({qualification:q,packet:{...p,owner_id:shift}}),null);
  assert.equal(describeQualifiedReleaseAuthorityGap({qualification:{...q,ci:{...q.ci,independently_verified:false}},packet:p}),null);
 });
+
+ test('existing authenticated controller can explicitly delegate diagnostic benchmark activation without arbitrary inputs',()=>{
+ const b={...exactBody,intent:'OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION'};
+ assert.equal(validOwnerReleaseIntent(request(b)),true);
+ assert.equal(validOwnerReleaseIntent(request({...b,owner_id:owner})),false);
+ assert.equal(validOwnerReleaseIntent(request({...b,production:true})),false);
+ const s=readFileSync(new URL('../api/reality/governed-worker-release-control-plane.js',import.meta.url),'utf8');
+ assert.match(s,/await adapters\.deriveBenchmarkActivation\(packet\)/);
+ assert.match(s,/await delegateDiagnosticActivation\(session,packet\)/);
+ assert.match(s,/OWNER_STANDING_BENCHMARK_DELEGATION/);
+ const sql=readFileSync(new URL('../sql/reality-governed-benchmark-activation-delegation-v1.sql',import.meta.url),'utf8');
+ assert.match(sql,/auth\.uid\(\)/);
+ assert.match(sql,/AND a\.state='APPROVED_ONCE'/);
+ assert.match(sql,/interval '60 seconds'/);
+ assert.match(sql,/RESTORE_VERIFIED_PREVIOUS_PREVIEW_AFTER_INDEPENDENT_FAILURE_ONLY/);
+});

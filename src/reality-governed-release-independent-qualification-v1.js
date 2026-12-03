@@ -340,6 +340,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   ...(publicCI?['PUBLIC_ONLY',publicIdentity.id]:[])]);
  const isolationProof=digest([exact[0].project_ref,exact[0].parent_project_ref,exact[0].is_default,exact[0].status,
   exact[0].preview_project_status,dbProject,...(admissionIsolationRepair?[admissionIsolationRepair.isolated_admission_repair_proof_sha256]:[])]);
+ const art=brokerRead?.activation_artifact;
+ const activationArtifact=diagnostic&&art?.artifact_kind==='GITHUB_CI_SOURCE_BUNDLE'&&art.release_sha===sha&&art.run_id===diagnosticId&&Number.isSafeInteger(art.artifact_id)&&art.artifact_id>0&&/^sha256:[a-f0-9]{64}$/.test(art.artifact_sha256||'')&&ID.test(direction.observed_alias_deployment_id||'')?art:null;
  const runtimeScope=canonical?Object.freeze({target_environment:'CANONICAL_BENCHMARK_PREVIEW',owner_id:direction.owner_id,
   shift_id:direction.shift_id,scheduled_alias:direction.scheduled_host,runtime_database_project_ref:dbProject,
   qualification_database_project_ref:isolated,original_work_id:direction.original_work_id,source_ref:direction.source_ref,
@@ -351,7 +353,9 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
     {additional_source_authority:'EXACT_SOURCE_ADMISSION_ONLY',additional_source_authority_minutes:480}:{})}:{qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
   ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:direction.diagnostic_incident_id,
    diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_ci_run_id:diagnosticId,
-   independent_diagnostic_ci_verified:true}:{}),
+   independent_diagnostic_ci_verified:true,
+   ...(activationArtifact?{activation_artifact:activationArtifact,rollback_previous_deployment_id:direction.observed_alias_deployment_id,
+    rollback_previous_release_sha:direction.observed_alias_release_sha,rollback_previous_release_ref:direction.observed_alias_release_ref}:{})}:{}),
   plan_fingerprint:direction.plan_fingerprint,
   continuity_root_id:direction.continuity_root_id,continuity_head_sha256:direction.continuity_head_sha256,
   continuity_revision:direction.continuity_revision,cron_job_id:direction.cron_job_id,gateway_ci_run_id:gatewayId,
