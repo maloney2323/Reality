@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {authorizedReleaseOperator,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,default as handler}
+import {authorizedReleaseOperator,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,describeQualifiedReleaseAuthorityGap,default as handler}
  from '../api/reality/governed-worker-release-control-plane.js';
 import {readFileSync} from 'node:fs';
 
@@ -240,4 +240,38 @@ test('operational decisions are in the existing approval panel, never startup ca
   assert.match(ui,/card\.remove\(\)/);
   assert.match(ui,/thread\.append\(card\)/);
  }
+});
+
+test('qualified authority gap preserves exact evidence and never authorizes activation',()=>{
+ const sha='a'.repeat(40),hash='sha256:'+'b'.repeat(64),alias='stable-benchmark.vercel.app';
+ const s={owner_id:owner,shift_id:shift,release_sha:sha,scheduled_alias:alias,
+  capability_key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',target_environment:'CANONICAL_BENCHMARK_PREVIEW',
+  source_ref:'https://github.com/example/repo/pull/9',original_work_id:'work:'+'c'.repeat(32),
+  continuity_root_id:exactRequest,continuity_revision:22,qualifier_receipt_sha256:hash,
+  diagnostic_only:true,child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false};
+ const q={status:'QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY',read_only:true,production_changed:false,
+  candidate:{sha,shift_id:shift,scheduled_alias:alias,capability_key:s.capability_key,preview_only:true,
+   production_changed:false,runtime_scope:s},
+  ci:{status:'INDEPENDENT_FROZEN_CI_PASSED',release_sha:sha,independently_verified:true,test_source_pinned:true,run_id:12},
+  provider_release_proof_sha256:hash,independent_isolation_proof_sha256:hash};
+ const p={status:'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',owner_id:owner,shift_id:shift,
+  release_sha:sha,capability_key:s.capability_key,request_id:exactRequest,proposal_fingerprint:hash,
+  owner_approval_granted:false,release_changed:false};
+ const gap=describeQualifiedReleaseAuthorityGap({qualification:q,packet:p});
+ assert.equal(gap.boundary,'BENCHMARK_ACTIVATION_DELEGATION_NOT_ESTABLISHED');
+ assert.equal(gap.qualification_evidence.independent_ci_run_id,12);
+ assert.equal(gap.exact_existing_packet.proposal_fingerprint,hash);
+ assert.equal(gap.origin_packet_id,null);
+ assert.equal(gap.origin_identity_verified,false);
+ assert.equal(gap.requested_warrant_delta.activation_window_seconds,60);
+ assert.equal(gap.requested_warrant_delta.artifact_sha256_required,true);
+ assert.equal(gap.requested_warrant_delta.rollback_rights_required,true);
+ assert.equal(gap.requested_warrant_delta.production_permitted,false);
+ assert.equal(gap.activation_authorized,false);
+ assert.equal(gap.continuity_persisted,false);
+ for(const bad of [{target_environment:'production'},{child_execution_enabled:true},{parent_delivery_enabled:true},{release_sha:'d'.repeat(40)}]){
+  assert.equal(describeQualifiedReleaseAuthorityGap({qualification:{...q,candidate:{...q.candidate,runtime_scope:{...s,...bad}}},packet:p}),null);
+ }
+ assert.equal(describeQualifiedReleaseAuthorityGap({qualification:q,packet:{...p,owner_id:shift}}),null);
+ assert.equal(describeQualifiedReleaseAuthorityGap({qualification:{...q,ci:{...q.ci,independently_verified:false}},packet:p}),null);
 });
