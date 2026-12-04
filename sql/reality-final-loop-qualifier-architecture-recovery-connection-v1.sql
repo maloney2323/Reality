@@ -1426,7 +1426,7 @@ BEGIN
  IF EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
   WHERE a.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
    AND a.provider_alias_observed_at IS NULL
-   AND reality_internal.read_diagnostic_activation_supersession_v1(a.request_id,NULL,NULL) IS NULL
+   AND reality_internal.read_diagnostic_activation_present_eligibility_v1(a.request_id,NULL,NULL) IS NULL
    AND pg_catalog.to_jsonb(a)->'activation_dispatch'->>'state' IN
      ('CLAIMED_FOR_QUEUE','QUEUED','QUEUE_OUTCOME_UNVERIFIED_NO_REPLAY')
    -- A terminal prior diagnostic activation cannot fence a newer exact

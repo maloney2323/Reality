@@ -722,8 +722,11 @@ BEGIN
    AND c.finished_at>=c.provider_alias_observed_at
    AND (p_expected_current_sha IS NULL OR c.release_sha=p_expected_current_sha)
    AND (p_expected_current_deployment IS NULL OR c.deployment=p_expected_current_deployment)
-   AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
-    WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>c.provider_alias_observed_at)
+   -- An exact historical anchor may be re-read after its successor activates.
+   -- Null arguments retain latest-completed semantics for new historical receipts.
+   AND ((p_expected_current_sha IS NOT NULL AND p_expected_current_deployment IS NOT NULL)
+    OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+     WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>c.provider_alias_observed_at))
  )
  SELECT count(*)::integer,pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
   'schema','reality-diagnostic-operational-supersession-v1',
@@ -742,6 +745,95 @@ BEGIN
   pg_catalog.sha256(pg_catalog.convert_to(proof::text,'UTF8')),'hex'));
 END $supersession$;
 REVOKE ALL ON FUNCTION reality_internal.read_diagnostic_activation_supersession_v1(uuid,text,text) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Past is immutable evidence. Present is independently observed activation.
+-- Future worker completion is a separate proof obligation, never a precondition
+-- for the first eligible wake. No new grant or settlement is derived here.
+CREATE OR REPLACE FUNCTION reality_internal.read_diagnostic_activation_present_eligibility_v1(
+ p_prior_request_id uuid,p_expected_current_sha text DEFAULT NULL,p_expected_current_deployment text DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $present_eligibility$
+DECLARE a record; h jsonb; anchored jsonb; result jsonb; n integer;
+BEGIN
+ IF current_user<>'postgres' THEN RETURN NULL;END IF;
+ SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1 old
+ WHERE old.request_id=p_prior_request_id;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ h:=a.activation_dispatch->'operational_supersession';
+ IF h IS NULL THEN
+  h:=reality_internal.read_diagnostic_activation_supersession_v1(p_prior_request_id,NULL,NULL);
+ END IF;
+ IF NOT coalesce(h @> pg_catalog.jsonb_build_object(
+  'schema','reality-diagnostic-operational-supersession-v1',
+  'status','HISTORICAL_OUTCOME_UNKNOWN_CURRENT_RELEASE_CHAIN_VERIFIED',
+  'prior_request_id',a.request_id,'prior_claim_id',a.claim_id,'prior_release_sha',a.release_sha,
+  'owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id',a.runtime_scope->>'original_work_id',
+  'source_ref',a.runtime_scope->>'source_ref','diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256',
+  'historical_outcome_verified',false,'prior_effect_absence_verified',false,'historical_record_preserved',true,
+  'replay_authorized',false,'new_authority_granted',false,'execution_authorized',false,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false),false)
+ OR h->>'current_release_sha' IS NULL OR h->>'current_deployment' IS NULL
+ OR h->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to((h-'receipt_sha256'::text)::text,'UTF8')),'hex')
+ THEN RETURN NULL;END IF;
+ anchored:=reality_internal.read_diagnostic_activation_supersession_v1(a.request_id,h->>'current_release_sha',h->>'current_deployment');
+ IF anchored IS DISTINCT FROM h THEN RETURN NULL;END IF;
+ -- Extend only the exact independently observed release chain, not a model
+ -- guess, pending packet, transport success, or unobserved alias.
+ WITH RECURSIVE qualified AS MATERIALIZED (
+  SELECT b.request_id,b.claim_id,b.release_sha,b.release_ref,b.previous_release_sha,b.previous_release_ref,
+   b.runtime_scope->>'target_deployment_id' deployment,b.runtime_scope->>'rollback_previous_deployment_id' previous_deployment,
+   b.prepared_at,b.claimed_at,b.provider_alias_observed_at
+  FROM reality_internal.governed_worker_release_approvals_v1 b
+  WHERE b.owner_id=a.owner_id AND b.shift_id=a.shift_id AND b.scheduled_alias=a.scheduled_alias
+   AND b.capability_key=a.capability_key AND b.state='CLAIMED_ONCE' AND b.claim_id IS NOT NULL
+   AND b.claimed_at>=b.prepared_at AND b.provider_alias_observed_at>=b.claimed_at
+   AND b.provider_alias_observed_deployment_id=b.runtime_scope->>'target_deployment_id'
+   AND b.runtime_scope @> '{"diagnostic_only":true,"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_database_project_ref":"hvkfreoagbrphwghjajw","runtime_same_shift_verified":true,"independent_qualification_branch_verified":true,"independent_gateway_ci_verified":true,"independent_diagnostic_ci_verified":true,"child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
+   AND b.runtime_scope->>'original_work_id'=a.runtime_scope->>'original_work_id'
+   AND b.runtime_scope->>'source_ref'=a.runtime_scope->>'source_ref'
+   AND b.runtime_scope->>'diagnostic_evidence_sha256'=a.runtime_scope->>'diagnostic_evidence_sha256'
+   AND b.runtime_scope->>'diagnostic_incident_id'=a.runtime_scope->>'diagnostic_incident_id'
+   AND b.runtime_scope->>'continuity_root_id'=a.runtime_scope->>'continuity_root_id'
+   AND b.runtime_scope->>'continuity_head_sha256'=a.runtime_scope->>'continuity_head_sha256'
+   AND b.runtime_scope->>'continuity_revision'=a.runtime_scope->>'continuity_revision'
+   AND b.runtime_scope->>'plan_fingerprint'=a.runtime_scope->>'plan_fingerprint'
+   AND b.independent_ci_run_id>0
+   AND b.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+   AND b.provider_release_proof_sha256~'^sha256:[a-f0-9]{64}$'
+   AND b.independent_isolation_proof_sha256~'^sha256:[a-f0-9]{64}$'
+   AND b.runtime_scope->>'provider_release_proof_sha256'=b.provider_release_proof_sha256
+   AND b.runtime_scope->>'independent_isolation_proof_sha256'=b.independent_isolation_proof_sha256
+   AND NOT coalesce(b.activation_authority ? 'rollback_claim_id',false)
+ ), chain AS (
+  SELECT q.*,ARRAY[q.request_id] visited FROM qualified q
+   WHERE q.release_sha=h->>'current_release_sha' AND q.deployment=h->>'current_deployment'
+   AND q.request_id::text=h->'release_lineage'->-1->>'request_id'
+  UNION ALL
+  SELECT q.*,c.visited||q.request_id FROM chain c JOIN qualified q
+   ON q.previous_release_sha=c.release_sha AND q.previous_release_ref=c.release_ref
+   AND q.previous_deployment=c.deployment AND q.prepared_at>=c.provider_alias_observed_at
+   AND q.provider_alias_observed_at>c.provider_alias_observed_at
+  WHERE NOT q.request_id=ANY(c.visited) AND pg_catalog.cardinality(c.visited)<32
+ )
+ SELECT count(*)::integer,pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+  'schema','reality-diagnostic-present-eligibility-v1','status','PAST_PROOF_PRESENT_ACTIVATION_VERIFIED',
+  'historical_receipt_sha256',h->>'receipt_sha256','prior_request_id',a.request_id,
+  'current_request_id',c.request_id,'current_release_sha',c.release_sha,'current_deployment',c.deployment,
+  'current_alias_observed_at',c.provider_alias_observed_at,'observed_release_chain',c.visited,
+  'future_completion_required_for_settlement',true,'worker_completion_verified_by_this_receipt',false,
+  'historical_outcome_verified',false,'replay_authorized',false,'new_authority_granted',false,
+  'execution_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false))->0
+ INTO n,result FROM chain c
+ WHERE (p_expected_current_sha IS NULL OR c.release_sha=p_expected_current_sha)
+  AND (p_expected_current_deployment IS NULL OR c.deployment=p_expected_current_deployment)
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>c.provider_alias_observed_at);
+ IF n<>1 THEN RETURN NULL;END IF;
+ RETURN result||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(
+  pg_catalog.sha256(pg_catalog.convert_to(result::text,'UTF8')),'hex'));
+END $present_eligibility$;
+REVOKE ALL ON FUNCTION reality_internal.read_diagnostic_activation_present_eligibility_v1(uuid,text,text) FROM PUBLIC,anon,authenticated,service_role;
+
 
 -- Preserve the first durable supersession receipt without changing the old
 -- delivery state or asserting that its effect never happened. The gate still
@@ -799,7 +891,7 @@ BEGIN
   WHERE prior.scheduled_alias=a.scheduled_alias AND prior.request_id<>a.request_id
    AND prior.activation_dispatch->>'state' IN ('CLAIMED_FOR_QUEUE','QUEUED','QUEUE_OUTCOME_UNVERIFIED_NO_REPLAY')
    AND prior.provider_alias_observed_at IS NULL
-   AND reality_internal.read_diagnostic_activation_supersession_v1(prior.request_id,a.previous_release_sha,a.runtime_scope->>'rollback_previous_deployment_id') IS NULL
+   AND reality_internal.read_diagnostic_activation_present_eligibility_v1(prior.request_id,a.previous_release_sha,a.runtime_scope->>'rollback_previous_deployment_id') IS NULL
    -- A terminal, earlier diagnostic request with a later independently
    -- observed same-original alias is no longer the current alias fence.
    -- Never rewrite its historical outcome or permit replay.
