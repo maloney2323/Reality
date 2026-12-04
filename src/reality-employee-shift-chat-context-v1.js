@@ -475,8 +475,11 @@ export async function readVerifiedWeeklyWorkloadForChat({
 // This is a presentation read, not a shift scheduler, admission or executor.
 export function requestsEmployeeOperatingPlan(message){
  const t=String(message||'');
- return /\b(?:shift|shifts|employee|employees|workforce|workweek|work week|workday|daily work|weekly work|schedule)\b/i.test(t)&&
-  /\b(?:plan\w*|ready|recommend\w*|assign\w*|prioriti\w*|schedule\w*|workweek|work week|workday|daily|weekly|authorization|approve|approval)\b/i.test(t);
+ // Calendar presentation is reserved for a requested work plan. Shift
+ // status, release approval, authorization, and readiness are ordinary
+ // conversational topics, not requests to replace the answer with a calendar.
+ return /\b(?:shift|shifts|employee|employees|workforce|workweek|work week|workday|daily work|weekly work|schedule|calendar)\b/i.test(t)&&
+  /\b(?:plan\w*|recommend\w*|assign\w*|prioriti\w*|schedule\w*|calendar|workweek|work week|workday|daily work|weekly work)\b/i.test(t);
 }
 export async function readOwnerEmployeeOperatingPlanForChat({
  session,env=process.env,db=resolveReliabilityBenchmarkDb(env),fetchImpl=fetch,
