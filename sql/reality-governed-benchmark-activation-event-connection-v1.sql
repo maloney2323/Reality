@@ -219,11 +219,11 @@ GRANT EXECUTE ON FUNCTION reality_internal.benchmark_rejected_delivery_current_v
 -- benchmark-only configuration, never a model-provided URL or authority.
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1()
 RETURNS integer LANGUAGE plpgsql SET search_path='' AS $recover_notify$
-DECLARE a record; pin jsonb; marker jsonb; tok text; bypass text; issued bigint; signature text; req bigint; n integer:=0;
+DECLARE a record; h record; pin jsonb; marker jsonb; body jsonb; observation jsonb; history jsonb; prior_target text; pre_effect boolean; tok text; bypass text; issued bigint; signature text; req bigint; n integer:=0;
 BEGIN
  IF current_user<>'postgres' THEN RAISE EXCEPTION 'RECOVERY_TRANSPORT_POSTGRES_REQUIRED';END IF;
  FOR a IN SELECT r.* FROM reality_internal.governed_worker_release_approvals_v1 r
-  WHERE r.activation_dispatch ? 'recovery_target' AND NOT(r.activation_dispatch ? 'recovery_transport')
+  WHERE r.activation_dispatch ? 'recovery_target'
    AND reality_internal.benchmark_rejected_delivery_current_v1(r.request_id)
   ORDER BY r.prepared_at LIMIT 10 FOR UPDATE OF r SKIP LOCKED
  LOOP
@@ -238,6 +238,54 @@ BEGIN
    OR EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l WHERE l.worker_key='preview-governed-employee-shift-worker'
      AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp())
   THEN CONTINUE;END IF;
+  -- Every terminal transport return is part of the same original recovery.
+  -- Preserve the previous attempt and the exact returned facts, rather than
+  -- leaving an authenticated but rejected diagnostic indefinitely queued.
+  marker:=a.activation_dispatch->'recovery_transport';
+  history:=coalesce(a.activation_dispatch->'recovery_transport_history','[]'::jsonb);
+  IF marker IS NOT NULL THEN
+   IF marker->>'state'<>'QUEUED' OR coalesce(marker->>'network_request_id','')!~'^[0-9]{1,18}$'
+     OR marker->>'queued_at' IS NULL THEN CONTINUE;END IF;
+   SELECT * INTO h FROM net._http_response WHERE id=(marker->>'network_request_id')::bigint
+    AND created>=(marker->>'queued_at')::timestamptz
+    AND created<=(marker->>'queued_at')::timestamptz+interval '3 minutes';
+   IF NOT FOUND THEN CONTINUE;END IF;
+   BEGIN body:=h.content::jsonb; EXCEPTION WHEN invalid_text_representation THEN body:=NULL;END;
+   pre_effect:=coalesce(h.status_code=409 AND h.timed_out IS FALSE AND h.error_msg IS NULL
+    AND marker->>'authenticated_at' IS NOT NULL
+    AND body @> '{"status":"GOVERNED_RELEASE_INDEPENDENT_QUALIFICATION_BLOCKED","release_switch_attempted":false,"owner_approval_granted_by_controller":false,"original_job_completed":false,"production_changed":false,"new_shift_started":false}'::jsonb
+    AND coalesce(body->>'qualification_status','')~'^[A-Z][A-Z0-9_]{3,110}$',false);
+   observation:=pg_catalog.jsonb_build_object('schema','reality-operational-recovery-return-v1','request_id',a.request_id,
+    'owner_id',a.owner_id,'shift_id',a.shift_id,'source_ref',a.runtime_scope->>'source_ref','original_work_id',a.runtime_scope->>'original_work_id',
+    'recovery_qualification_sha256',a.activation_dispatch->'recovery_qualification'->>'receipt_sha256',
+    'target_commit',marker->>'target_commit','target_deployment',marker->>'target_deployment',
+    'network_request_id',h.id,'observed_at',h.created,'provider_http_status',h.status_code,
+    'response_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(coalesce(h.content,''),'UTF8')),'hex'),
+    'status',CASE WHEN pre_effect THEN 'QUALIFICATION_REJECTED_BEFORE_RELEASE_EFFECT' ELSE 'RECOVERY_RETURN_EFFECT_UNVERIFIED' END,
+    'qualification_status',CASE WHEN pre_effect THEN body->>'qualification_status' ELSE NULL END,
+    'next_governed_action',CASE WHEN pre_effect THEN 'REQUALIFY_CORRECTED_EXISTING_PROVIDER_PATH' ELSE 'RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY' END,
+    'prior_diagnostic_delivery_effect_verified_absent',pre_effect,'execution_authorized',false,'replay_authorized',false,'production_changed',false,'original_job_completed',false);
+   observation:=observation||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(observation::text,'UTF8')),'hex'));
+   IF NOT(marker ? 'return_observation') THEN
+    marker:=marker||pg_catalog.jsonb_build_object('return_observation',observation);
+    UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object('recovery_transport',marker)
+     WHERE request_id=a.request_id;
+   ELSIF marker->'return_observation' IS DISTINCT FROM observation THEN CONTINUE;END IF;
+   -- A different independently qualified preview is a fresh diagnostic
+   -- continuation, not replay of the rejected controller delivery.
+   -- The unresolved original activation fence remains intact. No mutation
+   -- can be attempted if the previous transport's effect is uncertain.
+   IF NOT pre_effect OR pin->>'commit'=marker->>'target_commit' OR pin->>'deployment_id'=marker->>'target_deployment'
+    OR coalesce(pin->>'verified_at','')='' OR (pin->>'verified_at')::timestamptz<=h.created
+    OR pg_catalog.jsonb_typeof(history)<>'array' OR pg_catalog.jsonb_array_length(history)>=2
+    OR EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(history) item WHERE item->>'target_commit'=pin->>'commit' OR item->>'target_deployment'=pin->>'deployment_id')
+   THEN CONTINUE;END IF;
+   history:=history||pg_catalog.jsonb_build_array(marker);
+   UPDATE reality_internal.governed_worker_release_approvals_v1
+    SET activation_dispatch=(activation_dispatch-'recovery_transport'::text)||pg_catalog.jsonb_build_object('recovery_transport_history',history)
+    WHERE request_id=a.request_id AND activation_dispatch->'recovery_transport'=marker;
+   IF NOT FOUND THEN CONTINUE;END IF;
+  END IF;
   SELECT max(decrypted_secret) FILTER(WHERE name='reality_final_loop_release_operator_token_v1'),
          max(decrypted_secret) FILTER(WHERE name='reality_riley_preview_vercel_bypass_20261107')
    INTO tok,bypass FROM vault.decrypted_secrets WHERE name IN ('reality_final_loop_release_operator_token_v1','reality_riley_preview_vercel_bypass_20261107');
