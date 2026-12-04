@@ -74,6 +74,24 @@ async function github(c:{github:string},path:string){
  if(!d||Array.isArray(d)||typeof d!=='object')fail('PINNED_GITHUB_RESPONSE_INVALID');
  return d;
 }
+// Explicit public evidence policy for the existing diagnostic release-CI lane.
+// This is not a retry with weaker access after an authenticated denial:
+// the public repository identity is independently checked before any public
+// read, the caller still needs the canonical service and current owner scope,
+// and all private-source, write and non-diagnostic broker paths are unchanged.
+async function publicReleaseCiRead(path:string){
+ const r=await fetch(REPO+path,{
+  method:'GET',redirect:'error',cache:'no-store',
+  signal:AbortSignal.timeout(11000),
+  headers:{accept:'application/vnd.github+json',
+   'x-github-api-version':'2022-11-28',
+   'user-agent':'Reality-signed-maintenance-source-inspection-v1'}
+ });
+ if(!r.ok)throw Object.assign(Error('PUBLIC_RELEASE_CI_PROVIDER_UNAVAILABLE'),{providerHttpStatus:r.status});
+ const d=await r.json().catch(()=>null);
+ if(!d||Array.isArray(d)||typeof d!=='object')throw Error('PUBLIC_RELEASE_CI_RESPONSE_INVALID');
+ return d;
+}
 async function gitBlobSha(buffer:Uint8Array):Promise<string>{
  const prefix=new TextEncoder().encode('blob '+buffer.length+'\0');
  const body=new Uint8Array(prefix.length+buffer.length);
@@ -622,6 +640,18 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
  }
  if(!await scopeCurrent())return response(409,'RELEASE_CI_BROKER_CURRENT_AUTHORITY_UNVERIFIED');
  const repo=REPO.slice('https://api.github.com/repos/'.length);
+ let publicIdentity:any=null;
+ if(diagnostic){
+  try{publicIdentity=await publicReleaseCiRead('');}
+  catch(e){return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',
+   {failed_operation:'GITHUB_PUBLIC_REPOSITORY_READ',provider_http_status:Number.isInteger((e as any)?.providerHttpStatus)?(e as any).providerHttpStatus:null});}
+  if(publicIdentity?.full_name!==repo||publicIdentity.private!==false||publicIdentity.visibility!=='public'||
+   !Number.isSafeInteger(publicIdentity.id)||publicIdentity.id<1)
+   return response(409,'RELEASE_CI_BROKER_PUBLIC_REPOSITORY_IDENTITY_UNVERIFIED');
+ }
+ const readCi=(path:string)=>diagnostic?publicReleaseCiRead(path):github(c,path);
+ const repoMatches=(r:any)=>r?.full_name===repo&&(!diagnostic||
+  (r.id===publicIdentity.id&&r.private===false));
  const paths=['.github/workflows/reality-final-loop-engine-v1-ci.yml','.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml'];
  const names=['Reality Final Loop Engine lifecycle acceptance','Reality — Isolated governed OpenAI gateway proof'];
  const ids=[b.lifecycle_run_id,b.gateway_run_id];
@@ -634,11 +664,14 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
   // duplicate workflow/event pairs, other commits/branches and foreign repos fail.
   // Both push and pull_request may legitimately report the same workflow.
   // Every run must pass; count distinct workflows, not duplicate trigger events.
-  const listing=await github(c,'/actions/runs?head_sha='+encodeURIComponent(b.release_sha)+'&per_page=100');
+  let listing:any;
+   try{listing=await readCi('/actions/runs?head_sha='+encodeURIComponent(b.release_sha)+'&per_page=100');}
+   catch(e){return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',
+    {failed_operation:'GITHUB_EXACT_RELEASE_CI_LIST_READ',provider_http_status:Number.isInteger((e as any)?.providerHttpStatus)?(e as any).providerHttpStatus:null});}
   const all=Array.isArray(listing.workflow_runs)?listing.workflow_runs:[];
   if(!Number.isSafeInteger(listing.total_count)||listing.total_count!==all.length||all.length>100||
    all.some((r:any)=>!Number.isSafeInteger(r.id)||r.id<1||r.head_sha!==b.release_sha||
-    r.head_branch!==b.release_ref||r.repository?.full_name!==repo||
+    r.head_branch!==b.release_ref||!repoMatches(r.repository)||
     !/^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/.test(r.path||'')||
     r.status!=='completed'||r.conclusion!=='success'||!['push','pull_request'].includes(r.event))||
    new Set(all.map((r:any)=>r.path+'|'+r.event)).size!==all.length||new Set(all.map((r:any)=>r.id)).size!==all.length)
@@ -657,10 +690,10 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
  const runs=[];
  for(let i=0;i<ids.length;i++){
   let r:any;
-  try{r=await github(c,'/actions/runs/'+ids[i])}
-  catch{return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',{failed_operation:i===0?'GITHUB_LIFECYCLE_CI_READ':i===1?'GITHUB_GATEWAY_CI_READ':diagnostic?'GITHUB_DIAGNOSTIC_CI_READ':'GITHUB_ADMISSION_CI_READ'})}
+  try{r=await readCi('/actions/runs/'+ids[i])}
+  catch(e){return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',{failed_operation:i===0?'GITHUB_LIFECYCLE_CI_READ':i===1?'GITHUB_GATEWAY_CI_READ':diagnostic?'GITHUB_DIAGNOSTIC_CI_READ':'GITHUB_ADMISSION_CI_READ',provider_http_status:Number.isInteger((e as any)?.providerHttpStatus)?(e as any).providerHttpStatus:null})}
   if(r.id!==ids[i]||r.head_sha!==b.release_sha||r.head_branch!==b.release_ref||
-   r.repository?.full_name!==repo||r.name!==names[i]||r.path!==paths[i]||
+   !repoMatches(r.repository)||r.name!==names[i]||r.path!==paths[i]||
    r.status!=='completed'||r.conclusion!=='success'||!['push','pull_request'].includes(r.event))
    return response(409,'RELEASE_CI_BROKER_EXACT_RUN_UNVERIFIED');
   runs.push({id:r.id,head_sha:r.head_sha,head_branch:r.head_branch,name:r.name,path:r.path,
@@ -668,7 +701,9 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
  }
  let activationArtifact=null;
  if(diagnostic){
-  const result=await github(c,'/actions/runs/'+ids[2]+'/artifacts?per_page=100');
+  let result:any;
+   try{result=await readCi('/actions/runs/'+ids[2]+'/artifacts?per_page=100');}
+   catch(e){return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',{failed_operation:'GITHUB_RELEASE_ARTIFACT_READ',provider_http_status:Number.isInteger((e as any)?.providerHttpStatus)?(e as any).providerHttpStatus:null});}
   const artifacts=(Array.isArray(result?.artifacts)?result.artifacts:[]).filter((x:any)=>
    x.name==='reality-qualified-release-source-bundle'&&x.expired===false&&
    Number.isSafeInteger(x.id)&&x.id>0&&HASH.test(x.digest||'')&&
@@ -678,7 +713,9 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
  }
  if(!await scopeCurrent())return response(409,'RELEASE_CI_BROKER_CONTINUITY_CHANGED');
  return response(200,'RELEASE_CI_BROKER_EXACT_READBACK',{scope:b,lifecycle:runs[0],gateway:runs[1],...(admission?{admission:runs[2]}:{}),...(diagnostic?{diagnostic:runs[2],activation_artifact:activationArtifact}:{}),
-  ...(qualificationSet?{qualification_set:qualificationSet}:{}),provider_read_observed:true,credential_values_exposed:false});
+  ...(qualificationSet?{qualification_set:qualificationSet}:{}),
+  ...(diagnostic?{public_repository_independently_verified:true,public_repository_id:publicIdentity.id,ci_read_policy:'PUBLIC_DIAGNOSTIC_EXACT_READ_ONLY'}:{}),
+  provider_read_observed:true,credential_values_exposed:false});
 }
 // Exact signed terminal evidence transport. The existing verifier, not this
 // broker, evaluates the technical result. No dispatch, mutation or new warrant.
