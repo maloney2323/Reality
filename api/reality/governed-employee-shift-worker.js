@@ -509,7 +509,8 @@ export default async function handler(req,res){
    const diagnosticMode=mode.key==='REQUALIFY_EXISTING_CONTINUITY_SOURCE';
    const maintenanceDiagnosticReview=mode.key==='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'&&
     claimedEvidenceReceipt?.maintenance_diagnostic_review===true;
-   const maintenanceEvidenceMode=diagnosticMode||maintenanceDiagnosticReview;
+   const diagnosticTestPreparation=mode.key==='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC';
+   const maintenanceEvidenceMode=diagnosticMode||maintenanceDiagnosticReview||diagnosticTestPreparation;
    const releaseCapability=maintenanceEvidenceMode?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
    workerStage=mode.releaseStage;
    if(!canonicalEventRuntime||governedWakeScope?.kind!==(maintenanceEvidenceMode?'DIAGNOSTIC':'RESUME')||
@@ -520,6 +521,20 @@ export default async function handler(req,res){
       process.env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true')
     throw Error(mode.fenceError);
    const evidenceHandlers=new Map([
+    ['QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',async()=>{
+     workerStage='EXACT_DIAGNOSTIC_FROZEN_TEST_PREPARATION';
+     const draft=await generateOneSignedMaintenanceFrozenTestDraft({
+      db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,fetchImpl:fetch,
+      expectedDiagnosticScope:claimedEvidenceReceipt.diagnostic_test_scope});
+     const verified=draft?.status==='SIGNED_FROZEN_TEST_BUILD_RESULT_RECORDED'&&
+      draft.maintenance_id===claimedEvidenceReceipt.diagnostic_test_scope.maintenance_id&&
+      /^sha256:[a-f0-9]{64}$/.test(draft.receipt_sha256||'')&&
+      ['DRAFT','INSUFFICIENT_EVIDENCE','PROVIDER_UNVERIFIED'].includes(draft.draft_state)&&
+      draft.independent_ci_verified===false&&draft.installation_authorized===false&&
+      draft.original_job_completed===false&&draft.production_changed===false;
+     const status=verified?'DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN':'DIAGNOSTIC_TEST_PREPARATION_UNVERIFIED';
+     return {safeResult:status,body:{status,diagnostic_test_preparation_only:true,draft}};
+    }],
     ['REQUALIFY_EXISTING_CONTINUITY_SOURCE',async()=>{
      workerStage='EXACT_QUALIFIER_DIAGNOSTIC_INVESTIGATION';
      const investigation=await investigateOneSignedShiftContinuityIncident({
@@ -694,6 +709,8 @@ export default async function handler(req,res){
     throw Error('DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED');
    if(maintenanceDiagnosticReview&&outcome.safeResult!=='INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN')
     throw Error('DIAGNOSTIC_INDEPENDENT_REVIEW_OUTCOME_UNVERIFIED');
+   if(diagnosticTestPreparation&&outcome.safeResult!=='DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN')
+    throw Error('DIAGNOSTIC_TEST_PREPARATION_OUTCOME_UNVERIFIED');
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:outcome.safeResult});
    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))

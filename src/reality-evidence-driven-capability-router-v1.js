@@ -422,6 +422,15 @@ export function boundedRegisteredCapabilityCheckpoint(action,result){
 // These are installed capability types, not a hard-coded sequence of jobs.
 // An ordinary claim selects none; conflicting evidence modes fail closed.
 const evidenceModes=Object.freeze({
+ diagnostic_test_preparation_only:Object.freeze({
+  key:'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',
+  releaseStage:'DIAGNOSTIC_TEST_PREPARATION_RELEASE_ATTESTATION',
+  publicationStage:'DIAGNOSTIC_TEST_PREPARATION_RESPONSE_PUBLICATION',
+  errorPrefix:'DIAGNOSTIC_TEST_PREPARATION',
+  fenceError:'DIAGNOSTIC_TEST_PREPARATION_RUNTIME_FENCE_REJECTED',
+  witnessError:'DIAGNOSTIC_TEST_PREPARATION_WITNESS_UNVERIFIED',
+  attestationError:'DIAGNOSTIC_TEST_PREPARATION_COMPLETION_ATTESTATION_UNVERIFIED'
+ }),
  diagnostic_only:Object.freeze({
   key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
   releaseStage:'DIAGNOSTIC_INVESTIGATION_RELEASE_ATTESTATION',
@@ -487,6 +496,19 @@ export function selectClaimedEvidenceCapability({receipt,delivery,workerRunId}={
   if(delivery.kind!=='DIAGNOSTIC'||receipt.owner_id!==delivery.owner_id||
    !UUID.test(receipt.diagnostic_incident_id||'')||!/^sha256:[a-f0-9]{64}$/.test(receipt.diagnostic_evidence_sha256||'')||
    !/^work:[a-f0-9]{32}$/.test(receipt.original_work_id||'')||typeof receipt.source_ref!=='string'||
+   receipt.replay_authorized!==false||receipt.installation_authorized!==false||receipt.parent_continuation_stage!=null)
+   throw Error(mode.fenceError);
+ }else if(modes[0]==='diagnostic_test_preparation_only'){
+  const d=receipt.diagnostic_test_scope;
+  if(delivery.kind!=='DIAGNOSTIC'||receipt.owner_id!==delivery.owner_id||d?.owner_id!==delivery.owner_id||
+   d.shift_id!==delivery.shift_id||d.original_work_id!==receipt.original_work_id||d.source_ref!==receipt.source_ref||
+   d.schema!=='reality-qualified-diagnostic-test-scope-v1'||d.status!=='EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED'||
+   d.next_action!==mode.key||!UUID.test(d.maintenance_id||'')||!UUID.test(d.review_worker_run_id||'')||
+   d.review_worker_run_id===workerRunId||!SHA.test(d.review_receipt_sha256||'')||!SHA.test(d.grant_receipt_sha256||'')||
+   !/^work:[a-f0-9]{32}$/.test(d.original_work_id||'')||!safeRef(d.source_ref)||
+   d.test_preparation_authorized!==true||d.local_read_only_test_authorized!==true||d.read_only!==true||
+   ['ci_provider_dispatch_authorized','external_publication_authorized','execution_authorized','installation_authorized',
+    'business_execution_authorized','original_job_completed','production_changed','replay_authorized','root_cause_verified','frozen_red_verified'].some(k=>d[k]!==false)||
    receipt.replay_authorized!==false||receipt.installation_authorized!==false||receipt.parent_continuation_stage!=null)
    throw Error(mode.fenceError);
  }else if(modes[0]==='independent_review_only'&&receipt.maintenance_diagnostic_review===true){

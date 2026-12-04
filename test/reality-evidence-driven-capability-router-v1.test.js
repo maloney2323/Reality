@@ -443,3 +443,28 @@ test('distinct diagnostic maintenance review uses the existing evidence-only rev
   assert.throws(()=>invoke({...receipt,...delta}));
  assert.throws(()=>invoke(receipt,{...delivery,kind:'RESUME'}));
 });
+
+test('reviewed diagnostic selects only the existing draft builder under its signed evidence-only delivery',async()=>{
+ const {selectClaimedEvidenceCapability}=await import('../src/reality-evidence-driven-capability-router-v1.js');
+ const delivery={kind:'DIAGNOSTIC',event_id:UUID,shift_id:shift,owner_id:owner};
+ const d={schema:'reality-qualified-diagnostic-test-scope-v1',status:'EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED',
+  owner_id:owner,shift_id:shift,maintenance_id:UUID,review_worker_run_id:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+  original_work_id:'work:'+'a'.repeat(32),source_ref:'https://github.com/example/repo/pull/7',
+  next_action:'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',review_receipt_sha256:HASH,grant_receipt_sha256:HASH,
+  test_preparation_authorized:true,local_read_only_test_authorized:true,read_only:true,
+  ci_provider_dispatch_authorized:false,external_publication_authorized:false,execution_authorized:false,
+  installation_authorized:false,business_execution_authorized:false,original_job_completed:false,production_changed:false,
+  replay_authorized:false,root_cause_verified:false,frozen_red_verified:false};
+ const receipt={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:UUID,worker_run_id:UUID,
+  shift_id:shift,owner_id:owner,original_work_id:d.original_work_id,source_ref:d.source_ref,
+  execution_authorized:false,original_job_completed:false,production_changed:false,installation_authorized:false,
+  replay_authorized:false,diagnostic_test_preparation_only:true,diagnostic_test_scope:d};
+ const select=(r=receipt,del=delivery)=>selectClaimedEvidenceCapability({receipt:r,delivery:del,workerRunId:UUID});
+ assert.equal(select().key,d.next_action);
+ for(const delta of [{owner_id:shift},{shift_id:owner},{source_ref:d.source_ref+'1'},
+  {review_worker_run_id:UUID},{ci_provider_dispatch_authorized:true},{installation_authorized:true},
+  {frozen_red_verified:true},{test_preparation_authorized:false},{review_receipt_sha256:'fake'}])
+  assert.throws(()=>select({...receipt,diagnostic_test_scope:{...d,...delta}}));
+ assert.throws(()=>select({...receipt,independent_review_only:true}));
+ assert.throws(()=>select(receipt,{...delivery,kind:'RESUME'}));
+});
