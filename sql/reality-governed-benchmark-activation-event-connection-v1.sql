@@ -151,9 +151,213 @@ BEGIN
 END $qualify_return$;
 REVOKE ALL ON FUNCTION reality_internal.qualify_operational_activation_recovery_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 
+-- Reuse the existing Vault-bound operator credential without copying it to
+-- Vercel or exposing it to the model. The signed transport is purpose-bound
+-- to one exact durable packet, immutable deployment and fresh delivery.
+CREATE OR REPLACE FUNCTION reality_internal.verify_benchmark_release_transport_v1(p_message text,p_signature text)
+RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path='' AS $transport_verify$
+ SELECT count(*)=1 AND coalesce(pg_catalog.bool_and(
+  decrypted_secret~'^[a-f0-9]{64}$' AND p_signature~'^[a-f0-9]{64}$' AND
+  pg_catalog.encode(extensions.hmac(pg_catalog.convert_to(p_message,'UTF8'),pg_catalog.convert_to(decrypted_secret,'UTF8'),'sha256'),'hex')=p_signature),false)
+ FROM vault.decrypted_secrets WHERE name='reality_final_loop_release_operator_token_v1';
+$transport_verify$;
+REVOKE ALL ON FUNCTION reality_internal.verify_benchmark_release_transport_v1(text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.verify_benchmark_release_transport_v1(text,text) TO service_role;
+
+-- The standing owner grant is a scope boundary, not a permission to replay
+-- the old packet. Recovery does not require the old qualification to remain
+-- fresh: the successor must independently qualify again before any effect.
+CREATE OR REPLACE FUNCTION reality_internal.benchmark_rejected_delivery_current_v1(p_request_id uuid)
+RETURNS boolean LANGUAGE sql SET search_path='' AS $rejected_current$
+ SELECT EXISTS(
+  SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+  JOIN reality_internal.governed_employee_shifts_v1 s ON s.shift_id=a.shift_id AND s.owner_id=a.owner_id
+  JOIN reality_internal.governed_employee_completion_warrants_v1 w ON w.shift_id=s.shift_id AND w.owner_id=s.owner_id AND w.plan_fingerprint=s.plan_fingerprint
+  JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.owner_id=a.owner_id AND i.shift_id=a.shift_id
+   AND i.evidence_sha256=a.activation_dispatch->'return_observation'->>'evidence_sha256'
+  CROSS JOIN LATERAL (SELECT w.benchmark_activation_delegation_history->-1 AS g) gr
+  WHERE a.request_id=p_request_id AND a.state IN ('PREPARED','EXPIRED_UNAPPROVED')
+   AND a.claim_id IS NULL AND a.approval_receipt_sha256 IS NULL AND a.provider_alias_observed_at IS NULL
+   AND a.expires_at<=pg_catalog.clock_timestamp()
+   AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+   AND a.activation_dispatch->>'state'='QUEUED'
+   AND a.runtime_scope @> '{"diagnostic_only":true,"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_database_project_ref":"hvkfreoagbrphwghjajw","child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
+   AND a.runtime_scope->>'plan_fingerprint'=w.plan_fingerprint
+   AND i.phase IN ('DETECTED','BLOCKED_NEEDS_EVIDENCE')
+   AND i.source_evidence=((a.activation_dispatch->'return_observation')-'evidence_sha256'::text)
+   AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
+   AND i.source_evidence->>'blocker_code'='GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED'
+   AND i.source_evidence->>'request_id'=a.request_id::text
+   AND i.source_evidence->>'original_work_id'=a.runtime_scope->>'original_work_id'
+   AND i.source_evidence->>'source_ref'=a.runtime_scope->>'source_ref'
+   AND i.source_evidence->>'proposal_fingerprint'=a.proposal_fingerprint
+   AND i.source_evidence->>'release_sha'=a.release_sha
+   AND a.activation_dispatch->'recovery_qualification'->>'status'='QUALIFIED_INDEPENDENT_CONTROL_PLANE_INVESTIGATION'
+   AND a.activation_dispatch->'recovery_qualification'->>'source_evidence_sha256'=i.evidence_sha256
+   AND a.activation_dispatch->'recovery_qualification'->>'incident_id'=i.incident_id::text
+   AND a.activation_dispatch->'recovery_qualification'->>'receipt_sha256'=
+    'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(((a.activation_dispatch->'recovery_qualification')-'receipt_sha256'::text-'qualified_at'::text)::text,'UTF8')),'hex')
+   AND s.closed_at IS NULL AND s.authorized_at IS NOT NULL AND s.planned_start_at<=pg_catalog.clock_timestamp() AND s.planned_end_at>pg_catalog.clock_timestamp()
+   AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+   AND gr.g @> pg_catalog.jsonb_build_object('state','ACTIVE','scope','DIAGNOSTIC_BENCHMARK_ACTIVATION_ONLY',
+     'owner_id',a.owner_id,'shift_id',a.shift_id,'plan_fingerprint',w.plan_fingerprint,
+     'source_ref',a.runtime_scope->>'source_ref','original_work_id',a.runtime_scope->>'original_work_id',
+     'production_permitted',false,'installation_permitted',false,'business_execution_permitted',false)
+   AND (gr.g->>'expires_at')::timestamptz>pg_catalog.clock_timestamp()
+   AND gr.g->>'grant_receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((gr.g-'grant_receipt_sha256')::text,'UTF8')),'hex')
+   AND gr.g->>'source_scope_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(w.source_scope::text,'UTF8')),'hex')
+   AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) z WHERE z->>'source_ref'=a.runtime_scope->>'source_ref')
+   AND EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 consent WHERE consent.request_id::text=gr.g->>'consent_request_id'
+     AND consent.owner_id=a.owner_id AND consent.shift_id=a.shift_id AND consent.proposal_fingerprint=gr.g->>'consent_proposal_fingerprint')
+ );
+$rejected_current$;
+REVOKE ALL ON FUNCTION reality_internal.benchmark_rejected_delivery_current_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.benchmark_rejected_delivery_current_v1(uuid) TO service_role;
+
+-- The existing watchdog can initiate the independent controller even when
+-- the signed worker is unavailable. Pin selection is separately verified,
+-- benchmark-only configuration, never a model-provided URL or authority.
+CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1()
+RETURNS integer LANGUAGE plpgsql SET search_path='' AS $recover_notify$
+DECLARE a record; pin jsonb; marker jsonb; tok text; bypass text; issued bigint; signature text; req bigint; n integer:=0;
+BEGIN
+ IF current_user<>'postgres' THEN RAISE EXCEPTION 'RECOVERY_TRANSPORT_POSTGRES_REQUIRED';END IF;
+ FOR a IN SELECT r.* FROM reality_internal.governed_worker_release_approvals_v1 r
+  WHERE r.activation_dispatch ? 'recovery_target' AND NOT(r.activation_dispatch ? 'recovery_transport')
+   AND reality_internal.benchmark_rejected_delivery_current_v1(r.request_id)
+  ORDER BY r.prepared_at LIMIT 10 FOR UPDATE OF r SKIP LOCKED
+ LOOP
+  pin:=a.activation_dispatch->'recovery_target';
+  IF NOT coalesce(pin @> '{"benchmark_only":true,"independent_ci_verified":true,"ready_preview_verified":true}'::jsonb,false)
+   OR coalesce(pin->>'host','')!~'^reality-[a-z0-9]+-maloney2323-5310s-projects[.]vercel[.]app$'
+   OR coalesce(pin->>'deployment_id','')!~'^dpl_[A-Za-z0-9_-]{8,75}$'
+   OR coalesce(pin->>'commit','')!~'^[a-f0-9]{40}$'
+   OR pin->>'branch' IS DISTINCT FROM a.release_ref OR pin->>'host'=a.scheduled_alias
+   OR pin->>'deployment_id'=a.runtime_scope->>'target_deployment_id'
+   OR NOT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('reality:qualified-activation:'||a.scheduled_alias,0))
+   OR EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l WHERE l.worker_key='preview-governed-employee-shift-worker'
+     AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp())
+  THEN CONTINUE;END IF;
+  SELECT max(decrypted_secret) FILTER(WHERE name='reality_final_loop_release_operator_token_v1'),
+         max(decrypted_secret) FILTER(WHERE name='reality_riley_preview_vercel_bypass_20261107')
+   INTO tok,bypass FROM vault.decrypted_secrets WHERE name IN ('reality_final_loop_release_operator_token_v1','reality_riley_preview_vercel_bypass_20261107');
+  IF coalesce(tok,'')!~'^[a-f0-9]{64}$' THEN CONTINUE;END IF;
+  issued:=floor(extract(epoch FROM pg_catalog.clock_timestamp()))::bigint;
+  signature:=pg_catalog.encode(extensions.hmac(pg_catalog.convert_to(pg_catalog.concat_ws('|','reality:benchmark-activation-transport:v1',
+   'RECOVER_REJECTED_DIAGNOSTIC_RELEASE',a.request_id::text,a.proposal_fingerprint,pin->>'commit',pin->>'deployment_id',issued::text),'UTF8'),
+   pg_catalog.convert_to(tok,'UTF8'),'sha256'),'hex');
+  marker:=pg_catalog.jsonb_build_object('state','CLAIMED_FOR_QUEUE','issued_at',issued,'target_commit',pin->>'commit','target_deployment',pin->>'deployment_id',
+    'replay_authorized',false,'execution_authorized',false,'production_changed',false);
+  UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object('recovery_transport',marker)
+   WHERE request_id=a.request_id AND NOT(activation_dispatch ? 'recovery_transport');
+  IF NOT FOUND THEN CONTINUE;END IF;
+  BEGIN
+   req:=net.http_post(url:='https://'||(pin->>'host')||'/api/reality/governed-worker-release-control-plane',
+    body:=pg_catalog.jsonb_build_object('intent','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,'issued_at',issued,'signature',signature),
+    headers:=pg_catalog.jsonb_build_object('Content-Type','application/json')||
+      CASE WHEN coalesce(bypass,'')<>'' THEN pg_catalog.jsonb_build_object('x-vercel-protection-bypass',bypass) ELSE '{}'::jsonb END,
+    timeout_milliseconds:=65000);
+   IF req IS NULL OR req<1 THEN RAISE EXCEPTION 'RECOVERY_QUEUE_UNVERIFIED';END IF;
+   marker:=marker||pg_catalog.jsonb_build_object('state','QUEUED','network_request_id',req,'queued_at',pg_catalog.clock_timestamp());
+  EXCEPTION WHEN OTHERS THEN marker:=marker||pg_catalog.jsonb_build_object('state','QUEUE_OUTCOME_UNVERIFIED_NO_REPLAY');END;
+  UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object('recovery_transport',marker)
+   WHERE request_id=a.request_id;
+  n:=n+1;
+ END LOOP;
+ RETURN n;
+END $recover_notify$;
+REVOKE ALL ON FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1() FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_authenticate_benchmark_release_transport_v1(p_request_id uuid,p_proposal_fingerprint text,p_intent text,p_issued_at bigint,p_signature text,p_target_commit text,p_target_deployment text)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $authenticate_transport$
+DECLARE a record; marker jsonb; is_recovery boolean; msg text;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'RELEASE_TRANSPORT_SERVICE_ONLY';END IF;
+ IF p_intent NOT IN ('SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE')
+  OR p_request_id IS NULL OR p_issued_at IS NULL OR abs(extract(epoch FROM pg_catalog.clock_timestamp())-p_issued_at)>120
+  OR coalesce(p_signature,'')!~'^[a-f0-9]{64}$' OR coalesce(p_target_commit,'')!~'^[a-f0-9]{40}$'
+  OR coalesce(p_target_deployment,'')!~'^dpl_[A-Za-z0-9_-]{8,75}$'
+ THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
+ SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
+ WHERE request_id=p_request_id AND proposal_fingerprint=p_proposal_fingerprint
+  AND claim_id IS NULL AND approval_receipt_sha256 IS NULL AND provider_alias_observed_at IS NULL
+  AND capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE' FOR UPDATE;
+ IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
+ is_recovery:=p_intent='RECOVER_REJECTED_DIAGNOSTIC_RELEASE';
+ IF is_recovery THEN
+  IF NOT reality_internal.benchmark_rejected_delivery_current_v1(a.request_id) THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
+  marker:=a.activation_dispatch->'recovery_transport';
+ ELSE
+  IF a.state<>'PREPARED' OR a.expires_at<=pg_catalog.clock_timestamp()
+   OR p_target_commit<>a.release_sha OR p_target_deployment IS DISTINCT FROM a.runtime_scope->>'target_deployment_id'
+   OR reality_internal.benchmark_activation_grant_current_v1(a.owner_id,a.shift_id,a.runtime_scope) IS NULL
+  THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
+  marker:=a.activation_dispatch;
+ END IF;
+ IF marker->>'state' IS DISTINCT FROM 'QUEUED' OR marker ? 'authenticated_at'
+  OR marker->>'issued_at' IS DISTINCT FROM p_issued_at::text
+  OR marker->>'target_commit' IS DISTINCT FROM p_target_commit
+  OR marker->>'target_deployment' IS DISTINCT FROM p_target_deployment
+ THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
+ msg:=pg_catalog.concat_ws('|','reality:benchmark-activation-transport:v1',p_intent,a.request_id::text,a.proposal_fingerprint,p_target_commit,p_target_deployment,p_issued_at::text);
+ IF NOT reality_internal.verify_benchmark_release_transport_v1(msg,p_signature) THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
+ marker:=marker||pg_catalog.jsonb_build_object('authenticated_at',pg_catalog.clock_timestamp());
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=CASE WHEN is_recovery
+  THEN activation_dispatch||pg_catalog.jsonb_build_object('recovery_transport',marker) ELSE marker END
+ WHERE request_id=a.request_id;
+ RETURN pg_catalog.jsonb_build_object('status','EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED','request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,
+  'owner_id',a.owner_id,'shift_id',a.shift_id,'source_ref',a.runtime_scope->>'source_ref','original_work_id',a.runtime_scope->>'original_work_id',
+  'target_commit',p_target_commit,'target_deployment',p_target_deployment,'intent',p_intent,'execution_authorized',false,'production_changed',false);
+END $authenticate_transport$;
+REVOKE ALL ON FUNCTION public.reality_authenticate_benchmark_release_transport_v1(uuid,text,text,bigint,text,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_authenticate_benchmark_release_transport_v1(uuid,text,text,bigint,text,text,text) TO service_role;
+
+-- The previous delivery may be reconciled only on exact pre-effect rejection,
+-- durable response digest and independent provider readback of the previous
+-- alias. Never manufacture a successful alias observation or permit replay.
+CREATE OR REPLACE FUNCTION public.reality_reconcile_rejected_benchmark_release_v1(p_request_id uuid,p_proposal_fingerprint text,p_observation jsonb,p_target_commit text,p_target_deployment text)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $reconcile_rejection$
+DECLARE a record; h record; evidence jsonb; receipt text; marker jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'RELEASE_RECONCILIATION_SERVICE_ONLY';END IF;
+ SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
+ WHERE request_id=p_request_id AND proposal_fingerprint=p_proposal_fingerprint FOR UPDATE;
+ IF NOT FOUND OR NOT reality_internal.benchmark_rejected_delivery_current_v1(p_request_id)
+ THEN RETURN pg_catalog.jsonb_build_object('status','REJECTED_RELEASE_RECONCILIATION_UNVERIFIED');END IF;
+ marker:=a.activation_dispatch->'recovery_transport';
+ IF marker->>'state' IS DISTINCT FROM 'QUEUED' OR marker->>'target_commit' IS DISTINCT FROM p_target_commit
+  OR marker->>'target_deployment' IS DISTINCT FROM p_target_deployment
+  OR marker->>'authenticated_at' IS NULL OR (marker->>'authenticated_at')::timestamptz<pg_catalog.clock_timestamp()-interval '2 minutes'
+  OR NOT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('reality:qualified-activation:'||a.scheduled_alias,0))
+  OR NOT coalesce(p_observation @> pg_catalog.jsonb_build_object('provider','VERCEL','independently_observed',true,'project_verified',true,'preview_only',true,
+    'alias',a.scheduled_alias,'deployment_id',a.runtime_scope->>'rollback_previous_deployment_id',
+    'resolved_release_sha',a.previous_release_sha,'resolved_branch',a.previous_release_ref),false)
+  OR EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l WHERE l.worker_key='preview-governed-employee-shift-worker'
+   AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp())
+ THEN RETURN pg_catalog.jsonb_build_object('status','REJECTED_RELEASE_RECONCILIATION_UNVERIFIED');END IF;
+ SELECT * INTO h FROM net._http_response WHERE id=(a.activation_dispatch->>'network_request_id')::bigint
+ AND status_code=403 AND timed_out=false AND error_msg IS NULL
+ AND created=(a.activation_dispatch->'return_observation'->>'observed_at')::timestamptz
+ AND 'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(content,'UTF8')),'hex')=a.activation_dispatch->'return_observation'->>'response_sha256';
+ IF NOT FOUND OR h.content::jsonb IS DISTINCT FROM '{"status":"GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED","production_changed":false,"original_job_completed":false,"owner_approval_granted_by_controller":false,"new_shift_started":false}'::jsonb
+ THEN RETURN pg_catalog.jsonb_build_object('status','REJECTED_RELEASE_RECONCILIATION_UNVERIFIED');END IF;
+ evidence:=pg_catalog.jsonb_build_object('schema','reality-pre-effect-release-rejection-reconciliation-v1','request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,
+  'owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+  'response_sha256',a.activation_dispatch->'return_observation'->>'response_sha256','qualification_receipt_sha256',a.activation_dispatch->'recovery_qualification'->>'receipt_sha256',
+  'independent_alias_observation',p_observation,'credential_transport_authenticated',true,'old_request_replay_permitted',false,
+  'old_release_effect_verified_absent',true,'original_job_completed',false,'execution_authorized',false,'production_changed',false,'observed_at',pg_catalog.clock_timestamp());
+ receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(evidence::text,'UTF8')),'hex');
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET state='EXPIRED_UNAPPROVED',
+  activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object('state','RECONCILED_PRE_EFFECT_REJECTION','recovery_reconciliation',evidence||pg_catalog.jsonb_build_object('receipt_sha256',receipt))
+ WHERE request_id=a.request_id;
+ RETURN pg_catalog.jsonb_build_object('status','PRE_EFFECT_REJECTION_INDEPENDENTLY_RECONCILED','receipt_sha256',receipt,'old_request_replay_permitted',false,'fresh_qualification_required',true,'production_changed',false);
+END $reconcile_rejection$;
+REVOKE ALL ON FUNCTION public.reality_reconcile_rejected_benchmark_release_v1(uuid,text,jsonb,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_reconcile_rejected_benchmark_release_v1(uuid,text,jsonb,text,text) TO service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_activation_v1(p_request_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $event$
-DECLARE a record; w record; g jsonb; h text; tok text; bypass text; req bigint; stamp timestamptz:=pg_catalog.clock_timestamp(); marker jsonb;
+DECLARE a record; w record; g jsonb; h text; tok text; bypass text; req bigint; stamp timestamptz:=pg_catalog.clock_timestamp(); marker jsonb; issued bigint; signature text;
 BEGIN
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
  WHERE request_id=p_request_id AND state='PREPARED' AND expires_at>stamp
@@ -239,7 +443,11 @@ BEGIN
  ('reality_final_loop_release_operator_token_v1','reality_riley_preview_vercel_bypass_20261107');
  IF coalesce(tok,'')!~'^[a-f0-9]{64}$' THEN
   RETURN pg_catalog.jsonb_build_object('state','EXISTING_RELEASE_TRANSPORT_NOT_CONFIGURED');END IF;
- marker:=pg_catalog.jsonb_build_object('state','CLAIMED_FOR_QUEUE','request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,
+ issued:=floor(extract(epoch FROM pg_catalog.clock_timestamp()))::bigint;
+ signature:=pg_catalog.encode(extensions.hmac(pg_catalog.convert_to(pg_catalog.concat_ws('|','reality:benchmark-activation-transport:v1',
+  'SWITCH_EXACT_APPROVED_RELEASE',a.request_id::text,a.proposal_fingerprint,a.release_sha,a.runtime_scope->>'target_deployment_id',issued::text),'UTF8'),
+  pg_catalog.convert_to(tok,'UTF8'),'sha256'),'hex');
+ marker:=pg_catalog.jsonb_build_object('issued_at',issued,'target_commit',a.release_sha,'target_deployment',a.runtime_scope->>'target_deployment_id','state','CLAIMED_FOR_QUEUE','request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,
  'grant_id',g->>'grant_id','release_sha',a.release_sha,'diagnostic_incident_id',a.runtime_scope->>'diagnostic_incident_id',
  'claimed_at',stamp,'production_changed',false,'activation_proven',false,'worker_dispatched_proven',false);
  UPDATE reality_internal.governed_worker_release_approvals_v1
@@ -247,8 +455,8 @@ BEGIN
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('state','ACTIVATION_TRANSPORT_ALREADY_CLAIMED');END IF;
  BEGIN
   req:=net.http_post(url:='https://'||h||'/api/reality/governed-worker-release-control-plane',
-   body:='{"intent":"SWITCH_EXACT_APPROVED_RELEASE"}'::jsonb,
-   headers:=pg_catalog.jsonb_build_object('Content-Type','application/json','Authorization','Bearer '||tok)||
+   body:=pg_catalog.jsonb_build_object('intent','SWITCH_EXACT_APPROVED_RELEASE','request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,'issued_at',issued,'signature',signature),
+   headers:=pg_catalog.jsonb_build_object('Content-Type','application/json')||
     CASE WHEN coalesce(bypass,'')<>'' THEN pg_catalog.jsonb_build_object('x-vercel-protection-bypass',bypass) ELSE '{}'::jsonb END,
    timeout_milliseconds:=65000);
   IF req IS NULL OR req<1 THEN RAISE EXCEPTION 'ACTIVATION_QUEUE_UNVERIFIED';END IF;
