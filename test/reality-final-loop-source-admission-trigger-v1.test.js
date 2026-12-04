@@ -19,6 +19,12 @@ test('existing Auto Trigger can identify exact unadmitted source without inventi
  assert.equal(proposal.status,'FINAL_LOOP_GOVERNED_ADMISSION_SOURCE_BOUND_PROPOSAL');
  assert.equal(proposal.original_work_id,null);assert.equal(proposal.source_plan_id,plan);assert.equal(proposal.required_registered_capability,key);
  assert.equal(proposal.dispatch_permitted,false);assert.equal(proposal.execution_authorized_by_trigger,false);
+ const signal=proposal.operational_trigger_signal;
+ assert.equal(signal.input.scope.original_work_id,null);
+ assert.equal(signal.input.scope.source_plan_id,plan);
+ assert.equal(signal.input.origin_packet_id,null);
+ assert.equal(signal.output.parent_packet_id,signal.input.signal.packet_id);
+ assert.equal(signal.comparison.state,'INDETERMINATE_MISSING_EVIDENCE');
  for(const changes of [{guard:{...guard,owner_id:id(99)}},{staged:{...staged,plans:[staged.plans[0],staged.plans[0]]}},
   {graph:{...graph,jobs:[{...graph.jobs[0],independent_source_proof_verified:false}]}},
   {guard:{...guard,handoffs:[{...guard.handoffs[0],execution_authorized:true}]}}])

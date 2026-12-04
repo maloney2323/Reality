@@ -1,4 +1,5 @@
 import {routeQualifiedSourceAdmissionTrigger} from './reality-governed-auto-trigger-v1.0.js';
+import {Universe} from './reality-universe-interface-v1.js';
 // Trusted service-side Supabase/Vercel adapters for the independent release
 // control plane. No LLM callbacks, browser credentials, arbitrary endpoints,
 // automatic alias retries or owner-approval fabrication.
@@ -435,6 +436,11 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    running_release_sha:SHA.test(runningReleaseSha||'')?runningReleaseSha:null,
    configured_target_release_sha:targetPinned?target:null,configured_target_release_ref:targetPinned?targetRef:null,
    target_runtime_database_independently_verified:false};
+  // Read-only source-bound Cleaner intake, shared with the Auto Trigger.
+  // A diagnostic remains admissible on missing signal evidence; the original
+  // guard/incident, exact release and owner claim still control every effect.
+  current.operational_trigger_input=Universe.inspectOperationalTriggerInput({scope:current,guard,
+   evidenceDigest:current.source_plan_digest_sha256??current.qualifier_receipt_sha256});
   if(!schedule.dedicated_stable_release_alias||schedule.branch_automanaged)
    return safe('GOVERNED_RELEASE_SCHEDULER_DIRECTION_NOT_STABLE',{...current,
     next_governed_action:'QUALIFY_EXISTING_STABLE_WORKER_ALIAS_WITH_EXACT_AUTHORITY'});

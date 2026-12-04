@@ -340,6 +340,7 @@ export default async function handler(req,res){
    shiftId:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
    capabilityKey:env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY,
    releaseCandidate:proof.candidate,ci:proof.ci,ownerApproval:approval,
+   directionSignal:direction?.operational_trigger_input??null,
    readSchedule:adapters.readSchedule,
    observeAlias:adapters.observeAlias,
    claimApprovedRelease:adapters.claimApprovedRelease,
@@ -354,6 +355,7 @@ export default async function handler(req,res){
   }
   return result(res,200,action.status,{
    governed_trigger_observation:governedTrigger,
+   operational_trigger_signal:action.operational_trigger_signal??null,
    delivery_status:action.delivery_status??null,
    provider_reconciliation:action.provider_reconciliation??null,
    provider_failure:adapters.readLastProviderFailure(),

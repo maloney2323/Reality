@@ -373,3 +373,55 @@ export function inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,hea
   provider_source_exposure:sourceRef.startsWith('connector:')?'EXTERNAL_SOURCE_OBSERVED_NOT_CAUSATION':'SOURCE_REFERENCE_OBSERVED',
   raw_original_intent_preserved:null,causal_influence_verified:false,replay_authorized:false});
 }
+
+
+// Both existing governed triggers consume the same bounded source/Continuity
+// signal. A projection is not a new original packet, a new operational event,
+// or an assertion that the underlying user's constraints have been preserved.
+// The shared evidence key identifies a source proof at one exact revision;
+// different trigger decisions remain separate derived signals.
+export function inspectOperationalTriggerInput({scope,evidenceDigest,guard=null}={}){
+ const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+ const digest=/^sha256:[a-f0-9]{64}$/;
+ const original=/^work:[a-f0-9]{32}$/.test(scope?.original_work_id||'');
+ const preAdmission=scope?.original_work_id===null&&uuid.test(scope?.source_plan_id||'');
+ if(!uuid.test(scope?.owner_id||'')||!uuid.test(scope?.shift_id||'')||
+  !uuid.test(scope?.continuity_root_id||'')||!digest.test(scope?.continuity_head_sha256||'')||
+  !Number.isSafeInteger(scope?.continuity_revision)||scope.continuity_revision<1||
+  typeof scope.source_ref!=='string'||scope.source_ref.length<8||scope.source_ref.length>1000||
+  !digest.test(evidenceDigest||'')||(!original&&!preAdmission))return null;
+ const identity={owner_id:scope.owner_id,shift_id:scope.shift_id,
+  continuity_root_id:scope.continuity_root_id,continuity_head_sha256:scope.continuity_head_sha256,
+  continuity_revision:scope.continuity_revision,source_ref:scope.source_ref,
+  original_work_id:scope.original_work_id,source_plan_id:preAdmission?scope.source_plan_id:null,
+  evidence_sha256:evidenceDigest};
+ const lineage=original?inspectOperationalSignalReturn({guard,ownerId:identity.owner_id,
+  shiftId:identity.shift_id,rootId:identity.continuity_root_id,head:identity.continuity_head_sha256,
+  revision:identity.continuity_revision,sourceRef:identity.source_ref,originalWorkId:identity.original_work_id}):null;
+ // Null observation time means this is a deterministic projection of an
+ // existing receipt, not a newly timestamped external observation.
+ const signal=inspectSignalIntegrity({message:JSON.stringify(identity),
+  source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:identity.source_ref,observedAt:null});
+ return frozen({schema:'reality-operational-trigger-input-v1',scope:identity,
+  shared_evidence_key:'sha256:'+hash(identity),signal,
+  original_signal_integrity:lineage,origin_packet_id:null,origin_identity_verified:false,
+  state:'INDETERMINATE_MISSING_EVIDENCE',raw_original_intent_preserved:null,
+  projection_only:true,execution_authorized:false,policy_mutation_authorized:false});
+}
+export function inspectOperationalTriggerReturn({input,status,nextAction=null,providerWriteAttempted=null}={}){
+ const code=x=>typeof x==='string'&&/^[A-Z][A-Z0-9_]{2,120}$/.test(x);
+ if(input?.schema!=='reality-operational-trigger-input-v1'||input.execution_authorized!==false||
+  input.projection_only!==true||!code(status)||!input.signal?.packet_id)return null;
+ const decision={shared_evidence_key:input.shared_evidence_key,status,
+  next_action:code(nextAction)?nextAction:null,
+  provider_write_attempted:typeof providerWriteAttempted==='boolean'?providerWriteAttempted:null};
+ const output=inspectSignalIntegrity({message:JSON.stringify(decision),
+  source:'OPERATIONAL_CONTINUITY_READBACK',sourceRef:input.scope.source_ref,
+  parentPacketId:input.signal.packet_id,observedAt:null});
+ return frozen({schema:'reality-operational-trigger-return-v1',input,output,decision,
+  comparison:projectComparisonEvidence({kind:'INTENT_PRESERVATION',
+   referenceRef:input.signal.packet_id,observationRef:output.packet_id}),
+  origin_identity_verified:false,raw_original_intent_preserved:null,
+  semantic_accuracy_verified:false,actual_execution_receipt_verified:false,
+  original_job_completed:false,execution_authorized:false,replay_authorized:false});
+}

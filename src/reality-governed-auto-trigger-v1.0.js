@@ -294,7 +294,10 @@ export function routeSignedMaintenanceContinuityTrigger({
 // Existing governor: choose only an independently verified, current event.
 // The service broker remains responsible for its own atomic warrant and proof.
 export function routeVerifiedFinalLoopResumeTrigger({continuity:c,shiftId,claimedEventId=null,stagedActions=null}={}){
+ let signalInput=null;
  const safe=(status,extra={})=>Object.freeze({status,...extra,
+  ...(signalInput?{operational_trigger_signal:Universe.inspectOperationalTriggerReturn({
+   input:signalInput,status,nextAction:extra.next_action})}:{}),
   execution_authorized_by_trigger:false,installation_authorized:false,
   original_job_completed:false,production_changed:false,new_shift_started:false});
  const reject=reason=>safe('FINAL_LOOP_GOVERNED_TRIGGER_BLOCKED',{
@@ -351,6 +354,7 @@ export function routeVerifiedFinalLoopResumeTrigger({continuity:c,shiftId,claime
   original_work_id:r.original_work_id,source_ref:r.source_ref,
   continuity_root_id:g.continuity_root_id,continuity_revision:g.revision,
   continuity_head_sha256:g.continuity_head_sha256,event_id:r.event_id};
+ signalInput=Universe.inspectOperationalTriggerInput({scope:base,guard:g,evidenceDigest:r.source_receipt_sha256});
  // A suspension receipt is routed only through the signed claim's exact
  // investigation-only branch. Never reinterpret it as a review/CI event.
  if(r.event_kind==='VERIFIED_REVIEW_TECHNICAL_EVIDENCE')
@@ -615,10 +619,14 @@ export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard}={}){
  }
  if(candidates.length!==1)return safe(candidates.length?'FINAL_LOOP_ADMISSION_TRIGGER_EXACT_SOURCE_SELECTION_REQUIRED':
   'FINAL_LOOP_ADMISSION_TRIGGER_NO_ELIGIBLE_UNADMITTED_SOURCE',{candidate_count:candidates.length});
- return safe('FINAL_LOOP_GOVERNED_ADMISSION_SOURCE_BOUND_PROPOSAL',{
-  ...candidates[0],owner_id:graph.owner_id,shift_id:graph.shift_id,plan_fingerprint:graph.plan_fingerprint,
+ const scope={...candidates[0],owner_id:graph.owner_id,shift_id:graph.shift_id,plan_fingerprint:graph.plan_fingerprint,
   continuity_root_id:guard.continuity_root_id,continuity_head_sha256:guard.continuity_head_sha256,
-  continuity_revision:guard.revision,guard_observation_sha256:guard.observation_sha256,
-  required_registered_capability:key,next_action:'VERIFY_EXACT_SOURCE_BOUND_RELEASE_WARRANT_AND_EVENT_CLAIM',
+  continuity_revision:guard.revision,guard_observation_sha256:guard.observation_sha256};
+ const status='FINAL_LOOP_GOVERNED_ADMISSION_SOURCE_BOUND_PROPOSAL';
+ const nextAction='VERIFY_EXACT_SOURCE_BOUND_RELEASE_WARRANT_AND_EVENT_CLAIM';
+ const input=Universe.inspectOperationalTriggerInput({scope,guard,evidenceDigest:scope.source_plan_digest_sha256});
+ return safe(status,{
+  ...scope,operational_trigger_signal:Universe.inspectOperationalTriggerReturn({input,status,nextAction}),
+  required_registered_capability:key,next_action:nextAction,
   canonical_source_claim_required:true,candidate_count:1});
 }
