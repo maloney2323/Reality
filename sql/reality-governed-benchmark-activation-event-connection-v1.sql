@@ -26,7 +26,7 @@ BEGIN
  AND runtime_scope->>'activation_controller_host'~'^reality-[a-z0-9]+-maloney2323-5310s-projects[.]vercel[.]app$'
  AND runtime_scope->>'activation_controller_host'<>scheduled_alias
  AND NOT runtime_scope ? 'additional_source_authority'
- FOR UPDATE;
+ FOR UPDATE SKIP LOCKED;
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('state','NO_CURRENT_UNDISPATCHED_QUALIFIED_PACKET');END IF;
  -- Serialise competing release events for the same stable alias. A prior
  -- unresolved provider delivery must be reconciled, not overtaken.
@@ -36,6 +36,12 @@ BEGIN
    AND prior.activation_dispatch->>'state' IN ('CLAIMED_FOR_QUEUE','QUEUED','QUEUE_OUTCOME_UNVERIFIED_NO_REPLAY')
    AND prior.provider_alias_observed_at IS NULL)
  THEN RETURN pg_catalog.jsonb_build_object('state','EARLIER_ACTIVATION_DELIVERY_RECONCILIATION_REQUIRED');END IF;
+ -- The existing Final Loop worker lease is shared operational evidence, not
+ -- a permission grant. Never switch its release while a worker owns capacity.
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+  WHERE l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+   AND l.lease_expires_at>pg_catalog.clock_timestamp()) THEN
+  RETURN pg_catalog.jsonb_build_object('state','EXISTING_SIGNED_WORKER_ACTIVE_DEFER_ACTIVATION');END IF;
  SELECT x.* INTO w FROM reality_internal.governed_employee_completion_warrants_v1 x
  JOIN reality_internal.governed_employee_shifts_v1 s ON s.shift_id=x.shift_id AND s.owner_id=x.owner_id AND s.plan_fingerprint=x.plan_fingerprint
  WHERE x.shift_id=a.shift_id AND x.owner_id=a.owner_id AND x.state='ACTIVE'

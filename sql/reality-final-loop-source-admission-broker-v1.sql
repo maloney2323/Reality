@@ -10,8 +10,12 @@ CREATE OR REPLACE FUNCTION reality_internal.notify_final_loop_governed_trigger_v
 AS $function$
 DECLARE w record; l record; e record; target text; token text; bypass text;
         req bigint; now_at timestamptz:=pg_catalog.clock_timestamp(); is_start boolean;
-        approved_sha text; nonce uuid; wake_event_id uuid; release_claim uuid; review_release boolean:=false; admission_release boolean:=false; admission record; diagnostic_release boolean:=false; diagnostic record; diagnostic_event uuid;
+        approved_sha text; nonce uuid; wake_event_id uuid; release_claim uuid; review_release boolean:=false; admission_release boolean:=false; admission record; diagnostic_release boolean:=false; diagnostic record; diagnostic_event uuid; activation_request uuid; activation_result jsonb;
 BEGIN
+ -- Both existing release activation and Final Loop notifications coordinate
+ -- on the same stable worker alias. An unavailable fence is not permission.
+ IF NOT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended(
+  'reality:qualified-activation:reality-signed-worker-maloney2323-5310s-projects.vercel.app',0)) THEN RETURN NULL;END IF;
  -- Reuse the existing Vault credentials; never expose or copy their values.
  -- Transport is deliberately inert until an independently qualified canonical
  -- release is activated, its completed signed worker receipt is observed, and
@@ -27,12 +31,38 @@ BEGIN
  OR bypass IS NULL OR length(bypass)<10 THEN RETURN NULL; END IF;
  -- Never preempt the actual running worker. The release trigger drains a new
  -- event after its lease is released, not after an arbitrary cooldown.
- SELECT * INTO l FROM reality_internal.governed_preview_shift_worker_leases_v1
- WHERE worker_key='preview-governed-employee-shift-worker' FOR UPDATE;
- -- Refresh the clock after waiting for the lease row: a release may have
- -- committed while this notifier was waiting for that same row lock.
- IF FOUND AND l.lease_expires_at>pg_catalog.clock_timestamp() THEN RETURN NULL;END IF;
+ BEGIN
+  SELECT * INTO l FROM reality_internal.governed_preview_shift_worker_leases_v1
+  WHERE worker_key='preview-governed-employee-shift-worker' FOR UPDATE NOWAIT;
+  IF FOUND AND l.lease_expires_at>pg_catalog.clock_timestamp() THEN RETURN NULL;END IF;
+ EXCEPTION WHEN lock_not_available THEN RETURN NULL;
+ END;
  now_at:=pg_catalog.clock_timestamp();
+ -- A release switch already queued or uncertain owns the transport boundary.
+ -- Never wake the prior alias until its independent provider readback exists.
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+  WHERE a.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
+   AND a.provider_alias_observed_at IS NULL
+   AND pg_catalog.to_jsonb(a)->'activation_dispatch'->>'state' IN
+     ('CLAIMED_FOR_QUEUE','QUEUED','QUEUE_OUTCOME_UNVERIFIED_NO_REPLAY')) THEN RETURN NULL;END IF;
+ -- A released worker can unblock an already-qualified activation. Reuse the
+ -- exact packet and its existing independent grant check; no browser, replay,
+ -- new trigger, or authority is introduced. Ambiguous packets are not chosen.
+ IF pg_catalog.to_regprocedure('reality_internal.notify_qualified_benchmark_activation_v1(uuid)') IS NOT NULL THEN
+  SELECT (pg_catalog.array_agg(a.request_id))[1] INTO activation_request
+   FROM reality_internal.governed_worker_release_approvals_v1 a
+   WHERE a.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
+    AND (p_shift_id IS NULL OR a.shift_id=p_shift_id) AND a.state='PREPARED'
+    AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE' AND a.expires_at>now_at
+    AND a.claim_id IS NULL AND a.approval_receipt_sha256 IS NULL
+    AND pg_catalog.to_jsonb(a)->>'activation_dispatch' IS NULL
+   HAVING count(*)=1;
+  IF activation_request IS NOT NULL THEN
+   activation_result:=reality_internal.notify_qualified_benchmark_activation_v1(activation_request);
+   IF activation_result->>'state' IN ('CLAIMED_FOR_QUEUE','QUEUED','QUEUE_OUTCOME_UNVERIFIED_NO_REPLAY',
+      'EARLIER_ACTIVATION_DELIVERY_RECONCILIATION_REQUIRED','ACTIVATION_TRANSPORT_ALREADY_CLAIMED') THEN RETURN NULL;END IF;
+  END IF;
+ END IF;
  -- Select only the independently observed current alias binding. The same
  -- broker and worker lease are used before or after an original exists.
  -- A diagnostic release has a separate evidence-only event, using the same

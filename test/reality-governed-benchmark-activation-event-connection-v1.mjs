@@ -11,6 +11,8 @@ CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid,owner_id
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(request_id uuid primary key,owner_id uuid,shift_id uuid,state text,expires_at timestamptz,approval_receipt_sha256 text,claim_id uuid,capability_key text,runtime_scope jsonb,release_sha text,release_ref text,scheduled_alias text,provider_release_proof_sha256 text,independent_isolation_proof_sha256 text,proposal_fingerprint text,provider_alias_observed_at timestamptz);
 CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(owner_id uuid,source_ref text,intake_family text,reconciliation_receipt_sha256 text,reconciliation_next_action text,reconciliation_snapshot jsonb,reconciliation_checked_at timestamptz);
 CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(owner_id uuid,shift_id uuid,incident_id uuid,evidence_sha256 text,phase text);
+CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(worker_key text,lease_expires_at timestamptz,released_at timestamptz);
+INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES('preview-governed-employee-shift-worker',now()+interval '5 minutes',null);
 CREATE TABLE vault.decrypted_secrets(name text,decrypted_secret text);
 CREATE TABLE public.fixture_network_calls(url text,body jsonb);
 CREATE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) RETURNS bigint LANGUAGE plpgsql AS $f$ BEGIN INSERT INTO public.fixture_network_calls VALUES(url,body); RETURN 123;END $f$;
@@ -36,9 +38,13 @@ DO $fixture$DECLARE g jsonb;BEGIN
  IF g->>'status' IS DISTINCT FROM 'OWNER_BENCHMARK_ACTIVATION_DELEGATION_ACTIVE'
  OR g->>'completion_condition' IS DISTINCT FROM 'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
  OR g->>'expires_at' IS DISTINCT FROM 'infinity'
- OR g->'activation_dispatch'->>'state' IS DISTINCT FROM 'QUEUED'
- THEN RAISE EXCEPTION 'COMPLETION_BOUND_GRANT_OR_DISPATCH_UNVERIFIED %',g;END IF;
+ OR g->'activation_dispatch' IS DISTINCT FROM 'null'::jsonb
+ THEN RAISE EXCEPTION 'COMPLETION_BOUND_GRANT_OR_DEFER_UNVERIFIED %',g;END IF;
+ IF EXISTS(SELECT 1 FROM public.fixture_network_calls) THEN RAISE EXCEPTION 'ACTIVATION_PREEMPTED_SIGNED_WORKER';END IF;
+ IF reality_internal.notify_qualified_benchmark_activation_v1(fid(4))->>'state' IS DISTINCT FROM 'EXISTING_SIGNED_WORKER_ACTIVE_DEFER_ACTIVATION' THEN RAISE EXCEPTION 'WORKER_LEASE_NOT_SHARED';END IF;
 END$fixture$;
+UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=now(),lease_expires_at=now();
+SELECT reality_internal.notify_qualified_benchmark_activation_v1(fid(4));
 DO $$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>1 OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE activation_dispatch->>'state'='QUEUED' AND state='PREPARED' AND claim_id IS NULL) THEN RAISE EXCEPTION 'QUALIFIED_EVENT_NOT_QUEUED_ONCE';END IF;END$$;
 UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
 DO $fixture$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>1 THEN RAISE EXCEPTION 'DUPLICATE_ACTIVATION_TRANSPORT';END IF;END$fixture$;
