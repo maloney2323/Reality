@@ -57,11 +57,11 @@ const operations=new Set(['VERCEL_ALIAS_READ','VERCEL_DEPLOYMENT_READ','VERCEL_A
  'reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1',
  'reality_record_governed_provider_checkpoint_v1','reality_read_governed_provider_checkpoint_v1',
  'reality_claim_governed_signed_worker_release_v1','reality_read_governed_signed_worker_release_approval_v1',
- 'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1']);
+ 'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
 const identityFields=new Set(['alias','project_id','deployment_id','repository','release_sha','release_ref',
  'ready_state','preview_target','schedule_contract','branch_ancestry','ci_identity','ci_result','peer_host']);
 const writeOps=new Set(['VERCEL_ALIAS_ASSIGN','reality_record_governed_provider_checkpoint_v1','reality_claim_governed_signed_worker_release_v1',
- 'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1']);
+ 'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
 // Vercel GET /v13/deployments documents readyState; state is the
 // legacy compatible shape. Never accept missing or contradictory evidence.
 export function verifiedVercelDeploymentReadiness(deployment){
@@ -283,7 +283,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     'reality_claim_governed_signed_worker_release_v1',
     'reality_read_governed_signed_worker_release_approval_v1',
     'reality_prepare_governed_signed_worker_release_v1',
-    'reality_record_review_release_alias_observation_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1'].includes(name))
+    'reality_record_review_release_alias_observation_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1'].includes(name))
    throw Error('RELEASE_CONTROL_RPC_NOT_ALLOWLISTED');
   return requestJson(fetchImpl,db.url.replace(/\/$/,'')+'/rest/v1/rpc/'+name,{
    method:'POST',headers:dbHeaders,body:JSON.stringify(payload)
@@ -563,6 +563,42 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    throw Error('RELEASE_PREPARATION_DURABLE_PACKET_UNVERIFIED');
   return Object.freeze(packet);
  }
+ async function authenticateBenchmarkTransport(message){
+  if(inspectionOnly||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
+   db.project!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF||
+   !UUID.test(message?.request_id||'')||!HASH.test(message?.proposal_fingerprint||'')||
+   !['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE'].includes(message?.intent)||
+   !Number.isSafeInteger(message?.issued_at)||! /^[a-f0-9]{64}$/.test(message?.signature||''))
+   throw Error('EXACT_RELEASE_TRANSPORT_REQUIRED');
+  const auth=await serviceRpc('reality_authenticate_benchmark_release_transport_v1',{
+   p_request_id:message.request_id,p_proposal_fingerprint:message.proposal_fingerprint,
+   p_intent:message.intent,p_issued_at:message.issued_at,p_signature:message.signature,
+   p_target_commit:env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA,
+   p_target_deployment:env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID
+  });
+  if(auth?.status!=='EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED'||
+   auth.request_id!==message.request_id||auth.proposal_fingerprint!==message.proposal_fingerprint||
+   auth.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||auth.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
+   auth.target_commit!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||auth.target_deployment!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID||
+   auth.intent!==message.intent||auth.execution_authorized!==false||auth.production_changed!==false)return null;
+  return Object.freeze(auth);
+ }
+ async function reconcileRejectedBenchmarkTransport(auth,qualification,schedule){
+  if(inspectionOnly||auth?.status!=='EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED'||
+   auth.intent!=='RECOVER_REJECTED_DIAGNOSTIC_RELEASE'||
+   qualification?.status!=='QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY'||
+   qualification.candidate?.runtime_scope?.diagnostic_only!==true||
+   qualification.candidate?.runtime_scope?.original_work_id!==auth.original_work_id||
+   qualification.candidate?.runtime_scope?.source_ref!==auth.source_ref||
+   schedule?.dedicated_stable_release_alias!==true||schedule.host!==env.REALITY_SIGNED_WORKER_STABLE_ALIAS)
+   throw Error('REJECTED_RELEASE_FRESH_QUALIFICATION_REQUIRED');
+  const observed=await observeAlias(schedule.host);
+  return serviceRpc('reality_reconcile_rejected_benchmark_release_v1',{
+   p_request_id:auth.request_id,p_proposal_fingerprint:auth.proposal_fingerprint,
+   p_observation:observed,p_target_commit:auth.target_commit,p_target_deployment:auth.target_deployment
+  });
+ }
  async function deriveBenchmarkActivation(packet){
   if(inspectionOnly||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
    packet?.status!=='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'||packet.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||
@@ -702,7 +738,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
  return Object.freeze({
   status:'TRUSTED_SIGNED_WORKER_RELEASE_ADAPTERS_CONFIGURED',
   ready:true,read_only:inspectionOnly===true,
-  readSchedule,observeAlias,readDirection,readApprovedRelease,prepareExactRelease,deriveBenchmarkActivation,reconcileDelegatedActivation,claimApprovedRelease,assignAlias,recordObservedReviewDelivery,persistProviderCheckpoint,
+  readSchedule,observeAlias,readDirection,readApprovedRelease,prepareExactRelease,deriveBenchmarkActivation,reconcileDelegatedActivation,authenticateBenchmarkTransport,reconcileRejectedBenchmarkTransport,claimApprovedRelease,assignAlias,recordObservedReviewDelivery,persistProviderCheckpoint,
   readLastProviderFailure:()=>lastFailure,
   owner_approval_granted:false,provider_assignment_attempted:false
  });
