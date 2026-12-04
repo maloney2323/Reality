@@ -150,10 +150,15 @@ test('diagnostic broker discovers all exact workflows without supplied run IDs a
    if(fault==='foreign')rows[43].head_sha='e'.repeat(40);
    if(fault==='duplicate')rows[43].path=rows[42].path;
    if(fault==='missing')rows.pop();
+   if(['dual-event','dual-event-failed','dual-event-name-conflict','dual-event-missing-workflow'].includes(fault)){
+    if(fault==='dual-event-missing-workflow')rows.pop();
+    rows.push({...rows[0],id:900,event:'pull_request',
+     conclusion:fault==='dual-event-failed'?'failure':'success',name:fault==='dual-event-name-conflict'?'Conflicting name':rows[0].name});
+   }
    return reply(200,{total_count:fault==='truncated'?45:rows.length,workflow_runs:rows});
   }
   if(u.endsWith('/102/artifacts?per_page=100'))return reply(200,{artifacts:[{name:'reality-qualified-release-source-bundle',expired:false,id:501,digest:h('e'),workflow_run:{id:102,head_sha:body.release_sha}}]});
-  const id=Number(u.split('/').at(-1));assert.ok([100,101,102].includes(id));return reply(200,all[id-100]);
+  const id=Number(u.split('/').at(-1));assert.ok([100,101,102,900].includes(id));return reply(200,id===900?{...all[0],id:900,event:'pull_request'}:all[id-100]);
  };
  const invoke=async()=>{const r=await handler(new Request(url+'/functions/v1/reality-signed-maintenance-repair-source-broker-v1',{
   method:'POST',headers:{apikey:service,authorization:'Bearer '+service,'content-type':'application/json'},body:JSON.stringify(body)}));
@@ -162,7 +167,8 @@ test('diagnostic broker discovers all exact workflows without supplied run IDs a
   const ok=await invoke();assert.equal(ok.status,200);assert.equal(ok.value.qualification_set.workflow_count,44);
   assert.equal(ok.value.diagnostic.id,102);assert.equal(ok.value.activation_artifact.run_id,102);
   assert.equal(ok.value.installation_authorized,false);
-  for(const f of ['failed','foreign','duplicate','missing','truncated']){fault=f;const blocked=await invoke();assert.equal(blocked.status,409);assert.equal(blocked.value.status,'RELEASE_CI_BROKER_QUALIFICATION_SET_NOT_PASSED');}
-  assert.equal(listingReads,6);
+  fault='dual-event';const dual=await invoke();assert.equal(dual.status,200);assert.equal(dual.value.qualification_set.workflow_count,44);assert.equal(dual.value.lifecycle.id,900);
+  for(const f of ['failed','foreign','duplicate','missing','truncated','dual-event-failed','dual-event-name-conflict','dual-event-missing-workflow']){fault=f;const blocked=await invoke();assert.equal(blocked.status,409);assert.equal(blocked.value.status,'RELEASE_CI_BROKER_QUALIFICATION_SET_NOT_PASSED');}
+  assert.equal(listingReads,10);
  }finally{globalThis.fetch=nativeFetch;}
 });

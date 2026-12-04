@@ -631,22 +631,28 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
   // Read the complete exact-commit set, never a mutable branch's latest result.
   // The customer's current benchmark acceptance floor is 44 workflows.
   // Every returned workflow must pass; incomplete pagination, ambiguous
-  // duplicate workflow paths, other commits/branches and foreign repos fail.
+  // duplicate workflow/event pairs, other commits/branches and foreign repos fail.
+  // Both push and pull_request may legitimately report the same workflow.
+  // Every run must pass; count distinct workflows, not duplicate trigger events.
   const listing=await github(c,'/actions/runs?head_sha='+encodeURIComponent(b.release_sha)+'&per_page=100');
   const all=Array.isArray(listing.workflow_runs)?listing.workflow_runs:[];
-  if(!Number.isSafeInteger(listing.total_count)||listing.total_count!==all.length||all.length<44||all.length>100||
+  if(!Number.isSafeInteger(listing.total_count)||listing.total_count!==all.length||all.length>100||
    all.some((r:any)=>!Number.isSafeInteger(r.id)||r.id<1||r.head_sha!==b.release_sha||
     r.head_branch!==b.release_ref||r.repository?.full_name!==repo||
     !/^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/.test(r.path||'')||
     r.status!=='completed'||r.conclusion!=='success'||!['push','pull_request'].includes(r.event))||
-   new Set(all.map((r:any)=>r.path)).size!==all.length||new Set(all.map((r:any)=>r.id)).size!==all.length)
+   new Set(all.map((r:any)=>r.path+'|'+r.event)).size!==all.length||new Set(all.map((r:any)=>r.id)).size!==all.length)
+   return response(409,'RELEASE_CI_BROKER_QUALIFICATION_SET_NOT_PASSED');
+  const byPath=new Map<string,any[]>();
+  for(const run of all){const group=byPath.get(run.path)??[];group.push(run);byPath.set(run.path,group);}
+  if(byPath.size<44||[...byPath.values()].some(group=>new Set(group.map(r=>r.name)).size!==1))
    return response(409,'RELEASE_CI_BROKER_QUALIFICATION_SET_NOT_PASSED');
   for(let i=0;i<paths.length;i++){
-   const matched=all.filter((r:any)=>r.path===paths[i]&&r.name===names[i]);
-   if(matched.length!==1)return response(409,'RELEASE_CI_BROKER_REQUIRED_WORKFLOW_UNVERIFIED');
-   ids[i]=matched[0].id;
+   const group=byPath.get(paths[i]);
+   if(!group||group.some(r=>r.name!==names[i]))return response(409,'RELEASE_CI_BROKER_REQUIRED_WORKFLOW_UNVERIFIED');
+   ids[i]=(group.find(r=>r.event==='pull_request')??group[0]).id;
   }
-  qualificationSet={release_sha:b.release_sha,release_ref:b.release_ref,workflow_count:all.length,passed_count:all.length,complete:true};
+  qualificationSet={release_sha:b.release_sha,release_ref:b.release_ref,workflow_count:byPath.size,passed_count:byPath.size,complete:true};
  }
  const runs=[];
  for(let i=0;i<ids.length;i++){
