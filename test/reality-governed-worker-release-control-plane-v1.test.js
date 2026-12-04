@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {authorizedReleaseOperator,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,describeQualifiedReleaseAuthorityGap,default as handler}
+import {authorizedReleaseOperator,validBenchmarkReleaseTransport,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,describeQualifiedReleaseAuthorityGap,default as handler}
  from '../api/reality/governed-worker-release-control-plane.js';
 import {readFileSync} from 'node:fs';
 
@@ -16,6 +16,25 @@ test('independent control plane uses fixed timing-safe operator token',()=>{
  assert.equal(authorizedReleaseOperator('Bearer '+'b'.repeat(64),secret),false);
  assert.equal(authorizedReleaseOperator('Bearer '+secret,undefined),false);
  assert.equal(authorizedReleaseOperator('Basic '+secret,secret),false);
+});
+test('bound transport shape is restricted to exact preview recovery or delegated activation',()=>{
+ const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'};
+ const body={intent:'RECOVER_REJECTED_DIAGNOSTIC_RELEASE',request_id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+  proposal_fingerprint:'sha256:'+'b'.repeat(64),issued_at:Math.floor(Date.now()/1000),signature:'c'.repeat(64)};
+ const r={body,query:{}};
+ assert.equal(validBenchmarkReleaseTransport(r,env),true);
+ assert.equal(validBenchmarkReleaseTransport({...r,body:{...body,intent:'SWITCH_EXACT_APPROVED_RELEASE'}},env),true);
+ for(const changed of [{...body,signature:'invalid'},{...body,issued_at:body.issued_at-300},
+  {...body,owner_id:'untrusted'},{...body,target:'arbitrary'},{...body,intent:'OWNER_APPROVE_EXACT_RELEASE'}])
+  assert.equal(validBenchmarkReleaseTransport({...r,body:changed},env),false);
+ assert.equal(validBenchmarkReleaseTransport(r,{...env,VERCEL_ENV:'production'}),false);
+ assert.equal(validBenchmarkReleaseTransport(r,{...env,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'}),false);
+ const source=readFileSync(new URL('../api/reality/governed-worker-release-control-plane.js',import.meta.url),'utf8');
+ assert.ok(source.indexOf('await adapters.authenticateBenchmarkTransport(')<source.indexOf('await adapters.readSchedule()'));
+ assert.ok(source.indexOf('await qualifyCurrentIsolatedSignedWorkerRelease(')<source.indexOf('await adapters.reconcileRejectedBenchmarkTransport('));
+ assert.ok(source.indexOf('await adapters.reconcileRejectedBenchmarkTransport(')<source.indexOf('await adapters.prepareExactRelease('));
+ assert.match(source,/BENCHMARK_RELEASE_TRANSPORT_PACKET_CHANGED_NO_REPLAY/);
 });
 test('external GET and unauthorized POST cannot inspect or switch',async()=>{
  let r=res();
