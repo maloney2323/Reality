@@ -175,6 +175,8 @@ CREATE TABLE reality_internal.governed_worker_release_approvals_v1(claim_id uuid
  claimed_at timestamptz,independent_ci_run_id bigint,independent_isolation_proof_sha256 text);
 CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(incident_id uuid,owner_id uuid,shift_id uuid,
  evidence_sha256 text,phase text,investigation_attempts integer,investigation_lease_id uuid,investigation_receipt_sha256 text);
+CREATE SCHEMA IF NOT EXISTS net;
+CREATE TABLE net._http_response(id bigint,status_code integer,timed_out boolean,error_msg text,content text,created timestamptz);
 CREATE TABLE reality_internal.final_loop_transition_receipts_v1(worker_run_id uuid);
 CREATE TABLE reality_internal.final_loop_child_review_work_v1(claimant_worker_run_id uuid,canonical_verify_invocation_run_id uuid,independent_verifier_run_id uuid);
 CREATE FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(p uuid) RETURNS jsonb LANGUAGE sql AS $f$
@@ -196,7 +198,7 @@ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(publ
 `;
 const continuationChecks=
 `
-DO $test$ DECLARE old_id uuid; fresh uuid; evidence jsonb; BEGIN
+DO $test$ DECLARE old_id uuid; fresh uuid; third uuid; evidence jsonb; BEGIN
  old_id:=reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(10));
  IF old_id IS NULL THEN RAISE EXCEPTION 'INITIAL_DEMAND_NOT_STAGED';END IF;
  UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_request_id=90,
@@ -220,6 +222,21 @@ DO $test$ DECLARE old_id uuid; fresh uuid; evidence jsonb; BEGIN
  IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11)) IS DISTINCT FROM fresh THEN RAISE EXCEPTION 'SUCCESSOR_NOT_IDEMPOTENT';END IF;
  IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(12)) IS NOT NULL THEN RAISE EXCEPTION 'BOUNDED_SUCCESSOR_LIMIT_BYPASSED';END IF;
  IF (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1)<>2 OR (SELECT investigation_attempts FROM reality_internal.owner_shift_continuity_incidents_v1)<>0 THEN RAISE EXCEPTION 'DUPLICATE_OR_RESET';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_request_id=91,
+  governed_wake_queued_at=now()-interval '6 minutes' WHERE event_id=fresh;
+ IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(12)) IS NOT NULL THEN RAISE EXCEPTION 'UNKNOWN_HTTP_REPLAY';END IF;
+ INSERT INTO net._http_response VALUES(91,503,false,NULL,
+  '{"ok":false,"error":"SHIFT_WORKER_PROVIDER_OR_DATABASE_UNVERIFIED","work_completed":false,"production_changed":false,"installation_authorized":false,"registered_capability_checkpoint":null}',
+  now()-interval '5 minutes 55 seconds');
+ third:=reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(12));
+ IF third IS NULL OR third=fresh OR third=old_id THEN RAISE EXCEPTION 'PRECLAIM_HTTP_SUCCESSOR_MISSING';END IF;
+ SELECT predispatch_delivery_recovery_receipt INTO evidence FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=fresh AND state='SHADOW_STALE';
+ IF evidence->>'delivery_classification' IS DISTINCT FROM 'EXPIRED_UNCLAIMED_DIAGNOSTIC_HTTP_503'
+  OR evidence->>'provider_effect_verified' IS DISTINCT FROM 'false' OR evidence->>'previous_nonce_expired' IS DISTINCT FROM 'true'
+  OR evidence->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to((evidence-'receipt_sha256')::text,'UTF8')),'hex')
+  THEN RAISE EXCEPTION 'HTTP_RETURN_EVIDENCE_INVALID';END IF;
+ IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(12)) IS DISTINCT FROM third THEN RAISE EXCEPTION 'HTTP_SUCCESSOR_NOT_IDEMPOTENT';END IF;
+ IF (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1)<>3 OR (SELECT investigation_attempts FROM reality_internal.owner_shift_continuity_incidents_v1)<>0 THEN RAISE EXCEPTION 'HTTP_DUPLICATE_OR_RESET';END IF;
 END $test$;
 ROLLBACK;
 SELECT 'DIAGNOSTIC_CONTINUATION_FIXTURE_PASSED' AS result;
