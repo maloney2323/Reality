@@ -507,9 +507,12 @@ export default async function handler(req,res){
   if(claimedEvidenceCapability){
    const mode=claimedEvidenceCapability;
    const diagnosticMode=mode.key==='REQUALIFY_EXISTING_CONTINUITY_SOURCE';
-   const releaseCapability=diagnosticMode?mode.key:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
+   const maintenanceDiagnosticReview=mode.key==='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'&&
+    claimedEvidenceReceipt?.maintenance_diagnostic_review===true;
+   const maintenanceEvidenceMode=diagnosticMode||maintenanceDiagnosticReview;
+   const releaseCapability=maintenanceEvidenceMode?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
    workerStage=mode.releaseStage;
-   if(!canonicalEventRuntime||governedWakeScope?.kind!==(diagnosticMode?'DIAGNOSTIC':'RESUME')||
+   if(!canonicalEventRuntime||governedWakeScope?.kind!==(maintenanceEvidenceMode?'DIAGNOSTIC':'RESUME')||
       wakeReceipt.status!=='SHIFT_WORKER_PULSE_DURABLY_RECORDED'||
       process.env.REALITY_SIGNED_WORKER_RELEASE_ATTESTATION_ENABLED!=='true'||
       process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==releaseCapability||
@@ -689,6 +692,8 @@ export default async function handler(req,res){
    // Preserve the existing failure attestation and lease-release pathway.
    if(diagnosticMode&&outcome.safeResult!=='DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED')
     throw Error('DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED');
+   if(maintenanceDiagnosticReview&&outcome.safeResult!=='INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN')
+    throw Error('DIAGNOSTIC_INDEPENDENT_REVIEW_OUTCOME_UNVERIFIED');
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:outcome.safeResult});
    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
