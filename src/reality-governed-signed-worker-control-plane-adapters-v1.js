@@ -427,7 +427,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     source_proof_sha256:admission.source_proof_sha256,source_manifest_sha256:admission.source_manifest_sha256,
     source_plan_digest_sha256:admission.source_plan_digest_sha256}:{}),
    qualifier_receipt_sha256:admission?null:exact?.qualifier_receipt_sha256??null,next_qualified_action:admission?'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL':diagnostic?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':exact?.next_qualified_action??null,owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
-   ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:diagnostic.diagnostic_incident_id,diagnostic_evidence_sha256:diagnostic.diagnostic_evidence_sha256}:{}),
+   ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:diagnostic.diagnostic_incident_id,diagnostic_evidence_sha256:diagnostic.diagnostic_evidence_sha256,...(diagnostic.diagnostic_test_preparation_v1===true?{diagnostic_test_preparation_v1:true,diagnostic_review_receipt_sha256:diagnostic.diagnostic_review_receipt_sha256}:{})}:{}),
    plan_fingerprint:graph.plan_fingerprint,continuity_root_id:diagnostic?.continuity_root_id??guard?.continuity_root_id,
    continuity_head_sha256:diagnostic?.continuity_head_sha256??guard?.continuity_head_sha256,continuity_revision:diagnostic?.continuity_revision??guard?.revision,
    scheduled_host:schedule.host,cron_job_id:schedule.job_id,

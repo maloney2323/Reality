@@ -145,6 +145,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  let diagnosticId=Number(env.REALITY_SIGNED_WORKER_RELEASE_DIAGNOSTIC_CI_RUN_ID);
  if(diagnostic&&(!canonical||cap!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||direction.next_qualified_action!==cap||
   !UUID.test(direction.diagnostic_incident_id||'')||!/^sha256:[a-f0-9]{64}$/.test(direction.diagnostic_evidence_sha256||'')||
+  (direction.diagnostic_test_preparation_v1===true&&!/^sha256:[a-f0-9]{64}$/.test(direction.diagnostic_review_receipt_sha256||''))||
   (!discoverCI&&(!Number.isSafeInteger(diagnosticId)||diagnosticId<1||diagnosticId===ciId||diagnosticId===gatewayId))))
   return safe('EXACT_DIAGNOSTIC_RELEASE_PROOF_CONFIG_MISSING');
  if(canonical&&(
@@ -368,6 +369,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_ci_run_id:diagnosticId,
    independent_diagnostic_ci_verified:true,
    diagnostic_review_continuation_v1:true,
+   ...(direction.diagnostic_test_preparation_v1===true?{diagnostic_test_preparation_v1:true,diagnostic_review_receipt_sha256:direction.diagnostic_review_receipt_sha256}:{}),
    ...(activationArtifact?{activation_artifact:activationArtifact,activation_controller_host:activationControllerHost,rollback_previous_deployment_id:direction.observed_alias_deployment_id,
     rollback_previous_release_sha:direction.observed_alias_release_sha,rollback_previous_release_ref:direction.observed_alias_release_ref}:{})}:{}),
   plan_fingerprint:direction.plan_fingerprint,

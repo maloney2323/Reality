@@ -319,7 +319,7 @@ BEGIN
   FOR a IN SELECT r.request_id FROM reality_internal.governed_worker_release_approvals_v1 r
    WHERE r.state='CLAIMED_ONCE' AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
     AND r.runtime_scope->>'diagnostic_only'='true'
-    AND r.runtime_scope->>'diagnostic_review_continuation_v1' IS DISTINCT FROM 'true'
+    AND r.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
     AND r.provider_alias_observed_at IS NOT NULL
     AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
       WHERE newer.scheduled_alias=r.scheduled_alias AND newer.provider_alias_observed_at>r.provider_alias_observed_at)
@@ -349,7 +349,7 @@ BEGIN
   AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
   AND r.provider_alias_observed_at IS NOT NULL
   AND r.runtime_scope @> '{"diagnostic_only":true,"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_database_project_ref":"hvkfreoagbrphwghjajw","child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
-  AND r.runtime_scope->>'diagnostic_review_continuation_v1' IS DISTINCT FROM 'true'
+  AND r.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
   AND r.runtime_scope->>'target_deployment_id'~'^dpl_[A-Za-z0-9_-]{8,75}$'
   AND r.release_sha~'^[a-f0-9]{40}$' AND r.release_ref~'^[A-Za-z0-9][A-Za-z0-9/_-]{3,145}$'
   AND r.runtime_scope->>'owner_id'=r.owner_id::text AND r.runtime_scope->>'shift_id'=r.shift_id::text
@@ -376,6 +376,28 @@ BEGIN
    WHERE c.request_id::text=g->>'consent_request_id' AND c.owner_id=a.owner_id AND c.shift_id=a.shift_id
     AND c.proposal_fingerprint=g->>'consent_proposal_fingerprint' AND a.prepared_at>=c.prepared_at)
   THEN RETURN NULL;END IF;
+ IF a.runtime_scope->>'diagnostic_review_continuation_v1'='true' THEN
+  IF pg_catalog.to_regprocedure('reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text)') IS NULL THEN RETURN NULL;END IF;
+  evidence:=reality_internal.read_qualified_diagnostic_test_scope_v1(a.shift_id,a.runtime_scope->>'original_work_id',NULL);
+  d:=public.reality_read_qualifier_architecture_diagnostic_v1(a.shift_id);
+  IF NOT coalesce(d @> pg_catalog.jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',
+    'owner_id',a.owner_id,'shift_id',a.shift_id,'source_ref',a.runtime_scope->>'source_ref',
+    'original_work_id',a.runtime_scope->>'original_work_id','diagnostic_incident_id',a.runtime_scope->>'diagnostic_incident_id',
+    'diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256','continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
+    'continuity_revision',a.runtime_scope->'continuity_revision','diagnostic_test_preparation_v1',true,
+    'diagnostic_review_receipt_sha256',evidence->>'review_receipt_sha256'),false)
+   OR evidence->>'status' IS DISTINCT FROM 'EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED'
+   OR evidence->>'grant_receipt_sha256' IS DISTINCT FROM g->>'grant_receipt_sha256'
+   OR EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 p
+    WHERE p.owner_id=a.owner_id AND p.shift_id=a.shift_id AND p.scheduled_alias=a.scheduled_alias
+     AND p.runtime_scope->>'diagnostic_test_preparation_v1'='true'
+     AND p.runtime_scope->>'diagnostic_review_receipt_sha256'=evidence->>'review_receipt_sha256'
+     AND ((p.state='PREPARED' AND p.expires_at>clock_timestamp()) OR p.state='CLAIMED_ONCE'))
+   THEN RETURN NULL;END IF;
+  RETURN d||pg_catalog.jsonb_build_object('prior_request_id',a.request_id,'prior_release_sha',a.release_sha,
+   'release_ref',a.release_ref,'investigation_receipt_sha256',evidence->>'investigation_receipt_sha256',
+   'grant_id',g->>'grant_id','grant_receipt_sha256',g->>'grant_receipt_sha256');
+ END IF;
  evidence:=reality_internal.read_final_loop_verified_investigation_v1(a.owner_id,a.shift_id,
   a.runtime_scope->>'original_work_id',a.runtime_scope->>'source_ref',
   a.runtime_scope->>'continuity_head_sha256',(a.runtime_scope->>'continuity_revision')::bigint);
@@ -441,6 +463,7 @@ BEGIN
   -- qualification refusal. An unknown or accepted preparation stays fenced.
   IF marker->>'state'<>'QUEUED' OR coalesce(marker->>'network_request_id','')!~'^[1-9][0-9]{0,17}$'
    OR marker->>'investigation_receipt_sha256' IS DISTINCT FROM d->>'investigation_receipt_sha256'
+   OR marker->>'diagnostic_review_receipt_sha256' IS DISTINCT FROM d->>'diagnostic_review_receipt_sha256'
    OR marker->>'authenticated_at' IS NULL OR (marker->>'queued_at')::timestamptz>stamp-interval '5 minutes'
    OR pg_catalog.jsonb_typeof(history)<>'array' OR pg_catalog.jsonb_array_length(history)>=2 THEN RETURN NULL;END IF;
   SELECT * INTO hret FROM net._http_response WHERE id=(marker->>'network_request_id')::bigint
@@ -458,9 +481,9 @@ BEGIN
  issued:=floor(extract(epoch FROM stamp))::bigint;
  sig:=pg_catalog.encode(extensions.hmac(pg_catalog.convert_to(pg_catalog.concat_ws('|','reality:benchmark-review-preparation:v1',
   'PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR',a.request_id::text,a.proposal_fingerprint,a.release_ref,h,
-  d->>'investigation_receipt_sha256',issued::text),'UTF8'),pg_catalog.convert_to(tok,'UTF8'),'sha256'),'hex');
+  d->>'investigation_receipt_sha256',d->>'diagnostic_review_receipt_sha256',issued::text),'UTF8'),pg_catalog.convert_to(tok,'UTF8'),'sha256'),'hex');
  marker:=pg_catalog.jsonb_build_object('state','CLAIMED_FOR_QUEUE','issued_at',issued,'controller_host',h,'release_ref',a.release_ref,
-  'investigation_receipt_sha256',d->>'investigation_receipt_sha256','grant_receipt_sha256',d->>'grant_receipt_sha256',
+  'investigation_receipt_sha256',d->>'investigation_receipt_sha256','diagnostic_review_receipt_sha256',d->>'diagnostic_review_receipt_sha256','grant_receipt_sha256',d->>'grant_receipt_sha256',
   'execution_authorized',false,'production_changed',false);
  UPDATE reality_internal.governed_worker_release_approvals_v1
  SET activation_dispatch=coalesce(activation_dispatch,'{}'::jsonb)||pg_catalog.jsonb_build_object('review_preparation',marker,'review_preparation_history',history)
@@ -505,17 +528,18 @@ BEGIN
    OR marker->>'issued_at' IS DISTINCT FROM p_issued_at::text OR marker->>'release_ref' IS DISTINCT FROM a.release_ref
    OR coalesce(marker->>'controller_host','')!~'^reality-git-[a-z0-9-]+-maloney2323-5310s-projects[.]vercel[.]app$'
    OR marker->>'investigation_receipt_sha256' IS DISTINCT FROM d->>'investigation_receipt_sha256'
+   OR marker->>'diagnostic_review_receipt_sha256' IS DISTINCT FROM d->>'diagnostic_review_receipt_sha256'
    OR marker->>'grant_receipt_sha256' IS DISTINCT FROM d->>'grant_receipt_sha256'
    THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
   msg:=pg_catalog.concat_ws('|','reality:benchmark-review-preparation:v1',p_intent,a.request_id::text,a.proposal_fingerprint,
-   a.release_ref,marker->>'controller_host',d->>'investigation_receipt_sha256',p_issued_at::text);
+   a.release_ref,marker->>'controller_host',d->>'investigation_receipt_sha256',d->>'diagnostic_review_receipt_sha256',p_issued_at::text);
   IF NOT reality_internal.verify_benchmark_release_transport_v1(msg,p_signature) THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
   marker:=marker||pg_catalog.jsonb_build_object('authenticated_at',clock_timestamp(),'target_commit',p_target_commit,'target_deployment',p_target_deployment);
   UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object('review_preparation',marker) WHERE request_id=a.request_id;
   RETURN pg_catalog.jsonb_build_object('status','EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED','request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,
    'owner_id',a.owner_id,'shift_id',a.shift_id,'source_ref',d->>'source_ref','original_work_id',d->>'original_work_id',
    'target_commit',p_target_commit,'target_deployment',p_target_deployment,'target_release_ref',a.release_ref,'intent',p_intent,
-   'investigation_receipt_sha256',d->>'investigation_receipt_sha256','preparation_only',true,'execution_authorized',false,'production_changed',false);
+   'investigation_receipt_sha256',d->>'investigation_receipt_sha256','diagnostic_review_receipt_sha256',d->>'diagnostic_review_receipt_sha256','preparation_only',true,'execution_authorized',false,'production_changed',false);
  END IF;
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
  WHERE request_id=p_request_id AND proposal_fingerprint=p_proposal_fingerprint
