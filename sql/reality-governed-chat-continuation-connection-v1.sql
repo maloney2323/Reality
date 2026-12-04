@@ -293,12 +293,6 @@ begin
   if current_user <> 'postgres' then
     raise exception 'QUALIFIER_RECONCILIATION_SCHEDULED_POSTGRES_ONLY';
   end if;
-  -- The same independently scheduled qualifier observes transport returns even
-  -- when the worker could not start. Earlier isolated migration sets may not
-  -- yet have the activation adapter; do not fabricate missing evidence.
-  if pg_catalog.to_regprocedure('reality_internal.observe_qualified_benchmark_activation_returns_v1(uuid)') is not null then
-    perform reality_internal.observe_qualified_benchmark_activation_returns_v1(p_shift_id);
-  end if;
   -- This extends existing qualification routing with a current independent
   -- proof inventory. It does not admit originals, grant authority, execute
   -- models, replay an existing receipt, or modify an established warrant.
@@ -607,7 +601,15 @@ $function$;
 REVOKE ALL ON FUNCTION reality_internal.reconcile_current_qualification_proofs_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 CREATE OR REPLACE FUNCTION reality_internal.reconcile_current_qualification_proofs_v1()
  RETURNS jsonb LANGUAGE plpgsql SET search_path TO '' AS $function$
-BEGIN RETURN reality_internal.reconcile_current_qualification_proofs_v1(NULL::uuid); END $function$;
+BEGIN
+ -- The existing independent watchdog entry point can see a failed worker
+ -- activation even when that worker never starts. Keep the newer installed
+ -- parameterized qualifier untouched; this connection only observes evidence.
+ IF pg_catalog.to_regprocedure('reality_internal.observe_qualified_benchmark_activation_returns_v1(uuid)') IS NOT NULL THEN
+  PERFORM reality_internal.observe_qualified_benchmark_activation_returns_v1(NULL::uuid);
+ END IF;
+ RETURN reality_internal.reconcile_current_qualification_proofs_v1(NULL::uuid);
+END $function$;
 REVOKE ALL ON FUNCTION reality_internal.reconcile_current_qualification_proofs_v1() FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()
