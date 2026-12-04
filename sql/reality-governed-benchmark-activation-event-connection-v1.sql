@@ -9,7 +9,7 @@ ALTER TABLE reality_internal.governed_worker_release_approvals_v1
 -- is evidence, never permission to release a fence or repeat the request.
 CREATE OR REPLACE FUNCTION reality_internal.observe_qualified_benchmark_activation_returns_v1(p_shift_id uuid DEFAULT NULL)
 RETURNS integer LANGUAGE plpgsql SET search_path='' AS $return$
-DECLARE a record; h record; body jsonb; evidence jsonb; digest text; observed integer:=0;
+DECLARE a record; h record; body jsonb; evidence jsonb; digest text; blocker text; classification text; observed integer:=0;
 BEGIN
  IF current_user<>'postgres' THEN RAISE EXCEPTION 'ACTIVATION_RETURN_OBSERVER_POSTGRES_REQUIRED';END IF;
  FOR a IN SELECT r.* FROM reality_internal.governed_worker_release_approvals_v1 r
@@ -31,12 +31,24 @@ BEGIN
    ORDER BY r.expires_at LIMIT 50 FOR UPDATE OF r SKIP LOCKED
  LOOP
   SELECT * INTO h FROM net._http_response WHERE id=(a.activation_dispatch->>'network_request_id')::bigint
-   AND status_code=403 AND timed_out=false AND error_msg IS NULL
+   AND (status_code>=400 OR timed_out IS TRUE OR error_msg IS NOT NULL)
    AND created>=(a.activation_dispatch->>'claimed_at')::timestamptz
    AND created<=(a.activation_dispatch->>'claimed_at')::timestamptz+interval '2 minutes';
   IF NOT FOUND THEN CONTINUE;END IF;
-  BEGIN body:=h.content::jsonb; EXCEPTION WHEN invalid_text_representation THEN CONTINUE;END;
-  IF body IS DISTINCT FROM '{"status":"GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED","production_changed":false,"original_job_completed":false,"owner_approval_granted_by_controller":false,"new_shift_started":false}'::jsonb THEN CONTINUE;END IF;
+  -- Transport evidence does not establish the downstream effect. Only the
+  -- exact controller rejection contract identifies its pre-effect auth gate.
+  BEGIN body:=h.content::jsonb; EXCEPTION WHEN invalid_text_representation THEN body:=NULL;END;
+  blocker:='GOVERNED_RELEASE_DELIVERY_OUTCOME_UNVERIFIED';
+  classification:=CASE WHEN h.timed_out IS TRUE THEN 'TRANSPORT_TIMEOUT'
+    WHEN h.error_msg IS NOT NULL THEN 'TRANSPORT_FAILURE'
+    WHEN h.status_code=401 THEN 'AUTHENTICATION_REJECTED'
+    WHEN h.status_code=403 THEN 'ACCESS_DENIED'
+    WHEN h.status_code=429 THEN 'RATE_LIMITED'
+    WHEN h.status_code>=500 THEN 'PROVIDER_UNAVAILABLE'
+    ELSE 'PROVIDER_REQUEST_REJECTED' END;
+  IF h.status_code=403 AND h.timed_out IS FALSE AND h.error_msg IS NULL
+   AND body='{"status":"GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED","production_changed":false,"original_job_completed":false,"owner_approval_granted_by_controller":false,"new_shift_started":false}'::jsonb
+  THEN blocker:='GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED';classification:='AUTHENTICATION_REJECTED';END IF;
   evidence:=pg_catalog.jsonb_build_object('schema','reality-operational-provider-return-v1',
    'owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id',a.runtime_scope->>'original_work_id',
    'source_ref',a.runtime_scope->>'source_ref','continuity_root_id',a.runtime_scope->>'continuity_root_id',
@@ -44,8 +56,9 @@ BEGIN
    'continuity_revision',a.runtime_scope->'continuity_revision',
    'request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,'release_sha',a.release_sha,
    'network_request_id',h.id,'provider_http_status',h.status_code,'observed_at',h.created,
-   'response_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(h.content,'UTF8')),'hex'),
-   'blocker_code','GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED',
+   'response_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(coalesce(h.content,''),'UTF8')),'hex'),
+   'blocker_code',blocker,'failure_classification',classification,
+   'transport_timed_out',coalesce(h.timed_out,false),'transport_error_observed',h.error_msg IS NOT NULL,
    'investigation_only',true,'root_cause_verified',false,'replay_authorized',false,
    'execution_authorized',false,'installation_authorized',false,'production_changed',false,
    'original_job_completed',false,'activation_proven',false);
@@ -53,7 +66,7 @@ BEGIN
   INSERT INTO reality_internal.owner_shift_continuity_incidents_v1
    (owner_id,shift_id,kind,evidence_key,error_summary,evidence_sha256,source_evidence)
    VALUES(a.owner_id,a.shift_id,'ELIGIBLE_WORK_NO_DISPATCH',
-    pg_catalog.substr(digest,8),'Qualified diagnostic release activation was rejected by the existing controller: HTTP 403 GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED. Investigate service authentication and reconcile the delivery without replay.',digest,evidence)
+    pg_catalog.substr(digest,8),'Qualified diagnostic activation return: '||blocker||' ('||classification||'). Independently investigate and reconcile the existing delivery without replay.',digest,evidence)
    ON CONFLICT(owner_id,shift_id,kind,evidence_key) DO NOTHING;
   UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||
    pg_catalog.jsonb_build_object('return_observation',evidence||pg_catalog.jsonb_build_object('evidence_sha256',digest))
@@ -63,6 +76,80 @@ BEGIN
  RETURN observed;
 END $return$;
 REVOKE ALL ON FUNCTION reality_internal.observe_qualified_benchmark_activation_returns_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Existing Recovery Qualifier's independent control-plane diagnostic adapter.
+-- An observation does not need a worker lease to be classified, and does not
+-- confer an execution, credential mutation, alias write or replay permission.
+CREATE OR REPLACE FUNCTION reality_internal.qualify_operational_activation_recovery_v1(p_shift_id uuid DEFAULT NULL)
+RETURNS integer LANGUAGE plpgsql SET search_path='' AS $qualify_return$
+DECLARE a record; ev jsonb; q jsonb; kind text; action text; token_configured boolean; n integer:=0;
+BEGIN
+ IF current_user<>'postgres' THEN RAISE EXCEPTION 'OPERATIONAL_RECOVERY_QUALIFIER_POSTGRES_REQUIRED';END IF;
+ FOR a IN SELECT r.*,i.incident_id,i.source_evidence AS incident_evidence,i.evidence_sha256 AS incident_digest
+  FROM reality_internal.governed_worker_release_approvals_v1 r
+  JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.owner_id=r.owner_id AND i.shift_id=r.shift_id
+   AND i.evidence_sha256=r.activation_dispatch->'return_observation'->>'evidence_sha256'
+  JOIN reality_internal.governed_employee_shifts_v1 s ON s.owner_id=r.owner_id AND s.shift_id=r.shift_id
+  JOIN reality_internal.governed_employee_completion_warrants_v1 w ON w.owner_id=r.owner_id AND w.shift_id=r.shift_id
+    AND w.plan_fingerprint=s.plan_fingerprint AND w.plan_fingerprint=r.runtime_scope->>'plan_fingerprint'
+  WHERE (p_shift_id IS NULL OR r.shift_id=p_shift_id)
+   AND s.closed_at IS NULL AND s.authorized_at IS NOT NULL
+   AND s.planned_start_at<=pg_catalog.clock_timestamp() AND s.planned_end_at>pg_catalog.clock_timestamp()
+   AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+   AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) item WHERE item->>'source_ref'=r.runtime_scope->>'source_ref')
+   AND i.phase IN ('DETECTED','BLOCKED_NEEDS_EVIDENCE')
+   AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+   AND r.runtime_scope @> '{"diagnostic_only":true,"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_database_project_ref":"hvkfreoagbrphwghjajw","child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
+   AND r.activation_dispatch->>'state'='QUEUED'
+   AND r.activation_dispatch ? 'return_observation' AND NOT(r.activation_dispatch ? 'recovery_qualification')
+   AND r.claim_id IS NULL AND r.approval_receipt_sha256 IS NULL AND r.provider_alias_observed_at IS NULL
+   AND i.source_evidence @> '{"schema":"reality-operational-provider-return-v1","investigation_only":true,"root_cause_verified":false,"replay_authorized":false,"execution_authorized":false,"installation_authorized":false,"production_changed":false,"original_job_completed":false,"activation_proven":false}'::jsonb
+   AND i.source_evidence->>'owner_id'=r.owner_id::text AND i.source_evidence->>'shift_id'=r.shift_id::text
+   AND i.source_evidence->>'original_work_id'=r.runtime_scope->>'original_work_id'
+   AND i.source_evidence->>'source_ref'=r.runtime_scope->>'source_ref'
+   AND i.source_evidence->>'request_id'=r.request_id::text
+   AND i.source_evidence->>'proposal_fingerprint'=r.proposal_fingerprint
+   AND i.source_evidence->>'release_sha'=r.release_sha
+   AND i.source_evidence->>'network_request_id'=r.activation_dispatch->>'network_request_id'
+   AND i.source_evidence=(r.activation_dispatch->'return_observation'-'evidence_sha256')
+   AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
+  ORDER BY r.expires_at LIMIT 50 FOR UPDATE OF r SKIP LOCKED
+ LOOP
+  ev:=a.incident_evidence;
+  -- Classify the existing immutable evidence, including legacy observations.
+  -- Only bounded fixed codes leave this adapter; raw transport text and
+  -- credentials never enter the qualifier, employee context or user projection.
+  kind:=CASE WHEN ev->>'blocker_code'='GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED' THEN 'AUTHENTICATION_REJECTED'
+    WHEN ev->>'failure_classification' IN ('AUTHENTICATION_REJECTED','ACCESS_DENIED','RATE_LIMITED','TRANSPORT_TIMEOUT','TRANSPORT_FAILURE','PROVIDER_UNAVAILABLE','PROVIDER_REQUEST_REJECTED')
+     THEN ev->>'failure_classification' ELSE 'INDETERMINATE' END;
+  action:=CASE kind WHEN 'AUTHENTICATION_REJECTED' THEN 'VERIFY_BOUND_PROVIDER_CREDENTIAL'
+    WHEN 'ACCESS_DENIED' THEN 'VERIFY_PROVIDER_TOKEN_SCOPE_AND_RESOURCE_ACCESS'
+    WHEN 'RATE_LIMITED' THEN 'READ_PROVIDER_RATE_LIMIT_AND_RECONCILE_NO_REPLAY'
+    ELSE 'RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY' END;
+  token_configured:=NULL;
+  IF kind='AUTHENTICATION_REJECTED' THEN
+   SELECT count(*)=1 AND coalesce(pg_catalog.bool_and(decrypted_secret~'^[a-f0-9]{64}$'),false)
+    INTO token_configured FROM vault.decrypted_secrets WHERE name='reality_final_loop_release_operator_token_v1';
+  END IF;
+  q:=pg_catalog.jsonb_build_object('schema','reality-operational-recovery-qualification-v1',
+   'status','QUALIFIED_INDEPENDENT_CONTROL_PLANE_INVESTIGATION','owner_id',a.owner_id,'shift_id',a.shift_id,
+   'original_work_id',ev->>'original_work_id','source_ref',ev->>'source_ref','incident_id',a.incident_id,
+   'request_id',a.request_id,'source_evidence_sha256',a.incident_digest,
+   'classification',kind,'next_governed_action',action,
+   'existing_diagnostic_boundary','INDEPENDENT_RELEASE_CONTROL_PLANE',
+   'source_credential_configured',token_configured,'target_credential_binding_verified',false,
+   'investigation_worker_required',false,'provider_effect_verified',false,
+   'root_cause_verified',false,'replay_authorized',false,'execution_authorized',false,
+   'installation_authorized',false,'production_changed',false,'original_job_completed',false);
+  q:=q||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(q::text,'UTF8')),'hex'),'qualified_at',pg_catalog.clock_timestamp());
+  UPDATE reality_internal.governed_worker_release_approvals_v1
+   SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object('recovery_qualification',q)
+   WHERE request_id=a.request_id AND NOT(activation_dispatch ? 'recovery_qualification');
+  n:=n+1;
+ END LOOP;
+ RETURN n;
+END $qualify_return$;
+REVOKE ALL ON FUNCTION reality_internal.qualify_operational_activation_recovery_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_activation_v1(p_request_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $event$
