@@ -685,6 +685,10 @@ export default async function handler(req,res){
       witness.release_sha!==governedWakeScope.release_sha||witness.original_job_completed!==false||
       witness.production_changed!==false)throw Error(mode.witnessError);
    const outcome=await handler();
+   // A diagnostic without durable readback is not a successful capability return.
+   // Preserve the existing failure attestation and lease-release pathway.
+   if(diagnosticMode&&outcome.safeResult!=='DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED')
+    throw Error('DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED');
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:outcome.safeResult});
    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
