@@ -367,6 +367,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:direction.diagnostic_incident_id,
    diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_ci_run_id:diagnosticId,
    independent_diagnostic_ci_verified:true,
+   diagnostic_review_continuation_v1:true,
    ...(activationArtifact?{activation_artifact:activationArtifact,activation_controller_host:activationControllerHost,rollback_previous_deployment_id:direction.observed_alias_deployment_id,
     rollback_previous_release_sha:direction.observed_alias_release_sha,rollback_previous_release_ref:direction.observed_alias_release_ref}:{})}:{}),
   plan_fingerprint:direction.plan_fingerprint,
