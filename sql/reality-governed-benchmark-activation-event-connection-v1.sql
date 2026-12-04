@@ -645,7 +645,7 @@ BEGIN
        AND observed.runtime_scope->>'target_deployment_id'=a.runtime_scope->>'rollback_previous_deployment_id'
      WHERE hret.id::text=prior.activation_dispatch->>'network_request_id' AND hret.status_code=503
       AND hret.timed_out IS FALSE AND hret.error_msg IS NULL
-      AND CASE WHEN hret.content IS JSON THEN hret.content::jsonb->>'status'='GOVERNED_RELEASE_CONTROL_INDEPENDENT_READ_OR_CLAIM_FAILED' ELSE false END))))
+      AND CASE WHEN hret.content IS JSON THEN hret.content::jsonb->>'status'='GOVERNED_RELEASE_CONTROL_INDEPENDENT_READ_OR_CLAIM_FAILED' ELSE false END)))
  THEN RETURN pg_catalog.jsonb_build_object('state','EARLIER_ACTIVATION_DELIVERY_RECONCILIATION_REQUIRED');END IF;
  -- The existing Final Loop worker lease is shared operational evidence, not
  -- a permission grant. Never switch its release while a worker owns capacity.
