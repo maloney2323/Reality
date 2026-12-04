@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {attestSignedWorkerLoadedCapabilities as attest,
  assessSignedWorkerCapabilityActivation as assess,
- deliverOnceApprovedSignedWorkerCapability as deliver}
+ deliverOnceApprovedSignedWorkerCapability as deliver,matchesWorkerReleaseAuthority}
  from '../src/reality-signed-worker-capability-delivery-v1.js';
 
 const owner='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
@@ -352,4 +352,25 @@ test('canonical release delivery consumes only matching runtime scope and never 
  assert.equal(accepted.status,'SIGNED_CAPABILITY_DELIVERY_ALIAS_VERIFIED_AWAITING_WORKER_WAKE');
  assert.equal(writes,1);
  assert.equal(accepted.original_job_completed,false);
+});
+
+test('canonical release evidence survives independent JSON readback without weakening exact scope',()=>{
+ const scope={diagnostic_only:true,production_changed:false,
+  activation_artifact:{artifact_id:15792167609,artifact_kind:'GITHUB_CI_SOURCE_BUNDLE',artifact_sha256:'sha256:'+'a'.repeat(64)},
+  limits:[{kind:'diagnostic'},'preview']};
+ const candidate={environment:'CANONICAL_BENCHMARK_PREVIEW',runtime_scope:scope};
+ const compare=(runtime_scope,target_environment=candidate.environment)=>
+  matchesWorkerReleaseAuthority(candidate,{target_environment,runtime_scope});
+ const roundTrip=JSON.parse(JSON.stringify(scope));
+ assert.equal(compare(roundTrip),true);
+ assert.equal(compare({...scope,activation_artifact:{artifact_sha256:scope.activation_artifact.artifact_sha256,
+  artifact_kind:scope.activation_artifact.artifact_kind,artifact_id:scope.activation_artifact.artifact_id}}),true);
+ assert.equal(compare({...scope,activation_artifact:{...scope.activation_artifact,artifact_id:1}}),false);
+ assert.equal(compare({...scope,activation_artifact:{artifact_id:15792167609}}),false);
+ assert.equal(compare({...scope,activation_artifact:{...scope.activation_artifact,extra:true}}),false);
+ assert.equal(compare({...scope,limits:[...scope.limits].reverse()}),false);
+ assert.equal(compare({...scope,production_changed:'false'}),false);
+ assert.equal(compare({...scope,production_changed:true}),false);
+ assert.equal(compare(null),false);
+ assert.equal(compare(roundTrip,'ISOLATED_PREVIEW'),false);
 });
