@@ -489,7 +489,13 @@ export function selectClaimedEvidenceCapability({receipt,delivery,workerRunId}={
    !/^work:[a-f0-9]{32}$/.test(receipt.original_work_id||'')||typeof receipt.source_ref!=='string'||
    receipt.replay_authorized!==false||receipt.installation_authorized!==false||receipt.parent_continuation_stage!=null)
    throw Error(mode.fenceError);
- }else if(delivery.kind!=='RESUME')throw Error(mode.fenceError);
+ }else if(modes[0]==='independent_review_only'&&receipt.maintenance_diagnostic_review===true){
+  if(delivery.kind!=='DIAGNOSTIC'||receipt.owner_id!==delivery.owner_id||
+   !SHA.test(receipt.investigation_receipt_sha256||'')||
+   !/^work:[a-f0-9]{32}$/.test(receipt.original_work_id||'')||!safeRef(receipt.source_ref)||
+   receipt.replay_authorized!==false||receipt.installation_authorized!==false||receipt.parent_continuation_stage!=null)
+   throw Error(mode.fenceError);
+ }else if(delivery.kind!=='RESUME'||receipt.maintenance_diagnostic_review===true)throw Error(mode.fenceError);
  return mode;
 }
 
