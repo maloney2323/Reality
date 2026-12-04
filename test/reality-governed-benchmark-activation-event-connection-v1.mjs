@@ -8,13 +8,14 @@ CREATE SCHEMA reality_internal; CREATE SCHEMA vault; CREATE SCHEMA net; CREATE S
 DO $fixture$BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon;END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated;END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role;END IF;END$fixture$;
 CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,state text,mode text,plan_fingerprint text,source_scope jsonb,benchmark_activation_delegation_history jsonb);
 CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,closed_at timestamptz,authorized_at timestamptz,planned_start_at timestamptz,planned_end_at timestamptz);
-CREATE TABLE reality_internal.governed_worker_release_approvals_v1(request_id uuid primary key,owner_id uuid,shift_id uuid,state text,expires_at timestamptz,approval_receipt_sha256 text,claim_id uuid,capability_key text,runtime_scope jsonb,release_sha text,release_ref text,scheduled_alias text,provider_release_proof_sha256 text,independent_isolation_proof_sha256 text,proposal_fingerprint text,provider_alias_observed_at timestamptz);
+CREATE TABLE reality_internal.governed_worker_release_approvals_v1(request_id uuid primary key,owner_id uuid,shift_id uuid,state text,expires_at timestamptz,approval_receipt_sha256 text,claim_id uuid,capability_key text,runtime_scope jsonb,release_sha text,release_ref text,scheduled_alias text,provider_release_proof_sha256 text,independent_isolation_proof_sha256 text,proposal_fingerprint text,provider_alias_observed_at timestamptz,prepared_at timestamptz DEFAULT clock_timestamp());
 CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(owner_id uuid,source_ref text,intake_family text,reconciliation_receipt_sha256 text,reconciliation_next_action text,reconciliation_snapshot jsonb,reconciliation_checked_at timestamptz);
-CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(owner_id uuid,shift_id uuid,incident_id uuid,evidence_sha256 text,phase text);
+CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(owner_id uuid,shift_id uuid,incident_id uuid,evidence_sha256 text,phase text,kind text,evidence_key text,error_summary text,source_evidence jsonb,UNIQUE(owner_id,shift_id,kind,evidence_key));
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(worker_key text,lease_expires_at timestamptz,released_at timestamptz);
 INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES('preview-governed-employee-shift-worker',now()+interval '5 minutes',null);
 CREATE TABLE vault.decrypted_secrets(name text,decrypted_secret text);
 CREATE TABLE public.fixture_network_calls(url text,body jsonb);
+CREATE TABLE net._http_response(id bigint,status_code int,timed_out boolean,error_msg text,created timestamptz,content text);
 CREATE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) RETURNS bigint LANGUAGE plpgsql AS $f$ BEGIN INSERT INTO public.fixture_network_calls VALUES(url,body); RETURN 123;END $f$;
 CREATE FUNCTION public.fid(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $f$ SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid $f$;
 CREATE FUNCTION public.h(c text) RETURNS text LANGUAGE sql IMMUTABLE AS $f$ SELECT 'sha256:'||repeat(c,64) $f$;
@@ -24,7 +25,7 @@ INSERT INTO vault.decrypted_secrets VALUES('reality_final_loop_release_operator_
 INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(fid(2),fid(1),h('a'),null,now(),now()-interval '1 hour','infinity'::timestamptz);
 INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(fid(2),fid(1),'ACTIVE','UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',h('a'),'[{"source_ref":"https://github.com/example/repo/pull/1"}]','[]');
 INSERT INTO reality_internal.owner_continuity_qualification_routes_v1 VALUES(fid(1),'https://github.com/example/repo/pull/1','SIGNED_SHIFT_SOURCE',h('b'),'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',jsonb_build_object('shift_id',fid(2),'original_candidate_work_id','work:'||repeat('c',32)),now());
-INSERT INTO reality_internal.owner_shift_continuity_incidents_v1 VALUES(fid(1),fid(2),fid(3),h('d'),'DETECTED');
+INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(owner_id,shift_id,incident_id,evidence_sha256,phase) VALUES(fid(1),fid(2),fid(3),h('d'),'DETECTED');
 `;
 const checks=`
 INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,proposal_fingerprint)
@@ -51,6 +52,17 @@ DO $fixture$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>1 THEN
 INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,proposal_fingerprint)
 SELECT fid(6),owner_id,shift_id,'PREPARED',expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,h('4') FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
 DO $fixture$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>1 OR (SELECT activation_dispatch IS NOT NULL FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6)) THEN RAISE EXCEPTION 'UNRECONCILED_PRIOR_ACTIVATION_OVERTAKEN';END IF;END$fixture$;
+-- An independently observed, exact pre-authorization rejection must return
+-- to the existing continuity ledger exactly once, never replay or clear a fence.
+INSERT INTO net._http_response VALUES(123,403,false,null,clock_timestamp(),
+ '{"status":"GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED","production_changed":false,"original_job_completed":false,"owner_approval_granted_by_controller":false,"new_shift_started":false}');
+DO $fixture$BEGIN
+ IF reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>1 THEN RAISE EXCEPTION 'RETURN_NOT_OBSERVED';END IF;
+ IF reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>0 THEN RAISE EXCEPTION 'RETURN_DUPLICATED';END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE source_evidence->>'request_id'=fid(4)::text AND source_evidence->>'provider_http_status'='403' AND source_evidence->>'replay_authorized'='false') THEN RAISE EXCEPTION 'CONTINUITY_RETURN_MISSING';END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4) AND activation_dispatch->>'state'='QUEUED' AND activation_dispatch->'return_observation'->>'blocker_code'='GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED' AND claim_id IS NULL) THEN RAISE EXCEPTION 'RETURN_CHANGED_AUTHORITY_OR_FENCE';END IF;
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>1 THEN RAISE EXCEPTION 'RETURN_REPLAYED';END IF;
+END$fixture$;
 SELECT public.reality_owner_delegate_benchmark_activation_v1(fid(2),fid(4),h('3'),'REVOKE_DIAGNOSTIC_BENCHMARK_ACTIVATION');
 UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_at=now() WHERE request_id=fid(4);
 UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
