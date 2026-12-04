@@ -199,6 +199,52 @@ DO $fixture$DECLARE q jsonb;BEGIN
  IF q->>'status' IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'UNCLAIMED_PREPARATION_AUTHENTICATED';END IF;
 END$fixture$;
 RESET ROLE;
+-- Isolate a completed diagnostic with the already-existing owner grant.
+-- The fixture adapters represent independent source readers, not invented live proof.
+BEGIN;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET state='CLAIMED_ONCE',claim_id=fid(7),
+ approval_receipt_sha256=h('5'),claimed_at=clock_timestamp()-interval '2 minutes',
+ provider_alias_observed_at=clock_timestamp()-interval '1 minute',
+ provider_alias_observed_deployment_id='dpl_successor123',
+ runtime_scope=runtime_scope||jsonb_build_object('continuity_head_sha256',h('6'),'continuity_revision',2)
+ WHERE request_id=fid(6);
+UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+ WHERE incident_id=fid(3);
+INSERT INTO vault.decrypted_secrets VALUES('reality_final_loop_release_preparation_preview_host_v1','reality-git-fix-example-maloney2323-5310s-projects.vercel.app');
+CREATE OR REPLACE FUNCTION reality_internal.read_final_loop_verified_investigation_v1(p_owner uuid,p_shift uuid,p_original text,p_source text,p_head text,p_rev bigint)
+ RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('evidence_kind','QUALIFIER_ARCHITECTURE_DIAGNOSTIC','incident_id',fid(3),
+  'review_predecessor_receipt_sha256',h('d'),'investigation_receipt_sha256',h('7'),'qualifier_receipt_sha256',h('b'))
+ WHERE p_owner=fid(1) AND p_shift=fid(2) AND p_original='work:'||repeat('c',32)
+  AND p_source='https://github.com/example/repo/pull/1' AND p_head=h('6') AND p_rev=2
+  AND EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE incident_id=fid(3) AND phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF')
+ $f$;
+CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(p_shift uuid)
+ RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',fid(1),'shift_id',fid(2),
+  'original_work_id','work:'||repeat('c',32),'source_ref','https://github.com/example/repo/pull/1',
+  'diagnostic_incident_id',fid(3),'diagnostic_evidence_sha256',h('d'),'qualifier_receipt_sha256',h('b'),
+  'continuity_head_sha256',h('6'),'continuity_revision',2,'diagnostic_only',true,'read_only',true,
+  'execution_authorized',false,'installation_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false)
+ WHERE p_shift=fid(2) $f$;
+DO $fixture$DECLARE q bigint;BEGIN
+ q:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6));
+ IF q IS NULL OR (SELECT count(*) FROM public.fixture_network_calls)<>5
+  OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN RAISE EXCEPTION 'EXACT_REVIEW_PREPARATION_NOT_QUEUED_ONCE';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls WHERE body->>'intent'='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR';
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('c',40),'dpl_review123');
+ IF NOT coalesce(q @> '{"status":"EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED","preparation_only":true,"execution_authorized":false,"production_changed":false}'::jsonb,false)
+ OR q->>'investigation_receipt_sha256'<>h('7') THEN RAISE EXCEPTION 'REVIEW_PREPARATION_AUTHENTICATION_UNVERIFIED %',q;END IF;
+ IF public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('c',40),'dpl_review123')->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'REVIEW_PREPARATION_REPLAY_ACCEPTED';END IF;
+ IF public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),'SWITCH_EXACT_APPROVED_RELEASE',(b->>'issued_at')::bigint,b->>'signature',repeat('c',40),'dpl_review123')->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'PREPARATION_ESCALATED_TO_ACTIVATION';END IF;
+END$fixture$;
+RESET ROLE;
+ROLLBACK;
 SELECT public.reality_owner_delegate_benchmark_activation_v1(fid(2),fid(4),h('3'),'REVOKE_DIAGNOSTIC_BENCHMARK_ACTIVATION');
 UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
 DO $fixture$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>4 OR (SELECT benchmark_activation_delegation_history->-1->>'state' FROM reality_internal.governed_employee_completion_warrants_v1)<>'REVOKED' THEN RAISE EXCEPTION 'REVOKED_GRANT_DISPATCHED';END IF;END$fixture$;
