@@ -875,6 +875,18 @@ begin
   ON CONFLICT(owner_id,shift_id,kind,evidence_key) DO NOTHING;
 
 
+  -- Independently reviewed obligations are discovered through the existing
+  -- maintenance ledger. The observer is discovery-only and cannot extend
+  -- the existing warrant or reuse historical proof as a fresh RED.
+  IF pg_catalog.to_regprocedure('reality_internal.observe_verified_internal_maintenance_work_v1()') IS NOT NULL
+    AND EXISTS(SELECT 1 FROM reality_internal.owner_continuity_qualification_routes_v1 qr
+      WHERE qr.intake_family='SIGNED_SHIFT_SOURCE'
+       AND (p_shift_id IS NULL OR qr.reconciliation_snapshot->>'shift_id'=p_shift_id::text)
+       AND qr.reconciliation_snapshot->'independently_reviewed_diagnostic_input'->>'status'='SOURCE_MATCHED_NEEDS_FROZEN_TEST'
+       AND NOT EXISTS(SELECT 1 FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+        WHERE m.incident_id::text=qr.reconciliation_snapshot->'independently_reviewed_diagnostic_input'->>'incident_id'))
+  THEN PERFORM reality_internal.observe_verified_internal_maintenance_work_v1();END IF;
+
   select count(*)::integer into v_seen
   from reality_internal.owner_continuity_qualification_routes_v1 r
   where r.intake_family='SIGNED_SHIFT_SOURCE'
@@ -2425,4 +2437,161 @@ BEGIN
  RETURN verdict||pg_catalog.jsonb_build_object('status',v_status,'job_id',NULL,'reviewer',r.reviewer,
   'independent_review_receipt_sha256',v_receipt);
 END $function$;
+-- Extend the existing discovery ledger's closed enumeration only.
+-- These labels cannot authorize a test, source mutation, or installation.
+ALTER TABLE reality_internal.owner_internal_maintenance_jobs_v1
+ DROP CONSTRAINT IF EXISTS owner_internal_maintenance_jobs_v1_maintenance_kind_check,
+ ADD CONSTRAINT owner_internal_maintenance_jobs_v1_maintenance_kind_check
+ CHECK(maintenance_kind IN ('EMPLOYEE_QUALIFICATION_HANDOFF_STALLED','QUALIFIED_EVIDENCE_JOB_BLOCKED','SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'));
+ALTER TABLE reality_internal.owner_internal_maintenance_jobs_v1
+ DROP CONSTRAINT IF EXISTS owner_internal_maintenance_jobs_independent_review_status_check,
+ ADD CONSTRAINT owner_internal_maintenance_jobs_independent_review_status_check
+ CHECK(independent_review_status IN ('NO_ORIGINAL_ADMISSION_CONFIRMED','SOURCE_CHANGED_NEEDS_FROZEN_TEST','SOURCE_MATCHED_NEEDS_FROZEN_TEST'));
+
+CREATE OR REPLACE FUNCTION reality_internal.observe_verified_internal_maintenance_work_v1()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare inserted integer; diagnostic_inserted integer;
+begin
+ if current_user not in('postgres','service_role')
+ then raise exception 'MAINTENANCE_VERIFIED_OBSERVER_SERVICE_REQUIRED';end if;
+ -- The observations MUST have been independently reviewed on a different
+ -- signed worker. Model diagnosis alone NEVER creates an executable job.
+ insert into reality_internal.owner_internal_maintenance_jobs_v1(
+  incident_id,owner_id,origin_shift_id,maintenance_kind,
+  assignee,independent_reviewer,source_ref,
+  independent_review_status,independent_review_receipt_sha256,
+  investigation_receipt_sha256,phase)
+ select i.incident_id,i.owner_id,i.shift_id,i.kind,
+  i.assigned_employee,i.independent_reviewer,
+  case when i.kind='EMPLOYEE_QUALIFICATION_HANDOFF_STALLED'
+    then b.source_ref else r.source_ref end,
+  case when i.kind='EMPLOYEE_QUALIFICATION_HANDOFF_STALLED'
+    then b.status else r.status end,
+  case when i.kind='EMPLOYEE_QUALIFICATION_HANDOFF_STALLED'
+    then b.receipt_sha256 else r.receipt_sha256 end,
+  i.investigation_receipt_sha256,
+  case when i.kind='EMPLOYEE_QUALIFICATION_HANDOFF_STALLED'
+    then 'OPEN_NEEDS_BUSINESS_WORK_ROOT_CAUSE'
+    else 'OPEN_NEEDS_FROZEN_SOURCE_REPRODUCTION' end
+ from reality_internal.owner_shift_continuity_incidents_v1 i
+ join reality_internal.governed_employee_shifts_v1 shift
+  on shift.shift_id=i.shift_id and shift.owner_id=i.owner_id
+ left join reality_internal.shift_business_qualification_reviews_v1 b
+  on b.incident_id=i.incident_id and b.owner_id=i.owner_id
+   and b.shift_id=i.shift_id
+ left join reality_internal.shift_continuity_independent_reviews_v1 r
+  on r.incident_id=i.incident_id and r.owner_id=i.owner_id
+   and r.shift_id=i.shift_id
+ where i.kind in('EMPLOYEE_QUALIFICATION_HANDOFF_STALLED',
+    'QUALIFIED_EVIDENCE_JOB_BLOCKED')
+  and i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+  and i.investigation_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+  and i.assigned_employee is not null
+  and i.independent_reviewer is not null
+  and i.assigned_function_id<>i.reviewer_function_id
+  and i.repair_executed=false and i.installation_authorized=false
+  and i.production_changed=false
+  and (
+   (i.kind='EMPLOYEE_QUALIFICATION_HANDOFF_STALLED'
+     and b.status='NO_ORIGINAL_ADMISSION_CONFIRMED'
+     and b.completed_at is not null and b.original_claim_count=0
+     and b.prior_inquiry_count>=2
+     and b.reviewer=i.independent_reviewer
+     and b.receipt_sha256~'^sha256:[a-f0-9]{64}$'
+     and b.original_job_completed=false and b.repair_executed=false
+     and b.installation_authorized=false and b.production_changed=false)
+   or
+   (i.kind='QUALIFIED_EVIDENCE_JOB_BLOCKED'
+     and r.status='SOURCE_CHANGED_NEEDS_FROZEN_TEST'
+     and r.completed_at is not null and r.reviewer=i.independent_reviewer
+     and r.previously_reviewed_sha256<>r.current_provider_sha256
+     and r.receipt_sha256~'^sha256:[a-f0-9]{64}$'
+     and r.original_job_completed=false
+     and r.installation_authorized=false and r.production_changed=false)
+   )
+ on conflict(incident_id) do nothing;
+ get diagnostics inserted=row_count;
+ -- An independently reviewed architecture diagnostic is a distinct
+ -- technical obligation on the SAME original, not a new customer original
+ -- and not a continuation of an already settled historical repair.
+ -- Discovery may register the existing incident, but the standing
+ -- diagnostic activation delegation is not an exact test/execution warrant.
+ insert into reality_internal.owner_internal_maintenance_jobs_v1(
+  incident_id,owner_id,origin_shift_id,maintenance_kind,
+  assignee,independent_reviewer,source_ref,independent_review_status,
+  independent_review_receipt_sha256,investigation_receipt_sha256,phase,
+  original_customer_work_id)
+ select i.incident_id,i.owner_id,i.shift_id,i.kind,
+  i.assigned_employee,i.independent_reviewer,r.source_ref,r.status,
+  r.receipt_sha256,i.investigation_receipt_sha256,'BLOCKED_NEEDS_OWNER_AUTHORITY',
+  r.original_work_id
+ from reality_internal.owner_shift_continuity_incidents_v1 i
+ join reality_internal.governed_employee_shifts_v1 s on s.shift_id=i.shift_id and s.owner_id=i.owner_id
+  and s.closed_at is null and s.authorized_at is not null
+  and s.planned_start_at<=pg_catalog.clock_timestamp() and s.planned_end_at>pg_catalog.clock_timestamp()
+ join reality_internal.shift_continuity_independent_reviews_v1 r on r.incident_id=i.incident_id
+  and r.owner_id=i.owner_id and r.shift_id=i.shift_id
+  and r.investigation_receipt_sha256=i.investigation_receipt_sha256
+  and r.status='SOURCE_MATCHED_NEEDS_FROZEN_TEST'
+  and r.source_head_sha=r.frozen_source_head_sha
+  and r.reviewer=i.independent_reviewer
+  and r.original_job_completed=false and r.installation_authorized=false and r.production_changed=false
+ join reality_internal.final_loop_resume_events_v1 ev on ev.event_id=r.review_event_id
+  and ev.owner_id=r.owner_id and ev.shift_id=r.shift_id and ev.original_work_id=r.original_work_id
+  and ev.source_ref=r.source_ref and ev.continuity_head_sha256=r.continuity_head_sha256
+  and ev.signal_kind='VERIFIED_INVESTIGATION_REVIEW' and ev.state='SHADOW_OBSERVED'
+  and ev.source_receipt_sha256=i.investigation_receipt_sha256
+  and ev.previous_receipt_sha256=i.evidence_sha256 and ev.governed_wake_worker_run_id=r.worker_run_id
+ join reality_internal.signed_worker_actual_runs_v1 run on run.run_id=r.worker_run_id
+  and run.status='COMPLETED' and run.worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION'
+  and run.finished_at>=r.completed_at
+ join reality_internal.governed_signed_worker_release_wakes_v1 wake on wake.worker_run_id=run.run_id
+  and wake.owner_id=r.owner_id and wake.shift_id=r.shift_id and wake.release_claim_id=ev.release_continuation_claim_id
+  and wake.operating_lane='NORMAL_SIGNED_SHIFT'
+  and 'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'=any(wake.registered_capabilities)
+ join reality_internal.governed_worker_release_approvals_v1 a on a.claim_id=wake.release_claim_id
+  and a.owner_id=r.owner_id and a.shift_id=r.shift_id and a.state='CLAIMED_ONCE'
+  and a.release_sha=wake.running_release_sha and a.provider_alias_observed_at>=a.claimed_at
+  and a.provider_alias_observed_at<=run.started_at
+  and a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+  and a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+  and a.runtime_scope @> '{"diagnostic_only":true,"diagnostic_review_continuation_v1":true,"production_changed":false,"child_execution_enabled":false,"parent_delivery_enabled":false}'::jsonb
+  and a.runtime_scope->>'diagnostic_incident_id'=i.incident_id::text
+  and a.runtime_scope->>'original_work_id'=r.original_work_id
+  and a.runtime_scope->>'source_ref'=r.source_ref
+  and a.runtime_scope->>'diagnostic_evidence_sha256'=i.evidence_sha256
+ join reality_internal.owner_continuity_qualification_routes_v1 q on q.owner_id=r.owner_id and q.source_ref=r.source_ref
+  and q.intake_family='SIGNED_SHIFT_SOURCE'
+  and q.reconciliation_snapshot->>'shift_id'=r.shift_id::text
+  and q.reconciliation_snapshot->>'original_candidate_work_id'=r.original_work_id
+  and q.reconciliation_snapshot->>'source_head_sha'=r.frozen_source_head_sha
+  and q.reconciliation_snapshot->'independently_reviewed_diagnostic_input'->>'review_receipt_sha256'=r.receipt_sha256
+  and q.reconciliation_snapshot->'independently_reviewed_diagnostic_input'->>'investigation_receipt_sha256'=i.investigation_receipt_sha256
+  and q.reconciliation_receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(q.reconciliation_snapshot::text,'UTF8')),'hex')
+ where i.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
+  and i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+  and i.source_evidence->>'schema'='reality-qualifier-architecture-blocker-v1'
+  and i.source_evidence->>'original_work_id'=r.original_work_id and i.source_evidence->>'source_ref'=r.source_ref
+  and i.source_evidence->>'source_head_sha'=r.frozen_source_head_sha
+  and i.source_evidence->>'continuity_head_sha256'=ev.continuity_head_sha256
+  and i.source_evidence->>'continuity_revision'=ev.continuity_revision::text
+  and i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
+  and i.assigned_employee is not null and i.independent_reviewer is not null
+  and i.assigned_function_id<>i.reviewer_function_id
+  and i.repair_executed=false and i.installation_authorized=false and i.production_changed=false
+  and r.independent_verdict @> '{"evidence_kind":"QUALIFIER_ARCHITECTURE_DIAGNOSTIC","root_cause_verified":false,"execution_authorized":false,"installation_authorized":false,"original_job_completed":false,"production_changed":false,"replay_authorized":false}'::jsonb
+  and r.independent_verdict->>'review_worker_run_id'=run.run_id::text
+  and r.independent_verdict->>'investigation_worker_run_id'<>run.run_id::text
+  and r.receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(r.independent_verdict::text,'UTF8')),'hex')
+  and r.original_work_id~'^work:[a-f0-9]{32}$'
+  and r.source_ref~'^https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$'
+  and not exists(select 1 from reality_internal.owner_internal_maintenance_jobs_v1 already
+   where already.incident_id=i.incident_id)
+ on conflict(incident_id) do nothing;
+ get diagnostics diagnostic_inserted=row_count;
+ return inserted+diagnostic_inserted;
+end $function$;
 COMMIT;
