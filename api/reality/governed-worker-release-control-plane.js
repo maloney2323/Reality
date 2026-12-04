@@ -153,7 +153,7 @@ export function validBenchmarkReleaseTransport(req,env){
   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
   !Object.keys(req.query||{}).length&&b&&typeof b==='object'&&!Array.isArray(b)&&Object.getPrototypeOf(b)===Object.prototype&&
   Object.keys(b).sort().join(',')==='intent,issued_at,proposal_fingerprint,request_id,signature'&&
-  ['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE'].includes(b.intent)&&
+  ['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'].includes(b.intent)&&
   UUID.test(b.request_id||'')&&HASH.test(b.proposal_fingerprint||'')&&
   Number.isSafeInteger(b.issued_at)&&Math.abs(Math.floor(Date.now()/1000)-b.issued_at)<=120&&
   /^[a-f0-9]{64}$/.test(b.signature||'');
@@ -263,6 +263,22 @@ export default async function handler(req,res){
    !SHA.test(env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||'')||
    !KEY.test(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY||''))
    return result(res,503,'GOVERNED_RELEASE_PINNED_OWNER_OR_CAPABILITY_MISSING');
+  // Discovery of a new preview is strictly preparation-only. The independently
+  // qualified immutable packet is consumed by the existing standing-grant
+  // trigger, never by this request or a branch alias.
+  if(transportAuth?.intent==='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'){
+   const scope=proof.candidate?.runtime_scope;
+   if(transportAuth.preparation_only!==true||scope?.diagnostic_only!==true||
+      scope.diagnostic_review_continuation_v1!==true||!scope.activation_artifact||
+      scope.original_work_id!==transportAuth.original_work_id||scope.source_ref!==transportAuth.source_ref||
+      scope.release_ref!==transportAuth.target_release_ref||scope.release_sha!==transportAuth.target_commit||
+      scope.target_deployment_id!==transportAuth.target_deployment)
+    return result(res,409,'BENCHMARK_DIAGNOSTIC_REVIEW_PREPARATION_SCOPE_UNVERIFIED',{release_switch_attempted:false});
+   const packet=await adapters.prepareExactRelease({qualification:proof,schedule,currentAlias});
+   return result(res,packet?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?200:409,
+    packet?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?'DIAGNOSTIC_REVIEW_SUCCESSOR_PACKET_PREPARED':'DIAGNOSTIC_REVIEW_SUCCESSOR_PREPARATION_UNVERIFIED',
+    {release_preparation:packet,release_switch_attempted:false});
+  }
   if(transportAuth?.intent==='RECOVER_REJECTED_DIAGNOSTIC_RELEASE'){
    const reconciled=await adapters.reconcileRejectedBenchmarkTransport(transportAuth,proof,schedule);
    if(reconciled?.status!=='PRE_EFFECT_REJECTION_INDEPENDENTLY_RECONCILED'||
