@@ -525,3 +525,75 @@ test('existing signed SQL resolves independently observed facts before granting 
   "'historical_observation',facts","'root_cause_verified',false","'frozen_red_verified',false",
   "'failure_evidence',failure_evidence"])assert.ok(sql.includes(term),term);
 });
+
+
+test('reviewed diagnostic test preparation is bound to the exact signed event, not invented historical CI',async()=>{
+ const {matchesReviewedDiagnosticTestDraftScope}=await import('../src/reality-signed-maintenance-repair-model-candidate-v1.js');
+ const scope={
+  schema:'reality-qualified-diagnostic-test-scope-v1',
+  status:'EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED',
+  owner_id:owner,shift_id:shift,maintenance_id:maint,original_work_id:claim.original_work_id,
+  source_ref:claim.source_ref,source_head_sha:treeSha,source_proof_sha256:hash('1'),
+  continuity_root_id:req,continuity_head_sha256:hash('2'),continuity_revision:7,
+  review_receipt_sha256:hash('3'),investigation_receipt_sha256:hash('4'),
+  review_worker_run_id:req,diagnostic_evidence_sha256:hash('5'),grant_receipt_sha256:hash('6'),
+  authority_basis:'STANDING_DIAGNOSTIC_MAINTENANCE_GRANT',
+  registered_existing_capability:'RUN_CASE_SPECIFIC_INDEPENDENT_MAINTENANCE_CI_RED',
+  next_action:'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',
+  read_only:true,test_preparation_authorized:true,local_read_only_test_authorized:true,
+  ci_provider_dispatch_authorized:false,external_publication_authorized:false,
+  execution_authorized:false,installation_authorized:false,business_execution_authorized:false,
+  original_job_completed:false,production_changed:false,replay_authorized:false,
+  root_cause_verified:false,frozen_red_verified:false,
+  unresolved_proof_gates:['SOURCE_LINEAGE_UNVERIFIED','BUSINESS_ORIGINAL_WARRANT_MISMATCH']
+ };
+ const leased={...claim,status:'SIGNED_FROZEN_TEST_DRAFT_LEASED',source_revision:sha,
+  authority_receipt_sha256:scope.grant_receipt_sha256,action:scope.next_action,
+  authority_basis:'SIGNED_EXISTING_WARRANT',existing_original_work_id:scope.original_work_id,
+  independent_baseline_receipt_sha256:null,independent_diagnostic_receipt_sha256:null,
+  diagnostic_test_scope:scope};
+ assert.equal(matchesReviewedDiagnosticTestDraftScope(leased,scope),true);
+ for(const delta of [{owner_id:run},{maintenance_id:run},{review_receipt_sha256:hash('9')},
+  {source_head_sha:sha},{continuity_revision:8},{grant_receipt_sha256:hash('a')},
+  {ci_provider_dispatch_authorized:true},{test_preparation_authorized:false},
+  {installation_authorized:true},{root_cause_verified:true},{frozen_red_verified:true},
+  {unresolved_proof_gates:['SOURCE_LINEAGE_UNVERIFIED']}])
+  assert.equal(matchesReviewedDiagnosticTestDraftScope({...leased,diagnostic_test_scope:{...scope,...delta}},scope),false);
+ for(const delta of [{authority_receipt_sha256:hash('8')},{source_revision:treeSha},
+  {independent_baseline_receipt_sha256:hash('8')},{independent_diagnostic_receipt_sha256:hash('8')}])
+  assert.equal(matchesReviewedDiagnosticTestDraftScope({...leased,...delta},scope),false);
+ let calls=0,providerCalls=0;
+ for(const expected of [null,{...scope,review_receipt_sha256:hash('8')}])
+  await assert.rejects(()=>generateOneSignedMaintenanceFrozenTestDraft({db,env,shiftId:shift,workerRunId:run,
+   expectedDiagnosticScope:expected,call:async()=>{calls++;return leased},
+   fetchImpl:async()=>{providerCalls++;assert.fail('No source or model call on mismatched scope')}}),
+   /REVIEWED_DIAGNOSTIC_TEST_EXACT_LEASE_UNVERIFIED/);
+ assert.equal(calls,2);assert.equal(providerCalls,0);
+ let saved=0;
+ const good=await generateOneSignedMaintenanceFrozenTestDraft({db,env,shiftId:shift,workerRunId:run,
+  expectedDiagnosticScope:scope,call:async(_db,name,args)=>{
+   if(name==='reality_claim_signed_maintenance_frozen_test_draft_v1')return leased;
+   assert.equal(name,'reality_record_signed_maintenance_frozen_test_draft_v1');
+   assert.equal(args.p_candidate.state,'DRAFT');saved++;
+   return {status:'SIGNED_FROZEN_TEST_BUILD_RESULT_RECORDED',maintenance_id:maint,request_id:req,
+    draft_state:'DRAFT',receipt_sha256:hash('9'),independent_ci_verified:false,
+    installation_authorized:false,original_job_completed:false,production_changed:false};
+  },fetchImpl:async(url,opts)=>{
+   const body=JSON.parse(opts.body);
+   if(url.includes('/functions/v1/')){
+    const v={ok:true,maintenance_id:maint,request_id:req,release_sha:sha,
+     source_read_only:true,independent_frozen_red_verified:false,independent_ci_verified:false,
+     installation_authorized:false,original_job_completed:false,production_changed:false,new_shift_started:false};
+    return {ok:true,json:async()=>body.mode==='test_manifest'?
+     {...v,status:'SIGNED_MAINTENANCE_SOURCE_MANIFEST_VERIFIED',source_tree_sha:treeSha,files:[{path,sha:blob,size:buf.length}]}:
+     {...v,status:'SIGNED_MAINTENANCE_SOURCE_FILE_VERIFIED',path,sha:blob,size:buf.length,encoding:'base64',content:buf.toString('base64')}};
+   }
+   assert.equal(body.tool_choice,'none');
+   assert.ok(body.input[1].content[0].text.includes(scope.review_receipt_sha256));
+   return {ok:true,json:async()=>({status:'completed',id:'resp_fixture_1234',output_text:JSON.stringify(
+    body.text.format.name==='reality_signed_maintenance_target_candidate'?{path,reason:'Exact runtime module'}:
+    {state:'DRAFT',test_source:"import test from 'node:test'; import assert from 'node:assert/strict'; test('preserve authorization',()=>assert.equal(false,false));",expected_failure:'Verify source proof without bypassing the independent authority check.'})})};
+  }});
+ assert.equal(saved,1);assert.equal(good.model_generated,true);assert.equal(good.independent_ci_verified,false);
+ assert.equal(good.original_job_completed,false);assert.equal(good.installation_authorized,false);
+});
