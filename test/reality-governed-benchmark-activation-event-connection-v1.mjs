@@ -16,6 +16,11 @@ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES('pre
 CREATE TABLE vault.decrypted_secrets(name text,decrypted_secret text);
 CREATE TABLE public.fixture_network_calls(url text,body jsonb);
 CREATE TABLE net._http_response(id bigint,status_code int,timed_out boolean,error_msg text,created timestamptz,content text);
+CREATE TABLE net.http_request_queue(id bigint);
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN activation_authority jsonb;
+CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid,owner_id uuid,shift_id uuid,release_claim_id uuid,running_release_sha text,running_release_ref text,operating_lane text,registered_capabilities text[],release_receipt_sha256 text,recorded_at timestamptz);
+CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,worker_stage text,started_at timestamptz,finished_at timestamptz);
+CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid,owner_id uuid,shift_id uuid,original_work_id text,source_ref text,continuity_head_sha256 text,continuity_revision bigint,state text,signal_kind text,source_receipt_sha256 text,governed_wake_worker_run_id uuid,release_continuation_claim_id uuid);
 CREATE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) RETURNS bigint LANGUAGE plpgsql AS $f$ BEGIN INSERT INTO public.fixture_network_calls VALUES(url,body); RETURN 122+(SELECT count(*) FROM public.fixture_network_calls);END $f$;
 CREATE FUNCTION public.fid(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $f$ SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid $f$;
 CREATE FUNCTION public.h(c text) RETURNS text LANGUAGE sql IMMUTABLE AS $f$ SELECT 'sha256:'||repeat(c,64) $f$;
