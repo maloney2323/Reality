@@ -470,3 +470,84 @@ export async function readVerifiedWeeklyWorkloadForChat({
   return [];
  }
 }
+
+// Connect Chat to the EXISTING owner calendar and exact repair approval reader.
+// This is a presentation read, not a shift scheduler, admission or executor.
+export function requestsEmployeeOperatingPlan(message){
+ const t=String(message||'');
+ return /\b(?:shift|shifts|employee|employees|workforce|workweek|work week|workday|daily work|weekly work|schedule)\b/i.test(t)&&
+  /\b(?:plan\w*|ready|recommend\w*|assign\w*|prioriti\w*|schedule\w*|workweek|work week|workday|daily|weekly|authorization|approve|approval)\b/i.test(t);
+}
+export async function readOwnerEmployeeOperatingPlanForChat({
+ session,env=process.env,db=resolveReliabilityBenchmarkDb(env),fetchImpl=fetch,
+ now=new Date(),callRpc=shiftRpc
+}={}){
+ if(env.VERCEL_ENV!=='preview'||!UUID.test(session?.user_id||'')||
+  !db?.strictSecrets||!db.secretKey||db.url!==session?.config?.url||
+  db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
+  !(now instanceof Date)||!Number.isFinite(now.getTime()))return null;
+ const args={p_owner_id:session.user_id},options={fetchImpl,timeoutMs:6500};
+ const [calendarResult,gatesResult]=await Promise.allSettled([
+  callRpc(db,'reality_read_owner_employee_operating_schedule_v1',args,options),
+  callRpc(db,'reality_read_owner_shift_repair_install_gates_v1',args,options)
+ ]);
+ const c=calendarResult.status==='fulfilled'?calendarResult.value:null;
+ if(!c||c.owner_id!==session.user_id||c.owner_scope_verified!==true||
+  !['OWNER_EIGHT_ROLE_WORK_CALENDAR_CURRENT','OWNER_EIGHT_ROLE_WORK_CALENDAR_STALE'].includes(c.status)||
+  c.planned_dates_are_not_exec_authority!==true||c.scheduled_executable_original_jobs!==0||
+  c.new_original_customer_jobs_created!==0||c.shift_authorized_by_read!==false||
+  c.installation_authorized!==false||c.production_changed!==false||
+  !Array.isArray(c.roles)||c.roles.length!==c.role_count||c.roles.length>24||
+  !Array.isArray(c.items)||c.items.length!==c.work_records||c.items.length>2000)return null;
+ const names=new Set(c.roles.map(x=>x?.employee));
+ if(names.size!==c.roles.length||[...names].some(x=>typeof x!=='string'||!x.trim()||x.length>80))return null;
+ const date=/^\d{4}-\d{2}-\d{2}$/;
+ const code=/^[A-Z][A-Z0-9_]{1,120}$/;
+ const hash=/^sha256:[a-f0-9]{64}$/;
+ const validSource=x=>typeof x==='string'&&x.length<=500&&
+  /^(?:https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull|actions\/runs)\/[1-9][0-9]*|reality:[A-Za-z0-9_:/.-]+|supabase:[A-Za-z0-9_:/.-]+)$/.test(x);
+ const seen=new Set(),items=[];
+ for(const x of c.items){
+  if(!names.has(x?.employee)||typeof x.work_key!=='string'||!x.work_key||seen.has(x.work_key)||
+   !code.test(x.work_state||'')||!code.test(x.work_kind||'')||
+   (x.planned_business_date!==null&&!date.test(x.planned_business_date||'')))return null;
+  seen.add(x.work_key);
+  items.push(Object.freeze({
+   work_key:x.work_key,employee:x.employee,work_kind:x.work_kind,
+   source_ref:validSource(x.source_ref)?x.source_ref:null,
+   title:typeof x.title==='string'?x.title.replace(/[\r\n\t]+/g,' ').slice(0,220):'',
+   work_state:x.work_state,planned_business_date:x.planned_business_date,
+   daily_order:Number.isSafeInteger(x.daily_order)?x.daily_order:null,
+   current_evidence_verified:x.independently_verified_current_evidence===true
+  }));
+ }
+ const format=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
+ const parts=Object.fromEntries(format.formatToParts(now).map(x=>[x.type,x.value]));
+ const today=parts.year+'-'+parts.month+'-'+parts.day;
+ const g=gatesResult.status==='fulfilled'?gatesResult.value:null;
+ const gatesVerified=g?.status==='OWNER_SHIFT_REPAIR_INSTALL_GATES_READ_ONLY'&&
+  g.owner_id===session.user_id&&g.owner_scope_verified===true&&g.read_only===true&&
+  g.new_original_job_created===false&&g.installation_authorized_by_read===false&&
+  g.production_changed===false&&Array.isArray(g.items)&&g.items.length===g.count;
+ const gates=gatesVerified?g.items.filter(x=>x?.read_only===true&&
+  x.new_job_authorized===false&&x.installation_authorized_by_read===false&&x.production_changed===false&&
+  UUID.test(x.incident_id||'')&&UUID.test(x.shift_id||'')&&code.test(x.gate_status||'')).map(x=>Object.freeze({
+   incident_id:x.incident_id,shift_id:x.shift_id,gate_status:x.gate_status,
+   source_ref:validSource(x.stalled_source_ref)?x.stalled_source_ref:null,
+   next_action:typeof x.next_action==='string'?x.next_action.replace(/[\r\n]+/g,' ').slice(0,400):'',
+   candidate_commit_sha:/^[a-f0-9]{40}$/.test(x.candidate_commit_sha||'')?x.candidate_commit_sha:null,
+   candidate_artifact_sha256:hash.test(x.candidate_artifact_sha256||'')?x.candidate_artifact_sha256:null,
+   independent_ci_conclusion:x.independent_ci_conclusion==='success'?'success':null
+  })):[];
+ const observed=Date.parse(c.reconciled_at||'');
+ const current=c.status==='OWNER_EIGHT_ROLE_WORK_CALENDAR_CURRENT'&&Number.isFinite(observed)&&
+  observed<=now.getTime()+60000&&now.getTime()-observed<=30*60000;
+ return Object.freeze({status:'OWNER_EMPLOYEE_OPERATING_PLAN_READ_ONLY',
+  owner_id:session.user_id,owner_scope_verified:true,read_only:true,
+  calendar_current:current,reconciled_at:Number.isFinite(observed)?c.reconciled_at:null,today,
+  employees:Object.freeze([...names]),items:Object.freeze(items),
+  planned_record_count:items.filter(x=>x.planned_business_date!==null).length,
+  repair_gates_verified:Boolean(gatesVerified),repair_gates:Object.freeze(gates),
+  execution_authorized:false,installation_authorized:false,production_changed:false,
+  shift_started_by_read:false});
+}
