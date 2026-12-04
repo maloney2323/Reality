@@ -611,6 +611,9 @@ BEGIN
  IF pg_catalog.to_regprocedure('reality_internal.qualify_operational_activation_recovery_v1(uuid)') IS NOT NULL THEN
   PERFORM reality_internal.qualify_operational_activation_recovery_v1(NULL::uuid);
  END IF;
+ IF pg_catalog.to_regprocedure('reality_internal.notify_qualified_benchmark_recovery_v1()') IS NOT NULL THEN
+  PERFORM reality_internal.notify_qualified_benchmark_recovery_v1();
+ END IF;
  RETURN reality_internal.reconcile_current_qualification_proofs_v1(NULL::uuid);
 END $function$;
 REVOKE ALL ON FUNCTION reality_internal.reconcile_current_qualification_proofs_v1() FROM PUBLIC,anon,authenticated,service_role;
