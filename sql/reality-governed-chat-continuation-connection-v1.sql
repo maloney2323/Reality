@@ -293,6 +293,12 @@ begin
   if current_user <> 'postgres' then
     raise exception 'QUALIFIER_RECONCILIATION_SCHEDULED_POSTGRES_ONLY';
   end if;
+  -- The same independently scheduled qualifier observes transport returns even
+  -- when the worker could not start. Earlier isolated migration sets may not
+  -- yet have the activation adapter; do not fabricate missing evidence.
+  if pg_catalog.to_regprocedure('reality_internal.observe_qualified_benchmark_activation_returns_v1(uuid)') is not null then
+    perform reality_internal.observe_qualified_benchmark_activation_returns_v1(p_shift_id);
+  end if;
   -- This extends existing qualification routing with a current independent
   -- proof inventory. It does not admit originals, grant authority, execute
   -- models, replay an existing receipt, or modify an established warrant.
