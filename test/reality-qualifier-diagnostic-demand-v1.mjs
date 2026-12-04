@@ -145,3 +145,87 @@ if(result.stdout)process.stdout.write(result.stdout);
 if(result.stderr)process.stderr.write(result.stderr);
 assert.equal(result.status,0,'ephemeral diagnostic demand fixture failed');
 assert.match(result.stdout,/DIAGNOSTIC_DEMAND_FIXTURE_PASSED/);
+
+// Exercise the actual stage adapter against an isolated pre-claim failure.
+// The release reader is a fixture; this test grants no runtime authority.
+const stage=candidate.match(/CREATE OR REPLACE FUNCTION reality_internal\.stage_qualifier_diagnostic_event_v1\(p_release_claim uuid\)[\s\S]+?\$stage_diagnostic\$;/)?.[0];
+assert.ok(stage,'diagnostic continuation adapter missing');
+const continuationFixture= 
+`
+BEGIN;
+CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
+ shift_id uuid,owner_id uuid,original_work_id text,source_ref text,condition_kind text,
+ subscribed_receipt_sha256 text,continuity_head_sha256 text,continuity_revision bigint,
+ next_qualified_action text,unresolved_proof_gates jsonb,proposed_transition text,state text,
+ UNIQUE(shift_id,original_work_id,condition_kind));
+CREATE TABLE reality_internal.final_loop_resume_events_v1(
+ event_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),shift_id uuid,owner_id uuid,
+ original_work_id text,source_ref text,signal_kind text,source_receipt_sha256 text,
+ previous_receipt_sha256 text,event_causality_sha256 text,continuity_head_sha256 text,
+ continuity_revision bigint,signal_next_action text,release_continuation_claim_id uuid,
+ state text DEFAULT 'SHADOW_PENDING',observed_at timestamptz,governed_wake_request_id bigint,
+ governed_wake_worker_run_id uuid,governed_wake_queued_at timestamptz,predispatch_delivery_recovery_receipt jsonb,
+ UNIQUE(release_continuation_claim_id,continuity_revision));
+CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,worker_stage text,started_at timestamptz,finished_at timestamptz);
+CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid,owner_id uuid,shift_id uuid,
+ release_claim_id uuid,operating_lane text,release_receipt_sha256 text,worker_lease_id uuid,running_release_sha text);
+CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid,worker_key text,released_at timestamptz,lease_expires_at timestamptz);
+CREATE TABLE reality_internal.governed_worker_release_approvals_v1(claim_id uuid,owner_id uuid,shift_id uuid,release_sha text,
+ state text,capability_key text,runtime_scope jsonb,prepared_at timestamptz,provider_alias_observed_at timestamptz,
+ claimed_at timestamptz,independent_ci_run_id bigint,independent_isolation_proof_sha256 text);
+CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(incident_id uuid,owner_id uuid,shift_id uuid,
+ evidence_sha256 text,phase text,investigation_attempts integer,investigation_lease_id uuid,investigation_receipt_sha256 text);
+CREATE TABLE reality_internal.final_loop_transition_receipts_v1(worker_run_id uuid);
+CREATE TABLE reality_internal.final_loop_child_review_work_v1(claimant_worker_run_id uuid,canonical_verify_invocation_run_id uuid,independent_verifier_run_id uuid);
+CREATE FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(p uuid) RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id','work:'||repeat('e',32),
+ 'source_ref','https://github.com/example/repo/pull/1','continuity_head_sha256',public.fhash('b'),
+ 'continuity_revision',2,'qualifier_receipt_sha256',public.fhash('a'),'diagnostic_evidence_sha256',public.fhash('c'),
+ 'diagnostic_incident_id',public.fid(40),'release_sha',a.release_sha)
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.claim_id=p AND a.state='CLAIMED_ONCE'
+$f$;
+INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ SELECT public.fid(n),public.fid(1),public.fid(2),repeat(ch,40),'CLAIMED_ONCE','REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+ jsonb_build_object('diagnostic_incident_id',public.fid(40),'diagnostic_evidence_sha256',public.fhash('c')),
+ now()-age,now()-age,now()-age,n,public.fhash('d')
+ FROM (VALUES(10,'a',interval '10 minutes'),(11,'b',interval '1 minute'),(12,'c',interval '30 seconds'),(13,'a',interval '30 seconds')) s(n,ch,age);
+INSERT INTO reality_internal.owner_shift_continuity_incidents_v1 VALUES(public.fid(40),public.fid(1),public.fid(2),public.fhash('c'),'DETECTED',0,NULL,NULL);
+INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(public.fid(30),'FAILED','EXACT_QUALIFIER_DIAGNOSTIC_INVESTIGATION',now()-interval '4 minutes',now()-interval '3 minutes');
+INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(public.fid(30),public.fid(1),public.fid(2),public.fid(10),'NORMAL_SIGNED_SHIFT',public.fhash('d'),public.fid(31),repeat('a',40));
+INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(public.fid(31),'preview-governed-employee-shift-worker',now()-interval '2 minutes',now()-interval '2 minutes');
+`;
+const continuationChecks=
+`
+DO $test$ DECLARE old_id uuid; fresh uuid; evidence jsonb; BEGIN
+ old_id:=reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(10));
+ IF old_id IS NULL THEN RAISE EXCEPTION 'INITIAL_DEMAND_NOT_STAGED';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_request_id=90,
+  governed_wake_worker_run_id=public.fid(30),governed_wake_queued_at=now()-interval '5 minutes' WHERE event_id=old_id;
+ IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(13)) IS NOT NULL THEN RAISE EXCEPTION 'SAME_ARTIFACT_REPLAY';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_attempts=1;
+ IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11)) IS NOT NULL THEN RAISE EXCEPTION 'POST_CLAIM_REPLAY';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_attempts=0;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=NULL;
+ IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11)) IS NOT NULL THEN RAISE EXCEPTION 'ACTIVE_LEASE_REPLAY';END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=now()-interval '2 minutes';
+ IF (SELECT state FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=old_id)<>'SHADOW_PENDING' THEN RAISE EXCEPTION 'REJECTED_ACTION_MUTATED_HISTORY';END IF;
+ fresh:=reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11));
+ IF fresh IS NULL OR fresh=old_id THEN RAISE EXCEPTION 'QUALIFIED_SUCCESSOR_MISSING';END IF;
+ SELECT predispatch_delivery_recovery_receipt INTO evidence FROM reality_internal.final_loop_resume_events_v1
+ WHERE event_id=old_id AND state='SHADOW_STALE' AND governed_wake_worker_run_id=public.fid(30) AND governed_wake_request_id=90;
+ IF evidence IS NULL OR evidence->>'failed_run_id'<>public.fid(30)::text OR evidence->>'replay_authorized'<>'false'
+  OR evidence->>'new_owner_authority'<>'false' OR evidence->>'original_job_completed'<>'false' THEN RAISE EXCEPTION 'HISTORY_LOST';END IF;
+ IF evidence->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to((evidence-'receipt_sha256')::text,'UTF8')),'hex')
+ THEN RAISE EXCEPTION 'FAILURE_RECEIPT_HASH_INVALID';END IF;
+ IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11)) IS DISTINCT FROM fresh THEN RAISE EXCEPTION 'SUCCESSOR_NOT_IDEMPOTENT';END IF;
+ IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(12)) IS NOT NULL THEN RAISE EXCEPTION 'BOUNDED_SUCCESSOR_LIMIT_BYPASSED';END IF;
+ IF (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1)<>2 OR (SELECT investigation_attempts FROM reality_internal.owner_shift_continuity_incidents_v1)<>0 THEN RAISE EXCEPTION 'DUPLICATE_OR_RESET';END IF;
+END $test$;
+ROLLBACK;
+SELECT 'DIAGNOSTIC_CONTINUATION_FIXTURE_PASSED' AS result;
+`;
+const continuationResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:continuationFixture+'\n'+stage+'\n'+continuationChecks,encoding:'utf8'});
+if(continuationResult.stdout)process.stdout.write(continuationResult.stdout);
+if(continuationResult.stderr)process.stderr.write(continuationResult.stderr);
+assert.equal(continuationResult.status,0,'ephemeral diagnostic continuation fixture failed');
+assert.match(continuationResult.stdout,/DIAGNOSTIC_CONTINUATION_FIXTURE_PASSED/);
