@@ -213,20 +213,20 @@ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET phase='INVESTIGA
 INSERT INTO vault.decrypted_secrets VALUES('reality_final_loop_release_preparation_preview_host_v1','reality-git-fix-example-maloney2323-5310s-projects.vercel.app');
 CREATE OR REPLACE FUNCTION reality_internal.read_final_loop_verified_investigation_v1(p_owner uuid,p_shift uuid,p_original text,p_source text,p_head text,p_rev bigint)
  RETURNS jsonb LANGUAGE sql AS $f$
- SELECT jsonb_build_object('evidence_kind','QUALIFIER_ARCHITECTURE_DIAGNOSTIC','incident_id',fid(3),
-  'review_predecessor_receipt_sha256',h('d'),'investigation_receipt_sha256',h('7'),'qualifier_receipt_sha256',h('b'))
- WHERE p_owner=fid(1) AND p_shift=fid(2) AND p_original='work:'||repeat('c',32)
-  AND p_source='https://github.com/example/repo/pull/1' AND p_head=h('6') AND p_rev=2
-  AND EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE incident_id=fid(3) AND phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF')
+ SELECT jsonb_build_object('evidence_kind','QUALIFIER_ARCHITECTURE_DIAGNOSTIC','incident_id',public.fid(3),
+  'review_predecessor_receipt_sha256',public.h('d'),'investigation_receipt_sha256',public.h('7'),'qualifier_receipt_sha256',public.h('b'))
+ WHERE p_owner=public.fid(1) AND p_shift=public.fid(2) AND p_original='work:'||repeat('c',32)
+  AND p_source='https://github.com/example/repo/pull/1' AND p_head=public.h('6') AND p_rev=2
+  AND EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE incident_id=public.fid(3) AND phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF')
  $f$;
 CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(p_shift uuid)
  RETURNS jsonb LANGUAGE sql AS $f$
- SELECT jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',fid(1),'shift_id',fid(2),
+ SELECT jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',public.fid(1),'shift_id',public.fid(2),
   'original_work_id','work:'||repeat('c',32),'source_ref','https://github.com/example/repo/pull/1',
-  'diagnostic_incident_id',fid(3),'diagnostic_evidence_sha256',h('d'),'qualifier_receipt_sha256',h('b'),
-  'continuity_head_sha256',h('6'),'continuity_revision',2,'diagnostic_only',true,'read_only',true,
+  'diagnostic_incident_id',public.fid(3),'diagnostic_evidence_sha256',public.h('d'),'qualifier_receipt_sha256',public.h('b'),
+  'continuity_head_sha256',public.h('6'),'continuity_revision',2,'diagnostic_only',true,'read_only',true,
   'execution_authorized',false,'installation_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false)
- WHERE p_shift=fid(2) $f$;
+ WHERE p_shift=public.fid(2) $f$;
 DO $fixture$DECLARE q bigint;BEGIN
  q:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6));
  IF q IS NULL OR (SELECT count(*) FROM public.fixture_network_calls)<>5
