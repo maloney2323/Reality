@@ -129,7 +129,7 @@ test('diagnostic broker discovers all exact workflows without supplied run IDs a
  const names=['Reality Final Loop Engine lifecycle acceptance','Reality — Isolated governed OpenAI gateway proof','Reality shared Continuity and independent verifier handoff acceptance'];
  const paths=['reality-final-loop-engine-v1-ci.yml','reality-governed-openai-gateway-isolated-20261108.yml','reality-shared-continuity-verifier-handoff-v1.yml'];
  const all=Array.from({length:44},(_,i)=>({id:100+i,head_sha:body.release_sha,head_branch:body.release_ref,
-  repository:{full_name:'maloney2323/Reality'},name:names[i]??'Fixture workflow '+i,path:'.github/workflows/'+(paths[i]??'fixture-'+i+'.yml'),
+  repository:{full_name:'maloney2323/Reality',id:12345,private:false},name:names[i]??'Fixture workflow '+i,path:'.github/workflows/'+(paths[i]??'fixture-'+i+'.yml'),
   status:'completed',conclusion:'success',event:'push'}));
  let fault='',listingReads=0;
  globalThis.fetch=async(target,init)=>{
@@ -142,12 +142,15 @@ test('diagnostic broker discovers all exact workflows without supplied run IDs a
   if(u.endsWith('/reality_read_qualifier_architecture_diagnostic_v1'))
    return reply(200,{...common,status:'EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',...body,diagnostic_only:true,
     signal_integrity_state:'INDETERMINATE_MISSING_EVIDENCE',replay_authorized:false,original_job_completed:false});
-  assert.equal(init.method,'GET');assert.equal(init.headers.authorization,'Bearer '+github);
+  assert.equal(init.method,'GET');assert.equal(init.headers.authorization,undefined);
+  if(u==='https://api.github.com/repos/maloney2323/Reality')
+   return fault==='public-denied'?reply(403,{message:'synthetic denied'}):reply(200,{full_name:'maloney2323/Reality',id:12345,private:fault==='private',visibility:fault==='private'?'private':'public'});
   if(u.includes('/actions/runs?')){
    listingReads++;assert.ok(u.includes('head_sha='+body.release_sha));
    const rows=all.map(r=>({...r}));
    if(fault==='failed')rows[43].conclusion='failure';
    if(fault==='foreign')rows[43].head_sha='e'.repeat(40);
+   if(fault==='foreign-repository')rows[43].repository={full_name:'maloney2323/Reality',id:54321,private:false};
    if(fault==='duplicate')rows[43].path=rows[42].path;
    if(fault==='missing')rows.pop();
    if(['dual-event','dual-event-failed','dual-event-name-conflict','dual-event-missing-workflow'].includes(fault)){
@@ -167,8 +170,12 @@ test('diagnostic broker discovers all exact workflows without supplied run IDs a
   const ok=await invoke();assert.equal(ok.status,200);assert.equal(ok.value.qualification_set.workflow_count,44);
   assert.equal(ok.value.diagnostic.id,102);assert.equal(ok.value.activation_artifact.run_id,102);
   assert.equal(ok.value.installation_authorized,false);
+  assert.equal(ok.value.public_repository_independently_verified,true);
+  assert.equal(ok.value.ci_read_policy,'PUBLIC_DIAGNOSTIC_EXACT_READ_ONLY');
+  fault='private';const priv=await invoke();assert.equal(priv.status,409);assert.equal(priv.value.status,'RELEASE_CI_BROKER_PUBLIC_REPOSITORY_IDENTITY_UNVERIFIED');
+  fault='public-denied';const denied=await invoke();assert.equal(denied.status,503);assert.equal(denied.value.provider_http_status,403);
   fault='dual-event';const dual=await invoke();assert.equal(dual.status,200);assert.equal(dual.value.qualification_set.workflow_count,44);assert.equal(dual.value.lifecycle.id,900);
-  for(const f of ['failed','foreign','duplicate','missing','truncated','dual-event-failed','dual-event-name-conflict','dual-event-missing-workflow']){fault=f;const blocked=await invoke();assert.equal(blocked.status,409);assert.equal(blocked.value.status,'RELEASE_CI_BROKER_QUALIFICATION_SET_NOT_PASSED');}
-  assert.equal(listingReads,10);
+  for(const f of ['failed','foreign','foreign-repository','duplicate','missing','truncated','dual-event-failed','dual-event-name-conflict','dual-event-missing-workflow']){fault=f;const blocked=await invoke();assert.equal(blocked.status,409);assert.equal(blocked.value.status,'RELEASE_CI_BROKER_QUALIFICATION_SET_NOT_PASSED');}
+  assert.equal(listingReads,11);
  }finally{globalThis.fetch=nativeFetch;}
 });
