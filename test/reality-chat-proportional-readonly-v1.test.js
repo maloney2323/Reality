@@ -815,3 +815,31 @@ test('actual owner operating calendar is readable and presented before worker ad
   runtime:async()=>{throw Error('MODEL_NOT_NEEDED')}});
  assert.match(staleResult.answer,/recheck the current source calendar before treating this as ready/);
 });
+
+
+test('shift status and release authorization follow-ups are not calendar requests',async()=>{
+ const {requestsEmployeeOperatingPlan}=await import('../src/reality-employee-shift-chat-context-v1.js');
+ const questions=[
+  'What happened after my release approval, and what happens next for my existing authorized shift? Check current independent worker and original-work evidence. Explain whether I need to do anything. Shift: ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce.',
+  'Does this shift specifically relate to the final completion loop? And if it does, can you send me an authorization for you to complete it?',
+  'Is my existing shift ready for autonomous activation?'
+ ];
+ for(const q of questions){
+  assert.equal(requestsEmployeeOperatingPlan(q),false,q);
+  assert.equal(isProportionalReadOnlyChat({message:q}),true,q);
+  let invoked=0;
+  const reply=await generateProportionalReadOnlyReply({...args,message:q,
+   runtime:async input=>{
+    invoked++;
+    assert.equal(input.message,q);
+    assert.equal(input.systemContext.governance_proportionality.execution_authorized,false);
+    return {mode:'FAST',authority_granted:false,execution_authorized:false,
+     answer:'I can explain the available evidence and its limitations.',model:'gpt-4.1-mini'};
+   }});
+  assert.equal(invoked,1,q);
+  assert.doesNotMatch(reply.answer,/My existing employee operating calendar/);
+  assert.equal(reply.execution_authorized,false);
+  assert.equal(reply.installation_authorized,false);
+ }
+ assert.equal(requestsEmployeeOperatingPlan('Show me the employee operating calendar and recommended shift plan.'),true);
+});
