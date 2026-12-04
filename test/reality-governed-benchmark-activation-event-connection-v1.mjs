@@ -98,14 +98,14 @@ END$fixture$;
 UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=now()-interval '1 second',
  activation_dispatch=activation_dispatch||jsonb_build_object('recovery_target',
  jsonb_build_object('benchmark_only',true,'independent_ci_verified',true,'ready_preview_verified',true,
- 'host','reality-first-recovery-maloney2323-5310s-projects.vercel.app','deployment_id','dpl_firstrecovery123',
+ 'host','reality-firstrecovery-maloney2323-5310s-projects.vercel.app','deployment_id','dpl_firstrecovery123',
  'commit',repeat('c',40),'branch','fix/example','verified_at',clock_timestamp())) WHERE request_id=fid(4);
 DO $fixture$BEGIN
  IF reality_internal.notify_qualified_benchmark_recovery_v1()<>1 THEN RAISE EXCEPTION 'FIRST_RECOVERY_NOT_DISPATCHED';END IF;
 END$fixture$;
 SET ROLE service_role;
 DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
- SELECT body INTO b FROM public.fixture_network_calls WHERE url LIKE '%reality-first-recovery-%';
+ SELECT body INTO b FROM public.fixture_network_calls WHERE url LIKE '%reality-firstrecovery-%';
  q:=public.reality_authenticate_benchmark_release_transport_v1(fid(4),h('3'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('c',40),'dpl_firstrecovery123');
  IF q->>'status'<>'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED' THEN RAISE EXCEPTION 'FIRST_RECOVERY_AUTH_FAILED %',q;END IF;
 END$fixture$;
@@ -137,7 +137,7 @@ DO $fixture$BEGIN
 END$fixture$;
 SET ROLE service_role;
 DO $fixture$DECLARE b jsonb; q jsonb; observed jsonb;BEGIN
- SELECT body INTO b FROM public.fixture_network_calls WHERE body->>'intent'='RECOVER_REJECTED_DIAGNOSTIC_RELEASE' AND body->>'signature'<> (SELECT body->>'signature' FROM public.fixture_network_calls WHERE url LIKE '%reality-first-recovery-%');
+ SELECT body INTO b FROM public.fixture_network_calls WHERE body->>'intent'='RECOVER_REJECTED_DIAGNOSTIC_RELEASE' AND body->>'signature'<> (SELECT body->>'signature' FROM public.fixture_network_calls WHERE url LIKE '%reality-firstrecovery-%');
  q:=public.reality_authenticate_benchmark_release_transport_v1(fid(4),h('3'),b->>'intent',(b->>'issued_at')::bigint,repeat('0',64),repeat('b',40),'dpl_successor123');
  IF q->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'FORGED_TRANSPORT_ACCEPTED';END IF;
  q:=public.reality_authenticate_benchmark_release_transport_v1(fid(4),h('3'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('b',40),'dpl_other12345');
