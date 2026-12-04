@@ -312,6 +312,26 @@ BEGIN
    WHERE request_id=a.request_id;
   n:=n+1;
  END LOOP;
+ -- The existing watchdog is also the missed-preparation recovery boundary.
+ -- Reuse the latest independently observed diagnostic release and its
+ -- immutable receipt; the preparation adapter owns all exact grant checks.
+ IF pg_catalog.to_regprocedure('reality_internal.notify_benchmark_diagnostic_review_preparation_v1(uuid)') IS NOT NULL THEN
+  FOR a IN SELECT r.request_id FROM reality_internal.governed_worker_release_approvals_v1 r
+   WHERE r.state='CLAIMED_ONCE' AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+    AND r.runtime_scope->>'diagnostic_only'='true'
+    AND r.runtime_scope->>'diagnostic_review_continuation_v1' IS DISTINCT FROM 'true'
+    AND r.provider_alias_observed_at IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+      WHERE newer.scheduled_alias=r.scheduled_alias AND newer.provider_alias_observed_at>r.provider_alias_observed_at)
+   ORDER BY r.provider_alias_observed_at DESC LIMIT 10
+  LOOP
+   BEGIN
+    IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(a.request_id) IS NOT NULL THEN n:=n+1;END IF;
+   EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'DIAGNOSTIC_REVIEW_PREPARATION_PENDING_DURABLE_EVIDENCE_RETAINED SQLSTATE=%',SQLSTATE;
+   END;
+  END LOOP;
+ END IF;
  RETURN n;
 END $recover_notify$;
 REVOKE ALL ON FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1() FROM PUBLIC,anon,authenticated,service_role;
