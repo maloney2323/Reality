@@ -60,12 +60,24 @@ export function qualifiedWorkerRuntime(candidate,env){
    s.exact_runtime_database_contract_verified===true&&
    (!env||(s.isolated_deployment_id===env.REALITY_FINAL_LOOP_REVIEW_ISOLATED_DEPLOYMENT_ID&&s.isolated_transport_host===env.REALITY_FINAL_LOOP_REVIEW_ISOLATED_HOST))));
 }
+// Compare the JSON evidence returned across the database boundary by value,
+// without accepting missing fields, extra fields, coercions, or reordered arrays.
+function sameReleaseEvidence(left,right){
+ if(left===null||right===null||typeof left!=='object'||typeof right!=='object')
+  return left===right&&left!==undefined;
+ if(Array.isArray(left)||Array.isArray(right))
+  return Array.isArray(left)&&Array.isArray(right)&&left.length===right.length&&
+   left.every((value,index)=>Object.hasOwn(left,index)&&Object.hasOwn(right,index)&&sameReleaseEvidence(value,right[index]));
+ const keys=Object.keys(left);
+ return keys.length===Object.keys(right).length&&
+  keys.every(key=>Object.hasOwn(right,key)&&sameReleaseEvidence(left[key],right[key]));
+}
 export function matchesWorkerReleaseAuthority(candidate,authority){
  if(authority?.target_environment!==candidate?.environment)return false;
  if(candidate.environment==='ISOLATED_PREVIEW')return true;
  const s=candidate.runtime_scope,a=authority.runtime_scope;
  return candidate.environment==='CANONICAL_BENCHMARK_PREVIEW'&&!!s&&!!a&&
-  Object.keys(s).length===Object.keys(a).length&&Object.keys(s).every(k=>s[k]===a[k]);
+  !Array.isArray(s)&&!Array.isArray(a)&&sameReleaseEvidence(s,a);
 }
 
 // This is emitted from the *actual signed worker execution process*.
