@@ -760,3 +760,58 @@ test('questions about continuous shift design are not work instructions or stric
  assert.equal(requiresSourceRenderedOperationalReply('Show me the current shift status and verified receipts.'),true);
  assert.equal(requiresSourceRenderedOperationalReply('Explain your architecture and execute the release now.'),true);
 });
+
+test('actual owner operating calendar is readable and presented before worker admission, with exact authorization boundaries',async()=>{
+ const {readOwnerEmployeeOperatingPlanForChat,requestsEmployeeOperatingPlan}=await import('../src/reality-employee-shift-chat-context-v1.js');
+ const day='2026-12-04',shift='ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce';
+ const now=new Date('2026-12-04T15:30:00Z');
+ const calendar={status:'OWNER_EIGHT_ROLE_WORK_CALENDAR_CURRENT',owner_id:owner,owner_scope_verified:true,
+  planned_dates_are_not_exec_authority:true,scheduled_executable_original_jobs:0,new_original_customer_jobs_created:0,
+  shift_authorized_by_read:false,installation_authorized:false,production_changed:false,role_count:3,
+  roles:[{employee:'Riley'},{employee:'Quinn'},{employee:'Casey'}],work_records:3,reconciled_at:now.toISOString(),
+  items:[
+   {work_key:'fixture:riley',employee:'Riley',work_kind:'INTERNAL_MAINTENANCE',source_ref:'https://github.com/maloney2323/Reality/pull/501',
+    title:'Inspect existing recovery return',work_state:'MAINTENANCE_IN_SIGNED_SHIFT',planned_business_date:day,daily_order:1},
+   {work_key:'fixture:quinn',employee:'Quinn',work_kind:'SOURCE_REVIEW',source_ref:'https://github.com/maloney2323/Reality/pull/500',
+    title:'Review exact proof',work_state:'CURRENT_SOURCE_REVIEW_REQUIRED',planned_business_date:day,daily_order:1},
+   {work_key:'fixture:old',employee:'Casey',work_kind:'SOURCE_REVIEW',title:'Stale source must not be scheduled',
+    work_state:'SOURCE_NO_LONGER_CURRENT',planned_business_date:day,daily_order:1}
+  ]};
+ const gates={status:'OWNER_SHIFT_REPAIR_INSTALL_GATES_READ_ONLY',owner_id:owner,owner_scope_verified:true,
+  read_only:true,new_original_job_created:false,installation_authorized_by_read:false,production_changed:false,count:1,
+  items:[{incident_id:'57b51913-752d-49f0-b4a6-05dace9d3aff',shift_id:shift,
+   gate_status:'INCIDENT_REQUIRES_SOURCE_BACKED_DIAGNOSIS',next_action:'Independently investigate the recorded stall.',
+   read_only:true,new_job_authorized:false,installation_authorized_by_read:false,production_changed:false}]};
+ const db={strictSecrets:true,secretKey:'fixture',project:'hvkfreoagbrphwghjajw',url:'https://hvkfreoagbrphwghjajw.supabase.co'};
+ const readArgs={session:{user_id:owner,config:{url:db.url}},db,now,env:{VERCEL_ENV:'preview',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:db.project}};
+ const calls=[];
+ const plan=await readOwnerEmployeeOperatingPlanForChat({...readArgs,callRpc:async(_db,name,payload)=>{
+  assert.deepEqual(payload,{p_owner_id:owner});calls.push(name);
+  if(name==='reality_read_owner_employee_operating_schedule_v1')return calendar;
+  assert.equal(name,'reality_read_owner_shift_repair_install_gates_v1');return gates;
+ }});
+ assert.equal(calls.length,2);assert.equal(plan.calendar_current,true);assert.equal(plan.execution_authorized,false);
+ const question='What shift do you currently have ready for me? Show me your recommended plan, prioritized objectives, assigned employees, expected outcomes and any authorization you need from me. Present the plan for my approval, then execute it continuously within the authorized boundaries.';
+ assert.equal(requestsEmployeeOperatingPlan(question),true);
+ const result=await generateProportionalReadOnlyReply({...args,message:question,employeeOperatingPlan:plan,
+  ownerContext:{currently_authorized_shift:{owner_shift_authorization_recorded:true,shift_status:'AWAITING_EXACT_ORIGINAL_WORK',active_owner_shift_id:shift}},
+  runtime:async()=>{throw Error('MODEL_OR_WORKER_NOT_NEEDED_FOR_SOURCE_CALENDAR')},
+  recordClaimAssessment:async()=>{throw Error('OPTIONAL_AUDIT_UNAVAILABLE')}
+ });
+ assert.match(result.answer,/Riley — 1 proposed/);assert.match(result.answer,/Quinn — 1 proposed/);
+ assert.match(result.answer,/Casey — 0 proposed/);assert.doesNotMatch(result.answer,/Stale source must not be scheduled/);
+ assert.match(result.answer,/independently investigate the recorded stall/i);
+ assert.match(result.answer,/No exact tested repair authorization is established/);
+ assert.match(result.answer,/Do not authorize it a second time/);
+ assert.equal(result.execution_authorized,false);assert.equal(result.installation_authorized,false);
+ assert.equal(result.model,null);
+ const wrongOwner=await readOwnerEmployeeOperatingPlanForChat({...readArgs,callRpc:async(_db,name)=>
+  name.includes('operating_schedule')?{...calendar,owner_id:conv}:gates});
+ assert.equal(wrongOwner,null);
+ const stale=await readOwnerEmployeeOperatingPlanForChat({...readArgs,callRpc:async(_db,name)=>
+  name.includes('operating_schedule')?{...calendar,reconciled_at:'2026-12-02T15:30:00Z'}:gates});
+ assert.equal(stale.calendar_current,false);
+ const staleResult=await generateProportionalReadOnlyReply({...args,message:question,employeeOperatingPlan:stale,
+  runtime:async()=>{throw Error('MODEL_NOT_NEEDED')}});
+ assert.match(staleResult.answer,/recheck the current source calendar before treating this as ready/);
+});
