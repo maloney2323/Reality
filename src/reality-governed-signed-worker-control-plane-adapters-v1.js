@@ -568,7 +568,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
    db.project!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF||
    !UUID.test(message?.request_id||'')||!HASH.test(message?.proposal_fingerprint||'')||
-   !['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE'].includes(message?.intent)||
+   !['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'].includes(message?.intent)||
    !Number.isSafeInteger(message?.issued_at)||! /^[a-f0-9]{64}$/.test(message?.signature||''))
    throw Error('EXACT_RELEASE_TRANSPORT_REQUIRED');
   const auth=await serviceRpc('reality_authenticate_benchmark_release_transport_v1',{
@@ -581,7 +581,10 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    auth.request_id!==message.request_id||auth.proposal_fingerprint!==message.proposal_fingerprint||
    auth.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||auth.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
    auth.target_commit!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||auth.target_deployment!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID||
-   auth.intent!==message.intent||auth.execution_authorized!==false||auth.production_changed!==false)return null;
+   auth.intent!==message.intent||auth.execution_authorized!==false||auth.production_changed!==false||
+   (message.intent==='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'&&
+    (auth.preparation_only!==true||auth.target_release_ref!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF||
+     !HASH.test(auth.investigation_receipt_sha256||''))))return null;
   return Object.freeze(auth);
  }
  async function reconcileRejectedBenchmarkTransport(auth,qualification,schedule){
