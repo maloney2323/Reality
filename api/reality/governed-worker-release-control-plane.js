@@ -145,6 +145,19 @@ export function resolveCanonicalReleaseDeployment(env){
    env.VERCEL_GIT_COMMIT_REF===env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF&&SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')?
     env.VERCEL_GIT_COMMIT_SHA:undefined}:{})};
 }
+// This transport is limited to the exact existing benchmark delegation.
+// It does not authenticate ordinary operators or broaden owner approval.
+export function validBenchmarkReleaseTransport(req,env){
+ const b=req.body;
+ return env.VERCEL_ENV==='preview'&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
+  !Object.keys(req.query||{}).length&&b&&typeof b==='object'&&!Array.isArray(b)&&Object.getPrototypeOf(b)===Object.prototype&&
+  Object.keys(b).sort().join(',')==='intent,issued_at,proposal_fingerprint,request_id,signature'&&
+  ['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE'].includes(b.intent)&&
+  UUID.test(b.request_id||'')&&HASH.test(b.proposal_fingerprint||'')&&
+  Number.isSafeInteger(b.issued_at)&&Math.abs(Math.floor(Date.now()/1000)-b.issued_at)<=120&&
+  /^[a-f0-9]{64}$/.test(b.signature||'');
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private,no-store');
  res.setHeader('X-Content-Type-Options','nosniff');
@@ -156,12 +169,13 @@ export default async function handler(req,res){
  const ownerDelegate=req.body?.intent==='OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION';
  const sourceAdmissionApproval=req.body?.intent==='OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE';
  const ownerApprove=ownerChannel&&(req.body.intent==='OWNER_APPROVE_EXACT_RELEASE'||sourceAdmissionApproval||ownerDelegate);
- if(env.VERCEL_ENV!=='preview'||(!ownerChannel&&
+ const benchmarkTransport=validBenchmarkReleaseTransport(req,env);
+ if(env.VERCEL_ENV!=='preview'||(!ownerChannel&&!benchmarkTransport&&
    !authorizedReleaseOperator(req.headers?.authorization,env.REALITY_RELEASE_CONTROL_OPERATOR_TOKEN)))
   return result(res,403,'GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED');
  if(ownerChannel&&!validOwnerReleaseIntent(req))
   return result(res,403,'GOVERNED_RELEASE_CHAT_EXACT_OWNER_ACTION_REQUIRED');
- if(!ownerChannel&&(Object.keys(req.query||{}).length||
+ if(!ownerChannel&&!benchmarkTransport&&(Object.keys(req.query||{}).length||
   !req.body||typeof req.body!=='object'||
   Array.isArray(req.body)||Object.getPrototypeOf(req.body)!==Object.prototype||
   Object.keys(req.body).join(',')!=='intent'||
@@ -184,6 +198,9 @@ export default async function handler(req,res){
   });
   if(adapters.ready!==true)
    return result(res,503,'RELEASE_CONTROL_TRUSTED_ADAPTERS_NOT_READY');
+  const transportAuth=benchmarkTransport?await adapters.authenticateBenchmarkTransport(req.body):null;
+  if(benchmarkTransport&&!transportAuth)
+   return result(res,403,'GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED');
   if(req.body.intent==='INSPECT'&&db.project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF){
    const direction=await adapters.readDirection({ownerId:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID,
     shiftId:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID});
@@ -246,6 +263,19 @@ export default async function handler(req,res){
    !SHA.test(env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||'')||
    !KEY.test(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY||''))
    return result(res,503,'GOVERNED_RELEASE_PINNED_OWNER_OR_CAPABILITY_MISSING');
+  if(transportAuth?.intent==='RECOVER_REJECTED_DIAGNOSTIC_RELEASE'){
+   const reconciled=await adapters.reconcileRejectedBenchmarkTransport(transportAuth,proof,schedule);
+   if(reconciled?.status!=='PRE_EFFECT_REJECTION_INDEPENDENTLY_RECONCILED'||
+      reconciled.old_request_replay_permitted!==false||reconciled.production_changed!==false)
+    return result(res,409,'REJECTED_RELEASE_RECONCILIATION_UNVERIFIED',{release_switch_attempted:false});
+   const successor=await adapters.prepareExactRelease({qualification:proof,schedule,currentAlias});
+   return result(res,successor?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?200:409,
+    successor?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?'REJECTED_RELEASE_RECONCILED_FRESH_QUALIFIED_PACKET_PREPARED':'REJECTED_RELEASE_RECONCILED_FRESH_PREPARATION_UNVERIFIED',
+    {reconciliation:reconciled,release_preparation:successor,release_switch_attempted:false});
+  }
+  if(transportAuth&&(proof.candidate?.runtime_scope?.original_work_id!==transportAuth.original_work_id||
+     proof.candidate?.runtime_scope?.source_ref!==transportAuth.source_ref))
+   return result(res,409,'BENCHMARK_RELEASE_TRANSPORT_SCOPE_CHANGED',{release_switch_attempted:false});
   const readApproval=()=>adapters.readApprovedRelease({
    owner_id:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,
    shift_id:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
@@ -263,6 +293,8 @@ export default async function handler(req,res){
    });
    if(!ownerApprove&&req.body.intent==='SWITCH_EXACT_APPROVED_RELEASE'&&canonical&&
       packet.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'&&packet.runtime_scope?.diagnostic_only===true&&packet.runtime_scope?.activation_artifact){
+    if(transportAuth&&(packet.request_id!==transportAuth.request_id||packet.proposal_fingerprint!==transportAuth.proposal_fingerprint))
+     return result(res,409,'BENCHMARK_RELEASE_TRANSPORT_PACKET_CHANGED_NO_REPLAY',{release_switch_attempted:false});
     const derived=await adapters.deriveBenchmarkActivation(packet);
     if(derived?.status==='EXACT_BENCHMARK_DELEGATED_RELEASE_APPROVED'){
      approval=await readApproval();
@@ -319,6 +351,8 @@ export default async function handler(req,res){
   }else if(ownerApprove){
    return result(res,409,'GOVERNED_RELEASE_CHAT_EXISTING_APPROVAL_RECONCILE_NO_REPLAY',{release_switch_attempted:false});
   }
+  if(transportAuth&&approval?.authority_origin!=='OWNER_STANDING_BENCHMARK_DELEGATION')
+   return result(res,409,'BENCHMARK_RELEASE_TRANSPORT_AUTHORITY_UNVERIFIED',{release_switch_attempted:false});
   if(approval?.status!=='EXACT_PREVIEW_RELEASE_OWNER_APPROVED')
    return result(res,409,'GOVERNED_RELEASE_EXACT_OWNER_APPROVAL_PENDING',{
     release_switch_attempted:false
