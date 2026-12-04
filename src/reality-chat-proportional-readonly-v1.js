@@ -4,6 +4,7 @@
 // Final saved-reply authority remains the existing atomic owner/goal CAS
 // in /api/reality/personal-chat. This module has NO provider write tools.
 import {Universe} from './reality-universe-interface-v1.js';
+import {requestsEmployeeOperatingPlan} from './reality-employee-shift-chat-context-v1.js';
 import {runRealityCognitiveRuntime}
  from './reality-cognitive-runtime-v1.0.js';
 import {extractReliabilityClaims,normalizeReliabilityClaims,bindReadOnlySectionAssertions} from './reality-reliability-claim-extraction-v0.1.js';
@@ -214,10 +215,78 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
  return {released,claimAssessment};
 }
 
+// Render the existing calendar's actual assignments, not a model-invented
+// schedule or an authorization. An unavailable executor cannot suppress
+// a verified read-only plan. No new employee, work record or shift is made.
+export function renderEmployeeOperatingPlan({plan,ownerId,ownerContext}={}){
+ if(plan?.status!=='OWNER_EMPLOYEE_OPERATING_PLAN_READ_ONLY'||plan.owner_id!==ownerId||
+  plan.owner_scope_verified!==true||plan.read_only!==true||plan.execution_authorized!==false||
+  plan.installation_authorized!==false||plan.production_changed!==false||
+  plan.shift_started_by_read!==false||!Array.isArray(plan.employees)||!Array.isArray(plan.items)||
+  !Array.isArray(plan.repair_gates)||!/^\d{4}-\d{2}-\d{2}$/.test(plan.today||''))return null;
+ const pending=plan.items.filter(x=>x.planned_business_date&&
+  x.work_state!=='SOURCE_NO_LONGER_CURRENT'&&x.work_state!=='MAINTENANCE_VERIFIED'&&
+  x.work_state!=='EVIDENCE_REVIEW_VERIFIED');
+ const dates=[...new Set(pending.map(x=>x.planned_business_date))].sort();
+ const day=dates.find(d=>d>=plan.today)||null;
+ const overdue=pending.filter(x=>x.planned_business_date<plan.today).length;
+ const rows=[];
+ const safeText=t=>String(t||'').replace(/[\r\n\t<>]/g,' ').slice(0,220);
+ const fact=(key,value,ref)=>rows.push({key,value,evidence_ref:ref});
+ const calendarRef='reality:owner-employee-operating-schedule';
+ fact('calendar.reconciled_at',plan.reconciled_at||'UNKNOWN',calendarRef);
+ fact('calendar.current',plan.calendar_current===true,calendarRef);
+ const lines=['My existing employee operating calendar — proposed work, not executable approval.',
+  'Calendar '+(plan.calendar_current?'refreshed '+plan.reconciled_at:'is stale or its freshness is unverified')+'.',
+  'There are '+plan.items.length+' calendar records and '+plan.planned_record_count+' with planned dates.'];
+ fact('calendar.work_records',plan.items.length,calendarRef);
+ fact('calendar.planned_records',plan.planned_record_count,calendarRef);
+ if(!plan.calendar_current)lines.push('I need to recheck the current source calendar before treating this as ready for approval.');
+ if(overdue)lines.push(overdue+' unfinished dated review records precede today; preserve and reconcile them rather than duplicate them.');
+ lines.push(day?'Recommended review plan for '+day+' (America/New_York), using my existing calendar order:':'No current or upcoming dated nonterminal review is established in this calendar.');
+ for(const name of plan.employees){
+  const work=pending.filter(x=>x.employee===name&&x.planned_business_date===day)
+   .sort((a,b)=>(a.daily_order??999999)-(b.daily_order??999999));
+  lines.push('\n'+safeText(name)+' — '+work.length+' proposed review or maintenance records.');
+  fact('calendar.employee.'+name+'.dated_pending_records',work.length,calendarRef);
+  for(const x of work.slice(0,3)){
+   const ref=x.source_ref||calendarRef;
+   lines.push('• '+safeText(x.title||x.work_key)+' — '+x.work_state.toLowerCase().replaceAll('_',' ')+(x.source_ref?' ('+x.source_ref+')':''));
+   fact('calendar.work.'+x.work_key+'.title',x.title||x.work_key,ref);
+   fact('calendar.work.'+x.work_key+'.state',x.work_state,ref);
+  }
+  if(work.length>3)lines.push('  '+(work.length-3)+' additional records remain on this date.');
+  if(!work.length)lines.push('  No dated unfinished review for this day is verified for this employee; qualify available backlog rather than invent assignments.');
+ }
+ const upcoming=dates.filter(d=>d>=plan.today);
+ if(upcoming.length)lines.push('\nUpcoming review dates: '+upcoming.map(d=>d+' ('+pending.filter(x=>x.planned_business_date===d).length+' records)').join('; ')+'. These are review plans, not verified working hours.');
+ const shift=ownerContext?.currently_authorized_shift;
+ const active=shift?.owner_shift_authorization_recorded===true&&UUID.test(shift.active_owner_shift_id||'')&&
+  ['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(shift.shift_status)?shift.active_owner_shift_id:null;
+ if(active){
+  lines.push('\nExisting shift '+active+' is '+shift.shift_status.toLowerCase().replaceAll('_',' ')+'. Do not authorize it a second time.');
+  fact('shift.active_owner_shift_id',active,'reality:employee-shift:'+active);
+  fact('shift.shift_status',shift.shift_status,'reality:employee-shift:'+active);
+ }else lines.push('\nI could not verify the current signed shift in this response.');
+ const currentGates=active&&plan.repair_gates_verified?plan.repair_gates.filter(x=>x.shift_id===active):[];
+ const ready=currentGates.filter(x=>x.gate_status==='OWNER_EXACT_TESTED_ARTIFACT_APPROVAL_REQUIRED'&&
+  x.independent_ci_conclusion==='success'&&x.candidate_commit_sha&&x.candidate_artifact_sha256);
+ lines.push('\nAuthorization and next actions:');
+ for(const g of currentGates.filter(x=>!['EXACT_ORIGINAL_SETTLED_AFTER_TESTED_INSTALL','WORK_RESUMED_CODE_SELF_REPAIR_NOT_PROVEN'].includes(x.gate_status)).slice(0,3)){
+  lines.push('• '+g.gate_status.toLowerCase().replaceAll('_',' ')+': '+safeText(g.next_action));
+  fact('repair_gate.'+g.incident_id+'.status',g.gate_status,g.source_ref||'reality:owner-shift-repair-install-gates');
+ }
+ if(ready.length){
+  for(const g of ready.slice(0,2))lines.push('Exact tested candidate awaiting approval: '+g.candidate_commit_sha+'; artifact '+g.candidate_artifact_sha256+'. Use the existing authenticated exact-artifact approval control if available. This text is not an approval.');
+ }else if(plan.repair_gates_verified&&active)lines.push('No exact tested repair authorization is established for this shift by the repair gate readback. The next required qualification belongs to Reality; a repeated shift authorization would not fix it.');
+ else lines.push('Exact repair approval readiness is unknown. I have not issued or recorded an authorization.');
+ lines.push('The expected outcome of this review plan is current source evidence and independently qualified work or an exact approval request. I have not started a shift, claimed a job, executed a repair, granted authority or installed anything.');
+ return {answer:lines.join('\n'),facts:rows};
+}
 export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,originSignal=null,
  verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,provisionalGoalEvidence=null,
- verifiedUniverseObservations=[],operationalTimeHorizon=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
+ verifiedUniverseObservations=[],operationalTimeHorizon=null,employeeOperatingPlan=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
  runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false,integratedClaimReview=false,onActivity=()=>{}
 }={}){
  if(typeof message!=='string'||!message.trim()||
@@ -249,6 +318,7 @@ export async function generateProportionalReadOnlyReply({
  // The authenticated route always passes its existing saved-source origin.
  const signal=originSignal?Universe.assertAuthenticatedOrigin({origin:originSignal,message,requestId,sourceRef}):Universe.receiveAuthenticatedOrigin({message,requestId,sourceRef,observedAt:new Date().toISOString()});
  const started=Date.now();
+ const sourcePlan=requestsEmployeeOperatingPlan(message)?renderEmployeeOperatingPlan({plan:employeeOperatingPlan,ownerId,ownerContext}):null;
  const useIntegratedClaims=integratedClaimReview===true&&!strictOperational&&publicResearchEnabled!==true&&publicResearchAvailable!==true&&
   (requireClaimAssessment||snapshot.facts.length>0||Boolean(ownerContext?.currently_authorized_shift||operationalTimeHorizon?.present?.obligations?.length));
  const runtimeInput={
@@ -292,7 +362,11 @@ export async function generateProportionalReadOnlyReply({
   publicResearchEnabled:publicResearchEnabled===true,
   publicResearchAvailable:publicResearchAvailable===true
  };
- let result=await runtime(runtimeInput);
+ // Same conversation publication and signal integrity path. When an exact
+ // source calendar was requested, the existing operational renderer can
+ // present it even if the model or execution worker is unavailable.
+ let result=sourcePlan?{mode:'FAST',authority_granted:false,execution_authorized:false,
+  answer:sourcePlan.answer,source_exposure_coverage:'UNAVAILABLE'}:await runtime(runtimeInput);
  const observedSources=[...(result?.source_exposures||[])];
  if(result?.mode!=='FAST'||result?.authority_granted!==false||
     result?.execution_authorized!==false||
@@ -317,7 +391,12 @@ export async function generateProportionalReadOnlyReply({
  const operational=strictOperational||requireClaimAssessment||(!publicOnly&&(
   snapshot.facts.length>0||Boolean(ownerContext?.currently_authorized_shift||
   operationalTimeHorizon?.present?.obligations?.length)));
- if(sectionReview){
+ if(sourcePlan){
+  released=sourcePlan.answer;
+  claimAssessment=Object.freeze({...compileFinalOutputClaimAssessment({answer:released,snapshot,extractionStatus:'OWNER_SCOPED_CALENDAR_SOURCE_RENDER'}),
+   publication_contract:'OWNER_SCOPED_CALENDAR_SOURCE_RENDER',released_source_facts:sourcePlan.facts,
+   released_source_fact_refs:[...new Set(sourcePlan.facts.map(x=>x.evidence_ref))]});
+ }else if(sectionReview){
   onActivity('CHECKING_RESPONSE_EVIDENCE');
   const accepted=[],checks=[],withheld=[];
   for(const section of result.integrated_sections){
@@ -455,7 +534,10 @@ export async function generateProportionalReadOnlyReply({
     claimAssessment.claim_rows.length>0&&claimAssessment.claim_rows.every(x=>
      x.kind==='FACT'&&x.verification_status==='SOURCE_MATCHED_TYPED_ASSERTION_ONLY')&&
     !claimAssessment.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED');
-   if(sectionReview){
+   if(sourcePlan){
+    // The existing source calendar remains readable independently of the optional audit append.
+    claimAssessment=Object.freeze({...claimAssessment,readback_verified:false});
+   }else if(sectionReview){
     // A failed optional audit append cannot turn independently compared
     // source assertions and non-effect analysis into an operational report.
     claimAssessment=Object.freeze({...claimAssessment,readback_verified:false});
@@ -486,7 +568,7 @@ export async function generateProportionalReadOnlyReply({
   research_readback:result.research_readback||null,
   advisory_repair:advisoryRepair,
   output_claim_assessment:summarizeOutputClaimAssessment(claimAssessment),
-  model:result.model||model,
+  model:sourcePlan?null:result.model||model,
   semantic_correctness_independently_verified:false,
   independent_business_outcome_verified:false,
   external_actions_authorized:false,
