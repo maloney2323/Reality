@@ -424,3 +424,22 @@ test('Universe is the single parent continuation selection gate; identity, sourc
  assert.equal(Universe.qualifySignedEvent({...args,claimedParentStage:'RETURN',
   parentContinuation:{...parent,stage:'RETURN'},graph:{...args.graph,jobs:[{...args.graph.jobs[0],phase:'SETTLED'}]}}),key);
 });
+
+test('distinct diagnostic maintenance review uses the existing evidence-only reviewer, not business execution',async()=>{
+ const {selectClaimedEvidenceCapability}=await import('../src/reality-evidence-driven-capability-router-v1.js');
+ const delivery={kind:'DIAGNOSTIC',event_id:UUID,shift_id:shift,owner_id:owner};
+ const receipt={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',
+  event_id:UUID,shift_id:shift,owner_id:owner,worker_run_id:UUID,
+  independent_review_only:true,maintenance_diagnostic_review:true,
+  investigation_receipt_sha256:HASH,original_work_id:'work:'+'a'.repeat(32),
+  source_ref:'https://github.com/example/repo/pull/1',
+  execution_authorized:false,installation_authorized:false,replay_authorized:false,
+  original_job_completed:false,production_changed:false};
+ const invoke=(r=receipt,d=delivery)=>selectClaimedEvidenceCapability({receipt:r,delivery:d,workerRunId:UUID});
+ assert.equal(invoke().key,'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY');
+ for(const delta of [{maintenance_diagnostic_review:false},{owner_id:shift},{investigation_receipt_sha256:'bad'},
+  {original_work_id:'unknown'},{execution_authorized:true},{replay_authorized:true},
+  {installation_authorized:true},{diagnostic_only:true},{parent_continuation_stage:'PUBLISH'}])
+  assert.throws(()=>invoke({...receipt,...delta}));
+ assert.throws(()=>invoke(receipt,{...delivery,kind:'RESUME'}));
+});
