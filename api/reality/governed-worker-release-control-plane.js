@@ -263,6 +263,16 @@ export default async function handler(req,res){
    !SHA.test(env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||'')||
    !KEY.test(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY||''))
    return result(res,503,'GOVERNED_RELEASE_PINNED_OWNER_OR_CAPABILITY_MISSING');
+  if(transportAuth?.intent==='RECOVER_REJECTED_DIAGNOSTIC_RELEASE'){
+   const reconciled=await adapters.reconcileRejectedBenchmarkTransport(transportAuth,proof,schedule);
+   if(reconciled?.status!=='PRE_EFFECT_REJECTION_INDEPENDENTLY_RECONCILED'||
+      reconciled.old_request_replay_permitted!==false||reconciled.production_changed!==false)
+    return result(res,409,'REJECTED_RELEASE_RECONCILIATION_UNVERIFIED',{release_switch_attempted:false});
+   const successor=await adapters.prepareExactRelease({qualification:proof,schedule,currentAlias});
+   return result(res,successor?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?200:409,
+    successor?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?'REJECTED_RELEASE_RECONCILED_FRESH_QUALIFIED_PACKET_PREPARED':'REJECTED_RELEASE_RECONCILED_FRESH_PREPARATION_UNVERIFIED',
+    {reconciliation:reconciled,release_preparation:successor,release_switch_attempted:false});
+  }
   // Discovery of a new preview is strictly preparation-only. The independently
   // qualified immutable packet is consumed by the existing standing-grant
   // trigger, never by this request or a branch alias.
@@ -278,16 +288,6 @@ export default async function handler(req,res){
    return result(res,packet?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?200:409,
     packet?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?'DIAGNOSTIC_REVIEW_SUCCESSOR_PACKET_PREPARED':'DIAGNOSTIC_REVIEW_SUCCESSOR_PREPARATION_UNVERIFIED',
     {release_preparation:packet,release_switch_attempted:false});
-  }
-  if(transportAuth?.intent==='RECOVER_REJECTED_DIAGNOSTIC_RELEASE'){
-   const reconciled=await adapters.reconcileRejectedBenchmarkTransport(transportAuth,proof,schedule);
-   if(reconciled?.status!=='PRE_EFFECT_REJECTION_INDEPENDENTLY_RECONCILED'||
-      reconciled.old_request_replay_permitted!==false||reconciled.production_changed!==false)
-    return result(res,409,'REJECTED_RELEASE_RECONCILIATION_UNVERIFIED',{release_switch_attempted:false});
-   const successor=await adapters.prepareExactRelease({qualification:proof,schedule,currentAlias});
-   return result(res,successor?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?200:409,
-    successor?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?'REJECTED_RELEASE_RECONCILED_FRESH_QUALIFIED_PACKET_PREPARED':'REJECTED_RELEASE_RECONCILED_FRESH_PREPARATION_UNVERIFIED',
-    {reconciliation:reconciled,release_preparation:successor,release_switch_attempted:false});
   }
   if(transportAuth&&(proof.candidate?.runtime_scope?.original_work_id!==transportAuth.original_work_id||
      proof.candidate?.runtime_scope?.source_ref!==transportAuth.source_ref))
