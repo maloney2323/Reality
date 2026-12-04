@@ -18,7 +18,7 @@ import {readVerifiedMarketStageForChat}
  from '../../src/reality-market-stage-chat-context-v1.js';
 import {readVerifiedResearchUpgradeForChat}
  from '../../src/reality-verified-repair-chat-context-v1.js';
-import {readVerifiedEmployeeShiftForChat,readVerifiedRealityCompanyWorkforceForChat,readVerifiedRileySourceWorkForChat,readVerifiedWeeklyWorkloadForChat}
+import {readVerifiedEmployeeShiftForChat,readVerifiedRealityCompanyWorkforceForChat,readVerifiedRileySourceWorkForChat,readVerifiedWeeklyWorkloadForChat,requestsEmployeeOperatingPlan,readOwnerEmployeeOperatingPlanForChat}
  from '../../src/reality-employee-shift-chat-context-v1.js';
 import {readVerifiedNative263TemporalForChat}
  from '../../src/reality-native263-temporal-chat-context-v1.js';
@@ -458,7 +458,8 @@ export default async function handler(req,res){
   const designDiscussion=isArchitectureDesignDiscussion(text,recent);
   const wantsContext=!routineSocial&&!designDiscussion&&(workInstruction||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text)||
    (/\b(it|that|this|they|them)\b/i.test(text)&&recent.some(t=>t.role==='user'&&needsRealityCapabilityInspection(t.text,[]))));
-  const comprehensiveRead=wantsContext&&needsRealityCapabilityInspection(text,recent);
+  const requestsOperatingPlan=wantsContext&&requestsEmployeeOperatingPlan(text);
+  const comprehensiveRead=wantsContext&&(requestsOperatingPlan||needsRealityCapabilityInspection(text,recent));
   const evidenceBudgetMs=comprehensiveRead?12000:5000;
   const contextStarted=Date.now();
   const contextReaders=[
@@ -505,6 +506,9 @@ export default async function handler(req,res){
       session,message:text,db:isolated,briefOnly:true}),validate:Array.isArray,fallback:[]},
    // Same canonical source-review allocation read model as Home. An optional
    // failure may not prevent Chat from replying or become zero scheduled work.
+   {id:'employee_operating_plan',timeoutMs:evidenceBudgetMs,read:()=>requestsOperatingPlan?
+    readOwnerEmployeeOperatingPlanForChat({session,db:isolated}):null,
+    validate:v=>v?.status==='OWNER_EMPLOYEE_OPERATING_PLAN_READ_ONLY'&&v.owner_id===session.user_id&&v.execution_authorized===false,fallback:null},
    {id:'weekly_workload',read:()=>readVerifiedWeeklyWorkloadForChat({
       session,message:text}),validate:Array.isArray,fallback:[]},
    {id:'worker_wake',read:()=>readVerifiedIndependentWorkerForChat({
@@ -684,6 +688,7 @@ export default async function handler(req,res){
       entries:universe.projectAuthenticatedChatMemory({messages:observed.messages,requestId})};
     },
     operationalTimeHorizon:operationalHorizon,
+    employeeOperatingPlan:requestsOperatingPlan?optionalContext.values.employee_operating_plan:null,
     currentWorkHandoff:currentHandoff,
     comprehensiveRead,requireClaimAssessment:workInstruction,integratedClaimReview:true,onActivity:activity,
     publicResearchEnabled:isPublicResearchRequest(text),
