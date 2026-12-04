@@ -10,7 +10,7 @@ CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id 
 CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,closed_at timestamptz,authorized_at timestamptz,planned_start_at timestamptz,planned_end_at timestamptz);
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(request_id uuid primary key,owner_id uuid,shift_id uuid,state text,expires_at timestamptz,approval_receipt_sha256 text,claim_id uuid,capability_key text,runtime_scope jsonb,release_sha text,release_ref text,scheduled_alias text,provider_release_proof_sha256 text,independent_isolation_proof_sha256 text,proposal_fingerprint text,provider_alias_observed_at timestamptz,prepared_at timestamptz DEFAULT clock_timestamp());
 CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(owner_id uuid,source_ref text,intake_family text,reconciliation_receipt_sha256 text,reconciliation_next_action text,reconciliation_snapshot jsonb,reconciliation_checked_at timestamptz);
-CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(owner_id uuid,shift_id uuid,incident_id uuid,evidence_sha256 text,phase text,kind text,evidence_key text,error_summary text,source_evidence jsonb,UNIQUE(owner_id,shift_id,kind,evidence_key));
+CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(owner_id uuid,shift_id uuid,incident_id uuid DEFAULT gen_random_uuid(),evidence_sha256 text,phase text DEFAULT 'DETECTED',kind text,evidence_key text,error_summary text,source_evidence jsonb,UNIQUE(owner_id,shift_id,kind,evidence_key));
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(worker_key text,lease_expires_at timestamptz,released_at timestamptz);
 INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES('preview-governed-employee-shift-worker',now()+interval '5 minutes',null);
 CREATE TABLE vault.decrypted_secrets(name text,decrypted_secret text);
@@ -62,6 +62,31 @@ DO $fixture$BEGIN
  IF NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE source_evidence->>'request_id'=fid(4)::text AND source_evidence->>'provider_http_status'='403' AND source_evidence->>'replay_authorized'='false') THEN RAISE EXCEPTION 'CONTINUITY_RETURN_MISSING';END IF;
  IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4) AND activation_dispatch->>'state'='QUEUED' AND activation_dispatch->'return_observation'->>'blocker_code'='GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED' AND claim_id IS NULL) THEN RAISE EXCEPTION 'RETURN_CHANGED_AUTHORITY_OR_FENCE';END IF;
  IF (SELECT count(*) FROM public.fixture_network_calls)<>1 THEN RAISE EXCEPTION 'RETURN_REPLAYED';END IF;
+END$fixture$;
+-- Qualification uses the same original/incident and stored evidence, before any
+-- worker lease exists; replay and provider effect remain fenced.
+DO $fixture$DECLARE q jsonb;BEGIN
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(999))<>0 THEN RAISE EXCEPTION 'FOREIGN_SHIFT_QUALIFIED';END IF;
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>1 THEN RAISE EXCEPTION 'EXACT_RETURN_NOT_QUALIFIED';END IF;
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>0 THEN RAISE EXCEPTION 'QUALIFICATION_DUPLICATED';END IF;
+ SELECT activation_dispatch->'recovery_qualification' INTO q FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
+ IF NOT coalesce(q @> '{"status":"QUALIFIED_INDEPENDENT_CONTROL_PLANE_INVESTIGATION","classification":"AUTHENTICATION_REJECTED","next_governed_action":"VERIFY_BOUND_PROVIDER_CREDENTIAL","source_credential_configured":true,"investigation_worker_required":false,"target_credential_binding_verified":false,"provider_effect_verified":false,"root_cause_verified":false,"replay_authorized":false,"execution_authorized":false,"production_changed":false}'::jsonb,false)
+ OR q->>'incident_id' IS NULL OR q->>'receipt_sha256'!~'^sha256:[a-f0-9]{64}$' THEN RAISE EXCEPTION 'QUALIFICATION_RECEIPT_UNVERIFIED %',q;END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4) AND (activation_dispatch->>'state'<>'QUEUED' OR claim_id IS NOT NULL OR provider_alias_observed_at IS NOT NULL)) THEN RAISE EXCEPTION 'FENCE_CHANGED_BY_DIAGNOSIS';END IF;
+END$fixture$;
+-- An unrelated provider failure must be preserved and qualified without
+-- assuming that a 503 establishes nonexecution. Fixture data is synthetic.
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_build_object('state','QUEUED','request_id',request_id,
+ 'proposal_fingerprint',proposal_fingerprint,'release_sha',release_sha,'network_request_id',124,'claimed_at',clock_timestamp())
+ WHERE request_id=fid(6);
+INSERT INTO net._http_response VALUES(124,503,false,null,clock_timestamp(),'upstream unavailable');
+DO $fixture$DECLARE q jsonb;BEGIN
+ IF reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>1 THEN RAISE EXCEPTION 'GENERAL_PROVIDER_RETURN_MISSING';END IF;
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>1 THEN RAISE EXCEPTION 'GENERAL_PROVIDER_RECOVERY_MISSING';END IF;
+ SELECT activation_dispatch->'recovery_qualification' INTO q FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ IF NOT coalesce(q @> '{"classification":"PROVIDER_UNAVAILABLE","next_governed_action":"RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY","provider_effect_verified":false,"replay_authorized":false,"execution_authorized":false}'::jsonb,false)
+ THEN RAISE EXCEPTION 'GENERAL_PROVIDER_QUALIFICATION_INVALID %',q;END IF;
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>1 THEN RAISE EXCEPTION 'RECOVERY_TRIGGER_REPLAYED_PROVIDER';END IF;
 END$fixture$;
 SELECT public.reality_owner_delegate_benchmark_activation_v1(fid(2),fid(4),h('3'),'REVOKE_DIAGNOSTIC_BENCHMARK_ACTIVATION');
 UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_at=now() WHERE request_id=fid(4);
