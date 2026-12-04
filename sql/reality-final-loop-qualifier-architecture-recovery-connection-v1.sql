@@ -1410,7 +1410,13 @@ BEGIN
   IF diagnostic_event IS NULL THEN
    diagnostic_event:=reality_internal.stage_qualifier_diagnostic_event_v1(release_claim);
   END IF;
-  IF diagnostic_event IS NULL THEN RETURN NULL;END IF;
+  IF diagnostic_event IS NULL THEN
+   IF diagnostic.runtime_scope->>'diagnostic_review_continuation_v1' IS DISTINCT FROM 'true'
+    AND pg_catalog.to_regprocedure('reality_internal.notify_benchmark_diagnostic_review_preparation_v1(uuid)') IS NOT NULL THEN
+    PERFORM reality_internal.notify_benchmark_diagnostic_review_preparation_v1(diagnostic.request_id);
+   END IF;
+   RETURN NULL;
+  END IF;
   SELECT ev.* INTO e FROM reality_internal.final_loop_resume_events_v1 ev
    WHERE ev.event_id=diagnostic_event AND ev.owner_id=w.owner_id AND ev.shift_id=w.shift_id
    AND (ev.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' OR
