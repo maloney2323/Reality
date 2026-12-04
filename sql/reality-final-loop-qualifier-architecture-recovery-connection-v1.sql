@@ -2964,8 +2964,8 @@ BEGIN
   AND rel.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
   AND rel.provider_alias_observed_at>=rel.claimed_at
   AND rel.provider_alias_observed_deployment_id=rel.runtime_scope->>'target_deployment_id'
-  AND rel.approval_receipt_sha256~'^sha256:[a-f0-9]{64}
-  AND rel.independent_isolation_proof_sha256~'^sha256:[a-f0-9]{64}
+  AND rel.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+  AND rel.independent_isolation_proof_sha256~'^sha256:[a-f0-9]{64}$'
   AND rel.runtime_scope @> '{"diagnostic_only":true,"diagnostic_test_preparation_v1":true,"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_database_project_ref":"hvkfreoagbrphwghjajw","runtime_same_shift_verified":true,"independent_qualification_branch_verified":true,"independent_gateway_ci_verified":true,"independent_diagnostic_ci_verified":true,"child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
   AND rel.runtime_scope->>'release_sha'=rel.release_sha AND rel.runtime_scope->>'release_ref'=rel.release_ref
   AND rel.runtime_scope->>'owner_id'=rel.owner_id::text AND rel.runtime_scope->>'shift_id'=rel.shift_id::text
