@@ -111,7 +111,7 @@ BEGIN
    AND i.source_evidence->>'proposal_fingerprint'=r.proposal_fingerprint
    AND i.source_evidence->>'release_sha'=r.release_sha
    AND i.source_evidence->>'network_request_id'=r.activation_dispatch->>'network_request_id'
-   AND i.source_evidence=(r.activation_dispatch->'return_observation'-'evidence_sha256')
+   AND i.source_evidence=((r.activation_dispatch->'return_observation')-'evidence_sha256'::text)
    AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
   ORDER BY r.expires_at LIMIT 50 FOR UPDATE OF r SKIP LOCKED
  LOOP
