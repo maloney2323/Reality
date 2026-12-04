@@ -771,7 +771,18 @@ begin
       || case when chat.intent_receipt is null then '{}'::jsonb else
       pg_catalog.jsonb_build_object('authenticated_chat_continuation',chat.intent_receipt) end
       || case when reviewed.review_input is null then '{}'::jsonb else
-      pg_catalog.jsonb_build_object('independently_reviewed_diagnostic_input',reviewed.review_input) end as snapshot
+      pg_catalog.jsonb_build_object('independently_reviewed_diagnostic_input',reviewed.review_input) end
+      || case when diagnostic_test.test_scope is null then '{}'::jsonb else
+      pg_catalog.jsonb_build_object('qualified_diagnostic_test_scope',diagnostic_test.test_scope,
+       'diagnostic_test_preflight',pg_catalog.jsonb_build_object(
+        'schema','reality-read-only-diagnostic-qualification-test-v1',
+        'status','EXACT_REVIEW_AND_AUTHORITY_PREFLIGHT_PASSED',
+        'review_receipt_sha256',diagnostic_test.test_scope->>'review_receipt_sha256',
+        'same_original_selected',true,'historical_repair_proof_inherited',false,
+        'wrong_original_rejected',true,'wrong_review_receipt_rejected',true,
+        'frozen_ci_red_verified',false,'root_cause_verified',false,
+        'ci_provider_dispatch_authorized',false,'installation_authorized',false,'business_execution_authorized',false,
+        'production_changed',false,'original_job_completed',false)) end as snapshot
     from categorized d
     -- Chat supplies only a new independently read saved-intent receipt. Its
     -- text does not supply a review result, a warrant or the source identity.
@@ -837,6 +848,25 @@ begin
       and r.independent_verdict->>'investigation_worker_run_id'<>run.run_id::text
      order by r.completed_at desc limit 1
     ) reviewed on true
+    left join lateral (
+     -- Execute existing scope validation against the exact reviewed source
+     -- and two negative controls. These are read-only qualification tests,
+     -- not independently executed case-specific frozen CI or a repair.
+     select candidate.test_scope from (
+      select reality_internal.read_qualified_diagnostic_test_scope_v1(d.shift_id,d.parent_original_work_id,
+       reviewed.review_input->>'review_receipt_sha256') test_scope
+      where reviewed.review_input->>'status'='SOURCE_MATCHED_NEEDS_FROZEN_TEST'
+     ) candidate
+     where candidate.test_scope->>'owner_id'=d.owner_id::text
+      and candidate.test_scope->>'source_ref'=d.source_ref
+      and candidate.test_scope->>'original_work_id'=d.parent_original_work_id
+      and candidate.test_scope->>'review_receipt_sha256'=reviewed.review_input->>'review_receipt_sha256'
+      and reality_internal.read_qualified_diagnostic_test_scope_v1(d.shift_id,
+       'work:'||case when d.parent_original_work_id='work:'||repeat('0',32) then repeat('1',32) else repeat('0',32) end,
+       reviewed.review_input->>'review_receipt_sha256') is null
+      and reality_internal.read_qualified_diagnostic_test_scope_v1(d.shift_id,d.parent_original_work_id,
+       'sha256:'||case when reviewed.review_input->>'review_receipt_sha256'='sha256:'||repeat('0',64) then repeat('1',64) else repeat('0',64) end) is null
+    ) diagnostic_test on true
   ), signed as (
     select a.*, 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
       pg_catalog.convert_to(a.snapshot::text,'UTF8')),'hex') receipt_hash
@@ -2594,4 +2624,297 @@ begin
  get diagnostics diagnostic_inserted=row_count;
  return inserted+diagnostic_inserted;
 end $function$;
+-- Resolve ONLY the independently reviewed, still-open diagnostic's exact
+-- original and source. The existing standing grant permits diagnostic
+-- preparation/read-only technical checks, not CI publication, code
+-- installation, a new attempt on the original, or business admission.
+CREATE OR REPLACE FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(
+ p_shift_id uuid,p_original_work_id text DEFAULT NULL,p_review_receipt_sha256 text DEFAULT NULL)
+RETURNS jsonb LANGUAGE sql SET search_path='' AS $diagnostic_test_scope$
+ WITH eligible AS MATERIALIZED (
+ SELECT pg_catalog.jsonb_build_object(
+  'schema','reality-qualified-diagnostic-test-scope-v1',
+  'status','EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED',
+  'owner_id',r.owner_id,'shift_id',r.shift_id,'original_work_id',r.original_work_id,'source_ref',r.source_ref,
+  'maintenance_id',m.incident_id,'source_head_sha',r.frozen_source_head_sha,
+  'source_proof_sha256',d.source_evidence->>'source_proof_sha256',
+  'continuity_root_id',d.source_evidence->>'continuity_root_id',
+  'continuity_head_sha256',ev.continuity_head_sha256,'continuity_revision',ev.continuity_revision,
+  'review_receipt_sha256',r.receipt_sha256,'investigation_receipt_sha256',r.investigation_receipt_sha256,
+  'review_worker_run_id',r.worker_run_id,'diagnostic_evidence_sha256',i.evidence_sha256,
+  'grant_receipt_sha256',gr.g->>'grant_receipt_sha256','authority_basis','STANDING_DIAGNOSTIC_MAINTENANCE_GRANT',
+  'registered_existing_capability','RUN_CASE_SPECIFIC_INDEPENDENT_MAINTENANCE_CI_RED',
+  'test_preparation_authorized',true,'local_read_only_test_authorized',true,
+  'ci_provider_dispatch_authorized',false,'external_publication_authorized',false,
+  'execution_authorized',false,'installation_authorized',false,'business_execution_authorized',false,
+  'original_job_completed',false,'production_changed',false,'replay_authorized',false,
+  'root_cause_verified',false,'frozen_red_verified',false,'read_only',true,
+  'next_action','QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',
+  'unresolved_proof_gates',d.source_evidence->'unresolved_proof_gates') AS value
+ FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+ JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.incident_id=m.incident_id
+  AND i.owner_id=m.owner_id AND i.shift_id=m.origin_shift_id
+  AND i.investigation_receipt_sha256=m.investigation_receipt_sha256
+ JOIN reality_internal.shift_continuity_independent_reviews_v1 r ON r.incident_id=i.incident_id
+  AND r.owner_id=i.owner_id AND r.shift_id=i.shift_id AND r.original_work_id=m.original_customer_work_id
+  AND r.source_ref=m.source_ref AND r.receipt_sha256=m.independent_review_receipt_sha256
+  AND r.investigation_receipt_sha256=i.investigation_receipt_sha256 AND r.reviewer=i.independent_reviewer
+  AND r.status='SOURCE_MATCHED_NEEDS_FROZEN_TEST' AND r.source_head_sha=r.frozen_source_head_sha
+ JOIN reality_internal.final_loop_resume_events_v1 ev ON ev.event_id=r.review_event_id
+  AND ev.owner_id=r.owner_id AND ev.shift_id=r.shift_id AND ev.original_work_id=r.original_work_id
+  AND ev.source_ref=r.source_ref AND ev.continuity_head_sha256=r.continuity_head_sha256
+  AND ev.state='SHADOW_OBSERVED' AND ev.signal_kind='VERIFIED_INVESTIGATION_REVIEW'
+  AND ev.source_receipt_sha256=r.investigation_receipt_sha256 AND ev.previous_receipt_sha256=i.evidence_sha256
+  AND ev.governed_wake_worker_run_id=r.worker_run_id
+ JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=r.worker_run_id
+  AND run.status='COMPLETED' AND run.worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION'
+  AND run.finished_at>=r.completed_at
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=run.run_id
+  AND wake.owner_id=r.owner_id AND wake.shift_id=r.shift_id AND wake.release_claim_id=ev.release_continuation_claim_id
+  AND wake.operating_lane='NORMAL_SIGNED_SHIFT'
+  AND 'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'=any(wake.registered_capabilities)
+ JOIN reality_internal.governed_worker_release_approvals_v1 rel ON rel.claim_id=wake.release_claim_id
+  AND rel.owner_id=r.owner_id AND rel.shift_id=r.shift_id AND rel.release_sha=wake.running_release_sha
+  AND rel.state='CLAIMED_ONCE' AND rel.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+  AND rel.provider_alias_observed_at>=rel.claimed_at AND rel.provider_alias_observed_at<=run.started_at
+  AND rel.provider_alias_observed_deployment_id=rel.runtime_scope->>'target_deployment_id'
+  AND rel.runtime_scope @> '{"diagnostic_only":true,"diagnostic_review_continuation_v1":true,"child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
+  AND rel.runtime_scope->>'diagnostic_incident_id'=i.incident_id::text
+  AND rel.runtime_scope->>'diagnostic_evidence_sha256'=i.evidence_sha256
+  AND rel.runtime_scope->>'original_work_id'=r.original_work_id AND rel.runtime_scope->>'source_ref'=r.source_ref
+ JOIN reality_internal.read_qualifier_architecture_recovery_demand_v1(p_shift_id) d
+  ON d.owner_id=r.owner_id AND d.shift_id=r.shift_id AND d.evidence_key=i.evidence_key
+  AND d.source_evidence->>'original_work_id'=r.original_work_id AND d.source_evidence->>'source_ref'=r.source_ref
+  AND d.source_evidence->>'source_head_sha'=r.frozen_source_head_sha
+  AND d.source_evidence->>'continuity_head_sha256'=ev.continuity_head_sha256
+  AND d.source_evidence->>'continuity_revision'=ev.continuity_revision::text
+ JOIN reality_internal.governed_employee_shifts_v1 s ON s.shift_id=r.shift_id AND s.owner_id=r.owner_id
+  AND s.closed_at IS NULL AND s.authorized_at IS NOT NULL
+  AND s.planned_start_at<=clock_timestamp() AND s.planned_end_at>clock_timestamp()
+ JOIN reality_internal.governed_employee_completion_warrants_v1 w ON w.shift_id=s.shift_id AND w.owner_id=s.owner_id
+  AND w.plan_fingerprint=s.plan_fingerprint AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+ CROSS JOIN LATERAL (SELECT w.benchmark_activation_delegation_history->-1 AS g) gr
+ WHERE current_user IN ('postgres','service_role') AND r.shift_id=p_shift_id
+  AND (p_original_work_id IS NULL OR r.original_work_id=p_original_work_id)
+  AND (p_review_receipt_sha256 IS NULL OR r.receipt_sha256=p_review_receipt_sha256)
+  AND m.maintenance_kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED' AND m.original_customer_work_id=r.original_work_id
+  AND m.phase IN ('BLOCKED_NEEDS_OWNER_AUTHORITY','OPEN_NEEDS_FROZEN_SOURCE_REPRODUCTION')
+  AND m.independent_frozen_test_receipt_sha256 IS NULL AND m.exact_install_approval_receipt_sha256 IS NULL
+  AND m.repaired_capability_receipt_sha256 IS NULL AND m.original_job_completed=false AND m.production_changed=false
+  AND m.installation_authorized_by_discovery=false AND m.external_action_authorized_by_discovery=false
+  AND i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+  AND i.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
+  AND i.source_evidence->>'schema'='reality-qualifier-architecture-blocker-v1'
+  AND i.assigned_function_id<>i.reviewer_function_id
+  AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
+  AND r.independent_verdict @> '{"evidence_kind":"QUALIFIER_ARCHITECTURE_DIAGNOSTIC","root_cause_verified":false,"execution_authorized":false,"installation_authorized":false,"original_job_completed":false,"production_changed":false,"replay_authorized":false}'::jsonb
+  AND r.independent_verdict->>'review_worker_run_id'=run.run_id::text
+  AND r.independent_verdict->>'investigation_worker_run_id'<>run.run_id::text
+  AND r.receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(r.independent_verdict::text,'UTF8')),'hex')
+  AND gr.g @> pg_catalog.jsonb_build_object('state','ACTIVE','scope','DIAGNOSTIC_BENCHMARK_ACTIVATION_ONLY',
+   'owner_id',r.owner_id,'shift_id',r.shift_id,'plan_fingerprint',w.plan_fingerprint,
+   'source_ref',r.source_ref,'original_work_id',r.original_work_id,
+   'production_permitted',false,'installation_permitted',false,'business_execution_permitted',false)
+  AND (gr.g->>'expires_at')::timestamptz>clock_timestamp()
+  AND gr.g->>'grant_receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((gr.g-'grant_receipt_sha256')::text,'UTF8')),'hex')
+  AND gr.g->>'source_scope_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(w.source_scope::text,'UTF8')),'hex')
+  AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) z WHERE z->>'source_ref'=r.source_ref)
+  AND EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 consent
+   WHERE consent.request_id::text=gr.g->>'consent_request_id' AND consent.owner_id=r.owner_id
+    AND consent.shift_id=r.shift_id AND consent.proposal_fingerprint=gr.g->>'consent_proposal_fingerprint'
+    AND rel.prepared_at>=consent.prepared_at)
+ )
+ SELECT CASE WHEN count(*)=1 THEN (pg_catalog.jsonb_agg(value)->0) ELSE NULL END FROM eligible;
+$diagnostic_test_scope$;
+REVOKE ALL ON FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_read_same_original_postmaintenance_gate_v1(p_shift_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE v record; v_receipt record; v_warrant record;
+ v_review record; v_staged record; v_epoch record; v_diagnostic_test_scope jsonb;
+BEGIN
+ IF current_user<>'service_role' OR p_shift_id IS NULL
+ THEN RAISE EXCEPTION 'SAME_ORIGINAL_GATE_SERVICE_REQUIRED'; END IF;
+ -- Resolve the exact reviewed diagnostic before the legacy shift-wide
+ -- projection. Never select the oldest settled original or inherit its RED.
+ v_diagnostic_test_scope:=reality_internal.read_qualified_diagnostic_test_scope_v1(p_shift_id,NULL,NULL);
+ IF v_diagnostic_test_scope IS NOT NULL THEN
+  RETURN v_diagnostic_test_scope||pg_catalog.jsonb_build_object(
+   'status','EXISTING_ORIGINAL_QUALIFIED_DIAGNOSTIC_TEST_PREPARATION',
+   'phase','BLOCKED','warrant_mode','UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',
+   'new_job_created',false,'independent_final_receipt_verified',false,
+   'case_specific_maintenance_ci_red_attested',false,
+   'canonical_owner_business_original_missing',true);
+ END IF;
+ SELECT s.shift_id,s.owner_id,s.status,
+  o.original_work_id,o.source_ref,o.phase,o.attempts,
+  o.model_response_id,o.provider_comment_id
+ INTO v
+ FROM reality_internal.governed_employee_shifts_v1 s
+ JOIN reality_internal.riley_pr_review_originals_v1 o
+  ON o.shift_id=s.shift_id AND o.owner_id=s.owner_id
+ WHERE s.shift_id=p_shift_id ORDER BY o.created_at LIMIT 1;
+ IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object(
+   'status','NO_EXISTING_SAME_ORIGINAL_FOR_SHIFT',
+   'original_job_completed',false,'independent_final_receipt_verified',false,
+   'new_job_created',false,'installation_authorized',false); END IF;
+ SELECT w.mode,w.state,w.source_scope INTO v_warrant
+ FROM reality_internal.governed_employee_completion_warrants_v1 w
+ WHERE w.shift_id=p_shift_id AND w.owner_id=v.owner_id LIMIT 1;
+ SELECT f.receipt_id,f.original_work_id,f.outcome,f.final_evidence_sha256
+ INTO v_receipt
+ FROM reality_internal.governed_original_independent_final_receipts_v1 f
+ WHERE f.shift_id=p_shift_id AND f.owner_id=v.owner_id
+  AND f.original_work_id=v.original_work_id
+  AND f.source_ref=v.source_ref
+ ORDER BY f.recorded_at DESC LIMIT 1;
+ SELECT x.maintenance_id,x.staging_receipt_sha256
+ INTO v_staged
+ FROM reality_internal.owner_maintenance_external_regression_evidence_v1 x
+ WHERE x.shift_id=p_shift_id AND x.owner_id=v.owner_id
+  AND x.source_ref=v.source_ref LIMIT 1;
+ SELECT r.maintenance_id,r.final_receipt_sha256,r.evidence_verdict
+ INTO v_review
+ FROM reality_internal.owner_maintenance_external_regression_signed_reviews_v1 r
+ WHERE r.shift_id=p_shift_id AND r.owner_id=v.owner_id
+  AND r.source_ref=v.source_ref LIMIT 1;
+ SELECT e.epoch_status,e.receipt_sha256,e.maintenance_id
+ INTO v_epoch
+ FROM reality_internal.signed_maintenance_ci_source_epochs_v1 e
+ JOIN reality_internal.owner_internal_maintenance_jobs_v1 m
+  ON m.incident_id=e.maintenance_id AND m.owner_id=e.owner_id
+  AND m.source_ref=e.source_ref
+ WHERE e.shift_id=p_shift_id AND e.owner_id=v.owner_id
+  AND e.source_ref=v.source_ref
+ ORDER BY e.recorded_at DESC LIMIT 1;
+ RETURN pg_catalog.jsonb_build_object(
+ 'status',CASE
+  WHEN v_receipt.outcome='SUCCEEDED' AND
+   v_receipt.final_evidence_sha256~'^sha256:[a-f0-9]{64}$'
+   THEN 'EXISTING_ORIGINAL_HAS_INDEPENDENT_FINAL_RECEIPT'
+  WHEN v_warrant.state='ACTIVE' AND EXISTS (
+   SELECT 1 FROM pg_catalog.jsonb_array_elements(
+    CASE WHEN pg_catalog.jsonb_typeof(v_warrant.source_scope)='array'
+     THEN v_warrant.source_scope ELSE '[]'::jsonb END
+   ) AS scope(entry)
+   JOIN reality_internal.owner_internal_maintenance_jobs_v1 m
+    ON m.owner_id=v.owner_id AND m.source_ref=v.source_ref
+    AND m.incident_id::text=scope.entry->>'maintenance_id'
+   WHERE scope.entry->>'source_ref'=v.source_ref
+    AND scope.entry->>'origin_shift_id'=m.origin_shift_id::text
+    AND scope.entry->>'independent_review_receipt_sha256'=m.independent_review_receipt_sha256
+    AND m.original_job_completed IS FALSE
+    AND m.production_changed IS FALSE
+    AND v_warrant.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+  ) THEN 'EXISTING_ORIGINAL_AUTHORIZED_INTERNAL_MAINTENANCE'
+  WHEN v_warrant.mode<>'UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS' OR
+   v_warrant.state<>'ACTIVE' OR v_warrant.mode IS NULL
+   THEN 'EXISTING_ORIGINAL_NOT_AUTHORIZED_BY_MAINTENANCE_SHIFT'
+  WHEN v.phase='BLOCKED'
+   THEN 'EXISTING_ORIGINAL_BLOCKED_REQUALIFICATION_REQUIRED'
+  ELSE 'EXISTING_ORIGINAL_GOVERNED_EXECUTION_REQUIRES_FRESH_ACCEPTANCE'
+ END,
+ 'shift_id',v.shift_id,'owner_id',v.owner_id,
+ 'original_work_id',v.original_work_id,'source_ref',v.source_ref,
+ 'phase',v.phase,'attempts',v.attempts,'warrant_mode',v_warrant.mode,
+ 'existing_maintenance_id',v_staged.maintenance_id,
+ 'staged_external_evidence_sha256',v_staged.staging_receipt_sha256,
+ 'signed_external_review_receipt_sha256',v_review.final_receipt_sha256,
+ 'canonical_owner_business_original_missing',
+ EXISTS (
+  SELECT 1 FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+  WHERE m.owner_id=v.owner_id AND m.claimed_shift_id=p_shift_id
+   AND m.source_ref=v.source_ref
+   AND m.maintenance_kind='EMPLOYEE_QUALIFICATION_HANDOFF_STALLED'
+   AND m.original_customer_work_id IS NULL
+   AND m.independent_review_status='NO_ORIGINAL_ADMISSION_CONFIRMED'
+   AND NOT EXISTS (
+    SELECT 1 FROM reality_internal.governed_employee_original_claims_v1 c
+    WHERE c.owner_id=m.owner_id AND c.source_ref=m.source_ref
+     AND c.shift_id IN(m.origin_shift_id,p_shift_id))
+ ),
+ 'case_specific_maintenance_ci_red_attested',
+ coalesce((select count(*)>0
+ from reality_internal.owner_maintenance_independent_case_ci_v1 proof
+ join reality_internal.owner_internal_maintenance_jobs_v1 m
+  on m.incident_id=proof.maintenance_id
+  and m.owner_id=proof.owner_id and m.source_ref=proof.source_ref
+  and m.independent_frozen_test_receipt_sha256=proof.case_specific_ci_receipt_sha256
+ where proof.shift_id=p_shift_id and proof.owner_id=v.owner_id
+  and proof.source_ref=v.source_ref),false),
+ 'scoped_maintenance_case_ci_receipts',
+ coalesce((
+  select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+   'maintenance_id',proof.maintenance_id,
+   'source_ref',proof.source_ref,
+   'github_run_id',proof.github_run_id,
+   'case_specific_ci_receipt_sha256',proof.case_specific_ci_receipt_sha256,
+   'frozen_source_red_verified',true,
+   'corrected_code_green_verified',true,
+   'repair_installed',false,
+   'original_job_completed',false
+  ) order by proof.maintenance_id)
+  from reality_internal.owner_maintenance_independent_case_ci_v1 proof
+  join reality_internal.owner_internal_maintenance_jobs_v1 m
+   on m.incident_id=proof.maintenance_id and m.owner_id=proof.owner_id
+   and m.source_ref=proof.source_ref and m.claimed_shift_id=p_shift_id
+   and m.independent_frozen_test_receipt_sha256=proof.case_specific_ci_receipt_sha256
+  where proof.owner_id=v.owner_id and proof.shift_id=p_shift_id
+   and v_warrant.state='ACTIVE'
+   and exists(select 1 from pg_catalog.jsonb_array_elements(
+    case when pg_catalog.jsonb_typeof(v_warrant.source_scope)='array'
+    then v_warrant.source_scope else '[]'::jsonb end) scope(entry)
+    where scope.entry->>'maintenance_id'=proof.maintenance_id::text
+     and scope.entry->>'source_ref'=proof.source_ref)
+ ),'[]'::jsonb),
+ 'maintenance_source_epoch_status',v_epoch.epoch_status,
+ 'maintenance_source_epoch_receipt_sha256',v_epoch.receipt_sha256,
+ 'next_action',CASE
+  WHEN v_epoch.epoch_status='SOURCE_EPOCH_CHANGED_REQUALIFICATION_REQUIRED'
+   THEN 'REQUALIFY_CHANGED_MAINTENANCE_SOURCE_BEFORE_CI'
+  WHEN v_epoch.epoch_status='SOURCE_EPOCH_ATTESTED_EXECUTABLE_RED_REQUIRED'
+   AND EXISTS (
+    SELECT 1 FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+    JOIN pg_catalog.jsonb_array_elements(
+     CASE WHEN pg_catalog.jsonb_typeof(v_warrant.source_scope)='array'
+      THEN v_warrant.source_scope ELSE '[]'::jsonb END
+    ) scope(entry)
+     ON scope.entry->>'maintenance_id'=m.incident_id::text
+     AND scope.entry->>'source_ref'=m.source_ref
+     AND scope.entry->>'origin_shift_id'=m.origin_shift_id::text
+     AND scope.entry->>'independent_review_receipt_sha256'=m.independent_review_receipt_sha256
+    WHERE m.owner_id=v.owner_id AND m.claimed_shift_id=p_shift_id
+     AND m.source_ref=v.source_ref
+     AND m.maintenance_kind='EMPLOYEE_QUALIFICATION_HANDOFF_STALLED'
+     AND m.independent_review_status='NO_ORIGINAL_ADMISSION_CONFIRMED'
+     AND m.original_customer_work_id IS NULL
+     AND m.independent_frozen_test_receipt_sha256 IS NULL
+     AND m.original_job_completed=false AND m.production_changed=false
+     AND NOT EXISTS (
+      SELECT 1 FROM reality_internal.governed_employee_original_claims_v1 c
+      WHERE c.owner_id=m.owner_id
+       AND c.source_ref=m.source_ref
+       AND c.shift_id IN(m.origin_shift_id,p_shift_id))
+   )
+   THEN 'VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI'
+  WHEN v_epoch.epoch_status='SOURCE_EPOCH_ATTESTED_EXECUTABLE_RED_REQUIRED'
+   THEN 'RUN_CASE_SPECIFIC_INDEPENDENT_MAINTENANCE_CI_RED'
+  WHEN v_review.final_receipt_sha256 IS NOT NULL THEN
+  'CASE_SPECIFIC_CI_RED_AND_EXACT_ORIGINAL_EXECUTION_AUTHORITY_REQUIRED'
+  WHEN v_staged.staging_receipt_sha256 IS NOT NULL THEN
+  'SIGNED_INDEPENDENT_GITHUB_REVIEW_AND_ORIGINAL_AUTHORITY_REQUIRED'
+  ELSE 'ORIGINAL_GOVERNANCE_AND_SOURCE_QUALIFICATION_REQUIRED' END,
+ 'independent_final_receipt_id',v_receipt.receipt_id,
+ 'independent_final_receipt_verified',
+  coalesce(v_receipt.outcome='SUCCEEDED' AND
+   v_receipt.final_evidence_sha256~'^sha256:[a-f0-9]{64}$',false),
+ 'original_job_completed',coalesce(v_receipt.outcome='SUCCEEDED' AND
+   v_receipt.final_evidence_sha256~'^sha256:[a-f0-9]{64}$',false),
+ 'new_job_created',false,'installation_authorized',false,
+ 'production_changed',false,'read_only',true);
+END $function$;
 COMMIT;
