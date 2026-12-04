@@ -8,7 +8,7 @@ CREATE SCHEMA reality_internal; CREATE SCHEMA vault; CREATE SCHEMA net; CREATE S
 DO $fixture$BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon;END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated;END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role;END IF;END$fixture$;
 CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,state text,mode text,plan_fingerprint text,source_scope jsonb,benchmark_activation_delegation_history jsonb);
 CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,closed_at timestamptz,authorized_at timestamptz,planned_start_at timestamptz,planned_end_at timestamptz);
-CREATE TABLE reality_internal.governed_worker_release_approvals_v1(request_id uuid primary key,owner_id uuid,shift_id uuid,state text,expires_at timestamptz,approval_receipt_sha256 text,claim_id uuid,capability_key text,runtime_scope jsonb,release_sha text,release_ref text,scheduled_alias text,provider_release_proof_sha256 text,independent_isolation_proof_sha256 text,proposal_fingerprint text,provider_alias_observed_at timestamptz,prepared_at timestamptz DEFAULT clock_timestamp(),previous_release_sha text,previous_release_ref text);
+CREATE TABLE reality_internal.governed_worker_release_approvals_v1(request_id uuid primary key,owner_id uuid,shift_id uuid,state text,expires_at timestamptz,approval_receipt_sha256 text,claim_id uuid,capability_key text,runtime_scope jsonb,release_sha text,release_ref text,scheduled_alias text,provider_release_proof_sha256 text,independent_isolation_proof_sha256 text,proposal_fingerprint text,provider_alias_observed_at timestamptz,prepared_at timestamptz DEFAULT clock_timestamp(),previous_release_sha text,previous_release_ref text,provider_alias_observed_deployment_id text,claimed_at timestamptz);
 CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(owner_id uuid,source_ref text,intake_family text,reconciliation_receipt_sha256 text,reconciliation_next_action text,reconciliation_snapshot jsonb,reconciliation_checked_at timestamptz);
 CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(owner_id uuid,shift_id uuid,incident_id uuid DEFAULT gen_random_uuid(),evidence_sha256 text,phase text DEFAULT 'DETECTED',kind text,evidence_key text,error_summary text,source_evidence jsonb,UNIQUE(owner_id,shift_id,kind,evidence_key));
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(worker_key text,lease_expires_at timestamptz,released_at timestamptz);
@@ -33,6 +33,11 @@ CREATE FUNCTION reality_internal.benchmark_activation_grant_current_v1(p_owner u
  WHERE owner_id=p_owner AND shift_id=p_shift AND state='ACTIVE' AND benchmark_activation_delegation_history->-1->>'state'='ACTIVE'
  AND benchmark_activation_delegation_history->-1->>'source_ref'=p_scope->>'source_ref'
  AND benchmark_activation_delegation_history->-1->>'original_work_id'=p_scope->>'original_work_id' $g$;
+CREATE FUNCTION reality_internal.read_final_loop_verified_investigation_v1(uuid,uuid,text,text,text,bigint)
+ RETURNS jsonb LANGUAGE sql AS $f$ SELECT NULL::jsonb $f$;
+CREATE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(uuid)
+ RETURNS jsonb LANGUAGE sql AS $f$ SELECT NULL::jsonb $f$;
+CREATE TABLE reality_internal.shift_continuity_independent_reviews_v1(incident_id uuid);
 GRANT USAGE ON SCHEMA reality_internal,net,extensions TO service_role;
 GRANT SELECT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 GRANT SELECT ON net._http_response,public.fixture_network_calls TO service_role;
@@ -186,6 +191,14 @@ DO $fixture$DECLARE q jsonb;BEGIN
  THEN RAISE EXCEPTION 'GENERAL_PROVIDER_QUALIFICATION_INVALID %',q;END IF;
  IF (SELECT count(*) FROM public.fixture_network_calls)<>4 THEN RAISE EXCEPTION 'RECOVERY_TRIGGER_REPLAYED_PROVIDER';END IF;
 END$fixture$;
+-- A preparation request cannot be authenticated against an unclaimed or
+-- unrelated release, regardless of a valid-looking signature.
+SET ROLE service_role;
+DO $fixture$DECLARE q jsonb;BEGIN
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),'PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR',floor(extract(epoch FROM clock_timestamp()))::bigint,repeat('a',64),repeat('c',40),'dpl_successor456');
+ IF q->>'status' IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'UNCLAIMED_PREPARATION_AUTHENTICATED';END IF;
+END$fixture$;
+RESET ROLE;
 SELECT public.reality_owner_delegate_benchmark_activation_v1(fid(2),fid(4),h('3'),'REVOKE_DIAGNOSTIC_BENCHMARK_ACTIVATION');
 UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
 DO $fixture$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>4 OR (SELECT benchmark_activation_delegation_history->-1->>'state' FROM reality_internal.governed_employee_completion_warrants_v1)<>'REVOKED' THEN RAISE EXCEPTION 'REVOKED_GRANT_DISPATCHED';END IF;END$fixture$;
