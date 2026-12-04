@@ -92,23 +92,52 @@ DO $fixture$DECLARE q jsonb;BEGIN
  OR q->>'incident_id' IS NULL OR q->>'receipt_sha256'!~'^sha256:[a-f0-9]{64}$' THEN RAISE EXCEPTION 'QUALIFICATION_RECEIPT_UNVERIFIED %',q;END IF;
  IF EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4) AND (activation_dispatch->>'state'<>'QUEUED' OR claim_id IS NOT NULL OR provider_alias_observed_at IS NOT NULL)) THEN RAISE EXCEPTION 'FENCE_CHANGED_BY_DIAGNOSIS';END IF;
 END$fixture$;
+-- A fully authenticated recovery can fail at its next independent proof.
+-- The return must be consumed, retained and never replayed. A distinct fresh
+-- qualified preview can continue that same diagnostic obligation.
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=now()-interval '1 second',
+ activation_dispatch=activation_dispatch||jsonb_build_object('recovery_target',
+ jsonb_build_object('benchmark_only',true,'independent_ci_verified',true,'ready_preview_verified',true,
+ 'host','reality-first-recovery-maloney2323-5310s-projects.vercel.app','deployment_id','dpl_firstrecovery123',
+ 'commit',repeat('c',40),'branch','fix/example','verified_at',clock_timestamp())) WHERE request_id=fid(4);
+DO $fixture$BEGIN
+ IF reality_internal.notify_qualified_benchmark_recovery_v1()<>1 THEN RAISE EXCEPTION 'FIRST_RECOVERY_NOT_DISPATCHED';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls WHERE url LIKE '%reality-first-recovery-%';
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(4),h('3'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('c',40),'dpl_firstrecovery123');
+ IF q->>'status'<>'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED' THEN RAISE EXCEPTION 'FIRST_RECOVERY_AUTH_FAILED %',q;END IF;
+END$fixture$;
+RESET ROLE;
+INSERT INTO net._http_response VALUES(124,409,false,null,clock_timestamp(),
+ '{"status":"GOVERNED_RELEASE_INDEPENDENT_QUALIFICATION_BLOCKED","qualification_status":"EXISTING_GOVERNED_BROKER_READBACK_BLOCKED","release_switch_attempted":false,"owner_approval_granted_by_controller":false,"original_job_completed":false,"production_changed":false,"new_shift_started":false}');
+DO $fixture$BEGIN
+ IF reality_internal.notify_qualified_benchmark_recovery_v1()<>0 OR (SELECT count(*) FROM public.fixture_network_calls)<>2
+ THEN RAISE EXCEPTION 'FAILED_RECOVERY_REPLAYED';END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4)
+ AND activation_dispatch->'recovery_transport'->'return_observation'->>'status'='QUALIFICATION_REJECTED_BEFORE_RELEASE_EFFECT'
+ AND activation_dispatch->'recovery_transport'->'return_observation'->>'next_governed_action'='REQUALIFY_CORRECTED_EXISTING_PROVIDER_PATH')
+ THEN RAISE EXCEPTION 'NEXT_PROOF_FAILURE_NOT_RETURNED';END IF;
+END$fixture$;
 -- Only a qualified immutable preview can be selected to receive recovery.
 -- This pin is an isolated fixture of the separately verified deployment read.
 UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=now()-interval '1 second',
  activation_dispatch=activation_dispatch||jsonb_build_object('recovery_target',
  jsonb_build_object('benchmark_only',true,'independent_ci_verified',true,'ready_preview_verified',true,
  'host','reality-successor-maloney2323-5310s-projects.vercel.app','deployment_id','dpl_successor123',
- 'commit',repeat('b',40),'branch','fix/example')) WHERE request_id=fid(4);
+ 'commit',repeat('b',40),'branch','fix/example','verified_at',clock_timestamp())) WHERE request_id=fid(4);
 DO $fixture$BEGIN
  IF reality_internal.notify_qualified_benchmark_recovery_v1()<>1 OR reality_internal.notify_qualified_benchmark_recovery_v1()<>0
  THEN RAISE EXCEPTION 'RECOVERY_NOT_QUEUED_EXACTLY_ONCE';END IF;
- IF (SELECT count(*) FROM public.fixture_network_calls)<>2 THEN RAISE EXCEPTION 'RECOVERY_DELIVERY_MISSING';END IF;
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>3 THEN RAISE EXCEPTION 'RECOVERY_DELIVERY_MISSING';END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4) AND jsonb_array_length(activation_dispatch->'recovery_transport_history')=1 AND activation_dispatch->'recovery_transport_history'->0->'return_observation'->>'status'='QUALIFICATION_REJECTED_BEFORE_RELEASE_EFFECT') THEN RAISE EXCEPTION 'PRIOR_RETURN_NOT_PRESERVED';END IF;
  IF (SELECT activation_dispatch->>'state' FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4))<>'QUEUED'
  THEN RAISE EXCEPTION 'RECOVERY_CLEARED_FENCE_BEFORE_PROOF';END IF;
 END$fixture$;
 SET ROLE service_role;
 DO $fixture$DECLARE b jsonb; q jsonb; observed jsonb;BEGIN
- SELECT body INTO b FROM public.fixture_network_calls WHERE body->>'intent'='RECOVER_REJECTED_DIAGNOSTIC_RELEASE';
+ SELECT body INTO b FROM public.fixture_network_calls WHERE body->>'intent'='RECOVER_REJECTED_DIAGNOSTIC_RELEASE' AND body->>'signature'<> (SELECT body->>'signature' FROM public.fixture_network_calls WHERE url LIKE '%reality-first-recovery-%');
  q:=public.reality_authenticate_benchmark_release_transport_v1(fid(4),h('3'),b->>'intent',(b->>'issued_at')::bigint,repeat('0',64),repeat('b',40),'dpl_successor123');
  IF q->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'FORGED_TRANSPORT_ACCEPTED';END IF;
  q:=public.reality_authenticate_benchmark_release_transport_v1(fid(4),h('3'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('b',40),'dpl_other12345');
@@ -136,7 +165,7 @@ END$fixture$;
 -- The existing event consumes the distinct fresh packet, never the rejected one.
 UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
 DO $fixture$BEGIN
- IF (SELECT count(*) FROM public.fixture_network_calls)<>3 OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6) AND activation_dispatch->>'state'='QUEUED')
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>4 OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6) AND activation_dispatch->>'state'='QUEUED')
  THEN RAISE EXCEPTION 'DISTINCT_SUCCESSOR_NOT_QUEUED';END IF;
 END$fixture$;
 SET ROLE service_role;
@@ -148,18 +177,18 @@ DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
 END$fixture$;
 RESET ROLE;
 -- An unrelated provider failure remains uncertain and cannot release a fence.
-INSERT INTO net._http_response VALUES(125,503,false,null,clock_timestamp(),'upstream unavailable');
+INSERT INTO net._http_response VALUES(126,503,false,null,clock_timestamp(),'upstream unavailable');
 DO $fixture$DECLARE q jsonb;BEGIN
  IF reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>1 THEN RAISE EXCEPTION 'GENERAL_PROVIDER_RETURN_MISSING';END IF;
  IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>1 THEN RAISE EXCEPTION 'GENERAL_PROVIDER_RECOVERY_MISSING';END IF;
  SELECT activation_dispatch->'recovery_qualification' INTO q FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
  IF NOT coalesce(q @> '{"classification":"PROVIDER_UNAVAILABLE","next_governed_action":"RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY","provider_effect_verified":false,"replay_authorized":false,"execution_authorized":false}'::jsonb,false)
  THEN RAISE EXCEPTION 'GENERAL_PROVIDER_QUALIFICATION_INVALID %',q;END IF;
- IF (SELECT count(*) FROM public.fixture_network_calls)<>3 THEN RAISE EXCEPTION 'RECOVERY_TRIGGER_REPLAYED_PROVIDER';END IF;
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>4 THEN RAISE EXCEPTION 'RECOVERY_TRIGGER_REPLAYED_PROVIDER';END IF;
 END$fixture$;
 SELECT public.reality_owner_delegate_benchmark_activation_v1(fid(2),fid(4),h('3'),'REVOKE_DIAGNOSTIC_BENCHMARK_ACTIVATION');
 UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
-DO $fixture$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>3 OR (SELECT benchmark_activation_delegation_history->-1->>'state' FROM reality_internal.governed_employee_completion_warrants_v1)<>'REVOKED' THEN RAISE EXCEPTION 'REVOKED_GRANT_DISPATCHED';END IF;END$fixture$;
+DO $fixture$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>4 OR (SELECT benchmark_activation_delegation_history->-1->>'state' FROM reality_internal.governed_employee_completion_warrants_v1)<>'REVOKED' THEN RAISE EXCEPTION 'REVOKED_GRANT_DISPATCHED';END IF;END$fixture$;
 `;
 const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks,encoding:'utf8'});
 assert.equal(result.status,0,result.stderr+'\n'+result.stdout);
