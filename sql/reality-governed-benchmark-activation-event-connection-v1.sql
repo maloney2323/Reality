@@ -507,7 +507,7 @@ GRANT EXECUTE ON FUNCTION reality_internal.read_benchmark_diagnostic_review_prep
 -- before the existing exact-packet trigger initiates activation.
 CREATE OR REPLACE FUNCTION reality_internal.notify_benchmark_diagnostic_review_preparation_v1(p_request_id uuid)
 RETURNS bigint LANGUAGE plpgsql SET search_path='' AS $review_prepare_notify$
-DECLARE a record; d jsonb; h text; tok text; bypass text; marker jsonb; history jsonb; hret record; b jsonb; stamp timestamptz:=clock_timestamp(); issued bigint; sig text; req bigint; marker_key text; history_key text; evidence_key text; domain text;
+DECLARE a record; d jsonb; h text; tok text; bypass text; marker jsonb; history jsonb; hret record; b jsonb; stamp timestamptz:=clock_timestamp(); issued bigint; sig text; req bigint; marker_key text; history_key text; evidence_key text; domain text; preauth_timeout boolean:=false; returned jsonb;
 BEGIN
  IF current_user<>'postgres' THEN RETURN NULL;END IF;
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=p_request_id FOR UPDATE SKIP LOCKED;
@@ -534,22 +534,35 @@ BEGIN
  marker:=a.activation_dispatch->marker_key;
  history:=coalesce(a.activation_dispatch->history_key,'[]'::jsonb);
  IF marker IS NOT NULL THEN
-  -- Retry only a distinct bounded, independently recorded pre-effect
-  -- qualification refusal. An unknown or accepted preparation stays fenced.
+  -- A terminal authentication timeout may be reconciled before a fresh
+  -- preparation-only delivery if the locked marker proves no committed auth.
   IF marker->>'state'<>'QUEUED' OR coalesce(marker->>'network_request_id','')!~'^[1-9][0-9]{0,17}$'
    OR marker->>evidence_key IS DISTINCT FROM d->>evidence_key
    OR marker->>'diagnostic_review_receipt_sha256' IS DISTINCT FROM d->>'diagnostic_review_receipt_sha256'
    OR (marker_key IN ('interruption_preparation','diagnostic_retry_preparation') AND (marker->>'preparation_kind' IS DISTINCT FROM d->>'preparation_kind' OR marker->>'diagnostic_incident_id' IS DISTINCT FROM d->>'diagnostic_incident_id' OR marker->>'diagnostic_evidence_sha256' IS DISTINCT FROM d->>'diagnostic_evidence_sha256'))
-   OR marker->>'authenticated_at' IS NULL OR (marker->>'queued_at')::timestamptz>stamp-interval '5 minutes'
+   OR (marker->>'queued_at')::timestamptz>stamp-interval '5 minutes'
    OR pg_catalog.jsonb_typeof(history)<>'array' OR pg_catalog.jsonb_array_length(history)>=2 THEN RETURN NULL;END IF;
   SELECT * INTO hret FROM net._http_response WHERE id=(marker->>'network_request_id')::bigint
-   AND status_code IN (403,409) AND timed_out IS FALSE AND error_msg IS NULL
+   AND status_code IN (403,409,503) AND timed_out IS FALSE AND error_msg IS NULL
    AND created>=(marker->>'queued_at')::timestamptz AND created<=(marker->>'queued_at')::timestamptz+interval '2 minutes';
   IF NOT FOUND THEN RETURN NULL;END IF;
   BEGIN b:=hret.content::jsonb; EXCEPTION WHEN invalid_text_representation THEN RETURN NULL;END;
-  -- Only the exact authenticated preparation-only retry may recover a
-  -- controller's explicit pre-effect authorization rejection. The current
-  -- preparation reader has independently excluded any successor packet.
+  preauth_timeout:=coalesce(hret.status_code=503
+   AND NOT (marker ? 'authenticated_at') AND NOT (marker ? 'target_commit') AND NOT (marker ? 'target_deployment')
+   AND marker->>'issued_at'~'^[0-9]{1,18}$'
+   AND extract(epoch FROM stamp)>(marker->>'issued_at')::bigint+120
+   AND marker->>'grant_receipt_sha256'=d->>'grant_receipt_sha256'
+   AND b @> '{"status":"GOVERNED_RELEASE_CONTROL_INDEPENDENT_READ_OR_CLAIM_FAILED","provider_failure":{"provider":"SUPABASE","operation":"reality_authenticate_benchmark_release_transport_v1","classification":"TIMEOUT","automatic_replay_permitted":false,"effect_reconciliation_required":true},"next_governed_action":"RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY","owner_approval_granted_by_controller":false,"original_job_completed":false,"production_changed":false,"new_shift_started":false}'::jsonb
+   AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 successor
+     WHERE successor.owner_id=a.owner_id AND successor.shift_id=a.shift_id
+      AND successor.scheduled_alias=a.scheduled_alias AND successor.request_id<>a.request_id
+      AND successor.prepared_at>=(marker->>'queued_at')::timestamptz
+      AND successor.runtime_scope->>'original_work_id'=d->>'original_work_id'
+      AND successor.runtime_scope->>'source_ref'=d->>'source_ref'),false);
+  -- The row lock and expired signature fence delayed authentication.
+  -- No effect is inferred and no execution is replayed.
+  IF NOT preauth_timeout THEN
+   IF marker->>'authenticated_at' IS NULL THEN RETURN NULL;END IF;
   IF NOT (
    (hret.status_code=409 AND coalesce(b @> '{"status":"GOVERNED_RELEASE_INDEPENDENT_QUALIFICATION_BLOCKED","release_switch_attempted":false,"owner_approval_granted_by_controller":false,"original_job_completed":false,"production_changed":false,"new_shift_started":false}'::jsonb,false))
    OR (hret.status_code=403 AND marker_key='diagnostic_retry_preparation'
@@ -557,10 +570,20 @@ BEGIN
     AND marker->>'target_deployment'~'^dpl_[A-Za-z0-9_-]{8,75}$'
     AND coalesce(b @> '{"status":"GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED","owner_approval_granted_by_controller":false,"original_job_completed":false,"production_changed":false,"new_shift_started":false}'::jsonb,false))
   ) THEN RETURN NULL;END IF;
-  history:=history||pg_catalog.jsonb_build_array(marker||pg_catalog.jsonb_build_object('return_observation',
-   pg_catalog.jsonb_build_object('http_status',hret.status_code,'observed_at',hret.created,
+  END IF;
+  returned:=pg_catalog.jsonb_build_object('http_status',hret.status_code,'observed_at',hret.created,
     'response_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(hret.content,'UTF8')),'hex'),
-    'qualification_status',b->>'qualification_status','release_switch_attempted',false,'execution_authorized',false)));
+    'qualification_status',b->>'qualification_status','release_switch_attempted',false,'execution_authorized',false);
+  IF preauth_timeout THEN
+   returned:=returned||pg_catalog.jsonb_build_object('schema','reality-preparation-authentication-timeout-reconciliation-v1',
+    'request_id',a.request_id,'previous_network_request_id',(marker->>'network_request_id')::bigint,
+    'previous_issued_at',(marker->>'issued_at')::bigint,'reconciled_at',stamp,
+    'authentication_commit_observed_absent',true,'successor_packet_observed_absent',true,'previous_signature_expired',true,
+    'preparation_only',true,'provider_outcome_verified',false,'replay_authorized',false,
+    'original_job_completed',false,'production_changed',false);
+   returned:=returned||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(returned::text,'UTF8')),'hex'));
+  END IF;
+  history:=history||pg_catalog.jsonb_build_array(marker||pg_catalog.jsonb_build_object('return_observation',returned));
  END IF;
  issued:=floor(extract(epoch FROM stamp))::bigint;
  sig:=pg_catalog.encode(extensions.hmac(pg_catalog.convert_to(pg_catalog.concat_ws('|',domain,
@@ -604,7 +627,8 @@ BEGIN
  IF p_intent='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR' THEN
   SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
   WHERE request_id=p_request_id AND proposal_fingerprint=p_proposal_fingerprint AND state='CLAIMED_ONCE' FOR UPDATE;
-  IF NOT FOUND OR a.release_sha=p_target_commit OR a.runtime_scope->>'target_deployment_id'=p_target_deployment
+  IF NOT FOUND OR abs(extract(epoch FROM pg_catalog.clock_timestamp())-p_issued_at)>120
+   OR a.release_sha=p_target_commit OR a.runtime_scope->>'target_deployment_id'=p_target_deployment
    THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
   d:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(a.request_id);
   marker_key:=CASE d->>'preparation_kind' WHEN 'INTERRUPTED_DIAGNOSTIC_SUCCESSOR' THEN 'interruption_preparation'
@@ -628,7 +652,8 @@ BEGIN
    THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
   msg:=pg_catalog.concat_ws('|',domain,p_intent,a.request_id::text,a.proposal_fingerprint,
    a.release_ref,marker->>'controller_host',d->>evidence_key,d->>'diagnostic_review_receipt_sha256',CASE WHEN marker_key IN ('interruption_preparation','diagnostic_retry_preparation') THEN d->>'diagnostic_incident_id' END,CASE WHEN marker_key IN ('interruption_preparation','diagnostic_retry_preparation') THEN d->>'diagnostic_evidence_sha256' END,p_issued_at::text);
-  IF NOT reality_internal.verify_benchmark_release_transport_v1(msg,p_signature) THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
+  IF abs(extract(epoch FROM pg_catalog.clock_timestamp())-p_issued_at)>120
+   OR NOT reality_internal.verify_benchmark_release_transport_v1(msg,p_signature) THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
   marker:=marker||pg_catalog.jsonb_build_object('authenticated_at',clock_timestamp(),'target_commit',p_target_commit,'target_deployment',p_target_deployment);
   UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object(marker_key,marker) WHERE request_id=a.request_id;
   RETURN pg_catalog.jsonb_build_object('status','EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED','request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,
