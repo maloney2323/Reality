@@ -154,7 +154,7 @@ BEGIN
  detail:=pg_catalog.jsonb_build_object(
   'schema','reality-interrupted-provider-reservation-v1',
   'reason','SIGNED_PROVIDER_WORKER_LEASE_EXPIRED_ACKNOWLEDGEMENT_MISSING',
-  'run_id',run.run_id,'worker_stage',run.worker_stage,'owner_id',p.owner_id,'shift_id',p.shift_id,
+  'run_id',run.run_id,'lease_epoch',run.lease_epoch,'superseding_lease_epoch',run.lease_epoch+1,'worker_outcome','OUTCOME_UNKNOWN','worker_stage',run.worker_stage,'owner_id',p.owner_id,'shift_id',p.shift_id,
   'original_work_id',p.original_work_id,'source_ref',p.source_ref,'packet_id',p.packet_id,
   'lease_claim_id',p_lease_id,'lease_claimed_at',p_claimed_at,'lease_expires_at',p_expires_at,
   'release_claim_id',p.release_claim_id,'release_sha',p.running_release_sha,
@@ -165,10 +165,10 @@ BEGIN
   'prior_attempt_cannot_commit',false,'execution_authorized',false,'replay_authorized',false,
   'new_attempt_authorized',false,'original_job_completed',false,'production_changed',false);
  UPDATE reality_internal.signed_worker_actual_runs_v1
- SET status='FAILED',finished_at=now_at,
+ SET status='FAILED',finished_at=now_at,lease_epoch=lease_epoch+1,
  interrupted_evidence_failure_v1=detail||pg_catalog.jsonb_build_object('receipt_sha256',
   'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(detail::text,'UTF8')),'hex'))
- WHERE run_id=run.run_id AND status='STARTED' AND finished_at IS NULL AND interrupted_evidence_failure_v1 IS NULL;
+ WHERE run_id=run.run_id AND lease_epoch=run.lease_epoch AND status='STARTED' AND finished_at IS NULL AND interrupted_evidence_failure_v1 IS NULL;
  GET DIAGNOSTICS n=ROW_COUNT;
  RETURN n;
 END $$;
