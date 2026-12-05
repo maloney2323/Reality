@@ -341,8 +341,13 @@ END$fixture$;
 -- transport, not the success-review path or alias-switch authority.
 CREATE FUNCTION reality_internal.read_failed_qualifier_diagnostic_retry_v1(p_release_claim uuid)
  RETURNS jsonb LANGUAGE sql AS $f$
- SELECT jsonb_build_object('receipt_sha256',public.h('5'),'remaining_investigation_attempts',2)
- WHERE p_release_claim=public.fid(83)
+ SELECT jsonb_build_object('receipt_sha256',public.h('5'),'remaining_investigation_attempts',2,
+ 'diagnostic_incident_id',a.runtime_scope->>'diagnostic_incident_id','diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256',
+ 'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+ 'continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256','continuity_revision',a.runtime_scope->'continuity_revision',
+ 'last_investigation_failure',jsonb_build_object('failed_at',a.prepared_at),
+ 'diagnostic_only',true,'execution_authorized',false,'replay_authorized',false,'new_attempt_authorized',false,'production_changed',false)
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.claim_id=p_release_claim AND p_release_claim=public.fid(83)
 $f$;
 UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope-'diagnostic_test_preparation_v1'-'diagnostic_review_receipt_sha256'
  WHERE request_id=fid(82);
@@ -391,6 +396,26 @@ DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
  THEN RAISE EXCEPTION 'DISTINCT_DIAGNOSTIC_SUCCESSOR_NOT_AUTHENTICATED %',q;END IF;
 END$fixture$;
 RESET ROLE;
+-- Test the exact failed investigation handoff after signed preparation.
+-- Historical activation fence eligibility was tested above; isolate the
+-- new gate without changing the persisted failed diagnostic receipt.
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=NULL WHERE request_id=fid(80);
+UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET phase='BLOCKED_NEEDS_EVIDENCE' WHERE incident_id=fid(71);
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,proposal_fingerprint,previous_release_sha,previous_release_ref)
+ SELECT fid(84),owner_id,shift_id,'PREPARED',clock_timestamp()+interval '10 minutes',capability_key,
+ runtime_scope||jsonb_build_object('release_sha',repeat('e',40),'target_deployment_id','dpl_retry456',
+ 'rollback_previous_deployment_id','dpl_interrupt123','diagnostic_review_continuation_v1',true,
+ 'activation_controller_host','reality-retry-maloney2323-5310s-projects.vercel.app',
+ 'activation_artifact',runtime_scope->'activation_artifact'||jsonb_build_object('release_sha',repeat('e',40))),
+ repeat('e',40),release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,h('a'),
+ release_sha,release_ref FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(82);
+DO $fixture$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(84)
+  AND activation_dispatch->>'state'='QUEUED' AND state='PREPARED' AND claim_id IS NULL)
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_ACTIVATION_NOT_QUEUED';END IF;
+ IF reality_internal.notify_qualified_benchmark_activation_v1(fid(84))->>'state'<>'NO_CURRENT_UNDISPATCHED_QUALIFIED_PACKET'
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_ACTIVATION_DUPLICATED';END IF;
+END$fixture$;
 ROLLBACK;
 SELECT public.reality_owner_delegate_benchmark_activation_v1(fid(2),fid(4),h('3'),'REVOKE_DIAGNOSTIC_BENCHMARK_ACTIVATION');
 UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
