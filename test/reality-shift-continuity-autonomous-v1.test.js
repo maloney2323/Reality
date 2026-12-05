@@ -927,7 +927,12 @@ test('scheduled architectural blocker reaches existing investigator with origina
   invokeModel:async payload=>{
    modelCalls++;
    const input=JSON.parse(payload.input[1].content[0].text);
-   assert.deepEqual(input.source_evidence,evidence);
+   assert.deepEqual(input.source_evidence,claim.source_evidence);
+   if(claim.source_evidence.blocker_code==='LEASE_EXPIRED_UNSETTLED'){
+    assert.match(payload.input[0].content[0].text,/Lease expiry is not nonexecution/);
+    assert.equal(input.source_evidence.worker_outcome,'OUTCOME_UNKNOWN');
+    assert.equal(input.source_evidence.replay_authorized,false);
+   }
    assert.equal(input.code_changes_not_authorized_by_this_claim,true);
    return {status:'completed',id:'resp_fixture',output_text:JSON.stringify({
     employee_function_id:'repair',reviewer_function_id:'review',
@@ -949,4 +954,25 @@ test('scheduled architectural blocker reaches existing investigator with origina
  }
  await assert.rejects(investigate({...options(base),suspensionEventId:id(29)}),/EXACT_SUSPENSION_INVESTIGATION_SCOPE_UNVERIFIED/);
  assert.equal(modelCalls,1);assert.equal(recordCalls,1);
+ // The canonical SQL demand reader independently admits this variant after
+ // checking the expired run, release wake, incident and event receipts.
+ const interrupted={...evidence,blocker_code:'LEASE_EXPIRED_UNSETTLED',
+  prior_qualified_demand_key:'a'.repeat(64),
+  interrupted_operation_receipt:{run_id:id(60),event_id:id(61),receipt_sha256:hash('8'),
+   release_receipt_sha256:hash('9'),event_causality_sha256:hash('a')},
+  worker_outcome:'OUTCOME_UNKNOWN',provider_outcome_verified:false,provider_nonexecution_verified:false,
+  prior_attempt_cannot_commit:false,new_attempt_authorized:false};
+ const resumed=await investigate(options({...base,source_evidence:interrupted}));
+ assert.equal(resumed.status,'SHIFT_CONTINUITY_INVESTIGATION_RECORDED');
+ assert.equal(resumed.execution_authorized,false);assert.equal(resumed.installation_authorized,false);
+ assert.equal(resumed.original_work_resumed,false);assert.equal(resumed.self_repair_proven,false);
+ for(const delta of [{worker_outcome:'FAILED_NO_EFFECT'},{provider_nonexecution_verified:true},
+  {provider_outcome_verified:true},{prior_attempt_cannot_commit:true},{new_attempt_authorized:true},
+  {prior_qualified_demand_key:'invalid'},{interrupted_operation_receipt:null},
+  {interrupted_operation_receipt:{...interrupted.interrupted_operation_receipt,run_id:run}},
+  {interrupted_operation_receipt:{...interrupted.interrupted_operation_receipt,receipt_sha256:'invalid'}},
+  {replay_authorized:true}]){
+  await assert.rejects(investigate(options({...base,source_evidence:{...interrupted,...delta}})),/SOURCE_BOUND_INCIDENT_LEASE_UNVERIFIED/);
+ }
+ assert.equal(modelCalls,2);assert.equal(recordCalls,2);
 });
