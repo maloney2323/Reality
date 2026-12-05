@@ -645,8 +645,10 @@ BEGIN
   AND ev.state='SHADOW_PENDING' AND ev.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
   AND ev.signal_next_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
   AND ev.governed_wake_queued_at>pg_catalog.clock_timestamp()-interval '5 minutes'
- FOR UPDATE OF ev;
- IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','NO_CURRENT_SIGNED_SHIFT_CONTINUITY_SCOPE',
+ FOR UPDATE OF ev,l,run;
+ IF NOT FOUND OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+  WHERE w.worker_run_id=p_worker_run_id AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp()) THEN RETURN pg_catalog.jsonb_build_object('status','NO_CURRENT_SIGNED_SHIFT_CONTINUITY_SCOPE',
   'model_inquiry_authorized',false,'execution_authorized',false,'installation_authorized',false,'production_changed',false);END IF;
  d:=reality_internal.read_qualifier_diagnostic_release_v1(e.release_continuation_claim_id);
  IF NOT coalesce(d @> pg_catalog.jsonb_build_object('owner_id',e.owner_id,'shift_id',e.shift_id,
@@ -695,12 +697,15 @@ BEGIN
   AND a.release_sha=w.running_release_sha AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
   AND a.runtime_scope->>'diagnostic_only'='true' AND a.state='CLAIMED_ONCE'
  JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id AND r.status='STARTED' AND r.finished_at IS NULL
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp() AND r.started_at>=l.claimed_at
  WHERE ev.shift_id=p_shift_id AND ev.event_id=p_event_id AND ev.governed_wake_worker_run_id=p_worker_run_id
   AND ev.state='SHADOW_PENDING' AND ev.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
   AND ev.signal_next_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
   AND a.runtime_scope->>'diagnostic_incident_id'=p_incident_id::text
   AND a.runtime_scope->>'diagnostic_evidence_sha256'=ev.source_receipt_sha256
- FOR UPDATE OF ev;
+ FOR UPDATE OF ev,l,r;
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','DIAGNOSTIC_EVENT_READBACK_UNVERIFIED','execution_authorized',false);END IF;
  SELECT * INTO i FROM reality_internal.owner_shift_continuity_incidents_v1
  WHERE incident_id=p_incident_id AND owner_id=e.owner_id AND shift_id=e.shift_id
@@ -723,6 +728,10 @@ BEGIN
   'new_original_jobs_created',0,'installation_authorized',false);
  computed:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(proof::text,'UTF8')),'hex');
  IF computed IS DISTINCT FROM p_receipt_sha256 THEN RETURN pg_catalog.jsonb_build_object('status','DIAGNOSTIC_RECEIPT_HASH_MISMATCH','execution_authorized',false);END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+  WHERE w.worker_run_id=p_worker_run_id AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp())
+ THEN RETURN pg_catalog.jsonb_build_object('status','DIAGNOSTIC_WORKER_LEASE_EXPIRED_RECONCILE_ONLY','execution_authorized',false);END IF;
  UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
  WHERE event_id=p_event_id AND state='SHADOW_PENDING' AND governed_wake_worker_run_id=p_worker_run_id;
  GET DIAGNOSTICS n=ROW_COUNT;
@@ -2690,11 +2699,17 @@ BEGIN
  SELECT ev.* INTO e FROM reality_internal.final_loop_resume_events_v1 ev
  JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=p_worker_run_id
   AND run.status='STARTED' AND run.finished_at IS NULL
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.worker_run_id=run.run_id
+  AND w.owner_id=ev.owner_id AND w.shift_id=ev.shift_id AND w.release_claim_id=ev.release_continuation_claim_id
+  AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp() AND run.started_at>=l.claimed_at
  WHERE ev.event_id=p_event_id AND ev.owner_id=r.owner_id AND ev.shift_id=r.shift_id
   AND ev.original_work_id=r.original_work_id AND ev.source_ref=r.source_ref
   AND ev.continuity_head_sha256=r.continuity_head_sha256 AND ev.state='SHADOW_PENDING'
   AND ev.signal_kind='VERIFIED_INVESTIGATION_REVIEW' AND ev.governed_wake_worker_run_id=p_worker_run_id
- FOR UPDATE OF ev;
+ FOR UPDATE OF ev,l,run;
  IF NOT FOUND THEN RAISE EXCEPTION 'CONTINUITY_INDEPENDENT_REVIEW_EVENT_UNVERIFIED';END IF;
  evidence:=reality_internal.read_final_loop_verified_investigation_v1(e.owner_id,e.shift_id,e.original_work_id,e.source_ref,e.continuity_head_sha256,e.continuity_revision);
  IF evidence IS NULL OR evidence->>'investigation_receipt_sha256' IS DISTINCT FROM r.investigation_receipt_sha256
@@ -2728,6 +2743,10 @@ BEGIN
     'next_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY')
   ELSE pg_catalog.jsonb_build_object('suspension_receipt_sha256',e.previous_receipt_sha256) END;
  v_receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(verdict::text,'UTF8')),'hex');
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+  WHERE w.worker_run_id=p_worker_run_id AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp())
+ THEN RAISE EXCEPTION 'CONTINUITY_INDEPENDENT_REVIEW_LEASE_INVALID';END IF;
  UPDATE reality_internal.shift_continuity_independent_reviews_v1
  SET status=v_status,current_provider_sha256=p_provider_sha256,provider_checked_at=p_checked_at,
   source_head_sha=p_source_head_sha,receipt_sha256=v_receipt,independent_verdict=verdict,completed_at=pg_catalog.clock_timestamp()
