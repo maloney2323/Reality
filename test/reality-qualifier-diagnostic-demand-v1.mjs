@@ -9,6 +9,20 @@ const demand=candidate.match(/CREATE OR REPLACE FUNCTION reality_internal\.read_
 assert.ok(demand,'candidate diagnostic reader missing');
 const fixture=`
 CREATE SCHEMA reality_internal;
+-- Shared source contracts used by the reader and the continuation fixture.
+CREATE TABLE reality_internal.final_loop_resume_events_v1(
+ event_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),shift_id uuid,owner_id uuid,
+ original_work_id text,source_ref text,signal_kind text,source_receipt_sha256 text,
+ previous_receipt_sha256 text,event_causality_sha256 text,continuity_head_sha256 text,
+ continuity_revision bigint,signal_next_action text,release_continuation_claim_id uuid,
+ state text DEFAULT 'SHADOW_PENDING',observed_at timestamptz,governed_wake_request_id bigint,
+ governed_wake_worker_run_id uuid,governed_wake_queued_at timestamptz,predispatch_delivery_recovery_receipt jsonb,
+ UNIQUE(release_continuation_claim_id,continuity_revision));
+CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,worker_stage text,started_at timestamptz,finished_at timestamptz,interrupted_evidence_failure_v1 jsonb);
+CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid,owner_id uuid,shift_id uuid,
+ release_claim_id uuid,operating_lane text,release_receipt_sha256 text,worker_lease_id uuid,running_release_sha text);
+CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(incident_id uuid,owner_id uuid,shift_id uuid,
+ evidence_sha256 text,phase text,investigation_attempts integer,investigation_lease_id uuid,investigation_receipt_sha256 text,kind text,evidence_key text,source_evidence jsonb,source_claim_id uuid);
 CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(
  owner_id uuid,source_ref text,intake_family text,intake_key text,
  reconciliation_checked_at timestamptz,reconciliation_receipt_sha256 text,
@@ -138,6 +152,34 @@ DO $$DECLARE d jsonb;BEGIN
  OR d->>'execution_authorized' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'ACCEPTED_REVIEW_REGRESSION';END IF;
 END$$;
 ROLLBACK;
+
+-- An interruption is investigation evidence only, not an execution or replay grant.
+BEGIN;
+DO $test$ DECLARE base record; detail jsonb; receipt jsonb; src jsonb; d jsonb; n int; BEGIN
+ SELECT * INTO STRICT base FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2));
+ detail:=jsonb_build_object('run_id',public.fid(60),'event_id',public.fid(61),
+ 'release_receipt_sha256',public.fhash('7'),'event_causality_sha256',public.fhash('8'));
+ receipt:=detail||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(detail::text,'UTF8')),'hex'));
+ src:=base.source_evidence||jsonb_build_object('blocker_code','LEASE_EXPIRED_UNSETTLED',
+ 'prior_qualified_demand_key',base.evidence_key,'interrupted_operation_receipt',receipt,
+ 'worker_outcome','OUTCOME_UNKNOWN','provider_outcome_verified',false,'provider_nonexecution_verified',false,
+ 'prior_attempt_cannot_commit',false,'new_attempt_authorized',false);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,worker_stage,started_at,finished_at,interrupted_evidence_failure_v1)
+ VALUES(public.fid(60),'FAILED','SHIFT_DB_BOUNDARY',now()-interval '10 minutes',now(),receipt);
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id,owner_id,shift_id,release_claim_id,operating_lane,release_receipt_sha256,worker_lease_id,running_release_sha)
+ VALUES(public.fid(60),base.owner_id,base.shift_id,public.fid(62),'NORMAL_SIGNED_SHIFT',public.fhash('7'),public.fid(63),repeat('d',40));
+ INSERT INTO reality_internal.final_loop_resume_events_v1(event_id,shift_id,owner_id,original_work_id,source_ref,event_causality_sha256,governed_wake_worker_run_id,release_continuation_claim_id)
+ VALUES(public.fid(61),base.shift_id,base.owner_id,base.source_evidence->>'original_work_id',base.source_evidence->>'source_ref',public.fhash('8'),public.fid(60),public.fid(62));
+ INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(incident_id,owner_id,shift_id,evidence_sha256,phase,investigation_attempts,kind,evidence_key,source_evidence,source_claim_id)
+ VALUES(public.fid(64),base.owner_id,base.shift_id,'sha256:'||encode(sha256(convert_to(src::text,'UTF8')),'hex'),'DETECTED',0,'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED','fixture-interruption',src,public.fid(63));
+ SELECT source_evidence INTO STRICT d FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2)) WHERE evidence_key='fixture-interruption';
+ IF d->>'worker_outcome' IS DISTINCT FROM 'OUTCOME_UNKNOWN' OR d->>'execution_authorized' IS DISTINCT FROM 'false' OR d->>'replay_authorized' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'INTERRUPTION_AUTHORITY_LEAK'; END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET interrupted_evidence_failure_v1=receipt||'{"receipt_sha256":"tampered"}'::jsonb WHERE run_id=public.fid(60);
+ SELECT count(*) INTO n FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2)) WHERE evidence_key='fixture-interruption';
+ IF n<>0 THEN RAISE EXCEPTION 'TAMPERED_INTERRUPTION_ACCEPTED';END IF;
+END $test$;
+ROLLBACK;
+
 SELECT 'DIAGNOSTIC_DEMAND_FIXTURE_PASSED' AS result;
 `;
 const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixture+'\n'+demand+'\n'+checks,encoding:'utf8'});
@@ -158,23 +200,14 @@ CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
  subscribed_receipt_sha256 text,continuity_head_sha256 text,continuity_revision bigint,
  next_qualified_action text,unresolved_proof_gates jsonb,proposed_transition text,state text,
  UNIQUE(shift_id,original_work_id,condition_kind));
-CREATE TABLE reality_internal.final_loop_resume_events_v1(
- event_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),shift_id uuid,owner_id uuid,
- original_work_id text,source_ref text,signal_kind text,source_receipt_sha256 text,
- previous_receipt_sha256 text,event_causality_sha256 text,continuity_head_sha256 text,
- continuity_revision bigint,signal_next_action text,release_continuation_claim_id uuid,
- state text DEFAULT 'SHADOW_PENDING',observed_at timestamptz,governed_wake_request_id bigint,
- governed_wake_worker_run_id uuid,governed_wake_queued_at timestamptz,predispatch_delivery_recovery_receipt jsonb,
- UNIQUE(release_continuation_claim_id,continuity_revision));
-CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,worker_stage text,started_at timestamptz,finished_at timestamptz);
-CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid,owner_id uuid,shift_id uuid,
- release_claim_id uuid,operating_lane text,release_receipt_sha256 text,worker_lease_id uuid,running_release_sha text);
+
+
+
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid,worker_key text,released_at timestamptz,lease_expires_at timestamptz);
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(claim_id uuid,owner_id uuid,shift_id uuid,release_sha text,
  state text,capability_key text,runtime_scope jsonb,prepared_at timestamptz,provider_alias_observed_at timestamptz,
  claimed_at timestamptz,independent_ci_run_id bigint,independent_isolation_proof_sha256 text);
-CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(incident_id uuid,owner_id uuid,shift_id uuid,
- evidence_sha256 text,phase text,investigation_attempts integer,investigation_lease_id uuid,investigation_receipt_sha256 text);
+
 CREATE SCHEMA IF NOT EXISTS net;
 CREATE TABLE net._http_response(id bigint,status_code integer,timed_out boolean,error_msg text,content text,created timestamptz);
 CREATE TABLE reality_internal.final_loop_transition_receipts_v1(worker_run_id uuid);
