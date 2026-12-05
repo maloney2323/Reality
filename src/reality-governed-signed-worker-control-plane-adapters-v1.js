@@ -586,7 +586,9 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     (auth.preparation_only!==true||auth.target_release_ref!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF||
      (auth.preparation_kind==='INTERRUPTED_DIAGNOSTIC_SUCCESSOR'?
       (!HASH.test(auth.interruption_receipt_sha256||'')||!UUID.test(auth.diagnostic_incident_id||'')||!HASH.test(auth.diagnostic_evidence_sha256||'')||auth.investigation_receipt_sha256!=null||auth.diagnostic_review_receipt_sha256!=null):
-      !HASH.test(auth.investigation_receipt_sha256||'')))))return null;
+      auth.preparation_kind==='FAILED_DIAGNOSTIC_INVESTIGATION_RETRY'?
+       (!HASH.test(auth.retry_receipt_sha256||'')||!UUID.test(auth.diagnostic_incident_id||'')||!HASH.test(auth.diagnostic_evidence_sha256||'')||auth.investigation_receipt_sha256!=null||auth.diagnostic_review_receipt_sha256!=null||auth.interruption_receipt_sha256!=null):
+       (auth.preparation_kind!=null||!HASH.test(auth.investigation_receipt_sha256||''))))))return null;
   return Object.freeze(auth);
  }
  async function reconcileRejectedBenchmarkTransport(auth,qualification,schedule){
