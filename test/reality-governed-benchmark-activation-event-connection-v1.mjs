@@ -366,6 +366,31 @@ DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
  THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_PREPARATION_REPLAY';END IF;
 END$fixture$;
 RESET ROLE;
+-- A controller that authenticated the request but refused before preparation
+-- cannot consume the standing diagnostic grant indefinitely. Preserve the
+-- response and issue a new one-use transport; reject the same candidate.
+DO $fixture$DECLARE marker jsonb; q bigint;BEGIN
+ SELECT activation_dispatch->'diagnostic_retry_preparation' INTO marker
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(82);
+ marker:=marker||jsonb_build_object('queued_at',clock_timestamp()-interval '6 minutes');
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_set(activation_dispatch,'{diagnostic_retry_preparation}',marker) WHERE request_id=fid(82);
+ INSERT INTO net._http_response VALUES((marker->>'network_request_id')::bigint,403,false,null,clock_timestamp()-interval '5 minutes',
+ '{"status":"GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED","owner_approval_granted_by_controller":false,"original_job_completed":false,"production_changed":false,"new_shift_started":false}');
+ q:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(82));
+ IF q IS NULL OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1
+ WHERE request_id=fid(82) AND activation_dispatch->'diagnostic_retry_preparation_history'->0->'return_observation'->>'http_status'='403')
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_PRE_EFFECT_REJECTION_NOT_RECONCILED';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(82),h('8'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('f',40),'dpl_retry123');
+ IF q->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'REJECTED_CANDIDATE_REPLAY_ACCEPTED';END IF;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(82),h('8'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('e',40),'dpl_retry456');
+ IF q->>'status'<>'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED' OR q->>'retry_receipt_sha256'<>h('5')
+ THEN RAISE EXCEPTION 'DISTINCT_DIAGNOSTIC_SUCCESSOR_NOT_AUTHENTICATED %',q;END IF;
+END$fixture$;
+RESET ROLE;
 ROLLBACK;
 SELECT public.reality_owner_delegate_benchmark_activation_v1(fid(2),fid(4),h('3'),'REVOKE_DIAGNOSTIC_BENCHMARK_ACTIVATION');
 UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
