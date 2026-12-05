@@ -223,6 +223,83 @@ GRANT EXECUTE ON FUNCTION
  TO service_role;
 
 -- One shared evidence-only projection for the existing scheduled qualifier.
+-- Project a bounded causal finding from the existing frozen red/green and
+-- independently verified installation ledgers. This is a source observation,
+-- not a new ledger, a model diagnosis, or authority to reuse the correction.
+CREATE OR REPLACE FUNCTION reality_internal.read_verified_recovery_learning_v1(
+ p_owner uuid,p_shift uuid,p_jobs jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $recovery_learning$
+DECLARE result jsonb;
+BEGIN
+ IF current_user NOT IN ('service_role','postgres') OR p_owner IS NULL OR p_shift IS NULL
+  OR pg_catalog.jsonb_typeof(p_jobs) IS DISTINCT FROM 'array'
+  OR pg_catalog.to_regclass('reality_internal.owner_signed_maintenance_install_decisions_v1') IS NULL
+  OR pg_catalog.to_regclass('reality_internal.owner_maintenance_independent_case_ci_v1') IS NULL
+  OR pg_catalog.to_regclass('reality_internal.owner_internal_maintenance_jobs_v1') IS NULL
+ THEN RETURN '[]'::jsonb;END IF;
+ SELECT coalesce(pg_catalog.jsonb_agg(x.lesson ORDER BY x.verified_at DESC,x.incident_id),'[]'::jsonb) INTO result
+ FROM (
+ SELECT m.incident_id,d.independently_verified_at verified_at,
+  pg_catalog.jsonb_build_object(
+   'kind','VERIFIED_FROZEN_CASE_CORRECTION',
+   'owner_id',m.owner_id,'shift_id',m.claimed_shift_id,'origin_incident_id',m.incident_id,
+   'original_work_id',m.original_customer_work_id,'source_ref',m.source_ref,
+   'historical_failure_kind',ci.historical_failure_kind,
+   'failure_baseline_receipt_sha256',m.independent_failure_baseline_receipt_sha256,
+   'independent_review_receipt_sha256',m.independent_review_receipt_sha256,
+   'source_epoch_receipt_sha256',ci.source_epoch_receipt_sha256,
+   'case_specific_ci_receipt_sha256',ci.case_specific_ci_receipt_sha256,
+   'frozen_test_blob_sha',ci.frozen_test_blob_sha,'corrected_release_sha',ci.corrected_release_sha,
+   'installed_commit_sha',d.installed_commit_sha,'verified_source_blob_sha',d.candidate_source_blob_sha,
+   'independent_postinstall_receipt_sha256',d.independent_postinstall_receipt_sha256,
+   'independent_ci_run_id',d.independent_ci_run_id,'independent_vercel_check_id',d.independent_vercel_check_id,
+   'verified_at',d.independently_verified_at,
+   'causal_scope','EXACT_FROZEN_FAILURE_REPRODUCED_AND_CORRECTED',
+   'disposition','CONSIDER_VERIFIED_CORRECTION_REQUALIFY_CURRENT_CAUSE_NO_REPLAY',
+   'root_cause_generalized',false,'current_applicability_verified',false,
+   'original_job_completed',false,'execution_authorized',false,'replay_authorized',false,
+   'installation_authorized',false,'policy_mutation_authorized',false,'production_changed',false) lesson
+ FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+ JOIN reality_internal.owner_maintenance_independent_case_ci_v1 ci
+  ON ci.maintenance_id=m.incident_id AND ci.owner_id=m.owner_id AND ci.shift_id=m.claimed_shift_id
+   AND ci.source_ref=m.source_ref AND ci.case_specific_ci_receipt_sha256=m.independent_frozen_test_receipt_sha256
+ JOIN reality_internal.owner_signed_maintenance_install_decisions_v1 d
+  ON d.maintenance_id=m.incident_id AND d.owner_id=m.owner_id AND d.shift_id=m.claimed_shift_id
+   AND d.approval_receipt_sha256=m.exact_install_approval_receipt_sha256
+   AND d.independent_postinstall_receipt_sha256=m.repaired_capability_receipt_sha256
+ WHERE m.owner_id=p_owner AND m.claimed_shift_id=p_shift AND m.phase='INTERNAL_REPAIR_VERIFIED_CLOSED'
+  AND m.original_customer_work_id~'^work:[a-f0-9]{32}$'
+  AND m.failure_baseline_kind=ci.historical_failure_kind
+  AND m.independent_failure_baseline_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+  AND m.independent_review_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+  AND m.original_job_completed=false AND m.production_changed=false
+  AND ci.source_epoch_frozen_red_verified AND ci.code_correction_green_verified
+  AND NOT ci.original_customer_job_completed AND NOT ci.artifact_installation_authorized AND NOT ci.production_changed
+  AND ci.independently_reviewing_worker_run_id IS NOT NULL AND ci.reviewed_at IS NOT NULL
+  AND d.state='VERIFIED' AND d.installed_at>=ci.reviewed_at AND d.independently_verified_at>=d.installed_at
+  AND d.independently_verified_at<=pg_catalog.clock_timestamp()
+  AND d.installed_commit_sha~'^[a-f0-9]{40}$' AND d.candidate_source_blob_sha~'^[a-f0-9]{40}$'
+  AND d.independent_ci_run_id>=10000 AND d.independent_vercel_check_id>=10000
+  AND ci.case_specific_ci_receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   ci.owner_id::text||'|'||ci.shift_id::text||'|'||ci.maintenance_id::text||'|'||ci.source_ref||'|'||
+   ci.signed_repair_handoff_receipt_sha256||'|'||ci.source_epoch_receipt_sha256||'|'||ci.historical_failure_kind||'|'||
+   ci.corrected_release_sha||'|'||ci.github_run_id::text||'|'||ci.github_job_id::text||'|'||ci.github_artifact_id::text||'|'||
+   ci.github_artifact_digest||'|'||ci.frozen_test_blob_sha||'|'||ci.signed_case_spec_blob_sha||'|'||
+   ci.signed_trigger_blob_sha||'|'||ci.independent_runner_blob_sha||'|EXACT_FROZEN_SOURCE_RED_GREEN_INDEPENDENTLY_RECHECKED','UTF8')),'hex')
+  AND d.independent_postinstall_receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   'independent-signed-maintenance-postinstall-v1|'||m.incident_id::text||'|'||d.shift_id::text||'|'||
+   d.approval_receipt_sha256||'|'||d.target_review_receipt_sha256||'|'||ci.case_specific_ci_receipt_sha256||'|'||
+   d.installed_commit_sha||'|'||d.candidate_source_blob_sha||'|'||d.independent_ci_run_id::text||'|'||d.independent_vercel_check_id::text,'UTF8')),'hex')
+  AND (SELECT count(*) FROM pg_catalog.jsonb_array_elements(p_jobs) j
+   WHERE j->>'original_work_id'=m.original_customer_work_id AND j->>'source_ref'=m.source_ref
+    AND j->>'independent_source_proof_verified'='true')=1
+ ORDER BY d.independently_verified_at DESC,m.incident_id LIMIT 8
+ ) x;
+ RETURN result;
+END $recovery_learning$;
+REVOKE ALL ON FUNCTION reality_internal.read_verified_recovery_learning_v1(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_verified_recovery_learning_v1(uuid,uuid,jsonb) TO service_role;
+
 -- A learning record is usable only if the original is independently settled,
 -- its exact persisted delta was reconstructed by the existing outcome reader,
 -- and the return is on the current owner/shift Continuity ancestry. Missing
@@ -230,7 +307,7 @@ GRANT EXECUTE ON FUNCTION
 CREATE OR REPLACE FUNCTION reality_internal.read_current_qualification_learning_v1(
  p_owner uuid,p_shift uuid,p_root uuid,p_head text,p_revision bigint)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $qualification$
-DECLARE v jsonb; o jsonb; r jsonb; current_root uuid; current_head text; current_revision bigint;
+DECLARE v jsonb; o jsonb; r jsonb; recovery_learning jsonb; current_root uuid; current_head text; current_revision bigint;
 BEGIN
  IF current_user NOT IN ('service_role','postgres') OR p_owner IS NULL OR p_shift IS NULL
  THEN RETURN NULL; END IF;
@@ -293,10 +370,12 @@ BEGIN
   'return_event_id',event_id,'independent_settlement_receipt_id',item->>'parent_settlement_receipt_id',
   'learning_delta_hash',item#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}',
   'disposition','DO_NOT_REPLAY_SETTLED_ORIGINAL') ORDER BY event_id),'[]'::jsonb) INTO r FROM unique_returns;
- IF r='[]'::jsonb THEN RETURN NULL;END IF;
+ recovery_learning:=reality_internal.read_verified_recovery_learning_v1(p_owner,p_shift,v->'jobs');
+ IF r='[]'::jsonb AND recovery_learning='[]'::jsonb THEN RETURN NULL;END IF;
  RETURN pg_catalog.jsonb_build_object('status','VERIFIED_SETTLEMENT_LEARNING_INPUT_READ_ONLY',
   'owner_id',p_owner,'shift_id',p_shift,'continuity_root_id',current_root,
   'continuity_head_sha256',current_head,'continuity_revision',current_revision,'verified_learning',r,
+  'verified_recovery_learning',recovery_learning,
   'execution_authorized',false,'policy_mutation_authorized',false,'capability_improvement_measured',false);
 END $qualification$;
 REVOKE ALL ON FUNCTION reality_internal.read_current_qualification_learning_v1(uuid,uuid,uuid,text,bigint) FROM PUBLIC,anon,authenticated;
