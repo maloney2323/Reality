@@ -82,7 +82,38 @@ with qualified as materialized (
  'signal_integrity_state','INDETERMINATE_MISSING_EVIDENCE',
  'raw_original_intent_preserved',null
  ) as source_evidence from identity a
-) select e.owner_id,e.shift_id,e.evidence_key,e.source_evidence from evidence e;
+) select e.owner_id,e.shift_id,e.evidence_key,e.source_evidence from evidence e
+ UNION ALL
+ SELECT i.owner_id,i.shift_id,i.evidence_key,i.source_evidence
+ FROM evidence e
+ JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.owner_id=e.owner_id AND i.shift_id=e.shift_id
+  AND i.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
+  AND i.source_evidence->>'schema'='reality-qualifier-architecture-blocker-v1'
+  AND i.source_evidence->>'blocker_code'='LEASE_EXPIRED_UNSETTLED'
+  AND i.source_evidence->>'prior_qualified_demand_key'=e.evidence_key
+  AND i.source_evidence->>'original_work_id'=e.source_evidence->>'original_work_id'
+  AND i.source_evidence->>'source_ref'=e.source_evidence->>'source_ref'
+  AND i.source_evidence->>'source_head_sha'=e.source_evidence->>'source_head_sha'
+  AND i.source_evidence->>'continuity_root_id'=e.source_evidence->>'continuity_root_id'
+  AND i.source_evidence->>'continuity_head_sha256'=e.source_evidence->>'continuity_head_sha256'
+  AND i.source_evidence->>'continuity_revision'=e.source_evidence->>'continuity_revision'
+  AND i.source_evidence->>'qualifier_receipt_sha256'=e.source_evidence->>'qualifier_receipt_sha256'
+  AND i.source_evidence @> '{"investigation_only":true,"worker_outcome":"OUTCOME_UNKNOWN","provider_outcome_verified":false,"provider_nonexecution_verified":false,"prior_attempt_cannot_commit":false,"new_attempt_authorized":false,"replay_authorized":false,"execution_authorized":false,"installation_authorized":false,"original_job_completed":false,"production_changed":false}'::jsonb
+  AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
+ JOIN reality_internal.signed_worker_actual_runs_v1 run
+  ON run.run_id::text=i.source_evidence->'interrupted_operation_receipt'->>'run_id'
+  AND run.status='FAILED' AND run.finished_at IS NOT NULL
+  AND run.interrupted_evidence_failure_v1=i.source_evidence->'interrupted_operation_receipt'
+  AND run.interrupted_evidence_failure_v1->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(
+   pg_catalog.convert_to((run.interrupted_evidence_failure_v1-'receipt_sha256'::text)::text,'UTF8')),'hex')
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.worker_run_id=run.run_id
+  AND w.owner_id=i.owner_id AND w.shift_id=i.shift_id AND w.worker_lease_id=i.source_claim_id
+  AND w.release_receipt_sha256=run.interrupted_evidence_failure_v1->>'release_receipt_sha256'
+ JOIN reality_internal.final_loop_resume_events_v1 ev ON ev.governed_wake_worker_run_id=run.run_id
+  AND ev.event_id::text=run.interrupted_evidence_failure_v1->>'event_id'
+  AND ev.event_causality_sha256=run.interrupted_evidence_failure_v1->>'event_causality_sha256'
+  AND ev.owner_id=i.owner_id AND ev.shift_id=i.shift_id AND ev.release_continuation_claim_id=w.release_claim_id
+  AND ev.original_work_id=e.source_evidence->>'original_work_id' AND ev.source_ref=e.source_evidence->>'source_ref';
 $demand$;
 REVOKE ALL ON FUNCTION reality_internal.read_qualifier_architecture_recovery_demand_v1(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.read_qualifier_architecture_recovery_demand_v1(uuid) TO postgres,service_role;

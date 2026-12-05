@@ -6,6 +6,115 @@ BEGIN;
 -- watchdog or expired-lease replacement may reconcile only the exact signed
 -- run whose reserved attempt is bound to that lease. The old provider
 -- attempt remains RESERVED_RECONCILE_ONLY even if the process later responds.
+
+-- Existing lease observer: missing liveness is not proof of effect absence.
+CREATE OR REPLACE FUNCTION reality_internal.reconcile_expired_signed_worker_v1(
+ p_lease_id uuid,p_claimed_at timestamptz,p_expires_at timestamptz,p_released_at timestamptz)
+RETURNS integer LANGUAGE plpgsql SET search_path='' AS $expired_signed$
+DECLARE k record; ev record; base jsonb; detail jsonb; receipt jsonb; source jsonb; digest text; incident_key text;
+ n integer; count_bound integer; now_at timestamptz:=pg_catalog.clock_timestamp();
+BEGIN
+ IF current_user<>'postgres' OR p_lease_id IS NULL OR p_released_at IS NOT NULL
+  OR p_claimed_at IS NULL OR p_expires_at IS NULL OR p_expires_at<=p_claimed_at OR p_expires_at>now_at
+ THEN RETURN 0;END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+  JOIN reality_internal.owner_business_original_effect_approvals_v1 b ON b.reserved_worker_run_id=w.worker_run_id
+   AND b.owner_id=w.owner_id AND b.shift_id=w.shift_id
+  WHERE w.worker_lease_id=p_lease_id AND b.authority_state='PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY')
+ THEN RETURN 0;END IF;
+ SELECT count(*)::integer INTO count_bound FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.worker_lease_id=p_lease_id;
+ IF count_bound<>1 THEN RETURN 0;END IF;
+ SELECT r.run_id,r.started_at,r.worker_stage,w.owner_id,w.shift_id,w.release_claim_id,w.running_release_sha,
+  w.release_receipt_sha256,w.registered_capabilities,a.runtime_scope
+ INTO k FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
+  AND r.status='STARTED' AND r.finished_at IS NULL AND r.interrupted_evidence_failure_v1 IS NULL
+  AND r.started_at>=p_claimed_at AND r.started_at<=w.recorded_at AND w.recorded_at<=p_expires_at
+ JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+  AND a.owner_id=w.owner_id AND a.shift_id=w.shift_id AND a.release_sha=w.running_release_sha
+  AND a.release_ref=w.running_release_ref AND a.state='CLAIMED_ONCE' AND a.capability_key=ANY(w.registered_capabilities)
+  AND a.provider_alias_observed_at>=a.claimed_at AND a.provider_alias_observed_at<=r.started_at
+  AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+  AND a.runtime_scope->>'owner_id'=w.owner_id::text AND a.runtime_scope->>'shift_id'=w.shift_id::text
+  AND a.runtime_scope->>'target_environment'='CANONICAL_BENCHMARK_PREVIEW'
+  AND a.runtime_scope->>'runtime_database_project_ref'='hvkfreoagbrphwghjajw'
+  AND a.runtime_scope->>'production_changed'='false'
+ JOIN reality_internal.governed_employee_shifts_v1 s ON s.owner_id=w.owner_id AND s.shift_id=w.shift_id
+  AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL
+ WHERE w.worker_lease_id=p_lease_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+ AND w.release_receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+  pg_catalog.concat_ws('|',w.worker_run_id::text,w.owner_id::text,w.shift_id::text,w.running_release_sha,
+   w.running_release_ref,w.release_claim_id::text,pg_catalog.array_to_string(w.registered_capabilities,',')),'UTF8')),'hex')
+ AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+  WHERE l.claim_id=p_lease_id AND (l.released_at IS NOT NULL OR l.claimed_at<>p_claimed_at OR l.lease_expires_at<>p_expires_at OR l.lease_expires_at>now_at))
+ FOR UPDATE OF r;
+ IF NOT FOUND THEN RETURN 0;END IF;
+ SELECT e.* INTO ev FROM reality_internal.final_loop_resume_events_v1 e
+ WHERE e.governed_wake_worker_run_id=k.run_id AND e.release_continuation_claim_id=k.release_claim_id
+  AND e.owner_id=k.owner_id AND e.shift_id=k.shift_id
+  AND e.original_work_id=k.runtime_scope->>'original_work_id' AND e.source_ref=k.runtime_scope->>'source_ref'
+  AND e.continuity_head_sha256=k.runtime_scope->>'continuity_head_sha256'
+  AND e.continuity_revision::text=k.runtime_scope->>'continuity_revision'
+  AND e.governed_wake_request_id IS NOT NULL AND e.governed_wake_nonce IS NOT NULL
+  AND e.event_causality_sha256~'^sha256:[a-f0-9]{64}$' AND e.governed_wake_queued_at<=k.started_at
+  AND (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 z WHERE z.governed_wake_worker_run_id=k.run_id)=1;
+ detail:=pg_catalog.jsonb_build_object(
+  'schema','reality-signed-worker-interruption-v1','reason','LEASE_EXPIRED_UNSETTLED',
+  'run_id',k.run_id,'worker_stage',k.worker_stage,'started_at',k.started_at,
+  'owner_id',k.owner_id,'shift_id',k.shift_id,'original_work_id',k.runtime_scope->>'original_work_id',
+  'source_ref',k.runtime_scope->>'source_ref','continuity_root_id',k.runtime_scope->>'continuity_root_id',
+  'continuity_head_sha256',k.runtime_scope->>'continuity_head_sha256','continuity_revision',k.runtime_scope->>'continuity_revision',
+  'lease_claim_id',p_lease_id,'lease_claimed_at',p_claimed_at,'lease_expires_at',p_expires_at,
+  'release_claim_id',k.release_claim_id,'release_sha',k.running_release_sha,'release_receipt_sha256',k.release_receipt_sha256,
+  'registered_capabilities',k.registered_capabilities,'event_id',ev.event_id,'event_state',ev.state,
+  'signal_kind',ev.signal_kind,'signal_next_action',ev.signal_next_action,
+  'event_causality_sha256',ev.event_causality_sha256,'source_receipt_sha256',ev.source_receipt_sha256,
+  'previous_receipt_sha256',ev.previous_receipt_sha256,'network_request_id',ev.governed_wake_request_id,
+  'observed_at',now_at,'worker_liveness_lost',true,'worker_terminal_acknowledgement_observed',false,
+  'worker_outcome','OUTCOME_UNKNOWN','root_cause_verified',false,'provider_outcome_verified',false,
+  'provider_nonexecution_verified',false,'prior_attempt_cannot_commit',false,
+  'investigation_only',true,'execution_authorized',false,'replay_authorized',false,
+  'new_attempt_authorized',false,'original_job_completed',false,'installation_authorized',false,'production_changed',false);
+ receipt:=detail||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(detail::text,'UTF8')),'hex'));
+ IF ev.event_id IS NOT NULL AND pg_catalog.to_regprocedure('reality_internal.read_qualifier_architecture_recovery_demand_v1(uuid)') IS NOT NULL THEN
+  SELECT count(*)::integer,pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('evidence_key',d.evidence_key,'evidence',d.source_evidence))->0
+  INTO count_bound,base FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(k.shift_id) d
+  WHERE d.owner_id=k.owner_id AND d.shift_id=k.shift_id
+   AND d.source_evidence->>'blocker_code'='QUALIFIER_SOURCE_LINEAGE_CONNECTION_UNVERIFIED'
+   AND d.source_evidence->>'diagnostic_scope'='EXISTING_EXACT_MAINTENANCE_SOURCE_INVESTIGATION_ONLY'
+   AND d.source_evidence->>'original_work_id'=ev.original_work_id AND d.source_evidence->>'source_ref'=ev.source_ref
+   AND d.source_evidence->>'continuity_head_sha256'=ev.continuity_head_sha256
+   AND d.source_evidence->>'continuity_revision'=ev.continuity_revision::text
+   AND d.source_evidence->>'continuity_root_id'=k.runtime_scope->>'continuity_root_id';
+  IF count_bound<>1 THEN base:=NULL;END IF;
+ END IF;
+ IF base IS NOT NULL THEN
+  source:=(base->'evidence')||pg_catalog.jsonb_build_object('blocker_code','LEASE_EXPIRED_UNSETTLED',
+   'interrupted_operation_receipt',receipt,'prior_qualified_demand_key',base->>'evidence_key',
+   'worker_outcome','OUTCOME_UNKNOWN','provider_outcome_verified',false,'provider_nonexecution_verified',false,
+   'prior_attempt_cannot_commit',false,'new_attempt_authorized',false);
+ ELSE
+  source:=detail||pg_catalog.jsonb_build_object('blocker_code','LEASE_EXPIRED_UNSETTLED','interrupted_operation_receipt',receipt,
+   'next_action','RECONCILE_EXACT_EFFECT_AND_INVESTIGATE_NO_REPLAY','source_qualification_verified',false);
+ END IF;
+ digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(source::text,'UTF8')),'hex');
+ incident_key:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws('|','signed-worker-lease-expired',k.owner_id,k.shift_id,k.run_id,p_lease_id),'UTF8')),'hex');
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='FAILED',finished_at=now_at,interrupted_evidence_failure_v1=receipt
+ WHERE run_id=k.run_id AND status='STARTED' AND finished_at IS NULL AND interrupted_evidence_failure_v1 IS NULL;
+ GET DIAGNOSTICS n=ROW_COUNT;
+ IF n<>1 THEN RETURN 0;END IF;
+ INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(owner_id,shift_id,kind,evidence_key,evidence_sha256,source_claim_id,error_summary,source_evidence,
+  phase,first_detected_at,last_observed_at,observation_count,investigation_attempts,investigation_failure_history,repair_executed,installation_authorized,production_changed)
+ VALUES(k.owner_id,k.shift_id,'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED',incident_key,digest,p_lease_id,
+  'Signed worker lease expired without terminal acknowledgement. Reconcile effects and investigate without replay.',
+  source,'DETECTED',now_at,now_at,1,0,'[]'::jsonb,false,false,false)
+ ON CONFLICT(owner_id,shift_id,kind,evidence_key) DO NOTHING;
+ GET DIAGNOSTICS n=ROW_COUNT;
+ IF n<>1 THEN RAISE EXCEPTION 'SIGNED_INTERRUPTION_INCIDENT_ATOMIC_ADMISSION_FAILED';END IF;
+ RETURN 1;
+END $expired_signed$;
+REVOKE ALL ON FUNCTION reality_internal.reconcile_expired_signed_worker_v1(uuid,timestamptz,timestamptz,timestamptz) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.reconcile_expired_provider_worker_v1(
  p_lease_id uuid,p_claimed_at timestamptz,p_expires_at timestamptz,p_released_at timestamptz
 ) RETURNS integer LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $$
@@ -30,7 +139,9 @@ BEGIN
    'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(b.provider_reservation_binding::text,'UTF8')),'hex')
  AND b.reserved_at>=p_claimed_at AND b.reserved_at<=p_expires_at
  FOR UPDATE OF b;
- IF NOT FOUND THEN RETURN 0; END IF;
+ IF NOT FOUND THEN
+  RETURN reality_internal.reconcile_expired_signed_worker_v1(p_lease_id,p_claimed_at,p_expires_at,p_released_at);
+ END IF;
  SELECT * INTO run FROM reality_internal.signed_worker_actual_runs_v1 r
  WHERE r.run_id=p.worker_run_id AND r.status='STARTED' AND r.finished_at IS NULL
  AND r.interrupted_evidence_failure_v1 IS NULL AND r.started_at>=p_claimed_at
@@ -328,7 +439,7 @@ AS $function$
 DECLARE stalled reality_internal.governed_execution_wake_outbox_v1%rowtype;
         count_stalled integer:=0;
 BEGIN
- -- Existing watchdog observes only expired reserved-provider worker leases.
+ -- Existing watchdog observes expired signed worker leases across operations.
  -- No provider mutation or new scheduled execution is introduced.
  BEGIN
   PERFORM reality_internal.reconcile_expired_provider_worker_v1(
