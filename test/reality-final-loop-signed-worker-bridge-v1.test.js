@@ -936,3 +936,17 @@ test('qualified handoff consumes the same original goal and excludes independent
  assert.equal(missing.handoffs[0].goal_lineage_status,'INDETERMINATE_MISSING_EVIDENCE');
  assert.equal(missing.handoffs[0].execution_authorized,false);
 });
+
+test('signed release wake binds the live lease generation under lock before publishing',()=>{
+ const sql=readFileSync(new URL('../sql/reality-final-loop-provider-worker-lease-binding-v1.sql',import.meta.url),'utf8');
+ const lock=sql.indexOf('FOR UPDATE OF l,run;');
+ const recheck=sql.indexOf('IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l',lock);
+ const publication=sql.indexOf('INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1',recheck);
+ assert.ok(lock>=0&&recheck>lock&&publication>recheck);
+ const fence=sql.slice(recheck,publication);
+ assert.match(fence,/l.claim_id=p_wake_claim_id/);
+ assert.match(fence,/l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp\(\)/);
+ assert.match(fence,/run.status='STARTED' AND run.finished_at IS NULL/);
+ assert.match(fence,/SIGNED_RELEASE_WAKE_CANONICAL_CLAIM_OR_LEASE_UNVERIFIED/);
+ assert.match(sql,/ON CONFLICT \(worker_run_id\) DO NOTHING/);
+});
