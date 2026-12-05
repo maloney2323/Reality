@@ -313,6 +313,24 @@ BEGIN
    WHERE request_id=a.request_id;
   n:=n+1;
  END LOOP;
+ -- Reconcile only a still-current exact prepared packet. The existing
+ -- notifier owns the locked no-authentication proof and grant checks.
+ FOR a IN SELECT r.request_id FROM reality_internal.governed_worker_release_approvals_v1 r
+  WHERE r.state='PREPARED' AND r.expires_at>pg_catalog.clock_timestamp()
+   AND r.claim_id IS NULL AND r.approval_receipt_sha256 IS NULL AND r.provider_alias_observed_at IS NULL
+   AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+   AND r.runtime_scope->>'diagnostic_only'='true'
+   AND r.activation_dispatch->>'state'='QUEUED'
+   AND NOT(r.activation_dispatch ? 'authenticated_at')
+   AND NOT(r.activation_dispatch ? 'preauthentication_restart_history')
+   AND r.activation_dispatch->>'queued_at' IS NOT NULL
+   AND (r.activation_dispatch->>'queued_at')::timestamptz<pg_catalog.pg_postmaster_start_time()
+  ORDER BY r.prepared_at LIMIT 10
+ LOOP
+  BEGIN
+   IF reality_internal.notify_qualified_benchmark_activation_v1(a.request_id)->>'state'='QUEUED' THEN n:=n+1;END IF;
+  EXCEPTION WHEN OTHERS THEN RAISE WARNING 'ACTIVATION_RESTART_RECONCILIATION_PENDING SQLSTATE=%',SQLSTATE;END;
+ END LOOP;
  -- The existing watchdog is also the missed-preparation recovery boundary.
  -- Reuse the latest independently observed diagnostic release and its
  -- immutable receipt; the preparation adapter owns all exact grant checks.
@@ -1095,11 +1113,12 @@ REVOKE ALL ON FUNCTION reality_internal.record_diagnostic_activation_supersessio
 
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_activation_v1(p_request_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $event$
-DECLARE a record; w record; g jsonb; h text; tok text; bypass text; req bigint; stamp timestamptz:=pg_catalog.clock_timestamp(); marker jsonb; issued bigint; signature text; failed_retry_current boolean:=false;
+DECLARE a record; w record; g jsonb; h text; tok text; bypass text; req bigint; stamp timestamptz:=pg_catalog.clock_timestamp(); marker jsonb; issued bigint; signature text; failed_retry_current boolean:=false; prior_marker jsonb; restart_evidence jsonb; restart_digest text; activation_history jsonb:='[]'::jsonb;
 BEGIN
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
  WHERE request_id=p_request_id AND state='PREPARED' AND expires_at>stamp
- AND approval_receipt_sha256 IS NULL AND claim_id IS NULL AND activation_dispatch IS NULL
+ AND approval_receipt_sha256 IS NULL AND claim_id IS NULL AND provider_alias_observed_at IS NULL
+ AND (activation_dispatch IS NULL OR (activation_dispatch->>'state'='QUEUED' AND NOT(activation_dispatch ? 'authenticated_at') AND NOT(activation_dispatch ? 'return_observation') AND NOT(activation_dispatch ? 'preauthentication_restart_history')))
  AND capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
  AND runtime_scope @> '{"diagnostic_only":true,"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_database_project_ref":"hvkfreoagbrphwghjajw","child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false,"independent_diagnostic_ci_verified":true,"independent_gateway_ci_verified":true,"runtime_same_shift_verified":true,"independent_qualification_branch_verified":true}'::jsonb
  AND runtime_scope->>'owner_id'=owner_id::text AND runtime_scope->>'shift_id'=shift_id::text
@@ -1117,6 +1136,25 @@ BEGIN
  AND NOT runtime_scope ? 'additional_source_authority'
  FOR UPDATE SKIP LOCKED;
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('state','NO_CURRENT_UNDISPATCHED_QUALIFIED_PACKET');END IF;
+ prior_marker:=a.activation_dispatch;
+ -- An unlogged transport can disappear on a database restart. Under the
+ -- same locked packet, prove authentication never committed, the old
+ -- signature expired, and the queue/response are absent. This is a fresh
+ -- transport for the unchanged qualified packet, not an effect replay.
+ IF prior_marker IS NOT NULL THEN
+  IF NOT coalesce(prior_marker @> pg_catalog.jsonb_build_object('state','QUEUED','request_id',a.request_id,
+    'proposal_fingerprint',a.proposal_fingerprint,'release_sha',a.release_sha,'target_commit',a.release_sha,
+    'target_deployment',a.runtime_scope->>'target_deployment_id','production_changed',false,
+    'activation_proven',false,'worker_dispatched_proven',false),false)
+   OR prior_marker->>'issued_at' !~ '^[0-9]{1,18}$'
+   OR prior_marker->>'network_request_id' !~ '^[1-9][0-9]{0,17}$'
+   OR prior_marker->>'queued_at' IS NULL
+   OR extract(epoch FROM stamp)<=(prior_marker->>'issued_at')::bigint+120
+   OR pg_catalog.pg_postmaster_start_time()<=(prior_marker->>'queued_at')::timestamptz
+   OR EXISTS(SELECT 1 FROM net.http_request_queue x WHERE x.id=(prior_marker->>'network_request_id')::bigint)
+   OR EXISTS(SELECT 1 FROM net._http_response x WHERE x.id=(prior_marker->>'network_request_id')::bigint AND x.created>=(prior_marker->>'queued_at')::timestamptz)
+  THEN RETURN pg_catalog.jsonb_build_object('state','ACTIVATION_TRANSPORT_RECONCILIATION_REQUIRED');END IF;
+ END IF;
  -- Serialise competing release events for the same stable alias. A prior
  -- unresolved provider delivery must be reconciled, not overtaken.
  IF NOT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('reality:qualified-activation:'||a.scheduled_alias,0))
@@ -1244,6 +1282,32 @@ BEGIN
  ('reality_final_loop_release_operator_token_v1','reality_riley_preview_vercel_bypass_20261107');
  IF coalesce(tok,'')!~'^[a-f0-9]{64}$' THEN
   RETURN pg_catalog.jsonb_build_object('state','EXISTING_RELEASE_TRANSPORT_NOT_CONFIGURED');END IF;
+ IF prior_marker IS NOT NULL THEN
+  -- Retain the existing verifier's source qualification and the exact
+  -- standing grant; do not label a provider outcome verified.
+  IF prior_marker->>'grant_id' IS DISTINCT FROM g->>'grant_id' THEN
+   RETURN pg_catalog.jsonb_build_object('state','ACTIVATION_RESTART_GRANT_MISMATCH');END IF;
+  restart_evidence:=pg_catalog.jsonb_build_object('schema','reality-activation-preauthentication-restart-v1',
+   'owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id',a.runtime_scope->>'original_work_id',
+   'source_ref',a.runtime_scope->>'source_ref','continuity_root_id',a.runtime_scope->>'continuity_root_id',
+   'continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256','continuity_revision',a.runtime_scope->'continuity_revision',
+   'request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,'release_sha',a.release_sha,
+   'target_deployment',a.runtime_scope->>'target_deployment_id','grant_receipt_sha256',g->>'grant_receipt_sha256',
+   'network_request_id',prior_marker->>'network_request_id','prior_issued_at',prior_marker->>'issued_at',
+   'queued_at',prior_marker->>'queued_at','database_started_at',pg_catalog.pg_postmaster_start_time(),
+   'observed_at',stamp,'authentication_commit_observed_absent',true,'previous_signature_expired',true,
+   'activation_proven',false,'provider_outcome_verified',false,'investigation_only',true,
+   'root_cause_verified',false,'replay_authorized',false,'execution_authorized',false,
+   'installation_authorized',false,'production_changed',false,'original_job_completed',false,
+   'next_governed_action','FRESH_EXACT_ACTIVATION_TRANSPORT');
+  restart_digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(restart_evidence::text,'UTF8')),'hex');
+  INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(owner_id,shift_id,kind,evidence_key,error_summary,evidence_sha256,source_evidence)
+   VALUES(a.owner_id,a.shift_id,'ELIGIBLE_WORK_NO_DISPATCH',pg_catalog.substr(restart_digest,8),
+    'Activation transport interrupted before authentication; exact packet preserved and fresh transport qualified without replay.',restart_digest,restart_evidence)
+   ON CONFLICT(owner_id,shift_id,kind,evidence_key) DO NOTHING;
+  activation_history:=pg_catalog.jsonb_build_array(prior_marker||pg_catalog.jsonb_build_object('restart_observation',
+   restart_evidence||pg_catalog.jsonb_build_object('receipt_sha256',restart_digest)));
+ END IF;
  issued:=floor(extract(epoch FROM pg_catalog.clock_timestamp()))::bigint;
  signature:=pg_catalog.encode(extensions.hmac(pg_catalog.convert_to(pg_catalog.concat_ws('|','reality:benchmark-activation-transport:v1',
   'SWITCH_EXACT_APPROVED_RELEASE',a.request_id::text,a.proposal_fingerprint,a.release_sha,a.runtime_scope->>'target_deployment_id',issued::text),'UTF8'),
@@ -1251,8 +1315,9 @@ BEGIN
  marker:=pg_catalog.jsonb_build_object('issued_at',issued,'target_commit',a.release_sha,'target_deployment',a.runtime_scope->>'target_deployment_id','state','CLAIMED_FOR_QUEUE','request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,
  'grant_id',g->>'grant_id','release_sha',a.release_sha,'diagnostic_incident_id',a.runtime_scope->>'diagnostic_incident_id',
  'claimed_at',stamp,'production_changed',false,'activation_proven',false,'worker_dispatched_proven',false);
+ IF prior_marker IS NOT NULL THEN marker:=marker||pg_catalog.jsonb_build_object('preauthentication_restart_history',activation_history,'preauthentication_restart_receipt_sha256',restart_digest);END IF;
  UPDATE reality_internal.governed_worker_release_approvals_v1
- SET activation_dispatch=marker WHERE request_id=a.request_id AND state='PREPARED' AND activation_dispatch IS NULL;
+ SET activation_dispatch=marker WHERE request_id=a.request_id AND state='PREPARED' AND activation_dispatch IS NOT DISTINCT FROM prior_marker;
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('state','ACTIVATION_TRANSPORT_ALREADY_CLAIMED');END IF;
  BEGIN
   req:=net.http_post(url:='https://'||h||'/api/reality/governed-worker-release-control-plane',
