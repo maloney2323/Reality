@@ -830,7 +830,7 @@ BEGIN
  WITH RECURSIVE qualified AS MATERIALIZED (
   SELECT b.request_id,b.claim_id,b.release_sha,b.release_ref,b.previous_release_sha,b.previous_release_ref,
    b.runtime_scope->>'target_deployment_id' deployment,b.runtime_scope->>'rollback_previous_deployment_id' previous_deployment,
-   b.prepared_at,b.claimed_at,b.provider_alias_observed_at
+   b.prepared_at,b.claimed_at,b.provider_alias_observed_at,b.runtime_scope,b.activation_dispatch
   FROM reality_internal.governed_worker_release_approvals_v1 b
   WHERE b.owner_id=a.owner_id AND b.shift_id=a.shift_id AND b.scheduled_alias=a.scheduled_alias
    AND b.capability_key=a.capability_key AND b.state='CLAIMED_ONCE' AND b.claim_id IS NOT NULL
@@ -839,8 +839,6 @@ BEGIN
    AND b.runtime_scope @> '{"diagnostic_only":true,"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_database_project_ref":"hvkfreoagbrphwghjajw","runtime_same_shift_verified":true,"independent_qualification_branch_verified":true,"independent_gateway_ci_verified":true,"independent_diagnostic_ci_verified":true,"child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
    AND b.runtime_scope->>'original_work_id'=a.runtime_scope->>'original_work_id'
    AND b.runtime_scope->>'source_ref'=a.runtime_scope->>'source_ref'
-   AND b.runtime_scope->>'diagnostic_evidence_sha256'=a.runtime_scope->>'diagnostic_evidence_sha256'
-   AND b.runtime_scope->>'diagnostic_incident_id'=a.runtime_scope->>'diagnostic_incident_id'
    AND b.runtime_scope->>'continuity_root_id'=a.runtime_scope->>'continuity_root_id'
    AND b.runtime_scope->>'continuity_head_sha256'=a.runtime_scope->>'continuity_head_sha256'
    AND b.runtime_scope->>'continuity_revision'=a.runtime_scope->>'continuity_revision'
@@ -861,6 +859,33 @@ BEGIN
    ON q.previous_release_sha=c.release_sha AND q.previous_release_ref=c.release_ref
    AND q.previous_deployment=c.deployment AND q.prepared_at>=c.provider_alias_observed_at
    AND q.provider_alias_observed_at>c.provider_alias_observed_at
+   AND (
+    (q.runtime_scope->>'diagnostic_incident_id'=c.runtime_scope->>'diagnostic_incident_id'
+     AND q.runtime_scope->>'diagnostic_evidence_sha256'=c.runtime_scope->>'diagnostic_evidence_sha256')
+    OR EXISTS(
+     SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i
+     JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id::text=i.source_evidence->'interrupted_operation_receipt'->>'run_id'
+      AND r.status='FAILED' AND r.finished_at IS NOT NULL
+      AND r.interrupted_evidence_failure_v1=i.source_evidence->'interrupted_operation_receipt'
+     JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.worker_run_id=r.run_id
+      AND w.owner_id=i.owner_id AND w.shift_id=i.shift_id AND w.release_claim_id=c.claim_id
+      AND w.running_release_sha=c.release_sha AND w.release_receipt_sha256=r.interrupted_evidence_failure_v1->>'release_receipt_sha256'
+     WHERE i.owner_id=a.owner_id AND i.shift_id=a.shift_id AND i.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
+      AND i.incident_id::text=q.runtime_scope->>'diagnostic_incident_id'
+      AND i.evidence_sha256=q.runtime_scope->>'diagnostic_evidence_sha256'
+      AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
+      AND i.source_evidence @> '{"blocker_code":"LEASE_EXPIRED_UNSETTLED","investigation_only":true,"worker_outcome":"OUTCOME_UNKNOWN","replay_authorized":false,"execution_authorized":false}'::jsonb
+      AND r.interrupted_evidence_failure_v1->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((r.interrupted_evidence_failure_v1-'receipt_sha256'::text)::text,'UTF8')),'hex')
+      AND r.interrupted_evidence_failure_v1->>'release_claim_id'=c.claim_id::text
+      AND i.source_evidence->>'original_work_id'=q.runtime_scope->>'original_work_id'
+      AND i.source_evidence->>'source_ref'=q.runtime_scope->>'source_ref'
+      AND c.activation_dispatch->'interruption_preparation' @> pg_catalog.jsonb_build_object(
+       'state','QUEUED','preparation_kind','INTERRUPTED_DIAGNOSTIC_SUCCESSOR','target_commit',q.release_sha,
+       'target_deployment',q.deployment,'diagnostic_incident_id',i.incident_id,'diagnostic_evidence_sha256',i.evidence_sha256,
+       'interruption_receipt_sha256',r.interrupted_evidence_failure_v1->>'receipt_sha256','execution_authorized',false,'production_changed',false)
+      AND c.activation_dispatch->'interruption_preparation'->>'authenticated_at' IS NOT NULL
+      AND (c.activation_dispatch->'interruption_preparation'->>'authenticated_at')::timestamptz<=q.prepared_at
+    ))
   WHERE NOT q.request_id=ANY(c.visited) AND pg_catalog.cardinality(c.visited)<32
  )
  SELECT count(*)::integer,pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
