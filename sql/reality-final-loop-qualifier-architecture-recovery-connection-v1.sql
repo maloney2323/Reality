@@ -126,13 +126,6 @@ with qualified as materialized (
   AND (run.interrupted_evidence_failure_v1->>'lease_expires_at')::timestamptz>=ev.observed_at
   AND (run.interrupted_evidence_failure_v1->>'lease_expires_at')::timestamptz<=run.finished_at
   AND EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 observed_i
-   JOIN reality_internal.governed_worker_release_approvals_v1 rel ON rel.claim_id=w.release_claim_id
-    AND rel.owner_id=observed_i.owner_id AND rel.shift_id=observed_i.shift_id
-    AND rel.state='CLAIMED_ONCE' AND rel.release_sha=w.running_release_sha
-    AND rel.runtime_scope @> pg_catalog.jsonb_build_object(
-     'diagnostic_only',true,'diagnostic_incident_id',observed_i.incident_id,
-     'diagnostic_evidence_sha256',observed_i.evidence_sha256,'original_work_id',ev.original_work_id,
-     'source_ref',ev.source_ref,'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false)
    WHERE observed_i.owner_id=ev.owner_id AND observed_i.shift_id=ev.shift_id
     AND observed_i.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
     AND observed_i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
@@ -147,8 +140,7 @@ with qualified as materialized (
       'diagnosis',observed_i.diagnosis,'proposed_upgrade',observed_i.proposed_upgrade,
       'required_independent_test',observed_i.independent_test_requirement,'limitations',observed_i.limitations,
       'new_original_jobs_created',0,'installation_authorized',false)::text,'UTF8')),'hex'))
-  AND NOT EXISTS(SELECT 1 FROM reality_internal.owner_business_original_effect_approvals_v1 reserved
-   WHERE reserved.reserved_worker_run_id=run.run_id AND reserved.authority_state='PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'));
+  AND 'REQUALIFY_EXISTING_CONTINUITY_SOURCE'=ANY(w.registered_capabilities));
 $demand$;
 REVOKE ALL ON FUNCTION reality_internal.read_qualifier_architecture_recovery_demand_v1(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.read_qualifier_architecture_recovery_demand_v1(uuid) TO postgres,service_role;
