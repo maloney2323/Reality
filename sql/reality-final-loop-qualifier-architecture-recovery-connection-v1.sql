@@ -4112,7 +4112,7 @@ BEGIN
    -- The existing lease release retries only this idempotent readback.
    BEGIN
     PERFORM reality_internal.reconcile_terminal_provider_reservation_v1(NEW.run_id);
-   EXCEPTION WHEN OTHERS THEN
+   EXCEPTION WHEN query_canceled OR OTHERS THEN
     RAISE WARNING 'PROVIDER_RESERVATION_INCIDENT_PENDING_DURABLE_RESERVATION_RETAINED';
    END;
   END IF;
@@ -4321,7 +4321,9 @@ BEGIN
   ELSE
    PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
   END IF;
- EXCEPTION WHEN OTHERS THEN
+ EXCEPTION WHEN query_canceled OR OTHERS THEN
+  -- A bounded continuation failure must not discard the outer durable
+  -- acknowledgment. The existing watchdog reconciles the saved frontier.
   RAISE WARNING 'GOVERNED_WAKE_NOT_QUEUED_DURABLE_STATE_RETAINED SQLSTATE=%',SQLSTATE;
  END;
  RETURN NEW;
