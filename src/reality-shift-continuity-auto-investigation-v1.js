@@ -504,6 +504,9 @@ export async function investigateOneSignedShiftContinuityIncident({
     independently_refreshed:false,github_provider_effect_verified:false,
     owner_permission_verified:false};
   }
+  // A PR read is supplementary evidence, not a reservation-outcome observation.
+  // Preserve the exact canonical reconciliation obligation through either read result.
+  const reservationReadback=sourceReadback.status==='CANONICAL_PROVIDER_RESERVATION_RECONCILIATION_REQUIRED'?sourceReadback:null;
   if(/^https:\/\/github[.]com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(issues|pull)\/[1-9][0-9]*$/.test(sourceRef)){
    try{
     const observed=await readSource(sourceRef,{fetchImpl,
@@ -517,6 +520,7 @@ export async function investigateOneSignedShiftContinuityIncident({
      current_state:observed.current_state,source_title:observed.source_title,
      source_body_untrusted:String(observed.source_body||'').slice(0,4500)};
    }catch{sourceReadback={status:'CURRENT_SOURCE_READBACK_UNVERIFIED',source_ref:sourceRef}}
+   if(reservationReadback)sourceReadback={...reservationReadback,supplementary_source_readback:sourceReadback};
   }
   const syntaxIncident=claim.kind==='SIGNED_CHAT_RECOVERY_SYNTAX_STALLED';
   const modelRejectionIncident=claim.kind==='SIGNED_CHAT_RECOVERY_MODEL_REJECTED';
