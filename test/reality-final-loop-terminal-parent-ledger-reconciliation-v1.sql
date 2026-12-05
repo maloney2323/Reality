@@ -200,5 +200,31 @@ DO $experience$DECLARE fresh jsonb; historical jsonb; foreign_read jsonb; learni
  THEN RAISE EXCEPTION 'CORRUPTED_LEARNING_QUALIFICATION_ACCEPTED';END IF;
 END$experience$;
 RESET ROLE;
+-- Existing maintenance ledgers supply independently verified causal evidence.
+-- These are disposable fixtures of the exact red/green and postinstall receipts.
+CREATE TABLE reality_internal.owner_internal_maintenance_jobs_v1(incident_id uuid,owner_id uuid,claimed_shift_id uuid,original_customer_work_id text,source_ref text,phase text,failure_baseline_kind text,independent_failure_baseline_receipt_sha256 text,independent_review_receipt_sha256 text,independent_frozen_test_receipt_sha256 text,exact_install_approval_receipt_sha256 text,repaired_capability_receipt_sha256 text,original_job_completed boolean,production_changed boolean);
+CREATE TABLE reality_internal.owner_maintenance_independent_case_ci_v1(maintenance_id uuid,owner_id uuid,shift_id uuid,source_ref text,signed_repair_handoff_receipt_sha256 text,source_epoch_receipt_sha256 text,historical_failure_kind text,independently_reviewing_worker_run_id uuid,github_run_id bigint,github_job_id bigint,github_artifact_id bigint,github_artifact_digest text,corrected_release_sha text,frozen_test_blob_sha text,signed_case_spec_blob_sha text,signed_trigger_blob_sha text,independent_runner_blob_sha text,case_specific_ci_receipt_sha256 text,source_epoch_frozen_red_verified boolean,code_correction_green_verified boolean,original_customer_job_completed boolean,artifact_installation_authorized boolean,production_changed boolean,reviewed_at timestamptz);
+CREATE TABLE reality_internal.owner_signed_maintenance_install_decisions_v1(maintenance_id uuid,owner_id uuid,shift_id uuid,approval_receipt_sha256 text,target_review_receipt_sha256 text,state text,installed_commit_sha text,candidate_source_blob_sha text,independent_postinstall_receipt_sha256 text,installed_at timestamptz,independently_verified_at timestamptz,independent_ci_run_id bigint,independent_vercel_check_id bigint);
+INSERT INTO reality_internal.owner_maintenance_independent_case_ci_v1 SELECT public.fid(401),owner_id,shift_id,source_ref,public.fhash('a'),public.fhash('b'),'FROZEN_FAILURE',public.fid(402),10001,10002,10003,public.fhash('c'),repeat('a',40),repeat('b',40),repeat('c',40),repeat('d',40),repeat('e',40),NULL,true,true,false,false,false,clock_timestamp()-interval '3 minutes' FROM reality_internal.fixture_scope WHERE shift_id=public.fid(201);
+UPDATE reality_internal.owner_maintenance_independent_case_ci_v1 ci SET case_specific_ci_receipt_sha256='sha256:'||encode(sha256(convert_to(
+ ci.owner_id::text||'|'||ci.shift_id::text||'|'||ci.maintenance_id::text||'|'||ci.source_ref||'|'||ci.signed_repair_handoff_receipt_sha256||'|'||ci.source_epoch_receipt_sha256||'|'||ci.historical_failure_kind||'|'||ci.corrected_release_sha||'|'||ci.github_run_id::text||'|'||ci.github_job_id::text||'|'||ci.github_artifact_id::text||'|'||ci.github_artifact_digest||'|'||ci.frozen_test_blob_sha||'|'||ci.signed_case_spec_blob_sha||'|'||ci.signed_trigger_blob_sha||'|'||ci.independent_runner_blob_sha||'|EXACT_FROZEN_SOURCE_RED_GREEN_INDEPENDENTLY_RECHECKED','UTF8')),'hex');
+INSERT INTO reality_internal.owner_signed_maintenance_install_decisions_v1 SELECT maintenance_id,owner_id,shift_id,public.fhash('d'),public.fhash('e'),'VERIFIED',repeat('f',40),repeat('1',40),
+ 'sha256:'||encode(sha256(convert_to('independent-signed-maintenance-postinstall-v1|'||maintenance_id::text||'|'||shift_id::text||'|'||public.fhash('d')||'|'||public.fhash('e')||'|'||case_specific_ci_receipt_sha256||'|'||repeat('f',40)||'|'||repeat('1',40)||'|10004|10005','UTF8')),'hex'),clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute',10004,10005 FROM reality_internal.owner_maintenance_independent_case_ci_v1;
+INSERT INTO reality_internal.owner_internal_maintenance_jobs_v1 SELECT ci.maintenance_id,ci.owner_id,ci.shift_id,f.work_id,ci.source_ref,'INTERNAL_REPAIR_VERIFIED_CLOSED',ci.historical_failure_kind,public.fhash('1'),public.fhash('2'),ci.case_specific_ci_receipt_sha256,d.approval_receipt_sha256,d.independent_postinstall_receipt_sha256,false,false
+ FROM reality_internal.owner_maintenance_independent_case_ci_v1 ci JOIN reality_internal.fixture_scope f ON f.shift_id=ci.shift_id JOIN reality_internal.owner_signed_maintenance_install_decisions_v1 d USING(maintenance_id);
+GRANT SELECT,UPDATE ON reality_internal.owner_internal_maintenance_jobs_v1,reality_internal.owner_maintenance_independent_case_ci_v1,reality_internal.owner_signed_maintenance_install_decisions_v1 TO service_role;
+SET LOCAL ROLE service_role;
+DO $causal$DECLARE l jsonb;BEGIN
+ l:=reality_internal.read_current_qualification_learning_v1(public.fid(202),public.fid(201),NULL,NULL,NULL);
+ IF l#>>'{verified_recovery_learning,0,causal_scope}' IS DISTINCT FROM 'EXACT_FROZEN_FAILURE_REPRODUCED_AND_CORRECTED'
+ OR l#>>'{verified_recovery_learning,0,current_applicability_verified}' IS DISTINCT FROM 'false'
+ OR l#>>'{verified_recovery_learning,0,execution_authorized}' IS DISTINCT FROM 'false'
+ OR l->'verified_learning' IS DISTINCT FROM '[]'::jsonb
+ THEN RAISE EXCEPTION 'VERIFIED_RECOVERY_LEARNING_NOT_CONNECTED %',l;END IF;
+ IF reality_internal.read_current_qualification_learning_v1(public.fid(102),public.fid(201),NULL,NULL,NULL) IS NOT NULL THEN RAISE EXCEPTION 'FOREIGN_RECOVERY_LEARNING';END IF;
+ UPDATE reality_internal.owner_signed_maintenance_install_decisions_v1 SET independent_postinstall_receipt_sha256=public.fhash('0');
+ IF reality_internal.read_current_qualification_learning_v1(public.fid(202),public.fid(201),NULL,NULL,NULL) IS NOT NULL THEN RAISE EXCEPTION 'CORRUPTED_REPAIR_RECEIPT_LEARNED';END IF;
+END $causal$;
+RESET ROLE;
 SELECT 'TERMINAL_PARENT_LEDGER_HISTORICAL_AND_FUTURE_ATOMICITY_VERIFIED';
 ROLLBACK;
