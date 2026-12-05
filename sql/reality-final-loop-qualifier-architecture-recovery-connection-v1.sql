@@ -266,10 +266,89 @@ END $diagnostic_release$;
 REVOKE ALL ON FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(uuid) TO postgres,service_role;
 
+-- Exact terminal diagnostic claim recovery; this is not provider replay.
+CREATE OR REPLACE FUNCTION reality_internal.read_failed_qualifier_diagnostic_retry_v1(p_release_claim uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $failed_diagnostic_retry$
+DECLARE n integer; proof jsonb;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') OR p_release_claim IS NULL THEN RETURN NULL;END IF;
+ SELECT count(*)::integer,pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+  'schema','reality-failed-qualifier-diagnostic-retry-v1','owner_id',e.owner_id,'shift_id',e.shift_id,
+  'original_work_id',e.original_work_id,'source_ref',e.source_ref,'continuity_head_sha256',e.continuity_head_sha256,
+  'continuity_revision',e.continuity_revision,'diagnostic_incident_id',i.incident_id,'diagnostic_evidence_sha256',i.evidence_sha256,
+  'failed_event_id',e.event_id,'failed_worker_run_id',r.run_id,'failed_release_claim_id',a.claim_id,'failed_release_sha',a.release_sha,
+  'failed_event_causality_sha256',e.event_causality_sha256,'failed_release_receipt_sha256',w.release_receipt_sha256,
+  'failed_worker_lease_id',l.claim_id,'failed_worker_finished_at',r.finished_at,'failed_worker_lease_released_at',l.released_at,
+  'attempts_used',i.investigation_attempts,'remaining_investigation_attempts',3-i.investigation_attempts,
+  'last_investigation_failure',i.investigation_failure_history->-1,
+  'diagnostic_only',true,'investigation_claim_observed_absent',false,'investigation_receipt_absent',true,
+  'provider_outcome_verified',false,'provider_nonexecution_verified',false,'new_attempt_authorized',false,
+  'replay_authorized',false,'execution_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false))->0
+ INTO n,proof
+ FROM reality_internal.governed_worker_release_approvals_v1 a
+ JOIN reality_internal.final_loop_resume_events_v1 e ON e.release_continuation_claim_id=a.claim_id
+  AND e.owner_id=a.owner_id AND e.shift_id=a.shift_id AND e.original_work_id=a.runtime_scope->>'original_work_id'
+  AND e.source_ref=a.runtime_scope->>'source_ref' AND e.continuity_head_sha256=a.runtime_scope->>'continuity_head_sha256'
+  AND e.continuity_revision::text=a.runtime_scope->>'continuity_revision'
+  AND e.source_receipt_sha256=a.runtime_scope->>'diagnostic_evidence_sha256'
+  AND e.previous_receipt_sha256=a.runtime_scope->>'qualifier_receipt_sha256'
+  AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND e.signal_next_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+  AND e.state='SHADOW_PENDING' AND e.observed_at IS NULL AND e.governed_wake_request_id IS NOT NULL
+  AND e.predispatch_delivery_recovery_receipt IS NULL AND e.event_causality_sha256~'^sha256:[a-f0-9]{64}$'
+ JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.incident_id::text=a.runtime_scope->>'diagnostic_incident_id'
+  AND i.owner_id=e.owner_id AND i.shift_id=e.shift_id AND i.evidence_sha256=e.source_receipt_sha256
+  AND i.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED' AND i.phase='BLOCKED_NEEDS_EVIDENCE'
+  AND i.investigation_attempts BETWEEN 1 AND 2 AND i.investigation_lease_id IS NOT NULL
+  AND i.investigation_receipt_sha256 IS NULL AND i.next_investigation_at<=pg_catalog.clock_timestamp()
+  AND i.source_evidence @> '{"schema":"reality-qualifier-architecture-blocker-v1","investigation_only":true,"execution_authorized":false,"installation_authorized":false,"replay_authorized":false,"original_job_completed":false,"production_changed":false}'::jsonb
+  AND i.source_evidence->>'owner_id'=e.owner_id::text AND i.source_evidence->>'shift_id'=e.shift_id::text
+  AND i.source_evidence->>'original_work_id'=e.original_work_id AND i.source_evidence->>'source_ref'=e.source_ref
+  AND i.source_evidence->>'continuity_head_sha256'=e.continuity_head_sha256
+  AND i.source_evidence->>'continuity_revision'=e.continuity_revision::text
+  AND i.source_evidence->>'qualifier_receipt_sha256'=e.previous_receipt_sha256
+  AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
+  AND CASE WHEN pg_catalog.jsonb_typeof(i.investigation_failure_history)='array'
+   THEN pg_catalog.jsonb_array_length(i.investigation_failure_history)=i.investigation_attempts ELSE false END
+  AND i.investigation_failure_history->-1->>'attempt'=i.investigation_attempts::text
+  AND i.investigation_failure_history->-1->>'lease_id'=i.investigation_lease_id::text
+  AND i.investigation_failure_history->-1->>'failure_reason'~'^[A-Z][A-Z0-9_]{4,110}$'
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=e.governed_wake_worker_run_id
+  AND r.status='FAILED' AND r.worker_stage='EXACT_QUALIFIER_DIAGNOSTIC_INVESTIGATION'
+  AND r.started_at>=e.governed_wake_queued_at AND r.finished_at>=r.started_at
+  AND i.investigation_claimed_at BETWEEN r.started_at AND r.finished_at
+  AND (i.investigation_failure_history->-1->>'failed_at')::timestamptz>=i.investigation_claimed_at
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.worker_run_id=r.run_id
+  AND w.owner_id=e.owner_id AND w.shift_id=e.shift_id AND w.release_claim_id=a.claim_id
+  AND w.running_release_sha=a.release_sha AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+  AND w.release_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+  AND l.worker_key='preview-governed-employee-shift-worker'
+  AND l.released_at>=r.finished_at AND l.lease_expires_at<=pg_catalog.clock_timestamp()
+ WHERE a.claim_id=p_release_claim AND a.state='CLAIMED_ONCE'
+  AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE' AND a.provider_alias_observed_at>=a.claimed_at
+  AND a.runtime_scope @> '{"diagnostic_only":true,"child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
+  AND a.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
+  AND a.runtime_scope->>'diagnostic_review_receipt_sha256' IS NULL
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_transition_receipts_v1 t WHERE t.worker_run_id=r.run_id)
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_child_review_work_v1 c
+   WHERE c.claimant_worker_run_id=r.run_id OR c.canonical_verify_invocation_run_id=r.run_id OR c.independent_verifier_run_id=r.run_id)
+  AND (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 prior
+   WHERE prior.owner_id=e.owner_id AND prior.shift_id=e.shift_id AND prior.original_work_id=e.original_work_id
+    AND prior.signal_kind=e.signal_kind AND prior.source_receipt_sha256=e.source_receipt_sha256)<3
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 prior
+   WHERE prior.owner_id=e.owner_id AND prior.shift_id=e.shift_id AND prior.original_work_id=e.original_work_id
+    AND prior.signal_kind=e.signal_kind AND prior.source_receipt_sha256=e.source_receipt_sha256
+    AND prior.event_id<>e.event_id AND prior.state<>'SHADOW_STALE');
+ IF n<>1 THEN RETURN NULL;END IF;
+ RETURN proof||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(proof::text,'UTF8')),'hex'));
+END $failed_diagnostic_retry$;
+REVOKE ALL ON FUNCTION reality_internal.read_failed_qualifier_diagnostic_retry_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_failed_qualifier_diagnostic_retry_v1(uuid) TO postgres,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.stage_qualifier_diagnostic_event_v1(p_release_claim uuid)
 RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $stage_diagnostic$
 DECLARE d jsonb; fresh uuid; causal text; prev text; receipt text; sh uuid; own uuid; rev bigint;
- predecessor record; return_evidence jsonb; return_digest text; transport_preclaim boolean:=false;
+ predecessor record; return_evidence jsonb; return_digest text; transport_preclaim boolean:=false; failed_retry jsonb;
 BEGIN
  IF current_user<>'postgres' THEN RETURN NULL;END IF;
  d:=reality_internal.read_qualifier_diagnostic_release_v1(p_release_claim);
@@ -336,6 +415,380 @@ BEGIN
     WHERE c.claimant_worker_run_id=r.run_id OR c.canonical_verify_invocation_run_id=r.run_id OR c.independent_verifier_run_id=r.run_id)
   FOR UPDATE OF e,i;
   IF NOT FOUND THEN
+   -- An already claimed but failed diagnostic has a separate proof path.
+   SELECT e.event_id,e.event_causality_sha256,r.run_id,r.finished_at,
+    oldrel.release_sha,oldrel.claim_id,e.governed_wake_request_id,w.release_receipt_sha256,
+    p.value AS retry_proof INTO predecessor
+   FROM reality_internal.final_loop_resume_events_v1 e
+   JOIN reality_internal.governed_worker_release_approvals_v1 oldrel ON oldrel.claim_id=e.release_continuation_claim_id
+   JOIN reality_internal.governed_worker_release_approvals_v1 newrel ON newrel.claim_id=p_release_claim
+    AND newrel.owner_id=e.owner_id AND newrel.shift_id=e.shift_id AND newrel.release_sha<>oldrel.release_sha
+    AND newrel.previous_release_sha=oldrel.release_sha AND newrel.previous_release_ref=oldrel.release_ref
+    AND newrel.scheduled_alias=oldrel.scheduled_alias AND newrel.state='CLAIMED_ONCE'
+    AND newrel.provider_alias_observed_at>=newrel.claimed_at
+    AND newrel.provider_alias_observed_deployment_id=newrel.runtime_scope->>'target_deployment_id'
+    AND newrel.runtime_scope->>'rollback_previous_deployment_id'=oldrel.provider_alias_observed_deployment_id
+    AND newrel.independent_ci_run_id>0 AND newrel.independent_isolation_proof_sha256~'^sha256:[a-f0-9]{64}
+   -- Preserve transport evidence; a 503 does not establish an external effect.
+   SELECT e.event_id,e.event_causality_sha256,NULL::uuid AS run_id,h.created AS finished_at,
+    oldrel.release_sha,oldrel.claim_id,e.governed_wake_request_id,NULL::text AS release_receipt_sha256
+   INTO predecessor
+   FROM reality_internal.final_loop_resume_events_v1 e
+   JOIN reality_internal.governed_worker_release_approvals_v1 oldrel ON oldrel.claim_id=e.release_continuation_claim_id
+    AND oldrel.owner_id=e.owner_id AND oldrel.shift_id=e.shift_id AND oldrel.state='CLAIMED_ONCE'
+    AND oldrel.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+    AND oldrel.runtime_scope->>'diagnostic_incident_id'=d->>'diagnostic_incident_id'
+    AND oldrel.runtime_scope->>'diagnostic_evidence_sha256'=receipt
+    AND oldrel.provider_alias_observed_at>=oldrel.claimed_at
+   JOIN net._http_response h ON h.id=e.governed_wake_request_id
+    AND h.status_code=503 AND h.timed_out IS FALSE AND h.error_msg IS NULL
+    AND h.created>=e.governed_wake_queued_at AND h.created<=e.governed_wake_queued_at+interval '2 minutes'
+    AND CASE WHEN h.content IS JSON THEN h.content::jsonb @>
+      '{"ok":false,"error":"SHIFT_WORKER_PROVIDER_OR_DATABASE_UNVERIFIED","work_completed":false,"production_changed":false,"installation_authorized":false,"registered_capability_checkpoint":null}'::jsonb ELSE false END
+   JOIN reality_internal.governed_worker_release_approvals_v1 newrel ON newrel.claim_id=p_release_claim
+    AND newrel.owner_id=e.owner_id AND newrel.shift_id=e.shift_id AND newrel.release_sha<>oldrel.release_sha
+    AND newrel.prepared_at>h.created AND newrel.provider_alias_observed_at>=newrel.claimed_at
+    AND newrel.independent_ci_run_id IS NOT NULL AND newrel.independent_isolation_proof_sha256~'^sha256:[a-f0-9]{64}$'
+   JOIN reality_internal.owner_shift_continuity_incidents_v1 i
+    ON i.incident_id=(d->>'diagnostic_incident_id')::uuid AND i.owner_id=e.owner_id AND i.shift_id=e.shift_id
+    AND i.evidence_sha256=receipt AND i.phase='DETECTED' AND i.investigation_attempts=0
+    AND i.investigation_lease_id IS NULL AND i.investigation_receipt_sha256 IS NULL
+   WHERE e.owner_id=own AND e.shift_id=sh AND e.original_work_id=d->>'original_work_id'
+    AND e.source_ref=d->>'source_ref' AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+    AND e.source_receipt_sha256=receipt AND e.previous_receipt_sha256=prev
+    AND e.continuity_head_sha256=d->>'continuity_head_sha256' AND e.continuity_revision=rev
+    AND e.state='SHADOW_PENDING' AND e.observed_at IS NULL AND e.governed_wake_request_id IS NOT NULL
+    AND e.governed_wake_worker_run_id IS NULL AND e.governed_wake_queued_at<=pg_catalog.clock_timestamp()-interval '5 minutes'
+    AND e.release_continuation_claim_id<>p_release_claim AND e.predispatch_delivery_recovery_receipt IS NULL
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+      WHERE l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+       AND l.lease_expires_at>pg_catalog.clock_timestamp())
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+      WHERE w.owner_id=e.owner_id AND w.shift_id=e.shift_id AND w.release_claim_id=e.release_continuation_claim_id)
+    AND (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 prior
+      WHERE prior.owner_id=own AND prior.shift_id=sh AND prior.original_work_id=e.original_work_id
+       AND prior.signal_kind=e.signal_kind AND prior.source_receipt_sha256=receipt)<3
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 prior
+      WHERE prior.owner_id=own AND prior.shift_id=sh AND prior.original_work_id=e.original_work_id
+       AND prior.signal_kind=e.signal_kind AND prior.source_receipt_sha256=receipt
+       AND prior.event_id<>e.event_id AND prior.state<>'SHADOW_STALE')
+   FOR UPDATE OF e,i;
+   IF NOT FOUND THEN RETURN NULL;END IF;
+   transport_preclaim:=true;
+  END IF;
+  -- A receipt records the exact interrupted attempt, not proof of repair.
+  return_evidence:=pg_catalog.jsonb_build_object(
+   'schema','reality-diagnostic-preclaim-delivery-recovery-v1','event_id',predecessor.event_id,
+   'event_causality_sha256',predecessor.event_causality_sha256,'owner_id',own,'shift_id',sh,
+   'original_work_id',d->>'original_work_id','source_ref',d->>'source_ref',
+   'diagnostic_evidence_sha256',receipt,'failed_run_id',predecessor.run_id,
+   'failed_finished_at',predecessor.finished_at,'previous_release_claim_id',predecessor.claim_id,
+   'previous_release_sha',predecessor.release_sha,'previous_request_id',predecessor.governed_wake_request_id,
+   'previous_release_receipt_sha256',predecessor.release_receipt_sha256,
+   'successor_release_claim_id',p_release_claim,'successor_release_sha',d->>'release_sha',
+   'investigation_claim_observed_absent',true,'new_owner_authority',false,
+   'replay_authorized',false,'execution_authorized',false,'original_job_completed',false);
+  IF failed_retry IS NOT NULL THEN
+   return_evidence:=return_evidence||pg_catalog.jsonb_build_object(
+    'schema','reality-diagnostic-failed-investigation-recovery-v1',
+    'delivery_classification','FAILED_DIAGNOSTIC_INVESTIGATION_RETRY',
+    'investigation_claim_observed_absent',false,'failed_investigation_retry_receipt',failed_retry,
+    'previous_attempt_count_preserved',true,'diagnostic_only',true,'provider_outcome_verified',false,
+    'provider_nonexecution_verified',false,'new_attempt_authorized',false);
+  END IF;
+  IF transport_preclaim THEN
+   return_evidence:=return_evidence||pg_catalog.jsonb_build_object(
+    'delivery_classification','EXPIRED_UNCLAIMED_DIAGNOSTIC_HTTP_503',
+    'provider_http_status',503,'provider_effect_verified',false,
+    'canonical_investigation_claim_absent',true,'previous_nonce_expired',true);
+  END IF;
+  return_digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(return_evidence::text,'UTF8')),'hex');
+ END IF;
+ INSERT INTO reality_internal.final_loop_resume_conditions_v1(shift_id,owner_id,original_work_id,source_ref,condition_kind,
+ subscribed_receipt_sha256,continuity_head_sha256,continuity_revision,next_qualified_action,unresolved_proof_gates,proposed_transition,state)
+ VALUES(sh,own,d->>'original_work_id',d->>'source_ref','QUALIFIER_DIAGNOSTIC_DEMAND',
+ prev,d->>'continuity_head_sha256',rev,'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
+ pg_catalog.jsonb_build_array('SOURCE_LINEAGE_UNVERIFIED'),'RECOVER','SUSPENDED') ON CONFLICT DO NOTHING;
+ -- Rebind the existing subscription only for a newly authenticated
+ -- interruption successor. The prior observed event retains its original
+ -- qualification receipt; the failed attempt remains fenced and unchanged.
+ IF return_digest IS NULL AND EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
+  WHERE c.owner_id=own AND c.shift_id=sh AND c.original_work_id=d->>'original_work_id'
+   AND c.source_ref=d->>'source_ref' AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+   AND c.continuity_head_sha256=d->>'continuity_head_sha256' AND c.continuity_revision=rev
+   AND c.state='SUSPENDED' AND c.subscribed_receipt_sha256<>prev)
+ AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 ev
+  WHERE ev.owner_id=own AND ev.shift_id=sh AND ev.original_work_id=d->>'original_work_id'
+   AND ev.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND ev.source_receipt_sha256=receipt) THEN
+  UPDATE reality_internal.final_loop_resume_conditions_v1 c
+  SET subscribed_receipt_sha256=prev
+  WHERE c.owner_id=own AND c.shift_id=sh AND c.original_work_id=d->>'original_work_id'
+   AND c.source_ref=d->>'source_ref' AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+   AND c.continuity_head_sha256=d->>'continuity_head_sha256' AND c.continuity_revision=rev
+   AND c.state='SUSPENDED' AND c.next_qualified_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+   AND c.subscribed_receipt_sha256<>prev
+   AND EXISTS(
+    SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newrel
+    JOIN reality_internal.governed_worker_release_approvals_v1 oldrel
+     ON oldrel.owner_id=newrel.owner_id AND oldrel.shift_id=newrel.shift_id
+     AND oldrel.release_sha=newrel.previous_release_sha AND oldrel.release_ref=newrel.previous_release_ref
+     AND oldrel.scheduled_alias=newrel.scheduled_alias
+     AND oldrel.provider_alias_observed_at>=oldrel.claimed_at AND oldrel.provider_alias_observed_at<newrel.prepared_at
+     AND oldrel.provider_alias_observed_deployment_id=newrel.runtime_scope->>'rollback_previous_deployment_id'
+     AND oldrel.state='CLAIMED_ONCE' AND oldrel.capability_key=newrel.capability_key
+    JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.owner_id=own AND i.shift_id=sh
+     AND i.incident_id::text=d->>'diagnostic_incident_id' AND i.evidence_sha256=receipt
+     AND i.phase='DETECTED' AND i.investigation_attempts=0
+     AND i.investigation_lease_id IS NULL AND i.investigation_receipt_sha256 IS NULL
+     AND i.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
+    JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id::text=i.source_evidence->'interrupted_operation_receipt'->>'run_id'
+     AND r.status='FAILED' AND r.finished_at IS NOT NULL
+     AND r.interrupted_evidence_failure_v1=i.source_evidence->'interrupted_operation_receipt'
+    JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=r.run_id
+     AND wake.owner_id=own AND wake.shift_id=sh AND wake.release_claim_id=oldrel.claim_id
+     AND wake.running_release_sha=oldrel.release_sha AND wake.release_receipt_sha256=r.interrupted_evidence_failure_v1->>'release_receipt_sha256'
+    JOIN reality_internal.final_loop_resume_events_v1 prior
+     ON prior.owner_id=own AND prior.shift_id=sh AND prior.original_work_id=c.original_work_id
+     AND prior.source_ref=c.source_ref AND prior.continuity_head_sha256=c.continuity_head_sha256
+     AND prior.continuity_revision=c.continuity_revision AND prior.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+     AND prior.previous_receipt_sha256=c.subscribed_receipt_sha256
+     AND prior.source_receipt_sha256=oldrel.runtime_scope->>'diagnostic_evidence_sha256'
+     AND prior.state='SHADOW_OBSERVED'
+    WHERE newrel.claim_id=p_release_claim AND newrel.owner_id=own AND newrel.shift_id=sh
+     AND newrel.state='CLAIMED_ONCE' AND newrel.provider_alias_observed_at>=newrel.claimed_at
+     AND newrel.provider_alias_observed_deployment_id=newrel.runtime_scope->>'target_deployment_id'
+     AND newrel.runtime_scope->>'diagnostic_incident_id'=d->>'diagnostic_incident_id'
+     AND newrel.runtime_scope->>'diagnostic_evidence_sha256'=receipt
+     AND oldrel.runtime_scope->>'original_work_id'=c.original_work_id AND oldrel.runtime_scope->>'source_ref'=c.source_ref
+     AND oldrel.runtime_scope->>'continuity_head_sha256'=c.continuity_head_sha256
+     AND oldrel.runtime_scope->>'continuity_revision'=rev::text
+     AND oldrel.runtime_scope->>'diagnostic_incident_id'<>d->>'diagnostic_incident_id'
+     AND i.source_evidence @> '{"blocker_code":"LEASE_EXPIRED_UNSETTLED","investigation_only":true,"worker_outcome":"OUTCOME_UNKNOWN","replay_authorized":false,"execution_authorized":false}'::jsonb
+     AND i.source_evidence->>'original_work_id'=c.original_work_id AND i.source_evidence->>'source_ref'=c.source_ref
+     AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
+     AND r.interrupted_evidence_failure_v1->>'release_claim_id'=oldrel.claim_id::text
+     AND r.interrupted_evidence_failure_v1->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((r.interrupted_evidence_failure_v1-'receipt_sha256'::text)::text,'UTF8')),'hex')
+     AND oldrel.activation_dispatch->'interruption_preparation' @> pg_catalog.jsonb_build_object(
+      'state','QUEUED','preparation_kind','INTERRUPTED_DIAGNOSTIC_SUCCESSOR','target_commit',newrel.release_sha,
+      'target_deployment',newrel.runtime_scope->>'target_deployment_id','diagnostic_incident_id',i.incident_id,
+      'diagnostic_evidence_sha256',receipt,'interruption_receipt_sha256',r.interrupted_evidence_failure_v1->>'receipt_sha256',
+      'execution_authorized',false,'production_changed',false)
+     AND oldrel.activation_dispatch->'interruption_preparation'->>'authenticated_at' IS NOT NULL
+     AND (oldrel.activation_dispatch->'interruption_preparation'->>'authenticated_at')::timestamptz<=newrel.prepared_at
+   );
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
+  WHERE c.owner_id=own AND c.shift_id=sh AND c.original_work_id=d->>'original_work_id'
+  AND c.source_ref=d->>'source_ref' AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+  AND c.subscribed_receipt_sha256=prev AND c.continuity_head_sha256=d->>'continuity_head_sha256'
+  AND c.continuity_revision=rev AND c.next_qualified_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+  AND c.state='SUSPENDED') THEN RETURN NULL;END IF;
+ -- Mutate the old event only after the exact subscription is rechecked.
+ -- The old event and its successor are committed together or neither is.
+ IF return_digest IS NOT NULL THEN
+  UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_STALE',
+   predispatch_delivery_recovery_receipt=return_evidence||pg_catalog.jsonb_build_object('receipt_sha256',return_digest)
+  WHERE event_id=predecessor.event_id AND state='SHADOW_PENDING' AND predispatch_delivery_recovery_receipt IS NULL;
+  IF NOT FOUND THEN RAISE EXCEPTION 'DIAGNOSTIC_PRECLAIM_RETURN_RACE';END IF;
+ END IF;
+ causal:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+  sh::text||'|'||(d->>'original_work_id')||'|'||(d->>'continuity_head_sha256')||'|'||rev::text||'|'||prev||'|'||receipt||coalesce('|'||return_digest,''),'UTF8')),'hex');
+ INSERT INTO reality_internal.final_loop_resume_events_v1(shift_id,owner_id,original_work_id,source_ref,signal_kind,
+ source_receipt_sha256,previous_receipt_sha256,event_causality_sha256,continuity_head_sha256,continuity_revision,
+ signal_next_action,release_continuation_claim_id)
+ VALUES(sh,own,d->>'original_work_id',d->>'source_ref','QUALIFIER_DIAGNOSTIC_DEMAND',receipt,prev,causal,
+ d->>'continuity_head_sha256',rev,'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',p_release_claim)
+ ON CONFLICT DO NOTHING RETURNING event_id INTO fresh;
+ IF return_digest IS NOT NULL AND fresh IS NULL THEN RAISE EXCEPTION 'DIAGNOSTIC_SUCCESSOR_NOT_STAGED';END IF;
+ RETURN fresh;
+END $stage_diagnostic$;
+   JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=e.governed_wake_worker_run_id
+   JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.worker_run_id=r.run_id AND w.release_claim_id=oldrel.claim_id
+   JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.incident_id::text=d->>'diagnostic_incident_id'
+    AND i.owner_id=e.owner_id AND i.shift_id=e.shift_id AND i.evidence_sha256=receipt
+   CROSS JOIN LATERAL (SELECT reality_internal.read_failed_qualifier_diagnostic_retry_v1(oldrel.claim_id) AS value) p
+   WHERE e.owner_id=own AND e.shift_id=sh AND e.original_work_id=d->>'original_work_id'
+    AND e.source_ref=d->>'source_ref' AND e.continuity_head_sha256=d->>'continuity_head_sha256' AND e.continuity_revision=rev
+    AND e.source_receipt_sha256=receipt AND e.previous_receipt_sha256=prev
+    AND p.value->>'failed_event_id'=e.event_id::text AND p.value->>'diagnostic_incident_id'=i.incident_id::text
+    AND p.value->>'diagnostic_evidence_sha256'=receipt AND p.value->>'receipt_sha256'~'^sha256:[a-f0-9]{64}
+   -- Preserve transport evidence; a 503 does not establish an external effect.
+   SELECT e.event_id,e.event_causality_sha256,NULL::uuid AS run_id,h.created AS finished_at,
+    oldrel.release_sha,oldrel.claim_id,e.governed_wake_request_id,NULL::text AS release_receipt_sha256
+   INTO predecessor
+   FROM reality_internal.final_loop_resume_events_v1 e
+   JOIN reality_internal.governed_worker_release_approvals_v1 oldrel ON oldrel.claim_id=e.release_continuation_claim_id
+    AND oldrel.owner_id=e.owner_id AND oldrel.shift_id=e.shift_id AND oldrel.state='CLAIMED_ONCE'
+    AND oldrel.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+    AND oldrel.runtime_scope->>'diagnostic_incident_id'=d->>'diagnostic_incident_id'
+    AND oldrel.runtime_scope->>'diagnostic_evidence_sha256'=receipt
+    AND oldrel.provider_alias_observed_at>=oldrel.claimed_at
+   JOIN net._http_response h ON h.id=e.governed_wake_request_id
+    AND h.status_code=503 AND h.timed_out IS FALSE AND h.error_msg IS NULL
+    AND h.created>=e.governed_wake_queued_at AND h.created<=e.governed_wake_queued_at+interval '2 minutes'
+    AND CASE WHEN h.content IS JSON THEN h.content::jsonb @>
+      '{"ok":false,"error":"SHIFT_WORKER_PROVIDER_OR_DATABASE_UNVERIFIED","work_completed":false,"production_changed":false,"installation_authorized":false,"registered_capability_checkpoint":null}'::jsonb ELSE false END
+   JOIN reality_internal.governed_worker_release_approvals_v1 newrel ON newrel.claim_id=p_release_claim
+    AND newrel.owner_id=e.owner_id AND newrel.shift_id=e.shift_id AND newrel.release_sha<>oldrel.release_sha
+    AND newrel.prepared_at>h.created AND newrel.provider_alias_observed_at>=newrel.claimed_at
+    AND newrel.independent_ci_run_id IS NOT NULL AND newrel.independent_isolation_proof_sha256~'^sha256:[a-f0-9]{64}$'
+   JOIN reality_internal.owner_shift_continuity_incidents_v1 i
+    ON i.incident_id=(d->>'diagnostic_incident_id')::uuid AND i.owner_id=e.owner_id AND i.shift_id=e.shift_id
+    AND i.evidence_sha256=receipt AND i.phase='DETECTED' AND i.investigation_attempts=0
+    AND i.investigation_lease_id IS NULL AND i.investigation_receipt_sha256 IS NULL
+   WHERE e.owner_id=own AND e.shift_id=sh AND e.original_work_id=d->>'original_work_id'
+    AND e.source_ref=d->>'source_ref' AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+    AND e.source_receipt_sha256=receipt AND e.previous_receipt_sha256=prev
+    AND e.continuity_head_sha256=d->>'continuity_head_sha256' AND e.continuity_revision=rev
+    AND e.state='SHADOW_PENDING' AND e.observed_at IS NULL AND e.governed_wake_request_id IS NOT NULL
+    AND e.governed_wake_worker_run_id IS NULL AND e.governed_wake_queued_at<=pg_catalog.clock_timestamp()-interval '5 minutes'
+    AND e.release_continuation_claim_id<>p_release_claim AND e.predispatch_delivery_recovery_receipt IS NULL
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+      WHERE l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+       AND l.lease_expires_at>pg_catalog.clock_timestamp())
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+      WHERE w.owner_id=e.owner_id AND w.shift_id=e.shift_id AND w.release_claim_id=e.release_continuation_claim_id)
+    AND (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 prior
+      WHERE prior.owner_id=own AND prior.shift_id=sh AND prior.original_work_id=e.original_work_id
+       AND prior.signal_kind=e.signal_kind AND prior.source_receipt_sha256=receipt)<3
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 prior
+      WHERE prior.owner_id=own AND prior.shift_id=sh AND prior.original_work_id=e.original_work_id
+       AND prior.signal_kind=e.signal_kind AND prior.source_receipt_sha256=receipt
+       AND prior.event_id<>e.event_id AND prior.state<>'SHADOW_STALE')
+   FOR UPDATE OF e,i;
+   IF NOT FOUND THEN RETURN NULL;END IF;
+   transport_preclaim:=true;
+  END IF;
+  -- A receipt records the exact interrupted attempt, not proof of repair.
+  return_evidence:=pg_catalog.jsonb_build_object(
+   'schema','reality-diagnostic-preclaim-delivery-recovery-v1','event_id',predecessor.event_id,
+   'event_causality_sha256',predecessor.event_causality_sha256,'owner_id',own,'shift_id',sh,
+   'original_work_id',d->>'original_work_id','source_ref',d->>'source_ref',
+   'diagnostic_evidence_sha256',receipt,'failed_run_id',predecessor.run_id,
+   'failed_finished_at',predecessor.finished_at,'previous_release_claim_id',predecessor.claim_id,
+   'previous_release_sha',predecessor.release_sha,'previous_request_id',predecessor.governed_wake_request_id,
+   'previous_release_receipt_sha256',predecessor.release_receipt_sha256,
+   'successor_release_claim_id',p_release_claim,'successor_release_sha',d->>'release_sha',
+   'investigation_claim_observed_absent',true,'new_owner_authority',false,
+   'replay_authorized',false,'execution_authorized',false,'original_job_completed',false);
+  IF transport_preclaim THEN
+   return_evidence:=return_evidence||pg_catalog.jsonb_build_object(
+    'delivery_classification','EXPIRED_UNCLAIMED_DIAGNOSTIC_HTTP_503',
+    'provider_http_status',503,'provider_effect_verified',false,
+    'canonical_investigation_claim_absent',true,'previous_nonce_expired',true);
+  END IF;
+  return_digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(return_evidence::text,'UTF8')),'hex');
+ END IF;
+ INSERT INTO reality_internal.final_loop_resume_conditions_v1(shift_id,owner_id,original_work_id,source_ref,condition_kind,
+ subscribed_receipt_sha256,continuity_head_sha256,continuity_revision,next_qualified_action,unresolved_proof_gates,proposed_transition,state)
+ VALUES(sh,own,d->>'original_work_id',d->>'source_ref','QUALIFIER_DIAGNOSTIC_DEMAND',
+ prev,d->>'continuity_head_sha256',rev,'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
+ pg_catalog.jsonb_build_array('SOURCE_LINEAGE_UNVERIFIED'),'RECOVER','SUSPENDED') ON CONFLICT DO NOTHING;
+ -- Rebind the existing subscription only for a newly authenticated
+ -- interruption successor. The prior observed event retains its original
+ -- qualification receipt; the failed attempt remains fenced and unchanged.
+ IF return_digest IS NULL AND EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
+  WHERE c.owner_id=own AND c.shift_id=sh AND c.original_work_id=d->>'original_work_id'
+   AND c.source_ref=d->>'source_ref' AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+   AND c.continuity_head_sha256=d->>'continuity_head_sha256' AND c.continuity_revision=rev
+   AND c.state='SUSPENDED' AND c.subscribed_receipt_sha256<>prev)
+ AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 ev
+  WHERE ev.owner_id=own AND ev.shift_id=sh AND ev.original_work_id=d->>'original_work_id'
+   AND ev.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND ev.source_receipt_sha256=receipt) THEN
+  UPDATE reality_internal.final_loop_resume_conditions_v1 c
+  SET subscribed_receipt_sha256=prev
+  WHERE c.owner_id=own AND c.shift_id=sh AND c.original_work_id=d->>'original_work_id'
+   AND c.source_ref=d->>'source_ref' AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+   AND c.continuity_head_sha256=d->>'continuity_head_sha256' AND c.continuity_revision=rev
+   AND c.state='SUSPENDED' AND c.next_qualified_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+   AND c.subscribed_receipt_sha256<>prev
+   AND EXISTS(
+    SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newrel
+    JOIN reality_internal.governed_worker_release_approvals_v1 oldrel
+     ON oldrel.owner_id=newrel.owner_id AND oldrel.shift_id=newrel.shift_id
+     AND oldrel.release_sha=newrel.previous_release_sha AND oldrel.release_ref=newrel.previous_release_ref
+     AND oldrel.scheduled_alias=newrel.scheduled_alias
+     AND oldrel.provider_alias_observed_at>=oldrel.claimed_at AND oldrel.provider_alias_observed_at<newrel.prepared_at
+     AND oldrel.provider_alias_observed_deployment_id=newrel.runtime_scope->>'rollback_previous_deployment_id'
+     AND oldrel.state='CLAIMED_ONCE' AND oldrel.capability_key=newrel.capability_key
+    JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.owner_id=own AND i.shift_id=sh
+     AND i.incident_id::text=d->>'diagnostic_incident_id' AND i.evidence_sha256=receipt
+     AND i.phase='DETECTED' AND i.investigation_attempts=0
+     AND i.investigation_lease_id IS NULL AND i.investigation_receipt_sha256 IS NULL
+     AND i.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
+    JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id::text=i.source_evidence->'interrupted_operation_receipt'->>'run_id'
+     AND r.status='FAILED' AND r.finished_at IS NOT NULL
+     AND r.interrupted_evidence_failure_v1=i.source_evidence->'interrupted_operation_receipt'
+    JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=r.run_id
+     AND wake.owner_id=own AND wake.shift_id=sh AND wake.release_claim_id=oldrel.claim_id
+     AND wake.running_release_sha=oldrel.release_sha AND wake.release_receipt_sha256=r.interrupted_evidence_failure_v1->>'release_receipt_sha256'
+    JOIN reality_internal.final_loop_resume_events_v1 prior
+     ON prior.owner_id=own AND prior.shift_id=sh AND prior.original_work_id=c.original_work_id
+     AND prior.source_ref=c.source_ref AND prior.continuity_head_sha256=c.continuity_head_sha256
+     AND prior.continuity_revision=c.continuity_revision AND prior.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+     AND prior.previous_receipt_sha256=c.subscribed_receipt_sha256
+     AND prior.source_receipt_sha256=oldrel.runtime_scope->>'diagnostic_evidence_sha256'
+     AND prior.state='SHADOW_OBSERVED'
+    WHERE newrel.claim_id=p_release_claim AND newrel.owner_id=own AND newrel.shift_id=sh
+     AND newrel.state='CLAIMED_ONCE' AND newrel.provider_alias_observed_at>=newrel.claimed_at
+     AND newrel.provider_alias_observed_deployment_id=newrel.runtime_scope->>'target_deployment_id'
+     AND newrel.runtime_scope->>'diagnostic_incident_id'=d->>'diagnostic_incident_id'
+     AND newrel.runtime_scope->>'diagnostic_evidence_sha256'=receipt
+     AND oldrel.runtime_scope->>'original_work_id'=c.original_work_id AND oldrel.runtime_scope->>'source_ref'=c.source_ref
+     AND oldrel.runtime_scope->>'continuity_head_sha256'=c.continuity_head_sha256
+     AND oldrel.runtime_scope->>'continuity_revision'=rev::text
+     AND oldrel.runtime_scope->>'diagnostic_incident_id'<>d->>'diagnostic_incident_id'
+     AND i.source_evidence @> '{"blocker_code":"LEASE_EXPIRED_UNSETTLED","investigation_only":true,"worker_outcome":"OUTCOME_UNKNOWN","replay_authorized":false,"execution_authorized":false}'::jsonb
+     AND i.source_evidence->>'original_work_id'=c.original_work_id AND i.source_evidence->>'source_ref'=c.source_ref
+     AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
+     AND r.interrupted_evidence_failure_v1->>'release_claim_id'=oldrel.claim_id::text
+     AND r.interrupted_evidence_failure_v1->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((r.interrupted_evidence_failure_v1-'receipt_sha256'::text)::text,'UTF8')),'hex')
+     AND oldrel.activation_dispatch->'interruption_preparation' @> pg_catalog.jsonb_build_object(
+      'state','QUEUED','preparation_kind','INTERRUPTED_DIAGNOSTIC_SUCCESSOR','target_commit',newrel.release_sha,
+      'target_deployment',newrel.runtime_scope->>'target_deployment_id','diagnostic_incident_id',i.incident_id,
+      'diagnostic_evidence_sha256',receipt,'interruption_receipt_sha256',r.interrupted_evidence_failure_v1->>'receipt_sha256',
+      'execution_authorized',false,'production_changed',false)
+     AND oldrel.activation_dispatch->'interruption_preparation'->>'authenticated_at' IS NOT NULL
+     AND (oldrel.activation_dispatch->'interruption_preparation'->>'authenticated_at')::timestamptz<=newrel.prepared_at
+   );
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
+  WHERE c.owner_id=own AND c.shift_id=sh AND c.original_work_id=d->>'original_work_id'
+  AND c.source_ref=d->>'source_ref' AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+  AND c.subscribed_receipt_sha256=prev AND c.continuity_head_sha256=d->>'continuity_head_sha256'
+  AND c.continuity_revision=rev AND c.next_qualified_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+  AND c.state='SUSPENDED') THEN RETURN NULL;END IF;
+ -- Mutate the old event only after the exact subscription is rechecked.
+ -- The old event and its successor are committed together or neither is.
+ IF return_digest IS NOT NULL THEN
+  UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_STALE',
+   predispatch_delivery_recovery_receipt=return_evidence||pg_catalog.jsonb_build_object('receipt_sha256',return_digest)
+  WHERE event_id=predecessor.event_id AND state='SHADOW_PENDING' AND predispatch_delivery_recovery_receipt IS NULL;
+  IF NOT FOUND THEN RAISE EXCEPTION 'DIAGNOSTIC_PRECLAIM_RETURN_RACE';END IF;
+ END IF;
+ causal:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+  sh::text||'|'||(d->>'original_work_id')||'|'||(d->>'continuity_head_sha256')||'|'||rev::text||'|'||prev||'|'||receipt||coalesce('|'||return_digest,''),'UTF8')),'hex');
+ INSERT INTO reality_internal.final_loop_resume_events_v1(shift_id,owner_id,original_work_id,source_ref,signal_kind,
+ source_receipt_sha256,previous_receipt_sha256,event_causality_sha256,continuity_head_sha256,continuity_revision,
+ signal_next_action,release_continuation_claim_id)
+ VALUES(sh,own,d->>'original_work_id',d->>'source_ref','QUALIFIER_DIAGNOSTIC_DEMAND',receipt,prev,causal,
+ d->>'continuity_head_sha256',rev,'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',p_release_claim)
+ ON CONFLICT DO NOTHING RETURNING event_id INTO fresh;
+ IF return_digest IS NOT NULL AND fresh IS NULL THEN RAISE EXCEPTION 'DIAGNOSTIC_SUCCESSOR_NOT_STAGED';END IF;
+ RETURN fresh;
+END $stage_diagnostic$;
+    AND newrel.prepared_at>(p.value->'last_investigation_failure'->>'failed_at')::timestamptz
+    AND oldrel.activation_dispatch->'diagnostic_retry_preparation' @> pg_catalog.jsonb_build_object(
+     'state','QUEUED','preparation_kind','FAILED_DIAGNOSTIC_INVESTIGATION_RETRY','target_commit',newrel.release_sha,
+     'target_deployment',newrel.runtime_scope->>'target_deployment_id','diagnostic_incident_id',i.incident_id,
+     'diagnostic_evidence_sha256',receipt,'retry_receipt_sha256',p.value->>'receipt_sha256',
+     'execution_authorized',false,'production_changed',false)
+    AND oldrel.activation_dispatch->'diagnostic_retry_preparation'->>'authenticated_at' IS NOT NULL
+    AND (oldrel.activation_dispatch->'diagnostic_retry_preparation'->>'authenticated_at')::timestamptz<=newrel.prepared_at
+   FOR UPDATE OF e,i;
+   IF FOUND THEN failed_retry:=predecessor.retry_proof;END IF;
+  END IF;
+  IF predecessor.event_id IS NULL THEN
    -- An expired, unclaimed diagnostic event is fenced against a late claim.
    -- Preserve transport evidence; a 503 does not establish an external effect.
    SELECT e.event_id,e.event_causality_sha256,NULL::uuid AS run_id,h.created AS finished_at,

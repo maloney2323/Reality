@@ -192,6 +192,8 @@ assert.match(result.stdout,/DIAGNOSTIC_DEMAND_FIXTURE_PASSED/);
 // The release reader is a fixture; this test grants no runtime authority.
 const stage=candidate.match(/CREATE OR REPLACE FUNCTION reality_internal\.stage_qualifier_diagnostic_event_v1\(p_release_claim uuid\)[\s\S]+?\$stage_diagnostic\$;/)?.[0];
 assert.ok(stage,'diagnostic continuation adapter missing');
+const failedRetryReader=candidate.match(/CREATE OR REPLACE FUNCTION reality_internal\.read_failed_qualifier_diagnostic_retry_v1\(p_release_claim uuid\)[\s\S]+?\$failed_diagnostic_retry\$;/)?.[0];
+assert.ok(failedRetryReader,'failed diagnostic retry proof reader missing');
 const continuationFixture= 
 `
 BEGIN;
@@ -210,6 +212,11 @@ CREATE TABLE reality_internal.governed_worker_release_approvals_v1(claim_id uuid
 
 CREATE SCHEMA IF NOT EXISTS net;
 CREATE TABLE net._http_response(id bigint,status_code integer,timed_out boolean,error_msg text,content text,created timestamptz);
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1
+ ADD COLUMN release_ref text, ADD COLUMN previous_release_sha text, ADD COLUMN previous_release_ref text,
+ ADD COLUMN scheduled_alias text, ADD COLUMN provider_alias_observed_deployment_id text, ADD COLUMN activation_dispatch jsonb;
+ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1 ADD COLUMN investigation_claimed_at timestamptz,
+ ADD COLUMN next_investigation_at timestamptz, ADD COLUMN investigation_failure_history jsonb DEFAULT '[]'::jsonb;
 CREATE TABLE reality_internal.final_loop_transition_receipts_v1(worker_run_id uuid);
 CREATE TABLE reality_internal.final_loop_child_review_work_v1(claimant_worker_run_id uuid,canonical_verify_invocation_run_id uuid,independent_verifier_run_id uuid);
 CREATE FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(p uuid) RETURNS jsonb LANGUAGE sql AS $f$
@@ -274,16 +281,13 @@ END $test$;
 ROLLBACK;
 SELECT 'DIAGNOSTIC_CONTINUATION_FIXTURE_PASSED' AS result;
 `;
-const continuationResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:continuationFixture+'\n'+stage+'\n'+continuationChecks,encoding:'utf8'});
+const continuationResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:continuationFixture+'\n'+failedRetryReader+'\n'+stage+'\n'+continuationChecks,encoding:'utf8'});
 if(continuationResult.stdout)process.stdout.write(continuationResult.stdout);
 if(continuationResult.stderr)process.stderr.write(continuationResult.stderr);
 assert.equal(continuationResult.status,0,'ephemeral diagnostic continuation fixture failed');
 assert.match(continuationResult.stdout,/DIAGNOSTIC_CONTINUATION_FIXTURE_PASSED/);
 
 const interruptionRebindFixture=continuationFixture+`
-ALTER TABLE reality_internal.governed_worker_release_approvals_v1
- ADD COLUMN release_ref text, ADD COLUMN previous_release_sha text, ADD COLUMN previous_release_ref text,
- ADD COLUMN scheduled_alias text, ADD COLUMN provider_alias_observed_deployment_id text, ADD COLUMN activation_dispatch jsonb;
 CREATE OR REPLACE FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(p uuid) RETURNS jsonb LANGUAGE sql AS $f$
  SELECT jsonb_build_object('owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id','work:'||repeat('e',32),
  'source_ref','https://github.com/example/repo/pull/1','continuity_head_sha256',public.fhash('b'),
@@ -334,8 +338,80 @@ END $test$;
 ROLLBACK;
 SELECT 'INTERRUPTION_SUBSCRIPTION_REBIND_PASSED';
 `;
-const rebindResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:interruptionRebindFixture+'\n'+stage+'\n'+interruptionRebindChecks,encoding:'utf8'});
+const rebindResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:interruptionRebindFixture+'\n'+failedRetryReader+'\n'+stage+'\n'+interruptionRebindChecks,encoding:'utf8'});
 if(rebindResult.stdout)process.stdout.write(rebindResult.stdout);
 if(rebindResult.stderr)process.stderr.write(rebindResult.stderr);
 assert.equal(rebindResult.status,0,'ephemeral interruption subscription rebind failed');
 assert.match(rebindResult.stdout,/INTERRUPTION_SUBSCRIPTION_REBIND_PASSED/);
+
+const retryFixture=continuationFixture+`
+CREATE OR REPLACE FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(p uuid) RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id','work:'||repeat('e',32),
+ 'source_ref','https://github.com/example/repo/pull/1','continuity_head_sha256',public.fhash('b'),
+ 'continuity_revision',2,'qualifier_receipt_sha256',public.fhash('a'),
+ 'diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256',
+ 'diagnostic_incident_id',public.fid(40),'release_sha',a.release_sha)
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.claim_id=p AND a.state='CLAIMED_ONCE'
+$f$;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET release_ref='fix/example',scheduled_alias='worker.example',
+ runtime_scope=runtime_scope||jsonb_build_object('original_work_id','work:'||repeat('e',32),
+ 'source_ref','https://github.com/example/repo/pull/1','continuity_head_sha256',public.fhash('b'),'continuity_revision',2,
+ 'qualifier_receipt_sha256',public.fhash('a'),'diagnostic_only',true,'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false);
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_deployment_id='dpl_old123',
+ runtime_scope=runtime_scope||jsonb_build_object('target_deployment_id','dpl_old123') WHERE claim_id=public.fid(10);
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_deployment_id='dpl_new123',
+ previous_release_sha=repeat('a',40),previous_release_ref='fix/example',
+ runtime_scope=runtime_scope||jsonb_build_object('target_deployment_id','dpl_new123','rollback_previous_deployment_id','dpl_old123') WHERE claim_id=public.fid(11);
+`;
+const retryChecks=`
+DO $test$ DECLARE old_id uuid; fresh uuid; source jsonb; digest text; proof jsonb; marker jsonb; returned jsonb; history jsonb; BEGIN
+ source:=jsonb_build_object('schema','reality-qualifier-architecture-blocker-v1','owner_id',public.fid(1),'shift_id',public.fid(2),
+ 'original_work_id','work:'||repeat('e',32),'source_ref','https://github.com/example/repo/pull/1','continuity_head_sha256',public.fhash('b'),
+ 'continuity_revision',2,'qualifier_receipt_sha256',public.fhash('a'),'investigation_only',true,'execution_authorized',false,
+ 'installation_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false);
+ digest:='sha256:'||encode(sha256(convert_to(source::text,'UTF8')),'hex');
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET source_evidence=source,evidence_sha256=digest,kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED';
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||jsonb_build_object('diagnostic_evidence_sha256',digest);
+ old_id:=reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(10));
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_request_id=92,governed_wake_worker_run_id=public.fid(30),
+ governed_wake_queued_at=now()-interval '5 minutes' WHERE event_id=old_id;
+ history:=jsonb_build_array(jsonb_build_object('attempt',1,'lease_id',public.fid(93),'failed_at',now()-interval '2 minutes',
+ 'failure_reason','SIGNED_WORKER_OR_MODEL_RECEIPT_MISSING'));
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET phase='BLOCKED_NEEDS_EVIDENCE',investigation_attempts=1,
+ investigation_lease_id=public.fid(93),investigation_claimed_at=now()-interval '3 minutes 30 seconds',
+ next_investigation_at=now()-interval '90 seconds',investigation_failure_history=history;
+ proof:=reality_internal.read_failed_qualifier_diagnostic_retry_v1(public.fid(10));
+ IF proof IS NULL OR proof->>'remaining_investigation_attempts'<>'2' OR proof->>'provider_nonexecution_verified'<>'false'
+ OR proof->>'investigation_claim_observed_absent'<>'false' THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_NOT_QUALIFIED %',proof;END IF;
+ IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11)) IS NOT NULL THEN RAISE EXCEPTION 'UNAUTHENTICATED_DIAGNOSTIC_RETRY';END IF;
+ marker:=jsonb_build_object('state','QUEUED','preparation_kind','FAILED_DIAGNOSTIC_INVESTIGATION_RETRY','target_commit',repeat('b',40),
+ 'target_deployment','dpl_new123','diagnostic_incident_id',public.fid(40),'diagnostic_evidence_sha256',digest,
+ 'retry_receipt_sha256',proof->>'receipt_sha256','execution_authorized',false,'production_changed',false,'authenticated_at',now()-interval '90 seconds');
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_build_object('diagnostic_retry_preparation',marker) WHERE claim_id=public.fid(10);
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=NULL;
+ IF reality_internal.read_failed_qualifier_diagnostic_retry_v1(public.fid(10)) IS NOT NULL OR reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11)) IS NOT NULL THEN RAISE EXCEPTION 'ACTIVE_WORKER_RETRY';END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=now()-interval '2 minutes';
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_attempts=3;
+ IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11)) IS NOT NULL THEN RAISE EXCEPTION 'RETRY_BUDGET_BYPASS';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_attempts=1,investigation_receipt_sha256=public.fhash('9');
+ IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11)) IS NOT NULL THEN RAISE EXCEPTION 'DURABLE_INVESTIGATION_REPLAY';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_receipt_sha256=NULL;
+ fresh:=reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11));
+ SELECT predispatch_delivery_recovery_receipt INTO returned FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=old_id AND state='SHADOW_STALE';
+ IF fresh IS NULL OR fresh=old_id OR returned->>'investigation_claim_observed_absent' IS DISTINCT FROM 'false'
+ OR returned->>'previous_attempt_count_preserved' IS DISTINCT FROM 'true'
+ OR returned->'failed_investigation_retry_receipt' IS DISTINCT FROM proof
+ OR returned->>'replay_authorized' IS DISTINCT FROM 'false' OR returned->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR (SELECT investigation_attempts FROM reality_internal.owner_shift_continuity_incidents_v1)<>1
+ OR (SELECT investigation_failure_history FROM reality_internal.owner_shift_continuity_incidents_v1) IS DISTINCT FROM history
+ OR reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11)) IS DISTINCT FROM fresh
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_RETRY_NOT_PRESERVED %',returned;END IF;
+END $test$;
+ROLLBACK;
+SELECT 'FAILED_DIAGNOSTIC_RETRY_FIXTURE_PASSED';
+`;
+const retryResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:retryFixture+'\n'+failedRetryReader+'\n'+stage+'\n'+retryChecks,encoding:'utf8'});
+if(retryResult.stdout)process.stdout.write(retryResult.stdout);
+if(retryResult.stderr)process.stderr.write(retryResult.stderr);
+assert.equal(retryResult.status,0,'ephemeral failed diagnostic retry fixture failed');
+assert.match(retryResult.stdout,/FAILED_DIAGNOSTIC_RETRY_FIXTURE_PASSED/);

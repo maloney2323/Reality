@@ -336,6 +336,36 @@ DO $fixture$DECLARE q jsonb; marker jsonb;BEGIN
  UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='STARTED' WHERE run_id=fid(70);
  IF reality_internal.read_diagnostic_activation_present_eligibility_v1(fid(80),repeat('d',40),'dpl_interrupt123') IS NOT NULL THEN RAISE EXCEPTION 'NONTERMINAL_RELEASE_CHAIN_ACCEPTED';END IF;
 END$fixture$;
+-- The canonical proof reader is exercised in the separate diagnostic fixture.
+-- Here verify that its exact digest traverses the real one-use preparation
+-- transport, not the success-review path or alias-switch authority.
+CREATE FUNCTION reality_internal.read_failed_qualifier_diagnostic_retry_v1(p_release_claim uuid)
+ RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('receipt_sha256',public.h('5'),'remaining_investigation_attempts',2)
+ WHERE p_release_claim=public.fid(83)
+$f$;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope-'diagnostic_test_preparation_v1'-'diagnostic_review_receipt_sha256'
+ WHERE request_id=fid(82);
+DO $fixture$DECLARE d jsonb; q bigint;BEGIN
+ d:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(fid(82));
+ IF d->>'preparation_kind' IS DISTINCT FROM 'FAILED_DIAGNOSTIC_INVESTIGATION_RETRY'
+ OR d->>'retry_receipt_sha256' IS DISTINCT FROM h('5') OR d ? 'investigation_receipt_sha256'
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_PREPARATION_NOT_QUALIFIED %',d;END IF;
+ q:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(82));
+ IF q IS NULL OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(82)) IS NOT NULL
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_PREPARATION_NOT_ONCE';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(82),h('8'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('f',40),'dpl_retry123');
+ IF NOT coalesce(q @> '{"status":"EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED","preparation_kind":"FAILED_DIAGNOSTIC_INVESTIGATION_RETRY","preparation_only":true,"execution_authorized":false,"production_changed":false}'::jsonb,false)
+ OR q->>'retry_receipt_sha256' IS DISTINCT FROM h('5') OR q->>'diagnostic_incident_id' IS DISTINCT FROM fid(71)::text
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_AUTHENTICATION_NOT_BOUND %',q;END IF;
+ IF public.reality_authenticate_benchmark_release_transport_v1(fid(82),h('8'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('f',40),'dpl_retry123')->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_PREPARATION_REPLAY';END IF;
+END$fixture$;
+RESET ROLE;
 ROLLBACK;
 SELECT public.reality_owner_delegate_benchmark_activation_v1(fid(2),fid(4),h('3'),'REVOKE_DIAGNOSTIC_BENCHMARK_ACTIVATION');
 UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
