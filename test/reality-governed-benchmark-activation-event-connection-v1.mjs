@@ -72,6 +72,33 @@ SELECT reality_internal.notify_qualified_benchmark_activation_v1(fid(4));
 DO $$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>1 OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE activation_dispatch->>'state'='QUEUED' AND state='PREPARED' AND claim_id IS NULL) THEN RAISE EXCEPTION 'QUALIFIED_EVENT_NOT_QUEUED_ONCE';END IF;END$$;
 UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
 DO $fixture$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>1 THEN RAISE EXCEPTION 'DUPLICATE_ACTIVATION_TRANSPORT';END IF;END$fixture$;
+-- Preserve the original qualified packet after an independently observed
+-- restart before authentication. No provider effect is certified.
+BEGIN;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||jsonb_build_object(
+ 'network_request_id',99997,'issued_at',floor(extract(epoch FROM pg_postmaster_start_time()-interval '8 minutes'))::bigint,
+ 'queued_at',pg_postmaster_start_time()-interval '8 minutes','claimed_at',pg_postmaster_start_time()-interval '8 minutes')
+ WHERE request_id=fid(4);
+DO $fixture$DECLARE old_marker jsonb; fresh jsonb; receipt jsonb; BEGIN
+ SELECT activation_dispatch INTO old_marker FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
+ -- An authenticated transport remains fenced.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=old_marker||jsonb_build_object('authenticated_at',pg_postmaster_start_time()-interval '7 minutes') WHERE request_id=fid(4);
+ IF reality_internal.notify_qualified_benchmark_activation_v1(fid(4))->>'state'='QUEUED' THEN RAISE EXCEPTION 'AUTHENTICATED_ACTIVATION_REPLAYED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=old_marker WHERE request_id=fid(4);
+ INSERT INTO net.http_request_queue VALUES(99997);
+ IF reality_internal.notify_qualified_benchmark_activation_v1(fid(4))->>'state'='QUEUED' THEN RAISE EXCEPTION 'PENDING_ACTIVATION_REPLAYED';END IF;
+ DELETE FROM net.http_request_queue WHERE id=99997;
+ fresh:=reality_internal.notify_qualified_benchmark_activation_v1(fid(4));
+ receipt:=fresh->'preauthentication_restart_history'->0->'restart_observation';
+ IF fresh->>'state' IS DISTINCT FROM 'QUEUED' OR fresh->>'network_request_id'='99997'
+ OR NOT coalesce(receipt @> '{"authentication_commit_observed_absent":true,"provider_outcome_verified":false,"replay_authorized":false,"execution_authorized":false}'::jsonb,false)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE evidence_sha256=receipt->>'receipt_sha256' AND source_evidence=receipt-'receipt_sha256')
+ OR (SELECT count(*) FROM public.fixture_network_calls)<>2
+ OR reality_internal.notify_qualified_benchmark_activation_v1(fid(4))->>'state'='QUEUED'
+ THEN RAISE EXCEPTION 'PREAUTH_ACTIVATION_RESTART_NOT_RECONCILED_EXACTLY_ONCE %',fresh;END IF;
+END$fixture$;
+ROLLBACK;
+
 INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,proposal_fingerprint)
 SELECT fid(6),owner_id,shift_id,'PREPARED',expires_at,capability_key,
  runtime_scope||jsonb_build_object('release_sha',repeat('b',40),'target_deployment_id','dpl_successor123',
