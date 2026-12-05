@@ -54,9 +54,22 @@ BEGIN
   AND r.runtime_scope->>'runtime_database_project_ref'='hvkfreoagbrphwghjajw'
   AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
   AND l.lease_expires_at>pg_catalog.clock_timestamp() AND run.started_at>=l.claimed_at
-  AND pulse.last_worker_status='WAKE_RECEIVED' AND pulse.last_worker_seen_at>pg_catalog.clock_timestamp()-interval '3 minutes';
+  AND run.status='STARTED' AND run.finished_at IS NULL
+  AND pulse.last_worker_status='WAKE_RECEIVED' AND pulse.last_worker_seen_at>pg_catalog.clock_timestamp()-interval '3 minutes'
+ FOR UPDATE OF l,run;
  IF NOT FOUND THEN
   RETURN pg_catalog.jsonb_build_object('status','SIGNED_RELEASE_WAKE_CANONICAL_CLAIM_OR_LEASE_UNVERIFIED','release_activated',false);END IF;
+ -- Hold the exact lease generation and run row through publication. Recheck
+ -- against wall clock after lock acquisition, which may have waited behind
+ -- a concurrent release or expiry observer. No stale worker can attest a
+ -- release wake using a previously observed but now expired lease.
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+  JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=p_worker_run_id
+  WHERE l.claim_id=p_wake_claim_id AND l.worker_key='preview-governed-employee-shift-worker'
+   AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp()
+   AND run.status='STARTED' AND run.finished_at IS NULL AND run.started_at>=l.claimed_at) THEN
+  RETURN pg_catalog.jsonb_build_object('status','SIGNED_RELEASE_WAKE_CANONICAL_CLAIM_OR_LEASE_UNVERIFIED','release_activated',false);
+ END IF;
  IF NOT found_shift OR NOT found_run THEN
   RETURN pg_catalog.jsonb_build_object(
    'status','SIGNED_RELEASE_WAKE_SHIFT_OR_PROCESS_UNVERIFIED',
