@@ -456,7 +456,7 @@ REVOKE ALL ON FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1()
 -- exact original are independently checked. No new authority is created.
 CREATE OR REPLACE FUNCTION reality_internal.read_benchmark_diagnostic_review_preparation_v1(p_request_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $review_prepare_read$
-DECLARE a record; w record; g jsonb; evidence jsonb; d jsonb; interruption jsonb; failed_retry jsonb; recovered record; recovery_count integer;
+DECLARE a record; w record; g jsonb; evidence jsonb; d jsonb; interruption jsonb; failed_retry jsonb; recovered record; recovery_count integer; recovery_request_id uuid;
 BEGIN
  SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
  WHERE r.request_id=p_request_id AND r.state='CLAIMED_ONCE' AND r.claim_id IS NOT NULL
@@ -572,7 +572,7 @@ BEGIN
   -- Reuse the independently verified frozen review. Only a precisely
   -- qualified, consumed activation gap may seed a distinct preparation.
   -- The provider outcome and the old activation fence remain unchanged.
-  SELECT count(*)::integer INTO recovery_count
+  SELECT count(*)::integer,min(p.request_id::text)::uuid INTO recovery_count,recovery_request_id
   FROM reality_internal.governed_worker_release_approvals_v1 p
   JOIN reality_internal.owner_shift_continuity_incidents_v1 i
    ON i.owner_id=p.owner_id AND i.shift_id=p.shift_id
@@ -604,11 +604,7 @@ BEGIN
    SELECT p.request_id,p.release_sha,p.runtime_scope->>'target_deployment_id' AS deployment,
     p.activation_dispatch->'recovery_qualification'->>'receipt_sha256' AS receipt
     INTO recovered FROM reality_internal.governed_worker_release_approvals_v1 p
-    WHERE p.owner_id=a.owner_id AND p.shift_id=a.shift_id AND p.scheduled_alias=a.scheduled_alias
-     AND p.state='CLAIMED_ONCE' AND p.provider_alias_observed_at IS NULL
-     AND p.previous_release_sha=a.release_sha
-     AND p.runtime_scope->>'diagnostic_review_receipt_sha256'=evidence->>'review_receipt_sha256'
-     AND p.activation_dispatch->'recovery_qualification'->>'classification'='CLAIMED_ACTIVATION_OUTCOME_UNKNOWN';
+    WHERE p.request_id=recovery_request_id;
    IF NOT FOUND OR EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 p
     WHERE p.owner_id=a.owner_id AND p.shift_id=a.shift_id AND p.scheduled_alias=a.scheduled_alias
      AND p.request_id<>recovered.request_id AND p.runtime_scope->>'diagnostic_test_preparation_v1'='true'
@@ -1502,7 +1498,8 @@ BEGIN
      AND a.runtime_scope->>'source_ref'=NEW.runtime_scope->>'source_ref'
      AND a.activation_dispatch->'review_preparation'->>'diagnostic_review_receipt_sha256'=NEW.runtime_scope->>'diagnostic_review_receipt_sha256'
      AND (a.activation_dispatch->'review_preparation' ? 'restart_gap_observation'
-       OR a.activation_dispatch->'review_preparation' ? 'restart_reconciliation_receipt_sha256')
+       OR a.activation_dispatch->'review_preparation' ? 'restart_reconciliation_receipt_sha256'
+       OR a.activation_dispatch ? 'claimed_activation_successor_preparation')
     FOR UPDATE OF a
    LOOP
     current_marker:=predecessor.activation_dispatch->'review_preparation';
@@ -1519,6 +1516,7 @@ BEGIN
        AND old.activation_dispatch->'recovery_qualification'->>'receipt_sha256'=recovery_marker->>'claimed_activation_recovery_receipt_sha256')
      AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 other WHERE other.request_id<>NEW.request_id AND other.request_id::text<>recovery_marker->>'interrupted_activation_request_id' AND other.owner_id=NEW.owner_id AND other.shift_id=NEW.shift_id AND other.scheduled_alias=NEW.scheduled_alias AND other.runtime_scope->>'diagnostic_review_receipt_sha256'=NEW.runtime_scope->>'diagnostic_review_receipt_sha256' AND other.state<>'EXPIRED_UNAPPROVED')
     THEN CONTINUE;END IF;
+    IF recovery_marker IS NOT NULL THEN RAISE EXCEPTION 'DIAGNOSTIC_RESTART_PREPARATION_FRONTIER_FENCE';END IF;
     IF coalesce(current_marker->>'restart_reconciliation_receipt_sha256','')!~'^sha256:[a-f0-9]{64}$'
      OR current_marker->>'state' IS DISTINCT FROM 'QUEUED'
      OR current_marker->>'authenticated_at' IS NULL
