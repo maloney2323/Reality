@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {advanceOneShiftContinuityIndependentReview} from '../src/reality-shift-continuity-independent-review-v1.js';
 import {parseContinuityModelInvestigation,investigateOneSignedShiftContinuityIncident,
  CONTINUITY_SELF_INQUIRY_QUESTIONS,classifySignedContinuityClaimTransportError}
  from '../src/reality-shift-continuity-auto-investigation-v1.js';
@@ -182,6 +183,43 @@ test('ambiguous investigation persistence preserves the lease and never replays 
    'reality_record_shift_continuity_investigation_v1'
   ]);
   assert.equal(f.calls[1].args.p_lease_id,lease);
+ }
+});
+test('independent review acknowledgement loss preserves exact claim for reconciliation',async()=>{
+ const workerRunId='55555555-6666-4777-8888-999999999999';
+ const jobId='66666666-7777-4888-8999-aaaaaaaaaaaa';
+ const sourceRef='https://github.com/maloney2323/Reality/pull/308';
+ const reviewClaim={status:'SIGNED_CONTINUITY_REVIEW_CLAIMED',
+  incident_id:incident,owner_id:owner,shift_id:shift,worker_run_id:workerRunId,
+  claim_id:lease,job_id:jobId,source_ref:sourceRef,
+  previously_reviewed_sha256:hash('a'),investigation_receipt_sha256:hash('b'),
+  reviewer_function_id:'quality_reviewer',reviewer:'Quinn',
+  installation_authorized:false,original_job_completed:false,production_changed:false};
+ for(const mode of ['lost','mismatched']){
+  const calls=[];
+  let reads=0;
+  const result=await advanceOneShiftContinuityIndependentReview({
+   db,env,shiftId:shift,workerRunId,rolesBuilder:()=>({roles}),
+   readSource:async()=>{reads++;return{source_ref:sourceRef,
+    provider_proof_sha256:hash('c'),checked_at:new Date().toISOString()}},
+   fetchImpl:async()=>{throw Error('NO_EXTERNAL_PROVIDER')},
+   call:async(_db,method,args)=>{
+    calls.push({method,args});
+    if(method==='reality_claim_shift_continuity_independent_review_v1')return reviewClaim;
+    if(mode==='lost')throw Error('ACKNOWLEDGEMENT_LOST');
+    return{status:'SOURCE_MATCHED_NEEDS_FROZEN_TEST',incident_id:'wrong'};
+   }
+  });
+  assert.equal(result.status,'INDEPENDENT_REVIEW_RECEIPT_OUTCOME_UNVERIFIED');
+  assert.equal(result.next_action,'RECONCILE_EXISTING_INDEPENDENT_REVIEW_RECEIPT_WITHOUT_REPLAY');
+  assert.equal(result.review_claim_id,lease);
+  assert.equal(result.independent_review_receipt_recorded,false);
+  assert.equal(result.original_job_completed,false);
+  assert.equal(result.replay_authorized,false);
+  assert.equal(result.installation_authorized,false);
+  assert.equal(reads,2);
+  assert.deepEqual(calls.map(x=>x.method),['reality_claim_shift_continuity_independent_review_v1',
+   'reality_record_shift_continuity_independent_review_v1']);
  }
 });
 const source={
