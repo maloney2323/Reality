@@ -477,6 +477,25 @@ const evidenceModes=Object.freeze({
   attestationError:'SUSPENSION_INVESTIGATION_ATTESTATION_UNVERIFIED'
  })
 });
+// Result contracts describe existing capability outputs, not a job sequence.
+const verifiedEvidenceOutcomeByCapability=Object.freeze({
+ QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC:Object.freeze(['DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN']),
+ REQUALIFY_EXISTING_CONTINUITY_SOURCE:Object.freeze(['DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED']),
+ RETURN_VERIFIED_INVOCATION_OBSERVATIONS_NO_REPLAY:Object.freeze(['LEDGER_RETURN_INDEPENDENTLY_OBSERVED_ORIGINAL_OPEN']),
+ READ_DISTINCT_TERMINAL_TECHNICAL_EVIDENCE_NO_REPLAY:Object.freeze(['TERMINAL_TECHNICAL_EVIDENCE_RETURNED_ORIGINAL_OPEN']),
+ INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY:Object.freeze([
+  'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN',
+  'SIGNED_PROVIDER_REVIEW_EVIDENCE_ARCHIVED_ORIGINAL_OPEN',
+  'PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED',
+  'PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED',
+  'PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK']),
+ INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY:Object.freeze(['SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK'])
+});
+export function hasVerifiedEvidenceCapabilityOutcome(capability,status){
+ return typeof capability==='string'&&typeof status==='string'&&
+  Object.hasOwn(verifiedEvidenceOutcomeByCapability,capability)&&
+  verifiedEvidenceOutcomeByCapability[capability].includes(status);
+}
 export function selectClaimedEvidenceCapability({receipt,delivery,workerRunId}={}){
  if(receipt?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||
     !UUID.test(workerRunId||'')||!UUID.test(delivery?.event_id||'')||
