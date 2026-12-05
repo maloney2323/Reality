@@ -160,14 +160,27 @@ export async function advanceOneShiftContinuityIndependentReview({
   return safe('SOURCE_CHANGED_DURING_INDEPENDENT_REOBSERVATION',{
    incident_id:claim.incident_id,
    next_action:'WATCHDOG_FENCES_UNSTABLE_SOURCE_EVIDENCE'});
- const receipt=await call(db,'reality_record_shift_continuity_independent_review_v1',{
+ const reconcileReview=()=>safe('INDEPENDENT_REVIEW_RECEIPT_OUTCOME_UNVERIFIED',{
+  incident_id:claim.incident_id,review_claim_id:claim.claim_id,
+  review_worker_run_id:workerRunId,...(direct?{review_event_id:reviewEventId,
+   original_work_id:claim.original_work_id}:{}),
+  investigation_receipt_sha256:claim.investigation_receipt_sha256,
+  source_proof_sha256:second.provider_proof_sha256,
+  independent_source_reobservation_completed:true,
+  independent_review_receipt_recorded:false,
+  independent_repair_test_completed:false,
+  execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,
+  next_action:'RECONCILE_EXISTING_INDEPENDENT_REVIEW_RECEIPT_WITHOUT_REPLAY'
+ });
+ let receipt;
+ try{receipt=await call(db,'reality_record_shift_continuity_independent_review_v1',{
   p_incident_id:claim.incident_id,
   p_claim_id:claim.claim_id,
   p_worker_run_id:workerRunId,
   p_source_ref:claim.source_ref,
   p_provider_sha256:second.provider_proof_sha256,
   p_checked_at:second.checked_at,...(direct?{p_event_id:reviewEventId,p_source_head_sha:second.source_head_sha}:{})
- },{fetchImpl});
+ },{fetchImpl});}catch{return reconcileReview();}
  if(!['SOURCE_CHANGED_NEEDS_FROZEN_TEST',
    'SOURCE_MATCHED_NEEDS_FROZEN_TEST'].includes(receipt?.status)||
   receipt.incident_id!==claim.incident_id||
@@ -187,7 +200,7 @@ export async function advanceOneShiftContinuityIndependentReview({
   receipt.repair_executed!==false||
   receipt.installation_authorized!==false||
   receipt.production_changed!==false)
-  fail('INDEPENDENT_REVIEW_RECEIPT_UNVERIFIED');
+  return reconcileReview();
  return safe(receipt.status,{
   incident_id:claim.incident_id,job_id:claim.job_id,reviewer:claim.reviewer,
   independent_review_receipt_sha256:receipt.independent_review_receipt_sha256,
