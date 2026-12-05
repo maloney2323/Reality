@@ -7,6 +7,9 @@ BEGIN;
 -- run whose reserved attempt is bound to that lease. The old provider
 -- attempt remains RESERVED_RECONCILE_ONLY even if the process later responds.
 
+-- Monotonic run fencing generation; legacy runs begin at generation one.
+ALTER TABLE reality_internal.signed_worker_actual_runs_v1
+ ADD COLUMN IF NOT EXISTS lease_epoch bigint NOT NULL DEFAULT 1;
 -- Existing lease observer: missing liveness is not proof of effect absence.
 CREATE OR REPLACE FUNCTION reality_internal.reconcile_expired_signed_worker_v1(
  p_lease_id uuid,p_claimed_at timestamptz,p_expires_at timestamptz,p_released_at timestamptz)
@@ -24,7 +27,7 @@ BEGIN
  THEN RETURN 0;END IF;
  SELECT count(*)::integer INTO count_bound FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.worker_lease_id=p_lease_id;
  IF count_bound<>1 THEN RETURN 0;END IF;
- SELECT r.run_id,r.started_at,r.worker_stage,w.owner_id,w.shift_id,w.release_claim_id,w.running_release_sha,
+ SELECT r.run_id,r.lease_epoch,r.started_at,r.worker_stage,w.owner_id,w.shift_id,w.release_claim_id,w.running_release_sha,
   w.release_receipt_sha256,w.registered_capabilities,a.runtime_scope
  INTO k FROM reality_internal.governed_signed_worker_release_wakes_v1 w
  JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
@@ -64,6 +67,7 @@ BEGIN
   'owner_id',k.owner_id,'shift_id',k.shift_id,'original_work_id',k.runtime_scope->>'original_work_id',
   'source_ref',k.runtime_scope->>'source_ref','continuity_root_id',k.runtime_scope->>'continuity_root_id',
   'continuity_head_sha256',k.runtime_scope->>'continuity_head_sha256','continuity_revision',k.runtime_scope->>'continuity_revision',
+  'lease_epoch',k.lease_epoch,'superseding_lease_epoch',k.lease_epoch+1,
   'lease_claim_id',p_lease_id,'lease_claimed_at',p_claimed_at,'lease_expires_at',p_expires_at,
   'release_claim_id',k.release_claim_id,'release_sha',k.running_release_sha,'release_receipt_sha256',k.release_receipt_sha256,
   'registered_capabilities',k.registered_capabilities,'event_id',ev.event_id,'event_state',ev.state,
@@ -99,8 +103,8 @@ BEGIN
  END IF;
  digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(source::text,'UTF8')),'hex');
  incident_key:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws('|','signed-worker-lease-expired',k.owner_id,k.shift_id,k.run_id,p_lease_id),'UTF8')),'hex');
- UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='FAILED',finished_at=now_at,interrupted_evidence_failure_v1=receipt
- WHERE run_id=k.run_id AND status='STARTED' AND finished_at IS NULL AND interrupted_evidence_failure_v1 IS NULL;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='FAILED',finished_at=now_at,interrupted_evidence_failure_v1=receipt,lease_epoch=lease_epoch+1
+ WHERE run_id=k.run_id AND lease_epoch=k.lease_epoch AND status='STARTED' AND finished_at IS NULL AND interrupted_evidence_failure_v1 IS NULL;
  GET DIAGNOSTICS n=ROW_COUNT;
  IF n<>1 THEN RETURN 0;END IF;
  INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(owner_id,shift_id,kind,evidence_key,evidence_sha256,source_claim_id,error_summary,source_evidence,
