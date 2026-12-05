@@ -133,6 +133,38 @@ DO $fixture$DECLARE receipt jsonb; BEGIN
  OR (SELECT count(*) FROM public.fixture_network_calls)<>1
  THEN RAISE EXCEPTION 'CLAIMED_ACTIVATION_GAP_LINEAGE_OR_FENCE_FAILED %',receipt;END IF;
 END$fixture$;
+-- The already-consumed activation must be independently qualified from its
+-- exact continuity receipt, not reclassified as a pre-effect rejection.
+DO $fixture$DECLARE q jsonb; original_marker jsonb;BEGIN
+ SELECT activation_dispatch INTO original_marker FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(999))<>0
+ THEN RAISE EXCEPTION 'FOREIGN_CLAIMED_GAP_QUALIFIED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET
+  activation_dispatch=jsonb_set(activation_dispatch,'{claimed_activation_gap_observation,continuity_revision}','23'::jsonb)
+  WHERE request_id=fid(4);
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>0
+ THEN RAISE EXCEPTION 'MISMATCHED_CLAIMED_GAP_QUALIFIED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=original_marker WHERE request_id=fid(4);
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>1
+ THEN RAISE EXCEPTION 'CLAIMED_GAP_NOT_QUALIFIED';END IF;
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>0
+ THEN RAISE EXCEPTION 'CLAIMED_GAP_DUPLICATE_QUALIFICATION';END IF;
+ SELECT activation_dispatch->'recovery_qualification' INTO q FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
+ IF NOT coalesce(q @> jsonb_build_object('classification','CLAIMED_ACTIVATION_OUTCOME_UNKNOWN',
+  'status','QUALIFIED_INDEPENDENT_CONTROL_PLANE_INVESTIGATION','claim_id',fid(41),
+  'approval_receipt_sha256',h('8'),'continuity_root_id',fid(42),'continuity_head_sha256',h('7'),'continuity_revision',22,
+  'next_governed_action','RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY','historical_claim_preserved',true,
+  'provider_nonexecution_verified',false,'new_activation_authorized',false,'provider_effect_verified',false,
+  'replay_authorized',false,'execution_authorized',false,'installation_authorized',false,'original_job_completed',false),false)
+ OR q->>'source_evidence_sha256' IS DISTINCT FROM original_marker->'claimed_activation_gap_observation'->>'receipt_sha256'
+ OR NOT coalesce(q->>'receipt_sha256'='sha256:'||encode(sha256(convert_to((q-'receipt_sha256'-'qualified_at')::text,'UTF8')),'hex'),false)
+ OR reality_internal.benchmark_rejected_delivery_current_v1(fid(4))
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4)
+  AND state='CLAIMED_ONCE' AND claim_id=fid(41) AND approval_receipt_sha256=h('8') AND provider_alias_observed_at IS NULL
+  AND activation_dispatch-'recovery_qualification'=original_marker)
+ OR (SELECT count(*) FROM public.fixture_network_calls)<>1
+ THEN RAISE EXCEPTION 'CLAIMED_GAP_QUALIFICATION_OR_REPLAY_FENCE_FAILED %',q;END IF;
+END$fixture$;
 ROLLBACK;
 
 INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,proposal_fingerprint)
