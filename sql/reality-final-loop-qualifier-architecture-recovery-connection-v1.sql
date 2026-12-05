@@ -412,7 +412,12 @@ BEGIN
  -- Rebind the existing subscription only for a newly authenticated
  -- interruption successor. The prior observed event retains its original
  -- qualification receipt; the failed attempt remains fenced and unchanged.
- IF return_digest IS NULL AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 ev
+ IF return_digest IS NULL AND EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
+  WHERE c.owner_id=own AND c.shift_id=sh AND c.original_work_id=d->>'original_work_id'
+   AND c.source_ref=d->>'source_ref' AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+   AND c.continuity_head_sha256=d->>'continuity_head_sha256' AND c.continuity_revision=rev
+   AND c.state='SUSPENDED' AND c.subscribed_receipt_sha256<>prev)
+ AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 ev
   WHERE ev.owner_id=own AND ev.shift_id=sh AND ev.original_work_id=d->>'original_work_id'
    AND ev.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND ev.source_receipt_sha256=receipt) THEN
   UPDATE reality_internal.final_loop_resume_conditions_v1 c
