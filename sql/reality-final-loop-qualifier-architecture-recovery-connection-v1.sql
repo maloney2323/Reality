@@ -2435,12 +2435,35 @@ AS $function$
    -- The observed, digest-checked investigation is evidence for review only.
    -- A released worker cannot invalidate it merely by missing its terminal acknowledgment.
    (run.status='STARTED' AND run.finished_at IS NULL AND run.worker_stage='SHIFT_DB_BOUNDARY'
-    AND EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+    AND (
+     (EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+      JOIN reality_internal.governed_signed_worker_release_wakes_v1 sw ON sw.worker_lease_id=l.claim_id
+       AND sw.worker_run_id=run.run_id AND sw.release_claim_id=ev.release_continuation_claim_id
       WHERE l.worker_key='preview-governed-employee-shift-worker'
        AND l.released_at>=ev.observed_at AND l.lease_expires_at<=pg_catalog.statement_timestamp()
        AND l.released_at<=pg_catalog.statement_timestamp())
-    AND NOT EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 newer
-      WHERE newer.started_at>run.started_at))
+      AND NOT EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 newer
+       WHERE newer.started_at>run.started_at))
+     OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 old
+      CROSS JOIN LATERAL (SELECT old.predispatch_delivery_recovery_receipt AS proof) p
+      JOIN reality_internal.governed_signed_worker_release_wakes_v1 sw ON sw.worker_run_id=run.run_id
+       AND sw.release_claim_id=ev.release_continuation_claim_id
+      WHERE old.event_id::text=i.source_evidence->'interrupted_operation_receipt'->>'event_id'
+       AND old.owner_id=i.owner_id AND old.shift_id=i.shift_id AND old.original_work_id=ev.original_work_id
+       AND old.source_ref=ev.source_ref AND old.continuity_head_sha256=ev.continuity_head_sha256
+       AND old.continuity_revision=ev.continuity_revision AND old.state='SHADOW_STALE'
+       AND p.proof @> pg_catalog.jsonb_build_object('schema','reality-interrupted-test-to-review-handoff-v1',
+        'prior_event_id',old.event_id,'incident_id',i.incident_id,'investigation_event_id',ev.event_id,
+        'investigation_worker_run_id',run.run_id,'investigation_receipt_sha256',i.investigation_receipt_sha256,
+        'investigation_lease_id',sw.worker_lease_id,'release_claim_id',sw.release_claim_id,
+        'interruption_receipt_sha256',i.source_evidence->'interrupted_operation_receipt'->>'receipt_sha256',
+        'replay_authorized',false,'execution_authorized',false,'provider_outcome_verified',false,
+        'original_job_completed',false,'production_changed',false)
+       AND (p.proof->>'lease_released_at')::timestamptz>=ev.observed_at
+       AND (p.proof->>'lease_expires_at')::timestamptz<=(p.proof->>'recorded_at')::timestamptz
+       AND (p.proof->>'lease_released_at')::timestamptz<=(p.proof->>'recorded_at')::timestamptz
+       AND p.proof->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((p.proof-'receipt_sha256')::text,'UTF8')),'hex'))
+    ))
   )
  JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=run.run_id
   AND wake.owner_id=i.owner_id AND wake.shift_id=i.shift_id AND wake.release_claim_id=ev.release_continuation_claim_id
@@ -2487,6 +2510,7 @@ CREATE OR REPLACE FUNCTION reality_internal.stage_final_loop_independent_investi
  SET search_path TO ''
 AS $function$
 DECLARE successor jsonb; a record; evidence jsonb; sub record; fresh_id uuid; causal text; current_invocation boolean;
+ prior record; handoff jsonb; stamp timestamptz;
 BEGIN
  -- Diagnostic maintenance reviews reuse the existing independent-review event
  -- and worker, but must never consume business-review authority.
@@ -2526,6 +2550,93 @@ BEGIN
     AND e.release_continuation_claim_id=a.claim_id AND e.state='SHADOW_PENDING'
     AND e.governed_wake_request_id IS NULL AND e.governed_wake_worker_run_id IS NULL;
   IF FOUND THEN RETURN fresh_id;END IF;
+  -- Reconcile a consumed, interrupted read-only test delivery to a distinct
+  -- investigation review. Never assert provider nonexecution or replay the test.
+  -- The signed interruption, observed investigation, old review and unused
+  -- build budget must agree before the historical event is fenced.
+  IF current_user='postgres' AND EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+    WHERE e.owner_id=a.owner_id AND e.shift_id=a.shift_id AND e.original_work_id=sub.original_work_id
+      AND e.state='SHADOW_PENDING') THEN
+   stamp:=pg_catalog.clock_timestamp();
+   SELECT old.event_id AS event_id, old.event_causality_sha256, old.governed_wake_worker_run_id AS old_run_id,
+    old.governed_wake_request_id AS old_request_id, old.release_continuation_claim_id AS old_claim_id,
+    r.interrupted_evidence_failure_v1 AS interruption, prior_review.previous_receipt_sha256 AS old_review_predecessor,
+    l.claim_id AS lease_id,l.released_at,l.lease_expires_at
+   INTO prior
+   FROM reality_internal.owner_shift_continuity_incidents_v1 i
+   JOIN reality_internal.final_loop_resume_events_v1 old
+    ON old.event_id::text=i.source_evidence->'interrupted_operation_receipt'->>'event_id'
+   JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=old.governed_wake_worker_run_id
+    AND r.status='FAILED' AND r.finished_at IS NOT NULL
+    AND r.interrupted_evidence_failure_v1=i.source_evidence->'interrupted_operation_receipt'
+   JOIN reality_internal.governed_signed_worker_release_wakes_v1 old_wake ON old_wake.worker_run_id=r.run_id
+    AND old_wake.owner_id=old.owner_id AND old_wake.shift_id=old.shift_id
+    AND old_wake.release_claim_id=old.release_continuation_claim_id
+    AND old_wake.release_receipt_sha256=r.interrupted_evidence_failure_v1->>'release_receipt_sha256'
+   JOIN reality_internal.governed_worker_release_approvals_v1 old_release ON old_release.claim_id=old_wake.release_claim_id
+    AND old_release.owner_id=old.owner_id AND old_release.shift_id=old.shift_id
+    AND old_release.release_sha=old_wake.running_release_sha AND old_release.state='CLAIMED_ONCE'
+    AND old_release.runtime_scope @> '{"diagnostic_only":true,"diagnostic_test_preparation_v1":true,"child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
+   JOIN reality_internal.shift_continuity_independent_reviews_v1 review ON review.receipt_sha256=old.source_receipt_sha256
+    AND review.investigation_receipt_sha256=old.previous_receipt_sha256 AND review.owner_id=old.owner_id
+    AND review.shift_id=old.shift_id AND review.original_work_id=old.original_work_id AND review.completed_at IS NOT NULL
+   JOIN reality_internal.final_loop_resume_events_v1 prior_review ON prior_review.event_id=review.review_event_id
+    AND prior_review.state='SHADOW_OBSERVED' AND prior_review.signal_kind='VERIFIED_INVESTIGATION_REVIEW'
+    AND prior_review.source_receipt_sha256=old.previous_receipt_sha256
+    AND prior_review.owner_id=old.owner_id AND prior_review.shift_id=old.shift_id
+    AND prior_review.original_work_id=old.original_work_id AND prior_review.source_ref=old.source_ref
+   JOIN reality_internal.owner_internal_maintenance_jobs_v1 m ON m.incident_id=review.incident_id
+    AND m.owner_id=old.owner_id AND m.origin_shift_id=old.shift_id AND m.original_customer_work_id=old.original_work_id
+    AND m.phase='BLOCKED_NEEDS_OWNER_AUTHORITY' AND m.recovery_state='READY_FOR_BUILD'
+    AND m.frozen_test_build IS NULL AND m.claimed_shift_id IS NULL AND pg_catalog.jsonb_array_length(m.build_attempt_receipts)=0
+   JOIN reality_internal.final_loop_resume_events_v1 observed ON observed.event_id::text=evidence->>'investigation_event_id'
+    AND observed.state='SHADOW_OBSERVED' AND observed.governed_wake_worker_run_id::text=evidence->>'investigation_worker_run_id'
+   JOIN reality_internal.governed_signed_worker_release_wakes_v1 sw ON sw.worker_run_id=observed.governed_wake_worker_run_id
+    AND sw.release_claim_id=a.claim_id AND sw.owner_id=a.owner_id AND sw.shift_id=a.shift_id
+   JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=sw.worker_lease_id
+    AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at>=observed.observed_at
+    AND l.released_at<=stamp AND l.lease_expires_at<=stamp
+   WHERE i.incident_id::text=evidence->>'incident_id' AND i.owner_id=a.owner_id AND i.shift_id=a.shift_id
+    AND i.investigation_receipt_sha256=evidence->>'investigation_receipt_sha256'
+    AND i.source_evidence @> '{"blocker_code":"LEASE_EXPIRED_UNSETTLED","investigation_only":true,"worker_outcome":"OUTCOME_UNKNOWN","replay_authorized":false,"execution_authorized":false}'::jsonb
+    AND old.owner_id=a.owner_id AND old.shift_id=a.shift_id AND old.original_work_id=sub.original_work_id
+    AND old.source_ref=sub.source_ref AND old.continuity_head_sha256=sub.continuity_head_sha256
+    AND old.continuity_revision=sub.continuity_revision AND old.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
+    AND old.state='SHADOW_PENDING' AND old.observed_at IS NULL AND old.predispatch_delivery_recovery_receipt IS NULL
+    AND old.governed_wake_request_id IS NOT NULL AND old.governed_wake_nonce IS NOT NULL
+    AND old.release_continuation_claim_id<>a.claim_id
+    AND r.interrupted_evidence_failure_v1 @> pg_catalog.jsonb_build_object('event_id',old.event_id,'run_id',r.run_id,
+     'release_claim_id',old.release_continuation_claim_id,'network_request_id',old.governed_wake_request_id,
+     'event_causality_sha256',old.event_causality_sha256,'source_receipt_sha256',old.source_receipt_sha256,
+     'previous_receipt_sha256',old.previous_receipt_sha256,'provider_outcome_verified',false,'replay_authorized',false,
+     'new_attempt_authorized',false,'original_job_completed',false,'production_changed',false)
+    AND r.interrupted_evidence_failure_v1->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((r.interrupted_evidence_failure_v1-'receipt_sha256')::text,'UTF8')),'hex')
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 other
+     WHERE other.owner_id=old.owner_id AND other.shift_id=old.shift_id AND other.original_work_id=old.original_work_id
+      AND other.state='SHADOW_PENDING' AND other.event_id<>old.event_id)
+   FOR UPDATE OF old,m,l;
+   IF NOT FOUND THEN RETURN NULL;END IF;
+   handoff:=pg_catalog.jsonb_build_object('schema','reality-interrupted-test-to-review-handoff-v1',
+    'prior_event_id',prior.event_id,'prior_event_causality_sha256',prior.event_causality_sha256,
+    'prior_run_id',prior.old_run_id,'prior_request_id',prior.old_request_id,'prior_release_claim_id',prior.old_claim_id,
+    'interruption_receipt_sha256',prior.interruption->>'receipt_sha256','incident_id',evidence->>'incident_id',
+    'investigation_event_id',evidence->>'investigation_event_id','investigation_worker_run_id',evidence->>'investigation_worker_run_id',
+    'investigation_receipt_sha256',evidence->>'investigation_receipt_sha256','investigation_lease_id',prior.lease_id,
+    'release_claim_id',a.claim_id,'lease_released_at',prior.released_at,'lease_expires_at',prior.lease_expires_at,'recorded_at',stamp,
+    'replay_authorized',false,'execution_authorized',false,'installation_authorized',false,'provider_outcome_verified',false,
+    'original_job_completed',false,'production_changed',false,'previous_attempt_budget_preserved',true);
+   UPDATE reality_internal.final_loop_resume_conditions_v1 c SET subscribed_receipt_sha256=evidence->>'review_predecessor_receipt_sha256'
+   WHERE c.owner_id=a.owner_id AND c.shift_id=a.shift_id AND c.original_work_id=sub.original_work_id
+    AND c.source_ref=sub.source_ref AND c.continuity_head_sha256=sub.continuity_head_sha256
+    AND c.continuity_revision=sub.continuity_revision AND c.condition_kind='VERIFIED_INVESTIGATION_REVIEW'
+    AND c.state='SUSPENDED' AND c.subscribed_receipt_sha256=prior.old_review_predecessor;
+   IF NOT FOUND THEN RETURN NULL;END IF;
+   UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_STALE',
+    predispatch_delivery_recovery_receipt=handoff||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||
+     pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(handoff::text,'UTF8')),'hex'))
+   WHERE event_id=prior.event_id AND state='SHADOW_PENDING' AND predispatch_delivery_recovery_receipt IS NULL;
+   IF NOT FOUND THEN RAISE EXCEPTION 'INTERRUPTED_TEST_REVIEW_HANDOFF_RACE';END IF;
+  END IF;
   IF EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
     WHERE e.owner_id=a.owner_id AND e.shift_id=a.shift_id AND e.original_work_id=sub.original_work_id
      AND (e.state='SHADOW_PENDING' OR (e.signal_kind='VERIFIED_INVESTIGATION_REVIEW'
@@ -2541,7 +2652,7 @@ BEGIN
      AND c.source_ref=sub.source_ref AND c.condition_kind='VERIFIED_INVESTIGATION_REVIEW'
      AND c.continuity_head_sha256=sub.continuity_head_sha256 AND c.continuity_revision=sub.continuity_revision
      AND c.subscribed_receipt_sha256=evidence->>'review_predecessor_receipt_sha256' AND c.state='SUSPENDED')
-    THEN RETURN NULL;END IF;
+    THEN IF handoff IS NOT NULL THEN RAISE EXCEPTION 'INTERRUPTED_TEST_REVIEW_SUBSCRIPTION_UNVERIFIED';END IF;RETURN NULL;END IF;
   causal:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
    a.shift_id::text||'|'||sub.original_work_id||'|'||sub.continuity_head_sha256||'|'||
    sub.continuity_revision::text||'|'||(evidence->>'review_predecessor_receipt_sha256')||'|'||
@@ -2553,6 +2664,7 @@ BEGIN
    evidence->>'investigation_receipt_sha256',evidence->>'review_predecessor_receipt_sha256',causal,
    sub.continuity_head_sha256,sub.continuity_revision,'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',a.claim_id)
   ON CONFLICT DO NOTHING RETURNING event_id INTO fresh_id;
+  IF handoff IS NOT NULL AND fresh_id IS NULL THEN RAISE EXCEPTION 'INTERRUPTED_TEST_REVIEW_SUCCESSOR_NOT_STAGED';END IF;
   RETURN fresh_id;
  END IF;
  SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
