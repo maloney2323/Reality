@@ -279,3 +279,63 @@ if(continuationResult.stdout)process.stdout.write(continuationResult.stdout);
 if(continuationResult.stderr)process.stderr.write(continuationResult.stderr);
 assert.equal(continuationResult.status,0,'ephemeral diagnostic continuation fixture failed');
 assert.match(continuationResult.stdout,/DIAGNOSTIC_CONTINUATION_FIXTURE_PASSED/);
+
+const interruptionRebindFixture=continuationFixture+`
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1
+ ADD COLUMN release_ref text, ADD COLUMN previous_release_sha text, ADD COLUMN previous_release_ref text,
+ ADD COLUMN scheduled_alias text, ADD COLUMN provider_alias_observed_deployment_id text, ADD COLUMN activation_dispatch jsonb;
+CREATE OR REPLACE FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(p uuid) RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id','work:'||repeat('e',32),
+ 'source_ref','https://github.com/example/repo/pull/1','continuity_head_sha256',public.fhash('b'),
+ 'continuity_revision',2,'qualifier_receipt_sha256',CASE WHEN p=public.fid(11) THEN public.fhash('7') ELSE public.fhash('a') END,
+ 'diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256',
+ 'diagnostic_incident_id',a.runtime_scope->>'diagnostic_incident_id','release_sha',a.release_sha)
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.claim_id=p AND a.state='CLAIMED_ONCE'
+$f$;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET release_ref='fix/example',scheduled_alias='worker.example',
+ runtime_scope=runtime_scope||jsonb_build_object('original_work_id','work:'||repeat('e',32),
+ 'source_ref','https://github.com/example/repo/pull/1','continuity_head_sha256',public.fhash('b'),'continuity_revision',2);
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_deployment_id='dpl_old123',
+ runtime_scope=runtime_scope||jsonb_build_object('target_deployment_id','dpl_old123') WHERE claim_id=public.fid(10);
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_deployment_id='dpl_new123',
+ previous_release_sha=repeat('a',40),previous_release_ref='fix/example',
+ runtime_scope=runtime_scope||jsonb_build_object('target_deployment_id','dpl_new123','rollback_previous_deployment_id','dpl_old123') WHERE claim_id=public.fid(11);
+`;
+const interruptionRebindChecks=`
+DO $test$ DECLARE old_id uuid; fresh uuid; detail jsonb; ir jsonb; src jsonb; eh text; marker jsonb; BEGIN
+ old_id:=reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(10));
+ IF old_id IS NULL THEN RAISE EXCEPTION 'PRIOR_DEMAND_NOT_STAGED';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=now()-interval '6 minutes' WHERE event_id=old_id;
+ detail:=jsonb_build_object('run_id',public.fid(30),'release_claim_id',public.fid(10),'release_receipt_sha256',public.fhash('d'));
+ ir:=detail||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(detail::text,'UTF8')),'hex'));
+ src:=jsonb_build_object('blocker_code','LEASE_EXPIRED_UNSETTLED','original_work_id','work:'||repeat('e',32),
+ 'source_ref','https://github.com/example/repo/pull/1','interrupted_operation_receipt',ir,
+ 'investigation_only',true,'worker_outcome','OUTCOME_UNKNOWN','replay_authorized',false,'execution_authorized',false);
+ eh:='sha256:'||encode(sha256(convert_to(src::text,'UTF8')),'hex');
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET interrupted_evidence_failure_v1=ir WHERE run_id=public.fid(30);
+ INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(incident_id,owner_id,shift_id,evidence_sha256,phase,investigation_attempts,kind,source_evidence)
+ VALUES(public.fid(41),public.fid(1),public.fid(2),eh,'DETECTED',0,'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED',src);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||jsonb_build_object('diagnostic_incident_id',public.fid(41),'diagnostic_evidence_sha256',eh)
+ WHERE claim_id=public.fid(11);
+ marker:=jsonb_build_object('state','QUEUED','preparation_kind','INTERRUPTED_DIAGNOSTIC_SUCCESSOR','target_commit',repeat('b',40),
+ 'target_deployment','dpl_new123','diagnostic_incident_id',public.fid(41),'diagnostic_evidence_sha256',eh,
+ 'interruption_receipt_sha256',ir->>'receipt_sha256','execution_authorized',false,'production_changed',false,'authenticated_at',now()-interval '2 minutes');
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_build_object('interruption_preparation',marker-'authenticated_at') WHERE claim_id=public.fid(10);
+ IF reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11)) IS NOT NULL THEN RAISE EXCEPTION 'UNAUTHENTICATED_SUBSCRIPTION_REBIND';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_build_object('interruption_preparation',marker) WHERE claim_id=public.fid(10);
+ fresh:=reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11));
+ IF fresh IS NULL OR fresh=old_id THEN RAISE EXCEPTION 'INTERRUPTION_SUBSCRIPTION_REBIND_FAILED';END IF;
+ IF (SELECT subscribed_receipt_sha256 FROM reality_internal.final_loop_resume_conditions_v1)<>public.fhash('7')
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=old_id AND state='SHADOW_OBSERVED' AND previous_receipt_sha256=public.fhash('a'))
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=fresh AND previous_receipt_sha256=public.fhash('7') AND source_receipt_sha256=eh)
+ OR reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11)) IS DISTINCT FROM fresh
+ THEN RAISE EXCEPTION 'SUBSCRIPTION_HISTORY_OR_IDEMPOTENCY_LOST';END IF;
+END $test$;
+ROLLBACK;
+SELECT 'INTERRUPTION_SUBSCRIPTION_REBIND_PASSED';
+`;
+const rebindResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:interruptionRebindFixture+'\n'+stage+'\n'+interruptionRebindChecks,encoding:'utf8'});
+if(rebindResult.stdout)process.stdout.write(rebindResult.stdout);
+if(rebindResult.stderr)process.stderr.write(rebindResult.stderr);
+assert.equal(rebindResult.status,0,'ephemeral interruption subscription rebind failed');
+assert.match(rebindResult.stdout,/INTERRUPTION_SUBSCRIPTION_REBIND_PASSED/);
