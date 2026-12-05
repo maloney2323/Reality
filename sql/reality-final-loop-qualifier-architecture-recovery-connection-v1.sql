@@ -1641,6 +1641,87 @@ BEGIN
  'ledger_return_only',ledger_return_only,
  'execution_authorized',false,'original_job_completed',false,'production_changed',false)||ledger_context;
 END $function$;
+-- A diagnostic delivery that never crossed its canonical claim boundary may
+-- be re-notified once after the exact old nonce expires. This is transport
+-- reconciliation, not a retry of the investigation or any provider effect.
+-- The existing release ledger preserves both delivery identities.
+CREATE OR REPLACE FUNCTION reality_internal.read_unclaimed_diagnostic_delivery_recovery_v1(p_release_claim uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $unclaimed_delivery$
+DECLARE d jsonb; proof jsonb; n integer;
+BEGIN
+ IF current_user<>'postgres' OR p_release_claim IS NULL THEN RETURN NULL;END IF;
+ d:=reality_internal.read_qualifier_diagnostic_release_v1(p_release_claim);
+ IF d IS NULL THEN RETURN NULL;END IF;
+ SELECT count(*)::integer,pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+  'schema','reality-unclaimed-diagnostic-delivery-recovery-v1','event_id',e.event_id,
+  'owner_id',e.owner_id,'shift_id',e.shift_id,'original_work_id',e.original_work_id,'source_ref',e.source_ref,
+  'release_claim_id',a.claim_id,'release_sha',a.release_sha,'event_causality_sha256',e.event_causality_sha256,
+  'previous_network_request_id',e.governed_wake_request_id,'previous_nonce',e.governed_wake_nonce,
+  'previous_queued_at',e.governed_wake_queued_at,'provider_response_at',h.created,
+  'provider_http_status',h.status_code,'response_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(h.content,'UTF8')),'hex'),
+  'prior_retry_recovery_receipt_sha256',p.predispatch_delivery_recovery_receipt->>'receipt_sha256',
+  'investigation_attempts_preserved',i.investigation_attempts,
+  'canonical_claim_observed_absent',true,'previous_nonce_expired',true,
+  'diagnostic_only',true,'provider_outcome_verified',false,'provider_nonexecution_verified',false,
+  'new_attempt_authorized',false,'replay_authorized',false,'execution_authorized',false,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false))->0
+ INTO n,proof
+ FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=e.release_continuation_claim_id
+  AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id AND a.claim_id=p_release_claim
+  AND a.state='CLAIMED_ONCE' AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+  AND a.runtime_scope @> '{"diagnostic_only":true,"child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
+  AND a.provider_alias_observed_at>=a.claimed_at AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+  AND a.activation_dispatch->'unclaimed_diagnostic_delivery_recovery' IS NULL
+ JOIN reality_internal.final_loop_resume_events_v1 p ON p.owner_id=e.owner_id AND p.shift_id=e.shift_id
+  AND p.original_work_id=e.original_work_id AND p.source_ref=e.source_ref AND p.signal_kind=e.signal_kind
+  AND p.state='SHADOW_STALE' AND p.continuity_head_sha256=e.continuity_head_sha256 AND p.continuity_revision=e.continuity_revision
+  AND p.previous_receipt_sha256=e.previous_receipt_sha256 AND p.source_receipt_sha256=e.source_receipt_sha256
+  AND p.predispatch_delivery_recovery_receipt @> pg_catalog.jsonb_build_object(
+   'schema','reality-diagnostic-failed-investigation-recovery-v1','event_id',p.event_id,
+   'previous_release_claim_id',p.release_continuation_claim_id,'successor_release_claim_id',a.claim_id,
+   'successor_release_sha',a.release_sha,'previous_attempt_count_preserved',true,'diagnostic_only',true,
+   'investigation_claim_observed_absent',false,'new_owner_authority',false,'new_attempt_authorized',false,
+   'provider_outcome_verified',false,'provider_nonexecution_verified',false,'replay_authorized',false,
+   'execution_authorized',false,'original_job_completed',false)
+  AND p.predispatch_delivery_recovery_receipt->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((p.predispatch_delivery_recovery_receipt-'receipt_sha256')::text,'UTF8')),'hex')
+ JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.owner_id=e.owner_id AND i.shift_id=e.shift_id
+  AND i.incident_id::text=a.runtime_scope->>'diagnostic_incident_id' AND i.evidence_sha256=e.source_receipt_sha256
+  AND i.phase='BLOCKED_NEEDS_EVIDENCE' AND i.investigation_attempts BETWEEN 1 AND 2
+  AND i.investigation_receipt_sha256 IS NULL AND i.next_investigation_at<=pg_catalog.clock_timestamp()
+  AND p.predispatch_delivery_recovery_receipt->'failed_investigation_retry_receipt'->>'attempts_used'=i.investigation_attempts::text
+  AND p.predispatch_delivery_recovery_receipt->'failed_investigation_retry_receipt'->'last_investigation_failure'=i.investigation_failure_history->-1
+ JOIN net._http_response h ON h.id=e.governed_wake_request_id AND h.status_code=503 AND h.timed_out IS FALSE
+  AND pg_catalog.to_jsonb(h)->>'error_msg' IS NULL
+  AND h.created>=e.governed_wake_queued_at AND h.created<=e.governed_wake_queued_at+interval '2 minutes'
+  AND CASE WHEN h.content IS JSON THEN h.content::jsonb @>
+   '{"ok":false,"error":"SHIFT_WORKER_PROVIDER_OR_DATABASE_UNVERIFIED","work_completed":false,"production_changed":false,"installation_authorized":false,"registered_capability_checkpoint":null}'::jsonb ELSE false END
+ WHERE e.state='SHADOW_PENDING' AND e.observed_at IS NULL AND e.governed_wake_worker_run_id IS NULL
+  AND e.predispatch_delivery_recovery_receipt IS NULL AND e.governed_wake_nonce IS NOT NULL
+  AND e.governed_wake_queued_at<=pg_catalog.clock_timestamp()-interval '5 minutes'
+  AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND e.signal_next_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+  AND e.parent_continuation_stage IS NULL AND e.ledger_return_condition_sha256 IS NULL
+  AND e.owner_id::text=d->>'owner_id' AND e.shift_id::text=d->>'shift_id'
+  AND e.original_work_id=d->>'original_work_id' AND e.source_ref=d->>'source_ref'
+  AND e.continuity_head_sha256=d->>'continuity_head_sha256' AND e.continuity_revision::text=d->>'continuity_revision'
+  AND e.previous_receipt_sha256=d->>'qualifier_receipt_sha256' AND e.source_receipt_sha256=d->>'diagnostic_evidence_sha256'
+  AND e.event_causality_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   e.shift_id::text||'|'||e.original_work_id||'|'||e.continuity_head_sha256||'|'||e.continuity_revision::text||'|'||
+   e.previous_receipt_sha256||'|'||e.source_receipt_sha256||'|'||(p.predispatch_delivery_recovery_receipt->>'receipt_sha256'),'UTF8')),'hex')
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 wake WHERE wake.release_claim_id=a.claim_id)
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+    WHERE l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp())
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 run
+    WHERE run.status='STARTED' AND run.finished_at IS NULL AND run.started_at>=e.governed_wake_queued_at)
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 other
+    WHERE other.owner_id=e.owner_id AND other.shift_id=e.shift_id AND other.original_work_id=e.original_work_id
+      AND other.signal_kind=e.signal_kind AND other.source_receipt_sha256=e.source_receipt_sha256
+      AND other.event_id<>e.event_id AND other.state<>'SHADOW_STALE');
+ IF n<>1 THEN RETURN NULL;END IF;
+ RETURN proof||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(proof::text,'UTF8')),'hex'));
+END $unclaimed_delivery$;
+REVOKE ALL ON FUNCTION reality_internal.read_unclaimed_diagnostic_delivery_recovery_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.notify_final_loop_governed_trigger_v1(p_shift_id uuid DEFAULT NULL::uuid)
  RETURNS bigint
  LANGUAGE plpgsql
@@ -1649,7 +1730,7 @@ CREATE OR REPLACE FUNCTION reality_internal.notify_final_loop_governed_trigger_v
 AS $function$
 DECLARE w record; l record; e record; target text; token text; bypass text;
         req bigint; now_at timestamptz:=pg_catalog.clock_timestamp(); is_start boolean;
-        approved_sha text; nonce uuid; wake_event_id uuid; release_claim uuid; review_release boolean:=false; admission_release boolean:=false; admission record; diagnostic_release boolean:=false; diagnostic record; diagnostic_event uuid; activation_request uuid; activation_result jsonb;
+        approved_sha text; nonce uuid; wake_event_id uuid; release_claim uuid; review_release boolean:=false; admission_release boolean:=false; admission record; diagnostic_release boolean:=false; diagnostic record; diagnostic_event uuid; activation_request uuid; activation_result jsonb; delivery_recovery jsonb;
 BEGIN
  -- Both existing release activation and Final Loop notifications coordinate
  -- on the same stable worker alias. An unavailable fence is not permission.
@@ -1755,6 +1836,10 @@ BEGIN
     diagnostic_event:=reality_internal.stage_qualifier_diagnostic_event_v1(release_claim);
    END IF;
   END IF;
+  IF diagnostic_event IS NULL AND diagnostic.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true' THEN
+   delivery_recovery:=reality_internal.read_unclaimed_diagnostic_delivery_recovery_v1(release_claim);
+   IF delivery_recovery IS NOT NULL THEN diagnostic_event:=(delivery_recovery->>'event_id')::uuid;END IF;
+  END IF;
   IF diagnostic_event IS NULL THEN
    IF diagnostic.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
     AND pg_catalog.to_regprocedure('reality_internal.notify_benchmark_diagnostic_review_preparation_v1(uuid)') IS NOT NULL THEN
@@ -1769,7 +1854,10 @@ BEGIN
      (ev.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' OR
       (ev.signal_kind='VERIFIED_INVESTIGATION_REVIEW' AND diagnostic.runtime_scope->>'diagnostic_review_continuation_v1'='true'))))
    AND ev.release_continuation_claim_id=release_claim AND ev.state='SHADOW_PENDING'
-   AND ev.governed_wake_request_id IS NULL AND ev.governed_wake_worker_run_id IS NULL
+   AND ev.governed_wake_worker_run_id IS NULL
+   AND (ev.governed_wake_request_id IS NULL OR
+    (delivery_recovery IS NOT NULL AND ev.governed_wake_request_id::text=delivery_recovery->>'previous_network_request_id'
+     AND ev.governed_wake_nonce::text=delivery_recovery->>'previous_nonce'))
    FOR UPDATE OF ev SKIP LOCKED;
   IF NOT FOUND THEN RETURN NULL;END IF;
   target:='https://'||diagnostic.scheduled_alias||'/api/reality/governed-employee-shift-worker';
@@ -2106,8 +2194,23 @@ BEGIN
   UPDATE reality_internal.governed_employee_completion_warrants_v1
    SET governed_start_request_id=req,governed_start_queued_at=now_at,governed_start_nonce=nonce WHERE shift_id=w.shift_id;
  ELSE
+  IF delivery_recovery IS NOT NULL THEN
+   -- Keep the expired delivery and exact proof in the existing release
+   -- ledger. Only the new nonce can claim the unconsumed event. Queue and
+   -- evidence are committed together; no incident attempt is reset.
+   UPDATE reality_internal.governed_worker_release_approvals_v1
+   SET activation_dispatch=coalesce(activation_dispatch,'{}'::jsonb)||pg_catalog.jsonb_build_object(
+    'unclaimed_diagnostic_delivery_recovery',delivery_recovery||pg_catalog.jsonb_build_object(
+     'replacement_network_request_id',req,'replacement_nonce',nonce,'replacement_queued_at',now_at))
+   WHERE claim_id=release_claim AND activation_dispatch->'unclaimed_diagnostic_delivery_recovery' IS NULL;
+   IF NOT FOUND THEN RAISE EXCEPTION 'DIAGNOSTIC_DELIVERY_RECOVERY_ALREADY_CONSUMED';END IF;
+  END IF;
   UPDATE reality_internal.final_loop_resume_events_v1
-   SET governed_wake_request_id=req,governed_wake_queued_at=now_at,governed_wake_nonce=nonce WHERE event_id=e.event_id;
+   SET governed_wake_request_id=req,governed_wake_queued_at=now_at,governed_wake_nonce=nonce WHERE event_id=e.event_id
+    AND governed_wake_worker_run_id IS NULL
+    AND (delivery_recovery IS NULL OR (governed_wake_request_id::text=delivery_recovery->>'previous_network_request_id'
+      AND governed_wake_nonce::text=delivery_recovery->>'previous_nonce'));
+  IF NOT FOUND THEN RAISE EXCEPTION 'GOVERNED_WAKE_EVENT_QUEUE_CONFLICT';END IF;
  END IF;
  RETURN req;
 END $function$;
