@@ -1019,7 +1019,18 @@ BEGIN
   PERFORM reality_internal.notify_final_loop_governed_trigger_v1(d.shift_id)
   FROM (SELECT DISTINCT i.shift_id FROM reality_internal.owner_shift_continuity_incidents_v1 i
    WHERE i.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
-    AND i.source_evidence->>'blocker_code'='FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED'
+    AND (i.source_evidence->>'blocker_code'='FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED'
+     OR (i.source_evidence->>'blocker_code'='LEASE_EXPIRED_UNSETTLED'
+      AND EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+       WHERE a.owner_id=i.owner_id AND a.shift_id=i.shift_id AND a.state='CLAIMED_ONCE'
+        AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+        AND a.runtime_scope->>'diagnostic_only'='true'
+        AND a.runtime_scope->>'diagnostic_incident_id'=i.incident_id::text
+        AND a.runtime_scope->>'diagnostic_evidence_sha256'=i.evidence_sha256
+        AND a.provider_alias_observed_at>=a.claimed_at
+        AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+        AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+         WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>a.provider_alias_observed_at))))
     AND i.phase IN ('DETECTED','INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF')
     AND NOT EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1 r WHERE r.incident_id=i.incident_id)
     AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
