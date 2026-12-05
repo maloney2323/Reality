@@ -834,16 +834,26 @@ export async function investigateOneSignedShiftContinuityIncident({
    p_lease_id:claim.lease_id,p_reason:failureReason,
    ...(validationEvidence?{p_validation_evidence:validationEvidence}:{})
   },{fetchImpl})}catch{}
+  // A failed failure-recording handoff is itself a blocker. Do not treat a
+  // missing response as exhausted authority or as a durable retry grant.
+  const attempt=claim.investigation_attempt||1;
+  const failureRecorded=blocked?.status==='CONTINUITY_INVESTIGATION_BLOCKED_NEEDS_PROOF'&&
+   blocked.execution_authorized===false&&blocked.installation_authorized===false&&
+   blocked.production_changed===false&&blocked.investigation_attempts===attempt;
+  const retryEligible=failureRecorded&&blocked.automatic_reinvestigation_eligible===true&&
+   attempt<3&&Number.isFinite(Date.parse(blocked.next_investigation_at||''));
+  const budgetExhausted=failureRecorded&&blocked.automatic_reinvestigation_eligible===false&&
+   blocked.next_investigation_at===null;
   return restricted('SHIFT_CONTINUITY_INVESTIGATION_BLOCKED',{
    incident_id:claim.incident_id,failed_stage:stage,
    failure_reason:failureReason,
    ...(validationEvidence?{validation_evidence:validationEvidence}:{}),
-   failure_receipt_recorded:blocked?.status==='CONTINUITY_INVESTIGATION_BLOCKED_NEEDS_PROOF',
-   investigation_attempt:claim.investigation_attempt||1,
-   next_attempt_at:blocked?.next_investigation_at||null,
-   next_action:blocked?.automatic_reinvestigation_eligible===true?
-    'REINVESTIGATE_SAME_INCIDENT_AFTER_BOUNDED_COOLDOWN':
-    'PRESERVE_ORIGINAL_AND_REQUEST_EXACT_EVIDENCE_OR_AUTHORITY',
+   failure_receipt_recorded:failureRecorded,
+   investigation_attempt:attempt,
+   next_attempt_at:retryEligible?blocked.next_investigation_at:null,
+   next_action:retryEligible?'REINVESTIGATE_SAME_INCIDENT_AFTER_BOUNDED_COOLDOWN':
+    budgetExhausted?'PRESERVE_ORIGINAL_AND_REQUEST_EXACT_EVIDENCE_OR_AUTHORITY':
+    'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',
    model_calls_completed:0
   });
  }
