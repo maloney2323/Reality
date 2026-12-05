@@ -711,6 +711,12 @@ export default async function handler(req,res){
     throw Error('DIAGNOSTIC_INDEPENDENT_REVIEW_OUTCOME_UNVERIFIED');
    if(diagnosticTestPreparation&&outcome.safeResult!=='DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN')
     throw Error('DIAGNOSTIC_TEST_PREPARATION_OUTCOME_UNVERIFIED');
+   // An expected evidence receipt is part of the capability's completion
+   // contract, even when the handler returned normally. Missing/ambiguous
+   // receipts must enter the existing failure and reconciliation pathway,
+   // never a completed wake that masks an unfinished evidence obligation.
+   if(!Universe.hasVerifiedEvidenceCapabilityOutcome(mode.key,outcome.safeResult))
+    throw Error(mode.errorPrefix+'_EXPECTED_OUTCOME_UNVERIFIED_NO_REPLAY');
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:outcome.safeResult});
    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
