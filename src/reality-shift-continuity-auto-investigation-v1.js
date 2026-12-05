@@ -11,6 +11,7 @@ import {readFreshEmployeeInquirySource}
  from './reality-dynamic-employee-inquiry-worker-v1.js';
 import {buildObservedRecoveryContext} from './reality-evidence-driven-capability-router-v1.js';
 import {Universe} from './reality-universe-interface-v1.js';
+import {readOwnerTimeHorizonEvidence} from '../api/reality/personal-time-horizon.js';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const HASH=/^sha256:[a-f0-9]{64}$/;
 const MODEL=/^resp_[A-Za-z0-9_-]{4,160}$/;
@@ -62,6 +63,7 @@ export const CONTINUITY_AUTONOMOUS_RESOLUTION_OBJECTIVE=[
  'Continuity preserves original intent, authority, history and next action. The Governed Qualifier, Categorizer, Decision Constitution, signed capability dispatcher, Final Loop Engine and independent verifier enforce their own gates. Your recommendation is intelligence, not proof or permission.',
  'If a capability appears missing, establish the specific gap and propose a bounded independently testable correction through existing governance. Do not assume a named capability is installed or permitted without current evidence.',
  'Do not request another owner approval for work already covered by verified current authority. Request exact owner intervention only when independently checked evidence establishes an uncovered authority requirement, exhausted authorized recovery scope, or a specific external input only the owner can provide. Missing authority evidence requires rechecking, not inventing authority.',
+ 'Use source-scoped verified Universe experience as historical evidence. A settled original must not be replayed, and its settlement does not prove the root cause of this incident. Distinguish observed experience from a validated applicable correction.',
  'Use the observed failure recurrence fingerprints to distinguish repeated symptoms from a verified cause. For repeated failures, identify a distinct evidence-gathering or corrective approach rather than repeating the unchanged action. A fingerprint never establishes root cause or authority.',
  'For uncertain provider effects, investigate and reconcile without replay. Fencing and a successor require their own qualified authority and independent evidence. Respect recovery budgets, leases, scope and verification gates; do not endlessly repeat an unchanged failed action.',
  'If no safe permitted transition is available, preserve the original obligation and identify the exact independent evidence, event, or owner decision needed for resumption. Do not declare completion, conceal the blocker, or broaden authority.'
@@ -261,7 +263,7 @@ async function investigateSignedBuilderFailure({claim,db,env,shiftId,workerRunId
 export async function investigateOneSignedShiftContinuityIncident({
  db,env=process.env,shiftId,workerRunId=null,suspensionEventId=null,parentProviderEventId=null,reservedProviderEventId=null,diagnosticEvent=null,call=shiftRpc,fetchImpl=fetch,
  invokeModel=null,readSource=readFreshEmployeeInquirySource,
- rolesBuilder=buildRealityProposedEmployeeRoleDiscussionContext
+ rolesBuilder=buildRealityProposedEmployeeRoleDiscussionContext,readTime=readOwnerTimeHorizonEvidence
 }={}){
  const exactEventId=suspensionEventId??parentProviderEventId??reservedProviderEventId;
  const diagnosticEventId=diagnosticEvent?.event_id??null;
@@ -577,6 +579,20 @@ export async function investigateOneSignedShiftContinuityIncident({
   const infrastructureIncident=claim.kind==='SIGNED_INFRASTRUCTURE_PROVISIONING_FAILED';
   const finalLoopIncident=claim.kind==='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED';
   const guidedRecovery=claim.kind==='SIGNED_SHIFT_REPEATED_NO_PROGRESS'||chatReviewIncident||finalLoopIncident;
+  // Reuse the exact authenticated Universe experience projection already
+  // consumed by employee inquiry. Never pass the entire owner horizon to
+  // the investigator or mistake a historic settlement for this incident's
+  // causal proof. Missing readback remains explicitly unavailable.
+  let sourceExperience=Universe.projectEmployeeSourceExperience({ownerId:claim.owner_id,sourceRef});
+  if(guidedRecovery&&sourceRef&&env.REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED==='true'&&
+   env.REALITY_FINAL_LOOP_OWNER_TIME_VIEW_ENABLED==='true'&&typeof readTime==='function'){
+   try{
+    const time=await readTime({ownerId:claim.owner_id,db,env,
+     call:(database,method,args,options)=>call(database,method,args,{...options,fetchImpl,timeoutMs:Math.min(options?.timeoutMs??3500,3500)})});
+    if(time?.final_loop_universe_feedback?.shift_id===shiftId)
+     sourceExperience=Universe.projectEmployeeSourceExperience({ownerId:claim.owner_id,sourceRef,time});
+   }catch{/* Unavailable readback cannot establish a verified lesson. */}
+  }
   // Real repeated wake receipts prove no progress, not a root cause.
   // The existing owner-scoped original preflight provides current admission
   // gates and exact Continuity routes to the LLM without granting authority.
@@ -751,6 +767,7 @@ export async function investigateOneSignedShiftContinuityIncident({
      previous_failure_reason:claim.previous_failure_reason||null,
      prior_failure_history:claim.failure_history||[],
      observed_failure_recurrence:projectInvestigationFailureRecurrence(claim),
+     source_scoped_verified_universe_experience:sourceExperience,
       text_contract:continuityTextContract(guidedRecovery).map(x=>({...x,
        preferred_min:Math.max(x.min,70),preferred_max:Math.min(x.max-20,500)})),
      failed_job:{job_id:claim.qualified_job_id||null,
