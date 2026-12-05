@@ -284,10 +284,10 @@ END$fixture$;
 SET ROLE service_role;
 DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
  SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
- q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('b',40),'dpl_interrupt123');
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('d',40),'dpl_interrupt123');
  IF NOT coalesce(q @> '{"status":"EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED","preparation_kind":"INTERRUPTED_DIAGNOSTIC_SUCCESSOR","preparation_only":true,"execution_authorized":false}'::jsonb,false)
   OR q->>'diagnostic_incident_id' IS DISTINCT FROM fid(71)::text OR q ? 'investigation_receipt_sha256' THEN RAISE EXCEPTION 'INTERRUPTION_PREPARATION_AUTH_UNVERIFIED %',q;END IF;
- IF public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('b',40),'dpl_interrupt123')->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'INTERRUPTION_PREPARATION_REPLAY_ACCEPTED';END IF;
+ IF public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('d',40),'dpl_interrupt123')->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'INTERRUPTION_PREPARATION_REPLAY_ACCEPTED';END IF;
 END$fixture$;
 RESET ROLE;
 ROLLBACK;
