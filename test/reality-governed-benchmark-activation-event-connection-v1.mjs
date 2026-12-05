@@ -492,7 +492,9 @@ DO $fixture$DECLARE q jsonb; d jsonb; before_count bigint; marker jsonb;BEGIN
  SELECT activation_dispatch->'recovery_qualification' INTO q FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(95);
  d:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(fid(6));
  IF d->>'claimed_activation_recovery_receipt_sha256' IS DISTINCT FROM q->>'receipt_sha256' OR d->>'interrupted_activation_request_id' IS DISTINCT FROM fid(95)::text THEN RAISE EXCEPTION 'QUALIFIED_ACTIVATION_GAP_NOT_BOUND_TO_PREPARATION %',d;END IF;
- IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NULL OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1 THEN RAISE EXCEPTION 'FRESH_ACTIVATION_SUCCESSOR_PREPARATION_NOT_EXACTLY_ONCE';END IF;
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NULL THEN RAISE EXCEPTION 'FRESH_ACTIVATION_SUCCESSOR_NOT_QUEUED';END IF;
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN RAISE EXCEPTION 'FRESH_ACTIVATION_SUCCESSOR_REQUEUED';END IF;
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1 THEN RAISE EXCEPTION 'FRESH_ACTIVATION_SUCCESSOR_NETWORK_COUNT_MISMATCH: before %, after %',before_count,(SELECT count(*) FROM public.fixture_network_calls);END IF;
  SELECT activation_dispatch->'claimed_activation_successor_preparation' INTO marker FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
  IF NOT coalesce(marker @> jsonb_build_object('preparation_only',true,'replay_authorized',false,'execution_authorized',false,'claimed_activation_recovery_receipt_sha256',q->>'receipt_sha256'),false) THEN RAISE EXCEPTION 'PREPARATION_RECEIPT_LOST_AUTHORITY_FENCE';END IF;
 END$fixture$;
