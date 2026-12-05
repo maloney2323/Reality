@@ -133,14 +133,15 @@ test('owner and Chat use one optional authenticated Universe feedback projection
   '../api/reality/personal-time-horizon.js',import.meta.url),'utf8');
  const chat=readFileSync(new URL(
   '../api/reality/personal-chat.js',import.meta.url),'utf8');
- assert.match(ownerApi,/projectFinalLoopUniverseFeedback/);
+ assert.match(ownerApi,/projectFinalLoopOperationalIntelligence/);
  assert.match(ownerApi,/final_loop_universe_feedback:finalLoopUniverseFeedback/);
  assert.match(ownerApi,/REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED/);
- assert.match(chat,/readOwnerTimeHorizonEvidence/);
- assert.match(chat,/REALITY_FINAL_LOOP_UNIVERSE_CHAT_CONTEXT_ENABLED/);
+ assert.match(chat,/readChatOwnerTimeHorizonEvidence/);
+ assert.match(ownerApi,/export async function readChatOwnerTimeHorizonEvidence/);
+ assert.match(ownerApi,/readOwnerTimeHorizonEvidence\(\{ownerId,db,call:boundedCall/);
+ assert.match(chat,/Universe\.projectOwnerScopedFinalLoopObservations\(\{/);
  assert.match(chat,/\.\.\.finalLoopUniverseObservations/);
- assert.match(chat,/feedback\.owner_id===session\.user_id/);
- assert.match(chat,/feedback\.shift_id===verifiedOwnerShift\?\.active_owner_shift_id/);
+ assert.match(chat,/ownerId:session\.user_id,shiftId:verifiedOwnerShift\?\.active_owner_shift_id/);
  assert.doesNotMatch(chat,/reality_record_final_loop_parent_settlement_v1/);
 });
 
@@ -148,7 +149,7 @@ test('owner and Chat use one optional authenticated Universe feedback projection
 test('worker reuses canonical Universe readback without calling any independent authority adapter',()=>{
  const worker=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/projectFinalLoopUniverseFeedback/);
+ assert.match(worker,/projectFinalLoopOperationalIntelligence/);
  assert.match(worker,/reality_read_owner_final_loop_parent_outcomes_v1/);
  assert.match(worker,/final_loop_universe_feedback:finalLoopUniverseFeedback/);
  assert.match(worker,/REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED/);
@@ -214,8 +215,18 @@ test('owner Chat and temporal Universe readback require same service-only Contin
  assert.match(ownerTime,/final_loop_shared_continuity_guard:finalLoopSharedContinuityGuard/);
  assert.match(ownerTime,/sharedContinuityGuard:finalLoopSharedContinuityGuard\.status/);
  assert.match(ownerTime,/REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED/);
- assert.match(chat,/x\.final_loop_shared_continuity_guard\?\.status/);
- assert.match(chat,/feedback\.shared_continuity_guard_crosschecked===true/);
+ // Guard validation has moved from the Chat consumer into Universe.
+ const universe=readFileSync(new URL(
+  '../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(chat,/Universe\.projectOwnerScopedFinalLoopObservations\(\{/);
+ assert.match(chat,/ownerId:session\.user_id,shiftId:verifiedOwnerShift\?\.active_owner_shift_id/);
+ assert.match(chat,/requireSharedGuard:process\.env\.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED==='true'/);
+ const projection=universe.slice(universe.indexOf('function projectOwnerScopedFinalLoopObservations'),universe.indexOf('export const Universe='));
+ assert.match(projection,/const g=ownerTime\?\.final_loop_shared_continuity_guard/);
+ assert.match(projection,/g\?\.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'/);
+ assert.match(projection,/f\.owner_id!==ownerId\|\|f\.shift_id!==shiftId/);
+ assert.match(projection,/f\.shared_continuity_guard_crosschecked!==true/);
+ assert.match(projection,/g\.continuity_head_sha256!==f\.continuity_head_sha256\|\|g\.revision!==f\.revision/);
  assert.doesNotMatch(ownerTime,/cron\.schedule\(|net\.http_post/);
 });
 
@@ -239,10 +250,11 @@ test('worker refreshes Universe and executive priorities after recovery evidence
  const publication=worker.indexOf("workerStage='WORKER_RESPONSE_PUBLICATION'",returned);
  assert.ok(attachment>=0&&returned>attachment&&publication>returned);
  const section=worker.slice(returned,publication);
- assert.match(section,/const universeReturnView=await requireFreshFinalLoopContinuity\(\)/);
+ assert.match(section,/const universeReturnView=await requireFreshFinalLoopContinuity\(universeReturnGraph\)/);
  assert.match(section,/canonicalView:universeReturnView/);
  assert.match(section,/sharedContinuityGuard:universeReturnView\.shared_continuity_guard/);
- assert.match(section,/timeHorizon:universeReturnView\.time_horizon/);
+ assert.match(section,/finalLoopExecutiveBrief=operationalIntelligence\.executive/);
+ assert.match(section,/projectFinalLoopOperationalIntelligence\(\{/);
  assert.doesNotMatch(section,/canonicalView:finalLoopEngineShadow/);
 });
 
@@ -251,6 +263,321 @@ test('newly acknowledged atomic checkpoint defers Universe and executive publica
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const section=worker.slice(worker.indexOf("workerStage='FINAL_LOOP_POST_RECOVERY_UNIVERSE_RETURN'"),worker.indexOf("workerStage='WORKER_RESPONSE_PUBLICATION'",worker.indexOf("workerStage='FINAL_LOOP_POST_RECOVERY_UNIVERSE_RETURN'")));
  assert.match(section,/finalLoopExecutiveBrief=projectRealityFinalLoopExecutiveBrief\(\{\}\)/);
- assert.match(section,/if\(finalLoopEvidenceCheckpoint\?\.evidence_checkpoint_acknowledged!==true\)\{[\s\S]*?const universeReturnView=await requireFreshFinalLoopContinuity\(\)/);
+ assert.match(section,/if\(finalLoopEvidenceCheckpoint\?\.evidence_checkpoint_acknowledged!==true\)\{[\s\S]*?const universeReturnView=await requireFreshFinalLoopContinuity\(universeReturnGraph\)/);
  assert.match(section,/\}else\{\s*finalLoopUniverseFeedback=\{\s*status:'FINAL_LOOP_UNIVERSE_CHECKPOINT_REBOUND_NEXT_WAKE_REQUIRED'/);
+});
+
+test('terminal independent Universe outcome supersedes stale recovery guidance and returns attention to the next unfinished source',()=>{
+ const guidance={status:'FINAL_LOOP_OWNER_CANONICAL_RECOVERY_GUIDANCE_READY',owner_id:owner,shift_id:shift,
+  continuity_head_sha256:hash('1'),read_only:true,recovery_verified:false,original_job_completed:false,
+  original_work_id:work,source_ref:pr307,future:{next_governed_action:'PREPARE_EXACT_SOURCE_BOUND_OWNER_APPROVAL_PACKET',automatically_executable:false}};
+ const r=feedback({canonicalView:view,parentOutcomes:outcomes([verified]),recoveryGuidance:guidance});
+ assert.equal(r.verified_parent_count,1);assert.equal(r.next_attention.source_ref,pr308);
+ assert.equal(r.next_attention.original_work_id,null);assert.equal(r.action_dispatched,false);
+});
+
+test('durable verified experience crosses Signal Cleaner and constitutional learning only after matching independent return',()=>{
+ const experience={schema:'reality-final-loop-verified-experience-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
+  source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
+  observation:'ORIGINAL_INDEPENDENTLY_SETTLED',verification_status:'VERIFIED',result:'SUCCESS',expected:true,
+  policy_mutation_authorized:false,capability_improvement_measured:false,execution_authorized:false,production_changed:false};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,
+  original_job_completed:false,handoffs:[{source_ref:pr307,original_work_id:work,continuity_identity_verified:true,execution_authorized:false,
+   independent_original_outcome_verified:true,universe_return_verified:true,qualifier_digest_verified:true},
+   {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,execution_authorized:false,universe_return_verified:false}]};
+ const read=(e,g=guard)=>feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:e}]),sharedContinuityGuard:g});
+ const r=read(experience);
+ assert.equal(r.status,'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY');
+ assert.equal(r.recorded_verified_experience_count,1);
+ assert.equal(r.verified_experiences[0].learning_status,'RECORDED');
+ assert.equal(r.verified_experiences[0].expectation_comparison.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(r.verified_experiences[0].expectation_comparison.settlement_proven_by_comparison,false);
+ assert.equal(r.verified_experiences[0].expectation_comparison.policy_mutation_authorized,false);
+ assert.deepEqual(r.observations[0].verified_experience,r.verified_experiences[0]);
+ assert.match(r.verified_experiences[0].signal_cleaner_transformation_receipt_id,/^tr:/);
+ assert.equal(r.persistent_learning_improvement_verified,false);
+ assert.equal(r.next_attention.source_ref,pr308);
+ for(const e of [{...experience,owner_id:shift},{...experience,source_outcome_event_id:root},
+  {...experience,policy_mutation_authorized:true},{...experience,capability_improvement_measured:true}])
+  assert.equal(read(e).status,'FINAL_LOOP_UNIVERSE_VERIFIED_EXPERIENCE_SCOPE_CONFLICT');
+ assert.equal(read(experience,null).status,'FINAL_LOOP_UNIVERSE_VERIFIED_EXPERIENCE_SCOPE_CONFLICT');
+ assert.equal(read(null).recorded_verified_experience_count,0);
+});
+
+
+test('same guarded receipt enters subsequent Universe cognition without promoting authority',async()=>{
+ const {projectOwnerRealityUniverseForChat}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const experience={schema:'reality-final-loop-verified-experience-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
+  source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
+  observation:'ORIGINAL_INDEPENDENTLY_SETTLED',verification_status:'VERIFIED',result:'SUCCESS',expected:true,
+  policy_mutation_authorized:false,capability_improvement_measured:false,execution_authorized:false,production_changed:false};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,
+  original_job_completed:false,handoffs:[{source_ref:pr307,original_work_id:work,continuity_identity_verified:true,execution_authorized:false,
+   independent_original_outcome_verified:true,universe_return_verified:true,qualifier_digest_verified:true},
+   {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,execution_authorized:false,universe_return_verified:false}]};
+ const result=feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:experience}]),sharedContinuityGuard:guard});
+ const project=observations=>projectOwnerRealityUniverseForChat({rootId:root,worldlineId:root,worldId:'personal:chat:'+'a'.repeat(64),continuityHistory:[],currentObservations:observations}).cognition_context;
+ const context=project(result.observations);
+ assert.equal(context.verified_operational_experiences.length,1);
+ assert.equal(context.verified_operational_experiences[0].source_outcome_event_id,universe);
+ assert.equal(context.verified_operational_experiences[0].execution_authorized,false);
+ const comparison=result.verified_experiences[0].expectation_comparison;
+ assert.deepEqual(context.verified_operational_experiences[0].expectation_comparison,comparison);
+ assert.equal(comparison.state,'INDETERMINATE_MISSING_EVIDENCE');
+ const forged={...result.observations[0],verified_experience:{...result.observations[0].verified_experience,expectation_comparison:{...comparison,state:'ALIGNED',forecast_accuracy_measured:true,execution_authorized:true}}};
+ assert.deepEqual(project([forged]).verified_operational_experiences[0].expectation_comparison,comparison);
+ assert.equal(context.persistent_learning_improvement_verified,false);
+ for(const patch of [{source_ref:pr308},{policy_mutation_authorized:true},{source_outcome_event_id:root},{capability_improvement_measured:true}])
+  assert.equal(project([{...result.observations[0],verified_experience:{...result.observations[0].verified_experience,...patch}}]).verified_operational_experiences.length,0);
+ const chat=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
+ assert.match(chat,/const finalLoopUniverseObservations=Universe\.projectOwnerScopedFinalLoopObservations\(/);
+ assert.match(chat,/\.\.\.finalLoopUniverseObservations/);
+ const universeInterface=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(chat,/finalLoopObservations:scopedReturn/);
+ assert.match(universeInterface,/universe_feedback:finalLoopObservations\.length\?ownerTime\.final_loop_universe_feedback:/);
+});
+
+
+test('owner time, Chat, workforce, executive and signed worker consume the shared Universe entry point',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const {projectRealityFinalLoopExecutiveBrief}=await import('../src/reality-final-loop-executive-brief-v1.js');
+ const {projectRealityEmployeeTimeInquiryContext}=await import('../src/reality-employee-time-inquiry-context-v1.js');
+ assert.equal(Universe.projectRealityFinalLoopExecutiveBrief,projectRealityFinalLoopExecutiveBrief);
+ assert.equal(Universe.projectRealityEmployeeTimeInquiryContext,projectRealityEmployeeTimeInquiryContext);
+ assert.deepEqual(Universe.reconcile({canonicalView:view,parentOutcomes:outcomes([verified])}),feedback({canonicalView:view,parentOutcomes:outcomes([verified])}));
+ for(const path of ['personal-chat','personal-time-horizon','personal-employee-roster','personal-employee-work-audit','governed-employee-shift-worker']){
+  const source=readFileSync(new URL('../api/reality/'+path+'.js',import.meta.url),'utf8');
+  assert.match(source,/import \{Universe\} from ['"]\.\.\/\.\.\/src\/reality-universe-interface-v1\.js['"]/);
+ }
+ assert.equal(Universe.projectRealityFinalLoopExecutiveBrief({}).execution_authorized,false);
+ assert.throws(()=>Universe.projectRealityEmployeeTimeInquiryContext({ownerId:owner}),/OWNER_ROSTER_NOT_VERIFIED/);
+});
+
+
+test('employee Universe experience uses only same-owner guarded source receipt',async()=>{
+ const {Universe:U}=await import('../src/reality-universe-interface-v1.js');
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,
+  original_job_completed:false,handoffs:[{source_ref:pr307,original_work_id:work,continuity_identity_verified:true,execution_authorized:false,
+   independent_original_outcome_verified:true,universe_return_verified:true,qualifier_digest_verified:true},
+   {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,execution_authorized:false,universe_return_verified:false}]};
+ const x={schema:'reality-final-loop-verified-experience-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
+  source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
+  observation:'ORIGINAL_INDEPENDENTLY_SETTLED',verification_status:'VERIFIED',result:'SUCCESS',expected:true,
+  policy_mutation_authorized:false,capability_improvement_measured:false,execution_authorized:false,production_changed:false};
+ const f=feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:x}]),sharedContinuityGuard:guard});
+ const time={status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_id:owner,owner_scope_verified:true,read_only:true,
+  approved_new_work_by_read:false,shift_started_by_read:false,final_loop_universe_feedback:f,final_loop_shared_continuity_guard:guard};
+ const got=U.projectEmployeeSourceExperience({ownerId:owner,sourceRef:pr307,time});
+ assert.equal(got.verified_source_experiences.length,1);
+ assert.equal(got.verified_source_experiences[0].disposition,'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY');
+ // A historical settlement is not evidence of complete original intent.
+ const signal=got.verified_source_experiences[0].operational_signal_integrity;
+ assert.equal(signal.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(signal.execution_authorized,false);
+ const forged={...f,observations:f.observations.map(o=>({...o,
+  operational_signal_integrity:{state:'ALIGNED',raw_original_intent_preserved:true,execution_authorized:true}}))};
+ assert.deepEqual(U.projectEmployeeSourceExperience({ownerId:owner,sourceRef:pr307,
+  time:{...time,final_loop_universe_feedback:forged}}).verified_source_experiences[0].operational_signal_integrity,signal);
+ for(const patch of [{owner_id:shift},{final_loop_shared_continuity_guard:{...guard,revision:4}},
+  {final_loop_universe_feedback:{...f,shared_continuity_guard_crosschecked:false}}])
+  assert.equal(U.projectEmployeeSourceExperience({ownerId:owner,sourceRef:pr307,time:{...time,...patch}}).verified_source_experiences.length,0);
+ assert.equal(U.projectEmployeeSourceExperience({ownerId:owner,sourceRef:pr308,time}).verified_source_experiences.length,0);
+});
+
+
+test('executive and employee use the same guarded experience rather than separate memory',async()=>{
+ const {Universe:U}=await import('../src/reality-universe-interface-v1.js');
+ const {projectGuardedUniverseExperience}=await import('../src/reality-final-loop-universe-feedback-v1.js');
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,
+  original_job_completed:false,handoffs:[{source_ref:pr307,original_work_id:work,continuity_identity_verified:true,execution_authorized:false,
+   independent_original_outcome_verified:true,universe_return_verified:true,qualifier_digest_verified:true},
+   {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,execution_authorized:false,universe_return_verified:false}]};
+ const x={schema:'reality-final-loop-verified-experience-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
+  source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
+  observation:'ORIGINAL_INDEPENDENTLY_SETTLED',verification_status:'VERIFIED',result:'SUCCESS',expected:true,
+  policy_mutation_authorized:false,capability_improvement_measured:false,execution_authorized:false,production_changed:false};
+ const f=feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:x}]),sharedContinuityGuard:guard});
+ const shared=projectGuardedUniverseExperience({ownerId:owner,feedback:f,guard});
+ assert.equal(shared.verified_experiences.length,1);
+ assert.equal(shared.verified_experiences[0].operational_signal_integrity.state,'INDETERMINATE_MISSING_EVIDENCE');
+ const h={...view.time_horizon,schema:'reality-final-loop-time-horizon-v1',installation_authorized:false,shift_completed:false,
+  future:{status:'GOVERNED_PREPARATIONS_NOT_AUTHORIZED_EXECUTION',preparations:obligations.map(o=>({source_ref:o.source_ref,
+   original_work_id:o.original_work_id,basis_decision:o.decision,proposed_next_action:o.next_governed_action,
+   automatically_executable:false,expected_outcome_verified:false}))}};
+ const ceo=U.projectRealityFinalLoopExecutiveBrief({timeHorizon:h,sharedContinuityGuard:guard,universeFeedback:f});
+ assert.equal(ceo.status,'EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY');
+ assert.deepEqual(ceo.universe_verified_experience,shared);assert.equal(ceo.verified_terminal_excluded_count,1);
+ assert.equal(ceo.primary_attention.source_ref,pr308);assert.equal(ceo.execution_authorized,false);
+ assert.equal(projectGuardedUniverseExperience({ownerId:shift,feedback:f,guard}).verified_experiences.length,0);
+ assert.equal(projectGuardedUniverseExperience({ownerId:owner,feedback:{...f,observations:[f.observations[0],f.observations[0]]},guard}).verified_experiences.length,0);
+});
+
+
+test('Universe distributes one canonical operational return and rejects stale or foreign consumer scope',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
+  owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),
+  read_only:true,execution_authorized:false,transition_committed:false,original_job_completed:false,
+  handoffs:[{source_ref:pr307,original_work_id:work,continuity_identity_verified:true,
+   qualifier_digest_verified:true,independent_original_outcome_verified:true,
+   universe_return_verified:true,execution_authorized:false},
+   {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,
+    universe_return_verified:false,execution_authorized:false}]};
+ const args={canonicalView:view,parentOutcomes:outcomes([verified]),sharedContinuityGuard:guard};
+ const returned=Universe.projectFinalLoopOperationalIntelligence(args);
+ assert.deepEqual(returned.feedback,feedback(args));
+ assert.equal(returned.feedback.status,'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY');
+ assert.equal(returned.feedback.verified_parent_count,1);
+ assert.deepEqual(returned.executive,Universe.projectRealityFinalLoopExecutiveBrief({
+  timeHorizon:view.time_horizon,sharedContinuityGuard:guard,universeFeedback:returned.feedback}));
+ assert.equal(returned.executive.execution_authorized,false);
+ const time={status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_id:owner,owner_scope_verified:true,
+  read_only:true,approved_new_work_by_read:false,final_loop_universe_feedback:returned.feedback,
+  final_loop_shared_continuity_guard:guard};
+ const scope={ownerId:owner,shiftId:shift,time,requireSharedGuard:true};
+ assert.deepEqual(Universe.projectOwnerScopedFinalLoopObservations(scope),returned.feedback.observations);
+ for(const mismatch of [{ownerId:root},{shiftId:root},
+  {time:{...time,owner_id:root}},
+  {time:{...time,final_loop_shared_continuity_guard:null}},
+  {time:{...time,final_loop_universe_feedback:{...returned.feedback,shared_continuity_guard_crosschecked:false}}},
+  {time:{...time,final_loop_shared_continuity_guard:{...guard,revision:2}}},
+  {time:{...time,final_loop_shared_continuity_guard:{...guard,continuity_head_sha256:hash('2')}}},
+  {time:{...time,final_loop_universe_feedback:{...returned.feedback,execution_authorized:true}}},
+  {time:{...time,final_loop_universe_feedback:{...returned.feedback,
+   observations:[{...returned.feedback.observations[0],installation_authorized:true}]}}}])
+  assert.deepEqual(Universe.projectOwnerScopedFinalLoopObservations({...scope,...mismatch}),[]);
+ const rejected=Universe.projectFinalLoopOperationalIntelligence({...args,sharedContinuityGuard:{...guard,revision:2}});
+ assert.equal(rejected.executive,null);
+ assert.notEqual(rejected.feedback.status,'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY');
+});
+
+
+test('existing operational anchors cross recovery and independent settlement without minting an original or claiming constraint alignment',async()=>{
+ const {inspectOperationalSignalReturn}=await import('../src/reality-governed-fragmented-signal-cleaner-v0.1.js');
+ const anchor={event_id:'11111111-1111-4111-8111-111111111111',content_sha256:hash('a'),lineage_sha256:hash('b'),assertion_time:'2026-12-01T12:00:00Z',source_proof_sha256:hash('5')};
+ const h={source_ref:pr307,original_work_id:work,continuity_identity_verified:true,qualifier_digest_verified:true,execution_authorized:false,
+  source_proof_sha256:hash('5'),original_signal_anchor:anchor,independent_original_outcome_verified:false,universe_return_verified:false,
+  execution_spine_readback:{observations:[{event_id:'22222222-2222-4222-8222-222222222222'}]}};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,original_job_completed:false,
+  shift_signal_anchor:{event_id:'33333333-3333-4333-8333-333333333333',worldline_id:root,content_sha256:hash('c'),lineage_sha256:hash('d')},
+  handoffs:[h,{source_ref:pr308,original_work_id:null,continuity_identity_verified:true,execution_authorized:false,universe_return_verified:false}]};
+ const args={guard,ownerId:owner,shiftId:shift,rootId:root,head:hash('1'),revision:3,sourceRef:pr307,originalWorkId:work};
+ const first=inspectOperationalSignalReturn(args);
+ assert.equal(first.original_anchor_event_id,anchor.event_id);
+ assert.equal(first.recovery_observation_count,1);
+ assert.equal(first.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(first.execution_authorized,false);
+ assert.equal(first.return_signal.parent_packet_id,null);
+ assert.equal(first.return_signal.parent_continuity_event_id,anchor.event_id);
+ assert.equal(first.return_signal.source,'OPERATIONAL_CONTINUITY_READBACK');
+ assert.deepEqual(inspectOperationalSignalReturn(args),first);
+ const settledGuard={...guard,handoffs:[{...h,independent_original_outcome_verified:true,universe_return_verified:true},guard.handoffs[1]]};
+ const result=feedback({canonicalView:view,parentOutcomes:outcomes([verified]),sharedContinuityGuard:settledGuard});
+ assert.equal(result.status,'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY');
+ const returned=result.observations[0].operational_signal_integrity;
+ assert.equal(returned.original_anchor_event_id,anchor.event_id);
+ assert.equal(returned.independent_settlement_receipt_linked,true);
+ assert.equal(returned.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(returned.raw_original_intent_preserved,null);
+ assert.equal(returned.policy_mutation_authorized,false);
+ for(const wrong of [{...args,head:hash('2')},{...args,sourceRef:pr308},{...args,guard:{...guard,handoffs:[{...h,source_proof_sha256:hash('6')}]}},{...args,guard:{...guard,shift_signal_anchor:null}}]){
+  const r=inspectOperationalSignalReturn(wrong);
+  assert.equal(r.state,'INDETERMINATE_MISSING_EVIDENCE');assert.equal(r.original_anchor_event_id,undefined);assert.equal(r.execution_authorized,false);
+ }
+});
+
+test('durable return anchor produces a stable Learning Chain projection, not a new signal or authority',async()=>{
+ const e={schema:'reality-final-loop-verified-experience-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
+  source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
+  observation:'ORIGINAL_INDEPENDENTLY_SETTLED',verification_status:'VERIFIED',result:'SUCCESS',expected:true,
+  policy_mutation_authorized:false,capability_improvement_measured:false,execution_authorized:false,production_changed:false};
+ const a={schema:'reality-verified-experience-anchor-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
+  source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
+  return_event_id:'11111111-1111-4111-8111-111111111111',parent_event_id:'22222222-2222-4222-8222-222222222222',
+  continuity_root_id:root,worldline_id:root,content_sha256:hash('3'),lineage_sha256:hash('4'),prior_lineage_sha256:hash('5'),
+  assertion_time:'2026-12-01T12:00:00.000Z',effective_time:'2026-12-01T12:00:00.000Z',
+  read_only:true,execution_authorized:false,policy_mutation_authorized:false};
+ const g={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,
+  original_job_completed:false,handoffs:[{source_ref:pr307,original_work_id:work,continuity_identity_verified:true,
+   qualifier_digest_verified:true,independent_original_outcome_verified:true,universe_return_verified:true,execution_authorized:false},
+   {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,universe_return_verified:false,execution_authorized:false}]};
+ const read=anchor=>feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:e,verified_experience_anchor:anchor}]),sharedContinuityGuard:g});
+ const f=read(a),x=f.verified_experiences[0],c=x.learning_chain_projection;
+ assert.equal(c.status,'LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT');
+ assert.equal(c.verified_outcome.execution_receipt_hash,null);
+ assert.equal(c.verified_outcome.prior_state_kind,'CANONICAL_CONTINUITY_LEDGER_HEAD_NOT_MODEL_STATE');
+ assert.equal(c.learning_delta.source_outcome_id,universe);
+ assert.equal(c.learning_delta.source_outcome_hash,c.verified_outcome.outcome_hash);
+ assert.equal(c.learning_delta.changed_claims[0].disposition,'DO_NOT_REPLAY_SETTLED_ORIGINAL');
+ assert.equal(c.derived_delta_persisted,false);assert.equal(c.next_qualification_application_verified,false);
+ assert.equal(c.policy_mutation_authorized,false);assert.equal(c.capability_improvement_measured,false);
+ assert.deepEqual(read(a).verified_experiences[0],x);
+ const {projectGuardedUniverseExperience}=await import('../src/reality-final-loop-universe-feedback-v1.js');
+ assert.deepEqual(projectGuardedUniverseExperience({ownerId:owner,feedback:f,guard:g}).verified_experiences[0].learning_chain_projection,c);
+ const {projectOwnerRealityUniverseForChat}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const cognition=projectOwnerRealityUniverseForChat({rootId:root,worldlineId:root,worldId:'personal:chat:'+'a'.repeat(64),continuityHistory:[],currentObservations:f.observations}).cognition_context;
+ assert.deepEqual(cognition.verified_operational_experiences[0].learning_chain_projection,c);
+ assert.equal(f.next_attention.source_ref,pr308);
+ for(const bad of [null,{...a,owner_id:shift},{...a,continuity_root_id:shift},{...a,parent_settlement_receipt_id:root},{...a,content_sha256:'bad'},{...a,policy_mutation_authorized:true}]){
+  const unknown=read(bad).verified_experiences[0];
+  assert.equal(unknown.learning_chain_projection,undefined);
+  assert.equal(unknown.signal_origin_status,'PERSISTED_RETURN_ANCHOR_UNAVAILABLE');
+  assert.equal(unknown.next_qualification_application_verified,false);
+ }
+ const crypto=await import('node:crypto');
+ const stable=v=>v===null||typeof v!=='object'?v:Array.isArray(v)?v.map(stable):Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])]));
+ const digest=v=>crypto.createHash('sha256').update(JSON.stringify(stable(v))).digest('hex');
+ const {outcome_hash,settlement_return_content_sha256,...record}=c.verified_outcome;
+ const experienceHash='sha256:'+digest(e);
+ const persistedOutcome={...record,verification_basis:'CANONICAL_INDEPENDENT_SETTLEMENT_EXPERIENCE',
+  settlement_experience_content_sha256:experienceHash,evidence_references:[e.source_ref,'universe-event:'+a.return_event_id,
+   'universe-event:'+e.source_outcome_event_id,'independent-settlement:'+e.parent_settlement_receipt_id,experienceHash,a.prior_lineage_sha256]};
+ persistedOutcome.outcome_hash=digest(persistedOutcome);
+ const {learning_delta_hash,...delta}=c.learning_delta;
+ const persistedDelta={...delta,source_outcome_hash:persistedOutcome.outcome_hash,evidence_references:persistedOutcome.evidence_references};
+ persistedDelta.learning_delta_hash=digest(persistedDelta);
+ const stored={verified_outcome:persistedOutcome,learning_delta:persistedDelta};
+ const persisted=read({...a,stored_learning:stored});
+ assert.equal(persisted.verified_experiences[0].learning_delta_persisted,true);
+ assert.equal(persisted.verified_experiences[0].next_qualification_application_verified,false);
+ assert.equal(projectGuardedUniverseExperience({ownerId:owner,feedback:persisted,guard:g}).verified_experiences[0].learning_chain_projection.derived_delta_persisted,true);
+ assert.equal(read({...a,stored_learning:{...stored,learning_delta:{...persistedDelta,learning_delta_hash:'bad'}}}).verified_experiences[0].learning_delta_persisted,false);
+ assert.deepEqual(read(null).verified_experiences[0],read(null).verified_experiences[0]);
+});
+
+test('connector signal return requires actual goal contract identity and does not equate settlement with goal alignment',async()=>{
+ const {inspectOperationalSignalReturn}=await import('../src/reality-governed-fragmented-signal-cleaner-v0.1.js');
+ const source='connector:construction:11111111-1111-4111-8111-111111111111';
+ const goalEvent='44444444-4444-4444-8444-444444444444';
+ const receipt='55555555-5555-4555-8555-555555555555';
+ const event='66666666-6666-4666-8666-666666666666';
+ const anchor={event_id:'11111111-1111-4111-8111-111111111111',content_sha256:hash('a'),lineage_sha256:hash('b'),
+  assertion_time:'2026-12-01T12:00:00Z',source_proof_sha256:hash('5'),goal_event_id:goalEvent,acceptance_contract_sha256:hash('6')};
+ const h={source_ref:source,original_work_id:work,continuity_identity_verified:true,qualifier_digest_verified:true,execution_authorized:false,
+  source_proof_sha256:hash('5'),original_signal_anchor:anchor,independent_original_outcome_verified:true,universe_return_verified:true,
+  provider_terminal_receipt:{receipt:{source_proof_sha256:hash('5'),goal_event_id:goalEvent,acceptance_contract_sha256:hash('6'),receipt_id:receipt,universe_event_id:event}}};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,read_only:true,execution_authorized:false,transition_committed:false,
+  shift_signal_anchor:{event_id:'33333333-3333-4333-8333-333333333333',worldline_id:root,content_sha256:hash('c'),lineage_sha256:hash('d')},handoffs:[h]};
+ const args={guard,ownerId:owner,shiftId:shift,rootId:root,head:hash('1'),revision:3,sourceRef:source,originalWorkId:work,
+  outcome:{original_work_id:work,source_ref:source,independent_universe_verified:true,original_job_completed:true,
+   verified_universe_outcome_event_id:event,parent_settlement_receipt_id:receipt}};
+ const linked=inspectOperationalSignalReturn(args);
+ assert.equal(linked.independent_settlement_receipt_linked,true);
+ assert.equal(linked.original_goal_contract_reference.goal_event_id,goalEvent);
+ assert.equal(linked.original_goal_outcome_comparison.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(linked.original_goal_outcome_comparison.execution_authorized,false);
+ const missing=inspectOperationalSignalReturn({...args,guard:{...guard,handoffs:[{...h,
+  original_signal_anchor:{...anchor,goal_event_id:undefined,acceptance_contract_sha256:undefined},
+  provider_terminal_receipt:{receipt:{source_proof_sha256:hash('5'),receipt_id:receipt,universe_event_id:event}}}]}});
+ assert.equal(missing.independent_settlement_receipt_linked,false);
+ assert.equal(missing.original_goal_contract_reference,null);
+ assert.equal(missing.original_goal_outcome_comparison.state,'INDETERMINATE_MISSING_EVIDENCE');
 });

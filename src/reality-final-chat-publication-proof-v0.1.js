@@ -1,3 +1,4 @@
+import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 // Exact-answer publication contract at authenticated private-chat boundary.
 // This is a final cross-check of the EXISTING Continuity/Integrity decision,
 // not an extra reviewer, detached guardrail, or parallel truth database.
@@ -16,7 +17,24 @@ export function requiresSourceRenderedOperationalReply(message){
  const t=String(message||'');
  const domain=/\b(?:shift|worker|employee|invocation|continuity|ledger|receipt|warrant|review scope|original (?:work|job|obligation)|release|deployment|production|PR\s*#?\d+)\b/i.test(t);
  const action=/\b(?:investigat\w*|reconcil\w*|verif\w*|qualif\w*|resum\w*|continu\w*|recover\w*|fix|repair\w*|perform\w*|execut\w*|test\w*|install\w*|deploy\w*|activat\w*|complet\w*|progress|status|happened|receipt\w*|done|working|block\w*)\b/i.test(t);
- return domain&&action;
+ // Distinguish an explanatory question from a request for actual
+ // operational facts or a consequential instruction. A mixed instruction
+ // retains the stricter contract. No new authority is inferred.
+ const advisory=/^\s*(?:reality[, :]\s*)?(?:(?:can|could|would) you (?:explain|describe|compare|help me understand)|(?:why|how) (?:does|do|should|could|would|can)|what (?:is the difference|would happen|are the options))\b/i.test(t);
+ const actualEffect=/\b(?:now (?:execute|install|deploy|publish|approve|run)|(?:execute|install|deploy|publish|approve|run) (?:it|the (?:worker|shift|release)) now|(?:verify|show|report) (?:the )?(?:actual|current|verified) (?:status|receipt|outcome|completion))\b/i.test(t);
+ // Presentation only: an explicit no-effects assessment may discuss
+ // operations without becoming a demand for an execution status report.
+ const assessment=/^\s*(?:reality[, :]+\s*)?(?:please\s+)?(?:(?:conduct|perform|provide|give|produce|prepare|return)\s+(?:a |an |your )?(?:(?:comprehensive|evidence-grounded|read-only)(?:,\s*|\s+))*(?:self-assessment|assessment|analysis|review|audit|evaluation)|(?:assess|analy[sz]e|evaluate|explain|compare)\b)/i.test(t);
+ const noEffects=/\b(?:do not|don't|must not|never)\s+(?:implement|modify|change|execute|deploy|install|initiate|perform)\b/i.test(t);
+ // Positive imperative clauses remain mixed requests. No presentation
+ // decision can supply or enlarge actual execution authority.
+ const separateEffect=/(?:^|[.!?;\n]\s*|\band\s+|\bthen\s+)(?:please\s+|go ahead and\s+)?(?:execute|install|deploy|publish|approve|merge|delete|send|run|start|implement|modify)\b(?!\s+(?:nothing|no\b))/i.test(t);
+ const analysisOnly=assessment&&noEffects&&!actualEffect&&!separateEffect;
+ // Topic words are insufficient to infer a request for a status report.
+ // Questions about future work, diagnosis or architecture remain cognition.
+ const directInstruction=/^\s*(?:reality[, :]+\s*)?(?:please\s+|go ahead and\s+|i (?:want|need) you to\s+)?(?:investigate|reconcile|verify|qualify|resume|continue|recover|fix|repair|perform|execute|test|install|deploy|activate|complete|start|run|finish|report|show|check)\b/i.test(t);
+ const statusRequest=/^\s*(?:reality[, :]+\s*)?(?:(?:show|give|tell|report|check|verify)(?:\s+me)?\s+(?:the\s+)?(?:current|actual|verified)\b|(?:what(?:'s| is)|how is)\s+(?:the\s+|your\s+|our\s+)?(?:current\s+)?(?:shift|worker|deployment|release|original (?:work|job))\s+(?:status|progress|doing)\b)/i.test(t);
+ return domain&&(actualEffect||separateEffect&&!analysisOnly||statusRequest||action&&directInstruction&&!advisory&&!analysisOnly);
 }
 
 // Compile the exact extracted assertions against the existing source verifier.
@@ -104,7 +122,9 @@ export async function recordReadOnlyOutputClaimAssessment({
  require(assessment.publication_contract!=='SOURCE_RENDERED_OPERATIONAL_REPORT'||
   assessment.candidate_answer_hash!==released,
   'CHAT_OPERATIONAL_SOURCE_RENDER_REQUIRED');
- const publication={...assessment,released_answer_hash:released,
+ const returnSignal=inspectSignalIntegrity({message:answer,source:'MODEL_RELEASED_RESPONSE',sourceRef:sourceRef});
+ require(returnSignal?.raw_content_digest===released,'CHAT_RETURN_SIGNAL_DIGEST_MISMATCH');
+ const publication={...assessment,released_answer_hash:released,return_signal_integrity:returnSignal,
   disposition:assessment.candidate_answer_hash===released?'CANDIDATE_RELEASED_COVERAGE_LIMITED':'UNSUPPORTED_CANDIDATE_WITHHELD'};
  const digest=hashOutputClaimAssessment(publication);
  const event=await runtime.appendStage({
@@ -131,7 +151,7 @@ export async function recordReadOnlyOutputClaimAssessment({
 }
 
 export function assertFinalChatPublicationProof({
- answer,reliability,atomicGoalPublicationEnabled=false,sourceRenderedOperationalRequired=false,
+ answer,reliability,atomicGoalPublicationEnabled=false,sourceRenderedOperationalRequired=false,requireReturnSignalIntegrity=false,
 }={}){
  require(atomicGoalPublicationEnabled===true,
   'CHAT_ATOMIC_GOAL_PUBLICATION_REQUIRED');
@@ -165,6 +185,13 @@ export function assertFinalChatPublicationProof({
   claims.extraction_completeness_verified===false&&claims.semantic_accuracy_independently_verified===false&&
   claims.external_execution_authorized===false,
   'CHAT_FINAL_OUTPUT_CLAIM_RECEIPT_REQUIRED');
+ if(requireReturnSignalIntegrity){
+  const signal=claims.return_signal_integrity;
+  require(signal?.schema==='reality-signal-integrity-receipt-v1'&&
+   signal.source==='MODEL_RELEASED_RESPONSE'&&signal.raw_content_digest===gate.final_answer_hash&&
+   typeof signal.transformation_receipt_id==='string'&&signal.semantic_accuracy_verified===false&&
+   signal.execution_authorized===false,'CHAT_FINAL_RETURN_SIGNAL_PROOF_REQUIRED');
+ }
  const {assessment_hash,ledger_receipt_id,readback_verified,...assessedPayload}=claims;
  require(typeof claims.unsupported_assertion_detected==='boolean'&&
   hashOutputClaimAssessment(assessedPayload)===assessment_hash,

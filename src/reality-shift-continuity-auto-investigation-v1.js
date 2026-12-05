@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {classifySignedModelProviderFailure} from './reality-signed-maintenance-repair-model-candidate-v1.js';
 // Existing signed shift -> autonomously investigate a DUTY-BOUND, observed
 // stall -> preserve an independent-review upgrade proposal. This code cannot
@@ -8,6 +9,9 @@ import {buildRealityProposedEmployeeRoleDiscussionContext}
 import {outputText} from './reality-riley-native-model-draft-v1.js';
 import {readFreshEmployeeInquirySource}
  from './reality-dynamic-employee-inquiry-worker-v1.js';
+import {buildObservedRecoveryContext} from './reality-evidence-driven-capability-router-v1.js';
+import {Universe} from './reality-universe-interface-v1.js';
+import {readOwnerTimeHorizonEvidence} from '../api/reality/personal-time-horizon.js';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const HASH=/^sha256:[a-f0-9]{64}$/;
 const MODEL=/^resp_[A-Za-z0-9_-]{4,160}$/;
@@ -18,6 +22,52 @@ const restricted=(status,other={})=>Object.freeze({
  self_repair_proven:false
 });
 const fail=reason=>{throw Error('SHIFT_CONTINUITY_'+reason)};
+
+ // A recurrence fingerprint describes observed failures, NOT their proven
+ // cause. Keep it bound to the existing signed incident and evidence digest;
+ // exclude lease IDs, timestamps and attempt number so recurrence is visible.
+ export function projectInvestigationFailureRecurrence(claim){
+  const attempt=claim?.investigation_attempt??1;
+  const history=claim?.failure_history??[];
+  const unavailable=()=>Object.freeze({status:'FAILURE_RECURRENCE_EVIDENCE_UNAVAILABLE',
+   root_cause_verified:false,execution_authorized:false,new_attempt_authorized:false});
+  if(!UUID.test(claim?.owner_id||'')||!UUID.test(claim?.shift_id||'')||
+   !UUID.test(claim?.incident_id||'')||!HASH.test(claim?.evidence_sha256||'')||
+   !Number.isInteger(attempt)||attempt<1||attempt>4||!Array.isArray(history)||
+   history.length!==attempt-1)return unavailable();
+  const reasons=new Map();
+  for(const [index,row] of history.entries()){
+   if(row?.attempt!==index+1||!(/^[A-Z][A-Z0-9_]{4,110}$/).test(row.failure_reason||''))
+    return unavailable();
+   reasons.set(row.failure_reason,(reasons.get(row.failure_reason)||0)+1);
+  }
+  const observed=[...reasons.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([reason,count])=>Object.freeze({
+   failure_reason:reason,observed_attempt_count:count,
+   fingerprint_sha256:'sha256:'+createHash('sha256').update(JSON.stringify([
+    'reality-investigation-failure-recurrence-v1',claim.owner_id,claim.shift_id,
+    claim.incident_id,claim.evidence_sha256,reason])).digest('hex')
+  }));
+  return Object.freeze({status:'SIGNED_INCIDENT_FAILURE_RECURRENCE_PROJECTED',
+   incident_id:claim.incident_id,evidence_sha256:claim.evidence_sha256,
+   observed_failures:Object.freeze(observed),repeated_failure_observed:observed.some(x=>x.observed_attempt_count>1),
+   distinct_cause_specific_evidence_required_before_repeating_failed_action:observed.some(x=>x.observed_attempt_count>1),
+   root_cause_verified:false,execution_authorized:false,new_attempt_authorized:false});
+ }
+
+// Operating objective, not a grant of authority or a fixed execution sequence.
+// Supplied to the existing source-bound investigator on each model call.
+export const CONTINUITY_AUTONOMOUS_RESOLUTION_OBJECTIVE=[
+ 'Your operating objective is autonomous resolution of the SAME authorized original obligation through independently verified settlement, minimizing human intervention.',
+ 'Take responsibility for recoverable obstacles rather than treating a diagnosis, failed invocation, missing observation, or successful wake as the end of the job.',
+ 'Use current source-backed evidence and available role and capability information to identify the next useful action. Prefer a qualified existing capability, fresh read-only evidence, or independent testing before proposing new code or asking the owner.',
+ 'Continuity preserves original intent, authority, history and next action. The Governed Qualifier, Categorizer, Decision Constitution, signed capability dispatcher, Final Loop Engine and independent verifier enforce their own gates. Your recommendation is intelligence, not proof or permission.',
+ 'If a capability appears missing, establish the specific gap and propose a bounded independently testable correction through existing governance. Do not assume a named capability is installed or permitted without current evidence.',
+ 'Do not request another owner approval for work already covered by verified current authority. Request exact owner intervention only when independently checked evidence establishes an uncovered authority requirement, exhausted authorized recovery scope, or a specific external input only the owner can provide. Missing authority evidence requires rechecking, not inventing authority.',
+ 'Use source-scoped verified Universe experience as historical evidence. A settled original must not be replayed, and its settlement does not prove the root cause of this incident. Distinguish observed experience from a validated applicable correction.',
+ 'Use the observed failure recurrence fingerprints to distinguish repeated symptoms from a verified cause. For repeated failures, identify a distinct evidence-gathering or corrective approach rather than repeating the unchanged action. A fingerprint never establishes root cause or authority.',
+ 'For uncertain provider effects, investigate and reconcile without replay. Fencing and a successor require their own qualified authority and independent evidence. Respect recovery budgets, leases, scope and verification gates; do not endlessly repeat an unchanged failed action.',
+ 'If no safe permitted transition is available, preserve the original obligation and identify the exact independent evidence, event, or owner decision needed for resumption. Do not declare completion, conceal the blocker, or broaden authority.'
+].join(' ');
 // These questions guide model inquiry; they are NOT answers or permission to act.
 // The same original job remains unfinished until an independent final receipt.
 export const CONTINUITY_SELF_INQUIRY_QUESTIONS=Object.freeze([
@@ -211,25 +261,46 @@ async function investigateSignedBuilderFailure({claim,db,env,shiftId,workerRunId
 }
 
 export async function investigateOneSignedShiftContinuityIncident({
- db,env=process.env,shiftId,workerRunId=null,suspensionEventId=null,call=shiftRpc,fetchImpl=fetch,
+ db,env=process.env,shiftId,workerRunId=null,suspensionEventId=null,parentProviderEventId=null,reservedProviderEventId=null,diagnosticEvent=null,call=shiftRpc,fetchImpl=fetch,
  invokeModel=null,readSource=readFreshEmployeeInquirySource,
- rolesBuilder=buildRealityProposedEmployeeRoleDiscussionContext
+ rolesBuilder=buildRealityProposedEmployeeRoleDiscussionContext,readTime=readOwnerTimeHorizonEvidence
 }={}){
+ const exactEventId=suspensionEventId??parentProviderEventId??reservedProviderEventId;
+ const diagnosticEventId=diagnosticEvent?.event_id??null;
+ const exactBlocker=reservedProviderEventId!==null?'FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED':parentProviderEventId!==null?'FINAL_LOOP_PARENT_PROVIDER_OUTCOME_INVESTIGATION_REQUIRED':'FINAL_LOOP_VERIFIED_SUSPENSION_INVESTIGATION_REQUIRED';
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   !db.secretKey||db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
-  !UUID.test(shiftId||'')||(suspensionEventId!==null&&(!UUID.test(suspensionEventId)||!UUID.test(workerRunId||'')))||typeof call!=='function'||
+  !UUID.test(shiftId||'')||[suspensionEventId,parentProviderEventId,reservedProviderEventId].filter(x=>x!==null).length>1||
+  (exactEventId!==null&&(!UUID.test(exactEventId)||!UUID.test(workerRunId||'')))||
+  (diagnosticEvent!==null&&(exactEventId!==null||!UUID.test(diagnosticEventId||'')||!UUID.test(workerRunId||'')||
+   !UUID.test(diagnosticEvent.diagnostic_incident_id||'')||!HASH.test(diagnosticEvent.diagnostic_evidence_sha256||'')||
+   diagnosticEvent.diagnostic_only!==true||diagnosticEvent.worker_run_id!==workerRunId||diagnosticEvent.shift_id!==shiftId||
+   diagnosticEvent.execution_authorized!==false||diagnosticEvent.replay_authorized!==false))||typeof call!=='function'||
   typeof fetchImpl!=='function'||typeof readSource!=='function')
   fail('ISOLATED_SIGNED_SHIFT_BOUNDARY_REQUIRED');
- const claim=await call(db,'reality_claim_next_shift_continuity_investigation_v1',{
+ const claim=await call(db,diagnosticEventId?'reality_claim_qualifier_architecture_diagnostic_v1':'reality_claim_next_shift_continuity_investigation_v1',{
   p_shift_id:shiftId,...(workerRunId?{p_worker_run_id:workerRunId}:{}),
-  ...(suspensionEventId?{p_event_id:suspensionEventId}:{})
+  ...(diagnosticEventId||exactEventId?{p_event_id:diagnosticEventId??exactEventId}:{})
  },{fetchImpl});
- if(suspensionEventId!==null&&claim?.status==='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'&&
-  (claim.kind!=='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'||claim.source_evidence?.event_id!==suspensionEventId||
+ // The scheduled Qualifier can observe a pre-dispatch architectural gap
+ // without a historical worker event. This is a distinct evidence-only
+ // incident variant, never a fabricated suspension or provider receipt.
+ const architectureBlocker=claim?.kind==='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'&&
+  claim.source_evidence?.schema==='reality-qualifier-architecture-blocker-v1';
+ const interruptedArchitecture=architectureBlocker&&claim.source_evidence.blocker_code==='LEASE_EXPIRED_UNSETTLED';
+ const interruptedReceipt=interruptedArchitecture?claim.source_evidence.interrupted_operation_receipt:null;
+ if(exactEventId!==null&&claim?.status==='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'&&
+  (claim.kind!=='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'||claim.source_evidence?.event_id!==exactEventId||
    claim.source_evidence?.worker_run_id!==workerRunId||
-   claim.source_evidence?.blocker_code!=='FINAL_LOOP_VERIFIED_SUSPENSION_INVESTIGATION_REQUIRED'))
+   claim.source_evidence?.blocker_code!==exactBlocker))
   fail('EXACT_SUSPENSION_INVESTIGATION_SCOPE_UNVERIFIED');
- if(suspensionEventId!==null&&claim?.status==='SIGNED_BUILDER_FAILURE_INVESTIGATION_CLAIMED')
+ if(diagnosticEventId!==null&&claim?.status==='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'&&
+  (!architectureBlocker||claim.diagnostic_only!==true||claim.diagnostic_event_id!==diagnosticEventId||
+   claim.diagnostic_worker_run_id!==workerRunId||claim.incident_id!==diagnosticEvent.diagnostic_incident_id||
+   claim.evidence_sha256!==diagnosticEvent.diagnostic_evidence_sha256||claim.owner_id!==diagnosticEvent.owner_id||
+   claim.source_evidence.original_work_id!==diagnosticEvent.original_work_id||claim.source_evidence.source_ref!==diagnosticEvent.source_ref))
+  fail('EXACT_DIAGNOSTIC_INVESTIGATION_SCOPE_UNVERIFIED');
+ if((exactEventId!==null||diagnosticEventId!==null)&&claim?.status==='SIGNED_BUILDER_FAILURE_INVESTIGATION_CLAIMED')
   fail('SUSPENSION_INVESTIGATION_CANNOT_CLAIM_BUILDER');
  if(claim?.status==='SIGNED_BUILDER_FAILURE_INVESTIGATION_CLAIMED')
   return investigateSignedBuilderFailure({claim,db,env,shiftId,workerRunId,call,fetchImpl});
@@ -251,7 +322,41 @@ export async function investigateOneSignedShiftContinuityIncident({
     'SIGNED_SHIFT_REPEATED_NO_PROGRESS','SIGNED_CHAT_RECOVERY_REVIEW_STALLED','SIGNED_CHAT_RECOVERY_SYNTAX_STALLED',
     'SIGNED_CHAT_RECOVERY_MODEL_REJECTED','SIGNED_GOVERNED_TRANSITION_STALLED',
     'SIGNED_INFRASTRUCTURE_PROVISIONING_FAILED','SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'].includes(claim.kind)||
-  (claim.kind==='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'&&(
+  (architectureBlocker&&(exactEventId!==null||!UUID.test(workerRunId||'')||
+   claim.source_evidence.owner_id!==claim.owner_id||claim.source_evidence.shift_id!==shiftId||
+   !UUID.test(claim.source_evidence.plan_id||'')||!UUID.test(claim.source_evidence.continuity_root_id||'')||
+   !/^work:[a-f0-9]{32}$/.test(claim.source_evidence.original_work_id||'')||
+   !/^https:\/\/github[.]com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/.test(claim.source_evidence.source_ref||'')||
+   !HASH.test(claim.source_evidence.source_proof_sha256||'')||
+   !HASH.test(claim.source_evidence.continuity_head_sha256||'')||
+   !HASH.test(claim.source_evidence.qualifier_receipt_sha256||'')||
+   !HASH.test(claim.source_evidence.acceptance_contract_sha256||'')||
+   !/^[a-f0-9]{40}$/.test(claim.source_evidence.source_head_sha||'')||
+   !/^[1-9][0-9]*$/.test(claim.source_evidence.continuity_revision||'')||
+   (!interruptedArchitecture&&claim.source_evidence.blocker_code!=='QUALIFIER_SOURCE_LINEAGE_CONNECTION_UNVERIFIED')||
+   (interruptedArchitecture&&(
+    !/^[a-f0-9]{64}$/.test(claim.source_evidence.prior_qualified_demand_key||'')||
+    !UUID.test(interruptedReceipt?.run_id||'')||interruptedReceipt.run_id===workerRunId||
+    !UUID.test(interruptedReceipt.event_id||'')||
+    !HASH.test(interruptedReceipt.receipt_sha256||'')||
+    !HASH.test(interruptedReceipt.release_receipt_sha256||'')||
+    !HASH.test(interruptedReceipt.event_causality_sha256||'')||
+    claim.source_evidence.worker_outcome!=='OUTCOME_UNKNOWN'||
+    claim.source_evidence.provider_outcome_verified!==false||
+    claim.source_evidence.provider_nonexecution_verified!==false||
+    claim.source_evidence.prior_attempt_cannot_commit!==false||
+    claim.source_evidence.new_attempt_authorized!==false))||
+   claim.source_evidence.next_qualified_action!=='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'||
+   claim.source_evidence.required_capability_review!=='REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD'||
+   !Array.isArray(claim.source_evidence.unresolved_proof_gates)||
+   !claim.source_evidence.unresolved_proof_gates.includes('SOURCE_LINEAGE_UNVERIFIED')||
+   claim.source_evidence.signal_integrity_state!=='INDETERMINATE_MISSING_EVIDENCE'||
+   claim.source_evidence.raw_original_intent_preserved!==null||
+   claim.source_evidence.investigation_only!==true||claim.source_evidence.root_cause_verified!==false||
+   claim.source_evidence.replay_authorized!==false||claim.source_evidence.execution_authorized!==false||
+   claim.source_evidence.original_job_completed!==false||claim.source_evidence.installation_authorized!==false||
+   claim.source_evidence.production_changed!==false))||
+  (claim.kind==='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'&&!architectureBlocker&&(
    claim.source_evidence?.schema!=='reality-signed-final-loop-blocker-v1'||
    claim.source_evidence.owner_id!==claim.owner_id||claim.source_evidence.shift_id!==shiftId||
    !/^work:[a-f0-9]{32}$/.test(claim.source_evidence.original_work_id||'')||
@@ -266,6 +371,33 @@ export async function investigateOneSignedShiftContinuityIncident({
     !HASH.test(claim.source_evidence.verified_suspension_receipt_sha256||'')||
     !HASH.test(claim.source_evidence.prior_continuity_head_sha256||'')||
     claim.source_evidence.prior_continuity_head_sha256===claim.source_evidence.continuity_head_sha256||
+    claim.source_evidence.previous_attempt_budget_preserved!==true||
+    claim.source_evidence.new_attempt_authorized!==false))||
+   (claim.source_evidence.blocker_code==='FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED'&&(
+    reservedProviderEventId===null||!UUID.test(claim.source_evidence.publisher_worker_run_id||'')||
+    claim.source_evidence.publisher_worker_run_id===workerRunId||
+    !HASH.test(claim.source_evidence.reserved_provider_investigation_receipt_sha256||'')||
+    !HASH.test(claim.source_evidence.initial_incident_evidence_sha256||'')||
+    !HASH.test(claim.source_evidence.provider_scope?.reservation_receipt_sha256||'')||
+    claim.source_evidence.provider_scope?.owner_id!==claim.owner_id||
+    claim.source_evidence.provider_scope?.shift_id!==shiftId||
+    claim.source_evidence.provider_scope?.original_work_id!==claim.source_evidence.original_work_id||
+    claim.source_evidence.provider_state!=='RESERVED_OUTCOME_UNRESOLVED'||
+    claim.source_evidence.provider_nonexecution_verified!==false||
+    claim.source_evidence.provider_outcome_verified!==false||
+    claim.source_evidence.previous_attempt_budget_preserved!==true||
+    claim.source_evidence.new_attempt_authorized!==false))||
+   (claim.source_evidence.blocker_code==='FINAL_LOOP_PARENT_PROVIDER_OUTCOME_INVESTIGATION_REQUIRED'&&(
+    parentProviderEventId===null||!UUID.test(claim.source_evidence.delivery_id||'')||
+    !UUID.test(claim.source_evidence.publication_claim_id||'')||
+    !UUID.test(claim.source_evidence.publisher_worker_run_id||'')||
+    claim.source_evidence.publisher_worker_run_id===workerRunId||
+    !HASH.test(claim.source_evidence.reservation_receipt_sha256||'')||
+    !HASH.test(claim.source_evidence.delivery_body_sha256||'')||
+    !/^[a-f0-9]{40}$/.test(claim.source_evidence.source_head_sha||'')||
+    claim.source_evidence.provider_state!=='RESERVED_OUTCOME_UNRESOLVED'||
+    claim.source_evidence.provider_nonexecution_verified!==false||
+    claim.source_evidence.provider_outcome_verified!==false||
     claim.source_evidence.previous_attempt_budget_preserved!==true||
     claim.source_evidence.new_attempt_authorized!==false))||
    claim.source_evidence.investigation_only!==true||claim.source_evidence.replay_authorized!==false||
@@ -384,6 +516,7 @@ export async function investigateOneSignedShiftContinuityIncident({
   fail('SOURCE_BOUND_INCIDENT_LEASE_UNVERIFIED');
  let stage='MODEL_PROOF_UNAVAILABLE';
  try{
+  const customerMission=await Universe.readOwnerCustomerMission({ownerId:claim.owner_id,db,env,fetchImpl});
   const roles=rolesBuilder({observedAt:new Date()}).roles;
   if(!Array.isArray(roles)||roles.length<2||roles.length>30||
    roles.some(x=>!x.function_id||!x.employee_name||
@@ -404,6 +537,15 @@ export async function investigateOneSignedShiftContinuityIncident({
    (['SIGNED_GOVERNED_TRANSITION_STALLED','SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'].includes(claim.kind)?
     claim.source_evidence?.source_ref:'')||'');
   let sourceReadback={status:'NO_SOURCE_REF_FOR_CURRENT_INCIDENT'};
+  if(reservedProviderEventId!==null&&claim.source_evidence?.blocker_code==='FINAL_LOOP_RESERVED_PROVIDER_OUTCOME_RECONCILIATION_REQUIRED'){
+   sourceReadback={status:'CANONICAL_PROVIDER_RESERVATION_RECONCILIATION_REQUIRED',
+    source_ref:sourceRef,provider_scope:claim.source_evidence.provider_scope,
+    publisher_worker_run_id:claim.source_evidence.publisher_worker_run_id,
+    publisher_terminal_status:claim.source_evidence.publisher_terminal_status,
+    reservation_receipt_sha256:claim.source_evidence.provider_scope.reservation_receipt_sha256,
+    independently_refreshed:false,provider_outcome_verified:false,provider_nonexecution_verified:false,
+    independent_provider_observation_required:true,execution_authorized:false,replay_authorized:false};
+  }
   if(claim.kind==='SIGNED_GOVERNED_TRANSITION_STALLED'&&
    /^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(sourceRef)&&
    /^[a-f0-9]{64}$/.test(claim.source_evidence?.source_sha256||'')){
@@ -412,6 +554,9 @@ export async function investigateOneSignedShiftContinuityIncident({
     independently_refreshed:false,github_provider_effect_verified:false,
     owner_permission_verified:false};
   }
+  // A PR read is supplementary evidence, not a reservation-outcome observation.
+  // Preserve the exact canonical reconciliation obligation through either read result.
+  const reservationReadback=sourceReadback.status==='CANONICAL_PROVIDER_RESERVATION_RECONCILIATION_REQUIRED'?sourceReadback:null;
   if(/^https:\/\/github[.]com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(issues|pull)\/[1-9][0-9]*$/.test(sourceRef)){
    try{
     const observed=await readSource(sourceRef,{fetchImpl,
@@ -425,6 +570,7 @@ export async function investigateOneSignedShiftContinuityIncident({
      current_state:observed.current_state,source_title:observed.source_title,
      source_body_untrusted:String(observed.source_body||'').slice(0,4500)};
    }catch{sourceReadback={status:'CURRENT_SOURCE_READBACK_UNVERIFIED',source_ref:sourceRef}}
+   if(reservationReadback)sourceReadback={...reservationReadback,supplementary_source_readback:sourceReadback};
   }
   const syntaxIncident=claim.kind==='SIGNED_CHAT_RECOVERY_SYNTAX_STALLED';
   const modelRejectionIncident=claim.kind==='SIGNED_CHAT_RECOVERY_MODEL_REJECTED';
@@ -433,6 +579,20 @@ export async function investigateOneSignedShiftContinuityIncident({
   const infrastructureIncident=claim.kind==='SIGNED_INFRASTRUCTURE_PROVISIONING_FAILED';
   const finalLoopIncident=claim.kind==='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED';
   const guidedRecovery=claim.kind==='SIGNED_SHIFT_REPEATED_NO_PROGRESS'||chatReviewIncident||finalLoopIncident;
+  // Reuse the exact authenticated Universe experience projection already
+  // consumed by employee inquiry. Never pass the entire owner horizon to
+  // the investigator or mistake a historic settlement for this incident's
+  // causal proof. Missing readback remains explicitly unavailable.
+  let sourceExperience=Universe.projectEmployeeSourceExperience({ownerId:claim.owner_id,sourceRef});
+  if(guidedRecovery&&sourceRef&&env.REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED==='true'&&
+   env.REALITY_FINAL_LOOP_OWNER_TIME_VIEW_ENABLED==='true'&&typeof readTime==='function'){
+   try{
+    const time=await readTime({ownerId:claim.owner_id,db,env,
+     call:(database,method,args,options)=>call(database,method,args,{...options,fetchImpl,timeoutMs:Math.min(options?.timeoutMs??3500,3500)})});
+    if(time?.final_loop_universe_feedback?.shift_id===shiftId)
+     sourceExperience=Universe.projectEmployeeSourceExperience({ownerId:claim.owner_id,sourceRef,time});
+   }catch{/* Unavailable readback cannot establish a verified lesson. */}
+  }
   // Real repeated wake receipts prove no progress, not a root cause.
   // The existing owner-scoped original preflight provides current admission
   // gates and exact Continuity routes to the LLM without granting authority.
@@ -465,6 +625,23 @@ export async function investigateOneSignedShiftContinuityIncident({
     }
    }catch{/* Unavailable readback cannot become positive source proof. */}
   }
+  // Evidence is read from the existing signed ledgers, not a guessed tool list.
+  // No new claims, executions, release activations or approvals are made here.
+  let releaseReadback=null,actionReadback=null;
+  if(guidedRecovery&&/^[a-f0-9]{40}$/.test(env.VERCEL_GIT_COMMIT_SHA||'')&&workerRunId){
+   [releaseReadback,actionReadback]=await Promise.all([
+    call(db,'reality_read_signed_worker_release_wakes_v1',{
+     p_shift_id:shiftId,p_after:new Date(Date.now()-30*60*1000).toISOString()
+    },{fetchImpl,timeoutMs:6000}).catch(()=>null),
+    call(db,'reality_read_owner_signed_shift_recovery_actions_v1',{
+     p_owner_id:claim.owner_id
+    },{fetchImpl,timeoutMs:6000}).catch(()=>null)
+   ]);
+  }
+  const observedRecoveryContext=buildObservedRecoveryContext({
+   ownerId:claim.owner_id,shiftId,incidentId:claim.incident_id,
+   runningReleaseSha:env.VERCEL_GIT_COMMIT_SHA,releaseReadback,actionReadback
+  });
   // Independent GET-only ref observation. A 404 is NOT proof no provider
   // operation was attempted or that replay is authorized. Never use the
   // assistant's GitHub credentials or infer broker-token permissions here.
@@ -530,10 +707,11 @@ export async function investigateOneSignedShiftContinuityIncident({
      'If prior validation failed, adapt the response format to the supplied field-level '+
      'evidence, or if older evidence is coarse, check every bounded field. Do not change '+
      'the original goal, invent evidence, or weaken the validation contract. '+
+     'If an optional confirmed customer mission is available, assess the original blocker and proposed proof against it. Prefer existing connected capabilities and the smallest relevant correction. Never alter the original obligation, scope, independent proof or authority. An absent mission cannot block investigation. '+
      'Select two DISTINCT available role function IDs. '+
      'Do not generate executable SQL or claim permission to deploy. Do not '+
      'assign fixed employee names; select function IDs using the role roster. '+
-     'Return only the specified fields.'+
+     'Return only the specified fields. '+CONTINUITY_AUTONOMOUS_RESOLUTION_OBJECTIVE+' '+
      (infrastructureIncident?
       ' The recorded failure concerns an isolated Supabase branch. Identify the exact failed migration and provider error needed for causal proof. The branch status alone is NOT a cause. Do not reset the branch, copy credentials, change the scheduled worker, widen authority, or infer permission to mutate any environment. ': '')+
      (fencedTransitionIncident?
@@ -560,6 +738,8 @@ export async function investigateOneSignedShiftContinuityIncident({
       'a successful worker wake with the original review verdict. Distinguish absent '+
       'verdict from an actual rejection, propose a targeted diagnostic or frozen test, '+
       'and preserve the retry limit until a verified cause-specific repair. ' : '')+
+     (interruptedArchitecture?
+      ' The canonical diagnostic lease expired with an unknown prior worker outcome. Preserve the interrupted operation receipt, original identity, and prior demand. Investigate the signed worker lifecycle and independently reconcile possible effects before any new attempt. Lease expiry is not nonexecution or a fence against late commit. Do not replay or authorize a successor. ': '')+
      (guidedRecovery?
       ' A successful worker wake with the SAME unresolved gate is not job progress. '+
       'Independently classify the cause using the live owner Continuity preflight. '+
@@ -573,6 +753,7 @@ export async function investigateOneSignedShiftContinuityIncident({
     {role:'user',content:[{type:'input_text',text:JSON.stringify({
      owner_shift_id:claim.shift_id,incident_id:claim.incident_id,
      kind:claim.kind,evidence_sha256:claim.evidence_sha256,
+     customer_mission:customerMission,
      source_evidence:chatReviewIncident||finalLoopIncident?claim.source_evidence:null,
      infrastructure_source_evidence:infrastructureIncident?claim.source_evidence:null,
      error_summary:claim.error_summary,
@@ -585,6 +766,8 @@ export async function investigateOneSignedShiftContinuityIncident({
       ci_run_id:claim.remediation_ci_run_id}:null,
      previous_failure_reason:claim.previous_failure_reason||null,
      prior_failure_history:claim.failure_history||[],
+     observed_failure_recurrence:projectInvestigationFailureRecurrence(claim),
+     source_scoped_verified_universe_experience:sourceExperience,
       text_contract:continuityTextContract(guidedRecovery).map(x=>({...x,
        preferred_min:Math.max(x.min,70),preferred_max:Math.min(x.max-20,500)})),
      failed_job:{job_id:claim.qualified_job_id||null,
@@ -594,6 +777,7 @@ export async function investigateOneSignedShiftContinuityIncident({
      independent_current_source_readback:sourceReadback,
      independent_unsettled_transition_readback:unsettledTransitionReadback,
      owner_signed_current_original_preflight:liveWorkPreflight,
+      observed_same_release_capabilities_and_incident_history:observedRecoveryContext,
      self_inquiry_questions:CONTINUITY_SELF_INQUIRY_QUESTIONS,
      known_evidence_is_not_independent_root_cause_proof:true,
      code_changes_not_authorized_by_this_claim:true,
@@ -676,6 +860,21 @@ export async function investigateOneSignedShiftContinuityIncident({
    model_calls_completed:1
   });
  }catch(error){
+  // The model has returned a validated investigation by this boundary. A
+  // lost/mismatched database acknowledgement does not prove the write failed.
+  // Preserve the existing lease and let the signed reconciliation path observe
+  // its actual outcome before any successor is eligible. Never issue a second
+  // mutation to mark this same attempt failed on ambiguous acknowledgement.
+  if(stage==='DURABLE_OWNER_INCIDENT_RECEIPT_UNVERIFIED')
+   return restricted('SHIFT_CONTINUITY_INVESTIGATION_BLOCKED',{
+    incident_id:claim.incident_id,failed_stage:stage,
+    failure_reason:'INVESTIGATION_RECEIPT_OUTCOME_UNVERIFIED',
+    failure_receipt_recorded:false,
+    investigation_attempt:claim.investigation_attempt||1,
+    next_attempt_at:null,
+    next_action:'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',
+    model_calls_completed:1
+   });
   const failureReason=classifyInvestigationFailure(error,stage);
   let blocked=null;
   const validationEvidence=failureReason==='MODEL_TEXT_BOUNDS_UNVERIFIED'?
@@ -687,16 +886,26 @@ export async function investigateOneSignedShiftContinuityIncident({
    p_lease_id:claim.lease_id,p_reason:failureReason,
    ...(validationEvidence?{p_validation_evidence:validationEvidence}:{})
   },{fetchImpl})}catch{}
+  // A failed failure-recording handoff is itself a blocker. Do not treat a
+  // missing response as exhausted authority or as a durable retry grant.
+  const attempt=claim.investigation_attempt||1;
+  const failureRecorded=blocked?.status==='CONTINUITY_INVESTIGATION_BLOCKED_NEEDS_PROOF'&&
+   blocked.execution_authorized===false&&blocked.installation_authorized===false&&
+   blocked.production_changed===false&&blocked.investigation_attempts===attempt;
+  const retryEligible=failureRecorded&&blocked.automatic_reinvestigation_eligible===true&&
+   attempt<3&&Number.isFinite(Date.parse(blocked.next_investigation_at||''));
+  const budgetExhausted=failureRecorded&&blocked.automatic_reinvestigation_eligible===false&&
+   blocked.next_investigation_at===null;
   return restricted('SHIFT_CONTINUITY_INVESTIGATION_BLOCKED',{
    incident_id:claim.incident_id,failed_stage:stage,
    failure_reason:failureReason,
    ...(validationEvidence?{validation_evidence:validationEvidence}:{}),
-   failure_receipt_recorded:blocked?.status==='CONTINUITY_INVESTIGATION_BLOCKED_NEEDS_PROOF',
-   investigation_attempt:claim.investigation_attempt||1,
-   next_attempt_at:blocked?.next_investigation_at||null,
-   next_action:blocked?.automatic_reinvestigation_eligible===true?
-    'REINVESTIGATE_SAME_INCIDENT_AFTER_BOUNDED_COOLDOWN':
-    'PRESERVE_ORIGINAL_AND_REQUEST_EXACT_EVIDENCE_OR_AUTHORITY',
+   failure_receipt_recorded:failureRecorded,
+   investigation_attempt:attempt,
+   next_attempt_at:retryEligible?blocked.next_investigation_at:null,
+   next_action:retryEligible?'REINVESTIGATE_SAME_INCIDENT_AFTER_BOUNDED_COOLDOWN':
+    budgetExhausted?'PRESERVE_ORIGINAL_AND_REQUEST_EXACT_EVIDENCE_OR_AUTHORITY':
+    'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',
    model_calls_completed:0
   });
  }

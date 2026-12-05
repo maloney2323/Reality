@@ -841,7 +841,7 @@ CREATE OR REPLACE FUNCTION public.reality_read_final_loop_parent_settlement_v1(
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $fn$
 DECLARE d record;r record;goal record;outcome record;
 BEGIN
- IF current_user<>'service_role' OR p_owner_id IS NULL OR
+ IF current_user NOT IN ('service_role','postgres') OR p_owner_id IS NULL OR
   coalesce(p_original_work_id,'') !~ '^work:[a-f0-9]{32}$' THEN
   RAISE EXCEPTION 'FINAL_LOOP_PARENT_SETTLEMENT_OWNER_SERVICE_ONLY';END IF;
  SELECT * INTO d FROM reality_internal.final_loop_parent_deliveries_v1

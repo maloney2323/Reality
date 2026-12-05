@@ -17,9 +17,9 @@
  // conversation and composer out of the mobile viewport.
  const root=node('details','rx-owner-incidents');
  root.id='realityOwnerIncidentChat';
- root.setAttribute('aria-label','Reality operational incidents for the signed-in owner');
+ root.setAttribute('aria-label','Blockers and recovery for the signed-in owner');
  const header=node('summary','rx-owner-incidents-head');
- header.append(node('strong','','Operational briefing · View incidents'));
+ header.append(node('strong','','Blockers · Recovery and continuation'));
  const refresh=node('button','rx-owner-incidents-refresh','Check recovery progress');
  refresh.type='button';
  const status=node('p','rx-owner-incidents-status',
@@ -37,7 +37,16 @@
  const cards=node('div','rx-owner-incidents-items');
  const description=node('p','rx-owner-incidents-caption',
   'For this signed-in owner only. Incident evidence is not a customer message, original-job authorization or independent repair receipt.');
- root.append(header,refresh,status,workerReceipt,repairReceipt,qualifiedWorkStatus,qualifiedWorkCards,continuityStatus,continuityCards,cards,description);
+ const recoveryHistory=node('details','rx-owner-incident-details');
+ recoveryHistory.append(node('summary','','Verified resumption and previous recovery'));
+ const historyCards=node('div','rx-owner-incidents-items');
+ recoveryHistory.append(historyCards);
+ const supportingWork=node('details','rx-owner-incident-details');
+ supportingWork.append(node('summary','','Supporting qualified work'),qualifiedWorkStatus,qualifiedWorkCards);
+ const focus=node('p','rx-owner-incidents-caption',
+  'Reality must investigate the blocker, qualify and verify the correction, and resume the same unfinished work within its existing authority. A proposal, a queued worker, or a test alone is not a completed recovery.');
+ const activeStatus=node('p','rx-owner-incidents-status','Unresolved blockers: evidence not yet available.');
+ root.append(header,refresh,focus,activeStatus,continuityStatus,continuityCards,cards,workerReceipt,repairReceipt,status,recoveryHistory,supportingWork,description);
  const workPanel=document.getElementById('realityChatPanelWork');
  if(workPanel)workPanel.prepend(root);
  else thread.parentNode.insertBefore(root,thread);
@@ -128,6 +137,7 @@
   card.append(node('strong','','Reality · Work continuity incident'),
    node('p','rx-owner-incident-phase',item.phase),
    node('p','',item.error_summary+' · '+when(item.observed_at)),
+   node('p','rx-owner-incidents-caption','Existing shift: '+item.shift_id+' · Incident: '+item.incident_id),
    node('p','','Employee: '+(item.assigned_employee||'not assigned yet')+
     ' · Independent reviewer: '+(item.independent_reviewer||'not yet assigned')));
   if(item.diagnosis)
@@ -144,6 +154,7 @@
     ' · Repair not yet proven; installation not authorized'));
   const exactGate=item.exact_code_repair_install_gate;
   if(exactGate){
+   if(exactGate.authorized_original_work_id)card.append(node('p','rx-owner-incidents-caption','Existing original: '+exactGate.authorized_original_work_id));
    card.append(node('p','rx-owner-incident-phase',
     'Independent code repair + installation gate: '+exactGate.status),
     node('p','rx-owner-incident-next',
@@ -366,12 +377,29 @@
       (stalls.length===1?'':'s')+
       '. Diagnosis and upgrade proposals are not independently verified repairs.':
      'Stalled-work watchdog: no source-backed continuity incident recorded.';
-   continuityCards.replaceChildren(...stalls.map(renderContinuity));
-   const snapshot=JSON.stringify(feed.items);
-   if(snapshot!==seen){
-    cards.replaceChildren(...feed.items.map(render));
-    seen=snapshot;
-   }
+   // Existing owner ledger only. A verified resumption is not a verified
+   // autonomous code repair; unresolved installation gates remain visible.
+   const resumed=stalls.filter(x=>x.phase==='RECOVERED_AFTER_OBSERVATION'&&
+    x.work_resumption_verified===true&&Boolean(x.independent_resumption_receipt_sha256)&&
+    (!x.exact_code_repair_install_gate||['WORK_RESUMED_CODE_SELF_REPAIR_NOT_PROVEN',
+     'EXACT_ORIGINAL_SETTLED_AFTER_TESTED_INSTALL'].includes(x.exact_code_repair_install_gate.status)));
+   const openStalls=stalls.filter(x=>!resumed.includes(x));
+   const recovered=feed.items.filter(x=>(x.operational_continuity_verified===true&&
+    Boolean(x.operational_recovery_receipt_sha256))||
+    (x.self_repair_completed===true&&x.bounded_preview_self_repair_cycle_proven===true));
+   const openWorkerIncidents=feed.items.filter(x=>!recovered.includes(x));
+   continuityCards.replaceChildren(...openStalls.map(renderContinuity));
+   cards.replaceChildren(...openWorkerIncidents.map(render));
+   historyCards.replaceChildren(...resumed.map(renderContinuity),...recovered.map(render));
+   recoveryHistory.hidden=resumed.length+recovered.length===0;
+   seen=JSON.stringify(feed.items);
+   const partial=feed.shift_continuity_read_status==='OWNER_SHIFT_CONTINUITY_EVIDENCE_UNAVAILABLE';
+   activeStatus.textContent=partial?
+    'Blocker readback incomplete · '+openWorkerIncidents.length+' unresolved worker records observed; shift blockers unknown.':
+    'Unresolved records in this readback: '+openStalls.length+' shift continuity · '+openWorkerIncidents.length+
+    ' worker recovery. Records may relate to the same underlying failure.';
+   if(!partial&&openStalls.length+openWorkerIncidents.length===0)
+    activeStatus.textContent='No unresolved blocker in the current returned records. This does not certify all systems healthy.';
    status.textContent=feed.count?
     'Reality automatically forwarded '+feed.count+
     ' saved operational incident'+(feed.count===1?'':'s')+
@@ -380,6 +408,8 @@
    if(!feed.count)cards.replaceChildren();
   }catch{
    status.textContent='Reality cannot independently read its current operational incident status. No recovery or repair is assumed.';
+   activeStatus.textContent='Current blockers unknown · recovery evidence unavailable.';
+   cards.replaceChildren();historyCards.replaceChildren();recoveryHistory.hidden=true;seen=null;
    workerReceipt.textContent='Worker execution evidence unavailable. A successful cron dispatch alone never proves completed work.';
    repairReceipt.textContent='Automatic repair receipt unavailable. No completed repair or resumed original job is assumed.';
    continuityStatus.textContent='Stalled-work incident evidence unavailable; no healthy state is inferred.';

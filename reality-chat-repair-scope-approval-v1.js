@@ -123,9 +123,10 @@
    next.textContent='Next: Reality must register and run case-specific independent frozen tests, verify their results, then request a separate exact installation approval only if required. No additional work-scope approval is needed.';
   }
  }
+ const publishPending=count=>window.dispatchEvent(new CustomEvent('reality:pending-decisions-readback',{detail:{source:'repair-scope',count}}));
  function render(c,fromExplicitCheck=false){
   current=c;
-  if(!c){card.hidden=true;operational.hidden=true;approve.disabled=true;return;}
+  if(!c){publishPending(0);card.hidden=true;operational.hidden=true;approve.disabled=true;return;}
   card.hidden=false;
   renderOperationalProgress(c);
   const no=String(c.source_ref.split('/').pop());
@@ -144,6 +145,7 @@
    c.owner_approval_ready===true&&c.owner_work_scope_approved===false&&
    c.continuation_state==='PREPARED';
   if(!approved&&!prepared)throw Error('DECISION_STATE_CONTRADICTORY');
+  publishPending(prepared?1:0);
   approve.hidden=approved;approve.disabled=approved||uncertain||submitting;
   if(approved){
    head.textContent=c.continuation_state==='SOURCE_RECHECKED'?
@@ -170,6 +172,7 @@
    if(explicit)uncertain=false;
    render(cardResult,explicit);
   }catch{
+   publishPending(null);
    if(!current){card.hidden=false;head.textContent='Work approval readback unavailable';}
    approve.disabled=true;
    status.textContent='Reality cannot independently confirm the exact decision. No approval or installation will be retried.';

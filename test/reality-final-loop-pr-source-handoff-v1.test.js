@@ -292,3 +292,40 @@ test('controller refuses to persist a source plan with duplicated child-scope id
  assert.equal(result.child_original_admitted,false);
  assert.equal(calls,0);
 });
+
+test('one exact source provider outage does not prevent another verified manifest being durably staged',async()=>{
+ const unavailable={status:'LARGE_PR_FULL_SOURCE_QUALIFICATION_UNVERIFIED',
+  source_ref:source(307),read_only:true,source_manifest_complete:false,
+  bounded_scope_count:0,bounded_scopes:[],parent_obligation_remains_open:true,
+  native_admission_unchanged:true,owner_approval_granted:false,worker_claim_consumed:false,
+  model_invoked:false,github_write_performed:false,independent_review_completed:false,
+  original_job_completed:false,installation_authorized:false,production_changed:false};
+ const i={...inspection,source_diagnostics:[
+  {...inspection.source_diagnostics[0],large_source_qualification:unavailable},
+  inspection.source_diagnostics[1]]};
+ const writes=[];
+ const r=await connect({graph,inspection:i,workerRunId:run,
+  env:{...env,REALITY_FINAL_LOOP_PR_SOURCE_PLAN_STAGING_ENABLED:'true',
+   REALITY_FINAL_LOOP_PR_SOURCE_PLANS_DB_ISOLATED:'true',
+   REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF:'reality-test-db'},
+  db:{project:'reality-test-db',strictSecrets:true},
+  call:async(_db,rpc,args)=>{
+   if(rpc==='reality_read_final_loop_child_recovery_v1')return null;
+   assert.equal(rpc,'reality_stage_final_loop_pr_source_plan_v1');
+   writes.push(args.p_plan.source_ref);
+   return {status:'FINAL_LOOP_SOURCE_PLAN_STAGED_PENDING_GOVERNED_ADMISSION',
+    plan_id:'eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeee',
+    owner_id:owner,shift_id:shift,source_ref:args.p_plan.source_ref,
+    parent_original_work_id:args.p_plan.original_work_id,
+    source_manifest_sha256:args.p_plan.source_manifest_sha256,
+    source_plan_staged:true,child_original_admitted:false,
+    original_job_completed:false,production_changed:false};
+  }});
+ assert.deepEqual(writes,[source(308)]);
+ assert.equal(r.status,'FINAL_LOOP_PROPOSED_SOURCE_PLAN_STAGE_PARTIALLY_BLOCKED');
+ assert.equal(r.complete_manifest_count,1);
+ assert.equal(r.staging_receipts[0].source_plan_staged,false);
+ assert.equal(r.staging_receipts[1].source_plan_staged,true);
+ assert.equal(r.child_original_admitted,false);
+ assert.equal(r.original_job_completed,false);
+});

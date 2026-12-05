@@ -125,3 +125,31 @@ test('the existing Chat GET, model cognition and on-screen owner briefing all us
  assert.match(html,/reality-chat-operational-incident-briefing-v1.js/);
  assert.doesNotMatch(ui,/privateSend\.click\(/);
 });
+
+
+test('current Final Loop and provider-return incidents are not discarded by Chat or Universe',()=>{
+ const shift='22222222-3333-4444-8555-666666666666';
+ const item=(kind,error)=>({
+  incident_id:incident,shift_id:shift,kind,phase:'DETECTED',
+  error_summary:error,evidence_sha256:receipt,
+  first_detected_at:'2026-12-04T13:18:57Z',last_observed_at:'2026-12-04T13:18:57Z',
+  next_action:'Investigate existing failure without replay.',investigation_receipt_sha256:null,
+  repair_executed:false,installation_authorized:false,production_changed:false
+ });
+ for(const kind of ['SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED','SIGNED_MAINTENANCE_BUILDER_FAILED',
+  'SIGNED_INFRASTRUCTURE_PROVISIONING_FAILED','SIGNED_GOVERNED_TRANSITION_STALLED',
+  'SIGNED_CHAT_RECOVERY_REVIEW_STALLED','SIGNED_CHAT_RECOVERY_SYNTAX_STALLED','SIGNED_CHAT_RECOVERY_MODEL_REJECTED','ELIGIBLE_WORK_NO_DISPATCH']){
+  const error='HTTP 403 GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED';
+  const continuity={status:'OWNER_SHIFT_CONTINUITY_INCIDENTS_READ_ONLY',owner_id:owner,
+   owner_scope_verified:true,read_only:true,execution_authorized:false,installation_authorized:false,
+   production_changed:false,self_repair_proven:false,count:1,items:[item(kind,error)]};
+  const x=projectOwnerIncidentChatBriefing({ownerId:owner,source:base,continuity});
+  assert.equal(x.shift_continuity_incidents[0].kind,kind);
+  const o=incidentChatUniverseObservations(x).find(v=>v.event_kind==='reality_owner_shift_continuity_stall_investigation');
+  assert.ok(o);
+  assert.ok(o.summary.includes(error));
+  assert.equal(o.original_job_completed,false);
+  assert.equal(o.production_changed,false);
+  assert.equal(o.self_repair_proven,false);
+ }
+});

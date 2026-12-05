@@ -134,3 +134,16 @@ test('third independently settled owner-assisted triage shows in the same shift 
   prReadback:reviews,repairReadback:repairs,unifiedGraph:forged}),
   /TRIAGE_FINAL_PROVIDER_RECEIPT_SOURCE_MISMATCH/);
 });
+
+test('two selected sources and two independently reconciled unassigned slots retain exact receipts',()=>{
+ const narrowed={...shift,steps:shift.steps.map(s=>[3,5].includes(s.step_index)?
+  {...s,source_ref:null,source_status:'UNASSIGNED_NO_SOURCE',proof_sha256:null}:s)};
+ const g={status:'UNIFIED_OWNER_JOB_CONTROL_READY',shift_id:shiftId,
+  jobs:[{source_ref:issue(263)},{source_ref:pr(57)}]};
+ const r=reconcileRealityMixedShiftReceipts(narrowed,{prReadback:reviews,repairReadback:repairs,unifiedGraph:g});
+ assert.equal(r.source_items_in_authorized_scope,2);
+ assert.equal(r.independently_settled_original_jobs,2);
+ assert.equal(r.current_shift_complete,false);
+ assert.throws(()=>reconcileRealityMixedShiftReceipts(narrowed,{unifiedGraph:{...g,jobs:[g.jobs[0],g.jobs[0]]}}),/TRIAGE_GRAPH_OWNER_SHIFT_READBACK_UNVERIFIED/);
+ assert.throws(()=>reconcileRealityMixedShiftReceipts({...narrowed,steps:narrowed.steps.map(s=>s.step_index===3?{...s,source_status:null}:s)}),/SOURCE_SCOPE_MUST_BE_FROZEN_AND_UNIQUE/);
+});

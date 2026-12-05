@@ -1,0 +1,364 @@
+// Thin Universe logical contract. Existing sources, scope fences and
+// independent verification remain authoritative. No new storage or dispatcher.
+import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry,projectUniverseClaimSnapshot}
+ from './reality-chat-universe-cognitive-projection-v1.js';
+import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
+import {projectArchitectureSelfKnowledge} from './reality-evidence-grounded-self-audit-v1.js';
+import {readPinnedArchitectureManifest} from './reality-chat-self-visibility-v1.js';
+import {readSignedOwnerRegisteredCapabilities} from './reality-general-preview-capability-registry-v1.0.js';
+import {buildRealityCapabilityOperatingContext} from './reality-capability-operating-context-v1.js';
+import {orderContinuityHistory} from './reality-continuous-reliability-v0.1.js';
+import {projectAuthoritativeUserGoals} from './reality-authoritative-user-goal-ledger-v0.1.js';
+import {readScopedOwnerMissionEvidence,projectScopedOwnerMission} from './reality-personal-goal-readback-v0.1.js';
+import {buildUserGoalContinuityState,recoverPriorUserGoalState,projectProvisionalGoalLifecycle} from './reality-user-goal-continuity-state-v0.1.js';
+import {projectGoalStateContract} from './reality-goal-authority-contracts-v0.1.js';
+import {buildGovernedChatSignal,buildAuthenticatedChatOrigin,assertAuthenticatedChatOrigin,inspectSignalIntegrity,inspectFinalChatSignal,assertFinalChatSignal,
+ inspectOperationalTriggerInput,inspectOperationalTriggerReturn} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {assessOutgoingSignalConstraints} from './reality-conversation-drift-integrity-v0.1.js';
+import {recordPublishedConversationSignalLineage} from './reality-continuity-spine-runtime-v0.1.js';
+import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapability,
+ planCategorizedContinuityRecovery,selectRegisteredSignedEventCapability,
+ validateUniverseAdmissionInventory,projectUniverseAdmissionObservations,planUniverseOriginalAdmission,hasVerifiedEvidenceCapabilityOutcome,
+ boundedRegisteredCapabilityCheckpoint,selectClaimedEvidenceCapability,selectEngineeringDispatchScope,
+ selectCorrectiveCiCapability,resolveQualifiedCapabilityKey,selectRegisteredCapabilityKey}
+ from './reality-evidence-driven-capability-router-v1.js';
+import {projectFinalLoopUniverseFeedback,projectGuardedUniverseExperience} from './reality-final-loop-universe-feedback-v1.js';
+import {projectFinalLoopProviderReviewTransition} from './reality-shift-unified-execution-controller-v1.js';
+import {projectRealityFinalLoopExecutiveBrief} from './reality-final-loop-executive-brief-v1.js';
+import {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGuidance} from './reality-final-loop-owner-time-bridge-v1.js';
+import {projectRealityEmployeeTimeInquiryContext} from './reality-employee-time-inquiry-context-v1.js';
+export const UNIVERSE_INTERFACE_VERSION='reality-universe-interface-v1';
+const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const fail=x=>{throw Error('UNIVERSE_INTERFACE_'+x)};
+const time=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
+const validRef=x=>typeof x==='string'&&x.length>8&&x.length<=1000;
+const freeze=x=>Object.freeze(x);
+export function validateUniverseEnvelope(envelope){
+ if(envelope?.schema!==UNIVERSE_INTERFACE_VERSION||
+  !['observe','discover'].includes(envelope.operation)||
+  !UUID.test(envelope.lens_scope?.continuity_root_id||'')||
+  !UUID.test(envelope.lens_scope?.worldline_id||'')||
+  envelope.execution_authorized!==false||
+  !Array.isArray(envelope.epistemic_frame)||!Array.isArray(envelope.capability_manifest))
+  fail('ENVELOPE_INVALID');
+ for(const x of envelope.epistemic_frame){
+  if(!['ATTESTED','PROPOSED','CONTESTED','UNKNOWN'].includes(x.status)||
+   !validRef(x.source_ref)||!['CURRENT','HISTORICAL','FUTURE','STALE','UNKNOWN'].includes(x.freshness)||
+   !(x.valid_time===null||time(x.valid_time))||
+   !(x.known_at===null||time(x.known_at))||
+   !(x.continuity_rev===null||Number.isInteger(x.continuity_rev)&&x.continuity_rev>0)||
+   x.execution_authorized!==false||
+   x.status==='ATTESTED'&&(!validRef(x.independent_receipt_ref)||!time(x.known_at)))
+   fail('EPISTEMIC_RECORD_INVALID');
+ }
+ for(const c of envelope.capability_manifest){
+  if(!validRef(c.source_ref)||!['READY','BLOCKED_PRECONDITION','BLOCKED_AUTHORITY','UNQUALIFIED','UNKNOWN'].includes(c.readiness)||
+   !['AUTHORIZED','RESTRICTED','UNAUTHORIZED','UNKNOWN'].includes(c.authority)||
+   !Array.isArray(c.missing_prerequisites)||c.execution_authorized!==false)
+   fail('CAPABILITY_RECORD_INVALID');
+ }
+ return freeze(envelope);
+}
+// Server-bound root/worldline; no caller-supplied lens or client authority.
+// Existing authenticated route derives scope from its session and conversation.
+export function createUniverseInterface({rootId,worldlineId,worldId}={}){
+ if(!UUID.test(rootId||'')||!UUID.test(worldlineId||'')||typeof worldId!=='string'||!worldId.startsWith('personal:chat:'))fail('SCOPE_REQUIRED');
+ const scope=freeze({continuity_root_id:rootId,worldline_id:worldlineId,world_id:worldId,
+  projection:'EXISTING_AUTHENTICATED_OWNER_CONVERSATION',permission_granted_by_interface:false});
+ function discover({projection}={}){
+  if(projection?.cognition_context?.world_id!==worldId)fail('DISCOVERY_SCOPE_MISMATCH');
+  const capabilities=projection.cognition_context.existing_capabilities||[];
+  return validateUniverseEnvelope({schema:UNIVERSE_INTERFACE_VERSION,operation:'discover',lens_scope:scope,epistemic_frame:[],
+   capability_manifest:capabilities.filter(c=>validRef(c.source_ref)).map(c=>freeze({
+    id:c.id,source_ref:c.source_ref,registration_status:c.registration_status||null,
+    readiness:'UNQUALIFIED',authority:'UNKNOWN',missing_prerequisites:['EXACT_CURRENT_CAPABILITY_QUALIFICATION','EXACT_OPERATIONAL_AUTHORITY_IF_CONSEQUENTIAL'],
+    execution_authorized:false
+   })),coverage:projection.cognition_context.capability_coverage,execution_authorized:false});
+ }
+ function observe({currentObservations=[],continuityHistory=null,reconciledOriginals=null,temporalBounds=null}={}){
+  let history=continuityHistory;
+  if(temporalBounds){
+   if(!Array.isArray(history)||currentObservations.length||reconciledOriginals!==null)fail('HISTORICAL_VIEW_REQUIRES_SCOPED_DURABLE_HISTORY_ONLY');
+   if(history.some(e=>e.continuity_root_id!==rootId||e.worldline_id!==worldlineId))fail('HISTORY_SCOPE_MISMATCH');
+   const ordered=orderContinuityHistory(history);
+   const rev=temporalBounds.continuity_rev??ordered.length,known=temporalBounds.known_at??null;
+   if(!Number.isInteger(rev)||rev<0||rev>ordered.length||known!==null&&!time(known))fail('TEMPORAL_BOUND_INVALID');
+   history=ordered.slice(0,rev).filter(e=>known===null||Date.parse(e.assertion_time)<=Date.parse(known));
+   // Must be a real contiguous prefix, never remove an intermediate node.
+   if(history.some((e,i)=>e.event_id!==ordered[i].event_id))fail('HISTORICAL_PREFIX_REQUIRED');
+  }
+  const projection=projectOwnerRealityUniverseForChat({rootId,worldlineId,worldId,continuityHistory:history,currentObservations,reconciledOriginals});
+  const manifest=discover({projection});
+  const entries=projection.durable_continuity.entries||[];
+  const window=temporalBounds?retrieveUniverseMemory(entries,{continuityRootId:rootId,worldlineId,
+   from:temporalBounds.valid_from??null,to:temporalBounds.valid_to??null,assertionTime:temporalBounds.known_at??null,limit:48}).entries:entries;
+  const revisions=Array.isArray(history)?new Map(orderContinuityHistory(history).map((e,i)=>[e.event_id,i+1])):new Map();
+  const frame=window.filter(e=>validRef(e.source_ref)).map(e=>freeze({
+   source_ref:e.source_ref,status:e.epistemic_kind==='CONTESTED'?'CONTESTED':'PROPOSED',
+   // A hash-valid event is not independent evidence of external truth.
+   valid_time:time(e.effective_time)?e.effective_time:null,known_at:time(e.assertion_time)?e.assertion_time:null,
+   freshness:time(e.effective_time)&&Date.parse(e.effective_time)>Date.now()?'FUTURE':'HISTORICAL',
+   continuity_rev:revisions.get(e.event_id)||null,
+   execution_authorized:false
+  }));
+  // A current source observation is not automatically a present-tense fact.
+  // Only the existing independently validated final receipt adapter can
+  // attest an exact original's historical settlement. Unknown freshness stays unknown.
+  const present=temporalBounds?[]:currentObservations.filter(e=>validRef(e?.source_ref)&&
+    typeof e.summary==='string'&&e.execution_authorized!==true&&e.installation_authorized!==true&&e.production_changed!==true).map(e=>{
+    const settled=e.source_kind==='SERVICE_VERIFIED_OWNER_SCOPED_EXISTING_FINAL_RECEIPT_LEDGER'&&
+     e.epistemic_status==='INDEPENDENT_ORIGINAL_JOB_SETTLEMENT_VERIFIED'&&e.original_job_completed===true&&
+     UUID.test(e.independent_settlement_event_id||'')&&e.source_ref==='supabase:genuine_independent_final_receipts_v1:'+e.independent_settlement_event_id&&time(e.assertion_time);
+    const known=time(e.assertion_time)?e.assertion_time:null;
+    return freeze({source_ref:e.source_ref,status:settled?'ATTESTED':e.epistemic_status==='CONTESTED'?'CONTESTED':'PROPOSED',
+     independent_receipt_ref:settled?e.source_ref:null,
+     valid_time:time(e.effective_time)?e.effective_time:settled?known:null,known_at:known,
+     freshness:settled?'HISTORICAL':'UNKNOWN',continuity_rev:null,execution_authorized:false});
+  });
+  const envelope=validateUniverseEnvelope({schema:UNIVERSE_INTERFACE_VERSION,operation:'observe',lens_scope:scope,
+   epistemic_frame:[...frame,...present],capability_manifest:temporalBounds?[]:manifest.capability_manifest,
+   coverage:temporalBounds?'BOUNDED_HISTORICAL_CONTINUITY_ONLY':manifest.coverage,execution_authorized:false});
+  // Historical queries return only the selected durable envelope, not the
+  // current live projection or current knowledge summary.
+  if(temporalBounds)return envelope;
+  return freeze({...projection,universe_envelope:envelope,cognition_context:freeze({...projection.cognition_context,universe_envelope:envelope})});
+ }
+ const contribute=({message,answer,requestId,sourceRef,expectedAnswerHash=null,replayed=false,originSignal=null})=>
+  inspectFinalChatSignal({message,answer,requestId,sourceRef,expectedAnswerHash,replayed,originSignal});
+ async function reconcile(args){
+  if(args?.scopedRoot!==worldId||!args.finalSignal)fail('RECONCILIATION_SCOPE_REQUIRED');
+  assertFinalChatSignal({receipt:args.finalSignal,message:args.userText,answer:args.answer,requestId:args.requestId,sourceRef:args.sourceRef});
+  return recordPublishedConversationSignalLineage(args);
+ }
+ return freeze({observe,discover,contribute,reconcile,
+  projectAuthenticatedChatMemory:args=>projectAuthenticatedChatMemory({...args,rootId,worldlineId})});
+}
+// One logical entry point, with operation-specific scope and proof checks.
+// Conversation, owner projections and signed operational adapters are not
+// separate sources of intelligence or authority. Each delegates to its
+// existing authenticated projector or signed claim boundary. Never send
+// this server-side object to a model or client, and never treat it as a grant.
+// A bounded employee context is derived from the existing authenticated owner
+// time readback. Never pass another employee's work, a whole owner's memory,
+// authority receipts or unverified learning to a role-specific model.
+async function readOwnerCustomerMission({ownerId,db,env=process.env,fetchImpl=fetch}={}){
+ const readback=await readScopedOwnerMissionEvidence({ownerId,db,env,fetchImpl});
+ return projectScopedOwnerMission({ownerId,readback});
+}
+function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
+ const absent=()=>freeze({status:'SOURCE_EXPERIENCE_UNAVAILABLE',verified_source_experiences:freeze([]),
+  execution_authorized:false,capability_improvement_measured:false});
+ if(!UUID.test(ownerId||'')||!validRef(sourceRef)||
+  ownerTime?.status!=='REALITY_OWNER_TIME_HORIZON_READ_ONLY'||ownerTime.owner_id!==ownerId||
+  ownerTime.owner_scope_verified!==true||ownerTime.read_only!==true||
+  ownerTime.approved_new_work_by_read!==false||ownerTime.shift_started_by_read!==false)return absent();
+ const scoped=projectGuardedUniverseExperience({ownerId,sourceRef,
+  feedback:ownerTime.final_loop_universe_feedback,guard:ownerTime.final_loop_shared_continuity_guard});
+ if(scoped.status!=='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY')return absent();
+ return freeze({status:'SOURCE_SCOPED_UNIVERSE_EXPERIENCE_READ_ONLY',verified_source_experiences:scoped.verified_experiences,
+  execution_authorized:false,capability_improvement_measured:false});
+}
+// Reuse the existing outcome/experience projection and executive intelligence.
+ // Both the owner and signed worker receive one result from the same evidence.
+ // No independent provider call, storage, dispatch or authority is introduced.
+function projectFinalLoopOperationalIntelligence({canonicalView,parentOutcomes,
+ recoveryGuidance=null,sharedContinuityGuard=null,customerMission=null}={}){
+ const feedback=projectFinalLoopUniverseFeedback({canonicalView,parentOutcomes,
+  recoveryGuidance,sharedContinuityGuard});
+ const executive=feedback.status==='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
+  feedback.shared_continuity_guard_crosschecked===true?
+  projectRealityFinalLoopExecutiveBrief({timeHorizon:canonicalView.time_horizon,
+   sharedContinuityGuard,universeFeedback:feedback,customerMission}):null;
+ return freeze({feedback,executive});
+}
+ // Distribute only the already authenticated owner/shift feedback. When a
+ // current shared guard is required, match the actual root/head/revision,
+ // not just the presence of a status label.
+function projectOwnerScopedFinalLoopObservations({ownerId,shiftId,time:ownerTime,
+ requireSharedGuard=false}={}){
+ const f=ownerTime?.final_loop_universe_feedback;
+ const g=ownerTime?.final_loop_shared_continuity_guard;
+ if(!UUID.test(ownerId||'')||!UUID.test(shiftId||'')||
+  ownerTime?.status!=='REALITY_OWNER_TIME_HORIZON_READ_ONLY'||
+  ownerTime.owner_id!==ownerId||ownerTime.owner_scope_verified!==true||
+  ownerTime.read_only!==true||ownerTime.approved_new_work_by_read!==false||
+  f?.status!=='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'||
+  f.owner_id!==ownerId||f.shift_id!==shiftId||
+  f.read_only!==true||f.execution_authorized!==false||
+  f.original_job_completed!==false||f.future_is_not_execution_authority!==true||
+  !Array.isArray(f.observations)||f.observations.length>24||
+  f.observations.some(x=>x?.execution_authorized!==false||
+   x.installation_authorized!==false||x.production_changed!==false||
+   !['CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
+     'CANONICAL_SIGNED_FINAL_LOOP_UNFINISHED_READBACK'].includes(x.source_kind)))
+  return freeze([]);
+ if((requireSharedGuard||f.shared_continuity_guard_crosschecked===true)&&
+  (f.shared_continuity_guard_crosschecked!==true||
+   g?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+   g.owner_id!==ownerId||g.shift_id!==shiftId||
+   g.continuity_root_id!==f.continuity_root_id||
+   g.continuity_head_sha256!==f.continuity_head_sha256||g.revision!==f.revision||
+   g.read_only!==true||g.execution_authorized!==false||
+   g.original_job_completed!==false||g.transition_committed!==false))
+  return freeze([]);
+ return freeze([...f.observations]);
+}
+// Active owner intent is a view of the existing authenticated goal ledger,
+// not model inference, an additional goal store, or execution authority.
+function projectConversationGoalContext({continuityHistory,continuityRootId,worldId,principalId}={}){
+ const unavailable=freeze({status:'AUTHORITATIVE_CONVERSATION_GOAL_UNAVAILABLE',
+  assistant_can_mutate_goals:false,external_execution_authorized:false});
+ if(!Array.isArray(continuityHistory))return unavailable;
+ try{
+  const state=projectAuthoritativeUserGoals({continuityHistory,continuityRootId,worldId,principalId});
+  const active=state.active_goal;
+  return freeze({status:state.status,revision:state.transition_count,
+   active_goal:active?freeze({goal_id:active.goal_id,title:active.title,
+    source_user_message_ref:active.source_user_message_ref,parent_id:active.parent_id,
+    last_transition_receipt_id:active.last_transition_receipt_id,user_confirmed:true}):null,
+   assistant_can_mutate_goals:false,external_execution_authorized:false});
+ }catch{return unavailable;}
+}
+// Reuse existing goal discovery, not another goal ledger or classifier.
+// Only the authenticated Chat adapter supplies saved turns. Missing semantic
+// reviews remain unknown: a first utterance is not an established goal.
+function projectConversationGoalEvidence({continuityHistory,continuityRootId,worldId,principalId,
+ currentUserMessage,currentUserSourceRef,verifiedConversationTurns=[],conversationHistoryMayBeIncomplete=false}={}){
+ const unavailable=freeze({status:'PROVISIONAL_GOAL_EVIDENCE_UNAVAILABLE',working_goal:null,
+  assistant_can_mutate_goals:false,external_execution_authorized:false});
+ const source=/^supabase:reality_chat_messages:[0-9a-f-]{36}$/i;
+ if(!UUID.test(continuityRootId||'')||!UUID.test(principalId||'')||
+  typeof worldId!=='string'||!worldId.startsWith('personal:chat:')||
+  !source.test(currentUserSourceRef||'')||!Array.isArray(verifiedConversationTurns)||
+  verifiedConversationTurns.length>240||verifiedConversationTurns.some(x=>!source.test(x?.source_ref||'')))
+  return unavailable;
+ try{
+  const durable=Array.isArray(continuityHistory);
+  if(durable&&continuityHistory.some(e=>e?.continuity_root_id!==continuityRootId))return unavailable;
+  const prior=durable?recoverPriorUserGoalState({continuityHistory,continuityRootId,worldId}):null;
+  const evidence=buildUserGoalContinuityState({continuityRootId,worldId,verifiedConversationTurns,
+   currentUserMessage,currentUserSourceRef,priorState:prior,
+   conversationHistoryMayBeIncomplete:conversationHistoryMayBeIncomplete||!durable});
+  const authoritative=projectConversationGoalContext({continuityHistory,continuityRootId,worldId,principalId});
+  const lifecycle=durable?projectProvisionalGoalLifecycle({continuityHistory,continuityRootId,worldId,goalState:evidence}):null;
+  const permittedWorkingCandidate=authoritative.status==='NO_EXPLICIT_USER_GOAL_COMMAND_RECORDED'&&
+   lifecycle?.applied_provisional_transitions>0;
+  return freeze({status:'SOURCE_LINKED_PROVISIONAL_GOAL_EVIDENCE_NOT_USER_CONFIRMED',
+   authoritative_goal_status:authoritative.status,
+   source_history_truncated:evidence.source_history_truncated,
+   user_goal_evidence:evidence.user_goal_evidence,
+   current_user_evidence_id:evidence.current_user_evidence_id,
+   working_goal:permittedWorkingCandidate?projectGoalStateContract({lifecycle,goalEvidence:evidence,worldId}):null,
+   lifecycle_review_available:Boolean(lifecycle?.applied_provisional_transitions>0),
+   current_user_direction_takes_precedence:true,
+   confirmed_goal_or_explicit_pause_cannot_be_overridden:true,
+   semantic_goal_discovery_independently_verified:false,
+   assistant_can_mutate_goals:false,external_execution_authorized:false});
+ }catch{return unavailable;}
+}
+// One source-derived conversational context. The existing readers own
+// authentication, source proof and availability; this projection owns
+// distribution, not dispatch. Restore context formerly duplicated by Chat.
+function projectOwnerConversationContext({projection,conversationGoal,shift,handoff,
+ selfVisibilityObservations=[],ownerTime=null,finalLoopObservations=[],mission=null,
+ incidents=null,weeklyWorkload=null,originalWork=null,reconciledOriginals=null,
+ weeklyQueue=null,sourceStatus,unavailableSources=[]}={}){
+ const observations=projection?.observations||[];
+ const verifiedOwnerReceipt=observations.some(x=>
+  x.event_kind==='owner_independent_original_job_final_receipt'&&
+  x.original_job_completed===true&&x.production_changed===false);
+ const activeShift=shift?.owner_shift_authorization_recorded===true&&
+  shift.shift_start_command_already_satisfied===true&&UUID.test(shift.active_owner_shift_id||'')?shift:null;
+ return freeze({
+  source_status:sourceStatus,unavailable_sources:unavailableSources,
+  canonical_continuity_is_universe_source:true,
+  universe_cognitive_state:projection?.cognition_context||null,
+  authoritative_conversation_goal:conversationGoal,
+  currently_authorized_shift:activeShift,current_authenticated_work_handoff:handoff,
+  owner_completed_work_context_status:verifiedOwnerReceipt?
+   'OWNER_SCOPED_INDEPENDENT_RECEIPT_CONTEXT_AVAILABLE':'NO_INDEPENDENT_OWNER_RECEIPT_AVAILABLE_THIS_TURN',
+  owner_weekly_workload_gap:weeklyWorkload??{status:'OWNER_WEEKLY_SOURCE_ALLOCATION_UNAVAILABLE_NOT_ZERO_WORK'},
+  owner_original_work_current_state:originalWork?{
+   source:'AUTHENTICATED_OWNER_SCOPED_DATABASE_READBACK',
+   existing_authorized_shift_id:originalWork.current_shift_id,
+   unfinished_originals:reconciledOriginals?.effectively_unsettled_original_count??originalWork.observed_unfinished_count,
+   jobs:reconciledOriginals?.jobs??originalWork.jobs,
+   cross_ledger_disagreements:reconciledOriginals?.source_projection_disagreements||[],
+   no_new_authorization_granted:true
+  }:{status:'READBACK_UNAVAILABLE_DO_NOT_CLAIM_ZERO_UNFINISHED'},
+  owner_weekly_employee_queue_state:weeklyQueue?{
+   source:'AUTHENTICATED_OWNER_SCOPED_FROZEN_WEEKLY_QUEUE',
+   shift_id:weeklyQueue.shift_id||null,candidate_count:weeklyQueue.source_candidate_count??null,
+   candidates:weeklyQueue.source_candidates||[],qualification_needed:true,work_authorized_by_read:false
+  }:{status:'WEEKLY_QUEUE_READBACK_UNAVAILABLE_DO_NOT_CLAIM_NO_WORK'},
+  durable_universe_history_status:projection?.durable_continuity?.verified_history_event_count==null?
+   'UNAVAILABLE_NOT_ABSENCE':projection.durable_continuity.status,
+  current_operational_self_visibility:selfVisibilityObservations.filter(x=>x.event_kind==='reality_current_verified_operational_self_visibility').slice(0,12).map(x=>x.current_operational_facts),
+  current_operational_receipts_take_precedence_over_legacy_audit_or_prior_conversation:true,
+  temporal_intelligence:ownerTime?{past:ownerTime.past,present:ownerTime.present,future:ownerTime.future,
+   detail_status:ownerTime.detail_status||'OPTIONAL_DETAIL_READ_COMPLETED',
+   final_loop:ownerTime.final_loop_owner,ceo:ownerTime.final_loop_owner?.executive||null,
+   recovery:ownerTime.final_loop_recovery_guidance,engineering:ownerTime.final_loop_governed_engineering,
+   universe_feedback:finalLoopObservations.length?ownerTime.final_loop_universe_feedback:{status:'UNAVAILABLE_OR_UNVERIFIED'},
+   expected_outcomes_are_not_verified_facts:true}:{status:'UNAVAILABLE_NOT_ABSENCE'},
+  active_owner_mission:mission?.user_confirmed===true&&mission.status==='ACTIVE'?{
+   title:mission.title,source_user_message_ref:mission.source_user_message_ref,grants_execution_authority:false}:null,
+  owner_operational_incidents:incidents?.items?.slice(0,3)||null,
+  owner_incident_evidence_status:incidents?'OWNER_SCOPED_READBACK':'UNAVAILABLE_NOT_ABSENCE',
+  owner_shift_continuity_incidents:incidents?.shift_continuity_incidents?.slice(0,3)||null,
+  chat_work_execution_bridge:freeze({
+   plain_chat_can_dispatch_workers:false,
+   authenticated_message_entered_existing_shift_intake:Boolean(handoff),
+   owner_already_authorized_current_shift:Boolean(activeShift),
+   current_owner_authorized_shift_id:activeShift?.active_owner_shift_id||null,
+   current_owner_shift_status:activeShift?.shift_status||null,
+   another_shift_start_or_approval_required:activeShift?false:null,
+   shift_owner_authorization_requires_explicit_button_click:false,
+   explicit_signed_in_start_message_is_first_shift_authorization:true,
+   existing_shift_is_not_new_original_repair_admission:true,
+   original_job_queued_by_this_chat_turn:false,worker_acknowledgment_verified_by_this_chat_turn:false,
+   current_work_inventory_does_not_require_active_shift:true,prior_settled_jobs_must_not_be_readmitted:true,
+   installed_capabilities_require_separate_exact_authorization:true
+  }),
+  conversation_never_grants_execution_authority:true
+ });
+}
+export const Universe=freeze({
+ readOwnerCustomerMission,projectScopedOwnerMission,
+ // The gateway receives Reality's foundation-owned capability description;
+ // this does not prove runtime readiness or grant operational authority.
+ modelCapabilityContext:buildRealityCapabilityOperatingContext,
+ projectArchitectureSelfKnowledge,readPinnedArchitectureManifest,readSignedOwnerRegisteredCapabilities,
+ // Same bounded memory reader; the gateway supplies its authenticated selected entries.
+ retrieveMemory:retrieveUniverseMemory,
+ projectClaimSnapshot:projectUniverseClaimSnapshot,projectConversationGoalContext,projectConversationGoalEvidence,projectOwnerConversationContext,
+ // Same existing cleaner, both directions. Not a new engine or proof source.
+ receiveSignal:buildGovernedChatSignal,receiveAuthenticatedOrigin:buildAuthenticatedChatOrigin,
+ assertAuthenticatedOrigin:assertAuthenticatedChatOrigin,assessOutgoingSignalConstraints,
+ inspectSignal:inspectSignalIntegrity,inspectConversationReturn:inspectFinalChatSignal,
+ inspectOperationalTriggerInput,inspectOperationalTriggerReturn,
+ projectFinalLoopOperationalIntelligence,projectOwnerScopedFinalLoopObservations,
+ projectFinalLoopProviderReviewTransition,
+ projectEmployeeSourceExperience,
+ hasVerifiedEvidenceCapabilityOutcome,
+ boundedRegisteredCapabilityCheckpoint,selectClaimedEvidenceCapability,selectEngineeringDispatchScope,
+ selectCorrectiveCiCapability,resolveQualifiedCapabilityKey,selectRegisteredCapabilityKey,
+ forConversation:createUniverseInterface,
+ projectOwnerCapabilityRegistry,
+ projectUniverseAdmissionObservations,
+ validateUniverseAdmissionInventory,planOriginalAdmission:planUniverseOriginalAdmission,
+ projectOwnerFinalLoopTimeReadback,
+ projectFinalLoopOwnerReviewedRecoveryGuidance,
+ projectRealityFinalLoopExecutiveBrief,
+ projectRealityEmployeeTimeInquiryContext,
+ discover:args=>planGovernedCapabilitiesFromOwnerReceipts(args),
+ // These remain the existing categorizer and signed event selector. No
+ // capability is qualified merely by its presence in the Universe manifest.
+ discoverRecovery:args=>planCategorizedContinuityRecovery(args),
+ qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
+ executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
+ reconcile:args=>projectFinalLoopUniverseFeedback(args)
+});
+// Compatibility names refer to the SAME implementation, not another path.
+export const signedUniverse=Universe;
+export {projectOwnerCapabilityRegistry};

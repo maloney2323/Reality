@@ -20,8 +20,8 @@ import {shiftDatabase,shiftRpc}
  from '../../src/reality-governed-shift-boundary-v1.js';
 import {readOwnerTimeHorizonEvidence}
  from './personal-time-horizon.js';
-import {projectRealityEmployeeTimeInquiryContext}
- from '../../src/reality-employee-time-inquiry-context-v1.js';
+import {Universe} from '../../src/reality-universe-interface-v1.js';
+const {projectRealityEmployeeTimeInquiryContext}=Universe;
 export const maxDuration=45;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export default async function handler(req,res){

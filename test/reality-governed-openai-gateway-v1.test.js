@@ -80,3 +80,16 @@ test('model tool-call response never becomes a governed advisory',async()=>{
  assert.equal(result.status,'UNAVAILABLE');
  assert.equal(result.reason,'OPENAI_PROVIDER_RESULT_UNVERIFIED');
 });
+
+test('shared advisory transport preserves error categories without retrying or granting authority',async()=>{
+ for(const [provider,reason] of [
+  [async()=>{throw Error('timeout')},'OPENAI_REQUEST_OR_TIMEOUT_UNVERIFIED'],
+  [async()=>({ok:false,status:429}),'OPENAI_RATE_OR_QUOTA_LIMIT'],
+  [async()=>({ok:true,json:async()=>{throw Error('invalid JSON')}}),'OPENAI_PROVIDER_RESULT_UNVERIFIED']]){
+  let reads=0,calls=0;
+  const gw=mk({readCurrentShift:async s=>{reads++;return verified(s)},
+   fetchImpl:async(u,o)=>{calls++;assert.equal(o.redirect,'error');assert.equal(o.cache,'no-store');return provider();}});
+  assert.deepEqual(await gw.readOnlyShiftAdvisory({scope,request}),{status:'UNAVAILABLE',reason});
+  assert.equal(calls,1);assert.equal(reads,1);
+ }
+});

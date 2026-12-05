@@ -54,26 +54,29 @@ test('authenticated canonical Chat reads its pinned shift without a dashboard re
 
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-test('bounded continuation appears in main Chat when broad shift status is unavailable',async()=>{
+test('bounded continuation is available on demand inside Chat when broad shift status is unavailable',async()=>{
  class Node{
   constructor(tag){this.tag=tag;this.children=[];this.style={};this.hidden=false;this.disabled=false;this.events={};this.textContent='';}
-  append(...nodes){this.children.push(...nodes);}
+  append(...nodes){for(const n of nodes){n.remove();this.children.push(n);n.parentNode=this;}}
+  remove(){if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;}}
+  scrollIntoView(){}
   setAttribute(){}
   contains(n){return this.children.includes(n);}
   insertBefore(n,b){this.children.splice(this.children.indexOf(b),0,n);n.parentNode=this;}
-  replaceChildren(...nodes){this.children=nodes;}
+  replaceChildren(...nodes){for(const n of [...this.children])n.remove();this.append(...nodes);if(this.observer)this.observer();}
 
   addEventListener(k,f){this.events[k]=f;}
  }
  const ready=new Node('div');ready.style.display='block';const thread=new Node('div'),composer=new Node('form'),main=new Node('div');main.append(thread,composer);composer.parentNode=main;
- const calls=[];
+ const calls=[],windowEvents={},pendingCounts=[];
  const fixture={packet_id:packet,source_ref:'https://github.com/maloney2323/Reality/pull/307',parent_original_work_id:'work:'+'1'.repeat(32),
  source_manifest_sha256:h('b'),approval_fingerprint:h('d'),acceptance_contract_sha256:h('e'),effect_type:'READ_ONLY_INTERNAL_PR_REVIEW',file_count:34,proposed_scope_count:5,
  state:'EFFECT_RESERVED_RECONCILE_ONLY',approved:true,recovery_qualification:{status:'SAME_ORIGINAL_MISSING_REVIEW_WORK_QUALIFIED_FOR_EXACT_OWNER_DECISION',proposal_sha256:h('a'),execution_authorized:false,new_attempt_authorized:false,replay_authorized:false,
  proposal:{packet_id:packet,original_work_id:'work:'+'1'.repeat(32),source_manifest_sha256:h('b'),historical_invocation_replay_authorized:false,new_budget_authorized:false,prior_budget_preserved:true,missing_scope_count:4,preserved_verified_scope_count:1,proposed_max_new_provider_calls:8,proposed_max_new_prepare_calls:4,proposed_max_new_independent_verify_calls:4}}};
  vm.runInNewContext(readFileSync('reality-chat-final-loop-child-approval-v1.js','utf8'),{
  location:{pathname:'/chat'},document:{getElementById:k=>k==='privateReady'?ready:k==='privateTranscript'?thread:k==='realityChatComposer'?composer:null,createElement:k=>new Node(k),addEventListener(){}},
- window:{addEventListener(){}},MutationObserver:class{observe(){}},AbortSignal,encodeURIComponent,
+ CustomEvent:class{constructor(type,options){this.type=type;this.detail=options?.detail;}},
+ window:{addEventListener(k,f){windowEvents[k]=f;},dispatchEvent(event){if(event.type==='reality:pending-decisions-readback')pendingCounts.push(event.detail.count);}},MutationObserver:class{constructor(f){this.f=f;}observe(n){n.observer=this.f;}},AbortSignal,encodeURIComponent,
  fetch:async (url,options)=>{calls.push(url);const root='/api/reality/owner-final-loop-child-approval';
  if(options.method==='POST'){
   assert.equal(url,root);assert.deepEqual(JSON.parse(options.body),body);
@@ -87,25 +90,31 @@ test('bounded continuation appears in main Chat when broad shift status is unava
  assert.equal(url,root);
  return {ok:true,status:200,json:async()=>({ok:true,shift_id:shift,packets:[fixture],owner_scope_verified:true,read_only:true,execution_authorized:false})}}
  });
- const card=main.children[1];assert.equal(card.hidden,false);
+ assert.deepEqual(thread.children,[],'no startup approval card');assert.equal(main.children[1],composer);
+ windowEvents['reality:chat-review-requested']();
+ const card=thread.children[0];assert.equal(card.hidden,false);
  const flatten=x=>[x,...x.children.flatMap(flatten)];
  assert.deepEqual(calls,[]);
  const check=flatten(card).find(x=>x.textContent==='Check review decision');assert.ok(check&&!check.disabled);
  check.events.click();thread.replaceChildren(new Node('p'));
  await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(calls,['/api/reality/owner-final-loop-child-approval']);
- assert.equal(main.children[1],card);assert.equal(card.hidden,false);
+ assert.ok(thread.contains(card));assert.equal(main.children[1],composer);assert.equal(card.hidden,false);
  assert.ok(flatten(card).some(x=>x.textContent.includes('failed or timed out')));
  assert.equal(check.disabled,false);check.events.click();await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(calls,['/api/reality/owner-final-loop-child-approval','/api/reality/owner-final-loop-child-approval']);
  assert.ok(flatten(card).some(x=>x.textContent==='Approve bounded continuation'&&!x.disabled&&!x.hidden));
+ assert.equal(pendingCounts.at(-1),1,'one verified pending decision');
  assert.ok(flatten(card).some(x=>x.textContent.includes('8 new read-only model calls')));
  const button=flatten(card).find(x=>x.textContent==='Approve bounded continuation');
  await button.events.click();
  assert.deepEqual(calls,['/api/reality/owner-final-loop-child-approval','/api/reality/owner-final-loop-child-approval','/api/reality/owner-final-loop-child-approval','/api/reality/owner-final-loop-child-approval?shift_id='+shift]);
  assert.ok(flatten(card).some(x=>x.textContent.includes('approval independently read back')));
+ assert.equal(pendingCounts.at(-1),0,'verified approval clears the pending decision');
  assert.equal(button.disabled,true);assert.equal(check.disabled,false);
  await button.events.click();assert.equal(calls.length,4);
+ flatten(card).find(x=>x.textContent==='Dismiss').events.click();
+ assert.equal(thread.contains(card),false);thread.replaceChildren(new Node('p'));assert.equal(thread.contains(card),false);
 });
 
 test('corrective decision is exact, additional preparations only, and cannot replay or duplicate',async()=>{

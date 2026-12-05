@@ -184,8 +184,9 @@ test('Home, roster, Chat and both model paths use the same projection without ex
  assert.doesNotMatch(home,/\bfetch\s*\(|AUTHORIZE_EXACT|owner_approve/);
  assert.match(chat,/weekly_workload:weeklyWorkloadObservations/);
  assert.match(chat,/\.\.\.weeklyWorkloadObservations/);
- assert.match(chat,/weekly_workload_gap:weeklyWorkloadObservations\[0\]/);
- assert.match(chat,/owner_weekly_workload_gap:weeklyWorkloadObservations\[0\]/);
+ assert.match(chat,/weeklyWorkload:weeklyWorkloadObservations\[0\]\?\.weekly_workload_insight/);
+ const universe=read('src/reality-universe-interface-v1.js');
+ assert.match(universe,/owner_weekly_workload_gap:weeklyWorkload\?\?/);
  assert.match(workspace,/window\.location\.hash==='#weekly-workload'/);
  assert.match(workspace,/input\.value='Reality, assess our next-week/);
  assert.doesNotMatch(workspace,/input\.form\.submit\(\)|input\.closest\('form'\)\.submit/);

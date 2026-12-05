@@ -5,7 +5,7 @@ import {privateChatConfig,authenticatedChatSession,assertSameOrigin}
  from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,validUuid}
  from '../../src/reality-private-chat-store-v0.1.js';
-import {inspectSavedChatWork,authorizeSavedChatExistingOriginal,continueVerifiedChatEngineering,authorizeSavedChatNewDevelopment,processSignedSavedChatWork,advanceSignedChatDevelopment,readSignedChatDevelopmentStatus,readSignedExistingShiftWakeStatus}
+import {inspectSavedChatWork,authorizeSavedChatExistingOriginal,continueVerifiedChatEngineering,authorizeSavedChatNewDevelopment,processSignedSavedChatWork,advanceSignedChatDevelopment,readSignedChatDevelopmentStatus,readSignedExistingShiftWakeStatus,recoverSignedExistingShiftIntent}
  from '../../src/reality-saved-chat-work-adapter-v1.js';
 export const maxDuration=180;
 export default async function handler(req,res){
@@ -33,11 +33,13 @@ export default async function handler(req,res){
       'CONTINUE_VERIFIED_SCOPED_ENGINEERING','ADMIT_SIGNED_NEW_DEVELOPMENT',
       'PROCESS_SIGNED_WORK_REQUEST','ADVANCE_SIGNED_NEW_DEVELOPMENT',
       'READ_SIGNED_NEW_DEVELOPMENT_STATUS',
-      'READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS'].includes(action))
+      'READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS','RECOVER_SIGNED_EXISTING_SHIFT_INTENT'].includes(action))
    return res.status(400).json({ok:false,error:'CHAT_WORK_ACTION_UNSUPPORTED'});
   const {messages}=await readPrivateChat(session,conversationId);
   const args={session,conversationId,requestId,messages};
-  const result=action==='READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS'?
+  const result=action==='RECOVER_SIGNED_EXISTING_SHIFT_INTENT'?
+   await recoverSignedExistingShiftIntent(args):
+   action==='READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS'?
    await readSignedExistingShiftWakeStatus(args):
    action==='READ_SIGNED_NEW_DEVELOPMENT_STATUS'?
    await readSignedChatDevelopmentStatus(args):

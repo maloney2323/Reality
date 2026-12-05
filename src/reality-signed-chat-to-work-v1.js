@@ -1,3 +1,4 @@
+import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 // Signed-in human Chat -> existing owner shift. A separate model call performs
 // an ACTUAL bounded employee investigation of the current warranted work.
 // This is source-limited advice, not execution authority or a code repair.
@@ -10,7 +11,7 @@ const fail=code=>{throw Error('REALITY_CHAT_WORK_'+code)};
 const safe=status=>Object.freeze({status,model_invocation_authorized:false,
  original_job_completed:false,installation_authorized:false,
  production_changed:false,new_shift_started:false});
-function validateClaim(claim,db,env){
+function validateClaim(claim,db,env,{maintenance=false}={}){
  if(env.VERCEL_ENV!=='preview'||!db?.strictSecrets||
     !db.secretKey||db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF)
   fail('ISOLATED_WORKER_DATABASE_REQUIRED');
@@ -33,6 +34,8 @@ function validateClaim(claim,db,env){
       !Number.isSafeInteger(x.step_index))||
     new Set(claim.source_scope.map(x=>x.source_ref)).size!==
       claim.source_scope.length||
+    claim.original_job_completed===true||
+    (maintenance&&(claim.investigation_only!==true||claim.new_job_created!==false||claim.original_job_completed!==false))||
     claim.execution_authorized!==false||
     claim.installation_authorized!==false||
     claim.new_shift_started!==false||
@@ -63,6 +66,7 @@ export async function investigateAuthenticatedChatUnderExistingShift({
 }={}){
  if(typeof fetchImpl!=='function'||typeof callRpc!=='function')
   fail('TRUSTED_WORKER_TOOLS_REQUIRED');
+ let maintenanceClaim=false;
  let claimed=await callRpc(db,'reality_claim_chat_work_for_shift_v1',{},
   {fetchImpl});
  // The ordinary Chat claim requires a final-receipt warrant. When Reality
@@ -82,8 +86,9 @@ export async function investigateAuthenticatedChatUnderExistingShift({
      maintenance.production_changed===false)
    return safe('NO_PENDING_CHAT_WITH_CURRENT_OWNER_WARRANT');
   claimed=maintenance;
+  maintenanceClaim=true;
  }
- const c=validateClaim(claimed,db,env);
+ const c=validateClaim(claimed,db,env,{maintenance:maintenanceClaim});
  if(!c)return safe('NO_PENDING_CHAT_WITH_CURRENT_OWNER_WARRANT');
  let cause='MODEL_PROVIDER_OR_DIAGNOSIS_UNVERIFIED';
  try{
@@ -108,8 +113,9 @@ export async function investigateAuthenticatedChatUnderExistingShift({
   const model=String(env.REALITY_OPENAI_MODEL||'gpt-4.1-mini');
   if(key.length<20||!/^[A-Za-z0-9][A-Za-z0-9._-]{2,64}$/.test(model))
    fail('ISOLATED_OPENAI_KEY_OR_MODEL_MISSING');
+  const inputSignal=inspectSignalIntegrity({message:c.message,source:'AUTHENTICATED_SAVED_USER_MESSAGE',sourceRef:c.message_id});
   const message=JSON.stringify({
-   authenticated_user_instruction:c.message,
+   authenticated_user_instruction:c.message,signal_integrity:inputSignal,
    evidence_class:'AUTHENTICATED_SAVED_USER_CHAT_PLUS_SIGNED_OWNER_SHIFT',
    existing_shift_id:c.shift_id,
    authorized_source_scope:c.source_scope,
@@ -166,6 +172,8 @@ export async function investigateAuthenticatedChatUnderExistingShift({
   if(!response.ok)fail('OPENAI_RESPONSE_UNAVAILABLE');
   const data=await response.json().catch(()=>null);
   const result=parseModel(data);
+  const outputSignal=inspectSignalIntegrity({message:outputText(data),source:'MODEL_INVESTIGATION',
+   sourceRef:data.id,parentPacketId:inputSignal.packet_id});
   if(result.selected_source_refs.some(x=>!allowed.has(x))||
      new Set(result.selected_source_refs).size!==result.selected_source_refs.length)
    fail('MODEL_SELECTED_SOURCE_NOT_IN_EXISTING_WARRANT');
@@ -196,6 +204,7 @@ export async function investigateAuthenticatedChatUnderExistingShift({
    request_id:c.request_id,source_message_id:c.message_id,
    shift_id:c.shift_id,work_status:record.work_status,
    selected_source_count:record.selected_source_count,
+   signal_integrity:{input:inputSignal,output:outputSignal,continuity_receipt_persisted:false},
    model_advisory_recorded:true,execution_authorized:false,
    original_job_completed:false,installation_authorized:false,
    production_changed:false,new_shift_started:false});

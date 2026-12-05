@@ -238,3 +238,23 @@ test('existing worker cron wakes unfinished saved investigations without creatin
  assert.match(worker,/scheduled_employee_capability_inquiry/);
  assert.match(src('reality-capability-workspace-v1.js'),/inquiry_receipt_sha256/);
 });
+
+test('standing source discovery consumes only same-owner optional mission evidence and still runs without it',async()=>{
+ const mission={status:'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY',owner_id:owner,
+  execution_authorized:false,goal_mutation_authorized:false,goal_outcome_verified:false,
+  mission:{goal_id:'user-goal:'+'c'.repeat(32),title:'Finish the existing architecture',goal_revision:1,
+   source_ref:'supabase:reality_chat_messages:'+lease,user_confirmed:true}};
+ for(const [input,expected] of [[mission,mission.mission],[null,null],[{...mission,owner_id:lease},null],
+  [{...mission,execution_authorized:true},null]]){
+  const m=mocks();let inspected=false;
+  const out=await advance({db,env,call:m.call,fetchImpl:m.fetchImpl,
+   readCustomerMission:async args=>{assert.equal(args.ownerId,owner);return input;},
+   modelCall:async payload=>{
+    assert.deepEqual(JSON.parse(payload.input[1].content[0].text).customer_mission,expected);
+    assert.match(payload.input[0].content[0].text,/even when no mission or prompt is supplied/);
+    inspected=true;return m.modelCall(payload);
+   }});
+  assert.equal(inspected,true);assert.equal(out.status,'OWNER_SCHEDULED_CAPABILITY_INQUIRY_RECORDED');
+  assert.equal(out.execution_authorized,false);assert.equal(out.original_job_created,false);
+ }
+});

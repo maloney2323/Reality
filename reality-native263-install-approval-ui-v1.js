@@ -159,7 +159,7 @@ function renderProactiveOpening(d){
  // Show the verified initial briefing as a Reality message before any
  // user prompt. This view is read-only; no model call, fake chat-history row,
  // job start or second owner approval is created by page load.
- const transcript=element('privateTranscript');
+ const transcript=element('realityChatPanelProof');
  if(transcript&&element('privateReady')?.style.display!=='none'){
   let node=element('native263VerifiedRealityIntro');
   if(!node){

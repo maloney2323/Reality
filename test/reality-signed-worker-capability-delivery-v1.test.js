@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {attestSignedWorkerLoadedCapabilities as attest,
  assessSignedWorkerCapabilityActivation as assess,
- deliverOnceApprovedSignedWorkerCapability as deliver}
+ deliverOnceApprovedSignedWorkerCapability as deliver,matchesWorkerReleaseAuthority}
  from '../src/reality-signed-worker-capability-delivery-v1.js';
 
 const owner='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
@@ -230,8 +230,42 @@ test('provider write timeout is uncertain effect, never replay',async()=>{
  assert.equal(v.status,
   'SIGNED_CAPABILITY_DELIVERY_PROVIDER_EFFECT_UNKNOWN_NO_REPLAY');
  assert.equal(v.provider_assignment_attempted,true);
- assert.equal(attempts,1);assert.equal(reads,2);
+ assert.equal(attempts,1);assert.equal(reads,3);
+ assert.equal(v.provider_reconciliation.claim_id,claimId);
+ assert.equal(v.provider_reconciliation.provider_readback,'PREVIOUS_OBSERVED');
+ assert.equal(v.provider_reconciliation.external_effect_state,'INDETERMINATE');
+ assert.equal(v.provider_reconciliation.replay_permitted,false);
  assert.equal(v.original_job_completed,false);
+});
+test('timeout after provider applies alias reconciles target without claiming runtime health or closure',async()=>{
+ let attempts=0,reads=0;
+ const v=await deliver(deliveryArgs({
+  observeAlias:async()=>++reads===3?validNewAlias:validOldAlias,
+  assignAlias:async()=>{attempts++;throw Error('ack lost')}
+ }));
+ assert.equal(v.status,'SIGNED_CAPABILITY_DELIVERY_PROVIDER_EFFECT_UNKNOWN_NO_REPLAY');
+ assert.equal(v.provider_reconciliation.provider_readback,'TARGET_OBSERVED');
+ assert.equal(v.provider_reconciliation.external_effect_state,'INDETERMINATE');
+ assert.equal(v.provider_reconciliation.runtime_health_verified,false);
+ assert.equal(v.provider_reconciliation.deficiency_resolved,false);
+ assert.equal(v.provider_reconciliation.replay_permitted,false);
+ assert.equal(v.original_job_completed,false);
+ assert.equal(attempts,1);assert.equal(reads,3);
+});
+test('missing or malformed provider acknowledgement cannot authorize replay',async()=>{
+ for(const failedRead of [true,false]){
+  let attempts=0,reads=0;
+  const v=await deliver(deliveryArgs({
+   observeAlias:async()=>{reads++;if(reads===3&&failedRead)throw Error('unavailable');return reads===3?validNewAlias:validOldAlias},
+   assignAlias:async()=>{attempts++;return {provider:'VERCEL',alias:aliasName,release_sha:old,claim_id:claimId}}
+  }));
+  assert.equal(v.status,'SIGNED_CAPABILITY_DELIVERY_PROVIDER_RESULT_UNVERIFIED_NO_REPLAY');
+  assert.equal(v.provider_reconciliation.provider_readback,failedRead?'UNVERIFIED':'TARGET_OBSERVED');
+  assert.equal(v.provider_reconciliation.reconciliation_required,true);
+  assert.equal(v.provider_reconciliation.replay_permitted,false);
+  assert.equal(v.provider_reconciliation.deficiency_resolved,false);
+  assert.equal(attempts,1);assert.equal(reads,3);
+ }
 });
 test('provider response does not bypass independent alias proof',async()=>{
  let reads=0;
@@ -318,4 +352,25 @@ test('canonical release delivery consumes only matching runtime scope and never 
  assert.equal(accepted.status,'SIGNED_CAPABILITY_DELIVERY_ALIAS_VERIFIED_AWAITING_WORKER_WAKE');
  assert.equal(writes,1);
  assert.equal(accepted.original_job_completed,false);
+});
+
+test('canonical release evidence survives independent JSON readback without weakening exact scope',()=>{
+ const scope={diagnostic_only:true,production_changed:false,
+  activation_artifact:{artifact_id:15792167609,artifact_kind:'GITHUB_CI_SOURCE_BUNDLE',artifact_sha256:'sha256:'+'a'.repeat(64)},
+  limits:[{kind:'diagnostic'},'preview']};
+ const candidate={environment:'CANONICAL_BENCHMARK_PREVIEW',runtime_scope:scope};
+ const compare=(runtime_scope,target_environment=candidate.environment)=>
+  matchesWorkerReleaseAuthority(candidate,{target_environment,runtime_scope});
+ const roundTrip=JSON.parse(JSON.stringify(scope));
+ assert.equal(compare(roundTrip),true);
+ assert.equal(compare({...scope,activation_artifact:{artifact_sha256:scope.activation_artifact.artifact_sha256,
+  artifact_kind:scope.activation_artifact.artifact_kind,artifact_id:scope.activation_artifact.artifact_id}}),true);
+ assert.equal(compare({...scope,activation_artifact:{...scope.activation_artifact,artifact_id:1}}),false);
+ assert.equal(compare({...scope,activation_artifact:{artifact_id:15792167609}}),false);
+ assert.equal(compare({...scope,activation_artifact:{...scope.activation_artifact,extra:true}}),false);
+ assert.equal(compare({...scope,limits:[...scope.limits].reverse()}),false);
+ assert.equal(compare({...scope,production_changed:'false'}),false);
+ assert.equal(compare({...scope,production_changed:true}),false);
+ assert.equal(compare(null),false);
+ assert.equal(compare(roundTrip,'ISOLATED_PREVIEW'),false);
 });

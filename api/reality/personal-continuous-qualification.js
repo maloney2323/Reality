@@ -4,6 +4,8 @@ import {privateChatConfig,authenticatedChatSession}
  from '../../src/reality-private-chat-auth-v0.1.js';
 import {shiftDatabase,shiftRpc}
  from '../../src/reality-governed-shift-boundary-v1.js';
+import {validateUniverseAdmissionInventory}
+ from '../../src/reality-evidence-driven-capability-router-v1.js';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export const maxDuration=20;
 export default async function handler(req,res){
@@ -49,7 +51,11 @@ export default async function handler(req,res){
       x.approval_ready!==false||
       x.executable_original_admitted!==false))
    throw Error('CONTINUOUS_QUALIFIER_OWNER_RECEIPT_UNVERIFIED');
-  return res.status(200).json({ok:true,...result});
+  const admission=await shiftRpc(db,'reality_read_owner_universe_admission_inventory_v1',
+   {p_owner_id:session.user_id},{timeoutMs:3500})
+   .then(r=>validateUniverseAdmissionInventory(r,{ownerId:session.user_id}))
+   .catch(()=>null);
+  return res.status(200).json({ok:true,...result,universe_admission_inventory:admission});
  }catch(e){
   console.warn('REALITY_CONTINUOUS_QUALIFIER_OWNER_READ_UNAVAILABLE',
    String(e?.message||'').startsWith('CONTINUOUS_QUALIFIER_')?
