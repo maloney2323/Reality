@@ -154,6 +154,36 @@ test('model/proof failure creates exact blocked owner receipt, not an unverified
  assert.equal(x.installation_authorized,false);
  assert.equal(f.calls.at(-1).method,'reality_block_shift_continuity_investigation_v1');
 });
+test('ambiguous investigation persistence preserves the lease and never replays or marks failure',async()=>{
+ for(const mode of ['lost_acknowledgement','mismatched_receipt']){
+  const f=fixture();
+  const x=await investigateOneSignedShiftContinuityIncident({
+   db,env,shiftId:shift,
+   call:async(database,method,args)=>{
+    const value=await f.call(database,method,args);
+    if(method==='reality_record_shift_continuity_investigation_v1'){
+     if(mode==='lost_acknowledgement')throw Error('TRANSPORT_UNVERIFIED');
+     return {...value,investigation_receipt_sha256:null};
+    }
+    return value;
+   },
+   fetchImpl:async()=>{throw Error('NOT_CALLED')},
+   invokeModel:invoke,rolesBuilder:()=>({roles})
+  });
+  assert.equal(x.status,'SHIFT_CONTINUITY_INVESTIGATION_BLOCKED');
+  assert.equal(x.failure_reason,'INVESTIGATION_RECEIPT_OUTCOME_UNVERIFIED');
+  assert.equal(x.failure_receipt_recorded,false);
+  assert.equal(x.next_attempt_at,null);
+  assert.equal(x.next_action,'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY');
+  assert.equal(x.model_calls_completed,1);
+  assert.equal(x.installation_authorized,false);
+  assert.deepEqual(f.calls.map(y=>y.method),[
+   'reality_claim_next_shift_continuity_investigation_v1',
+   'reality_record_shift_continuity_investigation_v1'
+  ]);
+  assert.equal(f.calls[1].args.p_lease_id,lease);
+ }
+});
 const source={
  status:'OWNER_SIGNED_WORKER_RECOVERY_EVIDENCE_READ_ONLY',
  owner_id:owner,owner_scope_verified:true,read_only:true,
