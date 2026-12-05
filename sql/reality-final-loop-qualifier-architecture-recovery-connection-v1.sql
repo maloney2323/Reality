@@ -409,6 +409,69 @@ BEGIN
  VALUES(sh,own,d->>'original_work_id',d->>'source_ref','QUALIFIER_DIAGNOSTIC_DEMAND',
  prev,d->>'continuity_head_sha256',rev,'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
  pg_catalog.jsonb_build_array('SOURCE_LINEAGE_UNVERIFIED'),'RECOVER','SUSPENDED') ON CONFLICT DO NOTHING;
+ -- Rebind the existing subscription only for a newly authenticated
+ -- interruption successor. The prior observed event retains its original
+ -- qualification receipt; the failed attempt remains fenced and unchanged.
+ IF return_digest IS NULL AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 ev
+  WHERE ev.owner_id=own AND ev.shift_id=sh AND ev.original_work_id=d->>'original_work_id'
+   AND ev.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND ev.source_receipt_sha256=receipt) THEN
+  UPDATE reality_internal.final_loop_resume_conditions_v1 c
+  SET subscribed_receipt_sha256=prev
+  WHERE c.owner_id=own AND c.shift_id=sh AND c.original_work_id=d->>'original_work_id'
+   AND c.source_ref=d->>'source_ref' AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+   AND c.continuity_head_sha256=d->>'continuity_head_sha256' AND c.continuity_revision=rev
+   AND c.state='SUSPENDED' AND c.next_qualified_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+   AND c.subscribed_receipt_sha256<>prev
+   AND EXISTS(
+    SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newrel
+    JOIN reality_internal.governed_worker_release_approvals_v1 oldrel
+     ON oldrel.owner_id=newrel.owner_id AND oldrel.shift_id=newrel.shift_id
+     AND oldrel.release_sha=newrel.previous_release_sha AND oldrel.release_ref=newrel.previous_release_ref
+     AND oldrel.scheduled_alias=newrel.scheduled_alias
+     AND oldrel.provider_alias_observed_at>=oldrel.claimed_at AND oldrel.provider_alias_observed_at<newrel.prepared_at
+     AND oldrel.provider_alias_observed_deployment_id=newrel.runtime_scope->>'rollback_previous_deployment_id'
+     AND oldrel.state='CLAIMED_ONCE' AND oldrel.capability_key=newrel.capability_key
+    JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.owner_id=own AND i.shift_id=sh
+     AND i.incident_id::text=d->>'diagnostic_incident_id' AND i.evidence_sha256=receipt
+     AND i.phase='DETECTED' AND i.investigation_attempts=0
+     AND i.investigation_lease_id IS NULL AND i.investigation_receipt_sha256 IS NULL
+     AND i.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
+    JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id::text=i.source_evidence->'interrupted_operation_receipt'->>'run_id'
+     AND r.status='FAILED' AND r.finished_at IS NOT NULL
+     AND r.interrupted_evidence_failure_v1=i.source_evidence->'interrupted_operation_receipt'
+    JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=r.run_id
+     AND wake.owner_id=own AND wake.shift_id=sh AND wake.release_claim_id=oldrel.claim_id
+     AND wake.running_release_sha=oldrel.release_sha AND wake.release_receipt_sha256=r.interrupted_evidence_failure_v1->>'release_receipt_sha256'
+    JOIN reality_internal.final_loop_resume_events_v1 prior
+     ON prior.owner_id=own AND prior.shift_id=sh AND prior.original_work_id=c.original_work_id
+     AND prior.source_ref=c.source_ref AND prior.continuity_head_sha256=c.continuity_head_sha256
+     AND prior.continuity_revision=c.continuity_revision AND prior.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+     AND prior.previous_receipt_sha256=c.subscribed_receipt_sha256
+     AND prior.source_receipt_sha256=oldrel.runtime_scope->>'diagnostic_evidence_sha256'
+     AND prior.state='SHADOW_OBSERVED'
+    WHERE newrel.claim_id=p_release_claim AND newrel.owner_id=own AND newrel.shift_id=sh
+     AND newrel.state='CLAIMED_ONCE' AND newrel.provider_alias_observed_at>=newrel.claimed_at
+     AND newrel.provider_alias_observed_deployment_id=newrel.runtime_scope->>'target_deployment_id'
+     AND newrel.runtime_scope->>'diagnostic_incident_id'=d->>'diagnostic_incident_id'
+     AND newrel.runtime_scope->>'diagnostic_evidence_sha256'=receipt
+     AND oldrel.runtime_scope->>'original_work_id'=c.original_work_id AND oldrel.runtime_scope->>'source_ref'=c.source_ref
+     AND oldrel.runtime_scope->>'continuity_head_sha256'=c.continuity_head_sha256
+     AND oldrel.runtime_scope->>'continuity_revision'=rev::text
+     AND oldrel.runtime_scope->>'diagnostic_incident_id'<>d->>'diagnostic_incident_id'
+     AND i.source_evidence @> '{"blocker_code":"LEASE_EXPIRED_UNSETTLED","investigation_only":true,"worker_outcome":"OUTCOME_UNKNOWN","replay_authorized":false,"execution_authorized":false}'::jsonb
+     AND i.source_evidence->>'original_work_id'=c.original_work_id AND i.source_evidence->>'source_ref'=c.source_ref
+     AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
+     AND r.interrupted_evidence_failure_v1->>'release_claim_id'=oldrel.claim_id::text
+     AND r.interrupted_evidence_failure_v1->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((r.interrupted_evidence_failure_v1-'receipt_sha256'::text)::text,'UTF8')),'hex')
+     AND oldrel.activation_dispatch->'interruption_preparation' @> pg_catalog.jsonb_build_object(
+      'state','QUEUED','preparation_kind','INTERRUPTED_DIAGNOSTIC_SUCCESSOR','target_commit',newrel.release_sha,
+      'target_deployment',newrel.runtime_scope->>'target_deployment_id','diagnostic_incident_id',i.incident_id,
+      'diagnostic_evidence_sha256',receipt,'interruption_receipt_sha256',r.interrupted_evidence_failure_v1->>'receipt_sha256',
+      'execution_authorized',false,'production_changed',false)
+     AND oldrel.activation_dispatch->'interruption_preparation'->>'authenticated_at' IS NOT NULL
+     AND (oldrel.activation_dispatch->'interruption_preparation'->>'authenticated_at')::timestamptz<=newrel.prepared_at
+   );
+ END IF;
  IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
   WHERE c.owner_id=own AND c.shift_id=sh AND c.original_work_id=d->>'original_work_id'
   AND c.source_ref=d->>'source_ref' AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
