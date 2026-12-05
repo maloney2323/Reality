@@ -19,7 +19,7 @@ CREATE TABLE net._http_response(id bigint,status_code int,timed_out boolean,erro
 CREATE TABLE net.http_request_queue(id bigint);
 ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN activation_authority jsonb;
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid,owner_id uuid,shift_id uuid,release_claim_id uuid,running_release_sha text,running_release_ref text,operating_lane text,registered_capabilities text[],release_receipt_sha256 text,recorded_at timestamptz);
-CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,worker_stage text,started_at timestamptz,finished_at timestamptz);
+CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,worker_stage text,started_at timestamptz,finished_at timestamptz,interrupted_evidence_failure_v1 jsonb);
 CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid,owner_id uuid,shift_id uuid,original_work_id text,source_ref text,continuity_head_sha256 text,continuity_revision bigint,state text,signal_kind text,source_receipt_sha256 text,governed_wake_worker_run_id uuid,release_continuation_claim_id uuid);
 CREATE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) RETURNS bigint LANGUAGE plpgsql AS $f$ BEGIN INSERT INTO public.fixture_network_calls VALUES(url,body); RETURN 122+(SELECT count(*) FROM public.fixture_network_calls);END $f$;
 CREATE FUNCTION public.fid(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $f$ SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid $f$;
@@ -247,6 +247,47 @@ DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
  THEN RAISE EXCEPTION 'REVIEW_PREPARATION_REPLAY_ACCEPTED';END IF;
  IF public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),'SWITCH_EXACT_APPROVED_RELEASE',(b->>'issued_at')::bigint,b->>'signature',repeat('c',40),'dpl_review123')->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED'
  THEN RAISE EXCEPTION 'PREPARATION_ESCALATED_TO_ACTIVATION';END IF;
+END$fixture$;
+RESET ROLE;
+-- A fresh interruption on the same original prepares a separate successor.
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||'{"diagnostic_test_preparation_v1":true}'::jsonb WHERE request_id=fid(6);
+DO $fixture$DECLARE detail jsonb; receipt jsonb; src jsonb;BEGIN
+ detail:=jsonb_build_object('run_id',fid(70),'release_claim_id',fid(7),'release_receipt_sha256',h('8'));
+ receipt:=detail||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(detail::text,'UTF8')),'hex'));
+ src:=jsonb_build_object('blocker_code','LEASE_EXPIRED_UNSETTLED','original_work_id','work:'||repeat('c',32),'source_ref','https://github.com/example/repo/pull/1',
+ 'interrupted_operation_receipt',receipt,'investigation_only',true,'worker_outcome','OUTCOME_UNKNOWN','provider_outcome_verified',false,'provider_nonexecution_verified',false,
+ 'replay_authorized',false,'execution_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,worker_stage,started_at,finished_at,interrupted_evidence_failure_v1)
+ VALUES(fid(70),'FAILED','SHIFT_DB_BOUNDARY',now()-interval '10 minutes',now(),receipt);
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id,owner_id,shift_id,release_claim_id,running_release_sha,release_receipt_sha256)
+ SELECT fid(70),owner_id,shift_id,claim_id,release_sha,h('8') FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(owner_id,shift_id,incident_id,evidence_sha256,phase,kind,evidence_key,source_evidence)
+ VALUES(fid(1),fid(2),fid(71),'sha256:'||encode(sha256(convert_to(src::text,'UTF8')),'hex'),'DETECTED','SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED','fixture-interruption',src);
+END$fixture$;
+CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(p_shift uuid)
+ RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',i.owner_id,'shift_id',i.shift_id,
+  'original_work_id','work:'||repeat('c',32),'source_ref','https://github.com/example/repo/pull/1',
+  'diagnostic_incident_id',i.incident_id,'diagnostic_evidence_sha256',i.evidence_sha256,'qualifier_receipt_sha256',public.h('b'),
+  'continuity_head_sha256',public.h('6'),'continuity_revision',2,'diagnostic_only',true,'read_only',true,
+  'execution_authorized',false,'installation_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false)
+ FROM reality_internal.owner_shift_continuity_incidents_v1 i WHERE i.incident_id=public.fid(71) AND i.shift_id=p_shift $f$;
+DO $fixture$DECLARE d jsonb; q bigint;BEGIN
+ d:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(fid(6));
+ IF d->>'preparation_kind' IS DISTINCT FROM 'INTERRUPTED_DIAGNOSTIC_SUCCESSOR' OR d ? 'investigation_receipt_sha256' THEN RAISE EXCEPTION 'INTERRUPTED_PREPARATION_NOT_QUALIFIED %',d;END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='STARTED' WHERE run_id=fid(70);
+ IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN RAISE EXCEPTION 'NONTERMINAL_INTERRUPTION_ACCEPTED';END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='FAILED' WHERE run_id=fid(70);
+ q:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6));
+ IF q IS NULL OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN RAISE EXCEPTION 'INTERRUPTION_PREPARATION_NOT_QUEUED_ONCE';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('b',40),'dpl_interrupt123');
+ IF NOT coalesce(q @> '{"status":"EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED","preparation_kind":"INTERRUPTED_DIAGNOSTIC_SUCCESSOR","preparation_only":true,"execution_authorized":false}'::jsonb,false)
+  OR q->>'diagnostic_incident_id' IS DISTINCT FROM fid(71)::text OR q ? 'investigation_receipt_sha256' THEN RAISE EXCEPTION 'INTERRUPTION_PREPARATION_AUTH_UNVERIFIED %',q;END IF;
+ IF public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('b',40),'dpl_interrupt123')->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'INTERRUPTION_PREPARATION_REPLAY_ACCEPTED';END IF;
 END$fixture$;
 RESET ROLE;
 ROLLBACK;
