@@ -1507,13 +1507,13 @@ BEGIN
     IF coalesce(recovery_marker @> pg_catalog.jsonb_build_object('state','QUEUED','target_commit',NEW.release_sha,'target_deployment',NEW.runtime_scope->>'target_deployment_id','diagnostic_review_receipt_sha256',NEW.runtime_scope->>'diagnostic_review_receipt_sha256','preparation_only',true,'replay_authorized',false,'execution_authorized',false,'production_changed',false),false)
      AND recovery_marker->>'authenticated_at' IS NOT NULL
      AND predecessor.release_sha=NEW.previous_release_sha AND predecessor.release_ref=NEW.previous_release_ref
-     AND EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 old
-      WHERE old.request_id::text=recovery_marker->>'interrupted_activation_request_id' AND old.owner_id=NEW.owner_id AND old.shift_id=NEW.shift_id AND old.scheduled_alias=NEW.scheduled_alias
-       AND old.state='CLAIMED_ONCE' AND old.claim_id IS NOT NULL AND old.provider_alias_observed_at IS NULL
-       AND old.release_sha<>NEW.release_sha AND old.runtime_scope->>'target_deployment_id'<>NEW.runtime_scope->>'target_deployment_id'
-       AND old.runtime_scope->>'original_work_id'=NEW.runtime_scope->>'original_work_id' AND old.runtime_scope->>'source_ref'=NEW.runtime_scope->>'source_ref'
-       AND old.runtime_scope->>'diagnostic_review_receipt_sha256'=NEW.runtime_scope->>'diagnostic_review_receipt_sha256'
-       AND old.activation_dispatch->'recovery_qualification'->>'receipt_sha256'=recovery_marker->>'claimed_activation_recovery_receipt_sha256')
+     AND EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 interrupted
+      WHERE interrupted.request_id::text=recovery_marker->>'interrupted_activation_request_id' AND interrupted.owner_id=NEW.owner_id AND interrupted.shift_id=NEW.shift_id AND interrupted.scheduled_alias=NEW.scheduled_alias
+       AND interrupted.state='CLAIMED_ONCE' AND interrupted.claim_id IS NOT NULL AND interrupted.provider_alias_observed_at IS NULL
+       AND interrupted.release_sha<>NEW.release_sha AND interrupted.runtime_scope->>'target_deployment_id'<>NEW.runtime_scope->>'target_deployment_id'
+       AND interrupted.runtime_scope->>'original_work_id'=NEW.runtime_scope->>'original_work_id' AND interrupted.runtime_scope->>'source_ref'=NEW.runtime_scope->>'source_ref'
+       AND interrupted.runtime_scope->>'diagnostic_review_receipt_sha256'=NEW.runtime_scope->>'diagnostic_review_receipt_sha256'
+       AND interrupted.activation_dispatch->'recovery_qualification'->>'receipt_sha256'=recovery_marker->>'claimed_activation_recovery_receipt_sha256')
      AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 other WHERE other.request_id<>NEW.request_id AND other.request_id::text<>recovery_marker->>'interrupted_activation_request_id' AND other.owner_id=NEW.owner_id AND other.shift_id=NEW.shift_id AND other.scheduled_alias=NEW.scheduled_alias AND other.runtime_scope->>'diagnostic_review_receipt_sha256'=NEW.runtime_scope->>'diagnostic_review_receipt_sha256' AND other.state<>'EXPIRED_UNAPPROVED')
     THEN CONTINUE;END IF;
     IF recovery_marker IS NOT NULL THEN RAISE EXCEPTION 'DIAGNOSTIC_RESTART_PREPARATION_FRONTIER_FENCE';END IF;
