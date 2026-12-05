@@ -20,9 +20,11 @@ CREATE TABLE reality_internal.final_loop_resume_events_v1(
  UNIQUE(release_continuation_claim_id,continuity_revision));
 CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,worker_stage text,started_at timestamptz,finished_at timestamptz,interrupted_evidence_failure_v1 jsonb);
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid,owner_id uuid,shift_id uuid,
- release_claim_id uuid,operating_lane text,release_receipt_sha256 text,worker_lease_id uuid,running_release_sha text);
+ release_claim_id uuid,operating_lane text,release_receipt_sha256 text,worker_lease_id uuid,running_release_sha text,registered_capabilities text[]);
 CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(incident_id uuid,owner_id uuid,shift_id uuid,
- evidence_sha256 text,phase text,investigation_attempts integer,investigation_lease_id uuid,investigation_receipt_sha256 text,kind text,evidence_key text,source_evidence jsonb,source_claim_id uuid);
+ evidence_sha256 text,phase text,investigation_attempts integer,investigation_lease_id uuid,investigation_receipt_sha256 text,kind text,evidence_key text,source_evidence jsonb,source_claim_id uuid,
+ investigated_at timestamptz,model_response_id text,assigned_employee text,independent_reviewer text,
+ diagnosis text,proposed_upgrade text,independent_test_requirement text,limitations text);
 CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(
  owner_id uuid,source_ref text,intake_family text,intake_key text,
  reconciliation_checked_at timestamptz,reconciliation_receipt_sha256 text,
@@ -177,6 +179,70 @@ DO $test$ DECLARE base record; detail jsonb; receipt jsonb; src jsonb; d jsonb; 
  UPDATE reality_internal.signed_worker_actual_runs_v1 SET interrupted_evidence_failure_v1=receipt||'{"receipt_sha256":"tampered"}'::jsonb WHERE run_id=public.fid(60);
  SELECT count(*) INTO n FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2)) WHERE evidence_key='fixture-interruption';
  IF n<>0 THEN RAISE EXCEPTION 'TAMPERED_INTERRUPTION_ACCEPTED';END IF;
+END $test$;
+ROLLBACK;
+
+-- Reproduce the observed investigation + expired acknowledgement boundary.
+-- The acknowledgement incident remains durable; it must not replace the
+-- hash-bound observed investigation with a duplicate diagnostic demand.
+BEGIN;
+DO $test$ DECLARE base record; detail jsonb; receipt jsonb; src jsonb; investigation_hash text; evidence_hash text; BEGIN
+ SELECT * INTO STRICT base FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2));
+ evidence_hash:='sha256:'||encode(sha256(convert_to(base.source_evidence::text,'UTF8')),'hex');
+ investigation_hash:='sha256:'||encode(sha256(convert_to(jsonb_build_object(
+  'owner_id',base.owner_id,'incident_id',public.fid(70),'evidence_sha256',evidence_hash,
+  'model_response_id','resp_fixture','assigned_employee','investigator','reviewer','independent-reviewer',
+  'diagnosis','fixture diagnosis','proposed_upgrade','fixture correction',
+  'required_independent_test','fixture independent test','limitations','no effect inferred',
+  'new_original_jobs_created',0,'installation_authorized',false)::text,'UTF8')),'hex');
+ INSERT INTO reality_internal.owner_shift_continuity_incidents_v1
+ (incident_id,owner_id,shift_id,evidence_sha256,phase,investigation_attempts,investigation_receipt_sha256,
+  kind,evidence_key,source_evidence,investigated_at,model_response_id,assigned_employee,independent_reviewer,
+  diagnosis,proposed_upgrade,independent_test_requirement,limitations)
+ VALUES(public.fid(70),base.owner_id,base.shift_id,evidence_hash,'INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF',1,
+  investigation_hash,'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED',base.evidence_key,base.source_evidence,
+  now()-interval '5 minutes','resp_fixture','investigator','independent-reviewer',
+  'fixture diagnosis','fixture correction','fixture independent test','no effect inferred');
+ detail:=jsonb_build_object('run_id',public.fid(71),'event_id',public.fid(72),
+  'release_receipt_sha256',public.fhash('7'),'event_causality_sha256',public.fhash('8'),
+  'event_state','SHADOW_OBSERVED','source_receipt_sha256',evidence_hash,
+  'previous_receipt_sha256',base.source_evidence->>'qualifier_receipt_sha256',
+  'release_claim_id',public.fid(73),'lease_claim_id',public.fid(74),'lease_expires_at',now()-interval '2 minutes',
+  'provider_outcome_verified',false,'replay_authorized',false,'execution_authorized',false,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+ receipt:=detail||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(detail::text,'UTF8')),'hex'));
+ src:=base.source_evidence||jsonb_build_object('blocker_code','LEASE_EXPIRED_UNSETTLED',
+  'prior_qualified_demand_key',base.evidence_key,'interrupted_operation_receipt',receipt,
+  'worker_outcome','OUTCOME_UNKNOWN','provider_outcome_verified',false,'provider_nonexecution_verified',false,
+  'prior_attempt_cannot_commit',false,'new_attempt_authorized',false);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,worker_stage,started_at,finished_at,interrupted_evidence_failure_v1)
+ VALUES(public.fid(71),'FAILED','SHIFT_DB_BOUNDARY',now()-interval '6 minutes',now(),receipt);
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1
+ (worker_run_id,owner_id,shift_id,release_claim_id,operating_lane,release_receipt_sha256,worker_lease_id,running_release_sha,registered_capabilities)
+ VALUES(public.fid(71),base.owner_id,base.shift_id,public.fid(73),'NORMAL_SIGNED_SHIFT',public.fhash('7'),public.fid(74),repeat('d',40),
+  ARRAY['REQUALIFY_EXISTING_CONTINUITY_SOURCE']);
+ INSERT INTO reality_internal.final_loop_resume_events_v1
+ (event_id,shift_id,owner_id,original_work_id,source_ref,event_causality_sha256,governed_wake_worker_run_id,release_continuation_claim_id,
+  signal_kind,state,observed_at,source_receipt_sha256,previous_receipt_sha256)
+ VALUES(public.fid(72),base.shift_id,base.owner_id,base.source_evidence->>'original_work_id',base.source_evidence->>'source_ref',
+  public.fhash('8'),public.fid(71),public.fid(73),'QUALIFIER_DIAGNOSTIC_DEMAND','SHADOW_OBSERVED',now()-interval '4 minutes',
+  evidence_hash,base.source_evidence->>'qualifier_receipt_sha256');
+ INSERT INTO reality_internal.owner_shift_continuity_incidents_v1
+ (incident_id,owner_id,shift_id,evidence_sha256,phase,investigation_attempts,kind,evidence_key,source_evidence,source_claim_id)
+ VALUES(public.fid(75),base.owner_id,base.shift_id,'sha256:'||encode(sha256(convert_to(src::text,'UTF8')),'hex'),
+  'DETECTED',0,'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED','fixture-ack-only',src,public.fid(74));
+ IF EXISTS(SELECT 1 FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2)) WHERE evidence_key='fixture-ack-only')
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2)) WHERE evidence_key=base.evidence_key)
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE incident_id=public.fid(75) AND phase='DETECTED')
+ THEN RAISE EXCEPTION 'OBSERVED_ACKNOWLEDGEMENT_LOSS_REPLACED_OR_ERASED_ORIGINAL';END IF;
+ -- A tampered investigation must never suppress an actual unresolved incident.
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_receipt_sha256=public.fhash('0') WHERE incident_id=public.fid(70);
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2)) WHERE evidence_key='fixture-ack-only')
+ THEN RAISE EXCEPTION 'TAMPERED_OBSERVED_INVESTIGATION_SUPPRESSED_RECOVERY';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_receipt_sha256=investigation_hash WHERE incident_id=public.fid(70);
+ UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET registered_capabilities=ARRAY['UNRELATED_CAPABILITY'] WHERE worker_run_id=public.fid(71);
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2)) WHERE evidence_key='fixture-ack-only')
+ THEN RAISE EXCEPTION 'UNRELATED_CAPABILITY_SUPPRESSED_RECOVERY';END IF;
 END $test$;
 ROLLBACK;
 
