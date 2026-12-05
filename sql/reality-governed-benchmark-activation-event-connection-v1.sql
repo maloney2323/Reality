@@ -981,7 +981,7 @@ REVOKE ALL ON FUNCTION reality_internal.record_diagnostic_activation_supersessio
 
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_activation_v1(p_request_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $event$
-DECLARE a record; w record; g jsonb; h text; tok text; bypass text; req bigint; stamp timestamptz:=pg_catalog.clock_timestamp(); marker jsonb; issued bigint; signature text;
+DECLARE a record; w record; g jsonb; h text; tok text; bypass text; req bigint; stamp timestamptz:=pg_catalog.clock_timestamp(); marker jsonb; issued bigint; signature text; failed_retry_current boolean:=false;
 BEGIN
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
  WHERE request_id=p_request_id AND state='PREPARED' AND expires_at>stamp
@@ -1064,24 +1064,15 @@ BEGIN
   AND consent.shift_id=a.shift_id AND consent.proposal_fingerprint=g->>'consent_proposal_fingerprint'
   AND a.prepared_at>=consent.prepared_at)
  THEN RETURN pg_catalog.jsonb_build_object('state','ACTIVATION_PACKET_PREDATES_EXACT_CONSENT');END IF;
- -- The exact recovery demand must still be current; the independent controller
- -- repeats the full canonical qualification and grant check before consumption.
- IF NOT EXISTS(SELECT 1 FROM reality_internal.owner_continuity_qualification_routes_v1 q
- WHERE q.owner_id=a.owner_id AND q.source_ref=a.runtime_scope->>'source_ref'
- AND q.intake_family='SIGNED_SHIFT_SOURCE' AND q.reconciliation_receipt_sha256=a.runtime_scope->>'qualifier_receipt_sha256'
- AND q.reconciliation_next_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
- AND q.reconciliation_snapshot->>'shift_id'=a.shift_id::text
- AND q.reconciliation_snapshot->>'original_candidate_work_id'=a.runtime_scope->>'original_work_id'
- AND q.reconciliation_checked_at>stamp-interval '20 minutes')
- OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i
- WHERE i.owner_id=a.owner_id AND i.shift_id=a.shift_id AND i.incident_id::text=a.runtime_scope->>'diagnostic_incident_id'
- AND i.evidence_sha256=a.runtime_scope->>'diagnostic_evidence_sha256'
- AND (i.phase='DETECTED' OR (i.phase='BLOCKED_NEEDS_EVIDENCE'
-  AND a.runtime_scope->>'diagnostic_review_continuation_v1'='true'
+ IF a.runtime_scope->>'diagnostic_review_continuation_v1'='true'
   AND a.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
   AND a.runtime_scope->>'diagnostic_review_receipt_sha256' IS NULL
-  AND pg_catalog.to_regprocedure('reality_internal.read_failed_qualifier_diagnostic_retry_v1(uuid)') IS NOT NULL
-  AND EXISTS(
+  AND pg_catalog.to_regprocedure('reality_internal.read_failed_qualifier_diagnostic_retry_v1(uuid)') IS NOT NULL THEN
+  SELECT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i
+   WHERE i.owner_id=a.owner_id AND i.shift_id=a.shift_id
+    AND i.incident_id::text=a.runtime_scope->>'diagnostic_incident_id'
+    AND i.evidence_sha256=a.runtime_scope->>'diagnostic_evidence_sha256' AND i.phase='BLOCKED_NEEDS_EVIDENCE'
+    AND EXISTS(
    SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 prior
    CROSS JOIN LATERAL (SELECT reality_internal.read_failed_qualifier_diagnostic_retry_v1(prior.claim_id) AS proof) p
    WHERE prior.owner_id=a.owner_id AND prior.shift_id=a.shift_id AND prior.scheduled_alias=a.scheduled_alias
@@ -1107,7 +1098,21 @@ BEGIN
     AND a.prepared_at>(p.proof->'last_investigation_failure'->>'failed_at')::timestamptz
     AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
      WHERE newer.scheduled_alias=prior.scheduled_alias AND newer.provider_alias_observed_at>prior.provider_alias_observed_at)
-  )) OR (i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+  )) INTO failed_retry_current;
+ END IF;
+ -- The exact recovery demand must still be current; the independent controller
+ -- repeats the full canonical qualification and grant check before consumption.
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.owner_continuity_qualification_routes_v1 q
+ WHERE q.owner_id=a.owner_id AND q.source_ref=a.runtime_scope->>'source_ref'
+ AND q.intake_family='SIGNED_SHIFT_SOURCE' AND q.reconciliation_receipt_sha256=a.runtime_scope->>'qualifier_receipt_sha256'
+ AND q.reconciliation_next_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+ AND q.reconciliation_snapshot->>'shift_id'=a.shift_id::text
+ AND q.reconciliation_snapshot->>'original_candidate_work_id'=a.runtime_scope->>'original_work_id'
+ AND q.reconciliation_checked_at>stamp-interval '20 minutes')
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i
+ WHERE i.owner_id=a.owner_id AND i.shift_id=a.shift_id AND i.incident_id::text=a.runtime_scope->>'diagnostic_incident_id'
+ AND i.evidence_sha256=a.runtime_scope->>'diagnostic_evidence_sha256'
+ AND (i.phase='DETECTED' OR (i.phase='BLOCKED_NEEDS_EVIDENCE' AND failed_retry_current) OR (i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
   AND a.runtime_scope->>'diagnostic_review_continuation_v1'='true'
   AND reality_internal.read_final_loop_verified_investigation_v1(a.owner_id,a.shift_id,
    a.runtime_scope->>'original_work_id',a.runtime_scope->>'source_ref',
