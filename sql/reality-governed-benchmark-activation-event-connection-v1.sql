@@ -534,6 +534,9 @@ BEGIN
  marker:=a.activation_dispatch->marker_key;
  history:=coalesce(a.activation_dispatch->history_key,'[]'::jsonb);
  IF marker IS NOT NULL THEN
+  -- The restart receipt authorizes at most one distinct preparation; a
+  -- later failed return must remain accountable to that same fence.
+  IF marker ? 'restart_reconciliation_receipt_sha256' THEN RETURN NULL;END IF;
   -- A terminal authentication timeout may be reconciled before a fresh
   -- preparation-only delivery if the locked marker proves no committed auth.
   IF marker->>'state'<>'QUEUED' OR coalesce(marker->>'network_request_id','')!~'^[1-9][0-9]{0,17}$'
