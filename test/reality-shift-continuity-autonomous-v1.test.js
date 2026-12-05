@@ -1096,4 +1096,50 @@ test('scheduled architectural blocker reaches existing investigator with origina
   await assert.rejects(investigate(options({...base,source_evidence:{...interrupted,...delta}})),/SOURCE_BOUND_INCIDENT_LEASE_UNVERIFIED/);
  }
  assert.equal(modelCalls,2);assert.equal(recordCalls,2);
+
+ // The investigator must consume only the same owner/shift/source scoped
+ // experience, through the existing Universe boundary, never the raw horizon.
+ const historicWork='work:'+'b'.repeat(32),historicEvent=id(81),historicReceipt=id(82);
+ const historical={source_ref:source,original_work_id:historicWork,
+  source_outcome_event_id:historicEvent,parent_settlement_receipt_id:historicReceipt,
+  independent_verifier_worker_run_id:id(83),learning_status:'RECORDED',
+  policy_mutation_authorized:false,capability_improvement_measured:false,execution_authorized:false,
+  signal_cleaner_transformation_receipt_id:'tr:fixture',signal_cleaner_claims_truth:false};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,
+  shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('2'),revision:3,
+  observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,
+  original_job_completed:false,handoffs:[{source_ref:source,original_work_id:historicWork,
+   continuity_identity_verified:true,qualifier_digest_verified:true,independent_original_outcome_verified:true,
+   universe_return_verified:true,execution_authorized:false}]};
+ const feedback={status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',owner_id:owner,
+  shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('2'),revision:3,
+  read_only:true,execution_authorized:false,original_job_completed:false,shared_continuity_guard_crosschecked:true,
+  observations:[{entry_id:'reality:final-loop:universe:'+historicEvent,source_ref:source,
+   original_work_id:historicWork,source_kind:'CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
+   original_job_completed:true,independent_original_settlement_verified:true,execution_authorized:false,
+   installation_authorized:false,production_changed:false,verified_experience:historical}]};
+ const time={status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_id:owner,owner_scope_verified:true,
+  read_only:true,approved_new_work_by_read:false,shift_started_by_read:false,
+  final_loop_universe_feedback:feedback,final_loop_shared_continuity_guard:guard,
+  unrelated_private_context:'must not enter model'};
+ for(const [readback,expected] of [[time,1],[{...time,owner_id:id(99)},0],
+  [{...time,final_loop_universe_feedback:{...feedback,shift_id:id(99)}},0]]){
+  const opts=options(base);
+  const invoke=opts.invokeModel;
+  const r=await investigate({...opts,env:{...opts.env,REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED:'true',
+   REALITY_FINAL_LOOP_OWNER_TIME_VIEW_ENABLED:'true'},
+   readTime:async args=>{assert.equal(args.ownerId,owner);return readback;},
+   invokeModel:async payload=>{
+    const input=JSON.parse(payload.input[1].content[0].text);
+    const exp=input.source_scoped_verified_universe_experience;
+    assert.equal(exp.verified_source_experiences.length,expected);
+    assert.equal(exp.execution_authorized,false);
+    assert.equal(exp.capability_improvement_measured,false);
+    if(expected)assert.equal(exp.verified_source_experiences[0].disposition,'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY');
+    assert.equal(JSON.stringify(input).includes('must not enter model'),false);
+    return invoke(payload);
+   }});
+  assert.equal(r.status,'SHIFT_CONTINUITY_INVESTIGATION_RECORDED');
+  assert.equal(r.original_work_resumed,false);
+ }
 });
