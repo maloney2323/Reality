@@ -149,7 +149,7 @@ BEGIN
  FOR a IN SELECT r.*,i.incident_id,i.source_evidence AS incident_evidence,i.evidence_sha256 AS incident_digest
   FROM reality_internal.governed_worker_release_approvals_v1 r
   JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.owner_id=r.owner_id AND i.shift_id=r.shift_id
-   AND i.evidence_sha256=r.activation_dispatch->'return_observation'->>'evidence_sha256'
+   AND i.evidence_sha256=CASE WHEN r.claim_id IS NULL THEN r.activation_dispatch->'return_observation'->>'evidence_sha256' ELSE r.activation_dispatch->'claimed_activation_gap_observation'->>'receipt_sha256' END
   JOIN reality_internal.governed_employee_shifts_v1 s ON s.owner_id=r.owner_id AND s.shift_id=r.shift_id
   JOIN reality_internal.governed_employee_completion_warrants_v1 w ON w.owner_id=r.owner_id AND w.shift_id=r.shift_id
     AND w.plan_fingerprint=s.plan_fingerprint AND w.plan_fingerprint=r.runtime_scope->>'plan_fingerprint'
@@ -162,9 +162,38 @@ BEGIN
    AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
    AND r.runtime_scope @> '{"diagnostic_only":true,"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_database_project_ref":"hvkfreoagbrphwghjajw","child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
    AND r.activation_dispatch->>'state'='QUEUED'
-   AND r.activation_dispatch ? 'return_observation' AND NOT(r.activation_dispatch ? 'recovery_qualification')
-   AND r.claim_id IS NULL AND r.approval_receipt_sha256 IS NULL AND r.provider_alias_observed_at IS NULL
-   AND i.source_evidence @> '{"schema":"reality-operational-provider-return-v1","investigation_only":true,"root_cause_verified":false,"replay_authorized":false,"execution_authorized":false,"installation_authorized":false,"production_changed":false,"original_job_completed":false,"activation_proven":false}'::jsonb
+   AND NOT(r.activation_dispatch ? 'recovery_qualification')
+   AND r.provider_alias_observed_at IS NULL
+   AND (
+    (r.claim_id IS NULL AND r.approval_receipt_sha256 IS NULL
+     AND r.activation_dispatch ? 'return_observation'
+     AND i.source_evidence @> '{"schema":"reality-operational-provider-return-v1","investigation_only":true,"root_cause_verified":false,"replay_authorized":false,"execution_authorized":false,"installation_authorized":false,"production_changed":false,"original_job_completed":false,"activation_proven":false}'::jsonb
+     AND i.source_evidence=((r.activation_dispatch->'return_observation')-'evidence_sha256'::text))
+    OR
+    (r.state='CLAIMED_ONCE' AND r.claim_id IS NOT NULL
+     AND r.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+     AND r.provider_alias_observed_deployment_id IS NULL
+     AND r.claimed_at<r.expires_at AND r.expires_at<pg_catalog.clock_timestamp()-interval '2 minutes'
+     AND NOT (r.activation_dispatch ? 'operational_supersession')
+     AND NOT coalesce(r.activation_authority ? 'rollback_claim_id',false)
+     AND r.activation_dispatch->>'authenticated_at' IS NOT NULL
+     AND (r.activation_dispatch->>'authenticated_at')::timestamptz<=r.claimed_at
+     AND i.source_evidence @> '{"schema":"reality-claimed-activation-continuity-gap-v1","blocker_code":"CLAIMED_ACTIVATION_TERMINAL_OBSERVATION_MISSING","next_governed_action":"RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY","provider_outcome_verified":false,"provider_nonexecution_verified":false,"investigation_only":true,"root_cause_verified":false,"replay_authorized":false,"execution_authorized":false,"installation_authorized":false,"production_changed":false,"original_job_completed":false,"activation_proven":false}'::jsonb
+     AND i.source_evidence=((r.activation_dispatch->'claimed_activation_gap_observation')-'receipt_sha256'::text)
+     AND i.source_evidence->>'claim_id'=r.claim_id::text
+     AND i.source_evidence->>'approval_receipt_sha256'=r.approval_receipt_sha256
+     AND i.source_evidence->>'target_deployment'=r.runtime_scope->>'target_deployment_id'
+     AND i.source_evidence->>'previous_release_sha'=r.previous_release_sha
+     AND i.source_evidence->>'continuity_root_id'=r.runtime_scope->>'continuity_root_id'
+     AND i.source_evidence->>'continuity_head_sha256'=r.runtime_scope->>'continuity_head_sha256'
+     AND i.source_evidence->'continuity_revision'=r.runtime_scope->'continuity_revision'
+     AND (i.source_evidence->>'claimed_at')::timestamptz=r.claimed_at
+     AND (i.source_evidence->>'expires_at')::timestamptz=r.expires_at
+     AND (i.source_evidence->>'database_started_at')::timestamptz>r.claimed_at
+     AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 v WHERE v.release_claim_id=r.claim_id)
+     AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+      WHERE newer.scheduled_alias=r.scheduled_alias AND newer.provider_alias_observed_at>r.claimed_at))
+   )
    AND i.source_evidence->>'owner_id'=r.owner_id::text AND i.source_evidence->>'shift_id'=r.shift_id::text
    AND i.source_evidence->>'original_work_id'=r.runtime_scope->>'original_work_id'
    AND i.source_evidence->>'source_ref'=r.runtime_scope->>'source_ref'
@@ -172,7 +201,7 @@ BEGIN
    AND i.source_evidence->>'proposal_fingerprint'=r.proposal_fingerprint
    AND i.source_evidence->>'release_sha'=r.release_sha
    AND i.source_evidence->>'network_request_id'=r.activation_dispatch->>'network_request_id'
-   AND i.source_evidence=((r.activation_dispatch->'return_observation')-'evidence_sha256'::text)
+
    AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
   ORDER BY r.expires_at LIMIT 50 FOR UPDATE OF r SKIP LOCKED
  LOOP
@@ -180,7 +209,7 @@ BEGIN
   -- Classify the existing immutable evidence, including legacy observations.
   -- Only bounded fixed codes leave this adapter; raw transport text and
   -- credentials never enter the qualifier, employee context or user projection.
-  kind:=CASE WHEN ev->>'blocker_code'='GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED' THEN 'AUTHENTICATION_REJECTED'
+  kind:=CASE WHEN ev->>'schema'='reality-claimed-activation-continuity-gap-v1' THEN 'CLAIMED_ACTIVATION_OUTCOME_UNKNOWN' WHEN ev->>'blocker_code'='GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED' THEN 'AUTHENTICATION_REJECTED'
     WHEN ev->>'failure_classification' IN ('AUTHENTICATION_REJECTED','ACCESS_DENIED','RATE_LIMITED','TRANSPORT_TIMEOUT','TRANSPORT_FAILURE','PROVIDER_UNAVAILABLE','PROVIDER_REQUEST_REJECTED')
      THEN ev->>'failure_classification' ELSE 'INDETERMINATE' END;
   action:=CASE kind WHEN 'AUTHENTICATION_REJECTED' THEN 'VERIFY_BOUND_PROVIDER_CREDENTIAL'
@@ -202,6 +231,11 @@ BEGIN
    'investigation_worker_required',false,'provider_effect_verified',false,
    'root_cause_verified',false,'replay_authorized',false,'execution_authorized',false,
    'installation_authorized',false,'production_changed',false,'original_job_completed',false);
+  IF kind='CLAIMED_ACTIVATION_OUTCOME_UNKNOWN' THEN
+   q:=q||pg_catalog.jsonb_build_object('claim_id',a.claim_id,'approval_receipt_sha256',a.approval_receipt_sha256,
+    'continuity_root_id',ev->>'continuity_root_id','continuity_head_sha256',ev->>'continuity_head_sha256','continuity_revision',ev->'continuity_revision',
+    'provider_nonexecution_verified',false,'new_activation_authorized',false,'historical_claim_preserved',true);
+  END IF;
   q:=q||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(q::text,'UTF8')),'hex'),'qualified_at',pg_catalog.clock_timestamp());
   UPDATE reality_internal.governed_worker_release_approvals_v1
    SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object('recovery_qualification',q)
