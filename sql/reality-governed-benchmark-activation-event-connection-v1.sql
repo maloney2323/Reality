@@ -545,7 +545,42 @@ BEGIN
   SELECT * INTO hret FROM net._http_response WHERE id=(marker->>'network_request_id')::bigint
    AND status_code IN (403,409,503) AND timed_out IS FALSE AND error_msg IS NULL
    AND created>=(marker->>'queued_at')::timestamptz AND created<=(marker->>'queued_at')::timestamptz+interval '2 minutes';
-  IF NOT FOUND THEN RETURN NULL;END IF;
+  IF NOT FOUND THEN
+   -- A missing unlogged transport return after a restart is an observed
+   -- continuity gap, not proof that the authenticated operation did not run.
+   -- Preserve the qualified frontier and exact evidence for reconciliation.
+   IF marker->>'authenticated_at' IS NOT NULL
+    AND marker->>'target_commit'~'^[a-f0-9]{40}$'
+    AND marker->>'target_deployment'~'^dpl_[A-Za-z0-9_-]{8,75}$'
+    AND marker->>'issued_at'~'^[0-9]{1,18}$'
+    AND extract(epoch FROM stamp)>(marker->>'issued_at')::bigint+120
+    AND pg_catalog.pg_postmaster_start_time()>(marker->>'authenticated_at')::timestamptz
+    AND marker->>'grant_receipt_sha256'=d->>'grant_receipt_sha256'
+    AND NOT EXISTS(SELECT 1 FROM net.http_request_queue q WHERE q.id=(marker->>'network_request_id')::bigint)
+    AND NOT EXISTS(SELECT 1 FROM net._http_response q WHERE q.id=(marker->>'network_request_id')::bigint AND q.created>=(marker->>'queued_at')::timestamptz)
+    AND NOT (marker ? 'restart_gap_observation') THEN
+    returned:=pg_catalog.jsonb_build_object(
+     'schema','reality-preparation-restart-gap-observation-v1',
+     'status','INTERRUPTED_IN_FLIGHT_OUTCOME_UNKNOWN',
+     'request_id',a.request_id,'owner_id',a.owner_id,'shift_id',a.shift_id,
+     'original_work_id',d->>'original_work_id','source_ref',d->>'source_ref',
+     'continuity_head_sha256',d->>'continuity_head_sha256','continuity_revision',d->'continuity_revision',
+     'qualified_frontier',d->>'status','grant_receipt_sha256',d->>'grant_receipt_sha256',
+     'investigation_receipt_sha256',marker->>'investigation_receipt_sha256',
+     'diagnostic_review_receipt_sha256',marker->>'diagnostic_review_receipt_sha256',
+     'network_request_id',marker->>'network_request_id','authenticated_at',marker->>'authenticated_at',
+     'target_commit',marker->>'target_commit','target_deployment',marker->>'target_deployment',
+     'database_started_at',pg_catalog.pg_postmaster_start_time(),'observed_at',stamp,
+     'next_governed_action','RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY',
+     'provider_outcome_verified',false,'execution_authorized',false,'installation_authorized',false,
+     'replay_authorized',false,'original_job_completed',false,'production_changed',false);
+    returned:=returned||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(returned::text,'UTF8')),'hex'));
+    UPDATE reality_internal.governed_worker_release_approvals_v1
+     SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object(marker_key,marker||pg_catalog.jsonb_build_object('restart_gap_observation',returned))
+     WHERE request_id=a.request_id AND activation_dispatch->marker_key=marker;
+   END IF;
+   RETURN NULL;
+  END IF;
   BEGIN b:=hret.content::jsonb; EXCEPTION WHEN invalid_text_representation THEN RETURN NULL;END;
   preauth_timeout:=coalesce(hret.status_code=503
    AND NOT (marker ? 'authenticated_at') AND NOT (marker ? 'target_commit') AND NOT (marker ? 'target_deployment')
