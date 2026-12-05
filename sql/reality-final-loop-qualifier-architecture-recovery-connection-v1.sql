@@ -3758,18 +3758,18 @@ BEGIN
   AND ev.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION') THEN
   diagnostic_scope:=reality_internal.read_signed_diagnostic_test_build_event_v1(p_shift_id,p_worker_run_id,p_release_sha);
   IF diagnostic_scope->>'maintenance_id' IS DISTINCT FROM p_maintenance_id::text THEN RETURN NULL;END IF;
-  IF NOT EXISTS(SELECT 1 FROM reality_internal.owner_internal_maintenance_jobs_v1 m
-   WHERE m.incident_id=p_maintenance_id AND m.owner_id::text=diagnostic_scope->>'owner_id'
-    AND m.origin_shift_id=p_shift_id AND m.maintenance_kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
-    AND m.source_ref=diagnostic_scope->>'source_ref' AND m.original_customer_work_id=diagnostic_scope->>'existing_original_work_id'
-    AND m.phase='BLOCKED_NEEDS_OWNER_AUTHORITY' AND m.original_job_completed=false AND m.production_changed=false
-    AND m.independent_frozen_test_receipt_sha256 IS NULL AND m.exact_install_approval_receipt_sha256 IS NULL
-    AND m.repaired_capability_receipt_sha256 IS NULL AND m.independent_failure_baseline_receipt_sha256 IS NULL
-    AND pg_catalog.jsonb_array_length(m.build_attempt_receipts)=0
-    AND ((m.recovery_state='READY_FOR_BUILD' AND m.frozen_test_build IS NULL AND m.claimed_shift_id IS NULL)
-      OR (m.recovery_state='CLAIM_ACTIVE' AND m.claimed_shift_id=p_shift_id
-       AND m.frozen_test_build->>'state'='CLAIMED' AND m.frozen_test_build->>'worker_run_id'=p_worker_run_id::text
-       AND m.frozen_test_build->'scope'=diagnostic_scope))) THEN RETURN NULL;END IF;
+  IF NOT EXISTS(SELECT 1 FROM reality_internal.owner_internal_maintenance_jobs_v1 candidate_job
+   WHERE candidate_job.incident_id=p_maintenance_id AND candidate_job.owner_id::text=diagnostic_scope->>'owner_id'
+    AND candidate_job.origin_shift_id=p_shift_id AND candidate_job.maintenance_kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
+    AND candidate_job.source_ref=diagnostic_scope->>'source_ref' AND candidate_job.original_customer_work_id=diagnostic_scope->>'existing_original_work_id'
+    AND candidate_job.phase='BLOCKED_NEEDS_OWNER_AUTHORITY' AND candidate_job.original_job_completed=false AND candidate_job.production_changed=false
+    AND candidate_job.independent_frozen_test_receipt_sha256 IS NULL AND candidate_job.exact_install_approval_receipt_sha256 IS NULL
+    AND candidate_job.repaired_capability_receipt_sha256 IS NULL AND candidate_job.independent_failure_baseline_receipt_sha256 IS NULL
+    AND pg_catalog.jsonb_array_length(candidate_job.build_attempt_receipts)=0
+    AND ((candidate_job.recovery_state='READY_FOR_BUILD' AND candidate_job.frozen_test_build IS NULL AND candidate_job.claimed_shift_id IS NULL)
+      OR (candidate_job.recovery_state='CLAIM_ACTIVE' AND candidate_job.claimed_shift_id=p_shift_id
+       AND candidate_job.frozen_test_build->>'state'='CLAIMED' AND candidate_job.frozen_test_build->>'worker_run_id'=p_worker_run_id::text
+       AND candidate_job.frozen_test_build->'scope'=diagnostic_scope))) THEN RETURN NULL;END IF;
   RETURN diagnostic_scope;
  END IF;
  SELECT sh.shift_id,sh.owner_id,w.source_scope INTO s
@@ -3784,9 +3784,9 @@ BEGIN
  AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
  AND pulse.last_worker_status='WAKE_RECEIVED'
  AND pulse.last_worker_seen_at>pg_catalog.clock_timestamp()-interval '3 minutes'
- AND EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 r
- WHERE r.run_id=p_worker_run_id AND r.status='STARTED' AND r.finished_at IS NULL
- AND r.started_at>pg_catalog.clock_timestamp()-interval '3 minutes');
+ AND EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 actual_run
+ WHERE actual_run.run_id=p_worker_run_id AND actual_run.status='STARTED' AND actual_run.finished_at IS NULL
+ AND actual_run.started_at>pg_catalog.clock_timestamp()-interval '3 minutes');
  IF NOT FOUND THEN RETURN NULL; END IF;
  SELECT * INTO m FROM reality_internal.owner_internal_maintenance_jobs_v1
  WHERE incident_id=p_maintenance_id AND owner_id=s.owner_id AND claimed_shift_id=p_shift_id
