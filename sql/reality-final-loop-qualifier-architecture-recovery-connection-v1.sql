@@ -3226,7 +3226,34 @@ RETURNS jsonb LANGUAGE sql SET search_path='' AS $diagnostic_test_scope$
   AND rel.runtime_scope->>'diagnostic_evidence_sha256'=i.evidence_sha256
   AND rel.runtime_scope->>'original_work_id'=r.original_work_id AND rel.runtime_scope->>'source_ref'=r.source_ref
  JOIN reality_internal.read_qualifier_architecture_recovery_demand_v1(p_shift_id) d
-  ON d.owner_id=r.owner_id AND d.shift_id=r.shift_id AND d.evidence_key=i.evidence_key
+  ON d.owner_id=r.owner_id AND d.shift_id=r.shift_id
+  AND (d.evidence_key=i.evidence_key OR (
+   -- A new qualifier snapshot can change its receipt after a completed
+   -- interruption review. Keep the original frozen evidence, and rebind
+   -- only against the same currently qualified source and durable handoff.
+   d.evidence_key=i.source_evidence->>'prior_qualified_demand_key'
+   AND i.source_evidence->>'blocker_code'='LEASE_EXPIRED_UNSETTLED'
+   AND NOT EXISTS(SELECT 1 FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(p_shift_id) exact_d
+     WHERE exact_d.owner_id=r.owner_id AND exact_d.shift_id=r.shift_id AND exact_d.evidence_key=i.evidence_key)
+   AND d.source_evidence->>'continuity_root_id'=i.source_evidence->>'continuity_root_id'
+   AND d.source_evidence->>'source_proof_sha256'=i.source_evidence->>'source_proof_sha256'
+   AND d.source_evidence->>'acceptance_contract_sha256'=i.source_evidence->>'acceptance_contract_sha256'
+   AND EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 old
+    WHERE old.event_id::text=i.source_evidence->'interrupted_operation_receipt'->>'event_id'
+     AND old.owner_id=r.owner_id AND old.shift_id=r.shift_id AND old.original_work_id=r.original_work_id
+     AND old.source_ref=r.source_ref AND old.continuity_head_sha256=ev.continuity_head_sha256
+     AND old.continuity_revision=ev.continuity_revision AND old.state='SHADOW_STALE'
+     AND old.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
+     AND old.predispatch_delivery_recovery_receipt @> pg_catalog.jsonb_build_object(
+      'schema','reality-interrupted-test-to-review-handoff-v1','prior_event_id',old.event_id,
+      'incident_id',i.incident_id,'investigation_receipt_sha256',r.investigation_receipt_sha256,
+      'investigation_worker_run_id',r.independent_verdict->>'investigation_worker_run_id',
+      'interruption_receipt_sha256',i.source_evidence->'interrupted_operation_receipt'->>'receipt_sha256',
+      'replay_authorized',false,'execution_authorized',false,'provider_outcome_verified',false,
+      'original_job_completed',false,'production_changed',false)
+     AND old.predispatch_delivery_recovery_receipt->>'receipt_sha256'='sha256:'||
+      pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((old.predispatch_delivery_recovery_receipt-'receipt_sha256')::text,'UTF8')),'hex'))
+  ))
   AND d.source_evidence->>'original_work_id'=r.original_work_id AND d.source_evidence->>'source_ref'=r.source_ref
   AND d.source_evidence->>'source_head_sha'=r.frozen_source_head_sha
   AND d.source_evidence->>'continuity_head_sha256'=ev.continuity_head_sha256
@@ -3240,6 +3267,19 @@ RETURNS jsonb LANGUAGE sql SET search_path='' AS $diagnostic_test_scope$
  WHERE current_user IN ('postgres','service_role') AND r.shift_id=p_shift_id
   AND (p_original_work_id IS NULL OR r.original_work_id=p_original_work_id)
   AND (p_review_receipt_sha256 IS NULL OR r.receipt_sha256=p_review_receipt_sha256)
+  -- A consumed test handoff is historical, never an eligible retry.
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 old
+   WHERE old.owner_id=r.owner_id AND old.shift_id=r.shift_id AND old.original_work_id=r.original_work_id
+    AND old.source_ref=r.source_ref AND old.continuity_head_sha256=ev.continuity_head_sha256
+    AND old.continuity_revision=ev.continuity_revision AND old.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
+    AND old.source_receipt_sha256=r.receipt_sha256 AND old.previous_receipt_sha256=r.investigation_receipt_sha256
+    AND old.state='SHADOW_STALE'
+    AND old.predispatch_delivery_recovery_receipt @> pg_catalog.jsonb_build_object(
+     'schema','reality-interrupted-test-to-review-handoff-v1','prior_event_id',old.event_id,
+     'replay_authorized',false,'execution_authorized',false,'provider_outcome_verified',false,
+     'original_job_completed',false,'production_changed',false)
+    AND old.predispatch_delivery_recovery_receipt->>'receipt_sha256'='sha256:'||
+     pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((old.predispatch_delivery_recovery_receipt-'receipt_sha256')::text,'UTF8')),'hex'))
   AND m.maintenance_kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED' AND m.original_customer_work_id=r.original_work_id
   AND m.phase IN ('BLOCKED_NEEDS_OWNER_AUTHORITY','OPEN_NEEDS_FROZEN_SOURCE_REPRODUCTION')
   AND m.independent_frozen_test_receipt_sha256 IS NULL AND m.exact_install_approval_receipt_sha256 IS NULL
@@ -3521,7 +3561,7 @@ GRANT EXECUTE ON FUNCTION reality_internal.read_diagnostic_test_release_scope_v1
 
 CREATE OR REPLACE FUNCTION reality_internal.stage_diagnostic_test_preparation_v1(p_release_claim uuid)
 RETURNS uuid LANGUAGE plpgsql SET search_path='' AS $test_stage$
-DECLARE d jsonb; ev uuid; m record; causal text;
+DECLARE d jsonb; ev uuid; m record; causal text; rebound boolean:=false;
 BEGIN
  IF current_user<>'postgres' THEN RETURN NULL;END IF;
  d:=reality_internal.read_diagnostic_test_release_scope_v1(p_release_claim);
@@ -3549,12 +3589,45 @@ BEGIN
  VALUES(m.origin_shift_id,m.owner_id,m.original_customer_work_id,m.source_ref,'VERIFIED_DIAGNOSTIC_TEST_PREPARATION',
   d->>'investigation_receipt_sha256',d->>'continuity_head_sha256',(d->>'continuity_revision')::bigint,
   'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',d->'unresolved_proof_gates','RECOVER','SUSPENDED') ON CONFLICT DO NOTHING;
+ -- The existing condition is a mutable subscription; its historical
+ -- delivery and signed interruption remain immutable. Move the frontier
+ -- only to the distinctly reviewed successor, never replay the old test.
+ UPDATE reality_internal.final_loop_resume_conditions_v1 c
+ SET subscribed_receipt_sha256=d->>'investigation_receipt_sha256'
+ WHERE c.owner_id=m.owner_id AND c.shift_id=m.origin_shift_id AND c.original_work_id=m.original_customer_work_id
+  AND c.source_ref=m.source_ref AND c.condition_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
+  AND c.continuity_head_sha256=d->>'continuity_head_sha256' AND c.continuity_revision=(d->>'continuity_revision')::bigint
+  AND c.next_qualified_action='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'
+  AND c.state='SUSPENDED' AND c.subscribed_receipt_sha256<>d->>'investigation_receipt_sha256'
+  AND EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 old
+   JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.incident_id=m.incident_id
+    AND i.owner_id=m.owner_id AND i.shift_id=m.origin_shift_id
+    AND i.source_evidence->'interrupted_operation_receipt'->>'event_id'=old.event_id::text
+   JOIN reality_internal.shift_continuity_independent_reviews_v1 ir ON ir.incident_id=i.incident_id
+    AND ir.receipt_sha256=d->>'review_receipt_sha256'
+    AND ir.investigation_receipt_sha256=d->>'investigation_receipt_sha256'
+    AND ir.owner_id=m.owner_id AND ir.shift_id=m.origin_shift_id
+   WHERE old.owner_id=c.owner_id AND old.shift_id=c.shift_id AND old.original_work_id=c.original_work_id
+    AND old.source_ref=c.source_ref AND old.continuity_head_sha256=c.continuity_head_sha256
+    AND old.continuity_revision=c.continuity_revision AND old.previous_receipt_sha256=c.subscribed_receipt_sha256
+    AND old.signal_kind=c.condition_kind AND old.state='SHADOW_STALE'
+    AND old.predispatch_delivery_recovery_receipt @> pg_catalog.jsonb_build_object(
+     'schema','reality-interrupted-test-to-review-handoff-v1','prior_event_id',old.event_id,
+     'incident_id',m.incident_id,'investigation_receipt_sha256',d->>'investigation_receipt_sha256',
+     'interruption_receipt_sha256',i.source_evidence->'interrupted_operation_receipt'->>'receipt_sha256',
+     'replay_authorized',false,'execution_authorized',false,'provider_outcome_verified',false,
+     'original_job_completed',false,'production_changed',false)
+    AND old.predispatch_delivery_recovery_receipt->>'receipt_sha256'='sha256:'||
+     pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((old.predispatch_delivery_recovery_receipt-'receipt_sha256')::text,'UTF8')),'hex'));
+ rebound:=FOUND;
  IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
   WHERE c.shift_id=m.origin_shift_id AND c.owner_id=m.owner_id AND c.original_work_id=m.original_customer_work_id
    AND c.source_ref=m.source_ref AND c.condition_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
    AND c.subscribed_receipt_sha256=d->>'investigation_receipt_sha256'
    AND c.continuity_head_sha256=d->>'continuity_head_sha256' AND c.continuity_revision=(d->>'continuity_revision')::bigint
-   AND c.next_qualified_action='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC' AND c.state='SUSPENDED') THEN RETURN NULL;END IF;
+   AND c.next_qualified_action='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC' AND c.state='SUSPENDED') THEN
+  IF rebound THEN RAISE EXCEPTION 'DIAGNOSTIC_TEST_SUCCESSOR_SUBSCRIPTION_UNVERIFIED';END IF;
+  RETURN NULL;END IF;
  causal:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
   m.origin_shift_id::text||'|'||m.original_customer_work_id||'|'||(d->>'continuity_head_sha256')||'|'||
   (d->>'continuity_revision')||'|'||(d->>'investigation_receipt_sha256')||'|'||(d->>'review_receipt_sha256'),'UTF8')),'hex');
@@ -3565,6 +3638,7 @@ BEGIN
   d->>'review_receipt_sha256',d->>'investigation_receipt_sha256',causal,d->>'continuity_head_sha256',
   (d->>'continuity_revision')::bigint,'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',p_release_claim)
  ON CONFLICT DO NOTHING RETURNING event_id INTO ev;
+ IF rebound AND ev IS NULL THEN RAISE EXCEPTION 'DIAGNOSTIC_TEST_SUCCESSOR_NOT_STAGED';END IF;
  RETURN ev;
 END $test_stage$;
 REVOKE ALL ON FUNCTION reality_internal.stage_diagnostic_test_preparation_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
