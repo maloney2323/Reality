@@ -99,6 +99,41 @@ DO $fixture$DECLARE old_marker jsonb; fresh jsonb; receipt jsonb; BEGIN
 END$fixture$;
 ROLLBACK;
 
+-- A claimed activation interrupted before its terminal observation is not
+-- eligible for replay. Return it exactly once to the existing incident ledger,
+-- including the original Continuity identity, even if pg_net reused the ID.
+BEGIN;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET
+ state='CLAIMED_ONCE',claim_id=fid(41),approval_receipt_sha256=h('8'),
+ claimed_at=pg_postmaster_start_time()-interval '7 minutes',
+ expires_at=pg_postmaster_start_time()-interval '6 minutes',
+ runtime_scope=runtime_scope||jsonb_build_object('continuity_head_sha256',h('7'),'continuity_root_id',fid(42),'continuity_revision',22),
+ activation_dispatch=activation_dispatch||jsonb_build_object(
+ 'network_request_id',99996,'queued_at',pg_postmaster_start_time()-interval '8 minutes',
+ 'authenticated_at',pg_postmaster_start_time()-interval '8 minutes')
+ WHERE request_id=fid(4);
+INSERT INTO net._http_response VALUES(99996,200,false,null,clock_timestamp(),'{"status":"UNRELATED_RECYCLED_ID"}');
+DO $fixture$DECLARE receipt jsonb; BEGIN
+ IF reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>1
+ THEN RAISE EXCEPTION 'CLAIMED_ACTIVATION_GAP_NOT_RETURNED';END IF;
+ SELECT activation_dispatch->'claimed_activation_gap_observation' INTO receipt
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
+ IF NOT coalesce(receipt @> jsonb_build_object('claim_id',fid(41),'original_work_id','work:'||repeat('c',32),
+  'continuity_root_id',fid(42),'continuity_head_sha256',h('7'),'continuity_revision',22,
+  'next_governed_action','RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY','provider_outcome_verified',false,
+  'provider_nonexecution_verified',false,'replay_authorized',false,'execution_authorized',false,
+  'installation_authorized',false,'original_job_completed',false),false)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1
+  WHERE evidence_sha256=receipt->>'receipt_sha256' AND source_evidence=receipt-'receipt_sha256')
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4)
+  AND state='CLAIMED_ONCE' AND claim_id=fid(41) AND approval_receipt_sha256=h('8')
+  AND provider_alias_observed_at IS NULL AND activation_dispatch->>'state'='QUEUED')
+ OR reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>0
+ OR (SELECT count(*) FROM public.fixture_network_calls)<>1
+ THEN RAISE EXCEPTION 'CLAIMED_ACTIVATION_GAP_LINEAGE_OR_FENCE_FAILED %',receipt;END IF;
+END$fixture$;
+ROLLBACK;
+
 INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,proposal_fingerprint)
 SELECT fid(6),owner_id,shift_id,'PREPARED',expires_at,capability_key,
  runtime_scope||jsonb_build_object('release_sha',repeat('b',40),'target_deployment_id','dpl_successor123',
