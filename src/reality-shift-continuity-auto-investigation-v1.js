@@ -251,6 +251,8 @@ export async function investigateOneSignedShiftContinuityIncident({
  // incident variant, never a fabricated suspension or provider receipt.
  const architectureBlocker=claim?.kind==='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'&&
   claim.source_evidence?.schema==='reality-qualifier-architecture-blocker-v1';
+ const interruptedArchitecture=architectureBlocker&&claim.source_evidence.blocker_code==='LEASE_EXPIRED_UNSETTLED';
+ const interruptedReceipt=interruptedArchitecture?claim.source_evidence.interrupted_operation_receipt:null;
  if(exactEventId!==null&&claim?.status==='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'&&
   (claim.kind!=='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'||claim.source_evidence?.event_id!==exactEventId||
    claim.source_evidence?.worker_run_id!==workerRunId||
@@ -295,7 +297,19 @@ export async function investigateOneSignedShiftContinuityIncident({
    !HASH.test(claim.source_evidence.acceptance_contract_sha256||'')||
    !/^[a-f0-9]{40}$/.test(claim.source_evidence.source_head_sha||'')||
    !/^[1-9][0-9]*$/.test(claim.source_evidence.continuity_revision||'')||
-   claim.source_evidence.blocker_code!=='QUALIFIER_SOURCE_LINEAGE_CONNECTION_UNVERIFIED'||
+   (!interruptedArchitecture&&claim.source_evidence.blocker_code!=='QUALIFIER_SOURCE_LINEAGE_CONNECTION_UNVERIFIED')||
+   (interruptedArchitecture&&(
+    !/^[a-f0-9]{64}$/.test(claim.source_evidence.prior_qualified_demand_key||'')||
+    !UUID.test(interruptedReceipt?.run_id||'')||interruptedReceipt.run_id===workerRunId||
+    !UUID.test(interruptedReceipt.event_id||'')||
+    !HASH.test(interruptedReceipt.receipt_sha256||'')||
+    !HASH.test(interruptedReceipt.release_receipt_sha256||'')||
+    !HASH.test(interruptedReceipt.event_causality_sha256||'')||
+    claim.source_evidence.worker_outcome!=='OUTCOME_UNKNOWN'||
+    claim.source_evidence.provider_outcome_verified!==false||
+    claim.source_evidence.provider_nonexecution_verified!==false||
+    claim.source_evidence.prior_attempt_cannot_commit!==false||
+    claim.source_evidence.new_attempt_authorized!==false))||
    claim.source_evidence.next_qualified_action!=='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'||
    claim.source_evidence.required_capability_review!=='REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD'||
    !Array.isArray(claim.source_evidence.unresolved_proof_gates)||
@@ -674,6 +688,8 @@ export async function investigateOneSignedShiftContinuityIncident({
       'a successful worker wake with the original review verdict. Distinguish absent '+
       'verdict from an actual rejection, propose a targeted diagnostic or frozen test, '+
       'and preserve the retry limit until a verified cause-specific repair. ' : '')+
+     (interruptedArchitecture?
+      ' The canonical diagnostic lease expired with an unknown prior worker outcome. Preserve the interrupted operation receipt, original identity, and prior demand. Investigate the signed worker lifecycle and independently reconcile possible effects before any new attempt. Lease expiry is not nonexecution or a fence against late commit. Do not replay or authorize a successor. ': '')+
      (guidedRecovery?
       ' A successful worker wake with the SAME unresolved gate is not job progress. '+
       'Independently classify the cause using the live owner Continuity preflight. '+
