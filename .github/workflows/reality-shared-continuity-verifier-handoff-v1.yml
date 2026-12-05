@@ -55,6 +55,8 @@ on:
       - 'test/reality-final-loop-parent-pre-model-reconciliation-v1.sql'
       - 'supabase/functions/reality-governed-pr-review-publisher-v1/index.ts'
       - 'sql/reality-continuity-terminal-readback-plan-v1.sql'
+      - 'sql/reality-governed-release-expired-unapproved-reconciliation-v1.sql'
+      - 'test/reality-governed-release-expired-unapproved-reconciliation-v1.sql'
       - 'sql/reality-maintenance-chat-operational-eligibility-v1.sql'
       - 'sql/reality-governed-chat-continuation-connection-v1.sql'
       - 'test/reality-governed-chat-continuation-connection-smoke-v1.sql'
@@ -116,6 +118,8 @@ on:
       - 'test/reality-final-loop-parent-pre-model-reconciliation-v1.sql'
       - 'supabase/functions/reality-governed-pr-review-publisher-v1/index.ts'
       - 'sql/reality-continuity-terminal-readback-plan-v1.sql'
+      - 'sql/reality-governed-release-expired-unapproved-reconciliation-v1.sql'
+      - 'test/reality-governed-release-expired-unapproved-reconciliation-v1.sql'
       - 'sql/reality-maintenance-chat-operational-eligibility-v1.sql'
       - 'sql/reality-governed-chat-continuation-connection-v1.sql'
       - 'test/reality-governed-chat-continuation-connection-smoke-v1.sql'
@@ -229,6 +233,7 @@ jobs:
           PGPASSWORD: recovery-smoke-only
           PGDATABASE: reality_recovery_smoke
         run: |
+          psql -v ON_ERROR_STOP=1 -f test/reality-governed-release-expired-unapproved-reconciliation-v1.sql
           node test/reality-final-loop-current-invocation-projection-v1.mjs
           createdb reality_child_receipt_smoke
           PGDATABASE=reality_child_receipt_smoke node test/reality-final-loop-independent-child-receipt-return-v1.mjs
