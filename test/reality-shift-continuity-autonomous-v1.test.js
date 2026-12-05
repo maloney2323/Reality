@@ -383,6 +383,21 @@ test('watchdog, worker and Chat use existing signed infrastructure and no new au
  assert.match(chat,/Discuss this stall in Chat/);
 });
 
+test('recurrence fingerprint remains stable across attempts and is not verified causal learning',async()=>{
+ const {projectInvestigationFailureRecurrence:project}=await import('../src/reality-shift-continuity-auto-investigation-v1.js');
+ const reason='MODEL_PROOF_UNAVAILABLE';
+ const first=project({...claim,investigation_attempt:2,failure_history:[{attempt:1,failure_reason:reason}]});
+ const second=project({...claim,investigation_attempt:3,failure_history:[{attempt:1,failure_reason:reason},{attempt:2,failure_reason:reason}]});
+ assert.equal(first.observed_failures[0].fingerprint_sha256,second.observed_failures[0].fingerprint_sha256);
+ assert.equal(second.observed_failures[0].observed_attempt_count,2);
+ assert.equal(second.repeated_failure_observed,true);
+ assert.equal(second.distinct_cause_specific_evidence_required_before_repeating_failed_action,true);
+ assert.equal(second.root_cause_verified,false);
+ assert.equal(second.execution_authorized,false);
+ assert.equal(second.new_attempt_authorized,false);
+ assert.notEqual(project({...claim,evidence_sha256:hash('f'),investigation_attempt:2,failure_history:[{attempt:1,failure_reason:reason}]}).observed_failures[0].fingerprint_sha256,first.observed_failures[0].fingerprint_sha256);
+ assert.equal(project({...claim,investigation_attempt:3,failure_history:[{attempt:2,failure_reason:reason}]}).status,'FAILURE_RECURRENCE_EVIDENCE_UNAVAILABLE');
+});
 test('a failed investigation is itself asked about on the next source-bound signed claim',async()=>{
  const retryClaim={...claim,
   investigation_attempt:2,previous_failure_reason:'MODEL_PROOF_UNAVAILABLE',
@@ -407,6 +422,8 @@ test('a failed investigation is itself asked about on the next source-bound sign
  assert.equal(actual.investigation_attempt,2);
  assert.equal(actual.previous_failure_reason,'MODEL_PROOF_UNAVAILABLE');
  assert.equal(actual.prior_failure_history[0].attempt,1);
+ assert.equal(actual.observed_failure_recurrence.observed_failures[0].failure_reason,'MODEL_PROOF_UNAVAILABLE');
+ assert.equal(actual.observed_failure_recurrence.root_cause_verified,false);
  assert.equal(actual.failed_job.phase,'BLOCKED_SOURCE_CHANGED');
  assert.equal(actual.failed_job.source_ref,retryClaim.failed_source_ref);
  assert.equal(actual.self_inquiry_questions.length,7);
