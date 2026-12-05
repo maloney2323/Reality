@@ -534,9 +534,9 @@ BEGIN
  marker:=a.activation_dispatch->marker_key;
  history:=coalesce(a.activation_dispatch->history_key,'[]'::jsonb);
  IF marker IS NOT NULL THEN
-  -- The restart receipt authorizes at most one distinct preparation; a
-  -- later failed return must remain accountable to that same fence.
-  IF marker ? 'restart_reconciliation_receipt_sha256' THEN RETURN NULL;END IF;
+  -- A consumed receipt is never reused. A later, independently observed
+  -- database restart may reconcile a distinct authenticated interruption
+  -- within the existing history limit and the same preparation-only scope.
   -- A terminal authentication timeout may be reconciled before a fresh
   -- preparation-only delivery if the locked marker proves no committed auth.
   IF marker->>'state'<>'QUEUED' OR coalesce(marker->>'network_request_id','')!~'^[1-9][0-9]{0,17}$'
@@ -588,8 +588,10 @@ BEGIN
    -- trigger fences late controller writes to the newly authenticated target.
    restart_receipt:=marker->'restart_gap_observation';
    IF marker_key<>'review_preparation' OR d->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
-    OR restart_receipt IS NULL OR marker ? 'restart_reconciliation_receipt_sha256'
-    OR EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(history) old WHERE old ? 'restart_gap_observation')
+    OR restart_receipt IS NULL
+    OR restart_receipt->>'receipt_sha256'=marker->>'restart_reconciliation_receipt_sha256'
+    OR EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(history) prior WHERE prior->'restart_gap_observation'->>'receipt_sha256'=restart_receipt->>'receipt_sha256' OR prior->>'restart_reconciliation_receipt_sha256'=restart_receipt->>'receipt_sha256')
+    OR (marker ? 'restart_reconciliation_receipt_sha256' AND NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(history) prior WHERE prior->'restart_gap_observation'->>'receipt_sha256'=marker->>'restart_reconciliation_receipt_sha256' AND prior->'return_observation'->>'status'='FRESH_PREPARATION_ONLY_FENCED' AND prior->'return_observation'->>'restart_receipt_sha256'=marker->>'restart_reconciliation_receipt_sha256'))
     OR NOT coalesce(restart_receipt @> pg_catalog.jsonb_build_object(
       'schema','reality-preparation-restart-gap-observation-v1','status','INTERRUPTED_IN_FLIGHT_OUTCOME_UNKNOWN',
       'request_id',a.request_id,'owner_id',a.owner_id,'shift_id',a.shift_id,
@@ -624,6 +626,9 @@ BEGIN
     'replay_authorized',false,'original_job_completed',false,'production_changed',false);
    returned:=returned||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(returned::text,'UTF8')),'hex'));
   ELSE
+  -- A recovered preparation can only advance again on new restart evidence,
+  -- not on a potentially reused transient HTTP identity.
+  IF marker ? 'restart_reconciliation_receipt_sha256' THEN RETURN NULL;END IF;
   BEGIN b:=hret.content::jsonb; EXCEPTION WHEN invalid_text_representation THEN RETURN NULL;END;
   preauth_timeout:=coalesce(hret.status_code=503
    AND NOT (marker ? 'authenticated_at') AND NOT (marker ? 'target_commit') AND NOT (marker ? 'target_deployment')
@@ -725,6 +730,10 @@ BEGIN
    OR marker->>'diagnostic_review_receipt_sha256' IS DISTINCT FROM d->>'diagnostic_review_receipt_sha256'
    OR (marker_key IN ('interruption_preparation','diagnostic_retry_preparation') AND (marker->>'preparation_kind' IS DISTINCT FROM d->>'preparation_kind' OR marker->>'diagnostic_incident_id' IS DISTINCT FROM d->>'diagnostic_incident_id' OR marker->>'diagnostic_evidence_sha256' IS DISTINCT FROM d->>'diagnostic_evidence_sha256'))
    OR marker->>'grant_receipt_sha256' IS DISTINCT FROM d->>'grant_receipt_sha256'
+   OR (marker_key='review_preparation' AND marker ? 'restart_reconciliation_receipt_sha256' AND EXISTS(
+    SELECT 1 FROM pg_catalog.jsonb_array_elements(coalesce(a.activation_dispatch->'review_preparation_history','[]'::jsonb)) prior
+    WHERE prior ? 'restart_gap_observation'
+     AND (prior->>'target_commit'=p_target_commit OR prior->>'target_deployment'=p_target_deployment)))
    OR (marker_key='diagnostic_retry_preparation' AND EXISTS(
     SELECT 1 FROM pg_catalog.jsonb_array_elements(coalesce(a.activation_dispatch->'diagnostic_retry_preparation_history','[]'::jsonb)) old
     WHERE old->'return_observation'->>'http_status'='403'
