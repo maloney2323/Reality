@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {classifySignedModelProviderFailure} from './reality-signed-maintenance-repair-model-candidate-v1.js';
 // Existing signed shift -> autonomously investigate a DUTY-BOUND, observed
 // stall -> preserve an independent-review upgrade proposal. This code cannot
@@ -20,6 +21,38 @@ const restricted=(status,other={})=>Object.freeze({
  self_repair_proven:false
 });
 const fail=reason=>{throw Error('SHIFT_CONTINUITY_'+reason)};
+
+ // A recurrence fingerprint describes observed failures, NOT their proven
+ // cause. Keep it bound to the existing signed incident and evidence digest;
+ // exclude lease IDs, timestamps and attempt number so recurrence is visible.
+ export function projectInvestigationFailureRecurrence(claim){
+  const attempt=claim?.investigation_attempt??1;
+  const history=claim?.failure_history??[];
+  const unavailable=()=>Object.freeze({status:'FAILURE_RECURRENCE_EVIDENCE_UNAVAILABLE',
+   root_cause_verified:false,execution_authorized:false,new_attempt_authorized:false});
+  if(!UUID.test(claim?.owner_id||'')||!UUID.test(claim?.shift_id||'')||
+   !UUID.test(claim?.incident_id||'')||!HASH.test(claim?.evidence_sha256||'')||
+   !Number.isInteger(attempt)||attempt<1||attempt>4||!Array.isArray(history)||
+   history.length!==attempt-1)return unavailable();
+  const reasons=new Map();
+  for(const [index,row] of history.entries()){
+   if(row?.attempt!==index+1||!(/^[A-Z][A-Z0-9_]{4,110}$/).test(row.failure_reason||''))
+    return unavailable();
+   reasons.set(row.failure_reason,(reasons.get(row.failure_reason)||0)+1);
+  }
+  const observed=[...reasons.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([reason,count])=>Object.freeze({
+   failure_reason:reason,observed_attempt_count:count,
+   fingerprint_sha256:'sha256:'+createHash('sha256').update(JSON.stringify([
+    'reality-investigation-failure-recurrence-v1',claim.owner_id,claim.shift_id,
+    claim.incident_id,claim.evidence_sha256,reason])).digest('hex')
+  }));
+  return Object.freeze({status:'SIGNED_INCIDENT_FAILURE_RECURRENCE_PROJECTED',
+   incident_id:claim.incident_id,evidence_sha256:claim.evidence_sha256,
+   observed_failures:Object.freeze(observed),repeated_failure_observed:observed.some(x=>x.observed_attempt_count>1),
+   distinct_cause_specific_evidence_required_before_repeating_failed_action:observed.some(x=>x.observed_attempt_count>1),
+   root_cause_verified:false,execution_authorized:false,new_attempt_authorized:false});
+ }
+
 // Operating objective, not a grant of authority or a fixed execution sequence.
 // Supplied to the existing source-bound investigator on each model call.
 export const CONTINUITY_AUTONOMOUS_RESOLUTION_OBJECTIVE=[
@@ -29,6 +62,7 @@ export const CONTINUITY_AUTONOMOUS_RESOLUTION_OBJECTIVE=[
  'Continuity preserves original intent, authority, history and next action. The Governed Qualifier, Categorizer, Decision Constitution, signed capability dispatcher, Final Loop Engine and independent verifier enforce their own gates. Your recommendation is intelligence, not proof or permission.',
  'If a capability appears missing, establish the specific gap and propose a bounded independently testable correction through existing governance. Do not assume a named capability is installed or permitted without current evidence.',
  'Do not request another owner approval for work already covered by verified current authority. Request exact owner intervention only when independently checked evidence establishes an uncovered authority requirement, exhausted authorized recovery scope, or a specific external input only the owner can provide. Missing authority evidence requires rechecking, not inventing authority.',
+ 'Use the observed failure recurrence fingerprints to distinguish repeated symptoms from a verified cause. For repeated failures, identify a distinct evidence-gathering or corrective approach rather than repeating the unchanged action. A fingerprint never establishes root cause or authority.',
  'For uncertain provider effects, investigate and reconcile without replay. Fencing and a successor require their own qualified authority and independent evidence. Respect recovery budgets, leases, scope and verification gates; do not endlessly repeat an unchanged failed action.',
  'If no safe permitted transition is available, preserve the original obligation and identify the exact independent evidence, event, or owner decision needed for resumption. Do not declare completion, conceal the blocker, or broaden authority.'
 ].join(' ');
@@ -716,6 +750,7 @@ export async function investigateOneSignedShiftContinuityIncident({
       ci_run_id:claim.remediation_ci_run_id}:null,
      previous_failure_reason:claim.previous_failure_reason||null,
      prior_failure_history:claim.failure_history||[],
+     observed_failure_recurrence:projectInvestigationFailureRecurrence(claim),
       text_contract:continuityTextContract(guidedRecovery).map(x=>({...x,
        preferred_min:Math.max(x.min,70),preferred_max:Math.min(x.max-20,500)})),
      failed_job:{job_id:claim.qualified_job_id||null,
