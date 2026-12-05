@@ -372,6 +372,8 @@ const diagnosticSelectEnd=canonicalClaim.indexOf('   FOR UPDATE OF e;',diagnosti
 assert.ok(diagnosticSelectStart>0&&diagnosticSelectEnd>diagnosticSelectStart);
 const diagnosticSelect=canonicalClaim.slice(diagnosticSelectStart,diagnosticSelectEnd)
  .replace('SELECT e.* INTO claimed_event','SELECT e.event_id INTO selected');
+const unclaimedRecovery=candidate.match(/CREATE OR REPLACE FUNCTION reality_internal\.read_unclaimed_diagnostic_delivery_recovery_v1\(p_release_claim uuid\)[\s\S]+?\$unclaimed_delivery\$;/)?.[0];
+assert.ok(unclaimedRecovery,'unclaimed diagnostic delivery reader missing');
 const retryChecks=`
 ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN governed_wake_nonce uuid, ADD COLUMN parent_continuation_stage text, ADD COLUMN ledger_return_condition_sha256 text;
 DO $test$ DECLARE old_id uuid; fresh uuid; source jsonb; digest text; proof jsonb; marker jsonb; returned jsonb; history jsonb; selected uuid;
@@ -427,11 +429,35 @@ DO $test$ DECLARE old_id uuid; fresh uuid; source jsonb; digest text; proof json
  UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_attempts=1,investigation_receipt_sha256=public.fhash('9');
  ${diagnosticSelect};
  IF selected IS NOT NULL THEN RAISE EXCEPTION 'ALREADY_RECORDED_INVESTIGATION_CLAIMABLE';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_receipt_sha256=NULL;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_queued_at=clock_timestamp()-interval '6 minutes' WHERE event_id=fresh;
+ INSERT INTO net._http_response(id,status_code,timed_out,error_msg,content,created)
+ VALUES(93,503,false,NULL,'{"ok":false,"error":"SHIFT_WORKER_PROVIDER_OR_DATABASE_UNVERIFIED","work_completed":false,"production_changed":false,"installation_authorized":false,"registered_capability_checkpoint":null}',clock_timestamp()-interval '5 minutes 59 seconds');
+ proof:=reality_internal.read_unclaimed_diagnostic_delivery_recovery_v1(public.fid(11));
+ IF proof IS NULL OR proof->>'event_id' IS DISTINCT FROM fresh::text OR proof->>'previous_network_request_id' IS DISTINCT FROM '93'
+ OR proof->>'previous_nonce' IS DISTINCT FROM p_nonce::text OR proof->>'investigation_attempts_preserved' IS DISTINCT FROM '1'
+ OR proof->>'canonical_claim_observed_absent' IS DISTINCT FROM 'true' OR proof->>'provider_nonexecution_verified' IS DISTINCT FROM 'false'
+ OR proof->>'replay_authorized' IS DISTINCT FROM 'false' OR proof->>'new_attempt_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'UNCLAIMED_DELIVERY_RECOVERY_NOT_QUALIFIED %',proof;END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_worker_run_id=public.fid(30) WHERE event_id=fresh;
+ IF reality_internal.read_unclaimed_diagnostic_delivery_recovery_v1(public.fid(11)) IS NOT NULL THEN RAISE EXCEPTION 'CLAIMED_DELIVERY_REPLAY';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_worker_run_id=NULL WHERE event_id=fresh;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_attempts=2;
+ IF reality_internal.read_unclaimed_diagnostic_delivery_recovery_v1(public.fid(11)) IS NOT NULL THEN RAISE EXCEPTION 'DRIFTED_ATTEMPT_REPLAY';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_attempts=1;
+ UPDATE net._http_response SET timed_out=true WHERE id=93;
+ IF reality_internal.read_unclaimed_diagnostic_delivery_recovery_v1(public.fid(11)) IS NOT NULL THEN RAISE EXCEPTION 'UNKNOWN_TRANSPORT_REPLAY';END IF;
+ UPDATE net._http_response SET timed_out=false WHERE id=93;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=NULL,lease_expires_at=clock_timestamp()+interval '1 minute';
+ IF reality_internal.read_unclaimed_diagnostic_delivery_recovery_v1(public.fid(11)) IS NOT NULL THEN RAISE EXCEPTION 'ACTIVE_LEASE_REDELIVERY';END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp(),lease_expires_at=clock_timestamp();
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_build_object('unclaimed_diagnostic_delivery_recovery',proof) WHERE claim_id=public.fid(11);
+ IF reality_internal.read_unclaimed_diagnostic_delivery_recovery_v1(public.fid(11)) IS NOT NULL THEN RAISE EXCEPTION 'UNBOUNDED_TRANSPORT_REDELIVERY';END IF;
 END $test$;
 ROLLBACK;
 SELECT 'FAILED_DIAGNOSTIC_RETRY_FIXTURE_PASSED';
 `;
-const retryResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:retryFixture+'\n'+failedRetryReader+'\n'+stage+'\n'+retryChecks,encoding:'utf8'});
+const retryResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:retryFixture+'\n'+failedRetryReader+'\n'+stage+'\n'+unclaimedRecovery+'\n'+retryChecks,encoding:'utf8'});
 if(retryResult.stdout)process.stdout.write(retryResult.stdout);
 if(retryResult.stderr)process.stderr.write(retryResult.stderr);
 assert.equal(retryResult.status,0,'ephemeral failed diagnostic retry fixture failed');
