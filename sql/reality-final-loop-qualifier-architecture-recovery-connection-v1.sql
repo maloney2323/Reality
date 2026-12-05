@@ -2427,8 +2427,21 @@ AS $function$
   AND ev.previous_receipt_sha256=i.source_evidence->>'qualifier_receipt_sha256'
   AND ev.state='SHADOW_OBSERVED' AND ev.observed_at>=i.investigated_at
  JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=ev.governed_wake_worker_run_id
-  AND run.status='COMPLETED' AND run.worker_stage='DIAGNOSTIC_INVESTIGATION_RESPONSE_PUBLICATION'
-  AND run.started_at<=i.investigated_at AND run.finished_at>=ev.observed_at
+  AND run.started_at<=i.investigated_at
+  AND (
+   (run.status='COMPLETED' AND run.worker_stage='DIAGNOSTIC_INVESTIGATION_RESPONSE_PUBLICATION'
+    AND run.finished_at>=ev.observed_at)
+   OR
+   -- The observed, digest-checked investigation is evidence for review only.
+   -- A released worker cannot invalidate it merely by missing its terminal acknowledgment.
+   (run.status='STARTED' AND run.finished_at IS NULL AND run.worker_stage='SHIFT_DB_BOUNDARY'
+    AND EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+      WHERE l.worker_key='preview-governed-employee-shift-worker'
+       AND l.released_at>=ev.observed_at AND l.lease_expires_at<=pg_catalog.statement_timestamp()
+       AND l.released_at<=pg_catalog.statement_timestamp())
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 newer
+      WHERE newer.started_at>run.started_at))
+  )
  JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=run.run_id
   AND wake.owner_id=i.owner_id AND wake.shift_id=i.shift_id AND wake.release_claim_id=ev.release_continuation_claim_id
   AND wake.operating_lane='NORMAL_SIGNED_SHIFT' AND wake.release_receipt_sha256~'^sha256:[a-f0-9]{64}$'
