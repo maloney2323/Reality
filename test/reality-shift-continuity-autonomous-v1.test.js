@@ -392,6 +392,42 @@ test('a model provider rate limit becomes a classified, bounded recovery receipt
  assert.equal(result.self_repair_proven,false);
  assert.equal(result.installation_authorized,false);
 });
+test('failed investigation handoff routes only verified bounded retry evidence and reconciles uncertainty',async()=>{
+ const date='2026-12-05T05:00:00Z';
+ const base={status:'CONTINUITY_INVESTIGATION_BLOCKED_NEEDS_PROOF',
+  investigation_attempts:2,automatic_reinvestigation_eligible:true,next_investigation_at:date,
+  execution_authorized:false,installation_authorized:false,production_changed:false};
+ for(const [response,attempt,action,recorded,next] of [
+  [base,2,'REINVESTIGATE_SAME_INCIDENT_AFTER_BOUNDED_COOLDOWN',true,date],
+  [null,2,'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',false,null],
+  [{...base,investigation_attempts:1},2,'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',false,null],
+  [{...base,execution_authorized:true},2,'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',false,null],
+  [{...base,next_investigation_at:'invalid'},2,'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',true,null],
+  [{...base,investigation_attempts:3},3,'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',true,null],
+  [{...base,investigation_attempts:3,automatic_reinvestigation_eligible:false,next_investigation_at:null},3,
+   'PRESERVE_ORIGINAL_AND_REQUEST_EXACT_EVIDENCE_OR_AUTHORITY',true,null]
+ ]){
+  const f=fixture({claimed:{...claim,investigation_attempt:attempt}});
+  const x=await investigateOneSignedShiftContinuityIncident({
+   db,env,shiftId:shift,call:async(database,method,args)=>{
+    const value=await f.call(database,method,args);
+    if(method==='reality_block_shift_continuity_investigation_v1'){
+     if(response===null)throw Error('ACKNOWLEDGEMENT_LOST');
+     return response;
+    }
+    return value;
+   },
+   invokeModel:()=>{throw Error('SHIFT_CONTINUITY_MODEL_RATE_LIMITED')},
+   fetchImpl:async()=>{throw Error('NO_PROVIDER')},rolesBuilder:()=>({roles})
+  });
+  assert.equal(x.next_action,action);
+  assert.equal(x.failure_receipt_recorded,recorded);
+  assert.equal(x.next_attempt_at,next);
+  assert.equal(x.execution_authorized,false);
+  assert.equal(x.original_job_created,false);
+  assert.equal(f.calls.length,2);
+ }
+});
 test('durable governed self-inquiry fences retries, preserves failures and never grants installation',()=>{
  const sql=readFileSync(new URL(
   '../supabase/migrations/20261117_shift_continuity_governed_self_inquiry_v2.sql',
