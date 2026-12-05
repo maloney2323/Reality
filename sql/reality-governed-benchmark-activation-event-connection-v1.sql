@@ -343,14 +343,13 @@ REVOKE ALL ON FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1()
 -- exact original are independently checked. No new authority is created.
 CREATE OR REPLACE FUNCTION reality_internal.read_benchmark_diagnostic_review_preparation_v1(p_request_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $review_prepare_read$
-DECLARE a record; w record; g jsonb; evidence jsonb; d jsonb;
+DECLARE a record; w record; g jsonb; evidence jsonb; d jsonb; interruption jsonb;
 BEGIN
  SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
  WHERE r.request_id=p_request_id AND r.state='CLAIMED_ONCE' AND r.claim_id IS NOT NULL
   AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
   AND r.provider_alias_observed_at IS NOT NULL
   AND r.runtime_scope @> '{"diagnostic_only":true,"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_database_project_ref":"hvkfreoagbrphwghjajw","child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
-  AND r.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
   AND r.runtime_scope->>'target_deployment_id'~'^dpl_[A-Za-z0-9_-]{8,75}$'
   AND r.release_sha~'^[a-f0-9]{40}$' AND r.release_ref~'^[A-Za-z0-9][A-Za-z0-9/_-]{3,145}$'
   AND r.runtime_scope->>'owner_id'=r.owner_id::text AND r.runtime_scope->>'shift_id'=r.shift_id::text
@@ -377,6 +376,46 @@ BEGIN
    WHERE c.request_id::text=g->>'consent_request_id' AND c.owner_id=a.owner_id AND c.shift_id=a.shift_id
     AND c.proposal_fingerprint=g->>'consent_proposal_fingerprint' AND a.prepared_at>=c.prepared_at)
   THEN RETURN NULL;END IF;
+
+ -- A fresh interruption is a new exact preparation demand, not a completed investigation.
+ d:=public.reality_read_qualifier_architecture_diagnostic_v1(a.shift_id);
+ IF coalesce(d @> pg_catalog.jsonb_build_object(
+  'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',a.owner_id,'shift_id',a.shift_id,
+  'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+  'continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256','continuity_revision',a.runtime_scope->'continuity_revision',
+  'diagnostic_only',true,'read_only',true,'execution_authorized',false,'installation_authorized',false,
+  'replay_authorized',false,'original_job_completed',false,'production_changed',false),false)
+ AND d->>'diagnostic_incident_id' IS DISTINCT FROM a.runtime_scope->>'diagnostic_incident_id'
+ AND d->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true' THEN
+  SELECT i.source_evidence->'interrupted_operation_receipt' INTO interruption
+  FROM reality_internal.owner_shift_continuity_incidents_v1 i
+  JOIN reality_internal.signed_worker_actual_runs_v1 run
+   ON run.run_id::text=i.source_evidence->'interrupted_operation_receipt'->>'run_id'
+   AND run.status='FAILED' AND run.finished_at IS NOT NULL
+   AND run.interrupted_evidence_failure_v1=i.source_evidence->'interrupted_operation_receipt'
+  JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=run.run_id
+   AND wake.owner_id=i.owner_id AND wake.shift_id=i.shift_id AND wake.release_claim_id=a.claim_id
+   AND wake.running_release_sha=a.release_sha AND wake.release_receipt_sha256=run.interrupted_evidence_failure_v1->>'release_receipt_sha256'
+  WHERE i.owner_id=a.owner_id AND i.shift_id=a.shift_id AND i.incident_id::text=d->>'diagnostic_incident_id'
+   AND i.phase='DETECTED' AND i.kind='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'
+   AND i.evidence_sha256=d->>'diagnostic_evidence_sha256'
+   AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
+   AND i.source_evidence @> '{"blocker_code":"LEASE_EXPIRED_UNSETTLED","investigation_only":true,"worker_outcome":"OUTCOME_UNKNOWN","provider_outcome_verified":false,"provider_nonexecution_verified":false,"replay_authorized":false,"execution_authorized":false,"installation_authorized":false,"original_job_completed":false,"production_changed":false}'::jsonb
+   AND i.source_evidence->>'original_work_id'=d->>'original_work_id' AND i.source_evidence->>'source_ref'=d->>'source_ref'
+   AND run.interrupted_evidence_failure_v1->>'release_claim_id'=a.claim_id::text
+   AND run.interrupted_evidence_failure_v1->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((run.interrupted_evidence_failure_v1-'receipt_sha256'::text)::text,'UTF8')),'hex');
+  IF interruption IS NOT NULL AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 p
+   WHERE p.owner_id=a.owner_id AND p.shift_id=a.shift_id AND p.scheduled_alias=a.scheduled_alias
+    AND p.capability_key=a.capability_key AND p.runtime_scope->>'diagnostic_incident_id'=d->>'diagnostic_incident_id'
+    AND p.runtime_scope->>'diagnostic_evidence_sha256'=d->>'diagnostic_evidence_sha256'
+    AND ((p.state='PREPARED' AND p.expires_at>clock_timestamp()) OR p.state='CLAIMED_ONCE')) THEN
+   RETURN d||pg_catalog.jsonb_build_object('prior_request_id',a.request_id,'prior_release_sha',a.release_sha,
+    'release_ref',a.release_ref,'preparation_kind','INTERRUPTED_DIAGNOSTIC_SUCCESSOR',
+    'interruption_receipt_sha256',interruption->>'receipt_sha256','grant_id',g->>'grant_id','grant_receipt_sha256',g->>'grant_receipt_sha256');
+  END IF;
+  RETURN NULL;
+ END IF;
+ IF a.runtime_scope->>'diagnostic_test_preparation_v1'='true' THEN RETURN NULL;END IF;
  IF a.runtime_scope->>'diagnostic_review_continuation_v1'='true' THEN
   IF pg_catalog.to_regprocedure('reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text)') IS NULL THEN RETURN NULL;END IF;
   evidence:=reality_internal.read_qualified_diagnostic_test_scope_v1(a.shift_id,a.runtime_scope->>'original_work_id',NULL);
@@ -440,7 +479,7 @@ GRANT EXECUTE ON FUNCTION reality_internal.read_benchmark_diagnostic_review_prep
 -- before the existing exact-packet trigger initiates activation.
 CREATE OR REPLACE FUNCTION reality_internal.notify_benchmark_diagnostic_review_preparation_v1(p_request_id uuid)
 RETURNS bigint LANGUAGE plpgsql SET search_path='' AS $review_prepare_notify$
-DECLARE a record; d jsonb; h text; tok text; bypass text; marker jsonb; history jsonb; hret record; b jsonb; stamp timestamptz:=clock_timestamp(); issued bigint; sig text; req bigint;
+DECLARE a record; d jsonb; h text; tok text; bypass text; marker jsonb; history jsonb; hret record; b jsonb; stamp timestamptz:=clock_timestamp(); issued bigint; sig text; req bigint; marker_key text; history_key text; evidence_key text; domain text;
 BEGIN
  IF current_user<>'postgres' THEN RETURN NULL;END IF;
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=p_request_id FOR UPDATE SKIP LOCKED;
@@ -457,14 +496,19 @@ BEGIN
   ('reality_final_loop_release_preparation_preview_host_v1','reality_final_loop_release_operator_token_v1','reality_riley_preview_vercel_bypass_20261107');
  IF coalesce(h,'')!~'^reality-git-[a-z0-9-]+-maloney2323-5310s-projects[.]vercel[.]app$'
   OR h=a.scheduled_alias OR coalesce(tok,'')!~'^[a-f0-9]{64}$' THEN RETURN NULL;END IF;
- marker:=a.activation_dispatch->'review_preparation';
- history:=coalesce(a.activation_dispatch->'review_preparation_history','[]'::jsonb);
+ marker_key:=CASE WHEN d->>'preparation_kind'='INTERRUPTED_DIAGNOSTIC_SUCCESSOR' THEN 'interruption_preparation' ELSE 'review_preparation' END;
+ evidence_key:=CASE WHEN marker_key='interruption_preparation' THEN 'interruption_receipt_sha256' ELSE 'investigation_receipt_sha256' END;
+ domain:=CASE WHEN marker_key='interruption_preparation' THEN 'reality:benchmark-interruption-preparation:v1' ELSE 'reality:benchmark-review-preparation:v1' END;
+ history_key:=marker_key||'_history';
+ marker:=a.activation_dispatch->marker_key;
+ history:=coalesce(a.activation_dispatch->history_key,'[]'::jsonb);
  IF marker IS NOT NULL THEN
   -- Retry only a distinct bounded, independently recorded pre-effect
   -- qualification refusal. An unknown or accepted preparation stays fenced.
   IF marker->>'state'<>'QUEUED' OR coalesce(marker->>'network_request_id','')!~'^[1-9][0-9]{0,17}$'
-   OR marker->>'investigation_receipt_sha256' IS DISTINCT FROM d->>'investigation_receipt_sha256'
+   OR marker->>evidence_key IS DISTINCT FROM d->>evidence_key
    OR marker->>'diagnostic_review_receipt_sha256' IS DISTINCT FROM d->>'diagnostic_review_receipt_sha256'
+   OR (marker_key='interruption_preparation' AND (marker->>'diagnostic_incident_id' IS DISTINCT FROM d->>'diagnostic_incident_id' OR marker->>'diagnostic_evidence_sha256' IS DISTINCT FROM d->>'diagnostic_evidence_sha256'))
    OR marker->>'authenticated_at' IS NULL OR (marker->>'queued_at')::timestamptz>stamp-interval '5 minutes'
    OR pg_catalog.jsonb_typeof(history)<>'array' OR pg_catalog.jsonb_array_length(history)>=2 THEN RETURN NULL;END IF;
   SELECT * INTO hret FROM net._http_response WHERE id=(marker->>'network_request_id')::bigint
@@ -480,14 +524,14 @@ BEGIN
     'qualification_status',b->>'qualification_status','release_switch_attempted',false,'execution_authorized',false)));
  END IF;
  issued:=floor(extract(epoch FROM stamp))::bigint;
- sig:=pg_catalog.encode(extensions.hmac(pg_catalog.convert_to(pg_catalog.concat_ws('|','reality:benchmark-review-preparation:v1',
+ sig:=pg_catalog.encode(extensions.hmac(pg_catalog.convert_to(pg_catalog.concat_ws('|',domain,
   'PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR',a.request_id::text,a.proposal_fingerprint,a.release_ref,h,
-  d->>'investigation_receipt_sha256',d->>'diagnostic_review_receipt_sha256',issued::text),'UTF8'),pg_catalog.convert_to(tok,'UTF8'),'sha256'),'hex');
+  d->>evidence_key,d->>'diagnostic_review_receipt_sha256',CASE WHEN marker_key='interruption_preparation' THEN d->>'diagnostic_incident_id' END,CASE WHEN marker_key='interruption_preparation' THEN d->>'diagnostic_evidence_sha256' END,issued::text),'UTF8'),pg_catalog.convert_to(tok,'UTF8'),'sha256'),'hex');
  marker:=pg_catalog.jsonb_build_object('state','CLAIMED_FOR_QUEUE','issued_at',issued,'controller_host',h,'release_ref',a.release_ref,
-  'investigation_receipt_sha256',d->>'investigation_receipt_sha256','diagnostic_review_receipt_sha256',d->>'diagnostic_review_receipt_sha256','grant_receipt_sha256',d->>'grant_receipt_sha256',
-  'execution_authorized',false,'production_changed',false);
+  evidence_key,d->>evidence_key,'diagnostic_review_receipt_sha256',d->>'diagnostic_review_receipt_sha256','grant_receipt_sha256',d->>'grant_receipt_sha256',
+  'execution_authorized',false,'production_changed',false)||CASE WHEN marker_key='interruption_preparation' THEN pg_catalog.jsonb_build_object('preparation_kind',d->>'preparation_kind','diagnostic_incident_id',d->>'diagnostic_incident_id','diagnostic_evidence_sha256',d->>'diagnostic_evidence_sha256') ELSE '{}'::jsonb END;
  UPDATE reality_internal.governed_worker_release_approvals_v1
- SET activation_dispatch=coalesce(activation_dispatch,'{}'::jsonb)||pg_catalog.jsonb_build_object('review_preparation',marker,'review_preparation_history',history)
+ SET activation_dispatch=coalesce(activation_dispatch,'{}'::jsonb)||pg_catalog.jsonb_build_object(marker_key,marker,history_key,history)
  WHERE request_id=a.request_id;
  BEGIN
   req:=net.http_post(url:='https://'||h||'/api/reality/governed-worker-release-control-plane',
@@ -499,7 +543,7 @@ BEGIN
   IF req IS NULL OR req<1 THEN RAISE EXCEPTION 'REVIEW_PREPARATION_QUEUE_UNVERIFIED';END IF;
   marker:=marker||pg_catalog.jsonb_build_object('state','QUEUED','network_request_id',req,'queued_at',clock_timestamp());
  EXCEPTION WHEN OTHERS THEN marker:=marker||pg_catalog.jsonb_build_object('state','QUEUE_OUTCOME_UNVERIFIED_NO_REPLAY');req:=NULL;END;
- UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object('review_preparation',marker)
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object(marker_key,marker)
  WHERE request_id=a.request_id;
  RETURN req;
 END $review_prepare_notify$;
@@ -507,7 +551,7 @@ REVOKE ALL ON FUNCTION reality_internal.notify_benchmark_diagnostic_review_prepa
 
 CREATE OR REPLACE FUNCTION public.reality_authenticate_benchmark_release_transport_v1(p_request_id uuid,p_proposal_fingerprint text,p_intent text,p_issued_at bigint,p_signature text,p_target_commit text,p_target_deployment text)
 RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $authenticate_transport$
-DECLARE a record; marker jsonb; is_recovery boolean; msg text; d jsonb;
+DECLARE a record; marker jsonb; is_recovery boolean; msg text; d jsonb; marker_key text; evidence_key text; domain text;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'RELEASE_TRANSPORT_SERVICE_ONLY';END IF;
  IF p_intent NOT IN ('SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR')
@@ -524,23 +568,27 @@ BEGIN
   IF NOT FOUND OR a.release_sha=p_target_commit OR a.runtime_scope->>'target_deployment_id'=p_target_deployment
    THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
   d:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(a.request_id);
-  marker:=a.activation_dispatch->'review_preparation';
+  marker_key:=CASE WHEN d->>'preparation_kind'='INTERRUPTED_DIAGNOSTIC_SUCCESSOR' THEN 'interruption_preparation' ELSE 'review_preparation' END;
+ evidence_key:=CASE WHEN marker_key='interruption_preparation' THEN 'interruption_receipt_sha256' ELSE 'investigation_receipt_sha256' END;
+ domain:=CASE WHEN marker_key='interruption_preparation' THEN 'reality:benchmark-interruption-preparation:v1' ELSE 'reality:benchmark-review-preparation:v1' END;
+  marker:=a.activation_dispatch->marker_key;
   IF d IS NULL OR marker->>'state' IS DISTINCT FROM 'QUEUED' OR marker ? 'authenticated_at'
    OR marker->>'issued_at' IS DISTINCT FROM p_issued_at::text OR marker->>'release_ref' IS DISTINCT FROM a.release_ref
    OR coalesce(marker->>'controller_host','')!~'^reality-git-[a-z0-9-]+-maloney2323-5310s-projects[.]vercel[.]app$'
-   OR marker->>'investigation_receipt_sha256' IS DISTINCT FROM d->>'investigation_receipt_sha256'
+   OR marker->>evidence_key IS DISTINCT FROM d->>evidence_key
    OR marker->>'diagnostic_review_receipt_sha256' IS DISTINCT FROM d->>'diagnostic_review_receipt_sha256'
+   OR (marker_key='interruption_preparation' AND (marker->>'diagnostic_incident_id' IS DISTINCT FROM d->>'diagnostic_incident_id' OR marker->>'diagnostic_evidence_sha256' IS DISTINCT FROM d->>'diagnostic_evidence_sha256'))
    OR marker->>'grant_receipt_sha256' IS DISTINCT FROM d->>'grant_receipt_sha256'
    THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
-  msg:=pg_catalog.concat_ws('|','reality:benchmark-review-preparation:v1',p_intent,a.request_id::text,a.proposal_fingerprint,
-   a.release_ref,marker->>'controller_host',d->>'investigation_receipt_sha256',d->>'diagnostic_review_receipt_sha256',p_issued_at::text);
+  msg:=pg_catalog.concat_ws('|',domain,p_intent,a.request_id::text,a.proposal_fingerprint,
+   a.release_ref,marker->>'controller_host',d->>evidence_key,d->>'diagnostic_review_receipt_sha256',CASE WHEN marker_key='interruption_preparation' THEN d->>'diagnostic_incident_id' END,CASE WHEN marker_key='interruption_preparation' THEN d->>'diagnostic_evidence_sha256' END,p_issued_at::text);
   IF NOT reality_internal.verify_benchmark_release_transport_v1(msg,p_signature) THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
   marker:=marker||pg_catalog.jsonb_build_object('authenticated_at',clock_timestamp(),'target_commit',p_target_commit,'target_deployment',p_target_deployment);
-  UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object('review_preparation',marker) WHERE request_id=a.request_id;
+  UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object(marker_key,marker) WHERE request_id=a.request_id;
   RETURN pg_catalog.jsonb_build_object('status','EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED','request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,
    'owner_id',a.owner_id,'shift_id',a.shift_id,'source_ref',d->>'source_ref','original_work_id',d->>'original_work_id',
    'target_commit',p_target_commit,'target_deployment',p_target_deployment,'target_release_ref',a.release_ref,'intent',p_intent,
-   'investigation_receipt_sha256',d->>'investigation_receipt_sha256','diagnostic_review_receipt_sha256',d->>'diagnostic_review_receipt_sha256','preparation_only',true,'execution_authorized',false,'production_changed',false);
+   evidence_key,d->>evidence_key,'diagnostic_review_receipt_sha256',d->>'diagnostic_review_receipt_sha256','preparation_only',true,'execution_authorized',false,'production_changed',false)||CASE WHEN marker_key='interruption_preparation' THEN pg_catalog.jsonb_build_object('preparation_kind',d->>'preparation_kind','diagnostic_incident_id',d->>'diagnostic_incident_id','diagnostic_evidence_sha256',d->>'diagnostic_evidence_sha256') ELSE '{}'::jsonb END;
  END IF;
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
  WHERE request_id=p_request_id AND proposal_fingerprint=p_proposal_fingerprint
