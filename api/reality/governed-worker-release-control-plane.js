@@ -282,6 +282,8 @@ export default async function handler(req,res){
       scope.diagnostic_review_continuation_v1!==true||!scope.activation_artifact||
       (scope.diagnostic_review_receipt_sha256??null)!==(transportAuth.diagnostic_review_receipt_sha256??null)||
       (scope.diagnostic_test_preparation_v1===true)!==Boolean(transportAuth.diagnostic_review_receipt_sha256)||
+      (transportAuth.preparation_kind==='INTERRUPTED_DIAGNOSTIC_SUCCESSOR'&&
+       (scope.diagnostic_incident_id!==transportAuth.diagnostic_incident_id||scope.diagnostic_evidence_sha256!==transportAuth.diagnostic_evidence_sha256))||
       scope.original_work_id!==transportAuth.original_work_id||scope.source_ref!==transportAuth.source_ref||
       scope.release_ref!==transportAuth.target_release_ref||scope.release_sha!==transportAuth.target_commit||
       scope.target_deployment_id!==transportAuth.target_deployment)
