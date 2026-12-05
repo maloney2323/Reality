@@ -31,11 +31,13 @@ const schedule={status:'GOVERNED_RELEASE_CRON_SCHEDULE_READ_ONLY',
  method:'POST',endpoint_path:'/api/reality/governed-employee-shift-worker',
  schedule:'*/5 * * * *',credential_values_exposed:false};
 function fixture({config={},cron=schedule,wrongProject=false,
- wrongSha=false,failWrite=false,approvalRead=null}={}){
+ wrongSha=false,failWrite=false,approvalRead=null,transportAuth=null}={}){
  const calls=[];
  const fetchImpl=async(address,options)=>{
   const url=String(address),method=options.method;
   calls.push({url,method,body:options.body});
+  if(url.includes('/rest/v1/rpc/reality_authenticate_benchmark_release_transport_v1'))
+   return {ok:true,json:async()=>transportAuth};
   if(url.includes('/rest/v1/rpc/reality_read_governed_worker_release_schedule_v1'))
    return {ok:true,json:async()=>cron};
   if(url.includes('/rest/v1/rpc/reality_read_governed_signed_worker_release_approval_v1'))
@@ -478,4 +480,32 @@ test('integrated provider recovery contract fails closed across every missing or
  const s=readFileSync(new URL('../src/reality-governed-signed-worker-control-plane-adapters-v1.js',import.meta.url),'utf8');
  const list=s.slice(s.indexOf('const readRpcs='),s.indexOf('if(inspectionOnly===true&&!readRpcs.includes(name))'));
  assert.match(list,/reality_read_qualifier_architecture_diagnostic_v1/);
+});
+
+test('authenticated failed diagnostic retry enters only the exact preparation transport',async()=>{
+ const owner='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',shift='bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+ const request='cccccccc-cccc-4ccc-cccc-cccccccccccc',incident='dddddddd-dddd-4ddd-dddd-dddddddddddd';
+ const digest='sha256:'+'a'.repeat(64);
+ const config={REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:project,
+  REALITY_SIGNED_WORKER_RELEASE_OWNER_ID:owner,REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID:shift,
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'};
+ const message={request_id:request,proposal_fingerprint:digest,intent:'PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR',
+  issued_at:Math.floor(Date.now()/1000),signature:'b'.repeat(64)};
+ const auth={status:'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED',request_id:request,
+  proposal_fingerprint:digest,owner_id:owner,shift_id:shift,target_commit:sha,target_deployment:deploymentId,
+  target_release_ref:branch,intent:message.intent,preparation_only:true,execution_authorized:false,production_changed:false,
+  preparation_kind:'FAILED_DIAGNOSTIC_INVESTIGATION_RETRY',diagnostic_incident_id:incident,
+  diagnostic_evidence_sha256:digest,retry_receipt_sha256:digest,diagnostic_review_receipt_sha256:null};
+ const good=fixture({config,transportAuth:auth});
+ assert.equal((await good.adapter.authenticateBenchmarkTransport(message)).retry_receipt_sha256,digest);
+ assert.equal(good.calls.length,1);
+ for(const patch of [{retry_receipt_sha256:null},{diagnostic_incident_id:'wrong'},
+  {diagnostic_evidence_sha256:null},{investigation_receipt_sha256:digest},
+  {diagnostic_review_receipt_sha256:digest},{interruption_receipt_sha256:digest},
+  {preparation_only:false},{execution_authorized:true},{target_commit:oldSha}]){
+  const bad=fixture({config,transportAuth:{...auth,...patch}});
+  assert.equal(await bad.adapter.authenticateBenchmarkTransport(message),null);
+  assert.equal(bad.calls.length,1);
+ }
 });
