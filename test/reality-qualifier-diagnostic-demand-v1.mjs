@@ -363,8 +363,19 @@ UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_
  previous_release_sha=repeat('a',40),previous_release_ref='fix/example',
  runtime_scope=runtime_scope||jsonb_build_object('target_deployment_id','dpl_new123','rollback_previous_deployment_id','dpl_old123') WHERE claim_id=public.fid(11);
 `;
+// Exercise the actual canonical claim SELECT (not a rewritten approximation)
+// against the durable predecessor staged by the real retry writer. The
+// surrounding service/lease boundary is tested by the existing wake fixture.
+const canonicalClaim=candidate.slice(candidate.indexOf('CREATE OR REPLACE FUNCTION public.reality_claim_canonical_governed_wake_v1('));
+const diagnosticSelectStart=canonicalClaim.indexOf('  SELECT e.* INTO claimed_event FROM reality_internal.final_loop_resume_events_v1 e');
+const diagnosticSelectEnd=canonicalClaim.indexOf('   FOR UPDATE OF e;',diagnosticSelectStart);
+assert.ok(diagnosticSelectStart>0&&diagnosticSelectEnd>diagnosticSelectStart);
+const diagnosticSelect=canonicalClaim.slice(diagnosticSelectStart,diagnosticSelectEnd)
+ .replace('SELECT e.* INTO claimed_event','SELECT e.event_id INTO selected');
 const retryChecks=`
-DO $test$ DECLARE old_id uuid; fresh uuid; source jsonb; digest text; proof jsonb; marker jsonb; returned jsonb; history jsonb; BEGIN
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN governed_wake_nonce uuid, ADD COLUMN parent_continuation_stage text, ADD COLUMN ledger_return_condition_sha256 text;
+DO $test$ DECLARE old_id uuid; fresh uuid; source jsonb; digest text; proof jsonb; marker jsonb; returned jsonb; history jsonb; selected uuid;
+ p_owner_id uuid:=public.fid(1); p_shift_id uuid:=public.fid(2); p_event_id uuid; p_nonce uuid:=public.fid(94); p_release_sha text:=repeat('b',40); BEGIN
  source:=jsonb_build_object('schema','reality-qualifier-architecture-blocker-v1','owner_id',public.fid(1),'shift_id',public.fid(2),
  'original_work_id','work:'||repeat('e',32),'source_ref','https://github.com/example/repo/pull/1','continuity_head_sha256',public.fhash('b'),
  'continuity_revision',2,'qualifier_receipt_sha256',public.fhash('a'),'investigation_only',true,'execution_authorized',false,
@@ -406,6 +417,16 @@ DO $test$ DECLARE old_id uuid; fresh uuid; source jsonb; digest text; proof json
  OR (SELECT investigation_failure_history FROM reality_internal.owner_shift_continuity_incidents_v1) IS DISTINCT FROM history
  OR reality_internal.stage_qualifier_diagnostic_event_v1(public.fid(11)) IS DISTINCT FROM fresh
  THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_RETRY_NOT_PRESERVED %',returned;END IF;
+ p_event_id:=fresh;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_nonce=p_nonce,governed_wake_request_id=93,governed_wake_queued_at=clock_timestamp() WHERE event_id=fresh;
+ ${diagnosticSelect};
+ IF selected IS DISTINCT FROM fresh THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_SUCCESSOR_NOT_CLAIMABLE';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_attempts=3;
+ ${diagnosticSelect};
+ IF selected IS NOT NULL THEN RAISE EXCEPTION 'EXHAUSTED_RETRY_CLAIMABLE';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET investigation_attempts=1,investigation_receipt_sha256=public.fhash('9');
+ ${diagnosticSelect};
+ IF selected IS NOT NULL THEN RAISE EXCEPTION 'ALREADY_RECORDED_INVESTIGATION_CLAIMABLE';END IF;
 END $test$;
 ROLLBACK;
 SELECT 'FAILED_DIAGNOSTIC_RETRY_FIXTURE_PASSED';
