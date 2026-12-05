@@ -1482,7 +1482,32 @@ BEGIN
       AND p.predispatch_delivery_recovery_receipt->>'previous_release_claim_id'=p.release_continuation_claim_id::text
       AND p.predispatch_delivery_recovery_receipt->>'successor_release_claim_id'=e.release_continuation_claim_id::text
       AND p.predispatch_delivery_recovery_receipt->>'successor_release_sha'=a.release_sha
-      AND p.predispatch_delivery_recovery_receipt @> '{"investigation_claim_observed_absent":true,"new_owner_authority":false,"replay_authorized":false,"execution_authorized":false,"original_job_completed":false}'::jsonb
+      AND p.predispatch_delivery_recovery_receipt @> '{"new_owner_authority":false,"replay_authorized":false,"execution_authorized":false,"original_job_completed":false}'::jsonb
+      AND (p.predispatch_delivery_recovery_receipt->>'investigation_claim_observed_absent'='true'
+       OR (p.predispatch_delivery_recovery_receipt @> '{"schema":"reality-diagnostic-failed-investigation-recovery-v1","delivery_classification":"FAILED_DIAGNOSTIC_INVESTIGATION_RETRY","investigation_claim_observed_absent":false,"previous_attempt_count_preserved":true,"diagnostic_only":true,"provider_outcome_verified":false,"provider_nonexecution_verified":false,"new_attempt_authorized":false}'::jsonb
+        AND EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i
+         JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=p.governed_wake_worker_run_id
+          AND run.status='FAILED' AND run.finished_at IS NOT NULL AND run.worker_stage='EXACT_QUALIFIER_DIAGNOSTIC_INVESTIGATION'
+         CROSS JOIN LATERAL (SELECT p.predispatch_delivery_recovery_receipt->'failed_investigation_retry_receipt' AS proof) r
+         WHERE i.owner_id=e.owner_id AND i.shift_id=e.shift_id AND i.incident_id::text=a.runtime_scope->>'diagnostic_incident_id'
+          AND i.evidence_sha256=e.source_receipt_sha256 AND i.phase='BLOCKED_NEEDS_EVIDENCE'
+          AND i.investigation_attempts BETWEEN 1 AND 2 AND i.investigation_receipt_sha256 IS NULL
+          AND i.next_investigation_at<=pg_catalog.clock_timestamp()
+          AND i.investigation_failure_history->-1=r.proof->'last_investigation_failure'
+          AND r.proof @> pg_catalog.jsonb_build_object(
+           'schema','reality-failed-qualifier-diagnostic-retry-v1','owner_id',e.owner_id,'shift_id',e.shift_id,
+           'original_work_id',e.original_work_id,'source_ref',e.source_ref,'continuity_head_sha256',e.continuity_head_sha256,
+           'continuity_revision',e.continuity_revision,'diagnostic_incident_id',i.incident_id,'diagnostic_evidence_sha256',i.evidence_sha256,
+           'failed_event_id',p.event_id,'failed_worker_run_id',run.run_id,'failed_release_claim_id',p.release_continuation_claim_id,
+           'failed_event_causality_sha256',p.event_causality_sha256,'attempts_used',i.investigation_attempts,
+           'remaining_investigation_attempts',3-i.investigation_attempts,'diagnostic_only',true,'investigation_claim_observed_absent',false,
+           'investigation_receipt_absent',true,'provider_outcome_verified',false,'provider_nonexecution_verified',false,
+           'new_attempt_authorized',false,'replay_authorized',false,'execution_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false)
+          AND r.proof->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((r.proof-'receipt_sha256')::text,'UTF8')),'hex')
+          AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_transition_receipts_v1 t WHERE t.worker_run_id=run.run_id)
+          AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_child_review_work_v1 c
+           WHERE c.claimant_worker_run_id=run.run_id OR c.canonical_verify_invocation_run_id=run.run_id OR c.independent_verifier_run_id=run.run_id)
+        )))
       AND p.predispatch_delivery_recovery_receipt->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((p.predispatch_delivery_recovery_receipt-'receipt_sha256')::text,'UTF8')),'hex')
       AND e.event_causality_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
       e.shift_id::text||'|'||e.original_work_id||'|'||e.continuity_head_sha256||'|'||e.continuity_revision::text||'|'||
