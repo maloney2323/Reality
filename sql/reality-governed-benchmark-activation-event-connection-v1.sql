@@ -1076,7 +1076,38 @@ BEGIN
  OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i
  WHERE i.owner_id=a.owner_id AND i.shift_id=a.shift_id AND i.incident_id::text=a.runtime_scope->>'diagnostic_incident_id'
  AND i.evidence_sha256=a.runtime_scope->>'diagnostic_evidence_sha256'
- AND (i.phase='DETECTED' OR (i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+ AND (i.phase='DETECTED' OR (i.phase='BLOCKED_NEEDS_EVIDENCE'
+  AND a.runtime_scope->>'diagnostic_review_continuation_v1'='true'
+  AND a.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
+  AND a.runtime_scope->>'diagnostic_review_receipt_sha256' IS NULL
+  AND pg_catalog.to_regprocedure('reality_internal.read_failed_qualifier_diagnostic_retry_v1(uuid)') IS NOT NULL
+  AND EXISTS(
+   SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 prior
+   CROSS JOIN LATERAL (SELECT reality_internal.read_failed_qualifier_diagnostic_retry_v1(prior.claim_id) AS proof) p
+   WHERE prior.owner_id=a.owner_id AND prior.shift_id=a.shift_id AND prior.scheduled_alias=a.scheduled_alias
+    AND prior.state='CLAIMED_ONCE' AND prior.capability_key=a.capability_key
+    AND prior.release_sha=a.previous_release_sha AND prior.release_ref=a.previous_release_ref
+    AND prior.provider_alias_observed_at IS NOT NULL
+    AND prior.provider_alias_observed_deployment_id=a.runtime_scope->>'rollback_previous_deployment_id'
+    AND prior.release_sha<>a.release_sha AND prior.runtime_scope->>'target_deployment_id'<>a.runtime_scope->>'target_deployment_id'
+    AND p.proof->>'receipt_sha256'~'^sha256:[a-f0-9]{64}$'
+    AND p.proof->>'diagnostic_incident_id'=i.incident_id::text
+    AND p.proof->>'diagnostic_evidence_sha256'=i.evidence_sha256
+    AND p.proof->>'original_work_id'=a.runtime_scope->>'original_work_id'
+    AND p.proof->>'source_ref'=a.runtime_scope->>'source_ref'
+    AND p.proof->>'continuity_head_sha256'=a.runtime_scope->>'continuity_head_sha256'
+    AND p.proof->>'continuity_revision'=a.runtime_scope->>'continuity_revision'
+    AND p.proof @> '{"diagnostic_only":true,"execution_authorized":false,"replay_authorized":false,"new_attempt_authorized":false,"production_changed":false}'::jsonb
+    AND prior.activation_dispatch->'diagnostic_retry_preparation' @> pg_catalog.jsonb_build_object(
+     'state','QUEUED','preparation_kind','FAILED_DIAGNOSTIC_INVESTIGATION_RETRY','target_commit',a.release_sha,
+     'target_deployment',a.runtime_scope->>'target_deployment_id','diagnostic_incident_id',i.incident_id,
+     'diagnostic_evidence_sha256',i.evidence_sha256,'retry_receipt_sha256',p.proof->>'receipt_sha256',
+     'grant_receipt_sha256',g->>'grant_receipt_sha256','execution_authorized',false,'production_changed',false)
+    AND (prior.activation_dispatch->'diagnostic_retry_preparation'->>'authenticated_at')::timestamptz<=a.prepared_at
+    AND a.prepared_at>(p.proof->'last_investigation_failure'->>'failed_at')::timestamptz
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+     WHERE newer.scheduled_alias=prior.scheduled_alias AND newer.provider_alias_observed_at>prior.provider_alias_observed_at)
+  )) OR (i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
   AND a.runtime_scope->>'diagnostic_review_continuation_v1'='true'
   AND reality_internal.read_final_loop_verified_investigation_v1(a.owner_id,a.shift_id,
    a.runtime_scope->>'original_work_id',a.runtime_scope->>'source_ref',
