@@ -283,6 +283,52 @@ test('read-only direction inspection works before target release or switch permi
  const drift=await observed.readDirection({ownerId:owner,shiftId:shift});
  assert.equal(drift.status,'GOVERNED_RELEASE_CONTINUITY_SCOPE_NOT_VERIFIED');
  assert.equal(drift.release_activated,false);
+ // Diagnostic work is permitted to investigate missing execution evidence.
+ // A transient read failure is rechecked once; no full guard fallback,
+ // mutation, or suppression of the exact provider failure is allowed.
+ const diagnosticScope={...scope,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'};
+ const diagnostic={status:'EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',
+  owner_id:owner,shift_id:shift,plan_fingerprint:raw.plan_fingerprint,
+  continuity_root_id:shift,continuity_head_sha256:proof.continuity_head_sha256,continuity_revision:3,
+  diagnostic_incident_id:owner,diagnostic_evidence_sha256:hash('a'),qualifier_receipt_sha256:hash('9'),
+  original_work_id:job.original_work_id,source_ref:job.source_ref,diagnostic_only:true,read_only:true,
+  execution_authorized:false,replay_authorized:false,installation_authorized:false,original_job_completed:false,
+  production_changed:false,signal_integrity_state:'INDETERMINATE_MISSING_EVIDENCE'};
+ for(const mode of ['transient','persistent','denied','mismatch']){
+  let diagnosticReads=0;const routes=[];
+  const adapter=create({env:diagnosticScope,db,inspectionOnly:true,fetchImpl:async(address,options)=>{
+   const route=String(address);routes.push(route);
+   if(route.endsWith('/reality_read_current_shift_execution_graph_v1'))return {ok:true,json:async()=>raw};
+   if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>proof};
+   if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1')){
+    diagnosticReads++;
+    if(mode==='denied')return {ok:false,status:403};
+    if(mode==='persistent'||(mode==='transient'&&diagnosticReads===1))throw Object.assign(Error('read timeout'),{name:'TimeoutError'});
+    return {ok:true,json:async()=>mode==='mismatch'?{...diagnostic,continuity_revision:4}:diagnostic};
+   }
+   if(route.endsWith('/reality_read_final_loop_shared_continuity_guard_v1'))throw Error('DIAGNOSTIC_MUST_NOT_FALL_BACK_TO_EXECUTION_GUARD');
+   return f.fetchImpl(address,options);
+  }});
+  if(mode==='transient'){
+   const recovered=await adapter.readDirection({ownerId:owner,shiftId:shift});
+   assert.equal(recovered.status,'GOVERNED_RELEASE_TARGET_QUALIFICATION_REQUIRED');
+   assert.equal(recovered.diagnostic_only,true);
+   assert.equal(adapter.readLastProviderFailure(),null);
+  }else if(mode==='mismatch'){
+   assert.equal((await adapter.readDirection({ownerId:owner,shiftId:shift})).status,'GOVERNED_RELEASE_DIAGNOSTIC_SCOPE_NOT_VERIFIED');
+  }else{
+   await assert.rejects(()=>adapter.readDirection({ownerId:owner,shiftId:shift}),error=>{
+    const receipt=releaseFailureReceipt(error);
+    assert.equal(receipt.operation,'reality_read_qualifier_architecture_diagnostic_v1');
+    assert.equal(receipt.classification,mode==='denied'?'ACCESS_DENIED':'TIMEOUT');
+    assert.equal(receipt.effect_reconciliation_required,false);
+    return true;
+   });
+  }
+  assert.equal(diagnosticReads,['transient','persistent'].includes(mode)?2:1);
+  assert.ok(!routes.some(x=>x.endsWith('/reality_read_final_loop_shared_continuity_guard_v1')));
+  assert.ok(!routes.some(x=>/rpc\/reality_(prepare|claim|record|authenticate)/.test(x)));
+ }
 });
 
 test('provider read errors retain actual status, operation and bounded next action without secrets',async()=>{
