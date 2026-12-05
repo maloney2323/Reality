@@ -808,6 +808,21 @@ export async function investigateOneSignedShiftContinuityIncident({
    model_calls_completed:1
   });
  }catch(error){
+  // The model has returned a validated investigation by this boundary. A
+  // lost/mismatched database acknowledgement does not prove the write failed.
+  // Preserve the existing lease and let the signed reconciliation path observe
+  // its actual outcome before any successor is eligible. Never issue a second
+  // mutation to mark this same attempt failed on ambiguous acknowledgement.
+  if(stage==='DURABLE_OWNER_INCIDENT_RECEIPT_UNVERIFIED')
+   return restricted('SHIFT_CONTINUITY_INVESTIGATION_BLOCKED',{
+    incident_id:claim.incident_id,failed_stage:stage,
+    failure_reason:'INVESTIGATION_RECEIPT_OUTCOME_UNVERIFIED',
+    failure_receipt_recorded:false,
+    investigation_attempt:claim.investigation_attempt||1,
+    next_attempt_at:null,
+    next_action:'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',
+    model_calls_completed:1
+   });
   const failureReason=classifyInvestigationFailure(error,stage);
   let blocked=null;
   const validationEvidence=failureReason==='MODEL_TEXT_BOUNDS_UNVERIFIED'?
