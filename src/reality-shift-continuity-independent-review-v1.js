@@ -181,6 +181,12 @@ export async function advanceOneShiftContinuityIndependentReview({
   p_provider_sha256:second.provider_proof_sha256,
   p_checked_at:second.checked_at,...(direct?{p_event_id:reviewEventId,p_source_head_sha:second.source_head_sha}:{})
  },{fetchImpl});}catch{return reconcileReview();}
+ // An explicit claim of forbidden authority is a contract violation, not
+ // merely an absent acknowledgement. Preserve the existing fail-closed gate.
+ if(['execution_authorized','replay_authorized','new_attempt_authorized',
+  'installation_authorized','original_job_completed','repair_executed','production_changed',
+  'root_cause_verified'].some(key=>receipt?.[key]===true))
+  fail('INDEPENDENT_REVIEW_RECEIPT_UNVERIFIED');
  if(!['SOURCE_CHANGED_NEEDS_FROZEN_TEST',
    'SOURCE_MATCHED_NEEDS_FROZEN_TEST'].includes(receipt?.status)||
   receipt.incident_id!==claim.incident_id||
