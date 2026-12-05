@@ -1146,14 +1146,14 @@ BEGIN
     'proposal_fingerprint',a.proposal_fingerprint,'release_sha',a.release_sha,'target_commit',a.release_sha,
     'target_deployment',a.runtime_scope->>'target_deployment_id','production_changed',false,
     'activation_proven',false,'worker_dispatched_proven',false),false)
-   OR prior_marker->>'issued_at' !~ '^[0-9]{1,18}$'
-   OR prior_marker->>'network_request_id' !~ '^[1-9][0-9]{0,17}$'
+   OR coalesce(prior_marker->>'issued_at','') !~ '^[0-9]{1,18}$'
+   OR coalesce(prior_marker->>'network_request_id','') !~ '^[1-9][0-9]{0,17}$'
    OR prior_marker->>'queued_at' IS NULL
    OR extract(epoch FROM stamp)<=(prior_marker->>'issued_at')::bigint+120
    OR pg_catalog.pg_postmaster_start_time()<=(prior_marker->>'queued_at')::timestamptz
    OR EXISTS(SELECT 1 FROM net.http_request_queue x WHERE x.id=(prior_marker->>'network_request_id')::bigint)
    OR EXISTS(SELECT 1 FROM net._http_response x WHERE x.id=(prior_marker->>'network_request_id')::bigint AND x.created>=(prior_marker->>'queued_at')::timestamptz)
-  THEN RETURN pg_catalog.jsonb_build_object('state','ACTIVATION_TRANSPORT_RECONCILIATION_REQUIRED');END IF;
+  THEN RETURN pg_catalog.jsonb_build_object('state','NO_CURRENT_UNDISPATCHED_QUALIFIED_PACKET');END IF;
  END IF;
  -- Serialise competing release events for the same stable alias. A prior
  -- unresolved provider delivery must be reconciled, not overtaken.
