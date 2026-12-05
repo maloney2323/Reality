@@ -381,7 +381,19 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   // original execution handoff. Other release targets use the full guard.
   let diagnostic=null;
   if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'){
-   const observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId}).catch(()=>null);
+   // A diagnostic release must not depend on the execution proof that it
+   // is investigating. Recheck only a failed read, once, under the same
+   // exact scope. Never retry authentication, preparation or other writes.
+   let observed;
+   try{observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId});}
+   catch(error){
+    const failure=releaseFailureReceipt(error);
+    if(failure?.operation!=='reality_read_qualifier_architecture_diagnostic_v1'||
+       failure.effect_reconciliation_required!==false||
+       !['TIMEOUT','NETWORK_OR_TRANSPORT_ERROR'].includes(failure.classification))throw error;
+    observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId});
+    lastFailure=null;
+   }
    if(observed?.status==='EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY'&&
     observed.owner_id===ownerId&&observed.shift_id===shiftId&&observed.plan_fingerprint===graph.plan_fingerprint&&
     observed.continuity_root_id===p.continuity_root_id&&observed.continuity_head_sha256===p.continuity_head_sha256&&
@@ -393,6 +405,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     observed.execution_authorized===false&&observed.replay_authorized===false&&
     observed.installation_authorized===false&&observed.original_job_completed===false&&observed.production_changed===false&&
     observed.signal_integrity_state==='INDETERMINATE_MISSING_EVIDENCE')diagnostic=observed;
+   if(!diagnostic)return safe('GOVERNED_RELEASE_DIAGNOSTIC_SCOPE_NOT_VERIFIED');
   }
   let guard=null;
   if(!diagnostic){
