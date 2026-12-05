@@ -306,12 +306,56 @@ DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
  THEN RAISE EXCEPTION 'FRESH_RESTART_TRANSPORT_NOT_AUTHENTICATED %',q;END IF;
 END$fixture$;
 RESET ROLE;
+SAVEPOINT first_restart_successor;
 INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,previous_release_sha,previous_release_ref)
  SELECT fid(98),owner_id,shift_id,'PREPARED',clock_timestamp()+interval '10 minutes',capability_key,
  runtime_scope||jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',h('9'),'target_deployment_id','dpl_restart123'),
  repeat('f',40),release_ref,scheduled_alias,release_sha,release_ref FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
 DO $fixture$BEGIN
  IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(98) AND state='PREPARED') THEN RAISE EXCEPTION 'FENCED_RESTART_SUCCESSOR_NOT_PREPARED';END IF;
+END$fixture$;
+ROLLBACK TO SAVEPOINT first_restart_successor;
+-- Independently observed second restart: preserve the consumed first
+-- receipt, reject every historical authenticated target, allow exactly one
+-- distinct preparation within the existing two-entry history bound.
+UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET activation_dispatch=jsonb_set(activation_dispatch,'{review_preparation}',
+  (activation_dispatch->'review_preparation')||jsonb_build_object(
+   'network_request_id',99998,'issued_at',floor(extract(epoch FROM pg_postmaster_start_time()-interval '8 minutes'))::bigint,
+   'queued_at',pg_postmaster_start_time()-interval '8 minutes','authenticated_at',pg_postmaster_start_time()-interval '7 minutes'))
+ WHERE request_id=fid(6);
+DO $fixture$DECLARE before_count bigint; marker jsonb; prior_hash text; q bigint;BEGIN
+ SELECT count(*) INTO before_count FROM public.fixture_network_calls;
+ SELECT activation_dispatch->'review_preparation'->>'restart_reconciliation_receipt_sha256' INTO prior_hash
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN RAISE EXCEPTION 'SECOND_RESTART_PREMATURE_DISPATCH';END IF;
+ SELECT activation_dispatch->'review_preparation' INTO marker FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ IF marker->'restart_gap_observation'->>'receipt_sha256' IS NULL OR marker->'restart_gap_observation'->>'receipt_sha256'=prior_hash
+ THEN RAISE EXCEPTION 'DISTINCT_SECOND_RESTART_RECEIPT_MISSING';END IF;
+ q:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6));
+ IF q IS NULL OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
+ OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6)
+  AND jsonb_array_length(activation_dispatch->'review_preparation_history')=2
+  AND activation_dispatch->'review_preparation_history'->0->'restart_gap_observation'->>'receipt_sha256'=prior_hash
+  AND activation_dispatch->'review_preparation'->>'restart_reconciliation_receipt_sha256'=marker->'restart_gap_observation'->>'receipt_sha256')
+ THEN RAISE EXCEPTION 'SECOND_RESTART_NOT_CONSUMED_EXACTLY_ONCE';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('f',40),'dpl_restart123');
+ IF q->>'status' IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'PRIOR_RESTART_TARGET_REACCEPTED';END IF;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('e',40),'dpl_restart456');
+ IF q->>'status' IS DISTINCT FROM 'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED' THEN RAISE EXCEPTION 'SECOND_DISTINCT_RESTART_TARGET_NOT_AUTHENTICATED %',q;END IF;
+END$fixture$;
+RESET ROLE;
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,previous_release_sha,previous_release_ref)
+ SELECT fid(99),owner_id,shift_id,'PREPARED',clock_timestamp()+interval '10 minutes',capability_key,
+ runtime_scope||jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',h('9'),'target_deployment_id','dpl_restart456'),
+ repeat('e',40),release_ref,scheduled_alias,release_sha,release_ref FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+DO $fixture$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(99) AND state='PREPARED') THEN RAISE EXCEPTION 'SECOND_RESTART_SUCCESSOR_NOT_PREPARED';END IF;
 END$fixture$;
 ROLLBACK TO SAVEPOINT restart_preparation_fixture;
 -- A fresh interruption on the same original prepares a separate successor.
