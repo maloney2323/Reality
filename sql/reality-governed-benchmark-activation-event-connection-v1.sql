@@ -1289,10 +1289,10 @@ BEGIN
      OR current_marker->>'target_deployment' IS DISTINCT FROM NEW.runtime_scope->>'target_deployment_id'
      OR predecessor.release_sha IS DISTINCT FROM NEW.previous_release_sha
      OR predecessor.release_ref IS DISTINCT FROM NEW.previous_release_ref
-     OR NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(coalesce(predecessor.activation_dispatch->'review_preparation_history','[]'::jsonb)) old
-       WHERE old->'restart_gap_observation'->>'receipt_sha256'=current_marker->>'restart_reconciliation_receipt_sha256'
-        AND old->'return_observation'->>'status'='FRESH_PREPARATION_ONLY_FENCED'
-        AND old->'return_observation'->>'restart_receipt_sha256'=current_marker->>'restart_reconciliation_receipt_sha256')
+     OR NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(coalesce(predecessor.activation_dispatch->'review_preparation_history','[]'::jsonb)) AS prior_marker
+       WHERE prior_marker->'restart_gap_observation'->>'receipt_sha256'=current_marker->>'restart_reconciliation_receipt_sha256'
+        AND prior_marker->'return_observation'->>'status'='FRESH_PREPARATION_ONLY_FENCED'
+        AND prior_marker->'return_observation'->>'restart_receipt_sha256'=current_marker->>'restart_reconciliation_receipt_sha256')
      OR EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 other
        WHERE other.request_id<>NEW.request_id AND other.owner_id=NEW.owner_id AND other.shift_id=NEW.shift_id
         AND other.scheduled_alias=NEW.scheduled_alias AND other.state<>'EXPIRED_UNAPPROVED'
