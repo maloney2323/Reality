@@ -1028,6 +1028,23 @@ BEGIN
  EXCEPTION WHEN OTHERS THEN
   RAISE WARNING 'RESERVED_PROVIDER_INVESTIGATION_WAKE_PENDING_DURABLE_EVIDENCE_RETAINED';
  END;
+ -- Reuse the existing preparation controller for a durably observed interruption.
+ BEGIN
+  IF pg_catalog.to_regprocedure('reality_internal.notify_benchmark_diagnostic_review_preparation_v1(uuid)') IS NOT NULL THEN
+   PERFORM reality_internal.notify_benchmark_diagnostic_review_preparation_v1(a.request_id)
+   FROM reality_internal.governed_worker_release_approvals_v1 a
+   WHERE a.state='CLAIMED_ONCE' AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+    AND a.runtime_scope->>'diagnostic_only'='true' AND a.provider_alias_observed_at IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+     WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>a.provider_alias_observed_at)
+    AND EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i
+     WHERE i.owner_id=a.owner_id AND i.shift_id=a.shift_id AND i.phase='DETECTED'
+      AND i.source_evidence->>'blocker_code'='LEASE_EXPIRED_UNSETTLED'
+      AND i.source_evidence->'interrupted_operation_receipt'->>'release_claim_id'=a.claim_id::text);
+  END IF;
+ EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'INTERRUPTION_PREPARATION_PENDING_DURABLE_EVIDENCE_RETAINED SQLSTATE=%',SQLSTATE;
+ END;
  FOR stalled IN SELECT * FROM reality_internal.governed_execution_wake_outbox_v1
  WHERE wake_state IN ('WORKER_ALIVE','GOVERNANCE_READY','EXECUTING')
    AND dispatch_lease_expires_at<clock_timestamp()
