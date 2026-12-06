@@ -78,6 +78,19 @@ test('authenticated chat chooses conversation lane and includes standing roster 
  assert.doesNotMatch(api,/runLiveIntelligenceOrchestration/);
  assert.match(orch,/assertFinalChatPublicationProof|final_direction_release/);
  assert.match(orch,/cognitionEffort,/);
- assert.match(model,/WEEKLY WORK DISCUSSION CONTRACT/);
- assert.match(model,/No separate permission is required merely to talk about the plan/);
+ assert.match(model,/Universe\.modelCapabilityContext\(\)/);
+});
+
+
+test('standing roster reaches the model as proposed roles without scheduling or execution authority',async()=>{
+ const {invokeRealityModel}=await import('../src/reality-model-gateway-v0.1.js');
+ const roster=buildRealityProposedEmployeeRoleDiscussionContext({observedAt:new Date('2026-11-13T16:30:00Z')});
+ let payload;
+ const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',systemContext:{employee_role_discussion:roster},fetchImpl:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({id:'resp_roster_fixture',status:'completed',output_text:'We can discuss proposed roles.'})}}});
+ const context=JSON.parse(payload.input[1].content[0].text);
+ assert.deepEqual(context.system_context.employee_role_discussion,roster);
+ assert.equal(context.system_context.employee_role_discussion.job_started,false);
+ assert.equal(context.system_context.employee_role_discussion.external_execution_authorized,false);
+ assert.equal(context.authority.execution_authorized,false);
+ assert.equal(result.execution_authorized,false);
 });
