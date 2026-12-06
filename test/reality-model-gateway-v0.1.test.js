@@ -202,25 +202,22 @@ test('the final model input is the EXACT current saved owner draft request, not 
  assert.match(providerInput[1].content[0].text,/conversation_continuity/);
  assert.equal(providerInput.at(-1).role,'user');
  const last=providerInput.at(-1).content[0].text;
- assert.match(last,/CURRENT AUTHENTICATED USER REQUEST/);
- assert(last.includes(latest));
- assert.match(last,/deliver those requested items directly/);
- assert.match(last,/do not repeat a capability inventory/);
+ assert.equal(last,latest);
  assert(!last.includes(prior),'old model advice must not become latest instruction');
 });
 
-test('natural conversation instructions distinguish operational evidence from permission without adding calls',async()=>{
+test('natural conversation preserves governed context and denies authority without adding calls',async()=>{
  let payload,calls=0;
  const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',
   fetchImpl:async(_url,options)=>{
    calls++;payload=JSON.parse(options.body);
    return {ok:true,json:async()=>({id:'resp_natural_123',status:'completed',output_text:'Hello! How can I help?'})};
   }});
- const instructions=payload.input[0].content[0].text;
- for(const phrase of ['natural fluency, breadth, and helpfulness','semantic goals, not mandatory headings',
-  'whether the customer needs to do anything','queued wake, actual worker execution',
-  'do not ask for a duplicate approval','ordinary cognition remains unobstructed'])
-  assert.ok(instructions.includes(phrase),phrase);
+ const context=JSON.parse(payload.input[1].content[0].text);
+ assert.equal(context.authority.granted,false);
+ assert.equal(context.authority.execution_authorized,false);
+ assert.equal(context.materiality.mode,'CONVERSATIONAL');
+ assert.equal(context.governed_signal.packet_id,signal.packet.packet_id);
  assert.equal(calls,1);
  assert.equal(result.answer,'Hello! How can I help?');
  assert.equal(result.authority_granted,false);
