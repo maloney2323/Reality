@@ -144,7 +144,9 @@ test('failed investigation sends exact lease-bound evidence; next attempt receiv
    assert.equal(args.p_lease_id,claim.lease_id);assert.equal(args.p_incident_id,claim.incident_id);
    assert.deepEqual(args.p_validation_evidence.violations,[{field:'resume_acceptance_condition',min:30,max:300,length:301,reason:'ABOVE_MAX'}]);
    return {status:'CONTINUITY_INVESTIGATION_BLOCKED_NEEDS_PROOF',validation_evidence_recorded:true,
-    automatic_reinvestigation_eligible:true};
+    investigation_attempts:1,automatic_reinvestigation_eligible:true,
+    next_investigation_at:'2026-12-05T05:10:00Z',
+    execution_authorized:false,installation_authorized:false,production_changed:false};
   },invokeModel:async()=>responseFor({...plan,resume_acceptance_condition:'x'.repeat(301)})});
  assert.equal(rejected.failure_receipt_recorded,true);
  assert.equal(rejected.execution_authorized,false);

@@ -28,6 +28,55 @@ const result=(res,code,status,extra={})=>res.status(code).json({
  status,...extra,production_changed:false,original_job_completed:false,
  owner_approval_granted_by_controller:false,new_shift_started:false
 });
+// Return an exact, reviewable authority gap from already-qualified evidence.
+ // The escalation is advisory: neither a model nor a service operator can
+ // convert it into an owner grant. Do not confuse a provider identity digest
+ // with an independently hashed artifact or a Continuity root with an Origin ID.
+export function describeQualifiedReleaseAuthorityGap({qualification,packet,direction}={}){
+ const c=qualification?.candidate,s=c?.runtime_scope,ci=qualification?.ci;
+ if(qualification?.status!=='QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY'||
+  qualification.read_only!==true||qualification.production_changed!==false||
+  c?.preview_only!==true||c?.production_changed!==false||
+  s?.target_environment!=='CANONICAL_BENCHMARK_PREVIEW'||
+  !UUID.test(s.owner_id||'')||!UUID.test(s.shift_id||'')||
+  !SHA.test(c.sha||'')||s.release_sha!==c.sha||s.shift_id!==c.shift_id||
+  s.capability_key!==c.capability_key||s.scheduled_alias!==c.scheduled_alias||
+  s.child_execution_enabled!==false||s.parent_delivery_enabled!==false||
+  s.production_changed!==false||
+  ci?.status!=='INDEPENDENT_FROZEN_CI_PASSED'||ci.release_sha!==c.sha||
+  ci.independently_verified!==true||ci.test_source_pinned!==true||
+  !Number.isSafeInteger(ci.run_id)||ci.run_id<1||
+  !HASH.test(qualification.provider_release_proof_sha256||'')||
+  !HASH.test(qualification.independent_isolation_proof_sha256||'')||
+  packet?.status!=='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'||
+  packet.owner_id!==s.owner_id||packet.shift_id!==s.shift_id||
+  packet.release_sha!==c.sha||packet.capability_key!==c.capability_key||
+  !UUID.test(packet.request_id||'')||!HASH.test(packet.proposal_fingerprint||'')||
+  packet.owner_approval_granted!==false||packet.release_changed!==false)return null;
+ const diagnostic=s.diagnostic_only===true&&c.capability_key==='REQUALIFY_EXISTING_CONTINUITY_SOURCE';
+ const origin=direction?.origin_packet_id??null;
+ return Object.freeze({
+  status:'QUALIFIED_RELEASE_AUTHORITY_GAP',
+  source_ref:s.source_ref,original_work_id:s.original_work_id??null,
+  origin_packet_id:origin,origin_identity_verified:false,
+  continuity_root_id:s.continuity_root_id,continuity_revision:s.continuity_revision,
+  boundary:diagnostic?'BENCHMARK_ACTIVATION_DELEGATION_NOT_ESTABLISHED':'ADDITIONAL_OPERATIONAL_AUTHORITY_REQUIRED',
+  qualification_evidence:Object.freeze({release_sha:c.sha,independent_ci_run_id:ci.run_id,
+   qualifier_receipt_sha256:s.qualifier_receipt_sha256??null,
+   provider_release_proof_sha256:qualification.provider_release_proof_sha256,
+   independent_isolation_proof_sha256:qualification.independent_isolation_proof_sha256}),
+  exact_existing_packet:Object.freeze({request_id:packet.request_id,proposal_fingerprint:packet.proposal_fingerprint}),
+  requested_warrant_delta:Object.freeze({target_environment:'CANONICAL_BENCHMARK_PREVIEW',
+   shift_id:s.shift_id,owner_id:s.owner_id,source_ref:s.source_ref,
+   capability_key:c.capability_key,release_sha:c.sha,scheduled_alias:c.scheduled_alias,
+   diagnostic_only:diagnostic,one_use:true,activation_window_seconds:60,
+   artifact_sha256_required:true,rollback_rights_required:true,
+   additional_authority_requires_authenticated_owner:true,
+   production_permitted:false,child_execution_permitted:false,parent_delivery_permitted:false}),
+  owner_approval_granted:false,activation_authorized:false,release_switch_attempted:false,
+  continuity_persisted:false,original_job_completed:false,production_changed:false
+ });
+}
 // Separate authenticated-owner channel. Never accept owner identity, target,
  // provider credential or authority from a browser or the model.
 export function validOwnerReleaseIntent(req){
@@ -39,7 +88,7 @@ export function validOwnerReleaseIntent(req){
   !b||Object.getPrototypeOf(b)!==Object.prototype)return false;
  const keys=Object.keys(b).sort().join(',');
  return (keys==='intent'&&b.intent==='OWNER_PREPARE_EXACT_RELEASE')||
-  (keys==='intent,proposal_fingerprint,request_id'&&b.intent==='OWNER_APPROVE_EXACT_RELEASE'&&
+  (keys==='intent,proposal_fingerprint,request_id'&&['OWNER_APPROVE_EXACT_RELEASE','OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE','OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION'].includes(b.intent)&&
    UUID.test(b.request_id||'')&&HASH.test(b.proposal_fingerprint||''));
 }
 export function ownerReleaseScopeMatches(session,db,env){
@@ -53,17 +102,61 @@ export function ownerReleaseScopeMatches(session,db,env){
   db.project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF&&
   db.url===session.config?.url;
 }
-async function approveOwnerPacket(session,packet){
+async function delegateDiagnosticActivation(session,packet){
+ const response=await fetch(session.config.url+'/rest/v1/rpc/reality_owner_delegate_benchmark_activation_v1',{
+  method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000),
+  headers:{apikey:session.config.key,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json',Accept:'application/json'},
+  body:JSON.stringify({p_shift_id:packet.shift_id,p_request_id:packet.request_id,
+   p_proposal_fingerprint:packet.proposal_fingerprint,p_intent:'AUTHORIZE_DIAGNOSTIC_BENCHMARK_ACTIVATION_UNTIL_WARRANT_COMPLETE'})
+ });
+ if(!response.ok)throw Error('OWNER_BENCHMARK_DELEGATION_RESPONSE_UNVERIFIED');
+ return response.json();
+}
+async function approveOwnerPacket(session,packet,additionalSourceAdmission=false){
  // Existing SECURITY DEFINER RPC requires the authenticated user's JWT
  // and locks the exact unexpired packet. No service-role approval.
  const response=await fetch(session.config.url+'/rest/v1/rpc/reality_owner_approve_governed_signed_worker_release_v1',{
   method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000),
   headers:{apikey:session.config.key,Authorization:'Bearer '+session.access_token,
    'Content-Type':'application/json',Accept:'application/json'},
-  body:JSON.stringify({p_request_id:packet.request_id,p_proposal_fingerprint:packet.proposal_fingerprint})
+  body:JSON.stringify({p_request_id:packet.request_id,p_proposal_fingerprint:packet.proposal_fingerprint,
+   ...(additionalSourceAdmission?{p_authority_intent:'APPROVE_EXACT_SOURCE_ADMISSION_RELEASE'}:{})})
  });
  if(!response.ok)throw Error('OWNER_RELEASE_APPROVAL_RESPONSE_UNVERIFIED');
  return response.json();
+}
+// The target SHA and branch remain pinned; the independent provider read
+// verifies the exact preview deployment before any durable proposal or switch.
+// Canonical source admission uses the same self-binding as review transport,
+// avoiding a deployment ID that cannot exist until after the build.
+export function resolveCanonicalReleaseDeployment(env){
+ const cap=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
+ const selfBound=cap==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'||
+  (['ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','REQUALIFY_EXISTING_CONTINUITY_SOURCE'].includes(cap)&&
+   env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&env.VERCEL_ENV==='preview');
+ if(!selfBound)return env;
+ const discovery=cap==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
+  env.REALITY_RELEASE_GITHUB_CI_READ_MODE==='EXISTING_GOVERNED_BROKER'&&
+  env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&env.VERCEL_ENV==='preview';
+ // The registered branch remains the scope boundary. The immutable running
+ // commit is independently checked against the provider deployment and CI.
+ return {...env,REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID:env.VERCEL_DEPLOYMENT_ID,
+  ...(discovery?{REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA:
+   env.VERCEL_GIT_COMMIT_REF===env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF&&SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')?
+    env.VERCEL_GIT_COMMIT_SHA:undefined}:{})};
+}
+// This transport is limited to the exact existing benchmark delegation.
+// It does not authenticate ordinary operators or broaden owner approval.
+export function validBenchmarkReleaseTransport(req,env){
+ const b=req.body;
+ return env.VERCEL_ENV==='preview'&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
+  !Object.keys(req.query||{}).length&&b&&typeof b==='object'&&!Array.isArray(b)&&Object.getPrototypeOf(b)===Object.prototype&&
+  Object.keys(b).sort().join(',')==='intent,issued_at,proposal_fingerprint,request_id,signature'&&
+  ['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'].includes(b.intent)&&
+  UUID.test(b.request_id||'')&&HASH.test(b.proposal_fingerprint||'')&&
+  Number.isSafeInteger(b.issued_at)&&Math.abs(Math.floor(Date.now()/1000)-b.issued_at)<=120&&
+  /^[a-f0-9]{64}$/.test(b.signature||'');
 }
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private,no-store');
@@ -71,19 +164,18 @@ export default async function handler(req,res){
  if(req.method!=='POST')
   return res.status(405).setHeader('Allow','POST').json({
    status:'GOVERNED_RELEASE_CONTROL_POST_ONLY'});
- // The target SHA/branch remain explicitly pinned. For a transport release
- // only, the current provider deployment ID is authoritative; a deploy
- // cannot contain its own as-yet-unassigned ID at build time.
- const env=process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'?
-  {...process.env,REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID:process.env.VERCEL_DEPLOYMENT_ID}:process.env;
- const ownerChannel=['OWNER_PREPARE_EXACT_RELEASE','OWNER_APPROVE_EXACT_RELEASE'].includes(req.body?.intent);
- const ownerApprove=ownerChannel&&req.body.intent==='OWNER_APPROVE_EXACT_RELEASE';
- if(env.VERCEL_ENV!=='preview'||(!ownerChannel&&
+ const env=resolveCanonicalReleaseDeployment(process.env);
+ const ownerChannel=['OWNER_PREPARE_EXACT_RELEASE','OWNER_APPROVE_EXACT_RELEASE','OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE','OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION'].includes(req.body?.intent);
+ const ownerDelegate=req.body?.intent==='OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION';
+ const sourceAdmissionApproval=req.body?.intent==='OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE';
+ const ownerApprove=ownerChannel&&(req.body.intent==='OWNER_APPROVE_EXACT_RELEASE'||sourceAdmissionApproval||ownerDelegate);
+ const benchmarkTransport=validBenchmarkReleaseTransport(req,env);
+ if(env.VERCEL_ENV!=='preview'||(!ownerChannel&&!benchmarkTransport&&
    !authorizedReleaseOperator(req.headers?.authorization,env.REALITY_RELEASE_CONTROL_OPERATOR_TOKEN)))
   return result(res,403,'GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED');
  if(ownerChannel&&!validOwnerReleaseIntent(req))
   return result(res,403,'GOVERNED_RELEASE_CHAT_EXACT_OWNER_ACTION_REQUIRED');
- if(!ownerChannel&&(Object.keys(req.query||{}).length||
+ if(!ownerChannel&&!benchmarkTransport&&(Object.keys(req.query||{}).length||
   !req.body||typeof req.body!=='object'||
   Array.isArray(req.body)||Object.getPrototypeOf(req.body)!==Object.prototype||
   Object.keys(req.body).join(',')!=='intent'||
@@ -106,6 +198,9 @@ export default async function handler(req,res){
   });
   if(adapters.ready!==true)
    return result(res,503,'RELEASE_CONTROL_TRUSTED_ADAPTERS_NOT_READY');
+  const transportAuth=benchmarkTransport?await adapters.authenticateBenchmarkTransport(req.body):null;
+  if(benchmarkTransport&&!transportAuth)
+   return result(res,403,'GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED');
   if(req.body.intent==='INSPECT'&&db.project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF){
    const direction=await adapters.readDirection({ownerId:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID,
     shiftId:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID});
@@ -168,6 +263,41 @@ export default async function handler(req,res){
    !SHA.test(env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||'')||
    !KEY.test(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY||''))
    return result(res,503,'GOVERNED_RELEASE_PINNED_OWNER_OR_CAPABILITY_MISSING');
+  if(transportAuth?.intent==='RECOVER_REJECTED_DIAGNOSTIC_RELEASE'){
+   const reconciled=await adapters.reconcileRejectedBenchmarkTransport(transportAuth,proof,schedule);
+   if(reconciled?.status!=='PRE_EFFECT_REJECTION_INDEPENDENTLY_RECONCILED'||
+      reconciled.old_request_replay_permitted!==false||reconciled.production_changed!==false)
+    return result(res,409,'REJECTED_RELEASE_RECONCILIATION_UNVERIFIED',{release_switch_attempted:false});
+   const successor=await adapters.prepareExactRelease({qualification:proof,schedule,currentAlias});
+   return result(res,successor?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?200:409,
+    successor?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?'REJECTED_RELEASE_RECONCILED_FRESH_QUALIFIED_PACKET_PREPARED':'REJECTED_RELEASE_RECONCILED_FRESH_PREPARATION_UNVERIFIED',
+    {reconciliation:reconciled,release_preparation:successor,release_switch_attempted:false});
+  }
+  // Discovery of a new preview is strictly preparation-only. The independently
+  // qualified immutable packet is consumed by the existing standing-grant
+  // trigger, never by this request or a branch alias.
+  if(transportAuth?.intent==='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'){
+   const scope=proof.candidate?.runtime_scope;
+   if(transportAuth.preparation_only!==true||scope?.diagnostic_only!==true||
+      scope.diagnostic_review_continuation_v1!==true||!scope.activation_artifact||
+      (scope.diagnostic_review_receipt_sha256??null)!==(transportAuth.diagnostic_review_receipt_sha256??null)||
+      (scope.diagnostic_test_preparation_v1===true)!==Boolean(transportAuth.diagnostic_review_receipt_sha256)||
+      (['INTERRUPTED_DIAGNOSTIC_SUCCESSOR','FAILED_DIAGNOSTIC_INVESTIGATION_RETRY'].includes(transportAuth.preparation_kind)&&
+       (scope.diagnostic_incident_id!==transportAuth.diagnostic_incident_id||scope.diagnostic_evidence_sha256!==transportAuth.diagnostic_evidence_sha256))||
+      (transportAuth.preparation_kind==='FAILED_DIAGNOSTIC_INVESTIGATION_RETRY'&&
+       (!/^sha256:[a-f0-9]{64}$/.test(transportAuth.retry_receipt_sha256||'')||scope.diagnostic_test_preparation_v1===true))||
+      scope.original_work_id!==transportAuth.original_work_id||scope.source_ref!==transportAuth.source_ref||
+      scope.release_ref!==transportAuth.target_release_ref||scope.release_sha!==transportAuth.target_commit||
+      scope.target_deployment_id!==transportAuth.target_deployment)
+    return result(res,409,'BENCHMARK_DIAGNOSTIC_REVIEW_PREPARATION_SCOPE_UNVERIFIED',{release_switch_attempted:false});
+   const packet=await adapters.prepareExactRelease({qualification:proof,schedule,currentAlias});
+   return result(res,packet?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?200:409,
+    packet?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?'DIAGNOSTIC_REVIEW_SUCCESSOR_PACKET_PREPARED':'DIAGNOSTIC_REVIEW_SUCCESSOR_PREPARATION_UNVERIFIED',
+    {release_preparation:packet,release_switch_attempted:false});
+  }
+  if(transportAuth&&(proof.candidate?.runtime_scope?.original_work_id!==transportAuth.original_work_id||
+     proof.candidate?.runtime_scope?.source_ref!==transportAuth.source_ref))
+   return result(res,409,'BENCHMARK_RELEASE_TRANSPORT_SCOPE_CHANGED',{release_switch_attempted:false});
   const readApproval=()=>adapters.readApprovedRelease({
    owner_id:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,
    shift_id:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
@@ -183,18 +313,52 @@ export default async function handler(req,res){
    const packet=await adapters.prepareExactRelease({
     qualification:proof,schedule,currentAlias
    });
-   if(!ownerApprove)return result(res,409,packet.status,{
+   if(!ownerApprove&&req.body.intent==='SWITCH_EXACT_APPROVED_RELEASE'&&canonical&&
+      packet.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'&&packet.runtime_scope?.diagnostic_only===true&&packet.runtime_scope?.activation_artifact){
+    if(transportAuth&&(packet.request_id!==transportAuth.request_id||packet.proposal_fingerprint!==transportAuth.proposal_fingerprint))
+     return result(res,409,'BENCHMARK_RELEASE_TRANSPORT_PACKET_CHANGED_NO_REPLAY',{release_switch_attempted:false});
+    const derived=await adapters.deriveBenchmarkActivation(packet);
+    if(derived?.status==='EXACT_BENCHMARK_DELEGATED_RELEASE_APPROVED'){
+     approval=await readApproval();
+     if(approval?.receipt_sha256!==derived.receipt_sha256||approval?.authority_origin!=='OWNER_STANDING_BENCHMARK_DELEGATION')
+      return result(res,409,'DELEGATED_RELEASE_APPROVAL_READBACK_UNVERIFIED_NO_REPLAY',{release_switch_attempted:false});
+    }
+   }
+   if(!ownerApprove&&approval?.status!=='EXACT_PREVIEW_RELEASE_OWNER_APPROVED')return result(res,409,packet.status,{
     release_preparation:packet,release_switch_attempted:false,
+    authority_gap:describeQualifiedReleaseAuthorityGap({qualification:proof,packet,direction}),
     next_governed_action:packet.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?
      'PRESENT_EXACT_OWNER_RELEASE_PACKET':
      'RECONCILE_EXISTING_RELEASE_PACKET_WITHOUT_REPLAY'
    });
+   if(ownerApprove){
    // Requalification must reproduce the exact displayed immutable packet.
    if(packet.status!=='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'||
       packet.request_id!==req.body.request_id||
       packet.proposal_fingerprint!==req.body.proposal_fingerprint)
     return result(res,409,'GOVERNED_RELEASE_CHAT_PACKET_CHANGED_NO_APPROVAL',{release_switch_attempted:false});
-   const approved=await approveOwnerPacket(session,packet);
+   const scope=packet.runtime_scope;
+   const marked=scope?.additional_source_authority==='EXACT_SOURCE_ADMISSION_ONLY'&&scope?.additional_source_authority_minutes===480&&packet.capability_key==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
+   if(sourceAdmissionApproval!==marked)return result(res,409,'GOVERNED_RELEASE_EXACT_ADDITIONAL_SOURCE_AUTHORITY_INTENT_REQUIRED',{release_switch_attempted:false});
+   let approved;
+   if(ownerDelegate){
+    if(!canonical||scope?.diagnostic_only!==true||!scope.activation_artifact||marked)
+     return result(res,409,'BENCHMARK_DELEGATION_EXACT_DIAGNOSTIC_ARTIFACT_REQUIRED',{release_switch_attempted:false});
+    const grant=await delegateDiagnosticActivation(session,packet);
+    if(grant?.status!=='OWNER_BENCHMARK_ACTIVATION_DELEGATION_ACTIVE'||grant.owner_id!==session.user_id||
+       grant.shift_id!==packet.shift_id||grant.production_permitted!==false)
+     return result(res,409,'BENCHMARK_DELEGATION_READBACK_UNVERIFIED',{release_switch_attempted:false});
+    // The standing grant's durable event queues the existing independent
+    // controller. Do not race the queued one-use activation in this request.
+    if(grant.activation_dispatch?.state==='QUEUED')
+     return result(res,200,'DELEGATED_ACTIVATION_QUEUED_AWAITING_INDEPENDENT_READBACK',{
+      release_switch_attempted:false,activation_dispatch:grant.activation_dispatch,
+      signed_worker_new_release_observed:false});
+    return result(res,409,'DELEGATED_ACTIVATION_GRANT_RECORDED_DISPATCH_UNVERIFIED',{
+     release_switch_attempted:false,activation_dispatch:grant.activation_dispatch??null});
+   }else{
+    approved=await approveOwnerPacket(session,packet,sourceAdmissionApproval);
+   }
    if(approved?.status!=='EXACT_PREVIEW_RELEASE_OWNER_APPROVED'||
       approved.owner_id!==session.user_id||approved.shift_id!==packet.shift_id||
       approved.release_sha!==packet.release_sha||approved.release_ref!==packet.release_ref||
@@ -205,9 +369,12 @@ export default async function handler(req,res){
    approval=await readApproval();
    if(approval?.receipt_sha256!==approved.receipt_sha256)
     return result(res,409,'GOVERNED_RELEASE_CHAT_APPROVAL_READBACK_UNVERIFIED_NO_REPLAY',{release_switch_attempted:false});
+   }
   }else if(ownerApprove){
    return result(res,409,'GOVERNED_RELEASE_CHAT_EXISTING_APPROVAL_RECONCILE_NO_REPLAY',{release_switch_attempted:false});
   }
+  if(transportAuth&&approval?.authority_origin!=='OWNER_STANDING_BENCHMARK_DELEGATION')
+   return result(res,409,'BENCHMARK_RELEASE_TRANSPORT_AUTHORITY_UNVERIFIED',{release_switch_attempted:false});
   if(approval?.status!=='EXACT_PREVIEW_RELEASE_OWNER_APPROVED')
    return result(res,409,'GOVERNED_RELEASE_EXACT_OWNER_APPROVAL_PENDING',{
     release_switch_attempted:false
@@ -217,6 +384,11 @@ export default async function handler(req,res){
     release_switch_attempted:false,
     next_governed_action:'SWITCH_EXACT_APPROVED_RELEASE_UNDER_EXISTING_ONE_USE_CLAIM'
    });
+  if(!ownerApprove&&req.body.intent==='SWITCH_EXACT_APPROVED_RELEASE'&&approval.authority_origin==='OWNER_STANDING_BENCHMARK_DELEGATION'&&approval.decision_state==='CLAIMED_ONCE'){
+   const rollback=await adapters.reconcileDelegatedActivation(approval);
+   if(rollback.status!=='DELEGATED_ROLLBACK_NOT_REQUIRED')
+    return result(res,200,rollback.status,{rollback,release_switch_attempted:false});
+  }
   // Only the existing governed delivery executor can consume the exact
   // one-use database claim before one provider alias POST.
   const action=await triggerOneGovernedSignedWorkerReleaseSwitch({
@@ -224,6 +396,7 @@ export default async function handler(req,res){
    shiftId:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
    capabilityKey:env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY,
    releaseCandidate:proof.candidate,ci:proof.ci,ownerApproval:approval,
+   directionSignal:direction?.operational_trigger_input??null,
    readSchedule:adapters.readSchedule,
    observeAlias:adapters.observeAlias,
    claimApprovedRelease:adapters.claimApprovedRelease,
@@ -231,13 +404,16 @@ export default async function handler(req,res){
   });
   let governedTrigger=null;
   if(action.status==='GOVERNED_RELEASE_SWITCH_DELIVERED_AWAITING_SIGNED_WORKER_WAKE'&&
-   canonical&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'){
-   try{governedTrigger=await adapters.recordObservedReviewDelivery();}
+   canonical&&(['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
+    (env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&proof.candidate.runtime_scope?.diagnostic_only===true))){
+   try{governedTrigger=await adapters.recordObservedReviewDelivery({diagnosticOnly:proof.candidate.runtime_scope?.diagnostic_only===true});}
    catch(error){governedTrigger={status:'REVIEW_RELEASE_ALIAS_OBSERVATION_UNVERIFIED_NO_REPLAY',wake_queued:false,provider_failure:releaseFailureReceipt(error)??adapters.readLastProviderFailure()};}
   }
   return result(res,200,action.status,{
    governed_trigger_observation:governedTrigger,
+   operational_trigger_signal:action.operational_trigger_signal??null,
    delivery_status:action.delivery_status??null,
+   provider_reconciliation:action.provider_reconciliation??null,
    provider_failure:adapters.readLastProviderFailure(),
    provider_write_attempted:action.provider_write_attempted===true,
    next_governed_action:action.next_governed_action??

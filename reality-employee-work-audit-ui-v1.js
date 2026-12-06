@@ -157,6 +157,23 @@
      work.append(row);
     }
     details.append(work);card.append(details);
+    // Same admission inventory as Home/Chat, not another employee queue.
+    const inv=data.universe_admission_inventory;
+    if(inv?.status==='OWNER_UNIVERSE_ADMISSION_INVENTORY_READ_ONLY'&&
+       inv.read_only===true&&inv.execution_authorized===false&&
+       inv.original_job_admitted===false&&Array.isArray(inv.items)){
+     const rows=inv.items.filter(x=>x.employee===role.employee_name&&
+       x.execution_authorized===false&&x.approval_ready===false);
+     if(rows.length){
+      const block=add('details','reality-audit-findings');
+      block.append(add('summary',null,'Current admission evidence · '+rows.length+' displayed source records'));
+      for(const r of rows.slice(0,8))block.append(add('p',null,
+       String(r.source_ref||'Source identity pending').slice(0,180)+' · '+
+       String(r.next_admission_gate||'UNVERIFIED').replaceAll('_',' ')));
+      block.append(add('small',null,'Displayed observations only; not an executable job count or a warrant.'));
+      card.append(block);
+     }
+    }
     // The SAME owner-scoped Past/Present/Future evidence used by Home can
     // inform role investigations. Source signals are not model questions,
     // approved jobs, execution or claimed outcomes.

@@ -153,7 +153,9 @@ BEGIN
  JOIN reality_internal.governed_employee_completion_warrants_v1 w
   ON w.shift_id=sh.shift_id AND w.owner_id=sh.owner_id AND w.plan_fingerprint=sh.plan_fingerprint
  WHERE sh.shift_id=p_shift_id AND sh.authorized_at IS NOT NULL AND sh.closed_at IS NULL
-  AND sh.planned_end_at='infinity'::timestamptz AND w.state='ACTIVE'
+  AND sh.planned_start_at<=pg_catalog.clock_timestamp()
+  AND sh.planned_end_at>pg_catalog.clock_timestamp()
+  AND (sh.planned_end_at='infinity'::timestamptz OR w.mode='UNTIL_ALL_INDEPENDENT_FINAL_RECEIPTS') AND w.state='ACTIVE'
   AND sh.status IN ('RUNNING','AWAITING_EXACT_ORIGINAL_WORK','QUEUED')
  FOR UPDATE OF sh;
  IF NOT FOUND THEN RETURN jsonb_build_object('status','FINAL_LOOP_SPINE_RETURN_SHIFT_NOT_CURRENT');END IF;

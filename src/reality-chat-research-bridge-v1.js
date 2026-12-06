@@ -40,3 +40,21 @@ export function publishedReferencesForChat(message){
  if(!/\b(nasa|labor (?:statistics|statistic|research|effort|benchmark)|software (?:defect|fault|failure|repair)|human repair effort|bls|wages|economic value|roi|return on investment)\b/i.test(q))return [];
  return [PUBLISHED_REPAIR_EVIDENCE,BLS_WAGE_SOURCE];
 }
+
+// Eligibility for optional hosted search, not a decision that search is needed.
+// Keep private follow-ups in the normal Universe lane. The model decides
+// whether current public information is required once this option is exposed.
+export function isStandalonePublicResearchCandidate(message){
+ const q=String(message||'').trim();
+ if(!q||q.length>1200||containsPrivateResearchCue(q))return false;
+ return /\b(?:latest|current|recent|today|news|research|studies|published|statistics|market trends|industry|weather|population|public|regulation|law|science|technology)\b/i.test(q)&&
+  /\b(?:what|why|how|which|when|where|compare|explain|tell|find|research|look up|search)\b/i.test(q);
+}
+// Conservative direct-input screening only; not a complete PII detector.
+// Never use prior history, owner data or dynamic Universe handles to build
+// a hosted search request. For a private/mixed request, retain local cognition.
+export function containsPrivateResearchCue(message){
+ const q=String(message||'');
+ return /\b(?:my|our|ours|private|confidential|password|secret|api[ _-]?key|access[ _-]?token|credential|customer record|employee record|account number|internal repository|continuity ledger|work:[a-f0-9]+)\b/i.test(q)||
+ /[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|https?:\/\/[^\s]*(?:supabase\.co|github\.com\/maloney2323\/Reality)|\b(?:sk|sb_secret|ghp)_[A-Za-z0-9_-]{8,}/i.test(q);
+}

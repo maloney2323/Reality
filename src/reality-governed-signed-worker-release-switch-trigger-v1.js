@@ -4,6 +4,7 @@
 // owner-approved signed-worker capability delivery executor.
 import {deliverOnceApprovedSignedWorkerCapability,qualifiedWorkerRuntime,matchesWorkerReleaseAuthority}
  from './reality-signed-worker-capability-delivery-v1.js';
+import {Universe} from './reality-universe-interface-v1.js';
 
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^[a-f0-9]{40}$/;
@@ -42,9 +43,13 @@ const sameSchedule=(a,b)=>validSchedule(b)&&
  */
 export async function triggerOneGovernedSignedWorkerReleaseSwitch({
  env=process.env,ownerId,shiftId,capabilityKey,
- releaseCandidate,ci,ownerApproval,
+ releaseCandidate,ci,ownerApproval,directionSignal=null,
  readSchedule,claimApprovedRelease,observeAlias,assignAlias
 }={}){
+ let signalInput=null;
+ const respond=(status,other={})=>response(status,{...other,
+  ...(signalInput?{operational_trigger_signal:Universe.inspectOperationalTriggerReturn({
+   input:signalInput,status,nextAction:other.next_governed_action,providerWriteAttempted:other.provider_write_attempted})}:{})});
  if(env.VERCEL_ENV!=='preview'||
   env.REALITY_GOVERNED_RELEASE_SWITCH_TRIGGER_ENABLED!=='true'||
   env.REALITY_SIGNED_CAPABILITY_DELIVERY_ENABLED!=='true'||
@@ -52,17 +57,17 @@ export async function triggerOneGovernedSignedWorkerReleaseSwitch({
   !KEY.test(capabilityKey||'')||
   [readSchedule,claimApprovedRelease,observeAlias,assignAlias]
    .some(fn=>typeof fn!=='function'))
-  return response('GOVERNED_RELEASE_SWITCH_SERVICE_BOUNDARY_NOT_READY',{
+  return respond('GOVERNED_RELEASE_SWITCH_SERVICE_BOUNDARY_NOT_READY',{
    provider_write_attempted:false
   });
  let scheduled;
  try{scheduled=await readSchedule()}catch{
-  return response('GOVERNED_RELEASE_SWITCH_SCHEDULE_READ_UNAVAILABLE',{
+  return respond('GOVERNED_RELEASE_SWITCH_SCHEDULE_READ_UNAVAILABLE',{
    provider_write_attempted:false
   });
  }
  if(!validSchedule(scheduled))
-  return response('GOVERNED_RELEASE_SWITCH_SCHEDULE_NOT_VERIFIED',{
+  return respond('GOVERNED_RELEASE_SWITCH_SCHEDULE_NOT_VERIFIED',{
    provider_write_attempted:false
   });
  // Branch aliases are deployment discovery addresses, not stable release
@@ -72,7 +77,7 @@ export async function triggerOneGovernedSignedWorkerReleaseSwitch({
  if(scheduled.host.startsWith('reality-git-')||
   scheduled.branch_automanaged===true||
   scheduled.dedicated_stable_release_alias!==true)
-  return response('GOVERNED_RELEASE_SWITCH_STABLE_ALIAS_MIGRATION_REQUIRED',{
+  return respond('GOVERNED_RELEASE_SWITCH_STABLE_ALIAS_MIGRATION_REQUIRED',{
    current_schedule_host:scheduled.host,
    next_governed_action:'AUTHORIZE_FENCED_STABLE_WORKER_ALIAS_AND_CRON_BINDING',
    provider_write_attempted:false
@@ -88,7 +93,7 @@ export async function triggerOneGovernedSignedWorkerReleaseSwitch({
   releaseCandidate.preview_only!==true||
   releaseCandidate.provider_deployment_ready!==true||
   releaseCandidate.production_changed!==false)
-  return response('GOVERNED_RELEASE_SWITCH_QUALIFIED_EXECUTION_RELEASE_MISSING',{
+  return respond('GOVERNED_RELEASE_SWITCH_QUALIFIED_EXECUTION_RELEASE_MISSING',{
    next_governed_action:'QUALIFY_NORMAL_WORKER_AND_ISOLATED_DB',
    provider_write_attempted:false
   });
@@ -96,9 +101,25 @@ export async function triggerOneGovernedSignedWorkerReleaseSwitch({
   ci.release_sha!==releaseCandidate.sha||
   ci.independently_verified!==true||ci.test_source_pinned!==true||
   !Number.isSafeInteger(ci.run_id)||ci.run_id<1)
-  return response('GOVERNED_RELEASE_SWITCH_PINNED_CI_MISSING',{
+  return respond('GOVERNED_RELEASE_SWITCH_PINNED_CI_MISSING',{
    provider_write_attempted:false
   });
+ // The qualified runtime scope carries the same evidence identity consumed
+ // by the Final Loop trigger. Keep the signal outside the exact authority
+ // fingerprint: interpretation never adds or changes a warrant.
+ if(releaseCandidate.environment==='CANONICAL_BENCHMARK_PREVIEW'){
+  const scope=releaseCandidate.runtime_scope;
+  signalInput=Universe.inspectOperationalTriggerInput({scope,
+   evidenceDigest:scope.source_plan_digest_sha256??scope.qualifier_receipt_sha256});
+  if(directionSignal!==null){
+   if(!signalInput||directionSignal.shared_evidence_key!==signalInput.shared_evidence_key||
+    directionSignal.signal?.raw_content_digest!==signalInput.signal.raw_content_digest)
+    return respond('GOVERNED_RELEASE_SWITCH_SIGNAL_SCOPE_MISMATCH',{provider_write_attempted:false});
+   // The independent service adapter supplies the original anchor projection;
+   // keep it when bound to the same receipt. Never treat it as raw intent proof.
+   signalInput=directionSignal;
+  }
+ }
  if(ownerApproval?.status!=='EXACT_PREVIEW_RELEASE_OWNER_APPROVED'||
   ownerApproval.owner_id!==ownerId||
   ownerApproval.shift_id!==shiftId||
@@ -108,7 +129,7 @@ export async function triggerOneGovernedSignedWorkerReleaseSwitch({
   !matchesWorkerReleaseAuthority(releaseCandidate,ownerApproval)||
   !HASH.test(ownerApproval.receipt_sha256||'')||
   ownerApproval.production_change_permitted!==false)
-  return response('GOVERNED_RELEASE_SWITCH_EXACT_OWNER_APPROVAL_REQUIRED',{
+  return respond('GOVERNED_RELEASE_SWITCH_EXACT_OWNER_APPROVAL_REQUIRED',{
    next_governed_action:'PRESENT_PINNED_RELEASE_AND_CRON_TARGET_FOR_OWNER_APPROVAL',
    provider_write_attempted:false
   });
@@ -123,25 +144,26 @@ export async function triggerOneGovernedSignedWorkerReleaseSwitch({
  });
  if(delivery.status!=='SIGNED_CAPABILITY_DELIVERY_ALIAS_VERIFIED_AWAITING_WORKER_WAKE'&&
     delivery.status!=='SIGNED_CAPABILITY_DELIVERY_ALIAS_ALREADY_TARGET_NO_REPLAY')
-  return response('GOVERNED_RELEASE_SWITCH_DELIVERY_NOT_CONFIRMED',{
+  return respond('GOVERNED_RELEASE_SWITCH_DELIVERY_NOT_CONFIRMED',{
    delivery_status:delivery.status,
+   provider_reconciliation:delivery.provider_reconciliation??null,
    next_governed_action:delivery.next_governed_action||
     'RECONCILE_EXACT_RELEASE_DELIVERY',
    provider_write_attempted:delivery.provider_assignment_attempted===true
   });
  let after;
  try{after=await readSchedule()}catch{
-  return response('GOVERNED_RELEASE_SWITCH_POSTDELIVERY_SCHEDULE_READ_UNAVAILABLE',{
+  return respond('GOVERNED_RELEASE_SWITCH_POSTDELIVERY_SCHEDULE_READ_UNAVAILABLE',{
    provider_write_attempted:delivery.provider_assignment_attempted===true,
    next_governed_action:'READ_SCHEDULE_WITHOUT_REPLAY'
   });
  }
  if(!sameSchedule(scheduled,after))
-  return response('GOVERNED_RELEASE_SWITCH_SCHEDULE_DRIFT_NO_REPLAY',{
+  return respond('GOVERNED_RELEASE_SWITCH_SCHEDULE_DRIFT_NO_REPLAY',{
    provider_write_attempted:delivery.provider_assignment_attempted===true,
    next_governed_action:'RECONCILE_POSTDELIVERY_SCHEDULE_WITHOUT_REPLAY'
   });
- return response('GOVERNED_RELEASE_SWITCH_DELIVERED_AWAITING_SIGNED_WORKER_WAKE',{
+ return respond('GOVERNED_RELEASE_SWITCH_DELIVERED_AWAITING_SIGNED_WORKER_WAKE',{
   provider_write_attempted:delivery.provider_assignment_attempted===true,
   scheduled_alias:scheduled.host,
   delivery_status:delivery.status,

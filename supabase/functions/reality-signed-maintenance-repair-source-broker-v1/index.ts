@@ -34,8 +34,10 @@ function config(){
 async function rpc(c:{url:string,key:string},name:string,args:Record<string,unknown>){
  if(![
   'reality_read_current_final_loop_proof_envelope_v1',
+  'reality_read_qualifier_architecture_diagnostic_v1',
   'reality_read_final_loop_terminal_technical_context_v1',
   'reality_read_final_loop_shared_continuity_guard_v1',
+  'reality_read_final_loop_pr_source_plans_v1',
   'reality_read_signed_maintenance_repair_source_scope_v1',
   'reality_read_signed_maintenance_frozen_test_draft_scope_v1',
   'reality_read_signed_existing_maintenance_case_ci_scope_v1',
@@ -70,6 +72,24 @@ async function github(c:{github:string},path:string){
  if(!r.ok)fail('PINNED_GITHUB_PROVIDER_UNAVAILABLE');
  const d=await r.json().catch(()=>null);
  if(!d||Array.isArray(d)||typeof d!=='object')fail('PINNED_GITHUB_RESPONSE_INVALID');
+ return d;
+}
+// Explicit public evidence policy for the existing diagnostic release-CI lane.
+// This is not a retry with weaker access after an authenticated denial:
+// the public repository identity is independently checked before any public
+// read, the caller still needs the canonical service and current owner scope,
+// and all private-source, write and non-diagnostic broker paths are unchanged.
+async function publicReleaseCiRead(path:string){
+ const r=await fetch(REPO+path,{
+  method:'GET',redirect:'error',cache:'no-store',
+  signal:AbortSignal.timeout(11000),
+  headers:{accept:'application/vnd.github+json',
+   'x-github-api-version':'2022-11-28',
+   'user-agent':'Reality-signed-maintenance-source-inspection-v1'}
+ });
+ if(!r.ok)throw Object.assign(Error('PUBLIC_RELEASE_CI_PROVIDER_UNAVAILABLE'),{providerHttpStatus:r.status});
+ const d=await r.json().catch(()=>null);
+ if(!d||Array.isArray(d)||typeof d!=='object')throw Error('PUBLIC_RELEASE_CI_RESPONSE_INVALID');
  return d;
 }
 async function gitBlobSha(buffer:Uint8Array):Promise<string>{
@@ -546,51 +566,155 @@ async function verifiedTarget(c:{url:string,key:string,github:string},b:any){
 // Read-only release evidence through the existing protected broker.
 // No generic URL, new credential, provider write or authority grant.
 async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
- const keys='continuity_head_sha256,continuity_revision,continuity_root_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,qualifier_receipt_sha256,release_ref,release_sha,shift_id,source_ref';
+ const admission=b.original_work_id===null;
+ const diagnostic=b.diagnostic_only===true;
+ // Exact-commit discovery uses the same scope check and exact run readback.
+ // Null IDs mean discover; mixed null/explicit IDs remain invalid.
+ const discover=diagnostic&&!admission&&b.lifecycle_run_id===null&&b.gateway_run_id===null&&b.diagnostic_run_id===null;
+ const keys=diagnostic?
+  'continuity_head_sha256,continuity_revision,continuity_root_id,diagnostic_evidence_sha256,diagnostic_incident_id,diagnostic_only,diagnostic_run_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,qualifier_receipt_sha256,release_ref,release_sha,shift_id,source_ref':admission?
+  'admission_run_id,continuity_head_sha256,continuity_revision,continuity_root_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,release_ref,release_sha,shift_id,source_head_sha,source_manifest_sha256,source_plan_digest_sha256,source_plan_id,source_proof_sha256,source_ref':
+  'continuity_head_sha256,continuity_revision,continuity_root_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,qualifier_receipt_sha256,release_ref,release_sha,shift_id,source_ref';
  if(Object.keys(b).sort().join(',')!==keys||
+  (diagnostic&&(admission||!UUID.test(b.diagnostic_incident_id||'')||!HASH.test(b.diagnostic_evidence_sha256||'')||
+   (!discover&&(!Number.isSafeInteger(b.diagnostic_run_id)||b.diagnostic_run_id<1||b.diagnostic_run_id===b.lifecycle_run_id||b.diagnostic_run_id===b.gateway_run_id))))||
   !UUID.test(b.owner_id||'')||!UUID.test(b.shift_id||'')||!UUID.test(b.continuity_root_id||'')||
-  !/^work:[a-f0-9]{32}$/.test(b.original_work_id||'')||
-  !HASH.test(b.continuity_head_sha256||'')||!HASH.test(b.plan_fingerprint||'')||!HASH.test(b.qualifier_receipt_sha256||'')||
+  (admission?(!UUID.test(b.source_plan_id||'')||!SHA.test(b.source_head_sha||'')||
+   !HASH.test(b.source_proof_sha256||'')||!HASH.test(b.source_manifest_sha256||'')||!HASH.test(b.source_plan_digest_sha256||'')||
+   !Number.isSafeInteger(b.admission_run_id)||b.admission_run_id<1||b.admission_run_id===b.lifecycle_run_id||b.admission_run_id===b.gateway_run_id||
+   !/^https:\/\/github[.]com\/maloney2323\/Reality\/pull\/[1-9][0-9]*$/.test(b.source_ref||'')):
+   (!/^work:[a-f0-9]{32}$/.test(b.original_work_id||'')||!HASH.test(b.qualifier_receipt_sha256||'')))||
+  !HASH.test(b.continuity_head_sha256||'')||!HASH.test(b.plan_fingerprint||'')||
   !Number.isSafeInteger(b.continuity_revision)||b.continuity_revision<1||
   !SHA.test(b.release_sha||'')||!(/^[A-Za-z0-9][A-Za-z0-9/_-]{3,145}$/).test(b.release_ref||'')||
   !/^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(b.source_ref||'')||
-  !Number.isSafeInteger(b.lifecycle_run_id)||b.lifecycle_run_id<1||
-  !Number.isSafeInteger(b.gateway_run_id)||b.gateway_run_id<1||b.gateway_run_id===b.lifecycle_run_id)
+  (!discover&&(!Number.isSafeInteger(b.lifecycle_run_id)||b.lifecycle_run_id<1||
+  !Number.isSafeInteger(b.gateway_run_id)||b.gateway_run_id<1||b.gateway_run_id===b.lifecycle_run_id)))
   return response(400,'RELEASE_CI_BROKER_EXACT_SCOPE_REQUIRED');
  async function scopeCurrent(){
   const p=await rpc(c,'reality_read_current_final_loop_proof_envelope_v1',{p_shift_id:b.shift_id});
   const g=await rpc(c,'reality_read_final_loop_shared_continuity_guard_v1',{p_shift_id:b.shift_id});
   const jobs=Array.isArray(p.jobs)?p.jobs.filter((j:any)=>j.original_work_id===b.original_work_id&&j.source_ref===b.source_ref):[];
   const hs=Array.isArray(g.obligations)?g.obligations.filter((j:any)=>j.original_work_id===b.original_work_id&&j.source_ref===b.source_ref):[];
-  return p.status==='FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING'&&
-   p.read_only===true&&p.independent_owner_scope_verified===true&&g.status==='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'&&
+  const common=p.status==='FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING'&&
+   p.read_only===true&&p.independent_owner_scope_verified===true&&
+   (g.status==='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'||(diagnostic&&g.status==='FINAL_LOOP_SHARED_CONTINUITY_HANDOFF_PROOF_GAP'))&&
    p.owner_id===b.owner_id&&g.owner_id===b.owner_id&&p.shift_id===b.shift_id&&g.shift_id===b.shift_id&&
    p.plan_fingerprint===b.plan_fingerprint&&p.continuity_root_id===b.continuity_root_id&&g.continuity_root_id===b.continuity_root_id&&
    p.continuity_head_sha256===b.continuity_head_sha256&&g.continuity_head_sha256===b.continuity_head_sha256&&
    p.revision===b.continuity_revision&&g.revision===b.continuity_revision&&
-   jobs.length===1&&jobs[0].independent_source_proof_verified===true&&
-   hs.length===1&&hs[0].qualifier_digest_verified===true&&hs[0].continuity_identity_verified===true&&
+   jobs.length===1&&jobs[0].independent_source_proof_verified===true&&hs.length===1;
+  if(!common)return false;
+  if(diagnostic){
+   const d=await rpc(c,'reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:b.shift_id});
+   // A current exact diagnostic incident is investigation evidence, not execution authority.
+   return p.execution_authorized===false&&p.installation_authorized===false&&p.production_changed===false&&
+    g.read_only===true&&g.execution_authorized===false&&g.production_changed===false&&
+    jobs[0].source_phase==='BLOCKED'&&hs[0].source_proof_verified===true&&
+    d?.status==='EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY'&&d.owner_id===b.owner_id&&d.shift_id===b.shift_id&&
+    d.original_work_id===b.original_work_id&&d.source_ref===b.source_ref&&d.plan_fingerprint===b.plan_fingerprint&&
+    d.continuity_root_id===b.continuity_root_id&&d.continuity_revision===b.continuity_revision&&d.continuity_head_sha256===b.continuity_head_sha256&&
+    d.qualifier_receipt_sha256===b.qualifier_receipt_sha256&&d.diagnostic_incident_id===b.diagnostic_incident_id&&
+    d.diagnostic_evidence_sha256===b.diagnostic_evidence_sha256&&d.signal_integrity_state==='INDETERMINATE_MISSING_EVIDENCE'&&
+    d.diagnostic_only===true&&d.read_only===true&&d.execution_authorized===false&&d.replay_authorized===false&&
+    d.installation_authorized===false&&d.original_job_completed===false&&d.production_changed===false;
+  }
+  if(admission){
+   const staged=await rpc(c,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:b.shift_id});
+   const plans=Array.isArray(staged.plans)?staged.plans.filter((x:any)=>x.plan_id===b.source_plan_id&&x.source_ref===b.source_ref):[];
+   return p.execution_authorized===false&&p.production_changed===false&&g.read_only===true&&g.execution_authorized===false&&
+    g.production_changed===false&&g.first_signal_anchor_verified===true&&g.worldline_parent_links_verified===true&&
+    g.shift_scope_authority_event_present===true&&g.unverified_handoffs===0&&
+    jobs[0].source_phase==='NOT_ADMITTED'&&jobs[0].source_proof_sha256===b.source_proof_sha256&&
+    hs[0].status==='SOURCE_NOT_ADMITTED'&&hs[0].source_proof_verified===true&&
+    hs[0].continuity_identity_verified===true&&hs[0].execution_permitted_by_handoff===false&&
+    staged.status==='FINAL_LOOP_PROPOSED_SOURCE_PLANS_NOT_EXECUTABLE'&&staged.owner_id===b.owner_id&&
+    staged.shift_id===b.shift_id&&staged.plan_fingerprint===b.plan_fingerprint&&staged.read_only===true&&staged.execution_authorized===false&&
+    plans.length===1&&plans[0].parent_original_work_id===null&&plans[0].parent_source_phase==='NOT_ADMITTED'&&
+    plans[0].source_head_sha===b.source_head_sha&&plans[0].source_manifest_sha256===b.source_manifest_sha256&&
+    plans[0].source_plan_digest_sha256===b.source_plan_digest_sha256&&
+    plans[0].state==='PROPOSED_SOURCE_PLAN_AWAITING_INDEPENDENT_ADMISSION';
+  }
+  return hs[0].qualifier_digest_verified===true&&hs[0].continuity_identity_verified===true&&
    hs[0].independent_original_outcome_verified===false&&hs[0].qualifier_receipt_sha256===b.qualifier_receipt_sha256;
  }
  if(!await scopeCurrent())return response(409,'RELEASE_CI_BROKER_CURRENT_AUTHORITY_UNVERIFIED');
  const repo=REPO.slice('https://api.github.com/repos/'.length);
+ let publicIdentity:any=null;
+ if(diagnostic){
+  try{publicIdentity=await publicReleaseCiRead('');}
+  catch(e){return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',
+   {failed_operation:'GITHUB_PUBLIC_REPOSITORY_READ',provider_http_status:Number.isInteger((e as any)?.providerHttpStatus)?(e as any).providerHttpStatus:null});}
+  if(publicIdentity?.full_name!==repo||publicIdentity.private!==false||publicIdentity.visibility!=='public'||
+   !Number.isSafeInteger(publicIdentity.id)||publicIdentity.id<1)
+   return response(409,'RELEASE_CI_BROKER_PUBLIC_REPOSITORY_IDENTITY_UNVERIFIED');
+ }
+ const readCi=(path:string)=>diagnostic?publicReleaseCiRead(path):github(c,path);
+ const repoMatches=(r:any)=>r?.full_name===repo&&(!diagnostic||
+  (r.id===publicIdentity.id&&r.private===false));
  const paths=['.github/workflows/reality-final-loop-engine-v1-ci.yml','.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml'];
  const names=['Reality Final Loop Engine lifecycle acceptance','Reality — Isolated governed OpenAI gateway proof'];
  const ids=[b.lifecycle_run_id,b.gateway_run_id];
+ if(admission||diagnostic){ids.push(diagnostic?b.diagnostic_run_id:b.admission_run_id);paths.push('.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml');names.push('Reality shared Continuity and independent verifier handoff acceptance');}
+ let qualificationSet=null;
+ if(discover){
+  // Read the complete exact-commit set, never a mutable branch's latest result.
+  // The customer's current benchmark acceptance floor is 44 workflows.
+  // Every returned workflow must pass; incomplete pagination, ambiguous
+  // duplicate workflow/event pairs, other commits/branches and foreign repos fail.
+  // Both push and pull_request may legitimately report the same workflow.
+  // Every run must pass; count distinct workflows, not duplicate trigger events.
+  let listing:any;
+   try{listing=await readCi('/actions/runs?head_sha='+encodeURIComponent(b.release_sha)+'&per_page=100');}
+   catch(e){return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',
+    {failed_operation:'GITHUB_EXACT_RELEASE_CI_LIST_READ',provider_http_status:Number.isInteger((e as any)?.providerHttpStatus)?(e as any).providerHttpStatus:null});}
+  const all=Array.isArray(listing.workflow_runs)?listing.workflow_runs:[];
+  if(!Number.isSafeInteger(listing.total_count)||listing.total_count!==all.length||all.length>100||
+   all.some((r:any)=>!Number.isSafeInteger(r.id)||r.id<1||r.head_sha!==b.release_sha||
+    r.head_branch!==b.release_ref||!repoMatches(r.repository)||
+    !/^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/.test(r.path||'')||
+    r.status!=='completed'||r.conclusion!=='success'||!['push','pull_request'].includes(r.event))||
+   new Set(all.map((r:any)=>r.path+'|'+r.event)).size!==all.length||new Set(all.map((r:any)=>r.id)).size!==all.length)
+   return response(409,'RELEASE_CI_BROKER_QUALIFICATION_SET_NOT_PASSED');
+  const byPath=new Map<string,any[]>();
+  for(const run of all){const group=byPath.get(run.path)??[];group.push(run);byPath.set(run.path,group);}
+  if(byPath.size<44||[...byPath.values()].some(group=>new Set(group.map(r=>r.name)).size!==1))
+   return response(409,'RELEASE_CI_BROKER_QUALIFICATION_SET_NOT_PASSED');
+  for(let i=0;i<paths.length;i++){
+   const group=byPath.get(paths[i]);
+   if(!group||group.some(r=>r.name!==names[i]))return response(409,'RELEASE_CI_BROKER_REQUIRED_WORKFLOW_UNVERIFIED');
+   ids[i]=(group.find(r=>r.event==='pull_request')??group[0]).id;
+  }
+  qualificationSet={release_sha:b.release_sha,release_ref:b.release_ref,workflow_count:byPath.size,passed_count:byPath.size,complete:true};
+ }
  const runs=[];
  for(let i=0;i<ids.length;i++){
   let r:any;
-  try{r=await github(c,'/actions/runs/'+ids[i])}
-  catch{return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',{failed_operation:i===0?'GITHUB_LIFECYCLE_CI_READ':'GITHUB_GATEWAY_CI_READ'})}
+  try{r=await readCi('/actions/runs/'+ids[i])}
+  catch(e){return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',{failed_operation:i===0?'GITHUB_LIFECYCLE_CI_READ':i===1?'GITHUB_GATEWAY_CI_READ':diagnostic?'GITHUB_DIAGNOSTIC_CI_READ':'GITHUB_ADMISSION_CI_READ',provider_http_status:Number.isInteger((e as any)?.providerHttpStatus)?(e as any).providerHttpStatus:null})}
   if(r.id!==ids[i]||r.head_sha!==b.release_sha||r.head_branch!==b.release_ref||
-   r.repository?.full_name!==repo||r.name!==names[i]||r.path!==paths[i]||
+   !repoMatches(r.repository)||r.name!==names[i]||r.path!==paths[i]||
    r.status!=='completed'||r.conclusion!=='success'||!['push','pull_request'].includes(r.event))
    return response(409,'RELEASE_CI_BROKER_EXACT_RUN_UNVERIFIED');
   runs.push({id:r.id,head_sha:r.head_sha,head_branch:r.head_branch,name:r.name,path:r.path,
    status:r.status,conclusion:r.conclusion,event:r.event,repository:{full_name:repo}});
  }
+ let activationArtifact=null;
+ if(diagnostic){
+  let result:any;
+   try{result=await readCi('/actions/runs/'+ids[2]+'/artifacts?per_page=100');}
+   catch(e){return response(503,'RELEASE_CI_BROKER_PROVIDER_READ_UNAVAILABLE',{failed_operation:'GITHUB_RELEASE_ARTIFACT_READ',provider_http_status:Number.isInteger((e as any)?.providerHttpStatus)?(e as any).providerHttpStatus:null});}
+  const artifacts=(Array.isArray(result?.artifacts)?result.artifacts:[]).filter((x:any)=>
+   x.name==='reality-qualified-release-source-bundle'&&x.expired===false&&
+   Number.isSafeInteger(x.id)&&x.id>0&&HASH.test(x.digest||'')&&
+   (!x.workflow_run||(x.workflow_run.id===ids[2]&&x.workflow_run.head_sha===b.release_sha)));
+  if(artifacts.length===1)activationArtifact={artifact_id:artifacts[0].id,artifact_sha256:artifacts[0].digest,
+   artifact_kind:'GITHUB_CI_SOURCE_BUNDLE',release_sha:b.release_sha,run_id:ids[2]};
+ }
  if(!await scopeCurrent())return response(409,'RELEASE_CI_BROKER_CONTINUITY_CHANGED');
- return response(200,'RELEASE_CI_BROKER_EXACT_READBACK',{scope:b,lifecycle:runs[0],gateway:runs[1],
+ return response(200,'RELEASE_CI_BROKER_EXACT_READBACK',{scope:b,lifecycle:runs[0],gateway:runs[1],...(admission?{admission:runs[2]}:{}),...(diagnostic?{diagnostic:runs[2],activation_artifact:activationArtifact}:{}),
+  ...(qualificationSet?{qualification_set:qualificationSet}:{}),
+  ...(diagnostic?{public_repository_independently_verified:true,public_repository_id:publicIdentity.id,ci_read_policy:'PUBLIC_DIAGNOSTIC_EXACT_READ_ONLY'}:{}),
   provider_read_observed:true,credential_values_exposed:false});
 }
 // Exact signed terminal evidence transport. The existing verifier, not this

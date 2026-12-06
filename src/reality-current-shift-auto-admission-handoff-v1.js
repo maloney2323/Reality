@@ -54,7 +54,7 @@ export async function admitCurrentShiftInvestigatedSourceWithFrozenProof({
  if(env.VERCEL_ENV!=='preview'||!db?.strictSecrets||
     db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
     graph?.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||
-    !Array.isArray(graph.jobs)||graph.jobs.length!==4||
+    !Array.isArray(graph.jobs)||graph.jobs.length<1||graph.jobs.length>4||
     investigations?.status!=='WEEKLY_ASSIGNED_SOURCE_INVESTIGATIONS_ALREADY_INSPECTED'&&
     investigations?.status!=='WEEKLY_EMPLOYEE_SOURCE_INVESTIGATIONS_INDEPENDENTLY_RECORDED'||
     !Array.isArray(investigations.source_receipts)||

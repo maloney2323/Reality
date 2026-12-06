@@ -168,3 +168,42 @@ test('CEO priorities cannot drift away from the shared continuity and independen
   sharedContinuityGuard:{...guard,execution_authorized:true}});
  assert.equal(fake.status,'EXECUTIVE_SHARED_CONTINUITY_VERIFIER_DRIFT_FENCED');
 });
+
+test('independent terminal return becomes history and CEO attention advances to unfinished work',()=>{
+ const next='https://github.com/maloney2323/Reality/pull/777';
+ const h=horizon({engine:{...engine,continuity_root_id:root,revision:3,decisions:[engine.decisions[0],{
+  original_work_id:null,source_ref:next,decision:'SUSPEND',next_governed_action:'QUALIFY_DISTINCT_PARENT_ORIGINAL_BEFORE_CHILD_REVIEW',reason:'SOURCE_NOT_ADMITTED',transition_committed:false}]}});
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:sha('a'),revision:3,observation_sha256:sha('8'),read_only:true,execution_authorized:false,transition_committed:false,original_job_completed:false,
+  handoffs:[{source_ref:source,original_work_id:work,continuity_identity_verified:true,qualifier_digest_verified:true,
+   independent_original_outcome_verified:true,universe_return_verified:true,execution_authorized:false},
+   {source_ref:next,original_work_id:null,continuity_identity_verified:true,execution_authorized:false,universe_return_verified:false}]};
+ const r=brief({timeHorizon:h,sharedContinuityGuard:guard});
+ assert.equal(r.status,'EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY');assert.equal(r.verified_terminal_excluded_count,1);
+ assert.equal(r.priority_count,1);assert.equal(r.primary_attention.source_ref,next);assert.equal(r.execution_authorized,false);
+ assert.equal(brief({timeHorizon:h,sharedContinuityGuard:{...guard,handoffs:[{...guard.handoffs[0],independent_original_outcome_verified:false},guard.handoffs[1]]}}).status,'EXECUTIVE_SHARED_CONTINUITY_VERIFIER_DRIFT_FENCED');
+ assert.equal(brief({timeHorizon:h,sharedContinuityGuard:{...guard,handoffs:[{...guard.handoffs[0],universe_return_verified:false},guard.handoffs[1]]}}).priority_count,2);
+});
+
+
+test('Universe temporal foundation carries reuse-before-build through Present, Future and executive attention without authority',()=>{
+ const decision={...engine.decisions[0],next_governed_action:'QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE',
+  reason:'CAPACITY_GAP_INDEPENDENTLY_PROVEN',required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+    implementation_absence_proven:false,capability_development_authorized:false};
+ const h=horizon({engine:{...engine,decisions:[decision]},independentHistory:past});
+ const b=brief({timeHorizon:h});
+ assert.equal(h.past.independently_verified_full_loop_receipts,2);
+ assert.equal(b.status,'EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY');
+ for(const row of [h.present.obligations[0],h.future.preparations[0],b.primary_attention]){
+  assert.equal(row.required_capability_review,decision.required_capability_review);
+  assert.equal(row.implementation_absence_proven,false);
+  assert.equal(row.capability_development_authorized,false);
+ }
+ assert.equal(b.execution_authorized,false);
+ assert.equal(h.future.preparations[0].automatically_executable,false);
+ for(const change of [{implementation_absence_proven:true},{capability_development_authorized:true},{required_capability_review:'BUILD_NOW'},{required_capability_review:undefined,implementation_absence_proven:undefined,capability_development_authorized:undefined}]){
+  assert.equal(horizon({engine:{...engine,decisions:[{...decision,...change}]}}).status,'NO_SIGNED_FINAL_LOOP_ENGINE_READBACK');
+  assert.equal(brief({timeHorizon:{...h,present:{...h.present,obligations:[{...h.present.obligations[0],...change}]}}}).status,'EXECUTIVE_FINAL_LOOP_OBLIGATION_UNVERIFIED');
+  assert.equal(brief({timeHorizon:{...h,future:{...h.future,preparations:[{...h.future.preparations[0],...change}]}}}).status,'EXECUTIVE_PREDICTION_CANNOT_AUTHORIZE_NEW_WORK');
+ }
+});

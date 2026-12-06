@@ -69,6 +69,22 @@ export function createRealityGovernedOpenAIGateway({
     (readCurrentOriginal!==null&&typeof readCurrentOriginal!=='function')||
     typeof fetchImpl!=='function')
   fail('TRUSTED_SERVER_MODEL_AND_SCOPE_ADAPTERS_REQUIRED');
+ // One provider transport for every already qualified advisory. This
+ // helper performs no qualification, recovery, capability selection or
+ // verification; caller-specific pre/post proof checks remain authoritative.
+ async function requestAdvisory(request,timeoutMs,transportFailure,responseFailure){
+  const unavailable=reason=>Object.freeze({status:'UNAVAILABLE',reason});
+  let response;
+  try{
+   response=await fetchImpl('https://api.openai.com/v1/responses',{
+    method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(timeoutMs),
+    headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
+    body:JSON.stringify(request)});
+  }catch{return {failure:unavailable(transportFailure)};}
+  if(!response?.ok)return {failure:unavailable(safeReason(Number(response?.status)))};
+  try{return {data:await response.json()};}
+  catch{return {failure:unavailable(responseFailure)};}
+ }
  return Object.freeze({
   version:REALITY_GOVERNED_OPENAI_GATEWAY_VERSION,
 
@@ -127,25 +143,9 @@ export function createRealityGovernedOpenAIGateway({
     return Object.freeze({plan_hash:state.shift_plan_fingerprint});
    };
    const before=await verify();
-   let response;
-   try {
-    response=await fetchImpl('https://api.openai.com/v1/responses',{
-     method:'POST',redirect:'error',cache:'no-store',
-     signal:AbortSignal.timeout(20000),
-     headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
-     body:JSON.stringify(request)
-    });
-   }catch{
-    return Object.freeze({status:'UNAVAILABLE',
-     reason:'OPENAI_REQUEST_OR_TIMEOUT_UNVERIFIED'});
-   }
-   if(!response?.ok)
-    return Object.freeze({status:'UNAVAILABLE',reason:safeReason(Number(response?.status))});
-   let data;
-   try{data=await response.json()}catch{
-    return Object.freeze({status:'UNAVAILABLE',
-     reason:'OPENAI_PROVIDER_RESULT_UNVERIFIED'});
-   }
+   const {data,failure}=await requestAdvisory(request,20000,
+    'OPENAI_REQUEST_OR_TIMEOUT_UNVERIFIED','OPENAI_PROVIDER_RESULT_UNVERIFIED');
+   if(failure)return failure;
    // Do not accept a tool invocation or model-proclaimed provider receipt.
    if(data?.status!=='completed'||!Array.isArray(data.output)||
       data.output.length>12||
@@ -237,25 +237,9 @@ export function createRealityGovernedOpenAIGateway({
     return state;
    };
    const first=await verify();
-   let response;
-   try{
-    response=await fetchImpl('https://api.openai.com/v1/responses',{
-     method:'POST',redirect:'error',cache:'no-store',
-     signal:AbortSignal.timeout(20000),
-     headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
-     body:JSON.stringify(request)
-    });
-   }catch{
-    return Object.freeze({status:'UNAVAILABLE',
-     reason:'FINAL_LOOP_CHILD_MODEL_PROVIDER_REQUEST_UNVERIFIED'});
-   }
-   if(!response?.ok)return Object.freeze({
-    status:'UNAVAILABLE',reason:safeReason(Number(response.status))
-   });
-   let data;try{data=await response.json()}catch{
-    return Object.freeze({status:'UNAVAILABLE',
-     reason:'FINAL_LOOP_CHILD_MODEL_PROVIDER_RESPONSE_INVALID'});
-   }
+   const {data,failure}=await requestAdvisory(request,20000,
+    'FINAL_LOOP_CHILD_MODEL_PROVIDER_REQUEST_UNVERIFIED','FINAL_LOOP_CHILD_MODEL_PROVIDER_RESPONSE_INVALID');
+   if(failure)return failure;
    if(data?.status!=='completed'||!Array.isArray(data.output)||
       data.output.length>12||data.output.some(x=>
        ['function_call','tool_search_call'].includes(x?.type))||
@@ -343,26 +327,9 @@ export function createRealityGovernedOpenAIGateway({
     return state;
    };
    await verify();
-   let response;
-   try{
-    response=await fetchImpl('https://api.openai.com/v1/responses',{
-     method:'POST',redirect:'error',cache:'no-store',
-     signal:AbortSignal.timeout(20000),
-     headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
-     body:JSON.stringify(request)
-    });
-   }catch{
-    return Object.freeze({status:'UNAVAILABLE',
-     reason:'FINAL_LOOP_INTEGRATION_MODEL_PROVIDER_REQUEST_UNVERIFIED'});
-   }
-   if(!response?.ok)
-    return Object.freeze({status:'UNAVAILABLE',
-     reason:safeReason(Number(response.status))});
-   let data;
-   try{data=await response.json()}catch{
-    return Object.freeze({status:'UNAVAILABLE',
-     reason:'FINAL_LOOP_INTEGRATION_MODEL_PROVIDER_RESPONSE_INVALID'});
-   }
+   const {data,failure}=await requestAdvisory(request,20000,
+    'FINAL_LOOP_INTEGRATION_MODEL_PROVIDER_REQUEST_UNVERIFIED','FINAL_LOOP_INTEGRATION_MODEL_PROVIDER_RESPONSE_INVALID');
+   if(failure)return failure;
    if(data?.status!=='completed'||!Array.isArray(data.output)||
       data.output.length>12||data.output.some(x=>
        ['function_call','tool_search_call'].includes(x?.type))||
@@ -492,23 +459,9 @@ export function createRealityGovernedOpenAIGateway({
    // We deliberately do not grant tools here or claim employee drift control
    // is complete until the original-job Continuity adapters are connected.
    const before=verifiedContext(await readCurrentShift(scope),scope);
-   let provider;
-   try {
-    provider=await fetchImpl('https://api.openai.com/v1/responses',{
-     method:'POST',redirect:'error',cache:'no-store',
-     signal:AbortSignal.timeout(18000),
-     headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
-     body:JSON.stringify(request)
-    });
-   }catch {
-    return Object.freeze({status:'UNAVAILABLE',reason:'OPENAI_REQUEST_OR_TIMEOUT_UNVERIFIED'});
-   }
-   if(!provider?.ok)
-    return Object.freeze({status:'UNAVAILABLE',reason:safeReason(Number(provider?.status))});
-   let data;
-   try {data=await provider.json();}catch{
-    return Object.freeze({status:'UNAVAILABLE',reason:'OPENAI_PROVIDER_RESULT_UNVERIFIED'});
-   }
+   const {data,failure}=await requestAdvisory(request,18000,
+    'OPENAI_REQUEST_OR_TIMEOUT_UNVERIFIED','OPENAI_PROVIDER_RESULT_UNVERIFIED');
+   if(failure)return failure;
    if(data?.status!=='completed'||!Array.isArray(data.output)||
       data.output.length>12||
       data.output.some(x=>['function_call','tool_search_call'].includes(x?.type))||

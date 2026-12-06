@@ -62,7 +62,7 @@ export const CHAT_WORK_CAPABILITIES=Object.freeze([
   description:'Create a genuinely new isolated Reality code development task from the currently saved explicit owner build instruction. No prior job or shift borrowed. Model code generation and independent verification are separate; production installation never authorized.',
   effect:'new isolated development admission only',authorizes_installation:false}),
  Object.freeze({id:'governed-existing-shift-continuation',
-  description:'Continue the SAME already-authorized owner maintenance shift via its existing signed worker. No new shift, installation approval or completion.',
+  description:'Investigate, resume or restore existing authorized operations using the SAME owner maintenance shift. Natural-language objectives that explicitly direct existing-shift work belong here, not unrelated new development. Records bounded intent only; no new shift, installation approval or completion.',
   effect:'signed existing-worker wake only',authorizes_installation:false}),
  Object.freeze({id:'owner-employee-shift-briefing',
   description:'Read actual employee shift authorization, current work and steps from the owner-scoped independent ledger. Read only.',
@@ -154,6 +154,17 @@ export async function inspectSavedChatWork({
  if(intent.kind==='CONVERSATION'||intent.kind==='UNCERTAIN')
   return Object.freeze({...common,status:intent.status==='CONVERSATION_ONLY'?
    'CHAT_WORK_CONVERSATION_ONLY':'CHAT_WORK_INTENT_NEEDS_CLARIFICATION'});
+ if(intent.capability_id==='governed-existing-shift-continuation'&&
+    intent.kind==='WORK_REQUEST'&&intent.explicit_request===true&&
+    intent.action_eligible===true&&typeof intent.source_quote==='string'&&
+    intent.source_quote.length>0&&intent.source_quote.length<=500&&
+    verified.text.includes(intent.source_quote)){
+  // The classification is a routing candidate only. The existing database
+  // dispatcher must independently bind the saved turn, active warrant and
+  // exact maintenance receipts before recording any continuation intent.
+  return Object.freeze({...common,status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',
+   explicit_request:true,action_eligible:true});
+ }
  if(intent.capability_id==='governed-chat-new-development'&&
     intent.kind==='WORK_REQUEST'&&intent.explicit_request===true&&
     intent.action_eligible===true){
@@ -401,11 +412,20 @@ export async function authorizeSavedChatNewDevelopment({
 // A signed Chat turn routes through Reality's installed worker transport.
 // It does not create a new executor or allow model-written authority.
 export async function continueSignedExistingEmployeeShift({
- session,conversationId,requestId,messages,
+ session,conversationId,requestId,messages,classifiedIntent=null,
  env=process.env,dbFactory=shiftDatabase,callRpc=shiftRpc
 }={}){
  const source=sourceTurn({session,conversationId,requestId,messages});
- if(!isExplicitSignedShiftContinuation(source.text))
+ const exactCommand=isExplicitSignedShiftContinuation(source.text);
+ const semantic=classifiedIntent?.status==='CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE'&&
+   classifiedIntent.intent_kind==='WORK_REQUEST'&&
+   classifiedIntent.capability_id==='governed-existing-shift-continuation'&&
+   classifiedIntent.explicit_request===true&&classifiedIntent.action_eligible===true&&
+   classifiedIntent.request_id===requestId&&classifiedIntent.source_ref===source.source_ref&&
+   classifiedIntent.installation_authorized===false&&classifiedIntent.production_changed===false&&
+   typeof classifiedIntent.source_quote==='string'&&classifiedIntent.source_quote.trim()!==''&&
+   classifiedIntent.source_quote.length<=500&&source.text.includes(classifiedIntent.source_quote);
+ if(!exactCommand&&!semantic)
   fail('CHAT_WORK_EXISTING_SHIFT_EXPLICIT_CONTINUATION_REQUIRED',409);
  if(env.VERCEL_ENV!=='preview')
   fail('CHAT_WORK_EXISTING_SHIFT_PREVIEW_ONLY',403);
@@ -415,7 +435,12 @@ export async function continueSignedExistingEmployeeShift({
   fail('CHAT_WORK_EXISTING_SHIFT_OWNER_DATABASE_REQUIRED',403);
  const result=await callRpc(db,'reality_dispatch_existing_chat_maintenance_shift_v1',{
   p_owner_id:session.user_id,p_conversation_id:conversationId,
-  p_request_id:requestId
+  p_request_id:requestId,
+  ...(!exactCommand?{p_intent:{
+   kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',
+   explicit_request:true,source_quote:classifiedIntent.source_quote,
+   source_ref:source.source_ref,request_id:requestId
+  }}:{})
  });
  // A durable intent is not a wake or worker execution receipt.
  if(result?.status==='CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED'){
@@ -475,6 +500,52 @@ export async function continueSignedExistingEmployeeShift({
 // warrant. Reuse the SAME inspection in the chosen adapter, instead of
 // classifying a source twice and drifting between inspection and admission.
 // This action never grants installation or starts another employee shift.
+// Recovery of a previously saved instruction is constrained to the existing
+// shift adapter. Unlike the general router it cannot admit a development job,
+// dispatch engineering, or select a different original. No replay after an
+// already recorded intent, even if subsequent worker evidence is unavailable.
+export async function recoverSignedExistingShiftIntent({
+ session,conversationId,requestId,messages,
+ readStatus=readSignedExistingShiftWakeStatus,readHandoff=readOwnerChatWorkHandoff,
+ classify=classifyChatWorkIntent,continueExistingShift=continueSignedExistingEmployeeShift
+}={}){
+ const signed=sourceTurn({session,conversationId,requestId,messages});
+ const args={session,conversationId,requestId,messages};
+ const previous=await readStatus(args);
+ if(previous?.request_id!==requestId||previous?.source_ref!==signed.source_ref||
+    previous?.installation_authorized!==false||previous?.production_changed!==false)
+  fail('CHAT_WORK_RECOVERY_SOURCE_UNVERIFIED',503);
+ if(['CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED',
+     'CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED'].includes(previous.status))
+  return previous;
+ if(previous.status!=='CHAT_EXISTING_SHIFT_NO_WAKE_RECEIPT')
+  fail('CHAT_WORK_RECOVERY_READBACK_UNVERIFIED',503);
+ const inbox=await readHandoff({session,conversationId});
+ const matching=inbox?.items?.filter(x=>x.request_id===requestId&&x.source_ref===signed.source_ref)||[];
+ if(inbox?.status!=='OWNER_CHAT_WORK_INTAKE_READBACK'||
+    inbox.owner_id!==session.user_id||inbox.conversation_id!==conversationId||
+    matching.length!==1||matching[0].status!=='PENDING'||matching[0].development||
+    matching[0].execution_authorized_by_chat!==false||
+    matching[0].installation_authorized!==false||matching[0].production_changed!==false)
+  fail('CHAT_WORK_RECOVERY_PENDING_SOURCE_REQUIRED',409);
+ const capability=CHAT_WORK_CAPABILITIES.filter(x=>x.id==='governed-existing-shift-continuation');
+ const candidate=await classify({message:signed.text,registeredCapabilities:capability});
+ if(candidate?.kind!=='WORK_REQUEST'||candidate.capability_id!==capability[0].id||
+    candidate.explicit_request!==true||candidate.action_eligible!==true||
+    typeof candidate.source_quote!=='string'||!candidate.source_quote.trim()||
+    candidate.source_quote.length>500||!signed.text.includes(candidate.source_quote))
+  return Object.freeze({status:'CHAT_EXISTING_SHIFT_RECOVERY_INTENT_NOT_QUALIFIED',
+   request_id:requestId,source_ref:signed.source_ref,
+   capability_id:capability[0].id,execution_started:false,execution_authorized:false,
+   installation_authorized:false,production_changed:false,new_shift_started:false,original_job_completed:false});
+ return await continueExistingShift({...args,classifiedIntent:{
+  status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',
+  intent_kind:candidate.kind,capability_id:candidate.capability_id,explicit_request:true,
+  action_eligible:true,request_id:requestId,source_ref:signed.source_ref,
+  source_quote:candidate.source_quote,installation_authorized:false,production_changed:false
+ }});
+}
+
 export async function processSignedSavedChatWork({
  session,conversationId,requestId,messages,
  inspect=inspectSavedChatWork,
@@ -499,6 +570,10 @@ export async function processSignedSavedChatWork({
     eligible.production_changed!==false)
   fail('CHAT_WORK_PROCESS_SOURCE_OR_AUTHORITY_MISMATCH',503);
  const inspection=async()=>eligible;
+ if(eligible.status==='CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE'&&
+    eligible.capability_id==='governed-existing-shift-continuation'&&
+    eligible.action_eligible===true&&eligible.explicit_request===true)
+  return await continueExistingShift({...args,classifiedIntent:eligible});
  if(eligible.status==='CHAT_WORK_NEW_DEVELOPMENT_ELIGIBLE'&&
     eligible.capability_id==='governed-chat-new-development'&&
     eligible.action_eligible===true){
@@ -679,8 +754,8 @@ export async function readSignedExistingShiftWakeStatus({
  env=process.env,dbFactory=shiftDatabase,callRpc=shiftRpc
 }={}){
  const signed=sourceTurn({session,conversationId,requestId,messages});
- if(!isExplicitSignedShiftContinuation(signed.text))
-  fail('CHAT_WORK_EXISTING_SHIFT_NOT_A_CONTINUATION',409);
+ // Readback is not intent classification or permission. The saved owner
+ // source and exact independently persisted intent receipt determine status.
  if(env.VERCEL_ENV!=='preview')
   fail('CHAT_WORK_EXISTING_SHIFT_PREVIEW_ONLY',403);
  const db=dbFactory(env);
@@ -699,6 +774,17 @@ export async function readSignedExistingShiftWakeStatus({
   return Object.freeze({...result,request_id:requestId,
    source_ref:signed.source_ref,wake_enqueued:false,
    worker_execution_verified:false});
+ if(result?.status==='CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED'){
+  if(result.owner_id!==session.user_id||result.conversation_id!==conversationId||
+     result.request_id!==requestId||result.source_ref!==signed.source_ref||
+     !validUuid(result.shift_id)||result.intent_recorded!==true||result.wake_enqueued!==false||
+     result.worker_execution_verified!==false||result.execution_authorized!==false||
+     result.installation_authorized!==false||result.original_job_completed!==false||
+     result.production_changed!==false||result.new_shift_started!==false)
+   fail('CHAT_WORK_EXISTING_SHIFT_READBACK_UNVERIFIED',503);
+  return Object.freeze({...result,capability_id:'governed-existing-shift-continuation',
+    worker_execution_verified:false,execution_started:false});
+ }
  if(result?.status!=='CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED'||
     result.owner_id!==session.user_id||
     result.conversation_id!==conversationId||

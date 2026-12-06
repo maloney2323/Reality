@@ -17,8 +17,8 @@ import {shiftDatabase,shiftRpc}
  from '../../src/reality-governed-shift-boundary-v1.js';
 import {readOwnerTimeHorizonEvidence}
  from './personal-time-horizon.js';
-import {projectRealityEmployeeTimeInquiryContext}
- from '../../src/reality-employee-time-inquiry-context-v1.js';
+import {Universe} from '../../src/reality-universe-interface-v1.js';
+const {projectRealityEmployeeTimeInquiryContext}=Universe;
 export const maxDuration=120;
 const SCOPES=new Set(['ALL','Avery','Riley','Quinn','Taylor',
  'Casey','Morgan','Jordan','Sage']);
@@ -183,6 +183,7 @@ export default async function handler(req,res){
    employee_capability_investigations,
    employee_inquiry_receipts,
    employee_time_inquiry_context,
+   universe_admission_inventory:timeEvidence?.universe_admission_inventory||null,
    employee_time_inquiry_status:employee_time_inquiry_context?.status||
     'TIME_EVIDENCE_OR_DISCOVERY_NOT_VERIFIED',
    fresh_catalog_observed_at:catalog.observed_at,

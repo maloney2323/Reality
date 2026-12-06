@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {authorizedReleaseOperator,validOwnerReleaseIntent,ownerReleaseScopeMatches,default as handler}
+import {authorizedReleaseOperator,validBenchmarkReleaseTransport,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,describeQualifiedReleaseAuthorityGap,default as handler}
  from '../api/reality/governed-worker-release-control-plane.js';
 import {readFileSync} from 'node:fs';
 
@@ -16,6 +16,25 @@ test('independent control plane uses fixed timing-safe operator token',()=>{
  assert.equal(authorizedReleaseOperator('Bearer '+'b'.repeat(64),secret),false);
  assert.equal(authorizedReleaseOperator('Bearer '+secret,undefined),false);
  assert.equal(authorizedReleaseOperator('Basic '+secret,secret),false);
+});
+test('bound transport shape is restricted to exact preview recovery or delegated activation',()=>{
+ const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'};
+ const body={intent:'RECOVER_REJECTED_DIAGNOSTIC_RELEASE',request_id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+  proposal_fingerprint:'sha256:'+'b'.repeat(64),issued_at:Math.floor(Date.now()/1000),signature:'c'.repeat(64)};
+ const r={body,query:{}};
+ assert.equal(validBenchmarkReleaseTransport(r,env),true);
+ assert.equal(validBenchmarkReleaseTransport({...r,body:{...body,intent:'SWITCH_EXACT_APPROVED_RELEASE'}},env),true);
+ for(const changed of [{...body,signature:'invalid'},{...body,issued_at:body.issued_at-300},
+  {...body,owner_id:'untrusted'},{...body,target:'arbitrary'},{...body,intent:'OWNER_APPROVE_EXACT_RELEASE'}])
+  assert.equal(validBenchmarkReleaseTransport({...r,body:changed},env),false);
+ assert.equal(validBenchmarkReleaseTransport(r,{...env,VERCEL_ENV:'production'}),false);
+ assert.equal(validBenchmarkReleaseTransport(r,{...env,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'}),false);
+ const source=readFileSync(new URL('../api/reality/governed-worker-release-control-plane.js',import.meta.url),'utf8');
+ assert.ok(source.indexOf('await adapters.authenticateBenchmarkTransport(')<source.indexOf('await adapters.readSchedule()'));
+ assert.ok(source.indexOf('await qualifyCurrentIsolatedSignedWorkerRelease(')<source.indexOf('await adapters.reconcileRejectedBenchmarkTransport('));
+ assert.ok(source.indexOf('await adapters.reconcileRejectedBenchmarkTransport(')<source.indexOf('await adapters.prepareExactRelease('));
+ assert.match(source,/BENCHMARK_RELEASE_TRANSPORT_PACKET_CHANGED_NO_REPLAY/);
 });
 test('external GET and unauthorized POST cannot inspect or switch',async()=>{
  let r=res();
@@ -78,6 +97,10 @@ const exactBody={intent:'OWNER_APPROVE_EXACT_RELEASE',request_id:exactRequest,pr
 test('owner release accepts only same-origin exact explicit request, never arbitrary targets or identities',()=>{
  assert.equal(validOwnerReleaseIntent(request({intent:'OWNER_PREPARE_EXACT_RELEASE'})),true);
  assert.equal(validOwnerReleaseIntent(request(exactBody)),true);
+ const admission={...exactBody,intent:'OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE'};
+ assert.equal(validOwnerReleaseIntent(request(admission)),true);
+ for(const b of [{...admission,source_ref:'https://github.com/example/repo/pull/1'},{...admission,additional_source_authority_minutes:481},{...admission,owner_id:owner},{...admission,proposal_fingerprint:'wrong'}])assert.equal(validOwnerReleaseIntent(request(b)),false);
+ assert.equal(validOwnerReleaseIntent({...request(admission),headers:{...browserHeaders,origin:'https://foreign.example'}}),false);
  for(const body of [{...exactBody,release_sha:'a'.repeat(40)},{...exactBody,owner_id:owner},
   {...exactBody,proposal_fingerprint:'wrong'},{...exactBody,request_id:'wrong'},
   {intent:'OWNER_APPROVE_EXACT_RELEASE'},{intent:'SWITCH_EXACT_APPROVED_RELEASE'},
@@ -136,10 +159,13 @@ test('Chat consent requalifies and reads exact approval back before original fen
  const qualify=s.indexOf('await qualifyCurrentIsolatedSignedWorkerRelease(');
  const prepare=s.indexOf('await adapters.prepareExactRelease(');
  const compare=s.indexOf('packet.proposal_fingerprint!==req.body.proposal_fingerprint');
- const approve=s.indexOf('await approveOwnerPacket(session,packet)');
+ const intent=s.indexOf('if(sourceAdmissionApproval!==marked)');
+ const approve=s.indexOf('await approveOwnerPacket(session,packet,sourceAdmissionApproval)');
  const verify=s.indexOf('approval?.receipt_sha256!==approved.receipt_sha256');
  const deliver=s.indexOf('await triggerOneGovernedSignedWorkerReleaseSwitch(');
- assert.ok(qualify<prepare&&prepare<compare&&compare<approve&&approve<verify&&verify<deliver);
+ assert.ok(qualify>=0&&qualify<prepare&&prepare<compare&&compare<intent&&intent<approve&&approve<verify&&verify<deliver);
+ assert.match(s,/p_authority_intent:'APPROVE_EXACT_SOURCE_ADMISSION_RELEASE'/);
+ assert.match(s,/additional_source_authority_minutes===480/);
  assert.match(s,/Authorization:'Bearer '\+session.access_token/);
  assert.match(s,/GOVERNED_RELEASE_CHAT_EXISTING_APPROVAL_RECONCILE_NO_REPLAY/);
  const ui=readFileSync(new URL('../reality-chat-governed-release-v1.js',import.meta.url),'utf8');
@@ -147,6 +173,9 @@ test('Chat consent requalifies and reads exact approval back before original fen
  assert.ok(html.includes('/reality-chat-governed-release-v1.js'));
  assert.match(ui,/request\(\{intent:'OWNER_PREPARE_EXACT_RELEASE'\}\)/);
  assert.match(ui,/intent:'OWNER_APPROVE_EXACT_RELEASE',request_id:p.request_id/);
+ assert.match(ui,/intent:'OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE',request_id:p.request_id/);
+ assert.match(ui,/await request\(decision\)/);
+ assert.match(ui,/Source admission only, for at most 8 hours/);
  assert.match(ui,/if\(!signed\(\)\|\|busy\|\|uncertain/);
  assert.doesNotMatch(ui,/setInterval|localStorage|OPERATOR_TOKEN/);
 });
@@ -179,6 +208,159 @@ test('release explanation separates verified delivery from completion and preser
  assert.match(followup,/prompt.value=/);
  assert.doesNotMatch(followup,/fetch\(|\.click\(|request\(/);
  const chat=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
- assert.match(chat,/id:'worker_observation',read:\(\)=>readVerifiedIndependentWorkerForChat/);
- assert.match(chat,/ctx.values.worker_observation\|\|\[\]/);
+ assert.match(chat,/id:'worker_wake',read:\(\)=>readVerifiedIndependentWorkerForChat/);
+ assert.match(chat,/employee_shift:employeeShiftObservations,worker_wake:workerWakeObservations/);
+ assert.match(chat,/\.\.\.workerWakeObservations/);
+ const reader=readFileSync(new URL('../src/reality-independent-worker-chat-context-v1.js',import.meta.url),'utf8');
+ assert.match(reader,/if\(!relevant\(message\)\|\|env\.VERCEL_ENV!=='preview'/);
+ assert.match(reader,/db\.url!==session\?\.config\?\.url/);
+ assert.match(reader,/execution_authorized_by_read!==false/);
 });
+
+
+test('canonical admission binds the actual provider deployment, never an old pin or caller identity',()=>{
+ const base=Object.freeze({VERCEL_ENV:'preview',VERCEL_DEPLOYMENT_ID:'dpl_current12345',
+  REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',
+  REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA:'a'.repeat(40),
+  REALITY_SIGNED_WORKER_TARGET_RELEASE_REF:'feature/exact-admission',
+  REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID:'dpl_previous12345'});
+ const actual=resolveCanonicalReleaseDeployment(base);
+ assert.equal(actual.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,base.VERCEL_DEPLOYMENT_ID);
+ assert.equal(actual.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA,base.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA);
+ assert.equal(actual.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF,base.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF);
+ assert.equal(base.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,'dpl_previous12345');
+ assert.equal(resolveCanonicalReleaseDeployment({...base,VERCEL_DEPLOYMENT_ID:undefined}).REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,undefined);
+ for(const other of [{VERCEL_ENV:'production'},{REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'ISOLATED_PREVIEW'},
+  {REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'}]){
+  const input={...base,...other};assert.equal(resolveCanonicalReleaseDeployment(input),input);
+ }
+ const review={...base,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'};
+ assert.equal(resolveCanonicalReleaseDeployment(review).REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,base.VERCEL_DEPLOYMENT_ID);
+ const diagnostic={...base,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'};
+ assert.equal(resolveCanonicalReleaseDeployment(diagnostic).REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID,base.VERCEL_DEPLOYMENT_ID);
+ const discover={...diagnostic,REALITY_RELEASE_GITHUB_CI_READ_MODE:'EXISTING_GOVERNED_BROKER',
+  VERCEL_GIT_COMMIT_SHA:'b'.repeat(40),VERCEL_GIT_COMMIT_REF:base.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF};
+ assert.equal(resolveCanonicalReleaseDeployment(discover).REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA,'b'.repeat(40));
+ assert.equal(resolveCanonicalReleaseDeployment({...discover,VERCEL_GIT_COMMIT_REF:'feature/foreign'}).REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA,undefined);
+ assert.equal(resolveCanonicalReleaseDeployment({...discover,VERCEL_GIT_COMMIT_SHA:undefined}).REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA,undefined);
+ for(const bad of [{VERCEL_ENV:'production'},{REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'ISOLATED_PREVIEW'}]){
+  const input={...diagnostic,...bad};assert.equal(resolveCanonicalReleaseDeployment(input),input);
+ }
+});
+
+
+test('operational decisions remain in the existing approval flow; only qualified pending release decisions enter Chat',()=>{
+ const workspace=readFileSync(new URL('../reality-chat-workspace-v1.js',import.meta.url),'utf8');
+ const release=readFileSync(new URL('../reality-chat-governed-release-v1.js',import.meta.url),'utf8');
+ const review=readFileSync(new URL('../reality-chat-final-loop-child-approval-v1.js',import.meta.url),'utf8');
+ assert.match(workspace,/realityChatInlineDecisions/);
+ assert.match(workspace,/panels\.approvals\.append\(decisions\)/);
+ assert.doesNotMatch(workspace,/composerControls\.append\(decisions\)/);
+ assert.match(release,/dismissed=true,epoch=0/);
+ assert.match(release,/reality:chat-release-requested/);
+ assert.match(review,/reality:chat-review-requested/);
+ for(const ui of [release,review]){
+  assert.match(ui,/card\.remove\(\)/);
+  assert.match(ui,/thread\.append\(card\)/);
+ }
+});
+
+test('qualified authority gap preserves exact evidence and never authorizes activation',()=>{
+ const sha='a'.repeat(40),hash='sha256:'+'b'.repeat(64),alias='stable-benchmark.vercel.app';
+ const s={owner_id:owner,shift_id:shift,release_sha:sha,scheduled_alias:alias,
+  capability_key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',target_environment:'CANONICAL_BENCHMARK_PREVIEW',
+  source_ref:'https://github.com/example/repo/pull/9',original_work_id:'work:'+'c'.repeat(32),
+  continuity_root_id:exactRequest,continuity_revision:22,qualifier_receipt_sha256:hash,
+  diagnostic_only:true,child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false};
+ const q={status:'QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY',read_only:true,production_changed:false,
+  candidate:{sha,shift_id:shift,scheduled_alias:alias,capability_key:s.capability_key,preview_only:true,
+   production_changed:false,runtime_scope:s},
+  ci:{status:'INDEPENDENT_FROZEN_CI_PASSED',release_sha:sha,independently_verified:true,test_source_pinned:true,run_id:12},
+  provider_release_proof_sha256:hash,independent_isolation_proof_sha256:hash};
+ const p={status:'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',owner_id:owner,shift_id:shift,
+  release_sha:sha,capability_key:s.capability_key,request_id:exactRequest,proposal_fingerprint:hash,
+  owner_approval_granted:false,release_changed:false};
+ const gap=describeQualifiedReleaseAuthorityGap({qualification:q,packet:p});
+ assert.equal(gap.boundary,'BENCHMARK_ACTIVATION_DELEGATION_NOT_ESTABLISHED');
+ assert.equal(gap.qualification_evidence.independent_ci_run_id,12);
+ assert.equal(gap.exact_existing_packet.proposal_fingerprint,hash);
+ assert.equal(gap.origin_packet_id,null);
+ assert.equal(gap.origin_identity_verified,false);
+ assert.equal(gap.requested_warrant_delta.activation_window_seconds,60);
+ assert.equal(gap.requested_warrant_delta.artifact_sha256_required,true);
+ assert.equal(gap.requested_warrant_delta.rollback_rights_required,true);
+ assert.equal(gap.requested_warrant_delta.production_permitted,false);
+ assert.equal(gap.activation_authorized,false);
+ assert.equal(gap.continuity_persisted,false);
+ for(const bad of [{target_environment:'production'},{child_execution_enabled:true},{parent_delivery_enabled:true},{release_sha:'d'.repeat(40)}]){
+  assert.equal(describeQualifiedReleaseAuthorityGap({qualification:{...q,candidate:{...q.candidate,runtime_scope:{...s,...bad}}},packet:p}),null);
+ }
+ assert.equal(describeQualifiedReleaseAuthorityGap({qualification:q,packet:{...p,owner_id:shift}}),null);
+ assert.equal(describeQualifiedReleaseAuthorityGap({qualification:{...q,ci:{...q.ci,independently_verified:false}},packet:p}),null);
+});
+
+ test('existing authenticated controller can explicitly delegate diagnostic benchmark activation without arbitrary inputs',()=>{
+ const b={...exactBody,intent:'OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION'};
+ assert.equal(validOwnerReleaseIntent(request(b)),true);
+ assert.equal(validOwnerReleaseIntent(request({...b,owner_id:owner})),false);
+ assert.equal(validOwnerReleaseIntent(request({...b,production:true})),false);
+ const s=readFileSync(new URL('../api/reality/governed-worker-release-control-plane.js',import.meta.url),'utf8');
+ assert.match(s,/await adapters\.deriveBenchmarkActivation\(packet\)/);
+ assert.match(s,/await delegateDiagnosticActivation\(session,packet\)/);
+ assert.match(s,/AUTHORIZE_DIAGNOSTIC_BENCHMARK_ACTIVATION_UNTIL_WARRANT_COMPLETE/);
+ assert.match(s,/OWNER_STANDING_BENCHMARK_DELEGATION/);
+ const sql=readFileSync(new URL('../sql/reality-governed-benchmark-activation-delegation-v1.sql',import.meta.url),'utf8');
+ assert.match(sql,/auth\.uid\(\)/);
+ assert.match(sql,/AND a\.state='APPROVED_ONCE'/);
+ assert.match(sql,/interval '60 seconds'/);
+ assert.match(sql,/RESTORE_VERIFIED_PREVIOUS_PREVIEW_AFTER_INDEPENDENT_FAILURE_ONLY/);
+});
+
+
+for(const scenario of ['prepared','blocked','sign-in','unavailable','existing']) {
+test('signed-in Chat automatically prepares only and truthfully presents '+scenario,async()=>{
+ const vm=await import('node:vm');
+ class Node{
+  constructor(){this.children=[];this.style={};this.hidden=false;this.disabled=false;this.events={};this.textContent='';}
+  append(...children){for(const n of children){n.remove();this.children.push(n);n.parent=this;}}
+  remove(){if(this.parent){this.parent.children=this.parent.children.filter(n=>n!==this);this.parent=null;}}
+  contains(n){return this.children.includes(n);}
+  setAttribute(){}
+  addEventListener(k,f){this.events[k]=f;}
+  scrollIntoView(){throw Error('automatic scroll forbidden');}
+ }
+ const ready=new Node(),thread=new Node();ready.style.display='block';
+ const calls=[],counts=[],events={};
+ const shift='22222222-2222-4222-8222-222222222222',id='33333333-3333-4333-8333-333333333333',sha='a'.repeat(40),hash='sha256:'+'b'.repeat(64);
+ const packet={status:'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',request_id:id,shift_id:shift,release_sha:sha,proposal_fingerprint:hash,capability_key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',scheduled_alias:'reality-worker.vercel.app',release_ref:'fix/qualified',target_environment:'CANONICAL_BENCHMARK_PREVIEW',owner_approval_granted:false,release_changed:false,original_job_completed:false,runtime_scope:{shift_id:shift,release_sha:sha,child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false,diagnostic_only:true,activation_artifact:{artifact_sha256:hash}}};
+ vm.runInNewContext(readFileSync(new URL('../reality-chat-governed-release-v1.js',import.meta.url),'utf8'),{
+  location:{pathname:'/chat'},document:{getElementById:k=>k==='privateReady'?ready:k==='privateTranscript'?thread:null,createElement:()=>new Node()},
+  window:{addEventListener(k,f){events[k]=f;},dispatchEvent(e){if(e.type==='reality:pending-decisions-readback')counts.push(e.detail.count);}},
+  CustomEvent:class{constructor(type,options){this.type=type;this.detail=options?.detail;}},
+  MutationObserver:class{constructor(f){this.f=f;}observe(n){n.observe=this.f;}},AbortSignal,
+  fetch:async(_url,o)=>{
+   calls.push(JSON.parse(o.body));
+   if(scenario==='unavailable')throw Error('offline');
+   const status=scenario==='prepared'?packet.status:scenario==='blocked'?'GOVERNED_RELEASE_STABLE_ALIAS_MIGRATION_REQUIRED':scenario==='sign-in'?'GOVERNED_RELEASE_CHAT_SIGN_IN_REQUIRED':'GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ';
+   return {status:scenario==='sign-in'?401:409,json:async()=>({status,release_preparation:scenario==='prepared'?packet:null,production_changed:false,original_job_completed:false,release_switch_attempted:false})};
+  }
+ });
+ await new Promise(r=>setImmediate(r));
+ assert.deepEqual(calls,[{intent:'OWNER_PREPARE_EXACT_RELEASE'}]);
+ const flat=n=>[n,...n.children.flatMap(flat)];
+ const visible=flat(thread);
+ const approval=visible.some(n=>n.textContent==='Authorize qualified diagnostic activation until warrant completion'&&!n.hidden&&!n.disabled);
+ assert.equal(counts.at(-1),scenario==='prepared'?1:scenario==='existing'?0:null);
+ assert.equal(approval,scenario==='prepared');
+ if(scenario==='prepared')assert.ok(visible.some(n=>n.textContent.includes('I need your standing authorization')));
+ else if(scenario==='existing')assert.equal(thread.children.length,0);
+ else {
+  assert.ok(visible.some(n=>n.textContent==='Reality · continuation blocked'));
+  assert.ok(visible.some(n=>n.textContent==='Recheck release qualification'&&!n.disabled));
+  assert.ok(visible.some(n=>n.textContent.includes(scenario==='sign-in'?'sign in again':scenario==='unavailable'?'response unavailable':'STABLE ALIAS MIGRATION REQUIRED')));
+ }
+ ready.observe();thread.observe();await new Promise(r=>setImmediate(r));
+ assert.equal(calls.length,1,'rerenders never reprepare or approve');
+});
+}

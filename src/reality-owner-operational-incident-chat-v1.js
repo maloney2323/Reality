@@ -382,7 +382,10 @@ export function projectOwnerIncidentChatBriefing({ownerId,source,handoff=null,de
    continuity.count!==continuity.items.length)fail();
   const types=new Set(['ELIGIBLE_WORK_NO_DISPATCH','EMPLOYEE_INQUIRY_CLAIM_STALE',
    'QUALIFIED_EVIDENCE_JOB_BLOCKED','EMPLOYEE_QUALIFICATION_HANDOFF_STALLED',
-   'SIGNED_SHIFT_REPEATED_NO_PROGRESS']);
+   'SIGNED_SHIFT_REPEATED_NO_PROGRESS','SIGNED_CHAT_RECOVERY_REVIEW_STALLED',
+   'SIGNED_CHAT_RECOVERY_SYNTAX_STALLED','SIGNED_CHAT_RECOVERY_MODEL_REJECTED',
+   'SIGNED_GOVERNED_TRANSITION_STALLED','SIGNED_MAINTENANCE_BUILDER_FAILED',
+   'SIGNED_INFRASTRUCTURE_PROVISIONING_FAILED','SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED']);
   const phases=new Set(['DETECTED','INVESTIGATION_CLAIMED',
    'INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF',
    'BLOCKED_NEEDS_EVIDENCE','RECOVERED_AFTER_OBSERVATION']);
@@ -782,7 +785,7 @@ export function incidentChatUniverseObservations(briefing){
    'SIGNED_WORKER_AND_SOURCE_RESUMPTION_VERIFIED_SELF_REPAIR_UNPROVEN':
    'RECORDED_STALL_NOT_INDEPENDENTLY_REPAIRED',
   summary:'Reality detected signed-shift stall '+x.incident_id+
-   '; phase '+x.phase+'; source evidence '+x.evidence_sha256+
+   '; phase '+x.phase+'; recorded error '+x.error_summary+'; source evidence '+x.evidence_sha256+
    '; model-assigned employee '+(x.assigned_employee||'not assigned')+
    '; reviewer '+(x.independent_reviewer||'not assigned')+
    '; diagnosis is a PROPOSAL, not verified root cause: '+

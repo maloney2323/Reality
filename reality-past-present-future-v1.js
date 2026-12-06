@@ -157,6 +157,15 @@
    'All three time horizons checked against Reality’s actual owner records. '+
    'A discovery observation is not an authorized job or measured savings.':
    verified+' of 3 time horizons verified. Missing or stale evidence is not inferred to be work.';
+  const inv=data.universe_admission_inventory;
+  if(inv?.status==='OWNER_UNIVERSE_ADMISSION_INVENTORY_READ_ONLY'&&
+     inv.read_only===true&&inv.original_job_admitted===false&&
+     inv.execution_authorized===false&&
+     isNonnegInt(inv.unlinked_nonterminal_count)&&
+     isNonnegInt(inv.current_independent_source_review_count))
+   status.textContent+=' Admission evidence: '+inv.unlinked_nonterminal_count+
+    ' unlinked nonterminal source records; '+inv.current_independent_source_review_count+
+    ' currently independently reviewed. Not executable job counts.';
   // The new CEO-style executive brief uses the same owner-authorized
   // read-only source projection. It never changes the original three
   // counts, promotes a prediction, or approves executable work.

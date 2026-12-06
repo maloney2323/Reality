@@ -1,3 +1,4 @@
+import {isCanonicalFinalLoopSourceRef} from './reality-final-loop-canonical-handoff-v1.js';
 // One read-only temporal interpretation of the EXISTING Final Loop Engine.
 // Past is admitted ONLY from independent final receipts; Present from exact
 // owner-scoped lifecycle decisions; Future is preparation, never authority.
@@ -57,7 +58,7 @@ export function projectRealityFinalLoopTimeHorizon({
     engine.schema!=='reality-final-loop-signed-worker-bridge-v1'&&
     engine.schema!=='reality-final-loop-owner-readback-v1'))
   return safeUnbound(past);
- const seen=new Set();
+ const seen=new Set(),sources=new Set();
  const obligations=[];
  for(const item of engine.decisions){
   const id=item?.original_work_id;
@@ -65,9 +66,9 @@ export function projectRealityFinalLoopTimeHorizon({
    item?.decision==='REFRESH');
   const identity=sourceOnly?item?.source_ref:id;
   if((!WORK.test(id||'')&&!sourceOnly)||seen.has(identity)||
-   !DECISIONS.has(item?.decision)||
+   !DECISIONS.has(item?.decision)||sources.has(item?.source_ref)||
    typeof item?.source_ref!=='string'||
-   !/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull)\/[1-9]\d*$/.test(item.source_ref)||
+   !isCanonicalFinalLoopSourceRef(item.source_ref)||
    !/^[A-Z][A-Z0-9_]{6,130}$/.test(item.next_governed_action||'')||
    (item.source_step_index!==undefined&&
     (!Number.isInteger(item.source_step_index)||
@@ -80,7 +81,33 @@ export function projectRealityFinalLoopTimeHorizon({
    typeof item.reason!=='string'||
    item.transition_committed!==false)
     return safeUnbound(past);
-  seen.add(identity);
+  // Carry exact qualification and pending outcome evidence from the same
+  // controller. Reject inconsistent metadata rather than silently dropping it.
+  const q=item.qualification_verdict,d=item.settlement_disposition;
+  if(q!=null&&(item.decision!=='ADVANCE'||sourceOnly||
+   q.schema!=='reality-qualification-verdict-v1'||q.disposition!=='ELIGIBLE_FOR_ATOMIC_CLAIM'||
+   q.owner_id!==engine.owner_id||q.shift_id!==engine.shift_id||
+   q.original_work_id!==id||q.source_ref!==item.source_ref||
+   !UUID.test(engine.continuity_root_id||'')||q.continuity_root_id!==engine.continuity_root_id||
+   !hash.test(engine.continuity_head_sha256||'')||q.continuity_head_sha256!==engine.continuity_head_sha256||
+   !Number.isSafeInteger(engine.revision)||engine.revision<1||q.continuity_revision!==engine.revision||
+   !hash.test(engine.acceptance_contract_sha256||'')||q.acceptance_contract_sha256!==engine.acceptance_contract_sha256||
+   ![q.epistemic_receipt_sha256,q.authority_receipt_sha256,q.capacity_receipt_sha256].every(x=>hash.test(x||''))||
+   q.execution_authorized!==false||q.current_dispatch_grant_required!==true||
+   q.provider_idempotency_posture_verified!==false))return safeUnbound(past);
+  if(d!=null&&(!['SETTLEMENT_PENDING_VERIFICATION','UNRESOLVED_RECOVERY'].includes(d)||
+   item.decision!=='SUSPEND'||sourceOnly||q!=null||
+   item.original_obligation_remains_open!==true||item.reconciliation_claim_required!==true||
+   item.reexecution_grant_required!==true||item.verified_learning_eligible!==false))return safeUnbound(past);
+  const review=item.required_capability_review;
+  if((item.next_governed_action==='QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE'||
+      item.reason==='CAPACITY_GAP_INDEPENDENTLY_PROVEN'||review!==undefined||item.implementation_absence_proven!==undefined||
+      item.capability_development_authorized!==undefined)&&
+     (review!=='REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD'||item.decision!=='RECOVER'||
+      item.original_work_id===null||item.next_governed_action!=='QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE'||
+      item.reason!=='CAPACITY_GAP_INDEPENDENTLY_PROVEN'||
+      item.implementation_absence_proven!==false||item.capability_development_authorized!==false))return safeUnbound(past);
+  seen.add(identity);sources.add(item.source_ref);
   obligations.push(frozen({
    original_work_id:id,source_ref:item.source_ref,
    source_step_index:item.source_step_index??null,
@@ -91,6 +118,11 @@ export function projectRealityFinalLoopTimeHorizon({
    decision:item.decision,
    next_governed_action:item.next_governed_action,
    reason:item.reason,
+   ...(review?{required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+    implementation_absence_proven:false,capability_development_authorized:false}:{}),
+   ...(q?{qualification_verdict:frozen({...q})}:{}),
+   ...(d?{settlement_disposition:d,original_obligation_remains_open:true,
+    reconciliation_claim_required:true,reexecution_grant_required:true,verified_learning_eligible:false}:{}),
    // This is operational intent, not the independently durable effect.
    action_executed:false,
    settlement_committed:false,
@@ -122,7 +154,9 @@ export function projectRealityFinalLoopTimeHorizon({
   recovery_candidate_count:obligations.filter(x=>
    x.decision==='RECOVER').length,
   uncommitted_settlement_requests:obligations.filter(x=>
-   x.decision==='SETTLE').length
+   x.decision==='SETTLE').length,
+  pending_provider_outcome_count:obligations.filter(x=>x.settlement_disposition!=null).length,
+  atomic_claim_candidate_count:obligations.filter(x=>x.qualification_verdict!=null).length
  });
  const future=frozen({
   status:'GOVERNED_PREPARATIONS_NOT_AUTHORIZED_EXECUTION',
@@ -131,6 +165,10 @@ export function projectRealityFinalLoopTimeHorizon({
    source_ref:item.source_ref,
    proposed_next_action:item.next_governed_action,
    basis_decision:item.decision,
+   ...(item.required_capability_review?{required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+    implementation_absence_proven:false,capability_development_authorized:false}:{}),
+   ...(item.settlement_disposition?{settlement_disposition:item.settlement_disposition,replay_authorized:false}:{}),
+   ...(item.qualification_verdict?{qualification_disposition:item.qualification_verdict.disposition,current_dispatch_grant_required:true}:{}),
    confidence:'NOT_INDEPENDENT_OUTCOME_PROOF',
    owner_authorization_required_when_applicable:true,
    automatically_executable:false,

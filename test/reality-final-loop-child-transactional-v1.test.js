@@ -1,3 +1,5 @@
+import {buildObservedRecoveryContext} from '../src/reality-evidence-driven-capability-router-v1.js';
+import {investigateOneSignedShiftContinuityIncident,CONTINUITY_AUTONOMOUS_RESOLUTION_OBJECTIVE} from '../src/reality-shift-continuity-auto-investigation-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -1173,4 +1175,117 @@ test('known rejected preparation has a distinct immutable corrective claim proof
  {claim:{...claim,corrective_prepare_fence:{...archive,replay_authorized:true}}},
  {evidence:{observations:[{...evidence.observations[0],model_artifact_recorded:true}]}},
  {handoff:{...h,revision:16}}])assert.equal(verifyCorrectiveSameObligationClaim({...args,...changed}),false);
+});
+
+test('existing signed investigator receives autonomous resolution objective without gaining execution authority',async()=>{
+ const incident='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+ const lease='ffffffff-ffff-4fff-8fff-ffffffffffff';
+ const roleDirectory=[
+  {function_id:'diagnostic',employee_name:'Diagnostic',role:'investigate',responsibilities:'Determine the cause and next evidence needed.'},
+  {function_id:'independent',employee_name:'Independent',role:'verify',responsibilities:'Independently verify the relevant evidence.'}
+ ];
+ const claim={status:'SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED',owner_id:owner,shift_id:shift,
+  incident_id:incident,lease_id:lease,evidence_sha256:hash('a'),kind:'SIGNED_SHIFT_REPEATED_NO_PROGRESS',
+  scope:'SOURCE_BACKED_SHIFT_FAILURE_INVESTIGATION_ONLY',model_inquiry_authorized:true,
+  new_original_jobs_created:0,execution_authorized:false,installation_authorized:false,production_changed:false,
+  error_summary:'Existing original work requires renewed source readback.',investigation_attempt:1};
+ const calls=[];let captured=null;
+ const result=await investigateOneSignedShiftContinuityIncident({
+  db:{strictSecrets:true,secretKey:'isolated-test-only',project:'test-isolation'},
+  env:{VERCEL_ENV:'preview',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:'test-isolation',REALITY_OPENAI_MODEL:'gpt-4.1-mini',REALITY_STANDALONE_OPENAI_API_KEY:'isolated-test-only-no-network',VERCEL_GIT_COMMIT_SHA:'a'.repeat(40)},
+  shiftId:shift,workerRunId:run,rolesBuilder:()=>({roles:roleDirectory}),
+  fetchImpl:async()=>{throw Error('UNEXPECTED_NETWORK')},
+  call:async(_db,name,args)=>{
+   calls.push(name);
+   if(name==='reality_claim_next_shift_continuity_investigation_v1')return claim;
+   if(name==='reality_read_owner_multi_original_shift_preflight_v1')return {
+    status:'OWNER_MULTI_ORIGINAL_SHIFT_INDEPENDENT_PREFLIGHT',owner_id:owner,current_shift_id:shift,
+    read_only:true,model_execution_authorized:false,owner_approval_granted:false,prioritized_source_preflight:[]};
+   if(name==='reality_read_signed_worker_release_wakes_v1')return {
+    status:'SIGNED_RELEASE_COMPLETED_WORKER_WAKES_READ_ONLY',shift_id:shift,read_only:true,
+    release_activated:false,original_job_completed:false,wakes:[{
+     owner_id:owner,shift_id:shift,worker_run_id:other,release_claim_id:lease,
+     running_release_sha:'a'.repeat(40),release_receipt_sha256:hash('c'),operating_lane:'NORMAL_SIGNED_SHIFT',
+     recorded_at:new Date(Date.now()-3000).toISOString(),finished_at:new Date(Date.now()-2000).toISOString(),
+     registered_capabilities:['REQUALIFY_EXISTING_CONTINUITY_SOURCE']
+    },{
+     owner_id:other,shift_id:shift,worker_run_id:other,release_claim_id:lease,
+     running_release_sha:'a'.repeat(40),release_receipt_sha256:hash('c'),operating_lane:'NORMAL_SIGNED_SHIFT',
+     recorded_at:new Date(Date.now()-1000).toISOString(),finished_at:new Date().toISOString(),
+     registered_capabilities:['UNRELATED_OWNER_CAPABILITY']
+    }]};
+   if(name==='reality_read_owner_signed_shift_recovery_actions_v1')return {
+    status:'OWNER_SIGNED_SHIFT_RECOVERY_ACTIONS_READ_ONLY',owner_id:owner,owner_scope_verified:true,
+    read_only:true,execution_authorized:false,owner_approval_granted:false,installation_authorized:false,
+    production_changed:false,count:2,items:[incident,other].map(id=>({
+     incident_id:id,shift_id:shift,read_only:true,original_job_completed:false,owner_approval_granted_by_read:false,
+     installation_authorized:false,production_changed:false,governed_action:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+     action_receipt_sha256:hash('d'),action_worker_run_id:other,action_recorded_at:new Date(Date.now()-5000).toISOString(),
+     action_independently_rechecked:true,independent_review_worker_run_id:run,independent_review_receipt_sha256:hash('e'),
+     independent_review_status:'SOURCE_MATCHED_NEEDS_FROZEN_TEST'
+    }))};
+   if(name==='reality_record_shift_continuity_investigation_v1')return {
+    status:'SHIFT_CONTINUITY_INVESTIGATION_RECORDED',owner_id:owner,shift_id:shift,incident_id:incident,
+    assigned_employee:args.p_employee,independent_reviewer:args.p_reviewer,investigation_receipt_sha256:hash('b'),
+    independent_repair_verified:false,new_original_jobs_created:0,execution_authorized:false,
+    installation_authorized:false,production_changed:false};
+   throw Error('UNEXPECTED_RPC '+name);
+  },
+  invokeModel:async(payload)=>{
+   captured=payload;
+   return {status:'completed',id:'resp_autonomous_objective_test',output_text:JSON.stringify({
+    employee_function_id:'diagnostic',reviewer_function_id:'independent',
+    diagnosis:'Current source readback is missing and the cause remains unverified.',
+    proposed_upgrade:'Requalify the existing source and retain the same original obligation.',
+    independent_test_requirement:'Require a distinct verifier to establish current source evidence.',
+    limitations:'This investigation cannot grant execution authority.',
+    blocker_class:'MISSING_SOURCE_EVIDENCE',next_governed_action:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+    resume_acceptance_condition:'Resume only when current source evidence and the original warrant are verified.'
+   })};
+  }
+ });
+ const instruction=captured?.input?.find(x=>x.role==='system')?.content?.[0]?.text||'';
+ assert.ok(instruction.includes(CONTINUITY_AUTONOMOUS_RESOLUTION_OBJECTIVE));
+ assert.match(instruction,/Do not request another owner approval for work already covered/);
+ assert.match(instruction,/Your recommendation is intelligence, not proof or permission/);
+ assert.equal(captured.tool_choice,'none');
+ const modelInput=JSON.parse(captured.input.find(x=>x.role==='user').content[0].text);
+ const evidence=modelInput.observed_same_release_capabilities_and_incident_history;
+ assert.equal(evidence.release.status,'SAME_RELEASE_COMPLETED_WORKER_CAPABILITIES_OBSERVED');
+ assert.deepEqual(evidence.release.observed_capability_keys,['REQUALIFY_EXISTING_CONTINUITY_SOURCE']);
+ assert.equal(evidence.history.actions.length,1);
+ assert.equal(evidence.history.actions[0].action_receipt_sha256,hash('d'));
+ assert.equal(evidence.history.actions[0].independent_review_receipt_sha256,hash('e'));
+ assert.equal(evidence.execution_authorized,false);
+ assert.equal(evidence.new_attempt_authorized,false);
+ assert.equal(result.status,'SHIFT_CONTINUITY_INVESTIGATION_RECORDED');
+ assert.equal(result.next_action,'REQUALIFY_EXISTING_CONTINUITY_SOURCE');
+ assert.equal(result.execution_authorized,false);
+ assert.equal(result.installation_authorized,false);
+ assert.equal(result.original_work_resumed,false);
+ assert.equal(result.self_repair_proven,false);
+ assert.deepEqual(calls,['reality_claim_next_shift_continuity_investigation_v1','reality_read_owner_multi_original_shift_preflight_v1','reality_read_signed_worker_release_wakes_v1','reality_read_owner_signed_shift_recovery_actions_v1','reality_record_shift_continuity_investigation_v1']);
+});
+
+test('observed capability and incident context fails closed on stale or cross-owner release evidence',()=>{
+ const now=Date.now(),incident=other,releaseSha='a'.repeat(40);
+ const entry={owner_id:owner,shift_id:shift,worker_run_id:run,release_claim_id:other,
+  running_release_sha:releaseSha,release_receipt_sha256:hash('c'),operating_lane:'NORMAL_SIGNED_SHIFT',
+  recorded_at:new Date(now-3000).toISOString(),finished_at:new Date(now-1000).toISOString(),
+  registered_capabilities:['REQUALIFY_EXISTING_CONTINUITY_SOURCE']};
+ const readback={status:'SIGNED_RELEASE_COMPLETED_WORKER_WAKES_READ_ONLY',shift_id:shift,
+  read_only:true,release_activated:false,original_job_completed:false};
+ const args={ownerId:owner,shiftId:shift,incidentId:incident,runningReleaseSha:releaseSha,now};
+ for(const patch of [{owner_id:other},{shift_id:other},{running_release_sha:'b'.repeat(40)},
+  {recorded_at:new Date(now-31*60*1000).toISOString()},{release_receipt_sha256:'unverified'},
+  {registered_capabilities:['INVALID capability']},{finished_at:new Date(now+1000).toISOString()}]){
+  const r=buildObservedRecoveryContext({...args,releaseReadback:{...readback,wakes:[{...entry,...patch}]}});
+  assert.equal(r.release.status,'CURRENT_RELEASE_CAPABILITY_WITNESS_UNAVAILABLE');
+  assert.deepEqual(r.release.observed_capability_keys,[]);
+  assert.equal(r.execution_authorized,false);assert.equal(r.original_job_completed,false);
+ }
+ const good=buildObservedRecoveryContext({...args,releaseReadback:{...readback,wakes:[entry]}});
+ assert.equal(good.release.status,'SAME_RELEASE_COMPLETED_WORKER_CAPABILITIES_OBSERVED');
+ assert.equal(good.release.current_claim_required,true);
+ assert.equal(good.execution_authorized,false);
 });

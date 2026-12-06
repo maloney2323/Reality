@@ -432,3 +432,35 @@ test('classified source plans select installed packet capability without grantin
   {routes:{...routes,routes:[routes.routes[0],routes.routes[0]]}}
  ])assert.deepEqual(selectCapabilities({...input,...invalid}),[]);
 });
+
+// Live-shape regression: a durable historical proposal is still BLOCKED
+// in the plan ledger after native settlement and independent Universe RETURN.
+test('verified terminal return is preserved while the next source remains eligible for qualification',()=>{
+ const root='55555555-5555-4555-8555-555555555555';
+ const c={status:'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING',owner_id:owner,shift_id:shift,
+  original_job_completed:false,continuity_head_sha256:hash('a'),revision:22,
+  canonical_continuity_handoff:{canonical_handoff_verified:true,execution_authorized:false,
+   continuity_root_id:root,continuity_head_sha256:hash('a'),revision:22},
+  shared_continuity_guard:{status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
+   owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('a'),
+   revision:22,observation_sha256:hash('b'),read_only:true,execution_authorized:false,
+   transition_committed:false,original_job_completed:false,handoffs:[{
+    source_ref:admitted.source_ref,original_work_id:work,continuity_identity_verified:true,
+    qualifier_digest_verified:true,independent_original_outcome_verified:true,
+    universe_return_verified:true,execution_authorized:false,original_job_completed:false}]}};
+ const g={...graph,jobs:[{...graph.jobs[0],phase:'SETTLED'},graph.jobs[1]]};
+ const r=classify({graph:g,staged,preflight,continuity:c});
+ assert.equal(r.status,'FINAL_LOOP_STAGED_PLANS_VERIFIED_AND_NEXT_HANDLERS_CLASSIFIED');
+ assert.equal(r.routes[0].next_governed_action,'PRESERVE_VERIFIED_UNIVERSE_RETURN_NO_REPLAY');
+ assert.equal(r.routes[0].next_registered_handler,null);
+ assert.equal(r.routes[0].owner_action_required,false);
+ assert.equal(r.routes[1].next_governed_action,'QUALIFY_AND_ADMIT_EXACT_PARENT_ORIGINAL');
+ assert.equal(r.parent_admission_required_count,1);
+ assert.equal(r.original_job_completed,false);
+ for(const bad of [undefined,{...c,revision:21},{...c,shared_continuity_guard:{...c.shared_continuity_guard,
+  handoffs:[{...c.shared_continuity_guard.handoffs[0],universe_return_verified:false}]}},
+  {...c,shared_continuity_guard:{...c.shared_continuity_guard,owner_id:shift}}]){
+  assert.equal(classify({graph:g,staged,preflight,continuity:bad}).status,
+   'FINAL_LOOP_STAGED_PARENT_ORIGINAL_GRAPH_MISMATCH');
+ }
+});

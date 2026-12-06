@@ -193,3 +193,70 @@ export function summarizeRealitySelfAuditForModel(audit){
   '; actual cash savings: NOT MEASURED.'+
   ' You must not claim unlimited problem solving, production execution, measured savings, or a proven full autonomous shift.';
 }
+
+ // One read-only architectural self-knowledge projection. Each evidence
+ // family keeps its own epistemic boundary; never infer missing implementation
+ // from missing evidence. The existing trusted readers supply these inputs.
+ export function projectArchitectureSelfKnowledge({census=null,capabilityAudit=null,
+  registry=null,discovery=null,admissionInventory=null,signedRegistration=null}={}){
+  const validCensus=census?.source_coverage==='COMPLETE_PINNED_TREE_NOT_DEPENDENCY_OR_RUNTIME_PROOF'&&
+   /^[a-f0-9]{40}$/.test(census.release_sha||'')&&/^[a-f0-9]{40}$/.test(census.tree_sha||'')&&
+   /^sha256:[a-f0-9]{64}$/.test(census.source_index_sha256||'')&&
+   Number.isSafeInteger(census.tracked_blob_count)&&census.tracked_blob_count>=0&&
+   census.dependency_graph_verified===false&&census.execution_authorized===false;
+  const audit=Array.isArray(capabilityAudit)?capabilityAudit.filter(x=>
+   typeof x?.id==='string'&&typeof x.evidence_ref==='string'&&typeof x.proof_level==='string').slice(0,100).map(x=>({
+    id:x.id,evidence_ref:x.evidence_ref,proof_level:x.proof_level,can_claim_live:x.can_claim_live===true})):null;
+  const registered=registry?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&registry.execution_authorized===false&&
+   Array.isArray(registry.registrations)&&registry.registrations.length<=100&&
+   registry.registrations.every(x=>x?.execution_authorized===false&&x.installation_authorized===false&&x.can_claim_live===false);
+  const discovered=discovery?.status==='GOVERNED_AUDIT_RECORDED'&&discovery.audit_executed===true&&discovery.review_only===true&&
+   discovery.installation_authorized===false&&discovery.job_started===false&&discovery.production_changed===false&&
+   /^[a-f0-9-]{36}$/.test(discovery.audit_id||'')&&/^[a-f0-9]{64}$/.test(discovery.report_sha256||'')&&
+   Array.isArray(discovery.candidates)&&discovery.candidates.length<=12;
+  const signed=signedRegistration?.status==='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'&&
+   signedRegistration.original_job_completed===false&&signedRegistration.release_activated===false&&
+   signedRegistration.production_changed===false&&signedRegistration.operating_lane==='NORMAL_SIGNED_SHIFT'&&
+   /^[a-f0-9-]{36}$/.test(signedRegistration.owner_id||'')&&
+   /^[a-f0-9-]{36}$/.test(signedRegistration.shift_id||'')&&
+   /^[a-f0-9-]{36}$/.test(signedRegistration.worker_run_id||'')&&
+   /^sha256:[a-f0-9]{64}$/.test(signedRegistration.release_receipt_sha256||'')&&
+   validCensus&&signedRegistration.release_sha===census.release_sha&&
+   admissionInventory?.status==='OWNER_UNIVERSE_ADMISSION_INVENTORY_READ_ONLY'&&
+   admissionInventory.read_only===true&&admissionInventory.execution_authorized===false&&
+   admissionInventory.owner_id===signedRegistration.owner_id&&admissionInventory.shift_id===signedRegistration.shift_id&&
+   admissionInventory.worker_run_id===signedRegistration.worker_run_id&&
+   Number.isSafeInteger(admissionInventory.observed_at_ms)&&Date.now()-admissionInventory.observed_at_ms<=60000&&
+   admissionInventory.observed_at_ms<=Date.now()+1000&&
+   Array.isArray(signedRegistration.registeredActionKeys)&&signedRegistration.registeredActionKeys.length<=32&&
+   signedRegistration.registeredActionKeys.every(x=>typeof x==='string'&&/^[A-Z][A-Z0-9_]{2,100}$/.test(x));
+  const backlog=admissionInventory?.status==='OWNER_UNIVERSE_ADMISSION_INVENTORY_READ_ONLY'&&
+   admissionInventory.read_only===true&&admissionInventory.execution_authorized===false&&
+   admissionInventory.original_job_admitted===false&&admissionInventory.canonical_admission_contract_complete===false;
+  return Object.freeze({
+   status:'ARCHITECTURAL_SELF_KNOWLEDGE_READ_ONLY',
+   source_census:validCensus?census:null,
+   current_capability_audit:audit,
+   owner_registrations:registered?registry.registrations:null,
+   registry_coverage:registered?registry.coverage:'UNAVAILABLE_NOT_ABSENCE',
+   signed_registered_action_keys:signed?Object.freeze([...signedRegistration.registeredActionKeys]):null,
+   signed_registration_scope:signed?Object.freeze({
+    owner_id:signedRegistration.owner_id,shift_id:signedRegistration.shift_id,
+    worker_run_id:signedRegistration.worker_run_id,release_sha:signedRegistration.release_sha,
+    release_receipt_sha256:signedRegistration.release_receipt_sha256,
+    observed_at_ms:admissionInventory.observed_at_ms}):null,
+   discovery_receipt:discovered?Object.freeze({audit_id:discovery.audit_id,report_sha256:discovery.report_sha256,
+    source_coverage:discovery.source_coverage,candidate_count:discovery.candidates.length,
+    source_checked_at:discovery.source_checked_at,review_only:true}):null,
+   current_admission_observation:backlog?Object.freeze({
+    route_count:admissionInventory.route_count,unlinked_nonterminal_count:admissionInventory.unlinked_nonterminal_count,
+    current_independent_source_review_count:admissionInventory.current_independent_source_review_count,
+    exact_business_warrant_gap_count:admissionInventory.exact_business_warrant_gap_count,
+    canonical_admission_contract_complete:false}):null,
+   dependency_coverage:validCensus&&census.dependency_observation?.status==='BOUNDED_PINNED_SOURCE_REFERENCE_CANDIDATES'&&census.dependency_observation.inspected_file_count>0&&census.dependency_observation.complete_dependency_graph===false&&census.dependency_observation.runtime_connection_verified===false&&census.dependency_observation.execution_authorized===false?'BOUNDED_SOURCE_REFERENCES_OBSERVED_RUNTIME_UNVERIFIED':'NOT_YET_VERIFIED',
+   complete_architecture_understanding:false,
+   missing_observation_is_not_missing_capability:true,
+   next_justified_action:'INSPECT_EXISTING_IMPLEMENTATION_CONNECTION_AND_VERIFICATION_BEFORE_DEVELOPMENT',
+   read_only:true,execution_authorized:false,installation_authorized:false,production_changed:false
+  });
+ }

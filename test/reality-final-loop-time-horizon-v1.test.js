@@ -83,3 +83,24 @@ test('existing Past, Present, Future frontend is not another control plane',()=>
  assert.match(controller,/time_horizon:projectRealityFinalLoopTimeHorizon/);
  assert.doesNotMatch(worker,/grantFinalLoopAuthorityFromFuture/);
 });
+
+
+test('Chat temporal reader preserves verified Past when other sources are unavailable',async()=>{
+ const {readChatOwnerTimeHorizonEvidence}=await import('../api/reality/personal-time-horizon.js');
+ const calls=[];
+ const result=await readChatOwnerTimeHorizonEvidence({ownerId:owner,db:{},
+  budgetMs:100,env:{VERCEL_ENV:'preview',REALITY_FINAL_LOOP_OWNER_TIME_VIEW_ENABLED:'true'},
+  call:async(_db,rpc,_args,options)=>{
+   calls.push({rpc,timeout:options.timeoutMs});
+   if(rpc==='reality_read_owner_final_receipts_v1')
+    return {status:'INDEPENDENT_FINAL_RECEIPT_READBACK',does_not_authorize_actions:true,receipts:[]};
+   throw Error('OPTIONAL_SOURCE_UNAVAILABLE');
+  }});
+ assert.equal(result.past.status,'INDEPENDENT_HISTORY_VERIFIED');
+ assert.equal(result.past.verified_final_loop_receipts,0);
+ assert.equal(result.present.status,'PRESENT_SHIFT_NOT_VERIFIED');
+ assert.equal(result.future.status,'FUTURE_DISCOVERY_NOT_VERIFIED');
+ assert.equal(result.approved_new_work_by_read,false);
+ assert.equal(calls.length,3);
+ assert.ok(calls.every(x=>x.timeout<=55));
+});

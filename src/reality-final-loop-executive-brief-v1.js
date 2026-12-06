@@ -2,6 +2,7 @@
 // This is a view for the owner and CEO-like prioritization, not a replacement
 // for a separately installed CEO implementation or a second control plane.
 // No model output, future prediction, or role recommendation can grant authority.
+import {projectGuardedUniverseExperience} from './reality-final-loop-universe-feedback-v1.js';
 export const REALITY_FINAL_LOOP_EXECUTIVE_BRIEF_VERSION=
  'reality-final-loop-executive-brief-v1';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -20,7 +21,7 @@ const wrap=(status,fields={})=>Object.freeze({
  shift_completed:false,production_changed:false
 });
 export function projectRealityFinalLoopExecutiveBrief({
- timeHorizon,supervisor=null,sharedContinuityGuard=null
+ timeHorizon,supervisor=null,sharedContinuityGuard=null,universeFeedback=null,customerMission=null
 }={}){
  if(timeHorizon?.schema!=='reality-final-loop-time-horizon-v1'||
     timeHorizon.status!=='FINAL_LOOP_TIME_HORIZONS_PROJECTED_READ_ONLY'||
@@ -36,6 +37,11 @@ export function projectRealityFinalLoopExecutiveBrief({
     !UUID.test(timeHorizon.present.shift_id||''))
   return wrap('EXECUTIVE_FINAL_LOOP_EVIDENCE_NOT_CONNECTED');
  const p=timeHorizon.present;
+ const mission=customerMission?.owner_id===p.owner_id&&
+  customerMission.status==='OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY'&&
+  customerMission.execution_authorized===false&&customerMission.goal_mutation_authorized===false&&
+  customerMission.goal_outcome_verified===false&&customerMission.mission?.user_confirmed===true?
+  customerMission.mission:null;
 
  if(sharedContinuityGuard!==null){
   const g=sharedContinuityGuard;
@@ -69,7 +75,7 @@ export function projectRealityFinalLoopExecutiveBrief({
  );
  if(!allowedSupervisor)
   return wrap('EXECUTIVE_SUPERVISOR_SCOPE_CONTRADICTS_FINAL_LOOP');
- const sources=new Set(),items=[];
+ const sources=new Set(),items=[],terminal=new Set();
  for(const item of p.obligations){
   if(!STATES.has(item?.decision)||
      typeof item?.source_ref!=='string'||sources.has(item.source_ref)||
@@ -90,6 +96,21 @@ export function projectRealityFinalLoopExecutiveBrief({
     (s.original_work_id||null)===(item.original_work_id||null)&&
     s.creates_job===false&&s.approved_installation===false))
    return wrap('EXECUTIVE_SUPERVISOR_SOURCE_MISMATCH');
+  const proof=sharedContinuityGuard?.handoffs.find(h=>h.source_ref===item.source_ref&&h.original_work_id===item.original_work_id);
+  if(proof?.universe_return_verified===true){
+   if(item.original_work_id===null||proof.independent_original_outcome_verified!==true||proof.qualifier_digest_verified!==true)
+    return wrap('EXECUTIVE_SHARED_CONTINUITY_VERIFIER_DRIFT_FENCED');
+   terminal.add(item.source_ref);
+  }
+  const review=item.required_capability_review;
+  if((item.next_governed_action==='QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE'||
+      item.reason==='CAPACITY_GAP_INDEPENDENTLY_PROVEN'||review!==undefined||item.implementation_absence_proven!==undefined||
+      item.capability_development_authorized!==undefined)&&
+     (review!=='REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD'||item.decision!=='RECOVER'||
+      item.original_work_id===null||item.next_governed_action!=='QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE'||
+      item.reason!=='CAPACITY_GAP_INDEPENDENTLY_PROVEN'||
+      item.implementation_absence_proven!==false||item.capability_development_authorized!==false))
+   return wrap('EXECUTIVE_FINAL_LOOP_OBLIGATION_UNVERIFIED');
   items.push(Object.freeze({
    source_ref:item.source_ref,original_work_id:item.original_work_id,
    source_phase:item.source_phase??null,
@@ -97,8 +118,13 @@ export function projectRealityFinalLoopExecutiveBrief({
    native_next_action_is_diagnostic_only:true,
    priority_band:priority[item.decision],
    engine_decision:item.decision,
+   settlement_disposition:item.settlement_disposition??null,
+   qualification_disposition:item.qualification_verdict?.disposition??null,
+   dispatch_claim_required:true,
    original_admission_pending:item.source_admission_verified===false,
    required_next_evidence_action:item.next_governed_action,
+   ...(review?{required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+    implementation_absence_proven:false,capability_development_authorized:false}:{}),
    independent_original_acceptance_pending:
     item.source_admission_verified===false||
     p.status==='CURRENT_VERIFIED_SHIFT_ACCEPTANCE_PENDING',
@@ -108,30 +134,56 @@ export function projectRealityFinalLoopExecutiveBrief({
  }
  if(timeHorizon.future.preparations.length!==items.length)
   return wrap('EXECUTIVE_FUTURE_SCOPE_CONTRADICTS_PRESENT');
+ const futureSources=new Set();
  for(const future of timeHorizon.future.preparations){
-  if(future?.automatically_executable!==false||
+  if(futureSources.has(future?.source_ref)||future?.automatically_executable!==false||
      future?.expected_outcome_verified!==false||
      !items.some(x=>x.source_ref===future.source_ref&&
       x.original_work_id===future.original_work_id&&
       x.engine_decision===future.basis_decision&&
-      x.required_next_evidence_action===future.proposed_next_action))
+      x.required_next_evidence_action===future.proposed_next_action&&
+      x.required_capability_review===future.required_capability_review&&
+      x.implementation_absence_proven===future.implementation_absence_proven&&
+      x.capability_development_authorized===future.capability_development_authorized))
    return wrap('EXECUTIVE_PREDICTION_CANNOT_AUTHORIZE_NEW_WORK');
+  futureSources.add(future.source_ref);
  }
- items.sort((a,b)=>a.priority_band-b.priority_band||
+ const actionable=items.filter(item=>!terminal.has(item.source_ref));
+ actionable.sort((a,b)=>a.priority_band-b.priority_band||
   a.source_ref.localeCompare(b.source_ref));
- const primary=items[0]||null;
+ const primary=actionable[0]||null;
+ // Keep urgent recovery attention separate from evidence of eligibility for
+ // an atomic claim. Do not turn executive ranking into a scheduler or claim.
+ const candidates=sharedContinuityGuard===null?[]:actionable.filter(x=>
+  x.engine_decision==='ADVANCE'&&x.qualification_disposition==='ELIGIBLE_FOR_ATOMIC_CLAIM'&&
+  x.settlement_disposition===null&&!x.original_admission_pending&&
+  !x.independent_original_acceptance_pending&&sharedContinuityGuard.handoffs.some(h=>
+   h.source_ref===x.source_ref&&h.original_work_id===x.original_work_id&&
+   h.continuity_identity_verified===true&&h.qualifier_digest_verified===true&&
+   h.independent_original_outcome_verified===false&&h.execution_authorized===false));
+ const experience=projectGuardedUniverseExperience({ownerId:p.owner_id,feedback:universeFeedback,guard:sharedContinuityGuard});
  const past=timeHorizon.past;
  return wrap('EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY',{
   owner_id:p.owner_id,shift_id:p.shift_id,
-  priority_count:items.length,
-  priority_items:Object.freeze(items),
+  priority_count:actionable.length,
+  priority_items:Object.freeze(actionable),
+  verified_terminal_excluded_count:terminal.size,
   primary_attention:primary,
+  atomic_claim_candidates:Object.freeze(candidates),
+  dependency_and_current_authority_recheck_required:true,
+  candidates_are_not_dispatch_authority:true,
+  universe_verified_experience:experience,
+  customer_mission:mission,
+  mission_alignment_status:mission?'REQUIRES_SOURCE_BOUND_INDEPENDENT_GOAL_OUTCOME_COMPARISON':'NO_CONFIRMED_MISSION_EVIDENCE_AVAILABLE',
+  mission_outcome_verified:false,
+  mission_can_change_dispatch_authority:false,
   past_independent_receipt_count:
    past?.status==='INDEPENDENT_PAST_VERIFIED'?
     past.independently_verified_full_loop_receipts:null,
   historical_receipt_proof_available:
    past?.status==='INDEPENDENT_PAST_VERIFIED',
   future_preparation_count:timeHorizon.future.preparations.length,
+  actionable_future_preparation_count:actionable.length,
   priority_native_diagnostic:primary?.native_next_governed_action||null,
   priority_native_diagnostic_authorizes_nothing:true,
   existing_supervisor_cross_checked:supervisor!==null,

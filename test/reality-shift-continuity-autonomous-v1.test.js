@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {advanceOneShiftContinuityIndependentReview} from '../src/reality-shift-continuity-independent-review-v1.js';
 import {parseContinuityModelInvestigation,investigateOneSignedShiftContinuityIncident,
  CONTINUITY_SELF_INQUIRY_QUESTIONS,classifySignedContinuityClaimTransportError}
  from '../src/reality-shift-continuity-auto-investigation-v1.js';
@@ -153,6 +154,73 @@ test('model/proof failure creates exact blocked owner receipt, not an unverified
  assert.equal(x.status,'SHIFT_CONTINUITY_INVESTIGATION_BLOCKED');
  assert.equal(x.installation_authorized,false);
  assert.equal(f.calls.at(-1).method,'reality_block_shift_continuity_investigation_v1');
+});
+test('ambiguous investigation persistence preserves the lease and never replays or marks failure',async()=>{
+ for(const mode of ['lost_acknowledgement','mismatched_receipt']){
+  const f=fixture();
+  const x=await investigateOneSignedShiftContinuityIncident({
+   db,env,shiftId:shift,
+   call:async(database,method,args)=>{
+    const value=await f.call(database,method,args);
+    if(method==='reality_record_shift_continuity_investigation_v1'){
+     if(mode==='lost_acknowledgement')throw Error('TRANSPORT_UNVERIFIED');
+     return {...value,investigation_receipt_sha256:null};
+    }
+    return value;
+   },
+   fetchImpl:async()=>{throw Error('NOT_CALLED')},
+   invokeModel:invoke,rolesBuilder:()=>({roles})
+  });
+  assert.equal(x.status,'SHIFT_CONTINUITY_INVESTIGATION_BLOCKED');
+  assert.equal(x.failure_reason,'INVESTIGATION_RECEIPT_OUTCOME_UNVERIFIED');
+  assert.equal(x.failure_receipt_recorded,false);
+  assert.equal(x.next_attempt_at,null);
+  assert.equal(x.next_action,'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY');
+  assert.equal(x.model_calls_completed,1);
+  assert.equal(x.installation_authorized,false);
+  assert.deepEqual(f.calls.map(y=>y.method),[
+   'reality_claim_next_shift_continuity_investigation_v1',
+   'reality_record_shift_continuity_investigation_v1'
+  ]);
+  assert.equal(f.calls[1].args.p_lease_id,lease);
+ }
+});
+test('independent review acknowledgement loss preserves exact claim for reconciliation',async()=>{
+ const workerRunId='55555555-6666-4777-8888-999999999999';
+ const jobId='66666666-7777-4888-8999-aaaaaaaaaaaa';
+ const sourceRef='https://github.com/maloney2323/Reality/pull/308';
+ const reviewClaim={status:'SIGNED_CONTINUITY_REVIEW_CLAIMED',
+  incident_id:incident,owner_id:owner,shift_id:shift,worker_run_id:workerRunId,
+  claim_id:lease,job_id:jobId,source_ref:sourceRef,
+  previously_reviewed_sha256:hash('a'),investigation_receipt_sha256:hash('b'),
+  reviewer_function_id:'quality_reviewer',reviewer:'Quinn',
+  installation_authorized:false,original_job_completed:false,production_changed:false};
+ for(const mode of ['lost','mismatched']){
+  const calls=[];
+  let reads=0;
+  const result=await advanceOneShiftContinuityIndependentReview({
+   db,env,shiftId:shift,workerRunId,rolesBuilder:()=>({roles}),
+   readSource:async()=>{reads++;return{source_ref:sourceRef,
+    provider_proof_sha256:hash('c'),checked_at:new Date().toISOString()}},
+   fetchImpl:async()=>{throw Error('NO_EXTERNAL_PROVIDER')},
+   call:async(_db,method,args)=>{
+    calls.push({method,args});
+    if(method==='reality_claim_shift_continuity_independent_review_v1')return reviewClaim;
+    if(mode==='lost')throw Error('ACKNOWLEDGEMENT_LOST');
+    return{status:'SOURCE_MATCHED_NEEDS_FROZEN_TEST',incident_id:'wrong'};
+   }
+  });
+  assert.equal(result.status,'INDEPENDENT_REVIEW_RECEIPT_OUTCOME_UNVERIFIED');
+  assert.equal(result.next_action,'RECONCILE_EXISTING_INDEPENDENT_REVIEW_RECEIPT_WITHOUT_REPLAY');
+  assert.equal(result.review_claim_id,lease);
+  assert.equal(result.independent_review_receipt_recorded,false);
+  assert.equal(result.original_job_completed,false);
+  assert.equal(result.replay_authorized,false);
+  assert.equal(result.installation_authorized,false);
+  assert.equal(reads,2);
+  assert.deepEqual(calls.map(x=>x.method),['reality_claim_shift_continuity_independent_review_v1',
+   'reality_record_shift_continuity_independent_review_v1']);
+ }
 });
 const source={
  status:'OWNER_SIGNED_WORKER_RECOVERY_EVIDENCE_READ_ONLY',
@@ -315,6 +383,21 @@ test('watchdog, worker and Chat use existing signed infrastructure and no new au
  assert.match(chat,/Discuss this stall in Chat/);
 });
 
+test('recurrence fingerprint remains stable across attempts and is not verified causal learning',async()=>{
+ const {projectInvestigationFailureRecurrence:project}=await import('../src/reality-shift-continuity-auto-investigation-v1.js');
+ const reason='MODEL_PROOF_UNAVAILABLE';
+ const first=project({...claim,investigation_attempt:2,failure_history:[{attempt:1,failure_reason:reason}]});
+ const second=project({...claim,investigation_attempt:3,failure_history:[{attempt:1,failure_reason:reason},{attempt:2,failure_reason:reason}]});
+ assert.equal(first.observed_failures[0].fingerprint_sha256,second.observed_failures[0].fingerprint_sha256);
+ assert.equal(second.observed_failures[0].observed_attempt_count,2);
+ assert.equal(second.repeated_failure_observed,true);
+ assert.equal(second.distinct_cause_specific_evidence_required_before_repeating_failed_action,true);
+ assert.equal(second.root_cause_verified,false);
+ assert.equal(second.execution_authorized,false);
+ assert.equal(second.new_attempt_authorized,false);
+ assert.notEqual(project({...claim,evidence_sha256:hash('f'),investigation_attempt:2,failure_history:[{attempt:1,failure_reason:reason}]}).observed_failures[0].fingerprint_sha256,first.observed_failures[0].fingerprint_sha256);
+ assert.equal(project({...claim,investigation_attempt:3,failure_history:[{attempt:2,failure_reason:reason}]}).status,'FAILURE_RECURRENCE_EVIDENCE_UNAVAILABLE');
+});
 test('a failed investigation is itself asked about on the next source-bound signed claim',async()=>{
  const retryClaim={...claim,
   investigation_attempt:2,previous_failure_reason:'MODEL_PROOF_UNAVAILABLE',
@@ -339,6 +422,8 @@ test('a failed investigation is itself asked about on the next source-bound sign
  assert.equal(actual.investigation_attempt,2);
  assert.equal(actual.previous_failure_reason,'MODEL_PROOF_UNAVAILABLE');
  assert.equal(actual.prior_failure_history[0].attempt,1);
+ assert.equal(actual.observed_failure_recurrence.observed_failures[0].failure_reason,'MODEL_PROOF_UNAVAILABLE');
+ assert.equal(actual.observed_failure_recurrence.root_cause_verified,false);
  assert.equal(actual.failed_job.phase,'BLOCKED_SOURCE_CHANGED');
  assert.equal(actual.failed_job.source_ref,retryClaim.failed_source_ref);
  assert.equal(actual.self_inquiry_questions.length,7);
@@ -361,6 +446,42 @@ test('a model provider rate limit becomes a classified, bounded recovery receipt
  assert.equal(result.original_job_created,false);
  assert.equal(result.self_repair_proven,false);
  assert.equal(result.installation_authorized,false);
+});
+test('failed investigation handoff routes only verified bounded retry evidence and reconciles uncertainty',async()=>{
+ const date='2026-12-05T05:00:00Z';
+ const base={status:'CONTINUITY_INVESTIGATION_BLOCKED_NEEDS_PROOF',
+  investigation_attempts:2,automatic_reinvestigation_eligible:true,next_investigation_at:date,
+  execution_authorized:false,installation_authorized:false,production_changed:false};
+ for(const [response,attempt,action,recorded,next] of [
+  [base,2,'REINVESTIGATE_SAME_INCIDENT_AFTER_BOUNDED_COOLDOWN',true,date],
+  [null,2,'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',false,null],
+  [{...base,investigation_attempts:1},2,'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',false,null],
+  [{...base,execution_authorized:true},2,'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',false,null],
+  [{...base,next_investigation_at:'invalid'},2,'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',true,null],
+  [{...base,investigation_attempts:3},3,'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',true,null],
+  [{...base,investigation_attempts:3,automatic_reinvestigation_eligible:false,next_investigation_at:null},3,
+   'PRESERVE_ORIGINAL_AND_REQUEST_EXACT_EVIDENCE_OR_AUTHORITY',true,null]
+ ]){
+  const f=fixture({claimed:{...claim,investigation_attempt:attempt}});
+  const x=await investigateOneSignedShiftContinuityIncident({
+   db,env,shiftId:shift,call:async(database,method,args)=>{
+    const value=await f.call(database,method,args);
+    if(method==='reality_block_shift_continuity_investigation_v1'){
+     if(response===null)throw Error('ACKNOWLEDGEMENT_LOST');
+     return response;
+    }
+    return value;
+   },
+   invokeModel:()=>{throw Error('SHIFT_CONTINUITY_MODEL_RATE_LIMITED')},
+   fetchImpl:async()=>{throw Error('NO_PROVIDER')},rolesBuilder:()=>({roles})
+  });
+  assert.equal(x.next_action,action);
+  assert.equal(x.failure_receipt_recorded,recorded);
+  assert.equal(x.next_attempt_at,next);
+  assert.equal(x.execution_authorized,false);
+  assert.equal(x.original_job_created,false);
+  assert.equal(f.calls.length,2);
+ }
 });
 test('durable governed self-inquiry fences retries, preserves failures and never grants installation',()=>{
  const sql=readFileSync(new URL(
@@ -882,5 +1003,143 @@ test('owner Chat retains repeated no-progress incident and independently reviewe
   assert.throws(()=>projectOwnerIncidentChatBriefing({
    ownerId:owner,source,continuity:continued,recoveryActions:forged
   }),/OPERATIONAL_CHAT_OWNER_INCIDENT_PROOF_REQUIRED/);
+ }
+});
+
+test('scheduled architectural blocker reaches existing investigator with original and signal evidence, not execution authority',async()=>{
+ const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+ const hash=x=>'sha256:'+x.repeat(64),owner=id(1),shift=id(2),root=id(3),plan=id(4),run=id(5);
+ const source='https://github.com/maloney2323/Reality/pull/999';
+ const {investigateOneSignedShiftContinuityIncident:investigate}=await import('../src/reality-shift-continuity-auto-investigation-v1.js');
+ const original='work:'+'a'.repeat(32),incident=id(25),lease=id(26);
+ const evidence={schema:'reality-qualifier-architecture-blocker-v1',owner_id:owner,shift_id:shift,plan_id:plan,
+  original_work_id:original,source_ref:source,source_proof_sha256:hash('1'),source_head_sha:'a'.repeat(40),
+  continuity_root_id:root,continuity_head_sha256:hash('2'),continuity_revision:'3',qualifier_receipt_sha256:hash('3'),
+  acceptance_contract_sha256:hash('4'),blocker_code:'QUALIFIER_SOURCE_LINEAGE_CONNECTION_UNVERIFIED',
+  next_qualified_action:'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
+  required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+  unresolved_proof_gates:['SOURCE_LINEAGE_UNVERIFIED','ORIGINAL_CLAIM_NOT_ADMITTED'],
+  signal_origin_anchor:{event_id:id(27),packet_id:null},signal_integrity_state:'INDETERMINATE_MISSING_EVIDENCE',
+  raw_original_intent_preserved:null,investigation_only:true,root_cause_verified:false,replay_authorized:false,
+  original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false};
+ const base={status:'SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED',owner_id:owner,shift_id:shift,incident_id:incident,lease_id:lease,
+  kind:'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED',source_evidence:evidence,evidence_sha256:hash('5'),
+  scope:'SOURCE_BACKED_SHIFT_FAILURE_INVESTIGATION_ONLY',model_inquiry_authorized:true,new_original_jobs_created:0,
+  execution_authorized:false,installation_authorized:false,production_changed:false,
+  error_summary:'Current source-bound lineage evidence needs investigation.',investigation_attempt:1,failure_history:[]};
+ let modelCalls=0,recordCalls=0;
+ const options=claim=>({
+  db:{strictSecrets:true,secretKey:'fixture-only',project:'fixture'},env:{VERCEL_ENV:'preview',
+   REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:'fixture',OPENAI_API_KEY:'fixture-only-not-a-live-api-key'},
+  shiftId:shift,workerRunId:run,fetchImpl:async()=>{throw Error('fixture prohibits network')},
+  rolesBuilder:()=>({roles:[{function_id:'repair',employee_name:'Repair',role:'Developer',responsibilities:'Inspect existing architecture'},{function_id:'review',employee_name:'Review',role:'Verifier',responsibilities:'Verify independently'}]}),
+  readSource:async ref=>({source_ref:ref,provider_proof_sha256:hash('6'),checked_at:'2026-12-02T00:00:00Z',source_body:'fixture'}),
+  call:async(_db,key,args)=>{
+   if(key==='reality_claim_next_shift_continuity_investigation_v1')return claim;
+   if(key==='reality_record_shift_continuity_investigation_v1'){
+    recordCalls++;assert.equal(args.p_incident_id,incident);assert.equal(args.p_evidence_sha256,base.evidence_sha256);
+    return {status:'SHIFT_CONTINUITY_INVESTIGATION_RECORDED',owner_id:owner,shift_id:shift,incident_id:incident,
+     assigned_employee:'Repair',independent_reviewer:'Review',investigation_receipt_sha256:hash('7'),
+     independent_repair_verified:false,new_original_jobs_created:0,execution_authorized:false,installation_authorized:false,production_changed:false};
+   }
+   if(key==='reality_read_owner_multi_original_shift_preflight_v1')return null;
+   throw Error('unexpected RPC '+key);
+  },
+  invokeModel:async payload=>{
+   modelCalls++;
+   const input=JSON.parse(payload.input[1].content[0].text);
+   assert.deepEqual(input.source_evidence,claim.source_evidence);
+   if(claim.source_evidence.blocker_code==='LEASE_EXPIRED_UNSETTLED'){
+    assert.match(payload.input[0].content[0].text,/Lease expiry is not nonexecution/);
+    assert.equal(input.source_evidence.worker_outcome,'OUTCOME_UNKNOWN');
+    assert.equal(input.source_evidence.replay_authorized,false);
+   }
+   assert.equal(input.code_changes_not_authorized_by_this_claim,true);
+   return {status:'completed',id:'resp_fixture',output_text:JSON.stringify({
+    employee_function_id:'repair',reviewer_function_id:'review',
+    diagnosis:'The current signed source has no verified legacy lineage packet; independently check existing admission evidence before concluding a defect.',
+    proposed_upgrade:'Reobserve the existing admission and recovery connection using the canonical source and original identity.',
+    independent_test_requirement:'Compare the frozen original and signed source receipts before any change or independent correction acceptance.',
+    limitations:'No provider effect or repair is independently established.',
+    blocker_class:'CONTINUITY_HANDOFF_DEFECT',next_governed_action:'INVESTIGATE_EXISTING_HANDOFF',
+    resume_acceptance_condition:'Independently verify the same original source and the required lineage qualification evidence.'})};
+  }
+ });
+ const result=await investigate(options(base));
+ assert.equal(result.status,'SHIFT_CONTINUITY_INVESTIGATION_RECORDED');
+ assert.equal(result.execution_authorized,false);assert.equal(result.original_work_resumed,false);
+ assert.equal(result.self_repair_proven,false);assert.equal(modelCalls,1);assert.equal(recordCalls,1);
+ for(const delta of [{owner_id:id(99)},{replay_authorized:true},{execution_authorized:true},{raw_original_intent_preserved:true},
+  {qualifier_receipt_sha256:'invalid'},{unresolved_proof_gates:[]}]){
+  await assert.rejects(investigate(options({...base,source_evidence:{...evidence,...delta}})),/SOURCE_BOUND_INCIDENT_LEASE_UNVERIFIED/);
+ }
+ await assert.rejects(investigate({...options(base),suspensionEventId:id(29)}),/EXACT_SUSPENSION_INVESTIGATION_SCOPE_UNVERIFIED/);
+ assert.equal(modelCalls,1);assert.equal(recordCalls,1);
+ // The canonical SQL demand reader independently admits this variant after
+ // checking the expired run, release wake, incident and event receipts.
+ const interrupted={...evidence,blocker_code:'LEASE_EXPIRED_UNSETTLED',
+  prior_qualified_demand_key:'a'.repeat(64),
+  interrupted_operation_receipt:{run_id:id(60),event_id:id(61),receipt_sha256:hash('8'),
+   release_receipt_sha256:hash('9'),event_causality_sha256:hash('a')},
+  worker_outcome:'OUTCOME_UNKNOWN',provider_outcome_verified:false,provider_nonexecution_verified:false,
+  prior_attempt_cannot_commit:false,new_attempt_authorized:false};
+ const resumed=await investigate(options({...base,source_evidence:interrupted}));
+ assert.equal(resumed.status,'SHIFT_CONTINUITY_INVESTIGATION_RECORDED');
+ assert.equal(resumed.execution_authorized,false);assert.equal(resumed.installation_authorized,false);
+ assert.equal(resumed.original_work_resumed,false);assert.equal(resumed.self_repair_proven,false);
+ for(const delta of [{worker_outcome:'FAILED_NO_EFFECT'},{provider_nonexecution_verified:true},
+  {provider_outcome_verified:true},{prior_attempt_cannot_commit:true},{new_attempt_authorized:true},
+  {prior_qualified_demand_key:'invalid'},{interrupted_operation_receipt:null},
+  {interrupted_operation_receipt:{...interrupted.interrupted_operation_receipt,run_id:run}},
+  {interrupted_operation_receipt:{...interrupted.interrupted_operation_receipt,receipt_sha256:'invalid'}},
+  {replay_authorized:true}]){
+  await assert.rejects(investigate(options({...base,source_evidence:{...interrupted,...delta}})),/SOURCE_BOUND_INCIDENT_LEASE_UNVERIFIED/);
+ }
+ assert.equal(modelCalls,2);assert.equal(recordCalls,2);
+
+ // The investigator must consume only the same owner/shift/source scoped
+ // experience, through the existing Universe boundary, never the raw horizon.
+ const historicWork='work:'+'b'.repeat(32),historicEvent=id(81),historicReceipt=id(82);
+ const historical={source_ref:source,original_work_id:historicWork,
+  source_outcome_event_id:historicEvent,parent_settlement_receipt_id:historicReceipt,
+  independent_verifier_worker_run_id:id(83),learning_status:'RECORDED',
+  policy_mutation_authorized:false,capability_improvement_measured:false,execution_authorized:false,
+  signal_cleaner_transformation_receipt_id:'tr:fixture',signal_cleaner_claims_truth:false};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,
+  shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('2'),revision:3,
+  observation_sha256:hash('9'),read_only:true,execution_authorized:false,transition_committed:false,
+  original_job_completed:false,handoffs:[{source_ref:source,original_work_id:historicWork,
+   continuity_identity_verified:true,qualifier_digest_verified:true,independent_original_outcome_verified:true,
+   universe_return_verified:true,execution_authorized:false}]};
+ const feedback={status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',owner_id:owner,
+  shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('2'),revision:3,
+  read_only:true,execution_authorized:false,original_job_completed:false,shared_continuity_guard_crosschecked:true,
+  observations:[{entry_id:'reality:final-loop:universe:'+historicEvent,source_ref:source,
+   original_work_id:historicWork,source_kind:'CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
+   original_job_completed:true,independent_original_settlement_verified:true,execution_authorized:false,
+   installation_authorized:false,production_changed:false,verified_experience:historical}]};
+ const time={status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_id:owner,owner_scope_verified:true,
+  read_only:true,approved_new_work_by_read:false,shift_started_by_read:false,
+  final_loop_universe_feedback:feedback,final_loop_shared_continuity_guard:guard,
+  unrelated_private_context:'must not enter model'};
+ for(const [readback,expected] of [[time,1],[{...time,owner_id:id(99)},0],
+  [{...time,final_loop_universe_feedback:{...feedback,shift_id:id(99)}},0]]){
+  const opts=options(base);
+  const invoke=opts.invokeModel;
+  const r=await investigate({...opts,env:{...opts.env,REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED:'true',
+   REALITY_FINAL_LOOP_OWNER_TIME_VIEW_ENABLED:'true'},
+   readTime:async args=>{assert.equal(args.ownerId,owner);return readback;},
+   invokeModel:async payload=>{
+    const input=JSON.parse(payload.input[1].content[0].text);
+    const exp=input.source_scoped_verified_universe_experience;
+    assert.equal(exp.verified_source_experiences.length,expected);
+    assert.equal(exp.execution_authorized,false);
+    assert.equal(exp.capability_improvement_measured,false);
+    if(expected)assert.equal(exp.verified_source_experiences[0].disposition,'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY');
+    assert.equal(JSON.stringify(input).includes('must not enter model'),false);
+    return invoke(payload);
+   }});
+  assert.equal(r.status,'SHIFT_CONTINUITY_INVESTIGATION_RECORDED');
+  assert.equal(r.original_work_resumed,false);
  }
 });

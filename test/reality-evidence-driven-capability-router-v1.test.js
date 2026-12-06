@@ -321,3 +321,150 @@ test('registered route never double executes reviewed or settled original work',
  assert.equal(plan.ready_for_registered_handler_count,0);
  assert.equal(plan.action_dispatched,false);
 });
+
+
+test('the shared Universe boundary delegates a signed execution once and preserves native refusal',async()=>{
+ const {signedUniverse}=await import('../src/reality-universe-interface-v1.js');
+ let calls=0;
+ const handler=async()=>{calls++;return {status:'SIGNED_MAINTENANCE_CASE_CI_DISPATCH_CONFIRMED_RED_NOT_VERIFIED',
+  installation_authorized:false,repair_executed:false,original_job_completed:false,production_changed:false,case_ci_dispatch_confirmed:true};};
+ const args={wake,graph,env,action:ACTION,authorityBasis:'SIGNED_EXISTING_WARRANT',handler};
+ const blocked=await signedUniverse.executeRegisteredCapability({...args,authorityBasis:'NONE'});
+ assert.equal(blocked.executor_invoked,false);assert.equal(calls,0);
+ const accepted=await signedUniverse.executeRegisteredCapability(args);
+ assert.equal(calls,1);assert.equal(accepted.case_ci_dispatch_confirmed,true);
+ assert.equal(accepted.original_job_completed,false);
+ const plan=signedUniverse.discover({health:base,ownerId:owner,shiftId:shift,registeredActionKeys:[ACTION]});
+ assert.equal(plan.original_job_completed,false);assert.ok(plan.candidate_count>0);
+});
+
+
+test('signed Universe shares the existing event qualification and recovery categorizer without authority expansion',async()=>{
+ const {signedUniverse}=await import('../src/reality-universe-interface-v1.js');
+ const {selectRegisteredSignedEventCapability,planCategorizedContinuityRecovery}=await import('../src/reality-evidence-driven-capability-router-v1.js');
+ assert.equal(signedUniverse.qualifySignedEvent({env:{VERCEL_ENV:'production'}}),null);
+ assert.equal(signedUniverse.qualifySignedEvent({env,registeredActionKeys:[ACTION]}),selectRegisteredSignedEventCapability({env,registeredActionKeys:[ACTION]}));
+ const read={};
+ assert.deepEqual(signedUniverse.discoverRecovery(read),planCategorizedContinuityRecovery(read));
+});
+
+
+test('one Universe entry point preserves operation-specific scope and signed execution refusal',async()=>{
+ const {Universe,signedUniverse,createUniverseInterface}=await import('../src/reality-universe-interface-v1.js');
+ assert.equal(Universe,signedUniverse);
+ assert.equal(Universe.forConversation,createUniverseInterface);
+ assert.throws(()=>Universe.forConversation({rootId:owner,worldlineId:shift,worldId:'business:unverified'}),/UNIVERSE_INTERFACE_SCOPE_REQUIRED/);
+ const lens=Universe.forConversation({rootId:owner,worldlineId:shift,worldId:'personal:chat:'+'a'.repeat(64)});
+ assert.throws(()=>lens.discover({projection:{cognition_context:{world_id:'personal:chat:'+'b'.repeat(64)}}}),/DISCOVERY_SCOPE_MISMATCH/);
+ let calls=0;
+ const r=await Universe.executeRegisteredCapability({wake,graph,env,action:ACTION,authorityBasis:'NONE',handler:async()=>{calls++}});
+ assert.equal(calls,0);assert.equal(r.executor_invoked,false);
+ assert.equal(Universe.qualifySignedEvent({env:{VERCEL_ENV:'production'}}),null);
+});
+
+test('same signed architecture distinguishes current registered capability from local connection gap without dispatch or development',()=>{
+ const releaseSha='a'.repeat(40),workerRunId=UUID;
+ const architecture={status:'ARCHITECTURAL_SELF_KNOWLEDGE_READ_ONLY',read_only:true,
+  execution_authorized:false,installation_authorized:false,production_changed:false,
+  source_census:{release_sha:releaseSha},
+  signed_registration_scope:{owner_id:owner,shift_id:shift,worker_run_id:workerRunId,
+   release_sha:releaseSha,release_receipt_sha256:HASH,observed_at_ms:Date.now()},
+  signed_registered_action_keys:[scope.next_action]};
+ const args={health:base,ownerId:owner,shiftId:shift,workerRunId,releaseSha,
+  registeredActionKeys:[],architecture};
+ const p=planGovernedCapabilitiesFromOwnerReceipts(args);
+ assert.equal(p.source_actions[0].capability_qualification.status,'CURRENT_RELEASE_REGISTRATION_OBSERVED_CONNECTION_RECHECK_REQUIRED');
+ assert.equal(p.source_actions[0].next_qualification_action,'RECHECK_EXISTING_REGISTERED_CAPABILITY_CONNECTION_AND_ACTIVATION');
+ assert.equal(p.source_actions[0].capability_qualification.development_authorized,false);
+ assert.equal(p.source_actions[1].capability_qualification.status,'IMPLEMENTATION_AND_CONNECTION_UNKNOWN');
+ assert.equal(p.executable_registered_count,0);
+ assert.equal(p.executor_invoked,false);
+ for(const s of [{owner_id:shift},{shift_id:owner},{worker_run_id:owner},
+   {release_sha:'b'.repeat(40)},{observed_at_ms:Date.now()-61000}]){
+  const a={...architecture,signed_registration_scope:{...architecture.signed_registration_scope,...s}};
+  const r=planGovernedCapabilitiesFromOwnerReceipts({...args,architecture:a});
+  assert.equal(r.source_actions[0].capability_qualification.status,'IMPLEMENTATION_AND_CONNECTION_UNKNOWN');
+ }
+ const available=planGovernedCapabilitiesFromOwnerReceipts({...args,registeredActionKeys:[scope.next_action]});
+ assert.equal(available.source_actions[0].capability_qualification.status,'LANE_HANDLER_REGISTERED_CURRENT_CLAIM_REQUIRED');
+ assert.equal(available.source_actions[0].capability_qualification.execution_authorized,false);
+});
+
+
+test('Universe is the single parent continuation selection gate; identity, source and release drift cannot select an adapter',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const key='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
+ const source='https://github.com/example/repository/pull/17',work='work:'+'a'.repeat(32);
+ const sha='b'.repeat(40),root='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',claim='bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+ const parent={status:'EXACT_PARENT_CONTINUATION_VERIFIED',stage:'VERIFY',owner_id:owner,shift_id:shift,
+  worker_run_id:UUID,event_id:UUID,release_sha:sha,release_claim_id:claim,continuity_root_id:root,
+  continuity_head_sha256:HASH,continuity_revision:3,original_work_id:work,source_ref:source,
+  new_authority_granted:false,original_job_completed:false,production_changed:false};
+ const args={claimedParentStage:'VERIFY',parentContinuation:parent,workerRunId:UUID,
+  registeredActionKeys:[key],env:{VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+   REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ENABLED:'true',REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:key},
+  delivery:{kind:'RESUME',owner_id:owner,shift_id:shift,event_id:UUID,release_sha:sha,plan_fingerprint:HASH},
+  wake:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
+  graph:{status:'UNIFIED_OWNER_JOB_CONTROL_READY',owner_id:owner,shift_id:shift,plan_fingerprint:HASH,
+   installation_authorized:false,production_changed:false,jobs:[{original_work_id:work,source_ref:source,
+    original_kind:'REAL_PR_REVIEW_ORIGINAL',independent_source_proof_verified:true,phase:'BLOCKED'}]},
+  release:{status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:UUID,shift_id:shift,release_sha:sha,release_claim_id:claim},
+  continuity:{shared_continuity_guard:{status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
+   owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:HASH,revision:3,
+   execution_authorized:false,original_job_completed:false}}};
+ assert.equal(Universe.qualifySignedEvent(args),key);
+ for(const delta of [{stage:'PUBLISH'},{owner_id:shift},{shift_id:owner},{continuity_root_id:shift},
+  {continuity_head_sha256:'sha256:'+'c'.repeat(64)},{continuity_revision:4},{release_claim_id:root},
+  {source_ref:source+'0'},{original_work_id:'work:'+'c'.repeat(32)},{new_authority_granted:true}]){
+  assert.equal(Universe.qualifySignedEvent({...args,parentContinuation:{...parent,...delta}}),null);
+ }
+ assert.equal(Universe.qualifySignedEvent({...args,graph:{...args.graph,jobs:[]}}),null);
+ assert.equal(Universe.qualifySignedEvent({...args,graph:{...args.graph,jobs:[...args.graph.jobs,...args.graph.jobs]}}),null);
+ assert.equal(Universe.qualifySignedEvent({...args,graph:{...args.graph,jobs:[{...args.graph.jobs[0],phase:'SETTLED'}]}}),null);
+ assert.equal(Universe.qualifySignedEvent({...args,claimedParentStage:'RETURN',
+  parentContinuation:{...parent,stage:'RETURN'},graph:{...args.graph,jobs:[{...args.graph.jobs[0],phase:'SETTLED'}]}}),key);
+});
+
+test('distinct diagnostic maintenance review uses the existing evidence-only reviewer, not business execution',async()=>{
+ const {selectClaimedEvidenceCapability}=await import('../src/reality-evidence-driven-capability-router-v1.js');
+ const delivery={kind:'DIAGNOSTIC',event_id:UUID,shift_id:shift,owner_id:owner};
+ const receipt={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',
+  event_id:UUID,shift_id:shift,owner_id:owner,worker_run_id:UUID,
+  independent_review_only:true,maintenance_diagnostic_review:true,
+  investigation_receipt_sha256:HASH,original_work_id:'work:'+'a'.repeat(32),
+  source_ref:'https://github.com/example/repo/pull/1',
+  execution_authorized:false,installation_authorized:false,replay_authorized:false,
+  original_job_completed:false,production_changed:false};
+ const invoke=(r=receipt,d=delivery)=>selectClaimedEvidenceCapability({receipt:r,delivery:d,workerRunId:UUID});
+ assert.equal(invoke().key,'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY');
+ for(const delta of [{maintenance_diagnostic_review:false},{owner_id:shift},{investigation_receipt_sha256:'bad'},
+  {original_work_id:'unknown'},{execution_authorized:true},{replay_authorized:true},
+  {installation_authorized:true},{diagnostic_only:true},{parent_continuation_stage:'PUBLISH'}])
+  assert.throws(()=>invoke({...receipt,...delta}));
+ assert.throws(()=>invoke(receipt,{...delivery,kind:'RESUME'}));
+});
+
+test('reviewed diagnostic selects only the existing draft builder under its signed evidence-only delivery',async()=>{
+ const {selectClaimedEvidenceCapability}=await import('../src/reality-evidence-driven-capability-router-v1.js');
+ const delivery={kind:'DIAGNOSTIC',event_id:UUID,shift_id:shift,owner_id:owner};
+ const d={schema:'reality-qualified-diagnostic-test-scope-v1',status:'EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED',
+  owner_id:owner,shift_id:shift,maintenance_id:UUID,review_worker_run_id:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+  original_work_id:'work:'+'a'.repeat(32),source_ref:'https://github.com/example/repo/pull/7',
+  next_action:'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',review_receipt_sha256:HASH,grant_receipt_sha256:HASH,
+  test_preparation_authorized:true,local_read_only_test_authorized:true,read_only:true,
+  ci_provider_dispatch_authorized:false,external_publication_authorized:false,execution_authorized:false,
+  installation_authorized:false,business_execution_authorized:false,original_job_completed:false,production_changed:false,
+  replay_authorized:false,root_cause_verified:false,frozen_red_verified:false};
+ const receipt={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:UUID,worker_run_id:UUID,
+  shift_id:shift,owner_id:owner,original_work_id:d.original_work_id,source_ref:d.source_ref,
+  execution_authorized:false,original_job_completed:false,production_changed:false,installation_authorized:false,
+  replay_authorized:false,diagnostic_test_preparation_only:true,diagnostic_test_scope:d};
+ const select=(r=receipt,del=delivery)=>selectClaimedEvidenceCapability({receipt:r,delivery:del,workerRunId:UUID});
+ assert.equal(select().key,d.next_action);
+ for(const delta of [{owner_id:shift},{shift_id:owner},{source_ref:d.source_ref+'1'},
+  {review_worker_run_id:UUID},{ci_provider_dispatch_authorized:true},{installation_authorized:true},
+  {frozen_red_verified:true},{test_preparation_authorized:false},{review_receipt_sha256:'fake'}])
+  assert.throws(()=>select({...receipt,diagnostic_test_scope:{...d,...delta}}));
+ assert.throws(()=>select({...receipt,independent_review_only:true}));
+ assert.throws(()=>select(receipt,{...delivery,kind:'RESUME'}));
+});

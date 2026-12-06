@@ -3,15 +3,19 @@ const table='reality_chat_messages';
 export function validUuid(s){return typeof s==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(s)}
 function asRows(value){if(!Array.isArray(value))throw Error('CHAT_HISTORY_NOT_ARRAY');return value}
 async function storageRequest(session,query,{method='GET',body,fetchImpl=fetch}={}){
- const response=await fetchImpl(session.config.url+'/rest/v1/'+table+query,{
-  method,
+ let response;
+ try{response=await fetchImpl(session.config.url+'/rest/v1/'+table+query,{
+  method,signal:AbortSignal.timeout(method==='GET'?10000:15000),
   headers:{
    apikey:session.config.key,authorization:'Bearer '+session.access_token,
    accept:'application/json',
    ...(body?{'content-type':'application/json',Prefer:'return=representation'}:{}),
   },
   ...(body?{body:JSON.stringify(body)}:{}),
- });
+ });}catch(error){
+  const code=['TimeoutError','AbortError'].includes(error?.name)?'CHAT_STORAGE_REQUEST_TIMEOUT':'CHAT_STORAGE_TRANSPORT_UNAVAILABLE';
+  throw Object.assign(Error(code),{status:503});
+ }
  const result=await response.json().catch(()=>null);
  if(!response.ok){
   const err=new Error(response.status===401||response.status===403?'CHAT_STORAGE_ACCESS_DENIED':'CHAT_STORAGE_UNAVAILABLE');
@@ -55,7 +59,10 @@ export async function recordPrivateMessage(session,{conversationId,requestId,rol
   },...opts,
  });
  if(rows.length!==1||!validUuid(rows[0].id))throw Error('CHAT_WRITE_READBACK_FAILED');
- return {source_ref:'supabase:reality_chat_messages:'+rows[0].id};
+ if(rows[0].created_at&&(rows[0].user_id!==session.user_id||rows[0].conversation_id!==conversationId||
+   rows[0].request_id!==requestId||rows[0].role!==role||rows[0].content!==text||
+   !Number.isFinite(Date.parse(rows[0].created_at))))throw Error('CHAT_WRITE_READBACK_SOURCE_MISMATCH');
+ return {source_ref:'supabase:reality_chat_messages:'+rows[0].id,...(rows[0].created_at?{created_at:rows[0].created_at}:{})};
 }
 
 
@@ -290,4 +297,31 @@ export async function publishPrivateConversationReply(session,{
  if(!validUuid(value))throw Object.assign(Error('CHAT_CONVERSATION_PUBLICATION_RECEIPT_UNVERIFIED'),{status:503});
  return Object.freeze({source_ref:'supabase:reality_chat_messages:'+value,
   conversational_reply_persisted:true,execution_authorized:false});
+}
+
+
+// Existing RLS storage, exact current conversation; no service role or
+// arbitrary model-selected owner, URL, column, or SQL. Literal search
+// terms only; limit plus one communicates incomplete result coverage.
+export async function searchPrivateChatHistory(session,{conversationId,requestId,terms},
+ {fetchImpl=fetch}={}){
+ if(!validUuid(session?.user_id)||!validUuid(conversationId)||!validUuid(requestId)||
+    !session?.access_token||!session?.config||!Array.isArray(terms)||terms.length<1||terms.length>4||
+    terms.some(t=>typeof t!=='string'||!t.trim()||t.length>80||!/^[-\p{L}\p{N} ]+$/u.test(t)))
+  throw Error('CHAT_HISTORY_SEARCH_SCOPE_INVALID');
+ const query=new URLSearchParams({select:'id,user_id,conversation_id,role,content,created_at,request_id',
+  user_id:'eq.'+session.user_id,conversation_id:'eq.'+conversationId,request_id:'neq.'+requestId,
+  order:'created_at.desc,id.desc',limit:'5'});
+ for(const term of terms)query.append('content','ilike.*'+term.trim()+'*');
+ const rows=await storageRequest(session,'?'+query.toString(),{fetchImpl});
+ if(rows.length>5||rows.some(row=>!validUuid(row.id)||!validUuid(row.request_id)||
+   row.request_id===requestId||row.user_id!==session.user_id||row.conversation_id!==conversationId||
+   !['user','assistant'].includes(row.role)||typeof row.content!=='string'||row.content.length>12000||
+   !Number.isFinite(Date.parse(row.created_at))||
+   !terms.every(term=>row.content.toLowerCase().includes(term.trim().toLowerCase()))))
+  throw Error('CHAT_HISTORY_SEARCH_ROWS_INVALID');
+ return Object.freeze({status:'AUTHENTICATED_CURRENT_CONVERSATION_SEARCH',more_matches:rows.length>4,
+  messages:rows.slice(0,4).map(row=>({role:row.role,text:row.content,created_at:row.created_at,
+   source_ref:'supabase:reality_chat_messages:'+row.id,request_id:row.request_id})),
+  execution_authorized:false});
 }

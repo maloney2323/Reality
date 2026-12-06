@@ -106,7 +106,11 @@ test('past confirmation is not an instruction to send another identical prompt',
 test('endpoint advertises cognition-only bridge and retains exact action endpoints separately',()=>{
  const chat=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  const work=readFileSync(new URL('../api/reality/personal-governed-build.js',import.meta.url),'utf8');
- assert.match(chat,/plain_chat_can_dispatch_workers:false/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const shared=readFileSync(new URL('../src/reality-chat-proportional-readonly-v1.js',import.meta.url),'utf8');
+ assert.match(chat,/Universe\.projectOwnerConversationContext/);
+ assert.match(universe,/plain_chat_can_dispatch_workers:false/);
+ assert.match(shared,/chat_work_execution_bridge:ownerContext\?\.chat_work_execution_bridge/);
  assert.match(work,/QUEUE_SAFE_AUTONOMOUS_DISCOVERY/);
  assert.doesNotMatch(chat,/await queueOwnerGovernedBuild/);
  assert.doesNotMatch(chat,/await queueVerifiedOriginalRepair/);

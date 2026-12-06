@@ -38,18 +38,31 @@
  const check=node('button','reality-final-loop-child-refresh','Check release qualification');
  const approve=node('button','reality-final-loop-child-approve','Approve exact Preview release');
  check.type=approve.type='button';approve.hidden=true;approve.disabled=true;
+ const delegate=node('button','reality-final-loop-child-approve','Authorize qualified diagnostic activation until warrant completion');
+ delegate.type='button';delegate.hidden=true;delegate.disabled=true;
  const message=node('p','reality-final-loop-child-message','');
  message.setAttribute('role','status');message.setAttribute('aria-live','polite');
  const discuss=node('button','reality-final-loop-child-refresh','Ask Reality what happens next');
  discuss.type='button';discuss.hidden=true;
- actions.append(check,approve,discuss);card.append(header,detail,limits,actions,message,evidenceDetails);
- thread.append(card);
- let packet=null,busy=false,uncertain=false,dismissed=false,epoch=0;
+ actions.append(check,approve,delegate,discuss);card.append(header,detail,limits,actions,message,evidenceDetails);
+ let packet=null,busy=false,uncertain=false,dismissed=true,epoch=0;
+ let sessionPreparationStarted=false;
+ function presentDecision(){dismissed=false;card.hidden=false;if(!thread.contains(card))thread.append(card);}
+ const publishPending=count=>window.dispatchEvent(new CustomEvent('reality:pending-decisions-readback',{detail:{source:'release',count}}));
+ function hide(){dismissed=true;card.hidden=true;card.remove();}
+ window.addEventListener('reality:chat-review-requested',hide);
+ window.addEventListener('reality:chat-release-requested',event=>{
+  if(!signed())return;
+  presentDecision();
+  card.scrollIntoView({block:'nearest'});
+  // This explicit Chat button checks the existing packet, never approves it.
+  if(event.detail?.check===true&&!busy&&!packet&&!uncertain)void prepareRelease();
+ });
  // Keep the visible Chat decision through saved-history rerenders.
- // Never force scroll, open a drawer, or perform a network read on render.
+ // Transcript rerenders do not trigger reads or reopen dismissed decisions.
  new MutationObserver(()=>{if(signed()&&!card.hidden&&!thread.contains(card))thread.append(card);})
   .observe(thread,{childList:true});
- const clear=()=>{packet=null;approve.hidden=true;approve.disabled=true;};
+ const clear=()=>{packet=null;approve.hidden=true;approve.disabled=true;delegate.hidden=true;delegate.disabled=true;};
  let discussionSubject=null;
  discuss.addEventListener('click',()=>{
   if(!signed()||!discussionSubject)return;
@@ -77,14 +90,27 @@
    signal:AbortSignal.timeout(65000)});
   return {status:r.status,data:await r.json().catch(()=>null)};
  }
+ function presentPreparationBlocker(data){
+  presentDecision();
+  title.textContent='Reality · continuation blocked';
+  detail.textContent=data?.status==='GOVERNED_RELEASE_CHAT_SIGN_IN_REQUIRED'?
+   'I need you to sign in again so I can check the existing shift. No approval is available yet.':
+   'I could not verify the next activation decision. I need to reconcile the existing release and authority evidence before asking you to approve anything.';
+  check.textContent='Recheck release qualification';
+  limits.textContent='Preview only. No activation or additional authority is confirmed. Rechecking does not approve or activate a release.';
+  evidenceDetails.hidden=true;
+  discuss.hidden=true;
+  message.textContent=data?report(data):'Qualification response unavailable. No approval or release activation is confirmed.';
+ }
  function report(data){
   const status=typeof data?.status==='string'?data.status:'UNVERIFIED_RESPONSE';
   const reason=typeof data?.qualification_status==='string'?data.qualification_status:'';
   const next=typeof data?.next_governed_action==='string'?data.next_governed_action:'';
   return [status,reason,next].filter(Boolean).join(' · ').replaceAll('_',' ');
  }
- check.addEventListener('click',async()=>{
-  if(!signed()||busy)return;
+ async function prepareRelease({automatic=false}={}){
+  if(!signed()||busy||uncertain)return;
+  sessionPreparationStarted=true;
   busy=true;const started=epoch;check.disabled=true;clear();
   message.textContent='Reading independent release and continuity evidence…';
   try{
@@ -94,34 +120,60 @@
    if(data.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'&&
       data.release_switch_attempted===false&&valid(data.release_preparation)){
     const p=data.release_preparation;
+    publishPending(1);
+    // A verified outstanding decision is surfaced directly in the existing chat.
+    // No synthetic conversation turn, automatic approval, or automatic scroll.
+    presentDecision();
+    title.textContent='Reality · approval required';
+    check.textContent='Recheck release qualification';
     detail.textContent='The tested worker is ready for an exact approval. If you approve, Reality will attempt to activate this version for your existing shift.';
     evidenceDetails.hidden=false;
-    evidenceDetails.open=true;
+    evidenceDetails.open=!automatic;
     receipt.textContent='';
     evidence.textContent='Commit '+p.release_sha+' · branch '+p.release_ref+' · '+p.capability_key+
      ' · target '+p.scheduled_alias+' · original '+(p.runtime_scope.original_work_id||'unverified')+
      ' · packet '+p.request_id+' · fingerprint '+p.proposal_fingerprint;
     if(uncertain){message.textContent='An earlier approval outcome is uncertain. No repeat approval is allowed here.';return;}
+    const extra=p.runtime_scope.additional_source_authority==='EXACT_SOURCE_ADMISSION_ONLY'&&p.runtime_scope.additional_source_authority_minutes===480;
+    if(extra){
+     detail.textContent='Authorize admission of this exact previously selected source and activate its tested Preview worker: '+p.runtime_scope.source_ref;
+     limits.textContent='Source admission only, for at most 8 hours after approval. Existing shift and maintenance warrant preserved. No review execution, publication, installation or production change authorized.';
+     approve.textContent='Approve exact source admission and Preview release';
+    }else{
+     limits.textContent='Preview only. No new shift, production change, original-job settlement or extra work authority.';
+     approve.textContent='Approve exact Preview release';
+    }
     packet=p;approve.hidden=false;approve.disabled=false;
+    if(p.runtime_scope.diagnostic_only===true&&p.runtime_scope.activation_artifact?.artifact_sha256){
+     delegate.hidden=false;delegate.disabled=false;
+     detail.textContent='I need your standing authorization to activate independently qualified diagnostic releases for this existing maintenance warrant, so I can investigate and resolve my own blockers without asking you to approve every release.';
+     limits.textContent+=' Optional standing grant: qualified diagnostic Preview activation for this exact original and existing maintenance warrant until its completion, earlier revocation or its authorized end. Each release still requires independent qualification and a fresh one-use activation claim. No production, schema installation or business execution.';
+    }
     message.textContent='Independently qualified. Your exact approval is required. Nothing has been activated.';
    }else{
-    message.textContent=report(data);
+    publishPending(data.status==='GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ'?0:null);
+    if(data.status!=='GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ')presentPreparationBlocker(data);
+    else message.textContent=report(data);
    }
-  }catch{if(started===epoch)message.textContent='Qualification response unavailable. No approval or release activation is confirmed.';}
-  finally{busy=false;check.disabled=false;}
- });
+  }catch{if(started===epoch&&signed()){publishPending(null);presentPreparationBlocker(null);}}
+  finally{busy=false;check.disabled=false;if(started!==epoch&&signed())sync();}
+ }
+ check.addEventListener('click',()=>void prepareRelease());
  approve.addEventListener('click',async()=>{
   if(!signed()||busy||uncertain||!packet||approve.disabled)return;
   const p=packet,started=epoch;busy=true;uncertain=true;
   approve.disabled=true;check.disabled=true;
   message.textContent='Requalifying and recording your exact approval once…';
   try{
-   const {data}=await request({intent:'OWNER_APPROVE_EXACT_RELEASE',request_id:p.request_id,
-    proposal_fingerprint:p.proposal_fingerprint});
+   const extra=p.runtime_scope.additional_source_authority==='EXACT_SOURCE_ADMISSION_ONLY'&&p.runtime_scope.additional_source_authority_minutes===480;
+   const decision=extra?{intent:'OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE',request_id:p.request_id,proposal_fingerprint:p.proposal_fingerprint}:
+    {intent:'OWNER_APPROVE_EXACT_RELEASE',request_id:p.request_id,proposal_fingerprint:p.proposal_fingerprint};
+   const {data}=await request(decision);
    if(started!==epoch||!signed())return;
    if(data?.production_changed!==false||data.original_job_completed!==false)throw Error('Unverified');
    if(data.status==='GOVERNED_RELEASE_SWITCH_DELIVERED_AWAITING_SIGNED_WORKER_WAKE'&&
       HASH.test(data.owner_approval_receipt_sha256||'')&&data.signed_worker_new_release_observed===false){
+    publishPending(0);
     title.textContent='Reality · Upgrade delivered';
     detail.textContent='Your approval was recorded, and Reality reported delivery of the corrected Preview worker.';
     const queued=data.governed_trigger_observation?.wake_queued===true;
@@ -133,14 +185,32 @@
     discussionSubject=p.shift_id;discuss.hidden=false;
     check.textContent='Recheck release qualification';
    }else message.textContent=report(data)+'. Do not repeat approval; reconcile existing authority and effects.';
-  }catch{if(started===epoch)message.textContent='Approval or delivery outcome uncertain. Do not repeat. Check verified status.';}
+  }catch{if(started===epoch){publishPending(null);message.textContent='Approval or delivery outcome uncertain. Do not repeat. Check verified status.';}}
   finally{busy=false;clear();check.disabled=false;}
  });
- dismiss.addEventListener('click',()=>{dismissed=true;card.hidden=true;});
+ delegate.addEventListener('click',async()=>{
+  if(!signed()||busy||uncertain||!packet||delegate.disabled)return;
+  const p=packet,started=epoch;busy=true;uncertain=true;
+  delegate.disabled=true;approve.disabled=true;check.disabled=true;
+  message.textContent='Recording your bounded standing authority and activating the independently qualified diagnostic release…';
+  try{
+   const {data}=await request({intent:'OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION',request_id:p.request_id,proposal_fingerprint:p.proposal_fingerprint});
+   if(started!==epoch||!signed())return;
+   if(['DELEGATED_ACTIVATION_QUEUED_AWAITING_INDEPENDENT_READBACK','DELEGATED_ACTIVATION_GRANT_RECORDED_DISPATCH_UNVERIFIED'].includes(data.status))publishPending(0);
+   else publishPending(null);
+   message.textContent=report(data)+'. Check independent worker evidence; activation is not settlement.';
+  }catch{if(started===epoch){publishPending(null);message.textContent='Delegation or activation outcome uncertain. Do not repeat; reconcile verified state.';}}
+  finally{busy=false;clear();check.disabled=false;}
+ });
+ dismiss.addEventListener('click',hide);
  function sync(){
-  if(!signed()){epoch++;clear();card.hidden=true;dismissed=false;discussionSubject=null;discuss.hidden=true;evidenceDetails.hidden=true;evidence.textContent='';receipt.textContent='';message.textContent='';title.textContent='Reality · release qualification';detail.textContent='Check the independently tested release for your existing authorized shift.';check.textContent='Check release qualification';return;}
+  if(!signed()){epoch++;sessionPreparationStarted=false;clear();hide();discussionSubject=null;discuss.hidden=true;evidenceDetails.hidden=true;evidence.textContent='';receipt.textContent='';message.textContent='';title.textContent='Reality · release qualification';detail.textContent='Check the independently tested release for your existing authorized shift.';check.textContent='Check release qualification';return;}
   card.hidden=dismissed;
   if(!dismissed&&!thread.contains(card))thread.append(card);
+  // Once per authenticated page session, reuse the existing server-bound
+  // preparation intent. It may record evidence but cannot approve or switch.
+  // No timers, new worker, replay of uncertain effects, or additional authority.
+  if(!sessionPreparationStarted&&!busy&&!uncertain)void prepareRelease({automatic:true});
  }
  new MutationObserver(sync).observe(ready,{attributes:true,attributeFilter:['style']});
  sync();

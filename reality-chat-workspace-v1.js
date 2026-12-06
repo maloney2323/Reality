@@ -133,12 +133,43 @@
   historyToggle.id = 'realityChatOpenConversations';
   historyToggle.setAttribute('aria-controls','realityChatSidebar');
   historyToggle.setAttribute('aria-expanded','false');
-  const inspectorToggle = node('button', 'reality-chat-mobile-tool', 'Work & approvals');
+  const inspectorToggle = node('button', 'reality-chat-mobile-tool', 'Notifications');
   inspectorToggle.type = 'button';
   inspectorToggle.id = 'realityChatOpenInspector';
   inspectorToggle.setAttribute('aria-label','Open work, approvals and supporting evidence');
   inspectorToggle.setAttribute('aria-controls','realityChatInspector');
   inspectorToggle.setAttribute('aria-expanded','false');
+  // Count only the existing authenticated, verified outstanding decision readbacks.
+  // The same release packet can offer two approval options; it is still one decision.
+  const notificationCount=node('span','','');
+  notificationCount.id='realityChatNotificationCount';notificationCount.hidden=true;
+  notificationCount.setAttribute('aria-hidden','true');
+  inspectorToggle.append(notificationCount);
+  const pendingReadbacks=new Map();
+  function syncNotificationCount(){
+    const signed=ready.style.display==='block';
+    if(!signed)pendingReadbacks.clear();
+    const raw=get('homeOwnerCount')?.textContent?.trim()||'';
+    const match=raw.match(/^(\d+) awaiting approval$/);
+    const installation=signed&&match?Number(match[1]):0;
+    const total=installation+[...pendingReadbacks.values()].reduce((sum,n)=>sum+n,0);
+    notificationCount.textContent=String(total);
+    notificationCount.hidden=total===0;
+    inspectorToggle.setAttribute('aria-label',total?
+      'Notifications: '+total+' verified pending decision'+(total===1?'':'s'):
+      'Notifications: open work, approvals and supporting evidence');
+  }
+  window.addEventListener('reality:pending-decisions-readback',event=>{
+    const d=event.detail;
+    if(ready.style.display!=='block'||!['release','review','repair-scope'].includes(d?.source))return;
+    if(Number.isSafeInteger(d.count)&&d.count>=0)pendingReadbacks.set(d.source,d.count);
+    else pendingReadbacks.delete(d.source);
+    syncNotificationCount();
+  });
+  const countReadback=get('homeOwnerCount');
+  if(countReadback)new MutationObserver(syncNotificationCount).observe(countReadback,{subtree:true,childList:true,characterData:true});
+  new MutationObserver(syncNotificationCount).observe(ready,{attributes:true,attributeFilter:['style']});
+  syncNotificationCount();
   const focusToggle = node('button', 'reality-chat-size-toggle');
   focusToggle.type = 'button';
   focusToggle.id = 'realityChatFocusToggle';
@@ -154,7 +185,6 @@
   });
   const smallScreen = () => window.matchMedia('(max-width:600px)').matches;
   function updateFocusLabel(){
-    inspectorToggle.textContent = 'Work';
     if(smallScreen()){
       const expanded = !document.body.classList.contains('reality-chat-compact');
       focusToggle.textContent = expanded ? 'Minimize' : 'Expand chat';
@@ -196,7 +226,7 @@
   // not as a sibling above its header. No extra API calls or worker actions.
   const liveActivity=get('realityChatContinuityActivity');
   function mountLiveActivity(){
-    if(liveActivity&&!transcript.contains(liveActivity))transcript.append(liveActivity);
+    if(liveActivity&&get('realityChatPanelWork')&&!get('realityChatPanelWork').contains(liveActivity))get('realityChatPanelWork').append(liveActivity);
   }
   mountLiveActivity();
 
@@ -217,6 +247,18 @@
   composer.append(inputRow);
   const composerControls=node('div','reality-chat-composer-controls');
   composerControls.append(goalOptions);
+  // Decisions are optional conversation tools, not startup cards or overlays.
+  const decisions=node('div','reality-chat-inline-decisions');
+  decisions.id='realityChatInlineDecisions';
+  decisions.setAttribute('role','group');
+  decisions.setAttribute('aria-label','Operational decisions');
+  const releaseDecision=node('button','simple-secondary','Check release qualification');
+  const reviewDecision=node('button','simple-secondary','Check review decision');
+  releaseDecision.type=reviewDecision.type='button';
+  releaseDecision.addEventListener('click',()=>{closePanel();window.dispatchEvent(new CustomEvent('reality:chat-release-requested',{detail:{check:true}}));});
+  reviewDecision.addEventListener('click',()=>{closePanel();window.dispatchEvent(new Event('reality:chat-review-requested'));});
+  decisions.append(releaseDecision,reviewDecision);
+  // Operational decisions belong in the notification/approval area, not the composer.
   composer.append(composerControls);
   composer.append(node('p','reality-chat-typing-note','Enter to send on desktop · Shift+Enter for a new line · No message grants installation permission.'));
 
@@ -258,7 +300,7 @@
   const closeInspector = node('button','reality-chat-panel-close','Close work panel');
   closeInspector.type='button';
   inspector.append(closeInspector);
-  inspector.append(heading('Live work & approvals', 'Source-backed status and decisions. No simulated progress.'));
+  inspector.append(heading('Notifications', 'Source-backed status and decisions. Review exact approvals and verified receipts here. No simulated progress.'));
   const tabs = node('div', 'reality-chat-inspector-nav');
   tabs.setAttribute('role', 'tablist');
   tabs.setAttribute('aria-label', 'Reality operational context');
@@ -320,6 +362,7 @@
     if(existing) panels.work.append(existing);
   }
   panels.approvals.append(get('realityChatApprovalInbox'));
+  panels.approvals.append(decisions);
   const proofLead = node('p','reality-chat-proof-note',
     'A passing test, provider observation or model statement is not a completed business job. Review only original-job evidence independently verified by Reality.');
   panels.proof.append(proofLead);
@@ -358,6 +401,7 @@
   }
   const decisionObserver=new MutationObserver(syncDecisionAction);
   for(const p of [panels.approvals,panels.work])decisionObserver.observe(p,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','disabled']});
+  mountLiveActivity();
   syncDecisionAction();
   // Home may open Chat to discuss a gap. Prefill an owner-editable question,
   // but NEVER submit it or grant work authority from a navigation link.
@@ -463,7 +507,7 @@
     }
   }
   historyToggle.addEventListener('click',()=>openPanel('history'));
-  inspectorToggle.addEventListener('click',()=>openPanel('work'));
+  inspectorToggle.addEventListener('click',()=>{selectTab('approvals');openPanel('work');});
   // A keyboard/viewport resize must not close a user-requested panel.
   closeSidebar.addEventListener('click',closePanel);
   closeInspector.addEventListener('click',closePanel);

@@ -105,13 +105,13 @@
     'Message delivery not verified';
    line.hidden=false;
    line.textContent=state.saved?
-    'Reality saved this message. Recover its reply using the saved message; do not send it again.':
+    'Your message is saved. Check for an existing answer; Reality will not restart it automatically.':
     'Reality could not verify delivery. Your draft is preserved.';
   }else if(state.complete&&!state.answer){
    title.textContent='Checking saved reply…';
    line.hidden=true;
   }else{
-   title.textContent='Reality is replying…';
+   title.textContent=state.activityLabel||'Reality is replying…';
    line.hidden=true;
   }
  }
@@ -269,6 +269,21 @@
     detail.result:{status:'CHAT_WORK_ENGINEERING_EFFECT_UNVERIFIED',
      execution_started:false};
   render();
+ });
+ // These labels describe server-observed request activity, not hidden reasoning.
+ const activityLabels=Object.freeze({
+  ORIGIN_PRESERVED:'Message received',
+  SCOPED_UNIVERSE_READ:'Reviewing available evidence…',
+  DRAFTING_RESPONSE:'Preparing your answer…',
+  CHECKING_RESPONSE_EVIDENCE:'Checking the evidence…',
+  RECORDING_RESPONSE_EVIDENCE:'Recording evidence…',
+  PRESERVING_RESPONSE:'Saving your answer…'
+ });
+ window.addEventListener('reality:chat-activity',event=>{
+  const d=event.detail||{},state=current;
+  if(!state||state.complete||state.answer||d.conversation_id!==state.conversationId||
+     d.request_id!==state.requestId||!Object.hasOwn(activityLabels,d.stage))return;
+  state.activityLabel=activityLabels[d.stage];render();
  });
  window.addEventListener('reality:chat-request-started',start);
  window.addEventListener('reality:chat-request-failed',event=>{

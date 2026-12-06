@@ -22,6 +22,14 @@ const safe=(status,detail={})=>Object.freeze({
 // Distinguish the isolated-runtime proof from a separately isolated
 // qualification of an exact canonical benchmark runtime. Never treat them
 // as interchangeable, and never permit child execution in the shared lane.
+export function validSourceAdmissionScope(s){
+ return s?.capability_key==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&s.original_work_id===null&&
+  ((!Object.hasOwn(s,'additional_source_authority')&&!Object.hasOwn(s,'additional_source_authority_minutes'))||
+   (s.additional_source_authority==='EXACT_SOURCE_ADMISSION_ONLY'&&s.additional_source_authority_minutes===480))&&
+  UUID.test(s.source_plan_id||'')&&SHA.test(s.source_head_sha||'')&&
+  HASH.test(s.source_proof_sha256||'')&&HASH.test(s.source_manifest_sha256||'')&&HASH.test(s.source_plan_digest_sha256||'')&&
+  /^https:\/\/github[.]com\/maloney2323\/Reality\/pull\/[1-9][0-9]*$/.test(s.source_ref||'');
+}
 export function qualifiedWorkerRuntime(candidate,env){
  if(candidate?.environment==='ISOLATED_PREVIEW')return candidate.isolated_database_independently_verified===true;
  if(candidate?.environment!=='CANONICAL_BENCHMARK_PREVIEW'||candidate.isolated_database_independently_verified!==false||
@@ -35,11 +43,16 @@ export function qualifiedWorkerRuntime(candidate,env){
   s.runtime_same_shift_verified===true&&s.independent_qualification_branch_verified===true&&s.independent_gateway_ci_verified===true&&
   s.child_execution_enabled===false&&s.parent_delivery_enabled===false&&s.production_changed===false&&
   HASH.test(s.provider_release_proof_sha256||'')&&HASH.test(s.independent_isolation_proof_sha256||'')&&
-  HASH.test(s.plan_fingerprint||'')&&HASH.test(s.continuity_head_sha256||'')&&HASH.test(s.qualifier_receipt_sha256||'')&&
+  HASH.test(s.plan_fingerprint||'')&&HASH.test(s.continuity_head_sha256||'')&&
   UUID.test(s.continuity_root_id||'')&&Number.isSafeInteger(s.continuity_revision)&&s.continuity_revision>0&&
   Number.isSafeInteger(s.cron_job_id)&&s.cron_job_id>0&&Number.isSafeInteger(s.gateway_ci_run_id)&&s.gateway_ci_run_id>0&&
-  /^work:[a-f0-9]{32}$/.test(s.original_work_id||'')&&/^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(s.source_ref||'')&&
-  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'].includes(s.capability_key)&&
+  (s.capability_key==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'?(validSourceAdmissionScope(s)&&s.independent_admission_ci_verified===true&&
+   Number.isSafeInteger(s.admission_ci_run_id)&&s.admission_ci_run_id>0&&s.admission_ci_run_id!==s.gateway_ci_run_id):(HASH.test(s.qualifier_receipt_sha256||'')&&/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')))&&/^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(s.source_ref||'')&&
+  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(s.capability_key)&&
+  (s.diagnostic_only!==true||(s.capability_key==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
+   UUID.test(s.diagnostic_incident_id||'')&&HASH.test(s.diagnostic_evidence_sha256||'')&&
+   s.independent_diagnostic_ci_verified===true&&Number.isSafeInteger(s.diagnostic_ci_run_id)&&
+   s.diagnostic_ci_run_id>0&&s.diagnostic_ci_run_id!==s.gateway_ci_run_id))&&
   (s.capability_key!=='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'||(
    /^dpl_[A-Za-z0-9_-]{8,75}$/.test(s.isolated_deployment_id||'')&&s.isolated_deployment_id!==s.target_deployment_id&&
    /^[-a-z0-9]+\.vercel\.app$/.test(s.isolated_transport_host||'')&&HASH.test(s.independent_transport_proof_sha256||'')&&
@@ -47,12 +60,24 @@ export function qualifiedWorkerRuntime(candidate,env){
    s.exact_runtime_database_contract_verified===true&&
    (!env||(s.isolated_deployment_id===env.REALITY_FINAL_LOOP_REVIEW_ISOLATED_DEPLOYMENT_ID&&s.isolated_transport_host===env.REALITY_FINAL_LOOP_REVIEW_ISOLATED_HOST))));
 }
+// Compare the JSON evidence returned across the database boundary by value,
+// without accepting missing fields, extra fields, coercions, or reordered arrays.
+function sameReleaseEvidence(left,right){
+ if(left===null||right===null||typeof left!=='object'||typeof right!=='object')
+  return left===right&&left!==undefined;
+ if(Array.isArray(left)||Array.isArray(right))
+  return Array.isArray(left)&&Array.isArray(right)&&left.length===right.length&&
+   left.every((value,index)=>Object.hasOwn(left,index)&&Object.hasOwn(right,index)&&sameReleaseEvidence(value,right[index]));
+ const keys=Object.keys(left);
+ return keys.length===Object.keys(right).length&&
+  keys.every(key=>Object.hasOwn(right,key)&&sameReleaseEvidence(left[key],right[key]));
+}
 export function matchesWorkerReleaseAuthority(candidate,authority){
  if(authority?.target_environment!==candidate?.environment)return false;
  if(candidate.environment==='ISOLATED_PREVIEW')return true;
  const s=candidate.runtime_scope,a=authority.runtime_scope;
  return candidate.environment==='CANONICAL_BENCHMARK_PREVIEW'&&!!s&&!!a&&
-  Object.keys(s).length===Object.keys(a).length&&Object.keys(s).every(k=>s[k]===a[k]);
+  !Array.isArray(s)&&!Array.isArray(a)&&sameReleaseEvidence(s,a);
 }
 
 // This is emitted from the *actual signed worker execution process*.
@@ -321,6 +346,34 @@ export async function deliverOnceApprovedSignedWorkerCapability({
   return base('SIGNED_CAPABILITY_DELIVERY_OLD_ALIAS_DRIFT_NO_WRITE',{
    provider_assignment_attempted:false
   });
+ // The existing one-use claim is durable before provider mutation. If the
+ // acknowledgement is lost, read the actual provider state immediately.
+ // An unchanged alias is NOT proof the timed-out write never executed;
+ // a target observation is NOT attribution, runtime health or settlement.
+ // Do not issue a second POST under any reconciliation outcome.
+ const reconcileUncertainAssignment=async(observed,readbackAlreadyAttempted=false)=>{
+  if(!readbackAlreadyAttempted){try{observed=await observeAlias(scheduledAlias)}catch{}}
+  const verified=observed?.provider==='VERCEL'&&
+   observed.independently_observed===true&&observed.preview_only===true&&
+   observed.project_verified===true&&SHA.test(observed.resolved_release_sha||'')&&
+   REF.test(observed.resolved_branch||'');
+  const targetDeployment=releaseCandidate.runtime_scope?.target_deployment_id;
+  const targetObserved=verified&&observed.resolved_release_sha===targetReleaseSha&&
+   observed.resolved_branch===targetReleaseRef&&
+   (!targetDeployment||observed.deployment_id===targetDeployment);
+  const previousObserved=verified&&observed.resolved_release_sha===oldAlias.resolved_release_sha&&
+   observed.resolved_branch===oldAlias.resolved_branch;
+  return Object.freeze({
+   claim_id:claim.claim_id,
+   modification_surface:'PREVIEW_RELEASE_ALIAS',
+   reversibility:'COMPENSATING_PROVIDER_WRITE_REQUIRED',
+   provider_readback:targetObserved?'TARGET_OBSERVED':
+    previousObserved?'PREVIOUS_OBSERVED':verified?'OTHER_OBSERVED':'UNVERIFIED',
+   external_effect_state:'INDETERMINATE',
+   reconciliation_required:true,replay_permitted:false,
+   runtime_health_verified:false,deficiency_resolved:false
+  });
+ };
  let attempt;
  try{
   attempt=await assignAlias({
@@ -333,7 +386,8 @@ export async function deliverOnceApprovedSignedWorkerCapability({
   // Never replay a potentially successful write. Independent GET only.
   return base('SIGNED_CAPABILITY_DELIVERY_PROVIDER_EFFECT_UNKNOWN_NO_REPLAY',{
    provider_assignment_attempted:true,
-   next_governed_action:'INDEPENDENTLY_READ_SCHEDULED_ALIAS_WITHOUT_RETRY'
+   provider_reconciliation:await reconcileUncertainAssignment(),
+   next_governed_action:'RECONCILE_EXACT_RELEASE_DELIVERY_WITHOUT_REPLAY'
   });
  }
  // Do not equate HTTP 200 or alias API ack with actual worker activation.
@@ -341,12 +395,16 @@ export async function deliverOnceApprovedSignedWorkerCapability({
   attempt.release_sha!==targetReleaseSha||
   attempt.claim_id!==claim.claim_id)
   return base('SIGNED_CAPABILITY_DELIVERY_PROVIDER_RESULT_UNVERIFIED_NO_REPLAY',{
-   provider_assignment_attempted:true
+   provider_assignment_attempted:true,
+   provider_reconciliation:await reconcileUncertainAssignment(),
+   next_governed_action:'RECONCILE_EXACT_RELEASE_DELIVERY_WITHOUT_REPLAY'
   });
  let after;
  try{after=await observeAlias(scheduledAlias)}
  catch{return base('SIGNED_CAPABILITY_DELIVERY_POSTWRITE_READ_UNAVAILABLE_NO_REPLAY',{
-  provider_assignment_attempted:true
+  provider_assignment_attempted:true,
+  provider_reconciliation:await reconcileUncertainAssignment(undefined,true),
+  next_governed_action:'RECONCILE_EXACT_RELEASE_DELIVERY_WITHOUT_REPLAY'
  })}
  if(after?.provider!=='VERCEL'||after.independently_observed!==true||
   after.preview_only!==true||after.project_verified!==true||
@@ -354,6 +412,7 @@ export async function deliverOnceApprovedSignedWorkerCapability({
   after.resolved_branch!==targetReleaseRef)
   return base('SIGNED_CAPABILITY_DELIVERY_PROVIDER_EFFECT_UNVERIFIED_NO_REPLAY',{
    provider_assignment_attempted:true,
+   provider_reconciliation:await reconcileUncertainAssignment(after,true),
    next_governed_action:'RECONCILE_PROVIDER_ALIAS_EFFECT_WITHOUT_REPLAY'
   });
  return base('SIGNED_CAPABILITY_DELIVERY_ALIAS_VERIFIED_AWAITING_WORKER_WAKE',{

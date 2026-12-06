@@ -1,0 +1,694 @@
+import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+const candidate=readFileSync(new URL('../sql/reality-governed-benchmark-activation-event-connection-v1.sql',import.meta.url),'utf8');
+const transport=candidate;
+const fixtures=`
+CREATE SCHEMA reality_internal; CREATE SCHEMA vault; CREATE SCHEMA net; CREATE SCHEMA auth; CREATE SCHEMA extensions; CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
+DO $fixture$BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon;END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated;END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role;END IF;END$fixture$;
+CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,state text,mode text,plan_fingerprint text,source_scope jsonb,benchmark_activation_delegation_history jsonb);
+CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,closed_at timestamptz,authorized_at timestamptz,planned_start_at timestamptz,planned_end_at timestamptz);
+CREATE TABLE reality_internal.governed_worker_release_approvals_v1(request_id uuid primary key,owner_id uuid,shift_id uuid,state text,expires_at timestamptz,approval_receipt_sha256 text,claim_id uuid,capability_key text,runtime_scope jsonb,release_sha text,release_ref text,scheduled_alias text,provider_release_proof_sha256 text,independent_isolation_proof_sha256 text,proposal_fingerprint text,provider_alias_observed_at timestamptz,prepared_at timestamptz DEFAULT clock_timestamp(),previous_release_sha text,previous_release_ref text,provider_alias_observed_deployment_id text,claimed_at timestamptz);
+CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(owner_id uuid,source_ref text,intake_family text,reconciliation_receipt_sha256 text,reconciliation_next_action text,reconciliation_snapshot jsonb,reconciliation_checked_at timestamptz);
+CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(owner_id uuid,shift_id uuid,incident_id uuid DEFAULT gen_random_uuid(),evidence_sha256 text,phase text DEFAULT 'DETECTED',kind text,evidence_key text,error_summary text,source_evidence jsonb,UNIQUE(owner_id,shift_id,kind,evidence_key));
+CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(worker_key text,lease_expires_at timestamptz,released_at timestamptz);
+INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES('preview-governed-employee-shift-worker',now()+interval '5 minutes',null);
+CREATE TABLE vault.decrypted_secrets(name text,decrypted_secret text);
+CREATE TABLE public.fixture_network_calls(url text,body jsonb);
+CREATE TABLE net._http_response(id bigint,status_code int,timed_out boolean,error_msg text,created timestamptz,content text);
+CREATE TABLE net.http_request_queue(id bigint);
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN activation_authority jsonb;
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN independent_ci_run_id bigint;
+CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid,owner_id uuid,shift_id uuid,release_claim_id uuid,running_release_sha text,running_release_ref text,operating_lane text,registered_capabilities text[],release_receipt_sha256 text,recorded_at timestamptz);
+CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,worker_stage text,started_at timestamptz,finished_at timestamptz,interrupted_evidence_failure_v1 jsonb);
+CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid,owner_id uuid,shift_id uuid,original_work_id text,source_ref text,continuity_head_sha256 text,continuity_revision bigint,state text,signal_kind text,source_receipt_sha256 text,governed_wake_worker_run_id uuid,release_continuation_claim_id uuid);
+CREATE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) RETURNS bigint LANGUAGE plpgsql AS $f$ BEGIN INSERT INTO public.fixture_network_calls VALUES(url,body); RETURN 122+(SELECT count(*) FROM public.fixture_network_calls);END $f$;
+CREATE FUNCTION public.fid(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $f$ SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid $f$;
+CREATE FUNCTION public.h(c text) RETURNS text LANGUAGE sql IMMUTABLE AS $f$ SELECT 'sha256:'||repeat(c,64) $f$;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $f$ SELECT public.fid(1) $f$;
+CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $f$ SELECT '{"role":"authenticated"}'::jsonb $f$;
+INSERT INTO vault.decrypted_secrets VALUES('reality_final_loop_release_operator_token_v1',repeat('a',64));
+INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(fid(2),fid(1),h('a'),null,now(),now()-interval '1 hour','infinity'::timestamptz);
+INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(fid(2),fid(1),'ACTIVE','UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',h('a'),'[{"source_ref":"https://github.com/example/repo/pull/1"}]','[]');
+INSERT INTO reality_internal.owner_continuity_qualification_routes_v1 VALUES(fid(1),'https://github.com/example/repo/pull/1','SIGNED_SHIFT_SOURCE',h('b'),'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',jsonb_build_object('shift_id',fid(2),'original_candidate_work_id','work:'||repeat('c',32)),now());
+INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(owner_id,shift_id,incident_id,evidence_sha256,phase) VALUES(fid(1),fid(2),fid(3),h('d'),'DETECTED');
+-- This fixture isolates the existing canonical grant reader; the production
+-- function independently checks the current source, artifact and raw anchor.
+CREATE FUNCTION reality_internal.benchmark_activation_grant_current_v1(p_owner uuid,p_shift uuid,p_scope jsonb)
+ RETURNS jsonb LANGUAGE sql AS $g$ SELECT benchmark_activation_delegation_history->-1 FROM reality_internal.governed_employee_completion_warrants_v1
+ WHERE owner_id=p_owner AND shift_id=p_shift AND state='ACTIVE' AND benchmark_activation_delegation_history->-1->>'state'='ACTIVE'
+ AND benchmark_activation_delegation_history->-1->>'source_ref'=p_scope->>'source_ref'
+ AND benchmark_activation_delegation_history->-1->>'original_work_id'=p_scope->>'original_work_id' $g$;
+CREATE FUNCTION reality_internal.read_final_loop_verified_investigation_v1(uuid,uuid,text,text,text,bigint)
+ RETURNS jsonb LANGUAGE sql AS $f$ SELECT NULL::jsonb $f$;
+CREATE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(uuid)
+ RETURNS jsonb LANGUAGE sql AS $f$ SELECT NULL::jsonb $f$;
+CREATE TABLE reality_internal.shift_continuity_independent_reviews_v1(incident_id uuid);
+GRANT USAGE ON SCHEMA reality_internal,net,extensions TO service_role;
+GRANT SELECT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+GRANT SELECT ON net._http_response,public.fixture_network_calls TO service_role;
+
+`;
+const checks=`
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,proposal_fingerprint)
+VALUES(fid(4),fid(1),fid(2),'PREPARED',now()+interval '30 minutes','REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+jsonb_build_object('diagnostic_only',true,'target_environment','CANONICAL_BENCHMARK_PREVIEW','runtime_database_project_ref','hvkfreoagbrphwghjajw','child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,'independent_diagnostic_ci_verified',true,'independent_gateway_ci_verified',true,'runtime_same_shift_verified',true,'independent_qualification_branch_verified',true,'owner_id',fid(1),'shift_id',fid(2),'release_sha',repeat('e',40),'release_ref','fix/example','scheduled_alias','reality-signed-worker-maloney2323-5310s-projects.vercel.app','capability_key','REQUALIFY_EXISTING_CONTINUITY_SOURCE','provider_release_proof_sha256',h('f'),'independent_isolation_proof_sha256',h('1'),'activation_artifact',jsonb_build_object('artifact_kind','GITHUB_CI_SOURCE_BUNDLE','artifact_sha256',h('2'),'release_sha',repeat('e',40),'run_id',123),'diagnostic_ci_run_id',123,'target_deployment_id','dpl_12345678','activation_controller_host','reality-candidate-maloney2323-5310s-projects.vercel.app','plan_fingerprint',h('a'),'source_ref','https://github.com/example/repo/pull/1','original_work_id','work:'||repeat('c',32),'qualifier_receipt_sha256',h('b'),'diagnostic_incident_id',fid(3),'diagnostic_evidence_sha256',h('d')),
+repeat('e',40),'fix/example','reality-signed-worker-maloney2323-5310s-projects.vercel.app',h('f'),h('1'),h('3'));
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET previous_release_sha=repeat('a',40),previous_release_ref='fix/example',
+ runtime_scope=runtime_scope||jsonb_build_object('rollback_previous_deployment_id','dpl_previous123') WHERE request_id=fid(4);
+DO $$BEGIN IF EXISTS(SELECT 1 FROM public.fixture_network_calls) THEN RAISE EXCEPTION 'UNAUTHORIZED_QUEUE'; END IF;END$$;
+-- Authenticated test consent is isolated to the ephemeral test database.
+DO $fixture$DECLARE g jsonb;BEGIN
+ g:=public.reality_owner_delegate_benchmark_activation_v1(fid(2),fid(4),h('3'),'AUTHORIZE_DIAGNOSTIC_BENCHMARK_ACTIVATION_UNTIL_WARRANT_COMPLETE');
+ IF g->>'status' IS DISTINCT FROM 'OWNER_BENCHMARK_ACTIVATION_DELEGATION_ACTIVE'
+ OR g->>'completion_condition' IS DISTINCT FROM 'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+ OR g->>'expires_at' IS DISTINCT FROM 'infinity'
+ OR g->'activation_dispatch' IS DISTINCT FROM 'null'::jsonb
+ THEN RAISE EXCEPTION 'COMPLETION_BOUND_GRANT_OR_DEFER_UNVERIFIED %',g;END IF;
+ IF EXISTS(SELECT 1 FROM public.fixture_network_calls) THEN RAISE EXCEPTION 'ACTIVATION_PREEMPTED_SIGNED_WORKER';END IF;
+ IF reality_internal.notify_qualified_benchmark_activation_v1(fid(4))->>'state' IS DISTINCT FROM 'EXISTING_SIGNED_WORKER_ACTIVE_DEFER_ACTIVATION' THEN RAISE EXCEPTION 'WORKER_LEASE_NOT_SHARED';END IF;
+END$fixture$;
+UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=now(),lease_expires_at=now();
+SELECT reality_internal.notify_qualified_benchmark_activation_v1(fid(4));
+DO $$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>1 OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE activation_dispatch->>'state'='QUEUED' AND state='PREPARED' AND claim_id IS NULL) THEN RAISE EXCEPTION 'QUALIFIED_EVENT_NOT_QUEUED_ONCE';END IF;END$$;
+UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
+DO $fixture$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>1 THEN RAISE EXCEPTION 'DUPLICATE_ACTIVATION_TRANSPORT';END IF;END$fixture$;
+-- Preserve the original qualified packet after an independently observed
+-- restart before authentication. No provider effect is certified.
+BEGIN;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||jsonb_build_object(
+ 'network_request_id',99997,'issued_at',floor(extract(epoch FROM pg_postmaster_start_time()-interval '8 minutes'))::bigint,
+ 'queued_at',pg_postmaster_start_time()-interval '8 minutes','claimed_at',pg_postmaster_start_time()-interval '8 minutes')
+ WHERE request_id=fid(4);
+DO $fixture$DECLARE old_marker jsonb; fresh jsonb; receipt jsonb; BEGIN
+ SELECT activation_dispatch INTO old_marker FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
+ -- An authenticated transport remains fenced.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=old_marker||jsonb_build_object('authenticated_at',pg_postmaster_start_time()-interval '7 minutes') WHERE request_id=fid(4);
+ IF reality_internal.notify_qualified_benchmark_activation_v1(fid(4))->>'state'='QUEUED' THEN RAISE EXCEPTION 'AUTHENTICATED_ACTIVATION_REPLAYED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=old_marker WHERE request_id=fid(4);
+ INSERT INTO net.http_request_queue VALUES(99997);
+ IF reality_internal.notify_qualified_benchmark_activation_v1(fid(4))->>'state'='QUEUED' THEN RAISE EXCEPTION 'PENDING_ACTIVATION_REPLAYED';END IF;
+ DELETE FROM net.http_request_queue WHERE id=99997;
+ fresh:=reality_internal.notify_qualified_benchmark_activation_v1(fid(4));
+ receipt:=fresh->'preauthentication_restart_history'->0->'restart_observation';
+ IF fresh->>'state' IS DISTINCT FROM 'QUEUED' OR fresh->>'network_request_id'='99997'
+ OR NOT coalesce(receipt @> '{"authentication_commit_observed_absent":true,"provider_outcome_verified":false,"replay_authorized":false,"execution_authorized":false}'::jsonb,false)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE evidence_sha256=receipt->>'receipt_sha256' AND source_evidence=receipt-'receipt_sha256')
+ OR (SELECT count(*) FROM public.fixture_network_calls)<>2
+ OR reality_internal.notify_qualified_benchmark_activation_v1(fid(4))->>'state'='QUEUED'
+ THEN RAISE EXCEPTION 'PREAUTH_ACTIVATION_RESTART_NOT_RECONCILED_EXACTLY_ONCE %',fresh;END IF;
+END$fixture$;
+ROLLBACK;
+
+-- A claimed activation interrupted before its terminal observation is not
+-- eligible for replay. Return it exactly once to the existing incident ledger,
+-- including the original Continuity identity, even if pg_net reused the ID.
+BEGIN;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET
+ state='CLAIMED_ONCE',claim_id=fid(41),approval_receipt_sha256=h('8'),
+ claimed_at=pg_postmaster_start_time()-interval '7 minutes',
+ expires_at=pg_postmaster_start_time()-interval '6 minutes',
+ runtime_scope=runtime_scope||jsonb_build_object('continuity_head_sha256',h('7'),'continuity_root_id',fid(42),'continuity_revision',22),
+ activation_dispatch=activation_dispatch||jsonb_build_object(
+ 'network_request_id',99996,'queued_at',pg_postmaster_start_time()-interval '8 minutes',
+ 'authenticated_at',pg_postmaster_start_time()-interval '8 minutes')
+ WHERE request_id=fid(4);
+INSERT INTO net._http_response VALUES(99996,200,false,null,clock_timestamp(),'{"status":"UNRELATED_RECYCLED_ID"}');
+DO $fixture$DECLARE receipt jsonb; BEGIN
+ IF reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>1
+ THEN RAISE EXCEPTION 'CLAIMED_ACTIVATION_GAP_NOT_RETURNED';END IF;
+ SELECT activation_dispatch->'claimed_activation_gap_observation' INTO receipt
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
+ IF NOT coalesce(receipt @> jsonb_build_object('claim_id',fid(41),'original_work_id','work:'||repeat('c',32),
+  'continuity_root_id',fid(42),'continuity_head_sha256',h('7'),'continuity_revision',22,
+  'next_governed_action','RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY','provider_outcome_verified',false,
+  'provider_nonexecution_verified',false,'replay_authorized',false,'execution_authorized',false,
+  'installation_authorized',false,'original_job_completed',false),false)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1
+  WHERE evidence_sha256=receipt->>'receipt_sha256' AND source_evidence=receipt-'receipt_sha256')
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4)
+  AND state='CLAIMED_ONCE' AND claim_id=fid(41) AND approval_receipt_sha256=h('8')
+  AND provider_alias_observed_at IS NULL AND activation_dispatch->>'state'='QUEUED')
+ OR reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>0
+ OR (SELECT count(*) FROM public.fixture_network_calls)<>1
+ THEN RAISE EXCEPTION 'CLAIMED_ACTIVATION_GAP_LINEAGE_OR_FENCE_FAILED %',receipt;END IF;
+END$fixture$;
+-- The already-consumed activation must be independently qualified from its
+-- exact continuity receipt, not reclassified as a pre-effect rejection.
+DO $fixture$DECLARE q jsonb; original_marker jsonb;BEGIN
+ SELECT activation_dispatch INTO original_marker FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(999))<>0
+ THEN RAISE EXCEPTION 'FOREIGN_CLAIMED_GAP_QUALIFIED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET
+  activation_dispatch=jsonb_set(activation_dispatch,'{claimed_activation_gap_observation,continuity_revision}','23'::jsonb)
+  WHERE request_id=fid(4);
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>0
+ THEN RAISE EXCEPTION 'MISMATCHED_CLAIMED_GAP_QUALIFIED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=original_marker WHERE request_id=fid(4);
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>1
+ THEN RAISE EXCEPTION 'CLAIMED_GAP_NOT_QUALIFIED';END IF;
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>0
+ THEN RAISE EXCEPTION 'CLAIMED_GAP_DUPLICATE_QUALIFICATION';END IF;
+ SELECT activation_dispatch->'recovery_qualification' INTO q FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
+ IF NOT coalesce(q @> jsonb_build_object('classification','CLAIMED_ACTIVATION_OUTCOME_UNKNOWN',
+  'status','QUALIFIED_INDEPENDENT_CONTROL_PLANE_INVESTIGATION','claim_id',fid(41),
+  'approval_receipt_sha256',h('8'),'continuity_root_id',fid(42),'continuity_head_sha256',h('7'),'continuity_revision',22,
+  'next_governed_action','RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY','historical_claim_preserved',true,
+  'provider_nonexecution_verified',false,'new_activation_authorized',false,'provider_effect_verified',false,
+  'replay_authorized',false,'execution_authorized',false,'installation_authorized',false,'original_job_completed',false),false)
+ OR q->>'source_evidence_sha256' IS DISTINCT FROM original_marker->'claimed_activation_gap_observation'->>'receipt_sha256'
+ OR NOT coalesce(q->>'receipt_sha256'='sha256:'||encode(sha256(convert_to((q-'receipt_sha256'-'qualified_at')::text,'UTF8')),'hex'),false)
+ OR reality_internal.benchmark_rejected_delivery_current_v1(fid(4))
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4)
+  AND state='CLAIMED_ONCE' AND claim_id=fid(41) AND approval_receipt_sha256=h('8') AND provider_alias_observed_at IS NULL
+  AND activation_dispatch-'recovery_qualification'=original_marker)
+ OR (SELECT count(*) FROM public.fixture_network_calls)<>1
+ THEN RAISE EXCEPTION 'CLAIMED_GAP_QUALIFICATION_OR_REPLAY_FENCE_FAILED %',q;END IF;
+END$fixture$;
+ROLLBACK;
+
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,proposal_fingerprint)
+SELECT fid(6),owner_id,shift_id,'PREPARED',expires_at,capability_key,
+ runtime_scope||jsonb_build_object('release_sha',repeat('b',40),'target_deployment_id','dpl_successor123',
+ 'activation_controller_host','reality-successor-maloney2323-5310s-projects.vercel.app',
+ 'activation_artifact',runtime_scope->'activation_artifact'||jsonb_build_object('release_sha',repeat('b',40))),
+ repeat('b',40),release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,h('4')
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
+DO $fixture$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>1 OR (SELECT activation_dispatch IS NOT NULL FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6)) THEN RAISE EXCEPTION 'UNRECONCILED_PRIOR_ACTIVATION_OVERTAKEN';END IF;END$fixture$;
+-- An independently observed, exact pre-authorization rejection must return
+-- to the existing continuity ledger exactly once, never replay or clear a fence.
+INSERT INTO net._http_response VALUES(123,403,false,null,clock_timestamp(),
+ '{"status":"GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED","production_changed":false,"original_job_completed":false,"owner_approval_granted_by_controller":false,"new_shift_started":false}');
+DO $fixture$BEGIN
+ IF reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>1 THEN RAISE EXCEPTION 'RETURN_NOT_OBSERVED';END IF;
+ IF reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>0 THEN RAISE EXCEPTION 'RETURN_DUPLICATED';END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE source_evidence->>'request_id'=fid(4)::text AND source_evidence->>'provider_http_status'='403' AND source_evidence->>'replay_authorized'='false') THEN RAISE EXCEPTION 'CONTINUITY_RETURN_MISSING';END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4) AND activation_dispatch->>'state'='QUEUED' AND activation_dispatch->'return_observation'->>'blocker_code'='GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED' AND claim_id IS NULL) THEN RAISE EXCEPTION 'RETURN_CHANGED_AUTHORITY_OR_FENCE';END IF;
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>1 THEN RAISE EXCEPTION 'RETURN_REPLAYED';END IF;
+END$fixture$;
+-- Qualification uses the same original/incident and stored evidence, before any
+-- worker lease exists; replay and provider effect remain fenced.
+DO $fixture$DECLARE q jsonb;BEGIN
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(999))<>0 THEN RAISE EXCEPTION 'FOREIGN_SHIFT_QUALIFIED';END IF;
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>1 THEN RAISE EXCEPTION 'EXACT_RETURN_NOT_QUALIFIED';END IF;
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>0 THEN RAISE EXCEPTION 'QUALIFICATION_DUPLICATED';END IF;
+ SELECT activation_dispatch->'recovery_qualification' INTO q FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
+ IF NOT coalesce(q @> '{"status":"QUALIFIED_INDEPENDENT_CONTROL_PLANE_INVESTIGATION","classification":"AUTHENTICATION_REJECTED","next_governed_action":"VERIFY_BOUND_PROVIDER_CREDENTIAL","source_credential_configured":true,"investigation_worker_required":false,"target_credential_binding_verified":false,"provider_effect_verified":false,"root_cause_verified":false,"replay_authorized":false,"execution_authorized":false,"production_changed":false}'::jsonb,false)
+ OR q->>'incident_id' IS NULL OR q->>'receipt_sha256'!~'^sha256:[a-f0-9]{64}$' THEN RAISE EXCEPTION 'QUALIFICATION_RECEIPT_UNVERIFIED %',q;END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4) AND (activation_dispatch->>'state'<>'QUEUED' OR claim_id IS NOT NULL OR provider_alias_observed_at IS NOT NULL)) THEN RAISE EXCEPTION 'FENCE_CHANGED_BY_DIAGNOSIS';END IF;
+END$fixture$;
+-- A fully authenticated recovery can fail at its next independent proof.
+-- The return must be consumed, retained and never replayed. A distinct fresh
+-- qualified preview can continue that same diagnostic obligation.
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=now()-interval '1 second',
+ activation_dispatch=activation_dispatch||jsonb_build_object('recovery_target',
+ jsonb_build_object('benchmark_only',true,'independent_ci_verified',true,'ready_preview_verified',true,
+ 'host','reality-firstrecovery-maloney2323-5310s-projects.vercel.app','deployment_id','dpl_firstrecovery123',
+ 'commit',repeat('c',40),'branch','fix/example','verified_at',clock_timestamp())) WHERE request_id=fid(4);
+DO $fixture$BEGIN
+ IF reality_internal.notify_qualified_benchmark_recovery_v1()<>1 THEN RAISE EXCEPTION 'FIRST_RECOVERY_NOT_DISPATCHED';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls WHERE url LIKE '%reality-firstrecovery-%';
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(4),h('3'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('c',40),'dpl_firstrecovery123');
+ IF q->>'status'<>'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED' THEN RAISE EXCEPTION 'FIRST_RECOVERY_AUTH_FAILED %',q;END IF;
+END$fixture$;
+RESET ROLE;
+INSERT INTO net._http_response VALUES(124,409,false,null,clock_timestamp(),
+ '{"status":"GOVERNED_RELEASE_INDEPENDENT_QUALIFICATION_BLOCKED","qualification_status":"EXISTING_GOVERNED_BROKER_READBACK_BLOCKED","release_switch_attempted":false,"owner_approval_granted_by_controller":false,"original_job_completed":false,"production_changed":false,"new_shift_started":false}');
+DO $fixture$BEGIN
+ IF reality_internal.notify_qualified_benchmark_recovery_v1()<>0 OR (SELECT count(*) FROM public.fixture_network_calls)<>2
+ THEN RAISE EXCEPTION 'FAILED_RECOVERY_REPLAYED';END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4)
+ AND activation_dispatch->'recovery_transport'->'return_observation'->>'status'='QUALIFICATION_REJECTED_BEFORE_RELEASE_EFFECT'
+ AND activation_dispatch->'recovery_transport'->'return_observation'->>'next_governed_action'='REQUALIFY_CORRECTED_EXISTING_PROVIDER_PATH')
+ THEN RAISE EXCEPTION 'NEXT_PROOF_FAILURE_NOT_RETURNED';END IF;
+END$fixture$;
+-- Only a qualified immutable preview can be selected to receive recovery.
+-- This pin is an isolated fixture of the separately verified deployment read.
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=now()-interval '1 second',
+ activation_dispatch=activation_dispatch||jsonb_build_object('recovery_target',
+ jsonb_build_object('benchmark_only',true,'independent_ci_verified',true,'ready_preview_verified',true,
+ 'host','reality-successor-maloney2323-5310s-projects.vercel.app','deployment_id','dpl_successor123',
+ 'commit',repeat('b',40),'branch','fix/example','verified_at',clock_timestamp())) WHERE request_id=fid(4);
+DO $fixture$BEGIN
+ IF reality_internal.notify_qualified_benchmark_recovery_v1()<>1 OR reality_internal.notify_qualified_benchmark_recovery_v1()<>0
+ THEN RAISE EXCEPTION 'RECOVERY_NOT_QUEUED_EXACTLY_ONCE';END IF;
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>3 THEN RAISE EXCEPTION 'RECOVERY_DELIVERY_MISSING';END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4) AND jsonb_array_length(activation_dispatch->'recovery_transport_history')=1 AND activation_dispatch->'recovery_transport_history'->0->'return_observation'->>'status'='QUALIFICATION_REJECTED_BEFORE_RELEASE_EFFECT') THEN RAISE EXCEPTION 'PRIOR_RETURN_NOT_PRESERVED';END IF;
+ IF (SELECT activation_dispatch->>'state' FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4))<>'QUEUED'
+ THEN RAISE EXCEPTION 'RECOVERY_CLEARED_FENCE_BEFORE_PROOF';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb; observed jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls WHERE body->>'intent'='RECOVER_REJECTED_DIAGNOSTIC_RELEASE' AND body->>'signature'<> (SELECT body->>'signature' FROM public.fixture_network_calls WHERE url LIKE '%reality-firstrecovery-%');
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(4),h('3'),b->>'intent',(b->>'issued_at')::bigint,repeat('0',64),repeat('b',40),'dpl_successor123');
+ IF q->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'FORGED_TRANSPORT_ACCEPTED';END IF;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(4),h('3'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('b',40),'dpl_other12345');
+ IF q->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'FOREIGN_DEPLOYMENT_ACCEPTED';END IF;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(4),h('3'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('b',40),'dpl_successor123');
+ IF q->>'status'<>'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED' OR q->>'execution_authorized'<>'false'
+ THEN RAISE EXCEPTION 'RECOVERY_TRANSPORT_NOT_AUTHENTICATED %',q;END IF;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(4),h('3'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('b',40),'dpl_successor123');
+ IF q->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'RECOVERY_TRANSPORT_REPLAY_ACCEPTED';END IF;
+ observed:=jsonb_build_object('provider','VERCEL','independently_observed',true,'project_verified',true,'preview_only',true,
+ 'alias','reality-signed-worker-maloney2323-5310s-projects.vercel.app','deployment_id','dpl_previous123',
+ 'resolved_release_sha',repeat('a',40),'resolved_branch','fix/example');
+ q:=public.reality_reconcile_rejected_benchmark_release_v1(fid(4),h('3'),observed||jsonb_build_object('deployment_id','dpl_other12345'),repeat('b',40),'dpl_successor123');
+ IF q->>'status'<>'REJECTED_RELEASE_RECONCILIATION_UNVERIFIED' THEN RAISE EXCEPTION 'WRONG_ALIAS_CLEARED_FENCE';END IF;
+ q:=public.reality_reconcile_rejected_benchmark_release_v1(fid(4),h('3'),observed,repeat('b',40),'dpl_successor123');
+ IF q->>'status'<>'PRE_EFFECT_REJECTION_INDEPENDENTLY_RECONCILED' OR q->>'old_request_replay_permitted'<>'false'
+ THEN RAISE EXCEPTION 'REJECTED_DELIVERY_NOT_RECONCILED %',q;END IF;
+END$fixture$;
+RESET ROLE;
+DO $fixture$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4) AND state='EXPIRED_UNAPPROVED'
+  AND activation_dispatch->>'state'='RECONCILED_PRE_EFFECT_REJECTION' AND claim_id IS NULL AND provider_alias_observed_at IS NULL)
+ THEN RAISE EXCEPTION 'OLD_PACKET_HISTORY_OR_AUTHORITY_CHANGED';END IF;
+END$fixture$;
+-- The existing event consumes the distinct fresh packet, never the rejected one.
+UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
+DO $fixture$BEGIN
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>4 OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6) AND activation_dispatch->>'state'='QUEUED')
+ THEN RAISE EXCEPTION 'DISTINCT_SUCCESSOR_NOT_QUEUED';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls WHERE body->>'request_id'=fid(6)::text;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('b',40),'dpl_successor123');
+ IF q->>'status'<>'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED' OR q->>'execution_authorized'<>'false'
+ THEN RAISE EXCEPTION 'SUCCESSOR_TRANSPORT_NOT_AUTHENTICATED %',q;END IF;
+END$fixture$;
+RESET ROLE;
+-- An unrelated provider failure remains uncertain and cannot release a fence.
+INSERT INTO net._http_response VALUES(126,503,false,null,clock_timestamp(),'upstream unavailable');
+DO $fixture$DECLARE q jsonb;BEGIN
+ IF reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>1 THEN RAISE EXCEPTION 'GENERAL_PROVIDER_RETURN_MISSING';END IF;
+ IF reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>1 THEN RAISE EXCEPTION 'GENERAL_PROVIDER_RECOVERY_MISSING';END IF;
+ SELECT activation_dispatch->'recovery_qualification' INTO q FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ IF NOT coalesce(q @> '{"classification":"PROVIDER_UNAVAILABLE","next_governed_action":"RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY","provider_effect_verified":false,"replay_authorized":false,"execution_authorized":false}'::jsonb,false)
+ THEN RAISE EXCEPTION 'GENERAL_PROVIDER_QUALIFICATION_INVALID %',q;END IF;
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>4 THEN RAISE EXCEPTION 'RECOVERY_TRIGGER_REPLAYED_PROVIDER';END IF;
+END$fixture$;
+-- A preparation request cannot be authenticated against an unclaimed or
+-- unrelated release, regardless of a valid-looking signature.
+SET ROLE service_role;
+DO $fixture$DECLARE q jsonb;BEGIN
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),'PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR',floor(extract(epoch FROM clock_timestamp()))::bigint,repeat('a',64),repeat('c',40),'dpl_successor456');
+ IF q->>'status' IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'UNCLAIMED_PREPARATION_AUTHENTICATED';END IF;
+END$fixture$;
+RESET ROLE;
+-- Isolate a completed diagnostic with the already-existing owner grant.
+-- The fixture adapters represent independent source readers, not invented live proof.
+BEGIN;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET state='CLAIMED_ONCE',claim_id=fid(7),
+ approval_receipt_sha256=h('5'),claimed_at=clock_timestamp()-interval '2 minutes',
+ provider_alias_observed_at=clock_timestamp()-interval '1 minute',
+ provider_alias_observed_deployment_id='dpl_successor123',
+ runtime_scope=runtime_scope||jsonb_build_object('continuity_head_sha256',h('6'),'continuity_revision',2)
+ WHERE request_id=fid(6);
+UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+ WHERE incident_id=fid(3);
+INSERT INTO vault.decrypted_secrets VALUES('reality_final_loop_release_preparation_preview_host_v1','reality-git-fix-example-maloney2323-5310s-projects.vercel.app');
+CREATE OR REPLACE FUNCTION reality_internal.read_final_loop_verified_investigation_v1(p_owner uuid,p_shift uuid,p_original text,p_source text,p_head text,p_rev bigint)
+ RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('evidence_kind','QUALIFIER_ARCHITECTURE_DIAGNOSTIC','incident_id',public.fid(3),
+  'review_predecessor_receipt_sha256',public.h('d'),'investigation_receipt_sha256',public.h('7'),'qualifier_receipt_sha256',public.h('b'))
+ WHERE p_owner=public.fid(1) AND p_shift=public.fid(2) AND p_original='work:'||repeat('c',32)
+  AND p_source='https://github.com/example/repo/pull/1' AND p_head=public.h('6') AND p_rev=2
+  AND EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE incident_id=public.fid(3) AND phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF')
+ $f$;
+CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(p_shift uuid)
+ RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',public.fid(1),'shift_id',public.fid(2),
+  'original_work_id','work:'||repeat('c',32),'source_ref','https://github.com/example/repo/pull/1',
+  'diagnostic_incident_id',public.fid(3),'diagnostic_evidence_sha256',public.h('d'),'qualifier_receipt_sha256',public.h('b'),
+  'continuity_head_sha256',public.h('6'),'continuity_revision',2,'diagnostic_only',true,'read_only',true,
+  'execution_authorized',false,'installation_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false)
+ WHERE p_shift=public.fid(2) $f$;
+DO $fixture$DECLARE q bigint;BEGIN
+ q:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6));
+ IF q IS NULL OR (SELECT count(*) FROM public.fixture_network_calls)<>5
+  OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN RAISE EXCEPTION 'EXACT_REVIEW_PREPARATION_NOT_QUEUED_ONCE';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls WHERE body->>'intent'='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR';
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('c',40),'dpl_review123');
+ IF NOT coalesce(q @> '{"status":"EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED","preparation_only":true,"execution_authorized":false,"production_changed":false}'::jsonb,false)
+ OR q->>'investigation_receipt_sha256'<>h('7') THEN RAISE EXCEPTION 'REVIEW_PREPARATION_AUTHENTICATION_UNVERIFIED %',q;END IF;
+ IF public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('c',40),'dpl_review123')->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'REVIEW_PREPARATION_REPLAY_ACCEPTED';END IF;
+ IF public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),'SWITCH_EXACT_APPROVED_RELEASE',(b->>'issued_at')::bigint,b->>'signature',repeat('c',40),'dpl_review123')->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'PREPARATION_ESCALATED_TO_ACTIVATION';END IF;
+END$fixture$;
+RESET ROLE;
+-- Isolated restart observation: use the real postmaster epoch and an older
+-- authenticated marker. Stub only the independently qualified reader, not
+-- the notifier, signature authentication or insertion fence under test.
+SAVEPOINT restart_preparation_fixture;
+CREATE OR REPLACE FUNCTION reality_internal.read_benchmark_diagnostic_review_preparation_v1(p_request_id uuid)
+RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',
+  'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+  'continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256','continuity_revision',a.runtime_scope->'continuity_revision',
+  'diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',public.h('9'),
+  'investigation_receipt_sha256',public.h('7'),'grant_receipt_sha256',w.benchmark_activation_delegation_history->-1->>'grant_receipt_sha256')
+ FROM reality_internal.governed_worker_release_approvals_v1 a
+ JOIN reality_internal.governed_employee_completion_warrants_v1 w ON w.owner_id=a.owner_id AND w.shift_id=a.shift_id
+ WHERE a.request_id=p_request_id AND a.request_id=public.fid(6)
+$f$;
+UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET activation_dispatch=jsonb_set(activation_dispatch,'{review_preparation}',
+  (activation_dispatch->'review_preparation')||jsonb_build_object(
+   'network_request_id',99999,'issued_at',floor(extract(epoch FROM pg_postmaster_start_time()-interval '11 minutes'))::bigint,
+   'queued_at',pg_postmaster_start_time()-interval '11 minutes','authenticated_at',pg_postmaster_start_time()-interval '10 minutes',
+   'diagnostic_review_receipt_sha256',h('9')))
+ WHERE request_id=fid(6);
+DO $fixture$DECLARE marker jsonb; before_count bigint; q bigint;BEGIN
+ SELECT count(*) INTO before_count FROM public.fixture_network_calls;
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN
+  RAISE EXCEPTION 'RESTART_OBSERVATION_PREMATURELY_DISPATCHED';END IF;
+ SELECT activation_dispatch->'review_preparation' INTO marker FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ IF marker->'restart_gap_observation'->>'status' IS DISTINCT FROM 'INTERRUPTED_IN_FLIGHT_OUTCOME_UNKNOWN'
+ OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count THEN RAISE EXCEPTION 'RESTART_OBSERVATION_MISSING';END IF;
+ -- Tampered receipt must fail closed, then restore exact immutable preimage.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_set(activation_dispatch,'{review_preparation,restart_gap_observation,receipt_sha256}',to_jsonb(h('0'))) WHERE request_id=fid(6);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN RAISE EXCEPTION 'TAMPERED_RESTART_RECEIPT_ACCEPTED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_set(activation_dispatch,'{review_preparation}',marker) WHERE request_id=fid(6);
+ -- Late old controller cannot insert a packet after the receipt is observed.
+ BEGIN
+  INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,previous_release_sha,previous_release_ref)
+  SELECT fid(97),owner_id,shift_id,'PREPARED',clock_timestamp()+interval '10 minutes',capability_key,
+   runtime_scope||jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',h('9'),'target_deployment_id','dpl_review123'),
+   repeat('c',40),release_ref,scheduled_alias,release_sha,release_ref FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+  RAISE EXCEPTION 'STALE_RESTART_TARGET_ACCEPTED';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'DIAGNOSTIC_RESTART_PREPARATION_FRONTIER_FENCE' THEN RAISE;END IF;END;
+ q:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6));
+ IF q IS NULL OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
+ OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6)
+  AND activation_dispatch->'review_preparation'->>'restart_reconciliation_receipt_sha256'=marker->'restart_gap_observation'->>'receipt_sha256'
+  AND activation_dispatch->'review_preparation_history'->0->'return_observation' @> '{"status":"FRESH_PREPARATION_ONLY_FENCED","provider_outcome_verified":false,"replay_authorized":false,"execution_authorized":false}'::jsonb)
+ THEN RAISE EXCEPTION 'RESTART_RECEIPT_NOT_CONSUMED_EXACTLY_ONCE';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('f',40),'dpl_restart123');
+ IF q->>'status' IS DISTINCT FROM 'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED' OR q->>'diagnostic_review_receipt_sha256' IS DISTINCT FROM h('9')
+ THEN RAISE EXCEPTION 'FRESH_RESTART_TRANSPORT_NOT_AUTHENTICATED %',q;END IF;
+END$fixture$;
+RESET ROLE;
+SAVEPOINT first_restart_successor;
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,previous_release_sha,previous_release_ref)
+ SELECT fid(98),owner_id,shift_id,'PREPARED',clock_timestamp()+interval '10 minutes',capability_key,
+ runtime_scope||jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',h('9'),'target_deployment_id','dpl_restart123'),
+ repeat('f',40),release_ref,scheduled_alias,release_sha,release_ref FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+DO $fixture$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(98) AND state='PREPARED') THEN RAISE EXCEPTION 'FENCED_RESTART_SUCCESSOR_NOT_PREPARED';END IF;
+END$fixture$;
+ROLLBACK TO SAVEPOINT first_restart_successor;
+-- Independently observed second restart: preserve the consumed first
+-- receipt, reject every historical authenticated target, allow exactly one
+-- distinct preparation within the existing two-entry history bound.
+UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET activation_dispatch=jsonb_set(activation_dispatch,'{review_preparation}',
+  (activation_dispatch->'review_preparation')||jsonb_build_object(
+   'network_request_id',99998,'issued_at',floor(extract(epoch FROM pg_postmaster_start_time()-interval '8 minutes'))::bigint,
+   'queued_at',pg_postmaster_start_time()-interval '8 minutes','authenticated_at',pg_postmaster_start_time()-interval '7 minutes'))
+ WHERE request_id=fid(6);
+DO $fixture$DECLARE before_count bigint; marker jsonb; prior_hash text; q bigint;BEGIN
+ SELECT count(*) INTO before_count FROM public.fixture_network_calls;
+ SELECT activation_dispatch->'review_preparation'->>'restart_reconciliation_receipt_sha256' INTO prior_hash
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN RAISE EXCEPTION 'SECOND_RESTART_PREMATURE_DISPATCH';END IF;
+ SELECT activation_dispatch->'review_preparation' INTO marker FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ IF marker->'restart_gap_observation'->>'receipt_sha256' IS NULL OR marker->'restart_gap_observation'->>'receipt_sha256'=prior_hash
+ THEN RAISE EXCEPTION 'DISTINCT_SECOND_RESTART_RECEIPT_MISSING';END IF;
+ q:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6));
+ IF q IS NULL OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
+ OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6)
+  AND jsonb_array_length(activation_dispatch->'review_preparation_history')=2
+  AND activation_dispatch->'review_preparation_history'->0->'restart_gap_observation'->>'receipt_sha256'=prior_hash
+  AND activation_dispatch->'review_preparation'->>'restart_reconciliation_receipt_sha256'=marker->'restart_gap_observation'->>'receipt_sha256')
+ THEN RAISE EXCEPTION 'SECOND_RESTART_NOT_CONSUMED_EXACTLY_ONCE';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('f',40),'dpl_restart123');
+ IF q->>'status' IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'PRIOR_RESTART_TARGET_REACCEPTED';END IF;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('e',40),'dpl_restart456');
+ IF q->>'status' IS DISTINCT FROM 'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED' THEN RAISE EXCEPTION 'SECOND_DISTINCT_RESTART_TARGET_NOT_AUTHENTICATED %',q;END IF;
+END$fixture$;
+RESET ROLE;
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,previous_release_sha,previous_release_ref)
+ SELECT fid(99),owner_id,shift_id,'PREPARED',clock_timestamp()+interval '10 minutes',capability_key,
+ runtime_scope||jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',h('9'),'target_deployment_id','dpl_restart456'),
+ repeat('e',40),release_ref,scheduled_alias,release_sha,release_ref FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+DO $fixture$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(99) AND state='PREPARED') THEN RAISE EXCEPTION 'SECOND_RESTART_SUCCESSOR_NOT_PREPARED';END IF;
+END$fixture$;
+ROLLBACK TO SAVEPOINT restart_preparation_fixture;
+-- A consumed activation is not a consumed preparation-only successor.
+-- Exercise the actual recovery qualifier, frozen review reader, signed
+-- preparation transport, and insertion fence in the same original shift.
+SAVEPOINT claimed_activation_successor_fixture;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET
+ runtime_scope=runtime_scope||jsonb_build_object('diagnostic_review_continuation_v1',true,'continuity_root_id',fid(42)),
+ provider_alias_observed_at=pg_postmaster_start_time()-interval '12 minutes',
+ activation_dispatch=jsonb_set(activation_dispatch,'{review_preparation}',(activation_dispatch->'review_preparation')||
+  jsonb_build_object('diagnostic_review_receipt_sha256',h('9'),'restart_gap_observation',jsonb_build_object('receipt_sha256',h('0'))))
+ WHERE request_id=fid(6);
+CREATE FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(p_shift uuid,p_original text,p_filter text)
+ RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('status','EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED','review_receipt_sha256',public.h('9'),
+  'investigation_receipt_sha256',public.h('7'),'grant_receipt_sha256',benchmark_activation_delegation_history->-1->>'grant_receipt_sha256')
+ FROM reality_internal.governed_employee_completion_warrants_v1 WHERE shift_id=p_shift AND p_original='work:'||repeat('c',32) $f$;
+CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(p_shift uuid)
+ RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',public.fid(1),'shift_id',public.fid(2),
+  'original_work_id','work:'||repeat('c',32),'source_ref','https://github.com/example/repo/pull/1',
+  'diagnostic_incident_id',public.fid(3),'diagnostic_evidence_sha256',public.h('d'),'qualifier_receipt_sha256',public.h('b'),
+  'continuity_root_id',public.fid(42),'continuity_head_sha256',public.h('6'),'continuity_revision',2,
+  'diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',public.h('9'),
+  'diagnostic_only',true,'read_only',true,'execution_authorized',false,'installation_authorized',false,'replay_authorized',false,
+  'original_job_completed',false,'production_changed',false) WHERE p_shift=public.fid(2) $f$;
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,previous_release_sha,previous_release_ref,claim_id,approval_receipt_sha256,claimed_at,proposal_fingerprint,activation_dispatch)
+ SELECT fid(95),owner_id,shift_id,'CLAIMED_ONCE',pg_postmaster_start_time()-interval '7 minutes',capability_key,
+ runtime_scope||jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',h('9'),
+  'target_deployment_id','dpl_oldclaimed123','rollback_previous_deployment_id',runtime_scope->>'target_deployment_id'),
+ repeat('9',40),release_ref,scheduled_alias,release_sha,release_ref,fid(96),h('8'),pg_postmaster_start_time()-interval '8 minutes',h('3'),
+ jsonb_build_object('state','QUEUED','request_id',fid(95),'proposal_fingerprint',h('3'),'release_sha',repeat('9',40),
+ 'network_request_id',99994,'authenticated_at',pg_postmaster_start_time()-interval '9 minutes')
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+DO $fixture$DECLARE q jsonb; d jsonb; before_count bigint; marker jsonb;BEGIN
+ SELECT count(*) INTO before_count FROM public.fixture_network_calls;
+ IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN RAISE EXCEPTION 'UNQUALIFIED_INTERRUPTION_PREPARATION_ALLOWED';END IF;
+ IF reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>1 OR reality_internal.qualify_operational_activation_recovery_v1(fid(2))<>1 THEN RAISE EXCEPTION 'EXACT_ACTIVATION_GAP_NOT_QUALIFIED';END IF;
+ SELECT activation_dispatch->'recovery_qualification' INTO q FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(95);
+ d:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(fid(6));
+ IF d->>'claimed_activation_recovery_receipt_sha256' IS DISTINCT FROM q->>'receipt_sha256' OR d->>'interrupted_activation_request_id' IS DISTINCT FROM fid(95)::text THEN RAISE EXCEPTION 'QUALIFIED_ACTIVATION_GAP_NOT_BOUND_TO_PREPARATION %',d;END IF;
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NULL THEN RAISE EXCEPTION 'FRESH_ACTIVATION_SUCCESSOR_NOT_QUEUED';END IF;
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN RAISE EXCEPTION 'FRESH_ACTIVATION_SUCCESSOR_REQUEUED';END IF;
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1 THEN RAISE EXCEPTION 'FRESH_ACTIVATION_SUCCESSOR_NETWORK_COUNT_MISMATCH: before %, after %',before_count,(SELECT count(*) FROM public.fixture_network_calls);END IF;
+ SELECT activation_dispatch->'claimed_activation_successor_preparation' INTO marker FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ IF NOT coalesce(marker @> jsonb_build_object('preparation_only',true,'replay_authorized',false,'execution_authorized',false,'claimed_activation_recovery_receipt_sha256',q->>'receipt_sha256'),false) THEN RAISE EXCEPTION 'PREPARATION_RECEIPT_LOST_AUTHORITY_FENCE';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('9',40),'dpl_oldclaimed123');
+ IF q->>'status' IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'CONSUMED_ACTIVATION_TARGET_REACCEPTED';END IF;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('8',40),'dpl_freshclaimed123');
+ IF q->>'status' IS DISTINCT FROM 'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED' OR q->>'investigation_receipt_sha256' IS DISTINCT FROM h('7') OR q->>'preparation_only' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'DISTINCT_CLAIMED_GAP_PREPARATION_AUTH_FAILED %',q;END IF;
+END$fixture$;
+RESET ROLE;
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,previous_release_sha,previous_release_ref)
+ SELECT fid(94),owner_id,shift_id,'PREPARED',clock_timestamp()+interval '10 minutes',capability_key,
+ runtime_scope||jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',h('9'),'target_deployment_id','dpl_freshclaimed123'),
+ repeat('8',40),release_ref,scheduled_alias,release_sha,release_ref FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+DO $fixture$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(94) AND state='PREPARED' AND claim_id IS NULL AND activation_dispatch IS NULL)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(95) AND state='CLAIMED_ONCE' AND claim_id=fid(96) AND provider_alias_observed_at IS NULL)
+ THEN RAISE EXCEPTION 'PREPARATION_BYPASSED_EXISTING_ACTIVATION_FENCE';END IF;
+END$fixture$;
+ROLLBACK TO SAVEPOINT claimed_activation_successor_fixture;
+-- A fresh interruption on the same original prepares a separate successor.
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||'{"diagnostic_test_preparation_v1":true}'::jsonb WHERE request_id=fid(6);
+DO $fixture$DECLARE detail jsonb; receipt jsonb; src jsonb;BEGIN
+ detail:=jsonb_build_object('run_id',fid(70),'release_claim_id',fid(7),'release_receipt_sha256',h('8'));
+ receipt:=detail||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(detail::text,'UTF8')),'hex'));
+ src:=jsonb_build_object('blocker_code','LEASE_EXPIRED_UNSETTLED','original_work_id','work:'||repeat('c',32),'source_ref','https://github.com/example/repo/pull/1',
+ 'interrupted_operation_receipt',receipt,'investigation_only',true,'worker_outcome','OUTCOME_UNKNOWN','provider_outcome_verified',false,'provider_nonexecution_verified',false,
+ 'replay_authorized',false,'execution_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,worker_stage,started_at,finished_at,interrupted_evidence_failure_v1)
+ VALUES(fid(70),'FAILED','SHIFT_DB_BOUNDARY',now()-interval '10 minutes',now(),receipt);
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id,owner_id,shift_id,release_claim_id,running_release_sha,release_receipt_sha256)
+ SELECT fid(70),owner_id,shift_id,claim_id,release_sha,h('8') FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(owner_id,shift_id,incident_id,evidence_sha256,phase,kind,evidence_key,source_evidence)
+ VALUES(fid(1),fid(2),fid(71),'sha256:'||encode(sha256(convert_to(src::text,'UTF8')),'hex'),'DETECTED','SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED','fixture-interruption',src);
+END$fixture$;
+CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(p_shift uuid)
+ RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',i.owner_id,'shift_id',i.shift_id,
+  'original_work_id','work:'||repeat('c',32),'source_ref','https://github.com/example/repo/pull/1',
+  'diagnostic_incident_id',i.incident_id,'diagnostic_evidence_sha256',i.evidence_sha256,'qualifier_receipt_sha256',public.h('b'),
+  'continuity_head_sha256',public.h('6'),'continuity_revision',2,'diagnostic_only',true,'read_only',true,
+  'execution_authorized',false,'installation_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false)
+ FROM reality_internal.owner_shift_continuity_incidents_v1 i WHERE i.incident_id=public.fid(71) AND i.shift_id=p_shift $f$;
+DO $fixture$DECLARE d jsonb; q bigint;BEGIN
+ d:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(fid(6));
+ IF d->>'preparation_kind' IS DISTINCT FROM 'INTERRUPTED_DIAGNOSTIC_SUCCESSOR' OR d ? 'investigation_receipt_sha256' THEN RAISE EXCEPTION 'INTERRUPTED_PREPARATION_NOT_QUALIFIED %',d;END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='STARTED' WHERE run_id=fid(70);
+ IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN RAISE EXCEPTION 'NONTERMINAL_INTERRUPTION_ACCEPTED';END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='FAILED' WHERE run_id=fid(70);
+ q:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6));
+ IF q IS NULL OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL THEN RAISE EXCEPTION 'INTERRUPTION_PREPARATION_NOT_QUEUED_ONCE';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('d',40),'dpl_interrupt123');
+ IF NOT coalesce(q @> '{"status":"EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED","preparation_kind":"INTERRUPTED_DIAGNOSTIC_SUCCESSOR","preparation_only":true,"execution_authorized":false}'::jsonb,false)
+  OR q->>'diagnostic_incident_id' IS DISTINCT FROM fid(71)::text OR q ? 'investigation_receipt_sha256' THEN RAISE EXCEPTION 'INTERRUPTION_PREPARATION_AUTH_UNVERIFIED %',q;END IF;
+ IF public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('d',40),'dpl_interrupt123')->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'INTERRUPTION_PREPARATION_REPLAY_ACCEPTED';END IF;
+END$fixture$;
+RESET ROLE;
+-- Preserve the historical proof reader contract; this isolated fixture tests
+-- the actual present-eligibility chain from an independently verified anchor.
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN IF NOT EXISTS independent_ci_run_id bigint;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET independent_ci_run_id=123,
+ runtime_scope=runtime_scope||jsonb_build_object('continuity_root_id',fid(72)),
+ prepared_at=clock_timestamp()-interval '3 minutes' WHERE request_id=fid(6);
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,approval_receipt_sha256,claim_id,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,proposal_fingerprint,prepared_at,previous_release_sha,previous_release_ref,provider_alias_observed_deployment_id,claimed_at,provider_alias_observed_at,independent_ci_run_id)
+ SELECT fid(80),owner_id,shift_id,'CLAIMED_ONCE',clock_timestamp()-interval '10 minutes',h('9'),fid(81),capability_key,runtime_scope,
+ repeat('9',40),release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,h('9'),
+ clock_timestamp()-interval '20 minutes',previous_release_sha,previous_release_ref,NULL,clock_timestamp()-interval '19 minutes',NULL,123
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,approval_receipt_sha256,claim_id,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,proposal_fingerprint,prepared_at,previous_release_sha,previous_release_ref,provider_alias_observed_deployment_id,claimed_at,provider_alias_observed_at,independent_ci_run_id)
+ SELECT fid(82),a.owner_id,a.shift_id,'CLAIMED_ONCE',clock_timestamp()+interval '10 minutes',h('9'),fid(83),a.capability_key,
+ a.runtime_scope||jsonb_build_object('release_sha',repeat('d',40),'target_deployment_id','dpl_interrupt123','rollback_previous_deployment_id','dpl_successor123','diagnostic_incident_id',i.incident_id,'diagnostic_evidence_sha256',i.evidence_sha256),
+ repeat('d',40),a.release_ref,a.scheduled_alias,a.provider_release_proof_sha256,a.independent_isolation_proof_sha256,h('8'),
+ clock_timestamp(),a.release_sha,a.release_ref,'dpl_interrupt123',clock_timestamp(),clock_timestamp(),123
+ FROM reality_internal.governed_worker_release_approvals_v1 a CROSS JOIN reality_internal.owner_shift_continuity_incidents_v1 i
+ WHERE a.request_id=fid(6) AND i.incident_id=fid(71);
+DO $fixture$DECLARE proof jsonb;BEGIN
+ SELECT jsonb_build_object('schema','reality-diagnostic-operational-supersession-v1','status','HISTORICAL_OUTCOME_UNKNOWN_CURRENT_RELEASE_CHAIN_VERIFIED',
+  'prior_request_id',a.request_id,'prior_claim_id',a.claim_id,'prior_release_sha',a.release_sha,'owner_id',a.owner_id,'shift_id',a.shift_id,
+  'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref','diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256',
+  'current_release_sha',repeat('b',40),'current_deployment','dpl_successor123','release_lineage',jsonb_build_array(jsonb_build_object('request_id',fid(6))),
+  'historical_outcome_verified',false,'prior_effect_absence_verified',false,'historical_record_preserved',true,'replay_authorized',false,
+  'new_authority_granted',false,'execution_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false)
+ INTO proof FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=fid(80);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_build_object('operational_supersession',
+ proof||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(proof::text,'UTF8')),'hex'))) WHERE request_id=fid(80);
+END$fixture$;
+CREATE OR REPLACE FUNCTION reality_internal.read_diagnostic_activation_supersession_v1(p_prior_request_id uuid,p_expected_current_sha text DEFAULT NULL,p_expected_current_deployment text DEFAULT NULL)
+ RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT activation_dispatch->'operational_supersession' FROM reality_internal.governed_worker_release_approvals_v1
+ WHERE request_id=p_prior_request_id AND request_id=public.fid(80) AND p_expected_current_sha=repeat('b',40) AND p_expected_current_deployment='dpl_successor123'
+ $f$;
+DO $fixture$DECLARE q jsonb; marker jsonb;BEGIN
+ q:=reality_internal.read_diagnostic_activation_present_eligibility_v1(fid(80),repeat('d',40),'dpl_interrupt123');
+ IF NOT coalesce(q @> jsonb_build_object('status','PAST_PROOF_PRESENT_ACTIVATION_VERIFIED','current_request_id',fid(82),
+ 'historical_outcome_verified',false,'worker_completion_verified_by_this_receipt',false,'replay_authorized',false,'execution_authorized',false),false)
+ THEN RAISE EXCEPTION 'INTERRUPTION_PRESENT_ELIGIBILITY_NOT_CONNECTED %',q;END IF;
+ SELECT activation_dispatch->'interruption_preparation' INTO marker FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_set(activation_dispatch,'{interruption_preparation}',marker-'authenticated_at') WHERE request_id=fid(6);
+ IF reality_internal.read_diagnostic_activation_present_eligibility_v1(fid(80),repeat('d',40),'dpl_interrupt123') IS NOT NULL THEN RAISE EXCEPTION 'UNAUTHENTICATED_RELEASE_CHAIN_ACCEPTED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_set(activation_dispatch,'{interruption_preparation}',marker) WHERE request_id=fid(6);
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='STARTED' WHERE run_id=fid(70);
+ IF reality_internal.read_diagnostic_activation_present_eligibility_v1(fid(80),repeat('d',40),'dpl_interrupt123') IS NOT NULL THEN RAISE EXCEPTION 'NONTERMINAL_RELEASE_CHAIN_ACCEPTED';END IF;
+END$fixture$;
+-- The canonical proof reader is exercised in the separate diagnostic fixture.
+-- Here verify that its exact digest traverses the real one-use preparation
+-- transport, not the success-review path or alias-switch authority.
+CREATE FUNCTION reality_internal.read_failed_qualifier_diagnostic_retry_v1(p_release_claim uuid)
+ RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT jsonb_build_object('receipt_sha256',public.h('5'),'remaining_investigation_attempts',2,
+ 'diagnostic_incident_id',a.runtime_scope->>'diagnostic_incident_id','diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256',
+ 'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+ 'continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256','continuity_revision',a.runtime_scope->'continuity_revision',
+ 'last_investigation_failure',jsonb_build_object('failed_at',a.prepared_at),
+ 'diagnostic_only',true,'execution_authorized',false,'replay_authorized',false,'new_attempt_authorized',false,'production_changed',false)
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.claim_id=p_release_claim AND p_release_claim=public.fid(83)
+$f$;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope-'diagnostic_test_preparation_v1'-'diagnostic_review_receipt_sha256'
+ WHERE request_id=fid(82);
+DO $fixture$DECLARE d jsonb; q bigint;BEGIN
+ d:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(fid(82));
+ IF d->>'preparation_kind' IS DISTINCT FROM 'FAILED_DIAGNOSTIC_INVESTIGATION_RETRY'
+ OR d->>'retry_receipt_sha256' IS DISTINCT FROM h('5') OR d ? 'investigation_receipt_sha256'
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_PREPARATION_NOT_QUALIFIED %',d;END IF;
+ q:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(82));
+ IF q IS NULL OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(82)) IS NOT NULL
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_PREPARATION_NOT_ONCE';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(82),h('8'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('f',40),'dpl_retry123');
+ IF NOT coalesce(q @> '{"status":"EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED","preparation_kind":"FAILED_DIAGNOSTIC_INVESTIGATION_RETRY","preparation_only":true,"execution_authorized":false,"production_changed":false}'::jsonb,false)
+ OR q->>'retry_receipt_sha256' IS DISTINCT FROM h('5') OR q->>'diagnostic_incident_id' IS DISTINCT FROM fid(71)::text
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_AUTHENTICATION_NOT_BOUND %',q;END IF;
+ IF public.reality_authenticate_benchmark_release_transport_v1(fid(82),h('8'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('f',40),'dpl_retry123')->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_PREPARATION_REPLAY';END IF;
+END$fixture$;
+RESET ROLE;
+-- A controller that authenticated the request but refused before preparation
+-- cannot consume the standing diagnostic grant indefinitely. Preserve the
+-- response and issue a new one-use transport; reject the same candidate.
+DO $fixture$DECLARE marker jsonb; q bigint;BEGIN
+ SELECT activation_dispatch->'diagnostic_retry_preparation' INTO marker
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(82);
+ marker:=marker||jsonb_build_object('queued_at',clock_timestamp()-interval '6 minutes');
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_set(activation_dispatch,'{diagnostic_retry_preparation}',marker) WHERE request_id=fid(82);
+ INSERT INTO net._http_response VALUES((marker->>'network_request_id')::bigint,403,false,null,clock_timestamp()-interval '5 minutes',
+ '{"status":"GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED","owner_approval_granted_by_controller":false,"original_job_completed":false,"production_changed":false,"new_shift_started":false}');
+ q:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(82));
+ IF q IS NULL OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1
+ WHERE request_id=fid(82) AND activation_dispatch->'diagnostic_retry_preparation_history'->0->'return_observation'->>'http_status'='403')
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_PRE_EFFECT_REJECTION_NOT_RECONCILED';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(82),h('8'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('f',40),'dpl_retry123');
+ IF q->>'status'<>'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'REJECTED_CANDIDATE_REPLAY_ACCEPTED';END IF;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(82),h('8'),b->>'intent',(b->>'issued_at')::bigint,b->>'signature',repeat('e',40),'dpl_retry456');
+ IF q->>'status'<>'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED' OR q->>'retry_receipt_sha256'<>h('5')
+ THEN RAISE EXCEPTION 'DISTINCT_DIAGNOSTIC_SUCCESSOR_NOT_AUTHENTICATED %',q;END IF;
+END$fixture$;
+RESET ROLE;
+-- Test the exact failed investigation handoff after signed preparation.
+-- Historical activation fence eligibility was tested above; isolate the
+-- new gate without changing the persisted failed diagnostic receipt.
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=NULL WHERE request_id=fid(80);
+UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET phase='BLOCKED_NEEDS_EVIDENCE' WHERE incident_id=fid(71);
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,proposal_fingerprint,previous_release_sha,previous_release_ref)
+ SELECT fid(84),owner_id,shift_id,'PREPARED',clock_timestamp()+interval '10 minutes',capability_key,
+ runtime_scope||jsonb_build_object('release_sha',repeat('e',40),'target_deployment_id','dpl_retry456',
+ 'rollback_previous_deployment_id','dpl_interrupt123','diagnostic_review_continuation_v1',true,
+ 'activation_controller_host','reality-retry-maloney2323-5310s-projects.vercel.app',
+ 'activation_artifact',runtime_scope->'activation_artifact'||jsonb_build_object('release_sha',repeat('e',40))),
+ repeat('e',40),release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,h('a'),
+ release_sha,release_ref FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(82);
+DO $fixture$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(84)
+  AND activation_dispatch->>'state'='QUEUED' AND state='PREPARED' AND claim_id IS NULL)
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_ACTIVATION_NOT_QUEUED';END IF;
+ IF reality_internal.notify_qualified_benchmark_activation_v1(fid(84))->>'state'<>'NO_CURRENT_UNDISPATCHED_QUALIFIED_PACKET'
+ THEN RAISE EXCEPTION 'FAILED_DIAGNOSTIC_ACTIVATION_DUPLICATED';END IF;
+END$fixture$;
+ROLLBACK;
+SELECT public.reality_owner_delegate_benchmark_activation_v1(fid(2),fid(4),h('3'),'REVOKE_DIAGNOSTIC_BENCHMARK_ACTIVATION');
+UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
+DO $fixture$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>4 OR (SELECT benchmark_activation_delegation_history->-1->>'state' FROM reality_internal.governed_employee_completion_warrants_v1)<>'REVOKED' THEN RAISE EXCEPTION 'REVOKED_GRANT_DISPATCHED';END IF;END$fixture$;
+`;
+const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks,encoding:'utf8'});
+assert.equal(result.status,0,result.stderr+'\n'+result.stdout);
+console.log('Qualified activation event, no-grant denial and one-use transport verified against an ephemeral PostgreSQL fixture.');

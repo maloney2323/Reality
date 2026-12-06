@@ -115,7 +115,7 @@ test('existing exact owner maintenance Chat is admitted for model advice only, n
    if(name==='reality_claim_chat_work_for_shift_v1')
     return {status:'NO_PENDING_CHAT_WITH_CURRENT_OWNER_WARRANT'};
    if(name==='reality_claim_signed_maintenance_chat_investigation_v1')
-    return {...claim,investigation_only:true};
+    return {...claim,investigation_only:true,new_job_created:false,original_job_completed:false};
    if(name==='reality_read_owner_shift_execution_graph_v1'){assert.deepEqual(args,{p_owner_id:owner,p_shift_id:shift});return graph;}
    if(name==='reality_record_chat_work_diagnosis_v1'){
     diagnoses++;

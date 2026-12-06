@@ -1,3 +1,4 @@
+import {isCanonicalFinalLoopSourceRef,isCanonicalConnectorSourceRef,hasCanonicalFinalLoopSourceEvidence} from './reality-final-loop-canonical-handoff-v1.js';
 import {projectRealityFinalLoopTimeHorizon}
  from './reality-final-loop-time-horizon-v1.js';
 // One trusted view of the WHOLE authorized Reality employee shift.
@@ -9,12 +10,84 @@ export const REALITY_UNIFIED_SHIFT_CONTROLLER_VERSION=
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^sha256:[a-f0-9]{64}$/;
 const WORK=/^work:[a-f0-9]{32}$/;
-const URL=/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull)\/[1-9]\d*$/;
 const KINDS=new Set(['REAL_ENGINEERING_REPAIR_ORIGINAL',
  'REAL_PR_REVIEW_ORIGINAL','REAL_COMMIT_REFERENCE_TRIAGE_ORIGINAL',
  'GENUINE_UNIVERSE_CAPABILITY_ORIGINAL',
- 'SOURCE_REVIEW_NOT_YET_AN_EXECUTABLE_ORIGINAL','UNVERIFIED_SOURCE']);
+ 'SOURCE_REVIEW_NOT_YET_AN_EXECUTABLE_ORIGINAL','UNVERIFIED_SOURCE','REAL_REGISTERED_BUSINESS_ORIGINAL']);
 const fail=x=>{throw Error('REALITY_UNIFIED_SHIFT_'+x)};
+
+// Decision only, after the existing independent reviewer has archived and
+// reverified the exact provider attempt. A route is never a dispatch grant,
+// a new recovery attempt, a settlement receipt, or proof of learning.
+export function projectFinalLoopProviderReviewTransition({claim,evidence,preparation}={}){
+ const hold=reason=>Object.freeze({status:'PROVIDER_DECISION_UNCERTAIN',reason,
+  next_qualified_action:'REQUIRE_BOUNDED_PROVIDER_REOBSERVATION_NO_REPLAY',
+  settlement_disposition:'UNRESOLVED_RECOVERY',original_obligation_remains_open:true,
+  reconciliation_claim_required:true,reexecution_grant_required:true,
+  settlement_receipt_issued:false,recovery_grant_issued:false,
+  verified_learning_eligible:false,execution_authorized:false,replay_authorized:false,
+  new_attempt_authorized:false,original_job_completed:false,production_changed:false});
+ const scope=claim?.provider_scope,e=evidence;
+ if(claim?.status!=='SIGNED_CONTINUITY_PROVIDER_REVIEW_CLAIMED'||
+  !scope||!e||!UUID.test(claim.claim_id||'')||!UUID.test(claim.incident_id||'')||
+  !UUID.test(claim.worker_run_id||'')||!UUID.test(claim.publisher_worker_run_id||'')||
+  claim.worker_run_id===claim.publisher_worker_run_id||!UUID.test(claim.event_id||'')||
+  !UUID.test(scope.owner_id||'')||!UUID.test(scope.shift_id||'')||
+  !UUID.test(scope.effect_id||'')||!UUID.test(scope.attempt_nonce||'')||
+  !WORK.test(scope.original_work_id||'')||
+  !isCanonicalConnectorSourceRef(claim.source_ref)||
+  claim.source_ref!=='connector:'+scope.provider_id+':'+scope.effect_id||
+  claim.owner_id!==scope.owner_id||claim.shift_id!==scope.shift_id||
+  claim.original_work_id!==scope.original_work_id||
+  !SHA.test(scope.payload_sha256||'')||!SHA.test(scope.reservation_receipt_sha256||'')||
+  !SHA.test(claim.continuity_head_sha256||'')||!Number.isSafeInteger(claim.continuity_revision)||claim.continuity_revision<1||
+  !SHA.test(claim.provider_key_sha256||'')||
+  ['execution_authorized','replay_authorized','new_attempt_authorized'].some(k=>claim[k]!==false)||
+  e.schema!=='reality-provider-transition-evidence-v1'||
+  e.operation_key!==scope.effect_id||e.provider_ref!==claim.source_ref||
+  e.owner_id!==scope.owner_id||e.shift_id!==scope.shift_id||e.original_work_id!==scope.original_work_id||
+  e.attempt_nonce!==scope.attempt_nonce||e.payload_sha256!==scope.payload_sha256||
+  e.reservation_receipt_sha256!==scope.reservation_receipt_sha256||
+  e.continuity_head_sha256!==claim.continuity_head_sha256||e.continuity_revision!==claim.continuity_revision||
+  e.provider_key_sha256!==claim.provider_key_sha256||
+  e.verification_method!=='DISTINCT_SIGNED_CHALLENGES_CANONICAL_ARCHIVE_RECHECKED'||
+  !SHA.test(e.proof_sha256||'')||!Array.isArray(e.provider_observation_receipt_sha256s)||
+  e.provider_observation_receipt_sha256s.length!==2||
+  new Set(e.provider_observation_receipt_sha256s).size!==2||
+  e.provider_observation_receipt_sha256s.some(x=>!SHA.test(x||''))||
+  e.prior_attempt_cannot_commit!==true||e.reconciliation_claim_required!==true||e.reexecution_grant_required!==true||
+  ['settlement_receipt_issued','recovery_grant_issued','verified_learning_eligible','execution_authorized'].some(k=>e[k]!==false))
+  return hold('EXACT_ARCHIVED_PROVIDER_TRANSITION_EVIDENCE_REQUIRED');
+ const committed=e.observed_post_state==='COMMITTED',fenced=e.observed_post_state==='FENCED_UNCOMMITTED';
+ if((!committed&&!fenced)||e.atomic_successor_claim_required!==fenced||
+  e.settlement_disposition!==(committed?'SETTLEMENT_PENDING_VERIFICATION':'UNRESOLVED_RECOVERY'))
+  return hold('PROVIDER_DISPOSITION_CONTRADICTION');
+ const p=preparation?.preparation;
+ if(preparation?.status!=='PROVIDER_TRANSITION_PREPARATION_DURABLY_RECORDED'||
+  !SHA.test(preparation.preparation_sha256||'')||preparation.execution_authorized!==false||
+  preparation.original_job_completed!==false||p?.schema!=='reality-provider-transition-preparation-v1'||
+  p.decision_evidence_sha256!==e.proof_sha256||p.owner_id!==scope.owner_id||p.shift_id!==scope.shift_id||
+  p.original_work_id!==scope.original_work_id||p.source_ref!==claim.source_ref||
+  p.continuity_head_sha256!==claim.continuity_head_sha256||p.continuity_revision!==claim.continuity_revision||
+  p.incident_id!==claim.incident_id||p.claim_id!==claim.claim_id||p.worker_run_id!==claim.worker_run_id||p.event_id!==claim.event_id||
+  p.archived_post_state!==e.observed_post_state||
+  p.required_transition!==(committed?'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT':'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY')||
+  p.additional_exact_recovery_authority_required!==fenced||p.independent_original_acceptance_required!==committed||
+  p.provider_signature_reverification_required_before_transition!==true||p.initial_approval_preserved!==true||
+  p.original_obligation_remains_open!==true||
+  ['execution_authorized','replay_authorized','new_attempt_authorized','recovery_grant_issued','settlement_receipt_issued',
+  'verified_learning_eligible','original_job_completed','production_changed'].some(k=>p[k]!==false))
+  return hold('DURABLE_PROVIDER_TRANSITION_PREPARATION_REQUIRED');
+ return Object.freeze({...hold('CANONICAL_TRANSITION_WRITER_REQUIRED'),
+  durable_transition_preparation_sha256:preparation.preparation_sha256,
+  status:committed?'PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED':'PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED',
+  next_qualified_action:committed?'QUALIFY_PROVIDER_NEUTRAL_ORIGINAL_SETTLEMENT':'QUALIFY_BOUNDED_ATOMIC_SUCCESSOR_AUTHORITY',
+  settlement_disposition:e.settlement_disposition,provider_transition_proof_sha256:e.proof_sha256,
+  owner_id:scope.owner_id,shift_id:scope.shift_id,original_work_id:scope.original_work_id,
+  source_ref:claim.source_ref,continuity_head_sha256:claim.continuity_head_sha256,
+  continuity_revision:claim.continuity_revision,review_event_id:claim.event_id,
+  atomic_successor_claim_required:fenced});
+}
 
 export function assertRealityUnifiedShiftGraph(graph,{expectedShiftId=null}={}){
  if(graph?.status==='NO_CURRENT_OWNER_SHIFT_EXECUTION_GRAPH'||
@@ -48,7 +121,7 @@ export function assertRealityUnifiedShiftGraph(graph,{expectedShiftId=null}={}){
  const all=graph.jobs.map(item=>{
   if(!Number.isInteger(item?.source_step_index)||
      item.source_step_index<2||item.source_step_index>5||
-     !URL.test(item.source_ref||'')||
+     !isCanonicalFinalLoopSourceRef(item.source_ref)||
      !KINDS.has(item.original_kind)||
      !['SOURCE_CHECKED','QUEUED','CLAIMED','BLOCKED_PROVIDER',
        'REPORTED','NOT_ADMITTED','SOURCE_ADMITTED','PREPARED','SETTLED',
@@ -58,7 +131,8 @@ export function assertRealityUnifiedShiftGraph(graph,{expectedShiftId=null}={}){
        'FROZEN_REPRODUCED_AWAITING_CANDIDATE',
        'PUBLISHING','EVIDENCE_VERIFIED','BLOCKED',
        'LEASED_FOR_INDEPENDENT_REPRODUCTION','AWAITING_OWNER_APPROVAL',
-       'ISOLATED_INSTALLED_PROBATION','SETTLED_ISOLATED'].includes(item.phase)||
+       'ISOLATED_INSTALLED_PROBATION','SETTLED_ISOLATED',
+       'APPROVED_ONE_USE_NOT_EXECUTED','PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'].includes(item.phase)||
      !/^[A-Z0-9_]{8,100}$/.test(item.next_governed_action||'')||
      item.capability_installation_authorized!==false||
      item.original_job_completed_by_graph!==false||
@@ -67,7 +141,7 @@ export function assertRealityUnifiedShiftGraph(graph,{expectedShiftId=null}={}){
    fail('EXACT_SOURCE_IDENTITY_OR_RESULT_UNVERIFIED');
   seenSources.add(item.source_ref);
   if(item.independent_source_proof_verified!==true){
-   if(item.original_kind!=='UNVERIFIED_SOURCE')
+   if(item.original_kind!=='UNVERIFIED_SOURCE'||!hasCanonicalFinalLoopSourceEvidence(item))
     fail('UNVERIFIED_SOURCE_CANNOT_DISPATCH');
   }else if(!SHA.test(item.source_proof_sha256||'')){
    fail('INDEPENDENT_SOURCE_PROOF_MISSING');
@@ -81,6 +155,16 @@ export function assertRealityUnifiedShiftGraph(graph,{expectedShiftId=null}={}){
            item.phase==='SOURCE_ADMITTED'){
    fail('ADMITTED_REPAIR_MUST_HAVE_ORIGINAL_ID');
   }
+  const connector=isCanonicalConnectorSourceRef(item.source_ref);
+  if(connector){
+   if(item.independent_source_proof_verified===true?
+      item.original_kind!=='REAL_REGISTERED_BUSINESS_ORIGINAL'||!WORK.test(item.original_work_id||'')||
+      !['APPROVED_ONE_USE_NOT_EXECUTED','PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'].includes(item.phase):
+      item.original_kind!=='UNVERIFIED_SOURCE'||item.phase!=='NOT_ADMITTED')
+    fail('CONNECTOR_SOURCE_OR_ORIGINAL_READBACK_INVALID');
+  }else if(item.original_kind==='REAL_REGISTERED_BUSINESS_ORIGINAL'||
+      ['APPROVED_ONE_USE_NOT_EXECUTED','PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY'].includes(item.phase))
+   fail('CONNECTOR_SOURCE_OR_ORIGINAL_READBACK_INVALID');
   const is263=item.source_ref===
    'https://github.com/maloney2323/Reality/issues/263';
   // Engineering originals are not specific to historical issue #263.
@@ -115,11 +199,13 @@ export function assertRealityUnifiedShiftGraph(graph,{expectedShiftId=null}={}){
  const unverified=all.some(x=>x.independent_source_proof_verified!==true);
  // Do not infer "settled" from source checks, worker wakes or model advice.
  // Whole shift completion remains the independent DB receipt closer's job.
+ const connectorPending=all.some(x=>x.original_kind==='REAL_REGISTERED_BUSINESS_ORIGINAL');
  const next=unverified?'VERIFY_EXACT_SOURCE_EVIDENCE':
   engineeringReady?'GENERATE_AND_INDEPENDENTLY_TEST_SAME_REPAIR':
   testedNativeCandidate?'VERIFY_NATIVE_INSTALL_AND_RESUME_PATH_BEFORE_OWNER_APPROVAL':
   prReady?'CONTINUE_INDEPENDENT_PR_REVIEW':
   waiting.length?'QUALIFY_UNADMITTED_ORIGINAL_WORK':
+  connectorPending?'RECHECK_REGISTERED_BUSINESS_ORIGINAL_QUALIFICATION_NO_REPLAY':
   'RECONCILE_FINAL_INDEPENDENT_RECEIPTS';
  return Object.freeze({
   status:'UNIFIED_OWNER_JOB_CONTROL_READY',
@@ -165,6 +251,8 @@ const loopEnvelope=(view,ledger,decisions,status)=>{const envelope={
  plan_fingerprint:view.plan_fingerprint,
  continuity_root_id:ledger?.continuity_root_id||null,
  continuity_head_sha256:ledger?.head_sha256||null,
+ revision:ledger?.revision??null,
+ acceptance_contract_sha256:ledger?.acceptance_contract_sha256??null,
  decisions:Object.freeze(decisions),decision_count:decisions.length,
  available_decisions:LOOP_CHOICES,
  all_originals_independently_settlement_eligible:
@@ -438,6 +526,16 @@ export function evaluateRealityFinalLoopEngine({
   // Independent outcome plus Universe reconciliation are required before
   // *requesting* settlement. A model, install, diagnosis or source check is
   // never an independently completed customer original.
+  const o=p.outcome;
+  // Explicit unresolved disposition cannot be treated as NOT_VERIFIED (an
+  // ordinary pre-dispatch state) or as a terminal receipt. Keep the original
+  // open and evaluate the remaining independently scoped jobs normally.
+  if(['SETTLEMENT_PENDING_VERIFICATION','UNRESOLVED_RECOVERY'].includes(o?.status))
+   return makeLoopDecision(item,'SUSPEND','RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY',
+    'PENDING_OUTCOME_REQUIRES_INDEPENDENT_EVIDENCE',{
+     settlement_disposition:o.status,original_obligation_remains_open:true,
+     reconciliation_claim_required:true,reexecution_grant_required:true,
+     verified_learning_eligible:false});
   const childRecovery=p.child_recovery===undefined?null:
    evaluateRealityFinalLoopChildRecovery({
     parent:item,sourcePlan:p.child_recovery?.source_plan??null,
@@ -448,7 +546,9 @@ export function evaluateRealityFinalLoopEngine({
   if(childRecovery&&p.blocker?.provider_effect_uncertain===true)
    return makeLoopDecision(item,'SUSPEND',
     'RECONCILE_PARENT_PROVIDER_EFFECT_WITHOUT_REPLAY',
-    'PARENT_PROVIDER_EFFECT_UNCERTAIN_SINGLE_USE_FENCE');
+    'PARENT_PROVIDER_EFFECT_UNCERTAIN_SINGLE_USE_FENCE',{
+     settlement_disposition:'UNRESOLVED_RECOVERY',original_obligation_remains_open:true,
+     reconciliation_claim_required:true,reexecution_grant_required:true,verified_learning_eligible:false});
   if(childRecovery&&(
     childRecovery.decision!=='ADVANCE'||
     childRecovery.next_governed_action!==
@@ -457,7 +557,7 @@ export function evaluateRealityFinalLoopEngine({
     childRecovery.next_governed_action,childRecovery.reason,{
      parent_obligation_remains_open:true
     });
-  const o=p.outcome;
+
   if(childRecovery&&o?.status!=='INDEPENDENT_FINAL_VERIFIED')
    return makeLoopDecision(item,'ADVANCE',
     'INDEPENDENTLY_VERIFY_PARENT_ACCEPTANCE_AND_UNIVERSE',
@@ -521,7 +621,9 @@ export function evaluateRealityFinalLoopEngine({
      'BLOCKER_NOT_INDEPENDENTLY_ATTESTED');
    if(blocker.provider_effect_uncertain===true)
     return makeLoopDecision(item,'SUSPEND','RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY',
-     'PROVIDER_EFFECT_UNCERTAIN_SINGLE_USE_FENCE');
+     'PROVIDER_EFFECT_UNCERTAIN_SINGLE_USE_FENCE',{
+      settlement_disposition:'UNRESOLVED_RECOVERY',original_obligation_remains_open:true,
+      reconciliation_claim_required:true,reexecution_grant_required:true,verified_learning_eligible:false});
    if(blocker.recovery_permitted_without_new_authority!==true)
     return makeLoopDecision(item,'SUSPEND','REQUEST_EXACT_GOVERNED_RECOVERY_AUTHORITY',
      'RECOVERY_SCOPE_EXCEEDS_EXISTING_WARRANT');
@@ -546,7 +648,9 @@ export function evaluateRealityFinalLoopEngine({
    digest(p.capacity.receipt_sha256))
    return makeLoopDecision(item,'RECOVER',
     'QUALIFY_MISSING_CAPABILITY_WITH_EXISTING_GOVERNED_ENGINE',
-    'CAPACITY_GAP_INDEPENDENTLY_PROVEN');
+    'CAPACITY_GAP_INDEPENDENTLY_PROVEN',{
+     required_capability_review:'REUSE_CONNECT_ACTIVATE_OR_REPAIR_BEFORE_BUILD',
+     implementation_absence_proven:false,capability_development_authorized:false});
   if(p.capacity?.status!=='SIGNED_WORKER_HANDLER_ATTESTED'||
    p.capacity.independently_attested!==true||
    !digest(p.capacity.receipt_sha256)||
@@ -556,7 +660,17 @@ export function evaluateRealityFinalLoopEngine({
     'CAPACITY_NOT_INDEPENDENTLY_VERIFIED');
   return makeLoopDecision(item,'ADVANCE',
    'CLAIM_ONE_USE_GOVERNED_EXECUTION_FOR_SAME_ORIGINAL',
-   'EPISTEMIC_AUTHORITY_CAPACITY_PROOFS_VERIFIED_OUTCOME_PENDING');
+   'EPISTEMIC_AUTHORITY_CAPACITY_PROOFS_VERIFIED_OUTCOME_PENDING',{
+    // Qualification is evidence of eligibility for an atomic claim, not
+    // a dispatch grant. The existing writer still checks current authority.
+    qualification_verdict:Object.freeze({schema:'reality-qualification-verdict-v1',
+     disposition:'ELIGIBLE_FOR_ATOMIC_CLAIM',owner_id:view.owner_id,shift_id:view.shift_id,
+     original_work_id:item.original_work_id,source_ref:item.source_ref,
+     continuity_root_id:ledger.continuity_root_id,continuity_head_sha256:ledger.head_sha256,
+     continuity_revision:ledger.revision,acceptance_contract_sha256:ledger.acceptance_contract_sha256,
+     epistemic_receipt_sha256:p.evidence.receipt_sha256,authority_receipt_sha256:p.authority.receipt_sha256,
+     capacity_receipt_sha256:p.capacity.receipt_sha256,execution_authorized:false,
+     current_dispatch_grant_required:true,provider_idempotency_posture_verified:false})});
  });
  return loopEnvelope(view,ledger,decisions,
   decisions.some(x=>x.decision==='SUSPEND')?'ACTIVE_WITH_FENCED_OBLIGATIONS':
