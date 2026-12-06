@@ -351,9 +351,8 @@ export async function deliverOnceApprovedSignedWorkerCapability({
  // An unchanged alias is NOT proof the timed-out write never executed;
  // a target observation is NOT attribution, runtime health or settlement.
  // Do not issue a second POST under any reconciliation outcome.
- const reconcileUncertainAssignment=async()=>{
-  let observed;
-  try{observed=await observeAlias(scheduledAlias)}catch{}
+ const reconcileUncertainAssignment=async(observed,readbackAlreadyAttempted=false)=>{
+  if(!readbackAlreadyAttempted){try{observed=await observeAlias(scheduledAlias)}catch{}}
   const verified=observed?.provider==='VERCEL'&&
    observed.independently_observed===true&&observed.preview_only===true&&
    observed.project_verified===true&&SHA.test(observed.resolved_release_sha||'')&&
@@ -404,7 +403,7 @@ export async function deliverOnceApprovedSignedWorkerCapability({
  try{after=await observeAlias(scheduledAlias)}
  catch{return base('SIGNED_CAPABILITY_DELIVERY_POSTWRITE_READ_UNAVAILABLE_NO_REPLAY',{
   provider_assignment_attempted:true,
-  provider_reconciliation:await reconcileUncertainAssignment(),
+  provider_reconciliation:await reconcileUncertainAssignment(undefined,true),
   next_governed_action:'RECONCILE_EXACT_RELEASE_DELIVERY_WITHOUT_REPLAY'
  })}
  if(after?.provider!=='VERCEL'||after.independently_observed!==true||
@@ -413,7 +412,7 @@ export async function deliverOnceApprovedSignedWorkerCapability({
   after.resolved_branch!==targetReleaseRef)
   return base('SIGNED_CAPABILITY_DELIVERY_PROVIDER_EFFECT_UNVERIFIED_NO_REPLAY',{
    provider_assignment_attempted:true,
-   provider_reconciliation:await reconcileUncertainAssignment(),
+   provider_reconciliation:await reconcileUncertainAssignment(after,true),
    next_governed_action:'RECONCILE_PROVIDER_ALIAS_EFFECT_WITHOUT_REPLAY'
   });
  return base('SIGNED_CAPABILITY_DELIVERY_ALIAS_VERIFIED_AWAITING_WORKER_WAKE',{
