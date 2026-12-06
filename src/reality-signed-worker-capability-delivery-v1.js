@@ -403,7 +403,9 @@ export async function deliverOnceApprovedSignedWorkerCapability({
  let after;
  try{after=await observeAlias(scheduledAlias)}
  catch{return base('SIGNED_CAPABILITY_DELIVERY_POSTWRITE_READ_UNAVAILABLE_NO_REPLAY',{
-  provider_assignment_attempted:true
+  provider_assignment_attempted:true,
+  provider_reconciliation:await reconcileUncertainAssignment(),
+  next_governed_action:'RECONCILE_EXACT_RELEASE_DELIVERY_WITHOUT_REPLAY'
  })}
  if(after?.provider!=='VERCEL'||after.independently_observed!==true||
   after.preview_only!==true||after.project_verified!==true||
@@ -411,6 +413,7 @@ export async function deliverOnceApprovedSignedWorkerCapability({
   after.resolved_branch!==targetReleaseRef)
   return base('SIGNED_CAPABILITY_DELIVERY_PROVIDER_EFFECT_UNVERIFIED_NO_REPLAY',{
    provider_assignment_attempted:true,
+   provider_reconciliation:await reconcileUncertainAssignment(),
    next_governed_action:'RECONCILE_PROVIDER_ALIAS_EFFECT_WITHOUT_REPLAY'
   });
  return base('SIGNED_CAPABILITY_DELIVERY_ALIAS_VERIFIED_AWAITING_WORKER_WAKE',{
