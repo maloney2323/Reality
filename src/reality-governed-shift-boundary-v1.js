@@ -65,7 +65,7 @@ export async function shiftRpc(db,rpc,payload,{
  // Do not retry unknown server-side writes. Timeout may mean the RPC committed
  // while its response was lost. The existing owner-scoped readback resolves it.
  const signal=AbortSignal.timeout(timeoutMs);
- let response;
+ let response,result;
  try{
   response=await fetchImpl(db.url+'/rest/v1/rpc/'+rpc,{
    method:'POST',redirect:'error',cache:'no-store',signal,
@@ -73,21 +73,7 @@ export async function shiftRpc(db,rpc,payload,{
      'content-type':'application/json',accept:'application/json'},
    body:JSON.stringify(payload)
   });
-  const result=await response.json().catch(()=>null);
-  if(!response.ok||result===null||typeof result!=='object'){
-   // A failed owner decision must not be ambiguously reported as a generic
-   // transport failure. Only log the numeric HTTP status and a validated
-   // five-character SQLSTATE; never emit provider body, token or user data.
-   if(rpc==='reality_record_owner_signed_maintenance_install_decision_v1'){
-    const safeStatus=Number.isInteger(response.status)&&
-     response.status>=100&&response.status<=599?response.status:'NO_STATUS';
-    const safeCode=/^[A-Z0-9]{5}$/.test(String(result?.code||''))?
-     result.code:'NO_SQLSTATE';
-    console.warn('REALITY_EXACT_APPROVAL_DB_REJECTED',safeStatus,safeCode);
-   }
-   throw Error('SHIFT_DATABASE_RPC_'+rpc+'_UNAVAILABLE');
-  }
-  return result;
+  result=await response.json();
  }catch(error){
   if(signal.aborted||error?.name==='TimeoutError'||
      error?.name==='AbortError'){
@@ -101,6 +87,25 @@ export async function shiftRpc(db,rpc,payload,{
   // No internal provider errors or secrets are surfaced.
   throw Error('SHIFT_DATABASE_RPC_'+rpc+'_UNAVAILABLE');
  }
+ if(!response.ok||result===null||typeof result!=='object'){
+  // A failed owner decision must not be ambiguously reported as a generic
+  // transport failure. Only log the numeric HTTP status and a validated
+  // five-character SQLSTATE; never emit provider body, token or user data.
+  if(rpc==='reality_record_owner_signed_maintenance_install_decision_v1'){
+   const safeStatus=Number.isInteger(response.status)&&
+    response.status>=100&&response.status<=599?response.status:'NO_STATUS';
+   const safeCode=/^[A-Z0-9]{5}$/.test(String(result?.code||''))?
+    result.code:'NO_SQLSTATE';
+   console.warn('REALITY_EXACT_APPROVAL_DB_REJECTED',safeStatus,safeCode);
+  }
+  // The local lease transaction aborted before it could return a claim.
+  // Let the worker record its failed stage and release its own lease.
+  if(rpc==='reality_claim_signed_maintenance_frozen_test_draft_v1'&&
+     response.status===500&&result?.code==='55000')
+   throw Error('SHIFT_DATABASE_RPC_'+rpc+'_REJECTED');
+  throw Error('SHIFT_DATABASE_RPC_'+rpc+'_UNAVAILABLE');
+ }
+ return result;
 }
 export function assertShiftReceipt(x){
  if(!x||!['SHIFT_DURABLY_AUTHORIZED','SHIFT_ALREADY_AUTHORIZED'].includes(x.status)||
