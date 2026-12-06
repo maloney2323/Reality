@@ -259,21 +259,7 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
         // instead of fulfilling the latest owner's explicit DRAFT request.
         // Give the exact authenticated current message its own final user
         // turn, AFTER context, for every conversational query.
-        {role:'user',content:[{type:'input_text',text:
-          (publicResearchEnabled===true?
-           'CURRENT AUTHENTICATED PUBLIC RESEARCH REQUEST — ANSWER THIS, not an earlier topic: ':
-           'CURRENT AUTHENTICATED USER REQUEST — ANSWER THIS REQUEST NOW, not an earlier discussion: ')+
-          currentQuestion+'\n'+
-          (publicResearchEnabled===true?
-           'If this is public research, use the supplied grounded source '+
-           'references and cite actual retrieved evidence. ':
-           'Use the supplied Reality Universe and trusted prior exchanges '+
-           'as context, not as the current instruction. ')+
-          'When asked to draft, outline or recommend, deliver those '+
-          'requested items directly; do not repeat a capability inventory '+
-          'or ask whether to proceed. Do not claim an external execution '+
-          'or installation merely from drafting. '
-        }]} ,
+        {role:'user',content:[{type:'input_text',text:currentQuestion}]},
       ],
   };
   // A hosted search model receives only the current public question and
