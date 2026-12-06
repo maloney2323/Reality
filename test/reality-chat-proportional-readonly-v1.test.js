@@ -187,7 +187,7 @@ test('read-only HTTP publication preserves exact saved turn while consequential 
  assert.match(api,/id:'worker_wake',read:\(\)=>readVerifiedIndependentWorkerForChat/);
  assert.doesNotMatch(api,/const wantsWorkerHealth=/);
  assert.match(helper,/runRealityCognitiveRuntime/);
- assert.match(model,/PROPORTIONAL INTELLIGENCE GOVERNANCE CONTRACT/);
+ assert.match(model,/Universe\.modelCapabilityContext\(\)/);
  assert.match(sql,/ORDER BY d\.runid DESC LIMIT 1/);
  assert.match(sql,/created >= clock_timestamp\(\)-interval '30 minutes'/);
  assert.doesNotMatch(sql,/ORDER BY d\.start_time DESC/);
@@ -842,4 +842,17 @@ test('shift status and release authorization follow-ups are not calendar request
   assert.equal(reply.installation_authorized,false);
  }
  assert.equal(requestsEmployeeOperatingPlan('Show me the employee operating calendar and recommended shift plan.'),true);
+});
+
+
+test('ordinary and consequential requests retain distinct materiality without model authority',async()=>{
+ const {buildModelInput}=await import('../src/reality-model-gateway-v0.1.js');
+ const base={cleaner_version:'fixture',packet:{packet_id:'rsp:test',raw_content_digest:'sha256:raw'},transformation_receipt:{receipt_id:'tr:test'},lineage:{packet_id:'rsp:test'}};
+ for(const [cleaned_text,mode,governance] of [['How are you?','CONVERSATIONAL','NO_ACTION_GOVERNANCE'],['Deploy the release.','ACTION_CANDIDATE','PROPORTIONAL_ACTION_GOVERNANCE']]){
+  const input=buildModelInput({governedSignal:{...base,fragments:[{fragment_id:'sig:test',cleaned_text}]}});
+  assert.equal(input.materiality.mode,mode);
+  assert.equal(input.materiality.governance,governance);
+  assert.equal(input.authority.granted,false);
+  assert.equal(input.authority.execution_authorized,false);
+ }
 });
