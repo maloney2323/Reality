@@ -154,8 +154,7 @@ test('model receives shared self visibility independently of employee shift succ
  assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);
  assert.match(api,/Universe\.projectOwnerConversationContext\(\{/);
  assert.match(file('src/reality-universe-interface-v1.js'),/authoritative_conversation_goal:conversationGoal/);
- assert.match(gateway,/REALITY SELF-VISIBILITY AND SELF-CORRECTION CONTRACT/);
- assert.match(gateway,/INSPECT -> TEST -> RECONNECT\/REPAIR -> VERIFY/);
+ assert.match(gateway,/Universe\.modelCapabilityContext\(\)/);
  assert.doesNotMatch(self,/createGitHubBranch|writeGitHubFile|installation_authorized:true/);
  assert.match(self,/source_kind:'GITHUB_PINNED_DEPLOYMENT_SOURCE_TREE_READBACK'/);
 });
@@ -333,4 +332,18 @@ test('Universe shares source, registration, discovery and signed admission obser
  assert.equal(Universe.projectArchitectureSelfKnowledge({discovery:{...discovery,job_started:true}}).discovery_receipt,null);
  assert.equal(Universe.projectArchitectureSelfKnowledge({}).missing_observation_is_not_missing_capability,true);
  await assert.rejects(()=>Universe.readPinnedArchitectureManifest({sha:'c'.repeat(40),env,fetchImpl:sourceGet}),/EXACT_PREVIEW_RELEASE_REQUIRED/);
+});
+
+
+test('current operational horizon reaches model as evidence without granting authority',async()=>{
+ const {invokeRealityModel}=await import('../src/reality-model-gateway-v0.1.js');
+ const horizon=projectChatOperationalHorizon({visibility:{current:null,observations:[]}});
+ const signal={cleaner_version:'fixture',packet:{packet_id:'rsp:test',raw_content_digest:'sha256:raw'},fragments:[{fragment_id:'sig:test',cleaned_text:'What happens next?'}],transformation_receipt:{receipt_id:'tr:test'},lineage:{packet_id:'rsp:test'}};
+ let payload;
+ const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',systemContext:{operational_time_horizon:horizon},fetchImpl:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({id:'resp_visibility_fixture',status:'completed',output_text:'Current state is unknown.'})}}});
+ const context=JSON.parse(payload.input[1].content[0].text);
+ assert.deepEqual(context.system_context.operational_time_horizon,horizon);
+ assert.equal(context.system_context.operational_time_horizon.present.status,'CURRENT_READBACK_UNKNOWN');
+ assert.equal(context.authority.execution_authorized,false);
+ assert.equal(result.execution_authorized,false);
 });
