@@ -407,6 +407,25 @@ BEGIN
    WHERE request_id=a.request_id;
   n:=n+1;
  END LOOP;
+ -- A preparation response becomes visible only after its insert trigger
+ -- returns. Revisit that exact receipt on the existing watchdog, without
+ -- starting a second scheduler or invoking any model/worker here.
+ FOR a IN SELECT r.request_id FROM reality_internal.governed_worker_release_approvals_v1 r
+  WHERE r.state='PREPARED' AND r.expires_at>pg_catalog.clock_timestamp()
+   AND r.claim_id IS NULL AND r.approval_receipt_sha256 IS NULL AND r.provider_alias_observed_at IS NULL
+   AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+   AND r.runtime_scope->>'diagnostic_test_preparation_v1'='true' AND r.activation_dispatch IS NULL
+   AND EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 prior
+    WHERE prior.owner_id=r.owner_id AND prior.shift_id=r.shift_id AND prior.scheduled_alias=r.scheduled_alias
+     AND prior.request_id<>r.request_id AND prior.state='CLAIMED_ONCE' AND prior.provider_alias_observed_at IS NULL
+     AND prior.activation_dispatch#>>'{recovery_qualification,classification}'='CLAIMED_ACTIVATION_OUTCOME_UNKNOWN'
+     AND reality_internal.read_benchmark_present_worker_observation_v1(r.request_id,prior.request_id) IS NOT NULL)
+  ORDER BY r.prepared_at LIMIT 10
+ LOOP
+  BEGIN
+   IF reality_internal.notify_qualified_benchmark_activation_v1(a.request_id)->>'state'='QUEUED' THEN n:=n+1;END IF;
+  EXCEPTION WHEN OTHERS THEN RAISE WARNING 'PRESENT_WORKER_ACTIVATION_PENDING SQLSTATE=%',SQLSTATE;END;
+ END LOOP;
  -- Reconcile only a still-current exact prepared packet. The existing
  -- notifier owns the locked no-authentication proof and grant checks.
  FOR a IN SELECT r.request_id FROM reality_internal.governed_worker_release_approvals_v1 r
@@ -1491,7 +1510,7 @@ REVOKE ALL ON FUNCTION reality_internal.read_benchmark_present_worker_observatio
 
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_activation_v1(p_request_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $event$
-DECLARE a record; w record; g jsonb; h text; tok text; bypass text; req bigint; stamp timestamptz:=pg_catalog.clock_timestamp(); marker jsonb; issued bigint; signature text; failed_retry_current boolean:=false; prior_marker jsonb; restart_evidence jsonb; restart_digest text; activation_history jsonb:='[]'::jsonb;
+DECLARE a record; w record; g jsonb; h text; tok text; bypass text; req bigint; stamp timestamptz:=pg_catalog.clock_timestamp(); marker jsonb; issued bigint; signature text; failed_retry_current boolean:=false; prior_marker jsonb; restart_evidence jsonb; restart_digest text; activation_history jsonb:='[]'::jsonb; present_proof jsonb; proof_count integer;
 BEGIN
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
  WHERE request_id=p_request_id AND state='PREPARED' AND expires_at>stamp
@@ -1536,10 +1555,26 @@ BEGIN
  -- Serialise competing release events for the same stable alias. A prior
  -- unresolved provider delivery must be reconciled, not overtaken.
  IF NOT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('reality:qualified-activation:'||a.scheduled_alias,0))
- OR EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 prior
+ THEN RETURN pg_catalog.jsonb_build_object('state','EARLIER_ACTIVATION_DELIVERY_RECONCILIATION_REQUIRED');END IF;
+ -- A present-state receipt can satisfy only the exact ambiguous predecessor
+ -- it names. Never carry it into an expired/replayed transport or let it
+ -- replace the lease, current warrant, consent or recovery-demand checks.
+ IF prior_marker IS NULL AND a.runtime_scope->>'diagnostic_test_preparation_v1'='true' THEN
+  WITH witnessed AS MATERIALIZED (
+   SELECT reality_internal.read_benchmark_present_worker_observation_v1(a.request_id,prior.request_id) AS p
+   FROM reality_internal.governed_worker_release_approvals_v1 prior
+   WHERE prior.scheduled_alias=a.scheduled_alias AND prior.owner_id=a.owner_id AND prior.shift_id=a.shift_id
+    AND prior.request_id<>a.request_id AND prior.state='CLAIMED_ONCE' AND prior.provider_alias_observed_at IS NULL
+    AND prior.activation_dispatch#>>'{recovery_qualification,classification}'='CLAIMED_ACTIVATION_OUTCOME_UNKNOWN'
+  )
+  SELECT count(*)::integer,pg_catalog.jsonb_agg(p)->0 INTO proof_count,present_proof FROM witnessed WHERE p IS NOT NULL;
+  IF proof_count<>1 THEN present_proof:=NULL;END IF;
+ END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 prior
   WHERE prior.scheduled_alias=a.scheduled_alias AND prior.request_id<>a.request_id
    AND prior.activation_dispatch->>'state' IN ('CLAIMED_FOR_QUEUE','QUEUED','QUEUE_OUTCOME_UNVERIFIED_NO_REPLAY')
    AND prior.provider_alias_observed_at IS NULL
+   AND present_proof->>'prior_request_id' IS DISTINCT FROM prior.request_id::text
    AND reality_internal.read_diagnostic_activation_present_eligibility_v1(prior.request_id,a.previous_release_sha,a.runtime_scope->>'rollback_previous_deployment_id') IS NULL
    -- A terminal, earlier diagnostic request with a later independently
    -- observed same-original alias is no longer the current alias fence.
@@ -1694,6 +1729,9 @@ BEGIN
  'grant_id',g->>'grant_id','release_sha',a.release_sha,'diagnostic_incident_id',a.runtime_scope->>'diagnostic_incident_id',
  'claimed_at',stamp,'production_changed',false,'activation_proven',false,'worker_dispatched_proven',false);
  IF prior_marker IS NOT NULL THEN marker:=marker||pg_catalog.jsonb_build_object('preauthentication_restart_history',activation_history,'preauthentication_restart_receipt_sha256',restart_digest);END IF;
+ IF present_proof IS NOT NULL THEN
+  marker:=marker||pg_catalog.jsonb_build_object('present_worker_verification_receipt',present_proof);
+ END IF;
  UPDATE reality_internal.governed_worker_release_approvals_v1
  SET activation_dispatch=marker WHERE request_id=a.request_id AND state='PREPARED' AND activation_dispatch IS NOT DISTINCT FROM prior_marker;
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('state','ACTIVATION_TRANSPORT_ALREADY_CLAIMED');END IF;
