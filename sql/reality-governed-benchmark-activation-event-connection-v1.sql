@@ -1502,7 +1502,12 @@ BEGIN
   AND dispatch.m->>'authenticated_at' IS NOT NULL AND dispatch.m->>'queued_at' IS NOT NULL
   AND (dispatch.m->>'queued_at')::timestamptz<=(dispatch.m->>'authenticated_at')::timestamptz
   AND (dispatch.m->>'authenticated_at')::timestamptz<=a.prepared_at
-  AND h.created BETWEEN a.prepared_at AND (dispatch.m->>'queued_at')::timestamptz+interval '2 minutes'
+  -- The pg_net row can be stamped at HTTP transaction start, before
+  -- the remote handler authenticates or stores its prepared packet.
+  -- Bind the transport row to its queue window; use the handler's
+  -- attested read and the durable packet time to order the proof.
+  AND h.created BETWEEN (dispatch.m->>'queued_at')::timestamptz AND (dispatch.m->>'queued_at')::timestamptz+interval '2 minutes'
+  AND a.prepared_at<=(dispatch.m->>'queued_at')::timestamptz+interval '2 minutes'
   AND r.body @> pg_catalog.jsonb_build_object('status','DIAGNOSTIC_REVIEW_SUCCESSOR_PACKET_PREPARED',
    'release_switch_attempted',false,'production_changed',false,'new_shift_started',false,
    'original_job_completed',false,'owner_approval_granted_by_controller',false)
@@ -1523,11 +1528,15 @@ BEGIN
    'historical_activation_outcome_verified',false,'activation_authorized',false,'execution_authorized',false,'replay_authorized',false,'production_changed',false)
   AND CASE WHEN coalesce(r.body#>>'{current_worker_observation,observed_at}','')~'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$'
    THEN (r.body#>>'{current_worker_observation,observed_at}')::timestamptz BETWEEN (dispatch.m->>'authenticated_at')::timestamptz AND a.prepared_at
-    AND h.created-(r.body#>>'{current_worker_observation,observed_at}')::timestamptz<=interval '30 seconds'
+    AND a.prepared_at-(r.body#>>'{current_worker_observation,observed_at}')::timestamptz<=interval '30 seconds'
    ELSE false END;
  IF n<>1 OR o IS NULL THEN RETURN NULL;END IF;
  observed:=(o->>'observed_at')::timestamptz;
- IF observed<stamp-interval '6 minutes' OR observed>stamp THEN RETURN NULL;END IF;
+ -- An observation is usable only for this still-current prepared
+ -- packet, never as write authority. The existing delivery executor
+ -- independently re-observes the alias before its one-use claim/write.
+ IF observed<stamp-interval '30 minutes' OR observed>stamp
+  OR observed<=old.expires_at+interval '2 minutes' THEN RETURN NULL;END IF;
  result:=pg_catalog.jsonb_build_object('schema','reality-present-worker-verifier-receipt-v1',
   'status','PRESENT_WORKER_EVIDENCE_VERIFIED_NO_ACTIVATION',
   'prior_request_id',old.request_id,'prior_claim_id',old.claim_id,'old_outcome','UNKNOWN',
