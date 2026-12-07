@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import {runInNewContext} from 'node:vm';
+
+const code=readFileSync(new URL('../reality-chat-employee-shift-card-v1.js',import.meta.url),'utf8');
+const enter='reality:chat-work-opened';
+const shiftId='3dbaf7c8-d6e3-4c1a-8151-a9cf39c512ab';
+const fingerprint='sha256:'+'4'.repeat(64);
+const read=(fields={})=>({ok:true,status:'OWNER_SCOPED_EMPLOYEE_SHIFT_READBACK',
+ production_changed:false,shift_approval_does_not_authorize_installation:true,shifts:[],...fields});
+const proposal=(tasks=[{source_ref:'https://github.com/maloney2323/Reality/issues/4',
+ title:'Verify intake records',employees:['Riley','Taylor'],
+ state:'READY_FOR_ONE_OWNER_SHIFT_AUTHORIZATION',owner_authorization_required:true,
+ production_changed:false,installation_authorized:false}])=>({
+ version:'reality-eight-hour-employee-shift-draft-v1',status:'DRAFT_ONLY_NOT_SCHEDULED_OR_AUTHORIZED',
+ read_only:true,owner_approval_created:false,job_started:false,production_changed:false,
+ installation_authorized:false,expected_fingerprint:fingerprint,shift_duration_hours:8,
+ shift_duration_minutes:480,slots:Array.from({length:8},(_,i)=>({sequence:i+1})),
+ combined_employee_work_orders:{version:'reality-riley-taylor-combined-work-orders-v1',
+ plan_fingerprint:fingerprint,operating_model:'ONE_OPENAI_MODEL_SWITCHES_EMPLOYEE_ROLE_CONTEXT',
+ execution_started:false,installation_authorized:false,production_changed:false,task_count:tasks.length,tasks}
+});
+class Element {
+ constructor(tag,text=''){Object.assign(this,{tag,children:[],textContent:text,hidden:false,disabled:false});this.events={};}
+ append(...nodes){for(const node of nodes){if(node.parentNode)node.parentNode.children=node.parentNode.children.filter(n=>n!==node);node.parentNode=this;this.children.push(node);}}
+ replaceChildren(...nodes){for(const node of this.children)node.parentNode=null;this.children=[];this.append(...nodes);}
+ addEventListener(name,fn){this.events[name]=fn;}
+ setAttribute(){}
+ scrollIntoView(){}
+}
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+function setup(...results){
+ const ids=Object.fromEntries(['realityChatConversation','realityChatShiftHome','privateTranscript',
+  'privatePrompt','realityChatComposer'].map(id=>[id,new Element('div')]));
+ ids.realityChatConversation.append(ids.realityChatComposer);
+ const handlers={};const calls=[];
+ runInNewContext(code,{
+  location:{pathname:'/chat',hash:''},AbortSignal,
+  document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},
+  window:{addEventListener:(name,fn)=>{handlers[name]=fn;}},
+  MutationObserver:class{observe(){}},
+  fetch:async(url,options)=>{
+   calls.push({url,method:options.method,body:options.body&&JSON.parse(options.body)});
+   const data=results.shift();
+   if(!data)throw Error('Unexpected request');
+   return {ok:data.ok,json:async()=>data};
+  }
+ });
+ const card=ids.realityChatShiftHome.children[0];
+ const all=(e)=>[e,...e.children.flatMap(all)];
+ const button=(label)=>all(card).find(n=>n.tag==='button'&&n.textContent===label);
+ return {card,calls,button,title:()=>card.children[0].textContent,
+  text:()=>all(card).map(n=>n.textContent).join(' '),
+  open:async()=>{handlers[enter]();await tick();}};
+}
+test('opening Work loads a verified proposal but does not authorize it',async()=>{
+ const u=setup(read(),read({requested_shift_draft:proposal()}));
+ assert.equal(u.calls.length,0);
+ await u.open();
+ assert.equal(u.title(),'Proposed shift');
+ assert.match(u.text(),/8-hour work window · Riley and Taylor · 1 assignment/);
+ assert.match(u.text(),/Verify intake records/);
+ assert.equal(u.button('Authorize & start shift').hidden,false);
+ assert.deepEqual(u.calls.map(c=>c.method),['GET','GET']);
+});
+test('an existing signed shift wins before calculating a new plan',async()=>{
+ const u=setup(read({shifts:[{shift_id:shiftId,status:'AWAITING_EXACT_ORIGINAL_WORK'}]}));
+ await u.open();
+ assert.equal(u.title(),'Your existing shift');
+ assert.match(u.text(),/Nothing for you to approve here/);
+ assert.equal(u.button('Authorize & start shift').hidden,true);
+ assert.deepEqual(u.calls.map(c=>c.method),['GET']);
+});
+test('a shift that appears during planning still prevents a new approval',async()=>{
+ const u=setup(read(),read({shifts:[{shift_id:shiftId,status:'QUEUED'}],
+  requested_shift_draft:proposal()}));
+ await u.open();
+ assert.equal(u.title(),'Your existing shift');
+ assert.equal(u.button('Authorize & start shift').hidden,true);
+});
+test('empty, unverified, and unavailable plans never show the start action',async()=>{
+ for(const [responses,title] of [
+  [[read(),read({requested_shift_draft:proposal([])})],'No shift ready to authorize'],
+  [[read(),read({requested_shift_draft:{...proposal(),expected_fingerprint:'invalid'}})],'Shift status unavailable'],
+  [[{ok:false,error:'PROVIDER_UNVERIFIED'}],'Shift status unavailable']
+ ]){
+  const u=setup(...responses);await u.open();
+  assert.equal(u.title(),title);
+  assert.equal(u.button('Authorize & start shift').hidden,true);
+  assert.ok(u.calls.every(c=>c.method==='GET'));
+ }
+});
+test('only the explicit Start click posts the exact plan and reports queued, not running',async()=>{
+ const u=setup(read(),read({requested_shift_draft:proposal()}),
+  {ok:true,status:'SHIFT_DURABLY_AUTHORIZED',shift_id:shiftId,initial_authorization_recorded:true,
+   installation_authorized:false,worker_dispatch_verified:false,production_changed:false,
+   governed_auto_trigger:{status:'GOVERNED_START_WAKE_QUEUED'}});
+ await u.open();
+ const start=u.button('Authorize & start shift');
+ await Promise.all([start.events.click(),start.events.click()]);
+ assert.equal(u.calls.length,3);
+ assert.deepEqual(u.calls.map(c=>c.method),['GET','GET','POST']);
+ assert.equal(u.calls[2].body.expected_fingerprint,fingerprint);
+ assert.equal(u.calls[2].body.action,'AUTHORIZE_EXACT_EMPLOYEE_SHIFT');
+ assert.equal(u.calls[2].body.start_mode,'START_NOW');
+ assert.equal(u.title(),'Shift authorized');
+ assert.match(u.text(),/queued the start/);
+ assert.equal(start.hidden,true);
+});
+test('an ambiguous start response asks for status without replaying',async()=>{
+ const u=setup(read(),read({requested_shift_draft:proposal()}),{ok:false,error:'UNVERIFIED'});
+ await u.open();
+ const start=u.button('Authorize & start shift');
+ await start.events.click();
+ assert.equal(u.title(),'Start not yet confirmed');
+ assert.equal(start.hidden,true);
+ assert.equal(u.calls.filter(c=>c.method==='POST').length,1);
+});

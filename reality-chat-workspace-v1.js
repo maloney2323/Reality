@@ -324,12 +324,7 @@
     panels[key]=panel;
     tabs.append(button);
   }
-  // A review link, NOT a Start button or an approval grant. Current verified
-  // decision controls remain owned by the existing approval inbox.
-  const reviewWork=node('button','reality-chat-review-action','Review work & decisions');
-  reviewWork.type='button';
-  reviewWork.addEventListener('click',()=>selectTab('approvals',true));
-  inspector.append(reviewWork,tabs,...panelNames.map(([key])=>panels[key]));
+  inspector.append(tabs,...panelNames.map(([key])=>panels[key]));
   function selectTab(key, moveFocus=false) {
     for (const [name] of panelNames) {
       const active=key===name;
@@ -338,6 +333,8 @@
       panels[name].hidden=!active;
     }
     if(moveFocus) buttons[key].focus();
+    if(key==='work'&&document.body.dataset.realityChatPanel==='work')
+      window.dispatchEvent(new CustomEvent('reality:chat-work-opened'));
   }
   for(const [index,[key]] of panelNames.entries()){
     buttons[key].addEventListener('click',()=>selectTab(key));
@@ -349,18 +346,24 @@
       selectTab(panelNames[target][0],true);
     });
   }
-  panels.work.append(get('realityChatShiftBrief'),get('realityChatActivity'),get('realityChatAutomationDiagnostics'));
+  const shiftHome=node('div','reality-chat-shift-home');
+  shiftHome.id='realityChatShiftHome';
+  const technical=node('details','reality-chat-settings');
+  technical.id='realityChatWorkTechnicalDetails';
+  technical.append(node('summary','','Work history and technical details'),
+    get('realityChatShiftBrief'),get('realityChatActivity'),get('realityChatAutomationDiagnostics'));
+  panels.work.append(shiftHome,technical);
   // Per-conversation technical projections live here, not in the saved transcript.
   const savedWork=node('section','reality-chat-saved-work-readback');
   savedWork.id='realityChatSavedWorkReadback';
-  panels.work.append(savedWork);
+  technical.append(savedWork);
   // These large intake and shift-launch cards previously preceded the conversation,
   // trapping it below the fold on mobile (especially during session recovery).
   // They remain accessible in Work, but the actual conversation is the first view.
-  for(const id of ['realityRileySourceWork','realityRileyShiftLaunch']){
-    const existing=get(id);
-    if(existing) panels.work.append(existing);
-  }
+  const rileySources=get('realityRileySourceWork');
+  if(rileySources)technical.append(rileySources);
+  const legacyRileyLaunch=get('realityRileyShiftLaunch');
+  if(legacyRileyLaunch)legacyRileyLaunch.hidden=true;
   panels.approvals.append(get('realityChatApprovalInbox'));
   panels.approvals.append(decisions);
   const proofLead = node('p','reality-chat-proof-note',
@@ -375,7 +378,7 @@
     otherWork.append(heading('Other research candidates',
       'Separate from completed original #263. Testing is not installation or settlement.'));
     otherWork.append(researchCandidate);
-    panels.work.append(otherWork);
+    technical.append(otherWork);
   }
   // The settled original's proof panel is mounted here by its read-only UI
   // module. Keep the same original decision control and receipt, not a copy.
@@ -507,7 +510,8 @@
     }
   }
   historyToggle.addEventListener('click',()=>openPanel('history'));
-  inspectorToggle.addEventListener('click',()=>{selectTab('approvals');openPanel('work');});
+  inspectorToggle.addEventListener('click',()=>{selectTab('work');openPanel('work');});
+  window.addEventListener('reality:shift-plan-discussion',closePanel);
   // A keyboard/viewport resize must not close a user-requested panel.
   closeSidebar.addEventListener('click',closePanel);
   closeInspector.addEventListener('click',closePanel);

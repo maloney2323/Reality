@@ -71,7 +71,7 @@
  review.type='button';review.disabled=true;
  const footer=node('p','Evidence intake is not executable work. A specific, current, independently qualified job must be presented through the existing governed owner approval flow.');
  root.append(heading,summary,multiOriginal,entries,completionReview,exactReview,refresh,review,footer);
- panel.prepend(root);
+ (get('realityChatWorkTechnicalDetails')||panel).append(root);
  let active=null,loading=false,verified=null;
  const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
  const SHA=/^sha256:[a-f0-9]{64}$/;

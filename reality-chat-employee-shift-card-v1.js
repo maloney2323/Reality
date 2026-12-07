@@ -6,7 +6,7 @@
  'use strict';
  if(!/^\/chat\/?$/.test(location.pathname))return;
  const panel=document.getElementById('realityChatConversation');
- const workPanel=document.getElementById('realityChatPanelWork');
+ const workPanel=document.getElementById('realityChatShiftHome');
  const transcript=document.getElementById('privateTranscript');
  const prompt=document.getElementById('privatePrompt');
  if(!panel||!workPanel||!transcript||!prompt)return;
@@ -15,32 +15,46 @@
  block.id='realityCreateShift';
  block.setAttribute('aria-label','Plan an automated employee shift');
  const x=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e};
- const title=x('h3','Your automated employee shift');
- const detail=x('p','Reality uses your existing employee roles and source-backed backlog. Review and adjust the proposal in Chat; starting work takes one explicit approval.');
+ const title=x('h3','Your shift');
+ const detail=x('p','Reality checks whether you have an existing shift or a new plan to review. Nothing starts until you authorize it.');
  const actions=x('div');actions.className='reality-shift-plan-actions';
- const prepare=x('button','Check shift status');
+ const prepare=x('button','Check shift status');prepare.type='button';
  const close=x('button','Close');close.type='button';close.addEventListener('click',()=>{block.hidden=true;});
- const approve=x('button','Authorize & Start Shift');approve.hidden=true;approve.disabled=true;
+ const approve=x('button','Authorize & start shift');approve.type='button';approve.hidden=true;approve.disabled=true;
  const scheduling=x('details');scheduling.hidden=true;
  const scheduleSummary=x('summary','Schedule for later (optional)');
  const scheduleLabel=x('label','Start at your local time');
  const startAt=x('input');startAt.type='datetime-local';
  scheduleLabel.append(startAt);scheduling.append(scheduleSummary,scheduleLabel);
- startAt.addEventListener('input',()=>{approve.textContent=startAt.value?'Authorize & Schedule Shift':'Authorize & Start Shift';});
+ startAt.addEventListener('input',()=>{approve.textContent=startAt.value?'Authorize & schedule shift':'Authorize & start shift';});
  const edit=x('button','Discuss changes in Chat');edit.hidden=true;
  const reset=x('button','Discard edit request · restore verified plan');reset.hidden=true;
- const info=x('p','Planning is not work authorization. Existing shifts remain authorized; do not start a duplicate.');
+ const info=x('p','Open Work to check your shift.');
  info.setAttribute('role','status');info.setAttribute('aria-live','polite');
  const work=x('div');work.className='reality-shift-plan-assignments';
- actions.append(prepare,edit,reset,approve,close);
- block.append(title,detail,actions,scheduling,info,work);
- // One compact operational card directly in Chat, outside transcript replacement.
- // The Work panel keeps its read-only evidence; never duplicate the start control.
+ actions.append(approve,prepare,edit,reset,close);
+ block.append(title,info,detail,work,scheduling,actions);
+ // One card and one authorization handler, shared by Work and the Chat deep link.
  const composer=document.getElementById('realityChatComposer');
  if(!composer||composer.parentNode!==panel)return;
- block.hidden=true;
- panel.insertBefore(block,composer);
- function showPlan(){block.hidden=false;if(!transcript.contains(block))transcript.append(block);block.scrollIntoView({block:'nearest'});}
+ close.hidden=true;
+ workPanel.append(block);
+ let inWork=true;
+ function showPlan(){
+  inWork=false;close.hidden=false;block.hidden=false;
+  if(block.parentNode!==transcript)transcript.append(block);
+  block.scrollIntoView({block:'nearest'});
+ }
+ function openWork(){
+  if(processing)return;
+  if(!inWork){
+   inWork=true;close.hidden=true;block.hidden=false;workPanel.append(block);
+   requestedHours=8;allEmployees=false;revisionRequested=false;editing=false;startAt.value='';
+   approve.textContent='Authorize & start shift';
+  }
+  void load();
+ }
+ window.addEventListener('reality:chat-work-opened',openWork);
  window.addEventListener('reality:open-shift-plan',event=>{
   if(processing)return;
   const p=event?.detail;
@@ -48,10 +62,10 @@
   allEmployees=p?.all_employees===true;
   revisionRequested=false;editing=false;startAt.value='';
   title.textContent=requestedHours+'-hour proposed employee shift';
-  approve.textContent='Authorize & Start Shift';
+  approve.textContent='Authorize & start shift';
   showPlan();void load();
  });
- new MutationObserver(()=>{if(!block.hidden&&!transcript.contains(block))transcript.append(block);}).observe(transcript,{childList:true});
+ new MutationObserver(()=>{if(!inWork&&!block.hidden&&block.parentNode!==transcript)transcript.append(block);}).observe(transcript,{childList:true});
  const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
  const SHA=/^sha256:[a-f0-9]{64}$/;
  const URL=/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull|actions\/runs)\/[1-9]\d*$/;
@@ -91,21 +105,25 @@
      typeof t.title==='string'&&t.title.length<=210);
  }
  function triggerMessage(r){
-  if(r?.status==='GOVERNED_START_WORKER_OBSERVED')return 'Signed worker independently observed. See verified work updates; job completion is not implied.';
-  if(r?.status==='GOVERNED_START_WAKE_QUEUED')return 'Governed Auto Trigger queued the start. Awaiting independent worker readback.';
+  if(r?.status==='GOVERNED_START_WORKER_OBSERVED')return 'Reality’s worker has picked up this shift. The work is not yet complete.';
+  if(r?.status==='GOVERNED_START_WAKE_QUEUED')return 'Reality queued the start and is waiting for its worker to pick up the shift.';
   if(r?.status==='GOVERNED_START_SCHEDULED')return 'Scheduled for later. No work has started.';
-  return 'Authorization is saved. Automatic start is not yet verified; refresh the existing shift, not a new approval.';
+  return 'Authorization is saved. Reality hasn’t confirmed that work has started yet.';
  }
  function showExisting(s,trigger){
-  draft=null;approve.hidden=true;scheduling.hidden=true;edit.hidden=false;reset.hidden=true;
-  info.textContent='An existing employee shift is already authorized ('+s.status+
-   '). '+triggerMessage(trigger)+' Reality will not create a second shift. Altering live work requires a governed amendment.';
+  draft=null;approve.hidden=true;scheduling.hidden=true;edit.hidden=true;reset.hidden=true;
+  title.textContent='Your existing shift';
+  detail.textContent='You’ve already authorized this shift. There’s no need to start another.';
+  info.textContent=s.status==='AWAITING_EXACT_ORIGINAL_WORK'?
+   'Waiting for Reality to verify the next job. Nothing for you to approve here.':
+   triggerMessage(trigger);
   work.replaceChildren();
   if(Array.isArray(s.steps)){
+   const evidence=x('details');evidence.append(x('summary','See existing assignments'));
    const list=x('ul');for(const st of s.steps.filter(z=>URL.test(z.source_ref||''))){
     const line=x('li',String(st.source_title||st.source_ref).slice(0,250)+
      ' · '+String(st.state||'UNKNOWN').slice(0,65));list.append(line);
-   }work.append(list);
+   }if(list.children.length){evidence.append(list);work.append(evidence);}
   }
  }
  async function appendAllRoleProposals(){
@@ -137,39 +155,53 @@
   work.append(x('p','The existing executable shift contract does not yet bind all eight roles to one approval. No full-team start is offered until those assignments are in the exact signed scope.'));
  }
  async function load(){
-  if(processing)return;processing=true;prepare.disabled=true;approve.hidden=true;scheduling.hidden=true;
-  work.replaceChildren();info.textContent='Checking existing authorization, prior settlements and employee assignments…';
+  if(processing)return;
+  processing=true;draft=null;prepare.disabled=true;approve.hidden=true;approve.disabled=true;
+  edit.hidden=true;reset.hidden=true;scheduling.hidden=true;
+  work.replaceChildren();title.textContent='Your shift';detail.textContent='';
+  info.textContent='Checking your current shift…';
   try{
-   const data=await request('/api/reality/personal-governed-employee-shift?hours='+requestedHours);
-   if(data.status!=='OWNER_SCOPED_EMPLOYEE_SHIFT_READBACK'||
-      data.production_changed!==false||
-      data.shift_approval_does_not_authorize_installation!==true||
-      !Array.isArray(data.shifts)||data.shifts.length>5)
-    throw Error('Shift owner or execution boundary not verified');
-   const existing=data.shifts.find(s=>active.has(s.status)&&
-     UUID.test(s.shift_id||'')&&!s.closed_at);
+   async function readShift(query=''){
+    const data=await request('/api/reality/personal-governed-employee-shift'+query);
+    if(data.status!=='OWNER_SCOPED_EMPLOYEE_SHIFT_READBACK'||
+       data.production_changed!==false||
+       data.shift_approval_does_not_authorize_installation!==true||
+       !Array.isArray(data.shifts)||data.shifts.length>5)
+      throw Error('Shift owner or execution boundary not verified');
+    const existing=data.shifts.find(s=>active.has(s.status)&&!s.closed_at);
+    if(existing&&!UUID.test(existing.shift_id||''))throw Error('Existing shift identity not verified');
+    return {data,existing};
+   }
+   const current=await readShift();
+   if(current.existing){showExisting(current.existing,current.data.governed_auto_trigger);if(allEmployees)await appendAllRoleProposals();return;}
+   info.textContent='Checking for work Reality can propose…';
+   const {data,existing}=await readShift('?hours='+requestedHours);
    if(existing){showExisting(existing,data.governed_auto_trigger);if(allEmployees)await appendAllRoleProposals();return;}
    const p=data.requested_shift_draft;
    if(!validDraft(p))throw Error('Exact owner shift draft was not independently verified');
    draft=p;editing=revisionRequested;edit.hidden=false;
    reset.hidden=!revisionRequested;
-   info.textContent=p.combined_employee_work_orders.task_count+
-    ' selected source-backed assignment(s) for Riley + Taylor, one OpenAI model. '+
-    'Source observations still require qualification. No job has started.'+
-    (revisionRequested?' Requested Chat revisions are NOT incorporated into this original source-fingerprinted draft. Approval is disabled until a revised plan has its own verified fingerprint, or you explicitly discard the edits.':'');
+   const count=p.combined_employee_work_orders.task_count;
+   title.textContent=count?'Proposed shift':'No shift ready to authorize';
+   info.textContent=count?requestedHours+'-hour work window · Riley and Taylor · '+count+
+    (count===1?' assignment':' assignments'):'Reality hasn’t found work it can include in a shift yet.';
+   detail.textContent=count?'Review the assignments below. Starting authorizes Reality to check the work, not to install changes.':
+    'No action needed from you.';
+   if(revisionRequested)info.textContent='Your changes are not in this verified plan. Discard the edits to restore the original before authorizing.';
    const list=x('ul');
    for(const t of p.combined_employee_work_orders.tasks){
     const li=x('li');const name=x('strong',t.title);
-    const desc=x('p','Riley: engineering investigation · Taylor: operational reliability. '+
-      'Next: independently validate current source and acceptance requirements.');
-    const source=x('a','Inspect source');source.href=t.source_ref;
+    const evidence=x('details');evidence.append(x('summary','See assignment source'));
+    const source=x('a','Open source');source.href=t.source_ref;
     source.target='_blank';source.rel='noopener noreferrer';
-    li.append(name,desc,source);list.append(li);
+    evidence.append(source);li.append(name,evidence);list.append(li);
    }
    if(list.children.length)work.append(list);
-   else work.append(x('p','No qualified source assignments are available in this draft. Reality will not authorize an empty shift.'));
+
    if(allEmployees){
     await appendAllRoleProposals();
+    title.textContent='Full team planning preview';
+    detail.textContent='This preview cannot be authorized from here.';
     info.textContent='All-employee planning preview for '+requestedHours+' hours. The exact signed scope currently covers Riley + Taylor only. No full-team work has been authorized.';
     return;
    }
@@ -179,10 +211,11 @@
   }catch(err){
    draft=null;
    const reason=String(err?.message||'Unverified source').slice(0,160);
+   title.textContent='Shift status unavailable';
    info.textContent=reason==='SHIFT_SIGN_IN_REQUIRED'?
-    'Shift details require an authenticated session in this preview. Your previously authorized shift is not cancelled. Sign in to this Reality preview and review Work; this screen requested no new authorization.':
-    'Shift plan unavailable: '+reason+
-    '. This screen did not authorize any new job or shift; check the current owner shift readback.';
+    'Sign in to Reality to check your shift.':
+    'Reality couldn’t verify your shift. Nothing for you to authorize right now.';
+   detail.textContent='Check shift status again later. This does not cancel or restart an existing shift.';
   }finally{processing=false;prepare.disabled=false;}
  }
  prepare.addEventListener('click',()=>void load());
@@ -198,6 +231,7 @@
    'Do NOT start a new shift, alter an existing signed warrant, or approve an installation.\n'+
    'Current source suggestions:\n'+summaries+'\nProposed changes: ';
   prompt.dispatchEvent(new Event('input',{bubbles:true}));
+  if(inWork){window.dispatchEvent(new Event('reality:shift-plan-discussion'));showPlan();}
   prompt.focus({preventScroll:true});
   info.textContent='You can discuss and save revisions in Chat. The currently generated exact plan is no longer approvable; changed assignments must be rebound to a new verified plan fingerprint before execution.';
  });
@@ -231,13 +265,17 @@
       after.worker_dispatch_verified!==false||
       after.production_changed!==false)
     throw Error('No independent owner shift authorization receipt');
-   info.textContent='Exact shift authorization saved ('+after.shift_id+'). '+
-    triggerMessage(after.governed_auto_trigger);
-   draft=null;approve.hidden=true;scheduling.hidden=true;
+   title.textContent='Shift authorized';
+   detail.textContent='No further start approval is needed.';
+   info.textContent=triggerMessage(after.governed_auto_trigger);
+   work.replaceChildren();
+   draft=null;approve.hidden=true;scheduling.hidden=true;edit.hidden=true;
   }catch(err){
    draft=null;approve.hidden=true;
-   info.textContent='Approval not independently confirmed. Refresh the existing shift readback before retrying: '+
-    String(err.message||'Unverified').slice(0,120);
+   title.textContent='Start not yet confirmed';
+   info.textContent='Reality couldn’t confirm whether your approval was saved. Check shift status before trying again.';
+   detail.textContent='Don’t start a second shift.';
+   edit.hidden=true;work.replaceChildren();
   }finally{processing=false;prepare.disabled=false;approve.disabled=false;}
  });
  function revealLinkedShift(){
@@ -260,4 +298,6 @@
  }
  window.addEventListener('hashchange',revealLinkedShift);
  revealLinkedShift();
+ if(location.hash!=='#realityCreateShift'&&document.body?.dataset.realityChatPanel==='work'&&
+    !document.getElementById('realityChatPanelWork')?.hidden)openWork();
 })();
