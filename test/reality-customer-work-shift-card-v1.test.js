@@ -167,7 +167,7 @@ test('standalone Work lists categories before findings and offers shift planning
  assert.match(html,/wcCurrent=wcGroupedPage\?null:'all'/);
  assert.match(html,/wcGroupedPage\?shown\.slice\(0,wcVisibleLimit\)/);
  assert.match(shell,/layout\.insertAdjacentElement\('afterend',planner\)/);
- assert.match(shell,/\['Draft full employee shift','full-workforce'\],\['Review Riley \+ Taylor shift','shift'\]/);
+ assert.match(shell,/\['Review next backlog shift','backlog-review'\],\['Draft full employee shift','full-workforce'\]/);
  assert.match(shell,/reality:work-shift-host-ready/);
 });
 
@@ -188,4 +188,26 @@ test('full workforce mode uses the review-only backlog draft and never shows Sta
  assert.deepEqual(u.calls.map(({url,method})=>[url,method]),[
   ['/api/reality/personal-governed-employee-shift?view=full_workforce_draft','GET']
  ]);
+});
+test('Work sends a separately scoped request only when the owner authorizes backlog source review',async()=>{
+ const u=mount('/work',[read({requested_shift_draft:{...proposal(),backlog_source_review:{
+  source_review_only:true,independently_reconciled_sources:1}}}),
+  {ok:true,status:'SHIFT_DURABLY_AUTHORIZED',shift_id:shiftId,initial_authorization_recorded:true,
+   installation_authorized:false,worker_dispatch_verified:false,production_changed:false}]);
+ await u.open('backlog-review');
+ assert.equal(u.title(),'Proposed backlog review shift');
+ assert.equal(u.calls.length,1);
+ assert.match(u.calls[0].url,/view=work_backlog_source_review/);
+ const start=u.button('Authorize source-review shift');
+ assert.equal(start.hidden,false);
+ await start.events.click();
+ assert.equal(u.calls[1].body.action,'AUTHORIZE_EXACT_BACKLOG_SOURCE_REVIEW_SHIFT');
+ assert.equal(u.calls[1].body.expected_fingerprint,fingerprint);
+});
+test('an open shift blocks the Work backlog start from replacing it',async()=>{
+ const u=mount('/work',[read({shifts:[{shift_id:shiftId,status:'AWAITING_EXACT_ORIGINAL_WORK'}]})]);
+ await u.open('backlog-review');
+ assert.equal(u.title(),'Your existing shift');
+ assert.equal(u.button('Authorize source-review shift').hidden,true);
+ assert.equal(u.calls.length,1);
 });

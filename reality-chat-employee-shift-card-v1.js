@@ -27,7 +27,7 @@ function mountRealityShiftCard(){
  const scheduleLabel=x('label','Start at your local time');
  const startAt=x('input');startAt.type='datetime-local';
  scheduleLabel.append(startAt);scheduling.append(scheduleSummary,scheduleLabel);
- startAt.addEventListener('input',()=>{approve.textContent=startAt.value?'Authorize & schedule shift':'Authorize & start shift';});
+ startAt.addEventListener('input',()=>{approve.textContent=startAt.value?'Authorize & schedule shift':backlogReview?'Authorize source-review shift':'Authorize & start shift';});
  const edit=x('button','Discuss changes in Chat');edit.hidden=true;
  const reset=x('button','Discard edit request · restore verified plan');reset.hidden=true;
  const info=x('p','Open Work to check your shift.');
@@ -58,6 +58,7 @@ function mountRealityShiftCard(){
   window.addEventListener('reality:work-plan-shift',event=>{
    if(processing)return;
    fullWorkforce=event.detail?.mode==='full-workforce';
+   backlogReview=event.detail?.mode==='backlog-review';
    allEmployees=event.detail?.mode==='employees';
    block.hidden=false;
    block.scrollIntoView({block:'nearest'});
@@ -67,7 +68,7 @@ function mountRealityShiftCard(){
  window.addEventListener('reality:open-shift-plan',event=>{
   if(standalone||processing)return;
   const p=event?.detail;
-  fullWorkforce=false;
+  fullWorkforce=false;backlogReview=false;
   requestedHours=Number.isSafeInteger(p?.duration_hours)&&p.duration_hours>=1&&p.duration_hours<=12?p.duration_hours:8;
   allEmployees=p?.all_employees===true;
   revisionRequested=false;editing=false;startAt.value='';
@@ -81,7 +82,7 @@ function mountRealityShiftCard(){
  const URL=/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull|actions\/runs)\/[1-9]\d*$/;
  const active=new Set(['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK']);
  let draft=null,editing=false,revisionRequested=false,processing=false;
- let requestedHours=8,allEmployees=false,fullWorkforce=false;
+ let requestedHours=8,allEmployees=false,fullWorkforce=false,backlogReview=false;
  async function request(url,options={}){
   const res=await fetch(url,{method:'GET',credentials:'same-origin',cache:'no-store',
    signal:AbortSignal.timeout(40000),...options});
@@ -209,6 +210,8 @@ function mountRealityShiftCard(){
   processing=true;draft=null;prepare.disabled=true;approve.hidden=true;approve.disabled=true;
   edit.hidden=true;reset.hidden=true;scheduling.hidden=true;
   work.replaceChildren();title.textContent='Your shift';detail.textContent='';
+  prepare.textContent=fullWorkforce?'Refresh draft':'Check shift status';
+  approve.textContent=startAt.value?'Authorize & schedule shift':backlogReview?'Authorize source-review shift':'Authorize & start shift';
   info.textContent='Checking your current shift…';
   try{
    if(fullWorkforce){await renderFullWorkforce();return;}
@@ -223,7 +226,8 @@ function mountRealityShiftCard(){
     if(existing&&!UUID.test(existing.shift_id||''))throw Error('Existing shift identity not verified');
     return {data,existing};
    }
-   const current=await readShift();
+   const current=backlogReview?
+    await readShift('?view=work_backlog_source_review&hours='+requestedHours):await readShift();
    if(current.existing){showExisting(current.existing,current.data.governed_auto_trigger);if(allEmployees)await appendAllRoleProposals();return;}
    if(standalone&&allEmployees){
     title.textContent='Plan by employee';
@@ -233,17 +237,22 @@ function mountRealityShiftCard(){
     return;
    }
    info.textContent='Checking for work Reality can propose…';
-   const {data,existing}=await readShift('?hours='+requestedHours);
+   const {data,existing}=backlogReview?current:await readShift('?hours='+requestedHours);
    if(existing){showExisting(existing,data.governed_auto_trigger);if(allEmployees)await appendAllRoleProposals();return;}
    const p=data.requested_shift_draft;
    if(!validDraft(p))throw Error('Exact owner shift draft was not independently verified');
+   if(backlogReview&&(p.backlog_source_review?.source_review_only!==true||
+      p.backlog_source_review.independently_reconciled_sources!==p.combined_employee_work_orders.task_count))
+    throw Error('Backlog source-review scope not verified');
    draft=p;editing=revisionRequested;edit.hidden=standalone;
    reset.hidden=!revisionRequested;
    const count=p.combined_employee_work_orders.task_count;
-   title.textContent=count?'Proposed shift':'No shift ready to authorize';
+   title.textContent=count?(backlogReview?'Proposed backlog review shift':'Proposed shift'):'No shift ready to authorize';
    info.textContent=count?requestedHours+'-hour work window · Riley and Taylor · '+count+
     (count===1?' assignment':' assignments'):'Reality hasn’t found work it can include in a shift yet.';
-   detail.textContent=count?'Review the assignments below. Starting authorizes Reality to check the work, not to install changes.':
+   detail.textContent=count?(backlogReview?
+    'Riley and Taylor will check these specific open issues and record evidence for the next decision. This is not approval to repair or install anything.':
+    'Review the assignments below. Starting authorizes Reality to check the work, not to install changes.'):
     'No action needed from you.';
    if(revisionRequested)info.textContent='Reality hasn’t verified a plan with your edits. Discard the edits to review the original plan again.';
    const list=x('ul');
@@ -314,7 +323,7 @@ function mountRealityShiftCard(){
    }
    const after=await request('/api/reality/personal-governed-employee-shift',{
     method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify({action:'AUTHORIZE_EXACT_EMPLOYEE_SHIFT',
+    body:JSON.stringify({action:backlogReview?'AUTHORIZE_EXACT_BACKLOG_SOURCE_REVIEW_SHIFT':'AUTHORIZE_EXACT_EMPLOYEE_SHIFT',
      expected_fingerprint:p.expected_fingerprint,
      planned_start_at:requestedStart.toISOString(),
      start_mode:startAt.value?'SCHEDULE':'START_NOW',
