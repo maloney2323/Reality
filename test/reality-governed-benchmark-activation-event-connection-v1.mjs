@@ -1300,6 +1300,69 @@ BEGIN
 END $triage_fixture$;
 ROLLBACK;
 `;
-const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks+'\n'+savedTriageChecks,encoding:'utf8'});
+
+const timeoutObservationChecks=`
+BEGIN;
+INSERT INTO vault.decrypted_secrets VALUES('reality_final_loop_release_preparation_preview_host_v1','reality-git-fix-observe-maloney2323-5310s-projects.vercel.app');
+DO $timeout_fixture$
+DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); incident uuid:=gen_random_uuid();
+ orig text:='work:'||repeat('e',32); source text:='https://github.com/fixture/reality/pull/777'; fp text:='sha256:'||repeat('f',64);
+ body jsonb; ev jsonb; q jsonb; sent jsonb; accepted jsonb; marker jsonb; response text; recorded timestamptz:=clock_timestamp()-interval '4 minutes';
+ old_id bigint:=98761; preview_id text:='dpl_observationfixture'; before_count int;
+BEGIN
+ INSERT INTO reality_internal.governed_employee_shifts_v1(shift_id,owner_id,authorized_at) VALUES(s,o,recorded);
+ body:='{"status":"GOVERNED_RELEASE_CONTROL_INDEPENDENT_READ_OR_CLAIM_FAILED","provider_failure":{"provider":"SUPABASE","operation":"reality_prepare_governed_signed_worker_release_v1","classification":"TIMEOUT","automatic_replay_permitted":false,"effect_reconciliation_required":true},"owner_approval_granted_by_controller":false,"production_changed":false,"new_shift_started":false,"original_job_completed":false}';
+ response:=body::text;
+ ev:=jsonb_build_object('request_id',req,'proposal_fingerprint',fp,'original_work_id',orig,'source_ref',source,'observed_at',recorded,
+  'response_sha256','sha256:'||encode(sha256(convert_to(response,'UTF8')),'hex'));
+ INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(owner_id,shift_id,incident_id,evidence_sha256,kind,evidence_key,source_evidence)
+  VALUES(o,s,incident,'sha256:'||encode(sha256(convert_to(ev::text,'UTF8')),'hex'),'ELIGIBLE_WORK_NO_DISPATCH','timeout-case',ev);
+ ev:=ev||jsonb_build_object('evidence_sha256','sha256:'||encode(sha256(convert_to(ev::text,'UTF8')),'hex'));
+ q:=jsonb_build_object('incident_id',incident,'source_evidence_sha256',ev->>'evidence_sha256',
+  'status','QUALIFIED_INDEPENDENT_CONTROL_PLANE_INVESTIGATION','next_governed_action','RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY',
+  'provider_effect_verified',false,'replay_authorized',false,'execution_authorized',false);
+ q:=q||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(q::text,'UTF8')),'hex'),'qualified_at',recorded);
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,
+  capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,proposal_fingerprint,activation_dispatch)
+ VALUES(req,o,s,'PREPARED',clock_timestamp()+interval '10 minutes','REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+  jsonb_build_object('target_environment','CANONICAL_BENCHMARK_PREVIEW','runtime_database_project_ref','hvkfreoagbrphwghjajw',
+   'diagnostic_only',true,'production_changed',false,'original_work_id',orig,'source_ref',source),
+  repeat('b',40),'fix/fixture','reality-signed-worker-fixture.vercel.app',fp,
+  jsonb_build_object('state','QUEUED','issued_at',extract(epoch FROM recorded)::bigint,'network_request_id',old_id,
+   'authenticated_at',recorded,'recovery_qualification',q,'return_observation',ev));
+ SELECT count(*) INTO before_count FROM public.fixture_network_calls;
+ INSERT INTO net._http_response VALUES(old_id,503,false,NULL,recorded,'{"status":"UNRELATED_503"}');
+ IF reality_internal.observe_benchmark_activation_timeout_effect_v1()<>0 THEN RAISE EXCEPTION 'UNBOUND_TIMEOUT_DISPATCHED';END IF;
+ UPDATE net._http_response SET content=response WHERE id=old_id;
+ IF reality_internal.observe_benchmark_activation_timeout_effect_v1()<>1 THEN RAISE EXCEPTION 'QUALIFIED_TIMEOUT_NOT_DISPATCHED';END IF;
+ IF reality_internal.observe_benchmark_activation_timeout_effect_v1()<>0 OR
+    (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1 THEN RAISE EXCEPTION 'TIMEOUT_OBSERVATION_DUPLICATE';END IF;
+ SELECT c.body INTO sent FROM public.fixture_network_calls c WHERE c.body->>'request_id'=req::text;
+ IF sent->>'intent' IS DISTINCT FROM 'OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT' THEN RAISE EXCEPTION 'TIMEOUT_REPLAYED_ACTIVATION';END IF;
+ PERFORM set_config('role','service_role',true);
+ IF public.reality_authenticate_benchmark_release_transport_v1(req,fp,sent->>'intent',(sent->>'issued_at')::bigint,
+     repeat('0',64),repeat('c',40),preview_id)->>'status' IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'INVALID_OBSERVATION_SIGNATURE_ACCEPTED';END IF;
+ accepted:=public.reality_authenticate_benchmark_release_transport_v1(req,fp,sent->>'intent',(sent->>'issued_at')::bigint,sent->>'signature',repeat('c',40),preview_id);
+ IF NOT coalesce(accepted @> '{"status":"EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED","read_only":true,"execution_authorized":false,"production_changed":false}',false)
+  OR public.reality_authenticate_benchmark_release_transport_v1(req,fp,sent->>'intent',(sent->>'issued_at')::bigint,sent->>'signature',repeat('c',40),preview_id)->>'status' IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'TIMEOUT_OBSERVATION_AUTH_NOT_ONE_USE';END IF;
+ PERFORM set_config('role','none',true);
+ SELECT a.activation_dispatch->'timeout_effect_observation' INTO marker FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=req;
+ body:=jsonb_build_object('status','BENCHMARK_ACTIVATION_TIMEOUT_CURRENT_ALIAS_OBSERVED','request_id',req,'shift_id',s,
+  'recovery_qualification_sha256',q->>'receipt_sha256','alias',accepted->>'scheduled_alias','deployment_id',preview_id,'release_sha',repeat('a',40),
+  'historical_provider_effect_verified',false,'read_only',true,'release_switch_attempted',false,'production_changed',false);
+ INSERT INTO net._http_response VALUES((marker->>'network_request_id')::bigint,200,false,NULL,(marker->>'queued_at')::timestamptz,body::text);
+ IF reality_internal.observe_benchmark_activation_timeout_effect_v1()<>1 THEN RAISE EXCEPTION 'TIMEOUT_OBSERVATION_NOT_RECORDED';END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+  WHERE a.request_id=req AND a.state='PREPARED' AND a.claim_id IS NULL AND a.provider_alias_observed_at IS NULL
+   AND a.activation_dispatch->'return_observation'=ev
+   AND a.activation_dispatch#>'{timeout_effect_observation,return_observation}' @>
+   '{"status":"BENCHMARK_ACTIVATION_TIMEOUT_CURRENT_ALIAS_OBSERVED","historical_provider_effect_verified":false,"replay_authorized":false,"execution_authorized":false}'::jsonb)
+ THEN RAISE EXCEPTION 'TIMEOUT_OBSERVATION_LOST_HISTORY_OR_ADVANCED_WITHOUT_PROOF';END IF;
+END $timeout_fixture$;
+ROLLBACK;
+`;
+const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks+'\n'+savedTriageChecks+'\n'+timeoutObservationChecks,encoding:'utf8'});
 assert.equal(result.status,0,result.stderr+'\n'+result.stdout);
 console.log('Qualified activation event, no-grant denial and one-use transport verified against an ephemeral PostgreSQL fixture.');

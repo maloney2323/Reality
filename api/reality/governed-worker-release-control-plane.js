@@ -153,7 +153,7 @@ export function validBenchmarkReleaseTransport(req,env){
   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
   !Object.keys(req.query||{}).length&&b&&typeof b==='object'&&!Array.isArray(b)&&Object.getPrototypeOf(b)===Object.prototype&&
   Object.keys(b).sort().join(',')==='intent,issued_at,proposal_fingerprint,request_id,signature'&&
-  ['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'].includes(b.intent)&&
+  ['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR','OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT'].includes(b.intent)&&
   UUID.test(b.request_id||'')&&HASH.test(b.proposal_fingerprint||'')&&
   Number.isSafeInteger(b.issued_at)&&Math.abs(Math.floor(Date.now()/1000)-b.issued_at)<=120&&
   /^[a-f0-9]{64}$/.test(b.signature||'');
@@ -251,6 +251,29 @@ export default async function handler(req,res){
    const direction=await adapters.readDirection({ownerId:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID,
     shiftId:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID});
    return result(res,200,direction.status,{direction,read_only:true,release_switch_attempted:false});
+  }
+
+  // This signed branch must exit before qualification, packet preparation,
+  // owner approval, DB release claim, or the provider alias write.
+  if(transportAuth?.intent==='OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT'){
+   if(transportAuth.read_only!==true||transportAuth.execution_authorized!==false||
+      transportAuth.scheduled_alias!==env.REALITY_SIGNED_WORKER_STABLE_ALIAS||
+      transportAuth.target_release_ref!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF||
+      !HASH.test(transportAuth.recovery_qualification_sha256||''))
+    return result(res,409,'BENCHMARK_ACTIVATION_TIMEOUT_OBSERVATION_SCOPE_UNVERIFIED',{release_switch_attempted:false});
+   const observed=await adapters.observeAlias(transportAuth.scheduled_alias);
+   if(observed?.provider!=='VERCEL'||observed.independently_observed!==true||
+      observed.project_verified!==true||observed.preview_only!==true||
+      observed.alias!==transportAuth.scheduled_alias||
+      !/^dpl_[A-Za-z0-9_-]{8,75}$/.test(observed.deployment_id||'')||
+      !SHA.test(observed.resolved_release_sha||''))
+    return result(res,409,'BENCHMARK_ACTIVATION_TIMEOUT_ALIAS_NOT_VERIFIED',{release_switch_attempted:false});
+   return result(res,200,'BENCHMARK_ACTIVATION_TIMEOUT_CURRENT_ALIAS_OBSERVED',{
+    request_id:transportAuth.request_id,shift_id:transportAuth.shift_id,
+    recovery_qualification_sha256:transportAuth.recovery_qualification_sha256,
+    alias:observed.alias,deployment_id:observed.deployment_id,release_sha:observed.resolved_release_sha,
+    historical_provider_effect_verified:false,read_only:true,release_switch_attempted:false
+   });
   }
   const schedule=await adapters.readSchedule();
   const currentAlias=await adapters.observeAlias(schedule.host);

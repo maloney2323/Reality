@@ -614,7 +614,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
    db.project!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF||
    !UUID.test(message?.request_id||'')||!HASH.test(message?.proposal_fingerprint||'')||
-   !['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'].includes(message?.intent)||
+   !['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR','OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT'].includes(message?.intent)||
    !Number.isSafeInteger(message?.issued_at)||! /^[a-f0-9]{64}$/.test(message?.signature||''))
    throw Error('EXACT_RELEASE_TRANSPORT_REQUIRED');
   const auth=await serviceRpc('reality_authenticate_benchmark_release_transport_v1',{
