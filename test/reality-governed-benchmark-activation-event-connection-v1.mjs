@@ -616,6 +616,58 @@ DO $fixture$DECLARE b jsonb; prev jsonb; q jsonb;BEGIN
  THEN RAISE EXCEPTION 'EXACT_POST_TIMEOUT_PREPARATION_NOT_AUTHENTICATED %',q;END IF;
 END$fixture$;
 RESET ROLE;
+-- A prepared packet after recovery is not durable permission to execute.
+-- If it ages out untouched, the same watchdog can renew it once more
+-- while preserving the preceding expiry, timeout and unresolved activation.
+DO $fixture$DECLARE n bigint; h0 jsonb; h1 jsonb; stamp timestamptz:=clock_timestamp();BEGIN
+ SELECT count(*) INTO n FROM public.fixture_network_calls;
+ SELECT activation_dispatch->'claimed_activation_successor_preparation_history' INTO h0
+  FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=
+  jsonb_set(activation_dispatch,'{claimed_activation_successor_preparation}',
+   activation_dispatch->'claimed_activation_successor_preparation'||jsonb_build_object(
+    'issued_at',floor(extract(epoch FROM stamp-interval '4 minutes'))::bigint,
+    'queued_at',stamp-interval '4 minutes','authenticated_at',stamp-interval '3 minutes'))
+  WHERE request_id=fid(6);
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,prepared_at,
+  capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,previous_release_sha,previous_release_ref,proposal_fingerprint)
+ SELECT fid(197),owner_id,shift_id,'PREPARED',stamp-interval '1 minute',stamp-interval '2 minutes',capability_key,
+  runtime_scope||jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',h('9'),'target_deployment_id','dpl_timeoutrefresh123'),
+  repeat('e',40),release_ref,scheduled_alias,release_sha,release_ref,h('f')
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET approval_receipt_sha256=h('d') WHERE request_id=fid(197);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ THEN RAISE EXCEPTION 'POST_TIMEOUT_APPROVED_PACKET_REPLACED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET approval_receipt_sha256=NULL WHERE request_id=fid(197);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NULL
+ THEN RAISE EXCEPTION 'EXPIRED_POST_TIMEOUT_PACKET_NOT_RENEWED';END IF;
+ SELECT activation_dispatch->'claimed_activation_successor_preparation_history' INTO h1
+  FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ IF jsonb_array_length(h1)<>3 OR h1->0 IS DISTINCT FROM h0->0 OR h1->1 IS DISTINCT FROM h0->1
+ OR NOT coalesce(h1->2->'return_observation' @> jsonb_build_object('status','EXPIRED_UNCLAIMED_PREPARATION_FENCED',
+  'expired_successor_request_id',fid(197),'previous_timeout_receipt_sha256',h0->1->'return_observation'->>'receipt_sha256',
+  'historical_activation_outcome_verified',false,'replay_authorized',false,'execution_authorized',false),false)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(197)
+  AND state='EXPIRED_UNAPPROVED' AND claim_id IS NULL AND approval_receipt_sha256 IS NULL)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(95)
+  AND state='CLAIMED_ONCE' AND claim_id=fid(96) AND provider_alias_observed_at IS NULL)
+ OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ OR (SELECT count(*) FROM public.fixture_network_calls)<>n+1
+ THEN RAISE EXCEPTION 'POST_TIMEOUT_RENEWAL_LOST_LINEAGE_OR_DUPLICATED';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',
+  (b->>'issued_at')::bigint,b->>'signature',repeat('e',40),'dpl_timeoutrefresh123');
+ IF q->>'status' IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'EXPIRED_POST_TIMEOUT_TARGET_ACCEPTED';END IF;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',
+  (b->>'issued_at')::bigint,b->>'signature',repeat('f',40),'dpl_postexpiryrefresh123');
+ IF NOT coalesce(q @> '{"status":"EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED","preparation_only":true,"execution_authorized":false,"production_changed":false}'::jsonb,false)
+ THEN RAISE EXCEPTION 'POST_TIMEOUT_RENEWAL_TRANSPORT_NOT_AUTHENTICATED %',q;END IF;
+END$fixture$;
+RESET ROLE;
 ROLLBACK TO SAVEPOINT claimed_preauth_timeout_fixture;
 SET ROLE service_role;
 DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
