@@ -90,18 +90,30 @@ export async function loginChat(req,res,{fetchImpl=fetch,env=process.env}={}){
  if(typeof signed.body?.access_token!=='string'||
     typeof signed.body?.refresh_token!=='string')
   fail('CHAT_AUTH_PROVIDER_RESPONSE_UNVERIFIED',503);
- const user=await provider(c,'user',{token:signed.body.access_token,fetchImpl});
- if(!user.ok){
-  if(user.status===429||user.status>=500)
-   fail('CHAT_AUTH_PROVIDER_TEMPORARILY_UNAVAILABLE',503);
-  fail('CHAT_LOGIN_IDENTITY_UNVERIFIED',503);
+ // The password grant is a direct, server-side response from the pinned
+ // Auth project. It already returns the authenticated user with the tokens.
+ // Avoid a redundant network lookup before issuing the sealed session.
+ // Existing session reads and work/approval checks still verify live identity.
+ let userId;
+ if(Object.hasOwn(signed.body,'user')){
+  userId=signed.body.user?.id;
+  if(typeof userId!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(userId))
+   fail('CHAT_LOGIN_IDENTITY_UNVERIFIED',503);
+ }else{
+  // A legacy grant without a user must independently verify identity.
+  const user=await provider(c,'user',{token:signed.body.access_token,fetchImpl});
+  if(!user.ok){
+   if(user.status===429||user.status>=500)
+    fail('CHAT_AUTH_PROVIDER_TEMPORARILY_UNAVAILABLE',503);
+   fail('CHAT_LOGIN_IDENTITY_UNVERIFIED',503);
+  }
+  userId=user.body?.id;
+  if(typeof userId!=='string'||!userId)fail('CHAT_LOGIN_IDENTITY_UNVERIFIED',503);
  }
- if(typeof user.body?.id!=='string'||!user.body.id)
-  fail('CHAT_LOGIN_IDENTITY_UNVERIFIED',503);
  const now=Date.now();
  setCookie(res,{access:signed.body.access_token,refresh:signed.body.refresh_token,
   expires:now+Math.min(86400,Number(signed.body.expires_in)||3600)*1000},c.seal);
- return {authenticated:true,user_id:user.body.id};
+ return {authenticated:true,user_id:userId};
 }
 // Only Supabase Auth's verified passkey assertion may supply these new tokens.
 // Never accept credentials or user claims directly from a browser as session proof.
