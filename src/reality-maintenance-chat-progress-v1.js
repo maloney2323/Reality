@@ -34,6 +34,7 @@ export function projectMaintenanceChatProgress({owner,maintenance,health,inciden
  const reviewed=current&&date(health.last_worker_completed_at)&&
   health.worker_safe_result==='INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN';
  const steps=[step('Shift authorized','Your existing maintenance shift is still open. You do not need to approve the shift again.')];
+ let recoveryDecision=current&&verifiedIncidents?'CHECK_EXACT_RECOVERY_DECISION':'RECOVERY_EVIDENCE_UNAVAILABLE';
  if(reviewed)steps.push(step('Last verified progress','The worker recorded an independent review of the investigation. The original job was still open at that step.'));
  else if(current&&date(health.last_worker_completed_at))
   steps.push(step('Last verified progress','A worker step finished. That receipt does not confirm the original job is done.'));
@@ -41,6 +42,7 @@ export function projectMaintenanceChatProgress({owner,maintenance,health,inciden
  if(blocker){
   const missingReceipt=blocker.kind==='ELIGIBLE_WORK_NO_DISPATCH'&&
    /claimed activation.+(?:lost|missing).+terminal observation/i.test(blocker.error_summary);
+  if(missingReceipt)recoveryDecision='RECONCILE_PREVIOUS_REQUEST_FIRST';
   const why=missingReceipt?
    'A continuation request was claimed, but its final receipt is missing. I cannot tell whether that request ran.':
    blocker.error_summary;
@@ -64,7 +66,7 @@ export function projectMaintenanceChatProgress({owner,maintenance,health,inciden
    'I cannot confirm a current blocker or a completed recovery from the available records.'));
  }
  return {status:'OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED',owner_scope_verified:true,
-  shift_id:warrant.shift_id,incident_id:blocker?.incident_id??null,
+  shift_id:warrant.shift_id,incident_id:blocker?.incident_id??null,recovery_decision:recoveryDecision,
   observed_at:blocker?.last_observed_at??(current&&date(health.checked_at)?health.checked_at:null),
   read_only:true,shift_started:false,installation_authorized:false,production_changed:false,steps};
 }

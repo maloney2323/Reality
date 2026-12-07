@@ -31,6 +31,7 @@ test('active shift update shows last verified progress, exact stopper, no invest
  assert.match(p.steps[2].detail,/receipt is missing.*cannot tell/);
  assert.match(p.steps[3].detail,/No investigation has picked it up/);
  assert.match(p.steps[4].detail,/that exact request.*same shift/);
+ assert.equal(p.recovery_decision,'RECONCILE_PREVIOUS_REQUEST_FIRST');
  assert.equal(p.shift_started,false);
  assert.equal(p.installation_authorized,false);
 });
@@ -71,4 +72,23 @@ test('Reality Chat reads the status automatically and renders it inside the conv
  assert.match(ui,/maintenance_update=1[\s\S]+?method:'GET'/);
  assert.match(api,/req\.method==='GET'&&String\(req\.query\?\.maintenance_update/);
  assert.doesNotMatch(ui,/setInterval\(/);
+});
+
+test('a same-shift recovery decision can be checked only after verified readback',()=>{
+ const noProof=project({health:null,incidents:null});
+ assert.equal(noProof.recovery_decision,'RECOVERY_EVIDENCE_UNAVAILABLE');
+ const checked=project({incidents:incidents([])});
+ assert.equal(checked.recovery_decision,'CHECK_EXACT_RECOVERY_DECISION');
+ assert.equal(checked.installation_authorized,false);
+});
+test('maintenance action rechecks evidence and uses the existing exact approval only if eligible',()=>{
+ const ui=readFileSync(new URL('../reality-chat-operational-incident-briefing-v1.js',import.meta.url),'utf8');
+ const release=readFileSync(new URL('../reality-chat-governed-release-v1.js',import.meta.url),'utf8');
+ assert.match(ui,/updateMaintenanceProgress\(\{checkDecision:true\}\)/);
+ assert.match(ui,/RECONCILE_PREVIOUS_REQUEST_FIRST'\)\{[\s\S]+?There’s no approval for you yet/);
+ assert.match(ui,/reality:chat-maintenance-release-requested[\s\S]+?shift_id:p.shift_id/);
+ assert.match(release,/prepareRelease\(\{expectedShift:id\}\)/);
+ assert.match(release,/expectedShift&&\(p.shift_id!==expectedShift\|\|p.runtime_scope.diagnostic_only!==true/);
+ assert.match(release,/packet.shift_id===blockedMaintenanceShift/);
+ assert.match(release,/request\(\{intent:'OWNER_PREPARE_EXACT_RELEASE'\}\)/);
 });

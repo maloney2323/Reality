@@ -57,19 +57,24 @@
  const progressHeading=node('strong','','Reality · Maintenance shift update');
  const progressSteps=node('ol','');
  const progressTime=node('p','rx-owner-incidents-caption');
- progressCard.append(progressHeading,progressSteps,progressTime);
+ const recoveryHint=node('p','rx-owner-incidents-caption');
+ recoveryHint.setAttribute('role','status');recoveryHint.setAttribute('aria-live','polite');
+ const recoveryCheck=node('button','rx-owner-incidents-refresh','Check recovery & approval');
+ recoveryCheck.type='button';recoveryCheck.hidden=true;
+ progressCard.append(progressHeading,progressSteps,progressTime,recoveryHint,recoveryCheck);
  let progressBusy=false,progressAgain=false,progressFingerprint='';
  function attachProgressCard(){
   if(!progressCard.hidden&&progressCard.parentNode!==thread)thread.append(progressCard);
  }
  new MutationObserver(attachProgressCard).observe(thread,{childList:true});
- async function updateMaintenanceProgress(){
+ async function updateMaintenanceProgress({checkDecision=false}={}){
   if(!isChat()||!isSigned()||document.visibilityState==='hidden')return;
-  if(progressBusy){progressAgain=true;return;}
+  if(progressBusy){if(!checkDecision)progressAgain=true;return;}
   const conversation=window.realityActiveConversationId?.();
   const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
   if(!uuid.test(conversation||''))return;
-  progressBusy=true;
+  progressBusy=true;recoveryCheck.disabled=true;
+  if(checkDecision)recoveryHint.textContent='Checking the existing shift and its recovery evidence…';
   try{
    const r=await fetch('/api/reality/personal-chat?maintenance_update=1&conversation_id='+encodeURIComponent(conversation),{
     method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(11000)});
@@ -80,10 +85,11 @@
       body.production_changed!==false)throw Error('MAINTENANCE_CHAT_PROGRESS_UNAVAILABLE');
    const p=body.maintenance_shift_progress;
    if(p===null){progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
-    progressFingerprint='';return;}
+    recoveryHint.textContent='';recoveryCheck.hidden=true;progressFingerprint='';return;}
    if(p?.status!=='OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED'||!uuid.test(p.shift_id||'')||
       p.owner_scope_verified!==true||p.read_only!==true||p.shift_started!==false||
       p.installation_authorized!==false||p.production_changed!==false||
+      !['CHECK_EXACT_RECOVERY_DECISION','RECONCILE_PREVIOUS_REQUEST_FIRST','RECOVERY_EVIDENCE_UNAVAILABLE'].includes(p.recovery_decision)||
       !Array.isArray(p.steps)||p.steps.length<3||p.steps.length>5||p.steps.some(s=>
        typeof s?.label!=='string'||s.label.length>60||
        typeof s.detail!=='string'||s.detail.length>340))
@@ -102,19 +108,34 @@
     progressCard.hidden=false;attachProgressCard();
     if(atBottom)thread.scrollTop=thread.scrollHeight;
    }else attachProgressCard();
+   recoveryCheck.hidden=false;
+   if(p.recovery_decision==='RECONCILE_PREVIOUS_REQUEST_FIRST'){
+    window.dispatchEvent(new CustomEvent('reality:maintenance-release-check-blocked',{detail:{shift_id:p.shift_id}}));
+    recoveryHint.textContent=(checkDecision?'Still blocked. ':'')+
+     'There’s no approval for you yet. I need to verify what the previous request did. Your existing approval is still valid.';
+   }else if(p.recovery_decision==='RECOVERY_EVIDENCE_UNAVAILABLE'){
+    if(checkDecision)window.dispatchEvent(new CustomEvent('reality:maintenance-release-check-blocked',{detail:{shift_id:p.shift_id}}));
+    recoveryHint.textContent='I can’t verify a recovery decision for this shift yet. Don’t approve or start another shift.';
+   }else if(checkDecision){
+    recoveryHint.textContent='Checking for a verified recovery decision for this shift. Nothing is approved by this check.';
+    window.dispatchEvent(new CustomEvent('reality:chat-maintenance-release-requested',{detail:{shift_id:p.shift_id}}));
+   }else recoveryHint.textContent='Check whether this shift has a verified recovery decision for you.';
   }catch{
    if(!isSigned()||window.realityActiveConversationId?.()!==conversation)return;
    if(!progressCard.hidden){
     progressSteps.replaceChildren(node('li','','I can’t verify the latest shift progress. No resume or restart is confirmed.'));
     progressTime.textContent='';progressFingerprint='';
+    recoveryHint.textContent='The recovery check couldn’t be verified. No shift was started or approved.';
    }
   }finally{
-   progressBusy=false;
+   progressBusy=false;recoveryCheck.disabled=false;
    if(progressAgain){progressAgain=false;void updateMaintenanceProgress();}
   }
  }
+ recoveryCheck.addEventListener('click',()=>void updateMaintenanceProgress({checkDecision:true}));
  new MutationObserver(()=>{
-  if(!isSigned()){progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';progressFingerprint='';}
+  if(!isSigned()){progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
+   recoveryHint.textContent='';recoveryCheck.hidden=true;progressFingerprint='';}
  }).observe(signed,{attributes:true,attributeFilter:['style']});
  const workPanel=document.getElementById('realityChatPanelWork');
  if(workPanel)workPanel.prepend(root);

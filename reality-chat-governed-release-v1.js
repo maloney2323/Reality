@@ -46,7 +46,7 @@
  discuss.type='button';discuss.hidden=true;
  actions.append(check,approve,delegate,discuss);card.append(header,detail,limits,actions,message,evidenceDetails);
  let packet=null,busy=false,uncertain=false,dismissed=true,epoch=0;
- let sessionPreparationStarted=false;
+ let sessionPreparationStarted=false,blockedMaintenanceShift=null;
  function presentDecision(){dismissed=false;card.hidden=false;if(!thread.contains(card))thread.append(card);}
  const publishPending=count=>window.dispatchEvent(new CustomEvent('reality:pending-decisions-readback',{detail:{source:'release',count}}));
  function hide(){dismissed=true;card.hidden=true;card.remove();}
@@ -57,6 +57,19 @@
   card.scrollIntoView({block:'nearest'});
   // This explicit Chat button checks the existing packet, never approves it.
   if(event.detail?.check===true&&!busy&&!packet&&!uncertain)void prepareRelease();
+ });
+ window.addEventListener('reality:maintenance-release-check-blocked',event=>{
+  const id=event.detail?.shift_id;
+  if(!signed()||!UUID.test(id||''))return;
+  blockedMaintenanceShift=id;
+  if(!packet||packet.shift_id===id){clear();hide();publishPending(null);}
+ });
+ window.addEventListener('reality:chat-maintenance-release-requested',event=>{
+  const id=event.detail?.shift_id;
+  if(!signed()||!UUID.test(id||'')||busy||uncertain)return;
+  if(blockedMaintenanceShift===id)blockedMaintenanceShift=null;
+  presentDecision();card.scrollIntoView({block:'nearest'});
+  void prepareRelease({expectedShift:id});
  });
  // Keep the visible Chat decision through saved-history rerenders.
  // Transcript rerenders do not trigger reads or reopen dismissed decisions.
@@ -91,16 +104,18 @@
   return {status:r.status,data:await r.json().catch(()=>null)};
  }
  function presentPreparationBlocker(data){
+  if(blockedMaintenanceShift&&!packet)return;
   presentDecision();
-  title.textContent='Reality · continuation blocked';
+  title.textContent='Reality · no recovery approval yet';
   detail.textContent=data?.status==='GOVERNED_RELEASE_CHAT_SIGN_IN_REQUIRED'?
    'I need you to sign in again so I can check the existing shift. No approval is available yet.':
-   'I could not verify the next activation decision. I need to reconcile the existing release and authority evidence before asking you to approve anything.';
+   'I can’t verify a recovery action for you to approve yet. Your existing shift authorization hasn’t changed.';
   check.textContent='Recheck release qualification';
   limits.textContent='Preview only. No activation or additional authority is confirmed. Rechecking does not approve or activate a release.';
   evidenceDetails.hidden=true;
   discuss.hidden=true;
-  message.textContent=data?report(data):'Qualification response unavailable. No approval or release activation is confirmed.';
+  message.textContent='Nothing was approved or restarted. See the maintenance update for the next step.';
+  if(data){evidenceDetails.hidden=false;evidenceDetails.open=false;evidence.textContent=report(data);receipt.textContent='';}
  }
  function report(data){
   const status=typeof data?.status==='string'?data.status:'UNVERIFIED_RESPONSE';
@@ -108,7 +123,7 @@
   const next=typeof data?.next_governed_action==='string'?data.next_governed_action:'';
   return [status,reason,next].filter(Boolean).join(' · ').replaceAll('_',' ');
  }
- async function prepareRelease({automatic=false}={}){
+ async function prepareRelease({automatic=false,expectedShift=null}={}){
   if(!signed()||busy||uncertain)return;
   sessionPreparationStarted=true;
   busy=true;const started=epoch;check.disabled=true;clear();
@@ -120,6 +135,16 @@
    if(data.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'&&
       data.release_switch_attempted===false&&valid(data.release_preparation)){
     const p=data.release_preparation;
+    if(blockedMaintenanceShift===p.shift_id){
+     publishPending(null);hide();return;
+    }
+    if(expectedShift&&(p.shift_id!==expectedShift||p.runtime_scope.diagnostic_only!==true||
+       p.runtime_scope.additional_source_authority)){
+     publishPending(null);
+     title.textContent='Reality · no recovery approval for this shift';
+     detail.textContent='The decision I found is not a verified diagnostic recovery for this exact shift.';
+     evidenceDetails.hidden=true;message.textContent='Nothing was approved or restarted.';return;
+    }
     publishPending(1);
     // A verified outstanding decision is surfaced directly in the existing chat.
     // No synthetic conversation turn, automatic approval, or automatic scroll.
@@ -160,7 +185,7 @@
  }
  check.addEventListener('click',()=>void prepareRelease());
  approve.addEventListener('click',async()=>{
-  if(!signed()||busy||uncertain||!packet||approve.disabled)return;
+  if(!signed()||busy||uncertain||!packet||approve.disabled||packet.shift_id===blockedMaintenanceShift)return;
   const p=packet,started=epoch;busy=true;uncertain=true;
   approve.disabled=true;check.disabled=true;
   message.textContent='Requalifying and recording your exact approval once…';
@@ -189,7 +214,7 @@
   finally{busy=false;clear();check.disabled=false;}
  });
  delegate.addEventListener('click',async()=>{
-  if(!signed()||busy||uncertain||!packet||delegate.disabled)return;
+  if(!signed()||busy||uncertain||!packet||delegate.disabled||packet.shift_id===blockedMaintenanceShift)return;
   const p=packet,started=epoch;busy=true;uncertain=true;
   delegate.disabled=true;approve.disabled=true;check.disabled=true;
   message.textContent='Recording your bounded standing authority and activating the independently qualified diagnostic release…';
@@ -204,7 +229,7 @@
  });
  dismiss.addEventListener('click',hide);
  function sync(){
-  if(!signed()){epoch++;sessionPreparationStarted=false;clear();hide();discussionSubject=null;discuss.hidden=true;evidenceDetails.hidden=true;evidence.textContent='';receipt.textContent='';message.textContent='';title.textContent='Reality · release qualification';detail.textContent='Check the independently tested release for your existing authorized shift.';check.textContent='Check release qualification';return;}
+  if(!signed()){epoch++;sessionPreparationStarted=false;blockedMaintenanceShift=null;clear();hide();discussionSubject=null;discuss.hidden=true;evidenceDetails.hidden=true;evidence.textContent='';receipt.textContent='';message.textContent='';title.textContent='Reality · release qualification';detail.textContent='Check the independently tested release for your existing authorized shift.';check.textContent='Check release qualification';return;}
   card.hidden=dismissed;
   if(!dismissed&&!thread.contains(card))thread.append(card);
   // Once per authenticated page session, reuse the existing server-bound
