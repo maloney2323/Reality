@@ -3244,7 +3244,10 @@ end $function$;
 -- installation, a new attempt on the original, or business admission.
 CREATE OR REPLACE FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(
  p_shift_id uuid,p_original_work_id text DEFAULT NULL,p_review_receipt_sha256 text DEFAULT NULL)
-RETURNS jsonb LANGUAGE sql SET search_path='' AS $diagnostic_test_scope$
+RETURNS jsonb LANGUAGE sql SET search_path=''
+-- Preserve the explicit join order for this evidence-only scope. Searching
+-- alternate join orders was measured to consume the signed RPC budget.
+SET join_collapse_limit=1 AS $diagnostic_test_scope$
  WITH requested_reviews AS MATERIALIZED (
   SELECT ir.incident_id FROM reality_internal.shift_continuity_independent_reviews_v1 ir
   WHERE ir.shift_id=p_shift_id AND ir.status='SOURCE_MATCHED_NEEDS_FROZEN_TEST'
