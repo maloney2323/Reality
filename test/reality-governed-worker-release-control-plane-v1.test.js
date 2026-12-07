@@ -356,9 +356,9 @@ test('signed-in Chat automatically prepares only and truthfully presents '+scena
  if(scenario==='prepared')assert.ok(visible.some(n=>n.textContent.includes('I need your standing authorization')));
  else if(scenario==='existing')assert.equal(thread.children.length,0);
  else {
-  assert.ok(visible.some(n=>n.textContent==='Reality · continuation blocked'));
+  assert.ok(visible.some(n=>n.textContent==='Reality · no recovery approval yet'));
   assert.ok(visible.some(n=>n.textContent==='Recheck release qualification'&&!n.disabled));
-  assert.ok(visible.some(n=>n.textContent.includes(scenario==='sign-in'?'sign in again':scenario==='unavailable'?'response unavailable':'STABLE ALIAS MIGRATION REQUIRED')));
+  assert.ok(visible.some(n=>n.textContent.includes(scenario==='sign-in'?'sign in again':scenario==='unavailable'?'Nothing was approved or restarted':'STABLE ALIAS MIGRATION REQUIRED')));
  }
  ready.observe();thread.observe();await new Promise(r=>setImmediate(r));
  assert.equal(calls.length,1,'rerenders never reprepare or approve');
