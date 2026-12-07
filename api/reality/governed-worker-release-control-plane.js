@@ -325,11 +325,16 @@ export default async function handler(req,res){
   // trigger, never by this request or a branch alias.
   if(transportAuth?.intent==='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'){
    const scope=proof.candidate?.runtime_scope;
-   if(transportAuth.preparation_only!==true||scope?.diagnostic_only!==true||
-      scope.diagnostic_review_continuation_v1!==true||!scope.activation_artifact||
+   const triage=transportAuth.preparation_kind==='SIGNED_BUILDER_FAILURE_TRIAGE';
+   if(transportAuth.preparation_only!==true||scope?.diagnostic_only!==true||!scope.activation_artifact||
+      (triage?(scope.builder_failure_triage_v1!==true||
+       scope.builder_failure_incident_id!==transportAuth.diagnostic_incident_id||
+       scope.builder_failure_receipt_sha256!==transportAuth.builder_failure_receipt_sha256||
+       !HASH.test(scope.builder_failure_triage_proof_sha256||'')):
+       scope.builder_failure_triage_v1===true||scope.diagnostic_review_continuation_v1!==true)||
       (scope.diagnostic_review_receipt_sha256??null)!==(transportAuth.diagnostic_review_receipt_sha256??null)||
       (scope.diagnostic_test_preparation_v1===true)!==Boolean(transportAuth.diagnostic_review_receipt_sha256)||
-      (['INTERRUPTED_DIAGNOSTIC_SUCCESSOR','FAILED_DIAGNOSTIC_INVESTIGATION_RETRY'].includes(transportAuth.preparation_kind)&&
+      (['INTERRUPTED_DIAGNOSTIC_SUCCESSOR','FAILED_DIAGNOSTIC_INVESTIGATION_RETRY','SIGNED_BUILDER_FAILURE_TRIAGE'].includes(transportAuth.preparation_kind)&&
        (scope.diagnostic_incident_id!==transportAuth.diagnostic_incident_id||scope.diagnostic_evidence_sha256!==transportAuth.diagnostic_evidence_sha256))||
       (transportAuth.preparation_kind==='FAILED_DIAGNOSTIC_INVESTIGATION_RETRY'&&
        (!/^sha256:[a-f0-9]{64}$/.test(transportAuth.retry_receipt_sha256||'')||scope.diagnostic_test_preparation_v1===true))||
