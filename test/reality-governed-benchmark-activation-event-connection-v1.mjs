@@ -525,11 +525,11 @@ DO $fixture$DECLARE n bigint; stamp timestamptz:=clock_timestamp(); q jsonb;BEGI
  UPDATE reality_internal.governed_worker_release_approvals_v1
  SET activation_dispatch=jsonb_set(activation_dispatch,'{claimed_activation_successor_preparation}',
   activation_dispatch->'claimed_activation_successor_preparation'||jsonb_build_object(
-   'issued_at',floor(extract(epoch FROM stamp-interval '4 minutes'))::bigint,
-   'queued_at',stamp-interval '4 minutes','authenticated_at',stamp-interval '3 minutes'))
+   'issued_at',floor(extract(epoch FROM stamp-interval '14 minutes'))::bigint,
+   'queued_at',stamp-interval '14 minutes','authenticated_at',stamp-interval '13 minutes'))
  WHERE request_id=fid(6);
- UPDATE reality_internal.governed_worker_release_approvals_v1 SET prepared_at=stamp-interval '2 minutes',
-  expires_at=stamp-interval '1 second',approval_receipt_sha256=h('f')
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET prepared_at=stamp-interval '12 minutes',
+  expires_at=stamp-interval '11 minutes',approval_receipt_sha256=h('f')
  WHERE request_id=fid(94);
  IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
  THEN RAISE EXCEPTION 'APPROVED_EXPIRED_PACKET_REPLACED';END IF;
