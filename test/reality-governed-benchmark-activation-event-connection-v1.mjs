@@ -173,6 +173,41 @@ DO $fixture$DECLARE q jsonb; original_marker jsonb;BEGIN
 END$fixture$;
 ROLLBACK;
 
+-- Different original and failure window: a worker can disappear after a
+-- possible provider effect without any response row at all. Lack of a row
+-- must not create a nonexecution receipt or let another dispatch slip through.
+BEGIN;
+UPDATE reality_internal.governed_worker_release_approvals_v1 SET
+ state='CLAIMED_ONCE',claim_id=fid(241),approval_receipt_sha256=h('9'),
+ claimed_at=pg_postmaster_start_time()-interval '7 minutes',
+ expires_at=pg_postmaster_start_time()-interval '6 minutes',
+ runtime_scope=runtime_scope||jsonb_build_object(
+  'source_ref','https://github.com/example/another-original/issues/920',
+  'original_work_id','work:'||repeat('e',32),'continuity_head_sha256',h('a'),
+  'continuity_root_id',fid(242),'continuity_revision',37),
+ activation_dispatch=activation_dispatch||jsonb_build_object(
+  'network_request_id',99995,'queued_at',pg_postmaster_start_time()-interval '8 minutes',
+  'authenticated_at',pg_postmaster_start_time()-interval '8 minutes')
+ WHERE request_id=fid(4);
+DO $fixture$DECLARE receipt jsonb; BEGIN
+ IF reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>1
+ THEN RAISE EXCEPTION 'SECOND_ORIGINAL_MISSING_RETURN_NOT_RECORDED';END IF;
+ SELECT activation_dispatch->'claimed_activation_gap_observation' INTO receipt
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4);
+ IF NOT coalesce(receipt @> jsonb_build_object('claim_id',fid(241),
+  'original_work_id','work:'||repeat('e',32),'continuity_root_id',fid(242),
+  'continuity_revision',37,'next_governed_action','RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY',
+  'provider_outcome_verified',false,'provider_nonexecution_verified',false,'replay_authorized',false),false)
+ OR (SELECT count(*) FROM reality_internal.owner_shift_continuity_incidents_v1
+  WHERE evidence_sha256=receipt->>'receipt_sha256' AND source_evidence=receipt-'receipt_sha256')<>1
+ OR reality_internal.observe_qualified_benchmark_activation_returns_v1(fid(2))<>0
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(4)
+  AND claim_id=fid(241) AND state='CLAIMED_ONCE' AND provider_alias_observed_at IS NULL)
+ OR (SELECT count(*) FROM public.fixture_network_calls)<>1
+ THEN RAISE EXCEPTION 'SECOND_ORIGINAL_UNKNOWN_EFFECT_WAS_LOST_OR_REPLAYED %',receipt;END IF;
+END$fixture$;
+ROLLBACK;
+
 INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,provider_release_proof_sha256,independent_isolation_proof_sha256,proposal_fingerprint)
 SELECT fid(6),owner_id,shift_id,'PREPARED',expires_at,capability_key,
  runtime_scope||jsonb_build_object('release_sha',repeat('b',40),'target_deployment_id','dpl_successor123',
