@@ -516,6 +516,66 @@ DO $fixture$BEGIN
  OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(95) AND state='CLAIMED_ONCE' AND claim_id=fid(96) AND provider_alias_observed_at IS NULL)
  THEN RAISE EXCEPTION 'PREPARATION_BYPASSED_EXISTING_ACTIVATION_FENCE';END IF;
 END$fixture$;
+-- Keep a live, approved, claimed or dispatched successor off the recovery
+-- route. Only the expired untouched packet is fenced and replaced.
+DO $fixture$DECLARE n bigint; stamp timestamptz:=clock_timestamp(); q jsonb;BEGIN
+ SELECT count(*) INTO n FROM public.fixture_network_calls;
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ THEN RAISE EXCEPTION 'LIVE_PREPARATION_WAS_REQUEUED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET activation_dispatch=jsonb_set(activation_dispatch,'{claimed_activation_successor_preparation}',
+  activation_dispatch->'claimed_activation_successor_preparation'||jsonb_build_object(
+   'issued_at',floor(extract(epoch FROM stamp-interval '4 minutes'))::bigint,
+   'queued_at',stamp-interval '4 minutes','authenticated_at',stamp-interval '3 minutes'))
+ WHERE request_id=fid(6);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET prepared_at=stamp-interval '2 minutes',
+  expires_at=stamp-interval '1 second',approval_receipt_sha256=h('f')
+ WHERE request_id=fid(94);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ THEN RAISE EXCEPTION 'APPROVED_EXPIRED_PACKET_REPLACED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET approval_receipt_sha256=NULL,
+  activation_dispatch=jsonb_build_object('state','QUEUE_OUTCOME_UNVERIFIED_NO_REPLAY') WHERE request_id=fid(94);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNVERIFIED_DISPATCH_WAS_REPLAYED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=NULL WHERE request_id=fid(94);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NULL
+ THEN RAISE EXCEPTION 'EXPIRED_UNCLAIMED_SUCCESSOR_NOT_REPREPARED';END IF;
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ OR (SELECT count(*) FROM public.fixture_network_calls)<>n+1
+ THEN RAISE EXCEPTION 'EXPIRED_SUCCESSOR_REPREPARATION_WAS_DUPLICATED';END IF;
+ SELECT activation_dispatch->'claimed_activation_successor_preparation_history'->0->'return_observation' INTO q
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ IF NOT coalesce(q @> jsonb_build_object('status','EXPIRED_UNCLAIMED_PREPARATION_FENCED',
+   'expired_successor_request_id',fid(94),'replay_authorized',false,'execution_authorized',false,
+   'historical_activation_outcome_verified',false),false)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(94)
+  AND state='EXPIRED_UNAPPROVED' AND claim_id IS NULL AND approval_receipt_sha256 IS NULL AND activation_dispatch IS NULL)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(95)
+  AND state='CLAIMED_ONCE' AND claim_id=fid(96) AND provider_alias_observed_at IS NULL)
+ THEN RAISE EXCEPTION 'HISTORICAL_OR_EXPIRED_PACKET_EVIDENCE_CHANGED';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',
+  (b->>'issued_at')::bigint,b->>'signature',repeat('8',40),'dpl_freshclaimed123');
+ IF q->>'status' IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'EXPIRED_PREPARATION_TARGET_REAUTHENTICATED';END IF;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',
+  (b->>'issued_at')::bigint,b->>'signature',repeat('e',40),'dpl_unclaimedrefresh123');
+ IF q->>'status' IS DISTINCT FROM 'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED' OR q->>'preparation_only' IS DISTINCT FROM 'true'
+ THEN RAISE EXCEPTION 'EXPIRED_SUCCESSOR_FRESH_FENCED_PREPARATION_AUTH_FAILED %',q;END IF;
+END$fixture$;
+RESET ROLE;
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,previous_release_sha,previous_release_ref)
+ SELECT fid(196),owner_id,shift_id,'PREPARED',clock_timestamp()+interval '10 minutes',capability_key,
+ runtime_scope||jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',h('9'),'target_deployment_id','dpl_unclaimedrefresh123'),
+ repeat('e',40),release_ref,scheduled_alias,release_sha,release_ref FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+DO $fixture$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(196)
+  AND state='PREPARED' AND claim_id IS NULL AND activation_dispatch IS NULL)
+ THEN RAISE EXCEPTION 'REPLACEMENT_PREPARATION_BYPASSED_ACTIVATION_RECONCILIATION';END IF;
+END$fixture$;
 ROLLBACK TO SAVEPOINT claimed_activation_successor_fixture;
 -- A fresh interruption on the same original prepares a separate successor.
 UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||'{"diagnostic_test_preparation_v1":true}'::jsonb WHERE request_id=fid(6);
