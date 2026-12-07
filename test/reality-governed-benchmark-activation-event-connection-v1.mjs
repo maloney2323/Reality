@@ -561,6 +561,10 @@ DO $fixture$DECLARE n bigint; stamp timestamptz:=clock_timestamp(); m jsonb; ar 
   activation_dispatch->'claimed_activation_successor_preparation_history' INTO m,ar
   FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
  queued:=(m->>'network_request_id')::bigint;
+ -- All rows already in the fixture are historical relative to the
+ -- simulated timeout. Translate their preparation times as well.
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET prepared_at=least(prepared_at,stamp-interval '7 minutes') WHERE shift_id=fid(2);
  m:=m||jsonb_build_object('issued_at',floor(extract(epoch FROM stamp-interval '6 minutes'))::bigint,
   'queued_at',stamp-interval '6 minutes');
  UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=
