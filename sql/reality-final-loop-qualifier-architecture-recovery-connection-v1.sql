@@ -4513,6 +4513,32 @@ BEGIN
    OR p_scope->>'diagnostic_ci_run_id'=p_scope->>'gateway_ci_run_id'
    OR coalesce(p_scope->>'diagnostic_evidence_sha256','') !~ '^sha256:[a-f0-9]{64}$'
   THEN RETURN false;END IF;
+  IF p_scope->>'builder_failure_triage_v1'='true' THEN
+   -- This is a separate evidence-only lane. Do not substitute the older
+   -- unspent test-preparation gate for a saved, completed failure.
+   IF p_scope->>'diagnostic_test_preparation_v1'='true' OR p_scope->>'diagnostic_review_continuation_v1'='true'
+    OR coalesce(p_scope->>'builder_failure_triage_proof_sha256','')!~'^sha256:[a-f0-9]{64}$'
+    OR coalesce(p_scope->>'builder_failure_triage_artifact_sha256','')!~'^sha256:[a-f0-9]{64}$'
+    OR coalesce(p_scope->>'builder_failure_triage_artifact_id','')!~'^[1-9][0-9]{0,17}$'
+    OR coalesce(p_scope->>'builder_failure_triage_ci_job_id','')!~'^[1-9][0-9]{0,17}$'
+    OR p_scope->>'builder_failure_triage_ci_run_id' IS DISTINCT FROM p_scope->>'diagnostic_ci_run_id'
+    OR pg_catalog.to_regprocedure('public.reality_read_current_saved_builder_triage_release_evidence_v1(uuid)') IS NULL
+    THEN RETURN false;END IF;
+   diagnostic:=public.reality_read_current_saved_builder_triage_release_evidence_v1(p_shift_id);
+   IF NOT coalesce(diagnostic @> pg_catalog.jsonb_build_object(
+    'status','CURRENT_SAVED_BUILDER_TRIAGE_RELEASE_EVIDENCE_VERIFIED','owner_id',p_owner_id,'shift_id',p_shift_id,
+    'original_work_id',p_scope->>'original_work_id','source_ref',p_scope->>'source_ref',
+    'plan_fingerprint',p_scope->>'plan_fingerprint','continuity_root_id',p_scope->>'continuity_root_id',
+    'continuity_head_sha256',p_scope->>'continuity_head_sha256','continuity_revision',(p_scope->>'continuity_revision')::bigint,
+    'qualifier_receipt_sha256',p_scope->>'qualifier_receipt_sha256',
+    'diagnostic_incident_id',p_scope->>'diagnostic_incident_id','diagnostic_evidence_sha256',p_scope->>'diagnostic_evidence_sha256',
+    'builder_failure_incident_id',p_scope->>'builder_failure_incident_id',
+    'builder_failure_receipt_sha256',p_scope->>'builder_failure_receipt_sha256',
+    'builder_failure_authority_sha256',p_scope->>'builder_failure_authority_sha256',
+    'saved_builder_failure_read_only_verified',true,'read_only',true,'execution_authorized',false,
+    'source_read_authorized',false,'replay_authorized',false,'installation_authorized',false,
+    'original_job_completed',false,'production_changed',false),false) THEN RETURN false;END IF;
+  ELSE
   diagnostic:=public.reality_read_qualifier_architecture_diagnostic_v1(p_shift_id);
   IF coalesce(p_scope->>'diagnostic_test_preparation_v1'='true',false) IS DISTINCT FROM coalesce(diagnostic->>'diagnostic_test_preparation_v1'='true',false)
    OR p_scope->>'diagnostic_review_receipt_sha256' IS DISTINCT FROM diagnostic->>'diagnostic_review_receipt_sha256' THEN RETURN false;END IF;
@@ -4528,6 +4554,7 @@ BEGIN
    'diagnostic_only',true,'read_only',true,'execution_authorized',false,
    'replay_authorized',false,'installation_authorized',false,'original_job_completed',false,
    'production_changed',false),false) THEN RETURN false;END IF;
+  END IF;
  ELSE
   -- All ordinary release paths retain their original full proof gates.
  g:=public.reality_read_final_loop_shared_continuity_guard_v1(p_shift_id);
