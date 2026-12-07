@@ -510,7 +510,8 @@ export default async function handler(req,res){
    const maintenanceDiagnosticReview=mode.key==='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'&&
     claimedEvidenceReceipt?.maintenance_diagnostic_review===true;
    const diagnosticTestPreparation=mode.key==='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC';
-   const maintenanceEvidenceMode=diagnosticMode||maintenanceDiagnosticReview||diagnosticTestPreparation;
+   const builderFailureTriage=mode.key==='TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY';
+   const maintenanceEvidenceMode=diagnosticMode||maintenanceDiagnosticReview||diagnosticTestPreparation||builderFailureTriage;
    const releaseCapability=maintenanceEvidenceMode?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
    workerStage=mode.releaseStage;
    if(!canonicalEventRuntime||governedWakeScope?.kind!==(maintenanceEvidenceMode?'DIAGNOSTIC':'RESUME')||
@@ -521,6 +522,28 @@ export default async function handler(req,res){
       process.env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true')
     throw Error(mode.fenceError);
    const evidenceHandlers=new Map([
+    ['TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY',async()=>{
+     const d=claimedEvidenceReceipt.builder_failure_triage_scope;
+     workerStage='EXACT_SAVED_BUILDER_SOURCE_TRIAGE';
+     if(typeof db.url!=='string'||!db.url.startsWith('https://')||
+        typeof db.secretKey!=='string'||db.secretKey.length<24)throw Error('SOURCE_TRIAGE_BROKER_CONFIG_UNVERIFIED');
+     const read=await fetch(db.url+'/functions/v1/reality-signed-maintenance-repair-source-broker-v1',{
+      method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(27000),
+      headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
+      body:JSON.stringify({mode:'saved_builder_source_triage',event_id:d.event_id,
+       worker_run_id:actualWorkerRunId,failure_receipt_sha256:d.failure_receipt_sha256})
+     });
+     const proof=read.ok?await read.json().catch(()=>null):null;
+     if(proof?.status!=='SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_RECORDED'||proof.event_id!==d.event_id||
+        proof.worker_run_id!==actualWorkerRunId||proof.shift_id!==wakeReceipt.shift_id||proof.maintenance_id!==d.maintenance_id||
+        proof.failure_receipt_sha256!==d.failure_receipt_sha256||proof.pinned_release_sha!==d.failed_worker_release_sha||
+        !/^sha256:[a-f0-9]{64}$/.test(proof.receipt_sha256||'')||proof.source_read_only!==true||
+        ['reentry_authorized','execution_authorized','replay_authorized','installation_authorized',
+         'original_job_completed','production_changed'].some(k=>proof[k]!==false))
+      throw Error('SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_UNVERIFIED_NO_REPLAY');
+     return {safeResult:proof.status,body:{status:proof.status,source_triage_receipt_sha256:proof.receipt_sha256,
+      failure_receipt_sha256:d.failure_receipt_sha256,reentry_authorized:false}};
+    }],
     ['QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',async()=>{
      workerStage='EXACT_DIAGNOSTIC_FROZEN_TEST_PREPARATION';
      const draft=await generateOneSignedMaintenanceFrozenTestDraft({
