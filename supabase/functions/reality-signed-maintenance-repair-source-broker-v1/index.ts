@@ -92,6 +92,28 @@ async function publicReleaseCiRead(path:string){
  if(!d||Array.isArray(d)||typeof d!=='object')throw Error('PUBLIC_RELEASE_CI_RESPONSE_INVALID');
  return d;
 }
+const SIGNED_WORKER_ROOT_MAX_BYTES=512*1024;
+// This cap applies to the pinned worker entry point, not to the smaller
+// dependency files exposed to a model. Bind Contents API bytes to the
+// exact Git tree entry before parsing imports.
+function decodePinnedSignedWorkerRoot(worker:any,entry:any,workerPath:string){
+ if(!entry||entry.path!==workerPath||entry.type!=='blob'||!SHA.test(entry.sha||'')||
+    !Number.isSafeInteger(entry.size)||entry.size<1000||entry.size>SIGNED_WORKER_ROOT_MAX_BYTES||
+    worker?.path!==workerPath||worker.encoding!=='base64'||worker.sha!==entry.sha||
+    worker.size!==entry.size||typeof worker.content!=='string')
+  fail('PINNED_SIGNED_WORKER_SOURCE_UNVERIFIED');
+ // Reject an oversized or malformed encoding before allocating decoded bytes.
+ const width=4*Math.ceil(entry.size/3);
+ if(worker.content.length>width+Math.ceil(width/32)+128)
+  fail('PINNED_SIGNED_WORKER_BASE64_OUT_OF_BOUNDS');
+ const bytes=worker.content.replace(/\s/g,'');
+ if(bytes.length!==width||!/^[A-Za-z0-9+/]+={0,2}$/.test(bytes))
+  fail('PINNED_SIGNED_WORKER_BASE64_OUT_OF_BOUNDS');
+ const decoded=Uint8Array.from(atob(bytes),v=>v.charCodeAt(0));
+ if(decoded.length!==entry.size)
+  fail('SIGNED_WORKER_GIT_SOURCE_HASH_INVALID');
+ return decoded;
+}
 async function gitBlobSha(buffer:Uint8Array):Promise<string>{
  const prefix=new TextEncoder().encode('blob '+buffer.length+'\0');
  const body=new Uint8Array(prefix.length+buffer.length);
@@ -932,17 +954,18 @@ Deno.serve(async req=>{
   // own exact static dependency graph, not incidental UI/projection
   // files whose vocabulary happens to resemble a GitHub PR description.
   const workerPath='api/reality/governed-employee-shift-worker.js';
-  const worker=await github(c,'/contents/'+workerPath+
-   '?ref='+b.release_sha);
-  if(worker.path!==workerPath||worker.encoding!=='base64'||
-     !SHA.test(worker.sha||'')||
-     !Number.isSafeInteger(worker.size)||worker.size<1000||
-     worker.size>190000||typeof worker.content!=='string')
-   fail('PINNED_SIGNED_WORKER_SOURCE_UNVERIFIED');
-  const workerBytes=Uint8Array.from(
-   atob(worker.content.replace(/\s/g,'')),v=>v.charCodeAt(0));
-  if(workerBytes.length!==worker.size||
-     await gitBlobSha(workerBytes)!==worker.sha)
+  const workerEntries=tree.tree.filter((x:any)=>x?.path===workerPath);
+  const root=workerEntries[0];
+  if(workerEntries.length!==1||root?.type!=='blob'||!SHA.test(root.sha||'')||
+     !Number.isSafeInteger(root.size)||root.size<1000)
+   fail('PINNED_SIGNED_WORKER_TREE_ENTRY_UNVERIFIED');
+  if(root.size>SIGNED_WORKER_ROOT_MAX_BYTES)
+   return response(413,'SIGNED_SOURCE_BROKER_WORKER_SOURCE_TOO_LARGE',{
+    source_bytes:root.size,limit_bytes:SIGNED_WORKER_ROOT_MAX_BYTES,source_read_only:true
+   });
+  const worker=await github(c,'/contents/'+workerPath+'?ref='+b.release_sha);
+  const workerBytes=decodePinnedSignedWorkerRoot(worker,root,workerPath);
+  if(await gitBlobSha(workerBytes)!==root.sha)
    fail('SIGNED_WORKER_GIT_SOURCE_HASH_INVALID');
   const workerText=new TextDecoder().decode(workerBytes);
   const imported=new Set([...workerText.matchAll(
