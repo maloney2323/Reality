@@ -508,7 +508,7 @@ test('durable return anchor produces a stable Learning Chain projection, not a n
   original_job_completed:false,handoffs:[{source_ref:pr307,original_work_id:work,continuity_identity_verified:true,
    qualifier_digest_verified:true,independent_original_outcome_verified:true,universe_return_verified:true,execution_authorized:false},
    {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,universe_return_verified:false,execution_authorized:false}]};
- const read=anchor=>feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:e,verified_experience_anchor:anchor}]),sharedContinuityGuard:g});
+ const read=(anchor,guard=g)=>feedback({canonicalView:view,parentOutcomes:outcomes([{...verified,verified_experience:e,verified_experience_anchor:anchor}]),sharedContinuityGuard:guard});
  const f=read(a),x=f.verified_experiences[0],c=x.learning_chain_projection;
  assert.equal(c.status,'LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT');
  assert.equal(c.verified_outcome.execution_receipt_hash,null);
@@ -547,6 +547,28 @@ test('durable return anchor produces a stable Learning Chain projection, not a n
  const persisted=read({...a,stored_learning:stored});
  assert.equal(persisted.verified_experiences[0].learning_delta_persisted,true);
  assert.equal(persisted.verified_experiences[0].next_qualification_application_verified,false);
+ const application={status:'VERIFIED_UNIVERSE_RETURN_APPLIED_TO_NEXT_QUALIFICATION',read_only:true,owner_id:owner,
+  shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('1'),continuity_revision:3,
+  original_work_id:work,source_ref:pr307,return_event_id:a.return_event_id,source_outcome_event_id:universe,
+  parent_settlement_receipt_id:receipt,learning_delta_hash:persistedDelta.learning_delta_hash,
+  qualification_receipt_sha256:hash('8'),next_action:'RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY',
+  execution_authorized:false,policy_mutation_authorized:false,capability_improvement_measured:false};
+ const withApplication=p=>({...g,handoffs:[{...g.handoffs[0],qualifier_receipt_sha256:hash('8'),verified_learning_application:p},g.handoffs[1]]});
+ const applied=read({...a,stored_learning:stored},withApplication(application));
+ assert.equal(applied.verified_next_qualification_application_count,1);
+ assert.equal(applied.verified_experiences[0].next_qualification_application_verified,true);
+ assert.equal(applied.verified_experiences[0].verified_qualification_application.return_event_id,a.return_event_id);
+ assert.equal(applied.verified_experiences[0].learning_chain_projection.next_qualification_application_verified,true);
+ assert.equal(applied.execution_authorized,false);
+ for(const bad of [{continuity_head_sha256:hash('7')},{original_work_id:'work:'+'f'.repeat(32)},
+  {learning_delta_hash:'f'.repeat(64)},{qualification_receipt_sha256:hash('7')},{parent_settlement_receipt_id:root},
+  {execution_authorized:true}]){
+  const rejected=read({...a,stored_learning:stored},withApplication({...application,...bad}));
+  assert.equal(rejected.verified_next_qualification_application_count,0);
+  assert.equal(rejected.verified_experiences[0].next_qualification_application_verified,false);
+ }
+ assert.equal(read(a,withApplication(application)).verified_next_qualification_application_count,0);
+
  assert.equal(projectGuardedUniverseExperience({ownerId:owner,feedback:persisted,guard:g}).verified_experiences[0].learning_chain_projection.derived_delta_persisted,true);
  assert.equal(read({...a,stored_learning:{...stored,learning_delta:{...persistedDelta,learning_delta_hash:'bad'}}}).verified_experiences[0].learning_delta_persisted,false);
  assert.deepEqual(read(null).verified_experiences[0],read(null).verified_experiences[0]);
