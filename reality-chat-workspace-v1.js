@@ -350,8 +350,12 @@
   shiftHome.id='realityChatShiftHome';
   const technical=node('details','reality-chat-settings');
   technical.id='realityChatWorkTechnicalDetails';
-  technical.append(node('summary','','Work history and technical details'),
-    get('realityChatShiftBrief'),get('realityChatActivity'),get('realityChatAutomationDiagnostics'));
+  technical.append(node('summary','','Work history and technical details'));
+  const reviewWork=node('button','reality-chat-review-action','Review installation approvals');
+  reviewWork.type='button';
+  reviewWork.addEventListener('click',()=>selectTab('approvals',true));
+  technical.append(reviewWork,...[get('realityChatShiftBrief'),get('realityChatActivity'),
+    get('realityChatAutomationDiagnostics')].filter(Boolean));
   panels.work.append(shiftHome,technical);
   // Per-conversation technical projections live here, not in the saved transcript.
   const savedWork=node('section','reality-chat-saved-work-readback');
