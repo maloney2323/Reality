@@ -711,7 +711,7 @@ BEGIN
  RETURN 777;
 END $fixture_wake$;
 DO $fixture$
-DECLARE a record; historical record; prior record; marker jsonb; body jsonb; obs jsonb; receipt jsonb; net_id bigint; network_before bigint; queued jsonb; witness jsonb; altered jsonb;
+DECLARE a record; historical record; prior record; marker jsonb; body jsonb; obs jsonb; receipt jsonb; net_id bigint; network_before bigint; queued jsonb; witness jsonb; altered jsonb; witness_clock timestamptz;
 BEGIN
  SELECT * INTO historical FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(95);
  SELECT * INTO prior FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
@@ -805,9 +805,12 @@ BEGIN
  THEN RAISE EXCEPTION 'VERIFIED_RECEIPT_REQUEUED_ACTIVATION';END IF;
  IF reality_internal.read_observed_successor_wake_predecessor_v1(historical.request_id) IS NOT NULL
  THEN RAISE EXCEPTION 'UNOBSERVED_RELEASE_CLEARED_OLD_WORKER_FENCE';END IF;
+ -- Use one captured clock across both fixture columns; PostgreSQL does
+ -- not promise to evaluate SET expressions in their written order.
+ SELECT clock_timestamp() INTO witness_clock;
  UPDATE reality_internal.governed_worker_release_approvals_v1
- SET state='CLAIMED_ONCE',claim_id=fid(198),approval_receipt_sha256=h('a'),claimed_at=clock_timestamp(),
-  provider_alias_observed_at=clock_timestamp(),provider_alias_observed_deployment_id=runtime_scope->>'target_deployment_id'
+ SET state='CLAIMED_ONCE',claim_id=fid(198),approval_receipt_sha256=h('a'),claimed_at=witness_clock,
+  provider_alias_observed_at=witness_clock,provider_alias_observed_deployment_id=runtime_scope->>'target_deployment_id'
  WHERE request_id=a.request_id;
  witness:=reality_internal.read_observed_successor_wake_predecessor_v1(historical.request_id);
  IF NOT coalesce(witness @> jsonb_build_object('status','EXACT_OBSERVED_SUCCESSOR_CAN_REENTER_WAKE_CHECKS',
