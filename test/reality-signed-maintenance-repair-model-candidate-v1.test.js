@@ -700,3 +700,25 @@ test('saved builder triage uses the signed evidence rather than a particular ori
   ...first.receipt,builder_failure_triage_scope:second.receipt.builder_failure_triage_scope
  }}),/BUILDER_FAILURE_TRIAGE_RUNTIME_FENCE_REJECTED/);
 });
+
+test('source broker permits only its registered signed recovery RPCs',async()=>{
+ const broker=readFileSync(new URL('../supabase/functions/reality-signed-maintenance-repair-source-broker-v1/index.ts',import.meta.url),'utf8');
+ const start=broker.indexOf('async function rpc(');
+ const end=broker.indexOf('\nasync function github(',start);
+ assert(start>=0&&end>start);
+ const rpcSource=broker.slice(start,end).replace(
+  'c:{url:string,key:string},name:string,args:Record<string,unknown>','c,name,args');
+ const seen=[];
+ const invoke=new Function('fetch','fail',rpcSource+'\nreturn rpc;')(
+  async(url,options)=>{
+   seen.push({name:url.split('/').at(-1),method:options.method});
+   return {ok:true,json:async()=>({read_only:true})};
+  },reason=>{throw Error(reason)});
+ const c={url:'https://example.invalid',key:'test-key'};
+ const names=['reality_read_current_saved_builder_triage_release_evidence_v1',
+  'reality_read_signed_builder_source_triage_scope_v1','reality_record_signed_builder_source_triage_v1'];
+ for(const name of names)assert.deepEqual(await invoke(c,name,{}),{read_only:true});
+ assert.deepEqual(seen,names.map(name=>({name,method:'POST'})));
+ await assert.rejects(()=>invoke(c,'unregistered_recovery_scope',{}),/UNREGISTERED_SOURCE_RPC/);
+ assert.equal(seen.length,3);
+});
