@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {authorizedReleaseOperator,validBenchmarkReleaseTransport,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,describeQualifiedReleaseAuthorityGap,default as handler}
+import {authorizedReleaseOperator,validBenchmarkReleaseTransport,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,describeQualifiedReleaseAuthorityGap,buildPresentWorkerObservation,default as handler}
  from '../api/reality/governed-worker-release-control-plane.js';
 import {readFileSync} from 'node:fs';
 
@@ -364,3 +364,44 @@ test('signed-in Chat automatically prepares only and truthfully presents '+scena
  assert.equal(calls.length,1,'rerenders never reprepare or approve');
 });
 }
+
+test('current-worker handoff evidence binds exact signed preparation and never claims history or authority',()=>{
+ const fid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+ const h=c=>'sha256:'+c.repeat(64);
+ const time=Date.UTC(2026,11,7,17,30), ref='fix/example', sha='a'.repeat(40), old='b'.repeat(40);
+ const host='signed-worker.example.net', source='https://github.com/example/repo/pull/1';
+ const original='work:'+'c'.repeat(32);
+ const transport={status:'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED',intent:'PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR',
+  request_id:fid(1),proposal_fingerprint:h('a'),owner_id:fid(2),shift_id:fid(3),
+  claimed_activation_recovery_receipt_sha256:h('b'),target_commit:sha,target_release_ref:ref,
+  target_deployment:'dpl_newdeployment123',original_work_id:original,source_ref:source,
+  diagnostic_review_receipt_sha256:h('c'),preparation_only:true,execution_authorized:false,production_changed:false};
+ const packet={status:'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',request_id:fid(4),proposal_fingerprint:h('d'),
+  owner_id:fid(2),shift_id:fid(3),scheduled_alias:host,release_sha:sha,release_ref:ref,
+  capability_key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',owner_approval_granted:false,release_changed:false,original_job_completed:false,
+  runtime_scope:{owner_id:fid(2),shift_id:fid(3),scheduled_alias:host,target_environment:'CANONICAL_BENCHMARK_PREVIEW',
+   target_deployment_id:transport.target_deployment,original_work_id:original,source_ref:source,
+   diagnostic_only:true,diagnostic_test_preparation_v1:true,child_execution_enabled:false,parent_delivery_enabled:false,
+   production_changed:false,diagnostic_review_receipt_sha256:h('c'),continuity_root_id:fid(5),
+   continuity_revision:2,continuity_head_sha256:h('e'),rollback_previous_deployment_id:'dpl_olddeployment123',
+   rollback_previous_release_ref:ref,rollback_previous_release_sha:old}};
+ const alias={provider:'VERCEL',independently_observed:true,project_verified:true,preview_only:true,alias:host,
+  deployment_id:'dpl_olddeployment123',resolved_release_sha:old,resolved_branch:ref};
+ const input={transport,packet,alias,observedAt:time-1000,now:time};
+ const proof=buildPresentWorkerObservation(input);
+ assert.equal(proof.status,'CURRENT_PREVIOUS_WORKER_INDEPENDENTLY_OBSERVED');
+ assert.equal(proof.prepared_request_id,packet.request_id);
+ assert.equal(proof.claimed_activation_recovery_receipt_sha256,h('b'));
+ assert.equal(proof.observed_deployment_id,'dpl_olddeployment123');
+ for(const key of ['historical_activation_outcome_verified','activation_authorized','execution_authorized','replay_authorized','production_changed'])
+  assert.equal(proof[key],false);
+ for(const rejection of [
+  {...input,observedAt:time-31000},
+  {...input,alias:{...alias,deployment_id:'dpl_unrelated123'}},
+  {...input,alias:{...alias,project_verified:false}},
+  {...input,transport:{...transport,claimed_activation_recovery_receipt_sha256:null}},
+  {...input,packet:{...packet,shift_id:fid(6)}},
+  {...input,packet:{...packet,runtime_scope:{...packet.runtime_scope,original_work_id:'work:'+'f'.repeat(32)}}},
+  {...input,packet:{...packet,owner_approval_granted:true}},
+ ]) assert.equal(buildPresentWorkerObservation(rejection),null);
+});
