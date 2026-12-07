@@ -776,6 +776,7 @@ BEGIN
   WHEN 'diagnostic_retry_preparation' THEN 'reality:benchmark-diagnostic-retry-preparation:v1' WHEN 'saved_builder_triage_preparation' THEN 'reality:benchmark-saved-builder-triage-preparation:v1' ELSE 'reality:benchmark-review-preparation:v1' END;
  history_key:=marker_key||'_history';
  marker:=a.activation_dispatch->marker_key;
+ history:=coalesce(a.activation_dispatch->history_key,'[]'::jsonb);
  -- No second preparation delivery on an unresolved saved failure, even if
  -- the latest provider response is missing or the old signature expired.
  IF marker_key='saved_builder_triage_preparation' AND marker IS NOT NULL THEN
@@ -820,7 +821,6 @@ BEGIN
    pg_catalog.jsonb_build_object('receipt_sha256',restart_binding)));
   marker:=NULL;
  END IF;
- history:=coalesce(a.activation_dispatch->history_key,'[]'::jsonb);
  IF marker_key='claimed_activation_successor_preparation' AND marker IS NOT NULL
   AND NOT (marker ? 'authenticated_at') THEN
   -- A replacement that failed before authentication is not another expired
