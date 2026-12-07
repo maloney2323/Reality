@@ -832,7 +832,10 @@ BEGIN
   AND (SELECT count(*) FROM pg_catalog.jsonb_array_elements(p->'jobs') AS j
    WHERE j->>'original_work_id'=d->>'original_work_id' AND j->>'source_ref'=d->>'source_ref'
     AND j->>'source_phase'='BLOCKED' AND j->>'independent_source_proof_verified'='true')=1;
- IF n<>1 THEN RETURN NULL;END IF;
+ IF n=0 THEN RETURN pg_catalog.jsonb_build_object('status','NO_CURRENT_SAVED_BUILDER_TRIAGE_FAILURE',
+  'shift_id',p_shift_id,'owner_id',p->>'owner_id','read_only',true,'execution_authorized',false);END IF;
+ IF n<>1 THEN RETURN pg_catalog.jsonb_build_object('status','AMBIGUOUS_CURRENT_SAVED_BUILDER_TRIAGE_FAILURE',
+  'shift_id',p_shift_id,'owner_id',p->>'owner_id','read_only',true,'execution_authorized',false);END IF;
  RETURN result;
 END $discover_builder_triage$;
 REVOKE ALL ON FUNCTION public.reality_read_current_saved_builder_triage_release_evidence_v1(uuid)
