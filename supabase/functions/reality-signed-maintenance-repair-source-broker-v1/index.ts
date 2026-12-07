@@ -900,13 +900,25 @@ async function verifySavedBuilderSource(c:ReturnType<typeof config>,b:any){
  });
  // Return evidence for this probe only. Do not return source bytes or grant
  // permission to run CI, retry, install, or complete the original job.
- return response(200,'SIGNED_EXACT_BUILDER_SOURCE_READBACK_VERIFIED',{
+ const observation={
   event_id:b.event_id,worker_run_id:b.worker_run_id,shift_id:before.shift_id,
   maintenance_id:before.maintenance_id,failure_receipt_sha256:b.failure_receipt_sha256,
   pinned_release_sha:release,source_tree_sha:tree.sha,worker_source_blob_sha:check.worker.sha,
   source_bytes:check.workerBytes.length,observed_at:new Date().toISOString(),source_read_only:true,
   replay_authorized:false,execution_authorized:false,installation_authorized:false,
   production_changed:false,original_job_completed:false
+ };
+ const recorded=await rpc(c,'reality_record_signed_builder_source_triage_v1',{
+  p_event_id:b.event_id,p_worker_run_id:b.worker_run_id,p_observation:observation
+ });
+ if(recorded?.status!=='SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_RECORDED'||
+  recorded.event_id!==b.event_id||recorded.worker_run_id!==b.worker_run_id||
+  recorded.failure_receipt_sha256!==b.failure_receipt_sha256||!HASH.test(recorded.receipt_sha256||'')||
+  recorded.reentry_authorized!==false||recorded.execution_authorized!==false||recorded.installation_authorized!==false||
+  recorded.production_changed!==false||recorded.original_job_completed!==false)
+  return response(409,'SIGNED_SOURCE_TRIAGE_RECEIPT_UNVERIFIED_NO_REPLAY');
+ return response(200,'SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_RECORDED',{
+  ...observation,receipt_sha256:recorded.receipt_sha256,reentry_authorized:false
  });
 }
 
