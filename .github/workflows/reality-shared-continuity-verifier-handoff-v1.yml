@@ -311,6 +311,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Validate service-only proof recovery migration in ephemeral PostgreSQL 17
         env:
           PGHOST: localhost
@@ -373,12 +374,15 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: recovery-smoke-only
           PGDATABASE: reality_qualified_activation_event_smoke
+          EXPECTED_TRIAGE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           createdb reality_qualified_activation_event_smoke
           node test/reality-governed-benchmark-activation-event-connection-v1.mjs
           mkdir -p /tmp/reality-saved-builder-triage-acceptance
-          jq -n --arg release_sha "$GITHUB_SHA" --arg run_id "$GITHUB_RUN_ID" '{
+          release_sha="$(git rev-parse HEAD)"
+          test "$release_sha" = "$EXPECTED_TRIAGE_HEAD"
+          jq -n --arg release_sha "$release_sha" --arg run_id "$GITHUB_RUN_ID" '{
             schema: "reality-saved-builder-triage-acceptance-v1",
             release_sha: $release_sha,
             workflow_run_id: ($run_id | tonumber),
