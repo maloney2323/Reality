@@ -39,11 +39,12 @@ test('reuses every actual Reality conversation, evidence, goal and single-approv
  assert.doesNotMatch(js,/approveOnce\s*\(|installCapability\s*\(|startJob\s*\(/);
 });
 test('work panels are independently inspectable and do not simulate activity',()=>{
- assert.match(js,/panels\.work\.append\(get\('realityChatShiftBrief'\),get\('realityChatActivity'\),get\('realityChatAutomationDiagnostics'\)\)/);
+ assert.match(js,/technical\.append\(reviewWork,\.\.\.\[get\('realityChatShiftBrief'\),get\('realityChatActivity'\),\s*get\('realityChatAutomationDiagnostics'\)\]\.filter\(Boolean\)\)/);
+ assert.match(js,/panels\.work\.append\(shiftHome,technical\)/);
  assert.match(js,/panels\.approvals\.append\(get\('realityChatApprovalInbox'\)\)/);
  assert.match(js,/panels\.proof\.append\(proofLead\)/);
  assert.match(js,/const researchCandidate=get\('realityChatVerifiedRepairReview'\)/);
- assert.match(js,/panels\.work\.append\(otherWork\)/);
+ assert.match(js,/technical\.append\(otherWork\)/);
  assert.match(js,/panels\.proof\.append\(native263Proof\)/);
  assert.match(js,/get\('privateSend'\)/);
  assert.match(js,/get\('privateConversations'\)/);
@@ -100,7 +101,7 @@ test('Notifications opens its existing drawer under the unified shell and displa
  const shell=read('reality-unified-shell-v1.css');
  assert.ok(shell.includes('body.reality-unified-ui[data-reality-route="chat"]:not([data-reality-chat-panel="work"]) .reality-chat-workspace>.reality-chat-inspector{display:none!important;}'));
  assert.ok(shell.includes('body.reality-unified-ui[data-reality-route="chat"][data-reality-chat-panel="work"] .reality-chat-workspace>.reality-chat-inspector'));
- assert.match(js,/inspectorToggle.addEventListener\('click',\(\)=>\{selectTab\('approvals'\);openPanel\('work'\);\}\)/);
+ assert.match(js,/inspectorToggle.addEventListener\('click',\(\)=>\{selectTab\('work'\);openPanel\('work'\);\}\)/);
  assert.match(js,/realityChatNotificationCount/);
  assert.match(js,/pendingReadbacks.clear\(\)/);
  assert.match(js,/notificationCount.hidden=total===0/);

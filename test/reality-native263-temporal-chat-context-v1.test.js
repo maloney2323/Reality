@@ -225,6 +225,6 @@ test('Send places owner text into transcript immediately and preserves typed wor
  assert.match(status,/reality:chat-request-failed/);
  assert.doesNotMatch(status,/parent\.insertAdjacentElement\('afterend',block\)/);
  assert.match(css,/#privateTranscript #realityChatRequestStatus/);
- assert.match(workspace,/panels\.work\.append\(otherWork\)/);
+ assert.match(workspace,/technical\.append\(otherWork\)/);
  assert.match(workspace,/panels\.proof\.append\(proofLead\)/);
 });
