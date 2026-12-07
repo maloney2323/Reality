@@ -4556,3 +4556,57 @@ BEGIN
   AND s->>'read_only'='true';
 END $function$;
 COMMIT;
+
+-- The watchdog can stage delayed triage only on a separately qualified,
+-- observed worker release. Test preparation alone is never this capability.
+CREATE OR REPLACE FUNCTION reality_internal.stage_saved_signed_builder_triage_wake_v1(
+ p_release_claim uuid,p_shift_id uuid,p_incident_id uuid,p_failure_sha256 text)
+RETURNS uuid LANGUAGE plpgsql SET search_path='' AS $saved_builder_triage_wake$
+DECLARE d jsonb; target record; causal text; event_id_found uuid; original_key text;
+BEGIN
+ IF current_user<>'postgres' THEN RETURN NULL;END IF;
+ d:=reality_internal.read_saved_signed_builder_failure_for_triage_v1(p_shift_id,p_incident_id,p_failure_sha256);
+ IF d IS NULL THEN RETURN NULL;END IF;
+ original_key:=d->>'original_work_id';
+ SELECT a.* INTO target
+ FROM reality_internal.governed_worker_release_approvals_v1 a
+ WHERE a.claim_id=p_release_claim AND a.shift_id=p_shift_id AND a.owner_id=(d->>'owner_id')::uuid
+  AND a.state='CLAIMED_ONCE' AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+  AND a.request_id IS NOT NULL AND a.independent_ci_run_id IS NOT NULL
+  AND a.independent_isolation_proof_sha256~'^sha256:[a-f0-9]{64}$'
+  AND a.provider_alias_observed_at>=a.claimed_at
+  AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+  AND a.runtime_scope @> pg_catalog.jsonb_build_object(
+   'diagnostic_only',true,'builder_failure_triage_v1',true,
+   'builder_failure_receipt_sha256',p_failure_sha256,'original_work_id',original_key,
+   'source_ref',d->>'source_ref','continuity_head_sha256',d->>'prior_continuity_head_sha256',
+   'continuity_revision',(d->>'prior_continuity_revision')::bigint,
+   'runtime_database_project_ref','hvkfreoagbrphwghjajw',
+   'production_changed',false,'child_execution_enabled',false,'parent_delivery_enabled',false)
+  AND NOT EXISTS (SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>a.provider_alias_observed_at);
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ causal:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.jsonb_build_object(
+  'action','TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY','shift_id',p_shift_id,'original_work_id',original_key,
+  'incident_id',p_incident_id,'failure_receipt_sha256',p_failure_sha256)::text,'UTF8')),'hex');
+ IF NOT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended(
+  'reality:exact-saved-builder-triage:'||causal,0)) THEN RETURN NULL;END IF;
+ SELECT e.event_id INTO event_id_found FROM reality_internal.final_loop_resume_events_v1 e
+ WHERE e.shift_id=p_shift_id AND e.original_work_id=original_key AND e.event_causality_sha256=causal
+  AND e.owner_id=target.owner_id AND e.release_continuation_claim_id=p_release_claim AND e.state='SHADOW_PENDING'
+  AND e.governed_wake_request_id IS NULL AND e.governed_wake_worker_run_id IS NULL;
+ IF FOUND THEN RETURN event_id_found;END IF;
+ IF EXISTS (SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+  WHERE e.shift_id=p_shift_id AND e.original_work_id=original_key
+    AND (e.event_causality_sha256=causal OR e.state='SHADOW_PENDING')) THEN RETURN NULL;END IF;
+ INSERT INTO reality_internal.final_loop_resume_events_v1(shift_id,owner_id,original_work_id,source_ref,signal_kind,
+  source_receipt_sha256,previous_receipt_sha256,event_causality_sha256,continuity_head_sha256,continuity_revision,
+  signal_next_action,release_continuation_claim_id)
+ VALUES(p_shift_id,target.owner_id,original_key,d->>'source_ref','VERIFIED_DIAGNOSTIC_TEST_PREPARATION',
+  p_failure_sha256,d->>'authority_receipt_sha256',causal,d->>'prior_continuity_head_sha256',
+  (d->>'prior_continuity_revision')::bigint,'TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY',p_release_claim)
+ ON CONFLICT DO NOTHING RETURNING event_id INTO event_id_found;
+ RETURN event_id_found;
+END $saved_builder_triage_wake$;
+REVOKE ALL ON FUNCTION reality_internal.stage_saved_signed_builder_triage_wake_v1(uuid,uuid,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
