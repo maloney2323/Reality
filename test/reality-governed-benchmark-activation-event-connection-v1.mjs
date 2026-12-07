@@ -1058,19 +1058,28 @@ const body=(source,name,endTag)=>{
 const savedTriageFns=[
  body(builder,'reality_internal.read_saved_signed_builder_failure_for_triage_v1','$saved_builder_failure_triage$;'),
  body(qualifier,'reality_internal.stage_saved_signed_builder_triage_wake_v1','END $saved_builder_triage_wake$;'),
- body(qualifier,'reality_internal.stage_watchdog_saved_builder_triage_v1','END $watchdog_saved_builder_triage$;')
+ body(qualifier,'reality_internal.stage_watchdog_saved_builder_triage_v1','END $watchdog_saved_builder_triage$;'),
+ body(qualifier,'reality_internal.claim_saved_signed_builder_triage_wake_v1','END $claim_saved_builder_triage$;'),
+ body(builder,'public.reality_read_signed_builder_source_triage_scope_v1','END $source_triage_scope$;'),
+ body(builder,'public.reality_record_signed_builder_source_triage_v1','END $source_triage_receipt$;')
 ].join('\n');
 
 const savedTriageChecks=`
 BEGIN;
 ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1 ADD COLUMN investigation_attempts int DEFAULT 0, ADD COLUMN investigation_lease_id uuid;
+ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1 ADD COLUMN diagnosis text,ADD COLUMN proposed_upgrade text,
+ ADD COLUMN independent_test_requirement text,ADD COLUMN limitations text,ADD COLUMN investigation_receipt_sha256 text, ADD COLUMN investigated_at timestamptz;
+ALTER TABLE reality_internal.governed_preview_shift_worker_leases_v1 ADD COLUMN claim_id uuid, ADD COLUMN claimed_at timestamptz;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN governed_wake_nonce uuid,ADD COLUMN governed_wake_queued_at timestamptz,
+ ADD COLUMN parent_continuation_stage text, ADD COLUMN ledger_return_condition_sha256 text;
 ALTER TABLE reality_internal.final_loop_resume_events_v1 ALTER COLUMN event_id SET DEFAULT gen_random_uuid(),
  ALTER COLUMN state SET DEFAULT 'SHADOW_PENDING', ADD COLUMN signal_next_action text,
  ADD COLUMN previous_receipt_sha256 text, ADD COLUMN event_causality_sha256 text, ADD COLUMN governed_wake_request_id bigint;
 CREATE TABLE reality_internal.owner_internal_maintenance_jobs_v1(
  incident_id uuid,owner_id uuid,claimed_shift_id uuid,origin_shift_id uuid,
  original_customer_work_id text,source_ref text,original_job_completed boolean,production_changed boolean,
- recovery_state text,frozen_test_build jsonb,build_attempt_receipts jsonb);
+ recovery_state text,frozen_test_build jsonb,build_attempt_receipts jsonb,build_recovery_decisions jsonb DEFAULT '[]');
+GRANT SELECT,UPDATE ON reality_internal.owner_internal_maintenance_jobs_v1 TO service_role;
 ${savedTriageFns}
 -- Distinct bound fixtures, invalid cross-receipt substitution and one stage per
 -- saved failure. The target release records are synthetic acceptance inputs.
@@ -1078,6 +1087,7 @@ DO $triage_fixture$
 DECLARE n int; base int; o uuid; s uuid; oldrun uuid; oldev uuid; oldclaim uuid; newclaim uuid;
  m uuid; incident uuid; orig text; src text; head text; grant_digest text; failure text;
  scope jsonb; attempt jsonb; candidate jsonb; evidence jsonb; route jsonb; event_a uuid; event_b uuid;
+ signedrun uuid; lease uuid; nonce uuid; incoming jsonb; permit jsonb; written jsonb; inquiry jsonb;
  alias text:='reality-signed-worker-maloney2323-5310s-projects.vercel.app';
 BEGIN
  FOR n IN 1..2 LOOP
@@ -1091,7 +1101,7 @@ BEGIN
    'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',h('a'),'[]',
    jsonb_build_array(jsonb_build_object('state','ACTIVE','expires_at','infinity','grant_receipt_sha256',grant_digest)));
   route:=jsonb_build_object('diagnostic_only',true,'original_work_id',orig,'source_ref',src,
-   'continuity_revision',n,'continuity_head_sha256',head,'production_changed',false,
+   'continuity_revision',n,'continuity_head_sha256',head,'plan_fingerprint',h('a'),'production_changed',false,
    'child_execution_enabled',false,'parent_delivery_enabled',false,'runtime_database_project_ref','hvkfreoagbrphwghjajw');
   INSERT INTO reality_internal.governed_worker_release_approvals_v1(
    request_id,owner_id,shift_id,state,claim_id,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,
@@ -1117,8 +1127,9 @@ BEGIN
   failure:='sha256:'||encode(sha256(convert_to(attempt::text,'UTF8')),'hex');
   attempt:=attempt||jsonb_build_object('worker_run_id',oldrun,'state','PROVIDER_UNVERIFIED','receipt_sha256',failure);
   INSERT INTO reality_internal.owner_internal_maintenance_jobs_v1 VALUES(m,o,s,s,orig,src,false,false,
-   'FAILED_PENDING_TRIAGE',attempt,jsonb_build_array(attempt));
+   'FAILED_PENDING_TRIAGE',attempt,jsonb_build_array(attempt),'[]');
   evidence:=jsonb_build_object('schema','reality-signed-maintenance-builder-failure-v1','maintenance_id',m,
+   'failure_reason','SIGNED_MAINTENANCE_MODEL_SIGNED_SOURCE_BROKER_UNVERIFIED',
    'attempt_id',fid(base+9)::text,'failure_receipt_sha256',failure,'source_ref',src,'investigation_only',true,
    'original_job_completed',false,'installation_authorized',false,'production_changed',false);
   INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(owner_id,shift_id,incident_id,evidence_sha256,kind,evidence_key,source_evidence)
@@ -1142,7 +1153,50 @@ BEGIN
     FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=event_a AND original_work_id=orig AND shift_id=s
     AND source_receipt_sha256=failure AND release_continuation_claim_id=newclaim AND governed_wake_request_id IS NULL)
    THEN RAISE EXCEPTION 'SAVED_TRIAGE_DID_NOT_STAGE_ONE_EXACT_EVENT case %',n;END IF;
-  UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_request_id=9000+n WHERE event_id=event_a;
+
+  signedrun:=fid(base+11);lease:=fid(base+12);nonce:=fid(base+13);
+  UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_request_id=9000+n,
+    governed_wake_nonce=nonce,governed_wake_queued_at=clock_timestamp() WHERE event_id=event_a;
+  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1(worker_key,lease_expires_at,claim_id,claimed_at)
+   VALUES('preview-governed-employee-shift-worker',clock_timestamp()+interval '2 minutes',lease,clock_timestamp()-interval '2 seconds');
+  INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,started_at)
+   VALUES(signedrun,'STARTED',clock_timestamp());
+  ALTER TABLE reality_internal.governed_signed_worker_release_wakes_v1 ADD COLUMN IF NOT EXISTS worker_lease_id uuid;
+  PERFORM set_config('role','service_role',true);
+  IF reality_internal.claim_saved_signed_builder_triage_wake_v1(o,s,event_a,fid(base+14),repeat('b',40),signedrun,lease,h('a')) IS NOT NULL
+   THEN RAISE EXCEPTION 'WRONG_TRIAGE_NONCE_ACCEPTED case %',n;END IF;
+  inquiry:=reality_internal.claim_saved_signed_builder_triage_wake_v1(o,s,event_a,nonce,repeat('b',40),signedrun,lease,h('a'));
+  IF NOT coalesce(inquiry @> jsonb_build_object('event_id',event_a,'failed_worker_run_id',oldrun,'triage_worker_run_id',signedrun,
+    'failure_receipt_sha256',failure,'source_read_authorized',false,'replay_authorized',false),false)
+   OR reality_internal.claim_saved_signed_builder_triage_wake_v1(o,s,event_a,nonce,repeat('b',40),signedrun,lease,h('a')) IS NOT NULL
+   OR public.reality_read_signed_builder_source_triage_scope_v1(event_a,signedrun,failure) IS NOT NULL
+   THEN RAISE EXCEPTION 'TRIAGE_CLAIM_NOT_SINGLE_USE_OR_UNWITNESSED_SOURCE_SCOPE case %',n;END IF;
+  PERFORM set_config('role','none',true);
+  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(
+   worker_run_id,owner_id,shift_id,release_claim_id,running_release_sha,running_release_ref,operating_lane,
+   registered_capabilities,release_receipt_sha256,worker_lease_id)
+  VALUES(signedrun,o,s,newclaim,repeat('b',40),'fix/fixture','NORMAL_SIGNED_SHIFT',
+   ARRAY['TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY'],h('a'),lease);
+  PERFORM set_config('role','service_role',true);
+  permit:=public.reality_read_signed_builder_source_triage_scope_v1(event_a,signedrun,failure);
+  IF NOT coalesce(permit @> '{"status":"SIGNED_EXACT_BUILDER_SOURCE_TRIAGE_SCOPE_VERIFIED","source_read_authorized":true,"execution_authorized":false,"replay_authorized":false}'::jsonb,false)
+   THEN RAISE EXCEPTION 'SIGNED_TRIAGE_SOURCE_SCOPE_UNVERIFIED case %',n;END IF;
+  -- Stub provider bytes only. Exercise the production receipt writer and
+  -- independent evidence boundaries; this isn't a live GitHub read.
+  incoming:=jsonb_build_object('event_id',event_a,'worker_run_id',signedrun,'shift_id',s,'maintenance_id',m,
+   'failure_receipt_sha256',failure,'pinned_release_sha',repeat('a',40),'source_tree_sha',repeat('b',40),
+   'worker_source_blob_sha',repeat('c',40),'source_bytes',280390,'observed_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+   'source_read_only',true,'replay_authorized',false,'execution_authorized',false,'installation_authorized',false,
+   'production_changed',false,'original_job_completed',false);
+  IF public.reality_record_signed_builder_source_triage_v1(event_a,signedrun,incoming||'{"replay_authorized":true}') IS NOT NULL
+   THEN RAISE EXCEPTION 'TRIAGE_RECEIPT_ACCEPTED_REPLAY_AUTHORITY case %',n;END IF;
+  written:=public.reality_record_signed_builder_source_triage_v1(event_a,signedrun,incoming);
+  IF NOT coalesce(written @> '{"status":"SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_RECORDED","reentry_authorized":false}'::jsonb,false)
+   OR public.reality_record_signed_builder_source_triage_v1(event_a,signedrun,incoming) IS NOT NULL
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i WHERE i.incident_id=incident
+    AND i.investigation_receipt_sha256=written->>'receipt_sha256' AND i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF')
+   THEN RAISE EXCEPTION 'TRIAGE_RECEIPT_MISSING_OR_DUPLICATED case %',n;END IF;
+  PERFORM set_config('role','none',true);
   IF reality_internal.stage_watchdog_saved_builder_triage_v1() IS NOT NULL
    OR (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 WHERE original_work_id=orig AND source_receipt_sha256=failure)<>1
    OR (SELECT build_attempt_receipts FROM reality_internal.owner_internal_maintenance_jobs_v1 WHERE incident_id=m)<>jsonb_build_array(attempt)
