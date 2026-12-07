@@ -1081,6 +1081,17 @@ CREATE TABLE reality_internal.owner_internal_maintenance_jobs_v1(
  recovery_state text,frozen_test_build jsonb,build_attempt_receipts jsonb,build_recovery_decisions jsonb DEFAULT '[]');
 GRANT SELECT,UPDATE ON reality_internal.owner_internal_maintenance_jobs_v1 TO service_role;
 ${savedTriageFns}
+-- Isolate the transport from provider networking; it still checks the
+-- actual grant, observed predecessor and signed, single-use marker.
+CREATE TABLE public.fixture_saved_preparation_input(shift_id uuid PRIMARY KEY,body jsonb);
+GRANT SELECT ON public.fixture_saved_preparation_input TO service_role;
+CREATE FUNCTION public.reality_read_current_saved_builder_triage_release_evidence_v1(p_shift_id uuid)
+ RETURNS jsonb LANGUAGE sql STABLE AS $fixture_scope$
+ SELECT body FROM public.fixture_saved_preparation_input a WHERE a.shift_id=p_shift_id
+$fixture_scope$;
+DELETE FROM vault.decrypted_secrets WHERE name='reality_final_loop_release_preparation_preview_host_v1';
+INSERT INTO vault.decrypted_secrets VALUES ('reality_final_loop_release_preparation_preview_host_v1',
+ 'reality-git-fixture-maloney2323-5310s-projects.vercel.app');
 -- Distinct bound fixtures, invalid cross-receipt substitution and one stage per
 -- saved failure. The target release records are synthetic acceptance inputs.
 DO $triage_fixture$
@@ -1088,6 +1099,7 @@ DECLARE n int; base int; o uuid; s uuid; oldrun uuid; oldev uuid; oldclaim uuid;
  m uuid; incident uuid; orig text; src text; head text; grant_digest text; failure text;
  scope jsonb; attempt jsonb; candidate jsonb; evidence jsonb; route jsonb; event_a uuid; event_b uuid;
  signedrun uuid; lease uuid; nonce uuid; incoming jsonb; permit jsonb; written jsonb; inquiry jsonb;
+ prep_grant jsonb; demand jsonb; auth jsonb; req bigint; wire jsonb;
  alias text:='reality-signed-worker-maloney2323-5310s-projects.vercel.app';
 BEGIN
  FOR n IN 1..2 LOOP
@@ -1140,6 +1152,48 @@ BEGIN
    OR reality_internal.read_saved_signed_builder_failure_for_triage_v1(s,incident,h('f')) IS NOT NULL
    OR reality_internal.stage_saved_signed_builder_triage_wake_v1(oldclaim,s,incident,failure) IS NOT NULL
    THEN RAISE EXCEPTION 'SAVED_TRIAGE_FAILED_TO_REJECT_WRONG_RECEIPT_OR_OLD_RELEASE case %',n;END IF;
+  -- Read the current exact saved failure, stage the preparation once,
+  -- and verify the controller receives the authenticated evidence only.
+  UPDATE reality_internal.governed_worker_release_approvals_v1 SET proposal_fingerprint=h('d'),
+   runtime_scope=runtime_scope||'{"target_environment":"CANONICAL_BENCHMARK_PREVIEW"}'
+   WHERE claim_id=oldclaim;
+  prep_grant:=jsonb_build_object('grant_id',fid(base+16),'state','ACTIVE','scope','DIAGNOSTIC_BENCHMARK_ACTIVATION_ONLY',
+   'owner_id',o,'shift_id',s,'plan_fingerprint',h('a'),'source_ref',src,'original_work_id',orig,'expires_at','infinity',
+   'consent_request_id',fid(base+8),'consent_proposal_fingerprint',h('d'),'production_permitted',false,
+   'installation_permitted',false,'business_execution_permitted',false,'source_scope_sha256',
+   'sha256:'||encode(sha256(convert_to(jsonb_build_array(jsonb_build_object('source_ref',src))::text,'UTF8')),'hex'));
+  prep_grant:=prep_grant||jsonb_build_object('grant_receipt_sha256','sha256:'||encode(sha256(convert_to(prep_grant::text,'UTF8')),'hex'));
+  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET
+   benchmark_activation_delegation_history=jsonb_build_array(prep_grant),source_scope=jsonb_build_array(jsonb_build_object('source_ref',src))
+   WHERE shift_id=s AND owner_id=o;
+  demand:=route||jsonb_build_object('status','CURRENT_SAVED_BUILDER_TRIAGE_RELEASE_EVIDENCE_VERIFIED','builder_failure_triage_v1',true,
+   'owner_id',o,'shift_id',s,'failed_worker_release_sha',repeat('a',40),
+   'builder_failure_authority_sha256',prep_grant->>'grant_receipt_sha256','builder_failure_receipt_sha256',failure,
+   'diagnostic_incident_id',incident,'diagnostic_evidence_sha256',h('9'),
+   'read_only',true,'execution_authorized',false,'replay_authorized',false,'installation_authorized',false,'original_job_completed',false);
+  INSERT INTO public.fixture_saved_preparation_input VALUES(s,demand);
+  IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(fid(base+8))->>'preparation_kind' IS DISTINCT FROM 'SIGNED_BUILDER_FAILURE_TRIAGE'
+   THEN RAISE EXCEPTION 'WATCHDOG_SAVED_FAILURE_PREPARATION_NOT_READY case %',n;END IF;
+  req:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(base+8));
+  IF req IS NULL OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(base+8)) IS NOT NULL
+   THEN RAISE EXCEPTION 'WATCHDOG_SAVED_FAILURE_PREPARATION_NOT_SINGLE_USE case %',n;END IF;
+  SELECT body INTO wire FROM public.fixture_network_calls
+   WHERE body->>'request_id'=fid(base+8)::text AND body->>'intent'='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR';
+  PERFORM set_config('role','service_role',true);
+  auth:=public.reality_authenticate_benchmark_release_transport_v1(fid(base+8),h('d'),wire->>'intent',
+   (wire->>'issued_at')::bigint,wire->>'signature',repeat('b',40),'dpl_newfixture');
+  IF NOT coalesce(auth @> jsonb_build_object('status','EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED',
+   'preparation_kind','SIGNED_BUILDER_FAILURE_TRIAGE','builder_failure_receipt_sha256',failure,
+   'diagnostic_incident_id',incident,'preparation_only',true,'execution_authorized',false),false)
+   OR public.reality_authenticate_benchmark_release_transport_v1(fid(base+8),h('d'),wire->>'intent',
+    (wire->>'issued_at')::bigint,wire->>'signature',repeat('b',40),'dpl_newfixture')->>'status'
+    IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED'
+   THEN RAISE EXCEPTION 'WATCHDOG_SIGNED_SAVED_FAILURE_TRANSPORT_UNVERIFIED case %',n;END IF;
+  PERFORM set_config('role','none',true);
+  -- Restore the exact historical grant for the separate stage/claim fixture.
+  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET
+   benchmark_activation_delegation_history=jsonb_build_array(jsonb_build_object('state','ACTIVE','expires_at','infinity','grant_receipt_sha256',grant_digest))
+   WHERE shift_id=s AND owner_id=o;
   INSERT INTO reality_internal.governed_worker_release_approvals_v1(
    request_id,owner_id,shift_id,state,claim_id,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,
    independent_ci_run_id,independent_isolation_proof_sha256,provider_alias_observed_at,provider_alias_observed_deployment_id,claimed_at)
