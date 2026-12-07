@@ -1190,6 +1190,43 @@ BEGIN
     IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED'
    THEN RAISE EXCEPTION 'WATCHDOG_SIGNED_SAVED_FAILURE_TRANSPORT_UNVERIFIED case %',n;END IF;
   PERFORM set_config('role','none',true);
+
+  -- The clock advances but no verified response is not proof of no effect.
+  UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_set(
+   activation_dispatch,'{saved_builder_triage_preparation}',
+   activation_dispatch->'saved_builder_triage_preparation'||jsonb_build_object(
+    'issued_at',extract(epoch FROM clock_timestamp()-interval '4 minutes')::bigint,
+    'queued_at',clock_timestamp()-interval '4 minutes','authenticated_at',clock_timestamp()-interval '4 minutes'+interval '1 second'))
+   WHERE claim_id=oldclaim;
+  IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(base+8)) IS NOT NULL
+   THEN RAISE EXCEPTION 'UNCERTAIN_SAVED_FAILURE_PREPARATION_REPLAYED case %',n;END IF;
+  INSERT INTO net._http_response(id,status_code,timed_out,error_msg,created,content)
+   VALUES(req,409,false,NULL,clock_timestamp()-interval '4 minutes'+interval '2 seconds','{"status":"UNRELATED_RESULT"}');
+  IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(base+8)) IS NOT NULL
+   THEN RAISE EXCEPTION 'UNRELATED_SAVED_FAILURE_PREPARATION_REPLAYED case %',n;END IF;
+  UPDATE net._http_response SET content='{"status":"GOVERNED_RELEASE_INDEPENDENT_QUALIFICATION_BLOCKED","qualification_status":"EXISTING_GOVERNED_BROKER_READBACK_BLOCKED","release_switch_attempted":false,"owner_approval_granted_by_controller":false,"original_job_completed":false,"production_changed":false,"new_shift_started":false}' WHERE id=req;
+  IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(base+8)) IS NULL
+   OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(base+8)) IS NOT NULL
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 z
+    WHERE z.claim_id=oldclaim AND z.activation_dispatch#>>'{saved_builder_triage_preparation_history,0,return_observation,status}'=
+     'EXACT_SAVED_BUILDER_PREPARATION_REJECTED_BEFORE_RELEASE_SWITCH'
+    AND z.activation_dispatch#>>'{saved_builder_triage_preparation_history,0,network_request_id}'=req::text)
+   THEN RAISE EXCEPTION 'SAVED_FAILURE_PREPARATION_NOT_REQUALIFIED_EXACTLY_ONCE case %',n;END IF;
+  SELECT body INTO wire FROM public.fixture_network_calls
+   WHERE body->>'request_id'=fid(base+8)::text AND body->>'intent'='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'
+   ORDER BY ctid DESC LIMIT 1;
+  PERFORM set_config('role','service_role',true);
+  IF public.reality_authenticate_benchmark_release_transport_v1(fid(base+8),h('d'),wire->>'intent',
+   (wire->>'issued_at')::bigint,wire->>'signature',repeat('b',40),'dpl_newfixture')->>'status'
+    IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED'
+   THEN RAISE EXCEPTION 'REJECTED_SAVED_FAILURE_PREVIEW_REAUTHORIZED case %',n;END IF;
+  auth:=public.reality_authenticate_benchmark_release_transport_v1(fid(base+8),h('d'),wire->>'intent',
+   (wire->>'issued_at')::bigint,wire->>'signature',repeat('d',40),'dpl_freshfixture');
+  IF NOT coalesce(auth @> jsonb_build_object('status','EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED',
+   'preparation_kind','SIGNED_BUILDER_FAILURE_TRIAGE','builder_failure_receipt_sha256',failure,
+   'preparation_only',true,'execution_authorized',false),false)
+   THEN RAISE EXCEPTION 'FRESH_SAVED_FAILURE_PREPARATION_TRANSPORT_UNVERIFIED case %',n;END IF;
+  PERFORM set_config('role','none',true);
   -- Restore the exact historical grant for the separate stage/claim fixture.
   UPDATE reality_internal.governed_employee_completion_warrants_v1 SET
    benchmark_activation_delegation_history=jsonb_build_array(jsonb_build_object('state','ACTIVE','expires_at','infinity','grant_receipt_sha256',grant_digest))
