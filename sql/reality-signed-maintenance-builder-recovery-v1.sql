@@ -719,3 +719,65 @@ REVOKE ALL ON FUNCTION public.reality_read_signed_builder_source_triage_scope_v1
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_signed_builder_source_triage_scope_v1(uuid,uuid,text)
  TO service_role;
+
+-- The authenticated source broker submits a fresh provider observation.
+-- This receipt does not change build eligibility, attempt count, or warrant.
+CREATE OR REPLACE FUNCTION public.reality_record_signed_builder_source_triage_v1(
+ p_event_id uuid,p_worker_run_id uuid,p_observation jsonb)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $source_triage_receipt$
+DECLARE d jsonb; payload jsonb; receipt text; n integer; observed_at timestamptz;
+BEGIN
+ IF current_user<>'service_role' OR pg_catalog.jsonb_typeof(p_observation) IS DISTINCT FROM 'object'
+  OR pg_catalog.length(p_observation::text)>2000 THEN RETURN NULL;END IF;
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.event_id=p_event_id
+  AND e.governed_wake_worker_run_id=p_worker_run_id AND e.state='SHADOW_PENDING' FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ d:=public.reality_read_signed_builder_source_triage_scope_v1(p_event_id,p_worker_run_id,p_observation->>'failure_receipt_sha256');
+ IF d IS NULL OR NOT coalesce(p_observation @> pg_catalog.jsonb_build_object(
+  'event_id',p_event_id,'worker_run_id',p_worker_run_id,'maintenance_id',d->>'maintenance_id','shift_id',d->>'shift_id',
+  'pinned_release_sha',d->>'failed_worker_release_sha','source_read_only',true,'replay_authorized',false,
+  'execution_authorized',false,'installation_authorized',false,'production_changed',false,'original_job_completed',false),false)
+  OR coalesce(p_observation->>'source_tree_sha','')!~'^[a-f0-9]{40}$'
+  OR coalesce(p_observation->>'worker_source_blob_sha','')!~'^[a-f0-9]{40}$'
+  OR pg_catalog.jsonb_typeof(p_observation->'source_bytes') IS DISTINCT FROM 'number'
+  OR coalesce(p_observation->>'source_bytes','')!~'^[0-9]{4,6}$'
+  OR coalesce(p_observation->>'observed_at','')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$'
+ THEN RETURN NULL;END IF;
+ observed_at:=(p_observation->>'observed_at')::timestamptz;
+ IF observed_at<pg_catalog.clock_timestamp()-interval '2 minutes'
+  OR observed_at>pg_catalog.clock_timestamp()+interval '10 seconds'
+  OR (p_observation->>'source_bytes')::int NOT BETWEEN 1000 AND 524288 THEN RETURN NULL;END IF;
+ payload:=pg_catalog.jsonb_build_object(
+  'incident_id',d->>'builder_incident_id','prior_receipt_sha256',d->>'failure_receipt_sha256',
+  'authority_receipt_sha256',d->>'authority_receipt_sha256','observation',p_observation,
+  'strategy','INDEPENDENT_SOURCE_PROOF_REVIEW_REQUIRED_NO_REPLAY','state','SOURCE_PROOF_RECORDED',
+  'reentry_authorized',false,'original_job_completed',false,'installation_authorized',false,'production_changed',false);
+ receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(payload::text,'UTF8')),'hex');
+ UPDATE reality_internal.owner_internal_maintenance_jobs_v1 m SET
+  build_recovery_decisions=m.build_recovery_decisions||pg_catalog.jsonb_build_array(payload||pg_catalog.jsonb_build_object('receipt_sha256',receipt))
+ WHERE m.incident_id=(d->>'maintenance_id')::uuid AND m.owner_id=(d->>'owner_id')::uuid
+  AND m.claimed_shift_id=(d->>'shift_id')::uuid AND m.recovery_state='FAILED_PENDING_TRIAGE'
+  AND m.frozen_test_build->>'receipt_sha256'=d->>'failure_receipt_sha256';
+ GET DIAGNOSTICS n=ROW_COUNT;
+ IF n<>1 THEN RETURN NULL;END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 i SET
+  phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF',diagnosis='Exact pinned worker source readback recorded.',
+  proposed_upgrade='INDEPENDENT_SOURCE_PROOF_REVIEW_REQUIRED_NO_REPLAY',
+  independent_test_requirement='Verify this receipt before exact bounded reentry; independent frozen CI remains required.',
+  limitations='Source readback does not authorize a retry or complete original work.',
+  investigation_receipt_sha256=receipt,investigated_at=pg_catalog.clock_timestamp()
+ WHERE i.incident_id=(d->>'builder_incident_id')::uuid AND i.phase='DETECTED' AND i.investigation_attempts=0;
+ GET DIAGNOSTICS n=ROW_COUNT;
+ IF n<>1 THEN RAISE EXCEPTION 'SOURCE_TRIAGE_INCIDENT_CHANGED';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED'
+ WHERE event_id=p_event_id AND governed_wake_worker_run_id=p_worker_run_id AND state='SHADOW_PENDING';
+ GET DIAGNOSTICS n=ROW_COUNT;
+ IF n<>1 THEN RAISE EXCEPTION 'SOURCE_TRIAGE_EVENT_CHANGED';END IF;
+ RETURN pg_catalog.jsonb_build_object('status','SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_RECORDED',
+  'event_id',p_event_id,'worker_run_id',p_worker_run_id,'receipt_sha256',receipt,
+  'failure_receipt_sha256',d->>'failure_receipt_sha256','reentry_authorized',false,
+  'original_job_completed',false,'execution_authorized',false,'installation_authorized',false,'production_changed',false);
+END $source_triage_receipt$;
+REVOKE ALL ON FUNCTION public.reality_record_signed_builder_source_triage_v1(uuid,uuid,jsonb)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_signed_builder_source_triage_v1(uuid,uuid,jsonb) TO service_role;
