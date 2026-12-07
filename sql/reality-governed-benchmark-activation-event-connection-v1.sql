@@ -344,7 +344,17 @@ BEGIN
   q:=a.activation_dispatch->'recovery_qualification';
   m:=a.activation_dispatch->'timeout_effect_observation';
   IF m IS NOT NULL THEN
-   IF m->>'state'<>'QUEUED' OR coalesce(m->>'network_request_id','')!~'^[1-9][0-9]{0,17}$' OR coalesce(b->>'release_sha','')!~'^[a-f0-9]{40}$'
+   IF m->>'state'<>'QUEUED' OR coalesce(m->>'network_request_id','')!~'^[1-9][0-9]{0,17}$' THEN CONTINUE;END IF;
+   SELECT * INTO h FROM net._http_response WHERE id=(m->>'network_request_id')::bigint
+    AND created BETWEEN (m->>'queued_at')::timestamptz AND (m->>'queued_at')::timestamptz+interval '2 minutes';
+   IF NOT FOUND THEN CONTINUE;END IF;
+   b:=NULL;
+   IF h.status_code=200 AND h.timed_out IS FALSE AND h.error_msg IS NULL AND h.content IS JSON THEN b:=h.content::jsonb;END IF;
+   IF m->>'authenticated_at' IS NULL OR NOT coalesce(b @> pg_catalog.jsonb_build_object(
+    'status','BENCHMARK_ACTIVATION_TIMEOUT_CURRENT_ALIAS_OBSERVED','request_id',a.request_id,'shift_id',a.shift_id,
+    'recovery_qualification_sha256',q->>'receipt_sha256','alias',a.scheduled_alias,
+    'historical_provider_effect_verified',false,'read_only',true,'release_switch_attempted',false,'production_changed',false),false)
+    OR coalesce(b->>'deployment_id','')!~'^dpl_[A-Za-z0-9_-]{8,75}$' OR coalesce(b->>'release_sha','')!~'^[a-f0-9]{40}$'
    THEN
     b:=pg_catalog.jsonb_build_object('status','TIMEOUT_INVESTIGATION_READBACK_UNVERIFIED','historical_provider_effect_verified',false,'read_only',true);
    ELSE
