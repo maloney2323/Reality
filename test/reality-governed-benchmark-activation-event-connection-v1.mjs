@@ -639,6 +639,63 @@ DO $fixture$BEGIN
   AND state='PREPARED' AND claim_id IS NULL AND activation_dispatch IS NULL)
  THEN RAISE EXCEPTION 'REPLACEMENT_PREPARATION_BYPASSED_ACTIVATION_RECONCILIATION';END IF;
 END$fixture$;
+SAVEPOINT present_worker_observation_fixture;
+DO $fixture$
+DECLARE a record; historical record; prior record; marker jsonb; body jsonb; obs jsonb; receipt jsonb; net_id bigint;
+BEGIN
+ SELECT * INTO historical FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(95);
+ SELECT * INTO prior FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ marker:=prior.activation_dispatch->'claimed_activation_successor_preparation';
+ net_id:=(marker->>'network_request_id')::bigint;
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+  SET proposal_fingerprint=h('2'),prepared_at=clock_timestamp(),runtime_scope=runtime_scope||
+   jsonb_build_object('rollback_previous_deployment_id',prior.provider_alias_observed_deployment_id)
+  WHERE request_id=fid(196) RETURNING * INTO a;
+ IF reality_internal.read_benchmark_present_worker_observation_v1(a.request_id,historical.request_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'PRESENT_OBSERVATION_FABRICATED_FROM_PREPARED_PACKET';END IF;
+ obs:=jsonb_build_object(
+  'schema','reality-benchmark-current-worker-provider-observation-v1','status','CURRENT_PREVIOUS_WORKER_INDEPENDENTLY_OBSERVED',
+  'provider','VERCEL','owner_id',a.owner_id,'shift_id',a.shift_id,
+  'prepared_request_id',a.request_id,'prepared_proposal_fingerprint',a.proposal_fingerprint,
+  'source_preparation_request_id',prior.request_id,'source_preparation_fingerprint',prior.proposal_fingerprint,
+  'claimed_activation_recovery_receipt_sha256',historical.activation_dispatch#>>'{recovery_qualification,receipt_sha256}',
+  'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+  'continuity_root_id',a.runtime_scope->>'continuity_root_id','continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
+  'continuity_revision',a.runtime_scope->'continuity_revision','scheduled_alias',a.scheduled_alias,
+  'observed_deployment_id',prior.provider_alias_observed_deployment_id,'observed_release_sha',prior.release_sha,
+  'observed_release_ref',prior.release_ref,
+  'observed_at',to_char((marker->>'authenticated_at')::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+  'historical_activation_outcome_verified',false,'activation_authorized',false,'execution_authorized',false,
+  'replay_authorized',false,'production_changed',false);
+ body:=jsonb_build_object('status','DIAGNOSTIC_REVIEW_SUCCESSOR_PACKET_PREPARED','current_worker_observation',obs,
+  'release_switch_attempted',false,'production_changed',false,'new_shift_started',false,
+  'original_job_completed',false,'owner_approval_granted_by_controller',false,
+  'release_preparation',jsonb_build_object('status','SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',
+   'request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,'owner_id',a.owner_id,'shift_id',a.shift_id,
+   'release_sha',a.release_sha,'owner_approval_granted',false,'release_changed',false,'original_job_completed',false));
+ INSERT INTO net._http_response VALUES(net_id,200,false,null,clock_timestamp(),body::text);
+ receipt:=reality_internal.read_benchmark_present_worker_observation_v1(a.request_id,historical.request_id);
+ IF NOT coalesce(receipt @> jsonb_build_object('status','PRESENT_WORKER_EVIDENCE_VERIFIED_NO_ACTIVATION',
+  'old_outcome','UNKNOWN','old_write_window_expired',true,'activation_authorized',false,'execution_authorized',false,'replay_authorized',false),false)
+ OR receipt->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to((receipt-'receipt_sha256'::text)::text,'UTF8')),'hex')
+ THEN RAISE EXCEPTION 'SIGNED_PREPARATION_RETURN_NOT_VERIFIED %',receipt;END IF;
+ UPDATE net._http_response SET content=jsonb_set(body,'{current_worker_observation,observed_deployment_id}','"dpl_wrong123456"'::jsonb)::text WHERE id=net_id;
+ IF reality_internal.read_benchmark_present_worker_observation_v1(a.request_id,historical.request_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'MISMATCHED_CURRENT_WORKER_VERIFIED';END IF;
+ UPDATE net._http_response SET content=jsonb_set(body,'{current_worker_observation,activation_authorized}','true'::jsonb)::text WHERE id=net_id;
+ IF reality_internal.read_benchmark_present_worker_observation_v1(a.request_id,historical.request_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'PROVIDER_OBSERVATION_GRANTED_ACTIVATION';END IF;
+ UPDATE net._http_response SET content=body::text WHERE id=net_id;
+ INSERT INTO net.http_request_queue VALUES((historical.activation_dispatch->>'network_request_id')::bigint);
+ IF reality_internal.read_benchmark_present_worker_observation_v1(a.request_id,historical.request_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'PENDING_OLDER_DELIVERY_TREATED_AS_FENCED';END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=a.request_id
+  AND state='PREPARED' AND approval_receipt_sha256 IS NULL AND claim_id IS NULL AND activation_dispatch IS NULL)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=historical.request_id
+  AND state='CLAIMED_ONCE' AND claim_id=historical.claim_id AND provider_alias_observed_at IS NULL)
+ THEN RAISE EXCEPTION 'READ_ONLY_OBSERVATION_CHANGED_ACTIVATION_STATE';END IF;
+END$fixture$;
+ROLLBACK TO SAVEPOINT present_worker_observation_fixture;
 ROLLBACK TO SAVEPOINT claimed_activation_successor_fixture;
 -- A fresh interruption on the same original prepares a separate successor.
 UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||'{"diagnostic_test_preparation_v1":true}'::jsonb WHERE request_id=fid(6);
