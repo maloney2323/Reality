@@ -167,6 +167,25 @@ test('standalone Work lists categories before findings and offers shift planning
  assert.match(html,/wcCurrent=wcGroupedPage\?null:'all'/);
  assert.match(html,/wcGroupedPage\?shown\.slice\(0,wcVisibleLimit\)/);
  assert.match(shell,/layout\.insertAdjacentElement\('afterend',planner\)/);
- assert.match(shell,/\['Create my shift','shift'\],\['Plan by employee','employees'\]/);
+ assert.match(shell,/\['Draft full employee shift','full-workforce'\],\['Review Riley \+ Taylor shift','shift'\]/);
  assert.match(shell,/reality:work-shift-host-ready/);
+});
+
+test('full workforce mode uses the review-only backlog draft and never shows Start',async()=>{
+ const u=mount('/work',[{ok:true,full_employee_shift_draft:{
+  status:'FULL_EMPLOYEE_SHIFT_REVIEW_DRAFT_ONLY',read_only:true,shift_started:false,
+  shift_authorized:false,installation_authorized:false,production_changed:false,qualified_executable_jobs:0,
+  catalog_records_reviewed:206,shift_duration_hours:8,
+  employees:Array.from({length:8},(_,i)=>({employee:'Employee '+i,planned_count:0,candidate_count:0})),
+  assignments:[{employee:'Riley',role:'Engineering',title:'Review intake defect',
+   planning_minutes:60,independently_qualified:false,source_url:'https://github.com/maloney2323/Reality/issues/4'}]
+ }}]);
+ await u.open('full-workforce');
+ assert.equal(u.title(),'Full employee shift draft');
+ assert.match(u.text(),/206 findings reviewed/);
+ assert.match(u.text(),/Review intake defect/);
+ assert.equal(u.button('Authorize & start shift').hidden,true);
+ assert.deepEqual(u.calls.map(({url,method})=>[url,method]),[
+  ['/api/reality/personal-governed-employee-shift?view=full_workforce_draft','GET']
+ ]);
 });

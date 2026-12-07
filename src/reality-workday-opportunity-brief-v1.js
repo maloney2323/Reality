@@ -20,6 +20,7 @@ const bound=(s,n=280)=>typeof s==='string'?s.slice(0,n):'';
 function safeItem(w){
  if(!w||typeof w!=='object'||Array.isArray(w)||!Object.hasOwn(kinds,w.finding_type)||
    !/^catalog:[a-f0-9]{32}$/.test(String(w.finding_id||''))||
+   typeof w.title!=='string'||!w.title.trim()||
    !['github_issues','github_pull_requests','github_actions'].includes(w.source)||
    !Array.isArray(w.evidence_refs)||w.evidence_refs.length===0||w.evidence_refs.length>12||
    !w.evidence_refs.every(x=>typeof x==='string'&&URL.test(x)))return null;
@@ -56,7 +57,9 @@ function safeItem(w){
     'REVIEWABLE_ISSUE_TRACKING_ONLY':'REVIEW_REQUIRED_NO_EXECUTION',
  });
 }
-export function buildRealityWorkdayOpportunityBrief(catalog){
+export function buildRealityWorkdayOpportunityBrief(catalog,{maxItems=25}={}){
+ if(!Number.isSafeInteger(maxItems)||maxItems<1||maxItems>1200)
+  throw Error('WORKDAY_CATALOG_VIEW_LIMIT_INVALID');
  if(!catalog||!['OBSERVED','PARTIAL'].includes(catalog.status)||
    !['reality-work-catalog-v0.1'].includes(catalog.version)||
    catalog.authority!=='NONE_GRANTED'||catalog.execution_enabled!==false||
@@ -64,14 +67,14 @@ export function buildRealityWorkdayOpportunityBrief(catalog){
    !catalog.source_coverage||typeof catalog.source_coverage!=='object')
   throw Error('WORKDAY_CATALOG_CONTRACT_UNVERIFIED');
  const seen=new Set(),candidates=[];
- let excludedRecentChanges=0,invalid=0;
+ let excludedRecentChanges=0,invalid=0,duplicates=0;
  for(const w of catalog.items){
   if(w?.finding_type==='RECENT_CHANGE_TO_VERIFY'){
    excludedRecentChanges++;continue;
   }
   const result=safeItem(w);
   if(!result){invalid++;continue}
-  if(seen.has(result.finding_id))continue;
+  if(seen.has(result.finding_id)){duplicates++;continue;}
   seen.add(result.finding_id);
   candidates.push(result);
  }
@@ -87,6 +90,7 @@ export function buildRealityWorkdayOpportunityBrief(catalog){
   approved_autonomous_repairs:0,
   completed_customer_jobs_from_this_report:0,
   excluded_recent_commits:excludedRecentChanges,
+  duplicate_finding_ids_excluded:duplicates,
   rejected_untrusted_candidates:invalid
  };
  const coverage=Object.fromEntries(['issues','pull_requests','actions','commits',
@@ -102,8 +106,8 @@ export function buildRealityWorkdayOpportunityBrief(catalog){
   observed_at:catalog.observed_at||null,
   source_scope:'REALITY_GITHUB_REPOSITORY_ONLY',
   source_coverage:coverage,
-  counts,items:candidates.slice(0,25),
-  truncated:candidates.length>25,
+  counts,items:candidates.slice(0,maxItems),
+  truncated:candidates.length>maxItems,
   source_catalog_truncated:catalog.total_findings!=null&&catalog.total_findings>catalog.items.length,
   source_pagination:catalog.source_scans||null,
   illustrative_labor_reference:(()=>{

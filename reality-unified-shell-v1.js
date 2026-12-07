@@ -180,9 +180,9 @@
    planner.id='realityWorkShiftPlanner';
    planner.setAttribute('aria-labelledby','realityWorkShiftTitle');
    const plannerTitle=n('h2','','Plan employee shifts');plannerTitle.id='realityWorkShiftTitle';
-   const plannerNote=n('p','rx-route-lead','Reality checks for an existing shift first. If there isn’t one, it can prepare a new proposal for you to review.');
+   const plannerNote=n('p','rx-route-lead','Draft a shift from the Work backlog. Planning doesn’t start, restart, or approve a shift.');
    const buttons=n('div','rx-quick-actions');
-   for(const [label,mode] of [['Create my shift','shift'],['Plan by employee','employees']]){
+   for(const [label,mode] of [['Draft full employee shift','full-workforce'],['Review Riley + Taylor shift','shift']]){
     const button=n('button','rx-action',label);button.type='button';
     button.dataset.realityWorkPlan=mode;button.setAttribute('aria-controls','realityWorkShiftHome');
     button.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('reality:work-plan-shift',{detail:{mode}})));

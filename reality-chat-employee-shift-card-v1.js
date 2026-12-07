@@ -57,6 +57,7 @@ function mountRealityShiftCard(){
  if(standalone){
   window.addEventListener('reality:work-plan-shift',event=>{
    if(processing)return;
+   fullWorkforce=event.detail?.mode==='full-workforce';
    allEmployees=event.detail?.mode==='employees';
    block.hidden=false;
    block.scrollIntoView({block:'nearest'});
@@ -66,6 +67,7 @@ function mountRealityShiftCard(){
  window.addEventListener('reality:open-shift-plan',event=>{
   if(standalone||processing)return;
   const p=event?.detail;
+  fullWorkforce=false;
   requestedHours=Number.isSafeInteger(p?.duration_hours)&&p.duration_hours>=1&&p.duration_hours<=12?p.duration_hours:8;
   allEmployees=p?.all_employees===true;
   revisionRequested=false;editing=false;startAt.value='';
@@ -79,7 +81,7 @@ function mountRealityShiftCard(){
  const URL=/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull|actions\/runs)\/[1-9]\d*$/;
  const active=new Set(['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK']);
  let draft=null,editing=false,revisionRequested=false,processing=false;
- let requestedHours=8,allEmployees=false;
+ let requestedHours=8,allEmployees=false,fullWorkforce=false;
  async function request(url,options={}){
   const res=await fetch(url,{method:'GET',credentials:'same-origin',cache:'no-store',
    signal:AbortSignal.timeout(40000),...options});
@@ -162,6 +164,46 @@ function mountRealityShiftCard(){
   work.append(list);
   work.append(x('p',standalone?'These are candidate assignments, not shifts ready to start. Reality can only authorize one verified shift at a time from Work.':'The existing executable shift contract does not yet bind all eight roles to one approval. No full-team start is offered until those assignments are in the exact signed scope.'));
  }
+ async function renderFullWorkforce(){
+  info.textContent='Reviewing the Work backlog and checking which sources are already settled…';
+  const data=await request('/api/reality/personal-governed-employee-shift?view=full_workforce_draft');
+  const p=data.full_employee_shift_draft;
+  if(p?.status!=='FULL_EMPLOYEE_SHIFT_REVIEW_DRAFT_ONLY'||p.read_only!==true||
+     p.shift_started!==false||p.shift_authorized!==false||p.installation_authorized!==false||
+     p.production_changed!==false||p.qualified_executable_jobs!==0||
+     !Array.isArray(p.assignments)||p.assignments.length>12||
+     !Array.isArray(p.employees)||p.employees.length!==8)
+   throw Error('Full workforce draft unverified');
+  title.textContent='Full employee shift draft';
+  info.textContent=p.catalog_records_reviewed+' findings reviewed · '+p.shift_duration_hours+
+   '-hour window · '+p.assignments.length+(p.assignments.length===1?' proposed assignment':' proposed assignments');
+  detail.textContent='A plan for checking the work. It isn’t ready to authorize or run.';
+  const list=x('ol');
+  for(const a of p.assignments){
+   if(!URL.test(a.source_url||'')||a.independently_qualified!==false)
+    throw Error('Unverified full workforce source');
+   const item=x('li');
+   item.append(x('strong',a.employee+' · '+a.title),x('p',a.role+' · '+a.planning_minutes+' minutes set aside for review'));
+   const link=x('a','View finding');link.href=a.source_url;link.target='_blank';link.rel='noopener noreferrer';
+   item.append(link);list.append(item);
+  }
+  if(p.assignments.length)work.append(list);
+  else work.append(x('p','Reality didn’t find any source work it could put in this draft.'));
+  work.append(x('p',p.preflight_minutes+' minutes for source checks · '+p.close_minutes+
+   ' minutes to review results'+(p.unassigned_minutes?' · '+p.unassigned_minutes+' minutes unassigned':'')));
+  const coverage=x('details');coverage.append(x('summary','What’s left out or still waiting'));
+  coverage.append(x('p',p.candidates_left_in_backlog+' findings left in the backlog · '+
+   p.known_settled_excluded+' known settled sources excluded · '+p.duplicate_sources_excluded+' duplicate sources excluded · '+
+   p.historical_changes_excluded+' past changes excluded · '+p.historical_failures_needing_fresh_proof+' older failures need fresh evidence.'));
+  if(p.awaiting_classification||p.rejected_untrusted_candidates)
+   coverage.append(x('p',(p.awaiting_classification+p.rejected_untrusted_candidates)+' findings need source review or classification.'));
+  if(p.source_coverage!=='SOURCE_BACKED_DISCOVERY_OBSERVED'||p.source_catalog_truncated)
+   coverage.append(x('p','Source coverage is incomplete. The draft only uses findings Reality could check.'));
+  const team=x('ul');
+  for(const employee of p.employees)
+   team.append(x('li',employee.employee+' · '+employee.planned_count+' in this draft · '+employee.candidate_count+' backlog candidates'));
+  coverage.append(team);work.append(coverage);
+ }
  async function load(){
   if(processing)return;
   processing=true;draft=null;prepare.disabled=true;approve.hidden=true;approve.disabled=true;
@@ -169,6 +211,7 @@ function mountRealityShiftCard(){
   work.replaceChildren();title.textContent='Your shift';detail.textContent='';
   info.textContent='Checking your current shift…';
   try{
+   if(fullWorkforce){await renderFullWorkforce();return;}
    async function readShift(query=''){
     const data=await request('/api/reality/personal-governed-employee-shift'+query);
     if(data.status!=='OWNER_SCOPED_EMPLOYEE_SHIFT_READBACK'||
@@ -226,9 +269,10 @@ function mountRealityShiftCard(){
   }catch(err){
    draft=null;
    const reason=String(err?.message||'Unverified source').slice(0,160);
-   title.textContent='Shift status unavailable';
+   title.textContent=fullWorkforce?'Full employee shift draft unavailable':'Shift status unavailable';
    info.textContent=reason==='SHIFT_SIGN_IN_REQUIRED'?
     'Sign in to Reality to check your shift.':
+    fullWorkforce?'Reality couldn’t verify the backlog or settled work for this draft. Nothing was started.':
     'Reality couldn’t verify your shift. Nothing for you to authorize right now.';
    detail.textContent='Check shift status again later. This does not cancel or restart an existing shift.';
    if(standalone&&reason==='SHIFT_SIGN_IN_REQUIRED'){

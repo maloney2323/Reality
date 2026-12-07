@@ -6,6 +6,7 @@ import {privateChatConfig,authenticatedChatSession,assertSameOrigin}
  from '../../src/reality-private-chat-auth-v0.1.js';
 import {buildRealityWorkCatalog} from '../../src/reality-work-catalog-v0.1.js';
 import {buildRealityWorkdayOpportunityBrief} from '../../src/reality-workday-opportunity-brief-v1.js';
+import {buildFullEmployeeShiftDraft} from '../../src/reality-full-employee-shift-draft-v1.js';
 import {assessRealityWorkdayTeam,routeRealityWorkCategoriesToEmployees} from '../../src/reality-workday-team-assessment-v1.js';
 import {buildRealityEightHourShiftDraft} from '../../src/reality-eight-hour-shift-plan-v1.js';
 import {buildRileyTaylorCombinedWorkOrders} from '../../src/reality-riley-taylor-combined-work-orders-v1.js';
@@ -176,10 +177,11 @@ export default async function handler(req,res){
  res.setHeader('Cache-Control','private, no-store');
  if(!['GET','POST'].includes(req.method))
   return res.status(405).setHeader('Allow','GET, POST').json({ok:false,error:'SHIFT_METHOD_DENIED'});
- // Only the duration selector is accepted; owner and scope remain derived
- // from the signed-in session. Draft lookup is read-only.
+ // The optional full-team view is read-only; the signed owner and exact
+ // execution scope are not client-provided.
  const queryKeys=Object.keys(req.query||{});
- if(queryKeys.some(k=>k!=='hours')||queryKeys.length>1)
+ const fullReview=req.query?.view==='full_workforce_draft';
+ if(queryKeys.some(k=>k!=='hours'&&(k!=='view'||!fullReview))||queryKeys.length>2)
   return res.status(400).json({ok:false,error:'SHIFT_CLIENT_SCOPE_REJECTED'});
  if(req.method==='POST'&&queryKeys.length)
   return res.status(400).json({ok:false,error:'SHIFT_CLIENT_SCOPE_REJECTED'});
@@ -195,6 +197,13 @@ export default async function handler(req,res){
    const hours=req.query?.hours===undefined?null:Number(req.query.hours);
    if(hours!==null&&(!Number.isSafeInteger(hours)||hours<1||hours>12))
     return res.status(400).json({ok:false,error:'SHIFT_DURATION_NOT_SUPPORTED'});
+   if(fullReview){
+    const [catalog,settledSourceRefs]=await Promise.all([
+     buildRealityWorkCatalog(),ownerSettledOriginalSourceRefs({ownerId:session.user_id,db})
+    ]);
+    const draft=buildFullEmployeeShiftDraft(catalog,{settledSourceRefs,hours:hours??8});
+    return res.status(200).json({ok:true,full_employee_shift_draft:draft});
+   }
    const read=assertShiftReadback(await shiftRpc(db,'reality_read_owner_employee_shifts_v1',
     {p_owner_id:session.user_id}));
    let handoffs=[],handoff_status='NO_VERIFIED_SHIFT_BOUND_CAPABILITY_REQUEST';
