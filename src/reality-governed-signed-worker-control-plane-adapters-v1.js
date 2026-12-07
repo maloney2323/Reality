@@ -634,7 +634,11 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
       (!HASH.test(auth.interruption_receipt_sha256||'')||!UUID.test(auth.diagnostic_incident_id||'')||!HASH.test(auth.diagnostic_evidence_sha256||'')||auth.investigation_receipt_sha256!=null||auth.diagnostic_review_receipt_sha256!=null):
       auth.preparation_kind==='FAILED_DIAGNOSTIC_INVESTIGATION_RETRY'?
        (!HASH.test(auth.retry_receipt_sha256||'')||!UUID.test(auth.diagnostic_incident_id||'')||!HASH.test(auth.diagnostic_evidence_sha256||'')||auth.investigation_receipt_sha256!=null||auth.diagnostic_review_receipt_sha256!=null||auth.interruption_receipt_sha256!=null):
-       (auth.preparation_kind!=null||!HASH.test(auth.investigation_receipt_sha256||''))))))return null;
+       auth.preparation_kind==='SIGNED_BUILDER_FAILURE_TRIAGE'?
+     (!HASH.test(auth.builder_failure_receipt_sha256||'')||!UUID.test(auth.diagnostic_incident_id||'')||
+      !HASH.test(auth.diagnostic_evidence_sha256||'')||auth.investigation_receipt_sha256!=null||
+      auth.diagnostic_review_receipt_sha256!=null||auth.interruption_receipt_sha256!=null||auth.retry_receipt_sha256!=null):
+     (auth.preparation_kind!=null||!HASH.test(auth.investigation_receipt_sha256||''))))))return null;
   return Object.freeze(auth);
  }
  async function reconcileRejectedBenchmarkTransport(auth,qualification,schedule){
