@@ -1436,6 +1436,16 @@ BEGIN
   -- The maintenance diagnostic release may carry a distinct independently
   -- reviewed evidence event, never a business or ordinary resume claim.
   IF EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 ev
+    WHERE ev.event_id=p_event_id AND ev.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
+      AND ev.signal_next_action='TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY') THEN
+   evidence:=reality_internal.claim_saved_signed_builder_triage_wake_v1(
+    p_owner_id,p_shift_id,p_event_id,p_nonce,p_release_sha,p_worker_run_id,p_lease_id,p_plan_fingerprint);
+   IF evidence IS NOT NULL THEN
+    n:=1;
+    ledger_context:=pg_catalog.jsonb_build_object('builder_failure_triage_only',true,'owner_id',p_owner_id,
+     'builder_failure_triage_scope',evidence,'replay_authorized',false,'installation_authorized',false);
+   END IF;
+  ELSIF EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 ev
     WHERE ev.event_id=p_event_id AND ev.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION') THEN
    evidence:=reality_internal.claim_diagnostic_test_preparation_event_v1(p_owner_id,p_shift_id,p_event_id,p_nonce,p_release_sha,p_worker_run_id,p_lease_id,p_plan_fingerprint);
    IF evidence IS NOT NULL THEN
