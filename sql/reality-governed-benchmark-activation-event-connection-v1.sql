@@ -1380,6 +1380,115 @@ BEGIN
 END $record_supersession$;
 REVOKE ALL ON FUNCTION reality_internal.record_diagnostic_activation_supersessions_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 
+-- Read-only join of the existing prepared packet, its authenticated
+-- transport return, the provider observation and the unresolved old claim.
+-- This evidence is not activation approval and does not settle that claim.
+CREATE OR REPLACE FUNCTION reality_internal.read_benchmark_present_worker_observation_v1(
+ p_candidate_id uuid,p_prior_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $present_worker_proof$
+DECLARE a record; old record; g jsonb; o jsonb; result jsonb; n integer;
+ stamp timestamptz:=pg_catalog.clock_timestamp(); observed timestamptz;
+BEGIN
+ IF current_user<>'postgres' OR p_candidate_id IS NULL OR p_prior_id IS NULL OR p_candidate_id=p_prior_id THEN RETURN NULL;END IF;
+ SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.request_id=p_candidate_id AND r.state='PREPARED' AND r.expires_at>stamp
+  AND r.approval_receipt_sha256 IS NULL AND r.claim_id IS NULL AND r.provider_alias_observed_at IS NULL
+  AND r.activation_dispatch IS NULL AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+  AND r.proposal_fingerprint~'^sha256:[a-f0-9]{64}$'
+  AND r.runtime_scope @> '{"diagnostic_only":true,"diagnostic_test_preparation_v1":true,"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_database_project_ref":"hvkfreoagbrphwghjajw","child_execution_enabled":false,"parent_delivery_enabled":false,"production_changed":false}'::jsonb
+  AND NOT r.runtime_scope ? 'additional_source_authority';
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ SELECT * INTO old FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.request_id=p_prior_id AND r.owner_id=a.owner_id AND r.shift_id=a.shift_id AND r.scheduled_alias=a.scheduled_alias
+  AND r.capability_key=a.capability_key AND r.state='CLAIMED_ONCE' AND r.claim_id IS NOT NULL
+  AND r.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+  AND r.claimed_at<r.expires_at AND r.expires_at+interval '2 minutes'<stamp
+  AND r.provider_alias_observed_at IS NULL AND r.provider_alias_observed_deployment_id IS NULL
+  AND NOT coalesce(r.activation_authority ? 'rollback_claim_id',false)
+  AND r.release_sha<>a.release_sha AND r.previous_release_sha=a.previous_release_sha AND r.previous_release_ref=a.previous_release_ref
+  AND r.runtime_scope->>'rollback_previous_deployment_id'=a.runtime_scope->>'rollback_previous_deployment_id'
+  AND r.runtime_scope->>'target_deployment_id'<>a.runtime_scope->>'target_deployment_id'
+  AND r.runtime_scope @> pg_catalog.jsonb_build_object(
+   'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+   'continuity_root_id',a.runtime_scope->>'continuity_root_id','continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
+   'continuity_revision',a.runtime_scope->'continuity_revision','diagnostic_only',true,'production_changed',false)
+  AND r.activation_dispatch->>'state'='QUEUED'
+  AND coalesce(r.activation_dispatch->>'network_request_id','')~'^[1-9][0-9]{0,17}$'
+  AND NOT EXISTS(SELECT 1 FROM net.http_request_queue q WHERE q.id::text=r.activation_dispatch->>'network_request_id')
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 wake WHERE wake.release_claim_id=r.claim_id);
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ g:=old.activation_dispatch->'recovery_qualification';
+ IF NOT coalesce(g @> pg_catalog.jsonb_build_object(
+  'classification','CLAIMED_ACTIVATION_OUTCOME_UNKNOWN','request_id',old.request_id,'claim_id',old.claim_id,
+  'owner_id',old.owner_id,'shift_id',old.shift_id,'historical_claim_preserved',true,
+  'provider_effect_verified',false,'provider_nonexecution_verified',false,'new_activation_authorized',false,
+  'replay_authorized',false,'execution_authorized',false,'installation_authorized',false,'production_changed',false),false)
+  OR g->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((g-'receipt_sha256'::text-'qualified_at'::text)::text,'UTF8')),'hex')
+ THEN RETURN NULL;END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 s
+  JOIN reality_internal.governed_employee_completion_warrants_v1 x USING(shift_id,owner_id)
+  WHERE s.shift_id=a.shift_id AND s.owner_id=a.owner_id AND s.closed_at IS NULL
+   AND s.authorized_at IS NOT NULL AND s.planned_start_at<=stamp AND s.planned_end_at>stamp
+   AND x.state='ACTIVE' AND x.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS')
+ THEN RETURN NULL;END IF;
+ -- Only pg_net's exact authenticated preparation return is admissible.
+ -- No caller-supplied observation or detached provider read can pass.
+ SELECT count(*)::integer,pg_catalog.jsonb_agg(r.body->'current_worker_observation')->0 INTO n,o
+ FROM reality_internal.governed_worker_release_approvals_v1 p
+ CROSS JOIN LATERAL (SELECT p.activation_dispatch->'claimed_activation_successor_preparation' AS m) dispatch
+ JOIN net._http_response h ON h.id::text=dispatch.m->>'network_request_id' AND h.status_code=200 AND h.timed_out IS FALSE AND h.error_msg IS NULL
+ CROSS JOIN LATERAL (SELECT CASE WHEN h.content IS JSON OBJECT THEN h.content::jsonb END AS body) r
+ WHERE p.request_id<>a.request_id AND p.request_id<>old.request_id AND p.owner_id=a.owner_id AND p.shift_id=a.shift_id
+  AND p.state='CLAIMED_ONCE' AND p.claim_id IS NOT NULL AND p.capability_key=a.capability_key
+  AND p.scheduled_alias=a.scheduled_alias AND p.release_sha=a.previous_release_sha AND p.release_ref=a.previous_release_ref
+  AND p.provider_alias_observed_deployment_id=a.runtime_scope->>'rollback_previous_deployment_id'
+  AND p.provider_alias_observed_at<old.claimed_at
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=p.scheduled_alias AND newer.provider_alias_observed_at>p.provider_alias_observed_at)
+  AND dispatch.m @> pg_catalog.jsonb_build_object('state','QUEUED','interrupted_activation_request_id',old.request_id,
+   'claimed_activation_recovery_receipt_sha256',g->>'receipt_sha256','target_commit',a.release_sha,
+   'target_deployment',a.runtime_scope->>'target_deployment_id','preparation_only',true,'replay_authorized',false,'execution_authorized',false,'production_changed',false)
+  AND dispatch.m->>'authenticated_at' IS NOT NULL AND dispatch.m->>'queued_at' IS NOT NULL
+  AND (dispatch.m->>'queued_at')::timestamptz<=(dispatch.m->>'authenticated_at')::timestamptz
+  AND (dispatch.m->>'authenticated_at')::timestamptz<=a.prepared_at
+  AND h.created BETWEEN a.prepared_at AND (dispatch.m->>'queued_at')::timestamptz+interval '2 minutes'
+  AND r.body @> pg_catalog.jsonb_build_object('status','DIAGNOSTIC_REVIEW_SUCCESSOR_PACKET_PREPARED',
+   'release_switch_attempted',false,'production_changed',false,'new_shift_started',false,
+   'original_job_completed',false,'owner_approval_granted_by_controller',false)
+  AND r.body->'release_preparation' @> pg_catalog.jsonb_build_object(
+   'status','SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED','request_id',a.request_id,
+   'proposal_fingerprint',a.proposal_fingerprint,'owner_id',a.owner_id,'shift_id',a.shift_id,'release_sha',a.release_sha,
+   'owner_approval_granted',false,'release_changed',false,'original_job_completed',false)
+  AND r.body->'current_worker_observation' @> pg_catalog.jsonb_build_object(
+   'schema','reality-benchmark-current-worker-provider-observation-v1',
+   'status','CURRENT_PREVIOUS_WORKER_INDEPENDENTLY_OBSERVED','provider','VERCEL',
+   'owner_id',a.owner_id,'shift_id',a.shift_id,'prepared_request_id',a.request_id,'prepared_proposal_fingerprint',a.proposal_fingerprint,
+   'source_preparation_request_id',p.request_id,'source_preparation_fingerprint',p.proposal_fingerprint,
+   'claimed_activation_recovery_receipt_sha256',g->>'receipt_sha256',
+   'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+   'continuity_root_id',a.runtime_scope->>'continuity_root_id','continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
+   'continuity_revision',a.runtime_scope->'continuity_revision','scheduled_alias',a.scheduled_alias,
+   'observed_deployment_id',p.provider_alias_observed_deployment_id,'observed_release_sha',p.release_sha,'observed_release_ref',p.release_ref,
+   'historical_activation_outcome_verified',false,'activation_authorized',false,'execution_authorized',false,'replay_authorized',false,'production_changed',false)
+  AND CASE WHEN coalesce(r.body#>>'{current_worker_observation,observed_at}','')~'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$'
+   THEN (r.body#>>'{current_worker_observation,observed_at}')::timestamptz BETWEEN (dispatch.m->>'authenticated_at')::timestamptz AND a.prepared_at
+    AND h.created-(r.body#>>'{current_worker_observation,observed_at}')::timestamptz<=interval '30 seconds'
+   ELSE false END;
+ IF n<>1 OR o IS NULL THEN RETURN NULL;END IF;
+ observed:=(o->>'observed_at')::timestamptz;
+ IF observed<stamp-interval '6 minutes' OR observed>stamp THEN RETURN NULL;END IF;
+ result:=pg_catalog.jsonb_build_object('schema','reality-present-worker-verifier-receipt-v1',
+  'status','PRESENT_WORKER_EVIDENCE_VERIFIED_NO_ACTIVATION',
+  'prior_request_id',old.request_id,'prior_claim_id',old.claim_id,'old_outcome','UNKNOWN',
+  'prepared_request_id',a.request_id,'prepared_proposal_fingerprint',a.proposal_fingerprint,
+  'worker_observation',o,'old_write_window_expired',true,'read_only',true,
+  'activation_authorized',false,'execution_authorized',false,'replay_authorized',false,'production_changed',false);
+ RETURN result||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||
+  pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(result::text,'UTF8')),'hex'));
+EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN RETURN NULL;
+END $present_worker_proof$;
+REVOKE ALL ON FUNCTION reality_internal.read_benchmark_present_worker_observation_v1(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_activation_v1(p_request_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $event$
 DECLARE a record; w record; g jsonb; h text; tok text; bypass text; req bigint; stamp timestamptz:=pg_catalog.clock_timestamp(); marker jsonb; issued bigint; signature text; failed_retry_current boolean:=false; prior_marker jsonb; restart_evidence jsonb; restart_digest text; activation_history jsonb:='[]'::jsonb;
