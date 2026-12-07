@@ -1049,6 +1049,109 @@ SELECT public.reality_owner_delegate_benchmark_activation_v1(fid(2),fid(4),h('3'
 UPDATE reality_internal.owner_continuity_qualification_routes_v1 SET reconciliation_checked_at=now();
 DO $fixture$BEGIN IF (SELECT count(*) FROM public.fixture_network_calls)<>4 OR (SELECT benchmark_activation_delegation_history->-1->>'state' FROM reality_internal.governed_employee_completion_warrants_v1)<>'REVOKED' THEN RAISE EXCEPTION 'REVOKED_GRANT_DISPATCHED';END IF;END$fixture$;
 `;
-const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks,encoding:'utf8'});
+const builder=readFileSync(new URL('../sql/reality-signed-maintenance-builder-recovery-v1.sql',import.meta.url),'utf8');
+const body=(source,name,endTag)=>{
+ const a=source.indexOf('CREATE OR REPLACE FUNCTION '+name+'('),b=source.indexOf(endTag,a+1);
+ assert(a>=0&&b>a,name);
+ return source.slice(a,b+endTag.length);
+};
+const savedTriageFns=[
+ body(builder,'reality_internal.read_saved_signed_builder_failure_for_triage_v1','$saved_builder_failure_triage$;'),
+ body(qualifier,'reality_internal.stage_saved_signed_builder_triage_wake_v1','END $saved_builder_triage_wake$;'),
+ body(qualifier,'reality_internal.stage_watchdog_saved_builder_triage_v1','END $watchdog_saved_builder_triage$;')
+].join('\n');
+
+const savedTriageChecks=`
+BEGIN;
+ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1 ADD COLUMN investigation_attempts int DEFAULT 0, ADD COLUMN investigation_lease_id uuid;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ALTER COLUMN event_id SET DEFAULT gen_random_uuid(),
+ ALTER COLUMN state SET DEFAULT 'SHADOW_PENDING', ADD COLUMN signal_next_action text,
+ ADD COLUMN previous_receipt_sha256 text, ADD COLUMN event_causality_sha256 text, ADD COLUMN governed_wake_request_id bigint;
+CREATE TABLE reality_internal.owner_internal_maintenance_jobs_v1(
+ incident_id uuid,owner_id uuid,claimed_shift_id uuid,origin_shift_id uuid,
+ original_customer_work_id text,source_ref text,original_job_completed boolean,production_changed boolean,
+ recovery_state text,frozen_test_build jsonb,build_attempt_receipts jsonb);
+${savedTriageFns}
+-- Distinct bound fixtures, invalid cross-receipt substitution and one stage per
+-- saved failure. The target release records are synthetic acceptance inputs.
+DO $triage_fixture$
+DECLARE n int; base int; o uuid; s uuid; oldrun uuid; oldev uuid; oldclaim uuid; newclaim uuid;
+ m uuid; incident uuid; orig text; src text; head text; grant_digest text; failure text;
+ scope jsonb; attempt jsonb; candidate jsonb; evidence jsonb; route jsonb; event_a uuid; event_b uuid;
+ alias text:='reality-signed-worker-maloney2323-5310s-projects.vercel.app';
+BEGIN
+ FOR n IN 1..2 LOOP
+  base:=300+n*20;
+  o:=fid(base);s:=fid(base+1);oldrun:=fid(base+2);oldev:=fid(base+3);oldclaim:=fid(base+4);
+  newclaim:=fid(base+5);m:=fid(base+6);incident:=fid(base+7);
+  orig:='work:'||repeat(n::text,32);src:='https://github.com/example/fixture/pull/'||(90+n)::text;
+  head:=h((n+3)::text);grant_digest:=h((n+5)::text);
+  INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(s,o,h('a'),NULL,now(),now()-interval '1 hour','infinity');
+  INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(s,o,'ACTIVE',
+   'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',h('a'),'[]',
+   jsonb_build_array(jsonb_build_object('state','ACTIVE','expires_at','infinity','grant_receipt_sha256',grant_digest)));
+  route:=jsonb_build_object('diagnostic_only',true,'original_work_id',orig,'source_ref',src,
+   'continuity_revision',n,'continuity_head_sha256',head,'production_changed',false,
+   'child_execution_enabled',false,'parent_delivery_enabled',false,'runtime_database_project_ref','hvkfreoagbrphwghjajw');
+  INSERT INTO reality_internal.governed_worker_release_approvals_v1(
+   request_id,owner_id,shift_id,state,claim_id,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,
+   provider_alias_observed_at,provider_alias_observed_deployment_id,claimed_at)
+   VALUES(fid(base+8),o,s,'CLAIMED_ONCE',oldclaim,'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+    route||jsonb_build_object('diagnostic_test_preparation_v1',true,'target_deployment_id','dpl_oldfixture'),
+    repeat('a',40),'fix/fixture',alias,now()+interval '1 hour', 'dpl_oldfixture',now());
+  INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,started_at,finished_at)
+   VALUES(oldrun,'COMPLETED',now()-interval '2 minutes',now()-interval '1 minute');
+  INSERT INTO reality_internal.final_loop_resume_events_v1(event_id,owner_id,shift_id,original_work_id,source_ref,
+    continuity_head_sha256,continuity_revision,state,signal_kind,signal_next_action,governed_wake_worker_run_id,release_continuation_claim_id)
+   VALUES(oldev,o,s,orig,src,head,n,'SHADOW_OBSERVED','VERIFIED_DIAGNOSTIC_TEST_PREPARATION',
+    'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',oldrun,oldclaim);
+  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(
+    worker_run_id,owner_id,shift_id,release_claim_id,running_release_sha,running_release_ref,operating_lane,registered_capabilities)
+   VALUES(oldrun,o,s,oldclaim,repeat('a',40),'fix/fixture','NORMAL_SIGNED_SHIFT',
+    ARRAY['QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC']);
+  scope:=jsonb_build_object('authority_basis','SIGNED_EXISTING_WARRANT','authority_receipt_sha256',grant_digest,
+   'maintenance_id',m,'shift_id',s,'owner_id',o,'source_ref',src,'existing_original_work_id',orig,
+   'release_sha',repeat('a',40),'diagnostic_event_id',oldev);
+  candidate:=jsonb_build_object('reason','SIGNED_MAINTENANCE_MODEL_SIGNED_SOURCE_BROKER_UNVERIFIED');
+  attempt:=jsonb_build_object('scope',scope,'request_id',fid(base+9)::text,'candidate',candidate);
+  failure:='sha256:'||encode(sha256(convert_to(attempt::text,'UTF8')),'hex');
+  attempt:=attempt||jsonb_build_object('worker_run_id',oldrun,'state','PROVIDER_UNVERIFIED','receipt_sha256',failure);
+  INSERT INTO reality_internal.owner_internal_maintenance_jobs_v1 VALUES(m,o,s,s,orig,src,false,false,
+   'FAILED_PENDING_TRIAGE',attempt,jsonb_build_array(attempt));
+  evidence:=jsonb_build_object('schema','reality-signed-maintenance-builder-failure-v1','maintenance_id',m,
+   'attempt_id',fid(base+9)::text,'failure_receipt_sha256',failure,'source_ref',src,'investigation_only',true,
+   'original_job_completed',false,'installation_authorized',false,'production_changed',false);
+  INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(owner_id,shift_id,incident_id,evidence_sha256,kind,evidence_key,source_evidence)
+   VALUES(o,s,incident,'sha256:'||encode(sha256(convert_to(evidence::text,'UTF8')),'hex'),
+    'SIGNED_MAINTENANCE_BUILDER_FAILED',incident::text,evidence);
+  IF NOT coalesce(reality_internal.read_saved_signed_builder_failure_for_triage_v1(s,incident,failure) @>
+   jsonb_build_object('original_work_id',orig,'failed_worker_run_id',oldrun,'source_read_authorized',false,'replay_authorized',false),false)
+   OR reality_internal.read_saved_signed_builder_failure_for_triage_v1(s,incident,h('f')) IS NOT NULL
+   OR reality_internal.stage_saved_signed_builder_triage_wake_v1(oldclaim,s,incident,failure) IS NOT NULL
+   THEN RAISE EXCEPTION 'SAVED_TRIAGE_FAILED_TO_REJECT_WRONG_RECEIPT_OR_OLD_RELEASE case %',n;END IF;
+  INSERT INTO reality_internal.governed_worker_release_approvals_v1(
+   request_id,owner_id,shift_id,state,claim_id,capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,
+   independent_ci_run_id,independent_isolation_proof_sha256,provider_alias_observed_at,provider_alias_observed_deployment_id,claimed_at)
+   VALUES(fid(base+10),o,s,'CLAIMED_ONCE',newclaim,'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+    route||jsonb_build_object('builder_failure_triage_v1',true,'builder_failure_incident_id',incident,
+      'builder_failure_receipt_sha256',failure,'target_deployment_id','dpl_newfixture'),
+    repeat('b',40),'fix/fixture',alias,123,h('a'),now()+interval '1 hour'+n*interval '1 second','dpl_newfixture',now());
+  event_a:=reality_internal.stage_watchdog_saved_builder_triage_v1();
+  event_b:=reality_internal.stage_watchdog_saved_builder_triage_v1();
+  IF event_a IS NULL OR event_a IS DISTINCT FROM event_b OR NOT EXISTS(SELECT 1
+    FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=event_a AND original_work_id=orig AND shift_id=s
+    AND source_receipt_sha256=failure AND release_continuation_claim_id=newclaim AND governed_wake_request_id IS NULL)
+   THEN RAISE EXCEPTION 'SAVED_TRIAGE_DID_NOT_STAGE_ONE_EXACT_EVENT case %',n;END IF;
+  UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_request_id=9000+n WHERE event_id=event_a;
+  IF reality_internal.stage_watchdog_saved_builder_triage_v1() IS NOT NULL
+   OR (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 WHERE original_work_id=orig AND source_receipt_sha256=failure)<>1
+   OR (SELECT build_attempt_receipts FROM reality_internal.owner_internal_maintenance_jobs_v1 WHERE incident_id=m)<>jsonb_build_array(attempt)
+   THEN RAISE EXCEPTION 'SAVED_TRIAGE_REPLAY_OR_ATTEMPT_LEDGER_MUTATION case %',n;END IF;
+  DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id IN(oldclaim,newclaim);
+ END LOOP;
+END $triage_fixture$;
+ROLLBACK;
+`;
+const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks+'\n'+savedTriageChecks,encoding:'utf8'});
 assert.equal(result.status,0,result.stderr+'\n'+result.stdout);
 console.log('Qualified activation event, no-grant denial and one-use transport verified against an ephemeral PostgreSQL fixture.');
