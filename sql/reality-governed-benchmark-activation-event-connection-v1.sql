@@ -489,6 +489,15 @@ BEGIN
    EXCEPTION WHEN OTHERS THEN RAISE WARNING 'OBSERVED_SUCCESSOR_WAKE_PENDING SQLSTATE=%',SQLSTATE;END;
   END LOOP;
  END IF;
+ -- Stage a saved exact failure under its independently qualified triage
+ -- release. Staging is not dispatch and must not increment the wake count.
+ IF pg_catalog.to_regprocedure('reality_internal.stage_watchdog_saved_builder_triage_v1()') IS NOT NULL THEN
+  BEGIN
+   PERFORM reality_internal.stage_watchdog_saved_builder_triage_v1();
+  EXCEPTION WHEN OTHERS THEN
+   RAISE WARNING 'SAVED_BUILDER_TRIAGE_STAGING_PENDING SQLSTATE=%',SQLSTATE;
+  END;
+ END IF;
  RETURN n;
 END $recover_notify$;
 REVOKE ALL ON FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1() FROM PUBLIC,anon,authenticated,service_role;
