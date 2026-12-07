@@ -781,3 +781,16 @@ END $source_triage_receipt$;
 REVOKE ALL ON FUNCTION public.reality_record_signed_builder_source_triage_v1(uuid,uuid,jsonb)
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_record_signed_builder_source_triage_v1(uuid,uuid,jsonb) TO service_role;
+
+-- The release broker reads the same saved failure that the dispatcher will
+-- later recheck. This read cannot activate the release or claim the incident.
+CREATE OR REPLACE FUNCTION public.reality_read_saved_builder_triage_release_evidence_v1(
+ p_shift_id uuid,p_incident_id uuid,p_receipt_sha256 text)
+RETURNS jsonb LANGUAGE sql STABLE SET search_path='' AS $triage_release_evidence$
+ SELECT CASE WHEN current_user='service_role' THEN
+  reality_internal.read_saved_signed_builder_failure_for_triage_v1(p_shift_id,p_incident_id,p_receipt_sha256)
+ END;
+$triage_release_evidence$;
+REVOKE ALL ON FUNCTION public.reality_read_saved_builder_triage_release_evidence_v1(uuid,uuid,text)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_saved_builder_triage_release_evidence_v1(uuid,uuid,text) TO service_role;
