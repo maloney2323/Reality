@@ -559,6 +559,15 @@ test('durable return anchor produces a stable Learning Chain projection, not a n
  assert.equal(applied.verified_experiences[0].next_qualification_application_verified,true);
  assert.equal(applied.verified_experiences[0].verified_qualification_application.return_event_id,a.return_event_id);
  assert.equal(applied.verified_experiences[0].learning_chain_projection.next_qualification_application_verified,true);
+ const ceoVerified=projectGuardedUniverseExperience({ownerId:owner,feedback:applied,guard:withApplication(application)}).verified_experiences[0];
+ assert.equal(ceoVerified.next_qualification_application_verified,true);
+ assert.equal(ceoVerified.verified_qualification_application.qualification_receipt_sha256,hash('8'));
+ assert.equal(ceoVerified.execution_authorized,false);
+ const ceoWithoutCurrentReceipt=projectGuardedUniverseExperience({ownerId:owner,feedback:applied,guard:g}).verified_experiences[0];
+ assert.equal(ceoWithoutCurrentReceipt.next_qualification_application_verified,false);
+ assert.equal(ceoWithoutCurrentReceipt.verified_qualification_application,undefined);
+ assert.equal(ceoWithoutCurrentReceipt.learning_chain_projection.next_qualification_application_verified,false);
+
  assert.equal(applied.execution_authorized,false);
  for(const bad of [{continuity_head_sha256:hash('7')},{original_work_id:'work:'+'f'.repeat(32)},
   {learning_delta_hash:'f'.repeat(64)},{qualification_receipt_sha256:hash('7')},{parent_settlement_receipt_id:root},
