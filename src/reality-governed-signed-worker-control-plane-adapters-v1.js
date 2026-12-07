@@ -399,6 +399,8 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
      lastFailure=null;
     }
    }
+   if(saved?.status==='NO_CURRENT_SAVED_BUILDER_TRIAGE_FAILURE'&&saved.owner_id===ownerId&&saved.shift_id===shiftId&&
+     saved.read_only===true&&saved.execution_authorized===false)saved=null;
    if(saved!==null){
     if(saved?.status!=='CURRENT_SAVED_BUILDER_TRIAGE_RELEASE_EVIDENCE_VERIFIED'||saved.builder_failure_triage_v1!==true||
        saved.saved_builder_failure_read_only_verified!==true||saved.owner_id!==ownerId||saved.shift_id!==shiftId||
