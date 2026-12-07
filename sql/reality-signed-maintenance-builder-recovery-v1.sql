@@ -801,7 +801,7 @@ CREATE OR REPLACE FUNCTION public.reality_read_current_saved_builder_triage_rele
 RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $discover_builder_triage$
 DECLARE p jsonb; result jsonb; n integer;
 BEGIN
- IF current_user<>'service_role' THEN RETURN NULL;END IF;
+ IF current_user NOT IN ('service_role','postgres') THEN RETURN NULL;END IF;
  p:=public.reality_read_current_final_loop_proof_envelope_v1(p_shift_id);
  IF NOT coalesce(p @> '{"status":"FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING","read_only":true,"independent_owner_scope_verified":true,"owner_acceptance_verified":false,"execution_authorized":false,"installation_authorized":false,"original_job_completed":false,"production_changed":false}'::jsonb,false)
   OR pg_catalog.jsonb_typeof(p->'jobs') IS DISTINCT FROM 'array'
