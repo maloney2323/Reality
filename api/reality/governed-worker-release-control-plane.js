@@ -158,6 +158,52 @@ export function validBenchmarkReleaseTransport(req,env){
   Number.isSafeInteger(b.issued_at)&&Math.abs(Math.floor(Date.now()/1000)-b.issued_at)<=120&&
   /^[a-f0-9]{64}$/.test(b.signature||'');
 }
+// This is a handoff observation, never a release approval or a historical outcome.
+export function buildPresentWorkerObservation({transport,packet,alias,observedAt,now=Date.now()}={}){
+ const s=packet?.runtime_scope;
+ const gap=transport?.claimed_activation_recovery_receipt_sha256;
+ if(transport?.status!=='EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED'||
+    transport.intent!=='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'||transport.preparation_only!==true||
+    transport.execution_authorized!==false||transport.production_changed!==false||
+    !UUID.test(transport.request_id||'')||!HASH.test(transport.proposal_fingerprint||'')||!HASH.test(gap||'')||
+    packet?.status!=='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'||
+    packet.owner_approval_granted!==false||packet.release_changed!==false||packet.original_job_completed!==false||
+    !UUID.test(packet.request_id||'')||!HASH.test(packet.proposal_fingerprint||'')||
+    packet.request_id===transport.request_id||packet.owner_id!==transport.owner_id||packet.shift_id!==transport.shift_id||
+    packet.release_sha!==transport.target_commit||packet.release_ref!==transport.target_release_ref||
+    packet.capability_key!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
+    !s||s.target_environment!=='CANONICAL_BENCHMARK_PREVIEW'||s.diagnostic_only!==true||
+    s.diagnostic_test_preparation_v1!==true||s.production_changed!==false||s.child_execution_enabled!==false||s.parent_delivery_enabled!==false||
+    s.owner_id!==packet.owner_id||s.shift_id!==packet.shift_id||s.scheduled_alias!==packet.scheduled_alias||
+    s.target_deployment_id!==transport.target_deployment||s.original_work_id!==transport.original_work_id||
+    s.source_ref!==transport.source_ref||s.diagnostic_review_receipt_sha256!==transport.diagnostic_review_receipt_sha256||
+    !HASH.test(s.diagnostic_review_receipt_sha256||'')||!HASH.test(s.continuity_head_sha256||'')||
+    !/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')||!UUID.test(s.continuity_root_id||'')||
+    !Number.isSafeInteger(s.continuity_revision)||s.continuity_revision<1||
+    alias?.provider!=='VERCEL'||alias.independently_observed!==true||alias.project_verified!==true||alias.preview_only!==true||
+    alias.alias!==packet.scheduled_alias||!/^dpl_[A-Za-z0-9_-]{8,75}$/.test(alias.deployment_id||'')||
+    alias.deployment_id!==s.rollback_previous_deployment_id||alias.deployment_id===s.target_deployment_id||
+    !SHA.test(alias.resolved_release_sha||'')||alias.resolved_release_sha!==s.rollback_previous_release_sha||
+    alias.resolved_branch!==s.rollback_previous_release_ref||alias.resolved_release_sha===packet.release_sha||
+    !Number.isSafeInteger(observedAt)||!Number.isSafeInteger(now)||observedAt>now||now-observedAt>30000)
+  return null;
+ const evidence={
+  schema:'reality-benchmark-current-worker-provider-observation-v1',
+  status:'CURRENT_PREVIOUS_WORKER_INDEPENDENTLY_OBSERVED',
+  provider:'VERCEL',owner_id:packet.owner_id,shift_id:packet.shift_id,
+  prepared_request_id:packet.request_id,prepared_proposal_fingerprint:packet.proposal_fingerprint,
+  source_preparation_request_id:transport.request_id,source_preparation_fingerprint:transport.proposal_fingerprint,
+  claimed_activation_recovery_receipt_sha256:gap,
+  original_work_id:s.original_work_id,source_ref:s.source_ref,continuity_root_id:s.continuity_root_id,
+  continuity_head_sha256:s.continuity_head_sha256,continuity_revision:s.continuity_revision,
+  scheduled_alias:alias.alias,observed_deployment_id:alias.deployment_id,
+  observed_release_sha:alias.resolved_release_sha,observed_release_ref:alias.resolved_branch,
+  observed_at:new Date(observedAt).toISOString(),
+  historical_activation_outcome_verified:false,activation_authorized:false,execution_authorized:false,
+  replay_authorized:false,production_changed:false
+ };
+ return Object.freeze(evidence);
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private,no-store');
  res.setHeader('X-Content-Type-Options','nosniff');
@@ -208,6 +254,7 @@ export default async function handler(req,res){
   }
   const schedule=await adapters.readSchedule();
   const currentAlias=await adapters.observeAlias(schedule.host);
+  const currentAliasObservedAt=Date.now();
   const current={
    job_id:schedule.job_id,scheduled_host:schedule.host,
    cron_active:schedule.active,
@@ -291,9 +338,11 @@ export default async function handler(req,res){
       scope.target_deployment_id!==transportAuth.target_deployment)
     return result(res,409,'BENCHMARK_DIAGNOSTIC_REVIEW_PREPARATION_SCOPE_UNVERIFIED',{release_switch_attempted:false});
    const packet=await adapters.prepareExactRelease({qualification:proof,schedule,currentAlias});
+   const observation=buildPresentWorkerObservation({transport:transportAuth,packet,
+    alias:currentAlias,observedAt:currentAliasObservedAt});
    return result(res,packet?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?200:409,
     packet?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'?'DIAGNOSTIC_REVIEW_SUCCESSOR_PACKET_PREPARED':'DIAGNOSTIC_REVIEW_SUCCESSOR_PREPARATION_UNVERIFIED',
-    {release_preparation:packet,release_switch_attempted:false});
+    {release_preparation:packet,...(observation?{current_worker_observation:observation}:{}),release_switch_attempted:false});
   }
   if(transportAuth&&(proof.candidate?.runtime_scope?.original_work_id!==transportAuth.original_work_id||
      proof.candidate?.runtime_scope?.source_ref!==transportAuth.source_ref))
