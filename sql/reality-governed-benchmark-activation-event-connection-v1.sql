@@ -778,7 +778,48 @@ BEGIN
  marker:=a.activation_dispatch->marker_key;
  -- No second preparation delivery on an unresolved saved failure, even if
  -- the latest provider response is missing or the old signature expired.
- IF marker_key='saved_builder_triage_preparation' AND marker IS NOT NULL THEN RETURN NULL;END IF;
+ IF marker_key='saved_builder_triage_preparation' AND marker IS NOT NULL THEN
+  -- Reuse the older controller's exact pre-switch rejection pattern. Only
+  -- one fresh preparation is possible, after the old signed request expires.
+  IF pg_catalog.jsonb_typeof(history) IS DISTINCT FROM 'array' OR pg_catalog.jsonb_array_length(history)<>0
+   OR NOT coalesce(marker @> pg_catalog.jsonb_build_object(
+    'state','QUEUED','preparation_kind','SIGNED_BUILDER_FAILURE_TRIAGE',
+    'builder_failure_receipt_sha256',d->>'builder_failure_receipt_sha256',
+    'diagnostic_incident_id',d->>'diagnostic_incident_id','diagnostic_evidence_sha256',d->>'diagnostic_evidence_sha256',
+    'grant_receipt_sha256',d->>'grant_receipt_sha256','execution_authorized',false,'production_changed',false),false)
+   OR coalesce(marker->>'network_request_id','')!~'^[1-9][0-9]{0,17}$'
+   OR coalesce(marker->>'issued_at','')!~'^[0-9]{1,18}$'
+   OR marker->>'queued_at' IS NULL OR marker->>'authenticated_at' IS NULL
+   OR coalesce(marker->>'target_commit','')!~'^[a-f0-9]{40}$'
+   OR coalesce(marker->>'target_deployment','')!~'^dpl_[A-Za-z0-9_-]{8,75}$'
+   OR extract(epoch FROM stamp)<=(marker->>'issued_at')::bigint+120
+   OR EXISTS(SELECT 1 FROM net.http_request_queue p WHERE p.id=(marker->>'network_request_id')::bigint)
+   OR EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 q
+    WHERE q.owner_id=a.owner_id AND q.shift_id=a.shift_id AND q.scheduled_alias=a.scheduled_alias
+     AND q.request_id<>a.request_id AND q.prepared_at>=(marker->>'queued_at')::timestamptz
+     AND q.runtime_scope->>'original_work_id'=d->>'original_work_id'
+     AND q.runtime_scope->>'source_ref'=d->>'source_ref')
+  THEN RETURN NULL;END IF;
+  SELECT * INTO hret FROM net._http_response p WHERE p.id=(marker->>'network_request_id')::bigint
+   AND p.status_code=409 AND p.timed_out IS FALSE AND p.error_msg IS NULL
+   AND p.created>=(marker->>'queued_at')::timestamptz AND p.created<=(marker->>'queued_at')::timestamptz+interval '2 minutes';
+  IF NOT FOUND OR NOT (hret.content IS JSON) THEN RETURN NULL; END IF;
+  b:=hret.content::jsonb;
+  IF NOT coalesce(b @> '{"status":"GOVERNED_RELEASE_INDEPENDENT_QUALIFICATION_BLOCKED","qualification_status":"EXISTING_GOVERNED_BROKER_READBACK_BLOCKED","release_switch_attempted":false,"owner_approval_granted_by_controller":false,"original_job_completed":false,"production_changed":false,"new_shift_started":false}'::jsonb,false)
+  THEN RETURN NULL;END IF;
+  returned:=pg_catalog.jsonb_build_object('schema','reality-saved-builder-preparation-rejection-v1',
+   'status','EXACT_SAVED_BUILDER_PREPARATION_REJECTED_BEFORE_RELEASE_SWITCH',
+   'prior_request_id',a.request_id,'shift_id',a.shift_id,'failure_receipt_sha256',d->>'builder_failure_receipt_sha256',
+   'previous_network_request_id',marker->>'network_request_id','previous_target_commit',marker->>'target_commit',
+   'previous_target_deployment',marker->>'target_deployment','grant_receipt_sha256',d->>'grant_receipt_sha256',
+   'controller_response_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(hret.content,'UTF8')),'hex'),
+   'observed_at',hret.created,'preparation_only',true,'old_request_replay_permitted',false,
+   'successor_packet_observed_absent',true,'release_switch_attempted',false,'execution_authorized',false,'production_changed',false);
+  restart_binding:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(returned::text,'UTF8')),'hex');
+  history:=pg_catalog.jsonb_build_array(marker||pg_catalog.jsonb_build_object('return_observation',returned||
+   pg_catalog.jsonb_build_object('receipt_sha256',restart_binding)));
+  marker:=NULL;
+ END IF;
  history:=coalesce(a.activation_dispatch->history_key,'[]'::jsonb);
  IF marker_key='claimed_activation_successor_preparation' AND marker IS NOT NULL
   AND NOT (marker ? 'authenticated_at') THEN
@@ -1144,6 +1185,22 @@ BEGIN
     WHERE old->'return_observation'->>'http_status'='403'
      AND (old->>'target_commit'=p_target_commit OR old->>'target_deployment'=p_target_deployment)))
    THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
+  IF marker_key='saved_builder_triage_preparation' AND marker ? 'restart_reconciliation_receipt_sha256' AND NOT EXISTS(
+   SELECT 1 FROM (SELECT a.activation_dispatch->'saved_builder_triage_preparation_history' AS h) previous
+   CROSS JOIN LATERAL (SELECT previous.h->0 AS prior,previous.h->0->'return_observation' AS proof) p
+   WHERE pg_catalog.jsonb_typeof(previous.h)='array' AND pg_catalog.jsonb_array_length(previous.h)=1
+    AND p.proof @> pg_catalog.jsonb_build_object(
+     'schema','reality-saved-builder-preparation-rejection-v1','status','EXACT_SAVED_BUILDER_PREPARATION_REJECTED_BEFORE_RELEASE_SWITCH',
+     'prior_request_id',a.request_id,'shift_id',a.shift_id,'failure_receipt_sha256',d->>'builder_failure_receipt_sha256',
+     'grant_receipt_sha256',d->>'grant_receipt_sha256','previous_network_request_id',p.prior->>'network_request_id',
+     'previous_target_commit',p.prior->>'target_commit','previous_target_deployment',p.prior->>'target_deployment',
+     'old_request_replay_permitted',false,'successor_packet_observed_absent',true,'release_switch_attempted',false,
+     'preparation_only',true,'execution_authorized',false,'production_changed',false)
+    AND p.proof->>'receipt_sha256'=marker->>'restart_reconciliation_receipt_sha256'
+    AND p.proof->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((p.proof-'receipt_sha256'::text)::text,'UTF8')),'hex')
+    AND p_target_commit IS DISTINCT FROM p.prior->>'target_commit'
+    AND p_target_deployment IS DISTINCT FROM p.prior->>'target_deployment'
+  ) THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
   msg:=pg_catalog.concat_ws('|',domain,p_intent,a.request_id::text,a.proposal_fingerprint,
    a.release_ref,marker->>'controller_host',d->>evidence_key,d->>'diagnostic_review_receipt_sha256',CASE WHEN marker_key IN ('interruption_preparation','diagnostic_retry_preparation','saved_builder_triage_preparation') THEN d->>'diagnostic_incident_id' END,CASE WHEN marker_key IN ('interruption_preparation','diagnostic_retry_preparation','saved_builder_triage_preparation') THEN d->>'diagnostic_evidence_sha256' END,marker->>'restart_reconciliation_receipt_sha256',p_issued_at::text);
   IF abs(extract(epoch FROM pg_catalog.clock_timestamp())-p_issued_at)>120
