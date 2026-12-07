@@ -794,3 +794,47 @@ $triage_release_evidence$;
 REVOKE ALL ON FUNCTION public.reality_read_saved_builder_triage_release_evidence_v1(uuid,uuid,text)
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_saved_builder_triage_release_evidence_v1(uuid,uuid,text) TO service_role;
+
+-- Discover a single saved source-reader failure from the current signed shift.
+-- This read cannot select a caller-supplied original, claim work or change authority.
+CREATE OR REPLACE FUNCTION public.reality_read_current_saved_builder_triage_release_evidence_v1(p_shift_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $discover_builder_triage$
+DECLARE p jsonb; result jsonb; n integer;
+BEGIN
+ IF current_user<>'service_role' THEN RETURN NULL;END IF;
+ p:=public.reality_read_current_final_loop_proof_envelope_v1(p_shift_id);
+ IF NOT coalesce(p @> '{"status":"FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING","read_only":true,"independent_owner_scope_verified":true,"owner_acceptance_verified":false,"execution_authorized":false,"installation_authorized":false,"original_job_completed":false,"production_changed":false}'::jsonb,false)
+  OR pg_catalog.jsonb_typeof(p->'jobs') IS DISTINCT FROM 'array'
+  OR p->>'shift_id' IS DISTINCT FROM p_shift_id::text THEN RETURN NULL;END IF;
+ SELECT count(*)::int,pg_catalog.jsonb_agg(d||pg_catalog.jsonb_build_object(
+   'status','CURRENT_SAVED_BUILDER_TRIAGE_RELEASE_EVIDENCE_VERIFIED','builder_failure_triage_v1',true,
+   'saved_builder_failure_read_only_verified',true,'builder_failure_incident_id',i.incident_id,
+   'builder_failure_receipt_sha256',d->>'failure_receipt_sha256',
+   'builder_failure_authority_sha256',d->>'authority_receipt_sha256',
+   'diagnostic_incident_id',i.incident_id,'diagnostic_evidence_sha256',i.evidence_sha256,
+   'continuity_root_id',p->>'continuity_root_id','continuity_head_sha256',p->>'continuity_head_sha256',
+   'continuity_revision',p->'revision','plan_fingerprint',p->>'plan_fingerprint',
+   'qualifier_receipt_sha256',q.reconciliation_receipt_sha256))->0
+ INTO n,result
+ FROM reality_internal.owner_shift_continuity_incidents_v1 i
+ CROSS JOIN LATERAL (SELECT reality_internal.read_saved_signed_builder_failure_for_triage_v1(
+  p_shift_id,i.incident_id,i.source_evidence->>'failure_receipt_sha256') AS d) scoped
+ JOIN reality_internal.owner_continuity_qualification_routes_v1 q ON q.owner_id=i.owner_id
+  AND q.intake_family='SIGNED_SHIFT_SOURCE' AND q.source_ref=d->>'source_ref'
+  AND q.reconciliation_snapshot->>'shift_id'=p_shift_id::text
+  AND q.reconciliation_snapshot->>'original_candidate_work_id'=d->>'original_work_id'
+  AND q.reconciliation_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+ WHERE i.shift_id=p_shift_id AND i.owner_id::text=p->>'owner_id'
+  AND i.kind='SIGNED_MAINTENANCE_BUILDER_FAILED' AND i.phase='DETECTED' AND i.investigation_attempts=0
+  AND i.source_evidence->>'failure_reason'='SIGNED_MAINTENANCE_MODEL_SIGNED_SOURCE_BROKER_UNVERIFIED'
+  AND d IS NOT NULL AND d->>'prior_continuity_head_sha256'=p->>'continuity_head_sha256'
+  AND d->>'prior_continuity_revision'=p->>'revision'
+  AND (SELECT count(*) FROM pg_catalog.jsonb_array_elements(p->'jobs') AS j
+   WHERE j->>'original_work_id'=d->>'original_work_id' AND j->>'source_ref'=d->>'source_ref'
+    AND j->>'source_phase'='BLOCKED' AND j->>'independent_source_proof_verified'='true')=1;
+ IF n<>1 THEN RETURN NULL;END IF;
+ RETURN result;
+END $discover_builder_triage$;
+REVOKE ALL ON FUNCTION public.reality_read_current_saved_builder_triage_release_evidence_v1(uuid)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_current_saved_builder_triage_release_evidence_v1(uuid) TO service_role;
