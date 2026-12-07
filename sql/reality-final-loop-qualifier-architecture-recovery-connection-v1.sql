@@ -1923,6 +1923,9 @@ BEGIN
    FOR UPDATE OF x SKIP LOCKED;
   IF NOT FOUND THEN RETURN NULL;END IF;
   release_claim:=diagnostic.claim_id;
+  -- Delayed builder triage is not ordinary diagnostic preparation. Keep this
+  -- fence closed until the canonical consumer can claim the distinct action.
+  IF diagnostic.runtime_scope->>'builder_failure_triage_v1'='true' THEN RETURN NULL;END IF;
   IF diagnostic.runtime_scope->>'diagnostic_test_preparation_v1'='true' THEN
    diagnostic_event:=reality_internal.stage_diagnostic_test_preparation_v1(release_claim);
   ELSE
@@ -4578,7 +4581,7 @@ BEGIN
   AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
   AND a.runtime_scope @> pg_catalog.jsonb_build_object(
    'diagnostic_only',true,'builder_failure_triage_v1',true,
-   'builder_failure_receipt_sha256',p_failure_sha256,'original_work_id',original_key,
+   'builder_failure_receipt_sha256',p_failure_sha256,'builder_failure_incident_id',p_incident_id,'original_work_id',original_key,
    'source_ref',d->>'source_ref','continuity_head_sha256',d->>'prior_continuity_head_sha256',
    'continuity_revision',(d->>'prior_continuity_revision')::bigint,
    'runtime_database_project_ref','hvkfreoagbrphwghjajw',
@@ -4609,4 +4612,36 @@ BEGIN
  RETURN event_id_found;
 END $saved_builder_triage_wake$;
 REVOKE ALL ON FUNCTION reality_internal.stage_saved_signed_builder_triage_wake_v1(uuid,uuid,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
+-- No generic incident fallback. An observed triage release must identify one
+-- exact incident, receipt, owner and original before the watchdog stages a wake.
+CREATE OR REPLACE FUNCTION reality_internal.stage_watchdog_saved_builder_triage_v1()
+RETURNS uuid LANGUAGE plpgsql SET search_path='' AS $watchdog_saved_builder_triage$
+DECLARE exact record; n integer; candidates jsonb;
+BEGIN
+ IF current_user<>'postgres' THEN RETURN NULL;END IF;
+ SELECT count(*)::integer,pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+   'claim_id',a.claim_id,'shift_id',a.shift_id,'incident_id',i.incident_id,'failure_sha256',i.source_evidence->>'failure_receipt_sha256'))
+ INTO n,candidates
+ FROM reality_internal.governed_worker_release_approvals_v1 a
+ JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.owner_id=a.owner_id AND i.shift_id=a.shift_id
+  AND i.kind='SIGNED_MAINTENANCE_BUILDER_FAILED' AND i.phase='DETECTED'
+  AND i.investigation_attempts=0 AND i.investigation_lease_id IS NULL
+  AND i.incident_id::text=a.runtime_scope->>'builder_failure_incident_id'
+  AND i.source_evidence->>'failure_receipt_sha256'=a.runtime_scope->>'builder_failure_receipt_sha256'
+ WHERE a.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
+  AND a.state='CLAIMED_ONCE' AND a.claim_id IS NOT NULL
+  AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+  AND a.runtime_scope @> '{"diagnostic_only":true,"builder_failure_triage_v1":true,"runtime_database_project_ref":"hvkfreoagbrphwghjajw"}'::jsonb
+  AND a.provider_alias_observed_at>=a.claimed_at
+  AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+  AND NOT EXISTS (SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>a.provider_alias_observed_at);
+ IF n<>1 THEN RETURN NULL;END IF;
+ SELECT * INTO exact FROM pg_catalog.jsonb_to_record(candidates->0)
+  AS x(claim_id uuid,shift_id uuid,incident_id uuid,failure_sha256 text);
+ RETURN reality_internal.stage_saved_signed_builder_triage_wake_v1(exact.claim_id,exact.shift_id,exact.incident_id,exact.failure_sha256);
+END $watchdog_saved_builder_triage$;
+REVOKE ALL ON FUNCTION reality_internal.stage_watchdog_saved_builder_triage_v1()
  FROM PUBLIC,anon,authenticated,service_role;
