@@ -40,6 +40,10 @@ async function rpc(c:{url:string,key:string},name:string,args:Record<string,unkn
   'reality_read_final_loop_pr_source_plans_v1',
   'reality_read_signed_maintenance_repair_source_scope_v1',
   'reality_read_signed_maintenance_frozen_test_draft_scope_v1',
+  // These exact RPCs verify the signed triage claim and are not caller-selectable.
+  'reality_read_current_saved_builder_triage_release_evidence_v1',
+  'reality_read_signed_builder_source_triage_scope_v1',
+  'reality_record_signed_builder_source_triage_v1',
   'reality_read_signed_existing_maintenance_case_ci_scope_v1',
   'reality_read_final_loop_event_resume_shadow_v1',
   'reality_record_signed_existing_maintenance_case_ci_v1',
