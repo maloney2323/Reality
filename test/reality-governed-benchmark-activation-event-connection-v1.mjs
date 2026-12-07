@@ -1112,7 +1112,7 @@ BEGIN
   INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(s,o,'ACTIVE',
    'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',h('a'),'[]',
    jsonb_build_array(jsonb_build_object('state','ACTIVE','expires_at','infinity','grant_receipt_sha256',grant_digest)));
-  route:=jsonb_build_object('diagnostic_only',true,'original_work_id',orig,'source_ref',src,
+  route:=jsonb_build_object('diagnostic_only',true,'owner_id',o,'shift_id',s,'original_work_id',orig,'source_ref',src,
    'continuity_revision',n,'continuity_head_sha256',head,'plan_fingerprint',h('a'),'production_changed',false,
    'child_execution_enabled',false,'parent_delivery_enabled',false,'runtime_database_project_ref','hvkfreoagbrphwghjajw');
   INSERT INTO reality_internal.governed_worker_release_approvals_v1(
