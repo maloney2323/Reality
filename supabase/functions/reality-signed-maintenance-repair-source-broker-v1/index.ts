@@ -593,11 +593,14 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
  // Exact-commit discovery uses the same scope check and exact run readback.
  // Null IDs mean discover; mixed null/explicit IDs remain invalid.
  const discover=diagnostic&&!admission&&b.lifecycle_run_id===null&&b.gateway_run_id===null&&b.diagnostic_run_id===null;
+ const triage=diagnostic&&b.builder_failure_triage_v1===true;
  const keys=diagnostic?
   'continuity_head_sha256,continuity_revision,continuity_root_id,diagnostic_evidence_sha256,diagnostic_incident_id,diagnostic_only,diagnostic_run_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,qualifier_receipt_sha256,release_ref,release_sha,shift_id,source_ref':admission?
   'admission_run_id,continuity_head_sha256,continuity_revision,continuity_root_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,release_ref,release_sha,shift_id,source_head_sha,source_manifest_sha256,source_plan_digest_sha256,source_plan_id,source_proof_sha256,source_ref':
   'continuity_head_sha256,continuity_revision,continuity_root_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,qualifier_receipt_sha256,release_ref,release_sha,shift_id,source_ref';
- if(Object.keys(b).sort().join(',')!==keys||
+ const expectedKeys=triage?'builder_failure_incident_id,builder_failure_receipt_sha256,builder_failure_triage_v1,'+keys:keys;
+ if(Object.keys(b).sort().join(',')!==expectedKeys||
+  (triage&&(!UUID.test(b.builder_failure_incident_id||'')||!HASH.test(b.builder_failure_receipt_sha256||'')))||
   (diagnostic&&(admission||!UUID.test(b.diagnostic_incident_id||'')||!HASH.test(b.diagnostic_evidence_sha256||'')||
    (!discover&&(!Number.isSafeInteger(b.diagnostic_run_id)||b.diagnostic_run_id<1||b.diagnostic_run_id===b.lifecycle_run_id||b.diagnostic_run_id===b.gateway_run_id))))||
   !UUID.test(b.owner_id||'')||!UUID.test(b.shift_id||'')||!UUID.test(b.continuity_root_id||'')||
@@ -627,6 +630,16 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
    p.revision===b.continuity_revision&&g.revision===b.continuity_revision&&
    jobs.length===1&&jobs[0].independent_source_proof_verified===true&&hs.length===1;
   if(!common)return false;
+  if(triage){
+   const saved=await rpc(c,'reality_read_saved_builder_triage_release_evidence_v1',{
+    p_shift_id:b.shift_id,p_incident_id:b.builder_failure_incident_id,p_receipt_sha256:b.builder_failure_receipt_sha256
+   });
+   if(saved?.owner_id!==b.owner_id||saved?.shift_id!==b.shift_id||saved?.original_work_id!==b.original_work_id||
+    saved?.source_ref!==b.source_ref||saved?.builder_incident_id!==b.builder_failure_incident_id||
+    saved?.failure_receipt_sha256!==b.builder_failure_receipt_sha256||
+    saved?.prior_continuity_head_sha256!==b.continuity_head_sha256||saved?.prior_continuity_revision!==b.continuity_revision||
+    saved?.read_only!==true||saved?.replay_authorized!==false||saved?.execution_authorized!==false)return false;
+  }
   if(diagnostic){
    const d=await rpc(c,'reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:b.shift_id});
    // A current exact diagnostic incident is investigation evidence, not execution authority.
@@ -721,7 +734,7 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
   runs.push({id:r.id,head_sha:r.head_sha,head_branch:r.head_branch,name:r.name,path:r.path,
    status:r.status,conclusion:r.conclusion,event:r.event,repository:{full_name:repo}});
  }
- let activationArtifact=null;
+ let activationArtifact=null,triageAcceptance=null;
  if(diagnostic){
   let result:any;
    try{result=await readCi('/actions/runs/'+ids[2]+'/artifacts?per_page=100');}
@@ -732,10 +745,28 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
    (!x.workflow_run||(x.workflow_run.id===ids[2]&&x.workflow_run.head_sha===b.release_sha)));
   if(artifacts.length===1)activationArtifact={artifact_id:artifacts[0].id,artifact_sha256:artifacts[0].digest,
    artifact_kind:'GITHUB_CI_SOURCE_BUNDLE',release_sha:b.release_sha,run_id:ids[2]};
+  if(triage){
+   let jobs:any;
+   try{jobs=await readCi('/actions/runs/'+ids[2]+'/jobs?per_page=100');}
+   catch{return response(503,'RELEASE_CI_BROKER_TRIAGE_ACCEPTANCE_JOBS_UNAVAILABLE');}
+   const runMatches=(x:any)=>x.run_id===ids[2]&&x.head_sha===b.release_sha&&x.status==='completed'&&x.conclusion==='success';
+   const matched=(Array.isArray(jobs?.jobs)?jobs.jobs:[]).filter((x:any)=>
+    x.name==='prove-recovery-ledger-postgres'&&runMatches(x)&&Number.isSafeInteger(x.id)&&x.id>0&&
+    Array.isArray(x.steps)&&x.steps.some((step:any)=>step.name==='Prove exact saved-failure triage with two different originals'&&
+     step.status==='completed'&&step.conclusion==='success'));
+   const proof=(Array.isArray(result?.artifacts)?result.artifacts:[]).filter((x:any)=>
+    x.name==='reality-saved-builder-triage-acceptance-v1'&&x.expired===false&&
+    Number.isSafeInteger(x.id)&&x.id>0&&HASH.test(x.digest||'')&&
+    Number.isSafeInteger(x.size_in_bytes)&&x.size_in_bytes>0&&x.size_in_bytes<=65536&&
+    x.workflow_run?.id===ids[2]&&x.workflow_run?.head_sha===b.release_sha);
+   if(matched.length!==1||proof.length!==1)return response(409,'RELEASE_CI_BROKER_EXACT_TRIAGE_ACCEPTANCE_UNVERIFIED');
+   triageAcceptance={kind:'GITHUB_CI_SAVED_BUILDER_TRIAGE_ACCEPTANCE',release_sha:b.release_sha,run_id:ids[2],
+    job_id:matched[0].id,artifact_id:proof[0].id,artifact_sha256:proof[0].digest};
+  }
  }
  if(!await scopeCurrent())return response(409,'RELEASE_CI_BROKER_CONTINUITY_CHANGED');
  return response(200,'RELEASE_CI_BROKER_EXACT_READBACK',{scope:b,lifecycle:runs[0],gateway:runs[1],...(admission?{admission:runs[2]}:{}),...(diagnostic?{diagnostic:runs[2],activation_artifact:activationArtifact}:{}),
-  ...(qualificationSet?{qualification_set:qualificationSet}:{}),
+  ...(qualificationSet?{qualification_set:qualificationSet}:{}),...(triageAcceptance?{builder_failure_triage_acceptance:triageAcceptance}:{}),
   ...(diagnostic?{public_repository_independently_verified:true,public_repository_id:publicIdentity.id,ci_read_policy:'PUBLIC_DIAGNOSTIC_EXACT_READ_ONLY'}:{}),
   provider_read_observed:true,credential_values_exposed:false});
 }
