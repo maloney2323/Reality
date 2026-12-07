@@ -597,3 +597,28 @@ test('reviewed diagnostic test preparation is bound to the exact signed event, n
  assert.equal(saved,1);assert.equal(good.model_generated,true);assert.equal(good.independent_ci_verified,false);
  assert.equal(good.original_job_completed,false);assert.equal(good.installation_authorized,false);
 });
+
+test('signed source broker accepts large pinned roots within its bound without broadening model source access',()=>{
+ const broker=readFileSync(new URL('../supabase/functions/reality-signed-maintenance-repair-source-broker-v1/index.ts',import.meta.url),'utf8');
+ const from=broker.indexOf('const SIGNED_WORKER_ROOT_MAX_BYTES');
+ const to=broker.indexOf('async function gitBlobSha',from);
+ assert.ok(from>=0&&to>from);
+ const exactHelper=broker.slice(from,to).replace('worker:any,entry:any,workerPath:string','worker,entry,workerPath');
+ const {decode,limit}=new Function("const SHA=/^[a-f0-9]{40}$/;const fail=(message)=>{throw Error(message);};"+exactHelper+
+  ";return {decode:decodePinnedSignedWorkerRoot,limit:SIGNED_WORKER_ROOT_MAX_BYTES};")();
+ const path='api/reality/governed-employee-shift-worker.js';
+ const bytes=readFileSync(new URL('../'+path,import.meta.url));
+ assert.ok(bytes.length>190000&&bytes.length<limit);
+ const sha='a'.repeat(40);
+ const root={type:'blob',path,size:bytes.length,sha};
+ const encoded=bytes.toString('base64').match(/.{1,60}/g).join('\n');
+ const worker={path,sha,size:bytes.length,encoding:'base64',content:encoded};
+ assert.deepEqual(Buffer.from(decode(worker,root,path)),bytes);
+ assert.throws(()=>decode({...worker,sha:'f'.repeat(40)},root,path),/SOURCE_UNVERIFIED/);
+ assert.throws(()=>decode({...worker,content:encoded+'A'.repeat(50000)},root,path),/BASE64_OUT_OF_BOUNDS/);
+ assert.throws(()=>decode({...worker,content:encoded.slice(0,-16)},root,path),/BASE64_OUT_OF_BOUNDS/);
+ assert.throws(()=>decode({...worker,size:limit+1},{...root,size:limit+1},path),/SOURCE_UNVERIFIED/);
+ assert.match(broker,/await gitBlobSha\(workerBytes\)!==root\.sha/);
+ assert.match(broker,/SIGNED_SOURCE_BROKER_WORKER_SOURCE_TOO_LARGE/);
+ assert.match(broker,/x\.size>=300&&x\.size<=60000/);
+});
