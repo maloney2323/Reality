@@ -687,7 +687,7 @@ GRANT EXECUTE ON FUNCTION reality_internal.read_benchmark_diagnostic_review_prep
 -- before the existing exact-packet trigger initiates activation.
 CREATE OR REPLACE FUNCTION reality_internal.notify_benchmark_diagnostic_review_preparation_v1(p_request_id uuid)
 RETURNS bigint LANGUAGE plpgsql SET search_path='' AS $review_prepare_notify$
-DECLARE a record; d jsonb; h text; tok text; bypass text; marker jsonb; history jsonb; hret record; b jsonb; stamp timestamptz:=clock_timestamp(); issued bigint; sig text; req bigint; marker_key text; history_key text; evidence_key text; domain text; preauth_timeout boolean:=false; returned jsonb; restart_receipt jsonb; restart_binding text; expired_successor record; expiry_receipt jsonb; claimed_preauth_followup boolean:=false; prior_expiry_binding text;
+DECLARE a record; d jsonb; h text; tok text; bypass text; marker jsonb; history jsonb; hret record; b jsonb; stamp timestamptz:=clock_timestamp(); issued bigint; sig text; req bigint; marker_key text; history_key text; evidence_key text; domain text; preauth_timeout boolean:=false; returned jsonb; restart_receipt jsonb; restart_binding text; expired_successor record; expiry_receipt jsonb; claimed_preauth_followup boolean:=false; prior_expiry_binding text; prior_timeout jsonb; after_timeout_expiry boolean:=false;
 BEGIN
  IF current_user<>'postgres' THEN RETURN NULL;END IF;
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=p_request_id FOR UPDATE SKIP LOCKED;
@@ -742,6 +742,24 @@ BEGIN
   claimed_preauth_followup:=true;
  END IF;
  IF marker_key='claimed_activation_successor_preparation' AND marker IS NOT NULL AND NOT claimed_preauth_followup THEN
+  -- Allow at most one more renewal after the verified timeout recovery
+  -- has actually prepared a packet, and then that exact packet expires
+  -- untouched. Never erase prior receipts or reopen the old activation.
+  IF pg_catalog.jsonb_typeof(history)='array' AND pg_catalog.jsonb_array_length(history)=2 THEN
+   expiry_receipt:=history->0->'return_observation';
+   prior_timeout:=history->1->'return_observation';
+   after_timeout_expiry:=coalesce(
+    expiry_receipt->>'status'='EXPIRED_UNCLAIMED_PREPARATION_FENCED'
+    AND expiry_receipt->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((expiry_receipt-'receipt_sha256'::text)::text,'UTF8')),'hex')
+    AND prior_timeout @> pg_catalog.jsonb_build_object(
+     'status','EXACT_SUCCESSOR_PREAUTH_TIMEOUT_FENCED','schema','reality-preparation-authentication-timeout-reconciliation-v1',
+     'request_id',a.request_id,'interrupted_activation_request_id',d->>'interrupted_activation_request_id',
+     'previous_expiry_receipt_sha256',expiry_receipt->>'receipt_sha256',
+     'authentication_commit_observed_absent',true,'successor_packet_observed_absent',true,'previous_signature_expired',true,
+     'preparation_only',true,'replay_authorized',false,'execution_authorized',false,'production_changed',false)
+    AND prior_timeout->>'receipt_sha256'=marker->>'restart_reconciliation_receipt_sha256'
+    AND prior_timeout->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((prior_timeout-'receipt_sha256'::text)::text,'UTF8')),'hex'),false);
+  END IF;
   -- The earlier preparation *did* return a packet. Retire only that
   -- exact, elapsed, unclaimed packet and archive its one-use transport.
   -- This cannot resolve the earlier ambiguous activation or replay it.
@@ -759,7 +777,7 @@ BEGIN
    OR marker->>'authenticated_at' IS NULL OR marker->>'queued_at' IS NULL
    OR (marker->>'authenticated_at')::timestamptz<(marker->>'queued_at')::timestamptz
    OR extract(epoch FROM stamp)<=(marker->>'issued_at')::bigint+120
-   OR history IS DISTINCT FROM '[]'::jsonb
+   OR (history IS DISTINCT FROM '[]'::jsonb AND NOT after_timeout_expiry)
    OR EXISTS(SELECT 1 FROM net.http_request_queue x WHERE x.id=(marker->>'network_request_id')::bigint)
   THEN RETURN NULL;END IF;
   SELECT p.* INTO expired_successor FROM reality_internal.governed_worker_release_approvals_v1 p
@@ -798,13 +816,16 @@ BEGIN
    'interrupted_activation_request_id',d->>'interrupted_activation_request_id',
    'preparation_only',true,'replay_authorized',false,'execution_authorized',false,
    'historical_activation_outcome_verified',false,'production_changed',false);
+  IF after_timeout_expiry THEN
+   expiry_receipt:=expiry_receipt||pg_catalog.jsonb_build_object('previous_timeout_receipt_sha256',prior_timeout->>'receipt_sha256');
+  END IF;
   expiry_receipt:=expiry_receipt||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||
    pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(expiry_receipt::text,'UTF8')),'hex'));
   UPDATE reality_internal.governed_worker_release_approvals_v1
    SET state='EXPIRED_UNAPPROVED'
    WHERE request_id=expired_successor.request_id AND state='PREPARED';
   IF NOT FOUND THEN RETURN NULL;END IF;
-  history:=pg_catalog.jsonb_build_array(marker||pg_catalog.jsonb_build_object('return_observation',expiry_receipt));
+  history:=history||pg_catalog.jsonb_build_array(marker||pg_catalog.jsonb_build_object('return_observation',expiry_receipt));
   restart_binding:=expiry_receipt->>'receipt_sha256';
   marker:=NULL;
  END IF;
@@ -1018,21 +1039,32 @@ BEGIN
     NOT EXISTS(
      SELECT 1
      FROM (SELECT a.activation_dispatch->'claimed_activation_successor_preparation_history' AS h) archive
-     CROSS JOIN LATERAL (SELECT archive.h->0->'return_observation' AS expiry, archive.h->1->'return_observation' AS tm) observed
+     CROSS JOIN LATERAL (SELECT archive.h->0->'return_observation' AS expiry, archive.h->1->'return_observation' AS tm, archive.h->2->'return_observation' AS final_expiry) observed
      WHERE observed.expiry->>'status'='EXPIRED_UNCLAIMED_PREPARATION_FENCED'
       AND observed.expiry->>'receipt_sha256'=
        'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((observed.expiry-'receipt_sha256'::text)::text,'UTF8')),'hex')
       AND (
        (archive.h->1 IS NULL AND observed.expiry->>'receipt_sha256'=marker->>'restart_reconciliation_receipt_sha256')
-       OR (archive.h->2 IS NULL AND observed.tm @> pg_catalog.jsonb_build_object(
+       OR (observed.tm @> pg_catalog.jsonb_build_object(
         'status','EXACT_SUCCESSOR_PREAUTH_TIMEOUT_FENCED','schema','reality-preparation-authentication-timeout-reconciliation-v1',
         'request_id',a.request_id,'interrupted_activation_request_id',d->>'interrupted_activation_request_id',
         'previous_expiry_receipt_sha256',observed.expiry->>'receipt_sha256',
         'authentication_commit_observed_absent',true,'successor_packet_observed_absent',true,'previous_signature_expired',true,
         'preparation_only',true,'replay_authorized',false,'execution_authorized',false,'production_changed',false)
-        AND observed.tm->>'receipt_sha256'=marker->>'restart_reconciliation_receipt_sha256'
         AND observed.tm->>'receipt_sha256'=
-         'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((observed.tm-'receipt_sha256'::text)::text,'UTF8')),'hex'))
+         'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((observed.tm-'receipt_sha256'::text)::text,'UTF8')),'hex')
+        AND (
+         (archive.h->2 IS NULL AND observed.tm->>'receipt_sha256'=marker->>'restart_reconciliation_receipt_sha256')
+         OR (archive.h->3 IS NULL AND observed.final_expiry @> pg_catalog.jsonb_build_object(
+          'status','EXPIRED_UNCLAIMED_PREPARATION_FENCED','schema','reality-expired-unclaimed-diagnostic-successor-v1',
+          'prior_preparation_request_id',a.request_id,'interrupted_activation_request_id',d->>'interrupted_activation_request_id',
+          'previous_timeout_receipt_sha256',observed.tm->>'receipt_sha256',
+          'preparation_only',true,'replay_authorized',false,'execution_authorized',false,
+          'historical_activation_outcome_verified',false,'production_changed',false)
+          AND observed.final_expiry->>'receipt_sha256'=marker->>'restart_reconciliation_receipt_sha256'
+          AND observed.final_expiry->>'receipt_sha256'=
+           'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((observed.final_expiry-'receipt_sha256'::text)::text,'UTF8')),'hex'))
+        ))
       ))
     OR EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(coalesce(a.activation_dispatch->'claimed_activation_successor_preparation_history','[]'::jsonb)) old
      WHERE old->>'target_commit'=p_target_commit OR old->>'target_deployment'=p_target_deployment)))
