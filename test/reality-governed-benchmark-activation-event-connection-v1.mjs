@@ -698,6 +698,18 @@ DO $fixture$BEGIN
  THEN RAISE EXCEPTION 'REPLACEMENT_PREPARATION_BYPASSED_ACTIVATION_RECONCILIATION';END IF;
 END$fixture$;
 SAVEPOINT present_worker_observation_fixture;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN IF NOT EXISTS governed_wake_request_id bigint;
+CREATE TEMP TABLE fixture_observed_wake_calls(shift_id uuid);
+CREATE FUNCTION reality_internal.notify_final_loop_governed_trigger_v1(p_shift_id uuid)
+RETURNS bigint LANGUAGE plpgsql AS $fixture_wake$
+BEGIN
+ INSERT INTO pg_temp.fixture_observed_wake_calls VALUES(p_shift_id);
+ INSERT INTO reality_internal.final_loop_resume_events_v1(event_id,owner_id,shift_id,original_work_id,source_ref,signal_kind,state,release_continuation_claim_id,governed_wake_request_id)
+ SELECT public.fid(299),b.owner_id,b.shift_id,b.runtime_scope->>'original_work_id',b.runtime_scope->>'source_ref',
+ 'VERIFIED_DIAGNOSTIC_TEST_PREPARATION','SHADOW_PENDING',b.claim_id,777
+ FROM reality_internal.governed_worker_release_approvals_v1 b WHERE b.request_id=public.fid(196) AND b.shift_id=p_shift_id;
+ RETURN 777;
+END $fixture_wake$;
 DO $fixture$
 DECLARE a record; historical record; prior record; marker jsonb; body jsonb; obs jsonb; receipt jsonb; net_id bigint; network_before bigint; queued jsonb; witness jsonb; altered jsonb;
 BEGIN
@@ -817,6 +829,13 @@ BEGIN
   AND state='CLAIMED_ONCE' AND claim_id=historical.claim_id AND provider_alias_observed_at IS NULL)
  OR (SELECT count(*) FROM public.fixture_network_calls)<>network_before+1
  THEN RAISE EXCEPTION 'READ_ONLY_WAKE_VERIFICATION_CHANGED_PRIOR_WORK';END IF;
+ PERFORM reality_internal.notify_qualified_benchmark_recovery_v1();
+ IF (SELECT count(*) FROM pg_temp.fixture_observed_wake_calls)<>1
+ OR NOT EXISTS(SELECT 1 FROM pg_temp.fixture_observed_wake_calls WHERE shift_id=a.shift_id)
+ THEN RAISE EXCEPTION 'OBSERVED_SUCCESSOR_WAS_NOT_HANDED_TO_EXISTING_WAKE_NOTIFIER';END IF;
+ PERFORM reality_internal.notify_qualified_benchmark_recovery_v1();
+ IF (SELECT count(*) FROM pg_temp.fixture_observed_wake_calls)<>1
+ THEN RAISE EXCEPTION 'ALREADY_QUEUED_WAKE_WAS_REOFFERED';END IF;
 END$fixture$;
 ROLLBACK TO SAVEPOINT present_worker_observation_fixture;
 ROLLBACK TO SAVEPOINT claimed_activation_successor_fixture;
