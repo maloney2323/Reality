@@ -588,3 +588,80 @@ BEGIN
   'new_shift_started',false
  );
 END $function$;
+
+-- Read the saved failure even after its signed worker finished. This is evidence
+-- for a future triage wake, not a claim, a source-read grant, or retry authority.
+CREATE OR REPLACE FUNCTION reality_internal.read_saved_signed_builder_failure_for_triage_v1(
+ p_shift_id uuid,p_builder_incident_id uuid,p_failure_receipt_sha256 text)
+RETURNS jsonb LANGUAGE sql STABLE SET search_path='' AS $saved_builder_failure_triage$
+ SELECT CASE WHEN count(*)=1 THEN pg_catalog.jsonb_agg(
+  pg_catalog.jsonb_build_object(
+   'schema','reality-saved-signed-builder-failure-for-triage-v1',
+   'owner_id',m.owner_id,'shift_id',s.shift_id,'original_work_id',m.original_customer_work_id,
+   'source_ref',m.source_ref,'maintenance_id',m.incident_id,'builder_incident_id',i.incident_id,
+   'failed_worker_run_id',r.run_id,'failed_worker_release_sha',old_release.release_sha,
+   'failure_receipt_sha256',p_failure_receipt_sha256,
+   'authority_receipt_sha256',m.frozen_test_build#>>'{scope,authority_receipt_sha256}',
+   'prior_event_id',ev.event_id,'prior_continuity_head_sha256',ev.continuity_head_sha256,
+   'prior_continuity_revision',ev.continuity_revision,
+   'read_only',true,'investigation_only',true,'source_read_authorized',false,
+   'execution_authorized',false,'replay_authorized',false,'installation_authorized',false,
+   'production_changed',false,'original_job_completed',false))->0 END
+ FROM reality_internal.owner_shift_continuity_incidents_v1 i
+ JOIN reality_internal.owner_internal_maintenance_jobs_v1 m ON m.incident_id::text=i.source_evidence->>'maintenance_id'
+  AND m.owner_id=i.owner_id AND m.claimed_shift_id=i.shift_id AND m.origin_shift_id=i.shift_id
+ JOIN reality_internal.governed_employee_shifts_v1 s ON s.owner_id=i.owner_id AND s.shift_id=i.shift_id
+ JOIN reality_internal.governed_employee_completion_warrants_v1 w ON w.owner_id=s.owner_id
+  AND w.shift_id=s.shift_id AND w.plan_fingerprint=s.plan_fingerprint
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id::text=m.frozen_test_build->>'worker_run_id'
+  AND r.status IN ('COMPLETED','FAILED') AND r.finished_at IS NOT NULL
+ JOIN reality_internal.final_loop_resume_events_v1 ev ON ev.event_id::text=m.frozen_test_build#>>'{scope,diagnostic_event_id}'
+  AND ev.owner_id=m.owner_id AND ev.shift_id=m.origin_shift_id AND ev.original_work_id=m.original_customer_work_id
+  AND ev.source_ref=m.source_ref AND ev.governed_wake_worker_run_id=r.run_id AND ev.state='SHADOW_OBSERVED'
+  AND ev.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
+  AND ev.signal_next_action='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=r.run_id
+  AND wake.owner_id=m.owner_id AND wake.shift_id=m.origin_shift_id
+  AND wake.release_claim_id=ev.release_continuation_claim_id
+  AND wake.operating_lane='NORMAL_SIGNED_SHIFT'
+  AND ev.signal_next_action=ANY(wake.registered_capabilities)
+ JOIN reality_internal.governed_worker_release_approvals_v1 old_release ON old_release.claim_id=wake.release_claim_id
+  AND old_release.owner_id=m.owner_id AND old_release.shift_id=m.origin_shift_id
+  AND old_release.release_sha=wake.running_release_sha AND old_release.state='CLAIMED_ONCE'
+  AND old_release.provider_alias_observed_deployment_id=old_release.runtime_scope->>'target_deployment_id'
+  AND old_release.provider_alias_observed_at>=old_release.claimed_at
+  AND old_release.runtime_scope @> pg_catalog.jsonb_build_object('diagnostic_only',true,
+    'diagnostic_test_preparation_v1',true,'original_work_id',ev.original_work_id,'source_ref',ev.source_ref,
+    'continuity_revision',ev.continuity_revision,'continuity_head_sha256',ev.continuity_head_sha256,
+    'production_changed',false,'child_execution_enabled',false,'parent_delivery_enabled',false)
+ WHERE current_user IN ('postgres','service_role')
+  AND i.shift_id=p_shift_id AND i.incident_id=p_builder_incident_id
+  AND coalesce(p_failure_receipt_sha256,'')~'^sha256:[a-f0-9]{64}$'
+  AND i.kind='SIGNED_MAINTENANCE_BUILDER_FAILED' AND i.phase='DETECTED'
+  AND i.investigation_attempts=0 AND i.investigation_lease_id IS NULL
+  AND m.recovery_state='FAILED_PENDING_TRIAGE' AND m.original_job_completed=false AND m.production_changed=false
+  AND m.frozen_test_build->>'state' IN ('PROVIDER_UNVERIFIED','INSUFFICIENT_EVIDENCE')
+  AND m.frozen_test_build->>'receipt_sha256'=p_failure_receipt_sha256
+  AND m.build_attempt_receipts->-1=m.frozen_test_build
+  AND p_failure_receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.jsonb_build_object(
+   'scope',m.frozen_test_build->'scope','request_id',m.frozen_test_build->>'request_id',
+   'candidate',m.frozen_test_build->'candidate')::text,'UTF8')),'hex')
+  AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex')
+  AND i.source_evidence @> pg_catalog.jsonb_build_object(
+   'schema','reality-signed-maintenance-builder-failure-v1','maintenance_id',m.incident_id,
+   'attempt_id',m.frozen_test_build->>'request_id','failure_receipt_sha256',p_failure_receipt_sha256,
+   'source_ref',m.source_ref,'investigation_only',true,'original_job_completed',false,
+   'installation_authorized',false,'production_changed',false)
+  AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL AND s.planned_end_at>pg_catalog.statement_timestamp()
+  AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+  AND w.benchmark_activation_delegation_history#>>'{-1,state}'='ACTIVE'
+  AND w.benchmark_activation_delegation_history#>>'{-1,grant_receipt_sha256}'~'^sha256:[a-f0-9]{64}$'
+  AND (w.benchmark_activation_delegation_history#>>'{-1,expires_at}')::timestamptz>pg_catalog.statement_timestamp()
+  AND m.frozen_test_build->'scope' @> pg_catalog.jsonb_build_object(
+   'authority_basis','SIGNED_EXISTING_WARRANT',
+   'authority_receipt_sha256',w.benchmark_activation_delegation_history#>>'{-1,grant_receipt_sha256}',
+   'maintenance_id',m.incident_id,'shift_id',s.shift_id,'owner_id',s.owner_id,'source_ref',m.source_ref,
+   'existing_original_work_id',m.original_customer_work_id,'release_sha',old_release.release_sha,'diagnostic_event_id',ev.event_id);
+$saved_builder_failure_triage$;
+REVOKE ALL ON FUNCTION reality_internal.read_saved_signed_builder_failure_for_triage_v1(uuid,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
