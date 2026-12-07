@@ -292,7 +292,7 @@ DECLARE
  v_broken_links integer;v_worldline_count integer;v_work_event boolean;
  v_work text;v_source text;v_qual_next text;
  v_fenced_count integer;v_observations jsonb;v_observation_count integer;
- v_invocation_observation_hash text;v_return_event uuid;v_return_head text;
+ v_invocation_observation_hash text;v_return_event uuid;v_return_head text; v_learning_application jsonb;
 BEGIN
  IF current_user NOT IN ('service_role','postgres') THEN RAISE EXCEPTION 'FINAL_LOOP_SHARED_CONTINUITY_SERVICE_ONLY';END IF;
  IF p_shift_id IS NULL THEN RETURN pg_catalog.jsonb_build_object(
@@ -663,6 +663,40 @@ BEGIN
      AND j->>'independent_source_proof_verified'='true'
      AND reality_internal.has_reconciled_final_loop_terminal_return_v1(
        p_shift_id,v_owner,v_work,v_source,v_root,v_scope,v_revision),false);
+   -- Distinguish a stored learning delta from evidence that the next
+   -- qualifier actually used that exact prior return on this Continuity.
+   v_learning_application:=NULL;
+   IF qualifier_ok AND has_final AND has_universe
+    AND q.reconciliation_next_action='RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY'
+    AND q.reconciliation_snapshot->>'settled_learning_no_replay_applied'='true'
+    AND q.reconciliation_snapshot->'verified_learning_input' @> pg_catalog.jsonb_build_object(
+      'status','VERIFIED_SETTLEMENT_LEARNING_INPUT_READ_ONLY','owner_id',v_owner,'shift_id',p_shift_id,
+      'continuity_root_id',v_root,'continuity_head_sha256',v_head,'continuity_revision',v_revision,
+      'execution_authorized',false,'policy_mutation_authorized',false,'capability_improvement_measured',false)
+    AND pg_catalog.jsonb_typeof(q.reconciliation_snapshot#>'{verified_learning_input,verified_learning}')='array'
+   THEN
+    SELECT CASE WHEN count(*)=1 THEN pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+     'status','VERIFIED_UNIVERSE_RETURN_APPLIED_TO_NEXT_QUALIFICATION','read_only',true,
+     'owner_id',v_owner,'shift_id',p_shift_id,'continuity_root_id',v_root,
+     'continuity_head_sha256',v_head,'continuity_revision',v_revision,
+     'original_work_id',v_work,'source_ref',v_source,'qualification_receipt_sha256',v_qualifier_receipt,
+     'return_event_id',u.event_id,'source_outcome_event_id',u.payload#>>'{verified_experience,source_outcome_event_id}',
+     'parent_settlement_receipt_id',l->>'independent_settlement_receipt_id',
+     'learning_delta_hash',l->>'learning_delta_hash','next_action','RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY',
+     'execution_authorized',false,'policy_mutation_authorized',false,'capability_improvement_measured',false))->0 END
+    INTO v_learning_application
+    FROM pg_catalog.jsonb_array_elements(q.reconciliation_snapshot#>'{verified_learning_input,verified_learning}') l
+    JOIN public.universe_events u ON u.event_id::text=l->>'return_event_id'
+     AND u.continuity_root_id=v_root AND u.epistemic_status='VERIFIED' AND u.event_kind='OUTCOME'
+     AND u.payload->>'owner_id'=v_owner::text AND u.payload->>'shift_id'=p_shift_id::text
+     AND u.payload->>'original_work_id'=v_work AND u.payload->>'source_ref'=v_source
+     AND u.payload#>>'{verified_experience,parent_settlement_receipt_id}'=l->>'independent_settlement_receipt_id'
+     AND u.payload#>>'{learning_chain,learning_delta,learning_delta_hash}'=l->>'learning_delta_hash'
+     AND u.assertion_time<=q.reconciliation_checked_at
+    WHERE l->>'original_work_id'=v_work AND l->>'source_ref'=v_source
+     AND l->>'disposition'='DO_NOT_REPLAY_SETTLED_ORIGINAL'
+     AND l->>'learning_delta_hash'~'^[a-f0-9]{64}$';
+   END IF;
    -- Terminal evidence supersedes an old actionable recommendation, never
    -- alters the historical qualifier or marks a fresh qualifier verified.
    IF terminal_reconciled THEN
@@ -684,6 +718,7 @@ BEGIN
      'continuity_identity_verified',true,
      'qualifier_digest_verified',qualifier_ok,
      'qualifier_receipt_sha256',v_qualifier_receipt,
+     'verified_learning_application',v_learning_application,
      'terminal_ledger_reconciled',terminal_reconciled,
      'next_qualified_action',v_action,
      'unresolved_proof_gates',v_gates,
