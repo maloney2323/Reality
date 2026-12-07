@@ -49,8 +49,6 @@
   if(processing)return;
   if(!inWork){
    inWork=true;close.hidden=true;block.hidden=false;workPanel.append(block);
-   requestedHours=8;allEmployees=false;revisionRequested=false;editing=false;startAt.value='';
-   approve.textContent='Authorize & start shift';
   }
   void load();
  }
@@ -187,7 +185,7 @@
     (count===1?' assignment':' assignments'):'Reality hasn’t found work it can include in a shift yet.';
    detail.textContent=count?'Review the assignments below. Starting authorizes Reality to check the work, not to install changes.':
     'No action needed from you.';
-   if(revisionRequested)info.textContent='Your changes are not in this verified plan. Discard the edits to restore the original before authorizing.';
+   if(revisionRequested)info.textContent='Reality hasn’t verified a plan with your edits. Discard the edits to review the original plan again.';
    const list=x('ul');
    for(const t of p.combined_employee_work_orders.tasks){
     const li=x('li');const name=x('strong',t.title);

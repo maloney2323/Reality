@@ -28,6 +28,8 @@ class Element {
  addEventListener(name,fn){this.events[name]=fn;}
  setAttribute(){}
  scrollIntoView(){}
+ dispatchEvent(){}
+ focus(){}
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function setup(...results){
@@ -36,9 +38,9 @@ function setup(...results){
  ids.realityChatConversation.append(ids.realityChatComposer);
  const handlers={};const calls=[];
  runInNewContext(code,{
-  location:{pathname:'/chat',hash:''},AbortSignal,
+  location:{pathname:'/chat',hash:''},AbortSignal,Event,
   document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},
-  window:{addEventListener:(name,fn)=>{handlers[name]=fn;}},
+  window:{dispatchEvent:()=>{},addEventListener:(name,fn)=>{handlers[name]=fn;}},
   MutationObserver:class{observe(){}},
   fetch:async(url,options)=>{
    calls.push({url,method:options.method,body:options.body&&JSON.parse(options.body)});
@@ -116,4 +118,14 @@ test('an ambiguous start response asks for status without replaying',async()=>{
  assert.equal(u.title(),'Start not yet confirmed');
  assert.equal(start.hidden,true);
  assert.equal(u.calls.filter(c=>c.method==='POST').length,1);
+});
+test('discussing changes keeps the original authorization disabled when Work reopens',async()=>{
+ const u=setup(read(),read({requested_shift_draft:proposal()}),
+  read(),read({requested_shift_draft:proposal()}));
+ await u.open();
+ u.button('Discuss changes in Chat').events.click();
+ await u.open();
+ assert.match(u.text(),/hasn’t verified a plan with your edits/);
+ assert.equal(u.button('Authorize & start shift').hidden,true);
+ assert.equal(u.calls.filter(c=>c.method==='POST').length,0);
 });
