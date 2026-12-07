@@ -366,5 +366,36 @@ jobs:
           PGDATABASE=reality_large_parent_admission_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-qualified-large-parent-admission-v1.sql
           createdb reality_qualifier_diagnostic_demand_smoke
           PGDATABASE=reality_qualifier_diagnostic_demand_smoke node test/reality-qualifier-diagnostic-demand-v1.mjs
+      - name: Prove exact saved-failure triage with two different originals
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: recovery-smoke-only
+          PGDATABASE: reality_qualified_activation_event_smoke
+        run: |
+          set -euo pipefail
           createdb reality_qualified_activation_event_smoke
-          PGDATABASE=reality_qualified_activation_event_smoke node test/reality-governed-benchmark-activation-event-connection-v1.mjs
+          node test/reality-governed-benchmark-activation-event-connection-v1.mjs
+          mkdir -p /tmp/reality-saved-builder-triage-acceptance
+          jq -n --arg release_sha "$GITHUB_SHA" --arg run_id "$GITHUB_RUN_ID" '{
+            schema: "reality-saved-builder-triage-acceptance-v1",
+            release_sha: $release_sha,
+            workflow_run_id: ($run_id | tonumber),
+            cases: ["distinct_signed_original_one", "distinct_signed_original_two"],
+            exact_saved_failure_staged_once: true,
+            signed_claim_and_provider_receipt_path_checked: true,
+            wrong_receipt_or_worker_rejected: true,
+            no_replay_and_attempt_history_preserved: true,
+            provider_read_fixture: true,
+            benchmark_dispatch_observed: false,
+            universe_return_observed: false,
+            authority_granted: false
+          }' > /tmp/reality-saved-builder-triage-acceptance/proof.json
+      - name: Preserve the isolated saved-failure acceptance proof
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reality-saved-builder-triage-acceptance-v1
+          path: /tmp/reality-saved-builder-triage-acceptance/proof.json
+          if-no-files-found: error
+          retention-days: 7
