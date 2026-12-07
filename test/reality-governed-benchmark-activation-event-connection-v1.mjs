@@ -2,7 +2,13 @@ import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 const candidate=readFileSync(new URL('../sql/reality-governed-benchmark-activation-event-connection-v1.sql',import.meta.url),'utf8');
-const transport=candidate;
+const qualifier=readFileSync(new URL('../sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql',import.meta.url),'utf8');
+const begin=qualifier.indexOf('CREATE OR REPLACE FUNCTION reality_internal.read_observed_successor_wake_predecessor_v1(');
+const endToken='END $wake_predecessor_proof$;';
+const end=qualifier.indexOf(endToken,begin);
+assert(begin>=0&&end>begin);
+assert.match(qualifier,/AND reality_internal\.read_observed_successor_wake_predecessor_v1\(a\.request_id\) IS NULL/);
+const transport=candidate+'\n'+qualifier.slice(begin,end+endToken.length);
 const fixtures=`
 CREATE SCHEMA reality_internal; CREATE SCHEMA vault; CREATE SCHEMA net; CREATE SCHEMA auth; CREATE SCHEMA extensions; CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
 DO $fixture$BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon;END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated;END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role;END IF;END$fixture$;
@@ -693,7 +699,7 @@ DO $fixture$BEGIN
 END$fixture$;
 SAVEPOINT present_worker_observation_fixture;
 DO $fixture$
-DECLARE a record; historical record; prior record; marker jsonb; body jsonb; obs jsonb; receipt jsonb; net_id bigint; network_before bigint; queued jsonb;
+DECLARE a record; historical record; prior record; marker jsonb; body jsonb; obs jsonb; receipt jsonb; net_id bigint; network_before bigint; queued jsonb; witness jsonb; altered jsonb;
 BEGIN
  SELECT * INTO historical FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(95);
  SELECT * INTO prior FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
@@ -785,6 +791,32 @@ BEGIN
  PERFORM reality_internal.notify_qualified_benchmark_recovery_v1();
  IF (SELECT count(*) FROM public.fixture_network_calls)<>network_before+1
  THEN RAISE EXCEPTION 'VERIFIED_RECEIPT_REQUEUED_ACTIVATION';END IF;
+ IF reality_internal.read_observed_successor_wake_predecessor_v1(historical.request_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNOBSERVED_RELEASE_CLEARED_OLD_WORKER_FENCE';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET state='CLAIMED_ONCE',claim_id=fid(198),approval_receipt_sha256=h('a'),claimed_at=clock_timestamp(),
+  provider_alias_observed_at=clock_timestamp(),provider_alias_observed_deployment_id=runtime_scope->>'target_deployment_id'
+ WHERE request_id=a.request_id;
+ witness:=reality_internal.read_observed_successor_wake_predecessor_v1(historical.request_id);
+ IF NOT coalesce(witness @> jsonb_build_object('status','EXACT_OBSERVED_SUCCESSOR_CAN_REENTER_WAKE_CHECKS',
+  'prior_claim_id',historical.claim_id,'successor_claim_id',fid(198),'historical_outcome','UNKNOWN',
+  'execution_authorized',false,'replay_authorized',false,'production_changed',false),false)
+ THEN RAISE EXCEPTION 'EXACT_ACTIVATION_PROOF_NOT_CARRIED_INTO_WAKE %',witness;END IF;
+ altered:=(receipt-'receipt_sha256'::text)||jsonb_build_object('prior_claim_id',fid(199));
+ altered:=altered||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(altered::text,'UTF8')),'hex'));
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=
+  jsonb_set(activation_dispatch,'{present_worker_verification_receipt}',altered) WHERE request_id=a.request_id;
+ IF reality_internal.read_observed_successor_wake_predecessor_v1(historical.request_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'REHASHED_OTHER_CLAIM_CLEARED_WORKER_FENCE';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=queued WHERE request_id=a.request_id;
+ INSERT INTO net.http_request_queue VALUES((historical.activation_dispatch->>'network_request_id')::bigint);
+ IF reality_internal.read_observed_successor_wake_predecessor_v1(historical.request_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'PENDING_OLD_DELIVERY_CLEARED_WORKER_FENCE';END IF;
+ DELETE FROM net.http_request_queue WHERE id::text=historical.activation_dispatch->>'network_request_id';
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=historical.request_id
+  AND state='CLAIMED_ONCE' AND claim_id=historical.claim_id AND provider_alias_observed_at IS NULL)
+ OR (SELECT count(*) FROM public.fixture_network_calls)<>network_before+1
+ THEN RAISE EXCEPTION 'READ_ONLY_WAKE_VERIFICATION_CHANGED_PRIOR_WORK';END IF;
 END$fixture$;
 ROLLBACK TO SAVEPOINT present_worker_observation_fixture;
 ROLLBACK TO SAVEPOINT claimed_activation_successor_fixture;
