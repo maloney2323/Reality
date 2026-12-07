@@ -465,6 +465,30 @@ BEGIN
    END;
   END LOOP;
  END IF;
+ -- The earlier alias-observation notification can fail closed before
+ -- the signed wake is staged. Revisit only the exact currently observed
+ -- release with a verified predecessor receipt, using the same notifier,
+ -- single-flight lease and original-specific wake nonce.
+ IF pg_catalog.to_regprocedure('reality_internal.read_observed_successor_wake_predecessor_v1(uuid)') IS NOT NULL
+ AND pg_catalog.to_regprocedure('reality_internal.notify_final_loop_governed_trigger_v1(uuid)') IS NOT NULL THEN
+  FOR a IN
+   SELECT b.shift_id FROM reality_internal.governed_worker_release_approvals_v1 b
+   JOIN reality_internal.governed_worker_release_approvals_v1 prior
+    ON prior.request_id::text=b.activation_dispatch#>>'{present_worker_verification_receipt,prior_request_id}'
+   WHERE b.state='CLAIMED_ONCE' AND b.claim_id IS NOT NULL AND b.provider_alias_observed_at IS NOT NULL
+    AND b.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE' AND b.runtime_scope->>'diagnostic_test_preparation_v1'='true'
+    AND reality_internal.read_observed_successor_wake_predecessor_v1(prior.request_id)->>'successor_request_id'=b.request_id::text
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+     WHERE e.owner_id=b.owner_id AND e.shift_id=b.shift_id AND e.release_continuation_claim_id=b.claim_id
+     AND e.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
+     AND (e.state<>'SHADOW_PENDING' OR e.governed_wake_request_id IS NOT NULL OR e.governed_wake_worker_run_id IS NOT NULL))
+   ORDER BY b.provider_alias_observed_at DESC LIMIT 10
+  LOOP
+   BEGIN
+    IF reality_internal.notify_final_loop_governed_trigger_v1(a.shift_id) IS NOT NULL THEN n:=n+1;END IF;
+   EXCEPTION WHEN OTHERS THEN RAISE WARNING 'OBSERVED_SUCCESSOR_WAKE_PENDING SQLSTATE=%',SQLSTATE;END;
+  END LOOP;
+ END IF;
  RETURN n;
 END $recover_notify$;
 REVOKE ALL ON FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1() FROM PUBLIC,anon,authenticated,service_role;
