@@ -61,6 +61,29 @@ const publicRepoMatches=(r,repo)=>r?.full_name===repo&&r.private===false&&
 const publicRunMatches=(run,repo,identity)=>run?.repository?.full_name===repo&&
  run.repository.private===false&&run.repository.id===identity.id;
 const providerFailure=error=>({provider_failure:releaseFailureReceipt(error)});
+const TRIAGE_SHA=/^sha256:[a-f0-9]{64}$/;
+export function qualifySavedBuilderTriageProof({direction,releaseSha,releaseRef,diagnosticCI,observation}={}){
+ const d=direction,x=observation;
+ if(d?.builder_failure_triage_v1!==true||d.saved_builder_failure_read_only_verified!==true||
+  d.diagnostic_test_preparation_v1===true||!UUID.test(d.builder_failure_incident_id||'')||
+  !TRIAGE_SHA.test(d.builder_failure_receipt_sha256||'')||!TRIAGE_SHA.test(d.builder_failure_authority_sha256||'')||
+  !UUID.test(d.owner_id||'')||!UUID.test(d.shift_id||'')||!/^work:[a-f0-9]{32}$/.test(d.original_work_id||'')||
+  !TRIAGE_SHA.test(d.continuity_head_sha256||'')||!Number.isSafeInteger(d.continuity_revision)||d.continuity_revision<1||
+  !SHA.test(releaseSha||'')||!REF.test(releaseRef||'')||!Number.isSafeInteger(diagnosticCI?.id)||
+  diagnosticCI.head_sha!==releaseSha||diagnosticCI.head_branch!==releaseRef||diagnosticCI.conclusion!=='success'||
+  x?.kind!=='GITHUB_CI_SAVED_BUILDER_TRIAGE_ACCEPTANCE'||x.release_sha!==releaseSha||
+  x.run_id!==diagnosticCI.id||!Number.isSafeInteger(x.job_id)||x.job_id<1||
+  !Number.isSafeInteger(x.artifact_id)||x.artifact_id<1||!TRIAGE_SHA.test(x.artifact_sha256||''))return null;
+ const scope={builder_failure_triage_v1:true,builder_failure_incident_id:d.builder_failure_incident_id,
+  builder_failure_receipt_sha256:d.builder_failure_receipt_sha256,builder_failure_authority_sha256:d.builder_failure_authority_sha256,
+  builder_failure_triage_ci_run_id:x.run_id,builder_failure_triage_ci_job_id:x.job_id,
+  builder_failure_triage_artifact_id:x.artifact_id,builder_failure_triage_artifact_sha256:x.artifact_sha256};
+ return Object.freeze({...scope,builder_failure_triage_proof_sha256:digest([
+  'SAVED_BUILDER_TRIAGE_V1',d.owner_id,d.shift_id,d.original_work_id,d.source_ref,
+  d.continuity_head_sha256,d.continuity_revision,releaseSha,releaseRef,scope
+ ])});
+}
+
 // Read-only proposed checkpoint for the EXISTING Continuity writer.
 // Never claim a durable freeze, renewal lease, or resume authorization.
 function githubFailureCheckpoint(error,direction,branch,sha,repo,operation,runId){
@@ -345,6 +368,10 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    provider_migration_status:migrationStatus,exact_runtime_database_contract_verified:true,
    independent_transport_proof_sha256:digest([vercelId,peerId,peerHost,sha,dbProject,isolated,migrationStatus,'LIVE_SERVICE_ROLE_NEGATIVE_CONTROLS'])};
  }
+ const requestedTriage=direction?.builder_failure_triage_v1===true;
+ const triageProof=requestedTriage&&diagnostic&&canonical&&brokerCI?
+  qualifySavedBuilderTriageProof({direction,releaseSha:sha,releaseRef:branch,diagnosticCI,observation:brokerRead?.builder_failure_triage_acceptance}):null;
+ if(requestedTriage&&!triageProof)return safe('INDEPENDENT_SAVED_BUILDER_TRIAGE_RELEASE_PROOF_UNAVAILABLE_NO_ACTIVATION');
  const providerProof=digest([repo,sha,branch,ci.id,ci.path,ci.status,ci.conclusion,d.id,d.project?.id??d.projectId,verifiedVercelDeploymentReadiness(d),d.target??null,
   ...(transport?[transport.isolated_deployment_id,transport.independent_transport_proof_sha256]:[]),
   ...(canonical?[gateway.id,gateway.path,gateway.status,gateway.conclusion]:[]),
@@ -368,7 +395,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:direction.diagnostic_incident_id,
    diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_ci_run_id:diagnosticId,
    independent_diagnostic_ci_verified:true,
-   diagnostic_review_continuation_v1:true,
+   ...(triageProof?triageProof:{diagnostic_review_continuation_v1:true}),
    ...(direction.diagnostic_test_preparation_v1===true?{diagnostic_test_preparation_v1:true,diagnostic_review_receipt_sha256:direction.diagnostic_review_receipt_sha256}:{}),
    ...(activationArtifact?{activation_artifact:activationArtifact,activation_controller_host:activationControllerHost,rollback_previous_deployment_id:direction.observed_alias_deployment_id,
     rollback_previous_release_sha:direction.observed_alias_release_sha,rollback_previous_release_ref:direction.observed_alias_release_ref}:{})}:{}),
