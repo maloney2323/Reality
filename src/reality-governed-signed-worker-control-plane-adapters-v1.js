@@ -277,7 +277,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
  const serviceRpc=async(name,payload)=>{
   // Static allowlist: never put caller input into an RPC pathname.
   const readRpcs=['reality_read_governed_worker_release_schedule_v1',
-   'reality_read_current_shift_execution_graph_v1','reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1','reality_read_final_loop_pr_source_plans_v1','reality_read_qualifier_architecture_diagnostic_v1'];
+   'reality_read_current_shift_execution_graph_v1','reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1','reality_read_final_loop_pr_source_plans_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1'];
   if(inspectionOnly===true&&!readRpcs.includes(name))throw Error('RELEASE_INSPECTION_MUTATION_FORBIDDEN');
   if(![...readRpcs,'reality_record_governed_provider_checkpoint_v1','reality_read_governed_provider_checkpoint_v1',
     'reality_claim_governed_signed_worker_release_v1',
@@ -384,6 +384,19 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    // A diagnostic release must not depend on the execution proof that it
    // is investigating. Recheck only a failed read, once, under the same
    // exact scope. Never retry authentication, preparation or other writes.
+   const selectSavedFailure=env.REALITY_BENCHMARK_SAVED_BUILDER_TRIAGE_ENABLED==='true';
+   if(selectSavedFailure){
+    const saved=await serviceRpc('reality_read_current_saved_builder_triage_release_evidence_v1',{p_shift_id:shiftId});
+    if(saved?.status!=='CURRENT_SAVED_BUILDER_TRIAGE_RELEASE_EVIDENCE_VERIFIED'||saved.builder_failure_triage_v1!==true||
+       saved.saved_builder_failure_read_only_verified!==true||saved.owner_id!==ownerId||saved.shift_id!==shiftId||
+       saved.plan_fingerprint!==graph.plan_fingerprint||saved.continuity_root_id!==p.continuity_root_id||
+       saved.continuity_head_sha256!==p.continuity_head_sha256||saved.continuity_revision!==p.revision||
+       saved.read_only!==true||saved.execution_authorized!==false||saved.replay_authorized!==false||
+       !UUID.test(saved.builder_failure_incident_id||'')||!HASH.test(saved.builder_failure_receipt_sha256||'')||
+       !HASH.test(saved.builder_failure_authority_sha256||''))
+     return safe('GOVERNED_RELEASE_SAVED_FAILURE_SCOPE_UNVERIFIED');
+    diagnostic=saved;
+   }else{
    let observed;
    try{observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId});}
    catch(error){
@@ -405,6 +418,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     observed.execution_authorized===false&&observed.replay_authorized===false&&
     observed.installation_authorized===false&&observed.original_job_completed===false&&observed.production_changed===false&&
     observed.signal_integrity_state==='INDETERMINATE_MISSING_EVIDENCE')diagnostic=observed;
+   }
    if(!diagnostic)return safe('GOVERNED_RELEASE_DIAGNOSTIC_SCOPE_NOT_VERIFIED');
   }
   let guard=null;
@@ -440,7 +454,11 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     source_proof_sha256:admission.source_proof_sha256,source_manifest_sha256:admission.source_manifest_sha256,
     source_plan_digest_sha256:admission.source_plan_digest_sha256}:{}),
    qualifier_receipt_sha256:admission?null:exact?.qualifier_receipt_sha256??null,next_qualified_action:admission?'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL':diagnostic?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':exact?.next_qualified_action??null,owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
-   ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:diagnostic.diagnostic_incident_id,diagnostic_evidence_sha256:diagnostic.diagnostic_evidence_sha256,...(diagnostic.diagnostic_test_preparation_v1===true?{diagnostic_test_preparation_v1:true,diagnostic_review_receipt_sha256:diagnostic.diagnostic_review_receipt_sha256}:{})}:{}),
+   ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:diagnostic.diagnostic_incident_id,diagnostic_evidence_sha256:diagnostic.diagnostic_evidence_sha256,...(diagnostic.diagnostic_test_preparation_v1===true?{diagnostic_test_preparation_v1:true,diagnostic_review_receipt_sha256:diagnostic.diagnostic_review_receipt_sha256}:{}),
+    ...(diagnostic.builder_failure_triage_v1===true?{builder_failure_triage_v1:true,saved_builder_failure_read_only_verified:true,
+     builder_failure_incident_id:diagnostic.builder_failure_incident_id,
+     builder_failure_receipt_sha256:diagnostic.builder_failure_receipt_sha256,
+     builder_failure_authority_sha256:diagnostic.builder_failure_authority_sha256}:{})}:{}),
    plan_fingerprint:graph.plan_fingerprint,continuity_root_id:diagnostic?.continuity_root_id??guard?.continuity_root_id,
    continuity_head_sha256:diagnostic?.continuity_head_sha256??guard?.continuity_head_sha256,continuity_revision:diagnostic?.continuity_revision??guard?.revision,
    scheduled_host:schedule.host,cron_job_id:schedule.job_id,
