@@ -294,6 +294,43 @@ test('read-only direction inspection works before target release or switch permi
   original_work_id:job.original_work_id,source_ref:job.source_ref,diagnostic_only:true,read_only:true,
   execution_authorized:false,replay_authorized:false,installation_authorized:false,original_job_completed:false,
   production_changed:false,signal_integrity_state:'INDETERMINATE_MISSING_EVIDENCE'};
+ // Prefer the exact saved failure when the combined benchmark contract is
+ // present. Absence and an old schema preserve existing diagnostic scope.
+ const saved={...diagnostic,status:'CURRENT_SAVED_BUILDER_TRIAGE_RELEASE_EVIDENCE_VERIFIED',
+  builder_failure_triage_v1:true,saved_builder_failure_read_only_verified:true,
+  builder_failure_incident_id:owner,builder_failure_receipt_sha256:hash('c'),builder_failure_authority_sha256:hash('d')};
+ for(const sample of ['saved','none','old_database','denied','stale']){
+  let previousPathReads=0;
+  const candidate=create({env:{...diagnosticScope,VERCEL_ENV:'preview',
+   REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+   REALITY_RELEASE_GITHUB_CI_READ_MODE:'EXISTING_GOVERNED_BROKER'},db,inspectionOnly:true,fetchImpl:async(address,options)=>{
+   const route=String(address);
+   if(route.endsWith('/reality_read_current_shift_execution_graph_v1'))return {ok:true,json:async()=>raw};
+   if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>proof};
+   if(route.endsWith('/reality_read_current_saved_builder_triage_release_evidence_v1')){
+    if(sample==='old_database'||sample==='denied')return {ok:false,status:sample==='denied'?403:404};
+    return {ok:true,json:async()=>sample==='none'?null:sample==='stale'?{...saved,continuity_revision:4}:saved};
+   }
+   if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1')){
+    previousPathReads++;return {ok:true,json:async()=>diagnostic};
+   }
+   return f.fetchImpl(address,options);
+  }});
+  const observed=await candidate.readDirection({ownerId:owner,shiftId:shift});
+  assert.equal(observed.release_activated,false);
+  if(sample==='saved'){
+   assert.equal(observed.builder_failure_triage_v1,true);
+   assert.equal(observed.builder_failure_receipt_sha256,saved.builder_failure_receipt_sha256);
+   assert.equal(previousPathReads,0);
+  }else if(sample==='stale'||sample==='denied'){
+   assert.equal(observed.status,sample==='stale'?'GOVERNED_RELEASE_SAVED_FAILURE_SCOPE_UNVERIFIED':'GOVERNED_RELEASE_SAVED_FAILURE_READ_UNAVAILABLE');
+   assert.equal(previousPathReads,0);
+  }else{
+   assert.equal(observed.diagnostic_only,true);
+   assert.equal(observed.builder_failure_triage_v1,undefined);
+   assert.equal(previousPathReads,1);
+  }
+ }
  for(const mode of ['transient','persistent','denied','mismatch']){
   let diagnosticReads=0;const routes=[];
   const adapter=create({env:diagnosticScope,db,inspectionOnly:true,fetchImpl:async(address,options)=>{
