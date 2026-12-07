@@ -182,7 +182,7 @@ UPDATE reality_internal.governed_worker_release_approvals_v1 SET
  claimed_at=pg_postmaster_start_time()-interval '7 minutes',
  expires_at=pg_postmaster_start_time()-interval '6 minutes',
  runtime_scope=runtime_scope||jsonb_build_object(
-  'source_ref','https://github.com/example/another-original/issues/920',
+  'source_ref','https://github.com/example/another-original/pull/920',
   'original_work_id','work:'||repeat('e',32),'continuity_head_sha256',h('a'),
   'continuity_root_id',fid(242),'continuity_revision',37),
  activation_dispatch=activation_dispatch||jsonb_build_object(
