@@ -243,6 +243,9 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
     {qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
    ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:direction.diagnostic_incident_id,
     diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_run_id:discoverCI?null:diagnosticId}:{}),
+   ...(direction.builder_failure_triage_v1===true?{
+    builder_failure_triage_v1:true,builder_failure_incident_id:direction.builder_failure_incident_id,
+    builder_failure_receipt_sha256:direction.builder_failure_receipt_sha256}:{}),
    release_ref:branch,release_sha:sha,lifecycle_run_id:discoverCI?null:ciId,gateway_run_id:discoverCI?null:gatewayId};
   try{
    const r=await fetchImpl(db.url.replace(/\/$/,'')+'/functions/v1/reality-signed-maintenance-repair-source-broker-v1',{
