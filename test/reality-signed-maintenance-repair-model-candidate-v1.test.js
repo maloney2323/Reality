@@ -4,6 +4,8 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {generateOneSignedMaintenanceRepairCandidate,generateOneSignedMaintenanceFrozenTestDraft,classifySignedModelProviderFailure} from
  '../src/reality-signed-maintenance-repair-model-candidate-v1.js';
+import {selectClaimedEvidenceCapability,hasVerifiedEvidenceCapabilityOutcome} from
+ '../src/reality-evidence-driven-capability-router-v1.js';
 const shift='ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce';
 const owner='85eeae0b-2988-43c4-b20c-590fb51da70d';
 const run='aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -659,4 +661,42 @@ test('governed failure trigger claims the exact receipt and never responds to a 
   status:'EXACT_BUILDER_FAILURE_UNVERIFIED',execution_authorized:false
  })});
  assert.equal(unavailable.next_action,'VERIFY_EXACT_BUILDER_FAILURE_RECEIPT_NO_REPLAY');
+});
+
+test('saved builder triage uses the signed evidence rather than a particular original job',()=>{
+ const make=(fixture,digit,providerRef)=>{
+  const uid=n=>`${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${String(n).padStart(12,'0')}`;
+  const delivery={kind:'DIAGNOSTIC',owner_id:uid(1),shift_id:uid(2),event_id:uid(3),release_sha:fixture.repeat(40)};
+  const workerRunId=uid(4);
+  const receipt={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',worker_run_id:workerRunId,
+   event_id:delivery.event_id,shift_id:delivery.shift_id,owner_id:delivery.owner_id,builder_failure_triage_only:true,
+   production_changed:false,original_job_completed:false,execution_authorized:false,
+   builder_failure_triage_scope:{schema:'reality-saved-signed-builder-failure-for-triage-v1',
+    owner_id:delivery.owner_id,shift_id:delivery.shift_id,event_id:delivery.event_id,
+    failed_worker_run_id:uid(5),triage_worker_run_id:workerRunId,triage_worker_release_sha:delivery.release_sha,
+    original_work_id:'work:'+fixture.repeat(32),source_ref:providerRef,
+    maintenance_id:uid(6),builder_incident_id:uid(7),failure_receipt_sha256:'sha256:'+fixture.repeat(64),
+    read_only:true,investigation_only:true,source_read_authorized:false,execution_authorized:false,
+    replay_authorized:false,installation_authorized:false,production_changed:false,original_job_completed:false}};
+  return {delivery,receipt,workerRunId};
+ };
+ const first=make('a','1','https://github.com/example/acme/pull/17');
+ const second=make('b','2','https://github.com/example/other/issues/920');
+ const key='TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY';
+ for(const x of [first,second]){
+  assert.equal(selectClaimedEvidenceCapability(x)?.key,key);
+  assert.equal(hasVerifiedEvidenceCapabilityOutcome(key,'SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_RECORDED'),true);
+  assert.equal(hasVerifiedEvidenceCapabilityOutcome(key,'SIGNED_EXACT_BUILDER_SOURCE_READBACK_VERIFIED'),false);
+  assert.throws(()=>selectClaimedEvidenceCapability({...x,receipt:{...x.receipt,diagnostic_only:true}}),/CONFLICTING_EVIDENCE_LANES/);
+  for(const change of [
+   {replay_authorized:true},{source_read_authorized:true},{failure_receipt_sha256:'not-a-hash'},
+   {failed_worker_run_id:x.workerRunId},{triage_worker_release_sha:'f'.repeat(40)}
+  ]){
+   const receipt={...x.receipt,builder_failure_triage_scope:{...x.receipt.builder_failure_triage_scope,...change}};
+   assert.throws(()=>selectClaimedEvidenceCapability({...x,receipt}),/BUILDER_FAILURE_TRIAGE_RUNTIME_FENCE_REJECTED/);
+  }
+ }
+ assert.throws(()=>selectClaimedEvidenceCapability({...first,receipt:{
+  ...first.receipt,builder_failure_triage_scope:second.receipt.builder_failure_triage_scope
+ }}),/BUILDER_FAILURE_TRIAGE_RUNTIME_FENCE_REJECTED/);
 });
