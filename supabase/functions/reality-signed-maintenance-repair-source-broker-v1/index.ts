@@ -631,14 +631,19 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
    jobs.length===1&&jobs[0].independent_source_proof_verified===true&&hs.length===1;
   if(!common)return false;
   if(triage){
-   const saved=await rpc(c,'reality_read_saved_builder_triage_release_evidence_v1',{
-    p_shift_id:b.shift_id,p_incident_id:b.builder_failure_incident_id,p_receipt_sha256:b.builder_failure_receipt_sha256
-   });
-   if(saved?.owner_id!==b.owner_id||saved?.shift_id!==b.shift_id||saved?.original_work_id!==b.original_work_id||
-    saved?.source_ref!==b.source_ref||saved?.builder_incident_id!==b.builder_failure_incident_id||
-    saved?.failure_receipt_sha256!==b.builder_failure_receipt_sha256||
-    saved?.prior_continuity_head_sha256!==b.continuity_head_sha256||saved?.prior_continuity_revision!==b.continuity_revision||
-    saved?.read_only!==true||saved?.replay_authorized!==false||saved?.execution_authorized!==false)return false;
+   const saved=await rpc(c,'reality_read_current_saved_builder_triage_release_evidence_v1',{p_shift_id:b.shift_id});
+   return p.execution_authorized===false&&p.installation_authorized===false&&p.production_changed===false&&
+    g.read_only===true&&g.execution_authorized===false&&g.production_changed===false&&
+    jobs[0].source_phase==='BLOCKED'&&hs[0].source_proof_verified===true&&
+    saved?.status==='CURRENT_SAVED_BUILDER_TRIAGE_RELEASE_EVIDENCE_VERIFIED'&&
+    saved.owner_id===b.owner_id&&saved.shift_id===b.shift_id&&saved.original_work_id===b.original_work_id&&
+    saved.source_ref===b.source_ref&&saved.builder_failure_incident_id===b.builder_failure_incident_id&&
+    saved.builder_failure_receipt_sha256===b.builder_failure_receipt_sha256&&
+    saved.diagnostic_incident_id===b.diagnostic_incident_id&&saved.diagnostic_evidence_sha256===b.diagnostic_evidence_sha256&&
+    saved.continuity_root_id===b.continuity_root_id&&saved.continuity_head_sha256===b.continuity_head_sha256&&
+    saved.continuity_revision===b.continuity_revision&&saved.plan_fingerprint===b.plan_fingerprint&&
+    saved.qualifier_receipt_sha256===b.qualifier_receipt_sha256&&
+    saved.read_only===true&&saved.replay_authorized===false&&saved.execution_authorized===false;
   }
   if(diagnostic){
    const d=await rpc(c,'reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:b.shift_id});
