@@ -734,12 +734,18 @@ BEGIN
   'release_preparation',jsonb_build_object('status','SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',
    'request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,'owner_id',a.owner_id,'shift_id',a.shift_id,
    'release_sha',a.release_sha,'owner_approval_granted',false,'release_changed',false,'original_job_completed',false));
- INSERT INTO net._http_response VALUES(net_id,200,false,null,clock_timestamp(),body::text);
+ -- Model pg_net's live transaction-start timestamp, which can
+ -- precede authentication, provider observation, and prepared_at.
+ INSERT INTO net._http_response VALUES(net_id,200,false,null,(marker->>'queued_at')::timestamptz,body::text);
  receipt:=reality_internal.read_benchmark_present_worker_observation_v1(a.request_id,historical.request_id);
  IF NOT coalesce(receipt @> jsonb_build_object('status','PRESENT_WORKER_EVIDENCE_VERIFIED_NO_ACTIVATION',
   'old_outcome','UNKNOWN','old_write_window_expired',true,'activation_authorized',false,'execution_authorized',false,'replay_authorized',false),false)
  OR receipt->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to((receipt-'receipt_sha256'::text)::text,'UTF8')),'hex')
  THEN RAISE EXCEPTION 'SIGNED_PREPARATION_RETURN_NOT_VERIFIED %',receipt;END IF;
+ UPDATE net._http_response SET created=(marker->>'queued_at')::timestamptz-interval '1 second' WHERE id=net_id;
+ IF reality_internal.read_benchmark_present_worker_observation_v1(a.request_id,historical.request_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNRELATED_RESPONSE_OUTSIDE_EXACT_QUEUE_WINDOW_VERIFIED';END IF;
+ UPDATE net._http_response SET created=(marker->>'queued_at')::timestamptz WHERE id=net_id;
  UPDATE net._http_response SET content=jsonb_set(body,'{current_worker_observation,observed_deployment_id}','"dpl_wrong123456"'::jsonb)::text WHERE id=net_id;
  IF reality_internal.read_benchmark_present_worker_observation_v1(a.request_id,historical.request_id) IS NOT NULL
  OR reality_internal.notify_qualified_benchmark_activation_v1(a.request_id)->>'state' IS DISTINCT FROM 'EARLIER_ACTIVATION_DELIVERY_RECONCILIATION_REQUIRED'
