@@ -665,3 +665,57 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path='' AS $saved_builder_failure_t
 $saved_builder_failure_triage$;
 REVOKE ALL ON FUNCTION reality_internal.read_saved_signed_builder_failure_for_triage_v1(uuid,uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
+
+-- Restricted broker scope. A historical failure alone cannot open provider
+-- access: require a new, observed, signed triage wake and a currently held lease.
+CREATE OR REPLACE FUNCTION public.reality_read_signed_builder_source_triage_scope_v1(
+ p_event_id uuid,p_worker_run_id uuid,p_failure_receipt_sha256 text)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $source_triage_scope$
+DECLARE ev record; d jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RETURN NULL;END IF;
+ SELECT e.*,i.incident_id AS builder_incident_id INTO ev
+ FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=p_worker_run_id
+  AND wake.release_claim_id=e.release_continuation_claim_id AND wake.owner_id=e.owner_id AND wake.shift_id=e.shift_id
+  AND wake.operating_lane='NORMAL_SIGNED_SHIFT' AND wake.release_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+  AND e.signal_next_action=ANY(wake.registered_capabilities)
+ JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=wake.release_claim_id AND a.release_sha=wake.running_release_sha
+  AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id AND a.release_ref=wake.running_release_ref
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=wake.worker_lease_id
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=p_worker_run_id
+  AND r.status='STARTED' AND r.finished_at IS NULL AND r.started_at>=l.claimed_at
+  AND r.started_at>pg_catalog.clock_timestamp()-interval '3 minutes'
+ JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.shift_id=e.shift_id AND i.owner_id=e.owner_id
+  AND i.incident_id::text=a.runtime_scope->>'builder_failure_incident_id'
+ WHERE e.event_id=p_event_id AND e.governed_wake_worker_run_id=p_worker_run_id
+  AND e.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
+  AND e.signal_next_action='TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY'
+  AND e.state='SHADOW_PENDING' AND e.source_receipt_sha256=p_failure_receipt_sha256
+  AND e.governed_wake_request_id IS NOT NULL AND e.governed_wake_nonce IS NOT NULL
+  AND i.source_evidence->>'failure_reason'='SIGNED_MAINTENANCE_MODEL_SIGNED_SOURCE_BROKER_UNVERIFIED'
+  AND a.state='CLAIMED_ONCE' AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+  AND a.independent_ci_run_id IS NOT NULL AND a.independent_isolation_proof_sha256~'^sha256:[a-f0-9]{64}$'
+  AND a.provider_alias_observed_at>=a.claimed_at AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+  AND a.runtime_scope @> pg_catalog.jsonb_build_object(
+   'diagnostic_only',true,'builder_failure_triage_v1',true,'builder_failure_receipt_sha256',p_failure_receipt_sha256,
+   'original_work_id',e.original_work_id,'source_ref',e.source_ref,'continuity_head_sha256',e.continuity_head_sha256,
+   'continuity_revision',e.continuity_revision,'runtime_database_project_ref','hvkfreoagbrphwghjajw',
+   'production_changed',false,'child_execution_enabled',false,'parent_delivery_enabled',false)
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>a.provider_alias_observed_at);
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ d:=reality_internal.read_saved_signed_builder_failure_for_triage_v1(ev.shift_id,ev.builder_incident_id,p_failure_receipt_sha256);
+ IF NOT coalesce(d @> pg_catalog.jsonb_build_object('owner_id',ev.owner_id,'shift_id',ev.shift_id,
+  'original_work_id',ev.original_work_id,'source_ref',ev.source_ref,
+  'prior_continuity_head_sha256',ev.continuity_head_sha256,'prior_continuity_revision',ev.continuity_revision,
+  'failure_receipt_sha256',p_failure_receipt_sha256,'authority_receipt_sha256',ev.previous_receipt_sha256),false)
+  OR d->>'failed_worker_run_id'=p_worker_run_id::text THEN RETURN NULL;END IF;
+ RETURN d||pg_catalog.jsonb_build_object('status','SIGNED_EXACT_BUILDER_SOURCE_TRIAGE_SCOPE_VERIFIED',
+  'event_id',p_event_id,'triage_worker_run_id',p_worker_run_id,'source_read_authorized',true);
+END $source_triage_scope$;
+REVOKE ALL ON FUNCTION public.reality_read_signed_builder_source_triage_scope_v1(uuid,uuid,text)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_signed_builder_source_triage_scope_v1(uuid,uuid,text)
+ TO service_role;
