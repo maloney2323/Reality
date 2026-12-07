@@ -219,6 +219,60 @@ BEGIN
  END LOOP;
  RETURN public.reality_claim_next_shift_continuity_investigation_v1(p_shift_id);
 END $fn$;
+-- Recovery reads a spent build receipt; it must not re-use the
+-- builder's READY/CLAIMED gate or reset the attempt to make that gate pass.
+CREATE OR REPLACE FUNCTION reality_internal.read_exact_signed_builder_failure_authority_v1(
+ p_shift_id uuid,p_maintenance_id uuid,p_worker_run_id uuid,p_failure_receipt_sha256 text)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $builder_failure_authority$
+DECLARE v jsonb;
+BEGIN
+ IF current_user<>'service_role' OR coalesce(p_failure_receipt_sha256,'')!~'^sha256:[a-f0-9]{64}$' THEN RETURN NULL;END IF;
+ SELECT m.frozen_test_build->'scope' INTO v
+ FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+ JOIN reality_internal.governed_employee_shifts_v1 s ON s.shift_id=m.claimed_shift_id AND s.owner_id=m.owner_id
+ JOIN reality_internal.governed_employee_completion_warrants_v1 w ON w.shift_id=s.shift_id AND w.owner_id=s.owner_id AND w.plan_fingerprint=s.plan_fingerprint
+ JOIN reality_internal.final_loop_resume_events_v1 ev ON ev.shift_id=s.shift_id AND ev.owner_id=s.owner_id
+  AND ev.governed_wake_worker_run_id=p_worker_run_id AND ev.state='SHADOW_PENDING'
+  AND ev.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
+  AND ev.signal_next_action='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'
+  AND ev.source_ref=m.source_ref AND ev.original_work_id=m.original_customer_work_id
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=p_worker_run_id
+  AND wake.owner_id=m.owner_id AND wake.shift_id=s.shift_id AND wake.release_claim_id=ev.release_continuation_claim_id
+  AND wake.operating_lane='NORMAL_SIGNED_SHIFT'
+  AND 'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'=ANY(wake.registered_capabilities)
+ JOIN reality_internal.governed_worker_release_approvals_v1 rel ON rel.claim_id=wake.release_claim_id
+  AND rel.owner_id=wake.owner_id AND rel.shift_id=wake.shift_id AND rel.release_sha=wake.running_release_sha
+  AND rel.state='CLAIMED_ONCE' AND rel.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+  AND rel.provider_alias_observed_at>=rel.claimed_at AND rel.provider_alias_observed_deployment_id=rel.runtime_scope->>'target_deployment_id'
+  AND rel.runtime_scope @> pg_catalog.jsonb_build_object('diagnostic_only',true,'diagnostic_test_preparation_v1',true,
+   'original_work_id',ev.original_work_id,'source_ref',ev.source_ref,'continuity_head_sha256',ev.continuity_head_sha256,
+   'continuity_revision',ev.continuity_revision,'production_changed',false,'child_execution_enabled',false,'parent_delivery_enabled',false)
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=wake.worker_lease_id
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=wake.worker_run_id AND r.status='STARTED'
+  AND r.finished_at IS NULL AND r.started_at>=l.claimed_at AND r.started_at>pg_catalog.clock_timestamp()-interval '3 minutes'
+ WHERE m.incident_id=p_maintenance_id AND m.claimed_shift_id=p_shift_id AND m.origin_shift_id=p_shift_id
+  AND m.recovery_state='FAILED_PENDING_TRIAGE' AND m.original_job_completed=false AND m.production_changed=false
+  AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL AND s.planned_end_at>pg_catalog.clock_timestamp()
+  AND w.state='ACTIVE' AND w.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+  AND m.frozen_test_build->>'worker_run_id'=p_worker_run_id::text
+  AND m.frozen_test_build->>'state' IN ('PROVIDER_UNVERIFIED','INSUFFICIENT_EVIDENCE')
+  AND m.frozen_test_build->>'receipt_sha256'=p_failure_receipt_sha256
+  AND p_failure_receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.jsonb_build_object(
+   'scope',m.frozen_test_build->'scope','request_id',m.frozen_test_build->>'request_id','candidate',m.frozen_test_build->'candidate')::text,'UTF8')),'hex')
+  AND m.frozen_test_build->'scope' @> pg_catalog.jsonb_build_object('authority_basis','SIGNED_EXISTING_WARRANT',
+   'authority_receipt_sha256',w.benchmark_activation_delegation_history#>>'{-1,grant_receipt_sha256}',
+   'maintenance_id',m.incident_id,'shift_id',s.shift_id,'owner_id',s.owner_id,'source_ref',m.source_ref,
+   'existing_original_work_id',ev.original_work_id,'release_sha',rel.release_sha,'diagnostic_event_id',ev.event_id)
+  AND w.benchmark_activation_delegation_history#>>'{-1,state}'='ACTIVE'
+  AND (w.benchmark_activation_delegation_history#>>'{-1,expires_at}')::timestamptz>pg_catalog.clock_timestamp()
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=rel.scheduled_alias AND newer.provider_alias_observed_at>rel.provider_alias_observed_at);
+ RETURN v;
+END $builder_failure_authority$;
+REVOKE ALL ON FUNCTION reality_internal.read_exact_signed_builder_failure_authority_v1(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_exact_signed_builder_failure_authority_v1(uuid,uuid,uuid,text) TO service_role;
+
 -- The worker that just recorded a failed build may claim only the
 -- recovery incident bound to that exact attempt, never the next unrelated
 -- incident in the owner queue. The original attempt remains immutable.
@@ -238,7 +292,7 @@ BEGIN
   AND build_attempt_receipts->-1=frozen_test_build
  FOR UPDATE SKIP LOCKED;
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_BUILDER_FAILURE_UNVERIFIED','execution_authorized',false);END IF;
- v:=reality_internal.signed_frozen_test_build_scope_v1(p_shift_id,m.incident_id,p_worker_run_id,m.frozen_test_build->'scope'->>'release_sha');
+ v:=reality_internal.read_exact_signed_builder_failure_authority_v1(p_shift_id,m.incident_id,p_worker_run_id,p_failure_receipt_sha256);
  IF v IS NULL OR v->>'authority_receipt_sha256' IS DISTINCT FROM m.frozen_test_build->'scope'->>'authority_receipt_sha256'
  THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_BUILDER_FAILURE_UNVERIFIED','execution_authorized',false);END IF;
  SELECT x.* INTO i FROM reality_internal.owner_shift_continuity_incidents_v1 x
@@ -278,6 +332,7 @@ BEGIN
  AND frozen_test_build->>'receipt_sha256'=i.source_evidence->>'failure_receipt_sha256' FOR UPDATE;
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','BUILDER_RECOVERY_SOURCE_CHANGED');END IF;
  v:=reality_internal.signed_frozen_test_build_scope_v1(p_shift_id,m.incident_id,p_worker_run_id,m.frozen_test_build->'scope'->>'release_sha');
+ IF v IS NULL THEN v:=reality_internal.read_exact_signed_builder_failure_authority_v1(p_shift_id,m.incident_id,p_worker_run_id,i.source_evidence->>'failure_receipt_sha256');END IF;
  IF v IS NULL OR v->>'authority_receipt_sha256' IS DISTINCT FROM i.source_evidence->>'authority_receipt_sha256' THEN RETURN pg_catalog.jsonb_build_object('status','BUILDER_RECOVERY_AUTHORITY_UNVERIFIED');END IF;
  PERFORM 1 FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE incident_id=p_incident_id AND phase='INVESTIGATION_CLAIMED' AND investigation_lease_id=p_lease_id FOR UPDATE;
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','BUILDER_RECOVERY_LEASE_UNVERIFIED');END IF;
