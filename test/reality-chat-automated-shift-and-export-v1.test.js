@@ -32,7 +32,7 @@ test('Chat prepares an exact source-bound draft without model-generated work aut
 });
 test('Only explicit click approves the current fingerprint; edits revoke that approval path',()=>{
  assert.match(main,/approve\.addEventListener\('click'/);
- assert.match(main,/action:'AUTHORIZE_EXACT_EMPLOYEE_SHIFT'/);
+ assert.match(main,/action:backlogReview\?'AUTHORIZE_EXACT_BACKLOG_SOURCE_REVIEW_SHIFT':'AUTHORIZE_EXACT_EMPLOYEE_SHIFT'/);
  assert.match(main,/expected_fingerprint:p\.expected_fingerprint/);
  assert.match(main,/completion_bound:true,requested_hours:p\.shift_duration_hours/);
  assert.match(main,/editing=true/);
