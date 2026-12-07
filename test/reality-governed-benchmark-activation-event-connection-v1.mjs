@@ -1099,7 +1099,7 @@ DECLARE n int; base int; o uuid; s uuid; oldrun uuid; oldev uuid; oldclaim uuid;
  m uuid; incident uuid; orig text; src text; head text; grant_digest text; failure text;
  scope jsonb; attempt jsonb; candidate jsonb; evidence jsonb; route jsonb; event_a uuid; event_b uuid;
  signedrun uuid; lease uuid; nonce uuid; incoming jsonb; permit jsonb; written jsonb; inquiry jsonb;
- prep_grant jsonb; demand jsonb; auth jsonb; req bigint; wire jsonb;
+ prep_grant jsonb; demand jsonb; auth jsonb; req bigint; fresh_req bigint; wire jsonb;
  alias text:='reality-signed-worker-maloney2323-5310s-projects.vercel.app';
 BEGIN
  FOR n IN 1..2 LOOP
@@ -1205,9 +1205,11 @@ BEGIN
   IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(base+8)) IS NOT NULL
    THEN RAISE EXCEPTION 'UNRELATED_SAVED_FAILURE_PREPARATION_REPLAYED case %',n;END IF;
   UPDATE net._http_response SET content='{"status":"GOVERNED_RELEASE_INDEPENDENT_QUALIFICATION_BLOCKED","qualification_status":"EXISTING_GOVERNED_BROKER_READBACK_BLOCKED","release_switch_attempted":false,"owner_approval_granted_by_controller":false,"original_job_completed":false,"production_changed":false,"new_shift_started":false}' WHERE id=req;
-  IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(base+8)) IS NULL
-   OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(base+8)) IS NOT NULL
-   OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 z
+  fresh_req:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(base+8));
+  IF fresh_req IS NULL THEN RAISE EXCEPTION 'FRESH_PREPARATION_NOT_QUEUED case %',n;END IF;
+  IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(base+8)) IS NOT NULL
+   THEN RAISE EXCEPTION 'MORE_THAN_ONE_FRESH_PREPARATION case %',n;END IF;
+  IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 z
     WHERE z.claim_id=oldclaim AND z.activation_dispatch#>>'{saved_builder_triage_preparation_history,0,return_observation,status}'=
      'EXACT_SAVED_BUILDER_PREPARATION_REJECTED_BEFORE_RELEASE_SWITCH'
     AND z.activation_dispatch#>>'{saved_builder_triage_preparation_history,0,network_request_id}'=req::text)
