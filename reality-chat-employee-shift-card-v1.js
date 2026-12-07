@@ -2,14 +2,15 @@
    fingerprinted employee shift. GET is read-only; no model message or
    generated plan starts work. Edited suggestions cannot silently change
    the immutable warrant; only an exact server-verified plan is approvable. */
-(() => {
+function mountRealityShiftCard(){
  'use strict';
- if(!/^\/chat\/?$/.test(location.pathname))return;
+ const standalone=/^\/work\/?$/.test(location.pathname);
+ if(!standalone&&!/^\/chat\/?$/.test(location.pathname))return;
  const panel=document.getElementById('realityChatConversation');
- const workPanel=document.getElementById('realityChatShiftHome');
+ const workPanel=document.getElementById(standalone?'realityWorkShiftHome':'realityChatShiftHome');
  const transcript=document.getElementById('privateTranscript');
  const prompt=document.getElementById('privatePrompt');
- if(!panel||!workPanel||!transcript||!prompt)return;
+ if(!workPanel||document.getElementById('realityCreateShift')||(!standalone&&(!panel||!transcript||!prompt)))return;
  const block=document.createElement('section');
  block.className='reality-chat-employee-shift-card';
  block.id='realityCreateShift';
@@ -36,8 +37,9 @@
  block.append(title,info,detail,work,scheduling,actions);
  // One card and one authorization handler, shared by Work and the Chat deep link.
  const composer=document.getElementById('realityChatComposer');
- if(!composer||composer.parentNode!==panel)return;
+ if(!standalone&&(!composer||composer.parentNode!==panel))return;
  close.hidden=true;
+ block.hidden=standalone;
  workPanel.append(block);
  let inWork=true;
  function showPlan(){
@@ -52,9 +54,17 @@
   }
   void load();
  }
- window.addEventListener('reality:chat-work-opened',openWork);
+ if(standalone){
+  window.addEventListener('reality:work-plan-shift',event=>{
+   if(processing)return;
+   allEmployees=event.detail?.mode==='employees';
+   block.hidden=false;
+   block.scrollIntoView({block:'nearest'});
+   void load();
+  });
+ }else window.addEventListener('reality:chat-work-opened',openWork);
  window.addEventListener('reality:open-shift-plan',event=>{
-  if(processing)return;
+  if(standalone||processing)return;
   const p=event?.detail;
   requestedHours=Number.isSafeInteger(p?.duration_hours)&&p.duration_hours>=1&&p.duration_hours<=12?p.duration_hours:8;
   allEmployees=p?.all_employees===true;
@@ -63,7 +73,7 @@
   approve.textContent='Authorize & start shift';
   showPlan();void load();
  });
- new MutationObserver(()=>{if(!inWork&&!block.hidden&&block.parentNode!==transcript)transcript.append(block);}).observe(transcript,{childList:true});
+ if(!standalone)new MutationObserver(()=>{if(!inWork&&!block.hidden&&block.parentNode!==transcript)transcript.append(block);}).observe(transcript,{childList:true});
  const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
  const SHA=/^sha256:[a-f0-9]{64}$/;
  const URL=/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull|actions\/runs)\/[1-9]\d*$/;
@@ -131,7 +141,7 @@
      data.production_changed!==false||!Array.isArray(roles)||roles.length!==8||
      new Set(roles.map(r=>r.display_name)).size!==8)
    throw Error('All-employee roster readback unverified');
-  work.append(x('h4','All eight employees — source-backed planning preview'));
+  work.append(x('h4',standalone?'Work to review by employee':'All eight employees — source-backed planning preview'));
   const list=x('ul');
   const seen=new Set();
   for(const role of roles){
@@ -150,7 +160,7 @@
    list.append(li);
   }
   work.append(list);
-  work.append(x('p','The existing executable shift contract does not yet bind all eight roles to one approval. No full-team start is offered until those assignments are in the exact signed scope.'));
+  work.append(x('p',standalone?'These are candidate assignments, not shifts ready to start. Reality can only authorize one verified shift at a time from Work.':'The existing executable shift contract does not yet bind all eight roles to one approval. No full-team start is offered until those assignments are in the exact signed scope.'));
  }
  async function load(){
   if(processing)return;
@@ -172,12 +182,19 @@
    }
    const current=await readShift();
    if(current.existing){showExisting(current.existing,current.data.governed_auto_trigger);if(allEmployees)await appendAllRoleProposals();return;}
+   if(standalone&&allEmployees){
+    title.textContent='Plan by employee';
+    info.textContent='Checking candidate assignments…';
+    await appendAllRoleProposals();
+    info.textContent='Review which employees could take the work. No shifts have been created.';
+    return;
+   }
    info.textContent='Checking for work Reality can propose…';
    const {data,existing}=await readShift('?hours='+requestedHours);
    if(existing){showExisting(existing,data.governed_auto_trigger);if(allEmployees)await appendAllRoleProposals();return;}
    const p=data.requested_shift_draft;
    if(!validDraft(p))throw Error('Exact owner shift draft was not independently verified');
-   draft=p;editing=revisionRequested;edit.hidden=false;
+   draft=p;editing=revisionRequested;edit.hidden=standalone;
    reset.hidden=!revisionRequested;
    const count=p.combined_employee_work_orders.task_count;
    title.textContent=count?'Proposed shift':'No shift ready to authorize';
@@ -214,6 +231,9 @@
     'Sign in to Reality to check your shift.':
     'Reality couldn’t verify your shift. Nothing for you to authorize right now.';
    detail.textContent='Check shift status again later. This does not cancel or restart an existing shift.';
+   if(standalone&&reason==='SHIFT_SIGN_IN_REQUIRED'){
+    const signIn=x('a','Sign in to Reality');signIn.href='/chat';work.append(signIn);
+   }
   }finally{processing=false;prepare.disabled=false;}
  }
  prepare.addEventListener('click',()=>void load());
@@ -277,7 +297,7 @@
   }finally{processing=false;prepare.disabled=false;approve.disabled=false;}
  });
  function revealLinkedShift(){
-  if(location.hash!=='#realityCreateShift')return;
+  if(standalone||location.hash!=='#realityCreateShift')return;
   // A direct link opens the SAME Chat card; it never authorizes work.
   showPlan();block.scrollIntoView({block:'nearest'});
   // A deep link must not ask the shift API before Chat has restored its
@@ -296,6 +316,9 @@
  }
  window.addEventListener('hashchange',revealLinkedShift);
  revealLinkedShift();
- if(location.hash!=='#realityCreateShift'&&document.body?.dataset.realityChatPanel==='work'&&
+ if(!standalone&&location.hash!=='#realityCreateShift'&&document.body?.dataset.realityChatPanel==='work'&&
     !document.getElementById('realityChatPanelWork')?.hidden)openWork();
-})();
+}
+if(/^\/work\/?$/.test(location.pathname)&&!document.getElementById('realityWorkShiftHome')){
+ window.addEventListener('reality:work-shift-host-ready',mountRealityShiftCard,{once:true});
+}else mountRealityShiftCard();

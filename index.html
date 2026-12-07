@@ -2620,7 +2620,10 @@ const workCategories=[
  ['operations','Operations & workflow','Business processes'],['research','Research & opportunities','Work to evaluate'],
  ['automation','Automation & time returned','Repeatable work']
 ];
-let wcWork=[],wcCurrent='all',wcMode='tasks',wcPicked=new Set(),wcStatuses=new Map(),wcEpoch=0;
+const wcGroupedPage=/^\/work\/?$/.test(window.location.pathname);
+const wcPageSize=8;
+let wcVisibleLimit=wcPageSize;
+let wcWork=[],wcCurrent=wcGroupedPage?null:'all',wcMode='tasks',wcPicked=new Set(),wcStatuses=new Map(),wcEpoch=0;
 let wcUpgradeReviews=[]; // Owner-authenticated unfinished jobs, not discovered new defects.
 let wcMarketReviewFindings=[]; // Research is distinct from verified gaps.
 let wcGapFeed=[],wcGapHistory=[],wcGapFeedReady=false,wcGapFeedSerial=0;
@@ -5669,7 +5672,7 @@ function wcRender(){
   'Weaknesses Reality discovered, capabilities it could improve, and verified results. An issue or code change is not automatically proof of a weakness. Value and time saved remain unmeasured until evidence confirms them.':
   'Review scores are evidence-based triage, not measured business impact. Historical commits do not prove outstanding defects.';
  $('wcDiscovered').textContent=String(wcWork.length);
- $('wcCategories').innerHTML=workCategories.map(([id,label,desc])=>{
+ $('wcCategories').innerHTML=workCategories.filter(([id])=>!wcGroupedPage||id!=='all').map(([id,label,desc])=>{
   const n=id==='all'?wcWork.length:wcWork.filter(w=>wcClass(w)===id).length;
   const unavailable=wcNeedsSource(id)&&wcCoverage[wcNeedsSource(id)]==='not_connected';
   return '<button class="wc-category" type="button" data-wc-cat="'+id+
@@ -5684,8 +5687,27 @@ function wcRender(){
   '<button type="button" class="wc-category" data-archive-open="1"><strong>Past Jobs &amp; Receipts</strong><span class="wc-num">View</span>'+
   '<small>Completed jobs · Receipts · Historical records</small></button>';
  $('wcCategories').querySelectorAll('[data-wc-cat]').forEach(b=>b.onclick=()=>{
-  wcCurrent=b.dataset.wcCat;wcRender()
+  wcCurrent=wcGroupedPage&&wcCurrent===b.dataset.wcCat?null:b.dataset.wcCat;
+  wcVisibleLimit=wcPageSize;
+  const selected=b.dataset.wcCat;
+  wcRender();
+  if(wcGroupedPage){
+   if(wcCurrent){
+    const heading=$('wcSelectedTitle');
+    heading.tabIndex=-1;heading.focus({preventScroll:true});heading.scrollIntoView({block:'nearest'});
+   }else $('wcCategories').querySelector('[data-wc-cat="'+selected+'"]')?.focus({preventScroll:true});
+  }
  });
+ const sortLabel=$('wcSort').closest('label');
+ if(wcGroupedPage&&sortLabel)sortLabel.hidden=wcCurrent===null;
+ if(wcGroupedPage&&wcCurrent===null){
+  $('wcSelectedTitle').textContent='Choose a category';
+  $('wcSelectedCount').textContent='';
+  if(valueNote)valueNote.textContent='';
+  $('wcTaskList').textContent='Open a category to see what Reality found.';
+  wcPaintSummary();
+  return;
+ }
  const category=workCategories.find(x=>x[0]===wcCurrent);
  const shown=(wcCurrent==='all'?wcWork:wcWork.filter(w=>wcClass(w)===wcCurrent)).slice().sort((a,b)=>{
  const av=a.value_assessment||{},bv=b.value_assessment||{};
@@ -5728,7 +5750,7 @@ function wcRender(){
  $('wcTaskList').innerHTML=
   (wcCurrent==='upgrades'?wcGapEvidenceCards():'')+
   marketBrief+(wcCurrent==='upgrades'?wcUpgradeReviewHTML():'')+
-  (shown.length?shown.map((w,i)=>{
+  (shown.length?(wcGroupedPage?shown.slice(0,wcVisibleLimit):shown).map((w,i)=>{
   const time=wcTime(w),status=wcStatuses.get(wcKey(w));
   const assessment=w.value_assessment||{};
   const priority=String(assessment.triage_band||'NOT_ASSESSED').replace(/_/g,' ');
@@ -5791,6 +5813,20 @@ function wcRender(){
   if(c.checked)wcPicked.add(wcKey(w));else wcPicked.delete(wcKey(w));
   wcRender();
  });
+ if(wcGroupedPage&&shown.length>wcVisibleLimit){
+  const more=document.createElement('button');
+  more.type='button';more.className='simple-secondary';
+  more.textContent='Show '+Math.min(wcPageSize,shown.length-wcVisibleLimit)+' more in this category';
+  more.onclick=()=>{
+   const next=wcVisibleLimit;
+   wcVisibleLimit+=wcPageSize;
+   wcRender();
+   const firstNew=$('wcTaskList').querySelector('[data-wc-task="'+next+'"]');
+   if(firstNew)firstNew.focus();
+   else $('wcTaskList').querySelector('button:last-child')?.focus();
+  };
+  $('wcTaskList').append(more);
+ }
  $('wcTaskList').querySelectorAll('[data-wc-start]').forEach(b=>b.onclick=()=>{
   void wcAuthorizeAndStart(b.dataset.wcStart);
  });

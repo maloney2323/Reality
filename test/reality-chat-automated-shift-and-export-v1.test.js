@@ -51,7 +51,7 @@ test('Work and Chat share one shift control with optional scheduling',()=>{
  assert.match(main,/reality:open-shift-plan/);
  assert.match(main,/transcript\.append\(block\)/);
  assert.match(main,/workPanel\.append\(block\)/);
- assert.match(main,/const workPanel=document\.getElementById\('realityChatShiftHome'\)/);
+ assert.match(main,/const workPanel=document\.getElementById\(standalone\?'realityWorkShiftHome':'realityChatShiftHome'\)/);
  assert.match(main,/Authorize & start shift/);
  assert.match(main,/Schedule for later \(optional\)/);
  assert.match(main,/start_mode:startAt\.value\?'SCHEDULE':'START_NOW'/);

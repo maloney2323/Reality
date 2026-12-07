@@ -32,13 +32,14 @@ class Element {
  focus(){}
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function setup(...results){
- const ids=Object.fromEntries(['realityChatConversation','realityChatShiftHome','privateTranscript',
+function setup(...results){return mount('/chat',results);}
+function mount(pathname,results){
+ const ids=Object.fromEntries(['realityChatConversation','realityChatShiftHome','realityWorkShiftHome','privateTranscript',
   'privatePrompt','realityChatComposer'].map(id=>[id,new Element('div')]));
  ids.realityChatConversation.append(ids.realityChatComposer);
  const handlers={};const calls=[];
  runInNewContext(code,{
-  location:{pathname:'/chat',hash:''},AbortSignal,Event,
+  location:{pathname,hash:''},AbortSignal,Event,
   document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag)},
   window:{dispatchEvent:()=>{},addEventListener:(name,fn)=>{handlers[name]=fn;}},
   MutationObserver:class{observe(){}},
@@ -49,12 +50,12 @@ function setup(...results){
    return {ok:data.ok,json:async()=>data};
   }
  });
- const card=ids.realityChatShiftHome.children[0];
+ const card=ids[pathname==='/work'?'realityWorkShiftHome':'realityChatShiftHome'].children[0];
  const all=(e)=>[e,...e.children.flatMap(all)];
  const button=(label)=>all(card).find(n=>n.tag==='button'&&n.textContent===label);
  return {card,calls,button,title:()=>card.children[0].textContent,
   text:()=>all(card).map(n=>n.textContent).join(' '),
-  open:async()=>{handlers[enter]();await tick();}};
+  open:async(mode='shift')=>{if(pathname==='/work')handlers['reality:work-plan-shift']({detail:{mode}});else handlers[enter]();await tick();}};
 }
 test('opening Work loads a verified proposal but does not authorize it',async()=>{
  const u=setup(read(),read({requested_shift_draft:proposal()}));
@@ -128,4 +129,44 @@ test('discussing changes keeps the original authorization disabled when Work reo
  assert.match(u.text(),/hasn’t verified a plan with your edits/);
  assert.equal(u.button('Authorize & start shift').hidden,true);
  assert.equal(u.calls.filter(c=>c.method==='POST').length,0);
+});
+
+test('bottom-navigation Work creates a proposal only after the owner asks',async()=>{
+ const u=mount('/work',[read(),read({requested_shift_draft:proposal()})]);
+ assert.equal(u.card.hidden,true);
+ assert.equal(u.calls.length,0);
+ await u.open();
+ assert.equal(u.title(),'Proposed shift');
+ assert.equal(u.card.hidden,false);
+ assert.equal(u.button('Authorize & start shift').hidden,false);
+ assert.deepEqual(u.calls.map(c=>c.method),['GET','GET']);
+});
+test('bottom-navigation Work does not prepare or authorize a second shift',async()=>{
+ const u=mount('/work',[read({shifts:[{shift_id:shiftId,status:'AWAITING_EXACT_ORIGINAL_WORK'}]})]);
+ await u.open();
+ assert.equal(u.title(),'Your existing shift');
+ assert.equal(u.button('Authorize & start shift').hidden,true);
+ assert.equal(u.calls.length,1);
+});
+test('Plan by employee lists existing role candidates without offering multi-shift authorization',async()=>{
+ const u=mount('/work',[read(),{ok:true,owner_scope_verified:true,
+  worker_execution_authorized:false,production_changed:false,
+  proposed_employees:Array.from({length:8},(_,i)=>({display_name:'Employee '+i,role:'Review',
+   candidate_jobs:[{source_url:'https://github.com/maloney2323/Reality/issues/'+(i+1),
+    title:'Review backlog '+i,authorized_execution:false,independently_verified_done:false}]}))}]);
+ await u.open('employees');
+ assert.equal(u.title(),'Plan by employee');
+ assert.match(u.text(),/Review backlog 0/);
+ assert.match(u.text(),/No shifts have been created/);
+ assert.equal(u.button('Authorize & start shift').hidden,true);
+ assert.deepEqual(u.calls.map(c=>c.url),['/api/reality/personal-governed-employee-shift','/api/reality/personal-employee-roster']);
+});
+test('standalone Work lists categories before findings and offers shift planning below them',()=>{
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const shell=readFileSync(new URL('../reality-unified-shell-v1.js',import.meta.url),'utf8');
+ assert.match(html,/wcCurrent=wcGroupedPage\?null:'all'/);
+ assert.match(html,/wcGroupedPage\?shown\.slice\(0,wcVisibleLimit\)/);
+ assert.match(shell,/layout\.insertAdjacentElement\('afterend',planner\)/);
+ assert.match(shell,/\['Create my shift','shift'\],\['Plan by employee','employees'\]/);
+ assert.match(shell,/reality:work-shift-host-ready/);
 });
