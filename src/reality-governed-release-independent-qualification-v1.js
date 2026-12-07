@@ -166,7 +166,9 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const admissionName='Reality shared Continuity and independent verifier handoff acceptance';
  // The diagnostic path requires the exact independent cross-layer CI too.
  let diagnosticId=Number(env.REALITY_SIGNED_WORKER_RELEASE_DIAGNOSTIC_CI_RUN_ID);
- if(diagnostic&&(!canonical||cap!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||direction.next_qualified_action!==cap||
+ if(diagnostic&&(!canonical||cap!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
+  (direction.builder_failure_triage_v1===true?
+   direction.saved_builder_failure_read_only_verified!==true:direction.next_qualified_action!==cap)||
   !UUID.test(direction.diagnostic_incident_id||'')||!/^sha256:[a-f0-9]{64}$/.test(direction.diagnostic_evidence_sha256||'')||
   (direction.diagnostic_test_preparation_v1===true&&!/^sha256:[a-f0-9]{64}$/.test(direction.diagnostic_review_receipt_sha256||''))||
   (!discoverCI&&(!Number.isSafeInteger(diagnosticId)||diagnosticId<1||diagnosticId===ciId||diagnosticId===gatewayId))))
