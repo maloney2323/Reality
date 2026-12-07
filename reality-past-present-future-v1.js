@@ -316,8 +316,14 @@
     universe.verified_parent_count+
     ' independently verified parent outcome(s), '+
     universe.unfinished_obligation_count+
-    ' unfinished original/source obligation(s). '+
-    'Verified results inform the next decision; neither Universe nor Future authorizes execution.';
+    ' unfinished original/source obligation(s). ';
+   const applied=universe.verified_next_qualification_application_count;
+   if(Number.isSafeInteger(applied)&&applied>0&&applied<=universe.verified_parent_count){
+    executive.textContent+=applied+' verified outcome(s) used in the next qualification. ';
+   }else{
+    executive.textContent+='No use of a verified outcome in the next qualification has been proven here. ';
+   }
+   executive.textContent+='Neither Universe nor Future authorizes execution.';
   }
   // Governing Reality's own engineering uses the SAME original/Continuity
   // and the independently read service-only maintenance warrant; a model
