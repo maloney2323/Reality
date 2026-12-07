@@ -309,7 +309,7 @@ test('read-only direction inspection works before target release or switch permi
    if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>proof};
    if(route.endsWith('/reality_read_current_saved_builder_triage_release_evidence_v1')){
     if(sample==='old_database'||sample==='denied')return {ok:false,status:sample==='denied'?403:404};
-    return {ok:true,json:async()=>sample==='none'?null:sample==='stale'?{...saved,continuity_revision:4}:saved};
+    return {ok:true,json:async()=>sample==='none'?{status:'NO_CURRENT_SAVED_BUILDER_TRIAGE_FAILURE',owner_id:owner,shift_id:shift,read_only:true,execution_authorized:false}:sample==='stale'?{...saved,continuity_revision:4}:saved};
    }
    if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1')){
     previousPathReads++;return {ok:true,json:async()=>diagnostic};
