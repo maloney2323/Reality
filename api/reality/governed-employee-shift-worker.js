@@ -179,7 +179,7 @@ import {advanceExistingOwnerIncidentOriginal}
  from '../../src/reality-incident-existing-original-handoff-v1.js';
 import {advanceOneScheduledCapabilityInquiry}
  from '../../src/reality-standing-scheduled-capability-inquiry-v1.js';
-import {investigateOneSignedShiftContinuityIncident,classifySignedContinuityClaimTransportError}
+import {investigateOneSignedShiftContinuityIncident,classifySignedContinuityClaimTransportError,triggerExactSignedBuilderFailureRecovery}
  from '../../src/reality-shift-continuity-auto-investigation-v1.js';
 import {qualifyVerifiedInvestigationRemediation}
  from '../../src/reality-shift-investigation-remediation-v1.js';
@@ -532,8 +532,17 @@ export default async function handler(req,res){
       ['DRAFT','INSUFFICIENT_EVIDENCE','PROVIDER_UNVERIFIED'].includes(draft.draft_state)&&
       draft.independent_ci_verified===false&&draft.installation_authorized===false&&
       draft.original_job_completed===false&&draft.production_changed===false;
+     let builderRecovery=null;
+     if(verified&&['PROVIDER_UNVERIFIED','INSUFFICIENT_EVIDENCE'].includes(draft.draft_state)){
+      builderRecovery=await triggerExactSignedBuilderFailureRecovery({
+       db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,fetchImpl:fetch,
+       maintenanceId:draft.maintenance_id,failureReceiptSha256:draft.receipt_sha256
+      }).catch(()=>({status:'EXACT_BUILDER_FAILURE_TRIAGE_UNVERIFIED_NO_REPLAY',
+       execution_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false}));
+     }
      const status=verified?'DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN':'DIAGNOSTIC_TEST_PREPARATION_UNVERIFIED';
-     return {safeResult:status,body:{status,diagnostic_test_preparation_only:true,draft}};
+     return {safeResult:status,body:{status,diagnostic_test_preparation_only:true,draft,
+      ...(builderRecovery?{builder_recovery:builderRecovery}:{})}};
     }],
     ['REQUALIFY_EXISTING_CONTINUITY_SOURCE',async()=>{
      workerStage='EXACT_QUALIFIER_DIAGNOSTIC_INVESTIGATION';
