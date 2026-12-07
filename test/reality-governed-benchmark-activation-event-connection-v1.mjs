@@ -1255,6 +1255,7 @@ BEGIN
    OR (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 WHERE original_work_id=orig AND source_receipt_sha256=failure)<>1
    OR (SELECT build_attempt_receipts FROM reality_internal.owner_internal_maintenance_jobs_v1 WHERE incident_id=m)<>jsonb_build_array(attempt)
    THEN RAISE EXCEPTION 'SAVED_TRIAGE_REPLAY_OR_ATTEMPT_LEDGER_MUTATION case %',n;END IF;
+  UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=lease;
   DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id IN(oldclaim,newclaim);
  END LOOP;
 END $triage_fixture$;
