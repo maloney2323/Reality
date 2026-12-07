@@ -131,6 +131,25 @@ export function projectGuardedUniverseExperience({ownerId,feedback:f,guard:g,sou
   execution_authorized:false,capability_improvement_measured:false});
 }
 
+function verifiedReturnApplication({identity:i,guard,experience:e,anchor,chain}){
+ if(chain?.derived_delta_persisted!==true||!anchor||!Array.isArray(guard?.handoffs))return null;
+ const matches=guard.handoffs.filter(h=>h.original_work_id===e.original_work_id&&h.source_ref===e.source_ref&&
+  h.qualifier_digest_verified===true&&h.independent_original_outcome_verified===true&&h.universe_return_verified===true);
+ if(matches.length!==1)return null;
+ const h=matches[0],p=h.verified_learning_application;
+ if(p?.status!=='VERIFIED_UNIVERSE_RETURN_APPLIED_TO_NEXT_QUALIFICATION'||p.read_only!==true||
+  p.owner_id!==i.owner_id||p.shift_id!==i.shift_id||p.continuity_root_id!==i.continuity_root_id||
+  p.continuity_head_sha256!==i.continuity_head_sha256||p.continuity_revision!==i.revision||
+  p.original_work_id!==e.original_work_id||p.source_ref!==e.source_ref||
+  p.return_event_id!==anchor.return_event_id||p.source_outcome_event_id!==e.source_outcome_event_id||
+  p.parent_settlement_receipt_id!==e.parent_settlement_receipt_id||p.learning_delta_hash!==chain.learning_delta?.learning_delta_hash||
+  !HASH.test(p.qualification_receipt_sha256||'')||p.qualification_receipt_sha256!==h.qualifier_receipt_sha256||
+  p.next_action!=='RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY'||p.execution_authorized!==false||
+  p.policy_mutation_authorized!==false||p.capability_improvement_measured!==false)return null;
+ return Object.freeze({return_event_id:p.return_event_id,qualification_receipt_sha256:p.qualification_receipt_sha256,
+  learning_delta_hash:p.learning_delta_hash,next_action:p.next_action,execution_authorized:false});
+}
+
 export function projectFinalLoopUniverseFeedback({
  canonicalView,parentOutcomes,recoveryGuidance=null,
  sharedContinuityGuard=null
@@ -241,6 +260,8 @@ export function projectFinalLoopUniverseFeedback({
    const anchor=p.verified_experience_anchor??null;
    const chain=projectVerifiedSettlementLearning({experience:e,anchor,ownerId:i.owner_id,shiftId:i.shift_id,rootId:i.continuity_root_id});
    const anchored=chain.status==='LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT';
+   const applied=anchored?verifiedReturnApplication({identity:i,guard:sharedContinuityGuard,experience:e,anchor,chain}):null;
+   const projectedChain=applied?Object.freeze({...chain,next_qualification_application_verified:true}):chain;
    // Reinspect a durable observation, never mint a new current-time origin.
    // Legacy projections keep their settlement evidence but unknown time and
    // missing anchor cannot establish a Learning Chain delta.
@@ -263,8 +284,9 @@ export function projectFinalLoopUniverseFeedback({
     signal_cleaner_transformation_receipt_id:signal.transformation_receipt.receipt_id,
     signal_cleaner_claims_truth:false,
     signal_origin_status:anchored?'PERSISTED_RETURN_EVENT_REINSPECTED':'PERSISTED_RETURN_ANCHOR_UNAVAILABLE',
-    ...(anchored?{verified_experience_anchor:anchor,learning_chain_projection:chain}:{}),
-    learning_delta_persisted:anchored&&chain.derived_delta_persisted===true,next_qualification_application_verified:false}));
+    ...(anchored?{verified_experience_anchor:anchor,learning_chain_projection:projectedChain}:{}),
+    ...(applied?{verified_qualification_application:applied}:{}),
+    learning_delta_persisted:anchored&&chain.derived_delta_persisted===true,next_qualification_application_verified:applied!==null}));
   }
   seen.add(p.original_work_id);
   byWork.set(p.original_work_id,p);
@@ -355,6 +377,7 @@ export function projectFinalLoopUniverseFeedback({
   unfinished_obligation_count:pending.length,
   verified_outcomes:verified,unfinished_obligations:pending,
   recorded_verified_experience_count:experiences.length,
+  verified_next_qualification_application_count:experiences.filter(x=>x.next_qualification_application_verified===true).length,
   verified_experiences:Object.freeze(experiences),
   persistent_learning_improvement_verified:false,
   observations,
