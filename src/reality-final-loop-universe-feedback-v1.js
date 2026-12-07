@@ -107,6 +107,10 @@ export function projectGuardedUniverseExperience({ownerId,feedback:f,guard:g,sou
     h.independent_original_outcome_verified===true&&h.universe_return_verified===true&&h.execution_authorized===false).length!==1)continue;
   if(seen.has(x.source_outcome_event_id))return absent();
   seen.add(x.source_outcome_event_id);
+  // The executive must see the same verified return and next qualifier
+  // receipt, not a boolean supplied by an advisory projection.
+  const application=verifiedReturnApplication({identity:f,guard:g,experience:x,
+   anchor:x.verified_experience_anchor,chain:x.learning_chain_projection});
   rows.push(Object.freeze({source_ref:source,original_work_id:e.original_work_id,
    source_outcome_event_id:x.source_outcome_event_id,parent_settlement_receipt_id:x.parent_settlement_receipt_id,
    disposition:'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY',execution_authorized:false,
@@ -125,7 +129,10 @@ export function projectGuardedUniverseExperience({ownerId,feedback:f,guard:g,sou
      x.learning_chain_projection.learning_delta?.source_outcome_id===x.source_outcome_event_id&&
      x.learning_chain_projection.execution_authorized===false&&x.learning_chain_projection.policy_mutation_authorized===false&&
      typeof x.learning_chain_projection.derived_delta_persisted==='boolean'&&x.learning_chain_projection.capability_improvement_measured===false?
-      {learning_chain_projection:x.learning_chain_projection}:{})}));
+      {learning_chain_projection:Object.freeze({...x.learning_chain_projection,
+       next_qualification_application_verified:application!==null})}:{}),
+   ...(application?{verified_qualification_application:application}:{}),
+   next_qualification_application_verified:application!==null}));
  }
  return Object.freeze({status:'GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY',verified_experiences:Object.freeze(rows.slice(0,8)),
   execution_authorized:false,capability_improvement_measured:false});
