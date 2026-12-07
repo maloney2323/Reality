@@ -144,9 +144,24 @@
   const layout=center?.querySelector('.wc-layout');
   if(center&&categories&&layout){
    layout.style.gridTemplateColumns='minmax(0,1fr)';
+   const continuation=n('section','rx-shift-card');
+   continuation.id='realityWorkContinuation';
+   continuation.setAttribute('aria-label','Continue your shift');
+   continuation.append(n('h2','','Continue your shift'),
+    n('p','rx-route-lead','Checking for unfinished work on your existing shift…'));
+   center.prepend(continuation);
+   const unfinished=get('wcUnfinishedCenter');
+   if(unfinished){
+    const history=n('details','rx-shift-card');
+    history.append(n('summary','','See unfinished jobs'),unfinished);
+    continuation.insertAdjacentElement('afterend',history);
+   }
+   import('/reality-work-existing-shift-v1.js')
+    .then(({mountWorkContinuation})=>mountWorkContinuation(continuation))
+    .catch(()=>{continuation.lastElementChild.textContent='Shift status unavailable. No shift was restarted.';});
    const technical=n('details','rx-shift-card');
-   technical.append(n('summary','','Unfinished work, research and technical controls'));
-   for(const id of ['wcUnfinishedCenter','wcRepairQuickStart','wcCapabilityShelf']){
+   technical.append(n('summary','','Research and technical controls'));
+   for(const id of ['wcRepairQuickStart','wcCapabilityShelf']){
     const node=get(id);if(node)technical.append(node);
    }
    const diagnostic=center.querySelector('.wc-diagnostic');
