@@ -855,6 +855,61 @@ async function terminalTechnicalCi(c:{url:string,key:string,github:string},b:any
  }catch{return response(503,'TERMINAL_CI_BROKER_PROVIDER_READ_UNAVAILABLE',{failed_operation:operation,provider_http_status:httpStatus});}
 }
 
+async function readExactSignedWorkerRoot(c:ReturnType<typeof config>,tree:any,releaseSha:string){
+  const workerPath='api/reality/governed-employee-shift-worker.js';
+  const workerEntries=tree.tree.filter((x:any)=>x?.path===workerPath);
+  const root=workerEntries[0];
+  if(workerEntries.length!==1||root?.type!=='blob'||!SHA.test(root.sha||'')||
+     !Number.isSafeInteger(root.size)||root.size<1000)
+   fail('PINNED_SIGNED_WORKER_TREE_ENTRY_UNVERIFIED');
+  if(root.size>SIGNED_WORKER_ROOT_MAX_BYTES)
+   return {tooLarge:true as const,sourceBytes:root.size};
+  const worker=await github(c,'/contents/'+workerPath+'?ref='+releaseSha);
+  const workerBytes=decodePinnedSignedWorkerRoot(worker,root,workerPath);
+  if(await gitBlobSha(workerBytes)!==root.sha)
+   fail('SIGNED_WORKER_GIT_SOURCE_HASH_INVALID');
+
+  return {tooLarge:false as const,worker,workerBytes};
+}
+
+async function verifySavedBuilderSource(c:ReturnType<typeof config>,b:any){
+ if(!b||Array.isArray(b)||Object.keys(b).sort().join(',')!=='event_id,failure_receipt_sha256,mode,worker_run_id'||
+  !UUID.test(b.event_id||'')||!UUID.test(b.worker_run_id||'')||!HASH.test(b.failure_receipt_sha256||''))
+  return response(400,'SIGNED_SOURCE_TRIAGE_EXACT_REQUEST_REQUIRED');
+ const scope=()=>rpc(c,'reality_read_signed_builder_source_triage_scope_v1',{
+  p_event_id:b.event_id,p_worker_run_id:b.worker_run_id,p_failure_receipt_sha256:b.failure_receipt_sha256
+ });
+ const before=await scope();
+ if(before?.status!=='SIGNED_EXACT_BUILDER_SOURCE_TRIAGE_SCOPE_VERIFIED'||
+  before.event_id!==b.event_id||before.triage_worker_run_id!==b.worker_run_id||
+  before.failure_receipt_sha256!==b.failure_receipt_sha256||!SHA.test(before.failed_worker_release_sha||'')||
+  !UUID.test(before.shift_id||'')||!UUID.test(before.maintenance_id||'')||
+  before.read_only!==true||before.source_read_authorized!==true||before.replay_authorized!==false||
+  before.execution_authorized!==false||before.installation_authorized!==false||before.production_changed!==false)
+  return response(403,'SIGNED_SOURCE_TRIAGE_LIVE_SCOPE_REQUIRED');
+ const release=before.failed_worker_release_sha;
+ const commit=await github(c,'/git/commits/'+release);
+ if(commit.sha!==release||!SHA.test(commit.tree?.sha||''))fail('PINNED_GIT_COMMIT_DRIFT');
+ const tree=await github(c,'/git/trees/'+commit.tree.sha+'?recursive=1');
+ if(tree.sha!==commit.tree.sha||tree.truncated===true||!Array.isArray(tree.tree))fail('PINNED_SOURCE_TREE_DRIFT');
+ const check=await readExactSignedWorkerRoot(c,tree,release);
+ if(JSON.stringify(await scope())!==JSON.stringify(before))
+  return response(409,'SIGNED_SOURCE_TRIAGE_SCOPE_CHANGED_NO_REPLAY');
+ if(check.tooLarge)return response(413,'SIGNED_SOURCE_BROKER_WORKER_SOURCE_TOO_LARGE',{
+  source_bytes:check.sourceBytes,limit_bytes:SIGNED_WORKER_ROOT_MAX_BYTES,source_read_only:true
+ });
+ // Return evidence for this probe only. Do not return source bytes or grant
+ // permission to run CI, retry, install, or complete the original job.
+ return response(200,'SIGNED_EXACT_BUILDER_SOURCE_READBACK_VERIFIED',{
+  event_id:b.event_id,worker_run_id:b.worker_run_id,shift_id:before.shift_id,
+  maintenance_id:before.maintenance_id,failure_receipt_sha256:b.failure_receipt_sha256,
+  pinned_release_sha:release,source_tree_sha:tree.sha,worker_source_blob_sha:check.worker.sha,
+  source_bytes:check.workerBytes.length,observed_at:new Date().toISOString(),source_read_only:true,
+  replay_authorized:false,execution_authorized:false,installation_authorized:false,
+  production_changed:false,original_job_completed:false
+ });
+}
+
 Deno.serve(async req=>{
  try{
   if(req.method!=='POST')return response(405,'SIGNED_SOURCE_BROKER_POST_ONLY');
@@ -871,6 +926,7 @@ Deno.serve(async req=>{
   if(b?.mode==='release_ci')return await verifiedReleaseCi(c,b);
   if(b?.mode==='terminal_ci')return await terminalTechnicalCi(c,b);
   if(raw.length>620)return response(400,'SIGNED_SOURCE_BROKER_EXACT_BODY_REQUIRED');
+  if(b?.mode==='saved_builder_source_triage')return await verifySavedBuilderSource(c,b);
   if(b?.mode==='case_ci'){
    return await verifiedCaseCi(c,b);
   }
@@ -953,20 +1009,12 @@ Deno.serve(async req=>{
   // Source selection is restricted to the RUNNING signed executor's
   // own exact static dependency graph, not incidental UI/projection
   // files whose vocabulary happens to resemble a GitHub PR description.
-  const workerPath='api/reality/governed-employee-shift-worker.js';
-  const workerEntries=tree.tree.filter((x:any)=>x?.path===workerPath);
-  const root=workerEntries[0];
-  if(workerEntries.length!==1||root?.type!=='blob'||!SHA.test(root.sha||'')||
-     !Number.isSafeInteger(root.size)||root.size<1000)
-   fail('PINNED_SIGNED_WORKER_TREE_ENTRY_UNVERIFIED');
-  if(root.size>SIGNED_WORKER_ROOT_MAX_BYTES)
+  const graphRoot=await readExactSignedWorkerRoot(c,tree,b.release_sha);
+  if(graphRoot.tooLarge)
    return response(413,'SIGNED_SOURCE_BROKER_WORKER_SOURCE_TOO_LARGE',{
-    source_bytes:root.size,limit_bytes:SIGNED_WORKER_ROOT_MAX_BYTES,source_read_only:true
+    source_bytes:graphRoot.sourceBytes,limit_bytes:SIGNED_WORKER_ROOT_MAX_BYTES,source_read_only:true
    });
-  const worker=await github(c,'/contents/'+workerPath+'?ref='+b.release_sha);
-  const workerBytes=decodePinnedSignedWorkerRoot(worker,root,workerPath);
-  if(await gitBlobSha(workerBytes)!==root.sha)
-   fail('SIGNED_WORKER_GIT_SOURCE_HASH_INVALID');
+  const {worker,workerBytes}=graphRoot;
   const workerText=new TextDecoder().decode(workerBytes);
   const imported=new Set([...workerText.matchAll(
    /from\s+['"]\.\.\/\.\.\/(src\/[A-Za-z0-9_./-]+\.js)['"]/g
