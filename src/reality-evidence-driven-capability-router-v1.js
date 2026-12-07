@@ -422,6 +422,15 @@ export function boundedRegisteredCapabilityCheckpoint(action,result){
 // These are installed capability types, not a hard-coded sequence of jobs.
 // An ordinary claim selects none; conflicting evidence modes fail closed.
 const evidenceModes=Object.freeze({
+ builder_failure_triage_only:Object.freeze({
+  key:'TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY',
+  releaseStage:'BUILDER_FAILURE_TRIAGE_RELEASE_ATTESTATION',
+  publicationStage:'BUILDER_FAILURE_TRIAGE_RESPONSE_PUBLICATION',
+  errorPrefix:'BUILDER_FAILURE_TRIAGE',
+  fenceError:'BUILDER_FAILURE_TRIAGE_RUNTIME_FENCE_REJECTED',
+  witnessError:'BUILDER_FAILURE_TRIAGE_WITNESS_UNVERIFIED',
+  attestationError:'BUILDER_FAILURE_TRIAGE_ATTESTATION_UNVERIFIED'
+ }),
  diagnostic_test_preparation_only:Object.freeze({
   key:'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',
   releaseStage:'DIAGNOSTIC_TEST_PREPARATION_RELEASE_ATTESTATION',
@@ -479,6 +488,7 @@ const evidenceModes=Object.freeze({
 });
 // Result contracts describe existing capability outputs, not a job sequence.
 const verifiedEvidenceOutcomeByCapability=Object.freeze({
+ TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY:Object.freeze(['SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_RECORDED']),
  QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC:Object.freeze(['DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN']),
  REQUALIFY_EXISTING_CONTINUITY_SOURCE:Object.freeze(['DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED']),
  RETURN_VERIFIED_INVOCATION_OBSERVATIONS_NO_REPLAY:Object.freeze(['LEDGER_RETURN_INDEPENDENTLY_OBSERVED_ORIGINAL_OPEN']),
@@ -511,7 +521,18 @@ export function selectClaimedEvidenceCapability({receipt,delivery,workerRunId}={
   return null;
  }
  const mode=evidenceModes[modes[0]];
- if(modes[0]==='diagnostic_only'){
+ if(modes[0]==='builder_failure_triage_only'){
+  const d=receipt.builder_failure_triage_scope;
+  if(delivery.kind!=='DIAGNOSTIC'||receipt.owner_id!==delivery.owner_id||
+   d?.schema!=='reality-saved-signed-builder-failure-for-triage-v1'||d.owner_id!==delivery.owner_id||
+   d.shift_id!==delivery.shift_id||d.event_id!==delivery.event_id||d.triage_worker_run_id!==workerRunId||
+   d.triage_worker_release_sha!==delivery.release_sha||!UUID.test(d.builder_incident_id||'')||
+   !UUID.test(d.maintenance_id||'')||!UUID.test(d.failed_worker_run_id||'')||d.failed_worker_run_id===workerRunId||
+   !/^sha256:[a-f0-9]{64}$/.test(d.failure_receipt_sha256||'')||!safeRef(d.source_ref)||
+   d.read_only!==true||d.investigation_only!==true||
+   ['execution_authorized','replay_authorized','source_read_authorized','installation_authorized',
+    'production_changed','original_job_completed'].some(k=>d[k]!==false))throw Error(mode.fenceError);
+ }else if(modes[0]==='diagnostic_only'){
   if(delivery.kind!=='DIAGNOSTIC'||receipt.owner_id!==delivery.owner_id||
    !UUID.test(receipt.diagnostic_incident_id||'')||!/^sha256:[a-f0-9]{64}$/.test(receipt.diagnostic_evidence_sha256||'')||
    !/^work:[a-f0-9]{32}$/.test(receipt.original_work_id||'')||typeof receipt.source_ref!=='string'||
