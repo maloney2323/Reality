@@ -384,9 +384,22 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    // A diagnostic release must not depend on the execution proof that it
    // is investigating. Recheck only a failed read, once, under the same
    // exact scope. Never retry authentication, preparation or other writes.
-   const selectSavedFailure=env.REALITY_BENCHMARK_SAVED_BUILDER_TRIAGE_ENABLED==='true';
-   if(selectSavedFailure){
-    const saved=await serviceRpc('reality_read_current_saved_builder_triage_release_evidence_v1',{p_shift_id:shiftId});
+   // Discover the saved failure from the existing benchmark direction.
+   // This is a read only; matching evidence never grants activation.
+   let saved=null;
+   if(env.VERCEL_ENV==='preview'&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&
+      env.REALITY_RELEASE_GITHUB_CI_READ_MODE==='EXISTING_GOVERNED_BROKER'){
+    try{saved=await serviceRpc('reality_read_current_saved_builder_triage_release_evidence_v1',{p_shift_id:shiftId});}
+    catch(error){
+     // A rolling deployment may still have the old benchmark database.
+     // Let its existing diagnostic path work; never treat a failed read as a match.
+     const failure=releaseFailureReceipt(error);
+     if(failure?.operation!=='reality_read_current_saved_builder_triage_release_evidence_v1'||failure.http_status!==404)
+      return safe('GOVERNED_RELEASE_SAVED_FAILURE_READ_UNAVAILABLE');
+     lastFailure=null;
+    }
+   }
+   if(saved!==null){
     if(saved?.status!=='CURRENT_SAVED_BUILDER_TRIAGE_RELEASE_EVIDENCE_VERIFIED'||saved.builder_failure_triage_v1!==true||
        saved.saved_builder_failure_read_only_verified!==true||saved.owner_id!==ownerId||saved.shift_id!==shiftId||
        saved.plan_fingerprint!==graph.plan_fingerprint||saved.continuity_root_id!==p.continuity_root_id||
