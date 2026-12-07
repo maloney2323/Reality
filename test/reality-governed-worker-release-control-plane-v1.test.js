@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {authorizedReleaseOperator,validBenchmarkReleaseTransport,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,describeQualifiedReleaseAuthorityGap,buildPresentWorkerObservation,default as handler}
  from '../api/reality/governed-worker-release-control-plane.js';
 import {readFileSync} from 'node:fs';
+import {qualifySavedBuilderTriageProof} from '../src/reality-governed-release-independent-qualification-v1.js';
 
 function res(){
  const out={statusCode:200,headers:{},body:null};
@@ -404,4 +405,32 @@ test('current-worker handoff evidence binds exact signed preparation and never c
   {...input,packet:{...packet,runtime_scope:{...packet.runtime_scope,original_work_id:'work:'+'f'.repeat(32)}}},
   {...input,packet:{...packet,owner_approval_granted:true}},
  ]) assert.equal(buildPresentWorkerObservation(rejection),null);
+});
+
+test('saved-failure release proof needs exact broker CI evidence and stays distinct per original',()=>{
+ const hash=x=>'sha256:'+x.repeat(64);
+ const uid=n=>'aaaaaaaa-bbbb-4ccc-8ddd-'+String(n).padStart(12,'0');
+ const releaseSha='d'.repeat(40),releaseRef='draft/generic-saved-failure';
+ const diagnosticCI={id:31,head_sha:releaseSha,head_branch:releaseRef,conclusion:'success'};
+ const observation={kind:'GITHUB_CI_SAVED_BUILDER_TRIAGE_ACCEPTANCE',run_id:31,job_id:45,
+  artifact_id:52,artifact_sha256:hash('f'),release_sha:releaseSha};
+ const first={builder_failure_triage_v1:true,saved_builder_failure_read_only_verified:true,
+  builder_failure_incident_id:uid(7),builder_failure_receipt_sha256:hash('a'),builder_failure_authority_sha256:hash('b'),
+  owner_id:uid(1),shift_id:uid(2),original_work_id:'work:'+'c'.repeat(32),source_ref:'https://github.com/example/ops/pull/17',
+  continuity_head_sha256:hash('e'),continuity_revision:3};
+ const second={...first,shift_id:uid(3),builder_failure_incident_id:uid(8),builder_failure_receipt_sha256:hash('c'),
+  original_work_id:'work:'+'d'.repeat(32),source_ref:'https://github.com/example/ops/issues/920'};
+ const q=(direction,overrides={})=>qualifySavedBuilderTriageProof({
+  direction,releaseSha,releaseRef,diagnosticCI,observation,...overrides});
+ const a=q(first),b=q(second);
+ assert.match(a.builder_failure_triage_proof_sha256,/^sha256:[a-f0-9]{64}$/);
+ assert.notEqual(a.builder_failure_triage_proof_sha256,b.builder_failure_triage_proof_sha256);
+ assert.equal(b.builder_failure_receipt_sha256,second.builder_failure_receipt_sha256);
+ assert.equal(q(first,{observation:null}),null);
+ assert.equal(q(first,{observation:{...observation,run_id:12}}),null);
+ assert.equal(q(first,{observation:{...observation,release_sha:'a'.repeat(40)}}),null);
+ assert.equal(q(first,{observation:{...observation,artifact_sha256:'ready'}}),null);
+ assert.equal(q(first,{diagnosticCI:{...diagnosticCI,conclusion:'failure'}}),null);
+ assert.equal(q({...first,saved_builder_failure_read_only_verified:false}),null);
+ assert.equal(q({...first,diagnostic_test_preparation_v1:true}),null);
 });
