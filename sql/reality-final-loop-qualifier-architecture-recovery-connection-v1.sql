@@ -1750,6 +1750,74 @@ BEGIN
 END $unclaimed_delivery$;
 REVOKE ALL ON FUNCTION reality_internal.read_unclaimed_diagnostic_delivery_recovery_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 
+-- Reuse the exact present-state proof that authorized delivery of the
+-- independently observed successor. This clears only the older transport
+-- fence, not the old outcome or the current worker's normal work warrant.
+CREATE OR REPLACE FUNCTION reality_internal.read_observed_successor_wake_predecessor_v1(p_prior_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $wake_predecessor_proof$
+DECLARE a record; proof jsonb; result jsonb; n integer; stamp timestamptz:=pg_catalog.clock_timestamp();
+BEGIN
+ IF current_user<>'postgres' OR p_prior_id IS NULL THEN RETURN NULL;END IF;
+ SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.request_id=p_prior_id AND r.state='CLAIMED_ONCE' AND r.claim_id IS NOT NULL
+  AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE' AND r.runtime_scope->>'diagnostic_only'='true'
+  AND r.provider_alias_observed_at IS NULL AND r.provider_alias_observed_deployment_id IS NULL
+  AND r.claimed_at<r.expires_at AND r.expires_at+interval '2 minutes'<stamp
+  AND r.activation_dispatch#>>'{recovery_qualification,classification}'='CLAIMED_ACTIVATION_OUTCOME_UNKNOWN'
+  AND r.activation_dispatch->>'network_request_id'~'^[1-9][0-9]{0,17}$'
+  AND NOT coalesce((pg_catalog.to_jsonb(r)->'activation_authority') ? 'rollback_claim_id',false)
+  AND NOT EXISTS(SELECT 1 FROM net.http_request_queue q WHERE q.id::text=r.activation_dispatch->>'network_request_id')
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.release_claim_id=r.claim_id);
+ IF NOT FOUND THEN RETURN NULL;END IF;
+
+ SELECT count(*)::integer,pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+  'schema','reality-wake-observed-successor-predecessor-v1','status','EXACT_OBSERVED_SUCCESSOR_CAN_REENTER_WAKE_CHECKS',
+  'prior_request_id',a.request_id,'prior_claim_id',a.claim_id,'historical_outcome','UNKNOWN',
+  'owner_id',a.owner_id,'shift_id',a.shift_id,'source_ref',b.runtime_scope->>'source_ref',
+  'original_work_id',b.runtime_scope->>'original_work_id','successor_request_id',b.request_id,
+  'successor_claim_id',b.claim_id,'observed_deployment',b.provider_alias_observed_deployment_id,
+  'present_worker_receipt_sha256',p.v->>'receipt_sha256','read_only',true,
+  'replay_authorized',false,'execution_authorized',false,'production_changed',false))->0
+ INTO n,result
+ FROM reality_internal.governed_worker_release_approvals_v1 b
+ CROSS JOIN LATERAL (SELECT b.activation_dispatch->'present_worker_verification_receipt' AS v) p
+ WHERE b.request_id<>a.request_id AND b.owner_id=a.owner_id AND b.shift_id=a.shift_id AND b.scheduled_alias=a.scheduled_alias
+  AND b.capability_key=a.capability_key AND b.state='CLAIMED_ONCE' AND b.claim_id IS NOT NULL
+  AND b.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$' AND b.proposal_fingerprint~'^sha256:[a-f0-9]{64}$'
+  AND b.release_sha<>a.release_sha AND b.prepared_at>a.claimed_at AND b.claimed_at>=b.prepared_at
+  AND b.provider_alias_observed_at>=b.claimed_at AND b.provider_alias_observed_at<=stamp
+  AND b.provider_alias_observed_deployment_id=b.runtime_scope->>'target_deployment_id'
+  AND b.runtime_scope->>'target_deployment_id'<>a.runtime_scope->>'target_deployment_id'
+  AND b.runtime_scope @> pg_catalog.jsonb_build_object(
+   'diagnostic_only',true,'diagnostic_test_preparation_v1',true,
+   'target_environment','CANONICAL_BENCHMARK_PREVIEW','runtime_database_project_ref','hvkfreoagbrphwghjajw',
+   'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,
+   'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+   'continuity_root_id',a.runtime_scope->>'continuity_root_id','continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
+   'continuity_revision',a.runtime_scope->'continuity_revision')
+  AND p.v @> pg_catalog.jsonb_build_object(
+   'schema','reality-present-worker-verifier-receipt-v1','status','PRESENT_WORKER_EVIDENCE_VERIFIED_NO_ACTIVATION',
+   'prior_request_id',a.request_id,'prior_claim_id',a.claim_id,'old_outcome','UNKNOWN',
+   'prepared_request_id',b.request_id,'prepared_proposal_fingerprint',b.proposal_fingerprint,'old_write_window_expired',true,
+   'read_only',true,'activation_authorized',false,'execution_authorized',false,'replay_authorized',false,'production_changed',false)
+  AND p.v->'worker_observation' @> pg_catalog.jsonb_build_object(
+   'owner_id',b.owner_id,'shift_id',b.shift_id,'scheduled_alias',b.scheduled_alias,
+   'prepared_request_id',b.request_id,'prepared_proposal_fingerprint',b.proposal_fingerprint,
+   'claimed_activation_recovery_receipt_sha256',a.activation_dispatch#>>'{recovery_qualification,receipt_sha256}',
+   'original_work_id',b.runtime_scope->>'original_work_id','source_ref',b.runtime_scope->>'source_ref',
+   'continuity_root_id',b.runtime_scope->>'continuity_root_id','continuity_head_sha256',b.runtime_scope->>'continuity_head_sha256',
+   'continuity_revision',b.runtime_scope->'continuity_revision',
+   'observed_deployment_id',b.runtime_scope->>'rollback_previous_deployment_id',
+   'observed_release_sha',b.previous_release_sha,'observed_release_ref',b.previous_release_ref,
+   'historical_activation_outcome_verified',false,'activation_authorized',false,'execution_authorized',false,'replay_authorized',false,'production_changed',false)
+  AND p.v->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((p.v-'receipt_sha256'::text)::text,'UTF8')),'hex')
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=b.scheduled_alias AND newer.provider_alias_observed_at>b.provider_alias_observed_at);
+ IF n<>1 THEN RETURN NULL;END IF;
+ RETURN result;
+END $wake_predecessor_proof$;
+REVOKE ALL ON FUNCTION reality_internal.read_observed_successor_wake_predecessor_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.notify_final_loop_governed_trigger_v1(p_shift_id uuid DEFAULT NULL::uuid)
  RETURNS bigint
  LANGUAGE plpgsql
@@ -1792,6 +1860,7 @@ BEGIN
   WHERE a.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
    AND a.provider_alias_observed_at IS NULL
    AND reality_internal.read_diagnostic_activation_present_eligibility_v1(a.request_id,NULL,NULL) IS NULL
+   AND reality_internal.read_observed_successor_wake_predecessor_v1(a.request_id) IS NULL
    AND pg_catalog.to_jsonb(a)->'activation_dispatch'->>'state' IN
      ('CLAIMED_FOR_QUEUE','QUEUED','QUEUE_OUTCOME_UNVERIFIED_NO_REPLAY')
    -- A terminal prior diagnostic activation cannot fence a newer exact
