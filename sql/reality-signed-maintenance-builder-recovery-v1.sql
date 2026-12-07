@@ -219,6 +219,51 @@ BEGIN
  END LOOP;
  RETURN public.reality_claim_next_shift_continuity_investigation_v1(p_shift_id);
 END $fn$;
+-- The worker that just recorded a failed build may claim only the
+-- recovery incident bound to that exact attempt, never the next unrelated
+-- incident in the owner queue. The original attempt remains immutable.
+CREATE OR REPLACE FUNCTION public.reality_claim_exact_signed_builder_failure_v1(
+ p_shift_id uuid,p_worker_run_id uuid,p_maintenance_id uuid,p_failure_receipt_sha256 text)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $exact_builder_failure$
+DECLARE m record; i record; v jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'CONTINUITY_INVESTIGATION_SIGNED_SERVICE_REQUIRED';END IF;
+ IF p_shift_id IS NULL OR p_worker_run_id IS NULL OR p_maintenance_id IS NULL
+  OR coalesce(p_failure_receipt_sha256,'')!~'^sha256:[a-f0-9]{64}$' THEN
+  RETURN pg_catalog.jsonb_build_object('status','EXACT_BUILDER_FAILURE_UNVERIFIED','execution_authorized',false);END IF;
+ SELECT * INTO m FROM reality_internal.owner_internal_maintenance_jobs_v1
+ WHERE incident_id=p_maintenance_id AND claimed_shift_id=p_shift_id AND recovery_state='FAILED_PENDING_TRIAGE'
+  AND original_job_completed=false AND frozen_test_build->>'receipt_sha256'=p_failure_receipt_sha256
+  AND frozen_test_build->>'worker_run_id'=p_worker_run_id::text
+  AND build_attempt_receipts->-1=frozen_test_build
+ FOR UPDATE SKIP LOCKED;
+ IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_BUILDER_FAILURE_UNVERIFIED','execution_authorized',false);END IF;
+ v:=reality_internal.signed_frozen_test_build_scope_v1(p_shift_id,m.incident_id,p_worker_run_id,m.frozen_test_build->'scope'->>'release_sha');
+ IF v IS NULL OR v->>'authority_receipt_sha256' IS DISTINCT FROM m.frozen_test_build->'scope'->>'authority_receipt_sha256'
+ THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_BUILDER_FAILURE_UNVERIFIED','execution_authorized',false);END IF;
+ SELECT x.* INTO i FROM reality_internal.owner_shift_continuity_incidents_v1 x
+ WHERE x.owner_id=m.owner_id AND x.shift_id=p_shift_id AND x.kind='SIGNED_MAINTENANCE_BUILDER_FAILED'
+  AND x.phase='DETECTED' AND x.investigation_attempts=0 AND x.investigation_lease_id IS NULL
+  AND x.source_evidence @> pg_catalog.jsonb_build_object(
+   'schema','reality-signed-maintenance-builder-failure-v1','maintenance_id',m.incident_id,
+   'attempt_id',m.frozen_test_build->>'request_id','failure_receipt_sha256',p_failure_receipt_sha256,
+   'authority_receipt_sha256',v->>'authority_receipt_sha256','source_ref',m.source_ref,
+   'investigation_only',true,'original_job_completed',false,'installation_authorized',false,'production_changed',false)
+  AND x.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(x.source_evidence::text,'UTF8')),'hex')
+ FOR UPDATE OF x SKIP LOCKED;
+ IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_BUILDER_FAILURE_UNVERIFIED','execution_authorized',false);END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET phase='INVESTIGATION_CLAIMED',
+  investigation_lease_id=pg_catalog.gen_random_uuid(),investigation_claimed_at=pg_catalog.clock_timestamp(),investigation_attempts=1
+ WHERE incident_id=i.incident_id AND phase='DETECTED' AND investigation_attempts=0 RETURNING * INTO i;
+ IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_BUILDER_FAILURE_UNVERIFIED','execution_authorized',false);END IF;
+ RETURN pg_catalog.jsonb_build_object('status','SIGNED_BUILDER_FAILURE_INVESTIGATION_CLAIMED','owner_id',m.owner_id,
+  'shift_id',p_shift_id,'incident_id',i.incident_id,'lease_id',i.investigation_lease_id,'maintenance_id',m.incident_id,
+  'source_evidence',i.source_evidence,'evidence_sha256',i.evidence_sha256,'attempt_count',pg_catalog.jsonb_array_length(m.build_attempt_receipts),
+  'investigation_only',true,'execution_authorized',false,'installation_authorized',false,'production_changed',false);
+END $exact_builder_failure$;
+REVOKE ALL ON FUNCTION public.reality_claim_exact_signed_builder_failure_v1(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_claim_exact_signed_builder_failure_v1(uuid,uuid,uuid,text) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.reality_record_signed_builder_recovery_decision_v1(p_shift_id uuid,p_worker_run_id uuid,p_incident_id uuid,p_lease_id uuid,p_observation jsonb)
 RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $fn$
 DECLARE i record;m record;v jsonb;cl text;decision text;strategy text;receipt text;d jsonb;until_at timestamptz;
@@ -238,13 +283,21 @@ BEGIN
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','BUILDER_RECOVERY_LEASE_UNVERIFIED');END IF;
  cl:=p_observation->>'error_class';
  IF pg_catalog.jsonb_typeof(p_observation) IS DISTINCT FROM 'object' OR length(p_observation::text)>1500 OR
- coalesce(cl,'') NOT IN ('PROVIDER_READY','AUTH_OR_SECRET_MISSING','QUOTA_EXHAUSTED','RATE_LIMIT','TRANSIENT_INFRA','MODEL_CONFIG_OR_SCHEMA','UNKNOWN_PROVIDER_OUTCOME','SPEC_OR_TEST_FAILURE')
- OR coalesce(p_observation->>'model','') !~ '^[A-Za-z0-9._-]{3,80}$' OR coalesce(p_observation->>'probe_kind','')<>'BOUNDED_RESPONSES_SCHEMA_DIAGNOSTIC'
+ coalesce(cl,'') NOT IN ('PROVIDER_READY','AUTH_OR_SECRET_MISSING','QUOTA_EXHAUSTED','RATE_LIMIT','TRANSIENT_INFRA','MODEL_CONFIG_OR_SCHEMA','UNKNOWN_PROVIDER_OUTCOME','SPEC_OR_TEST_FAILURE','SIGNED_SOURCE_BROKER_PROOF_REQUIRED')
+ OR coalesce(p_observation->>'model','') !~ '^[A-Za-z0-9._-]{3,80}$'
+ OR (cl<>'SIGNED_SOURCE_BROKER_PROOF_REQUIRED' AND coalesce(p_observation->>'probe_kind','')<>'BOUNDED_RESPONSES_SCHEMA_DIAGNOSTIC')
+ OR (cl='SIGNED_SOURCE_BROKER_PROOF_REQUIRED' AND (
+  p_observation->>'probe_kind' IS DISTINCT FROM 'EXACT_SIGNED_SOURCE_FAILURE_CLASSIFICATION_NO_MODEL'
+  OR i.source_evidence->>'failure_reason' IS DISTINCT FROM m.frozen_test_build#>>'{candidate,reason}'
+  OR coalesce(i.source_evidence->>'failure_reason','') !~ '^SIGNED_MAINTENANCE_MODEL_SIGNED_SOURCE_BROKER_[A-Z0-9_]{3,90}$'
+  OR p_observation->>'failure_receipt_sha256' IS DISTINCT FROM m.frozen_test_build->>'receipt_sha256'
+  OR p_observation->>'source_read_verified' IS DISTINCT FROM 'false'))
  OR (cl='PROVIDER_READY' AND (p_observation->>'http_status' IS DISTINCT FROM '200' OR coalesce(p_observation->>'response_id','') !~ '^resp_[A-Za-z0-9_-]{4,160}$'))
  OR (cl='RATE_LIMIT' AND p_observation->>'http_status' IS DISTINCT FROM '429')
  OR (cl='TRANSIENT_INFRA' AND coalesce(p_observation->>'http_status','') NOT IN ('408','500','502','503','504'))
  THEN RAISE EXCEPTION 'BUILDER_RECOVERY_OBSERVATION_INVALID';END IF;
- strategy:=CASE WHEN cl='PROVIDER_READY' THEN 'RETRY_AFTER_FRESH_PROVIDER_PROOF' WHEN cl IN ('RATE_LIMIT','TRANSIENT_INFRA') THEN 'BOUNDED_DELAYED_PROVIDER_RETRY' ELSE 'NO_REPLAY_EVIDENCE_BOUNDARY' END;
+ strategy:=CASE WHEN cl='SIGNED_SOURCE_BROKER_PROOF_REQUIRED' THEN 'REQUIRE_EXACT_SIGNED_SOURCE_READBACK_NO_REPLAY'
+  WHEN cl='PROVIDER_READY' THEN 'RETRY_AFTER_FRESH_PROVIDER_PROOF' WHEN cl IN ('RATE_LIMIT','TRANSIENT_INFRA') THEN 'BOUNDED_DELAYED_PROVIDER_RETRY' ELSE 'NO_REPLAY_EVIDENCE_BOUNDARY' END;
  decision:=CASE WHEN pg_catalog.jsonb_array_length(m.build_attempt_receipts)>=3 OR m.frozen_test_build->>'state'='INSUFFICIENT_EVIDENCE' OR cl NOT IN ('PROVIDER_READY','RATE_LIMIT','TRANSIENT_INFRA') THEN 'TERMINAL_BOUNDARY' ELSE 'REENTRY_AUTHORIZED' END;
  until_at:=CASE WHEN decision='REENTRY_AUTHORIZED' THEN pg_catalog.clock_timestamp()+interval '5 minutes' ELSE NULL END;
  d:=pg_catalog.jsonb_build_object('incident_id',p_incident_id,'attempt_id',m.frozen_test_build->>'request_id','prior_receipt_sha256',m.frozen_test_build->>'receipt_sha256',
