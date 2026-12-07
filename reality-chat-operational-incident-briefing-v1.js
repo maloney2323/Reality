@@ -47,6 +47,75 @@
   'Reality must investigate the blocker, qualify and verify the correction, and resume the same unfinished work within its existing authority. A proposal, a queued worker, or a test alone is not a completed recovery.');
  const activeStatus=node('p','rx-owner-incidents-status','Unresolved blockers: evidence not yet available.');
  root.append(header,refresh,focus,activeStatus,continuityStatus,continuityCards,cards,workerReceipt,repairReceipt,status,recoveryHistory,supportingWork,description);
+ // A status card INSIDE the conversation, separate from saved dialog and
+ // model turns. Reuse the original evidence readers and the existing
+ // session/visibility events; no polling schedule or hidden commands.
+ const progressCard=node('article','bubble bot');
+ progressCard.id='realityMaintenanceChatProgress';
+ progressCard.setAttribute('aria-label','Reality maintenance shift update');
+ progressCard.hidden=true;
+ const progressHeading=node('strong','','Reality · Maintenance shift update');
+ const progressSteps=node('ol','');
+ const progressTime=node('p','rx-owner-incidents-caption');
+ progressCard.append(progressHeading,progressSteps,progressTime);
+ let progressBusy=false,progressAgain=false,progressFingerprint='';
+ function attachProgressCard(){
+  if(!progressCard.hidden&&progressCard.parentNode!==thread)thread.append(progressCard);
+ }
+ new MutationObserver(attachProgressCard).observe(thread,{childList:true});
+ async function updateMaintenanceProgress(){
+  if(!isChat()||!isSigned()||document.visibilityState==='hidden')return;
+  if(progressBusy){progressAgain=true;return;}
+  const conversation=window.realityActiveConversationId?.();
+  const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  if(!uuid.test(conversation||''))return;
+  progressBusy=true;
+  try{
+   const r=await fetch('/api/reality/personal-chat?maintenance_update=1&conversation_id='+encodeURIComponent(conversation),{
+    method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(11000)});
+   const body=await r.json();
+   if(!isSigned()||window.realityActiveConversationId?.()!==conversation)return;
+   if(!r.ok||body.ok!==true||body.conversation_id!==conversation||
+      body.execution_authorized_by_chat!==false||body.installation_authorized!==false||
+      body.production_changed!==false)throw Error('MAINTENANCE_CHAT_PROGRESS_UNAVAILABLE');
+   const p=body.maintenance_shift_progress;
+   if(p===null){progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
+    progressFingerprint='';return;}
+   if(p?.status!=='OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED'||!uuid.test(p.shift_id||'')||
+      p.owner_scope_verified!==true||p.read_only!==true||p.shift_started!==false||
+      p.installation_authorized!==false||p.production_changed!==false||
+      !Array.isArray(p.steps)||p.steps.length<3||p.steps.length>5||p.steps.some(s=>
+       typeof s?.label!=='string'||s.label.length>60||
+       typeof s.detail!=='string'||s.detail.length>340))
+    throw Error('MAINTENANCE_CHAT_PROGRESS_UNVERIFIED');
+   const fingerprint=JSON.stringify([p.shift_id,p.incident_id,p.steps]);
+   if(fingerprint!==progressFingerprint){
+    const atBottom=thread.scrollHeight-thread.scrollTop-thread.clientHeight<80;
+    progressSteps.replaceChildren(...p.steps.map(s=>{
+     const row=node('li','');
+     row.append(node('strong','',s.label+': '),document.createTextNode(s.detail));
+     return row;
+    }));
+    progressTime.textContent=p.incident_id&&p.observed_at?
+     'Blocker last recorded '+when(p.observed_at):'Source-backed status · no new approval';
+    progressFingerprint=fingerprint;
+    progressCard.hidden=false;attachProgressCard();
+    if(atBottom)thread.scrollTop=thread.scrollHeight;
+   }else attachProgressCard();
+  }catch{
+   if(!isSigned()||window.realityActiveConversationId?.()!==conversation)return;
+   if(!progressCard.hidden){
+    progressSteps.replaceChildren(node('li','','I can’t verify the latest shift progress. No resume or restart is confirmed.'));
+    progressTime.textContent='';progressFingerprint='';
+   }
+  }finally{
+   progressBusy=false;
+   if(progressAgain){progressAgain=false;void updateMaintenanceProgress();}
+  }
+ }
+ new MutationObserver(()=>{
+  if(!isSigned()){progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';progressFingerprint='';}
+ }).observe(signed,{attributes:true,attributeFilter:['style']});
  const workPanel=document.getElementById('realityChatPanelWork');
  if(workPanel)workPanel.prepend(root);
  else thread.parentNode.insertBefore(root,thread);
@@ -419,13 +488,14 @@
   }finally{busy=false;refresh.disabled=false;}
  };
  refresh.addEventListener('click',()=>{void update()});
- window.addEventListener('reality:saved-chat-readback',()=>{void update()});
+ window.addEventListener('reality:saved-chat-readback',()=>{void update();void updateMaintenanceProgress()});
  document.addEventListener('visibilitychange',()=>{
-  if(document.visibilityState==='visible')void update();
+  if(document.visibilityState==='visible'){void update();void updateMaintenanceProgress();}
  });
  window.addEventListener('reality:chat-work-opened',()=>{if(document.visibilityState==='visible')void update()});
  void update();
  // Auth may finish after the view script loads; read the same owner ledger on
  // the next visible signed-in refresh rather than pretending the user logged in.
- window.addEventListener('reality:private-session-ready',()=>{void update()});
+ window.addEventListener('reality:private-session-ready',()=>{void update();void updateMaintenanceProgress()});
+ void updateMaintenanceProgress();
 })();

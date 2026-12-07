@@ -4,6 +4,8 @@ import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPr
 import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,isRoutineSocialTurn,isArchitectureDesignDiscussion}
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {collectOptionalChatEvidence} from '../../src/reality-chat-optional-evidence-v1.js';
+import {readMaintenanceChatProgress} from '../../src/reality-maintenance-chat-progress-v1.js';
+import {shiftDatabase,shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
  needsRealityCapabilityInspection,reconcileOwnerOriginalStatesForChat}
  from '../../src/reality-chat-self-visibility-v1.js';
@@ -82,6 +84,14 @@ export default async function handler(req,res){
   const conversationId=String((req.method==='GET'?req.query?.conversation_id:req.body?.conversation_id)||'');
   if(!validUuid(conversationId))fail('CHAT_CONVERSATION_ID_INVALID',400);
   stage='AUTHENTICATED_HISTORY';
+  // Owner-only, source-rendered status inside Chat. This GET never sends
+  // a saved turn, grants authority, starts a shift, or calls a model.
+  if(req.method==='GET'&&String(req.query?.maintenance_update||'')==='1'){
+   const progress=await readMaintenanceChatProgress({session,db:shiftDatabase(),call:shiftRpc});
+   return res.status(200).json({ok:true,conversation_id:conversationId,
+    maintenance_shift_progress:progress,execution_authorized_by_chat:false,
+    installation_authorized:false,production_changed:false});
+  }
   // Automatic owner-only operational incident read, no model or write.
   if(req.method==='GET'&&String(req.query?.incident_readback||'')==='1'){
    const result=await readOwnerOperationalIncidentChatBriefing({session});
