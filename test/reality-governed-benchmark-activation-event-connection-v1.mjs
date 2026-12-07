@@ -554,6 +554,65 @@ DO $fixture$DECLARE n bigint; stamp timestamptz:=clock_timestamp(); q jsonb;BEGI
   AND state='CLAIMED_ONCE' AND claim_id=fid(96) AND provider_alias_observed_at IS NULL)
  THEN RAISE EXCEPTION 'HISTORICAL_OR_EXPIRED_PACKET_EVIDENCE_CHANGED';END IF;
 END$fixture$;
+SAVEPOINT claimed_preauth_timeout_fixture;
+DO $fixture$DECLARE n bigint; stamp timestamptz:=clock_timestamp(); m jsonb; ar jsonb; failure jsonb; queued bigint;BEGIN
+ SELECT count(*) INTO n FROM public.fixture_network_calls;
+ SELECT activation_dispatch->'claimed_activation_successor_preparation',
+  activation_dispatch->'claimed_activation_successor_preparation_history' INTO m,ar
+  FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6);
+ queued:=(m->>'network_request_id')::bigint;
+ m:=m||jsonb_build_object('issued_at',floor(extract(epoch FROM stamp-interval '6 minutes'))::bigint,
+  'queued_at',stamp-interval '6 minutes');
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=
+  jsonb_set(activation_dispatch,'{claimed_activation_successor_preparation}',m) WHERE request_id=fid(6);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ THEN RAISE EXCEPTION 'MISSING_EXACT_TIMEOUT_RETURN_REQUEUED';END IF;
+ failure:='{"status":"GOVERNED_RELEASE_CONTROL_INDEPENDENT_READ_OR_CLAIM_FAILED","provider_failure":{"provider":"SUPABASE","operation":"reality_authenticate_benchmark_release_transport_v1","classification":"TIMEOUT","automatic_replay_permitted":false,"effect_reconciliation_required":true},"next_governed_action":"RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY","owner_approval_granted_by_controller":false,"original_job_completed":false,"production_changed":false,"new_shift_started":false}'::jsonb;
+ INSERT INTO net._http_response VALUES(queued,503,false,null,stamp-interval '5 minutes 45 seconds',failure::text);
+ INSERT INTO net.http_request_queue VALUES(queued);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ THEN RAISE EXCEPTION 'EXACT_TIMEOUT_STILL_IN_FLIGHT_REQUEUED';END IF;
+ DELETE FROM net.http_request_queue WHERE id=queued;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=
+  jsonb_set(activation_dispatch,'{claimed_activation_successor_preparation_history,0,return_observation,production_changed}','true'::jsonb)
+  WHERE request_id=fid(6);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ THEN RAISE EXCEPTION 'ALTERED_EXPIRY_EVIDENCE_ACCEPTED_FOR_TIMEOUT';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=
+  jsonb_set(activation_dispatch,'{claimed_activation_successor_preparation_history}',ar)
+  WHERE request_id=fid(6);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NULL
+ THEN RAISE EXCEPTION 'EXACT_CLAIMED_SUCCESSOR_PREAUTH_TIMEOUT_NOT_RECOVERED';END IF;
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(fid(6)) IS NOT NULL
+ OR (SELECT count(*) FROM public.fixture_network_calls)<>n+1
+ OR NOT EXISTS (SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(6)
+  AND activation_dispatch->'claimed_activation_successor_preparation_history'->0=ar->0
+  AND activation_dispatch->'claimed_activation_successor_preparation_history'->1->'return_observation' @>
+   jsonb_build_object('status','EXACT_SUCCESSOR_PREAUTH_TIMEOUT_FENCED','previous_expiry_receipt_sha256',
+    ar->0->'return_observation'->>'receipt_sha256','replay_authorized',false,'execution_authorized',false))
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=fid(95)
+  AND claim_id=fid(96) AND state='CLAIMED_ONCE' AND provider_alias_observed_at IS NULL)
+ THEN RAISE EXCEPTION 'TIMEOUT_RECOVERY_DUPLICATED_OR_TOUCHED_PRIOR_CLAIM';END IF;
+END$fixture$;
+SET ROLE service_role;
+DO $fixture$DECLARE b jsonb; prev jsonb; q jsonb;BEGIN
+ SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
+ SELECT body INTO prev FROM public.fixture_network_calls ORDER BY ctid DESC OFFSET 1 LIMIT 1;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),prev->>'intent',
+  (prev->>'issued_at')::bigint,prev->>'signature',repeat('e',40),'dpl_timeoutrefresh123');
+ IF q->>'status' IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'SUPERSEDED_TIMEOUT_SIGNATURE_ACCEPTED';END IF;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',
+  (b->>'issued_at')::bigint,b->>'signature',repeat('8',40),'dpl_freshclaimed123');
+ IF q->>'status' IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'EXPIRED_TARGET_ACCEPTED_AFTER_TIMEOUT';END IF;
+ q:=public.reality_authenticate_benchmark_release_transport_v1(fid(6),h('4'),b->>'intent',
+  (b->>'issued_at')::bigint,b->>'signature',repeat('e',40),'dpl_timeoutrefresh123');
+ IF NOT coalesce(q @> '{"status":"EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED","preparation_only":true,"execution_authorized":false,"production_changed":false}'::jsonb,false)
+ THEN RAISE EXCEPTION 'EXACT_POST_TIMEOUT_PREPARATION_NOT_AUTHENTICATED %',q;END IF;
+END$fixture$;
+RESET ROLE;
+ROLLBACK TO SAVEPOINT claimed_preauth_timeout_fixture;
 SET ROLE service_role;
 DO $fixture$DECLARE b jsonb; q jsonb;BEGIN
  SELECT body INTO b FROM public.fixture_network_calls ORDER BY ctid DESC LIMIT 1;
