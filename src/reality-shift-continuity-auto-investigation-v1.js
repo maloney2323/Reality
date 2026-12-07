@@ -211,6 +211,10 @@ export function parseContinuityModelInvestigation(response,roles,{guidedRecovery
 export async function observeSignedBuilderProvider({env,claim,fetchImpl}){
  const model=String(env.REALITY_OPENAI_MODEL||'gpt-4.1-mini');
  const base={probe_kind:'BOUNDED_RESPONSES_SCHEMA_DIAGNOSTIC',model:/^[A-Za-z0-9._-]{3,80}$/.test(model)?model:'INVALID_MODEL_CONFIG'};
+ if(/^SIGNED_MAINTENANCE_MODEL_SIGNED_SOURCE_BROKER_[A-Z0-9_]{3,90}$/.test(claim.source_evidence?.failure_reason||''))
+  return {...base,probe_kind:'EXACT_SIGNED_SOURCE_FAILURE_CLASSIFICATION_NO_MODEL',
+   error_class:'SIGNED_SOURCE_BROKER_PROOF_REQUIRED',failure_receipt_sha256:claim.source_evidence.failure_receipt_sha256,
+   source_read_verified:false,http_status:null,provider_code:null};
  const key=String(env.REALITY_STANDALONE_OPENAI_API_KEY||env.OPENAI_API_KEY||'');
  if(claim.source_evidence.observed_state==='INSUFFICIENT_EVIDENCE')
   return {...base,error_class:'SPEC_OR_TEST_FAILURE',http_status:null,provider_code:null};
@@ -257,7 +261,29 @@ async function investigateSignedBuilderFailure({claim,db,env,shiftId,workerRunId
   result.installation_authorized!==false||result.production_changed!==false||result.execution_authorized!==false)
   fail('BUILDER_RECOVERY_DECISION_UNVERIFIED');
  return restricted(result.status,{...result,model_calls_completed:observation.error_class==='PROVIDER_READY'?1:0,
-  next_action:result.recovery_state==='REENTRY_AUTHORIZED'?'CLAIM_EXISTING_BUILDER_WHEN_REENTRY_DUE':'REPORT_EXACT_EVIDENCE_OR_RESOURCE_BOUNDARY'});
+  next_action:result.recovery_state==='REENTRY_AUTHORIZED'?'CLAIM_EXISTING_BUILDER_WHEN_REENTRY_DUE':
+   observation.error_class==='SIGNED_SOURCE_BROKER_PROOF_REQUIRED'?'RECHECK_EXACT_SIGNED_SOURCE_READER_BEFORE_REENTRY':'REPORT_EXACT_EVIDENCE_OR_RESOURCE_BOUNDARY'});
+}
+
+// Existing signed investigator, exact immediate failure only. The durable
+// attempt receipt is the trigger input; replays and unknown claim outcomes
+// never select a different job or silently expand the work scope.
+export async function triggerExactSignedBuilderFailureRecovery({
+ db,env=process.env,shiftId,workerRunId,maintenanceId,failureReceiptSha256,call=shiftRpc,fetchImpl=fetch
+}={}){
+ if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||!db.secretKey||
+  db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||!UUID.test(shiftId||'')||!UUID.test(workerRunId||'')||
+  !UUID.test(maintenanceId||'')||!HASH.test(failureReceiptSha256||'')||typeof call!=='function'||typeof fetchImpl!=='function')
+  fail('EXACT_BUILDER_FAILURE_TRIGGER_SCOPE_UNVERIFIED');
+ const claim=await call(db,'reality_claim_exact_signed_builder_failure_v1',{
+  p_shift_id:shiftId,p_worker_run_id:workerRunId,p_maintenance_id:maintenanceId,p_failure_receipt_sha256:failureReceiptSha256
+ },{fetchImpl});
+ if(claim?.status==='EXACT_BUILDER_FAILURE_UNVERIFIED'&&claim.execution_authorized===false)
+  return restricted(claim.status,{model_calls_completed:0,next_action:'VERIFY_EXACT_BUILDER_FAILURE_RECEIPT_NO_REPLAY'});
+ if(claim?.status!=='SIGNED_BUILDER_FAILURE_INVESTIGATION_CLAIMED'||claim.maintenance_id!==maintenanceId||
+  claim.source_evidence?.failure_receipt_sha256!==failureReceiptSha256)
+  fail('EXACT_BUILDER_FAILURE_CLAIM_CHANGED_NO_REPLAY');
+ return investigateSignedBuilderFailure({claim,db,env,shiftId,workerRunId,call,fetchImpl});
 }
 
 export async function investigateOneSignedShiftContinuityIncident({
