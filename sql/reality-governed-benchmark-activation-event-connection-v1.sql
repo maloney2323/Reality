@@ -965,7 +965,7 @@ BEGIN
      WHERE old->'return_observation'->>'status'='EXPIRED_UNCLAIMED_PREPARATION_FENCED'
       AND old->'return_observation'->>'receipt_sha256'=marker->>'restart_reconciliation_receipt_sha256'
       AND old->'return_observation'->>'receipt_sha256'=
-       'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((old->'return_observation'-'receipt_sha256')::text,'UTF8')),'hex'))
+       'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(((old->'return_observation')-'receipt_sha256'::text)::text,'UTF8')),'hex'))
     OR EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(coalesce(a.activation_dispatch->'claimed_activation_successor_preparation_history','[]'::jsonb)) old
      WHERE old->>'target_commit'=p_target_commit OR old->>'target_deployment'=p_target_deployment)))
    OR (marker_key='review_preparation' AND marker ? 'restart_reconciliation_receipt_sha256' AND EXISTS(
