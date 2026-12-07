@@ -421,7 +421,7 @@ test('test construction has no model call without an independently leased obliga
  assert.equal(r.model_generated,false);
 });
 
-import {observeSignedBuilderProvider,investigateOneSignedShiftContinuityIncident} from '../src/reality-shift-continuity-auto-investigation-v1.js';
+import {observeSignedBuilderProvider,investigateOneSignedShiftContinuityIncident,triggerExactSignedBuilderFailureRecovery} from '../src/reality-shift-continuity-auto-investigation-v1.js';
 
 test('provider failures retain bounded status and classification without leaking raw error text',async()=>{
  for(const [status,code,expected] of [[401,'invalid_api_key','AUTH_OR_SECRET_MISSING'],[429,'insufficient_quota','QUOTA_EXHAUSTED'],[429,'rate_limit_exceeded','RATE_LIMIT'],[503,'server_error','TRANSIENT_INFRA'],[400,'invalid_json_schema','MODEL_CONFIG_OR_SCHEMA']]){
@@ -621,4 +621,42 @@ test('signed source broker accepts large pinned roots within its bound without b
  assert.match(broker,/await gitBlobSha\(workerBytes\)!==root\.sha/);
  assert.match(broker,/SIGNED_SOURCE_BROKER_WORKER_SOURCE_TOO_LARGE/);
  assert.match(broker,/x\.size>=300&&x\.size<=60000/);
+});
+
+test('governed failure trigger claims the exact receipt and never responds to a source rejection with a model retry',async()=>{
+ const evidence={schema:'reality-signed-maintenance-builder-failure-v1',maintenance_id:maint,attempt_id:req,
+  failure_receipt_sha256:hash('2'),authority_receipt_sha256:hash('3'),observed_state:'PROVIDER_UNVERIFIED',
+  failure_reason:'SIGNED_MAINTENANCE_MODEL_SIGNED_SOURCE_BROKER_UNVERIFIED',
+  investigation_only:true,original_job_completed:false,installation_authorized:false,production_changed:false};
+ const claim={status:'SIGNED_BUILDER_FAILURE_INVESTIGATION_CLAIMED',owner_id:owner,shift_id:shift,incident_id:maint,
+  maintenance_id:maint,lease_id:req,attempt_count:1,evidence_sha256:hash('1'),source_evidence:evidence,
+  investigation_only:true,execution_authorized:false,installation_authorized:false,production_changed:false};
+ const calls=[];
+ const options={db,env,shiftId:shift,workerRunId:run,maintenanceId:maint,failureReceiptSha256:hash('2'),
+  fetchImpl:async()=>assert.fail('a source reader rejection must not call the model')};
+ const result=await triggerExactSignedBuilderFailureRecovery({...options,call:async(_db,name,args)=>{
+  calls.push(name);
+  if(name==='reality_claim_exact_signed_builder_failure_v1'){
+   assert.deepEqual(args,{p_shift_id:shift,p_worker_run_id:run,p_maintenance_id:maint,p_failure_receipt_sha256:hash('2')});
+   return claim;
+  }
+  assert.equal(name,'reality_record_signed_builder_recovery_decision_v1');
+  assert.equal(args.p_observation.error_class,'SIGNED_SOURCE_BROKER_PROOF_REQUIRED');
+  assert.equal(args.p_observation.source_read_verified,false);
+  assert.equal(args.p_observation.failure_receipt_sha256,hash('2'));
+  return {status:'SIGNED_BUILDER_RECOVERY_DECISION_RECORDED',incident_id:maint,maintenance_id:maint,
+   recovery_state:'TERMINAL_BOUNDARY',error_class:args.p_observation.error_class,receipt_sha256:hash('4'),
+   execution_authorized:false,installation_authorized:false,production_changed:false,original_job_completed:false};
+ }});
+ assert.deepEqual(calls,['reality_claim_exact_signed_builder_failure_v1','reality_record_signed_builder_recovery_decision_v1']);
+ assert.equal(result.next_action,'RECHECK_EXACT_SIGNED_SOURCE_READER_BEFORE_REENTRY');
+ assert.equal(result.model_calls_completed,0);
+ assert.equal(result.self_repair_proven,false);
+ await assert.rejects(()=>triggerExactSignedBuilderFailureRecovery({...options,call:async()=>({
+  ...claim,source_evidence:{...evidence,failure_receipt_sha256:hash('9')}
+ })}),/EXACT_BUILDER_FAILURE_CLAIM_CHANGED_NO_REPLAY/);
+ const unavailable=await triggerExactSignedBuilderFailureRecovery({...options,call:async()=>({
+  status:'EXACT_BUILDER_FAILURE_UNVERIFIED',execution_authorized:false
+ })});
+ assert.equal(unavailable.next_action,'VERIFY_EXACT_BUILDER_FAILURE_RECEIPT_NO_REPLAY');
 });
