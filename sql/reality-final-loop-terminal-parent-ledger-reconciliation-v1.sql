@@ -433,3 +433,70 @@ BEGIN
 END $function$;
 REVOKE ALL ON FUNCTION public.reality_reconcile_verified_parent_universe_return_v1(uuid,uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_reconcile_verified_parent_universe_return_v1(uuid,uuid) TO service_role;
+
+
+-- A verified historical return may stop replay of its own original even
+-- when it predates the Learning Chain. Do not rewrite Universe or invent a
+-- learning delta. The qualifier records the consumed return separately.
+CREATE OR REPLACE FUNCTION reality_internal.read_terminal_universe_return_for_qualification_v1(p_owner uuid,p_shift uuid,p_work text,p_source text)
+RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path='' AS $terminal_qualification_return$
+DECLARE v jsonb; root_id uuid; current_revision bigint; head text; scope_hash text; proof jsonb;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') OR p_owner IS NULL OR p_shift IS NULL
+  OR coalesce(p_work,'')!~'^work:[a-f0-9]{32}$' OR p_source IS NULL
+  OR pg_catalog.to_regprocedure('reality_internal.has_reconciled_final_loop_terminal_return_v1(uuid,uuid,text,text,uuid,text,bigint)') IS NULL
+ THEN RETURN NULL;END IF;
+ v:=public.reality_read_current_final_loop_proof_envelope_v1(p_shift);
+ IF NOT coalesce(v @> pg_catalog.jsonb_build_object(
+  'status','FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING','owner_id',p_owner,'shift_id',p_shift,
+  'read_only',true,'independent_owner_scope_verified',true,'execution_authorized',false,'production_changed',false),false)
+  OR coalesce(v->>'continuity_root_id','')!~'^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR coalesce(v->>'continuity_head_sha256','')!~'^sha256:[a-f0-9]{64}$'
+  OR coalesce(v->>'frozen_shift_scope_sha256','')!~'^sha256:[a-f0-9]{64}$'
+  OR coalesce(v->>'revision','')!~'^[1-9][0-9]{0,14}$'
+  OR pg_catalog.jsonb_typeof(v->'jobs') IS DISTINCT FROM 'array'
+ THEN RETURN NULL;END IF;
+ IF (SELECT count(*) FROM pg_catalog.jsonb_array_elements(v->'jobs') j
+  WHERE j @> pg_catalog.jsonb_build_object('original_work_id',p_work,'source_ref',p_source,'independent_source_proof_verified',true))<>1
+ THEN RETURN NULL;END IF;
+ root_id:=(v->>'continuity_root_id')::uuid; current_revision:=(v->>'revision')::bigint;
+ head:=v->>'continuity_head_sha256';scope_hash:=v->>'frozen_shift_scope_sha256';
+ IF NOT coalesce(reality_internal.has_reconciled_final_loop_terminal_return_v1(p_shift,p_owner,p_work,p_source,root_id,scope_hash,current_revision),false)
+ THEN RETURN NULL;END IF;
+ -- Use only the current exact Universe worldline. A matching return from a
+ -- fork, another original, or an older owner/shift cannot inform this route.
+ WITH RECURSIVE ancestry AS (
+  SELECT u.*,ARRAY[u.event_id] AS seen FROM public.universe_events u
+  WHERE u.continuity_root_id=root_id AND 'sha256:'||u.lineage_hash=head
+   AND u.payload->>'owner_id'=p_owner::text AND u.payload->>'shift_id'=p_shift::text
+  UNION ALL
+  SELECT u.*,a.seen||u.event_id FROM ancestry a JOIN public.universe_events u
+   ON u.event_id=a.parent_event_id AND u.continuity_root_id=root_id AND u.worldline_id=a.worldline_id
+   AND u.lineage_hash=a.provenance#>>'{continuity_spine,prior_lineage_hash}'
+   WHERE u.payload->>'owner_id'=p_owner::text AND u.payload->>'shift_id'=p_shift::text
+    AND NOT u.event_id=ANY(a.seen) AND pg_catalog.cardinality(a.seen)<1024
+ )
+ SELECT CASE WHEN count(*)=1 THEN pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+  'status','VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
+  'owner_id',p_owner,'shift_id',p_shift,'original_work_id',p_work,'source_ref',p_source,
+  'continuity_root_id',root_id,'continuity_head_sha256',head,'continuity_revision',current_revision,
+  'universe_return_event_id',u.event_id,'parent_settlement_receipt_id',d.original_settlement_receipt_id,
+  'independent_verifier_worker_run_id',d.independent_verifier_worker_run_id,
+  'return_lineage_sha256','sha256:'||u.lineage_hash,'return_content_sha256','sha256:'||u.content_hash,
+  'next_action','RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY','read_only',true,'execution_authorized',false,
+  'replay_authorized',false,'production_changed',false))->0 END INTO proof
+ FROM ancestry u JOIN reality_internal.final_loop_parent_deliveries_v1 d
+  ON d.owner_id=p_owner AND d.shift_id=p_shift AND d.parent_original_work_id=p_work AND d.source_ref=p_source AND d.status='SETTLED'
+  AND u.payload->>'delivery_id'=d.delivery_id::text
+  AND u.payload->>'independent_parent_settlement_receipt_id'=d.original_settlement_receipt_id::text
+  AND u.payload->>'source_universe_outcome_event_id'=d.universe_outcome_event_id::text
+  AND u.payload->>'independent_verifier_worker_run_id'=d.independent_verifier_worker_run_id::text
+ WHERE u.entity_type='reality_final_loop_verified_cross_worldline_return_v1' AND u.event_kind='OUTCOME' AND u.epistemic_status='VERIFIED'
+  AND u.payload @> pg_catalog.jsonb_build_object('original_work_id',p_work,'source_ref',p_source,'independent_outcome_verified',true,
+   'original_job_completed',true,'new_authority_granted',false,'effect_executed_by_this_return',false,'production_changed',false)
+  AND u.content_hash=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    public.reality_continuity_canonical_json_v1(u.payload),'UTF8')),'hex');
+ RETURN proof;
+END $terminal_qualification_return$;
+REVOKE ALL ON FUNCTION reality_internal.read_terminal_universe_return_for_qualification_v1(uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_terminal_universe_return_for_qualification_v1(uuid,uuid,text,text) TO service_role;

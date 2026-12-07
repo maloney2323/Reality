@@ -96,6 +96,41 @@ DO $$DECLARE result jsonb; rejected boolean:=false; BEGIN
  OR public.reality_reconcile_verified_parent_universe_return_v1(public.fid(101),public.fid(104))->>'status' IS DISTINCT FROM 'TERMINAL_PARENT_LEDGER_ALREADY_RECONCILED_NO_REPLAY'
  THEN RAISE EXCEPTION 'HISTORICAL_RECONCILIATION_FAILED %',result;END IF;
 END$$;
+
+-- Exercise the existing terminal-ledger reader across the old return format.
+-- The fixture supplies the independent terminal verifier's existing verdict
+-- from the completed terminal reconciliation above; the production reader
+-- verifies Universe owner, original, receipt, content, and causal ancestry.
+CREATE FUNCTION reality_internal.has_reconciled_final_loop_terminal_return_v1(p_shift uuid,p_owner uuid,p_work text,p_source text,p_root uuid,p_scope text,p_revision bigint)
+RETURNS boolean LANGUAGE sql STABLE AS $terminal_consumer_fixture$
+ SELECT EXISTS(SELECT 1 FROM reality_internal.final_loop_transition_receipts_v1 t
+  WHERE t.shift_id=p_shift AND t.owner_id=p_owner AND t.original_work_id=p_work AND t.source_ref=p_source
+   AND t.continuity_root_id=p_root AND t.frozen_shift_scope_sha256=p_scope
+   AND t.expected_revision<p_revision AND t.reason_code='VERIFIED_TERMINAL_RETURN_RECONCILED');
+$terminal_consumer_fixture$;
+DO $terminal_consumer$
+DECLARE f record; historical jsonb; original_hash text;
+BEGIN
+ SELECT * INTO STRICT f FROM reality_internal.fixture_scope WHERE shift_id=public.fid(101);
+ historical:=reality_internal.read_terminal_universe_return_for_qualification_v1(f.owner_id,f.shift_id,f.work_id,f.source_ref);
+ IF NOT coalesce(historical @> jsonb_build_object(
+  'status','VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
+  'universe_return_event_id',public.fid(115),'parent_settlement_receipt_id',public.fid(109),
+  'independent_verifier_worker_run_id',public.fid(111),'continuity_revision',2,
+  'next_action','RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY','read_only',true,'execution_authorized',false,'replay_authorized',false),false)
+ OR reality_internal.read_terminal_universe_return_for_qualification_v1(public.fid(202),f.shift_id,f.work_id,f.source_ref) IS NOT NULL
+ OR reality_internal.read_terminal_universe_return_for_qualification_v1(f.owner_id,f.shift_id,'work:'||repeat('f',32),f.source_ref) IS NOT NULL
+ OR reality_internal.read_terminal_universe_return_for_qualification_v1(f.owner_id,f.shift_id,f.work_id,'https://github.com/fixture/repo/pull/999') IS NOT NULL
+ THEN RAISE EXCEPTION 'HISTORICAL_UNIVERSE_RETURN_NOT_CONSUMED_EXACTLY %',historical;END IF;
+ SELECT content_hash INTO original_hash FROM public.universe_events WHERE event_id=public.fid(115);
+ UPDATE public.universe_events SET content_hash=repeat('0',64) WHERE event_id=public.fid(115);
+ IF reality_internal.read_terminal_universe_return_for_qualification_v1(f.owner_id,f.shift_id,f.work_id,f.source_ref) IS NOT NULL
+ THEN RAISE EXCEPTION 'CORRUPTED_HISTORICAL_RETURN_CONSUMED';END IF;
+ UPDATE public.universe_events SET content_hash=original_hash WHERE event_id=public.fid(115);
+ IF EXISTS(SELECT 1 FROM public.universe_events WHERE event_id=public.fid(115) AND payload ? 'learning_chain')
+ THEN RAISE EXCEPTION 'HISTORICAL_LEARNING_FABRICATED';END IF;
+END $terminal_consumer$;
+
 SET LOCAL ROLE service_role;
 DO $$DECLARE result jsonb; rejected boolean:=false; BEGIN
  -- An expired finite shift must not append a new operational return.
