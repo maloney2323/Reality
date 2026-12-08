@@ -1,3 +1,4 @@
+import {recordOneFinalLoopEvidenceCheckpoint} from './reality-final-loop-signed-worker-bridge-v1.js';
 import {stageClaimedChildSourcePlan} from './reality-final-loop-pr-source-handoff-v1.js';
 // Thin Universe logical contract. Existing sources, scope fences and
 // independent verification remain authoritative. No new storage or dispatcher.
@@ -495,6 +496,37 @@ function isVerifiedOriginalDeliveryWakeResult(result){
 // Re-observe the native settlement through the existing Spine/Ledger
 // verifier after the writer returns and before acknowledging the wake.
 // A missing read never retries installation or settlement.
+// Select the candidate from one exact canonical claim, never from the
+// shift's candidate ordering. The existing atomic writer still owns the
+// pre-event/causal reconciliation fence; this bridge cannot bypass it.
+async function recordExactSignedFinalLoopCheckpoint({
+ db,wake,claim,delivery,release,inspection,runId,leaseId,env=process.env,call=shiftRpc,fetchImpl=fetch
+}={}){
+ const denied=()=>freeze({status:'FINAL_LOOP_EXACT_SIGNED_CHECKPOINT_SCOPE_UNVERIFIED',
+  evidence_checkpoint_acknowledged:false,successor_signed_wake_verified:false,
+  execution_authorized:false,original_job_completed:false,production_changed:false});
+ const scope=claim?.exact_checkpoint_scope;
+ const guard=inspection?.shared_continuity_guard;
+ if(!scope||env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
+  scope.decision!=='REFRESH'||scope.reason_code!=='CANONICAL_ACCEPTANCE_PENDING'||
+  claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.execution_authorized!==false||
+  claim.production_changed!==false||claim.worker_run_id!==runId||scope.worker_run_id!==runId||scope.lease_id!==leaseId||
+  claim.event_id!==scope.event_id||delivery?.kind!=='RESUME'||delivery.event_id!==scope.event_id||
+  delivery.owner_id!==scope.owner_id||delivery.shift_id!==scope.shift_id||wake?.shift_id!==scope.shift_id||
+  [runId,leaseId,scope.owner_id,scope.shift_id,scope.event_id,scope.continuity_root_id].some(x=>!UUID.test(x||''))||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==runId||
+  release.shift_id!==scope.shift_id||release.release_sha!==delivery.release_sha||release.release_activated!==false||
+  release.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||guard.execution_authorized!==false||
+  guard.owner_id!==scope.owner_id||guard.shift_id!==scope.shift_id||
+  guard.continuity_root_id!==scope.continuity_root_id||guard.continuity_head_sha256!==scope.continuity_head_sha256||
+  guard.revision!==scope.continuity_revision||
+  !/^work:[a-f0-9]{32}$/.test(scope.original_work_id||'')||typeof scope.source_ref!=='string')return denied();
+ return recordOneFinalLoopEvidenceCheckpoint({db,wake,workerRunId:runId,inspection,
+  exactCheckpointScope:scope,env,call,fetchImpl});
+}
+
 async function verifySignedOriginalWorkerContinuityReturn({
  db,claim,guard,result,runId,leaseId,call=shiftRpc,fetchImpl=fetch
 }={}){
@@ -576,7 +608,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,
+ verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

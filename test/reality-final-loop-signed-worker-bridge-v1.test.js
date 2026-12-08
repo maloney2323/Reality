@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import {inspectFinalLoopOnExistingSignedWorker as inspect,
  recordOneFinalLoopEvidenceCheckpoint as record}
  from '../src/reality-final-loop-signed-worker-bridge-v1.js';
@@ -972,4 +973,53 @@ test('registered evidence modes cannot mark a missing outcome as a successful wa
  assert.equal(Universe.hasVerifiedEvidenceCapabilityOutcome('unknown',verified[0][1]),false);
  for(const status of ['SIGNED_PROVIDER_REVIEW_EVIDENCE_ARCHIVED_ORIGINAL_OPEN','PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED','PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED','PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK'])
   assert.equal(Universe.hasVerifiedEvidenceCapabilityOutcome('INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',status),true);
+});
+
+test('signed exact checkpoint uses the second candidate only and preserves the database causal fence',async()=>{
+ const first=work,second='work:'+'2'.repeat(32);
+ const other='https://github.com/maloney2323/Reality/issues/302';
+ const event='eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeee',lease='ffffffff-ffff-4fff-ffff-ffffffffffff';
+ const root='cccccccc-cccc-4ccc-cccc-cccccccccccc',releaseSha='a'.repeat(40);
+ const strict={...checkpointEnv,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED:'true',VERCEL_GIT_COMMIT_SHA:releaseSha};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
+  continuity_root_id:root,continuity_head_sha256:sha('e'),revision:1,execution_authorized:false};
+ const scope={owner_id:owner,shift_id:shift,event_id:event,worker_run_id:run,lease_id:lease,original_work_id:second,
+  source_ref:other,continuity_root_id:root,continuity_head_sha256:sha('e'),continuity_revision:1,
+  frozen_shift_scope_sha256:sha('2'),decision:'REFRESH',reason_code:'CANONICAL_ACCEPTANCE_PENDING'};
+ const inspection={...expectedInspection,owner_id:owner,shared_continuity_guard:guard,checkpoint_candidates:[
+  {original_work_id:first,source_ref:source},{original_work_id:second,source_ref:other}]};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:event,worker_run_id:run,
+  execution_authorized:false,production_changed:false,exact_checkpoint_scope:scope};
+ const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,
+  release_sha:releaseSha,release_activated:false};
+ const calls=[];
+ const invoke=(response,changes={})=>Universe.recordExactSignedFinalLoopCheckpoint({
+  db,wake,claim,release,inspection,delivery:{kind:'RESUME',event_id:event,owner_id:owner,shift_id:shift,release_sha:releaseSha},
+  runId:run,leaseId:lease,env:strict,call:async(_db,rpc,args)=>{
+   assert.equal(rpc,'reality_record_final_loop_evidence_checkpoint_v1');
+   assert.equal(args.p_original_work_id,second);assert.equal(args.p_expected_revision,1);
+   calls.push(args);return response;
+  },...changes});
+ const durable={...receipt,original_work_id:second,shared_continuity_guard_verified:true,
+  shared_continuity_observation_sha256:sha('e'),next_continuity_revision:2,event_subscriptions_rebound_to_next_revision:0};
+ for(const bad of [{leaseId:event},{claim:{...claim,event_id:lease}},
+  {claim:{...claim,exact_checkpoint_scope:{...scope,continuity_revision:2}}},
+  {claim:{...claim,exact_checkpoint_scope:{...scope,source_ref:source}}},
+  {inspection:{...inspection,checkpoint_candidates:[...inspection.checkpoint_candidates,inspection.checkpoint_candidates[1]]}}]){
+  const rejected=await invoke(durable,bad);
+  assert.notEqual(rejected.evidence_checkpoint_acknowledged,true);
+ }
+ assert.equal(calls.length,0);
+ const refused=await invoke({status:'FINAL_LOOP_EVENT_SUBSCRIPTION_CAUSAL_RECONCILIATION_REQUIRED'});
+ assert.equal(refused.status,'FINAL_LOOP_EVENT_SUBSCRIPTION_CAUSAL_RECONCILIATION_REQUIRED');
+ assert.notEqual(refused.evidence_checkpoint_acknowledged,true);
+ const result=await invoke(durable);
+ assert.equal(calls.length,2);
+ assert.equal(result.original_work_id,second);
+ assert.equal(result.evidence_checkpoint_acknowledged,true);
+ assert.equal(result.event_subscriptions_rebound_to_next_revision,0);
+ assert.equal(result.successor_signed_wake_verified,false);
+ const unsigned=await record({db,wake,workerRunId:run,inspection,env:strict,call:async()=>assert.fail('unsigned checkpoint wrote')});
+ assert.equal(unsigned.status,'FINAL_LOOP_EXACT_SIGNED_CHECKPOINT_SCOPE_REQUIRED');
 });

@@ -662,7 +662,7 @@ export async function inspectFinalLoopOnExistingSignedWorker({
 // The real service-only DB rechecks original/shift/lineage and CAS revision.
 // Nothing here executes work, authorizes repair, installs, or settles.
 export async function recordOneFinalLoopEvidenceCheckpoint({
- db,wake,workerRunId,inspection,env=process.env,
+ db,wake,workerRunId,inspection,exactCheckpointScope=null,env=process.env,
  call=shiftRpc,fetchImpl=fetch
 }={}){
  if(env.VERCEL_ENV!=='preview'||
@@ -683,7 +683,20 @@ export async function recordOneFinalLoopEvidenceCheckpoint({
   return safe('FINAL_LOOP_EVIDENCE_CHECKPOINT_SCOPE_UNVERIFIED');
  if(inspection.checkpoint_candidates.length===0)
   return safe('FINAL_LOOP_PENDING_ACCEPTANCE_ALREADY_CHECKPOINTED');
- const original=inspection.checkpoint_candidates[0];
+ const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
+ const scope=exactCheckpointScope;
+ if(canonical&&!scope)return safe('FINAL_LOOP_EXACT_SIGNED_CHECKPOINT_SCOPE_REQUIRED');
+ if(scope&&(scope.owner_id!==inspection.owner_id||scope.shift_id!==wake.shift_id||
+  scope.worker_run_id!==workerRunId||scope.continuity_root_id!==inspection.shared_continuity_guard?.continuity_root_id||
+  scope.continuity_head_sha256!==inspection.continuity_head_sha256||scope.continuity_revision!==inspection.revision||
+  scope.frozen_shift_scope_sha256!==inspection.frozen_shift_scope_sha256))
+  return safe('FINAL_LOOP_EXACT_SIGNED_CHECKPOINT_SCOPE_DRIFT');
+ const matches=scope?inspection.checkpoint_candidates.filter(x=>
+  x?.original_work_id===scope.original_work_id&&x.source_ref===scope.source_ref):
+  inspection.checkpoint_candidates;
+ // Even legacy isolated callers may not resolve ambiguity by list order.
+ if(matches.length!==1)return safe('FINAL_LOOP_EXACT_SIGNED_CHECKPOINT_CANDIDATE_UNVERIFIED');
+ const [original]=matches;
  if(!/^work:[a-f0-9]{32}$/.test(original?.original_work_id||'')||
     typeof original.source_ref!=='string')
   return safe('FINAL_LOOP_PENDING_ORIGINAL_IDENTITY_UNVERIFIED');
@@ -707,7 +720,8 @@ export async function recordOneFinalLoopEvidenceCheckpoint({
   });
  }
  if(['FINAL_LOOP_EXISTING_CHECKPOINT_NO_REPLAY',
-     'FINAL_LOOP_CAUSAL_HEAD_OR_SCOPE_DRIFT_NO_REPLAY'].includes(receipt?.status))
+     'FINAL_LOOP_CAUSAL_HEAD_OR_SCOPE_DRIFT_NO_REPLAY',
+     'FINAL_LOOP_EVENT_SUBSCRIPTION_CAUSAL_RECONCILIATION_REQUIRED'].includes(receipt?.status))
   return safe(receipt.status,{
    shift_id:wake.shift_id,original_work_id:original.original_work_id
   });
@@ -746,6 +760,8 @@ export async function recordOneFinalLoopEvidenceCheckpoint({
   checkpoint_receipt_id:receipt.receipt_id,
   checkpoint_receipt_sha256:receipt.receipt_sha256,
   evidence_checkpoint_acknowledged:true,
+  // Rebinding is a CAS result, not evidence that a successor was issued.
+  successor_signed_wake_verified:false,
   next_continuity_revision:receipt.next_continuity_revision??null,
   event_subscriptions_rebound_to_next_revision:
    receipt.event_subscriptions_rebound_to_next_revision??null
