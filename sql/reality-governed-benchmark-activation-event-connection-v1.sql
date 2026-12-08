@@ -2501,7 +2501,7 @@ BEGIN
  AND q.reconciliation_snapshot->>'shift_id'=a.shift_id::text
  AND q.reconciliation_snapshot->>'original_candidate_work_id'=a.runtime_scope->>'original_work_id'
  AND q.reconciliation_checked_at>stamp-interval '20 minutes')
- OR NOT CASE WHEN a.runtime_scope ? 'pinned_builder_triage_event_id' OR a.runtime_scope ? 'pinned_builder_investigation_receipt_sha256'
+ OR NOT (CASE WHEN a.runtime_scope ? 'pinned_builder_triage_event_id' OR a.runtime_scope ? 'pinned_builder_investigation_receipt_sha256'
  THEN a.runtime_scope->>'diagnostic_review_continuation_v1' IS NOT DISTINCT FROM 'true'
   AND a.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
   AND a.runtime_scope->>'builder_failure_triage_v1' IS DISTINCT FROM 'true'
@@ -2524,7 +2524,7 @@ BEGIN
   AND reality_internal.read_final_loop_verified_investigation_v1(a.owner_id,a.shift_id,
    a.runtime_scope->>'original_work_id',a.runtime_scope->>'source_ref',
    a.runtime_scope->>'continuity_head_sha256',(a.runtime_scope->>'continuity_revision')::bigint)->>'evidence_kind'='QUALIFIER_ARCHITECTURE_DIAGNOSTIC')))
- END
+ END)
  THEN RETURN pg_catalog.jsonb_build_object('state','RECOVERY_DEMAND_NOT_CURRENT');END IF;
  -- Never dispatch to a supplied arbitrary URL, branch alias or production.
  -- Host came from the independently read immutable READY deployment and is
