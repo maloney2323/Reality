@@ -1427,6 +1427,24 @@ BEGIN
   OR reality_internal.intake_verified_recovery_qualification_v1(s)<>0
   OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
  THEN RAISE EXCEPTION 'DEMAND_NOT_DURABLE_OR_ADVANCED_UNDER_OLD_AUTHORITY';END IF;
+ IF reality_internal.read_fresh_recovery_preparation_gate_v1(req)->>'status'
+   IS DISTINCT FROM 'EXACT_CURRENT_DIAGNOSTIC_AUTHORITY_NOT_VERIFIED'
+ THEN RAISE EXCEPTION 'MISSING_AUTHORITY_NOT_BLOCKED';END IF;
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(owner_id,shift_id,running_release_sha,recorded_at)
+ VALUES(o,s,repeat('b',40),clock_timestamp());
+ PERFORM reality_internal.notify_qualified_benchmark_recovery_v1();
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 r
+  WHERE r.request_id=req AND r.activation_dispatch->'fresh_recovery_qualification_demand'=demand
+  AND r.activation_dispatch#>>'{fresh_recovery_preparation_gate,status}'='RECONCILE_CONTRADICTORY_PRIOR_OUTCOME')
+ THEN RAISE EXCEPTION 'LATE_WAKE_CONTRADICTION_NOT_SURFACED';END IF;
+ DELETE FROM reality_internal.governed_signed_worker_release_wakes_v1 WHERE owner_id=o AND shift_id=s;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,state,expires_at,
+  runtime_scope,scheduled_alias) VALUES(gen_random_uuid(),o,s,'PREPARED',clock_timestamp()+interval '5 minutes',
+  jsonb_build_object('original_work_id',orig,'source_ref',source),'reality-signed-worker-fixture.vercel.app');
+ IF reality_internal.read_fresh_recovery_preparation_gate_v1(req)->>'status'
+   IS DISTINCT FROM 'FOLLOW_EXISTING_SUCCESSOR_NO_DUPLICATE'
+  OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
+ THEN RAISE EXCEPTION 'DISTINCT_ACTIVE_SUCCESSOR_NOT_FOLLOWED';END IF;
  -- Inventory-transfer fixtures: an expired attempt is not by itself evidence of no posting.
  IF reality_internal.recovery_qualification_next_action_v1(true,'UNKNOWN')
       IS DISTINCT FROM 'RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY'

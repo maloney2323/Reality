@@ -626,6 +626,69 @@ BEGIN
 END $recovery_intake$;
 REVOKE ALL ON FUNCTION reality_internal.intake_verified_recovery_qualification_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 
+-- Verify current local prerequisites before the existing release qualifier
+-- may consider a distinct preparation. This is a projection, not a grant.
+CREATE OR REPLACE FUNCTION reality_internal.read_fresh_recovery_preparation_gate_v1(p_request_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $fresh_preparation_gate$
+DECLARE a record; d jsonb; g jsonb; reason text;
+BEGIN
+ IF current_user<>'postgres' OR p_request_id IS NULL THEN RETURN NULL;END IF;
+ SELECT r.*,s.authorized_at,s.closed_at,s.planned_start_at,s.planned_end_at,
+  w.state AS warrant_state,w.mode AS warrant_mode,w.source_scope,w.benchmark_activation_delegation_history,
+  s.plan_fingerprint AS current_plan
+ INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ JOIN reality_internal.governed_employee_shifts_v1 s ON s.owner_id=r.owner_id AND s.shift_id=r.shift_id
+ LEFT JOIN reality_internal.governed_employee_completion_warrants_v1 w
+  ON w.owner_id=s.owner_id AND w.shift_id=s.shift_id AND w.plan_fingerprint=s.plan_fingerprint
+ WHERE r.request_id=p_request_id;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ d:=a.activation_dispatch->'fresh_recovery_qualification_demand';
+ IF NOT coalesce(d @> pg_catalog.jsonb_build_object('schema','reality-recovery-qualification-demand-v1',
+  'status','PENDING_FRESH_QUALIFICATION','owner_id',a.owner_id,'shift_id',a.shift_id,
+  'prior_request_id',a.request_id,'original_work_id',a.runtime_scope->>'original_work_id',
+  'source_ref',a.runtime_scope->>'source_ref','qualification_only',true,'successor_authorized',false,
+  'execution_authorized',false,'installation_authorized',false,'replay_authorized',false),false)
+ OR d->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to((d-'receipt_sha256')::text,'UTF8')),'hex')
+ OR d->>'basis_receipt_sha256' IS DISTINCT FROM a.activation_dispatch#>>'{pre_switch_timeout_verdict,receipt_sha256}'
+ THEN RETURN NULL;END IF;
+ g:=a.benchmark_activation_delegation_history->-1;
+ reason:=CASE
+  WHEN a.state NOT IN ('PREPARED','EXPIRED_UNAPPROVED') OR a.expires_at>clock_timestamp()
+   OR a.claim_id IS NOT NULL OR a.claimed_at IS NOT NULL OR a.approval_receipt_sha256 IS NOT NULL
+   OR a.provider_alias_observed_at IS NOT NULL OR a.provider_alias_observed_deployment_id IS NOT NULL
+   OR EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 v
+    WHERE v.owner_id=a.owner_id AND v.shift_id=a.shift_id AND v.running_release_sha=a.release_sha AND v.recorded_at>=a.prepared_at)
+   THEN 'RECONCILE_CONTRADICTORY_PRIOR_OUTCOME'
+  WHEN a.closed_at IS NOT NULL OR a.authorized_at IS NULL OR a.planned_start_at IS NULL OR a.planned_end_at IS NULL
+   OR a.planned_start_at>clock_timestamp() OR a.planned_end_at<=clock_timestamp()
+   THEN 'EXISTING_SHIFT_NOT_ACTIVE'
+  WHEN EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 z
+   WHERE z.owner_id=a.owner_id AND z.shift_id=a.shift_id AND z.scheduled_alias=a.scheduled_alias
+    AND z.request_id<>a.request_id AND z.prepared_at>=a.prepared_at
+    AND z.runtime_scope->>'original_work_id'=d->>'original_work_id' AND z.runtime_scope->>'source_ref'=d->>'source_ref'
+    AND (z.state='CLAIMED_ONCE' OR (z.state='PREPARED' AND z.expires_at>clock_timestamp())))
+   THEN 'FOLLOW_EXISTING_SUCCESSOR_NO_DUPLICATE'
+  WHEN a.warrant_state IS DISTINCT FROM 'ACTIVE' OR a.warrant_mode IS DISTINCT FROM 'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+   OR a.runtime_scope->>'plan_fingerprint' IS DISTINCT FROM a.current_plan
+   OR NOT coalesce(g @> pg_catalog.jsonb_build_object('state','ACTIVE','scope','DIAGNOSTIC_BENCHMARK_ACTIVATION_ONLY',
+    'owner_id',a.owner_id,'shift_id',a.shift_id,'plan_fingerprint',a.current_plan,
+    'source_ref',d->>'source_ref','original_work_id',d->>'original_work_id',
+    'production_permitted',false,'installation_permitted',false,'business_execution_permitted',false),false)
+   OR g->>'expires_at' IS NULL OR (g->>'expires_at')::timestamptz<=clock_timestamp()
+   OR g->>'grant_receipt_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+      pg_catalog.convert_to((g-'grant_receipt_sha256')::text,'UTF8')),'hex')
+   OR g->>'source_scope_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+      pg_catalog.convert_to(a.source_scope::text,'UTF8')),'hex')
+   OR NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(a.source_scope) z WHERE z->>'source_ref'=d->>'source_ref')
+   THEN 'EXACT_CURRENT_DIAGNOSTIC_AUTHORITY_NOT_VERIFIED'
+  ELSE 'CHECK_CURRENT_TARGET_SHARED_BUDGET_AND_MATERIAL_PREPARATION_EFFECT' END;
+ RETURN pg_catalog.jsonb_build_object('status',reason,'request_id',a.request_id,
+ 'qualification_demand_sha256',d->>'receipt_sha256','read_only',true,'preparation_authorized',false,
+ 'execution_authorized',false,'installation_authorized',false,'replay_authorized',false);
+END $fresh_preparation_gate$;
+REVOKE ALL ON FUNCTION reality_internal.read_fresh_recovery_preparation_gate_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1()
 RETURNS integer LANGUAGE plpgsql SET search_path='' AS $recover_notify$
 DECLARE a record; h record; pin jsonb; marker jsonb; body jsonb; observation jsonb; history jsonb; prior_target text; pre_effect boolean; tok text; bypass text; issued bigint; signature text; req bigint; n integer:=0; triage_shift uuid; triage_event uuid;
@@ -636,6 +699,19 @@ BEGIN
   n:=n+reality_internal.verify_benchmark_activation_timeout_effect_v1();
   n:=n+reality_internal.verify_benchmark_pre_switch_timeout_v1();
   n:=n+reality_internal.intake_verified_recovery_qualification_v1();
+  -- Publish only the qualifier's current read-only view. Old evidence remains
+  -- immutable; a later contradiction or duplicate blocks new preparation.
+  FOR a IN SELECT r.request_id FROM reality_internal.governed_worker_release_approvals_v1 r
+   WHERE r.activation_dispatch ? 'fresh_recovery_qualification_demand'
+   ORDER BY r.prepared_at DESC,r.request_id LIMIT 40 FOR UPDATE SKIP LOCKED
+  LOOP
+   body:=reality_internal.read_fresh_recovery_preparation_gate_v1(a.request_id);
+   IF body IS NOT NULL THEN
+    UPDATE reality_internal.governed_worker_release_approvals_v1
+     SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object('fresh_recovery_preparation_gate',body)
+     WHERE request_id=a.request_id AND activation_dispatch->'fresh_recovery_preparation_gate' IS DISTINCT FROM body;
+   END IF;
+  END LOOP;
  EXCEPTION WHEN OTHERS THEN RAISE WARNING 'ACTIVATION_TIMEOUT_OBSERVATION_PENDING SQLSTATE=%',SQLSTATE;END;
  FOR a IN SELECT r.* FROM reality_internal.governed_worker_release_approvals_v1 r
   WHERE r.activation_dispatch ? 'recovery_target'
