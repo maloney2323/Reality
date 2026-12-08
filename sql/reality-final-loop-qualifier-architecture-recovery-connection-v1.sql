@@ -154,6 +154,44 @@ BEGIN
  IF current_user NOT IN ('service_role','postgres') OR p_shift_id IS NULL THEN
   RETURN pg_catalog.jsonb_build_object('status','DIAGNOSTIC_SCOPE_UNAVAILABLE','execution_authorized',false);
  END IF;
+ -- A verified completed triage yields a read-only review direction for
+ -- the same active maintenance demand, never another investigation.
+ IF pg_catalog.to_regprocedure('public.reality_read_pinned_builder_triage_review_evidence_v1(uuid,text,uuid,uuid)') IS NOT NULL THEN
+  WITH matches AS MATERIALIZED (
+   SELECT DISTINCT b.proof,d.source_evidence,s.plan_fingerprint
+   FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(p_shift_id) d
+   JOIN reality_internal.governed_employee_shifts_v1 s ON s.owner_id=d.owner_id AND s.shift_id=d.shift_id
+   JOIN reality_internal.final_loop_resume_events_v1 e ON e.owner_id=d.owner_id AND e.shift_id=d.shift_id
+    AND e.original_work_id=d.source_evidence->>'original_work_id' AND e.source_ref=d.source_evidence->>'source_ref'
+    AND e.continuity_head_sha256=d.source_evidence->>'continuity_head_sha256'
+    AND e.continuity_revision::text=d.source_evidence->>'continuity_revision'
+    AND e.state='SHADOW_OBSERVED' AND e.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
+    AND e.signal_next_action='TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY'
+   JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=e.release_continuation_claim_id
+    AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id AND a.runtime_scope->>'builder_failure_triage_v1'='true'
+   JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.owner_id=e.owner_id AND i.shift_id=e.shift_id
+    AND i.incident_id::text=a.runtime_scope->>'builder_failure_incident_id'
+    AND i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+   CROSS JOIN LATERAL (SELECT public.reality_read_pinned_builder_triage_review_evidence_v1(e.event_id,i.investigation_receipt_sha256) proof OFFSET 0) b
+   WHERE d.source_evidence->>'diagnostic_scope'='EXISTING_EXACT_MAINTENANCE_SOURCE_INVESTIGATION_ONLY'
+    AND b.proof->>'status'='EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY'
+    AND b.proof->>'continuity_root_id'=d.source_evidence->>'continuity_root_id'
+  )
+  SELECT count(*)::int,pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+   'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',
+   'owner_id',proof->'owner_id','shift_id',proof->'shift_id','original_work_id',proof->'original_work_id',
+   'source_ref',proof->'source_ref','plan_fingerprint',plan_fingerprint,'continuity_root_id',proof->'continuity_root_id',
+   'continuity_head_sha256',proof->'continuity_head_sha256','continuity_revision',proof->'continuity_revision',
+   'qualifier_receipt_sha256',source_evidence->'qualifier_receipt_sha256',
+   'unresolved_proof_gates',source_evidence->'unresolved_proof_gates',
+   'diagnostic_incident_id',proof->'incident_id','diagnostic_evidence_sha256',proof->'investigation_receipt_sha256',
+   'pinned_builder_triage_event_id',proof->'triage_event_id',
+   'pinned_builder_investigation_receipt_sha256',proof->'investigation_receipt_sha256',
+   'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false,
+   'installation_authorized',false,'original_job_completed',false,'production_changed',false))->0 INTO n,result FROM matches;
+  IF n=1 THEN RETURN result;END IF;
+  IF n>1 THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_PINNED_REVIEW_SCOPE_AMBIGUOUS_NO_REPLAY','execution_authorized',false);END IF;
+ END IF;
  SELECT count(*)::integer,pg_catalog.jsonb_agg(
   pg_catalog.jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',
    'owner_id',d.owner_id,'shift_id',d.shift_id,'original_work_id',d.source_evidence->>'original_work_id',
@@ -288,6 +326,10 @@ BEGIN
   'diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256',
   'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false,
   'installation_authorized',false,'original_job_completed',false,'production_changed',false),false)
+ THEN RETURN NULL;END IF;
+ IF d->>'pinned_builder_triage_event_id' IS DISTINCT FROM a.runtime_scope->>'pinned_builder_triage_event_id'
+  OR d->>'pinned_builder_investigation_receipt_sha256' IS DISTINCT FROM a.runtime_scope->>'pinned_builder_investigation_receipt_sha256'
+  OR ((d ? 'pinned_builder_triage_event_id') AND a.runtime_scope->>'diagnostic_review_continuation_v1' IS DISTINCT FROM 'true')
  THEN RETURN NULL;END IF;
  RETURN d||pg_catalog.jsonb_build_object('release_claim_id',a.claim_id,'release_sha',a.release_sha,'release_ref',a.release_ref);
 END $diagnostic_release$;
@@ -1569,9 +1611,17 @@ BEGIN
        AND c.next_qualified_action=ev.signal_next_action AND c.state='SUSPENDED')
     FOR UPDATE OF ev;
    IF FOUND THEN
-    evidence:=reality_internal.read_final_loop_verified_investigation_v1(p_owner_id,p_shift_id,
-     claimed_event.original_work_id,claimed_event.source_ref,claimed_event.continuity_head_sha256,claimed_event.continuity_revision);
-    IF evidence->>'evidence_kind'='QUALIFIER_ARCHITECTURE_DIAGNOSTIC'
+    evidence:=reality_internal.read_qualifier_diagnostic_release_v1(claimed_event.release_continuation_claim_id);
+    IF evidence ? 'pinned_builder_triage_event_id' THEN
+     evidence:=public.reality_read_pinned_builder_triage_review_evidence_v1(
+      (evidence->>'pinned_builder_triage_event_id')::uuid,evidence->>'pinned_builder_investigation_receipt_sha256');
+     evidence:=evidence||pg_catalog.jsonb_build_object('evidence_kind','PINNED_BUILDER_TRIAGE_DIAGNOSTIC',
+      'investigation_worker_run_id',evidence->'triage_worker_run_id','review_predecessor_receipt_sha256',evidence->'investigation_receipt_sha256');
+    ELSE
+     evidence:=reality_internal.read_final_loop_verified_investigation_v1(p_owner_id,p_shift_id,
+      claimed_event.original_work_id,claimed_event.source_ref,claimed_event.continuity_head_sha256,claimed_event.continuity_revision);
+    END IF;
+    IF evidence->>'evidence_kind' IN ('QUALIFIER_ARCHITECTURE_DIAGNOSTIC','PINNED_BUILDER_TRIAGE_DIAGNOSTIC')
      AND evidence->>'investigation_receipt_sha256'=claimed_event.source_receipt_sha256
      AND evidence->>'review_predecessor_receipt_sha256'=claimed_event.previous_receipt_sha256
      AND evidence->>'investigation_worker_run_id'<>p_worker_run_id::text
@@ -1581,6 +1631,7 @@ BEGIN
      GET DIAGNOSTICS n=ROW_COUNT;
      IF n=1 THEN independent_review_only:=true;
       ledger_context:=pg_catalog.jsonb_build_object('maintenance_diagnostic_review',true,'owner_id',p_owner_id,
+       'pinned_builder_review_only',evidence->>'evidence_kind'='PINNED_BUILDER_TRIAGE_DIAGNOSTIC',
        'original_work_id',claimed_event.original_work_id,'source_ref',claimed_event.source_ref,
        'investigation_receipt_sha256',claimed_event.source_receipt_sha256,'replay_authorized',false,'installation_authorized',false);
      END IF;
@@ -2031,10 +2082,11 @@ BEGIN
    IF diagnostic.runtime_scope->>'diagnostic_review_continuation_v1'='true' THEN
     diagnostic_event:=reality_internal.stage_final_loop_independent_investigation_review_v1(diagnostic.request_id);
    END IF;
-   IF diagnostic_event IS NULL THEN
+   IF diagnostic_event IS NULL AND NOT (diagnostic.runtime_scope ? 'pinned_builder_triage_event_id') THEN
     diagnostic_event:=reality_internal.stage_qualifier_diagnostic_event_v1(release_claim);
    END IF;
   END IF;
+  IF diagnostic_event IS NULL AND diagnostic.runtime_scope ? 'pinned_builder_triage_event_id' THEN RETURN NULL;END IF;
   IF diagnostic_event IS NULL AND diagnostic.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true' THEN
    delivery_recovery:=reality_internal.read_unclaimed_diagnostic_delivery_recovery_v1(release_claim);
    IF delivery_recovery IS NOT NULL THEN diagnostic_event:=(delivery_recovery->>'event_id')::uuid;END IF;
@@ -2759,11 +2811,22 @@ BEGIN
   AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
    WHERE newer.scheduled_alias=r.scheduled_alias AND newer.provider_alias_observed_at>r.provider_alias_observed_at);
  IF FOUND THEN
-  IF reality_internal.read_qualifier_diagnostic_release_v1(a.claim_id) IS NULL THEN RETURN NULL;END IF;
+  successor:=reality_internal.read_qualifier_diagnostic_release_v1(a.claim_id);
+  IF successor IS NULL THEN RETURN NULL;END IF;
+  IF successor ? 'pinned_builder_triage_event_id' THEN
+   evidence:=public.reality_read_pinned_builder_triage_review_evidence_v1(
+    (successor->>'pinned_builder_triage_event_id')::uuid,successor->>'pinned_builder_investigation_receipt_sha256');
+   IF evidence IS NULL THEN RETURN NULL;END IF;
+   evidence:=evidence||pg_catalog.jsonb_build_object('evidence_kind','PINNED_BUILDER_TRIAGE_DIAGNOSTIC',
+    'qualifier_receipt_sha256',successor->'qualifier_receipt_sha256',
+    'review_predecessor_receipt_sha256',successor->'diagnostic_evidence_sha256',
+    'unresolved_proof_gates',successor->'unresolved_proof_gates');
+  ELSE
   evidence:=reality_internal.read_final_loop_verified_investigation_v1(a.owner_id,a.shift_id,
    a.runtime_scope->>'original_work_id',a.runtime_scope->>'source_ref',
    a.runtime_scope->>'continuity_head_sha256',(a.runtime_scope->>'continuity_revision')::bigint);
-  IF evidence->>'evidence_kind' IS DISTINCT FROM 'QUALIFIER_ARCHITECTURE_DIAGNOSTIC'
+  END IF;
+  IF evidence IS NULL OR evidence->>'evidence_kind' NOT IN ('QUALIFIER_ARCHITECTURE_DIAGNOSTIC','PINNED_BUILDER_TRIAGE_DIAGNOSTIC')
    OR evidence->>'incident_id' IS DISTINCT FROM a.runtime_scope->>'diagnostic_incident_id'
    OR evidence->>'review_predecessor_receipt_sha256' IS DISTINCT FROM a.runtime_scope->>'diagnostic_evidence_sha256'
    THEN RETURN NULL;END IF;
@@ -2892,6 +2955,26 @@ BEGIN
     WHERE e.owner_id=a.owner_id AND e.shift_id=a.shift_id AND e.original_work_id=sub.original_work_id
      AND (e.state='SHADOW_PENDING' OR (e.signal_kind='VERIFIED_INVESTIGATION_REVIEW'
       AND e.source_receipt_sha256=evidence->>'investigation_receipt_sha256'))) THEN RETURN NULL;END IF;
+  IF evidence->>'evidence_kind'='PINNED_BUILDER_TRIAGE_DIAGNOSTIC' THEN
+   -- One subscription per obligation and signal type. Rebind only an exact,
+   -- already consumed predecessor; preserve all historical review rows.
+   UPDATE reality_internal.final_loop_resume_conditions_v1 c
+    SET subscribed_receipt_sha256=evidence->>'review_predecessor_receipt_sha256'
+   WHERE c.owner_id=a.owner_id AND c.shift_id=a.shift_id AND c.original_work_id=sub.original_work_id
+    AND c.source_ref=sub.source_ref AND c.condition_kind='VERIFIED_INVESTIGATION_REVIEW'
+    AND c.continuity_head_sha256=sub.continuity_head_sha256 AND c.continuity_revision=sub.continuity_revision
+    AND c.state='SUSPENDED' AND c.next_qualified_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'
+    AND c.subscribed_receipt_sha256 IS DISTINCT FROM evidence->>'review_predecessor_receipt_sha256'
+    AND EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 prior
+     JOIN reality_internal.shift_continuity_independent_reviews_v1 r ON r.review_event_id=prior.event_id
+      AND r.owner_id=prior.owner_id AND r.shift_id=prior.shift_id AND r.original_work_id=prior.original_work_id
+      AND r.investigation_receipt_sha256=prior.source_receipt_sha256 AND r.completed_at IS NOT NULL
+      AND r.receipt_sha256~'^sha256:[a-f0-9]{64}$' AND r.status IN ('SOURCE_MATCHED_NEEDS_FROZEN_TEST','SOURCE_CHANGED_NEEDS_FROZEN_TEST')
+     WHERE prior.owner_id=c.owner_id AND prior.shift_id=c.shift_id AND prior.original_work_id=c.original_work_id
+      AND prior.source_ref=c.source_ref AND prior.signal_kind=c.condition_kind AND prior.state='SHADOW_OBSERVED'
+      AND prior.continuity_revision=c.continuity_revision AND prior.continuity_head_sha256=c.continuity_head_sha256
+      AND prior.previous_receipt_sha256=c.subscribed_receipt_sha256);
+  END IF;
   INSERT INTO reality_internal.final_loop_resume_conditions_v1(shift_id,owner_id,original_work_id,source_ref,condition_kind,
    subscribed_receipt_sha256,continuity_head_sha256,continuity_revision,next_qualified_action,unresolved_proof_gates,proposed_transition,state)
   VALUES(a.shift_id,a.owner_id,sub.original_work_id,sub.source_ref,'VERIFIED_INVESTIGATION_REVIEW',
@@ -2915,7 +2998,8 @@ BEGIN
    evidence->>'investigation_receipt_sha256',evidence->>'review_predecessor_receipt_sha256',causal,
    sub.continuity_head_sha256,sub.continuity_revision,'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',a.claim_id)
   ON CONFLICT DO NOTHING RETURNING event_id INTO fresh_id;
-  IF handoff IS NOT NULL AND fresh_id IS NULL THEN RAISE EXCEPTION 'INTERRUPTED_TEST_REVIEW_SUCCESSOR_NOT_STAGED';END IF;
+  IF fresh_id IS NULL AND (handoff IS NOT NULL OR evidence->>'evidence_kind'='PINNED_BUILDER_TRIAGE_DIAGNOSTIC')
+   THEN RAISE EXCEPTION 'INDEPENDENT_REVIEW_SUCCESSOR_NOT_STAGED';END IF;
   RETURN fresh_id;
  END IF;
  SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
@@ -3151,6 +3235,51 @@ BEGIN
    'installation_authorized',false,'execution_authorized',false,'replay_authorized',false,'new_attempt_authorized',false,
    'original_job_completed',false,'production_changed',false);
  END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+   WHERE a.claim_id=e.release_continuation_claim_id AND a.runtime_scope ? 'pinned_builder_triage_event_id') THEN
+  s:=reality_internal.read_qualifier_diagnostic_release_v1(e.release_continuation_claim_id);
+  IF s IS NULL OR s->>'pinned_builder_investigation_receipt_sha256' IS DISTINCT FROM e.source_receipt_sha256
+   OR e.previous_receipt_sha256 IS DISTINCT FROM s->>'diagnostic_evidence_sha256'
+   OR s->>'continuity_head_sha256' IS DISTINCT FROM e.continuity_head_sha256
+   OR s->>'continuity_revision' IS DISTINCT FROM e.continuity_revision::text
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+    JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+    JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=w.worker_run_id
+    WHERE w.worker_run_id=p_worker_run_id AND w.owner_id=e.owner_id AND w.shift_id=e.shift_id
+     AND w.release_claim_id=e.release_continuation_claim_id AND w.running_release_sha=s->>'release_sha'
+     AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+     AND l.lease_expires_at>pg_catalog.clock_timestamp() AND run.started_at>=l.claimed_at)
+  THEN RAISE EXCEPTION 'PINNED_TRIAGE_REVIEW_CLAIM_SCOPE_UNVERIFIED';END IF;
+  evidence:=public.reality_read_pinned_builder_triage_review_evidence_v1(
+   (s->>'pinned_builder_triage_event_id')::uuid,e.source_receipt_sha256);
+  IF evidence IS NULL OR evidence->>'triage_worker_run_id'=p_worker_run_id::text
+   OR evidence->>'owner_id' IS DISTINCT FROM e.owner_id::text OR evidence->>'shift_id' IS DISTINCT FROM e.shift_id::text
+   OR evidence->>'original_work_id' IS DISTINCT FROM e.original_work_id OR evidence->>'source_ref' IS DISTINCT FROM e.source_ref
+   OR evidence->>'continuity_root_id' IS DISTINCT FROM s->>'continuity_root_id'
+  THEN RAISE EXCEPTION 'PINNED_TRIAGE_REVIEW_LEDGER_SCOPE_UNVERIFIED';END IF;
+  SELECT inc.* INTO i FROM reality_internal.owner_shift_continuity_incidents_v1 inc
+   WHERE inc.incident_id=(evidence->>'incident_id')::uuid AND inc.owner_id=e.owner_id AND inc.shift_id=e.shift_id
+    AND inc.qualified_job_id IS NULL AND inc.independent_reviewer IS NOT NULL AND inc.reviewer_function_id IS NOT NULL
+    AND inc.reviewer_function_id<>inc.assigned_function_id
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1 prior WHERE prior.incident_id=inc.incident_id)
+   FOR UPDATE OF inc;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PINNED_TRIAGE_REVIEWER_OR_CLAIM_UNAVAILABLE';END IF;
+  v_id:=pg_catalog.gen_random_uuid();
+  INSERT INTO reality_internal.shift_continuity_independent_reviews_v1(
+   incident_id,owner_id,shift_id,qualified_job_id,claim_id,worker_run_id,reviewer,reviewer_function_id,
+   source_ref,previously_reviewed_sha256,investigation_receipt_sha256,original_work_id,continuity_head_sha256,review_event_id,frozen_source_head_sha)
+  VALUES(i.incident_id,e.owner_id,e.shift_id,NULL,v_id,p_worker_run_id,i.independent_reviewer,i.reviewer_function_id,
+   e.source_ref,NULL,e.source_receipt_sha256,e.original_work_id,e.continuity_head_sha256,e.event_id,evidence->>'pinned_release_sha');
+  RETURN pg_catalog.jsonb_build_object('status','SIGNED_CONTINUITY_PINNED_BUILDER_REVIEW_CLAIMED',
+   'incident_id',i.incident_id,'owner_id',e.owner_id,'shift_id',e.shift_id,'job_id',NULL,'claim_id',v_id,
+   'worker_run_id',p_worker_run_id,'investigation_worker_run_id',evidence->'triage_worker_run_id','event_id',e.event_id,
+   'reviewer',i.independent_reviewer,'reviewer_function_id',i.reviewer_function_id,'source_ref',e.source_ref,
+   'original_work_id',e.original_work_id,'continuity_root_id',evidence->'continuity_root_id',
+   'continuity_head_sha256',e.continuity_head_sha256,'continuity_revision',e.continuity_revision,
+   'investigation_receipt_sha256',e.source_receipt_sha256,'pinned_builder_source_review',evidence,
+   'installation_authorized',false,'execution_authorized',false,'replay_authorized',false,
+   'original_job_completed',false,'production_changed',false);
+ END IF;
  evidence:=reality_internal.read_final_loop_verified_investigation_v1(e.owner_id,e.shift_id,e.original_work_id,e.source_ref,e.continuity_head_sha256,e.continuity_revision);
  IF evidence IS NULL OR evidence->>'investigation_receipt_sha256' IS DISTINCT FROM e.source_receipt_sha256
   OR coalesce(evidence->>'review_predecessor_receipt_sha256',evidence->>'suspension_receipt_sha256') IS DISTINCT FROM e.previous_receipt_sha256
@@ -3182,13 +3311,18 @@ BEGIN
   'installation_authorized',false,'execution_authorized',false,'replay_authorized',false,
   'original_job_completed',false,'production_changed',false);
 END $function$;
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
+ DROP CONSTRAINT IF EXISTS shift_continuity_independent_reviews_v1_status_check,
+ ADD CONSTRAINT shift_continuity_independent_reviews_v1_status_check CHECK(status IN
+ ('REVIEW_CLAIMED','SOURCE_CHANGED_NEEDS_FROZEN_TEST','SOURCE_MATCHED_NEEDS_FROZEN_TEST',
+  'PROVIDER_PROOF_UNAVAILABLE','PINNED_HISTORICAL_SOURCE_REOBSERVED'));
 CREATE OR REPLACE FUNCTION public.reality_record_shift_continuity_independent_review_v1(p_incident_id uuid, p_claim_id uuid, p_worker_run_id uuid, p_source_ref text, p_provider_sha256 text, p_checked_at timestamp with time zone, p_event_id uuid, p_source_head_sha text)
  RETURNS jsonb
  LANGUAGE plpgsql
  SET search_path TO ''
 AS $function$
 DECLARE r reality_internal.shift_continuity_independent_reviews_v1%ROWTYPE;
- e record; evidence jsonb; verdict jsonb; v_status text; v_receipt text;
+ e record; evidence jsonb; verdict jsonb; v_status text; v_receipt text; pinned jsonb;
 BEGIN
  IF current_user<>'service_role' OR p_provider_sha256 IS NULL OR p_provider_sha256!~'^sha256:[a-f0-9]{64}$'
  OR p_source_head_sha IS NULL OR p_source_head_sha!~'^[a-f0-9]{40}$'
@@ -3215,6 +3349,36 @@ BEGIN
   AND ev.signal_kind='VERIFIED_INVESTIGATION_REVIEW' AND ev.governed_wake_worker_run_id=p_worker_run_id
  FOR UPDATE OF ev,l,run;
  IF NOT FOUND THEN RAISE EXCEPTION 'CONTINUITY_INDEPENDENT_REVIEW_EVENT_UNVERIFIED';END IF;
+ SELECT a.runtime_scope INTO pinned FROM reality_internal.governed_worker_release_approvals_v1 a
+  WHERE a.claim_id=e.release_continuation_claim_id AND a.runtime_scope ? 'pinned_builder_triage_event_id';
+ IF pinned IS NOT NULL THEN
+  evidence:=public.reality_read_pinned_builder_triage_review_evidence_v1(
+   (pinned->>'pinned_builder_triage_event_id')::uuid,r.investigation_receipt_sha256,p_event_id,p_worker_run_id);
+  IF evidence IS NULL OR p_source_head_sha IS DISTINCT FROM evidence->>'pinned_release_sha'
+   OR p_source_head_sha IS DISTINCT FROM r.frozen_source_head_sha
+   OR p_provider_sha256 IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    pg_catalog.concat_ws('|','PINNED_BUILDER_TRIAGE_SOURCE_V1',p_event_id::text,p_worker_run_id::text,
+     r.investigation_receipt_sha256,evidence->>'pinned_release_sha',evidence->>'source_tree_sha',
+     evidence->>'worker_source_blob_sha',evidence->>'source_bytes'),'UTF8')),'hex')
+  THEN RAISE EXCEPTION 'PINNED_TRIAGE_REVIEW_OUTCOME_UNVERIFIED';END IF;
+  verdict:=evidence||pg_catalog.jsonb_build_object('schema','reality-pinned-builder-triage-review-receipt-v1',
+   'review_event_id',p_event_id,'review_worker_run_id',p_worker_run_id,'claim_id',r.claim_id,
+   'provider_proof_sha256',p_provider_sha256,'provider_checked_at',p_checked_at,
+   'historical_source_verified',true,'current_execution_target_qualified',false,
+   'replay_authorized',false,'new_attempt_authorized',false);
+  v_receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(verdict::text,'UTF8')),'hex');
+  UPDATE reality_internal.shift_continuity_independent_reviews_v1
+   SET status='PINNED_HISTORICAL_SOURCE_REOBSERVED',current_provider_sha256=p_provider_sha256,
+    provider_checked_at=p_checked_at,source_head_sha=p_source_head_sha,receipt_sha256=v_receipt,
+    independent_verdict=verdict,completed_at=pg_catalog.clock_timestamp()
+   WHERE incident_id=r.incident_id AND claim_id=r.claim_id AND status='REVIEW_CLAIMED';
+  IF NOT FOUND THEN RAISE EXCEPTION 'PINNED_TRIAGE_REVIEW_OUTCOME_CAS_FAILED';END IF;
+  UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+   WHERE event_id=p_event_id AND state='SHADOW_PENDING' AND governed_wake_worker_run_id=p_worker_run_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'PINNED_TRIAGE_REVIEW_EVENT_CAS_FAILED';END IF;
+  RETURN verdict||pg_catalog.jsonb_build_object('status','PINNED_HISTORICAL_SOURCE_REOBSERVED',
+   'independent_review_receipt_sha256',v_receipt,'independent_review_receipt_recorded',true);
+ END IF;
  evidence:=reality_internal.read_final_loop_verified_investigation_v1(e.owner_id,e.shift_id,e.original_work_id,e.source_ref,e.continuity_head_sha256,e.continuity_revision);
  IF evidence IS NULL OR evidence->>'investigation_receipt_sha256' IS DISTINCT FROM r.investigation_receipt_sha256
   OR evidence->>'investigation_receipt_sha256' IS DISTINCT FROM e.source_receipt_sha256

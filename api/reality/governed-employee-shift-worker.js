@@ -355,6 +355,16 @@ export default async function handler(req,res){
      const review=await advanceOneShiftContinuityIndependentReview({
       db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
       reviewEventId:governedWakeScope.event_id,fetchImpl:fetch});
+     if(claimedEvidenceReceipt?.pinned_builder_review_only===true){
+      if(review?.status!=='PINNED_HISTORICAL_SOURCE_REOBSERVED'||review.independent_review_receipt_recorded!==true||
+       review.review_event_id!==governedWakeScope.event_id||review.review_worker_run_id!==actualWorkerRunId||
+       review.investigation_receipt_sha256!==claimedEvidenceReceipt.investigation_receipt_sha256||
+       !/^sha256:[a-f0-9]{64}$/.test(review.independent_review_receipt_sha256||'')||
+       review.current_execution_target_qualified!==false||review.execution_authorized!==false||
+       review.replay_authorized!==false||review.original_job_completed!==false)
+       throw Error('EXACT_PINNED_REVIEW_RECEIPT_UNVERIFIED_NO_REPLAY');
+      return {safeResult:review.status,body:{status:review.status,independent_review_only:true,independent_review:review}};
+     }
      const verified=['SOURCE_MATCHED_NEEDS_FROZEN_TEST','SOURCE_CHANGED_NEEDS_FROZEN_TEST'].includes(review?.status)&&
       review.review_event_id===governedWakeScope.event_id&&review.independent_source_reobservation_completed===true&&
       review.independent_repair_test_completed===false&&review.previous_attempt_budget_preserved===true&&

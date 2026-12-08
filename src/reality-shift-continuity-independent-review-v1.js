@@ -127,8 +127,32 @@ export async function advanceOneShiftContinuityIndependentReview({
    evidence.read_only!==true||evidence.execution_authorized!==false||evidence.replay_authorized!==false||
    evidence.original_job_completed!==false||evidence.installation_authorized!==false||evidence.production_changed!==false)
    return unavailable();
-  return reobservePinnedBuilderTriageEvidence({claim:{...claim,pinned_builder_source_review:evidence},
+  const observed=await reobservePinnedBuilderTriageEvidence({claim:{...claim,pinned_builder_source_review:evidence},
    reviewEventId,workerRunId,shiftId,fetchImpl,token:String(env.REALITY_GITHUB_TOKEN||'').trim()});
+  if(observed.historical_source_verified!==true)return observed;
+  const providerProof='sha256:'+createHash('sha256').update([
+   'PINNED_BUILDER_TRIAGE_SOURCE_V1',reviewEventId,workerRunId,claim.investigation_receipt_sha256,
+   observed.pinned_release_sha,observed.source_tree_sha,observed.worker_source_blob_sha,evidence.source_bytes
+  ].join('|')).digest('hex');
+  const unconfirmed=()=>safe('PINNED_TRIAGE_REVIEW_WRITE_UNCONFIRMED_NO_REPLAY',{
+   historical_source_verified:true,independent_review_receipt_recorded:false,execution_authorized:false,replay_authorized:false});
+  let recorded;
+  try{recorded=await call(db,'reality_record_shift_continuity_independent_review_v1',{
+   p_incident_id:claim.incident_id,p_claim_id:claim.claim_id,p_worker_run_id:workerRunId,
+   p_source_ref:claim.source_ref,p_event_id:reviewEventId,p_source_head_sha:observed.pinned_release_sha,
+   p_provider_sha256:providerProof,p_checked_at:new Date().toISOString()
+  },{fetchImpl,timeoutMs:6000});}catch{return unconfirmed();}
+  if(recorded?.status!=='PINNED_HISTORICAL_SOURCE_REOBSERVED'||
+   recorded.independent_review_receipt_recorded!==true||!SHA.test(recorded.independent_review_receipt_sha256||'')||
+   recorded.review_event_id!==reviewEventId||recorded.review_worker_run_id!==workerRunId||
+   recorded.claim_id!==claim.claim_id||recorded.incident_id!==claim.incident_id||
+   recorded.triage_event_id!==triageEventId||recorded.investigation_receipt_sha256!==claim.investigation_receipt_sha256||
+   recorded.owner_id!==claim.owner_id||recorded.shift_id!==shiftId||recorded.original_work_id!==claim.original_work_id||
+   recorded.pinned_release_sha!==observed.pinned_release_sha||recorded.provider_proof_sha256!==providerProof||
+   recorded.historical_source_verified!==true||recorded.current_execution_target_qualified!==false||
+   ['execution_authorized','replay_authorized','installation_authorized','original_job_completed','production_changed']
+    .some(k=>recorded[k]!==false))return unconfirmed();
+  return safe(recorded.status,recorded);
  }
  if(claim?.status==='SIGNED_CONTINUITY_PROVIDER_REVIEW_CLAIMED'){
   if(!reviewEventId||claim.event_id!==reviewEventId||claim.shift_id!==shiftId||
