@@ -90,3 +90,37 @@ test('a settled exact original returns its stored receipt with no installer or p
  assert.deepEqual(calls,['reality_read_general_original_postinstall_scope_v1','reality_read_exact_general_original_final_receipt_v1',
   'reality_reconcile_exact_general_original_universe_return_v1']);
 });
+
+test('signed settlement cannot acknowledge completion until the same receipt is independently re-read from Continuity',async()=>{
+ const f=fixture('SETTLE'),event=id(11),receipt=id(9),head='sha256:'+'e'.repeat(64);
+ const result={status:'EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED',owner_id:f.scope.owner_id,
+  shift_id:f.scope.shift_id,source_ref:origSource,original_work_id:work,continuity_root_id:f.scope.continuity_root_id,
+  original_job_completed:true,continuity_return_committed:true,final_receipt_id:receipt,final_receipt_sha256:hash,
+  universe_return_event_id:event,new_authority_granted:false,new_effect_executed:false,production_changed:false};
+ const proof={status:'VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
+  worker_event_id:f.scope.event_id,worker_run_id:f.scope.worker_run_id,owner_id:f.scope.owner_id,shift_id:f.scope.shift_id,
+  original_work_id:work,source_ref:origSource,continuity_root_id:f.scope.continuity_root_id,continuity_head_sha256:head,
+  continuity_revision:8,final_receipt_id:receipt,final_receipt_sha256:hash,universe_return_event_id:event,
+  next_action:'RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY',read_only:true,execution_authorized:false,
+  replay_authorized:false,production_changed:false};
+ const calls=[];
+ const verify=(value,overrides={})=>Universe.verifySignedOriginalWorkerContinuityReturn({
+  ...f,result,runId:f.scope.worker_run_id,leaseId:f.scope.lease_id,...overrides,
+  fetchImpl:async(url,req)=>{
+   assert.match(url,/reality_read_signed_original_worker_continuity_return_v1$/);
+   const body=JSON.parse(req.body);
+   assert.deepEqual(body,{...exactArgs,p_receipt_id:receipt,p_receipt_sha256:hash});
+   calls.push(body);return Response.json(value);
+  }});
+ assert.equal(await verify(proof,{leaseId:id(99)}),null);
+ assert.equal(calls.length,0);
+ for(const invalid of [null,{...proof,continuity_revision:6},{...proof,continuity_revision:7},
+  {...proof,universe_return_event_id:id(99)},{...proof,worker_run_id:id(99)},
+  {...proof,continuity_root_id:id(99)},{...proof,replay_authorized:true}])
+  assert.equal(await verify(invalid),null);
+ const read=await verify(proof);
+ assert.equal(read.proof.final_receipt_id,receipt);
+ assert.equal(read.operational_trigger_signal.input.scope.original_work_id,work);
+ assert.equal(read.operational_trigger_signal.execution_authorized,false);
+ assert.equal(read.operational_trigger_signal.replay_authorized,false);
+});

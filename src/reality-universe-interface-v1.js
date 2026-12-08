@@ -460,6 +460,47 @@ function isVerifiedOriginalDeliveryWakeResult(result){
    result.continuity_return_committed===true&&result.original_job_completed===true);
 }
 
+// Re-observe the native settlement through the existing Spine/Ledger
+// verifier after the writer returns and before acknowledging the wake.
+// A missing read never retries installation or settlement.
+async function verifySignedOriginalWorkerContinuityReturn({
+ db,claim,guard,result,runId,leaseId,call=shiftRpc,fetchImpl=fetch
+}={}){
+ const scope=claim?.exact_original_delivery_scope;
+ if(scope?.stage!=='SETTLE'||scope.worker_run_id!==runId||scope.lease_id!==leaseId||
+  scope.event_id!==claim.event_id||claim.worker_run_id!==runId||
+  !['EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED','EXACT_GENERAL_ORIGINAL_RETURN_ALREADY_PRESENT'].includes(result?.status)||
+  result.continuity_return_committed!==true||result.original_job_completed!==true||
+  result.owner_id!==scope.owner_id||result.shift_id!==scope.shift_id||result.source_ref!==scope.source_ref||
+  result.original_work_id!==scope.original_work_id||result.continuity_root_id!==scope.continuity_root_id||
+  result.new_authority_granted!==false||result.new_effect_executed!==false||result.production_changed!==false||
+  !UUID.test(result.final_receipt_id||'')||!UUID.test(result.universe_return_event_id||'')||
+  !/^sha256:[a-f0-9]{64}$/.test(result.final_receipt_sha256||''))return null;
+ const input=inspectOperationalTriggerInput({scope,evidenceDigest:result.final_receipt_sha256,guard});
+ if(!input)return null;
+ let proof;
+ try{proof=await call(db,'reality_read_signed_original_worker_continuity_return_v1',{
+  p_event_id:scope.event_id,p_worker_run_id:runId,p_lease_id:leaseId,
+  p_receipt_id:result.final_receipt_id,p_receipt_sha256:result.final_receipt_sha256
+ },{fetchImpl,timeoutMs:5000});}catch{return null;}
+ if(proof?.status!=='VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION'||
+  proof.worker_event_id!==scope.event_id||proof.worker_run_id!==runId||
+  proof.owner_id!==scope.owner_id||proof.shift_id!==scope.shift_id||
+  proof.original_work_id!==scope.original_work_id||proof.source_ref!==scope.source_ref||
+  proof.continuity_root_id!==scope.continuity_root_id||
+  proof.final_receipt_id!==result.final_receipt_id||proof.final_receipt_sha256!==result.final_receipt_sha256||
+  proof.universe_return_event_id!==result.universe_return_event_id||
+  !/^sha256:[a-f0-9]{64}$/.test(proof.continuity_head_sha256||'')||
+  !Number.isSafeInteger(proof.continuity_revision)||proof.continuity_revision<scope.continuity_revision||
+  (proof.continuity_revision===scope.continuity_revision&&proof.continuity_head_sha256!==scope.continuity_head_sha256)||
+  proof.next_action!=='RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY'||
+  proof.read_only!==true||proof.execution_authorized!==false||proof.replay_authorized!==false||
+  proof.production_changed!==false)return null;
+ const signal=inspectOperationalTriggerReturn({input,status:'EXACT_SETTLEMENT_CANONICAL_CONTINUITY_READBACK_VERIFIED',
+  nextAction:proof.next_action,providerWriteAttempted:false});
+ return signal?freeze({proof,operational_trigger_signal:signal}):null;
+}
+
 async function runClaimedOriginalDeliveryWake({runId,leaseId,env=process.env,...args}={}){
  const scope=args.claim?.exact_original_delivery_scope;
  const stage={INSTALL_EXACT_OWNER_APPROVED_ORIGINAL:'INSTALL',
@@ -503,7 +544,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,
+ verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

@@ -526,8 +526,16 @@ BEGIN
   OR reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,other_work,other_src) IS NOT NULL
   OR reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,other_src) IS NOT NULL
  THEN RAISE EXCEPTION 'QUALIFIER_CROSSED_SIGNED_SCOPE';END IF;
+ answer:=public.reality_read_signed_original_worker_continuity_return_v1(e,run_id,l,receipt,digest);
+ IF NOT coalesce(answer @> jsonb_build_object('worker_event_id',e,'worker_run_id',run_id,'final_receipt_id',receipt,
+  'continuity_revision',3,'read_only',true,'replay_authorized',false),false)
+  OR public.reality_read_signed_original_worker_continuity_return_v1(e,run_id,gen_random_uuid(),receipt,digest) IS NOT NULL
+  OR public.reality_read_signed_original_worker_continuity_return_v1(e,run_id,l,gen_random_uuid(),digest) IS NOT NULL
+  OR public.reality_read_signed_original_worker_continuity_return_v1(e,run_id,l,receipt,'sha256:'||repeat('e',64)) IS NOT NULL
+ THEN RAISE EXCEPTION 'SIGNED_WORKER_SETTLEMENT_READBACK_BOUNDARY_FAILED: %',answer;END IF;
  UPDATE public.universe_events SET evidence_refs='[]'::jsonb WHERE entity_id=receipt;
  IF reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,src) IS NOT NULL
- THEN RAISE EXCEPTION 'QUALIFIER_ACCEPTED_CHANGED_LINEAGE';END IF;
+  OR public.reality_read_signed_original_worker_continuity_return_v1(e,run_id,l,receipt,digest) IS NOT NULL
+ THEN RAISE EXCEPTION 'QUALIFIER_OR_WORKER_ACCEPTED_CHANGED_LINEAGE';END IF;
 END $case$;
 ROLLBACK;

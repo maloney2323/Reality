@@ -379,3 +379,50 @@ BEGIN
 END $qualification_return$;
 REVOKE ALL ON FUNCTION reality_internal.read_exact_general_original_return_for_qualification_v1(uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.read_exact_general_original_return_for_qualification_v1(uuid,uuid,text,text) TO service_role;
+
+
+-- Re-observe a settled result on the current canonical worldline before
+-- the original signed worker can acknowledge its wake as complete.
+-- This calls the same read-only receipt verifier used by the qualifier.
+CREATE OR REPLACE FUNCTION public.reality_read_signed_original_worker_continuity_return_v1(
+ p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_receipt_id uuid,p_receipt_sha256 text
+) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $worker_continuity_return$
+DECLARE e record; verified jsonb;
+BEGIN
+ IF current_user<>'service_role' OR p_receipt_id IS NULL OR coalesce(p_receipt_sha256,'')!~'^sha256:[a-f0-9]{64}$'
+ THEN RETURN NULL;END IF;
+ SELECT ev.*,a.runtime_scope INTO STRICT e
+ FROM reality_internal.final_loop_resume_events_v1 ev
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w
+  ON w.worker_run_id=p_worker_run_id AND w.worker_lease_id=p_lease_id
+  AND w.owner_id=ev.owner_id AND w.shift_id=ev.shift_id AND w.release_claim_id=ev.release_continuation_claim_id
+  AND 'VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'=ANY(w.registered_capabilities)
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l
+  ON l.claim_id=p_lease_id AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.statement_timestamp()
+ JOIN reality_internal.signed_worker_actual_runs_v1 r
+  ON r.run_id=w.worker_run_id AND r.status='STARTED' AND r.finished_at IS NULL
+ JOIN reality_internal.governed_worker_release_approvals_v1 a
+  ON a.claim_id=w.release_claim_id AND a.owner_id=ev.owner_id AND a.shift_id=ev.shift_id
+  AND a.release_sha=w.running_release_sha AND a.state='CLAIMED_ONCE' AND a.capability_key=ev.signal_next_action
+  AND a.provider_alias_observed_at>=a.claimed_at AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+ WHERE ev.event_id=p_event_id AND ev.governed_wake_worker_run_id=r.run_id AND ev.state='SHADOW_OBSERVED'
+  AND ev.signal_next_action='VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'
+  AND a.runtime_scope @> pg_catalog.jsonb_build_object('exact_original_delivery_stage','SETTLE',
+   'original_work_id',ev.original_work_id,'source_ref',ev.source_ref,
+   'continuity_revision',ev.continuity_revision,'continuity_head_sha256',ev.continuity_head_sha256)
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=a.scheduled_alias AND newer.claim_id<>a.claim_id
+    AND newer.provider_alias_observed_at>=a.provider_alias_observed_at);
+ verified:=reality_internal.read_exact_general_original_return_for_qualification_v1(e.owner_id,e.shift_id,e.original_work_id,e.source_ref);
+ IF NOT coalesce(verified @> pg_catalog.jsonb_build_object('status','VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
+  'final_receipt_id',p_receipt_id,'final_receipt_sha256',p_receipt_sha256,'continuity_root_id',e.runtime_scope->>'continuity_root_id',
+  'execution_authorized',false,'replay_authorized',false),false)
+  OR (verified->>'continuity_revision')::bigint<e.continuity_revision
+  OR ((verified->>'continuity_revision')::bigint=e.continuity_revision
+   AND verified->>'continuity_head_sha256' IS DISTINCT FROM e.continuity_head_sha256)
+ THEN RETURN NULL;END IF;
+ RETURN verified||pg_catalog.jsonb_build_object('worker_event_id',p_event_id,'worker_run_id',p_worker_run_id);
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
+END $worker_continuity_return$;
+REVOKE ALL ON FUNCTION public.reality_read_signed_original_worker_continuity_return_v1(uuid,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_signed_original_worker_continuity_return_v1(uuid,uuid,uuid,uuid,text) TO service_role;

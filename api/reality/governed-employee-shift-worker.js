@@ -647,13 +647,19 @@ export default async function handler(req,res){
    const draft=childSourceStagingLane?await Universe.stageClaimedChildSourcePlan({...exact,graph}):exactDeliveryLane?await Universe.runClaimedOriginalDeliveryWake(exact):await Universe.runClaimedRecoveryWake(exact);
    if(childSourceStagingLane?draft.status!=='EXACT_SIGNED_CHILD_SOURCE_PLAN_STAGED_AND_REOBSERVED':exactDeliveryLane?!Universe.isVerifiedOriginalDeliveryWakeResult(draft):
      draft.status!=='SAME_ORIGINAL_RECOVERY_PATCH_RECORDED')throw Error('EXACT_SIGNED_WORKER_RESULT_NOT_VERIFIED');
+   // Settlement is not a completed wake until the independent receipt can
+   // be re-read from the current Continuity worldline. No provider replay.
+   const terminalReturn=exactDeliveryLane&&draft.original_job_completed===true?
+    await Universe.verifySignedOriginalWorkerContinuityReturn({...exact,result:draft}):null;
+   if(exactDeliveryLane&&draft.original_job_completed===true&&!terminalReturn)
+    throw Error('EXACT_SETTLEMENT_CONTINUITY_RETURN_READBACK_PENDING_NO_REPLAY');
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:draft.status});
    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))throw Error('EXACT_RECOVERY_PULSE_UNVERIFIED');
    durableWorkerCompletion=pulse;
    workerStage='WORKER_RESPONSE_PUBLICATION';
    if(!await attestCompletion(db)||!await releaseCompletedWake(db))throw Error('EXACT_RECOVERY_CLOSEOUT_UNVERIFIED');
-   return res.status(200).json(draft);
+   return res.status(200).json(terminalReturn?{...draft,final_loop_continuity_return:terminalReturn}:draft);
   }
 
   // Admission is its own exact source-bound event in the existing signed worker.
