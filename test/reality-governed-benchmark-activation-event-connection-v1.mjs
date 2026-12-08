@@ -1523,10 +1523,12 @@ ROLLBACK;
 
 const chatPreparationAuthorityChecks=`
 BEGIN;
+CREATE FUNCTION public.reality_read_current_saved_builder_triage_release_evidence_v1(uuid) RETURNS jsonb LANGUAGE sql AS $fixture_read$ SELECT current_setting('reality.fixture_chat_triage',true)::jsonb $fixture_read$;
+INSERT INTO vault.decrypted_secrets VALUES('reality_final_loop_release_preparation_preview_host_v1','reality-git-exact-chat-maloney2323-5310s-projects.vercel.app');
 DO $chat_authority_fixture$
 DECLARE o uuid:=fid(1); s uuid:=gen_random_uuid(); prior uuid:=gen_random_uuid(); expired uuid:=gen_random_uuid();
  i uuid:=gen_random_uuid(); src text:='inventory://fixture/transfer'; orig text:='work:fixture-transfer'; alias_name text:='reality-signed-fixture.vercel.app';
- sc jsonb; src_scope jsonb; grant_record jsonb; evidence jsonb; d jsonb; hist jsonb; marker jsonb; readback jsonb; result jsonb; before_count integer; verdict jsonb; demand jsonb; binding jsonb;
+ sc jsonb; src_scope jsonb; grant_record jsonb; evidence jsonb; d jsonb; hist jsonb; marker jsonb; readback jsonb; result jsonb; before_count integer; verdict jsonb; demand jsonb; binding jsonb; outbound jsonb; signed_return jsonb;
 BEGIN
  SELECT count(*) INTO before_count FROM public.fixture_network_calls;
  sc:=jsonb_build_object('source_ref',src,'original_work_id',orig,'plan_fingerprint',h('a'),
@@ -1536,7 +1538,7 @@ BEGIN
  grant_record:=jsonb_build_object('state','ACTIVE','scope','DIAGNOSTIC_BENCHMARK_ACTIVATION_ONLY',
  'owner_id',o,'shift_id',s,'plan_fingerprint',h('a'),'source_ref',src,'original_work_id',orig,'expires_at','infinity',
  'production_permitted',false,'installation_permitted',false,'business_execution_permitted',false,
- 'source_scope_sha256','sha256:'||encode(sha256(convert_to(src_scope::text,'UTF8')),'hex'));
+ 'consent_request_id',prior,'consent_proposal_fingerprint',h('5'),'source_scope_sha256','sha256:'||encode(sha256(convert_to(src_scope::text,'UTF8')),'hex'));
  grant_record:=grant_record||jsonb_build_object('grant_receipt_sha256','sha256:'||encode(sha256(convert_to(grant_record::text,'UTF8')),'hex'));
  INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(s,o,h('a'),null,now(),now()-interval '1 hour','infinity');
  INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(s,o,'ACTIVE','UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',h('a'),src_scope,jsonb_build_array(grant_record));
@@ -1546,7 +1548,8 @@ BEGIN
   encode(sha256(convert_to(evidence::text,'UTF8')),'hex'))));
  marker:=jsonb_build_object('state','QUEUED','preparation_kind','SIGNED_BUILDER_FAILURE_TRIAGE','target_commit',repeat('b',40),
   'target_deployment','dpl_oldprep123','builder_failure_receipt_sha256',h('4'),'diagnostic_incident_id',i,
-  'execution_authorized',false,'production_changed',false,'queued_at',now()-interval '2 hours','authenticated_at',now()-interval '2 hours');
+  'execution_authorized',false,'production_changed',false,'queued_at',now()-interval '2 hours','authenticated_at',now()-interval '2 hours',
+  'issued_at',extract(epoch from now()-interval '2 hours')::bigint,'network_request_id',999981);
  INSERT INTO reality_internal.governed_worker_release_approvals_v1
  (request_id,owner_id,shift_id,state,claim_id,scheduled_alias,release_sha,release_ref,prepared_at,runtime_scope,activation_dispatch)
  VALUES(prior,o,s,'CLAIMED_ONCE',gen_random_uuid(),alias_name,repeat('a',40),'fix/fixture',now()-interval '3 hours',
@@ -1583,6 +1586,35 @@ BEGIN
   OR reality_internal.read_owner_fresh_preparation_binding_v1(prior,marker||'{"target_deployment":"dpl_wrong"}',demand) IS NOT NULL
   OR reality_internal.read_owner_fresh_preparation_binding_v1(prior,marker,demand||'{"continuity_revision":2}') IS NOT NULL
  THEN RAISE EXCEPTION 'PREPARATION_TRANSPORT_AUTHORITY_NOT_EXACT';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET
+  capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE',proposal_fingerprint=h('5'),
+  provider_alias_observed_at=now()-interval '3 hours',provider_alias_observed_deployment_id='dpl_fixtureanchor',
+  runtime_scope=runtime_scope||jsonb_build_object('runtime_database_project_ref','hvkfreoagbrphwghjajw',
+   'child_execution_enabled',false,'parent_delivery_enabled',false,'owner_id',o,'shift_id',s,'target_deployment_id','dpl_fixtureanchor')
+  WHERE request_id=prior;
+ PERFORM set_config('reality.fixture_chat_triage',(demand||jsonb_build_object(
+   'status','CURRENT_SAVED_BUILDER_TRIAGE_RELEASE_EVIDENCE_VERIFIED','builder_failure_triage_v1',true,
+   'owner_id',o,'shift_id',s,'plan_fingerprint',h('a'),'diagnostic_evidence_sha256',h('7'),
+   'failed_worker_release_sha',repeat('a',40),'builder_failure_authority_sha256',grant_record->>'grant_receipt_sha256',
+   'read_only',true,'execution_authorized',false,'replay_authorized',false,'installation_authorized',false,
+   'original_job_completed',false,'production_changed',false))::text,true);
+ IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(prior) IS NULL
+  OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(prior) IS NOT NULL
+  OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
+ THEN RAISE EXCEPTION 'OWNER_GRANT_DID_NOT_QUEUE_EXACTLY_ONE_PREPARATION';END IF;
+ SELECT body INTO outbound FROM public.fixture_network_calls WHERE body->>'request_id'=prior::text;
+ PERFORM set_config('role','service_role',true);
+ IF public.reality_authenticate_benchmark_release_transport_v1(prior,h('5'),outbound->>'intent',
+  (outbound->>'issued_at')::bigint,outbound->>'signature',repeat('b',40),'dpl_oldprep123')->>'status'
+   IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'OWNER_GRANT_ALLOWED_OLD_TARGET';END IF;
+ signed_return:=public.reality_authenticate_benchmark_release_transport_v1(prior,h('5'),outbound->>'intent',
+  (outbound->>'issued_at')::bigint,outbound->>'signature',repeat('c',40),'dpl_fresh123');
+ IF NOT coalesce(signed_return @> '{"status":"EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED","preparation_only":true,"execution_authorized":false}',false)
+ THEN RAISE EXCEPTION 'OWNER_GRANT_NOT_BOUND_TO_SIGNED_PREPARATION';END IF;
+ IF public.reality_authenticate_benchmark_release_transport_v1(prior,h('5'),outbound->>'intent',
+  (outbound->>'issued_at')::bigint,outbound->>'signature',repeat('c',40),'dpl_fresh123')->>'status'
+   IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'OWNER_PREPARATION_TRANSPORT_REPLAYED';END IF;
+ PERFORM set_config('role','none',true);
 END $chat_authority_fixture$;
 ROLLBACK;
 `;
