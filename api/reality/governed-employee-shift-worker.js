@@ -831,6 +831,12 @@ export default async function handler(req,res){
    }]
   ]);
   const selectedEventHandler=registeredEventHandlers.get(selectedEventCapability);
+  const supervision=selectedEventHandler&&!claimedParentStage?await Universe.readExactSignedShiftSupervision({
+   db,graph:exactReviewGraph,signedScope:finalLoopCategorizedReviewTrigger.canonical_claim_handoff,
+   readCurrentContinuity:requireFreshFinalLoopContinuity}):null;
+  if(supervision?.direction==='DO_NOT_REEXECUTE'&&supervision.independently_verified_final_receipt_ref)
+   return res.status(202).json({status:'EXACT_SIGNED_ORIGINAL_ALREADY_SETTLED_NO_REPLAY',
+    exact_shift_supervision:supervision,work_completed:false,installation_authorized:false,production_changed:false});
   if(selectedEventHandler){
    try{
     finalLoopChildReview=await selectedEventHandler();
@@ -948,6 +954,7 @@ export default async function handler(req,res){
      final_loop_continuity_ingress:finalLoopContinuityIngress,
      final_loop_continuity_return:finalLoopContinuityReturn,
      final_loop_categorized_review_trigger:finalLoopCategorizedReviewTrigger,
+     exact_shift_supervision:supervision,
      final_loop_child_review:finalLoopChildReview,final_loop_blocker_incident:finalLoopBlockerIncident,
      shift_continuity_investigation:exactReviewInvestigation,
      ledger_return_continuation:ledgerReturnContinuation,

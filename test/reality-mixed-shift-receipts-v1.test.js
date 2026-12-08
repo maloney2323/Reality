@@ -147,3 +147,41 @@ test('two selected sources and two independently reconciled unassigned slots ret
  assert.throws(()=>reconcileRealityMixedShiftReceipts(narrowed,{unifiedGraph:{...g,jobs:[g.jobs[0],g.jobs[0]]}}),/TRIAGE_GRAPH_OWNER_SHIFT_READBACK_UNVERIFIED/);
  assert.throws(()=>reconcileRealityMixedShiftReceipts({...narrowed,steps:narrowed.steps.map(s=>s.step_index===3?{...s,source_status:null}:s)}),/SOURCE_SCOPE_MUST_BE_FROZEN_AND_UNIQUE/);
 });
+
+test('exact signed shift supervision read is scoped and never selects or replays another original',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const sourceItems=[issue(263),issue(185),pr(57),issue(62)];
+ const g={status:'UNIFIED_OWNER_JOB_CONTROL_READY',shift_id:shiftId,owner_id:'85eeae0b-2988-43c4-b20c-590fb51da70d',
+  plan_fingerprint:sha('b'),installation_authorized:false,production_changed:false,jobs:sourceItems.map((source_ref,i)=>({
+   source_ref,source_step_index:i+2,source_proof_sha256:sha('a'),independent_source_proof_verified:true,
+   original_work_id:[work263,null,work57,null][i],phase:['SETTLED','NOT_ADMITTED','SETTLED','NOT_ADMITTED'][i],
+   original_kind:['REAL_ENGINEERING_REPAIR_ORIGINAL','SOURCE_REVIEW_NOT_YET_AN_EXECUTABLE_ORIGINAL',
+    'REAL_PR_REVIEW_ORIGINAL','SOURCE_REVIEW_NOT_YET_AN_EXECUTABLE_ORIGINAL'][i],
+   capability_installation_authorized:false,original_job_completed_by_graph:false,provider_effect_claimed_by_graph:false
+  }))};
+ const root='36f0ad48-f391-549f-8622-66cd493977e7';
+ const scope={schema:'reality-canonical-approved-review-scope-v1',effect_type:'READ_ONLY_INTERNAL_PR_REVIEW',
+  canonical_claim_required:true,read_only:true,execution_authorized:false,original_job_completed:false,production_changed:false,
+  shift_id:shiftId,owner_id:g.owner_id,parent_original_work_id:work57,source_ref:pr(57),
+  continuity_root_id:root,continuity_head_sha256:sha('f'),revision:22};
+ const replies={
+  reality_read_owner_employee_shifts_v1:{status:'OWNER_SCOPED_EMPLOYEE_SHIFT_READBACK',work_installation_authorized_by_read:false,
+   production_changed:false,verified_human_hours_saved:null,shifts:[{...shift,plan_fingerprint:g.plan_fingerprint}]},
+  reality_read_owner_riley_pr_review_v1:reviews,reality_read_owner_riley_repair_original_v1:repairs};
+ const calls=[];
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:g.owner_id,shift_id:shiftId,
+  continuity_root_id:root,continuity_head_sha256:scope.continuity_head_sha256,revision:22,execution_authorized:false,original_job_completed:false};
+ const run=(changes={})=>Universe.readExactSignedShiftSupervision({db:{strictSecrets:true},graph:g,signedScope:scope,
+  call:async(_db,name,args)=>{calls.push(name);assert.equal(args.p_owner_id,g.owner_id);assert.ok(name in replies);return replies[name];},
+  readCurrentContinuity:async()=>({shared_continuity_guard:guard}),...changes});
+ const read=await run();
+ assert.equal(read.status,'EXACT_SIGNED_SHIFT_SUPERVISION_READ_ONLY');
+ assert.equal(read.original_work_id,work57);assert.equal(read.direction,'DO_NOT_REEXECUTE');
+ assert.equal(read.claim_consumed,false);assert.equal(read.execution_authorized,false);
+ assert.equal(JSON.stringify(read).includes(work263),false);
+ assert.deepEqual(calls,Object.keys(replies));
+ const mixedIdentity=await run({signedScope:{...scope,parent_original_work_id:work263}});
+ assert.equal(mixedIdentity.status,'EXACT_SIGNED_SHIFT_SUPERVISION_UNAVAILABLE');assert.equal(calls.length,3);
+ const stale=await run({readCurrentContinuity:async()=>({shared_continuity_guard:{...guard,revision:23}})});
+ assert.equal(stale.status,'EXACT_SIGNED_SHIFT_SUPERVISION_UNAVAILABLE');assert.equal(stale.direction,undefined);
+});

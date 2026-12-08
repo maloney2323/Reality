@@ -328,6 +328,7 @@ function projectOwnerConversationContext({projection,conversationGoal,shift,hand
 
 // The signed recovery adapter rechecks the existing canonical event in SQL.
 import {prepareExactSameOriginalRecovery} from './reality-same-original-recovery-attempt-v2.js';
+import {readExactSignedShiftSupervision} from './reality-automatic-shift-supervisor-v1.js';
 
 // A provider test receipt is not a continuation receipt. The existing Final
 // Loop evaluator must join the exact result back to the current Spine/Ledger.
@@ -404,7 +405,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,
+ verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,readExactSignedShiftSupervision,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

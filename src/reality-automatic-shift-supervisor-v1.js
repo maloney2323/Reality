@@ -1,3 +1,5 @@
+import {assertShiftReadback,shiftRpc} from './reality-governed-shift-boundary-v1.js';
+import {reconcileRealityMixedShiftReceipts} from './reality-mixed-shift-receipts-v1.js';
 import {isCanonicalFinalLoopSourceRef,isCanonicalConnectorSourceRef} from './reality-final-loop-canonical-handoff-v1.js';
 // Pure, bounded supervisor for ONE existing owner-authorized employee shift.
 // It automates receipt reconciliation and next-work classification, not
@@ -161,4 +163,56 @@ export function projectRealityAutomaticShiftSupervisor(graph,mixedReceipts){
   measured_roi_usd:null,
   read_only:true,production_changed:false
  });
+}
+
+// Same #185 supervisor, scoped to the original chosen by the existing
+// signed route. This projection never chooses a different job or claims it.
+export async function readExactSignedShiftSupervision({
+ db, graph, signedScope, readCurrentContinuity, call=shiftRpc, fetchImpl=fetch
+}={}){
+ const result=(status,more={})=>Object.freeze({status,...more,read_only:true,
+  new_job_created:false,claim_consumed:false,execution_authorized:false,
+  installation_authorized:false,production_changed:false});
+ const held=()=>result('EXACT_SIGNED_SHIFT_SUPERVISION_UNAVAILABLE');
+ const scope=signedScope;
+ if(db?.strictSecrets!==true||graph?.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||
+  graph.installation_authorized!==false||graph.production_changed!==false||
+  !SHA.test(graph.plan_fingerprint||'')||
+  scope?.schema!=='reality-canonical-approved-review-scope-v1'||
+  scope.effect_type!=='READ_ONLY_INTERNAL_PR_REVIEW'||scope.canonical_claim_required!==true||
+  scope.read_only!==true||scope.execution_authorized!==false||
+  scope.original_job_completed!==false||scope.production_changed!==false||
+  scope.owner_id!==graph.owner_id||scope.shift_id!==graph.shift_id||
+  !WORK.test(scope.parent_original_work_id||'')||!UUID.test(scope.continuity_root_id||'')||
+  !SHA.test(scope.continuity_head_sha256||'')||!Number.isSafeInteger(scope.revision)||scope.revision<1||
+  !Array.isArray(graph.jobs)||graph.jobs.filter(j=>
+   j.original_work_id===scope.parent_original_work_id&&j.source_ref===scope.source_ref).length!==1||
+  typeof readCurrentContinuity!=='function')return held();
+ try{
+  const args={p_owner_id:scope.owner_id};
+  const options={fetchImpl,timeoutMs:3000};
+  const [shiftRead,prRead,repairRead]=await Promise.all([
+   call(db,'reality_read_owner_employee_shifts_v1',args,options),
+   call(db,'reality_read_owner_riley_pr_review_v1',args,options),
+   call(db,'reality_read_owner_riley_repair_original_v1',args,options)]);
+  const eligible=assertShiftReadback(shiftRead).shifts.filter(x=>x.shift_id===scope.shift_id&&
+   x.plan_fingerprint===graph.plan_fingerprint&&['AWAITING_EXACT_ORIGINAL_WORK','RUNNING'].includes(x.status)&&
+   x.planned_end_at==='infinity');
+  if(eligible.length!==1)return held();
+  const mixed=reconcileRealityMixedShiftReceipts(eligible[0],{prReadback:prRead,repairReadback:repairRead,unifiedGraph:graph});
+  const projected=projectRealityAutomaticShiftSupervisor(graph,mixed);
+  const current=(await readCurrentContinuity()).shared_continuity_guard;
+  if(current?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+   current.owner_id!==scope.owner_id||current.shift_id!==scope.shift_id||
+   current.continuity_root_id!==scope.continuity_root_id||current.continuity_head_sha256!==scope.continuity_head_sha256||
+   current.revision!==scope.revision||current.execution_authorized!==false||current.original_job_completed!==false)
+   return held();
+  const exact=projected.jobs.find(j=>j.original_work_id===scope.parent_original_work_id&&j.source_ref===scope.source_ref);
+  if(!exact)return held();
+  return result('EXACT_SIGNED_SHIFT_SUPERVISION_READ_ONLY',{
+   original_work_id:exact.original_work_id,source_ref:exact.source_ref,
+   direction:exact.next_action,source_status:exact.status,
+   independently_verified_final_receipt_ref:exact.independently_verified_final_receipt_ref
+  });
+ }catch{return held();}
 }
