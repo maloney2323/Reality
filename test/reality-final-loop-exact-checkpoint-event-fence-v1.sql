@@ -47,12 +47,17 @@ BEGIN
  IF result->>'status' IS DISTINCT FROM 'FINAL_LOOP_EVENT_SUBSCRIPTION_CAUSAL_RECONCILIATION_REQUIRED'
   OR EXISTS(SELECT 1 FROM reality_internal.final_loop_transition_receipts_v1)
  THEN RAISE EXCEPTION 'RETAINED_EVENT_NOT_FENCED: %',result;END IF;
- -- New, pre-event fixture state, not a recipe for clearing live history.
- DELETE FROM reality_internal.final_loop_resume_events_v1 WHERE shift_id=s;
+ -- A separate pre-event fixture leaves the observed event untouched.
+ s:=gen_random_uuid();
+ INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(s,o,h,now(),null,'infinity','RUNNING');
+ INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(s,o,h,'ACTIVE');
+ PERFORM set_config('reality.fixture_checkpoint_guard',
+  (current_setting('reality.fixture_checkpoint_guard')::jsonb||jsonb_build_object('shift_id',s))::text,true);
  result:=public.reality_record_final_loop_evidence_checkpoint_v1(s,w,r,1,h,h,'REFRESH','CANONICAL_ACCEPTANCE_PENDING');
  IF NOT coalesce(result @> '{"status":"FINAL_LOOP_EVIDENCE_ONLY_CHECKPOINT_DURABLY_RECORDED","event_subscriptions_rebound_to_next_revision":0,"next_continuity_revision":2,"execution_authorized":false}',false)
   OR (SELECT count(*) FROM reality_internal.final_loop_transition_receipts_v1)<>1
-  OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1)
+  OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE shift_id=s)
+  OR (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1)<>1
  THEN RAISE EXCEPTION 'ZERO_REBIND_CHECKPOINT_CONFUSED_WITH_WAKE: %',result;END IF;
 END $test$;
 ROLLBACK;
