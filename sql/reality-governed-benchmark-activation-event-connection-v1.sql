@@ -797,7 +797,7 @@ BEGIN
   result:=pg_catalog.jsonb_build_object('status',CASE WHEN g IS NULL THEN 'EXACT_RECOVERY_PREPARATION_AUTHORIZATION_REQUIRED'
     ELSE 'EXACT_RECOVERY_PREPARATION_AUTHORIZATION_RECORDED' END,
    'request_id',a.request_id,'shift_id',a.shift_id,'source_ref',a.runtime_scope->>'source_ref',
-   'recovery_receipt_sha256',demand->>'receipt_sha256','authorization_receipt_sha256',g->>'receipt_sha256',
+   'prior_controller_request_id',a.prior_id,'recovery_receipt_sha256',demand->>'receipt_sha256','authorization_receipt_sha256',g->>'receipt_sha256',
    'additional_preparations',1,'previous_worker_switch_reached',false,'environment','BENCHMARK_ONLY',
    'release_switch_attempted',false,'execution_authorized',false,'installation_authorized',false,
    'replay_authorized',false,'production_changed',false,'original_job_completed',false);
@@ -855,7 +855,7 @@ BEGIN
   v:=a.activation_dispatch->'pre_switch_timeout_verdict';
   IF NOT coalesce(g @> pg_catalog.jsonb_build_object('schema','reality-owner-fresh-preparation-authority-v1',
    'owner_id',a.owner_id,'request_id',a.request_id,'shift_id',a.shift_id,'source_ref',p_demand->>'source_ref',
-   'recovery_receipt_sha256',a.activation_dispatch#>>'{fresh_recovery_qualification_demand,receipt_sha256}',
+   'prior_controller_request_id',p_anchor,'recovery_receipt_sha256',a.activation_dispatch#>>'{fresh_recovery_qualification_demand,receipt_sha256}',
    'additional_preparations',1,'environment','BENCHMARK_ONLY','execution_authorized',false,
    'installation_authorized',false,'replay_authorized',false,'production_changed',false),false)
   OR g->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
