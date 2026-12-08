@@ -303,3 +303,79 @@ BEGIN
 END $exact_return$;
 REVOKE ALL ON FUNCTION public.reality_reconcile_exact_general_original_universe_return_v1(uuid,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_reconcile_exact_general_original_universe_return_v1(uuid,uuid,uuid,uuid,text) TO service_role;
+
+-- Read the native engineering settlement from the same current Universe
+-- ancestry as other terminal returns. This is not a release or replay grant.
+CREATE OR REPLACE FUNCTION reality_internal.read_exact_general_original_return_for_qualification_v1(
+ p_owner uuid,p_shift uuid,p_work text,p_source text
+) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $qualification_return$
+DECLARE g jsonb; proof jsonb;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') OR p_owner IS NULL OR p_shift IS NULL
+  OR coalesce(p_work,'')!~'^work:[a-f0-9]{32}$' OR coalesce(p_source,'')=''
+ THEN RETURN NULL;END IF;
+ g:=public.reality_read_final_loop_shared_continuity_guard_v1(p_shift);
+ IF NOT coalesce(g @> pg_catalog.jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED',
+  'owner_id',p_owner,'shift_id',p_shift),false)
+  OR coalesce(g->>'continuity_root_id','')!~'^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR coalesce(g->>'continuity_head_sha256','')!~'^sha256:[a-f0-9]{64}$'
+  OR coalesce(g->>'revision','')!~'^[1-9][0-9]{0,14}$'
+ THEN RETURN NULL;END IF;
+ WITH RECURSIVE ancestry AS (
+  SELECT u.*,ARRAY[u.event_id] AS seen FROM public.universe_events u
+  WHERE u.continuity_root_id=(g->>'continuity_root_id')::uuid
+   AND u.lineage_hash=substring(g->>'continuity_head_sha256' from 8)
+   AND u.payload @> pg_catalog.jsonb_build_object('owner_id',p_owner,'shift_id',p_shift)
+  UNION ALL
+  SELECT u.*,a.seen||u.event_id FROM ancestry a JOIN public.universe_events u
+   ON u.event_id=a.parent_event_id AND u.continuity_root_id=a.continuity_root_id AND u.worldline_id=a.worldline_id
+    AND u.lineage_hash=a.provenance#>>'{continuity_spine,prior_lineage_hash}'
+   WHERE u.payload @> pg_catalog.jsonb_build_object('owner_id',p_owner,'shift_id',p_shift)
+    AND NOT u.event_id=ANY(a.seen) AND pg_catalog.cardinality(a.seen)<1024
+ )
+ SELECT CASE WHEN count(*)=1 THEN pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+  'status','VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
+  'receipt_kind','INDEPENDENT_GENERAL_ORIGINAL_FINAL_RECEIPT',
+  'owner_id',p_owner,'shift_id',p_shift,'original_work_id',p_work,'source_ref',p_source,
+  'continuity_root_id',g->>'continuity_root_id','continuity_head_sha256',g->>'continuity_head_sha256',
+  'continuity_revision',(g->>'revision')::bigint,'universe_return_event_id',u.event_id,
+  'final_receipt_id',f.receipt_id,'final_receipt_sha256',f.final_evidence_sha256,
+  'return_lineage_sha256','sha256:'||u.lineage_hash,'return_content_sha256','sha256:'||u.content_hash,
+  'next_action','RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY','read_only',true,'execution_authorized',false,
+  'replay_authorized',false,'production_changed',false))->0 END INTO proof
+ FROM ancestry u
+ JOIN reality_internal.governed_original_independent_final_receipts_v1 f
+  ON f.receipt_id=u.entity_id AND f.owner_id=p_owner AND f.shift_id=p_shift
+   AND f.original_work_id=p_work AND f.source_ref=p_source AND f.outcome='SUCCEEDED' AND f.production_changed IS FALSE
+   AND f.final_evidence_sha256~'^sha256:[a-f0-9]{64}$'
+ JOIN reality_internal.governed_original_install_reviews_v1 r
+  ON r.original_work_id=f.original_work_id AND r.shift_id=f.shift_id AND r.owner_id=f.owner_id
+   AND r.source_ref=f.source_ref AND r.source_proof_sha256=f.source_proof_sha256
+   AND r.attempt_id=f.attempt_id AND r.approval_receipt_id=f.approval_receipt_id
+   AND r.original_final_receipt_id=f.receipt_id AND r.phase='ORIGINAL_SETTLED'
+ JOIN reality_internal.riley_unattended_repair_originals_v1 j
+  ON j.original_work_id=f.original_work_id AND j.owner_id=f.owner_id AND j.shift_id=f.shift_id
+   AND j.original_settlement_receipt_ref='supabase:governed_original_independent_final_receipts_v1:'||f.receipt_id::text
+ WHERE u.entity_type='reality_final_loop_verified_general_original_return_v1'
+  AND u.event_kind='OUTCOME' AND u.epistemic_status='VERIFIED'
+  AND u.payload @> pg_catalog.jsonb_build_object('original_work_id',p_work,'source_ref',p_source,
+   'final_receipt_id',f.receipt_id,'final_receipt_sha256',f.final_evidence_sha256,'installed_commit_sha',f.installed_commit_sha,
+   'independent_outcome_verified',true,'original_job_completed',true,'new_authority_granted',false,
+   'effect_executed_by_this_return',false,'production_changed',false)
+  AND u.provenance#>>'{continuity_spine,transformation_receipt_id}'=f.receipt_id::text
+  AND u.content_hash=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   public.reality_continuity_canonical_json_v1(u.payload),'UTF8')),'hex')
+  AND u.lineage_hash=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   public.reality_continuity_canonical_json_v1(pg_catalog.jsonb_build_object(
+    'spine_version','reality-continuity-spine-v2.1','continuity_root_id',u.continuity_root_id::text,
+    'worldline_id',u.worldline_id::text,'parent_event_id',u.parent_event_id,
+    'prior_lineage_hash',u.provenance#>>'{continuity_spine,prior_lineage_hash}','stage','OUTCOME','entity_id',f.receipt_id::text,
+    'evidence_refs',u.evidence_refs,'transformation_receipt_id',f.receipt_id::text,
+    'effective_time',pg_catalog.to_char(u.effective_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'assertion_time',pg_catalog.to_char(u.assertion_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'epistemic_status','VERIFIED','payload',u.payload,'provenance',u.provenance
+   )),'UTF8')),'hex');
+ RETURN proof;
+END $qualification_return$;
+REVOKE ALL ON FUNCTION reality_internal.read_exact_general_original_return_for_qualification_v1(uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_exact_general_original_return_for_qualification_v1(uuid,uuid,text,text) TO service_role;

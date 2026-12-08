@@ -511,5 +511,23 @@ BEGIN
  END;
  IF NOT failed OR (SELECT count(*) FROM public.universe_events WHERE payload->>'final_receipt_id'=receipt::text)<>1
  THEN RAISE EXCEPTION 'EXACT_GENERAL_RETURN_REPLAYED';END IF;
+ IF reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,src) IS NOT NULL
+ THEN RAISE EXCEPTION 'RETURN_NOT_IN_CURRENT_UNIVERSE_ANCESTRY_WAS_USABLE';END IF;
+ SELECT guard||jsonb_build_object('continuity_head_sha256','sha256:'||lineage_hash,'revision',3)
+ INTO guard FROM public.universe_events WHERE payload->>'final_receipt_id'=receipt::text;
+ PERFORM set_config('reality.fixture_recovery_guard',guard::text,true);
+ answer:=reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,src);
+ IF NOT coalesce(answer @> jsonb_build_object(
+  'status','VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
+  'final_receipt_id',receipt,'final_receipt_sha256',digest,'continuity_revision',3,
+  'next_action','RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY','execution_authorized',false,'replay_authorized',false),false)
+ THEN RAISE EXCEPTION 'CANONICAL_RETURN_NOT_USABLE_FOR_QUALIFICATION: %',answer;END IF;
+ IF reality_internal.read_exact_general_original_return_for_qualification_v1(gen_random_uuid(),s,work,src) IS NOT NULL
+  OR reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,other_work,other_src) IS NOT NULL
+  OR reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,other_src) IS NOT NULL
+ THEN RAISE EXCEPTION 'QUALIFIER_CROSSED_SIGNED_SCOPE';END IF;
+ UPDATE public.universe_events SET evidence_refs='[]'::jsonb WHERE entity_id=receipt;
+ IF reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,src) IS NOT NULL
+ THEN RAISE EXCEPTION 'QUALIFIER_ACCEPTED_CHANGED_LINEAGE';END IF;
 END $case$;
 ROLLBACK;

@@ -969,9 +969,12 @@ begin
        else null end as input
     ) learning on true
     left join lateral (
-      select case when pg_catalog.to_regprocedure('reality_internal.read_terminal_universe_return_for_qualification_v1(uuid,uuid,text,text)') is not null
-       then reality_internal.read_terminal_universe_return_for_qualification_v1(c.owner_id,c.shift_id,c.parent_original_work_id,c.source_ref)
-       else null end as proof
+      select coalesce(
+       case when pg_catalog.to_regprocedure('reality_internal.read_terminal_universe_return_for_qualification_v1(uuid,uuid,text,text)') is not null
+        then reality_internal.read_terminal_universe_return_for_qualification_v1(c.owner_id,c.shift_id,c.parent_original_work_id,c.source_ref) end,
+       case when pg_catalog.to_regprocedure('reality_internal.read_exact_general_original_return_for_qualification_v1(uuid,uuid,text,text)') is not null
+        then reality_internal.read_exact_general_original_return_for_qualification_v1(c.owner_id,c.shift_id,c.parent_original_work_id,c.source_ref) end
+      ) as proof
     ) terminal on true
     -- Reuse the exact canonical preflight proof, not an owner approval
     -- inferred from maintenance or an independently accepted source alone.
