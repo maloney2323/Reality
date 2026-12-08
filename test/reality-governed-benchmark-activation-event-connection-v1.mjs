@@ -1308,12 +1308,13 @@ DO $timeout_fixture$
 DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); incident uuid:=gen_random_uuid();
  orig text:='work:'||repeat('e',32); source text:='https://github.com/fixture/reality/pull/777'; fp text:='sha256:'||repeat('f',64);
  body jsonb; ev jsonb; q jsonb; sent jsonb; accepted jsonb; marker jsonb; response text; recorded timestamptz:=clock_timestamp()-interval '4 minutes';
- old_id bigint:=98761; preview_id text:='dpl_observationfixture'; before_count int;
+ old_id bigint:=98761; preview_id text:='dpl_observationfixture'; before_count int; obs jsonb; bad jsonb; verdict jsonb;
 BEGIN
  INSERT INTO reality_internal.governed_employee_shifts_v1(shift_id,owner_id,authorized_at) VALUES(s,o,recorded);
  body:='{"status":"GOVERNED_RELEASE_CONTROL_INDEPENDENT_READ_OR_CLAIM_FAILED","provider_failure":{"provider":"SUPABASE","operation":"reality_prepare_governed_signed_worker_release_v1","classification":"TIMEOUT","automatic_replay_permitted":false,"effect_reconciliation_required":true},"owner_approval_granted_by_controller":false,"production_changed":false,"new_shift_started":false,"original_job_completed":false}';
  response:=body::text;
  ev:=jsonb_build_object('request_id',req,'proposal_fingerprint',fp,'original_work_id',orig,'source_ref',source,'observed_at',recorded,
+  'owner_id',o,'shift_id',s,'network_request_id',old_id,
   'response_sha256','sha256:'||encode(sha256(convert_to(response,'UTF8')),'hex'));
  INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(owner_id,shift_id,incident_id,evidence_sha256,kind,evidence_key,source_evidence)
   VALUES(o,s,incident,'sha256:'||encode(sha256(convert_to(ev::text,'UTF8')),'hex'),'ELIGIBLE_WORK_NO_DISPATCH','timeout-case',ev);
@@ -1350,7 +1351,7 @@ BEGIN
  PERFORM set_config('role','none',true);
  SELECT a.activation_dispatch->'timeout_effect_observation' INTO marker FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=req;
  body:=jsonb_build_object('status','BENCHMARK_ACTIVATION_TIMEOUT_CURRENT_ALIAS_OBSERVED','request_id',req,'shift_id',s,
-  'recovery_qualification_sha256',q->>'receipt_sha256','alias',accepted->>'scheduled_alias','deployment_id',preview_id,'release_sha',repeat('a',40),
+  'recovery_qualification_sha256',q->>'receipt_sha256','alias',accepted->>'scheduled_alias','deployment_id',preview_id,'release_sha',repeat('b',40),
   'historical_provider_effect_verified',false,'read_only',true,'release_switch_attempted',false,'production_changed',false);
  INSERT INTO net._http_response VALUES((marker->>'network_request_id')::bigint,200,false,NULL,(marker->>'queued_at')::timestamptz,body::text);
  IF reality_internal.observe_benchmark_activation_timeout_effect_v1()<>1 THEN RAISE EXCEPTION 'TIMEOUT_OBSERVATION_NOT_RECORDED';END IF;
@@ -1360,6 +1361,31 @@ BEGIN
    AND a.activation_dispatch#>'{timeout_effect_observation,return_observation}' @>
    '{"status":"BENCHMARK_ACTIVATION_TIMEOUT_CURRENT_ALIAS_OBSERVED","historical_provider_effect_verified":false,"replay_authorized":false,"execution_authorized":false}'::jsonb)
  THEN RAISE EXCEPTION 'TIMEOUT_OBSERVATION_LOST_HISTORY_OR_ADVANCED_WITHOUT_PROOF';END IF;
+ SELECT a.activation_dispatch#>'{timeout_effect_observation,return_observation}' INTO obs
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=req;
+ -- A valid checksum on another request is not valid evidence for this request.
+ bad:=(obs-'receipt_sha256')||jsonb_build_object('request_id',gen_random_uuid());
+ bad:=bad||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(bad::text,'UTF8')),'hex'));
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=
+  jsonb_set(activation_dispatch,'{timeout_effect_observation,return_observation}',bad) WHERE request_id=req;
+ IF reality_internal.verify_benchmark_activation_timeout_effect_v1()<>0 THEN RAISE EXCEPTION 'CROSS_REQUEST_VERDICT';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=
+  jsonb_set(activation_dispatch,'{timeout_effect_observation,return_observation}',obs||'{"receipt_sha256":"invalid"}') WHERE request_id=req;
+ IF reality_internal.verify_benchmark_activation_timeout_effect_v1()<>0 THEN RAISE EXCEPTION 'BAD_DIGEST_VERDICT';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=
+  jsonb_set(activation_dispatch,'{timeout_effect_observation,return_observation}',obs) WHERE request_id=req;
+ IF reality_internal.verify_benchmark_activation_timeout_effect_v1()<>1 THEN RAISE EXCEPTION 'EXACT_TIMEOUT_VERDICT_MISSING';END IF;
+ SELECT a.activation_dispatch->'timeout_effect_verifier_receipt' INTO verdict
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=req AND a.state='PREPARED'
+  AND a.claim_id IS NULL AND a.activation_dispatch->'return_observation'=ev
+  AND a.activation_dispatch#>'{timeout_effect_observation,return_observation}'=obs;
+ IF NOT coalesce(verdict @> jsonb_build_object('request_id',req,'owner_id',o,'shift_id',s,'incident_id',incident,
+   'observation_receipt_sha256',obs->>'receipt_sha256','verdict','OUTCOME_UNKNOWN','next_governed_action','RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY',
+   'historical_provider_effect_verified',false,'provider_nonexecution_verified',false,'replay_authorized',false,'execution_authorized',false),false)
+   OR verdict->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to((verdict-'receipt_sha256')::text,'UTF8')),'hex')
+   OR reality_internal.verify_benchmark_activation_timeout_effect_v1()<>0
+   OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
+ THEN RAISE EXCEPTION 'TIMEOUT_VERDICT_OVERSTATED_OR_REPLAYED';END IF;
 END $timeout_fixture$;
 ROLLBACK;
 `;

@@ -408,6 +408,76 @@ BEGIN
 END $timeout_observe$;
 REVOKE ALL ON FUNCTION reality_internal.observe_benchmark_activation_timeout_effect_v1() FROM PUBLIC,anon,authenticated,service_role;
 
+-- A current alias read cannot establish a historical activation effect.
+-- Consume only the already-authenticated observation; never start a provider request here.
+CREATE OR REPLACE FUNCTION reality_internal.verify_benchmark_activation_timeout_effect_v1()
+RETURNS integer LANGUAGE plpgsql SET search_path='' AS $timeout_verify$
+DECLARE a record; verdict jsonb; n integer:=0;
+BEGIN
+ IF current_user<>'postgres' THEN RAISE EXCEPTION 'ACTIVATION_TIMEOUT_VERIFIER_POSTGRES_REQUIRED';END IF;
+ FOR a IN SELECT r.request_id,r.owner_id,r.shift_id,r.proposal_fingerprint,r.release_sha,
+    r.runtime_scope,m.obs,q.qualification,inc.incident_id,inc.evidence_sha256,
+    r.activation_dispatch->>'network_request_id' AS activation_network_id
+  FROM reality_internal.governed_worker_release_approvals_v1 r
+  JOIN reality_internal.governed_employee_shifts_v1 s ON s.shift_id=r.shift_id AND s.owner_id=r.owner_id
+  CROSS JOIN LATERAL (SELECT r.activation_dispatch->'recovery_qualification' AS qualification) q
+  CROSS JOIN LATERAL (SELECT r.activation_dispatch->'timeout_effect_observation' AS marker,
+    r.activation_dispatch#>'{timeout_effect_observation,return_observation}' AS obs) m
+  JOIN reality_internal.owner_shift_continuity_incidents_v1 inc ON inc.owner_id=r.owner_id AND inc.shift_id=r.shift_id
+   AND inc.incident_id::text=q.qualification->>'incident_id'
+   AND inc.evidence_sha256=q.qualification->>'source_evidence_sha256'
+  WHERE s.closed_at IS NULL AND s.authorized_at IS NOT NULL
+   AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+   AND r.runtime_scope @> '{"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_database_project_ref":"hvkfreoagbrphwghjajw","diagnostic_only":true,"production_changed":false}'::jsonb
+   AND r.state IN ('PREPARED','EXPIRED_UNAPPROVED') AND r.claim_id IS NULL
+   AND r.approval_receipt_sha256 IS NULL AND r.provider_alias_observed_at IS NULL
+   AND NOT (r.activation_dispatch ? 'timeout_effect_verifier_receipt')
+   AND inc.source_evidence=(r.activation_dispatch->'return_observation')-'evidence_sha256'::text
+   AND inc.source_evidence @> pg_catalog.jsonb_build_object('request_id',r.request_id,
+    'proposal_fingerprint',r.proposal_fingerprint,'original_work_id',r.runtime_scope->>'original_work_id',
+    'source_ref',r.runtime_scope->>'source_ref','owner_id',r.owner_id,'shift_id',r.shift_id,
+    'network_request_id',(r.activation_dispatch->'network_request_id'))
+   AND inc.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(inc.source_evidence::text,'UTF8')),'hex')
+   AND q.qualification @> '{"status":"QUALIFIED_INDEPENDENT_CONTROL_PLANE_INVESTIGATION","next_governed_action":"RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY","provider_effect_verified":false,"replay_authorized":false,"execution_authorized":false}'::jsonb
+   AND q.qualification->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    (q.qualification-'receipt_sha256'::text-'qualified_at'::text)::text,'UTF8')),'hex')
+   AND m.marker->>'state'='QUEUED' AND m.marker->>'authenticated_at' IS NOT NULL
+   AND m.marker->>'qualification_sha256'=q.qualification->>'receipt_sha256'
+   AND m.obs->>'network_request_id'=m.marker->>'network_request_id'
+   AND m.obs->>'network_request_id'<>r.activation_dispatch->>'network_request_id'
+   AND m.obs @> pg_catalog.jsonb_build_object('request_id',r.request_id,'shift_id',r.shift_id,
+     'original_work_id',r.runtime_scope->>'original_work_id','incident_id',inc.incident_id,
+     'recovery_qualification_sha256',q.qualification->>'receipt_sha256')
+   AND m.obs @> '{"historical_provider_effect_verified":false,"read_only":true,"replay_authorized":false,"execution_authorized":false,"production_changed":false}'::jsonb
+   AND m.obs->>'status' IN ('BENCHMARK_ACTIVATION_TIMEOUT_CURRENT_ALIAS_OBSERVED','TIMEOUT_INVESTIGATION_READBACK_UNVERIFIED')
+   AND m.obs->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+     (m.obs-'receipt_sha256'::text)::text,'UTF8')),'hex')
+  ORDER BY r.prepared_at LIMIT 10 FOR UPDATE OF r SKIP LOCKED
+ LOOP
+  verdict:=pg_catalog.jsonb_build_object(
+   'schema','reality-benchmark-activation-timeout-verifier-receipt-v1',
+   'verdict','OUTCOME_UNKNOWN','next_governed_action','RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY',
+   'required_evidence','INDEPENDENT_HISTORICAL_PROVIDER_EFFECT_FOR_EXACT_ACTIVATION',
+   'request_id',a.request_id,'owner_id',a.owner_id,'shift_id',a.shift_id,'incident_id',a.incident_id,
+   'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+   'proposal_fingerprint',a.proposal_fingerprint,'release_sha',a.release_sha,
+   'activation_network_request_id',a.activation_network_id,'observation_network_request_id',a.obs->'network_request_id',
+   'failure_evidence_sha256',a.evidence_sha256,'qualification_receipt_sha256',a.qualification->>'receipt_sha256',
+   'observation_receipt_sha256',a.obs->>'receipt_sha256','observation_status',a.obs->>'status',
+   'historical_provider_effect_verified',false,'provider_nonexecution_verified',false,
+   'replay_authorized',false,'execution_authorized',false,'installation_authorized',false,'production_changed',false,
+   'recorded_at',pg_catalog.clock_timestamp());
+  verdict:=verdict||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(
+    pg_catalog.sha256(pg_catalog.convert_to(verdict::text,'UTF8')),'hex'));
+  UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||
+   pg_catalog.jsonb_build_object('timeout_effect_verifier_receipt',verdict)
+   WHERE request_id=a.request_id AND NOT (activation_dispatch ? 'timeout_effect_verifier_receipt');
+  IF FOUND THEN n:=n+1; END IF;
+ END LOOP;
+ RETURN n;
+END $timeout_verify$;
+REVOKE ALL ON FUNCTION reality_internal.verify_benchmark_activation_timeout_effect_v1() FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1()
 RETURNS integer LANGUAGE plpgsql SET search_path='' AS $recover_notify$
 DECLARE a record; h record; pin jsonb; marker jsonb; body jsonb; observation jsonb; history jsonb; prior_target text; pre_effect boolean; tok text; bypass text; issued bigint; signature text; req bigint; n integer:=0; triage_shift uuid; triage_event uuid;
@@ -415,6 +485,7 @@ BEGIN
  IF current_user<>'postgres' THEN RAISE EXCEPTION 'RECOVERY_TRANSPORT_POSTGRES_REQUIRED';END IF;
  BEGIN
   n:=n+reality_internal.observe_benchmark_activation_timeout_effect_v1();
+  n:=n+reality_internal.verify_benchmark_activation_timeout_effect_v1();
  EXCEPTION WHEN OTHERS THEN RAISE WARNING 'ACTIVATION_TIMEOUT_OBSERVATION_PENDING SQLSTATE=%',SQLSTATE;END;
  FOR a IN SELECT r.* FROM reality_internal.governed_worker_release_approvals_v1 r
   WHERE r.activation_dispatch ? 'recovery_target'
