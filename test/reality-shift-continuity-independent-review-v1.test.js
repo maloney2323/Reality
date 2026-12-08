@@ -169,12 +169,18 @@ test('signed pinned triage review reads exact historical provider bytes and neve
   original_work_id:original,continuity_root_id:root,continuity_head_sha256:hash('e'),continuity_revision:22,
   investigation_worker_run_id:priorRun,execution_authorized:false,replay_authorized:false,pinned_builder_source_review:pinnedScope};
  const paths=['/git/commits/'+pinned,'/git/trees/'+tree+'?recursive=1','/git/blobs/'+blob];
- const invoke=async({claimResult=historical,blobBytes=bytes}={})=>{
+ const invoke=async({claimResult=historical,blobBytes=bytes,ledgerScope=pinnedScope}={})=>{
   const calls=[];
   const rpc=[];
   const result=await advanceOneShiftContinuityIndependentReview({db,env,shiftId:shift,workerRunId:run,reviewEventId,
-   rolesBuilder,call:async(_db,name)=>{
-    rpc.push(name);assert.equal(name,'reality_claim_shift_continuity_independent_review_v1');return claimResult;
+   rolesBuilder,call:async(_db,name,args)=>{
+    rpc.push(name);
+    if(name==='reality_claim_shift_continuity_independent_review_v1')return claimResult;
+    assert.equal(name,'reality_read_pinned_builder_triage_review_evidence_v1');
+    assert.deepEqual(args,{p_triage_event_id:triageEvent,p_investigation_receipt_sha256:historical.investigation_receipt_sha256});
+    return {...ledgerScope,status:'EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY',review_authorized_by_reader:false,
+     read_only:true,execution_authorized:false,replay_authorized:false,original_job_completed:false,
+     installation_authorized:false,production_changed:false};
    },readSource:async()=>{assert.fail('historical review must never read current PR metadata');},
    fetchImpl:async(url,opts)=>{
     assert.equal(opts.method,'GET');assert.equal(opts.redirect,'error');
@@ -186,7 +192,7 @@ test('signed pinned triage review reads exact historical provider bytes and neve
      {sha:blob,encoding:'base64',size:bytes.length,content:blobBytes.toString('base64')};
     return Response.json(data);
    }});
-  assert.deepEqual(rpc,['reality_claim_shift_continuity_independent_review_v1']);
+  assert.deepEqual(rpc,['reality_claim_shift_continuity_independent_review_v1','reality_read_pinned_builder_triage_review_evidence_v1']);
   return {calls,result};
  };
  const good=await invoke();
@@ -198,7 +204,7 @@ test('signed pinned triage review reads exact historical provider bytes and neve
  assert.equal(good.result.execution_authorized,false);
  const bad=await invoke({blobBytes:Buffer.alloc(bytes.length,65)});
  assert.equal(bad.result.status,'PINNED_BUILDER_TRIAGE_SOURCE_UNVERIFIED');
- const wrong=await invoke({claimResult:{...historical,pinned_builder_source_review:{...pinnedScope,investigation_receipt_sha256:hash('c')}}});
+ const wrong=await invoke({ledgerScope:{...pinnedScope,investigation_receipt_sha256:hash('c')}});
  assert.deepEqual(wrong.calls,[]);
  assert.equal(wrong.result.status,'PINNED_BUILDER_TRIAGE_SOURCE_UNVERIFIED');
 });

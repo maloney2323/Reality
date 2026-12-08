@@ -112,8 +112,22 @@ export async function advanceOneShiftContinuityIndependentReview({
   const roles=rolesBuilder({observedAt:new Date()})?.roles||[];
   if(!roles.some(r=>r.function_id===claim.reviewer_function_id&&r.employee_name===claim.reviewer))
    return safe('ASSIGNED_REVIEWER_NOT_IN_CURRENT_ROSTER',{incident_id:claim.incident_id});
-  return reobservePinnedBuilderTriageEvidence({claim,reviewEventId,workerRunId,shiftId,fetchImpl,
-   token:String(env.REALITY_GITHUB_TOKEN||'').trim()});
+  const triageEventId=claim.pinned_builder_source_review?.triage_event_id;
+  const unavailable=()=>safe('PINNED_BUILDER_TRIAGE_LEDGER_READBACK_REQUIRED',{
+   read_only:true,independent_review_receipt_recorded:false,execution_authorized:false,replay_authorized:false});
+  if(!UUID.test(triageEventId||'')||!SHA.test(claim.investigation_receipt_sha256||'')||
+   claim.event_id!==reviewEventId||claim.worker_run_id!==workerRunId||claim.shift_id!==shiftId)return unavailable();
+  let evidence;
+  try{evidence=await call(db,'reality_read_pinned_builder_triage_review_evidence_v1',{
+   p_triage_event_id:triageEventId,p_investigation_receipt_sha256:claim.investigation_receipt_sha256
+  },{fetchImpl,timeoutMs:6000});}catch{return unavailable();}
+  if(evidence?.status!=='EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY'||
+   evidence.triage_event_id!==triageEventId||evidence.review_authorized_by_reader!==false||
+   evidence.read_only!==true||evidence.execution_authorized!==false||evidence.replay_authorized!==false||
+   evidence.original_job_completed!==false||evidence.installation_authorized!==false||evidence.production_changed!==false)
+   return unavailable();
+  return reobservePinnedBuilderTriageEvidence({claim:{...claim,pinned_builder_source_review:evidence},
+   reviewEventId,workerRunId,shiftId,fetchImpl,token:String(env.REALITY_GITHUB_TOKEN||'').trim()});
  }
  if(claim?.status==='SIGNED_CONTINUITY_PROVIDER_REVIEW_CLAIMED'){
   if(!reviewEventId||claim.event_id!==reviewEventId||claim.shift_id!==shiftId||
