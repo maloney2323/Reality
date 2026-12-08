@@ -88,6 +88,7 @@ export function validOwnerReleaseIntent(req){
   !b||Object.getPrototypeOf(b)!==Object.prototype)return false;
  const keys=Object.keys(b).sort().join(',');
  return (keys==='intent'&&b.intent==='OWNER_PREPARE_EXACT_RELEASE')||
+  (keys==='intent,recovery_receipt_sha256,request_id'&&b.intent==='OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION'&&UUID.test(b.request_id||'')&&HASH.test(b.recovery_receipt_sha256||''))||
   (keys==='intent,proposal_fingerprint,request_id'&&['OWNER_APPROVE_EXACT_RELEASE','OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE','OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION'].includes(b.intent)&&
    UUID.test(b.request_id||'')&&HASH.test(b.proposal_fingerprint||''));
 }
@@ -211,7 +212,7 @@ export default async function handler(req,res){
   return res.status(405).setHeader('Allow','POST').json({
    status:'GOVERNED_RELEASE_CONTROL_POST_ONLY'});
  const env=resolveCanonicalReleaseDeployment(process.env);
- const ownerChannel=['OWNER_PREPARE_EXACT_RELEASE','OWNER_APPROVE_EXACT_RELEASE','OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE','OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION'].includes(req.body?.intent);
+ const ownerChannel=['OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION','OWNER_PREPARE_EXACT_RELEASE','OWNER_APPROVE_EXACT_RELEASE','OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE','OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION'].includes(req.body?.intent);
  const ownerDelegate=req.body?.intent==='OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION';
  const sourceAdmissionApproval=req.body?.intent==='OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE';
  const ownerApprove=ownerChannel&&(req.body.intent==='OWNER_APPROVE_EXACT_RELEASE'||sourceAdmissionApproval||ownerDelegate);
@@ -239,6 +240,30 @@ export default async function handler(req,res){
   const db=shiftDatabase(env);
   if(ownerChannel&&!ownerReleaseScopeMatches(session,db,env))
    return result(res,403,'GOVERNED_RELEASE_CHAT_OWNER_SCOPE_DENIED');
+  if(ownerChannel&&['OWNER_PREPARE_EXACT_RELEASE','OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION'].includes(req.body.intent)){
+   const explicit=req.body.intent==='OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION';
+   let observed=null;
+   try{
+    const reply=await fetch(session.config.url+'/rest/v1/rpc/reality_chat_fresh_preparation_authority_v1',{
+     method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000),
+     headers:{apikey:session.config.key,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json',Accept:'application/json'},
+     body:JSON.stringify({p_shift_id:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
+      ...(explicit?{p_request_id:req.body.request_id,p_recovery_receipt_sha256:req.body.recovery_receipt_sha256}:{})})
+    });
+    if(reply.ok)observed=await reply.json();
+    else if(explicit)return result(res,409,'RECOVERY_PREPARATION_AUTHORIZATION_NOT_VERIFIED',{release_switch_attempted:false});
+   }catch{
+    if(explicit)return result(res,503,'RECOVERY_PREPARATION_AUTHORIZATION_READBACK_UNAVAILABLE',{release_switch_attempted:false});
+   }
+   if(observed?.shift_id===env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID&&
+      ['EXACT_RECOVERY_PREPARATION_AUTHORIZATION_REQUIRED','EXACT_RECOVERY_PREPARATION_AUTHORIZATION_RECORDED'].includes(observed.status)&&
+      observed.release_switch_attempted===false&&observed.execution_authorized===false&&observed.installation_authorized===false){
+    if(!explicit||(observed.request_id===req.body.request_id&&observed.recovery_receipt_sha256===req.body.recovery_receipt_sha256&&
+       observed.status==='EXACT_RECOVERY_PREPARATION_AUTHORIZATION_RECORDED'&&HASH.test(observed.authorization_receipt_sha256||'')))
+      return result(res,200,observed.status,{...observed});
+   }
+   if(explicit)return result(res,409,'RECOVERY_PREPARATION_AUTHORIZATION_NOT_VERIFIED',{release_switch_attempted:false});
+  }
   adapters=createTrustedSignedWorkerReleaseControlPlaneAdapters({
    env,db,fetchImpl:fetch,inspectionOnly:req.body.intent==='INSPECT'
   });

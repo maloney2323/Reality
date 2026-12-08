@@ -747,6 +747,77 @@ END $fresh_recovery_direction$;
 REVOKE ALL ON FUNCTION public.reality_read_fresh_recovery_release_direction_v1(uuid,uuid,text,text,uuid,text,bigint) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_fresh_recovery_release_direction_v1(uuid,uuid,text,text,uuid,text,bigint) TO service_role;
 
+-- Existing authenticated Chat approval surface. Omitting the request/digest
+-- is a read; approval binds one specific expired reservation and proof.
+CREATE OR REPLACE FUNCTION public.reality_chat_fresh_preparation_authority_v1(
+ p_shift_id uuid,p_request_id uuid DEFAULT NULL,p_recovery_receipt_sha256 text DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $chat_recovery_authority$
+DECLARE o uuid:=auth.uid(); a record; result jsonb; demand jsonb; marker jsonb; hist jsonb; g jsonb; gate jsonb; n integer:=0;
+BEGIN
+ IF o IS NULL OR auth.jwt()->>'role' IS DISTINCT FROM 'authenticated' OR p_shift_id IS NULL
+  OR ((p_request_id IS NULL)<>(p_recovery_receipt_sha256 IS NULL))
+  OR (p_request_id IS NOT NULL AND p_recovery_receipt_sha256!~'^sha256:[a-f0-9]{64}$')
+ THEN RETURN NULL;END IF;
+ FOR a IN SELECT r.*,prior.request_id AS prior_id,prior.activation_dispatch AS prior_dispatch
+  FROM reality_internal.governed_worker_release_approvals_v1 r
+  JOIN reality_internal.governed_worker_release_approvals_v1 prior ON prior.owner_id=r.owner_id AND prior.shift_id=r.shift_id
+   AND prior.scheduled_alias=r.scheduled_alias AND prior.state='CLAIMED_ONCE' AND prior.claim_id IS NOT NULL
+   AND prior.release_sha=r.previous_release_sha AND prior.release_ref=r.previous_release_ref
+   AND prior.runtime_scope->>'original_work_id'=r.runtime_scope->>'original_work_id'
+   AND prior.runtime_scope->>'source_ref'=r.runtime_scope->>'source_ref'
+  WHERE r.owner_id=o AND r.shift_id=p_shift_id AND (p_request_id IS NULL OR p_request_id=r.request_id)
+   AND r.runtime_scope @> '{"target_environment":"CANONICAL_BENCHMARK_PREVIEW","diagnostic_only":true,"builder_failure_triage_v1":true,"production_changed":false}'::jsonb
+   AND r.runtime_scope->>'builder_failure_receipt_sha256'~'^sha256:[a-f0-9]{64}$'
+   AND r.activation_dispatch ? 'fresh_recovery_qualification_demand'
+  ORDER BY r.prepared_at DESC,r.request_id LIMIT 2 FOR UPDATE OF r
+ LOOP
+  gate:=reality_internal.read_fresh_recovery_preparation_gate_v1(a.request_id);
+  IF gate->>'status' IS DISTINCT FROM 'CHECK_CURRENT_TARGET_SHARED_BUDGET_AND_MATERIAL_PREPARATION_EFFECT' THEN CONTINUE;END IF;
+  demand:=a.activation_dispatch->'fresh_recovery_qualification_demand';
+  marker:=a.prior_dispatch->'saved_builder_triage_preparation';
+  hist:=a.prior_dispatch->'saved_builder_triage_preparation_history';
+  IF pg_catalog.jsonb_typeof(hist) IS DISTINCT FROM 'array' OR pg_catalog.jsonb_array_length(hist)<>1
+   OR NOT coalesce(marker @> pg_catalog.jsonb_build_object('state','QUEUED','preparation_kind','SIGNED_BUILDER_FAILURE_TRIAGE',
+    'target_commit',a.release_sha,'target_deployment',a.runtime_scope->>'target_deployment_id',
+    'builder_failure_receipt_sha256',a.runtime_scope->>'builder_failure_receipt_sha256',
+    'diagnostic_incident_id',a.runtime_scope->>'builder_failure_incident_id',
+    'execution_authorized',false,'production_changed',false),false)
+   OR marker->>'authenticated_at' IS NULL OR marker->>'queued_at' IS NULL
+   OR (marker->>'queued_at')::timestamptz>a.prepared_at
+   OR NOT coalesce(hist#>'{0,return_observation}' @> pg_catalog.jsonb_build_object(
+    'status','EXACT_SAVED_BUILDER_PREPARATION_REJECTED_BEFORE_RELEASE_SWITCH','prior_request_id',a.prior_id,
+    'failure_receipt_sha256',a.runtime_scope->>'builder_failure_receipt_sha256',
+    'old_request_replay_permitted',false,'execution_authorized',false,'production_changed',false),false)
+   OR hist#>>'{0,return_observation,receipt_sha256}' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+    pg_catalog.convert_to(((hist#>'{0,return_observation}')-'receipt_sha256')::text,'UTF8')),'hex')
+   OR (p_request_id IS NOT NULL AND p_recovery_receipt_sha256 IS DISTINCT FROM demand->>'receipt_sha256')
+  THEN CONTINUE;END IF;
+  n:=n+1;
+  g:=a.activation_dispatch->'owner_fresh_preparation_authority';
+  result:=pg_catalog.jsonb_build_object('status',CASE WHEN g IS NULL THEN 'EXACT_RECOVERY_PREPARATION_AUTHORIZATION_REQUIRED'
+    ELSE 'EXACT_RECOVERY_PREPARATION_AUTHORIZATION_RECORDED' END,
+   'request_id',a.request_id,'shift_id',a.shift_id,'source_ref',a.runtime_scope->>'source_ref',
+   'recovery_receipt_sha256',demand->>'receipt_sha256','authorization_receipt_sha256',g->>'receipt_sha256',
+   'additional_preparations',1,'previous_worker_switch_reached',false,'environment','BENCHMARK_ONLY',
+   'release_switch_attempted',false,'execution_authorized',false,'installation_authorized',false,
+   'replay_authorized',false,'production_changed',false,'original_job_completed',false);
+ END LOOP;
+ IF n<>1 THEN RETURN NULL;END IF;
+ IF p_request_id IS NULL OR result->>'authorization_receipt_sha256' IS NOT NULL THEN RETURN result;END IF;
+ g:=result-'status'-'authorization_receipt_sha256'||
+  pg_catalog.jsonb_build_object('schema','reality-owner-fresh-preparation-authority-v1','owner_id',o,'recorded_at',clock_timestamp());
+ g:=g||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to(g::text,'UTF8')),'hex'));
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||
+  pg_catalog.jsonb_build_object('owner_fresh_preparation_authority',g)
+ WHERE request_id=p_request_id AND owner_id=o AND NOT (activation_dispatch ? 'owner_fresh_preparation_authority');
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ RETURN result||pg_catalog.jsonb_build_object('status','EXACT_RECOVERY_PREPARATION_AUTHORIZATION_RECORDED',
+  'authorization_receipt_sha256',g->>'receipt_sha256');
+END $chat_recovery_authority$;
+REVOKE ALL ON FUNCTION public.reality_chat_fresh_preparation_authority_v1(uuid,uuid,text) FROM PUBLIC,anon,service_role;
+GRANT EXECUTE ON FUNCTION public.reality_chat_fresh_preparation_authority_v1(uuid,uuid,text) TO authenticated;
+
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1()
 RETURNS integer LANGUAGE plpgsql SET search_path='' AS $recover_notify$
 DECLARE a record; h record; pin jsonb; marker jsonb; body jsonb; observation jsonb; history jsonb; prior_target text; pre_effect boolean; tok text; bypass text; issued bigint; signature text; req bigint; n integer:=0; triage_shift uuid; triage_event uuid;

@@ -40,12 +40,14 @@
  check.type=approve.type='button';approve.hidden=true;approve.disabled=true;
  const delegate=node('button','reality-final-loop-child-approve','Authorize qualified diagnostic activation until warrant completion');
  delegate.type='button';delegate.hidden=true;delegate.disabled=true;
+ const recovery=node('button','reality-final-loop-child-approve','Authorize one recovery preparation');
+ recovery.type='button';recovery.hidden=true;recovery.disabled=true;
  const message=node('p','reality-final-loop-child-message','');
  message.setAttribute('role','status');message.setAttribute('aria-live','polite');
  const discuss=node('button','reality-final-loop-child-refresh','Ask Reality what happens next');
  discuss.type='button';discuss.hidden=true;
- actions.append(check,approve,delegate,discuss);card.append(header,detail,limits,actions,message,evidenceDetails);
- let packet=null,busy=false,uncertain=false,dismissed=true,epoch=0;
+ actions.append(check,approve,delegate,recovery,discuss);card.append(header,detail,limits,actions,message,evidenceDetails);
+ let recoveryPacket=null,packet=null,busy=false,uncertain=false,dismissed=true,epoch=0;
  let sessionPreparationStarted=false,blockedMaintenanceShift=null;
  function presentDecision(){dismissed=false;card.hidden=false;if(!thread.contains(card))thread.append(card);}
  const publishPending=count=>window.dispatchEvent(new CustomEvent('reality:pending-decisions-readback',{detail:{source:'release',count}}));
@@ -75,7 +77,7 @@
  // Transcript rerenders do not trigger reads or reopen dismissed decisions.
  new MutationObserver(()=>{if(signed()&&!card.hidden&&!thread.contains(card))thread.append(card);})
   .observe(thread,{childList:true});
- const clear=()=>{packet=null;approve.hidden=true;approve.disabled=true;delegate.hidden=true;delegate.disabled=true;};
+ const clear=()=>{recoveryPacket=null;recovery.hidden=true;recovery.disabled=true;packet=null;approve.hidden=true;approve.disabled=true;delegate.hidden=true;delegate.disabled=true;};
  let discussionSubject=null;
  discuss.addEventListener('click',()=>{
   if(!signed()||!discussionSubject)return;
@@ -132,6 +134,24 @@
    const {data}=await request({intent:'OWNER_PREPARE_EXACT_RELEASE'});
    if(started!==epoch||!signed())return;
    if(data?.production_changed!==false||data.original_job_completed!==false)throw Error('Unverified');
+   if(['EXACT_RECOVERY_PREPARATION_AUTHORIZATION_REQUIRED','EXACT_RECOVERY_PREPARATION_AUTHORIZATION_RECORDED'].includes(data.status)&&
+      UUID.test(data.request_id||'')&&UUID.test(data.shift_id||'')&&HASH.test(data.recovery_receipt_sha256||'')&&
+      (!expectedShift||expectedShift===data.shift_id)&&data.environment==='BENCHMARK_ONLY'&&data.additional_preparations===1&&
+      data.previous_worker_switch_reached===false&&data.release_switch_attempted===false&&
+      data.execution_authorized===false&&data.installation_authorized===false&&data.replay_authorized===false){
+    presentDecision();
+    const recorded=data.status==='EXACT_RECOVERY_PREPARATION_AUTHORIZATION_RECORDED';
+    title.textContent=recorded?'Reality · Recovery permission recorded':'Reality · Recovery authorization required';
+    detail.textContent='Your existing shift is still authorized. The previous attempt stopped before switching workers.';
+    limits.textContent='One fresh preparation for the same blocker, benchmark only. This does not approve installation or start a new shift.';
+    evidenceDetails.hidden=false;evidence.textContent='Original work: '+String(data.source_ref||'');
+    receipt.textContent=recorded?'Approval receipt: '+String(data.authorization_receipt_sha256||''):'';
+    message.textContent=recorded?'Permission recorded. Worker activity has not been verified.':'The preparation limit was reached. Review and authorize one fresh preparation.';
+    check.textContent='Check recovery status';
+    if(!recorded){recoveryPacket=data;recovery.hidden=false;recovery.disabled=false;}
+    publishPending(recorded?0:1);
+    return;
+   }
    if(data.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'&&
       data.release_switch_attempted===false&&valid(data.release_preparation)){
     const p=data.release_preparation;
@@ -225,6 +245,25 @@
    else publishPending(null);
    message.textContent=report(data)+'. Check independent worker evidence; activation is not settlement.';
   }catch{if(started===epoch){publishPending(null);message.textContent='Delegation or activation outcome uncertain. Do not repeat; reconcile verified state.';}}
+  finally{busy=false;clear();check.disabled=false;}
+ });
+ recovery.addEventListener('click',async()=>{
+  if(!signed()||busy||uncertain||!recoveryPacket||recovery.disabled)return;
+  const p=recoveryPacket,started=epoch;
+  busy=true;recovery.disabled=true;check.disabled=true;
+  message.textContent='Recording permission for one fresh preparation…';
+  try{
+   const {data}=await request({intent:'OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION',request_id:p.request_id,
+    recovery_receipt_sha256:p.recovery_receipt_sha256});
+   if(started!==epoch||!signed())return;
+   if(data?.status!=='EXACT_RECOVERY_PREPARATION_AUTHORIZATION_RECORDED'||data.request_id!==p.request_id||
+      data.recovery_receipt_sha256!==p.recovery_receipt_sha256||!HASH.test(data.authorization_receipt_sha256||'')||
+      data.release_switch_attempted!==false||data.execution_authorized!==false||data.installation_authorized!==false)
+    throw Error('Unverified');
+   title.textContent='Reality · Recovery permission recorded';publishPending(0);
+   receipt.textContent='Approval receipt: '+data.authorization_receipt_sha256;
+   message.textContent='Permission recorded. Worker activity has not been verified.';
+  }catch{if(started===epoch){publishPending(null);message.textContent='Permission not verified. Check recovery status before taking another action.';}}
   finally{busy=false;clear();check.disabled=false;}
  });
  dismiss.addEventListener('click',hide);

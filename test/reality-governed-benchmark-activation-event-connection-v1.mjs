@@ -1521,6 +1521,61 @@ END $obligation_fixture$;
 ROLLBACK;
 `;
 
+const chatPreparationAuthorityChecks=`
+BEGIN;
+DO $chat_authority_fixture$
+DECLARE o uuid:=fid(1); s uuid:=gen_random_uuid(); prior uuid:=gen_random_uuid(); expired uuid:=gen_random_uuid();
+ i uuid:=gen_random_uuid(); src text:='inventory://fixture/transfer'; orig text:='work:fixture-transfer'; alias_name text:='reality-signed-fixture.vercel.app';
+ sc jsonb; src_scope jsonb; grant_record jsonb; evidence jsonb; d jsonb; hist jsonb; marker jsonb; readback jsonb; result jsonb; before_count integer;
+BEGIN
+ SELECT count(*) INTO before_count FROM public.fixture_network_calls;
+ sc:=jsonb_build_object('source_ref',src,'original_work_id',orig,'plan_fingerprint',h('a'),
+ 'builder_failure_triage_v1',true,'builder_failure_incident_id',i,'builder_failure_receipt_sha256',h('4'),
+ 'diagnostic_only',true,'target_environment','CANONICAL_BENCHMARK_PREVIEW','production_changed',false,'target_deployment_id','dpl_oldprep123');
+ src_scope:=jsonb_build_array(jsonb_build_object('source_ref',src));
+ grant_record:=jsonb_build_object('state','ACTIVE','scope','DIAGNOSTIC_BENCHMARK_ACTIVATION_ONLY',
+ 'owner_id',o,'shift_id',s,'plan_fingerprint',h('a'),'source_ref',src,'original_work_id',orig,'expires_at','infinity',
+ 'production_permitted',false,'installation_permitted',false,'business_execution_permitted',false,
+ 'source_scope_sha256','sha256:'||encode(sha256(convert_to(src_scope::text,'UTF8')),'hex'));
+ grant_record:=grant_record||jsonb_build_object('grant_receipt_sha256','sha256:'||encode(sha256(convert_to(grant_record::text,'UTF8')),'hex'));
+ INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(s,o,h('a'),null,now(),now()-interval '1 hour','infinity');
+ INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(s,o,'ACTIVE','UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',h('a'),src_scope,jsonb_build_array(grant_record));
+ evidence:=jsonb_build_object('status','EXACT_SAVED_BUILDER_PREPARATION_REJECTED_BEFORE_RELEASE_SWITCH','prior_request_id',prior,
+  'failure_receipt_sha256',h('4'),'old_request_replay_permitted',false,'execution_authorized',false,'production_changed',false);
+ hist:=jsonb_build_array(jsonb_build_object('return_observation',evidence||jsonb_build_object('receipt_sha256','sha256:'||
+  encode(sha256(convert_to(evidence::text,'UTF8')),'hex'))));
+ marker:=jsonb_build_object('state','QUEUED','preparation_kind','SIGNED_BUILDER_FAILURE_TRIAGE','target_commit',repeat('b',40),
+  'target_deployment','dpl_oldprep123','builder_failure_receipt_sha256',h('4'),'diagnostic_incident_id',i,
+  'execution_authorized',false,'production_changed',false,'queued_at',now()-interval '2 hours','authenticated_at',now()-interval '2 hours');
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ (request_id,owner_id,shift_id,state,claim_id,scheduled_alias,release_sha,release_ref,prepared_at,runtime_scope,activation_dispatch)
+ VALUES(prior,o,s,'CLAIMED_ONCE',gen_random_uuid(),alias_name,repeat('a',40),'fix/fixture',now()-interval '3 hours',
+  sc-'builder_failure_triage_v1',jsonb_build_object('saved_builder_triage_preparation',marker,'saved_builder_triage_preparation_history',hist));
+ d:=jsonb_build_object('schema','reality-recovery-qualification-demand-v1','status','PENDING_FRESH_QUALIFICATION',
+ 'owner_id',o,'shift_id',s,'prior_request_id',expired,'original_work_id',orig,'source_ref',src,
+ 'qualification_only',true,'successor_authorized',false,'execution_authorized',false,'installation_authorized',false,'replay_authorized',false,
+ 'basis_receipt_sha256',h('9'));
+ d:=d||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(d::text,'UTF8')),'hex'));
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ (request_id,owner_id,shift_id,state,scheduled_alias,release_sha,release_ref,previous_release_sha,previous_release_ref,prepared_at,expires_at,runtime_scope,activation_dispatch)
+ VALUES(expired,o,s,'PREPARED',alias_name,repeat('b',40),'fix/fixture',repeat('a',40),'fix/fixture',now()-interval '1 hour',now()-interval '30 minutes',
+  sc,jsonb_build_object('fresh_recovery_qualification_demand',d,'pre_switch_timeout_verdict',jsonb_build_object('receipt_sha256',h('9'))));
+ readback:=public.reality_chat_fresh_preparation_authority_v1(s);
+ IF readback->>'status' IS DISTINCT FROM 'EXACT_RECOVERY_PREPARATION_AUTHORIZATION_REQUIRED'
+  OR public.reality_chat_fresh_preparation_authority_v1(s,expired,h('0')) IS NOT NULL
+  OR public.reality_chat_fresh_preparation_authority_v1(gen_random_uuid(),expired,d->>'receipt_sha256') IS NOT NULL
+ THEN RAISE EXCEPTION 'APPROVAL_NOT_EXACT_OR_NOT_DISCOVERABLE';END IF;
+ result:=public.reality_chat_fresh_preparation_authority_v1(s,expired,d->>'receipt_sha256');
+ IF result->>'status' IS DISTINCT FROM 'EXACT_RECOVERY_PREPARATION_AUTHORIZATION_RECORDED'
+  OR NOT coalesce(result @> '{"additional_preparations":1,"execution_authorized":false,"installation_authorized":false,"replay_authorized":false}',false)
+  OR result IS DISTINCT FROM public.reality_chat_fresh_preparation_authority_v1(s,expired,d->>'receipt_sha256')
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 r WHERE r.request_id=expired AND r.claim_id IS NULL
+   AND r.activation_dispatch#>>'{owner_fresh_preparation_authority,receipt_sha256}'=result->>'authorization_receipt_sha256')
+  OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count
+ THEN RAISE EXCEPTION 'AUTHORITY_NOT_DURABLE_OR_EXCEEDS_PREPARATION';END IF;
+END $chat_authority_fixture$;
+ROLLBACK;
+`;
 const spineStart=qualifier.indexOf('CREATE OR REPLACE FUNCTION reality_internal.read_signed_diagnostic_spine_binding_v1(');
 const spineEnd=qualifier.indexOf('END $diagnostic_spine_binding$;',spineStart)+'END $diagnostic_spine_binding$;'.length;
 assert(spineStart>=0&&spineEnd>spineStart);
@@ -1575,6 +1630,6 @@ BEGIN
 END $spine_fixture$;
 ROLLBACK;
 `;
-const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks+'\n'+savedTriageChecks+'\n'+timeoutObservationChecks+'\n'+obligationReservationChecks+'\n'+spineFixture,encoding:'utf8'});
+const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks+'\n'+savedTriageChecks+'\n'+timeoutObservationChecks+'\n'+obligationReservationChecks+'\n'+chatPreparationAuthorityChecks+'\n'+spineFixture,encoding:'utf8'});
 assert.equal(result.status,0,result.stderr+'\n'+result.stdout);
 console.log('Qualified activation event, no-grant denial and one-use transport verified against an ephemeral PostgreSQL fixture.');
