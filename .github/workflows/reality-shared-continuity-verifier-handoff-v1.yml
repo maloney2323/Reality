@@ -339,6 +339,8 @@ jobs:
           node test/reality-final-loop-current-invocation-projection-v1.mjs
           createdb reality_exact_child_source_stage
           PGDATABASE=reality_exact_child_source_stage psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-child-source-staging-v1.sql
+          createdb reality_pinned_builder_triage_review
+          PGDATABASE=reality_pinned_builder_triage_review psql -X -v ON_ERROR_STOP=1 -f test/reality-pinned-builder-triage-review-evidence-v1.sql
           createdb reality_exact_fresh_recovery_readback
           PGDATABASE=reality_exact_fresh_recovery_readback psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-fresh-recovery-successor-readback-v1.sql
           createdb reality_exact_checkpoint_event_fence
