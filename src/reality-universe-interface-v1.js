@@ -28,6 +28,7 @@ import {projectRealityFinalLoopExecutiveBrief} from './reality-final-loop-execut
 import {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGuidance} from './reality-final-loop-owner-time-bridge-v1.js';
 import {projectRealityEmployeeTimeInquiryContext} from './reality-employee-time-inquiry-context-v1.js';
 import {verifyClaimedMaintenanceCaseCi} from './reality-signed-maintenance-case-ci-live-verifier-v1.js';
+import {reconcileVerifiedFinalLoopContinuation} from './reality-final-loop-whole-cycle-acceptance-v1.js';
 export const UNIVERSE_INTERFACE_VERSION='reality-universe-interface-v1';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const fail=x=>{throw Error('UNIVERSE_INTERFACE_'+x)};
@@ -324,6 +325,25 @@ function projectOwnerConversationContext({projection,conversationGoal,shift,hand
   conversation_never_grants_execution_authority:true
  });
 }
+
+// A provider test receipt is not a continuation receipt. The existing Final
+// Loop evaluator must join the exact result back to the current Spine/Ledger.
+function projectSignedCaseCiReturn({graph,trigger,caseCi,continuityReturn}={}){
+ const verified=reconcileVerifiedFinalLoopContinuation({graph,trigger,caseCi,continuityReturn});
+ const input=trigger?.operational_trigger_signal?.input;
+ const bound=input?.scope?.owner_id===trigger?.owner_id&&input?.scope?.shift_id===trigger?.shift_id&&
+  input?.scope?.original_work_id===trigger?.original_work_id&&input?.scope?.source_ref===trigger?.source_ref&&
+  input?.scope?.continuity_root_id===trigger?.continuity_root_id&&
+  input?.scope?.continuity_head_sha256===trigger?.continuity_head_sha256&&
+  input?.scope?.continuity_revision===trigger?.continuity_revision;
+ const status=verified&&bound?'SIGNED_CASE_CI_CANONICAL_RETURN_VERIFIED':'SIGNED_CASE_CI_CANONICAL_RETURN_PENDING';
+ const signal=bound?inspectOperationalTriggerReturn({input,status,
+  nextAction:status==='SIGNED_CASE_CI_CANONICAL_RETURN_PENDING'?'RECHECK_CANONICAL_CONTINUITY_RETURN':null,
+  providerWriteAttempted:false}):null;
+ return Object.freeze({status:signal?status:'SIGNED_CASE_CI_CANONICAL_RETURN_PENDING',
+  continuation:signal&&verified?verified:null,operational_trigger_signal:signal,
+  original_job_completed:false,execution_authorized:false,production_changed:false});
+}
 export const Universe=freeze({
  readOwnerCustomerMission,projectScopedOwnerMission,
  // The gateway receives Reality's foundation-owned capability description;
@@ -358,7 +378,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,
+ verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.
