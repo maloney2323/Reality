@@ -1526,12 +1526,12 @@ BEGIN;
 DO $chat_authority_fixture$
 DECLARE o uuid:=fid(1); s uuid:=gen_random_uuid(); prior uuid:=gen_random_uuid(); expired uuid:=gen_random_uuid();
  i uuid:=gen_random_uuid(); src text:='inventory://fixture/transfer'; orig text:='work:fixture-transfer'; alias_name text:='reality-signed-fixture.vercel.app';
- sc jsonb; src_scope jsonb; grant_record jsonb; evidence jsonb; d jsonb; hist jsonb; marker jsonb; readback jsonb; result jsonb; before_count integer;
+ sc jsonb; src_scope jsonb; grant_record jsonb; evidence jsonb; d jsonb; hist jsonb; marker jsonb; readback jsonb; result jsonb; before_count integer; verdict jsonb; demand jsonb; binding jsonb;
 BEGIN
  SELECT count(*) INTO before_count FROM public.fixture_network_calls;
  sc:=jsonb_build_object('source_ref',src,'original_work_id',orig,'plan_fingerprint',h('a'),
  'builder_failure_triage_v1',true,'builder_failure_incident_id',i,'builder_failure_receipt_sha256',h('4'),
- 'diagnostic_only',true,'target_environment','CANONICAL_BENCHMARK_PREVIEW','production_changed',false,'target_deployment_id','dpl_oldprep123');
+ 'diagnostic_only',true,'target_environment','CANONICAL_BENCHMARK_PREVIEW','production_changed',false,'target_deployment_id','dpl_oldprep123','continuity_head_sha256',h('c'),'continuity_revision',1);
  src_scope:=jsonb_build_array(jsonb_build_object('source_ref',src));
  grant_record:=jsonb_build_object('state','ACTIVE','scope','DIAGNOSTIC_BENCHMARK_ACTIVATION_ONLY',
  'owner_id',o,'shift_id',s,'plan_fingerprint',h('a'),'source_ref',src,'original_work_id',orig,'expires_at','infinity',
@@ -1551,15 +1551,17 @@ BEGIN
  (request_id,owner_id,shift_id,state,claim_id,scheduled_alias,release_sha,release_ref,prepared_at,runtime_scope,activation_dispatch)
  VALUES(prior,o,s,'CLAIMED_ONCE',gen_random_uuid(),alias_name,repeat('a',40),'fix/fixture',now()-interval '3 hours',
   sc-'builder_failure_triage_v1',jsonb_build_object('saved_builder_triage_preparation',marker,'saved_builder_triage_preparation_history',hist));
+ verdict:=jsonb_build_object('verdict','ABORTED_BEFORE_SWITCH','request_id',expired,'original_work_id',orig,'historical_switch_effect','NOT_REACHED','replay_authorized',false);
+ verdict:=verdict||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(verdict::text,'UTF8')),'hex'));
  d:=jsonb_build_object('schema','reality-recovery-qualification-demand-v1','status','PENDING_FRESH_QUALIFICATION',
  'owner_id',o,'shift_id',s,'prior_request_id',expired,'original_work_id',orig,'source_ref',src,
  'qualification_only',true,'successor_authorized',false,'execution_authorized',false,'installation_authorized',false,'replay_authorized',false,
- 'basis_receipt_sha256',h('9'));
+ 'basis_receipt_sha256',verdict->>'receipt_sha256');
  d:=d||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(d::text,'UTF8')),'hex'));
  INSERT INTO reality_internal.governed_worker_release_approvals_v1
  (request_id,owner_id,shift_id,state,scheduled_alias,release_sha,release_ref,previous_release_sha,previous_release_ref,prepared_at,expires_at,runtime_scope,activation_dispatch)
  VALUES(expired,o,s,'PREPARED',alias_name,repeat('b',40),'fix/fixture',repeat('a',40),'fix/fixture',now()-interval '1 hour',now()-interval '30 minutes',
-  sc,jsonb_build_object('fresh_recovery_qualification_demand',d,'pre_switch_timeout_verdict',jsonb_build_object('receipt_sha256',h('9'))));
+  sc,jsonb_build_object('fresh_recovery_qualification_demand',d,'pre_switch_timeout_verdict',verdict));
  readback:=public.reality_chat_fresh_preparation_authority_v1(s);
  IF readback->>'status' IS DISTINCT FROM 'EXACT_RECOVERY_PREPARATION_AUTHORIZATION_REQUIRED'
   OR public.reality_chat_fresh_preparation_authority_v1(s,expired,h('0')) IS NOT NULL
@@ -1573,6 +1575,14 @@ BEGIN
    AND r.activation_dispatch#>>'{owner_fresh_preparation_authority,receipt_sha256}'=result->>'authorization_receipt_sha256')
   OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count
  THEN RAISE EXCEPTION 'AUTHORITY_NOT_DURABLE_OR_EXCEEDS_PREPARATION';END IF;
+ demand:=jsonb_build_object('original_work_id',orig,'source_ref',src,'diagnostic_incident_id',i,
+  'builder_failure_receipt_sha256',h('4'),'grant_receipt_sha256',grant_record->>'grant_receipt_sha256',
+  'continuity_head_sha256',h('c'),'continuity_revision',1);
+ binding:=reality_internal.read_owner_fresh_preparation_binding_v1(prior,marker,demand);
+ IF NOT coalesce(binding @> jsonb_build_object('expired_request_id',expired,'authority_receipt_sha256',result->>'authorization_receipt_sha256'),false)
+  OR reality_internal.read_owner_fresh_preparation_binding_v1(prior,marker||'{"target_deployment":"dpl_wrong"}',demand) IS NOT NULL
+  OR reality_internal.read_owner_fresh_preparation_binding_v1(prior,marker,demand||'{"continuity_revision":2}') IS NOT NULL
+ THEN RAISE EXCEPTION 'PREPARATION_TRANSPORT_AUTHORITY_NOT_EXACT';END IF;
 END $chat_authority_fixture$;
 ROLLBACK;
 `;

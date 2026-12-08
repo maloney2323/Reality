@@ -818,6 +818,63 @@ END $chat_recovery_authority$;
 REVOKE ALL ON FUNCTION public.reality_chat_fresh_preparation_authority_v1(uuid,uuid,text) FROM PUBLIC,anon,service_role;
 GRANT EXECUTE ON FUNCTION public.reality_chat_fresh_preparation_authority_v1(uuid,uuid,text) TO authenticated;
 
+-- Resolve the optional extra preparation only on the existing, same-original
+-- signed triage path. Revalidate during queueing and again at authentication.
+CREATE OR REPLACE FUNCTION reality_internal.read_owner_fresh_preparation_binding_v1(
+ p_anchor uuid,p_old_marker jsonb,p_demand jsonb)
+RETURNS jsonb LANGUAGE plpgsql SET search_path='' AS $fresh_binding$
+DECLARE a record; g jsonb; v jsonb; found_binding jsonb; n integer:=0;
+BEGIN
+ -- Authenticated transport runs as service_role; no table writes here.
+ IF current_user NOT IN ('postgres','service_role') THEN RETURN NULL;END IF;
+ FOR a IN SELECT r.* FROM reality_internal.governed_worker_release_approvals_v1 r
+ JOIN reality_internal.governed_worker_release_approvals_v1 anchor ON anchor.request_id=p_anchor
+  AND anchor.owner_id=r.owner_id AND anchor.shift_id=r.shift_id AND anchor.scheduled_alias=r.scheduled_alias
+  AND anchor.release_sha=r.previous_release_sha AND anchor.release_ref=r.previous_release_ref
+ JOIN reality_internal.governed_employee_completion_warrants_v1 w ON w.owner_id=r.owner_id AND w.shift_id=r.shift_id
+  AND w.state='ACTIVE' AND w.plan_fingerprint=r.runtime_scope->>'plan_fingerprint'
+  AND w.benchmark_activation_delegation_history#>>'{-1,grant_receipt_sha256}'=p_demand->>'grant_receipt_sha256'
+ JOIN reality_internal.governed_employee_shifts_v1 s ON s.owner_id=r.owner_id AND s.shift_id=r.shift_id
+  AND s.plan_fingerprint=w.plan_fingerprint AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL AND s.planned_end_at>clock_timestamp()
+ WHERE r.request_id<>p_anchor AND r.expires_at<=clock_timestamp()
+  AND r.state IN ('PREPARED','EXPIRED_UNAPPROVED') AND r.claim_id IS NULL AND r.claimed_at IS NULL
+  AND r.approval_receipt_sha256 IS NULL AND r.provider_alias_observed_at IS NULL AND r.provider_alias_observed_deployment_id IS NULL
+  AND r.release_sha=p_old_marker->>'target_commit' AND r.runtime_scope->>'target_deployment_id'=p_old_marker->>'target_deployment'
+  AND r.runtime_scope @> pg_catalog.jsonb_build_object('builder_failure_triage_v1',true,'original_work_id',p_demand->>'original_work_id',
+   'source_ref',p_demand->>'source_ref','builder_failure_incident_id',p_demand->>'diagnostic_incident_id',
+   'builder_failure_receipt_sha256',p_demand->>'builder_failure_receipt_sha256',
+   'continuity_head_sha256',p_demand->>'continuity_head_sha256','continuity_revision',p_demand->'continuity_revision')
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 x WHERE x.owner_id=r.owner_id
+   AND x.shift_id=r.shift_id AND x.running_release_sha=r.release_sha AND x.recorded_at>=r.prepared_at)
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 z WHERE z.owner_id=r.owner_id
+   AND z.runtime_scope->>'original_work_id'=r.runtime_scope->>'original_work_id'
+   AND z.runtime_scope->>'builder_failure_incident_id'=r.runtime_scope->>'builder_failure_incident_id'
+   AND z.request_id<>r.request_id AND z.prepared_at>=r.prepared_at)
+ LOOP
+  g:=a.activation_dispatch->'owner_fresh_preparation_authority';
+  v:=a.activation_dispatch->'pre_switch_timeout_verdict';
+  IF NOT coalesce(g @> pg_catalog.jsonb_build_object('schema','reality-owner-fresh-preparation-authority-v1',
+   'owner_id',a.owner_id,'request_id',a.request_id,'shift_id',a.shift_id,'source_ref',p_demand->>'source_ref',
+   'recovery_receipt_sha256',a.activation_dispatch#>>'{fresh_recovery_qualification_demand,receipt_sha256}',
+   'additional_preparations',1,'environment','BENCHMARK_ONLY','execution_authorized',false,
+   'installation_authorized',false,'replay_authorized',false,'production_changed',false),false)
+  OR g->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+   pg_catalog.convert_to((g-'receipt_sha256')::text,'UTF8')),'hex')
+  OR NOT coalesce(v @> pg_catalog.jsonb_build_object('verdict','ABORTED_BEFORE_SWITCH','request_id',a.request_id,
+   'original_work_id',p_demand->>'original_work_id','historical_switch_effect','NOT_REACHED','replay_authorized',false),false)
+  OR v->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+   pg_catalog.convert_to((v-'receipt_sha256')::text,'UTF8')),'hex')
+  OR v->>'receipt_sha256' IS DISTINCT FROM a.activation_dispatch#>>'{fresh_recovery_qualification_demand,basis_receipt_sha256}'
+  THEN CONTINUE;END IF;
+  n:=n+1;
+  found_binding:=pg_catalog.jsonb_build_object('authority_receipt_sha256',g->>'receipt_sha256','expired_request_id',a.request_id);
+ END LOOP;
+ IF n<>1 THEN RETURN NULL;END IF;
+ RETURN found_binding;
+END $fresh_binding$;
+REVOKE ALL ON FUNCTION reality_internal.read_owner_fresh_preparation_binding_v1(uuid,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_owner_fresh_preparation_binding_v1(uuid,jsonb,jsonb) TO service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1()
 RETURNS integer LANGUAGE plpgsql SET search_path='' AS $recover_notify$
 DECLARE a record; h record; pin jsonb; marker jsonb; body jsonb; observation jsonb; history jsonb; prior_target text; pre_effect boolean; tok text; bypass text; issued bigint; signature text; req bigint; n integer:=0; triage_shift uuid; triage_event uuid;
@@ -1304,6 +1361,16 @@ BEGIN
  history:=coalesce(a.activation_dispatch->history_key,'[]'::jsonb);
  -- No second preparation delivery on an unresolved saved failure, even if
  -- the latest provider response is missing or the old signature expired.
+ IF marker_key='saved_builder_triage_preparation' AND marker IS NOT NULL AND pg_catalog.jsonb_array_length(history)=1 THEN
+  restart_receipt:=reality_internal.read_owner_fresh_preparation_binding_v1(a.request_id,marker,d);
+  IF restart_receipt IS NULL OR marker->>'authenticated_at' IS NULL
+   OR marker->>'issued_at'!~'^[0-9]{1,18}$' OR extract(epoch FROM stamp)<=(marker->>'issued_at')::bigint+120
+   OR EXISTS(SELECT 1 FROM net.http_request_queue x WHERE x.id::text=marker->>'network_request_id')
+  THEN RETURN NULL;END IF;
+  restart_binding:=restart_receipt->>'authority_receipt_sha256';
+  history:=history||pg_catalog.jsonb_build_array(marker||pg_catalog.jsonb_build_object('owner_fresh_preparation_binding',restart_receipt));
+  marker:=NULL;
+ END IF;
  IF marker_key='saved_builder_triage_preparation' AND marker IS NOT NULL THEN
   -- Reuse the older controller's exact pre-switch rejection pattern. Only
   -- one fresh preparation is possible, after the old signed request expires.
@@ -1738,7 +1805,18 @@ BEGIN
     WHERE old->'return_observation'->>'http_status'='403'
      AND (old->>'target_commit'=p_target_commit OR old->>'target_deployment'=p_target_deployment)))
    THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
-  IF marker_key='saved_builder_triage_preparation' AND marker ? 'restart_reconciliation_receipt_sha256' AND NOT EXISTS(
+  IF marker_key='saved_builder_triage_preparation' AND marker ? 'restart_reconciliation_receipt_sha256'
+   AND pg_catalog.jsonb_array_length(a.activation_dispatch->'saved_builder_triage_preparation_history')=2 THEN
+   IF NOT EXISTS(SELECT 1 FROM (
+    SELECT a.activation_dispatch#>'{saved_builder_triage_preparation_history,1}' AS old) x
+    WHERE x.old#>>'{owner_fresh_preparation_binding,authority_receipt_sha256}'=marker->>'restart_reconciliation_receipt_sha256'
+      AND x.old->'owner_fresh_preparation_binding'=reality_internal.read_owner_fresh_preparation_binding_v1(a.request_id,x.old,d)
+      AND p_target_commit IS DISTINCT FROM x.old->>'target_commit'
+      AND p_target_deployment IS DISTINCT FROM x.old->>'target_deployment'
+      AND p_target_commit IS DISTINCT FROM a.activation_dispatch#>>'{saved_builder_triage_preparation_history,0,target_commit}'
+      AND p_target_deployment IS DISTINCT FROM a.activation_dispatch#>>'{saved_builder_triage_preparation_history,0,target_deployment}')
+   THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
+  ELSIF marker_key='saved_builder_triage_preparation' AND marker ? 'restart_reconciliation_receipt_sha256' AND NOT EXISTS(
    SELECT 1 FROM (SELECT a.activation_dispatch->'saved_builder_triage_preparation_history' AS h) previous
    CROSS JOIN LATERAL (SELECT previous.h->0 AS prior,previous.h->0->'return_observation' AS proof) p
    WHERE pg_catalog.jsonb_typeof(previous.h)='array' AND pg_catalog.jsonb_array_length(previous.h)=1
