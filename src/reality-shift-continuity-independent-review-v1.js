@@ -1,4 +1,4 @@
-import {randomUUID,createPublicKey} from 'node:crypto';
+import {randomUUID,createPublicKey,createHash} from 'node:crypto';
 import {validProviderOutcomeScope,verifyIndependentProviderOutcome,providerDigest}
  from './reality-final-loop-provider-outcome-proof-v1.js';
 // An independently signed worker consumes Taylor's stored diagnosis, as Quinn's
@@ -18,6 +18,73 @@ const safe=(status,data={})=>Object.freeze({status,...data,
  original_job_completed:false,repair_executed:false,
  installation_authorized:false,production_changed:false});
 const fail=x=>{throw Error('CONTINUITY_INDEPENDENT_REVIEW_'+x)};
+// Historical source evidence is distinct from current-target qualification.
+// Used by the existing independent reviewer only after its DB-owned claim
+// carries the exact independently read triage receipt. This cannot write
+// a review receipt, classify current execution eligibility or dispatch.
+export async function reobservePinnedBuilderTriageEvidence({
+ claim,reviewEventId,workerRunId,shiftId,fetchImpl=fetch,token=''
+}={}){
+ const rejected=()=>safe('PINNED_BUILDER_TRIAGE_SOURCE_UNVERIFIED',{
+  read_only:true,independent_review_receipt_recorded:false,replay_authorized:false,execution_authorized:false});
+ const h=claim?.pinned_builder_source_review;
+ const git=/^[a-f0-9]{40}$/;
+ const path='api/reality/governed-employee-shift-worker.js';
+ const maxBytes=384*1024;
+ if(claim?.status!=='SIGNED_CONTINUITY_PINNED_BUILDER_REVIEW_CLAIMED'||
+  claim.event_id!==reviewEventId||claim.worker_run_id!==workerRunId||claim.shift_id!==shiftId||
+  ![claim.owner_id,claim.incident_id,claim.claim_id,reviewEventId,workerRunId,shiftId,claim.continuity_root_id,
+    claim.investigation_worker_run_id].every(x=>UUID.test(x||''))||
+  claim.investigation_worker_run_id===workerRunId||
+  !/^work:[a-f0-9]{32}$/.test(claim.original_work_id||'')||!SOURCE.test(claim.source_ref||'')||
+  !SHA.test(claim.continuity_head_sha256||'')||!Number.isSafeInteger(claim.continuity_revision)||claim.continuity_revision<1||
+  !SHA.test(claim.investigation_receipt_sha256||'')||claim.execution_authorized!==false||
+  claim.replay_authorized!==false||claim.installation_authorized!==false||claim.production_changed!==false||
+  claim.original_job_completed!==false||!h||h.receipt_rechecked_in_ledger!==true||
+  h.investigation_receipt_sha256!==claim.investigation_receipt_sha256||
+  h.original_work_id!==claim.original_work_id||h.source_ref!==claim.source_ref||
+  h.owner_id!==claim.owner_id||h.shift_id!==shiftId||h.incident_id!==claim.incident_id||
+  h.continuity_root_id!==claim.continuity_root_id||h.continuity_head_sha256!==claim.continuity_head_sha256||
+  h.continuity_revision!==claim.continuity_revision||h.triage_worker_run_id!==claim.investigation_worker_run_id||
+  !UUID.test(h.triage_event_id||'')||h.triage_event_id===reviewEventId||
+  ![h.pinned_release_sha,h.source_tree_sha,h.worker_source_blob_sha].every(x=>git.test(x||''))||
+  !Number.isSafeInteger(h.source_bytes)||h.source_bytes<1000||h.source_bytes>maxBytes||
+  typeof fetchImpl!=='function')return rejected();
+ const repo=claim.source_ref.match(/^https:\/\/github[.]com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\//);
+ if(!repo||repo.slice(1).some(s=>s==='.'||s==='..'))return rejected();
+ const base='https://api.github.com/repos/'+repo.slice(1).map(encodeURIComponent).join('/');
+ const headers={accept:'application/vnd.github+json','user-agent':'Reality-independent-pinned-review-v1',
+  'x-github-api-version':'2022-11-28',...(token?{authorization:'Bearer '+token}:{})};
+ const get=async suffix=>{
+  const r=await fetchImpl(base+suffix,{method:'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(9000),headers});
+  if(!r.ok)throw Error('PINNED_SOURCE_READ_UNAVAILABLE');
+  return r.json();
+ };
+ try{
+  const commit=await get('/git/commits/'+h.pinned_release_sha);
+  if(commit?.sha!==h.pinned_release_sha||commit.tree?.sha!==h.source_tree_sha)return rejected();
+  const tree=await get('/git/trees/'+h.source_tree_sha+'?recursive=1');
+  if(tree?.sha!==h.source_tree_sha||tree.truncated!==false||!Array.isArray(tree.tree))return rejected();
+  const entries=tree.tree.filter(x=>x?.path===path);
+  if(entries.length!==1||entries[0].type!=='blob'||entries[0].sha!==h.worker_source_blob_sha||entries[0].size!==h.source_bytes)return rejected();
+  const blob=await get('/git/blobs/'+h.worker_source_blob_sha);
+  if(blob?.sha!==h.worker_source_blob_sha||blob.size!==h.source_bytes||blob.encoding!=='base64'||typeof blob.content!=='string'||
+   blob.content.length>2*maxBytes)return rejected();
+  const encoded=blob.content.replace(/\s/g,'');
+  if(!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))return rejected();
+  const bytes=Buffer.from(encoded,'base64');
+  if(bytes.length!==h.source_bytes||bytes.toString('base64')!==encoded||
+   createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex')!==h.worker_source_blob_sha)return rejected();
+  return safe('PINNED_BUILDER_TRIAGE_SOURCE_INDEPENDENTLY_REOBSERVED',{
+   owner_id:claim.owner_id,shift_id:shiftId,original_work_id:claim.original_work_id,incident_id:claim.incident_id,
+   review_event_id:reviewEventId,review_worker_run_id:workerRunId,triage_event_id:h.triage_event_id,
+   investigation_receipt_sha256:h.investigation_receipt_sha256,pinned_release_sha:h.pinned_release_sha,
+   source_tree_sha:h.source_tree_sha,worker_source_blob_sha:h.worker_source_blob_sha,
+   read_only:true,historical_source_verified:true,current_execution_target_qualified:false,
+   independent_review_receipt_recorded:false,execution_authorized:false,replay_authorized:false});
+ }catch{return rejected();}
+}
+
 export async function advanceOneShiftContinuityIndependentReview({
  db,env=process.env,shiftId,workerRunId,reviewEventId=null,call=shiftRpc,
  readSource=readFreshEmployeeInquirySource,fetchImpl=fetch,
@@ -39,6 +106,15 @@ export async function advanceOneShiftContinuityIndependentReview({
   return safe(claim.status,{signed_review_claimed:false});
  // Same signed event, same reviewer, same claim RPC. A typed provider claim
  // selects read-only provider evidence rather than a GitHub source reader.
+ // Do not route historical worker source claims to the live PR metadata
+ // reader or record them under the ordinary current-head review schema.
+ if(claim?.status==='SIGNED_CONTINUITY_PINNED_BUILDER_REVIEW_CLAIMED'){
+  const roles=rolesBuilder({observedAt:new Date()})?.roles||[];
+  if(!roles.some(r=>r.function_id===claim.reviewer_function_id&&r.employee_name===claim.reviewer))
+   return safe('ASSIGNED_REVIEWER_NOT_IN_CURRENT_ROSTER',{incident_id:claim.incident_id});
+  return reobservePinnedBuilderTriageEvidence({claim,reviewEventId,workerRunId,shiftId,fetchImpl,
+   token:String(env.REALITY_GITHUB_TOKEN||'').trim()});
+ }
  if(claim?.status==='SIGNED_CONTINUITY_PROVIDER_REVIEW_CLAIMED'){
   if(!reviewEventId||claim.event_id!==reviewEventId||claim.shift_id!==shiftId||
    claim.worker_run_id!==workerRunId||claim.execution_authorized!==false||

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {advanceOneShiftContinuityIndependentReview}
  from '../src/reality-shift-continuity-independent-review-v1.js';
 const owner='11111111-2222-4333-8444-555555555555';
@@ -152,4 +153,52 @@ test('direct original investigation is independently reviewed without an evidenc
  assert.equal(r.replay_authorized,false);assert.equal(r.new_attempt_authorized,false);assert.equal(r.independent_repair_test_completed,false);
  await assert.rejects(invoke({claim:{...directClaim,investigation_worker_run_id:run}}),/EXACT_REVIEW_CLAIM_UNVERIFIED/);
  await assert.rejects(invoke({verdict:{...verdict,replay_authorized:true}}),/INDEPENDENT_REVIEW_RECEIPT_UNVERIFIED/);
+});
+
+test('signed pinned triage review reads exact historical provider bytes and never the current PR',async()=>{
+ const reviewEventId='12345678-2222-4333-8444-555555555555',triageEvent='12345678-3333-4333-8444-555555555555';
+ const priorRun='12345678-4444-4333-8444-555555555555',root='12345678-5555-4333-8444-555555555555';
+ const pinned='1'.repeat(40),tree='2'.repeat(40),original='work:'+'3'.repeat(32);
+ const bytes=Buffer.from('historical source fixture\n'.repeat(64));
+ const blob=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+ const pinnedScope={receipt_rechecked_in_ledger:true,owner_id:owner,shift_id:shift,incident_id:incident,
+  original_work_id:original,source_ref:ref,continuity_root_id:root,continuity_head_sha256:hash('e'),continuity_revision:22,
+  investigation_receipt_sha256:claim.investigation_receipt_sha256,triage_worker_run_id:priorRun,triage_event_id:triageEvent,
+  pinned_release_sha:pinned,source_tree_sha:tree,worker_source_blob_sha:blob,source_bytes:bytes.length};
+ const historical={...claim,status:'SIGNED_CONTINUITY_PINNED_BUILDER_REVIEW_CLAIMED',event_id:reviewEventId,job_id:null,
+  original_work_id:original,continuity_root_id:root,continuity_head_sha256:hash('e'),continuity_revision:22,
+  investigation_worker_run_id:priorRun,execution_authorized:false,replay_authorized:false,pinned_builder_source_review:pinnedScope};
+ const paths=['/git/commits/'+pinned,'/git/trees/'+tree+'?recursive=1','/git/blobs/'+blob];
+ const invoke=async({claimResult=historical,blobBytes=bytes}={})=>{
+  const calls=[];
+  const rpc=[];
+  const result=await advanceOneShiftContinuityIndependentReview({db,env,shiftId:shift,workerRunId:run,reviewEventId,
+   rolesBuilder,call:async(_db,name)=>{
+    rpc.push(name);assert.equal(name,'reality_claim_shift_continuity_independent_review_v1');return claimResult;
+   },readSource:async()=>{assert.fail('historical review must never read current PR metadata');},
+   fetchImpl:async(url,opts)=>{
+    assert.equal(opts.method,'GET');assert.equal(opts.redirect,'error');
+    const base='https://api.github.com/repos/maloney2323/Reality';
+    assert.ok(url.startsWith(base));
+    calls.push(url.slice(base.length));
+    const data=calls.length===1?{sha:pinned,tree:{sha:tree}}:calls.length===2?
+     {sha:tree,truncated:false,tree:[{type:'blob',path:'api/reality/governed-employee-shift-worker.js',sha:blob,size:bytes.length}]}:
+     {sha:blob,encoding:'base64',size:bytes.length,content:blobBytes.toString('base64')};
+    return Response.json(data);
+   }});
+  assert.deepEqual(rpc,['reality_claim_shift_continuity_independent_review_v1']);
+  return {calls,result};
+ };
+ const good=await invoke();
+ assert.deepEqual(good.calls,paths);
+ assert.equal(good.result.status,'PINNED_BUILDER_TRIAGE_SOURCE_INDEPENDENTLY_REOBSERVED');
+ assert.equal(good.result.historical_source_verified,true);
+ assert.equal(good.result.current_execution_target_qualified,false);
+ assert.equal(good.result.independent_review_receipt_recorded,false);
+ assert.equal(good.result.execution_authorized,false);
+ const bad=await invoke({blobBytes:Buffer.alloc(bytes.length,65)});
+ assert.equal(bad.result.status,'PINNED_BUILDER_TRIAGE_SOURCE_UNVERIFIED');
+ const wrong=await invoke({claimResult:{...historical,pinned_builder_source_review:{...pinnedScope,investigation_receipt_sha256:hash('c')}}});
+ assert.deepEqual(wrong.calls,[]);
+ assert.equal(wrong.result.status,'PINNED_BUILDER_TRIAGE_SOURCE_UNVERIFIED');
 });

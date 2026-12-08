@@ -223,6 +223,8 @@ jobs:
         run: node --test test/reality-exact-original-delivery-v1.test.js
       - name: Verify fresh signed Universe feedback without execution authority
         run: node --test --test-name-pattern='signed worker reuses the exact owner|worker only refreshes Universe' test/reality-final-loop-universe-feedback-v1.test.js
+      - name: Verify independent pinned historical source without current PR substitution
+        run: node --test --test-name-pattern='signed pinned triage review' test/reality-shift-continuity-independent-review-v1.test.js
       - name: Verify exact signed checkpoint selection and causal refusal
         run: node --test --test-name-pattern='signed exact checkpoint uses the second candidate' test/reality-final-loop-signed-worker-bridge-v1.test.js
       - name: Verify source identity, Continuity head, verifier and Universe fences
