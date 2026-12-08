@@ -697,6 +697,12 @@ export default async function handler(req,res){
      claim:canonicalWakeClaim,wake:wakeReceipt,workerRunId:actualWorkerRunId,trigger,fetchImpl:fetch});
     if(proof.status!=='EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED')
      throw Error('EXACT_SIGNED_CASE_CI_OUTCOME_UNVERIFIED');
+    const continuation=await (async()=>{
+     const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,
+      'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
+     return Universe.projectSignedCaseCiReturn({graph,trigger,caseCi:proof,
+      continuityReturn:await requireFreshFinalLoopContinuity(graph)});
+    })().catch(()=>Universe.projectSignedCaseCiReturn({trigger,caseCi:proof}));
     const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
      p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:proof.status});
     if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
@@ -704,7 +710,7 @@ export default async function handler(req,res){
     durableWorkerCompletion=pulse;
     if(!await attestCompletion(db))throw Error('EXACT_SIGNED_CASE_CI_WORKER_ATTESTATION_UNVERIFIED');
     if(!await releaseCompletedWake(db))throw Error('EXACT_SIGNED_CASE_CI_LEASE_RELEASE_UNVERIFIED');
-    return res.status(200).json(proof);
+    return res.status(200).json({...proof,continuity_return:continuation});
    }
    const ingressScope=selectEngineeringDispatchScope({
     trigger:ingressTrigger,continuity:finalLoopContinuityIngress,
