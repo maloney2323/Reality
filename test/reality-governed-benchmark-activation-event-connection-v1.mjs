@@ -1528,7 +1528,7 @@ INSERT INTO vault.decrypted_secrets VALUES('reality_final_loop_release_preparati
 DO $chat_authority_fixture$
 DECLARE o uuid:=fid(1); s uuid:=gen_random_uuid(); prior uuid:=gen_random_uuid(); expired uuid:=gen_random_uuid();
  i uuid:=gen_random_uuid(); src text:='inventory://fixture/transfer'; orig text:='work:fixture-transfer'; alias_name text:='reality-signed-fixture.vercel.app';
- sc jsonb; src_scope jsonb; grant_record jsonb; evidence jsonb; d jsonb; hist jsonb; marker jsonb; readback jsonb; result jsonb; before_count integer; verdict jsonb; demand jsonb; binding jsonb; outbound jsonb; signed_return jsonb;
+ sc jsonb; src_scope jsonb; grant_record jsonb; evidence jsonb; d jsonb; hist jsonb; marker jsonb; readback jsonb; result jsonb; before_count integer; verdict jsonb; demand jsonb; binding jsonb; outbound jsonb; signed_return jsonb; send_one bigint; send_two bigint;
 BEGIN
  SELECT count(*) INTO before_count FROM public.fixture_network_calls;
  sc:=jsonb_build_object('source_ref',src,'original_work_id',orig,'plan_fingerprint',h('a'),
@@ -1598,10 +1598,15 @@ BEGIN
    'failed_worker_release_sha',repeat('a',40),'builder_failure_authority_sha256',grant_record->>'grant_receipt_sha256',
    'read_only',true,'execution_authorized',false,'replay_authorized',false,'installation_authorized',false,
    'original_job_completed',false,'production_changed',false))::text,true);
- IF reality_internal.notify_benchmark_diagnostic_review_preparation_v1(prior) IS NULL
-  OR reality_internal.notify_benchmark_diagnostic_review_preparation_v1(prior) IS NOT NULL
-  OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
- THEN RAISE EXCEPTION 'OWNER_GRANT_DID_NOT_QUEUE_EXACTLY_ONE_PREPARATION';END IF;
+ demand:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior);
+ IF demand->>'preparation_kind' IS DISTINCT FROM 'SIGNED_BUILDER_FAILURE_TRIAGE'
+ THEN RAISE EXCEPTION 'FIXTURE_NOT_QUALIFIED_FOR_SAVED_BUILDER_PREPARATION: %',demand;END IF;
+ IF reality_internal.read_owner_fresh_preparation_binding_v1(prior,marker,demand) IS NULL
+ THEN RAISE EXCEPTION 'OWNER_BINDING_DID_NOT_SURVIVE_CURRENT_QUALIFICATION';END IF;
+ send_one:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(prior);
+ send_two:=reality_internal.notify_benchmark_diagnostic_review_preparation_v1(prior);
+ IF send_one IS NULL OR send_two IS NOT NULL OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
+ THEN RAISE EXCEPTION 'OWNER_GRANT_DID_NOT_QUEUE_EXACTLY_ONE_PREPARATION: first %, second %, count before %, after %',send_one,send_two,before_count,(SELECT count(*) FROM public.fixture_network_calls);END IF;
  SELECT body INTO outbound FROM public.fixture_network_calls WHERE body->>'request_id'=prior::text;
  PERFORM set_config('role','service_role',true);
  IF public.reality_authenticate_benchmark_release_transport_v1(prior,h('5'),outbound->>'intent',
