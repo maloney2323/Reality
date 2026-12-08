@@ -281,7 +281,7 @@ test('existing signed worker publishes the child source handoff separately from 
   owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:head,revision:7};
  const scope={event_id:event,worker_run_id:run,lease_id:lease,owner_id:owner,shift_id:shift,
   original_work_id:job.original_work_id,source_ref:job.source_ref,source_proof_sha256:job.source_proof_sha256,
-  continuity_root_id:root,continuity_head_sha256:head,continuity_revision:7};
+  continuity_root_id:root,continuity_head_sha256:head,continuity_revision:7,child_source_evidence_sha256:hash('f')};
  const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',worker_run_id:run,event_id:event,
   execution_authorized:false,production_changed:false,exact_child_source_staging_scope:scope};
  const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,
@@ -323,6 +323,9 @@ test('existing signed worker publishes the child source handoff separately from 
  assert.equal(outcome.source_plan_staged,true);
  assert.equal(outcome.child_original_admitted,false);
  assert.equal(outcome.execution_authorized,false);
+ assert.equal(outcome.operational_signal_return.input.scope.evidence_sha256,hash('f'));
+ assert.equal(outcome.operational_signal_return.original_job_completed,false);
+ assert.equal(outcome.operational_signal_return.execution_authorized,false);
  assert.equal(inspectCount,1);
  assert.deepEqual(calls,['reality_stage_exact_signed_child_source_plan_v1','reality_read_final_loop_child_recovery_v1','reality_read_final_loop_pr_source_plans_v1']);
 });

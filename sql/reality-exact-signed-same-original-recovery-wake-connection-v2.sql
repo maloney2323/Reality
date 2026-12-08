@@ -78,6 +78,7 @@ BEGIN
     'event_id',p_event_id,'worker_run_id',p_worker_run_id,'lease_id',p_lease_id,
     'owner_id',p_owner_id,'shift_id',p_shift_id,'original_work_id',claimed_event.original_work_id,
     'source_ref',claimed_event.source_ref,'source_proof_sha256',evidence->>'source_proof_sha256',
+    'child_source_evidence_sha256',claimed_event.source_receipt_sha256,
     'continuity_root_id',evidence->>'continuity_root_id','continuity_head_sha256',claimed_event.continuity_head_sha256,
     'continuity_revision',claimed_event.continuity_revision));
   ELSIF claimed_event.signal_next_action IN

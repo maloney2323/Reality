@@ -1,3 +1,4 @@
+import {inspectOperationalTriggerInput,inspectOperationalTriggerReturn} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {reobserveQualifiedLargePrManifest} from './reality-pr-large-source-qualification-v1.js';
 // Canonical signed-worker -> native-scope -> evidence-only DB -> Continuity
 // handoff for large PRs. This NEVER dispatches a child or overrides the
@@ -322,6 +323,8 @@ export async function stageClaimedChildSourcePlan({db,graph,claim,delivery,relea
   graph?.owner_id!==q.owner_id||graph.shift_id!==q.shift_id||graph.plan_fingerprint!==delivery.plan_fingerprint||
   graph.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||graph.installation_authorized!==false||graph.production_changed!==false||
   !WORK.test(q.original_work_id||'')||!HASH.test(q.source_proof_sha256||'')||!Array.isArray(graph.jobs))return held();
+ const signalInput=inspectOperationalTriggerInput({scope:q,evidenceDigest:q.child_source_evidence_sha256,guard});
+ if(!signalInput)return held();
  const jobs=graph.jobs.filter(j=>j.original_work_id===q.original_work_id&&j.source_ref===q.source_ref&&
   j.source_proof_sha256===q.source_proof_sha256&&j.independent_source_proof_verified===true&&
   j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&['BLOCKED','CLAIMED'].includes(j.phase));
@@ -345,6 +348,8 @@ export async function stageClaimedChildSourcePlan({db,graph,claim,delivery,relea
    r.source_proof_sha256===q.source_proof_sha256&&r.source_manifest_sha256===receipt.source_manifest_sha256).length!==1)return held();
  return result('EXACT_SIGNED_CHILD_SOURCE_PLAN_STAGED_AND_REOBSERVED',{source_plan_staged:true,plan_id:receipt.plan_id,
   source_ref:q.source_ref,original_work_id:q.original_work_id,source_manifest_sha256:receipt.source_manifest_sha256,
+  operational_signal_return:inspectOperationalTriggerReturn({input:signalInput,status:'EXACT_SIGNED_CHILD_SOURCE_PLAN_STAGED_AND_REOBSERVED',
+   nextAction:'INDEPENDENTLY_QUALIFY_PARENT_ACCEPTANCE_AUTHORITY_AND_CHILD_REVIEW',providerWriteAttempted:false}),
   execution_authorized:false});
 }
 
