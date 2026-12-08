@@ -8,7 +8,7 @@ BEGIN
  IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body,'UTF8')),'hex')<>'276bfcfbdfb422f2d86a17529584d16680cd3e041fc848dd4bf40d19d8e3911f'
  THEN RAISE EXCEPTION 'FRESH_RECOVERY_DIRECTION_BASELINE_CHANGED';END IF;
  body:=pg_catalog.replace(body,$from$DECLARE n integer; v jsonb;$from$,
- $to$DECLARE n integer; v jsonb; expired_preparation boolean; proof jsonb; failure jsonb; unknown_outcome jsonb; demand jsonb;$to$);
+ $to$DECLARE n integer; v jsonb; expired_preparation boolean; proof jsonb; failure jsonb; unknown_outcome jsonb; demand jsonb; successor_count integer; successor jsonb;$to$);
  body:=pg_catalog.replace(body,
  $from$SELECT count(*)::integer,pg_catalog.jsonb_agg(x.gate)->0 INTO n,v
  FROM (SELECT r.activation_dispatch->'fresh_recovery_preparation_gate' AS gate$from$,
@@ -64,6 +64,26 @@ BEGIN
    'material_unknown_effect_reconciliation_required',true,'existing_obligation_budget_required',true,
    'provider_effect_absence_verified',false,'preparation_authorized',false,'execution_authorized',false,
    'installation_authorized',false,'replay_authorized',false);
+  END IF;
+  -- The saved gate may be on the expired predecessor. It can refer to a
+  -- different, newer packet. Never confuse the two or drop deduplication.
+  SELECT count(*)::integer,pg_catalog.jsonb_agg(c.row_proof)->0 INTO successor_count,successor
+  FROM (SELECT pg_catalog.jsonb_build_object('successor_request_id',z.request_id,
+    'successor_state',z.state,'successor_release_sha',z.release_sha,
+    'successor_provider_alias_observed',z.provider_alias_observed_at IS NOT NULL) row_proof
+   FROM reality_internal.governed_worker_release_approvals_v1 a
+   JOIN reality_internal.governed_worker_release_approvals_v1 z ON z.owner_id=a.owner_id AND z.shift_id=a.shift_id
+    AND z.scheduled_alias=a.scheduled_alias AND z.request_id<>a.request_id AND z.prepared_at>=a.prepared_at
+    AND z.runtime_scope->>'original_work_id'=p_original_work_id AND z.runtime_scope->>'source_ref'=p_source_ref
+    AND (z.state='CLAIMED_ONCE' OR (z.state='PREPARED' AND z.expires_at>pg_catalog.statement_timestamp()))
+   WHERE a.request_id::text=v->>'request_id' AND a.owner_id=p_owner_id AND a.shift_id=p_shift_id
+   ORDER BY z.prepared_at DESC,z.request_id LIMIT 2)c;
+  IF successor_count=1 THEN
+   v:=v||successor||pg_catalog.jsonb_build_object('status','FOLLOW_EXISTING_SUCCESSOR_NO_DUPLICATE',
+    'next_governed_action','RECONCILE_EXACT_EXISTING_SUCCESSOR_WITHOUT_REPLAY');
+  ELSIF successor_count>1 THEN
+   v:=v||pg_catalog.jsonb_build_object('status','AMBIGUOUS_FRESH_RECOVERY_SUCCESSOR_NO_DISPATCH',
+    'next_governed_action','RECONCILE_EXISTING_SUCCESSOR_IDENTITY_WITHOUT_REPLAY');
   END IF;
  END IF;
  RETURN v||pg_catalog.jsonb_build_object('owner_id',p_owner_id,'shift_id',p_shift_id,$to$);
