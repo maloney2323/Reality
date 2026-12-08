@@ -205,7 +205,7 @@ CREATE OR REPLACE FUNCTION public.reality_record_exact_same_original_recovery_pa
  p_blob_sha text,p_source_file_sha256 text,p_proposed_sha256 text,
  p_model_response_id text,p_find text,p_replace text,p_reason text,p_output_tokens integer
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $patch$
-DECLARE w jsonb;
+DECLARE w jsonb; receipt jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'RECOVERY_SERVICE_ROLE_ONLY';END IF;
  w:=reality_internal.read_exact_same_original_recovery_wake_v2(p_event_id,p_worker_run_id,p_lease_id);
@@ -216,9 +216,16 @@ BEGIN
    AND a.original_work_id=w->>'original_work_id' AND a.source_ref=w->>'source_ref'
    AND a.source_proof_sha256=w#>>'{runtime_scope,source_proof_sha256}')
  THEN RAISE EXCEPTION 'RECOVERY_EXACT_WAKE_CHANGED_NO_PATCH';END IF;
- RETURN public.reality_record_same_original_recovery_patch_v2(
+ receipt:=public.reality_record_same_original_recovery_patch_v2(
   p_attempt_id,p_request_id,p_source_path,p_base_sha,p_blob_sha,p_source_file_sha256,p_proposed_sha256,
   p_model_response_id,p_find,p_replace,p_reason,p_output_tokens);
+ IF receipt->>'status' IS DISTINCT FROM 'SAME_ORIGINAL_RECOVERY_PATCH_RECORDED' THEN
+  RAISE EXCEPTION 'RECOVERY_EXACT_DRAFT_RETURN_UNVERIFIED';END IF;
+ -- The durable draft consumes this wake, not the original customer obligation.
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=clock_timestamp()
+ WHERE event_id=p_event_id AND governed_wake_worker_run_id=p_worker_run_id AND state='SHADOW_PENDING';
+ IF NOT FOUND THEN RAISE EXCEPTION 'RECOVERY_EXACT_EVENT_RETURN_CONFLICT';END IF;
+ RETURN receipt;
 END $patch$;
 REVOKE ALL ON FUNCTION public.reality_record_exact_same_original_recovery_patch_v2(uuid,uuid,uuid,uuid,uuid,text,text,text,text,text,text,text,text,text,integer) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_record_exact_same_original_recovery_patch_v2(uuid,uuid,uuid,uuid,uuid,text,text,text,text,text,text,text,text,text,integer) TO service_role;

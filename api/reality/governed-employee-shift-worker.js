@@ -553,6 +553,7 @@ export default async function handler(req,res){
   });
   const registeredRecoveryActionKeys=Object.freeze([
    'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+   ...(canonicalWakeClaim?.exact_recovery_scope&&process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'?['PREPARE_EXACT_SAME_ORIGINAL_RECOVERY']:[]),
    ...(canonicalEventRuntime&&process.env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED==='true'&&
      process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&
      signedWorkerReleaseOperatingLane.status==='FINAL_LOOP_WORKER_SHARED_OWNER_PACKET_PREPARATION_ONLY'?
@@ -628,6 +629,23 @@ export default async function handler(req,res){
   }
    return {signedWorkerReleaseOperatingLane,registeredRecoveryActionKeys,signedWorkerCapabilityDelivery,signedWorkerDurableReleaseWake};
   };
+
+  if(process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'||canonicalWakeClaim?.exact_recovery_scope){
+   workerStage='EXACT_SAME_ORIGINAL_RECOVERY';
+   const continuity=await requireFreshFinalLoopContinuity();
+   const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
+   const witness=await readSignedWorkerReleaseWitness(graph);
+   const draft=await Universe.runClaimedRecoveryWake({db,claim:canonicalWakeClaim,delivery:governedWakeScope,
+    release:witness.signedWorkerDurableReleaseWake,guard:continuity.shared_continuity_guard,runId:actualWorkerRunId,leaseId:governedWakeClaimId});
+   if(draft.status!=='SAME_ORIGINAL_RECOVERY_PATCH_RECORDED')throw Error('EXACT_SAME_ORIGINAL_RECOVERY_DRAFT_NOT_VERIFIED');
+   const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
+    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:draft.status});
+   if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))throw Error('EXACT_RECOVERY_PULSE_UNVERIFIED');
+   durableWorkerCompletion=pulse;
+   workerStage='WORKER_RESPONSE_PUBLICATION';
+   if(!await attestCompletion(db)||!await releaseCompletedWake(db))throw Error('EXACT_RECOVERY_CLOSEOUT_UNVERIFIED');
+   return res.status(200).json(draft);
+  }
 
   // Admission is its own exact source-bound event in the existing signed worker.
   // It cannot enter unrelated executors or acquire original execution authority.

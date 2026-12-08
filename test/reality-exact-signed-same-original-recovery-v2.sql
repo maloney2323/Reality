@@ -21,7 +21,17 @@ CREATE TABLE reality_internal.final_loop_resume_events_v1(
  event_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,original_work_id text,source_ref text,state text,
  signal_next_action text,governed_wake_worker_run_id uuid,release_continuation_claim_id uuid,
  governed_wake_request_id bigint,governed_wake_queued_at timestamptz,source_receipt_sha256 text,
- continuity_head_sha256 text,continuity_revision bigint);
+ continuity_head_sha256 text,continuity_revision bigint,observed_at timestamptz,
+ governed_wake_requested_at timestamptz,signal_kind text,previous_receipt_sha256 text,event_causality_sha256 text,
+ CONSTRAINT final_loop_resume_events_v1_signal_kind_check CHECK(signal_kind='QUALIFIER_PROOF_CHANGED'));
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ALTER COLUMN event_id SET DEFAULT gen_random_uuid();
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ALTER COLUMN state SET DEFAULT 'SHADOW_PENDING';
+CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
+ owner_id uuid,shift_id uuid,original_work_id text,source_ref text,condition_kind text,
+ continuity_head_sha256 text,continuity_revision bigint,subscribed_receipt_sha256 text,next_qualified_action text,
+ unresolved_proof_gates jsonb,proposed_transition text,state text,last_signaled_receipt_sha256 text,updated_at timestamptz,
+ PRIMARY KEY(shift_id,original_work_id,condition_kind),
+ CONSTRAINT final_loop_resume_conditions_v1_condition_kind_check CHECK(condition_kind='QUALIFIER_PROOF_CHANGED'));
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(
  worker_run_id uuid,owner_id uuid,shift_id uuid,release_claim_id uuid,worker_lease_id uuid,
  running_release_sha text,registered_capabilities text[],recorded_at timestamptz);
@@ -31,10 +41,10 @@ CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status te
 CREATE TABLE reality_internal.governed_employee_shifts_v1(
  shift_id uuid,owner_id uuid,plan_fingerprint text,authorized_at timestamptz,closed_at timestamptz,
  planned_start_at timestamptz,planned_end_at timestamptz);
-CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,state text);
+CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,state text,source_scope jsonb);
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
  claim_id uuid,owner_id uuid,shift_id uuid,release_sha text,state text,provider_alias_observed_at timestamptz,
- claimed_at timestamptz,capability_key text,runtime_scope jsonb,scheduled_alias text);
+ claimed_at timestamptz,capability_key text,runtime_scope jsonb,scheduled_alias text,provider_alias_observed_deployment_id text,approval_receipt_sha256 text);
 GRANT USAGE ON SCHEMA reality_internal TO service_role;
 GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO service_role;
@@ -44,6 +54,7 @@ CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid) 
  AS $$SELECT current_setting('reality.fixture_recovery_guard')::jsonb$$;
 \ir ../supabase/migrations/20261114_same_original_evidence_backed_recovery_attempts_v2.sql
 \ir ../sql/reality-exact-signed-same-original-recovery-v2.sql
+\ir ../sql/reality-exact-signed-same-original-recovery-wake-stage-v2.sql
 DO $permissions$BEGIN
  IF has_function_privilege('anon','public.reality_claim_exact_same_original_recovery_v2(uuid,uuid,uuid)','EXECUTE')
   OR has_function_privilege('authenticated','public.reality_claim_exact_same_original_recovery_v2(uuid,uuid,uuid)','EXECUTE')
@@ -71,16 +82,15 @@ BEGIN
    'original_kind','REAL_ENGINEERING_REPAIR_ORIGINAL','phase','SOURCE_ADMITTED','independent_source_proof_verified',true))
    FROM (VALUES(work,src),(other_work,other_src)) x(w,src)))::text,true);
  cfg:=jsonb_build_object('same_original_recovery_v2',true,'target_environment','CANONICAL_BENCHMARK_PREVIEW',
-  'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,'original_work_id',work,
+  'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,'original_work_id',work,'exact_runtime_database_contract_verified',true,'target_deployment_id','dpl_fixture',
   'source_ref',src,'plan_fingerprint',head,'continuity_head_sha256',head,'continuity_root_id',root,
   'continuity_revision',2,'failed_recovery_evidence_sha256',launch,'source_proof_sha256',proof);
  INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(s,o,head,now(),null,now()-interval '1 hour',now()+interval '1 hour');
- INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(s,o,head,'ACTIVE');
- INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(c,o,s,release_sha,'CLAIMED_ONCE',now(),now(),cap,cfg,'fixture');
+ INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(s,o,head,'ACTIVE',jsonb_build_array(jsonb_build_object('source_ref',src)));
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(c,o,s,release_sha,'CLAIMED_ONCE',now(),now(),cap,cfg,'fixture','dpl_fixture',proof);
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(l,'preview-governed-employee-shift-worker',null,now()+interval '1 minute',now());
  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(r,'STARTED',null,now());
  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(r,o,s,c,l,release_sha,ARRAY[cap],now());
- INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(e,o,s,work,src,'SHADOW_PENDING',cap,r,c,7,now(),launch,head,2);
  INSERT INTO reality_internal.riley_unattended_repair_originals_v1 VALUES
   (work,o,s,src,proof,'SOURCE_ADMITTED',null,null,false),(other_work,o,s,other_src,proof,'SOURCE_ADMITTED',null,null,false);
  INSERT INTO reality_internal.riley_native_model_revisions_v1 VALUES
@@ -88,6 +98,19 @@ BEGIN
  INSERT INTO reality_internal.riley_auto_corrective_ci_proofs_v1 VALUES
   (work,o,s,'r1',failed,'failure',80001,'https://github.com/maloney2323/Reality/actions/runs/80001',failed_sha,now()),
   (other_work,o,s,'r2',failed,'failure',80002,'https://github.com/maloney2323/Reality/actions/runs/80002',failed_sha,now()-interval '1 day');
+ PERFORM set_config('reality.fixture_recovery_guard',(guard||'{"revision":3}')::text,true);
+ IF reality_internal.stage_exact_same_original_recovery_wake_v2(c) IS NOT NULL
+ THEN RAISE EXCEPTION 'STALE_EVIDENCE_CREATED_WAKE';END IF;
+ PERFORM set_config('reality.fixture_recovery_guard',guard::text,true);
+ e:=reality_internal.stage_exact_same_original_recovery_wake_v2(c);
+ IF e IS NULL OR NOT EXISTS(SELECT FROM reality_internal.final_loop_resume_events_v1 x WHERE x.event_id=e
+  AND x.original_work_id=work AND x.source_ref=src AND x.source_receipt_sha256=launch
+  AND x.governed_wake_request_id IS NULL AND x.governed_wake_worker_run_id IS NULL)
+  OR reality_internal.stage_exact_same_original_recovery_wake_v2(c) IS NOT NULL
+ THEN RAISE EXCEPTION 'EXACT_WAKE_NOT_STAGED_ONCE';END IF;
+ -- The existing transport and canonical claim own these fields.
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_request_id=7,
+  governed_wake_worker_run_id=r,governed_wake_queued_at=now() WHERE event_id=e;
  IF (public.reality_claim_exact_same_original_recovery_v2(bad,r,l)->>'model_invocation_authorized') IS DISTINCT FROM 'false'
   OR (public.reality_claim_exact_same_original_recovery_v2(e,bad,l)->>'model_invocation_authorized') IS DISTINCT FROM 'false'
   OR (public.reality_claim_exact_same_original_recovery_v2(e,r,bad)->>'model_invocation_authorized') IS DISTINCT FROM 'false'
@@ -124,5 +147,7 @@ BEGIN
  IF NOT coalesce(patch @> jsonb_build_object('status','SAME_ORIGINAL_RECOVERY_PATCH_RECORDED','original_work_id',work,
   'installation_authorized',false,'original_job_completed',false),false)
  THEN RAISE EXCEPTION 'EXACT_PATCH_NOT_RECORDED: %',patch;END IF;
+ IF NOT EXISTS(SELECT FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=e AND state='SHADOW_OBSERVED')
+ THEN RAISE EXCEPTION 'EXACT_DRAFT_NOT_RETURNED_TO_EVENT_LEDGER';END IF;
 END $case$;
 ROLLBACK;

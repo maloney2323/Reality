@@ -347,6 +347,29 @@ function projectSignedCaseCiReturn({graph,trigger,caseCi,continuityReturn}={}){
   continuation:signal&&verified?verified:null,operational_trigger_signal:signal,
   original_job_completed:false,execution_authorized:false,production_changed:false});
 }
+async function runClaimedRecoveryWake({
+ db,claim,delivery,release,guard,runId,leaseId,env=process.env,fetchImpl=fetch,callRpc
+}={}){
+ const scope=claim?.exact_recovery_scope;
+ const denied=()=>freeze({status:'EXACT_SAME_ORIGINAL_RECOVERY_WAKE_UNVERIFIED',original_job_completed:false,
+  installation_authorized:false,production_changed:false});
+ if(!scope||env.VERCEL_ENV!=='preview'||
+  env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'||
+  claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.execution_authorized!==false||
+  claim.original_job_completed!==false||claim.production_changed!==false||
+  delivery?.kind!=='RESUME'||delivery.event_id!==scope.event_id||claim.event_id!==scope.event_id||
+  delivery.owner_id!==scope.owner_id||delivery.shift_id!==scope.shift_id||claim.shift_id!==scope.shift_id||
+  claim.worker_run_id!==runId||scope.worker_run_id!==runId||scope.lease_id!==leaseId||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==runId||
+  release.shift_id!==scope.shift_id||release.release_sha!==delivery.release_sha||release.release_activated!==false||
+  guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+  guard.owner_id!==scope.owner_id||guard.shift_id!==scope.shift_id||guard.execution_authorized!==false||
+  guard.original_job_completed!==false||guard.continuity_root_id!==scope.continuity_root_id||
+  guard.continuity_head_sha256!==scope.continuity_head_sha256||guard.revision!==scope.continuity_revision)
+  return denied();
+ return prepareExactSameOriginalRecovery({scope,db,env,fetchImpl,callRpc});
+}
 export const Universe=freeze({
  readOwnerCustomerMission,projectScopedOwnerMission,
  // The gateway receives Reality's foundation-owned capability description;
@@ -381,7 +404,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,
+ verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

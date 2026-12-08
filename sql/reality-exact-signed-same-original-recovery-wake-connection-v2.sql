@@ -1,0 +1,63 @@
+-- Patch the audited benchmark functions without copying unrelated routing.
+DO $wiring$
+DECLARE n text:=pg_catalog.pg_get_functiondef('reality_internal.notify_final_loop_governed_trigger_v1(uuid)'::regprocedure);
+ c text:=pg_catalog.pg_get_functiondef('public.reality_claim_canonical_governed_wake_v1(uuid,uuid,text,uuid,uuid,text,text,uuid,uuid)'::regprocedure);
+BEGIN
+ IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n,'UTF8')),'hex')<>'a9a555e02d39c0064b5398f716410b73c0c3560208b4f85010f41cf053d6a6d9'
+  OR pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c,'UTF8')),'hex')<>'d86e3945a3fa2d2b60e6688ff011fe862c519b87ec3cf9c10e26c736e912447b'
+ THEN RAISE EXCEPTION 'EXACT_RECOVERY_WAKE_BASELINE_CHANGED';END IF;
+ n:=pg_catalog.replace(n,'DECLARE w record;', 'DECLARE recovery_release record; w record;');
+ n:=pg_catalog.replace(n,$patch_text$ SELECT a.* INTO diagnostic FROM reality_internal.governed_worker_release_approvals_v1 a$patch_text$,$patch_text$ -- Reuse this notifier, nonce, alias, and network fence for exact recovery.
+ SELECT a.* INTO recovery_release FROM reality_internal.governed_worker_release_approvals_v1 a
+ WHERE a.capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY' AND a.state='CLAIMED_ONCE'
+  AND a.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
+  AND a.provider_alias_observed_at>=a.claimed_at
+  AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=a.scheduled_alias AND newer.claim_id<>a.claim_id
+   AND newer.provider_alias_observed_at>=a.provider_alias_observed_at);
+ IF FOUND THEN
+  IF p_shift_id IS NOT NULL AND p_shift_id<>recovery_release.shift_id THEN RETURN NULL;END IF;
+  SELECT x.* INTO w FROM reality_internal.governed_employee_completion_warrants_v1 x
+  WHERE x.owner_id=recovery_release.owner_id AND x.shift_id=recovery_release.shift_id
+   AND x.state='ACTIVE' AND x.plan_fingerprint=recovery_release.runtime_scope->>'plan_fingerprint'
+  FOR UPDATE OF x SKIP LOCKED;
+  IF NOT FOUND THEN RETURN NULL;END IF;
+  PERFORM reality_internal.stage_exact_same_original_recovery_wake_v2(recovery_release.claim_id);
+  SELECT ev.* INTO e FROM reality_internal.final_loop_resume_events_v1 ev
+  WHERE ev.owner_id=w.owner_id AND ev.shift_id=w.shift_id AND ev.release_continuation_claim_id=recovery_release.claim_id
+   AND ev.signal_kind='VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE'
+   AND ev.signal_next_action='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY' AND ev.state='SHADOW_PENDING'
+   AND ev.source_receipt_sha256=recovery_release.runtime_scope->>'failed_recovery_evidence_sha256'
+   AND ev.governed_wake_requested_at IS NOT NULL AND ev.governed_wake_worker_run_id IS NULL
+   AND ev.governed_wake_request_id IS NULL FOR UPDATE OF ev SKIP LOCKED;
+  IF NOT FOUND THEN RETURN NULL;END IF;
+  target:='https://'||recovery_release.scheduled_alias||'/api/reality/governed-employee-shift-worker';
+  approved_sha:=recovery_release.release_sha;
+  is_start:=false;
+ ELSE
+ SELECT a.* INTO diagnostic FROM reality_internal.governed_worker_release_approvals_v1 a$patch_text$);
+ n:=pg_catalog.replace(n,$patch_text$ END IF; -- end diagnostic vs existing release selection$patch_text$,$patch_text$ END IF; -- end diagnostic vs existing release selection
+ END IF; -- end exact recovery vs existing release selection$patch_text$);
+ c:=pg_catalog.replace(c,$patch_text$  ELSIF claimed_event.ledger_return_condition_sha256 IS NOT NULL THEN$patch_text$,$patch_text$  ELSIF claimed_event.signal_kind='VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE' THEN
+   SELECT a.runtime_scope INTO STRICT evidence FROM reality_internal.governed_worker_release_approvals_v1 a
+   WHERE a.claim_id=claimed_event.release_continuation_claim_id AND a.state='CLAIMED_ONCE'
+    AND a.capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY' AND a.release_sha=p_release_sha
+    AND a.owner_id=claimed_event.owner_id AND a.shift_id=claimed_event.shift_id
+    AND a.approval_receipt_sha256=claimed_event.previous_receipt_sha256
+    AND a.runtime_scope @> pg_catalog.jsonb_build_object('same_original_recovery_v2',true,
+     'failed_recovery_evidence_sha256',claimed_event.source_receipt_sha256,
+     'original_work_id',claimed_event.original_work_id,'source_ref',claimed_event.source_ref,
+     'continuity_head_sha256',claimed_event.continuity_head_sha256,'continuity_revision',claimed_event.continuity_revision);
+   IF claimed_event.signal_next_action<>'PREPARE_EXACT_SAME_ORIGINAL_RECOVERY' THEN
+    RAISE EXCEPTION 'EXACT_SAME_ORIGINAL_RECOVERY_WAKE_ACTION_MISMATCH';END IF;
+   ledger_context:=pg_catalog.jsonb_build_object('exact_recovery_scope',pg_catalog.jsonb_build_object(
+    'event_id',p_event_id,'worker_run_id',p_worker_run_id,'lease_id',p_lease_id,
+    'owner_id',p_owner_id,'shift_id',p_shift_id,'original_work_id',claimed_event.original_work_id,
+    'source_ref',claimed_event.source_ref,'source_proof_sha256',evidence->>'source_proof_sha256',
+    'continuity_root_id',evidence->>'continuity_root_id','continuity_head_sha256',claimed_event.continuity_head_sha256,
+    'continuity_revision',claimed_event.continuity_revision,'failed_recovery_evidence_sha256',claimed_event.source_receipt_sha256));
+  ELSIF claimed_event.ledger_return_condition_sha256 IS NOT NULL THEN$patch_text$);
+ EXECUTE n;
+ EXECUTE c;
+END $wiring$;

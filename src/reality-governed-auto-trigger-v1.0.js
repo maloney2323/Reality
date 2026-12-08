@@ -508,6 +508,8 @@ export function verifyCanonicalGovernedWakeDelivery(scope,env=process.env){
    env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&scope.event_id!==scope.shift_id:
    scope.kind==='SOURCE_ADMISSION'?
    env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED==='true'&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&scope.event_id!==scope.shift_id:
+   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'?
+   scope.kind==='RESUME'&&scope.event_id!==scope.shift_id:
    env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&(scope.kind==='RESUME'||(scope.kind==='START'&&scope.event_id===scope.shift_id)));
 }
 export function verifyFinalLoopGovernedWakeScope(scope,graph){
