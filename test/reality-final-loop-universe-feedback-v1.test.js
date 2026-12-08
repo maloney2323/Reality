@@ -612,3 +612,61 @@ test('connector signal return requires actual goal contract identity and does no
  assert.equal(missing.original_goal_contract_reference,null);
  assert.equal(missing.original_goal_outcome_comparison.state,'INDETERMINATE_MISSING_EVIDENCE');
 });
+
+
+test('verified terminal return remains bound through Spine, Universe Past/Present/Future, and next qualification',async()=>{
+ const {verifySharedFinalLoopContinuityGuard,reconcileGuardedQualificationHandoffs}=
+  await import('../src/reality-final-loop-signed-worker-bridge-v1.js');
+ const workNext='work:'+'6'.repeat(32);
+ const sourceNext='https://github.com/maloney2323/Reality/pull/601';
+ const next={...obligations[1],original_work_id:workNext,source_ref:sourceNext};
+ const current={...view,time_horizon:{...view.time_horizon,
+  present:{...view.time_horizon.present,obligations:[obligations[0],next]},
+  future:{status:'GOVERNED_PREPARATIONS_NOT_AUTHORIZED_EXECUTION',preparations:[{
+   original_work_id:workNext,source_ref:sourceNext,proposed_next_action:next.next_governed_action,
+   automatically_executable:false,expected_outcome_verified:false}]}}};
+ const jobs=[obligations[0],next].map(x=>({...x,source_proof_sha256:hash('2'),independent_source_proof_verified:true}));
+ const scope={owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('1'),revision:3,
+  frozen_shift_scope_sha256:hash('3'),plan_fingerprint:hash('4')};
+ const proof={...scope,jobs};
+ const shared={schema:'reality-shared-cross-layer-continuity-handoff-v1',...scope,status:'FINAL_LOOP_SHARED_CONTINUITY_CHECKED',
+  handoff_observation_sha256:hash('d'),first_signal_anchor_verified:true,worldline_parent_links_verified:true,
+  shift_scope_authority_event_present:true,verified_evidence_event_count:1,read_only:true,
+  execution_authorized:false,transition_committed:false,executor_invoked:false,installation_authorized:false,
+  original_job_completed:false,production_changed:false,no_new_executable_authority:true,unverified_handoffs:0};
+ const row=x=>({source_ref:x.source_ref,original_work_id:x.original_work_id,
+  status:'CONTINUITY_OPEN_PENDING_PROOFS',continuity_identity_verified:true,execution_permitted_by_handoff:false,
+  source_proof_verified:true,qualifier_digest_verified:true,original_work_universe_event_verified:true,
+  qualifier_receipt_sha256:hash('7'),unresolved_proof_gates:[],executor_authorized_by_observation:false,
+  original_claim_admitted:true,internal_maintenance_independent_frozen_ci_verified:false,
+  independent_original_outcome_verified:false,universe_return_verified:false});
+ const terminal={...row(obligations[0]),status:'INDEPENDENTLY_SETTLED_WITH_UNIVERSE',terminal_ledger_reconciled:true,
+  independent_original_outcome_verified:true,universe_return_verified:true};
+ const application={status:'VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',...scope,
+  source_ref:terminal.source_ref,original_work_id:work,qualification_receipt_sha256:terminal.qualifier_receipt_sha256,
+  universe_return_event_id:'11111111-1111-4111-8111-111111111111',parent_settlement_receipt_id:receipt,
+  independent_verifier_worker_run_id:'22222222-2222-4222-8222-222222222222',
+  return_lineage_sha256:hash('9'),return_content_sha256:hash('8'),next_action:'RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY',
+  read_only:true,execution_authorized:false,replay_authorized:false,production_changed:false};
+ const guardFor=(patch={})=>verifySharedFinalLoopContinuityGuard({
+  g:{...shared,obligations:[{...terminal,verified_terminal_return_application:{...application,...patch}},row(next)]},
+  p:proof,graph:proof,shiftId:shift});
+ const guard=guardFor();
+ assert.equal(guard.status,'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY');
+ assert.equal(guard.handoffs[0].verified_terminal_return_application.qualification_receipt_sha256,hash('7'));
+ const r=feedback({canonicalView:current,parentOutcomes:outcomes([verified]),sharedContinuityGuard:guard});
+ assert.equal(r.continuity_spine_return.status,'EXACT_UNIVERSE_RETURN_CONSUMED_BY_SPINE_QUALIFICATION');
+ assert.equal(r.continuity_spine_return.past[0].qualification_receipt_sha256,hash('7'));
+ assert.equal(r.continuity_spine_return.present.terminal_originals_excluded_from_pending,1);
+ assert.equal(r.continuity_spine_return.future.original_work_id,workNext);
+ assert.equal(r.continuity_spine_return.future.automatically_executable,false);
+ const resumed=reconcileGuardedQualificationHandoffs({handoffs:[row(obligations[0]),row(next)],guard,
+  ownerId:owner,shiftId:shift,rootId:root,head:hash('1'),revision:3});
+ assert.deepEqual(resumed.handoffs.map(x=>x.original_work_id),[workNext]);
+ assert.equal(resumed.execution_authorized,false);
+ assert.equal(guardFor({continuity_head_sha256:hash('5')}).status,'FINAL_LOOP_SHARED_CONTINUITY_TERMINAL_RETURN_CONFLICT');
+ assert.equal(guardFor({qualification_receipt_sha256:hash('8')}).status,'FINAL_LOOP_SHARED_CONTINUITY_TERMINAL_RETURN_CONFLICT');
+ assert.equal(guardFor({execution_authorized:true}).status,'FINAL_LOOP_SHARED_CONTINUITY_TERMINAL_RETURN_CONFLICT');
+ const wrong=feedback({canonicalView:current,parentOutcomes:outcomes([{...verified,parent_settlement_receipt_id:shift}]),sharedContinuityGuard:guard});
+ assert.equal(wrong.status,'FINAL_LOOP_UNIVERSE_TERMINAL_RETURN_SCOPE_CONFLICT');
+});

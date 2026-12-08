@@ -292,7 +292,7 @@ DECLARE
  v_broken_links integer;v_worldline_count integer;v_work_event boolean;
  v_work text;v_source text;v_qual_next text;
  v_fenced_count integer;v_observations jsonb;v_observation_count integer;
- v_invocation_observation_hash text;v_return_event uuid;v_return_head text; v_learning_application jsonb;
+ v_invocation_observation_hash text;v_return_event uuid;v_return_head text; v_learning_application jsonb; v_terminal_return_application jsonb;
 BEGIN
  IF current_user NOT IN ('service_role','postgres') THEN RAISE EXCEPTION 'FINAL_LOOP_SHARED_CONTINUITY_SERVICE_ONLY';END IF;
  IF p_shift_id IS NULL THEN RETURN pg_catalog.jsonb_build_object(
@@ -697,6 +697,20 @@ BEGIN
      AND l->>'disposition'='DO_NOT_REPLAY_SETTLED_ORIGINAL'
      AND l->>'learning_delta_hash'~'^[a-f0-9]{64}$';
    END IF;
+   -- Carry the exact terminal return that the current qualifier consumed.
+   -- Older verified receipts remain factual no-replay evidence, not learning.
+   v_terminal_return_application:=NULL;
+   IF qualifier_ok AND terminal_reconciled AND has_universe
+    AND q.reconciliation_next_action='RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY'
+    AND q.reconciliation_snapshot ? 'verified_terminal_universe_return_consumed'
+    AND pg_catalog.to_regprocedure('reality_internal.read_terminal_universe_return_for_qualification_v1(uuid,uuid,text,text)') IS NOT NULL
+   THEN
+    SELECT q.reconciliation_snapshot->'verified_terminal_universe_return_consumed'||
+      pg_catalog.jsonb_build_object('qualification_receipt_sha256',v_qualifier_receipt)
+    INTO v_terminal_return_application
+    WHERE q.reconciliation_snapshot->'verified_terminal_universe_return_consumed'=
+      reality_internal.read_terminal_universe_return_for_qualification_v1(v_owner,p_shift_id,v_work,v_source);
+   END IF;
    -- Terminal evidence supersedes an old actionable recommendation, never
    -- alters the historical qualifier or marks a fresh qualifier verified.
    IF terminal_reconciled THEN
@@ -719,6 +733,7 @@ BEGIN
      'qualifier_digest_verified',qualifier_ok,
      'qualifier_receipt_sha256',v_qualifier_receipt,
      'verified_learning_application',v_learning_application,
+     'verified_terminal_return_application',v_terminal_return_application,
      'terminal_ledger_reconciled',terminal_reconciled,
      'next_qualified_action',v_action,
      'unresolved_proof_gates',v_gates,

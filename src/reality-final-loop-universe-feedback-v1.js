@@ -212,7 +212,7 @@ export function projectFinalLoopUniverseFeedback({
     return output('FINAL_LOOP_UNIVERSE_INDEPENDENT_SETTLEMENT_NOT_RECONCILED');
  }
 
- const byWork=new Map(),seen=new Set(),experiences=[];
+ const byWork=new Map(),seen=new Set(),experiences=[],terminalReturns=[];
  for(const p of parentOutcomes.outcomes){
   const matched=i.obligations.find(o=>
    o.original_work_id===p?.original_work_id&&
@@ -241,6 +241,23 @@ export function projectFinalLoopUniverseFeedback({
       p.verified_universe_outcome_event_id!=null||
       p.parent_settlement_receipt_id!=null)))
    return output('FINAL_LOOP_UNIVERSE_OUTCOME_SCOPE_OR_PROOF_CONFLICT');
+  const applied=sharedContinuityGuard?.handoffs.find(h=>
+   h.original_work_id===p.original_work_id&&h.source_ref===p.source_ref)?.verified_terminal_return_application??null;
+  if(applied!==null){
+   if(!settled||applied.status!=='VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION'||
+     applied.owner_id!==i.owner_id||applied.shift_id!==i.shift_id||applied.continuity_root_id!==i.continuity_root_id||
+     applied.continuity_head_sha256!==i.continuity_head_sha256||applied.continuity_revision!==i.revision||
+     applied.original_work_id!==p.original_work_id||applied.source_ref!==p.source_ref||
+     applied.parent_settlement_receipt_id!==p.parent_settlement_receipt_id||
+     !UUID.test(applied.universe_return_event_id||'')||!HASH.test(applied.qualification_receipt_sha256||'')||
+     applied.next_action!=='RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY'||
+     applied.read_only!==true||applied.replay_authorized!==false||applied.execution_authorized!==false)
+    return output('FINAL_LOOP_UNIVERSE_TERMINAL_RETURN_SCOPE_CONFLICT');
+   terminalReturns.push(Object.freeze({original_work_id:p.original_work_id,source_ref:p.source_ref,
+    universe_return_event_id:applied.universe_return_event_id,qualification_receipt_sha256:applied.qualification_receipt_sha256,
+    parent_settlement_receipt_id:p.parent_settlement_receipt_id,
+    next_action:applied.next_action,execution_authorized:false,replay_authorized:false}));
+  }
   if(p.verified_experience!=null){
    const e=p.verified_experience;
    if(!settled||sharedContinuityGuard===null||
@@ -337,6 +354,27 @@ export function projectFinalLoopUniverseFeedback({
   verified_provider_comment_url:x.verified_provider_comment_url,
   independently_verified:true
  })));
+ const nextAttention=recovery||pending[0]||null;
+ // The same return proves why a finished original is fenced at the next
+ // qualification. Any separate Future preparation remains a proposal.
+ const future=canonicalView.time_horizon?.future;
+ const permittedPreparation=nextAttention!==null&&future?.status==='GOVERNED_PREPARATIONS_NOT_AUTHORIZED_EXECUTION'&&
+  Array.isArray(future.preparations)?future.preparations.filter(p=>
+   p.source_ref===nextAttention.source_ref&&p.original_work_id===nextAttention.original_work_id&&
+   p.proposed_next_action===nextAttention.next_governed_action&&
+   p.automatically_executable===false&&p.expected_outcome_verified===false):[];
+ const spineReturn=terminalReturns.length?Object.freeze({
+  status:'EXACT_UNIVERSE_RETURN_CONSUMED_BY_SPINE_QUALIFICATION',
+  owner_id:i.owner_id,shift_id:i.shift_id,continuity_root_id:i.continuity_root_id,
+  continuity_head_sha256:i.continuity_head_sha256,revision:i.revision,
+  past:Object.freeze(terminalReturns),
+  present:Object.freeze({terminal_originals_excluded_from_pending:terminalReturns.length,
+   pending_originals:pending.length}),
+  future:permittedPreparation.length===1?Object.freeze({
+   original_work_id:permittedPreparation[0].original_work_id,source_ref:permittedPreparation[0].source_ref,
+   proposed_next_action:permittedPreparation[0].proposed_next_action,automatically_executable:false}):null,
+  read_only:true,execution_authorized:false,shift_continued_by_read:false
+ }):null;
  // These are deliberately bounded, source-bound Universe observations.
  // Ordinary Chat may use them as evidence, but must not execute their hints.
  const signalReturn=(x)=>inspectOperationalSignalReturn({guard:sharedContinuityGuard,ownerId:i.owner_id,shiftId:i.shift_id,
@@ -388,7 +426,8 @@ export function projectFinalLoopUniverseFeedback({
   verified_experiences:Object.freeze(experiences),
   persistent_learning_improvement_verified:false,
   observations,
-  next_attention:recovery||pending[0]||null,
+  next_attention:nextAttention,
+  continuity_spine_return:spineReturn,
   universe_readback_verified:true,
   shared_continuity_guard_crosschecked:sharedContinuityGuard!==null,
   no_verified_parent_is_not_shift_completion:true
