@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {authorizedReleaseOperator,validBenchmarkReleaseTransport,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,describeQualifiedReleaseAuthorityGap,buildPresentWorkerObservation,default as handler}
+import {authorizedReleaseOperator,validBenchmarkReleaseTransport,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,describeQualifiedReleaseAuthorityGap,buildPresentWorkerObservation,matchesPinnedDiagnosticReviewPreparation,default as handler}
  from '../api/reality/governed-worker-release-control-plane.js';
 import {readFileSync} from 'node:fs';
 import {qualifySavedBuilderTriageProof} from '../src/reality-governed-release-independent-qualification-v1.js';
@@ -433,4 +433,22 @@ test('saved-failure release proof needs exact broker CI evidence and stays disti
  assert.equal(q(first,{diagnosticCI:{...diagnosticCI,conclusion:'failure'}}),null);
  assert.equal(q({...first,saved_builder_failure_read_only_verified:false}),null);
  assert.equal(q({...first,diagnostic_test_preparation_v1:true}),null);
+});
+
+test('pinned diagnostic release preparation only accepts the exact authenticated historical review',()=>{
+ const event='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',digest='sha256:'+'a'.repeat(64);
+ const scope={diagnostic_only:true,diagnostic_review_continuation_v1:true,
+  pinned_builder_triage_event_id:event,pinned_builder_investigation_receipt_sha256:digest,diagnostic_evidence_sha256:digest};
+ const transport={pinned_builder_triage_event_id:event,pinned_builder_investigation_receipt_sha256:digest,
+  investigation_receipt_sha256:digest};
+ assert.equal(matchesPinnedDiagnosticReviewPreparation(transport,scope),true);
+ assert.equal(matchesPinnedDiagnosticReviewPreparation({},{}),true);
+ for(const invalid of [{pinned_builder_triage_event_id:null},{investigation_receipt_sha256:'sha256:'+'b'.repeat(64)},
+  {pinned_builder_investigation_receipt_sha256:null}])
+  assert.equal(matchesPinnedDiagnosticReviewPreparation({...transport,...invalid},scope),false);
+ for(const invalid of [{diagnostic_test_preparation_v1:true},{builder_failure_triage_v1:true},
+  {diagnostic_review_continuation_v1:false},{diagnostic_only:false}])
+  assert.equal(matchesPinnedDiagnosticReviewPreparation(transport,{...scope,...invalid}),false);
+ assert.equal(matchesPinnedDiagnosticReviewPreparation({},scope),false);
+ assert.equal(matchesPinnedDiagnosticReviewPreparation(transport,{}),false);
 });

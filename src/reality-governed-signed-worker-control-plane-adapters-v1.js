@@ -432,7 +432,11 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     typeof observed.source_ref==='string'&&observed.diagnostic_only===true&&observed.read_only===true&&
     observed.execution_authorized===false&&observed.replay_authorized===false&&
     observed.installation_authorized===false&&observed.original_job_completed===false&&observed.production_changed===false&&
-    observed.signal_integrity_state==='INDETERMINATE_MISSING_EVIDENCE')diagnostic=observed;
+    observed.signal_integrity_state==='INDETERMINATE_MISSING_EVIDENCE'&&
+    ((observed.pinned_builder_triage_event_id==null&&observed.pinned_builder_investigation_receipt_sha256==null)||
+     (UUID.test(observed.pinned_builder_triage_event_id||'')&&
+      observed.pinned_builder_investigation_receipt_sha256===observed.diagnostic_evidence_sha256&&
+      observed.diagnostic_test_preparation_v1!==true)))diagnostic=observed;
    }
    if(!diagnostic)return safe('GOVERNED_RELEASE_DIAGNOSTIC_SCOPE_NOT_VERIFIED');
   }
@@ -524,6 +528,9 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     source_plan_digest_sha256:admission.source_plan_digest_sha256}:{}),
    qualifier_receipt_sha256:admission?null:exact?.qualifier_receipt_sha256??null,next_qualified_action:admission?'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL':diagnostic?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':exact?.next_qualified_action??null,owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
    ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:diagnostic.diagnostic_incident_id,diagnostic_evidence_sha256:diagnostic.diagnostic_evidence_sha256,...(diagnostic.diagnostic_test_preparation_v1===true?{diagnostic_test_preparation_v1:true,diagnostic_review_receipt_sha256:diagnostic.diagnostic_review_receipt_sha256}:{}),
+    ...(diagnostic.pinned_builder_triage_event_id?{
+     pinned_builder_triage_event_id:diagnostic.pinned_builder_triage_event_id,
+     pinned_builder_investigation_receipt_sha256:diagnostic.pinned_builder_investigation_receipt_sha256}:{}),
     ...(diagnostic.builder_failure_triage_v1===true?{builder_failure_triage_v1:true,saved_builder_failure_read_only_verified:true,
      builder_failure_incident_id:diagnostic.builder_failure_incident_id,
      builder_failure_receipt_sha256:diagnostic.builder_failure_receipt_sha256,

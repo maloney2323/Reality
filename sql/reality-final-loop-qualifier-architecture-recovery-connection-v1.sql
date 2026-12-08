@@ -187,7 +187,7 @@ BEGIN
    'diagnostic_incident_id',proof->'incident_id','diagnostic_evidence_sha256',proof->'investigation_receipt_sha256',
    'pinned_builder_triage_event_id',proof->'triage_event_id',
    'pinned_builder_investigation_receipt_sha256',proof->'investigation_receipt_sha256',
-   'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false,
+   'signal_integrity_state','INDETERMINATE_MISSING_EVIDENCE','diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false,
    'installation_authorized',false,'original_job_completed',false,'production_changed',false))->0 INTO n,result FROM matches;
   IF n=1 THEN RETURN result;END IF;
   IF n>1 THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_PINNED_REVIEW_SCOPE_AMBIGUOUS_NO_REPLAY','execution_authorized',false);END IF;

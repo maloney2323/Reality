@@ -220,6 +220,19 @@ export function matchesExactSuccessorGapPreparation(transport,scope){
    'continuity_root_id','continuity_head_sha256','continuity_revision','qualifier_receipt_sha256']
    .every(key=>scope[key]===transport[key]);
 }
+// Bind the authenticated preparation transport to the same pinned diagnosis
+// independently qualified for the release. Neither side can choose another.
+export function matchesPinnedDiagnosticReviewPreparation(transport,scope){
+ const pinned=scope?.pinned_builder_triage_event_id;
+ const digest=scope?.pinned_builder_investigation_receipt_sha256;
+ if((pinned??null)!==(transport?.pinned_builder_triage_event_id??null)||
+  (digest??null)!==(transport?.pinned_builder_investigation_receipt_sha256??null))return false;
+ if(pinned==null&&digest==null)return true;
+ return UUID.test(pinned||'')&&HASH.test(digest||'')&&transport.investigation_receipt_sha256===digest&&
+  scope.diagnostic_evidence_sha256===digest&&scope.diagnostic_only===true&&
+  scope.diagnostic_review_continuation_v1===true&&scope.diagnostic_test_preparation_v1!==true&&
+  scope.builder_failure_triage_v1!==true;
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private,no-store');
  res.setHeader('X-Content-Type-Options','nosniff');
@@ -390,6 +403,7 @@ export default async function handler(req,res){
    const scope=proof.candidate?.runtime_scope;
    const triage=transportAuth.preparation_kind==='SIGNED_BUILDER_FAILURE_TRIAGE';
    if(transportAuth.preparation_only!==true||scope?.diagnostic_only!==true||!scope.activation_artifact||
+      !matchesPinnedDiagnosticReviewPreparation(transportAuth,scope)||
       (triage?(scope.builder_failure_triage_v1!==true||
        scope.builder_failure_incident_id!==transportAuth.diagnostic_incident_id||
        scope.builder_failure_receipt_sha256!==transportAuth.builder_failure_receipt_sha256||
