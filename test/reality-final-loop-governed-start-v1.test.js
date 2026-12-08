@@ -48,8 +48,8 @@ test('durable queued start is not execution; only later same-shift pulse is obse
 });
 test('Chat preserves one explicit exact start and truthful queued readback',()=>{
  const ui=readFileSync(new URL('../reality-chat-employee-shift-card-v1.js',import.meta.url),'utf8');
- assert.match(ui,/panel\.insertBefore\(block,composer\)/);
- assert.match(ui,/Authorize & Start Shift/);assert.match(ui,/Schedule for later \(optional\)/);
+ assert.match(ui,/workPanel\.append\(block\)/);
+ assert.match(ui,/Authorize & start shift/);assert.match(ui,/Schedule for later \(optional\)/);
  assert.match(ui,/expected_fingerprint:p\.expected_fingerprint/);
  assert.match(ui,/triggerMessage\(after\.governed_auto_trigger\)/);
  assert.doesNotMatch(ui,/workPanel\.prepend\(block\)/);
@@ -86,7 +86,7 @@ test('actual Chat click handler prepares, authorizes and refreshes the same shif
  }
  const panel=new Element('section'),composer=new Element('section'),transcript=new Element('div');
  panel.append(transcript,composer);
- const elements={realityChatConversation:panel,realityChatPanelWork:new Element('section'),
+ const elements={realityChatConversation:panel,realityChatShiftHome:new Element('section'),
   privateTranscript:transcript,privatePrompt:new Element('textarea'),realityChatComposer:composer};
  const calls=[];
  let active=false;
@@ -120,15 +120,14 @@ test('actual Chat click handler prepares, authorizes and refreshes the same shif
  runInNewContext(ui,{document:{getElementById:k=>elements[k],createElement:t=>new Element(t)},
   location:{pathname:'/chat',hash:''},window:{addEventListener(k,fn){windowHandlers[k]=fn;}},MutationObserver,fetch,AbortSignal,Date,
   setTimeout,console});
- const card=panel.children.find(x=>x.id==='realityCreateShift');
- assert.ok(card);assert.equal(card.parentNode,panel);
- const [prepare,, ,approve]=card.children[2].children;
- const status=card.children[4];
+ const card=elements.realityChatShiftHome.children.find(x=>x.id==='realityCreateShift');
+ assert.ok(card);assert.equal(card.parentNode,elements.realityChatShiftHome);
+ const [approve,prepare]=card.children.at(-1).children;
+ const status=card.children[1];
  assert.equal(approve.hidden,true);
- assert.equal(card.hidden,true);
  assert.equal(calls.length,0);
  windowHandlers['reality:open-shift-plan']({detail:{duration_hours:3,all_employees:false}});await new Promise(resolve=>setImmediate(resolve));
- assert.match(calls[0].url,/hours=3$/);
+ assert.match(calls[1].url,/hours=3$/);
  assert.equal(card.parentNode,transcript);assert.equal(card.hidden,false);
  assert.equal(approve.hidden,false);
  assert.equal(calls.filter(x=>x.method==='POST').length,0);
@@ -144,7 +143,7 @@ test('actual Chat click handler prepares, authorizes and refreshes the same shif
  assert.equal(approve.hidden,true);
  prepare.click();await new Promise(resolve=>setImmediate(resolve));
  assert.equal(approve.hidden,true);
- assert.match(status.textContent,/Signed worker independently observed/);
- assert.match(status.textContent,/will not create a second shift/);
+ assert.match(status.textContent,/worker has picked up this shift/);
+ assert.match(card.children[2].textContent,/already authorized this shift/);
  assert.equal(calls.filter(x=>x.method==='POST').length,1);
 });

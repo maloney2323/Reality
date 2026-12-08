@@ -2620,7 +2620,10 @@ const workCategories=[
  ['operations','Operations & workflow','Business processes'],['research','Research & opportunities','Work to evaluate'],
  ['automation','Automation & time returned','Repeatable work']
 ];
-let wcWork=[],wcCurrent='all',wcMode='tasks',wcPicked=new Set(),wcStatuses=new Map(),wcEpoch=0;
+const wcGroupedPage=/^\/work\/?$/.test(window.location.pathname);
+const wcPageSize=8;
+let wcVisibleLimit=wcPageSize;
+let wcWork=[],wcCurrent=wcGroupedPage?null:'all',wcMode='tasks',wcPicked=new Set(),wcStatuses=new Map(),wcEpoch=0;
 let wcUpgradeReviews=[]; // Owner-authenticated unfinished jobs, not discovered new defects.
 let wcMarketReviewFindings=[]; // Research is distinct from verified gaps.
 let wcGapFeed=[],wcGapHistory=[],wcGapFeedReady=false,wcGapFeedSerial=0;
@@ -5669,7 +5672,7 @@ function wcRender(){
   'Weaknesses Reality discovered, capabilities it could improve, and verified results. An issue or code change is not automatically proof of a weakness. Value and time saved remain unmeasured until evidence confirms them.':
   'Review scores are evidence-based triage, not measured business impact. Historical commits do not prove outstanding defects.';
  $('wcDiscovered').textContent=String(wcWork.length);
- $('wcCategories').innerHTML=workCategories.map(([id,label,desc])=>{
+ $('wcCategories').innerHTML=workCategories.filter(([id])=>!wcGroupedPage||id!=='all').map(([id,label,desc])=>{
   const n=id==='all'?wcWork.length:wcWork.filter(w=>wcClass(w)===id).length;
   const unavailable=wcNeedsSource(id)&&wcCoverage[wcNeedsSource(id)]==='not_connected';
   return '<button class="wc-category" type="button" data-wc-cat="'+id+
@@ -5684,8 +5687,27 @@ function wcRender(){
   '<button type="button" class="wc-category" data-archive-open="1"><strong>Past Jobs &amp; Receipts</strong><span class="wc-num">View</span>'+
   '<small>Completed jobs · Receipts · Historical records</small></button>';
  $('wcCategories').querySelectorAll('[data-wc-cat]').forEach(b=>b.onclick=()=>{
-  wcCurrent=b.dataset.wcCat;wcRender()
+  wcCurrent=wcGroupedPage&&wcCurrent===b.dataset.wcCat?null:b.dataset.wcCat;
+  wcVisibleLimit=wcPageSize;
+  const selected=b.dataset.wcCat;
+  wcRender();
+  if(wcGroupedPage){
+   if(wcCurrent){
+    const heading=$('wcSelectedTitle');
+    heading.tabIndex=-1;heading.focus({preventScroll:true});heading.scrollIntoView({block:'nearest'});
+   }else $('wcCategories').querySelector('[data-wc-cat="'+selected+'"]')?.focus({preventScroll:true});
+  }
  });
+ const sortLabel=$('wcSort').closest('label');
+ if(wcGroupedPage&&sortLabel)sortLabel.hidden=wcCurrent===null;
+ if(wcGroupedPage&&wcCurrent===null){
+  $('wcSelectedTitle').textContent='Choose a category';
+  $('wcSelectedCount').textContent='';
+  if(valueNote)valueNote.textContent='';
+  $('wcTaskList').textContent='Open a category to see what Reality found.';
+  wcPaintSummary();
+  return;
+ }
  const category=workCategories.find(x=>x[0]===wcCurrent);
  const shown=(wcCurrent==='all'?wcWork:wcWork.filter(w=>wcClass(w)===wcCurrent)).slice().sort((a,b)=>{
  const av=a.value_assessment||{},bv=b.value_assessment||{};
@@ -5728,7 +5750,7 @@ function wcRender(){
  $('wcTaskList').innerHTML=
   (wcCurrent==='upgrades'?wcGapEvidenceCards():'')+
   marketBrief+(wcCurrent==='upgrades'?wcUpgradeReviewHTML():'')+
-  (shown.length?shown.map((w,i)=>{
+  (shown.length?(wcGroupedPage?shown.slice(0,wcVisibleLimit):shown).map((w,i)=>{
   const time=wcTime(w),status=wcStatuses.get(wcKey(w));
   const assessment=w.value_assessment||{};
   const priority=String(assessment.triage_band||'NOT_ASSESSED').replace(/_/g,' ');
@@ -5791,6 +5813,20 @@ function wcRender(){
   if(c.checked)wcPicked.add(wcKey(w));else wcPicked.delete(wcKey(w));
   wcRender();
  });
+ if(wcGroupedPage&&shown.length>wcVisibleLimit){
+  const more=document.createElement('button');
+  more.type='button';more.className='simple-secondary';
+  more.textContent='Show '+Math.min(wcPageSize,shown.length-wcVisibleLimit)+' more in this category';
+  more.onclick=()=>{
+   const next=wcVisibleLimit;
+   wcVisibleLimit+=wcPageSize;
+   wcRender();
+   const firstNew=$('wcTaskList').querySelector('[data-wc-task="'+next+'"]');
+   if(firstNew)firstNew.focus();
+   else $('wcTaskList').querySelector('button:last-child')?.focus();
+  };
+  $('wcTaskList').append(more);
+ }
  $('wcTaskList').querySelectorAll('[data-wc-start]').forEach(b=>b.onclick=()=>{
   void wcAuthorizeAndStart(b.dataset.wcStart);
  });
@@ -7315,8 +7351,10 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
  el('privateReportGoal').onclick=()=>changeActiveGoal('REPORT_COMPLETE','privateReportGoal');
 
  async function loadSaved(){
-  const r=await fetch('/api/reality/personal-chat?conversation_id='+encodeURIComponent(conversationId()),{cache:'no-store',signal:AbortSignal.timeout(12000)});
+  const requestedConversation=conversationId();
+  const r=await fetch('/api/reality/personal-chat?conversation_id='+encodeURIComponent(requestedConversation),{cache:'no-store',signal:AbortSignal.timeout(12000)});
   const data=await r.json();if(!r.ok)throw Error(data.error||'Could not read saved conversation.');
+  if(requestedConversation!==conversationId()||data.conversation_id!==requestedConversation)return;
   const thread=el('privateTranscript');
   const atBottom=thread.scrollHeight-thread.scrollTop-thread.clientHeight<=90;
   const previousTop=thread.scrollTop,previousHeight=thread.scrollHeight;
@@ -7748,67 +7786,39 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
     heading.className='label';
     heading.textContent='Reply unavailable · message saved';
     const explanation=document.createElement('div');
-    const savedAt=Date.parse(missing.saved_at||'');
-    const older=Number.isFinite(savedAt)&&Date.now()-savedAt>120000;
-    explanation.textContent=older?
-     'Your message was saved, but Reality did not publish a verified reply. The exact server failure was not durably recorded. Its separate governed work intake and worker status are shown above when independently available. Do not resend the same saved instruction.':
-     'Your message was saved. A Chat reply has not been verified. The governed work intake has a separate receipt when the existing worker accepts it.';
+    explanation.textContent='Your message is saved, but an answer is not available. Reality will not restart the response automatically.';
     const retry=document.createElement('button');
     retry.type='button';
-    retry.textContent='Retry saved reply';
+    retry.textContent='Check for saved answer';
     retry.dataset.recoverRequestId=message.request_id;
     retry.onclick=async()=>{
      retry.disabled=true;
-     explanation.textContent='Retrying the exact saved request ID; no additional user message or job authorization…';
+     explanation.textContent='Checking saved conversation…';
      try{
-      notice.querySelector('.reality-chat-transient-answer')?.remove();
-      const recovered=await fetch('/api/reality/personal-chat',{
-       method:'POST',credentials:'same-origin',cache:'no-store',
-       signal:AbortSignal.timeout(95000),
-       headers:{'content-type':'application/json'},
-       body:JSON.stringify({conversation_id:data.conversation_id,
-        request_id:message.request_id,message:message.text})
-      });
+      const recovered=await fetch('/api/reality/personal-chat?conversation_id='+
+       encodeURIComponent(data.conversation_id)+'&reply_readback=1&request_id='+
+       encodeURIComponent(message.request_id),{
+       method:'GET',credentials:'same-origin',cache:'no-store',
+       signal:AbortSignal.timeout(8500)});
       const outcome=await recovered.json().catch(()=>null);
-      // A signed-in, source-backed temporary answer can be shown even when
-      // the exact goal-CAS publication provider is down. Never display it as
-      // a saved reply or an approval; keep the same recovery control active.
-      if(recovered.ok&&outcome?.ok===true&&
-         outcome.transient_answer_only===true&&
-         outcome.original_request_id===message.request_id&&
-         outcome.read_only_conversation===true&&
-         outcome.continuity?.current_answer_persisted===false&&
-         outcome.reliability?.transient_answer_not_a_receipt===true&&
-         outcome.execution?.external_actions_authorized===false&&
-         outcome.execution?.installation_authorized===false&&
-         typeof outcome.answer==='string'&&outcome.answer.trim()){
-       explanation.textContent='Reality answered temporarily. The reply was NOT saved or independently verified against the current goal epoch. No work was authorized. Retry this same saved reply when the provider recovers.';
-       const temporary=document.createElement('div');
-       temporary.className='reality-chat-transient-answer';
-       temporary.textContent='REALITY · TEMPORARY ANSWER · NOT SAVED: '+outcome.answer;
-       notice.insertBefore(temporary,retry);
-       retry.disabled=false;
-       return;
+      const exact=recovered.ok&&outcome?.ok===true&&
+       outcome.conversation_id===data.conversation_id&&
+       outcome.request_id===message.request_id&&Array.isArray(outcome.messages)?
+       outcome.messages.filter(x=>x.request_id===message.request_id):[];
+      const source=exact.find(x=>x.role==='user'&&x.source_ref===message.source_ref&&x.text===message.text);
+      const answer=exact.find(x=>x.role==='assistant'&&
+       typeof x.text==='string'&&x.text.trim()&&
+       /^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(x.source_ref||''));
+      if(source&&answer){
+       status('Saved answer retrieved.');
+       await loadSaved();
+      }else{
+       explanation.textContent=source?'No saved answer is available. Your message remains saved.':
+        'Saved conversation could not be checked. Your message has not been resubmitted.';
       }
-      if(!recovered.ok||outcome?.ok!==true||
-         outcome.continuity?.current_answer_persisted!==true){
-       const code=String(outcome?.error||'CHAT_RESPONSE_UNAVAILABLE');
-       const stage=String(outcome?.stage||'UNKNOWN');
-       explanation.textContent=code==='CHAT_MODEL_RATE_LIMITED'||code==='CHAT_MODEL_INSUFFICIENT_QUOTA'?
-        'Reality could not reach its AI provider. Check API credits or limits, then retry this saved reply.':
-        'Reality could not finish its reply. Your message is saved; retry it without sending another message.';
-       explanation.title=stage.slice(0,80)+' · '+code.slice(0,110);
-       retry.textContent='Retry saved reply';
-       retry.disabled=false;
-       return;
-      }
-      status('Reality saved a verified answer against the original request.');
-      await loadSaved();
-     }catch(e){
-      explanation.textContent='Saved reply recovery did not finish. Your original instruction is preserved. '+
-       String(e?.name==='TimeoutError'?'Response timed out':e?.message||'NETWORK_UNAVAILABLE').slice(0,120);
-      retry.disabled=false;
-     }
+     }catch{
+      explanation.textContent='Saved answer lookup is unavailable. Your message has not been resubmitted.';
+     }finally{retry.disabled=false;}
     };
     notice.append(heading,explanation,retry);
     thread.append(notice);
@@ -7824,7 +7834,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
   thread.scrollTop=atBottom?thread.scrollHeight:
    Math.max(0,previousTop+(thread.scrollHeight-previousHeight));
   // Only authentic saved-history metadata may nominate the latest unanswered
-  // turn for an idempotent, bounded, single-attempt reply recovery.
+  // turn for a read-only saved-answer lookup; never restart cognition.
   window.dispatchEvent(new CustomEvent('reality:saved-chat-readback',{
    detail:{conversation_id:data.conversation_id,
     messages:(data.messages||[]).map(x=>({role:x.role,
@@ -8001,8 +8011,46 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
  el('privateNew').onclick=async()=>{
   if(!confirm('Start a new conversation? The previous one remains saved under its earlier conversation ID.'))return;
   localStorage.setItem('reality.private.chat.conversation.v1',crypto.randomUUID());
+  window.realitySavedUnansweredTurns=[];
+  window.realityJustSavedWorkRequest=null;
   el('privateTranscript').replaceChildren();await loadConversations();void wcLoadCompletionReports();status('New conversation ready.');
  };
+ // Receive real server activity on the same response, never an additional POST.
+ async function readRealityChatResponse(response,conversationId,requestId){
+  if(!String(response.headers.get('content-type')||'').includes('application/x-ndjson'))
+   return response.json().catch(()=>null);
+  if(!response.body)throw Error('CHAT_RESPONSE_STREAM_UNAVAILABLE');
+  const reader=response.body.getReader(),decoder=new TextDecoder();
+  let buffer='',total=0,result=null;
+  function readLine(line){
+   if(!line.trim())return;
+   let event;try{event=JSON.parse(line)}catch{throw Error('CHAT_RESPONSE_STREAM_INVALID')}
+   if(event?.conversation_id!==conversationId||event?.request_id!==requestId||result)
+    throw Error('CHAT_RESPONSE_STREAM_SCOPE_INVALID');
+   if(event.type==='activity'){
+    window.dispatchEvent(new CustomEvent('reality:chat-activity',{detail:event}));
+   }else if(event.type==='result'&&event.body&&typeof event.body.ok==='boolean'){
+    result=event.body;
+   }else throw Error('CHAT_RESPONSE_STREAM_INVALID');
+  }
+  try{
+   while(true){
+    const {done,value}=await reader.read();
+    if(done)break;
+    total+=value.byteLength;
+    if(total>2*1024*1024)throw Error('CHAT_RESPONSE_STREAM_OVERSIZED');
+    buffer+=decoder.decode(value,{stream:true});
+    let next;
+    while((next=buffer.indexOf('\n'))>=0){
+     readLine(buffer.slice(0,next));buffer=buffer.slice(next+1);
+    }
+   }
+   buffer+=decoder.decode();
+   if(buffer.trim())readLine(buffer);
+   if(!result)throw Error('CHAT_RESPONSE_STREAM_INTERRUPTED');
+   return result;
+  }finally{reader.releaseLock()}
+ }
  let privateChatSending=false;
  el('privateSend').onclick=async()=>{
   // A disabled control is not enough to prevent a second Enter/click event
@@ -8015,7 +8063,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
   if(outstanding){
    el('privatePrompt').value='';
    el('privatePrompt').dispatchEvent(new Event('input',{bubbles:true}));
-   status('This exact instruction is already saved in Reality. Use Retry this saved reply underneath the original message; no duplicate was submitted.');
+   status('This exact instruction is already saved in Reality. Check for a saved answer underneath the original message; no duplicate was submitted.');
    return;
   }
   privateChatSending=true;
@@ -8128,10 +8176,10 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
    status('Your message is saved in Reality. Preparing the conversation answer.');
    const r=await fetch('/api/reality/personal-chat',{method:'POST',
     credentials:'same-origin',signal:AbortSignal.timeout(95000),
-    headers:{'content-type':'application/json'},
+    headers:{'content-type':'application/json',accept:goalCommand?'application/json':'application/x-ndjson'},
     body:JSON.stringify({conversation_id:sentConversation,request_id:sentRequest,
       message:value,...(goalCommand?{goal_command:goalCommand}:{})})});
-   const data=await r.json().catch(()=>null);
+   const data=await readRealityChatResponse(r,sentConversation,sentRequest);
    if(typeof data?.stage==='string'&&/^[A-Z][A-Z0-9_]{3,80}$/.test(data.stage))
     responseFailureStage=data.stage;
    if(!r.ok||data?.ok!==true){
@@ -8169,7 +8217,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
     // Do not reload history here: the temporary answer is intentionally not
     // persisted, and a reload would silently erase it. The original user turn
     // remains saved and is eligible for the existing exact-ID recovery control.
-    status('Reality answered, but its goal-state provider could not verify a saved reply. This is temporary advice, not an approval or work receipt. Use Retry this saved reply under the original message after recovery.');
+    status('Reality answered, but its goal-state provider could not verify a saved reply. This is temporary advice, not an approval or work receipt. Check for an existing saved answer under the original message.');
     return;
    }
    void Promise.allSettled([loadSaved(),loadConversations()]).then(results=>{
@@ -8345,9 +8393,14 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
     detail:{request_id:sentRequest,code:safeCode,
      ...(responseFailureStage?{stage:responseFailureStage}:{})}
    }));
-   status((savedUser||intakeVerified)?
-    'Your message is saved in Reality. Its reply was not verified ('+safeCode+'). Retry that saved reply; do not send a new request or assume execution.':
-    'Reality could not verify this Chat turn ('+safeCode+'). Your draft is preserved. Check saved history before sending again.');
+   const providerFailure=['CHAT_MODEL_RATE_LIMITED','CHAT_MODEL_INSUFFICIENT_QUOTA',
+    'CHAT_MODEL_AUTHENTICATION_FAILED','CHAT_MODEL_PROVIDER_UNAVAILABLE'].includes(safeCode);
+   const reason=providerFailure?'Reality could not reach its AI provider ('+safeCode+'). ':
+    safeCode==='CHAT_MODEL_REQUEST_TIMEOUT'?'Reality could not finish its response before the model deadline. ':
+    'Reality could not finish this Chat response ('+safeCode+'). ';
+   status(reason+((savedUser||intakeVerified)?
+    'Your message is saved. Check for an existing answer; no response retry is triggered.':
+    'Your draft is preserved. Check saved history before sending again.'));
   }finally{
    privateChatSending=false;
    el('privateSend').disabled=false;
@@ -8404,8 +8457,8 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
   <script defer src="/reality-chat-final-loop-parent-delivery-v1.js"></script>
   <script defer src="/reality-chat-handoff-health-v1.js"></script>
 <script defer src="/reality-chat-installation-status-v1.js"></script>
- <script defer src="/reality-chat-first-contact-v1.js"></script>
- <script defer src="/reality-chat-proactive-operational-v1.js"></script>
+ <!-- New conversations remain empty until the owner sends a message. -->
+ <!-- Operational updates are surfaced through existing notifications/work/approval readbacks, not injected as Chat turns. -->
 <script defer src="/reality-chat-operational-incident-briefing-v1.js"></script>
 <script defer src="/reality-chat-direct-work-handoff-v1.js"></script>
 <script defer src="/reality-chat-existing-shift-status-v1.js"></script>
@@ -8415,7 +8468,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
 <script defer src="/reality-chat-conversation-export-v1.js"></script>
 <script defer src="/reality-chat-verified-cycle-v2.js"></script>
 <script defer src="/reality-chat-request-status-v1.js"></script>
-<script type="module" src="/reality-chat-recover-unanswered-v1.js"></script>
+
 <script defer src="/reality-riley-source-work-v1.js"></script>
 <script defer src="/one-button-full-loop-v1.js"></script>
 <script defer src="/reality-full-loop-chat-diagnostic-v1.js"></script>

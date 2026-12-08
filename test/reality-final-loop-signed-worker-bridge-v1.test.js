@@ -681,6 +681,8 @@ test('signed worker connects the same Continuity/verifier BEFORE its first opera
  assert.match(exact,/const outcome=await handler\(\)/);
  assert.ok(exact.indexOf('const witness=await shiftRpc')<exact.indexOf('const outcome=await handler()'));
  assert.ok(exact.indexOf('const outcome=await handler()')<exact.indexOf('const pulse=await shiftRpc'));
+ assert.ok(exact.indexOf('Universe.hasVerifiedEvidenceCapabilityOutcome(mode.key,outcome.safeResult)')>exact.indexOf('const outcome=await handler()'));
+ assert.ok(exact.indexOf('Universe.hasVerifiedEvidenceCapabilityOutcome(mode.key,outcome.safeResult)')<exact.indexOf('const pulse=await shiftRpc'));
  for(const name of ['reality_record_signed_worker_release_wake_v1','reality_record_employee_shift_worker_pulse_v1','reality_record_signed_worker_actual_run_v1','reality_release_governed_shift_worker_run_v1'])
   assert.equal(exact.split(name).length-1,1);
  assert.ok(exact.indexOf('reality_release_governed_shift_worker_run_v1')<exact.indexOf('return res.status(200).json'));
@@ -810,8 +812,9 @@ test('signed checkpoint acknowledges only independently rebounded event subscrip
 test('effect-capable Final Loop cannot bypass shared Continuity or reuse stale ingress between executors',()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  assert.match(worker,/if\(finalLoopEffectsRequested&&!strictContinuityCycle\)\s*throw Error\('FINAL_LOOP_EFFECTS_REQUIRE_SHARED_CONTINUITY_FENCE'\)/);
- const helper=worker.slice(worker.indexOf('const requireFreshFinalLoopContinuity=async()=>'),worker.indexOf('// Existing signed worker performs ONLY independent readback before choosing'));
- assert.match(helper,/reality_read_current_shift_execution_graph_v1/);
+ const helper=worker.slice(worker.indexOf('const requireFreshFinalLoopContinuity=async(scopedGraph=null)=>'),worker.indexOf('// Existing signed worker performs ONLY independent readback before choosing'));
+ assert.match(helper,/scopedGraph\?\?await shiftRpc\(db,'reality_read_current_shift_execution_graph_v1'/);
+ assert.match(helper,/expectedShiftId:wakeReceipt\.shift_id/);
  assert.match(helper,/await inspectFinalLoopOnExistingSignedWorker/);
  assert.match(helper,/guard\.continuity_root_id!==prior\?\.continuity_root_id/);
  assert.match(helper,/fresh\.revision<prior\.revision/);
@@ -892,4 +895,81 @@ test('signed event selects one installed evidence-only capability, not a fixed w
  ])assert.throws(()=>selectClaimedEvidenceCapability({...args,receipt:changed}),/NOT_DURABLY_CLAIMED/);
  assert.throws(()=>selectClaimedEvidenceCapability({...args,receipt:{...receipt,
   terminal_technical_evidence_only:true,independent_review_only:true}}),/CONFLICTING_EVIDENCE_LANES/);
+});
+
+
+test('signed Final Loop bridge does not discard the qualification and unresolved-state evidence',()=>{
+ const source=readFileSync(new URL('../src/reality-final-loop-signed-worker-bridge-v1.js',import.meta.url),'utf8');
+ assert.match(source,/qualification_verdict:d.qualification_verdict/);
+ assert.match(source,/settlement_disposition:d.settlement_disposition/);
+ assert.match(source,/reexecution_grant_required:true,verified_learning_eligible:false/);
+ assert.match(source,/execution_authorized_by_engine:false,retry_external_effects_authorized:false/);
+});
+
+test('qualified handoff consumes the same original goal and excludes independently returned terminal work without altering authority',async()=>{
+ const {reconcileGuardedQualificationHandoffs}=await import('../src/reality-final-loop-signed-worker-bridge-v1.js');
+ const root='11111111-1111-4111-8111-111111111111';
+ const event='22222222-2222-4222-8222-222222222222';
+ const goalEvent='33333333-3333-4333-8333-333333333333';
+ const second='work:'+'e'.repeat(32);
+ const secondSource='https://github.com/maloney2323/Reality/pull/308';
+ const anchor={event_id:event,content_sha256:sha('a'),lineage_sha256:sha('b'),
+  assertion_time:'2026-12-01T12:00:00Z',source_proof_sha256:sha('c'),
+  goal_event_id:goalEvent,acceptance_contract_sha256:sha('d')};
+ const h={source_ref:source,original_work_id:work,continuity_identity_verified:true,qualifier_digest_verified:true,
+  source_proof_sha256:sha('c'),original_signal_anchor:anchor,independent_original_outcome_verified:false,universe_return_verified:false,execution_authorized:false};
+ const settled={...h,source_ref:secondSource,original_work_id:second,independent_original_outcome_verified:true,universe_return_verified:true};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
+  continuity_root_id:root,continuity_head_sha256:sha('1'),revision:2,read_only:true,execution_authorized:false,transition_committed:false,
+  shift_signal_anchor:{event_id:'44444444-4444-4444-8444-444444444444',worldline_id:root,content_sha256:sha('e'),lineage_sha256:sha('f')},
+  handoffs:[h,settled]};
+ const pending=[{source_ref:source,original_work_id:work,execution_authorized:false},{source_ref:secondSource,original_work_id:second,execution_authorized:false}];
+ const args={handoffs:pending,guard,ownerId:owner,shiftId:shift,rootId:root,head:sha('1'),revision:2};
+ const r=reconcileGuardedQualificationHandoffs(args);
+ assert.equal(r.handoffs.length,1);
+ assert.equal(r.handoffs[0].original_goal_contract_reference.goal_event_id,goalEvent);
+ assert.equal(r.handoffs[0].goal_alignment_independently_verified,false);
+ assert.deepEqual(r.settled_original_keys,[secondSource+'|'+second]);
+ assert.equal(r.execution_authorized,false);
+ assert.equal(pending.length,2);
+ assert.equal(reconcileGuardedQualificationHandoffs({...args,revision:3}),null);
+ assert.equal(reconcileGuardedQualificationHandoffs({...args,guard:{...guard,handoffs:[h]}}),null);
+ const missing=reconcileGuardedQualificationHandoffs({...args,guard:{...guard,handoffs:[{...h,original_signal_anchor:null},settled]}});
+ assert.equal(missing.handoffs[0].goal_lineage_status,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(missing.handoffs[0].execution_authorized,false);
+});
+
+test('signed release wake binds the live lease generation under lock before publishing',()=>{
+ const sql=readFileSync(new URL('../sql/reality-final-loop-provider-worker-lease-binding-v1.sql',import.meta.url),'utf8');
+ const lock=sql.indexOf('FOR UPDATE OF l,run;');
+ const recheck=sql.indexOf('IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l',lock);
+ const publication=sql.indexOf('INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1',recheck);
+ assert.ok(lock>=0&&recheck>lock&&publication>recheck);
+ const fence=sql.slice(recheck,publication);
+ assert.match(fence,/l.claim_id=p_wake_claim_id/);
+ assert.match(fence,/l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp\(\)/);
+ assert.match(fence,/run.status='STARTED' AND run.finished_at IS NULL/);
+ assert.match(fence,/SIGNED_RELEASE_WAKE_CANONICAL_CLAIM_OR_LEASE_UNVERIFIED/);
+ assert.match(sql,/ON CONFLICT \(worker_run_id\) DO NOTHING/);
+});
+
+test('registered evidence modes cannot mark a missing outcome as a successful wake',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const verified=[
+  ['QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC','DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN'],
+  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED'],
+  ['RETURN_VERIFIED_INVOCATION_OBSERVATIONS_NO_REPLAY','LEDGER_RETURN_INDEPENDENTLY_OBSERVED_ORIGINAL_OPEN'],
+  ['READ_DISTINCT_TERMINAL_TECHNICAL_EVIDENCE_NO_REPLAY','TERMINAL_TECHNICAL_EVIDENCE_RETURNED_ORIGINAL_OPEN'],
+  ['INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY','INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN'],
+  ['INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY','SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK']];
+ for(const [key,status] of verified){
+  assert.equal(Universe.hasVerifiedEvidenceCapabilityOutcome(key,status),true);
+  for(const missing of [null,undefined,'WAKE_COMPLETED','OUTCOME_UNKNOWN','LEDGER_RETURN_UNVERIFIED_NO_REPLAY','INDEPENDENT_INVESTIGATION_REVIEW_UNVERIFIED','TERMINAL_TECHNICAL_EVIDENCE_UNVERIFIED','SUSPENSION_INVESTIGATION_OUTCOME_UNVERIFIED'])
+   assert.equal(Universe.hasVerifiedEvidenceCapabilityOutcome(key,missing),false);
+  for(const [other,otherStatus] of verified)if(other!==key)
+   assert.equal(Universe.hasVerifiedEvidenceCapabilityOutcome(key,otherStatus),false);
+ }
+ assert.equal(Universe.hasVerifiedEvidenceCapabilityOutcome('unknown',verified[0][1]),false);
+ for(const status of ['SIGNED_PROVIDER_REVIEW_EVIDENCE_ARCHIVED_ORIGINAL_OPEN','PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED','PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED','PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK'])
+  assert.equal(Universe.hasVerifiedEvidenceCapabilityOutcome('INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',status),true);
 });

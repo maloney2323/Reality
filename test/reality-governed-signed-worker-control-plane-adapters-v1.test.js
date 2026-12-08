@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createTrustedSignedWorkerReleaseControlPlaneAdapters as create,releaseFailureReceipt,requestReleaseProviderJson,verifiedVercelDeploymentReadiness,decideProviderRecoveryContinuation}
@@ -30,15 +31,17 @@ const schedule={status:'GOVERNED_RELEASE_CRON_SCHEDULE_READ_ONLY',
  method:'POST',endpoint_path:'/api/reality/governed-employee-shift-worker',
  schedule:'*/5 * * * *',credential_values_exposed:false};
 function fixture({config={},cron=schedule,wrongProject=false,
- wrongSha=false,failWrite=false}={}){
+ wrongSha=false,failWrite=false,approvalRead=null,transportAuth=null}={}){
  const calls=[];
  const fetchImpl=async(address,options)=>{
   const url=String(address),method=options.method;
   calls.push({url,method,body:options.body});
+  if(url.includes('/rest/v1/rpc/reality_authenticate_benchmark_release_transport_v1'))
+   return {ok:true,json:async()=>transportAuth};
   if(url.includes('/rest/v1/rpc/reality_read_governed_worker_release_schedule_v1'))
    return {ok:true,json:async()=>cron};
   if(url.includes('/rest/v1/rpc/reality_read_governed_signed_worker_release_approval_v1'))
-   return {ok:true,json:async()=>({status:'EXACT_PREVIEW_RELEASE_OWNER_APPROVED'})};
+   return {ok:true,json:async()=>approvalRead??({status:'EXACT_PREVIEW_RELEASE_OWNER_APPROVED'})};
   if(url.includes('/rest/v1/rpc/reality_prepare_governed_signed_worker_release_v1')){
    const p=JSON.parse(options.body);
    return {ok:true,json:async()=>({status:'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',
@@ -124,6 +127,41 @@ test('approved provider assignment checks deployment SHA before exactly one POST
  await assert.rejects(()=>broken.adapter.assignAlias(args),
   /RELEASE_PROVIDER_PINNED_DEPLOYMENT_DRIFT/);
  assert.equal(broken.calls.filter(x=>x.url.includes('/v2/deployments/')).length,0);
+});
+test('canonical provider write independently rechecks exact current activation claim before POST',async()=>{
+ const args={alias,release_sha:sha,release_ref:branch,
+  owner_id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+  shift_id:'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb',
+  capability_key:'PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET',
+  claim_id:'cccccccc-cccc-4ccc-cccc-cccccccccccc'};
+ const now=Date.now(),iso=n=>new Date(n).toISOString();
+ const approval={status:'EXACT_PREVIEW_RELEASE_OWNER_APPROVED',
+  decision_state:'CLAIMED_ONCE',activation_claim_current:true,
+  claim_id:args.claim_id,owner_id:args.owner_id,shift_id:args.shift_id,
+  release_sha:sha,release_ref:branch,capability_key:args.capability_key,
+  scheduled_alias:alias,receipt_sha256:'sha256:'+'c'.repeat(64),
+  approved_at:iso(now-2000),claimed_at:iso(now-1000),activation_expires_at:iso(now+120000),
+  target_environment:'CANONICAL_BENCHMARK_PREVIEW',production_change_permitted:false,
+  runtime_scope:{target_deployment_id:deploymentId,runtime_database_project_ref:project}};
+ const config={REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'};
+ const good=fixture({config,approvalRead:approval});
+ assert.equal((await good.adapter.assignAlias(args)).claim_id,args.claim_id);
+ const reads=good.calls.findIndex(c=>c.url.includes('reality_read_governed_signed_worker_release_approval_v1'));
+ const write=good.calls.findIndex(c=>c.url.includes('/v2/deployments/'));
+ assert.ok(reads>=0&&write>reads);
+ for(const patch of [
+  {activation_claim_current:false},{activation_claim_current:undefined},
+  {decision_state:'APPROVED_ONCE'},{claim_id:'dddddddd-dddd-4ddd-dddd-dddddddddddd'},
+  {activation_expires_at:iso(now-1)},{activation_expires_at:'invalid'},
+  {claimed_at:iso(now-61000),approved_at:iso(now-62000)},
+  {claimed_at:iso(now+30000)},{production_change_permitted:true},
+  {owner_id:'dddddddd-dddd-4ddd-dddd-dddddddddddd'},
+  {runtime_scope:{...approval.runtime_scope,target_deployment_id:oldDeployment}}
+ ]){
+  const f=fixture({config,approvalRead:{...approval,...patch}});
+  await assert.rejects(()=>f.adapter.assignAlias(args),/RELEASE_PROVIDER_CURRENT_ACTIVATION_CLAIM_REQUIRED_NO_WRITE/);
+  assert.equal(f.calls.filter(c=>c.url.includes('/v2/deployments/')).length,0);
+ }
 });
 test('ambiguous provider result is never automatically retried',async()=>{
  const f=fixture({failWrite:true});
@@ -245,6 +283,89 @@ test('read-only direction inspection works before target release or switch permi
  const drift=await observed.readDirection({ownerId:owner,shiftId:shift});
  assert.equal(drift.status,'GOVERNED_RELEASE_CONTINUITY_SCOPE_NOT_VERIFIED');
  assert.equal(drift.release_activated,false);
+ // Diagnostic work is permitted to investigate missing execution evidence.
+ // A transient read failure is rechecked once; no full guard fallback,
+ // mutation, or suppression of the exact provider failure is allowed.
+ const diagnosticScope={...scope,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'};
+ const diagnostic={status:'EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',
+  owner_id:owner,shift_id:shift,plan_fingerprint:raw.plan_fingerprint,
+  continuity_root_id:shift,continuity_head_sha256:proof.continuity_head_sha256,continuity_revision:3,
+  diagnostic_incident_id:owner,diagnostic_evidence_sha256:hash('a'),qualifier_receipt_sha256:hash('9'),
+  original_work_id:job.original_work_id,source_ref:job.source_ref,diagnostic_only:true,read_only:true,
+  execution_authorized:false,replay_authorized:false,installation_authorized:false,original_job_completed:false,
+  production_changed:false,signal_integrity_state:'INDETERMINATE_MISSING_EVIDENCE'};
+ // Prefer the exact saved failure when the combined benchmark contract is
+ // present. Absence and an old schema preserve existing diagnostic scope.
+ const saved={...diagnostic,status:'CURRENT_SAVED_BUILDER_TRIAGE_RELEASE_EVIDENCE_VERIFIED',
+  builder_failure_triage_v1:true,saved_builder_failure_read_only_verified:true,
+  builder_failure_incident_id:owner,builder_failure_receipt_sha256:hash('c'),builder_failure_authority_sha256:hash('d')};
+ for(const sample of ['saved','none','old_database','denied','stale']){
+  let previousPathReads=0;
+  const candidate=create({env:{...diagnosticScope,VERCEL_ENV:'preview',
+   REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+   REALITY_RELEASE_GITHUB_CI_READ_MODE:'EXISTING_GOVERNED_BROKER'},db,inspectionOnly:true,fetchImpl:async(address,options)=>{
+   const route=String(address);
+   if(route.endsWith('/reality_read_current_shift_execution_graph_v1'))return {ok:true,json:async()=>raw};
+   if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>proof};
+   if(route.endsWith('/reality_read_current_saved_builder_triage_release_evidence_v1')){
+    if(sample==='old_database'||sample==='denied')return {ok:false,status:sample==='denied'?403:404};
+    return {ok:true,json:async()=>sample==='none'?{status:'NO_CURRENT_SAVED_BUILDER_TRIAGE_FAILURE',owner_id:owner,shift_id:shift,read_only:true,execution_authorized:false}:sample==='stale'?{...saved,continuity_revision:4}:saved};
+   }
+   if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1')){
+    previousPathReads++;return {ok:true,json:async()=>diagnostic};
+   }
+   return f.fetchImpl(address,options);
+  }});
+  const observed=await candidate.readDirection({ownerId:owner,shiftId:shift});
+  assert.equal(observed.release_activated,false);
+  if(sample==='saved'){
+   assert.equal(observed.builder_failure_triage_v1,true);
+   assert.equal(observed.builder_failure_receipt_sha256,saved.builder_failure_receipt_sha256);
+   assert.equal(previousPathReads,0);
+  }else if(sample==='stale'||sample==='denied'){
+   assert.equal(observed.status,sample==='stale'?'GOVERNED_RELEASE_SAVED_FAILURE_SCOPE_UNVERIFIED':'GOVERNED_RELEASE_SAVED_FAILURE_READ_UNAVAILABLE');
+   assert.equal(previousPathReads,0);
+  }else{
+   assert.equal(observed.diagnostic_only,true);
+   assert.equal(observed.builder_failure_triage_v1,undefined);
+   assert.equal(previousPathReads,1);
+  }
+ }
+ for(const mode of ['transient','persistent','denied','mismatch']){
+  let diagnosticReads=0;const routes=[];
+  const adapter=create({env:diagnosticScope,db,inspectionOnly:true,fetchImpl:async(address,options)=>{
+   const route=String(address);routes.push(route);
+   if(route.endsWith('/reality_read_current_shift_execution_graph_v1'))return {ok:true,json:async()=>raw};
+   if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>proof};
+   if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1')){
+    diagnosticReads++;
+    if(mode==='denied')return {ok:false,status:403};
+    if(mode==='persistent'||(mode==='transient'&&diagnosticReads===1))throw Object.assign(Error('read timeout'),{name:'TimeoutError'});
+    return {ok:true,json:async()=>mode==='mismatch'?{...diagnostic,continuity_revision:4}:diagnostic};
+   }
+   if(route.endsWith('/reality_read_final_loop_shared_continuity_guard_v1'))throw Error('DIAGNOSTIC_MUST_NOT_FALL_BACK_TO_EXECUTION_GUARD');
+   return f.fetchImpl(address,options);
+  }});
+  if(mode==='transient'){
+   const recovered=await adapter.readDirection({ownerId:owner,shiftId:shift});
+   assert.equal(recovered.status,'GOVERNED_RELEASE_TARGET_QUALIFICATION_REQUIRED');
+   assert.equal(recovered.diagnostic_only,true);
+   assert.equal(adapter.readLastProviderFailure(),null);
+  }else if(mode==='mismatch'){
+   assert.equal((await adapter.readDirection({ownerId:owner,shiftId:shift})).status,'GOVERNED_RELEASE_DIAGNOSTIC_SCOPE_NOT_VERIFIED');
+  }else{
+   await assert.rejects(()=>adapter.readDirection({ownerId:owner,shiftId:shift}),error=>{
+    const receipt=releaseFailureReceipt(error);
+    assert.equal(receipt.operation,'reality_read_qualifier_architecture_diagnostic_v1');
+    assert.equal(receipt.classification,mode==='denied'?'ACCESS_DENIED':'TIMEOUT');
+    assert.equal(receipt.effect_reconciliation_required,false);
+    return true;
+   });
+  }
+  assert.equal(diagnosticReads,['transient','persistent'].includes(mode)?2:1);
+  assert.ok(!routes.some(x=>x.endsWith('/reality_read_final_loop_shared_continuity_guard_v1')));
+  assert.ok(!routes.some(x=>/rpc\/reality_(prepare|claim|record|authenticate)/.test(x)));
+ }
 });
 
 test('provider read errors retain actual status, operation and bounded next action without secrets',async()=>{
@@ -435,5 +556,39 @@ test('integrated provider recovery contract fails closed across every missing or
   assert.equal(r.credential_mutation_authorized,false);
   assert.equal(r.dispatch_permitted,false);
   assert.equal(r.original_job_completed,false);
+ }
+});
+
+ test('diagnostic qualification is allowed by the actual trusted adapter boundary',()=>{
+ const s=readFileSync(new URL('../src/reality-governed-signed-worker-control-plane-adapters-v1.js',import.meta.url),'utf8');
+ const list=s.slice(s.indexOf('const readRpcs='),s.indexOf('if(inspectionOnly===true&&!readRpcs.includes(name))'));
+ assert.match(list,/reality_read_qualifier_architecture_diagnostic_v1/);
+});
+
+test('authenticated failed diagnostic retry enters only the exact preparation transport',async()=>{
+ const owner='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',shift='bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+ const request='cccccccc-cccc-4ccc-cccc-cccccccccccc',incident='dddddddd-dddd-4ddd-dddd-dddddddddddd';
+ const digest='sha256:'+'a'.repeat(64);
+ const config={REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:project,
+  REALITY_SIGNED_WORKER_RELEASE_OWNER_ID:owner,REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID:shift,
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'};
+ const message={request_id:request,proposal_fingerprint:digest,intent:'PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR',
+  issued_at:Math.floor(Date.now()/1000),signature:'b'.repeat(64)};
+ const auth={status:'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED',request_id:request,
+  proposal_fingerprint:digest,owner_id:owner,shift_id:shift,target_commit:sha,target_deployment:deploymentId,
+  target_release_ref:branch,intent:message.intent,preparation_only:true,execution_authorized:false,production_changed:false,
+  preparation_kind:'FAILED_DIAGNOSTIC_INVESTIGATION_RETRY',diagnostic_incident_id:incident,
+  diagnostic_evidence_sha256:digest,retry_receipt_sha256:digest,diagnostic_review_receipt_sha256:null};
+ const good=fixture({config,transportAuth:auth});
+ assert.equal((await good.adapter.authenticateBenchmarkTransport(message)).retry_receipt_sha256,digest);
+ assert.equal(good.calls.length,1);
+ for(const patch of [{retry_receipt_sha256:null},{diagnostic_incident_id:'wrong'},
+  {diagnostic_evidence_sha256:null},{investigation_receipt_sha256:digest},
+  {diagnostic_review_receipt_sha256:digest},{interruption_receipt_sha256:digest},
+  {preparation_only:false},{execution_authorized:true},{target_commit:oldSha}]){
+  const bad=fixture({config,transportAuth:{...auth,...patch}});
+  assert.equal(await bad.adapter.authenticateBenchmarkTransport(message),null);
+  assert.equal(bad.calls.length,1);
  }
 });

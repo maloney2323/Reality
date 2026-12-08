@@ -72,9 +72,12 @@ test('chat hands recent verified work and original evidence into cognition on ev
  assert.match(api,/readVerifiedNative263TemporalForChat\(\{\s*session,db:isolated\s*\}\)/);
  assert.match(api,/readVerifiedOwnerCompletedWorkForChat\(\{\s*session,db:isolated\s*\}\)/);
  assert.match(api,/\.\.\.native263TemporalObservations,\.\.\.ownerCompletedWorkObservations/);
- assert.match(api,/owner_completed_work_context_status:/);
- assert.match(model,/VERIFIED OWNER WORK MEMORY CONTRACT/);
- assert.match(model,/No exact job ID, keyword phrase, or repeated user-provided evidence is required/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const shared=readFileSync(new URL('../src/reality-chat-proportional-readonly-v1.js',import.meta.url),'utf8');
+ assert.match(api,/Universe\.projectOwnerConversationContext/);
+ assert.match(universe,/owner_completed_work_context_status:/);
+ assert.match(shared,/owner_completed_work_context_status:ownerContext\?\.owner_completed_work_context_status/);
+ assert.match(model,/Universe\.modelCapabilityContext\(\)/);
  assert.doesNotMatch(native,/native263ConversationRelevant|if\(!native263ConversationRelevant/);
  assert.doesNotMatch(api,/readVerifiedNative263TemporalForChat\(\{session,message:text/);
 });
@@ -95,4 +98,21 @@ test('current authenticated evidence survives a full historical Universe context
  assert.match(orchestration,/entries: mergeCurrentAndDurableUniverseForCognition\(/);
  assert.match(orchestration,/current:requestContext\.entries,durable:durable\.entries,limit:100/);
  assert.throws(()=>mergeCurrentAndDurableUniverseForCognition({current:'untrusted'}));
+});
+
+
+test('verified owner receipt reaches provider through governed Universe context without authority',async()=>{
+ const {invokeRealityModel}=await import('../src/reality-model-gateway-v0.1.js');
+ const receipts=projectOwnerCompletedWorkForChat(read,{ownerId:owner});
+ const signal={cleaner_version:'fixture',packet:{packet_id:'rsp:test',raw_content_digest:'sha256:raw'},fragments:[{fragment_id:'sig:test',cleaned_text:'What did you finish?'}],transformation_receipt:{receipt_id:'tr:test'},lineage:{packet_id:'rsp:test'}};
+ let payload;
+ const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',systemContext:{universe_context_entries:receipts},fetchImpl:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({id:'resp_receipt_fixture',status:'completed',output_text:'A verified receipt is available.'})}}});
+ const context=JSON.parse(payload.input[1].content[0].text);
+ const entry=context.system_context.universe_context_entries[0];
+ assert.equal(entry.original_work_id,receipts[0].original_work_id);
+ assert.equal(entry.installed_commit_sha,receipts[0].installed_commit_sha);
+ assert.equal(entry.original_job_completed,true);
+ assert.equal(entry.execution_authorized,false);
+ assert.equal(context.authority.execution_authorized,false);
+ assert.equal(result.execution_authorized,false);
 });

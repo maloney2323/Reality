@@ -139,3 +139,25 @@ test('postdelivery schedule drift is not treated as activation',async()=>{
  assert.equal(r.original_job_completed,false);
  assert.equal(f.counts().writes,1);
 });
+
+
+test('both triggers share exact Continuity evidence identity; derived signals are not new originals or authority',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const scope={owner_id:owner,shift_id:shift,continuity_root_id:claimId,
+  continuity_head_sha256:'sha256:'+'1'.repeat(64),continuity_revision:22,
+  source_ref:'https://github.com/maloney2323/Reality/pull/308',original_work_id:'work:'+'a'.repeat(32)};
+ const evidenceDigest='sha256:'+'2'.repeat(64);
+ const intake=Universe.inspectOperationalTriggerInput({scope,evidenceDigest});
+ const same=Universe.inspectOperationalTriggerInput({scope:{...scope,release_sha:next},evidenceDigest});
+ assert.equal(intake.shared_evidence_key,same.shared_evidence_key);
+ assert.equal(intake.signal.packet_id,same.signal.packet_id);
+ assert.notEqual(intake.shared_evidence_key,Universe.inspectOperationalTriggerInput({scope:{...scope,continuity_revision:23},evidenceDigest}).shared_evidence_key);
+ assert.notEqual(intake.shared_evidence_key,Universe.inspectOperationalTriggerInput({scope:{...scope,owner_id:shift},evidenceDigest}).shared_evidence_key);
+ assert.equal(intake.origin_packet_id,null);
+ const returned=Universe.inspectOperationalTriggerReturn({input:intake,status:'GOVERNED_RELEASE_SWITCH_DELIVERY_NOT_CONFIRMED',providerWriteAttempted:true});
+ assert.equal(returned.output.parent_packet_id,intake.signal.packet_id);
+ assert.equal(returned.comparison.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(returned.actual_execution_receipt_verified,false);
+ assert.equal(returned.replay_authorized,false);
+ assert.equal(returned.execution_authorized,false);
+});

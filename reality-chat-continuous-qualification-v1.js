@@ -71,7 +71,7 @@
  review.type='button';review.disabled=true;
  const footer=node('p','Evidence intake is not executable work. A specific, current, independently qualified job must be presented through the existing governed owner approval flow.');
  root.append(heading,summary,multiOriginal,entries,completionReview,exactReview,refresh,review,footer);
- panel.prepend(root);
+ (get('realityChatWorkTechnicalDetails')||panel).append(root);
  let active=null,loading=false,verified=null;
  const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
  const SHA=/^sha256:[a-f0-9]{64}$/;
@@ -660,6 +660,15 @@
   const items=data.items.filter(x=>!x.terminal_observation).slice(0,8);
   summary.textContent=data.nonterminal_items+' open qualification observations across existing employee work and capabilities; '+data.total+' tracked source identities'+
    (data.stale_source_observations?'; '+data.stale_source_observations+' need a fresh worker readback':'')+'.';
+  const admission=data.universe_admission_inventory;
+  const inventory=admission?.status==='OWNER_UNIVERSE_ADMISSION_INVENTORY_READ_ONLY'&&
+   admission.read_only===true&&admission.execution_authorized===false&&
+   admission.original_job_admitted===false&&Array.isArray(admission.items)?admission:null;
+  if(inventory){
+   summary.textContent+=' '+inventory.unlinked_nonterminal_count+
+    ' nonterminal observations lack a linked original; '+inventory.current_independent_source_review_count+
+    ' have current independently reviewed source evidence. A source review is not an executable job.';
+  }
   for(const x of items){
    const card=node('div');card.className='reality-qualification-source';
    const label=node('strong',(x.employee?x.employee+' · ':'')+
@@ -675,6 +684,10 @@
     node('small','Qualification route key (not a final job receipt): '+x.continuity_ref.slice(0,35)+'…'):
     node('small','Continuity routing is awaiting a verified signed worker.');
    card.append(label,title,state,route,continuity);
+   const admissionItem=inventory?.items.find(i=>i.intake_family===x.intake_family&&
+    i.intake_key===x.intake_key&&i.execution_authorized===false&&i.approval_ready===false);
+   if(admissionItem)card.append(node('small','Admission evidence: '+
+    String(admissionItem.next_admission_gate||'UNVERIFIED').replaceAll('_',' ')));
    if(x.existing_approval_adapter==='EXISTING_QUALIFIED_CAPABILITY_CHAT'){
     card.append(node('p','A verified capability may already have an exact owner approval card. Reality must recheck its existing authenticated approval preflight before displaying or accepting a decision.'));
    }

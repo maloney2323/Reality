@@ -63,6 +63,10 @@ test('read-only pinned repository tree actually identifies existing ROI/drift co
  assert.equal(x.event_kind,'reality_pinned_provider_source_capability_inventory');
  assert.equal(x.source_kind,'GITHUB_PINNED_DEPLOYMENT_SOURCE_TREE_READBACK');
  assert.equal(x.source_ref,'https://github.com/maloney2323/Reality/tree/'+sha);
+ assert.equal(x.architecture_census.tracked_blob_count,paths.length);
+ assert.equal(x.architecture_census.groups.src,8);
+ assert.equal(x.architecture_census.dependency_graph_verified,false);
+ assert.match(x.architecture_census.source_index_sha256,/^sha256:[a-f0-9]{64}$/);
  assert(x.relevant_existing_source_paths.some(p=>p.includes('drift')));
  assert(x.relevant_existing_source_paths.some(p=>p.includes('roi')));
  assert(x.relevant_existing_source_paths.some(p=>p.includes('self-audit')));
@@ -132,7 +136,7 @@ test('wrong owner project or production cannot request repository inspection',as
  assert.equal(called,0);
 });
 
-test('model receives self visibility in both Chat lanes, not solely if employee shift succeeds',()=>{
+test('model receives shared self visibility independently of employee shift success',()=>{
  const file=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
  const api=file('api/reality/personal-chat.js');
  const gateway=file('src/reality-model-gateway-v0.1.js');
@@ -140,18 +144,17 @@ test('model receives self visibility in both Chat lanes, not solely if employee 
  assert.match(api,/id:'self_visibility'/);
  assert.match(api,/self_visibility:selfVisibilityReadback/);
  assert.match(api,/readOperationalSelfVisibilityForChat/);
- assert.equal((api.match(/projectChatOperationalHorizon\(\{/g)||[]).length,2);
+ assert.equal((api.match(/projectChatOperationalHorizon\(\{/g)||[]).length,1);
  assert.match(api,/\.\.\.selfVisibilityObservations/);
  assert.match(api,/currentObservations:observations,reconciledOriginals/);
- assert.match(api,/makeOwnerUniverseReadModel\(\{\s*observations:ownerCurrentUniverseObservations,reconciledOriginals/);
- assert.match(api,/makeOwnerUniverseReadModel\(\{observations\}\)/);
- assert.match(api,/ctx\.values\.self_visibility\?\.observations\|\|\[\]/);
+ assert.match(api,/makeOwnerUniverseReadModel\(\{\s*observations:ownerCurrentUniverseObservations,\s*reconciledOriginals,continuityHistory:ctx\.values\.durable_universe\?\?null/);
+ assert.match(api,/selfVisibilityReadback\?\.observations\|\|\[\]/);
  assert.match(api,/operationalTimeHorizon:operationalHorizon/);
- assert.match(api,/operational_time_horizon:operationalHorizon/);
+ assert.match(file('src/reality-chat-proportional-readonly-v1.js'),/operational_time_horizon:operationalTimeHorizon/);
  assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);
- assert.match(api,/connected_world_observations:ownerUniverse\.observations/);
- assert.match(gateway,/REALITY SELF-VISIBILITY AND SELF-CORRECTION CONTRACT/);
- assert.match(gateway,/INSPECT -> TEST -> RECONNECT\/REPAIR -> VERIFY/);
+ assert.match(api,/Universe\.projectOwnerConversationContext\(\{/);
+ assert.match(file('src/reality-universe-interface-v1.js'),/authoritative_conversation_goal:conversationGoal/);
+ assert.match(gateway,/Universe\.modelCapabilityContext\(\)/);
  assert.doesNotMatch(self,/createGitHubBranch|writeGitHubFile|installation_authorized:true/);
  assert.match(self,/source_kind:'GITHUB_PINNED_DEPLOYMENT_SOURCE_TREE_READBACK'/);
 });
@@ -309,4 +312,38 @@ test('past settlement cannot replace current original, recorded approval, or pen
  assert.equal(t.future.obligations[0].next_action,ob.operational_next_action);
  assert.equal(t.future.next_action_is_not_execution_authority,true);
  assert.equal(t.installation_authorized,false);
+});
+
+test('Universe shares source, registration, discovery and signed admission observations without inferring readiness',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const manifest=await Universe.readPinnedArchitectureManifest({sha,env,fetchImpl:sourceGet});
+ const cap='11111111-2222-4333-8444-555555555555';
+ const registry={status:'OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',coverage:'RETURNED_OWNER_BOUND_REGISTRATIONS',
+  execution_authorized:false,registrations:[{id:cap,can_claim_live:false,execution_authorized:false,installation_authorized:false}]};
+ const discovery={status:'GOVERNED_AUDIT_RECORDED',audit_executed:true,review_only:true,installation_authorized:false,
+  job_started:false,production_changed:false,audit_id:cap,report_sha256:'a'.repeat(64),candidates:[]};
+ const result=Universe.projectArchitectureSelfKnowledge({census:manifest.architecture_census,registry,discovery});
+ assert.equal(result.source_census.tracked_blob_count,paths.length);
+ assert.equal(result.owner_registrations.length,1);
+ assert.equal(result.discovery_receipt.candidate_count,0);
+ assert.equal(result.complete_architecture_understanding,false);
+ assert.equal(result.execution_authorized,false);
+ assert.equal(Universe.projectArchitectureSelfKnowledge({registry:{...registry,execution_authorized:true}}).owner_registrations,null);
+ assert.equal(Universe.projectArchitectureSelfKnowledge({discovery:{...discovery,job_started:true}}).discovery_receipt,null);
+ assert.equal(Universe.projectArchitectureSelfKnowledge({}).missing_observation_is_not_missing_capability,true);
+ await assert.rejects(()=>Universe.readPinnedArchitectureManifest({sha:'c'.repeat(40),env,fetchImpl:sourceGet}),/EXACT_PREVIEW_RELEASE_REQUIRED/);
+});
+
+
+test('current operational horizon reaches model as evidence without granting authority',async()=>{
+ const {invokeRealityModel}=await import('../src/reality-model-gateway-v0.1.js');
+ const horizon=projectChatOperationalHorizon({visibility:{current:null,observations:[]}});
+ const signal={cleaner_version:'fixture',packet:{packet_id:'rsp:test',raw_content_digest:'sha256:raw'},fragments:[{fragment_id:'sig:test',cleaned_text:'What happens next?'}],transformation_receipt:{receipt_id:'tr:test'},lineage:{packet_id:'rsp:test'}};
+ let payload;
+ const result=await invokeRealityModel({governedSignal:signal,apiKey:'fixture',model:'fixture',systemContext:{operational_time_horizon:horizon},fetchImpl:async(_url,options)=>{payload=JSON.parse(options.body);return {ok:true,json:async()=>({id:'resp_visibility_fixture',status:'completed',output_text:'Current state is unknown.'})}}});
+ const context=JSON.parse(payload.input[1].content[0].text);
+ assert.deepEqual(context.system_context.operational_time_horizon,horizon);
+ assert.equal(context.system_context.operational_time_horizon.present.status,'CURRENT_READBACK_UNKNOWN');
+ assert.equal(context.authority.execution_authorized,false);
+ assert.equal(result.execution_authorized,false);
 });

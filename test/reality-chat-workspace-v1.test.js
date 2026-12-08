@@ -39,11 +39,12 @@ test('reuses every actual Reality conversation, evidence, goal and single-approv
  assert.doesNotMatch(js,/approveOnce\s*\(|installCapability\s*\(|startJob\s*\(/);
 });
 test('work panels are independently inspectable and do not simulate activity',()=>{
- assert.match(js,/panels\.work\.append\(get\('realityChatShiftBrief'\),get\('realityChatActivity'\),get\('realityChatAutomationDiagnostics'\)\)/);
+ assert.match(js,/technical\.append\(reviewWork,\.\.\.\[get\('realityChatShiftBrief'\),get\('realityChatActivity'\),\s*get\('realityChatAutomationDiagnostics'\)\]\.filter\(Boolean\)\)/);
+ assert.match(js,/panels\.work\.append\(shiftHome,technical\)/);
  assert.match(js,/panels\.approvals\.append\(get\('realityChatApprovalInbox'\)\)/);
  assert.match(js,/panels\.proof\.append\(proofLead\)/);
  assert.match(js,/const researchCandidate=get\('realityChatVerifiedRepairReview'\)/);
- assert.match(js,/panels\.work\.append\(otherWork\)/);
+ assert.match(js,/technical\.append\(otherWork\)/);
  assert.match(js,/panels\.proof\.append\(native263Proof\)/);
  assert.match(js,/get\('privateSend'\)/);
  assert.match(js,/get\('privateConversations'\)/);
@@ -95,4 +96,17 @@ test('Chat keeps technical panels outside the transcript without changing handle
  assert.match(html,/Reality could not reach its AI provider/);
  assert.match(css,/data-reality-chat-panel="work"\] \.reality-chat-workspace>\.reality-chat-inspector\{display:flex!important\}/);
  assert.doesNotMatch(js,/\bfetch\s*\(|XMLHttpRequest|sendBeacon/);
+});
+test('Notifications opens its existing drawer under the unified shell and displays verified pending decisions',()=>{
+ const shell=read('reality-unified-shell-v1.css');
+ assert.ok(shell.includes('body.reality-unified-ui[data-reality-route="chat"]:not([data-reality-chat-panel="work"]) .reality-chat-workspace>.reality-chat-inspector{display:none!important;}'));
+ assert.ok(shell.includes('body.reality-unified-ui[data-reality-route="chat"][data-reality-chat-panel="work"] .reality-chat-workspace>.reality-chat-inspector'));
+ assert.match(js,/inspectorToggle.addEventListener\('click',\(\)=>\{selectTab\('work'\);openPanel\('work'\);\}\)/);
+ assert.match(js,/realityChatNotificationCount/);
+ assert.match(js,/pendingReadbacks.clear\(\)/);
+ assert.match(js,/notificationCount.hidden=total===0/);
+ assert.doesNotMatch(js,/inspectorToggle.textContent = 'Notifications'/);
+ assert.match(read('reality-chat-governed-release-v1.js'),/publishPending\(1\)/);
+ assert.match(read('reality-chat-governed-release-v1.js'),/publishPending\(0\)/);
+ for(const p of ['reality-chat-governed-release-v1.js','reality-chat-final-loop-child-approval-v1.js','reality-chat-repair-scope-approval-v1.js'])assert.doesNotThrow(()=>new Script(read(p)));
 });

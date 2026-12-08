@@ -12,6 +12,16 @@ const WORK=/^work:[a-f0-9]{32}$/;
 const NATIVE_ACTION=/^[A-Z][A-Z0-9_]{6,130}$/;
 const PHASE=/^[A-Z][A-Z0-9_]{3,70}$/;
 const REF=/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull)\/[1-9]\d*$/;
+// Identity only, never a callable URL or execution grant. Match the existing
+// connector source graph's typed provider record ID.
+const CONNECTOR=/^connector:[a-z][a-z0-9_-]{2,63}:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+export const isCanonicalConnectorSourceRef=v=>typeof v==='string'&&CONNECTOR.test(v);
+export const isCanonicalFinalLoopSourceRef=v=>typeof v==='string'&&(REF.test(v)||CONNECTOR.test(v));
+export function hasCanonicalFinalLoopSourceEvidence(j){
+ return j?.independent_source_proof_verified===true?HASH.test(j.source_proof_sha256||''):
+  j?.independent_source_proof_verified===false&&j.original_work_id===null&&
+  (j.source_proof_sha256===null||HASH.test(j.source_proof_sha256||''));
+}
 const missing=Object.freeze([
  'FROZEN_CUSTOMER_ORIGINAL_ACCEPTANCE',
  'EXACT_ORIGINAL_EFFECT_AUTHORITY',
@@ -41,11 +51,11 @@ export function derivePendingFinalLoopSourceDecisions(proof){
   return null;
  const sources=new Set(),works=new Set(),decisions=[];
  for(const item of proof.jobs){
-  if(!REF.test(item?.source_ref||'')||sources.has(item.source_ref)||
+  if(!isCanonicalFinalLoopSourceRef(item?.source_ref)||sources.has(item.source_ref)||
      (item.original_work_id!==null&&
       (!WORK.test(item.original_work_id||'')||
        works.has(item.original_work_id)))||
-     !HASH.test(item.source_proof_sha256||'')||
+     !hasCanonicalFinalLoopSourceEvidence(item)||
      !Number.isInteger(item.source_step_index)||
      item.source_step_index<2||item.source_step_index>5||
      !PHASE.test(item.source_phase||'')||
@@ -119,11 +129,11 @@ export function verifyFinalLoopCanonicalContinuityHandoff({
  const decisionBySource=new Map(canonicalDecisions.map(d=>[d.source_ref,d]));
  const bySource=new Map(),usedWork=new Set();
  for(const j of proof.jobs){
-  if(!REF.test(j?.source_ref||'')||
+  if(!isCanonicalFinalLoopSourceRef(j?.source_ref)||
      bySource.has(j.source_ref)||
      (j.original_work_id!==null&&!WORK.test(j.original_work_id||''))||
      (j.original_work_id!==null&&usedWork.has(j.original_work_id))||
-     !HASH.test(j.source_proof_sha256||'')||
+     !hasCanonicalFinalLoopSourceEvidence(j)||
      typeof j.independent_source_proof_verified!=='boolean'||
      j.original_acceptance_verified!==false||
      j.authority_proof_verified!==false||
@@ -144,6 +154,7 @@ export function verifyFinalLoopCanonicalContinuityHandoff({
      sourceGraph.production_changed!==false||
      !Array.isArray(sourceGraph.jobs)||
      sourceGraph.jobs.length!==bySource.size||
+     new Set(sourceGraph.jobs.map(j=>j?.source_ref)).size!==bySource.size||
      sourceGraph.jobs.some(j=>{
       const p=bySource.get(j.source_ref);
       return !p||p.original_work_id!==(j.original_work_id??null)||
@@ -174,8 +185,10 @@ export function verifyFinalLoopCanonicalContinuityHandoff({
      JSON.stringify(p.missing_proofs)!==
       JSON.stringify(proof.missing_proofs)||
      !Array.isArray(p.obligations)||p.obligations.length!==bySource.size||
+     new Set(p.obligations.map(o=>o?.source_ref)).size!==bySource.size||
      !Array.isArray(timeHorizon.future.preparations)||
-     timeHorizon.future.preparations.length!==bySource.size)
+     timeHorizon.future.preparations.length!==bySource.size||
+     new Set(timeHorizon.future.preparations.map(x=>x?.source_ref)).size!==bySource.size)
    return fail('CANONICAL_HANDOFF_TIME_OR_CONTINUITY_SCOPE_DRIFT');
   for(const o of p.obligations){
    const j=bySource.get(o?.source_ref);
@@ -210,6 +223,7 @@ export function verifyFinalLoopCanonicalContinuityHandoff({
      executive.original_job_completed!==false||
      !Array.isArray(executive.priority_items)||
      executive.priority_items.length!==bySource.size||
+     new Set(executive.priority_items.map(x=>x?.source_ref)).size!==bySource.size||
      executive.priority_items.some(p=>{
       const j=bySource.get(p.source_ref);
       const expected=decisionBySource.get(p.source_ref);

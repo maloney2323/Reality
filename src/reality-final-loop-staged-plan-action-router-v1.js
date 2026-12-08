@@ -1,7 +1,7 @@
 // Existing signed Final Loop: durable source plans -> classified next handler.
 // This is a read model, never a substitute for an original admission, owner
 // approval, one-use service-role claim, executor, or independent final receipt.
-import {selectRegisteredCapabilityKey} from './reality-evidence-driven-capability-router-v1.js';
+import {Universe} from './reality-universe-interface-v1.js';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const HASH=/^sha256:[a-f0-9]{64}$/;
 const SHA=/^[a-f0-9]{40}$/;
@@ -22,6 +22,29 @@ const result=(status,routes=[])=>Object.freeze({
  parent_admission_required_count:routes.filter(x=>
   x.next_governed_action==='QUALIFY_AND_ADMIT_EXACT_PARENT_ORIGINAL').length
 });
+// Historical staged plans remain immutable. Only the existing independent
+// Continuity return may identify a terminal original as non-executable.
+function hasVerifiedTerminalReturn({graph,plan,continuity}){
+ const g=continuity?.shared_continuity_guard,c=continuity?.canonical_continuity_handoff;
+ return continuity?.status==='FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING'&&
+  continuity.owner_id===graph.owner_id&&continuity.shift_id===graph.shift_id&&
+  continuity.original_job_completed===false&&
+  c?.canonical_handoff_verified===true&&c.execution_authorized===false&&
+  g?.status==='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'&&
+  g.owner_id===graph.owner_id&&g.shift_id===graph.shift_id&&
+  g.read_only===true&&g.execution_authorized===false&&g.transition_committed===false&&
+  g.original_job_completed===false&&UUID.test(g.continuity_root_id||'')&&
+  g.continuity_root_id===c.continuity_root_id&&HASH.test(g.continuity_head_sha256||'')&&
+  g.continuity_head_sha256===c.continuity_head_sha256&&
+  g.continuity_head_sha256===continuity.continuity_head_sha256&&
+  Number.isSafeInteger(g.revision)&&g.revision>0&&g.revision===c.revision&&g.revision===continuity.revision&&
+  HASH.test(g.observation_sha256||'')&&Array.isArray(g.handoffs)&&
+  g.handoffs.filter(h=>h.source_ref===plan.source_ref&&h.original_work_id===plan.parent_original_work_id).length===1&&
+  g.handoffs.some(h=>h.source_ref===plan.source_ref&&h.original_work_id===plan.parent_original_work_id&&
+   h.continuity_identity_verified===true&&h.qualifier_digest_verified===true&&
+   h.independent_original_outcome_verified===true&&h.universe_return_verified===true&&
+   h.execution_authorized===false&&h.original_job_completed===false);
+}
 export function classifySignedFinalLoopStagedPlanActions({
  graph,staged,preflight,continuity
 }={}){
@@ -70,18 +93,43 @@ export function classifySignedFinalLoopStagedPlanActions({
      !WORK.test(plan.parent_original_work_id||''):
      plan.parent_original_work_id!==null))
    return result('FINAL_LOOP_STAGED_SOURCE_IDENTITY_OR_PHASE_DRIFT');
+  const terminal=graph.jobs.filter(j=>j.source_ref===plan.source_ref&&
+   j.original_work_id===plan.parent_original_work_id&&j.phase==='SETTLED'&&
+   j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&j.independent_source_proof_verified===true);
+  const settled=plan.parent_source_phase==='BLOCKED'&&terminal.length===1&&
+   hasVerifiedTerminalReturn({graph,plan,continuity});
   const found=graph.jobs.filter(j=>j.source_ref===plan.source_ref&&
    j.phase===plan.parent_source_phase&&
    (j.original_work_id??null)===plan.parent_original_work_id&&
    j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&
    j.independent_source_proof_verified===true);
-  if(found.length!==1)
+  if(!settled&&found.length!==1||settled&&found.length!==0)
    return result('FINAL_LOOP_STAGED_PARENT_ORIGINAL_GRAPH_MISMATCH');
   usedPlans.add(plan.plan_id);usedSources.add(plan.source_ref);
   const matching=preflight.plans.filter(p=>p.plan_id===plan.plan_id);
   if(matching.length>1)
    return result('FINAL_LOOP_STAGED_GOAL_PREFLIGHT_DUPLICATED');
   const p=matching[0];
+  if(settled){
+   if(p&&(p.source_ref!==plan.source_ref||p.parent_original_work_id!==plan.parent_original_work_id||
+    p.source_manifest_sha256!==plan.source_manifest_sha256||
+    !HASH.test(p.acceptance_contract_sha256||'')||p.child_review_automatically_authorized!==false))
+    return result('FINAL_LOOP_STAGED_GOAL_CONTRACT_OR_SOURCE_DRIFT');
+   if(p)matched.add(p.plan_id);
+   routes.push(Object.freeze({
+    plan_id:plan.plan_id,source_ref:plan.source_ref,parent_original_work_id:plan.parent_original_work_id,
+    source_manifest_sha256:plan.source_manifest_sha256,source_head_sha:plan.source_head_sha,
+    parent_source_phase:'SETTLED',proposed_scope_count:plan.proposed_scope_count,
+    acceptance_contract_sha256:p?.acceptance_contract_sha256??null,
+    operation_category:'TERMINAL',authority_scope:'NO_EXECUTION_AUTHORITY',
+    next_governed_action:'PRESERVE_VERIFIED_UNIVERSE_RETURN_NO_REPLAY',next_registered_handler:null,
+    handler_requires_isolated_service_claim:false,existing_owner_goal_acceptance_verified:false,
+    canonical_execution_handoff:null,source_plan_only:true,owner_action_required:false,
+    independently_settled_universe_return:true,handler_dispatched:false,owner_approval_granted:false,
+    child_execution_authorized:false,original_job_completed:false
+   }));
+   continue;
+  }
   const accepted=p?.independent_goal_acceptance_verified===true&&
    p.owner_goal_acceptance_pending===false&&
    p.pending_exact_owner_approval===false&&
@@ -90,6 +138,8 @@ export function classifySignedFinalLoopStagedPlanActions({
   const pending=p?.independent_goal_acceptance_verified===false&&
    p.owner_goal_acceptance_pending===true&&
    p.pending_exact_owner_approval===true;
+  const awaiting=p?.independent_goal_acceptance_verified===false&&p.owner_goal_acceptance_pending===true&&
+   p.pending_exact_owner_approval===false&&p.existing_exact_owner_packet_pending===true&&UUID.test(p.existing_exact_owner_packet_id||'');
   if(p){
    if(plan.parent_source_phase!=='BLOCKED'||
     p.source_ref!==plan.source_ref||
@@ -97,7 +147,7 @@ export function classifySignedFinalLoopStagedPlanActions({
     p.source_manifest_sha256!==plan.source_manifest_sha256||
     !HASH.test(p.acceptance_contract_sha256||'')||
     p.verified_signed_source_goal_contract_prepared!==true||
-    (!pending&&!accepted)||
+    (!pending&&!accepted&&!awaiting)||
     p.child_review_automatically_authorized!==false)
     return result('FINAL_LOOP_STAGED_GOAL_CONTRACT_OR_SOURCE_DRIFT');
    matched.add(p.plan_id);
@@ -105,6 +155,7 @@ export function classifySignedFinalLoopStagedPlanActions({
   const next=plan.parent_source_phase==='NOT_ADMITTED'?
    'QUALIFY_AND_ADMIT_EXACT_PARENT_ORIGINAL':
    accepted?'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM':
+   awaiting?'AWAIT_EXISTING_EXACT_OWNER_APPROVAL':
    p?'PREPARE_EXACT_SOURCE_BOUND_OWNER_APPROVAL_PACKET':
     'PREPARE_VERIFIED_PARENT_GOAL_ACCEPTANCE_CONTRACT';
   routes.push(Object.freeze({
@@ -118,9 +169,9 @@ export function classifySignedFinalLoopStagedPlanActions({
    // Keep review execution distinct from repair/recovery and owner consent.
    // Classification does not assert readiness of a live executor or a warrant.
    operation_category:plan.parent_source_phase==='NOT_ADMITTED'?'QUALIFICATION':
-    accepted?'EXECUTION':pending?'AUTHORITY_REQUIRED':'QUALIFICATION',
+    accepted?'EXECUTION':pending||awaiting?'AUTHORITY_REQUIRED':'QUALIFICATION',
    authority_scope:accepted?'EXACT_ACCEPTED_READ_ONLY_REVIEW':
-    pending?'EXACT_OWNER_APPROVAL_PENDING':'NO_EXECUTION_AUTHORITY',
+    pending||awaiting?'EXACT_OWNER_APPROVAL_PENDING':'NO_EXECUTION_AUTHORITY',
    next_governed_action:next,
    next_registered_handler:pending?
     'PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET':
@@ -130,7 +181,8 @@ export function classifySignedFinalLoopStagedPlanActions({
    canonical_execution_handoff:accepted?projectCanonicalApprovedReviewHandoff({
     graph,plan,approval:p,continuity
    }):null,
-   source_plan_only:true,owner_action_required:pending,
+   source_plan_only:true,owner_action_required:pending||awaiting,
+   existing_exact_owner_packet_id:awaiting?p.existing_exact_owner_packet_id:null,
    handler_dispatched:false,owner_approval_granted:false,
    child_execution_authorized:false,original_job_completed:false
   }));
@@ -254,7 +306,7 @@ export function selectStagedRegisteredCapabilities({routes,operatingLane,graph,
     graph.installation_authorized!==false||graph.production_changed!==false||
     !Array.isArray(graph.jobs)||!Array.isArray(routes.routes))return Object.freeze([]);
  const candidates=routes.routes.filter(r=>
-  selectRegisteredCapabilityKey({key:r.next_registered_handler,registeredActionKeys})!==null&&
+  Universe.selectRegisteredCapabilityKey({key:r.next_registered_handler,registeredActionKeys})!==null&&
   r.handler_dispatched===false&&r.child_execution_authorized===false&&
   r.original_job_completed===false&&r.handler_requires_isolated_service_claim===true&&
   UUID.test(r.plan_id||'')&&WORK.test(r.parent_original_work_id||'')&&

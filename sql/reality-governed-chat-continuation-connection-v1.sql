@@ -3,7 +3,7 @@
 -- No new worker, execution authority, budget reset, or historical replay.
 -- Installation must be separately authorized for the benchmark database.
 
-CREATE OR REPLACE FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(p_owner_id uuid, p_conversation_id uuid, p_request_id uuid)
+CREATE OR REPLACE FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(p_owner_id uuid, p_conversation_id uuid, p_request_id uuid, p_intent jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
  SET search_path TO ''
@@ -23,8 +23,22 @@ begin
   and m.request_id=p_request_id and m.role='user' limit 1;
  if not found or v_message.content is null or
     length(v_message.content)>6000 or
-    v_message.content !~*
-     '^[[:space:]]*(reality[[:space:]]*[,.:]?[[:space:]]*)?(please[[:space:]]+)?(continue|resume|run|finish|execute)[[:space:]]+.{0,140}(shift|existing|original)' then
+    (v_message.content !~*
+     '^[[:space:]]*(reality[[:space:]]*[,.:]?[[:space:]]*)?(please[[:space:]]+)?(continue|resume|run|finish|execute)[[:space:]]+.{0,140}(shift|existing|original)'
+     AND NOT coalesce(
+       pg_catalog.jsonb_typeof(p_intent)='object'
+       AND p_intent->>'kind'='WORK_REQUEST'
+       AND p_intent->>'capability_id'='governed-existing-shift-continuation'
+       AND p_intent->'explicit_request'='true'::jsonb
+       AND p_intent->>'source_ref'='supabase:reality_chat_messages:'||v_message.id::text
+       AND p_intent->>'request_id'=p_request_id::text
+       AND char_length(p_intent->>'source_quote') BETWEEN 1 AND 500
+       AND pg_catalog.btrim(p_intent->>'source_quote')<>''
+       AND pg_catalog.strpos(v_message.content,p_intent->>'source_quote')>0
+       AND NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_object_keys(
+           CASE WHEN pg_catalog.jsonb_typeof(p_intent)='object' THEN p_intent ELSE '{}'::jsonb END) AS k
+           WHERE k NOT IN ('kind','capability_id','explicit_request','source_ref','request_id','source_quote')),
+       false)) then
   return jsonb_build_object('status','CHAT_EXISTING_SHIFT_EXPLICIT_SIGNED_COMMAND_REQUIRED',
    'installation_authorized',false,'production_changed',false,
    'original_job_completed',false,'new_shift_started',false);
@@ -131,6 +145,14 @@ begin
   'installation_authorized',false,'production_changed',false,
   'original_job_completed',false,'new_shift_started',false);
 end $function$;
+REVOKE ALL ON FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(uuid,uuid,uuid,jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(uuid,uuid,uuid,jsonb) TO service_role;
+-- The established three-argument ABI retains its exact-command behavior.
+-- Both call shapes use the same existing signed intent implementation.
+CREATE OR REPLACE FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(p_owner_id uuid,p_conversation_id uuid,p_request_id uuid)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $fn$
+ SELECT public.reality_dispatch_existing_chat_maintenance_shift_v1($1,$2,$3,NULL::jsonb)
+$fn$;
 REVOKE ALL ON FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(uuid,uuid,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_dispatch_existing_chat_maintenance_shift_v1(uuid,uuid,uuid) TO service_role;
 
@@ -579,7 +601,21 @@ $function$;
 REVOKE ALL ON FUNCTION reality_internal.reconcile_current_qualification_proofs_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 CREATE OR REPLACE FUNCTION reality_internal.reconcile_current_qualification_proofs_v1()
  RETURNS jsonb LANGUAGE plpgsql SET search_path TO '' AS $function$
-BEGIN RETURN reality_internal.reconcile_current_qualification_proofs_v1(NULL::uuid); END $function$;
+BEGIN
+ -- The existing independent watchdog entry point can see a failed worker
+ -- activation even when that worker never starts. Keep the newer installed
+ -- parameterized qualifier untouched; this connection only observes evidence.
+ IF pg_catalog.to_regprocedure('reality_internal.observe_qualified_benchmark_activation_returns_v1(uuid)') IS NOT NULL THEN
+  PERFORM reality_internal.observe_qualified_benchmark_activation_returns_v1(NULL::uuid);
+ END IF;
+ IF pg_catalog.to_regprocedure('reality_internal.qualify_operational_activation_recovery_v1(uuid)') IS NOT NULL THEN
+  PERFORM reality_internal.qualify_operational_activation_recovery_v1(NULL::uuid);
+ END IF;
+ IF pg_catalog.to_regprocedure('reality_internal.notify_qualified_benchmark_recovery_v1()') IS NOT NULL THEN
+  PERFORM reality_internal.notify_qualified_benchmark_recovery_v1();
+ END IF;
+ RETURN reality_internal.reconcile_current_qualification_proofs_v1(NULL::uuid);
+END $function$;
 REVOKE ALL ON FUNCTION reality_internal.reconcile_current_qualification_proofs_v1() FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()
@@ -682,3 +718,70 @@ DROP TRIGGER IF EXISTS final_loop_governed_chat_continuation_v1 ON reality_inter
 CREATE TRIGGER final_loop_governed_chat_continuation_v1
  AFTER INSERT ON reality_internal.owner_chat_existing_shift_wakes_v1
  FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+
+
+-- Readback must distinguish durable intent from the historical network wake.
+-- Owner/source/shift matching is unchanged. No dispatch or replay on read.
+CREATE OR REPLACE FUNCTION public.reality_read_existing_chat_maintenance_wake_v1(p_owner_id uuid, p_conversation_id uuid, p_request_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare v record;
+begin
+ if current_user<>'service_role' or p_owner_id is null or
+    p_conversation_id is null or p_request_id is null then
+  raise exception 'CHAT_EXISTING_WAKE_SERVICE_SCOPE_REQUIRED';
+ end if;
+ select w.shift_id,w.network_request_id,w.queued_at,w.chat_source_ref,
+   s.status as shift_status,p.last_worker_safe_result,
+   p.last_worker_completed_at,p.wake_count
+ into v
+ from reality_internal.owner_chat_existing_shift_wakes_v1 w
+ join public.reality_chat_messages m
+  on m.user_id=w.owner_id and m.conversation_id=w.conversation_id
+   and m.request_id=w.request_id and m.role='user'
+   and 'supabase:reality_chat_messages:'||m.id::text=w.chat_source_ref
+ join reality_internal.governed_employee_shifts_v1 s
+  on s.shift_id=w.shift_id and s.owner_id=w.owner_id
+ join reality_internal.governed_employee_completion_warrants_v1 auth
+  on auth.shift_id=s.shift_id and auth.owner_id=s.owner_id
+   and auth.plan_fingerprint=s.plan_fingerprint
+ left join reality_internal.governed_employee_shift_worker_pulses_v1 p
+  on p.shift_id=s.shift_id and p.owner_id=s.owner_id
+ where w.owner_id=p_owner_id and w.conversation_id=p_conversation_id
+  and w.request_id=p_request_id
+  and s.authorized_at is not null
+  and auth.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+ limit 1;
+ if not found then
+  return pg_catalog.jsonb_build_object(
+   'status','CHAT_EXISTING_SHIFT_NO_WAKE_RECEIPT',
+   'installation_authorized',false,'production_changed',false,
+   'original_job_completed',false,'new_shift_started',false);
+ end if;
+ if coalesce(v.network_request_id,0)<=0 then
+  return pg_catalog.jsonb_build_object(
+   'status','CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED',
+   'owner_id',p_owner_id,'conversation_id',p_conversation_id,
+   'request_id',p_request_id,'source_ref',v.chat_source_ref,'shift_id',v.shift_id,
+   'intent_recorded',true,'wake_enqueued',false,
+   'worker_execution_verified',false,'execution_authorized',false,
+   'installation_authorized',false,'production_changed',false,
+   'original_job_completed',false,'new_shift_started',false);
+ end if;
+ return pg_catalog.jsonb_build_object(
+  'status','CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED',
+  'owner_id',p_owner_id,'conversation_id',p_conversation_id,
+  'request_id',p_request_id,'source_ref',v.chat_source_ref,
+  'shift_id',v.shift_id,'network_request_id',v.network_request_id,
+  'queued_at',v.queued_at,'shift_status',v.shift_status,
+  'wake_count',v.wake_count,
+  'last_worker_safe_result',v.last_worker_safe_result,
+  'last_worker_completed_at',v.last_worker_completed_at,
+  'wake_enqueued',true,'worker_execution_verified_for_this_request',false,
+  'installation_authorized',false,'production_changed',false,
+  'original_job_completed',false,'new_shift_started',false);
+end $function$;
+REVOKE ALL ON FUNCTION public.reality_read_existing_chat_maintenance_wake_v1(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_existing_chat_maintenance_wake_v1(uuid,uuid,uuid) TO service_role;

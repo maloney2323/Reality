@@ -6,6 +6,9 @@ import {privateChatConfig,authenticatedChatSession,assertSameOrigin}
  from '../../src/reality-private-chat-auth-v0.1.js';
 import {buildRealityWorkCatalog} from '../../src/reality-work-catalog-v0.1.js';
 import {buildRealityWorkdayOpportunityBrief} from '../../src/reality-workday-opportunity-brief-v1.js';
+import {buildFullEmployeeShiftDraft} from '../../src/reality-full-employee-shift-draft-v1.js';
+import {BACKLOG_SOURCE_REVIEW,BACKLOG_SOURCE_REVIEW_ACTION,selectBacklogSourceReviewCandidates,
+ buildBacklogSourceReviewShift} from '../../src/reality-work-backlog-source-review-shift-v1.js';
 import {assessRealityWorkdayTeam,routeRealityWorkCategoriesToEmployees} from '../../src/reality-workday-team-assessment-v1.js';
 import {buildRealityEightHourShiftDraft} from '../../src/reality-eight-hour-shift-plan-v1.js';
 import {buildRileyTaylorCombinedWorkOrders} from '../../src/reality-riley-taylor-combined-work-orders-v1.js';
@@ -60,7 +63,7 @@ export async function ownerExistingRileySourcePriority({catalog,brief,ownerId,db
   if(issues.length===30)break;
  }
  if(!issues.length)return Object.freeze({
-  refs:[],ranked:0,source_coverage_complete:false});
+  refs:[],fresh_issue_refs:[],ranked:0,source_coverage_complete:false});
  const loop=await call(db,'reality_read_owner_genuine_loop_v1',
   {p_owner_id:ownerId});
  const prior=await Promise.all(issues.map(async x=>({
@@ -80,7 +83,11 @@ export async function ownerExistingRileySourcePriority({catalog,brief,ownerId,db
   ['OPEN_SOURCE_WORK_AWAITING_ORIGINAL_JOB_QUALIFICATION',
    'EXISTING_CAPABILITY_JOB_REQUIRES_LIVE_AUTHORITY_GATE'].includes(row.status)&&
   candidateURLs.has(row.source_url)).map(row=>row.source_url);
- return Object.freeze({refs,ranked:reconciled.rows.length,
+ const fresh_issue_refs=reconciled.rows.filter(row=>
+  row.status==='OPEN_SOURCE_WORK_AWAITING_ORIGINAL_JOB_QUALIFICATION'&&
+  row.original_work_id===null&&row.historical_owner_queue_record===false&&
+  candidateURLs.has(row.source_url)).map(row=>row.source_url);
+ return Object.freeze({refs,fresh_issue_refs,ranked:reconciled.rows.length,
   source_coverage_complete:reconciled.source_coverage_complete});
 }
 
@@ -170,16 +177,35 @@ export async function ownerSettledOriginalSourceRefs({ownerId,db,call=shiftRpc}=
  return Object.freeze([...refs].sort());
 }
 
+async function prepareBacklogSourceReview({ownerId,db,hours}){
+ const [catalog,settled]=await Promise.all([
+  buildRealityWorkCatalog(),ownerSettledOriginalSourceRefs({ownerId,db})
+ ]);
+ const source=selectBacklogSourceReviewCandidates(catalog,settled);
+ const wanted=new Set(source.shortlist.map(x=>x.evidence_refs[0]));
+ const matched=catalog.items.filter(x=>wanted.has(x.evidence_refs?.[0]));
+ const prior=await ownerExistingRileySourcePriority({ownerId,db,catalog:{...catalog,items:matched},
+  brief:{...source.brief,items:source.shortlist}});
+ const {plan,...review}=buildBacklogSourceReviewShift(source,{
+  verifiedFreshIssueRefs:prior.fresh_issue_refs,hours});
+ const fingerprint=computeShiftFingerprint(plan);
+ const combined=buildRileyTaylorCombinedWorkOrders({plan,fingerprint});
+ return {plan,fingerprint,combined,review};
+}
+const activeOwnerShift=s=>['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(s.status)&&!s.closed_at;
+
 const SHA=/^sha256:[a-f0-9]{64}$/;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private, no-store');
  if(!['GET','POST'].includes(req.method))
   return res.status(405).setHeader('Allow','GET, POST').json({ok:false,error:'SHIFT_METHOD_DENIED'});
- // Only the duration selector is accepted; owner and scope remain derived
- // from the signed-in session. Draft lookup is read-only.
+ // The optional full-team view is read-only; the signed owner and exact
+ // execution scope are not client-provided.
  const queryKeys=Object.keys(req.query||{});
- if(queryKeys.some(k=>k!=='hours')||queryKeys.length>1)
+ const fullReview=req.query?.view==='full_workforce_draft';
+ const backlogReview=req.query?.view===BACKLOG_SOURCE_REVIEW;
+ if(queryKeys.some(k=>k!=='hours'&&(k!=='view'||(!fullReview&&!backlogReview)))||queryKeys.length>2)
   return res.status(400).json({ok:false,error:'SHIFT_CLIENT_SCOPE_REJECTED'});
  if(req.method==='POST'&&queryKeys.length)
   return res.status(400).json({ok:false,error:'SHIFT_CLIENT_SCOPE_REJECTED'});
@@ -195,8 +221,23 @@ export default async function handler(req,res){
    const hours=req.query?.hours===undefined?null:Number(req.query.hours);
    if(hours!==null&&(!Number.isSafeInteger(hours)||hours<1||hours>12))
     return res.status(400).json({ok:false,error:'SHIFT_DURATION_NOT_SUPPORTED'});
+   if(fullReview){
+    const [catalog,settledSourceRefs]=await Promise.all([
+     buildRealityWorkCatalog(),ownerSettledOriginalSourceRefs({ownerId:session.user_id,db})
+    ]);
+    const draft=buildFullEmployeeShiftDraft(catalog,{settledSourceRefs,hours:hours??8});
+    return res.status(200).json({ok:true,full_employee_shift_draft:draft});
+   }
    const read=assertShiftReadback(await shiftRpc(db,'reality_read_owner_employee_shifts_v1',
     {p_owner_id:session.user_id}));
+   if(backlogReview){
+    const active=read.shifts.filter(activeOwnerShift);
+    const prepared=active.length?null:await prepareBacklogSourceReview({ownerId:session.user_id,db,hours:hours??8});
+    return res.status(200).json({ok:true,...read,shifts:active.slice(0,5),
+     requested_shift_draft:prepared?{...prepared.plan,expected_fingerprint:prepared.fingerprint,
+      combined_employee_work_orders:prepared.combined,backlog_source_review:prepared.review}:null,
+     job_started_by_read:false,shift_approval_does_not_authorize_installation:true});
+   }
    let handoffs=[],handoff_status='NO_VERIFIED_SHIFT_BOUND_CAPABILITY_REQUEST';
    const active=read.shifts.some(s=>['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(s.status)&&
        (s.planned_end_at==='infinity'||(
@@ -700,7 +741,8 @@ export default async function handler(req,res){
    (!Number.isSafeInteger(b.requested_hours??8)||
    (b.requested_hours??8)<1||(b.requested_hours??8)>12)||
    !['AUTHORIZE_EXACT_EMPLOYEE_SHIFT',
-     'AUTHORIZE_EXACT_INTERNAL_MAINTENANCE_CONTINUATION'].includes(b.action)||
+     'AUTHORIZE_EXACT_INTERNAL_MAINTENANCE_CONTINUATION',BACKLOG_SOURCE_REVIEW_ACTION].includes(b.action)||
+   (b.action===BACKLOG_SOURCE_REVIEW_ACTION&&b.completion_bound!==true)||
    (b.action==='AUTHORIZE_EXACT_INTERNAL_MAINTENANCE_CONTINUATION'&&
     (b.completion_bound!==true||b.requested_hours!==8))||
    !SHA.test(b.expected_fingerprint||''))
@@ -771,17 +813,27 @@ export default async function handler(req,res){
     installation_authorized:false,production_changed:false
    });
   }
-  const catalog=await buildRealityWorkCatalog();
-  const brief=buildRealityWorkdayOpportunityBrief(catalog);
-  const priority=await ownerExistingRileySourcePriority({
-   catalog,brief,ownerId:session.user_id,db});
-  const settledRefs=await ownerSettledOriginalSourceRefs({
-   ownerId:session.user_id,db});
-  const plan=buildRealityEightHourShiftDraft(brief,{
-   durationHours:b.requested_hours??8,prioritySourceRefs:priority.refs,
-   excludedSettledSourceRefs:settledRefs});
-  const fingerprint=computeShiftFingerprint(plan);
-  const combined=buildRileyTaylorCombinedWorkOrders({plan,fingerprint});
+  const isBacklogStart=b.action===BACKLOG_SOURCE_REVIEW_ACTION;
+  if(isBacklogStart){
+   const current=assertShiftReadback(await shiftRpc(db,'reality_read_owner_employee_shifts_v1',
+    {p_owner_id:session.user_id}));
+   if(current.shifts.some(activeOwnerShift))return res.status(409).json({ok:false,
+    error:'OWNER_ALREADY_HAS_ACTIVE_SIGNED_SHIFT_NO_DUPLICATE'});
+  }
+  const {plan,fingerprint,combined}=isBacklogStart?
+   await prepareBacklogSourceReview({ownerId:session.user_id,db,hours:b.requested_hours}):
+   await (async()=>{
+    const catalog=await buildRealityWorkCatalog();
+    const brief=buildRealityWorkdayOpportunityBrief(catalog);
+    const priority=await ownerExistingRileySourcePriority({
+     catalog,brief,ownerId:session.user_id,db});
+    const settledRefs=await ownerSettledOriginalSourceRefs({ownerId:session.user_id,db});
+    const plan=buildRealityEightHourShiftDraft(brief,{
+     durationHours:b.requested_hours??8,prioritySourceRefs:priority.refs,
+     excludedSettledSourceRefs:settledRefs});
+    const fingerprint=computeShiftFingerprint(plan);
+    return {plan,fingerprint,combined:buildRileyTaylorCombinedWorkOrders({plan,fingerprint})};
+   })();
   // Do not create a timer-only idle shift when no paired source task was
   // actually nominated in the exact, already-pinned owner scope.
   if(combined.task_count===0)

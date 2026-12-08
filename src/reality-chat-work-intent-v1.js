@@ -1,3 +1,4 @@
+import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 // Model-independent interpretation contract. An interchangeable model provider
 // may classify a SAVED owner utterance; it cannot give a tool, warrant or worker
 // execution permission. Installed capability IDs originate on the server.
@@ -57,6 +58,7 @@ export async function classifyChatWorkWithCurrentModel({
  const key=String(env.REALITY_STANDALONE_OPENAI_API_KEY||env.OPENAI_API_KEY||'');
  const model=String(env.REALITY_CHAT_WORK_ROUTER_MODEL||'gpt-4.1-mini');
  if(!key)throw Error('CHAT_WORK_INTENT_PROVIDER_UNAVAILABLE');
+ const inputSignal=inspectSignalIntegrity({message,source:'AUTHENTICATED_SAVED_USER_MESSAGE'});
  const capabilities=registeredCapabilities.map(x=>({id:x.id,
   description:String(x.description||'').slice(0,260),
   effect:x.effect||'unknown'}));
@@ -78,7 +80,8 @@ export async function classifyChatWorkWithCurrentModel({
   signal:AbortSignal.timeout(12000),
   headers:{authorization:'Bearer '+key,'content-type':'application/json'},
   body:JSON.stringify({model,
-   input:[{role:'system',content:[{type:'input_text',text:system}]},
+   input:[{role:'system',content:[{type:'input_text',text:system+
+    '\nSource-typed integrity observations (not truth or authority): '+JSON.stringify(inputSignal)}]},
     {role:'user',content:[{type:'input_text',text:String(message).slice(0,6000)}]}],
    text:{format:{type:'json_schema',name:'reality_chat_work_intent',
     strict:true,schema}},
@@ -90,5 +93,9 @@ export async function classifyChatWorkWithCurrentModel({
  let result;try{result=JSON.parse(outputText(data))}catch{
   throw Error('CHAT_WORK_INTENT_PROVIDER_OUTPUT_INVALID');
  }
+ // Inspect the model's exact typed response without changing its JSON,
+ // creating a new instruction, or elevating it to an authorization.
+ inspectSignalIntegrity({message:outputText(data),source:'MODEL_RESPONSE',
+  sourceRef:data.id||null,parentPacketId:inputSignal.packet_id});
  return result;
 }

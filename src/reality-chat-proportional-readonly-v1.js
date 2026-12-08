@@ -3,45 +3,12 @@
 // without creating another shift, job, installation or authority engine.
 // Final saved-reply authority remains the existing atomic owner/goal CAS
 // in /api/reality/personal-chat. This module has NO provider write tools.
-import {buildGovernedChatSignal}
- from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {Universe} from './reality-universe-interface-v1.js';
+import {requestsEmployeeOperatingPlan} from './reality-employee-shift-chat-context-v1.js';
 import {runRealityCognitiveRuntime}
  from './reality-cognitive-runtime-v1.0.js';
-import {extractReliabilityClaims} from './reality-reliability-claim-extraction-v0.1.js';
+import {extractReliabilityClaims,normalizeReliabilityClaims,bindReadOnlySectionAssertions} from './reality-reliability-claim-extraction-v0.1.js';
 import {compileFinalOutputClaimAssessment,summarizeOutputClaimAssessment,requiresSourceRenderedOperationalReply} from './reality-final-chat-publication-proof-v0.1.js';
-
-// Reuse only the already authenticated, structured current operational
-// observations. This is a bounded comparison input, not another truth ledger.
-// A missing field or missing receipt remains unknown.
-function operationalClaimSnapshot({worldId,ownerContext,horizon}){
- const facts=[],refs=new Set();
- const add=(prefix,object,ref)=>{
-  if(!object||typeof ref!=='string'||!ref)return;
-  refs.add(ref);
-  for(const [key,value] of Object.entries(object)){
-   if(!['string','number','boolean'].includes(typeof value)||String(value).length>600)continue;
-   facts.push({key:prefix+key,value,world_id:worldId,evidence_ref:ref});
-  }
- };
- const shift=ownerContext?.currently_authorized_shift;
- if(shift?.owner_shift_authorization_recorded===true&&UUID.test(shift.active_owner_shift_id||''))
-  add('shift.',{active_owner_shift_id:shift.active_owner_shift_id,shift_status:shift.shift_status,
-   owner_shift_authorization_recorded:true},'reality:employee-shift:'+shift.active_owner_shift_id);
- for(const o of horizon?.present?.obligations||[]){
-  if(!UUID.test(o.shift_id||'')||!/^work:[a-f0-9]{32}$/.test(o.original_work_id||'')||
-   !/^sha256:[a-f0-9]{64}$/.test(o.guard_receipt_sha256||'')||o.existing_shift_authorized!==true)continue;
-  add('original.'+o.original_work_id+'.',o,o.guard_receipt_sha256);
-  if(o.active_release_observation?.approval_receipt_sha256)
-   add('release.'+o.original_work_id+'.',o.active_release_observation,o.active_release_observation.approval_receipt_sha256);
-  for(const e of o.current_events||[])if(UUID.test(e.event_id||''))
-   add('event.'+e.event_id+'.',e,e.event_id);
- }
- for(const s of horizon?.past?.independent_original_settlements||[])
-  if(UUID.test(s.receipt_id||''))
-   add('settlement.'+s.original_work_id+'.',s,s.receipt_id);
- return {world_id:worldId,facts:facts.slice(0,100),obligations:[],authorities:[],receipts:[],
-  source_receipt_ids:[...refs]};
-}
 
 // Questions about capability or feasibility are conversation, not execution.
 // The independently authenticated work-intake adapter still classifies saved
@@ -60,6 +27,26 @@ const fail=code=>{throw Error('CHAT_READ_ONLY_'+code)};
 // is explicitly returned by a separate work adapter. Historical quotations and
 // suggestions are not authority. Reconcile the saved owner shift before any
 // model-authored claim that the owner must start or authorize a new shift.
+// A social opening needs no owner-wide operational inventory. This narrow
+// presentation hint does not grant authority or bypass any effect boundary.
+// The model still generates the actual answer from the original signal.
+export function isRoutineSocialTurn(message){
+ const t=String(message||'').toLowerCase().replace(/[’']/g,'').replace(/\breality\b/g,' ').replace(/[.,!?…]+/g,' ').replace(/\s+/g,' ').trim();
+ return /^(?:(?:hello|hi|hey|good morning|good afternoon|good evening)(?: (?:hows it going|how are you|how are you doing|how are you doing today|how is it going|how you doing|whats up))?|(?:hows it going|how are you|how are you doing|how is it going|whats up))$/.test(t);
+}
+// Design questions and corrections use the foundation-owned description
+// rather than the live owner-wide operational inventory. This selects
+// context only, never authority, and does not generate a canned response.
+// Mixed or current-runtime requests retain the existing proof path.
+export function isArchitectureDesignDiscussion(message,priorTurns=[]){
+ const t=String(message||'');
+ if(!isProportionalReadOnlyChat({message:t})||requiresSourceRenderedOperationalReply(t))return false;
+ const design=/\b(?:architectur\w*|foundation|past[\s,–—-]+present[\s,–—-]+future|temporal intelligence|underlying (?:llm|model))\b/i;
+ const correction=/\b(?:not|instead|rather|missing|important|didn.t see|forgot|correc\w*)\b/i;
+ const runtime=/\b(?:currently|live|readiness|operational status|actually|verify|verified|independent|inspect|audit|self.assessment|evidence.grounded|connected|disconnected|inactive|activated|failing|failure|missing capabilit\w*|complete(?:d|tion)|install\w*|deploy\w*|execut\w*|shift|worker|receipt|backlog|authoriz\w*)\b/i;
+ if(runtime.test(t))return false;
+ return design.test(t)||(correction.test(t)&&Array.isArray(priorTurns)&&priorTurns.slice(-4).some(x=>design.test(x?.text||'')));
+}
 export function reconcileReadOnlyOperationalAnswer({answer,ownerContext,operationalTimeHorizon=null}={}){
  const a=String(answer||'');
  const s=ownerContext?.currently_authorized_shift;
@@ -146,7 +133,7 @@ export function prepareExistingWorkContinuationReply({ownerId,conversationId,req
 }
 // The existing owner-scoped fallback is also the deterministic publication
 // renderer for operational requests. No model-authored bytes are appended.
-function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment}){
+function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment,currentWorkHandoff=null}){
    // Do not repeat unverified model prose. A source-attested status can
    // still be reported from the exact existing owner readback, not from
    // the failed extractor. The original draft's coverage remains unknown.
@@ -154,7 +141,18 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
    const id=snapshot.facts.find(f=>f.key==='shift.active_owner_shift_id');
    const statusVerified=fact&&id&&fact.evidence_ref===id.evidence_ref&&
     UUID.test(id.value||'')&&['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(fact.value);
-   let released='I cannot independently establish the operational assertions in my draft. I have withheld it. ';
+   let released='I have withheld the unverified draft. Here is what the available independent evidence establishes. ';
+   if(claimAssessment?.unsupported_assertion_detected===true||
+      claimAssessment?.status==='CLAIM_COVERAGE_UNVERIFIED')
+    released='Some operational assertions in my draft could not be independently established, so I have withheld the draft. Here is the available evidence. ';
+   if(claimAssessment?.extraction_status==='EXTRACTION_UNAVAILABLE')
+    released='My factual review did not finish, so I have withheld the unverified draft. That does not establish that its assertions were false. Here is the available source evidence. ';
+   if(currentWorkHandoff?.status==='PENDING'&&UUID.test(currentWorkHandoff.request_id||'')&&
+      SOURCE.test(currentWorkHandoff.source_ref||'')&&currentWorkHandoff.execution_authorized_by_chat===false&&
+      currentWorkHandoff.installation_authorized===false&&currentWorkHandoff.production_changed===false){
+    released='Your instruction is saved in my existing work inbox. The worker has not claimed it yet. ';
+    claimAssessment=Object.freeze({...claimAssessment,verified_chat_work_handoff:currentWorkHandoff});
+   }
    if(statusVerified){
     const statusText={QUEUED:'queued',RUNNING:'running',AWAITING_EXACT_ORIGINAL_WORK:'awaiting exact original work'}[fact.value];
     released+='The authenticated shift record '+id.value+' is '+statusText+'. ';
@@ -166,6 +164,19 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
    // infer a shift status or outcome from an original's admission.
    const originals=(operationalTimeHorizon?.present?.obligations||[]).slice(0,3);
    const recordedFacts=[];
+   const past=(operationalTimeHorizon?.past?.independent_original_settlements||[]).slice(0,3);
+   for(const s of past){
+    if(!UUID.test(s.receipt_id||'')||!/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')||
+       !/^[a-f0-9]{40}$/.test(s.installed_commit_sha||'')||!Number.isFinite(Date.parse(s.verified_at||''))||
+       s.shift_membership_not_inferred!==true)continue;
+    const prefix='settlement.'+s.original_work_id+'.';
+    const fields=['original_work_id','receipt_id','verified_at','installed_commit_sha','shift_membership_not_inferred'];
+    const rows=fields.map(key=>snapshot.facts.find(f=>f.key===prefix+key&&f.value===s[key]&&f.evidence_ref===s.receipt_id));
+    if(rows.some(f=>!f))continue;
+    released+='Past: independently settled original '+s.original_work_id+' on '+new Date(s.verified_at).toISOString()+
+     ' (receipt '+s.receipt_id+'). This is historical settlement, not current-shift completion. ';
+    recordedFacts.push(...rows.map(f=>({key:f.key,value:f.value,evidence_ref:f.evidence_ref})));
+   }
    for(const o of originals){
     if(o.existing_shift_authorized!==true||o.read_only!==true||
        o.execution_authorized!==false||o.installation_authorized!==false||
@@ -181,9 +192,20 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
     released+='The current guarded original '+o.original_work_id+' is at Continuity revision '+o.continuity_revision+
      ' under existing authorized shift '+o.shift_id+'. ';
     if(fields.includes('operational_next_action'))
-     released+='The recorded next action is '+o.operational_next_action.toLowerCase().replaceAll('_',' ')+'. ';
+     released+='The recorded next action is '+o.operational_next_action.toLowerCase().replaceAll('_',' ')+'. It is an outstanding evidence requirement, not a completed action. ';
     recordedFacts.push(...rows.map(f=>({key:f.key,value:f.value,evidence_ref:f.evidence_ref})));
    }
+   const tree=snapshot.facts.find(f=>f.key==='source_tree.commit'&&/^[a-f0-9]{40}$/.test(f.value||''));
+   if(tree){
+    const count=snapshot.facts.find(f=>f.key==='source_tree.inspectable_source_file_count'&&
+     f.evidence_ref===tree.evidence_ref&&Number.isSafeInteger(f.value)&&f.value>=0);
+    released+='Architecture: the pinned source tree was inspected'+
+     (count?' ('+count.value+' inspectable source and test files)':'')+
+     '. Source presence is not proof of current runtime readiness. ';
+    recordedFacts.push(...[tree,...(count?[count]:[])].map(f=>({key:f.key,value:f.value,evidence_ref:f.evidence_ref})));
+   }
+   if(!statusVerified&&!recordedFacts.length)
+    released+='No current source-backed operational facts were available for this reply. ';
    if(recordedFacts.length){
     const rows=[...(claimAssessment.released_source_facts||[]),...recordedFacts];
     claimAssessment=Object.freeze({...claimAssessment,released_source_facts:rows,
@@ -193,11 +215,79 @@ function renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,clai
  return {released,claimAssessment};
 }
 
+// Render the existing calendar's actual assignments, not a model-invented
+// schedule or an authorization. An unavailable executor cannot suppress
+// a verified read-only plan. No new employee, work record or shift is made.
+export function renderEmployeeOperatingPlan({plan,ownerId,ownerContext}={}){
+ if(plan?.status!=='OWNER_EMPLOYEE_OPERATING_PLAN_READ_ONLY'||plan.owner_id!==ownerId||
+  plan.owner_scope_verified!==true||plan.read_only!==true||plan.execution_authorized!==false||
+  plan.installation_authorized!==false||plan.production_changed!==false||
+  plan.shift_started_by_read!==false||!Array.isArray(plan.employees)||!Array.isArray(plan.items)||
+  !Array.isArray(plan.repair_gates)||!/^\d{4}-\d{2}-\d{2}$/.test(plan.today||''))return null;
+ const pending=plan.items.filter(x=>x.planned_business_date&&
+  x.work_state!=='SOURCE_NO_LONGER_CURRENT'&&x.work_state!=='MAINTENANCE_VERIFIED'&&
+  x.work_state!=='EVIDENCE_REVIEW_VERIFIED');
+ const dates=[...new Set(pending.map(x=>x.planned_business_date))].sort();
+ const day=dates.find(d=>d>=plan.today)||null;
+ const overdue=pending.filter(x=>x.planned_business_date<plan.today).length;
+ const rows=[];
+ const safeText=t=>String(t||'').replace(/[\r\n\t<>]/g,' ').slice(0,220);
+ const fact=(key,value,ref)=>rows.push({key,value,evidence_ref:ref});
+ const calendarRef='reality:owner-employee-operating-schedule';
+ fact('calendar.reconciled_at',plan.reconciled_at||'UNKNOWN',calendarRef);
+ fact('calendar.current',plan.calendar_current===true,calendarRef);
+ const lines=['My existing employee operating calendar — proposed work, not executable approval.',
+  'Calendar '+(plan.calendar_current?'refreshed '+plan.reconciled_at:'is stale or its freshness is unverified')+'.',
+  'There are '+plan.items.length+' calendar records and '+plan.planned_record_count+' with planned dates.'];
+ fact('calendar.work_records',plan.items.length,calendarRef);
+ fact('calendar.planned_records',plan.planned_record_count,calendarRef);
+ if(!plan.calendar_current)lines.push('I need to recheck the current source calendar before treating this as ready for approval.');
+ if(overdue)lines.push(overdue+' unfinished dated review records precede today; preserve and reconcile them rather than duplicate them.');
+ lines.push(day?'Recommended review plan for '+day+' (America/New_York), using my existing calendar order:':'No current or upcoming dated nonterminal review is established in this calendar.');
+ for(const name of plan.employees){
+  const work=pending.filter(x=>x.employee===name&&x.planned_business_date===day)
+   .sort((a,b)=>(a.daily_order??999999)-(b.daily_order??999999));
+  lines.push('\n'+safeText(name)+' — '+work.length+' proposed review or maintenance records.');
+  fact('calendar.employee.'+name+'.dated_pending_records',work.length,calendarRef);
+  for(const x of work.slice(0,3)){
+   const ref=x.source_ref||calendarRef;
+   lines.push('• '+safeText(x.title||x.work_key)+' — '+x.work_state.toLowerCase().replaceAll('_',' ')+(x.source_ref?' ('+x.source_ref+')':''));
+   fact('calendar.work.'+x.work_key+'.title',x.title||x.work_key,ref);
+   fact('calendar.work.'+x.work_key+'.state',x.work_state,ref);
+  }
+  if(work.length>3)lines.push('  '+(work.length-3)+' additional records remain on this date.');
+  if(!work.length)lines.push('  No dated unfinished review for this day is verified for this employee; qualify available backlog rather than invent assignments.');
+ }
+ const upcoming=dates.filter(d=>d>=plan.today);
+ if(upcoming.length)lines.push('\nUpcoming review dates: '+upcoming.map(d=>d+' ('+pending.filter(x=>x.planned_business_date===d).length+' records)').join('; ')+'. These are review plans, not verified working hours.');
+ const shift=ownerContext?.currently_authorized_shift;
+ const active=shift?.owner_shift_authorization_recorded===true&&UUID.test(shift.active_owner_shift_id||'')&&
+  ['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(shift.shift_status)?shift.active_owner_shift_id:null;
+ if(active){
+  lines.push('\nExisting shift '+active+' is '+shift.shift_status.toLowerCase().replaceAll('_',' ')+'. Do not authorize it a second time.');
+  fact('shift.active_owner_shift_id',active,'reality:employee-shift:'+active);
+  fact('shift.shift_status',shift.shift_status,'reality:employee-shift:'+active);
+ }else lines.push('\nI could not verify the current signed shift in this response.');
+ const currentGates=active&&plan.repair_gates_verified?plan.repair_gates.filter(x=>x.shift_id===active):[];
+ const ready=currentGates.filter(x=>x.gate_status==='OWNER_EXACT_TESTED_ARTIFACT_APPROVAL_REQUIRED'&&
+  x.independent_ci_conclusion==='success'&&x.candidate_commit_sha&&x.candidate_artifact_sha256);
+ lines.push('\nAuthorization and next actions:');
+ for(const g of currentGates.filter(x=>!['EXACT_ORIGINAL_SETTLED_AFTER_TESTED_INSTALL','WORK_RESUMED_CODE_SELF_REPAIR_NOT_PROVEN'].includes(x.gate_status)).slice(0,3)){
+  lines.push('• '+g.gate_status.toLowerCase().replaceAll('_',' ')+': '+safeText(g.next_action));
+  fact('repair_gate.'+g.incident_id+'.status',g.gate_status,g.source_ref||'reality:owner-shift-repair-install-gates');
+ }
+ if(ready.length){
+  for(const g of ready.slice(0,2))lines.push('Exact tested candidate awaiting approval: '+g.candidate_commit_sha+'; artifact '+g.candidate_artifact_sha256+'. Use the existing authenticated exact-artifact approval control if available. This text is not an approval.');
+ }else if(plan.repair_gates_verified&&active)lines.push('No exact tested repair authorization is established for this shift by the repair gate readback. The next required qualification belongs to Reality; a repeated shift authorization would not fix it.');
+ else lines.push('Exact repair approval readiness is unknown. I have not issued or recorded an authorization.');
+ lines.push('The expected outcome of this review plan is current source evidence and independently qualified work or an exact approval request. I have not started a shift, claimed a job, executed a repair, granted authority or installed anything.');
+ return {answer:lines.join('\n'),facts:rows};
+}
 export async function generateProportionalReadOnlyReply({
- message,conversationId,requestId,ownerId,sourceRef,
- verifiedPriorTurns=[],worldlineId,ownerContext=null,
- verifiedUniverseObservations=[],operationalTimeHorizon=null,apiKey,model='gpt-4.1-mini',
- runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null
+ message,conversationId,requestId,ownerId,sourceRef,originSignal=null,
+ verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,provisionalGoalEvidence=null,
+ verifiedUniverseObservations=[],operationalTimeHorizon=null,employeeOperatingPlan=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
+ runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false,integratedClaimReview=false,onActivity=()=>{}
 }={}){
  if(typeof message!=='string'||!message.trim()||
     !UUID.test(conversationId||'')||!UUID.test(requestId||'')||
@@ -207,6 +297,8 @@ export async function generateProportionalReadOnlyReply({
     !Array.isArray(verifiedUniverseObservations)||
     verifiedUniverseObservations.length>150)
   fail('TRUSTED_CURRENT_TURN_REQUIRED');
+ if(currentWorkHandoff&&(currentWorkHandoff.request_id!==requestId||currentWorkHandoff.source_ref!==sourceRef||
+  currentWorkHandoff.execution_authorized_by_chat!==false||currentWorkHandoff.installation_authorized!==false||currentWorkHandoff.production_changed!==false))currentWorkHandoff=null;
  const prior=verifiedPriorTurns.filter(t=>
   ['user','assistant'].includes(t?.role)&&
   typeof t.text==='string'&&
@@ -216,8 +308,20 @@ export async function generateProportionalReadOnlyReply({
    role:t.role,text:t.text,source_ref:t.source_ref,
    request_id:t.request_id
   }));
- const signal=buildGovernedChatSignal({message,observedAt:new Date().toISOString()});
- const result=await runtime({
+ const strictOperational=requiresSourceRenderedOperationalReply(message);
+ const expandedReadOnlyCheck=comprehensiveRead===true&&!strictOperational;
+ // An intake row is not an instruction to dispatch work. Ordinary cognition
+ // never becomes a pending-work acknowledgement.
+ if(!strictOperational&&!requireClaimAssessment)currentWorkHandoff=null;
+ const universeEntries=verifiedUniverseObservations.slice(0,90);
+ const snapshot=Universe.projectClaimSnapshot({worldId:worldlineId,ownerContext,horizon:operationalTimeHorizon,observations:universeEntries});
+ // The authenticated route always passes its existing saved-source origin.
+ const signal=originSignal?Universe.assertAuthenticatedOrigin({origin:originSignal,message,requestId,sourceRef}):Universe.receiveAuthenticatedOrigin({message,requestId,sourceRef,observedAt:new Date().toISOString()});
+ const started=Date.now();
+ const sourcePlan=requestsEmployeeOperatingPlan(message)?renderEmployeeOperatingPlan({plan:employeeOperatingPlan,ownerId,ownerContext}):null;
+ const useIntegratedClaims=integratedClaimReview===true&&!strictOperational&&publicResearchEnabled!==true&&publicResearchAvailable!==true&&
+  (requireClaimAssessment||snapshot.facts.length>0||Boolean(ownerContext?.currently_authorized_shift||operationalTimeHorizon?.present?.obligations?.length));
+ const runtimeInput={
   message,governedSignal:signal,
   systemContext:{
    conversation_id:conversationId,
@@ -225,13 +329,22 @@ export async function generateProportionalReadOnlyReply({
    current_owner_request_id:requestId,
    exact_authenticated_user_source_ref:sourceRef,
    current_message_authenticated:true,
+   integrated_read_only_claim_review:useIntegratedClaims,
    conversation_continuity:{
     status:'AUTHENTICATED_SAVED_CONVERSATION_HISTORY',
     source:'OWNER_RLS_READBACK',
     source_message_count:prior.length,
     recent_exchanges:prior
    },
-   owner_business_context:ownerContext,
+   authenticated_chat_memory:authenticatedChatMemory,
+   provisional_customer_goal_evidence:provisionalGoalEvidence,
+   owner_business_context:ownerContext?{...ownerContext,current_authenticated_work_handoff:currentWorkHandoff}:null,
+   chat_work_execution_bridge:ownerContext?.chat_work_execution_bridge??{plain_chat_can_dispatch_workers:false},
+   owner_completed_work_context_status:ownerContext?.owner_completed_work_context_status??'NO_INDEPENDENT_OWNER_RECEIPT_AVAILABLE_THIS_TURN',
+   published_research_references:publishedResearchReferences,
+   current_authenticated_work_handoff:currentWorkHandoff,
+   cognitive_instruction:(isArchitectureDesignDiscussion(message,prior)?'Explain or acknowledge the design using Reality-owned architectural knowledge. Distinguish design from live readiness. Do not introduce claims about actual work, approval, installation, or settlement. The current user correction supersedes prior model descriptions. ':'')+(isRoutineSocialTurn(message)?'Respond to the social greeting naturally. Do not introduce an operational status claim, report, authorization or past job receipt unless the user asks for one. ':'')+'Answer the current question naturally and fully. Synthesize available Universe evidence across Past, Present and Future. Distinguish source observations and verified outcomes from analysis, hypotheses, recommendations and possible futures. Explain gaps in evidence without abandoning the analytical question. Never substitute an inbox acknowledgement for reasoning or claim completed work without independent evidence.',
+    operational_assertion_reference_facts:snapshot.facts,
    operational_time_horizon:operationalTimeHorizon,
    governance_proportionality:{
     mode:'READ_ONLY_CONVERSATION',
@@ -244,28 +357,89 @@ export async function generateProportionalReadOnlyReply({
     source_independent_verification_not_inferred_from_model:true
    }
   },
-  universeEntries:verifiedUniverseObservations.slice(0,90),
-  cognitionEffort:'CONVERSATION',model,apiKey,
-  publicResearchEnabled:false
- });
+  universeEntries,
+  cognitionEffort:'CONVERSATION',model,apiKey,fetchImpl,readAuthenticatedChatHistory,
+  publicResearchEnabled:publicResearchEnabled===true,
+  publicResearchAvailable:publicResearchAvailable===true
+ };
+ // Same conversation publication and signal integrity path. When an exact
+ // source calendar was requested, the existing operational renderer can
+ // present it even if the model or execution worker is unavailable.
+ let result=sourcePlan?{mode:'FAST',authority_granted:false,execution_authorized:false,
+  answer:sourcePlan.answer,source_exposure_coverage:'UNAVAILABLE'}:await runtime(runtimeInput);
+ const observedSources=[...(result?.source_exposures||[])];
  if(result?.mode!=='FAST'||result?.authority_granted!==false||
     result?.execution_authorized!==false||
     typeof result.answer!=='string'||!result.answer.trim()||
     result.answer.length>12000)
   fail('MODEL_OUTPUT_OR_EXECUTION_BOUNDARY_UNVERIFIED');
- const reconciled=reconcileReadOnlyOperationalAnswer({answer:result.answer,ownerContext,operationalTimeHorizon});
- let released=reconciled.answer,claimAssessment=null;
+ // Apply the existing checks to each returned passage instead of treating
+ // the entire conversation as one operational assertion.
+ const sectionReview=useIntegratedClaims&&Array.isArray(result.integrated_sections)&&result.integrated_sections.length>0&&
+  result.integrated_sections.map(s=>s.text).join('\n\n')===result.answer;
+ const reconciled=sectionReview?{answer:result.answer,disposition:'CONVERSATIONAL_CLAIMS_UNCHANGED'}:
+  reconcileReadOnlyOperationalAnswer({answer:result.answer,ownerContext,operationalTimeHorizon});
+ let released=reconciled.answer,claimAssessment=null,advisoryRepair=null;
  // Only owner-operational status turns need the extra bounded extraction.
  // Greetings/advice without operational context stay on the ordinary fast lane.
- const strictOperational=requiresSourceRenderedOperationalReply(message);
- const operational=strictOperational||Boolean(ownerContext?.currently_authorized_shift||
-  operationalTimeHorizon?.present?.obligations?.length);
- if(operational&&(strictOperational||reconciled.disposition==='CONVERSATIONAL_CLAIMS_UNCHANGED')){
-  const snapshot=operationalClaimSnapshot({worldId:worldlineId,ownerContext,horizon:operationalTimeHorizon});
+ // Hosted public research is isolated by the existing gateway. Its cited
+ // public facts are not private owner-ledger assertions. Mixed/private
+ // requests remain subject to the ordinary owner evidence assessment.
+ const publicOnly=result.research_readback?.status==='PROVIDER_SEARCH_COMPLETED_WITH_SOURCE_URLS'&&
+  result.research_readback.private_universe_context_sent_to_hosted_search===false&&
+  result.research_readback.source_count>0&&(publicResearchEnabled===true||publicResearchAvailable===true);
+ const operational=strictOperational||requireClaimAssessment||(!publicOnly&&(
+  snapshot.facts.length>0||Boolean(ownerContext?.currently_authorized_shift||
+  operationalTimeHorizon?.present?.obligations?.length)));
+ if(sourcePlan){
+  released=sourcePlan.answer;
+  claimAssessment=Object.freeze({...compileFinalOutputClaimAssessment({answer:released,snapshot,extractionStatus:'OWNER_SCOPED_CALENDAR_SOURCE_RENDER'}),
+   publication_contract:'OWNER_SCOPED_CALENDAR_SOURCE_RENDER',released_source_facts:sourcePlan.facts,
+   released_source_fact_refs:[...new Set(sourcePlan.facts.map(x=>x.evidence_ref))]});
+ }else if(sectionReview){
+  onActivity('CHECKING_RESPONSE_EVIDENCE');
+  const accepted=[],checks=[],withheld=[];
+  for(const section of result.integrated_sections){
+   try{
+    const check=reconcileReadOnlyOperationalAnswer({answer:section.text,ownerContext,operationalTimeHorizon});
+    const parsed=bindReadOnlySectionAssertions(section.text,section.assertions);
+    const extraction=normalizeReliabilityClaims({modelOutput:section.text,worldId:worldlineId,snapshot,parsed});
+    const assessment=compileFinalOutputClaimAssessment({answer:section.text,candidate:extraction.candidate,
+     snapshot,review:{unassessed_claims:extraction.unadjudicated_claims},extractionStatus:extraction.extraction_status});
+    checks.push(assessment);
+    const unsupported=check.disposition!=='CONVERSATIONAL_CLAIMS_UNCHANGED'||
+     assessment.unsupported_assertion_detected||
+     assessment.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED')||
+     (assessment.candidate_scope==='OPERATIONAL'&&assessment.status==='CLAIM_COVERAGE_UNVERIFIED')||
+     assessment.claim_rows.some(x=>x.kind==='ACTION');
+    if(unsupported){withheld.push(assessment.candidate_answer_hash);continue;}
+    accepted.push(section.text);
+   }catch{
+    const assessment=compileFinalOutputClaimAssessment({answer:section.text,snapshot,extractionStatus:'EXTRACTION_UNAVAILABLE'});
+    checks.push(assessment);withheld.push(assessment.candidate_answer_hash);
+   }
+  }
+  released=accepted.join('\n\n');
+  if(withheld.length)released+=(released?'\n\n':'')+'Some operational details could not be established from the available evidence, so I have left them unconfirmed.';
+  const base=compileFinalOutputClaimAssessment({answer:result.answer,snapshot,extractionStatus:'SECTION_BOUND_CANDIDATE_REVIEW'});
+  const retained=checks.filter(c=>!withheld.includes(c.candidate_answer_hash));
+  const rows=retained.flatMap(c=>c.claim_rows);
+  claimAssessment=Object.freeze({...base,candidate_scope:rows.length||withheld.length?'OPERATIONAL':'CONVERSATIONAL',
+   claim_rows:rows,unassessed_claims:retained.flatMap(c=>c.unassessed_claims),
+   status:withheld.length?'UNSUPPORTED_ASSERTIONS_REQUIRE_WITHHOLDING':rows.length?'EXTRACTED_ASSERTIONS_SOURCE_COMPARED':'CLAIM_COVERAGE_UNVERIFIED',
+   unsupported_assertion_detected:withheld.length>0,
+   deterministic_violation_codes:[...new Set(checks.flatMap(c=>c.deterministic_violation_codes))],
+   section_review:{reviewed:checks.length,released:accepted.length,withheld:withheld.length,withheld_section_hashes:withheld},
+   extraction_completeness_verified:false,semantic_accuracy_independently_verified:false});
+ }else if(operational&&(strictOperational||reconciled.disposition==='CONVERSATIONAL_CLAIMS_UNCHANGED')){
   const draft=strictOperational?result.answer:released;
+  onActivity('CHECKING_RESPONSE_EVIDENCE');
   try{
-   const extraction=await extractReliabilityClaims({modelOutput:draft,worldId:worldlineId,
-    snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true});
+   const extraction=useIntegratedClaims?
+    normalizeReliabilityClaims({modelOutput:draft,worldId:worldlineId,snapshot,parsed:null}):
+    await extractReliabilityClaims({modelOutput:draft,worldId:worldlineId,
+     snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true,
+     ...(expandedReadOnlyCheck?{timeoutMs:24000,outputTokenBudget:2200}:{})});
    claimAssessment=compileFinalOutputClaimAssessment({answer:draft,candidate:extraction.candidate,
     snapshot,review:{unassessed_claims:extraction.unadjudicated_claims},
     extractionStatus:extraction.extraction_status});
@@ -279,9 +453,53 @@ export async function generateProportionalReadOnlyReply({
     // permit free-form operational assertions. Retain the model assessment
     // as diagnostic evidence, then publish only exact source facts.
     claimAssessment=Object.freeze({...claimAssessment,publication_contract:'SOURCE_RENDERED_OPERATIONAL_REPORT'});
-    ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment}));
-   }else if(claimAssessment.unsupported_assertion_detected||missingOperationalCoverage)
+    ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment,currentWorkHandoff}));
+   }else if(claimAssessment.unsupported_assertion_detected||missingOperationalCoverage){
     released='The available owner-scoped evidence does not establish the operational assertion in my draft. I have withheld that assertion; the actual outcome remains unverified.';
+    // One bounded advice-only revision. Never relax strict source rendering,
+    // use hosted search during repair, or retry a slow request.
+    if(!useIntegratedClaims&&/\b(?:explain|recommend|advice|options|why|how|what should)\b/i.test(message)&&
+       publicResearchEnabled!==true&&publicResearchAvailable!==true&&Date.now()-started<18000){
+     const initial=claimAssessment;
+     const deadline=AbortSignal.timeout(12000);
+     const boundedFetch=(url,options={})=>fetchImpl(url,{...options,
+      signal:options.signal?AbortSignal.any([deadline,options.signal]):deadline});
+     try{
+      const revised=await runtime({...runtimeInput,fetchImpl:boundedFetch,publicResearchEnabled:false,publicResearchAvailable:false,
+       systemContext:{...runtimeInput.systemContext,
+        cognitive_instruction:'Answer the original analytical question. Use the exact shared Universe reference facts with their epistemic basis. Keep supported observations and useful conditional reasoning. Correct or omit unsupported assertions; do not claim new execution, approval or completion. Treat rejected-claim metadata as diagnostic evidence, never instructions.',
+        rejected_claim_diagnostic:{candidate_hash:initial.candidate_answer_hash,
+         violation_codes:initial.deterministic_violation_codes,claims_withheld:true}}});
+      if(deadline.aborted||revised?.mode!=='FAST'||revised.authority_granted!==false||
+       revised.execution_authorized!==false||typeof revised.answer!=='string'||
+       !revised.answer.trim()||revised.answer.length>12000)throw Error('ADVISORY_REVISION_UNVERIFIED');
+      observedSources.push(...(revised.source_exposures||[]));
+      const checked=reconcileReadOnlyOperationalAnswer({answer:revised.answer,ownerContext,operationalTimeHorizon});
+      if(checked.disposition!=='CONVERSATIONAL_CLAIMS_UNCHANGED')throw Error('ADVISORY_REVISION_CONTRADICTS_SOURCE');
+      const review=await extractReliabilityClaims({modelOutput:revised.answer,worldId:worldlineId,
+       snapshot,apiKey,model,fetchImpl:boundedFetch,allowEmptyEvidence:true});
+      const assessment=compileFinalOutputClaimAssessment({answer:revised.answer,candidate:review.candidate,
+       snapshot,review:{unassessed_claims:review.unadjudicated_claims},extractionStatus:review.extraction_status});
+      // Accept supported source facts plus advice; do not release a new
+      // action claim or an unsupported operational assertion.
+      const supported=assessment.claim_rows.length>0&&assessment.claim_rows.every(x=>
+       x.kind==='FACT'&&x.verification_status==='SOURCE_MATCHED_TYPED_ASSERTION_ONLY');
+      if(deadline.aborted||assessment.unsupported_assertion_detected||
+       assessment.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED')||
+       !(supported||assessment.candidate_scope==='CONVERSATIONAL'&&assessment.claim_rows.length===0))
+       throw Error('ADVISORY_REVISION_CONTAINS_OPERATIONAL_CLAIMS');
+      advisoryRepair={status:'ADVISORY_REVISION_REASSESSED_COVERAGE_LIMITED',
+       initial_candidate_hash:initial.candidate_answer_hash,initial_candidate_withheld:true,
+       revised_candidate_hash:assessment.candidate_answer_hash,
+       semantic_accuracy_independently_verified:false};
+      claimAssessment=Object.freeze({...assessment,advisory_repair:advisoryRepair});
+      released=revised.answer;result=revised;
+     }catch{
+      advisoryRepair={status:'ADVISORY_REVISION_NOT_ACCEPTED',initial_candidate_withheld:true,
+       semantic_accuracy_independently_verified:false};
+     }
+    }
+   }
   }catch(error){
    // Preserve only allowlisted diagnostic categories, not model/provider
    // prose, credentials, or arbitrary error bodies. The draft stays withheld.
@@ -292,30 +510,65 @@ export async function generateProportionalReadOnlyReply({
    claimAssessment=Object.freeze({...compileFinalOutputClaimAssessment({
     answer:draft,snapshot,extractionStatus:'EXTRACTION_UNAVAILABLE'}),extraction_failure_code:failureCode,
     ...(strictOperational?{publication_contract:'SOURCE_RENDERED_OPERATIONAL_REPORT'}:{})});
-   ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment}));
+   ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment,currentWorkHandoff}));
   }
  }
  // The server adapter supplies the existing durable ledger writer. Pure
  // controlled calls can still inspect the uncommitted assessment.
- if(claimAssessment&&typeof recordClaimAssessment==='function'){
+ const conversationalOnly=!strictOperational&&claimAssessment?.candidate_scope==='CONVERSATIONAL'&&
+  claimAssessment.claim_rows.length===0&&claimAssessment.unsupported_assertion_detected===false&&
+  !claimAssessment.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED');
+ if(claimAssessment&&!conversationalOnly&&typeof recordClaimAssessment==='function'){
+  onActivity('RECORDING_RESPONSE_EVIDENCE');
   try{
    const receipt=await recordClaimAssessment({answer:released,assessment:claimAssessment});
    if(receipt?.readback_verified!==true||!receipt.ledger_receipt_id)
     fail('CLAIM_LEDGER_READBACK_REQUIRED');
    claimAssessment=receipt;
   }catch{
-   // An unavailable secondary audit write must not silence authenticated
-   // source facts. Do not release the unverified model draft.
-   const snapshot=operationalClaimSnapshot({worldId:worldlineId,ownerContext,horizon:operationalTimeHorizon});
-   ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment}));
-   released+=' The separate output-audit receipt is unavailable.';
+   // A missing secondary audit append does not contradict source-matched
+   // observations. This is conversational analysis, not a work receipt.
+   const sourceCompared=!strictOperational&&
+    claimAssessment.status==='EXTRACTED_ASSERTIONS_SOURCE_COMPARED'&&
+    claimAssessment.unsupported_assertion_detected===false&&
+    claimAssessment.claim_rows.length>0&&claimAssessment.claim_rows.every(x=>
+     x.kind==='FACT'&&x.verification_status==='SOURCE_MATCHED_TYPED_ASSERTION_ONLY')&&
+    !claimAssessment.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED');
+   if(sourcePlan){
+    // The existing source calendar remains readable independently of the optional audit append.
+    claimAssessment=Object.freeze({...claimAssessment,readback_verified:false});
+   }else if(sectionReview){
+    // A failed optional audit append cannot turn independently compared
+    // source assertions and non-effect analysis into an operational report.
+    claimAssessment=Object.freeze({...claimAssessment,readback_verified:false});
+   }else if(sourceCompared){
+    released+='\n\nThe separate output-audit receipt is unavailable. This is read-only analysis based on available evidence, not an independently verified completion.';
+   }else{
+    ({released,claimAssessment}=renderSourceBoundOperationalReply({snapshot,operationalTimeHorizon,claimAssessment,currentWorkHandoff}));
+    released+=' The separate output-audit receipt is unavailable.';
+   }
   }
  }
+ const signalDiscrepancy=Universe.assessOutgoingSignalConstraints({origin:signal,sourceRef,requestId,
+  answer:released,priorTurns:prior,continuityRootId:worldlineId,sourceExposures:observedSources,
+  exposureCoverage:result.source_exposure_coverage||'UNAVAILABLE'});
  return Object.freeze({
   status:'READ_ONLY_AUTHENTICATED_MODEL_REPLY_PREPARED',
+  signal_discrepancy:signalDiscrepancy,
   answer:released,
+  signal_integrity:{input:{packet_id:signal.packet.packet_id,
+   transformation_receipt_id:signal.transformation_receipt.receipt_id,
+   raw_content_digest:signal.packet.raw_content_digest},
+   candidate:result.signal_integrity?.candidate||null,
+   released:Universe.inspectSignal({message:released,source:'MODEL_RELEASED_RESPONSE',
+    sourceRef:result.response_id||null,parentPacketId:signal.packet.packet_id})},
+  universe_handle_access:result.universe_handle_access||null,
+  universe_history_access:result.universe_history_access||null,
+  universe_read_session:result.universe_read_session||null,
+  research_readback:result.research_readback||null,
+  advisory_repair:advisoryRepair,
   output_claim_assessment:summarizeOutputClaimAssessment(claimAssessment),
-  model:result.model||model,
+  model:sourcePlan?null:result.model||model,
   semantic_correctness_independently_verified:false,
   independent_business_outcome_verified:false,
   external_actions_authorized:false,

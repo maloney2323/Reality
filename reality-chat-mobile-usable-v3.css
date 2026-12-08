@@ -209,3 +209,19 @@ body[data-reality-route="chat"] #realityOwnerIncidentChat .rx-owner-incidents-re
 @media(prefers-reduced-motion:reduce){
  body[data-reality-route="chat"] #privateSend{transition:none!important}
 }
+
+/* Keep existing decision actions visible in both layouts. Goal controls and
+ * technical details remain optional; no approval or network request on render. */
+body[data-reality-route="chat"] #realityChatInlineDecisions{
+ display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+}
+body[data-reality-route="chat"] #realityChatInlineDecisions button{
+ min-height:40px;white-space:normal;font-size:12px;
+}
+@media(max-width:900px){
+ body.reality-unified-ui[data-reality-route="chat"] #realityChatComposer .reality-chat-composer-controls{
+  display:flex!important;flex-wrap:wrap;justify-content:flex-start!important;margin:4px 0 0!important;
+ }
+ body.reality-unified-ui[data-reality-route="chat"] #realityChatComposer .reality-chat-goal-options{display:none!important}
+ body.reality-unified-ui[data-reality-route="chat"] #realityChatInlineDecisions{display:flex!important;gap:6px}
+}

@@ -118,7 +118,8 @@ test('company workforce questions use a dedicated non-shift read-only Chat path'
  const context=readFileSync(new URL('../src/reality-employee-shift-chat-context-v1.js',import.meta.url),'utf8');
  assert.match(api,/readVerifiedRealityCompanyWorkforceForChat\(\{\s*session,message:text,db:isolated\s*\}\)/);
  assert.match(api,/\.\.\.workerWakeObservations,\s*\.\.\.companyWorkforceObservations/);
- assert.match(api,/connected_world_observations:ownerUniverse\.observations/);
+ assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);
+ assert.doesNotMatch(api,/runLiveIntelligenceOrchestration/);
  assert.match(context,/export async function readVerifiedRealityCompanyWorkforceForChat/);
  assert.match(context,/const company=assessRealityCompanyWorkforce\(workday\)/);
  const functionBody=context.split('export async function readVerifiedRealityCompanyWorkforceForChat')[1];

@@ -210,7 +210,11 @@ test('Send places owner text into transcript immediately and preserves typed wor
  assert.match(index,/reality:chat-request-failed/);
  assert.match(index,/YOU · DELIVERY NOT VERIFIED/);
  assert.match(index,/YOU · SAVED · REPLY NOT VERIFIED/);
- assert.match(index,/Retry this saved reply/);
+ assert.match(index,/Check for saved answer/);
+ assert.doesNotMatch(index,/Retry this saved reply/);
+ const lookup=index.slice(index.indexOf('retry.dataset.recoverRequestId=message.request_id'),index.indexOf('notice.append(heading,explanation,retry)'));
+ assert.match(lookup,/method:'GET'/);
+ assert.doesNotMatch(lookup,/method:'POST'/);
  assert.match(index,/realitySavedUnansweredTurns/);
  assert.match(index,/el\('privatePrompt'\)\.value=value/);
  assert.match(status,/transcript\.append\(block\)/);
@@ -221,6 +225,6 @@ test('Send places owner text into transcript immediately and preserves typed wor
  assert.match(status,/reality:chat-request-failed/);
  assert.doesNotMatch(status,/parent\.insertAdjacentElement\('afterend',block\)/);
  assert.match(css,/#privateTranscript #realityChatRequestStatus/);
- assert.match(workspace,/panels\.work\.append\(otherWork\)/);
+ assert.match(workspace,/technical\.append\(otherWork\)/);
  assert.match(workspace,/panels\.proof\.append\(proofLead\)/);
 });

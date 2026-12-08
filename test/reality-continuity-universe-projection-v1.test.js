@@ -120,8 +120,11 @@ test('authenticated canonical Universe Chat skips stale duplicate native-store f
 test('server-only authenticated Chat selects canonical Universe source',()=>{
  const api=readFileSync(new URL('../api/reality/personal-chat.js',
   import.meta.url),'utf8');
- assert.match(api,/canonical_continuity_is_universe_source:true/);
- assert.match(api,/continuity_root_id:scopedRoot/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(api,/Universe\.projectOwnerConversationContext\(\{/);
+ assert.match(universe,/canonical_continuity_is_universe_source:true/);
+ assert.match(api,/continuityRootId:scopedRoot,worldlineId:scopedRoot/);
+ assert.match(api,/continuityHistory:ctx\.values\.durable_universe\?\?null/);
  assert.match(api,/publishPrivateAssistantAtomically/);
 });
 

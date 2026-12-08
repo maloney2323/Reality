@@ -157,6 +157,15 @@
    'All three time horizons checked against Reality’s actual owner records. '+
    'A discovery observation is not an authorized job or measured savings.':
    verified+' of 3 time horizons verified. Missing or stale evidence is not inferred to be work.';
+  const inv=data.universe_admission_inventory;
+  if(inv?.status==='OWNER_UNIVERSE_ADMISSION_INVENTORY_READ_ONLY'&&
+     inv.read_only===true&&inv.original_job_admitted===false&&
+     inv.execution_authorized===false&&
+     isNonnegInt(inv.unlinked_nonterminal_count)&&
+     isNonnegInt(inv.current_independent_source_review_count))
+   status.textContent+=' Admission evidence: '+inv.unlinked_nonterminal_count+
+    ' unlinked nonterminal source records; '+inv.current_independent_source_review_count+
+    ' currently independently reviewed. Not executable job counts.';
   // The new CEO-style executive brief uses the same owner-authorized
   // read-only source projection. It never changes the original three
   // counts, promotes a prediction, or approves executable work.
@@ -307,8 +316,14 @@
     universe.verified_parent_count+
     ' independently verified parent outcome(s), '+
     universe.unfinished_obligation_count+
-    ' unfinished original/source obligation(s). '+
-    'Verified results inform the next decision; neither Universe nor Future authorizes execution.';
+    ' unfinished original/source obligation(s). ';
+   const applied=universe.verified_next_qualification_application_count;
+   if(Number.isSafeInteger(applied)&&applied>0&&applied<=universe.verified_parent_count){
+    executive.textContent+=applied+' verified outcome(s) used in the next qualification. ';
+   }else{
+    executive.textContent+='No use of a verified outcome in the next qualification has been proven here. ';
+   }
+   executive.textContent+='Neither Universe nor Future authorizes execution.';
   }
   // Governing Reality's own engineering uses the SAME original/Continuity
   // and the independently read service-only maintenance warrant; a model

@@ -122,6 +122,44 @@ test('trusted service derives owner, goal, conversation from current DB context 
  assert.equal(sourceCalls[0].env,env);
  assert.equal(loaded.preclaim_verified_source_digest,DIGEST);
 });
+test('working-version read-only preflight accepts no executable connector and preserves original identity',async()=>{
+ const job=makeJob();
+ delete job.connector;
+ const {factory,calls}=configured({job});
+ const loaded=await factory.loadTrustedAuthorizedOriginal(args);
+ assert.equal(loaded.qualifiedOriginal.original_work_id,WORK);
+ assert.equal(loaded.workItem.connector,null);
+ assert.equal(loaded.source_adapter_read_only,true);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].name,'reality_read_shift_original_execution_context_v1');
+ const output=await factory.runOriginal({...loaded,ownerId:OWNER,shiftId:SHIFT,
+  shiftReadback:readback(),ownerLedgerReadback:ledger()});
+ assert.equal(output.status,'SAME_ORIGINAL_JOB_SHARED_REPAIR_HANDOFF');
+ assert.equal(output.original_job_settled,false);
+ assert.equal(output.no_new_original_job_created,true);
+ assert.equal(output.installation_authorized_by_employee,false);
+ assert.equal(output.production_changed,false);
+});
+test('working-version read-only preflight still denies consequential, foreign or unverified work',async()=>{
+ const valid=makeJob();
+ delete valid.connector;
+ for(const job of [
+  {...valid,work_item:{...valid.work_item,consequential:true}},
+  {...valid,work_item:{...valid.work_item,connector:'external'}},
+  {...valid,owner_id:CONVO},
+  {...valid,independent_verifier:null}
+ ]){
+  await assert.rejects(configured({job}).factory.loadTrustedAuthorizedOriginal(args),
+   /CURRENT_CONTINUITY_ORIGINAL_PRECLAIM_MISMATCH/);
+ }
+ const bad={...valid,independent_verifier:{verify:async()=>({
+  original_work_id:WORK,independent:true,independently_verified:true,
+  evidence_kind:'OBSERVED_FAILURE',blocker_class:'MISSING_INSTRUMENT',
+  provider_effect_may_have_occurred:true,external_action_performed:false
+ })}};
+ await assert.rejects(configured({job:bad}).factory.loadTrustedAuthorizedOriginal(args),
+  /SOURCE_PROVIDER_PREFLIGHT_NOT_REPRODUCED_NO_CLAIM/);
+});
 test('custom trusted original execution uses existing source-backed Reality runner and does not certify settlement',async()=>{
  const {factory}=configured();
  const job=await factory.loadTrustedAuthorizedOriginal(args);

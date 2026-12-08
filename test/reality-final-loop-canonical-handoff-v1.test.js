@@ -1,3 +1,7 @@
+import {assertRealityUnifiedShiftGraph} from '../src/reality-shift-unified-execution-controller-v1.js';
+import {projectOwnerFinalLoopTimeReadback} from '../src/reality-final-loop-owner-time-bridge-v1.js';
+import {verifySharedFinalLoopContinuityGuard} from '../src/reality-final-loop-signed-worker-bridge-v1.js';
+import {projectFinalLoopUniverseFeedback} from '../src/reality-final-loop-universe-feedback-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {verifyFinalLoopCanonicalContinuityHandoff as verify}
@@ -133,4 +137,33 @@ test('a receipt checksum means payload equality, never a verified business outco
  assert.equal(r.shift_completed,false);
  assert.equal(r.owner_approval_recorded,false);
  assert.equal(r.digest_is_not_independent_fact_proof,true);
+});
+
+test('mixed native and pending connector source preserve one Continuity head through controller, temporal, CEO and Universe without fake authority',()=>{
+ const ref='connector:calendar:dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+ const raw={...proof,jobs:[proof.jobs[0],{...proof.jobs[0],source_ref:ref,source_step_index:3,original_work_id:null,
+  source_phase:'NOT_ADMITTED',source_proof_sha256:null,independent_source_proof_verified:false,native_next_governed_action:'QUALIFY_ORIGINAL_SOURCE'}]};
+ const flags={capability_installation_authorized:false,original_job_completed_by_graph:false,provider_effect_claimed_by_graph:false};
+ const g=assertRealityUnifiedShiftGraph({...sourceGraph,status:'OWNER_SHIFT_UNIFIED_EXECUTION_GRAPH_VERIFIED',
+  completion_bound:true,execution_scope_from_owner_warrant_only:true,new_job_created:false,original_job_completed_by_graph:false,
+  selected_sources:2,jobs:[{...sourceGraph.jobs[0],...flags,original_kind:'REAL_ENGINEERING_REPAIR_ORIGINAL'},
+   {...flags,source_ref:ref,original_kind:'UNVERIFIED_SOURCE',source_step_index:3,original_work_id:null,phase:'NOT_ADMITTED',
+    source_proof_sha256:null,independent_source_proof_verified:false,next_governed_action:'QUALIFY_ORIGINAL_SOURCE'}]});
+ assert.equal(g.jobs.length,2);assert.equal(g.jobs[1].original_work_id,null);
+ const v=projectOwnerFinalLoopTimeReadback({ownerId:owner,shiftId:shift,expectedPlanFingerprint:hash('a'),proof:raw,now:time});
+ assert.equal(v.status,'FINAL_LOOP_OWNER_TIME_AND_EXECUTIVE_EVIDENCE_READY');
+ assert.equal(v.time_horizon.present.obligations[1].source_admission_verified,false);
+ assert.equal(v.time_horizon.future.preparations[1].automatically_executable,false);
+ assert.equal(verify({proof:raw,expectedOwnerId:owner,expectedShiftId:shift,expectedPlanFingerprint:hash('a'),sourceGraph:g,timeHorizon:v.time_horizon,executive:v.executive,now:time}).canonical_handoff_verified,true);
+ const fb=projectFinalLoopUniverseFeedback({canonicalView:v,parentOutcomes:{status:'FINAL_LOOP_OWNER_PARENT_OUTCOMES_READ_ONLY',owner_id:owner,shift_id:shift,read_only:true,owner_scope_verified:true,execution_authorized:false,outcomes:[],parent_delivery_count:0,verified_parent_count:0,unfinished_parent_count:0}});
+ assert.equal(fb.unfinished_obligation_count,2);assert.equal(fb.execution_authorized,false);
+ for(const invalid of [{...raw.jobs[1],original_work_id:'work:'+'f'.repeat(32)},{...raw.jobs[1],source_ref:'https://example.com/evil'},{...raw.jobs[1],independent_source_proof_verified:true}]){
+  assert.equal(projectOwnerFinalLoopTimeReadback({ownerId:owner,shiftId:shift,expectedPlanFingerprint:hash('a'),proof:{...raw,jobs:[raw.jobs[0],invalid]},now:time}).owner_scope_verified,false);
+ }
+ const business={...g.jobs[1],original_kind:'REAL_REGISTERED_BUSINESS_ORIGINAL',original_work_id:'work:'+'f'.repeat(32),
+  independent_source_proof_verified:true,source_proof_sha256:hash('f'),phase:'PROVIDER_EFFECT_RESERVED_RECONCILE_ONLY',next_governed_action:'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY'};
+ const base={...sourceGraph,status:'OWNER_SHIFT_UNIFIED_EXECUTION_GRAPH_VERIFIED',completion_bound:true,execution_scope_from_owner_warrant_only:true,new_job_created:false,original_job_completed_by_graph:false,selected_sources:1};
+ assert.equal(assertRealityUnifiedShiftGraph({...base,jobs:[business]}).pr_ready,false);
+ for(const x of [{...business,phase:'PREPARED'},{...business,source_ref:source},{...business,original_kind:'REAL_PR_REVIEW_ORIGINAL'}])
+  assert.throws(()=>assertRealityUnifiedShiftGraph({...base,jobs:[x]}),/REALITY_UNIFIED_SHIFT_/);
 });

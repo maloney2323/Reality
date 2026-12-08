@@ -25,10 +25,19 @@ import {createRileyServiceOriginalRuntime}
  from '../../src/reality-riley-service-original-runtime-v1.js';
 import {createRileyTrustedOriginalDriver}
  from '../../src/reality-riley-trusted-original-driver-bridge-v1.js';
-import {connectFinalLoopPrSourcePlanToSignedShift}
+import {connectFinalLoopPrSourcePlanToSignedShift,advanceQualifiedLargeParentAdmission,verifyQualifiedSourceAdmissionReadback,
+ returnAdmittedOriginalToExistingQualifier}
  from '../../src/reality-final-loop-pr-source-handoff-v1.js';
-import {projectFinalLoopUniverseFeedback}
- from '../../src/reality-final-loop-universe-feedback-v1.js';
+import {Universe} from '../../src/reality-universe-interface-v1.js';
+// The same named contracts now enter through Universe, without changing the
+// signed execution or independent settlement implementation.
+const {discover:planGovernedCapabilitiesFromOwnerReceipts,
+ executeRegisteredCapability:invokeOneRegisteredSignedCapability,
+ discoverRecovery:planCategorizedContinuityRecovery,
+ qualifySignedEvent:selectRegisteredSignedEventCapability,
+ projectFinalLoopOperationalIntelligence,projectRealityFinalLoopExecutiveBrief,
+ validateUniverseAdmissionInventory,boundedRegisteredCapabilityCheckpoint,
+ selectClaimedEvidenceCapability,selectEngineeringDispatchScope,selectCorrectiveCiCapability}=Universe;
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
 import {classifySignedFinalLoopStagedPlanActions,
@@ -99,8 +108,6 @@ import {reconcileRealityMixedShiftReceipts}
  from '../../src/reality-mixed-shift-receipts-v1.js';
 import {projectRealityAutomaticShiftSupervisor}
  from '../../src/reality-automatic-shift-supervisor-v1.js';
-import {projectRealityFinalLoopExecutiveBrief}
- from '../../src/reality-final-loop-executive-brief-v1.js';
 import {projectRealityExistingShiftIntegratedIntake}
  from '../../src/reality-existing-shift-integrated-intake-v1.js';
 import {automaticallyQualifyVerifiedRepairOpportunity,
@@ -172,7 +179,7 @@ import {advanceExistingOwnerIncidentOriginal}
  from '../../src/reality-incident-existing-original-handoff-v1.js';
 import {advanceOneScheduledCapabilityInquiry}
  from '../../src/reality-standing-scheduled-capability-inquiry-v1.js';
-import {investigateOneSignedShiftContinuityIncident,classifySignedContinuityClaimTransportError}
+import {investigateOneSignedShiftContinuityIncident,classifySignedContinuityClaimTransportError,triggerExactSignedBuilderFailureRecovery}
  from '../../src/reality-shift-continuity-auto-investigation-v1.js';
 import {qualifyVerifiedInvestigationRemediation}
  from '../../src/reality-shift-investigation-remediation-v1.js';
@@ -192,11 +199,6 @@ import {executeOneRegisteredMaintenanceAction}
  from '../../src/reality-signed-maintenance-source-requalification-executor-v1.js';
 import {executeOneRegisteredMaintenanceCiWake}
  from '../../src/reality-signed-maintenance-case-ci-executor-v1.js';
-import {planGovernedCapabilitiesFromOwnerReceipts,
- planCategorizedContinuityRecovery,invokeOneRegisteredSignedCapability,
- selectRegisteredSignedEventCapability,boundedRegisteredCapabilityCheckpoint,
- selectClaimedEvidenceCapability,selectEngineeringDispatchScope,selectCorrectiveCiCapability}
- from '../../src/reality-evidence-driven-capability-router-v1.js';
 import {attestSignedWorkerLoadedCapabilities}
  from '../../src/reality-signed-worker-capability-delivery-v1.js';
 import {createTrustedSignedWorkerReleaseControlPlaneAdapters}
@@ -210,7 +212,7 @@ import {reconcileSignedVerifiedMaintenanceArtifact,
  from '../../src/reality-signed-maintenance-verified-artifact-handoff-v1.js';
 import {continueExactOwnerApprovedMaintenanceInstall}
  from '../../src/reality-signed-maintenance-approved-install-bridge-v1.js';
-import {routeSignedMaintenanceContinuityTrigger,routeVerifiedFinalLoopResumeTrigger,
+import {routeSignedMaintenanceContinuityTrigger,routeVerifiedFinalLoopResumeTrigger,routeQualifiedSourceAdmissionTrigger,
  finalLoopEventTriggerEnabled,parseFinalLoopGovernedWake,verifyFinalLoopGovernedWakeScope,verifyCanonicalGovernedWakeDelivery}
  from '../../src/reality-governed-auto-trigger-v1.0.js';
 import {advanceVerifiedMaintenanceOriginalHandoff}
@@ -326,11 +328,18 @@ export default async function handler(req,res){
   let claimedEvidenceCapability=null;
   let claimedEvidenceReceipt=null;
   let claimedParentStage=null;
+  let claimedSourceAdmission=null;
   if(governedWakeScope&&canonicalEventRuntime){
    const receipt=await shiftRpc(db,'reality_claim_canonical_governed_wake_v1',{
     p_owner_id:governedWakeScope.owner_id,p_shift_id:governedWakeScope.shift_id,p_plan_fingerprint:governedWakeScope.plan_fingerprint,
     p_event_id:governedWakeScope.event_id,p_nonce:governedWakeScope.nonce,p_kind:governedWakeScope.kind==='RESUME'?'RESUME_WITH_LEDGER_RETURN':governedWakeScope.kind,p_release_sha:governedWakeScope.release_sha,
     p_worker_run_id:actualWorkerRunId,p_lease_id:governedWakeClaimId});
+   if(governedWakeScope.kind==='SOURCE_ADMISSION'){
+    if(receipt?.status!=='EXACT_SOURCE_ADMISSION_EVENT_CLAIMED'||receipt.event_id!==governedWakeScope.event_id||
+     receipt.worker_run_id!==actualWorkerRunId||receipt.release_sha!==governedWakeScope.release_sha||
+     receipt.execution_authorized!==false)throw Error('EXACT_SOURCE_ADMISSION_EVENT_CLAIM_UNVERIFIED');
+    claimedSourceAdmission=receipt;
+   }else{
    claimedEvidenceCapability=selectClaimedEvidenceCapability({
     receipt,delivery:governedWakeScope,workerRunId:actualWorkerRunId
    });
@@ -339,6 +348,7 @@ export default async function handler(req,res){
     if(claimedEvidenceCapability||!['INTEGRATE_PREPARE','PUBLISH','VERIFY','RETURN'].includes(receipt.parent_continuation_stage))
      throw Error('FINAL_LOOP_PARENT_EVENT_STAGE_INVALID');
     claimedParentStage=receipt.parent_continuation_stage;
+   }
    }
   }
   // Explicitly authenticated, preview-only source staging for the SAME
@@ -496,15 +506,89 @@ export default async function handler(req,res){
   // never entered for an evidence-only event.
   if(claimedEvidenceCapability){
    const mode=claimedEvidenceCapability;
+   const diagnosticMode=mode.key==='REQUALIFY_EXISTING_CONTINUITY_SOURCE';
+   const maintenanceDiagnosticReview=mode.key==='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'&&
+    claimedEvidenceReceipt?.maintenance_diagnostic_review===true;
+   const diagnosticTestPreparation=mode.key==='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC';
+   const builderFailureTriage=mode.key==='TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY';
+   const maintenanceEvidenceMode=diagnosticMode||maintenanceDiagnosticReview||diagnosticTestPreparation||builderFailureTriage;
+   const releaseCapability=maintenanceEvidenceMode?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
    workerStage=mode.releaseStage;
-   if(!canonicalEventRuntime||governedWakeScope?.kind!=='RESUME'||
+   if(!canonicalEventRuntime||governedWakeScope?.kind!==(maintenanceEvidenceMode?'DIAGNOSTIC':'RESUME')||
       wakeReceipt.status!=='SHIFT_WORKER_PULSE_DURABLY_RECORDED'||
       process.env.REALITY_SIGNED_WORKER_RELEASE_ATTESTATION_ENABLED!=='true'||
-      process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'||
+      process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==releaseCapability||
       process.env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true'||
       process.env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true')
     throw Error(mode.fenceError);
    const evidenceHandlers=new Map([
+    ['TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY',async()=>{
+     const d=claimedEvidenceReceipt.builder_failure_triage_scope;
+     workerStage='EXACT_SAVED_BUILDER_SOURCE_TRIAGE';
+     if(typeof db.url!=='string'||!db.url.startsWith('https://')||
+        typeof db.secretKey!=='string'||db.secretKey.length<24)throw Error('SOURCE_TRIAGE_BROKER_CONFIG_UNVERIFIED');
+     const read=await fetch(db.url+'/functions/v1/reality-signed-maintenance-repair-source-broker-v1',{
+      method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(27000),
+      headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
+      body:JSON.stringify({mode:'saved_builder_source_triage',event_id:d.event_id,
+       worker_run_id:actualWorkerRunId,failure_receipt_sha256:d.failure_receipt_sha256})
+     });
+     const proof=read.ok?await read.json().catch(()=>null):null;
+     if(proof?.status!=='SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_RECORDED'||proof.event_id!==d.event_id||
+        proof.worker_run_id!==actualWorkerRunId||proof.shift_id!==wakeReceipt.shift_id||proof.maintenance_id!==d.maintenance_id||
+        proof.failure_receipt_sha256!==d.failure_receipt_sha256||proof.pinned_release_sha!==d.failed_worker_release_sha||
+        !/^sha256:[a-f0-9]{64}$/.test(proof.receipt_sha256||'')||proof.source_read_only!==true||
+        ['reentry_authorized','execution_authorized','replay_authorized','installation_authorized',
+         'original_job_completed','production_changed'].some(k=>proof[k]!==false))
+      throw Error('SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_UNVERIFIED_NO_REPLAY');
+     return {safeResult:proof.status,body:{status:proof.status,source_triage_receipt_sha256:proof.receipt_sha256,
+      failure_receipt_sha256:d.failure_receipt_sha256,reentry_authorized:false}};
+    }],
+    ['QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',async()=>{
+     workerStage='EXACT_DIAGNOSTIC_FROZEN_TEST_PREPARATION';
+     const draft=await generateOneSignedMaintenanceFrozenTestDraft({
+      db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,fetchImpl:fetch,
+      expectedDiagnosticScope:claimedEvidenceReceipt.diagnostic_test_scope});
+     const verified=draft?.status==='SIGNED_FROZEN_TEST_BUILD_RESULT_RECORDED'&&
+      draft.maintenance_id===claimedEvidenceReceipt.diagnostic_test_scope.maintenance_id&&
+      /^sha256:[a-f0-9]{64}$/.test(draft.receipt_sha256||'')&&
+      ['DRAFT','INSUFFICIENT_EVIDENCE','PROVIDER_UNVERIFIED'].includes(draft.draft_state)&&
+      draft.independent_ci_verified===false&&draft.installation_authorized===false&&
+      draft.original_job_completed===false&&draft.production_changed===false;
+     let builderRecovery=null;
+     if(verified&&['PROVIDER_UNVERIFIED','INSUFFICIENT_EVIDENCE'].includes(draft.draft_state)){
+      builderRecovery=await triggerExactSignedBuilderFailureRecovery({
+       db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,fetchImpl:fetch,
+       maintenanceId:draft.maintenance_id,failureReceiptSha256:draft.receipt_sha256
+      }).catch(()=>({status:'EXACT_BUILDER_FAILURE_TRIAGE_UNVERIFIED_NO_REPLAY',
+       execution_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false}));
+     }
+     const status=verified?'DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN':'DIAGNOSTIC_TEST_PREPARATION_UNVERIFIED';
+     return {safeResult:status,body:{status,diagnostic_test_preparation_only:true,draft,
+      ...(builderRecovery?{builder_recovery:builderRecovery}:{})}};
+    }],
+    ['REQUALIFY_EXISTING_CONTINUITY_SOURCE',async()=>{
+     workerStage='EXACT_QUALIFIER_DIAGNOSTIC_INVESTIGATION';
+     const investigation=await investigateOneSignedShiftContinuityIncident({
+      db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
+      diagnosticEvent:claimedEvidenceReceipt,fetchImpl:fetch});
+     let observation={status:'DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED',execution_authorized:false};
+     if(investigation?.status==='SHIFT_CONTINUITY_INVESTIGATION_RECORDED'&&
+      investigation.incident_id===claimedEvidenceReceipt.diagnostic_incident_id){
+      observation=await shiftRpc(db,'reality_observe_qualifier_architecture_diagnostic_v1',{
+       p_shift_id:wakeReceipt.shift_id,p_event_id:governedWakeScope.event_id,p_worker_run_id:actualWorkerRunId,
+       p_incident_id:investigation.incident_id,p_receipt_sha256:investigation.investigation_receipt_sha256});
+     }
+     const verified=observation?.status==='DIAGNOSTIC_INVESTIGATION_RECEIPT_READ_BACK_ORIGINAL_OPEN'&&
+      observation.event_id===governedWakeScope.event_id&&observation.worker_run_id===actualWorkerRunId&&
+      observation.incident_id===investigation.incident_id&&
+      observation.investigation_receipt_sha256===investigation.investigation_receipt_sha256&&
+      observation.independent_root_cause_verified===false&&observation.independent_review_required===true&&
+      observation.execution_authorized===false&&observation.installation_authorized===false&&
+      observation.replay_authorized===false&&observation.original_job_completed===false&&observation.production_changed===false;
+     const status=verified?'DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED':'DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED';
+     return {safeResult:status,body:{status,diagnostic_only:true,investigation,observation}};
+    }],
     ['RETURN_VERIFIED_INVOCATION_OBSERVATIONS_NO_REPLAY',async()=>{
      workerStage='LEDGER_RETURN_EXACT_CONTEXT';
      const scope=claimedEvidenceReceipt;
@@ -592,14 +676,33 @@ export default async function handler(req,res){
       review.independent_repair_test_completed===false&&review.previous_attempt_budget_preserved===true&&
       review.new_attempt_authorized===false&&review.replay_authorized===false&&review.execution_authorized===false&&
       review.original_job_completed===false&&review.installation_authorized===false&&review.production_changed===false;
-     const status=verified?'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN':'INDEPENDENT_INVESTIGATION_REVIEW_UNVERIFIED';
-     return {safeResult:status,body:{status,independent_review_only:true,independent_review:review}};
+     const providerArchived=review?.status==='SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED'&&
+      review.review_event_id===governedWakeScope.event_id&&review.historical_provider_signatures_verified===true&&
+      review.provider_outcome_verified===false&&review.execution_authorized===false&&
+      review.replay_authorized===false&&review.new_attempt_authorized===false&&
+      review.original_job_completed===false&&review.production_changed===false;
+     const next=review?.provider_decision?.final_loop_transition;
+     const providerRoute=providerArchived&&next?.owner_id===governedWakeScope.owner_id&&
+      next.shift_id===wakeReceipt.shift_id&&next.review_event_id===governedWakeScope.event_id&&
+      next.original_work_id===review.original_work_id&&next.execution_authorized===false&&
+      next.replay_authorized===false&&next.new_attempt_authorized===false&&
+      next.original_job_completed===false&&next.verified_learning_eligible===false&&
+      ['PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED','PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED'].includes(next.status);
+     const settlement=providerRoute&&review.provider_settlement?.status==='PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK'&&
+      review.provider_settlement.original_job_completed===false&&review.provider_settlement.execution_authorized===false;
+     const status=settlement?review.provider_settlement.status:providerRoute?next.status:
+      providerArchived?'SIGNED_PROVIDER_REVIEW_EVIDENCE_ARCHIVED_ORIGINAL_OPEN':
+      verified?'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN':'INDEPENDENT_INVESTIGATION_REVIEW_UNVERIFIED';
+     return {safeResult:status,body:{status,independent_review_only:true,independent_review:review,
+      ...(providerRoute?{final_loop_next_qualification:next}:{} )}};
     }],
     ['INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY',async()=>{
      workerStage='EXACT_VERIFIED_SUSPENSION_INVESTIGATION';
      const investigation=await investigateOneSignedShiftContinuityIncident({
       db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
-      suspensionEventId:governedWakeScope.event_id,fetchImpl:fetch});
+      ...(claimedEvidenceReceipt?.reserved_provider_investigation===true?
+       {reservedProviderEventId:governedWakeScope.event_id}:{suspensionEventId:governedWakeScope.event_id}),
+      fetchImpl:fetch});
      let observation={status:'SUSPENSION_INVESTIGATION_OUTCOME_UNVERIFIED',execution_authorized:false};
      if(investigation?.status==='SHIFT_CONTINUITY_INVESTIGATION_RECORDED'){
       observation=await shiftRpc(db,'reality_observe_final_loop_suspension_investigation_v1',{
@@ -625,13 +728,27 @@ export default async function handler(req,res){
     p_worker_run_id:actualWorkerRunId,p_owner_id:governedWakeScope.owner_id,
     p_shift_id:wakeReceipt.shift_id,p_release_sha:governedWakeScope.release_sha,
     p_release_ref:process.env.VERCEL_GIT_COMMIT_REF,
-    p_registered_capabilities:['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM',mode.key],
-    p_wake_claim_id:governedWakeClaimId,p_capability_key:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'});
+    p_registered_capabilities:[...new Set([releaseCapability,mode.key])],
+    p_wake_claim_id:governedWakeClaimId,p_capability_key:releaseCapability});
    if(witness?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||
       witness.worker_run_id!==actualWorkerRunId||witness.shift_id!==wakeReceipt.shift_id||
       witness.release_sha!==governedWakeScope.release_sha||witness.original_job_completed!==false||
       witness.production_changed!==false)throw Error(mode.witnessError);
    const outcome=await handler();
+   // A diagnostic without durable readback is not a successful capability return.
+   // Preserve the existing failure attestation and lease-release pathway.
+   if(diagnosticMode&&outcome.safeResult!=='DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED')
+    throw Error('DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED');
+   if(maintenanceDiagnosticReview&&outcome.safeResult!=='INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN')
+    throw Error('DIAGNOSTIC_INDEPENDENT_REVIEW_OUTCOME_UNVERIFIED');
+   if(diagnosticTestPreparation&&outcome.safeResult!=='DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN')
+    throw Error('DIAGNOSTIC_TEST_PREPARATION_OUTCOME_UNVERIFIED');
+   // An expected evidence receipt is part of the capability's completion
+   // contract, even when the handler returned normally. Missing/ambiguous
+   // receipts must enter the existing failure and reconciliation pathway,
+   // never a completed wake that masks an unfinished evidence obligation.
+   if(!Universe.hasVerifiedEvidenceCapabilityOutcome(mode.key,outcome.safeResult))
+    throw Error(mode.errorPrefix+'_EXPECTED_OUTCOME_UNVERIFIED_NO_REPLAY');
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:outcome.safeResult});
    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
@@ -647,7 +764,26 @@ export default async function handler(req,res){
    const released=await shiftRpc(db,'reality_release_governed_shift_worker_run_v1',{p_claim_id:governedWakeClaimId});
    wakeLeaseReleasedBeforeResponse=released?.status==='WAKE_RELEASED'&&released.original_job_completed===false&&released.installation_authorized===false;
    if(!wakeLeaseReleasedBeforeResponse)throw Error(mode.errorPrefix+'_LEASE_RELEASE_UNVERIFIED');
+   // The existing receipt closeout can now consider the same connector
+   // settlement AFTER the independent review worker has a durable terminal
+   // acknowledgement. No extra wake, global shift selection or replay.
+   let exactShiftClose=null;
+   if(process.env.REALITY_FINAL_LOOP_PROVIDER_SETTLEMENT_ENABLED==='true'&&
+     outcome.safeResult==='PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK'){
+    exactShiftClose=await shiftRpc(db,'reality_close_employee_completion_shift_v1',{
+     p_owner_id:governedWakeScope.owner_id,p_shift_id:wakeReceipt.shift_id,p_worker_run_id:actualWorkerRunId
+    }).then(c=>{
+     if(c?.shift_id!==wakeReceipt.shift_id||
+      !['COMPLETION_WAITING_FOR_SOURCE_VALIDATION','COMPLETION_WAITING_FOR_FINAL_JOB_RECEIPTS','EMPLOYEE_SHIFT_EVIDENCE_REPORT'].includes(c.status)||
+      (c.status==='EMPLOYEE_SHIFT_EVIDENCE_REPORT'&&(c.completion_bound!==true||
+       c.original_jobs_independently_settled_in_this_shift!==c.authorized_source_job_count||
+       c.authorized_source_job_count<1||c.production_changed!==false||c.fully_unattended_shift_verified!==false)))
+      return {status:'EXACT_SHIFT_CLOSEOUT_READBACK_UNVERIFIED'};
+     return c;
+    }).catch(()=>({status:'EXACT_SHIFT_CLOSEOUT_READBACK_UNAVAILABLE'}));
+   }
    return res.status(200).json({...outcome.body,signed_worker_release_wake:witness,
+    ...(exactShiftClose?{completion_bound_work:exactShiftClose}:{}),
     original_job_completed:false,execution_authorized:false,installation_authorized:false,
     replay_authorized:false,production_changed:false,new_shift_started:false});
   }
@@ -712,6 +848,14 @@ export default async function handler(req,res){
       model_execution_authorized:false,owner_approval_granted:false,
       new_original_admitted:false,new_shift_started:false,
       installation_authorized:false,production_changed:false};
+  // Same signed run and existing source ledger; do not invent a second
+  // admission queue or interpret a missing budget/goal as authority.
+  const universeAdmissionInventory=continuityQualificationRoutes.status===
+   'CONTINUITY_QUALIFICATION_ROUTES_RECONCILED'?
+   await shiftRpc(db,'reality_read_signed_universe_admission_inventory_v1',
+    {p_worker_run_id:actualWorkerRunId},{timeoutMs:5000})
+    .then(r=>validateUniverseAdmissionInventory(r,{workerRunId:actualWorkerRunId}))
+    .catch(()=>null):null;
   // PRE-EFFECT BOUNDARY: after Reality's actual continuous intake and
   // qualifier, but BEFORE its business/maintenance executors and models.
   // Consume the EXISTING Continuity root and independent qualifier/verifier
@@ -767,11 +911,11 @@ export default async function handler(req,res){
   // each Final Loop executor. Earlier executor evidence may have changed the
   // Continuity head; the ingress readback is not reusable permission.
   let lastFinalLoopContinuity=finalLoopContinuityIngress;
-  const requireFreshFinalLoopContinuity=async()=>{
+  const requireFreshFinalLoopContinuity=async(scopedGraph=null)=>{
    if(!strictContinuityCycle)
     throw Error('FINAL_LOOP_EFFECTS_REQUIRE_SHARED_CONTINUITY_FENCE');
    const currentGraph=assertRealityUnifiedShiftGraph(
-    await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{
+    scopedGraph??await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{
      expectedShiftId:wakeReceipt.shift_id
     });
    const fresh=await inspectFinalLoopOnExistingSignedWorker({
@@ -803,6 +947,10 @@ export default async function handler(req,res){
   });
   const registeredRecoveryActionKeys=Object.freeze([
    'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+   ...(canonicalEventRuntime&&process.env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED==='true'&&
+     process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&
+     signedWorkerReleaseOperatingLane.status==='FINAL_LOOP_WORKER_SHARED_OWNER_PACKET_PREPARATION_ONLY'?
+      ['ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL']:[]),
    ...((signedWorkerReleaseOperatingLane.status===
        'FINAL_LOOP_WORKER_OWNER_PACKET_LANE_CONFIGURED_NOT_ACTIVATED'||
        signedWorkerReleaseOperatingLane.status===
@@ -875,6 +1023,63 @@ export default async function handler(req,res){
    return {signedWorkerReleaseOperatingLane,registeredRecoveryActionKeys,signedWorkerCapabilityDelivery,signedWorkerDurableReleaseWake};
   };
 
+  // Admission is its own exact source-bound event in the existing signed worker.
+  // It cannot enter unrelated executors or acquire original execution authority.
+  if(claimedSourceAdmission){
+   workerStage='EXACT_SOURCE_ADMISSION_CAPABILITY';
+   const continuity=await requireFreshFinalLoopContinuity();
+   const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
+   const staged=await shiftRpc(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:wakeReceipt.shift_id});
+   const proposal=routeQualifiedSourceAdmissionTrigger({graph,staged,guard:continuity.shared_continuity_guard});
+   const witness=await readSignedWorkerReleaseWitness(graph);
+   const admissionPlan=Universe.planOriginalAdmission({signedSourceAdmission:{
+    trigger:proposal,delivery:governedWakeScope,wake:wakeReceipt,graph,
+    release:witness.signedWorkerDurableReleaseWake,workerRunId:actualWorkerRunId,
+    env:process.env,sourceAdmissionClaim:claimedSourceAdmission},
+    registeredActionKeys:witness.registeredRecoveryActionKeys});
+   const selected=admissionPlan.decisions[0];
+   if(admissionPlan.decisions.length!==1||selected?.source_event_id!==proposal.source_plan_id||
+    selected.capability_key!==proposal.required_registered_capability||
+    selected.decision!=='CANDIDATE_REQUIRES_ATOMIC_ADMISSION_RECHECK')
+    throw Error('SOURCE_ADMISSION_REGISTERED_RELEASE_UNVERIFIED');
+   const admission=await advanceQualifiedLargeParentAdmission({db,graph,proposal,claim:claimedSourceAdmission,
+    release:witness.signedWorkerDurableReleaseWake,workerRunId:actualWorkerRunId,env:process.env,fetchImpl:fetch,
+    githubToken:process.env.REALITY_BUILDER_DISPATCH_GITHUB_TOKEN||process.env.GITHUB_TOKEN||null});
+   // Reconcile even an ambiguous write through independent reads, never
+   // by repeating the admission transaction. Then return the new identity
+   // into the SAME continuous qualifier and categorizer before releasing.
+   let readback=null,successor=null;
+   if([true,null].includes(admission.original_admitted)){
+    workerStage='SOURCE_ADMISSION_CANONICAL_RETURN';
+    const after=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
+    const afterPlans=await shiftRpc(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:wakeReceipt.shift_id});
+    readback=verifyQualifiedSourceAdmissionReadback({proposal,admission,graph:after,staged:afterPlans});
+    if(readback.status==='SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED'){
+     workerStage='SOURCE_ADMISSION_EXISTING_QUALIFIER_RETURN';
+     successor=await returnAdmittedOriginalToExistingQualifier({db,workerRunId:actualWorkerRunId,readback,
+      registeredActionKeys:witness.registeredRecoveryActionKeys,env:process.env,
+      readCurrentContinuity:requireFreshFinalLoopContinuity,
+      readGraph:async()=>assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
+       {expectedShiftId:wakeReceipt.shift_id})});
+
+    }
+   }
+   const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
+    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:successor?.status??readback?.status??admission.status});
+   if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))throw Error('SOURCE_ADMISSION_PULSE_UNVERIFIED');
+   durableWorkerCompletion=pulse;
+   workerStage='WORKER_RESPONSE_PUBLICATION';
+   const attested=await shiftRpc(db,'reality_record_signed_worker_actual_run_v1',{
+    p_run_id:actualWorkerRunId,p_status:'COMPLETED',p_stage:workerStage});
+   workerCompletionAttestedBeforeResponse=attested?.status==='SIGNED_WORKER_RUN_COMPLETED'&&attested.run_id===actualWorkerRunId&&
+    attested.original_job_completed===false&&attested.installation_authorized===false&&attested.production_changed===false;
+   if(!workerCompletionAttestedBeforeResponse)throw Error('SOURCE_ADMISSION_WORKER_COMPLETION_UNVERIFIED');
+   const released=await shiftRpc(db,'reality_release_governed_shift_worker_run_v1',{p_claim_id:governedWakeClaimId});
+   wakeLeaseReleasedBeforeResponse=released?.status==='WAKE_RELEASED'&&released.original_job_completed===false&&released.installation_authorized===false;
+   if(!wakeLeaseReleasedBeforeResponse)throw Error('SOURCE_ADMISSION_LEASE_RELEASE_UNVERIFIED');
+   return res.status(200).json({status:successor?.status??readback?.status??admission.status,admission,readback,successor,
+    execution_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false,new_shift_started:false});
+  }
   // A canonical RESUME is already one exact signed event, not a general
   // maintenance shift. Route it before unrelated business/engineering work.
   // The existing proof-change router still owns the action selection.
@@ -940,15 +1145,7 @@ export default async function handler(req,res){
     const parent=parentContinuation;
     if(claimedParentStage&&parent?.status!=='EXACT_PARENT_CONTINUATION_VERIFIED')throw Error('FINAL_LOOP_CANONICAL_PARENT_EVENT_PROOF_UNVERIFIED');
     if(parent?.status==='EXACT_PARENT_CONTINUATION_VERIFIED'){
-     const g=currentReviewContinuity.shared_continuity_guard;
-     if(!claimedParentStage||parent.stage!==claimedParentStage||parent.owner_id!==exactReviewGraph.owner_id||
-      parent.shift_id!==exactReviewGraph.shift_id||parent.owner_id!==governedWakeScope.owner_id||
-      parent.continuity_root_id!==g?.continuity_root_id||parent.continuity_head_sha256!==g?.continuity_head_sha256||
-      parent.continuity_revision!==g?.revision||parent.release_claim_id!==signedWorkerDurableReleaseWake.release_claim_id||
-      exactReviewGraph.jobs.filter(j=>j.original_work_id===parent.original_work_id&&j.source_ref===parent.source_ref&&
-       j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&j.independent_source_proof_verified===true&&
-       (parent.stage==='RETURN'?['BLOCKED','SETTLED'].includes(j.phase):j.phase==='BLOCKED')).length!==1)
-       throw Error('FINAL_LOOP_PARENT_ORIGINAL_CONTINUITY_SCOPE_MISMATCH');
+     // Universe.qualifySignedEvent has already fenced this same immutable parent snapshot.
      const opts={db,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
       canonicalEventId:governedWakeScope.event_id,env:process.env,fetchImpl:fetch};
      if(parent.stage==='INTEGRATE_PREPARE'){
@@ -1032,6 +1229,14 @@ export default async function handler(req,res){
    finalLoopChildReview.next_governed_action==='QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY'&&
    finalLoopChildReview.parent_original_completed===false&&
    finalLoopChildReview.external_effect_performed===false;
+  // Reuse the existing investigator for unresolved provider verification.
+  // The signed parent event binds the investigation lease. No replay.
+  const parentProviderInvestigationDue=claimedParentStage==='VERIFY'&&
+   parentContinuation?.status==='EXACT_PARENT_CONTINUATION_VERIFIED'&&
+   ['FINAL_LOOP_PARENT_PROVIDER_EFFECT_UNCERTAIN_NO_REPOST',
+    'FINAL_LOOP_PARENT_PROVIDER_READBACK_AMBIGUOUS_NO_REPOST'].includes(finalLoopChildReview.status)&&
+   finalLoopChildReview.original_job_completed===false&&
+   finalLoopChildReview.automatic_provider_replay_authorized===false;
   // Record the exact transition before worker completion.
   let finalLoopBlockerIncident={status:'NO_FINAL_LOOP_TRANSITION_BLOCKER_OBSERVED'};
   if(canonicalEventRuntime&&(verifiedSuspensionInvestigationDue||unresolvedInvocationInvestigationDue||[
@@ -1055,6 +1260,15 @@ export default async function handler(req,res){
     finalLoopBlockerIncident={status:'FINAL_LOOP_BLOCKER_INCIDENT_HANDOFF_UNVERIFIED',
      original_job_completed:false,production_changed:false};
    }
+  }
+
+  if(canonicalEventRuntime&&parentProviderInvestigationDue){
+   exactReviewInvestigation=await investigateOneSignedShiftContinuityIncident({
+    db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
+    parentProviderEventId:governedWakeScope.event_id,fetchImpl:fetch
+   }).catch(error=>({status:'SHIFT_CONTINUITY_INVESTIGATION_PROOF_UNAVAILABLE',
+    failure_code:classifySignedContinuityClaimTransportError(error),execution_authorized:false,
+    installation_authorized:false,production_changed:false}));
   }
 
     // Preserve the selected capability's result, rather than letting an
@@ -2464,18 +2678,18 @@ export default async function handler(req,res){
   // still records its own durable worker outcome before responding.
   let boundedCorrectiveCheckpoint=null;
   const correctiveCiCapabilityKeys=['RUN_INDEPENDENT_CORRECTIVE_CI'];
+  // One existing broker for both evidence-selected protocol versions.
+  // The Universe selector binds the exact scope; the broker independently
+  // fences the effect. No retry, branch-specific sequence or new authority.
+  const dispatchCorrectiveCi=selected=>continueRileyCorrectiveModelIntoIndependentCI({
+   db,env:process.env,fetchImpl:fetch,version:selected.version,expectedScope:selected.expectedScope
+  }).catch(()=>({status:'ISOLATED_CORRECTIVE_CI_BROKER_EFFECT_UNVERIFIED',
+   original_job_completed:false,installation_authorized:false,production_changed:false,new_shift_started:false}));
   const boundedCorrectiveCapability=selectCorrectiveCiCapability({wake:wakeReceipt,
    candidate:boundedCorrectiveScope,registeredActionKeys:correctiveCiCapabilityKeys});
   if(boundedCorrectiveCapability){
    workerStage='CORRECTIVE_CI_BOUNDED';
-   const corrective=await continueRileyCorrectiveModelIntoIndependentCI({
-    db,env:process.env,fetchImpl:fetch,version:boundedCorrectiveCapability.version,
-    expectedScope:boundedCorrectiveCapability.expectedScope
-   }).catch(()=>({
-    status:'ISOLATED_CORRECTIVE_CI_BROKER_EFFECT_UNVERIFIED',
-    original_job_completed:false,installation_authorized:false,
-    production_changed:false,new_shift_started:false
-   }));
+   const corrective=await dispatchCorrectiveCi(boundedCorrectiveCapability);
    const classification=classifyCorrectiveProofTick(corrective);
    boundedCorrectiveCheckpoint={
     status:'BOUNDED_OWNER_SHIFT_CORRECTIVE_CI_RECONCILED',
@@ -2536,14 +2750,7 @@ export default async function handler(req,res){
    candidate:recoveryCiScope,registeredActionKeys:correctiveCiCapabilityKeys});
   if(!boundedCorrectiveCheckpoint&&recoveryCiCapability?.version===2){
    workerStage='SAME_ORIGINAL_RECOVERY_CI_BROKER';
-   const retryCi=await continueRileyCorrectiveModelIntoIndependentCI({
-    db,env:process.env,fetchImpl:fetch,version:recoveryCiCapability.version,
-    expectedScope:recoveryCiCapability.expectedScope
-   }).catch(()=>({
-    status:'ISOLATED_CORRECTIVE_CI_BROKER_EFFECT_UNVERIFIED',
-    original_job_completed:false,new_shift_started:false,
-    installation_authorized:false,production_changed:false
-   }));
+   const retryCi=await dispatchCorrectiveCi(recoveryCiCapability);
    const expectedBranch='reality/riley/auto-corrective-'+
      recoveryCiScope.original_work_id.slice(5)+'-a'+
      recoveryCiScope.attempt_number;
@@ -2720,14 +2927,7 @@ export default async function handler(req,res){
      original_job_completed:false,installation_authorized:false,
      production_changed:false,new_shift_started:false
     };
-    return continueRileyCorrectiveModelIntoIndependentCI({
-     db,env:process.env,fetchImpl:fetch,version:selected.version,
-     expectedScope:selected.expectedScope
-    }).catch(()=>({
-     status:'ISOLATED_CORRECTIVE_CI_BROKER_EFFECT_UNVERIFIED',
-     original_job_completed:false,installation_authorized:false,
-     production_changed:false,new_shift_started:false
-    }));
+    return dispatchCorrectiveCi(selected);
    })();
   
   // The signed shift step is already a DB-fenced, owner-authorized read.
@@ -2961,6 +3161,19 @@ export default async function handler(req,res){
   // Missing provider authority is a proof/owner boundary, NOT an excuse
   // to synthesize a successful repair or restart the fenced GitHub write.
   const {signedWorkerReleaseOperatingLane,registeredRecoveryActionKeys,signedWorkerCapabilityDelivery,signedWorkerDurableReleaseWake}=await readSignedWorkerReleaseWitness(unifiedGraph);
+  // Reuse existing source inspection and owner registry on a witnessed
+  // operational wake. These are bounded reads, never dispatch decisions.
+  let architecturalSelfKnowledge=null;
+  if(signedWorkerDurableReleaseWake.status==='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'&&universeAdmissionInventory){
+   const [manifest,registry]=await Promise.all([
+    Universe.readPinnedArchitectureManifest({sha:process.env.VERCEL_GIT_COMMIT_SHA,env:process.env,fetchImpl:fetch}).catch(()=>null),
+    Universe.readSignedOwnerRegisteredCapabilities({inventory:universeAdmissionInventory,workerRunId:actualWorkerRunId,
+     ownerId:unifiedGraph.owner_id,shiftId:wakeReceipt.shift_id,db,env:process.env,fetchImpl:fetch}).catch(()=>null)
+   ]);
+   architecturalSelfKnowledge=Universe.projectArchitectureSelfKnowledge({census:manifest?.architecture_census,
+    registry,admissionInventory:universeAdmissionInventory,
+    signedRegistration:{...signedWorkerDurableReleaseWake,registeredActionKeys:registeredRecoveryActionKeys}});
+  }
   // The current signed worker may independently observe release direction,
   // never switch itself or grant deployment authority. Existing schedule only.
   let signedWorkerReleaseDirection={status:'GOVERNED_RELEASE_DIRECTION_OBSERVATION_NOT_ENABLED',release_activated:false};
@@ -2976,7 +3189,9 @@ export default async function handler(req,res){
   const continuityRecoveryRegisteredRouting=planCategorizedContinuityRecovery({
    classification:continuityRecoveryHandoffClassification,
    ownerId:unifiedGraph.owner_id,shiftId:wakeReceipt.shift_id,
-   registeredActionKeys:registeredRecoveryActionKeys
+   registeredActionKeys:registeredRecoveryActionKeys,
+   architecture:architecturalSelfKnowledge,workerRunId:actualWorkerRunId,
+   releaseSha:process.env.VERCEL_GIT_COMMIT_SHA
   });
   // Reuse THIS signed worker wake, THIS owner-scoped shift graph, and the
   // existing employee discovery inventory. One bounded model inquiry at most
@@ -4215,6 +4430,7 @@ export default async function handler(req,res){
   // Cross-layer audit on the SAME signed wake. This does not promote an
   // evidence pack, repair, or Universe entry to original-job completion.
   // Health read failures cannot stop a governed shift.
+  let exactOwnerHandoffHealth=null;
   let signedOwnerHandoffHealth={status:'SIGNED_OWNER_HANDOFF_HEALTH_UNVERIFIED',
    read_only:true,installation_authorized:false,
    original_job_completed:false,production_changed:false};
@@ -4233,6 +4449,7 @@ export default async function handler(req,res){
        Number.isSafeInteger(h.original_independent_final_receipt_count)&&
        Number.isSafeInteger(h.employee_independently_verified_evidence_jobs)&&
        Array.isArray(h.maintenance_handoffs)){
+      exactOwnerHandoffHealth=h;
       signedOwnerHandoffHealth={
        status:h.status,owner_id:h.owner_id,shift_id:h.shift_id,
        worker_status:h.worker_status,
@@ -4266,13 +4483,11 @@ export default async function handler(req,res){
   if(signedOwnerHandoffHealth?.status===
      'SIGNED_OWNER_SHIFT_HANDOFF_HEALTH_READ_ONLY'){
    try{
-    const exactHealth=await shiftRpc(db,
-     'reality_read_owner_shift_handoff_health_v1',{
-      p_owner_id:unifiedGraph.owner_id
-     });
     governedCapabilityPlan=planGovernedCapabilitiesFromOwnerReceipts({
-     health:exactHealth,ownerId:unifiedGraph.owner_id,
+     health:exactOwnerHandoffHealth,ownerId:unifiedGraph.owner_id,
      shiftId:wakeReceipt.shift_id,
+     architecture:architecturalSelfKnowledge,workerRunId:actualWorkerRunId,
+     releaseSha:process.env.VERCEL_GIT_COMMIT_SHA,
      registeredActionKeys:process.env.REALITY_MAINTENANCE_EXECUTOR_CONNECTED===
       'true'?[registeredMaintenanceCiAction]:[]
     });
@@ -4301,6 +4516,7 @@ export default async function handler(req,res){
   // Continuity again. A changed head must be reverified; a previous wake
   // or LLM conclusion is not proof of a settled original. No new effect.
   workerStage='SHARED_CONTINUITY_VERIFIER_RETURN_FENCE';
+  let finalAcceptanceGraph=unifiedGraph;
   let finalLoopContinuityReturn={
    status:'SHARED_CONTINUITY_RETURN_FENCE_NOT_ENABLED',
    read_only:true,execution_authorized:false,
@@ -4311,6 +4527,7 @@ export default async function handler(req,res){
     'reality_read_current_shift_execution_graph_v1',{}),{
      expectedShiftId:wakeReceipt.shift_id
     });
+   finalAcceptanceGraph=returnGraph;
    finalLoopContinuityReturn=await inspectFinalLoopOnExistingSignedWorker({
     db,wake:wakeReceipt,graph:returnGraph,env:process.env,fetchImpl:fetch
    });
@@ -4335,7 +4552,7 @@ export default async function handler(req,res){
   // the independently checked original Continuity return and the existing
   // owner-scoped approval table. This is a READ MODEL only: no approval,
   // executor claim, new shift, settlement, or repeat work.
-  workerStage='FINAL_LOOP_WHOLE_CYCLE_INDEPENDENT_ACCEPTANCE_CHECK';
+  workerStage='FINAL_LOOP_OWNER_PACKET_INDEPENDENT_READBACK';
   let finalLoopOwnerPacketReadback={
    status:'FINAL_LOOP_OWNER_PACKETS_NOT_VERIFIED',packets:[],
    read_only:true,execution_authorized:false
@@ -4353,20 +4570,7 @@ export default async function handler(req,res){
     };
    }
   }
-  const finalLoopWholeCycleAcceptance=evaluateRealityWholeCycleAcceptance({
-   graph:unifiedGraph,
-   ingress:finalLoopContinuityIngress,
-   continuityReturn:finalLoopContinuityReturn,
-   ownerPackets:finalLoopOwnerPacketReadback,
-   recovery:finalLoopRecoveryContinuation,
-   parentReturn:finalLoopVerifiedCanonicalReturn,
-   // Consume the independently recorded outcome from the existing signed
-   // event handler only if the same canonical post-action readback agrees.
-   verifiedContinuation:reconcileVerifiedFinalLoopContinuation({
-    graph:unifiedGraph,trigger:finalLoopGovernedResumeTrigger,
-    caseCi:signedMaintenanceCaseCiReconciliation,
-    continuityReturn:finalLoopContinuityReturn})
-  });
+
 
   // Reuse the SAME original, current source and independent Continuity
   // verifier readbacks to identify a recovery proof contract. A proposed
@@ -4524,24 +4728,26 @@ export default async function handler(req,res){
    // publish no Universe/executive projection until the next signed wake.
    if(finalLoopEvidenceCheckpoint?.evidence_checkpoint_acknowledged!==true){
    try{
-    const universeReturnView=await requireFreshFinalLoopContinuity();
+    const universeReturnGraph=assertRealityUnifiedShiftGraph(
+     await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{
+      expectedShiftId:wakeReceipt.shift_id});
+    const universeReturnView=await requireFreshFinalLoopContinuity(universeReturnGraph);
+    finalAcceptanceGraph=universeReturnGraph;
+    finalLoopContinuityReturn=universeReturnView;
     const universeOutcomes=await shiftRpc(db,
      'reality_read_owner_final_loop_parent_outcomes_v1',{
       p_owner_id:universeReturnView.owner_id,
       p_shift_id:wakeReceipt.shift_id
      },{timeoutMs:6000});
-    finalLoopUniverseFeedback=projectFinalLoopUniverseFeedback({
-     canonicalView:universeReturnView,
+    const customerMission=await Universe.readOwnerCustomerMission({ownerId:universeReturnView.owner_id,db});
+    const operationalIntelligence=projectFinalLoopOperationalIntelligence({
+     canonicalView:universeReturnView,customerMission,
      parentOutcomes:universeOutcomes,
      sharedContinuityGuard:universeReturnView.shared_continuity_guard
     });
-    if(finalLoopUniverseFeedback.status===
-       'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
-       finalLoopUniverseFeedback.shared_continuity_guard_crosschecked===true)
-     finalLoopExecutiveBrief=projectRealityFinalLoopExecutiveBrief({
-      timeHorizon:universeReturnView.time_horizon,
-      sharedContinuityGuard:universeReturnView.shared_continuity_guard
-     });
+    finalLoopUniverseFeedback=operationalIntelligence.feedback;
+    if(operationalIntelligence.executive)
+     finalLoopExecutiveBrief=operationalIntelligence.executive;
    }catch{
     finalLoopUniverseFeedback={
      status:'FINAL_LOOP_UNIVERSE_OUTCOME_READBACK_UNAVAILABLE',
@@ -4557,6 +4763,25 @@ export default async function handler(req,res){
     };
    }
   }
+
+  // Evaluate the actual post-recovery Universe return, not the earlier
+  // pre-feedback snapshot. The existing evaluator remains read-only.
+  workerStage='FINAL_LOOP_WHOLE_CYCLE_INDEPENDENT_ACCEPTANCE_CHECK';
+  const finalLoopWholeCycleAcceptance=evaluateRealityWholeCycleAcceptance({
+   graph:finalAcceptanceGraph,
+   ingress:finalLoopContinuityIngress,
+   continuityReturn:finalLoopContinuityReturn,
+   ownerPackets:finalLoopOwnerPacketReadback,
+   universeFeedback:finalLoopUniverseFeedback,
+   recovery:finalLoopRecoveryContinuation,
+   parentReturn:finalLoopVerifiedCanonicalReturn,
+   // Consume the independently recorded outcome from the existing signed
+   // event handler only if the same canonical post-action readback agrees.
+   verifiedContinuation:reconcileVerifiedFinalLoopContinuation({
+    graph:finalAcceptanceGraph,trigger:finalLoopGovernedResumeTrigger,
+    caseCi:signedMaintenanceCaseCiReconciliation,
+    continuityReturn:finalLoopContinuityReturn})
+  });
 
   workerStage='WORKER_RESPONSE_PUBLICATION';
   // Finish the signed wake lifecycle BEFORE responding: serverless execution
@@ -4602,6 +4827,8 @@ export default async function handler(req,res){
     actual_worker_completion_receipt:completedPulse,
     continuous_qualification_inbox:continuousQualificationInbox,
     continuity_qualification_routes:continuityQualificationRoutes,
+    universe_admission_inventory:universeAdmissionInventory,
+    architectural_self_knowledge:architecturalSelfKnowledge,
     exact_approved_business_effect_handoff:exactApprovedBusinessEffectHandoff,
     automatic_work_supervisor:automaticWorkSupervisor,
     automatic_work_supervisor_status:automaticWorkSupervisorStatus,

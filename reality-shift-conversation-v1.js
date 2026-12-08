@@ -60,8 +60,8 @@ function el(tag,text){
  return n;
 }
 const compact=el('p');compact.id='realityChatCompactShiftState';compact.hidden=true;compact.setAttribute('role','status');compact.setAttribute('aria-live','polite');
-const thread=$('privateTranscript'),header=$('realityChatConversation')?.querySelector('.reality-chat-thread-heading');
-if(header)header.after(compact);
+const thread=$('realityChatPanelProof'),workPanel=$('realityChatPanelWork');
+if(workPanel)workPanel.prepend(compact);
 const finalCard=el('article');finalCard.id='realityChatFinalShiftReceipt';finalCard.className='bubble';finalCard.hidden=true;finalCard.setAttribute('aria-label','Independently verified final shift receipt');
 function attachReceipt(){if(thread&&!finalCard.hidden&&!thread.contains(finalCard))thread.append(finalCard);}
 if(thread&&typeof MutationObserver==='function')new MutationObserver(attachReceipt).observe(thread,{childList:true});

@@ -130,17 +130,70 @@
   const intro=n('section','rx-route-view rx-work-intro');
   intro.id='realityUnifiedView';
   intro.append(n('p','rx-eyebrow','REALITY · SOURCE-BACKED WORK'),
-   n('h1','','Work Reality discovered'),
-   n('p','rx-route-lead',
-    'Investigate current source observations, inspect unfinished work, and review exact authorizations. Only independently verified receipts establish completion.'));
+   n('h1','','Work'),
+   n('p','rx-route-lead','Browse what Reality found, then ask it to put together a shift. These findings aren’t approved jobs yet.'));
   const bar=n('div','rx-quick-actions');
   for(const [text,url] of [
-   ['Review a shift','/shifts'],
-   ['Discuss work in Chat','/chat'],
-   ['See independently verified receipts','/value#results']
+   ['Plan a shift','#realityWorkShiftPlanner'],
+   ['See past receipts','/value#results']
   ]){const a=n('a','rx-action',text);a.href=url;bar.append(a);}
   intro.append(bar);
   if(top)(get('realityTimeHorizon')||top).insertAdjacentElement('afterend',intro);
+  const center=get('workCenter');
+  const categories=get('wcCategories');
+  const layout=center?.querySelector('.wc-layout');
+  if(center&&categories&&layout){
+   layout.style.gridTemplateColumns='minmax(0,1fr)';
+   const continuation=n('section','rx-shift-card');
+   continuation.id='realityWorkContinuation';
+   continuation.setAttribute('aria-label','Continue your shift');
+   continuation.append(n('h2','','Continue your shift'),
+    n('p','rx-route-lead','Checking for unfinished work on your existing shift…'));
+   center.prepend(continuation);
+   const unfinished=get('wcUnfinishedCenter');
+   if(unfinished){
+    const history=n('details','rx-shift-card');
+    history.append(n('summary','','See unfinished jobs'),unfinished);
+    continuation.insertAdjacentElement('afterend',history);
+   }
+   import('/reality-work-existing-shift-v1.js')
+    .then(({mountWorkContinuation})=>mountWorkContinuation(continuation))
+    .catch(()=>{continuation.lastElementChild.textContent='Shift status unavailable. No shift was restarted.';});
+   const technical=n('details','rx-shift-card');
+   technical.append(n('summary','','Research and technical controls'));
+   for(const id of ['wcRepairQuickStart','wcCapabilityShelf']){
+    const node=get(id);if(node)technical.append(node);
+   }
+   const diagnostic=center.querySelector('.wc-diagnostic');
+   if(diagnostic)technical.append(diagnostic);
+   const tabs=center.querySelector('.wc-tabs');
+   const batch=get('wcPlanTitle')?.closest('.wc-panel');
+   if(tabs)technical.append(tabs);
+   if(batch)technical.append(batch);
+   const receipt=get('wcCompletionCenter');
+   if(receipt)technical.append(receipt);
+   const heading=center.querySelector('.wc-head h2');
+   if(heading)heading.textContent='Work by category';
+   const caption=center.querySelector('.wc-head h2 + p');
+   if(caption)caption.textContent='Open a category to see the findings. Reality checks which ones belong in a shift.';
+   const planner=n('section','rx-shift-card');
+   planner.id='realityWorkShiftPlanner';
+   planner.setAttribute('aria-labelledby','realityWorkShiftTitle');
+   const plannerTitle=n('h2','','Plan employee shifts');plannerTitle.id='realityWorkShiftTitle';
+   const plannerNote=n('p','rx-route-lead','Draft a shift from the Work backlog. Planning doesn’t start, restart, or approve a shift.');
+   const buttons=n('div','rx-quick-actions');
+   for(const [label,mode] of [['Review next backlog shift','backlog-review'],['Draft full employee shift','full-workforce']]){
+    const button=n('button','rx-action',label);button.type='button';
+    button.dataset.realityWorkPlan=mode;button.setAttribute('aria-controls','realityWorkShiftHome');
+    button.addEventListener('click',()=>window.dispatchEvent(new CustomEvent('reality:work-plan-shift',{detail:{mode}})));
+    buttons.append(button);
+   }
+   const card=n('div','');card.id='realityWorkShiftHome';
+   planner.append(plannerTitle,plannerNote,buttons,card);
+   layout.insertAdjacentElement('afterend',planner);
+   planner.insertAdjacentElement('afterend',technical);
+   window.dispatchEvent(new CustomEvent('reality:work-shift-host-ready'));
+  }
  }
  // A single app-wide account state label. Only a verified server response
  // may mark the existing signed-in session as authenticated.

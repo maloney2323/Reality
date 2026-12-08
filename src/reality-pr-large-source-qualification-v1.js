@@ -204,3 +204,15 @@ export async function inspectExactLargePrProviderManifest({
   return denied('GITHUB_FULL_MANIFEST_PROVIDER_READ_UNVERIFIED',job);
  }
 }
+
+
+// Reobserve a source from the existing read-only manifest provider. No model
+// may supply the metadata, the provider origin or the full file inventory.
+export async function reobserveQualifiedLargePrManifest({job,ownerId,shiftId,fetchImpl=fetch,githubToken}={}){
+ const match=REF.exec(job?.source_ref||'');
+ if(!match)return denied('GITHUB_SOURCE_IDENTITY_INVALID',job);
+ try{
+  const metadata=await getGithub('/pulls/'+match[1],{fetchImpl,githubToken});
+  return await inspectExactLargePrProviderManifest({job,ownerId,shiftId,metadata,fetchImpl,githubToken});
+ }catch{return denied('GITHUB_FULL_MANIFEST_PROVIDER_READ_UNVERIFIED',job)}
+}

@@ -117,6 +117,12 @@ test('Final Loop auto trigger rejects ambiguous, stale or unauthorized proof eve
  const accepted=route(c);
  assert.equal(accepted.status,'FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY');
  assert.deepEqual(accepted.resume_event,{event_id:eventId,source_ref:source});
+ const signal=accepted.operational_trigger_signal;
+ assert.equal(signal.input.scope.original_work_id,accepted.original_work_id);
+ assert.equal(signal.output.parent_packet_id,signal.input.signal.packet_id);
+ assert.equal(signal.comparison.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(signal.execution_authorized,false);
+ assert.equal(signal.origin_identity_verified,false);
  assert.equal(accepted.dispatch_permitted,true);
  assert.equal(accepted.execution_authorized_by_trigger,false);
  for(const bad of [null,{...c,shift_id:randomUUID()},{...c,execution_authorized:true},

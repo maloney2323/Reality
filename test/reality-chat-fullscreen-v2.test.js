@@ -94,8 +94,9 @@ test('a reconnect failure restores page scrolling instead of trapping Chat behin
 });
 test('the conversation loads first and workcards are moved into the optional inspector',()=>{
  assert.match(workspace,/ready\.append\(workspace\)/);
- assert.match(workspace,/for\(const id of \['realityRileySourceWork','realityRileyShiftLaunch'\]\)/);
- assert.match(workspace,/if\(existing\) panels\.work\.append\(existing\)/);
+ assert.match(workspace,/if\(rileySources\)technical\.append\(rileySources\)/);
+ assert.match(workspace,/if\(legacyRileyLaunch\)legacyRileyLaunch\.hidden=true/);
+ assert.match(workspace,/panels\.work\.append\(shiftHome,technical\)/);
  assert.match(workspace,/conversation\.append\(threadHeader, transcript, composer\)/);
  assert.match(workspace,/panels\.approvals\.append\(get\('realityChatApprovalInbox'\)\)/);
  assert.doesNotMatch(workspace,/\bfetch\s*\(|\bXMLHttpRequest|\bstartJob\s*\(/);

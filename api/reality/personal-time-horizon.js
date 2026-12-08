@@ -4,11 +4,10 @@ import {privateChatConfig,authenticatedChatSession}
  from '../../src/reality-private-chat-auth-v0.1.js';
 import {shiftDatabase,shiftRpc,assertShiftReadback}
  from '../../src/reality-governed-shift-boundary-v1.js';
-import {projectOwnerFinalLoopTimeReadback,
- projectFinalLoopOwnerReviewedRecoveryGuidance}
- from '../../src/reality-final-loop-owner-time-bridge-v1.js';
-import {projectFinalLoopUniverseFeedback}
- from '../../src/reality-final-loop-universe-feedback-v1.js';
+import {Universe} from '../../src/reality-universe-interface-v1.js';
+const {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGuidance,
+ projectFinalLoopOperationalIntelligence,
+ validateUniverseAdmissionInventory}=Universe;
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
 export const maxDuration=18;
@@ -110,7 +109,7 @@ function futureDiscoveryProjection(value,now){
 // Shared owner-scoped readback for Home and employee inquiry context.
 // This reads existing ledgers; it cannot qualify, approve, create or dispatch work.
 export async function readOwnerTimeHorizonEvidence({
- ownerId,db,call=shiftRpc,now=Date.now(),env=process.env
+ ownerId,db,call=shiftRpc,now=Date.now(),env=process.env,onCore=null
 }={}){
  if(!UUID.test(ownerId||'')||!db||!Number.isFinite(now))
   throw Error('REALITY_TIME_OWNER_READ_INPUT_UNVERIFIED');
@@ -120,8 +119,12 @@ export async function readOwnerTimeHorizonEvidence({
    call(db,'reality_read_owner_employee_shifts_v1',
     {p_owner_id:ownerId}),
    call(db,'reality_read_owner_employee_discovery_v1',
-    {p_owner_id:ownerId})
+    {p_owner_id:ownerId}),
+   env.VERCEL_ENV==='preview'&&env.REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED==='true'?
+    call(db,'reality_read_owner_universe_admission_inventory_v1',{p_owner_id:ownerId},{timeoutMs:3500}):null,
+   Universe.readOwnerCustomerMission({ownerId,db,env})
   ]);
+  const customerMission=checks[4].status==='fulfilled'?checks[4].value:null;
   const past=checks[0].status==='fulfilled'?
    pastReceiptProjection(checks[0].value):null;
   const present=checks[1].status==='fulfilled'?
@@ -129,6 +132,27 @@ export async function readOwnerTimeHorizonEvidence({
   const potential=checks[2].status==='fulfilled'&&
    checks[2].value?.owner_id===ownerId?
    futureDiscoveryProjection(checks[2].value,now):null;
+  let universeAdmissionInventory=null;
+  if(checks[3]?.status==='fulfilled'&&checks[3].value){
+   try{universeAdmissionInventory=validateUniverseAdmissionInventory(checks[3].value,{ownerId});}
+   catch{/* Missing or invalid evidence is not a zero backlog. */}
+  }
+  // Make the three independent temporal sources available before any
+  // optional downstream Final Loop/CEO read. This is the same projection,
+  // not a separate store or alternate source of truth.
+  if(typeof onCore==='function')onCore(Object.freeze({
+   ok:true,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_id:ownerId,
+   owner_scope_verified:true,read_only:true,checked_at:new Date(now).toISOString(),
+   past:past||{status:'PAST_RECEIPTS_NOT_VERIFIED'},
+   present:present||{status:'PRESENT_SHIFT_NOT_VERIFIED'},
+   future:potential||{status:'FUTURE_DISCOVERY_NOT_VERIFIED'},
+   universe_admission_inventory:universeAdmissionInventory,
+   customer_mission:customerMission,
+   detail_status:'OPTIONAL_FINAL_LOOP_DETAILS_NOT_YET_AVAILABLE',
+   approved_new_work_by_read:false,shift_started_by_read:false,
+   deployment_changed_by_read:false,billing_changed_by_read:false,
+   new_jobs_created_by_read:0,verified_cash_savings_usd:null
+  }));
   // Existing owner-visible Past / Present / Future remains sourced from
   // the original three readbacks. This optional FOURTH read is a strict
   // same-owner, same-active-shift Final Loop proof projection, not a new
@@ -161,7 +185,7 @@ export async function readOwnerTimeHorizonEvidence({
      finalLoopOwner=projectOwnerFinalLoopTimeReadback({
       ownerId,shiftId:active[0].shift_id,
       expectedPlanFingerprint:active[0].plan_fingerprint,
-      proof,independentHistory:past,now
+      proof,independentHistory:past,now,customerMission
      });
     }
    }catch{
@@ -436,16 +460,18 @@ export async function readOwnerTimeHorizonEvidence({
      (env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
       finalLoopSharedContinuityGuard.status===
        'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY')){
-   finalLoopUniverseFeedback=projectFinalLoopUniverseFeedback({
+   const operationalIntelligence=projectFinalLoopOperationalIntelligence({
     canonicalView:finalLoopOwner,parentOutcomes:finalLoopParentOutcomes,
-    recoveryGuidance:finalLoopRecoveryGuidance,
+    recoveryGuidance:finalLoopRecoveryGuidance,customerMission,
     sharedContinuityGuard:finalLoopSharedContinuityGuard.status===
      'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'?
       finalLoopSharedContinuityGuard:null
    });
+   finalLoopUniverseFeedback=operationalIntelligence.feedback;
    if(finalLoopUniverseFeedback.status===
       'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY')
     finalLoopOwner=Object.freeze({...finalLoopOwner,
+     executive:operationalIntelligence.executive??finalLoopOwner.executive,
      universe_feedback:finalLoopUniverseFeedback});
   }
 
@@ -487,12 +513,14 @@ export async function readOwnerTimeHorizonEvidence({
   // Each horizon can fail independently; never represent missing evidence as
   // zero jobs, zero receipts, a completed task, or a fresh plan.
   return Object.freeze({
-   ok:true,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',
+   ok:true,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_id:ownerId,
    owner_scope_verified:true,read_only:true,
    checked_at:new Date(now).toISOString(),
    past:past||{status:'PAST_RECEIPTS_NOT_VERIFIED'},
    present:present||{status:'PRESENT_SHIFT_NOT_VERIFIED'},
    future:potential||{status:'FUTURE_DISCOVERY_NOT_VERIFIED'},
+   universe_admission_inventory:universeAdmissionInventory,
+   customer_mission:customerMission,
    final_loop_owner:finalLoopOwner,
    final_loop_source_plans:finalLoopSourcePlans,
    final_loop_parent_outcomes:finalLoopParentOutcomes,
@@ -504,6 +532,34 @@ export async function readOwnerTimeHorizonEvidence({
    deployment_changed_by_read:false,billing_changed_by_read:false,
    new_jobs_created_by_read:0,verified_cash_savings_usd:null
   });
+}
+// Chat has one bounded deadline, including all downstream reads. Retain
+// the core projection if optional proof enrichment does not finish in time.
+// The same underlying read calls are shared; no duplicate dashboard fetch.
+export async function readChatOwnerTimeHorizonEvidence({
+ ownerId,db,call=shiftRpc,now=Date.now(),env=process.env,budgetMs=4400
+}={}){
+ if(!Number.isInteger(budgetMs)||budgetMs<10||budgetMs>4500)
+  throw Error('CHAT_TEMPORAL_BUDGET_INVALID');
+ const deadline=Date.now()+budgetMs;
+ const baseRpc=new Set(['reality_read_owner_final_receipts_v1',
+  'reality_read_owner_employee_shifts_v1','reality_read_owner_employee_discovery_v1',
+  'reality_read_owner_universe_admission_inventory_v1']);
+ let core=null,timer;
+ const boundedCall=async(database,rpc,args,options={})=>{
+  const left=deadline-Date.now()-25;
+  if(left<1)throw Error('CHAT_TEMPORAL_DETAIL_BUDGET_EXHAUSTED');
+  return call(database,rpc,args,{...options,
+   timeoutMs:Math.max(1,Math.min(left,options.timeoutMs||8000,
+    baseRpc.has(rpc)?Math.max(1,Math.floor(budgetMs*0.55)):4500))});
+ };
+ try{
+  return await Promise.race([
+   readOwnerTimeHorizonEvidence({ownerId,db,call:boundedCall,now,env,
+    onCore:value=>{core=value}}).catch(()=>core),
+   new Promise(resolve=>{timer=setTimeout(()=>resolve(core),budgetMs)})
+  ]);
+ }finally{clearTimeout(timer)}
 }
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private, no-store');
