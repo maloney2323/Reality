@@ -58,5 +58,10 @@ test('exact settlement independently re-reads the final receipt, never claims it
  assert.equal((await run({...read,original_work_id:'work:'+'c'.repeat(32)})).original_job_completed,false);
  assert.equal((await run({...read,continuity_return_committed:true})).original_job_completed,false);
  const proof=await run(read);assert.equal(proof.original_job_completed,true);assert.equal(proof.continuity_return_committed,false);
+ const unconfirmed=await Universe.deliverExactOwnerApprovedOriginal({...f,
+  fetchImpl:async()=>({ok:true,json:async()=>({status:'GENERAL_POSTINSTALL_ALREADY_SETTLED',
+   original_work_id:work,final_receipt_id:id(9),original_job_completed:true,production_changed:false})}),
+  call:async()=>{throw Error('must not trust incomplete receipt');}});
+ assert.equal(unconfirmed.original_job_completed,false);
  assert.equal(reads,3);
 });

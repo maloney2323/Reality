@@ -481,7 +481,7 @@ BEGIN
  (receipt_id,original_work_id,owner_id,shift_id,source_ref,source_proof_sha256,attempt_id,approval_receipt_id,
   installed_commit_sha,final_evidence_sha256,outcome,production_changed)
  VALUES(receipt,work,o,s,src,digest,attempt,ar,installed_commit,digest,'SUCCEEDED',false);
- IF public.reality_read_exact_general_original_postinstall_scope_v1(e,run_id,l)->>'final_receipt_id' IS DISTINCT FROM receipt::text
+ IF public.reality_read_general_original_postinstall_scope_v1(e,run_id,l)->>'final_receipt_id' IS DISTINCT FROM receipt::text
  THEN RAISE EXCEPTION 'SETTLED_ORIGINAL_NOT_RECOGNIZED';END IF;
  answer:=public.reality_read_exact_general_original_final_receipt_v1(e,run_id,l,receipt,digest);
  IF NOT coalesce(answer @> '{"status":"EXACT_GENERAL_FINAL_RECEIPT_VERIFIED_FOR_CONTINUITY_RETURN","continuity_return_committed":false}',false)

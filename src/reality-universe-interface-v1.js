@@ -403,8 +403,9 @@ async function deliverExactOwnerApprovedOriginal({
  const args={scope,db,env,fetchImpl};
  if(stage==='INSTALL')return installExactSignedGeneralOriginal(args);
  const settlement=await settleExactSignedGeneralOriginal(args);
- if(settlement.original_job_completed!==true||!settlement.final_receipt_sha256)
+ if(settlement.original_job_completed!==true)
   return freeze({...settlement,continuity_return_committed:false});
+ if(!settlement.final_receipt_sha256)return held();
  let receipt;
  try{receipt=await call(db,'reality_read_exact_general_original_final_receipt_v1',{
   p_event_id:scope.event_id,p_worker_run_id:scope.worker_run_id,p_lease_id:scope.lease_id,
