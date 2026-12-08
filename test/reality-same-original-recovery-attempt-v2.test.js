@@ -117,6 +117,40 @@ test('Universe exact recovery rejects unsigned and mismatched claims without inv
  }
 });
 
+test('Universe exact recovery wake requires the canonical claim, observed release and current guard',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const scope={event_id:attempt,worker_run_id:request,lease_id:shift,owner_id:owner,shift_id:shift,
+  original_work_id:work,source_ref:'https://github.com/maloney2323/Reality/issues/87',source_proof_sha256:digest,
+  continuity_root_id:owner,continuity_head_sha256:digest,continuity_revision:2,failed_recovery_evidence_sha256:digest};
+ const claim={exact_recovery_scope:scope,event_id:attempt,shift_id:shift,worker_run_id:request,
+  status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',execution_authorized:false,original_job_completed:false,production_changed:false};
+ const delivery={kind:'RESUME',event_id:attempt,owner_id:owner,shift_id:shift,release_sha:commit};
+ const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:request,shift_id:shift,release_sha:commit,release_activated:false};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
+  continuity_root_id:owner,continuity_head_sha256:digest,revision:2,execution_authorized:false,original_job_completed:false};
+ for(const change of [{claim:null},{delivery:{...delivery,kind:'START'}},{release:{...release,release_sha:failed}},
+  {guard:{...guard,revision:3}},{leaseId:owner},{}]){
+  const f=setup();let calls=0;
+  const proof=await Universe.runClaimedRecoveryWake({db,claim,delivery,release,guard,runId:request,leaseId:shift,
+   env:{...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+    REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'},
+   fetchImpl:f.fetchImpl,callRpc:async(_db,name,args)=>{
+    calls++;
+    if(name==='reality_claim_exact_same_original_recovery_v2')
+     return {...await f.callRpc(_db,'reality_claim_same_original_recovery_attempt_v2',{}),
+      ...scope,canonical_recovery_event_id:attempt,running_release_sha:commit};
+    assert.equal(name,'reality_record_exact_same_original_recovery_patch_v2');
+    return f.callRpc(_db,'reality_record_same_original_recovery_patch_v2',args);
+   },...change});
+  if(Object.keys(change).length){
+   assert.equal(proof.status,'EXACT_SAME_ORIGINAL_RECOVERY_WAKE_UNVERIFIED');assert.equal(calls,0);assert.equal(f.models,0);
+  }else{
+   assert.equal(proof.status,'SAME_ORIGINAL_RECOVERY_PATCH_RECORDED');assert.equal(calls,2);assert.equal(f.models,1);
+   assert.equal(proof.original_job_completed,false);assert.equal(proof.installation_authorized,false);
+  }
+ }
+});
+
 test('the existing governor records a NEW typed repair attempt on the SAME original after independent CI failure',async()=>{
  const r=setup();
  const proof=await continueSameOriginalRecoveryAfterVerifiedFailure({
