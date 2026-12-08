@@ -142,12 +142,14 @@ export default async function handler(req,res){
   let claimedEvidenceCapability=null;
   let claimedEvidenceReceipt=null;
   let claimedParentStage=null;
+  let canonicalWakeClaim=null;
   let claimedSourceAdmission=null;
   if(governedWakeScope&&canonicalEventRuntime){
    const receipt=await shiftRpc(db,'reality_claim_canonical_governed_wake_v1',{
     p_owner_id:governedWakeScope.owner_id,p_shift_id:governedWakeScope.shift_id,p_plan_fingerprint:governedWakeScope.plan_fingerprint,
     p_event_id:governedWakeScope.event_id,p_nonce:governedWakeScope.nonce,p_kind:governedWakeScope.kind==='RESUME'?'RESUME_WITH_LEDGER_RETURN':governedWakeScope.kind,p_release_sha:governedWakeScope.release_sha,
     p_worker_run_id:actualWorkerRunId,p_lease_id:governedWakeClaimId});
+   canonicalWakeClaim=receipt;
    if(governedWakeScope.kind==='SOURCE_ADMISSION'){
     if(receipt?.status!=='EXACT_SOURCE_ADMISSION_EVENT_CLAIMED'||receipt.event_id!==governedWakeScope.event_id||
      receipt.worker_run_id!==actualWorkerRunId||receipt.release_sha!==governedWakeScope.release_sha||
@@ -686,6 +688,24 @@ export default async function handler(req,res){
    const ingressTrigger=routeVerifiedFinalLoopResumeTrigger({
     continuity:finalLoopContinuityIngress,shiftId:wakeReceipt.shift_id,
     claimedEventId:governedWakeScope.event_id});
+   if(!claimedParentStage&&ingressTrigger.status==='FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY'){
+    workerStage='EXACT_SIGNED_CASE_CI_VERIFIER';
+    const current=await requireFreshFinalLoopContinuity();
+    const trigger=routeVerifiedFinalLoopResumeTrigger({continuity:current,shiftId:wakeReceipt.shift_id,
+     claimedEventId:governedWakeScope.event_id});
+    const proof=await Universe.verifyClaimedMaintenanceCaseCi({db,env:process.env,delivery:governedWakeScope,
+     claim:canonicalWakeClaim,wake:wakeReceipt,workerRunId:actualWorkerRunId,trigger,fetchImpl:fetch});
+    if(proof.status!=='EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED')
+     throw Error('EXACT_SIGNED_CASE_CI_OUTCOME_UNVERIFIED');
+    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
+     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:proof.status});
+    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
+     throw Error('EXACT_SIGNED_CASE_CI_COMPLETION_PULSE_UNVERIFIED');
+    durableWorkerCompletion=pulse;
+    if(!await attestCompletion(db))throw Error('EXACT_SIGNED_CASE_CI_WORKER_ATTESTATION_UNVERIFIED');
+    if(!await releaseCompletedWake(db))throw Error('EXACT_SIGNED_CASE_CI_LEASE_RELEASE_UNVERIFIED');
+    return res.status(200).json(proof);
+   }
    const ingressScope=selectEngineeringDispatchScope({
     trigger:ingressTrigger,continuity:finalLoopContinuityIngress,
     delivery:governedWakeScope,wake:wakeReceipt,canonicalEventRuntime,strictContinuityCycle});
@@ -693,7 +713,6 @@ export default async function handler(req,res){
    // independent CI/terminal readback routes; never fall through on an
    // unqualified canonical event.
    const otherQualifiedRoute=!claimedParentStage&&[
-    'FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY',
     'FINAL_LOOP_GOVERNED_TRIGGER_RECONCILIATION_DUE',
     'FINAL_LOOP_GOVERNED_TRIGGER_TERMINAL_EVIDENCE_REQUALIFICATION_DUE'
    ].includes(ingressTrigger.status);
