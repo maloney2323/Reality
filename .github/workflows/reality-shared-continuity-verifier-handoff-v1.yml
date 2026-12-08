@@ -213,6 +213,8 @@ jobs:
           node --check src/reality-final-loop-executive-brief-v1.js
       - name: Verify exact signed source handoff through Universe
         run: node --test test/reality-final-loop-source-admission-trigger-v1.test.js
+      - name: Verify exact signed recovery adapter through Universe
+        run: node --test --test-name-pattern='Universe exact recovery' test/reality-same-original-recovery-attempt-v2.test.js
       - name: Verify source identity, Continuity head, verifier and Universe fences
         run: |
           node --test test/reality-governed-auto-trigger-v1.0.test.js
@@ -323,6 +325,8 @@ jobs:
           PGDATABASE: reality_recovery_smoke
         run: |
           node test/reality-final-loop-current-invocation-projection-v1.mjs
+          createdb reality_exact_signed_recovery
+          PGDATABASE=reality_exact_signed_recovery psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-same-original-recovery-v2.sql
           createdb reality_child_receipt_smoke
           PGDATABASE=reality_child_receipt_smoke node test/reality-final-loop-independent-child-receipt-return-v1.mjs
           createdb reality_interrupted_obligation_smoke

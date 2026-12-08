@@ -86,6 +86,37 @@ function setup({duplicate=false,badRun=false,badSource=false,badModel=false}={})
  };
  return {callRpc,fetchImpl,calls,http,get models(){return models}};
 }
+test('Universe exact recovery rejects unsigned and mismatched claims without invoking a model',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const scope={event_id:attempt,worker_run_id:request,lease_id:shift,owner_id:owner,shift_id:shift,
+  original_work_id:work,source_ref:'https://github.com/maloney2323/Reality/issues/87',source_proof_sha256:digest,
+  continuity_root_id:owner,continuity_head_sha256:digest,continuity_revision:2,failed_recovery_evidence_sha256:digest};
+ for(const mismatch of [null,{original_work_id:'work:'+'f'.repeat(32)},
+  {source_ref:scope.source_ref+'0'},{continuity_revision:1},{lease_id:owner},{}]){
+  const f=setup(),calls=[];
+  const result=await Universe.prepareExactSameOriginalRecovery({
+   scope:mismatch===null?null:scope,db,env,fetchImpl:f.fetchImpl,callRpc:async(_db,name,args)=>{
+    calls.push({name,args});
+    assert.deepEqual([args.p_event_id,args.p_worker_run_id,args.p_lease_id],[attempt,request,shift]);
+    if(name==='reality_claim_exact_same_original_recovery_v2'){
+     const pinned=await f.callRpc(_db,'reality_claim_same_original_recovery_attempt_v2',{});
+     return {...pinned,...scope,canonical_recovery_event_id:attempt,running_release_sha:commit,...mismatch};
+    }
+    assert.equal(name,'reality_record_exact_same_original_recovery_patch_v2');
+    return f.callRpc(_db,'reality_record_same_original_recovery_patch_v2',args);
+   }});
+  if(mismatch&&Object.keys(mismatch).length===0){
+   assert.equal(result.status,'SAME_ORIGINAL_RECOVERY_PATCH_RECORDED');
+   assert.equal(f.models,1);
+   assert.equal(calls.length,2);
+  }else{
+   assert.equal(f.http.length,0);
+   assert.equal(calls.length,mismatch===null?0:1);
+   assert.equal(f.models,0);
+  }
+ }
+});
+
 test('the existing governor records a NEW typed repair attempt on the SAME original after independent CI failure',async()=>{
  const r=setup();
  const proof=await continueSameOriginalRecoveryAfterVerifiedFailure({

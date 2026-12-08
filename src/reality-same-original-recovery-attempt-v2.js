@@ -21,21 +21,35 @@ const safe=(status,extra={})=>Object.freeze({status,
  production_changed:false,...extra});
 const fail=code=>{throw Error('RECOVERY_'+code)};
 
-export async function continueSameOriginalRecoveryAfterVerifiedFailure({
- db,env=process.env,fetchImpl=fetch,callRpc=shiftRpc
+export function continueSameOriginalRecoveryAfterVerifiedFailure(options={}){
+ return runRecoveryDraft({...options,exactScope:null});
+}
+// Used by Universe's signed lane only, never a fallback to shift discovery.
+export function prepareExactSameOriginalRecovery({scope, ...options}={}){
+ if(!scope||!['event_id','worker_run_id','lease_id','owner_id','shift_id','continuity_root_id'].every(k=>UUID.test(scope[k]||''))||
+  !WORK.test(scope.original_work_id||'')||typeof scope.source_ref!=='string'||!scope.source_ref||
+  !['continuity_head_sha256','failed_recovery_evidence_sha256','source_proof_sha256'].every(k=>HASH.test(scope[k]||''))||
+  !Number.isSafeInteger(scope.continuity_revision)||scope.continuity_revision<1)
+  return Promise.resolve(safe('EXACT_SAME_ORIGINAL_RECOVERY_SCOPE_UNVERIFIED'));
+ return runRecoveryDraft({...options,exactScope:Object.freeze({...scope})});
+}
+async function runRecoveryDraft({
+ db,env=process.env,fetchImpl=fetch,callRpc=shiftRpc,exactScope
 }={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
   typeof fetchImpl!=='function'||typeof callRpc!=='function')
   return safe('RECOVERY_ISOLATED_SERVICE_BOUNDARY_UNVERIFIED');
- // An RPC call with ZERO user-controlled args: it independently selects the
- // only failed, unsettled owner-warranted original, or returns no work.
+ const eventArgs=exactScope?{
+  p_event_id:exactScope.event_id,p_worker_run_id:exactScope.worker_run_id,p_lease_id:exactScope.lease_id
+ }:{};
  let claim;
- try{claim=await callRpc(db,'reality_claim_same_original_recovery_attempt_v2',{},
-  {fetchImpl})}
+ try{claim=await callRpc(db,exactScope?'reality_claim_exact_same_original_recovery_v2':
+  'reality_claim_same_original_recovery_attempt_v2',eventArgs,{fetchImpl})}
  catch{return safe('RECOVERY_ATOMIC_CLAIM_OR_DATABASE_UNVERIFIED')}
  if(claim?.model_invocation_authorized===false&&
-   ['NO_VERIFIED_COMPLETION_WARRANT_RECOVERY',
+   ['EXACT_SAME_ORIGINAL_RECOVERY_SCOPE_UNVERIFIED','EXACT_SAME_ORIGINAL_RECOVERY_EVENT_ALREADY_USED',
+    'NO_VERIFIED_COMPLETION_WARRANT_RECOVERY',
     'NO_INDEPENDENT_FAILED_ORIGINAL_TO_RECOVER',
     'EXISTING_SAME_ORIGINAL_RECOVERY_NO_REPLAY',
     'RECOVERY_ATTEMPT_BUDGET_REQUIRES_OWNER_REVIEW'].includes(claim.status)&&
@@ -64,6 +78,10 @@ export async function continueSameOriginalRecoveryAfterVerifiedFailure({
   claim.attempt_number<2||claim.attempt_number>8)
   return safe('RECOVERY_CLAIM_SCOPE_OR_SOURCE_UNVERIFIED');
  const commit=String(env.VERCEL_GIT_COMMIT_SHA||'');
+ if(exactScope&&(claim.canonical_recovery_event_id!==exactScope.event_id||claim.running_release_sha!==commit||
+  ['worker_run_id','lease_id','owner_id','shift_id','original_work_id','source_ref','source_proof_sha256',
+   'continuity_root_id','continuity_head_sha256','continuity_revision','failed_recovery_evidence_sha256']
+   .some(k=>claim[k]!==exactScope[k])))return safe('EXACT_SAME_ORIGINAL_RECOVERY_CLAIM_MISMATCH');
  const key=String(env.REALITY_STANDALONE_OPENAI_API_KEY||
   env.OPENAI_API_KEY||'');
  const model=String(env.REALITY_OPENAI_MODEL||'');
@@ -133,8 +151,9 @@ export async function continueSameOriginalRecoveryAfterVerifiedFailure({
   const patch=validateCandidate(outputText(data),source.text);
   const proposed=digest(Buffer.from(patch.proposed,'utf8'));
   stage='PATCH_DATABASE_READBACK_UNVERIFIED';
-  const receipt=await callRpc(db,'reality_record_same_original_recovery_patch_v2',{
-   p_attempt_id:claim.attempt_id,p_request_id:claim.request_id,
+  const receipt=await callRpc(db,exactScope?'reality_record_exact_same_original_recovery_patch_v2':
+   'reality_record_same_original_recovery_patch_v2',{
+   ...eventArgs,p_attempt_id:claim.attempt_id,p_request_id:claim.request_id,
    p_source_path:TARGET,p_base_sha:commit,p_blob_sha:source.blob,
    p_source_file_sha256:source.file_hash,p_proposed_sha256:proposed,
    p_model_response_id:data.id,p_find:patch.patch.find,

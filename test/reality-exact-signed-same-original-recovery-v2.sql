@@ -1,0 +1,120 @@
+-- Ephemeral CI only: no network, real claim and patch RPC definitions.
+BEGIN;
+CREATE SCHEMA reality_internal;
+DO $roles$BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon;END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated;END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role;END IF;
+END$roles$;
+CREATE TABLE reality_internal.riley_unattended_repair_originals_v1(
+ original_work_id text PRIMARY KEY,owner_id uuid,shift_id uuid,issue_url text,shift_source_proof_sha256 text,
+ phase text,exact_approval_receipt_ref text,original_settlement_receipt_ref text,production_changed boolean);
+CREATE TABLE reality_internal.riley_auto_corrective_ci_proofs_v1(
+ original_work_id text,owner_id uuid,shift_id uuid,model_response_id text,proposed_sha256 text,
+ conclusion text,independent_run_id bigint,independent_run_url text,tested_commit_sha text,checked_at timestamptz);
+CREATE TABLE reality_internal.riley_native_model_revisions_v1(
+ original_work_id text,owner_id uuid,shift_id uuid,model_response_id text,proposed_source_sha256 text,source_path text);
+CREATE TABLE reality_internal.final_loop_resume_events_v1(
+ event_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,original_work_id text,source_ref text,state text,
+ signal_next_action text,governed_wake_worker_run_id uuid,release_continuation_claim_id uuid,
+ governed_wake_request_id bigint,governed_wake_queued_at timestamptz,source_receipt_sha256 text,
+ continuity_head_sha256 text,continuity_revision bigint);
+CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(
+ worker_run_id uuid,owner_id uuid,shift_id uuid,release_claim_id uuid,worker_lease_id uuid,
+ running_release_sha text,registered_capabilities text[],recorded_at timestamptz);
+CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(
+ claim_id uuid,worker_key text,released_at timestamptz,lease_expires_at timestamptz,claimed_at timestamptz);
+CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,finished_at timestamptz,started_at timestamptz);
+CREATE TABLE reality_internal.governed_employee_shifts_v1(
+ shift_id uuid,owner_id uuid,plan_fingerprint text,authorized_at timestamptz,closed_at timestamptz,
+ planned_start_at timestamptz,planned_end_at timestamptz);
+CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,state text);
+CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
+ claim_id uuid,owner_id uuid,shift_id uuid,release_sha text,state text,provider_alias_observed_at timestamptz,
+ claimed_at timestamptz,capability_key text,runtime_scope jsonb,scheduled_alias text);
+GRANT USAGE ON SCHEMA reality_internal TO service_role;
+GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO service_role;
+CREATE FUNCTION public.reality_read_current_shift_execution_graph_v1() RETURNS jsonb LANGUAGE sql
+ AS $$SELECT current_setting('reality.fixture_recovery_graph')::jsonb$$;
+CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid) RETURNS jsonb LANGUAGE sql
+ AS $$SELECT current_setting('reality.fixture_recovery_guard')::jsonb$$;
+\ir ../supabase/migrations/20261114_same_original_evidence_backed_recovery_attempts_v2.sql
+\ir ../sql/reality-exact-signed-same-original-recovery-v2.sql
+SET LOCAL ROLE service_role;
+DO $case$
+DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); e uuid:=gen_random_uuid(); r uuid:=gen_random_uuid();
+ l uuid:=gen_random_uuid(); c uuid:=gen_random_uuid(); root uuid:=gen_random_uuid(); cfg jsonb; guard jsonb; claim jsonb; patch jsonb;
+ work text:='work:'||repeat('a',32); other_work text:='work:'||repeat('b',32);
+ src text:='https://github.com/maloney2323/Reality/issues/801'; other_src text:='https://github.com/maloney2323/Reality/issues/802';
+ head text:='sha256:'||repeat('c',64); proof text:='sha256:'||repeat('d',64); failed text:='sha256:'||repeat('e',64);
+ release_sha text:=repeat('1',40); failed_sha text:=repeat('2',40); cap text:='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY';
+ path text:='src/reality-riley-service-original-runtime-v1.js'; launch text; bad uuid:=gen_random_uuid(); failure boolean:=false;
+BEGIN
+ launch:='sha256:'||encode(sha256(convert_to(jsonb_build_object(
+  'schema','exact-same-original-ci-failure-v2','original_work_id',work,'owner_id',o,'shift_id',s,'source_ref',src,
+  'source_proof_sha256',proof,'failed_run_id',80001::bigint,'failed_commit_sha',failed_sha,'failed_candidate_sha256',failed)::text,'UTF8')),'hex');
+ guard:=jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',o,'shift_id',s,
+  'continuity_root_id',root,'continuity_head_sha256',head,'revision',2);
+ PERFORM set_config('reality.fixture_recovery_guard',guard::text,true);
+ PERFORM set_config('reality.fixture_recovery_graph',jsonb_build_object('status','OWNER_SHIFT_UNIFIED_EXECUTION_GRAPH_VERIFIED',
+  'owner_id',o,'shift_id',s,'completion_bound',true,'installation_authorized',false,'production_changed',false,'jobs',
+  (SELECT jsonb_agg(jsonb_build_object('original_work_id',x.w,'source_ref',x.src,'source_proof_sha256',proof,
+   'original_kind','REAL_ENGINEERING_REPAIR_ORIGINAL','phase','SOURCE_ADMITTED','independent_source_proof_verified',true))
+   FROM (VALUES(work,src),(other_work,other_src)) x(w,src)))::text,true);
+ cfg:=jsonb_build_object('same_original_recovery_v2',true,'target_environment','CANONICAL_BENCHMARK_PREVIEW',
+  'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,'original_work_id',work,
+  'source_ref',src,'plan_fingerprint',head,'continuity_head_sha256',head,'continuity_root_id',root,
+  'continuity_revision',2,'failed_recovery_evidence_sha256',launch,'source_proof_sha256',proof);
+ INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(s,o,head,now(),null,now()-interval '1 hour',now()+interval '1 hour');
+ INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES(s,o,head,'ACTIVE');
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(c,o,s,release_sha,'CLAIMED_ONCE',now(),now(),cap,cfg,'fixture');
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(l,'preview-governed-employee-shift-worker',null,now()+interval '1 minute',now());
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(r,'STARTED',null,now());
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(r,o,s,c,l,release_sha,ARRAY[cap],now());
+ INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(e,o,s,work,src,'SHADOW_PENDING',cap,r,c,7,now(),launch,head,2);
+ INSERT INTO reality_internal.riley_unattended_repair_originals_v1 VALUES
+  (work,o,s,src,proof,'SOURCE_ADMITTED',null,null,false),(other_work,o,s,other_src,proof,'SOURCE_ADMITTED',null,null,false);
+ INSERT INTO reality_internal.riley_native_model_revisions_v1 VALUES
+  (work,o,s,'r1',failed,path),(other_work,o,s,'r2',failed,path);
+ INSERT INTO reality_internal.riley_auto_corrective_ci_proofs_v1 VALUES
+  (work,o,s,'r1',failed,'failure',80001,'https://github.com/maloney2323/Reality/actions/runs/80001',failed_sha,now()),
+  (other_work,o,s,'r2',failed,'failure',80002,'https://github.com/maloney2323/Reality/actions/runs/80002',failed_sha,now()-interval '1 day');
+ IF (public.reality_claim_exact_same_original_recovery_v2(bad,r,l)->>'model_invocation_authorized') IS DISTINCT FROM 'false'
+  OR (public.reality_claim_exact_same_original_recovery_v2(e,bad,l)->>'model_invocation_authorized') IS DISTINCT FROM 'false'
+  OR (public.reality_claim_exact_same_original_recovery_v2(e,r,bad)->>'model_invocation_authorized') IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'WRONG_WAKE_ACCEPTED';END IF;
+ PERFORM set_config('reality.fixture_recovery_guard',(guard||'{"revision":3}')::text,true);
+ IF public.reality_claim_exact_same_original_recovery_v2(e,r,l)->>'model_invocation_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'STALE_CONTINUITY_ACCEPTED';END IF;
+ PERFORM set_config('reality.fixture_recovery_guard',guard::text,true);
+ UPDATE reality_internal.final_loop_resume_events_v1 SET source_receipt_sha256=failed WHERE event_id=e;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=cfg||jsonb_build_object('failed_recovery_evidence_sha256',failed) WHERE claim_id=c;
+ IF public.reality_claim_exact_same_original_recovery_v2(e,r,l)->>'model_invocation_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'WRONG_CI_EVIDENCE_ACCEPTED';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET source_receipt_sha256=launch WHERE event_id=e;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=cfg WHERE claim_id=c;
+ claim:=public.reality_claim_exact_same_original_recovery_v2(e,r,l);
+ IF NOT coalesce(claim @> jsonb_build_object('status','SAME_ORIGINAL_RECOVERY_MODEL_LEASED',
+  'canonical_recovery_event_id',e,'original_work_id',work,'failed_run_id',80001,'model_invocation_authorized',true),false)
+ THEN RAISE EXCEPTION 'EXACT_RECOVERY_NOT_LEASED: %',claim;END IF;
+ IF public.reality_claim_exact_same_original_recovery_v2(e,r,l)->>'status' IS DISTINCT FROM 'EXACT_SAME_ORIGINAL_RECOVERY_EVENT_ALREADY_USED'
+  OR (SELECT count(*) FROM reality_internal.riley_same_original_recovery_attempts_v2)<>1
+ THEN RAISE EXCEPTION 'CANONICAL_EVENT_REPLAYED';END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=now() WHERE claim_id=l;
+ BEGIN
+  PERFORM public.reality_record_exact_same_original_recovery_patch_v2(e,r,l,(claim->>'attempt_id')::uuid,(claim->>'request_id')::uuid,
+   path,release_sha,failed_sha,proof,failed,'resp_fixture_recovery','existing function body old','existing function body new','Fixture evidence only',10);
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM<>'RECOVERY_EXACT_WAKE_CHANGED_NO_PATCH' THEN RAISE;END IF;
+  failure:=true;
+ END;
+ IF NOT failure THEN RAISE EXCEPTION 'STALE_WORKER_WROTE_DRAFT';END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=null WHERE claim_id=l;
+ patch:=public.reality_record_exact_same_original_recovery_patch_v2(e,r,l,(claim->>'attempt_id')::uuid,(claim->>'request_id')::uuid,
+  path,release_sha,failed_sha,proof,failed,'resp_fixture_recovery','existing function body old','existing function body new','Fixture evidence only',10);
+ IF NOT coalesce(patch @> jsonb_build_object('status','SAME_ORIGINAL_RECOVERY_PATCH_RECORDED','original_work_id',work,
+  'installation_authorized',false,'original_job_completed',false),false)
+ THEN RAISE EXCEPTION 'EXACT_PATCH_NOT_RECORDED: %',patch;END IF;
+END $case$;
+ROLLBACK;
