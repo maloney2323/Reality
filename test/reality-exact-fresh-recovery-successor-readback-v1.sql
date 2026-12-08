@@ -6,7 +6,8 @@ END $roles$;
 CREATE SCHEMA reality_internal;
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
  owner_id uuid,shift_id uuid,request_id uuid,runtime_scope jsonb,activation_dispatch jsonb,prepared_at timestamptz,
- state text,expires_at timestamptz,approved_at timestamptz,claimed_at timestamptz,provider_alias_observed_at timestamptz);
+ state text,expires_at timestamptz,approved_at timestamptz,claimed_at timestamptz,provider_alias_observed_at timestamptz,
+ claim_id uuid,approval_receipt_sha256 text,proposal_fingerprint text,release_sha text);
 CREATE OR REPLACE FUNCTION public.reality_read_fresh_recovery_release_direction_v1(p_owner_id uuid, p_shift_id uuid, p_original_work_id text, p_source_ref text, p_root uuid, p_head text, p_revision bigint)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -40,7 +41,8 @@ END $function$;
 DO $case$
 DECLARE o uuid:=gen_random_uuid();s uuid:=gen_random_uuid();r uuid:=gen_random_uuid();root uuid:=gen_random_uuid();
  work text:='work:'||repeat('a',32);src text:='https://github.com/example/example/pull/18';h text:='sha256:'||repeat('b',64);
- scope jsonb;dispatch jsonb;result jsonb;
+ scope jsonb;dispatch jsonb;result jsonb;proof jsonb;failure jsonb;unknown_outcome jsonb;demand jsonb;expired_at timestamptz;
+ release_sha text:=repeat('e',40);
 BEGIN
  scope:=jsonb_build_object('original_work_id',work,'source_ref',src,'continuity_root_id',root,'continuity_head_sha256',h,'continuity_revision',7);
  dispatch:=jsonb_build_object('state','QUEUED','fresh_recovery_preparation_gate',jsonb_build_object(
@@ -48,7 +50,7 @@ BEGIN
   'read_only',true,'preparation_authorized',false,'execution_authorized',false,'installation_authorized',false,'replay_authorized',false),
   'fresh_recovery_qualification_demand',jsonb_build_object('receipt_sha256',h));
  INSERT INTO reality_internal.governed_worker_release_approvals_v1
- VALUES(o,s,r,scope,dispatch,now(),'PREPARED',now()+interval '1 minute',NULL,NULL,NULL);
+ VALUES(o,s,r,scope,dispatch,now(),'PREPARED',now()+interval '1 minute',NULL,NULL,NULL,NULL,NULL,h,release_sha);
  result:=public.reality_read_fresh_recovery_release_direction_v1(o,s,work,src,root,h,7);
  IF result->>'status' IS DISTINCT FROM 'FOLLOW_EXISTING_SUCCESSOR_NO_DUPLICATE'
  THEN RAISE EXCEPTION 'CURRENT_SUCCESSOR_MUST_STILL_DEDUPLICATE: %',result;END IF;
@@ -61,6 +63,33 @@ BEGIN
   OR (SELECT activation_dispatch FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=r) IS DISTINCT FROM dispatch
   OR (SELECT count(*) FROM reality_internal.governed_worker_release_approvals_v1)<>1
  THEN RAISE EXCEPTION 'EXPIRED_SUCCESSOR_WAS_FOLLOWED_REPLAYED_OR_CHANGED: %',result;END IF;
+ SELECT expires_at INTO expired_at FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=r;
+ failure:='{"schema":"reality-operational-provider-return-v1","activation_proven":false,"execution_authorized":false,"production_changed":false}'::jsonb||
+  jsonb_build_object('request_id',r,'response_sha256',h);
+ failure:=failure||jsonb_build_object('evidence_sha256','sha256:'||encode(sha256(convert_to(failure::text,'UTF8')),'hex'));
+ unknown_outcome:='{"schema":"reality-benchmark-activation-timeout-verifier-receipt-v1","verdict":"OUTCOME_UNKNOWN","historical_provider_effect_verified":false,"provider_nonexecution_verified":false,"execution_authorized":false,"replay_authorized":false}'::jsonb||
+  jsonb_build_object('request_id',r,'failure_evidence_sha256',failure->>'evidence_sha256');
+ unknown_outcome:=unknown_outcome||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(unknown_outcome::text,'UTF8')),'hex'));
+ proof:='{"schema":"reality-benchmark-pre-switch-timeout-verdict-v1","verdict":"ABORTED_BEFORE_SWITCH","historical_switch_effect":"NOT_REACHED","old_attempt_actionability":"EXPIRED_AND_UNCLAIMED","preparation_storage_effect_known":false,"successor_requalification_required":true,"execution_authorized":false,"installation_authorized":false,"successor_authorized":false,"replay_authorized":false,"production_changed":false}'::jsonb||
+  jsonb_build_object('request_id',r,'owner_id',o,'shift_id',s,'original_work_id',work,'source_ref',src,
+   'release_sha',release_sha,'proposal_fingerprint',h,'attempt_expired_at',expired_at,
+   'prior_unknown_receipt_sha256',unknown_outcome->>'receipt_sha256','failure_evidence_sha256',failure->>'evidence_sha256','response_sha256',h);
+ proof:=proof||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(proof::text,'UTF8')),'hex'));
+ demand:='{"schema":"reality-recovery-qualification-demand-v1","status":"PENDING_FRESH_QUALIFICATION","next_governed_action":"REQUALIFY_DISTINCT_PREPARATION_ON_EXISTING_OBLIGATION","qualification_only":true,"preparation_effect_unknown":true,"material_unknown_effect_reconciliation_required":true,"current_authority_check_required":true,"existing_obligation_budget_required":true,"successor_authorized":false,"replay_authorized":false}'::jsonb||
+  jsonb_build_object('prior_request_id',r,'owner_id',o,'shift_id',s,'original_work_id',work,'source_ref',src,'basis_receipt_sha256',proof->>'receipt_sha256');
+ demand:=demand||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(demand::text,'UTF8')),'hex'));
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=dispatch||jsonb_build_object(
+  'pre_switch_timeout_verdict',proof,'return_observation',failure,'timeout_effect_verifier_receipt',unknown_outcome,
+  'fresh_recovery_qualification_demand',demand,'fresh_recovery_preparation_gate',
+  (dispatch->'fresh_recovery_preparation_gate')||jsonb_build_object('qualification_demand_sha256',demand->>'receipt_sha256')) WHERE request_id=r;
+ result:=public.reality_read_fresh_recovery_release_direction_v1(o,s,work,src,root,h,7);
+ IF NOT coalesce(result @> '{"status":"EXPIRED_SUCCESSOR_PRE_SWITCH_RECONCILED_PREPARATION_EFFECT_UNKNOWN","worker_switch_nonoccurrence_verified":true,"preparation_storage_effect_known":false,"provider_effect_absence_verified":false,"material_unknown_effect_reconciliation_required":true,"preparation_authorized":false,"replay_authorized":false}',false)
+ THEN RAISE EXCEPTION 'PRE_SWITCH_PROOF_NOT_REUSED: %',result;END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_set(activation_dispatch,
+  '{pre_switch_timeout_verdict,response_sha256}',to_jsonb('sha256:'||repeat('d',64))) WHERE request_id=r;
+ IF public.reality_read_fresh_recovery_release_direction_v1(o,s,work,src,root,h,7)->>'status'
+  IS DISTINCT FROM 'EXPIRED_SUCCESSOR_RECONCILIATION_REQUIRED_NO_REPLAY'
+ THEN RAISE EXCEPTION 'ALTERED_VERIFIER_CHAIN_ACCEPTED';END IF;
  IF public.reality_read_fresh_recovery_release_direction_v1(o,s,work,src,root,h,8)->>'status'
   IS DISTINCT FROM 'NO_EXACT_FRESH_RECOVERY_DIRECTION'
  THEN RAISE EXCEPTION 'STALE_SCOPE_ACCEPTED';END IF;
