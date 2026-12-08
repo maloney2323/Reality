@@ -1521,6 +1521,10 @@ END $obligation_fixture$;
 ROLLBACK;
 `;
 
+const successorPreparationMigration=readFileSync(new URL('../sql/reality-benchmark-exact-successor-release-preparation-v1.sql',import.meta.url),'utf8');
+const successorPreparationReader=successorPreparationMigration.match(
+ /CREATE OR REPLACE FUNCTION reality_internal\.read_benchmark_diagnostic_review_preparation_v1\(p_request_id uuid\)[\s\S]+?END \$function\$\s*;/)?.[0];
+assert.ok(successorPreparationReader,'exact successor preparation reader missing');
 const chatPreparationAuthorityChecks=`
 BEGIN;
 CREATE FUNCTION public.reality_read_current_saved_builder_triage_release_evidence_v1(uuid) RETURNS jsonb LANGUAGE sql AS $fixture_read$ SELECT current_setting('reality.fixture_chat_triage',true)::jsonb $fixture_read$;
@@ -1621,6 +1625,62 @@ BEGIN
    IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'OWNER_PREPARATION_TRANSPORT_REPLAYED';END IF;
  PERFORM set_config('role','none',true);
 END $chat_authority_fixture$;
+${successorPreparationReader}
+CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(p_shift uuid)
+RETURNS jsonb LANGUAGE sql AS $fixture_read$
+ SELECT current_setting('reality.fixture_exact_successor_demand',true)::jsonb
+$fixture_read$;
+DO $successor_preparation_fixture$
+DECLARE prior record; demand jsonb; admitted jsonb; n bigint; negative jsonb;
+BEGIN
+ SELECT * INTO STRICT prior FROM reality_internal.governed_worker_release_approvals_v1
+ WHERE state='CLAIMED_ONCE' AND scheduled_alias='reality-signed-fixture.vercel.app'
+ AND runtime_scope->>'source_ref'='inventory://fixture/transfer';
+ SELECT count(*) INTO n FROM public.fixture_network_calls;
+ -- Model the independently verified exact successor, not a fresh authority.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||
+  jsonb_build_object('continuity_root_id',fid(700),'diagnostic_incident_id',fid(701))
+ WHERE request_id=prior.request_id;
+ PERFORM set_config('reality.fixture_chat_triage','null',true);
+ demand:=jsonb_build_object(
+  'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',prior.owner_id,'shift_id',prior.shift_id,
+  'original_work_id',prior.runtime_scope->>'original_work_id','source_ref',prior.runtime_scope->>'source_ref',
+  'plan_fingerprint',h('a'),'continuity_root_id',fid(700),'continuity_head_sha256',h('c'),'continuity_revision',1,
+  'diagnostic_incident_id',fid(702),'diagnostic_evidence_sha256',h('6'),'qualifier_receipt_sha256',h('7'),
+  'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false,
+  'maintenance_successor_gap',jsonb_build_object('schema','reality-signed-maintenance-successor-gap-v1',
+   'triage_release_claim_id',prior.claim_id,'investigation_receipt_sha256',h('8'),
+   'investigation_only',true,'replay_authorized',false,'execution_authorized',false));
+ PERFORM set_config('reality.fixture_exact_successor_demand',demand::text,true);
+ admitted:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id);
+ IF NOT coalesce(admitted @> jsonb_build_object(
+  'preparation_kind','EXACT_SIGNED_SUCCESSOR_GAP_PREPARATION','prior_request_id',prior.request_id,
+  'successor_gap_receipt_sha256',h('8'),'qualifier_receipt_sha256',h('7'),
+  'diagnostic_incident_id',fid(702),'diagnostic_evidence_sha256',h('6'),
+  'continuity_revision',1,'execution_authorized',false,'replay_authorized',false,'installation_authorized',false),false)
+ THEN RAISE EXCEPTION 'EXACT_SUCCESSOR_PREPARATION_NOT_QUALIFIED: %',admitted;END IF;
+ FOR negative IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
+  jsonb_build_object('shift_id',fid(703)),jsonb_build_object('owner_id',fid(704)),
+  jsonb_build_object('continuity_root_id',fid(705)),jsonb_build_object('continuity_head_sha256',h('9')),
+  jsonb_build_object('continuity_revision',2),jsonb_build_object('execution_authorized',true),
+  jsonb_build_object('diagnostic_incident_id',fid(701)),jsonb_build_object('diagnostic_incident_id',null),
+  jsonb_build_object('qualifier_receipt_sha256',null),
+  jsonb_build_object('maintenance_successor_gap',(demand->'maintenance_successor_gap')||jsonb_build_object('triage_release_claim_id',fid(706)))
+ )) LOOP
+  PERFORM set_config('reality.fixture_exact_successor_demand',(demand||negative)::text,true);
+  IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id) IS NOT NULL
+  THEN RAISE EXCEPTION 'INEXACT_SUCCESSOR_PREPARATION_ACCEPTED: %',negative;END IF;
+ END LOOP;
+ PERFORM set_config('reality.fixture_exact_successor_demand',demand::text,true);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=now()+interval '10 minutes',
+  runtime_scope=runtime_scope||jsonb_build_object('diagnostic_incident_id',fid(702),'diagnostic_evidence_sha256',h('6'))
+ WHERE owner_id=prior.owner_id AND shift_id=prior.shift_id AND state='PREPARED';
+ IF NOT FOUND OR reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'EXISTING_SUCCESSOR_PREPARATION_WAS_NOT_FENCED';END IF;
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>n
+ THEN RAISE EXCEPTION 'READ_ONLY_PREPARATION_CHECK_DISPATCHED';END IF;
+END $successor_preparation_fixture$;
 ROLLBACK;
 `;
 const spineStart=qualifier.indexOf('CREATE OR REPLACE FUNCTION reality_internal.read_signed_diagnostic_spine_binding_v1(');
