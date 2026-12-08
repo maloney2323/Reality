@@ -547,12 +547,15 @@ export default async function handler(req,res){
    return fresh;
   };
 
+  const deliveryCapability=process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
+  const exactDeliveryLane=['INSTALL_EXACT_OWNER_APPROVED_ORIGINAL','VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'].includes(deliveryCapability);
   const readSignedWorkerReleaseWitness=async(unifiedGraph)=>{
   const signedWorkerReleaseOperatingLane=inspectFinalLoopSignedWorkerOperatingLane({
    env:process.env,dbProject:db.project
   });
   const registeredRecoveryActionKeys=Object.freeze([
    'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+   ...(exactDeliveryLane&&canonicalWakeClaim?.exact_original_delivery_scope?[deliveryCapability]:[]),
    ...(canonicalWakeClaim?.exact_recovery_scope&&process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'?['PREPARE_EXACT_SAME_ORIGINAL_RECOVERY']:[]),
    ...(canonicalEventRuntime&&process.env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED==='true'&&
      process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&
@@ -630,14 +633,17 @@ export default async function handler(req,res){
    return {signedWorkerReleaseOperatingLane,registeredRecoveryActionKeys,signedWorkerCapabilityDelivery,signedWorkerDurableReleaseWake};
   };
 
-  if(process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'||canonicalWakeClaim?.exact_recovery_scope){
-   workerStage='EXACT_SAME_ORIGINAL_RECOVERY';
+  if(exactDeliveryLane||canonicalWakeClaim?.exact_original_delivery_scope||
+     deliveryCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'||canonicalWakeClaim?.exact_recovery_scope){
+   workerStage=exactDeliveryLane?'EXACT_SIGNED_ORIGINAL_DELIVERY':'EXACT_SAME_ORIGINAL_RECOVERY';
    const continuity=await requireFreshFinalLoopContinuity();
    const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
    const witness=await readSignedWorkerReleaseWitness(graph);
-   const draft=await Universe.runClaimedRecoveryWake({db,claim:canonicalWakeClaim,delivery:governedWakeScope,
-    release:witness.signedWorkerDurableReleaseWake,guard:continuity.shared_continuity_guard,runId:actualWorkerRunId,leaseId:governedWakeClaimId});
-   if(draft.status!=='SAME_ORIGINAL_RECOVERY_PATCH_RECORDED')throw Error('EXACT_SAME_ORIGINAL_RECOVERY_DRAFT_NOT_VERIFIED');
+   const exact={db,claim:canonicalWakeClaim,delivery:governedWakeScope,release:witness.signedWorkerDurableReleaseWake,
+    guard:continuity.shared_continuity_guard,runId:actualWorkerRunId,leaseId:governedWakeClaimId};
+   const draft=exactDeliveryLane?await Universe.runClaimedOriginalDeliveryWake(exact):await Universe.runClaimedRecoveryWake(exact);
+   if(exactDeliveryLane?!Universe.isVerifiedOriginalDeliveryWakeResult(draft):
+     draft.status!=='SAME_ORIGINAL_RECOVERY_PATCH_RECORDED')throw Error('EXACT_SIGNED_WORKER_RESULT_NOT_VERIFIED');
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:draft.status});
    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))throw Error('EXACT_RECOVERY_PULSE_UNVERIFIED');

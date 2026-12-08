@@ -200,7 +200,8 @@ BEGIN
  JOIN reality_internal.riley_unattended_repair_originals_v1 j
   ON j.owner_id=x.owner_id AND j.shift_id=x.shift_id AND j.original_work_id=x.original_work_id
   AND j.original_settlement_receipt_ref='supabase:governed_original_independent_final_receipts_v1:'||x.receipt_id::text
- WHERE x.receipt_id=p_receipt_id AND x.final_evidence_sha256=p_evidence_sha256
+ WHERE x.receipt_id=p_receipt_id AND (p_evidence_sha256 IS NULL OR x.final_evidence_sha256=p_evidence_sha256)
+  AND x.final_evidence_sha256~'^sha256:[a-f0-9]{64}$'
   AND x.outcome='SUCCEEDED' AND x.production_changed IS FALSE
   AND x.owner_id=(binding->>'owner_id')::uuid AND x.shift_id=(binding->>'shift_id')::uuid
   AND x.original_work_id=binding->>'original_work_id' AND x.source_ref=binding->>'source_ref'
@@ -216,3 +217,89 @@ EXCEPTION WHEN no_data_found OR too_many_rows THEN
 END $return$;
 REVOKE ALL ON FUNCTION public.reality_read_exact_general_original_final_receipt_v1(uuid,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_general_original_final_receipt_v1(uuid,uuid,uuid,uuid,text) TO service_role;
+
+-- Reuse the canonical return lock, lineage format and transformation
+-- receipt contract used by #307. This is an independently settled
+-- engineering original, not a published PR parent or a new effect.
+CREATE OR REPLACE FUNCTION public.reality_reconcile_exact_general_original_universe_return_v1(
+ p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_receipt_id uuid,p_evidence_sha256 text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $exact_return$
+DECLARE proof jsonb; guard jsonb; tail record; receipt_event uuid; prior_count integer;
+ root_id uuid; owner_key uuid; shift_key uuid; now_at timestamptz; iso text; payload_json jsonb;
+ refs jsonb; provenance_json jsonb; basis jsonb; appended boolean:=false; run_event uuid;
+BEGIN
+ IF coalesce(p_evidence_sha256,'')!~'^sha256:[a-f0-9]{64}$' THEN
+  RAISE EXCEPTION 'EXACT_GENERAL_RETURN_RECEIPT_DIGEST_REQUIRED';END IF;
+ proof:=public.reality_read_exact_general_original_final_receipt_v1(
+  p_event_id,p_worker_run_id,p_lease_id,p_receipt_id,p_evidence_sha256);
+ IF proof->>'status' IS DISTINCT FROM 'EXACT_GENERAL_FINAL_RECEIPT_VERIFIED_FOR_CONTINUITY_RETURN'
+  OR proof->>'original_job_completed' IS DISTINCT FROM 'true'
+ THEN RAISE EXCEPTION 'EXACT_GENERAL_RETURN_DURABLE_RECEIPT_REQUIRED';END IF;
+ owner_key:=(proof->>'owner_id')::uuid;shift_key:=(proof->>'shift_id')::uuid;
+ guard:=public.reality_read_final_loop_shared_continuity_guard_v1(shift_key);
+ IF guard->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
+  OR guard->>'owner_id' IS DISTINCT FROM owner_key::text OR guard->>'shift_id' IS DISTINCT FROM shift_key::text
+ THEN RAISE EXCEPTION 'EXACT_GENERAL_RETURN_CANONICAL_SCOPE_UNVERIFIED';END IF;
+ root_id:=(guard->>'continuity_root_id')::uuid;
+ PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('reality:canonical-continuity-return:'||root_id::text,0));
+ SELECT e.event_id,e.worldline_id,e.lineage_hash INTO STRICT tail
+ FROM public.universe_events e
+ WHERE e.continuity_root_id=root_id AND e.payload->>'owner_id'=owner_key::text
+  AND e.payload->>'shift_id'=shift_key::text
+ ORDER BY e.assertion_time DESC,e.event_id DESC LIMIT 1 FOR UPDATE;
+ IF tail.worldline_id IS NULL OR 'sha256:'||tail.lineage_hash IS DISTINCT FROM guard->>'continuity_head_sha256'
+ THEN RAISE EXCEPTION 'EXACT_GENERAL_RETURN_HEAD_CHANGED';END IF;
+ SELECT count(*)::integer,min(e.event_id::text)::uuid INTO prior_count,receipt_event
+ FROM public.universe_events e
+ WHERE e.continuity_root_id=root_id AND e.worldline_id=tail.worldline_id
+  AND e.entity_type='reality_final_loop_verified_general_original_return_v1'
+  AND e.payload->>'final_receipt_id'=p_receipt_id::text;
+ IF prior_count>1 THEN RAISE EXCEPTION 'EXACT_GENERAL_RETURN_MULTIPLE_EXISTING';END IF;
+ IF prior_count=1 AND NOT EXISTS(
+  SELECT 1 FROM public.universe_events e WHERE e.event_id=receipt_event
+   AND e.event_kind='OUTCOME' AND e.epistemic_status='VERIFIED'
+   AND e.payload @> pg_catalog.jsonb_build_object('owner_id',owner_key,'shift_id',shift_key,
+    'original_work_id',proof->>'original_work_id','source_ref',proof->>'source_ref',
+    'final_receipt_sha256',p_evidence_sha256,'original_job_completed',true,'effect_executed_by_this_return',false)
+   AND e.content_hash=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    public.reality_continuity_canonical_json_v1(e.payload),'UTF8')),'hex'))
+ THEN RAISE EXCEPTION 'EXACT_GENERAL_RETURN_EXISTING_RECEIPT_MISMATCH';END IF;
+ IF prior_count=0 THEN
+  receipt_event:=pg_catalog.gen_random_uuid();now_at:=pg_catalog.clock_timestamp();
+  iso:=pg_catalog.to_char(now_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+  payload_json:=pg_catalog.jsonb_build_object(
+   'schema','reality-final-loop-verified-general-original-return-v1','owner_id',owner_key,'shift_id',shift_key,
+   'original_work_id',proof->>'original_work_id','source_ref',proof->>'source_ref','final_receipt_id',p_receipt_id,
+   'final_receipt_sha256',p_evidence_sha256,'installed_commit_sha',proof->>'installed_commit_sha',
+   'independent_outcome_verified',true,'original_job_completed',true,
+   'effect_executed_by_this_return',false,'new_authority_granted',false,'production_changed',false);
+  refs:=pg_catalog.jsonb_build_array('supabase:governed_original_independent_final_receipts_v1:'||p_receipt_id::text,
+   proof->>'source_ref',p_evidence_sha256);
+  provenance_json:=pg_catalog.jsonb_build_object('source','INDEPENDENT_GENERAL_SETTLEMENT_TO_CANONICAL_CONTINUITY',
+   'principal_id',owner_key,'worker_run_id',p_worker_run_id,
+   'continuity_spine',pg_catalog.jsonb_build_object('version','reality-continuity-spine-v2.1',
+    'source_event_id',tail.event_id::text,'prior_lineage_hash',tail.lineage_hash,'transformation_receipt_id',p_receipt_id::text));
+  basis:=pg_catalog.jsonb_build_object('spine_version','reality-continuity-spine-v2.1',
+   'continuity_root_id',root_id::text,'worldline_id',tail.worldline_id::text,
+   'parent_event_id',tail.event_id,'prior_lineage_hash',tail.lineage_hash,'stage','OUTCOME','entity_id',p_receipt_id::text,
+   'evidence_refs',refs,'transformation_receipt_id',p_receipt_id::text,'effective_time',iso,'assertion_time',iso,
+   'epistemic_status','VERIFIED','payload',payload_json,'provenance',provenance_json);
+  INSERT INTO public.universe_events(event_id,event_kind,entity_type,entity_id,continuity_root_id,worldline_id,parent_event_id,
+   effective_time,assertion_time,epistemic_status,payload,evidence_refs,provenance,content_hash,lineage_hash)
+  VALUES(receipt_event,'OUTCOME','reality_final_loop_verified_general_original_return_v1',p_receipt_id,root_id,tail.worldline_id,
+   tail.event_id,now_at,now_at,'VERIFIED',payload_json,refs,provenance_json,
+   pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(public.reality_continuity_canonical_json_v1(payload_json),'UTF8')),'hex'),
+   pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(public.reality_continuity_canonical_json_v1(basis),'UTF8')),'hex'));
+  appended:=true;
+ END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+ WHERE event_id=p_event_id AND governed_wake_worker_run_id=p_worker_run_id AND state='SHADOW_PENDING'
+ RETURNING event_id INTO run_event;
+ IF run_event IS NULL THEN RAISE EXCEPTION 'EXACT_GENERAL_RETURN_WAKE_DRIFT';END IF;
+ RETURN proof||pg_catalog.jsonb_build_object(
+  'status',CASE WHEN appended THEN 'EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED' ELSE 'EXACT_GENERAL_ORIGINAL_RETURN_ALREADY_PRESENT' END,
+  'continuity_return_committed',true,'return_appended',appended,'universe_return_event_id',receipt_event,
+  'continuity_root_id',root_id,'new_effect_executed',false,'new_authority_granted',false);
+END $exact_return$;
+REVOKE ALL ON FUNCTION public.reality_reconcile_exact_general_original_universe_return_v1(uuid,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_reconcile_exact_general_original_universe_return_v1(uuid,uuid,uuid,uuid,text) TO service_role;

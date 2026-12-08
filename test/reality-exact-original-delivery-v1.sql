@@ -389,6 +389,12 @@ BEGIN
   'no_third_confirmation',true);
 END $function$;
 
+CREATE TABLE public.universe_events(event_id uuid PRIMARY KEY,event_kind text,entity_type text,entity_id uuid,
+ continuity_root_id uuid,worldline_id uuid,parent_event_id uuid,effective_time timestamptz,assertion_time timestamptz,
+ epistemic_status text,payload jsonb,evidence_refs jsonb,provenance jsonb,content_hash text,lineage_hash text);
+GRANT SELECT,INSERT,UPDATE ON public.universe_events TO service_role;
+CREATE FUNCTION public.reality_continuity_canonical_json_v1(value jsonb) RETURNS text LANGUAGE sql IMMUTABLE
+ AS $$SELECT value::text$$;
 \ir ../sql/reality-exact-original-delivery-v1.sql
 DO $grants$ BEGIN
  IF has_function_privilege('authenticated','public.reality_claim_general_original_install_v1(text,uuid,uuid,uuid)','EXECUTE')
@@ -488,5 +494,22 @@ BEGIN
   OR public.reality_read_exact_general_original_final_receipt_v1(e,run_id,l,receipt,'sha256:'||repeat('d',64))->>'status'
    IS DISTINCT FROM 'EXACT_GENERAL_FINAL_RECEIPT_CONTINUITY_READBACK_UNVERIFIED'
  THEN RAISE EXCEPTION 'EXACT_RECEIPT_READBACK_REQUIRED: %',answer;END IF;
+ INSERT INTO public.universe_events(event_id,event_kind,entity_type,entity_id,continuity_root_id,worldline_id,
+  assertion_time,payload,lineage_hash)
+ VALUES(gen_random_uuid(),'GOAL','fixture',root,root,root,now(),jsonb_build_object('owner_id',o,'shift_id',s),substring(digest from 8));
+ answer:=public.reality_reconcile_exact_general_original_universe_return_v1(e,run_id,l,receipt,digest);
+ IF NOT coalesce(answer @> '{"status":"EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED","continuity_return_committed":true,"new_effect_executed":false,"new_authority_granted":false}',false)
+  OR (SELECT count(*) FROM public.universe_events WHERE payload->>'final_receipt_id'=receipt::text)<>1
+  OR NOT EXISTS(SELECT FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=e AND state='SHADOW_OBSERVED')
+ THEN RAISE EXCEPTION 'EXACT_GENERAL_RETURN_NOT_ATOMIC: %',answer;END IF;
+ failed:=false;
+ BEGIN
+  PERFORM public.reality_reconcile_exact_general_original_universe_return_v1(e,run_id,l,receipt,digest);
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM<>'EXACT_ORIGINAL_DELIVERY_SCOPE_UNVERIFIED' THEN RAISE;END IF;
+  failed:=true;
+ END;
+ IF NOT failed OR (SELECT count(*) FROM public.universe_events WHERE payload->>'final_receipt_id'=receipt::text)<>1
+ THEN RAISE EXCEPTION 'EXACT_GENERAL_RETURN_REPLAYED';END IF;
 END $case$;
 ROLLBACK;

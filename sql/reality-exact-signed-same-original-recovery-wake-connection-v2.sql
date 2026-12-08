@@ -57,6 +57,24 @@ BEGIN
     'source_ref',claimed_event.source_ref,'source_proof_sha256',evidence->>'source_proof_sha256',
     'continuity_root_id',evidence->>'continuity_root_id','continuity_head_sha256',claimed_event.continuity_head_sha256,
     'continuity_revision',claimed_event.continuity_revision,'failed_recovery_evidence_sha256',claimed_event.source_receipt_sha256));
+  ELSIF claimed_event.signal_next_action IN
+    ('INSTALL_EXACT_OWNER_APPROVED_ORIGINAL','VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL') THEN
+   SELECT a.runtime_scope INTO STRICT evidence FROM reality_internal.governed_worker_release_approvals_v1 a
+   WHERE a.claim_id=claimed_event.release_continuation_claim_id AND a.state='CLAIMED_ONCE'
+    AND a.capability_key=claimed_event.signal_next_action AND a.release_sha=p_release_sha
+    AND a.owner_id=claimed_event.owner_id AND a.shift_id=claimed_event.shift_id
+    AND a.provider_alias_observed_at>=a.claimed_at
+    AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+    AND a.runtime_scope @> pg_catalog.jsonb_build_object(
+     'exact_original_delivery_stage',CASE WHEN claimed_event.signal_next_action='INSTALL_EXACT_OWNER_APPROVED_ORIGINAL' THEN 'INSTALL' ELSE 'SETTLE' END,
+     'delivery_evidence_sha256',claimed_event.source_receipt_sha256,
+     'original_work_id',claimed_event.original_work_id,'source_ref',claimed_event.source_ref,
+     'continuity_head_sha256',claimed_event.continuity_head_sha256,'continuity_revision',claimed_event.continuity_revision);
+   ledger_context:=pg_catalog.jsonb_build_object('exact_original_delivery_scope',pg_catalog.jsonb_build_object(
+    'stage',evidence->>'exact_original_delivery_stage','event_id',p_event_id,'worker_run_id',p_worker_run_id,'lease_id',p_lease_id,
+    'owner_id',p_owner_id,'shift_id',p_shift_id,'original_work_id',claimed_event.original_work_id,
+    'source_ref',claimed_event.source_ref,'continuity_root_id',evidence->>'continuity_root_id',
+    'continuity_head_sha256',claimed_event.continuity_head_sha256,'continuity_revision',claimed_event.continuity_revision));
   ELSIF claimed_event.ledger_return_condition_sha256 IS NOT NULL THEN$patch_text$);
  EXECUTE n;
  EXECUTE c;

@@ -65,3 +65,28 @@ test('exact settlement independently re-reads the final receipt, never claims it
  assert.equal(unconfirmed.original_job_completed,false);
  assert.equal(reads,3);
 });
+
+test('a settled exact original returns its stored receipt with no installer or provider call',async()=>{
+ const f=fixture('SETTLE');const calls=[];
+ const fId=id(9),wId=id(10);
+ const evidence={status:'EXACT_GENERAL_FINAL_RECEIPT_VERIFIED_FOR_CONTINUITY_RETURN',owner_id:id(4),shift_id:id(5),
+  original_work_id:work,source_ref:origSource,final_receipt_id:fId,final_receipt_sha256:hash,
+  original_job_completed:true,read_only:true,continuity_return_committed:false,execution_authorized:false,production_changed:false};
+ const settled={status:'GENERAL_POSTINSTALL_ALREADY_SETTLED',original_job_completed:true,original_work_id:work,final_receipt_id:fId};
+ const returned={...evidence,status:'EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED',continuity_return_committed:true,
+  universe_return_event_id:wId,continuity_root_id:id(6),new_effect_executed:false,new_authority_granted:false};
+ const run=(leaseId=id(3))=>Universe.runClaimedOriginalDeliveryWake({...f,leaseId,runId:id(2),
+  fetchImpl:async()=>{assert.fail('settled work must not call the provider');},call:async(_db,name,args)=>{
+   calls.push(name);
+   if(name==='reality_read_general_original_postinstall_scope_v1'){assert.deepEqual(args,exactArgs);return settled;}
+   if(name==='reality_read_exact_general_original_final_receipt_v1'){
+    assert.deepEqual(args,{...exactArgs,p_receipt_id:fId,p_evidence_sha256:null});return evidence;
+   }
+   assert.equal(name,'reality_reconcile_exact_general_original_universe_return_v1');
+   assert.deepEqual(args,{...exactArgs,p_receipt_id:fId,p_evidence_sha256:hash});return returned;
+  }});
+ assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(await run(id(11))),false);assert.equal(calls.length,0);
+ assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(await run()),true);
+ assert.deepEqual(calls,['reality_read_general_original_postinstall_scope_v1','reality_read_exact_general_original_final_receipt_v1',
+  'reality_reconcile_exact_general_original_universe_return_v1']);
+});

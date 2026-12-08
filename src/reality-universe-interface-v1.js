@@ -379,7 +379,7 @@ import {settleExactSignedGeneralOriginal} from './reality-general-original-auto-
 // Only the existing exact installer or independent verifier may act. A
 // provider response cannot substitute for the independently stored receipt.
 async function deliverExactOwnerApprovedOriginal({
- db,delivery,claim,release,guard,stage,env=process.env,fetchImpl=fetch,call=shiftRpc
+ db,delivery,claim,release,guard,stage,commitContinuityReturn=false,env=process.env,fetchImpl=fetch,call=shiftRpc
 }={}){
  const scope=claim?.exact_original_delivery_scope;
  const key=stage==='INSTALL'?'INSTALL_EXACT_OWNER_APPROVED_ORIGINAL':
@@ -402,22 +402,70 @@ async function deliverExactOwnerApprovedOriginal({
   return held();
  const args={scope,db,env,fetchImpl};
  if(stage==='INSTALL')return installExactSignedGeneralOriginal(args);
- const settlement=await settleExactSignedGeneralOriginal(args);
+
+ const wakeArgs={p_event_id:scope.event_id,p_worker_run_id:scope.worker_run_id,p_lease_id:scope.lease_id};
+ const opt={fetchImpl,timeoutMs:5000};
+ let settlement;
+ if(commitContinuityReturn){
+  // A settled original may still owe its return. Do not invoke the
+  // installer or independent provider verifier again for that outcome.
+  let current;
+  try{current=await call(db,'reality_read_general_original_postinstall_scope_v1',wakeArgs,opt);}catch{return held();}
+  if(current?.status==='GENERAL_POSTINSTALL_ALREADY_SETTLED'&&current.original_job_completed===true&&
+   current.original_work_id===scope.original_work_id)
+   settlement=current;
+  else if(current?.status!=='GENERAL_POSTINSTALL_EXACT_ORIGINAL_PROVIDER_VERIFICATION_ELIGIBLE'||
+   current.original_work_id!==scope.original_work_id||current.shift_id!==scope.shift_id)
+   return held();
+ }
+ settlement??=await settleExactSignedGeneralOriginal(args);
  if(settlement.original_job_completed!==true)
   return freeze({...settlement,continuity_return_committed:false});
- if(!settlement.final_receipt_sha256)return held();
+ if(!settlement.final_receipt_sha256&&!commitContinuityReturn)return held();
+ if(!UUID.test(settlement.final_receipt_id||''))return held();
  let receipt;
  try{receipt=await call(db,'reality_read_exact_general_original_final_receipt_v1',{
-  p_event_id:scope.event_id,p_worker_run_id:scope.worker_run_id,p_lease_id:scope.lease_id,
-  p_receipt_id:settlement.final_receipt_id,p_evidence_sha256:settlement.final_receipt_sha256
- },{fetchImpl,timeoutMs:5000})}catch{return held();}
+  ...wakeArgs,p_receipt_id:settlement.final_receipt_id,p_evidence_sha256:settlement.final_receipt_sha256??null
+ },opt)}catch{return held();}
  if(receipt?.status!=='EXACT_GENERAL_FINAL_RECEIPT_VERIFIED_FOR_CONTINUITY_RETURN'||
   receipt.owner_id!==scope.owner_id||receipt.shift_id!==scope.shift_id||receipt.original_work_id!==scope.original_work_id||
   receipt.source_ref!==scope.source_ref||receipt.final_receipt_id!==settlement.final_receipt_id||
-  receipt.final_receipt_sha256!==settlement.final_receipt_sha256||receipt.original_job_completed!==true||
-  receipt.read_only!==true||receipt.execution_authorized!==false||receipt.production_changed!==false||
-  receipt.continuity_return_committed!==false)return held();
- return freeze({...receipt,continuity_return_committed:false});
+  !/^sha256:[a-f0-9]{64}$/.test(receipt.final_receipt_sha256||'')||
+  (settlement.final_receipt_sha256!=null&&receipt.final_receipt_sha256!==settlement.final_receipt_sha256)||
+  receipt.original_job_completed!==true||receipt.read_only!==true||receipt.execution_authorized!==false||
+  receipt.production_changed!==false||receipt.continuity_return_committed!==false)return held();
+ if(!commitContinuityReturn)return freeze({...receipt,continuity_return_committed:false});
+ let returned;
+ try{returned=await call(db,'reality_reconcile_exact_general_original_universe_return_v1',{
+  ...wakeArgs,p_receipt_id:receipt.final_receipt_id,p_evidence_sha256:receipt.final_receipt_sha256
+ },opt);}catch{return freeze({...receipt,status:'EXACT_GENERAL_ORIGINAL_RETURN_NOT_VERIFIED'});}
+ if(!['EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED','EXACT_GENERAL_ORIGINAL_RETURN_ALREADY_PRESENT'].includes(returned?.status)||
+  returned.continuity_return_committed!==true||returned.original_job_completed!==true||
+  returned.owner_id!==scope.owner_id||returned.shift_id!==scope.shift_id||
+  returned.original_work_id!==scope.original_work_id||returned.source_ref!==scope.source_ref||
+  returned.final_receipt_id!==receipt.final_receipt_id||returned.final_receipt_sha256!==receipt.final_receipt_sha256||
+  returned.continuity_root_id!==scope.continuity_root_id||!UUID.test(returned.universe_return_event_id||'')||
+  returned.new_effect_executed!==false||returned.new_authority_granted!==false||
+  returned.execution_authorized!==false||returned.production_changed!==false)
+  return freeze({...receipt,status:'EXACT_GENERAL_ORIGINAL_RETURN_NOT_VERIFIED'});
+ return freeze(returned);
+}
+
+function isVerifiedOriginalDeliveryWakeResult(result){
+ return result?.production_changed===false&&(
+  result.status==='GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT'&&
+   result.source_installed===true&&result.original_job_completed===false||
+  ['EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED','EXACT_GENERAL_ORIGINAL_RETURN_ALREADY_PRESENT'].includes(result.status)&&
+   result.continuity_return_committed===true&&result.original_job_completed===true);
+}
+
+async function runClaimedOriginalDeliveryWake({runId,leaseId,env=process.env,...args}={}){
+ const scope=args.claim?.exact_original_delivery_scope;
+ const stage={INSTALL_EXACT_OWNER_APPROVED_ORIGINAL:'INSTALL',
+  VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL:'SETTLE'}[env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY];
+ if(!scope||!stage||scope.stage!==stage||scope.worker_run_id!==runId||scope.lease_id!==leaseId)
+  return freeze({status:'EXACT_ORIGINAL_DELIVERY_WAKE_UNVERIFIED',original_job_completed:false,production_changed:false});
+ return deliverExactOwnerApprovedOriginal({...args,stage,env,commitContinuityReturn:true});
 }
 
 export const Universe=freeze({
@@ -454,7 +502,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,
+ verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.
