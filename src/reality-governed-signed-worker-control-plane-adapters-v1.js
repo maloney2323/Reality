@@ -462,8 +462,31 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    unfinished.filter(h=>h.next_qualified_action===targetCapability&&h.continuity_identity_verified===true&&
     Array.isArray(h.unresolved_proof_gates)&&
     !h.unresolved_proof_gates.includes('OWNER_GOAL_ACCEPTANCE_EVENT_MISSING')&&
-    !h.unresolved_proof_gates.includes('EXACT_ACCEPTANCE_APPROVAL_MISSING')):unfinished;
+    !h.unresolved_proof_gates.includes('EXACT_ACCEPTANCE_APPROVAL_MISSING')):
+   targetCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'?
+    unfinished.filter(h=>h.next_qualified_action===targetCapability&&h.continuity_identity_verified===true):unfinished;
   const exact=diagnostic??(candidates.length===1?candidates[0]:null);
+  let exactRecovery=null;
+  if(targetCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'){
+   if(!exact||!HASH.test(exact.qualifier_receipt_sha256||''))
+    return safe('GOVERNED_RELEASE_EXACT_RECOVERY_QUALIFIER_DIRECTION_REQUIRED');
+   const jobs=graph.jobs.filter(j=>j.original_work_id===exact.original_work_id&&j.source_ref===exact.source_ref&&
+    j.independent_source_proof_verified===true&&HASH.test(j.source_proof_sha256||''));
+   if(jobs.length!==1)return safe('GOVERNED_RELEASE_EXACT_RECOVERY_SOURCE_NOT_VERIFIED');
+   const bound={owner_id:ownerId,shift_id:shiftId,original_work_id:exact.original_work_id,source_ref:exact.source_ref,
+    source_proof_sha256:jobs[0].source_proof_sha256,continuity_root_id:guard.continuity_root_id,
+    continuity_head_sha256:guard.continuity_head_sha256,continuity_revision:guard.revision,plan_fingerprint:graph.plan_fingerprint};
+   const seen=await serviceRpc('reality_read_exact_recovery_release_evidence_v2',{
+    p_owner:ownerId,p_shift:shiftId,p_work:bound.original_work_id,p_source:bound.source_ref,
+    p_source_proof:bound.source_proof_sha256,p_root:bound.continuity_root_id,p_head:bound.continuity_head_sha256,
+    p_revision:bound.continuity_revision,p_plan_fingerprint:bound.plan_fingerprint
+   });
+   if(seen?.status!=='EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY'||seen.read_only!==true||
+    seen.execution_authorized!==false||seen.release_activated!==false||seen.production_changed!==false||
+    !HASH.test(seen.failed_recovery_evidence_sha256||'')||Object.entries(bound).some(([key,value])=>seen[key]!==value))
+    return safe('GOVERNED_RELEASE_EXACT_RECOVERY_EVIDENCE_NOT_VERIFIED');
+   exactRecovery={source_proof_sha256:bound.source_proof_sha256,failed_recovery_evidence_sha256:seen.failed_recovery_evidence_sha256};
+  }
   // Transport verified recovery evidence into the existing qualifier's direction
   // without treating a saved decision as a preparation or activation grant.
   let freshRecovery=null;
@@ -495,6 +518,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   }
   const current={original_work_id:admission?null:exact?.original_work_id??null,source_ref:admission?.source_ref??exact?.source_ref??null,
    ...(freshRecovery?{fresh_recovery_direction:freshRecovery}:{}),
+   ...(exactRecovery??{}),
    ...(admission?{source_plan_id:admission.source_plan_id,source_head_sha:admission.source_head_sha,
     source_proof_sha256:admission.source_proof_sha256,source_manifest_sha256:admission.source_manifest_sha256,
     source_plan_digest_sha256:admission.source_plan_digest_sha256}:{}),

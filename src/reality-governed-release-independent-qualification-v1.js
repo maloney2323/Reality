@@ -419,6 +419,10 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  if(requestedTriage&&!triageProof)return safe('INDEPENDENT_SAVED_BUILDER_TRIAGE_RELEASE_PROOF_UNAVAILABLE_NO_ACTIVATION');
  const recoveryScope=exactRecovery?await readExactRecoveryReleaseEvidence({db,dbProject,direction,fetchImpl}):null;
  if(exactRecovery&&!recoveryScope)return safe('EXACT_RECOVERY_RELEASE_LIVE_EVIDENCE_NOT_VERIFIED');
+ // The existing release controller must provide independent runtime proof;
+ // successfully reading a failure is not a test of the signed write path.
+ if(exactRecovery&&direction.exact_runtime_database_contract_verified!==true)
+  return safe('EXACT_RECOVERY_RELEASE_LIVE_RUNTIME_CONTRACT_NOT_VERIFIED');
  const providerProof=digest([repo,sha,branch,ci.id,ci.path,ci.status,ci.conclusion,d.id,d.project?.id??d.projectId,verifiedVercelDeploymentReadiness(d),d.target??null,
   ...(transport?[transport.isolated_deployment_id,transport.independent_transport_proof_sha256]:[]),
   ...(canonical?[gateway.id,gateway.path,gateway.status,gateway.conclusion]:[]),
