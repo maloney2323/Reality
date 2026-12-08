@@ -221,6 +221,8 @@ jobs:
         run: node --test --test-name-pattern='exact signed shift supervision' test/reality-mixed-shift-receipts-v1.test.js
       - name: Verify exact owner-approved installation and receipt handoff
         run: node --test test/reality-exact-original-delivery-v1.test.js
+      - name: Verify fresh signed Universe feedback without execution authority
+        run: node --test --test-name-pattern='signed worker reuses the exact owner|worker only refreshes Universe' test/reality-final-loop-universe-feedback-v1.test.js
       - name: Verify source identity, Continuity head, verifier and Universe fences
         run: |
           node --test test/reality-governed-auto-trigger-v1.0.test.js

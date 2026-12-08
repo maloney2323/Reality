@@ -174,6 +174,38 @@ function projectFinalLoopOperationalIntelligence({canonicalView,parentOutcomes,
    sharedContinuityGuard,universeFeedback:feedback,customerMission}):null;
  return freeze({feedback,executive});
 }
+// Read the current post-action projection on the same signed worldline.
+// An acknowledged checkpoint invalidates the prior head until the next
+// signed wake. Neither path can publish authority or dispatch anything.
+async function readSignedPostActionUniverseFeedback({
+ db,ingress,readCurrentContinuity,checkpoint=null,env=process.env,call=shiftRpc,fetchImpl=fetch
+}={}){
+ const held=status=>freeze({feedback:{status,read_only:true,universe_readback_verified:false,
+  execution_authorized:false,original_job_completed:false},executive:null});
+ if(env.VERCEL_ENV!=='preview'||env.REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED!=='true')
+  return held('FINAL_LOOP_UNIVERSE_FEEDBACK_NOT_ENABLED');
+ if(checkpoint?.evidence_checkpoint_acknowledged===true)
+  return held('FINAL_LOOP_UNIVERSE_CHECKPOINT_REBOUND_NEXT_WAKE_REQUIRED');
+ const unavailable=()=>held('FINAL_LOOP_UNIVERSE_OUTCOME_READBACK_UNAVAILABLE');
+ if(typeof readCurrentContinuity!=='function'||
+  ingress?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+  ingress.execution_authorized!==false)return unavailable();
+ try{
+  const current=await readCurrentContinuity();
+  const g=current?.shared_continuity_guard;
+  if(g?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+   current.owner_id!==ingress.owner_id||current.shift_id!==ingress.shift_id||
+   g.owner_id!==ingress.owner_id||g.shift_id!==ingress.shift_id||
+   g.continuity_root_id!==ingress.continuity_root_id||!Number.isSafeInteger(g.revision)||
+   g.revision<ingress.revision||g.revision!==current.revision||
+   g.continuity_head_sha256!==current.continuity_head_sha256||
+   (g.revision===ingress.revision&&g.continuity_head_sha256!==ingress.continuity_head_sha256)||
+   g.read_only!==true||g.execution_authorized!==false)return unavailable();
+  const parentOutcomes=await call(db,'reality_read_owner_final_loop_parent_outcomes_v1',{
+   p_owner_id:g.owner_id,p_shift_id:g.shift_id},{fetchImpl,timeoutMs:6000});
+  return projectFinalLoopOperationalIntelligence({canonicalView:current,parentOutcomes,sharedContinuityGuard:g});
+ }catch{return unavailable();}
+}
  // Distribute only the already authenticated owner/shift feedback. When a
  // current shared guard is required, match the actual root/head/revision,
  // not just the presence of a status label.
@@ -524,7 +556,7 @@ export const Universe=freeze({
  assertAuthenticatedOrigin:assertAuthenticatedChatOrigin,assessOutgoingSignalConstraints,
  inspectSignal:inspectSignalIntegrity,inspectConversationReturn:inspectFinalChatSignal,
  inspectOperationalTriggerInput,inspectOperationalTriggerReturn,
- projectFinalLoopOperationalIntelligence,projectOwnerScopedFinalLoopObservations,
+ projectFinalLoopOperationalIntelligence,readSignedPostActionUniverseFeedback,projectOwnerScopedFinalLoopObservations,
  projectFinalLoopProviderReviewTransition,
  projectEmployeeSourceExperience,
  hasVerifiedEvidenceCapabilityOutcome,

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import {projectFinalLoopUniverseFeedback as feedback}
  from '../src/reality-final-loop-universe-feedback-v1.js';
 const owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -146,16 +147,31 @@ test('owner and Chat use one optional authenticated Universe feedback projection
 });
 
 
-test('worker reuses canonical Universe readback without calling any independent authority adapter',()=>{
- const worker=readFileSync(new URL(
-  '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/projectFinalLoopOperationalIntelligence/);
- assert.match(worker,/reality_read_owner_final_loop_parent_outcomes_v1/);
- assert.match(worker,/final_loop_universe_feedback:finalLoopUniverseFeedback/);
- assert.match(worker,/REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED/);
- assert.match(worker,/FINAL_LOOP_UNIVERSE_OUTCOME_READBACK_UNAVAILABLE/);
-});
+const feedbackEnv={VERCEL_ENV:'preview',REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED:'true'};
+const signedView={...view,status:'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING',revision:3,
+ shared_continuity_guard:{status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
+  continuity_root_id:root,continuity_head_sha256:hash('1'),revision:3,observation_sha256:hash('9'),read_only:true,execution_authorized:false,
+  transition_committed:false,original_job_completed:false,handoffs:[
+   {source_ref:pr307,original_work_id:work,continuity_identity_verified:true,execution_authorized:false,
+    independent_original_outcome_verified:true,universe_return_verified:true,qualifier_digest_verified:true},
+   {source_ref:pr308,original_work_id:null,continuity_identity_verified:true,execution_authorized:false,universe_return_verified:false}]}};
 
+test('signed worker reuses the exact owner Universe readback without invoking authority',async()=>{
+ const calls=[];
+ const result=await Universe.readSignedPostActionUniverseFeedback({
+  ingress:signedView.shared_continuity_guard,env:feedbackEnv,
+  readCurrentContinuity:async()=>{calls.push('fresh-continuity');return signedView;},
+  call:async(_db,rpc,args)=>{
+   calls.push(rpc);assert.equal(rpc,'reality_read_owner_final_loop_parent_outcomes_v1');
+   assert.deepEqual(args,{p_owner_id:owner,p_shift_id:shift});
+   return outcomes([verified]);
+  }});
+ assert.deepEqual(calls,['fresh-continuity','reality_read_owner_final_loop_parent_outcomes_v1']);
+ assert.equal(result.feedback.status,'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY');
+ assert.equal(result.feedback.verified_parent_count,1);
+ assert.equal(result.feedback.execution_authorized,false);
+ assert.equal(result.feedback.original_job_completed,false);
+});
 
 test('owner and signed worker resolve identical Universe facts from one canonical head',()=>{
  const ownerRead=feedback({canonicalView:view,parentOutcomes:outcomes([verified])});
@@ -242,22 +258,28 @@ test('Universe fences temporal projections from an earlier continuity revision o
  }
 });
 
-test('worker refreshes Universe and executive priorities after recovery evidence attachment using existing verifier',()=>{
- const worker=readFileSync(new URL(
-  '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const attachment=worker.indexOf("workerStage='FINAL_LOOP_TECHNICAL_CI_CONTINUITY_EVIDENCE_ATTACHMENT'");
- const returned=worker.indexOf("workerStage='FINAL_LOOP_POST_RECOVERY_UNIVERSE_RETURN'");
- const publication=worker.indexOf("workerStage='WORKER_RESPONSE_PUBLICATION'",returned);
- assert.ok(attachment>=0&&returned>attachment&&publication>returned);
- const section=worker.slice(returned,publication);
- assert.match(section,/const universeReturnView=await requireFreshFinalLoopContinuity\(universeReturnGraph\)/);
- assert.match(section,/canonicalView:universeReturnView/);
- assert.match(section,/sharedContinuityGuard:universeReturnView\.shared_continuity_guard/);
- assert.match(section,/finalLoopExecutiveBrief=operationalIntelligence\.executive/);
- assert.match(section,/projectFinalLoopOperationalIntelligence\(\{/);
- assert.doesNotMatch(section,/canonicalView:finalLoopEngineShadow/);
+test('worker only refreshes Universe and executive priorities from fresh same-worldline evidence',async()=>{
+ let reads=0;
+ const nextView={...signedView,continuity_head_sha256:hash('2'),revision:4,
+  canonical_continuity_handoff:{...signedView.canonical_continuity_handoff,continuity_head_sha256:hash('2'),revision:4},
+  time_horizon:{...signedView.time_horizon,present:{...signedView.time_horizon.present,continuity_head_sha256:hash('2'),revision:4}},
+  shared_continuity_guard:{...signedView.shared_continuity_guard,continuity_head_sha256:hash('2'),revision:4}};
+ const read=(current,checkpoint)=>Universe.readSignedPostActionUniverseFeedback({
+  env:feedbackEnv,ingress:signedView.shared_continuity_guard,checkpoint,
+  readCurrentContinuity:async()=>{reads++;return current;},
+  call:async()=>outcomes([verified])});
+ const result=await read(nextView);
+ assert.equal(result.feedback.continuity_head_sha256,hash('2'));
+ assert.equal(result.feedback.revision,4);
+ assert.equal(result.feedback.execution_authorized,false);
+ const foreign=await read({...nextView,shared_continuity_guard:{...nextView.shared_continuity_guard,continuity_root_id:shift}});
+ assert.equal(foreign.feedback.status,'FINAL_LOOP_UNIVERSE_OUTCOME_READBACK_UNAVAILABLE');
+ assert.equal(foreign.executive,null);
+ const checkpoint=await read(nextView,{evidence_checkpoint_acknowledged:true});
+ assert.equal(checkpoint.feedback.status,'FINAL_LOOP_UNIVERSE_CHECKPOINT_REBOUND_NEXT_WAKE_REQUIRED');
+ assert.equal(checkpoint.executive,null);
+ assert.equal(reads,2);
 });
-
 
 test('newly acknowledged atomic checkpoint defers Universe and executive publication until the next signed wake',()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
