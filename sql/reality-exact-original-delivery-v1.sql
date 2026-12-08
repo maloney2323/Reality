@@ -1,0 +1,218 @@
+-- Benchmark candidate. Existing installer/verifier remain responsible for
+-- effects and proof. An exact event never supplies owner approval itself.
+CREATE OR REPLACE FUNCTION reality_internal.read_exact_general_original_delivery_v1(
+ p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_stage text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $binding$
+DECLARE x record; g jsonb; action text;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_SERVICE_ONLY';END IF;
+ action:=CASE p_stage WHEN 'INSTALL' THEN 'INSTALL_EXACT_OWNER_APPROVED_ORIGINAL'
+  WHEN 'SETTLE' THEN 'VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL' ELSE NULL END;
+ IF action IS NULL THEN RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_STAGE_INVALID';END IF;
+ SELECT e.owner_id,e.shift_id,e.original_work_id,e.source_ref,e.continuity_head_sha256,e.continuity_revision,
+  a.runtime_scope,r.attempt_id,r.approval_receipt_id,r.source_proof_sha256 INTO STRICT x
+ FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.final_loop_resume_conditions_v1 c ON c.owner_id=e.owner_id AND c.shift_id=e.shift_id
+  AND c.original_work_id=e.original_work_id AND c.source_ref=e.source_ref AND c.condition_kind=e.signal_kind
+  AND c.continuity_head_sha256=e.continuity_head_sha256 AND c.continuity_revision=e.continuity_revision
+  AND c.subscribed_receipt_sha256=e.previous_receipt_sha256 AND c.next_qualified_action=action
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.worker_run_id=e.governed_wake_worker_run_id
+  AND w.owner_id=e.owner_id AND w.shift_id=e.shift_id AND w.release_claim_id=e.release_continuation_claim_id
+  AND w.worker_lease_id=p_lease_id
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+ JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=w.worker_run_id
+ JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+  AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id AND a.release_sha=w.running_release_sha
+ JOIN reality_internal.governed_employee_shifts_v1 s ON s.owner_id=e.owner_id AND s.shift_id=e.shift_id
+ JOIN reality_internal.governed_employee_completion_warrants_v1 warrant
+  ON warrant.owner_id=s.owner_id AND warrant.shift_id=s.shift_id AND warrant.plan_fingerprint=s.plan_fingerprint
+ JOIN reality_internal.governed_original_install_reviews_v1 r ON r.owner_id=e.owner_id AND r.shift_id=e.shift_id
+  AND r.original_work_id=e.original_work_id AND r.source_ref=e.source_ref
+ JOIN reality_internal.governed_original_install_approvals_v1 approval ON approval.approval_id=r.approval_receipt_id
+  AND approval.owner_id=r.owner_id AND approval.shift_id=r.shift_id AND approval.original_work_id=r.original_work_id
+  AND approval.attempt_id=r.attempt_id AND approval.candidate_commit_sha=r.candidate_commit_sha
+  AND approval.artifact_sha256=r.candidate_artifact_sha256
+ WHERE e.event_id=p_event_id AND w.worker_run_id=p_worker_run_id AND e.signal_next_action=action
+  AND e.state='SHADOW_PENDING' AND e.governed_wake_request_id IS NOT NULL
+  AND e.governed_wake_queued_at>pg_catalog.clock_timestamp()-interval '5 minutes'
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp() AND run.status='STARTED' AND run.finished_at IS NULL
+  AND run.started_at>=l.claimed_at AND w.recorded_at>=run.started_at
+  AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL AND warrant.state='ACTIVE'
+  AND s.planned_start_at<=pg_catalog.clock_timestamp() AND s.planned_end_at>pg_catalog.clock_timestamp()
+  AND a.state='CLAIMED_ONCE' AND a.capability_key=action AND action=ANY(w.registered_capabilities)
+  AND a.provider_alias_observed_at>=a.claimed_at AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+  AND a.runtime_scope @> pg_catalog.jsonb_build_object(
+   'target_environment','CANONICAL_BENCHMARK_PREVIEW','exact_runtime_database_contract_verified',true,
+   'exact_original_delivery_stage',p_stage,'owner_id',e.owner_id,'shift_id',e.shift_id,
+   'original_work_id',e.original_work_id,'source_ref',e.source_ref,'source_proof_sha256',r.source_proof_sha256,
+   'plan_fingerprint',s.plan_fingerprint,'continuity_head_sha256',e.continuity_head_sha256,
+   'continuity_revision',e.continuity_revision,'delivery_evidence_sha256',e.source_receipt_sha256,
+   'install_approval_receipt_id',approval.approval_id,'attempt_id',r.attempt_id,
+   'candidate_commit_sha',r.candidate_commit_sha,'candidate_artifact_sha256',r.candidate_artifact_sha256,
+   'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false)
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=a.scheduled_alias AND newer.claim_id<>a.claim_id
+    AND newer.provider_alias_observed_at>=a.provider_alias_observed_at)
+ FOR UPDATE OF e,l,a,warrant,r;
+ g:=public.reality_read_final_loop_shared_continuity_guard_v1(x.shift_id);
+ IF g->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
+  OR g->>'owner_id' IS DISTINCT FROM x.owner_id::text OR g->>'shift_id' IS DISTINCT FROM x.shift_id::text
+  OR coalesce(g->>'continuity_root_id','')!~'^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR g->>'continuity_root_id' IS DISTINCT FROM x.runtime_scope->>'continuity_root_id'
+  OR g->>'continuity_head_sha256' IS DISTINCT FROM x.continuity_head_sha256
+  OR g->>'revision' IS DISTINCT FROM x.continuity_revision::text
+ THEN RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_CONTINUITY_UNVERIFIED';END IF;
+ RETURN pg_catalog.jsonb_build_object('owner_id',x.owner_id,'shift_id',x.shift_id,'original_work_id',x.original_work_id,
+  'source_ref',x.source_ref,'source_proof_sha256',x.source_proof_sha256,'attempt_id',x.attempt_id,'approval_receipt_id',x.approval_receipt_id);
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_SCOPE_UNVERIFIED';
+END $binding$;
+REVOKE ALL ON FUNCTION reality_internal.read_exact_general_original_delivery_v1(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_exact_general_original_delivery_v1(uuid,uuid,uuid,text) TO service_role;
+
+-- Reuse the audited bodies without altering the historical no-scope entry points.
+-- Installation on a different baseline fails closed before any overload exists.
+DO $exact_versions$
+DECLARE body text;
+BEGIN
+ body:=pg_catalog.pg_get_functiondef('public.reality_claim_general_original_install_v1(text)'::regprocedure);
+ IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body,'UTF8')),'hex')<>'e612773e2bf9e7e35fd3bfa4a60137bc3a795ad23eb60f68c8da44aa2899cf64' THEN
+  RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_BASELINE_CHANGED: reality_claim_general_original_install_v1';END IF;
+ body:=pg_catalog.replace(body,$fragment$public.reality_claim_general_original_install_v1(p_expected_head_sha text)$fragment$,$fragment$public.reality_claim_general_original_install_v1(p_expected_head_sha text, p_event_id uuid, p_worker_run_id uuid, p_lease_id uuid)$fragment$);
+ body:=pg_catalog.replace(body,'DECLARE ','DECLARE binding jsonb; ');
+ body:=pg_catalog.replace(body,$fragment$
+BEGIN
+$fragment$,$fragment$
+BEGIN
+ binding:=reality_internal.read_exact_general_original_delivery_v1(p_event_id,p_worker_run_id,p_lease_id,'INSTALL');
+$fragment$);
+ body:=pg_catalog.replace(body,$fragment$ WHERE phase IN ('OWNER_APPROVED','INSTALL_INTENT_FENCED','SOURCE_INSTALLED','DEPLOYMENT_VERIFIED')$fragment$,$fragment$ WHERE owner_id=(binding->>'owner_id')::uuid AND shift_id=(binding->>'shift_id')::uuid
+  AND original_work_id=binding->>'original_work_id' AND source_ref=binding->>'source_ref'
+  AND source_proof_sha256=binding->>'source_proof_sha256'
+  AND attempt_id=(binding->>'attempt_id')::uuid AND approval_receipt_id=(binding->>'approval_receipt_id')::uuid AND phase IN ('OWNER_APPROVED','INSTALL_INTENT_FENCED','SOURCE_INSTALLED','DEPLOYMENT_VERIFIED')$fragment$);
+ EXECUTE body;
+ EXECUTE 'REVOKE ALL ON FUNCTION public.reality_claim_general_original_install_v1(text,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated';
+ EXECUTE 'GRANT EXECUTE ON FUNCTION public.reality_claim_general_original_install_v1(text,uuid,uuid,uuid) TO service_role';
+ body:=pg_catalog.pg_get_functiondef('public.reality_read_general_original_install_scope_v1()'::regprocedure);
+ IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body,'UTF8')),'hex')<>'507c29c33ec0ebb4a59a0c08bbc83b1c61a0ad587c23f81ba83c67dfd0d69072' THEN
+  RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_BASELINE_CHANGED: reality_read_general_original_install_scope_v1';END IF;
+ body:=pg_catalog.replace(body,$fragment$public.reality_read_general_original_install_scope_v1()$fragment$,$fragment$public.reality_read_general_original_install_scope_v1(p_event_id uuid, p_worker_run_id uuid, p_lease_id uuid)$fragment$);
+ body:=pg_catalog.replace(body,'DECLARE ','DECLARE binding jsonb; ');
+ body:=pg_catalog.replace(body,$fragment$
+BEGIN
+$fragment$,$fragment$
+BEGIN
+ binding:=reality_internal.read_exact_general_original_delivery_v1(p_event_id,p_worker_run_id,p_lease_id,'INSTALL');
+$fragment$);
+ body:=pg_catalog.replace(body,$fragment$ WHERE owner_id=(g->>'owner_id')::uuid AND shift_id=(g->>'shift_id')::uuid$fragment$,$fragment$ WHERE owner_id=(binding->>'owner_id')::uuid AND shift_id=(binding->>'shift_id')::uuid
+  AND original_work_id=binding->>'original_work_id' AND source_ref=binding->>'source_ref'
+  AND source_proof_sha256=binding->>'source_proof_sha256'
+  AND attempt_id=(binding->>'attempt_id')::uuid AND approval_receipt_id=(binding->>'approval_receipt_id')::uuid$fragment$);
+ EXECUTE body;
+ EXECUTE 'REVOKE ALL ON FUNCTION public.reality_read_general_original_install_scope_v1(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated';
+ EXECUTE 'GRANT EXECUTE ON FUNCTION public.reality_read_general_original_install_scope_v1(uuid,uuid,uuid) TO service_role';
+ body:=pg_catalog.pg_get_functiondef('public.reality_read_general_original_postinstall_scope_v1()'::regprocedure);
+ IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body,'UTF8')),'hex')<>'075ae4a8347f334551c69a0856312d0bb6cc310c3809cc91ebedb5115617e422' THEN
+  RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_BASELINE_CHANGED: reality_read_general_original_postinstall_scope_v1';END IF;
+ body:=pg_catalog.replace(body,$fragment$public.reality_read_general_original_postinstall_scope_v1()$fragment$,$fragment$public.reality_read_general_original_postinstall_scope_v1(p_event_id uuid, p_worker_run_id uuid, p_lease_id uuid)$fragment$);
+ body:=pg_catalog.replace(body,'DECLARE ','DECLARE binding jsonb; ');
+ body:=pg_catalog.replace(body,$fragment$
+BEGIN
+$fragment$,$fragment$
+BEGIN
+ binding:=reality_internal.read_exact_general_original_delivery_v1(p_event_id,p_worker_run_id,p_lease_id,'SETTLE');
+$fragment$);
+ body:=pg_catalog.replace(body,$fragment$ WHERE owner_id=(g->>'owner_id')::uuid AND shift_id=(g->>'shift_id')::uuid$fragment$,$fragment$ WHERE owner_id=(binding->>'owner_id')::uuid AND shift_id=(binding->>'shift_id')::uuid
+  AND original_work_id=binding->>'original_work_id' AND source_ref=binding->>'source_ref'
+  AND source_proof_sha256=binding->>'source_proof_sha256'
+  AND attempt_id=(binding->>'attempt_id')::uuid AND approval_receipt_id=(binding->>'approval_receipt_id')::uuid$fragment$);
+ EXECUTE body;
+ EXECUTE 'REVOKE ALL ON FUNCTION public.reality_read_general_original_postinstall_scope_v1(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated';
+ EXECUTE 'GRANT EXECUTE ON FUNCTION public.reality_read_general_original_postinstall_scope_v1(uuid,uuid,uuid) TO service_role';
+END $exact_versions$;
+
+CREATE OR REPLACE FUNCTION public.reality_record_general_original_independent_settlement_v1(p_attempt_id uuid, p_installed_commit_sha text, p_source_blob_sha text, p_original_acceptance_run_id bigint, p_gateway_run_id bigint, p_vercel_status_id bigint, p_vercel_app_check_id bigint, p_vercel_app_id bigint, p_final_evidence_sha256 text, p_event_id uuid, p_worker_run_id uuid, p_lease_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $receipt$
+DECLARE scope jsonb; receipt jsonb;
+BEGIN
+ scope:=reality_internal.read_exact_general_original_delivery_v1(p_event_id,p_worker_run_id,p_lease_id,'SETTLE');
+ IF p_attempt_id IS DISTINCT FROM (scope->>'attempt_id')::uuid THEN
+  RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_SETTLEMENT_ATTEMPT_MISMATCH';END IF;
+ receipt:=public.reality_record_general_original_independent_settlement_v1(
+  p_attempt_id,p_installed_commit_sha,p_source_blob_sha,p_original_acceptance_run_id,p_gateway_run_id,
+  p_vercel_status_id,p_vercel_app_check_id,p_vercel_app_id,p_final_evidence_sha256);
+ IF receipt->>'original_work_id' IS DISTINCT FROM scope->>'original_work_id' THEN
+  RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_SETTLEMENT_RECEIPT_MISMATCH';END IF;
+ RETURN receipt;
+END $receipt$;
+REVOKE ALL ON FUNCTION public.reality_record_general_original_independent_settlement_v1(uuid,text,text,bigint,bigint,bigint,bigint,bigint,text,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_general_original_independent_settlement_v1(uuid,text,text,bigint,bigint,bigint,bigint,bigint,text,uuid,uuid,uuid) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_record_general_original_installed_source_v1(
+ p_attempt_id uuid,p_installed_commit_sha text,p_source_blob_sha text,p_event_id uuid, p_worker_run_id uuid, p_lease_id uuid
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $installed$
+DECLARE scope jsonb; receipt jsonb;
+BEGIN
+ scope:=reality_internal.read_exact_general_original_delivery_v1(p_event_id,p_worker_run_id,p_lease_id,'INSTALL');
+ IF p_attempt_id IS DISTINCT FROM (scope->>'attempt_id')::uuid THEN
+  RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_INSTALL_ATTEMPT_MISMATCH';END IF;
+ receipt:=public.reality_record_general_original_installed_source_v1(p_attempt_id,p_installed_commit_sha,p_source_blob_sha);
+ IF receipt->>'original_work_id' IS DISTINCT FROM scope->>'original_work_id' THEN
+  RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_INSTALL_RECEIPT_MISMATCH';END IF;
+ RETURN receipt;
+END $installed$;
+REVOKE ALL ON FUNCTION public.reality_record_general_original_installed_source_v1(uuid,text,text,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_general_original_installed_source_v1(uuid,text,text,uuid,uuid,uuid) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_record_general_original_fenced_recovery_v1(
+ p_attempt_id uuid,p_observed_branch_head text,p_evidence_sha256 text,p_finding text,
+ p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $diagnosis$
+DECLARE binding jsonb; receipt jsonb;
+BEGIN
+ binding:=reality_internal.read_exact_general_original_delivery_v1(p_event_id,p_worker_run_id,p_lease_id,'INSTALL');
+ IF p_attempt_id IS DISTINCT FROM (binding->>'attempt_id')::uuid THEN
+  RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_RECOVERY_ATTEMPT_MISMATCH';END IF;
+ receipt:=public.reality_record_general_original_fenced_recovery_v1(
+  p_attempt_id,p_observed_branch_head,p_evidence_sha256,p_finding);
+ IF receipt->>'original_work_id' IS DISTINCT FROM binding->>'original_work_id' THEN
+  RAISE EXCEPTION 'EXACT_ORIGINAL_DELIVERY_RECOVERY_RECEIPT_MISMATCH';END IF;
+ RETURN receipt;
+END $diagnosis$;
+REVOKE ALL ON FUNCTION public.reality_record_general_original_fenced_recovery_v1(uuid,text,text,text,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_general_original_fenced_recovery_v1(uuid,text,text,text,uuid,uuid,uuid) TO service_role;
+
+-- #307's return starts from durable proof, not a response from a worker.
+-- This read-only handoff has no permission to mint a final receipt or append
+-- a Continuity transition. The existing verifier/return path owns those.
+CREATE OR REPLACE FUNCTION public.reality_read_exact_general_original_final_receipt_v1(
+ p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_receipt_id uuid,p_evidence_sha256 text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $return$
+DECLARE binding jsonb; f record;
+BEGIN
+ binding:=reality_internal.read_exact_general_original_delivery_v1(p_event_id,p_worker_run_id,p_lease_id,'SETTLE');
+ SELECT x.* INTO STRICT f
+ FROM reality_internal.governed_original_independent_final_receipts_v1 x
+ JOIN reality_internal.governed_original_install_reviews_v1 r
+  ON r.original_work_id=x.original_work_id AND r.owner_id=x.owner_id AND r.shift_id=x.shift_id
+  AND r.attempt_id=x.attempt_id AND r.approval_receipt_id=x.approval_receipt_id
+  AND r.original_final_receipt_id=x.receipt_id AND r.phase='ORIGINAL_SETTLED'
+ JOIN reality_internal.riley_unattended_repair_originals_v1 j
+  ON j.owner_id=x.owner_id AND j.shift_id=x.shift_id AND j.original_work_id=x.original_work_id
+  AND j.original_settlement_receipt_ref='supabase:governed_original_independent_final_receipts_v1:'||x.receipt_id::text
+ WHERE x.receipt_id=p_receipt_id AND x.final_evidence_sha256=p_evidence_sha256
+  AND x.outcome='SUCCEEDED' AND x.production_changed IS FALSE
+  AND x.owner_id=(binding->>'owner_id')::uuid AND x.shift_id=(binding->>'shift_id')::uuid
+  AND x.original_work_id=binding->>'original_work_id' AND x.source_ref=binding->>'source_ref'
+  AND x.source_proof_sha256=binding->>'source_proof_sha256'
+  AND x.attempt_id=(binding->>'attempt_id')::uuid AND x.approval_receipt_id=(binding->>'approval_receipt_id')::uuid;
+ RETURN pg_catalog.jsonb_build_object('status','EXACT_GENERAL_FINAL_RECEIPT_VERIFIED_FOR_CONTINUITY_RETURN',
+  'owner_id',f.owner_id,'shift_id',f.shift_id,'original_work_id',f.original_work_id,'source_ref',f.source_ref,
+  'final_receipt_id',f.receipt_id,'final_receipt_sha256',f.final_evidence_sha256,
+  'installed_commit_sha',f.installed_commit_sha,'original_job_completed',true,'read_only',true,
+  'continuity_return_committed',false,'execution_authorized',false,'production_changed',false);
+EXCEPTION WHEN no_data_found OR too_many_rows THEN
+ RETURN '{"status":"EXACT_GENERAL_FINAL_RECEIPT_CONTINUITY_READBACK_UNVERIFIED","read_only":true,"continuity_return_committed":false,"execution_authorized":false,"production_changed":false}'::jsonb;
+END $return$;
+REVOKE ALL ON FUNCTION public.reality_read_exact_general_original_final_receipt_v1(uuid,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_exact_general_original_final_receipt_v1(uuid,uuid,uuid,uuid,text) TO service_role;

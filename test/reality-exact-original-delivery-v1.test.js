@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Universe} from '../src/reality-universe-interface-v1.js';
+import {parseExactGeneralOriginalDeliveryBody} from '../supabase/functions/_shared/reality-exact-original-delivery-v1.mjs';
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const hash='sha256:'+'f'.repeat(64), commit='a'.repeat(40), work='work:'+'b'.repeat(32);
+const origSource='https://github.com/maloney2323/Reality/issues/2001';
+const db={strictSecrets:true,project:'benchmark-fixture',url:'https://benchmark-fixture.supabase.co',secretKey:'synthetic-independent-test-key'};
+function fixture(stage){
+ const scope={stage,event_id:id(1),worker_run_id:id(2),lease_id:id(3),owner_id:id(4),shift_id:id(5),
+  original_work_id:work,source_ref:origSource,continuity_root_id:id(6),continuity_head_sha256:hash,continuity_revision:7};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',execution_authorized:false,production_changed:false,
+  event_id:id(1),worker_run_id:id(2),exact_original_delivery_scope:scope};
+ const delivery={kind:'RESUME',event_id:id(1),owner_id:id(4),shift_id:id(5),release_sha:commit};
+ const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:id(2),shift_id:id(5),release_sha:commit,release_activated:false};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:id(4),shift_id:id(5),
+  continuity_root_id:id(6),continuity_head_sha256:hash,revision:7,execution_authorized:false};
+ const env={VERCEL_ENV:'preview',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:db.project,VERCEL_GIT_COMMIT_SHA:commit,
+  REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:
+   stage==='INSTALL'?'INSTALL_EXACT_OWNER_APPROVED_ORIGINAL':'VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'};
+ return {scope,claim,delivery,release,guard,env,stage,db};
+}
+const exactArgs={p_event_id:id(1),p_worker_run_id:id(2),p_lease_id:id(3)};
+test('exact installer reuses the native bridge and refuses unsigned or stale delivery before reaching it',async()=>{
+ const f=fixture('INSTALL');let calls=0;
+ const fetchImpl=async (url,opts)=>{
+  calls++;
+  assert.match(url,/general-original-installer-v1$/);
+  const action='execute_exact_signed_owner_approved_original_install';
+  assert.deepEqual(parseExactGeneralOriginalDeliveryBody(opts.body,action),exactArgs);
+  assert.equal(parseExactGeneralOriginalDeliveryBody(opts.body.replace('"wake"','"unsigned"'),action),null);
+  return {ok:true,json:async()=>({status:'GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT',
+   original_work_id:work,installed_commit_sha:commit,source_installed:true,original_job_completed:false,production_changed:false})};
+ };
+ for(const patch of [{claim:null},{release:{...f.release,release_sha:'d'.repeat(40)}},{guard:{...f.guard,revision:8}},
+  {claim:{...f.claim,exact_original_delivery_scope:{...f.scope,lease_id:null}}}]){
+  assert.equal((await Universe.deliverExactOwnerApprovedOriginal({...f,fetchImpl,...patch})).original_job_completed,false);
+ }
+ assert.equal(calls,0);
+ const output=await Universe.deliverExactOwnerApprovedOriginal({...f,fetchImpl});
+ assert.equal(calls,1);assert.equal(output.source_installed,true);assert.equal(output.original_job_completed,false);
+});
+test('exact settlement independently re-reads the final receipt, never claims it was returned into Continuity',async()=>{
+ const f=fixture('SETTLE');let reads=0;
+ const fetchImpl=async (_url,opts)=>{
+  assert.deepEqual(parseExactGeneralOriginalDeliveryBody(opts.body,'verify_and_settle_exact_signed_owner_approved_original'),exactArgs);
+  return {ok:true,json:async()=>({status:'GENERAL_ORIGINAL_INDEPENDENTLY_SETTLED_WITH_FINAL_RECEIPT',
+   original_work_id:work,shift_id:id(5),installed_commit_sha:commit,final_receipt_id:id(9),final_receipt_sha256:hash,
+   original_job_completed:true,production_changed:false,roi_status:'NOT_MEASURED',no_third_confirmation:true})};
+ };
+ const read={status:'EXACT_GENERAL_FINAL_RECEIPT_VERIFIED_FOR_CONTINUITY_RETURN',owner_id:id(4),shift_id:id(5),original_work_id:work,
+  source_ref:origSource,final_receipt_id:id(9),final_receipt_sha256:hash,original_job_completed:true,read_only:true,
+  continuity_return_committed:false,execution_authorized:false,production_changed:false};
+ const run=(result)=>Universe.deliverExactOwnerApprovedOriginal({...f,fetchImpl,call:async(_db,name,args)=>{
+  reads++;assert.equal(name,'reality_read_exact_general_original_final_receipt_v1');
+  assert.deepEqual(args,{...exactArgs,p_receipt_id:id(9),p_evidence_sha256:hash});return result;
+ }});
+ assert.equal((await run({...read,original_work_id:'work:'+'c'.repeat(32)})).original_job_completed,false);
+ assert.equal((await run({...read,continuity_return_committed:true})).original_job_completed,false);
+ const proof=await run(read);assert.equal(proof.original_job_completed,true);assert.equal(proof.continuity_return_committed,false);
+ assert.equal(reads,3);
+});

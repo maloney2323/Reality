@@ -371,6 +371,54 @@ async function runClaimedRecoveryWake({
   return denied();
  return prepareExactSameOriginalRecovery({scope,db,env,fetchImpl,callRpc});
 }
+
+import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
+import {installExactSignedGeneralOriginal} from './reality-general-original-auto-install-bridge-v1.js';
+import {settleExactSignedGeneralOriginal} from './reality-general-original-auto-settlement-bridge-v1.js';
+
+// Only the existing exact installer or independent verifier may act. A
+// provider response cannot substitute for the independently stored receipt.
+async function deliverExactOwnerApprovedOriginal({
+ db,delivery,claim,release,guard,stage,env=process.env,fetchImpl=fetch,call=shiftRpc
+}={}){
+ const scope=claim?.exact_original_delivery_scope;
+ const key=stage==='INSTALL'?'INSTALL_EXACT_OWNER_APPROVED_ORIGINAL':
+  stage==='SETTLE'?'VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL':null;
+ const held=()=>freeze({status:'EXACT_OWNER_APPROVED_ORIGINAL_DELIVERY_UNVERIFIED',
+  original_job_completed:false,continuity_return_committed:false,production_changed:false});
+ if(!scope||!delivery||!key||env.VERCEL_ENV!=='preview'||
+  env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==key||env.VERCEL_GIT_COMMIT_SHA!==delivery?.release_sha||
+  claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.execution_authorized!==false||
+  claim.production_changed!==false||scope.stage!==stage||delivery.kind!=='RESUME'||
+  scope.event_id!==delivery.event_id||scope.event_id!==claim.event_id||
+  scope.worker_run_id!==claim.worker_run_id||scope.owner_id!==delivery.owner_id||scope.shift_id!==delivery.shift_id||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==scope.worker_run_id||
+  release.shift_id!==scope.shift_id||release.release_sha!==delivery.release_sha||release.release_activated!==false||
+  guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+  guard.owner_id!==scope.owner_id||guard.shift_id!==scope.shift_id||
+  guard.continuity_root_id!==scope.continuity_root_id||guard.continuity_head_sha256!==scope.continuity_head_sha256||
+  guard.revision!==scope.continuity_revision||guard.execution_authorized!==false)
+  return held();
+ const args={scope,db,env,fetchImpl};
+ if(stage==='INSTALL')return installExactSignedGeneralOriginal(args);
+ const settlement=await settleExactSignedGeneralOriginal(args);
+ if(settlement.original_job_completed!==true||!settlement.final_receipt_sha256)
+  return freeze({...settlement,continuity_return_committed:false});
+ let receipt;
+ try{receipt=await call(db,'reality_read_exact_general_original_final_receipt_v1',{
+  p_event_id:scope.event_id,p_worker_run_id:scope.worker_run_id,p_lease_id:scope.lease_id,
+  p_receipt_id:settlement.final_receipt_id,p_evidence_sha256:settlement.final_receipt_sha256
+ },{fetchImpl,timeoutMs:5000})}catch{return held();}
+ if(receipt?.status!=='EXACT_GENERAL_FINAL_RECEIPT_VERIFIED_FOR_CONTINUITY_RETURN'||
+  receipt.owner_id!==scope.owner_id||receipt.shift_id!==scope.shift_id||receipt.original_work_id!==scope.original_work_id||
+  receipt.source_ref!==scope.source_ref||receipt.final_receipt_id!==settlement.final_receipt_id||
+  receipt.final_receipt_sha256!==settlement.final_receipt_sha256||receipt.original_job_completed!==true||
+  receipt.read_only!==true||receipt.execution_authorized!==false||receipt.production_changed!==false||
+  receipt.continuity_return_committed!==false)return held();
+ return freeze({...receipt,continuity_return_committed:false});
+}
+
 export const Universe=freeze({
  readOwnerCustomerMission,projectScopedOwnerMission,
  // The gateway receives Reality's foundation-owned capability description;
@@ -405,7 +453,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,readExactSignedShiftSupervision,
+ verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

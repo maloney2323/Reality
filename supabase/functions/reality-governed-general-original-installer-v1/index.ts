@@ -1,3 +1,4 @@
+import {parseExactGeneralOriginalDeliveryBody} from '../_shared/reality-exact-original-delivery-v1.mjs';
 // General isolated-only exact owner-approved original repair installer.
 import {installApprovedMaintenance} from './maintenance.ts';
 // Uses GitHub atomic non-forced fast-forward of one immutable source blob.
@@ -125,7 +126,7 @@ function validScope(x){
   ['OWNER_APPROVED','INSTALL_INTENT_FENCED','SOURCE_INSTALLED','DEPLOYMENT_VERIFIED']
    .includes(x.phase);
 }
-async function reconcile(token,base,key,scope,head){
+async function reconcile(token,base,key,scope,head,exactWake=null){
  const expected=scope.expected_parent_commit_sha;
  if(!SHA.test(expected||''))
   fail('FENCED_EXPECTED_PARENT_COMMIT_SHA_NOT_VERIFIED');
@@ -179,7 +180,7 @@ async function reconcile(token,base,key,scope,head){
     const stored=await rpc(base,key,
      chatScope(scope)?'reality_record_signed_chat_install_fence_observation_v1':'reality_record_general_original_fenced_recovery_v1',{
       p_attempt_id:scope.attempt_id,p_observed_branch_head:head,
-      p_evidence_sha256:evidenceSHA,p_finding:finding
+      p_evidence_sha256:evidenceSHA,p_finding:finding,...(exactWake??{})
      });
     if(stored.status!=='GENERAL_ORIGINAL_FENCED_RECOVERY_OBSERVATION_DURABLE'||
        stored.original_work_id!==scope.original_work_id||
@@ -216,7 +217,7 @@ async function reconcile(token,base,key,scope,head){
    expected_parent_commit_sha:expected});
  const durable=await rpc(base,key,chatScope(scope)?'reality_record_signed_chat_installed_source_v1':'reality_record_general_original_installed_source_v1',{
   p_attempt_id:scope.attempt_id,p_installed_commit_sha:head,
-  p_source_blob_sha:source.blob});
+  p_source_blob_sha:source.blob,...(exactWake??{})});
  if(durable.status!=='GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT'||
   durable.original_work_id!==scope.original_work_id||
   durable.shift_id!==scope.shift_id||
@@ -236,7 +237,8 @@ Deno.serve(async req=>{
   if(req.method!=='POST'||req.headers.get('content-type')!=='application/json')
    return safe('GENERAL_INSTALL_EXACT_SERVICE_POST_ONLY',{},405);
   const action=await req.text();
-  if(action!=='{"version":1,"action":"execute_previously_owner_approved_original_install"}'&&
+  const exactWake=parseExactGeneralOriginalDeliveryBody(action,'execute_exact_signed_owner_approved_original_install');
+  if(!exactWake&&action!=='{"version":1,"action":"execute_previously_owner_approved_original_install"}'&&
      action!=='{"version":1,"action":"execute_previously_owner_approved_maintenance_install"}')
    return safe('GENERAL_INSTALL_SIGNED_ORIGINAL_ACTION_REQUIRED',{},400);
   const key=req.headers.get('apikey')||'';
@@ -252,9 +254,9 @@ Deno.serve(async req=>{
    return await installApprovedMaintenance(base,key);
   // Same exact transport, typed source-family selector. A signed Chat
   // original must not be manufactured as a legacy GitHub issue repair.
-  const signedChat=await rpc(base,key,'reality_read_signed_chat_install_scope_v1',{p_postinstall:false});
-  const scope=signedChat.status==='GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE'?
-   signedChat:await rpc(base,key,'reality_read_general_original_install_scope_v1');
+  const signedChat=exactWake?null:await rpc(base,key,'reality_read_signed_chat_install_scope_v1',{p_postinstall:false});
+  const scope=signedChat?.status==='GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE'?
+   signedChat:await rpc(base,key,'reality_read_general_original_install_scope_v1',exactWake??{});
   if(scope.status==='GENERAL_INSTALL_AWAITING_EXACT_OWNER_APPROVAL'||
      scope.status==='GENERAL_INSTALL_AUTHORIZED_SHIFT_NOT_CURRENT')
    return safe(scope.status,{installation_authorized:false});
@@ -269,7 +271,7 @@ Deno.serve(async req=>{
     original_work_id:scope.original_work_id,source_installed:true,
     installation_authorized:true,installed_commit_sha:scope.installed_commit_sha});
   if(scope.phase==='INSTALL_INTENT_FENCED')
-   return await reconcile(token,base,key,scope,head);
+   return await reconcile(token,base,key,scope,head,exactWake);
   // Before claiming a one-time owner-authorized source mutation, require
   // BOTH current exact preimage AND the immutable frozen model candidate.
   const [old,candidate]=await Promise.all([
@@ -282,7 +284,7 @@ Deno.serve(async req=>{
    return safe('GENERAL_INSTALL_CURRENT_SOURCE_OR_FROZEN_CANDIDATE_DRIFT',{
     original_work_id:scope.original_work_id,installation_authorized:true});
   const claimed=await rpc(base,key,chatScope(scope)?'reality_claim_signed_chat_install_v1':'reality_claim_general_original_install_v1',{
-   p_expected_head_sha:head,...(chatScope(scope)?{p_attempt_id:scope.attempt_id}:{})});
+   p_expected_head_sha:head,...(chatScope(scope)?{p_attempt_id:scope.attempt_id}:exactWake??{})});
   if(claimed.status==='GENERAL_INSTALL_INTENT_ALREADY_FENCED_READBACK_ONLY')
    return safe(claimed.status,{original_work_id:scope.original_work_id,
     installation_authorized:true});
@@ -348,7 +350,7 @@ Deno.serve(async req=>{
   return await reconcile(token,base,key,{
    ...scope,phase:'INSTALL_INTENT_FENCED',
    expected_parent_commit_sha:head
-  },finalHead);
+  },finalHead,exactWake);
  }catch(e){
   const raw=e instanceof Error?e.message:'';
   const status=/^GENERAL_ORIGINAL_INSTALL_[A-Z0-9_]{5,110}$/.test(raw)?

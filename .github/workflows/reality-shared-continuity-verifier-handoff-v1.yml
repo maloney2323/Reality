@@ -217,6 +217,8 @@ jobs:
         run: node --test --test-name-pattern='Universe exact recovery' test/reality-same-original-recovery-attempt-v2.test.js
       - name: Verify exact signed read-only supervision through Universe
         run: node --test --test-name-pattern='exact signed shift supervision' test/reality-mixed-shift-receipts-v1.test.js
+      - name: Verify exact owner-approved installation and receipt handoff
+        run: node --test test/reality-exact-original-delivery-v1.test.js
       - name: Verify source identity, Continuity head, verifier and Universe fences
         run: |
           node --test test/reality-governed-auto-trigger-v1.0.test.js
@@ -327,6 +329,8 @@ jobs:
           PGDATABASE: reality_recovery_smoke
         run: |
           node test/reality-final-loop-current-invocation-projection-v1.mjs
+          createdb reality_exact_original_delivery
+          PGDATABASE=reality_exact_original_delivery psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-original-delivery-v1.sql
           createdb reality_exact_signed_recovery
           PGDATABASE=reality_exact_signed_recovery psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-same-original-recovery-v2.sql
           createdb reality_child_receipt_smoke
