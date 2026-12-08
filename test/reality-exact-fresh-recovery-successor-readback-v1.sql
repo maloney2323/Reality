@@ -7,7 +7,7 @@ CREATE SCHEMA reality_internal;
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
  owner_id uuid,shift_id uuid,request_id uuid,runtime_scope jsonb,activation_dispatch jsonb,prepared_at timestamptz,
  state text,expires_at timestamptz,approved_at timestamptz,claimed_at timestamptz,provider_alias_observed_at timestamptz,
- claim_id uuid,approval_receipt_sha256 text,proposal_fingerprint text,release_sha text,scheduled_alias text);
+ claim_id uuid,approval_receipt_sha256 text,proposal_fingerprint text,release_sha text,scheduled_alias text,provider_alias_observed_deployment_id text);
 CREATE OR REPLACE FUNCTION public.reality_read_fresh_recovery_release_direction_v1(p_owner_id uuid, p_shift_id uuid, p_original_work_id text, p_source_ref text, p_root uuid, p_head text, p_revision bigint)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -37,11 +37,16 @@ BEGIN
   'continuity_head_sha256',p_head,'continuity_revision',p_revision);
 END $function$;
 
+-- Stub the existing bounded verifier's read boundary; its own deployed proof
+-- compares hashes, transitions and lease/worker return receipts.
+CREATE FUNCTION reality_internal.read_final_loop_bounded_release_chain_v1(uuid,text,bigint) RETURNS jsonb LANGUAGE sql
+ AS $$ SELECT CASE WHEN $1::text=current_setting('fixture.release_chain_claim',true)
+  AND $2='sha256:'||repeat('d',64) AND $3=8 THEN '{"verified":true}'::jsonb END $$;
 \ir ../sql/reality-fresh-recovery-successor-readback-v1.sql
 DO $case$
 DECLARE o uuid:=gen_random_uuid();s uuid:=gen_random_uuid();r uuid:=gen_random_uuid();root uuid:=gen_random_uuid();
  work text:='work:'||repeat('a',32);src text:='https://github.com/example/example/pull/18';h text:='sha256:'||repeat('b',64);
- scope jsonb;dispatch jsonb;result jsonb;proof jsonb;failure jsonb;unknown_outcome jsonb;demand jsonb;expired_at timestamptz; newer uuid:=gen_random_uuid();
+ scope jsonb;dispatch jsonb;result jsonb;proof jsonb;failure jsonb;unknown_outcome jsonb;demand jsonb;expired_at timestamptz; newer uuid:=gen_random_uuid();base_claim uuid:=gen_random_uuid();
  release_sha text:=repeat('e',40);
 BEGIN
  scope:=jsonb_build_object('original_work_id',work,'source_ref',src,'continuity_root_id',root,'continuity_head_sha256',h,'continuity_revision',7);
@@ -50,7 +55,7 @@ BEGIN
   'read_only',true,'preparation_authorized',false,'execution_authorized',false,'installation_authorized',false,'replay_authorized',false),
   'fresh_recovery_qualification_demand',jsonb_build_object('receipt_sha256',h));
  INSERT INTO reality_internal.governed_worker_release_approvals_v1
- VALUES(o,s,r,scope,dispatch,now(),'PREPARED',now()+interval '1 minute',NULL,NULL,NULL,NULL,NULL,h,release_sha,'fixture-alias');
+ VALUES(o,s,r,scope,dispatch,now(),'PREPARED',now()+interval '1 minute',NULL,NULL,NULL,NULL,NULL,h,release_sha,'fixture-alias',NULL);
  result:=public.reality_read_fresh_recovery_release_direction_v1(o,s,work,src,root,h,7);
  IF result->>'status' IS DISTINCT FROM 'FOLLOW_EXISTING_SUCCESSOR_NO_DUPLICATE'
  THEN RAISE EXCEPTION 'CURRENT_SUCCESSOR_MUST_STILL_DEDUPLICATE: %',result;END IF;
@@ -94,11 +99,28 @@ BEGIN
   IS DISTINCT FROM 'NO_EXACT_FRESH_RECOVERY_DIRECTION'
  THEN RAISE EXCEPTION 'STALE_SCOPE_ACCEPTED';END IF;
  INSERT INTO reality_internal.governed_worker_release_approvals_v1
- VALUES(o,s,newer,scope,'{}',now(),'CLAIMED_ONCE',now()+interval '1 minute',now(),now(),now(),gen_random_uuid(),h,h,repeat('c',40),'fixture-alias');
+ VALUES(o,s,newer,scope,'{}',now(),'CLAIMED_ONCE',now()+interval '1 minute',now(),now(),now(),gen_random_uuid(),h,h,repeat('c',40),'fixture-alias','fixture-newer');
  result:=public.reality_read_fresh_recovery_release_direction_v1(o,s,work,src,root,h,7);
  IF NOT coalesce(result @> jsonb_build_object('status','FOLLOW_EXISTING_SUCCESSOR_NO_DUPLICATE','request_id',r,
-  'successor_request_id',newer,'successor_state','CLAIMED_ONCE','preparation_authorized',false,'replay_authorized',false),false)
+  'successor_request_id',newer,'successor_state','CLAIMED_ONCE','successor_continuity_lineage_verified',true,'preparation_authorized',false,'replay_authorized',false),false)
  THEN RAISE EXCEPTION 'EXPIRED_PREDECESSOR_MASKED_EXISTING_SUCCESSOR: %',result;END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET runtime_scope=scope||jsonb_build_object('continuity_root_id',gen_random_uuid()) WHERE request_id=newer;
+ result:=public.reality_read_fresh_recovery_release_direction_v1(o,s,work,src,root,h,7);
+ IF NOT coalesce(result @> '{"status":"EXISTING_SUCCESSOR_CAUSAL_LINEAGE_UNVERIFIED_NO_DISPATCH","successor_continuity_lineage_verified":false,"preparation_authorized":false,"replay_authorized":false}',false)
+ THEN RAISE EXCEPTION 'CROSS_ROOT_SUCCESSOR_WAS_TRUSTED: %',result;END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=scope||
+  jsonb_build_object('continuity_revision',8,'continuity_head_sha256','sha256:'||repeat('d',64)) WHERE request_id=newer;
+ IF public.reality_read_fresh_recovery_release_direction_v1(o,s,work,src,root,h,7)->>'status'
+  IS DISTINCT FROM 'EXISTING_SUCCESSOR_CAUSAL_LINEAGE_UNVERIFIED_NO_DISPATCH'
+ THEN RAISE EXCEPTION 'UNPROVEN_ADVANCEMENT_WAS_TRUSTED';END IF;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ VALUES(o,s,gen_random_uuid(),scope||jsonb_build_object('target_deployment_id','fixture-deployment'),'{}',
+  now()-interval '1 hour','CLAIMED_ONCE',now()+interval '1 minute',now(),now(),now(),base_claim,h,h,repeat('e',40),'fixture-alias','fixture-deployment');
+ PERFORM set_config('fixture.release_chain_claim',base_claim::text,true);
+ IF public.reality_read_fresh_recovery_release_direction_v1(o,s,work,src,root,h,7)->>'status'
+  IS DISTINCT FROM 'FOLLOW_EXISTING_SUCCESSOR_NO_DUPLICATE'
+ THEN RAISE EXCEPTION 'INDEPENDENTLY_VERIFIED_ADVANCEMENT_NOT_CARRIED';END IF;
  UPDATE reality_internal.governed_worker_release_approvals_v1 SET claimed_at=now() WHERE request_id=r;
  IF public.reality_read_fresh_recovery_release_direction_v1(o,s,work,src,root,h,7)->>'status'
   IS DISTINCT FROM 'FOLLOW_EXISTING_SUCCESSOR_NO_DUPLICATE'

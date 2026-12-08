@@ -70,7 +70,25 @@ BEGIN
   SELECT count(*)::integer,pg_catalog.jsonb_agg(c.row_proof)->0 INTO successor_count,successor
   FROM (SELECT pg_catalog.jsonb_build_object('successor_request_id',z.request_id,
     'successor_state',z.state,'successor_release_sha',z.release_sha,
-    'successor_provider_alias_observed',z.provider_alias_observed_at IS NOT NULL) row_proof
+    'successor_provider_alias_observed',z.provider_alias_observed_at IS NOT NULL,
+    'successor_continuity_lineage_verified',CASE
+     WHEN z.runtime_scope->>'continuity_root_id' IS DISTINCT FROM p_root::text
+      OR coalesce(z.runtime_scope->>'continuity_head_sha256','')!~'^sha256:[a-f0-9]{64}$'
+      OR coalesce(z.runtime_scope->>'continuity_revision','')!~'^[1-9][0-9]{0,14}$' THEN false
+     WHEN (z.runtime_scope->>'continuity_revision')::bigint=p_revision
+      THEN z.runtime_scope->>'continuity_head_sha256'=p_head
+     WHEN (z.runtime_scope->>'continuity_revision')::bigint<p_revision THEN false
+     -- A newer revision is not itself ancestry. Reuse the bounded release
+     -- verifier on an observed claim anchored to the exact predecessor head.
+     ELSE EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 base
+      WHERE base.owner_id=a.owner_id AND base.shift_id=a.shift_id AND base.scheduled_alias=a.scheduled_alias
+       AND base.state='CLAIMED_ONCE' AND base.claim_id IS NOT NULL AND base.provider_alias_observed_at>=base.claimed_at
+       AND base.provider_alias_observed_deployment_id=base.runtime_scope->>'target_deployment_id'
+       AND base.runtime_scope @> pg_catalog.jsonb_build_object('original_work_id',p_original_work_id,'source_ref',p_source_ref,
+        'continuity_root_id',p_root,'continuity_head_sha256',p_head,'continuity_revision',p_revision)
+       AND reality_internal.read_final_loop_bounded_release_chain_v1(base.claim_id,
+        z.runtime_scope->>'continuity_head_sha256',(z.runtime_scope->>'continuity_revision')::bigint) IS NOT NULL)
+    END) row_proof
    FROM reality_internal.governed_worker_release_approvals_v1 a
    JOIN reality_internal.governed_worker_release_approvals_v1 z ON z.owner_id=a.owner_id AND z.shift_id=a.shift_id
     AND z.scheduled_alias=a.scheduled_alias AND z.request_id<>a.request_id AND z.prepared_at>=a.prepared_at
@@ -79,8 +97,12 @@ BEGIN
    WHERE a.request_id::text=v->>'request_id' AND a.owner_id=p_owner_id AND a.shift_id=p_shift_id
    ORDER BY z.prepared_at DESC,z.request_id LIMIT 2)c;
   IF successor_count=1 THEN
-   v:=v||successor||pg_catalog.jsonb_build_object('status','FOLLOW_EXISTING_SUCCESSOR_NO_DUPLICATE',
-    'next_governed_action','RECONCILE_EXACT_EXISTING_SUCCESSOR_WITHOUT_REPLAY');
+   v:=v||successor||CASE WHEN successor->>'successor_continuity_lineage_verified'='true'
+    THEN pg_catalog.jsonb_build_object('status','FOLLOW_EXISTING_SUCCESSOR_NO_DUPLICATE',
+     'next_governed_action','RECONCILE_EXACT_EXISTING_SUCCESSOR_WITHOUT_REPLAY')
+    ELSE pg_catalog.jsonb_build_object('status','EXISTING_SUCCESSOR_CAUSAL_LINEAGE_UNVERIFIED_NO_DISPATCH',
+     'next_governed_action','RECONCILE_EXISTING_SUCCESSOR_IDENTITY_WITHOUT_REPLAY')
+   END;
   ELSIF successor_count>1 THEN
    v:=v||pg_catalog.jsonb_build_object('status','AMBIGUOUS_FRESH_RECOVERY_SUCCESSOR_NO_DISPATCH',
     'next_governed_action','RECONCILE_EXISTING_SUCCESSOR_IDENTITY_WITHOUT_REPLAY');
