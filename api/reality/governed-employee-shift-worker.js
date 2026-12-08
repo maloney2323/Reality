@@ -662,6 +662,29 @@ export default async function handler(req,res){
    return res.status(200).json(terminalReturn?{...draft,final_loop_continuity_return:terminalReturn}:draft);
   }
 
+  // An exact evidence-only checkpoint is a separate signed wake, never a
+  // fallback after an executor. The existing lease release delivers eligible
+  // successor work; neither a write nor a CAS count proves a successor ran.
+  if(canonicalWakeClaim?.exact_checkpoint_scope){
+   workerStage='EXACT_SIGNED_CONTINUITY_CHECKPOINT';
+   const inspection=await requireFreshFinalLoopContinuity();
+   const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,
+    'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
+   const witness=await readSignedWorkerReleaseWitness(graph);
+   const checkpoint=await Universe.recordExactSignedFinalLoopCheckpoint({
+    db,wake:wakeReceipt,claim:canonicalWakeClaim,delivery:governedWakeScope,
+    release:witness.signedWorkerDurableReleaseWake,inspection,runId:actualWorkerRunId,leaseId:governedWakeClaimId});
+   if(checkpoint.evidence_checkpoint_acknowledged!==true)
+    throw Error(checkpoint.status||'EXACT_CHECKPOINT_UNVERIFIED_NO_REPLAY');
+   const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
+    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:checkpoint.status});
+   if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))throw Error('EXACT_CHECKPOINT_PULSE_UNVERIFIED');
+   durableWorkerCompletion=pulse;
+   workerStage='WORKER_RESPONSE_PUBLICATION';
+   if(!await attestCompletion(db)||!await releaseCompletedWake(db))throw Error('EXACT_CHECKPOINT_CLOSEOUT_UNVERIFIED');
+   return res.status(200).json({...checkpoint,universe_publication_deferred_until_next_signed_wake:true});
+  }
+
   // Admission is its own exact source-bound event in the existing signed worker.
   // It cannot enter unrelated executors or acquire original execution authority.
   if(claimedSourceAdmission){

@@ -141,6 +141,36 @@ function githubFailureCheckpoint(error,direction,branch,sha,repo,operation,runId
   next_governed_action:'FREEZE_EXISTING_CONTINUITY_CHECKPOINT_AND_VERIFY_CONNECTION_AUTHORITY'
  })};
 }
+// Pinned history qualifies only the exact read-only review release.
+export async function readExactPinnedBuilderReviewScope({db,dbProject,direction:d,call=shiftRpc,fetchImpl=fetch}={}){
+ if(db?.strictSecrets!==true||db?.project!==dbProject||
+  !['https://'+dbProject+'.supabase.co','https://'+dbProject+'.supabase.co/'].includes(db?.url)||
+  d?.authoritative_database!==dbProject||d?.diagnostic_only!==true||
+  d?.next_qualified_action!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
+  d.builder_failure_triage_v1===true||d.diagnostic_test_preparation_v1===true||
+  ![d.owner_id,d.shift_id,d.continuity_root_id,d.diagnostic_incident_id,d.pinned_builder_triage_event_id].every(x=>UUID.test(x||''))||
+  !HASH.test(d.continuity_head_sha256||'')||!Number.isSafeInteger(d.continuity_revision)||d.continuity_revision<1||
+  !/^work:[a-f0-9]{32}$/.test(d.original_work_id||'')||typeof d.source_ref!=='string'||!d.source_ref||
+  !HASH.test(d.pinned_builder_investigation_receipt_sha256||'')||
+  d.pinned_builder_investigation_receipt_sha256!==d.diagnostic_evidence_sha256)return null;
+ let proof;
+ try{
+  proof=await call(db,'reality_read_pinned_builder_triage_review_evidence_v1',{
+   p_triage_event_id:d.pinned_builder_triage_event_id,
+   p_investigation_receipt_sha256:d.pinned_builder_investigation_receipt_sha256
+  },{fetchImpl,timeoutMs:6000});
+ }catch{return null;}
+ if(proof?.status!=='EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY'||proof.receipt_rechecked_in_ledger!==true||
+  proof.read_only!==true||proof.review_authorized_by_reader!==false||proof.execution_authorized!==false||
+  proof.replay_authorized!==false||proof.installation_authorized!==false||proof.original_job_completed!==false||
+  proof.production_changed!==false||proof.triage_event_id!==d.pinned_builder_triage_event_id||
+  proof.investigation_receipt_sha256!==d.pinned_builder_investigation_receipt_sha256||
+  proof.incident_id!==d.diagnostic_incident_id||
+  !['owner_id','shift_id','original_work_id','source_ref','continuity_root_id','continuity_head_sha256','continuity_revision'].every(k=>proof[k]===d[k]))return null;
+ return Object.freeze({pinned_builder_triage_event_id:proof.triage_event_id,
+  pinned_builder_investigation_receipt_sha256:proof.investigation_receipt_sha256});
+}
+
 const identityFailure=(operation,value,fields)=>providerFailure(
  releaseIdentityFailure('RELEASE_QUALIFICATION_IDENTITY_MISMATCH',operation,value,fields));
 export async function qualifyCurrentIsolatedSignedWorkerRelease({
@@ -158,6 +188,10 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const admission=cap==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
  const diagnostic=direction?.diagnostic_only===true;
  const exactRecovery=cap===RECOVERY;
+ const pinnedReviewRequested=direction?.pinned_builder_triage_event_id!=null||
+  direction?.pinned_builder_investigation_receipt_sha256!=null;
+ if(pinnedReviewRequested&&(!canonical||!diagnostic||cap!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'))
+  return safe('EXACT_PINNED_REVIEW_RELEASE_AUTHORITY_LANE_MISMATCH');
  if(exactRecovery&&(!canonical||diagnostic))return safe('EXACT_RECOVERY_RELEASE_AUTHORITY_LANE_MISMATCH');
  const repo=env.REALITY_VERIFIED_GITHUB_REPOSITORY;
  const ciReadMode=env.REALITY_RELEASE_GITHUB_CI_READ_MODE??'AUTHENTICATED';
@@ -423,11 +457,14 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  // successfully reading a failure is not a test of the signed write path.
  if(exactRecovery&&direction.exact_runtime_database_contract_verified!==true)
   return safe('EXACT_RECOVERY_RELEASE_LIVE_RUNTIME_CONTRACT_NOT_VERIFIED');
+ const pinnedReviewScope=pinnedReviewRequested?await readExactPinnedBuilderReviewScope({db,dbProject,direction,fetchImpl}):null;
+ if(pinnedReviewRequested&&!pinnedReviewScope)return safe('EXACT_PINNED_REVIEW_RELEASE_EVIDENCE_UNVERIFIED');
  const providerProof=digest([repo,sha,branch,ci.id,ci.path,ci.status,ci.conclusion,d.id,d.project?.id??d.projectId,verifiedVercelDeploymentReadiness(d),d.target??null,
   ...(transport?[transport.isolated_deployment_id,transport.independent_transport_proof_sha256]:[]),
   ...(canonical?[gateway.id,gateway.path,gateway.status,gateway.conclusion]:[]),
   ...(admissionCI?[admissionCI.id,admissionCI.path,admissionCI.status,admissionCI.conclusion]:[]),
   ...(diagnosticCI?[diagnosticCI.id,diagnosticCI.path,diagnosticCI.status,diagnosticCI.conclusion,direction.diagnostic_incident_id,direction.diagnostic_evidence_sha256]:[]),
+  ...(pinnedReviewScope?[pinnedReviewScope.pinned_builder_triage_event_id,pinnedReviewScope.pinned_builder_investigation_receipt_sha256]:[]),
   ...(recoveryScope?[RECOVERY,recoveryScope.source_proof_sha256,recoveryScope.failed_recovery_evidence_sha256,direction.continuity_head_sha256]:[]),
   ...(publicCI?['PUBLIC_ONLY',publicIdentity.id]:[])]);
  const isolationProof=digest([exact[0].project_ref,exact[0].parent_project_ref,exact[0].is_default,exact[0].status,
@@ -448,6 +485,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_ci_run_id:diagnosticId,
    independent_diagnostic_ci_verified:true,
    ...(triageProof?triageProof:{diagnostic_review_continuation_v1:true}),
+   ...(pinnedReviewScope??{}),
    ...(direction.diagnostic_test_preparation_v1===true?{diagnostic_test_preparation_v1:true,diagnostic_review_receipt_sha256:direction.diagnostic_review_receipt_sha256}:{}),
    ...(activationArtifact?{activation_artifact:activationArtifact,activation_controller_host:activationControllerHost,rollback_previous_deployment_id:direction.observed_alias_deployment_id,
     rollback_previous_release_sha:direction.observed_alias_release_sha,rollback_previous_release_ref:direction.observed_alias_release_ref}:{})}:{}),

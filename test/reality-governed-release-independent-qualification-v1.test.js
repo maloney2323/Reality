@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {qualifyCurrentIsolatedSignedWorkerRelease as qualify,readExactRecoveryReleaseEvidence}
+import {qualifyCurrentIsolatedSignedWorkerRelease as qualify,readExactRecoveryReleaseEvidence,readExactPinnedBuilderReviewScope}
  from '../src/reality-governed-release-independent-qualification-v1.js';
 
 const sha='a'.repeat(40),branch='feature/final-loop-qualified';
@@ -484,4 +484,33 @@ test('exact recovery qualification rejects diagnostic scope, stale evidence and 
  assert.equal(await read({...durable,original_work_id:'work:'+'2'.repeat(32)}),null);
  assert.equal(await read({...durable,execution_authorized:true}),null);
  assert.equal(await read(durable,{...direction,diagnostic_only:true}),null);
+});
+
+test('pinned diagnostic release binds the exact signed receipt without authority or drift',async()=>{
+ const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+ const hash='sha256:'+'b'.repeat(64);
+ const scope={owner_id:id(1),shift_id:id(2),continuity_root_id:id(3),
+  continuity_head_sha256:hash,continuity_revision:22,original_work_id:'work:'+'c'.repeat(32),
+  source_ref:'https://github.com/org/repo/pull/1'};
+ const direction={...scope,authoritative_database:parent,diagnostic_only:true,
+  next_qualified_action:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',diagnostic_incident_id:id(4),
+  diagnostic_evidence_sha256:hash,pinned_builder_triage_event_id:id(5),
+  pinned_builder_investigation_receipt_sha256:hash};
+ const proof={...scope,status:'EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY',triage_event_id:id(5),
+  incident_id:id(4),investigation_receipt_sha256:hash,receipt_rechecked_in_ledger:true,
+  read_only:true,review_authorized_by_reader:false,execution_authorized:false,replay_authorized:false,
+  installation_authorized:false,original_job_completed:false,production_changed:false};
+ const input={db:{project:parent,url:'https://'+parent+'.supabase.co',strictSecrets:true},dbProject:parent,direction};
+ const read=p=>readExactPinnedBuilderReviewScope({...input,call:async(db,name,args)=>{
+  assert.equal(name,'reality_read_pinned_builder_triage_review_evidence_v1');
+  assert.deepEqual(args,{p_triage_event_id:id(5),p_investigation_receipt_sha256:hash});
+  return p;
+ }});
+ assert.deepEqual(await read(proof),{pinned_builder_triage_event_id:id(5),pinned_builder_investigation_receipt_sha256:hash});
+ for(const change of [{triage_event_id:id(6)},{shift_id:id(6)},{incident_id:id(6)},
+  {continuity_revision:21},{original_work_id:'work:'+'0'.repeat(32)},
+  {execution_authorized:true},{receipt_rechecked_in_ledger:false}])
+  assert.equal(await read({...proof,...change}),null);
+ assert.equal(await readExactPinnedBuilderReviewScope({...input,direction:{...direction,diagnostic_test_preparation_v1:true},
+  call:async()=>assert.fail('a historical review is not a test preparation')}),null);
 });
