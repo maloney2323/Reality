@@ -27,6 +27,7 @@ import {projectFinalLoopProviderReviewTransition} from './reality-shift-unified-
 import {projectRealityFinalLoopExecutiveBrief} from './reality-final-loop-executive-brief-v1.js';
 import {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGuidance} from './reality-final-loop-owner-time-bridge-v1.js';
 import {projectRealityEmployeeTimeInquiryContext} from './reality-employee-time-inquiry-context-v1.js';
+import {verifyClaimedMaintenanceCaseCi} from './reality-signed-maintenance-case-ci-live-verifier-v1.js';
 export const UNIVERSE_INTERFACE_VERSION='reality-universe-interface-v1';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const fail=x=>{throw Error('UNIVERSE_INTERFACE_'+x)};
@@ -357,6 +358,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
+ verifyClaimedMaintenanceCaseCi,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.
