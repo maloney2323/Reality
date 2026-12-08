@@ -1553,7 +1553,7 @@ BEGIN
  INSERT INTO reality_internal.governed_worker_release_approvals_v1
  (request_id,owner_id,shift_id,state,claim_id,scheduled_alias,release_sha,release_ref,prepared_at,runtime_scope,activation_dispatch)
  VALUES(prior,o,s,'CLAIMED_ONCE',gen_random_uuid(),alias_name,repeat('a',40),'fix/fixture',now()-interval '3 hours',
-  sc-'builder_failure_triage_v1',jsonb_build_object('saved_builder_triage_preparation',marker,'saved_builder_triage_preparation_history',hist));
+  sc-'builder_failure_triage_v1'-'builder_failure_incident_id'-'builder_failure_receipt_sha256',jsonb_build_object('saved_builder_triage_preparation',marker,'saved_builder_triage_preparation_history',hist));
  verdict:=jsonb_build_object('verdict','ABORTED_BEFORE_SWITCH','request_id',expired,'original_work_id',orig,'historical_switch_effect','NOT_REACHED','replay_authorized',false);
  verdict:=verdict||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(verdict::text,'UTF8')),'hex'));
  d:=jsonb_build_object('schema','reality-recovery-qualification-demand-v1','status','PENDING_FRESH_QUALIFICATION',
