@@ -1,3 +1,4 @@
+import {stageClaimedChildSourcePlan} from './reality-final-loop-pr-source-handoff-v1.js';
 // Thin Universe logical contract. Existing sources, scope fences and
 // independent verification remain authoritative. No new storage or dispatcher.
 import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry,projectUniverseClaimSnapshot}
@@ -469,7 +470,7 @@ async function runClaimedOriginalDeliveryWake({runId,leaseId,env=process.env,...
 }
 
 export const Universe=freeze({
- readOwnerCustomerMission,projectScopedOwnerMission,
+ readOwnerCustomerMission,projectScopedOwnerMission,stageClaimedChildSourcePlan,
  // The gateway receives Reality's foundation-owned capability description;
  // this does not prove runtime readiness or grant operational authority.
  modelCapabilityContext:buildRealityCapabilityOperatingContext,

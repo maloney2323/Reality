@@ -548,6 +548,7 @@ export default async function handler(req,res){
   };
 
   const deliveryCapability=process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
+  const childSourceStagingLane=deliveryCapability==='STAGE_EXACT_SIGNED_CHILD_SOURCE';
   const exactDeliveryLane=['INSTALL_EXACT_OWNER_APPROVED_ORIGINAL','VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'].includes(deliveryCapability);
   const readSignedWorkerReleaseWitness=async(unifiedGraph)=>{
   const signedWorkerReleaseOperatingLane=inspectFinalLoopSignedWorkerOperatingLane({
@@ -555,6 +556,7 @@ export default async function handler(req,res){
   });
   const registeredRecoveryActionKeys=Object.freeze([
    'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+   ...(childSourceStagingLane&&canonicalWakeClaim?.exact_child_source_staging_scope?[deliveryCapability]:[]),
    ...(exactDeliveryLane&&canonicalWakeClaim?.exact_original_delivery_scope?[deliveryCapability]:[]),
    ...(canonicalWakeClaim?.exact_recovery_scope&&process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'?['PREPARE_EXACT_SAME_ORIGINAL_RECOVERY']:[]),
    ...(canonicalEventRuntime&&process.env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED==='true'&&
@@ -633,16 +635,17 @@ export default async function handler(req,res){
    return {signedWorkerReleaseOperatingLane,registeredRecoveryActionKeys,signedWorkerCapabilityDelivery,signedWorkerDurableReleaseWake};
   };
 
-  if(exactDeliveryLane||canonicalWakeClaim?.exact_original_delivery_scope||
+  if(childSourceStagingLane||canonicalWakeClaim?.exact_child_source_staging_scope||
+     exactDeliveryLane||canonicalWakeClaim?.exact_original_delivery_scope||
      deliveryCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'||canonicalWakeClaim?.exact_recovery_scope){
-   workerStage=exactDeliveryLane?'EXACT_SIGNED_ORIGINAL_DELIVERY':'EXACT_SAME_ORIGINAL_RECOVERY';
+   workerStage=childSourceStagingLane?'EXACT_SIGNED_CHILD_SOURCE_STAGING':exactDeliveryLane?'EXACT_SIGNED_ORIGINAL_DELIVERY':'EXACT_SAME_ORIGINAL_RECOVERY';
    const continuity=await requireFreshFinalLoopContinuity();
    const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
    const witness=await readSignedWorkerReleaseWitness(graph);
    const exact={db,claim:canonicalWakeClaim,delivery:governedWakeScope,release:witness.signedWorkerDurableReleaseWake,
     guard:continuity.shared_continuity_guard,runId:actualWorkerRunId,leaseId:governedWakeClaimId};
-   const draft=exactDeliveryLane?await Universe.runClaimedOriginalDeliveryWake(exact):await Universe.runClaimedRecoveryWake(exact);
-   if(exactDeliveryLane?!Universe.isVerifiedOriginalDeliveryWakeResult(draft):
+   const draft=childSourceStagingLane?await Universe.stageClaimedChildSourcePlan({...exact,graph}):exactDeliveryLane?await Universe.runClaimedOriginalDeliveryWake(exact):await Universe.runClaimedRecoveryWake(exact);
+   if(childSourceStagingLane?draft.status!=='EXACT_SIGNED_CHILD_SOURCE_PLAN_STAGED_AND_REOBSERVED':exactDeliveryLane?!Universe.isVerifiedOriginalDeliveryWakeResult(draft):
      draft.status!=='SAME_ORIGINAL_RECOVERY_PATCH_RECORDED')throw Error('EXACT_SIGNED_WORKER_RESULT_NOT_VERIFIED');
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:draft.status});

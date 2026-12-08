@@ -2,6 +2,7 @@ import {reobserveQualifiedLargePrManifest} from './reality-pr-large-source-quali
 // Canonical signed-worker -> native-scope -> evidence-only DB -> Continuity
 // handoff for large PRs. This NEVER dispatches a child or overrides the
 // existing <=8-file native admission gate; no parallel engine or worker.
+import {inspectCurrentRileyPrReviewSourceReadiness} from './reality-riley-authorized-pr-review-job-v1.js';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
 import {classifySignedFinalLoopStagedPlanActions} from './reality-final-loop-staged-plan-action-router-v1.js';
 import {requestFinalLoopChildApprovalFromAcceptedOriginal} from './reality-final-loop-child-approval-request-v1.js';
@@ -297,6 +298,55 @@ export async function connectFinalLoopPrSourcePlanToSignedShift({
  });
 }
 
+
+// A canonical wake selects exactly one signed source before any provider
+// read. Reuse the source inspector and proposal stager, not the retired
+// shift-wide worker or the downstream source-admission capability.
+export async function stageClaimedChildSourcePlan({db,graph,claim,delivery,release,guard,runId,leaseId,
+ env=process.env,call=shiftRpc,fetchImpl=fetch,inspect=inspectCurrentRileyPrReviewSourceReadiness}={}){
+ const action='STAGE_EXACT_SIGNED_CHILD_SOURCE';
+ const held=()=>result('EXACT_SIGNED_CHILD_SOURCE_STAGING_UNVERIFIED',{source_plan_staged:false});
+ const q=claim?.exact_child_source_staging_scope;
+ if(!q||env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==action||
+  claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.execution_authorized!==false||claim.production_changed!==false||
+  delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||q.event_id!==delivery.event_id||
+  q.event_id!==claim.event_id||q.worker_run_id!==runId||claim.worker_run_id!==runId||q.lease_id!==leaseId||
+  [q.event_id,runId,leaseId,q.continuity_root_id,q.owner_id,q.shift_id].some(x=>!UUID.test(x||''))||
+  q.owner_id!==delivery.owner_id||q.shift_id!==delivery.shift_id||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==runId||
+  release.shift_id!==q.shift_id||release.release_sha!==delivery.release_sha||release.release_activated!==false||
+  guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||guard.execution_authorized!==false||
+  guard.owner_id!==q.owner_id||guard.shift_id!==q.shift_id||guard.continuity_root_id!==q.continuity_root_id||
+  guard.continuity_head_sha256!==q.continuity_head_sha256||guard.revision!==q.continuity_revision||
+  graph?.owner_id!==q.owner_id||graph.shift_id!==q.shift_id||graph.plan_fingerprint!==delivery.plan_fingerprint||
+  graph.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||graph.installation_authorized!==false||graph.production_changed!==false||
+  !WORK.test(q.original_work_id||'')||!HASH.test(q.source_proof_sha256||'')||!Array.isArray(graph.jobs))return held();
+ const jobs=graph.jobs.filter(j=>j.original_work_id===q.original_work_id&&j.source_ref===q.source_ref&&
+  j.source_proof_sha256===q.source_proof_sha256&&j.independent_source_proof_verified===true&&
+  j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&['BLOCKED','CLAIMED'].includes(j.phase));
+ if(jobs.length!==1)return held();
+ const exactGraph={...graph,jobs};
+ const inspection=await inspect({graph:exactGraph,env,fetchImpl});
+ const stage=await connectFinalLoopPrSourcePlanToSignedShift({db,graph:exactGraph,inspection,workerRunId:runId,env,fetchImpl,
+  call:async(db,rpc,args,opts)=>rpc==='reality_stage_final_loop_pr_source_plan_v1'?
+   call(db,'reality_stage_exact_signed_child_source_plan_v1',{
+    p_event_id:q.event_id,p_worker_run_id:runId,p_lease_id:leaseId,p_plan:args.p_plan
+   },opts):call(db,rpc,args,opts)});
+ const receipt=stage.staging_receipts?.[0];
+ if(stage.status!=='FINAL_LOOP_PROPOSED_SOURCE_PLANS_DURABLY_STAGED_NOT_EXECUTABLE'||
+  stage.staging_receipts?.length!==1||receipt.source_plan_staged!==true||receipt.source_ref!==q.source_ref||
+  !UUID.test(receipt.plan_id||'')||!HASH.test(receipt.source_manifest_sha256||''))return held();
+ const observed=await call(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:q.shift_id},{fetchImpl,timeoutMs:6000});
+ if(observed?.status!=='FINAL_LOOP_PROPOSED_SOURCE_PLANS_NOT_EXECUTABLE'||observed.owner_id!==q.owner_id||observed.shift_id!==q.shift_id||
+  observed.plan_fingerprint!==graph.plan_fingerprint||observed.read_only!==true||observed.execution_authorized!==false||
+  observed.original_job_completed!==false||!Array.isArray(observed.plans)||
+  observed.plans.filter(r=>r.plan_id===receipt.plan_id&&r.source_ref===q.source_ref&&r.parent_original_work_id===q.original_work_id&&
+   r.source_proof_sha256===q.source_proof_sha256&&r.source_manifest_sha256===receipt.source_manifest_sha256).length!==1)return held();
+ return result('EXACT_SIGNED_CHILD_SOURCE_PLAN_STAGED_AND_REOBSERVED',{source_plan_staged:true,plan_id:receipt.plan_id,
+  source_ref:q.source_ref,original_work_id:q.original_work_id,source_manifest_sha256:receipt.source_manifest_sha256,
+  execution_authorized:false});
+}
 
 // The registered admission adapter is deliberately unusable without a fresh
 // source-bound trigger, an independently claimed event and actual signed

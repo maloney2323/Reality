@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {connectFinalLoopPrSourcePlanToSignedShift as connect}
+import {connectFinalLoopPrSourcePlanToSignedShift as connect,stageClaimedChildSourcePlan}
  from '../src/reality-final-loop-pr-source-handoff-v1.js';
 
 const owner='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
@@ -264,17 +264,67 @@ test('database receipt cannot self-certify an admitted child',async()=>{
  assert.equal(r.child_original_admitted,false);
  assert.equal(r.original_job_completed,false);
 });
-test('existing signed worker publishes the child source handoff separately from original review',()=>{
- const code=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
-  import.meta.url),'utf8');
- assert.match(code,/connectFinalLoopPrSourcePlanToSignedShift/);
- assert.match(code,/final_loop_pr_source_plan_handoff:finalLoopPrSourcePlanHandoff/);
- assert.match(code,/runAuthorizedRileyPrReview/);
- assert.match(code,/shouldFenceRileyPrClaimForObservedIncompatibility/);
- const boundary=readFileSync(new URL(
-  '../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
- assert.match(boundary,/stage_final_loop_pr_source_plan_v1/);
- assert.match(boundary,/read_final_loop_pr_source_plans_v1/);
+test('existing signed worker publishes the child source handoff separately from original review',async()=>{
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ assert.match(worker,/Universe[.]stageClaimedChildSourcePlan/);
+ assert.match(worker,/exact_child_source_staging_scope/);
+ const event='dddddddd-dddd-4ddd-addd-dddddddddddd',lease='eeeeeeee-eeee-4eee-aeee-eeeeeeeeeeee';
+ const root='ffffffff-ffff-4fff-afff-ffffffffffff',head=hash('d'),releaseSha='b'.repeat(40);
+ const key='STAGE_EXACT_SIGNED_CHILD_SOURCE',job=graph.jobs[0],planId='11111111-1111-4111-a111-111111111111';
+ const db={project:'reality-test-db',url:'https://example.invalid',strictSecrets:true,secretKey:'isolated-test-value'};
+ const options={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:key,VERCEL_GIT_COMMIT_SHA:releaseSha,
+  REALITY_FINAL_LOOP_PR_SOURCE_PLAN_STAGING_ENABLED:'true',REALITY_FINAL_LOOP_SHARED_BENCHMARK_STAGING_ENABLED:'true',
+  REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:db.project,
+  REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID:owner,REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID:shift};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',execution_authorized:false,
+  owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:head,revision:7};
+ const scope={event_id:event,worker_run_id:run,lease_id:lease,owner_id:owner,shift_id:shift,
+  original_work_id:job.original_work_id,source_ref:job.source_ref,source_proof_sha256:job.source_proof_sha256,
+  continuity_root_id:root,continuity_head_sha256:head,continuity_revision:7};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',worker_run_id:run,event_id:event,
+  execution_authorized:false,production_changed:false,exact_child_source_staging_scope:scope};
+ const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,
+  release_sha:releaseSha,release_activated:false};
+ const delivery={owner_id:owner,shift_id:shift,plan_fingerprint:graph.plan_fingerprint,event_id:event,kind:'RESUME',release_sha:releaseSha};
+ const calls=[];
+ let inspectCount=0;
+ const fetchImpl=async(url,opts)=>{
+  const rpc=url.split('/').at(-1),args=JSON.parse(opts.body);
+  calls.push(rpc);
+  let value;
+  if(rpc==='reality_stage_exact_signed_child_source_plan_v1'){
+   assert.equal(args.p_event_id,event);
+   assert.equal(args.p_worker_run_id,run);
+   assert.equal(args.p_lease_id,lease);
+   assert.equal(args.p_plan.source_ref,job.source_ref);
+   value={status:'FINAL_LOOP_SOURCE_PLAN_STAGED_PENDING_GOVERNED_ADMISSION',plan_id:planId,
+    owner_id:owner,shift_id:shift,source_ref:job.source_ref,parent_original_work_id:job.original_work_id,
+    source_manifest_sha256:hash('e'),source_plan_staged:true,child_original_admitted:false,original_job_completed:false,production_changed:false};
+  }else if(rpc==='reality_read_final_loop_pr_source_plans_v1'){
+   value={status:'FINAL_LOOP_PROPOSED_SOURCE_PLANS_NOT_EXECUTABLE',owner_id:owner,shift_id:shift,
+    plan_fingerprint:graph.plan_fingerprint,read_only:true,execution_authorized:false,original_job_completed:false,
+    plans:[{plan_id:planId,source_ref:job.source_ref,parent_original_work_id:job.original_work_id,
+     source_proof_sha256:job.source_proof_sha256,source_manifest_sha256:hash('e')}]};
+  }else if(rpc==='reality_read_final_loop_child_recovery_v1'){value={};}
+  else assert.fail('unexpected RPC '+rpc);
+  return Response.json(value);
+ };
+ const invoke=extra=>stageClaimedChildSourcePlan({db,graph,claim,delivery,release,guard,runId:run,leaseId:lease,
+  env:options,fetchImpl,inspect:async({graph:chosen})=>{
+   inspectCount++;assert.deepEqual(chosen.jobs,[job]);return {...inspection,source_diagnostics:[inspection.source_diagnostics[0]]};
+  },...extra});
+ assert.equal((await invoke({guard:{...guard,revision:8}})).source_plan_staged,false);
+ assert.equal((await invoke({claim:{...claim,exact_child_source_staging_scope:{...scope,source_ref:graph.jobs[1].source_ref}}})).source_plan_staged,false);
+ assert.equal((await invoke({leaseId:event})).source_plan_staged,false);
+ assert.deepEqual(calls,[]);assert.equal(inspectCount,0);
+ const outcome=await invoke({});
+ assert.equal(outcome.status,'EXACT_SIGNED_CHILD_SOURCE_PLAN_STAGED_AND_REOBSERVED');
+ assert.equal(outcome.source_plan_staged,true);
+ assert.equal(outcome.child_original_admitted,false);
+ assert.equal(outcome.execution_authorized,false);
+ assert.equal(inspectCount,1);
+ assert.deepEqual(calls,['reality_stage_exact_signed_child_source_plan_v1','reality_read_final_loop_child_recovery_v1','reality_read_final_loop_pr_source_plans_v1']);
 });
 
 test('controller refuses to persist a source plan with duplicated child-scope identity',async()=>{
