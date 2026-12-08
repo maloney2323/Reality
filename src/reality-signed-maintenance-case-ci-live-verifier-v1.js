@@ -104,3 +104,33 @@ export async function continueSignedMaintenanceCaseCiVerification({
   next_action:'EXACT_SOURCE_PATCH_INDEPENDENT_REPAIR_AND_INSTALL_REVIEW_REQUIRED'
  });
 }
+
+// Exact event handoff from the existing Continuity trigger. This does not
+// choose work and never invokes the broker without a matching one-use claim.
+export async function verifyClaimedMaintenanceCaseCi({
+ db,env=process.env,delivery,claim,wake,workerRunId,trigger,fetchImpl=fetch
+}={}){
+ const event=trigger?.resume_event;
+ if(env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+    delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+    !UUID.test(delivery.event_id||'')||!UUID.test(workerRunId||'')||
+    claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||
+    claim.event_id!==delivery.event_id||claim.worker_run_id!==workerRunId||
+    claim.shift_id!==delivery.shift_id||claim.execution_authorized!==false||
+    claim.original_job_completed!==false||claim.production_changed!==false||
+    claim.parent_continuation_stage!=null||claim.ledger_return_only!==false||
+    claim.investigation_only!==false||claim.independent_review_only!==false||
+    claim.terminal_technical_evidence_only!==false||
+    wake?.status!=='SHIFT_WORKER_PULSE_DURABLY_RECORDED'||
+    wake.shift_id!==claim.shift_id||wake.installation_authorized!==false||
+    trigger?.status!=='FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY'||
+    trigger.next_action!=='VERIFY_DISTINCT_CASE_SPECIFIC_FROZEN_CI_REUSE_PRIOR_DIAGNOSTIC'||
+    trigger.owner_id!==delivery.owner_id||trigger.shift_id!==claim.shift_id||
+    trigger.event_id!==claim.event_id||trigger.dispatch_permitted!==true||
+    trigger.execution_authorized_by_trigger!==false||
+    event?.event_id!==claim.event_id||event.source_ref!==trigger.source_ref)
+  return safe('EXACT_SIGNED_CASE_CI_DISPATCH_SCOPE_UNVERIFIED');
+ return continueSignedMaintenanceCaseCiVerification({
+  db,env,shiftId:claim.shift_id,workerRunId,resumeEvent:event,fetchImpl
+ });
+}
