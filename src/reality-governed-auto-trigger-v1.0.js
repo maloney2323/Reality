@@ -572,7 +572,7 @@ export function resolveFinalLoopShiftStart(mode,plannedStart,nowMs=Date.now()){
 // Pre-admission differs from same-original RESUME. The exact source plan is
 // the causal identity until the existing admission transaction creates an
 // original. This is a proposal for the existing broker, not a wake claim.
-export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard}={}){
+export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard,sourceAdmissionClaim=null}={}){
  const key='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
  const safe=(status,fields={})=>Object.freeze({status,...fields,read_only:true,
   original_work_id:null,execution_authorized_by_trigger:false,
@@ -594,8 +594,20 @@ export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard}={}){
  if(new Set(staged.plans.map(p=>p?.plan_id)).size!==staged.plans.length||
   new Set(staged.plans.map(p=>p?.source_ref)).size!==staged.plans.length)
   return safe('FINAL_LOOP_ADMISSION_TRIGGER_AMBIGUOUS_SOURCE_PLAN');
+ const claim=sourceAdmissionClaim;
+ if(claim!==null&&(claim?.status!=='EXACT_SOURCE_ADMISSION_EVENT_CLAIMED'||
+  claim.capability_key!==key||claim.original_work_id!==null||
+  !signedShiftUUID.test(claim.event_id||'')||claim.source_plan_id!==claim.event_id||
+  claim.owner_id!==graph.owner_id||claim.shift_id!==graph.shift_id||claim.plan_fingerprint!==graph.plan_fingerprint||
+  claim.continuity_root_id!==guard.continuity_root_id||claim.continuity_head_sha256!==guard.continuity_head_sha256||
+  claim.continuity_revision!==guard.revision||claim.execution_authorized!==false||
+  claim.original_job_completed!==false||claim.production_changed!==false))
+  return safe('FINAL_LOOP_ADMISSION_TRIGGER_EXACT_CLAIM_MISMATCH');
  const candidates=[];
  for(const p of staged.plans){
+  // The canonical claim already names the event. Unrelated plans cannot
+  // substitute for it, and they do not need to qualify on this wake.
+  if(claim!==null&&p.plan_id!==claim.event_id)continue;
   if(p.parent_original_work_id!==null||p.parent_source_phase!=='NOT_ADMITTED')continue;
   const jobs=graph.jobs.filter(j=>j.source_ref===p.source_ref&&j.original_work_id===null&&
    j.phase==='NOT_ADMITTED'&&j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&
@@ -619,6 +631,9 @@ export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard}={}){
  }
  if(candidates.length!==1)return safe(candidates.length?'FINAL_LOOP_ADMISSION_TRIGGER_EXACT_SOURCE_SELECTION_REQUIRED':
   'FINAL_LOOP_ADMISSION_TRIGGER_NO_ELIGIBLE_UNADMITTED_SOURCE',{candidate_count:candidates.length});
+ if(claim!==null&&['source_ref','source_proof_sha256','source_head_sha',
+  'source_manifest_sha256','source_plan_digest_sha256'].some(k=>claim[k]!==candidates[0][k]))
+  return safe('FINAL_LOOP_ADMISSION_TRIGGER_EXACT_CLAIM_MISMATCH');
  const scope={...candidates[0],owner_id:graph.owner_id,shift_id:graph.shift_id,plan_fingerprint:graph.plan_fingerprint,
   continuity_root_id:guard.continuity_root_id,continuity_head_sha256:guard.continuity_head_sha256,
   continuity_revision:guard.revision,guard_observation_sha256:guard.observation_sha256};

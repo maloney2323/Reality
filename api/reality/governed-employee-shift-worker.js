@@ -636,7 +636,7 @@ export default async function handler(req,res){
    const continuity=await requireFreshFinalLoopContinuity();
    const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
    const staged=await shiftRpc(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:wakeReceipt.shift_id});
-   const proposal=routeQualifiedSourceAdmissionTrigger({graph,staged,guard:continuity.shared_continuity_guard});
+   const proposal=routeQualifiedSourceAdmissionTrigger({graph,staged,guard:continuity.shared_continuity_guard,sourceAdmissionClaim:claimedSourceAdmission});
    const witness=await readSignedWorkerReleaseWitness(graph);
    const admissionPlan=Universe.planOriginalAdmission({signedSourceAdmission:{
     trigger:proposal,delivery:governedWakeScope,wake:wakeReceipt,graph,

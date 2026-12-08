@@ -34,6 +34,33 @@ const claim={...proposal,status:'EXACT_SOURCE_ADMISSION_EVENT_CLAIMED',capabilit
 const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,release_claim_id:claimId,release_sha:'a'.repeat(40),original_job_completed:false,release_activated:false};
 const db={strictSecrets:true,project:'hvkfreoagbrphwghjajw'};
 const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED:'true',REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:key,REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:db.project,REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:db.project,VERCEL_GIT_COMMIT_SHA:release.release_sha};
+test('a signed source event keeps its exact lineage when another source is eligible',async()=>{
+ const other=id(77),otherSource='https://github.com/maloney2323/Reality/pull/998';
+ const g={...graph,jobs:[...graph.jobs,{...graph.jobs[0],source_ref:otherSource}]};
+ const s={...staged,plans:[{...staged.plans[0],plan_id:other,source_ref:otherSource},...staged.plans]};
+ const c={...guard,handoffs:[...guard.handoffs,{...guard.handoffs[0],source_ref:otherSource}]};
+ const delivery={kind:'SOURCE_ADMISSION',event_id:plan,owner_id:owner,shift_id:shift,
+  plan_fingerprint:graph.plan_fingerprint,release_sha:release.release_sha};
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ function qualify(sourceAdmissionClaim,readback=s){
+  const trigger=route({graph:g,staged:readback,guard:c,sourceAdmissionClaim});
+  return Universe.planOriginalAdmission({registeredActionKeys:[key],signedSourceAdmission:{
+   trigger,delivery,wake:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
+   graph:g,release,workerRunId:run,env,sourceAdmissionClaim}});
+ }
+ assert.equal(route({graph:g,staged:s,guard:c}).status,'FINAL_LOOP_ADMISSION_TRIGGER_EXACT_SOURCE_SELECTION_REQUIRED');
+ const decision=qualify(claim).decisions;
+ assert.equal(decision.length,1);assert.equal(decision[0].source_event_id,plan);
+ assert.equal(decision[0].execution_authorized,false);
+ for(const mismatch of [{event_id:other,source_plan_id:other},{source_ref:otherSource},
+  {continuity_root_id:id(80)},{continuity_head_sha256:hash('9')},{continuity_revision:2},
+  {owner_id:id(99)},{shift_id:id(98)},{source_proof_sha256:hash('0')},
+  {execution_authorized:true},{release_claim_id:id(88)}])
+  assert.deepEqual(qualify({...claim,...mismatch}).decisions,[]);
+ assert.deepEqual(qualify(claim,{...s,plans:[s.plans[0]]}).decisions,[]);
+ assert.deepEqual(qualify(claim,{...s,plans:[...s.plans,s.plans.at(-1)]}).decisions,[]);
+});
+
 const fresh={status:'FULL_MANIFEST_READ_EXACT_ORIGINAL_ADMISSION_PENDING',source_manifest_complete:true,source_manifest_sha256:proposal.source_manifest_sha256,live_head_sha:proposal.source_head_sha,source_ref:source,owner_id:owner,shift_id:shift,frozen_source_proof_sha256:proposal.source_proof_sha256,original_work_id:null,native_phase:'NOT_ADMITTED',read_only:true,model_invoked:false,github_write_performed:false,owner_approval_granted:false};
 test('registered admission adapter rejects unclaimed or stale events before provider/DB and calls existing atomic transaction once on exact claim',async()=>{
  let reads=0,writes=0;
