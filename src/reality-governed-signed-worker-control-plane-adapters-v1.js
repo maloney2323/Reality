@@ -464,7 +464,37 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     !h.unresolved_proof_gates.includes('OWNER_GOAL_ACCEPTANCE_EVENT_MISSING')&&
     !h.unresolved_proof_gates.includes('EXACT_ACCEPTANCE_APPROVAL_MISSING')):unfinished;
   const exact=diagnostic??(candidates.length===1?candidates[0]:null);
+  // Transport verified recovery evidence into the existing qualifier's direction
+  // without treating a saved decision as a preparation or activation grant.
+  let freshRecovery=null;
+  if(diagnostic?.builder_failure_triage_v1===true){
+   let seen;
+   try{seen=await serviceRpc('reality_read_fresh_recovery_release_direction_v1',{
+    p_owner_id:ownerId,p_shift_id:shiftId,p_original_work_id:diagnostic.original_work_id,p_source_ref:diagnostic.source_ref,
+    p_root:diagnostic.continuity_root_id,p_head:diagnostic.continuity_head_sha256,p_revision:diagnostic.continuity_revision
+   });}
+   catch(error){
+    // Rolling deployments may not yet have this read-only RPC.
+    const failure=releaseFailureReceipt(error);
+    if(failure?.operation!=='reality_read_fresh_recovery_release_direction_v1'||failure.http_status!==404)
+     freshRecovery=Object.freeze({status:'GOVERNED_RELEASE_FRESH_RECOVERY_DIRECTION_UNAVAILABLE',read_only:true,preparation_authorized:false});
+    lastFailure=null;
+   }
+   if(seen!=null){
+    const noExact=['NO_EXACT_FRESH_RECOVERY_DIRECTION','AMBIGUOUS_FRESH_RECOVERY_DIRECTION'].includes(seen.status);
+    if(seen.read_only!==true||seen.preparation_authorized!==false||seen.execution_authorized!==false||
+       seen.installation_authorized!==false||seen.replay_authorized!==false||
+       (!noExact&&(seen.owner_id!==ownerId||seen.shift_id!==shiftId||
+         seen.original_work_id!==diagnostic.original_work_id||seen.source_ref!==diagnostic.source_ref||
+         seen.continuity_root_id!==diagnostic.continuity_root_id||seen.continuity_head_sha256!==diagnostic.continuity_head_sha256||
+         seen.continuity_revision!==diagnostic.continuity_revision||!UUID.test(seen.request_id||'')||
+         !HASH.test(seen.qualification_demand_sha256||''))))
+     freshRecovery=Object.freeze({status:'GOVERNED_RELEASE_FRESH_RECOVERY_DIRECTION_UNVERIFIED',read_only:true,preparation_authorized:false});
+    else if(seen.status!=='NO_EXACT_FRESH_RECOVERY_DIRECTION')freshRecovery=Object.freeze({...seen});
+   }
+  }
   const current={original_work_id:admission?null:exact?.original_work_id??null,source_ref:admission?.source_ref??exact?.source_ref??null,
+   ...(freshRecovery?{fresh_recovery_direction:freshRecovery}:{}),
    ...(admission?{source_plan_id:admission.source_plan_id,source_head_sha:admission.source_head_sha,
     source_proof_sha256:admission.source_proof_sha256,source_manifest_sha256:admission.source_manifest_sha256,
     source_plan_digest_sha256:admission.source_plan_digest_sha256}:{}),

@@ -1308,6 +1308,7 @@ DO $timeout_fixture$
 DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); incident uuid:=gen_random_uuid();
  orig text:='work:'||repeat('e',32); source text:='https://github.com/fixture/reality/pull/777'; fp text:='sha256:'||repeat('f',64);
  body jsonb; ev jsonb; q jsonb; sent jsonb; accepted jsonb; marker jsonb; response text; recorded timestamptz:=clock_timestamp()-interval '4 minutes';
+ recovery_root uuid:=gen_random_uuid(); recovery_head text:='sha256:'||repeat('4',64); direction jsonb;
  old_id bigint:=98761; preview_id text:='dpl_observationfixture'; before_count int; obs jsonb; bad jsonb; verdict jsonb; halt jsonb; demand jsonb;
 BEGIN
  INSERT INTO reality_internal.governed_employee_shifts_v1(shift_id,owner_id,authorized_at,planned_start_at,planned_end_at) VALUES(s,o,recorded,recorded,'infinity');
@@ -1327,7 +1328,8 @@ BEGIN
   capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,proposal_fingerprint,activation_dispatch)
  VALUES(req,o,s,'PREPARED',clock_timestamp()+interval '10 minutes','REQUALIFY_EXISTING_CONTINUITY_SOURCE',
   jsonb_build_object('target_environment','CANONICAL_BENCHMARK_PREVIEW','runtime_database_project_ref','hvkfreoagbrphwghjajw',
-   'diagnostic_only',true,'production_changed',false,'original_work_id',orig,'source_ref',source,'target_deployment_id',preview_id),
+   'diagnostic_only',true,'production_changed',false,'original_work_id',orig,'source_ref',source,'target_deployment_id',preview_id,
+   'continuity_root_id',recovery_root,'continuity_head_sha256',recovery_head,'continuity_revision',1),
   repeat('b',40),'fix/fixture','reality-signed-worker-fixture.vercel.app',fp,
   jsonb_build_object('state','QUEUED','issued_at',extract(epoch FROM recorded)::bigint,'network_request_id',old_id,
    'authenticated_at',recorded,'request_id',req,'proposal_fingerprint',fp,'release_sha',repeat('b',40),
@@ -1445,6 +1447,16 @@ BEGIN
    IS DISTINCT FROM 'FOLLOW_EXISTING_SUCCESSOR_NO_DUPLICATE'
   OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
  THEN RAISE EXCEPTION 'DISTINCT_ACTIVE_SUCCESSOR_NOT_FOLLOWED';END IF;
+ direction:=public.reality_read_fresh_recovery_release_direction_v1(o,s,orig,source,recovery_root,recovery_head,1);
+ IF NOT coalesce(direction @> jsonb_build_object('status','RECONCILE_CONTRADICTORY_PRIOR_OUTCOME','owner_id',o,
+  'original_work_id',orig,'qualification_demand_sha256',demand->>'receipt_sha256','preparation_authorized',false),false)
+  OR public.reality_read_fresh_recovery_release_direction_v1(o,s,orig,source,recovery_root,recovery_head,2)->>'status'
+      IS DISTINCT FROM 'NO_EXACT_FRESH_RECOVERY_DIRECTION'
+  OR public.reality_read_fresh_recovery_release_direction_v1(gen_random_uuid(),s,orig,source,recovery_root,recovery_head,1)->>'status'
+      IS DISTINCT FROM 'NO_EXACT_FRESH_RECOVERY_DIRECTION'
+  OR NOT has_function_privilege('service_role','public.reality_read_fresh_recovery_release_direction_v1(uuid,uuid,text,text,uuid,text,bigint)','EXECUTE')
+  OR has_function_privilege('anon','public.reality_read_fresh_recovery_release_direction_v1(uuid,uuid,text,text,uuid,text,bigint)','EXECUTE')
+ THEN RAISE EXCEPTION 'CURRENT_EXACT_RECOVERY_DIRECTION_NOT_SCOPED';END IF;
  -- Inventory-transfer fixtures: an expired attempt is not by itself evidence of no posting.
  IF reality_internal.recovery_qualification_next_action_v1(true,'UNKNOWN')
       IS DISTINCT FROM 'RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY'

@@ -689,6 +689,38 @@ BEGIN
 END $fresh_preparation_gate$;
 REVOKE ALL ON FUNCTION reality_internal.read_fresh_recovery_preparation_gate_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 
+-- Expose only the exact recovery direction the release qualifier already reads
+-- for this owner, obligation and verified Continuity head. No authority output.
+CREATE OR REPLACE FUNCTION public.reality_read_fresh_recovery_release_direction_v1(
+ p_owner_id uuid,p_shift_id uuid,p_original_work_id text,p_source_ref text,
+ p_root uuid,p_head text,p_revision bigint)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fresh_recovery_direction$
+DECLARE n integer; v jsonb;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') OR p_owner_id IS NULL OR p_shift_id IS NULL
+  OR p_root IS NULL OR p_revision IS NULL OR p_revision<1 OR coalesce(p_head,'') !~ '^sha256:[a-f0-9]{64}$'
+  OR NULLIF(p_original_work_id,'') IS NULL OR NULLIF(p_source_ref,'') IS NULL
+ THEN RETURN NULL;END IF;
+ SELECT count(*)::integer,pg_catalog.jsonb_agg(x.gate)->0 INTO n,v
+ FROM (SELECT r.activation_dispatch->'fresh_recovery_preparation_gate' AS gate
+  FROM reality_internal.governed_worker_release_approvals_v1 r
+  WHERE r.owner_id=p_owner_id AND r.shift_id=p_shift_id
+   AND r.runtime_scope @> pg_catalog.jsonb_build_object('original_work_id',p_original_work_id,'source_ref',p_source_ref,
+    'continuity_root_id',p_root,'continuity_head_sha256',p_head,'continuity_revision',p_revision)
+   AND r.activation_dispatch#>>'{fresh_recovery_preparation_gate,request_id}'=r.request_id::text
+   AND r.activation_dispatch#>>'{fresh_recovery_preparation_gate,qualification_demand_sha256}'=
+    r.activation_dispatch#>>'{fresh_recovery_qualification_demand,receipt_sha256}'
+  ORDER BY r.prepared_at DESC,r.request_id LIMIT 2)x;
+ IF n<>1 THEN RETURN pg_catalog.jsonb_build_object('status',CASE WHEN n=0 THEN 'NO_EXACT_FRESH_RECOVERY_DIRECTION'
+   ELSE 'AMBIGUOUS_FRESH_RECOVERY_DIRECTION' END,'read_only',true,'preparation_authorized',false,
+   'execution_authorized',false,'installation_authorized',false,'replay_authorized',false);END IF;
+ RETURN v||pg_catalog.jsonb_build_object('owner_id',p_owner_id,'shift_id',p_shift_id,
+  'original_work_id',p_original_work_id,'source_ref',p_source_ref,'continuity_root_id',p_root,
+  'continuity_head_sha256',p_head,'continuity_revision',p_revision);
+END $fresh_recovery_direction$;
+REVOKE ALL ON FUNCTION public.reality_read_fresh_recovery_release_direction_v1(uuid,uuid,text,text,uuid,text,bigint) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_fresh_recovery_release_direction_v1(uuid,uuid,text,text,uuid,text,bigint) TO service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1()
 RETURNS integer LANGUAGE plpgsql SET search_path='' AS $recover_notify$
 DECLARE a record; h record; pin jsonb; marker jsonb; body jsonb; observation jsonb; history jsonb; prior_target text; pre_effect boolean; tok text; bypass text; issued bigint; signature text; req bigint; n integer:=0; triage_shift uuid; triage_event uuid;
