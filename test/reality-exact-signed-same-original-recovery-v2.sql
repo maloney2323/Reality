@@ -6,6 +6,9 @@ DO $roles$BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated;END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role;END IF;
 END$roles$;
+-- This disposable PostgreSQL container is not provisioned by Supabase.
+-- Match the server-only built-in role; never grant this to user-facing roles.
+ALTER ROLE service_role BYPASSRLS;
 CREATE TABLE reality_internal.riley_unattended_repair_originals_v1(
  original_work_id text PRIMARY KEY,owner_id uuid,shift_id uuid,issue_url text,shift_source_proof_sha256 text,
  phase text,exact_approval_receipt_ref text,original_settlement_receipt_ref text,production_changed boolean);
@@ -41,6 +44,11 @@ CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid) 
  AS $$SELECT current_setting('reality.fixture_recovery_guard')::jsonb$$;
 \ir ../supabase/migrations/20261114_same_original_evidence_backed_recovery_attempts_v2.sql
 \ir ../sql/reality-exact-signed-same-original-recovery-v2.sql
+DO $permissions$BEGIN
+ IF has_function_privilege('anon','public.reality_claim_exact_same_original_recovery_v2(uuid,uuid,uuid)','EXECUTE')
+  OR has_function_privilege('authenticated','public.reality_claim_exact_same_original_recovery_v2(uuid,uuid,uuid)','EXECUTE')
+ THEN RAISE EXCEPTION 'CLIENT_ROLE_CAN_CLAIM_RECOVERY';END IF;
+END $permissions$;
 SET LOCAL ROLE service_role;
 DO $case$
 DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); e uuid:=gen_random_uuid(); r uuid:=gen_random_uuid();
