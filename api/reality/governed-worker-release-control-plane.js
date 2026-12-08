@@ -205,6 +205,21 @@ export function buildPresentWorkerObservation({transport,packet,alias,observedAt
  };
  return Object.freeze(evidence);
 }
+// This transport prepares only the exact independently qualified successor.
+export function matchesExactSuccessorGapPreparation(transport,scope){
+ return transport?.preparation_kind==='EXACT_SIGNED_SUCCESSOR_GAP_PREPARATION'&&
+  transport.preparation_only===true&&transport.execution_authorized===false&&transport.production_changed===false&&
+  HASH.test(transport.successor_gap_receipt_sha256||'')&&UUID.test(transport.diagnostic_incident_id||'')&&
+  HASH.test(transport.diagnostic_evidence_sha256||'')&&UUID.test(transport.continuity_root_id||'')&&
+  HASH.test(transport.continuity_head_sha256||'')&&HASH.test(transport.qualifier_receipt_sha256||'')&&
+  Number.isSafeInteger(transport.continuity_revision)&&transport.continuity_revision>0&&
+  scope?.diagnostic_only===true&&scope.diagnostic_review_continuation_v1===true&&
+  scope.diagnostic_test_preparation_v1!==true&&scope.builder_failure_triage_v1!==true&&
+  scope.child_execution_enabled===false&&scope.parent_delivery_enabled===false&&scope.production_changed===false&&
+  ['owner_id','shift_id','original_work_id','source_ref','diagnostic_incident_id','diagnostic_evidence_sha256',
+   'continuity_root_id','continuity_head_sha256','continuity_revision','qualifier_receipt_sha256']
+   .every(key=>scope[key]===transport[key]);
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private,no-store');
  res.setHeader('X-Content-Type-Options','nosniff');
@@ -380,6 +395,8 @@ export default async function handler(req,res){
        scope.builder_failure_receipt_sha256!==transportAuth.builder_failure_receipt_sha256||
        !HASH.test(scope.builder_failure_triage_proof_sha256||'')):
        scope.builder_failure_triage_v1===true||scope.diagnostic_review_continuation_v1!==true)||
+      (transportAuth.preparation_kind==='EXACT_SIGNED_SUCCESSOR_GAP_PREPARATION'&&
+       !matchesExactSuccessorGapPreparation(transportAuth,scope))||
       (scope.diagnostic_review_receipt_sha256??null)!==(transportAuth.diagnostic_review_receipt_sha256??null)||
       (scope.diagnostic_test_preparation_v1===true)!==Boolean(transportAuth.diagnostic_review_receipt_sha256)||
       (['INTERRUPTED_DIAGNOSTIC_SUCCESSOR','FAILED_DIAGNOSTIC_INVESTIGATION_RETRY','SIGNED_BUILDER_FAILURE_TRIAGE'].includes(transportAuth.preparation_kind)&&
