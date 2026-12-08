@@ -1308,9 +1308,9 @@ DO $timeout_fixture$
 DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); incident uuid:=gen_random_uuid();
  orig text:='work:'||repeat('e',32); source text:='https://github.com/fixture/reality/pull/777'; fp text:='sha256:'||repeat('f',64);
  body jsonb; ev jsonb; q jsonb; sent jsonb; accepted jsonb; marker jsonb; response text; recorded timestamptz:=clock_timestamp()-interval '4 minutes';
- old_id bigint:=98761; preview_id text:='dpl_observationfixture'; before_count int; obs jsonb; bad jsonb; verdict jsonb; halt jsonb;
+ old_id bigint:=98761; preview_id text:='dpl_observationfixture'; before_count int; obs jsonb; bad jsonb; verdict jsonb; halt jsonb; demand jsonb;
 BEGIN
- INSERT INTO reality_internal.governed_employee_shifts_v1(shift_id,owner_id,authorized_at) VALUES(s,o,recorded);
+ INSERT INTO reality_internal.governed_employee_shifts_v1(shift_id,owner_id,authorized_at,planned_start_at,planned_end_at) VALUES(s,o,recorded,recorded,'infinity');
  body:='{"status":"GOVERNED_RELEASE_CONTROL_INDEPENDENT_READ_OR_CLAIM_FAILED","provider_failure":{"provider":"SUPABASE","operation":"reality_prepare_governed_signed_worker_release_v1","classification":"TIMEOUT","automatic_replay_permitted":false,"effect_reconciliation_required":true},"owner_approval_granted_by_controller":false,"production_changed":false,"new_shift_started":false,"original_job_completed":false}';
  response:=body::text;
  ev:=jsonb_build_object('request_id',req,'proposal_fingerprint',fp,'original_work_id',orig,'source_ref',source,'observed_at',recorded,
@@ -1409,6 +1409,32 @@ BEGIN
    OR reality_internal.verify_benchmark_pre_switch_timeout_v1()<>0
    OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
  THEN RAISE EXCEPTION 'PRE_SWITCH_TIMEOUT_REPLAYED_OR_LOST_HISTORY';END IF;
+ -- A copied receipt does not become qualification evidence for a different obligation.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=
+  runtime_scope||jsonb_build_object('original_work_id','work:other') WHERE request_id=req;
+ IF reality_internal.intake_verified_recovery_qualification_v1(s)<>0 THEN RAISE EXCEPTION 'CROSS_OBLIGATION_DEMAND';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=
+  runtime_scope||jsonb_build_object('original_work_id',orig) WHERE request_id=req;
+ -- The ordinary wake path consumes the proof exactly once and sends nothing.
+ PERFORM reality_internal.notify_qualified_benchmark_recovery_v1();
+ SELECT activation_dispatch->'fresh_recovery_qualification_demand' INTO demand
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=req AND claim_id IS NULL AND state='PREPARED'
+  AND activation_dispatch->'pre_switch_timeout_verdict'=halt;
+ IF NOT coalesce(demand @> jsonb_build_object('status','PENDING_FRESH_QUALIFICATION','original_work_id',orig,
+  'basis_receipt_sha256',halt->>'receipt_sha256','current_authority_check_required',true,
+  'existing_obligation_budget_required',true,'successor_authorized',false,'execution_authorized',false,
+  'replay_authorized',false,'material_unknown_effect_reconciliation_required',true),false)
+  OR reality_internal.intake_verified_recovery_qualification_v1(s)<>0
+  OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
+ THEN RAISE EXCEPTION 'DEMAND_NOT_DURABLE_OR_ADVANCED_UNDER_OLD_AUTHORITY';END IF;
+ -- Inventory-transfer fixtures: an expired attempt is not by itself evidence of no posting.
+ IF reality_internal.recovery_qualification_next_action_v1(true,'UNKNOWN')
+      IS DISTINCT FROM 'RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY'
+  OR reality_internal.recovery_qualification_next_action_v1(false,'NOT_REACHED')
+      IS DISTINCT FROM 'RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY'
+  OR reality_internal.recovery_qualification_next_action_v1(true,'NOT_REACHED')
+      IS DISTINCT FROM 'REQUALIFY_DISTINCT_PREPARATION_ON_EXISTING_OBLIGATION'
+ THEN RAISE EXCEPTION 'INVENTORY_POSTING_BOUNDARY_ROUTED_INCORRECTLY';END IF;
 END $timeout_fixture$;
 ROLLBACK;
 `;

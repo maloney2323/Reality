@@ -556,6 +556,76 @@ BEGIN
 END $pre_switch$;
 REVOKE ALL ON FUNCTION reality_internal.verify_benchmark_pre_switch_timeout_v1() FROM PUBLIC,anon,authenticated,service_role;
 
+-- Shared recovery policy. The trusted connector adapter must first bind its
+-- evidence to the exact obligation and attempt. This decision grants no action.
+CREATE OR REPLACE FUNCTION reality_internal.recovery_qualification_next_action_v1(
+ p_prior_fenced boolean,p_effect_boundary text)
+RETURNS text LANGUAGE sql IMMUTABLE SET search_path='' AS $recovery_disposition$
+ SELECT CASE WHEN p_prior_fenced IS TRUE AND p_effect_boundary='NOT_REACHED'
+  THEN 'REQUALIFY_DISTINCT_PREPARATION_ON_EXISTING_OBLIGATION'
+  ELSE 'RECONCILE_EXACT_EFFECT_WITHOUT_REPLAY' END
+$recovery_disposition$;
+REVOKE ALL ON FUNCTION reality_internal.recovery_qualification_next_action_v1(boolean,text) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Benchmark adapter into the existing recovery qualifier. Record one demand,
+-- not a successor packet. The normal qualifier must still independently check
+-- the current target, authority, budget and any material preparation effects.
+CREATE OR REPLACE FUNCTION reality_internal.intake_verified_recovery_qualification_v1(p_shift_id uuid DEFAULT NULL)
+RETURNS integer LANGUAGE plpgsql SET search_path='' AS $recovery_intake$
+DECLARE a record; d jsonb; n integer:=0;
+BEGIN
+ IF current_user<>'postgres' THEN RETURN 0;END IF;
+ FOR a IN SELECT r.*,v.receipt
+  FROM reality_internal.governed_worker_release_approvals_v1 r
+  JOIN reality_internal.governed_employee_shifts_v1 s ON s.owner_id=r.owner_id AND s.shift_id=r.shift_id
+  CROSS JOIN LATERAL (SELECT r.activation_dispatch->'pre_switch_timeout_verdict' AS receipt) v
+  WHERE (p_shift_id IS NULL OR r.shift_id=p_shift_id)
+   AND s.closed_at IS NULL AND s.authorized_at IS NOT NULL
+   AND s.planned_start_at<=clock_timestamp() AND s.planned_end_at>clock_timestamp()
+   AND r.state IN ('PREPARED','EXPIRED_UNAPPROVED') AND r.expires_at<=clock_timestamp()
+   AND r.claim_id IS NULL AND r.claimed_at IS NULL AND r.approval_receipt_sha256 IS NULL
+   AND r.provider_alias_observed_at IS NULL AND r.provider_alias_observed_deployment_id IS NULL
+   AND NULLIF(r.runtime_scope->>'original_work_id','') IS NOT NULL
+   AND NULLIF(r.runtime_scope->>'source_ref','') IS NOT NULL
+   AND NOT (r.activation_dispatch ? 'fresh_recovery_qualification_demand')
+   AND v.receipt @> pg_catalog.jsonb_build_object(
+    'schema','reality-benchmark-pre-switch-timeout-verdict-v1','verdict','ABORTED_BEFORE_SWITCH',
+    'request_id',r.request_id,'owner_id',r.owner_id,'shift_id',r.shift_id,
+    'original_work_id',r.runtime_scope->>'original_work_id','source_ref',r.runtime_scope->>'source_ref',
+    'proposal_fingerprint',r.proposal_fingerprint,'release_sha',r.release_sha,'attempt_expired_at',r.expires_at,
+    'old_attempt_actionability','EXPIRED_AND_UNCLAIMED','historical_switch_effect','NOT_REACHED',
+    'preparation_storage_effect_known',false,'replay_authorized',false,'successor_authorized',false,
+    'execution_authorized',false,'installation_authorized',false,'production_changed',false)
+   AND v.receipt->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(
+    pg_catalog.convert_to((v.receipt-'receipt_sha256')::text,'UTF8')),'hex')
+   AND v.receipt->>'failure_evidence_sha256'=r.activation_dispatch#>>'{return_observation,evidence_sha256}'
+   AND v.receipt->>'prior_unknown_receipt_sha256'=r.activation_dispatch#>>'{timeout_effect_verifier_receipt,receipt_sha256}'
+   AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+    WHERE w.owner_id=r.owner_id AND w.shift_id=r.shift_id AND w.running_release_sha=r.release_sha
+     AND w.recorded_at>=r.prepared_at)
+  ORDER BY r.expires_at,r.request_id LIMIT 20 FOR UPDATE OF r SKIP LOCKED
+ LOOP
+  d:=pg_catalog.jsonb_build_object('schema','reality-recovery-qualification-demand-v1',
+   'status','PENDING_FRESH_QUALIFICATION','owner_id',a.owner_id,'shift_id',a.shift_id,
+   'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+   'prior_request_id',a.request_id,'basis_receipt_sha256',a.receipt->>'receipt_sha256',
+   'next_governed_action',reality_internal.recovery_qualification_next_action_v1(true,a.receipt->>'historical_switch_effect'),
+   'current_target_check_required',true,'current_authority_check_required',true,
+   'existing_obligation_budget_required',true,'successor_absence_check_required',true,
+   'preparation_effect_unknown',true,'material_unknown_effect_reconciliation_required',true,
+   'qualification_only',true,'replay_authorized',false,'successor_authorized',false,
+   'execution_authorized',false,'installation_authorized',false,'production_changed',false);
+  d:=d||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(
+   pg_catalog.convert_to(d::text,'UTF8')),'hex'));
+  UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||
+   pg_catalog.jsonb_build_object('fresh_recovery_qualification_demand',d)
+   WHERE request_id=a.request_id AND NOT (activation_dispatch ? 'fresh_recovery_qualification_demand');
+  IF FOUND THEN n:=n+1;END IF;
+ END LOOP;
+ RETURN n;
+END $recovery_intake$;
+REVOKE ALL ON FUNCTION reality_internal.intake_verified_recovery_qualification_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.notify_qualified_benchmark_recovery_v1()
 RETURNS integer LANGUAGE plpgsql SET search_path='' AS $recover_notify$
 DECLARE a record; h record; pin jsonb; marker jsonb; body jsonb; observation jsonb; history jsonb; prior_target text; pre_effect boolean; tok text; bypass text; issued bigint; signature text; req bigint; n integer:=0; triage_shift uuid; triage_event uuid;
@@ -565,6 +635,7 @@ BEGIN
   n:=n+reality_internal.observe_benchmark_activation_timeout_effect_v1();
   n:=n+reality_internal.verify_benchmark_activation_timeout_effect_v1();
   n:=n+reality_internal.verify_benchmark_pre_switch_timeout_v1();
+  n:=n+reality_internal.intake_verified_recovery_qualification_v1();
  EXCEPTION WHEN OTHERS THEN RAISE WARNING 'ACTIVATION_TIMEOUT_OBSERVATION_PENDING SQLSTATE=%',SQLSTATE;END;
  FOR a IN SELECT r.* FROM reality_internal.governed_worker_release_approvals_v1 r
   WHERE r.activation_dispatch ? 'recovery_target'
