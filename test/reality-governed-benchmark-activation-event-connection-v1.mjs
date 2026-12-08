@@ -1308,7 +1308,7 @@ DO $timeout_fixture$
 DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); incident uuid:=gen_random_uuid();
  orig text:='work:'||repeat('e',32); source text:='https://github.com/fixture/reality/pull/777'; fp text:='sha256:'||repeat('f',64);
  body jsonb; ev jsonb; q jsonb; sent jsonb; accepted jsonb; marker jsonb; response text; recorded timestamptz:=clock_timestamp()-interval '4 minutes';
- old_id bigint:=98761; preview_id text:='dpl_observationfixture'; before_count int; obs jsonb; bad jsonb; verdict jsonb;
+ old_id bigint:=98761; preview_id text:='dpl_observationfixture'; before_count int; obs jsonb; bad jsonb; verdict jsonb; halt jsonb;
 BEGIN
  INSERT INTO reality_internal.governed_employee_shifts_v1(shift_id,owner_id,authorized_at) VALUES(s,o,recorded);
  body:='{"status":"GOVERNED_RELEASE_CONTROL_INDEPENDENT_READ_OR_CLAIM_FAILED","provider_failure":{"provider":"SUPABASE","operation":"reality_prepare_governed_signed_worker_release_v1","classification":"TIMEOUT","automatic_replay_permitted":false,"effect_reconciliation_required":true},"owner_approval_granted_by_controller":false,"production_changed":false,"new_shift_started":false,"original_job_completed":false}';
@@ -1327,10 +1327,11 @@ BEGIN
   capability_key,runtime_scope,release_sha,release_ref,scheduled_alias,proposal_fingerprint,activation_dispatch)
  VALUES(req,o,s,'PREPARED',clock_timestamp()+interval '10 minutes','REQUALIFY_EXISTING_CONTINUITY_SOURCE',
   jsonb_build_object('target_environment','CANONICAL_BENCHMARK_PREVIEW','runtime_database_project_ref','hvkfreoagbrphwghjajw',
-   'diagnostic_only',true,'production_changed',false,'original_work_id',orig,'source_ref',source),
+   'diagnostic_only',true,'production_changed',false,'original_work_id',orig,'source_ref',source,'target_deployment_id',preview_id),
   repeat('b',40),'fix/fixture','reality-signed-worker-fixture.vercel.app',fp,
   jsonb_build_object('state','QUEUED','issued_at',extract(epoch FROM recorded)::bigint,'network_request_id',old_id,
-   'authenticated_at',recorded,'recovery_qualification',q,'return_observation',ev));
+   'authenticated_at',recorded,'request_id',req,'proposal_fingerprint',fp,'release_sha',repeat('b',40),
+   'target_commit',repeat('b',40),'target_deployment',preview_id,'recovery_qualification',q,'return_observation',ev));
  SELECT count(*) INTO before_count FROM public.fixture_network_calls;
  INSERT INTO net._http_response VALUES(old_id,503,false,NULL,recorded,'{"status":"UNRELATED_503"}');
  IF reality_internal.observe_benchmark_activation_timeout_effect_v1()<>0 THEN RAISE EXCEPTION 'UNBOUND_TIMEOUT_DISPATCHED';END IF;
@@ -1386,6 +1387,28 @@ BEGIN
    OR reality_internal.verify_benchmark_activation_timeout_effect_v1()<>0
    OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
  THEN RAISE EXCEPTION 'TIMEOUT_VERDICT_OVERSTATED_OR_REPLAYED';END IF;
+ IF reality_internal.verify_benchmark_pre_switch_timeout_v1()<>0 THEN RAISE EXCEPTION 'UNEXPIRED_TIMEOUT_FENCED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=recorded+interval '30 seconds' WHERE request_id=req;
+ -- The current alias and absent claim alone are never proof of the cutoff.
+ UPDATE net._http_response SET content='{"status":"UNRELATED_503"}' WHERE id=old_id;
+ IF reality_internal.verify_benchmark_pre_switch_timeout_v1()<>0 THEN RAISE EXCEPTION 'UNBOUND_TIMEOUT_VERDICT';END IF;
+ UPDATE net._http_response SET content=response WHERE id=old_id;
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(owner_id,shift_id,running_release_sha,recorded_at)
+ VALUES(o,s,repeat('b',40),recorded+interval '1 minute');
+ IF reality_internal.verify_benchmark_pre_switch_timeout_v1()<>0 THEN RAISE EXCEPTION 'CONTRADICTED_TIMEOUT_VERDICT';END IF;
+ DELETE FROM reality_internal.governed_signed_worker_release_wakes_v1 WHERE owner_id=o AND shift_id=s;
+ IF reality_internal.verify_benchmark_pre_switch_timeout_v1()<>1 THEN RAISE EXCEPTION 'PRE_SWITCH_TIMEOUT_VERDICT_MISSING';END IF;
+ SELECT a.activation_dispatch->'pre_switch_timeout_verdict' INTO halt
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=req AND a.state='PREPARED'
+  AND a.claim_id IS NULL AND a.activation_dispatch->'return_observation'=ev
+  AND a.activation_dispatch->'timeout_effect_verifier_receipt'=verdict;
+ IF NOT coalesce(halt @> jsonb_build_object('request_id',req,'original_work_id',orig,'verdict','ABORTED_BEFORE_SWITCH',
+   'prior_unknown_receipt_sha256',verdict->>'receipt_sha256','successor_requalification_required',true,
+   'existing_obligation_budget_required',true,'successor_authorized',false,'replay_authorized',false,'execution_authorized',false),false)
+   OR halt->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||encode(sha256(convert_to((halt-'receipt_sha256')::text,'UTF8')),'hex')
+   OR reality_internal.verify_benchmark_pre_switch_timeout_v1()<>0
+   OR (SELECT count(*) FROM public.fixture_network_calls)<>before_count+1
+ THEN RAISE EXCEPTION 'PRE_SWITCH_TIMEOUT_REPLAYED_OR_LOST_HISTORY';END IF;
 END $timeout_fixture$;
 ROLLBACK;
 `;
