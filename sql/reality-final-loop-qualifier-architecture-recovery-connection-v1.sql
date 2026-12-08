@@ -773,6 +773,74 @@ END $observe_diagnostic$;
 REVOKE ALL ON FUNCTION public.reality_observe_qualifier_architecture_diagnostic_v1(uuid,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_observe_qualifier_architecture_diagnostic_v1(uuid,uuid,uuid,uuid,text) TO service_role;
 
+-- Bind native diagnostic evidence to the same original on the active
+-- Spine without promoting the goal's separate native worldline to a
+-- canonical WORK event or changing either source or execution authority.
+CREATE OR REPLACE FUNCTION reality_internal.read_signed_diagnostic_spine_binding_v1(
+ p_owner uuid,p_shift uuid,p_work text,p_source text,p_source_proof text)
+RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path='' AS $diagnostic_spine_binding$
+DECLARE v jsonb; r jsonb; root_id uuid; head text; rev bigint;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') OR p_owner IS NULL OR p_shift IS NULL
+  OR coalesce(p_work,'')!~'^work:[a-f0-9]{32}$'
+  OR coalesce(p_source,'')!~'^https://github[.]com/[^/]+/[^/]+/pull/[1-9][0-9]*$'
+  OR coalesce(p_source_proof,'')!~'^sha256:[a-f0-9]{64}$' THEN RETURN NULL;END IF;
+ v:=public.reality_read_current_final_loop_proof_envelope_v1(p_shift);
+ IF NOT coalesce(v @> pg_catalog.jsonb_build_object('status','FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING',
+  'owner_id',p_owner,'shift_id',p_shift,'independent_owner_scope_verified',true,
+  'read_only',true,'execution_authorized',false,'production_changed',false),false)
+  OR coalesce(v->>'continuity_root_id','')!~'^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR coalesce(v->>'continuity_head_sha256','')!~'^sha256:[a-f0-9]{64}$'
+  OR coalesce(v->>'revision','')!~'^[1-9][0-9]{0,14}$'
+  OR pg_catalog.jsonb_typeof(v->'jobs') IS DISTINCT FROM 'array' THEN RETURN NULL;END IF;
+ root_id:=(v->>'continuity_root_id')::uuid;head:=v->>'continuity_head_sha256';rev:=(v->>'revision')::bigint;
+ IF (SELECT count(*) FROM pg_catalog.jsonb_array_elements(v->'jobs') j
+  WHERE j @> pg_catalog.jsonb_build_object('original_work_id',p_work,'source_ref',p_source,
+    'source_proof_sha256',p_source_proof,'independent_source_proof_verified',true))<>1
+ THEN RETURN NULL;END IF;
+ SELECT CASE WHEN count(*)=1 THEN pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+  'status','EXACT_SIGNED_DIAGNOSTIC_EVIDENCE_BOUND_TO_SPINE',
+  'owner_id',p_owner,'shift_id',p_shift,'original_work_id',p_work,'source_ref',p_source,
+  'source_proof_sha256',p_source_proof,'source_claim_id',o.claim_id,
+  'native_goal_event_id',g.event_id,'native_goal_worldline_id',g.worldline_id,
+  'native_goal_content_sha256','sha256:'||g.content_hash,'native_goal_lineage_sha256','sha256:'||g.lineage_hash,
+  'source_plan_id',p.plan_id,'source_manifest_sha256',p.source_manifest_sha256,
+  'review_scope_receipt_sha256',a.owner_approval_receipt_sha256,'review_scope','READ_ONLY_INTERNAL_PR_REVIEW',
+  'continuity_root_id',root_id,'continuity_head_sha256',head,'continuity_revision',rev,'spine_head_event_id',tip.event_id,
+  'canonical_work_event_created',false,'canonical_original_admission_verified',false,
+  'read_only',true,'execution_authorized',false,'replay_authorized',false,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false))->0 END INTO r
+ FROM reality_internal.final_loop_pr_source_plans_v1 p
+ JOIN reality_internal.riley_pr_review_originals_v1 o ON o.owner_id=p.owner_id AND o.shift_id=p.shift_id
+  AND o.original_work_id=p.parent_original_work_id AND o.source_ref=p.source_ref
+  AND o.source_proof_sha256=p.source_proof_sha256 AND o.claim_id IS NOT NULL AND o.phase='BLOCKED'
+ JOIN reality_internal.final_loop_child_approval_packets_v1 a ON a.owner_id=p.owner_id AND a.shift_id=p.shift_id
+  AND a.plan_id=p.plan_id AND a.parent_original_work_id=p.parent_original_work_id AND a.source_ref=p.source_ref
+  AND a.source_manifest_sha256=p.source_manifest_sha256 AND a.authority_effect='READ_ONLY_INTERNAL_PR_REVIEW'
+  AND a.state='APPROVED_ONCE' AND a.approved_at IS NOT NULL AND a.owner_approval_request_id IS NOT NULL
+  AND a.owner_approval_receipt_sha256~'^sha256:[a-f0-9]{64}$' AND a.acceptance_contract_sha256~'^sha256:[a-f0-9]{64}$'
+ JOIN public.universe_events g ON g.continuity_root_id=p.shift_id AND g.worldline_id=p.plan_id
+  AND g.event_kind='WORK' AND g.entity_type='reality_final_loop_owner_accepted_goal_v1' AND g.epistemic_status='VERIFIED'
+  AND g.payload @> pg_catalog.jsonb_build_object(
+   'schema','reality-final-loop-owner-accepted-pr-goal-v1','owner_id',p_owner,'shift_id',p_shift,
+   'original_work_id',p_work,'source_ref',p_source,'source_head_sha',p.source_head_sha,
+   'source_manifest_sha256',p.source_manifest_sha256,'owner_approval_request_id',a.owner_approval_request_id,
+   'owner_approval_receipt_sha256',a.owner_approval_receipt_sha256,'acceptance_contract_sha256',a.acceptance_contract_sha256,
+   'goal_accepted',true,'original_job_completed',false,'external_effect_performed',false,'production_changed',false)
+  AND g.provenance->>'source'='SIGNED_SHIFT_FROZEN_SOURCE_AND_OWNER_CHAT_APPROVAL'
+  AND g.provenance->>'plan_fingerprint'=p.plan_fingerprint AND g.provenance->>'source_proof_sha256'=p_source_proof
+  AND g.content_hash=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(public.reality_continuity_canonical_json_v1(g.payload),'UTF8')),'hex')
+  AND g.lineage_hash~'^[a-f0-9]{64}$'
+ JOIN public.universe_events tip ON tip.continuity_root_id=root_id AND 'sha256:'||tip.lineage_hash=head
+  AND tip.payload->>'owner_id'=p_owner::text AND tip.payload->>'shift_id'=p_shift::text
+  AND tip.content_hash=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(public.reality_continuity_canonical_json_v1(tip.payload),'UTF8')),'hex')
+ WHERE p.owner_id=p_owner AND p.shift_id=p_shift AND p.parent_original_work_id=p_work AND p.source_ref=p_source
+  AND p.source_proof_sha256=p_source_proof AND p.plan_fingerprint=v->>'plan_fingerprint'
+  AND p.source_head_sha~'^[a-f0-9]{40}$' AND p.source_manifest_sha256~'^sha256:[a-f0-9]{64}$';
+ RETURN r;
+END $diagnostic_spine_binding$;
+REVOKE ALL ON FUNCTION reality_internal.read_signed_diagnostic_spine_binding_v1(uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.reconcile_current_qualification_proofs_v1(p_shift_id uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -1068,6 +1136,8 @@ begin
        'settled_learning_no_replay_applied',d.settled_learning_no_replay) end
       || case when d.verified_terminal_universe_return is null then '{}'::jsonb else
       pg_catalog.jsonb_build_object('verified_terminal_universe_return_consumed',d.verified_terminal_universe_return) end
+      || case when spine.binding is null then '{}'::jsonb else
+      pg_catalog.jsonb_build_object('verified_diagnostic_spine_binding',spine.binding) end
       || case when chat.intent_receipt is null then '{}'::jsonb else
       pg_catalog.jsonb_build_object('authenticated_chat_continuation',chat.intent_receipt) end
       || case when reviewed.review_input is null then '{}'::jsonb else
@@ -1084,6 +1154,12 @@ begin
         'ci_provider_dispatch_authorized',false,'installation_authorized',false,'business_execution_authorized',false,
         'production_changed',false,'original_job_completed',false)) end as snapshot
     from categorized d
+    left join lateral (
+     select reality_internal.read_signed_diagnostic_spine_binding_v1(
+      d.owner_id,d.shift_id,d.parent_original_work_id,d.source_ref,d.source_proof_sha256) as binding
+     where d.source_proof_bound and not d.lineage_packet_found and not d.original_final_receipt_verified
+      and d.verified_terminal_universe_return is null and d.next_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+    ) spine on true
     -- Chat supplies only a new independently read saved-intent receipt. Its
     -- text does not supply a review result, a warrant or the source identity.
     -- If several original reviews are qualified, do not guess the target.

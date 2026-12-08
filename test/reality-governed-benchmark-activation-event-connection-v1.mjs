@@ -1363,6 +1363,61 @@ BEGIN
 END $timeout_fixture$;
 ROLLBACK;
 `;
-const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks+'\n'+savedTriageChecks+'\n'+timeoutObservationChecks,encoding:'utf8'});
+
+const spineStart=qualifier.indexOf('CREATE OR REPLACE FUNCTION reality_internal.read_signed_diagnostic_spine_binding_v1(');
+const spineEnd=qualifier.indexOf('END $diagnostic_spine_binding$;',spineStart)+'END $diagnostic_spine_binding$;'.length;
+assert(spineStart>=0&&spineEnd>spineStart);
+assert.match(qualifier,/verified_diagnostic_spine_binding',spine\.binding/);
+const spineFixture=`
+BEGIN;
+CREATE TABLE public.universe_events(event_id uuid,continuity_root_id uuid,worldline_id uuid,event_kind text,entity_type text,epistemic_status text,payload jsonb,provenance jsonb,content_hash text,lineage_hash text);
+CREATE TABLE reality_internal.final_loop_pr_source_plans_v1(plan_id uuid,owner_id uuid,shift_id uuid,parent_original_work_id text,source_ref text,source_proof_sha256 text,plan_fingerprint text,source_head_sha text,source_manifest_sha256 text);
+CREATE TABLE reality_internal.riley_pr_review_originals_v1(owner_id uuid,shift_id uuid,original_work_id text,source_ref text,source_proof_sha256 text,claim_id uuid,phase text);
+CREATE TABLE reality_internal.final_loop_child_approval_packets_v1(owner_id uuid,shift_id uuid,plan_id uuid,parent_original_work_id text,source_ref text,source_manifest_sha256 text,authority_effect text,state text,approved_at timestamptz,owner_approval_request_id uuid,owner_approval_receipt_sha256 text,acceptance_contract_sha256 text);
+CREATE TABLE reality_internal.fixture_active_spine(shift_id uuid,envelope jsonb);
+CREATE FUNCTION public.reality_read_current_final_loop_proof_envelope_v1(uuid) RETURNS jsonb LANGUAGE sql STABLE AS $spfixture$ SELECT envelope FROM reality_internal.fixture_active_spine WHERE shift_id=$1 $spfixture$;
+CREATE FUNCTION public.reality_continuity_canonical_json_v1(jsonb) RETURNS text LANGUAGE sql IMMUTABLE AS $spfixture$ SELECT $1::text $spfixture$;
+`+qualifier.slice(spineStart,spineEnd)+`
+DO $spine_fixture$
+DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); root_id uuid:=gen_random_uuid(); plan uuid:=gen_random_uuid(); claim uuid:=gen_random_uuid();
+  goal uuid:=gen_random_uuid(); tip uuid:=gen_random_uuid(); request uuid:=gen_random_uuid(); orig text:='work:'||repeat('3',32);
+  src text:='https://github.com/fixture/reality/pull/615'; source_proof text:='sha256:'||repeat('a',64);
+  plan_hash text:='sha256:'||repeat('b',64); manifest text:='sha256:'||repeat('c',64); review text:='sha256:'||repeat('d',64);
+  accept text:='sha256:'||repeat('e',64); h text:='sha256:'||repeat('1',64); p jsonb; observed jsonb;
+BEGIN
+ INSERT INTO reality_internal.fixture_active_spine VALUES(s,jsonb_build_object('status','FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING',
+  'owner_id',o,'shift_id',s,'read_only',true,'execution_authorized',false,'production_changed',false,'independent_owner_scope_verified',true,
+  'continuity_root_id',root_id,'continuity_head_sha256',h,'revision',9,'plan_fingerprint',plan_hash,
+  'jobs',jsonb_build_array(jsonb_build_object('original_work_id',orig,'source_ref',src,'source_proof_sha256',source_proof,'independent_source_proof_verified',true))));
+ INSERT INTO reality_internal.final_loop_pr_source_plans_v1 VALUES(plan,o,s,orig,src,source_proof,plan_hash,repeat('a',40),manifest);
+ INSERT INTO reality_internal.riley_pr_review_originals_v1 VALUES(o,s,orig,src,source_proof,claim,'BLOCKED');
+ INSERT INTO reality_internal.final_loop_child_approval_packets_v1 VALUES(o,s,plan,orig,src,manifest,'READ_ONLY_INTERNAL_PR_REVIEW','APPROVED_ONCE',clock_timestamp(),request,review,accept);
+ p:=jsonb_build_object('owner_id',o,'shift_id',s);
+ INSERT INTO public.universe_events VALUES(tip,root_id,gen_random_uuid(),'OBSERVATION','spine-head','OBSERVED',p,'{}',encode(sha256(convert_to(p::text,'UTF8')),'hex'),repeat('1',64));
+ p:=jsonb_build_object('schema','reality-final-loop-owner-accepted-pr-goal-v1','owner_id',o,'shift_id',s,'original_work_id',orig,'source_ref',src,
+  'source_head_sha',repeat('a',40),'source_manifest_sha256',manifest,'owner_approval_request_id',request,
+  'owner_approval_receipt_sha256',review,'acceptance_contract_sha256',accept,'goal_accepted',true,'original_job_completed',false,
+  'external_effect_performed',false,'production_changed',false);
+ INSERT INTO public.universe_events VALUES(goal,s,plan,'WORK','reality_final_loop_owner_accepted_goal_v1','VERIFIED',p,
+  jsonb_build_object('source','SIGNED_SHIFT_FROZEN_SOURCE_AND_OWNER_CHAT_APPROVAL','plan_fingerprint',plan_hash,'source_proof_sha256',source_proof),
+  encode(sha256(convert_to(p::text,'UTF8')),'hex'),repeat('2',64));
+ observed:=reality_internal.read_signed_diagnostic_spine_binding_v1(o,s,orig,src,source_proof);
+ IF NOT coalesce(observed @> jsonb_build_object('status','EXACT_SIGNED_DIAGNOSTIC_EVIDENCE_BOUND_TO_SPINE','native_goal_event_id',goal,
+  'source_claim_id',claim,'spine_head_event_id',tip,'continuity_head_sha256',h,'canonical_work_event_created',false,
+  'canonical_original_admission_verified',false,'execution_authorized',false,'replay_authorized',false),false)
+ THEN RAISE EXCEPTION 'EXACT_DIAGNOSTIC_SPINE_BINDING_NOT_OBSERVED %',observed;END IF;
+ IF reality_internal.read_signed_diagnostic_spine_binding_v1(o,s,'work:'||repeat('8',32),src,source_proof) IS NOT NULL
+  OR reality_internal.read_signed_diagnostic_spine_binding_v1(gen_random_uuid(),s,orig,src,source_proof) IS NOT NULL
+  OR reality_internal.read_signed_diagnostic_spine_binding_v1(o,gen_random_uuid(),orig,src,source_proof) IS NOT NULL
+  OR reality_internal.read_signed_diagnostic_spine_binding_v1(o,s,orig,src,'sha256:'||repeat('8',64)) IS NOT NULL
+ THEN RAISE EXCEPTION 'DIAGNOSTIC_SPINE_BINDING_REUSED_WRONG_SCOPE_PROOF';END IF;
+ UPDATE public.universe_events SET payload=payload||'{"original_job_completed":true}'::jsonb WHERE event_id=goal;
+ IF reality_internal.read_signed_diagnostic_spine_binding_v1(o,s,orig,src,source_proof) IS NOT NULL OR
+  (SELECT count(*) FROM public.universe_events WHERE continuity_root_id=root_id)<>1
+ THEN RAISE EXCEPTION 'ALTERED_GOAL_ACCEPTED_OR_CANONICAL_WORK_MINTED';END IF;
+END $spine_fixture$;
+ROLLBACK;
+`;
+const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks+'\n'+savedTriageChecks+'\n'+timeoutObservationChecks+'\n'+spineFixture,encoding:'utf8'});
 assert.equal(result.status,0,result.stderr+'\n'+result.stdout);
 console.log('Qualified activation event, no-grant denial and one-use transport verified against an ephemeral PostgreSQL fixture.');
