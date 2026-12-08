@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {qualifyCurrentIsolatedSignedWorkerRelease as qualify}
+import {qualifyCurrentIsolatedSignedWorkerRelease as qualify,readExactRecoveryReleaseEvidence}
  from '../src/reality-governed-release-independent-qualification-v1.js';
 
 const sha='a'.repeat(40),branch='feature/final-loop-qualified';
@@ -457,4 +457,31 @@ test('public CI is explicit, credential-free, exact and never falls back after r
   'PINNED_RELEASE_OR_PROVIDER_PROOF_CONFIG_MISSING');
  assert.equal((await run({e:{...env,REALITY_RELEASE_CONTROL_GITHUB_READ_TOKEN:undefined}})).result.status,
   'PINNED_RELEASE_OR_PROVIDER_PROOF_CONFIG_MISSING');
+});
+
+test('exact recovery qualification rejects diagnostic scope, stale evidence and release side effects',async()=>{
+ const id=c=>c.repeat(8)+'-'+c.repeat(4)+'-'+c.repeat(4)+'-'+c.repeat(4)+'-'+c.repeat(12);
+ const hash=c=>'sha256:'+c.repeat(64);
+ const db={project:parent,url:'https://'+parent+'.supabase.co',strictSecrets:true};
+ const identity={owner_id:id('a'),shift_id:id('b'),original_work_id:'work:'+'1'.repeat(32),
+  source_ref:'https://github.com/example/project/issues/12',source_proof_sha256:hash('c'),
+  continuity_root_id:id('c'),continuity_head_sha256:hash('d'),continuity_revision:7,plan_fingerprint:hash('e')};
+ const direction={...identity,authoritative_database:parent,next_qualified_action:'PREPARE_EXACT_SAME_ORIGINAL_RECOVERY',
+  failed_recovery_evidence_sha256:hash('a'),read_only:true,release_activated:false,production_changed:false};
+ const durable={...identity,failed_recovery_evidence_sha256:hash('a'),status:'EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY',
+  read_only:true,release_activated:false,production_changed:false,execution_authorized:false};
+ const read=(value=durable,input=direction)=>readExactRecoveryReleaseEvidence({db,dbProject:parent,direction:input,
+  call:async(_db,rpc,args)=>{
+   assert.equal(rpc,'reality_read_exact_recovery_release_evidence_v2');
+   assert.deepEqual(args,{p_owner:identity.owner_id,p_shift:identity.shift_id,p_work:identity.original_work_id,
+    p_source:identity.source_ref,p_source_proof:identity.source_proof_sha256,p_root:identity.continuity_root_id,
+    p_head:identity.continuity_head_sha256,p_revision:identity.continuity_revision,p_plan_fingerprint:identity.plan_fingerprint});
+   return value;
+  }});
+ assert.deepEqual(await read(),{same_original_recovery_v2:true,source_proof_sha256:hash('c'),failed_recovery_evidence_sha256:hash('a')});
+ assert.equal(await read({...durable,failed_recovery_evidence_sha256:hash('b')}),null);
+ assert.equal(await read({...durable,continuity_revision:6}),null);
+ assert.equal(await read({...durable,original_work_id:'work:'+'2'.repeat(32)}),null);
+ assert.equal(await read({...durable,execution_authorized:true}),null);
+ assert.equal(await read(durable,{...direction,diagnostic_only:true}),null);
 });

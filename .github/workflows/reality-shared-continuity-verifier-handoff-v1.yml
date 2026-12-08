@@ -215,6 +215,8 @@ jobs:
         run: node --test test/reality-final-loop-source-admission-trigger-v1.test.js
       - name: Verify exact signed recovery adapter through Universe
         run: node --test --test-name-pattern='Universe exact recovery' test/reality-same-original-recovery-attempt-v2.test.js
+      - name: Verify signed release qualification and exact recovery readback
+        run: node --test test/reality-governed-release-independent-qualification-v1.test.js
       - name: Verify exact signed read-only supervision through Universe
         run: node --test --test-name-pattern='exact signed shift supervision' test/reality-mixed-shift-receipts-v1.test.js
       - name: Verify exact owner-approved installation and receipt handoff

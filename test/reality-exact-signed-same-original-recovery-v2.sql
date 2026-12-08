@@ -101,13 +101,23 @@ BEGIN
  PERFORM set_config('reality.fixture_recovery_guard',(guard||'{"revision":3}')::text,true);
  IF reality_internal.stage_exact_same_original_recovery_wake_v2(c) IS NOT NULL
  THEN RAISE EXCEPTION 'STALE_EVIDENCE_CREATED_WAKE';END IF;
+ IF public.reality_read_exact_recovery_release_evidence_v2(o,s,work,src,proof,root,head,2,head) IS NOT NULL
+ THEN RAISE EXCEPTION 'STALE_RECOVERY_RELEASE_EVIDENCE_ACCEPTED';END IF;
  PERFORM set_config('reality.fixture_recovery_guard',guard::text,true);
+ IF NOT coalesce(public.reality_read_exact_recovery_release_evidence_v2(o,s,work,src,proof,root,head,2,head)
+  @> jsonb_build_object('failed_recovery_evidence_sha256',launch,'original_work_id',work,'execution_authorized',false,'release_activated',false),false)
+  OR public.reality_read_exact_recovery_release_evidence_v2(o,s,other_work,src,proof,root,head,2,head) IS NOT NULL
+  OR public.reality_read_exact_recovery_release_evidence_v2(o,s,other_work,other_src,proof,root,head,2,head) IS NOT NULL
+  OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1)
+ THEN RAISE EXCEPTION 'EXACT_RECOVERY_RELEASE_READBACK_NOT_SCOPED_OR_NOT_READ_ONLY';END IF;
  e:=reality_internal.stage_exact_same_original_recovery_wake_v2(c);
  IF e IS NULL OR NOT EXISTS(SELECT FROM reality_internal.final_loop_resume_events_v1 x WHERE x.event_id=e
   AND x.original_work_id=work AND x.source_ref=src AND x.source_receipt_sha256=launch
   AND x.governed_wake_request_id IS NULL AND x.governed_wake_worker_run_id IS NULL)
   OR reality_internal.stage_exact_same_original_recovery_wake_v2(c) IS NOT NULL
  THEN RAISE EXCEPTION 'EXACT_WAKE_NOT_STAGED_ONCE';END IF;
+ IF public.reality_read_exact_recovery_release_evidence_v2(o,s,work,src,proof,root,head,2,head) IS NOT NULL
+ THEN RAISE EXCEPTION 'PENDING_RECOVERY_WAKE_QUALIFIED_AGAIN';END IF;
  -- The existing transport and canonical claim own these fields.
  UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_request_id=7,
   governed_wake_worker_run_id=r,governed_wake_queued_at=now() WHERE event_id=e;
