@@ -1469,6 +1469,58 @@ END $timeout_fixture$;
 ROLLBACK;
 `;
 
+const obligationReservationChecks=`
+BEGIN;
+DO $obligation_fixture$
+DECLARE o uuid:=gen_random_uuid(); o2 uuid:=gen_random_uuid(); s uuid:=gen_random_uuid();
+ blocked uuid:=gen_random_uuid(); successor uuid:=gen_random_uuid(); i uuid:=gen_random_uuid();
+ scope jsonb:=jsonb_build_object('builder_failure_triage_v1',true,'original_work_id','work:warehouse-transfer',
+  'builder_failure_incident_id',i); verdict jsonb;
+BEGIN
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (request_id,owner_id,shift_id,state,release_sha,runtime_scope,expires_at)
+ VALUES(blocked,o,s,'PREPARED',repeat('1',40),scope,clock_timestamp()-interval '5 minutes');
+ -- Expiry or a lost response alone cannot let another candidate overtake.
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (request_id,owner_id,shift_id,state,release_sha,runtime_scope)
+ VALUES(successor,o,s,'PREPARED',repeat('2',40),scope) ON CONFLICT DO NOTHING;
+ IF FOUND THEN RAISE EXCEPTION 'COMPETING_BUILD_BYPASSED_OBLIGATION_SLOT';END IF;
+ verdict:=jsonb_build_object('schema','reality-benchmark-pre-switch-timeout-verdict-v1',
+  'verdict','ABORTED_BEFORE_SWITCH','old_attempt_actionability','EXPIRED_AND_UNCLAIMED','historical_switch_effect','NOT_REACHED',
+  'request_id',blocked,'owner_id',o,'shift_id',s,'original_work_id','work:warehouse-transfer',
+  'successor_authorized',false,'replay_authorized',false);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_build_object(
+  'pre_switch_timeout_verdict',verdict||'{"receipt_sha256":"sha256:forged"}') WHERE request_id=blocked;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (request_id,owner_id,shift_id,state,release_sha,runtime_scope)
+ VALUES(successor,o,s,'PREPARED',repeat('2',40),scope) ON CONFLICT DO NOTHING;
+ IF FOUND THEN RAISE EXCEPTION 'UNVERIFIED_VERDICT_RELEASED_SLOT';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=jsonb_build_object(
+  'pre_switch_timeout_verdict',verdict||jsonb_build_object('receipt_sha256','sha256:'||
+  encode(sha256(convert_to(verdict::text,'UTF8')),'hex'))) WHERE request_id=blocked;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (request_id,owner_id,shift_id,state,release_sha,runtime_scope)
+ VALUES(successor,o,s,'PREPARED',repeat('2',40),scope);
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (request_id,owner_id,shift_id,state,release_sha,runtime_scope)
+ VALUES(gen_random_uuid(),o,gen_random_uuid(),'PREPARED',repeat('3',40),scope) ON CONFLICT DO NOTHING;
+ IF FOUND THEN RAISE EXCEPTION 'CROSS_SHIFT_DUPLICATE_RESERVATION';END IF;
+ -- The same connector-facing identity for another business is independent.
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (request_id,owner_id,shift_id,state,release_sha,runtime_scope)
+ VALUES(gen_random_uuid(),o2,s,'PREPARED',repeat('3',40),scope);
+ -- A consumed slot cannot be reset by changing build or expiring it.
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+  SET state='CLAIMED_ONCE',claim_id=gen_random_uuid(),expires_at=clock_timestamp()-interval '5 minutes'
+  WHERE request_id=successor;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (request_id,owner_id,shift_id,state,release_sha,runtime_scope)
+ VALUES(gen_random_uuid(),o,s,'PREPARED',repeat('4',40),scope) ON CONFLICT DO NOTHING;
+ IF FOUND THEN RAISE EXCEPTION 'CONSUMED_RESERVATION_REOPENED';END IF;
+END $obligation_fixture$;
+ROLLBACK;
+`;
+
 const spineStart=qualifier.indexOf('CREATE OR REPLACE FUNCTION reality_internal.read_signed_diagnostic_spine_binding_v1(');
 const spineEnd=qualifier.indexOf('END $diagnostic_spine_binding$;',spineStart)+'END $diagnostic_spine_binding$;'.length;
 assert(spineStart>=0&&spineEnd>spineStart);
@@ -1523,6 +1575,6 @@ BEGIN
 END $spine_fixture$;
 ROLLBACK;
 `;
-const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks+'\n'+savedTriageChecks+'\n'+timeoutObservationChecks+'\n'+spineFixture,encoding:'utf8'});
+const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks+'\n'+savedTriageChecks+'\n'+timeoutObservationChecks+'\n'+obligationReservationChecks+'\n'+spineFixture,encoding:'utf8'});
 assert.equal(result.status,0,result.stderr+'\n'+result.stdout);
 console.log('Qualified activation event, no-grant denial and one-use transport verified against an ephemeral PostgreSQL fixture.');

@@ -567,6 +567,32 @@ RETURNS text LANGUAGE sql IMMUTABLE SET search_path='' AS $recovery_disposition$
 $recovery_disposition$;
 REVOKE ALL ON FUNCTION reality_internal.recovery_qualification_next_action_v1(boolean,text) FROM PUBLIC,anon,authenticated,service_role;
 
+-- The release row is the durable reservation for an existing signed builder
+-- investigation. One unretired reservation per owner, original and incident,
+-- regardless of shift/device, candidate build, or connector. This does not
+-- allocate a new budget: the signed investigation claimant still enforces
+-- its existing one-attempt allowance. Index arbitration is transactional.
+-- Retain claims regardless of age. An expired-before-switch receipt can
+-- release only an unclaimed preparation, never a consumed reservation.
+CREATE UNIQUE INDEX IF NOT EXISTS governed_builder_triage_obligation_reservation_v1
+ ON reality_internal.governed_worker_release_approvals_v1 (
+  owner_id,(runtime_scope->>'original_work_id'),(runtime_scope->>'builder_failure_incident_id')
+ )
+ WHERE runtime_scope @> '{"builder_failure_triage_v1":true}'::jsonb
+  AND (state IS DISTINCT FROM 'EXPIRED_UNAPPROVED' OR activation_dispatch IS NOT NULL OR claim_id IS NOT NULL)
+  AND (claim_id IS NOT NULL OR claimed_at IS NOT NULL OR approval_receipt_sha256 IS NOT NULL
+   OR provider_alias_observed_at IS NOT NULL OR provider_alias_observed_deployment_id IS NOT NULL
+   OR NOT coalesce((activation_dispatch->'pre_switch_timeout_verdict') @>
+     '{"schema":"reality-benchmark-pre-switch-timeout-verdict-v1","verdict":"ABORTED_BEFORE_SWITCH","old_attempt_actionability":"EXPIRED_AND_UNCLAIMED","historical_switch_effect":"NOT_REACHED","successor_authorized":false,"replay_authorized":false}'::jsonb
+    AND activation_dispatch#>>'{pre_switch_timeout_verdict,request_id}'=request_id::text
+    AND activation_dispatch#>>'{pre_switch_timeout_verdict,owner_id}'=owner_id::text
+    AND activation_dispatch#>>'{pre_switch_timeout_verdict,shift_id}'=shift_id::text
+    AND activation_dispatch#>>'{pre_switch_timeout_verdict,original_work_id}'=runtime_scope->>'original_work_id'
+    AND activation_dispatch#>>'{pre_switch_timeout_verdict,receipt_sha256}'=
+     'sha256:'||pg_catalog.encode(extensions.digest(
+       ((activation_dispatch->'pre_switch_timeout_verdict')-'receipt_sha256')::text,'sha256'),'hex'),false)
+  );
+
 -- Benchmark adapter into the existing recovery qualifier. Record one demand,
 -- not a successor packet. The normal qualifier must still independently check
 -- the current target, authority, budget and any material preparation effects.
