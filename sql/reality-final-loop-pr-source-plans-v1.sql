@@ -313,7 +313,7 @@ BEGIN
   AND w.worker_lease_id=p_lease_id AND w.release_claim_id=ev.release_continuation_claim_id
   AND 'STAGE_EXACT_SIGNED_CHILD_SOURCE'=ANY(w.registered_capabilities)
  JOIN reality_internal.governed_worker_release_approvals_v1 a
-  ON a.claim_id=w.release_claim_id AND a.release_sha=w.release_sha AND a.state='CLAIMED_ONCE'
+  ON a.claim_id=w.release_claim_id AND a.release_sha=w.running_release_sha AND a.state='CLAIMED_ONCE'
   AND a.capability_key='STAGE_EXACT_SIGNED_CHILD_SOURCE' AND a.owner_id=ev.owner_id AND a.shift_id=ev.shift_id
   AND a.provider_alias_observed_at>=a.claimed_at AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l
