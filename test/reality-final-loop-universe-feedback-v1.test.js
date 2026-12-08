@@ -642,7 +642,7 @@ test('verified terminal return remains bound through Spine, Universe Past/Presen
   independent_original_outcome_verified:false,universe_return_verified:false});
  const terminal={...row(obligations[0]),status:'INDEPENDENTLY_SETTLED_WITH_UNIVERSE',terminal_ledger_reconciled:true,
   independent_original_outcome_verified:true,universe_return_verified:true};
- const application={status:'VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',...scope,
+ const application={status:'VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',...scope,continuity_revision:scope.revision,
   source_ref:terminal.source_ref,original_work_id:work,qualification_receipt_sha256:terminal.qualifier_receipt_sha256,
   universe_return_event_id:'11111111-1111-4111-8111-111111111111',parent_settlement_receipt_id:receipt,
   independent_verifier_worker_run_id:'22222222-2222-4222-8222-222222222222',
