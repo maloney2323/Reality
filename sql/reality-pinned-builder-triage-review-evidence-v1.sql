@@ -2,11 +2,13 @@
 -- event and signed receipt. This does not claim independent review, verify
 -- the provider anew, qualify a correction, or let an older incident win.
 CREATE OR REPLACE FUNCTION public.reality_read_pinned_builder_triage_review_evidence_v1(
- p_triage_event_id uuid,p_investigation_receipt_sha256 text
+ p_triage_event_id uuid,p_investigation_receipt_sha256 text,
+ p_review_event_id uuid DEFAULT NULL,p_review_worker_run_id uuid DEFAULT NULL
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $review_evidence$
 DECLARE result jsonb;
 BEGIN
  IF current_user NOT IN ('postgres','service_role') OR p_triage_event_id IS NULL
+  OR (p_review_event_id IS NULL)<>(p_review_worker_run_id IS NULL)
   OR coalesce(p_investigation_receipt_sha256,'')!~'^sha256:[a-f0-9]{64}$'
  THEN RETURN NULL;END IF;
  SELECT pg_catalog.jsonb_build_object(
@@ -67,9 +69,42 @@ BEGIN
   AND obs->>'pinned_release_sha'~'^[a-f0-9]{40}$' AND obs->>'source_tree_sha'~'^[a-f0-9]{40}$'
   AND obs->>'worker_source_blob_sha'~'^[a-f0-9]{40}$'
   AND CASE WHEN obs->>'source_bytes'~'^[0-9]{4,6}$' THEN (obs->>'source_bytes')::int BETWEEN 1000 AND 393216 ELSE false END
-  AND NOT EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1 r WHERE r.incident_id=i.incident_id);
+  AND ((p_review_event_id IS NULL AND NOT EXISTS(
+   SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1 r WHERE r.incident_id=i.incident_id))
+   OR (p_review_event_id IS NOT NULL AND (SELECT count(*) FROM reality_internal.shift_continuity_independent_reviews_v1 r
+    JOIN reality_internal.final_loop_resume_events_v1 next ON next.event_id=r.review_event_id
+     AND next.owner_id=e.owner_id AND next.shift_id=e.shift_id AND next.original_work_id=e.original_work_id
+     AND next.source_ref=e.source_ref AND next.source_receipt_sha256=p_investigation_receipt_sha256
+     AND next.continuity_head_sha256=r.continuity_head_sha256 AND next.state='SHADOW_PENDING'
+     AND next.signal_kind='VERIFIED_INVESTIGATION_REVIEW'
+     AND next.signal_next_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'
+     AND next.governed_wake_worker_run_id=p_review_worker_run_id
+    JOIN reality_internal.signed_worker_actual_runs_v1 review_run ON review_run.run_id=p_review_worker_run_id
+     AND review_run.run_id<>run.run_id AND review_run.status='STARTED' AND review_run.finished_at IS NULL
+    JOIN reality_internal.governed_signed_worker_release_wakes_v1 review_wake
+     ON review_wake.worker_run_id=review_run.run_id AND review_wake.owner_id=e.owner_id AND review_wake.shift_id=e.shift_id
+      AND review_wake.release_claim_id=next.release_continuation_claim_id
+      AND review_wake.operating_lane='NORMAL_SIGNED_SHIFT' AND next.signal_next_action=ANY(review_wake.registered_capabilities)
+    JOIN reality_internal.governed_preview_shift_worker_leases_v1 review_lease ON review_lease.claim_id=review_wake.worker_lease_id
+     AND review_lease.worker_key='preview-governed-employee-shift-worker' AND review_lease.released_at IS NULL
+     AND review_lease.lease_expires_at>pg_catalog.statement_timestamp() AND review_run.started_at>=review_lease.claimed_at
+    JOIN reality_internal.governed_worker_release_approvals_v1 review_release ON review_release.claim_id=review_wake.release_claim_id
+     AND review_release.release_sha=review_wake.running_release_sha AND review_release.release_ref=review_wake.running_release_ref
+     AND review_release.owner_id=e.owner_id AND review_release.shift_id=e.shift_id
+     AND review_release.state='CLAIMED_ONCE' AND review_release.provider_alias_observed_at>=review_release.claimed_at
+     AND review_release.provider_alias_observed_deployment_id=review_release.runtime_scope->>'target_deployment_id'
+     AND review_release.runtime_scope @> pg_catalog.jsonb_build_object('diagnostic_only',true,
+      'diagnostic_review_continuation_v1',true,'pinned_builder_triage_event_id',p_triage_event_id,
+      'pinned_builder_investigation_receipt_sha256',p_investigation_receipt_sha256,
+      'original_work_id',e.original_work_id,'source_ref',e.source_ref,
+      'continuity_root_id',a.runtime_scope->>'continuity_root_id','continuity_head_sha256',next.continuity_head_sha256,
+      'continuity_revision',next.continuity_revision,'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false)
+    WHERE r.incident_id=i.incident_id AND r.status='REVIEW_CLAIMED' AND r.review_event_id=p_review_event_id
+     AND r.worker_run_id=p_review_worker_run_id AND r.investigation_receipt_sha256=p_investigation_receipt_sha256
+     AND NOT EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1 other
+      WHERE other.incident_id=r.incident_id AND other.status<>'REVIEW_CLAIMED'))=1));
  RETURN result;
 EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
 END $review_evidence$;
-REVOKE ALL ON FUNCTION public.reality_read_pinned_builder_triage_review_evidence_v1(uuid,text) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.reality_read_pinned_builder_triage_review_evidence_v1(uuid,text) TO service_role;
+REVOKE ALL ON FUNCTION public.reality_read_pinned_builder_triage_review_evidence_v1(uuid,text,uuid,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_pinned_builder_triage_review_evidence_v1(uuid,text,uuid,uuid) TO service_role;

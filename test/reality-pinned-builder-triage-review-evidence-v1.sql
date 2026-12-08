@@ -22,12 +22,14 @@ CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(incident_id uu
  investigation_receipt_sha256 text,phase text,investigated_at timestamptz);
 CREATE TABLE reality_internal.owner_internal_maintenance_jobs_v1(incident_id uuid,owner_id uuid,claimed_shift_id uuid,
  recovery_state text,frozen_test_build jsonb,build_recovery_decisions jsonb);
-CREATE TABLE reality_internal.shift_continuity_independent_reviews_v1(incident_id uuid);
+CREATE TABLE reality_internal.shift_continuity_independent_reviews_v1(incident_id uuid,status text,review_event_id uuid,
+ worker_run_id uuid,investigation_receipt_sha256 text,continuity_head_sha256 text);
 \ir ../sql/reality-pinned-builder-triage-review-evidence-v1.sql
 DO $case$
 DECLARE own uuid:=gen_random_uuid(); shift uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid(); worker uuid:=gen_random_uuid();
  release_id uuid:=gen_random_uuid(); lease uuid:=gen_random_uuid(); incident uuid:=gen_random_uuid(); maint uuid:=gen_random_uuid();root uuid:=gen_random_uuid();
  h text:='sha256:'||repeat('a',64); prior text:='sha256:'||repeat('b',64); release_sha text:=repeat('c',40);
+ review_event uuid:=gen_random_uuid(); reviewer uuid:=gen_random_uuid(); review_release uuid:=gen_random_uuid(); review_lease uuid:=gen_random_uuid();
  work text:='work:'||repeat('e',32); src text:='https://github.com/example/example/pull/71';
  action text:='TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY'; receipt jsonb; digest text; res jsonb;
 BEGIN
@@ -61,9 +63,32 @@ BEGIN
  IF public.reality_read_pinned_builder_triage_review_evidence_v1(ev,h) IS NOT NULL
   OR public.reality_read_pinned_builder_triage_review_evidence_v1(gen_random_uuid(),digest) IS NOT NULL
  THEN RAISE EXCEPTION 'ALTERNATE_INCIDENT_OR_EVENT_SUBSTITUTION';END IF;
+ INSERT INTO reality_internal.shift_continuity_independent_reviews_v1 VALUES(incident,'REVIEW_CLAIMED',review_event,reviewer,digest,h);
+ IF public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest) IS NOT NULL
+  OR public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest,review_event,reviewer) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNSIGNED_OR_UNLEASED_REVIEW_WAS_ADMITTED';END IF;
+ INSERT INTO reality_internal.final_loop_resume_events_v1
+ VALUES(review_event,own,shift,work,src,h,22,reviewer,review_release,'VERIFIED_INVESTIGATION_REVIEW',
+  'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY','SHADOW_PENDING',56,gen_random_uuid(),digest,prior);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(reviewer,'INDEPENDENT_INVESTIGATION_REVIEW','STARTED',now(),NULL);
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1
+ VALUES(review_lease,'preview-governed-employee-shift-worker',now()-interval '1 second',now()+interval '2 minutes',NULL);
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(reviewer,own,shift,review_release,'NORMAL_SIGNED_SHIFT',
+ ARRAY['INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'],h,review_lease,release_sha,'fixture-ref',now());
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(review_release,release_sha,'fixture-ref',own,shift,
+ 'CLAIMED_ONCE','REQUALIFY_EXISTING_CONTINUITY_SOURCE',h,now()-interval '2 seconds',now()-interval '1 second','fixture-review-preview',
+ jsonb_build_object('target_deployment_id','fixture-review-preview','continuity_root_id',root,
+  'original_work_id',work,'source_ref',src,'continuity_head_sha256',h,'continuity_revision',22,
+  'diagnostic_only',true,'diagnostic_review_continuation_v1',true,'pinned_builder_triage_event_id',ev,
+  'pinned_builder_investigation_receipt_sha256',digest,'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false));
+ res:=public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest,review_event,reviewer);
+ IF NOT coalesce(res @> jsonb_build_object('triage_event_id',ev,'investigation_receipt_sha256',digest,'receipt_rechecked_in_ledger',true,
+  'review_authorized_by_reader',false,'execution_authorized',false),false)
+  OR public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest,review_event,worker) IS NOT NULL
+ THEN RAISE EXCEPTION 'EXACT_ACTIVE_REVIEW_READBACK_FAILED %',res;END IF;
  UPDATE reality_internal.owner_internal_maintenance_jobs_v1 SET build_recovery_decisions=jsonb_set(
   build_recovery_decisions,'{0,observation,worker_source_blob_sha}',to_jsonb(repeat('4',40)));
- IF public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest) IS NOT NULL
+ IF public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest,review_event,reviewer) IS NOT NULL
  THEN RAISE EXCEPTION 'ALTERED_PINNED_SOURCE_ACCEPTED';END IF;
 END $case$;
 ROLLBACK;

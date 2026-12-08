@@ -177,7 +177,8 @@ test('signed pinned triage review reads exact historical provider bytes and neve
     rpc.push(name);
     if(name==='reality_claim_shift_continuity_independent_review_v1')return claimResult;
     assert.equal(name,'reality_read_pinned_builder_triage_review_evidence_v1');
-    assert.deepEqual(args,{p_triage_event_id:triageEvent,p_investigation_receipt_sha256:historical.investigation_receipt_sha256});
+    assert.deepEqual(args,{p_triage_event_id:triageEvent,p_investigation_receipt_sha256:historical.investigation_receipt_sha256,
+     p_review_event_id:reviewEventId,p_review_worker_run_id:run});
     return {...ledgerScope,status:'EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY',review_authorized_by_reader:false,
      read_only:true,execution_authorized:false,replay_authorized:false,original_job_completed:false,
      installation_authorized:false,production_changed:false};

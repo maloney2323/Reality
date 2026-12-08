@@ -119,7 +119,8 @@ export async function advanceOneShiftContinuityIndependentReview({
    claim.event_id!==reviewEventId||claim.worker_run_id!==workerRunId||claim.shift_id!==shiftId)return unavailable();
   let evidence;
   try{evidence=await call(db,'reality_read_pinned_builder_triage_review_evidence_v1',{
-   p_triage_event_id:triageEventId,p_investigation_receipt_sha256:claim.investigation_receipt_sha256
+   p_triage_event_id:triageEventId,p_investigation_receipt_sha256:claim.investigation_receipt_sha256,
+   p_review_event_id:reviewEventId,p_review_worker_run_id:workerRunId
   },{fetchImpl,timeoutMs:6000});}catch{return unavailable();}
   if(evidence?.status!=='EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY'||
    evidence.triage_event_id!==triageEventId||evidence.review_authorized_by_reader!==false||
