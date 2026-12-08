@@ -10,7 +10,7 @@ ALTER ROLE service_role BYPASSRLS;
 CREATE SCHEMA reality_internal;
 GRANT USAGE ON SCHEMA reality_internal TO service_role;
 CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid primary key,owner_id uuid,plan_fingerprint text,status text,authorized_at timestamptz,closed_at timestamptz,planned_start_at timestamptz,planned_end_at timestamptz);
-CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid primary key,owner_id uuid,plan_fingerprint text,state text,mode text,source_scope jsonb);
+CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id uuid primary key,owner_id uuid,plan_fingerprint text,state text,mode text,source_scope jsonb,authorized_at timestamptz);
 CREATE TABLE reality_internal.governed_employee_shift_steps_v1(shift_id uuid,step_index int,state text,source_status text,source_ref text,proof jsonb,proof_sha256 text,primary key(shift_id,step_index));
 CREATE TABLE reality_internal.riley_pr_review_originals_v1(shift_id uuid,owner_id uuid,original_work_id text unique,source_ref text,source_proof_sha256 text,phase text,attempts int,primary key(shift_id,source_ref));
 ALTER TABLE reality_internal.riley_pr_review_originals_v1 ADD COLUMN model_response_id text,ADD COLUMN review_body text,ADD COLUMN provider_comment_id text,ADD COLUMN settlement_receipt_id uuid;
@@ -52,7 +52,7 @@ BEGIN
  digest:='sha256:'||encode(sha256(convert_to(proof::text,'UTF8')),'hex');
  INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(fid(1),fid(2),fhash('a'),'RUNNING',now(),NULL,now(),'infinity');
  INSERT INTO reality_internal.governed_employee_completion_warrants_v1
- VALUES(fid(1),fid(2),fhash('a'),'ACTIVE','UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',jsonb_build_array(jsonb_build_object('source_ref',ref)));
+ VALUES(fid(1),fid(2),fhash('a'),'ACTIVE','UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',jsonb_build_array(jsonb_build_object('source_ref',ref)),now());
  INSERT INTO reality_internal.governed_employee_shift_steps_v1 VALUES(fid(1),2,'SOURCE_CHECKED','OPEN_PULL_REQUEST',ref,proof,digest);
  INSERT INTO reality_internal.riley_pr_review_originals_v1(shift_id,owner_id,original_work_id,source_ref,source_proof_sha256,phase,attempts)
  VALUES(fid(1),fid(2),work,ref,digest,'BLOCKED',0);
