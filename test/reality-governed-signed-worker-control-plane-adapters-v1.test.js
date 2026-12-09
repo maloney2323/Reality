@@ -331,6 +331,33 @@ test('read-only direction inspection works before target release or switch permi
    assert.equal(previousPathReads,1);
   }
  }
+ const sourceJob={...job,original_kind:'REAL_PR_REVIEW_ORIGINAL',source_ref:'https://github.com/maloney2323/Reality/pull/301'};
+ const typedSource={...diagnostic,status:'EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED',
+  source_ref:sourceJob.source_ref,target_source_proof_sha256:sourceJob.source_proof_sha256,
+  target_current_source_head_sha:'c'.repeat(40),historical_review_receipt_sha256:hash('5'),
+  next_action:'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',historical_source_verified:true,
+  current_execution_target_qualified:false,investigation_authorized:false};
+ for(const bad of [null,{continuity_revision:4},{historical_review_receipt_sha256:null},{target_source_proof_sha256:hash('0')},
+  {investigation_authorized:true},{replay_authorized:true},{current_execution_target_qualified:true}]){
+  const routes=[];
+  const verifier=create({env:diagnosticScope,db,inspectionOnly:true,fetchImpl:async(address)=>{
+   const route=String(address);routes.push(route);
+   if(route.endsWith('/reality_read_current_shift_execution_graph_v1'))return {ok:true,json:async()=>({...raw,jobs:[sourceJob]})};
+   if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>({...proof,jobs:[sourceJob]})};
+   if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1'))return {ok:true,json:async()=>({...typedSource,...bad})};
+   throw Error('SOURCE_CHECK_MAY_NOT_FALL_THROUGH_TO_DIAGNOSIS_OR_PREPARE');
+  }});
+  const observed=await verifier.readDirection({ownerId:owner,shiftId:shift});
+  assert.equal(observed.status,bad?'GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_UNVERIFIED':
+   'GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_AWAITING_SIGNED_VERIFIER');
+  if(!bad){
+   assert.equal(observed.source_check.historical_review_receipt_sha256,typedSource.historical_review_receipt_sha256);
+   assert.equal(observed.investigation_authorized,false);
+   assert.equal(observed.execution_authorized,false);
+  }
+  assert.equal(observed.release_activated,false);
+  assert.equal(routes.length,3);
+ }
  for(const mode of ['transient','persistent','denied','mismatch']){
   let diagnosticReads=0;const routes=[];
   const adapter=create({env:diagnosticScope,db,inspectionOnly:true,fetchImpl:async(address,options)=>{

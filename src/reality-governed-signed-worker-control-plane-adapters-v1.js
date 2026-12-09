@@ -422,6 +422,33 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId});
     lastFailure=null;
    }
+   if(observed?.status==='EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED'){
+    const h=observed;
+    const matches=j=>j.original_work_id===h.original_work_id&&j.source_ref===h.source_ref&&
+     j.source_proof_sha256===h.target_source_proof_sha256&&j.independent_source_proof_verified===true;
+    const jobs=(Array.isArray(p.jobs)?p.jobs:[]).filter(matches);
+    if(p.owner_id!==ownerId||p.shift_id!==shiftId||
+     h.owner_id!==ownerId||h.shift_id!==shiftId||h.continuity_root_id!==p.continuity_root_id||
+     h.continuity_head_sha256!==p.continuity_head_sha256||h.continuity_revision!==p.revision||
+     !/^work:[a-f0-9]{32}$/.test(h.original_work_id||'')||
+     !/^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/pull\/[1-9][0-9]*$/i.test(h.source_ref||'')||
+     jobs.length!==1||graph.jobs.filter(matches).length!==1||!SHA.test(h.target_current_source_head_sha||'')||
+     ![h.historical_review_receipt_sha256,h.qualifier_receipt_sha256,h.target_source_proof_sha256].every(x=>HASH.test(x||''))||
+     h.next_action!=='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'||h.historical_source_verified!==true||
+     h.read_only!==true||[h.current_execution_target_qualified,h.investigation_authorized,h.execution_authorized,
+      h.installation_authorized,h.replay_authorized,h.original_job_completed,h.production_changed].some(x=>x!==false))
+     return safe('GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_UNVERIFIED');
+    // A distinct evidence request must not qualify as the older diagnostic
+    // model action. Hold until the exact signed verifier lane can take it.
+    return safe('GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_AWAITING_SIGNED_VERIFIER',{
+     source_check:Object.freeze({owner_id:ownerId,shift_id:shiftId,original_work_id:h.original_work_id,source_ref:h.source_ref,
+      continuity_root_id:h.continuity_root_id,continuity_head_sha256:h.continuity_head_sha256,continuity_revision:h.continuity_revision,
+      historical_review_receipt_sha256:h.historical_review_receipt_sha256,qualifier_receipt_sha256:h.qualifier_receipt_sha256,
+      target_current_source_head_sha:h.target_current_source_head_sha,target_source_proof_sha256:h.target_source_proof_sha256}),
+     next_governed_action:'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
+     current_execution_target_qualified:false,investigation_authorized:false,execution_authorized:false,
+     installation_authorized:false,replay_authorized:false});
+   }
    if(observed?.status==='EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY'&&
     observed.owner_id===ownerId&&observed.shift_id===shiftId&&observed.plan_fingerprint===graph.plan_fingerprint&&
     observed.continuity_root_id===p.continuity_root_id&&observed.continuity_head_sha256===p.continuity_head_sha256&&

@@ -359,6 +359,10 @@ export default async function handler(req,res){
   const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
   const direction=canonical?await adapters.readDirection({ownerId:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,
     shiftId:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID}):null;
+  if(direction?.status==='GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_AWAITING_SIGNED_VERIFIER')
+   return result(res,409,direction.status,{source_check:direction.source_check,
+    next_governed_action:direction.next_governed_action,release_switch_attempted:false,
+    investigation_authorized:false,execution_authorized:false,installation_authorized:false,replay_authorized:false});
   const proof=await qualifyCurrentIsolatedSignedWorkerRelease({
    env,dbProject:db.project,db,fetchImpl:fetch,direction
   });
