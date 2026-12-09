@@ -476,21 +476,45 @@ test('recovery migration preserves attempts and uses existing incident admission
 });
 
 
-test('Final Loop release retains existing frozen builder and incident recovery on the same signed worker',()=>{
+test('the existing signed event carries exact diagnostic scope into the frozen builder and incident recovery',()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const boundary=readFileSync(new URL('../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
- assert.match(worker,/workerStage='SIGNED_MAINTENANCE_FROZEN_TEST_CAPABILITY_BUILD'/);
- assert.match(worker,/if\(strictContinuityCycle\)await requireFreshFinalLoopContinuity\(\)/);
- assert.match(worker,/generateOneSignedMaintenanceFrozenTestDraft\(\{[\s\S]*?workerRunId:actualWorkerRunId/);
- assert.match(worker,/signed_maintenance_frozen_test_build:signedMaintenanceFrozenTestBuild/);
- assert.match(worker,/investigateOneSignedShiftContinuityIncident\(\{[\s\S]*?workerRunId:actualWorkerRunId/);
+ const start=worker.indexOf("['QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',async()=>{");
+ const end=worker.indexOf("['REQUALIFY_EXISTING_CONTINUITY_SOURCE',async()=>{",start);
+ assert.ok(start>=0&&end>start);
+ const frozen=worker.slice(start,end);
+ assert.match(frozen,/workerStage='EXACT_DIAGNOSTIC_FROZEN_TEST_PREPARATION'/);
+ assert.match(frozen,/generateOneSignedMaintenanceFrozenTestDraft\(\{[\s\S]*?workerRunId:actualWorkerRunId/);
+ assert.match(frozen,/expectedDiagnosticScope:claimedEvidenceReceipt.diagnostic_test_scope/);
+ assert.match(frozen,/failureReceiptSha256:draft.receipt_sha256/);
+ assert.match(worker.slice(end),/investigateOneSignedShiftContinuityIncident\(\{[\s\S]*?workerRunId:actualWorkerRunId/);
  for(const rpc of ['claim_signed_maintenance_frozen_test_draft_v1','record_signed_maintenance_frozen_test_draft_v1','record_signed_builder_recovery_decision_v1'])assert.ok(boundary.includes(rpc),rpc);
 });
 
-
-test('worker returns the actual frozen builder receipt rather than an ASI-terminated return',()=>{
+test('thin worker publishes the exact verified frozen builder receipt and never promotes mismatched evidence',async()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/return await generateOneSignedMaintenanceFrozenTestDraft\(/);
+ const marker="['QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',async()=>{";
+ const start=worker.indexOf(marker),end=worker.indexOf("['REQUALIFY_EXISTING_CONTINUITY_SOURCE',async()=>{",start);
+ assert.ok(start>=0&&end>start);
+ const body=worker.slice(start+marker.length,end).trim().replace(/\}\],$/,'');
+ const fn=Object.getPrototypeOf(async()=>{}).constructor(
+  'db','process','wakeReceipt','actualWorkerRunId','fetch','claimedEvidenceReceipt',
+  'generateOneSignedMaintenanceFrozenTestDraft','triggerExactSignedBuilderFailureRecovery',
+  'let workerStage;\n'+body);
+ const draft={status:'SIGNED_FROZEN_TEST_BUILD_RESULT_RECORDED',maintenance_id:maint,receipt_sha256:hash('3'),
+  draft_state:'DRAFT',independent_ci_verified:false,installation_authorized:false,
+  original_job_completed:false,production_changed:false};
+ const scope={maintenance_id:maint};
+ const invoke=result=>fn(db,{env},{shift_id:shift},run,async()=>{}, {diagnostic_test_scope:scope},
+  async request=>{assert.equal(request.expectedDiagnosticScope,scope);assert.equal(request.workerRunId,run);return result;},
+  async()=>assert.fail('a successful or mismatched receipt must not dispatch recovery'));
+ const good=await invoke(draft);
+ assert.equal(good.safeResult,'DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN');
+ assert.equal(good.body.draft,draft);
+ for(const override of [{maintenance_id:run},{installation_authorized:true},{receipt_sha256:null}, {original_job_completed:true}]){
+  const denied=await invoke({...draft,...override});
+  assert.equal(denied.safeResult,'DIAGNOSTIC_TEST_PREPARATION_UNVERIFIED');
+ }
 });
 
 test('missing, cross-owner, wrong source, mismatched receipt or invented RED evidence never reaches the builder model',async()=>{
@@ -609,7 +633,11 @@ test('signed source broker accepts large pinned roots within its bound without b
  const {decode,limit}=new Function("const SHA=/^[a-f0-9]{40}$/;const fail=(message)=>{throw Error(message);};"+exactHelper+
   ";return {decode:decodePinnedSignedWorkerRoot,limit:SIGNED_WORKER_ROOT_MAX_BYTES};")();
  const path='api/reality/governed-employee-shift-worker.js';
- const bytes=readFileSync(new URL('../'+path,import.meta.url));
+ const current=readFileSync(new URL('../'+path,import.meta.url));
+ assert.ok(current.length>1000&&current.length<limit);
+ // Keep testing large immutable roots without requiring the thin worker
+ // to be large. Padding is fixture data, never shipped source.
+ const bytes=Buffer.concat([current,Buffer.from('\n/*'),Buffer.alloc(Math.max(0,220000-current.length),65),Buffer.from('*/\n')]);
  assert.ok(bytes.length>190000&&bytes.length<limit);
  const sha='a'.repeat(40);
  const root={type:'blob',path,size:bytes.length,sha};
