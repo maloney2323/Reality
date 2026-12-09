@@ -18,7 +18,7 @@ import {advanceOneFinalLoopParentDelivery}
 import {assertRealityUnifiedShiftGraph}
  from '../../src/reality-shift-unified-execution-controller-v1.js';
 import {inspectFinalLoopOnExistingSignedWorker} from '../../src/reality-final-loop-signed-worker-bridge-v1.js';
-import {isDurablyCompletedShiftWorkerPulse}
+import {isDurablyCompletedShiftWorkerPulse,mayAcknowledgeCompletedShiftWake}
  from '../../src/reality-shift-worker-durable-completion-v1.js';
 import {investigateOneSignedShiftContinuityIncident,classifySignedContinuityClaimTransportError,triggerExactSignedBuilderFailureRecovery}
  from '../../src/reality-shift-continuity-auto-investigation-v1.js';
@@ -1070,6 +1070,16 @@ export default async function handler(req,res){
   // HTTP response serialization/delivery fails afterward. Preserve the
   // independently stored checkpoint; the dispatcher can read it back.
   if(durableWorkerCompletion){
+   if(!mayAcknowledgeCompletedShiftWake(durableWorkerCompletion,activePulseShiftId,
+      workerCompletionAttestedBeforeResponse,wakeLeaseReleasedBeforeResponse)){
+    // Keep the pulse for reconciliation; missing attestation or lease release
+    // cannot become success, and must not replace durable execution evidence.
+    shiftDbTransportUnreachable=isShiftDatabaseTransportUnreachable(error);
+    if(res.headersSent)return;
+    return res.status(503).json({status:'DURABLE_SHIFT_WAKE_CLOSEOUT_UNVERIFIED_NO_REPLAY',
+     work_completed:false,original_job_completed:false,installation_authorized:false,
+     production_changed:false,new_shift_started:false});
+   }
    console.warn('REALITY_SHIFT_WORKER_RESPONSE_FAILED_AFTER_DURABLE_COMPLETION');
    if(res.headersSent)return;
    return res.status(200).json({

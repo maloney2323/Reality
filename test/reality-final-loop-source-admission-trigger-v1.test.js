@@ -186,7 +186,7 @@ test('admitted original uses the existing packet adapter and independently reads
   if(args[1]==='reality_read_final_loop_child_approval_preflight_v1')return preflight;
   return call(...args);
  },readCurrentContinuity:async()=>({owner_id:owner,shift_id:shift,shared_continuity_guard:
-  {...guard,continuity_head_sha256:++reads===1?guard.continuity_head_sha256:hash('f')}})});
+  {...guard,continuity_head_sha256:++reads===1?guard.continuity_head_sha256:hash('0')}})});
  assert.equal(drift.status,'SOURCE_ADMISSION_OWNER_PACKET_SCOPE_DRIFT_NO_REPLAY');
  assert.equal(drift.execution_authorized,false);
  assert.equal(prepared,1);

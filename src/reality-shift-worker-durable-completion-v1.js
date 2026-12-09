@@ -12,3 +12,7 @@ export function isDurablyCompletedShiftWorkerPulse(pulse,expectedShiftId){
   pulse.installation_authorized===false&&
   pulse.production_changed===false;
 }
+
+export function mayAcknowledgeCompletedShiftWake(pulse,shiftId,workerAttested,leaseReleased){
+ return isDurablyCompletedShiftWorkerPulse(pulse,shiftId)&&workerAttested===true&&leaseReleased===true;
+}
