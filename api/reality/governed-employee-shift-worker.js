@@ -18,7 +18,7 @@ import {advanceOneFinalLoopParentDelivery}
 import {assertRealityUnifiedShiftGraph}
  from '../../src/reality-shift-unified-execution-controller-v1.js';
 import {inspectFinalLoopOnExistingSignedWorker} from '../../src/reality-final-loop-signed-worker-bridge-v1.js';
-import {isDurablyCompletedShiftWorkerPulse,mayAcknowledgeCompletedShiftWake}
+import {isDurablyCompletedShiftWorkerPulse,mayAcknowledgeCompletedShiftWake,readExactCompletedShiftCloseout}
  from '../../src/reality-shift-worker-durable-completion-v1.js';
 import {investigateOneSignedShiftContinuityIncident,classifySignedContinuityClaimTransportError,triggerExactSignedBuilderFailureRecovery}
  from '../../src/reality-shift-continuity-auto-investigation-v1.js';
@@ -419,24 +419,13 @@ export default async function handler(req,res){
    workerStage=mode.publicationStage;
    if(!await attestCompletion(db))throw Error(mode.attestationError);
    if(!await releaseCompletedWake(db))throw Error(mode.errorPrefix+'_LEASE_RELEASE_UNVERIFIED');
-   // The existing receipt closeout can now consider the same connector
-   // settlement AFTER the independent review worker has a durable terminal
-   // acknowledgement. No extra wake, global shift selection or replay.
-   let exactShiftClose=null;
-   if(process.env.REALITY_FINAL_LOOP_PROVIDER_SETTLEMENT_ENABLED==='true'&&
-     outcome.safeResult==='PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK'){
-    exactShiftClose=await shiftRpc(db,'reality_close_employee_completion_shift_v1',{
-     p_owner_id:governedWakeScope.owner_id,p_shift_id:wakeReceipt.shift_id,p_worker_run_id:actualWorkerRunId
-    }).then(c=>{
-     if(c?.shift_id!==wakeReceipt.shift_id||
-      !['COMPLETION_WAITING_FOR_SOURCE_VALIDATION','COMPLETION_WAITING_FOR_FINAL_JOB_RECEIPTS','EMPLOYEE_SHIFT_EVIDENCE_REPORT'].includes(c.status)||
-      (c.status==='EMPLOYEE_SHIFT_EVIDENCE_REPORT'&&(c.completion_bound!==true||
-       c.original_jobs_independently_settled_in_this_shift!==c.authorized_source_job_count||
-       c.authorized_source_job_count<1||c.production_changed!==false||c.fully_unattended_shift_verified!==false)))
-      return {status:'EXACT_SHIFT_CLOSEOUT_READBACK_UNVERIFIED'};
-     return c;
-    }).catch(()=>({status:'EXACT_SHIFT_CLOSEOUT_READBACK_UNAVAILABLE'}));
-   }
+   const exactShiftClose=await readExactCompletedShiftCloseout({
+    enabled:process.env.REALITY_FINAL_LOOP_PROVIDER_SETTLEMENT_ENABLED==='true',
+    safeResult:outcome.safeResult,pulse:durableWorkerCompletion,
+    ownerId:governedWakeScope.owner_id,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
+    workerAttested:workerCompletionAttestedBeforeResponse,leaseReleased:wakeLeaseReleasedBeforeResponse,
+    read:scope=>shiftRpc(db,'reality_close_employee_completion_shift_v1',scope)
+   });
    return res.status(200).json({...outcome.body,signed_worker_release_wake:witness,
     ...(exactShiftClose?{completion_bound_work:exactShiftClose}:{}),
     original_job_completed:false,execution_authorized:false,installation_authorized:false,
