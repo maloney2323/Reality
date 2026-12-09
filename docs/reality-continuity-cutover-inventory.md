@@ -91,3 +91,7 @@ At `a754287`, GitHub reports 10 of 25 workflows passing, with shared Continuity,
 ### Shared invocation: exact read-only child review
 
 The canonical worker now uses both existing Universe entry points for child review: qualify the exact signed review event, recheck Continuity, then invoke its trusted adapter through the common receipt boundary. Missing registration, wrong original or release, and an authority-bearing result fail closed. The native adapter still owns the claim, provider read and independent ledger readback. Parent publication, verification and return retain their native contracts; a read-only receipt boundary is not a substitute. No new interface, registry, external-agent access, or benchmark authority is introduced.
+
+### Reveal the remaining failures together
+
+At `44cce92`, shared Continuity, native PostgreSQL and Final Loop lifecycle were green; 15 of 25 release workflows were red. Four existing qualification steps (corrective engineering, Chat intake, independent review, and verified maintenance return) stopped at their first failed command. Those steps now collect all of their existing syntax and behavior results in the same constrained test environments and fail at the end if any command fails. The other red jobs already invoke their full listed suites in one test runner. No check, credential boundary, deployment gate, or runtime capability changed. Use the resulting inventory to distinguish disconnected runtime behavior from the old worker layout; a known failure remains failure.
