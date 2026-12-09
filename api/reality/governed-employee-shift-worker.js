@@ -3,7 +3,7 @@
 // Universe, the qualifier, and independent verifiers own decisions and proof.
 import crypto from 'node:crypto';
 import {shiftDatabase, shiftRpc, isShiftDatabaseTransportUnreachable} from '../../src/reality-governed-shift-boundary-v1.js';
-import {advanceQualifiedLargeParentAdmission, verifyQualifiedSourceAdmissionReadback} from '../../src/reality-final-loop-pr-source-handoff-v1.js';
+import {advanceQualifiedLargeParentAdmission} from '../../src/reality-final-loop-pr-source-handoff-v1.js';
 import {Universe} from '../../src/reality-universe-interface-v1.js';
 // The same named contracts now enter through Universe, without changing the
 // signed execution or independent settlement implementation.
@@ -512,16 +512,18 @@ export default async function handler(req,res){
   };
 
   const deliveryCapability=process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
+  const exactChatGoalLane=deliveryCapability==='VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL';
   const originalLineageLane=deliveryCapability==='VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI';
   const repairCandidateLane=deliveryCapability==='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE';
   const childSourceStagingLane=deliveryCapability==='STAGE_EXACT_SIGNED_CHILD_SOURCE';
   const exactDeliveryLane=['INSTALL_EXACT_OWNER_APPROVED_ORIGINAL','VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'].includes(deliveryCapability);
-  const readSignedWorkerReleaseWitness=async(unifiedGraph,{exactLineageEvent=false}={})=>{
+  const readSignedWorkerReleaseWitness=async(unifiedGraph,{exactLineageEvent=false,exactChatGoalEvent=false}={})=>{
   const signedWorkerReleaseOperatingLane=inspectFinalLoopSignedWorkerOperatingLane({
    env:process.env,dbProject:db.project
   });
   const registeredRecoveryActionKeys=Object.freeze([
    'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+   ...(exactChatGoalLane&&exactChatGoalEvent?[deliveryCapability]:[]),
    ...(originalLineageLane&&exactLineageEvent?[deliveryCapability]:[]),
    ...(repairCandidateLane&&canonicalWakeClaim?.exact_repair_candidate_scope?[deliveryCapability]:[]),
    ...(childSourceStagingLane&&canonicalWakeClaim?.exact_child_source_staging_scope?[deliveryCapability]:[]),
@@ -603,6 +605,23 @@ export default async function handler(req,res){
    return {signedWorkerReleaseOperatingLane,registeredRecoveryActionKeys,signedWorkerCapabilityDelivery,signedWorkerDurableReleaseWake};
   };
 
+  if(exactChatGoalLane){
+   workerStage='EXACT_SIGNED_CHAT_FULL_GOAL_EVIDENCE';
+   const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
+    {expectedShiftId:wakeReceipt.shift_id});
+   const witness=await readSignedWorkerReleaseWitness(graph,{exactChatGoalEvent:true});
+   const outcome=await Universe.runClaimedSignedChatGoal({db,claim:canonicalWakeClaim,delivery:governedWakeScope,
+    release:witness.signedWorkerDurableReleaseWake,runId:actualWorkerRunId,leaseId:governedWakeClaimId});
+   if(outcome.durable_chat_goal_receipt_reobserved!==true||outcome.wake_event_id!==governedWakeScope.event_id||
+    outcome.original_job_completed!==false||outcome.installation_authorized!==false||outcome.production_changed!==false)
+    throw Error('EXACT_SIGNED_CHAT_FULL_GOAL_RETURN_UNVERIFIED_NO_REPLAY');
+   const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
+    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:outcome.status});
+   if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))throw Error('EXACT_SIGNED_CHAT_GOAL_PULSE_UNVERIFIED');
+   durableWorkerCompletion=pulse;
+   if(!await attestCompletion(db)||!await releaseCompletedWake(db))throw Error('EXACT_SIGNED_CHAT_GOAL_CLOSEOUT_UNVERIFIED');
+   return res.status(200).json({...outcome,execution_authorized:false});
+  }
   if(repairCandidateLane||canonicalWakeClaim?.exact_repair_candidate_scope||
      childSourceStagingLane||canonicalWakeClaim?.exact_child_source_staging_scope||
      exactDeliveryLane||canonicalWakeClaim?.exact_original_delivery_scope||
@@ -686,7 +705,7 @@ export default async function handler(req,res){
     workerStage='SOURCE_ADMISSION_CANONICAL_RETURN';
     const after=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
     const afterPlans=await shiftRpc(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:wakeReceipt.shift_id});
-    readback=verifyQualifiedSourceAdmissionReadback({proposal,admission,graph:after,staged:afterPlans});
+    readback=Universe.qualifyExactCurrentShiftAdmissionReturn({proposal,admission,graph:after,staged:afterPlans,claim:claimedSourceAdmission});
     if(readback.status==='SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED'){
      workerStage='SOURCE_ADMISSION_EXISTING_QUALIFIER_RETURN';
      successor=await Universe.returnAdmittedOriginalToExistingQualifier({db,workerRunId:actualWorkerRunId,readback,
@@ -698,14 +717,17 @@ export default async function handler(req,res){
 
     }
    }
+   if(readback?.status!=='SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED')
+    throw Error('SOURCE_ADMISSION_EXACT_CANONICAL_READBACK_REQUIRED_NO_REPLAY');
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
-    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:successor?.status??readback?.status??admission.status});
+    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:successor?.status??readback.status});
    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))throw Error('SOURCE_ADMISSION_PULSE_UNVERIFIED');
    durableWorkerCompletion=pulse;
    workerStage='WORKER_RESPONSE_PUBLICATION';
    if(!await attestCompletion(db))throw Error('SOURCE_ADMISSION_WORKER_COMPLETION_UNVERIFIED');
    if(!await releaseCompletedWake(db))throw Error('SOURCE_ADMISSION_LEASE_RELEASE_UNVERIFIED');
-   return res.status(200).json({status:successor?.status??readback?.status??admission.status,admission,readback,successor,
+   return res.status(200).json({status:successor?.status??readback.status,admission,readback,successor,
+    current_shift_verified_auto_admission:readback,
     execution_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false,new_shift_started:false});
   }
   // A canonical RESUME is already one exact signed event, not a general

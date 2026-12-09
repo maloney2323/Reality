@@ -1,5 +1,5 @@
 import {recordOneFinalLoopEvidenceCheckpoint} from './reality-final-loop-signed-worker-bridge-v1.js';
-import {returnAdmittedOriginalToExistingQualifier} from './reality-final-loop-pr-source-handoff-v1.js';
+import {returnAdmittedOriginalToExistingQualifier,verifyQualifiedSourceAdmissionReadback} from './reality-final-loop-pr-source-handoff-v1.js';
 import {stageClaimedChildSourcePlan} from './reality-final-loop-pr-source-handoff-v1.js';
 // Thin Universe logical contract. Existing sources, scope fences and
 // independent verification remain authoritative. No new storage or dispatcher.
@@ -847,6 +847,39 @@ async function readExactReviewedRecoveryDisposition({
  }catch{return noLink();}
 }
 
+// Qualification can make an existing exact owner review ready. It cannot
+// stage a different Chat candidate, publish a draft, or authorize install.
+async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId,env=process.env,call=shiftRpc,fetchImpl=fetch}={}){
+ const denied=()=>freeze({status:'SIGNED_CHAT_FULL_GOAL_EXACT_WAKE_UNVERIFIED',
+  original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false});
+ if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL'||
+  delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  !UUID.test(delivery.event_id||'')||!UUID.test(delivery.owner_id||'')||!UUID.test(leaseId||'')||
+  claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.event_id!==delivery.event_id||
+  claim.shift_id!==delivery.shift_id||claim.worker_run_id!==runId||claim.execution_authorized!==false||
+  claim.original_job_completed!==false||claim.production_changed!==false||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.shift_id!==delivery.shift_id||
+  release.worker_run_id!==runId||release.release_sha!==delivery.release_sha||release.release_activated!==false)return denied();
+ const {advanceSignedChatFullGoalAcceptance}=await import('./reality-signed-chat-full-goal-acceptance-v1.js');
+ return advanceSignedChatFullGoalAcceptance({db,env,shiftId:delivery.shift_id,workerRunId:runId,
+  expectedSignedWake:{...delivery,lease_id:leaseId},call,fetchImpl});
+}
+
+// Admission of a source creates an obligation, never authority to execute
+// it. A provider timeout requires exact ledger readback, not another claim.
+function qualifyExactCurrentShiftAdmissionReturn({proposal,admission,graph,staged,claim}={}){
+ const denied=()=>freeze({status:'SOURCE_ADMISSION_CANONICAL_READBACK_REQUIRED',read_only:true,
+  automatic_retry_permitted:false,original_job_completed:false,execution_authorized:false,production_changed:false});
+ if(claim?.status!=='EXACT_SOURCE_ADMISSION_EVENT_CLAIMED'||claim.execution_authorized!==false||
+  claim.owner_id!==proposal?.owner_id||claim.shift_id!==proposal.shift_id||
+  claim.source_plan_id!==proposal.source_plan_id||claim.source_ref!==proposal.source_ref||
+  !UUID.test(claim.event_id||'')||!UUID.test(claim.worker_run_id||'')||
+  admission?.execution_authorized!==false||admission.original_job_completed!==false||admission.production_changed!==false||
+  admission.owner_approval_granted!==false||admission.child_original_admitted!==false)return denied();
+ return verifyQualifiedSourceAdmissionReadback({proposal,admission,graph,staged});
+}
+
 async function stageClaimedOriginalLineage({
  db,delivery,claim,release,guard,direction,runId,leaseId,env=process.env,call=shiftRpc,fetchImpl=fetch
 }={}){
@@ -968,7 +1001,7 @@ export const Universe=freeze({
  forConversation:createUniverseInterface,
  projectOwnerCapabilityRegistry,
  projectUniverseAdmissionObservations,
- validateUniverseAdmissionInventory,planOriginalAdmission:planUniverseOriginalAdmission,returnAdmittedOriginalToExistingQualifier,
+ validateUniverseAdmissionInventory,planOriginalAdmission:planUniverseOriginalAdmission,qualifyExactCurrentShiftAdmissionReturn,returnAdmittedOriginalToExistingQualifier,
  projectOwnerFinalLoopTimeReadback,
  projectFinalLoopOwnerReviewedRecoveryGuidance,
  projectRealityFinalLoopExecutiveBrief,
@@ -979,7 +1012,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ verifyClaimedMaintenanceCaseCi,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

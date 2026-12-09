@@ -461,7 +461,7 @@ async function runExactReviewLane({projection={},unregistered=false,wrongEvent=f
  const handoff={event_id:signedEvent,original_work_id:work,source_ref:source};
  const deps={db:{},process:{env:{}},wakeReceipt:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
   governedWakeScope:{kind:'RESUME',owner_id:owner,shift_id:shift,event_id:wrongEvent?shift:signedEvent},
-  actualWorkerRunId:workerId,finalLoopContinuityIngress:view,ingressTrigger,claimedParentStage:null,
+  actualWorkerRunId:workerId,governedWakeClaimId:workerId,finalLoopContinuityIngress:view,ingressTrigger,claimedParentStage:null,
   canonicalEventRuntime:true,strictContinuityCycle:true,selectEngineeringDispatchScope,
   requireFreshFinalLoopContinuity:async()=>{calls.push(['verified ingress','verified pre-effect','verified return'][fresh++]);return drift&&fresh===2?{...view,revision:5}:view;},
   assertRealityUnifiedShiftGraph:g=>g,classifySignedFinalLoopStagedPlanActions:()=>[],
