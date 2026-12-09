@@ -20,14 +20,13 @@ import {assertRealityUnifiedShiftGraph}
 import {inspectFinalLoopOnExistingSignedWorker} from '../../src/reality-final-loop-signed-worker-bridge-v1.js';
 import {isDurablyCompletedShiftWorkerPulse,mayAcknowledgeCompletedShiftWake,readExactCompletedShiftCloseout}
  from '../../src/reality-shift-worker-durable-completion-v1.js';
-import {investigateOneSignedShiftContinuityIncident,classifySignedContinuityClaimTransportError,triggerExactSignedBuilderFailureRecovery}
+import {investigateOneSignedShiftContinuityIncident,classifySignedContinuityClaimTransportError}
  from '../../src/reality-shift-continuity-auto-investigation-v1.js';
 import {attestSignedWorkerLoadedCapabilities}
  from '../../src/reality-signed-worker-capability-delivery-v1.js';
 import {inspectFinalLoopSignedWorkerOperatingLane}
  from '../../src/reality-signed-worker-operating-lane-v1.js';
 import {routeVerifiedFinalLoopResumeTrigger, routeQualifiedSourceAdmissionTrigger, finalLoopEventTriggerEnabled, parseFinalLoopGovernedWake, verifyFinalLoopGovernedWakeScope, verifyCanonicalGovernedWakeDelivery} from '../../src/reality-governed-auto-trigger-v1.0.js';
-import {generateOneSignedMaintenanceFrozenTestDraft} from '../../src/reality-signed-maintenance-repair-model-candidate-v1.js';
 export const maxDuration=60;
 function validSecret(req,env){
  const secret=String(env.REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN||'');
@@ -231,26 +230,10 @@ export default async function handler(req,res){
     }],
     ['QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',async()=>{
      workerStage='EXACT_DIAGNOSTIC_FROZEN_TEST_PREPARATION';
-     const draft=await generateOneSignedMaintenanceFrozenTestDraft({
-      db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,fetchImpl:fetch,
-      expectedDiagnosticScope:claimedEvidenceReceipt.diagnostic_test_scope});
-     const verified=draft?.status==='SIGNED_FROZEN_TEST_BUILD_RESULT_RECORDED'&&
-      draft.maintenance_id===claimedEvidenceReceipt.diagnostic_test_scope.maintenance_id&&
-      /^sha256:[a-f0-9]{64}$/.test(draft.receipt_sha256||'')&&
-      ['DRAFT','INSUFFICIENT_EVIDENCE','PROVIDER_UNVERIFIED'].includes(draft.draft_state)&&
-      draft.independent_ci_verified===false&&draft.installation_authorized===false&&
-      draft.original_job_completed===false&&draft.production_changed===false;
-     let builderRecovery=null;
-     if(verified&&['PROVIDER_UNVERIFIED','INSUFFICIENT_EVIDENCE'].includes(draft.draft_state)){
-      builderRecovery=await triggerExactSignedBuilderFailureRecovery({
-       db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,fetchImpl:fetch,
-       maintenanceId:draft.maintenance_id,failureReceiptSha256:draft.receipt_sha256
-      }).catch(()=>({status:'EXACT_BUILDER_FAILURE_TRIAGE_UNVERIFIED_NO_REPLAY',
-       execution_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false}));
-     }
-     const status=verified?'DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN':'DIAGNOSTIC_TEST_PREPARATION_UNVERIFIED';
-     return {safeResult:status,body:{status,diagnostic_test_preparation_only:true,draft,
-      ...(builderRecovery?{builder_recovery:builderRecovery}:{})}};
+     const result=await Universe.prepareClaimedDiagnosticFrozenTest({
+      db,env:process.env,claim:claimedEvidenceReceipt,delivery:governedWakeScope,
+      release:signedEvidenceWitness,workerRunId:actualWorkerRunId,fetchImpl:fetch});
+     return {safeResult:result.status,body:result};
     }],
     ['REQUALIFY_EXISTING_CONTINUITY_SOURCE',async()=>{
      workerStage='EXACT_QUALIFIER_DIAGNOSTIC_INVESTIGATION';

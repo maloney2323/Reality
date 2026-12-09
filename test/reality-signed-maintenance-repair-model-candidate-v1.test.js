@@ -485,37 +485,9 @@ test('the existing signed event carries exact diagnostic scope into the frozen b
  assert.ok(start>=0&&end>start);
  const frozen=worker.slice(start,end);
  assert.match(frozen,/workerStage='EXACT_DIAGNOSTIC_FROZEN_TEST_PREPARATION'/);
- assert.match(frozen,/generateOneSignedMaintenanceFrozenTestDraft\(\{[\s\S]*?workerRunId:actualWorkerRunId/);
- assert.match(frozen,/expectedDiagnosticScope:claimedEvidenceReceipt.diagnostic_test_scope/);
- assert.match(frozen,/failureReceiptSha256:draft.receipt_sha256/);
+ assert.match(frozen,/Universe\.prepareClaimedDiagnosticFrozenTest\(\{[\s\S]*?claim:claimedEvidenceReceipt[\s\S]*?release:signedEvidenceWitness[\s\S]*?workerRunId:actualWorkerRunId/);
  assert.match(worker.slice(end),/investigateOneSignedShiftContinuityIncident\(\{[\s\S]*?workerRunId:actualWorkerRunId/);
  for(const rpc of ['claim_signed_maintenance_frozen_test_draft_v1','record_signed_maintenance_frozen_test_draft_v1','record_signed_builder_recovery_decision_v1'])assert.ok(boundary.includes(rpc),rpc);
-});
-
-test('thin worker publishes the exact verified frozen builder receipt and never promotes mismatched evidence',async()=>{
- const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const marker="['QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',async()=>{";
- const start=worker.indexOf(marker),end=worker.indexOf("['REQUALIFY_EXISTING_CONTINUITY_SOURCE',async()=>{",start);
- assert.ok(start>=0&&end>start);
- const body=worker.slice(start+marker.length,end).trim().replace(/\}\],$/,'');
- const fn=Object.getPrototypeOf(async()=>{}).constructor(
-  'db','process','wakeReceipt','actualWorkerRunId','fetch','claimedEvidenceReceipt',
-  'generateOneSignedMaintenanceFrozenTestDraft','triggerExactSignedBuilderFailureRecovery',
-  'let workerStage;\n'+body);
- const draft={status:'SIGNED_FROZEN_TEST_BUILD_RESULT_RECORDED',maintenance_id:maint,receipt_sha256:hash('3'),
-  draft_state:'DRAFT',independent_ci_verified:false,installation_authorized:false,
-  original_job_completed:false,production_changed:false};
- const scope={maintenance_id:maint};
- const invoke=result=>fn(db,{env},{shift_id:shift},run,async()=>{}, {diagnostic_test_scope:scope},
-  async request=>{assert.equal(request.expectedDiagnosticScope,scope);assert.equal(request.workerRunId,run);return result;},
-  async()=>assert.fail('a successful or mismatched receipt must not dispatch recovery'));
- const good=await invoke(draft);
- assert.equal(good.safeResult,'DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN');
- assert.equal(good.body.draft,draft);
- for(const override of [{maintenance_id:run},{installation_authorized:true},{receipt_sha256:null}, {original_job_completed:true}]){
-  const denied=await invoke({...draft,...override});
-  assert.equal(denied.safeResult,'DIAGNOSTIC_TEST_PREPARATION_UNVERIFIED');
- }
 });
 
 test('missing, cross-owner, wrong source, mismatched receipt or invented RED evidence never reaches the builder model',async()=>{
