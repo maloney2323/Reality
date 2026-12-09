@@ -107,3 +107,7 @@ All 25 workflows finished; ten passed and 15 failed. Expanded command totals: [C
 | Corrective engineering | The confirmed exact recovery entry passes; staged corrective CI, provider readback and reentry still require end-to-end signed evidence. Historical auxiliary and canary paths are not authorization for a replacement. |
 | Maintenance qualification | Both failures still expose the old first-eligible preflight/epoch path. The existing exact case-CI receipt binding does not freshly attest source for that path. |
 | Verified return | The expanded run exposes old direct installer, classifier and health assertions plus the separate artifact handoff. Exact original delivery and settlement proof must not be substituted for the provider artifact/review return that selects the next operation. |
+
+### Failed worker does not authorize an unknown external effect
+
+The exact provider-reservation trigger handles a terminal FAILED run as an incident requiring reconciliation, not as proof of nonexecution. The canonical event's successful continuation hooks require a completed proof stage; the existing wake transport still requires a current independent event and a one-use claim. PostgreSQL qualification additionally exercises the original effect claim from a new, valid signed lease after the previous worker has failed. It must return the already-reserved/no-replay disposition and retain the old worker, attempt and immutable reservation. This fixture is not a provider call or benchmark deployment, and it does not re-enable any of the legacy unqualified paths.
