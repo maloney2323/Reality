@@ -1,6 +1,7 @@
 import {buildObservedRecoveryContext} from '../src/reality-evidence-driven-capability-router-v1.js';
 import {investigateOneSignedShiftContinuityIncident,CONTINUITY_AUTONOMOUS_RESOLUTION_OBJECTIVE} from '../src/reality-shift-continuity-auto-investigation-v1.js';
 import test from 'node:test';
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {shiftRpc} from '../src/reality-governed-shift-boundary-v1.js';
@@ -309,7 +310,7 @@ test('child SQL and worker integrate without mutating native review admission or
  assert.match(sql,/FOR UPDATE OF a SKIP LOCKED/);
  const worker=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/advanceOneFinalLoopChildReview/);
+ assert.match(worker,/advanceCanonicalFinalLoopChildReview/);
  assert.match(worker,/requestFinalLoopChildApprovalFromAcceptedOriginal/);
  const gateway=readFileSync(new URL(
   '../src/reality-governed-openai-gateway-v1.js',import.meta.url),'utf8');
@@ -471,6 +472,32 @@ test('canonical claim, isolated computation and independent return preserve one 
   REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:canonicalDb.project,
   REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:canonicalDb.project,
   REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED:'false',REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED:'false'};
+ const registeredKey='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
+ const selected={
+  trigger:{...trigger,continuity_root_id:root,next_action:registeredKey,canonical_claim_required:true,
+   new_attempt_authorized:false,previous_attempt_budget_preserved:true,
+   original_job_completed:false,production_changed:false},
+  delivery:{kind:'RESUME',event_id:event,owner_id:owner,shift_id:shift,
+   plan_fingerprint:h.plan_fingerprint,release_sha:'a'.repeat(40)},
+  wake:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
+  graph:{status:'UNIFIED_OWNER_JOB_CONTROL_READY',owner_id:owner,shift_id:shift,
+   plan_fingerprint:h.plan_fingerprint,installation_authorized:false,production_changed:false},
+  release:{status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,
+   shift_id:shift,release_sha:'a'.repeat(40)},
+  workerRunId:run,registeredActionKeys:[registeredKey],continuity,
+  env:{...canonicalEnv,REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ENABLED:'true',
+   REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:registeredKey}
+ };
+ assert.equal(Universe.qualifySignedEvent(selected),registeredKey);
+ for(const invalid of [
+  {release:null},
+  {release:{...selected.release,worker_run_id:other}},
+  {release:{...selected.release,release_sha:'b'.repeat(40)}},
+  {delivery:{...selected.delivery,event_id:other}},
+  {trigger:{...selected.trigger,continuity_head_sha256:hash('0')}},
+  {trigger:{...selected.trigger,new_attempt_authorized:true}},
+  {registeredActionKeys:[]}
+ ])assert.equal(Universe.qualifySignedEvent({...selected,...invalid}),null);
  let reads=0,claims=0,prepares=0,verifies=0,modelCalls=0,drift=false,verificationMode=false;
  let returnDrift=false,rejectionObservation=null;
  const fetchImpl=()=>{throw Error('CANONICAL_WORKER_MUST_NOT_CALL_MODEL_DIRECTLY')};
@@ -908,7 +935,7 @@ test('transport is attached to existing signed worker and canonical service-only
  assert.match(router,/release\?\.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'/);
  assert.match(router,/release\.worker_run_id!==workerRunId/);
  assert.match(router,/release\.release_sha!==delivery\.release_sha/);
- assert.match(worker,/selectRegisteredSignedEventCapability\(\{[\s\S]*?release:signedWorkerDurableReleaseWake,[\s\S]*?workerRunId:actualWorkerRunId/);
+ assert.match(worker,/Universe\.qualifySignedEvent\(\{[\s\S]*?release:signedWorkerDurableReleaseWake,[\s\S]*?workerRunId:actualWorkerRunId/);
  assert.match(worker,/registeredEventHandlers\.get\(selectedEventCapability\)/);
  assert.match(worker,/runIsolatedAdvisory:transport\.runIsolatedAdvisory/);
 });
@@ -993,7 +1020,7 @@ test('verified suspension reaches existing investigation without replay or a sec
  const sql=readFileSync(new URL('../sql/reality-final-loop-blocker-incident-handoff-v1.sql',import.meta.url),'utf8');
  const investigator=readFileSync(new URL('../src/reality-shift-continuity-auto-investigation-v1.js',import.meta.url),'utf8');
  const start=worker.indexOf('const verifiedSuspensionInvestigationDue=');
- const stop=worker.indexOf('let finalLoopParentIntegration=',start);
+ const stop=worker.indexOf("workerStage='EXACT_CLAIMED_REVIEW_CONTINUITY_RETURN_FENCE'",start);
  assert.ok(start>=0&&stop>start);
  const route=worker.slice(start,stop);
  for(const marker of ['FINAL_LOOP_CANONICAL_SPINE_RETURN_INDEPENDENTLY_OBSERVED_ORIGINAL_OPEN','QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY','child_claimed===false','model_invoked===false','original_job_completed===false','FINAL_LOOP_VERIFIED_SUSPENSION_INVESTIGATION_REQUIRED','reality_observe_signed_shift_no_progress_v1','investigateOneSignedShiftContinuityIncident']) assert.ok(route.includes(marker),marker);
