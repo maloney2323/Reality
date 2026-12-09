@@ -176,9 +176,12 @@ test('unsafe or fabricated provider result can never become a completed job',asy
 test('the signed worker routes a real registered capability and reports missing others',()=>{
  const worker=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/await invokeOneRegisteredSignedCapability\(/);
- assert.match(worker,/planGovernedCapabilitiesFromOwnerReceipts\(/);
- assert.match(worker,/governed_capability_plan:governedCapabilityPlan/);
+ // Planning is read-only on handoff health; execution enters through the
+ // current exact Universe event or fails closed if the adapter is absent.
+ assert.match(worker,/const selectedEventCapability=Universe\.qualifySignedEvent\(/);
+ assert.match(worker,/const selectedEventHandler=registeredEventHandlers\.get\(selectedEventCapability\)/);
+ assert.match(worker,/await Universe\.verifyClaimedMaintenanceCaseCi\(/);
+ assert.match(worker,/throw Error\('EXACT_SIGNED_CAPABILITY_ADAPTER_NOT_CONNECTED'\)/);
  const module=readFileSync(new URL(
   '../src/reality-evidence-driven-capability-router-v1.js',import.meta.url),'utf8');
  assert.doesNotMatch(module,/#211|#307|#308|maloney2323|Reality\/pull\/211/);
@@ -199,20 +202,25 @@ test('owner Chat uses the generic plan to show missing and registered capability
  assert.doesNotMatch(ui,/#211|#307|#308/);
 });
 
-test('worker binds registered CI dispatch to independently re-read signed graph before later graph declaration',()=>{
+test('worker binds registered CI dispatch to a fresh exact signed graph before handling the receipt',()=>{
  const source=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const begin=source.indexOf("workerStage='SIGNED_MAINTENANCE_CASE_CI_EXECUTOR'");
- const end=source.indexOf("workerStage='SIGNED_MAINTENANCE_CASE_CI_INDEPENDENT_DIAGNOSTIC_REVIEW'",begin);
- assert.ok(begin>0&&end>begin,'expected registered CI dispatch stage');
+ const fence=source.slice(source.indexOf('const requireFreshFinalLoopContinuity='),source.indexOf('const deliveryCapability='));
+ assert.match(fence,/assertRealityUnifiedShiftGraph\(\s*scopedGraph\?\?await shiftRpc\(db,'reality_read_current_shift_execution_graph_v1',\{\}\)/);
+ assert.match(fence,/expectedShiftId:wakeReceipt\.shift_id/);
+ assert.match(fence,/guard\.continuity_root_id!==prior\?\.continuity_root_id/);
+ assert.match(fence,/guard\.continuity_head_sha256!==fresh\.continuity_head_sha256/);
+ const begin=source.indexOf("workerStage='EXACT_SIGNED_CASE_CI_VERIFIER'");
+ const end=source.indexOf('const otherQualifiedRoute=',begin);
+ assert.ok(begin>0&&end>begin);
  const ci=source.slice(begin,end);
- assert.match(ci,/graph:assertRealityUnifiedShiftGraph\(await shiftRpc\(db,/);
- assert.match(ci,/reality_read_current_shift_execution_graph_v1/);
- assert.match(ci,/expectedShiftId:wakeReceipt\.shift_id/);
+ const fresh=ci.indexOf('const current=await requireFreshFinalLoopContinuity()');
+ const dispatch=ci.indexOf('await Universe.verifyClaimedMaintenanceCaseCi(');
+ const continuityReturn=ci.indexOf('await requireFreshFinalLoopContinuity(graph)',dispatch);
+ assert.ok(fresh>=0&&dispatch>fresh&&continuityReturn>dispatch);
+ assert.match(ci.slice(fresh,dispatch),/claimedEventId:governedWakeScope\.event_id/);
+ assert.match(ci.slice(dispatch,continuityReturn),/claim:canonicalWakeClaim,wake:wakeReceipt,workerRunId:actualWorkerRunId,trigger/);
  assert.doesNotMatch(ci,/graph:\s*unifiedGraph\b/);
- assert.ok(source.indexOf('const unifiedGraph=')>end,
-  'later broad employee execution graph must not be used during CI dispatch');
 });
-
 
 test('existing categorized incident routes to registered action type without granting execution',()=>{
  const i='cccccccc-cccc-4ccc-cccc-cccccccccccc';
