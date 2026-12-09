@@ -750,3 +750,39 @@ test('source broker permits only its registered signed recovery RPCs',async()=>{
  await assert.rejects(()=>invoke(c,'unregistered_recovery_scope',{}),/UNREGISTERED_SOURCE_RPC/);
  assert.equal(seen.length,3);
 });
+
+test('canonical repair generation refuses broad, duplicate or mismatched signed scope without model calls',async()=>{
+ const uid=n=>'aaaaaaaa-aaaa-4aaa-8aaa-'+String(n).padStart(12,'0');
+ const signed={event_id:uid(1),lease_id:uid(2),release_claim_id:uid(3),maintenance_id:maint,owner_id:uid(4),
+  worker_run_id:run,shift_id:shift,release_sha:env.VERCEL_GIT_COMMIT_SHA,source_ref:claim.source_ref,
+  original_work_id:'work:'+'a'.repeat(32),source_head_sha:'b'.repeat(40),continuity_root_id:uid(5),
+  continuity_head_sha256:hash('1'),continuity_revision:22,independent_review_receipt_sha256:hash('2')};
+ const canonical={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'};
+ const flags={model_invocation_authorized:false,installation_authorized:false,production_changed:false,
+  original_job_completed:false,new_shift_started:false};
+ let calls=0;
+ const invoke=(expectedSignedScope,result)=>generateOneSignedMaintenanceRepairCandidate({db,env:canonical,shiftId:shift,workerRunId:run,
+  expectedSignedScope,fetchImpl:async()=>assert.fail('no model, source or provider call'),
+  readSource:async()=>assert.fail('source read before exact scope was accepted'),
+  call:async(_db,name,args)=>{
+   calls++;assert.equal(name,'reality_claim_exact_signed_maintenance_repair_candidate_v1');
+   assert.deepEqual(args,{p_event_id:signed.event_id,p_worker_run_id:run,p_lease_id:signed.lease_id,p_release_sha:signed.release_sha});
+   return result;
+  }});
+ assert.equal((await invoke(null)).status,'EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_SCOPE_REQUIRED');
+ assert.equal((await invoke({...signed,worker_run_id:uid(9)})).status,'EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_SCOPE_REQUIRED');
+ assert.equal(calls,0);
+ const duplicate=await invoke(signed,{status:'SIGNED_MAINTENANCE_MODEL_CANDIDATE_ALREADY_CLAIMED_NO_REPLAY',...flags});
+ assert.equal(duplicate.status,'SIGNED_MAINTENANCE_MODEL_CANDIDATE_ALREADY_CLAIMED_NO_REPLAY');
+ const wrong=await invoke(signed,{...signed,status:'EXISTING_SIGNED_MAINTENANCE_MODEL_CANDIDATE_LEASED',
+  original_work_id:'work:'+'0'.repeat(32),model_invocation_authorized:true});
+ assert.equal(wrong.status,'EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_READBACK_MISMATCH_NO_REPLAY');
+ assert.equal(calls,2);
+ const sql=readFileSync(new URL('../sql/reality-exact-signed-maintenance-repair-candidate-v1.sql',import.meta.url),'utf8');
+ assert.match(sql,/h\.existing_original_work_id=e\.original_work_id/);
+ assert.match(sql,/sw\.worker_lease_id=p_lease_id/);
+ assert.match(sql,/m\.independent_review_receipt_sha256=e\.source_receipt_sha256/);
+ assert.match(sql,/FOR UPDATE OF e,l,w,h,m/);
+ assert.match(sql,/ON CONFLICT\(maintenance_id\) DO NOTHING/);
+ assert.doesNotMatch(sql,/LIMIT\s+1/i);
+});
