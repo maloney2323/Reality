@@ -355,16 +355,8 @@ export default async function handler(req,res){
      const review=await advanceOneShiftContinuityIndependentReview({
       db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
       reviewEventId:governedWakeScope.event_id,fetchImpl:fetch});
-     if(claimedEvidenceReceipt?.pinned_builder_review_only===true){
-      if(review?.status!=='PINNED_HISTORICAL_SOURCE_REOBSERVED'||review.independent_review_receipt_recorded!==true||
-       review.review_event_id!==governedWakeScope.event_id||review.review_worker_run_id!==actualWorkerRunId||
-       review.investigation_receipt_sha256!==claimedEvidenceReceipt.investigation_receipt_sha256||
-       !/^sha256:[a-f0-9]{64}$/.test(review.independent_review_receipt_sha256||'')||
-       review.current_execution_target_qualified!==false||review.execution_authorized!==false||
-       review.replay_authorized!==false||review.original_job_completed!==false)
-       throw Error('EXACT_PINNED_REVIEW_RECEIPT_UNVERIFIED_NO_REPLAY');
-      return {safeResult:review.status,body:{status:review.status,independent_review_only:true,independent_review:review}};
-     }
+     if(claimedEvidenceReceipt?.pinned_builder_review_only===true)
+      return {safeResult:review?.status,body:{status:review?.status,independent_review_only:true,independent_review:review}};
      const verified=['SOURCE_MATCHED_NEEDS_FROZEN_TEST','SOURCE_CHANGED_NEEDS_FROZEN_TEST'].includes(review?.status)&&
       review.review_event_id===governedWakeScope.event_id&&review.independent_source_reobservation_completed===true&&
       review.independent_repair_test_completed===false&&review.previous_attempt_budget_preserved===true&&
@@ -433,7 +425,8 @@ export default async function handler(req,res){
    // Preserve the existing failure attestation and lease-release pathway.
    if(diagnosticMode&&outcome.safeResult!=='DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED')
     throw Error('DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED');
-   if(maintenanceDiagnosticReview&&outcome.safeResult!=='INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN')
+   if(maintenanceDiagnosticReview&&claimedEvidenceReceipt?.pinned_builder_review_only!==true&&
+      outcome.safeResult!=='INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN')
     throw Error('DIAGNOSTIC_INDEPENDENT_REVIEW_OUTCOME_UNVERIFIED');
    if(diagnosticTestPreparation&&outcome.safeResult!=='DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN')
     throw Error('DIAGNOSTIC_TEST_PREPARATION_OUTCOME_UNVERIFIED');
@@ -441,7 +434,8 @@ export default async function handler(req,res){
    // contract, even when the handler returned normally. Missing/ambiguous
    // receipts must enter the existing failure and reconciliation pathway,
    // never a completed wake that masks an unfinished evidence obligation.
-   if(!Universe.hasVerifiedEvidenceCapabilityOutcome(mode.key,outcome.safeResult))
+   if(!Universe.hasVerifiedEvidenceCapabilityOutcome(mode.key,outcome.safeResult,{
+    claimedReceipt:claimedEvidenceReceipt,review:outcome.body?.independent_review}))
     throw Error(mode.errorPrefix+'_EXPECTED_OUTCOME_UNVERIFIED_NO_REPLAY');
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:outcome.safeResult});

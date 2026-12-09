@@ -281,12 +281,15 @@ test('worker only refreshes Universe and executive priorities from fresh same-wo
  assert.equal(reads,2);
 });
 
-test('newly acknowledged atomic checkpoint defers Universe and executive publication until the next signed wake',()=>{
- const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const section=worker.slice(worker.indexOf("workerStage='FINAL_LOOP_POST_RECOVERY_UNIVERSE_RETURN'"),worker.indexOf("workerStage='WORKER_RESPONSE_PUBLICATION'",worker.indexOf("workerStage='FINAL_LOOP_POST_RECOVERY_UNIVERSE_RETURN'")));
- assert.match(section,/finalLoopExecutiveBrief=projectRealityFinalLoopExecutiveBrief\(\{\}\)/);
- assert.match(section,/if\(finalLoopEvidenceCheckpoint\?\.evidence_checkpoint_acknowledged!==true\)\{[\s\S]*?const universeReturnView=await requireFreshFinalLoopContinuity\(universeReturnGraph\)/);
- assert.match(section,/\}else\{\s*finalLoopUniverseFeedback=\{\s*status:'FINAL_LOOP_UNIVERSE_CHECKPOINT_REBOUND_NEXT_WAKE_REQUIRED'/);
+test('newly acknowledged atomic checkpoint defers Universe and executive publication until the next signed wake',async()=>{
+ const r=await Universe.readSignedPostActionUniverseFeedback({
+  env:feedbackEnv,ingress:signedView.shared_continuity_guard,
+  checkpoint:{evidence_checkpoint_acknowledged:true,next_continuity_revision:4},
+  readCurrentContinuity:async()=>assert.fail('stale wake attempted fresh Continuity read for publication'),
+  call:async()=>assert.fail('stale wake attempted verified outcomes read for publication')
+ });
+ assert.equal(r.feedback.status,'FINAL_LOOP_UNIVERSE_CHECKPOINT_REBOUND_NEXT_WAKE_REQUIRED');
+ assert.equal(r.executive,null);
 });
 
 test('terminal independent Universe outcome supersedes stale recovery guidance and returns attention to the next unfinished source',()=>{

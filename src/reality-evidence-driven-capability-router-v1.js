@@ -501,7 +501,26 @@ const verifiedEvidenceOutcomeByCapability=Object.freeze({
   'PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK']),
  INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY:Object.freeze(['SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK'])
 });
-export function hasVerifiedEvidenceCapabilityOutcome(capability,status){
+export function hasVerifiedEvidenceCapabilityOutcome(capability,status,{claimedReceipt,review}={}){
+ const pinned=claimedReceipt?.pinned_builder_review_only===true;
+ if(pinned||status==='PINNED_HISTORICAL_SOURCE_REOBSERVED'){
+  return pinned&&capability==='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'&&
+   status==='PINNED_HISTORICAL_SOURCE_REOBSERVED'&&
+   claimedReceipt.status==='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'&&
+   claimedReceipt.independent_review_only===true&&claimedReceipt.maintenance_diagnostic_review===true&&
+   claimedReceipt.execution_authorized===false&&claimedReceipt.production_changed===false&&
+   review?.status===status&&review.independent_review_receipt_recorded===true&&
+   review.historical_source_verified===true&&review.current_execution_target_qualified===false&&
+   UUID.test(claimedReceipt.event_id||'')&&UUID.test(claimedReceipt.worker_run_id||'')&&
+   /^sha256:[a-f0-9]{64}$/.test(claimedReceipt.investigation_receipt_sha256||'')&&
+   review.review_event_id===claimedReceipt.event_id&&review.review_worker_run_id===claimedReceipt.worker_run_id&&
+   review.owner_id===claimedReceipt.owner_id&&review.shift_id===claimedReceipt.shift_id&&
+   review.original_work_id===claimedReceipt.original_work_id&&review.source_ref===claimedReceipt.source_ref&&
+   review.investigation_receipt_sha256===claimedReceipt.investigation_receipt_sha256&&
+   /^sha256:[a-f0-9]{64}$/.test(review.independent_review_receipt_sha256||'')&&
+   ['execution_authorized','replay_authorized','installation_authorized','original_job_completed','production_changed']
+    .every(k=>review[k]===false);
+ }
  return typeof capability==='string'&&typeof status==='string'&&
   Object.hasOwn(verifiedEvidenceOutcomeByCapability,capability)&&
   verifiedEvidenceOutcomeByCapability[capability].includes(status);

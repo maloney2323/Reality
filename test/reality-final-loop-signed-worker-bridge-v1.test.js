@@ -282,15 +282,47 @@ test('write receipt cannot authorize installation or original settlement',async(
   call:async()=>({...receipt,original_job_completed:true})});
  assert.equal(r.status,'FINAL_LOOP_DB_CHECKPOINT_RECEIPT_UNVERIFIED_NO_REPLAY');
 });
-test('one signed worker integrates readback and optional checkpoint only',()=>{
- const worker=readFileSync(new URL(
-  '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const boundary=readFileSync(new URL(
-  '../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
- assert.match(worker,/recordOneFinalLoopEvidenceCheckpoint/);
- assert.match(worker,/final_loop_evidence_checkpoint:finalLoopEvidenceCheckpoint/);
- assert.match(boundary,/record_final_loop_evidence_checkpoint_v1/);
-});
+
+async function exerciseWorkerCheckpoint({inspection,claim,release,delivery,lease,env,dbResult}){
+ // Run the exact handler branch, not a second implementation. Network,
+ // worker signature, and database results remain controlled fixtures.
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ const start=worker.indexOf('if(canonicalWakeClaim?.exact_checkpoint_scope){');
+ const end=worker.indexOf('// Admission is its own exact source-bound event',start);
+ assert.ok(start>=0&&end>start,'checkpoint dispatch branch is missing');
+ const execute=Object.getPrototypeOf(async()=>{}).constructor(
+  'canonicalWakeClaim','requireFreshFinalLoopContinuity','assertRealityUnifiedShiftGraph','shiftRpc',
+  'db','wakeReceipt','readSignedWorkerReleaseWitness','Universe','governedWakeScope','actualWorkerRunId',
+  'governedWakeClaimId','isDurablyCompletedShiftWorkerPulse','attestCompletion','releaseCompletedWake','res',
+  'let workerStage,durableWorkerCompletion;\n'+worker.slice(start,end));
+ const calls=[];
+ const cas=async(_db,rpc,args)=>{
+  assert.equal(rpc,'reality_record_final_loop_evidence_checkpoint_v1');
+  assert.equal(args.p_original_work_id,claim.exact_checkpoint_scope.original_work_id);
+  assert.equal(args.p_expected_revision,inspection.revision);
+  assert.equal(args.p_worker_run_id,run);
+  calls.push('checkpoint');return dbResult;
+ };
+ const universe={
+  async recordExactSignedFinalLoopCheckpoint(args){
+   return Universe.recordExactSignedFinalLoopCheckpoint({...args,env,call:cas});
+  },
+  readSignedPostActionUniverseFeedback(){assert.fail('published before the next signed wake');}
+ };
+ const response=execute(claim,async()=>{calls.push('fresh');return inspection;},
+  (g,options)=>{assert.equal(options.expectedShiftId,shift);return g;},
+  async(_db,rpc,args)=>{
+   if(rpc==='reality_read_current_shift_execution_graph_v1')return graph;
+   assert.equal(rpc,'reality_record_employee_shift_worker_pulse_v1');
+   assert.equal(args.p_status,'WAKE_COMPLETED');assert.equal(args.p_shift_id,shift);
+   calls.push('pulse');return wake;
+  },db,wake,async g=>{assert.equal(g,graph);calls.push('witness');return {signedWorkerDurableReleaseWake:release};},
+  universe,delivery,run,lease,(pulse,id)=>pulse===wake&&id===shift,
+  async()=>{calls.push('attest');return true;},async()=>{calls.push('lease_release');return true;},
+  {status:(code)=>({json:(body)=>{calls.push('publish_receipt_only');return {code,body};}})});
+ try{return {result:await response,calls};}catch(error){return {error,calls};}
+}
+
 
 
 test('canonical Final Loop consumes current qualified next action without granting execution',async()=>{
@@ -805,8 +837,8 @@ test('signed checkpoint acknowledges only independently rebounded event subscrip
  assert.match(writer,/continuity_revision=p_expected_revision\+1/);
  assert.match(writer,/event_subscriptions_rebound_to_next_revision/);
  assert.doesNotMatch(writer,/net\.http_post|cron\.unschedule/);
- const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/finalLoopEvidenceCheckpoint\?\.evidence_checkpoint_acknowledged!==true/);
+ // Worker closeout ordering is exercised through the exact dispatch branch
+ // with both acknowledged and refused database outcomes below.
 });
 
 
@@ -1022,4 +1054,23 @@ test('signed exact checkpoint uses the second candidate only and preserves the d
  assert.equal(result.successor_signed_wake_verified,false);
  const unsigned=await record({db,wake,workerRunId:run,inspection,env:strict,call:async()=>assert.fail('unsigned checkpoint wrote')});
  assert.equal(unsigned.status,'FINAL_LOOP_EXACT_SIGNED_CHECKPOINT_SCOPE_REQUIRED');
+ const branch={inspection,claim,release,lease,env:strict,
+  delivery:{kind:'RESUME',event_id:event,owner_id:owner,shift_id:shift,release_sha:releaseSha}};
+ const close=await exerciseWorkerCheckpoint({...branch,dbResult:{...durable,event_subscriptions_rebound_to_next_revision:2}});
+ assert.ifError(close.error);
+ assert.deepEqual(close.calls,['fresh','witness','checkpoint','pulse','attest','lease_release','publish_receipt_only']);
+ assert.equal(close.result.code,200);
+ assert.equal(close.result.body.event_subscriptions_rebound_to_next_revision,2);
+ assert.equal(close.result.body.universe_publication_deferred_until_next_signed_wake,true);
+ assert.equal(close.result.body.successor_signed_wake_verified,false);
+ assert.equal(close.result.body.final_loop_universe_feedback,undefined);
+ assert.equal(close.result.body.final_loop_executive_brief,undefined);
+ for(const [dbResult,code] of [
+  [{status:'FINAL_LOOP_EVENT_SUBSCRIPTION_CAUSAL_RECONCILIATION_REQUIRED'},'FINAL_LOOP_EVENT_SUBSCRIPTION_CAUSAL_RECONCILIATION_REQUIRED'],
+  [{...durable,next_continuity_revision:3},'FINAL_LOOP_DURABLE_CHECKPOINT_SUBSCRIPTION_CAS_UNVERIFIED_NO_REPLAY']
+ ]){
+  const hold=await exerciseWorkerCheckpoint({...branch,dbResult});
+  assert.equal(hold.error?.message,code);
+  assert.deepEqual(hold.calls,['fresh','witness','checkpoint']);
+ }
 });

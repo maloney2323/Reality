@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {planGovernedCapabilitiesFromOwnerReceipts,
- planCategorizedContinuityRecovery,invokeOneRegisteredSignedCapability}
+ planCategorizedContinuityRecovery,invokeOneRegisteredSignedCapability,hasVerifiedEvidenceCapabilityOutcome}
  from '../src/reality-evidence-driven-capability-router-v1.js';
 const owner='85eeae0b-2988-43c4-b20c-590fb51da70d';
 const shift='ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce';
@@ -467,4 +467,33 @@ test('reviewed diagnostic selects only the existing draft builder under its sign
   assert.throws(()=>select({...receipt,diagnostic_test_scope:{...d,...delta}}));
  assert.throws(()=>select({...receipt,independent_review_only:true}));
  assert.throws(()=>select(receipt,{...delivery,kind:'RESUME'}));
+});
+
+test('only the exact signed pinned review receipt closes its read-only wake',()=>{
+ const capability='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY';
+ const result='PINNED_HISTORICAL_SOURCE_REOBSERVED';
+ const bound={owner_id:owner,shift_id:shift,original_work_id:'work:'+'e'.repeat(32),source_ref:scope.source_ref,
+  investigation_receipt_sha256:HASH};
+ const claimedReceipt={...bound,status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',worker_run_id:UUID,
+  event_id:'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb',execution_authorized:false,production_changed:false,
+  pinned_builder_review_only:true,independent_review_only:true,maintenance_diagnostic_review:true};
+ const review={...bound,status:result,review_event_id:claimedReceipt.event_id,review_worker_run_id:UUID,
+  independent_review_receipt_sha256:HASH,independent_review_receipt_recorded:true,
+  historical_source_verified:true,current_execution_target_qualified:false,execution_authorized:false,
+  replay_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false};
+ const verify=(c=claimedReceipt,r=review,kind=capability,status=result)=>
+  hasVerifiedEvidenceCapabilityOutcome(kind,status,{claimedReceipt:c,review:r});
+ assert.equal(verify(),true);
+ for(const changed of [{review_event_id:UUID},{review_worker_run_id:claimedReceipt.event_id},
+  {owner_id:shift},{shift_id:owner},{original_work_id:'work:'+'0'.repeat(32)},{source_ref:'wrong'},
+  {investigation_receipt_sha256:'sha256:'+'e'.repeat(64)},{independent_review_receipt_sha256:null},
+  {independent_review_receipt_recorded:false},{historical_source_verified:false},
+  {current_execution_target_qualified:true},{original_job_completed:true},{replay_authorized:true},
+  {execution_authorized:true},{installation_authorized:true},{production_changed:true}])
+  assert.equal(verify(claimedReceipt,{...review,...changed}),false);
+ assert.equal(verify({...claimedReceipt,pinned_builder_review_only:false}),false);
+ assert.equal(verify(claimedReceipt,review,'REQUALIFY_EXISTING_CONTINUITY_SOURCE'),false);
+ assert.equal(verify(claimedReceipt,review,capability,'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN'),false);
+ assert.equal(hasVerifiedEvidenceCapabilityOutcome(capability,result),false);
+ assert.equal(hasVerifiedEvidenceCapabilityOutcome(capability,'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN'),true);
 });
