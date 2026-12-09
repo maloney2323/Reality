@@ -1,3 +1,4 @@
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -102,20 +103,15 @@ test('verified source contract without independent parent authority does not dis
  assert.equal(r.routes[0].handler_dispatched,false);
  assert.equal(r.routes[0].child_execution_authorized,false);
 });
-test('existing signed worker must publish route and keep child execution distinct from packet preparation',()=>{
- const worker=readFileSync(new URL(
-  '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const approval=readFileSync(new URL(
-  '../src/reality-final-loop-child-approval-request-v1.js',import.meta.url),'utf8');
- assert.match(worker,/classifySignedFinalLoopStagedPlanActions/);
- assert.match(worker,/final_loop_staged_action_routes/);
- assert.match(worker,/REALITY_FINAL_LOOP_CHILD_APPROVAL_PREPARATION_ENABLED/);
+test('canonical worker emits its exact staged route, not a shift-wide packet preparation',()=>{
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ const approval=readFileSync(new URL('../src/reality-final-loop-child-approval-request-v1.js',import.meta.url),'utf8');
+ assert.match(worker,/Universe\.readExactClaimedReviewRoutes/);
+ assert.match(worker,/final_loop_staged_action_routes:finalLoopStagedActionRoutes/);
  assert.match(approval,/REALITY_FINAL_LOOP_CHILD_APPROVAL_PREPARATION_ENABLED/);
  assert.match(approval,/REALITY_FINAL_LOOP_PR_SOURCE_PLANS_DB_ISOLATED/);
  assert.match(worker,/REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED/);
- assert.match(worker,/const freshChildContinuity=await requireFreshFinalLoopContinuity\(\);[\s\S]*?finalLoopStagedActionRoutes=await readCurrentFinalLoopStagedActions\(freshChildContinuity,freshChildGraph\)/);
- assert.match(worker,/const stagedReviewCapability=selectStagedRegisteredCapabilities\(\{[\s\S]*?finalLoopChildReview=stagedReviewCapability\?await advanceOneFinalLoopChildReview/);
- assert.match(worker,/selectedRoutes:stagedPacketCapability.routes/);
+ assert.doesNotMatch(worker,/selectedRoutes:stagedPacketCapability.routes/);
 });
 
 
@@ -246,14 +242,54 @@ test('shared benchmark packet preparation resolves recovery blocker without gran
  assert.equal(r.original_job_completed,false);
 });
 
-test('signed worker publishes recovery-to-source disposition separately from outcome receipts',()=>{
- const worker=readFileSync(new URL(
-  '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/reconcileReviewedRecoveryToFinalLoopSource/);
- assert.match(worker,/inspectFinalLoopRecoveryContinuation/);
- assert.match(worker,/final_loop_recovery_continuation:/);
+test('reviewed recovery requires a native exact-original binding before reading incident disposition',async()=>{
+ const event='77777777-7777-4777-8777-777777777777';
+ const root='77777777-7777-4777-8777-777777777771';
+ const run='77777777-7777-4777-8777-777777777772';
+ const lease='77777777-7777-4777-8777-777777777773';
+ const releaseSha='a'.repeat(40);
+ const h={owner_id:owner,shift_id:shift,parent_original_work_id:work,source_ref:admitted.source_ref,
+  continuity_root_id:root,continuity_head_sha256:hash('9'),revision:4,execution_authorized:false};
+ const trigger={status:'FINAL_LOOP_GOVERNED_TRIGGER_EXACT_REVIEW_CLAIM_ROUTE_READY',event_id:event,
+  canonical_claim_handoff:h,execution_authorized_by_trigger:false};
+ const calls=[];
+ const base={status:'EXACT_REVIEWED_RECOVERY_SOURCE_BOUND_READ_ONLY',event_id:event,owner_id:owner,shift_id:shift,
+  original_work_id:work,source_ref:admitted.source_ref,continuity_root_id:root,continuity_head_sha256:hash('9'),
+  incident_id:reviewedIncident,investigation_receipt_sha256:hash('b'),independent_review_receipt_sha256:hash('a'),
+  execution_authorized:false};
+ const disposition=async(native,guard={...h})=>Universe.readExactReviewedRecoveryDisposition({
+  db:{},graph,stagedActions:classify({graph,staged,preflight}),trigger,guard,workerRunId:run,leaseId:lease,
+  delivery:{kind:'RESUME',owner_id:owner,shift_id:shift,event_id:event,release_sha:releaseSha},
+  env:{VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'},
+  release:{status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,release_sha:releaseSha,release_activated:false},
+  call:async(_db,method)=>{
+   calls.push(method);
+   if(method==='reality_read_exact_reviewed_recovery_source_v1')return native;
+   const common={owner_id:owner,owner_scope_verified:true,read_only:true,execution_authorized:false,
+    installation_authorized:false,production_changed:false,count:1};
+   if(method==='reality_read_owner_shift_continuity_incidents_v1')return {...common,
+    status:'OWNER_SHIFT_CONTINUITY_INCIDENTS_READ_ONLY',items:[{incident_id:reviewedIncident,shift_id:shift,
+     kind:'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED',phase:'INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF',
+     investigation_receipt_sha256:hash('b')}]};
+   assert.equal(method,'reality_read_owner_signed_shift_recovery_actions_v1');
+   return {...common,status:'OWNER_SIGNED_SHIFT_RECOVERY_ACTIONS_READ_ONLY',items:[{incident_id:reviewedIncident,shift_id:shift,
+    kind:'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED',incident_phase:'INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF',
+    action_receipt_sha256:hash('c'),independent_review_receipt_sha256:hash('a'),action_independently_rechecked:true,
+    original_job_completed:false,installation_authorized:false,production_changed:false}]};
+  }});
+ const wrong=await disposition({...base,original_work_id:'work:'+'9'.repeat(32)});
+ assert.equal(wrong.status,'FINAL_LOOP_REVIEWED_RECOVERY_EXACT_SOURCE_EVIDENCE_REQUIRED');
+ assert.deepEqual(calls.splice(0),['reality_read_exact_reviewed_recovery_source_v1']);
+ const stale=await disposition(base,{...h,revision:5});
+ assert.equal(stale.status,'FINAL_LOOP_REVIEWED_RECOVERY_EXACT_EVENT_REQUIRED');
+ assert.deepEqual(calls,[]);
+ const good=await disposition(base);
+ assert.equal(good.original_work_id,work);
+ assert.equal(good.status,'FINAL_LOOP_REENTRY_BLOCKED_WORKER_RELEASE_OR_ISOLATION');
+ assert.equal(good.recovery_verified,false);
+ assert.equal(good.original_job_completed,false);
+ assert.equal(good.owner_approval_granted,false);
 });
-
 
 test('after-action Continuity readback detects real head revision but cannot self-certify recovery',()=>{
  const c=candidate(),before={
@@ -350,7 +386,7 @@ test('existing exact approved goal remains connected to reviewed recovery withou
  }
 });
 
-test('canonical approved scope binds exact receipt and five scopes to the shared head, without authority transfer',()=>{
+test('canonical approved scope binds exact receipt and five scopes to the shared head, without authority transfer',async()=>{
  const p={...preflight.plans[0],independent_goal_acceptance_verified:true,
   owner_goal_acceptance_pending:false,pending_exact_owner_approval:false,
   owner_approval_claim_window_current:true,owner_approval_expired:false};
@@ -393,24 +429,50 @@ test('canonical approved scope binds exact receipt and five scopes to the shared
  const routes=classify({graph:input.graph,staged,preflight:{...preflight,plans:[input.approval]},continuity});
  assert.equal(routes.routes[0].canonical_execution_handoff.status,result.status);
  assert.equal(routes.routes[1].canonical_execution_handoff,null);
+ const event=h.packet_id, qualifier=hash('8');
+ const ready={event_id:event,source_ref:admitted.source_ref,original_work_id:work,event_kind:'QUALIFIER_PROOF_CHANGED',
+  next_qualified_action:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM',source_receipt_sha256:qualifier,
+  continuity_revision:guard.revision,continuity_head_sha256:guard.continuity_head_sha256,executor_invoked:false,execution_authorized:false};
+ const current={...continuity,shared_continuity_guard:{...guard,handoffs:[{original_work_id:work,source_ref:ready.source_ref,
+  continuity_identity_verified:true,qualifier_digest_verified:true,qualifier_receipt_sha256:qualifier,
+  original_job_completed:false,execution_authorized:false}]},
+  event_resume_shadow:{event_dispatch_enabled:false,execution_authorized:false,ready_event_refs:[ready]}};
+ const calls=[];
+ let duplicate=false,withConsent=true;
+ const options={graph:input.graph,continuity:current,delivery:{kind:'RESUME',owner_id:owner,shift_id:shift,event_id:event},
+  call:async(_db,method,args)=>{
+   calls.push(method);assert.deepEqual(args,{p_shift_id:shift});
+   if(method==='reality_read_final_loop_pr_source_plans_v1')return {...staged,plans:[admitted,
+    duplicate?{...admitted,parent_original_work_id:'work:'+'e'.repeat(32)}:{...unadmitted,source_head_sha:'invalid-unrelated'}]};
+   assert.equal(method,'reality_read_final_loop_child_approval_preflight_v1');
+   return {...preflight,plans:[withConsent?input.approval:preflight.plans[0]]};
+  }};
+ const exact=await Universe.readExactClaimedReviewRoutes(options);
+ assert.deepEqual(calls.splice(0),['reality_read_final_loop_pr_source_plans_v1','reality_read_final_loop_child_approval_preflight_v1']);
+ assert.equal(exact.routes.length,1);
+ assert.equal(exact.routes[0].parent_original_work_id,work);
+ assert.equal(exact.routes[0].next_registered_handler,'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM');
+ assert.equal(exact.routes[0].child_execution_authorized,false);
+ const stale=await Universe.readExactClaimedReviewRoutes({...options,
+  continuity:{...current,event_resume_shadow:{...current.event_resume_shadow,ready_event_refs:[{...ready,continuity_revision:1}]}}});
+ assert.equal(stale.routes.length,0);assert.deepEqual(calls,[]);
+ duplicate=true;
+ assert.equal((await Universe.readExactClaimedReviewRoutes(options)).routes.length,0);
+ duplicate=false;withConsent=false;
+ assert.equal((await Universe.readExactClaimedReviewRoutes(options)).routes.length,0);
 });
 
 
-test('exact claimed review uses fresh staged route read instead of speculative duplicate',()=>{
+test('worker rechecks exact Continuity before the scoped route and before dispatch',()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const start=worker.indexOf("workerStage='EXACT_CLAIMED_EVENT_CAPABILITY_SELECTION'");
- const end=worker.indexOf('// Existing signed worker performs ONLY independent readback',start);
- assert.ok(start>=0&&end>start);
- const route=worker.slice(start,end);
- assert.match(route,/requireFreshFinalLoopContinuity\(\)[\s\S]*?reality_read_final_loop_pr_source_plans_v1[\s\S]*?reality_read_final_loop_child_approval_preflight_v1[\s\S]*?classifySignedFinalLoopStagedPlanActions\(/);
- for(const rpc of ['reality_read_final_loop_pr_source_plans_v1','reality_read_final_loop_child_approval_preflight_v1'])
-  assert.equal(route.split(rpc).length-1,1);
- assert.match(route,/claimedEventId:governedWakeScope.event_id,stagedActions:finalLoopStagedActionRoutes/);
- assert.match(route,/return res.status\(200\).json/);
- assert.ok(route.indexOf('return res.status(200).json')>route.indexOf('await selectedEventHandler()'));
- assert.doesNotMatch(route,/readCurrentFinalLoopStagedActions\(lastFinalLoopContinuity/);
+ const start=worker.indexOf("workerStage='EXACT_CLAIMED_REVIEW_CAPABILITY_DISPATCH'");
+ const selection=worker.lastIndexOf('Universe.readExactClaimedReviewRoutes',start);
+ const read=worker.lastIndexOf('await requireFreshFinalLoopContinuity()',selection);
+ const check=worker.indexOf("throw Error('EXACT_CLAIMED_CAPABILITY_CONTINUITY_DRIFT_NO_REPLAY')",start);
+ const dispatch=worker.indexOf('await selectedEventHandler()',check);
+ assert.ok(read>=0&&selection>read&&check>start&&dispatch>check);
+ assert.match(worker,/claimedEventId:governedWakeScope.event_id,stagedActions:finalLoopStagedActionRoutes/);
 });
-
 
 test('classified source plans select installed packet capability without granting consent',()=>{
  const routes=classify({graph,staged,preflight});

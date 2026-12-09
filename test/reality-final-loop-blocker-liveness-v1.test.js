@@ -468,7 +468,8 @@ async function runExactReviewLane({projection={},unregistered=false,wrongEvent=f
   routeVerifiedFinalLoopResumeTrigger:()=>({canonical_claim_handoff:handoff}),
   readSignedWorkerReleaseWitness:async()=>{calls.push('release witness');return {
    registeredRecoveryActionKeys:unregistered?[]:[reviewKey],signedWorkerDurableReleaseWake:{status:unregistered?'UNVERIFIED':'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'}};},
-  Universe:{qualifySignedEvent:input=>{assert.equal(input.delivery.event_id,signedEvent);
+  Universe:{readExactClaimedReviewRoutes:async()=>({routes:[]}),readExactSignedPrSourceReadiness:async()=>null,
+   readExactReviewedRecoveryDisposition:async()=>null,qualifySignedEvent:input=>{assert.equal(input.delivery.event_id,signedEvent);
    return input.registeredActionKeys.includes(reviewKey)?reviewKey:null;},
    readExactSignedShiftSupervision:async()=>null,
    readSignedPostActionUniverseFeedback:async opt=>{calls.push('verified feedback');feedbackCheckpoint=opt.checkpoint;

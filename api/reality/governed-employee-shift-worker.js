@@ -8,7 +8,6 @@ import {Universe} from '../../src/reality-universe-interface-v1.js';
 // The same named contracts now enter through Universe, without changing the
 // signed execution or independent settlement implementation.
 const {boundedRegisteredCapabilityCheckpoint, selectClaimedEvidenceCapability, selectEngineeringDispatchScope}=Universe;
-import {classifySignedFinalLoopStagedPlanActions} from '../../src/reality-final-loop-staged-plan-action-router-v1.js';
 import {advanceCanonicalFinalLoopChildReview} from '../../src/reality-final-loop-child-review-worker-v1.js';
 import {connectExistingIsolatedChildTransport}
  from '../../src/reality-final-loop-child-transport-v1.js';
@@ -797,12 +796,8 @@ export default async function handler(req,res){
     const exactReviewGraph=assertRealityUnifiedShiftGraph(
      await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
      {expectedShiftId:wakeReceipt.shift_id});
-    const [staged,preflight]=claimedParentStage?[null,null]:await Promise.all([
-     shiftRpc(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:wakeReceipt.shift_id},{timeoutMs:6000}),
-     shiftRpc(db,'reality_read_final_loop_child_approval_preflight_v1',{p_shift_id:wakeReceipt.shift_id},{timeoutMs:6000})
-    ]);
-    const finalLoopStagedActionRoutes=claimedParentStage?null:classifySignedFinalLoopStagedPlanActions({
-     graph:exactReviewGraph,staged,preflight,continuity:currentReviewContinuity});
+    const finalLoopStagedActionRoutes=claimedParentStage?null:await Universe.readExactClaimedReviewRoutes({
+     db,graph:exactReviewGraph,continuity:currentReviewContinuity,delivery:governedWakeScope});
     const finalLoopCategorizedReviewTrigger=claimedParentStage?{
      status:'FINAL_LOOP_EXISTING_PARENT_CONTINUATION_SELECTED_BY_SIGNED_EVENT',
      original_job_completed:false,execution_authorized_by_trigger:false
@@ -987,6 +982,13 @@ export default async function handler(req,res){
      db,readGraph:async()=>assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
       {expectedShiftId:wakeReceipt.shift_id}),ingress:currentReviewContinuity,continuityReturn:finalLoopContinuityReturn,
      universeFeedback:universeReturn.feedback,parentReturn:finalLoopChildReview.verified_parent_return===true?finalLoopChildReview:null});
+    const [sourceReadiness,recoveryDisposition]=claimedParentStage?[null,null]:await Promise.all([
+     Universe.readExactSignedPrSourceReadiness({graph:exactReviewGraph,trigger:finalLoopCategorizedReviewTrigger}),
+     Universe.readExactReviewedRecoveryDisposition({db,delivery:governedWakeScope,graph:exactReviewGraph,
+      stagedActions:finalLoopStagedActionRoutes,trigger:finalLoopCategorizedReviewTrigger,
+      guard:finalLoopContinuityReturn.shared_continuity_guard,workerRunId:actualWorkerRunId,
+      leaseId:governedWakeClaimId,release:signedWorkerDurableReleaseWake,childReview:finalLoopChildReview})
+    ]);
     const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
      p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',
      p_safe_result:canonicalReviewCheckpoint?.status||'EXACT_CLAIMED_CAPABILITY_OUTCOME_UNVERIFIED'});
@@ -1023,6 +1025,8 @@ export default async function handler(req,res){
      final_loop_blocker_liveness:finalLoopWholeCycleAcceptance.blocker_liveness??null,
      final_loop_universe_feedback:universeReturn.feedback,final_loop_executive_brief:universeReturn.executive,
      final_loop_categorized_review_trigger:finalLoopCategorizedReviewTrigger,
+     final_loop_staged_action_routes:finalLoopStagedActionRoutes,
+     riley_pr_source_readiness:sourceReadiness,final_loop_recovery_continuation:recoveryDisposition,
      exact_shift_supervision:supervision,
      final_loop_child_review:finalLoopChildReview,final_loop_blocker_incident:finalLoopBlockerIncident,
      shift_continuity_investigation:exactReviewInvestigation,
