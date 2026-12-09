@@ -122,7 +122,12 @@ test('reject readback from another owner and duplicate source rows',()=>{
 });
 test('signed worker and post-action verdict share a read-only route from the exact owner maintenance ledger',async()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/await Universe\.readExistingMaintenanceCaseCiRoute\(/);
+ assert.match(worker,/Universe\.returnClaimedTerminalTechnicalEvidence\(/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const terminal=universe.slice(universe.indexOf('async function returnClaimedTerminalTechnicalEvidence'),
+  universe.indexOf('function projectSignedCaseCiReturn'));
+ assert.match(terminal,/await readExistingMaintenanceCaseCiRoute\(/);
+ assert.match(terminal,/RECOVERY_TERMINAL_EXISTING_CI_DIAGNOSTIC_READBACK_READY/);
  assert.match(worker,/final_loop_existing_case_ci_recovery:finalLoopWholeCycleAcceptance.existing_case_ci_recovery\?\?null/);
  const after=worker.indexOf("workerStage='EXACT_CLAIMED_REVIEW_CONTINUITY_RETURN_FENCE'");
  const verdict=worker.indexOf('await Universe.readSignedWholeCycleVerdict',after);

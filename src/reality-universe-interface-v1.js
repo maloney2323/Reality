@@ -490,6 +490,11 @@ async function returnClaimedTerminalTechnicalEvidence({
   new_attempt_authorized:false,previous_attempt_budget_preserved:true,repeat_prior_ci_dispatch_permitted:false};
  const route=await readExistingMaintenanceCaseCiRoute({db,ownerId:c.owner_id,shiftId:c.shift_id,
   contractProposal:proposal,resumeTrigger:trigger,call,fetchImpl});
+ if(route.status!=='RECOVERY_TERMINAL_EXISTING_CI_DIAGNOSTIC_READBACK_READY'||
+  route.maintenance_id!==c.terminal_history?.maintenance_id||
+  route.existing_diagnostic_receipt_sha256!==c.terminal_history?.independent_diagnostic_receipt_sha256||
+  route.new_attempt_authorized!==false||route.repeat_prior_ci_dispatch_permitted!==false)
+  return held('TERMINAL_TECHNICAL_DIAGNOSTIC_ROUTE_UNVERIFIED');
  const verify=verifyProvider??(await import('./reality-final-loop-technical-ci-evidence-verifier-v1.js')).verifySourceBoundTechnicalRecoveryCi;
  const proof=await verify({db,env,contractProposal:proposal,existingCiRoute:route,terminalContext:c,workerRunId,fetchImpl});
  const {returnTerminalTechnicalEvidenceToContinuity}=await import('./reality-final-loop-technical-ci-continuity-writer-v1.js');

@@ -243,7 +243,19 @@ test('canonical terminal engineering evidence returns through Universe only afte
   call:async(_db,method,params)=>{
    calls.push(method);
    if(method==='reality_read_final_loop_terminal_technical_context_v1')return c;
-   if(method==='reality_read_owner_internal_maintenance_v1')return {};
+   if(method==='reality_read_owner_internal_maintenance_v1'){
+    const item={owner_id:owner,source_ref:source,origin_incident_id:p.maintenance_id,origin_shift_id:checkpoint,
+     independent_review_receipt_sha256:c.review_receipt_sha256,independent_failure_baseline_receipt_sha256:sha('1'),
+     signed_executor_state:'COMPLETED',signed_executor_action:'RUN_CASE_SPECIFIC_INDEPENDENT_MAINTENANCE_CI_RED',
+     ci_dispatch_receipt_sha256:sha('2'),ci_independent_diagnostic_receipt_sha256:p.existing_diagnostic_receipt_sha256,
+     frozen_reproduction_verified:false,independent_frozen_test_receipt_sha256:null,original_customer_job_completed:false,
+     installation_authorized_by_read:false,external_action_authorized_by_read:false,production_changed:false};
+    return {status:'OWNER_VERIFIED_INTERNAL_MAINTENANCE_READ_ONLY',owner_id:owner,read_only:true,production_changed:false,
+     count:1,items:[item],active_maintenance_warrant:{status:'VERIFIED_ACTIVE_OWNER_MAINTENANCE_WARRANT_SCOPE',
+      shift_id:shift,state:'ACTIVE',mode:'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',
+      source_scope:[{source_ref:source,maintenance_id:p.maintenance_id,origin_shift_id:checkpoint,
+       independent_review_receipt_sha256:c.review_receipt_sha256}]}};
+   }
    if(method==='reality_read_final_loop_shared_continuity_guard_v1'){
     const revision=++guards===1?(stale?2:3):4;
     return {status:'FINAL_LOOP_SHARED_CONTINUITY_CHECKED',owner_id:owner,shift_id:shift,continuity_root_id:root,
