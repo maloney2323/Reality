@@ -124,18 +124,20 @@ test('model candidates from prior wrong-target review are not proof',()=>{
  assert.equal(pivot.claim_created,false);
  assert.equal(pivot.execution_authorized,false);
 });
-test('same signed worker publishes recovery candidate after return fence, never claims freeze',()=>{
- const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
-  import.meta.url),'utf8');
- assert.match(worker,/projectRecoveryContractFromFinalLoop/);
- assert.match(worker,/final_loop_proof_carrying_recovery:finalLoopProofCarryingRecovery/);
- const fence=worker.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_RETURN_FENCE'");
- const recovery=worker.indexOf('const finalLoopProofCarryingRecovery=');
- const publication=worker.indexOf("workerStage='WORKER_RESPONSE_PUBLICATION'",recovery);
- assert.ok(fence>0&&recovery>fence&&publication>recovery);
- const suspensionStart=worker.indexOf('if(claimedEvidenceCapability){');
- const suspensionEnd=worker.indexOf('// Continuous, standing EVIDENCE qualification intake',suspensionStart);
- assert.ok(suspensionStart>0&&suspensionEnd>suspensionStart&&suspensionEnd<fence);
- assert.doesNotMatch(worker.slice(suspensionStart,suspensionEnd),/projectRecoveryContractFromFinalLoop|advanceOneSignedProofRecovery/);
- assert.doesNotMatch(worker,/reality_claim_proof_recovery_from_model_v1/);
+test('signed worker publishes only the existing read-only recovery projection after independent return',()=>{
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const fence=worker.indexOf("workerStage='EXACT_CLAIMED_REVIEW_CONTINUITY_RETURN_FENCE'");
+ const verdict=worker.indexOf('await Universe.readSignedWholeCycleVerdict',fence);
+ const pulse=worker.indexOf("'reality_record_employee_shift_worker_pulse_v1'",verdict);
+ const publication=worker.indexOf('final_loop_proof_carrying_recovery:finalLoopWholeCycleAcceptance.proof_carrying_recovery??null',pulse);
+ assert.ok(fence>=0&&verdict>fence&&pulse>verdict&&publication>pulse);
+ const start=universe.indexOf('async function readSignedWholeCycleVerdict'),end=universe.indexOf('function projectOwnerScopedFinalLoopObservations',start);
+ assert.ok(start>=0&&end>start);
+ const projection=universe.slice(start,end);
+ assert.match(projection,/classifySignedFinalLoopStagedPlanActions\(\{graph,staged,preflight,continuity:continuityReturn\}\)/);
+ assert.match(projection,/projectRecoveryContractFromFinalLoop\(\{graph,continuityReturn,stagedRoutes,ownerPackets\}\)/);
+ assert.doesNotMatch(projection,/reality_claim_proof_recovery_from_model_v1|advanceOneSignedProofRecovery|executeRegisteredCapability/);
+ const investigation=worker.slice(worker.indexOf('if(claimedEvidenceCapability){'),worker.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_PREEXECUTION_FENCE'"));
+ assert.doesNotMatch(investigation,/projectRecoveryContractFromFinalLoop|readSignedWholeCycleVerdict|advanceOneSignedProofRecovery/);
 });

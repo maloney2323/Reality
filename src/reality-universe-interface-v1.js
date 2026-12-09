@@ -33,6 +33,8 @@ import {projectRealityEmployeeTimeInquiryContext} from './reality-employee-time-
 import {verifyClaimedMaintenanceCaseCi} from './reality-signed-maintenance-case-ci-live-verifier-v1.js';
 import {evaluateRealityWholeCycleAcceptance,reconcileVerifiedFinalLoopContinuation}
  from './reality-final-loop-whole-cycle-acceptance-v1.js';
+import {projectRecoveryContractFromFinalLoop} from './reality-final-loop-proof-carrying-recovery-v1.js';
+import {classifySignedFinalLoopStagedPlanActions} from './reality-final-loop-staged-plan-action-router-v1.js';
 export const UNIVERSE_INTERFACE_VERSION='reality-universe-interface-v1';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const fail=x=>{throw Error('UNIVERSE_INTERFACE_'+x)};
@@ -235,8 +237,22 @@ async function readSignedWholeCycleVerdict({
   // This evaluator is not given a self-certified recovery effect. It can
   // only use verified handoffs and the independent return/continuation.
   const recovery={original_job_completed:false,recovery_verified:false,owner_approval_granted:false};
-  return evaluateRealityWholeCycleAcceptance({graph,ingress,continuityReturn,ownerPackets,
+  const verdict=evaluateRealityWholeCycleAcceptance({graph,ingress,continuityReturn,ownerPackets,
    universeFeedback,verifiedContinuation,parentReturn,recovery});
+  // The existing recovery projector can report a candidate from fresh
+  // classified source/approval snapshots; this read never claims it.
+  if(!g.handoffs?.some(h=>h.unresolved_proof_gates?.includes('CASE_SPECIFIC_FROZEN_RED_NOT_VERIFIED')))return verdict;
+  let candidate=null;
+  try{
+   const args={p_shift_id:g.shift_id},opts={fetchImpl,timeoutMs:5000};
+   const [staged,preflight]=await Promise.all([
+    call(db,'reality_read_final_loop_pr_source_plans_v1',args,opts),
+    call(db,'reality_read_final_loop_child_approval_preflight_v1',args,opts)
+   ]);
+   const stagedRoutes=classifySignedFinalLoopStagedPlanActions({graph,staged,preflight,continuity:continuityReturn});
+   candidate=projectRecoveryContractFromFinalLoop({graph,continuityReturn,stagedRoutes,ownerPackets});
+  }catch{return verdict;}
+  return freeze({...verdict,proof_carrying_recovery:candidate});
  }catch{return unverified();}
 }
  // Distribute only the already authenticated owner/shift feedback. When a
