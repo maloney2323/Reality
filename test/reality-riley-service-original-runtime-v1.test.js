@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import signedWorker from '../api/reality/governed-employee-shift-worker.js';
 import {createRileyServiceOriginalRuntime}
  from '../src/reality-riley-service-original-runtime-v1.js';
 import {createRileyTrustedOriginalDriver}
@@ -314,13 +315,79 @@ test('actual worker recovery lane requires a verified persisted shift and eligib
 // The existing frozen owner-original proof must also exercise the CI broker.
 import './reality-corrective-pr-ci-reconciliation-v1.test.js';
 
-test('worker failure persistence reports only safe stage and never provider text',()=>{
- const api=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
-  import.meta.url),'utf8');
- assert.match(api,/workerStage='SHIFT_WAKE_RECEIPT'/);
- assert.match(api,/workerStage='GOVERNED_EXECUTION_TICK'/);
- assert.match(api,/workerStage='CORRECTIVE_CI_RECEIPT_RECONCILIATION'/);
- assert.match(api,/p_safe_result:'WORKER_'\+safeStage\+'_UNVERIFIED'/);
- assert.match(api,/console\.warn\('REALITY_SHIFT_WORKER_FAILED_STAGE',workerStage\)/);
- assert.doesNotMatch(api,/console\.warn\('REALITY_SHIFT_WORKER_FAILED_STAGE',error\)/);
+test('real signed worker records a safe failure and releases the same lease when independent release proof fails',async t=>{
+ const owner='11111111-2222-4333-8444-555555555555',shift='11111111-2222-4333-8444-555555555556';
+ const event='11111111-2222-4333-8444-555555555557',nonce='11111111-2222-4333-8444-555555555558';
+ const project='abcdefghijklmnopqrst',sha='a'.repeat(40),plan='sha256:'+'b'.repeat(64),token='c'.repeat(64);
+ const sensitive='fixture-private-provider-text-not-for-user';
+ const environment={
+  VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_SHA:sha,VERCEL_GIT_COMMIT_REF:'reality/fixture-signed-worker',
+  REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN:token,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_CANONICAL_EVENT_ONLY_WORKER_ENABLED:'true',REALITY_CONTINUOUS_RELIABILITY_ENABLED:'true',
+  REALITY_RELIABILITY_BENCHMARK_PROJECT_REF:project,REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF:project,
+  REALITY_RELIABILITY_BENCHMARK_SUPABASE_URL:'https://'+project+'.supabase.co',
+  REALITY_UNIVERSE_PERSISTENCE_KEY:'fixture-database-service-credential',
+  REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,REALITY_RELEASE_CONTROL_DB_PROJECT_REF:project,
+  REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:project,REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID:owner,
+  REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID:shift,REALITY_FINAL_LOOP_SHARED_BENCHMARK_STAGING_ENABLED:'true',
+  REALITY_FINAL_LOOP_EVENT_TRIGGER_ENABLED:'true',REALITY_FINAL_LOOP_ENGINE_SHADOW_ENABLED:'true',
+  REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED:'true',REALITY_FINAL_LOOP_EVENT_RESUME_SHADOW_ENABLED:'true',
+  REALITY_FINAL_LOOP_PREVIEW_SOURCE_PLAN_WAKE_ONLY:'false',REALITY_FINAL_LOOP_PR_SOURCE_PLANS_DB_ISOLATED:'false',
+  REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF:'different-fixture-project',
+  REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED:'false',REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED:'false',
+  REALITY_SIGNED_WORKER_RELEASE_ATTESTATION_ENABLED:'true',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+ };
+ const oldEnv=Object.fromEntries(Object.keys(environment).map(k=>[k,process.env[k]]));
+ Object.assign(process.env,environment);
+ t.after(()=>{for(const [k,v] of Object.entries(oldEnv)){if(v===undefined)delete process.env[k];else process.env[k]=v;}});
+ const flags={original_job_completed:false,installation_authorized:false,production_changed:false};
+ const calls=[];let lease,run;
+ t.mock.method(console,'warn',()=>{});
+ t.mock.method(globalThis,'fetch',async(url,request)=>{
+  const target=new URL(String(url));
+  assert.equal(target.origin,'https://'+project+'.supabase.co');
+  const rpc=target.pathname.split('/').at(-1),args=JSON.parse(request.body);
+  calls.push({rpc,args});
+  const reply=data=>({ok:true,json:async()=>data});
+  if(rpc==='reality_read_current_shift_execution_graph_v1')
+   return reply({...flags,status:'OWNER_SHIFT_UNIFIED_EXECUTION_GRAPH_VERIFIED',owner_id:owner,shift_id:shift,
+    plan_fingerprint:plan,completion_bound:true,execution_scope_from_owner_warrant_only:true,new_job_created:false});
+  if(rpc==='reality_claim_governed_shift_worker_run_v1'){
+   lease=args.p_claim_id;return reply({...flags,status:'WAKE_CLAIMED',claim_id:lease});
+  }
+  if(rpc==='reality_record_signed_worker_actual_run_v1'){
+   if(args.p_status==='STARTED')run=args.p_run_id;
+   return reply({...flags,status:'SIGNED_WORKER_RUN_'+args.p_status,run_id:args.p_run_id,
+    actual_worker_process_seen:true,repair_executed:false});
+  }
+  if(rpc==='reality_claim_canonical_governed_wake_v1')
+   return reply({...flags,status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:event,shift_id:shift,
+    owner_id:owner,worker_run_id:run,execution_authorized:false,source_check_only:true,
+    source_check_scope:{event_id:event,shift_id:shift,owner_id:owner,worker_run_id:run,
+     source_check_only:true,investigation_authorized:false,execution_authorized:false,replay_authorized:false}});
+  if(rpc==='reality_record_current_shift_worker_pulse_v1')
+   return reply({...flags,status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift});
+  if(rpc==='reality_record_signed_worker_release_wake_v1')
+   return reply({status:'RELEASE_WITNESS_UNVERIFIED',provider_error:sensitive});
+  if(rpc==='reality_record_employee_shift_worker_pulse_v1')return reply({status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED'});
+  if(rpc==='reality_release_governed_shift_worker_run_v1')return reply({...flags,status:'WAKE_RELEASED'});
+  throw Error('UNEXPECTED_PROVIDER_OR_DATABASE_CALL:'+rpc);
+ });
+ const res={code:null,body:null,setHeader(){return this;},status(x){this.code=x;return this;},json(x){this.body=x;return this;}};
+ const headers={authorization:'Bearer '+token,'x-reality-governed-owner-id':owner,'x-reality-governed-shift-id':shift,
+  'x-reality-governed-plan-fingerprint':plan,'x-reality-governed-event-id':event,'x-reality-governed-wake-nonce':nonce,
+  'x-reality-governed-wake-kind':'DIAGNOSTIC','x-reality-governed-release-sha':sha};
+ await signedWorker({method:'POST',headers},res);
+ assert.equal(res.code,503);
+ assert.equal(res.body.work_completed,false);
+ assert.equal(res.body.installation_authorized,false);
+ const stage='CURRENT_SOURCE_CHECK_RELEASE_ATTESTATION';
+ assert.deepEqual(calls.filter(c=>c.rpc==='reality_record_signed_worker_actual_run_v1').map(c=>c.args),[
+  {p_run_id:run,p_status:'STARTED',p_stage:'SHIFT_DB_BOUNDARY'},{p_run_id:run,p_status:'FAILED',p_stage:stage}]);
+ assert.deepEqual(calls.filter(c=>c.rpc==='reality_record_employee_shift_worker_pulse_v1').map(c=>c.args),[
+  {p_shift_id:shift,p_status:'WAKE_FAILED',p_safe_result:'WORKER_'+stage+'_UNVERIFIED'}]);
+ assert.deepEqual(calls.at(-1),{rpc:'reality_release_governed_shift_worker_run_v1',args:{p_claim_id:lease}});
+ assert.equal(calls.length,10);
+ assert.ok(!JSON.stringify({calls,response:res.body,warnings:console.warn.mock.calls.map(c=>c.arguments)}).includes(sensitive));
 });
