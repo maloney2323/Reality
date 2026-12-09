@@ -1,3 +1,4 @@
+import {reconcileExistingOperationalQualification} from '../src/reality-final-loop-pr-source-handoff-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -52,16 +53,25 @@ test('qualification is triage, not a fake executable original or installation pe
  assert.match(sql,/grant execute on function public\.reality_read_owner_continuous_qualification_inbox_v1\(uuid\) to service_role/);
 });
 
-test('signed worker invokes exactly the source-neutral durable qualifier and never grants authority',()=>{
- assert.match(worker,/reality_reconcile_continuous_qualification_inbox_v1/);
+test('the signed admission handoff reconciles source-neutral intake and routing without granting authority',async()=>{
+ assert.match(worker,/Universe\.returnAdmittedOriginalToExistingQualifier/);
+ assert.match(worker,/SOURCE_ADMISSION_EXACT_CANONICAL_READBACK_REQUIRED_NO_REPLAY/);
  assert.match(boundary,/reconcile_continuous_qualification_inbox_v1/);
  assert.match(boundary,/read_owner_continuous_qualification_inbox_v1/);
- assert.match(worker,/p_worker_run_id:actualWorkerRunId/);
- assert.match(worker,/continuous_qualification_inbox:continuousQualificationInbox/);
- assert.match(worker,/new_original_job_admitted!==false/);
- assert.match(worker,/owner_approval_granted!==false/);
- assert.match(worker,/status:'CONTINUOUS_QUALIFICATION_INBOX_RECONCILIATION_UNVERIFIED'/);
- assert.doesNotMatch(worker,/const continuousQualificationInbox=.*reality_authorize_employee_shift_v1/);
+ const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',calls=[];
+ const common={worker_run_id:id,new_shift_started:false,owner_approval_granted:false,installation_authorized:false,production_changed:false};
+ const intake={...common,status:'CONTINUOUS_QUALIFICATION_INBOX_DURABLY_RECONCILED',new_original_job_admitted:false,execution_authorized:false};
+ const routes={...common,status:'CONTINUITY_QUALIFICATION_ROUTES_RECONCILED',new_original_admitted:false,model_execution_authorized:false};
+ const run=(i,r)=>reconcileExistingOperationalQualification({workerRunId:id,fetchImpl:async()=>{},
+  call:async(_db,method,params)=>{
+   calls.push(method);assert.deepEqual(params,{p_worker_run_id:id});
+   return method==='reality_reconcile_continuous_qualification_inbox_v1'?i:r;
+  }});
+ assert.deepEqual(await run(intake,routes),{intake,routes});
+ assert.deepEqual(calls.splice(0),['reality_reconcile_continuous_qualification_inbox_v1','reality_reconcile_continuity_qualification_routes_v1']);
+ await assert.rejects(run({...intake,execution_authorized:true},routes),/CONTINUOUS_QUALIFIER_AUTHORITY_READBACK_INVALID/);
+ assert.deepEqual(calls.splice(0),['reality_reconcile_continuous_qualification_inbox_v1']);
+ await assert.rejects(run(intake,{...routes,new_original_admitted:true}),/CONTINUOUS_QUALIFICATION_ROUTE_AUTHORITY_INVALID/);
 });
 
 test('owner Chat readback takes only authenticated owner identity and cannot accept client source or scope',()=>{
