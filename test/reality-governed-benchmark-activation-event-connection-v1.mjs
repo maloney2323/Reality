@@ -1795,7 +1795,7 @@ CREATE FUNCTION reality_internal.fixture_call_watchdog_block() RETURNS void LANG
 BEGIN
 ${missedReviewBlock}
 END $watchdog$;
-DO $missed$ DECLARE prior uuid:=gen_random_uuid(); other uuid:=gen_random_uuid(); owner_id uuid:=gen_random_uuid();
+DO $missed$ DECLARE prior uuid:=gen_random_uuid(); other uuid:=gen_random_uuid(); second_lane uuid:=gen_random_uuid(); owner_id uuid:=gen_random_uuid();
  sid uuid:=gen_random_uuid(); pinned uuid:=gen_random_uuid(); observed timestamptz:=clock_timestamp();
  work text:='work:'||repeat('a',32); source text:='https://github.com/example/repo/pull/9';
  base jsonb; review jsonb;
@@ -1836,6 +1836,30 @@ BEGIN
  PERFORM reality_internal.fixture_call_watchdog_block();
  IF (SELECT count(*) FROM reality_internal.fixture_exact_sends WHERE request_id=prior)<>2
  THEN RAISE EXCEPTION 'MISSED_OR_DUPLICATE_EXACT_SOURCE_PREPARATION'; END IF;
+ -- Two valid independent aliases can both progress; a single global
+ -- cardinality check would incorrectly return neither.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET
+ runtime_scope=base||'{"builder_failure_triage_v1":true}',activation_dispatch=NULL;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=review WHERE request_id=prior;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ SELECT second_lane,a.owner_id,a.shift_id,a.state,a.capability_key,'second-exact-alias',observed,a.runtime_scope,NULL
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=prior;
+ INSERT INTO reality_internal.fixture_exact_preparation VALUES(second_lane,review||jsonb_build_object('prior_request_id',second_lane));
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends)<>4
+ THEN RAISE EXCEPTION 'INDEPENDENT_REVIEW_LANES_MUTUALLY_BLOCKED'; END IF;
+ -- A tie on a single alias is still unsafe; never choose one of the
+ -- tied releases arbitrarily. A separate exact alias can still progress.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=NULL;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ SELECT other,a.owner_id,a.shift_id,a.state,a.capability_key,a.scheduled_alias,observed,a.runtime_scope,NULL
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=prior;
+ INSERT INTO reality_internal.fixture_exact_preparation VALUES(other,review||jsonb_build_object('prior_request_id',other));
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends)<>5
+ OR (SELECT count(*) FROM reality_internal.fixture_exact_sends WHERE request_id=second_lane)<>2
+ OR EXISTS(SELECT 1 FROM reality_internal.fixture_exact_sends WHERE request_id=other)
+ THEN RAISE EXCEPTION 'AMBIGUOUS_ALIAS_ADVANCED_OR_BLOCKED_OTHER_LANE'; END IF;
 END $missed$;
 ROLLBACK;
 SELECT 'EXACT_SAVED_REVIEW_WATCHDOG_RECONCILED_ONCE';
@@ -1852,7 +1876,9 @@ BEGIN;
 CREATE SCHEMA review_notifier_fixture;
 CREATE TABLE review_notifier_fixture.governed_worker_release_approvals_v1(
  request_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,scheduled_alias text,proposal_fingerprint text,
- release_ref text,runtime_scope jsonb,activation_dispatch jsonb);
+ release_ref text,runtime_scope jsonb,activation_dispatch jsonb,
+ state text DEFAULT 'CLAIMED_ONCE',capability_key text DEFAULT 'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+ provider_alias_observed_at timestamptz DEFAULT clock_timestamp());
 CREATE TABLE review_notifier_fixture.governed_preview_shift_worker_leases_v1(worker_key text,released_at timestamptz,lease_expires_at timestamptz);
 CREATE TABLE review_notifier_fixture.proofs(request_id uuid PRIMARY KEY,proof jsonb);
 CREATE TABLE review_notifier_fixture.sends(request_id uuid);
@@ -1867,18 +1893,26 @@ CREATE FUNCTION review_notifier_fixture.http_post(url text,body jsonb,headers js
 ${actualPreparationNotifier.replaceAll('reality_internal.','review_notifier_fixture.')
  .replace('vault.decrypted_secrets','review_notifier_fixture.decrypted_secrets')
  .replace('net.http_post','review_notifier_fixture.http_post')}
+CREATE FUNCTION review_notifier_fixture.call_effective_watchdog_block() RETURNS void LANGUAGE plpgsql AS $watch$
+BEGIN
+${missedReviewBlock.replaceAll('reality_internal.','review_notifier_fixture.')}
+END $watch$;
 DO $cross$ DECLARE first uuid:=gen_random_uuid(); second uuid:=gen_random_uuid(); unrelated uuid:=gen_random_uuid();
  o uuid:=gen_random_uuid(); sid uuid:=gen_random_uuid(); src text:='https://github.com/example/repo/pull/2';
  work text:='work:'||repeat('a',32); h text:='sha256:'||repeat('b',64); proof jsonb;
 BEGIN
  proof:=jsonb_build_object('original_work_id',work,'source_ref',src,'pinned_builder_triage_event_id',gen_random_uuid(),
-  'investigation_receipt_sha256',h);
- INSERT INTO review_notifier_fixture.governed_worker_release_approvals_v1 VALUES
- (first,o,sid,'first-alias',h,'reality/fixture-ref',proof,NULL),
- (second,o,sid,'second-alias',h,'reality/fixture-ref',proof,NULL),
- (unrelated,o,sid,'second-alias',h,'reality/fixture-ref',proof||jsonb_build_object('original_work_id','work:'||repeat('c',32)),NULL);
- INSERT INTO review_notifier_fixture.proofs VALUES(first,proof),(second,proof),
-  (unrelated,proof||jsonb_build_object('original_work_id','work:'||repeat('c',32)));
+  'investigation_receipt_sha256',h,'pinned_builder_investigation_receipt_sha256',h,
+  'owner_id',o,'shift_id',sid,'diagnostic_only',true,'read_only',true,
+  'execution_authorized',false,'replay_authorized',false,'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY');
+ INSERT INTO review_notifier_fixture.governed_worker_release_approvals_v1
+ (request_id,owner_id,shift_id,scheduled_alias,proposal_fingerprint,release_ref,runtime_scope,activation_dispatch) VALUES
+ (first,o,sid,'first-alias',h,'reality/fixture-ref',proof||'{"builder_failure_triage_v1":true}',NULL),
+ (second,o,sid,'second-alias',h,'reality/fixture-ref',proof||'{"builder_failure_triage_v1":true}',NULL),
+ (unrelated,o,sid,'third-alias',h,'reality/fixture-ref',proof||jsonb_build_object('original_work_id','work:'||repeat('c',32),'builder_failure_triage_v1',true),NULL);
+ INSERT INTO review_notifier_fixture.proofs VALUES(first,proof||jsonb_build_object('prior_request_id',first)),
+  (second,proof||jsonb_build_object('prior_request_id',second)),
+  (unrelated,proof||jsonb_build_object('prior_request_id',unrelated,'original_work_id','work:'||repeat('c',32)));
  IF review_notifier_fixture.notify_benchmark_diagnostic_review_preparation_v1(first) IS NULL
  THEN RAISE EXCEPTION 'FIRST_OBLIGATION_NOT_PREPARED'; END IF;
  IF review_notifier_fixture.notify_benchmark_diagnostic_review_preparation_v1(second) IS NOT NULL
@@ -1888,11 +1922,22 @@ BEGIN
  IF (SELECT count(*) FROM review_notifier_fixture.sends)<>2
   OR EXISTS(SELECT 1 FROM review_notifier_fixture.sends WHERE request_id=second)
  THEN RAISE EXCEPTION 'CROSS_ALIAS_NOTIFIER_EFFECT_COUNT_WRONG'; END IF;
+ -- Replay this synthetic starting state only inside the rolled-back fixture.
+ -- The effective watchdog must feed all exact aliases into the real SQL
+ -- notifier; only the network transport and trusted proof input are faked.
+ DELETE FROM review_notifier_fixture.sends;
+ UPDATE review_notifier_fixture.governed_worker_release_approvals_v1 SET activation_dispatch=NULL;
+ PERFORM review_notifier_fixture.call_effective_watchdog_block();
+ PERFORM review_notifier_fixture.call_effective_watchdog_block();
+ IF (SELECT count(*) FROM review_notifier_fixture.sends WHERE request_id IN(first,second))<>1
+  OR (SELECT count(*) FROM review_notifier_fixture.sends WHERE request_id=unrelated)<>1
+  OR (SELECT count(*) FROM review_notifier_fixture.sends)<>2
+ THEN RAISE EXCEPTION 'WATCHDOG_NOTIFIER_COMBINED_ROUTING_OR_SINGLE_FLIGHT_FAILED'; END IF;
 END $cross$;
 ROLLBACK;
-SELECT 'EXACT_REVIEW_NOTIFIER_CROSS_ALIAS_SINGLE_FLIGHT';
+SELECT 'EXACT_WATCHDOG_AND_NOTIFIER_CROSS_ALIAS_SINGLE_FLIGHT';
 `;
 const crossAliasResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:crossAliasNotifierFixture,encoding:'utf8'});
 assert.equal(crossAliasResult.status,0,crossAliasResult.stderr+'\n'+crossAliasResult.stdout);
-assert.match(crossAliasResult.stdout,/EXACT_REVIEW_NOTIFIER_CROSS_ALIAS_SINGLE_FLIGHT/);
-console.log('EXACT_REVIEW_NOTIFIER_CROSS_ALIAS_SINGLE_FLIGHT');
+assert.match(crossAliasResult.stdout,/EXACT_WATCHDOG_AND_NOTIFIER_CROSS_ALIAS_SINGLE_FLIGHT/);
+console.log('EXACT_WATCHDOG_AND_NOTIFIER_CROSS_ALIAS_SINGLE_FLIGHT');
