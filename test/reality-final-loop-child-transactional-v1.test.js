@@ -1090,10 +1090,17 @@ test('selected packet capability never prepares another newly eligible source',a
   owner_id:owner,shift_id:shift,plan_fingerprint:g.plan_fingerprint,
   read_only:true,execution_authorized:false,plans:[pending(otherPlan),pending(selected)]};
  let writes=0;
- const runSelected=plans=>requestFinalLoopChildApprovalFromAcceptedOriginal({
+ const runSelected=(plans,readbackOverride)=>{let reads=0;return requestFinalLoopChildApprovalFromAcceptedOriginal({
   db,env,graph:g,workerRunId:run,selectedRoutes:[selected],
   call:async(_db,name,args)=>{
-   if(name==='reality_read_final_loop_child_approval_preflight_v1')return {...base,plans};
+   if(name==='reality_read_final_loop_child_approval_preflight_v1'){
+    if(++reads===1)return {...base,plans};
+    if(readbackOverride===null)throw Error('UNAVAILABLE_AFTER_WRITE');
+    const stored={...pending(selected),pending_exact_owner_approval:false,
+     existing_exact_owner_packet_pending:true,existing_exact_owner_packet_id:selected.plan_id,
+     ...readbackOverride};
+    return {...base,plans:[pending(otherPlan),stored]};
+   }
    assert.equal(name,'reality_prepare_final_loop_child_approval_v1');
    assert.equal(args.p_plan_id,selected.plan_id);
    writes++;
@@ -1105,9 +1112,11 @@ test('selected packet capability never prepares another newly eligible source',a
     execution_authorized:false,original_job_completed:false};
   }
  });
+ };
  const result=await runSelected(base.plans);
  assert.equal(writes,1);
  assert.equal(result.pending_exact_approval_count,1);
+ assert.equal(result.approvals[0].exact_packet_independently_read_back,true);
  assert.equal(result.owner_approval_granted,false);
  for(const invalid of [[pending(otherPlan)],
   [pending(otherPlan),{...pending(selected),acceptance_contract_sha256:hash('f')}],
@@ -1117,6 +1126,17 @@ test('selected packet capability never prepares another newly eligible source',a
   assert.equal(r.execution_authorized,false);
  }
  assert.equal(writes,1);
+ for(const proof of [
+  null,{existing_exact_owner_packet_id:otherPlan.plan_id},
+  {independent_goal_acceptance_verified:true},{source_manifest_sha256:hash('0')}
+ ]){
+  const count=writes,out=await runSelected(base.plans,proof);
+  assert.equal(writes,count+1,'ambiguous readback never retries preparation');
+  assert.equal(out.pending_exact_approval_count,0);
+  assert.equal(out.approvals[0].packet_id,null);
+  assert.equal(out.approvals[0].status,'FINAL_LOOP_CHILD_APPROVAL_PACKET_READBACK_UNVERIFIED_NO_REPLAY');
+  assert.equal(out.execution_authorized,false);
+ }
 });
 
 test('a historical invocation remains fenced unless a new exact claim independently reads back',()=>{
