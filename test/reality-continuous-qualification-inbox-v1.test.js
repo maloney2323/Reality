@@ -71,7 +71,7 @@ test('the signed admission handoff reconciles source-neutral intake and routing 
  assert.deepEqual(calls.splice(0),['reality_reconcile_continuous_qualification_inbox_v1','reality_reconcile_continuity_qualification_routes_v1']);
  await assert.rejects(run({...intake,execution_authorized:true},routes),/CONTINUOUS_QUALIFIER_AUTHORITY_READBACK_INVALID/);
  assert.deepEqual(calls.splice(0),['reality_reconcile_continuous_qualification_inbox_v1']);
- await assert.rejects(run(intake,{...routes,new_original_admitted:true}),/CONTINUOUS_QUALIFICATION_ROUTE_AUTHORITY_INVALID/);
+ await assert.rejects(run(intake,{...routes,new_original_admitted:true}),/CONTINUITY_QUALIFICATION_ROUTE_AUTHORITY_INVALID/);
 });
 
 test('owner Chat readback takes only authenticated owner identity and cannot accept client source or scope',()=>{
