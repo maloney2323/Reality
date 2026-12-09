@@ -101,7 +101,7 @@ test('an LLM or synthetic provider-success claim is never independent original, 
   assert.equal(r.model_execution_authorized,false);
  }
 });
-test('full acceptance requires genuinely independent original, verified Universe and executed next action',()=>{
+test('settlement with a generic continuation flag does not prove a later autonomous operation',()=>{
  const full={...handoff,independent_internal_ci_verified:true,
   original_claim_admitted:true,independent_original_outcome_verified:true,
   universe_return_verified:true};
@@ -113,9 +113,9 @@ test('full acceptance requires genuinely independent original, verified Universe
    state:'APPROVED_ONCE',approved:true}]},
   continuityReturn:{...checkpoint,
    shared_continuity_guard:{...verifiedGuard,handoffs:[full]}}});
- assert.equal(r.full_cycle_accepted,true);
- assert.equal(r.status,'FULL_CYCLE_INDEPENDENT_ACCEPTANCE_PASS');
- assert.equal(r.original_reports[0].stages.every(x=>x.verified),true);
+ assert.equal(r.full_cycle_accepted,false);
+ assert.equal(r.status,'FULL_CYCLE_ACCEPTANCE_OPEN_WITH_EXACT_BLOCKERS');
+ assert.equal(r.original_reports[0].stages.at(-1).verified,false);
  assert.equal(r.original_job_completed_by_evaluator,false);
  const notAll=assess({...args,verifiedContinuation:next,
   graph:{...graph,jobs:[...graph.jobs,{source_ref:
@@ -205,7 +205,9 @@ test('existing event-triggered independent CI result is bound to exact canonical
  assert.equal(proof.independent_resume_receipt_sha256,digest('f'));
  const verdict=assess({...args,verifiedContinuation:proof,continuityReturn:current,
   ownerPackets:{...packets,packets:[{...packets.packets[0],state:'APPROVED_ONCE',approved:true}]}});
- assert.equal(verdict.full_cycle_accepted,true);
+ assert.equal(proof.continuation_scope,'TECHNICAL_CI_READBACK_ONLY');
+ assert.equal(verdict.full_cycle_accepted,false);
+ assert.equal(verdict.original_reports[0].status,'FULL_CYCLE_INDEPENDENT_NEXT_ACTION_REQUIRED');
  for(const change of [
   {trigger:{...trigger,dispatch_permitted:false}},
   {caseCi:{...caseCi,resume_event_id:null}},
@@ -223,7 +225,8 @@ test('an admitted non-PR original cannot be silently dropped from whole-cycle ac
  const connector={source_ref:'connector:calendar:dddddddd-dddd-4ddd-8ddd-dddddddddddd',original_work_id:'work:'+'2'.repeat(32),independent_source_proof_verified:true};
  const r=assess({...args,verifiedContinuation:next,graph:{...graph,jobs:[...graph.jobs,connector]},ownerPackets:{...packets,packets:[{...packets.packets[0],state:'APPROVED_ONCE',approved:true}]},continuityReturn:{...checkpoint,shared_continuity_guard:{...verifiedGuard,handoffs:[full]}}});
  assert.equal(r.full_cycle_accepted,false);assert.equal(r.unassessed_original_count,1);
- assert.equal(r.next_governed_action,'VERIFY_UNASSESSED_ORIGINAL_WITH_REGISTERED_INDEPENDENT_OUTCOME_ADAPTER');
+ assert.equal(r.next_governed_action,'RESUME_NEXT_AUTHORIZED_ACTION_WITH_SIGNED_VERIFIER_RECEIPT');
+ assert.equal(r.original_reports[0].stages.at(-1).verified,false);
 });
 
 test('typed connector original is covered without synthetic PR or learning evidence',()=>{
@@ -256,4 +259,46 @@ test('typed connector original is covered without synthetic PR or learning evide
  const v=assess({...complete,universeFeedback:f});
  assert.equal(v.original_reports[0].status,'FULL_CYCLE_PROVIDER_VERIFIED_EXPERIENCE_CONTINUATION_REQUIRED');
  assert.equal(v.full_cycle_accepted,false);assert.equal(v.original_job_completed_by_evaluator,false);
+});
+
+test('only a distinct canonical successor causally bound to persisted learning completes an original cycle',()=>{
+ const id=c=>c.repeat(8)+'-'+c.repeat(4)+'-4'+c.repeat(3)+'-8'+c.repeat(3)+'-'+c.repeat(12);
+ const ts=i=>'2026-12-01T00:00:0'+i+'Z';
+ const next='work:'+'2'.repeat(32),nextSource='https://github.com/example/Reality/pull/32';
+ const proof={status:'SIGNED_POST_SETTLEMENT_OPERATION_INDEPENDENTLY_VERIFIED',
+  owner_id:owner,shift_id:shift,continuity_root_id:root,receipt_head_sha256:digest('b'),receipt_revision:2,
+  prior_original_work_id:original,prior_source_ref:src,settlement_receipt_id:id('1'),settled_outcome_event_id:id('2'),
+  universe_return_event_id:id('3'),learning_delta_hash:digest('8'),next_original_work_id:next,next_source_ref:nextSource,
+  wake_event_id:id('4'),claimed_worker_run_id:id('5'),independent_verifier_worker_run_id:id('6'),next_outcome_event_id:id('7'),
+  next_qualified_action:'QUALIFY_NEXT_UNADMITTED_SOURCE',next_outcome_receipt_sha256:digest('9'),
+  qualification_receipt_sha256:digest('a'),wake_claim_receipt_sha256:digest('c'),auto_trigger_consumed_return:true,
+  next_action_qualified:true,wake_claim_verified:true,execution_verified:true,outcome_return_verified:true,
+  read_only:true,execution_authorized:false,replay_authorized:false,production_changed:false,
+  wake_queued_at:ts(3),wake_claimed_at:ts(4),execution_completed_at:ts(5),outcome_verified_at:ts(6)};
+ const experience={learning_status:'RECORDED',learning_delta_persisted:true,policy_mutation_authorized:false,
+  source_outcome_event_id:proof.settled_outcome_event_id,parent_settlement_receipt_id:proof.settlement_receipt_id,
+  verified_experience_anchor:{return_event_id:proof.universe_return_event_id,effective_time:ts(1),assertion_time:ts(2),
+   source_outcome_event_id:proof.settled_outcome_event_id,parent_settlement_receipt_id:proof.settlement_receipt_id},
+  learning_chain_projection:{return_event_id:proof.universe_return_event_id,derived_delta_persisted:true,
+   learning_delta:{learning_delta_hash:proof.learning_delta_hash,source_outcome_id:proof.settled_outcome_event_id}}};
+ const check=(receipt,verifiedExperience=experience)=>assess({...args,
+  graph:{...graph,jobs:[...graph.jobs,{original_work_id:next,source_ref:nextSource,independent_source_proof_verified:true}]},
+  ownerPackets:{...packets,packets:[{...packets.packets[0],state:'APPROVED_ONCE',approved:true}]},
+  universeFeedback:{status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
+   continuity_root_id:root,continuity_head_sha256:digest('b'),revision:2,shared_continuity_guard_crosschecked:true,
+   read_only:true,execution_authorized:false,observations:[{original_work_id:original,source_ref:src,
+    source_kind:'CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
+    original_job_completed:true,independent_original_settlement_verified:true,execution_authorized:false,
+    verified_experience:verifiedExperience}]},
+  continuityReturn:{...checkpoint,shared_continuity_guard:{...verifiedGuard,handoffs:[
+   {...handoff,original_claim_admitted:true,independent_internal_ci_verified:true,independent_original_outcome_verified:true,
+    universe_return_verified:true,verified_post_settlement_continuation:receipt},
+   {...handoff,original_work_id:next,source_ref:nextSource}]}}}).original_reports[0];
+ assert.equal(check(proof).full_cycle_accepted,true);
+ for(const broken of [{shift_id:id('0')},{wake_claim_verified:false},{execution_verified:false},{outcome_return_verified:false},
+  {wake_queued_at:ts(1)},{learning_delta_hash:digest('d')},{next_outcome_event_id:proof.wake_event_id},
+  {replay_authorized:true},{settlement_receipt_id:id('0')},{independent_verifier_worker_run_id:proof.claimed_worker_run_id}])
+  assert.equal(check({...proof,...broken}).full_cycle_accepted,false);
+ assert.equal(check(proof,{...experience,learning_delta_persisted:false}).full_cycle_accepted,false);
+ assert.equal(check(null).full_cycle_accepted,false);
 });

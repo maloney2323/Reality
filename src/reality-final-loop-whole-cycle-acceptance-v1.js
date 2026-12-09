@@ -61,9 +61,59 @@ export function reconcileVerifiedFinalLoopContinuation({graph,trigger,caseCi,con
   owner_id:t.owner_id,shift_id:t.shift_id,original_work_id:t.original_work_id,
   source_ref:t.source_ref,continuity_root_id:t.continuity_root_id,
   resume_event_id:t.event_id,independent_resume_receipt_sha256:r.case_specific_ci_receipt_sha256,
-  independent_resume_receipt_verified:true,execution_authorized:false,
+  independent_resume_receipt_verified:true,continuation_scope:'TECHNICAL_CI_READBACK_ONLY',execution_authorized:false,
   original_job_completed:false,production_changed:false
  });
+}
+// A checked return is a prerequisite, not an execution receipt. The successor
+// proof must be independently read from the current Continuity guard. Do not
+// accept a worker's projected CI result or a queued wake as that proof.
+function verifyPostSettlementContinuation({job,graph,continuityReturn,feedback}){
+ const guard=continuityReturn.shared_continuity_guard;
+ if(feedback?.status!=='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'||
+  feedback.owner_id!==graph.owner_id||feedback.shift_id!==graph.shift_id||
+  feedback.continuity_root_id!==guard.continuity_root_id||
+  feedback.continuity_head_sha256!==guard.continuity_head_sha256||feedback.revision!==guard.revision||
+  feedback.shared_continuity_guard_crosschecked!==true||feedback.read_only!==true||
+  feedback.execution_authorized!==false||!Array.isArray(feedback.observations))return false;
+ const observations=feedback.observations.filter(o=>o.original_work_id===job.original_work_id&&o.source_ref===job.source_ref&&
+  o.source_kind==='CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK'&&o.original_job_completed===true&&
+  o.independent_original_settlement_verified===true&&o.execution_authorized===false);
+ if(observations.length!==1)return false;
+ const e=observations[0].verified_experience,anchor=e?.verified_experience_anchor,chain=e?.learning_chain_projection;
+ if(e?.learning_status!=='RECORDED'||e.learning_delta_persisted!==true||e.policy_mutation_authorized!==false||
+  chain?.derived_delta_persisted!==true||!HASH.test(chain.learning_delta?.learning_delta_hash||'')||
+  !UUID.test(e.parent_settlement_receipt_id||'')||!UUID.test(e.source_outcome_event_id||'')||
+  !UUID.test(anchor?.return_event_id||'')||anchor.return_event_id===e.source_outcome_event_id||
+  anchor.source_outcome_event_id!==e.source_outcome_event_id||anchor.parent_settlement_receipt_id!==e.parent_settlement_receipt_id||
+  chain.return_event_id!==anchor.return_event_id||chain.learning_delta.source_outcome_id!==e.source_outcome_event_id)return false;
+ // No readback field is a hold. The governed runtime must supply this as a
+ // distinct canonical proof, not fabricate it in the acceptance evaluator.
+ const matches=guard.handoffs.filter(h=>h.original_work_id===job.original_work_id&&h.source_ref===job.source_ref);
+ if(matches.length!==1)return false;
+ const p=matches[0].verified_post_settlement_continuation;
+ if(p?.status!=='SIGNED_POST_SETTLEMENT_OPERATION_INDEPENDENTLY_VERIFIED'||
+  p.owner_id!==graph.owner_id||p.shift_id!==graph.shift_id||p.continuity_root_id!==guard.continuity_root_id||
+  p.receipt_head_sha256!==guard.continuity_head_sha256||p.receipt_revision!==guard.revision||
+  p.prior_original_work_id!==job.original_work_id||p.prior_source_ref!==job.source_ref||
+  p.settlement_receipt_id!==e.parent_settlement_receipt_id||p.settled_outcome_event_id!==e.source_outcome_event_id||
+  p.universe_return_event_id!==anchor.return_event_id||p.learning_delta_hash!==chain.learning_delta.learning_delta_hash||
+  !WORK.test(p.next_original_work_id||'')||p.next_original_work_id===job.original_work_id||
+  !graph.jobs.some(j=>j.original_work_id===p.next_original_work_id&&j.source_ref===p.next_source_ref)||
+  !UUID.test(p.wake_event_id||'')||!UUID.test(p.claimed_worker_run_id||'')||
+  !UUID.test(p.independent_verifier_worker_run_id||'')||p.claimed_worker_run_id===p.independent_verifier_worker_run_id||
+  !UUID.test(p.next_outcome_event_id||'')||
+  new Set([p.settled_outcome_event_id,p.universe_return_event_id,p.wake_event_id,p.next_outcome_event_id]).size!==4||
+  !/^[A-Z][A-Z0-9_]{5,95}$/.test(p.next_qualified_action||'')||
+  ![p.next_outcome_receipt_sha256,p.qualification_receipt_sha256,p.wake_claim_receipt_sha256].every(v=>HASH.test(v||''))||
+  new Set([p.next_outcome_receipt_sha256,p.qualification_receipt_sha256,p.wake_claim_receipt_sha256,p.learning_delta_hash]).size!==4||
+  ![p.auto_trigger_consumed_return,p.next_action_qualified,p.wake_claim_verified,
+    p.execution_verified,p.outcome_return_verified].every(v=>v===true)||
+  p.read_only!==true||p.execution_authorized!==false||p.replay_authorized!==false||p.production_changed!==false)return false;
+ const chronology=[anchor.assertion_time,p.wake_queued_at,p.wake_claimed_at,p.execution_completed_at,p.outcome_verified_at].map(Date.parse);
+ const settledAt=Date.parse(anchor.effective_time);
+ return Number.isFinite(settledAt)&&settledAt<=chronology[0]&&
+  chronology.every(Number.isFinite)&&chronology.every((ts,i)=>i===0||ts>chronology[i-1]);
 }
 export function evaluateRealityWholeCycleAcceptance({
  graph,ingress,continuityReturn,ownerPackets,recovery,
@@ -149,15 +199,8 @@ export function evaluateRealityWholeCycleAcceptance({
   const final=h.independent_original_outcome_verified===true;
   const settled=h.universe_return_verified===true;
   const admission=h.original_claim_admitted===true;
-  const resumed=verifiedContinuation?.status===
-     'FINAL_LOOP_INDEPENDENT_NEXT_ACTION_EXECUTED_AND_VERIFIED'&&
-   verifiedContinuation.shift_id===graph.shift_id&&
-   verifiedContinuation.owner_id===graph.owner_id&&
-   verifiedContinuation.original_work_id===j.original_work_id&&
-   verifiedContinuation.source_ref===j.source_ref&&
-   verifiedContinuation.independent_resume_receipt_verified===true&&
-   verifiedContinuation.continuity_root_id===
-    continuityReturn.shared_continuity_guard.continuity_root_id;
+  const resumed=settled&&final&&verifyPostSettlementContinuation({
+   job:j,graph,continuityReturn,feedback:universeFeedback});
   const internalCI=h.independent_internal_ci_verified===true;
   const gates=Array.isArray(h.unresolved_proof_gates)?h.unresolved_proof_gates:[];
   const businessAuthorityMissing=gates.includes('BUSINESS_ORIGINAL_WARRANT_MISMATCH');
@@ -230,18 +273,18 @@ export function evaluateRealityWholeCycleAcceptance({
     o.original_job_completed===true&&o.independent_original_settlement_verified===true&&o.execution_authorized===false&&
     o.verified_experience?.parent_settlement_receipt_id===r.receipt_id&&o.verified_experience?.source_outcome_event_id===r.universe_event_id&&
     o.verified_experience?.learning_status==='RECORDED'&&o.verified_experience?.policy_mutation_authorized===false).length===1;
-  // Existing PR continuation receipts attest CI, not a subsequent provider
-  // action informed by this receipt. Do not pass that missing proof.
+  // Connectors must prove the same separate post-settlement event chain.
+  const resumed=returned&&verifyPostSettlementContinuation({job:j,graph,continuityReturn,feedback:f});
   const stages=[stage('Original source and goal',bound?'VERIFIED':'NOT_VERIFIED',bound),
    stage('Continuity and independent verifier',bound?'VERIFIED':'NOT_VERIFIED',bound),
    stage('Original acceptance and independent outcome',terminal?'VERIFIED':'CANONICAL_PROVIDER_SETTLEMENT_READBACK_REQUIRED',terminal===true),
    stage('Universe return and verified experience',returned?'VERIFIED':'CANONICAL_PROVIDER_RETURN_READBACK_REQUIRED',returned===true),
-   stage('Subsequent operation using verified experience','INDEPENDENT_LEARNING_AND_CONTINUATION_REQUIRED')];
+   stage('Subsequent operation using verified experience',resumed?'VERIFIED':'INDEPENDENT_LEARNING_AND_CONTINUATION_REQUIRED',resumed===true)];
   reports.push(Object.freeze({source_ref:j.source_ref,original_work_id:j.original_work_id,
-   status:returned?'FULL_CYCLE_PROVIDER_VERIFIED_EXPERIENCE_CONTINUATION_REQUIRED':
+   status:resumed?'FULL_CYCLE_INDEPENDENTLY_ACCEPTED':returned?'FULL_CYCLE_PROVIDER_VERIFIED_EXPERIENCE_CONTINUATION_REQUIRED':
     terminal?'FULL_CYCLE_PROVIDER_UNIVERSE_FEEDBACK_REQUIRED':'FULL_CYCLE_PROVIDER_ORIGINAL_REQUIRES_INDEPENDENT_TERMINAL_READBACK',
-   stages:Object.freeze(stages),full_cycle_accepted:false,owner_approval_granted_by_evaluator:false,
-   next_governed_action:returned?'VERIFY_NEXT_OPERATION_USING_VERIFIED_EXPERIENCE':terminal?'RECONCILE_VERIFIED_PROVIDER_OUTCOME_TO_UNIVERSE':
+   stages:Object.freeze(stages),full_cycle_accepted:resumed===true,owner_approval_granted_by_evaluator:false,
+   next_governed_action:resumed?'FULL_CYCLE_ACCEPTED':returned?'VERIFY_NEXT_OPERATION_USING_VERIFIED_EXPERIENCE':terminal?'RECONCILE_VERIFIED_PROVIDER_OUTCOME_TO_UNIVERSE':
     bound?(h.next_qualified_action||'READ_INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_NO_REPLAY'):'VERIFY_SAME_ORIGINAL_CONTINUITY_AND_INDEPENDENT_RETURN'}));
  }
  const allAccepted=reports.every(r=>r.full_cycle_accepted===true);
