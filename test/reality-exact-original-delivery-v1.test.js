@@ -30,7 +30,7 @@ test('exact installer reuses the native bridge and refuses unsigned or stale del
   assert.deepEqual(parseExactGeneralOriginalDeliveryBody(opts.body,action),exactArgs);
   assert.equal(parseExactGeneralOriginalDeliveryBody(opts.body.replace('"wake"','"unsigned"'),action),null);
   return {ok:true,json:async()=>({status:'GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT',
-   original_work_id:work,installed_commit_sha:commit,source_installed:true,original_job_completed:false,production_changed:false})};
+   original_work_id:work,shift_id:id(5),installed_commit_sha:commit,source_installed:true,original_job_completed:false,production_changed:false})};
  };
  for(const patch of [{claim:null},{release:{...f.release,release_sha:'d'.repeat(40)}},{guard:{...f.guard,revision:8}},
   {claim:{...f.claim,exact_original_delivery_scope:{...f.scope,lease_id:null}}}]){
@@ -72,7 +72,7 @@ test('a settled exact original returns its stored receipt with no installer or p
  const evidence={status:'EXACT_GENERAL_FINAL_RECEIPT_VERIFIED_FOR_CONTINUITY_RETURN',owner_id:id(4),shift_id:id(5),
   original_work_id:work,source_ref:origSource,final_receipt_id:fId,final_receipt_sha256:hash,
   original_job_completed:true,read_only:true,continuity_return_committed:false,execution_authorized:false,production_changed:false};
- const settled={status:'GENERAL_POSTINSTALL_ALREADY_SETTLED',original_job_completed:true,original_work_id:work,final_receipt_id:fId};
+ const settled={status:'GENERAL_POSTINSTALL_ALREADY_SETTLED',original_job_completed:true,original_work_id:work,final_receipt_id:fId,production_changed:false};
  const returned={...evidence,status:'EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED',continuity_return_committed:true,
   universe_return_event_id:wId,continuity_root_id:id(6),new_effect_executed:false,new_authority_granted:false};
  const run=(leaseId=id(3))=>Universe.runClaimedOriginalDeliveryWake({...f,leaseId,runId:id(2),
@@ -134,7 +134,7 @@ test('the signed worker original route does not accept model-selected, foreign, 
   assert.match(url,/general-original-installer-v1$/);
   assert.deepEqual(parseExactGeneralOriginalDeliveryBody(opts.body,'execute_exact_signed_owner_approved_original_install'),exactArgs);
   return {ok:true,json:async()=>({status:'GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT',
-   original_work_id:work,installed_commit_sha:commit,source_installed:true,original_job_completed:false,production_changed:false})};
+   original_work_id:work,shift_id:id(5),installed_commit_sha:commit,source_installed:true,original_job_completed:false,production_changed:false})};
  };
  const run=(delta={})=>Universe.runClaimedOriginalDeliveryWake({...f,runId,leaseId,fetchImpl,...delta});
  for(const delta of [
@@ -177,4 +177,65 @@ test('the same signed installation wake may observe a durable install without tr
   assert.equal(x.status,'EXACT_SIGNED_ALREADY_INSTALLED_READBACK_UNVERIFIED_NO_REPLAY');
   assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(x),false);
  }
+});
+
+test('the exact install-to-settle lane rejects cross-shift installs and incomplete fresh settlement',async()=>{
+ const install=fixture('INSTALL'), settle=fixture('SETTLE');
+ const invoke=(f,more)=>Universe.runClaimedOriginalDeliveryWake({...f,runId:id(2),leaseId:id(3),...more});
+ const installed={status:'GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT',
+  original_work_id:work,shift_id:id(5),installed_commit_sha:commit,source_installed:true,
+  original_job_completed:false,production_changed:false};
+ for(const patch of [{shift_id:id(99)},{shift_id:undefined}]){
+  const out=await invoke(install,{fetchImpl:async()=>({ok:true,json:async()=>({...installed,...patch})})});
+  assert.equal(out.source_installed,false);
+  assert.equal(out.status,'EXACT_SIGNED_ORIGINAL_INSTALL_RECEIPT_MISMATCH');
+ }
+ const eligible={status:'GENERAL_POSTINSTALL_EXACT_ORIGINAL_PROVIDER_VERIFICATION_ELIGIBLE',
+  owner_id:id(4),shift_id:id(5),original_work_id:work,source_ref:origSource,
+  original_job_completed:false,production_changed:false};
+ const fresh={status:'GENERAL_ORIGINAL_INDEPENDENTLY_SETTLED_WITH_FINAL_RECEIPT',
+  original_work_id:work,shift_id:id(5),installed_commit_sha:commit,final_receipt_id:id(9),
+  final_receipt_sha256:hash,original_job_completed:true,production_changed:false,
+  roi_status:'NOT_MEASURED',no_third_confirmation:true};
+ const observed={status:'EXACT_GENERAL_FINAL_RECEIPT_VERIFIED_FOR_CONTINUITY_RETURN',
+  owner_id:id(4),shift_id:id(5),original_work_id:work,source_ref:origSource,final_receipt_id:id(9),
+  final_receipt_sha256:hash,original_job_completed:true,read_only:true,continuity_return_committed:false,
+  execution_authorized:false,production_changed:false};
+ const returned={...observed,status:'EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED',continuity_return_committed:true,
+  universe_return_event_id:id(10),continuity_root_id:id(6),new_effect_executed:false,new_authority_granted:false};
+ const lookup='reality_read_general_original_postinstall_scope_v1',
+  read='reality_read_exact_general_original_final_receipt_v1',
+  advance='reality_reconcile_exact_general_original_universe_return_v1';
+ let calls=[];
+ const run=(preflight,provider)=>invoke(settle,{
+  call:async(_db,name,args)=>{
+   calls.push(name);
+   if(name===lookup){assert.deepEqual(args,exactArgs);return preflight;}
+   assert.deepEqual(args,{...exactArgs,p_receipt_id:id(9),p_evidence_sha256:hash});
+   if(name===read)return observed;
+   if(name===advance)return returned;
+   assert.fail('unexpected RPC '+name);
+  },
+  fetchImpl:async(url,opts)=>{
+   calls.push('provider verification');
+   assert.match(url,/general-original-postinstall-verifier-v1$/);
+   assert.deepEqual(parseExactGeneralOriginalDeliveryBody(opts.body,'verify_and_settle_exact_signed_owner_approved_original'),exactArgs);
+   return {ok:true,json:async()=>provider};
+  }
+ });
+ for(const patch of [{owner_id:id(99)},{shift_id:id(99)},{source_ref:origSource+'-other'},
+  {original_job_completed:true},{production_changed:true}]){
+  calls=[];
+  assert.equal((await run({...eligible,...patch},fresh)).original_job_completed,false);
+  assert.deepEqual(calls,[lookup]);
+ }
+ for(const patch of [{shift_id:undefined},{final_receipt_sha256:undefined},{final_receipt_sha256:'unverified'}]){
+  calls=[];
+  assert.equal((await run(eligible,{...fresh,...patch})).original_job_completed,false);
+  assert.deepEqual(calls,[lookup,'provider verification']);
+ }
+ calls=[];
+ const out=await run(eligible,fresh);
+ assert.equal(out.continuity_return_committed,true);
+ assert.deepEqual(calls,[lookup,'provider verification',read,advance]);
 });

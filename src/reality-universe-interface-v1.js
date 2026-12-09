@@ -717,10 +717,12 @@ async function deliverExactOwnerApprovedOriginal({
   let current;
   try{current=await call(db,'reality_read_general_original_postinstall_scope_v1',wakeArgs,opt);}catch{return held();}
   if(current?.status==='GENERAL_POSTINSTALL_ALREADY_SETTLED'&&current.original_job_completed===true&&
-   current.original_work_id===scope.original_work_id)
+   current.original_work_id===scope.original_work_id&&current.production_changed===false)
    settlement=current;
   else if(current?.status!=='GENERAL_POSTINSTALL_EXACT_ORIGINAL_PROVIDER_VERIFICATION_ELIGIBLE'||
-   current.original_work_id!==scope.original_work_id||current.shift_id!==scope.shift_id)
+   current.owner_id!==scope.owner_id||current.original_work_id!==scope.original_work_id||
+   current.shift_id!==scope.shift_id||current.source_ref!==scope.source_ref||
+   current.original_job_completed!==false||current.production_changed!==false)
    return held();
  }
  settlement??=await settleExactSignedGeneralOriginal(args);

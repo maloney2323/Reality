@@ -55,6 +55,9 @@ async function performGeneralOriginalInstall({
    provider_write_attempted:false,replay_authorized:false,installation_authorized:false,
    next_gate:'INDEPENDENT_SAME_ORIGINAL_POSTINSTALL_CI_AND_DEPLOYMENT_RECEIPTS'});
  }
+ if(exactScope&&result.status==='GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT'&&
+    result.shift_id!==exactScope.shift_id)
+  return safe('EXACT_SIGNED_ORIGINAL_INSTALL_RECEIPT_MISMATCH');
  if(result.status==='GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT'&&
     result.source_installed===true&&
     /^work:[a-f0-9]{32}$/.test(result.original_work_id||'')&&
@@ -62,6 +65,7 @@ async function performGeneralOriginalInstall({
   return safe(result.status,{
    source_installed:true,original_work_id:result.original_work_id,
    installed_commit_sha:result.installed_commit_sha,
+   ...(exactScope?{shift_id:result.shift_id}:{}),
    next_gate:'INDEPENDENT_SAME_ORIGINAL_POSTINSTALL_CI_AND_DEPLOYMENT_RECEIPTS'
   });
  if(['GENERAL_INSTALL_AWAITING_EXACT_OWNER_APPROVAL',

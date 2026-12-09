@@ -249,7 +249,7 @@ test('signed CI return wakes the exact qualifier only after canonical proof and 
  const end=worker.indexOf('   const ingressScope=selectEngineeringDispatchScope',start);
  assert.ok(start>=0&&end>start);
  const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
- async function run(accepted){
+ async function run(accepted,ciProof=verified){
   const calls=[];
   const trigger={event_id:'fixture-event',status:'FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY'};
   const claim={event_id:trigger.event_id};
@@ -259,7 +259,7 @@ test('signed CI return wakes the exact qualifier only after canonical proof and 
    requireFreshFinalLoopContinuity:async()=>({shared_continuity_guard:{}}),
    routeVerifiedFinalLoopResumeTrigger:()=>trigger,fetch:()=>assert.fail('unexpected real provider access'),
    Universe:{
-    verifyClaimedMaintenanceCaseCi:async input=>{calls.push('independent CI');assert.equal(input.claim,claim);return verified;},
+    verifyClaimedMaintenanceCaseCi:async input=>{calls.push('independent CI');assert.equal(input.claim,claim);return ciProof;},
     projectSignedCaseCiReturn:()=>({status:accepted?'SIGNED_CASE_CI_CANONICAL_RETURN_VERIFIED':'SIGNED_CASE_CI_CANONICAL_RETURN_PENDING',continuation:{}}),
     readSignedPostActionUniverseFeedback:async()=>({feedback:{}}),readExactVerifiedMaintenanceArtifactReturn:async()=>({}),
     readSignedWholeCycleVerdict:async()=>({full_cycle_accepted:false})
@@ -272,8 +272,15 @@ test('signed CI return wakes the exact qualifier only after canonical proof and 
   };
   // The real helper closes over workerStage. Mirror that closure when executing the lane.
   const lane=worker.slice(start,end).replace('await attestCompletion(db)','await attestCompletion(db,workerStage)');
-  const step=new AsyncFunction(...Object.keys(deps),'let workerStage,durableWorkerCompletion;\n'+lane);
-  if(accepted)await step(...Object.values(deps));
+  const step=new AsyncFunction(...Object.keys(deps),'let workerStage,durableWorkerCompletion;\ntry{'+lane+'}catch(e){e.failedStage=workerStage;throw e;}');
+  if(ciProof!==verified){
+   await assert.rejects(step(...Object.values(deps)),e=>{
+    assert.match(e.message,/CASE_CI_OUTCOME_UNVERIFIED/);
+    assert.equal(e.failedStage,ciProof.installation_authorized===false?
+     'NO_PINNED_SIGNED_CASE_CI_GITHUB_RUN_YET':'EXACT_SIGNED_CASE_CI_VERIFIER');
+    return true;
+   });
+  }else if(accepted)await step(...Object.values(deps));
   else await assert.rejects(step(...Object.values(deps)),/CONTINUITY_RETURN_UNVERIFIED_NO_REPLAY/);
   return calls;
  }
@@ -281,4 +288,8 @@ test('signed CI return wakes the exact qualifier only after canonical proof and 
  assert.deepEqual(await run(true),['independent CI','reality_read_current_shift_execution_graph_v1',
   'reality_record_employee_shift_worker_pulse_v1','EXACT_SIGNED_CASE_CI_VERIFIER','release','200']);
  assert.deepEqual(await run(false),['independent CI','reality_read_current_shift_execution_graph_v1']);
+ const blocked={status:'NO_PINNED_SIGNED_CASE_CI_GITHUB_RUN_YET',case_specific_frozen_red_attested:false,
+  original_job_completed:false,installation_authorized:false,production_changed:false};
+ assert.deepEqual(await run(false,blocked),['independent CI']);
+ assert.deepEqual(await run(false,{...blocked,installation_authorized:true}),['independent CI']);
 });

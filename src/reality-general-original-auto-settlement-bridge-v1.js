@@ -43,6 +43,11 @@ async function performGeneralOriginalSettlement({
  if(exactScope&&(j.original_work_id!==exactScope.original_work_id||
     (j.shift_id!=null&&j.shift_id!==exactScope.shift_id)))return safe('EXACT_SIGNED_ORIGINAL_SETTLEMENT_RECEIPT_MISMATCH');
  if(!r.ok)return safe('GENERAL_POSTINSTALL_INDEPENDENT_PROVIDER_UNVERIFIED');
+ // A freshly settled exact wake must return the signed shift and immutable
+ // receipt digest. Only a historical ledger read may recover a missing digest.
+ if(exactScope&&j.status==='GENERAL_ORIGINAL_INDEPENDENTLY_SETTLED_WITH_FINAL_RECEIPT'&&
+    (j.shift_id!==exactScope.shift_id||!/^sha256:[a-f0-9]{64}$/.test(j.final_receipt_sha256||'')))
+  return safe('EXACT_SIGNED_ORIGINAL_SETTLEMENT_RECEIPT_MISMATCH');
  if(j.status==='GENERAL_ORIGINAL_INDEPENDENTLY_SETTLED_WITH_FINAL_RECEIPT'&&
     j.original_job_completed===true&&UUID.test(j.final_receipt_id||'')&&
     /^work:[a-f0-9]{32}$/.test(j.original_work_id||'')&&

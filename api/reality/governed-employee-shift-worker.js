@@ -761,8 +761,19 @@ export default async function handler(req,res){
      claimedEventId:governedWakeScope.event_id});
     const proof=await Universe.verifyClaimedMaintenanceCaseCi({db,env:process.env,delivery:governedWakeScope,
      claim:canonicalWakeClaim,wake:wakeReceipt,workerRunId:actualWorkerRunId,trigger,fetchImpl:fetch});
-    if(proof.status!=='EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED')
+    if(proof.status!=='EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED'){
+     // Keep the exact missing CI prerequisite in the existing failed-wake
+     // receipt. A held verifier is neither a successful wake nor retry authority.
+     if(['NO_CURRENT_SIGNED_MAINTENANCE_CASE_CI_REVIEW_WARRANT',
+      'NO_UNREVIEWED_SIGNED_MAINTENANCE_CASE_CI_SCOPE',
+      'NO_PINNED_SIGNED_CASE_CI_GITHUB_RUN_YET',
+      'NO_MATCHING_FROZEN_SOURCE_CASE_OR_PINNED_ARTIFACT',
+      'NO_CURRENT_EXACT_CASE_CI_RESUME_EVENT'].includes(proof.status)&&
+      proof.case_specific_frozen_red_attested===false&&proof.original_job_completed===false&&
+      proof.installation_authorized===false&&proof.production_changed===false)
+      workerStage=proof.status;
      throw Error('EXACT_SIGNED_CASE_CI_OUTCOME_UNVERIFIED');
+    }
     const readGraph=async()=>assertRealityUnifiedShiftGraph(await shiftRpc(db,
      'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
     const graph=await readGraph();
