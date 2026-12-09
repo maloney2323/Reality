@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {classifyFinalLoopBlockerLiveness as classify}
  from '../src/reality-final-loop-blocker-liveness-v1.js';
 const owner='85eeae0b-2988-43c4-b20c-590fb51da70d';
@@ -513,10 +514,21 @@ async function runExactReviewLane({projection={},unregistered=false,wrongEvent=f
 test('exact evidence lanes attest the stage consumed by native continuation only after their durable return',()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const nativeReturn=readFileSync(new URL('../sql/reality-final-loop-exact-ci-proof-return-wake-v1.sql',import.meta.url),'utf8');
- assert.match(nativeReturn,/NEW\.status='COMPLETED' AND OLD\.status='STARTED' AND NEW\.worker_stage='WORKER_RESPONSE_PUBLICATION'/);
  const effective=readFileSync(new URL('../sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql',import.meta.url),'utf8');
+ const signature='CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()';
+ const start=effective.indexOf(signature);
+ assert.ok(start>=0);
+ const body=effective.slice(start).match(/AS \$function\$([\s\S]*?)\$function\$/)?.[1];
+ assert.ok(body,'effective qualifier lost the canonical wake handler');
+ assert.match(body,/NEW\.status='COMPLETED' AND OLD\.status='STARTED' AND NEW\.worker_stage='WORKER_RESPONSE_PUBLICATION'/);
  const branch=code=>code.slice(code.indexOf('  -- Exact maintenance CI closeout:'),code.indexOf('  -- Preserve the exact legacy trigger admission conditions.'));
- assert.equal(branch(effective),branch(nativeReturn),'effective qualifier lost the exact CI return branch');
+ assert.ok(branch(body).length>0,'effective qualifier lost the exact CI return branch');
+ assert.ok(nativeReturn.includes(createHash('sha256').update(body,'utf8').digest('hex')),
+  'release package does not verify the exact canonical wake handler');
+ assert.doesNotMatch(nativeReturn,/CREATE OR REPLACE FUNCTION reality_internal\.on_final_loop_governed_wake_v1/);
+ assert.match(branch(body),/NEW\.worker_stage='EXACT_SIGNED_CASE_CI_VERIFIER'/);
+ assert.match(branch(body),/ci\.reviewed_at BETWEEN NEW\.started_at AND NEW\.finished_at/);
+ assert.match(branch(body),/reconcile_current_qualification_proofs_v1\(demand\.shift_id\)/);
  assert.match(branch(effective),/h\.existing_original_work_id=e\.original_work_id/);
  assert.match(branch(effective),/IF demand\.matches=1 THEN/);
 
