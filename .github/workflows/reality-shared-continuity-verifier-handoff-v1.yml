@@ -292,6 +292,7 @@ jobs:
           run_qualification_check node --test test/reality-signed-original-lineage-packet-v1.test.js
           run_qualification_check node --experimental-strip-types --test test/reality-final-loop-technical-ci-evidence-verifier-v1.test.js
           run_qualification_check node --experimental-strip-types --test test/reality-existing-broker-release-ci-v1.test.js
+          run_qualification_check node --check supabase/functions/reality-chat-recovery-quarantine-broker-v1/index.ts
           run_qualification_check node --test test/reality-final-loop-technical-ci-continuity-writer-v1.test.js
           run_qualification_check node --test test/reality-final-loop-staged-plan-action-router-v1.test.js
           run_qualification_check node --test test/reality-final-loop-existing-parent-continuation-v1.test.js

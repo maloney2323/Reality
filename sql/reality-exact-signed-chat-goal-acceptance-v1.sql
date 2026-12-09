@@ -2,6 +2,8 @@
 -- read API keeps its legacy behavior; the canonical wake supplies an exact
 -- already-admitted original and independently quarantined attempt.
 DO $baseline$ BEGIN
+ IF encode(sha256(convert_to(pg_get_functiondef('public.reality_read_next_signed_chat_recovery_publish_v1()'::regprocedure),'UTF8')),'hex')
+  <>'5175dfc8af18cb5ebdc8c6b27003f56f9caefd6808cde963e88da9b5b6080e90' THEN RAISE EXCEPTION 'SIGNED_CHAT_QUARANTINE_BASELINE_CHANGED_OR_ALREADY_APPLIED';END IF;
  IF encode(sha256(convert_to(pg_get_functiondef('public.reality_claim_next_signed_chat_recovery_candidate_v1(text)'::regprocedure),'UTF8')),'hex')
   <>'41efb8a0efbdb223b76df526494e020648d21e7b2613a3add08b4d9a114e1afa' THEN RAISE EXCEPTION 'SIGNED_CHAT_RECOVERY_DRAFT_BASELINE_CHANGED_OR_ALREADY_APPLIED';END IF;
  IF encode(sha256(convert_to(pg_get_functiondef('public.reality_claim_next_signed_chat_recovery_target_review_v1(uuid)'::regprocedure),'UTF8')),'hex')
@@ -145,7 +147,7 @@ CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_work_event_binding_
 DECLARE e record; g jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_CHAT_GOAL_ACCEPTANCE_SERVICE_ONLY';END IF;
- IF p_key IS NULL OR p_key NOT IN('VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT') THEN RETURN NULL;END IF;
+ IF p_key IS NULL OR p_key NOT IN('VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE') THEN RETURN NULL;END IF;
  SELECT ev.owner_id,ev.shift_id,ev.original_work_id,ev.source_ref,ev.continuity_revision,ev.continuity_head_sha256,
   ev.source_receipt_sha256,a.runtime_scope,a.runtime_scope->>'continuity_root_id' root
  INTO STRICT e FROM reality_internal.final_loop_resume_events_v1 ev
@@ -663,3 +665,144 @@ REVOKE ALL ON FUNCTION public.reality_claim_exact_signed_chat_recovery_draft_v1(
 GRANT EXECUTE ON FUNCTION public.reality_claim_exact_signed_chat_recovery_draft_v1(uuid,uuid,uuid,text) TO service_role;
 REVOKE ALL ON FUNCTION public.reality_ack_exact_signed_chat_recovery_draft_v1(uuid,uuid,uuid,text,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_ack_exact_signed_chat_recovery_draft_v1(uuid,uuid,uuid,text,uuid,text) TO service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_quarantine_scoped_v1(p_attempt uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare q reality_internal.genuine_capability_queue_v1%rowtype; h record;
+begin
+ if current_user<>'service_role' then raise exception 'SIGNED_CHAT_RECOVERY_SERVICE_ONLY';end if;
+ select * into q from reality_internal.genuine_capability_queue_v1
+ where source_kind='SIGNED_CHAT_DEVELOPMENT_RECOVERY'
+ and (p_attempt IS NULL OR trigger_id=p_attempt)
+ and phase in ('SIGNED_CHAT_RECOVERY_TARGET_REVIEWED',
+               'SIGNED_CHAT_RECOVERY_PUBLISH_FENCED')
+ order by created_at,trigger_id limit 1;
+ if q.trigger_id is null then return pg_catalog.jsonb_build_object(
+  'status','NO_SIGNED_CHAT_RECOVERY_QUARANTINE_CANDIDATE');end if;
+ select w.*,m.content into h from reality_internal.chat_work_handoffs_v1 w
+ join public.reality_chat_messages m on m.id=w.message_id and m.role='user'
+  and m.user_id=w.owner_id and m.conversation_id=w.conversation_id
+  and m.request_id=w.request_id
+ where w.message_id=q.source_message_id and w.owner_id=q.owner_id
+  and w.conversation_id=q.conversation_id
+  and w.development->>'phase'='CI_VERIFIED'
+  and w.development->>'original_work_id'=q.original_work_id
+  and w.message_sha256=q.source_sha256
+  and w.message_sha256=pg_catalog.encode(pg_catalog.sha256(
+     pg_catalog.convert_to(m.content,'UTF8')),'hex')
+  and w.development->'evidence'->>'goal_gap_receipt_sha256'=
+     q.blocker_receipt_sha256
+  and w.development->>'installation_authorized'='false'
+  and w.development->>'original_job_completed'='false'
+  and w.development->>'production_changed'='false';
+ if h.message_id is null or
+   q.recovery_spec_sha256 is distinct from
+    'sha256:'||pg_catalog.encode(extensions.digest(q.recovery_spec::text,'sha256'),'hex')
+   or q.qualification_receipt->>'target_review_receipt_sha256' !~ '^sha256:[a-f0-9]{64}$'
+   or q.qualification_receipt->'target_review'->>'target_in_graph' is distinct from 'true'
+   or q.qualification_receipt->'target_review'->>'candidate_sha256'
+     is distinct from q.qualified_candidate->>'candidate_sha256'
+   or q.qualified_candidate->>'candidate_sha256' is distinct from
+    'sha256:'||pg_catalog.encode(extensions.digest(
+     (q.qualified_candidate-'candidate_sha256')::text,'sha256'),'hex')
+ then raise exception 'SIGNED_CHAT_RECOVERY_PREPUBLISH_SOURCE_OR_DIGEST_DRIFT';end if;
+ return pg_catalog.jsonb_build_object(
+  'status','SIGNED_CHAT_RECOVERY_QUARANTINE_CANDIDATE_READ',
+  'trigger_id',q.trigger_id,'owner_id',q.owner_id,'message_id',q.source_message_id,
+  'original_work_id',q.original_work_id,'source_ref',q.source_ref,
+  'source_sha256',q.source_sha256,'blocker_receipt_sha256',q.blocker_receipt_sha256,
+  'spec_sha256',q.recovery_spec_sha256,
+  'target_review_receipt_sha256',q.qualification_receipt->>'target_review_receipt_sha256',
+  'independent_target_review_verified',true,
+  'phase',q.phase,'candidate',q.qualified_candidate,
+  'quarantine_epoch',coalesce((q.recovery_spec->>'syntax_revision_epoch')::integer,0),
+  'feature_epoch',coalesce((q.recovery_spec->>'feature_revision_epoch')::integer,0),
+  'syntax_verified',coalesce(q.qualification_receipt->'syntax_proof'->>'candidate'='VALID_SYNTAX'
+   and q.qualification_receipt->'syntax_proof'->>'candidate_sha256'=q.qualified_candidate->>'candidate_sha256'
+   and q.qualification_receipt->>'syntax_receipt_sha256'='sha256:'||pg_catalog.encode(extensions.digest((q.qualification_receipt->'syntax_proof')::text,'sha256'),'hex'),false),
+  'release_sha',q.qualified_candidate->>'base_sha',
+  'installation_authorized',false,'original_job_completed',false,
+  'production_changed',false,'new_shift_started',false);
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.reality_read_next_signed_chat_recovery_publish_v1()
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $old$
+ SELECT reality_internal.read_signed_chat_quarantine_scoped_v1(NULL)
+$old$;
+CREATE OR REPLACE FUNCTION public.reality_read_exact_signed_chat_quarantine_v1(p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_base text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $read$
+DECLARE b jsonb; q jsonb; a uuid;
+BEGIN
+ b:=reality_internal.read_signed_chat_work_event_binding_v1(p_event,p_run,p_lease,p_sha,'STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE');
+ IF b IS NULL OR NOT coalesce(b->'approved_scope' @> pg_catalog.jsonb_build_object('quarantine_draft_only',true,
+  'external_draft_publication_authorized',true,'quarantine_base_branch',p_base),false) THEN RETURN NULL;END IF;
+ a:=(b->'approved_scope'->>'attempt_id')::uuid;
+ IF a IS NULL THEN RETURN NULL;END IF;
+ q:=reality_internal.read_signed_chat_quarantine_scoped_v1(a);
+ IF NOT coalesce(q @> pg_catalog.jsonb_build_object('status','SIGNED_CHAT_RECOVERY_QUARANTINE_CANDIDATE_READ','trigger_id',a,
+  'owner_id',b->>'owner_id','original_work_id',b->>'original_work_id','source_ref',b->>'source_ref',
+  'target_review_receipt_sha256',b->>'source_receipt_sha256'),false)
+  OR q->'candidate'->>'candidate_sha256' IS DISTINCT FROM b->'approved_scope'->>'candidate_sha256' THEN RETURN NULL;END IF;
+ RETURN q;
+EXCEPTION WHEN invalid_text_representation THEN RETURN NULL;
+END $read$;
+
+CREATE OR REPLACE FUNCTION public.reality_fence_exact_signed_chat_quarantine_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_base text,p_trigger_id uuid,p_candidate_sha256 text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $write$
+DECLARE q jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_CHAT_RECOVERY_SERVICE_ONLY';END IF;
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ WHERE e.event_id=p_event AND e.governed_wake_worker_run_id=p_run AND e.state='SHADOW_PENDING'
+  AND e.signal_next_action='STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE' FOR UPDATE OF e,l;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ q:=public.reality_read_exact_signed_chat_quarantine_v1(p_event,p_run,p_lease,p_sha,p_base);
+ IF q IS NULL OR q->>'trigger_id' IS DISTINCT FROM p_trigger_id::text
+  OR q->'candidate'->>'candidate_sha256' IS DISTINCT FROM p_candidate_sha256
+  OR q->>'phase' IS DISTINCT FROM 'SIGNED_CHAT_RECOVERY_TARGET_REVIEWED' THEN RETURN NULL;END IF;
+ RETURN public.reality_fence_signed_chat_recovery_publish_v1(p_trigger_id,p_candidate_sha256);
+END $write$;
+
+CREATE OR REPLACE FUNCTION public.reality_record_exact_signed_chat_quarantine_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_base text,p_trigger_id uuid,p_candidate_sha256 text,
+ p_commit_sha text,p_source_commit_sha text,p_branch text,p_pr_number bigint,p_artifact_blob_sha text,p_source_blob_sha text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $write$
+DECLARE q jsonb; receipt jsonb; actual text;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_CHAT_RECOVERY_SERVICE_ONLY';END IF;
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ WHERE e.event_id=p_event AND e.governed_wake_worker_run_id=p_run AND e.state='SHADOW_PENDING'
+  AND e.signal_next_action='STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE' FOR UPDATE OF e,l;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ q:=public.reality_read_exact_signed_chat_quarantine_v1(p_event,p_run,p_lease,p_sha,p_base);
+ IF q IS NULL OR q->>'trigger_id' IS DISTINCT FROM p_trigger_id::text
+  OR q->'candidate'->>'candidate_sha256' IS DISTINCT FROM p_candidate_sha256
+  OR q->>'phase' IS DISTINCT FROM 'SIGNED_CHAT_RECOVERY_PUBLISH_FENCED' THEN RETURN NULL;END IF;
+ receipt:=public.reality_record_signed_chat_recovery_quarantine_v1(p_trigger_id,p_candidate_sha256,p_commit_sha,p_source_commit_sha,
+  p_branch,p_pr_number,p_artifact_blob_sha,p_source_blob_sha);
+ SELECT quarantine_receipt_sha256 INTO STRICT actual FROM reality_internal.genuine_capability_queue_v1
+  WHERE trigger_id=p_trigger_id AND original_work_id=q->>'original_work_id' AND phase='SIGNED_CHAT_RECOVERY_CANDIDATE_QUARANTINED';
+ IF NOT coalesce(receipt @> '{"status":"SIGNED_CHAT_RECOVERY_QUARANTINE_PROVIDER_RECEIPTED","original_job_completed":false,
+  "installation_authorized":false,"production_changed":false,"source_installed":false}'::jsonb,false)
+  OR actual IS NULL OR actual IS DISTINCT FROM receipt->>'receipt_sha256' THEN RAISE EXCEPTION 'EXACT_QUARANTINE_RECEIPT_UNVERIFIED';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+ WHERE event_id=p_event AND governed_wake_worker_run_id=p_run AND state='SHADOW_PENDING';
+ IF NOT FOUND THEN RAISE EXCEPTION 'EXACT_QUARANTINE_WAKE_DRIFT';END IF;
+ RETURN receipt||pg_catalog.jsonb_build_object('wake_event_id',p_event,'durable_quarantine_receipt_reobserved',true);
+END $write$;
+REVOKE ALL ON FUNCTION reality_internal.read_signed_chat_quarantine_scoped_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_signed_chat_quarantine_scoped_v1(uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.reality_read_exact_signed_chat_quarantine_v1(uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_exact_signed_chat_quarantine_v1(uuid,uuid,uuid,text,text) TO service_role;
+REVOKE ALL ON FUNCTION public.reality_fence_exact_signed_chat_quarantine_v1(uuid,uuid,uuid,text,text,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_fence_exact_signed_chat_quarantine_v1(uuid,uuid,uuid,text,text,uuid,text) TO service_role;
+REVOKE ALL ON FUNCTION public.reality_record_exact_signed_chat_quarantine_v1(uuid,uuid,uuid,text,text,uuid,text,text,text,text,bigint,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_exact_signed_chat_quarantine_v1(uuid,uuid,uuid,text,text,uuid,text,text,text,text,bigint,text,text) TO service_role;

@@ -1,3 +1,4 @@
+import {stageNextSignedChatRecoveryQuarantine} from '../src/reality-chat-recovery-quarantine-publisher-v1.js';
 import {generateNextSignedChatDevelopmentDraft} from '../src/reality-chat-new-development-worker-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -75,7 +76,11 @@ test('quarantine transport writes only fenced draft branch and performs provider
    else assert.ok(broker.includes(x),x);
   }
  assert.match(publisher,/stage_signed_chat_recovery_quarantine/);
- assert.match(worker,/stageNextSignedChatRecoveryQuarantine/);
+ assert.match(worker,/STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE/);
+ assert.doesNotMatch(worker,/await stageNextSignedChatRecoveryQuarantine\(/);
+ assert.match(broker,/scoped\?'reality_read_exact_signed_chat_quarantine_v1'/);
+ assert.match(broker,/exact\?'reality_fence_exact_signed_chat_quarantine_v1'/);
+ assert.match(broker,/exact\?'reality_record_exact_signed_chat_quarantine_v1'/);
  assert.doesNotMatch(broker,/\/merges|\/deployments|github\.com\/[^'"]*\/releases/);
  assert.match(sql,/SIGNED_CHAT_RECOVERY_CANDIDATE_QUARANTINED/);
  assert.match(sql,/quarantine_receipt_sha256/);
@@ -118,4 +123,34 @@ test('canonical draft generation cannot lease a first-eligible recovery or read 
   event_id:event,owner_id:owner,lease_id:lease,release_sha:sha}});
  assert.equal(foreign.status,'EXACT_SIGNED_CHAT_RECOVERY_DRAFT_CLAIM_UNVERIFIED');
  assert.deepEqual(methods,['reality_claim_exact_signed_chat_recovery_draft_v1']);
+});
+
+test('canonical quarantine supplies one signed wake to the broker and refuses an unbound provider receipt',async()=>{
+ const event='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',run='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',lease='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+ const sha='d'.repeat(40),branch='repair/quarantine-fixture-preview',project='fixture';
+ const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,VERCEL_GIT_COMMIT_SHA:sha,VERCEL_GIT_COMMIT_REF:branch};
+ const sent=[];let wrong=true;
+ const opts={db:{strictSecrets:true,project,url:'https://fixture.supabase.co',secretKey:'synthetic-service-key-at-least-24'},
+  env,workerRunId:run,expectedSignedWake:{event_id:event,lease_id:lease,release_sha:sha},
+  fetchImpl:async(_url,input)=>{
+   sent.push(JSON.parse(input.body));
+   return {ok:true,json:async()=>({status:'SIGNED_CHAT_RECOVERY_QUARANTINE_PROVIDER_RECEIPTED',
+    original_work_id:'work:'+'a'.repeat(32),trigger_id:run,quarantine_receipt_sha256:'sha256:'+'e'.repeat(64),
+    artifact_commit_sha:'f'.repeat(40),pr_url:'https://github.com/maloney2323/Reality/pull/17',provider_readback_verified:true,
+    wake_event_id:wrong?lease:event,durable_quarantine_receipt_reobserved:true,
+    source_installed:false,feature_acceptance_verified:false,independent_ci_verified:false,installation_authorized:false,
+    original_job_completed:false,production_changed:false,new_shift_started:false})};}};
+ assert.equal((await stageNextSignedChatRecoveryQuarantine({...opts,expectedSignedWake:null})).status,
+   'EXACT_SIGNED_QUARANTINE_WAKE_REQUIRED');
+ assert.equal(sent.length,0);
+ const held=await stageNextSignedChatRecoveryQuarantine(opts);
+ assert.equal(held.status,'EXACT_QUARANTINE_RECEIPT_UNVERIFIED_NO_REPLAY');
+ assert.deepEqual(sent,[{action:'stage_exact_signed_chat_recovery_quarantine',base_branch:branch,base_sha:sha,
+   event_id:event,lease_id:lease,worker_run_id:run}]);
+ wrong=false;
+ const verified=await stageNextSignedChatRecoveryQuarantine(opts);
+ assert.equal(verified.durable_quarantine_receipt_reobserved,true);
+ assert.equal(verified.original_job_completed,false);
+ assert.equal(verified.installation_authorized,false);
 });

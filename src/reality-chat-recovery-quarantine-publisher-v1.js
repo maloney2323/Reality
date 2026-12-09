@@ -2,6 +2,7 @@
 // untrusted, model-generated recovery candidate. One-shot, isolated PR only.
 // The trigger, candidate, original and authority are selected in the database;
 // no user/client/model may supply a GitHub write or installation scope.
+const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^[a-f0-9]{40}$/;
 const BRANCH=/^(?:repair|reality)\/[A-Za-z0-9/_-]{10,160}$/;
 const HASH=/^sha256:[a-f0-9]{64}$/;
@@ -13,7 +14,7 @@ const safe=(status,extra={})=>Object.freeze({
  new_shift_started:false,...extra
 });
 export async function stageNextSignedChatRecoveryQuarantine({
- db,env=process.env,fetchImpl=fetch
+ db,env=process.env,fetchImpl=fetch,expectedSignedWake=null,workerRunId=null
 }={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
@@ -28,6 +29,11 @@ export async function stageNextSignedChatRecoveryQuarantine({
   env.VERCEL_GIT_COMMIT_REF.startsWith('reality/riley/')||
   typeof fetchImpl!=='function')
   return safe('SIGNED_RECOVERY_QUARANTINE_PREVIEW_BOUNDARY_UNVERIFIED');
+ const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
+ if((canonical&&!expectedSignedWake)||(expectedSignedWake&&(!canonical||!UUID.test(expectedSignedWake.event_id||'')||
+  !UUID.test(expectedSignedWake.lease_id||'')||!UUID.test(workerRunId||'')||
+  expectedSignedWake.release_sha!==env.VERCEL_GIT_COMMIT_SHA)))
+  return safe('EXACT_SIGNED_QUARANTINE_WAKE_REQUIRED');
  let response,result;
  try{
   response=await fetchImpl(db.url+
@@ -36,9 +42,9 @@ export async function stageNextSignedChatRecoveryQuarantine({
    signal:AbortSignal.timeout(45000),
    headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,
     accept:'application/json','content-type':'application/json'},
-   body:JSON.stringify({action:'stage_signed_chat_recovery_quarantine',
-    base_branch:env.VERCEL_GIT_COMMIT_REF,
-    base_sha:env.VERCEL_GIT_COMMIT_SHA})
+   body:JSON.stringify({action:expectedSignedWake?'stage_exact_signed_chat_recovery_quarantine':'stage_signed_chat_recovery_quarantine',
+    base_branch:env.VERCEL_GIT_COMMIT_REF,base_sha:env.VERCEL_GIT_COMMIT_SHA,
+    ...(expectedSignedWake?{event_id:expectedSignedWake.event_id,lease_id:expectedSignedWake.lease_id,worker_run_id:workerRunId}:{})})
   });
   result=await response.json();
  }catch{return safe('SIGNED_RECOVERY_QUARANTINE_EFFECT_UNVERIFIED_NO_REPLAY')}
@@ -65,7 +71,10 @@ export async function stageNextSignedChatRecoveryQuarantine({
       result.pr_url||'')||
      result.provider_readback_verified!==true)
     return safe('SIGNED_RECOVERY_QUARANTINE_PROVIDER_PROOF_UNTRUSTED');
+  if(expectedSignedWake&&(result.wake_event_id!==expectedSignedWake.event_id||result.durable_quarantine_receipt_reobserved!==true))
+   return safe('EXACT_QUARANTINE_RECEIPT_UNVERIFIED_NO_REPLAY');
   return safe(result.status,{
+   ...(expectedSignedWake?{wake_event_id:result.wake_event_id,durable_quarantine_receipt_reobserved:true}:{}),
    original_work_id:result.original_work_id,trigger_id:result.trigger_id,
    quarantine_receipt_sha256:result.quarantine_receipt_sha256,
    artifact_commit_sha:result.artifact_commit_sha,
