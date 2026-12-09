@@ -414,6 +414,8 @@ jobs:
           PGDATABASE=reality_exact_signed_original_lineage psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-original-lineage-schema-v1.sql -f "$RUNNER_TEMP/exact-lineage-bodies.sql" -f test/reality-exact-signed-original-lineage-evidence-v1.sql
           createdb reality_exact_signed_repair_candidate
           PGDATABASE=reality_exact_signed_repair_candidate psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-maintenance-repair-candidate-v1.sql
+          createdb reality_exact_corrective_ci_candidate
+          PGDATABASE=reality_exact_corrective_ci_candidate psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-same-original-recovery-ci-candidate-v2.sql
           createdb reality_exact_signed_recovery
           PGDATABASE=reality_exact_signed_recovery psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-same-original-recovery-v2.sql
           createdb reality_child_receipt_smoke

@@ -26,10 +26,17 @@ export async function continueRileyCorrectiveModelIntoIndependentCI({
     base_branch.includes('//')||base_branch.startsWith('reality/riley/')||
     !SHA.test(base_sha))
   return safe('ISOLATED_CORRECTIVE_CI_DEPLOYED_SOURCE_UNVERIFIED');
+ if(version===2&&expectedScope===null)
+  return safe('ISOLATED_CORRECTIVE_CI_EXACT_RECOVERY_SCOPE_REQUIRED');
  if(expectedScope!==null&&(!expectedScope||typeof expectedScope!=='object'||
     Object.keys(expectedScope).sort().join(',')!==(version===2?
      'attempt_id,attempt_number,model_response_id,original_work_id,owner_id,proposed_sha256,shift_id,source_commit_sha':
      'model_response_id,original_work_id,owner_id,proposed_sha256,shift_id,source_commit_sha')))
+  return safe('ISOLATED_CORRECTIVE_CI_SELECTED_SCOPE_INVALID');
+ if(version===2&&(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(expectedScope.attempt_id||'')||
+    !Number.isSafeInteger(expectedScope.attempt_number)||expectedScope.attempt_number<2||expectedScope.attempt_number>8||
+    !SHA.test(expectedScope.source_commit_sha||'')||!/^sha256:[a-f0-9]{64}$/.test(expectedScope.proposed_sha256||'')||
+    !/^work:[a-f0-9]{32}$/.test(expectedScope.original_work_id||'')))
   return safe('ISOLATED_CORRECTIVE_CI_SELECTED_SCOPE_INVALID');
  let res;
  try{
@@ -51,7 +58,8 @@ export async function continueRileyCorrectiveModelIntoIndependentCI({
  if(!res.ok)return safe(r.status);
  if(expectedScope!==null&&(!r.status.startsWith('NO_')&&
     r.original_work_id!==expectedScope.original_work_id||
-    version===2&&r.attempt_id!=null&&r.attempt_id!==expectedScope.attempt_id))
+    version===2&&!r.status.startsWith('NO_')&&
+     (r.attempt_id!==expectedScope.attempt_id||r.attempt_number!==expectedScope.attempt_number)))
   return safe('ISOLATED_CORRECTIVE_CI_SELECTED_SCOPE_READBACK_MISMATCH');
  if(version===2&&r.attempt_id!=null&&
    (!/^[a-f0-9-]{36}$/.test(r.attempt_id)||

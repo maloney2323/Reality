@@ -49,7 +49,7 @@ async function rpc(name,body,key){
  if(!['reality_read_next_riley_auto_corrective_ci_v1',
       'reality_record_riley_auto_corrective_staging_v1',
       'reality_record_riley_auto_corrective_ci_v1',
-      'reality_read_next_same_original_recovery_candidate_v2',
+      'reality_read_exact_same_original_recovery_ci_candidate_v2',
       'reality_record_same_original_recovery_staging_v2',
       'reality_record_same_original_recovery_ci_v2',
       'reality_record_same_original_frozen_ci_attestation_v1'].includes(name))
@@ -430,6 +430,7 @@ async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
  if(recovery&&exactRuns.length===0&&!isGatewayFrozen&&matched&&matched.conclusion!=='failure')
   refuse('RECOVERY_GATEWAY_FALLBACK_FAILURE_ONLY');
  if(!matched)return response('CORRECTIVE_CANDIDATE_STAGED_AWAITING_INDEPENDENT_CI',200,{
+   ...(recovery?{attempt_id:c.attempt_id,attempt_number:c.attempt_number}:{}),
    original_work_id:c.original_work_id,model_response_id:c.model_response_id,
    candidate_branch:branch,candidate_commit_sha:head,
    independent_ci_verified:false});
@@ -449,6 +450,7 @@ async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
    Number.isSafeInteger(j.id)&&Array.isArray(j.steps));
  if(isGatewayFrozen&&relevant.length===0)
   return response('CORRECTIVE_CANDIDATE_STAGED_AWAITING_EXACT_FROZEN_CI',200,{
+   ...(recovery?{attempt_id:c.attempt_id,attempt_number:c.attempt_number}:{}),
    original_work_id:c.original_work_id,model_response_id:c.model_response_id,
    candidate_branch:branch,candidate_commit_sha:head,
    independent_ci_verified:false});
@@ -550,9 +552,10 @@ Deno.serve(async req=>{
      body.base_branch.startsWith('reality/riley/'))
     refuse('TRUSTED_ISOLATED_PREVIEW_BASE_ONLY');
   const recovery=body.version===2;
+  if(recovery&&!Object.hasOwn(body,'expected_scope'))refuse('EXACT_RECOVERY_SCOPE_REQUIRED_NO_PROVIDER_EFFECT');
   const c=await rpc(recovery?
-   'reality_read_next_same_original_recovery_candidate_v2':
-   'reality_read_next_riley_auto_corrective_ci_v1',{},secret);
+   'reality_read_exact_same_original_recovery_ci_candidate_v2':
+   'reality_read_next_riley_auto_corrective_ci_v1',recovery?{p_expected:body.expected_scope}:{},secret);
   if((recovery&&[
     'NO_UNTESTED_SAME_ORIGINAL_RECOVERY_CANDIDATE',
     'NO_OWNER_WARRANTED_RECOVERY_PATCH_FOR_CI'].includes(c.status))||

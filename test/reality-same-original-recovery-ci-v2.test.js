@@ -15,6 +15,9 @@ const env={VERCEL_ENV:'preview',
 const db={strictSecrets:true,project:'hvkfreoagbrphwghjajw',
  url:'https://hvkfreoagbrphwghjajw.supabase.co',
  secretKey:'test-only-isolated-secret-credential'};
+const expectedScope={attempt_id:ATTEMPT,attempt_number:2,original_work_id:WORK,
+ owner_id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',shift_id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+ source_commit_sha:'d'.repeat(40),proposed_sha256:'sha256:'+'e'.repeat(64),model_response_id:'resp_exact_fixture'};
 const base={original_job_completed:false,installation_authorized:false,
  production_changed:false};
 function harness(reply){
@@ -28,7 +31,7 @@ function harness(reply){
 test('version 2 uses the EXISTING authenticated corrective CI broker, no new worker or job',async()=>{
  const h=harness({...base,status:'NO_UNTESTED_SAME_ORIGINAL_RECOVERY_CANDIDATE'});
  const r=await continueRileyCorrectiveModelIntoIndependentCI({
-  db,env,fetchImpl:h.fetchImpl,version:2});
+  db,env,fetchImpl:h.fetchImpl,version:2,expectedScope});
  assert.equal(r.status,'NO_UNTESTED_SAME_ORIGINAL_RECOVERY_CANDIDATE');
  assert.equal(r.new_shift_started,false);
  assert.equal(r.original_job_completed,false);
@@ -37,7 +40,7 @@ test('version 2 uses the EXISTING authenticated corrective CI broker, no new wor
  assert.equal(h.calls[0].opts.headers.authorization,'Bearer '+db.secretKey);
  assert.deepEqual(JSON.parse(h.calls[0].opts.body),{
   action:'stage_or_check',base_branch:BRANCH,
-  base_sha:env.VERCEL_GIT_COMMIT_SHA,version:2});
+  base_sha:env.VERCEL_GIT_COMMIT_SHA,version:2,expected_scope:expectedScope});
 });
 test('frozen exact failed CI is evidence, never installation authority',async()=>{
  const h=harness({...base,
@@ -46,7 +49,7 @@ test('frozen exact failed CI is evidence, never installation authority',async()=
   independent_ci_verified:true,
   independent_run_url:'https://github.com/maloney2323/Reality/actions/runs/43597941179'});
  const r=await continueRileyCorrectiveModelIntoIndependentCI({
-  db,env,fetchImpl:h.fetchImpl,version:2});
+  db,env,fetchImpl:h.fetchImpl,version:2,expectedScope});
  assert.equal(r.status,'CORRECTIVE_CI_REJECTED_ORIGINAL_REMAINS_OPEN');
  assert.equal(r.independent_ci_verified,true);
  assert.equal(r.attempt_id,ATTEMPT);
@@ -61,13 +64,13 @@ test('a forged independent run URL cannot be treated as verified CI',async()=>{
   independent_ci_verified:true,
   independent_run_url:'https://untrusted.example/actions/runs/42'});
  const r=await continueRileyCorrectiveModelIntoIndependentCI({
-  db,env,fetchImpl:h.fetchImpl,version:2});
+  db,env,fetchImpl:h.fetchImpl,version:2,expectedScope});
  assert.equal(r.status,'ISOLATED_CORRECTIVE_CI_INDEPENDENT_PROOF_INVALID');
  assert.equal(r.original_job_completed,false);
  assert.equal(r.installation_authorized,false);
 });
 test('isolated broker restricts v2 model candidate to a unique frozen owner-job branch and evidence',()=>{
- assert.match(broker,/reality_read_next_same_original_recovery_candidate_v2/);
+ assert.match(broker,/reality_read_exact_same_original_recovery_ci_candidate_v2/);
  assert.match(broker,/reality_record_same_original_recovery_staging_v2/);
  assert.match(broker,/reality_record_same_original_recovery_ci_v2/);
  assert.match(broker,/recovery\?'-a'\+c\.attempt_number:''/);
@@ -88,20 +91,18 @@ test('service-only CI receipt is bound to same original and its staged SHA, not 
  const sql=readFileSync(new URL(
  '../supabase/migrations/20261114_same_original_recovery_ci_continuation_v2.sql',
  import.meta.url),'utf8');
- const worker=readFileSync(new URL(
- '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  assert.match(sql,/riley_same_original_recovery_attempts_v2/);
  assert.match(sql,/r\.candidate_staged_commit_sha<>p_tested_commit_sha/);
  assert.match(sql,/reality_read_current_shift_execution_graph_v1/);
  assert.match(sql,/current_user<>'service_role'/);
  assert.doesNotMatch(sql,/grant execute[^;]*to authenticated/gi);
  assert.doesNotMatch(sql,/issues\/185|issues\/263/);
- assert.match(worker,/recoveryCiCapability\?\.version===2/);
- assert.match(worker,/await dispatchCorrectiveCi\(recoveryCiCapability\)/);
- assert.match(worker,/const dispatchCorrectiveCi=selected=>continueRileyCorrectiveModelIntoIndependentCI\(\{[\s\S]*?version:selected\.version,expectedScope:selected\.expectedScope/);
- assert.match(worker,/SAME_ORIGINAL_RECOVERY_CI_ELIGIBILITY/);
- assert.match(worker,/classifyCorrectiveProofTick\(retryCi\)/);
- assert.match(worker,/independent_ci_verified:classification\.proof_verified/);
+ const exact=readFileSync(new URL('../sql/reality-exact-same-original-recovery-ci-candidate-v2.sql',import.meta.url),'utf8');
+ assert.match(exact,/SELECT a\.\* INTO STRICT r/);
+ assert.match(exact,/a\.attempt_id::text=p_expected/);
+ assert.match(exact,/a\.source_commit_sha=p_expected/);
+ assert.match(exact,/current_user<>'service_role'/);
+ assert.doesNotMatch(exact,/ORDER BY|LIMIT 1|grant execute[^;]*to authenticated/gi);
  const workflow=readFileSync(new URL(
  '../.github/workflows/reality-riley-auto-corrective-candidate-proof.yml',
  import.meta.url),'utf8');
@@ -118,7 +119,7 @@ test('v2 cannot accept provider-claimed installation or silently change protocol
   independent_run_url:'https://github.com/maloney2323/Reality/actions/runs/43597941179',
   installation_authorized:true});
  const rejected=await continueRileyCorrectiveModelIntoIndependentCI({
-  db,env,fetchImpl:forged.fetchImpl,version:2});
+  db,env,fetchImpl:forged.fetchImpl,version:2,expectedScope});
  assert.equal(rejected.status,'ISOLATED_CORRECTIVE_CI_PROVIDER_READBACK_UNVERIFIED');
  assert.equal(rejected.installation_authorized,false);
  const transport=harness({...base,status:'NO_UNTESTED_SAME_ORIGINAL_RECOVERY_CANDIDATE'});
@@ -126,4 +127,17 @@ test('v2 cannot accept provider-claimed installation or silently change protocol
   db,env,fetchImpl:transport.fetchImpl,version:3});
  assert.equal(wrongVersion.status,'ISOLATED_CORRECTIVE_CI_PROTOCOL_VERSION_INVALID');
  assert.equal(transport.calls.length,0);
+});
+
+test('v2 refuses unscoped dispatch and refuses CI with a different attempt even on the correct original',async()=>{
+ const deselected=harness({...base,status:'NO_UNTESTED_SAME_ORIGINAL_RECOVERY_CANDIDATE'});
+ const missing=await continueRileyCorrectiveModelIntoIndependentCI({db,env,fetchImpl:deselected.fetchImpl,version:2});
+ assert.equal(missing.status,'ISOLATED_CORRECTIVE_CI_EXACT_RECOVERY_SCOPE_REQUIRED');
+ assert.equal(deselected.calls.length,0);
+ const swapped=harness({...base,status:'CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED',
+  original_work_id:WORK,attempt_id:ATTEMPT,attempt_number:3,independent_ci_verified:true,
+  independent_run_url:'https://github.com/maloney2323/Reality/actions/runs/123'});
+ const result=await continueRileyCorrectiveModelIntoIndependentCI({db,env,fetchImpl:swapped.fetchImpl,version:2,expectedScope});
+ assert.equal(result.status,'ISOLATED_CORRECTIVE_CI_SELECTED_SCOPE_READBACK_MISMATCH');
+ assert.notEqual(result.independent_ci_verified,true);
 });
