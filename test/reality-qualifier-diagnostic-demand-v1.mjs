@@ -97,7 +97,44 @@ CREATE FUNCTION public.refresh_fixture_digest() RETURNS void LANGUAGE sql AS $f$
 $f$;
 SELECT refresh_fixture_digest();
 `;
+const diagnosticReader=candidate.match(/CREATE OR REPLACE FUNCTION public\.reality_read_qualifier_architecture_diagnostic_v1\(p_shift_id uuid\)[\s\S]+?\$diagnostic\$;/)?.[0];
+assert.ok(diagnosticReader,'candidate release-scope reader missing');
 const checks=`
+BEGIN;
+CREATE TABLE reality_internal.completed_review_fixture(owner_id uuid,shift_id uuid,original_work_id text,source_ref text,proof jsonb);
+CREATE FUNCTION reality_internal.read_completed_pinned_builder_review_input_v1(uuid,uuid,text,text)
+RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT proof FROM reality_internal.completed_review_fixture r
+ WHERE r.owner_id=$1 AND r.shift_id=$2 AND r.original_work_id=$3 AND r.source_ref=$4
+$f$;
+INSERT INTO reality_internal.completed_review_fixture
+ SELECT owner_id,shift_id,parent_original_work_id,source_ref,
+ jsonb_build_object('status','PINNED_HISTORICAL_SOURCE_REOBSERVED','owner_id',owner_id,'shift_id',shift_id,
+  'original_work_id',parent_original_work_id,'source_ref',source_ref,'continuity_root_id',public.fid(4),
+  'continuity_head_sha256',public.fhash('b'),'continuity_revision',2,'historical_source_verified',true,
+  'current_execution_target_qualified',false,'execution_authorized',false,'replay_authorized',false,
+  'review_receipt_sha256',public.fhash('8')) FROM reality_internal.final_loop_pr_source_plans_v1;
+UPDATE reality_internal.owner_continuity_qualification_routes_v1 r SET reconciliation_snapshot=r.reconciliation_snapshot||
+ jsonb_build_object('historical_diagnostic_review_input',f.proof)
+ FROM reality_internal.completed_review_fixture f WHERE f.owner_id=r.owner_id AND f.source_ref=r.source_ref;
+SELECT refresh_fixture_digest();
+${diagnosticReader}
+DO $source_check$ DECLARE p jsonb; BEGIN
+ p:=public.reality_read_qualifier_architecture_diagnostic_v1(public.fid(2));
+ IF NOT coalesce(p @> jsonb_build_object('status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED',
+  'shift_id',public.fid(2),'original_work_id','work:'||repeat('e',32),'historical_review_receipt_sha256',public.fhash('8'),
+  'current_execution_target_qualified',false,'investigation_authorized',false,'execution_authorized',false,
+  'next_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY','replay_authorized',false),false)
+ THEN RAISE EXCEPTION 'COMPLETED_PINNED_REVIEW_DID_NOT_SELECT_CURRENT_SOURCE_CHECK: %',p;END IF;
+ UPDATE reality_internal.owner_continuity_qualification_routes_v1
+ SET reconciliation_snapshot=jsonb_set(reconciliation_snapshot,'{historical_diagnostic_review_input,continuity_revision}','3');
+ PERFORM public.refresh_fixture_digest();
+ IF EXISTS(SELECT 1 FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2))
+  WHERE source_evidence ? 'historical_diagnostic_review_input')
+ THEN RAISE EXCEPTION 'STALE_PINNED_REVIEW_ESCAPED_CURRENT_SOURCE_FENCE';END IF;
+END $source_check$;
+ROLLBACK;
+
 DO $test$ DECLARE d jsonb; BEGIN
  SELECT source_evidence INTO STRICT d FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2));
  IF d->>'diagnostic_scope' IS DISTINCT FROM 'EXISTING_EXACT_MAINTENANCE_SOURCE_INVESTIGATION_ONLY'
