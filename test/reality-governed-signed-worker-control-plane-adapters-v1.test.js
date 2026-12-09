@@ -360,6 +360,31 @@ test('read-only direction inspection works before target release or switch permi
   assert.equal(observed.release_activated,false);
   assert.ok(!routes.some(x=>/rpc\/reality_(prepare|claim|record|authenticate)/.test(x)));
  }
+ const receipt={...typedSource,status:'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',
+  event_id:owner,worker_run_id:shift,worker_lease_id:owner,receipt_sha256:hash('6'),provider_proof_sha256:hash('7'),
+  canonical_source_receipt_recorded:true,observed_source_head_sha:typedSource.target_current_source_head_sha,
+  source_head_matches_qualified_target:true};
+ for(const [delta,expected] of [
+  [{},'GOVERNED_RELEASE_CURRENT_SOURCE_VERIFIED_CORRECTIVE_QUALIFICATION_REQUIRED'],
+  [{observed_source_head_sha:'d'.repeat(40),source_head_matches_qualified_target:false},
+   'GOVERNED_RELEASE_CURRENT_SOURCE_DRIFT_REQUALIFICATION_REQUIRED'],
+  [{continuity_revision:4},'GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_RETURN_UNVERIFIED'],
+  [{execution_authorized:true},'GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_RETURN_UNVERIFIED'],
+  [{historical_review_receipt_sha256:hash('9')},'GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_RETURN_UNVERIFIED']
+ ]){
+  const adapter=create({env:diagnosticScope,db,inspectionOnly:true,fetchImpl:async address=>{
+   const route=String(address);
+   if(route.endsWith('/reality_read_current_shift_execution_graph_v1'))return {ok:true,json:async()=>({...raw,jobs:[sourceJob]})};
+   if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>({...proof,jobs:[sourceJob]})};
+   if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1'))
+    return {ok:true,json:async()=>({...typedSource,verified_current_source_return:{...receipt,...delta}})};
+   throw Error('RETURN_MUST_NOT_FALL_THROUGH_TO_PREPARATION_OR_DIAGNOSIS');
+  }});
+  const observed=await adapter.readDirection({ownerId:owner,shiftId:shift});
+  assert.equal(observed.status,expected);
+  assert.equal(observed.release_activated,false);
+  assert.equal(observed.execution_authorized,false);
+ }
  for(const mode of ['transient','persistent','denied','mismatch']){
   let diagnosticReads=0;const routes=[];
   const adapter=create({env:diagnosticScope,db,inspectionOnly:true,fetchImpl:async(address,options)=>{

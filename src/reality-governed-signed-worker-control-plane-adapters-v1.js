@@ -439,6 +439,32 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
      h.read_only!==true||[h.current_execution_target_qualified,h.investigation_authorized,h.execution_authorized,
       h.installation_authorized,h.replay_authorized,h.original_job_completed,h.production_changed].some(x=>x!==false))
      return safe('GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_UNVERIFIED');
+    if(Object.hasOwn(h,'verified_current_source_return')){
+     const r=h.verified_current_source_return;
+     if(!r||r.status!=='EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN'||
+      !UUID.test(r.event_id||'')||!UUID.test(r.worker_run_id||'')||!UUID.test(r.worker_lease_id||'')||
+      !HASH.test(r.receipt_sha256||'')||!HASH.test(r.provider_proof_sha256||'')||
+      r.canonical_source_receipt_recorded!==true||r.read_only!==true||
+      ['owner_id','shift_id','original_work_id','source_ref','continuity_root_id','continuity_head_sha256',
+       'continuity_revision','historical_review_receipt_sha256','target_current_source_head_sha'].some(k=>r[k]!==h[k])||
+      !SHA.test(r.observed_source_head_sha||'')||
+      r.source_head_matches_qualified_target!==(r.observed_source_head_sha===h.target_current_source_head_sha)||
+      [r.current_execution_target_qualified,r.investigation_authorized,r.execution_authorized,
+       r.installation_authorized,r.replay_authorized,r.original_job_completed,r.production_changed].some(x=>x!==false))
+      return safe('GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_RETURN_UNVERIFIED',{execution_authorized:false});
+     // Observed source is not independently frozen RED or an existing repair warrant.
+     // Don't prepare the already-read source again, and don't fall into the old diagnosis.
+     return safe(r.source_head_matches_qualified_target?
+      'GOVERNED_RELEASE_CURRENT_SOURCE_VERIFIED_CORRECTIVE_QUALIFICATION_REQUIRED':
+      'GOVERNED_RELEASE_CURRENT_SOURCE_DRIFT_REQUALIFICATION_REQUIRED',{
+      shift_id:h.shift_id,original_work_id:h.original_work_id,source_ref:h.source_ref,
+      source_receipt_sha256:r.receipt_sha256,historical_review_receipt_sha256:r.historical_review_receipt_sha256,
+      observed_source_head_sha:r.observed_source_head_sha,read_only:true,
+      next_governed_action:r.source_head_matches_qualified_target?
+       'QUALIFY_EXACT_CORRECTIVE_EVIDENCE_AND_EXISTING_AUTHORITY':'REQUALIFY_EXACT_SOURCE_EPOCH_NO_REPLAY',
+      execution_authorized:false,installation_authorized:false,replay_authorized:false,original_job_completed:false
+     });
+    }
     diagnostic={...h,diagnostic_only:true,current_source_verification_only_v1:true};
    }
 

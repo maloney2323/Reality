@@ -119,13 +119,35 @@ UPDATE reality_internal.owner_continuity_qualification_routes_v1 r SET reconcili
  FROM reality_internal.completed_review_fixture f WHERE f.owner_id=r.owner_id AND f.source_ref=r.source_ref;
 SELECT refresh_fixture_digest();
 ${diagnosticReader}
-DO $source_check$ DECLARE p jsonb; BEGIN
+DO $source_check$ DECLARE p jsonb; receipt jsonb; signed jsonb; BEGIN
  p:=public.reality_read_qualifier_architecture_diagnostic_v1(public.fid(2));
  IF NOT coalesce(p @> jsonb_build_object('status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED',
   'shift_id',public.fid(2),'original_work_id','work:'||repeat('e',32),'historical_review_receipt_sha256',public.fhash('8'),
   'current_execution_target_qualified',false,'investigation_authorized',false,'execution_authorized',false,
   'next_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY','replay_authorized',false),false)
  THEN RAISE EXCEPTION 'COMPLETED_PINNED_REVIEW_DID_NOT_SELECT_CURRENT_SOURCE_CHECK: %',p;END IF;
+ receipt:=jsonb_build_object(
+   'status','EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN','canonical_source_receipt_recorded',true,
+   'owner_id',p->'owner_id','shift_id',p->'shift_id','original_work_id',p->'original_work_id','source_ref',p->'source_ref',
+   'continuity_root_id',p->'continuity_root_id','continuity_head_sha256',p->'continuity_head_sha256',
+   'continuity_revision',p->'continuity_revision','target_current_source_head_sha',p->'target_current_source_head_sha',
+   'historical_review_receipt_sha256',p->'historical_review_receipt_sha256','observed_source_head_sha',p->'target_current_source_head_sha',
+   'current_execution_target_qualified',false,'investigation_authorized',false,'execution_authorized',false,
+   'installation_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false);
+ signed:=receipt||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(receipt::text,'UTF8')),'hex'));
+ UPDATE reality_internal.owner_continuity_qualification_routes_v1
+ SET reconciliation_snapshot=reconciliation_snapshot||jsonb_build_object('current_source_verification_input',signed);
+ PERFORM public.refresh_fixture_digest();
+ p:=public.reality_read_qualifier_architecture_diagnostic_v1(public.fid(2));
+ IF p->'verified_current_source_return' IS DISTINCT FROM signed
+ THEN RAISE EXCEPTION 'CURRENT_SOURCE_RETURN_NOT_CONSUMED_BY_RELEASE_DIRECTION: %',p;END IF;
+ receipt:=receipt||jsonb_build_object('original_work_id','work:'||repeat('1',32));
+ signed:=receipt||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(receipt::text,'UTF8')),'hex'));
+ UPDATE reality_internal.owner_continuity_qualification_routes_v1
+ SET reconciliation_snapshot=reconciliation_snapshot||jsonb_build_object('current_source_verification_input',signed);
+ PERFORM public.refresh_fixture_digest();
+ IF public.reality_read_qualifier_architecture_diagnostic_v1(public.fid(2)) ? 'verified_current_source_return'
+ THEN RAISE EXCEPTION 'FOREIGN_CURRENT_SOURCE_RETURN_ACCEPTED';END IF;
  UPDATE reality_internal.owner_continuity_qualification_routes_v1
  SET reconciliation_snapshot=jsonb_set(reconciliation_snapshot,'{historical_diagnostic_review_input,continuity_revision}','3');
  PERFORM public.refresh_fixture_digest();

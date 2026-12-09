@@ -83,7 +83,10 @@ BEGIN
   'next_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
   'historical_source_verified',true,'current_execution_target_qualified',false,
   'investigation_authorized',false,'execution_authorized',false,'installation_authorized',false,
-  'replay_authorized',false,'original_job_completed',false,'production_changed',false,'read_only',true))->0
+  'replay_authorized',false,'original_job_completed',false,'production_changed',false,'read_only',true)
+  || CASE WHEN source_evidence ? 'current_source_verification_input'
+   THEN pg_catalog.jsonb_build_object('verified_current_source_return',source_evidence->'current_source_verification_input')
+   ELSE '{}'::jsonb END)->0
  INTO n,result FROM next_source;
  IF n=1 THEN RETURN result;END IF;
  IF n>1 THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_CURRENT_SOURCE_CHECK_SCOPE_AMBIGUOUS_NO_REPLAY',
@@ -229,6 +232,7 @@ BEGIN
    'diagnostic_evidence_sha256',a.runtime_scope->>'pinned_builder_investigation_receipt_sha256',
    'current_execution_target_qualified',false,'investigation_authorized',false,'execution_authorized',false,
    'installation_authorized',false,'replay_authorized',false,'read_only',true),false)
+   AND NOT (d ? 'verified_current_source_return')
    AND coalesce(d->>'qualifier_receipt_sha256','')~'^sha256:[a-f0-9]{64}$'
    AND coalesce(d->>'historical_review_receipt_sha256','')~'^sha256:[a-f0-9]{64}$'
    AND coalesce(d->>'target_source_proof_sha256','')~'^sha256:[a-f0-9]{64}$'

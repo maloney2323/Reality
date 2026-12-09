@@ -88,7 +88,20 @@ with qualified as materialized (
    'continuity_revision',(a.proof->>'revision')::bigint,'historical_source_verified',true,
    'current_execution_target_qualified',false,'execution_authorized',false,'replay_authorized',false)
   THEN pg_catalog.jsonb_build_object('historical_diagnostic_review_input',a.reconciliation_snapshot->'historical_diagnostic_review_input')
-  ELSE '{}'::jsonb END as source_evidence from identity a
+  ELSE '{}'::jsonb END
+  || CASE WHEN a.reconciliation_snapshot->'current_source_verification_input' @> pg_catalog.jsonb_build_object(
+    'status','EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN','canonical_source_receipt_recorded',true,
+    'owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id',a.parent_original_work_id,'source_ref',a.source_ref,
+    'continuity_root_id',a.proof->>'continuity_root_id','continuity_head_sha256',a.proof->>'continuity_head_sha256',
+    'continuity_revision',(a.proof->>'revision')::bigint,'target_current_source_head_sha',a.source_head_sha,
+    'historical_review_receipt_sha256',a.reconciliation_snapshot->'historical_diagnostic_review_input'->>'review_receipt_sha256',
+    'current_execution_target_qualified',false,'investigation_authorized',false,'execution_authorized',false,
+    'installation_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false)
+   AND a.reconciliation_snapshot->'current_source_verification_input'->>'receipt_sha256'='sha256:'||
+    pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+     ((a.reconciliation_snapshot->'current_source_verification_input')-'receipt_sha256')::text,'UTF8')),'hex')
+   THEN pg_catalog.jsonb_build_object('current_source_verification_input',a.reconciliation_snapshot->'current_source_verification_input')
+   ELSE '{}'::jsonb END as source_evidence from identity a
 ) select e.owner_id,e.shift_id,e.evidence_key,e.source_evidence from evidence e
  UNION ALL
  SELECT i.owner_id,i.shift_id,i.evidence_key,i.source_evidence
@@ -222,7 +235,10 @@ BEGIN
   'next_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
   'historical_source_verified',true,'current_execution_target_qualified',false,
   'investigation_authorized',false,'execution_authorized',false,'installation_authorized',false,
-  'replay_authorized',false,'original_job_completed',false,'production_changed',false,'read_only',true))->0
+  'replay_authorized',false,'original_job_completed',false,'production_changed',false,'read_only',true)
+  || CASE WHEN source_evidence ? 'current_source_verification_input'
+   THEN pg_catalog.jsonb_build_object('verified_current_source_return',source_evidence->'current_source_verification_input')
+   ELSE '{}'::jsonb END)->0
  INTO n,result FROM next_source;
  IF n=1 THEN RETURN result;END IF;
  IF n>1 THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_CURRENT_SOURCE_CHECK_SCOPE_AMBIGUOUS_NO_REPLAY',
@@ -2296,6 +2312,7 @@ BEGIN
     'target_current_source_head_sha',diagnostic.runtime_scope->>'target_current_source_head_sha',
     'current_execution_target_qualified',false,'investigation_authorized',false,'execution_authorized',false,
     'installation_authorized',false,'replay_authorized',false)
+   AND NOT (q.d ? 'verified_current_source_return')
    AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 prior
     WHERE prior.owner_id=diagnostic.owner_id AND prior.shift_id=diagnostic.shift_id
      AND prior.original_work_id=q.d->>'original_work_id' AND prior.source_ref=q.d->>'source_ref'
