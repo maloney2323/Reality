@@ -479,6 +479,13 @@ jobs:
           node test/reality-governed-benchmark-activation-event-connection-v1.mjs
           createdb reality_exact_prepared_maintenance_ci_evidence
           PGDATABASE=reality_exact_prepared_maintenance_ci_evidence psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-prepared-maintenance-ci-evidence-v1.sql
+          {
+            printf 'CREATE SCHEMA reality_internal;\n'
+            awk '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1\(\)/{active=1} active{print} active && /^END \$function\$;/{exit}' \
+              sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql
+          } >/tmp/reality-consolidated-qualifier-wake.sql
+          PGDATABASE=reality_exact_prepared_maintenance_ci_evidence psql -X -v ON_ERROR_STOP=1 \
+            -f /tmp/reality-consolidated-qualifier-wake.sql -f sql/reality-final-loop-exact-ci-proof-return-wake-v1.sql
           mkdir -p /tmp/reality-saved-builder-triage-acceptance
           release_sha="$(git rev-parse HEAD)"
           test "$release_sha" = "$EXPECTED_TRIAGE_HEAD"

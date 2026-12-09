@@ -4829,6 +4829,11 @@ CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()
 AS $function$
 DECLARE ledger_stage jsonb; demand record; child_return jsonb;
 BEGIN
+ -- The existing notifier stages this event inside its normal transport lock.
+ -- The insert trigger must not re-enter the notifier on that same event.
+ IF TG_TABLE_NAME='final_loop_resume_events_v1' THEN
+  IF NEW.signal_kind='VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE' THEN RETURN NEW;END IF;
+ END IF;
  -- Preserve reserved provider uncertainty on actual terminal worker records.
  -- No new notification route, no direct HTTP call, no execution grant.
  IF TG_TABLE_NAME='signed_worker_actual_runs_v1' THEN
@@ -4935,6 +4940,10 @@ BEGIN
    WHERE a.owner_id=NEW.owner_id AND a.shift_id=NEW.shift_id AND a.state='CLAIMED_ONCE'
     AND a.runtime_scope->>'original_work_id'=NEW.parent_original_work_id AND a.runtime_scope->>'source_ref'=NEW.source_ref;
   ELSIF TG_TABLE_NAME='governed_worker_release_approvals_v1' THEN
+   IF NEW.capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY' THEN
+    PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
+    RETURN NEW;
+   END IF;
    IF NEW.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE' AND NEW.runtime_scope->>'diagnostic_only'='true' THEN
     PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
     RETURN NEW;

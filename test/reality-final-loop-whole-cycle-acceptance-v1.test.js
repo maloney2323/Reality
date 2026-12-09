@@ -315,3 +315,43 @@ test('only a distinct canonical successor causally bound to persisted learning c
  assert.equal(check(proof,{...experience,learning_delta_persisted:false}).full_cycle_accepted,false);
  assert.equal(check(null).full_cycle_accepted,false);
 });
+
+test('exact prepared CI changes the next proof demand without inheriting historical dispatch',async()=>{
+ const action='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ const prepared={status:'EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED',next_qualified_action:action,
+  owner_id:owner,shift_id:shift,original_work_id:original,source_ref:src,continuity_root_id:root,
+  continuity_revision:2,continuity_head_sha256:digest('b'),source_proof_sha256:digest('a'),source_head_sha:'a'.repeat(40),
+  maintenance_id:owner,preparation_event_id:root,preparation_worker_run_id:shift,preparation_receipt_sha256:digest('c'),
+  read_only:true,independent_admission_verified:false,ci_provider_dispatch_authorized:false,
+  historical_dispatch_permitted:false,independent_ci_verified:false,execution_authorized:false,replay_authorized:false,
+  external_publication_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false};
+ const run=proof=>assess({...args,graph:{...graph,jobs:[{...graph.jobs[0],source_proof_sha256:digest('a')}]},
+  continuityReturn:{...checkpoint,shared_continuity_guard:{...verifiedGuard,
+   handoffs:[{...handoff,prepared_frozen_ci_admission:proof}]}}});
+ const verdict=run(prepared);
+ assert.equal(verdict.next_governed_action,action);
+ assert.equal(verdict.original_reports[0].next_recovery_action,action);
+ assert.equal(verdict.original_reports[0].stages.find(x=>x.name==='Internal frozen-case CI')?.verified,false);
+ assert.equal(verdict.full_cycle_accepted,false);
+ for(const drift of [{original_work_id:'work:'+'8'.repeat(32)},{shift_id:owner},{continuity_revision:1},
+  {source_proof_sha256:digest('f')},{ci_provider_dispatch_authorized:true},{independent_admission_verified:true}])
+  assert.notEqual(run({...prepared,...drift}).next_governed_action,action);
+ const {verifySharedFinalLoopContinuityGuard}=await import('../src/reality-final-loop-signed-worker-bridge-v1.js');
+ const jobs=[{...graph.jobs[0],source_proof_sha256:digest('a')}];
+ const canon={...graph,jobs,continuity_root_id:root,continuity_head_sha256:digest('b'),
+  frozen_shift_scope_sha256:digest('d'),revision:2};
+ const guarded=(evidence)=>verifySharedFinalLoopContinuityGuard({p:canon,graph:{...graph,jobs},shiftId:shift,g:{
+  ...canon,schema:'reality-shared-cross-layer-continuity-handoff-v1',
+  status:'FINAL_LOOP_SHARED_CONTINUITY_HANDOFF_PROOF_GAP',handoff_observation_sha256:digest('f'),
+  first_signal_anchor_verified:true,worldline_parent_links_verified:true,shift_scope_authority_event_present:true,
+  verified_evidence_event_count:1,read_only:true,execution_authorized:false,transition_committed:false,
+  executor_invoked:false,installation_authorized:false,original_job_completed:false,production_changed:false,
+  no_new_executable_authority:true,unverified_handoffs:1,obligations:[{...handoff,
+   qualifier_digest_verified:false,execution_permitted_by_handoff:false,prepared_frozen_ci_admission:evidence}]
+ }});
+ const diagnostic=guarded(prepared);
+ assert.equal(diagnostic.status,'FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED');
+ assert.equal(diagnostic.execution_authorized,false);
+ assert.equal(diagnostic.next_governed_action,action);
+ assert.equal(guarded({...prepared,source_ref:src+'-foreign'}).status,'FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
+});

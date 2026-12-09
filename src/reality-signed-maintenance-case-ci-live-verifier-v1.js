@@ -13,6 +13,32 @@ const safe=(status,extra={})=>Object.freeze({
  original_job_completed:false,installation_authorized:false,
  production_changed:false,new_shift_started:false
 });
+export const EXACT_PREPARED_CI_ADMISSION_ACTION='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+// This is an exact, read-only hold from the independently checked qualifier.
+// It is never a dispatch grant, provider observation, RED or GREEN receipt.
+export function projectExactPreparedCaseCiAdmissionHold(proof,scope){
+ if(!proof||!scope||proof.status!=='EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED'||
+  proof.next_qualified_action!==EXACT_PREPARED_CI_ADMISSION_ACTION||
+  !UUID.test(proof.maintenance_id||'')||!UUID.test(proof.owner_id||'')||!UUID.test(proof.shift_id||'')||
+  !UUID.test(proof.continuity_root_id||'')||!ORIGINAL.test(proof.original_work_id||'')||
+  !UUID.test(proof.preparation_event_id||'')||!UUID.test(proof.preparation_worker_run_id||'')||
+  !SHA.test(proof.source_head_sha||'')||!HASH.test(proof.preparation_receipt_sha256||'')||
+  !HASH.test(proof.source_proof_sha256||'')||!HASH.test(proof.continuity_head_sha256||'')||
+  !Number.isSafeInteger(proof.continuity_revision)||proof.continuity_revision<1||
+  ['owner_id','shift_id','original_work_id','source_ref','continuity_root_id',
+   'continuity_head_sha256','continuity_revision','source_proof_sha256'].some(k=>proof[k]!==scope[k])||
+  proof.read_only!==true||['independent_admission_verified','ci_provider_dispatch_authorized',
+   'historical_dispatch_permitted','independent_ci_verified','execution_authorized','replay_authorized',
+   'external_publication_authorized','installation_authorized','original_job_completed',
+   'production_changed'].some(k=>proof[k]!==false))return null;
+ const fields=['status','next_qualified_action','owner_id','shift_id','maintenance_id','original_work_id',
+  'source_ref','source_head_sha','source_proof_sha256','continuity_root_id','continuity_head_sha256',
+  'continuity_revision','preparation_event_id','preparation_worker_run_id','preparation_receipt_sha256',
+  'read_only','independent_admission_verified','ci_provider_dispatch_authorized','historical_dispatch_permitted',
+  'independent_ci_verified','execution_authorized','replay_authorized','external_publication_authorized',
+  'installation_authorized','original_job_completed','production_changed'];
+ return Object.freeze(Object.fromEntries(fields.map(k=>[k,proof[k]])));
+}
 // A resume signal is a routing hint, not a warrant or proof. The broker
 // independently re-reads the exact signal and current signed maintenance scope.
 export function selectSignedCaseCiResumeEvent(shadow,shiftId){
@@ -113,6 +139,11 @@ export async function verifyClaimedMaintenanceCaseCi({
  db,env=process.env,delivery,claim,wake,workerRunId,trigger,fetchImpl=fetch
 }={}){
  const event=trigger?.resume_event;
+ if(trigger?.status==='FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PREPARED_CI_ADMISSION_REQUIRED'&&
+  trigger.next_action===EXACT_PREPARED_CI_ADMISSION_ACTION&&trigger.dispatch_permitted===false&&
+  trigger.execution_authorized_by_trigger===false)
+  return safe('EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED',{
+   next_action:EXACT_PREPARED_CI_ADMISSION_ACTION,replay_authorized:false});
  if(env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
     delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
     !UUID.test(delivery.event_id||'')||!UUID.test(workerRunId||'')||

@@ -1,3 +1,4 @@
+import {projectExactPreparedCaseCiAdmissionHold} from './reality-signed-maintenance-case-ci-live-verifier-v1.js';
 // Signed-worker integration for Reality's EXISTING unified shift controller.
 // This is a feature-gated SHADOW readback until the canonical service-only
 // proof-envelope RPC and atomic transition writer are independently installed.
@@ -132,7 +133,7 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
      x.independent_source_proof_verified===j.independent_source_proof_verified).length!==1))
   return safe('FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
    if(g?.schema!=='reality-shared-cross-layer-continuity-handoff-v1'||
-      g.status!=='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'||
+      !['FINAL_LOOP_SHARED_CONTINUITY_CHECKED','FINAL_LOOP_SHARED_CONTINUITY_HANDOFF_PROOF_GAP'].includes(g.status)||
       g.owner_id!==graph.owner_id||g.shift_id!==shiftId||
       g.continuity_root_id!==p.continuity_root_id||
       g.continuity_head_sha256!==p.continuity_head_sha256||
@@ -151,9 +152,28 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
       g.original_job_completed!==false||g.production_changed!==false||
       g.no_new_executable_authority!==true||
       !Array.isArray(g.obligations)||
-      g.obligations.length!==p.jobs.length||
-      g.unverified_handoffs!==0)
+      g.obligations.length!==p.jobs.length)
     return safe('FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
+   if(g.status==='FINAL_LOOP_SHARED_CONTINUITY_HANDOFF_PROOF_GAP'){
+    // Preserve the exact hold even if the original still lacks lineage.
+    // Never promote a gap to a verified or executable Continuity guard.
+    const held=[];
+    for(const j of p.jobs){
+     const exact=g.obligations.filter(o=>o?.source_ref===j.source_ref&&o.original_work_id===j.original_work_id);
+     if(exact.length!==1||exact[0].execution_permitted_by_handoff!==false)
+      return safe('FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
+     const proof=projectExactPreparedCaseCiAdmissionHold(exact[0].prepared_frozen_ci_admission,{
+      owner_id:g.owner_id,shift_id:g.shift_id,continuity_root_id:g.continuity_root_id,
+      continuity_head_sha256:g.continuity_head_sha256,continuity_revision:g.revision,
+      source_ref:j.source_ref,original_work_id:j.original_work_id,source_proof_sha256:j.source_proof_sha256});
+     if(proof)held.push(proof);
+    }
+    if(held.length===1)return safe('FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED',{
+     owner_id:g.owner_id,shift_id:g.shift_id,prepared_frozen_ci_admission:held[0],
+     next_governed_action:held[0].next_qualified_action,execution_authorized:false,replay_authorized:false});
+    return safe('FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
+   }
+   if(g.unverified_handoffs!==0)return safe('FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
    const verifiedHandoffs=[],observed=new Set();
    for(const j of p.jobs){
     const matches=g.obligations.filter(o=>
@@ -282,8 +302,15 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
       !HASH.test(terminalReturn.return_lineage_sha256||'')||!HASH.test(terminalReturn.return_content_sha256||'')||
       terminalReturn.replay_authorized!==false||terminalReturn.production_changed!==false||o.terminal_ledger_reconciled!==true))
      return safe('FINAL_LOOP_SHARED_CONTINUITY_TERMINAL_RETURN_CONFLICT');
+    const preparedCiHold=projectExactPreparedCaseCiAdmissionHold(o.prepared_frozen_ci_admission,{
+     owner_id:g.owner_id,shift_id:g.shift_id,continuity_root_id:g.continuity_root_id,
+     continuity_head_sha256:g.continuity_head_sha256,continuity_revision:g.revision,
+     source_ref:j.source_ref,original_work_id:j.original_work_id,source_proof_sha256:j.source_proof_sha256});
+    if(o.prepared_frozen_ci_admission!=null&&(!preparedCiHold||o.internal_maintenance_independent_frozen_ci_verified===true))
+     return safe('FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_SCOPE_CONFLICT');
     verifiedHandoffs.push(Object.freeze({
      source_ref:j.source_ref,original_work_id:j.original_work_id,
+     ...(preparedCiHold?{prepared_frozen_ci_admission:preparedCiHold}:{}),
      status:o.status,continuity_identity_verified:true,
      qualifier_digest_verified:o.qualifier_digest_verified===true,
      // Preserve the independently checked diagnosis for the recovery policy.

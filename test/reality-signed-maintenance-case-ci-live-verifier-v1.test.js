@@ -293,3 +293,18 @@ test('signed CI return wakes the exact qualifier only after canonical proof and 
  assert.deepEqual(await run(false,blocked),['independent CI']);
  assert.deepEqual(await run(false,{...blocked,installation_authorized:true}),['independent CI']);
 });
+
+test('the signed verifier reports a preparation hold without contacting GitHub or granting replay',async()=>{
+ const {verifyClaimedMaintenanceCaseCi}=await import('../src/reality-signed-maintenance-case-ci-live-verifier-v1.js');
+ const action='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ const out=await verifyClaimedMaintenanceCaseCi({
+  trigger:{status:'FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PREPARED_CI_ADMISSION_REQUIRED',
+   next_action:action,dispatch_permitted:false,execution_authorized_by_trigger:false},
+  fetchImpl:()=>assert.fail('a prepared test is not authority to contact the CI broker')
+ });
+ assert.equal(out.status,'EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED');
+ assert.equal(out.next_action,action);
+ assert.equal(out.replay_authorized,false);
+ assert.equal(out.case_specific_frozen_red_attested,false);
+ assert.equal(out.original_job_completed,false);
+});

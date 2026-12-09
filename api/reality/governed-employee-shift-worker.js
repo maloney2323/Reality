@@ -441,6 +441,12 @@ export default async function handler(req,res){
    finalLoopContinuityIngress=await inspectFinalLoopOnExistingSignedWorker({
     db,wake:wakeReceipt,graph:ingressGraph,env:process.env,fetchImpl:fetch
    });
+   if(finalLoopContinuityIngress.status==='FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED'&&
+      finalLoopContinuityIngress.prepared_frozen_ci_admission?.original_work_id===canonicalWakeClaim?.original_work_id&&
+      finalLoopContinuityIngress.prepared_frozen_ci_admission?.source_ref===canonicalWakeClaim?.source_ref){
+    workerStage='EXACT_PREPARED_CI_ADMISSION_REQUIRED';
+    throw Error(workerStage);
+   }
    if(finalLoopContinuityIngress.status!==
        'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING'||
       finalLoopContinuityIngress.shared_continuity_guard?.status!==
@@ -727,6 +733,11 @@ export default async function handler(req,res){
    const ingressTrigger=routeVerifiedFinalLoopResumeTrigger({
     continuity:finalLoopContinuityIngress,shiftId:wakeReceipt.shift_id,
     claimedEventId:governedWakeScope.event_id});
+   if(ingressTrigger.status==='FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PREPARED_CI_ADMISSION_REQUIRED'&&
+      ingressTrigger.dispatch_permitted===false){
+    workerStage='EXACT_PREPARED_CI_ADMISSION_REQUIRED';
+    throw Error(workerStage);
+   }
    if(originalLineageLane||ingressTrigger.status==='FINAL_LOOP_GOVERNED_ORIGINAL_LINEAGE_EVIDENCE_DUE'){
     if(!originalLineageLane||claimedParentStage||ingressTrigger.status!=='FINAL_LOOP_GOVERNED_ORIGINAL_LINEAGE_EVIDENCE_DUE')
      throw Error('EXACT_ORIGINAL_LINEAGE_EVENT_UNVERIFIED');

@@ -1,3 +1,4 @@
+import {EXACT_PREPARED_CI_ADMISSION_ACTION,projectExactPreparedCaseCiAdmissionHold} from './reality-signed-maintenance-case-ci-live-verifier-v1.js';
 // Durable, same-original-job governed trigger. Existing owner-confirmed work
 // may initiate investigation automatically; it cannot authorize installation.
 // Database RPCs independently re-read owner goal epoch and source Continuity.
@@ -375,6 +376,14 @@ export function routeVerifiedFinalLoopResumeTrigger({continuity:c,shiftId,claime
  const reviewAction='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
  const terminalAction='QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY';
  const action='VERIFY_DISTINCT_CASE_SPECIFIC_FROZEN_CI_REUSE_PRIOR_DIAGNOSTIC';
+ if(r.next_qualified_action===action&&h.prepared_frozen_ci_admission!=null){
+  const hold=projectExactPreparedCaseCiAdmissionHold(h.prepared_frozen_ci_admission,{
+   ...base,source_proof_sha256:h.source_proof_sha256});
+  if(!hold)return reject('EXACT_PREPARED_CI_ADMISSION_SCOPE_UNVERIFIED');
+  return safe('FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PREPARED_CI_ADMISSION_REQUIRED',{
+   ...base,next_action:EXACT_PREPARED_CI_ADMISSION_ACTION,prepared_frozen_ci_admission:hold,
+   dispatch_permitted:false,resume_event:null,new_attempt_authorized:false});
+ }
  // Existing installed capability types, not an execution sequence. The
  // exact current qualifier and event select the type; each adapter below
  // independently enforces its own effect/authority contract.
