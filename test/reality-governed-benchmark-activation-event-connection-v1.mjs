@@ -1770,3 +1770,77 @@ ROLLBACK;
 const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks+'\n'+savedTriageChecks+'\n'+timeoutObservationChecks+'\n'+obligationReservationChecks+'\n'+chatPreparationAuthorityChecks+'\n'+spineFixture,encoding:'utf8'});
 assert.equal(result.status,0,result.stderr+'\n'+result.stdout);
 console.log('Qualified activation event, no-grant denial and one-use transport verified against an ephemeral PostgreSQL fixture.');
+
+const successorOverlay=readFileSync(new URL('../sql/reality-benchmark-exact-successor-release-preparation-v1.sql',import.meta.url),'utf8');
+const missedReviewBlock=successorOverlay.match(/ BEGIN\n  PERFORM reality_internal\.notify_benchmark_diagnostic_review_preparation_v1\(candidate\.request_id\)[\s\S]+?EXACT_REVIEW_OR_SOURCE_PREPARATION_PENDING_DURABLE_EVIDENCE_RETAINED SQLSTATE=%',SQLSTATE;\n END;/)?.[0];
+assert.ok(missedReviewBlock,'effective watchdog does not reach exact saved review preparation');
+const missedReviewFixture=`
+BEGIN;
+CREATE SCHEMA reality_internal;
+CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
+ request_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,state text,capability_key text,
+ scheduled_alias text,provider_alias_observed_at timestamptz,runtime_scope jsonb,activation_dispatch jsonb);
+CREATE TABLE reality_internal.fixture_exact_preparation(request_id uuid PRIMARY KEY, proof jsonb);
+CREATE TABLE reality_internal.fixture_exact_sends(request_id uuid);
+CREATE FUNCTION reality_internal.read_benchmark_diagnostic_review_preparation_v1(p uuid) RETURNS jsonb
+ LANGUAGE sql AS $read$ SELECT proof FROM reality_internal.fixture_exact_preparation WHERE request_id=p $read$;
+CREATE FUNCTION reality_internal.notify_benchmark_diagnostic_review_preparation_v1(p uuid) RETURNS bigint
+ LANGUAGE plpgsql AS $send$ BEGIN
+ INSERT INTO reality_internal.fixture_exact_sends VALUES(p);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 a SET activation_dispatch=jsonb_build_object(
+  CASE WHEN a.runtime_scope ? 'pinned_builder_triage_event_id' THEN 'current_source_check_preparation' ELSE 'review_preparation' END,true)
+ WHERE a.request_id=p; RETURN 1;
+ END $send$;
+CREATE FUNCTION reality_internal.fixture_call_watchdog_block() RETURNS void LANGUAGE plpgsql AS $watchdog$
+BEGIN
+${missedReviewBlock}
+END $watchdog$;
+DO $missed$ DECLARE prior uuid:=gen_random_uuid(); other uuid:=gen_random_uuid(); owner_id uuid:=gen_random_uuid();
+ sid uuid:=gen_random_uuid(); pinned uuid:=gen_random_uuid(); observed timestamptz:=clock_timestamp();
+ work text:='work:'||repeat('a',32); source text:='https://github.com/example/repo/pull/9';
+ base jsonb; review jsonb;
+BEGIN
+ base:=jsonb_build_object('owner_id',owner_id,'shift_id',sid,'original_work_id',work,'source_ref',source,
+ 'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false);
+ review:=base||jsonb_build_object('prior_request_id',prior,'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',
+  'pinned_builder_triage_event_id',pinned,'pinned_builder_investigation_receipt_sha256','sha256:'||repeat('b',64));
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES
+ (prior,owner_id,sid,'CLAIMED_ONCE','REQUALIFY_EXISTING_CONTINUITY_SOURCE','exact-alias',observed,
+  base||'{"builder_failure_triage_v1":true}',NULL);
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF EXISTS(SELECT 1 FROM reality_internal.fixture_exact_sends) THEN RAISE EXCEPTION 'NO_PROOF_REVIEW_PREPARATION'; END IF;
+ INSERT INTO reality_internal.fixture_exact_preparation VALUES(prior,review||'{"execution_authorized":true}');
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF EXISTS(SELECT 1 FROM reality_internal.fixture_exact_sends) THEN RAISE EXCEPTION 'AUTHORIZING_REVIEW_PREPARATION'; END IF;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=review;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ SELECT other,a.owner_id,a.shift_id,a.state,a.capability_key,a.scheduled_alias,observed+interval '1 second',a.runtime_scope,NULL
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=prior;
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF EXISTS(SELECT 1 FROM reality_internal.fixture_exact_sends) THEN RAISE EXCEPTION 'SUPERSEDED_REVIEW_PREPARATION'; END IF;
+ DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=other;
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends WHERE request_id=prior)<>1
+ THEN RAISE EXCEPTION 'MISSED_OR_DUPLICATE_SAVED_DIAGNOSIS_REVIEW'; END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET runtime_scope=base||jsonb_build_object('pinned_builder_triage_event_id',pinned),activation_dispatch=NULL;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=base||
+ jsonb_build_object('prior_request_id',prior,'preparation_kind','EXACT_CURRENT_SOURCE_CHECK_PREPARATION',
+  'verified_current_source_return','{}'::jsonb);
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends)<>1
+ THEN RAISE EXCEPTION 'ALREADY_COMPLETED_SOURCE_CHECK_REPEATED'; END IF;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=proof-'verified_current_source_return';
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends WHERE request_id=prior)<>2
+ THEN RAISE EXCEPTION 'MISSED_OR_DUPLICATE_EXACT_SOURCE_PREPARATION'; END IF;
+END $missed$;
+ROLLBACK;
+SELECT 'EXACT_SAVED_REVIEW_WATCHDOG_RECONCILED_ONCE';
+`;
+const missedReviewResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:missedReviewFixture.replaceAll('reality_internal.','watchdog_review_fixture.').replace('CREATE SCHEMA reality_internal;','CREATE SCHEMA watchdog_review_fixture;'),encoding:'utf8'});
+assert.equal(missedReviewResult.status,0,missedReviewResult.stderr+'\n'+missedReviewResult.stdout);
+assert.match(missedReviewResult.stdout,/EXACT_SAVED_REVIEW_WATCHDOG_RECONCILED_ONCE/);
+console.log('EXACT_SAVED_REVIEW_WATCHDOG_RECONCILED_ONCE');

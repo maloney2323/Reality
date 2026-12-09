@@ -1181,6 +1181,36 @@ BEGIN
  EXCEPTION WHEN query_canceled OR OTHERS THEN
   RAISE WARNING 'EXACT_SUCCESSOR_PREPARATION_PENDING_DURABLE_INCIDENT_RETAINED';
  END;
+ -- Reconcile an already recorded exact review demand on the existing
+ -- watchdog. The original worker may have completed before this path was
+ -- installed. Only the existing locked preparation notifier can send.
+ BEGIN
+  PERFORM reality_internal.notify_benchmark_diagnostic_review_preparation_v1(candidate.request_id)
+  FROM (SELECT (pg_catalog.array_agg(a.request_id))[1] AS request_id
+   FROM reality_internal.governed_worker_release_approvals_v1 a
+   CROSS JOIN LATERAL (SELECT reality_internal.read_benchmark_diagnostic_review_preparation_v1(a.request_id) AS scope OFFSET 0) d
+   WHERE a.state='CLAIMED_ONCE' AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+    AND a.runtime_scope->>'diagnostic_only'='true' AND a.provider_alias_observed_at IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+     WHERE newer.scheduled_alias=a.scheduled_alias AND newer.request_id<>a.request_id
+      AND newer.provider_alias_observed_at>=a.provider_alias_observed_at)
+    AND d.scope @> pg_catalog.jsonb_build_object('prior_request_id',a.request_id,'owner_id',a.owner_id,
+     'shift_id',a.shift_id,'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+     'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false)
+    AND ((a.runtime_scope->>'builder_failure_triage_v1'='true'
+      AND d.scope->>'status'='EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY'
+      AND d.scope->>'preparation_kind' IS NULL
+      AND d.scope->>'pinned_builder_triage_event_id'~'^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+      AND d.scope->>'pinned_builder_investigation_receipt_sha256'~'^sha256:[a-f0-9]{64}$'
+      AND NOT (coalesce(a.activation_dispatch,'{}'::jsonb) ? 'review_preparation'))
+     OR (a.runtime_scope ? 'pinned_builder_triage_event_id'
+      AND d.scope->>'preparation_kind'='EXACT_CURRENT_SOURCE_CHECK_PREPARATION'
+      AND NOT (d.scope ? 'verified_current_source_return')
+      AND NOT (coalesce(a.activation_dispatch,'{}'::jsonb) ? 'current_source_check_preparation')))
+   HAVING count(*)=1) candidate;
+ EXCEPTION WHEN query_canceled OR OTHERS THEN
+  RAISE WARNING 'EXACT_REVIEW_OR_SOURCE_PREPARATION_PENDING_DURABLE_EVIDENCE_RETAINED SQLSTATE=%',SQLSTATE;
+ END;
  FOR stalled IN SELECT * FROM reality_internal.governed_execution_wake_outbox_v1
  WHERE wake_state IN ('WORKER_ALIVE','GOVERNANCE_READY','EXECUTING')
    AND dispatch_lease_expires_at<clock_timestamp()
