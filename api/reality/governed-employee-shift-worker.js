@@ -19,9 +19,6 @@ import {advanceOneFinalLoopParentDelivery}
 import {assertRealityUnifiedShiftGraph}
  from '../../src/reality-shift-unified-execution-controller-v1.js';
 import {inspectFinalLoopOnExistingSignedWorker} from '../../src/reality-final-loop-signed-worker-bridge-v1.js';
-import {verifySourceBoundTechnicalRecoveryCi}
- from '../../src/reality-final-loop-technical-ci-evidence-verifier-v1.js';
-import {returnTerminalTechnicalEvidenceToContinuity} from '../../src/reality-final-loop-technical-ci-continuity-writer-v1.js';
 import {isDurablyCompletedShiftWorkerPulse}
  from '../../src/reality-shift-worker-durable-completion-v1.js';
 import {investigateOneSignedShiftContinuityIncident,classifySignedContinuityClaimTransportError,triggerExactSignedBuilderFailureRecovery}
@@ -310,43 +307,9 @@ export default async function handler(req,res){
      return {safeResult:status,body:{status,ledger_return_only:true,continuity_return:written}};
     }],
     ['READ_DISTINCT_TERMINAL_TECHNICAL_EVIDENCE_NO_REPLAY',async()=>{
-     workerStage='TERMINAL_TECHNICAL_EXACT_CONTEXT';
-     const context=await shiftRpc(db,'reality_read_final_loop_terminal_technical_context_v1',{
-      p_shift_id:wakeReceipt.shift_id,p_event_id:governedWakeScope.event_id,p_worker_run_id:actualWorkerRunId});
-     if(context?.status!=='TERMINAL_TECHNICAL_CONTEXT_VERIFIED_READ_ONLY'||
-      context.owner_id!==governedWakeScope.owner_id||context.shift_id!==wakeReceipt.shift_id||
-      context.event_id!==governedWakeScope.event_id||context.read_only!==true||
-      context.execution_authorized!==false||context.replay_authorized!==false||
-      context.previous_attempt_budget_preserved!==true||context.new_attempt_authorized!==false)
-      throw Error('TERMINAL_TECHNICAL_EVIDENCE_CONTEXT_UNVERIFIED');
-     const terminalScope={owner_id:context.owner_id,shift_id:context.shift_id,
-      obligation_id:context.original_work_id,source_ref:context.source_ref,source_revision:context.frozen_source_head_sha,
-      continuity_root_id:context.continuity_root_id,qualifier_receipt_sha256:context.qualifier_receipt_sha256,
-      next_qualified_action:'QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY'};
-     const proposal={status:'RECOVERY_EXISTING_TERMINAL_BUILDER_REQUALIFICATION_REQUIRED',
-      contract_candidate:null,terminal_requalification:terminalScope,read_only:true,
-      previous_attempt_budget_preserved:true,repeat_prior_ci_dispatch_permitted:false};
-     const trigger={status:'FINAL_LOOP_GOVERNED_TRIGGER_TERMINAL_EVIDENCE_REQUALIFICATION_DUE',
-      owner_id:context.owner_id,shift_id:context.shift_id,original_work_id:context.original_work_id,
-      source_ref:context.source_ref,continuity_root_id:context.continuity_root_id,
-      qualifier_receipt_sha256:context.qualifier_receipt_sha256,evidence_readback_permitted:true,
-      dispatch_permitted:false,execution_authorized_by_trigger:false,new_attempt_authorized:false,
-      previous_attempt_budget_preserved:true,repeat_prior_ci_dispatch_permitted:false};
-     const existingRoute=await Universe.readExistingMaintenanceCaseCiRoute({db,ownerId:context.owner_id,
-      shiftId:context.shift_id,contractProposal:proposal,resumeTrigger:trigger});
-     workerStage='TERMINAL_TECHNICAL_PROVIDER_READBACK';
-     const proof=await verifySourceBoundTechnicalRecoveryCi({db,env:process.env,contractProposal:proposal,existingCiRoute:existingRoute,
-      terminalContext:context,workerRunId:actualWorkerRunId,fetchImpl:fetch});
      workerStage='TERMINAL_TECHNICAL_CONTINUITY_RETURN';
-     const returned=await returnTerminalTechnicalEvidenceToContinuity({db,env:process.env,wake:wakeReceipt,
-      workerRunId:actualWorkerRunId,eventId:governedWakeScope.event_id,context,technicalCiProviderProof:proof});
-     const verified=returned?.status==='TERMINAL_TECHNICAL_EVIDENCE_DURABLY_RECONCILED_ORIGINAL_OPEN'&&
-      returned.technical_observation_recorded===true&&returned.original_job_completed===false&&returned.replay_authorized===false;
-     const status=verified?'TERMINAL_TECHNICAL_EVIDENCE_RETURNED_ORIGINAL_OPEN':'TERMINAL_TECHNICAL_EVIDENCE_UNVERIFIED';
-     return {safeResult:status,body:{status,terminal_technical_evidence_only:true,provider_proof_status:proof.status,
-      provider_readback_diagnostic:{broker_status:proof.broker_status??null,broker_http_status:proof.broker_http_status??null,
-       failed_operation:proof.broker_failed_operation??null,provider_http_status:proof.provider_http_status??null},
-      continuity_return:returned}};
+     return Universe.returnClaimedTerminalTechnicalEvidence({db,delivery:governedWakeScope,
+      claim:claimedEvidenceReceipt,wake:wakeReceipt,workerRunId:actualWorkerRunId});
     }],
     ['INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',async()=>{
      workerStage='EXACT_INDEPENDENT_INVESTIGATION_REVIEW';
@@ -808,6 +771,7 @@ export default async function handler(req,res){
     if(!await attestCompletion(db))throw Error('EXACT_SIGNED_CASE_CI_WORKER_ATTESTATION_UNVERIFIED');
     if(!await releaseCompletedWake(db))throw Error('EXACT_SIGNED_CASE_CI_LEASE_RELEASE_UNVERIFIED');
     return res.status(200).json({...proof,continuity_return:continuation,final_loop_whole_cycle_acceptance:wholeCycle,
+     final_loop_governed_engineering:continuation.final_loop_governed_engineering,
      final_loop_blocker_liveness:wholeCycle.blocker_liveness??null,
      final_loop_universe_feedback:universeReturn.feedback,final_loop_executive_brief:universeReturn.executive});
    }

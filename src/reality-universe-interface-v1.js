@@ -36,6 +36,7 @@ import {evaluateRealityWholeCycleAcceptance,reconcileVerifiedFinalLoopContinuati
 import {projectRecoveryContractFromFinalLoop} from './reality-final-loop-proof-carrying-recovery-v1.js';
 import {routeExistingSignedCaseCiForRecovery} from './reality-final-loop-existing-case-ci-bridge-v1.js';
 import {advanceOneSignedProofRecovery} from './reality-final-loop-signed-proof-recovery-worker-v1.js';
+import {projectSignedEngineeringReceipt} from './reality-final-loop-governed-engineering-v1.js';
 import {classifyFinalLoopBlockerLiveness} from './reality-final-loop-blocker-liveness-v1.js';
 import {classifySignedFinalLoopStagedPlanActions} from './reality-final-loop-staged-plan-action-router-v1.js';
 export const UNIVERSE_INTERFACE_VERSION='reality-universe-interface-v1';
@@ -444,6 +445,77 @@ function projectOwnerConversationContext({projection,conversationGoal,shift,hand
 import {prepareExactSameOriginalRecovery} from './reality-same-original-recovery-attempt-v2.js';
 import {readExactSignedShiftSupervision} from './reality-automatic-shift-supervisor-v1.js';
 
+// Evidence-only return for the already claimed terminal-review lane. Never
+// call the isolated contract-freeze writer from a canonical shared wake.
+async function returnClaimedTerminalTechnicalEvidence({
+ db,delivery,claim,wake,workerRunId,env=process.env,call=shiftRpc,fetchImpl=fetch,verifyProvider
+}={}){
+ const held=(code,details={})=>freeze({safeResult:'TERMINAL_TECHNICAL_EVIDENCE_UNVERIFIED',body:{
+  status:'TERMINAL_TECHNICAL_EVIDENCE_UNVERIFIED',reason:code,terminal_technical_evidence_only:true,
+  original_job_completed:false,execution_authorized:false,production_changed:false,...details}});
+ if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  claim?.terminal_technical_evidence_only!==true||claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||
+  !UUID.test(delivery.event_id||'')||!UUID.test(workerRunId||'')||
+  claim.event_id!==delivery.event_id||claim.worker_run_id!==workerRunId||claim.shift_id!==delivery.shift_id||
+  claim.execution_authorized!==false||claim.original_job_completed!==false||claim.production_changed!==false||
+  wake?.status!=='SHIFT_WORKER_PULSE_DURABLY_RECORDED'||wake.shift_id!==delivery.shift_id)
+  return held('EXACT_TERMINAL_TECHNICAL_WAKE_UNVERIFIED');
+ const c=await call(db,'reality_read_final_loop_terminal_technical_context_v1',{
+  p_shift_id:wake.shift_id,p_event_id:delivery.event_id,p_worker_run_id:workerRunId},{fetchImpl,timeoutMs:6000});
+ if(c?.status!=='TERMINAL_TECHNICAL_CONTEXT_VERIFIED_READ_ONLY'||c.owner_id!==delivery.owner_id||
+  c.shift_id!==wake.shift_id||c.event_id!==delivery.event_id||c.read_only!==true||
+  c.execution_authorized!==false||c.replay_authorized!==false||c.previous_attempt_budget_preserved!==true||
+  c.new_attempt_authorized!==false)return held('TERMINAL_TECHNICAL_EVIDENCE_CONTEXT_UNVERIFIED');
+ const g=await call(db,'reality_read_final_loop_shared_continuity_guard_v1',{p_shift_id:c.shift_id},{fetchImpl,timeoutMs:6000});
+ if(g?.status!=='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'||g.owner_id!==c.owner_id||g.shift_id!==c.shift_id||
+  g.continuity_root_id!==c.continuity_root_id||g.continuity_head_sha256!==c.continuity_head_sha256||
+  g.revision!==c.continuity_revision||g.execution_authorized!==false||!Array.isArray(g.obligations)||
+  g.obligations.filter(o=>o.original_work_id===c.original_work_id&&o.source_ref===c.source_ref&&
+   o.continuity_identity_verified===true&&o.qualifier_digest_verified===true&&o.source_proof_verified===true&&
+   o.independent_original_outcome_verified===false).length!==1)
+  return held('TERMINAL_TECHNICAL_CONTINUITY_SCOPE_UNVERIFIED');
+ const signal=inspectOperationalTriggerInput({scope:c,guard:g,evidenceDigest:c.review_receipt_sha256});
+ if(!signal)return held('TERMINAL_TECHNICAL_SIGNAL_SCOPE_UNVERIFIED');
+ const direction='QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY';
+ const proposal={status:'RECOVERY_EXISTING_TERMINAL_BUILDER_REQUALIFICATION_REQUIRED',contract_candidate:null,read_only:true,
+  terminal_requalification:{owner_id:c.owner_id,shift_id:c.shift_id,obligation_id:c.original_work_id,
+   source_ref:c.source_ref,source_revision:c.frozen_source_head_sha,continuity_root_id:c.continuity_root_id,
+   qualifier_receipt_sha256:c.qualifier_receipt_sha256,next_qualified_action:direction},
+  previous_attempt_budget_preserved:true,repeat_prior_ci_dispatch_permitted:false};
+ const trigger={status:'FINAL_LOOP_GOVERNED_TRIGGER_TERMINAL_EVIDENCE_REQUALIFICATION_DUE',
+  owner_id:c.owner_id,shift_id:c.shift_id,original_work_id:c.original_work_id,source_ref:c.source_ref,
+  continuity_root_id:c.continuity_root_id,qualifier_receipt_sha256:c.qualifier_receipt_sha256,
+  evidence_readback_permitted:true,dispatch_permitted:false,execution_authorized_by_trigger:false,
+  new_attempt_authorized:false,previous_attempt_budget_preserved:true,repeat_prior_ci_dispatch_permitted:false};
+ const route=await readExistingMaintenanceCaseCiRoute({db,ownerId:c.owner_id,shiftId:c.shift_id,
+  contractProposal:proposal,resumeTrigger:trigger,call,fetchImpl});
+ const verify=verifyProvider??(await import('./reality-final-loop-technical-ci-evidence-verifier-v1.js')).verifySourceBoundTechnicalRecoveryCi;
+ const proof=await verify({db,env,contractProposal:proposal,existingCiRoute:route,terminalContext:c,workerRunId,fetchImpl});
+ const {returnTerminalTechnicalEvidenceToContinuity}=await import('./reality-final-loop-technical-ci-continuity-writer-v1.js');
+ const returned=await returnTerminalTechnicalEvidenceToContinuity({
+  db,env,wake,workerRunId,eventId:delivery.event_id,context:c,technicalCiProviderProof:proof,call});
+ const outcome=returned?.status==='TERMINAL_TECHNICAL_EVIDENCE_DURABLY_RECONCILED_ORIGINAL_OPEN'&&
+  returned.technical_observation_recorded===true&&returned.original_job_completed===false&&returned.replay_authorized===false;
+ const status=outcome?'TERMINAL_TECHNICAL_EVIDENCE_RETURNED_ORIGINAL_OPEN':'TERMINAL_TECHNICAL_EVIDENCE_UNVERIFIED';
+ const code=value=>typeof value==='string'&&/^[A-Z][A-Z0-9_]{2,120}$/.test(value)?value:null;
+ const body={status,terminal_technical_evidence_only:true,provider_proof_status:code(proof?.status),
+  provider_readback_diagnostic:{broker_status:code(proof?.broker_status),
+   failed_operation:code(proof?.broker_failed_operation),
+   broker_http_status:Number.isInteger(proof?.broker_http_status)?proof.broker_http_status:null,
+   provider_http_status:Number.isInteger(proof?.provider_http_status)?proof.provider_http_status:null},
+  continuity_return:returned,operational_trigger_signal:inspectOperationalTriggerReturn({input:signal,status,
+   nextAction:outcome?returned.next_governed_action:'RECONCILE_EXACT_TECHNICAL_CI_EVIDENCE_NO_REPLAY',providerWriteAttempted:false}),
+  // The independent readback proves a technical observation and checkpoint
+  // only. Universe must classify on the rebound signed wake before learning
+  // or consequential action may be published.
+  final_loop_governed_engineering:outcome?projectSignedEngineeringReceipt({
+   scope:c,receipt:returned.exact_technical_return_receipt,kind:'TERMINAL_TECHNICAL'}):null,
+  learning_verified:false,next_signed_wake_required:outcome,
+  original_business_red_verified:false,original_job_completed:false,execution_authorized:false,production_changed:false};
+ return freeze({safeResult:status,body:freeze(body)});
+}
+
 // A provider test receipt is not a continuation receipt. The existing Final
 // Loop evaluator must join the exact result back to the current Spine/Ledger.
 function projectSignedCaseCiReturn({graph,trigger,caseCi,continuityReturn}={}){
@@ -460,6 +532,8 @@ function projectSignedCaseCiReturn({graph,trigger,caseCi,continuityReturn}={}){
   providerWriteAttempted:false}):null;
  return Object.freeze({status:signal?status:'SIGNED_CASE_CI_CANONICAL_RETURN_PENDING',
   continuation:signal&&verified?verified:null,operational_trigger_signal:signal,
+  final_loop_governed_engineering:signal&&verified?
+   projectSignedEngineeringReceipt({scope:verified,receipt:caseCi,kind:'CASE_CI'}):null,
   original_job_completed:false,execution_authorized:false,production_changed:false});
 }
 async function runClaimedRecoveryWake({
@@ -732,7 +806,8 @@ async function runClaimedMaintenanceCandidateWake({
   proof.installation_authorized!==false||proof.independent_frozen_red_verified!==false||
   proof.original_job_completed!==false||proof.production_changed!==false)
   return denied();
- return freeze({...proof,execution_authorized:false,next_action:'INDEPENDENTLY_REPRODUCE_CASE_SPECIFIC_FAILURE_BEFORE_TESTING_CANDIDATE'});
+ return freeze({...proof,execution_authorized:false,next_action:'INDEPENDENTLY_REPRODUCE_CASE_SPECIFIC_FAILURE_BEFORE_TESTING_CANDIDATE',
+  final_loop_governed_engineering:projectSignedEngineeringReceipt({scope,receipt:proof,kind:'CANDIDATE'})});
 }
 
 async function runClaimedOriginalDeliveryWake({runId,leaseId,env=process.env,...args}={}){
@@ -778,7 +853,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ verifyClaimedMaintenanceCaseCi,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

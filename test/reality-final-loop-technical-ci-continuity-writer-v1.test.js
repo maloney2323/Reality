@@ -1,3 +1,4 @@
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -167,8 +168,8 @@ test('new isolated SQL observation schema is service-only, source-bound, and no 
  assert.doesNotMatch(sql,/GRANT EXECUTE ON FUNCTION[^;]+TO authenticated/is);
  const worker=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/attachVerifiedTechnicalCiToContinuity/);
- assert.match(worker,/final_loop_technical_ci_continuity_attachment:finalLoopTechnicalCiContinuityAttachment/);
+ assert.match(worker,/Universe\.returnClaimedTerminalTechnicalEvidence/);
+ assert.doesNotMatch(worker,/attachVerifiedTechnicalCiToContinuity/);
 });
 
 
@@ -205,4 +206,81 @@ test('post-write readback must confirm the exact atomic receipt digest',async()=
  assert.equal(r.status,'RECOVERY_TECH_CI_POSTWRITE_READBACK_MISMATCH');
  assert.equal(r.technical_observation_recorded,false);
  assert.equal(r.original_job_completed,false);
+});
+
+test('canonical terminal engineering evidence returns through Universe only after exact ledger and event readback',async()=>{
+ const ev=run.slice(0,-1)+'1', post=run.slice(0,-1)+'2', checkpoint=run.slice(0,-1)+'3';
+ const updated=sha('9'), old=sha('8'), receipt=sha('7');
+ const env2={...env,REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:project,
+  REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',VERCEL_GIT_COMMIT_SHA:release};
+ const d={kind:'RESUME',event_id:ev,shift_id:shift,owner_id:owner,release_sha:release};
+ const flags={original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false,
+  previous_attempt_budget_preserved:true,new_attempt_authorized:false,replay_authorized:false};
+ const c={status:'TERMINAL_TECHNICAL_CONTEXT_VERIFIED_READ_ONLY',...flags,read_only:true,owner_id:owner,
+  shift_id:shift,event_id:ev,original_work_id:work,source_ref:source,continuity_root_id:root,
+  continuity_head_sha256:old,continuity_revision:3,frozen_source_head_sha:head,review_receipt_sha256:sha('6'),
+  qualifier_receipt_sha256:sha('5'),review_worker_run_id:post,investigation_worker_run_id:checkpoint,
+  terminal_history:{remaining_attempts:0,maintenance_id:p.maintenance_id,independent_diagnostic_receipt_sha256:p.existing_diagnostic_receipt_sha256}};
+ const proof={...p,...flags,status:'RECOVERY_TERMINAL_TECHNICAL_CI_ATTESTED_BUDGET_UNCHANGED',
+  contract_id:null,qualifier_receipt_sha256:c.qualifier_receipt_sha256,independent_ci_provider_observation:true,
+  repeat_prior_ci_dispatch_permitted:false};
+ const success={status:'TERMINAL_TECHNICAL_EVIDENCE_RETURNED_ORIGINAL_OPEN',...flags,event_id:post,
+  checkout_receipt_id:checkpoint,checkpoint_receipt_id:checkpoint,observation_receipt_sha256:receipt,original_work_id:work,
+  continuity_head_sha256:updated,revision:4,technical_observation_recorded:true,original_business_red_verified:false};
+ const stored={...flags,status:'EXACT_TERMINAL_TECHNICAL_CI_RETURN_INDEPENDENTLY_READ',wake_event_id:ev,
+  owner_id:owner,shift_id:shift,original_work_id:work,source_ref:source,continuity_root_id:root,
+  continuity_head_sha256:updated,continuity_revision:4,technical_evidence_only:true,original_business_red_verified:false,
+  canonical_event_id:post,worker_run_id:run,checkpoint_receipt_id:checkpoint,observation_receipt_sha256:receipt,
+  next_action:'INDEPENDENTLY_QUALIFY_BUSINESS_ORIGINAL_AND_CASE_SPECIFIC_RED'};
+ const calls=[];
+ let guards=0,stale=false,wrongReceipt=false,promoted=false;
+ const options={db,env:env2,wake,workerRunId:run,delivery:d,
+  claim:{...flags,status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',terminal_technical_evidence_only:true,
+   worker_run_id:run,event_id:ev,shift_id:shift},
+  fetchImpl:async()=>assert.fail('unexpected external provider call'),
+  verifyProvider:async opts=>{calls.push('independent provider');assert.equal(opts.terminalContext,c);
+   return promoted?{...proof,original_business_case_red_verified:true}:proof;},
+  call:async(_db,method,params)=>{
+   calls.push(method);
+   if(method==='reality_read_final_loop_terminal_technical_context_v1')return c;
+   if(method==='reality_read_owner_internal_maintenance_v1')return {};
+   if(method==='reality_read_final_loop_shared_continuity_guard_v1'){
+    const revision=++guards===1?(stale?2:3):4;
+    return {status:'FINAL_LOOP_SHARED_CONTINUITY_CHECKED',owner_id:owner,shift_id:shift,continuity_root_id:root,
+     continuity_head_sha256:revision===4?updated:old,revision,execution_authorized:false,
+     obligations:[{original_work_id:work,source_ref:source,continuity_identity_verified:true,
+      qualifier_digest_verified:true,source_proof_verified:true,independent_original_outcome_verified:false}]};
+   }
+   if(method==='reality_record_final_loop_technical_ci_observation_v1'){assert.equal(params.p_proof,proof);return success;}
+   assert.equal(method,'reality_read_exact_terminal_technical_ci_return_v1');
+   assert.deepEqual(params,{p_wake_event:ev,p_worker_run:run,p_canonical_event:post,p_checkpoint_receipt:checkpoint,p_observation_sha256:receipt});
+   return wrongReceipt?{...stored,original_work_id:'work:'+'f'.repeat(32)}:stored;
+  }};
+ assert.equal((await Universe.returnClaimedTerminalTechnicalEvidence({...options,claim:{...options.claim,event_id:post}})).body.reason,
+  'EXACT_TERMINAL_TECHNICAL_WAKE_UNVERIFIED');
+ assert.deepEqual(calls,[]);
+ stale=true;
+ assert.equal((await Universe.returnClaimedTerminalTechnicalEvidence(options)).body.reason,
+  'TERMINAL_TECHNICAL_CONTINUITY_SCOPE_UNVERIFIED');
+ assert.equal(calls.includes('independent provider'),false);
+ stale=false;guards=0;calls.length=0;promoted=true;
+ assert.equal((await Universe.returnClaimedTerminalTechnicalEvidence(options)).safeResult,'TERMINAL_TECHNICAL_EVIDENCE_UNVERIFIED');
+ assert.equal(calls.includes('reality_record_final_loop_technical_ci_observation_v1'),false);
+ promoted=false;guards=0;calls.length=0;wrongReceipt=true;
+ const wrong=await Universe.returnClaimedTerminalTechnicalEvidence(options);
+ assert.equal(wrong.safeResult,'TERMINAL_TECHNICAL_EVIDENCE_UNVERIFIED');
+ assert.equal(wrong.body.continuity_return.status,'TERMINAL_TECHNICAL_RECEIPT_INDEPENDENT_READBACK_MISMATCH_NO_REPLAY');
+ assert.equal(calls.filter(k=>k==='reality_record_final_loop_technical_ci_observation_v1').length,1);
+ wrongReceipt=false;guards=0;calls.length=0;
+ const result=await Universe.returnClaimedTerminalTechnicalEvidence(options);
+ assert.equal(result.safeResult,'TERMINAL_TECHNICAL_EVIDENCE_RETURNED_ORIGINAL_OPEN');
+ assert.equal(result.body.continuity_return.exact_technical_return_receipt,stored);
+ assert.equal(result.body.operational_trigger_signal.input.scope.original_work_id,work);
+ assert.equal(result.body.operational_trigger_signal.input.scope.continuity_root_id,root);
+ assert.equal(result.body.operational_trigger_signal.output.parent_packet_id,result.body.operational_trigger_signal.input.signal.packet_id);
+ assert.equal(result.body.next_signed_wake_required,true);
+ assert.equal(result.body.learning_verified,false);
+ assert.equal(result.body.original_business_red_verified,false);
+ assert.equal(result.body.original_job_completed,false);
+ assert.equal(result.body.final_loop_governed_engineering.status,'ENGINEERING_TECHNICAL_EVIDENCE_VERIFIED_BUSINESS_ORIGINAL_OPEN');
 });

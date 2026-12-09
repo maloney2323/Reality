@@ -12,6 +12,8 @@ on:
       - 'sql/reality-signed-maintenance-frozen-test-build-v1.sql'
       - 'sql/reality-exact-signed-maintenance-repair-candidate-v1.sql'
       - 'sql/reality-exact-signed-original-lineage-evidence-v1.sql'
+      - 'sql/reality-exact-terminal-technical-ci-return-v1.sql'
+      - 'test/reality-exact-terminal-technical-ci-return-v1.sql'
       - 'test/reality-exact-signed-original-lineage-schema-v1.sql'
       - 'test/reality-exact-signed-original-lineage-evidence-v1.sql'
       - 'test/reality-exact-signed-maintenance-repair-candidate-v1.sql'
@@ -109,6 +111,8 @@ on:
       - 'sql/reality-signed-maintenance-frozen-test-build-v1.sql'
       - 'sql/reality-exact-signed-maintenance-repair-candidate-v1.sql'
       - 'sql/reality-exact-signed-original-lineage-evidence-v1.sql'
+      - 'sql/reality-exact-terminal-technical-ci-return-v1.sql'
+      - 'test/reality-exact-terminal-technical-ci-return-v1.sql'
       - 'test/reality-exact-signed-original-lineage-schema-v1.sql'
       - 'test/reality-exact-signed-original-lineage-evidence-v1.sql'
       - 'test/reality-exact-signed-maintenance-repair-candidate-v1.sql'
@@ -357,6 +361,8 @@ jobs:
           PGDATABASE=reality_exact_checkpoint_event_fence psql -X -v ON_ERROR_STOP=1 -f test/reality-final-loop-exact-checkpoint-event-fence-v1.sql
           createdb reality_exact_original_delivery
           PGDATABASE=reality_exact_original_delivery psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-original-delivery-v1.sql
+          createdb reality_exact_terminal_technical_return
+          PGDATABASE=reality_exact_terminal_technical_return psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-terminal-technical-ci-return-v1.sql
           createdb reality_exact_signed_original_lineage
           # Run the exact policy and RPC bodies against a disposable catalog fixture.
           # The separate release process must still prove the audited DB baseline.
