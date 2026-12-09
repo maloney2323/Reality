@@ -100,7 +100,7 @@ export async function observeClaimedHistoricalReviewCurrentSource({
  if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
   claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.execution_authorized!==false||
   claim.original_job_completed!==false||claim.production_changed!==false||!target||
-  delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  delivery?.kind!=='DIAGNOSTIC'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
   !/^[a-f0-9]{40}$/.test(delivery.release_sha||'')||
   ![target.event_id,target.owner_id,target.shift_id,target.continuity_root_id,target.historical_review_worker_run_id,
    workerRunId,workerLeaseId].every(id=>UUID.test(id||''))||
@@ -149,6 +149,38 @@ export async function observeClaimedHistoricalReviewCurrentSource({
  return safe(matched?'SIGNED_CURRENT_SOURCE_MATCHED_RECEIPT_REQUIRED':'SIGNED_CURRENT_SOURCE_CHANGED_RECEIPT_REQUIRED',{
   ...observed,read_only:true,independent_source_observation_completed:true,canonical_source_receipt_recorded:false,
   current_execution_target_qualified:false,investigation_authorized:false,execution_authorized:false,replay_authorized:false});
+}
+
+export async function completeClaimedHistoricalReviewCurrentSource(input={}){
+ const held=()=>safe('CURRENT_SOURCE_VERIFICATION_RECEIPT_UNCONFIRMED_NO_REPLAY',{
+  canonical_source_receipt_recorded:false,current_execution_target_qualified:false,
+  read_only:true,investigation_authorized:false,execution_authorized:false,replay_authorized:false});
+ const observation=await observeClaimedHistoricalReviewCurrentSource(input);
+ if(observation.independent_source_observation_completed!==true)return observation;
+ const {db,workerRunId,workerLeaseId,delivery,call=shiftRpc,fetchImpl=fetch}=input;
+ const args={p_event_id:delivery.event_id,p_worker_run_id:workerRunId,p_lease_id:workerLeaseId,p_release_sha:delivery.release_sha};
+ const scope=input.claim.source_check_scope;
+ let observed;
+ try{
+  // A write timeout is ambiguous. Read once independently; never retry it.
+  try{await call(db,'reality_settle_exact_current_source_verification_v1',{
+   ...args,p_observation:observation},{fetchImpl,timeoutMs:7000});}catch{}
+  observed=await call(db,'reality_settle_exact_current_source_verification_v1',args,{fetchImpl,timeoutMs:7000});
+ }catch{return held();}
+ if(observed?.status!=='EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN'||
+  observed.canonical_source_receipt_recorded!==true||observed.receipt_independently_reread!==true||
+  !SHA.test(observed.receipt_sha256||'')||observed.event_id!==delivery.event_id||observed.worker_lease_id!==workerLeaseId||
+  ['owner_id','shift_id','original_work_id','source_ref','continuity_root_id','continuity_head_sha256',
+   'continuity_revision','historical_review_receipt_sha256','qualifier_receipt_sha256','worker_run_id'].some(k=>observed[k]!==scope[k])||
+  observed.release_sha!==delivery.release_sha||observed.observed_source_head_sha!==observation.observed_source_head_sha||
+  observed.provider_proof_sha256!==observation.provider_proof_sha256||
+  Date.parse(observed.first_checked_at||'')!==Date.parse(observation.first_checked_at)||
+  Date.parse(observed.second_checked_at||'')!==Date.parse(observation.second_checked_at)||
+  observed.read_only!==true||
+  ['investigation_authorized','execution_authorized','replay_authorized','installation_authorized',
+   'original_job_completed','production_changed','current_execution_target_qualified'].some(k=>observed[k]!==false))
+  return held();
+ return safe(observed.status,observed);
 }
 
 export async function advanceOneShiftContinuityIndependentReview({

@@ -623,3 +623,101 @@ if(pinnedAnchorResult.stdout)process.stdout.write(pinnedAnchorResult.stdout);
 if(pinnedAnchorResult.stderr)process.stderr.write(pinnedAnchorResult.stderr);
 assert.equal(pinnedAnchorResult.status,0,'pinned review anchor fixture failed');
 assert.match(pinnedAnchorResult.stdout,/PINNED_REVIEW_CONSUMED_SUBSCRIPTION_ANCHOR_VERIFIED/);
+
+
+// Run the actual typed verifier scope and canonical receipt writer. The
+// provider and qualifier are fixtures; no remote reads or dispatch occur.
+const sourceFns=candidate.match(/ALTER TABLE reality_internal\.final_loop_resume_events_v1 ADD COLUMN IF NOT EXISTS current_source_verification_receipt jsonb;[\s\S]+?GRANT EXECUTE ON FUNCTION public\.reality_settle_exact_current_source_verification_v1\(uuid,uuid,uuid,text,jsonb\) TO service_role;/)?.[0];
+assert.ok(sourceFns,'typed source verification SQL missing');
+const verificationFixture=`
+BEGIN;
+DO $roles$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role;END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon;END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated;END IF;
+END $roles$;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN governed_wake_nonce uuid;
+ALTER TABLE reality_internal.governed_signed_worker_release_wakes_v1 ADD COLUMN running_release_ref text;
+CREATE TABLE reality_internal.governed_worker_release_approvals_v1(claim_id uuid,owner_id uuid,shift_id uuid,
+ release_sha text,release_ref text,state text,capability_key text,claimed_at timestamptz,provider_alias_observed_at timestamptz,
+ provider_alias_observed_deployment_id text,runtime_scope jsonb,scheduled_alias text);
+CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid,released_at timestamptz,worker_key text,
+ lease_expires_at timestamptz,claimed_at timestamptz);
+CREATE TABLE reality_internal.source_check_fixture(shift_id uuid,scope jsonb);
+CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(p uuid)
+ RETURNS jsonb LANGUAGE sql AS $d$ SELECT scope FROM reality_internal.source_check_fixture WHERE shift_id=p $d$;
+CREATE OR REPLACE FUNCTION reality_internal.read_completed_pinned_builder_review_input_v1(uuid,uuid,text,text)
+ RETURNS jsonb LANGUAGE sql AS $d$
+ SELECT jsonb_build_object('continuity_root_id',scope->>'continuity_root_id',
+  'review_receipt_sha256',scope->>'historical_review_receipt_sha256','review_worker_run_id',public.fid(203))
+ FROM reality_internal.source_check_fixture WHERE shift_id=$2 AND scope->>'owner_id'=$1::text
+  AND scope->>'original_work_id'=$3 AND scope->>'source_ref'=$4
+ $d$;
+${sourceFns}
+GRANT USAGE ON SCHEMA reality_internal TO service_role;
+GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+SET ROLE service_role;
+DO $verify$
+DECLARE sid uuid:=public.fid(201); owner uuid:=public.fid(202); root uuid:=public.fid(204); run uuid:=public.fid(205);
+ ev uuid:=public.fid(206); lease uuid:=public.fid(207); rel uuid:=public.fid(208);
+ ref text:='https://github.com/example/repo/pull/5'; work text:='work:'||repeat('4',32);
+ sha text:=repeat('5',40); head text:=public.fhash('6'); hist text:=public.fhash('7'); qual text:=public.fhash('8');
+ q jsonb; authority jsonb; scope jsonb; observation jsonb; recorded jsonb; reread jsonb; now_at timestamptz:=clock_timestamp();
+BEGIN
+ q:=jsonb_build_object('status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED','owner_id',owner,'shift_id',sid,
+  'original_work_id',work,'source_ref',ref,'continuity_root_id',root,'continuity_head_sha256',head,'continuity_revision',2,
+  'qualifier_receipt_sha256',qual,'historical_review_receipt_sha256',hist,'target_current_source_head_sha',repeat('a',40),
+  'current_execution_target_qualified',false,'investigation_authorized',false,'execution_authorized',false,
+  'installation_authorized',false,'replay_authorized',false);
+ authority:=q||jsonb_build_object('diagnostic_only',true,'current_source_verification_only_v1',true,
+  'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,'target_deployment_id','fixture');
+ INSERT INTO reality_internal.source_check_fixture VALUES(sid,q);
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
+  (lease,NULL,'preview-governed-employee-shift-worker',now_at+interval '1 minute',now_at-interval '2 seconds');
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,worker_stage,started_at) VALUES
+  (run,'STARTED','EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION',now_at-interval '1 second');
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES
+  (rel,owner,sid,sha,'fixture','CLAIMED_ONCE','REQUALIFY_EXISTING_CONTINUITY_SOURCE',now_at-interval '3 seconds',
+   now_at-interval '2 seconds','fixture',authority,'fixture');
+ INSERT INTO reality_internal.final_loop_resume_events_v1(
+  event_id,owner_id,shift_id,original_work_id,source_ref,signal_kind,signal_next_action,state,
+  governed_wake_nonce,governed_wake_request_id,governed_wake_queued_at,release_continuation_claim_id,
+  continuity_head_sha256,continuity_revision,previous_receipt_sha256,source_receipt_sha256,event_causality_sha256)
+ VALUES(ev,owner,sid,work,ref,'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW','SHADOW_PENDING',
+  public.fid(209),99,now_at,rel,head,2,hist,qual,
+  'sha256:'||encode(sha256(convert_to(sid::text||'|'||work||'|'||head||'|2|'||hist||'|'||qual,'UTF8')),'hex'));
+ IF reality_internal.read_exact_current_source_verifier_wake_v1(ev,run,public.fid(999),sha,false) IS NOT NULL
+  OR reality_internal.read_exact_current_source_verifier_wake_v1(ev,run,lease,repeat('a',40),false) IS NOT NULL
+ THEN RAISE EXCEPTION 'WRONG_VERIFIER_LEASE_OR_RELEASE';END IF;
+ scope:=reality_internal.read_exact_current_source_verifier_wake_v1(ev,run,lease,sha,false);
+ IF scope IS NULL OR scope->>'historical_review_receipt_sha256' IS DISTINCT FROM hist
+ THEN RAISE EXCEPTION 'EXACT_SOURCE_VERIFIER_SCOPE_MISSING';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_worker_run_id=run WHERE event_id=ev;
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(
+  worker_run_id,owner_id,shift_id,release_claim_id,operating_lane,release_receipt_sha256,worker_lease_id,running_release_sha,running_release_ref,registered_capabilities)
+ VALUES(run,owner,sid,rel,'NORMAL_SIGNED_SHIFT',public.fhash('9'),lease,sha,'fixture',ARRAY['VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW']);
+ observation:=(scope-ARRAY['target_current_source_head_sha','lease_expires_at','worker_started_at','source_check_only','event_id','worker_lease_id','historical_review_worker_run_id'])||
+  jsonb_build_object('wake_event_id',ev,'release_sha',sha,'expected_source_head_sha',repeat('a',40),
+   'observed_source_head_sha',repeat('b',40),'provider_proof_sha256',public.fhash('9'),
+   'first_checked_at',now_at,'second_checked_at',now_at,'status','SIGNED_CURRENT_SOURCE_CHANGED_RECEIPT_REQUIRED',
+   'independent_source_observation_completed',true,'current_execution_target_qualified',false,'canonical_source_receipt_recorded',false,
+   'read_only',true,'original_job_completed',false,'installation_authorized',false,'production_changed',false);
+ IF public.reality_settle_exact_current_source_verification_v1(ev,run,lease,sha) IS NOT NULL OR
+  public.reality_settle_exact_current_source_verification_v1(ev,run,lease,sha,observation||'{"investigation_authorized":true}') IS NOT NULL
+ THEN RAISE EXCEPTION 'MISSING_OR_FORGED_CURRENT_SOURCE_RECEIPT_ACCEPTED';END IF;
+ recorded:=public.reality_settle_exact_current_source_verification_v1(ev,run,lease,sha,observation);
+ reread:=public.reality_settle_exact_current_source_verification_v1(ev,run,lease,sha);
+ IF NOT coalesce(recorded @> '{"canonical_source_receipt_recorded":true,"receipt_independently_reread":false,"source_head_matches_qualified_target":false,"current_execution_target_qualified":false}'::jsonb,false)
+  OR NOT coalesce(reread @> jsonb_build_object('receipt_independently_reread',true,'receipt_sha256',recorded->>'receipt_sha256'),false)
+  OR public.reality_settle_exact_current_source_verification_v1(ev,run,lease,sha,observation) IS NOT NULL
+ THEN RAISE EXCEPTION 'SOURCE_RECEIPT_READBACK_OR_REPLAY_FENCE_FAILED % %',recorded,reread;END IF;
+END $verify$;
+RESET ROLE;
+ROLLBACK;
+SELECT 'EXACT_SIGNED_CURRENT_SOURCE_RECEIPT_REOBSERVED_NO_REPLAY';
+`;
+const sourceResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:verificationFixture,encoding:'utf8'});
+if(sourceResult.stdout)process.stdout.write(sourceResult.stdout);
+if(sourceResult.stderr)process.stderr.write(sourceResult.stderr);
+assert.equal(sourceResult.status,0,'exact current source receipt fixture failed');
+assert.match(sourceResult.stdout,/EXACT_SIGNED_CURRENT_SOURCE_RECEIPT_REOBSERVED_NO_REPLAY/);

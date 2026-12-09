@@ -242,7 +242,7 @@ test('a claimed current-source check reuses the two provider reads without repla
  const input={claim:{status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:target.event_id,
   worker_run_id:target.worker_run_id,shift_id:target.shift_id,execution_authorized:false,original_job_completed:false,
   production_changed:false,source_check_scope:target},
-  delivery:{kind:'RESUME',release_sha:releaseSha,event_id:target.event_id,owner_id:target.owner_id,shift_id:target.shift_id},
+  delivery:{kind:'DIAGNOSTIC',release_sha:releaseSha,event_id:target.event_id,owner_id:target.owner_id,shift_id:target.shift_id},
   release:{status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:target.worker_run_id,
    shift_id:target.shift_id,release_sha:releaseSha,original_job_completed:false,production_changed:false},
   workerRunId:target.worker_run_id,workerLeaseId:target.worker_lease_id,
@@ -273,4 +273,28 @@ test('a claimed current-source check reuses the two provider reads without repla
   assert.equal(out.canonical_source_receipt_recorded,false);
   assert.equal(out.current_execution_target_qualified,false);
  }
+ for(const mode of ['good','write_timeout_recovered','missing_readback','different_receipt']){
+  const calls=[];let written;
+  const out=await Universe.completeClaimedHistoricalReviewCurrentSource({...input,
+   readSource:async ref=>({source_ref:ref,source_head_sha:currentHead,provider_proof_sha256:seal('1'),checked_at:new Date(tick).toISOString()}),
+   call:async (_db,rpc,args)=>{
+    assert.equal(rpc,'reality_settle_exact_current_source_verification_v1');
+    calls.push(args);
+    if(args.p_observation){
+     written=args.p_observation;
+     if(mode==='write_timeout_recovered')throw Error('commit response unavailable');
+     return {status:'WRITE_RESPONSE_IS_NOT_READBACK'};
+    }
+    if(mode==='missing_readback')return null;
+    return {...target, ...written,event_id:target.event_id,worker_lease_id:target.worker_lease_id,
+     status:'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',receipt_sha256:seal('2'),
+     canonical_source_receipt_recorded:true,receipt_independently_reread:true,
+     historical_review_receipt_sha256:mode==='different_receipt'?seal('0'):target.historical_review_receipt_sha256};
+   }});
+  assert.equal(calls.length,2);assert.ok(calls[0].p_observation);assert.equal(calls[1].p_observation,undefined);
+  assert.equal(out.status,['good','write_timeout_recovered'].includes(mode)?'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN':
+   'CURRENT_SOURCE_VERIFICATION_RECEIPT_UNCONFIRMED_NO_REPLAY');
+  assert.equal(out.current_execution_target_qualified,false);
+ }
+
 });

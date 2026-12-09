@@ -188,7 +188,7 @@ export default async function handler(req,res){
     claimedEvidenceReceipt?.maintenance_diagnostic_review===true;
    const diagnosticTestPreparation=mode.key==='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC';
    const builderFailureTriage=mode.key==='TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY';
-   const maintenanceEvidenceMode=diagnosticMode||maintenanceDiagnosticReview||diagnosticTestPreparation||builderFailureTriage;
+   const maintenanceEvidenceMode=diagnosticMode||maintenanceDiagnosticReview||diagnosticTestPreparation||builderFailureTriage||mode.key==='VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW';
    const releaseCapability=maintenanceEvidenceMode?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
    workerStage=mode.releaseStage;
    if(!canonicalEventRuntime||governedWakeScope?.kind!==(maintenanceEvidenceMode?'DIAGNOSTIC':'RESUME')||
@@ -198,7 +198,15 @@ export default async function handler(req,res){
       process.env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true'||
       process.env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true')
     throw Error(mode.fenceError);
+   let signedEvidenceWitness=null;
    const evidenceHandlers=new Map([
+    ['VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW',async()=>{
+     workerStage='EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION';
+     const verified=await Universe.completeClaimedHistoricalReviewCurrentSource({
+      db,claim:claimedEvidenceReceipt,delivery:governedWakeScope,release:signedEvidenceWitness,
+      workerRunId:actualWorkerRunId,workerLeaseId:governedWakeClaimId});
+     return {safeResult:verified.status,body:{status:verified.status,current_source_receipt:verified}};
+    }],
     ['TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY',async()=>{
      const d=claimedEvidenceReceipt.builder_failure_triage_scope;
      workerStage='EXACT_SAVED_BUILDER_SOURCE_TRIAGE';
@@ -385,6 +393,7 @@ export default async function handler(req,res){
       witness.worker_run_id!==actualWorkerRunId||witness.shift_id!==wakeReceipt.shift_id||
       witness.release_sha!==governedWakeScope.release_sha||witness.original_job_completed!==false||
       witness.production_changed!==false)throw Error(mode.witnessError);
+   signedEvidenceWitness=witness;
    const outcome=await handler();
    // A diagnostic without durable readback is not a successful capability return.
    // Preserve the existing failure attestation and lease-release pathway.
@@ -400,7 +409,7 @@ export default async function handler(req,res){
    // receipts must enter the existing failure and reconciliation pathway,
    // never a completed wake that masks an unfinished evidence obligation.
    if(!Universe.hasVerifiedEvidenceCapabilityOutcome(mode.key,outcome.safeResult,{
-    claimedReceipt:claimedEvidenceReceipt,review:outcome.body?.independent_review}))
+    claimedReceipt:claimedEvidenceReceipt,review:outcome.body?.independent_review,sourceReceipt:outcome.body?.current_source_receipt}))
     throw Error(mode.errorPrefix+'_EXPECTED_OUTCOME_UNVERIFIED_NO_REPLAY');
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:outcome.safeResult});
