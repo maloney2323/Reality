@@ -529,7 +529,8 @@ export async function returnAdmittedOriginalToExistingQualifier({
     original_work_id:readback.original_work_id,execution_authorized:false,original_job_completed:false,production_changed:false});
   const packet=await requestFinalLoopChildApprovalFromAcceptedOriginal({db,graph,workerRunId,selectedRoutes:stagedPacketCapability.routes,env,call,fetchImpl});
   const receipt=packet.approvals?.filter(a=>a.plan_id===chosen.plan_id&&a.source_ref===chosen.source_ref&&
-   a.status==='FINAL_LOOP_CHILD_EXACT_OWNER_APPROVAL_REQUIRED'&&UUID.test(a.packet_id||'')&&a.owner_approval_granted===false);
+   a.status==='FINAL_LOOP_CHILD_EXACT_OWNER_APPROVAL_REQUIRED'&&a.exact_packet_independently_read_back===true&&
+   UUID.test(a.packet_id||'')&&a.owner_approval_granted===false);
   if(receipt?.length===1){
    const observed=await call(db,'reality_read_final_loop_child_approval_preflight_v1',{p_shift_id:graph.shift_id},{fetchImpl,timeoutMs:6000});
    const next=classifySignedFinalLoopStagedPlanActions({graph,staged,preflight:observed,continuity});

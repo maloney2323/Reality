@@ -311,7 +311,9 @@ test('child SQL and worker integrate without mutating native review admission or
  const worker=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  assert.match(worker,/advanceCanonicalFinalLoopChildReview/);
- assert.match(worker,/requestFinalLoopChildApprovalFromAcceptedOriginal/);
+ // The signed admission return is the production entry; the lifecycle workflow
+ // also exercises its public Universe boundary and the exact adapter behavior.
+ assert.match(worker,/SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED[\s\S]*?Universe\.returnAdmittedOriginalToExistingQualifier\(/);
  const gateway=readFileSync(new URL(
   '../src/reality-governed-openai-gateway-v1.js',import.meta.url),'utf8');
  assert.match(gateway,/finalLoopChildReadOnlyAdvisory/);

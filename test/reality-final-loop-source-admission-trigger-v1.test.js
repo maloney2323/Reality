@@ -1,3 +1,4 @@
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {routeQualifiedSourceAdmissionTrigger as route,parseFinalLoopGovernedWake,verifyCanonicalGovernedWakeDelivery} from '../src/reality-governed-auto-trigger-v1.0.js';
@@ -167,10 +168,28 @@ test('admitted original uses the existing packet adapter and independently reads
   operatingLane:{operating_lane:'NORMAL_SIGNED_SHIFT',status:'FINAL_LOOP_WORKER_SHARED_OWNER_PACKET_PREPARATION_ONLY'},
   readCurrentContinuity:async()=>({owner_id:owner,shift_id:shift,shared_continuity_guard:guard}),
   registeredActionKeys:['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'],env:e,call};
- const result=await returnOriginal(opts);
+ const result=await Universe.returnAdmittedOriginalToExistingQualifier(opts);
  assert.equal(result.status,'SOURCE_ADMISSION_EXISTING_OWNER_PACKET_INDEPENDENTLY_REOBSERVED');
  assert.equal(result.packet_id,packetId);assert.equal(result.execution_authorized,false);assert.equal(result.owner_approval_granted,false);
- const second=await returnOriginal(opts);assert.equal(second.next_governed_action,'AWAIT_EXISTING_EXACT_OWNER_APPROVAL');assert.equal(prepared,1);
+ const second=await Universe.returnAdmittedOriginalToExistingQualifier(opts);
+ assert.equal(second.next_governed_action,'AWAIT_EXISTING_EXACT_OWNER_APPROVAL');
+ for(const untrusted of [
+  {claim:{...claim,capability_key:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'}},
+  {claim:{...claim,source_plan_id:id(22)}},
+  {release:{...release,release_claim_id:id(22)}},
+  {release:{...release,worker_run_id:id(22)}}
+ ]){
+  assert.equal(await Universe.returnAdmittedOriginalToExistingQualifier({...opts,...untrusted}),null);
+ }
+ let reads=0;
+ const drift=await returnOriginal({...opts,call:async(...args)=>{
+  if(args[1]==='reality_read_final_loop_child_approval_preflight_v1')return preflight;
+  return call(...args);
+ },readCurrentContinuity:async()=>({owner_id:owner,shift_id:shift,shared_continuity_guard:
+  {...guard,continuity_head_sha256:++reads===1?guard.continuity_head_sha256:hash('f')}})});
+ assert.equal(drift.status,'SOURCE_ADMISSION_OWNER_PACKET_SCOPE_DRIFT_NO_REPLAY');
+ assert.equal(drift.execution_authorized,false);
+ assert.equal(prepared,1);
  assert.equal(names.filter(n=>n==='reality_prepare_final_loop_child_approval_v1').length,1);
 });
 
