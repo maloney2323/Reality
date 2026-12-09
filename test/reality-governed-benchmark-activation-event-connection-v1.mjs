@@ -1972,12 +1972,33 @@ const preflightSql=(src)=>{
   .replaceAll('public.reality_read_qualifier_architecture_diagnostic_v1','frozen_fixture.read_direction')
   .replaceAll('public.reality_read_pinned_builder_triage_review_evidence_v1','frozen_fixture.read_unused_triage');
 };
+const preparationSql=(src)=>{
+ const start=src.indexOf('CREATE OR REPLACE FUNCTION reality_internal.read_benchmark_diagnostic_review_preparation_v1(');
+ const closing=/END \$(?:function|review_prepare_read)\$\s*;/.exec(src.slice(start));
+ assert(start>=0&&closing&&closing.index>0);
+ return src.slice(start,start+closing.index+closing[0].length).replaceAll('reality_internal.','frozen_fixture.')
+  .replaceAll('public.reality_read_qualifier_architecture_diagnostic_v1','frozen_fixture.read_direction')
+  .replaceAll('public.reality_read_current_saved_builder_triage_release_evidence_v1','frozen_fixture.read_unused_triage_release');
+};
 const frozenFixture=`
  BEGIN;
  CREATE SCHEMA frozen_fixture;
  CREATE TABLE frozen_fixture.input(shift_id uuid,owner_id uuid, demand jsonb,pinned jsonb, separately_qualified jsonb);
  CREATE TABLE frozen_fixture.owner_internal_maintenance_jobs_v1(incident_id uuid,recovery_state text,claimed_shift_id uuid,frozen_test_build jsonb,build_attempt_receipts jsonb);
- CREATE TABLE frozen_fixture.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,plan_fingerprint text);
+ CREATE TABLE frozen_fixture.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,
+  closed_at timestamptz,authorized_at timestamptz,planned_start_at timestamptz,planned_end_at timestamptz);
+ CREATE TABLE frozen_fixture.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,state text,mode text,plan_fingerprint text,source_scope jsonb,benchmark_activation_delegation_history jsonb);
+ CREATE TABLE frozen_fixture.governed_worker_release_approvals_v1(request_id uuid,owner_id uuid,shift_id uuid,state text,claim_id uuid,capability_key text,
+  runtime_scope jsonb,provider_alias_observed_at timestamptz,provider_alias_observed_deployment_id text,release_sha text,release_ref text,
+  scheduled_alias text,proposal_fingerprint text,prepared_at timestamptz,previous_release_sha text,previous_release_ref text,expires_at timestamptz,
+  approval_receipt_sha256 text,activation_dispatch jsonb);
+ CREATE TABLE frozen_fixture.owner_shift_continuity_incidents_v1(owner_id uuid,shift_id uuid,incident_id uuid,source_evidence jsonb,evidence_sha256 text);
+ CREATE TABLE frozen_fixture.final_loop_resume_events_v1(event_id uuid,owner_id uuid,shift_id uuid,release_continuation_claim_id uuid,
+  original_work_id text,source_ref text,continuity_head_sha256 text,continuity_revision bigint,previous_receipt_sha256 text,state text,signal_kind text,
+  signal_next_action text,governed_wake_worker_run_id uuid,observed_at timestamptz,current_source_verification_receipt jsonb);
+ CREATE TABLE frozen_fixture.signed_worker_actual_runs_v1(run_id uuid,status text,worker_stage text,finished_at timestamptz);
+ CREATE TABLE frozen_fixture.governed_signed_worker_release_wakes_v1(worker_run_id uuid,release_claim_id uuid,owner_id uuid,shift_id uuid,
+  running_release_sha text,running_release_ref text,registered_capabilities text[],worker_lease_id uuid);
  CREATE TABLE frozen_fixture.owner_continuity_qualification_routes_v1(owner_id uuid,intake_family text,source_ref text,reconciliation_snapshot jsonb,reconciliation_receipt_sha256 text,reconciliation_next_action text);
  CREATE FUNCTION frozen_fixture.read_qualifier_architecture_recovery_demand_v1(uuid)
  RETURNS TABLE(owner_id uuid,shift_id uuid,source_evidence jsonb) LANGUAGE sql AS $f$
@@ -1992,7 +2013,9 @@ const frozenChecks=`
  DO $check$
  DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); incident uuid:=gen_random_uuid(); root uuid:=gen_random_uuid();
  src text:='https://github.com/example/repo/pull/308'; w text:='work:'||repeat('a',32); pin jsonb; scope jsonb; same_source jsonb;
- snapshot jsonb; base jsonb; z jsonb;
+ snapshot jsonb; base jsonb; z jsonb; warrant jsonb; allowed jsonb; runtime jsonb;
+ consent uuid:=gen_random_uuid(); prior uuid:=gen_random_uuid(); claim uuid:=gen_random_uuid(); event uuid:=gen_random_uuid();
+ runner uuid:=gen_random_uuid(); lease uuid:=gen_random_uuid();
  h text:='sha256:'||repeat('b',64); historical text:='sha256:'||repeat('c',64); verified text:='sha256:'||repeat('d',64);
  head text:=repeat('a',40);
  BEGIN
@@ -2002,16 +2025,43 @@ const frozenChecks=`
  same_source:=base||jsonb_build_object('status','EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',
   'historical_review_receipt_sha256',historical,'target_current_source_head_sha',head,'observed_source_head_sha',head,
   'source_head_matches_qualified_target',true,'receipt_sha256',h,'canonical_source_receipt_recorded',true,
-  'current_execution_target_qualified',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false);
+  'current_execution_target_qualified',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false,
+  'event_id',event,'worker_run_id',runner,'worker_lease_id',lease);
+ same_source:=(same_source-'receipt_sha256')||jsonb_build_object('receipt_sha256',
+  'sha256:'||encode(sha256(convert_to((same_source-'receipt_sha256')::text,'UTF8')),'hex'));
+ allowed:=jsonb_build_array(jsonb_build_object('source_ref',src));
+ warrant:=jsonb_build_object('state','ACTIVE','scope','DIAGNOSTIC_BENCHMARK_ACTIVATION_ONLY',
+  'owner_id',o,'shift_id',s,'source_ref',src,'original_work_id',w,'plan_fingerprint',h,
+  'production_permitted',false,'installation_permitted',false,'business_execution_permitted',false,'grant_id',gen_random_uuid(),
+  'consent_request_id',consent,'consent_proposal_fingerprint',h,'expires_at','infinity',
+  'source_scope_sha256','sha256:'||encode(sha256(convert_to(allowed::text,'UTF8')),'hex'));
+ warrant:=warrant||jsonb_build_object('grant_receipt_sha256','sha256:'||encode(sha256(convert_to(warrant::text,'UTF8')),'hex'));
  scope:=base||jsonb_build_object('status','EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED','maintenance_id',incident,
   'test_preparation_authorized',true,'local_read_only_test_authorized',true,'ci_provider_dispatch_authorized',false,
   'external_publication_authorized',false,'frozen_red_verified',false,'source_head_sha',head,'source_proof_sha256',h,
-  'review_receipt_sha256',verified,'diagnostic_evidence_sha256',h);
+  'review_receipt_sha256',verified,'diagnostic_evidence_sha256',h,'investigation_receipt_sha256',h,
+  'grant_receipt_sha256',warrant->>'grant_receipt_sha256');
  INSERT INTO frozen_fixture.input VALUES(s,o,base||jsonb_build_object(
   'diagnostic_scope','EXISTING_EXACT_MAINTENANCE_SOURCE_INVESTIGATION_ONLY','historical_diagnostic_review_input',pin,
   'current_source_verification_input',same_source,'qualifier_receipt_sha256',h,'source_head_sha',head,'source_proof_sha256',h),pin,scope);
  INSERT INTO frozen_fixture.owner_internal_maintenance_jobs_v1 VALUES(incident,'READY_FOR_BUILD',NULL,NULL,'[]');
- INSERT INTO frozen_fixture.governed_employee_shifts_v1 VALUES(s,o,h);
+ INSERT INTO frozen_fixture.governed_employee_shifts_v1 VALUES(s,o,h,NULL,now(),now()-interval '1 hour',now()+interval '1 hour');
+ INSERT INTO frozen_fixture.governed_employee_completion_warrants_v1 VALUES(s,o,'ACTIVE',
+  'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',h,allowed,jsonb_build_array(warrant));
+ runtime:=base||jsonb_build_object('diagnostic_only',true,'target_environment','CANONICAL_BENCHMARK_PREVIEW',
+  'runtime_database_project_ref','hvkfreoagbrphwghjajw','child_execution_enabled',false,'parent_delivery_enabled',false,
+  'production_changed',false,'target_deployment_id','dpl_fixture1234','plan_fingerprint',h,
+  'historical_review_receipt_sha256',historical,'target_current_source_head_sha',head,'current_source_verification_only_v1',true);
+ INSERT INTO frozen_fixture.governed_worker_release_approvals_v1
+ (request_id,owner_id,shift_id,state,claim_id,capability_key,runtime_scope,provider_alias_observed_at,release_sha,release_ref,
+  scheduled_alias,proposal_fingerprint,prepared_at,expires_at) VALUES
+ (consent,o,s,'CLAIMED_ONCE',gen_random_uuid(),'consent','{}',NULL,head,'fix/signed-source','fixture',h,now()-interval '2 minutes',now()+interval '5 minutes'),
+ (prior,o,s,'CLAIMED_ONCE',claim,'REQUALIFY_EXISTING_CONTINUITY_SOURCE',runtime,now(),head,'fix/signed-source','fixture',h,now(),now()+interval '5 minutes');
+ INSERT INTO frozen_fixture.final_loop_resume_events_v1 VALUES(event,o,s,claim,w,src,h,22,historical,'SHADOW_OBSERVED',
+  'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW',runner,now(),same_source);
+ INSERT INTO frozen_fixture.signed_worker_actual_runs_v1 VALUES(runner,'COMPLETED','CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION',now());
+ INSERT INTO frozen_fixture.governed_signed_worker_release_wakes_v1 VALUES(runner,claim,o,s,head,'fix/signed-source',
+  ARRAY['VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'],lease);
  snapshot:=jsonb_build_object('shift_id',s,'original_candidate_work_id',w,'qualified_diagnostic_test_scope',scope);
  INSERT INTO frozen_fixture.owner_continuity_qualification_routes_v1 VALUES(o,'SIGNED_SHIFT_SOURCE',src,snapshot,
   'sha256:'||encode(sha256(convert_to(snapshot::text,'UTF8')),'hex'),'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY');
@@ -2021,6 +2071,24 @@ const frozenChecks=`
   'original_work_id',w,'diagnostic_incident_id',incident,'execution_authorized',false,
   'installation_authorized',false,'original_job_completed',false),false)
  THEN RAISE EXCEPTION 'EXACT_EXISTING_FROZEN_PREPARATION_NOT_REACHABLE: %',z;END IF;
+ z:=frozen_fixture.read_benchmark_diagnostic_review_preparation_v1(prior);
+ IF NOT coalesce(z @> jsonb_build_object('prior_request_id',prior,'prior_release_sha',head,
+  'diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',verified,
+  'verified_predecessor_current_source',same_source,'execution_authorized',false,'installation_authorized',false),false)
+ THEN RAISE EXCEPTION 'EXACT_FROZEN_PREPARATION_NOT_REACHED_FROM_SIGNED_RELEASE: %',z;END IF;
+ UPDATE frozen_fixture.governed_signed_worker_release_wakes_v1 SET worker_lease_id=gen_random_uuid();
+ IF frozen_fixture.read_benchmark_diagnostic_review_preparation_v1(prior) IS NOT NULL
+ THEN RAISE EXCEPTION 'WRONG_SOURCE_LEASE_ACCEPTED';END IF;
+ UPDATE frozen_fixture.governed_signed_worker_release_wakes_v1 SET worker_lease_id=lease;
+ UPDATE frozen_fixture.signed_worker_actual_runs_v1 SET status='STARTED';
+ IF frozen_fixture.read_benchmark_diagnostic_review_preparation_v1(prior) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNFINISHED_SOURCE_WAKE_ACCEPTED';END IF;
+ UPDATE frozen_fixture.signed_worker_actual_runs_v1 SET status='COMPLETED';
+ INSERT INTO frozen_fixture.governed_worker_release_approvals_v1
+ (request_id,owner_id,shift_id,state,runtime_scope,scheduled_alias,expires_at) VALUES(gen_random_uuid(),o,s,'PREPARED',
+  jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',verified),'fixture',now()+interval '5 minutes');
+ IF frozen_fixture.read_benchmark_diagnostic_review_preparation_v1(prior) IS NOT NULL
+ THEN RAISE EXCEPTION 'FROZEN_PREPARATION_LEASED_TWICE';END IF;
  FOR z IN SELECT x FROM jsonb_array_elements(jsonb_build_array(
   jsonb_build_object('source_head_sha',repeat('e',40)),jsonb_build_object('review_receipt_sha256',historical),
   jsonb_build_object('ci_provider_dispatch_authorized',true),jsonb_build_object('source_proof_sha256',verified),
@@ -2038,6 +2106,11 @@ const frozenChecks=`
  UPDATE frozen_fixture.owner_internal_maintenance_jobs_v1 SET frozen_test_build='{}';
  IF frozen_fixture.read_direction(s)->>'status' IS DISTINCT FROM 'EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED'
  THEN RAISE EXCEPTION 'CONSUMED_FROZEN_DRAFT_REENTERED';END IF;
+ DELETE FROM frozen_fixture.governed_worker_release_approvals_v1;
+ DELETE FROM frozen_fixture.governed_employee_completion_warrants_v1;
+ DELETE FROM frozen_fixture.final_loop_resume_events_v1;
+ DELETE FROM frozen_fixture.signed_worker_actual_runs_v1;
+ DELETE FROM frozen_fixture.governed_signed_worker_release_wakes_v1;
  DELETE FROM frozen_fixture.input;
  DELETE FROM frozen_fixture.owner_internal_maintenance_jobs_v1;
  DELETE FROM frozen_fixture.governed_employee_shifts_v1;
@@ -2045,7 +2118,8 @@ const frozenChecks=`
  END $check$;
 `;
 const frozenResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{
- input:frozenFixture+preflightSql(qualifier)+frozenChecks+preflightSql(successor)+frozenChecks+
+ input:frozenFixture+preflightSql(qualifier)+preparationSql(candidate)+frozenChecks+
+  preflightSql(successor)+preparationSql(successor)+frozenChecks+
  "\nROLLBACK; SELECT 'EXACT_CURRENT_SOURCE_UNMASKS_SEPARATELY_QUALIFIED_FROZEN_PREPARATION';",encoding:'utf8'});
 assert.equal(frozenResult.status,0,frozenResult.stderr+'\n'+frozenResult.stdout);
 assert.match(frozenResult.stdout,/EXACT_CURRENT_SOURCE_UNMASKS_SEPARATELY_QUALIFIED_FROZEN_PREPARATION/);
