@@ -482,7 +482,6 @@ async function runClaimedRecoveryWake({
 }
 
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
-import {generateOneSignedMaintenanceRepairCandidate} from './reality-signed-maintenance-repair-model-candidate-v1.js';
 import {installExactSignedGeneralOriginal} from './reality-general-original-auto-install-bridge-v1.js';
 import {settleExactSignedGeneralOriginal} from './reality-general-original-auto-settlement-bridge-v1.js';
 
@@ -645,7 +644,7 @@ async function verifySignedOriginalWorkerContinuityReturn({
 // claiming independent RED, provider execution, installation or settlement.
 async function runClaimedMaintenanceCandidateWake({
  db,claim,delivery,release,guard,runId,leaseId,env=process.env,fetchImpl=fetch,
- generate=generateOneSignedMaintenanceRepairCandidate,call=shiftRpc
+ generate,call=shiftRpc
 }={}){
  const scope=claim?.exact_repair_candidate_scope;
  const denied=()=>freeze({status:'EXACT_SIGNED_REPAIR_CANDIDATE_WAKE_UNVERIFIED_NO_REPLAY',
@@ -666,7 +665,10 @@ async function runClaimedMaintenanceCandidateWake({
   guard.original_job_completed!==false||guard.continuity_root_id!==scope.continuity_root_id||
   guard.continuity_head_sha256!==scope.continuity_head_sha256||guard.revision!==scope.continuity_revision)
   return denied();
- const candidate=await generate({db,env,shiftId:scope.shift_id,workerRunId:runId,
+ // The existing builder pulls in Universe-backed adapters; resolving it here
+ // keeps that dependency out of the signed worker's module initialization.
+ const invoke=generate??(await import('./reality-signed-maintenance-repair-model-candidate-v1.js')).generateOneSignedMaintenanceRepairCandidate;
+ const candidate=await invoke({db,env,shiftId:scope.shift_id,workerRunId:runId,
   expectedSignedScope:scope,fetchImpl,call});
  if(candidate?.status!=='SIGNED_MAINTENANCE_REPAIR_CODE_CANDIDATE_RECORDED'||
   candidate.maintenance_id!==scope.maintenance_id||candidate.original_work_id!==scope.original_work_id||
