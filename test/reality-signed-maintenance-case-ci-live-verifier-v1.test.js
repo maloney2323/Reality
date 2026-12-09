@@ -131,8 +131,17 @@ test('signed live case CI only records verified GitHub evidence under original w
  assert.doesNotMatch(broker,/method:'PUT'|method:'DELETE'|method:'PATCH'/);
  const worker=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/continueSignedMaintenanceCaseCiVerification\(\{/);
- assert.match(worker,/signed_maintenance_sourcecase_ci_reconciliation:signedMaintenanceCaseCiReconciliation/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const start=worker.indexOf("workerStage='EXACT_SIGNED_CASE_CI_VERIFIER'");
+ const verify=worker.indexOf('await Universe.verifyClaimedMaintenanceCaseCi(',start);
+ const observed=worker.indexOf('Universe.projectSignedCaseCiReturn(',verify);
+ const pulse=worker.indexOf("'reality_record_employee_shift_worker_pulse_v1'",observed);
+ assert.ok(start>=0&&verify>start&&observed>verify&&pulse>observed);
+ assert.match(worker.slice(start,verify),/requireFreshFinalLoopContinuity\(\)/);
+ assert.match(worker.slice(verify,observed),/claim:canonicalWakeClaim/);
+ assert.match(worker.slice(observed,pulse),/EXACT_SIGNED_CASE_CI_CONTINUITY_RETURN_UNVERIFIED_NO_REPLAY/);
+ assert.match(universe,/import \{verifyClaimedMaintenanceCaseCi\} from '.\/reality-signed-maintenance-case-ci-live-verifier-v1.js'/);
+ assert.match(worker.slice(pulse),/continuity_return:continuation/);
 });
 
 
