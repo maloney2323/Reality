@@ -2,6 +2,7 @@ name: Reality existing original Chat recovery priority
 on:
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'supabase/migrations/*existing_chat_original_reconciliation_priority_v1.sql'
       - 'reality-chat-continuous-qualification-v1.js'
       - 'test/reality-existing-chat-original-reconciliation-priority-v1.test.js'

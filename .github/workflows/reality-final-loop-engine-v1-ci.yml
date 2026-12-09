@@ -1,3 +1,5 @@
+# This lifecycle definition is also a path trigger for the existing release
+# regression suites; a lifecycle change must qualify on the same PR commit.
 name: Reality Final Loop Engine lifecycle acceptance
 on:
   push:

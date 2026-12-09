@@ -28,6 +28,7 @@ on:
       - '.github/workflows/reality-recovery-live-preview-contract.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'src/reality-personal-recovery-checkpoint-v0.1.js'
       - 'src/reality-upgrade-discovery-v0.1.js'
       - 'src/reality-real-recovery-coordinator-v0.1.js'

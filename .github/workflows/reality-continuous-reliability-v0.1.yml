@@ -29,6 +29,7 @@ on:
       - '.github/workflows/reality-continuous-reliability-v0.1.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'src/reality-continuous-reliability-v0.1.js'
       - 'src/reality-reliability-db-boundary-v0.1.js'
       - 'src/reality-reliability-private-replay-v0.1.js'

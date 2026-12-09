@@ -2,6 +2,7 @@ name: Reality Chat live Continuity activity acceptance
 on:
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'index.html'
       - 'src/reality-chat-continuity-activity-v1.js'
       - 'api/reality/personal-chat.js'
