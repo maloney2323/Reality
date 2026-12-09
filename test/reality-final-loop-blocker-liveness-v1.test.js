@@ -521,3 +521,27 @@ test('exact evidence lanes attest the stage consumed by native continuation only
  }
  assert.match(worker,/workerStage=mode\.publicationStage;\s*if\(!await attestCompletion\(db\)/);
 });
+
+test('actual worker closeout cannot infer completion from HTTP or replace a durable pulse',async()=>{
+ const worker=repoSource('../api/reality/governed-employee-shift-worker.js');
+ const start=worker.indexOf('  // Only a lane with verified durable completion');
+ const end=worker.indexOf('  // A failed release leaves a bounded lease',start);
+ assert.ok(start>=0&&end>start);
+ for(const [statusCode,durableWorkerCompletion,workerCompletionAttestedBeforeResponse,shiftDbTransportUnreachable,expected] of [
+  [202,null,false,false,'FAILED'],
+  [200,null,false,false,'FAILED'],
+  [503,null,false,false,'FAILED'],
+  [503,{worker_status:'WAKE_COMPLETED'},false,false,null],
+  [200,{worker_status:'WAKE_COMPLETED'},true,false,null],
+  [503,null,false,true,null]
+ ]){
+  const calls=[];
+  const deps={actualWorkerRunId:workerId,workerCompletionAttestedBeforeResponse,durableWorkerCompletion,
+   activePulseDb:{},shiftDbTransportUnreachable,workerStage:'EXACT_CLAIMED_REVIEW_CAPABILITY_DISPATCH',
+   res:{statusCode},console:{warn:()=>assert.fail('unexpected warning')},
+   shiftRpc:async(_db,name,payload)=>{calls.push({name,payload});}};
+  await new AsyncFunction(...Object.keys(deps),worker.slice(start,end))(...Object.values(deps));
+  assert.deepEqual(calls,expected?[{name:'reality_record_signed_worker_actual_run_v1',payload:{
+   p_run_id:workerId,p_status:expected,p_stage:'EXACT_CLAIMED_REVIEW_CAPABILITY_DISPATCH'}}]:[]);
+ }
+});

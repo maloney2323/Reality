@@ -95,3 +95,15 @@ The canonical worker now uses both existing Universe entry points for child revi
 ### Reveal the remaining failures together
 
 At `44cce92`, shared Continuity, native PostgreSQL and Final Loop lifecycle were green; 15 of 25 release workflows were red. Four existing qualification steps (corrective engineering, Chat intake, independent review, and verified maintenance return) stopped at their first failed command. Those steps now collect all of their existing syntax and behavior results in the same constrained test environments and fail at the end if any command fails. The other red jobs already invoke their full listed suites in one test runner. No check, credential boundary, deployment gate, or runtime capability changed. Use the resulting inventory to distinguish disconnected runtime behavior from the old worker layout; a known failure remains failure.
+
+### Complete red-workflow inventory at `9a0d22d`
+
+All 25 workflows finished; ten passed and 15 failed. Expanded command totals: [Chat intake](https://github.com/maloney2323/Reality/actions/runs/48299265582): 3/30 failed; [gateway](https://github.com/maloney2323/Reality/actions/runs/48299265619): 7/101; [target review](https://github.com/maloney2323/Reality/actions/runs/48299266014): 1/4; [maintenance continuation](https://github.com/maloney2323/Reality/actions/runs/48299265889): 9/39. Across all 15 red logs, 70 failing assertion references resolve to 66 distinct test locations. Counts describe tests, not confirmed runtime faults.
+
+| Area | What the full run distinguishes |
+| --- | --- |
+| Recovery | Tests expect old worker-owned watchdog and review wiring. Separately, the current worker's cleanup could attest COMPLETED after an HTTP 202 without a durable result, or mark a durable but uncertain closeout FAILED. Cleanup now uses evidence, not HTTP status. |
+| Chat | The expanded run uncovered two more old direct development calls. Exact intake and the newer signed Chat recovery are not proof of expired-intake reconciliation or the legacy feature-development continuation. |
+| Corrective engineering | The confirmed exact recovery entry passes; staged corrective CI, provider readback and reentry still require end-to-end signed evidence. Historical auxiliary and canary paths are not authorization for a replacement. |
+| Maintenance qualification | Both failures still expose the old first-eligible preflight/epoch path. The existing exact case-CI receipt binding does not freshly attest source for that path. |
+| Verified return | The expanded run exposes old direct installer, classifier and health assertions plus the separate artifact handoff. Exact original delivery and settlement proof must not be substituted for the provider artifact/review return that selects the next operation. |

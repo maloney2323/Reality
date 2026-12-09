@@ -1129,16 +1129,16 @@ export default async function handler(req,res){
    work_completed:false,installation_authorized:false,
    production_changed:false});
  }finally{
-  // Independently attest actual completion or failure even when a worker
-  // response has already been sent. No false 'successful job' claim.
+  // Only a lane with verified durable completion may attest COMPLETED.
+  // HTTP 202 is not completion. If the pulse exists but attestation is
+  // uncertain, leave the run for reconciliation rather than recasting it.
   if(actualWorkerRunId&&!workerCompletionAttestedBeforeResponse&&
-      activePulseDb&&!shiftDbTransportUnreachable){
-   const result=res.statusCode>=500?'FAILED':'COMPLETED';
+      !durableWorkerCompletion&&activePulseDb&&!shiftDbTransportUnreachable){
    const stage=/^[A-Z][A-Z0-9_]{5,70}$/.test(workerStage)?
     workerStage:'UNCLASSIFIED_STAGE';
    try{
     await shiftRpc(activePulseDb,'reality_record_signed_worker_actual_run_v1',{
-     p_run_id:actualWorkerRunId,p_status:result,p_stage:stage
+     p_run_id:actualWorkerRunId,p_status:'FAILED',p_stage:stage
     });
    }catch{
     console.warn('REALITY_SIGNED_WORKER_FINAL_ATTESTATION_UNAVAILABLE');
