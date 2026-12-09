@@ -163,7 +163,10 @@ test('admitted original uses the existing packet adapter and independently reads
  case 'reality_read_final_loop_child_approval_preflight_v1':return prepared?pending:preflight;
  case 'reality_prepare_final_loop_child_approval_v1':assert.equal(args.p_plan_id,plan);assert.equal(args.p_worker_run_id,run);prepared++;return {status:'FINAL_LOOP_CHILD_EXACT_OWNER_APPROVAL_REQUIRED',packet_id:packetId,owner_id:owner,shift_id:shift,parent_original_work_id:work,source_ref:source,source_manifest_sha256:proposal.source_manifest_sha256,acceptance_contract_sha256:acceptance,proposal_fingerprint:hash('9'),effect_type:'READ_ONLY_INTERNAL_PR_REVIEW',owner_approval_granted:false,execution_authorized:false,original_job_completed:false};
  default:throw Error('unexpected RPC '+name);}};
- const opts={db,workerRunId:run,readback,readGraph:async()=>current,readCurrentContinuity:async()=>({owner_id:owner,shift_id:shift}),registeredActionKeys:['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'],env:e,call};
+ const opts={db,workerRunId:run,readback,claim,release,readGraph:async()=>current,
+  operatingLane:{operating_lane:'NORMAL_SIGNED_SHIFT',status:'FINAL_LOOP_WORKER_SHARED_OWNER_PACKET_PREPARATION_ONLY'},
+  readCurrentContinuity:async()=>({owner_id:owner,shift_id:shift,shared_continuity_guard:guard}),
+  registeredActionKeys:['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'],env:e,call};
  const result=await returnOriginal(opts);
  assert.equal(result.status,'SOURCE_ADMISSION_EXISTING_OWNER_PACKET_INDEPENDENTLY_REOBSERVED');
  assert.equal(result.packet_id,packetId);assert.equal(result.execution_authorized,false);assert.equal(result.owner_approval_granted,false);

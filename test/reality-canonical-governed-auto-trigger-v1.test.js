@@ -38,7 +38,15 @@ test('transport consumes existing event only after real lease and release witnes
  assert.doesNotMatch(sql,/cron\.schedule\(|cron\.unschedule\(|cron\.alter_job\(/);
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  assert.ok(worker.indexOf("reality_claim_canonical_governed_wake_v1")>worker.indexOf("SIGNED_WORKER_REAL_PROCESS_START_NOT_DURABLE"));
- assert.ok(worker.indexOf("reality_claim_canonical_governed_wake_v1")<worker.indexOf("FINAL_LOOP_SOURCE_PLAN_PREVIEW_ONLY"));
+ const claimAt=worker.indexOf("'reality_claim_canonical_governed_wake_v1'");
+ const admitAt=worker.indexOf('await advanceQualifiedLargeParentAdmission(');
+ const packetAt=worker.indexOf('await Universe.returnAdmittedOriginalToExistingQualifier(');
+ const regularAt=worker.indexOf('await selectedEventHandler()');
+ assert.ok(claimAt>=0&&admitAt>claimAt&&packetAt>admitAt&&regularAt>claimAt);
+ const admission=worker.slice(worker.indexOf('if(claimedSourceAdmission){'),packetAt);
+ assert.match(admission,/const witness=await readSignedWorkerReleaseWitness\(graph\)/);
+ assert.ok(admission.indexOf('await readSignedWorkerReleaseWitness(graph)')<admission.indexOf('await advanceQualifiedLargeParentAdmission('));
+ assert.match(admission,/verifyQualifiedSourceAdmissionReadback\(/);
  assert.match(worker,/UNGOVERNED_PERIODIC_WAKE_IGNORED/);
 });
 
