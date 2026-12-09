@@ -3,7 +3,7 @@
 // Universe, the qualifier, and independent verifiers own decisions and proof.
 import crypto from 'node:crypto';
 import {shiftDatabase, shiftRpc, isShiftDatabaseTransportUnreachable} from '../../src/reality-governed-shift-boundary-v1.js';
-import {advanceQualifiedLargeParentAdmission, verifyQualifiedSourceAdmissionReadback, returnAdmittedOriginalToExistingQualifier} from '../../src/reality-final-loop-pr-source-handoff-v1.js';
+import {advanceQualifiedLargeParentAdmission, verifyQualifiedSourceAdmissionReadback} from '../../src/reality-final-loop-pr-source-handoff-v1.js';
 import {Universe} from '../../src/reality-universe-interface-v1.js';
 // The same named contracts now enter through Universe, without changing the
 // signed execution or independent settlement implementation.
@@ -722,7 +722,8 @@ export default async function handler(req,res){
     readback=verifyQualifiedSourceAdmissionReadback({proposal,admission,graph:after,staged:afterPlans});
     if(readback.status==='SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED'){
      workerStage='SOURCE_ADMISSION_EXISTING_QUALIFIER_RETURN';
-     successor=await returnAdmittedOriginalToExistingQualifier({db,workerRunId:actualWorkerRunId,readback,
+     successor=await Universe.returnAdmittedOriginalToExistingQualifier({db,workerRunId:actualWorkerRunId,readback,
+      claim:claimedSourceAdmission,release:witness.signedWorkerDurableReleaseWake,operatingLane:witness.signedWorkerReleaseOperatingLane,
       registeredActionKeys:witness.registeredRecoveryActionKeys,env:process.env,
       readCurrentContinuity:requireFreshFinalLoopContinuity,
       readGraph:async()=>assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),

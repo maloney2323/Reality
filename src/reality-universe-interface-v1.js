@@ -1,4 +1,5 @@
 import {recordOneFinalLoopEvidenceCheckpoint} from './reality-final-loop-signed-worker-bridge-v1.js';
+import {returnAdmittedOriginalToExistingQualifier} from './reality-final-loop-pr-source-handoff-v1.js';
 import {stageClaimedChildSourcePlan} from './reality-final-loop-pr-source-handoff-v1.js';
 // Thin Universe logical contract. Existing sources, scope fences and
 // independent verification remain authoritative. No new storage or dispatcher.
@@ -597,7 +598,7 @@ export const Universe=freeze({
  forConversation:createUniverseInterface,
  projectOwnerCapabilityRegistry,
  projectUniverseAdmissionObservations,
- validateUniverseAdmissionInventory,planOriginalAdmission:planUniverseOriginalAdmission,
+ validateUniverseAdmissionInventory,planOriginalAdmission:planUniverseOriginalAdmission,returnAdmittedOriginalToExistingQualifier,
  projectOwnerFinalLoopTimeReadback,
  projectFinalLoopOwnerReviewedRecoveryGuidance,
  projectRealityFinalLoopExecutiveBrief,
