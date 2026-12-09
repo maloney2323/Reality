@@ -269,6 +269,9 @@ test('only a distinct canonical successor causally bound to persisted learning c
   owner_id:owner,shift_id:shift,continuity_root_id:root,receipt_head_sha256:digest('b'),receipt_revision:2,
   prior_original_work_id:original,prior_source_ref:src,settlement_receipt_id:id('1'),settled_outcome_event_id:id('2'),
   universe_return_event_id:id('3'),learning_delta_hash:digest('8'),next_original_work_id:next,next_source_ref:nextSource,
+  settled_operation_identity_sha256:digest('1'),next_operation_identity_sha256:digest('2'),
+  canonical_operation_identity_verified:true,signed_wake_causality_sha256:digest('3'),
+  wake_predecessor_learning_delta_sha256:digest('8'),
   wake_event_id:id('4'),claimed_worker_run_id:id('5'),independent_verifier_worker_run_id:id('6'),next_outcome_event_id:id('7'),
   next_qualified_action:'QUALIFY_NEXT_UNADMITTED_SOURCE',next_outcome_receipt_sha256:digest('9'),
   qualification_receipt_sha256:digest('a'),wake_claim_receipt_sha256:digest('c'),auto_trigger_consumed_return:true,
@@ -295,6 +298,14 @@ test('only a distinct canonical successor causally bound to persisted learning c
     universe_return_verified:true,verified_post_settlement_continuation:receipt},
    {...handoff,original_work_id:next,source_ref:nextSource}]}}}).original_reports[0];
  assert.equal(check(proof).full_cycle_accepted,true);
+ const sameOriginal={...proof,next_original_work_id:original,next_source_ref:src};
+ assert.equal(check(sameOriginal).full_cycle_accepted,true);
+ for(const target of [proof,sameOriginal]){
+  assert.equal(check({...target,next_operation_identity_sha256:target.settled_operation_identity_sha256}).full_cycle_accepted,false);
+  assert.equal(check({...target,canonical_operation_identity_verified:false}).full_cycle_accepted,false);
+  assert.equal(check({...target,wake_predecessor_learning_delta_sha256:digest('7')}).full_cycle_accepted,false);
+ }
+ assert.equal(check({...sameOriginal,next_source_ref:nextSource}).full_cycle_accepted,false);
  for(const broken of [{shift_id:id('0')},{wake_claim_verified:false},{execution_verified:false},{outcome_return_verified:false},
   {wake_queued_at:ts(1)},{learning_delta_hash:digest('d')},{next_outcome_event_id:proof.wake_event_id},
   {replay_authorized:true},{settlement_receipt_id:id('0')},{independent_verifier_worker_run_id:proof.claimed_worker_run_id}])

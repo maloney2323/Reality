@@ -98,8 +98,17 @@ function verifyPostSettlementContinuation({job,graph,continuityReturn,feedback})
   p.prior_original_work_id!==job.original_work_id||p.prior_source_ref!==job.source_ref||
   p.settlement_receipt_id!==e.parent_settlement_receipt_id||p.settled_outcome_event_id!==e.source_outcome_event_id||
   p.universe_return_event_id!==anchor.return_event_id||p.learning_delta_hash!==chain.learning_delta.learning_delta_hash||
-  !WORK.test(p.next_original_work_id||'')||p.next_original_work_id===job.original_work_id||
-  !graph.jobs.some(j=>j.original_work_id===p.next_original_work_id&&j.source_ref===p.next_source_ref)||
+  // An original identifies the obligation, not an operation. The canonical
+  // independent readback must prove stable operation identity (not the wake
+  // UUID), distinct from the settled effect even when job/source stays the same.
+  !WORK.test(p.next_original_work_id||'')||
+  graph.jobs.filter(j=>j.original_work_id===p.next_original_work_id&&j.source_ref===p.next_source_ref).length!==1||
+  (p.next_original_work_id===job.original_work_id&&p.next_source_ref!==job.source_ref)||
+  !HASH.test(p.settled_operation_identity_sha256||'')||!HASH.test(p.next_operation_identity_sha256||'')||
+  p.settled_operation_identity_sha256===p.next_operation_identity_sha256||
+  p.canonical_operation_identity_verified!==true||
+  !HASH.test(p.signed_wake_causality_sha256||'')||
+  p.wake_predecessor_learning_delta_sha256!==p.learning_delta_hash||
   !UUID.test(p.wake_event_id||'')||!UUID.test(p.claimed_worker_run_id||'')||
   !UUID.test(p.independent_verifier_worker_run_id||'')||p.claimed_worker_run_id===p.independent_verifier_worker_run_id||
   !UUID.test(p.next_outcome_event_id||'')||
