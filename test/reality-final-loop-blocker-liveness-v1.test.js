@@ -355,7 +355,7 @@ test('worker preserves the bounded negative provider checkpoint across the indep
  assert.ok(result.calls.indexOf('selected handler')<result.calls.indexOf('verified feedback'));
 });
 
-import {selectEngineeringDispatchScope} from '../src/reality-evidence-driven-capability-router-v1.js';
+import {selectEngineeringDispatchScope,invokeOneRegisteredSignedCapability} from '../src/reality-evidence-driven-capability-router-v1.js';
 
 test('exact qualified review event does not run unrelated engineering lifecycle',()=>{
  const event_id='11111111-1111-4111-8111-111111111111';
@@ -404,6 +404,10 @@ test('canonical review only runs the selected handler and fails closed before un
  const drift=await runExactReviewLane({drift:true});
  assert.match(drift.error.message,/EXACT_CLAIMED_CAPABILITY_CONTINUITY_DRIFT_NO_REPLAY/);
  assert.equal(drift.calls.includes('selected handler'),false);
+ const forged=await runExactReviewLane({forged:true});
+ assert.match(forged.error.message,/EXACT_CLAIMED_CAPABILITY_OUTCOME_UNVERIFIED_NO_REPLAY/);
+ assert.equal(forged.calls.filter(e=>e==='selected handler').length,1);
+ assert.equal(forged.calls.includes('completion pulse'),false);
  const unrelatedIncident=await runExactReviewLane({blocker:'FINAL_LOOP_CONTINUITY_RETURN_READBACK_UNVERIFIED'});
  assert.ok(unrelatedIncident.calls.includes('record exact blocker'));
  assert.ok(!unrelatedIncident.calls.includes('bound investigation'));
@@ -443,14 +447,15 @@ async function wholeCycleLivenessFixture({revision=4}={}){
    call:async(_db,name)=>{assert.ok(['reality_read_owner_final_loop_child_approvals_v1','reality_read_final_loop_pr_source_plans_v1',
     'reality_read_final_loop_child_approval_preflight_v1'].includes(name),name);return {};}});
 }
-async function runExactReviewLane({projection={},unregistered=false,wrongEvent=false,drift=false,blocker=null,suspension=false}={}){
+async function runExactReviewLane({projection={},unregistered=false,wrongEvent=false,drift=false,blocker=null,suspension=false,forged=false}={}){
  const code=repoSource('../api/reality/governed-employee-shift-worker.js');
  const start=code.indexOf('   const ingressScope=selectEngineeringDispatchScope');
  const end=code.indexOf('\n  }\n\n  // There is intentionally no periodic',start);
  assert.ok(start>=0&&end>start);
  const calls=[];
  const guard=guardFor();
- const graph={owner_id:owner,shift_id:shift};
+ const graph={status:'UNIFIED_OWNER_JOB_CONTROL_READY',owner_id:owner,shift_id:shift,
+  installation_authorized:false,production_changed:false};
  const event={event_id:signedEvent,event_kind:'QUALIFIER_PROOF_CHANGED',next_qualified_action:reviewKey,
   continuity_revision:4,continuity_head_sha256:sha('a'),executor_invoked:false,execution_authorized:false};
  const view={owner_id:owner,shift_id:shift,revision:4,continuity_head_sha256:sha('a'),
@@ -459,7 +464,7 @@ async function runExactReviewLane({projection={},unregistered=false,wrongEvent=f
   dispatch_permitted:false,execution_authorized_by_trigger:false,original_job_completed:false};
  let fresh=0,response=null,feedbackCheckpoint=null;
  const handoff={event_id:signedEvent,original_work_id:work,source_ref:source};
- const deps={db:{},process:{env:{}},wakeReceipt:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
+ const deps={db:{},process:{env:{VERCEL_ENV:'preview'}},wakeReceipt:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
   governedWakeScope:{kind:'RESUME',owner_id:owner,shift_id:shift,event_id:wrongEvent?shift:signedEvent},
   actualWorkerRunId:workerId,governedWakeClaimId:workerId,finalLoopContinuityIngress:view,ingressTrigger,claimedParentStage:null,
   canonicalEventRuntime:true,strictContinuityCycle:true,selectEngineeringDispatchScope,
@@ -468,7 +473,8 @@ async function runExactReviewLane({projection={},unregistered=false,wrongEvent=f
   routeVerifiedFinalLoopResumeTrigger:()=>({canonical_claim_handoff:handoff}),
   readSignedWorkerReleaseWitness:async()=>{calls.push('release witness');return {
    registeredRecoveryActionKeys:unregistered?[]:[reviewKey],signedWorkerDurableReleaseWake:{status:unregistered?'UNVERIFIED':'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'}};},
-  Universe:{readExactClaimedReviewRoutes:async()=>({routes:[]}),readExactSignedPrSourceReadiness:async()=>null,
+  Universe:{executeRegisteredCapability:invokeOneRegisteredSignedCapability,
+   readExactClaimedReviewRoutes:async()=>({routes:[]}),readExactSignedPrSourceReadiness:async()=>null,
    readExactReviewedRecoveryDisposition:async()=>null,qualifySignedEvent:input=>{assert.equal(input.delivery.event_id,signedEvent);
    return input.registeredActionKeys.includes(reviewKey)?reviewKey:null;},
    readExactSignedShiftSupervision:async()=>null,
@@ -482,7 +488,8 @@ async function runExactReviewLane({projection={},unregistered=false,wrongEvent=f
     'FINAL_LOOP_CANONICAL_ISOLATED_PROVIDER_UNCERTAIN_NO_REPLAY',
     ...(suspension?{next_governed_action:'QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY',child_claimed:false,model_invoked:false}:{}),
     continuity_blocker_code:blocker,provider_failure_reason:'FINAL_LOOP_CHILD_MODEL_PROVIDER_REQUEST_UNVERIFIED',
-    raw_provider_error:'private',candidate:'untrusted',original_job_completed:false,production_changed:false};
+    raw_provider_error:'private',candidate:'untrusted',original_job_completed:false,production_changed:false,
+    installation_authorized:forged,repair_executed:false};
   },boundedRegisteredCapabilityCheckpoint,fetch:()=>assert.fail('unexpected provider call'),
   investigateOneSignedShiftContinuityIncident:async opt=>{calls.push('bound investigation');assert.equal(opt.suspensionEventId,signedEvent);return {status:'TEST_EXACT'};},
   shiftRpc:async(_db,name,payload)=>{
