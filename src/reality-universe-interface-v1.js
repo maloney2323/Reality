@@ -554,7 +554,8 @@ async function runClaimedRecoveryWake({
   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'||
   claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.execution_authorized!==false||
   claim.original_job_completed!==false||claim.production_changed!==false||
-  delivery?.kind!=='RESUME'||delivery.event_id!==scope.event_id||claim.event_id!==scope.event_id||
+  delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  delivery.event_id!==scope.event_id||claim.event_id!==scope.event_id||
   delivery.owner_id!==scope.owner_id||delivery.shift_id!==scope.shift_id||claim.shift_id!==scope.shift_id||
   claim.worker_run_id!==runId||scope.worker_run_id!==runId||scope.lease_id!==leaseId||
   release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==runId||

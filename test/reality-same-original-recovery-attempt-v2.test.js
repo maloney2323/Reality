@@ -129,6 +129,7 @@ test('Universe exact recovery wake requires the canonical claim, observed releas
  const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
   continuity_root_id:owner,continuity_head_sha256:digest,revision:2,execution_authorized:false,original_job_completed:false};
  for(const change of [{claim:null},{delivery:{...delivery,kind:'START'}},{release:{...release,release_sha:failed}},
+  {delivery:{...delivery,release_sha:failed},release:{...release,release_sha:failed}},
   {guard:{...guard,revision:3}},{leaseId:owner},{}]){
   const f=setup();let calls=0;
   const proof=await Universe.runClaimedRecoveryWake({db,claim,delivery,release,guard,runId:request,leaseId:shift,
@@ -234,8 +235,13 @@ test('isolated retry ledger retains old failure, strict service gates and no dup
  assert.doesNotMatch(sql,/grant execute[^;]*to authenticated/gi);
  assert.doesNotMatch(sql,/issues\/185|issues\/263|9460cfff-937a/i);
  assert.match(governor,/continueSameOriginalRecoveryAfterVerifiedFailure/);
- assert.match(worker,/continueSameOriginalRecoveryAfterVerifiedFailure/);
- assert.match(worker,/SAME_ORIGINAL_RECOVERY_PATCH_AWAITING_INDEPENDENT_CI/);
- assert.match(worker,/same_original_recovery_attempt:sameOriginalRecovery/);
- assert.match(worker,/independent_tests_passed:false,original_job_completed:false/);
+ // The live shared worker must call the exact Universe entry point. The
+ // behavioral matrix above executes that adapter against the RPC and model
+ // transports and checks that an unbound release cannot consume a claim.
+ assert.match(worker,/await Universe\.runClaimedRecoveryWake\(exact\)/);
+ assert.doesNotMatch(worker,/continueSameOriginalRecoveryAfterVerifiedFailure\(/);
+ const adapter=worker.indexOf('await Universe.runClaimedRecoveryWake(exact)');
+ const completion=worker.indexOf("'WAKE_COMPLETED'",adapter);
+ assert.ok(adapter>=0&&completion>adapter);
+ assert.match(worker.slice(adapter,completion),/draft\.status!==['"]SAME_ORIGINAL_RECOVERY_PATCH_RECORDED['"]/);
 });
