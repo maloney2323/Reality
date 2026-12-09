@@ -1,3 +1,4 @@
+import {generateNextSignedChatDevelopmentDraft} from '../src/reality-chat-new-development-worker-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -49,8 +50,9 @@ test('signed claim is atomic, unique, bounded and names same original, not new o
  assert.doesNotMatch(sql,/reality_admit_chat_new_development_v1|authorize_employee_shift_v1/);
 });
 test('existing model generator runs recovery mode from same work and persists bounded untrusted source only',()=>{
- assert.match(worker,/reality_admit_next_signed_chat_recovery_spec_v1/);
- assert.match(worker,/recoveryMode:true/);
+ assert.match(worker,/GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT/);
+ assert.match(model,/reality_claim_exact_signed_chat_recovery_draft_v1/);
+ assert.doesNotMatch(worker,/reality_admit_next_signed_chat_recovery_spec_v1/);
  assert.match(model,/reality_claim_next_signed_chat_recovery_candidate_v1/);
  assert.match(model,/reality_record_signed_chat_recovery_draft_v1/);
  assert.match(model,/reality_mark_signed_chat_recovery_unverified_v1/);
@@ -94,4 +96,26 @@ test('no client or model can claim or publish through SQL RPC',()=>{
   assert.ok(boundary.includes(name.replace(/^reality_/,''))||broker.includes(name),name);
  }
  assert.match(sql,/current_user<>'service_role'/);
+});
+
+test('canonical draft generation cannot lease a first-eligible recovery or read a foreign signed event',async()=>{
+ const owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const event='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',run='cccccccc-cccc-4ccc-8ccc-cccccccccccc',lease='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+ const sha='e'.repeat(40),methods=[];
+ const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_SHA:sha,REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:'fixture',
+  REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_STANDALONE_OPENAI_API_KEY:'fixture-not-a-live-provider-key'};
+ const args={db:{strictSecrets:true,project:'fixture'},env,recoveryMode:true,workerRunId:run,
+  fetchImpl:async()=>assert.fail('unexpected model or provider read'),
+  callRpc:async(_db,method,p)=>{
+   methods.push(method);assert.equal(method,'reality_claim_exact_signed_chat_recovery_draft_v1');
+   assert.deepEqual(p,{p_event:event,p_run:run,p_lease:lease,p_sha:sha});
+   return {wake_event_id:run,owner_id:owner};}};
+ const missing=await generateNextSignedChatDevelopmentDraft(args);
+ assert.equal(missing.status,'EXACT_SIGNED_CHAT_RECOVERY_DRAFT_WAKE_REQUIRED');
+ assert.deepEqual(methods,[]);
+ const foreign=await generateNextSignedChatDevelopmentDraft({...args,expectedSignedWake:{
+  event_id:event,owner_id:owner,lease_id:lease,release_sha:sha}});
+ assert.equal(foreign.status,'EXACT_SIGNED_CHAT_RECOVERY_DRAFT_CLAIM_UNVERIFIED');
+ assert.deepEqual(methods,['reality_claim_exact_signed_chat_recovery_draft_v1']);
 });

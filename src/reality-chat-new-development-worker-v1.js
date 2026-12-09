@@ -281,13 +281,18 @@ function excerpt(src,instruction){
 // genuine capability queue; its model output remains untrusted and uninstalled.
 export async function generateNextSignedChatDevelopmentDraft({
  db,env=process.env,fetchImpl=fetch,callRpc=shiftRpc,
- ownerScope=null,recoveryMode=false
+ ownerScope=null,recoveryMode=false,expectedSignedWake=null,workerRunId=null
 }={}){
  if(env.VERCEL_ENV!=='preview'||!db?.strictSecrets||
     db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
     !SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')||
     typeof fetchImpl!=='function'||typeof callRpc!=='function')
   return hold('CHAT_NEW_DEVELOPMENT_SIGNED_PREVIEW_REQUIRED');
+ const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
+ if((canonical&&recoveryMode&&!expectedSignedWake)||(expectedSignedWake&&(!canonical||!recoveryMode||
+  !UUID.test(workerRunId||'')||!UUID.test(expectedSignedWake.event_id||'')||!UUID.test(expectedSignedWake.lease_id||'')||
+  !UUID.test(expectedSignedWake.owner_id||'')||expectedSignedWake.release_sha!==env.VERCEL_GIT_COMMIT_SHA)))
+  return hold('EXACT_SIGNED_CHAT_RECOVERY_DRAFT_WAKE_REQUIRED');
  const apiKey=String(env.REALITY_STANDALONE_OPENAI_API_KEY||
   env.OPENAI_API_KEY||'');
  const model=String(env.REALITY_OPENAI_MODEL||'gpt-5.4');
@@ -303,7 +308,10 @@ export async function generateNextSignedChatDevelopmentDraft({
  const scoped=ownerScope!==null;
  if(recoveryMode&&scoped)
   return hold('SIGNED_CHAT_RECOVERY_SERVICE_ONLY_NO_OWNER_OVERRIDE');
- const claim=await callRpc(db,recoveryMode?
+ const exact=expectedSignedWake?{p_event:expectedSignedWake.event_id,p_run:workerRunId,
+  p_lease:expectedSignedWake.lease_id,p_sha:expectedSignedWake.release_sha}:null;
+ const claim=exact?await callRpc(db,'reality_claim_exact_signed_chat_recovery_draft_v1',exact,{fetchImpl}):
+  await callRpc(db,recoveryMode?
    'reality_claim_next_signed_chat_recovery_candidate_v1':scoped?
    'reality_claim_chat_new_development_signed_v3':
    'reality_claim_chat_new_development_release_v2',
@@ -312,6 +320,8 @@ export async function generateNextSignedChatDevelopmentDraft({
      p_conversation_id:ownerScope.conversation_id,
      p_request_id:ownerScope.request_id}:{})},
   {fetchImpl});
+ if(exact&&(claim?.wake_event_id!==exact.p_event||claim.owner_id!==expectedSignedWake.owner_id))
+  return hold('EXACT_SIGNED_CHAT_RECOVERY_DRAFT_CLAIM_UNVERIFIED');
  if(scoped&&claim?.status==='SIGNED_NEW_DEVELOPMENT_SOURCE_LEASED'&&
     (claim.owner_id!==ownerScope.owner_id||
      claim.conversation_id!==ownerScope.conversation_id||

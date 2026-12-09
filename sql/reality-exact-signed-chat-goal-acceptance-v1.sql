@@ -2,6 +2,8 @@
 -- read API keeps its legacy behavior; the canonical wake supplies an exact
 -- already-admitted original and independently quarantined attempt.
 DO $baseline$ BEGIN
+ IF encode(sha256(convert_to(pg_get_functiondef('public.reality_claim_next_signed_chat_recovery_candidate_v1(text)'::regprocedure),'UTF8')),'hex')
+  <>'41efb8a0efbdb223b76df526494e020648d21e7b2613a3add08b4d9a114e1afa' THEN RAISE EXCEPTION 'SIGNED_CHAT_RECOVERY_DRAFT_BASELINE_CHANGED_OR_ALREADY_APPLIED';END IF;
  IF encode(sha256(convert_to(pg_get_functiondef('public.reality_claim_next_signed_chat_recovery_target_review_v1(uuid)'::regprocedure),'UTF8')),'hex')
   <>'96915310a733c9d5952ae34638548da7edad48e45144a399d1a1f3fcb9c88c5b' THEN RAISE EXCEPTION 'SIGNED_CHAT_TARGET_REVIEW_BASELINE_CHANGED_OR_ALREADY_APPLIED';END IF;
  IF encode(sha256(convert_to(pg_get_functiondef('public.reality_record_next_chat_development_goal_gap_v1()'::regprocedure),'UTF8')),'hex')
@@ -143,7 +145,7 @@ CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_work_event_binding_
 DECLARE e record; g jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_CHAT_GOAL_ACCEPTANCE_SERVICE_ONLY';END IF;
- IF p_key IS NULL OR p_key NOT IN('VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET') THEN RETURN NULL;END IF;
+ IF p_key IS NULL OR p_key NOT IN('VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT') THEN RETURN NULL;END IF;
  SELECT ev.owner_id,ev.shift_id,ev.original_work_id,ev.source_ref,ev.continuity_revision,ev.continuity_head_sha256,
   ev.source_receipt_sha256,a.runtime_scope,a.runtime_scope->>'continuity_root_id' root
  INTO STRICT e FROM reality_internal.final_loop_resume_events_v1 ev
@@ -161,6 +163,7 @@ BEGIN
  WHERE ev.event_id=p_event AND ev.governed_wake_worker_run_id=p_run AND ev.state='SHADOW_PENDING'
   AND ev.governed_wake_nonce IS NOT NULL AND ev.governed_wake_request_id IS NOT NULL
   AND ev.signal_kind='QUALIFIER_PROOF_CHANGED' AND ev.signal_next_action=a.capability_key
+  AND reality_internal.signed_chat_goal_active_shift_v1(ev.owner_id,ev.shift_id)
   AND ev.source_ref~'^supabase:reality_chat_messages:[a-f0-9-]{36}$'
   AND ev.event_causality_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
    ev.shift_id::text||'|'||ev.original_work_id||'|'||ev.continuity_head_sha256||'|'||ev.continuity_revision::text||'|'||
@@ -534,3 +537,129 @@ REVOKE ALL ON FUNCTION public.reality_claim_exact_signed_chat_target_review_v1(u
 GRANT EXECUTE ON FUNCTION public.reality_claim_exact_signed_chat_target_review_v1(uuid,uuid,uuid,text) TO service_role;
 REVOKE ALL ON FUNCTION public.reality_ack_exact_signed_chat_target_review_v1(uuid,uuid,uuid,text,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_ack_exact_signed_chat_target_review_v1(uuid,uuid,uuid,text,uuid,text) TO service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.claim_signed_chat_recovery_draft_scoped_v1(p_release_sha text,p_event uuid,p_run uuid,p_lease uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare q reality_internal.genuine_capability_queue_v1%rowtype; h record; claim uuid; expires timestamptz; b jsonb;
+begin
+ if current_user<>'service_role' then raise exception 'SIGNED_CHAT_RECOVERY_SERVICE_ONLY';end if;
+ if p_release_sha !~ '^[a-f0-9]{40}$' then raise exception 'SIGNED_CHAT_RECOVERY_RELEASE_SHA_INVALID';end if;
+ if p_event is not null or p_run is not null or p_lease is not null then
+  b:=reality_internal.read_signed_chat_work_event_binding_v1(p_event,p_run,p_lease,p_release_sha,'GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT');
+  if b is null or not coalesce(b->'approved_scope' @> '{"chat_recovery_draft_only":true}'::jsonb,false)
+   or b->'approved_scope'->>'recovery_spec_sha256' is distinct from b->>'source_receipt_sha256'
+  then raise exception 'SIGNED_CHAT_EXACT_DRAFT_SCOPE_UNVERIFIED';end if;
+ end if;
+ select * into q from reality_internal.genuine_capability_queue_v1
+ where source_kind='SIGNED_CHAT_DEVELOPMENT_RECOVERY'
+ and phase='SIGNED_CHAT_RECOVERY_SPEC_FROZEN' and claim_id is null
+ and (b is null or (trigger_id=(b->'approved_scope'->>'attempt_id')::uuid AND owner_id=(b->>'owner_id')::uuid
+  AND original_work_id=b->>'original_work_id' AND source_ref=b->>'source_ref'
+  AND recovery_spec_sha256=b->>'source_receipt_sha256'))
+ order by created_at,trigger_id limit 1 for update skip locked;
+ if q.trigger_id is null then return pg_catalog.jsonb_build_object(
+ 'status','NO_PENDING_SIGNED_CHAT_RECOVERY'); end if;
+ select w.*,m.content as original_instruction into h
+ from reality_internal.chat_work_handoffs_v1 w
+ join public.reality_chat_messages m on
+ m.id=w.message_id and m.user_id=w.owner_id and
+ m.conversation_id=w.conversation_id and m.request_id=w.request_id and m.role='user'
+ where w.message_id=q.source_message_id
+ and w.owner_id=q.owner_id and w.conversation_id=q.conversation_id
+ and w.development->>'phase'='CI_VERIFIED'
+ and w.development->>'original_work_id'=q.original_work_id
+ and w.message_sha256=q.source_sha256
+ and w.message_sha256=pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to(m.content,'UTF8')),'hex')
+ and w.development->'evidence'->>'goal_gap_receipt_sha256'=q.blocker_receipt_sha256
+ and w.development->>'installation_authorized'='false'
+ and w.development->>'original_job_completed'='false'
+ and w.development->>'production_changed'='false';
+ if h.message_id is null or q.recovery_spec_sha256 is distinct from
+  'sha256:'||pg_catalog.encode(extensions.digest(q.recovery_spec::text,'sha256'),'hex')
+  then raise exception 'SIGNED_CHAT_RECOVERY_SOURCE_OR_SPEC_DRIFT';end if;
+ claim:=pg_catalog.gen_random_uuid();
+ expires:=clock_timestamp()+interval '3 minutes';
+ update reality_internal.genuine_capability_queue_v1
+ set phase='SIGNED_CHAT_RECOVERY_MODEL_CLAIMED',claim_id=claim,
+  claim_expires_at=expires,updated_at=clock_timestamp(),
+  qualification_receipt=coalesce(qualification_receipt,'{}'::jsonb)||pg_catalog.jsonb_build_object(
+   'claim_worker_source','existing-signed-worker',
+   'claim_release_sha',p_release_sha,
+   'source_original_phase','CI_VERIFIED',
+   'signed_spec_sha256',q.recovery_spec_sha256,
+   'claim_created_at',clock_timestamp())
+ where trigger_id=q.trigger_id and phase='SIGNED_CHAT_RECOVERY_SPEC_FROZEN';
+ if not found then raise exception 'SIGNED_CHAT_RECOVERY_ATOMIC_CLAIM_LOST';end if;
+ return pg_catalog.jsonb_build_object(
+  'status','SIGNED_CHAT_RECOVERY_SOURCE_LEASED',
+  'recovery_mode',true,'trigger_id',q.trigger_id,
+  'message_id',h.message_id,'request_id',h.request_id,
+  'owner_id',h.owner_id,'conversation_id',h.conversation_id,
+  'original_work_id',q.original_work_id,
+  'source_ref',h.development->>'source_ref',
+  'message_sha256',h.message_sha256,
+  'original_instruction',h.original_instruction,
+  'objective','Implement a bounded existing-Reality adapter for full original goal feature acceptance and SAME original governed isolated preview installation; preserve all exact owner approval and independent verification boundaries.',
+  'recovery_spec_sha256',q.recovery_spec_sha256,
+  'recovery_spec',q.recovery_spec,
+  'recovery_blocker_receipt_sha256',q.blocker_receipt_sha256,
+  'claim_id',claim,'claim_expires_at',expires,
+  'release_sha',p_release_sha,
+  'installation_authorized',false,'original_job_completed',false,
+  'production_changed',false,'new_shift_started',false);
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.reality_claim_next_signed_chat_recovery_candidate_v1(p_release_sha text)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $old$
+ SELECT reality_internal.claim_signed_chat_recovery_draft_scoped_v1(p_release_sha,NULL,NULL,NULL)
+$old$;
+CREATE OR REPLACE FUNCTION public.reality_claim_exact_signed_chat_recovery_draft_v1(p_event uuid,p_run uuid,p_lease uuid,p_sha text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $write$
+DECLARE o jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_CHAT_RECOVERY_SERVICE_ONLY';END IF;
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ WHERE e.event_id=p_event AND e.governed_wake_worker_run_id=p_run AND e.state='SHADOW_PENDING'
+  AND e.signal_next_action='GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT' FOR UPDATE OF e,l;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ o:=reality_internal.claim_signed_chat_recovery_draft_scoped_v1(p_sha,p_event,p_run,p_lease);
+ RETURN o||pg_catalog.jsonb_build_object('wake_event_id',p_event);
+END $write$;
+CREATE OR REPLACE FUNCTION public.reality_ack_exact_signed_chat_recovery_draft_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_attempt uuid,p_candidate_sha256 text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $ack$
+DECLARE b jsonb; q record;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_CHAT_RECOVERY_SERVICE_ONLY';END IF;
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ WHERE e.event_id=p_event AND e.governed_wake_worker_run_id=p_run AND e.state='SHADOW_PENDING' FOR UPDATE OF e,l;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ b:=reality_internal.read_signed_chat_work_event_binding_v1(p_event,p_run,p_lease,p_sha,'GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT');
+ IF b IS NULL OR b->'approved_scope'->>'attempt_id' IS DISTINCT FROM p_attempt::text THEN RETURN NULL;END IF;
+ SELECT trigger_id,original_work_id INTO STRICT q FROM reality_internal.genuine_capability_queue_v1
+ WHERE trigger_id=p_attempt AND owner_id=(b->>'owner_id')::uuid AND original_work_id=b->>'original_work_id'
+  AND source_ref=b->>'source_ref' AND phase='SIGNED_CHAT_RECOVERY_DRAFT_GENERATED'
+  AND recovery_spec_sha256=b->>'source_receipt_sha256' AND qualified_candidate->>'candidate_sha256'=p_candidate_sha256
+  AND p_candidate_sha256='sha256:'||pg_catalog.encode(extensions.digest((qualified_candidate-'candidate_sha256')::text,'sha256'),'hex');
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+ WHERE event_id=p_event AND governed_wake_worker_run_id=p_run AND state='SHADOW_PENDING';
+ IF NOT FOUND THEN RAISE EXCEPTION 'EXACT_SIGNED_CHAT_DRAFT_WAKE_DRIFT';END IF;
+ RETURN pg_catalog.jsonb_build_object('status','EXACT_SIGNED_CHAT_RECOVERY_DRAFT_REOBSERVED','trigger_id',q.trigger_id,
+  'original_work_id',q.original_work_id,'candidate_sha256',p_candidate_sha256,'wake_event_id',p_event,
+  'original_job_completed',false,'installation_authorized',false,'production_changed',false);
+EXCEPTION WHEN NO_DATA_FOUND OR TOO_MANY_ROWS THEN RETURN NULL;
+END $ack$;
+REVOKE ALL ON FUNCTION reality_internal.claim_signed_chat_recovery_draft_scoped_v1(text,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.claim_signed_chat_recovery_draft_scoped_v1(text,uuid,uuid,uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.reality_claim_exact_signed_chat_recovery_draft_v1(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_claim_exact_signed_chat_recovery_draft_v1(uuid,uuid,uuid,text) TO service_role;
+REVOKE ALL ON FUNCTION public.reality_ack_exact_signed_chat_recovery_draft_v1(uuid,uuid,uuid,text,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_ack_exact_signed_chat_recovery_draft_v1(uuid,uuid,uuid,text,uuid,text) TO service_role;
