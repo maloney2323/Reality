@@ -29,7 +29,7 @@ ALTER TABLE reality_internal.final_loop_resume_events_v1 ALTER COLUMN state SET 
 CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
  owner_id uuid,shift_id uuid,original_work_id text,source_ref text,condition_kind text,
  continuity_head_sha256 text,continuity_revision bigint,subscribed_receipt_sha256 text,next_qualified_action text,
- unresolved_proof_gates jsonb,proposed_transition text,state text,last_signaled_receipt_sha256 text,updated_at timestamptz,
+ unresolved_proof_gates jsonb,proposed_transition text,state text CHECK(state IN ('SUSPENDED','SHADOW_SIGNALED')),last_signaled_receipt_sha256 text,updated_at timestamptz,
  PRIMARY KEY(shift_id,original_work_id,condition_kind),
  CONSTRAINT final_loop_resume_conditions_v1_condition_kind_check CHECK(condition_kind='QUALIFIER_PROOF_CHANGED'));
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(
@@ -121,7 +121,7 @@ BEGIN
   INSERT INTO reality_internal.final_loop_resume_conditions_v1
    (owner_id,shift_id,original_work_id,source_ref,condition_kind,continuity_head_sha256,
     continuity_revision,subscribed_receipt_sha256,next_qualified_action,state)
-  VALUES(own,sid,orig,src,'QUALIFIER_PROOF_CHANGED',head,9,prior,action,'SHADOW_WAITING');
+  VALUES(own,sid,orig,src,'QUALIFIER_PROOF_CHANGED',head,9,prior,action,'SUSPENDED');
  END LOOP;
  INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES
   (sid,own,'fixture-plan','ACTIVE',sources,now(),'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS');
@@ -140,7 +140,10 @@ BEGIN
   WHERE original_work_id='work:'||lpad('2',32,'0');
  FOR i IN 1..2 LOOP
   events[i]:=reality_internal.stage_exact_signed_maintenance_candidate_wake_v1(approvals[i]);
-  IF events[i] IS NULL OR reality_internal.stage_exact_signed_maintenance_candidate_wake_v1(approvals[i]) IS NOT NULL THEN
+  IF events[i] IS NULL OR reality_internal.stage_exact_signed_maintenance_candidate_wake_v1(approvals[i]) IS NOT NULL
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
+    JOIN reality_internal.final_loop_resume_events_v1 e ON e.event_id=events[i] AND e.original_work_id=c.original_work_id
+    WHERE c.shift_id=sid AND c.state='SHADOW_SIGNALED' AND c.last_signaled_receipt_sha256=e.source_receipt_sha256) THEN
    RAISE EXCEPTION 'qualified original not staged exactly once: %',i;
   END IF;
   -- Transport and real wake claim have separate nonce/lease qualification.

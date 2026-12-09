@@ -190,7 +190,7 @@ BEGIN
  JOIN reality_internal.signed_worker_actual_runs_v1 v ON v.run_id=r.worker_run_id AND v.status='COMPLETED' AND v.finished_at IS NOT NULL
  JOIN reality_internal.final_loop_resume_conditions_v1 c ON c.owner_id=h.owner_id AND c.shift_id=h.shift_id
   AND c.original_work_id=h.existing_original_work_id AND c.source_ref=h.source_ref AND c.condition_kind='QUALIFIER_PROOF_CHANGED'
-  AND c.next_qualified_action=action AND c.subscribed_receipt_sha256=h.handoff_receipt_sha256
+  AND c.next_qualified_action=action AND c.state='SUSPENDED' AND c.subscribed_receipt_sha256=h.handoff_receipt_sha256
   AND c.continuity_head_sha256=r.continuity_head_sha256 AND c.continuity_revision::text=a.runtime_scope->>'continuity_revision'
  WHERE a.claim_id=p_release_claim_id AND a.state='CLAIMED_ONCE' AND a.capability_key=action
   AND a.provider_alias_observed_at>=a.claimed_at AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
@@ -230,6 +230,15 @@ BEGIN
    ready.existing_original_work_id||'|'||ready.continuity_head_sha256||'|'||ready.continuity_revision::text||'|'||
    ready.handoff_receipt_sha256||'|'||ready.receipt_sha256,'UTF8')),'hex'),
   action,ready.claim_id,pg_catalog.clock_timestamp()) ON CONFLICT DO NOTHING RETURNING event_id INTO ev;
+ IF ev IS NOT NULL THEN
+  UPDATE reality_internal.final_loop_resume_conditions_v1 c
+  SET state='SHADOW_SIGNALED',last_signaled_receipt_sha256=ready.receipt_sha256,updated_at=pg_catalog.clock_timestamp()
+  WHERE c.shift_id=ready.shift_id AND c.owner_id=ready.owner_id AND c.original_work_id=ready.existing_original_work_id
+   AND c.condition_kind='QUALIFIER_PROOF_CHANGED' AND c.state='SUSPENDED'
+   AND c.subscribed_receipt_sha256=ready.handoff_receipt_sha256 AND c.continuity_revision=ready.continuity_revision
+   AND c.continuity_head_sha256=ready.continuity_head_sha256;
+  IF NOT FOUND THEN RAISE EXCEPTION 'EXACT_REPAIR_WAKE_SUBSCRIPTION_CHANGED'; END IF;
+ END IF;
  RETURN ev;
 EXCEPTION WHEN NO_DATA_FOUND OR TOO_MANY_ROWS THEN RETURN NULL;
 END $prepare$;
