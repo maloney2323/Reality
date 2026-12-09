@@ -30,11 +30,11 @@ CREATE TABLE reality_internal.genuine_capability_queue_v1(trigger_id uuid PRIMAR
  phase text,updated_at timestamptz,qualification_receipt jsonb,source_ref text,original_work_id text);
 CREATE TABLE reality_internal.chat_goal_scope_fixture(attempt_id uuid primary key,context jsonb);
 CREATE FUNCTION reality_internal.signed_chat_goal_context_v1(uuid)
-RETURNS jsonb LANGUAGE sql STABLE AS $ SELECT context FROM reality_internal.chat_goal_scope_fixture WHERE attempt_id=$1 $;
+RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT context FROM reality_internal.chat_goal_scope_fixture WHERE attempt_id=$1 $$;
 CREATE FUNCTION reality_internal.signed_chat_goal_shift_lineage_v1(jsonb,uuid)
-RETURNS boolean LANGUAGE sql STABLE AS $ SELECT true $;
+RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$;
 CREATE FUNCTION reality_internal.signed_chat_goal_active_shift_v1(uuid,uuid)
-RETURNS boolean LANGUAGE sql STABLE AS $ SELECT true $;
+RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$;
 CREATE TABLE reality_internal.exact_recovery_guard_fixture(shift_id uuid PRIMARY KEY,guard jsonb);
 CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid)
 RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT guard FROM reality_internal.exact_recovery_guard_fixture WHERE shift_id=$1 $$;
