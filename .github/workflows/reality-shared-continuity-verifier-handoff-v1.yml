@@ -35,6 +35,7 @@ on:
       - 'test/reality-signed-maintenance-case-ci-live-verifier-v1.test.js'
       - 'supabase/functions/reality-signed-maintenance-repair-source-broker-v1/**'
       - 'supabase/migrations/20261209031500_exact_original_maintenance_case_ci_scope_v1.sql'
+      - 'test/reality-exact-original-maintenance-case-ci-scope-v1.sql'
       - 'test/reality-frozen-regressions/reality-final-loop-*.test.js'
       - 'reality-final-loop-recovery-case-specs/**'
       - 'scripts/reality-final-loop-technical-frozen-case-ci-v1.mjs'
@@ -140,6 +141,7 @@ on:
       - 'test/reality-signed-maintenance-case-ci-live-verifier-v1.test.js'
       - 'supabase/functions/reality-signed-maintenance-repair-source-broker-v1/**'
       - 'supabase/migrations/20261209031500_exact_original_maintenance_case_ci_scope_v1.sql'
+      - 'test/reality-exact-original-maintenance-case-ci-scope-v1.sql'
       - 'test/reality-frozen-regressions/reality-final-loop-*.test.js'
       - 'reality-final-loop-recovery-case-specs/**'
       - 'scripts/reality-final-loop-technical-frozen-case-ci-v1.mjs'
@@ -384,6 +386,8 @@ jobs:
           PGDATABASE: reality_recovery_smoke
         run: |
           node test/reality-final-loop-current-invocation-projection-v1.mjs
+          createdb reality_exact_case_ci_scope
+          PGDATABASE=reality_exact_case_ci_scope psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-original-maintenance-case-ci-scope-v1.sql
           createdb reality_exact_child_source_stage
           PGDATABASE=reality_exact_child_source_stage psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-child-source-staging-v1.sql
           createdb reality_pinned_builder_triage_review

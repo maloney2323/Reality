@@ -79,3 +79,9 @@ Independent lifecycle is 32/32 and shared Continuity is green. GitHub reports 8 
 | Maintenance evidence return and original standing | [Reality signed independent maintenance evidence and original gate](https://github.com/maloney2323/Reality/actions/runs/48216519064); [Reality signed maintenance review continuity pulse](https://github.com/maloney2323/Reality/actions/runs/48216519067); [Reality signed maintenance artifact-to-shift continuation proof](https://github.com/maloney2323/Reality/actions/runs/48216519043) | Direct external review, owner shift pulse, and verified artifact assertions expected the original worker layout. Existing original settlement path does not itself prove the maintenance artifact and owner-visible receipt return. Verify those before changing the checks. |
 
 Do not promote from this inventory. The exit condition is the existing exact release qualification, then durable live same-shift settlement, learning and the next signed wake.
+
+### Exact maintenance CI evidence on a shared source
+
+The existing case-CI resume event and the signed maintenance repair handoff now carry the same original obligation to the broker. The broker requires one owner/shift/source/original match and returns the bound original for Universe's readback. A URL, shift-wide position, or missing original is not a substitute; a historical handoff with no original cannot advance from this route. Isolated tests cover two jobs sharing a source, ambiguous and missing bindings, and wrong-original readback. The PostgreSQL fixture separately exercises the additive service-only view of the original and its source-epoch receipt.
+
+This does not re-enable the older shift-wide source-epoch/preflight scanner, prove a fresh source observation on the benchmark, or settle an original obligation. The remaining legacy preflight and source-epoch producer/lease connection requires an exact signed route; do not restore its first-eligible selector.
