@@ -13,6 +13,11 @@ on:
       - 'sql/reality-exact-signed-maintenance-repair-candidate-v1.sql'
       - 'sql/reality-exact-signed-original-lineage-evidence-v1.sql'
       - 'sql/reality-exact-terminal-technical-ci-return-v1.sql'
+      - 'sql/reality-exact-signed-chat-goal-acceptance-v1.sql'
+      - 'sql/reality-exact-reviewed-recovery-source-v1.sql'
+      - 'test/reality-exact-reviewed-recovery-source-v1.sql'
+      - 'test/reality-exact-signed-chat-goal-schema-v1.sql'
+      - 'test/reality-exact-signed-chat-goal-v1.sql'
       - 'test/reality-exact-terminal-technical-ci-return-v1.sql'
       - 'test/reality-exact-signed-original-lineage-schema-v1.sql'
       - 'test/reality-exact-signed-original-lineage-evidence-v1.sql'
@@ -112,6 +117,11 @@ on:
       - 'sql/reality-exact-signed-maintenance-repair-candidate-v1.sql'
       - 'sql/reality-exact-signed-original-lineage-evidence-v1.sql'
       - 'sql/reality-exact-terminal-technical-ci-return-v1.sql'
+      - 'sql/reality-exact-signed-chat-goal-acceptance-v1.sql'
+      - 'sql/reality-exact-reviewed-recovery-source-v1.sql'
+      - 'test/reality-exact-reviewed-recovery-source-v1.sql'
+      - 'test/reality-exact-signed-chat-goal-schema-v1.sql'
+      - 'test/reality-exact-signed-chat-goal-v1.sql'
       - 'test/reality-exact-terminal-technical-ci-return-v1.sql'
       - 'test/reality-exact-signed-original-lineage-schema-v1.sql'
       - 'test/reality-exact-signed-original-lineage-evidence-v1.sql'
@@ -381,6 +391,13 @@ jobs:
           PGDATABASE=reality_exact_checkpoint_event_fence psql -X -v ON_ERROR_STOP=1 -f test/reality-final-loop-exact-checkpoint-event-fence-v1.sql
           createdb reality_exact_original_delivery
           PGDATABASE=reality_exact_original_delivery psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-original-delivery-v1.sql
+          createdb reality_exact_reviewed_recovery_source
+          PGDATABASE=reality_exact_reviewed_recovery_source psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-reviewed-recovery-source-v1.sql
+          createdb reality_exact_signed_chat_goal
+          # Exercise the scoped routines in a disposable catalog fixture. The
+          # release install must separately match the audited baseline hash.
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_goal_acceptance_scoped_v1/,$p' sql/reality-exact-signed-chat-goal-acceptance-v1.sql > "$RUNNER_TEMP/exact-chat-goal-body.sql"
+          PGDATABASE=reality_exact_signed_chat_goal psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-chat-goal-schema-v1.sql -f "$RUNNER_TEMP/exact-chat-goal-body.sql" -f test/reality-exact-signed-chat-goal-v1.sql
           createdb reality_exact_terminal_technical_return
           PGDATABASE=reality_exact_terminal_technical_return psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-terminal-technical-ci-return-v1.sql
           createdb reality_exact_signed_original_lineage
