@@ -1,3 +1,4 @@
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -226,4 +227,50 @@ test('signed pinned triage review reads exact historical provider bytes and neve
  const wrong=await invoke({ledgerScope:{...pinnedScope,investigation_receipt_sha256:hash('c')}});
  assert.deepEqual(wrong.calls,[]);
  assert.equal(wrong.result.status,'PINNED_BUILDER_TRIAGE_SOURCE_UNVERIFIED');
+});
+
+test('a claimed current-source check reuses the two provider reads without replaying historical review',async()=>{
+ const id=c=>c.repeat(8)+'-'+c.repeat(4)+'-4'+c.repeat(3)+'-8'+c.repeat(3)+'-'+c.repeat(12);
+ const seal=c=>'sha256:'+c.repeat(64), releaseSha='a'.repeat(40),currentHead='b'.repeat(40);
+ const tick=Date.parse('2026-12-09T10:00:00Z');
+ const target={event_id:id('1'),owner_id:id('2'),shift_id:id('3'),continuity_root_id:id('4'),
+  historical_review_worker_run_id:id('5'),worker_run_id:id('6'),worker_lease_id:id('7'),
+  lease_expires_at:new Date(tick+60000).toISOString(),source_ref:'https://github.com/example/repo/pull/8',
+  original_work_id:'work:'+'c'.repeat(32),historical_review_receipt_sha256:seal('d'),qualifier_receipt_sha256:seal('e'),
+  continuity_head_sha256:seal('f'),continuity_revision:2,target_current_source_head_sha:currentHead,
+  source_check_only:true,investigation_authorized:false,execution_authorized:false,replay_authorized:false};
+ const input={claim:{status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:target.event_id,
+  worker_run_id:target.worker_run_id,shift_id:target.shift_id,execution_authorized:false,original_job_completed:false,
+  production_changed:false,source_check_scope:target},
+  delivery:{kind:'RESUME',release_sha:releaseSha,event_id:target.event_id,owner_id:target.owner_id,shift_id:target.shift_id},
+  release:{status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:target.worker_run_id,
+   shift_id:target.shift_id,release_sha:releaseSha,original_job_completed:false,production_changed:false},
+  workerRunId:target.worker_run_id,workerLeaseId:target.worker_lease_id,
+  env:{VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',VERCEL_GIT_COMMIT_SHA:releaseSha},
+  now:()=>tick};
+ for(const mode of ['stable','changed','moving','wrong_lease','same_reviewer','replay','stale_observation','expired']){
+  let reads=0;
+  const scope={...target,...(mode==='same_reviewer'?{historical_review_worker_run_id:target.worker_run_id}:{}),
+   ...(mode==='replay'?{replay_authorized:true}:{}),...(mode==='expired'?{lease_expires_at:new Date(tick-1).toISOString()}:{})};
+  const out=await Universe.observeClaimedHistoricalReviewCurrentSource({...input,
+   claim:{...input.claim,source_check_scope:scope},workerLeaseId:mode==='wrong_lease'?id('8'):target.worker_lease_id,
+   readSource:async(ref,opts)=>{
+    reads++;
+    assert.equal(ref,target.source_ref);
+    assert.equal(opts.requireFrozenPrHead,true);
+    return {source_ref:ref,source_head_sha:mode==='changed'||(mode==='moving'&&reads===2)?'c'.repeat(40):currentHead,
+     provider_proof_sha256:seal('1'),checked_at:new Date(tick-(mode==='stale_observation'?300000:0)).toISOString()};
+   }});
+  if(mode==='stable'||mode==='changed'){
+   assert.equal(out.status,mode==='stable'?'SIGNED_CURRENT_SOURCE_MATCHED_RECEIPT_REQUIRED':'SIGNED_CURRENT_SOURCE_CHANGED_RECEIPT_REQUIRED');
+   assert.equal(out.continuity_revision,2);
+   assert.equal(out.historical_review_receipt_sha256,target.historical_review_receipt_sha256);
+   assert.equal(out.independent_source_observation_completed,true);
+  }else assert.equal(out.independent_source_observation_completed,false,mode);
+  assert.equal(reads,['stable','changed','moving','stale_observation'].includes(mode)?2:0,mode);
+  assert.equal(out.investigation_authorized,false);
+  assert.equal(out.replay_authorized,false);
+  assert.equal(out.canonical_source_receipt_recorded,false);
+  assert.equal(out.current_execution_target_qualified,false);
+ }
 });

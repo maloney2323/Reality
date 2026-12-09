@@ -85,6 +85,72 @@ export async function reobservePinnedBuilderTriageEvidence({
  }catch{return rejected();}
 }
 
+// Reuse the independent reviewer's provider reader for a distinct signed
+// current-source check. This emits evidence for the canonical receipt writer;
+// neither a stable read nor source drift consumes the historical review.
+export async function observeClaimedHistoricalReviewCurrentSource({
+ claim,delivery,release,workerRunId,workerLeaseId,env=process.env,
+ readSource=readFreshEmployeeInquirySource,fetchImpl=fetch,now=Date.now
+}={}){
+ const held=(status,extra={})=>safe(status,{...extra,read_only:true,
+  independent_source_observation_completed:false,canonical_source_receipt_recorded:false,
+  current_execution_target_qualified:false,investigation_authorized:false,execution_authorized:false,
+  replay_authorized:false,installation_authorized:false});
+ const target=claim?.source_check_scope;
+ if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.execution_authorized!==false||
+  claim.original_job_completed!==false||claim.production_changed!==false||!target||
+  delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  !/^[a-f0-9]{40}$/.test(delivery.release_sha||'')||
+  ![target.event_id,target.owner_id,target.shift_id,target.continuity_root_id,target.historical_review_worker_run_id,
+   workerRunId,workerLeaseId].every(id=>UUID.test(id||''))||
+  target.historical_review_worker_run_id===workerRunId||
+  !/^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/pull\/[1-9][0-9]*$/i.test(target.source_ref||'')||
+  !/^work:[a-f0-9]{32}$/.test(target.original_work_id||'')||
+  !SHA.test(target.historical_review_receipt_sha256||'')||!SHA.test(target.qualifier_receipt_sha256||'')||
+  !SHA.test(target.continuity_head_sha256||'')||!Number.isSafeInteger(target.continuity_revision)||target.continuity_revision<1||
+  !/^[a-f0-9]{40}$/.test(target.target_current_source_head_sha||'')||
+  target.event_id!==delivery.event_id||target.event_id!==claim.event_id||
+  target.owner_id!==delivery.owner_id||target.shift_id!==delivery.shift_id||claim.shift_id!==target.shift_id||
+  target.worker_run_id!==workerRunId||claim.worker_run_id!==workerRunId||target.worker_lease_id!==workerLeaseId||
+  target.source_check_only!==true||target.investigation_authorized!==false||target.execution_authorized!==false||
+  target.replay_authorized!==false||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==workerRunId||
+  release.shift_id!==target.shift_id||release.release_sha!==delivery.release_sha||
+  release.original_job_completed!==false||release.production_changed!==false||
+  typeof readSource!=='function'||typeof fetchImpl!=='function'||typeof now!=='function')
+  return held('SIGNED_CURRENT_SOURCE_CHECK_SCOPE_UNVERIFIED');
+ const start=now();
+ const leaseEnd=Date.parse(target.lease_expires_at||'');
+ if(!Number.isFinite(start)||!Number.isFinite(leaseEnd)||leaseEnd<=start)
+  return held('SIGNED_CURRENT_SOURCE_CHECK_LEASE_EXPIRED');
+ let first,second;
+ try{
+  const options={fetchImpl,token:String(env.REALITY_GITHUB_TOKEN||'').trim(),requireFrozenPrHead:true};
+  first=await readSource(target.source_ref,options);
+  second=await readSource(target.source_ref,options);
+ }catch{return held('SIGNED_CURRENT_SOURCE_PROVIDER_UNAVAILABLE',{wake_event_id:target.event_id});}
+ const end=now(),firstAt=Date.parse(first?.checked_at||''),secondAt=Date.parse(second?.checked_at||'');
+ if(!Number.isFinite(end)||end>=leaseEnd)
+  return held('SIGNED_CURRENT_SOURCE_CHECK_LEASE_EXPIRED',{wake_event_id:target.event_id});
+ if(first?.source_ref!==target.source_ref||second?.source_ref!==target.source_ref||
+  !SHA.test(first?.provider_proof_sha256||'')||first.provider_proof_sha256!==second.provider_proof_sha256||
+  !/^[a-f0-9]{40}$/.test(first.source_head_sha||'')||first.source_head_sha!==second.source_head_sha||
+  ![firstAt,secondAt].every(Number.isFinite)||firstAt<start-1000||secondAt<firstAt||secondAt>end+1000)
+  return held('SIGNED_CURRENT_SOURCE_EPOCH_UNSTABLE',{wake_event_id:target.event_id});
+ const matched=second.source_head_sha===target.target_current_source_head_sha;
+ const observed={owner_id:target.owner_id,shift_id:target.shift_id,original_work_id:target.original_work_id,
+  source_ref:target.source_ref,continuity_root_id:target.continuity_root_id,
+  continuity_head_sha256:target.continuity_head_sha256,continuity_revision:target.continuity_revision,
+  historical_review_receipt_sha256:target.historical_review_receipt_sha256,qualifier_receipt_sha256:target.qualifier_receipt_sha256,
+  wake_event_id:target.event_id,worker_run_id:workerRunId,release_sha:delivery.release_sha,
+  expected_source_head_sha:target.target_current_source_head_sha,observed_source_head_sha:second.source_head_sha,
+  provider_proof_sha256:second.provider_proof_sha256,first_checked_at:first.checked_at,second_checked_at:second.checked_at};
+ return safe(matched?'SIGNED_CURRENT_SOURCE_MATCHED_RECEIPT_REQUIRED':'SIGNED_CURRENT_SOURCE_CHANGED_RECEIPT_REQUIRED',{
+  ...observed,read_only:true,independent_source_observation_completed:true,canonical_source_receipt_recorded:false,
+  current_execution_target_qualified:false,investigation_authorized:false,execution_authorized:false,replay_authorized:false});
+}
+
 export async function advanceOneShiftContinuityIndependentReview({
  db,env=process.env,shiftId,workerRunId,reviewEventId=null,call=shiftRpc,
  readSource=readFreshEmployeeInquirySource,fetchImpl=fetch,
