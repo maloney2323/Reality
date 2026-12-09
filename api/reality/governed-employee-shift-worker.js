@@ -913,7 +913,7 @@ export default async function handler(req,res){
   const selectedEventHandler=registeredEventHandlers.get(selectedEventCapability);
   const supervision=selectedEventHandler&&!claimedParentStage?await Universe.readExactSignedShiftSupervision({
    db,graph:exactReviewGraph,signedScope:finalLoopCategorizedReviewTrigger.canonical_claim_handoff,
-   readCurrentContinuity:requireFreshFinalLoopContinuity}):null;
+   includeIntegratedIntake:true,readCurrentContinuity:requireFreshFinalLoopContinuity}):null;
   if(supervision?.direction==='DO_NOT_REEXECUTE'&&supervision.independently_verified_final_receipt_ref)
    return res.status(202).json({status:'EXACT_SIGNED_ORIGINAL_ALREADY_SETTLED_NO_REPLAY',
     exact_shift_supervision:supervision,work_completed:false,installation_authorized:false,production_changed:false});

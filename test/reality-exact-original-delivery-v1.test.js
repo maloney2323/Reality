@@ -124,3 +124,33 @@ test('signed settlement cannot acknowledge completion until the same receipt is 
  assert.equal(read.operational_trigger_signal.execution_authorized,false);
  assert.equal(read.operational_trigger_signal.replay_authorized,false);
 });
+
+test('the signed worker original route does not accept model-selected, foreign, or stale delivery as a fallback',async()=>{
+ const f=fixture('INSTALL');
+ const runId=id(2),leaseId=id(3);
+ let seen=0;
+ const fetchImpl=async(url,opts)=>{
+  seen++;
+  assert.match(url,/general-original-installer-v1$/);
+  assert.deepEqual(parseExactGeneralOriginalDeliveryBody(opts.body,'execute_exact_signed_owner_approved_original_install'),exactArgs);
+  return {ok:true,json:async()=>({status:'GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT',
+   original_work_id:work,installed_commit_sha:commit,source_installed:true,original_job_completed:false,production_changed:false})};
+ };
+ const run=(delta={})=>Universe.runClaimedOriginalDeliveryWake({...f,runId,leaseId,fetchImpl,...delta});
+ for(const delta of [
+  {claim:{...f.claim,exact_original_delivery_scope:undefined,model_selected_work_id:work}},
+  {claim:{...f.claim,exact_original_delivery_scope:{...f.scope,source_ref:'https://github.com/maloney2323/Reality/issues/2002',event_id:id(8)}}},
+  {runId:id(8)},{leaseId:id(8)},{delivery:{...f.delivery,shift_id:id(8)}},
+  {guard:{...f.guard,continuity_head_sha256:'sha256:'+'e'.repeat(64)}},
+  {env:{...f.env,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'}}
+ ]){
+  const denied=await run(delta);
+  assert.equal(denied.original_job_completed,false);
+  assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(denied),false);
+ }
+ assert.equal(seen,0);
+ const result=await run();
+ assert.equal(seen,1);
+ assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(result),true);
+ assert.equal(result.original_job_completed,false);
+});

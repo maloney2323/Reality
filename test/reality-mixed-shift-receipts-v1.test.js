@@ -184,4 +184,33 @@ test('exact signed shift supervision read is scoped and never selects or replays
  assert.equal(mixedIdentity.status,'EXACT_SIGNED_SHIFT_SUPERVISION_UNAVAILABLE');assert.equal(calls.length,3);
  const stale=await run({readCurrentContinuity:async()=>({shared_continuity_guard:{...guard,revision:23}})});
  assert.equal(stale.status,'EXACT_SIGNED_SHIFT_SUPERVISION_UNAVAILABLE');assert.equal(stale.direction,undefined);
+ const weekly={status:'EXISTING_WEEKLY_SOURCE_SNAPSHOT_RECONCILED_READ_ONLY',
+  owner_scope_verified:true,shift_id:shiftId,plan_fingerprint:g.plan_fingerprint,
+  source_sha256:'b'.repeat(64),week_start:'2026-11-16',open_issue_count:0,open_issues:[],
+  snapshot_is_original_job_qualification:false,snapshot_is_new_execution_authority:false,
+  execution_authorized_by_read:false,installation_authorized:false,production_changed:false};
+ const capabilityFeed={status:'OWNER_GAP_INTAKE_RECONCILED',ok:true,owner_id:g.owner_id,
+  read_only:true,work_started:false,production_changed:false,counts:{current_candidates:0,verified_current_gaps:0},items:[]};
+ const recorded=[];
+ const withIntake=(overrides={})=>run({includeIntegratedIntake:true,call:async(_db,name,args)=>{
+  recorded.push([name,args]);assert.equal(args.p_owner_id,g.owner_id);
+  if(name==='reality_read_owner_shift_weekly_backlog_v1'){
+   assert.equal(args.p_shift_id,shiftId);return overrides.weekly??weekly;
+  }
+  if(name==='reality_read_owner_capability_gap_feed_v1')return capabilityFeed;
+  assert.ok(name in replies);return replies[name];
+ },...overrides.invocation});
+ const complete=await withIntake();
+ assert.equal(complete.original_work_id,work57);
+ assert.equal(complete.direction,'DO_NOT_REEXECUTE');
+ assert.equal(complete.integrated_intake?.shift_id,shiftId);
+ assert.equal(complete.integrated_intake?.next_worker_pulse_code,'AUTO_INTAKE_2_SETTLED_2_UNQUALIFIED_0_WEEKLY_0_UPGRADES');
+ assert.equal(complete.integrated_intake?.installation_authorized,false);
+ assert.equal(complete.integrated_intake?.original_jobs_started,false);
+ assert.equal(recorded.length,5);
+ const foreign=await withIntake({weekly:{...weekly,shift_id:root}});
+ assert.equal(foreign.integrated_intake,undefined);assert.equal(foreign.direction,'DO_NOT_REEXECUTE');
+ const shifted=await withIntake({invocation:{readCurrentContinuity:async()=>({shared_continuity_guard:{...guard,revision:23}})}});
+ assert.equal(shifted.status,'EXACT_SIGNED_SHIFT_SUPERVISION_UNAVAILABLE');
+ assert.equal(shifted.integrated_intake,undefined);
 });

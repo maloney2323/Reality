@@ -198,13 +198,15 @@ test('source mismatch, lost goal, invalid provider proof cannot consume a job cl
  await assert.rejects(configured({job:bad}).factory.loadTrustedAuthorizedOriginal(args),
   /CURRENT_CONTINUITY_ORIGINAL_PRECLAIM_MISMATCH/);
 });
-test('server code wires the trusted original adapter, never a fake model-selected job',()=>{
+// Rehearse the current exact signed delivery route in the same frozen test
+// command. The legacy SQL proof and trusted driver tests remain below.
+import './reality-exact-original-delivery-v1.test.js';
+test('canonical worker invokes the exact trusted original route, never a model-selected job',()=>{
  const api=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
   import.meta.url),'utf8');
- assert.match(api,/createRileyServiceOriginalRuntime/);
- assert.match(api,/createRileyTrustedOriginalDriver/);
- assert.match(api,/loadTrustedAuthorizedOriginal:originalAdapters\.loadTrustedAuthorizedOriginal/);
- assert.match(api,/processGovernedEmployeeShiftTick\(db,\{[\s\S]*executeQualifiedOriginals/);
+ assert.match(api,/Universe\.runClaimedOriginalDeliveryWake\(exact\)/);
+ assert.match(api,/claim:canonicalWakeClaim,delivery:governedWakeScope/);
+ assert.match(api,/leaseId:governedWakeClaimId/);
  assert.match(api,/REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN/);
  assert.doesNotMatch(api,/owner_approve_qualified_preview|install_capability/i);
  const sql=readFileSync(new URL(

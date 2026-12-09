@@ -1,3 +1,4 @@
+import {projectRealityExistingShiftIntegratedIntake} from './reality-existing-shift-integrated-intake-v1.js';
 import {assertShiftReadback,shiftRpc} from './reality-governed-shift-boundary-v1.js';
 import {reconcileRealityMixedShiftReceipts} from './reality-mixed-shift-receipts-v1.js';
 import {isCanonicalFinalLoopSourceRef,isCanonicalConnectorSourceRef} from './reality-final-loop-canonical-handoff-v1.js';
@@ -168,7 +169,7 @@ export function projectRealityAutomaticShiftSupervisor(graph,mixedReceipts){
 // Same #185 supervisor, scoped to the original chosen by the existing
 // signed route. This projection never chooses a different job or claims it.
 export async function readExactSignedShiftSupervision({
- db, graph, signedScope, readCurrentContinuity, call=shiftRpc, fetchImpl=fetch
+ db, graph, signedScope, readCurrentContinuity, includeIntegratedIntake=false, call=shiftRpc, fetchImpl=fetch
 }={}){
  const result=(status,more={})=>Object.freeze({status,...more,read_only:true,
   new_job_created:false,claim_consumed:false,execution_authorized:false,
@@ -201,6 +202,19 @@ export async function readExactSignedShiftSupervision({
   if(eligible.length!==1)return held();
   const mixed=reconcileRealityMixedShiftReceipts(eligible[0],{prReadback:prRead,repairReadback:repairRead,unifiedGraph:graph});
   const projected=projectRealityAutomaticShiftSupervisor(graph,mixed);
+  let integrated=null;
+  if(includeIntegratedIntake===true){
+   try{
+    const [weekly,capabilityFeed]=await Promise.all([
+     call(db,'reality_read_owner_shift_weekly_backlog_v1',{...args,p_shift_id:scope.shift_id},options),
+     call(db,'reality_read_owner_capability_gap_feed_v1',args,options)]);
+    const same=projectRealityExistingShiftIntegratedIntake({graph,supervisor:projected,weekly,capabilityFeed});
+    // Inventory is an observation, not a dispatch or a worker outcome pulse.
+    integrated=Object.freeze({status:same.status,shift_id:scope.shift_id,
+     next_worker_pulse_code:same.next_worker_pulse_code,read_only:true,
+     original_jobs_created:false,original_jobs_started:false,installation_authorized:false});
+   }catch{ /* Missing optional inventory does not change exact original supervision. */ }
+  }
   const current=(await readCurrentContinuity()).shared_continuity_guard;
   if(current?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
    current.owner_id!==scope.owner_id||current.shift_id!==scope.shift_id||
@@ -212,7 +226,8 @@ export async function readExactSignedShiftSupervision({
   return result('EXACT_SIGNED_SHIFT_SUPERVISION_READ_ONLY',{
    original_work_id:exact.original_work_id,source_ref:exact.source_ref,
    direction:exact.next_action,source_status:exact.status,
-   independently_verified_final_receipt_ref:exact.independently_verified_final_receipt_ref
+   independently_verified_final_receipt_ref:exact.independently_verified_final_receipt_ref,
+   ...(integrated?{integrated_intake:integrated}:{})
   });
  }catch{return held();}
 }

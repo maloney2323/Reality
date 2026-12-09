@@ -1,3 +1,4 @@
+import './reality-mixed-shift-receipts-v1.test.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -112,12 +113,13 @@ test('existing scheduled worker and owner Chat read same private inventory, neve
  const worker=files('api/reality/governed-employee-shift-worker.js');
  const ownerRead=files('api/reality/personal-governed-employee-shift.js');
  const sql=files('supabase/migrations/20261113_existing_shift_weekly_capability_intake_v1.sql');
- for(const code of [worker,ownerRead]){
-  assert.match(code,/projectRealityExistingShiftIntegratedIntake/);
-  assert.match(code,/reality_read_owner_shift_weekly_backlog_v1/);
-  assert.match(code,/reality_read_owner_capability_gap_feed_v1/);
- }
- assert.match(worker,/integratedWorkIntake.next_worker_pulse_code/);
+ // The imported fixture exercises actual Universe read-only inventory.
+ assert.match(ownerRead,/projectRealityExistingShiftIntegratedIntake/);
+ assert.match(ownerRead,/reality_read_owner_shift_weekly_backlog_v1/);
+ assert.match(ownerRead,/reality_read_owner_capability_gap_feed_v1/);
+ assert.match(worker,/Universe\.readExactSignedShiftSupervision\(/);
+ assert.match(worker,/includeIntegratedIntake:true,readCurrentContinuity:requireFreshFinalLoopContinuity/);
+ assert.match(worker,/exact_shift_supervision:supervision/);
  assert.match(worker,/validSecret\(req,process\.env\)/);
  assert.doesNotMatch(worker,/reality_authorize_employee_shift_v1/);
  assert.match(sql,/security invoker/);
