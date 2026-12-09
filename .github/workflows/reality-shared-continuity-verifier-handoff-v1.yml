@@ -477,6 +477,8 @@ jobs:
           set -euo pipefail
           createdb reality_qualified_activation_event_smoke
           node test/reality-governed-benchmark-activation-event-connection-v1.mjs
+          createdb reality_exact_prepared_maintenance_ci_evidence
+          PGDATABASE=reality_exact_prepared_maintenance_ci_evidence psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-prepared-maintenance-ci-evidence-v1.sql
           mkdir -p /tmp/reality-saved-builder-triage-acceptance
           release_sha="$(git rev-parse HEAD)"
           test "$release_sha" = "$EXPECTED_TRIAGE_HEAD"
