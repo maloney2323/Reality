@@ -86,6 +86,13 @@ async function source(token,path,ref){
  if(await blob(bytes)!==v.sha)refuse('SOURCE_GIT_BLOB_HASH_CHANGED');
  return {bytes,text:new TextDecoder().decode(bytes),sha:v.sha};
 }
+// Report lineage from the independently selected ledger row, never the request body.
+function recoveryCiReadbackScope(c){
+ return {attempt_id:c.attempt_id,attempt_number:c.attempt_number,
+  owner_id:c.owner_id,shift_id:c.shift_id,source_commit_sha:c.source_commit_sha,
+  proposed_sha256:c.proposed_sha256,model_response_id:c.model_response_id};
+}
+
 function validClaim(c,recovery=false){
  if(c?.status!==(recovery?'SAME_ORIGINAL_RECOVERY_CANDIDATE_READY_FOR_CI':
    'EXACT_SAME_SHIFT_CORRECTIVE_DRAFT_READY_FOR_CI')||
@@ -227,7 +234,7 @@ async function verifyPinnedFrozenCiAttestation(
  return response(run.conclusion==='success'?
   'CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED':
   'CORRECTIVE_CI_REJECTED_ORIGINAL_REMAINS_OPEN',200,{
-  attempt_id:c.attempt_id,attempt_number:c.attempt_number,
+  ...recoveryCiReadbackScope(c),
   original_work_id:c.original_work_id,candidate_commit_sha:head,
   verification_runner_commit_sha:attestSha,
   independent_run_url:run.html_url,independent_ci_verified:true,
@@ -430,7 +437,7 @@ async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
  if(recovery&&exactRuns.length===0&&!isGatewayFrozen&&matched&&matched.conclusion!=='failure')
   refuse('RECOVERY_GATEWAY_FALLBACK_FAILURE_ONLY');
  if(!matched)return response('CORRECTIVE_CANDIDATE_STAGED_AWAITING_INDEPENDENT_CI',200,{
-   ...(recovery?{attempt_id:c.attempt_id,attempt_number:c.attempt_number}:{}),
+   ...(recovery?recoveryCiReadbackScope(c):{}),
    original_work_id:c.original_work_id,model_response_id:c.model_response_id,
    candidate_branch:branch,candidate_commit_sha:head,
    independent_ci_verified:false});
@@ -450,7 +457,7 @@ async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
    Number.isSafeInteger(j.id)&&Array.isArray(j.steps));
  if(isGatewayFrozen&&relevant.length===0)
   return response('CORRECTIVE_CANDIDATE_STAGED_AWAITING_EXACT_FROZEN_CI',200,{
-   ...(recovery?{attempt_id:c.attempt_id,attempt_number:c.attempt_number}:{}),
+   ...(recovery?recoveryCiReadbackScope(c):{}),
    original_work_id:c.original_work_id,model_response_id:c.model_response_id,
    candidate_branch:branch,candidate_commit_sha:head,
    independent_ci_verified:false});
@@ -528,7 +535,7 @@ async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
  return response(run.conclusion==='success'?
   'CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED':
   'CORRECTIVE_CI_REJECTED_ORIGINAL_REMAINS_OPEN',200,{
-    ...(recovery?{attempt_id:c.attempt_id,attempt_number:c.attempt_number}:{}),
+    ...(recovery?recoveryCiReadbackScope(c):{}),
     original_work_id:c.original_work_id,candidate_commit_sha:head,
     independent_run_url:run.html_url,independent_ci_verified:true,
     original_job_completed:false,installation_authorized:false});

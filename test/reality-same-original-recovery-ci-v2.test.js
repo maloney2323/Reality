@@ -45,7 +45,7 @@ test('version 2 uses the EXISTING authenticated corrective CI broker, no new wor
 test('frozen exact failed CI is evidence, never installation authority',async()=>{
  const h=harness({...base,
   status:'CORRECTIVE_CI_REJECTED_ORIGINAL_REMAINS_OPEN',
-  original_work_id:WORK,attempt_id:ATTEMPT,attempt_number:2,
+  ...expectedScope,
   independent_ci_verified:true,
   independent_run_url:'https://github.com/maloney2323/Reality/actions/runs/43597941179'});
  const r=await continueRileyCorrectiveModelIntoIndependentCI({
@@ -60,7 +60,7 @@ test('frozen exact failed CI is evidence, never installation authority',async()=
 test('a forged independent run URL cannot be treated as verified CI',async()=>{
  const h=harness({...base,
   status:'CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED',
-  original_work_id:WORK,attempt_id:ATTEMPT,attempt_number:2,
+  ...expectedScope,
   independent_ci_verified:true,
   independent_run_url:'https://untrusted.example/actions/runs/42'});
  const r=await continueRileyCorrectiveModelIntoIndependentCI({
@@ -114,7 +114,7 @@ test('service-only CI receipt is bound to same original and its staged SHA, not 
 test('v2 cannot accept provider-claimed installation or silently change protocol version',async()=>{
  const forged=harness({...base,
   status:'CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED',
-  original_work_id:WORK,attempt_id:ATTEMPT,attempt_number:2,
+  ...expectedScope,
   independent_ci_verified:true,
   independent_run_url:'https://github.com/maloney2323/Reality/actions/runs/43597941179',
   installation_authorized:true});
@@ -135,9 +135,38 @@ test('v2 refuses unscoped dispatch and refuses CI with a different attempt even 
  assert.equal(missing.status,'ISOLATED_CORRECTIVE_CI_EXACT_RECOVERY_SCOPE_REQUIRED');
  assert.equal(deselected.calls.length,0);
  const swapped=harness({...base,status:'CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED',
-  original_work_id:WORK,attempt_id:ATTEMPT,attempt_number:3,independent_ci_verified:true,
+  ...expectedScope,attempt_number:3,independent_ci_verified:true,
   independent_run_url:'https://github.com/maloney2323/Reality/actions/runs/123'});
  const result=await continueRileyCorrectiveModelIntoIndependentCI({db,env,fetchImpl:swapped.fetchImpl,version:2,expectedScope});
  assert.equal(result.status,'ISOLATED_CORRECTIVE_CI_SELECTED_SCOPE_READBACK_MISMATCH');
  assert.notEqual(result.independent_ci_verified,true);
+});
+
+test('v2 requires source, patch and owner lineage even when the attempt is correct',async()=>{
+ const verdict={...base,...expectedScope,status:'CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED',
+  independent_ci_verified:true,
+  independent_run_url:'https://github.com/maloney2323/Reality/actions/runs/123'};
+ for(const [key,value] of Object.entries({
+  source_commit_sha:'f'.repeat(40),proposed_sha256:'sha256:'+'a'.repeat(64),
+  shift_id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',owner_id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  model_response_id:undefined
+ })){
+  const h=harness({...verdict,[key]:value});
+  const r=await continueRileyCorrectiveModelIntoIndependentCI({db,env,fetchImpl:h.fetchImpl,version:2,expectedScope});
+  assert.equal(r.status,'ISOLATED_CORRECTIVE_CI_SELECTED_SCOPE_READBACK_MISMATCH',key);
+  assert.notEqual(r.independent_ci_verified,true);
+ }
+ assert.match(broker,/source_commit_sha:c\.source_commit_sha/);
+});
+test('v2 pending receipts are bound to the source and no-candidate cannot contain verified CI',async()=>{
+ const pending=harness({...base,...expectedScope,status:'CORRECTIVE_CANDIDATE_STAGED_AWAITING_EXACT_FROZEN_CI',
+  independent_ci_verified:false});
+ const r=await continueRileyCorrectiveModelIntoIndependentCI({db,env,fetchImpl:pending.fetchImpl,version:2,expectedScope});
+ assert.equal(r.status,'CORRECTIVE_CANDIDATE_STAGED_AWAITING_EXACT_FROZEN_CI');
+ assert.equal(r.source_commit_sha,expectedScope.source_commit_sha);
+ const mixed=harness({...base,status:'NO_UNTESTED_SAME_ORIGINAL_RECOVERY_CANDIDATE',
+  independent_ci_verified:true,original_work_id:WORK,
+  independent_run_url:'https://github.com/maloney2323/Reality/actions/runs/123'});
+ const rejected=await continueRileyCorrectiveModelIntoIndependentCI({db,env,fetchImpl:mixed.fetchImpl,version:2,expectedScope});
+ assert.equal(rejected.status,'ISOLATED_CORRECTIVE_CI_INDEPENDENT_PROOF_INVALID');
 });

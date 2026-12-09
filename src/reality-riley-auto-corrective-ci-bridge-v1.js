@@ -56,10 +56,13 @@ export async function continueRileyCorrectiveModelIntoIndependentCI({
     typeof r.status!=='string'||!validStatus.test(r.status))
   return safe('ISOLATED_CORRECTIVE_CI_PROVIDER_READBACK_UNVERIFIED');
  if(!res.ok)return safe(r.status);
- if(expectedScope!==null&&(!r.status.startsWith('NO_')&&
-    r.original_work_id!==expectedScope.original_work_id||
-    version===2&&!r.status.startsWith('NO_')&&
-     (r.attempt_id!==expectedScope.attempt_id||r.attempt_number!==expectedScope.attempt_number)))
+ // A no-candidate result may be unscoped, but cannot carry positive proof.
+ if(version===2&&r.status.startsWith('NO_')&&r.independent_ci_verified===true)
+  return safe('ISOLATED_CORRECTIVE_CI_INDEPENDENT_PROOF_INVALID');
+ if(expectedScope!==null&&!r.status.startsWith('NO_')&&
+    (r.original_work_id!==expectedScope.original_work_id||
+     version===2&&['attempt_id','attempt_number','owner_id','shift_id',
+      'source_commit_sha','proposed_sha256','model_response_id'].some(k=>r[k]!==expectedScope[k])))
   return safe('ISOLATED_CORRECTIVE_CI_SELECTED_SCOPE_READBACK_MISMATCH');
  if(version===2&&r.attempt_id!=null&&
    (!/^[a-f0-9-]{36}$/.test(r.attempt_id)||
