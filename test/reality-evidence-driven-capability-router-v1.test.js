@@ -505,3 +505,42 @@ test('only the exact signed pinned review receipt closes its read-only wake',()=
  assert.equal(hasVerifiedEvidenceCapabilityOutcome(capability,result),false);
  assert.equal(hasVerifiedEvidenceCapabilityOutcome(capability,'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN'),true);
 });
+
+test('exact child review qualifies and executes through Universe without granting a new effect',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const action='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
+ const source='https://github.com/example/repository/pull/17',work='work:'+'a'.repeat(32),sha='b'.repeat(40);
+ const routeEnv={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ENABLED:'true',REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:action};
+ const h={schema:'reality-canonical-approved-review-scope-v1',owner_id:owner,shift_id:shift,
+  parent_original_work_id:work,source_ref:source,continuity_root_id:UUID,continuity_head_sha256:HASH,
+  revision:3,effect_type:'READ_ONLY_INTERNAL_PR_REVIEW',canonical_claim_required:true,read_only:true,
+  execution_authorized:false,original_job_completed:false,production_changed:false};
+ const trigger={status:'FINAL_LOOP_GOVERNED_TRIGGER_EXACT_REVIEW_CLAIM_ROUTE_READY',next_action:action,
+  owner_id:owner,shift_id:shift,event_id:UUID,original_work_id:work,source_ref:source,
+  continuity_root_id:UUID,continuity_head_sha256:HASH,continuity_revision:3,
+  review_claim_route_ready:true,dispatch_permitted:false,execution_authorized_by_trigger:false,canonical_claim_required:true,
+  new_attempt_authorized:false,previous_attempt_budget_preserved:true,original_job_completed:false,
+  production_changed:false,canonical_claim_handoff:h};
+ const route={trigger,wake,graph:{...graph,plan_fingerprint:HASH},env:routeEnv,
+  workerRunId:UUID,registeredActionKeys:[action],delivery:{kind:'RESUME',owner_id:owner,shift_id:shift,event_id:UUID,release_sha:sha,plan_fingerprint:HASH},
+  release:{status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:UUID,shift_id:shift,release_sha:sha}};
+ let calls=0;
+ const receipt={status:'FINAL_LOOP_CHILD_REVIEW_INDEPENDENTLY_VERIFIED_PARENT_OPEN',child_review_independently_verified:true,
+  independent_receipt_sha256:HASH,installation_authorized:false,repair_executed:false,original_job_completed:false,production_changed:false};
+ const run=(r,result=receipt)=>Universe.executeRegisteredCapability({wake:r.wake,graph:r.graph,env:r.env,
+  action:Universe.qualifySignedEvent(r),authorityBasis:'SIGNED_EXISTING_WARRANT',handler:async()=>{calls++;return result}});
+ for(const r of [{...route,registeredActionKeys:[]},{...route,release:{...route.release,release_sha:'e'.repeat(40)}},
+  {...route,trigger:{...trigger,canonical_claim_handoff:{...h,parent_original_work_id:'work:'+'f'.repeat(32)}}}]){
+  assert.equal((await run(r)).status,'REGISTERED_CAPABILITY_SIGNED_AUTHORITY_NOT_VERIFIED');
+ }
+ assert.equal(calls,0);
+ const verified=await run(route);
+ assert.equal(calls,1);assert.equal(verified.router_status,'REGISTERED_CAPABILITY_HANDLER_INVOKED');
+ assert.equal(verified.independent_receipt_sha256,HASH);assert.equal(verified.original_job_completed,false);
+ assert.equal((await run(route,{...receipt,installation_authorized:true})).status,'REGISTERED_CAPABILITY_EXECUTION_RECEIPT_UNVERIFIED');
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ const dispatch=worker.slice(worker.indexOf("const selectedEventHandler="),worker.indexOf("// A verified suspension"));
+ assert.match(dispatch,/if\(!claimedParentStage\)\{[\s\S]*?await Universe\.executeRegisteredCapability\(/);
+ assert.match(dispatch,/EXACT_CLAIMED_CAPABILITY_CONTINUITY_DRIFT_NO_REPLAY[\s\S]*?await Universe\.executeRegisteredCapability/);
+});

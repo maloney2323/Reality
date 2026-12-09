@@ -899,7 +899,8 @@ export default async function handler(req,res){
      await advanceCanonicalFinalLoopChildReview({db,trigger:finalLoopCategorizedReviewTrigger,
       workerRunId:actualWorkerRunId,env:process.env,readCurrentContinuity:requireFreshFinalLoopContinuity,
       runIsolatedAdvisory:transport.runIsolatedAdvisory,fetchImpl:fetch}):
-     {status:transport.status,original_job_completed:false,production_changed:false};
+     {status:transport.status,original_job_completed:false,production_changed:false,
+      installation_authorized:false,repair_executed:false};
    }]
   ]);
   const selectedEventHandler=registeredEventHandlers.get(selectedEventCapability);
@@ -915,12 +916,20 @@ export default async function handler(req,res){
     if(atDispatch.revision!==currentReviewContinuity.revision||
      atDispatch.continuity_head_sha256!==currentReviewContinuity.continuity_head_sha256)
      throw Error('EXACT_CLAIMED_CAPABILITY_CONTINUITY_DRIFT_NO_REPLAY');
-    try{
+    if(!claimedParentStage){
+     // The common read-only receipt contract fits child review. Parent
+     // publication/return still require their distinct native effect proofs.
+     finalLoopChildReview=await Universe.executeRegisteredCapability({
+      wake:wakeReceipt,graph:exactReviewGraph,action:selectedEventCapability,
+      authorityBasis:'SIGNED_EXISTING_WARRANT',handler:selectedEventHandler,env:process.env});
+     if(finalLoopChildReview.router_status!=='REGISTERED_CAPABILITY_HANDLER_INVOKED')
+      throw Error('EXACT_CLAIMED_CAPABILITY_OUTCOME_UNVERIFIED_NO_REPLAY');
+    }else try{
      finalLoopChildReview=await selectedEventHandler();
-   }catch{
-    finalLoopChildReview={status:'FINAL_LOOP_CANONICAL_TRANSPORT_UNVERIFIED_NO_REPLAY',
-     original_job_completed:false,production_changed:false};
-   }
+    }catch{
+     finalLoopChildReview={status:'FINAL_LOOP_CANONICAL_TRANSPORT_UNVERIFIED_NO_REPLAY',
+      original_job_completed:false,production_changed:false};
+    }
    // Capture only the bounded outcome immediately; a later projection must
    // not erase the capability result or turn it into settlement evidence.
    canonicalReviewCheckpoint=boundedRegisteredCapabilityCheckpoint(
