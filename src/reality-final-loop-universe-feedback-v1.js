@@ -227,14 +227,26 @@ export function projectFinalLoopUniverseFeedback({
    ph.receipt?.original_work_id===p.original_work_id&&ph.receipt?.source_ref===p.source_ref&&p.verified_provider_comment_url==null&&
    p.verified_experience!=null&&ph.receipt?.independent_verifier_worker_run_id===p.verified_experience.independent_verifier_worker_run_id&&
    ph.independent_original_outcome_verified===true&&ph.universe_return_verified===true&&ph.execution_authorized===false;
+  const general=Object.hasOwn(p??{},'general_return_event_id');
+  const gen=general?sharedContinuityGuard?.handoffs?.find(h=>h.original_work_id===p.original_work_id&&h.source_ref===p.source_ref)?.exact_general_terminal_receipt:null;
+  const generalVerified=general&&!connector&&settled&&gen?.status==='VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION'&&
+   gen.receipt_kind==='INDEPENDENT_GENERAL_ORIGINAL_FINAL_RECEIPT'&&gen.owner_id===i.owner_id&&gen.shift_id===i.shift_id&&
+   gen.continuity_root_id===i.continuity_root_id&&gen.continuity_head_sha256===i.continuity_head_sha256&&gen.continuity_revision===i.revision&&
+   gen.original_work_id===p.original_work_id&&gen.source_ref===p.source_ref&&
+   HASH.test(p.source_proof_sha256||'')&&gen.source_proof_sha256===p.source_proof_sha256&&
+   HASH.test(p.general_settlement_sha256||'')&&gen.final_receipt_sha256===p.general_settlement_sha256&&
+   gen.final_receipt_id===p.parent_settlement_receipt_id&&gen.universe_return_event_id===p.general_return_event_id&&
+   (gen.verified_experience?.source_outcome_event_id??gen.universe_return_event_id)===p.verified_universe_outcome_event_id&&
+   gen.read_only===true&&gen.execution_authorized===false&&gen.replay_authorized===false&&gen.production_changed===false&&
+   p.verified_provider_comment_url==null;
   if(!matched||!WORK.test(p.original_work_id||'')||
-     !(connector?providerVerified:REF.test(p.source_ref||'')&&HASH.test(p.source_manifest_sha256||''))||seen.has(p.original_work_id)||
+     !(connector?providerVerified:general?generalVerified:REF.test(p.source_ref||'')&&HASH.test(p.source_manifest_sha256||''))||seen.has(p.original_work_id)||
      p.independent_universe_verified!==settled||
      p.original_job_completed!==settled||
      (settled&&![
        UUID.test(p.verified_universe_outcome_event_id||''),
        UUID.test(p.parent_settlement_receipt_id||''),
-       connector?providerVerified:COMMENT.test(p.verified_provider_comment_url||'')
+       connector?providerVerified:general?generalVerified:COMMENT.test(p.verified_provider_comment_url||'')
       ].every(Boolean))||
      (!settled&&(p.status!=='PARENT_DELIVERY_UNFINISHED_PRESENT'||
       p.verified_provider_comment_url!=null||
@@ -260,6 +272,14 @@ export function projectFinalLoopUniverseFeedback({
   }
   if(p.verified_experience!=null){
    const e=p.verified_experience;
+   if(general&&(!gen.verified_experience||!gen.verified_experience_anchor||
+      gen.verified_experience.independent_verifier_worker_run_id!==e.independent_verifier_worker_run_id||
+      gen.verified_experience_anchor.parent_event_id!==e.source_outcome_event_id||
+      p.verified_experience_anchor?.parent_event_id!==e.source_outcome_event_id||
+      gen.verified_experience_anchor.return_event_id!==p.verified_experience_anchor?.return_event_id||
+      gen.verified_experience_anchor.content_sha256!==p.verified_experience_anchor?.content_sha256||
+      gen.verified_experience_anchor.lineage_sha256!==p.verified_experience_anchor?.lineage_sha256))
+    return output('FINAL_LOOP_UNIVERSE_EXACT_GENERAL_LEARNING_SCOPE_CONFLICT');
    if(!settled||sharedContinuityGuard===null||
       e.schema!=='reality-final-loop-verified-experience-v1'||
       e.owner_id!==i.owner_id||e.shift_id!==i.shift_id||

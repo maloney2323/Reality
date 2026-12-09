@@ -51,6 +51,10 @@ CREATE FUNCTION public.reality_read_current_shift_execution_graph_v1() RETURNS j
  AS $$SELECT current_setting('reality.fixture_recovery_graph')::jsonb$$;
 CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid) RETURNS jsonb LANGUAGE sql
  AS $$SELECT current_setting('reality.fixture_recovery_guard')::jsonb$$;
+CREATE FUNCTION public.reality_read_current_final_loop_proof_envelope_v1(uuid) RETURNS jsonb LANGUAGE sql
+ AS $$SELECT current_setting('reality.fixture_recovery_guard')::jsonb||
+ jsonb_build_object('status','FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING',
+  'read_only',true,'independent_owner_scope_verified',true,'execution_authorized',false)$$;
 
 ALTER TABLE reality_internal.riley_unattended_repair_originals_v1 ADD COLUMN installed boolean;
 CREATE TABLE reality_internal.governed_original_independent_final_receipts_v1(receipt_id uuid, original_work_id text, owner_id uuid, shift_id uuid, attempt_id uuid, approval_receipt_id uuid, source_ref text, source_proof_sha256 text, candidate_commit_sha text, candidate_artifact_sha256 text, frozen_candidate_run_id bigint, installed_commit_sha text, installed_source_blob_sha text, independent_original_acceptance_run_id bigint, independent_gateway_run_id bigint, vercel_deployment_status_id bigint, official_vercel_app_check_run_id bigint, official_vercel_app_id bigint, final_evidence_sha256 text, outcome text, human_baseline_hours numeric, actual_human_minutes numeric, actual_automation_cost_usd numeric, net_verified_labor_savings_usd numeric, roi_verification_status text, production_changed boolean, recorded_at timestamp with time zone);
@@ -389,12 +393,111 @@ BEGIN
   'no_third_confirmation',true);
 END $function$;
 
+CREATE OR REPLACE FUNCTION public.reality_record_general_original_installed_source_v1(
+ p_attempt_id uuid,p_installed_commit_sha text,p_source_blob_sha text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
+DECLARE r reality_internal.governed_original_install_reviews_v1%rowtype;
+ j reality_internal.riley_unattended_repair_originals_v1%rowtype;
+ v reality_internal.governed_original_install_approvals_v1%rowtype;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'GENERAL_INSTALL_RECEIPT_SERVICE_ONLY';END IF;
+ IF p_attempt_id IS NULL OR p_installed_commit_sha!~'^[a-f0-9]{40}$' OR
+  p_source_blob_sha!~'^[a-f0-9]{40}$'
+ THEN RAISE EXCEPTION 'GENERAL_INSTALL_EXACT_PROVIDER_SHA_REQUIRED';END IF;
+ SELECT * INTO r FROM reality_internal.governed_original_install_reviews_v1
+ WHERE attempt_id=p_attempt_id FOR UPDATE;
+ SELECT * INTO j FROM reality_internal.riley_unattended_repair_originals_v1
+ WHERE original_work_id=r.original_work_id FOR UPDATE;
+ SELECT * INTO v FROM reality_internal.governed_original_install_approvals_v1
+ WHERE approval_id=r.approval_receipt_id;
+ IF NOT FOUND OR r.original_work_id IS NULL OR v.approval_id IS NULL OR
+   r.approved_at IS NULL OR r.installation_fenced_at IS NULL OR
+   r.install_expected_parent_commit_sha IS NULL OR
+   p_installed_commit_sha=r.install_expected_parent_commit_sha OR
+   p_source_blob_sha<>r.expected_installed_blob_sha OR
+   p_installed_commit_sha=r.candidate_commit_sha OR
+   v.owner_id<>r.owner_id OR v.shift_id<>r.shift_id OR
+   v.original_work_id<>r.original_work_id OR v.attempt_id<>r.attempt_id OR
+   j.original_work_id<>r.original_work_id OR
+   j.owner_id<>r.owner_id OR j.shift_id<>r.shift_id OR
+   j.phase<>'CANDIDATE_VERIFIED_AWAITING_EXACT_APPROVAL' OR
+   j.installed IS DISTINCT FROM false OR
+   j.original_settlement_receipt_ref IS NOT NULL OR
+   j.exact_approval_receipt_ref IS DISTINCT FROM
+     'supabase:governed_original_install_approvals_v1:'||v.approval_id::text
+ THEN RAISE EXCEPTION 'GENERAL_INSTALL_INDEPENDENT_READBACK_OWNER_SCOPE_DRIFT';END IF;
+ IF r.phase='SOURCE_INSTALLED' THEN
+  IF r.installed_commit_sha<>p_installed_commit_sha THEN
+   RAISE EXCEPTION 'GENERAL_INSTALL_PROVIDER_REPLAY_CONFLICT';END IF;
+ ELSE
+  IF r.phase<>'INSTALL_INTENT_FENCED' OR r.installed_commit_sha IS NOT NULL THEN
+   RAISE EXCEPTION 'GENERAL_INSTALL_PROBE_NOT_EXACT_ONCE';END IF;
+  UPDATE reality_internal.governed_original_install_reviews_v1
+   SET phase='SOURCE_INSTALLED',installed_commit_sha=p_installed_commit_sha,
+       updated_at=clock_timestamp()
+   WHERE original_work_id=r.original_work_id AND phase='INSTALL_INTENT_FENCED';
+  IF NOT FOUND THEN RAISE EXCEPTION 'GENERAL_INSTALL_SOURCE_RECEIPT_ATOMIC_RACE';END IF;
+ END IF;
+ RETURN jsonb_build_object('status','GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT',
+  'original_work_id',r.original_work_id,'shift_id',r.shift_id,
+  'attempt_id',r.attempt_id,'installed_commit_sha',p_installed_commit_sha,
+  'source_blob_sha',p_source_blob_sha,
+  'source_installed',true,'installation_authorized',true,
+  'original_job_completed',false,'production_changed',false);
+END $fn$;
+
 CREATE TABLE public.universe_events(event_id uuid PRIMARY KEY,event_kind text,entity_type text,entity_id uuid,
  continuity_root_id uuid,worldline_id uuid,parent_event_id uuid,effective_time timestamptz,assertion_time timestamptz,
  epistemic_status text,payload jsonb,evidence_refs jsonb,provenance jsonb,content_hash text,lineage_hash text);
 GRANT SELECT,INSERT,UPDATE ON public.universe_events TO service_role;
 CREATE FUNCTION public.reality_continuity_canonical_json_v1(value jsonb) RETURNS text LANGUAGE sql IMMUTABLE
  AS $$SELECT value::text$$;
+CREATE OR REPLACE FUNCTION reality_internal.build_verified_settlement_learning_v1(
+ e jsonb, event_id uuid, root_id uuid, worldline_id uuid, prior_lineage text)
+RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path TO '' AS $learning$
+DECLARE refs jsonb; outcome jsonb; delta jsonb; experience_hash text;
+BEGIN
+ IF e->>'schema' IS DISTINCT FROM 'reality-final-loop-verified-experience-v1'
+ OR e->>'verification_status' IS DISTINCT FROM 'VERIFIED'
+ OR e->>'observation' IS DISTINCT FROM 'ORIGINAL_INDEPENDENTLY_SETTLED'
+ OR e->>'policy_mutation_authorized' IS DISTINCT FROM 'false'
+ OR e->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR e->>'capability_improvement_measured' IS DISTINCT FROM 'false'
+ OR e->>'production_changed' IS DISTINCT FROM 'false'
+ OR e->>'original_work_id' !~ '^work:[a-f0-9]{32}$'
+ OR event_id IS NULL OR root_id IS NULL OR worldline_id IS NULL
+ OR COALESCE(prior_lineage,'') !~ '^[a-f0-9]{64}$' THEN
+  RAISE EXCEPTION 'LEARNING_REQUIRES_CANONICAL_VERIFIED_EXPERIENCE';
+ END IF;
+ experience_hash:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   public.reality_continuity_canonical_json_v1(e),'UTF8')),'hex');
+ refs:=pg_catalog.jsonb_build_array(e->>'source_ref','universe-event:'||event_id::text,
+  'universe-event:'||(e->>'source_outcome_event_id'),
+  'independent-settlement:'||(e->>'parent_settlement_receipt_id'),experience_hash,'sha256:'||prior_lineage);
+ outcome:=pg_catalog.jsonb_build_object(
+  'chain_version','0.1.1','kind','VERIFIED_OUTCOME','outcome_id',e->>'source_outcome_event_id',
+  'execution_receipt_hash',NULL,'verification_basis','CANONICAL_INDEPENDENT_SETTLEMENT_EXPERIENCE',
+  'settlement_experience_content_sha256',experience_hash,'settlement_return_event_id',event_id,
+  'target_observation_id',e->>'source_outcome_event_id','independent_verification_id',e->>'parent_settlement_receipt_id',
+  'verification_result','VERIFIED_INDEPENDENT_SETTLEMENT','evidence_references',refs,
+  'prior_state_id','sha256:'||prior_lineage,'prior_state_kind','CANONICAL_CONTINUITY_LEDGER_HEAD_NOT_MODEL_STATE',
+  'world_id',e->>'shift_id','world_id_kind','SIGNED_SHIFT_SCOPE','continuity_root_id',root_id,'worldline_id',worldline_id);
+ outcome:=outcome||pg_catalog.jsonb_build_object('outcome_hash',pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to(public.reality_continuity_canonical_json_v1(outcome),'UTF8')),'hex'));
+ delta:=pg_catalog.jsonb_build_object('chain_version','0.1.1','kind','LEARNING_DELTA',
+  'learning_delta_id','learning-delta:'||event_id::text,'source_outcome_id',outcome->>'outcome_id',
+  'source_outcome_hash',outcome->>'outcome_hash','prior_state_id',outcome->>'prior_state_id',
+  'world_id',outcome->>'world_id','continuity_root_id',root_id,'worldline_id',worldline_id,
+  'changed_claims',pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+    'kind','VERIFIED_ORIGINAL_SETTLEMENT','original_work_id',e->>'original_work_id','source_ref',e->>'source_ref',
+    'source_outcome_event_id',e->>'source_outcome_event_id','disposition','DO_NOT_REPLAY_SETTLED_ORIGINAL')),
+  'capability_effects','[]'::jsonb,'falsification_results','[]'::jsonb,'evidence_references',refs,'prior_learning_hash',NULL);
+ delta:=delta||pg_catalog.jsonb_build_object('learning_delta_hash',pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to(public.reality_continuity_canonical_json_v1(delta),'UTF8')),'hex'));
+ RETURN pg_catalog.jsonb_build_object('verified_outcome',outcome,'learning_delta',delta);
+END $learning$;
+REVOKE ALL ON FUNCTION reality_internal.build_verified_settlement_learning_v1(jsonb,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.build_verified_settlement_learning_v1(jsonb,uuid,uuid,uuid,text) TO service_role;
 \ir ../sql/reality-exact-original-delivery-v1.sql
 DO $grants$ BEGIN
  IF has_function_privilege('authenticated','public.reality_claim_general_original_install_v1(text,uuid,uuid,uuid)','EXECUTE')
@@ -402,9 +505,11 @@ DO $grants$ BEGIN
 END $grants$;
 SET LOCAL ROLE service_role;
 DO $case$
+<<exact_fixture>>
 DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); e uuid:=gen_random_uuid(); run_id uuid:=gen_random_uuid();
  l uuid:=gen_random_uuid(); c uuid:=gen_random_uuid(); root uuid:=gen_random_uuid(); ar uuid:=gen_random_uuid(); ar2 uuid:=gen_random_uuid();
- attempt uuid:=gen_random_uuid(); attempt2 uuid:=gen_random_uuid(); receipt uuid:=gen_random_uuid();
+ attempt uuid:=gen_random_uuid(); attempt2 uuid:=gen_random_uuid(); receipt uuid;
+ install_event uuid; install_run uuid; install_observation jsonb; settle_observation jsonb;
  cfg jsonb; guard jsonb; answer jsonb;
  work text:='work:'||repeat('a',32); other_work text:='work:'||repeat('b',32);
  src text:='https://github.com/maloney2323/Reality/issues/901'; other_src text:='https://github.com/maloney2323/Reality/issues/902';
@@ -412,7 +517,8 @@ DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); e uuid:=gen_random
  action text:='INSTALL_EXACT_OWNER_APPROVED_ORIGINAL'; failed boolean:=false;
 BEGIN
  guard:=jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',o,'shift_id',s,
-  'continuity_root_id',root,'continuity_head_sha256',digest,'revision',2);
+  'continuity_root_id',root,'continuity_head_sha256',digest,'revision',2,
+  'jobs',jsonb_build_array(jsonb_build_object('original_work_id',work,'source_ref',src,'independent_source_proof_verified',true)));
  PERFORM set_config('reality.fixture_recovery_guard',guard::text,true);
  PERFORM set_config('reality.fixture_recovery_graph',jsonb_build_object('status','OWNER_SHIFT_UNIFIED_EXECUTION_GRAPH_VERIFIED',
   'owner_id',o,'shift_id',s,'production_changed',false)::text,true);
@@ -472,21 +578,43 @@ BEGIN
   failed:=true;
  END;
  IF NOT failed THEN RAISE EXCEPTION 'INSTALL_WAKE_AUTHORIZED_SETTLEMENT';END IF;
- -- Model a separate qualified, already settled scope for return testing.
+ -- Drive the real exact installed-source writer. Re-reading this receipt
+ -- cannot reattribute it to a different run or rewrite the observation.
+ install_event:=e;install_run:=run_id;
+ answer:=public.reality_record_general_original_installed_source_v1(attempt,installed_commit,installed_commit,e,run_id,l);
+ SELECT exact_original_effect_observation_v1 INTO install_observation FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=install_event;
+ IF NOT coalesce(install_observation @> jsonb_build_object('stage','INSTALLED_SOURCE','worker_run_id',install_run,
+  'original_work_id',work,'attempt_id',attempt,'approval_receipt_id',ar,'installed_commit_sha',installed_commit),false)
+ THEN RAISE EXCEPTION 'SIGNED_INSTALL_OBSERVATION_MISSING: %',install_observation;END IF;
+ PERFORM public.reality_record_general_original_installed_source_v1(attempt,installed_commit,installed_commit,e,run_id,l);
+ IF (SELECT exact_original_effect_observation_v1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=e)
+  IS DISTINCT FROM install_observation THEN RAISE EXCEPTION 'SIGNED_INSTALL_OBSERVATION_REWRITTEN';END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 a SET status='COMPLETED',finished_at=clock_timestamp() WHERE a.run_id=install_run;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=l;
+ e:=gen_random_uuid();run_id:=gen_random_uuid();l:=gen_random_uuid();c:=gen_random_uuid();
  action:='VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL';
- UPDATE reality_internal.final_loop_resume_events_v1 SET signal_next_action=action WHERE event_id=e;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(c,o,s,release_sha,'CLAIMED_ONCE',
+  clock_timestamp(),now(),action,cfg||'{"exact_original_delivery_stage":"SETTLE"}','fixture','fixture',digest);
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(l,'preview-governed-employee-shift-worker',null,now()+interval '1 minute',now());
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(run_id,'STARTED',null,clock_timestamp());
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(run_id,o,s,c,l,release_sha,ARRAY[action],clock_timestamp());
+ INSERT INTO reality_internal.final_loop_resume_events_v1(event_id,owner_id,shift_id,original_work_id,source_ref,state,signal_next_action,
+  governed_wake_worker_run_id,release_continuation_claim_id,governed_wake_request_id,governed_wake_queued_at,source_receipt_sha256,
+  continuity_head_sha256,continuity_revision,signal_kind,previous_receipt_sha256)
+ VALUES(e,o,s,work,src,'SHADOW_PENDING',action,run_id,c,78,now(),digest,digest,2,'QUALIFIER_PROOF_CHANGED',digest);
  UPDATE reality_internal.final_loop_resume_conditions_v1 SET next_qualified_action=action WHERE original_work_id=work;
- UPDATE reality_internal.governed_worker_release_approvals_v1 SET capability_key=action,
-  runtime_scope=cfg||'{"exact_original_delivery_stage":"SETTLE"}' WHERE claim_id=c;
- UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET registered_capabilities=ARRAY[action] WHERE worker_run_id=run_id;
- UPDATE reality_internal.governed_original_install_reviews_v1 SET phase='ORIGINAL_SETTLED',installed_commit_sha=installed_commit,
-  original_final_receipt_id=receipt WHERE original_work_id=work;
- UPDATE reality_internal.riley_unattended_repair_originals_v1
-  SET original_settlement_receipt_ref='supabase:governed_original_independent_final_receipts_v1:'||receipt::text WHERE original_work_id=work;
- INSERT INTO reality_internal.governed_original_independent_final_receipts_v1
- (receipt_id,original_work_id,owner_id,shift_id,source_ref,source_proof_sha256,attempt_id,approval_receipt_id,
-  installed_commit_sha,final_evidence_sha256,outcome,production_changed)
- VALUES(receipt,work,o,s,src,digest,attempt,ar,installed_commit,digest,'SUCCEEDED',false);
+ answer:=public.reality_record_general_original_independent_settlement_v1(attempt,installed_commit,installed_commit,10001,10002,
+  101,102,103,digest,e,run_id,l);
+ receipt:=(answer->>'final_receipt_id')::uuid;
+ SELECT exact_original_effect_observation_v1 INTO settle_observation FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=e;
+ IF receipt IS NULL OR NOT coalesce(settle_observation @> jsonb_build_object('stage','INDEPENDENT_SETTLEMENT','worker_run_id',run_id,
+   'original_work_id',work,'attempt_id',attempt,'approval_receipt_id',ar,'final_receipt_id',receipt,'final_receipt_sha256',digest),false)
+  OR settle_observation->>'worker_run_id'=install_observation->>'worker_run_id'
+ THEN RAISE EXCEPTION 'INDEPENDENT_SIGNED_SETTLEMENT_OBSERVATION_UNVERIFIED: %',settle_observation;END IF;
+ PERFORM public.reality_record_general_original_independent_settlement_v1(attempt,installed_commit,installed_commit,10001,10002,
+  101,102,103,digest,e,run_id,l);
+ IF (SELECT exact_original_effect_observation_v1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=e)
+  IS DISTINCT FROM settle_observation THEN RAISE EXCEPTION 'SIGNED_SETTLEMENT_OBSERVATION_REWRITTEN';END IF;
  IF public.reality_read_general_original_postinstall_scope_v1(e,run_id,l)->>'final_receipt_id' IS DISTINCT FROM receipt::text
  THEN RAISE EXCEPTION 'SETTLED_ORIGINAL_NOT_RECOGNIZED';END IF;
  answer:=public.reality_read_exact_general_original_final_receipt_v1(e,run_id,l,receipt,digest);
@@ -499,9 +627,17 @@ BEGIN
  VALUES(gen_random_uuid(),'GOAL','fixture',root,root,root,now(),jsonb_build_object('owner_id',o,'shift_id',s),substring(digest from 8));
  answer:=public.reality_reconcile_exact_general_original_universe_return_v1(e,run_id,l,receipt,digest);
  IF NOT coalesce(answer @> '{"status":"EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED","continuity_return_committed":true,"new_effect_executed":false,"new_authority_granted":false}',false)
-  OR (SELECT count(*) FROM public.universe_events WHERE payload->>'final_receipt_id'=receipt::text)<>1
+  OR (SELECT count(*) FROM public.universe_events WHERE payload->>'final_receipt_id'=receipt::text)<>2
   OR NOT EXISTS(SELECT FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=e AND state='SHADOW_OBSERVED')
  THEN RAISE EXCEPTION 'EXACT_GENERAL_RETURN_NOT_ATOMIC: %',answer;END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.universe_events ret JOIN public.universe_events src_event ON src_event.event_id=ret.parent_event_id
+  WHERE ret.event_id=(answer->>'universe_return_event_id')::uuid
+   AND src_event.entity_type='reality_exact_general_original_independent_source_outcome_v1'
+   AND ret.payload#>>'{verified_experience,source_outcome_event_id}'=src_event.event_id::text
+   AND ret.payload#>>'{verified_experience,independent_verifier_worker_run_id}'=run_id::text
+   AND ret.payload->'learning_chain'=reality_internal.build_verified_settlement_learning_v1(
+    ret.payload->'verified_experience',ret.event_id,root,root,src_event.lineage_hash))
+ THEN RAISE EXCEPTION 'GENERAL_SETTLEMENT_AND_LEARNING_ANCHOR_MISSING_OR_UNVERIFIED';END IF;
  failed:=false;
  BEGIN
   PERFORM public.reality_reconcile_exact_general_original_universe_return_v1(e,run_id,l,receipt,digest);
@@ -509,17 +645,18 @@ BEGIN
   IF SQLERRM<>'EXACT_ORIGINAL_DELIVERY_SCOPE_UNVERIFIED' THEN RAISE;END IF;
   failed:=true;
  END;
- IF NOT failed OR (SELECT count(*) FROM public.universe_events WHERE payload->>'final_receipt_id'=receipt::text)<>1
+ IF NOT failed OR (SELECT count(*) FROM public.universe_events WHERE payload->>'final_receipt_id'=receipt::text)<>2
  THEN RAISE EXCEPTION 'EXACT_GENERAL_RETURN_REPLAYED';END IF;
  IF reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,src) IS NOT NULL
  THEN RAISE EXCEPTION 'RETURN_NOT_IN_CURRENT_UNIVERSE_ANCESTRY_WAS_USABLE';END IF;
- SELECT guard||jsonb_build_object('continuity_head_sha256','sha256:'||lineage_hash,'revision',3)
- INTO guard FROM public.universe_events WHERE payload->>'final_receipt_id'=receipt::text;
+ SELECT guard||jsonb_build_object('continuity_head_sha256','sha256:'||lineage_hash,'revision',4)
+ INTO guard FROM public.universe_events WHERE payload->>'final_receipt_id'=receipt::text
+ AND entity_type='reality_final_loop_verified_general_original_return_v1';
  PERFORM set_config('reality.fixture_recovery_guard',guard::text,true);
  answer:=reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,src);
  IF NOT coalesce(answer @> jsonb_build_object(
   'status','VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
-  'final_receipt_id',receipt,'final_receipt_sha256',digest,'continuity_revision',3,
+  'final_receipt_id',receipt,'final_receipt_sha256',digest,'continuity_revision',4,
   'next_action','RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY','execution_authorized',false,'replay_authorized',false),false)
  THEN RAISE EXCEPTION 'CANONICAL_RETURN_NOT_USABLE_FOR_QUALIFICATION: %',answer;END IF;
  IF reality_internal.read_exact_general_original_return_for_qualification_v1(gen_random_uuid(),s,work,src) IS NOT NULL
@@ -528,11 +665,24 @@ BEGIN
  THEN RAISE EXCEPTION 'QUALIFIER_CROSSED_SIGNED_SCOPE';END IF;
  answer:=public.reality_read_signed_original_worker_continuity_return_v1(e,run_id,l,receipt,digest);
  IF NOT coalesce(answer @> jsonb_build_object('worker_event_id',e,'worker_run_id',run_id,'final_receipt_id',receipt,
-  'continuity_revision',3,'read_only',true,'replay_authorized',false),false)
+  'continuity_revision',4,'read_only',true,'replay_authorized',false),false)
   OR public.reality_read_signed_original_worker_continuity_return_v1(e,run_id,gen_random_uuid(),receipt,digest) IS NOT NULL
   OR public.reality_read_signed_original_worker_continuity_return_v1(e,run_id,l,gen_random_uuid(),digest) IS NOT NULL
   OR public.reality_read_signed_original_worker_continuity_return_v1(e,run_id,l,receipt,'sha256:'||repeat('e',64)) IS NOT NULL
  THEN RAISE EXCEPTION 'SIGNED_WORKER_SETTLEMENT_READBACK_BOUNDARY_FAILED: %',answer;END IF;
+ IF answer ? 'verified_experience_anchor' THEN RAISE EXCEPTION 'RUN_NOT_ATTESTED_BUT_LEARNING_PUBLISHED';END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
+  finished_at=greatest(clock_timestamp(),(SELECT max(assertion_time) FROM public.universe_events WHERE entity_id=receipt))
+ WHERE reality_internal.signed_worker_actual_runs_v1.run_id=exact_fixture.run_id;
+ answer:=reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,src);
+ IF answer#>>'{verified_experience,independent_verifier_worker_run_id}' IS DISTINCT FROM run_id::text
+  OR answer#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}' IS NULL
+  OR answer#>>'{verified_experience_anchor,source_outcome_event_id}'=answer#>>'{verified_experience_anchor,return_event_id}'
+ THEN RAISE EXCEPTION 'ANCHORED_GENERAL_LEARNING_NOT_INDEPENDENTLY_READ_BACK: %',answer;END IF;
+ UPDATE public.universe_events SET payload=payload||'{"tampered":true}' WHERE entity_id=receipt
+  AND entity_type='reality_exact_general_original_independent_source_outcome_v1';
+ IF reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,src) ? 'verified_experience_anchor'
+ THEN RAISE EXCEPTION 'TAMPERED_INDEPENDENT_SOURCE_OUTCOME_BECAME_VERIFIED_LEARNING';END IF;
  UPDATE public.universe_events SET evidence_refs='[]'::jsonb WHERE entity_id=receipt;
  IF reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,src) IS NOT NULL
   OR public.reality_read_signed_original_worker_continuity_return_v1(e,run_id,l,receipt,digest) IS NOT NULL

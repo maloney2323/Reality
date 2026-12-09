@@ -292,7 +292,7 @@ DECLARE
  v_broken_links integer;v_worldline_count integer;v_work_event boolean;
  v_work text;v_source text;v_qual_next text;
  v_fenced_count integer;v_observations jsonb;v_observation_count integer;
- v_invocation_observation_hash text;v_return_event uuid;v_return_head text; v_learning_application jsonb; v_terminal_return_application jsonb;
+ v_invocation_observation_hash text;v_return_event uuid;v_return_head text; v_learning_application jsonb; v_terminal_return_application jsonb; v_exact_general_return jsonb;
 BEGIN
  IF current_user NOT IN ('service_role','postgres') THEN RAISE EXCEPTION 'FINAL_LOOP_SHARED_CONTINUITY_SERVICE_ONLY';END IF;
  IF p_shift_id IS NULL THEN RETURN pg_catalog.jsonb_build_object(
@@ -535,8 +535,19 @@ BEGIN
       AND d.owner_publication_receipt_sha256~'^sha256:[a-f0-9]{64}$'
       AND d.cross_scope_receipt_sha256~'^sha256:[a-f0-9]{64}$'
    ) INTO has_universe;
-   -- A properly settled native parent is independently verified original
-   -- work. Never infer original completion from a maintenance diagnostic.
+   -- Exact general repair returns have no provider comment. Verify their
+   -- native final receipt and same-worldline event as a distinct source.
+   v_exact_general_return:=NULL;
+   IF NOT has_universe AND pg_catalog.to_regprocedure(
+     'reality_internal.read_exact_general_original_return_for_qualification_v1(uuid,uuid,text,text)') IS NOT NULL THEN
+    v_exact_general_return:=reality_internal.read_exact_general_original_return_for_qualification_v1(v_owner,p_shift_id,v_work,v_source);
+    has_universe:=coalesce(v_exact_general_return @> pg_catalog.jsonb_build_object(
+     'status','VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
+     'receipt_kind','INDEPENDENT_GENERAL_ORIGINAL_FINAL_RECEIPT','continuity_root_id',v_root,
+     'continuity_head_sha256',v_head,'continuity_revision',v_revision,'replay_authorized',false,'execution_authorized',false),false);
+    IF NOT has_universe THEN v_exact_general_return:=NULL;END IF;
+   END IF;
+   -- Technical CI or raw diagnostic evidence cannot be original settlement.
    has_final:=has_final OR has_universe;
    SELECT EXISTS(
      SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
@@ -661,8 +672,8 @@ BEGIN
    ORDER BY u.assertion_time DESC,u.event_id DESC LIMIT 1;
    terminal_reconciled:=coalesce(has_final AND has_universe AND v_work_event
      AND j->>'independent_source_proof_verified'='true'
-     AND reality_internal.has_reconciled_final_loop_terminal_return_v1(
-       p_shift_id,v_owner,v_work,v_source,v_root,v_scope,v_revision),false);
+     AND (v_exact_general_return IS NOT NULL OR reality_internal.has_reconciled_final_loop_terminal_return_v1(
+       p_shift_id,v_owner,v_work,v_source,v_root,v_scope,v_revision)),false);
    -- Distinguish a stored learning delta from evidence that the next
    -- qualifier actually used that exact prior return on this Continuity.
    v_learning_application:=NULL;
@@ -734,6 +745,7 @@ BEGIN
      'qualifier_receipt_sha256',v_qualifier_receipt,
      'verified_learning_application',v_learning_application,
      'verified_terminal_return_application',v_terminal_return_application,
+     'exact_general_terminal_receipt',v_exact_general_return,
      'terminal_ledger_reconciled',terminal_reconciled,
      'next_qualified_action',v_action,
      'unresolved_proof_gates',v_gates,

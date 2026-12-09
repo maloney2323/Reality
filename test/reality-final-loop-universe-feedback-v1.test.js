@@ -606,6 +606,30 @@ test('durable return anchor produces a stable Learning Chain projection, not a n
  assert.equal(projectGuardedUniverseExperience({ownerId:owner,feedback:persisted,guard:g}).verified_experiences[0].learning_chain_projection.derived_delta_persisted,true);
  assert.equal(read({...a,stored_learning:{...stored,learning_delta:{...persistedDelta,learning_delta_hash:'bad'}}}).verified_experiences[0].learning_delta_persisted,false);
  assert.deepEqual(read(null).verified_experiences[0],read(null).verified_experiences[0]);
+ // The exact original route uses a typed final receipt and a separate
+ // anchored source fact, not a fabricated PR provider-comment receipt.
+ const ga={...a,parent_event_id:universe,stored_learning:stored};
+ const gp={status:'VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
+  receipt_kind:'INDEPENDENT_GENERAL_ORIGINAL_FINAL_RECEIPT',owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),continuity_revision:3,original_work_id:work,source_ref:pr307,source_proof_sha256:hash('5'),
+  final_receipt_id:receipt,final_receipt_sha256:hash('6'),universe_return_event_id:ga.return_event_id,
+  verified_experience:e,verified_experience_anchor:ga,read_only:true,execution_authorized:false,replay_authorized:false,production_changed:false};
+ const gread=(proof=gp,delta={})=>feedback({canonicalView:view,
+  parentOutcomes:outcomes([{...verified,verified_provider_comment_url:null,source_proof_sha256:hash('5'),
+   general_settlement_sha256:hash('6'),general_return_event_id:ga.return_event_id,
+   verified_experience:e,verified_experience_anchor:ga,...delta}]),
+  sharedContinuityGuard:{...g,handoffs:[{...g.handoffs[0],exact_general_terminal_receipt:proof},g.handoffs[1]]}});
+ const general=gread();
+ assert.equal(general.verified_experiences[0].learning_delta_persisted,true);
+ assert.equal(general.verified_experiences[0].next_qualification_application_verified,false);
+ assert.equal(general.verified_experiences[0].capability_improvement_measured,false);
+ assert.equal(general.next_attention.source_ref,pr308);
+ for(const bad of [{final_receipt_sha256:hash('9')},{original_work_id:'work:'+'a'.repeat(32)},{replay_authorized:true}]){
+  assert.equal(gread({...gp,...bad}).status,'FINAL_LOOP_UNIVERSE_OUTCOME_SCOPE_OR_PROOF_CONFLICT');
+ }
+ assert.equal(gread(gp,{verified_experience_anchor:{...ga,content_sha256:hash('9')}}).status,
+  'FINAL_LOOP_UNIVERSE_EXACT_GENERAL_LEARNING_SCOPE_CONFLICT');
+
 });
 
 test('connector signal return requires actual goal contract identity and does not equate settlement with goal alignment',async()=>{

@@ -248,6 +248,19 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
      return safe('FINAL_LOOP_SHARED_CONTINUITY_PROVIDER_SETTLEMENT_REQUIRED');
     // Carry only the exact Spine proof supplied by the already verified
     // shared readback. Missing proof is not evidence of application.
+    const exactGeneral=o.exact_general_terminal_receipt??null;
+    if(exactGeneral!==null&&(exactGeneral.status!=='VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION'||
+     exactGeneral.receipt_kind!=='INDEPENDENT_GENERAL_ORIGINAL_FINAL_RECEIPT'||
+     exactGeneral.owner_id!==p.owner_id||exactGeneral.shift_id!==shiftId||exactGeneral.original_work_id!==j.original_work_id||
+     exactGeneral.source_ref!==j.source_ref||exactGeneral.source_proof_sha256!==j.source_proof_sha256||
+     exactGeneral.continuity_root_id!==p.continuity_root_id||exactGeneral.continuity_head_sha256!==p.continuity_head_sha256||
+     exactGeneral.continuity_revision!==p.revision||!UUID.test(exactGeneral.final_receipt_id||'')||
+     !UUID.test(exactGeneral.universe_return_event_id||'')||!HASH.test(exactGeneral.final_receipt_sha256||'')||
+     exactGeneral.next_action!=='RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY'||
+     exactGeneral.read_only!==true||exactGeneral.execution_authorized!==false||exactGeneral.replay_authorized!==false||
+     exactGeneral.production_changed!==false||o.independent_original_outcome_verified!==true||o.universe_return_verified!==true||
+     o.terminal_ledger_reconciled!==true))
+     return safe('FINAL_LOOP_SHARED_CONTINUITY_EXACT_GENERAL_SETTLEMENT_CONFLICT');
     const learning=o.verified_learning_application??null;
     const terminalReturn=o.verified_terminal_return_application??null;
     const boundReturn=x=>x?.owner_id===p.owner_id&&x.shift_id===shiftId&&
@@ -288,6 +301,7 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
      source_proof_sha256:j.source_proof_sha256,
      original_signal_anchor:o.original_signal_anchor??null,
      ...(provider?{provider_terminal_receipt:provider}:{}),
+     ...(exactGeneral?{exact_general_terminal_receipt:Object.freeze({...exactGeneral})}:{}),
      ...(learning?{verified_learning_application:Object.freeze({...learning})}:{}),
      ...(terminalReturn?{verified_terminal_return_application:Object.freeze({...terminalReturn})}:{}),
      original_claim_admitted:o.original_claim_admitted===true,
