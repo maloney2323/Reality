@@ -2836,7 +2836,25 @@ BEGIN
     AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
     AND c.continuity_head_sha256=a.runtime_scope->>'continuity_head_sha256'
     AND c.continuity_revision::text=a.runtime_scope->>'continuity_revision' AND c.state='SUSPENDED'
-    AND c.subscribed_receipt_sha256=evidence->>'qualifier_receipt_sha256'
+    AND (c.subscribed_receipt_sha256=evidence->>'qualifier_receipt_sha256'
+     OR (evidence->>'evidence_kind'='PINNED_BUILDER_TRIAGE_DIAGNOSTIC'
+      -- The fresh signed release and the exact completed triage were already
+      -- independently rechecked above. The old condition is only an anchor;
+      -- its observed event is not current evidence or proof of execution.
+      AND evidence->>'receipt_rechecked_in_ledger'='true'
+      AND evidence->>'triage_event_id'=a.runtime_scope->>'pinned_builder_triage_event_id'
+      AND evidence->>'investigation_receipt_sha256'=a.runtime_scope->>'pinned_builder_investigation_receipt_sha256'
+      AND evidence->>'continuity_root_id'=a.runtime_scope->>'continuity_root_id'
+      AND c.next_qualified_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+      AND EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 old
+       WHERE old.owner_id=c.owner_id AND old.shift_id=c.shift_id AND old.original_work_id=c.original_work_id
+        AND old.source_ref=c.source_ref AND old.signal_kind=c.condition_kind
+        AND old.signal_next_action=c.next_qualified_action AND old.state='SHADOW_OBSERVED' AND old.observed_at IS NOT NULL
+        AND old.previous_receipt_sha256=c.subscribed_receipt_sha256 AND old.continuity_revision=c.continuity_revision
+        AND old.continuity_head_sha256=c.continuity_head_sha256)
+      AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 active
+       WHERE active.owner_id=c.owner_id AND active.shift_id=c.shift_id AND active.original_work_id=c.original_work_id
+        AND active.signal_kind=c.condition_kind AND active.state='SHADOW_PENDING')))
    FOR UPDATE;
   IF NOT FOUND OR EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1 r
     WHERE r.incident_id=(evidence->>'incident_id')::uuid) THEN RETURN NULL;END IF;

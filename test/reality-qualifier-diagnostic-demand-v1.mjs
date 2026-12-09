@@ -528,3 +528,61 @@ if(retryResult.stdout)process.stdout.write(retryResult.stdout);
 if(retryResult.stderr)process.stderr.write(retryResult.stderr);
 assert.equal(retryResult.status,0,'ephemeral failed diagnostic retry fixture failed');
 assert.match(retryResult.stdout,/FAILED_DIAGNOSTIC_RETRY_FIXTURE_PASSED/);
+
+
+// Run the actual stager's locked selection against old and current digests.
+// The signed-release and pinned-evidence qualifiers remain mandatory before this query.
+const reviewStager=candidate.slice(candidate.indexOf('CREATE OR REPLACE FUNCTION reality_internal.stage_final_loop_independent_investigation_review_v1'));
+const anchor=reviewStager.match(/SELECT c\.\* INTO sub FROM reality_internal\.final_loop_resume_conditions_v1 c[\s\S]+?FOR UPDATE;/)?.[0];
+assert.ok(anchor,'missing locked diagnostic subscription query');
+assert.ok(reviewStager.indexOf('read_qualifier_diagnostic_release_v1(a.claim_id)')<reviewStager.indexOf(anchor));
+assert.ok(reviewStager.indexOf('reality_read_pinned_builder_triage_review_evidence_v1(')<reviewStager.indexOf(anchor));
+const fixtureAnchor=anchor.replaceAll('reality_internal.','pinned_anchor_fixture.');
+const pinnedAnchorFixture=`
+BEGIN;
+CREATE SCHEMA pinned_anchor_fixture;
+CREATE TABLE pinned_anchor_fixture.final_loop_resume_conditions_v1(owner_id uuid,shift_id uuid,original_work_id text,source_ref text,
+ condition_kind text,continuity_head_sha256 text,continuity_revision bigint,state text,subscribed_receipt_sha256 text,next_qualified_action text);
+CREATE TABLE pinned_anchor_fixture.final_loop_resume_events_v1(LIKE pinned_anchor_fixture.final_loop_resume_conditions_v1, signal_kind text,
+ signal_next_action text,previous_receipt_sha256 text,observed_at timestamptz);
+DO $anchor$
+DECLARE a record;sub record;evidence jsonb; t uuid:=gen_random_uuid(); o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid();root uuid:=gen_random_uuid();
+ work text:='work:'||repeat('a',32); old_digest text:='sha256:'||repeat('1',64);fresh text:='sha256:'||repeat('2',64);
+ proof text:='sha256:'||repeat('3',64);head text:='sha256:'||repeat('4',64); source text:='https://github.com/example/repo/pull/7';
+ act text:='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'; ev text:='QUALIFIER_DIAGNOSTIC_DEMAND';
+BEGIN
+ SELECT o AS owner_id, s AS shift_id,jsonb_build_object('original_work_id',work,'source_ref',source,'continuity_head_sha256',head,
+ 'continuity_revision',22,'continuity_root_id',root,'pinned_builder_triage_event_id',t,'pinned_builder_investigation_receipt_sha256',proof) AS runtime_scope INTO a;
+ evidence:=jsonb_build_object('evidence_kind','PINNED_BUILDER_TRIAGE_DIAGNOSTIC','qualifier_receipt_sha256',fresh,
+ 'receipt_rechecked_in_ledger',true,'triage_event_id',t,'investigation_receipt_sha256',proof,'continuity_root_id',root);
+ INSERT INTO pinned_anchor_fixture.final_loop_resume_conditions_v1 VALUES(o,s,work,source,ev,head,22,'SUSPENDED',old_digest,act);
+ INSERT INTO pinned_anchor_fixture.final_loop_resume_events_v1(owner_id,shift_id,original_work_id,source_ref,continuity_head_sha256,
+ continuity_revision,state,signal_kind,signal_next_action,previous_receipt_sha256,observed_at)
+ VALUES(o,s,work,source,head,22,'SHADOW_OBSERVED',ev,act,old_digest,now());
+ ${fixtureAnchor}
+ IF NOT FOUND OR sub.subscribed_receipt_sha256<>old_digest THEN RAISE EXCEPTION 'EXACT_PINNED_REVIEW_ANCHOR_NOT_RETAINED';END IF;
+ UPDATE pinned_anchor_fixture.final_loop_resume_events_v1 SET state='SHADOW_PENDING';
+ ${fixtureAnchor}
+ IF FOUND THEN RAISE EXCEPTION 'UNCONSUMED_DIAGNOSTIC_CAN_ADVANCE';END IF;
+ UPDATE pinned_anchor_fixture.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',original_work_id='work:'||repeat('f',32);
+ ${fixtureAnchor}
+ IF FOUND THEN RAISE EXCEPTION 'DIFFERENT_ORIGINAL_CAN_ADVANCE';END IF;
+ UPDATE pinned_anchor_fixture.final_loop_resume_events_v1 SET original_work_id=work;
+ evidence:=evidence||jsonb_build_object('investigation_receipt_sha256',fresh);
+ ${fixtureAnchor}
+ IF FOUND THEN RAISE EXCEPTION 'WRONG_TRIAGE_RECEIPT_CAN_ADVANCE';END IF;
+ evidence:=evidence||jsonb_build_object('evidence_kind','QUALIFIER_ARCHITECTURE_DIAGNOSTIC','investigation_receipt_sha256',proof);
+ ${fixtureAnchor}
+ IF FOUND THEN RAISE EXCEPTION 'ORDINARY_DIAGNOSTIC_CAN_SKIP_FRESH_DIGEST';END IF;
+ UPDATE pinned_anchor_fixture.final_loop_resume_conditions_v1 SET subscribed_receipt_sha256=fresh;
+ ${fixtureAnchor}
+ IF NOT FOUND THEN RAISE EXCEPTION 'ORDINARY_EXACT_PATH_REGRESSED';END IF;
+END $anchor$;
+ROLLBACK;
+SELECT 'PINNED_REVIEW_CONSUMED_SUBSCRIPTION_ANCHOR_VERIFIED';
+`;
+const pinnedAnchorResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:pinnedAnchorFixture,encoding:'utf8'});
+if(pinnedAnchorResult.stdout)process.stdout.write(pinnedAnchorResult.stdout);
+if(pinnedAnchorResult.stderr)process.stderr.write(pinnedAnchorResult.stderr);
+assert.equal(pinnedAnchorResult.status,0,'pinned review anchor fixture failed');
+assert.match(pinnedAnchorResult.stdout,/PINNED_REVIEW_CONSUMED_SUBSCRIPTION_ANCHOR_VERIFIED/);
