@@ -119,6 +119,14 @@ export async function independentlyReviewOneSignedChatRecoveryTarget({
    fail('EMPTY_REVIEW_SOURCE_UNTRUSTED');
   return safe(scope.status);
  }
+ if(exact&&scope.status==='SIGNED_CHAT_RECOVERY_REVIEW_ESCALATION_REQUIRED'){
+  if(!UUID.test(scope.trigger_id||'')||!WORK.test(scope.original_work_id||'')||
+     !HASH.test(scope.failure_receipt_sha256||'')||scope.installation_authorized!==false||
+     scope.original_job_completed!==false||scope.production_changed!==false)
+   fail('EXPIRED_REVIEW_ESCALATION_UNVERIFIED');
+  return safe(scope.status,{original_work_id:scope.original_work_id,trigger_id:scope.trigger_id,
+   failure_receipt_sha256:scope.failure_receipt_sha256});
+ }
  if(scope?.status!=='SIGNED_CHAT_RECOVERY_INDEPENDENT_TARGET_REVIEW_LEASED'||
     !UUID.test(scope.trigger_id||'')||!UUID.test(scope.owner_id||'')||
     !UUID.test(scope.source_message_id||'')||

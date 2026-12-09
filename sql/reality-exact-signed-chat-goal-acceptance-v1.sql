@@ -400,7 +400,7 @@ CREATE OR REPLACE FUNCTION reality_internal.claim_signed_chat_target_review_scop
 AS $function$
 declare q reality_internal.genuine_capability_queue_v1%rowtype;
  h record; run record; v_review_id uuid;
- expected_roots jsonb; bound jsonb;
+ expected_roots jsonb; bound jsonb; expired jsonb; failure jsonb; retry_count integer; failure_digest text;
 begin
  if current_user<>'service_role' or p_worker_run_id is null then
   raise exception 'CHAT_RECOVERY_INDEPENDENT_SIGNED_REVIEWER_REQUIRED';end if;
@@ -421,7 +421,13 @@ begin
  end if;
  select * into q from reality_internal.genuine_capability_queue_v1
  where source_kind='SIGNED_CHAT_DEVELOPMENT_RECOVERY'
-  and phase='SIGNED_CHAT_RECOVERY_DRAFT_GENERATED'
+  and (phase='SIGNED_CHAT_RECOVERY_DRAFT_GENERATED' OR (bound IS NOT NULL
+   and phase='SIGNED_CHAT_RECOVERY_TARGET_REVIEW_CLAIMED' and quarantine_receipt_sha256 IS NULL
+   and (qualification_receipt->'target_review_lease'->>'expires_at')::timestamptz<run.started_at
+   and qualification_receipt->'target_review_lease'->>'signed_worker_run_id'<>p_worker_run_id::text
+   and qualification_receipt->'target_review_lease'->>'review_id'~'^[a-f0-9-]{36}$'
+   and EXISTS(SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 prior_run
+    WHERE prior_run.run_id::text=qualification_receipt->'target_review_lease'->>'signed_worker_run_id')))
   and (bound is null or (trigger_id=(bound->'approved_scope'->>'attempt_id')::uuid
    and owner_id=(bound->>'owner_id')::uuid and original_work_id=bound->>'original_work_id'
    and source_ref=bound->>'source_ref' and qualified_candidate->>'candidate_sha256'=bound->>'source_receipt_sha256'))
@@ -438,7 +444,7 @@ begin
  order by updated_at,trigger_id limit 1 for update skip locked;
  if q.trigger_id is null then
   return pg_catalog.jsonb_build_object(
-  'status','NO_SIGNED_CHAT_RECOVERY_CANDIDATE_TARGET_REVIEW_READY',
+  'status','NO_SIGNED_CHAT_RECOVERY_CANDIDATE_TARGET_REVIEW_READY','owner_id',bound->'owner_id',
   'installation_authorized',false,'original_job_completed',false,
   'production_changed',false,'new_shift_started',false);end if;
  select w.* into h from reality_internal.chat_work_handoffs_v1 w
@@ -458,17 +464,47 @@ begin
   and w.development->>'production_changed'='false';
  if h.message_id is null then
   raise exception 'CHAT_RECOVERY_TARGET_REVIEW_ORIGINAL_DRIFT';end if;
+ -- A fresh signed wake may take over only the single expired evidence-only
+ -- review it names. This leaves the immutable candidate and its history
+ -- in place, fences the old review id, and never changes provider authority.
+ if q.phase='SIGNED_CHAT_RECOVERY_TARGET_REVIEW_CLAIMED' then
+  expired:=q.qualification_receipt->'target_review_lease';
+  retry_count:=coalesce((q.qualification_receipt->>'target_review_retry_count')::integer,0)+1;
+  failure:=pg_catalog.jsonb_build_object(
+   'schema','reality-independent-chat-recovery-review-expiry-v1','original_work_id',q.original_work_id,
+   'trigger_id',q.trigger_id,'source_sha256',q.source_sha256,'blocker_receipt_sha256',q.blocker_receipt_sha256,
+   'candidate_sha256',q.qualified_candidate->>'candidate_sha256','expired_review_id',expired->'review_id',
+   'expired_worker_run_id',expired->'signed_worker_run_id','reconciliation_run_id',p_worker_run_id,
+   'wake_event_id',p_event,'failure_code','EXPIRED_PROVIDER_REVIEW_WITHOUT_VERDICT','retry_count',retry_count,
+   'next_phase',case when retry_count<2 then 'SIGNED_CHAT_RECOVERY_TARGET_REVIEW_CLAIMED'
+    else 'SIGNED_CHAT_RECOVERY_TARGET_REVIEW_UNVERIFIED' end,
+   'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+  failure_digest:='sha256:'||pg_catalog.encode(extensions.digest(failure::text,'sha256'),'hex');
+  q.qualification_receipt:=q.qualification_receipt||pg_catalog.jsonb_build_object(
+   'target_review_retry_count',retry_count,'target_review_failure_receipt_sha256',failure_digest,
+   'target_review_last_failure',failure,'target_review_failure_history',
+   coalesce(q.qualification_receipt->'target_review_failure_history','[]'::jsonb)||pg_catalog.jsonb_build_array(failure),
+   'target_review_next_action',case when retry_count<2 then 'INDEPENDENT_REVIEW_ON_CURRENT_EXACT_SIGNED_WAKE'
+    else 'STRUCTURED_PROVIDER_OR_SOURCE_ESCALATION_REQUIRED' end);
+  if retry_count>=2 then
+   update reality_internal.genuine_capability_queue_v1 set phase='SIGNED_CHAT_RECOVERY_TARGET_REVIEW_UNVERIFIED',
+    qualification_receipt=q.qualification_receipt,updated_at=clock_timestamp() where trigger_id=q.trigger_id;
+   return pg_catalog.jsonb_build_object('status','SIGNED_CHAT_RECOVERY_REVIEW_ESCALATION_REQUIRED',
+    'trigger_id',q.trigger_id,'owner_id',q.owner_id,'original_work_id',q.original_work_id,'failure_receipt_sha256',failure_digest,
+    'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+  end if;
+ end if;
  v_review_id:=pg_catalog.gen_random_uuid();
  update reality_internal.genuine_capability_queue_v1
  set phase='SIGNED_CHAT_RECOVERY_TARGET_REVIEW_CLAIMED',
-  qualification_receipt=coalesce(qualification_receipt,'{}'::jsonb)||
+  qualification_receipt=coalesce(q.qualification_receipt,'{}'::jsonb)||
    pg_catalog.jsonb_build_object('target_review_lease',pg_catalog.jsonb_build_object(
     'review_id',v_review_id,'signed_worker_run_id',p_worker_run_id,
     'source_claim_id',q.claim_id,'review_started_at',clock_timestamp(),
     'expires_at',clock_timestamp()+interval '3 minutes')),
   updated_at=clock_timestamp()
  where trigger_id=q.trigger_id
- and phase='SIGNED_CHAT_RECOVERY_DRAFT_GENERATED';
+ and phase=q.phase;
  if not found then raise exception 'CHAT_RECOVERY_REVIEW_CONCURRENT_CLAIM_DRIFT';end if;
  return pg_catalog.jsonb_build_object(
   'status','SIGNED_CHAT_RECOVERY_INDEPENDENT_TARGET_REVIEW_LEASED',

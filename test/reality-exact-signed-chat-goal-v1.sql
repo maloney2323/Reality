@@ -47,4 +47,93 @@ BEGIN
  THEN RAISE EXCEPTION 'stale signed head accepted';END IF;
 END $test$;
 RESET ROLE;
+
+-- Two expired reviews share an original/source; only the named attempt may reenter.
+CREATE SCHEMA extensions;
+CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
+GRANT USAGE ON SCHEMA extensions TO service_role;
+CREATE TABLE public.reality_chat_messages(id uuid,role text,user_id uuid,conversation_id uuid,request_id uuid,content text);
+CREATE TABLE reality_internal.chat_work_handoffs_v1(message_id uuid,owner_id uuid,conversation_id uuid,request_id uuid,message_sha256 text,development jsonb);
+ALTER TABLE reality_internal.genuine_capability_queue_v1 ADD COLUMN quarantine_receipt_sha256 text,
+ ADD COLUMN qualified_candidate jsonb,ADD COLUMN recovery_spec jsonb,ADD COLUMN recovery_spec_sha256 text,
+ ADD COLUMN blocker_receipt_sha256 text,ADD COLUMN source_message_id uuid,ADD COLUMN conversation_id uuid,
+ ADD COLUMN source_sha256 text,ADD COLUMN claim_id uuid;
+GRANT SELECT,INSERT ON public.reality_chat_messages,reality_internal.chat_work_handoffs_v1 TO service_role;
+SET ROLE service_role;
+DO $expired$
+DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); rt uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
+ r uuid:=gen_random_uuid(); prev uuid:=gen_random_uuid(); l uuid:=gen_random_uuid(); rel uuid:=gen_random_uuid();
+ first_try uuid:=gen_random_uuid(); target uuid:=gen_random_uuid(); message uuid:=gen_random_uuid(); old_review uuid:=gen_random_uuid();
+ conv uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); original text:='work:'||repeat('4',32);
+ source text:='supabase:reality_chat_messages:'||message; sha text:=repeat('d',40);
+ h text:='sha256:'||repeat('a',64); prior text:='sha256:'||repeat('b',64); gap text:='sha256:'||repeat('c',64);
+ content text:='fixture saved owner goal'; mh text; roots jsonb; spec jsonb; spec_hash text; candidate jsonb; candidate_digest text;
+ key text:='INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET'; out jsonb;
+BEGIN
+ roots:='["api/reality/governed-employee-shift-worker.js","api/reality/generalized-original-install-review.js","api/reality/generalized-owner-install-approval.js"]';
+ spec:=jsonb_build_object('source_relevance_roots',roots);
+ spec_hash:='sha256:'||encode(extensions.digest(spec::text,'sha256'),'hex');
+ mh:=encode(sha256(convert_to(content,'UTF8')),'hex');
+ candidate:=jsonb_build_object('spec_sha256',spec_hash,'blocker_receipt_sha256',gap,'original_work_id',original,
+ 'target_path','src/fixture.js','base_sha',sha,'source_blob_sha',repeat('e',40));
+ candidate_digest:='sha256:'||encode(extensions.digest(candidate::text,'sha256'),'hex');
+ candidate:=candidate||jsonb_build_object('candidate_sha256',candidate_digest);
+ INSERT INTO public.reality_chat_messages VALUES(message,'user',o,conv,req,content);
+ INSERT INTO reality_internal.chat_work_handoffs_v1 VALUES(message,o,conv,req,mh,jsonb_build_object(
+ 'phase','CI_VERIFIED','original_work_id',original,'evidence',jsonb_build_object('goal_gap_receipt_sha256',gap),
+ 'installation_authorized',false,'original_job_completed',false,'production_changed',false));
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(r,'STARTED',now(),NULL),
+ (prev,'FAILED',now()-interval '10 minutes',now()-interval '4 minutes');
+ INSERT INTO reality_internal.genuine_capability_queue_v1(trigger_id,owner_id,source_kind,phase,updated_at,qualification_receipt,
+ source_ref,original_work_id,qualified_candidate,recovery_spec,recovery_spec_sha256,blocker_receipt_sha256,source_message_id,conversation_id,source_sha256,claim_id)
+ SELECT k,o,'SIGNED_CHAT_DEVELOPMENT_RECOVERY','SIGNED_CHAT_RECOVERY_TARGET_REVIEW_CLAIMED',now()-d,
+ jsonb_build_object('target_review_lease',jsonb_build_object('review_id',old_review,'signed_worker_run_id',prev,'expires_at',now()-interval '2 minutes')),
+ source,original,candidate,spec,spec_hash,gap,message,conv,mh,gen_random_uuid()
+ FROM (VALUES(first_try,interval '6 minutes'),(target,interval '5 minutes')) t(k,d);
+ INSERT INTO reality_internal.exact_recovery_guard_fixture VALUES(sh,jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED',
+ 'owner_id',o,'shift_id',sh,'continuity_root_id',rt,'continuity_head_sha256',h,'revision',2,'execution_authorized',false,
+ 'worldline_parent_links_verified',true,'unverified_handoffs',0,'obligations',jsonb_build_array(jsonb_build_object(
+ 'original_work_id',original,'source_ref',source,'continuity_identity_verified',true,'source_proof_verified',true,
+ 'qualifier_digest_verified',true,'independent_original_outcome_verified',false))));
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(rel,o,sh,'CLAIMED_ONCE',sha,'fixture-ref',key,
+ jsonb_build_object('attempt_id',target,'candidate_sha256',candidate_digest,'continuity_root_id',rt,'continuity_head_sha256',h,
+ 'continuity_revision',2,'original_work_id',original,'source_ref',source,'target_deployment_id','fixture')||
+ '{"target_environment":"CANONICAL_BENCHMARK_PREVIEW","chat_goal_qualification_only":true,"production_changed":false,
+ "child_execution_enabled":false,"parent_delivery_enabled":false,"independent_gateway_ci_verified":true,
+ "independent_qualification_branch_verified":true}'::jsonb,now()-interval '1 minute',now(),'fixture','fixture-review-alias');
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(o,sh,r,sha,l,rel,'NORMAL_SIGNED_SHIFT',ARRAY[key],'fixture-ref');
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(l,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '1 hour');
+ INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(ev,o,sh,original,source,h,2,rel,r,1,gen_random_uuid(),
+ key,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING',candidate_digest,prior,
+ 'sha256:'||encode(sha256(convert_to(sh::text||'|'||original||'|'||h||'|2|'||prior||'|'||candidate_digest,'UTF8')),'hex'),NULL);
+ IF public.reality_claim_exact_signed_chat_target_review_v1(ev,r,gen_random_uuid(),sha) IS NOT NULL
+ THEN RAISE EXCEPTION 'WRONG_CHAT_REENTRY_LEASE_ACCEPTED'; END IF;
+ BEGIN
+  UPDATE reality_internal.genuine_capability_queue_v1 SET qualification_receipt=qualification_receipt||'{"target_review_retry_count":1}'
+   WHERE trigger_id=target;
+  out:=public.reality_claim_exact_signed_chat_target_review_v1(ev,r,l,sha);
+  IF out->>'status' IS DISTINCT FROM 'SIGNED_CHAT_RECOVERY_REVIEW_ESCALATION_REQUIRED'
+   OR out->>'installation_authorized' IS DISTINCT FROM 'false'
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.genuine_capability_queue_v1 q WHERE q.trigger_id=target
+     AND q.qualification_receipt#>>'{target_review_lease,review_id}'=old_review::text
+     AND q.qualification_receipt->>'target_review_retry_count'='2')
+   THEN RAISE EXCEPTION 'EXACT_CHAT_REVIEW_RETRY_BUDGET_EXPANDED %',out; END IF;
+  RAISE EXCEPTION 'EXPECTED_FIXTURE_ESCALATION_ROLLBACK';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'EXPECTED_FIXTURE_ESCALATION_ROLLBACK' THEN RAISE; END IF; END;
+ out:=public.reality_claim_exact_signed_chat_target_review_v1(ev,r,l,sha);
+ IF out->>'status' IS DISTINCT FROM 'SIGNED_CHAT_RECOVERY_INDEPENDENT_TARGET_REVIEW_LEASED'
+ OR out->>'trigger_id' IS DISTINCT FROM target::text OR out->>'review_id'=old_review::text
+ OR out->>'installation_authorized' IS DISTINCT FROM 'false'
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.genuine_capability_queue_v1 q WHERE q.trigger_id=target
+    AND q.qualification_receipt->>'target_review_retry_count'='1' AND q.qualified_candidate=candidate
+    AND q.qualification_receipt#>>'{target_review_failure_history,0,expired_review_id}'=old_review::text)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.genuine_capability_queue_v1 q WHERE q.trigger_id=first_try
+    AND q.qualification_receipt#>>'{target_review_lease,review_id}'=old_review::text)
+ THEN RAISE EXCEPTION 'EXACT_CHAT_REVIEW_NOT_REENTERED: %',out; END IF;
+ out:=public.reality_claim_exact_signed_chat_target_review_v1(ev,r,l,sha);
+ IF out->>'status' IS DISTINCT FROM 'NO_SIGNED_CHAT_RECOVERY_CANDIDATE_TARGET_REVIEW_READY'
+ THEN RAISE EXCEPTION 'SAME_CHAT_EVENT_RECLAIMED: %',out; END IF;
+END $expired$;
+RESET ROLE;
+SELECT 'EXACT_EXPIRED_CHAT_REVIEW_REENTERED_WITHOUT_OTHER_ATTEMPT';
 ROLLBACK;
