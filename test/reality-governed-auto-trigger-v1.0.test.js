@@ -155,6 +155,28 @@ test('Final Loop auto trigger rejects ambiguous, stale or unauthorized proof eve
   {...terminal,event_resume_shadow:{...terminal.event_resume_shadow,ready_event_refs:[{...e,next_qualified_action:terminalAction,source_receipt_sha256:head}]}},
   {...c,shared_continuity_guard:terminal.shared_continuity_guard}
  ]){const blocked=route(invalid);assert.equal(blocked.dispatch_permitted,false);assert.notEqual(blocked.evidence_readback_permitted,true);}
+ // A lineage proof-change routes only the claimed event and never confers
+ // CI, repair, customer-work admission or installation authority.
+ const lineageAction='VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI';
+ const lineage={...change({next_qualified_action:lineageAction}),
+  shared_continuity_guard:{...c.shared_continuity_guard,handoffs:[{...h,next_qualified_action:lineageAction,
+   unresolved_proof_gates:['SOURCE_LINEAGE_UNVERIFIED']}]},
+  governed_qualification_handoffs:[{...identity,qualifier_receipt_sha256:digest,next_qualified_action:lineageAction}]};
+ const lineageRoute=(continuity,id=eventId)=>routeVerifiedFinalLoopResumeTrigger({continuity,shiftId,claimedEventId:id});
+ const acceptedLineage=lineageRoute(lineage);
+ assert.equal(acceptedLineage.status,'FINAL_LOOP_GOVERNED_ORIGINAL_LINEAGE_EVIDENCE_DUE');
+ assert.equal(acceptedLineage.original_work_id,original);
+ assert.equal(acceptedLineage.qualifier_receipt_sha256,digest);
+ assert.equal(acceptedLineage.existing_lineage_evidence_only,true);
+ for(const name of ['dispatch_permitted','execution_authorized_by_trigger','new_attempt_authorized','installation_authorized',
+  'original_job_completed','production_changed','new_shift_started'])assert.equal(acceptedLineage[name],false);
+ assert.equal(lineageRoute(lineage,randomUUID()).status,'FINAL_LOOP_GOVERNED_TRIGGER_BLOCKED');
+ assert.equal(lineageRoute(lineage,null).status,'FINAL_LOOP_GOVERNED_TRIGGER_BLOCKED');
+ assert.equal(lineageRoute({...lineage,governed_qualification_handoffs:c.governed_qualification_handoffs}).status,
+  'FINAL_LOOP_GOVERNED_TRIGGER_BLOCKED');
+ assert.equal(lineageRoute({...lineage,event_resume_shadow:{...lineage.event_resume_shadow,
+  ready_event_refs:[{...lineage.event_resume_shadow.ready_event_refs[0],original_work_id:'work:'+'f'.repeat(32)}]}}).status,
+  'FINAL_LOOP_GOVERNED_TRIGGER_BLOCKED');
  // Independent review qualification may coexist with a terminal repair.
  // The claimed event selects the exact scope, not the first event in a shift.
  const reviewAction='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
