@@ -169,7 +169,7 @@ GRANT EXECUTE ON FUNCTION reality_internal.read_qualifier_architecture_recovery_
 -- release input. This projection is not a claim or a completed handoff.
 CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(p_shift_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $diagnostic$
-DECLARE result jsonb; n integer; t jsonb;
+DECLARE result jsonb; n integer; t jsonb; historical_direction jsonb;
 BEGIN
  IF current_user NOT IN ('service_role','postgres') OR p_shift_id IS NULL THEN
   RETURN pg_catalog.jsonb_build_object('status','DIAGNOSTIC_SCOPE_UNAVAILABLE','execution_authorized',false);
@@ -240,9 +240,27 @@ BEGIN
    THEN pg_catalog.jsonb_build_object('verified_current_source_return',source_evidence->'current_source_verification_input')
    ELSE '{}'::jsonb END)->0
  INTO n,result FROM next_source;
- IF n=1 THEN RETURN result;END IF;
+ IF n=1 THEN
+  -- Source observation does not grant CI authority. It also must not hide
+  -- a separately qualified, unconsumed frozen-preparation direction.
+  IF NOT coalesce(result->'verified_current_source_return' @> pg_catalog.jsonb_build_object(
+   'status','EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',
+   'owner_id',result->'owner_id','shift_id',result->'shift_id','original_work_id',result->'original_work_id','source_ref',result->'source_ref',
+   'continuity_root_id',result->'continuity_root_id','continuity_head_sha256',result->'continuity_head_sha256',
+   'continuity_revision',result->'continuity_revision','historical_review_receipt_sha256',result->'historical_review_receipt_sha256',
+   'target_current_source_head_sha',result->'target_current_source_head_sha',
+   'observed_source_head_sha',result->'target_current_source_head_sha','source_head_matches_qualified_target',true,
+   'canonical_source_receipt_recorded',true,'current_execution_target_qualified',false,
+   'execution_authorized',false,'installation_authorized',false,'replay_authorized',false,
+   'original_job_completed',false,'production_changed',false,'read_only',true),false)
+   OR coalesce(result#>>'{verified_current_source_return,receipt_sha256}','')!~'^sha256:[a-f0-9]{64}$'
+  THEN RETURN result;END IF;
+  historical_direction:=result;
+  n:=0;
+ END IF;
  IF n>1 THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_CURRENT_SOURCE_CHECK_SCOPE_AMBIGUOUS_NO_REPLAY',
   'execution_authorized',false,'replay_authorized',false);END IF;
+ IF historical_direction IS NULL THEN
  SELECT count(*)::integer,pg_catalog.jsonb_agg(
   pg_catalog.jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',
    'owner_id',d.owner_id,'shift_id',d.shift_id,'original_work_id',d.source_evidence->>'original_work_id',
@@ -284,11 +302,25 @@ BEGIN
   AND i.source_evidence->>'continuity_head_sha256'=d.source_evidence->>'continuity_head_sha256'
   AND i.source_evidence->>'continuity_revision'=d.source_evidence->>'continuity_revision'
   AND i.evidence_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(i.source_evidence::text,'UTF8')),'hex');
+ END IF;
  IF n=0 THEN
   -- The reviewed diagnostic is a distinct proof demand, never authority for
   -- external CI, installation, or business execution.
   IF pg_catalog.to_regprocedure('reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text)') IS NOT NULL THEN
-   t:=reality_internal.read_qualified_diagnostic_test_scope_v1(p_shift_id,NULL,NULL);
+   t:=reality_internal.read_qualified_diagnostic_test_scope_v1(p_shift_id,historical_direction->>'original_work_id',NULL);
+   IF historical_direction IS NOT NULL AND (
+    NOT coalesce(t @> pg_catalog.jsonb_build_object(
+     'owner_id',historical_direction->'owner_id','shift_id',historical_direction->'shift_id',
+     'original_work_id',historical_direction->'original_work_id','source_ref',historical_direction->'source_ref',
+     'continuity_root_id',historical_direction->'continuity_root_id','continuity_head_sha256',historical_direction->'continuity_head_sha256',
+     'continuity_revision',historical_direction->'continuity_revision','source_head_sha',historical_direction->'target_current_source_head_sha',
+     'source_proof_sha256',historical_direction->'target_source_proof_sha256',
+     'read_only',true,'test_preparation_authorized',true,'local_read_only_test_authorized',true,
+     'ci_provider_dispatch_authorized',false,'external_publication_authorized',false,
+     'execution_authorized',false,'installation_authorized',false,'frozen_red_verified',false),false)
+    OR coalesce(t->>'review_receipt_sha256','')!~'^sha256:[a-f0-9]{64}$'
+    OR t->>'review_receipt_sha256'=historical_direction->>'historical_review_receipt_sha256')
+   THEN RETURN historical_direction;END IF;
    IF t->>'status'='EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED' AND EXISTS(
     SELECT 1 FROM reality_internal.owner_internal_maintenance_jobs_v1 m
     WHERE m.incident_id::text=t->>'maintenance_id' AND m.recovery_state='READY_FOR_BUILD'
@@ -317,6 +349,7 @@ BEGIN
    END IF;
   END IF;
  END IF;
+ IF n<>1 AND historical_direction IS NOT NULL THEN RETURN historical_direction;END IF;
  IF n<>1 THEN RETURN pg_catalog.jsonb_build_object('status','DIAGNOSTIC_SCOPE_UNAVAILABLE','execution_authorized',false);END IF;
  RETURN result;
 END $diagnostic$;

@@ -1941,3 +1941,95 @@ const crossAliasResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:cro
 assert.equal(crossAliasResult.status,0,crossAliasResult.stderr+'\n'+crossAliasResult.stdout);
 assert.match(crossAliasResult.stdout,/EXACT_WATCHDOG_AND_NOTIFIER_CROSS_ALIAS_SINGLE_FLIGHT/);
 console.log('EXACT_WATCHDOG_AND_NOTIFIER_CROSS_ALIAS_SINGLE_FLIGHT');
+
+// Exercise both effective native definitions. Stub their independently checked
+// inputs, not the selector or the eligibility/readiness/snapshot fence.
+const successor=readFileSync(new URL('../sql/reality-benchmark-exact-successor-release-preparation-v1.sql',import.meta.url),'utf8');
+const preflightPrefix='CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(';
+const preflightSql=(src)=>{
+ const start=src.indexOf(preflightPrefix);
+ const after=src.indexOf('RETURN result;\nEND $',start);
+ const end=src.indexOf(';',after+'RETURN result;'.length);
+ assert(start>=0&&after>start&&end>after);
+ return src.slice(start,end+1).replaceAll('reality_internal.','frozen_fixture.')
+  .replaceAll('public.reality_read_qualifier_architecture_diagnostic_v1','frozen_fixture.read_direction')
+  .replaceAll('public.reality_read_pinned_builder_triage_review_evidence_v1','frozen_fixture.read_unused_triage');
+};
+const frozenFixture=`
+ BEGIN;
+ CREATE SCHEMA frozen_fixture;
+ CREATE TABLE frozen_fixture.input(shift_id uuid,owner_id uuid, demand jsonb,pinned jsonb, separately_qualified jsonb);
+ CREATE TABLE frozen_fixture.owner_internal_maintenance_jobs_v1(incident_id uuid,recovery_state text,claimed_shift_id uuid,frozen_test_build jsonb,build_attempt_receipts jsonb);
+ CREATE TABLE frozen_fixture.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,plan_fingerprint text);
+ CREATE TABLE frozen_fixture.owner_continuity_qualification_routes_v1(owner_id uuid,intake_family text,source_ref text,reconciliation_snapshot jsonb,reconciliation_receipt_sha256 text,reconciliation_next_action text);
+ CREATE FUNCTION frozen_fixture.read_qualifier_architecture_recovery_demand_v1(uuid)
+ RETURNS TABLE(owner_id uuid,shift_id uuid,source_evidence jsonb) LANGUAGE sql AS $f$
+ SELECT i.owner_id,i.shift_id,i.demand FROM frozen_fixture.input i WHERE i.shift_id=$1 $f$;
+ CREATE FUNCTION frozen_fixture.read_completed_pinned_builder_review_input_v1(uuid,uuid,text,text)
+ RETURNS jsonb LANGUAGE sql AS $f$ SELECT pinned FROM frozen_fixture.input WHERE owner_id=$1 AND shift_id=$2 $f$;
+ CREATE FUNCTION frozen_fixture.read_qualified_diagnostic_test_scope_v1(uuid,text,text)
+ RETURNS jsonb LANGUAGE sql AS $f$ SELECT separately_qualified FROM frozen_fixture.input WHERE shift_id=$1
+  AND separately_qualified->>'original_work_id'=$2 $f$;
+`;
+const frozenChecks=`
+ DO $check$
+ DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); incident uuid:=gen_random_uuid(); root uuid:=gen_random_uuid();
+ src text:='https://github.com/example/repo/pull/308'; w text:='work:'||repeat('a',32); pin jsonb; scope jsonb; same_source jsonb;
+ snapshot jsonb; base jsonb; z jsonb;
+ h text:='sha256:'||repeat('b',64); historical text:='sha256:'||repeat('c',64); verified text:='sha256:'||repeat('d',64);
+ head text:=repeat('a',40);
+ BEGIN
+ pin:=jsonb_build_object('review_receipt_sha256',historical,'investigation_receipt_sha256',h,'incident_id',incident);
+ base:=jsonb_build_object('owner_id',o,'shift_id',s,'original_work_id',w,'source_ref',src,'continuity_root_id',root,
+  'continuity_head_sha256',h,'continuity_revision',22,'read_only',true,'execution_authorized',false,'installation_authorized',false);
+ same_source:=base||jsonb_build_object('status','EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',
+  'historical_review_receipt_sha256',historical,'target_current_source_head_sha',head,'observed_source_head_sha',head,
+  'source_head_matches_qualified_target',true,'receipt_sha256',h,'canonical_source_receipt_recorded',true,
+  'current_execution_target_qualified',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false);
+ scope:=base||jsonb_build_object('status','EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED','maintenance_id',incident,
+  'test_preparation_authorized',true,'local_read_only_test_authorized',true,'ci_provider_dispatch_authorized',false,
+  'external_publication_authorized',false,'frozen_red_verified',false,'source_head_sha',head,'source_proof_sha256',h,
+  'review_receipt_sha256',verified,'diagnostic_evidence_sha256',h);
+ INSERT INTO frozen_fixture.input VALUES(s,o,base||jsonb_build_object(
+  'diagnostic_scope','EXISTING_EXACT_MAINTENANCE_SOURCE_INVESTIGATION_ONLY','historical_diagnostic_review_input',pin,
+  'current_source_verification_input',same_source,'qualifier_receipt_sha256',h,'source_head_sha',head,'source_proof_sha256',h),pin,scope);
+ INSERT INTO frozen_fixture.owner_internal_maintenance_jobs_v1 VALUES(incident,'READY_FOR_BUILD',NULL,NULL,'[]');
+ INSERT INTO frozen_fixture.governed_employee_shifts_v1 VALUES(s,o,h);
+ snapshot:=jsonb_build_object('shift_id',s,'original_candidate_work_id',w,'qualified_diagnostic_test_scope',scope);
+ INSERT INTO frozen_fixture.owner_continuity_qualification_routes_v1 VALUES(o,'SIGNED_SHIFT_SOURCE',src,snapshot,
+  'sha256:'||encode(sha256(convert_to(snapshot::text,'UTF8')),'hex'),'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY');
+ z:=frozen_fixture.read_direction(s);
+ IF NOT coalesce(z @> jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',
+  'diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',verified,
+  'original_work_id',w,'diagnostic_incident_id',incident,'execution_authorized',false,
+  'installation_authorized',false,'original_job_completed',false),false)
+ THEN RAISE EXCEPTION 'EXACT_EXISTING_FROZEN_PREPARATION_NOT_REACHABLE: %',z;END IF;
+ FOR z IN SELECT x FROM jsonb_array_elements(jsonb_build_array(
+  jsonb_build_object('source_head_sha',repeat('e',40)),jsonb_build_object('review_receipt_sha256',historical),
+  jsonb_build_object('ci_provider_dispatch_authorized',true),jsonb_build_object('source_proof_sha256',verified),
+  jsonb_build_object('original_work_id','work:'||repeat('f',32)))) x
+ LOOP
+  UPDATE frozen_fixture.input SET separately_qualified=scope||z;
+  IF frozen_fixture.read_direction(s)->>'status' IS DISTINCT FROM 'EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED'
+  THEN RAISE EXCEPTION 'MISMATCHED_FROZEN_SCOPE_ADVANCED: %',z;END IF;
+ END LOOP;
+ UPDATE frozen_fixture.input SET separately_qualified=scope,
+  demand=jsonb_set(demand,'{current_source_verification_input,source_head_matches_qualified_target}','false');
+ IF frozen_fixture.read_direction(s)->>'status' IS DISTINCT FROM 'EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED'
+ THEN RAISE EXCEPTION 'DRIFT_ADVANCED_FROZEN_PREPARATION';END IF;
+ UPDATE frozen_fixture.input SET demand=jsonb_set(demand,'{current_source_verification_input}',same_source);
+ UPDATE frozen_fixture.owner_internal_maintenance_jobs_v1 SET frozen_test_build='{}';
+ IF frozen_fixture.read_direction(s)->>'status' IS DISTINCT FROM 'EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED'
+ THEN RAISE EXCEPTION 'CONSUMED_FROZEN_DRAFT_REENTERED';END IF;
+ DELETE FROM frozen_fixture.input;
+ DELETE FROM frozen_fixture.owner_internal_maintenance_jobs_v1;
+ DELETE FROM frozen_fixture.governed_employee_shifts_v1;
+ DELETE FROM frozen_fixture.owner_continuity_qualification_routes_v1;
+ END $check$;
+`;
+const frozenResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{
+ input:frozenFixture+preflightSql(qualifier)+frozenChecks+preflightSql(successor)+frozenChecks+
+ "\nROLLBACK; SELECT 'EXACT_CURRENT_SOURCE_UNMASKS_SEPARATELY_QUALIFIED_FROZEN_PREPARATION';",encoding:'utf8'});
+assert.equal(frozenResult.status,0,frozenResult.stderr+'\n'+frozenResult.stdout);
+assert.match(frozenResult.stdout,/EXACT_CURRENT_SOURCE_UNMASKS_SEPARATELY_QUALIFIED_FROZEN_PREPARATION/);
+console.log('EXACT_CURRENT_SOURCE_UNMASKS_SEPARATELY_QUALIFIED_FROZEN_PREPARATION');
