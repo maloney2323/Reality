@@ -242,3 +242,43 @@ test('Universe re-observes only the independently saved artifact of the exact si
   assert.equal((await run(items)).status,'EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');
  }
 });
+
+test('signed CI return wakes the exact qualifier only after canonical proof and durable closeout',async()=>{
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ const start=worker.indexOf("   if(!claimedParentStage&&ingressTrigger.status==='FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY'){");
+ const end=worker.indexOf('   const ingressScope=selectEngineeringDispatchScope',start);
+ assert.ok(start>=0&&end>start);
+ const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+ async function run(accepted){
+  const calls=[];
+  const trigger={event_id:'fixture-event',status:'FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY'};
+  const claim={event_id:trigger.event_id};
+  const signal={shift_id:shift,event_id:trigger.event_id};
+  const deps={claimedParentStage:null,ingressTrigger:trigger,db:{},process:{env:{}},
+   wakeReceipt:{shift_id:shift},actualWorkerRunId:workerRun(),governedWakeScope:signal,canonicalWakeClaim:claim,
+   requireFreshFinalLoopContinuity:async()=>({shared_continuity_guard:{}}),
+   routeVerifiedFinalLoopResumeTrigger:()=>trigger,fetch:()=>assert.fail('unexpected real provider access'),
+   Universe:{
+    verifyClaimedMaintenanceCaseCi:async input=>{calls.push('independent CI');assert.equal(input.claim,claim);return verified;},
+    projectSignedCaseCiReturn:()=>({status:accepted?'SIGNED_CASE_CI_CANONICAL_RETURN_VERIFIED':'SIGNED_CASE_CI_CANONICAL_RETURN_PENDING',continuation:{}}),
+    readSignedPostActionUniverseFeedback:async()=>({feedback:{}}),readExactVerifiedMaintenanceArtifactReturn:async()=>({}),
+    readSignedWholeCycleVerdict:async()=>({full_cycle_accepted:false})
+   },
+   shiftRpc:async(_db,name)=>{calls.push(name);return {};},
+   assertRealityUnifiedShiftGraph:value=>value,isDurablyCompletedShiftWorkerPulse:()=>true,
+   attestCompletion:async(_db,stage)=>{calls.push(stage);return true;},
+   releaseCompletedWake:async()=>{calls.push('release');return true;},
+   res:{status:code=>({json:value=>{calls.push(String(code));return value;}})}
+  };
+  // The real helper closes over workerStage. Mirror that closure when executing the lane.
+  const lane=worker.slice(start,end).replace('await attestCompletion(db)','await attestCompletion(db,workerStage)');
+  const step=new AsyncFunction(...Object.keys(deps),'let workerStage,durableWorkerCompletion;\n'+lane);
+  if(accepted)await step(...Object.values(deps));
+  else await assert.rejects(step(...Object.values(deps)),/CONTINUITY_RETURN_UNVERIFIED_NO_REPLAY/);
+  return calls;
+ }
+ function workerRun(){return 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';}
+ assert.deepEqual(await run(true),['independent CI','reality_read_current_shift_execution_graph_v1',
+  'reality_record_employee_shift_worker_pulse_v1','EXACT_SIGNED_CASE_CI_VERIFIER','release','200']);
+ assert.deepEqual(await run(false),['independent CI','reality_read_current_shift_execution_graph_v1']);
+});

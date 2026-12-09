@@ -514,10 +514,18 @@ test('exact evidence lanes attest the stage consumed by native continuation only
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const nativeReturn=readFileSync(new URL('../sql/reality-final-loop-exact-ci-proof-return-wake-v1.sql',import.meta.url),'utf8');
  assert.match(nativeReturn,/NEW\.status='COMPLETED' AND OLD\.status='STARTED' AND NEW\.worker_stage='WORKER_RESPONSE_PUBLICATION'/);
+ const effective=readFileSync(new URL('../sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql',import.meta.url),'utf8');
+ const branch=code=>code.slice(code.indexOf('  -- Exact maintenance CI closeout:'),code.indexOf('  -- Preserve the exact legacy trigger admission conditions.'));
+ assert.equal(branch(effective),branch(nativeReturn),'effective qualifier lost the exact CI return branch');
+ assert.match(branch(effective),/h\.existing_original_work_id=e\.original_work_id/);
+ assert.match(branch(effective),/IF demand\.matches=1 THEN/);
+
  for(const [pulse,closeout] of [["EXACT_SIGNED_CHAT_GOAL_PULSE_UNVERIFIED","EXACT_SIGNED_CHAT_GOAL_CLOSEOUT_UNVERIFIED"],["EXACT_ORIGINAL_LINEAGE_PULSE_UNVERIFIED","EXACT_ORIGINAL_LINEAGE_CLOSEOUT_UNVERIFIED"],["EXACT_SIGNED_CASE_CI_COMPLETION_PULSE_UNVERIFIED","EXACT_SIGNED_CASE_CI_WORKER_ATTESTATION_UNVERIFIED"]]){
   const i=worker.indexOf(pulse),j=worker.indexOf(closeout,i);
   assert.ok(i>0&&j>i);
-  assert.match(worker.slice(i,j),/durableWorkerCompletion=pulse;\s*workerStage='WORKER_RESPONSE_PUBLICATION';\s*if\(!await attestCompletion\(db\)/);
+  const stage=pulse==='EXACT_SIGNED_CASE_CI_COMPLETION_PULSE_UNVERIFIED'?'EXACT_SIGNED_CASE_CI_VERIFIER':'WORKER_RESPONSE_PUBLICATION';
+  assert.ok(worker.slice(i,j).includes("workerStage='"+stage+"';"));
+  assert.match(worker.slice(i,j),/durableWorkerCompletion=pulse;\s*workerStage='[A-Z_]+';\s*if\(!await attestCompletion\(db\)/);
  }
  assert.match(worker,/workerStage=mode\.publicationStage;\s*if\(!await attestCompletion\(db\)/);
 });

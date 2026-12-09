@@ -34,8 +34,10 @@ export function reconcileVerifiedFinalLoopContinuation({graph,trigger,caseCi,con
   !HASH.test(t.continuity_head_sha256||'')||
   !Number.isSafeInteger(t.continuity_revision)||t.continuity_revision<1||
   t.resume_event?.event_id!==t.event_id||t.resume_event?.source_ref!==t.source_ref||
+  t.resume_event?.original_work_id!==t.original_work_id||
   r?.status!=='EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED'||
   r.shift_id!==t.shift_id||r.resume_event_id!==t.event_id||r.source_ref!==t.source_ref||
+  r.original_work_id!==t.original_work_id||
   !HASH.test(r.case_specific_ci_receipt_sha256||'')||
   r.case_specific_frozen_red_attested!==true||r.code_regression_green_verified!==true||
   r.repair_executed!==false||r.repair_installed!==false||

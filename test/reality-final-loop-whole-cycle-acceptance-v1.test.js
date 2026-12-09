@@ -187,9 +187,9 @@ test('existing event-triggered independent CI result is bound to exact canonical
   next_action:'VERIFY_DISTINCT_CASE_SPECIFIC_FROZEN_CI_REUSE_PRIOR_DIAGNOSTIC',
   owner_id:owner,shift_id:shift,event_id:event,original_work_id:original,
   source_ref:src,continuity_root_id:root,continuity_revision:2,
-  continuity_head_sha256:digest('b'),resume_event:{event_id:event,source_ref:src}};
+  continuity_head_sha256:digest('b'),resume_event:{event_id:event,source_ref:src,original_work_id:original}};
  const caseCi={status:'EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED',
-  shift_id:shift,resume_event_id:event,source_ref:src,case_specific_ci_receipt_sha256:digest('f'),
+  shift_id:shift,resume_event_id:event,source_ref:src,original_work_id:original,case_specific_ci_receipt_sha256:digest('f'),
   case_specific_frozen_red_attested:true,code_regression_green_verified:true,
   repair_executed:false,repair_installed:false,original_job_completed:false,
   installation_authorized:false,production_changed:false,new_shift_started:false};
@@ -211,6 +211,8 @@ test('existing event-triggered independent CI result is bound to exact canonical
  for(const change of [
   {trigger:{...trigger,dispatch_permitted:false}},
   {caseCi:{...caseCi,resume_event_id:null}},
+  {caseCi:{...caseCi,original_work_id:'work:'+'7'.repeat(32)}},
+  {trigger:{...trigger,resume_event:{...trigger.resume_event,original_work_id:'work:'+'7'.repeat(32)}}},
   {caseCi:{...caseCi,case_specific_ci_receipt_sha256:digest('e')}},
   {caseCi:{...caseCi,production_changed:true}},
   {continuityReturn:{...current,shared_continuity_guard:{...current.shared_continuity_guard,revision:3}}},

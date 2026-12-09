@@ -4780,6 +4780,50 @@ BEGIN
     WHERE ev.governed_wake_worker_run_id=NEW.run_id AND ev.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
      AND ev.state='SHADOW_OBSERVED' AND ev.observed_at<=NEW.finished_at)
    THEN RETURN NEW;END IF;
+  -- Exact maintenance CI closeout: the independently stored result is
+  -- a qualification demand, not authority to repeat CI or install repairs.
+  IF OLD.status='STARTED' AND NEW.status='COMPLETED'
+   AND NEW.worker_stage='EXACT_SIGNED_CASE_CI_VERIFIER' THEN
+   SELECT min(e.shift_id::text)::uuid AS shift_id,count(*)::integer AS matches INTO demand
+   FROM reality_internal.final_loop_resume_events_v1 e
+   JOIN reality_internal.owner_maintenance_independent_case_ci_v1 ci
+    ON ci.independently_reviewing_worker_run_id=NEW.run_id
+    AND ci.owner_id=e.owner_id AND ci.shift_id=e.shift_id AND ci.source_ref=e.source_ref
+   JOIN reality_internal.owner_maintenance_signed_repair_handoffs_v1 h
+    ON h.maintenance_id=ci.maintenance_id AND h.owner_id=e.owner_id AND h.shift_id=e.shift_id
+    AND h.source_ref=e.source_ref AND h.existing_original_work_id=e.original_work_id
+    AND h.handoff_receipt_sha256=ci.signed_repair_handoff_receipt_sha256
+    AND h.source_epoch_receipt_sha256=ci.source_epoch_receipt_sha256
+   JOIN reality_internal.owner_internal_maintenance_jobs_v1 m
+    ON m.incident_id=h.maintenance_id AND m.owner_id=e.owner_id AND m.claimed_shift_id=e.shift_id
+    AND m.source_ref=e.source_ref AND m.independent_frozen_test_receipt_sha256=ci.case_specific_ci_receipt_sha256
+    AND m.original_job_completed IS FALSE AND m.production_changed IS FALSE
+   JOIN reality_internal.governed_worker_release_approvals_v1 a
+    ON a.claim_id=e.release_continuation_claim_id AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id
+    AND a.state='CLAIMED_ONCE' AND a.provider_alias_observed_at>=a.claimed_at
+    AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+    AND a.release_sha=ci.corrected_release_sha
+   JOIN reality_internal.governed_employee_shifts_v1 sh
+    ON sh.shift_id=e.shift_id AND sh.owner_id=e.owner_id AND sh.authorized_at IS NOT NULL AND sh.closed_at IS NULL
+   WHERE e.governed_wake_worker_run_id=NEW.run_id AND e.governed_wake_requested_at IS NOT NULL
+    AND e.signal_kind IN ('QUALIFIER_PROOF_CHANGED','INDEPENDENT_FROZEN_CI_RECEIPT')
+    AND e.signal_next_action='VERIFY_DISTINCT_CASE_SPECIFIC_FROZEN_CI_REUSE_PRIOR_DIAGNOSTIC'
+    AND ci.case_specific_ci_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+    AND ci.reviewed_at BETWEEN NEW.started_at AND NEW.finished_at
+    AND ci.source_epoch_frozen_red_verified IS TRUE AND ci.code_correction_green_verified IS TRUE
+    AND ci.original_customer_job_completed IS FALSE AND ci.artifact_installation_authorized IS FALSE
+    AND ci.production_changed IS FALSE;
+   IF demand.matches=1 THEN
+    BEGIN
+     -- The existing qualifier recomputes the lawful next event; the existing
+     -- lease release remains responsible for dispatch after singleflight.
+     PERFORM reality_internal.reconcile_current_qualification_proofs_v1(demand.shift_id);
+    EXCEPTION WHEN query_canceled OR OTHERS THEN
+     RAISE WARNING 'EXACT_CASE_CI_QUALIFICATION_PENDING_DURABLE_RECEIPT_RETAINED';
+    END;
+   END IF;
+   RETURN NEW;
+  END IF;
   -- Preserve the exact legacy trigger admission conditions.
   IF NOT (OLD.status='STARTED' AND NEW.status='COMPLETED'
    AND NEW.worker_stage IN ('SUSPENSION_INVESTIGATION_RESPONSE_PUBLICATION',

@@ -782,7 +782,7 @@ export default async function handler(req,res){
     if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
      throw Error('EXACT_SIGNED_CASE_CI_COMPLETION_PULSE_UNVERIFIED');
     durableWorkerCompletion=pulse;
-    workerStage='WORKER_RESPONSE_PUBLICATION';
+    workerStage='EXACT_SIGNED_CASE_CI_VERIFIER';
     if(!await attestCompletion(db))throw Error('EXACT_SIGNED_CASE_CI_WORKER_ATTESTATION_UNVERIFIED');
     if(!await releaseCompletedWake(db))throw Error('EXACT_SIGNED_CASE_CI_LEASE_RELEASE_UNVERIFIED');
     return res.status(200).json({...proof,continuity_return:continuation,final_loop_whole_cycle_acceptance:wholeCycle,
