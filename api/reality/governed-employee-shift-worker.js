@@ -784,8 +784,11 @@ export default async function handler(req,res){
     const continuation=Universe.projectSignedCaseCiReturn({graph,trigger,caseCi:proof,continuityReturn});
     if(continuation.status!=='SIGNED_CASE_CI_CANONICAL_RETURN_VERIFIED')
      throw Error('EXACT_SIGNED_CASE_CI_CONTINUITY_RETURN_UNVERIFIED_NO_REPLAY');
-    const universeReturn=await Universe.readSignedPostActionUniverseFeedback({
-     db,ingress:current.shared_continuity_guard,readCurrentContinuity:async()=>continuityReturn});
+    const [universeReturn,artifactReturn]=await Promise.all([
+     Universe.readSignedPostActionUniverseFeedback({
+      db,ingress:current.shared_continuity_guard,readCurrentContinuity:async()=>continuityReturn}),
+     Universe.readExactVerifiedMaintenanceArtifactReturn({db,trigger,caseCi:proof,continuation})
+    ]);
     const wholeCycle=await Universe.readSignedWholeCycleVerdict({db,readGraph,ingress:current,
      continuityReturn,universeFeedback:universeReturn.feedback,verifiedContinuation:continuation.continuation});
     const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
@@ -798,6 +801,7 @@ export default async function handler(req,res){
     if(!await releaseCompletedWake(db))throw Error('EXACT_SIGNED_CASE_CI_LEASE_RELEASE_UNVERIFIED');
     return res.status(200).json({...proof,continuity_return:continuation,final_loop_whole_cycle_acceptance:wholeCycle,
      final_loop_governed_engineering:continuation.final_loop_governed_engineering,
+     verified_maintenance_artifact_return:artifactReturn,
      final_loop_blocker_liveness:wholeCycle.blocker_liveness??null,
      final_loop_universe_feedback:universeReturn.feedback,final_loop_executive_brief:universeReturn.executive});
    }

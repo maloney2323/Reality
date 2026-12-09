@@ -207,3 +207,38 @@ test('signed case CI rejects a proof for a different original on the same source
   fetchImpl:async()=>({ok:true,json:async()=>({...verified,resume_event_id:event.event_id,source_ref:event.source_ref,original_work_id:'work:'+'2'.repeat(32)})})}),
   /EXACT_MAINTENANCE_INDEPENDENT_FROZEN_RECEIPT_INVALID/);
 });
+
+test('Universe re-observes only the independently saved artifact of the exact signed CI return',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const event='11111111-2222-4333-8444-555555555555',owner='11111111-2222-4333-8444-555555555556';
+ const source='https://github.com/maloney2323/Reality/pull/307',original='work:'+'a'.repeat(32);
+ const trigger={shift_id:shift,owner_id:owner,original_work_id:original,source_ref:source,event_id:event};
+ const exactCI={...verified,shift_id:shift,original_work_id:original,source_ref:source,resume_event_id:event};
+ const continuation={status:'SIGNED_CASE_CI_CANONICAL_RETURN_VERIFIED',continuation:{...trigger,
+  resume_event_id:event,independent_resume_receipt_verified:true,independent_resume_receipt_sha256:digest,original_job_completed:false}};
+ const item={maintenance_id:exactCI.maintenance_id,shift_id:shift,source_ref:source,
+  case_ci_receipt_sha256:exactCI.case_specific_ci_receipt_sha256,candidate_commit_sha:release,
+  candidate_source_blob_sha:'e'.repeat(40),review_receipt_sha256:digest,github_artifact_digest:digest,
+  github_artifact_id:12,github_run_id:22,install_target_verified:false,owner_approval_ready:false,
+  installation_authorized:false,repair_installed:false,original_job_completed:false};
+ let calls=0;
+ const options={trigger,caseCi:exactCI,continuation,env:{VERCEL_ENV:'preview',
+  REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'}};
+ const run=(items,extra={})=>Universe.readExactVerifiedMaintenanceArtifactReturn({...options,...extra,call:async(_db,name,args)=>{
+  calls++;assert.equal(name,'reality_read_owner_maintenance_verified_artifacts_v1');assert.deepEqual(args,{p_owner_id:owner});
+  return {status:'OWNER_VERIFIED_MAINTENANCE_ARTIFACTS_READ_ONLY',owner_id:owner,
+   installation_authorized:false,production_changed:false,items,count:items.length};
+ }});
+ assert.equal((await run([item],{caseCi:{...exactCI,original_work_id:'work:'+'b'.repeat(32)}})).status,
+  'EXACT_MAINTENANCE_ARTIFACT_RETURN_SCOPE_UNVERIFIED');
+ assert.equal(calls,0);
+ const unrelated={...item,case_ci_receipt_sha256:'sha256:'+'f'.repeat(64)};
+ const result=await run([unrelated,item]);
+ assert.equal(result.status,'EXACT_MAINTENANCE_ARTIFACT_INDEPENDENT_RECEIPT_REOBSERVED');
+ assert.equal(result.original_work_id,original);assert.equal(result.installation_authorized,false);
+ assert.equal(result.original_job_completed,false);
+ assert.equal((await run([unrelated])).status,'EXACT_MAINTENANCE_ARTIFACT_RECEIPT_NOT_YET_RECORDED');
+ for(const items of [[item,item],[{...item,owner_approval_ready:true}],[{...item,original_job_completed:true}]]){
+  assert.equal((await run(items)).status,'EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');
+ }
+});

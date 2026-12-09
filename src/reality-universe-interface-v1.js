@@ -543,6 +543,47 @@ function projectSignedCaseCiReturn({graph,trigger,caseCi,continuityReturn}={}){
    projectSignedEngineeringReceipt({scope:verified,receipt:caseCi,kind:'CASE_CI'}):null,
   original_job_completed:false,execution_authorized:false,production_changed:false});
 }
+// Project only an independently recorded maintenance artifact for the exact
+// signed CI return. This is not the old shift-wide artifact publisher.
+async function readExactVerifiedMaintenanceArtifactReturn({db,trigger,caseCi,continuation,env=process.env,call=shiftRpc,fetchImpl=fetch}={}){
+ const hold=status=>freeze({status,read_only:true,execution_authorized:false,installation_authorized:false,
+  original_job_completed:false,production_changed:false});
+ const c=continuation?.continuation;
+ const hash=/^sha256:[a-f0-9]{64}$/;
+ const sha=/^[a-f0-9]{40}$/;
+ if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  continuation?.status!=='SIGNED_CASE_CI_CANONICAL_RETURN_VERIFIED'||!c||
+  !UUID.test(trigger?.owner_id||'')||!UUID.test(trigger.shift_id||'')||c.original_work_id!==trigger.original_work_id||
+  c.owner_id!==trigger.owner_id||c.shift_id!==trigger.shift_id||c.source_ref!==trigger.source_ref||
+  c.resume_event_id!==trigger.event_id||c.independent_resume_receipt_verified!==true||
+  c.independent_resume_receipt_sha256!==caseCi?.case_specific_ci_receipt_sha256||c.original_job_completed!==false||
+  caseCi?.status!=='EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED'||
+  caseCi.original_work_id!==trigger.original_work_id||caseCi.resume_event_id!==trigger.event_id||
+  caseCi.shift_id!==trigger.shift_id||caseCi.source_ref!==trigger.source_ref||!UUID.test(caseCi.maintenance_id||'')||
+  !hash.test(caseCi.case_specific_ci_receipt_sha256||'')||caseCi.installation_authorized!==false||
+  caseCi.original_job_completed!==false||caseCi.production_changed!==false)
+  return hold('EXACT_MAINTENANCE_ARTIFACT_RETURN_SCOPE_UNVERIFIED');
+ try{
+  const r=await call(db,'reality_read_owner_maintenance_verified_artifacts_v1',{p_owner_id:trigger.owner_id},{fetchImpl,timeoutMs:3000});
+  if(r?.status!=='OWNER_VERIFIED_MAINTENANCE_ARTIFACTS_READ_ONLY'||r.owner_id!==trigger.owner_id||
+   r.installation_authorized!==false||r.production_changed!==false||!Array.isArray(r.items)||r.count!==r.items.length)
+   return hold('EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');
+  const matches=r.items.filter(x=>x?.maintenance_id===caseCi.maintenance_id&&x.shift_id===trigger.shift_id&&
+   x.source_ref===trigger.source_ref&&x.case_ci_receipt_sha256===caseCi.case_specific_ci_receipt_sha256);
+  if(matches.length===0)return hold('EXACT_MAINTENANCE_ARTIFACT_RECEIPT_NOT_YET_RECORDED');
+  const a=matches[0];
+  if(matches.length!==1||!sha.test(a.candidate_commit_sha||'')||!sha.test(a.candidate_source_blob_sha||'')||
+   !hash.test(a.review_receipt_sha256||'')||!hash.test(a.github_artifact_digest||'')||
+   !Number.isSafeInteger(a.github_run_id)||a.github_run_id<1||!Number.isSafeInteger(a.github_artifact_id)||a.github_artifact_id<1||
+   [a.install_target_verified,a.owner_approval_ready,a.installation_authorized,a.repair_installed,a.original_job_completed].some(x=>x!==false))
+    return hold('EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');
+  return freeze({...hold('EXACT_MAINTENANCE_ARTIFACT_INDEPENDENT_RECEIPT_REOBSERVED'),
+   original_work_id:trigger.original_work_id,source_ref:trigger.source_ref,maintenance_id:a.maintenance_id,
+   case_ci_receipt_sha256:a.case_ci_receipt_sha256,artifact_review_receipt_sha256:a.review_receipt_sha256,
+   github_artifact_digest:a.github_artifact_digest,verified_artifact_evidence_only:true});
+ }catch{return hold('EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');}
+}
+
 async function runClaimedRecoveryWake({
  db,claim,delivery,release,guard,runId,leaseId,env=process.env,fetchImpl=fetch,callRpc
 }={}){
@@ -1056,7 +1097,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ verifyClaimedMaintenanceCaseCi,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.
