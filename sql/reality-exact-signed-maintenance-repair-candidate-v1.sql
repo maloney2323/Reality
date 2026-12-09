@@ -48,13 +48,14 @@ BEGIN
    AND h.work_phase='NEEDS_CASE_SPECIFIC_FROZEN_RED' AND h.installation_authorized=false
    AND h.original_job_completed=false AND h.production_changed=false
   JOIN reality_internal.owner_internal_maintenance_jobs_v1 m ON m.incident_id=h.maintenance_id
-   AND m.owner_id=h.owner_id AND m.claimed_shift_id=h.shift_id AND m.source_ref=h.source_ref
+   AND m.owner_id=h.owner_id AND m.claimed_shift_id=h.shift_id AND m.origin_shift_id=h.origin_shift_id AND m.source_ref=h.source_ref
    AND m.independent_review_receipt_sha256=e.source_receipt_sha256
    AND m.independent_failure_baseline_receipt_sha256=h.independent_baseline_receipt_sha256
    AND m.independent_frozen_test_receipt_sha256 IS NULL AND m.repaired_capability_receipt_sha256 IS NULL
    AND m.exact_install_approval_receipt_sha256 IS NULL AND m.original_job_completed=false AND m.production_changed=false
   JOIN reality_internal.shift_continuity_independent_reviews_v1 r ON r.receipt_sha256=e.source_receipt_sha256
    AND r.owner_id=e.owner_id AND r.shift_id=e.shift_id AND r.original_work_id=e.original_work_id AND r.source_ref=e.source_ref
+   AND r.continuity_head_sha256=e.continuity_head_sha256
    AND r.status='SOURCE_MATCHED_NEEDS_FROZEN_TEST' AND r.completed_at IS NOT NULL AND r.worker_run_id<>p_worker_run_id
    AND r.source_head_sha=a.runtime_scope->>'source_head_sha' AND r.source_head_sha~'^[a-f0-9]{40}$'
    AND r.receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(r.independent_verdict::text,'UTF8')),'hex')
@@ -76,7 +77,8 @@ BEGIN
      'source_ref',h.source_ref,'independent_review_receipt_sha256',e.source_receipt_sha256))
    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
     WHERE newer.scheduled_alias=a.scheduled_alias AND newer.provider_alias_observed_at>a.provider_alias_observed_at)
-  FOR UPDATE OF e,l,w,h,m;
+  -- Handoffs are append-only; the service role has no UPDATE on that table.
+  FOR UPDATE OF e,l,w,m;
  EXCEPTION WHEN NO_DATA_FOUND OR TOO_MANY_ROWS THEN RETURN no_claim;
  END;
  g:=public.reality_read_final_loop_shared_continuity_guard_v1(v.shift_id);

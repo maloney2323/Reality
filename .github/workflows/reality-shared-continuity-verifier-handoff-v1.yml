@@ -10,6 +10,8 @@ on:
       - 'src/reality-governed-auto-trigger-v1.0.js'
       - 'sql/reality-final-loop-governed-auto-trigger-transport-v1.sql'
       - 'sql/reality-signed-maintenance-frozen-test-build-v1.sql'
+      - 'sql/reality-exact-signed-maintenance-repair-candidate-v1.sql'
+      - 'test/reality-exact-signed-maintenance-repair-candidate-v1.sql'
       - 'reality-chat-employee-shift-card-v1.js'
       - 'api/reality/personal-governed-employee-shift.js'
       - 'api/reality/governed-employee-shift-worker.js'
@@ -102,6 +104,8 @@ on:
       - 'src/reality-governed-auto-trigger-v1.0.js'
       - 'sql/reality-final-loop-governed-auto-trigger-transport-v1.sql'
       - 'sql/reality-signed-maintenance-frozen-test-build-v1.sql'
+      - 'sql/reality-exact-signed-maintenance-repair-candidate-v1.sql'
+      - 'test/reality-exact-signed-maintenance-repair-candidate-v1.sql'
       - 'reality-chat-employee-shift-card-v1.js'
       - 'api/reality/personal-governed-employee-shift.js'
       - 'api/reality/governed-employee-shift-worker.js'
@@ -347,6 +351,8 @@ jobs:
           PGDATABASE=reality_exact_checkpoint_event_fence psql -X -v ON_ERROR_STOP=1 -f test/reality-final-loop-exact-checkpoint-event-fence-v1.sql
           createdb reality_exact_original_delivery
           PGDATABASE=reality_exact_original_delivery psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-original-delivery-v1.sql
+          createdb reality_exact_signed_repair_candidate
+          PGDATABASE=reality_exact_signed_repair_candidate psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-maintenance-repair-candidate-v1.sql
           createdb reality_exact_signed_recovery
           PGDATABASE=reality_exact_signed_recovery psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-same-original-recovery-v2.sql
           createdb reality_child_receipt_smoke
