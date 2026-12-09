@@ -194,7 +194,16 @@ test('parent integration uses the same signed worker, gateway and no parent-sett
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
   import.meta.url),'utf8');
  assert.match(worker,/advanceOneFinalLoopParentIntegration/);
- assert.match(worker,/final_loop_parent_integration:finalLoopParentIntegration/);
+ // Both old and new workers must publish this exact independently verified
+ // outcome. The thin worker sends it through the selected capability's
+ // checkpoint and signed return, rather than a separate orchestration result.
+ const route=worker.slice(worker.indexOf("if(parent.stage==='INTEGRATE_PREPARE'){"),worker.indexOf("if(['PUBLISH','VERIFY'].includes(parent.stage))"));
+ assert.match(route,/advanceOneFinalLoopParentIntegration\(opts\)/);
+ assert.match(route,/if\(integration\.independently_verified_integration_batch!==true\)return integration/);
+ assert.match(route,/draft\.publication_authorized===false&&draft\.original_job_completed===false/);
+ assert.match(worker,/canonicalReviewCheckpoint=boundedRegisteredCapabilityCheckpoint\(\s*selectedEventCapability,claimedParentStage\?\{\.\.\.finalLoopChildReview,original_job_completed:false\}/);
+ assert.match(worker,/registered_capability_checkpoint:canonicalReviewCheckpoint/);
+ assert.match(worker,/Universe\.readSignedPostActionUniverseFeedback\([\s\S]*?checkpoint:canonicalReviewCheckpoint/);
  const sql=readFileSync(new URL(
   '../sql/reality-final-loop-parent-integration-v1.sql',
   import.meta.url),'utf8');
