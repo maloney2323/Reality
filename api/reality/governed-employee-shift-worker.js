@@ -621,6 +621,7 @@ export default async function handler(req,res){
     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:outcome.status});
    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))throw Error('EXACT_SIGNED_CHAT_GOAL_PULSE_UNVERIFIED');
    durableWorkerCompletion=pulse;
+   workerStage='WORKER_RESPONSE_PUBLICATION';
    if(!await attestCompletion(db)||!await releaseCompletedWake(db))throw Error('EXACT_SIGNED_CHAT_GOAL_CLOSEOUT_UNVERIFIED');
    return res.status(200).json({...outcome,execution_authorized:false});
   }
@@ -762,6 +763,7 @@ export default async function handler(req,res){
     if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
      throw Error('EXACT_ORIGINAL_LINEAGE_PULSE_UNVERIFIED');
     durableWorkerCompletion=pulse;
+    workerStage='WORKER_RESPONSE_PUBLICATION';
     if(!await attestCompletion(db)||!await releaseCompletedWake(db))throw Error('EXACT_ORIGINAL_LINEAGE_CLOSEOUT_UNVERIFIED');
     return res.status(200).json({status:evidence.status,signed_original_lineage_evidence:evidence,
      original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false});
@@ -791,6 +793,7 @@ export default async function handler(req,res){
     if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
      throw Error('EXACT_SIGNED_CASE_CI_COMPLETION_PULSE_UNVERIFIED');
     durableWorkerCompletion=pulse;
+    workerStage='WORKER_RESPONSE_PUBLICATION';
     if(!await attestCompletion(db))throw Error('EXACT_SIGNED_CASE_CI_WORKER_ATTESTATION_UNVERIFIED');
     if(!await releaseCompletedWake(db))throw Error('EXACT_SIGNED_CASE_CI_LEASE_RELEASE_UNVERIFIED');
     return res.status(200).json({...proof,continuity_return:continuation,final_loop_whole_cycle_acceptance:wholeCycle,

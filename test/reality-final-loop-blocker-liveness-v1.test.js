@@ -502,3 +502,15 @@ async function runExactReviewLane({projection={},unregistered=false,wrongEvent=f
  try{await run(...Object.values(deps));return {calls,response,feedbackCheckpoint};}
  catch(error){return {calls,error};}
 }
+
+test('exact evidence lanes attest the stage consumed by native continuation only after their durable return',()=>{
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ const nativeReturn=readFileSync(new URL('../sql/reality-final-loop-exact-ci-proof-return-wake-v1.sql',import.meta.url),'utf8');
+ assert.match(nativeReturn,/NEW\.status='COMPLETED' AND OLD\.status='STARTED' AND NEW\.worker_stage='WORKER_RESPONSE_PUBLICATION'/);
+ for(const [pulse,closeout] of [["EXACT_SIGNED_CHAT_GOAL_PULSE_UNVERIFIED","EXACT_SIGNED_CHAT_GOAL_CLOSEOUT_UNVERIFIED"],["EXACT_ORIGINAL_LINEAGE_PULSE_UNVERIFIED","EXACT_ORIGINAL_LINEAGE_CLOSEOUT_UNVERIFIED"],["EXACT_SIGNED_CASE_CI_COMPLETION_PULSE_UNVERIFIED","EXACT_SIGNED_CASE_CI_WORKER_ATTESTATION_UNVERIFIED"]]){
+  const i=worker.indexOf(pulse),j=worker.indexOf(closeout,i);
+  assert.ok(i>0&&j>i);
+  assert.match(worker.slice(i,j),/durableWorkerCompletion=pulse;\s*workerStage='WORKER_RESPONSE_PUBLICATION';\s*if\(!await attestCompletion\(db\)/);
+ }
+ assert.match(worker,/workerStage=mode\.publicationStage;\s*if\(!await attestCompletion\(db\)/);
+});
