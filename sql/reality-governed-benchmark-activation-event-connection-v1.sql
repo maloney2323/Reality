@@ -1385,6 +1385,27 @@ BEGIN
   WHEN 'diagnostic_retry_preparation' THEN 'retry_receipt_sha256' WHEN 'saved_builder_triage_preparation' THEN 'builder_failure_receipt_sha256' ELSE 'investigation_receipt_sha256' END;
  domain:=CASE marker_key WHEN 'claimed_activation_successor_preparation' THEN 'reality:benchmark-claimed-activation-successor-preparation:v1' WHEN 'interruption_preparation' THEN 'reality:benchmark-interruption-preparation:v1'
   WHEN 'diagnostic_retry_preparation' THEN 'reality:benchmark-diagnostic-retry-preparation:v1' WHEN 'saved_builder_triage_preparation' THEN 'reality:benchmark-saved-builder-triage-preparation:v1' ELSE 'reality:benchmark-review-preparation:v1' END;
+ -- One durable preparation per exact evidence step, even across aliases.
+ -- Preserve the original alias-scoped transport lock and timeout handling.
+ IF (marker_key='review_preparation' AND d->>'pinned_builder_triage_event_id' IS NOT NULL)
+  OR marker_key='current_source_check_preparation' THEN
+  IF NOT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended(pg_catalog.concat_ws('|',
+   'reality:obligation-review-source-preparation:v1',a.owner_id::text,a.shift_id::text,
+   d->>'original_work_id',d->>'source_ref',marker_key,
+   CASE WHEN marker_key='review_preparation' THEN d->>'investigation_receipt_sha256'
+    ELSE d->>'historical_review_receipt_sha256' END,
+   CASE WHEN marker_key='current_source_check_preparation' THEN d->>'target_current_source_head_sha' END),0))
+   OR EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 q
+    WHERE q.owner_id=a.owner_id AND q.shift_id=a.shift_id AND q.scheduled_alias<>a.scheduled_alias
+     AND q.runtime_scope->>'original_work_id'=d->>'original_work_id'
+     AND q.runtime_scope->>'source_ref'=d->>'source_ref'
+     AND (((marker_key='review_preparation' AND
+        q.activation_dispatch#>>'{review_preparation,investigation_receipt_sha256}'=d->>'investigation_receipt_sha256'))
+      OR (marker_key='current_source_check_preparation' AND
+        q.activation_dispatch#>>'{current_source_check_preparation,historical_review_receipt_sha256}'=d->>'historical_review_receipt_sha256'
+        AND q.activation_dispatch#>>'{current_source_check_preparation,target_current_source_head_sha}'=d->>'target_current_source_head_sha')))
+   THEN RETURN NULL;END IF;
+ END IF;
  history_key:=marker_key||'_history';
  marker:=a.activation_dispatch->marker_key;
  history:=coalesce(a.activation_dispatch->history_key,'[]'::jsonb);
