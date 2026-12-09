@@ -1795,7 +1795,7 @@ CREATE FUNCTION reality_internal.fixture_call_watchdog_block() RETURNS void LANG
 BEGIN
 ${missedReviewBlock}
 END $watchdog$;
-DO $missed$ DECLARE prior uuid:=gen_random_uuid(); other uuid:=gen_random_uuid(); owner_id uuid:=gen_random_uuid();
+DO $missed$ DECLARE prior uuid:=gen_random_uuid(); other uuid:=gen_random_uuid(); second_lane uuid:=gen_random_uuid(); owner_id uuid:=gen_random_uuid();
  sid uuid:=gen_random_uuid(); pinned uuid:=gen_random_uuid(); observed timestamptz:=clock_timestamp();
  work text:='work:'||repeat('a',32); source text:='https://github.com/example/repo/pull/9';
  base jsonb; review jsonb;
@@ -1836,6 +1836,30 @@ BEGIN
  PERFORM reality_internal.fixture_call_watchdog_block();
  IF (SELECT count(*) FROM reality_internal.fixture_exact_sends WHERE request_id=prior)<>2
  THEN RAISE EXCEPTION 'MISSED_OR_DUPLICATE_EXACT_SOURCE_PREPARATION'; END IF;
+ -- Two valid independent aliases can both progress; a single global
+ -- cardinality check would incorrectly return neither.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET
+ runtime_scope=base||'{"builder_failure_triage_v1":true}',activation_dispatch=NULL;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=review WHERE request_id=prior;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ SELECT second_lane,a.owner_id,a.shift_id,a.state,a.capability_key,'second-exact-alias',observed,a.runtime_scope,NULL
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=prior;
+ INSERT INTO reality_internal.fixture_exact_preparation VALUES(second_lane,review||jsonb_build_object('prior_request_id',second_lane));
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends)<>4
+ THEN RAISE EXCEPTION 'INDEPENDENT_REVIEW_LANES_MUTUALLY_BLOCKED'; END IF;
+ -- A tie on a single alias is still unsafe; never choose one of the
+ -- tied releases arbitrarily. A separate exact alias can still progress.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=NULL;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ SELECT other,a.owner_id,a.shift_id,a.state,a.capability_key,a.scheduled_alias,observed,a.runtime_scope,NULL
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=prior;
+ INSERT INTO reality_internal.fixture_exact_preparation VALUES(other,review||jsonb_build_object('prior_request_id',other));
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends)<>5
+ OR (SELECT count(*) FROM reality_internal.fixture_exact_sends WHERE request_id=second_lane)<>2
+ OR EXISTS(SELECT 1 FROM reality_internal.fixture_exact_sends WHERE request_id=other)
+ THEN RAISE EXCEPTION 'AMBIGUOUS_ALIAS_ADVANCED_OR_BLOCKED_OTHER_LANE'; END IF;
 END $missed$;
 ROLLBACK;
 SELECT 'EXACT_SAVED_REVIEW_WATCHDOG_RECONCILED_ONCE';

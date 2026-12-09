@@ -1184,6 +1184,8 @@ BEGIN
  -- Reconcile an already recorded exact review demand on the existing
  -- watchdog. The original worker may have completed before this path was
  -- installed. Only the existing locked preparation notifier can send.
+ -- Distinct aliases have distinct preparation locks; ambiguity in one
+ -- lane must not hold a different independently authorized lane.
  BEGIN
   PERFORM reality_internal.notify_benchmark_diagnostic_review_preparation_v1(candidate.request_id)
   FROM (SELECT (pg_catalog.array_agg(a.request_id))[1] AS request_id
@@ -1207,7 +1209,7 @@ BEGIN
       AND d.scope->>'preparation_kind'='EXACT_CURRENT_SOURCE_CHECK_PREPARATION'
       AND NOT (d.scope ? 'verified_current_source_return')
       AND NOT (coalesce(a.activation_dispatch,'{}'::jsonb) ? 'current_source_check_preparation')))
-   HAVING count(*)=1) candidate;
+   GROUP BY a.scheduled_alias HAVING count(*)=1) candidate;
  EXCEPTION WHEN query_canceled OR OTHERS THEN
   RAISE WARNING 'EXACT_REVIEW_OR_SOURCE_PREPARATION_PENDING_DURABLE_EVIDENCE_RETAINED SQLSTATE=%',SQLSTATE;
  END;
