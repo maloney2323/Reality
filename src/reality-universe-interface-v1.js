@@ -647,6 +647,43 @@ async function verifySignedOriginalWorkerContinuityReturn({
 
 // Consume the existing one-use wake and read back the candidate without
 // claiming independent RED, provider execution, installation or settlement.
+async function stageClaimedOriginalLineage({
+ db,delivery,claim,release,guard,direction,runId,leaseId,env=process.env,call=shiftRpc,fetchImpl=fetch
+}={}){
+ const key='VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI';
+ const denied=()=>freeze({status:'EXACT_SIGNED_ORIGINAL_LINEAGE_UNVERIFIED_NO_REPLAY',source_reconciled:false,
+  original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false});
+ if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==key||env.VERCEL_GIT_COMMIT_SHA!==delivery?.release_sha||
+  direction?.status!=='FINAL_LOOP_GOVERNED_ORIGINAL_LINEAGE_EVIDENCE_DUE'||direction.next_action!==key||
+  direction.dispatch_permitted!==false||direction.execution_authorized_by_trigger!==false||
+  !UUID.test(direction.event_id||'')||!UUID.test(runId||'')||!UUID.test(leaseId||'')||
+  claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.worker_run_id!==runId||
+  claim.event_id!==delivery.event_id||claim.shift_id!==delivery.shift_id||claim.execution_authorized!==false||
+  claim.original_job_completed!==false||claim.production_changed!==false||
+  delivery.kind!=='RESUME'||delivery.event_id!==direction.event_id||
+  delivery.owner_id!==direction.owner_id||delivery.shift_id!==direction.shift_id||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==runId||
+  release.release_sha!==delivery.release_sha||release.shift_id!==direction.shift_id||release.release_activated!==false||
+  guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||guard.execution_authorized!==false||
+  guard.original_job_completed!==false||guard.owner_id!==direction.owner_id||guard.shift_id!==direction.shift_id||
+  guard.continuity_root_id!==direction.continuity_root_id||guard.revision!==direction.continuity_revision||
+  guard.continuity_head_sha256!==direction.continuity_head_sha256)return denied();
+ let gate;
+ try{gate=await call(db,'reality_read_exact_signed_original_lineage_scope_v1',{
+  p_event:delivery.event_id,p_run:runId,p_lease:leaseId,p_sha:delivery.release_sha},{fetchImpl,timeoutMs:5000});}
+ catch{return denied();}
+ if(gate?.status!=='EXISTING_ORIGINAL_AUTHORIZED_INTERNAL_MAINTENANCE'||gate.read_only!==true||
+  gate.execution_authorized!==false||gate.installation_authorized!==false||gate.original_job_completed!==false||
+  !UUID.test(gate.existing_maintenance_id||'')||gate.next_action!==key||
+  !['owner_id','shift_id','original_work_id','source_ref','event_id','continuity_root_id','continuity_head_sha256',
+   'continuity_revision','qualifier_receipt_sha256'].every(k=>gate[k]===direction[k]))return denied();
+ const {stageVerifiedSignedOriginalLineagePacket}=await import('./reality-signed-original-lineage-packet-v1.js');
+ return stageVerifiedSignedOriginalLineagePacket({db,env,gate,shiftId:direction.shift_id,workerRunId:runId,
+  expectedContinuityRootId:direction.continuity_root_id,expectedSignedWake:{event_id:delivery.event_id,
+   lease_id:leaseId,release_sha:delivery.release_sha},call,fetchImpl});
+}
+
 async function runClaimedMaintenanceCandidateWake({
  db,claim,delivery,release,guard,runId,leaseId,env=process.env,fetchImpl=fetch,
  generate,call=shiftRpc
@@ -741,7 +778,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

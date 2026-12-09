@@ -11,6 +11,9 @@ on:
       - 'sql/reality-final-loop-governed-auto-trigger-transport-v1.sql'
       - 'sql/reality-signed-maintenance-frozen-test-build-v1.sql'
       - 'sql/reality-exact-signed-maintenance-repair-candidate-v1.sql'
+      - 'sql/reality-exact-signed-original-lineage-evidence-v1.sql'
+      - 'test/reality-exact-signed-original-lineage-schema-v1.sql'
+      - 'test/reality-exact-signed-original-lineage-evidence-v1.sql'
       - 'test/reality-exact-signed-maintenance-repair-candidate-v1.sql'
       - 'reality-chat-employee-shift-card-v1.js'
       - 'api/reality/personal-governed-employee-shift.js'
@@ -105,6 +108,9 @@ on:
       - 'sql/reality-final-loop-governed-auto-trigger-transport-v1.sql'
       - 'sql/reality-signed-maintenance-frozen-test-build-v1.sql'
       - 'sql/reality-exact-signed-maintenance-repair-candidate-v1.sql'
+      - 'sql/reality-exact-signed-original-lineage-evidence-v1.sql'
+      - 'test/reality-exact-signed-original-lineage-schema-v1.sql'
+      - 'test/reality-exact-signed-original-lineage-evidence-v1.sql'
       - 'test/reality-exact-signed-maintenance-repair-candidate-v1.sql'
       - 'reality-chat-employee-shift-card-v1.js'
       - 'api/reality/personal-governed-employee-shift.js'
@@ -351,6 +357,11 @@ jobs:
           PGDATABASE=reality_exact_checkpoint_event_fence psql -X -v ON_ERROR_STOP=1 -f test/reality-final-loop-exact-checkpoint-event-fence-v1.sql
           createdb reality_exact_original_delivery
           PGDATABASE=reality_exact_original_delivery psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-original-delivery-v1.sql
+          createdb reality_exact_signed_original_lineage
+          # Run the exact policy and RPC bodies against a disposable catalog fixture.
+          # The separate release process must still prove the audited DB baseline.
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.read_original_postmaintenance_gate_scoped_v1/,$p' sql/reality-exact-signed-original-lineage-evidence-v1.sql > "$RUNNER_TEMP/exact-lineage-bodies.sql"
+          PGDATABASE=reality_exact_signed_original_lineage psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-original-lineage-schema-v1.sql -f "$RUNNER_TEMP/exact-lineage-bodies.sql" -f test/reality-exact-signed-original-lineage-evidence-v1.sql
           createdb reality_exact_signed_repair_candidate
           PGDATABASE=reality_exact_signed_repair_candidate psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-maintenance-repair-candidate-v1.sql
           createdb reality_exact_signed_recovery

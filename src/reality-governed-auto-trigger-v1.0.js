@@ -371,6 +371,7 @@ export function routeVerifiedFinalLoopResumeTrigger({continuity:c,shiftId,claime
  }
  const qualified=c.governed_qualification_handoffs.filter(q=>
   q?.source_ref===r.source_ref&&q.original_work_id===r.original_work_id);
+ const lineageAction='VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI';
  const reviewAction='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
  const terminalAction='QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY';
  const action='VERIFY_DISTINCT_CASE_SPECIFIC_FROZEN_CI_REUSE_PRIOR_DIAGNOSTIC';
@@ -378,7 +379,15 @@ export function routeVerifiedFinalLoopResumeTrigger({continuity:c,shiftId,claime
  // exact current qualifier and event select the type; each adapter below
  // independently enforces its own effect/authority contract.
  const selectedCapability=Universe.resolveQualifiedCapabilityKey({event:r,handoff:h,
-  qualifications:qualified,registeredActionKeys:[reviewAction,terminalAction,action]});
+  qualifications:qualified,registeredActionKeys:[reviewAction,terminalAction,action,lineageAction]});
+ if(r.next_qualified_action===lineageAction){
+  if(claimedEventId===null||selectedCapability!==lineageAction||h.next_qualified_action!==lineageAction||
+     !Array.isArray(h.unresolved_proof_gates)||!h.unresolved_proof_gates.includes('SOURCE_LINEAGE_UNVERIFIED'))
+   return reject('EXACT_ORIGINAL_LINEAGE_EVENT_QUALIFICATION_REQUIRED');
+  return safe('FINAL_LOOP_GOVERNED_ORIGINAL_LINEAGE_EVIDENCE_DUE',{...base,next_action:lineageAction,
+   qualifier_receipt_sha256:r.source_receipt_sha256,dispatch_permitted:false,resume_event:null,
+   existing_lineage_evidence_only:true,new_attempt_authorized:false});
+ }
  // An exact review route is independently accepted, READ-ONLY review scope.
  // Its trigger is not the maintenance verifier and cannot renew repair budget.
  if(r.event_kind==='QUALIFIER_PROOF_CHANGED'&&r.next_qualified_action===reviewAction){
@@ -510,7 +519,7 @@ export function verifyCanonicalGovernedWakeDelivery(scope,env=process.env){
    env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED==='true'&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&scope.event_id!==scope.shift_id:
    ['PREPARE_EXACT_SAME_ORIGINAL_RECOVERY','INSTALL_EXACT_OWNER_APPROVED_ORIGINAL',
     'VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL','STAGE_EXACT_SIGNED_CHILD_SOURCE',
-    'GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)?
+    'GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE','VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)?
    scope.kind==='RESUME'&&scope.event_id!==scope.shift_id:
    env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&(scope.kind==='RESUME'||(scope.kind==='START'&&scope.event_id===scope.shift_id)));
 }

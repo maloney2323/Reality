@@ -550,15 +550,17 @@ export default async function handler(req,res){
   };
 
   const deliveryCapability=process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
+  const originalLineageLane=deliveryCapability==='VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI';
   const repairCandidateLane=deliveryCapability==='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE';
   const childSourceStagingLane=deliveryCapability==='STAGE_EXACT_SIGNED_CHILD_SOURCE';
   const exactDeliveryLane=['INSTALL_EXACT_OWNER_APPROVED_ORIGINAL','VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'].includes(deliveryCapability);
-  const readSignedWorkerReleaseWitness=async(unifiedGraph)=>{
+  const readSignedWorkerReleaseWitness=async(unifiedGraph,{exactLineageEvent=false}={})=>{
   const signedWorkerReleaseOperatingLane=inspectFinalLoopSignedWorkerOperatingLane({
    env:process.env,dbProject:db.project
   });
   const registeredRecoveryActionKeys=Object.freeze([
    'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+   ...(originalLineageLane&&exactLineageEvent?[deliveryCapability]:[]),
    ...(repairCandidateLane&&canonicalWakeClaim?.exact_repair_candidate_scope?[deliveryCapability]:[]),
    ...(childSourceStagingLane&&canonicalWakeClaim?.exact_child_source_staging_scope?[deliveryCapability]:[]),
    ...(exactDeliveryLane&&canonicalWakeClaim?.exact_original_delivery_scope?[deliveryCapability]:[]),
@@ -752,6 +754,32 @@ export default async function handler(req,res){
    const ingressTrigger=routeVerifiedFinalLoopResumeTrigger({
     continuity:finalLoopContinuityIngress,shiftId:wakeReceipt.shift_id,
     claimedEventId:governedWakeScope.event_id});
+   if(originalLineageLane||ingressTrigger.status==='FINAL_LOOP_GOVERNED_ORIGINAL_LINEAGE_EVIDENCE_DUE'){
+    if(!originalLineageLane||claimedParentStage||ingressTrigger.status!=='FINAL_LOOP_GOVERNED_ORIGINAL_LINEAGE_EVIDENCE_DUE')
+     throw Error('EXACT_ORIGINAL_LINEAGE_EVENT_UNVERIFIED');
+    workerStage='EXACT_SIGNED_ORIGINAL_LINEAGE_EVIDENCE';
+    const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
+     {expectedShiftId:wakeReceipt.shift_id});
+    const witness=await readSignedWorkerReleaseWitness(graph,{exactLineageEvent:true});
+    const current=await requireFreshFinalLoopContinuity(graph);
+    const direction=routeVerifiedFinalLoopResumeTrigger({continuity:current,shiftId:wakeReceipt.shift_id,
+     claimedEventId:governedWakeScope.event_id});
+    const evidence=await Universe.stageClaimedOriginalLineage({db,delivery:governedWakeScope,claim:canonicalWakeClaim,
+     release:witness.signedWorkerDurableReleaseWake,guard:current.shared_continuity_guard,direction,
+     runId:actualWorkerRunId,leaseId:governedWakeClaimId});
+    if(evidence.source_reconciled!==true||evidence.original_work_id!==direction.original_work_id||
+     evidence.continuity_root_id!==direction.continuity_root_id||evidence.original_job_completed!==false||
+     evidence.original_claim_admitted!==false||evidence.installation_authorized!==false)
+     throw Error('EXACT_ORIGINAL_LINEAGE_INDEPENDENT_READBACK_UNVERIFIED_NO_REPLAY');
+    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
+     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:evidence.status});
+    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
+     throw Error('EXACT_ORIGINAL_LINEAGE_PULSE_UNVERIFIED');
+    durableWorkerCompletion=pulse;
+    if(!await attestCompletion(db)||!await releaseCompletedWake(db))throw Error('EXACT_ORIGINAL_LINEAGE_CLOSEOUT_UNVERIFIED');
+    return res.status(200).json({status:evidence.status,signed_original_lineage_evidence:evidence,
+     original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false});
+   }
    if(!claimedParentStage&&ingressTrigger.status==='FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY'){
     workerStage='EXACT_SIGNED_CASE_CI_VERIFIER';
     const current=await requireFreshFinalLoopContinuity();
