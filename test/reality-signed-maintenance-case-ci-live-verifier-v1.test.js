@@ -1,3 +1,4 @@
+import {selectExactCaseCiScope} from '../supabase/functions/reality-signed-maintenance-repair-source-broker-v1/exact-case-scope.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -158,7 +159,7 @@ test('current exact proof-change signal routes to the existing signed case verif
    continuity_revision:2,condition_kind:event.event_kind,
    next_qualified_action:'VERIFY_DISTINCT_CASE_SPECIFIC_FROZEN_CI_REUSE_PRIOR_DIAGNOSTIC'}]};
  const selection=selectSignedCaseCiResumeEvent(shadow,shift);
- assert.deepEqual(selection,{event_id:eventId,source_ref:source});
+ assert.deepEqual(selection,{event_id:eventId,source_ref:source,original_work_id:event.original_work_id});
  for(const bad of [
   {...shadow,execution_authorized:true},
   {...shadow,events:[{...event,source_current:false}]},
@@ -171,7 +172,7 @@ test('current exact proof-change signal routes to the existing signed case verif
  const fetchImpl=async(_url,opts)=>{
   calls++;
   assert.equal(JSON.parse(opts.body).resume_event_id,eventId);
-  return {ok:true,json:async()=>({...verified,resume_event_id:eventId,source_ref:source})};
+  return {ok:true,json:async()=>({...verified,resume_event_id:eventId,source_ref:source,original_work_id:event.original_work_id})};
  };
  const r=await continueSignedMaintenanceCaseCiVerification({...args,fetchImpl});
  assert.equal(calls,1);
@@ -181,6 +182,28 @@ test('current exact proof-change signal routes to the existing signed case verif
  assert.equal(r.installation_authorized,false);
  await assert.rejects(continueSignedMaintenanceCaseCiVerification({...args,
   fetchImpl:async()=>({ok:true,json:async()=>({...verified,resume_event_id:eventId,
-   source_ref:'https://github.com/maloney2323/Reality/pull/308'})})}),
+   original_work_id:event.original_work_id,source_ref:'https://github.com/maloney2323/Reality/pull/308'})})}),
   /SIGNED_CASE_CI_LIVE_EXACT_MAINTENANCE_INDEPENDENT_FROZEN_RECEIPT_INVALID/);
+});
+
+test('existing case CI selects the signed original even with two jobs on one source',()=>{
+ const event={original_work_id:'work:'+'1'.repeat(32),source_ref:'https://github.com/maloney2323/Reality/pull/307'};
+ const owner='fixture-owner';
+ const exact={existing_original_work_id:event.original_work_id,source_ref:event.source_ref,owner_id:owner,shift_id:shift};
+ const unrelated={...exact,existing_original_work_id:'work:'+'2'.repeat(32)};
+ assert.deepEqual(selectExactCaseCiScope([unrelated,exact],event,owner,shift),[exact]);
+ for(const cases of [[unrelated],[{...exact,existing_original_work_id:null}],[exact,exact],
+  [{...exact,shift_id:'wrong-shift'}],[{...exact,owner_id:'wrong-owner'}],
+  [{...exact,source_ref:event.source_ref+'1'}]])
+   assert.deepEqual(selectExactCaseCiScope(cases,event,owner,shift),[]);
+ const sql=readFileSync(new URL('../supabase/migrations/20261209031500_exact_original_maintenance_case_ci_scope_v1.sql',import.meta.url),'utf8');
+ assert.match(sql,/'existing_original_work_id',h\.existing_original_work_id/);
+ assert.doesNotMatch(sql,/\b(insert into|update reality_internal|delete from)\b/i);
+});
+
+test('signed case CI rejects a proof for a different original on the same source',async()=>{
+ const event={event_id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',source_ref:'https://github.com/maloney2323/Reality/pull/307',original_work_id:'work:'+'1'.repeat(32)};
+ await assert.rejects(continueSignedMaintenanceCaseCiVerification({db,env,shiftId:shift,workerRunId:worker,resumeEvent:event,
+  fetchImpl:async()=>({ok:true,json:async()=>({...verified,resume_event_id:event.event_id,source_ref:event.source_ref,original_work_id:'work:'+'2'.repeat(32)})})}),
+  /EXACT_MAINTENANCE_INDEPENDENT_FROZEN_RECEIPT_INVALID/);
 });

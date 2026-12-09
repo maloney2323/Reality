@@ -1,3 +1,4 @@
+import {selectExactCaseCiScope} from "./exact-case-scope.js";
 // Read-only GitHub source transport for EXACT existing signed maintenance
 // candidates. Reuses Reality's Supabase GitHub broker credential. Never
 // writes GitHub, executes model source, changes owner authority, or settles.
@@ -310,8 +311,7 @@ async function verifiedCaseCi(c:{url:string,key:string,github:string},b:any){
   if(shadow?.status!=='FINAL_LOOP_EVENT_SUBSCRIPTIONS_AND_SIGNAL_TRACE_READ_ONLY'||
      shadow.shift_id!==b.shift_id||shadow.execution_authorized!==false||events.length!==1)
    return response(200,'NO_CURRENT_EXACT_CASE_CI_RESUME_EVENT',{reviewed_count:0});
-  cases=scope.cases.filter((x:any)=>x.source_ref===events[0].source_ref&&
-   x.owner_id===scope.owner_id&&x.shift_id===b.shift_id);
+  cases=selectExactCaseCiScope(scope.cases,events[0],scope.owner_id,b.shift_id);
   if(cases.length!==1)return response(200,'NO_CURRENT_EXACT_CASE_CI_RESUME_EVENT',{reviewed_count:0});
  }
  const runs=await github(c,'/actions/runs?branch='+
@@ -340,7 +340,8 @@ async function verifiedCaseCi(c:{url:string,key:string,github:string},b:any){
   if(result!==null)
    return response(200,result.status,{
     maintenance_id:result.maintenance_id,shift_id:result.shift_id,
-    ...(scoped?{resume_event_id:b.resume_event_id,source_ref:original.source_ref}:{}),
+    ...(scoped?{resume_event_id:b.resume_event_id,source_ref:original.source_ref,
+     original_work_id:original.existing_original_work_id}:{}),
     github_run_id:result.github_run_id,
     case_specific_ci_receipt_sha256:result.case_specific_ci_receipt_sha256,
     case_specific_frozen_red_attested:true,

@@ -4,6 +4,7 @@
 // can advance. No new job/shift, model-authored proof, install or settlement.
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const SHA=/^[a-f0-9]{40}$/;
+const ORIGINAL=/^work:[a-f0-9]{32}$/;
 const HASH=/^sha256:[a-f0-9]{64}$/;
 const error=x=>{throw Error('SIGNED_CASE_CI_LIVE_'+x)};
 const safe=(status,extra={})=>Object.freeze({
@@ -28,7 +29,7 @@ export function selectSignedCaseCiResumeEvent(shadow,shiftId){
    s.condition_kind===e.event_kind&&
    s.next_qualified_action==='VERIFY_DISTINCT_CASE_SPECIFIC_FROZEN_CI_REUSE_PRIOR_DIAGNOSTIC'));
  return matches.length===1?Object.freeze({event_id:matches[0].event_id,
-  source_ref:matches[0].source_ref}):null;
+  source_ref:matches[0].source_ref,original_work_id:matches[0].original_work_id}):null;
 }
 export async function continueSignedMaintenanceCaseCiVerification({
  db,env=process.env,shiftId,workerRunId,resumeEvent=null,fetchImpl=fetch
@@ -42,7 +43,7 @@ export async function continueSignedMaintenanceCaseCiVerification({
   !SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')||
   typeof fetchImpl!=='function')
   error('EXACT_EXISTING_SIGNED_SHIFT_WORKER_REQUIRED');
- if(resumeEvent!==null&&(!UUID.test(resumeEvent.event_id||'')||
+ if(resumeEvent!==null&&(!UUID.test(resumeEvent.event_id||'')||!ORIGINAL.test(resumeEvent.original_work_id||'')||
   !/^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/.test(resumeEvent.source_ref||'')))
   error('EXACT_RESUME_EVENT_REQUIRED');
  let response;
@@ -83,7 +84,8 @@ export async function continueSignedMaintenanceCaseCiVerification({
   return safe(r.status,{reviewed_count:r.reviewed_count??0});
  if(r.status!=='EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED'||
   r.shift_id!==shiftId||!UUID.test(r.maintenance_id||'')||
-  (resumeEvent!==null&&(r.resume_event_id!==resumeEvent.event_id||r.source_ref!==resumeEvent.source_ref))||
+  (resumeEvent!==null&&(r.resume_event_id!==resumeEvent.event_id||r.source_ref!==resumeEvent.source_ref||
+   r.original_work_id!==resumeEvent.original_work_id))||
   !Number.isSafeInteger(r.github_run_id)||r.github_run_id<1||
   !HASH.test(r.case_specific_ci_receipt_sha256||'')||
   r.case_specific_frozen_red_attested!==true||
@@ -92,7 +94,7 @@ export async function continueSignedMaintenanceCaseCiVerification({
   error('EXACT_MAINTENANCE_INDEPENDENT_FROZEN_RECEIPT_INVALID');
  return Object.freeze({
   status:r.status,shift_id:shiftId,maintenance_id:r.maintenance_id,
-  ...(resumeEvent?{resume_event_id:r.resume_event_id,source_ref:r.source_ref}:{}),
+  ...(resumeEvent?{resume_event_id:r.resume_event_id,source_ref:r.source_ref,original_work_id:r.original_work_id}:{}),
   github_run_id:r.github_run_id,
   case_specific_ci_receipt_sha256:r.case_specific_ci_receipt_sha256,
   case_specific_frozen_red_attested:true,
@@ -128,7 +130,8 @@ export async function verifyClaimedMaintenanceCaseCi({
     trigger.owner_id!==delivery.owner_id||trigger.shift_id!==claim.shift_id||
     trigger.event_id!==claim.event_id||trigger.dispatch_permitted!==true||
     trigger.execution_authorized_by_trigger!==false||
-    event?.event_id!==claim.event_id||event.source_ref!==trigger.source_ref)
+    event?.event_id!==claim.event_id||event.source_ref!==trigger.source_ref||
+    event.original_work_id!==trigger.original_work_id||!ORIGINAL.test(event.original_work_id||''))
   return safe('EXACT_SIGNED_CASE_CI_DISPATCH_SCOPE_UNVERIFIED');
  return continueSignedMaintenanceCaseCiVerification({
   db,env,shiftId:claim.shift_id,workerRunId,resumeEvent:event,fetchImpl

@@ -465,7 +465,7 @@ export function routeVerifiedFinalLoopResumeTrigger({continuity:c,shiftId,claime
   return reject('CURRENT_QUALIFIED_ACTION_OR_PROOF_MISMATCH');
  return safe('FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY',{
   ...base,dispatch_permitted:true,next_action:action,
-  resume_event:Object.freeze({event_id:r.event_id,source_ref:r.source_ref})});
+  resume_event:Object.freeze({event_id:r.event_id,source_ref:r.source_ref,original_work_id:r.original_work_id})});
 }
 
 
