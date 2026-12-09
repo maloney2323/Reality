@@ -709,6 +709,10 @@ function isVerifiedOriginalDeliveryWakeResult(result){
  return result?.production_changed===false&&(
   result.status==='GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT'&&
    result.source_installed===true&&result.original_job_completed===false||
+  result.status==='EXACT_SIGNED_ORIGINAL_INSTALL_ALREADY_RECORDED_NO_REPLAY'&&
+   result.durable_installation_reobserved===true&&result.provider_write_attempted===false&&
+   result.replay_authorized===false&&result.installation_authorized===false&&
+   result.source_installed===true&&result.original_job_completed===false||
   ['EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED','EXACT_GENERAL_ORIGINAL_RETURN_ALREADY_PRESENT'].includes(result.status)&&
    result.continuity_return_committed===true&&result.original_job_completed===true);
 }

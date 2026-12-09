@@ -261,6 +261,17 @@ Deno.serve(async req=>{
      scope.status==='GENERAL_INSTALL_AUTHORIZED_SHIFT_NOT_CURRENT')
    return safe(scope.status,{installation_authorized:false});
   if(!validScope(scope))fail('EXACT_OWNER_APPROVED_SCOPE_NOT_VERIFIED');
+  // The exact RPC already joined the durable installed phase to this
+  // event, run and lease. Re-observe it without another provider write,
+  // claim, or credential requirement. Provider verification is separate.
+  if(exactWake&&(scope.phase==='SOURCE_INSTALLED'||scope.phase==='DEPLOYMENT_VERIFIED')){
+   if(!SHA.test(scope.installed_commit_sha||''))fail('DURABLE_INSTALLED_COMMIT_NOT_VERIFIED');
+   return safe('GENERAL_INSTALL_SOURCE_ALREADY_INSTALLED_POSTINSTALL_MONITORING',{
+    original_work_id:scope.original_work_id,shift_id:scope.shift_id,installed_commit_sha:scope.installed_commit_sha,
+    source_installed:true,installation_authorized:false,durable_installation_reobserved:true,
+    provider_write_attempted:false,replay_authorized:false,
+    next_gate:'INDEPENDENT_SAME_ORIGINAL_POSTINSTALL_CI_AND_DEPLOYMENT_RECEIPTS'});
+  }
   const token=Deno.env.get('REALITY_GITHUB_BROKER_TOKEN')||'';
   if(token.length<25)
    return safe('GENERAL_INSTALL_REAL_GITHUB_CREDENTIAL_NOT_VERIFIED',{

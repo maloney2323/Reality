@@ -154,3 +154,27 @@ test('the signed worker original route does not accept model-selected, foreign, 
  assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(result),true);
  assert.equal(result.original_job_completed,false);
 });
+
+test('the same signed installation wake may observe a durable install without treating it as settlement or replay',async()=>{
+ const f=fixture('INSTALL');
+ const held={status:'GENERAL_INSTALL_SOURCE_ALREADY_INSTALLED_POSTINSTALL_MONITORING',
+  original_work_id:work,shift_id:id(5),installed_commit_sha:commit,source_installed:true,
+  original_job_completed:false,production_changed:false,installation_authorized:false,
+  durable_installation_reobserved:true,provider_write_attempted:false,replay_authorized:false};
+ const route=async reply=>Universe.runClaimedOriginalDeliveryWake({...f,runId:id(2),leaseId:id(3),fetchImpl:async(url,opts)=>{
+  assert.match(url,/general-original-installer-v1$/);
+  assert.deepEqual(parseExactGeneralOriginalDeliveryBody(opts.body,'execute_exact_signed_owner_approved_original_install'),exactArgs);
+  return {ok:true,json:async()=>reply};
+ }});
+ const prior=await route(held);
+ assert.equal(prior.status,'EXACT_SIGNED_ORIGINAL_INSTALL_ALREADY_RECORDED_NO_REPLAY');
+ assert.equal(prior.next_gate,'INDEPENDENT_SAME_ORIGINAL_POSTINSTALL_CI_AND_DEPLOYMENT_RECEIPTS');
+ assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(prior),true);
+ assert.equal(prior.original_job_completed,false);
+ for(const invalid of [{shift_id:id(12)},{durable_installation_reobserved:false},{provider_write_attempted:true},
+  {replay_authorized:true},{installation_authorized:true},{installed_commit_sha:null}]){
+  const x=await route({...held,...invalid});
+  assert.equal(x.status,'EXACT_SIGNED_ALREADY_INSTALLED_READBACK_UNVERIFIED_NO_REPLAY');
+  assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(x),false);
+ }
+});
