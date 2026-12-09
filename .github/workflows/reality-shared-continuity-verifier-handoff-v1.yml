@@ -243,51 +243,71 @@ jobs:
         run: node --test --test-name-pattern='signed exact checkpoint uses the second candidate' test/reality-final-loop-signed-worker-bridge-v1.test.js
       - name: Verify source identity, Continuity head, verifier and Universe fences
         run: |
-          node --test test/reality-governed-auto-trigger-v1.0.test.js
-          node --test test/reality-final-loop-governed-start-v1.test.js test/reality-mixed-shift-receipts-v1.test.js test/reality-automatic-shift-supervisor-v1.test.js test/reality-final-loop-pr-source-handoff-v1.test.js
-          node --test test/reality-final-loop-signed-worker-bridge-v1.test.js test/reality-final-loop-universe-feedback-v1.test.js
-          node --test --test-name-pattern='working-version read-only preflight' test/reality-riley-service-original-runtime-v1.test.js
-          node --test test/reality-shift-continuity-independent-review-v1.test.js
-          node --test test/reality-chat-self-visibility-v1.test.js
-          node --test test/reality-chat-optional-evidence-v1.test.js
-          node --check reality-chat-final-loop-child-approval-v1.js
-          node --test test/reality-final-loop-chat-recovery-approval-v1.test.js
-          node --test test/reality-final-loop-shared-owner-packet-v1.test.js
-          node --test test/reality-final-loop-whole-cycle-acceptance-v1.test.js
-          node --test test/reality-final-loop-proof-carrying-recovery-v1.test.js
-          node --test test/reality-final-loop-pr307-recovery-harness-v1.test.js
-          node --test test/reality-final-loop-signed-proof-recovery-v1.test.js
-          node --test test/reality-final-loop-existing-case-ci-bridge-v1.test.js
-          node --test test/reality-signed-maintenance-case-ci-live-verifier-v1.test.js
-          node --test test/reality-signed-maintenance-repair-model-candidate-v1.test.js
-          node --test test/reality-final-loop-blocker-liveness-v1.test.js
-          node --test test/reality-signed-original-lineage-packet-v1.test.js
-          node --experimental-strip-types --test test/reality-final-loop-technical-ci-evidence-verifier-v1.test.js
-          node --experimental-strip-types --test test/reality-existing-broker-release-ci-v1.test.js
-          node --test test/reality-final-loop-technical-ci-continuity-writer-v1.test.js
-          node --test test/reality-final-loop-staged-plan-action-router-v1.test.js
-          node --test test/reality-final-loop-existing-parent-continuation-v1.test.js
-          node --experimental-strip-types --test test/reality-final-loop-existing-parent-broker-v1.test.js
-          node --check test/fixtures/reality-transactional-provider-host-v1.js
-          node --test test/reality-final-loop-transactional-provider-proof-v1.test.js
-          node --check api/reality/owner-final-loop-parent-delivery.js
-          node --check reality-chat-final-loop-parent-delivery-v1.js
-          node --test test/reality-final-loop-universe-feedback-v1.test.js
-          node --test test/reality-final-loop-universe-admission-contract-v1.test.js
-          node --test test/reality-final-loop-universe-admission-inventory-v1.test.js
+          # Run each existing isolated check even if a peer fails. The aggregate
+          # step remains a hard gate: any nonzero result blocks the source bundle.
+          set -euo pipefail
+          failed=0
+          checked=0
+          run_qualification_check() {
+            local rc=0
+            checked=$((checked + 1))
+            if "$@"; then
+              rc=0
+            else
+              rc=$?
+              failed=$((failed + 1))
+            fi
+            printf 'QUALIFICATION_CHECK %s status=%s: ' "$checked" "$rc"
+            printf '%q ' "$@"
+            printf '\n'
+          }
+          run_qualification_check node --test test/reality-governed-auto-trigger-v1.0.test.js
+          run_qualification_check node --test test/reality-final-loop-governed-start-v1.test.js test/reality-mixed-shift-receipts-v1.test.js test/reality-automatic-shift-supervisor-v1.test.js test/reality-final-loop-pr-source-handoff-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-signed-worker-bridge-v1.test.js test/reality-final-loop-universe-feedback-v1.test.js
+          run_qualification_check node --test --test-name-pattern='working-version read-only preflight' test/reality-riley-service-original-runtime-v1.test.js
+          run_qualification_check node --test test/reality-shift-continuity-independent-review-v1.test.js
+          run_qualification_check node --test test/reality-chat-self-visibility-v1.test.js
+          run_qualification_check node --test test/reality-chat-optional-evidence-v1.test.js
+          run_qualification_check node --check reality-chat-final-loop-child-approval-v1.js
+          run_qualification_check node --test test/reality-final-loop-chat-recovery-approval-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-shared-owner-packet-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-whole-cycle-acceptance-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-proof-carrying-recovery-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-pr307-recovery-harness-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-signed-proof-recovery-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-existing-case-ci-bridge-v1.test.js
+          run_qualification_check node --test test/reality-signed-maintenance-case-ci-live-verifier-v1.test.js
+          run_qualification_check node --test test/reality-signed-maintenance-repair-model-candidate-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-blocker-liveness-v1.test.js
+          run_qualification_check node --test test/reality-signed-original-lineage-packet-v1.test.js
+          run_qualification_check node --experimental-strip-types --test test/reality-final-loop-technical-ci-evidence-verifier-v1.test.js
+          run_qualification_check node --experimental-strip-types --test test/reality-existing-broker-release-ci-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-technical-ci-continuity-writer-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-staged-plan-action-router-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-existing-parent-continuation-v1.test.js
+          run_qualification_check node --experimental-strip-types --test test/reality-final-loop-existing-parent-broker-v1.test.js
+          run_qualification_check node --check test/fixtures/reality-transactional-provider-host-v1.js
+          run_qualification_check node --test test/reality-final-loop-transactional-provider-proof-v1.test.js
+          run_qualification_check node --check api/reality/owner-final-loop-parent-delivery.js
+          run_qualification_check node --check reality-chat-final-loop-parent-delivery-v1.js
+          run_qualification_check node --test test/reality-final-loop-universe-feedback-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-universe-admission-contract-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-universe-admission-inventory-v1.test.js
           # Re-run the existing Chat functional contract in the same networkless container.
           # This is regression proof only, not the signed-original acceptance workflow receipt.
-          docker pull node:22.14.0-bookworm-slim
-          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 128 --memory 1g --cpus 2 --user 65534:65534 --tmpfs /tmp:rw,noexec,nosuid,size=64m --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" -w /work node:22.14.0-bookworm-slim node --test test/reality-signed-chat-full-goal-functional-v1.test.js test/reality-signed-chat-recovery-claim-to-quarantine-v1.test.js test/reality-signed-chat-recovery-spec-target-review-v1.test.js test/reality-signed-chat-original-goal-gap-continuation-v1.test.js test/reality-generalized-original-install-review-v1.test.js test/reality-signed-chat-full-goal-adapter-v1.test.js
-          node --check api/reality/personal-employee-work-audit.js
-          node --check reality-employee-work-audit-ui-v1.js
-          node --check reality-past-present-future-v1.js
-          node --check api/reality/personal-continuous-qualification.js
-          node --check reality-chat-continuous-qualification-v1.js
-          node --test test/reality-final-loop-executive-brief-v1.test.js
-          node --test test/reality-final-loop-source-admission-trigger-v1.test.js
-          node --test test/reality-final-loop-canonical-handoff-v1.test.js test/reality-unified-shift-execution-controller-v1.test.js test/reality-final-loop-time-horizon-v1.test.js
-          node --test test/reality-current-shift-auto-admission-handoff-v1.test.js
+          run_qualification_check docker pull node:22.14.0-bookworm-slim
+          run_qualification_check docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 128 --memory 1g --cpus 2 --user 65534:65534 --tmpfs /tmp:rw,noexec,nosuid,size=64m --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" -w /work node:22.14.0-bookworm-slim node --test test/reality-signed-chat-full-goal-functional-v1.test.js test/reality-signed-chat-recovery-claim-to-quarantine-v1.test.js test/reality-signed-chat-recovery-spec-target-review-v1.test.js test/reality-signed-chat-original-goal-gap-continuation-v1.test.js test/reality-generalized-original-install-review-v1.test.js test/reality-signed-chat-full-goal-adapter-v1.test.js
+          run_qualification_check node --check api/reality/personal-employee-work-audit.js
+          run_qualification_check node --check reality-employee-work-audit-ui-v1.js
+          run_qualification_check node --check reality-past-present-future-v1.js
+          run_qualification_check node --check api/reality/personal-continuous-qualification.js
+          run_qualification_check node --check reality-chat-continuous-qualification-v1.js
+          run_qualification_check node --test test/reality-final-loop-executive-brief-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-source-admission-trigger-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-canonical-handoff-v1.test.js test/reality-unified-shift-execution-controller-v1.test.js test/reality-final-loop-time-horizon-v1.test.js
+          run_qualification_check node --test test/reality-current-shift-auto-admission-handoff-v1.test.js
+          printf 'QUALIFICATION_TOTAL checked=%s failed=%s\n' "$checked" "$failed"
+          test "$failed" -eq 0
 
       - name: Execute genuine historical RED and corrected GREEN for source-bound technical blocker
         env:
