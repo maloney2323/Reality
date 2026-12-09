@@ -853,7 +853,7 @@ async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId
  const denied=()=>freeze({status:'SIGNED_CHAT_FULL_GOAL_EXACT_WAKE_UNVERIFIED',
   original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false});
  if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
-  !['VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
+  !['VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
   delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
   !UUID.test(delivery.event_id||'')||!UUID.test(delivery.owner_id||'')||!UUID.test(leaseId||'')||
   claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.event_id!==delivery.event_id||
@@ -861,6 +861,11 @@ async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId
   claim.original_job_completed!==false||claim.production_changed!==false||
   release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.shift_id!==delivery.shift_id||
   release.worker_run_id!==runId||release.release_sha!==delivery.release_sha||release.release_activated!==false)return denied();
+ if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW'){
+  const {stageGeneralizedVerifiedOriginalInstallReview}=await import('./reality-generalized-original-install-review-v1.js');
+  return stageGeneralizedVerifiedOriginalInstallReview({db,env,workerRunId:runId,
+   expectedSignedWake:{...delivery,lease_id:leaseId},callRpc:call,fetchImpl});
+ }
  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT'){
   const {generateNextSignedChatDevelopmentDraft}=await import('./reality-chat-new-development-worker-v1.js');
   const draft=await generateNextSignedChatDevelopmentDraft({db,env,workerRunId:runId,recoveryMode:true,
