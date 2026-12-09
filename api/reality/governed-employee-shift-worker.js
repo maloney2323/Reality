@@ -19,8 +19,6 @@ import {advanceOneFinalLoopParentDelivery}
 import {assertRealityUnifiedShiftGraph}
  from '../../src/reality-shift-unified-execution-controller-v1.js';
 import {inspectFinalLoopOnExistingSignedWorker} from '../../src/reality-final-loop-signed-worker-bridge-v1.js';
-import {routeExistingSignedCaseCiForRecovery}
- from '../../src/reality-final-loop-existing-case-ci-bridge-v1.js';
 import {verifySourceBoundTechnicalRecoveryCi}
  from '../../src/reality-final-loop-technical-ci-evidence-verifier-v1.js';
 import {returnTerminalTechnicalEvidenceToContinuity} from '../../src/reality-final-loop-technical-ci-continuity-writer-v1.js';
@@ -334,8 +332,8 @@ export default async function handler(req,res){
       qualifier_receipt_sha256:context.qualifier_receipt_sha256,evidence_readback_permitted:true,
       dispatch_permitted:false,execution_authorized_by_trigger:false,new_attempt_authorized:false,
       previous_attempt_budget_preserved:true,repeat_prior_ci_dispatch_permitted:false};
-     const ledger=await shiftRpc(db,'reality_read_owner_internal_maintenance_v1',{p_owner_id:context.owner_id});
-     const existingRoute=routeExistingSignedCaseCiForRecovery({contractProposal:proposal,maintenanceLedger:ledger,resumeTrigger:trigger});
+     const existingRoute=await Universe.readExistingMaintenanceCaseCiRoute({db,ownerId:context.owner_id,
+      shiftId:context.shift_id,contractProposal:proposal,resumeTrigger:trigger});
      workerStage='TERMINAL_TECHNICAL_PROVIDER_READBACK';
      const proof=await verifySourceBoundTechnicalRecoveryCi({db,env:process.env,contractProposal:proposal,existingCiRoute:existingRoute,
       terminalContext:context,workerRunId:actualWorkerRunId,fetchImpl:fetch});
@@ -1021,6 +1019,7 @@ export default async function handler(req,res){
      final_loop_continuity_return:finalLoopContinuityReturn,final_loop_whole_cycle_acceptance:finalLoopWholeCycleAcceptance,
      final_loop_proof_carrying_recovery:finalLoopWholeCycleAcceptance.proof_carrying_recovery??null,
      final_loop_signed_proof_recovery:finalLoopWholeCycleAcceptance.signed_proof_recovery??null,
+     final_loop_existing_case_ci_recovery:finalLoopWholeCycleAcceptance.existing_case_ci_recovery??null,
      final_loop_universe_feedback:universeReturn.feedback,final_loop_executive_brief:universeReturn.executive,
      final_loop_categorized_review_trigger:finalLoopCategorizedReviewTrigger,
      exact_shift_supervision:supervision,

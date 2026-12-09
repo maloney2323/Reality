@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import {routeExistingSignedCaseCiForRecovery}
  from '../src/reality-final-loop-existing-case-ci-bridge-v1.js';
 const sha=x=>'sha256:'+x.repeat(64);
@@ -119,16 +120,31 @@ test('reject readback from another owner and duplicate source rows',()=>{
   maintenanceLedger:ledger([item,{...item}])});
  assert.equal(duplicate.status,'RECOVERY_CASE_CI_SOURCE_AMBIGUOUS_OR_UNREGISTERED');
 });
-test('existing signed worker routes from actual owner maintenance ledger, no extra executor',()=>{
- const src=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
-  import.meta.url),'utf8');
- assert.match(src,/routeExistingSignedCaseCiForRecovery/);
- assert.match(src,/reality_read_owner_internal_maintenance_v1/);
- assert.match(src,/final_loop_existing_case_ci_recovery:finalLoopExistingCaseCiRecovery/);
- assert.ok(src.indexOf("workerStage='FINAL_LOOP_EXISTING_CASE_CI_RECOVERY_CLASSIFICATION'")>
-  src.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_RETURN_FENCE'"));
- assert.ok(src.indexOf("workerStage='FINAL_LOOP_EXISTING_CASE_CI_RECOVERY_CLASSIFICATION'")<
-  src.indexOf("workerStage='WORKER_RESPONSE_PUBLICATION'",src.indexOf("workerStage='FINAL_LOOP_EXISTING_CASE_CI_RECOVERY_CLASSIFICATION'")));
+test('signed worker and post-action verdict share a read-only route from the exact owner maintenance ledger',async()=>{
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ assert.match(worker,/await Universe\.readExistingMaintenanceCaseCiRoute\(/);
+ assert.match(worker,/final_loop_existing_case_ci_recovery:finalLoopWholeCycleAcceptance.existing_case_ci_recovery\?\?null/);
+ const after=worker.indexOf("workerStage='EXACT_CLAIMED_REVIEW_CONTINUITY_RETURN_FENCE'");
+ const verdict=worker.indexOf('await Universe.readSignedWholeCycleVerdict',after);
+ const publish=worker.indexOf('final_loop_existing_case_ci_recovery:',verdict);
+ assert.ok(after>=0&&verdict>after&&publish>verdict);
+ let reads=0;
+ const read=(over={})=>Universe.readExistingMaintenanceCaseCiRoute({ownerId:owner,shiftId:shift,contractProposal:candidate,
+  call:async(_db,method,args)=>{
+   reads++;assert.equal(method,'reality_read_owner_internal_maintenance_v1');
+   assert.deepEqual(args,{p_owner_id:owner});return ledger();
+  },...over});
+ const good=await read();
+ assert.equal(good.status,'RECOVERY_REUSE_VERIFIED_CI_DIAGNOSTIC_FROZEN_CASE_SPEC_MISSING');
+ assert.equal(good.original_job_completed,false);assert.equal(good.github_effect_performed,false);
+ assert.equal(good.claim_created,false);assert.equal(good.handler_invoked,false);
+ assert.equal(good.same_action_retry_rejected,true);
+ assert.notEqual((await read({ownerId:shift})).status,good.status);
+ assert.notEqual((await read({shiftId:owner})).status,good.status);
+ assert.equal(reads,1);
+ const failure=await read({call:async()=>{throw Error('ledger unavailable')}});
+ assert.equal(failure.status,'RECOVERY_EXISTING_MAINTENANCE_WARRANT_READBACK_REQUIRED');
+ assert.equal(failure.claim_created,false);
 });
 
 test('terminal evidence route reuses only completed diagnostic and exact event; never leases another attempt',()=>{

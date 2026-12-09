@@ -34,6 +34,7 @@ import {verifyClaimedMaintenanceCaseCi} from './reality-signed-maintenance-case-
 import {evaluateRealityWholeCycleAcceptance,reconcileVerifiedFinalLoopContinuation}
  from './reality-final-loop-whole-cycle-acceptance-v1.js';
 import {projectRecoveryContractFromFinalLoop} from './reality-final-loop-proof-carrying-recovery-v1.js';
+import {routeExistingSignedCaseCiForRecovery} from './reality-final-loop-existing-case-ci-bridge-v1.js';
 import {advanceOneSignedProofRecovery} from './reality-final-loop-signed-proof-recovery-worker-v1.js';
 import {classifySignedFinalLoopStagedPlanActions} from './reality-final-loop-staged-plan-action-router-v1.js';
 export const UNIVERSE_INTERFACE_VERSION='reality-universe-interface-v1';
@@ -214,6 +215,19 @@ async function readSignedPostActionUniverseFeedback({
 }
 // Report acceptance only from the existing independent post-action return,
 // never from worker completion alone. This read cannot advance a shift.
+async function readExistingMaintenanceCaseCiRoute({
+ db,ownerId,shiftId,contractProposal,resumeTrigger,call=shiftRpc,fetchImpl=fetch
+}={}){
+ const scope=contractProposal?.contract_candidate??contractProposal?.terminal_requalification;
+ const args={contractProposal,resumeTrigger};
+ if(!UUID.test(ownerId||'')||!UUID.test(shiftId||'')||scope?.owner_id!==ownerId||scope?.shift_id!==shiftId||
+  contractProposal.read_only!==true)
+  return routeExistingSignedCaseCiForRecovery(args);
+ let maintenanceLedger;
+ try{maintenanceLedger=await call(db,'reality_read_owner_internal_maintenance_v1',{p_owner_id:ownerId},{timeoutMs:5000,fetchImpl});}
+ catch{return routeExistingSignedCaseCiForRecovery(args);}
+ return routeExistingSignedCaseCiForRecovery({...args,maintenanceLedger});
+}
 async function readSignedWholeCycleVerdict({
  db,readGraph,ingress,continuityReturn,universeFeedback,verifiedContinuation=null,parentReturn=null,
  env=process.env,call=shiftRpc,fetchImpl=fetch
@@ -243,7 +257,7 @@ async function readSignedWholeCycleVerdict({
   // The existing recovery projector can report a candidate from fresh
   // classified source/approval snapshots; this read never claims it.
   if(!g.handoffs?.some(h=>h.unresolved_proof_gates?.includes('CASE_SPECIFIC_FROZEN_RED_NOT_VERIFIED')))return verdict;
-  let candidate=null,signedRecovery=null;
+  let candidate=null,signedRecovery=null,existingCaseCi=null;
   try{
    const args={p_shift_id:g.shift_id},opts={fetchImpl,timeoutMs:5000};
    const [staged,preflight]=await Promise.all([
@@ -256,8 +270,16 @@ async function readSignedWholeCycleVerdict({
    // isolated freeze adapter cannot be activated by a review or verdict.
    signedRecovery=await advanceOneSignedProofRecovery({db,env,graph,continuityReturn,stagedRoutes,ownerPackets,
     observationOnly:true,call});
+   // A terminal route must be supplied by an exact claimed event. Never
+   // synthesize that warrant from a post-action status projection.
+   if(candidate?.contract_candidate?.continuity_root_id===g.continuity_root_id){
+    const route=await readExistingMaintenanceCaseCiRoute({db,ownerId:g.owner_id,shiftId:g.shift_id,
+     contractProposal:candidate,call,fetchImpl});
+    existingCaseCi=freeze({status:route.status,next_governed_action:route.next_governed_action,
+     read_only:true,claim_created:false,handler_invoked:false,execution_authorized:false});
+   }
   }catch{return verdict;}
-  return freeze({...verdict,proof_carrying_recovery:candidate,signed_proof_recovery:signedRecovery});
+  return freeze({...verdict,proof_carrying_recovery:candidate,signed_proof_recovery:signedRecovery,existing_case_ci_recovery:existingCaseCi});
  }catch{return unverified();}
 }
  // Distribute only the already authenticated owner/shift feedback. When a
@@ -641,7 +663,7 @@ export const Universe=freeze({
  assertAuthenticatedOrigin:assertAuthenticatedChatOrigin,assessOutgoingSignalConstraints,
  inspectSignal:inspectSignalIntegrity,inspectConversationReturn:inspectFinalChatSignal,
  inspectOperationalTriggerInput,inspectOperationalTriggerReturn,
- projectFinalLoopOperationalIntelligence,readSignedPostActionUniverseFeedback,readSignedWholeCycleVerdict,projectOwnerScopedFinalLoopObservations,
+ projectFinalLoopOperationalIntelligence,readSignedPostActionUniverseFeedback,readSignedWholeCycleVerdict,readExistingMaintenanceCaseCiRoute,projectOwnerScopedFinalLoopObservations,
  projectFinalLoopProviderReviewTransition,
  projectEmployeeSourceExperience,
  hasVerifiedEvidenceCapabilityOutcome,
