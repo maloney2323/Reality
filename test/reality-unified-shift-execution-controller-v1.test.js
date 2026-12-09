@@ -97,11 +97,11 @@ test('signed worker checks the same authenticated graph before admission and aft
  const read=admission.indexOf("'reality_read_current_shift_execution_graph_v1'");
  const invoke=admission.indexOf('await advanceQualifiedLargeParentAdmission(');
  const readAfter=admission.indexOf("'reality_read_current_shift_execution_graph_v1'",invoke);
- const verified=admission.indexOf('verifyQualifiedSourceAdmissionReadback(',readAfter);
+ const verified=admission.indexOf('Universe.qualifyExactCurrentShiftAdmissionReturn(',readAfter);
  assert.ok(read>=0&&read<invoke&&invoke<readAfter&&readAfter<verified);
  assert.match(admission,/expectedShiftId:wakeReceipt\.shift_id/);
  assert.match(admission,/sourceAdmissionClaim:claimedSourceAdmission/);
- assert.match(admission,/verifyQualifiedSourceAdmissionReadback\(\{proposal,admission,graph:after,staged:afterPlans\}\)/);
+ assert.match(admission,/Universe\.qualifyExactCurrentShiftAdmissionReturn\(\{proposal,admission,graph:after,staged:afterPlans,claim:claimedSourceAdmission\}\)/);
  assert.match(rpc,/read_current_shift_execution_graph_v1/);
  assert.match(sql,/current_user<>'service_role'/);
  assert.match(sql,/w.plan_fingerprint=s.plan_fingerprint/);

@@ -512,7 +512,7 @@ export default async function handler(req,res){
   };
 
   const deliveryCapability=process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
-  const exactChatGoalLane=deliveryCapability==='VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL';
+  const exactChatGoalLane=['VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP'].includes(deliveryCapability);
   const originalLineageLane=deliveryCapability==='VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI';
   const repairCandidateLane=deliveryCapability==='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE';
   const childSourceStagingLane=deliveryCapability==='STAGE_EXACT_SIGNED_CHILD_SOURCE';

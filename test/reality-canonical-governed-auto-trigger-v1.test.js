@@ -46,7 +46,7 @@ test('transport consumes existing event only after real lease and release witnes
  const admission=worker.slice(worker.indexOf('if(claimedSourceAdmission){'),packetAt);
  assert.match(admission,/const witness=await readSignedWorkerReleaseWitness\(graph\)/);
  assert.ok(admission.indexOf('await readSignedWorkerReleaseWitness(graph)')<admission.indexOf('await advanceQualifiedLargeParentAdmission('));
- assert.match(admission,/verifyQualifiedSourceAdmissionReadback\(/);
+ assert.match(admission,/Universe\.qualifyExactCurrentShiftAdmissionReturn\(/);
  assert.match(worker,/UNGOVERNED_PERIODIC_WAKE_IGNORED/);
 });
 

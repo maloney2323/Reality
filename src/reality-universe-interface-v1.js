@@ -853,7 +853,7 @@ async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId
  const denied=()=>freeze({status:'SIGNED_CHAT_FULL_GOAL_EXACT_WAKE_UNVERIFIED',
   original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false});
  if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
-  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL'||
+  !['VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
   delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
   !UUID.test(delivery.event_id||'')||!UUID.test(delivery.owner_id||'')||!UUID.test(leaseId||'')||
   claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.event_id!==delivery.event_id||
@@ -861,6 +861,16 @@ async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId
   claim.original_job_completed!==false||claim.production_changed!==false||
   release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.shift_id!==delivery.shift_id||
   release.worker_run_id!==runId||release.release_sha!==delivery.release_sha||release.release_activated!==false)return denied();
+ if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='RECORD_EXACT_SIGNED_CHAT_GOAL_GAP'){
+  const r=await call(db,'reality_record_exact_signed_chat_goal_gap_v1',{
+   p_event:delivery.event_id,p_run:runId,p_lease:leaseId,p_sha:delivery.release_sha},{fetchImpl,timeoutMs:8000});
+  if(r?.status!=='CHAT_DEVELOPMENT_GOAL_GAP_SOURCE_BOUND_RECEIPTED'||
+   r.wake_event_id!==delivery.event_id||r.owner_id!==delivery.owner_id||!/^work:[a-f0-9]{32}$/.test(r.original_work_id||'')||
+   r.durable_chat_goal_receipt_reobserved!==true||!/^sha256:[a-f0-9]{64}$/.test(r.receipt_sha256||'')||
+   r.feature_acceptance_verified!==false||r.installation_authorized!==false||
+   r.original_job_completed!==false||r.production_changed!==false)return denied();
+  return freeze({...r,execution_authorized:false,owner_approval_ready:false});
+ }
  const {advanceSignedChatFullGoalAcceptance}=await import('./reality-signed-chat-full-goal-acceptance-v1.js');
  return advanceSignedChatFullGoalAcceptance({db,env,shiftId:delivery.shift_id,workerRunId:runId,
   expectedSignedWake:{...delivery,lease_id:leaseId},call,fetchImpl});
