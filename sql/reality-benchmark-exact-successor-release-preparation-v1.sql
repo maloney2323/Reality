@@ -195,7 +195,9 @@ BEGIN
       'diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',t->>'review_receipt_sha256',
       'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false,
       'installation_authorized',false,'original_job_completed',false,'production_changed',false,
-      'signal_integrity_state','INDETERMINATE_MISSING_EVIDENCE'))->0 INTO n,result
+      'signal_integrity_state','INDETERMINATE_MISSING_EVIDENCE')||
+      CASE WHEN historical_direction IS NULL THEN '{}'::jsonb ELSE pg_catalog.jsonb_build_object(
+       'verified_predecessor_current_source',historical_direction->'verified_current_source_return') END)->0 INTO n,result
     FROM reality_internal.governed_employee_shifts_v1 s
     JOIN reality_internal.owner_continuity_qualification_routes_v1 q ON q.owner_id=s.owner_id
      AND q.intake_family='SIGNED_SHIFT_SOURCE' AND q.source_ref=t->>'source_ref'
@@ -429,14 +431,49 @@ BEGIN
   END IF;
  END IF;
  IF a.runtime_scope->>'diagnostic_test_preparation_v1'='true' THEN RETURN NULL;END IF;
- IF a.runtime_scope->>'diagnostic_review_continuation_v1'='true' THEN
+ IF a.runtime_scope->>'diagnostic_review_continuation_v1'='true'
+ OR a.runtime_scope->>'current_source_verification_only_v1'='true' THEN
   IF pg_catalog.to_regprocedure('reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text)') IS NULL THEN RETURN NULL;END IF;
   evidence:=reality_internal.read_qualified_diagnostic_test_scope_v1(a.shift_id,a.runtime_scope->>'original_work_id',NULL);
   d:=public.reality_read_qualifier_architecture_diagnostic_v1(a.shift_id);
+  -- A new frozen draft may follow a source-only release only if its
+  -- exact durable receipt is owned by that completed signed release.
+  IF a.runtime_scope->>'current_source_verification_only_v1'='true' THEN
+   IF NOT EXISTS(
+   SELECT 1 FROM reality_internal.final_loop_resume_events_v1 ev
+   JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=ev.governed_wake_worker_run_id
+    AND run.status='COMPLETED' AND run.worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION'
+    AND ev.observed_at<=run.finished_at
+   JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=run.run_id
+    AND wake.release_claim_id=a.claim_id AND wake.owner_id=a.owner_id AND wake.shift_id=a.shift_id
+    AND wake.running_release_sha=a.release_sha AND wake.running_release_ref=a.release_ref
+    AND ev.signal_next_action=ANY(wake.registered_capabilities)
+   WHERE ev.owner_id=a.owner_id AND ev.shift_id=a.shift_id AND ev.release_continuation_claim_id=a.claim_id
+    AND ev.original_work_id=a.runtime_scope->>'original_work_id' AND ev.source_ref=a.runtime_scope->>'source_ref'
+    AND ev.continuity_head_sha256=a.runtime_scope->>'continuity_head_sha256'
+    AND ev.continuity_revision::text=a.runtime_scope->>'continuity_revision'
+    AND ev.previous_receipt_sha256=a.runtime_scope->>'historical_review_receipt_sha256'
+    AND ev.state='SHADOW_OBSERVED' AND ev.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+    AND ev.signal_next_action='VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'
+    AND ev.current_source_verification_receipt=d->'verified_predecessor_current_source'
+    AND ev.current_source_verification_receipt @> pg_catalog.jsonb_build_object(
+      'event_id',ev.event_id,'worker_run_id',run.run_id,'worker_lease_id',wake.worker_lease_id,
+      'target_current_source_head_sha',a.runtime_scope->>'target_current_source_head_sha',
+      'observed_source_head_sha',a.runtime_scope->>'target_current_source_head_sha',
+      'source_head_matches_qualified_target',true,'execution_authorized',false,'installation_authorized',false,
+      'replay_authorized',false,'original_job_completed',false,'production_changed',false)
+    AND ev.current_source_verification_receipt->>'receipt_sha256'='sha256:'||
+     pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((ev.current_source_verification_receipt-'receipt_sha256')::text,'UTF8')),'hex')
+  ) THEN RETURN NULL;END IF;
+  END IF;
   IF NOT coalesce(d @> pg_catalog.jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',
     'owner_id',a.owner_id,'shift_id',a.shift_id,'source_ref',a.runtime_scope->>'source_ref',
-    'original_work_id',a.runtime_scope->>'original_work_id','diagnostic_incident_id',a.runtime_scope->>'diagnostic_incident_id',
-    'diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256','continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
+    'original_work_id',a.runtime_scope->>'original_work_id',
+    'diagnostic_incident_id',CASE WHEN a.runtime_scope->>'current_source_verification_only_v1'='true'
+      THEN evidence->>'maintenance_id' ELSE a.runtime_scope->>'diagnostic_incident_id' END,
+    'diagnostic_evidence_sha256',CASE WHEN a.runtime_scope->>'current_source_verification_only_v1'='true'
+      THEN evidence->>'diagnostic_evidence_sha256' ELSE a.runtime_scope->>'diagnostic_evidence_sha256' END,
+    'continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
     'continuity_revision',a.runtime_scope->'continuity_revision','diagnostic_test_preparation_v1',true,
     'diagnostic_review_receipt_sha256',evidence->>'review_receipt_sha256'),false)
    OR evidence->>'status' IS DISTINCT FROM 'EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED'
@@ -1262,7 +1299,13 @@ BEGIN
      OR (a.runtime_scope ? 'pinned_builder_triage_event_id'
       AND d.scope->>'preparation_kind'='EXACT_CURRENT_SOURCE_CHECK_PREPARATION'
       AND NOT (d.scope ? 'verified_current_source_return')
-      AND NOT (coalesce(a.activation_dispatch,'{}'::jsonb) ? 'current_source_check_preparation')))
+      AND NOT (coalesce(a.activation_dispatch,'{}'::jsonb) ? 'current_source_check_preparation'))
+     OR (a.runtime_scope->>'current_source_verification_only_v1'='true'
+      AND d.scope->>'status'='EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY'
+      AND d.scope->>'diagnostic_test_preparation_v1'='true'
+      AND d.scope->>'diagnostic_review_receipt_sha256'~'^sha256:[a-f0-9]{64}$'
+      AND d.scope#>>'{verified_predecessor_current_source,receipt_sha256}'~'^sha256:[a-f0-9]{64}$'
+      AND NOT (coalesce(a.activation_dispatch,'{}'::jsonb) ? 'review_preparation')))
    GROUP BY a.scheduled_alias HAVING count(*)=1) candidate;
  EXCEPTION WHEN query_canceled OR OTHERS THEN
   RAISE WARNING 'EXACT_REVIEW_OR_SOURCE_PREPARATION_PENDING_DURABLE_EVIDENCE_RETAINED SQLSTATE=%',SQLSTATE;

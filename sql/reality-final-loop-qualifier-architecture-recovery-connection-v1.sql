@@ -336,7 +336,9 @@ BEGIN
       'diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',t->>'review_receipt_sha256',
       'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false,
       'installation_authorized',false,'original_job_completed',false,'production_changed',false,
-      'signal_integrity_state','INDETERMINATE_MISSING_EVIDENCE'))->0 INTO n,result
+      'signal_integrity_state','INDETERMINATE_MISSING_EVIDENCE')||
+      CASE WHEN historical_direction IS NULL THEN '{}'::jsonb ELSE pg_catalog.jsonb_build_object(
+       'verified_predecessor_current_source',historical_direction->'verified_current_source_return') END)->0 INTO n,result
     FROM reality_internal.governed_employee_shifts_v1 s
     JOIN reality_internal.owner_continuity_qualification_routes_v1 q ON q.owner_id=s.owner_id
      AND q.intake_family='SIGNED_SHIFT_SOURCE' AND q.source_ref=t->>'source_ref'

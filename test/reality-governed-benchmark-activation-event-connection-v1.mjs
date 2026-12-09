@@ -1860,6 +1860,23 @@ BEGIN
  OR (SELECT count(*) FROM reality_internal.fixture_exact_sends WHERE request_id=second_lane)<>2
  OR EXISTS(SELECT 1 FROM reality_internal.fixture_exact_sends WHERE request_id=other)
  THEN RAISE EXCEPTION 'AMBIGUOUS_ALIAS_ADVANCED_OR_BLOCKED_OTHER_LANE'; END IF;
+ DELETE FROM reality_internal.fixture_exact_preparation WHERE request_id IN(other,second_lane);
+ DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id IN(other,second_lane);
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET runtime_scope=base||'{"current_source_verification_only_v1":true}',activation_dispatch=NULL WHERE request_id=prior;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=(review-'pinned_builder_triage_event_id')||
+  jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256','sha256:'||repeat('5',64))
+ WHERE request_id=prior;
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends)<>5
+ THEN RAISE EXCEPTION 'SOURCE_RELEASE_WITHOUT_VERIFIED_RECEIPT_ADVANCED'; END IF;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=proof||
+ jsonb_build_object('verified_predecessor_current_source',jsonb_build_object('receipt_sha256','sha256:'||repeat('6',64)))
+ WHERE request_id=prior;
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends)<>6
+ THEN RAISE EXCEPTION 'SIGNED_SOURCE_TO_FROZEN_PREPARATION_NOT_SINGLE_FLIGHT'; END IF;
 END $missed$;
 ROLLBACK;
 SELECT 'EXACT_SAVED_REVIEW_WATCHDOG_RECONCILED_ONCE';
