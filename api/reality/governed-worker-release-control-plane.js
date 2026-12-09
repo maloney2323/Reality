@@ -359,10 +359,6 @@ export default async function handler(req,res){
   const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
   const direction=canonical?await adapters.readDirection({ownerId:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,
     shiftId:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID}):null;
-  if(direction?.status==='GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_AWAITING_SIGNED_VERIFIER')
-   return result(res,409,direction.status,{source_check:direction.source_check,
-    next_governed_action:direction.next_governed_action,release_switch_attempted:false,
-    investigation_authorized:false,execution_authorized:false,installation_authorized:false,replay_authorized:false});
   const proof=await qualifyCurrentIsolatedSignedWorkerRelease({
    env,dbProject:db.project,db,fetchImpl:fetch,direction
   });
@@ -406,13 +402,17 @@ export default async function handler(req,res){
   if(transportAuth?.intent==='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'){
    const scope=proof.candidate?.runtime_scope;
    const triage=transportAuth.preparation_kind==='SIGNED_BUILDER_FAILURE_TRIAGE';
+   const sourceCheck=transportAuth.preparation_kind==='EXACT_CURRENT_SOURCE_CHECK_PREPARATION';
    if(transportAuth.preparation_only!==true||scope?.diagnostic_only!==true||!scope.activation_artifact||
       !matchesPinnedDiagnosticReviewPreparation(transportAuth,scope)||
       (triage?(scope.builder_failure_triage_v1!==true||
        scope.builder_failure_incident_id!==transportAuth.diagnostic_incident_id||
        scope.builder_failure_receipt_sha256!==transportAuth.builder_failure_receipt_sha256||
        !HASH.test(scope.builder_failure_triage_proof_sha256||'')):
-       scope.builder_failure_triage_v1===true||scope.diagnostic_review_continuation_v1!==true)||
+       sourceCheck?(scope.current_source_verification_only_v1!==true||scope.diagnostic_review_continuation_v1===true||
+        ['qualifier_receipt_sha256','historical_review_receipt_sha256','target_current_source_head_sha','target_source_proof_sha256']
+         .some(k=>scope[k]!==transportAuth[k])):
+       scope.current_source_verification_only_v1===true||scope.builder_failure_triage_v1===true||scope.diagnostic_review_continuation_v1!==true)||
       (transportAuth.preparation_kind==='EXACT_SIGNED_SUCCESSOR_GAP_PREPARATION'&&
        !matchesExactSuccessorGapPreparation(transportAuth,scope))||
       (scope.diagnostic_review_receipt_sha256??null)!==(transportAuth.diagnostic_review_receipt_sha256??null)||

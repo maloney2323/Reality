@@ -218,6 +218,7 @@ BEGIN
   'continuity_root_id',source_evidence->'continuity_root_id','continuity_head_sha256',source_evidence->'continuity_head_sha256',
   'continuity_revision',(source_evidence->>'continuity_revision')::bigint,'qualifier_receipt_sha256',source_evidence->'qualifier_receipt_sha256',
   'historical_review_receipt_sha256',historical->'review_receipt_sha256',
+  'diagnostic_incident_id',historical->'incident_id','diagnostic_evidence_sha256',historical->'investigation_receipt_sha256',
   'next_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
   'historical_source_verified',true,'current_execution_target_qualified',false,
   'investigation_authorized',false,'execution_authorized',false,'installation_authorized',false,
@@ -5014,7 +5015,23 @@ BEGIN
    OR p_scope->>'diagnostic_ci_run_id'=p_scope->>'gateway_ci_run_id'
    OR coalesce(p_scope->>'diagnostic_evidence_sha256','') !~ '^sha256:[a-f0-9]{64}$'
   THEN RETURN false;END IF;
-  IF p_scope->>'builder_failure_triage_v1'='true' THEN
+  IF p_scope->>'current_source_verification_only_v1'='true' THEN
+   IF p_scope->>'diagnostic_test_preparation_v1'='true' OR p_scope->>'diagnostic_review_continuation_v1'='true'
+    OR p_scope->>'builder_failure_triage_v1'='true'
+    OR p_scope ? 'pinned_builder_triage_event_id' OR p_scope ? 'additional_source_authority'
+    OR NOT coalesce(public.reality_read_qualifier_architecture_diagnostic_v1(p_shift_id) @> pg_catalog.jsonb_build_object(
+     'status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED','owner_id',p_owner_id,'shift_id',p_shift_id,
+     'original_work_id',p_scope->>'original_work_id','source_ref',p_scope->>'source_ref',
+     'continuity_root_id',p_scope->>'continuity_root_id','continuity_head_sha256',p_scope->>'continuity_head_sha256',
+     'continuity_revision',(p_scope->>'continuity_revision')::bigint,'qualifier_receipt_sha256',p_scope->>'qualifier_receipt_sha256',
+     'historical_review_receipt_sha256',p_scope->>'historical_review_receipt_sha256',
+     'diagnostic_incident_id',p_scope->>'diagnostic_incident_id','diagnostic_evidence_sha256',p_scope->>'diagnostic_evidence_sha256',
+     'target_current_source_head_sha',p_scope->>'target_current_source_head_sha',
+     'target_source_proof_sha256',p_scope->>'target_source_proof_sha256',
+     'current_execution_target_qualified',false,'read_only',true,'investigation_authorized',false,
+     'execution_authorized',false,'replay_authorized',false,'installation_authorized',false,
+     'original_job_completed',false,'production_changed',false),false) THEN RETURN false;END IF;
+  ELSIF p_scope->>'builder_failure_triage_v1'='true' THEN
    -- This is a separate evidence-only lane. Do not substitute the older
    -- unspent test-preparation gate for a saved, completed failure.
    IF p_scope->>'diagnostic_test_preparation_v1'='true' OR p_scope->>'diagnostic_review_continuation_v1'='true'

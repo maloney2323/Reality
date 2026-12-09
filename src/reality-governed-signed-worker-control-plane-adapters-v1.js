@@ -433,22 +433,15 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
      !/^work:[a-f0-9]{32}$/.test(h.original_work_id||'')||
      !/^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/pull\/[1-9][0-9]*$/i.test(h.source_ref||'')||
      jobs.length!==1||graph.jobs.filter(matches).length!==1||!SHA.test(h.target_current_source_head_sha||'')||
-     ![h.historical_review_receipt_sha256,h.qualifier_receipt_sha256,h.target_source_proof_sha256].every(x=>HASH.test(x||''))||
+     !UUID.test(h.diagnostic_incident_id||'')||
+     ![h.historical_review_receipt_sha256,h.diagnostic_evidence_sha256,h.qualifier_receipt_sha256,h.target_source_proof_sha256].every(x=>HASH.test(x||''))||
      h.next_action!=='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'||h.historical_source_verified!==true||
      h.read_only!==true||[h.current_execution_target_qualified,h.investigation_authorized,h.execution_authorized,
       h.installation_authorized,h.replay_authorized,h.original_job_completed,h.production_changed].some(x=>x!==false))
      return safe('GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_UNVERIFIED');
-    // A distinct evidence request must not qualify as the older diagnostic
-    // model action. Hold until the exact signed verifier lane can take it.
-    return safe('GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_AWAITING_SIGNED_VERIFIER',{
-     source_check:Object.freeze({owner_id:ownerId,shift_id:shiftId,original_work_id:h.original_work_id,source_ref:h.source_ref,
-      continuity_root_id:h.continuity_root_id,continuity_head_sha256:h.continuity_head_sha256,continuity_revision:h.continuity_revision,
-      historical_review_receipt_sha256:h.historical_review_receipt_sha256,qualifier_receipt_sha256:h.qualifier_receipt_sha256,
-      target_current_source_head_sha:h.target_current_source_head_sha,target_source_proof_sha256:h.target_source_proof_sha256}),
-     next_governed_action:'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
-     current_execution_target_qualified:false,investigation_authorized:false,execution_authorized:false,
-     installation_authorized:false,replay_authorized:false});
+    diagnostic={...h,diagnostic_only:true,current_source_verification_only_v1:true};
    }
+
    if(observed?.status==='EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY'&&
     observed.owner_id===ownerId&&observed.shift_id===shiftId&&observed.plan_fingerprint===graph.plan_fingerprint&&
     observed.continuity_root_id===p.continuity_root_id&&observed.continuity_head_sha256===p.continuity_head_sha256&&
@@ -555,6 +548,10 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     source_plan_digest_sha256:admission.source_plan_digest_sha256}:{}),
    qualifier_receipt_sha256:admission?null:exact?.qualifier_receipt_sha256??null,next_qualified_action:admission?'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL':diagnostic?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':exact?.next_qualified_action??null,owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
    ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:diagnostic.diagnostic_incident_id,diagnostic_evidence_sha256:diagnostic.diagnostic_evidence_sha256,...(diagnostic.diagnostic_test_preparation_v1===true?{diagnostic_test_preparation_v1:true,diagnostic_review_receipt_sha256:diagnostic.diagnostic_review_receipt_sha256}:{}),
+    ...(diagnostic.current_source_verification_only_v1===true?{current_source_verification_only_v1:true,
+     historical_review_receipt_sha256:diagnostic.historical_review_receipt_sha256,
+     target_current_source_head_sha:diagnostic.target_current_source_head_sha,
+     target_source_proof_sha256:diagnostic.target_source_proof_sha256}:{}),
     ...(diagnostic.pinned_builder_triage_event_id?{
      pinned_builder_triage_event_id:diagnostic.pinned_builder_triage_event_id,
      pinned_builder_investigation_receipt_sha256:diagnostic.pinned_builder_investigation_receipt_sha256}:{}),
@@ -722,6 +719,10 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
       (!HASH.test(auth.interruption_receipt_sha256||'')||!UUID.test(auth.diagnostic_incident_id||'')||!HASH.test(auth.diagnostic_evidence_sha256||'')||auth.investigation_receipt_sha256!=null||auth.diagnostic_review_receipt_sha256!=null):
       auth.preparation_kind==='FAILED_DIAGNOSTIC_INVESTIGATION_RETRY'?
        (!HASH.test(auth.retry_receipt_sha256||'')||!UUID.test(auth.diagnostic_incident_id||'')||!HASH.test(auth.diagnostic_evidence_sha256||'')||auth.investigation_receipt_sha256!=null||auth.diagnostic_review_receipt_sha256!=null||auth.interruption_receipt_sha256!=null):
+       auth.preparation_kind==='EXACT_CURRENT_SOURCE_CHECK_PREPARATION'?
+       (!HASH.test(auth.qualifier_receipt_sha256||'')||!HASH.test(auth.historical_review_receipt_sha256||'')||
+        !SHA.test(auth.target_current_source_head_sha||'')||!HASH.test(auth.target_source_proof_sha256||'')||
+        auth.investigation_receipt_sha256!=null||auth.diagnostic_review_receipt_sha256!=null):
        auth.preparation_kind==='SIGNED_BUILDER_FAILURE_TRIAGE'?
      (!HASH.test(auth.builder_failure_receipt_sha256||'')||!UUID.test(auth.diagnostic_incident_id||'')||
       !HASH.test(auth.diagnostic_evidence_sha256||'')||auth.investigation_receipt_sha256!=null||

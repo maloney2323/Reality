@@ -2501,7 +2501,20 @@ BEGIN
  AND q.reconciliation_snapshot->>'shift_id'=a.shift_id::text
  AND q.reconciliation_snapshot->>'original_candidate_work_id'=a.runtime_scope->>'original_work_id'
  AND q.reconciliation_checked_at>stamp-interval '20 minutes')
- OR NOT (CASE WHEN a.runtime_scope ? 'pinned_builder_triage_event_id' OR a.runtime_scope ? 'pinned_builder_investigation_receipt_sha256'
+ OR NOT (CASE WHEN a.runtime_scope->>'current_source_verification_only_v1'='true' THEN
+  a.runtime_scope->>'diagnostic_review_continuation_v1' IS DISTINCT FROM 'true'
+  AND a.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
+  AND coalesce(public.reality_read_qualifier_architecture_diagnostic_v1(a.shift_id) @> pg_catalog.jsonb_build_object(
+   'status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED','owner_id',a.owner_id,'shift_id',a.shift_id,
+   'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+   'continuity_root_id',a.runtime_scope->>'continuity_root_id','continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
+   'continuity_revision',a.runtime_scope->'continuity_revision','qualifier_receipt_sha256',a.runtime_scope->>'qualifier_receipt_sha256',
+   'historical_review_receipt_sha256',a.runtime_scope->>'historical_review_receipt_sha256',
+   'target_current_source_head_sha',a.runtime_scope->>'target_current_source_head_sha',
+   'target_source_proof_sha256',a.runtime_scope->>'target_source_proof_sha256',
+   'current_execution_target_qualified',false,'execution_authorized',false,'investigation_authorized',false,
+   'installation_authorized',false,'replay_authorized',false),false)
+ WHEN a.runtime_scope ? 'pinned_builder_triage_event_id' OR a.runtime_scope ? 'pinned_builder_investigation_receipt_sha256'
  THEN a.runtime_scope->>'diagnostic_review_continuation_v1' IS NOT DISTINCT FROM 'true'
   AND a.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
   AND a.runtime_scope->>'builder_failure_triage_v1' IS DISTINCT FROM 'true'

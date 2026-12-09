@@ -1678,6 +1678,36 @@ BEGIN
  WHERE owner_id=prior.owner_id AND shift_id=prior.shift_id AND state='PREPARED';
  IF NOT FOUND OR reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id) IS NOT NULL
  THEN RAISE EXCEPTION 'EXISTING_SUCCESSOR_PREPARATION_WAS_NOT_FENCED';END IF;
+ -- The finalized source-check request uses the same standing grant, not a
+ -- recorded investigation retry or the existing frozen-test preparation.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||
+  jsonb_build_object('pinned_builder_triage_event_id',fid(708),'pinned_builder_investigation_receipt_sha256',h('6'),
+   'diagnostic_incident_id',fid(702),'diagnostic_evidence_sha256',h('6')) WHERE request_id=prior.request_id;
+ demand:=(demand-'maintenance_successor_gap')||jsonb_build_object(
+  'status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED','historical_review_receipt_sha256',h('a'),
+  'target_source_proof_sha256',h('b'),'target_current_source_head_sha',repeat('c',40),
+  'current_execution_target_qualified',false,'investigation_authorized',false);
+ PERFORM set_config('reality.fixture_exact_successor_demand',demand::text,true);
+ admitted:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id);
+ IF NOT coalesce(admitted @> jsonb_build_object('preparation_kind','EXACT_CURRENT_SOURCE_CHECK_PREPARATION',
+  'historical_review_receipt_sha256',h('a'),'qualifier_receipt_sha256',h('7'),
+  'target_current_source_head_sha',repeat('c',40),'investigation_authorized',false,'execution_authorized',false),false)
+ THEN RAISE EXCEPTION 'EXACT_CURRENT_SOURCE_PREPARATION_NOT_QUALIFIED: %',admitted;END IF;
+ FOR negative IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
+  jsonb_build_object('continuity_revision',2),jsonb_build_object('investigation_authorized',true),
+  jsonb_build_object('historical_review_receipt_sha256',null),jsonb_build_object('target_current_source_head_sha','invalid'),
+  jsonb_build_object('diagnostic_evidence_sha256',h('0'))
+ )) LOOP
+  PERFORM set_config('reality.fixture_exact_successor_demand',(demand||negative)::text,true);
+  IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id) IS NOT NULL
+  THEN RAISE EXCEPTION 'INEXACT_CURRENT_SOURCE_PREPARATION_ACCEPTED: %',negative;END IF;
+ END LOOP;
+ PERFORM set_config('reality.fixture_exact_successor_demand',demand::text,true);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||jsonb_build_object(
+  'current_source_verification_only_v1',true,'historical_review_receipt_sha256',h('a'),'qualifier_receipt_sha256',h('7'))
+ WHERE owner_id=prior.owner_id AND shift_id=prior.shift_id AND state='PREPARED';
+ IF NOT FOUND OR reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'DUPLICATE_CURRENT_SOURCE_PREPARATION_WAS_NOT_FENCED';END IF;
  IF (SELECT count(*) FROM public.fixture_network_calls)<>n
  THEN RAISE EXCEPTION 'READ_ONLY_PREPARATION_CHECK_DISPATCHED';END IF;
 END $successor_preparation_fixture$;

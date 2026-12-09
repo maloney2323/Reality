@@ -340,23 +340,25 @@ test('read-only direction inspection works before target release or switch permi
  for(const bad of [null,{continuity_revision:4},{historical_review_receipt_sha256:null},{target_source_proof_sha256:hash('0')},
   {investigation_authorized:true},{replay_authorized:true},{current_execution_target_qualified:true}]){
   const routes=[];
-  const verifier=create({env:diagnosticScope,db,inspectionOnly:true,fetchImpl:async(address)=>{
+  const verifier=create({env:diagnosticScope,db,inspectionOnly:true,fetchImpl:async(address,options)=>{
    const route=String(address);routes.push(route);
    if(route.endsWith('/reality_read_current_shift_execution_graph_v1'))return {ok:true,json:async()=>({...raw,jobs:[sourceJob]})};
    if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>({...proof,jobs:[sourceJob]})};
    if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1'))return {ok:true,json:async()=>({...typedSource,...bad})};
-   throw Error('SOURCE_CHECK_MAY_NOT_FALL_THROUGH_TO_DIAGNOSIS_OR_PREPARE');
+   if(/rpc\/reality_(prepare|claim|record|authenticate)/.test(route))
+    throw Error('SOURCE_CHECK_MAY_NOT_FALL_THROUGH_TO_DIAGNOSIS_OR_PREPARE');
+   return f.fetchImpl(address,options);
   }});
   const observed=await verifier.readDirection({ownerId:owner,shiftId:shift});
   assert.equal(observed.status,bad?'GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_UNVERIFIED':
-   'GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_AWAITING_SIGNED_VERIFIER');
+   'GOVERNED_RELEASE_TARGET_QUALIFICATION_REQUIRED');
   if(!bad){
-   assert.equal(observed.source_check.historical_review_receipt_sha256,typedSource.historical_review_receipt_sha256);
-   assert.equal(observed.investigation_authorized,false);
-   assert.equal(observed.execution_authorized,false);
+   assert.equal(observed.historical_review_receipt_sha256,typedSource.historical_review_receipt_sha256);
+   assert.equal(observed.current_source_verification_only_v1,true);
+   assert.equal(observed.diagnostic_test_preparation_v1,undefined);
   }
   assert.equal(observed.release_activated,false);
-  assert.equal(routes.length,3);
+  assert.ok(!routes.some(x=>/rpc\/reality_(prepare|claim|record|authenticate)/.test(x)));
  }
  for(const mode of ['transient','persistent','denied','mismatch']){
   let diagnosticReads=0;const routes=[];

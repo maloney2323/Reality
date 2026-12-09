@@ -188,6 +188,12 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const admission=cap==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
  const diagnostic=direction?.diagnostic_only===true;
  const exactRecovery=cap===RECOVERY;
+ const currentSourceCheck=direction?.current_source_verification_only_v1===true;
+ if(currentSourceCheck&&(!canonical||!diagnostic||cap!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
+   !HASH.test(direction.historical_review_receipt_sha256||'')||!HASH.test(direction.target_source_proof_sha256||'')||
+   !SHA.test(direction.target_current_source_head_sha||'')||direction.diagnostic_test_preparation_v1===true||
+   direction.builder_failure_triage_v1===true||direction.pinned_builder_triage_event_id!=null))
+  return safe('EXACT_CURRENT_SOURCE_CHECK_RELEASE_SCOPE_UNVERIFIED');
  const pinnedReviewRequested=direction?.pinned_builder_triage_event_id!=null||
   direction?.pinned_builder_investigation_receipt_sha256!=null;
  if(pinnedReviewRequested&&(!canonical||!diagnostic||cap!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'))
@@ -465,6 +471,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   ...(admissionCI?[admissionCI.id,admissionCI.path,admissionCI.status,admissionCI.conclusion]:[]),
   ...(diagnosticCI?[diagnosticCI.id,diagnosticCI.path,diagnosticCI.status,diagnosticCI.conclusion,direction.diagnostic_incident_id,direction.diagnostic_evidence_sha256]:[]),
   ...(pinnedReviewScope?[pinnedReviewScope.pinned_builder_triage_event_id,pinnedReviewScope.pinned_builder_investigation_receipt_sha256]:[]),
+  ...(currentSourceCheck?['EXACT_CURRENT_SOURCE_CHECK',direction.qualifier_receipt_sha256,direction.historical_review_receipt_sha256,
+   direction.target_current_source_head_sha,direction.target_source_proof_sha256]:[]),
   ...(recoveryScope?[RECOVERY,recoveryScope.source_proof_sha256,recoveryScope.failed_recovery_evidence_sha256,direction.continuity_head_sha256]:[]),
   ...(publicCI?['PUBLIC_ONLY',publicIdentity.id]:[])]);
  const isolationProof=digest([exact[0].project_ref,exact[0].parent_project_ref,exact[0].is_default,exact[0].status,
@@ -484,7 +492,10 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:direction.diagnostic_incident_id,
    diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_ci_run_id:diagnosticId,
    independent_diagnostic_ci_verified:true,
-   ...(triageProof?triageProof:{diagnostic_review_continuation_v1:true}),
+   ...(triageProof?triageProof:currentSourceCheck?{current_source_verification_only_v1:true,
+    historical_review_receipt_sha256:direction.historical_review_receipt_sha256,
+    target_current_source_head_sha:direction.target_current_source_head_sha,
+    target_source_proof_sha256:direction.target_source_proof_sha256}:{diagnostic_review_continuation_v1:true}),
    ...(pinnedReviewScope??{}),
    ...(direction.diagnostic_test_preparation_v1===true?{diagnostic_test_preparation_v1:true,diagnostic_review_receipt_sha256:direction.diagnostic_review_receipt_sha256}:{}),
    ...(activationArtifact?{activation_artifact:activationArtifact,activation_controller_host:activationControllerHost,rollback_previous_deployment_id:direction.observed_alias_deployment_id,
