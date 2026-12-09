@@ -2167,7 +2167,9 @@ ${triageBranch}
   PERFORM triage_fixture.run();
   IF EXISTS(SELECT 1 FROM triage_fixture.notified) THEN RAISE EXCEPTION 'UNQUALIFIED_TRIAGE_REVIEW_NOTIFIED'; END IF;
   UPDATE triage_fixture.input SET review=proof;
-  IF triage_fixture.run() IS NOT NULL OR NOT EXISTS(SELECT 1 FROM triage_fixture.notified WHERE request_id=r)
+  -- Finish the volatile function before taking the readback snapshot.
+  IF triage_fixture.run() IS NOT NULL THEN RAISE EXCEPTION 'SAVED_TRIAGE_REQUEUED_AS_WORKER_EVENT'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM triage_fixture.notified WHERE request_id=r)
    THEN RAISE EXCEPTION 'SAVED_TRIAGE_DID_NOT_REACH_REVIEW_PREPARATION'; END IF;
   PERFORM triage_fixture.run();
   IF (SELECT count(*) FROM triage_fixture.notified)<>1 THEN RAISE EXCEPTION 'TRIAGE_REVIEW_DUPLICATED'; END IF;
