@@ -975,6 +975,7 @@ CREATE OR REPLACE FUNCTION reality_internal.reconcile_current_qualification_proo
  SET search_path TO ''
 AS $function$
 declare v_seen integer:=0; v_changed integer:=0; v_return record; v_proposal jsonb; v_prepared integer:=0;
+ v_prepared_ci jsonb:='[]'::jsonb;
 begin
   if current_user <> 'postgres' then
     raise exception 'QUALIFIER_RECONCILIATION_SCHEDULED_POSTGRES_ONLY';
@@ -1008,6 +1009,33 @@ begin
   -- This extends existing qualification routing with a current independent
   -- proof inventory. It does not admit originals, grant authority, execute
   -- models, replay an existing receipt, or modify an established warrant.
+  -- Optional on older installed revisions. The full candidate invokes the
+  -- same preparation verifier after completion and lease release are durable.
+  IF pg_catalog.to_regprocedure(
+    'reality_internal.qualify_closed_prepared_maintenance_ci_v1(uuid)') IS NOT NULL THEN
+   IF p_shift_id IS NOT NULL THEN
+    EXECUTE 'SELECT reality_internal.qualify_closed_prepared_maintenance_ci_v1($1)'
+     INTO v_prepared_ci USING p_shift_id;
+   ELSE
+    -- The existing all-shift qualifier must revalidate, not erase or assume
+    -- the exact per-shift preparation from its earlier lease-return pass.
+    EXECUTE $prepared_ci$
+     SELECT coalesce(pg_catalog.jsonb_agg(proofs.proof),'[]'::jsonb)
+     FROM (
+      SELECT DISTINCT m.claimed_shift_id AS shift_id
+      FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+      JOIN reality_internal.governed_employee_shifts_v1 sh ON sh.shift_id=m.claimed_shift_id
+       AND sh.owner_id=m.owner_id AND sh.closed_at IS NULL AND sh.authorized_at IS NOT NULL
+       AND sh.planned_start_at<=pg_catalog.clock_timestamp()
+       AND sh.planned_end_at>pg_catalog.clock_timestamp()
+      WHERE m.recovery_state='CANDIDATE_READY' AND m.frozen_test_build->>'state'='DRAFT'
+       AND m.original_job_completed IS FALSE AND m.production_changed IS FALSE
+     ) shifts
+     CROSS JOIN LATERAL pg_catalog.jsonb_array_elements(
+      reality_internal.qualify_closed_prepared_maintenance_ci_v1(shifts.shift_id)) proofs(proof)
+    $prepared_ci$ INTO v_prepared_ci;
+   END IF;
+  END IF;
   with candidates as (
     select p.plan_id,p.shift_id,p.owner_id,p.source_ref,
       p.parent_original_work_id,p.source_proof_sha256,
@@ -1077,9 +1105,16 @@ begin
         and m.ci_independent_verified_at is not null)
          prior_independent_maintenance_diagnostic_completed,
       exists(select 1 from reality_internal.owner_maintenance_independent_case_ci_v1 ci
+        join reality_internal.owner_maintenance_signed_repair_handoffs_v1 h
+         on h.maintenance_id=ci.maintenance_id and h.owner_id=ci.owner_id
+         and h.shift_id=ci.shift_id and h.source_ref=ci.source_ref
+         and h.handoff_receipt_sha256=ci.signed_repair_handoff_receipt_sha256
+         and h.source_epoch_receipt_sha256=ci.source_epoch_receipt_sha256
         where ci.shift_id=c.shift_id and ci.owner_id=c.owner_id
-        and ci.source_ref=c.source_ref
-        and ci.source_epoch_frozen_red_verified=true)
+        and ci.source_ref=c.source_ref and h.existing_original_work_id=c.parent_original_work_id
+        and ci.source_epoch_frozen_red_verified=true and ci.code_correction_green_verified=true
+        and not ci.artifact_installation_authorized and not ci.original_customer_job_completed
+        and not ci.production_changed)
          case_specific_frozen_red_verified,
       exists(select 1 from reality_internal.governed_original_independent_final_receipts_v1 f
         where f.shift_id=c.shift_id and f.owner_id=c.owner_id
@@ -1277,6 +1312,9 @@ begin
       pg_catalog.jsonb_build_object('historical_diagnostic_review_input',pinned.review_input) end
       || case when current_source.proof is null then '{}'::jsonb else
       pg_catalog.jsonb_build_object('current_source_verification_input',current_source.proof) end
+      || case when prepared.proof is null then '{}'::jsonb else
+       pg_catalog.jsonb_build_object('prepared_frozen_ci_admission',prepared.proof,
+        'effective_maintenance_recovery_next_action',prepared.proof->>'next_qualified_action') end
       || case when diagnostic_test.test_scope is null then '{}'::jsonb else
       pg_catalog.jsonb_build_object('qualified_diagnostic_test_scope',diagnostic_test.test_scope,
        'diagnostic_test_preflight',pg_catalog.jsonb_build_object(
@@ -1289,6 +1327,15 @@ begin
         'ci_provider_dispatch_authorized',false,'installation_authorized',false,'business_execution_authorized',false,
         'production_changed',false,'original_job_completed',false)) end as snapshot
     from categorized d
+    left join lateral (
+     select case when count(*)=1 then pg_catalog.jsonb_agg(v)->0 end as proof
+     from pg_catalog.jsonb_array_elements(v_prepared_ci) v
+     where v->>'owner_id'=d.owner_id::text and v->>'shift_id'=d.shift_id::text
+      and v->>'original_work_id'=d.parent_original_work_id and v->>'source_ref'=d.source_ref
+      and v->>'source_head_sha'=d.source_head_sha and v->>'source_proof_sha256'=d.source_proof_sha256
+      and not d.original_final_receipt_verified and not d.settled_learning_no_replay
+      and d.verified_terminal_universe_return is null and not d.case_specific_frozen_red_verified
+    ) prepared on true
     left join lateral (
      select reality_internal.read_signed_diagnostic_spine_binding_v1(
       d.owner_id,d.shift_id,d.parent_original_work_id,d.source_ref,d.source_proof_sha256) as binding
@@ -2639,7 +2686,12 @@ BEGIN
       AND q.reconciliation_next_action=ev.signal_next_action
       AND (
        (ev.signal_next_action='VERIFY_DISTINCT_CASE_SPECIFIC_FROZEN_CI_REUSE_PRIOR_DIAGNOSTIC'
-        AND NOT coalesce(q.reconciliation_snapshot->'unsatisfied_gates' ? 'TERMINAL_BUILDER_DISTINCT_EVIDENCE_AND_BUDGET_REQUIRED',false))
+        AND NOT coalesce(q.reconciliation_snapshot->'unsatisfied_gates' ? 'TERMINAL_BUILDER_DISTINCT_EVIDENCE_AND_BUDGET_REQUIRED',false)
+        -- A newly prepared case must not inherit the older diagnostic's
+        -- permission. Only an independently admitted CI result can return.
+        AND NOT coalesce(q.reconciliation_snapshot->'prepared_frozen_ci_admission' @>
+         pg_catalog.jsonb_build_object('original_work_id',ev.original_work_id,'source_ref',ev.source_ref,
+          'independent_admission_verified',false,'historical_dispatch_permitted',false),false))
        OR (ev.signal_next_action='QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY'
         AND q.reconciliation_snapshot->>'recovery_terminal_boundary'='true'
         AND q.reconciliation_snapshot->'unsatisfied_gates' ? 'TERMINAL_BUILDER_DISTINCT_EVIDENCE_AND_BUDGET_REQUIRED'
@@ -2686,7 +2738,13 @@ BEGIN
         pg_catalog.convert_to(q.reconciliation_snapshot::text,'UTF8')),'hex')
     )) OR (ev.signal_kind='INDEPENDENT_FROZEN_CI_RECEIPT' AND EXISTS(
      SELECT 1 FROM reality_internal.owner_maintenance_independent_case_ci_v1 ci
+     JOIN reality_internal.owner_maintenance_signed_repair_handoffs_v1 h
+      ON h.maintenance_id=ci.maintenance_id AND h.owner_id=ci.owner_id
+      AND h.shift_id=ci.shift_id AND h.source_ref=ci.source_ref
+      AND h.handoff_receipt_sha256=ci.signed_repair_handoff_receipt_sha256
+      AND h.source_epoch_receipt_sha256=ci.source_epoch_receipt_sha256
      WHERE ci.owner_id=ev.owner_id AND ci.shift_id=ev.shift_id AND ci.source_ref=ev.source_ref
+      AND h.existing_original_work_id=ev.original_work_id
       AND ci.case_specific_ci_receipt_sha256=ev.source_receipt_sha256
       AND ci.source_epoch_frozen_red_verified AND ci.code_correction_green_verified
       AND NOT ci.original_customer_job_completed AND NOT ci.artifact_installation_authorized
@@ -5024,6 +5082,17 @@ BEGIN
    IF NEW.released_at IS NOT NULL AND OLD.released_at IS DISTINCT FROM NEW.released_at THEN
     PERFORM reality_internal.reconcile_terminal_provider_reservation_v1(w.worker_run_id)
     FROM reality_internal.governed_signed_worker_release_wakes_v1 w WHERE w.worker_lease_id=NEW.claim_id;
+    -- The preparation worker is completed before it closes its lease.
+    -- Return that exact receipt now, not on its earlier completion event.
+    IF pg_catalog.to_regprocedure('reality_internal.qualify_closed_prepared_maintenance_ci_v1(uuid)') IS NOT NULL THEN
+     PERFORM reality_internal.reconcile_current_qualification_proofs_v1(w.shift_id)
+     FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+     JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
+      AND r.status='COMPLETED' AND r.worker_stage='DIAGNOSTIC_TEST_PREPARATION_RESPONSE_PUBLICATION'
+      AND r.finished_at<=NEW.released_at
+     WHERE w.worker_lease_id=NEW.claim_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+      AND 'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'=ANY(w.registered_capabilities);
+    END IF;
     -- A lease-release event is the existing missed-wake recovery boundary.
     -- Never create a second scheduler or repeat a consumed claim.
     IF reality_internal.try_staged_parent_integration_recovery_v1(NULL,NULL)

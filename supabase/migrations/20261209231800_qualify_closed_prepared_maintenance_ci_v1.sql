@@ -1,0 +1,127 @@
+-- Read the exact completed preparation into the admission boundary. This
+-- evidence is not an external CI warrant and does not expose draft test code.
+CREATE OR REPLACE FUNCTION reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(
+ p_shift_id uuid,p_maintenance_id uuid,p_original_work_id text,p_preparation_receipt_sha256 text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
+DECLARE v jsonb; n bigint;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') THEN
+  RAISE EXCEPTION 'EXACT_PREPARED_CI_SERVICE_ONLY';
+ END IF;
+ IF p_shift_id IS NULL OR p_maintenance_id IS NULL
+  OR coalesce(p_original_work_id,'') !~ '^work:[a-f0-9]{32}$'
+  OR coalesce(p_preparation_receipt_sha256,'') !~ '^sha256:[a-f0-9]{64}$' THEN
+  RETURN NULL;
+ END IF;
+ SELECT count(*), pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+  'status','EXACT_FROZEN_CI_PREPARATION_EVIDENCE_VERIFIED',
+  'owner_id',m.owner_id,'shift_id',e.shift_id,'maintenance_id',m.incident_id,
+  'original_work_id',e.original_work_id,'source_ref',e.source_ref,
+  'source_head_sha',d.scope->>'source_head_sha','source_proof_sha256',d.scope->>'source_proof_sha256',
+  'continuity_root_id',d.scope->>'continuity_root_id',
+  'continuity_head_sha256',e.continuity_head_sha256,'continuity_revision',e.continuity_revision,
+  'preparation_event_id',e.event_id,'preparation_worker_run_id',r.run_id,
+  'preparation_receipt_sha256',p_preparation_receipt_sha256,
+  'independent_review_receipt_sha256',e.source_receipt_sha256,
+  'read_only',true,'independent_ci_verified',false,'ci_provider_dispatch_authorized',false,
+  'external_publication_authorized',false,'execution_authorized',false,
+  'installation_authorized',false,'replay_authorized',false,
+  'original_job_completed',false,'production_changed',false))->0
+ INTO n,v
+ FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+ CROSS JOIN LATERAL (SELECT m.frozen_test_build AS b,
+  m.frozen_test_build->'scope' AS envelope,
+  m.frozen_test_build->'scope'->'diagnostic_test_scope' AS scope) d
+ JOIN reality_internal.final_loop_resume_events_v1 e
+  ON e.event_id::text=d.envelope->>'diagnostic_event_id' AND e.owner_id=m.owner_id
+  AND e.shift_id=m.claimed_shift_id AND e.original_work_id=m.original_customer_work_id
+  AND e.source_ref=m.source_ref AND e.state='SHADOW_OBSERVED'
+  AND e.signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION'
+  AND e.signal_next_action='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'
+  AND e.source_receipt_sha256=m.independent_review_receipt_sha256
+  AND e.previous_receipt_sha256=m.investigation_receipt_sha256
+  AND e.governed_wake_worker_run_id::text=d.b->>'worker_run_id'
+ JOIN reality_internal.signed_worker_actual_runs_v1 r
+  ON r.run_id=e.governed_wake_worker_run_id AND r.status='COMPLETED'
+  AND r.worker_stage='DIAGNOSTIC_TEST_PREPARATION_RESPONSE_PUBLICATION'
+  AND r.finished_at>=e.observed_at
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w
+  ON w.worker_run_id=r.run_id AND w.owner_id=e.owner_id AND w.shift_id=e.shift_id
+  AND w.release_claim_id=e.release_continuation_claim_id
+  AND w.running_release_sha=d.envelope->>'release_sha'
+  AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+  AND e.signal_next_action=ANY(w.registered_capabilities)
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l
+  ON l.claim_id=w.worker_lease_id AND l.worker_key='preview-governed-employee-shift-worker'
+  AND l.released_at>=r.finished_at
+ WHERE m.incident_id=p_maintenance_id AND e.shift_id=p_shift_id
+  AND e.original_work_id=p_original_work_id AND m.recovery_state='CANDIDATE_READY'
+  AND m.original_job_completed IS FALSE AND m.production_changed IS FALSE
+  AND m.independent_frozen_test_receipt_sha256 IS NULL
+  AND m.exact_install_approval_receipt_sha256 IS NULL AND m.repaired_capability_receipt_sha256 IS NULL
+  AND d.b->>'state'='DRAFT' AND d.b->'candidate'->>'state'='DRAFT'
+  AND d.b->>'receipt_sha256'=p_preparation_receipt_sha256
+  AND m.build_attempt_receipts->-1=d.b
+  AND p_preparation_receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   pg_catalog.jsonb_build_object('scope',d.envelope,'request_id',d.b->'request_id','candidate',d.b->'candidate')::text,
+   'UTF8')),'hex')
+  AND d.envelope @> pg_catalog.jsonb_build_object('action',e.signal_next_action,
+   'owner_id',e.owner_id,'shift_id',e.shift_id,'maintenance_id',m.incident_id,
+   'existing_original_work_id',e.original_work_id,'source_ref',e.source_ref)
+  AND d.scope @> pg_catalog.jsonb_build_object('review_receipt_sha256',e.source_receipt_sha256,
+   'investigation_receipt_sha256',e.previous_receipt_sha256,'continuity_head_sha256',e.continuity_head_sha256,
+   'continuity_revision',e.continuity_revision,'ci_provider_dispatch_authorized',false,
+   'external_publication_authorized',false,'execution_authorized',false,'installation_authorized',false)
+  -- Recheck current qualification, including the active diagnostic delegation,
+  -- without using that delegation to infer CI permission.
+  AND d.scope=reality_internal.read_qualified_diagnostic_test_scope_v1(
+   p_shift_id,p_original_work_id,e.source_receipt_sha256);
+ RETURN CASE WHEN n=1 THEN v ELSE NULL END;
+END $fn$;
+REVOKE ALL ON FUNCTION reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(uuid,uuid,text,text)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(uuid,uuid,text,text)
+ TO postgres,service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_read_exact_prepared_maintenance_ci_evidence_v1(
+ p_shift_id uuid,p_maintenance_id uuid,p_original_work_id text,p_preparation_receipt_sha256 text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
+BEGIN
+ IF current_user <> 'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_SERVICE_ONLY'; END IF;
+ RETURN reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(
+  p_shift_id,p_maintenance_id,p_original_work_id,p_preparation_receipt_sha256);
+END $fn$;
+REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_evidence_v1(uuid,uuid,text,text)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_evidence_v1(uuid,uuid,text,text)
+ TO service_role;
+
+-- Feed the existing qualifier after lease closeout. Qualification here is
+-- the next proof demand, not admission, a provider run, or a publication grant.
+CREATE OR REPLACE FUNCTION reality_internal.qualify_closed_prepared_maintenance_ci_v1(p_shift_id uuid)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $fn$
+ WITH candidates AS MATERIALIZED (
+  SELECT m.incident_id,m.original_customer_work_id,m.frozen_test_build->>'receipt_sha256' AS receipt
+  FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+  WHERE current_user='postgres' AND p_shift_id IS NOT NULL AND m.claimed_shift_id=p_shift_id
+    AND m.recovery_state='CANDIDATE_READY' AND m.frozen_test_build->>'state'='DRAFT'
+    AND NOT m.original_job_completed AND NOT m.production_changed
+  ORDER BY m.incident_id LIMIT 5
+ ), proofs AS MATERIALIZED (
+  SELECT reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(
+   p_shift_id,c.incident_id,c.original_customer_work_id,c.receipt) AS proof
+  FROM candidates c WHERE (SELECT count(*) FROM candidates)<=4
+ ), unique_proofs AS (
+  SELECT pg_catalog.jsonb_agg(proof)->0 AS proof
+  FROM proofs WHERE proof IS NOT NULL
+  GROUP BY proof->>'owner_id',proof->>'original_work_id',proof->>'source_ref' HAVING count(*)=1
+ )
+ SELECT coalesce(pg_catalog.jsonb_agg(proof||pg_catalog.jsonb_build_object(
+  'status','EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED',
+  'next_qualified_action','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',
+  'independent_admission_verified',false,'historical_dispatch_permitted',false)
+  ORDER BY proof->>'original_work_id',proof->>'source_ref'),'[]'::jsonb) FROM unique_proofs
+$fn$;
+REVOKE ALL ON FUNCTION reality_internal.qualify_closed_prepared_maintenance_ci_v1(uuid)
+ FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION reality_internal.qualify_closed_prepared_maintenance_ci_v1(uuid) TO postgres;

@@ -27,6 +27,7 @@ CREATE TABLE reality_internal.qualification_fixture(scope jsonb);
 CREATE FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text)
  RETURNS jsonb LANGUAGE sql AS $f$ SELECT scope FROM reality_internal.qualification_fixture $f$;
 \ir ../supabase/migrations/20261209221000_exact_prepared_maintenance_ci_evidence_v1.sql
+\ir ../supabase/migrations/20261209231800_qualify_closed_prepared_maintenance_ci_v1.sql
 GRANT USAGE ON SCHEMA reality_internal TO service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 DO $$ BEGIN
@@ -80,6 +81,28 @@ BEGIN
  IF public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,m,'work:'||repeat('0',32),receipt) IS NOT NULL
  OR public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,m,work,review) IS NOT NULL THEN
   RAISE EXCEPTION 'FOREIGN_ORIGINAL_OR_RECEIPT_ADMITTED'; END IF;
+ -- The existing qualifier consumes this proof only after lease closeout.
+ IF has_function_privilege(current_user,'reality_internal.qualify_closed_prepared_maintenance_ci_v1(uuid)','EXECUTE')
+ THEN RAISE EXCEPTION 'PREPARATION_WORKER_COULD_RUN_QUALIFIER';END IF;
+ RESET ROLE;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=NULL WHERE claim_id=l;
+ IF reality_internal.qualify_closed_prepared_maintenance_ci_v1(s)<>'[]'::jsonb
+ THEN RAISE EXCEPTION 'QUALIFIER_CONSUMED_UNRELEASED_PREPARATION';END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=now() WHERE claim_id=l;
+ proof:=reality_internal.qualify_closed_prepared_maintenance_ci_v1(s)->0;
+ IF NOT coalesce(proof @> jsonb_build_object('status','EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED',
+  'next_qualified_action','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',
+  'preparation_receipt_sha256',receipt,'original_work_id',work,'owner_id',o,'shift_id',s,
+  'independent_admission_verified',false,'historical_dispatch_permitted',false,'replay_authorized',false,
+  'ci_provider_dispatch_authorized',false,'external_publication_authorized',false,'installation_authorized',false),false)
+  OR proof ? 'candidate' OR proof ? 'test_source'
+  OR reality_internal.qualify_closed_prepared_maintenance_ci_v1(gen_random_uuid())<>'[]'::jsonb
+ THEN RAISE EXCEPTION 'EXACT_PREPARED_ADMISSION_NOT_QUALIFIED_SAFELY: %',proof;END IF;
+ UPDATE reality_internal.qualification_fixture SET scope=NULL;
+ IF reality_internal.qualify_closed_prepared_maintenance_ci_v1(s)<>'[]'::jsonb
+ THEN RAISE EXCEPTION 'QUALIFIER_CONSUMED_REVOKED_PREPARATION';END IF;
+ UPDATE reality_internal.qualification_fixture SET scope=qualified_scope;
+ SET LOCAL ROLE service_role;
  UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET worker_lease_id=gen_random_uuid();
  IF public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,m,work,receipt) IS NOT NULL THEN
   RAISE EXCEPTION 'WRONG_LEASE_ADMITTED'; END IF;
