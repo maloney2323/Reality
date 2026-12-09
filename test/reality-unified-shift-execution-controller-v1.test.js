@@ -83,7 +83,7 @@ test('source not yet independently verified can only advance to source readback'
  assert.equal(x.engineering_ready,false);
  assert.equal(x.next_action,'VERIFY_EXACT_SOURCE_EVIDENCE');
 });
-test('source-authenticated worker uses one unified graph before and after the ordinary shift pulse',()=>{
+test('signed worker checks the same authenticated graph before admission and after native readback',()=>{
  const worker=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const rpc=readFileSync(new URL(
@@ -93,10 +93,15 @@ test('source-authenticated worker uses one unified graph before and after the or
   import.meta.url),'utf8');
  assert.match(worker,/assertRealityUnifiedShiftGraph/);
  assert.match(worker,/reality_read_current_shift_execution_graph_v1/);
- assert.match(worker,/const hasVerifiedSource/);
- assert.match(worker,/const hasReview/);
- assert.match(worker,/unified_execution_graph:/);
- assert.match(worker,/NO_CURRENT_OWNER_AUTHORIZED_TRIAGE_143_SOURCE/);
+ const admission=worker.slice(worker.indexOf('if(claimedSourceAdmission){'),worker.indexOf('// A canonical RESUME'));
+ const read=admission.indexOf("'reality_read_current_shift_execution_graph_v1'");
+ const invoke=admission.indexOf('await advanceQualifiedLargeParentAdmission(');
+ const readAfter=admission.indexOf("'reality_read_current_shift_execution_graph_v1'",invoke);
+ const verified=admission.indexOf('verifyQualifiedSourceAdmissionReadback(',readAfter);
+ assert.ok(read>=0&&read<invoke&&invoke<readAfter&&readAfter<verified);
+ assert.match(admission,/expectedShiftId:wakeReceipt\.shift_id/);
+ assert.match(admission,/sourceAdmissionClaim:claimedSourceAdmission/);
+ assert.match(admission,/verifyQualifiedSourceAdmissionReadback\(\{proposal,admission,graph:after,staged:afterPlans\}\)/);
  assert.match(rpc,/read_current_shift_execution_graph_v1/);
  assert.match(sql,/current_user<>'service_role'/);
  assert.match(sql,/w.plan_fingerprint=s.plan_fingerprint/);

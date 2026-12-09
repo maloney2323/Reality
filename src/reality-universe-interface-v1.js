@@ -31,7 +31,8 @@ import {projectRealityFinalLoopExecutiveBrief} from './reality-final-loop-execut
 import {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGuidance} from './reality-final-loop-owner-time-bridge-v1.js';
 import {projectRealityEmployeeTimeInquiryContext} from './reality-employee-time-inquiry-context-v1.js';
 import {verifyClaimedMaintenanceCaseCi} from './reality-signed-maintenance-case-ci-live-verifier-v1.js';
-import {reconcileVerifiedFinalLoopContinuation} from './reality-final-loop-whole-cycle-acceptance-v1.js';
+import {evaluateRealityWholeCycleAcceptance,reconcileVerifiedFinalLoopContinuation}
+ from './reality-final-loop-whole-cycle-acceptance-v1.js';
 export const UNIVERSE_INTERFACE_VERSION='reality-universe-interface-v1';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const fail=x=>{throw Error('UNIVERSE_INTERFACE_'+x)};
@@ -207,6 +208,36 @@ async function readSignedPostActionUniverseFeedback({
    p_owner_id:g.owner_id,p_shift_id:g.shift_id},{fetchImpl,timeoutMs:6000});
   return projectFinalLoopOperationalIntelligence({canonicalView:current,parentOutcomes,sharedContinuityGuard:g});
  }catch{return unavailable();}
+}
+// Report acceptance only from the existing independent post-action return,
+// never from worker completion alone. This read cannot advance a shift.
+async function readSignedWholeCycleVerdict({
+ db,readGraph,ingress,continuityReturn,universeFeedback,verifiedContinuation=null,parentReturn=null,
+ env=process.env,call=shiftRpc,fetchImpl=fetch
+}={}){
+ const unverified=()=>evaluateRealityWholeCycleAcceptance();
+ const g=continuityReturn?.shared_continuity_guard;
+ if(env.VERCEL_ENV!=='preview'||typeof readGraph!=='function'||
+  g?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||g.read_only!==true||
+  g.execution_authorized!==false||g.original_job_completed!==false||
+  !UUID.test(g.owner_id||'')||!UUID.test(g.shift_id||'')||
+  universeFeedback?.status!=='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'||
+  universeFeedback.read_only!==true||universeFeedback.execution_authorized!==false||
+  universeFeedback.owner_id!==g.owner_id||universeFeedback.shift_id!==g.shift_id||
+  universeFeedback.revision!==g.revision||universeFeedback.continuity_head_sha256!==g.continuity_head_sha256)
+  return unverified();
+ try{
+  const graph=await readGraph();
+  if(graph?.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||graph.owner_id!==g.owner_id||graph.shift_id!==g.shift_id||
+   graph.installation_authorized!==false||graph.production_changed!==false)return unverified();
+  const ownerPackets=await call(db,'reality_read_owner_final_loop_child_approvals_v1',{
+   p_owner_id:g.owner_id,p_shift_id:g.shift_id},{fetchImpl,timeoutMs:5000});
+  // This evaluator is not given a self-certified recovery effect. It can
+  // only use verified handoffs and the independent return/continuation.
+  const recovery={original_job_completed:false,recovery_verified:false,owner_approval_granted:false};
+  return evaluateRealityWholeCycleAcceptance({graph,ingress,continuityReturn,ownerPackets,
+   universeFeedback,verifiedContinuation,parentReturn,recovery});
+ }catch{return unverified();}
 }
  // Distribute only the already authenticated owner/shift feedback. When a
  // current shared guard is required, match the actual root/head/revision,
@@ -589,7 +620,7 @@ export const Universe=freeze({
  assertAuthenticatedOrigin:assertAuthenticatedChatOrigin,assessOutgoingSignalConstraints,
  inspectSignal:inspectSignalIntegrity,inspectConversationReturn:inspectFinalChatSignal,
  inspectOperationalTriggerInput,inspectOperationalTriggerReturn,
- projectFinalLoopOperationalIntelligence,readSignedPostActionUniverseFeedback,projectOwnerScopedFinalLoopObservations,
+ projectFinalLoopOperationalIntelligence,readSignedPostActionUniverseFeedback,readSignedWholeCycleVerdict,projectOwnerScopedFinalLoopObservations,
  projectFinalLoopProviderReviewTransition,
  projectEmployeeSourceExperience,
  hasVerifiedEvidenceCapabilityOutcome,

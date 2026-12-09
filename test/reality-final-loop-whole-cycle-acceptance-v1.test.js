@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import {evaluateRealityWholeCycleAcceptance as assess,reconcileVerifiedFinalLoopContinuation as reconcile}
  from '../src/reality-final-loop-whole-cycle-acceptance-v1.js';
 const owner='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
@@ -126,30 +127,40 @@ test('full acceptance requires genuinely independent original, verified Universe
    ...verifiedGuard,handoffs:[full]}}});
  assert.equal(notAll.full_cycle_accepted,false);
 });
-test('live signed worker publishes whole-cycle verdict AFTER independent return fence',()=>{
- const s=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
-  import.meta.url),'utf8');
- const returnFence=s.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_RETURN_FENCE'");
- const acceptance=s.indexOf("workerStage='FINAL_LOOP_WHOLE_CYCLE_INDEPENDENT_ACCEPTANCE_CHECK'");
- const publication=s.indexOf("workerStage='WORKER_RESPONSE_PUBLICATION'",acceptance);
- const feedback=s.indexOf("workerStage='FINAL_LOOP_POST_RECOVERY_UNIVERSE_RETURN'");
- assert.ok(returnFence>0&&feedback>returnFence&&acceptance>feedback&&publication>acceptance);
- const call=s.slice(acceptance,publication);
- assert.match(call,/graph:finalAcceptanceGraph/);
- assert.match(call,/universeFeedback:finalLoopUniverseFeedback/);
- assert.match(s,/finalLoopContinuityReturn=universeReturnView/);
- assert.doesNotMatch(s,/REALITY_FINAL_LOOP_EXACT_RECOVERY_BUILD_ENABLED/);
- const investigationStart=s.indexOf('if(claimedEvidenceCapability){');
- const investigationEnd=s.indexOf('// Continuous, standing EVIDENCE qualification intake',investigationStart);
- assert.ok(investigationStart>0&&investigationEnd>investigationStart&&investigationEnd<returnFence);
- const investigation=s.slice(investigationStart,investigationEnd);
- assert.match(investigation,/VERIFIED_SUSPENSION_INVESTIGATION_RECORDED_ORIGINAL_OPEN/);
- assert.match(investigation,/original_job_completed:false/);
- assert.doesNotMatch(investigation,/evaluateRealityWholeCycleAcceptance/);
- assert.match(s,/reality_read_owner_final_loop_child_approvals_v1/);
- assert.match(s,/final_loop_whole_cycle_acceptance:finalLoopWholeCycleAcceptance/);
- assert.match(s,/verifiedContinuation:reconcileVerifiedFinalLoopContinuation\(\{/);
- assert.doesNotMatch(s,/verifiedContinuation:null/);
+test('signed worker publishes a read-only verdict only after independent return evidence',async()=>{
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ const fence=worker.indexOf("workerStage='EXACT_CLAIMED_REVIEW_CONTINUITY_RETURN_FENCE'");
+ const feedbackAt=worker.indexOf('await Universe.readSignedPostActionUniverseFeedback',fence);
+ const verdictAt=worker.indexOf('await Universe.readSignedWholeCycleVerdict',feedbackAt);
+ const pulseAt=worker.indexOf("'reality_record_employee_shift_worker_pulse_v1'",verdictAt);
+ const publication=worker.indexOf('final_loop_whole_cycle_acceptance:finalLoopWholeCycleAcceptance',pulseAt);
+ assert.ok(fence>=0&&feedbackAt>fence&&verdictAt>feedbackAt&&pulseAt>verdictAt&&publication>pulseAt);
+ const evidence=worker.slice(worker.indexOf('if(claimedEvidenceCapability){'),
+  worker.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_PREEXECUTION_FENCE'"));
+ assert.doesNotMatch(evidence,/readSignedWholeCycleVerdict|evaluateRealityWholeCycleAcceptance/);
+ assert.match(evidence,/original_job_completed:false/);
+ assert.doesNotMatch(worker,/REALITY_FINAL_LOOP_EXACT_RECOVERY_BUILD_ENABLED/);
+ const guard={...verifiedGuard,owner_id:owner,shift_id:shift,read_only:true,execution_authorized:false,original_job_completed:false};
+ const exact={...checkpoint,shared_continuity_guard:guard};
+ const feedback={status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
+  read_only:true,execution_authorized:false,revision:2,continuity_head_sha256:digest('b')};
+ let reads=0;
+ const invoke=(over={})=>Universe.readSignedWholeCycleVerdict({
+  env:{VERCEL_ENV:'preview'},readGraph:async()=>({...graph,installation_authorized:false}),
+  ingress:exact,continuityReturn:exact,universeFeedback:feedback,call:async(_db,rpc,args)=>{
+   reads++;assert.equal(rpc,'reality_read_owner_final_loop_child_approvals_v1');
+   assert.deepEqual(args,{p_owner_id:owner,p_shift_id:shift});return packets;
+  },...over});
+ const verdict=await invoke();
+ assert.equal(verdict.status,'FULL_CYCLE_ACCEPTANCE_OPEN_WITH_EXACT_BLOCKERS');
+ assert.equal(verdict.full_cycle_accepted,false);
+ assert.equal(verdict.owner_approval_granted_by_evaluator,false);
+ for(const over of [{universeFeedback:{...feedback,revision:1}},{universeFeedback:{...feedback,owner_id:shift}},
+  {universeFeedback:{...feedback,execution_authorized:true}},
+  {readGraph:async()=>({...graph,shift_id:owner,installation_authorized:false})}]){
+  assert.equal((await invoke(over)).status,'FULL_CYCLE_INDEPENDENT_CONTINUITY_PROOF_UNVERIFIED');
+ }
+ assert.equal(reads,1);
 });
 
 

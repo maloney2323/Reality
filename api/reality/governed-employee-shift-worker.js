@@ -758,16 +758,17 @@ export default async function handler(req,res){
      claim:canonicalWakeClaim,wake:wakeReceipt,workerRunId:actualWorkerRunId,trigger,fetchImpl:fetch});
     if(proof.status!=='EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED')
      throw Error('EXACT_SIGNED_CASE_CI_OUTCOME_UNVERIFIED');
-    const continuation=await (async()=>{
-     const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,
-      'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
-     return Universe.projectSignedCaseCiReturn({graph,trigger,caseCi:proof,
-      continuityReturn:await requireFreshFinalLoopContinuity(graph)});
-    })().catch(()=>Universe.projectSignedCaseCiReturn({trigger,caseCi:proof}));
+    const readGraph=async()=>assertRealityUnifiedShiftGraph(await shiftRpc(db,
+     'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
+    const graph=await readGraph();
+    const continuityReturn=await requireFreshFinalLoopContinuity(graph);
+    const continuation=Universe.projectSignedCaseCiReturn({graph,trigger,caseCi:proof,continuityReturn});
     if(continuation.status!=='SIGNED_CASE_CI_CANONICAL_RETURN_VERIFIED')
      throw Error('EXACT_SIGNED_CASE_CI_CONTINUITY_RETURN_UNVERIFIED_NO_REPLAY');
     const universeReturn=await Universe.readSignedPostActionUniverseFeedback({
-     db,ingress:current.shared_continuity_guard,readCurrentContinuity:requireFreshFinalLoopContinuity});
+     db,ingress:current.shared_continuity_guard,readCurrentContinuity:async()=>continuityReturn});
+    const wholeCycle=await Universe.readSignedWholeCycleVerdict({db,readGraph,ingress:current,
+     continuityReturn,universeFeedback:universeReturn.feedback,verifiedContinuation:continuation.continuation});
     const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
      p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:proof.status});
     if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
@@ -775,7 +776,7 @@ export default async function handler(req,res){
     durableWorkerCompletion=pulse;
     if(!await attestCompletion(db))throw Error('EXACT_SIGNED_CASE_CI_WORKER_ATTESTATION_UNVERIFIED');
     if(!await releaseCompletedWake(db))throw Error('EXACT_SIGNED_CASE_CI_LEASE_RELEASE_UNVERIFIED');
-    return res.status(200).json({...proof,continuity_return:continuation,
+    return res.status(200).json({...proof,continuity_return:continuation,final_loop_whole_cycle_acceptance:wholeCycle,
      final_loop_universe_feedback:universeReturn.feedback,final_loop_executive_brief:universeReturn.executive});
    }
    const ingressScope=selectEngineeringDispatchScope({
@@ -984,6 +985,10 @@ export default async function handler(req,res){
     const universeReturn=await Universe.readSignedPostActionUniverseFeedback({
      db,ingress:currentReviewContinuity.shared_continuity_guard,readCurrentContinuity:async()=>finalLoopContinuityReturn,
      checkpoint:canonicalReviewCheckpoint});
+    const finalLoopWholeCycleAcceptance=await Universe.readSignedWholeCycleVerdict({
+     db,readGraph:async()=>assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
+      {expectedShiftId:wakeReceipt.shift_id}),ingress:currentReviewContinuity,continuityReturn:finalLoopContinuityReturn,
+     universeFeedback:universeReturn.feedback,parentReturn:finalLoopChildReview.verified_parent_return===true?finalLoopChildReview:null});
     const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
      p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',
      p_safe_result:canonicalReviewCheckpoint?.status||'EXACT_CLAIMED_CAPABILITY_OUTCOME_UNVERIFIED'});
@@ -1013,7 +1018,7 @@ export default async function handler(req,res){
      registered_capability_checkpoint:canonicalReviewCheckpoint,
      signed_worker_durable_release_wake:signedWorkerDurableReleaseWake,
      final_loop_continuity_ingress:finalLoopContinuityIngress,
-     final_loop_continuity_return:finalLoopContinuityReturn,
+     final_loop_continuity_return:finalLoopContinuityReturn,final_loop_whole_cycle_acceptance:finalLoopWholeCycleAcceptance,
      final_loop_universe_feedback:universeReturn.feedback,final_loop_executive_brief:universeReturn.executive,
      final_loop_categorized_review_trigger:finalLoopCategorizedReviewTrigger,
      exact_shift_supervision:supervision,
