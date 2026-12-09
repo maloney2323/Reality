@@ -1,3 +1,4 @@
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -206,8 +207,8 @@ test('SQL enforces exact signed worker, immutable source, one model claim, and p
  ])assert.ok(sql.includes(fragment),fragment);
  assert.doesNotMatch(sql,/net\.http_post|insert into reality_internal\.governed_employee_shifts_v1/);
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/generateOneSignedMaintenanceRepairCandidate\(\{/);
- assert.match(worker,/signed_maintenance_repair_model_candidate:signedMaintenanceRepairModelCandidate/);
+ assert.match(worker,/Universe\.runClaimedMaintenanceCandidateWake\(exact\)/);
+ assert.doesNotMatch(worker,/generateOneSignedMaintenanceRepairCandidate\(\{/);
 });
 
 test('a corrected pinned release retries only through the one-use signed history-preserving recovery',async()=>{
@@ -756,7 +757,8 @@ test('canonical repair generation refuses broad, duplicate or mismatched signed 
  const signed={event_id:uid(1),lease_id:uid(2),release_claim_id:uid(3),maintenance_id:maint,owner_id:uid(4),
   worker_run_id:run,shift_id:shift,release_sha:env.VERCEL_GIT_COMMIT_SHA,source_ref:claim.source_ref,
   original_work_id:'work:'+'a'.repeat(32),source_head_sha:'b'.repeat(40),continuity_root_id:uid(5),
-  continuity_head_sha256:hash('1'),continuity_revision:22,independent_review_receipt_sha256:hash('2')};
+  continuity_head_sha256:hash('1'),continuity_revision:22,independent_review_receipt_sha256:hash('2'),
+  source_handoff_sha256:hash('3'),source_epoch_receipt_sha256:hash('4')};
  const canonical={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'};
  const flags={model_invocation_authorized:false,installation_authorized:false,production_changed:false,
   original_job_completed:false,new_shift_started:false};
@@ -782,7 +784,50 @@ test('canonical repair generation refuses broad, duplicate or mismatched signed 
  assert.match(sql,/h\.existing_original_work_id=e\.original_work_id/);
  assert.match(sql,/sw\.worker_lease_id=p_lease_id/);
  assert.match(sql,/m\.independent_review_receipt_sha256=e\.source_receipt_sha256/);
- assert.match(sql,/FOR UPDATE OF e,l,w,h,m/);
+ assert.match(sql,/FOR UPDATE OF e,l,w,m/);
+ assert.match(sql,/r\.continuity_head_sha256=e\.continuity_head_sha256/);
  assert.match(sql,/ON CONFLICT\(maintenance_id\) DO NOTHING/);
  assert.doesNotMatch(sql,/LIMIT\s+1/i);
+});
+
+test('Universe runs only the exact witnessed candidate and requires a separate stored receipt readback',async()=>{
+ const uid=n=>'aaaaaaaa-aaaa-4aaa-8aaa-'+String(n).padStart(12,'0');
+ const scope={event_id:uid(1),lease_id:uid(2),release_claim_id:uid(3),maintenance_id:maint,owner_id:uid(4),
+  worker_run_id:run,shift_id:shift,release_sha:env.VERCEL_GIT_COMMIT_SHA,source_ref:claim.source_ref,
+  original_work_id:'work:'+'a'.repeat(32),source_head_sha:'b'.repeat(40),continuity_root_id:uid(5),
+  continuity_head_sha256:hash('1'),continuity_revision:22,independent_review_receipt_sha256:hash('2'),
+  source_handoff_sha256:hash('3'),source_epoch_receipt_sha256:hash('4')};
+ const flags={execution_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false};
+ const delivery={kind:'RESUME',event_id:scope.event_id,owner_id:scope.owner_id,shift_id:shift,release_sha:scope.release_sha};
+ const wake={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:scope.event_id,worker_run_id:run,shift_id:shift,
+  exact_repair_candidate_scope:scope,...flags};
+ const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,
+  release_sha:scope.release_sha,release_activated:false};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:scope.owner_id,shift_id:shift,
+  continuity_root_id:scope.continuity_root_id,continuity_head_sha256:scope.continuity_head_sha256,revision:22,...flags};
+ const receipt={...scope,request_id:uid(6),candidate_receipt_sha256:hash('5'),
+  independent_frozen_red_verified:false,independent_ci_verified:false,...flags};
+ const cfg={...env,VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE'};
+ let generated=0,reads=0,alter=false;
+ const args={db,claim:wake,delivery,release,guard,env:cfg,runId:run,leaseId:scope.lease_id,
+  generate:async input=>{generated++;assert.equal(input.expectedSignedScope,scope);
+   return {...receipt,status:'SIGNED_MAINTENANCE_REPAIR_CODE_CANDIDATE_RECORDED'};},
+  call:async(_db,name,params)=>{reads++;assert.equal(name,'reality_read_exact_signed_maintenance_candidate_return_v1');
+   assert.deepEqual(params,{p_event_id:scope.event_id,p_worker_run_id:run,p_lease_id:scope.lease_id,
+    p_request_id:receipt.request_id,p_candidate_receipt_sha256:receipt.candidate_receipt_sha256});
+   return {...receipt,status:'EXACT_SIGNED_MAINTENANCE_CANDIDATE_RETURN_VERIFIED',original_work_id:alter?'wrong':scope.original_work_id};}};
+ const denied='EXACT_SIGNED_REPAIR_CANDIDATE_WAKE_UNVERIFIED_NO_REPLAY';
+ for(const changed of [{guard:{...guard,revision:23}},{delivery:{...delivery,event_id:uid(7)}},
+  {release:{...release,worker_run_id:uid(9)}},{env:{...cfg,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'}}])
+  assert.equal((await Universe.runClaimedMaintenanceCandidateWake({...args,...changed})).status,denied);
+ assert.equal(generated,0);assert.equal(reads,0);
+ alter=true;
+ assert.equal((await Universe.runClaimedMaintenanceCandidateWake(args)).status,denied);
+ alter=false;
+ const outcome=await Universe.runClaimedMaintenanceCandidateWake(args);
+ assert.equal(outcome.status,'EXACT_SIGNED_MAINTENANCE_CANDIDATE_RETURN_VERIFIED');
+ assert.equal(outcome.original_job_completed,false);
+ assert.equal(outcome.installation_authorized,false);
+ assert.equal(generated,2);assert.equal(reads,2);
 });

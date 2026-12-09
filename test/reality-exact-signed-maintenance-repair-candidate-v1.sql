@@ -62,7 +62,10 @@ CREATE TABLE reality_internal.shift_continuity_independent_reviews_v1(
  installation_authorized boolean,production_changed boolean,original_job_completed boolean,continuity_head_sha256 text);
 CREATE TABLE reality_internal.owner_maintenance_repair_candidates_v1(
  maintenance_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,source_ref text,source_handoff_sha256 text,
- signed_worker_run_id uuid,release_sha text,request_id uuid DEFAULT gen_random_uuid());
+ signed_worker_run_id uuid,release_sha text,request_id uuid DEFAULT gen_random_uuid(),state text DEFAULT 'CLAIMED',
+ recorded_at timestamptz,installation_authorized boolean DEFAULT false,original_job_completed boolean DEFAULT false,
+ production_changed boolean DEFAULT false,candidate_receipt_sha256 text,source_path text,source_blob_sha text,source_file_sha256 text,
+ provider_observation_sha256 text,model_response_id text,proposed_source_sha256 text,candidate_patch jsonb);
 -- The shared guard is fixture-backed here. Its implementation and source proof
 -- are independently qualified in the Continuity suite; this test isolates the actual SQL claimant.
 CREATE TABLE reality_internal.guard_fixture(shift_id uuid PRIMARY KEY,guard jsonb);
@@ -84,11 +87,12 @@ DECLARE
  events uuid[]:=ARRAY[gen_random_uuid(),gen_random_uuid()];
  workers uuid[]:=ARRAY[gen_random_uuid(),gen_random_uuid()];
  leases uuid[]:=ARRAY[gen_random_uuid(),gen_random_uuid()];
+ approvals uuid[]:=ARRAY[gen_random_uuid(),gen_random_uuid()];
  a uuid; reviewer uuid; orig text; src text; prior text; proof jsonb; review text; scope jsonb; out jsonb;
 BEGIN
  INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(sid,own,'fixture-plan',now(),NULL,now()-interval '1 hour',now()+interval '1 hour');
  FOR i IN 1..2 LOOP
-  a:=gen_random_uuid(); reviewer:=gen_random_uuid(); orig:='work:'||lpad(i::text,32,'0');
+  a:=approvals[i]; reviewer:=gen_random_uuid(); orig:='work:'||lpad(i::text,32,'0');
   src:='https://github.com/example/work/pull/'||i;
   prior:='sha256:'||lpad(i::text,64,'0'); proof:=jsonb_build_object('original_work_id',orig,'provider_source',src);
   review:='sha256:'||encode(sha256(convert_to(proof::text,'UTF8')),'hex');
@@ -111,15 +115,13 @@ BEGIN
   INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
    (leases[i],'preview-governed-employee-shift-worker',NULL,now()+interval '1 hour',now()-interval '2 minutes');
   INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES
-   (a,own,sid,sha,'CLAIMED_ONCE',now(),now()-interval '1 minute',action,scope,'fixture-alias','fixture-deploy',head,'fixture-ref');
+   (a,own,sid,sha,'CLAIMED_ONCE',now(),now()-interval '1 minute',action,scope,'fixture-alias-'||i,'fixture-deploy',head,'fixture-ref');
   INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES
    (workers[i],own,sid,a,leases[i],sha,ARRAY[action],now(),'fixture-ref','NORMAL_SIGNED_SHIFT');
-  INSERT INTO reality_internal.final_loop_resume_events_v1(
-   event_id,owner_id,shift_id,original_work_id,source_ref,state,signal_next_action,governed_wake_worker_run_id,
-   release_continuation_claim_id,governed_wake_request_id,source_receipt_sha256,continuity_head_sha256,continuity_revision,
-   signal_kind,previous_receipt_sha256,event_causality_sha256,governed_wake_nonce)
-  VALUES(events[i],own,sid,orig,src,'SHADOW_PENDING',action,workers[i],a,i,review,head,9,
-   'QUALIFIER_PROOF_CHANGED',prior,'sha256:'||encode(sha256(convert_to(sid::text||'|'||orig||'|'||head||'|9|'||prior||'|'||review,'UTF8')),'hex'),gen_random_uuid());
+  INSERT INTO reality_internal.final_loop_resume_conditions_v1
+   (owner_id,shift_id,original_work_id,source_ref,condition_kind,continuity_head_sha256,
+    continuity_revision,subscribed_receipt_sha256,next_qualified_action,state)
+  VALUES(own,sid,orig,src,'QUALIFIER_PROOF_CHANGED',head,9,prior,action,'SHADOW_WAITING');
  END LOOP;
  INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES
   (sid,own,'fixture-plan','ACTIVE',sources,now(),'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS');
@@ -127,6 +129,24 @@ BEGIN
   'continuity_root_id',root,'continuity_head_sha256',head,'revision',9,'worldline_parent_links_verified',true,
   'unverified_handoffs',0,'execution_authorized',false,'production_changed',false,'obligations',obligations);
  INSERT INTO reality_internal.guard_fixture VALUES(sid,guard);
+ -- The real producer accepts only the already-qualified subscription,
+ -- then creates one event under the observed release for that exact original.
+ UPDATE reality_internal.final_loop_resume_conditions_v1 SET continuity_revision=8
+  WHERE original_work_id='work:'||lpad('2',32,'0');
+ IF reality_internal.stage_exact_signed_maintenance_candidate_wake_v1(approvals[2]) IS NOT NULL THEN
+  RAISE EXCEPTION 'stale subscription staged a signed wake';
+ END IF;
+ UPDATE reality_internal.final_loop_resume_conditions_v1 SET continuity_revision=9
+  WHERE original_work_id='work:'||lpad('2',32,'0');
+ FOR i IN 1..2 LOOP
+  events[i]:=reality_internal.stage_exact_signed_maintenance_candidate_wake_v1(approvals[i]);
+  IF events[i] IS NULL OR reality_internal.stage_exact_signed_maintenance_candidate_wake_v1(approvals[i]) IS NOT NULL THEN
+   RAISE EXCEPTION 'qualified original not staged exactly once: %',i;
+  END IF;
+  -- Transport and real wake claim have separate nonce/lease qualification.
+  UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_worker_run_id=workers[i],
+   governed_wake_request_id=i,governed_wake_nonce=gen_random_uuid() WHERE event_id=events[i];
+ END LOOP;
  -- Confirm the first original really is eligible, then roll back only that dry run.
  BEGIN
   out:=public.reality_claim_exact_signed_maintenance_repair_candidate_v1(events[1],workers[1],leases[1],sha);
@@ -158,6 +178,29 @@ BEGIN
  out:=public.reality_claim_exact_signed_maintenance_repair_candidate_v1(events[2],workers[2],leases[2],sha);
  IF out->>'status' IS DISTINCT FROM 'SIGNED_MAINTENANCE_MODEL_CANDIDATE_ALREADY_CLAIMED_NO_REPLAY'
  OR out->'model_invocation_authorized' IS DISTINCT FROM 'false'::jsonb THEN RAISE EXCEPTION 'duplicate allowed: %',out; END IF;
+ -- A claimed row alone and provider confirmation are not durable result evidence.
+ IF public.reality_read_exact_signed_maintenance_candidate_return_v1(events[2],workers[2],leases[2],
+  (SELECT request_id FROM reality_internal.owner_maintenance_repair_candidates_v1 WHERE maintenance_id=jobs[2]),head)
+  IS NOT NULL THEN RAISE EXCEPTION 'unrecorded candidate read as complete'; END IF;
+ UPDATE reality_internal.owner_maintenance_repair_candidates_v1 SET state='MODEL_CANDIDATE_RECORDED',
+ recorded_at=now(),source_path='src/fixture.js',source_blob_sha=sha,source_file_sha256=head,provider_observation_sha256=head,
+ model_response_id='resp_fixture',proposed_source_sha256=head,candidate_patch='{"find":"before","replace":"after","reason":"fixture"}'
+ WHERE maintenance_id=jobs[2];
+ UPDATE reality_internal.owner_maintenance_repair_candidates_v1 c SET candidate_receipt_sha256='sha256:'||
+  encode(sha256(convert_to(c.shift_id::text||'|'||c.maintenance_id::text||'|'||c.source_handoff_sha256||'|'||c.release_sha||'|'||
+   c.source_path||'|'||c.source_blob_sha||'|'||c.source_file_sha256||'|'||c.provider_observation_sha256||'|'||
+   c.model_response_id||'|'||c.proposed_source_sha256||'|'||c.candidate_patch::text,'UTF8')),'hex')
+ WHERE maintenance_id=jobs[2] RETURNING candidate_receipt_sha256,request_id INTO review,a;
+ out:=public.reality_read_exact_signed_maintenance_candidate_return_v1(events[2],workers[2],leases[2],a,review);
+ IF out->>'status' IS DISTINCT FROM 'EXACT_SIGNED_MAINTENANCE_CANDIDATE_RETURN_VERIFIED' OR
+  out->>'original_work_id' IS DISTINCT FROM 'work:'||lpad('2',32,'0') THEN RAISE EXCEPTION 'exact readback missing: %',out; END IF;
+ IF public.reality_read_exact_signed_maintenance_candidate_return_v1(events[1],workers[2],leases[2],a,review) IS NOT NULL
+  OR public.reality_read_exact_signed_maintenance_candidate_return_v1(events[2],workers[2],leases[1],a,review) IS NOT NULL
+  OR public.reality_read_exact_signed_maintenance_candidate_return_v1(events[2],workers[2],leases[2],a,head) IS NOT NULL
+ THEN RAISE EXCEPTION 'mismatched candidate return accepted'; END IF;
+ UPDATE reality_internal.owner_maintenance_repair_candidates_v1 SET candidate_patch='{}' WHERE maintenance_id=jobs[2];
+ IF public.reality_read_exact_signed_maintenance_candidate_return_v1(events[2],workers[2],leases[2],a,review) IS NOT NULL
+ THEN RAISE EXCEPTION 'altered candidate return accepted'; END IF;
 END $case$;
 RESET ROLE;
 SET ROLE authenticated;

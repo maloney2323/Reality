@@ -329,6 +329,7 @@ export async function generateOneSignedMaintenanceRepairCandidate({
     .every(x=>UUID.test(x||''))||exact.worker_run_id!==workerRunId||exact.shift_id!==shiftId||
    exact.release_sha!==env.VERCEL_GIT_COMMIT_SHA||!SOURCE.test(exact.source_ref||'')||
    !/^work:[a-f0-9]{32}$/.test(exact.original_work_id||'')||!SHA.test(exact.source_head_sha||'')||
+   !HASH.test(exact.source_handoff_sha256||'')||!HASH.test(exact.source_epoch_receipt_sha256||'')||
    !HASH.test(exact.continuity_head_sha256||'')||!HASH.test(exact.independent_review_receipt_sha256||'')||
    !Number.isSafeInteger(exact.continuity_revision)||exact.continuity_revision<1)))
   return hold('EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_SCOPE_REQUIRED');
@@ -374,7 +375,7 @@ export async function generateOneSignedMaintenanceRepairCandidate({
   return hold(c.status,{maintenance_id:c.maintenance_id||null});
  }
  if(exact&&!['event_id','worker_run_id','lease_id','release_claim_id','maintenance_id','owner_id','shift_id','release_sha',
-  'source_ref','original_work_id','source_head_sha','continuity_root_id','continuity_head_sha256','continuity_revision',
+  'source_ref','original_work_id','source_head_sha','source_handoff_sha256','source_epoch_receipt_sha256','continuity_root_id','continuity_head_sha256','continuity_revision',
   'independent_review_receipt_sha256'].every(k=>c?.[k]===exact[k]))
   return hold('EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_READBACK_MISMATCH_NO_REPLAY');
  if(c?.status!=='EXISTING_SIGNED_MAINTENANCE_MODEL_CANDIDATE_LEASED'||

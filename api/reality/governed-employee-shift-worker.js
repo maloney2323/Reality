@@ -550,6 +550,7 @@ export default async function handler(req,res){
   };
 
   const deliveryCapability=process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
+  const repairCandidateLane=deliveryCapability==='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE';
   const childSourceStagingLane=deliveryCapability==='STAGE_EXACT_SIGNED_CHILD_SOURCE';
   const exactDeliveryLane=['INSTALL_EXACT_OWNER_APPROVED_ORIGINAL','VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'].includes(deliveryCapability);
   const readSignedWorkerReleaseWitness=async(unifiedGraph)=>{
@@ -558,6 +559,7 @@ export default async function handler(req,res){
   });
   const registeredRecoveryActionKeys=Object.freeze([
    'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+   ...(repairCandidateLane&&canonicalWakeClaim?.exact_repair_candidate_scope?[deliveryCapability]:[]),
    ...(childSourceStagingLane&&canonicalWakeClaim?.exact_child_source_staging_scope?[deliveryCapability]:[]),
    ...(exactDeliveryLane&&canonicalWakeClaim?.exact_original_delivery_scope?[deliveryCapability]:[]),
    ...(canonicalWakeClaim?.exact_recovery_scope&&process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'?['PREPARE_EXACT_SAME_ORIGINAL_RECOVERY']:[]),
@@ -637,17 +639,20 @@ export default async function handler(req,res){
    return {signedWorkerReleaseOperatingLane,registeredRecoveryActionKeys,signedWorkerCapabilityDelivery,signedWorkerDurableReleaseWake};
   };
 
-  if(childSourceStagingLane||canonicalWakeClaim?.exact_child_source_staging_scope||
+  if(repairCandidateLane||canonicalWakeClaim?.exact_repair_candidate_scope||
+     childSourceStagingLane||canonicalWakeClaim?.exact_child_source_staging_scope||
      exactDeliveryLane||canonicalWakeClaim?.exact_original_delivery_scope||
      deliveryCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'||canonicalWakeClaim?.exact_recovery_scope){
-   workerStage=childSourceStagingLane?'EXACT_SIGNED_CHILD_SOURCE_STAGING':exactDeliveryLane?'EXACT_SIGNED_ORIGINAL_DELIVERY':'EXACT_SAME_ORIGINAL_RECOVERY';
+   workerStage=repairCandidateLane?'EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE':childSourceStagingLane?'EXACT_SIGNED_CHILD_SOURCE_STAGING':exactDeliveryLane?'EXACT_SIGNED_ORIGINAL_DELIVERY':'EXACT_SAME_ORIGINAL_RECOVERY';
    const continuity=await requireFreshFinalLoopContinuity();
    const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
    const witness=await readSignedWorkerReleaseWitness(graph);
    const exact={db,claim:canonicalWakeClaim,delivery:governedWakeScope,release:witness.signedWorkerDurableReleaseWake,
     guard:continuity.shared_continuity_guard,runId:actualWorkerRunId,leaseId:governedWakeClaimId};
-   const draft=childSourceStagingLane?await Universe.stageClaimedChildSourcePlan({...exact,graph}):exactDeliveryLane?await Universe.runClaimedOriginalDeliveryWake(exact):await Universe.runClaimedRecoveryWake(exact);
-   if(childSourceStagingLane?draft.status!=='EXACT_SIGNED_CHILD_SOURCE_PLAN_STAGED_AND_REOBSERVED':exactDeliveryLane?!Universe.isVerifiedOriginalDeliveryWakeResult(draft):
+   const draft=repairCandidateLane?await Universe.runClaimedMaintenanceCandidateWake(exact):
+    childSourceStagingLane?await Universe.stageClaimedChildSourcePlan({...exact,graph}):exactDeliveryLane?await Universe.runClaimedOriginalDeliveryWake(exact):await Universe.runClaimedRecoveryWake(exact);
+   if(repairCandidateLane?draft.status!=='EXACT_SIGNED_MAINTENANCE_CANDIDATE_RETURN_VERIFIED':
+     childSourceStagingLane?draft.status!=='EXACT_SIGNED_CHILD_SOURCE_PLAN_STAGED_AND_REOBSERVED':exactDeliveryLane?!Universe.isVerifiedOriginalDeliveryWakeResult(draft):
      draft.status!=='SAME_ORIGINAL_RECOVERY_PATCH_RECORDED')throw Error('EXACT_SIGNED_WORKER_RESULT_NOT_VERIFIED');
    // Settlement is not a completed wake until the independent receipt can
    // be re-read from the current Continuity worldline. No provider replay.

@@ -482,6 +482,7 @@ async function runClaimedRecoveryWake({
 }
 
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
+import {generateOneSignedMaintenanceRepairCandidate} from './reality-signed-maintenance-repair-model-candidate-v1.js';
 import {installExactSignedGeneralOriginal} from './reality-general-original-auto-install-bridge-v1.js';
 import {settleExactSignedGeneralOriginal} from './reality-general-original-auto-settlement-bridge-v1.js';
 
@@ -640,6 +641,56 @@ async function verifySignedOriginalWorkerContinuityReturn({
  return signal?freeze({proof,operational_trigger_signal:signal}):null;
 }
 
+// Consume the existing one-use wake and read back the candidate without
+// claiming independent RED, provider execution, installation or settlement.
+async function runClaimedMaintenanceCandidateWake({
+ db,claim,delivery,release,guard,runId,leaseId,env=process.env,fetchImpl=fetch,
+ generate=generateOneSignedMaintenanceRepairCandidate,call=shiftRpc
+}={}){
+ const scope=claim?.exact_repair_candidate_scope;
+ const denied=()=>freeze({status:'EXACT_SIGNED_REPAIR_CANDIDATE_WAKE_UNVERIFIED_NO_REPLAY',
+  original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false});
+ if(!scope||env.VERCEL_ENV!=='preview'||
+  env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE'||
+  claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.execution_authorized!==false||
+  claim.original_job_completed!==false||claim.production_changed!==false||
+  delivery?.kind!=='RESUME'||delivery.event_id!==scope.event_id||claim.event_id!==scope.event_id||
+  delivery.owner_id!==scope.owner_id||delivery.shift_id!==scope.shift_id||claim.shift_id!==scope.shift_id||
+  claim.worker_run_id!==runId||scope.worker_run_id!==runId||scope.lease_id!==leaseId||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==runId||
+  release.shift_id!==scope.shift_id||release.release_sha!==scope.release_sha||delivery.release_sha!==scope.release_sha||
+  release.release_activated!==false||
+  guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+  guard.owner_id!==scope.owner_id||guard.shift_id!==scope.shift_id||guard.execution_authorized!==false||
+  guard.original_job_completed!==false||guard.continuity_root_id!==scope.continuity_root_id||
+  guard.continuity_head_sha256!==scope.continuity_head_sha256||guard.revision!==scope.continuity_revision)
+  return denied();
+ const candidate=await generate({db,env,shiftId:scope.shift_id,workerRunId:runId,
+  expectedSignedScope:scope,fetchImpl,call});
+ if(candidate?.status!=='SIGNED_MAINTENANCE_REPAIR_CODE_CANDIDATE_RECORDED'||
+  candidate.maintenance_id!==scope.maintenance_id||candidate.original_work_id!==scope.original_work_id||
+  candidate.shift_id!==scope.shift_id||candidate.owner_id!==scope.owner_id||candidate.source_ref!==scope.source_ref||
+  !UUID.test(candidate.request_id||'')||!/^sha256:[a-f0-9]{64}$/.test(candidate.candidate_receipt_sha256||'')||
+  candidate.independent_frozen_red_verified!==false||candidate.independent_ci_verified!==false||
+  candidate.original_job_completed!==false||candidate.installation_authorized!==false||candidate.production_changed!==false)
+  return denied();
+ let proof;
+ try{
+  proof=await call(db,'reality_read_exact_signed_maintenance_candidate_return_v1',{
+   p_event_id:scope.event_id,p_worker_run_id:runId,p_lease_id:leaseId,p_request_id:candidate.request_id,
+   p_candidate_receipt_sha256:candidate.candidate_receipt_sha256},{fetchImpl,timeoutMs:5000});
+ }catch{return denied();}
+ if(proof?.status!=='EXACT_SIGNED_MAINTENANCE_CANDIDATE_RETURN_VERIFIED'||
+  !['event_id','worker_run_id','owner_id','shift_id','maintenance_id','original_work_id','source_ref',
+   'continuity_head_sha256','continuity_revision'].every(k=>proof[k]===scope[k])||
+  proof.request_id!==candidate.request_id||proof.candidate_receipt_sha256!==candidate.candidate_receipt_sha256||
+  proof.installation_authorized!==false||proof.independent_frozen_red_verified!==false||
+  proof.original_job_completed!==false||proof.production_changed!==false)
+  return denied();
+ return freeze({...proof,execution_authorized:false,next_action:'INDEPENDENTLY_REPRODUCE_CASE_SPECIFIC_FAILURE_BEFORE_TESTING_CANDIDATE'});
+}
+
 async function runClaimedOriginalDeliveryWake({runId,leaseId,env=process.env,...args}={}){
  const scope=args.claim?.exact_original_delivery_scope;
  const stage={INSTALL_EXACT_OWNER_APPROVED_ORIGINAL:'INSTALL',
@@ -683,7 +734,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ verifyClaimedMaintenanceCaseCi,projectSignedCaseCiReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

@@ -9,7 +9,7 @@ BEGIN
  n:=pg_catalog.replace(n,'DECLARE w record;', 'DECLARE recovery_release record; w record;');
  n:=pg_catalog.replace(n,$patch_text$ SELECT a.* INTO diagnostic FROM reality_internal.governed_worker_release_approvals_v1 a$patch_text$,$patch_text$ -- Reuse this notifier, nonce, alias, and network fence for exact recovery.
  SELECT a.* INTO recovery_release FROM reality_internal.governed_worker_release_approvals_v1 a
- WHERE a.capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY' AND a.state='CLAIMED_ONCE'
+ WHERE a.capability_key IN ('PREPARE_EXACT_SAME_ORIGINAL_RECOVERY','GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE') AND a.state='CLAIMED_ONCE'
   AND a.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
   AND a.provider_alias_observed_at>=a.claimed_at
   AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
@@ -23,12 +23,18 @@ BEGIN
    AND x.state='ACTIVE' AND x.plan_fingerprint=recovery_release.runtime_scope->>'plan_fingerprint'
   FOR UPDATE OF x SKIP LOCKED;
   IF NOT FOUND THEN RETURN NULL;END IF;
-  PERFORM reality_internal.stage_exact_same_original_recovery_wake_v2(recovery_release.claim_id);
+  IF recovery_release.capability_key='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE' THEN
+   PERFORM reality_internal.stage_exact_signed_maintenance_candidate_wake_v1(recovery_release.claim_id);
+  ELSE
+   PERFORM reality_internal.stage_exact_same_original_recovery_wake_v2(recovery_release.claim_id);
+  END IF;
   SELECT ev.* INTO e FROM reality_internal.final_loop_resume_events_v1 ev
   WHERE ev.owner_id=w.owner_id AND ev.shift_id=w.shift_id AND ev.release_continuation_claim_id=recovery_release.claim_id
-   AND ev.signal_kind='VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE'
-   AND ev.signal_next_action='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY' AND ev.state='SHADOW_PENDING'
-   AND ev.source_receipt_sha256=recovery_release.runtime_scope->>'failed_recovery_evidence_sha256'
+   AND ev.signal_next_action=recovery_release.capability_key AND ev.state='SHADOW_PENDING'
+   AND ((recovery_release.capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY' AND ev.signal_kind='VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE'
+     AND ev.source_receipt_sha256=recovery_release.runtime_scope->>'failed_recovery_evidence_sha256')
+    OR (recovery_release.capability_key='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE' AND ev.signal_kind='QUALIFIER_PROOF_CHANGED'
+     AND ev.source_receipt_sha256=recovery_release.runtime_scope->>'independent_review_receipt_sha256'))
    AND ev.governed_wake_requested_at IS NOT NULL AND ev.governed_wake_worker_run_id IS NULL
    AND ev.governed_wake_request_id IS NULL FOR UPDATE OF ev SKIP LOCKED;
   IF NOT FOUND THEN RETURN NULL;END IF;
@@ -57,6 +63,38 @@ BEGIN
     'source_ref',claimed_event.source_ref,'source_proof_sha256',evidence->>'source_proof_sha256',
     'continuity_root_id',evidence->>'continuity_root_id','continuity_head_sha256',claimed_event.continuity_head_sha256,
     'continuity_revision',claimed_event.continuity_revision,'failed_recovery_evidence_sha256',claimed_event.source_receipt_sha256));
+  ELSIF claimed_event.signal_next_action='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE' THEN
+   SELECT a.runtime_scope INTO STRICT evidence FROM reality_internal.governed_worker_release_approvals_v1 a
+   WHERE a.claim_id=claimed_event.release_continuation_claim_id AND a.state='CLAIMED_ONCE'
+    AND a.capability_key=claimed_event.signal_next_action AND a.release_sha=p_release_sha
+    AND a.owner_id=claimed_event.owner_id AND a.shift_id=claimed_event.shift_id
+    AND claimed_event.signal_kind='QUALIFIER_PROOF_CHANGED'
+    AND a.provider_alias_observed_at>=a.claimed_at
+    AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+    AND a.runtime_scope @> pg_catalog.jsonb_build_object(
+      'target_environment','CANONICAL_BENCHMARK_PREVIEW','diagnostic_only',false,
+      'production_changed',false,'child_execution_enabled',false,'parent_delivery_enabled',false,
+      'independent_gateway_ci_verified',true,'independent_qualification_branch_verified',true,
+      'owner_id',p_owner_id,'shift_id',p_shift_id,'plan_fingerprint',p_plan_fingerprint,
+      'original_work_id',claimed_event.original_work_id,'source_ref',claimed_event.source_ref,
+      'independent_review_receipt_sha256',claimed_event.source_receipt_sha256,
+      'continuity_head_sha256',claimed_event.continuity_head_sha256,
+      'continuity_revision',claimed_event.continuity_revision)
+    AND a.runtime_scope->>'source_head_sha'~'^[a-f0-9]{40}$'
+    AND a.runtime_scope->>'source_epoch_receipt_sha256'~'^sha256:[a-f0-9]{64}$'
+    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 n
+      WHERE n.scheduled_alias=a.scheduled_alias AND n.claim_id<>a.claim_id
+       AND n.provider_alias_observed_at>=a.provider_alias_observed_at);
+   ledger_context:=pg_catalog.jsonb_build_object('exact_repair_candidate_scope',pg_catalog.jsonb_build_object(
+    'event_id',p_event_id,'worker_run_id',p_worker_run_id,'lease_id',p_lease_id,
+    'release_claim_id',claimed_event.release_continuation_claim_id,'release_sha',p_release_sha,
+    'owner_id',p_owner_id,'shift_id',p_shift_id,'original_work_id',claimed_event.original_work_id,
+    'source_ref',claimed_event.source_ref,'source_head_sha',evidence->>'source_head_sha',
+    'source_handoff_sha256',claimed_event.previous_receipt_sha256,
+    'source_epoch_receipt_sha256',evidence->>'source_epoch_receipt_sha256',
+    'maintenance_id',evidence->>'maintenance_id','continuity_root_id',evidence->>'continuity_root_id',
+    'continuity_head_sha256',claimed_event.continuity_head_sha256,'continuity_revision',claimed_event.continuity_revision,
+    'independent_review_receipt_sha256',claimed_event.source_receipt_sha256));
   ELSIF claimed_event.signal_next_action='STAGE_EXACT_SIGNED_CHILD_SOURCE' THEN
    SELECT a.runtime_scope INTO STRICT evidence FROM reality_internal.governed_worker_release_approvals_v1 a
    WHERE a.claim_id=claimed_event.release_continuation_claim_id AND a.state='CLAIMED_ONCE'
