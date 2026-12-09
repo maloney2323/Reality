@@ -1187,6 +1187,8 @@ begin
       pg_catalog.jsonb_build_object('authenticated_chat_continuation',chat.intent_receipt) end
       || case when reviewed.review_input is null then '{}'::jsonb else
       pg_catalog.jsonb_build_object('independently_reviewed_diagnostic_input',reviewed.review_input) end
+      || case when pinned.review_input is null then '{}'::jsonb else
+      pg_catalog.jsonb_build_object('historical_diagnostic_review_input',pinned.review_input) end
       || case when diagnostic_test.test_scope is null then '{}'::jsonb else
       pg_catalog.jsonb_build_object('qualified_diagnostic_test_scope',diagnostic_test.test_scope,
        'diagnostic_test_preflight',pg_catalog.jsonb_build_object(
@@ -1269,6 +1271,12 @@ begin
       and r.independent_verdict->>'investigation_worker_run_id'<>run.run_id::text
      order by r.completed_at desc limit 1
     ) reviewed on true
+    left join lateral (
+     select reality_internal.read_completed_pinned_builder_review_input_v1(
+      d.owner_id,d.shift_id,d.parent_original_work_id,d.source_ref) as review_input
+     where d.next_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+      and not d.original_final_receipt_verified and not d.settled_learning_no_replay
+    ) pinned on true
     left join lateral (
      -- Execute existing scope validation against the exact reviewed source
      -- and two negative controls. These are read-only qualification tests,

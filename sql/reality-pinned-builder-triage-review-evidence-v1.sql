@@ -108,3 +108,78 @@ EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
 END $review_evidence$;
 REVOKE ALL ON FUNCTION public.reality_read_pinned_builder_triage_review_evidence_v1(uuid,text,uuid,uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_pinned_builder_triage_review_evidence_v1(uuid,text,uuid,uuid) TO service_role;
+
+-- Read the terminal form of the existing pinned review into qualification.
+-- A historical pin names the diagnosed input, not the current source target.
+CREATE OR REPLACE FUNCTION reality_internal.read_completed_pinned_builder_review_input_v1(
+ p_owner uuid,p_shift uuid,p_work text,p_source text)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $completed_review$
+ WITH eligible AS (
+  SELECT pg_catalog.jsonb_build_object(
+   'schema','reality-qualifier-independent-diagnostic-input-v1',
+   'status','PINNED_HISTORICAL_SOURCE_REOBSERVED',
+   'owner_id',r.owner_id,'shift_id',r.shift_id,'original_work_id',r.original_work_id,'source_ref',r.source_ref,
+   'incident_id',r.incident_id,'review_event_id',e.event_id,'review_worker_run_id',run.run_id,
+   'review_receipt_sha256',r.receipt_sha256,'investigation_receipt_sha256',r.investigation_receipt_sha256,
+   'historical_source_head_sha',r.source_head_sha,'continuity_head_sha256',e.continuity_head_sha256,
+   'continuity_revision',e.continuity_revision,'continuity_root_id',a.runtime_scope->>'continuity_root_id',
+   'next_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
+   'historical_source_verified',true,'current_execution_target_qualified',false,'read_only',true,
+   'root_cause_verified',false,'execution_authorized',false,'installation_authorized',false,
+   'replay_authorized',false,'original_job_completed',false,'production_changed',false) AS proof
+  FROM reality_internal.shift_continuity_independent_reviews_v1 r
+  JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.incident_id=r.incident_id
+   AND i.owner_id=r.owner_id AND i.shift_id=r.shift_id AND i.investigation_receipt_sha256=r.investigation_receipt_sha256
+  JOIN reality_internal.final_loop_resume_events_v1 e ON e.event_id=r.review_event_id
+   AND e.owner_id=r.owner_id AND e.shift_id=r.shift_id AND e.original_work_id=r.original_work_id
+   AND e.source_ref=r.source_ref AND e.continuity_head_sha256=r.continuity_head_sha256
+   AND e.source_receipt_sha256=r.investigation_receipt_sha256 AND e.previous_receipt_sha256=r.investigation_receipt_sha256
+   AND e.state='SHADOW_OBSERVED' AND e.signal_kind='VERIFIED_INVESTIGATION_REVIEW'
+   AND e.signal_next_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'
+   AND e.governed_wake_worker_run_id=r.worker_run_id AND e.governed_wake_request_id IS NOT NULL AND e.governed_wake_nonce IS NOT NULL
+   AND e.event_causality_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    e.shift_id::text||'|'||e.original_work_id||'|'||e.continuity_head_sha256||'|'||
+    e.continuity_revision::text||'|'||e.previous_receipt_sha256||'|'||e.source_receipt_sha256,'UTF8')),'hex')
+  JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=r.worker_run_id
+   AND run.status='COMPLETED' AND run.worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION'
+   AND run.finished_at>=r.completed_at AND r.completed_at>=run.started_at
+  JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.worker_run_id=run.run_id
+   AND w.owner_id=e.owner_id AND w.shift_id=e.shift_id AND w.release_claim_id=e.release_continuation_claim_id
+   AND w.operating_lane='NORMAL_SIGNED_SHIFT' AND e.signal_next_action=ANY(w.registered_capabilities)
+   AND w.release_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+   AND l.worker_key='preview-governed-employee-shift-worker' AND run.started_at>=l.claimed_at
+   AND run.finished_at<=l.lease_expires_at AND (l.released_at IS NULL OR l.released_at>=run.finished_at)
+  JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+   AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id AND a.release_sha=w.running_release_sha
+   AND a.release_ref=w.running_release_ref AND a.state='CLAIMED_ONCE'
+   AND a.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE' AND a.provider_alias_observed_at>=a.claimed_at
+   AND a.provider_alias_observed_at<=run.started_at
+   AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+   AND a.runtime_scope @> pg_catalog.jsonb_build_object('diagnostic_only',true,'diagnostic_review_continuation_v1',true,
+    'diagnostic_incident_id',r.incident_id,'diagnostic_evidence_sha256',r.investigation_receipt_sha256,
+    'pinned_builder_investigation_receipt_sha256',r.investigation_receipt_sha256,
+    'original_work_id',e.original_work_id,'source_ref',e.source_ref,
+    'continuity_head_sha256',e.continuity_head_sha256,'continuity_revision',e.continuity_revision,
+    'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false)
+  WHERE current_user IN ('postgres','service_role')
+   AND r.owner_id=p_owner AND r.shift_id=p_shift AND r.original_work_id=p_work AND r.source_ref=p_source
+   AND r.status='PINNED_HISTORICAL_SOURCE_REOBSERVED' AND r.source_head_sha=r.frozen_source_head_sha
+   AND r.source_head_sha~'^[a-f0-9]{40}$' AND r.current_provider_sha256~'^sha256:[a-f0-9]{64}$'
+   AND r.independent_verdict @> pg_catalog.jsonb_build_object('schema','reality-pinned-builder-triage-review-receipt-v1',
+    'owner_id',e.owner_id,'shift_id',e.shift_id,'original_work_id',e.original_work_id,'source_ref',e.source_ref,
+    'incident_id',r.incident_id,'claim_id',r.claim_id,'review_event_id',e.event_id,'review_worker_run_id',run.run_id,
+    'triage_event_id',a.runtime_scope->>'pinned_builder_triage_event_id',
+    'investigation_receipt_sha256',r.investigation_receipt_sha256,'pinned_release_sha',r.source_head_sha,
+    'provider_proof_sha256',r.current_provider_sha256,'continuity_root_id',a.runtime_scope->>'continuity_root_id',
+    'continuity_head_sha256',e.continuity_head_sha256,'continuity_revision',e.continuity_revision,
+    'historical_source_verified',true,'current_execution_target_qualified',false,
+    'execution_authorized',false,'replay_authorized',false,'installation_authorized',false,
+    'original_job_completed',false,'production_changed',false)
+   AND r.independent_verdict->>'triage_worker_run_id'<>run.run_id::text
+   AND r.receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(r.independent_verdict::text,'UTF8')),'hex')
+ )
+ SELECT CASE WHEN count(*)=1 THEN pg_catalog.jsonb_agg(proof)->0 ELSE NULL END FROM eligible
+$completed_review$;
+REVOKE ALL ON FUNCTION reality_internal.read_completed_pinned_builder_review_input_v1(uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_completed_pinned_builder_review_input_v1(uuid,uuid,text,text) TO service_role;

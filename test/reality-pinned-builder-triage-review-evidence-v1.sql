@@ -9,7 +9,7 @@ CREATE SCHEMA reality_internal;
 CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid,owner_id uuid,shift_id uuid,original_work_id text,
  source_ref text,continuity_head_sha256 text,continuity_revision bigint,governed_wake_worker_run_id uuid,
  release_continuation_claim_id uuid,signal_kind text,signal_next_action text,state text,governed_wake_request_id bigint,
- governed_wake_nonce uuid,source_receipt_sha256 text,previous_receipt_sha256 text);
+ governed_wake_nonce uuid,source_receipt_sha256 text,previous_receipt_sha256 text,event_causality_sha256 text);
 CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,worker_stage text,status text,started_at timestamptz,finished_at timestamptz);
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid,owner_id uuid,shift_id uuid,
  release_claim_id uuid,operating_lane text,registered_capabilities text[],release_receipt_sha256 text,worker_lease_id uuid,
@@ -24,6 +24,10 @@ CREATE TABLE reality_internal.owner_internal_maintenance_jobs_v1(incident_id uui
  recovery_state text,frozen_test_build jsonb,build_recovery_decisions jsonb);
 CREATE TABLE reality_internal.shift_continuity_independent_reviews_v1(incident_id uuid,status text,review_event_id uuid,
  worker_run_id uuid,investigation_receipt_sha256 text,continuity_head_sha256 text);
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
+ ADD COLUMN owner_id uuid,ADD COLUMN shift_id uuid,ADD COLUMN original_work_id text,ADD COLUMN source_ref text,
+ ADD COLUMN completed_at timestamptz,ADD COLUMN source_head_sha text,ADD COLUMN frozen_source_head_sha text,
+ ADD COLUMN current_provider_sha256 text,ADD COLUMN independent_verdict jsonb,ADD COLUMN receipt_sha256 text,ADD COLUMN claim_id uuid;
 \ir ../sql/reality-pinned-builder-triage-review-evidence-v1.sql
 DO $case$
 DECLARE own uuid:=gen_random_uuid(); shift uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid(); worker uuid:=gen_random_uuid();
@@ -32,6 +36,7 @@ DECLARE own uuid:=gen_random_uuid(); shift uuid:=gen_random_uuid(); ev uuid:=gen
  review_event uuid:=gen_random_uuid(); reviewer uuid:=gen_random_uuid(); review_release uuid:=gen_random_uuid(); review_lease uuid:=gen_random_uuid();
  work text:='work:'||repeat('e',32); src text:='https://github.com/example/example/pull/71';
  action text:='TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY'; receipt jsonb; digest text; res jsonb;
+ verdict jsonb; review_id uuid:=gen_random_uuid();
 BEGIN
  INSERT INTO reality_internal.final_loop_resume_events_v1
  VALUES(ev,own,shift,work,src,h,22,worker,release_id,'VERIFIED_DIAGNOSTIC_TEST_PREPARATION',action,'SHADOW_OBSERVED',55,gen_random_uuid(),h,prior);
@@ -86,6 +91,39 @@ BEGIN
   'review_authorized_by_reader',false,'execution_authorized',false),false)
   OR public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest,review_event,worker) IS NOT NULL
  THEN RAISE EXCEPTION 'EXACT_ACTIVE_REVIEW_READBACK_FAILED %',res;END IF;
+ IF reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,work,src) IS NOT NULL
+ THEN RAISE EXCEPTION 'ACTIVE_REVIEW_FALSELY_REPORTED_COMPLETE'; END IF;
+ verdict:=res||jsonb_build_object('schema','reality-pinned-builder-triage-review-receipt-v1','claim_id',review_id,
+  'review_worker_run_id',reviewer,'review_event_id',review_event,'provider_proof_sha256',h,
+  'historical_source_verified',true,'current_execution_target_qualified',false);
+ UPDATE reality_internal.shift_continuity_independent_reviews_v1 SET status='PINNED_HISTORICAL_SOURCE_REOBSERVED',
+  owner_id=own,shift_id=shift,original_work_id=work,source_ref=src,claim_id=review_id,completed_at=now(),
+  source_head_sha=repeat('1',40),frozen_source_head_sha=repeat('1',40),current_provider_sha256=h,
+  independent_verdict=verdict,receipt_sha256='sha256:'||encode(sha256(convert_to(verdict::text,'UTF8')),'hex') WHERE incident_id=incident;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',previous_receipt_sha256=digest,
+  event_causality_sha256='sha256:'||encode(sha256(convert_to(shift::text||'|'||work||'|'||h||'|22|'||digest||'|'||digest,'UTF8')),'hex')
+  WHERE event_id=review_event;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||
+  jsonb_build_object('diagnostic_incident_id',incident,'diagnostic_evidence_sha256',digest) WHERE claim_id=review_release;
+ IF reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,work,src) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNCLOSED_REVIEW_FALSELY_REPORTED_COMPLETE'; END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
+  worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION',finished_at=now() WHERE run_id=reviewer;
+ res:=reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,work,src);
+ IF NOT coalesce(res @> jsonb_build_object('incident_id',incident,'next_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
+  'historical_source_verified',true,'current_execution_target_qualified',false,'execution_authorized',false,
+  'replay_authorized',false,'original_job_completed',false),false)
+ THEN RAISE EXCEPTION 'EXACT_COMPLETED_REVIEW_NOT_RETURNED_TO_QUALIFICATION: %',res; END IF;
+ IF reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,'work:'||repeat('f',32),src) IS NOT NULL
+  OR reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,work,src||'0') IS NOT NULL
+ THEN RAISE EXCEPTION 'UNRELATED_SOURCE_RECEIVED_PINNED_REVIEW'; END IF;
+ UPDATE reality_internal.shift_continuity_independent_reviews_v1 SET independent_verdict=independent_verdict||
+  '{"current_execution_target_qualified":true}'::jsonb WHERE incident_id=incident;
+ IF reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,work,src) IS NOT NULL
+ THEN RAISE EXCEPTION 'CHANGED_REVIEW_VERDICT_ACCEPTED'; END IF;
+ UPDATE reality_internal.shift_continuity_independent_reviews_v1 SET status='REVIEW_CLAIMED',independent_verdict=verdict WHERE incident_id=incident;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_PENDING',previous_receipt_sha256=prior WHERE event_id=review_event;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='STARTED',finished_at=NULL WHERE run_id=reviewer;
  UPDATE reality_internal.owner_internal_maintenance_jobs_v1 SET build_recovery_decisions=jsonb_set(
   build_recovery_decisions,'{0,observation,worker_source_blob_sha}',to_jsonb(repeat('4',40)));
  IF public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest,review_event,reviewer) IS NOT NULL
