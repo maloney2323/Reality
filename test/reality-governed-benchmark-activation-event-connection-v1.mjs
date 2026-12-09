@@ -2124,3 +2124,57 @@ const frozenResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{
 assert.equal(frozenResult.status,0,frozenResult.stderr+'\n'+frozenResult.stdout);
 assert.match(frozenResult.stdout,/EXACT_CURRENT_SOURCE_UNMASKS_SEPARATELY_QUALIFIED_FROZEN_PREPARATION/);
 console.log('EXACT_CURRENT_SOURCE_UNMASKS_SEPARATELY_QUALIFIED_FROZEN_PREPARATION');
+
+// Exercise the effective notifier branch, not a substitute decision function.
+const triageStart=qualifier.indexOf('  ELSIF triage_release THEN');
+const triageEnd=qualifier.indexOf("  ELSIF diagnostic.runtime_scope->>'diagnostic_test_preparation_v1'",triageStart);
+assert.ok(triageStart>=0&&triageEnd>triageStart);
+const triageBranch=qualifier.slice(triageStart,triageEnd).replaceAll('reality_internal.','triage_fixture.');
+const triageReleaseTest=`
+ BEGIN;
+ CREATE SCHEMA triage_fixture;
+ CREATE TABLE triage_fixture.input(request_id uuid,owner_id uuid,shift_id uuid,runtime_scope jsonb,queued_event uuid,review jsonb);
+ CREATE TABLE triage_fixture.notified(request_id uuid PRIMARY KEY);
+ CREATE FUNCTION triage_fixture.stage_watchdog_saved_builder_triage_v1() RETURNS uuid LANGUAGE sql
+ AS $f$ SELECT queued_event FROM triage_fixture.input $f$;
+ CREATE FUNCTION triage_fixture.read_benchmark_diagnostic_review_preparation_v1(uuid) RETURNS jsonb LANGUAGE sql
+ AS $f$ SELECT review FROM triage_fixture.input WHERE request_id=$1 $f$;
+ CREATE FUNCTION triage_fixture.notify_benchmark_diagnostic_review_preparation_v1(uuid) RETURNS bigint LANGUAGE plpgsql
+ AS $f$ BEGIN INSERT INTO triage_fixture.notified VALUES($1) ON CONFLICT DO NOTHING; RETURN 1; END $f$;
+ CREATE FUNCTION triage_fixture.run() RETURNS uuid LANGUAGE plpgsql AS $f$
+ DECLARE diagnostic record; diagnostic_event uuid; triage_review jsonb; triage_release boolean:=true;
+ BEGIN SELECT * INTO diagnostic FROM triage_fixture.input;
+ IF false THEN NULL;
+${triageBranch}
+ END IF; RETURN diagnostic_event; END $f$;
+ DO $check$ DECLARE r uuid:=gen_random_uuid(); o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid();
+  e uuid:=gen_random_uuid(); h text:='sha256:'||repeat('e',64); w text:='work:'||repeat('a',32);
+  src text:='https://github.com/example/repo/pull/99'; proof jsonb;
+ BEGIN
+  proof:=jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','prior_request_id',r,
+   'owner_id',o,'shift_id',sh,'original_work_id',w,'source_ref',src,'read_only',true,
+   'replay_authorized',false,'execution_authorized',false,'installation_authorized',false,
+   'pinned_builder_triage_event_id',e,'pinned_builder_investigation_receipt_sha256',h,'investigation_receipt_sha256',h);
+  INSERT INTO triage_fixture.input VALUES(r,o,sh,jsonb_build_object('original_work_id',w,'source_ref',src,
+   'builder_failure_triage_proof_sha256',h),e,proof);
+  IF triage_fixture.run() IS DISTINCT FROM e OR EXISTS(SELECT 1 FROM triage_fixture.notified)
+   THEN RAISE EXCEPTION 'PENDING_TRIAGE_REPLACED_BY_REVIEW'; END IF;
+  UPDATE triage_fixture.input SET queued_event=NULL,review=proof||jsonb_build_object('original_work_id','work:'||repeat('b',32));
+  PERFORM triage_fixture.run();
+  UPDATE triage_fixture.input SET review=proof||jsonb_build_object('investigation_receipt_sha256','sha256:'||repeat('c',64));
+  PERFORM triage_fixture.run();
+  UPDATE triage_fixture.input SET review=NULL;
+  PERFORM triage_fixture.run();
+  IF EXISTS(SELECT 1 FROM triage_fixture.notified) THEN RAISE EXCEPTION 'UNQUALIFIED_TRIAGE_REVIEW_NOTIFIED'; END IF;
+  UPDATE triage_fixture.input SET review=proof;
+  IF triage_fixture.run() IS NOT NULL OR NOT EXISTS(SELECT 1 FROM triage_fixture.notified WHERE request_id=r)
+   THEN RAISE EXCEPTION 'SAVED_TRIAGE_DID_NOT_REACH_REVIEW_PREPARATION'; END IF;
+  PERFORM triage_fixture.run();
+  IF (SELECT count(*) FROM triage_fixture.notified)<>1 THEN RAISE EXCEPTION 'TRIAGE_REVIEW_DUPLICATED'; END IF;
+ END $check$;
+ ROLLBACK; SELECT 'EXACT_SAVED_TRIAGE_NOTIFIES_EXISTING_REVIEW_PREPARATION';
+`;
+const triageResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:triageReleaseTest,encoding:'utf8'});
+assert.equal(triageResult.status,0,triageResult.stderr+'\n'+triageResult.stdout);
+assert.match(triageResult.stdout,/EXACT_SAVED_TRIAGE_NOTIFIES_EXISTING_REVIEW_PREPARATION/);
+console.log('EXACT_SAVED_TRIAGE_NOTIFIES_EXISTING_REVIEW_PREPARATION');
