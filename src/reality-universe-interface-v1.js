@@ -491,7 +491,7 @@ async function returnClaimedTerminalTechnicalEvidence({
   evidence_readback_permitted:true,dispatch_permitted:false,execution_authorized_by_trigger:false,
   new_attempt_authorized:false,previous_attempt_budget_preserved:true,repeat_prior_ci_dispatch_permitted:false};
  const route=await readExistingMaintenanceCaseCiRoute({db,ownerId:c.owner_id,shiftId:c.shift_id,
-  contractProposal:proposal,resumeTrigger:trigger,call,fetchImpl});
+  contractProposal:proposal,resumeTrigger:trigger,terminalHistory:c.terminal_history??null,call,fetchImpl});
  if(route.status!=='RECOVERY_TERMINAL_EXISTING_CI_DIAGNOSTIC_READBACK_READY'||
   route.maintenance_id!==c.terminal_history?.maintenance_id||
   route.existing_diagnostic_receipt_sha256!==c.terminal_history?.independent_diagnostic_receipt_sha256||
