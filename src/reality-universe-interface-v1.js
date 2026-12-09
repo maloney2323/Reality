@@ -36,6 +36,7 @@ import {evaluateRealityWholeCycleAcceptance,reconcileVerifiedFinalLoopContinuati
 import {projectRecoveryContractFromFinalLoop} from './reality-final-loop-proof-carrying-recovery-v1.js';
 import {routeExistingSignedCaseCiForRecovery} from './reality-final-loop-existing-case-ci-bridge-v1.js';
 import {advanceOneSignedProofRecovery} from './reality-final-loop-signed-proof-recovery-worker-v1.js';
+import {classifyFinalLoopBlockerLiveness} from './reality-final-loop-blocker-liveness-v1.js';
 import {classifySignedFinalLoopStagedPlanActions} from './reality-final-loop-staged-plan-action-router-v1.js';
 export const UNIVERSE_INTERFACE_VERSION='reality-universe-interface-v1';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -257,7 +258,7 @@ async function readSignedWholeCycleVerdict({
   // The existing recovery projector can report a candidate from fresh
   // classified source/approval snapshots; this read never claims it.
   if(!g.handoffs?.some(h=>h.unresolved_proof_gates?.includes('CASE_SPECIFIC_FROZEN_RED_NOT_VERIFIED')))return verdict;
-  let candidate=null,signedRecovery=null,existingCaseCi=null;
+  let candidate=null,signedRecovery=null,existingCaseCi=null,blockerLiveness=null;
   try{
    const args={p_shift_id:g.shift_id},opts={fetchImpl,timeoutMs:5000};
    const [staged,preflight]=await Promise.all([
@@ -275,11 +276,15 @@ async function readSignedWholeCycleVerdict({
    if(candidate?.contract_candidate?.continuity_root_id===g.continuity_root_id){
     const route=await readExistingMaintenanceCaseCiRoute({db,ownerId:g.owner_id,shiftId:g.shift_id,
      contractProposal:candidate,call,fetchImpl});
+    // Classify against the original evidence envelope, before it is reduced
+    // to a read-only display. This is direction, not a signed dispatch.
+    blockerLiveness=classifyFinalLoopBlockerLiveness({
+     contractProposal:candidate,existingCiRoute:route,signedRecovery});
     existingCaseCi=freeze({status:route.status,next_governed_action:route.next_governed_action,
      read_only:true,claim_created:false,handler_invoked:false,execution_authorized:false});
    }
   }catch{return verdict;}
-  return freeze({...verdict,proof_carrying_recovery:candidate,signed_proof_recovery:signedRecovery,existing_case_ci_recovery:existingCaseCi});
+  return freeze({...verdict,proof_carrying_recovery:candidate,signed_proof_recovery:signedRecovery,existing_case_ci_recovery:existingCaseCi,blocker_liveness:blockerLiveness});
  }catch{return unverified();}
 }
  // Distribute only the already authenticated owner/shift feedback. When a

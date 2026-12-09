@@ -780,6 +780,7 @@ export default async function handler(req,res){
     if(!await attestCompletion(db))throw Error('EXACT_SIGNED_CASE_CI_WORKER_ATTESTATION_UNVERIFIED');
     if(!await releaseCompletedWake(db))throw Error('EXACT_SIGNED_CASE_CI_LEASE_RELEASE_UNVERIFIED');
     return res.status(200).json({...proof,continuity_return:continuation,final_loop_whole_cycle_acceptance:wholeCycle,
+     final_loop_blocker_liveness:wholeCycle.blocker_liveness??null,
      final_loop_universe_feedback:universeReturn.feedback,final_loop_executive_brief:universeReturn.executive});
    }
    const ingressScope=selectEngineeringDispatchScope({
@@ -922,6 +923,7 @@ export default async function handler(req,res){
     original_job_completed:false,production_changed:false};
    canonicalReviewCheckpoint=boundedRegisteredCapabilityCheckpoint(
     'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM',finalLoopChildReview);
+   throw Error('EXACT_CLAIMED_CAPABILITY_DISPATCH_UNVERIFIED');
   }
   // A verified suspension is a successful observation, not another failed
   // execution. Route its exact successor to the existing incident investigator
@@ -958,9 +960,10 @@ export default async function handler(req,res){
      p_safe_result:verifiedSuspensionInvestigationDue?
       'FINAL_LOOP_VERIFIED_SUSPENSION_INVESTIGATION_REQUIRED':unresolvedInvocationInvestigationDue?
       'FINAL_LOOP_UNRESOLVED_INVOCATION_INVESTIGATION_REQUIRED':finalLoopChildReview.continuity_blocker_code});
-    if(finalLoopBlockerIncident?.status==='SIGNED_FINAL_LOOP_BLOCKER_INCIDENT_RECORDED'){
+    if(verifiedSuspensionInvestigationDue&&finalLoopBlockerIncident?.status==='SIGNED_FINAL_LOOP_BLOCKER_INCIDENT_RECORDED'){
      exactReviewInvestigation=await investigateOneSignedShiftContinuityIncident({
-      db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,fetchImpl:fetch
+      db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
+      suspensionEventId:governedWakeScope.event_id,fetchImpl:fetch
      }).catch(error=>({status:'SHIFT_CONTINUITY_INVESTIGATION_PROOF_UNAVAILABLE',
        failure_code:classifySignedContinuityClaimTransportError(error),execution_authorized:false,
        installation_authorized:false,production_changed:false}));
@@ -1025,6 +1028,7 @@ export default async function handler(req,res){
      final_loop_proof_carrying_recovery:finalLoopWholeCycleAcceptance.proof_carrying_recovery??null,
      final_loop_signed_proof_recovery:finalLoopWholeCycleAcceptance.signed_proof_recovery??null,
      final_loop_existing_case_ci_recovery:finalLoopWholeCycleAcceptance.existing_case_ci_recovery??null,
+     final_loop_blocker_liveness:finalLoopWholeCycleAcceptance.blocker_liveness??null,
      final_loop_universe_feedback:universeReturn.feedback,final_loop_executive_brief:universeReturn.executive,
      final_loop_categorized_review_trigger:finalLoopCategorizedReviewTrigger,
      exact_shift_supervision:supervision,
