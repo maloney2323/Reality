@@ -584,6 +584,13 @@ async function readExactVerifiedMaintenanceArtifactReturn({db,trigger,caseCi,con
  }catch{return hold('EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');}
 }
 
+// Reuse the independent reviewer; Universe carries the signed event and its
+// bounded result without acting as reviewer or deciding an uncertain outcome.
+async function runClaimedContinuityIndependentReview(input){
+ const {advanceOneShiftContinuityIndependentReview}=await import('./reality-shift-continuity-independent-review-v1.js');
+ return advanceOneShiftContinuityIndependentReview(input);
+}
+
 async function runClaimedRecoveryWake({
  db,claim,delivery,release,guard,runId,leaseId,env=process.env,fetchImpl=fetch,callRpc
 }={}){
@@ -1097,7 +1104,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ verifyClaimedMaintenanceCaseCi,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,runClaimedContinuityIndependentReview,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

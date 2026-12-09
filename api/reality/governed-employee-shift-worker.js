@@ -22,8 +22,6 @@ import {isDurablyCompletedShiftWorkerPulse,mayAcknowledgeCompletedShiftWake}
  from '../../src/reality-shift-worker-durable-completion-v1.js';
 import {investigateOneSignedShiftContinuityIncident,classifySignedContinuityClaimTransportError,triggerExactSignedBuilderFailureRecovery}
  from '../../src/reality-shift-continuity-auto-investigation-v1.js';
-import {advanceOneShiftContinuityIndependentReview}
- from '../../src/reality-shift-continuity-independent-review-v1.js';
 import {attestSignedWorkerLoadedCapabilities}
  from '../../src/reality-signed-worker-capability-delivery-v1.js';
 import {inspectFinalLoopSignedWorkerOperatingLane}
@@ -60,6 +58,7 @@ export default async function handler(req,res){
  let wakeLeaseReleasedBeforeResponse=false;
  let workerStage='SHIFT_DB_BOUNDARY';
  let shiftDbTransportUnreachable=false;
+ let reviewClaimFailure=null;
  // One signed closeout contract. Keep each lane's ordering and error code.
  const attestCompletion=async db=>{
   const receipt=await shiftRpc(db,'reality_record_signed_worker_actual_run_v1',{
@@ -312,9 +311,15 @@ export default async function handler(req,res){
     }],
     ['INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',async()=>{
      workerStage='EXACT_INDEPENDENT_INVESTIGATION_REVIEW';
-     const review=await advanceOneShiftContinuityIndependentReview({
+     const review=await Universe.runClaimedContinuityIndependentReview({
       db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
       reviewEventId:governedWakeScope.event_id,fetchImpl:fetch});
+     if(review?.status==='SIGNED_INDEPENDENT_REVIEW_CLAIM_UNVERIFIED_NO_REPLAY'&&
+      review.review_event_id===governedWakeScope.event_id&&review.review_worker_run_id===actualWorkerRunId&&
+      ['REVIEW_RPC_TRANSPORT_NOT_CONNECTED','SIGNED_REVIEW_DATABASE_RPC_UNAVAILABLE'].includes(review.failure_code)){
+      reviewClaimFailure=review;
+      throw Error('SIGNED_INDEPENDENT_REVIEW_CLAIM_UNVERIFIED_NO_REPLAY');
+     }
      if(claimedEvidenceReceipt?.pinned_builder_review_only===true)
       return {safeResult:review?.status,body:{status:review?.status,independent_review_only:true,independent_review:review}};
      const verified=['SOURCE_MATCHED_NEEDS_FROZEN_TEST','SOURCE_CHANGED_NEEDS_FROZEN_TEST'].includes(review?.status)&&
@@ -1110,7 +1115,7 @@ export default async function handler(req,res){
   console.warn('REALITY_SHIFT_WORKER_FAILED_STAGE',workerStage);
   // Classify transport failure without exposing RPC credentials or sending
   // another database write while the boundary is demonstrably unavailable.
-  shiftDbTransportUnreachable=isShiftDatabaseTransportUnreachable(error);
+  shiftDbTransportUnreachable=reviewClaimFailure?.transport_unreachable===true||isShiftDatabaseTransportUnreachable(error);
   if(shiftDbTransportUnreachable)
    console.warn('REALITY_SHIFT_WORKER_DATABASE_TRANSPORT_UNAVAILABLE');
   const safeStage=/^[A-Z][A-Z0-9_]{5,70}$/.test(workerStage)?
@@ -1123,12 +1128,14 @@ export default async function handler(req,res){
     await shiftRpc(activePulseDb,
      'reality_record_employee_shift_worker_pulse_v1',{
       p_shift_id:activePulseShiftId,p_status:'WAKE_FAILED',
-      p_safe_result:'WORKER_'+safeStage+'_UNVERIFIED'
+      p_safe_result:reviewClaimFailure?.failure_code??('WORKER_'+safeStage+'_UNVERIFIED')
      });
    }catch{/* Failed heartbeat is not a substitute for work evidence. */}
   }
   return res.status(503).json({
    ok:false,error:'SHIFT_WORKER_PROVIDER_OR_DATABASE_UNVERIFIED',
+   ...(reviewClaimFailure?{signed_review_failure_code:reviewClaimFailure.failure_code,
+    signed_review_claim_outcome:reviewClaimFailure.claim_outcome,replay_authorized:false}:{}),
    registered_capability_checkpoint:canonicalReviewCheckpoint,
    work_completed:false,installation_authorized:false,
    production_changed:false});
