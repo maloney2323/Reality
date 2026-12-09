@@ -860,7 +860,12 @@ export default async function handler(req,res){
        p_shift_id:wakeReceipt.shift_id,p_worker_run_id:actualWorkerRunId},{timeoutMs:12000});
       if(result?.status!=='FINAL_LOOP_VERIFIED_PARENT_RETURN_DURABLY_RECONCILED'||
        result.original_work_id!==parent.original_work_id||result.owner_id!==parent.owner_id||
-       result.return_appended!==true||result.same_original_independently_verified!==true||
+       result.shift_id!==parent.shift_id||result.source_ref!==parent.source_ref||
+        result.continuity_root_id!==parent.continuity_root_id||
+        result.signed_return_event_id!==governedWakeScope.event_id||result.signed_return_worker_run_id!==actualWorkerRunId||
+        result.prior_continuity_head_sha256!==parent.continuity_head_sha256||
+        result.prior_continuity_revision!==parent.continuity_revision||
+        result.return_appended!==true||result.same_original_independently_verified!==true||
        result.new_effect_executed!==false||result.new_authority_granted!==false||result.production_changed!==false)
        throw Error('FINAL_LOOP_PARENT_CANONICAL_RETURN_UNVERIFIED');
       return {...result,original_job_completed:false,verified_parent_return:true};
@@ -884,9 +889,14 @@ export default async function handler(req,res){
   if(supervision?.direction==='DO_NOT_REEXECUTE'&&supervision.independently_verified_final_receipt_ref)
    return res.status(202).json({status:'EXACT_SIGNED_ORIGINAL_ALREADY_SETTLED_NO_REPLAY',
     exact_shift_supervision:supervision,work_completed:false,installation_authorized:false,production_changed:false});
-  if(selectedEventHandler){
-   try{
-    finalLoopChildReview=await selectedEventHandler();
+   if(selectedEventHandler){
+    // Proof can change during release and supervision reads.
+    const atDispatch=await requireFreshFinalLoopContinuity();
+    if(atDispatch.revision!==currentReviewContinuity.revision||
+     atDispatch.continuity_head_sha256!==currentReviewContinuity.continuity_head_sha256)
+     throw Error('EXACT_CLAIMED_CAPABILITY_CONTINUITY_DRIFT_NO_REPLAY');
+    try{
+     finalLoopChildReview=await selectedEventHandler();
    }catch{
     finalLoopChildReview={status:'FINAL_LOOP_CANONICAL_TRANSPORT_UNVERIFIED_NO_REPLAY',
      original_job_completed:false,production_changed:false};
