@@ -34,6 +34,7 @@ import {verifyClaimedMaintenanceCaseCi} from './reality-signed-maintenance-case-
 import {evaluateRealityWholeCycleAcceptance,reconcileVerifiedFinalLoopContinuation}
  from './reality-final-loop-whole-cycle-acceptance-v1.js';
 import {projectRecoveryContractFromFinalLoop} from './reality-final-loop-proof-carrying-recovery-v1.js';
+import {advanceOneSignedProofRecovery} from './reality-final-loop-signed-proof-recovery-worker-v1.js';
 import {classifySignedFinalLoopStagedPlanActions} from './reality-final-loop-staged-plan-action-router-v1.js';
 export const UNIVERSE_INTERFACE_VERSION='reality-universe-interface-v1';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -242,7 +243,7 @@ async function readSignedWholeCycleVerdict({
   // The existing recovery projector can report a candidate from fresh
   // classified source/approval snapshots; this read never claims it.
   if(!g.handoffs?.some(h=>h.unresolved_proof_gates?.includes('CASE_SPECIFIC_FROZEN_RED_NOT_VERIFIED')))return verdict;
-  let candidate=null;
+  let candidate=null,signedRecovery=null;
   try{
    const args={p_shift_id:g.shift_id},opts={fetchImpl,timeoutMs:5000};
    const [staged,preflight]=await Promise.all([
@@ -251,8 +252,12 @@ async function readSignedWholeCycleVerdict({
    ]);
    const stagedRoutes=classifySignedFinalLoopStagedPlanActions({graph,staged,preflight,continuity:continuityReturn});
    candidate=projectRecoveryContractFromFinalLoop({graph,continuityReturn,stagedRoutes,ownerPackets});
+   // Shared Continuity observes the existing recovery contract only. Its
+   // isolated freeze adapter cannot be activated by a review or verdict.
+   signedRecovery=await advanceOneSignedProofRecovery({db,env,graph,continuityReturn,stagedRoutes,ownerPackets,
+    observationOnly:true,call});
   }catch{return verdict;}
-  return freeze({...verdict,proof_carrying_recovery:candidate});
+  return freeze({...verdict,proof_carrying_recovery:candidate,signed_proof_recovery:signedRecovery});
  }catch{return unverified();}
 }
  // Distribute only the already authenticated owner/shift feedback. When a

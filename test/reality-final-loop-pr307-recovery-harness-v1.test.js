@@ -137,7 +137,8 @@ test('signed worker publishes only the existing read-only recovery projection af
  const projection=universe.slice(start,end);
  assert.match(projection,/classifySignedFinalLoopStagedPlanActions\(\{graph,staged,preflight,continuity:continuityReturn\}\)/);
  assert.match(projection,/projectRecoveryContractFromFinalLoop\(\{graph,continuityReturn,stagedRoutes,ownerPackets\}\)/);
- assert.doesNotMatch(projection,/reality_claim_proof_recovery_from_model_v1|advanceOneSignedProofRecovery|executeRegisteredCapability/);
+ assert.match(projection,/advanceOneSignedProofRecovery\(\{db,env,graph,continuityReturn,stagedRoutes,ownerPackets,\s*observationOnly:true,call\}/);
+ assert.doesNotMatch(projection,/reality_claim_proof_recovery_from_model_v1|reality_freeze_final_loop_recovery_contract_v1|executeRegisteredCapability/);
  const investigation=worker.slice(worker.indexOf('if(claimedEvidenceCapability){'),worker.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_PREEXECUTION_FENCE'"));
  assert.doesNotMatch(investigation,/projectRecoveryContractFromFinalLoop|readSignedWholeCycleVerdict|advanceOneSignedProofRecovery/);
 });

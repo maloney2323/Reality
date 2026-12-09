@@ -157,9 +157,12 @@ test('SQL migration binds same original/ledger, service role, disabled registry 
  assert.doesNotMatch(sql,/GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+.*\s+TO\s+authenticated/i);
  const src=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.ok(src.includes('final_loop_signed_proof_recovery:finalLoopSignedProofRecovery'));
- assert.ok(src.indexOf('let finalLoopSignedProofRecovery')>
-  src.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_RETURN_FENCE'"));
+ const fence=src.indexOf("workerStage='EXACT_CLAIMED_REVIEW_CONTINUITY_RETURN_FENCE'");
+ const verdict=src.indexOf('await Universe.readSignedWholeCycleVerdict',fence);
+ const publication=src.indexOf('final_loop_signed_proof_recovery:finalLoopWholeCycleAcceptance.signed_proof_recovery??null',verdict);
+ assert.ok(fence>=0&&verdict>fence&&publication>verdict);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(universe,/advanceOneSignedProofRecovery\(\{db,env,graph,continuityReturn,stagedRoutes,ownerPackets,\s*observationOnly:true,call\}/);
 });
 
 const verifier='87654321-4321-4321-8321-cba987654321';
@@ -245,4 +248,15 @@ test('canonical exhausted legacy builder cannot acquire a fresh budget by switch
    next_qualified_action:'COMPLETE_EXISTING_SIGNED_MAINTENANCE_FROZEN_CI'}]}};
  assert.equal(projectRecoveryContractFromFinalLoop({...input,continuityReturn:conflict}).status,
   'RECOVERY_TERMINAL_QUALIFICATION_RECEIPT_CONFLICT');
+});
+
+test('a whole-cycle observation cannot freeze or dispatch even with an isolated configuration',async()=>{
+ let writes=0;
+ const observed=await advanceOneSignedProofRecovery({...args,observationOnly:true,call:async()=>{
+  writes++;assert.fail('read-only whole-cycle observation attempted a recovery RPC');
+ }});
+ assert.equal(observed.status,'RECOVERY_PROOF_CONTRACT_PREPARED_ISOLATED_EXECUTOR_NOT_ACTIVATED');
+ assert.equal(writes,0);
+ for(const flag of ['contract_frozen','claim_created','strategy_executed','owner_approval_granted',
+  'original_job_completed','external_effect_performed'])assert.equal(observed[flag],false);
 });

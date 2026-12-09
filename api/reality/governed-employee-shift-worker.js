@@ -1020,6 +1020,7 @@ export default async function handler(req,res){
      final_loop_continuity_ingress:finalLoopContinuityIngress,
      final_loop_continuity_return:finalLoopContinuityReturn,final_loop_whole_cycle_acceptance:finalLoopWholeCycleAcceptance,
      final_loop_proof_carrying_recovery:finalLoopWholeCycleAcceptance.proof_carrying_recovery??null,
+     final_loop_signed_proof_recovery:finalLoopWholeCycleAcceptance.signed_proof_recovery??null,
      final_loop_universe_feedback:universeReturn.feedback,final_loop_executive_brief:universeReturn.executive,
      final_loop_categorized_review_trigger:finalLoopCategorizedReviewTrigger,
      exact_shift_supervision:supervision,
