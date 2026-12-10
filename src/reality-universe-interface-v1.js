@@ -1068,7 +1068,19 @@ async function deliverExactOwnerApprovedOriginal({
  let returned;
  try{returned=await call(db,'reality_reconcile_exact_general_original_universe_return_v1',{
   ...wakeArgs,p_receipt_id:receipt.final_receipt_id,p_evidence_sha256:receipt.final_receipt_sha256
- },opt);}catch{return freeze({...receipt,status:'EXACT_GENERAL_ORIGINAL_RETURN_NOT_VERIFIED'});}
+ },opt);}catch{
+  // A write can commit before its response is lost. Use only the
+  // independent, lease-bound canonical reader to resolve that ambiguity.
+  // Never send the settlement or the Continuity write a second time.
+  const observed=await readSignedOriginalWorkerContinuityReturn({
+   db,claim,guard,runId:scope.worker_run_id,leaseId:scope.lease_id,call,fetchImpl,
+   result:receipt,readbackAfterUncertainWrite:true});
+  if(!observed)return freeze({...receipt,status:'EXACT_GENERAL_ORIGINAL_RETURN_NOT_VERIFIED'});
+  return freeze({...receipt,status:'EXACT_GENERAL_ORIGINAL_RETURN_ALREADY_PRESENT',
+   continuity_return_committed:true,continuity_root_id:scope.continuity_root_id,
+   universe_return_event_id:observed.proof.universe_return_event_id,
+   return_appended:false,new_authority_granted:false,new_effect_executed:false});
+ }
  if(!['EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED','EXACT_GENERAL_ORIGINAL_RETURN_ALREADY_PRESENT'].includes(returned?.status)||
   returned.continuity_return_committed!==true||returned.original_job_completed!==true||
   returned.owner_id!==scope.owner_id||returned.shift_id!==scope.shift_id||
@@ -1127,18 +1139,25 @@ async function recordExactSignedFinalLoopCheckpoint({
   exactCheckpointScope:scope,env,call,fetchImpl});
 }
 
-async function verifySignedOriginalWorkerContinuityReturn({
- db,claim,guard,result,runId,leaseId,call=shiftRpc,fetchImpl=fetch
+async function verifySignedOriginalWorkerContinuityReturn(input={}){
+ // The exported worker boundary never accepts the internal recovery mode.
+ return readSignedOriginalWorkerContinuityReturn({...input,readbackAfterUncertainWrite:false});
+}
+async function readSignedOriginalWorkerContinuityReturn({
+ db,claim,guard,result,runId,leaseId,call=shiftRpc,fetchImpl=fetch,readbackAfterUncertainWrite=false
 }={}){
  const scope=claim?.exact_original_delivery_scope;
  if(scope?.stage!=='SETTLE'||scope.worker_run_id!==runId||scope.lease_id!==leaseId||
   scope.event_id!==claim.event_id||claim.worker_run_id!==runId||
-  !['EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED','EXACT_GENERAL_ORIGINAL_RETURN_ALREADY_PRESENT'].includes(result?.status)||
-  result.continuity_return_committed!==true||result.original_job_completed!==true||
+  !(readbackAfterUncertainWrite?
+   result?.status==='EXACT_GENERAL_FINAL_RECEIPT_VERIFIED_FOR_CONTINUITY_RETURN'&&
+    result.continuity_return_committed===false&&result.read_only===true:
+   ['EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED','EXACT_GENERAL_ORIGINAL_RETURN_ALREADY_PRESENT'].includes(result?.status)&&
+    result.continuity_return_committed===true&&result.continuity_root_id===scope.continuity_root_id&&
+    result.new_authority_granted===false&&result.new_effect_executed===false&&UUID.test(result.universe_return_event_id||''))||
+  result.original_job_completed!==true||result.execution_authorized!==false||result.production_changed!==false||
   result.owner_id!==scope.owner_id||result.shift_id!==scope.shift_id||result.source_ref!==scope.source_ref||
-  result.original_work_id!==scope.original_work_id||result.continuity_root_id!==scope.continuity_root_id||
-  result.new_authority_granted!==false||result.new_effect_executed!==false||result.production_changed!==false||
-  !UUID.test(result.final_receipt_id||'')||!UUID.test(result.universe_return_event_id||'')||
+  result.original_work_id!==scope.original_work_id||!UUID.test(result.final_receipt_id||'')||
   !/^sha256:[a-f0-9]{64}$/.test(result.final_receipt_sha256||''))return null;
  const input=inspectOperationalTriggerInput({scope,evidenceDigest:result.final_receipt_sha256,guard});
  if(!input)return null;
@@ -1153,7 +1172,8 @@ async function verifySignedOriginalWorkerContinuityReturn({
   proof.original_work_id!==scope.original_work_id||proof.source_ref!==scope.source_ref||
   proof.continuity_root_id!==scope.continuity_root_id||
   proof.final_receipt_id!==result.final_receipt_id||proof.final_receipt_sha256!==result.final_receipt_sha256||
-  proof.universe_return_event_id!==result.universe_return_event_id||
+  !UUID.test(proof.universe_return_event_id||'')||
+  (!readbackAfterUncertainWrite&&proof.universe_return_event_id!==result.universe_return_event_id)||
   !/^sha256:[a-f0-9]{64}$/.test(proof.continuity_head_sha256||'')||
   !Number.isSafeInteger(proof.continuity_revision)||proof.continuity_revision<scope.continuity_revision||
   (proof.continuity_revision===scope.continuity_revision&&proof.continuity_head_sha256!==scope.continuity_head_sha256)||

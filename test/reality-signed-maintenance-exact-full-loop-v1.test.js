@@ -1,3 +1,4 @@
+import './reality-exact-original-delivery-return.test.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 // Include exact owner readback regression in the existing signed CI gate.

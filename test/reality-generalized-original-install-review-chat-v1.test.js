@@ -1,3 +1,4 @@
+import './reality-exact-original-delivery-return.test.js';
 import './reality-general-original-fenced-reconcile-v1.test.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
