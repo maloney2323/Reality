@@ -209,3 +209,73 @@ REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admissi
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)
  TO service_role;
+
+-- Reserve exact execution authority once in the existing approval ledger.
+-- The runner must call this only after independently matching its immutable
+-- runnable artifact and immediately before its provider effect. A lost
+-- response or a consumed approval cannot be used to acquire a second claim.
+CREATE OR REPLACE FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
+ p_shift_id uuid,p_maintenance_id uuid,p_original_work_id text,p_preparation_receipt_sha256 text,
+ p_request_id uuid,p_worker_run_id uuid,p_lease_id uuid,
+ p_runnable_commit_sha text,p_runnable_artifact_sha256 text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $claim$
+DECLARE admission jsonb; dispatch_claim uuid; t timestamptz;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_ADMISSION_SERVICE_ONLY'; END IF;
+ IF p_request_id IS NULL OR p_worker_run_id IS NULL OR p_lease_id IS NULL
+  OR coalesce(p_runnable_commit_sha,'') !~ '^[a-f0-9]{40}$'
+  OR coalesce(p_runnable_artifact_sha256,'') !~ '^sha256:[a-f0-9]{64}$'
+ THEN RETURN NULL; END IF;
+ -- Serialize the lookup and transition on the existing approval row.
+ PERFORM 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+ WHERE a.request_id=p_request_id AND a.shift_id=p_shift_id
+  AND a.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  AND a.state='APPROVED_ONCE' AND a.claim_id IS NULL
+ FOR UPDATE OF a;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ admission:=public.reality_read_exact_prepared_maintenance_ci_admission_v1(
+  p_shift_id,p_maintenance_id,p_original_work_id,p_preparation_receipt_sha256,p_request_id);
+ IF admission IS NULL OR p_worker_run_id::text IS NOT DISTINCT FROM admission->>'preparation_worker_run_id'
+  OR admission->>'approved_runnable_commit_sha' IS DISTINCT FROM p_runnable_commit_sha
+  OR admission->>'approved_runnable_artifact_sha256' IS DISTINCT FROM p_runnable_artifact_sha256
+ THEN RETURN NULL; END IF;
+ -- This lease belongs to the already-running, separately authorized
+ -- dispatch worker, not the worker which generated the draft.
+ PERFORM 1
+ FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+ JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.request_id=p_request_id
+ WHERE w.worker_run_id=p_worker_run_id AND w.worker_lease_id=p_lease_id
+  AND w.owner_id=a.owner_id AND w.shift_id=a.shift_id
+  AND w.release_claim_id<>p_request_id AND w.running_release_sha=a.release_sha
+  AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+  AND a.capability_key=ANY(w.registered_capabilities)
+  AND r.status='STARTED' AND r.finished_at IS NULL AND r.started_at>=l.claimed_at
+  AND w.recorded_at>=r.started_at
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ FOR UPDATE OF w,r,l;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ t:=pg_catalog.clock_timestamp();
+ dispatch_claim:=pg_catalog.gen_random_uuid();
+ UPDATE reality_internal.governed_worker_release_approvals_v1 a
+ SET state='CLAIMED_ONCE',claim_id=dispatch_claim,claimed_at=t
+ WHERE a.request_id=p_request_id AND a.shift_id=p_shift_id
+  AND a.state='APPROVED_ONCE' AND a.claim_id IS NULL AND a.expires_at>t
+  AND a.approval_receipt_sha256=admission->>'approval_receipt_sha256'
+  AND EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+   WHERE l.claim_id=p_lease_id AND l.released_at IS NULL AND l.lease_expires_at>t);
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ RETURN admission||pg_catalog.jsonb_build_object(
+  'status','EXACT_PREPARED_FROZEN_CI_DISPATCH_AUTHORITY_CLAIMED_ONCE',
+  'dispatch_claim_id',dispatch_claim,'dispatch_worker_run_id',p_worker_run_id,
+  'dispatch_claim_required',false,'read_only',false,'dispatch_attempted',false,
+  'independent_ci_verified',false,'ci_provider_dispatch_authorized',true,
+  'execution_authorized',false,'installation_authorized',false,
+  'original_job_completed',false,'production_changed',false);
+END $claim$;
+REVOKE ALL ON FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text)
+ TO service_role;

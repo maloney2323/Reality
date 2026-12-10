@@ -17,12 +17,12 @@ CREATE TABLE reality_internal.final_loop_resume_events_v1(
  governed_wake_worker_run_id uuid,release_continuation_claim_id uuid,observed_at timestamptz,
  continuity_head_sha256 text,continuity_revision bigint);
 CREATE TABLE reality_internal.signed_worker_actual_runs_v1(
- run_id uuid,status text,worker_stage text,finished_at timestamptz);
+ run_id uuid,status text,worker_stage text,finished_at timestamptz,started_at timestamptz);
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(
  worker_run_id uuid,owner_id uuid,shift_id uuid,release_claim_id uuid,running_release_sha text,
- operating_lane text,registered_capabilities text[],worker_lease_id uuid);
+ operating_lane text,registered_capabilities text[],worker_lease_id uuid,recorded_at timestamptz);
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(
- claim_id uuid,worker_key text,released_at timestamptz);
+ claim_id uuid,worker_key text,released_at timestamptz,claimed_at timestamptz,lease_expires_at timestamptz);
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
  request_id uuid,owner_id uuid,shift_id uuid,scheduled_alias text,release_sha text,release_ref text,
  capability_key text,previous_release_sha text,previous_release_ref text,independent_ci_run_id bigint,
@@ -41,6 +41,8 @@ DO $$ BEGIN
  OR has_function_privilege('anon','public.reality_read_exact_prepared_maintenance_ci_evidence_v1(uuid,uuid,text,text)','EXECUTE')
  OR has_function_privilege('authenticated','public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)','EXECUTE')
  OR has_function_privilege('anon','public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)','EXECUTE')
+ OR has_function_privilege('authenticated','public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text)','EXECUTE')
+ OR has_function_privilege('anon','public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text)','EXECUTE')
  THEN RAISE EXCEPTION 'CI_PREPARATION_PUBLICLY_READABLE'; END IF;
 END $$;
 SET LOCAL ROLE service_role;
@@ -66,6 +68,7 @@ DECLARE
  other_maintenance uuid:=gen_random_uuid(); other_event uuid:=gen_random_uuid();
  other_run uuid:=gen_random_uuid(); other_lease uuid:=gen_random_uuid(); other_request uuid:=gen_random_uuid();
  other_envelope jsonb; other_receipt text; other_draft jsonb;
+ dispatch_worker uuid:=gen_random_uuid(); dispatch_lease uuid:=gen_random_uuid();
 BEGIN
  qualified_scope:=jsonb_build_object('review_receipt_sha256',review,'investigation_receipt_sha256',investigation,
   'continuity_head_sha256',head,'continuity_revision',22,'continuity_root_id',gen_random_uuid(),
@@ -158,10 +161,39 @@ BEGIN
  SET runtime_scope=approval_scope,expires_at=now()-interval '1 second' WHERE request_id=approval_request;
  IF public.reality_read_exact_prepared_maintenance_ci_admission_v1(s,m,work,receipt,approval_request) IS NOT NULL
  THEN RAISE EXCEPTION 'EXPIRED_APPROVAL_READMITTED'; END IF;
- UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=now()+interval '1 minute',
-  state='CLAIMED_ONCE',claim_id=gen_random_uuid(),claimed_at=now() WHERE request_id=approval_request;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=now()+interval '5 minutes'
+ WHERE request_id=approval_request;
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES
+  (dispatch_worker,'STARTED','EXACT_CI_DISPATCH',NULL,now());
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES
+  (dispatch_worker,o,s,c,release,'NORMAL_SIGNED_SHIFT',ARRAY[admit_action],dispatch_lease,now());
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
+  (dispatch_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '2 minutes',now()-interval '1 minute');
+ IF public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
+  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact) IS NOT NULL
+ THEN RAISE EXCEPTION 'EXPIRED_RUNNER_LEASE_SPENT_APPROVAL'; END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET lease_expires_at=now()+interval '5 minutes'
+ WHERE claim_id=dispatch_lease;
+ IF public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
+  s,other_maintenance,other_work,other_receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact) IS NOT NULL
+ OR public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
+  s,m,work,receipt,approval_request,r,l,runnable,artifact) IS NOT NULL
+ OR public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
+  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,previous,artifact) IS NOT NULL
+ THEN RAISE EXCEPTION 'WRONG_ORIGINAL_WORKER_OR_ARTIFACT_SPENT_APPROVAL'; END IF;
+ proof:=public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
+  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact);
+ IF NOT coalesce(proof @> jsonb_build_object('status','EXACT_PREPARED_FROZEN_CI_DISPATCH_AUTHORITY_CLAIMED_ONCE',
+  'dispatch_worker_run_id',dispatch_worker,'approval_request_id',approval_request,
+  'ci_provider_dispatch_authorized',true,'dispatch_attempted',false,'execution_authorized',false,
+  'installation_authorized',false,'independent_ci_verified',false),false)
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1
+   WHERE request_id=approval_request AND state='CLAIMED_ONCE' AND claim_id::text=proof->>'dispatch_claim_id')
+ THEN RAISE EXCEPTION 'EXACT_APPROVED_RUNNER_COULD_NOT_CLAIM %',proof; END IF;
  IF public.reality_read_exact_prepared_maintenance_ci_admission_v1(s,m,work,receipt,approval_request) IS NOT NULL
- THEN RAISE EXCEPTION 'CLAIMED_APPROVAL_READMITTED'; END IF;
+ OR public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
+  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact) IS NOT NULL
+ THEN RAISE EXCEPTION 'CLAIMED_APPROVAL_READMITTED_OR_REPLAYED'; END IF;
  -- Leave the existing single-preparation assertions undisturbed.
  DELETE FROM reality_internal.owner_internal_maintenance_jobs_v1 WHERE incident_id=other_maintenance;
  -- The existing qualifier consumes this proof only after lease closeout.
