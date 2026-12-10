@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {probeOneSignedInternalBusinessProviderSource,runClaimedInternalBusinessSourceObservation} from
+import {probeOneSignedInternalBusinessProviderSource,observeQualifiedInternalBusinessSource} from
  '../src/reality-signed-internal-business-source-readback-v1.js';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 const sql=read('../supabase/migrations/20261121234000_signed_internal_repo_business_source_probe_v1.sql');
 const worker=read('../api/reality/governed-employee-shift-worker.js');
+const universe=read('../src/reality-universe-interface-v1.js');
 const ui=read('../reality-chat-continuous-qualification-v1.js');
 const api=read('../api/reality/personal-internal-business-provider-proof.js');
 const boundary=read('../src/reality-governed-shift-boundary-v1.js');
@@ -159,8 +160,10 @@ test('live source and permission must originate from same signed worker and owne
  assert.doesNotMatch(sql,/INSERT INTO public\.universe_events/i);
 });
 test('single signed worker calls installed source reader, Reality Chat displays verified internal provider not a customer connection',()=>{
- assert.match(worker,/Universe\.runClaimedInternalBusinessSourceObservation\(\{/);
- assert.match(worker,/internal_company_source_observation:internalSourceObservation/);
+ assert.match(worker,/Universe\.stageClaimedOriginalLineage\(\{/);
+ const lineage=universe.slice(universe.indexOf('async function stageClaimedOriginalLineage('),universe.indexOf('async function stageClaimedOriginalLineage(')+5000);
+ assert.match(lineage,/observeQualifiedInternalBusinessSource\(\{db,gate,lineage,workerRunId:runId/);
+ assert.doesNotMatch(worker,/runClaimedInternalBusinessSourceObservation|observeQualifiedInternalBusinessSource/);
  assert.match(broker,/b\.expected_owner_id&&scope\.owner_id!==b\.expected_owner_id/);
  assert.match(sql,/r\.last_checked_at>v_now-interval '15 minutes'/);
  for(const name of ['read_next_signed_internal_repo_business_source_v1',
@@ -197,29 +200,34 @@ test('existing isolated provider broker never returns secret or expands business
  assert.doesNotMatch(broker,/method:'PATCH'|method:'PUT'|method:'DELETE'/);
 });
 
-test('signed current review passes only the exact existing owner into source observation',async()=>{
- const shift='0f49b91e-9a32-4288-8d62-13b82db40163',event='96233310-2fbf-4bcd-bc44-ae9450142809',sha='a'.repeat(40);
- const delivery={kind:'RESUME',event_id:event,owner_id:ownerId,shift_id:shift,release_sha:sha};
- const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:event,worker_run_id:workerRun,shift_id:shift,
-  execution_authorized:false,original_job_completed:false,production_changed:false};
- const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:workerRun,shift_id:shift,release_sha:sha,release_activated:false};
- const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:ownerId,shift_id:shift,execution_authorized:false,original_job_completed:false};
- const supervision={status:'EXACT_SIGNED_SHIFT_SUPERVISION_READ_ONLY',read_only:true,execution_authorized:false,
-  installation_authorized:false,production_changed:false};
- const configuration={...env,VERCEL_GIT_COMMIT_SHA:sha,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
-  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'};
+test('the exact source-lineage lane alone can observe its owner and source',async()=>{
+ const gate={status:'EXISTING_ORIGINAL_AUTHORIZED_INTERNAL_MAINTENANCE',read_only:true,owner_id:ownerId,
+  source_ref:ref,original_work_id:'work:'+'a'.repeat(32),continuity_root_id:workerRun,
+  execution_authorized:false,installation_authorized:false,original_job_completed:false};
+ const lineage={source_reconciled:true,source_ref:ref,original_work_id:gate.original_work_id,continuity_root_id:workerRun,
+  original_claim_admitted:false,installation_authorized:false,original_job_completed:false,production_changed:false};
+ const configuration={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI'};
  let calls=0;
- const args={db,claim,delivery,release,guard,supervision,workerRunId:workerRun,env:configuration,probe:async input=>{
-  calls++;assert.equal(input.expectedOwnerId,ownerId);assert.equal(input.workerRunId,workerRun);
+ const args={db,gate,lineage,workerRunId:workerRun,env:configuration,probe:async input=>{
+  calls++;assert.equal(input.expectedOwnerId,ownerId);assert.equal(input.expectedSourceRef,ref);
+  assert.equal(input.workerRunId,workerRun);
   return {status:'NO_DUE_SIGNED_INTERNAL_PROVIDER_BUSINESS_SOURCE'};
  }};
- for(const delta of [{claim:{...claim,event_id:shift}},{release:{...release,worker_run_id:event}},
-  {guard:{...guard,owner_id:event}},{supervision:null},{env:{...configuration,VERCEL_ENV:'production'}}]){
-  assert.equal((await runClaimedInternalBusinessSourceObservation({...args,...delta})).status,'SIGNED_INTERNAL_SOURCE_OBSERVATION_SCOPE_UNVERIFIED');
+ for(const delta of [{gate:{...gate,read_only:false}},{lineage:{...lineage,source_ref:ref+'2'}},
+  {lineage:{...lineage,source_reconciled:false}},{env:{...configuration,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM'}}]){
+  assert.equal((await observeQualifiedInternalBusinessSource({...args,...delta})).status,'SIGNED_INTERNAL_SOURCE_OBSERVATION_SCOPE_UNVERIFIED');
  }
  assert.equal(calls,0);
- assert.equal((await runClaimedInternalBusinessSourceObservation(args)).status,'NO_DUE_SIGNED_INTERNAL_PROVIDER_BUSINESS_SOURCE');
+ assert.equal((await observeQualifiedInternalBusinessSource(args)).status,'NO_DUE_SIGNED_INTERNAL_PROVIDER_BUSINESS_SOURCE');
  assert.equal(calls,1);
+});
+test('another source for the same owner does not reach the provider',async()=>{
+ let reads=0;
+ await assert.rejects(probeOneSignedInternalBusinessProviderSource({db,env,workerRunId:workerRun,
+  expectedOwnerId:ownerId,expectedSourceRef:ref,call:async()=>({...input(),source_ref:ref+'2'}),
+  readSource:async()=>{reads++;return evidence();}}),/SIGNED_INTERNAL_SOURCE_SCOPE_UNVERIFIED/);
+ assert.equal(reads,0);
 });
 test('a different owner from the database never reaches the provider in the scoped worker path',async()=>{
  let reads=0,calls=0;
