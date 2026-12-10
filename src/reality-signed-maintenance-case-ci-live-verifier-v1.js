@@ -252,12 +252,68 @@ export async function readPreparedPrivateCiCommandOutcome({
   if(command.exitCode==null)return hold('EXACT_PRIVATE_CI_COMMAND_PENDING_NO_REPLAY');
   if(!Number.isSafeInteger(command.exitCode)||command.exitCode<0||command.exitCode>255)
    return hold('EXACT_PRIVATE_CI_COMMAND_UNVERIFIED_NO_REPLAY');
-  return Object.freeze({...pinned,...hold('EXACT_PRIVATE_CI_COMMAND_EXIT_INDEPENDENTLY_OBSERVED'),
+  const {reviewed_frozen_assertion:review,...publicPin}=pinned;
+  const observed=Object.freeze({...publicPin,...hold('EXACT_PRIVATE_CI_COMMAND_EXIT_INDEPENDENTLY_OBSERVED'),
    independent_provider_command_exit_verified:true,provider_exit_code:command.exitCode,
    continuity_return_verified:false,next_action_authorized:false});
+  const assertion=await readPinnedPreparedCiAssertion({
+   command,review,pinned,observed,stillCurrent:()=>match(verifiedHandle)
+  });
+  return assertion?Object.freeze({...observed,technical_assertion_readback:assertion}):observed;
  }catch{return hold('EXACT_PRIVATE_CI_COMMAND_UNVERIFIED_NO_REPLAY');}
 }
 
+
+// Only the trusted exact pin read supplies independently reviewed assertion
+// evidence. Never take review data from command output, caller, or model.
+async function readPinnedPreparedCiAssertion({command,review,pinned,observed,stillCurrent}){
+ if(review?.status!=='EXACT_PREPARED_CI_REVIEWED_ASSERTION_VERIFIED_READ_ONLY'||
+  review.independently_reviewed_assertion_verified!==true||
+  review.read_only!==true||review.execution_authorized!==false||review.installation_authorized!==false||
+  !UUID.test(review.independent_reviewer_worker_run_id||'')||
+  review.independent_reviewer_worker_run_id===pinned.dispatch_worker_run_id||
+  ['owner_id','shift_id','original_work_id','source_ref','continuity_root_id','continuity_head_sha256',
+   'continuity_revision','maintenance_id','source_head_sha','preparation_receipt_sha256',
+   'frozen_test_source_sha256','approval_request_id'].some(k=>review[k]!==pinned[k])||
+  !reviewedPreparedCiAssertionMatches(review,review.contract)||typeof command.logs!=='function'||
+  ![0,1].includes(observed.provider_exit_code)||!stillCurrent())return null;
+ const timeout=AbortSignal.timeout(4500);
+ const controller=new AbortController();
+ const signal=AbortSignal.any([timeout,controller.signal]);
+ let tap='',bytes=0;
+ try{
+  for await(const entry of command.logs({signal})){
+   if(signal.aborted||typeof entry?.data!=='string'||
+    !['stdout','stderr'].includes(entry.stream))return null;
+   if(entry.stream==='stderr'&&entry.data!=='')return null;
+   bytes+=Buffer.byteLength(entry.data,'utf8');
+   if(bytes>32000)return null;
+   if(entry.stream==='stdout')tap+=entry.data;
+  }
+  if(signal.aborted||!stillCurrent()||command.cmdId!==observed.provider_command_id||
+   command.exitCode!==observed.provider_exit_code)return null;
+  const outcome=assessPreparedCiAssertionEvidence({scope:review,contract:review.contract,
+   observation:observed,tap,stderr:''});
+  return outcome.status==='EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_MATCHED'?outcome:null;
+ }catch{return null;}
+ finally{controller.abort();}
+}
+
+function reviewedPreparedCiAssertionMatches(scope,contract){
+ const sha=x=>'sha256:'+createHash('sha256').update(x,'utf8').digest('hex');
+ const assertion=contract?.assertion_name,message=contract?.expected_failure_message,expected=contract?.expected_value;
+ return contract?.schema==='reality-reviewed-frozen-assertion-v1'&&
+  scope?.independently_reviewed_assertion_verified===true&&
+  HASH.test(scope?.independent_review_receipt_sha256||'')&&
+  HASH.test(scope?.preparation_receipt_sha256||'')&&HASH.test(scope?.frozen_test_source_sha256||'')&&
+  HASH.test(scope?.reviewed_assertion_sha256||'')&&
+  typeof assertion==='string'&&/^[A-Za-z0-9][A-Za-z0-9 _.:()-]{2,99}$/.test(assertion)&&
+  typeof message==='string'&&/^[A-Za-z0-9][A-Za-z0-9 _.:()-]{7,119}$/.test(message)&&
+  typeof expected==='string'&&/^[A-Za-z0-9][A-Za-z0-9 _.:()-]{0,79}$/.test(expected)&&
+  sha(JSON.stringify([contract.schema,scope.original_work_id,scope.shift_id,scope.preparation_receipt_sha256,
+   scope.frozen_test_source_sha256,scope.independent_review_receipt_sha256,assertion,message,expected]))===
+   scope.reviewed_assertion_sha256;
+}
 
 // Compare *reporter output* to one predeclared, independently reviewed
 // assertion. This is evidence interpretation, not a model verdict, permission
@@ -269,17 +325,7 @@ export function assessPreparedCiAssertionEvidence({scope,contract,observation,ta
  const assertion=contract?.assertion_name;
  const message=contract?.expected_failure_message;
  const expected=contract?.expected_value;
- if(contract?.schema!=='reality-reviewed-frozen-assertion-v1'||
-  scope?.independently_reviewed_assertion_verified!==true||
-  !HASH.test(scope?.independent_review_receipt_sha256||'')||
-  !HASH.test(scope?.preparation_receipt_sha256||'')||!HASH.test(scope?.frozen_test_source_sha256||'')||
-  !HASH.test(scope?.reviewed_assertion_sha256||'')||
-  typeof assertion!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 _.:()-]{2,99}$/.test(assertion)||
-  typeof message!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 _.:()-]{7,119}$/.test(message)||
-  typeof expected!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 _.:()-]{0,79}$/.test(expected)||
-  sha(JSON.stringify([contract.schema,scope.original_work_id,scope.shift_id,scope.preparation_receipt_sha256,
-   scope.frozen_test_source_sha256,scope.independent_review_receipt_sha256,assertion,message,expected]))!==
-    scope.reviewed_assertion_sha256)
+ if(!reviewedPreparedCiAssertionMatches(scope,contract))
   return hold('INDEPENDENT_EXPECTED_ASSERTION_NOT_PROVEN');
  if(observation?.status!=='EXACT_PRIVATE_CI_COMMAND_EXIT_INDEPENDENTLY_OBSERVED'||
   observation.independent_provider_command_exit_verified!==true||

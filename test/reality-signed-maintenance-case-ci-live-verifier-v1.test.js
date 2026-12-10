@@ -1,3 +1,4 @@
+import './reality-pinned-ci-assertion-readback.test.js';
 import {selectExactCaseCiScope} from '../supabase/functions/reality-signed-maintenance-repair-source-broker-v1/exact-case-scope.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -460,6 +461,17 @@ test('Universe only records process evidence from the separately signed outcome 
  assert.equal(saved.receipt_sha256,digest);
  assert.equal(saved.new_attempt_authorized,false);assert.equal(saved.test_verdict_verified,false);
  assert.equal(saved.continuity_return_verified,false);assert.equal(writes,1);
+ const match={status:'EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_MATCHED',original_work_id,shift_id:shift,
+  preparation_receipt_sha256:digest,frozen_test_source_sha256:digest,provider_command_id:outcome.provider_command_id,
+  runner_session_id:outcome.runner_session_id,asserted_outcome:'REVIEWED_ASSERTION_REPRODUCED',
+  continuity_return_verified:false,next_action_authorized:false};
+ const result=await run({...args,read:async()=>({...outcome,frozen_test_source_sha256:digest,technical_assertion_readback:match})});
+ assert.deepEqual(result.technical_assertion_evidence,match);
+ assert.equal(result.test_verdict_verified,false);
+ assert.equal(result.new_attempt_authorized,false);
+ const foreign=await run({...args,read:async()=>({...outcome,frozen_test_source_sha256:digest,
+  technical_assertion_readback:{...match,shift_id:incident}})});
+ assert.equal(foreign.technical_assertion_evidence,undefined);
 });
 
 test('signed CI verdict readback uses only the exact RPC names through the production boundary',async()=>{

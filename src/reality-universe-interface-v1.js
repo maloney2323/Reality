@@ -627,8 +627,20 @@ async function returnClaimedPreparedCiProcessObservation({
    saved.provider_command_id!==outcome.provider_command_id||saved.continuity_head_sha256!==direction.continuity_head_sha256||
    saved.installation_authorized!==false||!/^sha256:[a-f0-9]{64}$/.test(saved.receipt_sha256||''))
    return hold('EXACT_PRIVATE_CI_RETURN_RECONCILIATION_NEEDED_NO_REPLAY');
+  // Match evidence can travel back to Universe, but the current Ledger
+  // receipt still records only an exit. Do not grant a retry or use this as
+  // an independently settled technical result.
+  const match=outcome.technical_assertion_readback;
+  const bound=match?.status==='EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_MATCHED'&&
+   match.original_work_id===outcome.original_work_id&&match.shift_id===direction.shift_id&&
+   match.preparation_receipt_sha256===outcome.preparation_receipt_sha256&&
+   match.frozen_test_source_sha256===outcome.frozen_test_source_sha256&&
+   match.provider_command_id===outcome.provider_command_id&&match.runner_session_id===outcome.runner_session_id&&
+   match.asserted_outcome===(outcome.provider_exit_code===1?'REVIEWED_ASSERTION_REPRODUCED':
+    outcome.provider_exit_code===0?'REVIEWED_ASSERTION_PASSED':null)&&
+   match.continuity_return_verified===false&&match.next_action_authorized===false;
   return freeze({...hold(saved.status),receipt_sha256:saved.receipt_sha256,test_verdict_verified:false,
-   continuity_return_verified:false});
+   continuity_return_verified:false,...(bound?{technical_assertion_evidence:match}:{})});
  }catch{return hold('EXACT_PRIVATE_CI_RETURN_RECONCILIATION_NEEDED_NO_REPLAY');}
 }
 
