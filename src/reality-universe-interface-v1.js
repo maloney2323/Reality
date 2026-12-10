@@ -1549,6 +1549,39 @@ async function runClaimedMaintenanceCandidateWake({
   final_loop_governed_engineering:projectSignedEngineeringReceipt({scope,receipt:proof,kind:'CANDIDATE'})});
 }
 
+// Only a signed, exact review wake can publish the contract already bound
+// by the independent review release. No runner or approval is invoked here.
+async function publishClaimedPreparedAssertionReview({
+ db,claim,delivery,release,runId,leaseId,call=shiftRpc,fetchImpl=fetch
+}={}){
+ const q=claim?.exact_prepared_assertion_review_scope;
+ const HASH=/^sha256:[a-f0-9]{64}$/;
+ if(!q||claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||
+  claim.execution_authorized!==false||claim.original_job_completed!==false||claim.production_changed!==false||
+  q.event_id!==claim.event_id||q.event_id!==delivery?.event_id||delivery.kind!=='RESUME'||
+  q.worker_run_id!==runId||claim.worker_run_id!==runId||q.lease_id!==leaseId||
+  q.owner_id!==delivery.owner_id||q.shift_id!==delivery.shift_id||
+  ![q.approval_request_id,q.event_id,runId,leaseId].every(x=>UUID.test(x||''))||
+  !HASH.test(q.reviewed_assertion_sha256||'')||!HASH.test(q.frozen_test_source_sha256||'')||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==runId||
+  release.shift_id!==q.shift_id||release.release_sha!==delivery.release_sha||release.release_activated!==false)
+  return null;
+ try{
+  const r=await call(db,'reality_publish_exact_prepared_ci_assertion_review_v1',{
+   p_request_id:q.approval_request_id,p_review_event_id:q.event_id,p_worker_run_id:runId,
+   p_lease_id:leaseId,p_contract:q.contract},{fetchImpl,timeoutMs:6000});
+  if(r?.status!=='EXACT_PREPARED_CI_REVIEWED_ASSERTION_VERIFIED_READ_ONLY'||
+   !['approval_request_id','owner_id','shift_id','original_work_id','source_ref','maintenance_id','preparation_receipt_sha256',
+    'frozen_test_source_sha256','reviewed_assertion_sha256','continuity_root_id','continuity_head_sha256','continuity_revision']
+    .every(k=>r[k]===q[k])||r.review_event_id!==q.event_id||r.independent_reviewer_worker_run_id!==runId||
+   r.reviewer_lease_id!==leaseId||r.read_only!==true||r.execution_authorized!==false||r.installation_authorized!==false)
+   return null;
+  return freeze({status:r.status,approval_request_id:r.approval_request_id,original_work_id:r.original_work_id,
+   reviewed_assertion_sha256:r.reviewed_assertion_sha256,read_only:true,execution_authorized:false,
+   installation_authorized:false,original_job_completed:false,production_changed:false});
+ }catch{return null;}
+}
+
 async function runClaimedOriginalDeliveryWake({runId,leaseId,env=process.env,...args}={}){
  const scope=args.claim?.exact_original_delivery_scope;
  const stage={INSTALL_EXACT_OWNER_APPROVED_ORIGINAL:'INSTALL',
@@ -1592,7 +1625,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- selectClaimedPreparedCiDispatch,selectClaimedPreparedCiObservation,runClaimedPreparedCiDispatch,returnClaimedPreparedCiProcessObservation,verifyClaimedMaintenanceCaseCi,runClaimedCaseCiEvidenceReturn,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedUniverseSourceDiagnosis,returnClaimedUniverseInvocationEvidence,runClaimedContinuityIndependentReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,returnClaimedChatReviewEscalation,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ selectClaimedPreparedCiDispatch,selectClaimedPreparedCiObservation,runClaimedPreparedCiDispatch,returnClaimedPreparedCiProcessObservation,verifyClaimedMaintenanceCaseCi,runClaimedCaseCiEvidenceReturn,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedUniverseSourceDiagnosis,returnClaimedUniverseInvocationEvidence,runClaimedContinuityIndependentReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,returnClaimedChatReviewEscalation,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,publishClaimedPreparedAssertionReview,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

@@ -263,24 +263,37 @@ BEGIN
   assertion_contract->>'assertion_name',assertion_contract->>'expected_failure_message',
   assertion_contract->>'expected_value')::text,', ',','),'UTF8')),'hex');
  review_scope:=approval_scope||jsonb_build_object('approval_request_id',approval_request,
-  'reviewed_assertion_sha256',expectation,'independent_review_receipt_sha256',review);
+  'reviewed_assertion_sha256',expectation,'independent_review_receipt_sha256',review,
+  'assertion_review_only',true,'assertion_review_contract',assertion_contract);
  INSERT INTO reality_internal.governed_worker_release_approvals_v1
   (request_id,owner_id,shift_id,scheduled_alias,release_sha,release_ref,capability_key,runtime_scope,
-   proposal_fingerprint,state,prepared_at,expires_at,claim_id)
+   proposal_fingerprint,state,prepared_at,expires_at,claim_id,claimed_at)
  VALUES (assertion_request,o,s,alias,release,branch,assertion_action,review_scope,
-   'sha256:'||repeat('f',64),'CLAIMED_ONCE',now()-interval '1 minute',now()+interval '5 minutes',assertion_activation);
+   'sha256:'||repeat('f',64),'CLAIMED_ONCE',now()-interval '1 minute',now()+interval '5 minutes',assertion_activation,now());
  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES
   (assertion_worker,'STARTED','EXACT_ASSERTION_REVIEW',NULL,clock_timestamp());
  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES
   (assertion_worker,o,s,assertion_activation,release,'NORMAL_SIGNED_SHIFT',ARRAY[assertion_action],assertion_lease,clock_timestamp());
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
   (assertion_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '5 minutes');
- INSERT INTO reality_internal.final_loop_resume_events_v1
-  (event_id,owner_id,shift_id,original_work_id,source_ref,signal_kind,signal_next_action,source_receipt_sha256,
-   previous_receipt_sha256,governed_wake_worker_run_id,release_continuation_claim_id,continuity_head_sha256,
-   continuity_revision,governed_wake_requested_at)
- VALUES (assertion_event,o,s,work,source,'PREPARED_CI_ASSERTION_REVIEW',assertion_action,review,receipt,
-   assertion_worker,assertion_activation,head,22,clock_timestamp());
+ RESET ROLE;
+ IF reality_internal.stage_exact_prepared_ci_assertion_review_wake_v1(gen_random_uuid()) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNAUTHORIZED_ASSERTION_REVIEW_WAKE_STAGED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=review_scope||
+  jsonb_build_object('original_work_id',other_work) WHERE request_id=assertion_request;
+ IF reality_internal.stage_exact_prepared_ci_assertion_review_wake_v1(assertion_activation) IS NOT NULL
+ THEN RAISE EXCEPTION 'FOREIGN_ORIGINAL_ASSERTION_REVIEW_WAKE_STAGED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=review_scope WHERE request_id=assertion_request;
+ assertion_event:=reality_internal.stage_exact_prepared_ci_assertion_review_wake_v1(assertion_activation);
+ IF assertion_event IS NULL OR reality_internal.stage_exact_prepared_ci_assertion_review_wake_v1(assertion_activation) IS NOT NULL
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=assertion_event
+   AND original_work_id=work AND previous_receipt_sha256=receipt AND source_receipt_sha256=review
+   AND state='SHADOW_PENDING' AND governed_wake_worker_run_id IS NULL)
+ THEN RAISE EXCEPTION 'EXACT_PREPARATION_DID_NOT_STAGE_ONE_UNCLAIMED_REVIEW_WAKE';END IF;
+ RAISE NOTICE 'EXACT_FROZEN_PREPARATION_STAGED_ONE_INDEPENDENT_ASSERTION_REVIEW_WAKE';
+ SET LOCAL ROLE service_role;
+ -- Simulate only the existing signed network delivery and claim, not event creation.
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_worker_run_id=assertion_worker WHERE event_id=assertion_event;
  IF public.reality_publish_exact_prepared_ci_assertion_review_v1(approval_request,
   assertion_event,assertion_worker,dispatch_lease,assertion_contract) IS NOT NULL
  OR public.reality_publish_exact_prepared_ci_assertion_review_v1(approval_request,

@@ -17,15 +17,15 @@ BEGIN
   AND NOT prosecdef AND prorettype='pg_catalog.jsonb'::regtype
   AND EXISTS(SELECT 1 FROM pg_catalog.pg_options_to_table(proconfig) cfg
    WHERE cfg.option_name='search_path' AND cfg.option_value IN ('','""'));
- IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')='69e81836876772c5bc8edb578e83d1eb016d77e6c1d527813fa54b40ac803409'
-  AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')='5c99cd039c69d61a2d0c2770552b18f335e6e08a3876bb09ae3d13b4496fb2cf' THEN RETURN;END IF;
+ IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')='c7e5a59c1a8a2dc086f6459ace30f8ca80074201c35015e03c739a31e5b47db9'
+  AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')='2fc945beb63fefbf9242a8071bffd597ab65f0404355d929423c3e46f7678e9c' THEN RETURN;END IF;
  IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')<>'973805fb307e0de4e737514c455aaaa9902a1b010eadca67e6026574fab33ee8'
   OR pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')<>'51636cfc143ec662868e20a033d468829b1e0356e885cdd2806b7c2ce371b393'
  THEN RAISE EXCEPTION 'EXACT_RECOVERY_WAKE_BASELINE_CHANGED';END IF;
  n:=pg_catalog.replace(n,'DECLARE w record;', 'DECLARE recovery_release record; w record;');
  n:=pg_catalog.replace(n,$patch_text$ SELECT a.* INTO diagnostic FROM reality_internal.governed_worker_release_approvals_v1 a$patch_text$,$patch_text$ -- Reuse this notifier, nonce, alias, and network fence for exact recovery.
  SELECT a.* INTO recovery_release FROM reality_internal.governed_worker_release_approvals_v1 a
- WHERE a.capability_key IN ('PREPARE_EXACT_SAME_ORIGINAL_RECOVERY','GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE') AND a.state='CLAIMED_ONCE'
+ WHERE a.capability_key IN ('PREPARE_EXACT_SAME_ORIGINAL_RECOVERY','GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE','INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY') AND a.state='CLAIMED_ONCE'
   AND a.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
   AND a.provider_alias_observed_at>=a.claimed_at
   AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
@@ -39,7 +39,11 @@ BEGIN
    AND x.state='ACTIVE' AND x.plan_fingerprint=recovery_release.runtime_scope->>'plan_fingerprint'
   FOR UPDATE OF x SKIP LOCKED;
   IF NOT FOUND THEN RETURN NULL;END IF;
-  IF recovery_release.capability_key='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE' THEN
+  IF recovery_release.capability_key='INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY' THEN
+   IF pg_catalog.to_regprocedure('reality_internal.stage_exact_prepared_ci_assertion_review_wake_v1(uuid)') IS NULL
+   THEN RETURN NULL;END IF;
+   PERFORM reality_internal.stage_exact_prepared_ci_assertion_review_wake_v1(recovery_release.claim_id);
+  ELSIF recovery_release.capability_key='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE' THEN
    PERFORM reality_internal.stage_exact_signed_maintenance_candidate_wake_v1(recovery_release.claim_id);
   ELSE
    PERFORM reality_internal.stage_exact_same_original_recovery_wake_v2(recovery_release.claim_id);
@@ -49,6 +53,9 @@ BEGIN
    AND ev.signal_next_action=recovery_release.capability_key AND ev.state='SHADOW_PENDING'
    AND ((recovery_release.capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY' AND ev.signal_kind='VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE'
      AND ev.source_receipt_sha256=recovery_release.runtime_scope->>'failed_recovery_evidence_sha256')
+    OR (recovery_release.capability_key='INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY' AND ev.signal_kind='PREPARED_CI_ASSERTION_REVIEW'
+     AND ev.source_receipt_sha256=recovery_release.runtime_scope->>'independent_review_receipt_sha256'
+     AND ev.previous_receipt_sha256=recovery_release.runtime_scope->>'preparation_receipt_sha256')
     OR (recovery_release.capability_key='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE' AND ev.signal_kind='QUALIFIER_PROOF_CHANGED'
      AND ev.source_receipt_sha256=recovery_release.runtime_scope->>'independent_review_receipt_sha256'))
    AND ev.governed_wake_requested_at IS NOT NULL AND ev.governed_wake_worker_run_id IS NULL
@@ -79,6 +86,30 @@ BEGIN
     'source_ref',claimed_event.source_ref,'source_proof_sha256',evidence->>'source_proof_sha256',
     'continuity_root_id',evidence->>'continuity_root_id','continuity_head_sha256',claimed_event.continuity_head_sha256,
     'continuity_revision',claimed_event.continuity_revision,'failed_recovery_evidence_sha256',claimed_event.source_receipt_sha256));
+  ELSIF claimed_event.signal_kind='PREPARED_CI_ASSERTION_REVIEW' THEN
+   SELECT a.runtime_scope INTO STRICT evidence FROM reality_internal.governed_worker_release_approvals_v1 a
+   WHERE a.claim_id=claimed_event.release_continuation_claim_id AND a.state='CLAIMED_ONCE'
+    AND a.capability_key='INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY' AND a.release_sha=p_release_sha
+    AND a.expires_at>pg_catalog.clock_timestamp()
+    AND a.owner_id=claimed_event.owner_id AND a.shift_id=claimed_event.shift_id
+    AND a.provider_alias_observed_at>=a.claimed_at
+    AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+    AND a.runtime_scope @> pg_catalog.jsonb_build_object('assertion_review_only',true,
+     'independent_review_receipt_sha256',claimed_event.source_receipt_sha256,
+     'preparation_receipt_sha256',claimed_event.previous_receipt_sha256,
+     'original_work_id',claimed_event.original_work_id,'source_ref',claimed_event.source_ref,
+     'continuity_head_sha256',claimed_event.continuity_head_sha256,'continuity_revision',claimed_event.continuity_revision);
+   IF claimed_event.signal_next_action<>'INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY'
+    OR pg_catalog.jsonb_typeof(evidence->'assertion_review_contract') IS DISTINCT FROM 'object'
+   THEN RAISE EXCEPTION 'EXACT_ASSERTION_REVIEW_WAKE_ACTION_MISMATCH';END IF;
+   ledger_context:=pg_catalog.jsonb_build_object('exact_prepared_assertion_review_scope',
+    pg_catalog.jsonb_build_object('event_id',p_event_id,'worker_run_id',p_worker_run_id,'lease_id',p_lease_id,
+     'owner_id',p_owner_id,'shift_id',p_shift_id,'original_work_id',claimed_event.original_work_id,
+     'source_ref',claimed_event.source_ref,'continuity_head_sha256',claimed_event.continuity_head_sha256,
+     'continuity_revision',claimed_event.continuity_revision,'continuity_root_id',evidence->'continuity_root_id',
+     'approval_request_id',evidence->'approval_request_id','maintenance_id',evidence->'maintenance_id',
+     'preparation_receipt_sha256',evidence->'preparation_receipt_sha256','frozen_test_source_sha256',evidence->'frozen_test_source_sha256',
+     'reviewed_assertion_sha256',evidence->'reviewed_assertion_sha256','contract',evidence->'assertion_review_contract'));
   ELSIF claimed_event.signal_next_action='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE' THEN
    SELECT a.runtime_scope INTO STRICT evidence FROM reality_internal.governed_worker_release_approvals_v1 a
    WHERE a.claim_id=claimed_event.release_continuation_claim_id AND a.state='CLAIMED_ONCE'
@@ -158,7 +189,7 @@ BEGIN
  EXECUTE c;
  SELECT prosrc INTO STRICT n_body FROM pg_catalog.pg_proc WHERE oid='reality_internal.notify_final_loop_governed_trigger_v1(uuid)'::regprocedure;
  SELECT prosrc INTO STRICT c_body FROM pg_catalog.pg_proc WHERE oid='public.reality_claim_canonical_governed_wake_v1(uuid,uuid,text,uuid,uuid,text,text,uuid,uuid)'::regprocedure;
- IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')<>'69e81836876772c5bc8edb578e83d1eb016d77e6c1d527813fa54b40ac803409'
-  OR pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')<>'5c99cd039c69d61a2d0c2770552b18f335e6e08a3876bb09ae3d13b4496fb2cf'
+ IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')<>'c7e5a59c1a8a2dc086f6459ace30f8ca80074201c35015e03c739a31e5b47db9'
+  OR pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')<>'2fc945beb63fefbf9242a8071bffd597ab65f0404355d929423c3e46f7678e9c'
  THEN RAISE EXCEPTION 'EXACT_RECOVERY_WAKE_WIRING_INCOMPLETE';END IF;
 END $wiring$;

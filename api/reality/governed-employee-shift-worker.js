@@ -319,6 +319,7 @@ export default async function handler(req,res){
   if(finalLoopEffectsRequested&&!strictContinuityCycle)
    throw Error('FINAL_LOOP_EFFECTS_REQUIRE_SHARED_CONTINUITY_FENCE');
   let exactPreparedCiDirection=null;
+  let exactAssertionReviewIngress=false;
   let finalLoopContinuityIngress={
    status:'SHARED_CONTINUITY_PREEXECUTION_FENCE_NOT_ENABLED',
    read_only:true,execution_authorized:false,
@@ -336,6 +337,16 @@ export default async function handler(req,res){
    if(finalLoopContinuityIngress.status==='FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED'&&
       finalLoopContinuityIngress.prepared_frozen_ci_admission?.original_work_id===canonicalWakeClaim?.original_work_id&&
       finalLoopContinuityIngress.prepared_frozen_ci_admission?.source_ref===canonicalWakeClaim?.source_ref){
+    const review=canonicalWakeClaim?.exact_prepared_assertion_review_scope;
+    const current=finalLoopContinuityIngress.prepared_frozen_ci_admission;
+    if(process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY'){
+     exactAssertionReviewIngress=Boolean(review&&review.owner_id===ingressGraph.owner_id&&
+      review.shift_id===wakeReceipt.shift_id&&review.event_id===governedWakeScope.event_id&&
+      review.worker_run_id===actualWorkerRunId&&review.lease_id===governedWakeClaimId&&
+      ['maintenance_id','original_work_id','source_ref','preparation_receipt_sha256','frozen_test_source_sha256',
+       'continuity_root_id','continuity_head_sha256','continuity_revision'].every(k=>review[k]!=null&&review[k]===current[k]));
+     if(!exactAssertionReviewIngress)throw Error('EXACT_PREPARED_ASSERTION_REVIEW_CONTINUITY_UNVERIFIED');
+    }else{
     const selectPrepared=canonicalWakeClaim?.prepared_ci_outcome_read_only===true?
      Universe.selectClaimedPreparedCiObservation:Universe.selectClaimedPreparedCiDispatch;
     exactPreparedCiDirection=selectPrepared({
@@ -347,8 +358,9 @@ export default async function handler(req,res){
      workerStage='EXACT_PREPARED_CI_ADMISSION_REQUIRED';
      throw Error(workerStage);
     }
+    }
    }
-   if(!exactPreparedCiDirection&&(finalLoopContinuityIngress.status!==
+   if(!exactPreparedCiDirection&&!exactAssertionReviewIngress&&(finalLoopContinuityIngress.status!==
        'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING'||
       finalLoopContinuityIngress.shared_continuity_guard?.status!==
        'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
@@ -419,6 +431,7 @@ export default async function handler(req,res){
    ...(exactChatGoalLane&&exactChatGoalEvent?[deliveryCapability]:[]),
    ...(originalLineageLane&&exactLineageEvent?[deliveryCapability]:[]),
    ...(exactPreparedCiEvent&&exactPreparedCiDirection?[deliveryCapability]:[]),
+   ...(exactAssertionReviewIngress?[deliveryCapability]:[]),
    ...(exactPreparedCiObservation&&exactPreparedCiDirection?.verification_request_id?
     ['READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY']:[]),
    ...(repairCandidateLane&&canonicalWakeClaim?.exact_repair_candidate_scope?[deliveryCapability]:[]),
@@ -500,6 +513,29 @@ export default async function handler(req,res){
   }
    return {signedWorkerReleaseOperatingLane,registeredRecoveryActionKeys,signedWorkerCapabilityDelivery,signedWorkerDurableReleaseWake};
   };
+
+  if(deliveryCapability==='INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY'){
+   const q=canonicalWakeClaim?.exact_prepared_assertion_review_scope;
+   if(!canonicalEventRuntime||!exactAssertionReviewIngress||governedWakeScope.kind!=='RESUME'||
+    process.env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true'||
+    process.env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true')
+    throw Error('EXACT_PREPARED_ASSERTION_REVIEW_SCOPE_REQUIRED');
+   workerStage='EXACT_PREPARED_ASSERTION_REVIEW_PUBLICATION';
+   const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
+    {expectedShiftId:wakeReceipt.shift_id});
+   const witness=await readSignedWorkerReleaseWitness(graph);
+   const reviewed=await Universe.publishClaimedPreparedAssertionReview({db,claim:canonicalWakeClaim,delivery:governedWakeScope,
+    release:witness.signedWorkerDurableReleaseWake,runId:actualWorkerRunId,leaseId:governedWakeClaimId});
+   if(reviewed?.reviewed_assertion_sha256!==q.reviewed_assertion_sha256)
+    throw Error('EXACT_PREPARED_ASSERTION_REVIEW_PUBLICATION_UNVERIFIED_NO_REPLAY');
+   const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
+    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:reviewed.status});
+   if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))throw Error('EXACT_ASSERTION_REVIEW_PULSE_UNVERIFIED');
+   durableWorkerCompletion=pulse;
+   workerStage='WORKER_RESPONSE_PUBLICATION';
+   if(!await attestCompletion(db)||!await releaseCompletedWake(db))throw Error('EXACT_ASSERTION_REVIEW_CLOSEOUT_UNVERIFIED');
+   return res.status(200).json(reviewed);
+  }
 
   if(exactPreparedCiDirection){
    const observing=Boolean(exactPreparedCiDirection.verification_request_id);

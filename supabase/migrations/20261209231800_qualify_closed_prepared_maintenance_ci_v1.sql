@@ -833,6 +833,77 @@ REVOKE ALL ON FUNCTION public.reality_record_exact_prepared_ci_exit_observation_
 GRANT EXECUTE ON FUNCTION public.reality_record_exact_prepared_ci_exit_observation_v1(uuid,uuid,text,text,uuid,uuid,integer)
  TO service_role;
 
+-- Stage one review event from a separately activated review release, not
+-- from the draft author, a test result, or a generic maintenance warrant.
+CREATE OR REPLACE FUNCTION reality_internal.stage_exact_prepared_ci_assertion_review_wake_v1(p_review_claim_id uuid)
+RETURNS uuid LANGUAGE plpgsql SET search_path='' AS $review_wake$
+DECLARE r record; a record; prep jsonb; h text; rev bigint; prior text; proof text; ev uuid;
+ action constant text:='INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY';
+ kind constant text:='PREPARED_CI_ASSERTION_REVIEW';
+BEGIN
+ IF current_user<>'postgres' THEN RETURN NULL;END IF;
+ SELECT x.* INTO STRICT r FROM reality_internal.governed_worker_release_approvals_v1 x
+ WHERE x.claim_id=p_review_claim_id AND x.state='CLAIMED_ONCE' AND x.capability_key=action
+  AND x.claimed_at IS NOT NULL AND x.expires_at>pg_catalog.clock_timestamp()
+  AND coalesce(x.runtime_scope->>'reviewed_assertion_sha256','') ~ '^sha256:[a-f0-9]{64}$'
+  AND coalesce(x.runtime_scope->>'independent_review_receipt_sha256','') ~ '^sha256:[a-f0-9]{64}$'
+  AND pg_catalog.jsonb_typeof(x.runtime_scope->'assertion_review_contract')='object'
+  AND x.runtime_scope @> '{"target_environment":"CANONICAL_BENCHMARK_PREVIEW",
+    "assertion_review_only":true,"child_execution_enabled":false,"parent_delivery_enabled":false,
+    "installation_authorized":false,"production_changed":false}'::jsonb
+ FOR UPDATE OF x;
+ SELECT x.* INTO STRICT a FROM reality_internal.governed_worker_release_approvals_v1 x
+ WHERE x.request_id::text=r.runtime_scope->>'approval_request_id'
+  AND x.owner_id=r.owner_id AND x.shift_id=r.shift_id AND x.state='APPROVED_ONCE'
+  AND x.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  AND x.request_id<>r.request_id AND x.claim_id IS NULL AND x.expires_at>pg_catalog.clock_timestamp()
+  AND NOT coalesce(x.exact_test_dispatch ? 'reviewed_frozen_assertion',false)
+ FOR UPDATE OF x;
+ prep:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(a.shift_id,
+  (a.runtime_scope->>'maintenance_id')::uuid,a.runtime_scope->>'original_work_id',
+  a.runtime_scope->>'preparation_receipt_sha256');
+ IF NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(a.owner_id,a.shift_id,a.runtime_scope)
+  OR NOT coalesce(r.runtime_scope @> pg_catalog.jsonb_build_object(
+    'plan_fingerprint',a.runtime_scope->'plan_fingerprint','owner_id',a.owner_id,'shift_id',a.shift_id,
+    'maintenance_id',prep->'maintenance_id','original_work_id',prep->'original_work_id',
+    'source_ref',prep->'source_ref','source_head_sha',prep->'source_head_sha',
+    'continuity_root_id',prep->'continuity_root_id','continuity_head_sha256',prep->'continuity_head_sha256',
+    'continuity_revision',prep->'continuity_revision','preparation_receipt_sha256',prep->'preparation_receipt_sha256',
+    'frozen_test_source_sha256',prep->'frozen_test_source_sha256'),false)
+ THEN RETURN NULL;END IF;
+ h:=prep->>'continuity_head_sha256';rev:=(prep->>'continuity_revision')::bigint;
+ prior:=prep->>'preparation_receipt_sha256';proof:=r.runtime_scope->>'independent_review_receipt_sha256';
+ IF prior IS NULL OR proof=prior OR EXISTS(
+  SELECT 1 FROM reality_internal.final_loop_resume_events_v1 x WHERE x.owner_id=a.owner_id AND x.shift_id=a.shift_id
+   AND x.original_work_id=prep->>'original_work_id' AND x.signal_kind=kind AND x.previous_receipt_sha256=prior)
+ THEN RETURN NULL;END IF;
+ INSERT INTO reality_internal.final_loop_resume_conditions_v1
+ (owner_id,shift_id,original_work_id,source_ref,condition_kind,continuity_head_sha256,continuity_revision,
+  subscribed_receipt_sha256,next_qualified_action,unresolved_proof_gates,proposed_transition,state,last_signaled_receipt_sha256)
+ VALUES(a.owner_id,a.shift_id,prep->>'original_work_id',prep->>'source_ref',kind,h,rev,prior,action,
+  '[]'::jsonb,'RECOVER','SHADOW_SIGNALED',proof)
+ ON CONFLICT(shift_id,original_work_id,condition_kind) DO UPDATE
+ SET continuity_head_sha256=excluded.continuity_head_sha256,continuity_revision=excluded.continuity_revision,
+  subscribed_receipt_sha256=excluded.subscribed_receipt_sha256,last_signaled_receipt_sha256=excluded.last_signaled_receipt_sha256,
+  updated_at=pg_catalog.clock_timestamp()
+ WHERE final_loop_resume_conditions_v1.owner_id=excluded.owner_id AND final_loop_resume_conditions_v1.source_ref=excluded.source_ref
+  AND final_loop_resume_conditions_v1.continuity_revision<=excluded.continuity_revision;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ INSERT INTO reality_internal.final_loop_resume_events_v1
+ (owner_id,shift_id,original_work_id,source_ref,signal_kind,continuity_head_sha256,continuity_revision,
+  previous_receipt_sha256,source_receipt_sha256,event_causality_sha256,signal_next_action,
+  release_continuation_claim_id,governed_wake_requested_at)
+ VALUES(a.owner_id,a.shift_id,prep->>'original_work_id',prep->>'source_ref',kind,h,rev,prior,proof,
+  'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   a.shift_id::text||'|'||(prep->>'original_work_id')||'|'||h||'|'||rev::text||'|'||prior||'|'||proof,'UTF8')),'hex'),
+  action,r.claim_id,pg_catalog.clock_timestamp())
+ ON CONFLICT DO NOTHING RETURNING event_id INTO ev;
+ RETURN ev;
+EXCEPTION WHEN no_data_found OR too_many_rows OR invalid_text_representation THEN RETURN NULL;
+END $review_wake$;
+REVOKE ALL ON FUNCTION reality_internal.stage_exact_prepared_ci_assertion_review_wake_v1(uuid)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 -- Publish the separately signed review against the exact frozen bytes,
 -- after preparation and before the existing provider dispatch claim.
 CREATE OR REPLACE FUNCTION public.reality_publish_exact_prepared_ci_assertion_review_v1(
@@ -902,6 +973,7 @@ BEGIN
   ', ',','),'UTF8')),'hex');
  IF e.runtime_scope->>'reviewed_assertion_sha256' IS DISTINCT FROM digest
   OR e.runtime_scope->>'independent_review_receipt_sha256' IS DISTINCT FROM e.source_receipt_sha256
+  OR e.runtime_scope->'assertion_review_contract' IS DISTINCT FROM p_contract
  THEN RETURN NULL;END IF;
  bound:=identity||pg_catalog.jsonb_build_object('status','EXACT_PREPARED_CI_REVIEWED_ASSERTION_VERIFIED_READ_ONLY',
   'review_event_id',p_review_event_id,'independent_reviewer_worker_run_id',p_worker_run_id,'reviewer_lease_id',p_lease_id,

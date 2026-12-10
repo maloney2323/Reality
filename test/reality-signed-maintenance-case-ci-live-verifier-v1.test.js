@@ -1,3 +1,4 @@
+import './reality-claimed-prepared-assertion-review.test.js';
 import './reality-pinned-ci-assertion-readback.test.js';
 import {selectExactCaseCiScope} from '../supabase/functions/reality-signed-maintenance-repair-source-broker-v1/exact-case-scope.js';
 import test from 'node:test';
