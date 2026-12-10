@@ -447,6 +447,46 @@ export default async function handler(req,res){
   if(transportAuth&&(proof.candidate?.runtime_scope?.original_work_id!==transportAuth.original_work_id||
      proof.candidate?.runtime_scope?.source_ref!==transportAuth.source_ref))
    return result(res,409,'BENCHMARK_RELEASE_TRANSPORT_SCOPE_CHANGED',{release_switch_attempted:false});
+  // The test approval key is the exact qualified packet, never just the
+  // release SHA/alias shared by unrelated original obligations.
+  if(proof.candidate?.capability_key==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'){
+   const preparing=['OWNER_PREPARE_EXACT_RELEASE','PREPARE_EXACT_RELEASE'].includes(req.body.intent);
+   const approving=ownerApprove&&req.body.intent==='OWNER_APPROVE_EXACT_RELEASE';
+   if(!canonical||transportAuth||(!preparing&&!approving))
+    return result(res,409,'EXACT_FROZEN_TEST_APPROVAL_NOT_A_RELEASE_SWITCH',{release_switch_attempted:false});
+   const packet=await adapters.prepareExactRelease({qualification:proof,schedule,currentAlias});
+   if(packet.status!=='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED')
+    return result(res,409,packet.status,{release_switch_attempted:false});
+   const scope=packet.runtime_scope;
+   if(!scope||scope.isolated_frozen_ci_only!==true||scope.external_publication_authorized!==false||
+      scope.installation_authorized!==false||scope.replay_authorized!==false)
+    return result(res,409,'EXACT_FROZEN_TEST_PACKET_SCOPE_UNVERIFIED',{release_switch_attempted:false});
+   const read=()=>adapters.readExactPreparedCiApproval({requestId:packet.request_id,scope});
+   const existing=await read();
+   if(preparing){
+    return result(res,existing?200:409,existing?
+     'EXACT_FROZEN_TEST_APPROVED_FOR_ISOLATED_CLAIM':'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',{
+      release_switch_attempted:false,...(existing?{request_id:packet.request_id,
+       approval_receipt_sha256:existing.approval_receipt_sha256,next_governed_action:'CLAIM_EXACT_PREPARED_FROZEN_TEST_ONCE'}:
+       {release_preparation:packet,next_governed_action:'PRESENT_EXACT_OWNER_RELEASE_PACKET'})
+     });
+   }
+   if(existing||packet.request_id!==req.body.request_id||packet.proposal_fingerprint!==req.body.proposal_fingerprint)
+    return result(res,409,'EXACT_FROZEN_TEST_PACKET_ALREADY_APPROVED_OR_CHANGED_NO_REPLAY',{release_switch_attempted:false});
+   const approved=await approveOwnerPacket(session,packet);
+   if(approved?.status!=='EXACT_PREVIEW_RELEASE_OWNER_APPROVED'||approved.owner_id!==session.user_id||
+     approved.shift_id!==packet.shift_id||approved.capability_key!==packet.capability_key||
+     approved.release_changed!==false||approved.production_change_permitted!==false||
+     !HASH.test(approved.receipt_sha256||''))
+    return result(res,409,'EXACT_FROZEN_TEST_APPROVAL_UNVERIFIED_NO_REPLAY',{release_switch_attempted:false});
+   const observed=await read();
+   if(observed?.approval_receipt_sha256!==approved.receipt_sha256)
+    return result(res,409,'EXACT_FROZEN_TEST_APPROVAL_READBACK_UNVERIFIED',{release_switch_attempted:false});
+   return result(res,200,'EXACT_FROZEN_TEST_APPROVED_FOR_ISOLATED_CLAIM',{
+    request_id:packet.request_id,approval_receipt_sha256:observed.approval_receipt_sha256,
+    release_switch_attempted:false,next_governed_action:'CLAIM_EXACT_PREPARED_FROZEN_TEST_ONCE'
+   });
+  }
   const readApproval=()=>adapters.readApprovedRelease({
    owner_id:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,
    shift_id:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
@@ -528,28 +568,6 @@ export default async function handler(req,res){
    return result(res,409,'GOVERNED_RELEASE_EXACT_OWNER_APPROVAL_PENDING',{
     release_switch_attempted:false
    });
-  // A frozen-test approval belongs to the existing isolated runner. The
-  // release switch must not consume it or mutate the signed-worker alias.
-  if(proof.candidate?.capability_key==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'){
-   const scope=proof.candidate.runtime_scope;
-   const approvedScope=approval.runtime_scope;
-   if(scope?.isolated_frozen_ci_only!==true||approvedScope?.isolated_frozen_ci_only!==true||
-    scope?.external_publication_authorized!==false||approvedScope?.external_publication_authorized!==false||
-    scope?.installation_authorized!==false||approvedScope?.installation_authorized!==false||
-    approval.decision_state!=='APPROVED_ONCE'||
-    !HASH.test(approval.receipt_sha256||'')||
-    ['owner_id','shift_id','original_work_id','maintenance_id','preparation_receipt_sha256',
-     'frozen_test_source_sha256','target_source_blob_sha','approved_runnable_commit_sha','approved_runnable_artifact_sha256',
-     'prepared_ci_sandbox_session_id','prepared_ci_runner_proof_sha256']
-     .some(k=>typeof scope[k]!=='string'||!scope[k]||scope[k]!==approvedScope[k]))
-    return result(res,409,'EXACT_FROZEN_TEST_APPROVAL_READBACK_UNVERIFIED',{release_switch_attempted:false});
-   if(!ownerApprove||req.body.intent!=='OWNER_APPROVE_EXACT_RELEASE')
-    return result(res,409,'EXACT_FROZEN_TEST_APPROVAL_NOT_A_RELEASE_SWITCH',{release_switch_attempted:false});
-   return result(res,200,'EXACT_FROZEN_TEST_APPROVED_FOR_ISOLATED_CLAIM',{
-    request_id:req.body.request_id,approval_receipt_sha256:approval.receipt_sha256,
-    release_switch_attempted:false,next_governed_action:'CLAIM_EXACT_PREPARED_FROZEN_TEST_ONCE'
-   });
-  }
   if(req.body.intent==='PREPARE_EXACT_RELEASE'||req.body.intent==='OWNER_PREPARE_EXACT_RELEASE')
    return result(res,200,'GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ',{
     release_switch_attempted:false,

@@ -180,6 +180,7 @@ BEGIN
  WHERE owner_id=p_owner_id AND shift_id=p_shift_id
    AND release_sha=p_release_sha AND scheduled_alias=p_scheduled_alias
    AND capability_key=p_capability_key
+   AND p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
    AND ((state='APPROVED_ONCE' AND expires_at>pg_catalog.clock_timestamp()
     AND reality_internal.canonical_worker_release_scope_current_v1(owner_id,shift_id,scheduled_alias,runtime_scope))
     OR (state='CLAIMED_ONCE' AND claim_id IS NOT NULL AND claimed_at IS NOT NULL));

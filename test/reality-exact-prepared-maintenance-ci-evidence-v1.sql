@@ -34,6 +34,41 @@ CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
  proposal_fingerprint text UNIQUE,state text,prepared_at timestamptz,expires_at timestamptz,
  approved_at timestamptz,approval_receipt_sha256 text,claim_id uuid,claimed_at timestamptz,
  UNIQUE(shift_id,release_sha,capability_key,scheduled_alias));
+-- Exercise the real in-place upgrade before the other tests set up their
+-- independent cross-release replay fixture. Never modify benchmark rows.
+SAVEPOINT approval_packet_smoke;
+\ir ../sql/reality-exact-prepared-ci-approval-packet-key-v1.sql
+DO $packet_smoke$
+DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid();
+ cap text:='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ rel text:=repeat('d',40); alias text:='fixture-canonical-preview.vercel.app';
+ first_scope jsonb:=jsonb_build_object('maintenance_id',gen_random_uuid(),'original_work_id','work:'||repeat('1',32),
+  'preparation_receipt_sha256','sha256:'||repeat('a',64));
+ second_scope jsonb:=jsonb_build_object('maintenance_id',gen_random_uuid(),'original_work_id','work:'||repeat('2',32),
+  'preparation_receipt_sha256','sha256:'||repeat('b',64));
+BEGIN
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (owner_id,shift_id,release_sha,capability_key,scheduled_alias,runtime_scope,proposal_fingerprint)
+ VALUES (o,s,rel,cap,alias,first_scope,'sha256:'||repeat('1',64)),
+        (o,s,rel,cap,alias,second_scope,'sha256:'||repeat('2',64));
+ BEGIN
+  INSERT INTO reality_internal.governed_worker_release_approvals_v1
+   (owner_id,shift_id,release_sha,capability_key,scheduled_alias,runtime_scope,proposal_fingerprint)
+  VALUES (o,s,repeat('e',40),cap,alias,first_scope,'sha256:'||repeat('3',64));
+  RAISE EXCEPTION 'SECOND_PACKET_FOR_SAME_PREPARATION';
+ EXCEPTION WHEN unique_violation THEN NULL;END;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (owner_id,shift_id,release_sha,capability_key,scheduled_alias,runtime_scope,proposal_fingerprint)
+ VALUES (o,s,rel,'NORMAL_FIXTURE_RELEASE',alias,first_scope,'sha256:'||repeat('4',64));
+ BEGIN
+  INSERT INTO reality_internal.governed_worker_release_approvals_v1
+   (owner_id,shift_id,release_sha,capability_key,scheduled_alias,runtime_scope,proposal_fingerprint)
+  VALUES (o,s,rel,'NORMAL_FIXTURE_RELEASE',alias,second_scope,'sha256:'||repeat('5',64));
+  RAISE EXCEPTION 'ORDINARY_RELEASE_SWITCH_LOST_UNIQUENESS';
+ EXCEPTION WHEN unique_violation THEN NULL;END;
+END $packet_smoke$;
+ROLLBACK TO SAVEPOINT approval_packet_smoke;
+RELEASE SAVEPOINT approval_packet_smoke;
 CREATE TABLE reality_internal.qualification_fixture(scope jsonb);
 CREATE FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text)
  RETURNS jsonb LANGUAGE sql AS $f$ SELECT scope FROM reality_internal.qualification_fixture $f$;

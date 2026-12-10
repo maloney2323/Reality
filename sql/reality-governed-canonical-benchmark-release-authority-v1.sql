@@ -41,6 +41,26 @@ CREATE TABLE IF NOT EXISTS reality_internal.governed_worker_release_approvals_v1
  claimed_at timestamptz,
  UNIQUE(shift_id,release_sha,capability_key,scheduled_alias)
 );
+-- Ordinary release switches retain their original unique key. An isolated
+-- test packet is unique per exact frozen preparation, not deployment, so two
+-- distinct originals can use the same qualified runner without sharing consent.
+CREATE UNIQUE INDEX IF NOT EXISTS governed_worker_release_switch_scope_v1
+ ON reality_internal.governed_worker_release_approvals_v1(shift_id,release_sha,capability_key,scheduled_alias)
+ WHERE capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_packet_once_v1
+ ON reality_internal.governed_worker_release_approvals_v1(owner_id,shift_id,
+  (runtime_scope->>'maintenance_id'),(runtime_scope->>'original_work_id'),(runtime_scope->>'preparation_receipt_sha256'))
+ WHERE capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+DO $exact_packet_key$
+DECLARE constraint_name text;
+BEGIN
+ FOR constraint_name IN SELECT conname FROM pg_catalog.pg_constraint
+  WHERE conrelid='reality_internal.governed_worker_release_approvals_v1'::pg_catalog.regclass
+   AND contype='u' AND pg_catalog.pg_get_constraintdef(oid)='UNIQUE (shift_id, release_sha, capability_key, scheduled_alias)'
+ LOOP
+  EXECUTE pg_catalog.format('ALTER TABLE reality_internal.governed_worker_release_approvals_v1 DROP CONSTRAINT %I',constraint_name);
+ END LOOP;
+END $exact_packet_key$;
 ALTER TABLE reality_internal.governed_worker_release_approvals_v1
  ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON reality_internal.governed_worker_release_approvals_v1
@@ -222,7 +242,9 @@ BEGIN
   SELECT * INTO existing
    FROM reality_internal.governed_worker_release_approvals_v1
    WHERE shift_id=p_shift_id AND release_sha=p_release_sha
-     AND capability_key=p_capability_key AND scheduled_alias=p_scheduled_alias;
+     AND capability_key=p_capability_key AND scheduled_alias=p_scheduled_alias
+     AND (p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' OR
+          (owner_id=p_owner_id AND proposal_fingerprint=fp));
   IF NOT FOUND OR existing.proposal_fingerprint<>fp
      OR existing.expires_at<=pg_catalog.clock_timestamp() THEN
    RETURN pg_catalog.jsonb_build_object(
@@ -309,6 +331,7 @@ BEGIN
  WHERE owner_id=p_owner_id AND shift_id=p_shift_id
    AND release_sha=p_release_sha AND scheduled_alias=p_scheduled_alias
    AND capability_key=p_capability_key
+   AND p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
    AND state='APPROVED_ONCE'
    AND expires_at>pg_catalog.clock_timestamp()
    AND reality_internal.canonical_worker_release_scope_current_v1(owner_id,shift_id,scheduled_alias,runtime_scope);

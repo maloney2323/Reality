@@ -646,3 +646,40 @@ test('authenticated failed diagnostic retry enters only the exact preparation tr
   assert.equal(bad.calls.length,1);
  }
 });
+
+test('exact frozen-test approval is read by request and cannot borrow a same-release approval',async()=>{
+ const cap='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ const owner='11111111-1111-4111-8111-111111111111',shift='22222222-2222-4222-8222-222222222222';
+ const maintenance='33333333-3333-4333-8333-333333333333',requestId='44444444-4444-4444-8444-444444444444';
+ const h=x=>'sha256:'+x.repeat(64);
+ const scope={capability_key:cap,owner_id:owner,shift_id:shift,maintenance_id:maintenance,original_work_id:'work:'+'f'.repeat(32),
+  preparation_receipt_sha256:h('a'),source_ref:'https://github.com/maloney2323/Reality/pull/7',
+  frozen_test_source_sha256:h('b'),source_head_sha:sha,target_source_path:'src/fixture.js',target_source_blob_sha:oldSha,
+  approved_runnable_commit_sha:sha,approved_runnable_artifact_sha256:h('d'),independent_isolation_proof_sha256:h('e')};
+ const reply={...scope,status:'EXACT_PREPARED_FROZEN_CI_INDEPENDENT_ADMISSION_VERIFIED',
+  approval_request_id:requestId,approval_receipt_sha256:h('c'),independent_admission_verified:true,
+  dispatch_claim_required:true,ci_provider_dispatch_authorized:false,external_publication_authorized:false,
+  original_job_completed:false,installation_authorized:false,production_changed:false};
+ let result=reply,seen=0;
+ const adapter=create({env:{...env,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:cap,
+  REALITY_SIGNED_WORKER_RELEASE_OWNER_ID:owner,REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID:shift},db,
+  fetchImpl:async(url,opt)=>{
+   seen++;assert.match(url,/reality_read_exact_prepared_maintenance_ci_admission_v1$/);
+   assert.deepEqual(JSON.parse(opt.body),{p_shift_id:shift,p_maintenance_id:maintenance,
+    p_original_work_id:scope.original_work_id,p_preparation_receipt_sha256:scope.preparation_receipt_sha256,
+    p_request_id:requestId});
+   return Response.json(result);
+  }});
+ assert.equal(adapter.ready,true);
+ const observed=await adapter.readExactPreparedCiApproval({requestId,scope});
+ assert.equal(observed.approval_request_id,requestId);
+ assert.equal(observed.ci_provider_dispatch_authorized,false);
+ result=null;assert.equal(await adapter.readExactPreparedCiApproval({requestId,scope}),null);
+ result={...reply,original_work_id:'work:'+'e'.repeat(32)};
+ await assert.rejects(adapter.readExactPreparedCiApproval({requestId,scope}),/EXACT_TEST_APPROVAL_READBACK_UNVERIFIED/);
+ result={...reply,approval_request_id:maintenance};
+ await assert.rejects(adapter.readExactPreparedCiApproval({requestId,scope}),/EXACT_TEST_APPROVAL_READBACK_UNVERIFIED/);
+ await assert.rejects(adapter.readApprovedRelease({owner_id:owner,shift_id:shift,
+  release_sha:sha,scheduled_alias:alias,capability_key:cap}),/EXACT_TEST_APPROVAL_REQUIRES_PREPARATION_REQUEST_ID/);
+ assert.equal(seen,4);
+});
