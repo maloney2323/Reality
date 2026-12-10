@@ -310,8 +310,12 @@ test('new model code never runs or installs in broker/CI, and signed wake owns g
  assert.match(sql,/current_user<>'service_role'/);
  assert.match(sql,/public\.reality_chat_messages/);
  assert.match(sql,/development IS NULL/);
- assert.match(worker,/generateNextSignedChatDevelopmentDraft/);
- assert.match(worker,/continueChatNewDevelopmentCandidate/);
+ // The thin worker must not invoke the unscoped shift-wide adapters.
+ assert.match(worker,/claim:canonicalWakeClaim,delivery:governedWakeScope/);
+ assert.match(worker,/release:witness\.signedWorkerDurableReleaseWake,runId:actualWorkerRunId,leaseId:governedWakeClaimId/);
+ assert.match(worker,/runExactSavedChatDevelopmentWake\(chatAction\)/);
+ assert.match(worker,/runExactSavedChatCandidatePublishWake\(chatAction\)/);
+ assert.doesNotMatch(worker,/\b(?:generateNextSignedChatDevelopmentDraft|continueChatNewDevelopmentCandidate)\(/);
  assert.match(edge,/REALITY_GITHUB_BROKER_TOKEN/);
  assert.match(edge,/evidence\/reality-chat-development/);
  assert.match(edge,/feature_acceptance_verified:false/);

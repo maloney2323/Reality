@@ -359,6 +359,8 @@ BEGIN
   'original_work_id',work,'artifact_commit_sha',$2,'ci_run_id',$3,'ci_scope','SYNTAX_AND_SOURCE_IDENTITY_ONLY',
   'feature_acceptance_verified',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false);
 END $ordinary_ci_leaf_fixture$;
+CREATE TABLE IF NOT EXISTS reality_internal.riley_unattended_repair_originals_v1(original_work_id text,owner_id uuid);
+GRANT SELECT ON reality_internal.riley_unattended_repair_originals_v1 TO service_role;
 SET ROLE service_role;
 DO $ordinary$
 DECLARE own uuid:=gen_random_uuid(); sid uuid:=gen_random_uuid(); root uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
@@ -367,7 +369,7 @@ DECLARE own uuid:=gen_random_uuid(); sid uuid:=gen_random_uuid(); root uuid:=gen
  h text:='sha256:'||repeat('1',64); prior text:='sha256:'||repeat('2',64); plan text:='sha256:'||repeat('3',64);
  src text:='supabase:reality_chat_messages:'||msg::text; original text:='work:'||repeat('a',32);
  sha text:=repeat('b',40); act text:='GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT';
- body text:='A saved ordinary development instruction';
+ body text:='A saved ordinary development instruction with an independently verified source, not functional proof';
  digest text:=encode(sha256(convert_to(body,'UTF8')),'hex');
  rt jsonb; dv jsonb; received jsonb; draft jsonb:=jsonb_build_object('target_path','src/fixture.js','base_sha',sha);
  candidate text:='sha256:'||encode(sha256(convert_to(draft::text,'UTF8')),'hex');
@@ -375,6 +377,8 @@ DECLARE own uuid:=gen_random_uuid(); sid uuid:=gen_random_uuid(); root uuid:=gen
  pub_cap text:='PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE'; staged_commit text:=repeat('e',40);
  ci_ev uuid:=gen_random_uuid(); ci_run uuid:=gen_random_uuid(); ci_lease uuid:=gen_random_uuid(); ci_release uuid:=gen_random_uuid();
  ci_cap text:='VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI';
+ gap_ev uuid:=gen_random_uuid(); gap_run uuid:=gen_random_uuid(); gap_lease uuid:=gen_random_uuid(); gap_release uuid:=gen_random_uuid();
+ gap_cap text:='RECORD_EXACT_SIGNED_CHAT_GOAL_GAP';
 BEGIN
  INSERT INTO reality_internal.exact_recovery_guard_fixture VALUES(sid,jsonb_build_object(
   'status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',own,'shift_id',sid,'continuity_root_id',root,
@@ -397,7 +401,7 @@ BEGIN
  INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(ev,own,sid,original,src,h,2,rel,run,1,gen_random_uuid(),
   act,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING','sha256:'||digest,prior,
   'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||h||'|2|'||prior||'|sha256:'||digest,'UTF8')),'hex'),NULL);
- dv:=jsonb_build_object('phase','QUEUED','original_work_id',original,'source_ref',src,'source_sha256',digest,'release_sha',sha,
+ dv:=jsonb_build_object('version','reality-chat-new-development-v1','objective','fixture feature requirement','phase','QUEUED','original_work_id',original,'source_ref',src,'source_sha256',digest,'release_sha',sha,
   'original_job_completed',false,'installation_authorized',false,'production_changed',false);
  INSERT INTO public.reality_chat_messages VALUES(msg,'user',own,conv,req,body),(peer,'user',own,conv,req2,body);
  INSERT INTO reality_internal.chat_work_handoffs_v1(message_id,owner_id,conversation_id,request_id,message_sha256,development,shift_id,plan_fingerprint)
@@ -514,6 +518,34 @@ BEGIN
  OR public.reality_record_exact_saved_chat_candidate_ci_v1(ci_ev,ci_run,ci_lease,sha,staged_commit,12222)->>'status'
   IS DISTINCT FROM 'NO_EXACT_SAVED_CHAT_CANDIDATE_CI_SCOPE'
  THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_CI_RETURN_MISSING_OR_REPLAYED: %',received;END IF;
+ -- A positive syntax receipt leaves a gap. A distinct signed wake
+ -- can record that gap only after the independently signed CI lane closes.
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(gap_run,'STARTED',now(),NULL);
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(gap_release,own,sid,'CLAIMED_ONCE',sha,'fixture-ref',gap_cap,
+  rt||jsonb_build_object('saved_chat_request_id',req,'saved_chat_ci_event_id',ci_ev,'saved_chat_ci_run_id',12222,
+    'saved_chat_artifact_commit_sha',staged_commit),now()-interval '1 minute',now(),'ordinary-fixture','gap-fixture-alias',now()+interval '50 minutes');
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(own,sid,gap_run,sha,gap_lease,gap_release,'NORMAL_SIGNED_SHIFT',ARRAY[gap_cap],'fixture-ref');
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(gap_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '30 minutes');
+ INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(gap_ev,own,sid,original,src,h,2,gap_release,gap_run,1,gen_random_uuid(),gap_cap,
+  'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING','sha256:'||digest,prior,
+  'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||h||'|2|'||prior||'|sha256:'||digest,'UTF8')),'hex'),NULL);
+ IF public.reality_record_exact_signed_chat_goal_gap_v1(gap_ev,gap_run,gap_lease,sha)->>'status'
+   IS DISTINCT FROM 'NO_UNRECORDED_SIGNED_CHAT_GOAL_ACCEPTANCE_GAP'
+ THEN RAISE EXCEPTION 'GOAL_GAP_ADVANCED_BEFORE_CI_WORKER_CLOSED';END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp() WHERE run_id=ci_run;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=ci_lease;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=jsonb_set(runtime_scope,'{saved_chat_ci_run_id}','12223') WHERE claim_id=gap_release;
+ IF public.reality_record_exact_signed_chat_goal_gap_v1(gap_ev,gap_run,gap_lease,sha)->>'status'
+   IS DISTINCT FROM 'NO_UNRECORDED_SIGNED_CHAT_GOAL_ACCEPTANCE_GAP'
+ THEN RAISE EXCEPTION 'WRONG_CI_RUN_REACHED_GOAL_GAP';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=jsonb_set(runtime_scope,'{saved_chat_ci_run_id}','12222') WHERE claim_id=gap_release;
+ received:=public.reality_record_exact_signed_chat_goal_gap_v1(gap_ev,gap_run,gap_lease,sha);
+ IF NOT coalesce(received @> jsonb_build_object('status','CHAT_DEVELOPMENT_GOAL_GAP_SOURCE_BOUND_RECEIPTED',
+   'message_id',msg,'wake_event_id',gap_ev,'durable_chat_goal_receipt_reobserved',true,'source_sha256',digest,
+   'installation_authorized',false,'original_job_completed',false,'feature_acceptance_verified',false),false)
+  OR public.reality_record_exact_signed_chat_goal_gap_v1(gap_ev,gap_run,gap_lease,sha) IS NOT NULL
+  OR (SELECT development->>'phase' FROM reality_internal.chat_work_handoffs_v1 WHERE message_id=peer) IS DISTINCT FROM 'QUEUED'
+ THEN RAISE EXCEPTION 'EXACT_GOAL_GAP_HANDOFF_UNVERIFIED: %',received;END IF;
 END $ordinary$;
 RESET ROLE;
 SELECT 'EXACT_ORDINARY_SAVED_CHAT_DRAFT_LEASE_AND_RETURN_NO_REPLAY';
@@ -521,4 +553,5 @@ SELECT 'EXACT_SAVED_CHAT_PUBLICATION_FENCE_AND_STAGE_RETURN_NO_REPLAY';
 SELECT 'EXACT_SAVED_CHAT_INDEPENDENT_CANDIDATE_CI_RETURN_NO_REPLAY';
 SELECT 'EXACT_SAVED_CHAT_CI_DIRECTION_BINDS_CLOSED_PUBLICATION_BEFORE_APPROVAL';
 SELECT 'EXACT_SAVED_CHAT_CI_WAKE_STAGED_ONCE_AFTER_SIGNED_PUBLICATION';
+SELECT 'EXACT_SAVED_CHAT_SYNTAX_CI_RETURNS_DURABLE_GOAL_GAP_WITHOUT_AUTHORITY';
 ROLLBACK;

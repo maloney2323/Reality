@@ -677,7 +677,12 @@ begin
  end if;
  if p_event is not null or p_run is not null or p_lease is not null or p_sha is not null then
   bound:=reality_internal.read_signed_chat_work_event_binding_v1(p_event,p_run,p_lease,p_sha,'RECORD_EXACT_SIGNED_CHAT_GOAL_GAP');
-  if bound is null or bound->'approved_scope'->>'message_sha256' is distinct from bound->>'source_receipt_sha256'
+  if bound is null
+   or coalesce(bound->'approved_scope'->>'message_sha256','') !~ '^[a-f0-9]{64}$'
+   or 'sha256:'||(bound->'approved_scope'->>'message_sha256') is distinct from bound->>'source_receipt_sha256'
+   or coalesce(bound->'approved_scope'->>'saved_chat_ci_event_id','') !~ '^[a-f0-9-]{36}$'
+   or coalesce(bound->'approved_scope'->>'saved_chat_ci_run_id','') !~ '^[1-9][0-9]{4,}$'
+   or coalesce(bound->'approved_scope'->>'saved_chat_artifact_commit_sha','') !~ '^[a-f0-9]{40}$'
   then raise exception 'EXACT_SIGNED_CHAT_GOAL_GAP_SCOPE_REQUIRED';end if;
   message_uid:=pg_catalog.split_part(bound->>'source_ref',':',3)::uuid;
  end if;
@@ -689,7 +694,27 @@ begin
  where m.role='user' and pg_catalog.length(m.content)>=50 and
   (bound IS NULL OR (h.owner_id=(bound->>'owner_id')::uuid AND h.message_id=message_uid
    AND h.development->>'original_work_id'=bound->>'original_work_id'
-   AND h.message_sha256=bound->>'source_receipt_sha256')) and
+   AND h.shift_id::text=bound->>'shift_id'
+   AND h.plan_fingerprint=bound->'approved_scope'->>'plan_fingerprint'
+   AND h.conversation_id::text=bound->'approved_scope'->>'saved_chat_conversation_id'
+   AND h.request_id::text=bound->'approved_scope'->>'saved_chat_request_id'
+   AND 'sha256:'||h.message_sha256=bound->>'source_receipt_sha256'
+   AND h.message_sha256=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(m.content,'UTF8')),'hex')
+   AND h.development->'evidence'->>'artifact_commit_sha'=bound->'approved_scope'->>'saved_chat_artifact_commit_sha'
+   AND h.development->'evidence'->>'independent_ci_run_id'=bound->'approved_scope'->>'saved_chat_ci_run_id'
+   AND EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 ci
+    JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=ci.governed_wake_worker_run_id AND r.status='COMPLETED'
+    JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.worker_run_id=r.run_id
+     AND w.release_claim_id=ci.release_continuation_claim_id AND w.owner_id=ci.owner_id AND w.shift_id=ci.shift_id
+     AND ci.signal_next_action=ANY(w.registered_capabilities)
+    JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+     AND l.released_at>=r.finished_at AND r.finished_at<=l.lease_expires_at
+    WHERE ci.event_id::text=bound->'approved_scope'->>'saved_chat_ci_event_id'
+     AND ci.owner_id=h.owner_id AND ci.shift_id=h.shift_id AND ci.original_work_id=bound->>'original_work_id'
+     AND ci.source_ref=bound->>'source_ref' AND ci.source_receipt_sha256=bound->>'source_receipt_sha256'
+     AND ci.signal_next_action='VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI'
+     AND ci.state='SHADOW_OBSERVED' AND ci.observed_at IS NOT NULL AND r.finished_at>=ci.observed_at
+     AND r.run_id<>p_run))) and
   h.development->>'version'='reality-chat-new-development-v1' and
   h.development->>'source_sha256'=h.message_sha256 and
   h.development->>'original_work_id' ~ '^work:[a-f0-9]{32}$' and
