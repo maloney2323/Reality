@@ -4,6 +4,8 @@ DO $roles$ BEGIN CREATE ROLE service_role; EXCEPTION WHEN duplicate_object THEN 
 DO $roles$ BEGIN CREATE ROLE authenticated; EXCEPTION WHEN duplicate_object THEN NULL; END $roles$;
 DO $roles$ BEGIN CREATE ROLE anon; EXCEPTION WHEN duplicate_object THEN NULL; END $roles$;
 CREATE SCHEMA reality_internal;
+CREATE TABLE reality_internal.governed_employee_shifts_v1(
+ owner_id uuid,shift_id uuid PRIMARY KEY,plan_fingerprint text,planned_start_at timestamptz,authorized_at timestamptz);
 CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(
  owner_id uuid,shift_id uuid PRIMARY KEY,plan_fingerprint text,source_scope jsonb,mode text,state text);
 GRANT USAGE ON SCHEMA reality_internal TO service_role;
@@ -14,6 +16,7 @@ CREATE FUNCTION public.reality_authorize_employee_maintenance_continuation_v1(uu
 RETURNS jsonb LANGUAGE plpgsql AS $base$
 DECLARE sh uuid:='00000000-0000-4000-8000-000000000080';
 BEGIN
+ INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES($1,sh,$2,$4,statement_timestamp());
  INSERT INTO reality_internal.governed_employee_completion_warrants_v1
  VALUES($1,sh,$2,$5,'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS','ACTIVE');
  RETURN jsonb_build_object('status','SHIFT_DURABLY_AUTHORIZED','owner_expressed_exact_shift_authority',true,'shift_id',sh);

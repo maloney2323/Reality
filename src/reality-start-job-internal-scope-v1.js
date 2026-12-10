@@ -17,8 +17,9 @@ export function internalMaintenanceStartScope({ownerId,fingerprint,items}={}){
   new Set(items.map(x=>x.maintenance_id)).size!==items.length||
   new Set(items.map(x=>x.source_ref)).size!==items.length)return null;
  const ids=items.map(x=>[x.maintenance_id,x.origin_shift_id,x.source_ref,x.independent_review_receipt_sha256].join('|')).sort();
- const payload=['EXACT_INTERNAL_MAINTENANCE_START_V1',ownerId,fingerprint,INTERNAL_MAINTENANCE_START_SCOPE.join(','),ids.join(';')].join('|');
+ const payload=['EXACT_INTERNAL_MAINTENANCE_START_V2',ownerId,fingerprint,INTERNAL_MAINTENANCE_START_SCOPE.join(','),ids.join(';')].join('|');
  return Object.freeze({scope_sha256:'sha256:'+createHash('sha256').update(payload).digest('hex'),
-  actions:INTERNAL_MAINTENANCE_START_SCOPE,
+  actions:INTERNAL_MAINTENANCE_START_SCOPE,frozen_test_window_hours:4,
+  frozen_test_window_anchor:'SCHEDULED_START_OR_AUTHORIZATION',
   private_only:true,installation_authorized:false,production_changed:false});
 }

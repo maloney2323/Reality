@@ -396,8 +396,8 @@ BEGIN
  proof:=reality_internal.read_start_job_internal_action_v1(p_owner,p_shift,p_scope->>'plan_fingerprint',
   (p_scope->>'maintenance_id')::uuid,p_scope->>'source_ref','RUN_FROZEN_TEST_IN_ISOLATION');
  IF proof IS NULL THEN RETURN NULL;END IF;
- expires:=LEAST((proof->>'planned_end_at')::timestamptz,(proof->>'authorized_at')::timestamptz+interval '4 hours');
- IF expires<=clock_timestamp() THEN RETURN NULL;END IF;
+ expires:=LEAST((proof->>'planned_end_at')::timestamptz,(proof->>'frozen_test_window_starts_at')::timestamptz+interval '4 hours');
+ IF expires IS NULL OR (proof->>'frozen_test_window_starts_at')::timestamptz>clock_timestamp() OR expires<=clock_timestamp() THEN RETURN NULL;END IF;
  RETURN jsonb_build_object('origin','OWNER_EXACT_START_JOB_SCOPE','grant_id',p_shift,
   'grant_receipt_sha256',proof->>'scope_sha256','expires_at',expires);
 EXCEPTION WHEN invalid_text_representation THEN RETURN NULL;

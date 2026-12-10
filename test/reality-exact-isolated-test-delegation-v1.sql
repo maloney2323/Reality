@@ -140,6 +140,26 @@ BEGIN
   OR (SELECT activation_authority->>'origin' FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=request) IS DISTINCT FROM 'OWNER_EXACT_START_JOB_SCOPE'
   OR (public.reality_derive_exact_isolated_maintenance_test_approval_v1(request,proposal))->>'status' IS DISTINCT FROM 'ISOLATED_TEST_PACKET_NOT_CURRENT_NO_REPLAY'
  THEN RAISE EXCEPTION 'START_JOB_APPROVAL_NOT_DERIVED_ONCE %',result;END IF;
+ -- An already recorded v1 warrant must not get an extra four hours.
+ UPDATE reality_internal.governed_employee_shifts_v1 SET authorized_at=now()-interval '5 hours' WHERE shift_id=sh;
+ IF reality_internal.current_start_job_isolated_test_grant_v1(own,sh,scope) IS NOT NULL
+ THEN RAISE EXCEPTION 'LEGACY_START_JOB_TEST_WINDOW_EXTENDED';END IF;
+ -- Represent a separately confirmed v2 start scheduled five hours after
+ -- consent. Its four-hour window starts at the pinned scheduled instant,
+ -- remains capped by shift end, and a moved schedule fails closed.
+ digest:='sha256:'||encode(sha256(convert_to(concat_ws('|','EXACT_INTERNAL_MAINTENANCE_START_V2',own,fp,
+  array_to_string(actions,','),m,original_shift,src,review),'UTF8')),'hex');
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 w SET source_scope=jsonb_set(w.source_scope,
+  '{0,internal_start_scope_v1}',w.source_scope->0->'internal_start_scope_v1'||jsonb_build_object(
+   'scope_sha256',digest,'frozen_test_window_anchor','SCHEDULED_START_OR_AUTHORIZATION',
+   'frozen_test_window_starts_at',now()-interval '1 minute')) WHERE w.shift_id=sh;
+ result:=reality_internal.current_start_job_isolated_test_grant_v1(own,sh,scope);
+ IF result IS NULL OR (result->>'expires_at')::timestamptz IS DISTINCT FROM now()+interval '3 hours'
+ THEN RAISE EXCEPTION 'SCHEDULED_START_JOB_WINDOW_OR_SHIFT_CAP_WRONG %',result;END IF;
+ UPDATE reality_internal.governed_employee_shifts_v1 SET planned_start_at=now()-interval '2 minutes' WHERE shift_id=sh;
+ IF reality_internal.current_start_job_isolated_test_grant_v1(own,sh,scope) IS NOT NULL
+ THEN RAISE EXCEPTION 'CHANGED_SCHEDULE_REUSED_START_JOB_WINDOW';END IF;
+ UPDATE reality_internal.governed_employee_shifts_v1 SET planned_start_at=now()-interval '1 minute' WHERE shift_id=sh;
  UPDATE reality_internal.governed_employee_completion_warrants_v1 x SET source_scope=
   jsonb_set(x.source_scope,'{0,internal_start_scope_v1,actions}',jsonb_build_array('RUN_FROZEN_TEST_IN_ISOLATION'))
  WHERE x.shift_id=sh;
@@ -148,4 +168,5 @@ BEGIN
 END $start_derive$;
 RESET ROLE;
 SELECT 'EXACT_FROZEN_TEST_ONE_USE_APPROVAL_DERIVED_FROM_EXPLICIT_START_JOB_CONSENT';
+SELECT 'SCHEDULED_START_JOB_TEST_WINDOW_PRESERVES_OLD_CONSENT_AND_SHIFT_CAP';
 ROLLBACK;
