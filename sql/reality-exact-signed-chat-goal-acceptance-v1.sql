@@ -217,8 +217,8 @@ BEGIN
  FOR UPDATE OF e,a,l;
  IF NOT FOUND THEN RETURN NULL;END IF;
  b:=reality_internal.read_signed_chat_work_event_binding_v1(p_event,p_run,p_lease,p_sha,action);
- IF b IS NULL OR b->'approved_scope'->>'message_sha256' IS DISTINCT FROM b->>'source_receipt_sha256'
-  OR coalesce(b->>'source_receipt_sha256','') !~ '^[a-f0-9]{64}$'
+ IF b IS NULL OR coalesce(b->'approved_scope'->>'message_sha256','') !~ '^[a-f0-9]{64}$'
+  OR b->>'source_receipt_sha256' IS DISTINCT FROM 'sha256:'||(b->'approved_scope'->>'message_sha256')
  THEN RETURN NULL;END IF;
  SELECT i.* INTO STRICT h FROM reality_internal.chat_work_handoffs_v1 i
  JOIN public.reality_chat_messages m ON m.id=i.message_id AND m.role='user'
@@ -229,9 +229,9 @@ BEGIN
  AND i.claim_id::text=b->'approved_scope'->>'saved_chat_claim_id'
  AND i.plan_fingerprint=b->'approved_scope'->>'plan_fingerprint'
  AND (i.development IS NULL OR i.development @> pg_catalog.jsonb_build_object('original_work_id',b->>'original_work_id',
-  'source_sha256',b->>'source_receipt_sha256','original_job_completed',false,
+  'source_sha256',b->'approved_scope'->>'message_sha256','original_job_completed',false,
   'installation_authorized',false,'production_changed',false))
- AND i.message_sha256=b->>'source_receipt_sha256'
+ AND i.message_sha256=b->'approved_scope'->>'message_sha256'
  AND i.message_sha256=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(m.content,'UTF8')),'hex')
  AND i.status='CLAIMED' AND i.finalized_at IS NULL AND i.investigation IS NULL
  FOR UPDATE OF i;
@@ -280,8 +280,8 @@ BEGIN
  FOR UPDATE OF e,a,l;
  IF NOT FOUND THEN RETURN NULL;END IF;
  b:=reality_internal.read_signed_chat_work_event_binding_v1(p_event,p_run,p_lease,p_sha,action);
- IF b IS NULL OR coalesce(b->>'source_receipt_sha256','')!~'^[a-f0-9]{64}$'
- OR b->'approved_scope'->>'message_sha256' IS DISTINCT FROM b->>'source_receipt_sha256'
+ IF b IS NULL OR coalesce(b->'approved_scope'->>'message_sha256','')!~'^[a-f0-9]{64}$'
+ OR b->>'source_receipt_sha256' IS DISTINCT FROM 'sha256:'||(b->'approved_scope'->>'message_sha256')
  THEN RETURN NULL;END IF;
  SELECT i.message_id,i.owner_id,i.conversation_id,i.request_id,i.message_sha256,i.development INTO STRICT h
  FROM reality_internal.chat_work_handoffs_v1 i
@@ -292,7 +292,7 @@ BEGIN
   AND i.conversation_id::text=b->'approved_scope'->>'saved_chat_conversation_id'
   AND i.request_id::text=b->'approved_scope'->>'saved_chat_request_id'
   AND i.plan_fingerprint=b->'approved_scope'->>'plan_fingerprint'
-  AND i.message_sha256=b->>'source_receipt_sha256'
+  AND i.message_sha256=b->'approved_scope'->>'message_sha256'
   AND i.message_sha256=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(m.content,'UTF8')),'hex')
   AND i.development @> pg_catalog.jsonb_build_object('original_work_id',b->>'original_work_id',
    'source_ref',b->>'source_ref','source_sha256',i.message_sha256,'release_sha',p_sha,
@@ -393,7 +393,7 @@ BEGIN
    JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=e.governed_wake_worker_run_id AND r.status='COMPLETED'
    WHERE e.event_id=expected_draft::uuid AND e.event_id<>p_event AND e.owner_id::text=b->>'owner_id'
    AND e.shift_id::text=b->>'shift_id' AND e.original_work_id=b->>'original_work_id' AND e.source_ref=b->>'source_ref'
-   AND e.source_receipt_sha256=b->>'message_sha256'
+   AND e.source_receipt_sha256='sha256:'||(b->>'message_sha256')
    AND e.signal_next_action='GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT'
    AND e.state='SHADOW_OBSERVED' AND e.observed_at IS NOT NULL AND r.finished_at>=e.observed_at)
  THEN RETURN denied;END IF;
@@ -544,7 +544,7 @@ BEGIN
    WHERE e.event_id=published::uuid AND e.event_id<>p_event AND r.run_id<>p_run
    AND e.owner_id::text=b->>'owner_id' AND e.shift_id::text=b->>'shift_id'
    AND e.original_work_id=b->>'original_work_id' AND e.source_ref=b->>'source_ref'
-   AND e.source_receipt_sha256=b->>'message_sha256'
+   AND e.source_receipt_sha256='sha256:'||(b->>'message_sha256')
    AND e.signal_next_action='PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE'
    AND e.state='SHADOW_OBSERVED' AND e.observed_at IS NOT NULL AND r.finished_at>=e.observed_at)
  THEN RETURN denied;END IF;

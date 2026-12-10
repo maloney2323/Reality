@@ -252,6 +252,12 @@ SELECT 'EXACT_CHAT_REJECTION_REENTERED_ON_CHANGED_SIGNED_RELEASE_ONLY';
 ALTER TABLE reality_internal.chat_work_handoffs_v1 ADD COLUMN shift_id uuid, ADD COLUMN claim_id uuid,
  ADD COLUMN plan_fingerprint text, ADD COLUMN status text, ADD COLUMN finalized_at timestamptz,
  ADD COLUMN investigation jsonb, ADD COLUMN claim_expires_at timestamptz;
+-- Mirror the benchmark event receipt format; earlier historical fixtures
+-- are not rewritten by this assertion.
+ALTER TABLE reality_internal.final_loop_resume_events_v1
+ ADD CONSTRAINT fixture_canonical_source_receipt CHECK(source_receipt_sha256~'^sha256:[a-f0-9]{64}$') NOT VALID,
+ ADD COLUMN governed_wake_requested_at timestamptz,
+ ALTER COLUMN event_id SET DEFAULT gen_random_uuid(), ALTER COLUMN state SET DEFAULT 'SHADOW_PENDING';
 GRANT UPDATE ON reality_internal.chat_work_handoffs_v1 TO service_role;
 SET ROLE service_role;
 DO $reconciled$
@@ -284,8 +290,8 @@ BEGIN
  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(own,sid,run,sha,lease,release,'NORMAL_SIGNED_SHIFT',ARRAY[action],'fixture-ref');
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '1 hour');
  INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(ev,own,sid,original,src,head,2,release,run,1,gen_random_uuid(),
-  action,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING',body,prior,
-  'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||head||'|2|'||prior||'|'||body,'UTF8')),'hex'),NULL);
+  action,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING','sha256:'||body,prior,
+  'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||head||'|2|'||prior||'|sha256:'||body,'UTF8')),'hex'),NULL);
  fixture_dev:=jsonb_build_object('original_work_id',original,'source_sha256',body,'original_job_completed',false,
   'installation_authorized',false,'production_changed',false);
  INSERT INTO public.reality_chat_messages VALUES(msg,'user',own,conv,req,original_text),(peer,'user',own,conv,peer_req,original_text);
@@ -320,7 +326,8 @@ SELECT 'EXACT_EXPIRED_SAVED_CHAT_WORK_RECONCILED_WITHOUT_REPLAY';
 -- The production legacy builder owns creation of the ordinary draft
 -- lease. This fixture exposes that leaf contract so the native job can
 -- exercise the added signed scope, no-duplicate lease and receipt fence.
-ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN expires_at timestamptz DEFAULT now()+interval '1 hour';
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN expires_at timestamptz DEFAULT now()+interval '1 hour',
+ ADD COLUMN approval_receipt_sha256 text DEFAULT 'sha256:'||repeat('5',64);
 ALTER TABLE reality_internal.chat_work_handoffs_v1 ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
 CREATE FUNCTION public.reality_claim_chat_new_development_signed_v3(text,uuid,uuid,uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $ordinary_fixture$
@@ -388,8 +395,8 @@ BEGIN
  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(own,sid,run,sha,lease,rel,'NORMAL_SIGNED_SHIFT',ARRAY[act],'fixture-ref');
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '40 minutes');
  INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(ev,own,sid,original,src,h,2,rel,run,1,gen_random_uuid(),
-  act,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING',digest,prior,
-  'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||h||'|2|'||prior||'|'||digest,'UTF8')),'hex'),NULL);
+  act,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING','sha256:'||digest,prior,
+  'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||h||'|2|'||prior||'|sha256:'||digest,'UTF8')),'hex'),NULL);
  dv:=jsonb_build_object('phase','QUEUED','original_work_id',original,'source_ref',src,'source_sha256',digest,'release_sha',sha,
   'original_job_completed',false,'installation_authorized',false,'production_changed',false);
  INSERT INTO public.reality_chat_messages VALUES(msg,'user',own,conv,req,body),(peer,'user',own,conv,req2,body);
@@ -429,8 +436,8 @@ BEGIN
  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(own,sid,pub_run,sha,pub_lease,pub_release,'NORMAL_SIGNED_SHIFT',ARRAY[pub_cap],'fixture-ref');
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(pub_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '30 minutes');
  INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(pub_ev,own,sid,original,src,h,2,pub_release,pub_run,1,gen_random_uuid(),
-  pub_cap,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING',digest,prior,
-  'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||h||'|2|'||prior||'|'||digest,'UTF8')),'hex'),NULL);
+  pub_cap,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING','sha256:'||digest,prior,
+  'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||h||'|2|'||prior||'|sha256:'||digest,'UTF8')),'hex'),NULL);
  IF public.reality_fence_exact_saved_chat_publish_candidate_v1(ev,run,lease,sha,candidate)->>'status'
   IS DISTINCT FROM 'NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE'
  OR public.reality_fence_exact_saved_chat_publish_candidate_v1(pub_ev,pub_run,lease,sha,candidate)->>'status'
@@ -463,11 +470,24 @@ BEGIN
   now()-interval '1 minute',now(),'ordinary-fixture','ci-fixture-alias',now()+interval '50 minutes');
  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(own,sid,ci_run,sha,ci_lease,ci_release,'NORMAL_SIGNED_SHIFT',ARRAY[ci_cap],'fixture-ref');
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(ci_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '30 minutes');
- INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(ci_ev,own,sid,original,src,h,2,ci_release,ci_run,1,gen_random_uuid(),
-  ci_cap,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING',digest,prior,
-  'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||h||'|2|'||prior||'|'||digest,'UTF8')),'hex'),NULL);
  UPDATE reality_internal.chat_work_handoffs_v1 SET development=development||
   jsonb_build_object('independent_ci_verified',false) WHERE message_id=msg;
+ IF reality_internal.stage_exact_saved_chat_ci_wake_v1(ci_release) IS NOT NULL
+ THEN RAISE EXCEPTION 'CANDIDATE_CI_WOKE_BEFORE_PUBLISHER_LEASE_CLOSED'; END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=pub_lease;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_at=NULL WHERE claim_id=ci_release;
+ IF reality_internal.stage_exact_saved_chat_ci_wake_v1(ci_release) IS NOT NULL
+ THEN RAISE EXCEPTION 'CANDIDATE_CI_WOKE_BEFORE_ALIAS_OBSERVED'; END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_at=clock_timestamp() WHERE claim_id=ci_release;
+ ci_ev:=reality_internal.stage_exact_saved_chat_ci_wake_v1(ci_release);
+ IF ci_ev IS NULL OR reality_internal.stage_exact_saved_chat_ci_wake_v1(ci_release) IS NOT NULL
+  OR (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 e WHERE e.event_id=ci_ev AND e.owner_id=own
+   AND e.shift_id=sid AND e.signal_next_action=ci_cap AND e.source_receipt_sha256='sha256:'||digest
+   AND e.governed_wake_requested_at IS NOT NULL AND e.governed_wake_request_id IS NULL)<>1
+ THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_CI_WAKE_NOT_STAGED_ONCE'; END IF;
+ -- The existing transport owns nonce and request; this test has no network.
+ UPDATE reality_internal.final_loop_resume_events_v1
+ SET governed_wake_request_id=1,governed_wake_nonce=gen_random_uuid(),governed_wake_worker_run_id=ci_run WHERE event_id=ci_ev;
  IF public.reality_record_exact_saved_chat_candidate_ci_v1(ci_ev,pub_run,pub_lease,sha,staged_commit,12222)->>'status'
   IS DISTINCT FROM 'NO_EXACT_SAVED_CHAT_CANDIDATE_CI_SCOPE'
  OR public.reality_record_exact_saved_chat_candidate_ci_v1(ci_ev,ci_run,ci_lease,sha,repeat('f',40),12222)->>'status'
@@ -485,4 +505,5 @@ RESET ROLE;
 SELECT 'EXACT_ORDINARY_SAVED_CHAT_DRAFT_LEASE_AND_RETURN_NO_REPLAY';
 SELECT 'EXACT_SAVED_CHAT_PUBLICATION_FENCE_AND_STAGE_RETURN_NO_REPLAY';
 SELECT 'EXACT_SAVED_CHAT_INDEPENDENT_CANDIDATE_CI_RETURN_NO_REPLAY';
+SELECT 'EXACT_SAVED_CHAT_CI_WAKE_STAGED_ONCE_AFTER_SIGNED_PUBLICATION';
 ROLLBACK;

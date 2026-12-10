@@ -40,6 +40,8 @@ on:
       - 'test/reality-pinned-builder-triage-review-evidence-v1.sql'
       - 'sql/reality-exact-maintenance-install-target-review-wake-v1.sql'
       - 'sql/reality-exact-maintenance-install-target-wake-connection-v1.sql'
+      - 'sql/reality-exact-saved-chat-ci-wake-v1.sql'
+      - 'sql/reality-exact-saved-chat-ci-wake-connection-v1.sql'
       - 'test/reality-exact-maintenance-install-target-review-wake-v1.sql'
       - 'test/reality-exact-original-maintenance-case-ci-scope-v1.sql'
       - 'test/reality-frozen-regressions/reality-final-loop-*.test.js'
@@ -152,6 +154,8 @@ on:
       - 'test/reality-pinned-builder-triage-review-evidence-v1.sql'
       - 'sql/reality-exact-maintenance-install-target-review-wake-v1.sql'
       - 'sql/reality-exact-maintenance-install-target-wake-connection-v1.sql'
+      - 'sql/reality-exact-saved-chat-ci-wake-v1.sql'
+      - 'sql/reality-exact-saved-chat-ci-wake-connection-v1.sql'
       - 'test/reality-exact-maintenance-install-target-review-wake-v1.sql'
       - 'test/reality-exact-original-maintenance-case-ci-scope-v1.sql'
       - 'test/reality-frozen-regressions/reality-final-loop-*.test.js'
@@ -427,7 +431,7 @@ jobs:
           # Exercise the scoped routines in a disposable catalog fixture. The
           # release install must separately match the audited baseline hash.
           sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_goal_acceptance_scoped_v1/,$p' sql/reality-exact-signed-chat-goal-acceptance-v1.sql > "$RUNNER_TEMP/exact-chat-goal-body.sql"
-          PGDATABASE=reality_exact_signed_chat_goal psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-chat-goal-schema-v1.sql -f "$RUNNER_TEMP/exact-chat-goal-body.sql" -f test/reality-exact-signed-chat-goal-v1.sql
+          PGDATABASE=reality_exact_signed_chat_goal psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-chat-goal-schema-v1.sql -f "$RUNNER_TEMP/exact-chat-goal-body.sql" -f sql/reality-exact-saved-chat-ci-wake-v1.sql -f test/reality-exact-signed-chat-goal-v1.sql
           createdb reality_exact_terminal_technical_return
           PGDATABASE=reality_exact_terminal_technical_return psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-terminal-technical-ci-return-v1.sql
           createdb reality_exact_signed_original_lineage
@@ -524,7 +528,9 @@ jobs:
             -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql \
             -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql \
             -f sql/reality-exact-maintenance-install-target-wake-connection-v1.sql \
-            -f sql/reality-exact-maintenance-install-target-wake-connection-v1.sql
+            -f sql/reality-exact-maintenance-install-target-wake-connection-v1.sql \
+            -f sql/reality-exact-saved-chat-ci-wake-connection-v1.sql \
+            -f sql/reality-exact-saved-chat-ci-wake-connection-v1.sql
           echo EXACT_SIGNED_RECOVERY_WAKE_CONNECTION_COMPOSED_WITH_CANONICAL_QUALIFIER
           createdb reality_exact_maintenance_target_review_wake
           PGDATABASE=reality_exact_maintenance_target_review_wake psql -X -v ON_ERROR_STOP=1 \
