@@ -350,7 +350,7 @@ test('exact dispatch spends the claim before a fixed detached command, pins once
  const uuid=n=>'00000000-0000-4000-8000-00000000000'+n;
  const action='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
  const hash='sha256:'+'a'.repeat(64),sessionId='sbx_dispatch_fixture';
- const db={project:'fixture',strictSecrets:true};
+ const db={project:'fixture',strictSecrets:true,url:'https://db.fixture.invalid',secretKey:'fixture-not-a-credential'};
  const caseScope={maintenance_id:uuid(1),preparation_receipt_sha256:hash,source_head_sha:commit,
   source_proof_sha256:hash,frozen_test_source_sha256:hash,target_source_path:'src/fixture.js',target_source_blob_sha:commit};
  const scope={owner_id:uuid(2),shift_id:uuid(3),original_work_id:'work:'+'a'.repeat(32),source_ref:'issue:fixture',
@@ -389,30 +389,38 @@ test('exact dispatch spends the claim before a fixed detached command, pins once
      return {cmdId};
     }})};
   },
-  call:async(_db,rpc,args)=>{
+  // Exercise the production PostgREST client and the exact RPC allowlist;
+  // only remote responses and the sandbox SDK are simulated.
+  fetchImpl:async(url,request)=>{
+   assert.equal(request.method,'POST');assert.equal(request.redirect,'error');
+   assert.equal(request.headers.authorization,'Bearer '+db.secretKey);
+   assert.ok(url.startsWith(db.url+'/rest/v1/rpc/'));
+   const rpc=url.slice((db.url+'/rest/v1/rpc/').length),args=JSON.parse(request.body);
+   const respond=result=>new Response(JSON.stringify(result),{status:200});
+
    if(rpc.startsWith('reality_resolve')){
     trace.push('admission');assert.equal(args.p_event_id,direction.event_id);
-    return spent?null:admitted;
+    return respond(spent?null:admitted);
    }
    if(rpc.startsWith('reality_claim')){
     trace.push('claim');assert.equal(args.p_runner_session_id,sessionId);assert.equal(args.p_lease_id,leaseId);
     spent=true;
-    return {...admitted,status:'EXACT_PREPARED_FROZEN_CI_DISPATCH_AUTHORITY_CLAIMED_ONCE',
+    return respond({...admitted,status:'EXACT_PREPARED_FROZEN_CI_DISPATCH_AUTHORITY_CLAIMED_ONCE',
      dispatch_claim_id:dispatchClaimId,dispatch_worker_run_id:workerRunId,
-     ci_provider_dispatch_authorized:true,dispatch_attempted:false,execution_authorized:false};
+     ci_provider_dispatch_authorized:true,dispatch_attempted:false,execution_authorized:false});
    }
    assert.equal(rpc,'reality_pin_exact_prepared_ci_provider_run_v1');
    trace.push('pin');assert.equal(args.p_command_id,cmdId);assert.equal(args.p_claim_id,dispatchClaimId);
-   return {...scope,...caseScope,status:'EXACT_PREPARED_CI_PROVIDER_RUN_PINNED_AWAITING_INDEPENDENT_VERIFICATION',
+   return respond({...scope,...caseScope,status:'EXACT_PREPARED_CI_PROVIDER_RUN_PINNED_AWAITING_INDEPENDENT_VERIFICATION',
     approval_request_id:uuid(6),dispatch_claim_id:dispatchClaimId,runner_session_id:sessionId,
-    provider_command_id:cmdId,independent_ci_verified:false,installation_authorized:false,replay_authorized:false};
+    provider_command_id:cmdId,independent_ci_verified:false,installation_authorized:false,replay_authorized:false});
   }});
  assert.equal((await invoke()).provider_command_pinned,true);
  assert.deepEqual(trace,['admission','verify','claim','run','pin']);
- assert.equal((await invoke()).provider_command_pinned,undefined);
+ assert.equal((await invoke()).status,'EXACT_PREPARED_CI_APPROVAL_MISSING_OR_ALREADY_CLAIMED');
  assert.deepEqual(trace,['admission','verify','claim','run','pin','admission']);
  spent=false;loseResponse=true;trace.length=0;
  assert.equal((await invoke()).status,'EXACT_PREPARED_CI_OUTCOME_UNCERTAIN_NO_REPLAY');
- assert.equal((await invoke()).provider_command_pinned,undefined);
+ assert.equal((await invoke()).status,'EXACT_PREPARED_CI_APPROVAL_MISSING_OR_ALREADY_CLAIMED');
  assert.deepEqual(trace,['admission','verify','claim','run','admission']);
 });

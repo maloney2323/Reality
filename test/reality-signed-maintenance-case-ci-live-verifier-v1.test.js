@@ -438,3 +438,24 @@ test('Universe only records process evidence from the separately signed outcome 
  assert.equal(saved.new_attempt_authorized,false);assert.equal(saved.test_verdict_verified,false);
  assert.equal(saved.continuity_return_verified,false);assert.equal(writes,1);
 });
+
+test('signed CI verdict readback uses only the exact RPC names through the production boundary',async()=>{
+ const {shiftRpc}=await import('../src/reality-governed-shift-boundary-v1.js');
+ const expected=['reality_read_exact_prepared_ci_provider_run_v1','reality_record_exact_prepared_ci_exit_observation_v1'];
+ const seen=[];
+ const fetchImpl=async(url,req)=>{
+  assert.equal(req.method,'POST');assert.equal(req.redirect,'error');
+  const rpc=url.split('/').at(-1);seen.push(rpc);
+  return new Response(JSON.stringify({observed:rpc}),{status:200});
+ };
+ for(const rpc of expected){
+  const r=await shiftRpc(db,rpc,{p_request_id:incident},{fetchImpl});
+  assert.equal(r.observed,rpc);
+ }
+ await assert.rejects(shiftRpc(db,'reality_read_exact_prepared_ci_provider_run_v2',{}, {fetchImpl}),
+  /SHIFT_RPC_NOT_ALLOWLISTED/);
+ assert.deepEqual(seen,expected);
+ assert.equal(await shiftRpc(db,expected[0],{}, {fetchImpl:async()=>new Response('null',{status:200})}),null);
+ await assert.rejects(shiftRpc(db,expected[0],{}, {fetchImpl:async()=>new Response('null',{status:403})}),
+  /UNAVAILABLE/);
+});
