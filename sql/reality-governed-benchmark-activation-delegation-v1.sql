@@ -129,6 +129,8 @@ CREATE OR REPLACE FUNCTION reality_internal.benchmark_derived_authority_current_
 RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
 DECLARE g jsonb;
 BEGIN
+ -- Even an explicit owner test approval is not a release activation grant.
+ IF p_scope->>'capability_key'='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' THEN RETURN false; END IF;
  IF p_authority IS NULL THEN RETURN true;END IF;
  g:=reality_internal.benchmark_activation_grant_current_v1(p_owner,p_shift,p_scope);
  RETURN coalesce(g IS NOT NULL AND p_authority->>'origin'='OWNER_STANDING_BENCHMARK_DELEGATION'
@@ -201,6 +203,7 @@ BEGIN
  WHERE a.owner_id=p_owner_id AND a.shift_id=p_shift_id
    AND a.release_sha=p_release_sha AND a.release_ref=p_release_ref
    AND a.capability_key=p_capability_key
+   AND p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
    AND a.scheduled_alias=p_scheduled_alias
    AND a.previous_release_sha=p_previous_release_sha
    AND a.previous_release_ref=p_previous_release_ref
@@ -248,6 +251,7 @@ BEGIN
  WHERE owner_id=p_owner_id AND shift_id=p_shift_id
    AND release_sha=p_release_sha AND scheduled_alias=p_scheduled_alias
    AND capability_key=p_capability_key
+   AND p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
    AND ((state='APPROVED_ONCE' AND expires_at>pg_catalog.clock_timestamp()
     AND reality_internal.canonical_worker_release_scope_current_v1(owner_id,shift_id,scheduled_alias,runtime_scope)
     AND reality_internal.benchmark_derived_authority_current_v1(owner_id,shift_id,runtime_scope,activation_authority))
