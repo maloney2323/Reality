@@ -353,6 +353,52 @@ BEGIN
  IF public.reality_record_exact_prepared_ci_exit_observation_v1(approval_request,(proof->>'dispatch_claim_id')::uuid,
   'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,verify_lease,0) IS NOT NULL
  THEN RAISE EXCEPTION 'RECORDED_EXIT_OBSERVATION_COULD_BE_REWRITTEN'; END IF;
+ -- Seed an independently reviewed assertion only in this fixture. The
+ -- production signed reviewer must publish its own exact receipt.
+ <<assertion_receipt_case>>
+ DECLARE stored_exit jsonb; native_pin jsonb; saved_assertion jsonb;
+  expectation text:='sha256:'||repeat('a',64);
+  transcript text:='sha256:'||repeat('b',64);
+  dispatch_claim uuid:=(proof->>'dispatch_claim_id')::uuid;
+ BEGIN
+  stored_exit:=public.reality_record_exact_prepared_ci_exit_observation_v1(approval_request,dispatch_claim,
+   'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,verify_lease,1);
+  IF public.reality_record_exact_prepared_ci_assertion_evidence_v1(approval_request,dispatch_claim,
+   'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,verify_lease,stored_exit->>'receipt_sha256',
+   expectation,transcript,'REVIEWED_ASSERTION_REPRODUCED') IS NOT NULL
+  THEN RAISE EXCEPTION 'ASSERTION_EVIDENCE_ACCEPTED_WITHOUT_REVIEW';END IF;
+  native_pin:=public.reality_read_exact_prepared_ci_provider_run_v1(s,m,work,receipt,approval_request);
+  UPDATE reality_internal.governed_worker_release_approvals_v1 r
+  SET exact_test_dispatch=r.exact_test_dispatch||jsonb_build_object('reviewed_frozen_assertion',
+   native_pin||jsonb_build_object('status','EXACT_PREPARED_CI_REVIEWED_ASSERTION_VERIFIED_READ_ONLY',
+    'read_only',true,'independently_reviewed_assertion_verified',true,'reviewed_assertion_sha256',expectation,
+    'independent_review_receipt_sha256',review,'independent_reviewer_worker_run_id',gen_random_uuid()))
+  WHERE request_id=approval_request;
+  IF NOT coalesce(public.reality_read_exact_prepared_ci_provider_run_v1(s,m,work,receipt,approval_request)
+   #>>'{reviewed_frozen_assertion,reviewed_assertion_sha256}'=expectation,false)
+  THEN RAISE EXCEPTION 'EXACT_PIN_DID_NOT_CARRY_ASSERTION_REVIEW';END IF;
+  IF public.reality_record_exact_prepared_ci_assertion_evidence_v1(approval_request,dispatch_claim,
+    'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,dispatch_lease,stored_exit->>'receipt_sha256',
+    expectation,transcript,'REVIEWED_ASSERTION_REPRODUCED') IS NOT NULL
+   OR public.reality_record_exact_prepared_ci_assertion_evidence_v1(approval_request,dispatch_claim,
+    'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,verify_lease,stored_exit->>'receipt_sha256',
+    expectation,transcript,'REVIEWED_ASSERTION_PASSED') IS NOT NULL
+  THEN RAISE EXCEPTION 'WRONG_LEASE_OR_CONTRADICTORY_ASSERTION_ACCEPTED';END IF;
+  saved_assertion:=public.reality_record_exact_prepared_ci_assertion_evidence_v1(approval_request,dispatch_claim,
+   'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,verify_lease,stored_exit->>'receipt_sha256',
+   expectation,transcript,'REVIEWED_ASSERTION_REPRODUCED');
+  IF NOT coalesce(saved_assertion @> jsonb_build_object('status','EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_RECORDED',
+   'asserted_outcome','REVIEWED_ASSERTION_REPRODUCED','original_work_id',work,
+   'test_verdict_verified',false,'next_action_authorized',false,'continuity_return_verified',false),false)
+   OR public.reality_record_exact_prepared_ci_assertion_evidence_v1(approval_request,dispatch_claim,
+    'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,verify_lease,stored_exit->>'receipt_sha256',
+    expectation,transcript,'REVIEWED_ASSERTION_REPRODUCED') IS DISTINCT FROM saved_assertion
+   OR public.reality_record_exact_prepared_ci_assertion_evidence_v1(approval_request,dispatch_claim,
+    'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,verify_lease,stored_exit->>'receipt_sha256',
+    expectation,'sha256:'||repeat('c',64),'REVIEWED_ASSERTION_REPRODUCED') IS NOT NULL
+  THEN RAISE EXCEPTION 'ASSERTION_EVIDENCE_NOT_DURABLE_OR_IMMUTABLE';END IF;
+  RAISE NOTICE 'EXACT_ASSERTION_EVIDENCE_APPENDED_WITHOUT_EXECUTION_AUTHORITY';
+ END assertion_receipt_case;
  IF nullif(current_setting('reality.prepared_fixture_commit',true),'') IS NOT NULL THEN
   PERFORM set_config('reality.prepared_fixture_claim',(proof||'{"fixture_only":true}'::jsonb)::text,true);
  END IF;

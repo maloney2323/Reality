@@ -639,8 +639,28 @@ async function returnClaimedPreparedCiProcessObservation({
    match.asserted_outcome===(outcome.provider_exit_code===1?'REVIEWED_ASSERTION_REPRODUCED':
     outcome.provider_exit_code===0?'REVIEWED_ASSERTION_PASSED':null)&&
    match.continuity_return_verified===false&&match.next_action_authorized===false;
+  let assertionReceipt;
+  if(bound&&/^sha256:[a-f0-9]{64}$/.test(match.reviewed_assertion_sha256||'')&&
+   /^sha256:[a-f0-9]{64}$/.test(match.transcript_sha256||'')){
+   try{
+    const x=await call(db,'reality_record_exact_prepared_ci_assertion_evidence_v1',{
+     p_request_id:requestId,p_claim_id:outcome.dispatch_claim_id,p_session_id:match.runner_session_id,
+     p_command_id:match.provider_command_id,p_verifier_run_id:workerRunId,p_verifier_lease_id:leaseId,
+     p_exit_receipt_sha256:saved.receipt_sha256,p_reviewed_assertion_sha256:match.reviewed_assertion_sha256,
+     p_transcript_sha256:match.transcript_sha256,p_asserted_outcome:match.asserted_outcome
+    },{fetchImpl,timeoutMs:5000});
+    if(x?.status==='EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_RECORDED'&&
+     x.approval_request_id===requestId&&x.independent_worker_run_id===workerRunId&&x.exit_receipt_sha256===saved.receipt_sha256&&
+     x.original_work_id===match.original_work_id&&x.shift_id===direction.shift_id&&
+     x.reviewed_assertion_sha256===match.reviewed_assertion_sha256&&x.transcript_sha256===match.transcript_sha256&&
+     x.provider_command_id===match.provider_command_id&&x.asserted_outcome===match.asserted_outcome&&
+     x.test_verdict_verified===false&&x.next_action_authorized===false&&x.continuity_return_verified===false&&
+     /^sha256:[a-f0-9]{64}$/.test(x.receipt_sha256||'')) assertionReceipt=x.receipt_sha256;
+   }catch{/* Do not retry a potentially committed evidence append. */}
+  }
   return freeze({...hold(saved.status),receipt_sha256:saved.receipt_sha256,test_verdict_verified:false,
-   continuity_return_verified:false,...(bound?{technical_assertion_evidence:match}:{})});
+   continuity_return_verified:false,...(bound?{technical_assertion_evidence:match,
+    technical_assertion_ledger_receipt_sha256:assertionReceipt??null}: {})});
  }catch{return hold('EXACT_PRIVATE_CI_RETURN_RECONCILIATION_NEEDED_NO_REPLAY');}
 }
 

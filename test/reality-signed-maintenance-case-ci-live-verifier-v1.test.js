@@ -464,8 +464,18 @@ test('Universe only records process evidence from the separately signed outcome 
  const match={status:'EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_MATCHED',original_work_id,shift_id:shift,
   preparation_receipt_sha256:digest,frozen_test_source_sha256:digest,provider_command_id:outcome.provider_command_id,
   runner_session_id:outcome.runner_session_id,asserted_outcome:'REVIEWED_ASSERTION_REPRODUCED',
-  continuity_return_verified:false,next_action_authorized:false};
- const result=await run({...args,read:async()=>({...outcome,frozen_test_source_sha256:digest,technical_assertion_readback:match})});
+  continuity_return_verified:false,next_action_authorized:false,transcript_sha256:digest,reviewed_assertion_sha256:digest};
+ let appends=0;
+ const result=await run({...args,read:async()=>({...outcome,frozen_test_source_sha256:digest,technical_assertion_readback:match}),
+  call:async(db,rpc,input)=>{
+   if(rpc!=='reality_record_exact_prepared_ci_assertion_evidence_v1')return args.call(db,rpc,input);
+   appends++;
+   assert.equal(input.p_exit_receipt_sha256,digest);assert.equal(input.p_verifier_lease_id,leaseId);
+   return {...match,status:'EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_RECORDED',approval_request_id:requestId,
+    independent_worker_run_id:worker,exit_receipt_sha256:digest,receipt_sha256:digest,test_verdict_verified:false};
+  }});
+ assert.equal(appends,1);
+ assert.equal(result.technical_assertion_ledger_receipt_sha256,digest);
  assert.deepEqual(result.technical_assertion_evidence,match);
  assert.equal(result.test_verdict_verified,false);
  assert.equal(result.new_attempt_authorized,false);

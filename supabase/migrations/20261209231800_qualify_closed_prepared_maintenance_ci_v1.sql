@@ -594,7 +594,10 @@ BEGIN
   'runner_proof_sha256',a.exact_test_dispatch->>'runner_proof_sha256',
   'dispatch_worker_run_id',a.exact_test_dispatch->>'worker_run_id',
   'independent_ci_verified',false,'execution_authorized',false,'installation_authorized',false,
-  'replay_authorized',false,'original_job_completed',false,'production_changed',false)
+  'replay_authorized',false,'original_job_completed',false,'production_changed',false)||
+ CASE WHEN a.exact_test_dispatch ? 'reviewed_frozen_assertion' THEN
+  pg_catalog.jsonb_build_object('reviewed_frozen_assertion',a.exact_test_dispatch->'reviewed_frozen_assertion')
+  ELSE '{}'::jsonb END
  INTO reply FROM reality_internal.governed_worker_release_approvals_v1 a
  WHERE a.request_id=p_request_id AND a.shift_id=p_shift_id AND a.claim_id IS NOT NULL
   AND a.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
@@ -787,6 +790,83 @@ END $observe$;
 REVOKE ALL ON FUNCTION public.reality_record_exact_prepared_ci_exit_observation_v1(uuid,uuid,text,text,uuid,uuid,integer)
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_record_exact_prepared_ci_exit_observation_v1(uuid,uuid,text,text,uuid,uuid,integer)
+ TO service_role;
+
+-- Append corroborating assertion evidence to the existing one-use dispatch.
+-- The reviewed assertion is selected from the durable pin, never supplied
+-- by the outcome reader. This is not an actionable Continuity verdict.
+CREATE OR REPLACE FUNCTION public.reality_record_exact_prepared_ci_assertion_evidence_v1(
+ p_request_id uuid,p_claim_id uuid,p_session_id text,p_command_id text,
+ p_verifier_run_id uuid,p_verifier_lease_id uuid,p_exit_receipt_sha256 text,
+ p_reviewed_assertion_sha256 text,p_transcript_sha256 text,p_asserted_outcome text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $assertion_evidence$
+DECLARE a record; x jsonb; d jsonb; review jsonb; stored jsonb; evidence jsonb; receipt text; exit_code integer;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_ASSERTION_SERVICE_ONLY';END IF;
+ IF coalesce(p_transcript_sha256,'') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(p_reviewed_assertion_sha256,'') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(p_exit_receipt_sha256,'') !~ '^sha256:[a-f0-9]{64}$'
+  OR p_asserted_outcome IS NULL THEN RETURN NULL;END IF;
+ SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.request_id=p_request_id AND r.claim_id=p_claim_id AND r.state='CLAIMED_ONCE'
+  AND r.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+ FOR UPDATE OF r;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ d:=a.exact_test_dispatch;
+ x:=d->'independent_process_observation';
+ review:=d->'reviewed_frozen_assertion';
+ IF NOT coalesce(x @> pg_catalog.jsonb_build_object(
+   'receipt_sha256',p_exit_receipt_sha256,'status','EXACT_PRIVATE_CI_EXIT_OBSERVATION_RECORDED',
+   'independent_worker_run_id',p_verifier_run_id,'runner_session_id',p_session_id,
+   'provider_command_id',p_command_id,'test_verdict_verified',false),false)
+  OR NOT coalesce(review @> pg_catalog.jsonb_build_object(
+   'status','EXACT_PREPARED_CI_REVIEWED_ASSERTION_VERIFIED_READ_ONLY','read_only',true,
+   'independently_reviewed_assertion_verified',true,'execution_authorized',false,'installation_authorized',false,
+   'approval_request_id',p_request_id,'owner_id',a.owner_id,'shift_id',a.shift_id,
+   'original_work_id',a.runtime_scope->'original_work_id','source_ref',a.runtime_scope->'source_ref',
+   'source_head_sha',a.runtime_scope->'source_head_sha','maintenance_id',a.runtime_scope->'maintenance_id',
+   'continuity_root_id',a.runtime_scope->'continuity_root_id',
+   'continuity_head_sha256',a.runtime_scope->'continuity_head_sha256',
+   'continuity_revision',a.runtime_scope->'continuity_revision',
+   'preparation_receipt_sha256',a.runtime_scope->'preparation_receipt_sha256',
+   'frozen_test_source_sha256',a.runtime_scope->'frozen_test_source_sha256',
+   'reviewed_assertion_sha256',p_reviewed_assertion_sha256),false)
+  OR coalesce(review->>'independent_review_receipt_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(review->>'independent_reviewer_worker_run_id','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  OR review->>'independent_reviewer_worker_run_id'=d->>'worker_run_id'
+  OR coalesce(x->>'provider_exit_code','') NOT IN ('0','1') THEN RETURN NULL;END IF;
+ exit_code:=(x->>'provider_exit_code')::integer;
+ IF p_asserted_outcome IS DISTINCT FROM (CASE WHEN exit_code=1 THEN 'REVIEWED_ASSERTION_REPRODUCED'
+  ELSE 'REVIEWED_ASSERTION_PASSED' END) THEN RETURN NULL;END IF;
+ -- Reuse the exact independently signed wake, live lease and receipt gate.
+ -- An exit observation was required above, so this is readback only.
+ x:=public.reality_record_exact_prepared_ci_exit_observation_v1(
+  p_request_id,p_claim_id,p_session_id,p_command_id,p_verifier_run_id,p_verifier_lease_id,exit_code);
+ IF x IS NULL OR x->>'receipt_sha256' IS DISTINCT FROM p_exit_receipt_sha256 THEN RETURN NULL;END IF;
+ evidence:=pg_catalog.jsonb_build_object('evidence_kind','EXACT_PRIVATE_CI_REVIEWED_ASSERTION_MATCH_ONLY',
+  'exit_receipt_sha256',p_exit_receipt_sha256,'approval_request_id',p_request_id,
+  'dispatch_claim_id',p_claim_id,'runner_session_id',p_session_id,'provider_command_id',p_command_id,
+  'independent_worker_run_id',p_verifier_run_id,'owner_id',a.owner_id,'shift_id',a.shift_id,
+  'original_work_id',x->'original_work_id','continuity_head_sha256',x->'continuity_head_sha256',
+  'preparation_receipt_sha256',x->'preparation_receipt_sha256','frozen_test_source_sha256',x->'frozen_test_source_sha256',
+  'independent_review_receipt_sha256',review->'independent_review_receipt_sha256',
+  'reviewed_assertion_sha256',p_reviewed_assertion_sha256,'transcript_sha256',p_transcript_sha256,
+  'asserted_outcome',p_asserted_outcome,'test_verdict_verified',false,'continuity_return_verified',false,
+  'next_action_authorized',false,'execution_authorized',false,'installation_authorized',false,
+  'replay_authorized',false,'original_job_completed',false,'production_changed',false);
+ receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(evidence::text,'UTF8')),'hex');
+ stored:=d->'independent_assertion_evidence';
+ IF stored IS NOT NULL THEN RETURN CASE WHEN stored->>'receipt_sha256'=receipt THEN stored ELSE NULL END;END IF;
+ evidence:=evidence||pg_catalog.jsonb_build_object('status','EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_RECORDED',
+  'receipt_sha256',receipt);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 r
+ SET exact_test_dispatch=d||pg_catalog.jsonb_build_object('independent_assertion_evidence',evidence)
+ WHERE r.request_id=p_request_id AND r.claim_id=p_claim_id;
+ RETURN evidence;
+END $assertion_evidence$;
+REVOKE ALL ON FUNCTION public.reality_record_exact_prepared_ci_assertion_evidence_v1(uuid,uuid,text,text,uuid,uuid,text,text,text,text)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_exact_prepared_ci_assertion_evidence_v1(uuid,uuid,text,text,uuid,uuid,text,text,text,text)
  TO service_role;
 
 -- Private staging is not an approval, run, or publication. The caller must
