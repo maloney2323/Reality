@@ -2,9 +2,25 @@
 DO $wiring$
 DECLARE n text:=pg_catalog.pg_get_functiondef('reality_internal.notify_final_loop_governed_trigger_v1(uuid)'::regprocedure);
  c text:=pg_catalog.pg_get_functiondef('public.reality_claim_canonical_governed_wake_v1(uuid,uuid,text,uuid,uuid,text,text,uuid,uuid)'::regprocedure);
+ n_body text;
+ c_body text;
 BEGIN
- IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n,'UTF8')),'hex')<>'a9a555e02d39c0064b5398f716410b73c0c3560208b4f85010f41cf053d6a6d9'
-  OR pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c,'UTF8')),'hex')<>'d86e3945a3fa2d2b60e6688ff011fe862c519b87ec3cf9c10e26c736e912447b'
+ -- Compare native function bodies rather than PostgreSQL's pretty-printed
+ -- signatures. Only this qualified base or the exact already-wired pair is valid.
+ SELECT prosrc INTO STRICT n_body FROM pg_catalog.pg_proc
+ WHERE oid='reality_internal.notify_final_loop_governed_trigger_v1(uuid)'::regprocedure
+  AND prosecdef AND prorettype='pg_catalog.int8'::regtype
+  AND EXISTS(SELECT 1 FROM pg_catalog.pg_options_to_table(proconfig) cfg
+   WHERE cfg.option_name='search_path' AND cfg.option_value IN ('','""'));
+ SELECT prosrc INTO STRICT c_body FROM pg_catalog.pg_proc
+ WHERE oid='public.reality_claim_canonical_governed_wake_v1(uuid,uuid,text,uuid,uuid,text,text,uuid,uuid)'::regprocedure
+  AND NOT prosecdef AND prorettype='pg_catalog.jsonb'::regtype
+  AND EXISTS(SELECT 1 FROM pg_catalog.pg_options_to_table(proconfig) cfg
+   WHERE cfg.option_name='search_path' AND cfg.option_value IN ('','""'));
+ IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')='b8f5172e825012387e42e45269043eff485e6d74e8a2ea8ac74640a9593dea86'
+  AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')='2ac332c4bd9620d3810b5266844ab73c259470d71de568b78f9888736bcfa91c' THEN RETURN;END IF;
+ IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')<>'abf877aca33aaa737d3787e30bbdad246e1f7945d08eb8df4b354b697943a45e'
+  OR pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')<>'fd6edabb153da5a4cced8f17add9656703251ab44c80f100928632cacf7898fc'
  THEN RAISE EXCEPTION 'EXACT_RECOVERY_WAKE_BASELINE_CHANGED';END IF;
  n:=pg_catalog.replace(n,'DECLARE w record;', 'DECLARE recovery_release record; w record;');
  n:=pg_catalog.replace(n,$patch_text$ SELECT a.* INTO diagnostic FROM reality_internal.governed_worker_release_approvals_v1 a$patch_text$,$patch_text$ -- Reuse this notifier, nonce, alias, and network fence for exact recovery.
@@ -140,4 +156,9 @@ BEGIN
   ELSIF claimed_event.ledger_return_condition_sha256 IS NOT NULL THEN$patch_text$);
  EXECUTE n;
  EXECUTE c;
+ SELECT prosrc INTO STRICT n_body FROM pg_catalog.pg_proc WHERE oid='reality_internal.notify_final_loop_governed_trigger_v1(uuid)'::regprocedure;
+ SELECT prosrc INTO STRICT c_body FROM pg_catalog.pg_proc WHERE oid='public.reality_claim_canonical_governed_wake_v1(uuid,uuid,text,uuid,uuid,text,text,uuid,uuid)'::regprocedure;
+ IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')<>'b8f5172e825012387e42e45269043eff485e6d74e8a2ea8ac74640a9593dea86'
+  OR pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')<>'2ac332c4bd9620d3810b5266844ab73c259470d71de568b78f9888736bcfa91c'
+ THEN RAISE EXCEPTION 'EXACT_RECOVERY_WAKE_WIRING_INCOMPLETE';END IF;
 END $wiring$;

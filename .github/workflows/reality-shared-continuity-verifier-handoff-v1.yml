@@ -486,6 +486,16 @@ jobs:
           } >/tmp/reality-consolidated-qualifier-wake.sql
           PGDATABASE=reality_exact_prepared_maintenance_ci_evidence psql -X -v ON_ERROR_STOP=1 \
             -f /tmp/reality-consolidated-qualifier-wake.sql -f sql/reality-final-loop-exact-ci-proof-return-wake-v1.sql
+          {
+            printf 'CREATE TABLE reality_internal.final_loop_resume_events_v1 (event_id uuid);\n'
+            awk '/^CREATE OR REPLACE FUNCTION (public.reality_claim_canonical_governed_wake_v1|reality_internal.notify_final_loop_governed_trigger_v1)\(/{active=1} active{print} active && /^END \$function\$;/{active=0}' \
+              sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql
+          } >/tmp/reality-consolidated-recovery-connection.sql
+          PGDATABASE=reality_exact_prepared_maintenance_ci_evidence psql -X -v ON_ERROR_STOP=1 \
+            -f /tmp/reality-consolidated-recovery-connection.sql \
+            -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql \
+            -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql
+          echo EXACT_SIGNED_RECOVERY_WAKE_CONNECTION_COMPOSED_WITH_CANONICAL_QUALIFIER
           mkdir -p /tmp/reality-saved-builder-triage-acceptance
           release_sha="$(git rev-parse HEAD)"
           test "$release_sha" = "$EXPECTED_TRIAGE_HEAD"
