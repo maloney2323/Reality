@@ -220,63 +220,14 @@ export default async function handler(req,res){
     }],
     ['REQUALIFY_EXISTING_CONTINUITY_SOURCE',async()=>{
      workerStage='EXACT_QUALIFIER_DIAGNOSTIC_INVESTIGATION';
-     const investigation=await investigateOneSignedShiftContinuityIncident({
-      db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
-      diagnosticEvent:claimedEvidenceReceipt,fetchImpl:fetch});
-     let observation={status:'DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED',execution_authorized:false};
-     if(investigation?.status==='SHIFT_CONTINUITY_INVESTIGATION_RECORDED'&&
-      investigation.incident_id===claimedEvidenceReceipt.diagnostic_incident_id){
-      observation=await shiftRpc(db,'reality_observe_qualifier_architecture_diagnostic_v1',{
-       p_shift_id:wakeReceipt.shift_id,p_event_id:governedWakeScope.event_id,p_worker_run_id:actualWorkerRunId,
-       p_incident_id:investigation.incident_id,p_receipt_sha256:investigation.investigation_receipt_sha256});
-     }
-     const verified=observation?.status==='DIAGNOSTIC_INVESTIGATION_RECEIPT_READ_BACK_ORIGINAL_OPEN'&&
-      observation.event_id===governedWakeScope.event_id&&observation.worker_run_id===actualWorkerRunId&&
-      observation.incident_id===investigation.incident_id&&
-      observation.investigation_receipt_sha256===investigation.investigation_receipt_sha256&&
-      observation.independent_root_cause_verified===false&&observation.independent_review_required===true&&
-      observation.execution_authorized===false&&observation.installation_authorized===false&&
-      observation.replay_authorized===false&&observation.original_job_completed===false&&observation.production_changed===false;
-     const status=verified?'DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED':'DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED';
-     return {safeResult:status,body:{status,diagnostic_only:true,investigation,observation}};
+     return Universe.runClaimedUniverseSourceDiagnosis({db,claim:claimedEvidenceReceipt,delivery:governedWakeScope,
+      release:signedEvidenceWitness,workerRunId:actualWorkerRunId,env:process.env,fetchImpl:fetch});
     }],
     ['RETURN_VERIFIED_INVOCATION_OBSERVATIONS_NO_REPLAY',async()=>{
      workerStage='LEDGER_RETURN_EXACT_CONTEXT';
-     const scope=claimedEvidenceReceipt;
-     const guard=await shiftRpc(db,'reality_read_final_loop_shared_continuity_guard_v1',{p_shift_id:wakeReceipt.shift_id});
-     const matches=guard?.obligations?.filter(x=>x.original_work_id===scope.original_work_id&&x.source_ref===scope.source_ref);
-     const observation=matches?.[0]?.execution_spine_readback;
-     if(scope.ledger_return_only!==true||guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'||
-      guard.owner_id!==governedWakeScope.owner_id||guard.shift_id!==wakeReceipt.shift_id||
-      guard.continuity_head_sha256!==scope.continuity_head_sha256||guard.revision!==scope.continuity_revision||
-      guard.execution_authorized!==false||matches?.length!==1||
-      matches[0].continuity_identity_verified!==true||matches[0].qualifier_digest_verified!==true||
-      matches[0].source_proof_verified!==true||matches[0].independent_original_outcome_verified!==false||
-      observation?.status!=='SIGNED_INVOCATION_OBSERVATIONS_READY_FOR_CANONICAL_RETURN'||
-      observation.observation_sha256!==scope.observation_sha256||
-      observation.provider_outcome_verified!==false||observation.replay_authorized!==false)
-      throw Error('LEDGER_RETURN_CURRENT_EVIDENCE_UNVERIFIED');
-     workerStage='LEDGER_RETURN_CANONICAL_WRITE';
-     const written=await shiftRpc(db,'reality_return_final_loop_invocation_observations_v1',{
-      p_shift_id:wakeReceipt.shift_id,p_original_work_id:scope.original_work_id,p_worker_run_id:actualWorkerRunId,
-      p_expected_head_sha256:scope.continuity_head_sha256,p_expected_revision:scope.continuity_revision});
-     if(written?.status!=='FINAL_LOOP_SPINE_OBSERVATIONS_RETURNED_ORIGINAL_OPEN'||
-      written.canonical_return_committed!==true||written.revision!==scope.continuity_revision+1||
-      written.observation_sha256!==scope.observation_sha256||written.execution_authorized!==false||
-      written.replay_authorized!==false||written.original_job_completed!==false)
-      return {safeResult:'LEDGER_RETURN_UNVERIFIED_NO_REPLAY',body:{status:'LEDGER_RETURN_UNVERIFIED_NO_REPLAY',ledger_return_only:true}};
-     const after=await shiftRpc(db,'reality_read_final_loop_shared_continuity_guard_v1',{p_shift_id:wakeReceipt.shift_id});
-     const returned=after?.obligations?.filter(x=>x.original_work_id===scope.original_work_id&&x.source_ref===scope.source_ref);
-     const readback=returned?.[0]?.execution_spine_readback;
-     const verified=after?.status==='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'&&after.owner_id===guard.owner_id&&
-      after.shift_id===guard.shift_id&&after.continuity_root_id===guard.continuity_root_id&&
-      after.continuity_head_sha256===written.continuity_head_sha256&&after.revision===written.revision&&
-      after.execution_authorized===false&&returned?.length===1&&
-      readback?.status==='SIGNED_INVOCATION_OBSERVATIONS_RETURNED_ORIGINAL_OPEN'&&
-      readback.canonical_return_committed===true&&readback.canonical_return_event_id===written.event_id&&
-      readback.canonical_return_head_sha256===written.continuity_head_sha256&&readback.observation_sha256===written.observation_sha256;
-     const status=verified?'LEDGER_RETURN_INDEPENDENTLY_OBSERVED_ORIGINAL_OPEN':'LEDGER_RETURN_UNVERIFIED_NO_REPLAY';
-     return {safeResult:status,body:{status,ledger_return_only:true,continuity_return:written}};
+     return Universe.returnClaimedUniverseInvocationEvidence({db,claim:claimedEvidenceReceipt,delivery:governedWakeScope,
+      release:signedEvidenceWitness,workerRunId:actualWorkerRunId,env:process.env,fetchImpl:fetch,
+      onCanonicalWrite:()=>{workerStage='LEDGER_RETURN_CANONICAL_WRITE';}});
     }],
     ['READ_DISTINCT_TERMINAL_TECHNICAL_EVIDENCE_NO_REPLAY',async()=>{
      workerStage='TERMINAL_TECHNICAL_CONTINUITY_RETURN';

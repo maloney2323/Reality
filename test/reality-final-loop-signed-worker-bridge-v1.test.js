@@ -737,8 +737,34 @@ test('worker verifies the same Continuity root before dispatch and on return',as
  const verified=exact.indexOf('Universe.hasVerifiedEvidenceCapabilityOutcome(mode.key,outcome.safeResult');
  const close=exact.indexOf('const pulse=await shiftRpc');
  assert.ok(witness>=0&&witness<invoke&&invoke<verified&&verified<close);
- assert.match(exact,/suspensionEventId:governedWakeScope.event_id/);
- assert.match(exact,/reality_observe_final_loop_suspension_investigation_v1/);
+ assert.match(exact,/Universe\.runClaimedSuspensionInvestigation\(\{db,claim:claimedEvidenceReceipt,/);
+ assert.match(exact,/delivery:governedWakeScope,release:signedEvidenceWitness,workerRunId:actualWorkerRunId/);
+ assert.doesNotMatch(exact,/reality_observe_final_loop_suspension_investigation_v1/);
+ const recoveredEvent='eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeee';
+ const workerRun='eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeef';
+ const releaseSha='1'.repeat(40);
+ const noEffect={execution_authorized:false,original_job_completed:false,production_changed:false,
+  replay_authorized:false,new_attempt_authorized:false,installation_authorized:false};
+ const delivery={kind:'RESUME',event_id:recoveredEvent,shift_id:shift,owner_id:owner,release_sha:releaseSha};
+ const claim={...noEffect,status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',investigation_only:true,
+  event_id:recoveredEvent,shift_id:shift,owner_id:owner,worker_run_id:workerRun};
+ const release={...noEffect,status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',
+  worker_run_id:workerRun,shift_id:shift,release_sha:releaseSha};
+ const receipt=sha('d');
+ const outcome=await Universe.runClaimedSuspensionInvestigation({db,delivery,claim,release,workerRunId:workerRun,
+  investigate:async input=>{
+   assert.equal(input.suspensionEventId,recoveredEvent);
+   return {status:'SHIFT_CONTINUITY_INVESTIGATION_RECORDED',incident_id:recoveredEvent,investigation_receipt_sha256:receipt};
+  },
+  call:async(_db,rpc,args)=>{
+   assert.equal(rpc,'reality_observe_final_loop_suspension_investigation_v1');
+   assert.deepEqual(args,{p_shift_id:shift,p_event_id:recoveredEvent,p_worker_run_id:workerRun,
+    p_incident_id:recoveredEvent,p_receipt_sha256:receipt});
+   return {...noEffect,status:'SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK',
+    event_id:recoveredEvent,worker_run_id:workerRun,incident_id:recoveredEvent,
+    investigation_receipt_sha256:receipt,previous_attempt_budget_preserved:true};
+  }});
+ assert.equal(outcome.safeResult,'SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK');
  assert.doesNotMatch(exact,/claim_final_loop_child_review_v1|execute_signed_continuity_recovery_v1/);
  const fence=worker.indexOf("workerStage='EXACT_CLAIMED_REVIEW_CONTINUITY_RETURN_FENCE'");
  const feedback=worker.indexOf('await Universe.readSignedPostActionUniverseFeedback({',fence);
@@ -1114,4 +1140,46 @@ test('signed exact checkpoint uses the second candidate only and preserves the d
   assert.equal(hold.error?.message,code);
   assert.deepEqual(hold.calls,['fresh','witness','checkpoint']);
  }
+});
+
+test('Universe returns invocation evidence to the same original and same root before acknowledging it',async()=>{
+ const event='eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeee', runId='eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeef';
+ const rootId='99999999-9999-4999-8999-999999999999';
+ const releaseSha='1'.repeat(40),head=sha('a'),nextHead=sha('b'),observationHash=sha('d');
+ const noEffect={execution_authorized:false,original_job_completed:false,production_changed:false,replay_authorized:false};
+ const delivery={kind:'RESUME',event_id:event,shift_id:shift,owner_id:owner,release_sha:releaseSha};
+ const claim={...noEffect,status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',ledger_return_only:true,
+  event_id:event,shift_id:shift,owner_id:owner,worker_run_id:runId,original_work_id:work,source_ref:source,
+  continuity_head_sha256:head,continuity_revision:8,observation_sha256:observationHash};
+ const release={...noEffect,status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',
+  worker_run_id:runId,shift_id:shift,release_sha:releaseSha};
+ const obligation={original_work_id:work,source_ref:source,continuity_identity_verified:true,qualifier_digest_verified:true,
+  source_proof_verified:true,independent_original_outcome_verified:false,execution_spine_readback:{
+   status:'SIGNED_INVOCATION_OBSERVATIONS_READY_FOR_CANONICAL_RETURN',observation_sha256:observationHash,
+   provider_outcome_verified:false,replay_authorized:false}};
+ const guard={...noEffect,status:'FINAL_LOOP_SHARED_CONTINUITY_CHECKED',owner_id:owner,shift_id:shift,
+  continuity_root_id:rootId,continuity_head_sha256:head,revision:8,obligations:[obligation]};
+ const written={...noEffect,status:'FINAL_LOOP_SPINE_OBSERVATIONS_RETURNED_ORIGINAL_OPEN',canonical_return_committed:true,
+  revision:9,event_id:event,continuity_head_sha256:nextHead,observation_sha256:observationHash};
+ const after={...guard,revision:9,continuity_head_sha256:nextHead,obligations:[{...obligation,execution_spine_readback:{
+  status:'SIGNED_INVOCATION_OBSERVATIONS_RETURNED_ORIGINAL_OPEN',canonical_return_committed:true,
+  canonical_return_event_id:event,canonical_return_head_sha256:nextHead,observation_sha256:observationHash}}]};
+ const input={db,claim,delivery,release,workerRunId:runId};
+ const runWith=(responses,calls)=>Universe.returnClaimedUniverseInvocationEvidence({...input,
+  call:async(_db,rpc,args)=>{
+   calls.push([rpc,args]);assert.ok(responses.length>0);return responses.shift();
+  }});
+ const accepted=[], denied=[],crossed=[];
+ const yes=await runWith([guard,written,after],accepted);
+ assert.equal(yes.safeResult,'LEDGER_RETURN_INDEPENDENTLY_OBSERVED_ORIGINAL_OPEN');
+ assert.deepEqual(accepted.map(x=>x[0]),['reality_read_final_loop_shared_continuity_guard_v1',
+  'reality_return_final_loop_invocation_observations_v1','reality_read_final_loop_shared_continuity_guard_v1']);
+ assert.equal(accepted[1][1].p_original_work_id,work);
+ assert.equal(accepted[1][1].p_expected_head_sha256,head);
+ await assert.rejects(runWith([{...guard,obligations:[{...obligation,original_work_id:'work:'+'9'.repeat(32)}]}],denied),
+  /LEDGER_RETURN_CURRENT_EVIDENCE_UNVERIFIED/);
+ assert.equal(denied.length,1);
+ assert.equal((await runWith([guard,written,{...after,continuity_root_id:event}],crossed)).safeResult,
+  'LEDGER_RETURN_UNVERIFIED_NO_REPLAY');
+ assert.equal(crossed.filter(x=>x[0]==='reality_return_final_loop_invocation_observations_v1').length,1);
 });
