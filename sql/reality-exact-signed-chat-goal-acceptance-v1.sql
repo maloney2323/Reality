@@ -147,7 +147,7 @@ CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_work_event_binding_
 DECLARE e record; g jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_CHAT_GOAL_ACCEPTANCE_SERVICE_ONLY';END IF;
- IF p_key IS NULL OR p_key NOT IN('VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE') THEN RETURN NULL;END IF;
+ IF p_key IS NULL OR p_key NOT IN('VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE','RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY') THEN RETURN NULL;END IF;
  SELECT ev.owner_id,ev.shift_id,ev.original_work_id,ev.source_ref,ev.continuity_revision,ev.continuity_head_sha256,
   ev.source_receipt_sha256,a.runtime_scope,a.runtime_scope->>'continuity_root_id' root
  INTO STRICT e FROM reality_internal.final_loop_resume_events_v1 ev
@@ -195,6 +195,71 @@ EXCEPTION WHEN NO_DATA_FOUND OR TOO_MANY_ROWS OR invalid_text_representation THE
 END $scope$;
 REVOKE ALL ON FUNCTION reality_internal.read_signed_chat_work_event_binding_v1(uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.read_signed_chat_work_event_binding_v1(uuid,uuid,uuid,text,text) TO service_role;
+
+-- Exact form of the existing expired Chat claim reconciliation. A signed
+-- worker may name only the saved request and claim in its approved event;
+-- this path never sweeps the shift and never retries an uncertain outcome.
+CREATE OR REPLACE FUNCTION public.reality_reconcile_exact_expired_chat_work_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $reconcile$
+DECLARE b jsonb; h record; receipt jsonb; checked_at timestamptz;
+ action constant text:='RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY';
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'CHAT_WORK_RECONCILIATION_SERVICE_ROLE_ONLY';END IF;
+ -- Lock the exact wake/release/work lease before re-reading its authoritative
+ -- binding. No caller-provided message, owner, original or claim is trusted.
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=e.release_continuation_claim_id
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease
+  AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ WHERE e.event_id=p_event AND e.governed_wake_worker_run_id=p_run
+  AND e.signal_next_action=action AND e.state='SHADOW_PENDING'
+ FOR UPDATE OF e,a,l;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ b:=reality_internal.read_signed_chat_work_event_binding_v1(p_event,p_run,p_lease,p_sha,action);
+ IF b IS NULL OR b->'approved_scope'->>'message_sha256' IS DISTINCT FROM b->>'source_receipt_sha256'
+  OR coalesce(b->>'source_receipt_sha256','') !~ '^[a-f0-9]{64}$'
+ THEN RETURN NULL;END IF;
+ SELECT i.* INTO STRICT h FROM reality_internal.chat_work_handoffs_v1 i
+ JOIN public.reality_chat_messages m ON m.id=i.message_id AND m.role='user'
+  AND m.user_id=i.owner_id AND m.conversation_id=i.conversation_id AND m.request_id=i.request_id
+ WHERE i.message_id=pg_catalog.split_part(b->>'source_ref',':',3)::uuid
+ AND i.owner_id=(b->>'owner_id')::uuid AND i.shift_id=(b->>'shift_id')::uuid
+ AND i.request_id::text=b->'approved_scope'->>'saved_chat_request_id'
+ AND i.claim_id::text=b->'approved_scope'->>'saved_chat_claim_id'
+ AND i.plan_fingerprint=b->'approved_scope'->>'plan_fingerprint'
+ AND (i.development IS NULL OR i.development @> pg_catalog.jsonb_build_object('original_work_id',b->>'original_work_id',
+  'source_sha256',b->>'source_receipt_sha256','original_job_completed',false,
+  'installation_authorized',false,'production_changed',false))
+ AND i.message_sha256=b->>'source_receipt_sha256'
+ AND i.message_sha256=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(m.content,'UTF8')),'hex')
+ AND i.status='CLAIMED' AND i.finalized_at IS NULL AND i.investigation IS NULL
+ FOR UPDATE OF i;
+ checked_at:=pg_catalog.clock_timestamp();
+ IF h.claim_expires_at IS NULL OR h.claim_expires_at>=checked_at THEN RETURN NULL;END IF;
+ receipt:=pg_catalog.jsonb_build_object('status','INCOMPLETE_PROVIDER_ATTEMPT_NO_AUTOMATIC_REPLAY',
+  'failure_code','LEASE_EXPIRED_WITHOUT_DURABLE_RESULT','original_work_id',b->>'original_work_id',
+  'message_id',h.message_id,'request_id',h.request_id,'claim_id',h.claim_id,'shift_id',h.shift_id,
+  'event_id',p_event,'execution_authorized_by_chat',false,'installation_authorized',false,
+  'independently_verified_code_repair',false,'job_settled',false);
+ UPDATE reality_internal.chat_work_handoffs_v1
+ SET status='PROVIDER_UNVERIFIED',finalized_at=checked_at,investigation=receipt
+ WHERE message_id=h.message_id AND owner_id=h.owner_id AND shift_id=h.shift_id AND claim_id=h.claim_id
+  AND status='CLAIMED' AND finalized_at IS NULL AND investigation IS NULL AND claim_expires_at<checked_at;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1
+ SET state='SHADOW_OBSERVED',observed_at=checked_at
+ WHERE event_id=p_event AND state='SHADOW_PENDING' AND governed_wake_worker_run_id=p_run;
+ IF NOT FOUND THEN RAISE EXCEPTION 'EXACT_CHAT_RECONCILIATION_EVENT_DRIFT';END IF;
+ RETURN receipt||pg_catalog.jsonb_build_object('status','EXACT_EXPIRED_SAVED_CHAT_WORK_RECONCILED_NO_REPLAY',
+  'owner_id',h.owner_id,'wake_event_id',p_event,'durable_chat_goal_receipt_reobserved',true,
+  'execution_authorized',false,'replay_authorized',false,'original_job_completed',false,
+  'production_changed',false,'new_shift_started',false);
+EXCEPTION WHEN NO_DATA_FOUND OR TOO_MANY_ROWS OR invalid_text_representation THEN RETURN NULL;
+END $reconcile$;
+REVOKE ALL ON FUNCTION public.reality_reconcile_exact_expired_chat_work_v1(uuid,uuid,uuid,text)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_reconcile_exact_expired_chat_work_v1(uuid,uuid,uuid,text) TO service_role;
 
 CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_goal_event_scope_v1(
  p_event uuid,p_run uuid,p_lease uuid,p_sha text

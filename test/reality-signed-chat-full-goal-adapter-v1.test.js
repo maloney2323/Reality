@@ -181,3 +181,33 @@ test('canonical full-goal verification uses only the signed exact Chat attempt a
  assert.equal(accepted.original_job_completed,false);
  assert.deepEqual(methods,['reality_read_exact_signed_chat_goal_scope_v1','reality_record_exact_signed_chat_goal_acceptance_v1']);
 });
+
+test('Universe only reconciles the saved expired Chat claim named by the signed wake',async()=>{
+ const cap='RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY';
+ const event=id(91),lease=id(92),runId=c.worker_run_id;
+ const delivery={kind:'RESUME',event_id:event,owner_id:c.owner_id,shift_id:c.shift_id,release_sha:base};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:event,shift_id:c.shift_id,worker_run_id:runId,
+  original_work_id:c.original_work_id,source_ref:c.source_ref,execution_authorized:false,original_job_completed:false,production_changed:false};
+ const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:runId,shift_id:c.shift_id,release_sha:base,release_activated:false};
+ const receipt={...flags,status:'EXACT_EXPIRED_SAVED_CHAT_WORK_RECONCILED_NO_REPLAY',wake_event_id:event,
+  owner_id:c.owner_id,shift_id:c.shift_id,original_work_id:c.original_work_id,message_id:c.source_message_id,
+  request_id:id(93),claim_id:id(94),durable_chat_goal_receipt_reobserved:true,
+  execution_authorized:false,replay_authorized:false,job_settled:false};
+ const seen=[];
+ const input={db,delivery,claim,release,runId,leaseId:lease,
+  env:{...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:cap},
+  fetchImpl:async()=>{throw Error('provider must not be contacted');},
+  call:async(_db,name,args)=>{seen.push([name,args]);return receipt;}};
+ assert.equal((await Universe.runClaimedSignedChatGoal(input)).status,receipt.status);
+ assert.deepEqual(seen,[['reality_reconcile_exact_expired_chat_work_v1',{p_event:event,p_run:runId,p_lease:lease,p_sha:base}]]);
+ const denied='SIGNED_CHAT_FULL_GOAL_EXACT_WAKE_UNVERIFIED';
+ for(const drift of [{leaseId:null},{claim:{...claim,event_id:id(99)}},{release:{...release,release_sha:sha(2)}},
+  {claim:{...claim,source_ref:'supabase:wrong'}}]){
+  assert.equal((await Universe.runClaimedSignedChatGoal({...input,...drift})).status,denied);
+ }
+ assert.equal(seen.length,1);
+ for(const drift of [{claim_id:null},{message_id:id(42)},{shift_id:id(42)},{replay_authorized:true},{installation_authorized:true}]){
+  const result=await Universe.runClaimedSignedChatGoal({...input,call:async()=>({...receipt,...drift})});
+  assert.equal(result.status,denied);
+ }
+});

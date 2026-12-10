@@ -247,4 +247,74 @@ BEGIN
 END $revised$;
 RESET ROLE;
 SELECT 'EXACT_CHAT_REJECTION_REENTERED_ON_CHANGED_SIGNED_RELEASE_ONLY';
+-- Expiry reconciliation may mark one saved request indeterminate. It
+-- must not touch a second expired request or requeue an uncertain attempt.
+ALTER TABLE reality_internal.chat_work_handoffs_v1 ADD COLUMN shift_id uuid, ADD COLUMN claim_id uuid,
+ ADD COLUMN plan_fingerprint text, ADD COLUMN status text, ADD COLUMN finalized_at timestamptz,
+ ADD COLUMN investigation jsonb, ADD COLUMN claim_expires_at timestamptz;
+GRANT UPDATE ON reality_internal.chat_work_handoffs_v1 TO service_role;
+SET ROLE service_role;
+DO $reconciled$
+DECLARE own uuid:=gen_random_uuid(); sid uuid:=gen_random_uuid(); root uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
+ run uuid:=gen_random_uuid(); lease uuid:=gen_random_uuid(); release uuid:=gen_random_uuid(); cl uuid:=gen_random_uuid();
+ msg uuid:=gen_random_uuid(); conv uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); peer uuid:=gen_random_uuid(); peer_req uuid:=gen_random_uuid();
+ head text:='sha256:'||repeat('a',64); prior text:='sha256:'||repeat('b',64); plan text:='sha256:'||repeat('c',64);
+ sha text:=repeat('a',40); action text:='RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY';
+ src text:='supabase:reality_chat_messages:'||msg::text; original text:='work:'||repeat('d',32);
+ original_text text:='Saved development fixture with an expired provider investigation.';
+ body text:=encode(sha256(convert_to(original_text,'UTF8')),'hex');
+ out jsonb; runtime jsonb; fixture_dev jsonb; witness text;
+BEGIN
+ INSERT INTO reality_internal.exact_recovery_guard_fixture VALUES(sid,jsonb_build_object(
+  'status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',own,'shift_id',sid,'continuity_root_id',root,
+  'continuity_head_sha256',head,'revision',2,'worldline_parent_links_verified',true,'unverified_handoffs',0,'execution_authorized',false,
+  'obligations',jsonb_build_array(jsonb_build_object('original_work_id',original,'source_ref',src,
+   'continuity_identity_verified',true,'source_proof_verified',true,'qualifier_digest_verified',true,'independent_original_outcome_verified',false))));
+ INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(sid,own);
+ INSERT INTO reality_internal.governed_employee_shift_worker_pulses_v1 VALUES(sid,own,'WAKE_RECEIVED',now());
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(run,'STARTED',now(),NULL);
+ runtime:=jsonb_build_object('continuity_root_id',root,'continuity_head_sha256',head,'continuity_revision',2,
+  'original_work_id',original,'source_ref',src,'message_sha256',body,'saved_chat_request_id',req,
+  'saved_chat_claim_id',gen_random_uuid(),'target_deployment_id','exact-chat-fixture','plan_fingerprint',plan)||
+  '{"target_environment":"CANONICAL_BENCHMARK_PREVIEW","chat_goal_qualification_only":true,"production_changed":false,
+    "child_execution_enabled":false,"parent_delivery_enabled":false,"independent_gateway_ci_verified":true,
+    "independent_qualification_branch_verified":true}'::jsonb;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(release,own,sid,'CLAIMED_ONCE',sha,'fixture-ref',action,
+  runtime,now()-interval '1 minute',now(),'exact-chat-fixture','exact-chat-alias');
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(own,sid,run,sha,lease,release,'NORMAL_SIGNED_SHIFT',ARRAY[action],'fixture-ref');
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '1 hour');
+ INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(ev,own,sid,original,src,head,2,release,run,1,gen_random_uuid(),
+  action,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING',body,prior,
+  'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||head||'|2|'||prior||'|'||body,'UTF8')),'hex'),NULL);
+ fixture_dev:=jsonb_build_object('original_work_id',original,'source_sha256',body,'original_job_completed',false,
+  'installation_authorized',false,'production_changed',false);
+ INSERT INTO public.reality_chat_messages VALUES(msg,'user',own,conv,req,original_text),(peer,'user',own,conv,peer_req,original_text);
+ INSERT INTO reality_internal.chat_work_handoffs_v1(message_id,owner_id,conversation_id,request_id,message_sha256,development,
+   shift_id,claim_id,plan_fingerprint,status,claim_expires_at) VALUES
+  (msg,own,conv,req,body,fixture_dev,sid,cl,plan,'CLAIMED',now()-interval '1 second'),
+  (peer,own,conv,peer_req,body,fixture_dev,sid,gen_random_uuid(),plan,'CLAIMED',now()-interval '1 second');
+ IF public.reality_reconcile_exact_expired_chat_work_v1(ev,run,lease,sha) IS NOT NULL
+ THEN RAISE EXCEPTION 'WRONG_SAVED_CHAT_CLAIM_RECONCILED';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET runtime_scope=jsonb_set(runtime,'{saved_chat_claim_id}',to_jsonb(cl)) WHERE claim_id=release;
+ IF public.reality_reconcile_exact_expired_chat_work_v1(ev,run,gen_random_uuid(),sha) IS NOT NULL
+ THEN RAISE EXCEPTION 'WRONG_SIGNED_LEASE_RECONCILED';END IF;
+ UPDATE reality_internal.chat_work_handoffs_v1 SET claim_expires_at=now()+interval '1 hour' WHERE message_id=msg;
+ IF public.reality_reconcile_exact_expired_chat_work_v1(ev,run,lease,sha) IS NOT NULL
+ THEN RAISE EXCEPTION 'LIVE_SAVED_CHAT_CLAIM_RECONCILED';END IF;
+ UPDATE reality_internal.chat_work_handoffs_v1 SET claim_expires_at=now()-interval '1 second' WHERE message_id=msg;
+ out:=public.reality_reconcile_exact_expired_chat_work_v1(ev,run,lease,sha);
+ IF NOT coalesce(out @> jsonb_build_object('status','EXACT_EXPIRED_SAVED_CHAT_WORK_RECONCILED_NO_REPLAY',
+  'message_id',msg,'request_id',req,'claim_id',cl,'execution_authorized',false,'replay_authorized',false,
+  'installation_authorized',false,'durable_chat_goal_receipt_reobserved',true),false)
+ THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_CLAIM_NOT_RECONCILED: %',out;END IF;
+ SELECT status INTO STRICT witness FROM reality_internal.chat_work_handoffs_v1 WHERE message_id=peer;
+ IF witness IS DISTINCT FROM 'CLAIMED' THEN RAISE EXCEPTION 'NEIGHBOR_CHAT_CLAIM_MUTATED';END IF;
+ SELECT status INTO STRICT witness FROM reality_internal.chat_work_handoffs_v1 WHERE message_id=msg;
+ IF witness IS DISTINCT FROM 'PROVIDER_UNVERIFIED' OR
+  public.reality_reconcile_exact_expired_chat_work_v1(ev,run,lease,sha) IS NOT NULL
+ THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_WORK_REPLAYED_OR_NOT_PERSISTED';END IF;
+END $reconciled$;
+RESET ROLE;
+SELECT 'EXACT_EXPIRED_SAVED_CHAT_WORK_RECONCILED_WITHOUT_REPLAY';
 ROLLBACK;

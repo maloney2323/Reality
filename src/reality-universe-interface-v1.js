@@ -1392,7 +1392,7 @@ async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId
  const denied=()=>freeze({status:'SIGNED_CHAT_FULL_GOAL_EXACT_WAKE_UNVERIFIED',
   original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false});
  if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
-  !['VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW','STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
+  !['VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW','STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE','RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
   delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
   !UUID.test(delivery.event_id||'')||!UUID.test(delivery.owner_id||'')||!UUID.test(leaseId||'')||
   claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.event_id!==delivery.event_id||
@@ -1400,6 +1400,21 @@ async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId
   claim.original_job_completed!==false||claim.production_changed!==false||
   release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.shift_id!==delivery.shift_id||
   release.worker_run_id!==runId||release.release_sha!==delivery.release_sha||release.release_activated!==false)return denied();
+ if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY'){
+  if(!/^work:[a-f0-9]{32}$/.test(claim.original_work_id||'')||
+   !/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(claim.source_ref||''))return denied();
+  let receipt;
+  try{receipt=await call(db,'reality_reconcile_exact_expired_chat_work_v1',{
+   p_event:delivery.event_id,p_run:runId,p_lease:leaseId,p_sha:delivery.release_sha
+  },{fetchImpl,timeoutMs:5000});}catch{return denied();}
+  if(receipt?.status!=='EXACT_EXPIRED_SAVED_CHAT_WORK_RECONCILED_NO_REPLAY'||
+   receipt.wake_event_id!==delivery.event_id||receipt.owner_id!==delivery.owner_id||receipt.shift_id!==delivery.shift_id||
+   receipt.original_work_id!==claim.original_work_id||claim.source_ref!=='supabase:reality_chat_messages:'+receipt.message_id||
+   !UUID.test(receipt.request_id||'')||!UUID.test(receipt.claim_id||'')||receipt.durable_chat_goal_receipt_reobserved!==true||
+   [receipt.execution_authorized,receipt.replay_authorized,receipt.installation_authorized,receipt.job_settled,
+    receipt.original_job_completed,receipt.production_changed,receipt.new_shift_started].some(x=>x!==false))return denied();
+  return freeze(receipt);
+ }
  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE'){
   const {stageNextSignedChatRecoveryQuarantine}=await import('./reality-chat-recovery-quarantine-publisher-v1.js');
   return stageNextSignedChatRecoveryQuarantine({db,env,workerRunId:runId,
