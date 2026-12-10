@@ -261,6 +261,13 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  let ciId=Number(env.REALITY_SIGNED_WORKER_RELEASE_CI_RUN_ID);
  const vercelId=env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID;
  const cap=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
+ // Evidence of a closed publication does not qualify the successor release.
+ // Until the canonical CI-only approval contract is wired, fail before any
+ // provider qualification or one-use release claim can be attempted.
+ if(cap==='VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI')
+  return safe(canonical&&direction?.chat_candidate_ci_publication?.status==='EXACT_SAVED_CHAT_CI_PUBLICATION_READY_FOR_RELEASE_QUALIFICATION'?
+   'EXACT_SAVED_CHAT_CI_RELEASE_APPROVAL_CONTRACT_NOT_CONNECTED':
+   'EXACT_SAVED_CHAT_CI_RELEASE_PUBLICATION_SCOPE_UNVERIFIED');
  const reviewTransport=cap==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
  const admission=cap==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
  const diagnostic=direction?.diagnostic_only===true;

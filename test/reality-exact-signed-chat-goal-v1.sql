@@ -463,6 +463,20 @@ BEGIN
   'artifact_commit_sha',staged_commit,'independent_ci_verified',false,'installation_authorized',false,'replay_authorized',false),false)
  THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_PUBLICATION_ACK_MISSING: %',received;END IF;
  UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp() WHERE run_id=pub_run;
+ IF public.reality_read_exact_saved_chat_ci_release_direction_v1(own,sid,sha,original,src,root,h,2,plan) IS NOT NULL
+ THEN RAISE EXCEPTION 'CANDIDATE_CI_RELEASE_DIRECTION_BEFORE_PUBLISHER_LEASE_CLOSED'; END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=pub_lease;
+ received:=public.reality_read_exact_saved_chat_ci_release_direction_v1(own,sid,sha,original,src,root,h,2,plan);
+ IF NOT coalesce(received @> jsonb_build_object(
+  'status','EXACT_SAVED_CHAT_CI_PUBLICATION_READY_FOR_RELEASE_QUALIFICATION',
+  'source_receipt_sha256','sha256:'||digest,'release_activated',false,'owner_approval_granted',false,
+  'execution_authorized',false,'installation_authorized',false,
+  'publication_scope',jsonb_build_object('saved_chat_publish_event_id',pub_ev,'saved_chat_artifact_commit_sha',staged_commit)),false)
+ OR public.reality_read_exact_saved_chat_ci_release_direction_v1(own,sid,sha,original,src,root,h,3,plan) IS NOT NULL
+ OR public.reality_read_exact_saved_chat_ci_release_direction_v1(own,sid,sha,original,'supabase:reality_chat_messages:'||peer::text,root,h,2,plan) IS NOT NULL
+ OR EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 WHERE capability_key=ci_cap AND shift_id=sid)
+ THEN RAISE EXCEPTION 'CANDIDATE_CI_DIRECTION_NOT_EXACT_PREAPPROVAL_READ: %',received; END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=NULL WHERE claim_id=pub_lease;
  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(ci_run,'STARTED',now(),NULL);
  INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(ci_release,own,sid,'CLAIMED_ONCE',sha,'fixture-ref',ci_cap,
   rt||jsonb_build_object('saved_chat_request_id',req,'candidate_ci_only',true,'saved_chat_publish_event_id',pub_ev,
@@ -505,5 +519,6 @@ RESET ROLE;
 SELECT 'EXACT_ORDINARY_SAVED_CHAT_DRAFT_LEASE_AND_RETURN_NO_REPLAY';
 SELECT 'EXACT_SAVED_CHAT_PUBLICATION_FENCE_AND_STAGE_RETURN_NO_REPLAY';
 SELECT 'EXACT_SAVED_CHAT_INDEPENDENT_CANDIDATE_CI_RETURN_NO_REPLAY';
+SELECT 'EXACT_SAVED_CHAT_CI_DIRECTION_BINDS_CLOSED_PUBLICATION_BEFORE_APPROVAL';
 SELECT 'EXACT_SAVED_CHAT_CI_WAKE_STAGED_ONCE_AFTER_SIGNED_PUBLICATION';
 ROLLBACK;

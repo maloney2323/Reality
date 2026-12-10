@@ -58,7 +58,7 @@ const operations=new Set(['VERCEL_ALIAS_READ','VERCEL_DEPLOYMENT_READ','VERCEL_A
  'reality_read_governed_worker_release_schedule_v1','reality_read_current_shift_execution_graph_v1',
  'reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1',
  'reality_record_governed_provider_checkpoint_v1','reality_read_governed_provider_checkpoint_v1',
- 'reality_record_exact_target_reviewer_alias_v1','reality_read_owner_maintenance_verified_artifacts_v1',
+ 'reality_record_exact_target_reviewer_alias_v1','reality_read_owner_maintenance_verified_artifacts_v1','reality_read_exact_saved_chat_ci_release_direction_v1',
  'reality_read_exact_recovery_release_evidence_v2','reality_read_fresh_recovery_release_direction_v1',
  'reality_claim_governed_signed_worker_release_v1','reality_read_governed_signed_worker_release_approval_v1',
  'reality_read_exact_prepared_maintenance_ci_admission_v1','reality_derive_exact_isolated_maintenance_test_approval_v1',
@@ -242,9 +242,9 @@ export async function requestReleaseProviderJson(fetchImpl,url,init,operation,ti
    throw new ReleaseProviderError('RELEASE_CONTROL_PROVIDER_RESPONSE_INVALID',operation,'INVALID_RESPONSE',status);
   }
   // These exact read RPCs deliberately return SQL NULL without eligible evidence.
-  // A missing match is not a provider error or permission to try another original.
+  // A missing match is not a provider error or permission to execute.
   if(data===null&&status===200&&['reality_read_exact_prepared_maintenance_ci_admission_v1',
-   'reality_read_exact_recovery_release_evidence_v2'].includes(operation))return null;
+   'reality_read_exact_recovery_release_evidence_v2','reality_read_exact_saved_chat_ci_release_direction_v1'].includes(operation))return null;
   if(!data||typeof data!=='object')
    throw new ReleaseProviderError('RELEASE_CONTROL_PROVIDER_RESPONSE_INVALID',operation,'INVALID_RESPONSE',status);
   httpCodes.set(data,status);
@@ -286,7 +286,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
  const serviceRpc=async(name,payload)=>{
   // Static allowlist: never put caller input into an RPC pathname.
   const readRpcs=['reality_read_governed_worker_release_schedule_v1','reality_read_exact_prepared_maintenance_ci_admission_v1',
-   'reality_read_owner_maintenance_verified_artifacts_v1',
+   'reality_read_owner_maintenance_verified_artifacts_v1','reality_read_exact_saved_chat_ci_release_direction_v1',
    'reality_read_exact_recovery_release_evidence_v2','reality_read_fresh_recovery_release_direction_v1',
    'reality_read_current_shift_execution_graph_v1','reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1','reality_read_final_loop_pr_source_plans_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1'];
   if(inspectionOnly===true&&!readRpcs.includes(name))throw Error('RELEASE_INSPECTION_MUTATION_FORBIDDEN');
@@ -376,6 +376,55 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    shiftId!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID)
    return safe('GOVERNED_RELEASE_AUTHORITATIVE_SHIFT_SCOPE_REQUIRED');
   const rawGraph=await serviceRpc('reality_read_current_shift_execution_graph_v1',{});
+  // Chat-backed originals have their own signed source contract. Do not
+  // broaden the unified GitHub/connector graph validator to accept them.
+  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI'){
+   const target=env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA;
+   if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+    !SHA.test(target||'')||rawGraph?.owner_id!==ownerId||rawGraph.shift_id!==shiftId||
+    !HASH.test(rawGraph.plan_fingerprint||''))
+    return safe('GOVERNED_RELEASE_CHAT_CI_DIRECTION_SCOPE_UNVERIFIED');
+   const g=await serviceRpc('reality_read_final_loop_shared_continuity_guard_v1',{p_shift_id:shiftId});
+   if(g?.status!=='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'||g.owner_id!==ownerId||g.shift_id!==shiftId||
+    g.execution_authorized!==false||g.worldline_parent_links_verified!==true||g.unverified_handoffs!==0||
+    !UUID.test(g.continuity_root_id||'')||!HASH.test(g.continuity_head_sha256||'')||
+    !Number.isSafeInteger(g.revision)||g.revision<1||!Array.isArray(g.obligations))
+    return safe('GOVERNED_RELEASE_CHAT_CI_CONTINUITY_NOT_VERIFIED');
+   const saved=g.obligations.filter(h=>h?.continuity_identity_verified===true&&h.qualifier_digest_verified===true&&
+    h.source_proof_verified===true&&h.independent_original_outcome_verified===false&&
+    /^work:[a-f0-9]{32}$/.test(h.original_work_id||'')&&/^supabase:reality_chat_messages:[a-f0-9-]{36}$/.test(h.source_ref||''));
+   // Open neighbors do not stop a unique closed publication. Do not
+   // pick among several eligible candidates or read beyond this shift.
+   if(saved.length===0||saved.length>8)return safe('GOVERNED_RELEASE_CHAT_CI_ORIGINAL_SCOPE_NOT_BOUNDED');
+   let found=null;
+   for(const h of saved){
+    const pinned={owner_id:ownerId,shift_id:shiftId,release_sha:target,original_work_id:h.original_work_id,
+     source_ref:h.source_ref,continuity_head_sha256:g.continuity_head_sha256,continuity_revision:g.revision,
+     plan_fingerprint:rawGraph.plan_fingerprint};
+    const proof=await serviceRpc('reality_read_exact_saved_chat_ci_release_direction_v1',{
+     p_owner:ownerId,p_shift:shiftId,p_release:target,p_original:h.original_work_id,p_source:h.source_ref,
+     p_root:g.continuity_root_id,p_head:g.continuity_head_sha256,p_revision:g.revision,p_plan:rawGraph.plan_fingerprint
+    });
+    if(proof===null)continue;
+    const p=proof?.publication_scope;
+    if(proof?.status!=='EXACT_SAVED_CHAT_CI_PUBLICATION_READY_FOR_RELEASE_QUALIFICATION'||
+     proof.capability_key!==env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY||proof.read_only!==true||
+     [proof.execution_authorized,proof.installation_authorized,proof.owner_approval_granted,
+      proof.release_activated,proof.production_changed].some(v=>v!==false)||
+     Object.entries(pinned).some(([k,v])=>proof[k]!==v)||
+     !p||p.continuity_root_id!==g.continuity_root_id||
+     !UUID.test(p.saved_chat_publish_event_id||'')||!HASH.test(p.saved_chat_candidate_sha256||'')||
+     !SHA.test(p.saved_chat_artifact_commit_sha||'')||!HASH.test(proof.source_receipt_sha256||'')||
+     !UUID.test(proof.publisher_worker_run_id||''))
+     return safe('GOVERNED_RELEASE_CHAT_CI_PUBLICATION_NOT_QUALIFIED');
+    if(found)return safe('GOVERNED_RELEASE_CHAT_CI_PUBLICATION_NOT_UNIQUE');
+    found=proof;
+   }
+   return found?safe('GOVERNED_RELEASE_CHAT_CI_PUBLICATION_READY_FOR_QUALIFICATION',{
+    owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
+    next_qualified_action:env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY,chat_candidate_ci_publication:found
+   }):safe('GOVERNED_RELEASE_CHAT_CI_PUBLICATION_NOT_QUALIFIED');
+  }
   let graph;
   try{graph=assertRealityUnifiedShiftGraph(rawGraph,{expectedShiftId:shiftId})}
   catch{return safe('GOVERNED_RELEASE_AUTHORITATIVE_SHIFT_NOT_VERIFIED')}
