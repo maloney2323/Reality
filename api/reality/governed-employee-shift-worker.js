@@ -336,7 +336,9 @@ export default async function handler(req,res){
    if(finalLoopContinuityIngress.status==='FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED'&&
       finalLoopContinuityIngress.prepared_frozen_ci_admission?.original_work_id===canonicalWakeClaim?.original_work_id&&
       finalLoopContinuityIngress.prepared_frozen_ci_admission?.source_ref===canonicalWakeClaim?.source_ref){
-    exactPreparedCiDirection=Universe.selectClaimedPreparedCiDispatch({
+    const selectPrepared=canonicalWakeClaim?.prepared_ci_outcome_read_only===true?
+     Universe.selectClaimedPreparedCiObservation:Universe.selectClaimedPreparedCiDispatch;
+    exactPreparedCiDirection=selectPrepared({
      ingress:finalLoopContinuityIngress,graph:ingressGraph,delivery:governedWakeScope,
      claim:canonicalWakeClaim,wake:wakeReceipt,env:process.env,workerRunId:actualWorkerRunId,
      eligible:canonicalEventRuntime&&!claimedParentStage&&claimedEvidenceCapability==null
@@ -408,7 +410,7 @@ export default async function handler(req,res){
   const repairCandidateLane=deliveryCapability==='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE';
   const childSourceStagingLane=deliveryCapability==='STAGE_EXACT_SIGNED_CHILD_SOURCE';
   const exactDeliveryLane=['INSTALL_EXACT_OWNER_APPROVED_ORIGINAL','VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'].includes(deliveryCapability);
-  const readSignedWorkerReleaseWitness=async(unifiedGraph,{exactLineageEvent=false,exactChatGoalEvent=false,exactPreparedCiEvent=false}={})=>{
+  const readSignedWorkerReleaseWitness=async(unifiedGraph,{exactLineageEvent=false,exactChatGoalEvent=false,exactPreparedCiEvent=false,exactPreparedCiObservation=false}={})=>{
   const signedWorkerReleaseOperatingLane=inspectFinalLoopSignedWorkerOperatingLane({
    env:process.env,dbProject:db.project
   });
@@ -417,6 +419,8 @@ export default async function handler(req,res){
    ...(exactChatGoalLane&&exactChatGoalEvent?[deliveryCapability]:[]),
    ...(originalLineageLane&&exactLineageEvent?[deliveryCapability]:[]),
    ...(exactPreparedCiEvent&&exactPreparedCiDirection?[deliveryCapability]:[]),
+   ...(exactPreparedCiObservation&&exactPreparedCiDirection?.verification_request_id?
+    ['READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY']:[]),
    ...(repairCandidateLane&&canonicalWakeClaim?.exact_repair_candidate_scope?[deliveryCapability]:[]),
    ...(childSourceStagingLane&&canonicalWakeClaim?.exact_child_source_staging_scope?[deliveryCapability]:[]),
    ...(exactDeliveryLane&&canonicalWakeClaim?.exact_original_delivery_scope?[deliveryCapability]:[]),
@@ -498,24 +502,31 @@ export default async function handler(req,res){
   };
 
   if(exactPreparedCiDirection){
-   workerStage='EXACT_PREPARED_CI_SIGNED_DISPATCH';
+   const observing=Boolean(exactPreparedCiDirection.verification_request_id);
+   workerStage=observing?'EXACT_PREPARED_CI_INDEPENDENT_OBSERVATION':'EXACT_PREPARED_CI_SIGNED_DISPATCH';
    const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
     {expectedShiftId:wakeReceipt.shift_id});
    const current=await inspectFinalLoopOnExistingSignedWorker({db,wake:wakeReceipt,graph,env:process.env,fetchImpl:fetch});
-   const direction=Universe.selectClaimedPreparedCiDispatch({ingress:current,graph,
+   const selectPrepared=observing?Universe.selectClaimedPreparedCiObservation:Universe.selectClaimedPreparedCiDispatch;
+   const direction=selectPrepared({ingress:current,graph,
     delivery:governedWakeScope,claim:canonicalWakeClaim,wake:wakeReceipt,env:process.env,
     workerRunId:actualWorkerRunId,eligible:true});
-   if(!direction||direction.continuity_root_id!==exactPreparedCiDirection.continuity_root_id||
+   if(!direction||direction.verification_request_id!==exactPreparedCiDirection.verification_request_id||
+    direction.continuity_root_id!==exactPreparedCiDirection.continuity_root_id||
     direction.continuity_head_sha256!==exactPreparedCiDirection.continuity_head_sha256||
     direction.continuity_revision!==exactPreparedCiDirection.continuity_revision||
     direction.prepared_frozen_ci_admission.preparation_receipt_sha256!==
      exactPreparedCiDirection.prepared_frozen_ci_admission.preparation_receipt_sha256)
     throw Error('EXACT_PREPARED_CI_DISPATCH_SCOPE_CHANGED_NO_REPLAY');
-   const witness=await readSignedWorkerReleaseWitness(graph,{exactPreparedCiEvent:true});
-   const outcome=await Universe.runClaimedPreparedCiDispatch({db,env:process.env,direction,
-    workerRunId:actualWorkerRunId,leaseId:governedWakeClaimId,release:witness.signedWorkerDurableReleaseWake,
-    fetchImpl:fetch});
-   if(outcome.provider_command_pinned!==true){
+   const witness=await readSignedWorkerReleaseWitness(graph,{
+    exactPreparedCiEvent:true,exactPreparedCiObservation:observing});
+   const preparedArgs={db,env:process.env,direction,workerRunId:actualWorkerRunId,
+    leaseId:governedWakeClaimId,release:witness.signedWorkerDurableReleaseWake,fetchImpl:fetch};
+   const outcome=observing?
+    await Universe.returnClaimedPreparedCiProcessObservation({...preparedArgs,claim:canonicalWakeClaim,
+     requestId:direction.verification_request_id,waitForCompletion:true}):
+    await Universe.runClaimedPreparedCiDispatch(preparedArgs);
+   if(observing?outcome.status!=='EXACT_PRIVATE_CI_EXIT_OBSERVATION_RECORDED':outcome.provider_command_pinned!==true){
     workerStage=outcome.status;
     throw Error(workerStage);
    }

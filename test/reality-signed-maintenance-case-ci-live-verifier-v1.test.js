@@ -365,6 +365,8 @@ test('Universe selects exact private dispatch only from the separate current sig
  assert.ok(start>=0&&end>start);
  const select=new Function('UUID','freeze',u.slice(start,end)+';return selectClaimedPreparedCiDispatch;')(
   /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,Object.freeze);
+ const selectObservation=new Function('UUID','freeze',u.slice(start,end)+';return selectClaimedPreparedCiObservation;')(
+  /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,Object.freeze);
  const key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
  const original_work_id='work:'+'3'.repeat(32), source_ref='issue:test';
  const owner_id=worker, shift_id=shift, event_id=incident;
@@ -389,6 +391,17 @@ test('Universe selects exact private dispatch only from the separate current sig
  assert.equal(select({...args,claim:{...claim,independent_review_only:true}}),null);
  assert.equal(select({...args,delivery:{...args.delivery,event_id:prep},claim:{...claim,event_id:prep}}),null);
  assert.equal(select({...args,env:{...e,REALITY_EXACT_PREPARED_CI_DISPATCH_ENABLED:'false'}}),null);
+ assert.equal(selectObservation(args),null);
+ Object.assign(h,{maintenance_id:incident,continuity_root_id:worker,continuity_head_sha256:digest,
+  continuity_revision:2,preparation_receipt_sha256:digest,source_head_sha:release,frozen_test_source_sha256:digest});
+ const observed={...claim,prepared_ci_outcome_read_only:true,prepared_ci_outcome_scope:{...h,
+  verification_read_only:true,approval_request_id:incident,dispatch_worker_run_id:prep,pin_receipt_sha256:digest}};
+ assert.equal(selectObservation({...args,claim:observed}).verification_request_id,incident);
+ assert.equal(selectObservation({...args,claim:{...observed,prepared_ci_outcome_scope:{
+  ...observed.prepared_ci_outcome_scope,dispatch_worker_run_id:worker}}}),null);
+ assert.equal(selectObservation({...args,claim:{...observed,prepared_ci_outcome_scope:{
+  ...observed.prepared_ci_outcome_scope,continuity_revision:3}}}),null);
+
 });
 
 test('Universe only records process evidence from the separately signed outcome reader', async()=>{

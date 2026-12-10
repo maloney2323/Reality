@@ -561,6 +561,23 @@ function selectClaimedPreparedCiDispatch({ingress,graph,delivery,claim,wake,env,
   next_qualified_action:key,event_id:delivery.event_id,prepared_frozen_ci_admission:h});
 }
 
+// Only the database-claimed readback event can select this path. Reuse the
+// same signed identity checks but do not call the dispatcher on this wake.
+function selectClaimedPreparedCiObservation(input={}){
+ const claim=input.claim, scope=claim?.prepared_ci_outcome_scope;
+ const h=input.ingress?.prepared_frozen_ci_admission;
+ if(claim?.prepared_ci_outcome_read_only!==true||scope?.verification_read_only!==true||!h||
+  !UUID.test(scope.approval_request_id||'')||!UUID.test(scope.dispatch_worker_run_id||'')||
+  scope.dispatch_worker_run_id===input.workerRunId||
+  !/^sha256:[a-f0-9]{64}$/.test(scope.pin_receipt_sha256||'')||
+  ['owner_id','shift_id','original_work_id','source_ref','maintenance_id','continuity_root_id',
+   'continuity_head_sha256','continuity_revision','preparation_receipt_sha256',
+   'source_head_sha','frozen_test_source_sha256'].some(k=>scope[k]==null||scope[k]!==h[k]))
+  return null;
+ const direction=selectClaimedPreparedCiDispatch(input);
+ return direction?freeze({...direction,verification_request_id:scope.approval_request_id}):null;
+}
+
 async function runClaimedPreparedCiDispatch({db,env=process.env,direction,workerRunId,leaseId,release,fetchImpl=fetch}={}){
  if(release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||
    release.worker_run_id!==workerRunId||release.shift_id!==direction?.shift_id||
@@ -575,7 +592,7 @@ async function runClaimedPreparedCiDispatch({db,env=process.env,direction,worker
 // boundary. A provider process exit alone cannot refine, retest or install.
 async function returnClaimedPreparedCiProcessObservation({
  db,direction,requestId,env=process.env,workerRunId,leaseId,claim,release,fetchImpl=fetch,
- read=readPreparedPrivateCiCommandOutcome,call=shiftRpc
+ waitForCompletion=false,read=readPreparedPrivateCiCommandOutcome,call=shiftRpc
 }={}){
  const hold=status=>freeze({status,execution_authorized:false,new_attempt_authorized:false,
   replay_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false});
@@ -589,7 +606,7 @@ async function returnClaimedPreparedCiProcessObservation({
   release.release_activated!==false||release.original_job_completed!==false)
   return hold('EXACT_PRIVATE_CI_INDEPENDENT_RETURN_WAKE_UNVERIFIED');
  try{
-  const outcome=await read({db,direction,requestId,env,fetchImpl});
+  const outcome=await read({db,direction,requestId,env,fetchImpl,waitForCompletion});
   if(outcome?.status!=='EXACT_PRIVATE_CI_COMMAND_EXIT_INDEPENDENTLY_OBSERVED'||
    outcome.independent_provider_command_exit_verified!==true||outcome.dispatch_worker_run_id===workerRunId||
    outcome.approval_request_id!==requestId||outcome.original_work_id!==direction.original_work_id||
@@ -1466,7 +1483,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- selectClaimedPreparedCiDispatch,runClaimedPreparedCiDispatch,returnClaimedPreparedCiProcessObservation,verifyClaimedMaintenanceCaseCi,runClaimedCaseCiEvidenceReturn,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedUniverseSourceDiagnosis,returnClaimedUniverseInvocationEvidence,runClaimedContinuityIndependentReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ selectClaimedPreparedCiDispatch,selectClaimedPreparedCiObservation,runClaimedPreparedCiDispatch,returnClaimedPreparedCiProcessObservation,verifyClaimedMaintenanceCaseCi,runClaimedCaseCiEvidenceReturn,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedUniverseSourceDiagnosis,returnClaimedUniverseInvocationEvidence,runClaimedContinuityIndependentReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

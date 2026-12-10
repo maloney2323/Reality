@@ -180,7 +180,7 @@ export async function verifyClaimedMaintenanceCaseCi({
 // Continuity return before acting, including when this process exits nonzero.
 export async function readPreparedPrivateCiCommandOutcome({
  db,direction,requestId,env=process.env,fetchImpl=fetch,
- readPin,verifyRunner,openSandbox
+ readPin,verifyRunner,openSandbox,waitForCompletion=false
 }={}){
  const hold=status=>safe(status,{independent_ci_verified:false,execution_authorized:false,replay_authorized:false});
  const h=direction?.prepared_frozen_ci_admission;
@@ -243,7 +243,9 @@ export async function readPreparedPrivateCiCommandOutcome({
    return hold('EXACT_PRIVATE_CI_RUNNER_PROOF_MISMATCH_NO_REPLAY');
   const session=verifiedHandle.currentSession();
   if(typeof session?.getCommand!=='function')return hold('EXACT_PRIVATE_CI_COMMAND_UNVERIFIED_NO_REPLAY');
-  const command=await session.getCommand(pinned.provider_command_id,{signal:AbortSignal.timeout(5000)});
+  let command=await session.getCommand(pinned.provider_command_id,{signal:AbortSignal.timeout(5000)});
+  if(waitForCompletion&&command?.cmdId===pinned.provider_command_id&&command.exitCode==null&&typeof command.wait==='function')
+   command=await command.wait({signal:AbortSignal.timeout(22000)});
   if(!match(verifiedHandle)||command?.cmdId!==pinned.provider_command_id)
    return hold('EXACT_PRIVATE_CI_COMMAND_UNVERIFIED_NO_REPLAY');
   if(command.exitCode==null)return hold('EXACT_PRIVATE_CI_COMMAND_PENDING_NO_REPLAY');
