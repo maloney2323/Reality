@@ -2055,6 +2055,15 @@ BEGIN
    ledger_context:=pg_catalog.jsonb_build_object('original_work_id',claimed_event.original_work_id,
     'source_ref',claimed_event.source_ref,'continuity_head_sha256',claimed_event.continuity_head_sha256,
     'continuity_revision',claimed_event.continuity_revision,'observation_sha256',ledger_condition->>'observation_sha256');
+  ELSIF claimed_event.signal_kind='PREPARED_CI_ADMISSION_APPROVED' THEN
+   IF claimed_event.signal_next_action IS DISTINCT FROM 'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+    OR claimed_event.release_continuation_claim_id IS NOT NULL
+    OR NOT reality_internal.exact_prepared_ci_event_approval_current_v1(p_owner_id,p_shift_id,
+     claimed_event.original_work_id,claimed_event.source_ref,claimed_event.continuity_revision,claimed_event.continuity_head_sha256,
+     claimed_event.source_receipt_sha256,claimed_event.previous_receipt_sha256,p_release_sha)
+   THEN RAISE EXCEPTION 'PREPARED_CI_SIGNED_EVENT_AUTHORITY_UNVERIFIED'; END IF;
+   ledger_context:=pg_catalog.jsonb_build_object('original_work_id',claimed_event.original_work_id,
+    'source_ref',claimed_event.source_ref,'prepared_ci_admission_only',true);
   ELSIF claimed_event.signal_kind='VERIFIED_RESERVED_PROVIDER_INVESTIGATION' THEN
    evidence:=reality_internal.read_final_loop_reserved_provider_investigation_v1(claimed_event.owner_id,claimed_event.shift_id,
     claimed_event.original_work_id,claimed_event.source_ref,claimed_event.continuity_head_sha256,claimed_event.continuity_revision);
@@ -2593,6 +2602,10 @@ BEGIN
  ORDER BY a.claimed_at DESC LIMIT 1;
  IF NOT FOUND THEN RETURN NULL;END IF;
  END IF;
+ IF NOT review_release AND pg_catalog.to_regprocedure(
+  'reality_internal.stage_prepared_ci_approval_wake_v1(uuid,uuid,text,text)') IS NOT NULL THEN
+  PERFORM reality_internal.stage_prepared_ci_approval_wake_v1(w.owner_id,w.shift_id,approved_sha,w.plan_fingerprint);
+ END IF;
  is_start:=NOT review_release AND w.governed_start_requested_at IS NOT NULL AND w.governed_start_request_id IS NULL
   AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_shift_worker_pulses_v1 p
    WHERE p.shift_id=w.shift_id AND p.owner_id=w.owner_id
@@ -2630,9 +2643,19 @@ BEGIN
    -- A distinct current qualifier receipt at a terminal boundary can request
    -- evidence-only investigation. The worker MUST preserve the hard budget;
    -- the existing verifier route cannot dispatch old CI for this action.
-   AND ((ev.signal_kind='VERIFIED_RESERVED_PROVIDER_INVESTIGATION' AND review_release
+   AND ((NOT review_release AND ev.signal_kind='PREPARED_CI_ADMISSION_APPROVED'
+    AND ev.parent_continuation_stage IS NULL AND ev.ledger_return_condition_sha256 IS NULL
+    AND ev.release_continuation_claim_id IS NULL
+    AND CASE WHEN pg_catalog.to_regprocedure(
+     'reality_internal.exact_prepared_ci_event_approval_current_v1(uuid,uuid,text,text,bigint,text,text,text,text)') IS NOT NULL
+     THEN reality_internal.exact_prepared_ci_event_approval_current_v1(ev.owner_id,ev.shift_id,ev.original_work_id,
+      ev.source_ref,ev.continuity_revision,ev.continuity_head_sha256,ev.source_receipt_sha256,ev.previous_receipt_sha256,approved_sha)
+     ELSE false END)
+    OR (ev.signal_kind='VERIFIED_RESERVED_PROVIDER_INVESTIGATION' AND review_release
      AND ev.signal_next_action='INVESTIGATE_RESERVED_PROVIDER_OUTCOME_NO_REPLAY' AND ev.release_continuation_claim_id=release_claim) OR
     ev.signal_kind='INDEPENDENT_FROZEN_CI_RECEIPT' OR
+    (NOT review_release AND ev.signal_kind='PREPARED_CI_ADMISSION_APPROVED'
+      AND ev.signal_next_action='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY') OR
     (ev.signal_kind='VERIFIED_SUSPENSION_INVESTIGATION' AND review_release
      AND ev.signal_next_action='INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY'
      AND ev.release_continuation_claim_id=release_claim) OR
@@ -4314,14 +4337,17 @@ ALTER TABLE reality_internal.final_loop_resume_conditions_v1
  ADD CONSTRAINT final_loop_resume_conditions_v1_condition_kind_check CHECK(condition_kind IN
  ('QUALIFIER_PROOF_CHANGED','INDEPENDENT_FROZEN_CI_RECEIPT','VERIFIED_SUSPENSION_INVESTIGATION',
  'VERIFIED_INVESTIGATION_REVIEW','VERIFIED_REVIEW_TECHNICAL_EVIDENCE','VERIFIED_RESERVED_PROVIDER_INVESTIGATION',
- 'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFIED_DIAGNOSTIC_TEST_PREPARATION'));
+ 'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFIED_DIAGNOSTIC_TEST_PREPARATION','PREPARED_CI_ADMISSION_APPROVED'));
 ALTER TABLE reality_internal.final_loop_resume_events_v1
  DROP CONSTRAINT IF EXISTS final_loop_resume_events_v1_signal_kind_check;
 ALTER TABLE reality_internal.final_loop_resume_events_v1
  ADD CONSTRAINT final_loop_resume_events_v1_signal_kind_check CHECK(signal_kind IN
  ('QUALIFIER_PROOF_CHANGED','INDEPENDENT_FROZEN_CI_RECEIPT','VERIFIED_SUSPENSION_INVESTIGATION',
  'VERIFIED_INVESTIGATION_REVIEW','VERIFIED_REVIEW_TECHNICAL_EVIDENCE','VERIFIED_RESERVED_PROVIDER_INVESTIGATION',
- 'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFIED_DIAGNOSTIC_TEST_PREPARATION'));
+ 'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFIED_DIAGNOSTIC_TEST_PREPARATION','PREPARED_CI_ADMISSION_APPROVED'));
+CREATE UNIQUE INDEX IF NOT EXISTS final_loop_prepared_ci_admission_wake_once_v1
+ ON reality_internal.final_loop_resume_events_v1(shift_id,original_work_id,source_receipt_sha256)
+ WHERE signal_kind='PREPARED_CI_ADMISSION_APPROVED';
 CREATE UNIQUE INDEX IF NOT EXISTS final_loop_diagnostic_test_preparation_once_v1
  ON reality_internal.final_loop_resume_events_v1(shift_id,original_work_id,source_receipt_sha256)
  WHERE signal_kind='VERIFIED_DIAGNOSTIC_TEST_PREPARATION';
@@ -4832,7 +4858,7 @@ BEGIN
  -- The existing notifier stages this event inside its normal transport lock.
  -- The insert trigger must not re-enter the notifier on that same event.
  IF TG_TABLE_NAME='final_loop_resume_events_v1' THEN
-  IF NEW.signal_kind='VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE' THEN RETURN NEW;END IF;
+  IF NEW.signal_kind IN ('VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE','PREPARED_CI_ADMISSION_APPROVED') THEN RETURN NEW;END IF;
  END IF;
  -- Preserve reserved provider uncertainty on actual terminal worker records.
  -- No new notification route, no direct HTTP call, no execution grant.
@@ -4940,6 +4966,12 @@ BEGIN
    WHERE a.owner_id=NEW.owner_id AND a.shift_id=NEW.shift_id AND a.state='CLAIMED_ONCE'
     AND a.runtime_scope->>'original_work_id'=NEW.parent_original_work_id AND a.runtime_scope->>'source_ref'=NEW.source_ref;
   ELSIF TG_TABLE_NAME='governed_worker_release_approvals_v1' THEN
+   IF NEW.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' THEN
+    IF NEW.state='APPROVED_ONCE' AND OLD.state IS DISTINCT FROM NEW.state THEN
+     PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
+    END IF;
+    RETURN NEW;
+   END IF;
    IF NEW.capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY' THEN
     PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
     RETURN NEW;
@@ -5118,6 +5150,17 @@ BEGIN
  END;
  RETURN NEW;
 END $function$;
+
+-- Send the exact approval transition to the existing notifier. A release
+-- alias observation is a different event and remains on its existing hook.
+DROP TRIGGER IF EXISTS reality_prepared_ci_approval_governed_wake_v1
+ ON reality_internal.governed_worker_release_approvals_v1;
+CREATE TRIGGER reality_prepared_ci_approval_governed_wake_v1
+ AFTER UPDATE OF state ON reality_internal.governed_worker_release_approvals_v1
+ FOR EACH ROW WHEN (OLD.state IS DISTINCT FROM NEW.state AND NEW.state='APPROVED_ONCE'
+  AND NEW.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY')
+ EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+
 CREATE OR REPLACE FUNCTION reality_internal.canonical_worker_release_scope_current_v1(p_owner_id uuid, p_shift_id uuid, p_scheduled_alias text, p_scope jsonb)
  RETURNS boolean
  LANGUAGE plpgsql

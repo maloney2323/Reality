@@ -390,3 +390,38 @@ test('Universe selects exact private dispatch only from the separate current sig
  assert.equal(select({...args,delivery:{...args.delivery,event_id:prep},claim:{...claim,event_id:prep}}),null);
  assert.equal(select({...args,env:{...e,REALITY_EXACT_PREPARED_CI_DISPATCH_ENABLED:'false'}}),null);
 });
+
+test('Universe only records process evidence from the separately signed outcome reader', async()=>{
+ const u=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const begin=u.indexOf('async function returnClaimedPreparedCiProcessObservation(');
+ const end=u.indexOf('// A provider test receipt is not a continuation receipt.',begin);
+ assert.ok(begin>=0&&end>begin);
+ const run=new Function('UUID','freeze',u.slice(begin,end)+';return returnClaimedPreparedCiProcessObservation;')(
+  /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,Object.freeze);
+ const requestId=incident,leaseId=incident,event_id=incident,original_work_id='work:'+'1'.repeat(32),source_ref='issue:fixture';
+ const direction={event_id,shift_id:shift,original_work_id,source_ref,continuity_head_sha256:digest,
+  prepared_frozen_ci_admission:{preparation_receipt_sha256:digest}};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',worker_run_id:worker,
+  event_id,shift_id:shift,original_work_id,source_ref,execution_authorized:false,prepared_ci_outcome_read_only:true};
+ const releaseReceipt={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:worker,shift_id:shift,
+  release_sha:release,release_activated:false,original_job_completed:false};
+ const outcome={...direction,status:'EXACT_PRIVATE_CI_COMMAND_EXIT_INDEPENDENTLY_OBSERVED',
+  independent_provider_command_exit_verified:true,dispatch_worker_run_id:incident,approval_request_id:requestId,
+  preparation_receipt_sha256:digest,next_action_authorized:false,dispatch_claim_id:incident,
+  runner_session_id:'sbx_private_fixture',provider_command_id:'cmd_private_fixture',provider_exit_code:1};
+ let writes=0;
+ const args={db,direction,requestId,env,workerRunId:worker,leaseId,claim,release:releaseReceipt,
+  read:async()=>outcome,
+  call:async(_db,rpc,input)=>{writes++;assert.equal(rpc,'reality_record_exact_prepared_ci_exit_observation_v1');
+   assert.equal(input.p_exit_code,1);assert.equal(input.p_verifier_run_id,worker);
+   return {...outcome,status:'EXACT_PRIVATE_CI_EXIT_OBSERVATION_RECORDED',test_verdict_verified:false,
+    independent_worker_run_id:worker,installation_authorized:false,receipt_sha256:digest};}};
+ assert.equal((await run({...args,claim:{...claim,prepared_ci_outcome_read_only:false}})).status,
+  'EXACT_PRIVATE_CI_INDEPENDENT_RETURN_WAKE_UNVERIFIED');
+ assert.equal((await run({...args,read:async()=>({...outcome,dispatch_worker_run_id:worker})})).status,
+  'EXACT_PRIVATE_CI_RETURN_RECONCILIATION_NEEDED_NO_REPLAY');
+ const saved=await run(args);
+ assert.equal(saved.receipt_sha256,digest);
+ assert.equal(saved.new_attempt_authorized,false);assert.equal(saved.test_verdict_verified,false);
+ assert.equal(saved.continuity_return_verified,false);assert.equal(writes,1);
+});

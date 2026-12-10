@@ -188,7 +188,7 @@ CREATE OR REPLACE FUNCTION public.reality_read_exact_prepared_maintenance_ci_adm
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $admission$
 DECLARE evidence jsonb; a record; bound jsonb; fp text; authority jsonb; current_grant jsonb; expected_receipt text;
 BEGIN
- IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_ADMISSION_SERVICE_ONLY'; END IF;
+ IF current_user NOT IN ('postgres','service_role') THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_ADMISSION_SERVICE_ONLY'; END IF;
  IF p_request_id IS NULL THEN RETURN NULL; END IF;
  evidence:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(
   p_shift_id,p_maintenance_id,p_original_work_id,p_preparation_receipt_sha256);
@@ -268,6 +268,87 @@ REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admissi
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)
  TO service_role;
 
+-- Reuse the canonical resume queue. Only the existing notifier calls this
+-- after it has chosen a separately authorized and independently observed release.
+CREATE OR REPLACE FUNCTION reality_internal.stage_prepared_ci_approval_wake_v1(
+ p_owner uuid,p_shift uuid,p_release text,p_plan text
+) RETURNS uuid LANGUAGE plpgsql SET search_path='' AS $prepared_wake$
+DECLARE a record; e jsonb; original text; source text; h text; rev bigint; prior text; proof text; ev uuid;
+ kind constant text:='PREPARED_CI_ADMISSION_APPROVED';
+ action constant text:='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+BEGIN
+ IF current_user<>'postgres' THEN RETURN NULL; END IF;
+ -- Do not fall back to a prior release or choose one of several candidates.
+ SELECT t.* INTO STRICT a FROM reality_internal.governed_worker_release_approvals_v1 t
+ WHERE t.owner_id=p_owner AND t.shift_id=p_shift AND t.release_sha=p_release
+  AND t.capability_key=action AND t.state='APPROVED_ONCE' AND t.claim_id IS NULL
+  AND t.expires_at>pg_catalog.clock_timestamp() AND t.runtime_scope->>'plan_fingerprint'=p_plan
+  AND coalesce(t.runtime_scope->>'maintenance_id','')~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 x
+   WHERE x.shift_id=p_shift AND x.owner_id=p_owner AND x.signal_kind=kind
+    AND x.original_work_id=t.runtime_scope->>'original_work_id'
+    AND x.source_receipt_sha256=t.runtime_scope->>'preparation_receipt_sha256');
+ original:=a.runtime_scope->>'original_work_id';source:=a.runtime_scope->>'source_ref';
+ proof:=a.runtime_scope->>'preparation_receipt_sha256';prior:=a.approval_receipt_sha256;
+ e:=public.reality_read_exact_prepared_maintenance_ci_admission_v1(
+  p_shift,(a.runtime_scope->>'maintenance_id')::uuid,original,proof,a.request_id);
+ IF e IS NULL OR e->>'owner_id' IS DISTINCT FROM p_owner::text OR e->>'source_ref' IS DISTINCT FROM source
+  OR coalesce(e->>'continuity_revision','')!~'^[1-9][0-9]{0,15}$'
+  OR coalesce(e->>'continuity_head_sha256','')!~'^sha256:[a-f0-9]{64}$'
+  OR coalesce(e->>'prepared_ci_sandbox_session_id','')!~'^sbx_[A-Za-z0-9_-]{8,110}$'
+  OR coalesce(e->>'prepared_ci_runner_proof_sha256','')!~'^sha256:[a-f0-9]{64}$'
+ THEN RETURN NULL; END IF;
+ h:=e->>'continuity_head_sha256';rev:=(e->>'continuity_revision')::bigint;
+ INSERT INTO reality_internal.final_loop_resume_conditions_v1
+ (owner_id,shift_id,original_work_id,source_ref,condition_kind,continuity_head_sha256,continuity_revision,
+  subscribed_receipt_sha256,next_qualified_action,unresolved_proof_gates,proposed_transition,state,last_signaled_receipt_sha256)
+ VALUES(p_owner,p_shift,original,source,kind,h,rev,prior,action,'[]'::jsonb,'RECOVER','SHADOW_SIGNALED',proof)
+ ON CONFLICT(shift_id,original_work_id,condition_kind) DO UPDATE
+  SET continuity_head_sha256=excluded.continuity_head_sha256,continuity_revision=excluded.continuity_revision,
+   subscribed_receipt_sha256=excluded.subscribed_receipt_sha256,last_signaled_receipt_sha256=excluded.last_signaled_receipt_sha256,
+   updated_at=pg_catalog.clock_timestamp()
+  WHERE final_loop_resume_conditions_v1.owner_id=excluded.owner_id AND final_loop_resume_conditions_v1.source_ref=excluded.source_ref
+   AND final_loop_resume_conditions_v1.continuity_revision<=excluded.continuity_revision
+   AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 x
+    WHERE x.shift_id=p_shift AND x.owner_id=p_owner AND x.original_work_id=original
+     AND x.signal_kind=kind AND x.state='SHADOW_PENDING');
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ INSERT INTO reality_internal.final_loop_resume_events_v1
+ (owner_id,shift_id,original_work_id,source_ref,signal_kind,continuity_head_sha256,continuity_revision,
+  previous_receipt_sha256,source_receipt_sha256,event_causality_sha256,signal_next_action,governed_wake_requested_at)
+ VALUES(p_owner,p_shift,original,source,kind,h,rev,prior,proof,
+  'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   p_shift::text||'|'||original||'|'||h||'|'||rev::text||'|'||prior||'|'||proof,'UTF8')),'hex'),
+  action,pg_catalog.clock_timestamp())
+ ON CONFLICT DO NOTHING RETURNING event_id INTO ev;
+ RETURN ev;
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
+END $prepared_wake$;
+REVOKE ALL ON FUNCTION reality_internal.stage_prepared_ci_approval_wake_v1(uuid,uuid,text,text) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.exact_prepared_ci_event_approval_current_v1(
+ p_owner uuid,p_shift uuid,p_original text,p_source text,p_rev bigint,p_head text,
+ p_proof text,p_receipt text,p_release text
+) RETURNS boolean LANGUAGE plpgsql STABLE SET search_path='' AS $prepared_event$
+DECLARE a record; d jsonb;
+BEGIN
+ SELECT t.* INTO STRICT a FROM reality_internal.governed_worker_release_approvals_v1 t
+ WHERE t.owner_id=p_owner AND t.shift_id=p_shift AND t.release_sha=p_release
+  AND t.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  AND t.approval_receipt_sha256=p_receipt AND t.runtime_scope->>'original_work_id'=p_original
+  AND t.runtime_scope->>'source_ref'=p_source AND t.runtime_scope->>'preparation_receipt_sha256'=p_proof
+  AND coalesce(t.runtime_scope->>'maintenance_id','')~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$';
+ d:=public.reality_read_exact_prepared_maintenance_ci_admission_v1(
+  p_shift,(a.runtime_scope->>'maintenance_id')::uuid,p_original,p_proof,a.request_id);
+ RETURN coalesce(d->>'continuity_head_sha256'=p_head AND d->>'continuity_revision'=p_rev::text
+  AND d->>'source_ref'=p_source AND d->>'owner_id'=p_owner::text,false);
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN false;
+END $prepared_event$;
+REVOKE ALL ON FUNCTION reality_internal.exact_prepared_ci_event_approval_current_v1(uuid,uuid,text,text,bigint,text,text,text,text)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.exact_prepared_ci_event_approval_current_v1(uuid,uuid,text,text,bigint,text,text,text,text)
+ TO service_role;
+
 -- Find approval from the exact current Ledger preparation, never from an
 -- HTTP request or a model suggestion. A different release cannot supply it.
 CREATE OR REPLACE FUNCTION public.reality_resolve_prepared_ci_approval_for_release_v1(
@@ -296,6 +377,7 @@ BEGIN
     AND e.signal_kind='PREPARED_CI_ADMISSION_APPROVED'
     AND e.signal_next_action='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
     AND e.source_receipt_sha256=p_preparation_receipt_sha256
+    AND e.previous_receipt_sha256=evidence->>'approval_receipt_sha256'
     AND e.continuity_head_sha256=evidence->>'continuity_head_sha256'
     AND e.continuity_revision::text=evidence->>'continuity_revision')
    THEN RETURN NULL; END IF;
@@ -456,6 +538,14 @@ BEGIN
    IF NOT FOUND THEN RETURN NULL; END IF;
    dispatch:=dispatch||pg_catalog.jsonb_build_object(
     'state','PROVIDER_RUN_PINNED','command_id',p_command_id,'pinned_at',pg_catalog.clock_timestamp());
+   UPDATE reality_internal.final_loop_resume_events_v1 ev
+   SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+   WHERE ev.owner_id=a.owner_id AND ev.shift_id=a.shift_id AND ev.governed_wake_worker_run_id=p_worker_run_id
+    AND ev.state='SHADOW_PENDING' AND ev.signal_kind='PREPARED_CI_ADMISSION_APPROVED'
+    AND ev.previous_receipt_sha256=a.approval_receipt_sha256
+    AND ev.source_receipt_sha256=scope->>'preparation_receipt_sha256'
+    AND ev.original_work_id=scope->>'original_work_id' AND ev.source_ref=scope->>'source_ref';
+   IF NOT FOUND THEN RETURN NULL; END IF;
    UPDATE reality_internal.governed_worker_release_approvals_v1 r SET exact_test_dispatch=dispatch
    WHERE r.request_id=p_request_id AND r.claim_id=p_claim_id;
  ELSIF dispatch->>'state' IS DISTINCT FROM 'PROVIDER_RUN_PINNED'
@@ -520,6 +610,73 @@ END $read_run$;
 REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_ci_provider_run_v1(uuid,uuid,text,text,uuid)
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_ci_provider_run_v1(uuid,uuid,text,text,uuid)
+ TO service_role;
+
+-- Retain an independent provider observation without manufacturing a test
+-- verdict. The dispatch worker cannot write its own observation, and neither
+-- a nonzero exit nor an unavailable runner is a confirmed failure of the test.
+CREATE OR REPLACE FUNCTION public.reality_record_exact_prepared_ci_exit_observation_v1(
+ p_request_id uuid,p_claim_id uuid,p_session_id text,p_command_id text,
+ p_verifier_run_id uuid,p_verifier_lease_id uuid,p_exit_code integer
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $observe$
+DECLARE a record; d jsonb; evidence jsonb; receipt text; stored jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_OBSERVATION_SERVICE_ONLY'; END IF;
+ IF p_verifier_run_id IS NULL OR p_verifier_lease_id IS NULL OR p_exit_code IS NULL
+  OR p_exit_code NOT BETWEEN 0 AND 255 THEN RETURN NULL; END IF;
+ SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.request_id=p_request_id AND r.claim_id=p_claim_id AND r.state='CLAIMED_ONCE'
+ AND r.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+ FOR UPDATE OF r;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ d:=a.exact_test_dispatch;
+ IF d->>'state' IS DISTINCT FROM 'PROVIDER_RUN_PINNED'
+  OR d->>'session_id' IS DISTINCT FROM p_session_id OR d->>'command_id' IS DISTINCT FROM p_command_id
+  OR d->>'worker_run_id'=p_verifier_run_id::text OR d->>'lease_id'=p_verifier_lease_id::text
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+   JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
+   JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+   JOIN reality_internal.final_loop_resume_events_v1 ev ON ev.governed_wake_worker_run_id=w.worker_run_id
+    AND ev.owner_id=a.owner_id AND ev.shift_id=a.shift_id
+    AND ev.original_work_id=a.runtime_scope->>'original_work_id' AND ev.source_ref=a.runtime_scope->>'source_ref'
+    AND ev.continuity_head_sha256=a.runtime_scope->>'continuity_head_sha256'
+    AND ev.continuity_revision::text=a.runtime_scope->>'continuity_revision'
+    AND ev.previous_receipt_sha256=a.runtime_scope->>'preparation_receipt_sha256'
+    AND ev.signal_next_action='READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY'
+   WHERE w.worker_run_id=p_verifier_run_id AND w.worker_lease_id=p_verifier_lease_id
+    AND w.owner_id=a.owner_id AND w.shift_id=a.shift_id AND w.running_release_sha=a.release_sha
+    AND w.operating_lane='NORMAL_SIGNED_SHIFT' AND ev.governed_wake_requested_at IS NOT NULL
+    AND 'READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY'=ANY(w.registered_capabilities)
+    AND r.status='STARTED' AND r.started_at>=(d->>'pinned_at')::timestamptz AND r.finished_at IS NULL
+    AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+    AND l.lease_expires_at>pg_catalog.clock_timestamp())
+ THEN RETURN NULL; END IF;
+ evidence:=pg_catalog.jsonb_build_object('evidence_kind','EXACT_PRIVATE_CI_PROVIDER_PROCESS_EXIT_ONLY',
+  'approval_request_id',p_request_id,'dispatch_claim_id',p_claim_id,'provider_command_id',p_command_id,
+  'runner_session_id',p_session_id,'runner_proof_sha256',d->>'runner_proof_sha256',
+  'original_work_id',a.runtime_scope->>'original_work_id','owner_id',a.owner_id,'shift_id',a.shift_id,
+  'source_ref',a.runtime_scope->>'source_ref','continuity_root_id',a.runtime_scope->>'continuity_root_id',
+  'continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256','continuity_revision',a.runtime_scope->'continuity_revision',
+  'preparation_receipt_sha256',a.runtime_scope->>'preparation_receipt_sha256',
+  'frozen_test_source_sha256',a.runtime_scope->>'frozen_test_source_sha256',
+  'provider_exit_code',p_exit_code,'independent_worker_run_id',p_verifier_run_id,
+  'test_verdict_verified',false,'execution_authorized',false,'installation_authorized',false,
+  'original_job_completed',false,'replay_authorized',false,'production_changed',false);
+ receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(evidence::text,'UTF8')),'hex');
+ stored:=d->'independent_process_observation';
+ IF stored IS NOT NULL THEN
+  RETURN CASE WHEN stored->>'receipt_sha256'=receipt THEN stored ELSE NULL END;
+ END IF;
+ evidence:=evidence||pg_catalog.jsonb_build_object('status','EXACT_PRIVATE_CI_EXIT_OBSERVATION_RECORDED',
+  'receipt_sha256',receipt);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 r
+ SET exact_test_dispatch=d||pg_catalog.jsonb_build_object('independent_process_observation',evidence)
+ WHERE r.request_id=p_request_id AND r.claim_id=p_claim_id;
+ RETURN evidence;
+END $observe$;
+REVOKE ALL ON FUNCTION public.reality_record_exact_prepared_ci_exit_observation_v1(uuid,uuid,text,text,uuid,uuid,integer)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_exact_prepared_ci_exit_observation_v1(uuid,uuid,text,text,uuid,uuid,integer)
  TO service_role;
 
 -- Private staging is not an approval, run, or publication. The caller must

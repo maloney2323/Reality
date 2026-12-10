@@ -8,6 +8,6 @@ BEGIN
    AND p.prorettype='pg_catalog.trigger'::pg_catalog.regtype AND l.lanname='plpgsql'
    AND p.prosecdef AND EXISTS(SELECT 1 FROM pg_catalog.pg_options_to_table(p.proconfig) cfg
     WHERE cfg.option_name='search_path' AND cfg.option_value IN ('','""'))
-   AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.prosrc,'UTF8')),'hex')='0b0b2502f85e22c659b63ba509b282cdee74f364a4c2b23ceaeae71c4788ee69'
+   AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.prosrc,'UTF8')),'hex')='4f58a929b6165dad71140c3de3683723be0bd7d10310ccd9390992d821a16eb0'
  ) THEN RAISE EXCEPTION 'EXACT_CASE_CI_WAKE_BASELINE_CHANGED'; END IF;
 END $baseline$;

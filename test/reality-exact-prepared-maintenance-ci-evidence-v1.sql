@@ -16,10 +16,18 @@ CREATE TABLE reality_internal.owner_internal_maintenance_jobs_v1(
  original_job_completed boolean,production_changed boolean,independent_frozen_test_receipt_sha256 text,
  exact_install_approval_receipt_sha256 text,repaired_capability_receipt_sha256 text);
 CREATE TABLE reality_internal.final_loop_resume_events_v1(
- event_id uuid,owner_id uuid,shift_id uuid,original_work_id text,source_ref text,state text,signal_kind text,
+ event_id uuid DEFAULT gen_random_uuid(),owner_id uuid,shift_id uuid,original_work_id text,source_ref text,state text DEFAULT 'SHADOW_PENDING',signal_kind text,
  signal_next_action text,source_receipt_sha256 text,previous_receipt_sha256 text,
  governed_wake_worker_run_id uuid,release_continuation_claim_id uuid,observed_at timestamptz,
- continuity_head_sha256 text,continuity_revision bigint);
+ continuity_head_sha256 text,continuity_revision bigint,
+ event_causality_sha256 text,governed_wake_requested_at timestamptz);
+CREATE UNIQUE INDEX fixture_prepared_admission_wake_once ON reality_internal.final_loop_resume_events_v1
+ (shift_id,original_work_id,source_receipt_sha256) WHERE signal_kind='PREPARED_CI_ADMISSION_APPROVED';
+CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
+ owner_id uuid,shift_id uuid,original_work_id text,source_ref text,condition_kind text,
+ continuity_head_sha256 text,continuity_revision bigint,subscribed_receipt_sha256 text,next_qualified_action text,
+ unresolved_proof_gates jsonb,proposed_transition text,state text,last_signaled_receipt_sha256 text,
+ updated_at timestamptz DEFAULT now(), UNIQUE(shift_id,original_work_id,condition_kind));
 CREATE TABLE reality_internal.signed_worker_actual_runs_v1(
  run_id uuid,status text,worker_stage text,finished_at timestamptz,started_at timestamptz);
 CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(
@@ -114,7 +122,8 @@ DECLARE
  other_maintenance uuid:=gen_random_uuid(); other_event uuid:=gen_random_uuid();
  other_run uuid:=gen_random_uuid(); other_lease uuid:=gen_random_uuid(); other_request uuid:=gen_random_uuid();
  other_envelope jsonb; other_receipt text; other_draft jsonb;
- dispatch_event uuid:=gen_random_uuid(); dispatch_worker uuid:=gen_random_uuid(); dispatch_lease uuid:=gen_random_uuid();
+ verify_event uuid:=gen_random_uuid(); verify_worker uuid:=gen_random_uuid(); verify_lease uuid:=gen_random_uuid();
+ dispatch_event uuid; dispatch_worker uuid:=gen_random_uuid(); dispatch_lease uuid:=gen_random_uuid();
 BEGIN
  qualified_scope:=jsonb_build_object('review_receipt_sha256',review,'investigation_receipt_sha256',investigation,
   'continuity_head_sha256',head,'continuity_revision',22,'continuity_root_id',gen_random_uuid(),
@@ -186,6 +195,7 @@ BEGIN
  approval_scope:=approval_scope||jsonb_build_object('capability_key',admit_action,
   'target_environment','CANONICAL_BENCHMARK_PREVIEW','release_sha',release,'release_ref',branch,
   'provider_release_proof_sha256',head,'independent_isolation_proof_sha256',review,
+  'plan_fingerprint',review,
   'approved_runnable_commit_sha',runnable,'approved_runnable_artifact_sha256',artifact,
   'prepared_ci_sandbox_session_id','sbx_prepared_fixture','prepared_ci_runner_proof_sha256',review,
   'isolated_frozen_ci_only',true,'external_publication_authorized',false,'child_execution_enabled',false,
@@ -236,9 +246,19 @@ BEGIN
  THEN RAISE EXCEPTION 'EXPIRED_APPROVAL_READMITTED'; END IF;
  UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=now()+interval '5 minutes'
  WHERE request_id=approval_request;
- INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES
-  (dispatch_event,o,s,work,source,'SHADOW_OBSERVED','PREPARED_CI_ADMISSION_APPROVED',
-   admit_action,receipt,review,dispatch_worker,c,now(),head,22);
+ RESET ROLE;
+ IF reality_internal.stage_prepared_ci_approval_wake_v1(o,s,previous,review) IS NOT NULL
+ THEN RAISE EXCEPTION 'STALE_RELEASE_COULD_STAGE_PREPARED_WAKE'; END IF;
+ dispatch_event:=reality_internal.stage_prepared_ci_approval_wake_v1(o,s,release,review);
+ IF dispatch_event IS NULL OR reality_internal.stage_prepared_ci_approval_wake_v1(o,s,release,review) IS NOT NULL
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1
+  WHERE event_id=dispatch_event AND owner_id=o AND original_work_id=work AND source_receipt_sha256=receipt
+   AND previous_receipt_sha256=approval_receipt AND signal_kind='PREPARED_CI_ADMISSION_APPROVED'
+   AND state='SHADOW_PENDING' AND governed_wake_requested_at IS NOT NULL AND governed_wake_worker_run_id IS NULL)
+ THEN RAISE EXCEPTION 'EXACT_APPROVAL_DID_NOT_STAGE_SINGLE_DURABLE_WAKE'; END IF;
+ SET LOCAL ROLE service_role;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_worker_run_id=dispatch_worker
+ WHERE event_id=dispatch_event;
  IF NOT coalesce(public.reality_resolve_prepared_ci_approval_for_release_v1(
   s,m,work,receipt,release,dispatch_event,dispatch_worker)
   @> jsonb_build_object('approval_request_id',approval_request),false)
@@ -299,6 +319,27 @@ BEGIN
    'execution_authorized',false,'continuity_head_sha256',head),false)
  OR public.reality_read_exact_prepared_ci_provider_run_v1(s,other_maintenance,other_work,other_receipt,approval_request) IS NOT NULL
  THEN RAISE EXCEPTION 'INDEPENDENT_READER_NOT_EXACT_ORIGINAL_BOUND'; END IF;
+ IF public.reality_record_exact_prepared_ci_exit_observation_v1(approval_request,(proof->>'dispatch_claim_id')::uuid,
+  'sbx_prepared_fixture','cmd_prepared_fixture',dispatch_worker,dispatch_lease,1) IS NOT NULL
+ THEN RAISE EXCEPTION 'DISPATCH_WORKER_SELF_VERIFIED'; END IF;
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES
+  (verify_worker,'STARTED','PRIVATE_CI_PROCESS_OBSERVATION',NULL,clock_timestamp());
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES
+  (verify_worker,o,s,c,release,'NORMAL_SIGNED_SHIFT',ARRAY['READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY'],verify_lease,clock_timestamp());
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
+  (verify_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '5 minutes');
+ INSERT INTO reality_internal.final_loop_resume_events_v1
+  (event_id,owner_id,shift_id,original_work_id,source_ref,signal_next_action,previous_receipt_sha256,
+    governed_wake_worker_run_id,continuity_head_sha256,continuity_revision,governed_wake_requested_at)
+ VALUES(verify_event,o,s,work,source,'READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY',receipt,
+  verify_worker,head,22,clock_timestamp());
+ IF NOT coalesce(public.reality_record_exact_prepared_ci_exit_observation_v1(approval_request,(proof->>'dispatch_claim_id')::uuid,
+  'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,verify_lease,1)
+  @> jsonb_build_object('test_verdict_verified',false,'replay_authorized',false,'provider_exit_code',1,'original_work_id',work),false)
+ THEN RAISE EXCEPTION 'DISTINCT_SIGNED_WORKER_COULD_NOT_RETURN_PROCESS_OBSERVATION'; END IF;
+ IF public.reality_record_exact_prepared_ci_exit_observation_v1(approval_request,(proof->>'dispatch_claim_id')::uuid,
+  'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,verify_lease,0) IS NOT NULL
+ THEN RAISE EXCEPTION 'RECORDED_EXIT_OBSERVATION_COULD_BE_REWRITTEN'; END IF;
  IF nullif(current_setting('reality.prepared_fixture_commit',true),'') IS NOT NULL THEN
   PERFORM set_config('reality.prepared_fixture_claim',(proof||'{"fixture_only":true}'::jsonb)::text,true);
  END IF;
