@@ -53,7 +53,9 @@
  };
  const internalConsentText=scope=>'Start Job allows Reality to '+scope.actions
   .map(x=>internalActionLabels[x]).join(', ')+
-  ' for the listed work only. Each action needs its own governed claim. This does not approve installation or public publication.';
+  ' for the listed work only. Each action needs its own governed claim. This does not approve installation or public publication.'+
+  (scope.frozen_test_window_anchor==='SCHEDULED_START_OR_AUTHORIZATION'&&scope.frozen_test_window_hours===4?
+   ' Frozen-test consent lasts up to four hours from the later of authorization or scheduled start, and ends when the shift ends.':'');
  const limits=make('p','reality-chat-maintenance-limits',
   'Continuing a shift is NOT approval to install code. Each independently tested installation requires its own exact authorization.');
  // One actual exact approval is now visible in Chat. The historical inbox
