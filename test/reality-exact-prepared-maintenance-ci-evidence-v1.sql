@@ -145,6 +145,14 @@ BEGIN
   'approved_runnable_commit_sha',runnable,'approved_runnable_artifact_sha256',artifact,
   'isolated_frozen_ci_only',true,'external_publication_authorized',false,'child_execution_enabled',false,
   'parent_delivery_enabled',false,'installation_authorized',false,'replay_authorized',false,'production_changed',false);
+ IF NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(o,s,approval_scope)
+ OR reality_internal.exact_prepared_ci_approval_scope_current_v1(o,s,
+  approval_scope||jsonb_build_object('original_work_id',other_work))
+ OR reality_internal.exact_prepared_ci_approval_scope_current_v1(o,s,
+  approval_scope||jsonb_build_object('frozen_test_source_sha256',review))
+ OR reality_internal.exact_prepared_ci_approval_scope_current_v1(o,s,
+  approval_scope||'{"activation_artifact":{} }'::jsonb)
+ THEN RAISE EXCEPTION 'CONTROLLER_EXACT_FROZEN_SCOPE_NOT_FAIL_CLOSED'; END IF;
  approval_fp:='sha256:'||encode(sha256(convert_to(concat_ws('|',o::text,s::text,alias,release,branch,
   admit_action,previous,branch,'12345',head,review,approval_scope::text),'UTF8')),'hex');
  approval_receipt:='sha256:'||encode(sha256(convert_to(concat_ws('|','APPROVED',approval_request::text,

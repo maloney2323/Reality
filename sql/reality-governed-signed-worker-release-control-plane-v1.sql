@@ -248,6 +248,7 @@ BEGIN
  WHERE a.owner_id=p_owner_id AND a.shift_id=p_shift_id
    AND a.release_sha=p_release_sha AND a.release_ref=p_release_ref
    AND a.capability_key=p_capability_key
+   AND p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
    AND a.scheduled_alias=p_scheduled_alias
    AND a.previous_release_sha=p_previous_release_sha
    AND a.previous_release_ref=p_previous_release_ref

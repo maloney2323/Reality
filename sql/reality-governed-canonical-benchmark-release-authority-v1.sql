@@ -86,12 +86,15 @@ BEGIN
   OR p_scope->>'parent_delivery_enabled' IS DISTINCT FROM 'false'
   OR p_scope->>'production_changed' IS DISTINCT FROM 'false'
   OR coalesce(p_scope->>'capability_key','') NOT IN
-   ('REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM')
+   ('REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY')
   OR (p_scope->>'capability_key'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM' AND (
    coalesce(p_scope->>'isolated_deployment_id','') !~ '^dpl_[A-Za-z0-9_-]{8,75}$'
    OR p_scope->>'isolated_deployment_id'=p_scope->>'target_deployment_id'
    OR coalesce(p_scope->>'isolated_transport_host','') !~ '^[-a-z0-9]+[.]vercel[.]app$'
    OR coalesce(p_scope->>'independent_transport_proof_sha256','') !~ '^sha256:[a-f0-9]{64}$'))
+ THEN RETURN false; END IF;
+ IF p_scope->>'capability_key'='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  AND NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(p_owner_id,p_shift_id,p_scope)
  THEN RETURN false; END IF;
  IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 sh
   JOIN reality_internal.governed_employee_completion_warrants_v1 w
@@ -138,6 +141,8 @@ BEGIN
   AND o->>'source_proof_verified'='true'
   AND o->>'execution_permitted_by_handoff'='false'
   AND o->>'independent_original_outcome_verified'='false'
+  AND (p_scope->>'capability_key'<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' OR
+       o->>'next_qualified_action'='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY')
   AND (p_scope->>'capability_key'<>'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM' OR
        o->>'next_qualified_action'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM');
  IF n<>1 THEN RETURN false;END IF;
@@ -259,6 +264,10 @@ BEGIN
    'status','SIGNED_RELEASE_EXACT_OWNER_PACKET_NOT_APPROVABLE',
    'owner_approval_granted',false);
  END IF;
+ IF rec.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  AND NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(rec.owner_id,rec.shift_id,rec.runtime_scope)
+ THEN RETURN pg_catalog.jsonb_build_object('status','SIGNED_RELEASE_EXACT_OWNER_PACKET_NOT_APPROVABLE',
+  'owner_approval_granted',false); END IF;
  receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
   pg_catalog.concat_ws('|','APPROVED',p_request_id::text,
    rec.proposal_fingerprint,rec.owner_id::text,now_at::text),'UTF8')),'hex');
@@ -331,6 +340,7 @@ BEGIN
  WHERE a.owner_id=p_owner_id AND a.shift_id=p_shift_id
    AND a.release_sha=p_release_sha AND a.release_ref=p_release_ref
    AND a.capability_key=p_capability_key
+   AND p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
    AND a.scheduled_alias=p_scheduled_alias
    AND a.previous_release_sha=p_previous_release_sha
    AND a.previous_release_ref=p_previous_release_ref

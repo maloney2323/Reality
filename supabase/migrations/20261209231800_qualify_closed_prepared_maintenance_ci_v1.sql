@@ -138,6 +138,48 @@ REVOKE ALL ON FUNCTION reality_internal.qualify_closed_prepared_maintenance_ci_v
 GRANT EXECUTE ON FUNCTION reality_internal.qualify_closed_prepared_maintenance_ci_v1(uuid) TO postgres;
 
 -- Match an already-approved, exact CI request to the closed preparation.
+
+-- Bind an independently qualified test transport to the current private
+-- Ledger preparation, before the existing controller can prepare or approve
+-- its packet. Admission is not an alias switch or an installation.
+CREATE OR REPLACE FUNCTION reality_internal.exact_prepared_ci_approval_scope_current_v1(
+ p_owner uuid,p_shift uuid,p_scope jsonb
+) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $scope$
+DECLARE e jsonb; k text;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role')
+  OR p_owner IS NULL OR p_shift IS NULL OR jsonb_typeof(p_scope) IS DISTINCT FROM 'object'
+  OR p_scope->>'capability_key' IS DISTINCT FROM 'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  OR p_scope->>'target_environment' IS DISTINCT FROM 'CANONICAL_BENCHMARK_PREVIEW'
+  OR p_scope->>'owner_id' IS DISTINCT FROM p_owner::text
+  OR p_scope->>'shift_id' IS DISTINCT FROM p_shift::text
+  OR coalesce(p_scope->>'maintenance_id','') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+  OR coalesce(p_scope->>'provider_release_proof_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(p_scope->>'independent_isolation_proof_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(p_scope->>'approved_runnable_artifact_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(p_scope->>'approved_runnable_commit_sha','') !~ '^[a-f0-9]{40}$'
+  OR NOT coalesce(p_scope @> '{"isolated_frozen_ci_only":true,"external_publication_authorized":false,
+   "child_execution_enabled":false,"parent_delivery_enabled":false,"installation_authorized":false,
+   "replay_authorized":false,"production_changed":false}'::jsonb,false)
+  OR p_scope ? 'activation_artifact' OR p_scope->>'diagnostic_only'='true'
+ THEN RETURN false; END IF;
+ e:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(
+  p_shift,(p_scope->>'maintenance_id')::uuid,p_scope->>'original_work_id',p_scope->>'preparation_receipt_sha256');
+ IF e IS NULL OR e->>'owner_id' IS DISTINCT FROM p_owner::text
+  OR e->>'shift_id' IS DISTINCT FROM p_shift::text THEN RETURN false; END IF;
+ FOREACH k IN ARRAY ARRAY['owner_id','shift_id','maintenance_id','original_work_id','source_ref',
+  'source_head_sha','source_proof_sha256','continuity_root_id','continuity_head_sha256','continuity_revision',
+  'preparation_receipt_sha256','independent_review_receipt_sha256','frozen_test_source_sha256',
+  'target_source_path','target_source_blob_sha'] LOOP
+  IF e->>k IS NULL OR p_scope->k IS DISTINCT FROM e->k THEN RETURN false; END IF;
+ END LOOP;
+ RETURN true;
+END $scope$;
+REVOKE ALL ON FUNCTION reality_internal.exact_prepared_ci_approval_scope_current_v1(uuid,uuid,jsonb)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.exact_prepared_ci_approval_scope_current_v1(uuid,uuid,jsonb)
+ TO service_role;
+
 -- This read is not release approval, a lease claim, a runner or dispatch.
 -- A separate signed effect claim is still required before provider work.
 CREATE OR REPLACE FUNCTION public.reality_read_exact_prepared_maintenance_ci_admission_v1(
@@ -181,7 +223,8 @@ BEGIN
   'isolated_frozen_ci_only',true,'external_publication_authorized',false,
   'child_execution_enabled',false,'parent_delivery_enabled',false,
   'installation_authorized',false,'replay_authorized',false,'production_changed',false);
- IF NOT coalesce(a.runtime_scope @> bound,false)
+ IF NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(a.owner_id,a.shift_id,a.runtime_scope)
+  OR NOT coalesce(a.runtime_scope @> bound,false)
   OR coalesce(a.runtime_scope->>'approved_runnable_commit_sha','') !~ '^[a-f0-9]{40}$'
   OR coalesce(a.runtime_scope->>'approved_runnable_artifact_sha256','') !~ '^sha256:[a-f0-9]{64}$'
  THEN RETURN NULL; END IF;

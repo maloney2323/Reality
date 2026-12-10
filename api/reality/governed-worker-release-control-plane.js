@@ -516,6 +516,27 @@ export default async function handler(req,res){
    return result(res,409,'GOVERNED_RELEASE_EXACT_OWNER_APPROVAL_PENDING',{
     release_switch_attempted:false
    });
+  // A frozen-test approval belongs to the existing isolated runner. The
+  // release switch must not consume it or mutate the signed-worker alias.
+  if(proof.candidate?.capability_key==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'){
+   const scope=proof.candidate.runtime_scope;
+   const approvedScope=approval.runtime_scope;
+   if(scope?.isolated_frozen_ci_only!==true||approvedScope?.isolated_frozen_ci_only!==true||
+    scope?.external_publication_authorized!==false||approvedScope?.external_publication_authorized!==false||
+    scope?.installation_authorized!==false||approvedScope?.installation_authorized!==false||
+    approval.decision_state!=='APPROVED_ONCE'||
+    !HASH.test(approval.receipt_sha256||'')||
+    ['owner_id','shift_id','original_work_id','maintenance_id','preparation_receipt_sha256',
+     'frozen_test_source_sha256','target_source_blob_sha','approved_runnable_commit_sha','approved_runnable_artifact_sha256']
+     .some(k=>typeof scope[k]!=='string'||!scope[k]||scope[k]!==approvedScope[k]))
+    return result(res,409,'EXACT_FROZEN_TEST_APPROVAL_READBACK_UNVERIFIED',{release_switch_attempted:false});
+   if(!ownerApprove||req.body.intent!=='OWNER_APPROVE_EXACT_RELEASE')
+    return result(res,409,'EXACT_FROZEN_TEST_APPROVAL_NOT_A_RELEASE_SWITCH',{release_switch_attempted:false});
+   return result(res,200,'EXACT_FROZEN_TEST_APPROVED_FOR_ISOLATED_CLAIM',{
+    request_id:req.body.request_id,approval_receipt_sha256:approval.receipt_sha256,
+    release_switch_attempted:false,next_governed_action:'CLAIM_EXACT_PREPARED_FROZEN_TEST_ONCE'
+   });
+  }
   if(req.body.intent==='PREPARE_EXACT_RELEASE'||req.body.intent==='OWNER_PREPARE_EXACT_RELEASE')
    return result(res,200,'GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ',{
     release_switch_attempted:false,

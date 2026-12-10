@@ -694,7 +694,8 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    currentAlias.alias!==schedule.host||!SHA.test(currentAlias.resolved_release_sha||'')||
    !BRANCH.test(currentAlias.resolved_branch||''))
    throw Error('RELEASE_PREPARATION_EXACT_INDEPENDENT_SCOPE_UNVERIFIED');
-  if(currentAlias.resolved_release_sha===c.sha&&currentAlias.resolved_branch===c.branch)
+  if(cap!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'&&
+   currentAlias.resolved_release_sha===c.sha&&currentAlias.resolved_branch===c.branch)
    return Object.freeze({status:'SIGNED_RELEASE_ALREADY_AT_TARGET_NO_PREPARATION',
     owner_approval_granted:false,release_changed:false,original_job_completed:false});
   const packet=await serviceRpc('reality_prepare_governed_signed_worker_release_v1',{
