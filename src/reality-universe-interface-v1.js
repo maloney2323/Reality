@@ -543,6 +543,48 @@ function projectSignedCaseCiReturn({graph,trigger,caseCi,continuityReturn}={}){
    projectSignedEngineeringReceipt({scope:verified,receipt:caseCi,kind:'CASE_CI'}):null,
   original_job_completed:false,execution_authorized:false,production_changed:false});
 }
+
+// The signed worker supplies its live read functions and closes its own
+// lease. Universe decides whether this exact provider receipt may return to
+// its worldline, and which independently saved evidence it justifies.
+async function runClaimedCaseCiEvidenceReturn({db,env=process.env,delivery,claim,wake,workerRunId,
+ trigger,ingress,readGraph,readContinuity,fetchImpl=fetch,
+ verify=verifyClaimedMaintenanceCaseCi,project=projectSignedCaseCiReturn,
+ readFeedback=readSignedPostActionUniverseFeedback,readArtifact=readExactVerifiedMaintenanceArtifactReturn,
+ evaluate=readSignedWholeCycleVerdict}={}){
+ if(trigger?.status!=='FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY'||
+  trigger.event_id!==delivery?.event_id||claim?.event_id!==delivery?.event_id||
+  wake?.shift_id!==delivery?.shift_id||typeof readGraph!=='function'||typeof readContinuity!=='function')
+  throw Error('EXACT_SIGNED_CASE_CI_OUTCOME_UNVERIFIED');
+ const proof=await verify({db,env,delivery,claim,wake,workerRunId,trigger,fetchImpl});
+ if(proof?.status!=='EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED'){
+  const error=Error('EXACT_SIGNED_CASE_CI_OUTCOME_UNVERIFIED');
+  if(['NO_CURRENT_SIGNED_MAINTENANCE_CASE_CI_REVIEW_WARRANT',
+   'NO_UNREVIEWED_SIGNED_MAINTENANCE_CASE_CI_SCOPE',
+   'NO_PINNED_SIGNED_CASE_CI_GITHUB_RUN_YET',
+   'NO_MATCHING_FROZEN_SOURCE_CASE_OR_PINNED_ARTIFACT',
+   'NO_CURRENT_EXACT_CASE_CI_RESUME_EVENT'].includes(proof?.status)&&
+   proof.case_specific_frozen_red_attested===false&&proof.original_job_completed===false&&
+   proof.installation_authorized===false&&proof.production_changed===false)error.case_ci_hold=proof.status;
+  throw error;
+ }
+ const graph=await readGraph();
+ const continuityReturn=await readContinuity(graph);
+ const continuation=project({graph,trigger,caseCi:proof,continuityReturn});
+ if(continuation.status!=='SIGNED_CASE_CI_CANONICAL_RETURN_VERIFIED')
+  throw Error('EXACT_SIGNED_CASE_CI_CONTINUITY_RETURN_UNVERIFIED_NO_REPLAY');
+ const [universeReturn,artifactReturn]=await Promise.all([
+  readFeedback({db,env,fetchImpl,ingress:ingress?.shared_continuity_guard,readCurrentContinuity:async()=>continuityReturn}),
+  readArtifact({db,env,fetchImpl,trigger,caseCi:proof,continuation})
+ ]);
+ const wholeCycle=await evaluate({db,env,fetchImpl,readGraph,ingress,continuityReturn,
+  universeFeedback:universeReturn.feedback,verifiedContinuation:continuation.continuation});
+ return freeze({safeResult:proof.status,body:freeze({...proof,continuity_return:continuation,
+  final_loop_whole_cycle_acceptance:wholeCycle,final_loop_governed_engineering:continuation.final_loop_governed_engineering,
+  verified_maintenance_artifact_return:artifactReturn,final_loop_blocker_liveness:wholeCycle.blocker_liveness??null,
+  final_loop_universe_feedback:universeReturn.feedback,final_loop_executive_brief:universeReturn.executive})});
+}
+
 // Project only an independently recorded maintenance artifact for the exact
 // signed CI return. This is not the old shift-wide artifact publisher.
 async function readExactVerifiedMaintenanceArtifactReturn({db,trigger,caseCi,continuation,env=process.env,call=shiftRpc,fetchImpl=fetch}={}){
@@ -1332,7 +1374,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedUniverseSourceDiagnosis,returnClaimedUniverseInvocationEvidence,runClaimedContinuityIndependentReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ verifyClaimedMaintenanceCaseCi,runClaimedCaseCiEvidenceReturn,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedUniverseSourceDiagnosis,returnClaimedUniverseInvocationEvidence,runClaimedContinuityIndependentReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

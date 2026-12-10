@@ -661,48 +661,26 @@ export default async function handler(req,res){
     const current=await requireFreshFinalLoopContinuity();
     const trigger=routeVerifiedFinalLoopResumeTrigger({continuity:current,shiftId:wakeReceipt.shift_id,
      claimedEventId:governedWakeScope.event_id});
-    const proof=await Universe.verifyClaimedMaintenanceCaseCi({db,env:process.env,delivery:governedWakeScope,
-     claim:canonicalWakeClaim,wake:wakeReceipt,workerRunId:actualWorkerRunId,trigger,fetchImpl:fetch});
-    if(proof.status!=='EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED'){
-     // Keep the exact missing CI prerequisite in the existing failed-wake
-     // receipt. A held verifier is neither a successful wake nor retry authority.
-     if(['NO_CURRENT_SIGNED_MAINTENANCE_CASE_CI_REVIEW_WARRANT',
-      'NO_UNREVIEWED_SIGNED_MAINTENANCE_CASE_CI_SCOPE',
-      'NO_PINNED_SIGNED_CASE_CI_GITHUB_RUN_YET',
-      'NO_MATCHING_FROZEN_SOURCE_CASE_OR_PINNED_ARTIFACT',
-      'NO_CURRENT_EXACT_CASE_CI_RESUME_EVENT'].includes(proof.status)&&
-      proof.case_specific_frozen_red_attested===false&&proof.original_job_completed===false&&
-      proof.installation_authorized===false&&proof.production_changed===false)
-      workerStage=proof.status;
-     throw Error('EXACT_SIGNED_CASE_CI_OUTCOME_UNVERIFIED');
+    let outcome;
+    try{
+     outcome=await Universe.runClaimedCaseCiEvidenceReturn({db,env:process.env,delivery:governedWakeScope,
+      claim:canonicalWakeClaim,wake:wakeReceipt,workerRunId:actualWorkerRunId,trigger,ingress:current,fetchImpl:fetch,
+      readGraph:async()=>assertRealityUnifiedShiftGraph(await shiftRpc(db,
+       'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id}),
+      readContinuity:requireFreshFinalLoopContinuity});
+    }catch(error){
+     if(error?.case_ci_hold)workerStage=error.case_ci_hold;
+     throw error;
     }
-    const readGraph=async()=>assertRealityUnifiedShiftGraph(await shiftRpc(db,
-     'reality_read_current_shift_execution_graph_v1',{}),{expectedShiftId:wakeReceipt.shift_id});
-    const graph=await readGraph();
-    const continuityReturn=await requireFreshFinalLoopContinuity(graph);
-    const continuation=Universe.projectSignedCaseCiReturn({graph,trigger,caseCi:proof,continuityReturn});
-    if(continuation.status!=='SIGNED_CASE_CI_CANONICAL_RETURN_VERIFIED')
-     throw Error('EXACT_SIGNED_CASE_CI_CONTINUITY_RETURN_UNVERIFIED_NO_REPLAY');
-    const [universeReturn,artifactReturn]=await Promise.all([
-     Universe.readSignedPostActionUniverseFeedback({
-      db,ingress:current.shared_continuity_guard,readCurrentContinuity:async()=>continuityReturn}),
-     Universe.readExactVerifiedMaintenanceArtifactReturn({db,trigger,caseCi:proof,continuation})
-    ]);
-    const wholeCycle=await Universe.readSignedWholeCycleVerdict({db,readGraph,ingress:current,
-     continuityReturn,universeFeedback:universeReturn.feedback,verifiedContinuation:continuation.continuation});
     const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
-     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:proof.status});
+     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:outcome.safeResult});
     if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
      throw Error('EXACT_SIGNED_CASE_CI_COMPLETION_PULSE_UNVERIFIED');
     durableWorkerCompletion=pulse;
     workerStage='EXACT_SIGNED_CASE_CI_VERIFIER';
     if(!await attestCompletion(db))throw Error('EXACT_SIGNED_CASE_CI_WORKER_ATTESTATION_UNVERIFIED');
     if(!await releaseCompletedWake(db))throw Error('EXACT_SIGNED_CASE_CI_LEASE_RELEASE_UNVERIFIED');
-    return res.status(200).json({...proof,continuity_return:continuation,final_loop_whole_cycle_acceptance:wholeCycle,
-     final_loop_governed_engineering:continuation.final_loop_governed_engineering,
-     verified_maintenance_artifact_return:artifactReturn,
-     final_loop_blocker_liveness:wholeCycle.blocker_liveness??null,
-     final_loop_universe_feedback:universeReturn.feedback,final_loop_executive_brief:universeReturn.executive});
+    return res.status(200).json(outcome.body);
    }
    const ingressScope=selectEngineeringDispatchScope({
     trigger:ingressTrigger,continuity:finalLoopContinuityIngress,

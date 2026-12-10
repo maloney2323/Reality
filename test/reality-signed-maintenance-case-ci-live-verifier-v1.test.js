@@ -134,15 +134,14 @@ test('signed live case CI only records verified GitHub evidence under original w
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
  const start=worker.indexOf("workerStage='EXACT_SIGNED_CASE_CI_VERIFIER'");
- const verify=worker.indexOf('await Universe.verifyClaimedMaintenanceCaseCi(',start);
- const observed=worker.indexOf('Universe.projectSignedCaseCiReturn(',verify);
- const pulse=worker.indexOf("'reality_record_employee_shift_worker_pulse_v1'",observed);
- assert.ok(start>=0&&verify>start&&observed>verify&&pulse>observed);
- assert.match(worker.slice(start,verify),/requireFreshFinalLoopContinuity\(\)/);
- assert.match(worker.slice(verify,observed),/claim:canonicalWakeClaim/);
- assert.match(worker.slice(observed,pulse),/EXACT_SIGNED_CASE_CI_CONTINUITY_RETURN_UNVERIFIED_NO_REPLAY/);
- assert.match(universe,/import \{verifyClaimedMaintenanceCaseCi\} from '.\/reality-signed-maintenance-case-ci-live-verifier-v1.js'/);
- assert.match(worker.slice(pulse),/continuity_return:continuation/);
+ const invoke=worker.indexOf('await Universe.runClaimedCaseCiEvidenceReturn(',start);
+ const pulse=worker.indexOf("'reality_record_employee_shift_worker_pulse_v1'",invoke);
+ assert.ok(start>=0&&invoke>start&&pulse>invoke);
+ assert.match(worker.slice(start,invoke),/requireFreshFinalLoopContinuity\(\)/);
+ assert.match(worker.slice(invoke,pulse),/claim:canonicalWakeClaim/);
+ assert.match(universe,/const proof=await verify\(\{db,env,delivery,claim,wake,workerRunId,trigger,fetchImpl\}\)/);
+ assert.match(universe,/EXACT_SIGNED_CASE_CI_CONTINUITY_RETURN_UNVERIFIED_NO_REPLAY/);
+ assert.match(worker.slice(pulse),/json\(outcome.body\)/);
 });
 
 
@@ -244,6 +243,7 @@ test('Universe re-observes only the independently saved artifact of the exact si
 });
 
 test('signed CI return wakes the exact qualifier only after canonical proof and durable closeout',async()=>{
+ const {Universe:actualUniverse}=await import('../src/reality-universe-interface-v1.js');
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const start=worker.indexOf("   if(!claimedParentStage&&ingressTrigger.status==='FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY'){");
  const end=worker.indexOf('   const ingressScope=selectEngineeringDispatchScope',start);
@@ -259,10 +259,12 @@ test('signed CI return wakes the exact qualifier only after canonical proof and 
    requireFreshFinalLoopContinuity:async()=>({shared_continuity_guard:{}}),
    routeVerifiedFinalLoopResumeTrigger:()=>trigger,fetch:()=>assert.fail('unexpected real provider access'),
    Universe:{
-    verifyClaimedMaintenanceCaseCi:async input=>{calls.push('independent CI');assert.equal(input.claim,claim);return ciProof;},
-    projectSignedCaseCiReturn:()=>({status:accepted?'SIGNED_CASE_CI_CANONICAL_RETURN_VERIFIED':'SIGNED_CASE_CI_CANONICAL_RETURN_PENDING',continuation:{}}),
-    readSignedPostActionUniverseFeedback:async()=>({feedback:{}}),readExactVerifiedMaintenanceArtifactReturn:async()=>({}),
-    readSignedWholeCycleVerdict:async()=>({full_cycle_accepted:false})
+    runClaimedCaseCiEvidenceReturn:input=>actualUniverse.runClaimedCaseCiEvidenceReturn({...input,
+     verify:async params=>{calls.push('independent CI');assert.equal(params.claim,claim);return ciProof;},
+     project:()=>({status:accepted?'SIGNED_CASE_CI_CANONICAL_RETURN_VERIFIED':'SIGNED_CASE_CI_CANONICAL_RETURN_PENDING',continuation:{}}),
+     readFeedback:async()=>({feedback:{}}),readArtifact:async()=>({}),
+     evaluate:async()=>({full_cycle_accepted:false})
+    })
    },
    shiftRpc:async(_db,name)=>{calls.push(name);return {};},
    assertRealityUnifiedShiftGraph:value=>value,isDurablyCompletedShiftWorkerPulse:()=>true,
