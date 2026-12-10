@@ -515,6 +515,23 @@ BEGIN
  IF public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,m,work,receipt) IS NOT NULL THEN
   RAISE EXCEPTION 'PREPARATION_WITHOUT_FROZEN_BYTES_ADMITTED'; END IF;
 END $test$;
+-- Replay the schema-only migration over populated state. Preserve exact
+-- approvals, pins and observations rather than only checking empty DDL.
+RESET ROLE;
+SELECT set_config('reality.prepared_upgrade_ledger_before',
+ coalesce((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.request_id)::text
+  FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.exact_test_dispatch IS NOT NULL),'[]'),true);
+\ir ../supabase/migrations/20261209231800_qualify_closed_prepared_maintenance_ci_v1.sql
+DO $upgrade$
+DECLARE before_rows jsonb:=current_setting('reality.prepared_upgrade_ledger_before')::jsonb;
+ after_rows jsonb;
+BEGIN
+ SELECT jsonb_agg(to_jsonb(a) ORDER BY a.request_id) INTO after_rows
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.exact_test_dispatch IS NOT NULL;
+ IF before_rows='[]'::jsonb OR before_rows IS DISTINCT FROM after_rows
+ THEN RAISE EXCEPTION 'PREPARED_CI_MIGRATION_UPGRADE_CHANGED_EXISTING_LEDGER';END IF;
+ RAISE NOTICE 'PREPARED_CI_MIGRATION_UPGRADE_PRESERVED_EXISTING_LEDGER';
+END $upgrade$;
 \if :{?fixture_claim_out}
 \pset tuples_only on
 \pset format unaligned

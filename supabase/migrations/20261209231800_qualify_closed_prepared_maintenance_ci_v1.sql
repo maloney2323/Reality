@@ -268,6 +268,11 @@ REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admissi
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)
  TO service_role;
 
+-- The assertion readiness routine is parsed at creation, so create the
+-- dispatch ledger column before defining any routine that references it.
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1
+ ADD COLUMN IF NOT EXISTS exact_test_dispatch jsonb;
+
 -- A declared or already-selected independent review must not be bypassed
 -- because its worker is still running or its release grant later expires.
 -- Legacy isolated tests without a review requirement retain their old path.
@@ -425,8 +430,6 @@ GRANT EXECUTE ON FUNCTION public.reality_resolve_prepared_ci_approval_for_releas
  TO service_role;
 
 -- Keep dispatch identity outside the signed approval scope.
-ALTER TABLE reality_internal.governed_worker_release_approvals_v1
- ADD COLUMN IF NOT EXISTS exact_test_dispatch jsonb;
 CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_provider_command_v1
  ON reality_internal.governed_worker_release_approvals_v1
  ((exact_test_dispatch->>'session_id'),(exact_test_dispatch->>'command_id'))
