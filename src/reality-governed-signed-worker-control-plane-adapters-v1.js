@@ -1,3 +1,5 @@
+import {MAINTENANCE_TARGET_REVIEW_RELEASE,selectExactMaintenanceTargetReviewDirection}
+ from './reality-exact-maintenance-target-review-direction-v1.js';
 import {routeQualifiedSourceAdmissionTrigger} from './reality-governed-auto-trigger-v1.0.js';
 import {Universe} from './reality-universe-interface-v1.js';
 // Trusted service-side Supabase/Vercel adapters for the independent release
@@ -519,7 +521,15 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     !h.unresolved_proof_gates.includes('EXACT_ACCEPTANCE_APPROVAL_MISSING')):
    targetCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'||targetCapability==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'?
     unfinished.filter(h=>h.next_qualified_action===targetCapability&&h.continuity_identity_verified===true):unfinished;
-  const exact=diagnostic??(candidates.length===1?candidates[0]:null);
+  let targetReview=null;
+  if(targetCapability===MAINTENANCE_TARGET_REVIEW_RELEASE){
+   if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW')
+    return safe('GOVERNED_RELEASE_EXACT_MAINTENANCE_TARGET_SCOPE_UNVERIFIED');
+   const artifactReadback=await serviceRpc('reality_read_owner_maintenance_verified_artifacts_v1',{p_owner_id:ownerId});
+   targetReview=selectExactMaintenanceTargetReviewDirection({artifactReadback,graph,guard,ownerId,shiftId});
+   if(!targetReview)return safe('GOVERNED_RELEASE_EXACT_MAINTENANCE_TARGET_NOT_QUALIFIED');
+  }
+  const exact=targetReview??diagnostic??(candidates.length===1?candidates[0]:null);
   let exactRecovery=null;
   if(targetCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'){
    if(!exact||!HASH.test(exact.qualifier_receipt_sha256||''))
@@ -590,6 +600,8 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   const current={original_work_id:admission?null:exact?.original_work_id??null,source_ref:admission?.source_ref??exact?.source_ref??null,
    ...(freshRecovery?{fresh_recovery_direction:freshRecovery}:{}),
    ...(exactRecovery??{}),
+   ...(targetReview?{maintenance_target_review_only:true,exact_target_review_artifact:targetReview.exact_target_review_artifact,
+    installation_authorized:false}:{}),
    ...(targetCapability==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'?{prepared_frozen_ci_admission:exact?.prepared_frozen_ci_admission??null}:{}),
    ...(admission?{source_plan_id:admission.source_plan_id,source_head_sha:admission.source_head_sha,
     source_proof_sha256:admission.source_proof_sha256,source_manifest_sha256:admission.source_manifest_sha256,
@@ -959,9 +971,12 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   if(result.alias!==alias)fail(releaseIdentityFailure('RELEASE_PROVIDER_ASSIGNMENT_ACK_UNVERIFIED','VERCEL_ALIAS_ASSIGN',result,['alias']));
   return Object.freeze({provider:'VERCEL',alias,release_sha,claim_id});
  }
- async function recordObservedReviewDelivery({diagnosticOnly=false}={}){
+ async function recordObservedReviewDelivery({diagnosticOnly=false,maintenanceTargetApproval=null}={}){
+  const exactTarget=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===MAINTENANCE_TARGET_REVIEW_RELEASE&&
+   maintenanceTargetApproval?.capability_key===MAINTENANCE_TARGET_REVIEW_RELEASE&&
+   maintenanceTargetApproval.runtime_scope?.maintenance_target_review_only===true&&HASH.test(maintenanceTargetApproval.receipt_sha256||'');
   if(inspectionOnly===true||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
-   !(['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
+   !(exactTarget||['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
     (diagnosticOnly===true&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'))||
    env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_PROBE_ONLY==='true')
    throw Error('REVIEW_RELEASE_OBSERVATION_SCOPE_UNVERIFIED');
@@ -970,6 +985,11 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    a.resolved_release_sha!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||
    a.resolved_branch!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF)
    throw Error('REVIEW_RELEASE_ALIAS_DRIFT_NO_REPLAY');
+  if(exactTarget)return serviceRpc('reality_record_exact_target_reviewer_alias_v1',{
+   p_owner:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,p_shift:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
+   p_sha:a.resolved_release_sha,p_ref:a.resolved_branch,p_alias:a.alias,p_deployment:a.deployment_id,
+   p_approval:maintenanceTargetApproval.receipt_sha256
+  });
   return serviceRpc('reality_record_review_release_alias_observation_v1',{
    p_owner_id:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,
    p_shift_id:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,

@@ -1,3 +1,5 @@
+import {MAINTENANCE_TARGET_REVIEW_RELEASE,exactMaintenanceTargetReviewerDirection}
+ from './reality-exact-maintenance-target-review-direction-v1.js';
 // Independent read-only capability release qualification. A release is
 // never qualified solely by flags, a model's plan, or Vercel READY status.
 // Checks exact current process, CI head, Vercel deployment and actual
@@ -263,6 +265,10 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const diagnostic=direction?.diagnostic_only===true;
  const exactRecovery=cap===RECOVERY;
  const preparedCI=cap===EXACT_PREPARED_CI_ADMISSION_ACTION;
+ const targetReview=cap===MAINTENANCE_TARGET_REVIEW_RELEASE;
+ const reviewArtifact=targetReview?exactMaintenanceTargetReviewerDirection(direction):null;
+ if(targetReview&&(!canonical||diagnostic||!reviewArtifact||direction.next_qualified_action!==cap))
+  return safe('EXACT_MAINTENANCE_TARGET_REVIEW_RELEASE_SCOPE_UNVERIFIED');
  const currentSourceCheck=direction?.current_source_verification_only_v1===true;
  if(currentSourceCheck&&(!canonical||!diagnostic||cap!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
    !HASH.test(direction.historical_review_receipt_sha256||'')||!HASH.test(direction.target_source_proof_sha256||'')||
@@ -332,7 +338,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
   env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true'||
   env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true'||
-  !['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','REQUALIFY_EXISTING_CONTINUITY_SOURCE','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',RECOVERY,EXACT_PREPARED_CI_ADMISSION_ACTION].includes(cap)||
+  !['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','REQUALIFY_EXISTING_CONTINUITY_SOURCE','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',RECOVERY,EXACT_PREPARED_CI_ADMISSION_ACTION,MAINTENANCE_TARGET_REVIEW_RELEASE].includes(cap)||
   (reviewTransport&&(direction?.next_qualified_action!==cap||db?.project!==dbProject||db.strictSecrets!==true||
    env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ROLE!=='CANONICAL'))||
   (!discoverCI&&(!Number.isSafeInteger(gatewayId)||gatewayId<1||gatewayId===ciId))||
@@ -355,8 +361,9 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  // The existing broker has no exact-recovery proof contract. Do not
  // label a diagnostic CI artifact as an exact recovery release.
  if(preparedCI&&brokerCI)return safe('EXACT_PREPARED_CI_RELEASE_PROOF_TRANSPORT_UNVERIFIED');
+ if(targetReview&&brokerCI)return safe('EXACT_MAINTENANCE_TARGET_REVIEW_RELEASE_PROOF_TRANSPORT_UNVERIFIED');
  if(exactRecovery&&brokerCI)return safe('EXACT_RECOVERY_RELEASE_INDEPENDENT_CI_TRANSPORT_UNVERIFIED');
- if((exactRecovery||preparedCI)&&(!Number.isSafeInteger(admissionId)||admissionId<1||admissionId===ciId||admissionId===gatewayId))
+ if((exactRecovery||preparedCI||targetReview)&&(!Number.isSafeInteger(admissionId)||admissionId<1||admissionId===ciId||admissionId===gatewayId))
   return safe('EXACT_RECOVERY_SHARED_CONTINUITY_CI_NOT_PINNED');
  let branches;
  try{
@@ -468,7 +475,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    return safe('INDEPENDENT_GATEWAY_CI_NOT_PASSED',identityFailure('GITHUB_GATEWAY_CI_READ',gateway,[...(gateway?.head_sha!==sha?['release_sha']:[]),...(gateway?.head_branch!==branch?['release_ref']:[]),...(gateway?.id!==gatewayId||gateway?.name!=='Reality — Isolated governed OpenAI gateway proof'||gateway?.path!==gatewayPath?['ci_identity']:[]),...(gateway?.status!=='completed'||gateway?.conclusion!=='success'||!['push','pull_request'].includes(gateway?.event)?['ci_result']:[])]));
  }
  let admissionCI=null;
- if(canonical&&(admission||exactRecovery||preparedCI)){
+ if(canonical&&(admission||exactRecovery||preparedCI||targetReview)){
   try{admissionCI=brokerCI?brokerRead.admission:await getJson(fetchImpl,githubBase+'/actions/runs/'+admissionId,githubToken,'GITHUB_ADMISSION_CI_READ')}
   catch(error){return safe('INDEPENDENT_ADMISSION_CI_READ_UNAVAILABLE',providerFailure(error));}
   if((publicCI&&!publicRunMatches(admissionCI,repo,publicIdentity))||
@@ -547,6 +554,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  if(preparedCI&&!preparedRunner)return safe('EXACT_PREPARED_CI_PRIVATE_RUNNER_ARTIFACT_NOT_VERIFIED');
  const providerProof=digest([repo,sha,branch,ci.id,ci.path,ci.status,ci.conclusion,d.id,d.project?.id??d.projectId,verifiedVercelDeploymentReadiness(d),d.target??null,
   ...(preparedRunner?[preparedRunner.prepared_ci_runner_proof_sha256]:[]),
+  ...(targetReview?[MAINTENANCE_TARGET_REVIEW_RELEASE,reviewArtifact]:[]),
   ...(transport?[transport.isolated_deployment_id,transport.independent_transport_proof_sha256]:[]),
   ...(canonical?[gateway.id,gateway.path,gateway.status,gateway.conclusion]:[]),
   ...(admissionCI?[admissionCI.id,admissionCI.path,admissionCI.status,admissionCI.conclusion]:[]),
@@ -590,6 +598,9 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false,
   ...(recoveryScope?{...recoveryScope,exact_runtime_database_contract_verified:true,
    independent_recovery_shared_continuity_ci_verified:true,recovery_shared_continuity_ci_run_id:admissionId}:{}),
+  ...(targetReview?{maintenance_target_review_only:true,exact_target_review_artifact:reviewArtifact,
+   maintenance_id:reviewArtifact.maintenance_id,installation_authorized:false,independent_target_review_continuity_ci_verified:true,
+   target_review_continuity_ci_run_id:admissionId}:{}),
   ...(preparedRunner??{}),...(transport||{}),...(admissionIsolationRepair||{})}):null;
  const candidate=Object.freeze({
   sha,branch,shift_id:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,

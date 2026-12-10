@@ -152,3 +152,36 @@ EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
 END $review_ack$;
 REVOKE ALL ON FUNCTION public.reality_ack_exact_maintenance_target_review_wake_v1(uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_ack_exact_maintenance_target_review_wake_v1(uuid,uuid,uuid,text,text) TO service_role;
+
+-- Called after the controller independently re-observes the alias switched by
+-- the exact one-use owner-approved claim. The existing row trigger sends the wake.
+CREATE OR REPLACE FUNCTION public.reality_record_exact_target_reviewer_alias_v1(
+ p_owner uuid,p_shift uuid,p_sha text,p_ref text,p_alias text,p_deployment text,p_approval text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $review_observation$
+DECLARE r record; n int;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_TARGET_REVIEWER_ALIAS_SERVICE_ONLY';END IF;
+ SELECT a.* INTO STRICT r FROM reality_internal.governed_worker_release_approvals_v1 a
+ WHERE a.owner_id=p_owner AND a.shift_id=p_shift AND a.release_sha=p_sha AND a.release_ref=p_ref
+  AND a.scheduled_alias=p_alias AND a.capability_key='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW'
+  AND a.state='CLAIMED_ONCE' AND a.claim_id IS NOT NULL AND a.approval_receipt_sha256=p_approval
+  AND p_approval~'^sha256:[a-f0-9]{64}$' AND a.claimed_at>=a.approved_at
+  AND a.claimed_at>pg_catalog.clock_timestamp()-interval '60 seconds' AND a.expires_at>pg_catalog.clock_timestamp()
+  AND a.runtime_scope->>'target_deployment_id'=p_deployment
+  AND a.runtime_scope->>'maintenance_target_review_only'='true'
+  AND a.provider_alias_observed_at IS NULL AND a.provider_alias_observed_deployment_id IS NULL
+ FOR UPDATE;
+ IF NOT coalesce(reality_internal.canonical_worker_release_scope_current_v1(p_owner,p_shift,p_alias,r.runtime_scope),false)
+ THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_TARGET_REVIEWER_ALIAS_SCOPE_DRIFT_NO_REPLAY');END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_at=pg_catalog.clock_timestamp(),
+  provider_alias_observed_deployment_id=p_deployment WHERE request_id=r.request_id AND provider_alias_observed_at IS NULL;
+ GET DIAGNOSTICS n=ROW_COUNT;
+ RETURN pg_catalog.jsonb_build_object('status',CASE WHEN n=1 THEN 'EXACT_TARGET_REVIEWER_ALIAS_OBSERVED' ELSE 'EXACT_TARGET_REVIEWER_ALIAS_UNVERIFIED' END,
+  'wake_queued',EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.release_continuation_claim_id=r.claim_id
+   AND e.signal_kind='MAINTENANCE_INSTALL_TARGET_REVIEW' AND e.governed_wake_request_id IS NOT NULL),
+  'owner_approval_granted',false,'execution_authorized',false,'installation_authorized',false,'production_changed',false);
+EXCEPTION WHEN no_data_found OR too_many_rows THEN
+ RETURN pg_catalog.jsonb_build_object('status','EXACT_TARGET_REVIEWER_ALIAS_CLAIM_UNVERIFIED_NO_REPLAY','wake_queued',false);
+END $review_observation$;
+REVOKE ALL ON FUNCTION public.reality_record_exact_target_reviewer_alias_v1(uuid,uuid,text,text,text,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_exact_target_reviewer_alias_v1(uuid,uuid,text,text,text,text,text) TO service_role;

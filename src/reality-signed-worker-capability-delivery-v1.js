@@ -1,3 +1,5 @@
+import {MAINTENANCE_TARGET_REVIEW_RELEASE,exactMaintenanceTargetReviewerDirection}
+ from './reality-exact-maintenance-target-review-direction-v1.js';
 // Signed worker capability delivery is a separate evidence gate from
 // classification, approval, executor claims, verification and settlement.
 // An installed preview cannot be called "activated" until the *scheduled*
@@ -48,7 +50,11 @@ export function qualifiedWorkerRuntime(candidate,env){
   Number.isSafeInteger(s.cron_job_id)&&s.cron_job_id>0&&Number.isSafeInteger(s.gateway_ci_run_id)&&s.gateway_ci_run_id>0&&
   (s.capability_key==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'?(validSourceAdmissionScope(s)&&s.independent_admission_ci_verified===true&&
    Number.isSafeInteger(s.admission_ci_run_id)&&s.admission_ci_run_id>0&&s.admission_ci_run_id!==s.gateway_ci_run_id):(HASH.test(s.qualifier_receipt_sha256||'')&&/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')))&&/^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(s.source_ref||'')&&
-  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'].includes(s.capability_key)&&
+  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',MAINTENANCE_TARGET_REVIEW_RELEASE].includes(s.capability_key)&&
+  (s.capability_key!==MAINTENANCE_TARGET_REVIEW_RELEASE||(!!exactMaintenanceTargetReviewerDirection(s)&&
+   s.maintenance_id===s.exact_target_review_artifact.maintenance_id&&s.independent_target_review_continuity_ci_verified===true&&
+   Number.isSafeInteger(s.target_review_continuity_ci_run_id)&&s.target_review_continuity_ci_run_id>0&&
+   s.target_review_continuity_ci_run_id!==s.gateway_ci_run_id))&&
   (s.capability_key!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'||(
    s.isolated_frozen_ci_only===true&&s.external_publication_authorized===false&&s.installation_authorized===false&&
    HASH.test(s.prepared_ci_runner_proof_sha256||'')&&HASH.test(s.approved_runnable_artifact_sha256||'')&&
