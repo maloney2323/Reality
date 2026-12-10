@@ -360,6 +360,8 @@ jobs:
 
 
   prove-recovery-ledger-postgres:
+    outputs:
+      isolated_fixture_red: ${{ steps.execute-prepared-ci.outputs.receipt }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     services:
@@ -480,7 +482,11 @@ jobs:
           createdb reality_qualified_activation_event_smoke
           node test/reality-governed-benchmark-activation-event-connection-v1.mjs
           createdb reality_exact_prepared_maintenance_ci_evidence
-          PGDATABASE=reality_exact_prepared_maintenance_ci_evidence psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-prepared-maintenance-ci-evidence-v1.sql
+          PGDATABASE=reality_exact_prepared_maintenance_ci_evidence psql -X -v ON_ERROR_STOP=1 \
+            -v "fixture_commit=$EXPECTED_TRIAGE_HEAD" \
+            -v "fixture_source_base64=$(base64 -w 0 test/fixtures/reality-exact-prepared-ci-red-fixture.mjs)" \
+            -v "fixture_claim_out=$RUNNER_TEMP/reality-isolated-prepared-ci-claim.json" \
+            -f test/reality-exact-prepared-maintenance-ci-evidence-v1.sql
           {
             printf 'CREATE SCHEMA reality_internal;\n'
             awk '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1\(\)/{active=1} active{print} active && /^END \$function\$;/{exit}' \
@@ -515,6 +521,15 @@ jobs:
             universe_return_observed: false,
             authority_granted: false
           }' > /tmp/reality-saved-builder-triage-acceptance/proof.json
+      - name: Execute the exactly claimed inert frozen test
+        id: execute-prepared-ci
+        env:
+          EXPECTED_FIXTURE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          node test/reality-exact-prepared-ci-isolated-v1.mjs execute \
+            "$RUNNER_TEMP/reality-isolated-prepared-ci-claim.json" "$RUNNER_TEMP/reality-isolated-prepared-ci-result.json"
+          printf 'receipt=%s\n' "$(base64 -w 0 "$RUNNER_TEMP/reality-isolated-prepared-ci-result.json")" >> "$GITHUB_OUTPUT"
       - name: Preserve the isolated saved-failure acceptance proof
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -522,3 +537,21 @@ jobs:
           path: /tmp/reality-saved-builder-triage-acceptance/proof.json
           if-no-files-found: error
           retention-days: 7
+
+  verify-isolated-prepared-ci-red:
+    needs: prove-recovery-ledger-postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify exact frozen RED on a separate CI worker
+        env:
+          EXPECTED_FIXTURE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PREPARED_CI_RECEIPT_B64: ${{ needs.prove-recovery-ledger-postgres.outputs.isolated_fixture_red }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$PREPARED_CI_RECEIPT_B64" | base64 --decode > "$RUNNER_TEMP/reality-isolated-prepared-ci-result.json"
+          node test/reality-exact-prepared-ci-isolated-v1.mjs verify "$RUNNER_TEMP/reality-isolated-prepared-ci-result.json"

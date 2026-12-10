@@ -1,4 +1,8 @@
 BEGIN;
+\if :{?fixture_claim_out}
+SELECT set_config('reality.prepared_fixture_source',convert_from(decode(:'fixture_source_base64','base64'),'UTF8'),true) AS source \gset
+SELECT set_config('reality.prepared_fixture_commit',:'fixture_commit',true) AS commit \gset
+\endif
 CREATE SCHEMA reality_internal;
 DO $$ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role; END IF;
@@ -57,13 +61,13 @@ DECLARE
  review text:='sha256:'||repeat('a',64); investigation text:='sha256:'||repeat('b',64);
  head text:='sha256:'||repeat('c',64); release text:=repeat('d',40);
  qualified_scope jsonb; envelope jsonb; candidate jsonb; draft jsonb; receipt text; proof jsonb;
- frozen text:=repeat('fixture-only proof source ',5)||chr(10);
+ frozen text:=coalesce(nullif(current_setting('reality.prepared_fixture_source',true),''),repeat('fixture-only proof source ',5)||chr(10));
  frozen_hash text:='sha256:'||encode(sha256(convert_to(frozen,'UTF8')),'hex');
  target_path text:='src/reality-runtime.js'; target_blob text:=repeat('9',40);
  approval_request uuid:=gen_random_uuid(); approval_scope jsonb; approval_fp text; approval_receipt text;
  approve_time timestamptz:=now(); admit_action text:='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
  alias text:='fixture-canonical-preview.vercel.app'; branch text:='reality/fixture';
- runnable text:=repeat('8',40); artifact text:='sha256:'||repeat('7',64);
+ runnable text:=coalesce(nullif(current_setting('reality.prepared_fixture_commit',true),''),repeat('8',40)); artifact text:=frozen_hash;
  previous text:=repeat('6',40); other_work text:='work:'||repeat('1',32);
  other_maintenance uuid:=gen_random_uuid(); other_event uuid:=gen_random_uuid();
  other_run uuid:=gen_random_uuid(); other_lease uuid:=gen_random_uuid(); other_request uuid:=gen_random_uuid();
@@ -190,6 +194,9 @@ BEGIN
   OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1
    WHERE request_id=approval_request AND state='CLAIMED_ONCE' AND claim_id::text=proof->>'dispatch_claim_id')
  THEN RAISE EXCEPTION 'EXACT_APPROVED_RUNNER_COULD_NOT_CLAIM %',proof; END IF;
+ IF nullif(current_setting('reality.prepared_fixture_commit',true),'') IS NOT NULL THEN
+  PERFORM set_config('reality.prepared_fixture_claim',(proof||'{"fixture_only":true}'::jsonb)::text,true);
+ END IF;
  IF public.reality_read_exact_prepared_maintenance_ci_admission_v1(s,m,work,receipt,approval_request) IS NOT NULL
  OR public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
   s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact) IS NOT NULL
@@ -247,4 +254,11 @@ BEGIN
  IF public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,m,work,receipt) IS NOT NULL THEN
   RAISE EXCEPTION 'PREPARATION_WITHOUT_FROZEN_BYTES_ADMITTED'; END IF;
 END $test$;
+\if :{?fixture_claim_out}
+\pset tuples_only on
+\pset format unaligned
+\o :fixture_claim_out
+SELECT current_setting('reality.prepared_fixture_claim');
+\o
+\endif
 ROLLBACK;
