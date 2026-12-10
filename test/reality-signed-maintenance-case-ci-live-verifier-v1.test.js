@@ -310,3 +310,50 @@ test('the signed verifier reports a preparation hold without contacting GitHub o
  assert.equal(out.case_specific_frozen_red_attested,false);
  assert.equal(out.original_job_completed,false);
 });
+
+test('private command read uses only the exact pinned provider outcome and never authorizes next work',async()=>{
+ const {readPreparedPrivateCiCommandOutcome,EXACT_PREPARED_CI_ADMISSION_ACTION}=
+  await import('../src/reality-signed-maintenance-case-ci-live-verifier-v1.js');
+ const original='work:'+'f'.repeat(32);
+ const draft={maintenance_id:incident,preparation_receipt_sha256:digest,frozen_test_source_sha256:digest,
+  source_head_sha:release};
+ const direction={owner_id:worker,shift_id:shift,original_work_id:original,source_ref:'issue:test',
+  continuity_root_id:worker,continuity_head_sha256:digest,continuity_revision:2,
+  next_qualified_action:EXACT_PREPARED_CI_ADMISSION_ACTION,prepared_frozen_ci_admission:draft};
+ const session='sbx_private_fixture',cmd='cmd_private_fixture',name='reality-prepared-ci-'+digest.slice(7,47);
+ const pinned={...direction,...draft,status:'EXACT_PREPARED_CI_PROVIDER_RUN_PINNED_AWAITING_INDEPENDENT_VERIFICATION',
+  approval_request_id:incident,dispatch_claim_id:worker,dispatch_worker_run_id:worker,
+  runner_session_id:session,provider_command_id:cmd,runner_proof_sha256:digest,
+  independent_ci_verified:false,execution_authorized:false,installation_authorized:false,
+  replay_authorized:false,original_job_completed:false,production_changed:false};
+ const e={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_RELEASE_CONTROL_DB_PROJECT_REF:db.project,
+  REALITY_EXACT_PREPARED_CI_SANDBOX_PROJECT_ID:'prj_privatefixture',REALITY_VERIFIED_VERCEL_TEAM_ID:'team_privatefixture',
+  REALITY_EXACT_PREPARED_CI_SANDBOX_READ_TOKEN:'read fixture distinct secret',
+  REALITY_EXACT_PREPARED_CI_SANDBOX_STAGE_TOKEN:'stage fixture distinct secret',
+  REALITY_EXACT_PREPARED_CI_SANDBOX_DISPATCH_TOKEN:'dispatch fixture distinct secret'};
+ let reads=0,provider=0;
+ const options={
+  db,direction,requestId:incident,env:e,
+  readPin:async(_,rpc,args)=>{reads++;assert.equal(rpc,'reality_read_exact_prepared_ci_provider_run_v1');
+   assert.equal(args.p_original_work_id,original);return pinned;},
+  verifyRunner:async({openSandbox})=>{await openSandbox({});
+   return {prepared_ci_sandbox_name:name,prepared_ci_sandbox_session_id:session,prepared_ci_runner_proof_sha256:digest};},
+  openSandbox:async()=>({name,status:'running',networkPolicy:'deny-all',persistent:false,mounts:[],
+   currentSession:()=>({sessionId:session,networkPolicy:'deny-all'}),
+   getCommand:async id=>{provider++;assert.equal(id,cmd);return {cmdId:cmd,exitCode:1};}})
+ };
+ const observed=await readPreparedPrivateCiCommandOutcome(options);
+ assert.equal(observed.status,'EXACT_PRIVATE_CI_COMMAND_EXIT_INDEPENDENTLY_OBSERVED');
+ assert.equal(observed.independent_provider_command_exit_verified,true);
+ assert.equal(observed.provider_exit_code,1);
+ assert.equal(observed.continuity_return_verified,false);
+ assert.equal(observed.next_action_authorized,false);
+ assert.equal(observed.independent_ci_verified,false);
+ assert.equal((await readPreparedPrivateCiCommandOutcome({...options,readPin:async()=>({...pinned,original_work_id:'work:'+'0'.repeat(32)})})).status,
+  'EXACT_PRIVATE_CI_PIN_SCOPE_MISMATCH_NO_REPLAY');
+ assert.equal((await readPreparedPrivateCiCommandOutcome({...options,readPin:async()=>null})).status,
+  'EXACT_PRIVATE_CI_COMMAND_NOT_PINNED_NO_REPLAY');
+ assert.equal(provider,1);
+ assert.equal(reads,1);
+});

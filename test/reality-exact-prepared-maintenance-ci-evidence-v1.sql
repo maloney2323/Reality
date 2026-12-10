@@ -81,8 +81,10 @@ DO $$ BEGIN
  OR has_function_privilege('anon','public.reality_read_exact_prepared_maintenance_ci_evidence_v1(uuid,uuid,text,text)','EXECUTE')
  OR has_function_privilege('authenticated','public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)','EXECUTE')
  OR has_function_privilege('anon','public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)','EXECUTE')
- OR has_function_privilege('authenticated','public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text)','EXECUTE')
- OR has_function_privilege('anon','public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text)','EXECUTE')
+ OR has_function_privilege('authenticated','public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text,text,text)','EXECUTE')
+ OR has_function_privilege('anon','public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text,text,text)','EXECUTE')
+ OR has_function_privilege('authenticated','public.reality_pin_exact_prepared_ci_provider_run_v1(uuid,uuid,uuid,uuid,text,text)','EXECUTE')
+ OR has_function_privilege('anon','public.reality_read_exact_prepared_ci_provider_run_v1(uuid,uuid,text,text,uuid)','EXECUTE')
  OR has_function_privilege('authenticated','public.reality_read_exact_prepared_maintenance_ci_stage_input_v1(uuid,uuid,uuid,text,text)','EXECUTE')
  OR has_function_privilege('anon','public.reality_read_exact_prepared_maintenance_ci_stage_input_v1(uuid,uuid,uuid,text,text)','EXECUTE')
  THEN RAISE EXCEPTION 'CI_PREPARATION_PUBLICLY_READABLE'; END IF;
@@ -185,6 +187,7 @@ BEGIN
   'target_environment','CANONICAL_BENCHMARK_PREVIEW','release_sha',release,'release_ref',branch,
   'provider_release_proof_sha256',head,'independent_isolation_proof_sha256',review,
   'approved_runnable_commit_sha',runnable,'approved_runnable_artifact_sha256',artifact,
+  'prepared_ci_sandbox_session_id','sbx_prepared_fixture','prepared_ci_runner_proof_sha256',review,
   'isolated_frozen_ci_only',true,'external_publication_authorized',false,'child_execution_enabled',false,
   'parent_delivery_enabled',false,'installation_authorized',false,'replay_authorized',false,'production_changed',false);
  IF NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(o,s,approval_scope)
@@ -240,19 +243,23 @@ BEGIN
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
   (dispatch_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '2 minutes',now()-interval '1 minute');
  IF public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
-  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact) IS NOT NULL
+  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact,'sbx_prepared_fixture',review) IS NOT NULL
  THEN RAISE EXCEPTION 'EXPIRED_RUNNER_LEASE_SPENT_APPROVAL'; END IF;
  UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET lease_expires_at=now()+interval '5 minutes'
  WHERE claim_id=dispatch_lease;
  IF public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
-  s,other_maintenance,other_work,other_receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact) IS NOT NULL
+  s,other_maintenance,other_work,other_receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact,'sbx_prepared_fixture',review) IS NOT NULL
  OR public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
-  s,m,work,receipt,approval_request,r,l,runnable,artifact) IS NOT NULL
+  s,m,work,receipt,approval_request,r,l,runnable,artifact,'sbx_prepared_fixture',review) IS NOT NULL
  OR public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
-  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,previous,artifact) IS NOT NULL
- THEN RAISE EXCEPTION 'WRONG_ORIGINAL_WORKER_OR_ARTIFACT_SPENT_APPROVAL'; END IF;
+  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,previous,artifact,'sbx_prepared_fixture',review) IS NOT NULL
+ OR public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
+  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact,'sbx_other_fixture',review) IS NOT NULL
+ OR public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
+  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact,'sbx_prepared_fixture',head) IS NOT NULL
+ THEN RAISE EXCEPTION 'WRONG_ORIGINAL_WORKER_ARTIFACT_OR_SESSION_SPENT_APPROVAL'; END IF;
  proof:=public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
-  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact);
+  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact,'sbx_prepared_fixture',review);
  IF NOT coalesce(proof @> jsonb_build_object('status','EXACT_PREPARED_FROZEN_CI_DISPATCH_AUTHORITY_CLAIMED_ONCE',
   'dispatch_worker_run_id',dispatch_worker,'approval_request_id',approval_request,
   'ci_provider_dispatch_authorized',true,'dispatch_attempted',false,'execution_authorized',false,
@@ -260,12 +267,35 @@ BEGIN
   OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1
    WHERE request_id=approval_request AND state='CLAIMED_ONCE' AND claim_id::text=proof->>'dispatch_claim_id')
  THEN RAISE EXCEPTION 'EXACT_APPROVED_RUNNER_COULD_NOT_CLAIM %',proof; END IF;
+ IF public.reality_read_exact_prepared_ci_provider_run_v1(s,m,work,receipt,approval_request) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNRESOLVED_CLAIM_READ_AS_PINNED'; END IF;
+ IF public.reality_pin_exact_prepared_ci_provider_run_v1(
+  approval_request,(proof->>'dispatch_claim_id')::uuid,dispatch_worker,dispatch_lease,
+  'sbx_other_fixture','cmd_prepared_fixture') IS NOT NULL
+ OR NOT coalesce(public.reality_pin_exact_prepared_ci_provider_run_v1(
+  approval_request,(proof->>'dispatch_claim_id')::uuid,dispatch_worker,dispatch_lease,
+  'sbx_prepared_fixture','cmd_prepared_fixture') @> jsonb_build_object(
+   'original_work_id',work,'preparation_receipt_sha256',receipt,
+   'provider_command_id','cmd_prepared_fixture','independent_ci_verified',false),false)
+ THEN RAISE EXCEPTION 'EXACT_COMMAND_PIN_NOT_BOUND_TO_CLAIM'; END IF;
+ IF public.reality_pin_exact_prepared_ci_provider_run_v1(
+  approval_request,(proof->>'dispatch_claim_id')::uuid,dispatch_worker,dispatch_lease,
+  'sbx_prepared_fixture','cmd_duplicate_fixture') IS NOT NULL
+ OR public.reality_pin_exact_prepared_ci_provider_run_v1(
+  approval_request,(proof->>'dispatch_claim_id')::uuid,dispatch_worker,dispatch_lease,
+  'sbx_prepared_fixture','cmd_prepared_fixture') IS NULL
+ THEN RAISE EXCEPTION 'PROVIDER_PIN_OVERWRITTEN_OR_NOT_IDEMPOTENT'; END IF;
+ IF NOT coalesce(public.reality_read_exact_prepared_ci_provider_run_v1(s,m,work,receipt,approval_request)
+  @> jsonb_build_object('provider_command_id','cmd_prepared_fixture','independent_ci_verified',false,
+   'execution_authorized',false,'continuity_head_sha256',head),false)
+ OR public.reality_read_exact_prepared_ci_provider_run_v1(s,other_maintenance,other_work,other_receipt,approval_request) IS NOT NULL
+ THEN RAISE EXCEPTION 'INDEPENDENT_READER_NOT_EXACT_ORIGINAL_BOUND'; END IF;
  IF nullif(current_setting('reality.prepared_fixture_commit',true),'') IS NOT NULL THEN
   PERFORM set_config('reality.prepared_fixture_claim',(proof||'{"fixture_only":true}'::jsonb)::text,true);
  END IF;
  IF public.reality_read_exact_prepared_maintenance_ci_admission_v1(s,m,work,receipt,approval_request) IS NOT NULL
  OR public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
-  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact) IS NOT NULL
+  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact,'sbx_prepared_fixture',review) IS NOT NULL
  THEN RAISE EXCEPTION 'CLAIMED_APPROVAL_READMITTED_OR_REPLAYED'; END IF;
  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES
   (duplicate_worker,'STARTED','EXACT_CI_DISPATCH',NULL,now());
@@ -274,7 +304,7 @@ BEGIN
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
   (duplicate_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '5 minutes');
  IF public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
-  s,m,work,receipt,duplicate_approval,duplicate_worker,duplicate_lease,runnable,artifact) IS NOT NULL
+  s,m,work,receipt,duplicate_approval,duplicate_worker,duplicate_lease,runnable,artifact,'sbx_prepared_fixture',review) IS NOT NULL
  OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1
   WHERE request_id=duplicate_approval AND state='APPROVED_ONCE' AND claim_id IS NULL)
  THEN RAISE EXCEPTION 'SECOND_APPROVAL_REPLAYED_SAME_FROZEN_PREPARATION'; END IF;

@@ -258,6 +258,8 @@ BEGIN
   'approved_runnable_commit_sha',a.runtime_scope->>'approved_runnable_commit_sha',
   'approved_runnable_artifact_sha256',a.runtime_scope->>'approved_runnable_artifact_sha256',
   'independent_isolation_proof_sha256',a.independent_isolation_proof_sha256,
+  'prepared_ci_sandbox_session_id',a.runtime_scope->>'prepared_ci_sandbox_session_id',
+  'prepared_ci_runner_proof_sha256',a.runtime_scope->>'prepared_ci_runner_proof_sha256',
   'dispatch_claim_required',true,'historical_dispatch_permitted',false,
   'ci_provider_dispatch_authorized',false);
 END $admission$;
@@ -265,6 +267,14 @@ REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admissi
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)
  TO service_role;
+
+-- Keep dispatch identity outside the signed approval scope.
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1
+ ADD COLUMN IF NOT EXISTS exact_test_dispatch jsonb;
+CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_provider_command_v1
+ ON reality_internal.governed_worker_release_approvals_v1
+ ((exact_test_dispatch->>'session_id'),(exact_test_dispatch->>'command_id'))
+ WHERE exact_test_dispatch->>'state'='PROVIDER_RUN_PINNED';
 
 -- Reserve exact execution authority once in the existing approval ledger.
 -- The runner must call this only after independently matching its immutable
@@ -281,10 +291,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_one_claim_v1
  WHERE capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
   AND claim_id IS NOT NULL;
 
+-- Retire the draft claim that did not bind the approved private session.
+DROP FUNCTION IF EXISTS public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text);
 CREATE OR REPLACE FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
  p_shift_id uuid,p_maintenance_id uuid,p_original_work_id text,p_preparation_receipt_sha256 text,
  p_request_id uuid,p_worker_run_id uuid,p_lease_id uuid,
- p_runnable_commit_sha text,p_runnable_artifact_sha256 text
+ p_runnable_commit_sha text,p_runnable_artifact_sha256 text,
+ p_runner_session_id text,p_runner_proof_sha256 text
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $claim$
 DECLARE admission jsonb; dispatch_claim uuid; t timestamptz; collision_constraint text;
 BEGIN
@@ -292,6 +305,8 @@ BEGIN
  IF p_request_id IS NULL OR p_worker_run_id IS NULL OR p_lease_id IS NULL
   OR coalesce(p_runnable_commit_sha,'') !~ '^[a-f0-9]{40}$'
   OR coalesce(p_runnable_artifact_sha256,'') !~ '^sha256:[a-f0-9]{64}$'
+   OR coalesce(p_runner_session_id,'') !~ '^sbx_[A-Za-z0-9_-]{8,110}$'
+   OR coalesce(p_runner_proof_sha256,'') !~ '^sha256:[a-f0-9]{64}$'
  THEN RETURN NULL; END IF;
  -- Serialize the lookup and transition on the existing approval row.
  PERFORM 1 FROM reality_internal.governed_worker_release_approvals_v1 a
@@ -316,6 +331,8 @@ BEGIN
  IF admission IS NULL OR p_worker_run_id::text IS NOT DISTINCT FROM admission->>'preparation_worker_run_id'
   OR admission->>'approved_runnable_commit_sha' IS DISTINCT FROM p_runnable_commit_sha
   OR admission->>'approved_runnable_artifact_sha256' IS DISTINCT FROM p_runnable_artifact_sha256
+   OR admission->>'prepared_ci_sandbox_session_id' IS DISTINCT FROM p_runner_session_id
+   OR admission->>'prepared_ci_runner_proof_sha256' IS DISTINCT FROM p_runner_proof_sha256
  THEN RETURN NULL; END IF;
  -- This lease belongs to the already-running, separately authorized
  -- dispatch worker, not the worker which generated the draft.
@@ -338,7 +355,10 @@ BEGIN
  t:=pg_catalog.clock_timestamp();
  dispatch_claim:=pg_catalog.gen_random_uuid();
  UPDATE reality_internal.governed_worker_release_approvals_v1 a
- SET state='CLAIMED_ONCE',claim_id=dispatch_claim,claimed_at=t
+ SET state='CLAIMED_ONCE',claim_id=dispatch_claim,claimed_at=t,
+     exact_test_dispatch=pg_catalog.jsonb_build_object(
+      'state','CLAIMED_OUTCOME_UNCONFIRMED','worker_run_id',p_worker_run_id,'lease_id',p_lease_id,
+      'session_id',p_runner_session_id,'runner_proof_sha256',p_runner_proof_sha256)
  WHERE a.request_id=p_request_id AND a.shift_id=p_shift_id
   AND a.state='APPROVED_ONCE' AND a.claim_id IS NULL AND a.expires_at>t
   AND a.approval_receipt_sha256=admission->>'approval_receipt_sha256'
@@ -357,9 +377,107 @@ EXCEPTION WHEN unique_violation THEN
  IF collision_constraint='governed_exact_prepared_ci_one_claim_v1' THEN RETURN NULL; END IF;
  RAISE;
 END $claim$;
-REVOKE ALL ON FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text)
+REVOKE ALL ON FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text,text,text)
  FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text)
+GRANT EXECUTE ON FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text,text,text)
+ TO service_role;
+
+-- Called after the provider returns an opaque command identity. A repeated
+-- receipt read can recover the same pin; a different command cannot replace
+-- it. An absent pin leaves an unresolved claim, never another dispatch.
+CREATE OR REPLACE FUNCTION public.reality_pin_exact_prepared_ci_provider_run_v1(
+ p_request_id uuid,p_claim_id uuid,p_worker_run_id uuid,p_lease_id uuid,
+ p_session_id text,p_command_id text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $pin$
+DECLARE a record; scope jsonb; dispatch jsonb; collision_constraint text;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_PIN_SERVICE_ONLY'; END IF;
+ IF p_request_id IS NULL OR p_claim_id IS NULL OR p_worker_run_id IS NULL OR p_lease_id IS NULL
+   OR coalesce(p_session_id,'') !~ '^sbx_[A-Za-z0-9_-]{8,110}$'
+   OR coalesce(p_command_id,'') !~ '^cmd_[A-Za-z0-9_-]{8,110}$' THEN RETURN NULL; END IF;
+ SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.request_id=p_request_id AND r.claim_id=p_claim_id AND r.state='CLAIMED_ONCE'
+ AND r.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+ FOR UPDATE OF r;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ scope:=a.runtime_scope;
+ dispatch:=a.exact_test_dispatch;
+ IF dispatch IS NULL OR dispatch->>'worker_run_id' IS DISTINCT FROM p_worker_run_id::text
+   OR dispatch->>'lease_id' IS DISTINCT FROM p_lease_id::text
+   OR dispatch->>'session_id' IS DISTINCT FROM p_session_id
+   OR scope->>'prepared_ci_sandbox_session_id' IS DISTINCT FROM p_session_id
+ THEN RETURN NULL; END IF;
+ IF dispatch->>'state'='CLAIMED_OUTCOME_UNCONFIRMED' THEN
+   PERFORM 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+    WHERE l.claim_id=p_lease_id AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp()
+    FOR UPDATE OF l;
+   IF NOT FOUND THEN RETURN NULL; END IF;
+   dispatch:=dispatch||pg_catalog.jsonb_build_object(
+    'state','PROVIDER_RUN_PINNED','command_id',p_command_id,'pinned_at',pg_catalog.clock_timestamp());
+   UPDATE reality_internal.governed_worker_release_approvals_v1 r SET exact_test_dispatch=dispatch
+   WHERE r.request_id=p_request_id AND r.claim_id=p_claim_id;
+ ELSIF dispatch->>'state' IS DISTINCT FROM 'PROVIDER_RUN_PINNED'
+    OR dispatch->>'command_id' IS DISTINCT FROM p_command_id THEN RETURN NULL;
+ END IF;
+ RETURN pg_catalog.jsonb_build_object(
+   'status','EXACT_PREPARED_CI_PROVIDER_RUN_PINNED_AWAITING_INDEPENDENT_VERIFICATION',
+   'approval_request_id',p_request_id,'dispatch_claim_id',p_claim_id,
+   'original_work_id',scope->>'original_work_id','shift_id',a.shift_id,
+   'maintenance_id',scope->>'maintenance_id','preparation_receipt_sha256',scope->>'preparation_receipt_sha256',
+   'frozen_test_source_sha256',scope->>'frozen_test_source_sha256',
+   'runner_session_id',p_session_id,'provider_command_id',p_command_id,
+   'independent_ci_verified',false,'installation_authorized',false,
+   'replay_authorized',false,'original_job_completed',false,'production_changed',false);
+EXCEPTION WHEN unique_violation THEN
+ GET STACKED DIAGNOSTICS collision_constraint=CONSTRAINT_NAME;
+ IF collision_constraint='governed_exact_prepared_ci_provider_command_v1' THEN RETURN NULL; END IF;
+ RAISE;
+END $pin$;
+REVOKE ALL ON FUNCTION public.reality_pin_exact_prepared_ci_provider_run_v1(uuid,uuid,uuid,uuid,text,text)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_pin_exact_prepared_ci_provider_run_v1(uuid,uuid,uuid,uuid,text,text)
+ TO service_role;
+
+-- The independent verifier gets only the exact pinned command, not test bytes
+-- or permission to execute. Do not use the historical GitHub run as a fallback.
+CREATE OR REPLACE FUNCTION public.reality_read_exact_prepared_ci_provider_run_v1(
+ p_shift_id uuid,p_maintenance_id uuid,p_original_work_id text,
+ p_preparation_receipt_sha256 text,p_request_id uuid
+) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $read_run$
+DECLARE reply jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_PIN_SERVICE_ONLY'; END IF;
+ SELECT pg_catalog.jsonb_build_object(
+  'status','EXACT_PREPARED_CI_PROVIDER_RUN_PINNED_AWAITING_INDEPENDENT_VERIFICATION',
+  'approval_request_id',a.request_id,'dispatch_claim_id',a.claim_id,'owner_id',a.owner_id,
+  'original_work_id',p_original_work_id,'shift_id',a.shift_id,'maintenance_id',p_maintenance_id,
+  'preparation_receipt_sha256',p_preparation_receipt_sha256,
+  'source_ref',a.runtime_scope->>'source_ref','source_head_sha',a.runtime_scope->>'source_head_sha',
+  'continuity_root_id',a.runtime_scope->>'continuity_root_id',
+  'continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
+  'continuity_revision',a.runtime_scope->'continuity_revision',
+  'frozen_test_source_sha256',a.runtime_scope->>'frozen_test_source_sha256',
+  'runner_session_id',a.exact_test_dispatch->>'session_id',
+  'provider_command_id',a.exact_test_dispatch->>'command_id',
+  'runner_proof_sha256',a.exact_test_dispatch->>'runner_proof_sha256',
+  'dispatch_worker_run_id',a.exact_test_dispatch->>'worker_run_id',
+  'independent_ci_verified',false,'execution_authorized',false,'installation_authorized',false,
+  'replay_authorized',false,'original_job_completed',false,'production_changed',false)
+ INTO reply FROM reality_internal.governed_worker_release_approvals_v1 a
+ WHERE a.request_id=p_request_id AND a.shift_id=p_shift_id AND a.claim_id IS NOT NULL
+  AND a.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  AND a.state='CLAIMED_ONCE'
+  AND a.runtime_scope->>'maintenance_id'=p_maintenance_id::text
+  AND a.runtime_scope->>'original_work_id'=p_original_work_id
+  AND a.runtime_scope->>'preparation_receipt_sha256'=p_preparation_receipt_sha256
+  AND a.exact_test_dispatch->>'state'='PROVIDER_RUN_PINNED'
+  AND a.exact_test_dispatch->>'session_id'=a.runtime_scope->>'prepared_ci_sandbox_session_id'
+  AND a.exact_test_dispatch->>'runner_proof_sha256'=a.runtime_scope->>'prepared_ci_runner_proof_sha256';
+ RETURN reply;
+END $read_run$;
+REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_ci_provider_run_v1(uuid,uuid,text,text,uuid)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_ci_provider_run_v1(uuid,uuid,text,text,uuid)
  TO service_role;
 
 -- Private staging is not an approval, run, or publication. The caller must

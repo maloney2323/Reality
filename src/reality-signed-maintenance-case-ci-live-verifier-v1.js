@@ -174,3 +174,81 @@ export async function verifyClaimedMaintenanceCaseCi({
   db,env,shiftId:claim.shift_id,workerRunId,resumeEvent:event,fetchImpl
  });
 }
+
+// Read the exact private command from the provider with reader credentials.
+// This is process-outcome evidence only. Universe still requires a canonical
+// Continuity return before acting, including when this process exits nonzero.
+export async function readPreparedPrivateCiCommandOutcome({
+ db,direction,requestId,env=process.env,fetchImpl=fetch,
+ readPin,verifyRunner,openSandbox
+}={}){
+ const hold=status=>safe(status,{independent_ci_verified:false,execution_authorized:false,replay_authorized:false});
+ const h=direction?.prepared_frozen_ci_admission;
+ const secret=env.REALITY_EXACT_PREPARED_CI_SANDBOX_READ_TOKEN;
+ const dispatchSecret=env.REALITY_EXACT_PREPARED_CI_SANDBOX_DISPATCH_TOKEN;
+ const stageSecret=env.REALITY_EXACT_PREPARED_CI_SANDBOX_STAGE_TOKEN;
+ const project=env.REALITY_EXACT_PREPARED_CI_SANDBOX_PROJECT_ID;
+ const team=env.REALITY_VERIFIED_VERCEL_TEAM_ID;
+ if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  !db?.strictSecrets||!db.project||db.project!==env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF||
+  direction?.next_qualified_action!==EXACT_PREPARED_CI_ADMISSION_ACTION||
+  !UUID.test(requestId||'')||!UUID.test(direction.owner_id||'')||!UUID.test(direction.shift_id||'')||
+  !UUID.test(direction.continuity_root_id||'')||!HASH.test(direction.continuity_head_sha256||'')||
+  !Number.isSafeInteger(direction.continuity_revision)||direction.continuity_revision<1||
+  !UUID.test(h?.maintenance_id||'')||!HASH.test(h?.preparation_receipt_sha256||'')||
+  !HASH.test(h?.frozen_test_source_sha256||'')||!SHA.test(h?.source_head_sha||'')||
+  !ORIGINAL.test(direction.original_work_id||'')||typeof direction.source_ref!=='string'||!direction.source_ref||
+  !/^prj_[A-Za-z0-9]{10,64}$/.test(project||'')||project===env.REALITY_VERIFIED_VERCEL_PROJECT_ID||
+  !/^team_[A-Za-z0-9]{8,64}$/.test(team||'')||
+  [secret,dispatchSecret,stageSecret].some(x=>typeof x!=='string'||x.length<20)||
+  new Set([secret,dispatchSecret,stageSecret]).size!==3)
+  return hold('EXACT_PRIVATE_CI_VERIFIER_SCOPE_UNVERIFIED');
+ try{
+  const read=readPin??(await import('./reality-governed-shift-boundary-v1.js')).shiftRpc;
+  const pinned=await read(db,'reality_read_exact_prepared_ci_provider_run_v1',{
+   p_shift_id:direction.shift_id,p_maintenance_id:h.maintenance_id,p_original_work_id:direction.original_work_id,
+   p_preparation_receipt_sha256:h.preparation_receipt_sha256,p_request_id:requestId
+  },{fetchImpl,timeoutMs:4500});
+  if(!pinned)return hold('EXACT_PRIVATE_CI_COMMAND_NOT_PINNED_NO_REPLAY');
+  const directionKeys=['owner_id','shift_id','original_work_id','source_ref','continuity_root_id',
+   'continuity_head_sha256','continuity_revision'];
+  const prepareKeys=['maintenance_id','preparation_receipt_sha256','frozen_test_source_sha256','source_head_sha'];
+  if(pinned.status!=='EXACT_PREPARED_CI_PROVIDER_RUN_PINNED_AWAITING_INDEPENDENT_VERIFICATION'||
+   pinned.approval_request_id!==requestId||!UUID.test(pinned.dispatch_claim_id||'')||
+   !UUID.test(pinned.dispatch_worker_run_id||'')||
+   directionKeys.some(k=>pinned[k]!==direction[k])||prepareKeys.some(k=>pinned[k]!==h[k])||
+   ['independent_ci_verified','execution_authorized','installation_authorized','replay_authorized',
+    'original_job_completed','production_changed'].some(k=>pinned[k]!==false)||
+   !/^sbx_[A-Za-z0-9_-]{8,110}$/.test(pinned.runner_session_id||'')||
+   !/^cmd_[A-Za-z0-9_-]{8,110}$/.test(pinned.provider_command_id||'')||
+   !HASH.test(pinned.runner_proof_sha256||''))
+   return hold('EXACT_PRIVATE_CI_PIN_SCOPE_MISMATCH_NO_REPLAY');
+  const verify=verifyRunner??(await import('./reality-governed-release-independent-qualification-v1.js')).verifyPrivatePreparedCiRunner;
+  const expectedName='reality-prepared-ci-'+h.preparation_receipt_sha256.slice(7,47);
+  const match=sandbox=>sandbox?.name===expectedName&&sandbox.status==='running'&&
+   sandbox.persistent===false&&sandbox.networkPolicy==='deny-all'&&Array.isArray(sandbox.mounts)&&
+   sandbox.mounts.length===0&&sandbox.currentSession()?.sessionId===pinned.runner_session_id&&
+   sandbox.currentSession()?.networkPolicy==='deny-all';
+  const get=openSandbox??(async args=>(await import('@vercel/sandbox')).Sandbox.get(args));
+  // Use the very same provider handle checked by the artifact verifier.
+  let verifiedHandle;
+  const runner=await verify({db,dbProject:db.project,direction,env,fetchImpl,openSandbox:async args=>{
+   const handle=await get(args);
+   if(match(handle))verifiedHandle=handle;
+   return handle;
+  }});
+  if(!runner||runner.prepared_ci_sandbox_name!==expectedName||
+   runner.prepared_ci_sandbox_session_id!==pinned.runner_session_id||
+   runner.prepared_ci_runner_proof_sha256!==pinned.runner_proof_sha256||!match(verifiedHandle))
+   return hold('EXACT_PRIVATE_CI_RUNNER_PROOF_MISMATCH_NO_REPLAY');
+  const command=await verifiedHandle.getCommand(pinned.provider_command_id,{signal:AbortSignal.timeout(5000)});
+  if(!match(verifiedHandle)||command?.cmdId!==pinned.provider_command_id)
+   return hold('EXACT_PRIVATE_CI_COMMAND_UNVERIFIED_NO_REPLAY');
+  if(command.exitCode==null)return hold('EXACT_PRIVATE_CI_COMMAND_PENDING_NO_REPLAY');
+  if(!Number.isSafeInteger(command.exitCode)||command.exitCode<0||command.exitCode>255)
+   return hold('EXACT_PRIVATE_CI_COMMAND_UNVERIFIED_NO_REPLAY');
+  return Object.freeze({...pinned,...hold('EXACT_PRIVATE_CI_COMMAND_EXIT_INDEPENDENTLY_OBSERVED'),
+   independent_provider_command_exit_verified:true,provider_exit_code:command.exitCode,
+   continuity_return_verified:false,next_action_authorized:false});
+ }catch{return hold('EXACT_PRIVATE_CI_COMMAND_UNVERIFIED_NO_REPLAY');}
+}
