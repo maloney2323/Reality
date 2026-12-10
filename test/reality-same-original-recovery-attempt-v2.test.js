@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {continueSameOriginalRecoveryAfterVerifiedFailure}
  from '../src/reality-governed-auto-trigger-v1.0.js';
 const shift='9460cfff-937a-4105-9093-2e41ab39a950';
@@ -24,7 +24,8 @@ const env={VERCEL_ENV:'preview',
  REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:'hvkfreoagbrphwghjajw',
  VERCEL_GIT_COMMIT_SHA:commit,REALITY_OPENAI_MODEL:'gpt-5.4',
  REALITY_STANDALONE_OPENAI_API_KEY:'test-only-isolated-model-credential'};
-function setup({duplicate=false,badRun=false,badSource=false,badModel=false}={}){
+function setup({duplicate=false,badRun=false,badSource=false,badModel=false,
+  candidateBytes=bytes,patchFind=find,patchReplace=replace,observedRunId=runId,observedCommit=failed}={}){
  const calls=[],http=[];let models=0;
  const claim={status:'SAME_ORIGINAL_RECOVERY_MODEL_LEASED',
   shift_id:shift,owner_id:owner,original_work_id:work,
@@ -59,15 +60,15 @@ function setup({duplicate=false,badRun=false,badSource=false,badModel=false}={})
   http.push({url,options});
   if(url.includes('/actions/runs/'))
    return {ok:true,json:async()=>({
-    id:runId,head_sha:badRun?'f'.repeat(40):failed,
+    id:observedRunId,head_sha:badRun?'f'.repeat(40):observedCommit,
     status:'completed',conclusion:'failure',
     name:'Reality — Isolated governed OpenAI gateway proof',
-    html_url:'https://github.com/maloney2323/Reality/actions/runs/'+runId,
+    html_url:'https://github.com/maloney2323/Reality/actions/runs/'+observedRunId,
     head_repository:{full_name:'maloney2323/Reality'}})};
   if(url.includes('/contents/'))
    return {ok:true,json:async()=>({
-    path:target,encoding:'base64',content:bytes.toString('base64'),
-    size:bytes.length,sha:blob(bytes)})};
+    path:target,encoding:'base64',content:candidateBytes.toString('base64'),
+    size:candidateBytes.length,sha:blob(candidateBytes)})};
   if(url==='https://api.openai.com/v1/responses'){
    models++;
    assert.equal(options.method,'POST');
@@ -78,7 +79,7 @@ function setup({duplicate=false,badRun=false,badSource=false,badModel=false}={})
    return {ok:!badModel,json:async()=>({
     status:'completed',id:'resp_same_original_recovery_0001',
     output:[{content:[{type:'output_text',text:JSON.stringify({
-     find,replace,reason:'Correct independently observed handoff failure'
+     find:patchFind,replace:patchReplace,reason:'Correct independently observed handoff failure'
     })}]}],usage:{output_tokens:251}
    })};
   }
@@ -154,17 +155,35 @@ test('Universe exact recovery wake requires the canonical claim, observed releas
 
 test('Universe exact recovery reaches both database RPCs through the real shift transport',async()=>{
  const {Universe}=await import('../src/reality-universe-interface-v1.js');
- const f=setup(),calls=[];
+ const receiptPath=process.env.REALITY_ISOLATED_RED_FIXTURE;
+ const redBytes=receiptPath?readFileSync(receiptPath):null;
+ const red=redBytes?JSON.parse(redBytes):null;
+ if(red){
+  assert.equal(red.fixture_only,true);
+  assert.equal(red.exit_code,1);
+  assert.equal(red.workflow_run_id,process.env.GITHUB_RUN_ID);
+  assert.equal(red.release_sha,process.env.EXPECTED_FIXTURE_HEAD);
+  assert.equal(red.tap_sha256,hash(red.tap));
+  assert.match(red.tap,/EXACT_PREPARED_CI_INTENTIONAL_RED/);
+ }
+ const scopedWork=red?.claim.original_work_id??work,scopedShift=red?.claim.shift_id??shift;
+ const candidateBytes=red?readFileSync(new URL('./fixtures/reality-exact-prepared-ci-candidate.mjs',import.meta.url)):bytes;
+ const patchFind=red?"export const realityFixtureState = 'unrefined';":find;
+ const patchReplace=red?"export const realityFixtureState = 'refined';":replace;
+ const expectedProposal=hash(Buffer.from(candidateBytes.toString().replace(patchFind,patchReplace)));
+ if(red) assert.equal(red.candidate_sha256,hash(candidateBytes));
+ const f=setup({candidateBytes,patchFind,patchReplace,observedRunId:red?Number(red.workflow_run_id):runId,
+  observedCommit:red?.release_sha??failed}),calls=[];
  let saved=false;
  const service={...db,url:'https://'+db.project+'.supabase.co',secretKey:'synthetic-recovery-fixture-service-key'};
- const scope={event_id:attempt,worker_run_id:request,lease_id:shift,owner_id:owner,shift_id:shift,
-  original_work_id:work,source_ref:'https://github.com/maloney2323/Reality/issues/87',source_proof_sha256:digest,
-  continuity_root_id:owner,continuity_head_sha256:digest,continuity_revision:2,failed_recovery_evidence_sha256:digest};
- const claim={exact_recovery_scope:scope,event_id:attempt,shift_id:shift,worker_run_id:request,
+ const scope={event_id:attempt,worker_run_id:request,lease_id:shift,owner_id:owner,shift_id:scopedShift,
+  original_work_id:scopedWork,source_ref:'https://github.com/maloney2323/Reality/issues/87',source_proof_sha256:digest,
+  continuity_root_id:owner,continuity_head_sha256:digest,continuity_revision:2,failed_recovery_evidence_sha256:redBytes?hash(redBytes):digest};
+ const claim={exact_recovery_scope:scope,event_id:attempt,shift_id:scopedShift,worker_run_id:request,
   status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',execution_authorized:false,original_job_completed:false,production_changed:false};
- const delivery={kind:'RESUME',event_id:attempt,owner_id:owner,shift_id:shift,release_sha:commit};
- const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:request,shift_id:shift,release_sha:commit,release_activated:false};
- const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
+ const delivery={kind:'RESUME',event_id:attempt,owner_id:owner,shift_id:scopedShift,release_sha:commit};
+ const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:request,shift_id:scopedShift,release_sha:commit,release_activated:false};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:scopedShift,
   continuity_root_id:owner,continuity_head_sha256:digest,revision:2,execution_authorized:false,original_job_completed:false};
  const transport=async(url,options)=>{
   if(!url.startsWith(service.url+'/rest/v1/rpc/'))return f.fetchImpl(url,options);
@@ -177,14 +196,16 @@ test('Universe exact recovery reaches both database RPCs through the real shift 
     model_invocation_authorized:false,installation_authorized:false,
     original_job_completed:false,production_changed:false});
    return Response.json({...await f.callRpc(service,'reality_claim_same_original_recovery_attempt_v2',{}),
-    ...scope,canonical_recovery_event_id:attempt,running_release_sha:commit});
+    ...scope,canonical_recovery_event_id:attempt,running_release_sha:commit,
+    ...(red?{failed_run_id:Number(red.workflow_run_id),failed_commit_sha:red.release_sha,
+     failed_candidate_sha256:red.candidate_sha256}:{})});
   }
   assert.equal(name,'reality_record_exact_same_original_recovery_patch_v2');
   assert.equal(args.p_attempt_id,attempt);
-  assert.equal(args.p_proposed_sha256,hash(Buffer.from(bytes.toString().replace(find,replace))));
+  assert.equal(args.p_proposed_sha256,expectedProposal);
   const recorded=await f.callRpc(service,'reality_record_same_original_recovery_patch_v2',args);
   saved=true;
-  return Response.json(recorded);
+  return Response.json({...recorded,original_work_id:scopedWork,shift_id:scopedShift});
  };
  const runtime={db:service,claim,delivery,release,guard,runId:request,leaseId:shift,
   env:{...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
@@ -195,7 +216,7 @@ test('Universe exact recovery reaches both database RPCs through the real shift 
  assert.equal(f.models,0);
  const proof=await Universe.runClaimedRecoveryWake(runtime);
  assert.equal(proof.status,'SAME_ORIGINAL_RECOVERY_PATCH_RECORDED');
- assert.equal(proof.original_work_id,work);
+ assert.equal(proof.original_work_id,scopedWork);
  assert.equal(proof.installation_authorized,false);
  assert.equal(proof.original_job_completed,false);
  assert.equal(f.models,1);
@@ -204,6 +225,17 @@ test('Universe exact recovery reaches both database RPCs through the real shift 
  assert.equal(duplicate.status,'EXACT_SAME_ORIGINAL_RECOVERY_EVENT_ALREADY_USED');
  assert.equal(f.models,1);
  assert.equal(calls.filter(name=>name==='reality_record_exact_same_original_recovery_patch_v2').length,1);
+ if(red){
+  assert.equal(proof.shift_id,scopedShift);
+  assert.equal(proof.attempt_number,2);
+  assert.equal(proof.proposed_sha256,expectedProposal);
+  writeFileSync(process.env.REALITY_ISOLATED_REFINEMENT_RECEIPT,JSON.stringify({
+   schema:'reality-isolated-refinement-handoff-v1',source_red_receipt_sha256:hash(redBytes),
+   original_work_id:scopedWork,shift_id:scopedShift,attempt_number:proof.attempt_number,
+   proposed_sha256:proof.proposed_sha256
+  })+'\n',{flag:'wx',mode:0o600});
+  console.log('EXACT_PREPARED_CI_FIXTURE_REFINEMENT_PATCH_RECORDED',scopedWork,expectedProposal);
+ }
 });
 
 test('the existing governor records a NEW typed repair attempt on the SAME original after independent CI failure',async()=>{

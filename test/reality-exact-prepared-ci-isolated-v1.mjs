@@ -7,11 +7,16 @@ import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 
-const [mode,input,output]=process.argv.slice(2);
+const [mode,input,output,patchPath]=process.argv.slice(2);
 const sha=process.env.EXPECTED_FIXTURE_HEAD,run=process.env.GITHUB_RUN_ID;
 const fixture=readFileSync(new URL('./fixtures/reality-exact-prepared-ci-red-fixture.mjs',import.meta.url));
 const digest=value=>'sha256:'+createHash('sha256').update(value).digest('hex');
 const testHash=digest(fixture);
+const redSource=readFileSync(new URL('./fixtures/reality-exact-prepared-ci-candidate.mjs',import.meta.url),'utf8');
+const from="export const realityFixtureState = 'unrefined';";
+const to="export const realityFixtureState = 'refined';";
+assert.equal(redSource.split(from).length,2);
+const greenSource=redSource.replace(from,to);
 assert.match(sha||'',/^[0-9a-f]{40}$/);
 assert.match(run||'',/^[1-9][0-9]*$/);
 const git=spawnSync('git',['rev-parse','HEAD'],{encoding:'utf8'});
@@ -33,43 +38,87 @@ function validateClaim(claim){
   'external_publication_authorized','installation_authorized','production_changed','original_job_completed'])
   assert.equal(claim[k],false,k);
 }
-if(mode==='execute'){
- const claim=JSON.parse(readFileSync(input,'utf8'));
- validateClaim(claim);
+function execute({claim,candidate,refinement=null}){
+ if(!refinement) validateClaim(claim);
  const cwd=mkdtempSync(join(tmpdir(),'reality-inert-frozen-ci-'));
  try{
   const path=join(cwd,'frozen-test.mjs');
   writeFileSync(path,fixture,{flag:'wx',mode:0o400});
-  assert.equal(digest(readFileSync(path)),claim.frozen_test_source_sha256);
+  assert.equal(digest(readFileSync(path)),testHash);
+  writeFileSync(join(cwd,'candidate.mjs'),candidate,{flag:'wx',mode:0o400});
+  assert.equal(digest(readFileSync(join(cwd,'candidate.mjs'))),digest(candidate));
   const result=spawnSync(process.execPath,['--test','--test-reporter=tap',path],{
    cwd,env:{},encoding:'utf8',timeout:15000,maxBuffer:16000});
   assert.equal(result.error,undefined);
   assert.equal(result.signal,null);
   assert.ok(Number.isInteger(result.status));
   const receipt={schema:'reality-isolated-prepared-ci-result-fixture-v1',fixture_only:true,
-   workflow_run_id:run,release_sha:sha,claim,executed_test_sha256:testHash,exit_code:result.status,
+   workflow_run_id:run,release_sha:sha,executed_test_sha256:testHash,exit_code:result.status,
+   ...(refinement?{refinement}:{claim}),candidate_sha256:digest(candidate),
    tap:result.stdout,tap_sha256:digest(result.stdout),stderr:result.stderr};
   writeFileSync(output,JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o600});
   console.log('EXACT_PREPARED_CI_FIXTURE_EXECUTED',result.status,testHash);
  }finally{rmSync(cwd,{recursive:true,force:true});}
-}else if(mode==='verify'){
- const receipt=JSON.parse(readFileSync(input,'utf8'));
+}
+function verify(receipt,green=false){
  assert.equal(receipt.schema,'reality-isolated-prepared-ci-result-fixture-v1');
  assert.equal(receipt.fixture_only,true);
  assert.equal(receipt.workflow_run_id,run);
  assert.equal(receipt.release_sha,sha);
- validateClaim(receipt.claim);
+ if(green){assert.equal(receipt.claim,undefined);assert.ok(receipt.refinement);}
+ else {validateClaim(receipt.claim);assert.equal(receipt.refinement,undefined);}
  assert.equal(receipt.executed_test_sha256,testHash);
  assert.equal(receipt.tap_sha256,digest(receipt.tap));
- assert.equal(receipt.exit_code,1);
+ assert.equal(receipt.candidate_sha256,digest(green?greenSource:redSource));
+ assert.equal(receipt.exit_code,green?0:1);
  assert.equal(receipt.stderr,'');
  assert.match(receipt.tap,/^TAP version 13$/m);
+ if(green){
+  assert.match(receipt.tap,/^ok 1 - exact prepared CI isolated fixture$/m);
+  assert.match(receipt.tap,/^# tests 1$/m);
+  assert.match(receipt.tap,/^# fail 0$/m);
+  assert.match(receipt.tap,/^# pass 1$/m);
+  return;
+ }
  assert.match(receipt.tap,/^not ok 1 - exact prepared CI isolated fixture$/m);
  assert.match(receipt.tap,/EXACT_PREPARED_CI_INTENTIONAL_RED/);
  assert.match(receipt.tap,/ERR_ASSERTION/);
  assert.match(receipt.tap,/^# tests 1$/m);
  assert.match(receipt.tap,/^# fail 1$/m);
  assert.match(receipt.tap,/^# pass 0$/m);
+}
+if(mode==='execute'){
+ execute({claim:JSON.parse(readFileSync(input,'utf8')),candidate:redSource});
+}else if(mode==='verify'){
+ const receipt=JSON.parse(readFileSync(input,'utf8'));
+ verify(receipt);
  console.log('EXACT_PREPARED_CI_FIXTURE_RED_INDEPENDENTLY_VERIFIED',
   'run='+run,'release='+sha,'original='+receipt.claim.original_work_id,'test='+testHash);
-}else throw Error('EXPECTED_FIXTURE_EXECUTE_OR_VERIFY');
+}else if(mode==='retest'){
+ const redBytes=readFileSync(input);
+ const red=JSON.parse(redBytes);
+ verify(red);
+ const patch=JSON.parse(readFileSync(patchPath,'utf8'));
+ assert.equal(patch.schema,'reality-isolated-refinement-handoff-v1');
+ assert.equal(patch.source_red_receipt_sha256,digest(redBytes));
+ assert.equal(patch.attempt_number,2);
+ assert.equal(patch.original_work_id,red.claim.original_work_id);
+ assert.equal(patch.shift_id,red.claim.shift_id);
+ assert.equal(patch.proposed_sha256,digest(greenSource));
+ // Never execute bytes received from the model or from the handoff.
+ // The recorded proposal must equal this fixed inert test-only successor.
+ execute({candidate:greenSource,refinement:patch});
+}else if(mode==='verify-retest'){
+ const green=JSON.parse(readFileSync(input,'utf8'));
+ const redBytes=readFileSync(output);
+ const red=JSON.parse(redBytes);
+ verify(red);
+ verify(green,true);
+ assert.deepEqual(green.refinement,{
+  schema:'reality-isolated-refinement-handoff-v1',source_red_receipt_sha256:digest(redBytes),
+  original_work_id:red.claim.original_work_id,shift_id:red.claim.shift_id,attempt_number:2,
+  proposed_sha256:digest(greenSource)
+ });
+ console.log('EXACT_PREPARED_CI_FIXTURE_REFINEMENT_GREEN_INDEPENDENTLY_VERIFIED',
+  'run='+run,'release='+sha,'original='+red.claim.original_work_id,'test='+testHash);
+}else throw Error('EXPECTED_FIXTURE_EXECUTE_VERIFY_OR_RETEST');

@@ -540,6 +540,8 @@ jobs:
 
   verify-isolated-prepared-ci-red:
     needs: prove-recovery-ledger-postgres
+    outputs:
+      green: ${{ steps.refine.outputs.green }}
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -555,3 +557,35 @@ jobs:
           set -euo pipefail
           printf '%s' "$PREPARED_CI_RECEIPT_B64" | base64 --decode > "$RUNNER_TEMP/reality-isolated-prepared-ci-result.json"
           node test/reality-exact-prepared-ci-isolated-v1.mjs verify "$RUNNER_TEMP/reality-isolated-prepared-ci-result.json"
+      - name: Refine once through the existing Universe recovery wake and retest
+        id: refine
+        env:
+          EXPECTED_FIXTURE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          export REALITY_ISOLATED_RED_FIXTURE="$RUNNER_TEMP/reality-isolated-prepared-ci-result.json"
+          export REALITY_ISOLATED_REFINEMENT_RECEIPT="$RUNNER_TEMP/reality-isolated-refinement.json"
+          node --test --test-name-pattern='Universe exact recovery reaches both database RPCs' test/reality-same-original-recovery-attempt-v2.test.js
+          node test/reality-exact-prepared-ci-isolated-v1.mjs retest "$REALITY_ISOLATED_RED_FIXTURE" \
+            "$RUNNER_TEMP/reality-isolated-green.json" "$REALITY_ISOLATED_REFINEMENT_RECEIPT"
+          printf 'green=%s\n' "$(base64 -w 0 "$RUNNER_TEMP/reality-isolated-green.json")" >> "$GITHUB_OUTPUT"
+
+  verify-isolated-prepared-ci-refinement:
+    needs: [prove-recovery-ledger-postgres, verify-isolated-prepared-ci-red]
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Independently verify the frozen retest and its link to the original RED
+        env:
+          EXPECTED_FIXTURE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          RED_RECEIPT_B64: ${{ needs.prove-recovery-ledger-postgres.outputs.isolated_fixture_red }}
+          GREEN_RECEIPT_B64: ${{ needs.verify-isolated-prepared-ci-red.outputs.green }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$RED_RECEIPT_B64" | base64 --decode > "$RUNNER_TEMP/red.json"
+          printf '%s' "$GREEN_RECEIPT_B64" | base64 --decode > "$RUNNER_TEMP/green.json"
+          node test/reality-exact-prepared-ci-isolated-v1.mjs verify-retest "$RUNNER_TEMP/green.json" "$RUNNER_TEMP/red.json"
