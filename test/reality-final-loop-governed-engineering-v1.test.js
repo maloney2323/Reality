@@ -156,5 +156,8 @@ test('engineering projection follows only the exact signed receipt and cannot sa
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  assert.doesNotMatch(worker,/model_approves_own_install:true/);
  assert.match(worker,/Universe\.returnClaimedTerminalTechnicalEvidence\(/);
- assert.match(worker,/Universe\.projectSignedCaseCiReturn\(/);
+ assert.match(worker,/Universe\.runClaimedCaseCiEvidenceReturn\(/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(universe,/project=projectSignedCaseCiReturn/);
+ assert.match(universe,/projectSignedEngineeringReceipt\(\{scope:verified,receipt:caseCi,kind:'CASE_CI'\}\)/);
 });

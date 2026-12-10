@@ -180,7 +180,7 @@ test('the signed worker routes a real registered capability and reports missing 
  // current exact Universe event or fails closed if the adapter is absent.
  assert.match(worker,/const selectedEventCapability=Universe\.qualifySignedEvent\(/);
  assert.match(worker,/const selectedEventHandler=registeredEventHandlers\.get\(selectedEventCapability\)/);
- assert.match(worker,/await Universe\.verifyClaimedMaintenanceCaseCi\(/);
+ assert.match(worker,/await Universe\.runClaimedCaseCiEvidenceReturn\(/);
  assert.match(worker,/throw Error\('EXACT_SIGNED_CAPABILITY_ADAPTER_NOT_CONNECTED'\)/);
  const module=readFileSync(new URL(
   '../src/reality-evidence-driven-capability-router-v1.js',import.meta.url),'utf8');
@@ -202,7 +202,7 @@ test('owner Chat uses the generic plan to show missing and registered capability
  assert.doesNotMatch(ui,/#211|#307|#308/);
 });
 
-test('worker binds registered CI dispatch to a fresh exact signed graph before handling the receipt',()=>{
+test('worker binds registered CI dispatch to a fresh exact signed graph before handling the receipt',async()=>{
  const source=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const fence=source.slice(source.indexOf('const requireFreshFinalLoopContinuity='),source.indexOf('const deliveryCapability='));
  assert.match(fence,/assertRealityUnifiedShiftGraph\(\s*scopedGraph\?\?await shiftRpc\(db,'reality_read_current_shift_execution_graph_v1',\{\}\)/);
@@ -214,12 +214,47 @@ test('worker binds registered CI dispatch to a fresh exact signed graph before h
  assert.ok(begin>0&&end>begin);
  const ci=source.slice(begin,end);
  const fresh=ci.indexOf('const current=await requireFreshFinalLoopContinuity()');
- const dispatch=ci.indexOf('await Universe.verifyClaimedMaintenanceCaseCi(');
- const continuityReturn=ci.indexOf('await requireFreshFinalLoopContinuity(graph)',dispatch);
- assert.ok(fresh>=0&&dispatch>fresh&&continuityReturn>dispatch);
- assert.match(ci.slice(fresh,dispatch),/claimedEventId:governedWakeScope\.event_id/);
- assert.match(ci.slice(dispatch,continuityReturn),/claim:canonicalWakeClaim,wake:wakeReceipt,workerRunId:actualWorkerRunId,trigger/);
+ const delegate=ci.indexOf('await Universe.runClaimedCaseCiEvidenceReturn(');
+ const close=ci.indexOf("shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1'",delegate);
+ assert.ok(fresh>=0&&delegate>fresh&&close>delegate);
+ assert.match(ci.slice(fresh,delegate),/claimedEventId:governedWakeScope\.event_id/);
+ assert.match(ci.slice(delegate,close),/claim:canonicalWakeClaim,wake:wakeReceipt,workerRunId:actualWorkerRunId,trigger/);
+ assert.match(ci.slice(delegate,close),/readGraph:async.*assertRealityUnifiedShiftGraph/s);
+ assert.match(ci.slice(delegate,close),/readContinuity:requireFreshFinalLoopContinuity/);
  assert.doesNotMatch(ci,/graph:\s*unifiedGraph\b/);
+
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const event='11111111-1111-4111-8111-111111111111';
+ const trigger={status:'FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY',event_id:event};
+ const delivery={event_id:event,shift_id:shift};
+ const claim={event_id:event},wake={shift_id:shift};
+ const graph={shift_id:shift,owner_id:owner};
+ const returned={shared_continuity_guard:{continuity_root_id:'exact-root'}};
+ const trace=[];
+ const options={db:{},delivery,claim,wake,trigger,workerRunId:event,
+  verify:async scope=>{
+   trace.push('independent-ci');
+   assert.equal(scope.claim,claim);
+   assert.equal(scope.trigger,trigger);
+   return {status:'EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED'};
+  },
+  readGraph:async()=>{trace.push('fresh-signed-graph');return graph;},
+  readContinuity:async current=>{trace.push('continuity-return');assert.equal(current,graph);return returned;},
+  project:scope=>{
+   trace.push('validate-return');
+   assert.equal(scope.graph,graph);
+   assert.equal(scope.continuityReturn,returned);
+   return {status:'SIGNED_CASE_CI_CANONICAL_RETURN_PENDING'};
+  },
+  readFeedback:async()=>assert.fail('unverified return cannot publish feedback'),
+  readArtifact:async()=>assert.fail('unverified return cannot consume an artifact'),
+  evaluate:async()=>assert.fail('unverified return cannot evaluate whole-cycle success')};
+ await assert.rejects(Universe.runClaimedCaseCiEvidenceReturn({
+  ...options,claim:{event_id:shift}
+ }),/CASE_CI_OUTCOME_UNVERIFIED/);
+ assert.deepEqual(trace,[]);
+ await assert.rejects(Universe.runClaimedCaseCiEvidenceReturn(options),/CONTINUITY_RETURN_UNVERIFIED_NO_REPLAY/);
+ assert.deepEqual(trace,['independent-ci','fresh-signed-graph','continuity-return','validate-return']);
 });
 
 test('existing categorized incident routes to registered action type without granting execution',()=>{
