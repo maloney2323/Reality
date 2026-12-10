@@ -126,6 +126,11 @@ DECLARE
  other_envelope jsonb; other_receipt text; other_draft jsonb;
  verify_event uuid; verify_worker uuid:=gen_random_uuid(); verify_lease uuid:=gen_random_uuid();
  dispatch_event uuid; dispatch_worker uuid:=gen_random_uuid(); dispatch_lease uuid:=gen_random_uuid();
+ assertion_event uuid:=gen_random_uuid(); assertion_worker uuid:=gen_random_uuid(); assertion_lease uuid:=gen_random_uuid();
+ assertion_activation uuid:=gen_random_uuid(); assertion_request uuid:=gen_random_uuid();
+ assertion_action text:='INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY';
+ assertion_contract jsonb:='{"schema":"reality-reviewed-frozen-assertion-v1","assertion_name":"isolated fixture","expected_failure_message":"ISOLATED_FIXTURE_NOT_READY","expected_value":"ready"}';
+ expectation text; review_scope jsonb; published jsonb;
 BEGIN
  qualified_scope:=jsonb_build_object('review_receipt_sha256',review,'investigation_receipt_sha256',investigation,
   'continuity_head_sha256',head,'continuity_revision',22,'continuity_root_id',gen_random_uuid(),
@@ -289,6 +294,48 @@ BEGIN
  OR public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
   s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact,'sbx_prepared_fixture',head) IS NOT NULL
  THEN RAISE EXCEPTION 'WRONG_ORIGINAL_WORKER_ARTIFACT_OR_SESSION_SPENT_APPROVAL'; END IF;
+ expectation:='sha256:'||encode(sha256(convert_to(replace(jsonb_build_array(
+  assertion_contract->>'schema',work,s::text,receipt,frozen_hash,review,
+  assertion_contract->>'assertion_name',assertion_contract->>'expected_failure_message',
+  assertion_contract->>'expected_value')::text,', ',','),'UTF8')),'hex');
+ review_scope:=approval_scope||jsonb_build_object('approval_request_id',approval_request,
+  'reviewed_assertion_sha256',expectation,'independent_review_receipt_sha256',review);
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (request_id,owner_id,shift_id,scheduled_alias,release_sha,release_ref,capability_key,runtime_scope,
+   proposal_fingerprint,state,prepared_at,expires_at,claim_id)
+ VALUES (assertion_request,o,s,alias,release,branch,assertion_action,review_scope,
+   'sha256:'||repeat('f',64),'CLAIMED_ONCE',now()-interval '1 minute',now()+interval '5 minutes',assertion_activation);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES
+  (assertion_worker,'STARTED','EXACT_ASSERTION_REVIEW',NULL,clock_timestamp());
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES
+  (assertion_worker,o,s,assertion_activation,release,'NORMAL_SIGNED_SHIFT',ARRAY[assertion_action],assertion_lease,clock_timestamp());
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
+  (assertion_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '5 minutes');
+ INSERT INTO reality_internal.final_loop_resume_events_v1
+  (event_id,owner_id,shift_id,original_work_id,source_ref,signal_kind,signal_next_action,source_receipt_sha256,
+   previous_receipt_sha256,governed_wake_worker_run_id,release_continuation_claim_id,continuity_head_sha256,
+   continuity_revision,governed_wake_requested_at)
+ VALUES (assertion_event,o,s,work,source,'PREPARED_CI_ASSERTION_REVIEW',assertion_action,review,receipt,
+   assertion_worker,assertion_activation,head,22,clock_timestamp());
+ IF public.reality_publish_exact_prepared_ci_assertion_review_v1(approval_request,
+  assertion_event,assertion_worker,dispatch_lease,assertion_contract) IS NOT NULL
+ OR public.reality_publish_exact_prepared_ci_assertion_review_v1(approval_request,
+  assertion_event,assertion_worker,assertion_lease,assertion_contract||'{"expected_value":"wrong"}'::jsonb) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNAUTHORIZED_FROZEN_ASSERTION_PUBLICATION';END IF;
+ published:=public.reality_publish_exact_prepared_ci_assertion_review_v1(approval_request,
+  assertion_event,assertion_worker,assertion_lease,assertion_contract);
+ IF NOT coalesce(published @> jsonb_build_object('reviewed_assertion_sha256',expectation,
+  'read_only',true,'execution_authorized',false,'original_work_id',work),false)
+ OR public.reality_publish_exact_prepared_ci_assertion_review_v1(approval_request,
+  assertion_event,assertion_worker,assertion_lease,assertion_contract) IS DISTINCT FROM published
+ OR public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
+  s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact,'sbx_prepared_fixture',review) IS NOT NULL
+ THEN RAISE EXCEPTION 'ASSERTION_REVIEW_NOT_DURABLE_OR_DISPATCH_DID_NOT_WAIT_FOR_CLOSEOUT';END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp()
+ WHERE run_id=assertion_worker;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp()
+ WHERE claim_id=assertion_lease;
+ RAISE NOTICE 'EXACT_INDEPENDENT_ASSERTION_REVIEW_PUBLISHED_BEFORE_DISPATCH';
  proof:=public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
   s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact,'sbx_prepared_fixture',review);
  IF NOT coalesce(proof @> jsonb_build_object('status','EXACT_PREPARED_FROZEN_CI_DISPATCH_AUTHORITY_CLAIMED_ONCE',
@@ -353,27 +400,17 @@ BEGIN
  IF public.reality_record_exact_prepared_ci_exit_observation_v1(approval_request,(proof->>'dispatch_claim_id')::uuid,
   'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,verify_lease,0) IS NOT NULL
  THEN RAISE EXCEPTION 'RECORDED_EXIT_OBSERVATION_COULD_BE_REWRITTEN'; END IF;
- -- Seed an independently reviewed assertion only in this fixture. The
- -- production signed reviewer must publish its own exact receipt.
+ -- Exercise the assertion published through the separately signed pre-dispatch review.
  <<assertion_receipt_case>>
- DECLARE stored_exit jsonb; native_pin jsonb; saved_assertion jsonb;
-  expectation text:='sha256:'||repeat('a',64);
+ DECLARE stored_exit jsonb; saved_assertion jsonb;
   transcript text:='sha256:'||repeat('b',64);
   dispatch_claim uuid:=(proof->>'dispatch_claim_id')::uuid;
  BEGIN
   stored_exit:=public.reality_record_exact_prepared_ci_exit_observation_v1(approval_request,dispatch_claim,
    'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,verify_lease,1);
-  IF public.reality_record_exact_prepared_ci_assertion_evidence_v1(approval_request,dispatch_claim,
-   'sbx_prepared_fixture','cmd_prepared_fixture',verify_worker,verify_lease,stored_exit->>'receipt_sha256',
-   expectation,transcript,'REVIEWED_ASSERTION_REPRODUCED') IS NOT NULL
-  THEN RAISE EXCEPTION 'ASSERTION_EVIDENCE_ACCEPTED_WITHOUT_REVIEW';END IF;
-  native_pin:=public.reality_read_exact_prepared_ci_provider_run_v1(s,m,work,receipt,approval_request);
-  UPDATE reality_internal.governed_worker_release_approvals_v1 r
-  SET exact_test_dispatch=r.exact_test_dispatch||jsonb_build_object('reviewed_frozen_assertion',
-   native_pin||jsonb_build_object('status','EXACT_PREPARED_CI_REVIEWED_ASSERTION_VERIFIED_READ_ONLY',
-    'read_only',true,'independently_reviewed_assertion_verified',true,'reviewed_assertion_sha256',expectation,
-    'independent_review_receipt_sha256',review,'independent_reviewer_worker_run_id',gen_random_uuid()))
-  WHERE request_id=approval_request;
+  IF public.reality_publish_exact_prepared_ci_assertion_review_v1(approval_request,
+    assertion_event,assertion_worker,assertion_lease,assertion_contract) IS NOT NULL
+  THEN RAISE EXCEPTION 'ASSERTION_REVIEW_COULD_BE_PUBLISHED_AFTER_DISPATCH';END IF;
   IF NOT coalesce(public.reality_read_exact_prepared_ci_provider_run_v1(s,m,work,receipt,approval_request)
    #>>'{reviewed_frozen_assertion,reviewed_assertion_sha256}'=expectation,false)
   THEN RAISE EXCEPTION 'EXACT_PIN_DID_NOT_CARRY_ASSERTION_REVIEW';END IF;

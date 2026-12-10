@@ -482,10 +482,20 @@ BEGIN
  SET state='CLAIMED_ONCE',claim_id=dispatch_claim,claimed_at=t,
      exact_test_dispatch=pg_catalog.jsonb_build_object(
       'state','CLAIMED_OUTCOME_UNCONFIRMED','worker_run_id',p_worker_run_id,'lease_id',p_lease_id,
-      'session_id',p_runner_session_id,'runner_proof_sha256',p_runner_proof_sha256)
+      'session_id',p_runner_session_id,'runner_proof_sha256',p_runner_proof_sha256)||
+      CASE WHEN a.exact_test_dispatch ? 'reviewed_frozen_assertion'
+       THEN pg_catalog.jsonb_build_object('reviewed_frozen_assertion',a.exact_test_dispatch->'reviewed_frozen_assertion')
+       ELSE '{}'::jsonb END
  WHERE a.request_id=p_request_id AND a.shift_id=p_shift_id
   AND a.state='APPROVED_ONCE' AND a.claim_id IS NULL AND a.expires_at>t
   AND a.approval_receipt_sha256=admission->>'approval_receipt_sha256'
+  AND (NOT coalesce(a.exact_test_dispatch ? 'reviewed_frozen_assertion',false) OR EXISTS(
+   SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 ir
+   JOIN reality_internal.governed_preview_shift_worker_leases_v1 il
+    ON il.claim_id::text=a.exact_test_dispatch#>>'{reviewed_frozen_assertion,reviewer_lease_id}'
+    AND il.released_at>=ir.finished_at
+   WHERE ir.run_id::text=a.exact_test_dispatch#>>'{reviewed_frozen_assertion,independent_reviewer_worker_run_id}'
+    AND ir.run_id<>p_worker_run_id AND ir.status='COMPLETED' AND ir.finished_at IS NOT NULL))
   AND EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
    WHERE l.claim_id=p_lease_id AND l.released_at IS NULL AND l.lease_expires_at>t);
  IF NOT FOUND THEN RETURN NULL; END IF;
@@ -790,6 +800,97 @@ END $observe$;
 REVOKE ALL ON FUNCTION public.reality_record_exact_prepared_ci_exit_observation_v1(uuid,uuid,text,text,uuid,uuid,integer)
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_record_exact_prepared_ci_exit_observation_v1(uuid,uuid,text,text,uuid,uuid,integer)
+ TO service_role;
+
+-- Publish the separately signed review against the exact frozen bytes,
+-- after preparation and before the existing provider dispatch claim.
+CREATE OR REPLACE FUNCTION public.reality_publish_exact_prepared_ci_assertion_review_v1(
+ p_request_id uuid,p_review_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_contract jsonb
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $review_publish$
+DECLARE a record; e record; prep jsonb; identity jsonb; bound jsonb; stored jsonb; digest text; action constant text:=
+ 'INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY';
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_ASSERTION_REVIEW_SERVICE_ONLY';END IF;
+ IF pg_catalog.jsonb_typeof(p_contract) IS DISTINCT FROM 'object' OR length(p_contract::text)>600
+  OR (SELECT count(*) FROM pg_catalog.jsonb_object_keys(p_contract))<>4
+  OR NOT coalesce(p_contract @> '{"schema":"reality-reviewed-frozen-assertion-v1"}'::jsonb,false)
+  OR coalesce(p_contract->>'assertion_name','') !~ '^[A-Za-z0-9][A-Za-z0-9 _.:()-]{2,99}$'
+  OR coalesce(p_contract->>'expected_failure_message','') !~ '^[A-Za-z0-9][A-Za-z0-9 _.:()-]{7,119}$'
+  OR coalesce(p_contract->>'expected_value','') !~ '^[A-Za-z0-9][A-Za-z0-9 _.:()-]{0,79}$'
+  OR EXISTS(SELECT 1 FROM pg_catalog.jsonb_each(p_contract) x WHERE pg_catalog.jsonb_typeof(x.value)<>'string')
+ THEN RETURN NULL;END IF;
+ SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.request_id=p_request_id AND r.claim_id IS NULL AND r.state='APPROVED_ONCE'
+  AND r.expires_at>pg_catalog.clock_timestamp()
+  AND r.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+ FOR UPDATE OF r;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ prep:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(a.shift_id,
+  (a.runtime_scope->>'maintenance_id')::uuid,a.runtime_scope->>'original_work_id',
+  a.runtime_scope->>'preparation_receipt_sha256');
+ IF prep IS NULL OR prep->>'owner_id' IS DISTINCT FROM a.owner_id::text
+  OR prep->>'preparation_worker_run_id'=p_worker_run_id::text
+  OR NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(a.owner_id,a.shift_id,a.runtime_scope)
+ THEN RETURN NULL;END IF;
+ identity:=pg_catalog.jsonb_build_object('approval_request_id',p_request_id,'owner_id',a.owner_id,
+  'shift_id',a.shift_id,'maintenance_id',prep->'maintenance_id','original_work_id',prep->'original_work_id',
+  'source_ref',prep->'source_ref','source_head_sha',prep->'source_head_sha',
+  'continuity_root_id',prep->'continuity_root_id','continuity_head_sha256',prep->'continuity_head_sha256',
+  'continuity_revision',prep->'continuity_revision','preparation_receipt_sha256',prep->'preparation_receipt_sha256',
+  'frozen_test_source_sha256',prep->'frozen_test_source_sha256');
+ SELECT ev.source_receipt_sha256, rev.runtime_scope INTO STRICT e
+ FROM reality_internal.final_loop_resume_events_v1 ev
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.worker_run_id=p_worker_run_id
+  AND w.worker_lease_id=p_lease_id AND w.release_claim_id=ev.release_continuation_claim_id
+  AND w.owner_id=a.owner_id AND w.shift_id=a.shift_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+  AND action=ANY(w.registered_capabilities)
+ JOIN reality_internal.governed_worker_release_approvals_v1 rev ON rev.claim_id=w.release_claim_id
+  AND rev.request_id<>a.request_id AND rev.owner_id=w.owner_id AND rev.shift_id=w.shift_id
+  AND rev.release_sha=w.running_release_sha AND rev.capability_key=action
+  AND rev.state='CLAIMED_ONCE' AND rev.expires_at>pg_catalog.clock_timestamp()
+ JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=w.worker_run_id
+  AND run.status='STARTED' AND run.finished_at IS NULL
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease_id
+  AND l.released_at IS NULL AND l.worker_key='preview-governed-employee-shift-worker'
+  AND l.lease_expires_at>pg_catalog.clock_timestamp() AND run.started_at>=l.claimed_at
+ WHERE ev.event_id=p_review_event_id AND ev.governed_wake_worker_run_id=p_worker_run_id
+  AND ev.owner_id=a.owner_id AND ev.shift_id=a.shift_id AND ev.original_work_id=prep->>'original_work_id'
+  AND ev.source_ref=prep->>'source_ref' AND ev.continuity_head_sha256=prep->>'continuity_head_sha256'
+  AND ev.continuity_revision::text=prep->>'continuity_revision'
+  AND ev.signal_kind='PREPARED_CI_ASSERTION_REVIEW' AND ev.signal_next_action=action
+  AND ev.state IN ('SHADOW_PENDING','SHADOW_OBSERVED') AND ev.governed_wake_requested_at IS NOT NULL
+  AND ev.previous_receipt_sha256=prep->>'preparation_receipt_sha256'
+  AND ev.source_receipt_sha256 ~ '^sha256:[a-f0-9]{64}$'
+  AND rev.runtime_scope @> identity FOR UPDATE OF ev,l,run;
+ -- The restricted strings above contain no commas; compact JSON matches
+ -- the verifier's canonical array encoding without altering string bytes.
+ digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.replace(
+  pg_catalog.jsonb_build_array(p_contract->>'schema',prep->>'original_work_id',a.shift_id::text,
+   prep->>'preparation_receipt_sha256',prep->>'frozen_test_source_sha256',e.source_receipt_sha256,
+   p_contract->>'assertion_name',p_contract->>'expected_failure_message',p_contract->>'expected_value')::text,
+  ', ',','),'UTF8')),'hex');
+ IF e.runtime_scope->>'reviewed_assertion_sha256' IS DISTINCT FROM digest
+  OR e.runtime_scope->>'independent_review_receipt_sha256' IS DISTINCT FROM e.source_receipt_sha256
+ THEN RETURN NULL;END IF;
+ bound:=identity||pg_catalog.jsonb_build_object('status','EXACT_PREPARED_CI_REVIEWED_ASSERTION_VERIFIED_READ_ONLY',
+  'review_event_id',p_review_event_id,'independent_reviewer_worker_run_id',p_worker_run_id,'reviewer_lease_id',p_lease_id,
+  'independent_review_receipt_sha256',e.source_receipt_sha256,'reviewed_assertion_sha256',digest,
+  'contract',p_contract,'read_only',true,'independently_reviewed_assertion_verified',true,
+  'execution_authorized',false,'installation_authorized',false);
+ stored:=a.exact_test_dispatch->'reviewed_frozen_assertion';
+ IF stored IS NOT NULL THEN RETURN CASE WHEN stored=bound THEN stored ELSE NULL END;END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+ WHERE event_id=p_review_event_id AND state='SHADOW_PENDING';
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET exact_test_dispatch=coalesce(a.exact_test_dispatch,'{}'::jsonb)||pg_catalog.jsonb_build_object('reviewed_frozen_assertion',bound)
+ WHERE request_id=p_request_id;
+ RETURN bound;
+EXCEPTION WHEN no_data_found OR too_many_rows OR invalid_text_representation THEN RETURN NULL;
+END $review_publish$;
+REVOKE ALL ON FUNCTION public.reality_publish_exact_prepared_ci_assertion_review_v1(uuid,uuid,uuid,uuid,jsonb)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_publish_exact_prepared_ci_assertion_review_v1(uuid,uuid,uuid,uuid,jsonb)
  TO service_role;
 
 -- Append corroborating assertion evidence to the existing one-use dispatch.
