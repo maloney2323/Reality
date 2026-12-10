@@ -322,6 +322,7 @@ test('exact prepared CI changes the next proof demand without inheriting histori
   owner_id:owner,shift_id:shift,original_work_id:original,source_ref:src,continuity_root_id:root,
   continuity_revision:2,continuity_head_sha256:digest('b'),source_proof_sha256:digest('a'),source_head_sha:'a'.repeat(40),
   maintenance_id:owner,preparation_event_id:root,preparation_worker_run_id:shift,preparation_receipt_sha256:digest('c'),
+  frozen_test_source_sha256:digest('d'),target_source_path:'src/reality-runtime.js',target_source_blob_sha:'e'.repeat(40),
   read_only:true,independent_admission_verified:false,ci_provider_dispatch_authorized:false,
   historical_dispatch_permitted:false,independent_ci_verified:false,execution_authorized:false,replay_authorized:false,
   external_publication_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false};
@@ -353,5 +354,13 @@ test('exact prepared CI changes the next proof demand without inheriting histori
  assert.equal(diagnostic.status,'FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED');
  assert.equal(diagnostic.execution_authorized,false);
  assert.equal(diagnostic.next_governed_action,action);
+ assert.equal(diagnostic.prepared_frozen_ci_admission.frozen_test_source_sha256,digest('d'));
+ assert.equal(diagnostic.prepared_frozen_ci_admission.target_source_path,'src/reality-runtime.js');
+ assert.equal(diagnostic.prepared_frozen_ci_admission.target_source_blob_sha,'e'.repeat(40));
+ for(const bad of [{frozen_test_source_sha256:undefined},{frozen_test_source_sha256:'invalid'},
+  {target_source_path:'src/../package.js'},{target_source_path:['src/reality-runtime.js']},
+  {target_source_blob_sha:undefined}])
+  assert.equal(guarded({...prepared,...bad}).status,'FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
+
  assert.equal(guarded({...prepared,source_ref:src+'-foreign'}).status,'FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
 });

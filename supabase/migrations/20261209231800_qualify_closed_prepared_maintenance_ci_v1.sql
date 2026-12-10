@@ -22,6 +22,12 @@ BEGIN
   'continuity_head_sha256',e.continuity_head_sha256,'continuity_revision',e.continuity_revision,
   'preparation_event_id',e.event_id,'preparation_worker_run_id',r.run_id,
   'preparation_receipt_sha256',p_preparation_receipt_sha256,
+  -- The receipt binds the whole draft envelope; admission must also match
+  -- the exact UTF-8 bytes the isolated runner would be asked to execute.
+  'frozen_test_source_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(
+   pg_catalog.convert_to(d.b#>>'{candidate,test_source}','UTF8')),'hex'),
+  'target_source_path',d.b#>>'{candidate,target_path}',
+  'target_source_blob_sha',d.b#>>'{candidate,target_blob_sha}',
   'independent_review_receipt_sha256',e.source_receipt_sha256,
   'read_only',true,'independent_ci_verified',false,'ci_provider_dispatch_authorized',false,
   'external_publication_authorized',false,'execution_authorized',false,
@@ -60,6 +66,11 @@ BEGIN
   AND m.independent_frozen_test_receipt_sha256 IS NULL
   AND m.exact_install_approval_receipt_sha256 IS NULL AND m.repaired_capability_receipt_sha256 IS NULL
   AND d.b->>'state'='DRAFT' AND d.b->'candidate'->>'state'='DRAFT'
+  AND pg_catalog.jsonb_typeof(d.b#>'{candidate,test_source}')='string'
+  AND length(d.b#>>'{candidate,test_source}') BETWEEN 100 AND 16000
+  AND (d.b#>>'{candidate,target_path}') ~ '^src/[A-Za-z0-9_./-]+[.]js$'
+  AND (d.b#>>'{candidate,target_path}') NOT LIKE '%..%'
+  AND (d.b#>>'{candidate,target_blob_sha}') ~ '^[a-f0-9]{40}$'
   AND d.b->>'receipt_sha256'=p_preparation_receipt_sha256
   AND m.build_attempt_receipts->-1=d.b
   AND p_preparation_receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(

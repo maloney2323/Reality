@@ -23,6 +23,11 @@ export function projectExactPreparedCaseCiAdmissionHold(proof,scope){
   !UUID.test(proof.continuity_root_id||'')||!ORIGINAL.test(proof.original_work_id||'')||
   !UUID.test(proof.preparation_event_id||'')||!UUID.test(proof.preparation_worker_run_id||'')||
   !SHA.test(proof.source_head_sha||'')||!HASH.test(proof.preparation_receipt_sha256||'')||
+  typeof proof.frozen_test_source_sha256!=='string'||!HASH.test(proof.frozen_test_source_sha256)||
+  typeof proof.target_source_blob_sha!=='string'||!SHA.test(proof.target_source_blob_sha)||
+  typeof proof.target_source_path!=='string'||
+  !/^src\/[A-Za-z0-9_./-]+[.]js$/.test(proof.target_source_path||'')||
+  proof.target_source_path.includes('..')||
   !HASH.test(proof.source_proof_sha256||'')||!HASH.test(proof.continuity_head_sha256||'')||
   !Number.isSafeInteger(proof.continuity_revision)||proof.continuity_revision<1||
   ['owner_id','shift_id','original_work_id','source_ref','continuity_root_id',
@@ -34,6 +39,7 @@ export function projectExactPreparedCaseCiAdmissionHold(proof,scope){
  const fields=['status','next_qualified_action','owner_id','shift_id','maintenance_id','original_work_id',
   'source_ref','source_head_sha','source_proof_sha256','continuity_root_id','continuity_head_sha256',
   'continuity_revision','preparation_event_id','preparation_worker_run_id','preparation_receipt_sha256',
+  'frozen_test_source_sha256','target_source_path','target_source_blob_sha',
   'read_only','independent_admission_verified','ci_provider_dispatch_authorized','historical_dispatch_permitted',
   'independent_ci_verified','execution_authorized','replay_authorized','external_publication_authorized',
   'installation_authorized','original_job_completed','production_changed'];

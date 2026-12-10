@@ -47,6 +47,9 @@ DECLARE
  review text:='sha256:'||repeat('a',64); investigation text:='sha256:'||repeat('b',64);
  head text:='sha256:'||repeat('c',64); release text:=repeat('d',40);
  qualified_scope jsonb; envelope jsonb; candidate jsonb; draft jsonb; receipt text; proof jsonb;
+ frozen text:=repeat('fixture-only proof source ',5)||chr(10);
+ frozen_hash text:='sha256:'||encode(sha256(convert_to(frozen,'UTF8')),'hex');
+ target_path text:='src/reality-runtime.js'; target_blob text:=repeat('9',40);
 BEGIN
  qualified_scope:=jsonb_build_object('review_receipt_sha256',review,'investigation_receipt_sha256',investigation,
   'continuity_head_sha256',head,'continuity_revision',22,'continuity_root_id',gen_random_uuid(),
@@ -54,7 +57,7 @@ BEGIN
   'external_publication_authorized',false,'execution_authorized',false,'installation_authorized',false);
  envelope:=jsonb_build_object('diagnostic_event_id',e,'release_sha',release,'diagnostic_test_scope',qualified_scope,
   'action',action,'owner_id',o,'shift_id',s,'maintenance_id',m,'existing_original_work_id',work,'source_ref',source);
- candidate:=jsonb_build_object('state','DRAFT','test_source','fixture-only test source');
+ candidate:=jsonb_build_object('state','DRAFT','test_source',frozen,'target_path',target_path,'target_blob_sha',target_blob);
  receipt:='sha256:'||encode(sha256(convert_to(jsonb_build_object(
   'scope',envelope,'request_id',request,'candidate',candidate)::text,'UTF8')),'hex');
  draft:=jsonb_build_object('scope',envelope,'request_id',request,'worker_run_id',r,'state','DRAFT',
@@ -73,6 +76,7 @@ BEGIN
   (l,'preview-governed-employee-shift-worker',now());
  proof:=public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,m,work,receipt);
  IF NOT coalesce(proof @> jsonb_build_object('status','EXACT_FROZEN_CI_PREPARATION_EVIDENCE_VERIFIED',
+  'frozen_test_source_sha256',frozen_hash,'target_source_path',target_path,'target_source_blob_sha',target_blob,
   'preparation_receipt_sha256',receipt,'original_work_id',work,'preparation_worker_run_id',r,
   'independent_ci_verified',false,'ci_provider_dispatch_authorized',false,'external_publication_authorized',false,
   'original_job_completed',false,'installation_authorized',false),false)
@@ -92,6 +96,7 @@ BEGIN
  proof:=reality_internal.qualify_closed_prepared_maintenance_ci_v1(s)->0;
  IF NOT coalesce(proof @> jsonb_build_object('status','EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED',
   'next_qualified_action','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',
+  'frozen_test_source_sha256',frozen_hash,'target_source_path',target_path,'target_source_blob_sha',target_blob,
   'preparation_receipt_sha256',receipt,'original_work_id',work,'owner_id',o,'shift_id',s,
   'independent_admission_verified',false,'historical_dispatch_permitted',false,'replay_authorized',false,
   'ci_provider_dispatch_authorized',false,'external_publication_authorized',false,'installation_authorized',false),false)
@@ -122,5 +127,13 @@ BEGIN
  UPDATE reality_internal.owner_internal_maintenance_jobs_v1 SET frozen_test_build=draft,build_attempt_receipts=jsonb_build_array(draft);
  IF public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,m,work,receipt) IS NOT NULL THEN
   RAISE EXCEPTION 'TAMPERED_DRAFT_ADMITTED'; END IF;
+ -- A self-consistent envelope with no executable bytes is still not eligible.
+ candidate:=candidate-'test_source';
+ receipt:='sha256:'||encode(sha256(convert_to(jsonb_build_object(
+  'scope',envelope,'request_id',request,'candidate',candidate)::text,'UTF8')),'hex');
+ draft:=draft||jsonb_build_object('candidate',candidate,'receipt_sha256',receipt);
+ UPDATE reality_internal.owner_internal_maintenance_jobs_v1 SET frozen_test_build=draft,build_attempt_receipts=jsonb_build_array(draft);
+ IF public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,m,work,receipt) IS NOT NULL THEN
+  RAISE EXCEPTION 'PREPARATION_WITHOUT_FROZEN_BYTES_ADMITTED'; END IF;
 END $test$;
 ROLLBACK;
