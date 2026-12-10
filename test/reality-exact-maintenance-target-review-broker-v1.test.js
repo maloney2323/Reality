@@ -23,12 +23,13 @@ const defs=[
  ['Reality Final Loop Engine lifecycle acceptance','reality-final-loop-engine-v1-ci'],
  ['Reality — Isolated governed OpenAI gateway proof','reality-governed-openai-gateway-isolated-20261108'],
  ['Reality shared Continuity and independent verifier handoff acceptance','reality-shared-continuity-verifier-handoff-v1'],
- ...Array.from({length:42},(_,i)=>['Fixture release check '+i,'fixture-'+i])
+ ...Array.from({length:44},(_,i)=>['Fixture release check '+i,'fixture-'+i])
 ];
-function fixture({mismatch=false,red=false,short=false,drift=false}={}){
+function fixture({mismatch=false,red=false,short=false,duplicateTrigger=false,drift=false}={}){
  const all=defs.map(([name,path],i)=>({id:1001+i,name,path:'.github/workflows/'+path+'.yml',head_sha:sha,head_branch:branch,
   event:'pull_request',status:'completed',conclusion:red&&i===12?'failure':'success',repository:{full_name:repo}}));
  if(short)all.pop();
+ if(duplicateTrigger)all.push({...all[0],id:2000,event:'push'});
  const reads=[];let ArtifactReads=0;
  const native=async(_c,fn,args)=>{
   if(fn==='reality_read_current_final_loop_proof_envelope_v1')
@@ -55,16 +56,16 @@ function fixture({mismatch=false,red=false,short=false,drift=false}={}){
   (http,status,fields={})=>({http,status,...fields}));
  return {run:()=>run({},inScope),reads};
 }
-test('broker independently verifies the exact reviewer scope and all 45 workflows for its pinned commit',async()=>{
+test('broker independently verifies the exact reviewer scope and all 47 workflows for its pinned commit',async()=>{
  const f=fixture(),r=await f.run();
  assert.equal(r.status,'RELEASE_CI_BROKER_EXACT_READBACK');
  assert.deepEqual(r.scope.exact_target_review_artifact,artifact);
  assert.equal(r.admission.id,1003);
- assert.deepEqual(r.qualification_set,{release_sha:sha,release_ref:branch,workflow_count:45,passed_count:45,complete:true});
+ assert.deepEqual(r.qualification_set,{release_sha:sha,release_ref:branch,workflow_count:47,passed_count:47,complete:true});
  assert.deepEqual(f.reads,['/actions/runs?head_sha='+sha+'&per_page=100','/actions/runs/1001','/actions/runs/1002','/actions/runs/1003']);
 });
 test('broker rejects foreign artifacts before provider reads and refuses failed, incomplete or drifted qualification',async()=>{
  const bad=fixture({mismatch:true});assert.equal((await bad.run()).status,'RELEASE_CI_BROKER_CURRENT_AUTHORITY_UNVERIFIED');assert.deepEqual(bad.reads,[]);
- for(const opt of [{red:true},{short:true}])assert.equal((await fixture(opt).run()).status,'RELEASE_CI_BROKER_QUALIFICATION_SET_NOT_PASSED');
+ for(const opt of [{red:true},{short:true},{short:true,duplicateTrigger:true}])assert.equal((await fixture(opt).run()).status,'RELEASE_CI_BROKER_QUALIFICATION_SET_NOT_PASSED');
  assert.equal((await fixture({drift:true}).run()).status,'RELEASE_CI_BROKER_CONTINUITY_CHANGED');
 });

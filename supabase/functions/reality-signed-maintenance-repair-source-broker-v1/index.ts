@@ -736,7 +736,8 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
  let qualificationSet=null;
  if(discover||targetReview){
   // Read the complete exact-commit set, never a mutable branch's latest result.
-  // The customer's current benchmark acceptance floor is 44 workflows.
+  // Artifact-to-installation review requires the current full release matrix.
+  // Keep the existing diagnostic-discovery floor separate from that gate.
   // Every returned workflow must pass; incomplete pagination, ambiguous
   // duplicate workflow/event pairs, other commits/branches and foreign repos fail.
   // Both push and pull_request may legitimately report the same workflow.
@@ -755,7 +756,7 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
    return response(409,'RELEASE_CI_BROKER_QUALIFICATION_SET_NOT_PASSED');
   const byPath=new Map<string,any[]>();
   for(const run of all){const group=byPath.get(run.path)??[];group.push(run);byPath.set(run.path,group);}
-  if(byPath.size<(targetReview?45:44)||[...byPath.values()].some(group=>new Set(group.map(r=>r.name)).size!==1))
+  if(byPath.size<(targetReview?47:44)||[...byPath.values()].some(group=>new Set(group.map(r=>r.name)).size!==1))
    return response(409,'RELEASE_CI_BROKER_QUALIFICATION_SET_NOT_PASSED');
   for(let i=0;i<paths.length;i++){
    const group=byPath.get(paths[i]);

@@ -435,7 +435,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    if(targetReview){
     const set=brokerRead.qualification_set;
     if(set?.release_sha!==sha||set.release_ref!==branch||set.complete!==true||
-     !Number.isSafeInteger(set.workflow_count)||set.workflow_count<45||set.passed_count!==set.workflow_count)
+     !Number.isSafeInteger(set.workflow_count)||set.workflow_count<47||set.passed_count!==set.workflow_count)
      return safe('EXACT_TARGET_REVIEW_RELEASE_QUALIFICATION_SET_NOT_PASSED');
    }
    if(discoverCI){
