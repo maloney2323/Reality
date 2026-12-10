@@ -105,7 +105,10 @@ BEGIN
  THEN RAISE EXCEPTION 'STALE_RECOVERY_RELEASE_EVIDENCE_ACCEPTED';END IF;
  PERFORM set_config('reality.fixture_recovery_guard',guard::text,true);
  IF NOT coalesce(public.reality_read_exact_recovery_release_evidence_v2(o,s,work,src,proof,root,head,2,head)
-  @> jsonb_build_object('failed_recovery_evidence_sha256',launch,'original_work_id',work,'execution_authorized',false,'release_activated',false),false)
+  @> jsonb_build_object('failed_recovery_evidence_sha256',launch,'original_work_id',work,'execution_authorized',false,'release_activated',false,
+   'failure_evidence',jsonb_build_object('schema','reality-verified-recovery-failure-v1','provider','GITHUB_ACTIONS',
+    'evidence_sha256',launch,'tested_commit_sha',failed_sha,'tested_subject_sha256',failed,
+    'tested_subject_kind','PROPOSED_SOURCE_BYTES','provider_receipt',jsonb_build_object('run_id',80001))),false)
   OR public.reality_read_exact_recovery_release_evidence_v2(o,s,other_work,src,proof,root,head,2,head) IS NOT NULL
   OR public.reality_read_exact_recovery_release_evidence_v2(o,s,other_work,other_src,proof,root,head,2,head) IS NOT NULL
   OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1)

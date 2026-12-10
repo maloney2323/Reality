@@ -15,9 +15,9 @@ ALTER TABLE reality_internal.final_loop_resume_events_v1
 
 -- One read-only selector for pre-release qualification and the later
 -- signed wake. Only the wake holds the existing per-original lock.
-CREATE OR REPLACE FUNCTION reality_internal.read_exact_same_original_recovery_failure_v2(
+CREATE OR REPLACE FUNCTION reality_internal.read_exact_github_recovery_failure_evidence_v2(
  p_owner uuid,p_shift uuid,original text,source text,source_proof text
-) RETURNS text LANGUAGE plpgsql STABLE SET search_path='' AS $proof$
+) RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path='' AS $proof$
 DECLARE prior record; failed record; proof text;
 BEGIN
  IF current_user NOT IN ('postgres','service_role') OR p_owner IS NULL OR p_shift IS NULL
@@ -58,9 +58,23 @@ BEGIN
   pg_catalog.jsonb_build_object('schema','exact-same-original-ci-failure-v2','original_work_id',original,
    'owner_id',p_owner,'shift_id',p_shift,'source_ref',source,'source_proof_sha256',source_proof,
    'failed_run_id',failed.run_id,'failed_commit_sha',failed.commit_sha,'failed_candidate_sha256',failed.candidate_sha)::text,'UTF8')),'hex');
- RETURN proof;
+ RETURN pg_catalog.jsonb_build_object('schema','reality-verified-recovery-failure-v1',
+  'provider','GITHUB_ACTIONS','evidence_sha256',proof,'owner_id',p_owner,'shift_id',p_shift,
+  'original_work_id',original,'source_ref',source,'source_proof_sha256',source_proof,
+  'tested_commit_sha',failed.commit_sha,'tested_subject_sha256',failed.candidate_sha,
+  'tested_subject_kind','PROPOSED_SOURCE_BYTES','result','FAILED','read_only',true,'execution_authorized',false,
+  'provider_receipt',pg_catalog.jsonb_build_object('run_id',failed.run_id,'run_url',failed.run_url));
 EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
 END $proof$;
+REVOKE ALL ON FUNCTION reality_internal.read_exact_github_recovery_failure_evidence_v2(uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_exact_github_recovery_failure_evidence_v2(uuid,uuid,text,text,text) TO service_role;
+
+-- Keep the old signed GitHub worker's digest and claim protocol unchanged.
+CREATE OR REPLACE FUNCTION reality_internal.read_exact_same_original_recovery_failure_v2(
+ p_owner uuid,p_shift uuid,original text,source text,source_proof text
+) RETURNS text LANGUAGE sql STABLE SET search_path='' AS $legacy$
+ SELECT reality_internal.read_exact_github_recovery_failure_evidence_v2(p_owner,p_shift,original,source,source_proof)->>'evidence_sha256'
+$legacy$;
 REVOKE ALL ON FUNCTION reality_internal.read_exact_same_original_recovery_failure_v2(uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.read_exact_same_original_recovery_failure_v2(uuid,uuid,text,text,text) TO service_role;
 
@@ -70,7 +84,7 @@ CREATE OR REPLACE FUNCTION public.reality_read_exact_recovery_release_evidence_v
  p_owner uuid,p_shift uuid,p_work text,p_source text,p_source_proof text,
  p_root uuid,p_head text,p_revision bigint,p_plan_fingerprint text
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $read_release$
-DECLARE g jsonb; proof text; matched integer;
+DECLARE g jsonb; proof text; matched integer; failure_evidence jsonb; private_failure jsonb;
 BEGIN
  IF current_user NOT IN ('postgres','service_role') OR p_root IS NULL OR p_revision<1
   OR coalesce(p_head,'')!~'^sha256:[a-f0-9]{64}$' OR coalesce(p_plan_fingerprint,'')!~'^sha256:[a-f0-9]{64}$'
@@ -89,13 +103,25 @@ BEGIN
   AND w.state='ACTIVE' AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(w.source_scope) e
    WHERE e->>'source_ref'=p_source);
  IF matched<>1 THEN RETURN NULL;END IF;
- proof:=reality_internal.read_exact_same_original_recovery_failure_v2(p_owner,p_shift,p_work,p_source,p_source_proof);
+ failure_evidence:=reality_internal.read_exact_github_recovery_failure_evidence_v2(p_owner,p_shift,p_work,p_source,p_source_proof);
+ IF pg_catalog.to_regprocedure('reality_internal.read_exact_private_recovery_failure_evidence_v1(uuid,uuid,text,text,text,uuid,text,bigint)') IS NOT NULL THEN
+  EXECUTE 'SELECT reality_internal.read_exact_private_recovery_failure_evidence_v1($1,$2,$3,$4,$5,$6,$7,$8)'
+   INTO private_failure USING p_owner,p_shift,p_work,p_source,p_source_proof,p_root,p_head,p_revision;
+ END IF;
+ -- This qualifier may read both providers, but the old GitHub-specific model
+ -- lease must never be issued against private evidence. Fail closed if two
+ -- different failures could be interpreted as the next input.
+ IF failure_evidence IS NOT NULL AND private_failure IS NOT NULL THEN RETURN NULL;END IF;
+ failure_evidence:=coalesce(failure_evidence,private_failure);
+ proof:=failure_evidence->>'evidence_sha256';
  IF proof IS NULL OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
   WHERE e.owner_id=p_owner AND e.shift_id=p_shift AND e.original_work_id=p_work AND e.source_ref=p_source
    AND e.signal_kind='VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE'
    AND (e.state='SHADOW_PENDING' OR e.source_receipt_sha256=proof))
  THEN RETURN NULL;END IF;
- RETURN pg_catalog.jsonb_build_object('status','EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY',
+ RETURN pg_catalog.jsonb_build_object('status',CASE WHEN private_failure IS NOT NULL
+   THEN 'EXACT_PRIVATE_RECOVERY_RELEASE_EVIDENCE_READ_ONLY' ELSE 'EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY' END,
+  'failure_evidence',failure_evidence,
   'owner_id',p_owner,'shift_id',p_shift,'original_work_id',p_work,'source_ref',p_source,
   'source_proof_sha256',p_source_proof,'continuity_root_id',p_root,'continuity_head_sha256',p_head,
   'continuity_revision',p_revision,'plan_fingerprint',p_plan_fingerprint,'failed_recovery_evidence_sha256',proof,

@@ -132,7 +132,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $assert
    ON run.run_id=w.worker_run_id AND run.status='COMPLETED'
   JOIN reality_internal.governed_preview_shift_worker_leases_v1 lease
    ON lease.claim_id=w.worker_lease_id AND lease.released_at>=run.finished_at
-  WHERE current_user='postgres' AND p_proof->>'status'='EXACT_FROZEN_CI_PREPARATION_EVIDENCE_VERIFIED'
+  WHERE current_user IN ('postgres','service_role') AND p_proof->>'status'='EXACT_FROZEN_CI_PREPARATION_EVIDENCE_VERIFIED'
    AND a.owner_id::text=p_proof->>'owner_id' AND a.shift_id::text=p_proof->>'shift_id'
    AND a.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
    AND a.state='CLAIMED_ONCE' AND a.claim_id IS NOT NULL
@@ -173,7 +173,50 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $assert
   'original_job_completed',false,'production_changed',false))->0 END FROM matches
 $assertion_return$;
 REVOKE ALL ON FUNCTION reality_internal.read_closed_prepared_ci_assertion_return_v1(jsonb)
- FROM PUBLIC,anon,authenticated,service_role;
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_closed_prepared_ci_assertion_return_v1(jsonb) TO service_role;
+
+-- The same decision contract used by the GitHub intake, with private
+-- command lineage instead of a fabricated external Actions identity.
+CREATE OR REPLACE FUNCTION reality_internal.read_exact_private_recovery_failure_evidence_v1(
+ p_owner uuid,p_shift uuid,p_work text,p_source text,p_source_proof text,p_root uuid,p_head text,p_revision bigint
+) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $private_failure$
+DECLARE prep jsonb; returned jsonb; a record; proof text;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') OR p_owner IS NULL OR p_shift IS NULL
+  OR p_root IS NULL OR p_revision IS NULL OR p_revision<1 THEN RETURN NULL;END IF;
+ SELECT r.* INTO STRICT a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.owner_id=p_owner AND r.shift_id=p_shift AND r.state='CLAIMED_ONCE'
+  AND r.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  AND r.runtime_scope @> pg_catalog.jsonb_build_object('original_work_id',p_work,'source_ref',p_source,
+   'source_proof_sha256',p_source_proof,'continuity_root_id',p_root,'continuity_head_sha256',p_head,'continuity_revision',p_revision)
+  AND r.exact_test_dispatch#>>'{independent_assertion_evidence,asserted_outcome}'='REVIEWED_ASSERTION_REPRODUCED';
+ prep:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(p_shift,
+  (a.runtime_scope->>'maintenance_id')::uuid,p_work,a.runtime_scope->>'preparation_receipt_sha256');
+ returned:=reality_internal.read_closed_prepared_ci_assertion_return_v1(prep);
+ proof:=returned->>'assertion_receipt_sha256';
+ IF NOT coalesce(returned @> pg_catalog.jsonb_build_object('approval_request_id',a.request_id,
+  'next_qualified_action','QUALIFY_EXACT_PRIVATE_CI_REFINEMENT_NO_REPLAY',
+  'asserted_outcome','REVIEWED_ASSERTION_REPRODUCED','read_only',true,'execution_authorized',false),false)
+  OR coalesce(a.runtime_scope->>'approved_runnable_commit_sha','') !~ '^[a-f0-9]{40}$'
+  OR coalesce(a.runtime_scope->>'approved_runnable_artifact_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+ THEN RETURN NULL;END IF;
+ RETURN pg_catalog.jsonb_build_object('schema','reality-verified-recovery-failure-v1',
+  'provider','PRIVATE_FROZEN_CI','evidence_sha256',proof,'owner_id',p_owner,'shift_id',p_shift,
+  'original_work_id',p_work,'source_ref',p_source,'source_proof_sha256',p_source_proof,
+  'tested_commit_sha',a.runtime_scope->'approved_runnable_commit_sha',
+  'tested_subject_sha256',a.runtime_scope->'approved_runnable_artifact_sha256',
+  'tested_subject_kind','APPROVED_RUNNABLE_ARTIFACT','result','FAILED','read_only',true,'execution_authorized',false,
+  'provider_receipt',pg_catalog.jsonb_build_object('approval_request_id',a.request_id,
+   'dispatch_claim_id',a.claim_id,'preparation_receipt_sha256',prep->'preparation_receipt_sha256',
+   'frozen_test_source_sha256',prep->'frozen_test_source_sha256','runner_session_id',a.exact_test_dispatch->'session_id',
+   'provider_command_id',a.exact_test_dispatch->'command_id','assertion_receipt_sha256',proof));
+EXCEPTION WHEN no_data_found OR too_many_rows OR invalid_text_representation THEN RETURN NULL;
+END $private_failure$;
+REVOKE ALL ON FUNCTION reality_internal.read_exact_private_recovery_failure_evidence_v1(uuid,uuid,text,text,text,uuid,text,bigint)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_exact_private_recovery_failure_evidence_v1(uuid,uuid,text,text,text,uuid,text,bigint)
+ TO service_role;
 
 -- Feed the existing qualifier after lease closeout. Qualification here is
 -- the next proof demand, not admission, a provider run, or a publication grant.

@@ -475,6 +475,18 @@ BEGIN
     WHERE q->>'original_work_id'=other_work AND q ? 'verified_assertion_return')
   THEN RAISE EXCEPTION 'CLOSED_ASSERTION_DID_NOT_RETURN_TO_ITS_EXACT_QUALIFIER';END IF;
   RAISE NOTICE 'EXACT_PRIVATE_CI_ASSERTION_RETURNED_TO_QUALIFIER_AFTER_SIGNED_CLOSEOUT';
+  IF NOT coalesce(reality_internal.read_exact_private_recovery_failure_evidence_v1(o,s,work,source,
+   head,(qualified_scope->>'continuity_root_id')::uuid,head,22) @> jsonb_build_object(
+    'schema','reality-verified-recovery-failure-v1','provider','PRIVATE_FROZEN_CI',
+    'evidence_sha256',saved_assertion->'receipt_sha256','tested_commit_sha',runnable,
+    'tested_subject_sha256',artifact,'tested_subject_kind','APPROVED_RUNNABLE_ARTIFACT',
+    'execution_authorized',false,'provider_receipt',jsonb_build_object('provider_command_id','cmd_prepared_fixture')),false)
+   OR reality_internal.read_exact_private_recovery_failure_evidence_v1(o,s,other_work,source,
+    head,(qualified_scope->>'continuity_root_id')::uuid,head,22) IS NOT NULL
+   OR reality_internal.read_exact_private_recovery_failure_evidence_v1(o,s,work,source,
+    head,(qualified_scope->>'continuity_root_id')::uuid,head,23) IS NOT NULL
+  THEN RAISE EXCEPTION 'PRIVATE_FAILURE_CONTRACT_WRONG_ARTIFACT_OR_CONTINUITY';END IF;
+  RAISE NOTICE 'PRIVATE_FAILURE_ACCEPTED_WITHOUT_GITHUB_IDENTITY_OR_EXECUTION_AUTHORITY';
   SET LOCAL ROLE service_role;
  END assertion_receipt_case;
  IF nullif(current_setting('reality.prepared_fixture_commit',true),'') IS NOT NULL THEN

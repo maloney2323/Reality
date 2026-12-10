@@ -535,6 +535,23 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     p_source_proof:bound.source_proof_sha256,p_root:bound.continuity_root_id,p_head:bound.continuity_head_sha256,
     p_revision:bound.continuity_revision,p_plan_fingerprint:bound.plan_fingerprint
    });
+   if(seen?.status==='EXACT_PRIVATE_RECOVERY_RELEASE_EVIDENCE_READ_ONLY'){
+    const evidence=seen.failure_evidence;
+    if(seen.read_only!==true||seen.execution_authorized!==false||seen.release_activated!==false||seen.production_changed!==false||
+     Object.entries(bound).some(([k,v])=>seen[k]!==v)||
+     evidence?.schema!=='reality-verified-recovery-failure-v1'||evidence.provider!=='PRIVATE_FROZEN_CI'||
+     evidence.result!=='FAILED'||evidence.tested_subject_kind!=='APPROVED_RUNNABLE_ARTIFACT'||
+     !HASH.test(evidence.evidence_sha256||'')||!HASH.test(evidence.tested_subject_sha256||'')||
+     !SHA.test(evidence.tested_commit_sha||'')||
+     evidence.evidence_sha256!==seen.failed_recovery_evidence_sha256||
+     evidence.execution_authorized!==false||evidence.read_only!==true||
+     ['owner_id','shift_id','original_work_id','source_ref','source_proof_sha256'].some(k=>evidence[k]!==bound[k]))
+     return safe('GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED');
+    // This controller has recognized a private failure, not proved or
+    // authorized the legacy GitHub worker to refine it.
+    return safe('GOVERNED_RELEASE_PRIVATE_REFINEMENT_TRANSPORT_REQUIRED',{
+     exact_private_failure_evidence:evidence,execution_authorized:false,release_activated:false});
+   }
    if(seen?.status!=='EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY'||seen.read_only!==true||
     seen.execution_authorized!==false||seen.release_activated!==false||seen.production_changed!==false||
     !HASH.test(seen.failed_recovery_evidence_sha256||'')||Object.entries(bound).some(([key,value])=>seen[key]!==value))
