@@ -456,6 +456,26 @@ BEGIN
     expectation,'sha256:'||repeat('c',64),'REVIEWED_ASSERTION_REPRODUCED') IS NOT NULL
   THEN RAISE EXCEPTION 'ASSERTION_EVIDENCE_NOT_DURABLE_OR_IMMUTABLE';END IF;
   RAISE NOTICE 'EXACT_ASSERTION_EVIDENCE_APPENDED_WITHOUT_EXECUTION_AUTHORITY';
+  RESET ROLE;
+  IF EXISTS(SELECT 1 FROM jsonb_array_elements(reality_internal.qualify_closed_prepared_maintenance_ci_v1(s)) q
+   WHERE q->>'original_work_id'=work AND q ? 'verified_assertion_return')
+  THEN RAISE EXCEPTION 'ACTIVE_VERIFIER_RETURN_QUALIFIED_BEFORE_CLOSEOUT';END IF;
+  UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
+   worker_stage='WORKER_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=verify_worker;
+  IF EXISTS(SELECT 1 FROM jsonb_array_elements(reality_internal.qualify_closed_prepared_maintenance_ci_v1(s)) q
+   WHERE q->>'original_work_id'=work AND q ? 'verified_assertion_return')
+  THEN RAISE EXCEPTION 'VERIFIER_RETURN_QUALIFIED_BEFORE_LEASE_RELEASE';END IF;
+  UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=verify_lease;
+  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(reality_internal.qualify_closed_prepared_maintenance_ci_v1(s)) q
+   WHERE q->>'original_work_id'=work AND q->'verified_assertion_return' @> jsonb_build_object(
+    'assertion_receipt_sha256',saved_assertion->'receipt_sha256',
+    'next_qualified_action','QUALIFY_EXACT_PRIVATE_CI_REFINEMENT_NO_REPLAY',
+    'execution_authorized',false,'replay_authorized',false,'installation_authorized',false))
+   OR EXISTS(SELECT 1 FROM jsonb_array_elements(reality_internal.qualify_closed_prepared_maintenance_ci_v1(s)) q
+    WHERE q->>'original_work_id'=other_work AND q ? 'verified_assertion_return')
+  THEN RAISE EXCEPTION 'CLOSED_ASSERTION_DID_NOT_RETURN_TO_ITS_EXACT_QUALIFIER';END IF;
+  RAISE NOTICE 'EXACT_PRIVATE_CI_ASSERTION_RETURNED_TO_QUALIFIER_AFTER_SIGNED_CLOSEOUT';
+  SET LOCAL ROLE service_role;
  END assertion_receipt_case;
  IF nullif(current_setting('reality.prepared_fixture_commit',true),'') IS NOT NULL THEN
   PERFORM set_config('reality.prepared_fixture_claim',(proof||'{"fixture_only":true}'::jsonb)::text,true);

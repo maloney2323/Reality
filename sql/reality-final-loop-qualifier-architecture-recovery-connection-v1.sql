@@ -1314,7 +1314,8 @@ begin
       pg_catalog.jsonb_build_object('current_source_verification_input',current_source.proof) end
       || case when prepared.proof is null then '{}'::jsonb else
        pg_catalog.jsonb_build_object('prepared_frozen_ci_admission',prepared.proof,
-        'effective_maintenance_recovery_next_action',prepared.proof->>'next_qualified_action') end
+        'effective_maintenance_recovery_next_action',coalesce(
+         prepared.proof#>>'{verified_assertion_return,next_qualified_action}',prepared.proof->>'next_qualified_action')) end
       || case when diagnostic_test.test_scope is null then '{}'::jsonb else
       pg_catalog.jsonb_build_object('qualified_diagnostic_test_scope',diagnostic_test.test_scope,
        'diagnostic_test_preflight',pg_catalog.jsonb_build_object(
@@ -5159,10 +5160,12 @@ BEGIN
      PERFORM reality_internal.reconcile_current_qualification_proofs_v1(w.shift_id)
      FROM reality_internal.governed_signed_worker_release_wakes_v1 w
      JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
-      AND r.status='COMPLETED' AND r.worker_stage='DIAGNOSTIC_TEST_PREPARATION_RESPONSE_PUBLICATION'
-      AND r.finished_at<=NEW.released_at
+      AND r.status='COMPLETED' AND r.finished_at<=NEW.released_at
      WHERE w.worker_lease_id=NEW.claim_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
-      AND 'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'=ANY(w.registered_capabilities);
+      AND ((r.worker_stage='DIAGNOSTIC_TEST_PREPARATION_RESPONSE_PUBLICATION'
+       AND 'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'=ANY(w.registered_capabilities))
+       OR (r.worker_stage='WORKER_RESPONSE_PUBLICATION'
+        AND 'READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY'=ANY(w.registered_capabilities)));
     END IF;
     -- A lease-release event is the existing missed-wake recovery boundary.
     -- Never create a second scheduler or repeat a consumed claim.

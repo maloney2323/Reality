@@ -1,3 +1,8 @@
+-- The assertion readiness routine is parsed at creation, so create the
+-- dispatch ledger column before defining any routine that references it.
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1
+ ADD COLUMN IF NOT EXISTS exact_test_dispatch jsonb;
+
 -- Read the exact completed preparation into the admission boundary. This
 -- evidence is not an external CI warrant and does not expose draft test code.
 CREATE OR REPLACE FUNCTION reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(
@@ -107,6 +112,69 @@ REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_evidenc
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_evidence_v1(uuid,uuid,text,text)
  TO service_role;
 
+-- Return a durable private test observation only after a different signed
+-- verification worker has completed and released its lease. Rehash the
+-- stored evidence; a process exit alone cannot become a technical return.
+CREATE OR REPLACE FUNCTION reality_internal.read_closed_prepared_ci_assertion_return_v1(p_proof jsonb)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $assertion_return$
+ WITH matches AS (
+  SELECT a.request_id, a.owner_id, a.shift_id, v.evidence
+  FROM reality_internal.governed_worker_release_approvals_v1 a
+  CROSS JOIN LATERAL (SELECT a.exact_test_dispatch->'independent_assertion_evidence' AS evidence,
+   a.exact_test_dispatch->'independent_process_observation' AS process,
+   a.exact_test_dispatch->'reviewed_frozen_assertion' AS review) v
+  JOIN reality_internal.governed_signed_worker_release_wakes_v1 w
+   ON w.worker_run_id::text=v.evidence->>'independent_worker_run_id'
+   AND w.owner_id=a.owner_id AND w.shift_id=a.shift_id AND w.running_release_sha=a.release_sha
+   AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+   AND 'READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY'=ANY(w.registered_capabilities)
+  JOIN reality_internal.signed_worker_actual_runs_v1 run
+   ON run.run_id=w.worker_run_id AND run.status='COMPLETED'
+  JOIN reality_internal.governed_preview_shift_worker_leases_v1 lease
+   ON lease.claim_id=w.worker_lease_id AND lease.released_at>=run.finished_at
+  WHERE current_user='postgres' AND p_proof->>'status'='EXACT_FROZEN_CI_PREPARATION_EVIDENCE_VERIFIED'
+   AND a.owner_id::text=p_proof->>'owner_id' AND a.shift_id::text=p_proof->>'shift_id'
+   AND a.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+   AND a.state='CLAIMED_ONCE' AND a.claim_id IS NOT NULL
+   AND a.exact_test_dispatch->>'state'='PROVIDER_RUN_PINNED'
+   AND a.exact_test_dispatch->>'worker_run_id'<>w.worker_run_id::text
+   AND a.runtime_scope @> pg_catalog.jsonb_build_object('maintenance_id',p_proof->'maintenance_id',
+    'original_work_id',p_proof->'original_work_id','source_ref',p_proof->'source_ref',
+    'source_head_sha',p_proof->'source_head_sha','continuity_root_id',p_proof->'continuity_root_id',
+    'continuity_head_sha256',p_proof->'continuity_head_sha256','continuity_revision',p_proof->'continuity_revision',
+    'preparation_receipt_sha256',p_proof->'preparation_receipt_sha256','frozen_test_source_sha256',p_proof->'frozen_test_source_sha256')
+   AND v.evidence @> pg_catalog.jsonb_build_object('status','EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_RECORDED',
+    'approval_request_id',a.request_id,'dispatch_claim_id',a.claim_id,'owner_id',a.owner_id,'shift_id',a.shift_id,
+    'original_work_id',p_proof->'original_work_id','continuity_head_sha256',p_proof->'continuity_head_sha256',
+    'preparation_receipt_sha256',p_proof->'preparation_receipt_sha256','frozen_test_source_sha256',p_proof->'frozen_test_source_sha256',
+    'provider_command_id',a.exact_test_dispatch->'command_id','runner_session_id',a.exact_test_dispatch->'session_id',
+    'exit_receipt_sha256',v.process->'receipt_sha256','reviewed_assertion_sha256',v.review->'reviewed_assertion_sha256',
+    'independent_review_receipt_sha256',v.review->'independent_review_receipt_sha256',
+    'next_action_authorized',false,'execution_authorized',false,'replay_authorized',false,'production_changed',false)
+   AND v.process->>'status'='EXACT_PRIVATE_CI_EXIT_OBSERVATION_RECORDED'
+   AND v.process->>'independent_worker_run_id'=w.worker_run_id::text
+   AND v.review->>'status'='EXACT_PREPARED_CI_REVIEWED_ASSERTION_VERIFIED_READ_ONLY'
+   AND v.evidence->>'transcript_sha256' ~ '^sha256:[a-f0-9]{64}$'
+   AND v.evidence->>'receipt_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    (v.evidence-'status'-'receipt_sha256')::text,'UTF8')),'hex')
+   AND ((v.evidence->>'asserted_outcome'='REVIEWED_ASSERTION_REPRODUCED' AND v.process->>'provider_exit_code'='1') OR
+        (v.evidence->>'asserted_outcome'='REVIEWED_ASSERTION_PASSED' AND v.process->>'provider_exit_code'='0'))
+ )
+ SELECT CASE WHEN count(*)=1 THEN pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+  'status','EXACT_PRIVATE_CI_ASSERTION_RETURN_VERIFIED_FOR_QUALIFICATION',
+  'approval_request_id',request_id,'owner_id',owner_id,'shift_id',shift_id,
+  'original_work_id',evidence->'original_work_id','source_ref',p_proof->'source_ref',
+  'continuity_head_sha256',evidence->'continuity_head_sha256','continuity_revision',p_proof->'continuity_revision',
+  'preparation_receipt_sha256',evidence->'preparation_receipt_sha256','frozen_test_source_sha256',evidence->'frozen_test_source_sha256',
+  'assertion_receipt_sha256',evidence->'receipt_sha256','asserted_outcome',evidence->'asserted_outcome',
+  'next_qualified_action',CASE WHEN evidence->>'asserted_outcome'='REVIEWED_ASSERTION_REPRODUCED'
+    THEN 'QUALIFY_EXACT_PRIVATE_CI_REFINEMENT_NO_REPLAY' ELSE 'VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW' END,
+  'read_only',true,'execution_authorized',false,'installation_authorized',false,'replay_authorized',false,
+  'original_job_completed',false,'production_changed',false))->0 END FROM matches
+$assertion_return$;
+REVOKE ALL ON FUNCTION reality_internal.read_closed_prepared_ci_assertion_return_v1(jsonb)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 -- Feed the existing qualifier after lease closeout. Qualification here is
 -- the next proof demand, not admission, a provider run, or a publication grant.
 CREATE OR REPLACE FUNCTION reality_internal.qualify_closed_prepared_maintenance_ci_v1(p_shift_id uuid)
@@ -130,8 +198,11 @@ RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $fn$
  SELECT coalesce(pg_catalog.jsonb_agg(proof||pg_catalog.jsonb_build_object(
   'status','EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED',
   'next_qualified_action','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',
-  'independent_admission_verified',false,'historical_dispatch_permitted',false)
+  'independent_admission_verified',false,'historical_dispatch_permitted',false)||
+  CASE WHEN closed.evidence IS NOT NULL THEN pg_catalog.jsonb_build_object('verified_assertion_return',closed.evidence)
+   ELSE '{}'::jsonb END
   ORDER BY proof->>'original_work_id',proof->>'source_ref'),'[]'::jsonb) FROM unique_proofs
+ CROSS JOIN LATERAL (SELECT reality_internal.read_closed_prepared_ci_assertion_return_v1(proof) AS evidence) closed
 $fn$;
 REVOKE ALL ON FUNCTION reality_internal.qualify_closed_prepared_maintenance_ci_v1(uuid)
  FROM PUBLIC,anon,authenticated,service_role;
@@ -268,10 +339,6 @@ REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admissi
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)
  TO service_role;
 
--- The assertion readiness routine is parsed at creation, so create the
--- dispatch ledger column before defining any routine that references it.
-ALTER TABLE reality_internal.governed_worker_release_approvals_v1
- ADD COLUMN IF NOT EXISTS exact_test_dispatch jsonb;
 
 -- A declared or already-selected independent review must not be bypassed
 -- because its worker is still running or its release grant later expires.
