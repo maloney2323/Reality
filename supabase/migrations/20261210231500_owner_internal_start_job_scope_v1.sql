@@ -29,8 +29,8 @@ BEGIN
    OR coalesce(z->>'source_ref','') !~ '^https://github[.]com/maloney2323/Reality/(issues|pull)/[1-9][0-9]*$'
    OR coalesce(z->>'independent_review_receipt_sha256','') !~ '^sha256:[a-f0-9]{64}$')
  THEN RAISE EXCEPTION 'EXACT_INTERNAL_START_JOB_BASE_SCOPE_UNVERIFIED';END IF;
- SELECT pg_catalog.string_agg(z->>'maintenance_id'||'|'||z->>'origin_shift_id'||'|'||z->>'source_ref'||'|'||
-  z->>'independent_review_receipt_sha256',';' ORDER BY (z->>'maintenance_id') COLLATE "C")
+ SELECT pg_catalog.string_agg(pg_catalog.concat_ws('|',(z->>'maintenance_id'),(z->>'origin_shift_id'),
+  (z->>'source_ref'),(z->>'independent_review_receipt_sha256')),';' ORDER BY (z->>'maintenance_id') COLLATE "C")
  INTO sorted_sources FROM pg_catalog.jsonb_array_elements(active_scope) z;
  computed:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
   'EXACT_INTERNAL_MAINTENANCE_START_V1|'||p_owner_id::text||'|'||p_fingerprint||'|'||
