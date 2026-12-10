@@ -5,6 +5,7 @@ import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
 const SHA=/^[a-f0-9]{40}$/;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const PUBLISH='PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE';
+const VERIFY='VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI';
 // Existing preview integration may use repair/* while reviewing a frozen
 // CANDIDATE_STAGED original. The broker independently forbids any new source
 // writes from those branches, even when the signed worker calls it.
@@ -30,10 +31,10 @@ export async function continueChatNewDevelopmentCandidate({
   return safe('CHAT_NEW_DEV_PROVIDER_PREVIEW_BOUNDARY_UNVERIFIED');
  if(exactWake!==null&&(
    env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
-   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==PUBLISH||
+   ![PUBLISH,VERIFY].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
    !['event_id','worker_run_id','lease_id'].every(k=>UUID.test(exactWake[k]||''))))
   return safe('CHAT_NEW_DEV_EXACT_PUBLICATION_WAKE_UNVERIFIED');
- if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===PUBLISH&&exactWake===null)
+ if([PUBLISH,VERIFY].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)&&exactWake===null)
   return safe('CHAT_NEW_DEV_EXACT_PUBLICATION_WAKE_UNVERIFIED');
  let response,result;
  try{
@@ -44,7 +45,8 @@ export async function continueChatNewDevelopmentCandidate({
    headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,
     accept:'application/json','content-type':'application/json'},
    body:JSON.stringify({
-    action:exactWake?'stage_or_verify_exact_saved_chat_development':'stage_or_verify_chat_new_development',
+    action:exactWake?(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===VERIFY?'verify_exact_saved_chat_candidate_ci':
+     'stage_or_verify_exact_saved_chat_development'):'stage_or_verify_chat_new_development',
     base_branch:env.VERCEL_GIT_COMMIT_REF,
     base_sha:env.VERCEL_GIT_COMMIT_SHA,
     ...(exactWake?{event_id:exactWake.event_id,worker_run_id:exactWake.worker_run_id,lease_id:exactWake.lease_id}:{})})
@@ -79,6 +81,10 @@ export async function continueChatNewDevelopmentCandidate({
   ...(result.artifact_commit_sha?{artifact_commit_sha:result.artifact_commit_sha}:{}),
   ...(result.pr_url?{pr_url:result.pr_url}:{}),
   ...(result.ci_run_id?{ci_run_id:result.ci_run_id}:{}),
+  ...(exactWake&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===VERIFY?
+   {verification_event_id:result.verification_event_id,owner_id:result.owner_id,
+    durable_chat_goal_receipt_reobserved:result.durable_chat_goal_receipt_reobserved===true,
+    execution_authorized:result.execution_authorized,replay_authorized:result.replay_authorized}:{}),
   independent_ci_verified:result.independent_ci_verified===true,
   ci_scope:result.ci_scope||null,
   model_generated:result.model_generated===true});
@@ -91,9 +97,10 @@ export async function continueChatNewDevelopmentCandidate({
 export async function runExactSavedChatCandidatePublishWake({
  db,env=process.env,delivery,claim,release,runId,leaseId,fetchImpl=fetch,call=shiftRpc
 }={}){
- const denied=()=>safe('EXACT_SAVED_CHAT_PUBLICATION_UNVERIFIED_NO_REPLAY');
+ const verification=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===VERIFY;
+ const denied=()=>safe(verification?'EXACT_SAVED_CHAT_CANDIDATE_CI_UNVERIFIED_NO_REPLAY':'EXACT_SAVED_CHAT_PUBLICATION_UNVERIFIED_NO_REPLAY');
  if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
-  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==PUBLISH||delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  ![PUBLISH,VERIFY].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
   !UUID.test(delivery.event_id||'')||!UUID.test(delivery.owner_id||'')||!UUID.test(runId||'')||!UUID.test(leaseId||'')||
   claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.event_id!==delivery.event_id||
   claim.shift_id!==delivery.shift_id||claim.worker_run_id!==runId||!/^work:[a-f0-9]{32}$/.test(claim.original_work_id||'')||
@@ -104,6 +111,15 @@ export async function runExactSavedChatCandidatePublishWake({
  try{
   const staged=await continueChatNewDevelopmentCandidate({db,env,fetchImpl,
    exactWake:{event_id:delivery.event_id,worker_run_id:runId,lease_id:leaseId}});
+  if(verification){
+   if(staged.status!=='CHAT_DEVELOPMENT_INDEPENDENT_SOURCE_SYNTAX_CI_VERIFIED'||staged.original_work_id!==claim.original_work_id||
+    staged.verification_event_id!==delivery.event_id||staged.owner_id!==delivery.owner_id||
+    !SHA.test(staged.artifact_commit_sha||'')||!Number.isSafeInteger(staged.ci_run_id)||staged.ci_run_id<10000||
+    staged.ci_scope!=='SYNTAX_AND_SOURCE_IDENTITY_ONLY'||staged.independent_ci_verified!==true||
+    staged.durable_chat_goal_receipt_reobserved!==true||staged.execution_authorized!==false||staged.replay_authorized!==false)
+    return denied();
+   return Object.freeze({...staged,wake_event_id:staged.verification_event_id});
+  }
   if(staged.status!=='NEW_CHAT_DEVELOPMENT_PROVIDER_CANDIDATE_STAGED'||staged.original_work_id!==claim.original_work_id||
    !SHA.test(staged.artifact_commit_sha||'')||staged.independent_ci_verified!==false)
    return denied();

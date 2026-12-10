@@ -60,13 +60,30 @@ test('stale-release broker performs only GitHub GETs and writes only the indepen
   head_sha:commit,head_branch:branch,status:'completed',conclusion:'success',id:ci};
  const steps=['Checkout exact PR candidate with no persisted credentials','Set up sandbox Node for parsing only',
   'Independently validate staged source candidate and syntax','Confirm no code execution or installation receipt from this candidate'];
+ const exactScope={p_event:id(13),p_run:id(14),p_lease:id(15),p_sha:current};
  let handler,scenario,calls;
  const ok=x=>({ok:true,json:async()=>x});
  const dbOrigin='https://fixture-db.supabase.co',secret='fixture-service-credential-not-real';
  const Deno={serve:x=>{handler=x;},env:{get:k=>k==='SUPABASE_URL'?dbOrigin:'fixture-writer-credential-not-real'}};
  const fetch=async(url,req)=>{
   calls.push([url,req.method]);
+  if(url===dbOrigin+'/rest/v1/rpc/reality_read_exact_saved_chat_candidate_ci_v1'){
+   assert(scenario.exact);
+   assert.deepEqual(JSON.parse(req.body),exactScope);
+   return ok({...base,phase:scenario.phase,candidate:scenario.phase==='CANDIDATE_STAGED'?null:draft,
+    verification_event_id:scenario.wrongEvent?id(99):exactScope.p_event});
+  }
+  if(url===dbOrigin+'/rest/v1/rpc/reality_record_exact_saved_chat_candidate_ci_v1'){
+   assert(scenario.exact);
+   assert.deepEqual(JSON.parse(req.body),{...exactScope,p_commit_sha:commit,p_run_id:ci});
+   return ok({status:'CHAT_DEVELOPMENT_INDEPENDENT_SOURCE_SYNTAX_CI_VERIFIED',original_work_id:original,
+    artifact_commit_sha:commit,ci_run_id:ci,ci_scope:'SYNTAX_AND_SOURCE_IDENTITY_ONLY',
+    feature_acceptance_verified:false,installation_authorized:false,production_changed:false,
+    verification_event_id:exactScope.p_event,owner_id:base.owner_id,durable_chat_goal_receipt_reobserved:true,
+    execution_authorized:false,replay_authorized:false});
+  }
   if(url===dbOrigin+'/rest/v1/rpc/reality_read_next_chat_new_development_candidate_v2'){
+   assert.equal(scenario.exact,false);
    assert.deepEqual(JSON.parse(req.body),{});
    return ok({...base,phase:scenario.phase,candidate:scenario.phase==='CANDIDATE_STAGED'?null:draft});
   }
@@ -92,11 +109,12 @@ test('stale-release broker performs only GitHub GETs and writes only the indepen
   assert.fail('Unexpected provider call: '+path);
  };
  new Function('Deno','fetch',edge)(Deno,fetch);
- const send=async(phase,base_branch,tampered=false)=>{
-  scenario={phase,tampered};calls=[];
+ const send=async(phase,base_branch,tampered=false,exact=false,wrongEvent=false)=>{
+  scenario={phase,tampered,exact,wrongEvent};calls=[];
   return (await handler(new Request('https://fixture.invalid/',{method:'POST',
    headers:{'content-type':'application/json',apikey:secret,authorization:'Bearer '+secret},body:JSON.stringify({
-    action:'stage_or_verify_chat_new_development',base_branch,base_sha:current})}))).json();
+    action:exact?'verify_exact_saved_chat_candidate_ci':'stage_or_verify_chat_new_development',base_branch,base_sha:current,
+    ...(exact?{event_id:exactScope.p_event,worker_run_id:exactScope.p_run,lease_id:exactScope.p_lease}:{})})}))).json();
  };
  for(const phase of ['DRAFT_GENERATED','PUBLISH_FENCED'])for(const base of ['repair/isolated-stale-readback','reality/current-release-different-sha']){
   assert.equal((await send(phase,base)).status,'NEW_CHAT_DEVELOPMENT_SIGNED_SOURCE_DRIFT');
@@ -111,4 +129,16 @@ test('stale-release broker performs only GitHub GETs and writes only the indepen
   ['reality_read_next_chat_new_development_candidate_v2','reality_record_chat_new_development_ci_v1']);
  assert.equal((await send('CANDIDATE_STAGED','repair/isolated-stale-readback',true)).status,'CHAT_NEW_DEV_FROZEN_CANDIDATE_PARENT_DRIFT');
  assert.deepEqual(calls.filter(([,m])=>m!=='GET').map(([url])=>url.split('/').at(-1)),['reality_read_next_chat_new_development_candidate_v2']);
+
+ const exact=await send('CANDIDATE_STAGED','repair/isolated-stale-readback',false,true);
+ assert.equal(exact.status,'CHAT_DEVELOPMENT_INDEPENDENT_SOURCE_SYNTAX_CI_VERIFIED');
+ assert.equal(exact.verification_event_id,exactScope.p_event);
+ assert.equal(exact.installation_authorized,false);
+ assert.deepEqual(calls.filter(([,m])=>m!=='GET').map(([url])=>url.split('/').at(-1)),
+  ['reality_read_exact_saved_chat_candidate_ci_v1','reality_record_exact_saved_chat_candidate_ci_v1']);
+ for(const [phase,wrongEvent] of [['CANDIDATE_STAGED',true],['DRAFT_GENERATED',false]]){
+  assert.equal((await send(phase,'repair/isolated-stale-readback',false,true,wrongEvent)).status,
+   'NEW_CHAT_DEVELOPMENT_SIGNED_SOURCE_DRIFT');
+  assert.deepEqual(calls,[[dbOrigin+'/rest/v1/rpc/reality_read_exact_saved_chat_candidate_ci_v1','POST']]);
+ }
 });

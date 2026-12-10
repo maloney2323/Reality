@@ -292,7 +292,7 @@ jobs:
             printf '\n'
           }
           run_qualification_check node --test test/reality-governed-auto-trigger-v1.0.test.js
-          run_qualification_check node --test --test-name-pattern='signed developer can draft|existing builder executes|exact saved Chat publication|exact publication broker' test/reality-chat-new-development-v1.test.js
+          run_qualification_check node --test --test-name-pattern='signed developer can draft|existing builder executes|exact saved Chat publication|exact publication broker|exact saved Chat CI return' test/reality-chat-new-development-v1.test.js
           run_qualification_check node --test test/reality-final-loop-governed-start-v1.test.js test/reality-mixed-shift-receipts-v1.test.js test/reality-automatic-shift-supervisor-v1.test.js test/reality-final-loop-pr-source-handoff-v1.test.js
           run_qualification_check node --test test/reality-final-loop-signed-worker-bridge-v1.test.js test/reality-final-loop-universe-feedback-v1.test.js test/reality-evidence-driven-capability-router-v1.test.js
           run_qualification_check node --test --test-name-pattern='working-version read-only preflight' test/reality-riley-service-original-runtime-v1.test.js

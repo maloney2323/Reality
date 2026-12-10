@@ -390,3 +390,36 @@ test('exact publication broker never falls back to the global candidate selector
  assert.equal((await empty.json()).status,'NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE');
  assert.equal(calls.length,1);
 });
+
+test('exact saved Chat CI return leaves installation and full-goal acceptance unproven',async()=>{
+ const id=n=>'11111111-2222-4333-8444-'+String(n).padStart(12,'0');
+ const event=id(61),runId=id(62),leaseId=id(63),shift=id(64),commit='d'.repeat(40);
+ const penv={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI'};
+ const delivery={kind:'RESUME',event_id:event,owner_id:owner,shift_id:shift,release_sha:release};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:event,shift_id:shift,worker_run_id:runId,
+  original_work_id:workId,execution_authorized:false,original_job_completed:false,production_changed:false};
+ const witness={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:runId,
+  shift_id:shift,release_sha:release,release_activated:false};
+ const good={status:'CHAT_DEVELOPMENT_INDEPENDENT_SOURCE_SYNTAX_CI_VERIFIED',original_work_id:workId,
+  artifact_commit_sha:commit,ci_run_id:12222,ci_scope:'SYNTAX_AND_SOURCE_IDENTITY_ONLY',independent_ci_verified:true,
+  verification_event_id:event,owner_id:owner,durable_chat_goal_receipt_reobserved:true,
+  source_installed:false,installation_authorized:false,original_job_completed:false,production_changed:false,
+  new_shift_started:false,feature_acceptance_verified:false,execution_authorized:false,replay_authorized:false};
+ const run=receipt=>runExactSavedChatCandidatePublishWake({db,env:penv,delivery,claim,release:witness,runId,leaseId,
+  fetchImpl:async(_url,req)=>{
+   assert.deepEqual(JSON.parse(req.body),{action:'verify_exact_saved_chat_candidate_ci',base_branch:penv.VERCEL_GIT_COMMIT_REF,
+    base_sha:release,event_id:event,worker_run_id:runId,lease_id:leaseId});
+   return {ok:true,json:async()=>receipt};
+  },
+  call:async()=>assert.fail('Verifier records its own result; do not call the publication acknowledgement')});
+ const observed=await run(good);
+ assert.equal(observed.status,good.status);
+ assert.equal(observed.wake_event_id,event);
+ assert.equal(observed.installation_authorized,false);
+ assert.equal(observed.feature_acceptance_verified,false);
+ for(const drift of [{verification_event_id:id(99)},{owner_id:id(99)},{replay_authorized:true},{ci_scope:'FULL_GOAL'},
+  {installation_authorized:true},{status:'NEW_CHAT_DEVELOPMENT_PROVIDER_CANDIDATE_STAGED'}]){
+  assert.equal((await run({...good,...drift})).status,'EXACT_SAVED_CHAT_CANDIDATE_CI_UNVERIFIED_NO_REPLAY');
+ }
+});

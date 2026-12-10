@@ -337,6 +337,21 @@ BEGIN
   'original_work_id',h.development->'original_work_id','source_ref',h.development->'source_ref',
   'message_sha256',h.message_sha256,'release_sha',$1);
 END $ordinary_fixture$;
+CREATE FUNCTION public.reality_record_chat_new_development_ci_v1(uuid,text,bigint)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $ordinary_ci_leaf_fixture$
+DECLARE work text;
+BEGIN
+ UPDATE reality_internal.chat_work_handoffs_v1 SET development=development||
+  pg_catalog.jsonb_build_object('phase','CI_VERIFIED','independent_ci_verified',true,
+   'evidence',(development->'evidence')||pg_catalog.jsonb_build_object('artifact_commit_sha',$2,
+    'independent_ci_run_id',$3,'ci_scope','SYNTAX_AND_SOURCE_IDENTITY_ONLY','feature_acceptance_verified',false))
+ WHERE message_id=$1 AND development->>'phase'='CANDIDATE_STAGED'
+  AND development->'evidence'->>'artifact_commit_sha'=$2
+ RETURNING development->>'original_work_id' INTO STRICT work;
+ RETURN pg_catalog.jsonb_build_object('status','CHAT_DEVELOPMENT_INDEPENDENT_SOURCE_SYNTAX_CI_VERIFIED',
+  'original_work_id',work,'artifact_commit_sha',$2,'ci_run_id',$3,'ci_scope','SYNTAX_AND_SOURCE_IDENTITY_ONLY',
+  'feature_acceptance_verified',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+END $ordinary_ci_leaf_fixture$;
 SET ROLE service_role;
 DO $ordinary$
 DECLARE own uuid:=gen_random_uuid(); sid uuid:=gen_random_uuid(); root uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
@@ -351,6 +366,8 @@ DECLARE own uuid:=gen_random_uuid(); sid uuid:=gen_random_uuid(); root uuid:=gen
  candidate text:='sha256:'||encode(sha256(convert_to(draft::text,'UTF8')),'hex');
  pub_ev uuid:=gen_random_uuid(); pub_run uuid:=gen_random_uuid(); pub_lease uuid:=gen_random_uuid(); pub_release uuid:=gen_random_uuid();
  pub_cap text:='PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE'; staged_commit text:=repeat('e',40);
+ ci_ev uuid:=gen_random_uuid(); ci_run uuid:=gen_random_uuid(); ci_lease uuid:=gen_random_uuid(); ci_release uuid:=gen_random_uuid();
+ ci_cap text:='VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI';
 BEGIN
  INSERT INTO reality_internal.exact_recovery_guard_fixture VALUES(sid,jsonb_build_object(
   'status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',own,'shift_id',sid,'continuity_root_id',root,
@@ -438,8 +455,34 @@ BEGIN
  IF NOT coalesce(received @> jsonb_build_object('status','EXACT_SAVED_CHAT_CANDIDATE_STAGE_REOBSERVED',
   'artifact_commit_sha',staged_commit,'independent_ci_verified',false,'installation_authorized',false,'replay_authorized',false),false)
  THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_PUBLICATION_ACK_MISSING: %',received;END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp() WHERE run_id=pub_run;
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(ci_run,'STARTED',now(),NULL);
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(ci_release,own,sid,'CLAIMED_ONCE',sha,'fixture-ref',ci_cap,
+  rt||jsonb_build_object('saved_chat_request_id',req,'candidate_ci_only',true,'saved_chat_publish_event_id',pub_ev,
+   'saved_chat_candidate_sha256',candidate,'saved_chat_artifact_commit_sha',staged_commit),
+  now()-interval '1 minute',now(),'ordinary-fixture','ci-fixture-alias',now()+interval '50 minutes');
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(own,sid,ci_run,sha,ci_lease,ci_release,'NORMAL_SIGNED_SHIFT',ARRAY[ci_cap],'fixture-ref');
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(ci_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '30 minutes');
+ INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(ci_ev,own,sid,original,src,h,2,ci_release,ci_run,1,gen_random_uuid(),
+  ci_cap,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING',digest,prior,
+  'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||h||'|2|'||prior||'|'||digest,'UTF8')),'hex'),NULL);
+ UPDATE reality_internal.chat_work_handoffs_v1 SET development=development||
+  jsonb_build_object('independent_ci_verified',false) WHERE message_id=msg;
+ IF public.reality_record_exact_saved_chat_candidate_ci_v1(ci_ev,pub_run,pub_lease,sha,staged_commit,12222)->>'status'
+  IS DISTINCT FROM 'NO_EXACT_SAVED_CHAT_CANDIDATE_CI_SCOPE'
+ OR public.reality_record_exact_saved_chat_candidate_ci_v1(ci_ev,ci_run,ci_lease,sha,repeat('f',40),12222)->>'status'
+  IS DISTINCT FROM 'NO_EXACT_SAVED_CHAT_CANDIDATE_CI_SCOPE'
+ THEN RAISE EXCEPTION 'WRONG_VERIFIER_OR_ARTIFACT_ACCEPTED';END IF;
+ received:=public.reality_record_exact_saved_chat_candidate_ci_v1(ci_ev,ci_run,ci_lease,sha,staged_commit,12222);
+ IF NOT coalesce(received @> jsonb_build_object('status','CHAT_DEVELOPMENT_INDEPENDENT_SOURCE_SYNTAX_CI_VERIFIED',
+  'verification_event_id',ci_ev,'artifact_commit_sha',staged_commit,'ci_run_id',12222,
+  'execution_authorized',false,'installation_authorized',false,'feature_acceptance_verified',false),false)
+ OR public.reality_record_exact_saved_chat_candidate_ci_v1(ci_ev,ci_run,ci_lease,sha,staged_commit,12222)->>'status'
+  IS DISTINCT FROM 'NO_EXACT_SAVED_CHAT_CANDIDATE_CI_SCOPE'
+ THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_CI_RETURN_MISSING_OR_REPLAYED: %',received;END IF;
 END $ordinary$;
 RESET ROLE;
 SELECT 'EXACT_ORDINARY_SAVED_CHAT_DRAFT_LEASE_AND_RETURN_NO_REPLAY';
 SELECT 'EXACT_SAVED_CHAT_PUBLICATION_FENCE_AND_STAGE_RETURN_NO_REPLAY';
+SELECT 'EXACT_SAVED_CHAT_INDEPENDENT_CANDIDATE_CI_RETURN_NO_REPLAY';
 ROLLBACK;

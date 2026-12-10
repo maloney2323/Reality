@@ -147,7 +147,7 @@ CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_work_event_binding_
 DECLARE e record; g jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_CHAT_GOAL_ACCEPTANCE_SERVICE_ONLY';END IF;
- IF p_key IS NULL OR p_key NOT IN('VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE','RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY','GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT','PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE') THEN RETURN NULL;END IF;
+ IF p_key IS NULL OR p_key NOT IN('VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE','RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY','GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT','PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE','VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI') THEN RETURN NULL;END IF;
  SELECT ev.owner_id,ev.shift_id,ev.original_work_id,ev.source_ref,ev.continuity_revision,ev.continuity_head_sha256,
   ev.source_receipt_sha256,a.runtime_scope,a.runtime_scope->>'continuity_root_id' root
  INTO STRICT e FROM reality_internal.final_loop_resume_events_v1 ev
@@ -270,7 +270,7 @@ DECLARE b jsonb; h record; fence_deadline timestamptz;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'CHAT_DEV_SERVICE_ONLY';END IF;
  IF action IS NULL OR action NOT IN ('GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT',
-  'PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE') THEN RETURN NULL;END IF;
+  'PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE','VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI') THEN RETURN NULL;END IF;
  SELECT least(a.expires_at,l.lease_expires_at) INTO fence_deadline FROM reality_internal.final_loop_resume_events_v1 e
  JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=e.release_continuation_claim_id
  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease AND l.released_at IS NULL
@@ -517,6 +517,79 @@ BEGIN
 END $publish_ack$;
 REVOKE ALL ON FUNCTION public.reality_ack_exact_saved_chat_candidate_staged_v1(uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_ack_exact_saved_chat_candidate_staged_v1(uuid,uuid,uuid,text,text) TO service_role;
+
+-- The existing CI verifier may re-observe this staged candidate only when
+-- a distinct signed action binds the exact artifact and its publisher.
+CREATE OR REPLACE FUNCTION public.reality_read_exact_saved_chat_candidate_ci_v1(p_event uuid,p_run uuid,p_lease uuid,p_sha text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $ci_scope$
+DECLARE b jsonb; d jsonb; published text; artifact text;
+ denied constant jsonb:='{"status":"NO_EXACT_SAVED_CHAT_CANDIDATE_CI_SCOPE"}'::jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'CHAT_DEV_SERVICE_ONLY';END IF;
+ b:=reality_internal.lock_exact_saved_chat_development_action_v1(p_event,p_run,p_lease,p_sha,
+  'VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI');
+ d:=b->'draft';
+ published:=d->>'signed_publish_event_id';
+ artifact:=d->'evidence'->>'artifact_commit_sha';
+ IF b IS NULL OR b->'approved_scope'->>'candidate_ci_only' IS DISTINCT FROM 'true'
+  OR d->>'phase' IS DISTINCT FROM 'CANDIDATE_STAGED' OR d->>'independent_ci_verified' IS DISTINCT FROM 'false'
+  OR d->'evidence'->>'provider_verified' IS DISTINCT FROM 'true' OR d->'evidence'->>'feature_acceptance_verified' IS DISTINCT FROM 'false'
+  OR coalesce(published,'')!~'^[a-f0-9-]{36}$' OR coalesce(artifact,'')!~'^[a-f0-9]{40}$'
+  OR coalesce(d->'evidence'->>'candidate_sha256','')!~'^sha256:[a-f0-9]{64}$'
+  OR b->'approved_scope'->>'saved_chat_publish_event_id' IS DISTINCT FROM published
+  OR b->'approved_scope'->>'saved_chat_artifact_commit_sha' IS DISTINCT FROM artifact
+  OR b->'approved_scope'->>'saved_chat_candidate_sha256' IS DISTINCT FROM d->'evidence'->>'candidate_sha256'
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+   JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=e.governed_wake_worker_run_id AND r.status='COMPLETED'
+   WHERE e.event_id=published::uuid AND e.event_id<>p_event AND r.run_id<>p_run
+   AND e.owner_id::text=b->>'owner_id' AND e.shift_id::text=b->>'shift_id'
+   AND e.original_work_id=b->>'original_work_id' AND e.source_ref=b->>'source_ref'
+   AND e.source_receipt_sha256=b->>'message_sha256'
+   AND e.signal_next_action='PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE'
+   AND e.state='SHADOW_OBSERVED' AND e.observed_at IS NOT NULL AND r.finished_at>=e.observed_at)
+ THEN RETURN denied;END IF;
+ RETURN pg_catalog.jsonb_build_object('status','EXACT_SIGNED_CHAT_NEW_DEVELOPMENT_CANDIDATE',
+  'message_id',b->'message_id','request_id',b->'request_id','owner_id',b->'owner_id','conversation_id',b->'conversation_id',
+  'source_sha256',b->'message_sha256','original_work_id',b->'original_work_id','phase','CANDIDATE_STAGED',
+  'candidate',NULL,'evidence',d->'evidence','release_sha',p_sha,'verification_event_id',p_event,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false,'new_shift_started',false);
+EXCEPTION WHEN invalid_text_representation THEN RETURN denied;
+END $ci_scope$;
+REVOKE ALL ON FUNCTION public.reality_read_exact_saved_chat_candidate_ci_v1(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_exact_saved_chat_candidate_ci_v1(uuid,uuid,uuid,text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_record_exact_saved_chat_candidate_ci_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_commit_sha text,p_run_id bigint
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $ci_record$
+DECLARE c jsonb; got jsonb; saved jsonb;
+ denied constant jsonb:='{"status":"NO_EXACT_SAVED_CHAT_CANDIDATE_CI_SCOPE"}'::jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'CHAT_DEV_SERVICE_ONLY';END IF;
+ IF coalesce(p_commit_sha,'')!~'^[a-f0-9]{40}$' OR coalesce(p_run_id,0)<10000 THEN RETURN denied;END IF;
+ c:=public.reality_read_exact_saved_chat_candidate_ci_v1(p_event,p_run,p_lease,p_sha);
+ IF c->>'status' IS DISTINCT FROM 'EXACT_SIGNED_CHAT_NEW_DEVELOPMENT_CANDIDATE' OR
+  c->'evidence'->>'artifact_commit_sha' IS DISTINCT FROM p_commit_sha THEN RETURN denied;END IF;
+ got:=public.reality_record_chat_new_development_ci_v1((c->>'message_id')::uuid,p_commit_sha,p_run_id);
+ IF NOT coalesce(got @> pg_catalog.jsonb_build_object(
+  'status','CHAT_DEVELOPMENT_INDEPENDENT_SOURCE_SYNTAX_CI_VERIFIED','original_work_id',c->'original_work_id',
+  'artifact_commit_sha',p_commit_sha,'ci_run_id',p_run_id,'ci_scope','SYNTAX_AND_SOURCE_IDENTITY_ONLY',
+  'feature_acceptance_verified',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false),false)
+ THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_CANDIDATE_CI_RECEIPT_DRIFT';END IF;
+ SELECT i.development INTO STRICT saved FROM reality_internal.chat_work_handoffs_v1 i
+ WHERE i.message_id::text=c->>'message_id' AND i.owner_id::text=c->>'owner_id'
+  AND i.development->>'original_work_id'=c->>'original_work_id';
+ IF NOT coalesce(saved @> pg_catalog.jsonb_build_object('phase','CI_VERIFIED','independent_ci_verified',true,
+  'evidence',pg_catalog.jsonb_build_object('artifact_commit_sha',p_commit_sha,'independent_ci_run_id',p_run_id,
+   'ci_scope','SYNTAX_AND_SOURCE_IDENTITY_ONLY','feature_acceptance_verified',false)),false)
+ THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_CANDIDATE_CI_READBACK_UNVERIFIED';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+ WHERE event_id=p_event AND state='SHADOW_PENDING' AND governed_wake_worker_run_id=p_run;
+ IF NOT FOUND THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_CANDIDATE_CI_EVENT_DRIFT';END IF;
+ RETURN got||pg_catalog.jsonb_build_object('verification_event_id',p_event,'owner_id',c->'owner_id',
+  'durable_chat_goal_receipt_reobserved',true,'execution_authorized',false,'replay_authorized',false);
+END $ci_record$;
+REVOKE ALL ON FUNCTION public.reality_record_exact_saved_chat_candidate_ci_v1(uuid,uuid,uuid,text,text,bigint) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_exact_saved_chat_candidate_ci_v1(uuid,uuid,uuid,text,text,bigint) TO service_role;
 
 CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_goal_event_scope_v1(
  p_event uuid,p_run uuid,p_lease uuid,p_sha text
