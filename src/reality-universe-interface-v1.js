@@ -776,6 +776,11 @@ async function readExactVerifiedMaintenanceArtifactReturn({db,trigger,caseCi,con
    case_ci_receipt_sha256:a.case_ci_receipt_sha256,artifact_review_receipt_sha256:a.review_receipt_sha256,
    github_artifact_digest:a.github_artifact_digest,verified_artifact_evidence_only:true,
    install_target_verified:reviewed,owner_approval_ready:false,
+   ...(!reviewed?{exact_target_review_artifact:freeze({
+    owner_id:trigger.owner_id,shift_id:trigger.shift_id,maintenance_id:a.maintenance_id,source_ref:trigger.source_ref,
+    candidate_commit_sha:a.candidate_commit_sha,candidate_source_blob_sha:a.candidate_source_blob_sha,
+    case_ci_receipt_sha256:a.case_ci_receipt_sha256,artifact_receipt_sha256:a.review_receipt_sha256,
+    github_artifact_digest:a.github_artifact_digest})}:{}),
    next_action:reviewed?'EXACT_OWNER_APPROVAL_AND_ORIGINAL_RESUME_CONTRACT_REQUIRED':
     'INDEPENDENT_INSTALL_TARGET_AND_OWNER_APPROVAL_REVIEW_REQUIRED',
    ...(reviewed?{target_review_receipt_sha256:a.target_review_receipt_sha256,

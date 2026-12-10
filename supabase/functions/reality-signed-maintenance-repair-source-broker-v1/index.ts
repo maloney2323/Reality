@@ -1,3 +1,5 @@
+import {exactMaintenanceTargetArtifact,matchesExactMaintenanceTargetArtifact}
+ from '../_shared/reality-exact-maintenance-target-artifact-v1.mjs';
 import {selectExactCaseCiScope} from "./exact-case-scope.js";
 // Read-only GitHub source transport for EXACT existing signed maintenance
 // candidates. Reuses Reality's Supabase GitHub broker credential. Never
@@ -518,8 +520,11 @@ const TARGET_BRANCH='reality/chat-direct-work-handoff-20261115';
 // Existing broker performs read-only GitHub target and rollback inspection;
 // its independent service-role receipt NEVER creates owner approval.
 async function verifiedTarget(c:{url:string,key:string,github:string},b:any){
- if(!b||Object.keys(b).sort().join(',')!=='mode,release_sha,shift_id,worker_run_id'||
+ if(!b||!['mode,release_sha,shift_id,worker_run_id','expected_artifact,mode,release_sha,shift_id,worker_run_id'].includes(Object.keys(b).sort().join(','))||
   !UUID.test(b.shift_id||'')||!UUID.test(b.worker_run_id||'')||!SHA.test(b.release_sha||''))
+  return response(400,'TARGET_REVIEW_EXACT_SIGNED_REQUEST_REQUIRED');
+ const exact=exactMaintenanceTargetArtifact(b.expected_artifact);
+ if(Object.hasOwn(b,'expected_artifact')&&(!exact||exact.shift_id!==b.shift_id))
   return response(400,'TARGET_REVIEW_EXACT_SIGNED_REQUEST_REQUIRED');
  const x=await rpc(c,'reality_read_signed_maintenance_install_target_review_v1',{
   p_shift_id:b.shift_id,p_worker_run_id:b.worker_run_id});
@@ -546,6 +551,8 @@ async function verifiedTarget(c:{url:string,key:string,github:string},b:any){
   x.owner_approval_ready!==false||x.production_changed!==false||
   x.new_shift_started!==false)
   fail('TARGET_REVIEW_OWNER_WARRANT_OR_ARTIFACT_UNVERIFIED');
+ if(exact&&!matchesExactMaintenanceTargetArtifact(exact,x))
+  return response(200,'EXACT_MAINTENANCE_TARGET_ARTIFACT_SCOPE_MISMATCH_NO_REPLAY');
  const ref=await github(c,'/git/ref/heads/'+TARGET_BRANCH);
  if(ref.ref!=='refs/heads/'+TARGET_BRANCH||!SHA.test(ref.object?.sha||''))
   fail('TARGET_REVIEW_TARGET_BRANCH_UNVERIFIED');
@@ -581,6 +588,8 @@ async function verifiedTarget(c:{url:string,key:string,github:string},b:any){
   y.production_changed!==false||y.new_shift_started!==false)
   fail('TARGET_REVIEW_DURABLE_INDEPENDENT_RECEIPT_UNVERIFIED');
  return response(200,y.status,{
+  ...(exact?{source_ref:x.source_ref,case_ci_receipt_sha256:x.case_ci_receipt_sha256,
+   artifact_receipt_sha256:x.artifact_receipt_sha256,github_artifact_digest:x.github_artifact_digest}:{}),
   maintenance_id:y.maintenance_id,owner_id:y.owner_id,shift_id:y.shift_id,
   candidate_commit_sha:y.candidate_commit_sha,
   candidate_source_blob_sha:y.candidate_source_blob_sha,
@@ -978,7 +987,8 @@ Deno.serve(async req=>{
   const b=JSON.parse(raw);
   if(b?.mode==='release_ci')return await verifiedReleaseCi(c,b);
   if(b?.mode==='terminal_ci')return await terminalTechnicalCi(c,b);
-  if(raw.length>620)return response(400,'SIGNED_SOURCE_BROKER_EXACT_BODY_REQUIRED');
+  if(raw.length>620&&!(b?.mode==='target'&&Object.hasOwn(b,'expected_artifact')))
+   return response(400,'SIGNED_SOURCE_BROKER_EXACT_BODY_REQUIRED');
   if(b?.mode==='saved_builder_source_triage')return await verifySavedBuilderSource(c,b);
   if(b?.mode==='case_ci'){
    return await verifiedCaseCi(c,b);

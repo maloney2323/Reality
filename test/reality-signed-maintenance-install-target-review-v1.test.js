@@ -1,3 +1,6 @@
+import {stripTypeScriptTypes} from 'node:module';
+import {exactMaintenanceTargetArtifact,matchesExactMaintenanceTargetArtifact}
+ from '../supabase/functions/_shared/reality-exact-maintenance-target-artifact-v1.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -102,4 +105,65 @@ test('the signed worker and EXISTING broker use one owner-bound artifact receipt
  assert.match(sql,/w\.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'/);
  assert.match(sql,/'owner_approval_ready',false/);
  assert.doesNotMatch(sql,/cron\.schedule|net\.http_post/);
+});
+
+const exactArtifact={owner_id:ownerId,shift_id:shiftId,maintenance_id:maintenanceId,
+ source_ref:'https://github.com/maloney2323/Reality/pull/201',
+ candidate_commit_sha:verified.candidate_commit_sha,candidate_source_blob_sha:verified.candidate_source_blob_sha,
+ case_ci_receipt_sha256:'sha256:'+'1'.repeat(64),artifact_receipt_sha256:'sha256:'+'2'.repeat(64),
+ github_artifact_digest:'sha256:'+'3'.repeat(64)};
+test('canonical target reviewer requires an exact artifact and rejects any different receipt',async()=>{
+ let calls=0;
+ const opts={db,env:{...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'},
+  shiftId,workerRunId,fetchImpl:async()=>{calls++;throw Error('unexpected provider call');}};
+ assert.equal((await review(opts)).status,'EXACT_MAINTENANCE_TARGET_ARTIFACT_REQUIRED_NO_REPLAY');
+ assert.equal((await review({...opts,expectedArtifact:{...exactArtifact,shift_id:ownerId}})).status,
+  'EXACT_MAINTENANCE_TARGET_ARTIFACT_REQUIRED_NO_REPLAY');
+ assert.equal(calls,0);
+ const invoke=receipt=>review({...opts,expectedArtifact:exactArtifact,fetchImpl:async(_url,opt)=>{
+  calls++;assert.deepEqual(JSON.parse(opt.body).expected_artifact,exactArtifact);
+  return {ok:true,json:async()=>receipt};
+ }});
+ const r=await invoke({...verified,...exactArtifact});
+ assert.equal(r.install_target_verified,true);
+ assert.equal(r.owner_approval_ready,false);
+ for(const k of ['maintenance_id','case_ci_receipt_sha256','artifact_receipt_sha256','github_artifact_digest','candidate_commit_sha']){
+  await assert.rejects(invoke({...verified,...exactArtifact,[k]:null}),/INSTALL_TARGET_SIGNED_RECEIPT_INVALID/);
+ }
+});
+test('review scope cannot be replaced by another artifact in the same shift',()=>{
+ assert.deepEqual(exactMaintenanceTargetArtifact(exactArtifact),exactArtifact);
+ assert.equal(matchesExactMaintenanceTargetArtifact(exactArtifact,exactArtifact),true);
+ assert.equal(matchesExactMaintenanceTargetArtifact(exactArtifact,{...exactArtifact,artifact_receipt_sha256:'sha256:'+'4'.repeat(64)}),false);
+ assert.equal(exactMaintenanceTargetArtifact({...exactArtifact,installation_authorized:true}),null);
+ const broker=readFileSync(new URL('../supabase/functions/reality-signed-maintenance-repair-source-broker-v1/index.ts',import.meta.url),'utf8');
+ const target=broker.slice(broker.indexOf('async function verifiedTarget('),broker.indexOf('async function verifiedReleaseCi('));
+ const mismatch=target.indexOf('!matchesExactMaintenanceTargetArtifact(exact,x)');
+ assert.ok(mismatch>=0&&mismatch<target.indexOf('await github('));
+ assert.ok(mismatch<target.indexOf("'reality_record_signed_maintenance_install_target_review_v1'"));
+});
+
+test('the broker stops a foreign current artifact before fetching or recording a target',async()=>{
+ const source=readFileSync(new URL('../supabase/functions/reality-signed-maintenance-repair-source-broker-v1/index.ts',import.meta.url),'utf8');
+ const start=source.indexOf('async function verifiedTarget(');
+ const end=source.indexOf('async function verifiedReleaseCi(',start);
+ const code=stripTypeScriptTypes(source.slice(start,end));
+ let ledgerReads=0;
+ const readback={...exactArtifact,status:'SIGNED_MAINTENANCE_EXACT_INSTALL_TARGET_REVIEW_DUE',
+  candidate_commit_sha:'d'.repeat(40),reviewer_worker_run_id:workerRunId,
+  artifact_worker_run_id:'33333333-3333-4333-8333-333333333333',
+  source_path:'src/isolated-fixture.js',target_branch:verified.target_branch,historical_source_blob_sha:'c'.repeat(40),
+  installation_authorized:false,original_job_completed:false,owner_approval_ready:false,production_changed:false,new_shift_started:false};
+ const hosted=Function('exactMaintenanceTargetArtifact','matchesExactMaintenanceTargetArtifact',
+  'UUID','SHA','HASH','TARGET_BRANCH','rpc','github','response','fail',code+'\nreturn verifiedTarget;')(
+  exactMaintenanceTargetArtifact,matchesExactMaintenanceTargetArtifact,/^[a-f0-9-]{36}$/,/^[a-f0-9]{40}$/,
+  /^sha256:[a-f0-9]{64}$/,verified.target_branch,async(_c,name)=>{
+   assert.equal(name,'reality_read_signed_maintenance_install_target_review_v1');
+   ledgerReads++;return readback;
+  },async()=>assert.fail('wrong artifact must not reach the provider'),
+  (http,status)=>({http,status}),status=>assert.fail(status));
+ const result=await hosted({}, {mode:'target',shift_id:shiftId,worker_run_id:workerRunId,
+  release_sha:env.VERCEL_GIT_COMMIT_SHA,expected_artifact:exactArtifact});
+ assert.equal(result.status,'EXACT_MAINTENANCE_TARGET_ARTIFACT_SCOPE_MISMATCH_NO_REPLAY');
+ assert.equal(ledgerReads,1);
 });
