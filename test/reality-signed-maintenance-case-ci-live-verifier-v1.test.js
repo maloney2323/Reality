@@ -340,8 +340,8 @@ test('private command read uses only the exact pinned provider outcome and never
   verifyRunner:async({openSandbox})=>{await openSandbox({});
    return {prepared_ci_sandbox_name:name,prepared_ci_sandbox_session_id:session,prepared_ci_runner_proof_sha256:digest};},
   openSandbox:async()=>({name,status:'running',networkPolicy:'deny-all',persistent:false,mounts:[],
-   currentSession:()=>({sessionId:session,networkPolicy:'deny-all'}),
-   getCommand:async id=>{provider++;assert.equal(id,cmd);return {cmdId:cmd,exitCode:1};}})
+   currentSession:()=>({sessionId:session,networkPolicy:'deny-all',
+    getCommand:async id=>{provider++;assert.equal(id,cmd);return {cmdId:cmd,exitCode:1};}})})
  };
  const observed=await readPreparedPrivateCiCommandOutcome(options);
  assert.equal(observed.status,'EXACT_PRIVATE_CI_COMMAND_EXIT_INDEPENDENTLY_OBSERVED');
@@ -356,4 +356,37 @@ test('private command read uses only the exact pinned provider outcome and never
   'EXACT_PRIVATE_CI_COMMAND_NOT_PINNED_NO_REPLAY');
  assert.equal(provider,1);
  assert.equal(reads,1);
+});
+
+test('Universe selects exact private dispatch only from the separate current signed wake',()=>{
+ const u=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const start=u.indexOf('function selectClaimedPreparedCiDispatch(');
+ const end=u.indexOf('async function runClaimedPreparedCiDispatch(',start);
+ assert.ok(start>=0&&end>start);
+ const select=new Function('UUID','freeze',u.slice(start,end)+';return selectClaimedPreparedCiDispatch;')(
+  /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,Object.freeze);
+ const key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ const original_work_id='work:'+'3'.repeat(32), source_ref='issue:test';
+ const owner_id=worker, shift_id=shift, event_id=incident;
+ const prep='11111111-1111-4111-8111-111111111111';
+ const h={owner_id,shift_id,original_work_id,source_ref,preparation_event_id:prep,preparation_worker_run_id:prep,
+  status:'EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED',next_qualified_action:key,read_only:true,
+  installation_authorized:false,execution_authorized:false,original_job_completed:false,
+  production_changed:false,replay_authorized:false,ci_provider_dispatch_authorized:false};
+ const e={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_EXACT_PREPARED_CI_DISPATCH_ENABLED:'true',REALITY_SIGNED_WORKER_RELEASE_ATTESTATION_ENABLED:'true',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:key};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',worker_run_id:worker,event_id,shift_id,
+  original_work_id,source_ref,execution_authorized:false,original_job_completed:false,production_changed:false,
+  ledger_return_only:false,investigation_only:false,independent_review_only:false,terminal_technical_evidence_only:false};
+ const args={ingress:{status:'FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED',owner_id,shift_id,
+  next_governed_action:key,execution_authorized:false,replay_authorized:false,prepared_frozen_ci_admission:h},
+  env:e,delivery:{kind:'RESUME',owner_id,shift_id,event_id,release_sha:release},graph:{owner_id},
+  wake:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id,installation_authorized:false},
+  claim,workerRunId:worker,eligible:true};
+ assert.equal(select(args).event_id,event_id);
+ assert.equal(select({...args,claim:{...claim,original_work_id:'work:'+'0'.repeat(32)}}),null);
+ assert.equal(select({...args,claim:{...claim,independent_review_only:true}}),null);
+ assert.equal(select({...args,delivery:{...args.delivery,event_id:prep},claim:{...claim,event_id:prep}}),null);
+ assert.equal(select({...args,env:{...e,REALITY_EXACT_PREPARED_CI_DISPATCH_ENABLED:'false'}}),null);
 });

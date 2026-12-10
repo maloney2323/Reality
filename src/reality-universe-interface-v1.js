@@ -523,6 +523,54 @@ async function returnClaimedTerminalTechnicalEvidence({
  return freeze({safeResult:status,body:freeze(body)});
 }
 
+// An exact prepared-test gap by itself is not execution authority. Select
+// this lane only on a separately signed wake for this original, and let the
+// Ledger and the independently reread private artifact gate the actual effect.
+function selectClaimedPreparedCiDispatch({ingress,graph,delivery,claim,wake,env,workerRunId,eligible}={}){
+ const key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ const h=ingress?.prepared_frozen_ci_admission;
+ if(!eligible||env?.VERCEL_ENV!=='preview'||
+  env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_EXACT_PREPARED_CI_DISPATCH_ENABLED!=='true'||
+  env.REALITY_SIGNED_WORKER_RELEASE_ATTESTATION_ENABLED!=='true'||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==key||
+  env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true'||env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true'||
+  ingress?.status!=='FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED'||
+  ingress.next_governed_action!==key||ingress.execution_authorized!==false||ingress.replay_authorized!==false||
+  !h||h.status!=='EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED'||h.next_qualified_action!==key||
+  h.read_only!==true||h.installation_authorized!==false||h.execution_authorized!==false||
+  h.original_job_completed!==false||h.production_changed!==false||h.replay_authorized!==false||
+  h.ci_provider_dispatch_authorized!==false||
+  delivery?.kind!=='RESUME'||delivery?.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+  !UUID.test(delivery?.event_id||'')||!UUID.test(workerRunId||'')||
+  delivery.event_id===h.preparation_event_id||workerRunId===h.preparation_worker_run_id||
+  claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.worker_run_id!==workerRunId||
+  claim.event_id!==delivery.event_id||claim.shift_id!==delivery.shift_id||
+  claim.original_work_id!==h.original_work_id||claim.source_ref!==h.source_ref||
+  claim.execution_authorized!==false||claim.original_job_completed!==false||claim.production_changed!==false||
+  claim.parent_continuation_stage!=null||claim.ledger_return_only!==false||claim.investigation_only!==false||
+  claim.independent_review_only!==false||claim.terminal_technical_evidence_only!==false||
+  wake?.status!=='SHIFT_WORKER_PULSE_DURABLY_RECORDED'||wake.shift_id!==h.shift_id||
+  wake.installation_authorized!==false||
+  delivery.owner_id!==h.owner_id||delivery.shift_id!==h.shift_id||graph?.owner_id!==h.owner_id||
+  ingress.owner_id!==h.owner_id||ingress.shift_id!==h.shift_id)
+  return null;
+ return freeze({owner_id:h.owner_id,shift_id:h.shift_id,original_work_id:h.original_work_id,
+  source_ref:h.source_ref,continuity_root_id:h.continuity_root_id,
+  continuity_head_sha256:h.continuity_head_sha256,continuity_revision:h.continuity_revision,
+  next_qualified_action:key,event_id:delivery.event_id,prepared_frozen_ci_admission:h});
+}
+
+async function runClaimedPreparedCiDispatch({db,env=process.env,direction,workerRunId,leaseId,release,fetchImpl=fetch}={}){
+ if(release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||
+   release.worker_run_id!==workerRunId||release.shift_id!==direction?.shift_id||
+   release.release_sha!==env.VERCEL_GIT_COMMIT_SHA||release.release_activated!==false||
+   release.original_job_completed!==false)
+  return freeze({status:'EXACT_PREPARED_CI_SIGNED_RELEASE_WITNESS_UNVERIFIED'});
+ const {executeClaimedPreparedCi}=await import('./reality-foundational-vercel-sandbox-adapter-v1.0.js');
+ return executeClaimedPreparedCi({db,direction,workerRunId,leaseId,env,fetchImpl});
+}
+
 // A provider test receipt is not a continuation receipt. The existing Final
 // Loop evaluator must join the exact result back to the current Spine/Ledger.
 function projectSignedCaseCiReturn({graph,trigger,caseCi,continuityReturn}={}){
@@ -1374,7 +1422,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,runClaimedCaseCiEvidenceReturn,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedUniverseSourceDiagnosis,returnClaimedUniverseInvocationEvidence,runClaimedContinuityIndependentReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ selectClaimedPreparedCiDispatch,runClaimedPreparedCiDispatch,verifyClaimedMaintenanceCaseCi,runClaimedCaseCiEvidenceReturn,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedUniverseSourceDiagnosis,returnClaimedUniverseInvocationEvidence,runClaimedContinuityIndependentReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

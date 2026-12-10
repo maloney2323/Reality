@@ -114,7 +114,7 @@ DECLARE
  other_maintenance uuid:=gen_random_uuid(); other_event uuid:=gen_random_uuid();
  other_run uuid:=gen_random_uuid(); other_lease uuid:=gen_random_uuid(); other_request uuid:=gen_random_uuid();
  other_envelope jsonb; other_receipt text; other_draft jsonb;
- dispatch_worker uuid:=gen_random_uuid(); dispatch_lease uuid:=gen_random_uuid();
+ dispatch_event uuid:=gen_random_uuid(); dispatch_worker uuid:=gen_random_uuid(); dispatch_lease uuid:=gen_random_uuid();
 BEGIN
  qualified_scope:=jsonb_build_object('review_receipt_sha256',review,'investigation_receipt_sha256',investigation,
   'continuity_head_sha256',head,'continuity_revision',22,'continuity_root_id',gen_random_uuid(),
@@ -236,6 +236,15 @@ BEGIN
  THEN RAISE EXCEPTION 'EXPIRED_APPROVAL_READMITTED'; END IF;
  UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=now()+interval '5 minutes'
  WHERE request_id=approval_request;
+ INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES
+  (dispatch_event,o,s,work,source,'SHADOW_OBSERVED','PREPARED_CI_ADMISSION_APPROVED',
+   admit_action,receipt,review,dispatch_worker,c,now(),head,22);
+ IF NOT coalesce(public.reality_resolve_prepared_ci_approval_for_release_v1(
+  s,m,work,receipt,release,dispatch_event,dispatch_worker)
+  @> jsonb_build_object('approval_request_id',approval_request),false)
+ OR public.reality_resolve_prepared_ci_approval_for_release_v1(s,m,work,receipt,release,other_event,dispatch_worker) IS NOT NULL
+ OR public.reality_resolve_prepared_ci_approval_for_release_v1(s,m,work,receipt,duplicate_release,dispatch_event,other_run) IS NOT NULL
+ THEN RAISE EXCEPTION 'APPROVAL_RESOLVER_ACCEPTED_WRONG_SIGNED_WAKE'; END IF;
  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES
   (dispatch_worker,'STARTED','EXACT_CI_DISPATCH',NULL,now());
  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES

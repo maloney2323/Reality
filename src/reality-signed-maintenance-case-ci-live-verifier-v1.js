@@ -241,7 +241,9 @@ export async function readPreparedPrivateCiCommandOutcome({
    runner.prepared_ci_sandbox_session_id!==pinned.runner_session_id||
    runner.prepared_ci_runner_proof_sha256!==pinned.runner_proof_sha256||!match(verifiedHandle))
    return hold('EXACT_PRIVATE_CI_RUNNER_PROOF_MISMATCH_NO_REPLAY');
-  const command=await verifiedHandle.getCommand(pinned.provider_command_id,{signal:AbortSignal.timeout(5000)});
+  const session=verifiedHandle.currentSession();
+  if(typeof session?.getCommand!=='function')return hold('EXACT_PRIVATE_CI_COMMAND_UNVERIFIED_NO_REPLAY');
+  const command=await session.getCommand(pinned.provider_command_id,{signal:AbortSignal.timeout(5000)});
   if(!match(verifiedHandle)||command?.cmdId!==pinned.provider_command_id)
    return hold('EXACT_PRIVATE_CI_COMMAND_UNVERIFIED_NO_REPLAY');
   if(command.exitCode==null)return hold('EXACT_PRIVATE_CI_COMMAND_PENDING_NO_REPLAY');

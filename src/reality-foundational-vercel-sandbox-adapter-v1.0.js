@@ -298,3 +298,111 @@ export async function stageExactPreparedCiArtifact({db,direction,env=process.env
   return out('EXACT_PREPARED_CI_PRIVATE_STAGE_WRITTEN_AWAITING_INDEPENDENT_VERIFICATION');
  }catch{return out('EXACT_PREPARED_CI_PRIVATE_STAGE_OUTCOME_UNVERIFIED_NO_REPLAY');}
 }
+
+// Only the canonical signed maintenance lane calls this adapter. The Ledger
+// decides whether the already-approved, independently reread artifact may run.
+// Nothing supplied by the model becomes a command, argument, or credential.
+export async function executeClaimedPreparedCi({db,direction,workerRunId,leaseId,
+ env=process.env,fetchImpl=fetch,call=shiftRpc,verifyRunner,openSandbox}={}){
+ const hold=status=>Object.freeze({status,execution_authorized:false,independent_ci_verified:false,
+  installation_authorized:false,replay_authorized:false,original_job_completed:false,production_changed:false});
+ const action='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ const uuid=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+ const fingerprint=/^sha256:[0-9a-f]{64}$/;
+ const release=env.VERCEL_GIT_COMMIT_SHA;
+ const h=direction?.prepared_frozen_ci_admission;
+ const project=env.REALITY_EXACT_PREPARED_CI_SANDBOX_PROJECT_ID;
+ const team=env.REALITY_VERIFIED_VERCEL_TEAM_ID;
+ const token=env.REALITY_EXACT_PREPARED_CI_SANDBOX_DISPATCH_TOKEN;
+ const tokens=[token,env.REALITY_EXACT_PREPARED_CI_SANDBOX_STAGE_TOKEN,env.REALITY_EXACT_PREPARED_CI_SANDBOX_READ_TOKEN];
+ if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_EXACT_PREPARED_CI_DISPATCH_ENABLED!=='true'||
+  db?.strictSecrets!==true||db.project!==env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==action||
+  direction?.next_qualified_action!==action||direction.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||
+  direction.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
+  [workerRunId,leaseId,h?.maintenance_id,direction?.owner_id,direction?.shift_id].some(x=>!uuid.test(x||''))||
+  !uuid.test(direction?.event_id||'')||!fingerprint.test(h?.preparation_receipt_sha256||'')||!/^[0-9a-f]{40}$/.test(release||'')||
+  !/^prj_[A-Za-z0-9]{10,64}$/.test(project||'')||project===env.REALITY_VERIFIED_VERCEL_PROJECT_ID||
+  !/^team_[A-Za-z0-9]{8,64}$/.test(team||'')||tokens.some(x=>typeof x!=='string'||x.length<20)||
+  new Set(tokens).size!==3)
+  return hold('EXACT_PREPARED_CI_DISPATCH_SCOPE_UNVERIFIED');
+ let claimAttempted=false;
+ try{
+  const options={fetchImpl,timeoutMs:5000};
+  const exact={p_shift_id:direction.shift_id,p_maintenance_id:h.maintenance_id,
+   p_original_work_id:direction.original_work_id,p_preparation_receipt_sha256:h.preparation_receipt_sha256};
+  const admitted=await call(db,'reality_resolve_prepared_ci_approval_for_release_v1',{
+   ...exact,p_release_sha:release,p_event_id:direction.event_id,p_worker_run_id:workerRunId},options);
+  if(!admitted)return hold('EXACT_PREPARED_CI_APPROVAL_MISSING_OR_ALREADY_CLAIMED');
+  const keys=['owner_id','shift_id','original_work_id','source_ref','continuity_root_id',
+   'continuity_head_sha256','continuity_revision'];
+  const caseKeys=['maintenance_id','preparation_receipt_sha256','source_head_sha','source_proof_sha256',
+   'frozen_test_source_sha256','target_source_path','target_source_blob_sha'];
+  const matching=value=>keys.every(k=>value?.[k]!=null&&value[k]===direction[k])&&
+   caseKeys.every(k=>value?.[k]!=null&&value[k]===h[k]);
+  if(admitted.status!=='EXACT_PREPARED_FROZEN_CI_INDEPENDENT_ADMISSION_VERIFIED'||
+   !matching(admitted)||!uuid.test(admitted.approval_request_id||'')||
+   !fingerprint.test(admitted.approval_receipt_sha256||'')||
+   admitted.independent_admission_verified!==true||admitted.dispatch_claim_required!==true||
+   admitted.ci_provider_dispatch_authorized!==false||admitted.installation_authorized!==false||
+   admitted.original_job_completed!==false||admitted.production_changed!==false)
+   return hold('EXACT_PREPARED_CI_APPROVAL_SCOPE_MISMATCH');
+  const verify=verifyRunner??(await import('./reality-governed-release-independent-qualification-v1.js')).verifyPrivatePreparedCiRunner;
+  const artifact=await verify({db,dbProject:db.project,direction,env,fetchImpl});
+  const expectedName='reality-prepared-ci-'+h.preparation_receipt_sha256.slice(7,47);
+  const sameRunner=['approved_runnable_commit_sha','approved_runnable_artifact_sha256',
+   'prepared_ci_sandbox_session_id','prepared_ci_runner_proof_sha256'];
+  if(!matching(artifact)||sameRunner.some(k=>artifact[k]==null||artifact[k]!==admitted[k])||
+   artifact.prepared_ci_sandbox_name!==expectedName||
+   !/^sbx_[A-Za-z0-9_-]{8,110}$/.test(artifact.prepared_ci_sandbox_session_id))
+   return hold('EXACT_PREPARED_CI_APPROVED_RUNNER_CHANGED_NO_REPLAY');
+  const get=openSandbox??(async a=>(await import('@vercel/sandbox')).Sandbox.get(a));
+  const sandbox=await get({name:expectedName,resume:false,projectId:project,teamId:team,token,
+   signal:AbortSignal.timeout(5000)});
+  const session=sandbox?.currentSession?.();
+  const sameSession=()=>sandbox?.name===expectedName&&sandbox.status==='running'&&sandbox.persistent===false&&
+   sandbox.networkPolicy==='deny-all'&&Array.isArray(sandbox.mounts)&&sandbox.mounts.length===0&&
+   session?.sessionId===artifact.prepared_ci_sandbox_session_id&&session?.networkPolicy==='deny-all'&&
+   sandbox.currentSession()?.sessionId===session.sessionId&&typeof session.runCommand==='function';
+  if(!sameSession())return hold('EXACT_PREPARED_CI_EXECUTOR_SESSION_UNVERIFIED');
+  const requestId=admitted.approval_request_id;
+  claimAttempted=true;
+  const claim=await call(db,'reality_claim_exact_prepared_maintenance_ci_admission_v1',{
+   ...exact,p_request_id:requestId,p_worker_run_id:workerRunId,p_lease_id:leaseId,
+   p_runnable_commit_sha:artifact.approved_runnable_commit_sha,
+   p_runnable_artifact_sha256:artifact.approved_runnable_artifact_sha256,
+   p_runner_session_id:session.sessionId,p_runner_proof_sha256:artifact.prepared_ci_runner_proof_sha256
+  },options);
+  if(!claim)return hold('EXACT_PREPARED_CI_NOT_CLAIMED_NO_REPLAY');
+  if(claim.status!=='EXACT_PREPARED_FROZEN_CI_DISPATCH_AUTHORITY_CLAIMED_ONCE'||!matching(claim)||
+   !uuid.test(claim.dispatch_claim_id||'')||claim.dispatch_worker_run_id!==workerRunId||
+   claim.approval_request_id!==requestId||claim.approval_receipt_sha256!==admitted.approval_receipt_sha256||
+   sameRunner.some(k=>claim[k]!==artifact[k])||
+   claim.ci_provider_dispatch_authorized!==true||claim.dispatch_attempted!==false||
+   claim.execution_authorized!==false||claim.installation_authorized!==false||
+   claim.original_job_completed!==false||claim.production_changed!==false||!sameSession())
+   return hold('EXACT_PREPARED_CI_CLAIM_UNVERIFIED_NO_REPLAY');
+  const command=await session.runCommand({cmd:'node',cwd:'/vercel/sandbox',
+   args:['--test','--test-reporter=tap','/vercel/sandbox/test/reality-prepared-maintenance-frozen.test.mjs'],
+   sudo:false,detached:true,timeoutMs:20000,signal:AbortSignal.timeout(6000)});
+  if(!/^cmd_[A-Za-z0-9_-]{8,110}$/.test(command?.cmdId||''))
+   return hold('EXACT_PREPARED_CI_OUTCOME_UNCERTAIN_NO_REPLAY');
+  const pin=await call(db,'reality_pin_exact_prepared_ci_provider_run_v1',{
+   p_request_id:requestId,p_claim_id:claim.dispatch_claim_id,p_worker_run_id:workerRunId,
+   p_lease_id:leaseId,p_session_id:session.sessionId,p_command_id:command.cmdId
+  },options);
+  if(pin?.status!=='EXACT_PREPARED_CI_PROVIDER_RUN_PINNED_AWAITING_INDEPENDENT_VERIFICATION'||
+   pin.provider_command_id!==command.cmdId||pin.approval_request_id!==requestId||
+   pin.dispatch_claim_id!==claim.dispatch_claim_id||pin.runner_session_id!==session.sessionId||
+   pin.preparation_receipt_sha256!==h.preparation_receipt_sha256||pin.original_work_id!==direction.original_work_id||
+   pin.shift_id!==direction.shift_id||pin.maintenance_id!==h.maintenance_id||
+   pin.independent_ci_verified!==false||pin.installation_authorized!==false||pin.replay_authorized!==false)
+   return hold('EXACT_PREPARED_CI_OUTCOME_UNCERTAIN_NO_REPLAY');
+  return Object.freeze({...hold(pin.status),approval_request_id:requestId,
+   original_work_id:direction.original_work_id,shift_id:direction.shift_id,
+   maintenance_id:h.maintenance_id,preparation_receipt_sha256:h.preparation_receipt_sha256,
+   provider_command_pinned:true});
+ }catch{return hold(claimAttempted?'EXACT_PREPARED_CI_OUTCOME_UNCERTAIN_NO_REPLAY':
+  'EXACT_PREPARED_CI_READBACK_UNAVAILABLE');}
+}

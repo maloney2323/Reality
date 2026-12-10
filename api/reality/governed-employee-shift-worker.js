@@ -318,6 +318,7 @@ export default async function handler(req,res){
     process.env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true');
   if(finalLoopEffectsRequested&&!strictContinuityCycle)
    throw Error('FINAL_LOOP_EFFECTS_REQUIRE_SHARED_CONTINUITY_FENCE');
+  let exactPreparedCiDirection=null;
   let finalLoopContinuityIngress={
    status:'SHARED_CONTINUITY_PREEXECUTION_FENCE_NOT_ENABLED',
    read_only:true,execution_authorized:false,
@@ -335,10 +336,17 @@ export default async function handler(req,res){
    if(finalLoopContinuityIngress.status==='FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED'&&
       finalLoopContinuityIngress.prepared_frozen_ci_admission?.original_work_id===canonicalWakeClaim?.original_work_id&&
       finalLoopContinuityIngress.prepared_frozen_ci_admission?.source_ref===canonicalWakeClaim?.source_ref){
-    workerStage='EXACT_PREPARED_CI_ADMISSION_REQUIRED';
-    throw Error(workerStage);
+    exactPreparedCiDirection=Universe.selectClaimedPreparedCiDispatch({
+     ingress:finalLoopContinuityIngress,graph:ingressGraph,delivery:governedWakeScope,
+     claim:canonicalWakeClaim,wake:wakeReceipt,env:process.env,workerRunId:actualWorkerRunId,
+     eligible:canonicalEventRuntime&&!claimedParentStage&&claimedEvidenceCapability==null
+    });
+    if(!exactPreparedCiDirection){
+     workerStage='EXACT_PREPARED_CI_ADMISSION_REQUIRED';
+     throw Error(workerStage);
+    }
    }
-   if(finalLoopContinuityIngress.status!==
+   if(!exactPreparedCiDirection&&(finalLoopContinuityIngress.status!==
        'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING'||
       finalLoopContinuityIngress.shared_continuity_guard?.status!==
        'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
@@ -353,7 +361,7 @@ export default async function handler(req,res){
       finalLoopContinuityIngress.shared_continuity_guard.continuity_head_sha256!==
        finalLoopContinuityIngress.continuity_head_sha256||
       finalLoopContinuityIngress.shared_continuity_guard.execution_authorized!==false||
-      finalLoopContinuityIngress.shared_continuity_guard.original_job_completed!==false)
+      finalLoopContinuityIngress.shared_continuity_guard.original_job_completed!==false))
     throw Error('FINAL_LOOP_SHARED_CONTINUITY_PREEXECUTION_FENCE_REJECTED');
   }
   if(strictContinuityCycle&&
@@ -400,7 +408,7 @@ export default async function handler(req,res){
   const repairCandidateLane=deliveryCapability==='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE';
   const childSourceStagingLane=deliveryCapability==='STAGE_EXACT_SIGNED_CHILD_SOURCE';
   const exactDeliveryLane=['INSTALL_EXACT_OWNER_APPROVED_ORIGINAL','VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'].includes(deliveryCapability);
-  const readSignedWorkerReleaseWitness=async(unifiedGraph,{exactLineageEvent=false,exactChatGoalEvent=false}={})=>{
+  const readSignedWorkerReleaseWitness=async(unifiedGraph,{exactLineageEvent=false,exactChatGoalEvent=false,exactPreparedCiEvent=false}={})=>{
   const signedWorkerReleaseOperatingLane=inspectFinalLoopSignedWorkerOperatingLane({
    env:process.env,dbProject:db.project
   });
@@ -408,6 +416,7 @@ export default async function handler(req,res){
    'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
    ...(exactChatGoalLane&&exactChatGoalEvent?[deliveryCapability]:[]),
    ...(originalLineageLane&&exactLineageEvent?[deliveryCapability]:[]),
+   ...(exactPreparedCiEvent&&exactPreparedCiDirection?[deliveryCapability]:[]),
    ...(repairCandidateLane&&canonicalWakeClaim?.exact_repair_candidate_scope?[deliveryCapability]:[]),
    ...(childSourceStagingLane&&canonicalWakeClaim?.exact_child_source_staging_scope?[deliveryCapability]:[]),
    ...(exactDeliveryLane&&canonicalWakeClaim?.exact_original_delivery_scope?[deliveryCapability]:[]),
@@ -487,6 +496,38 @@ export default async function handler(req,res){
   }
    return {signedWorkerReleaseOperatingLane,registeredRecoveryActionKeys,signedWorkerCapabilityDelivery,signedWorkerDurableReleaseWake};
   };
+
+  if(exactPreparedCiDirection){
+   workerStage='EXACT_PREPARED_CI_SIGNED_DISPATCH';
+   const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
+    {expectedShiftId:wakeReceipt.shift_id});
+   const current=await inspectFinalLoopOnExistingSignedWorker({db,wake:wakeReceipt,graph,env:process.env,fetchImpl:fetch});
+   const direction=Universe.selectClaimedPreparedCiDispatch({ingress:current,graph,
+    delivery:governedWakeScope,claim:canonicalWakeClaim,wake:wakeReceipt,env:process.env,
+    workerRunId:actualWorkerRunId,eligible:true});
+   if(!direction||direction.continuity_root_id!==exactPreparedCiDirection.continuity_root_id||
+    direction.continuity_head_sha256!==exactPreparedCiDirection.continuity_head_sha256||
+    direction.continuity_revision!==exactPreparedCiDirection.continuity_revision||
+    direction.prepared_frozen_ci_admission.preparation_receipt_sha256!==
+     exactPreparedCiDirection.prepared_frozen_ci_admission.preparation_receipt_sha256)
+    throw Error('EXACT_PREPARED_CI_DISPATCH_SCOPE_CHANGED_NO_REPLAY');
+   const witness=await readSignedWorkerReleaseWitness(graph,{exactPreparedCiEvent:true});
+   const outcome=await Universe.runClaimedPreparedCiDispatch({db,env:process.env,direction,
+    workerRunId:actualWorkerRunId,leaseId:governedWakeClaimId,release:witness.signedWorkerDurableReleaseWake,
+    fetchImpl:fetch});
+   if(outcome.provider_command_pinned!==true){
+    workerStage=outcome.status;
+    throw Error(workerStage);
+   }
+   const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
+    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:outcome.status});
+   if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
+    throw Error('EXACT_PREPARED_CI_DISPATCH_PULSE_UNVERIFIED_NO_REPLAY');
+   durableWorkerCompletion=pulse;
+   if(!await attestCompletion(db)||!await releaseCompletedWake(db))
+    throw Error('EXACT_PREPARED_CI_DISPATCH_CLOSEOUT_UNVERIFIED_NO_REPLAY');
+   return res.status(200).json(outcome);
+  }
 
   if(exactChatGoalLane){
    workerStage='EXACT_SIGNED_CHAT_FULL_GOAL_EVIDENCE';

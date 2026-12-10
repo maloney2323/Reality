@@ -268,6 +268,48 @@ REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admissi
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)
  TO service_role;
 
+-- Find approval from the exact current Ledger preparation, never from an
+-- HTTP request or a model suggestion. A different release cannot supply it.
+CREATE OR REPLACE FUNCTION public.reality_resolve_prepared_ci_approval_for_release_v1(
+ p_shift_id uuid,p_maintenance_id uuid,p_original_work_id text,
+ p_preparation_receipt_sha256 text,p_release_sha text,p_event_id uuid,p_worker_run_id uuid
+) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $resolve$
+DECLARE row_id uuid; evidence jsonb; matched jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_ADMISSION_SERVICE_ONLY'; END IF;
+ IF coalesce(p_release_sha,'') !~ '^[a-f0-9]{40}$' THEN RETURN NULL; END IF;
+ FOR row_id IN SELECT a.request_id FROM reality_internal.governed_worker_release_approvals_v1 a
+  WHERE a.shift_id=p_shift_id AND a.release_sha=p_release_sha AND a.state='APPROVED_ONCE'
+   AND a.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+   AND a.runtime_scope->>'maintenance_id'=p_maintenance_id::text
+   AND a.runtime_scope->>'original_work_id'=p_original_work_id
+   AND a.runtime_scope->>'preparation_receipt_sha256'=p_preparation_receipt_sha256
+ LOOP
+  evidence:=public.reality_read_exact_prepared_maintenance_ci_admission_v1(
+   p_shift_id,p_maintenance_id,p_original_work_id,p_preparation_receipt_sha256,row_id);
+  IF evidence IS NOT NULL THEN
+   IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+    WHERE e.event_id=p_event_id AND e.governed_wake_worker_run_id=p_worker_run_id
+    AND e.event_id::text IS DISTINCT FROM evidence->>'preparation_event_id'
+    AND e.owner_id::text=evidence->>'owner_id' AND e.shift_id=p_shift_id
+    AND e.original_work_id=p_original_work_id AND e.source_ref=evidence->>'source_ref'
+    AND e.signal_kind='PREPARED_CI_ADMISSION_APPROVED'
+    AND e.signal_next_action='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+    AND e.source_receipt_sha256=p_preparation_receipt_sha256
+    AND e.continuity_head_sha256=evidence->>'continuity_head_sha256'
+    AND e.continuity_revision::text=evidence->>'continuity_revision')
+   THEN RETURN NULL; END IF;
+   IF matched IS NOT NULL THEN RETURN NULL; END IF;
+   matched:=evidence;
+  END IF;
+ END LOOP;
+ RETURN matched;
+END $resolve$;
+REVOKE ALL ON FUNCTION public.reality_resolve_prepared_ci_approval_for_release_v1(uuid,uuid,text,text,text,uuid,uuid)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_resolve_prepared_ci_approval_for_release_v1(uuid,uuid,text,text,text,uuid,uuid)
+ TO service_role;
+
 -- Keep dispatch identity outside the signed approval scope.
 ALTER TABLE reality_internal.governed_worker_release_approvals_v1
  ADD COLUMN IF NOT EXISTS exact_test_dispatch jsonb;
