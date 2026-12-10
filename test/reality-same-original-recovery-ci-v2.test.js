@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {createHash} from 'node:crypto';
 import {continueRileyCorrectiveModelIntoIndependentCI}
  from '../src/reality-riley-auto-corrective-ci-bridge-v1.js';
 const broker=readFileSync(new URL(
@@ -210,4 +211,135 @@ test('the existing bridge and broker return a previously recorded FAIL or PASS w
  row={...receipt,ci_conclusion:'success',shift_id:expectedScope.owner_id};
  assert.equal((await observe()).status,'AUTO_CORRECTIVE_SELECTED_SCOPE_CHANGED_NO_PROVIDER_EFFECT');
  assert.equal(calls.length,4);
+});
+
+test('the original-job CI broker reconciles lost publication and never republishes a pinned candidate',async()=>{
+ const target='src/reality-riley-service-original-runtime-v1.js';
+ const workflow='.github/workflows/reality-riley-auto-corrective-candidate-proof.yml';
+ const find='export const originalValue = true;';
+ const replacement='export const originalValue = false;';
+ const baseline=find+'\n'+(' '.repeat(220));
+ const candidate=baseline.replace(find,replacement);
+ const sourceSha=env.VERCEL_GIT_COMMIT_SHA, candidateSha='1'.repeat(40), foreignHead='2'.repeat(40);
+ const bytes=(path,content)=>{
+  const b=Buffer.from(content);
+  return {path,encoding:'base64',content:b.toString('base64'),size:b.length,
+   sha:createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex')};
+ };
+ const a={...expectedScope,source_commit_sha:sourceSha,
+  proposed_sha256:'sha256:'+createHash('sha256').update(candidate).digest('hex')};
+ const b={...a,original_work_id:'work:'+'0'.repeat(32),attempt_id:'22222222-2222-4333-8444-555555555555'};
+ const branch='reality/riley/auto-corrective-'+a.original_work_id.slice(5)+'-a2';
+ const refPath='/git/ref/heads/'+branch;
+ const runId=12345,runUrl='https://github.com/maloney2323/Reality/actions/runs/'+runId;
+ const run={id:runId,head_sha:candidateSha,head_branch:branch,status:'completed',conclusion:'failure',
+  path:workflow,name:'Reality independently tested auto-corrective candidate',html_url:runUrl};
+ const writes=[],providerCalls=[],staging=[],verdicts=[];
+ let handler,head=null,staged=false,lost=true,denyB=true,injectRace=false,refReads=0,hasRun=false;
+ const answer=(body,status=200)=>Response.json(body,{status});
+ runInNewContext(broker,{
+  Deno:{serve:fn=>{handler=fn},env:{get:key=>key==='SUPABASE_SERVICE_ROLE_KEY'?db.secretKey:'fixture-github-token-only-for-tests'}},
+  Response,AbortSignal,TextDecoder,TextEncoder,Uint8Array,crypto:globalThis.crypto,atob,btoa,
+  console:{warn:()=>{},info:()=>{}},
+  fetch:async(url,opts)=>{
+   if(url.startsWith(db.url+'/rest/v1/rpc/')){
+    const name=url.split('/').at(-1),args=JSON.parse(opts.body);
+    if(name==='reality_read_exact_same_original_recovery_ci_candidate_v2'){
+     if(args.p_expected.original_work_id===b.original_work_id&&denyB)
+      return answer({...base,status:'NO_OWNER_WARRANTED_RECOVERY_PATCH_FOR_CI'});
+     return answer({...base,...a,status:'SAME_ORIGINAL_RECOVERY_CANDIDATE_READY_FOR_CI',
+      attempt_phase:staged?'CANDIDATE_STAGED':'MODEL_PATCH_RECORDED',
+      candidate_staged_branch:staged?branch:null,candidate_staged_commit_sha:staged?candidateSha:null,
+      source_path:target,source_blob_sha:bytes(target,baseline).sha,find,replace:replacement});
+    }
+    if(name==='reality_record_same_original_recovery_staging_v2'){
+     staging.push(args);
+     staged=true;
+     return answer({...base,status:'SAME_ORIGINAL_RECOVERY_CANDIDATE_STAGED',attempt_id:a.attempt_id,
+      original_work_id:a.original_work_id,shift_id:a.shift_id,
+      candidate_commit_sha:args.p_candidate_commit_sha,independent_ci_verified:false});
+    }
+    assert.equal(name,'reality_record_same_original_recovery_ci_v2');
+    verdicts.push(args);
+    return answer({...base,status:'SAME_ORIGINAL_RECOVERY_CI_FAILED_NEXT_EVIDENCE_BACKED_ATTEMPT_ELIGIBLE',
+     attempt_id:a.attempt_id,original_work_id:a.original_work_id,shift_id:a.shift_id,ci_conclusion:'failure'});
+   }
+   const route=url.split('/repos/maloney2323/Reality')[1];
+   providerCalls.push(route);
+   if(opts.method!=='GET')writes.push([opts.method,route]);
+   if(route==='/git/ref/heads/'+BRANCH)return answer({ref:'refs/heads/'+BRANCH,object:{sha:sourceSha}});
+   if(route===refPath){
+    refReads++;
+    const h=injectRace&&refReads>1?foreignHead:head;
+    return h?answer({ref:'refs/heads/'+branch,object:{sha:h}}):answer({},404);
+   }
+   if(route==='/git/refs'){head=sourceSha;return answer({ref:'refs/heads/'+branch,object:{sha:head}},201)}
+   if(route==='/contents/'+target&&opts.method==='PUT'){
+    const body=JSON.parse(opts.body);
+    assert.equal(body.branch,branch);
+    assert.equal(Buffer.from(body.content,'base64').toString(),candidate);
+    head=candidateSha;
+    if(lost){lost=false;throw Error('simulated lost provider acknowledgement')}
+    return answer({},200);
+   }
+   if(route==='/contents/'+workflow+'?ref='+sourceSha)
+    return answer(bytes(workflow,'persist-credentials: false\nindependent-corrective-frozen\nnode --test'));
+   if(route?.startsWith('/contents/'+target+'?ref='))
+    return answer(bytes(target,route.endsWith(candidateSha)?candidate:baseline));
+   if(route===refPath+'-ci-attest')return answer({},404);
+   if(route?.startsWith('/actions/runs?branch='))return answer({workflow_runs:hasRun?[run]:[]});
+   if(route?.startsWith('/pulls?state=open'))return answer([{number:42,state:'open',draft:true,
+    head:{sha:candidateSha,ref:branch,repo:{full_name:'maloney2323/Reality'}},
+    base:{ref:BRANCH,repo:{full_name:'maloney2323/Reality'}}}]);
+   if(route==='/actions/runs?event=pull_request&per_page=100')return answer({workflow_runs:[]});
+   if(route==='/actions/runs/'+runId)return answer(run);
+   if(route==='/actions/runs/'+runId+'/jobs?per_page=60')return answer({jobs:[{
+    id:12346,run_id:runId,name:'independent-corrective-frozen',status:'completed',conclusion:'failure',
+    steps:[{name:'Exact candidate source syntax',conclusion:'success'},
+     {name:'Independent original-job continuity and governed handoff acceptance',conclusion:'failure'}]
+   }]});
+   throw Error('unexpected mock route '+route);
+  }
+ });
+ const observe=(scope=a)=>continueRileyCorrectiveModelIntoIndependentCI({db,env,version:2,expectedScope:scope,
+  fetchImpl:(url,opts)=>handler(new Request(url,opts))});
+ let r=await observe(b);
+ assert.equal(r.status,'NO_OWNER_WARRANTED_RECOVERY_PATCH_FOR_CI');
+ assert.equal(providerCalls.length,0);
+ denyB=false;
+ r=await observe(b);
+ assert.equal(r.status,'AUTO_CORRECTIVE_SELECTED_SCOPE_CHANGED_NO_PROVIDER_EFFECT');
+ assert.equal(providerCalls.length,0);
+ r=await observe();
+ assert.equal(r.status,'AUTO_CORRECTIVE_PROVIDER_OR_DATABASE_UNVERIFIED');
+ assert.equal(writes.length,2);
+ assert.equal(staging.length,0);
+ assert.equal(verdicts.length,0);
+ r=await observe();
+ assert.equal(r.status,'CORRECTIVE_CANDIDATE_STAGED_AWAITING_INDEPENDENT_CI');
+ assert.equal(r.original_work_id,a.original_work_id);
+ assert.equal(r.installation_authorized,false);
+ assert.equal(writes.length,2);
+ assert.equal(staging.length,1);
+ assert.equal(verdicts.length,0);
+ // A pinned branch disappearing after admission is not a fresh dispatch grant.
+ head=null;
+ r=await observe();
+ assert.equal(r.status,'AUTO_CORRECTIVE_PINNED_CANDIDATE_BRANCH_UNVERIFIED_NO_WRITE');
+ assert.equal(writes.length,2);
+ assert.equal(verdicts.length,0);
+ // A ref moving after the bytes were verified must not pin a different run.
+ head=candidateSha;injectRace=true;refReads=0;
+ r=await observe();
+ assert.equal(r.status,'AUTO_CORRECTIVE_CANDIDATE_PIN_CHANGED_NO_WRITE');
+ assert.equal(staging.length,1);
+ assert.equal(verdicts.length,0);
+ injectRace=false;hasRun=true;
+ r=await observe();
+ assert.equal(r.status,'CORRECTIVE_CI_REJECTED_ORIGINAL_REMAINS_OPEN');
+ assert.equal(r.original_work_id,a.original_work_id);
+ assert.equal(r.installation_authorized,false);
+ assert.equal(verdicts[0].p_independent_run_id,runId);
+ assert.equal(verdicts[0].p_tested_commit_sha,candidateSha);
+ assert.equal(writes.length,2);
 });

@@ -247,6 +247,15 @@ async function verifyPinnedFrozenCiAttestation(
 async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
  const branch='reality/riley/auto-corrective-'+c.original_work_id.slice(5)+
    (recovery?'-a'+c.attempt_number:'');
+ // The existing ledger is the authority for whether publication is fresh.
+ // Once staged, loss or drift of the provider ref is not permission to
+ // recreate its branch, rewrite its bytes, or pin a different revision.
+ const pinned=recovery&&c.attempt_phase==='CANDIDATE_STAGED';
+ if(recovery&&(
+    !['MODEL_PATCH_RECORDED','CANDIDATE_STAGED'].includes(c.attempt_phase)||
+    (pinned?(c.candidate_staged_branch!==branch||!SHA.test(c.candidate_staged_commit_sha||'')):
+     (c.candidate_staged_branch!=null||c.candidate_staged_commit_sha!=null))))
+  refuse('EXACT_CANDIDATE_STAGING_STATE_UNVERIFIED_NO_WRITE');
  const current=await exact(token,'/git/ref/heads/'+baseBranch);
  if(current.ref!=='refs/heads/'+baseBranch||
     !SHA.test(current.object?.sha||''))
@@ -275,6 +284,9 @@ async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
    await digest(patched)!==c.proposed_sha256)
   refuse('PROPOSED_SOURCE_SHA256_MISMATCH');
  let ref=await github(token,'/git/ref/heads/'+branch);
+ if(pinned&&(!ref.ok||ref.data?.ref!=='refs/heads/'+branch||
+    ref.data.object?.sha!==c.candidate_staged_commit_sha))
+  refuse('PINNED_CANDIDATE_BRANCH_UNVERIFIED_NO_WRITE');
  if(ref.status===404){
   const created=await github(token,'/git/refs','POST',{
    ref:'refs/heads/'+branch,sha:baseSha});
@@ -283,25 +295,30 @@ async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
   if(!ref.ok||ref.data?.ref!=='refs/heads/'+branch)
    return response('CANDIDATE_BRANCH_CREATION_UNVERIFIED_RECHECK_NEXT_WAKE',503);
  }else if(!ref.ok)refuse('CANDIDATE_BRANCH_READ_UNVERIFIED');
- const currentHead=ref.data?.object?.sha;
- if(!SHA.test(currentHead||''))refuse('CANDIDATE_BRANCH_HEAD_INVALID');
- let candidate=await source(token,TARGET,currentHead);
+ let verifiedHead=ref.data?.object?.sha;
+ if(ref.data?.ref!=='refs/heads/'+branch||!SHA.test(verifiedHead||''))
+  refuse('CANDIDATE_BRANCH_HEAD_INVALID');
+ let candidate=await source(token,TARGET,verifiedHead);
  if(await digest(candidate.bytes)!==c.proposed_sha256){
-  if(candidate.sha!==c.source_blob_sha||currentHead!==baseSha)
+  if(pinned)refuse('PINNED_CANDIDATE_BYTES_DRIFTED_NO_WRITE');
+  if(candidate.sha!==c.source_blob_sha||verifiedHead!==baseSha)
    refuse('CANDIDATE_BRANCH_CONFLICT_OR_DRIFT_NO_WRITE');
   const written=await github(token,'/contents/'+TARGET,'PUT',{
    message:'test(reality): stage signed original '+c.original_work_id+
      ' corrective candidate for independent CI only',
    branch,sha:c.source_blob_sha,content:toBase64(patched)});
   ref=await github(token,'/git/ref/heads/'+branch);
-  if(!ref.ok||!SHA.test(ref.data?.object?.sha||''))
+  if(!ref.ok||ref.data?.ref!=='refs/heads/'+branch||!SHA.test(ref.data?.object?.sha||''))
    return response('CANDIDATE_WRITE_UNKNOWN_RECHECK_NEXT_WAKE',503);
-  candidate=await source(token,TARGET,ref.data.object.sha);
+  verifiedHead=ref.data.object.sha;
+  candidate=await source(token,TARGET,verifiedHead);
   if(await digest(candidate.bytes)!==c.proposed_sha256)
    return response('CANDIDATE_WRITE_NOT_INDEPENDENTLY_RECONCILED',503);
  }
- const head=(await exact(token,'/git/ref/heads/'+branch)).object?.sha;
- if(!SHA.test(head||''))refuse('TEST_CANDIDATE_COMMIT_READBACK_INVALID');
+ const observed=await exact(token,'/git/ref/heads/'+branch);
+ const head=observed.object?.sha;
+ if(observed.ref!=='refs/heads/'+branch||head!==verifiedHead)
+  refuse('CANDIDATE_PIN_CHANGED_NO_WRITE');
  const staged=await rpc(recovery?
    'reality_record_same_original_recovery_staging_v2':
    'reality_record_riley_auto_corrective_staging_v1',{
