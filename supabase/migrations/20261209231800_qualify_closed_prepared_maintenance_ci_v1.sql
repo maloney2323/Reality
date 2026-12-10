@@ -268,6 +268,37 @@ REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admissi
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)
  TO service_role;
 
+-- A declared or already-selected independent review must not be bypassed
+-- because its worker is still running or its release grant later expires.
+-- Legacy isolated tests without a review requirement retain their old path.
+CREATE OR REPLACE FUNCTION reality_internal.exact_prepared_ci_assertion_dispatch_ready_v1(p_request uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $review_ready$
+ SELECT coalesce((
+  SELECT CASE WHEN a.exact_test_dispatch ? 'reviewed_frozen_assertion' THEN EXISTS(
+   SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 ir
+   JOIN reality_internal.governed_preview_shift_worker_leases_v1 il
+    ON il.claim_id::text=a.exact_test_dispatch#>>'{reviewed_frozen_assertion,reviewer_lease_id}'
+    AND il.released_at>=ir.finished_at
+   WHERE ir.run_id::text=a.exact_test_dispatch#>>'{reviewed_frozen_assertion,independent_reviewer_worker_run_id}'
+    AND ir.status='COMPLETED' AND ir.finished_at IS NOT NULL)
+  ELSE NOT coalesce((a.runtime_scope->'assertion_review_required') IS DISTINCT FROM 'false'::jsonb
+    AND a.runtime_scope ? 'assertion_review_required',false)
+   AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 rev
+    WHERE rev.owner_id=a.owner_id AND rev.shift_id=a.shift_id
+    AND rev.capability_key='INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY'
+    AND rev.runtime_scope @> pg_catalog.jsonb_build_object('approval_request_id',a.request_id,
+     'original_work_id',a.runtime_scope->'original_work_id',
+     'preparation_receipt_sha256',a.runtime_scope->'preparation_receipt_sha256',
+     'frozen_test_source_sha256',a.runtime_scope->'frozen_test_source_sha256'))
+  END
+  FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=p_request
+   AND a.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+ ),false)
+$review_ready$;
+REVOKE ALL ON FUNCTION reality_internal.exact_prepared_ci_assertion_dispatch_ready_v1(uuid)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.exact_prepared_ci_assertion_dispatch_ready_v1(uuid) TO service_role;
+
 -- Reuse the canonical resume queue. Only the existing notifier calls this
 -- after it has chosen a separately authorized and independently observed release.
 CREATE OR REPLACE FUNCTION reality_internal.stage_prepared_ci_approval_wake_v1(
@@ -288,6 +319,7 @@ BEGIN
    WHERE x.shift_id=p_shift AND x.owner_id=p_owner AND x.signal_kind=kind
     AND x.original_work_id=t.runtime_scope->>'original_work_id'
     AND x.source_receipt_sha256=t.runtime_scope->>'preparation_receipt_sha256');
+ IF NOT reality_internal.exact_prepared_ci_assertion_dispatch_ready_v1(a.request_id) THEN RETURN NULL;END IF;
  original:=a.runtime_scope->>'original_work_id';source:=a.runtime_scope->>'source_ref';
  proof:=a.runtime_scope->>'preparation_receipt_sha256';prior:=a.approval_receipt_sha256;
  e:=public.reality_read_exact_prepared_maintenance_ci_admission_v1(
@@ -489,13 +521,9 @@ BEGIN
  WHERE a.request_id=p_request_id AND a.shift_id=p_shift_id
   AND a.state='APPROVED_ONCE' AND a.claim_id IS NULL AND a.expires_at>t
   AND a.approval_receipt_sha256=admission->>'approval_receipt_sha256'
-  AND (NOT coalesce(a.exact_test_dispatch ? 'reviewed_frozen_assertion',false) OR EXISTS(
-   SELECT 1 FROM reality_internal.signed_worker_actual_runs_v1 ir
-   JOIN reality_internal.governed_preview_shift_worker_leases_v1 il
-    ON il.claim_id::text=a.exact_test_dispatch#>>'{reviewed_frozen_assertion,reviewer_lease_id}'
-    AND il.released_at>=ir.finished_at
-   WHERE ir.run_id::text=a.exact_test_dispatch#>>'{reviewed_frozen_assertion,independent_reviewer_worker_run_id}'
-    AND ir.run_id<>p_worker_run_id AND ir.status='COMPLETED' AND ir.finished_at IS NOT NULL))
+  AND reality_internal.exact_prepared_ci_assertion_dispatch_ready_v1(a.request_id)
+  AND (a.exact_test_dispatch#>>'{reviewed_frozen_assertion,independent_reviewer_worker_run_id}')
+   IS DISTINCT FROM p_worker_run_id::text
   AND EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
    WHERE l.claim_id=p_lease_id AND l.released_at IS NULL AND l.lease_expires_at>t);
  IF NOT FOUND THEN RETURN NULL; END IF;
