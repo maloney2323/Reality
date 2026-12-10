@@ -48,7 +48,12 @@ export function qualifiedWorkerRuntime(candidate,env){
   Number.isSafeInteger(s.cron_job_id)&&s.cron_job_id>0&&Number.isSafeInteger(s.gateway_ci_run_id)&&s.gateway_ci_run_id>0&&
   (s.capability_key==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'?(validSourceAdmissionScope(s)&&s.independent_admission_ci_verified===true&&
    Number.isSafeInteger(s.admission_ci_run_id)&&s.admission_ci_run_id>0&&s.admission_ci_run_id!==s.gateway_ci_run_id):(HASH.test(s.qualifier_receipt_sha256||'')&&/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')))&&/^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(s.source_ref||'')&&
-  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(s.capability_key)&&
+  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'].includes(s.capability_key)&&
+  (s.capability_key!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'||(
+   s.isolated_frozen_ci_only===true&&s.external_publication_authorized===false&&s.installation_authorized===false&&
+   HASH.test(s.prepared_ci_runner_proof_sha256||'')&&HASH.test(s.approved_runnable_artifact_sha256||'')&&
+   /^sbx_[A-Za-z0-9_-]{8,110}$/.test(s.prepared_ci_sandbox_session_id||'')&&
+   /^[a-f0-9]{40}$/.test(s.approved_runnable_commit_sha||'')))&&
   (s.diagnostic_only!==true||(s.capability_key==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
    UUID.test(s.diagnostic_incident_id||'')&&HASH.test(s.diagnostic_evidence_sha256||'')&&
    s.independent_diagnostic_ci_verified===true&&Number.isSafeInteger(s.diagnostic_ci_run_id)&&

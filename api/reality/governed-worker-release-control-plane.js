@@ -527,7 +527,8 @@ export default async function handler(req,res){
     approval.decision_state!=='APPROVED_ONCE'||
     !HASH.test(approval.receipt_sha256||'')||
     ['owner_id','shift_id','original_work_id','maintenance_id','preparation_receipt_sha256',
-     'frozen_test_source_sha256','target_source_blob_sha','approved_runnable_commit_sha','approved_runnable_artifact_sha256']
+     'frozen_test_source_sha256','target_source_blob_sha','approved_runnable_commit_sha','approved_runnable_artifact_sha256',
+     'prepared_ci_sandbox_session_id','prepared_ci_runner_proof_sha256']
      .some(k=>typeof scope[k]!=='string'||!scope[k]||scope[k]!==approvedScope[k]))
     return result(res,409,'EXACT_FROZEN_TEST_APPROVAL_READBACK_UNVERIFIED',{release_switch_attempted:false});
    if(!ownerApprove||req.body.intent!=='OWNER_APPROVE_EXACT_RELEASE')

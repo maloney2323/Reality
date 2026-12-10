@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {qualifyCurrentIsolatedSignedWorkerRelease as qualify,readExactRecoveryReleaseEvidence,readExactPinnedBuilderReviewScope}
+import {createHash} from 'node:crypto';
+import {qualifyCurrentIsolatedSignedWorkerRelease as qualify,readExactRecoveryReleaseEvidence,readExactPinnedBuilderReviewScope,verifyPrivatePreparedCiRunner}
  from '../src/reality-governed-release-independent-qualification-v1.js';
 
 const sha='a'.repeat(40),branch='feature/final-loop-qualified';
@@ -513,4 +514,70 @@ test('pinned diagnostic release binds the exact signed receipt without authority
   assert.equal(await read({...proof,...change}),null);
  assert.equal(await readExactPinnedBuilderReviewScope({...input,direction:{...direction,diagnostic_test_preparation_v1:true},
   call:async()=>assert.fail('a historical review is not a test preparation')}),null);
+});
+
+test('private frozen CI proof re-reads exact bytes and refuses foreign, drifted or networked runners',async()=>{
+ const action='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ const testBytes=Buffer.from('frozen fixture only\n'.repeat(8));
+ const targetBytes=Buffer.from('export const checked = true;\n');
+ const sha256=b=>'sha256:'+createHash('sha256').update(b).digest('hex');
+ const head='8'.repeat(40);
+ const e={status:'EXACT_FROZEN_CI_PREPARATION_EVIDENCE_VERIFIED',read_only:true,
+  owner_id:'11111111-1111-4111-8111-111111111111',shift_id:'22222222-2222-4222-8222-222222222222',
+  original_work_id:'work:'+'d'.repeat(32),source_ref:'https://github.com/maloney2323/Reality/pull/7',
+  continuity_root_id:'33333333-3333-4333-8333-333333333333',continuity_revision:4,
+  continuity_head_sha256:sha256('continuity'),source_proof_sha256:sha256('source'),
+  maintenance_id:'44444444-4444-4444-8444-444444444444',preparation_receipt_sha256:sha256('saved'),
+  independent_review_receipt_sha256:sha256('review'),source_head_sha:head,
+  frozen_test_source_sha256:sha256(testBytes),target_source_path:'src/fixture.js',
+  target_source_blob_sha:createHash('sha1').update('blob '+targetBytes.length+'\0').update(targetBytes).digest('hex'),
+  ci_provider_dispatch_authorized:false,external_publication_authorized:false,execution_authorized:false,
+  installation_authorized:false,production_changed:false};
+ const direction={...e,next_qualified_action:action,prepared_frozen_ci_admission:{...e}};
+ const dbProject='isolatedcontroller00',db={project:dbProject,strictSecrets:true};
+ const config={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_RELEASE_CONTROL_DB_PROJECT_REF:dbProject,REALITY_VERIFIED_VERCEL_PROJECT_ID:'prj_ControllerOnly00',
+  REALITY_EXACT_PREPARED_CI_SANDBOX_PROJECT_ID:'prj_IsolatedOnly000',REALITY_VERIFIED_VERCEL_TEAM_ID:'team_TestRealm000',
+  REALITY_EXACT_PREPARED_CI_SANDBOX_READ_TOKEN:'fixture-unused-sandbox-read-token'};
+ async function run(variant){
+  let opens=0;const read=[];
+  const proof=await verifyPrivatePreparedCiRunner({db,dbProject,direction,env:config,
+   call:async(_db,rpc,args)=>{
+    assert.equal(rpc,'reality_read_exact_prepared_maintenance_ci_evidence_v1');
+    assert.equal(args.p_preparation_receipt_sha256,e.preparation_receipt_sha256);
+    return {...e,...(variant==='foreign'?{original_work_id:'work:'+'e'.repeat(32)}:{})};
+   },
+   openSandbox:async({name,resume,projectId})=>{
+    assert.equal(resume,false);assert.equal(projectId,config.REALITY_EXACT_PREPARED_CI_SANDBOX_PROJECT_ID);
+    assert.equal(name,'reality-prepared-ci-'+e.preparation_receipt_sha256.slice(7,47));
+    opens++;
+    return {name,status:'running',persistent:false,networkPolicy:variant==='networked'?'allow-all':'deny-all',
+     mounts:[],currentSession:()=>({sessionId:variant==='resumed'&&opens>1?'sbx_other001':'sbx_fixture001',
+      networkPolicy:'deny-all'}),readFileToBuffer:async({path})=>{
+       read.push(path);
+       switch(path){
+        case '/vercel/sandbox/.git/HEAD': return Buffer.from((variant==='source-revision'?'9'.repeat(40):head)+'\n');
+        case '/vercel/sandbox/test/reality-prepared-maintenance-frozen.test.mjs': return variant==='changed'?Buffer.alloc(135):testBytes;
+        case '/vercel/sandbox/src/fixture.js': return targetBytes;
+        default: throw Error('UNEXPECTED_PATH');
+       }
+      }};
+   }});
+  return {proof,opens,read};
+ }
+ const valid=await run('valid');
+ assert.equal(valid.opens,2);
+ assert.equal(valid.read.length,3);
+ assert.ok(valid.proof);
+ assert.equal(valid.proof.approved_runnable_commit_sha,head);
+ assert.equal(valid.proof.prepared_ci_sandbox_session_id,'sbx_fixture001');
+ assert.equal(valid.proof.isolated_frozen_ci_only,true);
+ assert.equal(valid.proof.installation_authorized,false);
+ assert.doesNotMatch(JSON.stringify(valid.proof),/frozen fixture only|fixture-unused-sandbox-read-token/);
+ for(const kind of ['foreign','networked','resumed','source-revision','changed']){
+  const bad=await run(kind);
+  assert.equal(bad.proof,null,kind);
+  if(kind==='foreign')assert.equal(bad.opens,0);
+  if(kind==='networked')assert.equal(bad.read.length,0);
+ }
 });

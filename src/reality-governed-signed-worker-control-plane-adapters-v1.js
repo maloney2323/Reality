@@ -513,7 +513,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     Array.isArray(h.unresolved_proof_gates)&&
     !h.unresolved_proof_gates.includes('OWNER_GOAL_ACCEPTANCE_EVENT_MISSING')&&
     !h.unresolved_proof_gates.includes('EXACT_ACCEPTANCE_APPROVAL_MISSING')):
-   targetCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'?
+   targetCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'||targetCapability==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'?
     unfinished.filter(h=>h.next_qualified_action===targetCapability&&h.continuity_identity_verified===true):unfinished;
   const exact=diagnostic??(candidates.length===1?candidates[0]:null);
   let exactRecovery=null;
@@ -569,6 +569,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   const current={original_work_id:admission?null:exact?.original_work_id??null,source_ref:admission?.source_ref??exact?.source_ref??null,
    ...(freshRecovery?{fresh_recovery_direction:freshRecovery}:{}),
    ...(exactRecovery??{}),
+   ...(targetCapability==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'?{prepared_frozen_ci_admission:exact?.prepared_frozen_ci_admission??null}:{}),
    ...(admission?{source_plan_id:admission.source_plan_id,source_head_sha:admission.source_head_sha,
     source_proof_sha256:admission.source_proof_sha256,source_manifest_sha256:admission.source_manifest_sha256,
     source_plan_digest_sha256:admission.source_plan_digest_sha256}:{}),

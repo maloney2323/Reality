@@ -3,6 +3,7 @@
 // Checks exact current process, CI head, Vercel deployment and actual
 // Supabase development branch ancestry. Does not invoke the worker.
 import {createHash} from 'node:crypto';
+import {EXACT_PREPARED_CI_ADMISSION_ACTION} from './reality-signed-maintenance-case-ci-live-verifier-v1.js';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
 import {validSourceAdmissionScope} from './reality-signed-worker-capability-delivery-v1.js';
 import {inspectFinalLoopSignedWorkerOperatingLane}
@@ -173,6 +174,79 @@ export async function readExactPinnedBuilderReviewScope({db,dbProject,direction:
 
 const identityFailure=(operation,value,fields)=>providerFailure(
  releaseIdentityFailure('RELEASE_QUALIFICATION_IDENTITY_MISMATCH',operation,value,fields));
+
+// Independent, read-only provider proof. Do not create or resume a sandbox,
+// write or execute the artifact, or treat a builder-supplied digest as proof.
+export async function verifyPrivatePreparedCiRunner({db,dbProject,direction,env=process.env,
+ fetchImpl=fetch,call=shiftRpc,openSandbox=null}={}){
+ const h=direction?.prepared_frozen_ci_admission;
+ if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  db?.strictSecrets!==true||db.project!==dbProject||
+  env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF!==dbProject||
+  direction?.next_qualified_action!==EXACT_PREPARED_CI_ADMISSION_ACTION||
+  !h||!UUID.test(h.maintenance_id||'')||!HASH.test(h.preparation_receipt_sha256||'')||
+  !/^prj_[A-Za-z0-9]{10,64}$/.test(env.REALITY_EXACT_PREPARED_CI_SANDBOX_PROJECT_ID||'')||
+  env.REALITY_EXACT_PREPARED_CI_SANDBOX_PROJECT_ID===env.REALITY_VERIFIED_VERCEL_PROJECT_ID||
+  !/^team_[A-Za-z0-9]{8,64}$/.test(env.REALITY_VERIFIED_VERCEL_TEAM_ID||'')||
+  typeof env.REALITY_EXACT_PREPARED_CI_SANDBOX_READ_TOKEN!=='string'||
+  env.REALITY_EXACT_PREPARED_CI_SANDBOX_READ_TOKEN.length<20)return null;
+ try{
+  const e=await call(db,'reality_read_exact_prepared_maintenance_ci_evidence_v1',{
+   p_shift_id:direction.shift_id,p_maintenance_id:h.maintenance_id,
+   p_original_work_id:direction.original_work_id,p_preparation_receipt_sha256:h.preparation_receipt_sha256
+  },{fetchImpl});
+  const fields=['owner_id','shift_id','original_work_id','source_ref','continuity_root_id',
+   'continuity_head_sha256','continuity_revision'];
+  const caseFields=['maintenance_id','preparation_receipt_sha256','source_proof_sha256',
+   'source_head_sha','frozen_test_source_sha256','target_source_blob_sha','target_source_path'];
+  if(e?.status!=='EXACT_FROZEN_CI_PREPARATION_EVIDENCE_VERIFIED'||e.read_only!==true||
+   ['ci_provider_dispatch_authorized','external_publication_authorized','execution_authorized',
+    'installation_authorized','production_changed'].some(k=>e[k]!==false)||
+   fields.some(k=>e[k]==null||e[k]!==direction[k])||
+   caseFields.some(k=>e[k]==null||e[k]!==h[k])||
+   !HASH.test(e.independent_review_receipt_sha256||'')||!HASH.test(e.frozen_test_source_sha256||'')||
+   !SHA.test(e.source_head_sha||'')||!SHA.test(e.target_source_blob_sha||'')||
+   !/^src\/[A-Za-z0-9_./-]+[.]js$/.test(e.target_source_path||'')||e.target_source_path.includes('..'))
+   return null;
+  const name='reality-prepared-ci-'+e.preparation_receipt_sha256.slice(7,47);
+  const options={name,resume:false,projectId:env.REALITY_EXACT_PREPARED_CI_SANDBOX_PROJECT_ID,
+   teamId:env.REALITY_VERIFIED_VERCEL_TEAM_ID,token:env.REALITY_EXACT_PREPARED_CI_SANDBOX_READ_TOKEN,
+   signal:AbortSignal.timeout(6500)};
+  const get=openSandbox??(async args=>(await import('@vercel/sandbox')).Sandbox.get(args));
+  const state=sandbox=>{
+   if(sandbox?.name!==name||sandbox.status!=='running'||sandbox.persistent!==false||
+    sandbox.networkPolicy!=='deny-all'||!Array.isArray(sandbox.mounts)||sandbox.mounts.length!==0)return null;
+   const session=sandbox.currentSession();
+   return session?.networkPolicy==='deny-all'&&/^sbx_[A-Za-z0-9_-]{8,110}$/.test(session.sessionId||'')?
+    session.sessionId:null;
+  };
+  const sandbox=await get(options);
+  const session=state(sandbox);
+  if(!session)return null;
+  const read=path=>sandbox.readFileToBuffer({path:'/vercel/sandbox/'+path,signal:AbortSignal.timeout(3500)});
+  const [head,test,source]=await Promise.all([read('.git/HEAD'),
+   read('test/reality-prepared-maintenance-frozen.test.mjs'),read(e.target_source_path)]);
+  if(!Buffer.isBuffer(head)||head.toString('utf8')!==e.source_head_sha+'\n'||
+   !Buffer.isBuffer(test)||test.length<100||test.length>64000||
+   !Buffer.isBuffer(source)||source.length<1||source.length>2000000||
+   'sha256:'+createHash('sha256').update(test).digest('hex')!==e.frozen_test_source_sha256||
+   createHash('sha1').update('blob '+source.length+'\0').update(source).digest('hex')!==e.target_source_blob_sha)
+   return null;
+  // Re-read fresh provider state to exclude a resumed or reconfigured VM.
+  if(state(await get({...options,signal:AbortSignal.timeout(5000)}))!==session)return null;
+  const artifact=digest(['exact-prepared-ci-input-v1',e.source_head_sha,e.target_source_path,
+   e.target_source_blob_sha,e.frozen_test_source_sha256]);
+  return Object.freeze(Object.fromEntries([...fields,...caseFields,'independent_review_receipt_sha256'].map(k=>[k,e[k]]).concat([
+   ['approved_runnable_commit_sha',e.source_head_sha],['approved_runnable_artifact_sha256',artifact],
+   ['prepared_ci_sandbox_name',name],['prepared_ci_sandbox_session_id',session],
+   ['prepared_ci_runner_proof_sha256',digest(['private-provider-runner-v1',options.projectId,name,session,
+    e.preparation_receipt_sha256,artifact])],
+   ['isolated_frozen_ci_only',true],['external_publication_authorized',false],
+   ['installation_authorized',false],['replay_authorized',false]
+  ])));
+ }catch{return null;}
+}
+
 export async function qualifyCurrentIsolatedSignedWorkerRelease({
  env=process.env,dbProject,db=null,fetchImpl=fetch,direction=null
 }={}){
@@ -188,6 +262,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const admission=cap==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
  const diagnostic=direction?.diagnostic_only===true;
  const exactRecovery=cap===RECOVERY;
+ const preparedCI=cap===EXACT_PREPARED_CI_ADMISSION_ACTION;
  const currentSourceCheck=direction?.current_source_verification_only_v1===true;
  if(currentSourceCheck&&(!canonical||!diagnostic||cap!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
    !HASH.test(direction.historical_review_receipt_sha256||'')||!HASH.test(direction.target_source_proof_sha256||'')||
@@ -198,6 +273,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   direction?.pinned_builder_investigation_receipt_sha256!=null;
  if(pinnedReviewRequested&&(!canonical||!diagnostic||cap!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'))
   return safe('EXACT_PINNED_REVIEW_RELEASE_AUTHORITY_LANE_MISMATCH');
+ if(preparedCI&&(!canonical||diagnostic||direction?.next_qualified_action!==cap))
+  return safe('EXACT_PREPARED_CI_RELEASE_SCOPE_UNVERIFIED');
  if(exactRecovery&&(!canonical||diagnostic))return safe('EXACT_RECOVERY_RELEASE_AUTHORITY_LANE_MISMATCH');
  const repo=env.REALITY_VERIFIED_GITHUB_REPOSITORY;
  const ciReadMode=env.REALITY_RELEASE_GITHUB_CI_READ_MODE??'AUTHENTICATED';
@@ -255,7 +332,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
   env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true'||
   env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true'||
-  !['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','REQUALIFY_EXISTING_CONTINUITY_SOURCE','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',RECOVERY].includes(cap)||
+  !['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','REQUALIFY_EXISTING_CONTINUITY_SOURCE','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',RECOVERY,EXACT_PREPARED_CI_ADMISSION_ACTION].includes(cap)||
   (reviewTransport&&(direction?.next_qualified_action!==cap||db?.project!==dbProject||db.strictSecrets!==true||
    env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ROLE!=='CANONICAL'))||
   (!discoverCI&&(!Number.isSafeInteger(gatewayId)||gatewayId<1||gatewayId===ciId))||
@@ -277,8 +354,9 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   return safe('CANONICAL_RUNTIME_SAME_SHIFT_OR_GATEWAY_CONFIG_NOT_VERIFIED');
  // The existing broker has no exact-recovery proof contract. Do not
  // label a diagnostic CI artifact as an exact recovery release.
+ if(preparedCI&&brokerCI)return safe('EXACT_PREPARED_CI_RELEASE_PROOF_TRANSPORT_UNVERIFIED');
  if(exactRecovery&&brokerCI)return safe('EXACT_RECOVERY_RELEASE_INDEPENDENT_CI_TRANSPORT_UNVERIFIED');
- if(exactRecovery&&(!Number.isSafeInteger(admissionId)||admissionId<1||admissionId===ciId||admissionId===gatewayId))
+ if((exactRecovery||preparedCI)&&(!Number.isSafeInteger(admissionId)||admissionId<1||admissionId===ciId||admissionId===gatewayId))
   return safe('EXACT_RECOVERY_SHARED_CONTINUITY_CI_NOT_PINNED');
  let branches;
  try{
@@ -390,7 +468,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    return safe('INDEPENDENT_GATEWAY_CI_NOT_PASSED',identityFailure('GITHUB_GATEWAY_CI_READ',gateway,[...(gateway?.head_sha!==sha?['release_sha']:[]),...(gateway?.head_branch!==branch?['release_ref']:[]),...(gateway?.id!==gatewayId||gateway?.name!=='Reality — Isolated governed OpenAI gateway proof'||gateway?.path!==gatewayPath?['ci_identity']:[]),...(gateway?.status!=='completed'||gateway?.conclusion!=='success'||!['push','pull_request'].includes(gateway?.event)?['ci_result']:[])]));
  }
  let admissionCI=null;
- if(canonical&&(admission||exactRecovery)){
+ if(canonical&&(admission||exactRecovery||preparedCI)){
   try{admissionCI=brokerCI?brokerRead.admission:await getJson(fetchImpl,githubBase+'/actions/runs/'+admissionId,githubToken,'GITHUB_ADMISSION_CI_READ')}
   catch(error){return safe('INDEPENDENT_ADMISSION_CI_READ_UNAVAILABLE',providerFailure(error));}
   if((publicCI&&!publicRunMatches(admissionCI,repo,publicIdentity))||
@@ -465,7 +543,10 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   return safe('EXACT_RECOVERY_RELEASE_LIVE_RUNTIME_CONTRACT_NOT_VERIFIED');
  const pinnedReviewScope=pinnedReviewRequested?await readExactPinnedBuilderReviewScope({db,dbProject,direction,fetchImpl}):null;
  if(pinnedReviewRequested&&!pinnedReviewScope)return safe('EXACT_PINNED_REVIEW_RELEASE_EVIDENCE_UNVERIFIED');
+ const preparedRunner=preparedCI?await verifyPrivatePreparedCiRunner({db,dbProject,direction,env,fetchImpl}):null;
+ if(preparedCI&&!preparedRunner)return safe('EXACT_PREPARED_CI_PRIVATE_RUNNER_ARTIFACT_NOT_VERIFIED');
  const providerProof=digest([repo,sha,branch,ci.id,ci.path,ci.status,ci.conclusion,d.id,d.project?.id??d.projectId,verifiedVercelDeploymentReadiness(d),d.target??null,
+  ...(preparedRunner?[preparedRunner.prepared_ci_runner_proof_sha256]:[]),
   ...(transport?[transport.isolated_deployment_id,transport.independent_transport_proof_sha256]:[]),
   ...(canonical?[gateway.id,gateway.path,gateway.status,gateway.conclusion]:[]),
   ...(admissionCI?[admissionCI.id,admissionCI.path,admissionCI.status,admissionCI.conclusion]:[]),
@@ -509,7 +590,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false,
   ...(recoveryScope?{...recoveryScope,exact_runtime_database_contract_verified:true,
    independent_recovery_shared_continuity_ci_verified:true,recovery_shared_continuity_ci_run_id:admissionId}:{}),
-  ...(transport||{}),...(admissionIsolationRepair||{})}):null;
+  ...(preparedRunner??{}),...(transport||{}),...(admissionIsolationRepair||{})}):null;
  const candidate=Object.freeze({
   sha,branch,shift_id:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
   capability_key:cap,scheduled_alias:env.REALITY_SIGNED_WORKER_STABLE_ALIAS,

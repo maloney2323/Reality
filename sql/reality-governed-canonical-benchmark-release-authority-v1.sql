@@ -93,9 +93,13 @@ BEGIN
    OR coalesce(p_scope->>'isolated_transport_host','') !~ '^[-a-z0-9]+[.]vercel[.]app$'
    OR coalesce(p_scope->>'independent_transport_proof_sha256','') !~ '^sha256:[a-f0-9]{64}$'))
  THEN RETURN false; END IF;
- IF p_scope->>'capability_key'='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
-  AND NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(p_owner_id,p_shift_id,p_scope)
- THEN RETURN false; END IF;
+ -- Keep older and unrelated approval lanes independent of this migration.
+ IF p_scope->>'capability_key'='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' THEN
+  IF pg_catalog.to_regprocedure('reality_internal.exact_prepared_ci_approval_scope_current_v1(uuid,uuid,jsonb)') IS NULL
+  THEN RETURN false; END IF;
+  IF NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(p_owner_id,p_shift_id,p_scope)
+  THEN RETURN false; END IF;
+ END IF;
  IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 sh
   JOIN reality_internal.governed_employee_completion_warrants_v1 w
    ON w.shift_id=sh.shift_id AND w.owner_id=sh.owner_id AND w.plan_fingerprint=sh.plan_fingerprint
@@ -264,10 +268,14 @@ BEGIN
    'status','SIGNED_RELEASE_EXACT_OWNER_PACKET_NOT_APPROVABLE',
    'owner_approval_granted',false);
  END IF;
- IF rec.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
-  AND NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(rec.owner_id,rec.shift_id,rec.runtime_scope)
- THEN RETURN pg_catalog.jsonb_build_object('status','SIGNED_RELEASE_EXACT_OWNER_PACKET_NOT_APPROVABLE',
-  'owner_approval_granted',false); END IF;
+ IF rec.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' THEN
+  IF pg_catalog.to_regprocedure('reality_internal.exact_prepared_ci_approval_scope_current_v1(uuid,uuid,jsonb)') IS NULL
+  THEN RETURN pg_catalog.jsonb_build_object('status','SIGNED_RELEASE_EXACT_OWNER_PACKET_NOT_APPROVABLE',
+   'owner_approval_granted',false); END IF;
+  IF NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(rec.owner_id,rec.shift_id,rec.runtime_scope)
+  THEN RETURN pg_catalog.jsonb_build_object('status','SIGNED_RELEASE_EXACT_OWNER_PACKET_NOT_APPROVABLE',
+   'owner_approval_granted',false); END IF;
+ END IF;
  receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
   pg_catalog.concat_ws('|','APPROVED',p_request_id::text,
    rec.proposal_fingerprint,rec.owner_id::text,now_at::text),'UTF8')),'hex');
