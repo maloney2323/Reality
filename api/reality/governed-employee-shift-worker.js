@@ -584,7 +584,7 @@ export default async function handler(req,res){
    const outcome=await Universe.runClaimedSignedChatGoal({db,claim:canonicalWakeClaim,delivery:governedWakeScope,
     release:witness.signedWorkerDurableReleaseWake,runId:actualWorkerRunId,leaseId:governedWakeClaimId});
    if((outcome.durable_chat_goal_receipt_reobserved!==true&&outcome.durable_preapproval_receipt_reobserved!==true&&
-     outcome.durable_quarantine_receipt_reobserved!==true)||
+     outcome.durable_quarantine_receipt_reobserved!==true&&outcome.durable_maintenance_target_review_reobserved!==true)||
     outcome.wake_event_id!==governedWakeScope.event_id||
     outcome.original_job_completed!==false||outcome.installation_authorized!==false||outcome.production_changed!==false)
     throw Error('EXACT_SIGNED_CHAT_FULL_GOAL_RETURN_UNVERIFIED_NO_REPLAY');

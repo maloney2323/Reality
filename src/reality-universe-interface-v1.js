@@ -1406,6 +1406,30 @@ async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId
    expectedSignedWake:{...delivery,lease_id:leaseId},fetchImpl});
  }
  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW'){
+  const target=claim.exact_maintenance_target_review_scope;
+  if(target!=null){
+   if(target.event_id!==delivery.event_id||target.worker_run_id!==runId||target.lease_id!==leaseId||
+    target.release_sha!==delivery.release_sha||target.exact_target_review_artifact?.owner_id!==delivery.owner_id||
+    target.exact_target_review_artifact?.shift_id!==delivery.shift_id)return denied();
+   try{
+    const {independentlyReviewSignedMaintenanceInstallTarget}=await import('./reality-signed-maintenance-verified-artifact-handoff-v1.js');
+    const reviewed=await independentlyReviewSignedMaintenanceInstallTarget({db,env,shiftId:delivery.shift_id,
+     workerRunId:runId,expectedArtifact:target.exact_target_review_artifact,fetchImpl});
+    if(reviewed?.install_target_verified!==true||reviewed.installation_authorized!==false||reviewed.owner_approval_ready!==false||
+     reviewed.original_job_completed!==false||reviewed.production_changed!==false||
+     !/^sha256:[a-f0-9]{64}$/.test(reviewed.target_review_receipt_sha256||''))return denied();
+    const ack=await call(db,'reality_ack_exact_maintenance_target_review_wake_v1',{
+     p_event:delivery.event_id,p_run:runId,p_lease:leaseId,p_sha:delivery.release_sha,
+     p_review_receipt:reviewed.target_review_receipt_sha256},{fetchImpl,timeoutMs:5000});
+    if(ack?.status!=='EXACT_MAINTENANCE_TARGET_REVIEW_RECEIPT_REOBSERVED'||
+     ack.wake_event_id!==delivery.event_id||ack.worker_run_id!==runId||
+     ack.target_review_receipt_sha256!==reviewed.target_review_receipt_sha256||
+     ack.durable_maintenance_target_review_reobserved!==true||
+     [ack.execution_authorized,ack.owner_approval_ready,ack.installation_authorized,ack.original_job_completed,ack.production_changed].some(x=>x!==false))
+     return denied();
+    return freeze({...ack,original_work_id:target.original_work_id,install_target_verified:true});
+   }catch{return denied();}
+  }
   const {stageGeneralizedVerifiedOriginalInstallReview}=await import('./reality-generalized-original-install-review-v1.js');
   return stageGeneralizedVerifiedOriginalInstallReview({db,env,workerRunId:runId,
    expectedSignedWake:{...delivery,lease_id:leaseId},callRpc:call,fetchImpl});

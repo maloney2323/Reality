@@ -38,6 +38,9 @@ on:
       - 'supabase/migrations/20261210172500_pinned_builder_triage_review_evidence_v1.sql'
       - 'sql/reality-pinned-builder-triage-review-evidence-v1.sql'
       - 'test/reality-pinned-builder-triage-review-evidence-v1.sql'
+      - 'sql/reality-exact-maintenance-install-target-review-wake-v1.sql'
+      - 'sql/reality-exact-maintenance-install-target-wake-connection-v1.sql'
+      - 'test/reality-exact-maintenance-install-target-review-wake-v1.sql'
       - 'test/reality-exact-original-maintenance-case-ci-scope-v1.sql'
       - 'test/reality-frozen-regressions/reality-final-loop-*.test.js'
       - 'reality-final-loop-recovery-case-specs/**'
@@ -147,6 +150,9 @@ on:
       - 'supabase/migrations/20261210172500_pinned_builder_triage_review_evidence_v1.sql'
       - 'sql/reality-pinned-builder-triage-review-evidence-v1.sql'
       - 'test/reality-pinned-builder-triage-review-evidence-v1.sql'
+      - 'sql/reality-exact-maintenance-install-target-review-wake-v1.sql'
+      - 'sql/reality-exact-maintenance-install-target-wake-connection-v1.sql'
+      - 'test/reality-exact-maintenance-install-target-review-wake-v1.sql'
       - 'test/reality-exact-original-maintenance-case-ci-scope-v1.sql'
       - 'test/reality-frozen-regressions/reality-final-loop-*.test.js'
       - 'reality-final-loop-recovery-case-specs/**'
@@ -512,8 +518,13 @@ jobs:
           PGDATABASE=reality_exact_prepared_maintenance_ci_evidence psql -X -v ON_ERROR_STOP=1 \
             -f /tmp/reality-consolidated-recovery-connection.sql \
             -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql \
-            -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql
+            -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql \
+            -f sql/reality-exact-maintenance-install-target-wake-connection-v1.sql \
+            -f sql/reality-exact-maintenance-install-target-wake-connection-v1.sql
           echo EXACT_SIGNED_RECOVERY_WAKE_CONNECTION_COMPOSED_WITH_CANONICAL_QUALIFIER
+          createdb reality_exact_maintenance_target_review_wake
+          PGDATABASE=reality_exact_maintenance_target_review_wake psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-exact-maintenance-install-target-review-wake-v1.sql
           mkdir -p /tmp/reality-saved-builder-triage-acceptance
           release_sha="$(git rev-parse HEAD)"
           test "$release_sha" = "$EXPECTED_TRIAGE_HEAD"
