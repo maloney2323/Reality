@@ -48,6 +48,8 @@ DO $$ BEGIN
  OR has_function_privilege('anon','public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)','EXECUTE')
  OR has_function_privilege('authenticated','public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text)','EXECUTE')
  OR has_function_privilege('anon','public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text)','EXECUTE')
+ OR has_function_privilege('authenticated','public.reality_read_exact_prepared_maintenance_ci_stage_input_v1(uuid,uuid,uuid,text,text)','EXECUTE')
+ OR has_function_privilege('anon','public.reality_read_exact_prepared_maintenance_ci_stage_input_v1(uuid,uuid,uuid,text,text)','EXECUTE')
  THEN RAISE EXCEPTION 'CI_PREPARATION_PUBLICLY_READABLE'; END IF;
 END $$;
 SET LOCAL ROLE service_role;
@@ -111,6 +113,11 @@ BEGIN
  IF public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,m,'work:'||repeat('0',32),receipt) IS NOT NULL
  OR public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,m,work,review) IS NOT NULL THEN
   RAISE EXCEPTION 'FOREIGN_ORIGINAL_OR_RECEIPT_ADMITTED'; END IF;
+ IF NOT coalesce(public.reality_read_exact_prepared_maintenance_ci_stage_input_v1(o,s,m,work,receipt)
+  @> jsonb_build_object('private_test_bytes',frozen,'private_staging_only',true,'execution_authorized',false),false)
+ OR public.reality_read_exact_prepared_maintenance_ci_stage_input_v1(gen_random_uuid(),s,m,work,receipt) IS NOT NULL
+ OR public.reality_read_exact_prepared_maintenance_ci_stage_input_v1(o,s,m,work,review) IS NOT NULL
+ THEN RAISE EXCEPTION 'PRIVATE_STAGE_INPUT_NOT_EXACT_OWNER_AND_RECEIPT_BOUND';END IF;
  -- Both originals share the same source and have valid preparation.
  -- The signed approval for the first cannot authorize the second.
  other_envelope:=envelope||jsonb_build_object('diagnostic_event_id',other_event,

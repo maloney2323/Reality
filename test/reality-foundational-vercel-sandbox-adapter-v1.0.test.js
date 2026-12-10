@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {createFoundationalBuildTicket,validateFoundationalCandidate,
  createSandboxEvidenceCandidate,independentlyVerifySandbox}
  from '../src/reality-foundational-build-loop-v1.0.js';
-import {createIsolatedVercelSandbox}
+import {createIsolatedVercelSandbox,stageExactPreparedCiArtifact}
  from '../src/reality-foundational-vercel-sandbox-adapter-v1.0.js';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const commit='a'.repeat(40);
@@ -278,4 +278,70 @@ test('isolated sandbox refuses changed original frozen test bytes before model s
  }),/FOUNDATION_SANDBOX_SOURCE_BACKED_FROZEN_BYTES_CHANGED/);
  assert.equal(h.calls.includes('write'),false);
  assert.equal(h.stopped,true);
+});
+
+test('exact frozen test stages only in the isolated VM and never executes or overwrites',async()=>{
+ const testBytes='private frozen test bytes only\n'.repeat(6);
+ const target=Buffer.from('export const mustStay = true;\n');
+ const owner='11111111-1111-4111-8111-111111111111',shift='22222222-2222-4222-8222-222222222222';
+ const hex=x=>'sha256:'+sha(x);
+ const db={project:'controlprojectonly01',strictSecrets:true};
+ const h={maintenance_id:'33333333-3333-4333-8333-333333333333',preparation_receipt_sha256:hex('saved'),
+  source_head_sha:commit,source_proof_sha256:hex('source'),frozen_test_source_sha256:hex(testBytes),
+  target_source_path:'src/fixture.js',
+  target_source_blob_sha:createHash('sha1').update('blob '+target.length+'\0').update(target).digest('hex')};
+ const scope={owner_id:owner,shift_id:shift,original_work_id:'work:'+'a'.repeat(32),
+  source_ref:'https://github.com/maloney2323/Reality/pull/7',
+  continuity_root_id:'44444444-4444-4444-8444-444444444444',continuity_head_sha256:hex('continuity'),continuity_revision:8};
+ const direction={...scope,read_only:true,authoritative_database:db.project,prepared_frozen_ci_admission:h,
+  next_qualified_action:'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'};
+ const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_EXACT_PREPARED_CI_STAGE_ENABLED:'true',REALITY_RELEASE_CONTROL_DB_PROJECT_REF:db.project,
+  REALITY_SIGNED_WORKER_RELEASE_OWNER_ID:owner,REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID:shift,
+  REALITY_EXACT_PREPARED_CI_SANDBOX_PROJECT_ID:'prj_IsolatedTestOnly',REALITY_VERIFIED_VERCEL_PROJECT_ID:'prj_ControllerOnly',
+  REALITY_VERIFIED_VERCEL_TEAM_ID:'team_TestRealm001',REALITY_EXACT_PREPARED_CI_SANDBOX_STAGE_TOKEN:'fixture-stage-token-only-long',
+  REALITY_EXACT_PREPARED_CI_SANDBOX_READ_TOKEN:'fixture-read-token-only-long'};
+ const dest='/vercel/sandbox/test/reality-prepared-maintenance-frozen.test.mjs';
+ async function run(kind){
+  let creates=0,writes=0;
+  const status=await stageExactPreparedCiArtifact({db,direction,env,
+   call:async(_db,rpc,args)=>{
+    assert.equal(rpc,'reality_read_exact_prepared_maintenance_ci_stage_input_v1');
+    assert.equal(args.p_preparation_receipt_sha256,h.preparation_receipt_sha256);
+    return {...scope,...h,status:'EXACT_PRIVATE_FROZEN_CI_STAGE_INPUT_VERIFIED',private_staging_only:true,
+     private_test_bytes:kind==='changed'?testBytes+'!':testBytes,read_only:true,
+     ci_provider_dispatch_authorized:false,external_publication_authorized:false,execution_authorized:false,
+     installation_authorized:false,production_changed:false};
+   },client:{
+    get:async({resume,name})=>{
+     assert.equal(resume,false);assert.equal(name,'reality-prepared-ci-'+h.preparation_receipt_sha256.slice(7,47));
+     if(kind==='exists')return {name};
+     throw Object.assign(Error('fixture'),{statusCode:kind==='ambiguous'?503:404});
+    },
+    create:async options=>{
+     creates++;assert.equal(options.source.revision,commit);assert.deepEqual(options.ports,[]);
+     assert.equal(options.networkPolicy,'deny-all');assert.equal(options.persistent,false);
+     return {name:options.name,status:'running',persistent:false,networkPolicy:'deny-all',mounts:[],
+      currentSession:()=>({sessionId:'sbx_fixture001',networkPolicy:'deny-all'}),
+      readFileToBuffer:async({path})=>path===dest?(kind==='occupied'?Buffer.from('do not replace'):null):
+       path.endsWith('.git/HEAD')?Buffer.from(commit+'\n'):target,
+      writeFiles:async files=>{
+       writes++;assert.deepEqual(files,[{path:dest,content:Buffer.from(testBytes),mode:0o400}]);
+      },
+      runCommand:()=>{throw Error('STAGING_MUST_NEVER_EXECUTE');}
+     };
+    }
+   }});
+  return {status,creates,writes};
+ }
+ const yes=await run('fresh');
+ assert.equal(yes.status.status,'EXACT_PREPARED_CI_PRIVATE_STAGE_WRITTEN_AWAITING_INDEPENDENT_VERIFICATION');
+ assert.equal(yes.status.approval_issued,false);
+ assert.equal(yes.status.test_executed,false);
+ assert.equal(yes.writes,1);
+ assert.doesNotMatch(JSON.stringify(yes.status),/private frozen test bytes only|fixture-stage-token/);
+ for(const k of ['exists','ambiguous','changed','occupied']){
+  const bad=await run(k);assert.equal(bad.writes,0,k);
+  assert.equal(bad.creates,k==='occupied'?1:0,k);
+ }
 });

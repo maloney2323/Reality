@@ -337,3 +337,32 @@ REVOKE ALL ON FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admiss
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text)
  TO service_role;
+
+-- Private staging is not an approval, run, or publication. The caller must
+-- have the existing server-only service credential and the current, closed
+-- preparation, with owner and all Continuity fields rechecked by the adapter.
+CREATE OR REPLACE FUNCTION public.reality_read_exact_prepared_maintenance_ci_stage_input_v1(
+ p_owner_id uuid,p_shift_id uuid,p_maintenance_id uuid,p_original_work_id text,p_preparation_receipt_sha256 text
+) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $stage$
+DECLARE proof jsonb; body text;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_STAGE_SERVICE_ONLY'; END IF;
+ proof:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(
+  p_shift_id,p_maintenance_id,p_original_work_id,p_preparation_receipt_sha256);
+ IF proof IS NULL OR proof->>'owner_id' IS DISTINCT FROM p_owner_id::text THEN RETURN NULL; END IF;
+ SELECT m.frozen_test_build#>>'{candidate,test_source}' INTO body
+ FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+ WHERE m.incident_id=p_maintenance_id AND m.owner_id=p_owner_id AND m.claimed_shift_id=p_shift_id
+  AND m.original_customer_work_id=p_original_work_id
+  AND m.frozen_test_build->>'receipt_sha256'=p_preparation_receipt_sha256;
+ IF body IS NULL OR pg_catalog.octet_length(body) NOT BETWEEN 100 AND 64000
+  OR proof->>'frozen_test_source_sha256' IS DISTINCT FROM
+   'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(body,'UTF8')),'hex')
+ THEN RETURN NULL; END IF;
+ RETURN proof||pg_catalog.jsonb_build_object('status','EXACT_PRIVATE_FROZEN_CI_STAGE_INPUT_VERIFIED',
+  'private_test_bytes',body,'private_staging_only',true);
+END $stage$;
+REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_stage_input_v1(uuid,uuid,uuid,text,text)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_stage_input_v1(uuid,uuid,uuid,text,text)
+ TO service_role;

@@ -268,7 +268,9 @@ export default async function handler(req,res){
   const db=shiftDatabase(env);
   if(ownerChannel&&!ownerReleaseScopeMatches(session,db,env))
    return result(res,403,'GOVERNED_RELEASE_CHAT_OWNER_SCOPE_DENIED');
-  if(ownerChannel&&['OWNER_PREPARE_EXACT_RELEASE','OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION'].includes(req.body.intent)){
+  if(ownerChannel&&['OWNER_PREPARE_EXACT_RELEASE','OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION'].includes(req.body.intent)&&
+   (req.body.intent==='OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION'||
+    env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY')){
    const explicit=req.body.intent==='OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION';
    let observed=null;
    try{
@@ -359,6 +361,16 @@ export default async function handler(req,res){
   const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
   const direction=canonical?await adapters.readDirection({ownerId:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,
     shiftId:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID}):null;
+  // Only the authenticated preparation route may stage private bytes. Approval,
+  // inspection, and switching never create or rewrite a sandbox.
+  if(canonical&&!transportAuth&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'&&
+     ['OWNER_PREPARE_EXACT_RELEASE','PREPARE_EXACT_RELEASE'].includes(req.body.intent)){
+   const {stageExactPreparedCiArtifact}=await import('../../src/reality-foundational-vercel-sandbox-adapter-v1.0.js');
+   const staged=await stageExactPreparedCiArtifact({db,direction,env,fetchImpl:fetch});
+   if(!['EXACT_PREPARED_CI_PRIVATE_STAGE_WRITTEN_AWAITING_INDEPENDENT_VERIFICATION',
+    'EXACT_PREPARED_CI_EXISTING_PRIVATE_STAGE_REQUIRES_INDEPENDENT_READ'].includes(staged.status))
+    return result(res,409,staged.status,{release_switch_attempted:false});
+  }
   const proof=await qualifyCurrentIsolatedSignedWorkerRelease({
    env,dbProject:db.project,db,fetchImpl:fetch,direction
   });
