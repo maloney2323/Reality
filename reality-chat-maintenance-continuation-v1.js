@@ -48,7 +48,8 @@
  const internalActionLabels={
   INVESTIGATE:'investigate',BUILD_PRIVATE_CANDIDATE:'build a private candidate',
   STAGE_PRIVATE_CANDIDATE:'stage it privately',VERIFY_INDEPENDENTLY:'verify independently',
-  REFINE_PRIVATE_CANDIDATE:'refine it',RETEST_IN_ISOLATION:'retest in isolation'
+  REFINE_PRIVATE_CANDIDATE:'refine it',
+  RUN_FROZEN_TEST_IN_ISOLATION:'run the exact frozen test in isolation',RETEST_IN_ISOLATION:'retest in isolation'
  };
  const internalConsentText=scope=>'Start Job allows Reality to '+scope.actions
   .map(x=>internalActionLabels[x]).join(', ')+
@@ -385,7 +386,7 @@
    warrantVerified:c.signed_warrant_scope_verified,
    fingerprint:valid?draft.expected_fingerprint:null,
    internalScope:valid&&SHA.test(draft.internal_start_scope?.scope_sha256||'')&&
-    Array.isArray(draft.internal_start_scope.actions)&&draft.internal_start_scope.actions.length===6&&
+    Array.isArray(draft.internal_start_scope.actions)&&draft.internal_start_scope.actions.length===Object.keys(internalActionLabels).length&&
     draft.internal_start_scope.actions.join(',')===Object.keys(internalActionLabels).join(',')&&
     draft.internal_start_scope.private_only===true&&draft.internal_start_scope.installation_authorized===false?
      draft.internal_start_scope:null,

@@ -764,7 +764,7 @@ test('Chat only reports independent repair acceptance with a verified post-insta
 
 test('the existing Chat start click carries the exact displayed private action digest, never installation consent',async()=>{
  const scope={scope_sha256:HASH('9'),private_only:true,installation_authorized:false,
-  actions:['INVESTIGATE','BUILD_PRIVATE_CANDIDATE','STAGE_PRIVATE_CANDIDATE','VERIFY_INDEPENDENTLY','REFINE_PRIVATE_CANDIDATE','RETEST_IN_ISOLATION']};
+  actions:['INVESTIGATE','BUILD_PRIVATE_CANDIDATE','STAGE_PRIVATE_CANDIDATE','VERIFY_INDEPENDENTLY','REFINE_PRIVATE_CANDIDATE','RUN_FROZEN_TEST_IN_ISOLATION','RETEST_IN_ISOLATION']};
  const v=setup({readback:{...data,requested_maintenance_draft:{...data.requested_maintenance_draft,internal_start_scope:scope}},
   posted:{...receipt,internal_scope_sha256:scope.scope_sha256}});
  await v.flush();

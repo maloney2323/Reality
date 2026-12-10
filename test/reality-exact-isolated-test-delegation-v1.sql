@@ -24,6 +24,7 @@ CREATE FUNCTION reality_internal.exact_prepared_ci_approval_scope_current_v1(uui
  RETURNS boolean LANGUAGE sql AS $$ SELECT $3->>'fixture_independent_proof'='present' $$;
 CREATE FUNCTION reality_internal.canonical_worker_release_scope_current_v1(uuid,uuid,text,jsonb)
  RETURNS boolean LANGUAGE sql AS $$ SELECT $4->>'fixture_independent_proof'='present' $$;
+\ir ../supabase/migrations/20261210231500_owner_internal_start_job_scope_v1.sql
 \ir ../sql/reality-governed-benchmark-activation-delegation-v1.sql
 GRANT USAGE ON SCHEMA reality_internal,auth TO service_role,authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA reality_internal TO service_role;
@@ -101,4 +102,50 @@ DO $$ DECLARE a record; BEGIN
  THEN RAISE EXCEPTION 'REVOKED_DELEGATION_STILL_CURRENT';END IF;
 END $$;
 RESET ROLE;
+-- Start Job scope takes the existing approval path without creating a
+-- separate test delegation. The other fixture above must stay unchanged.
+SET LOCAL ROLE service_role;
+DO $start_derive$
+DECLARE own uuid:='11111111-1111-4111-8111-111111111111'; sh uuid:='22222222-2222-4222-8222-222222222223';
+ m uuid:='33333333-3333-4333-8333-333333333333'; src text:='https://github.com/maloney2323/Reality/issues/102';
+ original_shift uuid:='44444444-4444-4444-8444-444444444444'; fp text:='sha256:'||repeat('a',64);
+ review text:='sha256:'||repeat('b',64); proposal text:='sha256:'||repeat('c',64);
+ request uuid:=gen_random_uuid(); invalid uuid:=gen_random_uuid(); digest text; scope jsonb; result jsonb;
+ actions constant text[]:=ARRAY['INVESTIGATE','BUILD_PRIVATE_CANDIDATE','STAGE_PRIVATE_CANDIDATE','VERIFY_INDEPENDENTLY',
+  'REFINE_PRIVATE_CANDIDATE','RUN_FROZEN_TEST_IN_ISOLATION','RETEST_IN_ISOLATION'];
+BEGIN
+ INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES( sh,own,fp,now(),NULL,now()-interval '1 minute',now()+interval '3 hours');
+ digest:='sha256:'||encode(sha256(convert_to(concat_ws('|','EXACT_INTERNAL_MAINTENANCE_START_V1',own,fp,
+  array_to_string(actions,','),m,original_shift,src,review),'UTF8')),'hex');
+ INSERT INTO reality_internal.governed_employee_completion_warrants_v1
+ (shift_id,owner_id,plan_fingerprint,state,mode,source_scope)
+ VALUES(sh,own,fp,'ACTIVE','UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',
+  jsonb_build_array(jsonb_build_object('maintenance_id',m,'source_ref',src,'origin_shift_id',original_shift,
+   'independent_review_receipt_sha256',review,'internal_start_scope_v1',jsonb_build_object(
+    'scope_sha256',digest,'actions',to_jsonb(actions),'private_only',true,'installation_authorized',false,'production_changed',false))));
+ scope:=jsonb_build_object('plan_fingerprint',fp,'source_ref',src,'maintenance_id',m,
+  'capability_key','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY','fixture_independent_proof','present',
+  'isolated_frozen_ci_only',true,'external_publication_authorized',false,'installation_authorized',false,
+  'production_changed',false,'replay_authorized',false);
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ (request_id,owner_id,shift_id,proposal_fingerprint,state,expires_at,capability_key,runtime_scope,scheduled_alias)
+ VALUES(request,own,sh,proposal,'PREPARED',now()+interval '10 minutes',scope->>'capability_key',scope,'fixture.vercel.app'),
+ (invalid,own,sh,proposal,'PREPARED',now()+interval '10 minutes',scope->>'capability_key',scope||'{"installation_authorized":true}','fixture.vercel.app');
+ IF reality_internal.read_start_job_internal_action_v1(own,sh,fp,m,src,'APPROVE_INSTALLATION') IS NOT NULL
+  OR reality_internal.read_start_job_internal_action_v1(own,sh,fp,m,'https://github.com/maloney2323/Reality/issues/999','RUN_FROZEN_TEST_IN_ISOLATION') IS NOT NULL
+  OR (public.reality_derive_exact_isolated_maintenance_test_approval_v1(invalid,proposal))->>'status' IS DISTINCT FROM 'ISOLATED_TEST_DELEGATION_OR_SCOPE_NOT_CURRENT'
+ THEN RAISE EXCEPTION 'START_JOB_AUTHORITY_SCOPE_ESCAPED';END IF;
+ result:=public.reality_derive_exact_isolated_maintenance_test_approval_v1(request,proposal);
+ IF NOT result @> '{"status":"EXACT_ISOLATED_TEST_DELEGATED_APPROVAL_RECORDED","ci_provider_dispatch_authorized":false,"installation_authorized":false}'::jsonb
+  OR (SELECT activation_authority->>'origin' FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=request) IS DISTINCT FROM 'OWNER_EXACT_START_JOB_SCOPE'
+  OR (public.reality_derive_exact_isolated_maintenance_test_approval_v1(request,proposal))->>'status' IS DISTINCT FROM 'ISOLATED_TEST_PACKET_NOT_CURRENT_NO_REPLAY'
+ THEN RAISE EXCEPTION 'START_JOB_APPROVAL_NOT_DERIVED_ONCE %',result;END IF;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 x SET source_scope=
+  jsonb_set(x.source_scope,'{0,internal_start_scope_v1,actions}',jsonb_build_array('RUN_FROZEN_TEST_IN_ISOLATION'))
+ WHERE x.shift_id=sh;
+ IF reality_internal.current_start_job_isolated_test_grant_v1(own,sh,scope) IS NOT NULL
+ THEN RAISE EXCEPTION 'TAMPERED_START_JOB_SCOPE_REMAINED_CURRENT';END IF;
+END $start_derive$;
+RESET ROLE;
+SELECT 'EXACT_FROZEN_TEST_ONE_USE_APPROVAL_DERIVED_FROM_EXPLICIT_START_JOB_CONSENT';
 ROLLBACK;

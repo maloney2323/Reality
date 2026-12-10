@@ -44,7 +44,7 @@ BEGIN
   OR (SELECT count(*) FROM reality_internal.governed_employee_completion_warrants_v1 w
    CROSS JOIN LATERAL jsonb_array_elements(w.source_scope) z
    WHERE z->'internal_start_scope_v1' @> jsonb_build_object('scope_sha256',digest,'private_only',true,'installation_authorized',false)
-    AND jsonb_array_length(z->'internal_start_scope_v1'->'actions')=6)<>2
+    AND jsonb_array_length(z->'internal_start_scope_v1'->'actions')=7)<>2
  THEN RAISE EXCEPTION 'EXACT_SCOPE_NOT_COMMITTED'; END IF;
  IF (SELECT source_scope FROM reality_internal.governed_employee_completion_warrants_v1
    WHERE shift_id='00000000-0000-4000-8000-000000000081'::uuid)

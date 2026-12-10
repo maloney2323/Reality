@@ -378,6 +378,33 @@ END $isolated_grant$;
 REVOKE ALL ON FUNCTION reality_internal.current_isolated_maintenance_test_delegation_v1(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.current_isolated_maintenance_test_delegation_v1(uuid,uuid,jsonb) TO service_role;
 
+-- Adapt explicit Start Job scope to the existing frozen-test approval ledger.
+-- A prepared packet still has to pass the independent exact-scope checks.
+CREATE OR REPLACE FUNCTION reality_internal.current_start_job_isolated_test_grant_v1(p_owner uuid,p_shift uuid,p_scope jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $start_grant$
+DECLARE proof jsonb; expires timestamptz;
+BEGIN
+ IF current_user<>'service_role' OR p_scope->>'capability_key' IS DISTINCT FROM 'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  OR coalesce(p_scope->>'maintenance_id','') !~ '^[a-f0-9-]{36}$'
+  OR NOT coalesce(p_scope @> '{"isolated_frozen_ci_only":true,"external_publication_authorized":false,
+   "installation_authorized":false,"production_changed":false,"replay_authorized":false}'::jsonb,false)
+  OR pg_catalog.to_regprocedure('reality_internal.read_start_job_internal_action_v1(uuid,uuid,text,uuid,text,text)') IS NULL
+  OR EXISTS(SELECT 1 FROM reality_internal.governed_employee_completion_warrants_v1 w
+    WHERE w.owner_id=p_owner AND w.shift_id=p_shift AND w.plan_fingerprint=p_scope->>'plan_fingerprint'
+     AND w.isolated_test_delegation_history->-1->>'state'='REVOKED')
+ THEN RETURN NULL;END IF;
+ proof:=reality_internal.read_start_job_internal_action_v1(p_owner,p_shift,p_scope->>'plan_fingerprint',
+  (p_scope->>'maintenance_id')::uuid,p_scope->>'source_ref','RUN_FROZEN_TEST_IN_ISOLATION');
+ IF proof IS NULL THEN RETURN NULL;END IF;
+ expires:=LEAST((proof->>'planned_end_at')::timestamptz,(proof->>'authorized_at')::timestamptz+interval '4 hours');
+ IF expires<=clock_timestamp() THEN RETURN NULL;END IF;
+ RETURN jsonb_build_object('origin','OWNER_EXACT_START_JOB_SCOPE','grant_id',p_shift,
+  'grant_receipt_sha256',proof->>'scope_sha256','expires_at',expires);
+EXCEPTION WHEN invalid_text_representation THEN RETURN NULL;
+END $start_grant$;
+REVOKE ALL ON FUNCTION reality_internal.current_start_job_isolated_test_grant_v1(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.current_start_job_isolated_test_grant_v1(uuid,uuid,jsonb) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.reality_derive_exact_isolated_maintenance_test_approval_v1(p_request_id uuid,p_proposal_fingerprint text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $isolated_derive$
 DECLARE a record; g jsonb; authority jsonb; receipt text; now_at timestamptz;
@@ -391,14 +418,19 @@ BEGIN
  PERFORM 1 FROM reality_internal.governed_employee_completion_warrants_v1
  WHERE owner_id=a.owner_id AND shift_id=a.shift_id AND plan_fingerprint=a.runtime_scope->>'plan_fingerprint' FOR UPDATE;
  g:=reality_internal.current_isolated_maintenance_test_delegation_v1(a.owner_id,a.shift_id,a.runtime_scope);
+ IF g IS NULL THEN
+  g:=reality_internal.current_start_job_isolated_test_grant_v1(a.owner_id,a.shift_id,a.runtime_scope);
+ END IF;
  IF g IS NULL OR NOT reality_internal.canonical_worker_release_scope_current_v1(a.owner_id,a.shift_id,a.scheduled_alias,a.runtime_scope)
  THEN RETURN jsonb_build_object('status','ISOLATED_TEST_DELEGATION_OR_SCOPE_NOT_CURRENT');END IF;
  IF (SELECT count(*) FROM reality_internal.governed_worker_release_approvals_v1
   WHERE owner_id=a.owner_id AND shift_id=a.shift_id AND capability_key=a.capability_key
-   AND activation_authority->>'grant_id'=g->>'grant_id')>=4
+   AND (activation_authority->>'grant_id'=g->>'grant_id' OR
+    (g->>'origin'='OWNER_EXACT_START_JOB_SCOPE' AND activation_authority->>'origin'='OWNER_STANDING_ISOLATED_TEST_DELEGATION'
+     AND approved_at>clock_timestamp()-interval '4 hours')))>=4
  THEN RETURN jsonb_build_object('status','ISOLATED_TEST_DELEGATION_BUDGET_EXHAUSTED');END IF;
  now_at:=clock_timestamp();
- authority:=jsonb_build_object('origin','OWNER_STANDING_ISOLATED_TEST_DELEGATION',
+ authority:=jsonb_build_object('origin',coalesce(g->>'origin','OWNER_STANDING_ISOLATED_TEST_DELEGATION'),
   'grant_id',g->>'grant_id','grant_receipt_sha256',g->>'grant_receipt_sha256');
  receipt:='sha256:'||encode(sha256(convert_to(concat_ws('|','APPROVED_ISOLATED_TEST',a.request_id::text,a.proposal_fingerprint,
   a.owner_id::text,now_at::text,authority::text),'UTF8')),'hex');

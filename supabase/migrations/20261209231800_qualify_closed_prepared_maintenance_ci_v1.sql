@@ -354,10 +354,15 @@ BEGIN
   expected_receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
    pg_catalog.concat_ws('|','APPROVED',a.request_id::text,fp,a.owner_id::text,a.approved_at::text),'UTF8')),'hex');
  ELSE
-  IF authority->>'origin' IS DISTINCT FROM 'OWNER_STANDING_ISOLATED_TEST_DELEGATION'
-   OR pg_catalog.to_regprocedure('reality_internal.current_isolated_maintenance_test_delegation_v1(uuid,uuid,jsonb)') IS NULL
-  THEN RETURN NULL; END IF;
-  current_grant:=reality_internal.current_isolated_maintenance_test_delegation_v1(a.owner_id,a.shift_id,a.runtime_scope);
+  IF authority->>'origin'='OWNER_EXACT_START_JOB_SCOPE' THEN
+   IF pg_catalog.to_regprocedure('reality_internal.current_start_job_isolated_test_grant_v1(uuid,uuid,jsonb)') IS NULL
+   THEN RETURN NULL;END IF;
+   current_grant:=reality_internal.current_start_job_isolated_test_grant_v1(a.owner_id,a.shift_id,a.runtime_scope);
+  ELSIF authority->>'origin'='OWNER_STANDING_ISOLATED_TEST_DELEGATION' THEN
+   IF pg_catalog.to_regprocedure('reality_internal.current_isolated_maintenance_test_delegation_v1(uuid,uuid,jsonb)') IS NULL
+   THEN RETURN NULL;END IF;
+   current_grant:=reality_internal.current_isolated_maintenance_test_delegation_v1(a.owner_id,a.shift_id,a.runtime_scope);
+  ELSE RETURN NULL;END IF;
   IF current_grant IS NULL OR authority->>'grant_id' IS DISTINCT FROM current_grant->>'grant_id'
    OR authority->>'grant_receipt_sha256' IS DISTINCT FROM current_grant->>'grant_receipt_sha256'
   THEN RETURN NULL;END IF;
@@ -587,7 +592,7 @@ BEGIN
  -- Serialize a delegated claim with revocation of its parent warrant.
  IF EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
   WHERE a.request_id=p_request_id
-   AND pg_catalog.to_jsonb(a)#>>'{activation_authority,origin}'='OWNER_STANDING_ISOLATED_TEST_DELEGATION')
+   AND pg_catalog.to_jsonb(a)#>>'{activation_authority,origin}' IN ('OWNER_STANDING_ISOLATED_TEST_DELEGATION','OWNER_EXACT_START_JOB_SCOPE'))
  THEN
   PERFORM 1 FROM reality_internal.governed_employee_completion_warrants_v1 w
   JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.request_id=p_request_id

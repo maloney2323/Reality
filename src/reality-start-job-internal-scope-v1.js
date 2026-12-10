@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 // not a dispatcher, a capability registration, or a grant to execute.
 export const INTERNAL_MAINTENANCE_START_SCOPE=Object.freeze([
  'INVESTIGATE','BUILD_PRIVATE_CANDIDATE','STAGE_PRIVATE_CANDIDATE',
- 'VERIFY_INDEPENDENTLY','REFINE_PRIVATE_CANDIDATE','RETEST_IN_ISOLATION'
+ 'VERIFY_INDEPENDENTLY','REFINE_PRIVATE_CANDIDATE','RUN_FROZEN_TEST_IN_ISOLATION','RETEST_IN_ISOLATION'
 ]);
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const hash=/^sha256:[a-f0-9]{64}$/;
