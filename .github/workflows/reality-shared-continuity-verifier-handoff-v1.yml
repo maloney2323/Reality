@@ -303,6 +303,7 @@ jobs:
           run_qualification_check node --test test/reality-final-loop-shared-owner-packet-v1.test.js
           run_qualification_check node --test test/reality-final-loop-whole-cycle-acceptance-v1.test.js
           run_qualification_check node --test test/reality-exact-maintenance-target-review-direction-v1.test.js
+          run_qualification_check node --test test/reality-exact-maintenance-target-review-broker-v1.test.js
           run_qualification_check node --test test/reality-universe-diagnostic-frozen-preparation-v1.test.js
           run_qualification_check node --test test/reality-final-loop-proof-carrying-recovery-v1.test.js
           run_qualification_check node --test test/reality-final-loop-pr307-recovery-harness-v1.test.js

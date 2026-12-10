@@ -1,3 +1,4 @@
+import {matchesExactMaintenanceTargetArtifact} from '../supabase/functions/_shared/reality-exact-maintenance-target-artifact-v1.mjs';
 import {MAINTENANCE_TARGET_REVIEW_RELEASE,exactMaintenanceTargetReviewerDirection}
  from './reality-exact-maintenance-target-review-direction-v1.js';
 // Independent read-only capability release qualification. A release is
@@ -361,7 +362,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  // The existing broker has no exact-recovery proof contract. Do not
  // label a diagnostic CI artifact as an exact recovery release.
  if(preparedCI&&brokerCI)return safe('EXACT_PREPARED_CI_RELEASE_PROOF_TRANSPORT_UNVERIFIED');
- if(targetReview&&brokerCI)return safe('EXACT_MAINTENANCE_TARGET_REVIEW_RELEASE_PROOF_TRANSPORT_UNVERIFIED');
+ if(targetReview&&!brokerCI)return safe('EXACT_MAINTENANCE_TARGET_REVIEW_REQUIRES_COMPLETE_BROKER_QUALIFICATION');
  if(exactRecovery&&brokerCI)return safe('EXACT_RECOVERY_RELEASE_INDEPENDENT_CI_TRANSPORT_UNVERIFIED');
  if((exactRecovery||preparedCI||targetReview)&&(!Number.isSafeInteger(admissionId)||admissionId<1||admissionId===ciId||admissionId===gatewayId))
   return safe('EXACT_RECOVERY_SHARED_CONTINUITY_CI_NOT_PINNED');
@@ -410,6 +411,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
     {qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
    ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:direction.diagnostic_incident_id,
     diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_run_id:discoverCI?null:diagnosticId}:{}),
+   ...(targetReview?{exact_target_review_artifact:reviewArtifact,target_review_run_id:admissionId}:{}),
    ...(direction.builder_failure_triage_v1===true?{
     builder_failure_triage_v1:true,builder_failure_incident_id:direction.builder_failure_incident_id,
     builder_failure_receipt_sha256:direction.builder_failure_receipt_sha256}:{}),
@@ -424,11 +426,18 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
     brokerRead.credential_values_exposed!==false||brokerRead.source_read_only!==true||
     brokerRead.installation_authorized!==false||brokerRead.original_job_completed!==false||
     brokerRead.production_changed!==false||!brokerRead.scope||
-    Object.keys(scope).some(k=>brokerRead.scope[k]!==scope[k])||
+    Object.keys(scope).some(k=>k==='exact_target_review_artifact'?
+     !matchesExactMaintenanceTargetArtifact(reviewArtifact,brokerRead.scope[k]):brokerRead.scope[k]!==scope[k])||
     brokerRead.lifecycle?.repository?.full_name!==repo||brokerRead.gateway?.repository?.full_name!==repo||
-    (admission&&brokerRead.admission?.repository?.full_name!==repo)||
+    ((admission||targetReview)&&brokerRead.admission?.repository?.full_name!==repo)||
     (diagnostic&&brokerRead.diagnostic?.repository?.full_name!==repo))
     return safe('EXISTING_GOVERNED_BROKER_EVIDENCE_UNVERIFIED');
+   if(targetReview){
+    const set=brokerRead.qualification_set;
+    if(set?.release_sha!==sha||set.release_ref!==branch||set.complete!==true||
+     !Number.isSafeInteger(set.workflow_count)||set.workflow_count<45||set.passed_count!==set.workflow_count)
+     return safe('EXACT_TARGET_REVIEW_RELEASE_QUALIFICATION_SET_NOT_PASSED');
+   }
    if(discoverCI){
     const set=brokerRead.qualification_set;
     const ids=[brokerRead.lifecycle?.id,brokerRead.gateway?.id,brokerRead.diagnostic?.id];
