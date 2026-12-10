@@ -29,7 +29,7 @@ BEGIN
   AND a.source_commit_sha=p_expected->>'source_commit_sha'
   AND a.proposed_source_sha256=p_expected->>'proposed_sha256'
   AND a.model_response_id=p_expected->>'model_response_id'
-  AND a.phase IN ('MODEL_PATCH_RECORDED','CANDIDATE_STAGED')
+  AND a.phase IN ('MODEL_PATCH_RECORDED','CANDIDATE_STAGED','CI_FAILED','CI_PASSED')
   AND a.model_response_id ~ '^resp_[A-Za-z0-9_-]{4,160}$'
   AND a.source_commit_sha ~ '^[a-f0-9]{40}$'
   AND a.source_blob_sha ~ '^[a-f0-9]{40}$'
@@ -45,6 +45,26 @@ BEGIN
    OR r.replacement_find IS NULL OR r.replacement_with IS NULL
    OR r.attempt_number<2 OR r.attempt_number>8
  THEN RAISE EXCEPTION 'RECOVERY_CI_EXACT_SOURCE_PATH_AND_EDIT_REQUIRED'; END IF;
+ -- A lost response after the terminal write must not trigger provider replay.
+ -- Return only the existing pinned receipt, never edit bytes or a candidate grant.
+ IF r.phase IN ('CI_FAILED','CI_PASSED') THEN
+  IF r.ci_conclusion IS DISTINCT FROM (CASE WHEN r.phase='CI_FAILED' THEN 'failure' ELSE 'success' END)
+   OR r.ci_verified_at IS NULL
+   OR r.ci_run_id IS NULL OR r.ci_run_id<=10000
+   OR r.ci_run_url IS DISTINCT FROM 'https://github.com/maloney2323/Reality/actions/runs/'||r.ci_run_id::text
+   OR coalesce(r.ci_commit_sha,'') !~ '^[a-f0-9]{40}$'
+   OR r.ci_commit_sha IS DISTINCT FROM r.candidate_staged_commit_sha
+  THEN RAISE EXCEPTION 'RECOVERY_CI_TERMINAL_RECEIPT_MISMATCH'; END IF;
+  RETURN jsonb_build_object(
+   'status','SAME_ORIGINAL_RECOVERY_CI_TERMINAL_RECEIPT_READ_ONLY',
+   'attempt_id',r.attempt_id,'attempt_number',r.attempt_number,
+   'original_work_id',r.original_work_id,'shift_id',r.shift_id,'owner_id',r.owner_id,
+   'source_commit_sha',r.source_commit_sha,'proposed_sha256',r.proposed_source_sha256,
+   'model_response_id',r.model_response_id,'candidate_commit_sha',r.ci_commit_sha,
+   'independent_run_id',r.ci_run_id,'independent_run_url',r.ci_run_url,
+   'ci_conclusion',r.ci_conclusion,'read_only',true,'independent_ci_verified',true,
+   'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+ END IF;
  RETURN jsonb_build_object(
   'status','SAME_ORIGINAL_RECOVERY_CANDIDATE_READY_FOR_CI',
   'attempt_id',r.attempt_id,'attempt_number',r.attempt_number,

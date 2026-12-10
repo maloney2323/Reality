@@ -570,7 +570,6 @@ Deno.serve(async req=>{
     'NO_UNTESTED_SAME_ORIGINAL_CORRECTIVE_REVISION',
     'NO_CURRENT_OWNER_WARRANTED_CORRECTIVE_CI'].includes(c.status)))
     return response(c.status);
-  validClaim(c,recovery);
   // Selection is not authority. Reject a stale selection before any provider
   // work, then keep the existing source and atomic staging/CI receipt fences.
   if(Object.hasOwn(body,'expected_scope')){
@@ -582,6 +581,23 @@ Deno.serve(async req=>{
       fields.some(k=>!Object.hasOwn(expected,k)||expected[k]!==c[k]))
     refuse('SELECTED_SCOPE_CHANGED_NO_PROVIDER_EFFECT');
   }
+  if(recovery&&c.status==='SAME_ORIGINAL_RECOVERY_CI_TERMINAL_RECEIPT_READ_ONLY'){
+   if(c.read_only!==true||c.independent_ci_verified!==true||
+      !SHA.test(c.candidate_commit_sha||'')||
+      !Number.isSafeInteger(c.independent_run_id)||c.independent_run_id<=10000||
+      c.independent_run_url!=='https://github.com/maloney2323/Reality/actions/runs/'+c.independent_run_id||
+      !['success','failure'].includes(c.ci_conclusion)||c.installation_authorized!==false||
+      c.original_job_completed!==false||c.production_changed!==false)
+    refuse('EXACT_STORED_RECOVERY_CI_RECEIPT_UNVERIFIED');
+   return response(c.ci_conclusion==='success'?
+    'CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED':
+    'CORRECTIVE_CI_REJECTED_ORIGINAL_REMAINS_OPEN',200,{
+     ...recoveryCiReadbackScope(c),original_work_id:c.original_work_id,
+     candidate_commit_sha:c.candidate_commit_sha,independent_run_url:c.independent_run_url,
+     independent_ci_verified:true,read_only:true
+   });
+  }
+  validClaim(c,recovery);
   const token=Deno.env.get('REALITY_GITHUB_BROKER_TOKEN')||'';
   if(token.length<25)
    return response('ISOLATED_GITHUB_CANDIDATE_WRITER_NOT_CONFIGURED',503);

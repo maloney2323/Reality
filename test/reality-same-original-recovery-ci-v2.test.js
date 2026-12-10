@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import {continueRileyCorrectiveModelIntoIndependentCI}
  from '../src/reality-riley-auto-corrective-ci-bridge-v1.js';
 const broker=readFileSync(new URL(
@@ -169,4 +170,44 @@ test('v2 pending receipts are bound to the source and no-candidate cannot contai
   independent_run_url:'https://github.com/maloney2323/Reality/actions/runs/123'});
  const rejected=await continueRileyCorrectiveModelIntoIndependentCI({db,env,fetchImpl:mixed.fetchImpl,version:2,expectedScope});
  assert.equal(rejected.status,'ISOLATED_CORRECTIVE_CI_INDEPENDENT_PROOF_INVALID');
+});
+
+test('the existing bridge and broker return a previously recorded FAIL or PASS without a GitHub effect',async()=>{
+ const calls=[];
+ let handler,row;
+ runInNewContext(broker,{
+  Deno:{serve:fn=>{handler=fn},env:{get:key=>{
+   assert.equal(key,'SUPABASE_SERVICE_ROLE_KEY','readback must not require the GitHub credential');
+   return db.secretKey;
+  }}},
+  Response,AbortSignal,console:{warn:()=>{}},
+  fetch:async(url,opts)=>{
+   assert.equal(url,db.url+'/rest/v1/rpc/reality_read_exact_same_original_recovery_ci_candidate_v2');
+   assert.deepEqual(JSON.parse(opts.body),{p_expected:expectedScope});
+   calls.push(url);
+   return Response.json(row);
+  }
+ });
+ const observe=()=>continueRileyCorrectiveModelIntoIndependentCI({db,env,version:2,expectedScope,
+  fetchImpl:(url,opts)=>handler(new Request(url,opts))});
+ const receipt={...base,...expectedScope,status:'SAME_ORIGINAL_RECOVERY_CI_TERMINAL_RECEIPT_READ_ONLY',
+  read_only:true,independent_ci_verified:true,candidate_commit_sha:'1'.repeat(40),
+  independent_run_id:12345,independent_run_url:'https://github.com/maloney2323/Reality/actions/runs/12345'};
+ for(const [conclusion,status] of [
+  ['failure','CORRECTIVE_CI_REJECTED_ORIGINAL_REMAINS_OPEN'],
+  ['success','CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED']
+ ]){
+  row={...receipt,ci_conclusion:conclusion};
+  const result=await observe();
+  assert.equal(result.status,status);
+  assert.equal(result.read_only,true);
+  assert.equal(result.independent_ci_verified,true);
+  assert.equal(result.installation_authorized,false);
+  assert.equal(result.original_job_completed,false);
+ }
+ row={...receipt,ci_conclusion:'success',independent_run_id:12346};
+ assert.equal((await observe()).status,'AUTO_CORRECTIVE_EXACT_STORED_RECOVERY_CI_RECEIPT_UNVERIFIED');
+ row={...receipt,ci_conclusion:'success',shift_id:expectedScope.owner_id};
+ assert.equal((await observe()).status,'AUTO_CORRECTIVE_SELECTED_SCOPE_CHANGED_NO_PROVIDER_EFFECT');
+ assert.equal(calls.length,4);
 });
