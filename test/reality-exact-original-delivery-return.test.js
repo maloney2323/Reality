@@ -11,7 +11,7 @@ const rpc=['read_general_original_postinstall_scope_v1','read_exact_general_orig
 const installer='reality-governed-general-original-installer-v1';
 const verifier='reality-governed-general-original-postinstall-verifier-v1';
 
-function fixture({lostWrite=true,proofPatch={},ownerMismatch=false,oldLease=false,absent=false}={}){
+function fixture({lostWrite=true,proofPatch={},ownerMismatch=false,oldLease=false,absent=false,uncertainInstall=false}={}){
  const identity={owner_id:id(1),shift_id:id(2),original_work_id:'work:'+'b'.repeat(32),source_ref:'git:isolated/repository'};
  const other='work:'+'c'.repeat(32);
  const continuity={continuity_root_id:id(3),continuity_head_sha256:digest('d'),continuity_revision:7};
@@ -39,7 +39,10 @@ function fixture({lostWrite=true,proofPatch={},ownerMismatch=false,oldLease=fals
     assert.equal(new URL(url).origin,db.url);
     assert.deepEqual(Object.fromEntries(Object.keys(wake).map(k=>[k,(body.wake??body)[k]])),wake);
     calls.push(name);
-    if(name===installer){assert.equal(stage,'INSTALL'); assert.equal(installed,false);installed=true;
+    if(name===installer){assert.equal(stage,'INSTALL'); assert.equal(installed,false);
+     if(uncertainInstall)return response({...identity,...markers,status:'GENERAL_INSTALL_FENCED_EFFECT_UNCERTAIN_NO_SECOND_WRITE',
+      source_installed:false,installation_authorized:false});
+     installed=true;
      return response({...identity,...markers,status:'GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT',source_installed:true,installed_commit_sha:commit});}
     assert.equal(stage,'SETTLE');
     if(name===rpc[0])return response({...identity,...markers,status:'GENERAL_POSTINSTALL_EXACT_ORIGINAL_PROVIDER_VERIFICATION_ELIGIBLE',...(ownerMismatch?{original_work_id:other}:{})});
@@ -102,4 +105,17 @@ test('ordinary acknowledged return still requires independent canonical proof',a
  assert.equal(result.status,'EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED');
  assert.equal(await Universe.verifySignedOriginalWorkerContinuityReturn({...input,result}),null);
  assert.deepEqual(f.calls,[installer,rpc[0],verifier,rpc[1],rpc[2],rpc[3]]);
+});
+
+test('an uncertain fenced install does not trigger settlement or retry the provider write',async()=>{
+ const f=fixture({uncertainInstall:true});
+ const input=f.input('INSTALL');
+ const result=await Universe.runClaimedOriginalDeliveryWake(input);
+ assert.equal(result.status,'GENERAL_INSTALL_FENCED_EFFECT_UNCERTAIN_NO_SECOND_WRITE');
+ assert.equal(result.source_installed,false);
+ assert.equal(result.original_job_completed,false);
+ assert.equal(result.installation_authorized,false);
+ assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(result),false);
+ assert.equal(await Universe.verifySignedOriginalWorkerContinuityReturn({...input,result}),null);
+ assert.deepEqual(f.calls,[installer]);
 });

@@ -139,15 +139,15 @@ test('one-use install and independent settlement remain separate workers and fen
  const recoverySQL=readFileSync(new URL(
   '../supabase/migrations/20261116_general_original_fenced_recovery_observation_v1.sql',
   import.meta.url),'utf8');
- assert.match(worker,/continueGeneralOwnerApprovedOriginalInstall/);
- assert.match(worker,/continueGeneralOriginalOwnerApprovedRecovery/);
- assert.match(worker,/generalized_original_recovery_publication:generalOriginalRecoveryPublication/);
- assert.match(worker,/GENERAL_ORIGINAL_INSTALL_FENCED_NO_PROVIDER_EFFECT/);
- assert.match(worker,/fencedOriginalInvestigationState/);
- assert.match(worker,/FENCED_ORIGINAL_RILEY_DIAGNOSIS_PERSISTED_TEST_REQUIRED/);
- assert.match(worker,/FENCED_RILEY_DIAGNOSIS_RECORDED_INDEPENDENT_REPAIR_TEST_REQUIRED/);
- assert.match(worker,/originalInstallNeedsRecovery\?/);
- assert.match(worker,/settleGeneralOwnerApprovedOriginal/);
+ // The signed worker now delegates this choice to Universe, rather than
+ // polling for any previously approved job. The imported behavioral tests
+ // exercise both separate provider routes and the exact receipt return.
+ assert.match(worker,/\['INSTALL_EXACT_OWNER_APPROVED_ORIGINAL','VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'\]\.includes\(deliveryCapability\)/);
+ assert.match(worker,/exactDeliveryLane\?await Universe\.runClaimedOriginalDeliveryWake\(exact\)/);
+ assert.match(worker,/exactDeliveryLane\?!Universe\.isVerifiedOriginalDeliveryWakeResult\(draft\)/);
+ assert.match(worker,/await Universe\.verifySignedOriginalWorkerContinuityReturn\(\{\.\.\.exact,result:draft\}\)/);
+ assert.match(worker,/EXACT_SETTLEMENT_CONTINUITY_RETURN_READBACK_PENDING_NO_REPLAY/);
+ assert.doesNotMatch(worker,/await (continueGeneralOwnerApprovedOriginalInstall|settleGeneralOwnerApprovedOriginal)\(/);
  assert.match(installer,/reality_claim_general_original_install_v1/);
  assert.match(installer,/REALITY_GOVERNED_INSTALL_DISPOSITION/);
  assert.match(installer,/REALITY_INSTALLER_READ_ONLY_PROVIDER_CAPABILITY/);
