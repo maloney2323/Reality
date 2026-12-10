@@ -726,12 +726,28 @@ async function readExactVerifiedMaintenanceArtifactReturn({db,trigger,caseCi,con
   if(matches.length!==1||!sha.test(a.candidate_commit_sha||'')||!sha.test(a.candidate_source_blob_sha||'')||
    !hash.test(a.review_receipt_sha256||'')||!hash.test(a.github_artifact_digest||'')||
    !Number.isSafeInteger(a.github_run_id)||a.github_run_id<1||!Number.isSafeInteger(a.github_artifact_id)||a.github_artifact_id<1||
-   [a.install_target_verified,a.owner_approval_ready,a.installation_authorized,a.repair_installed,a.original_job_completed].some(x=>x!==false))
+   [a.owner_approval_ready,a.installation_authorized,a.repair_installed,a.original_job_completed].some(x=>x!==false))
     return hold('EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');
-  return freeze({...hold('EXACT_MAINTENANCE_ARTIFACT_INDEPENDENT_RECEIPT_REOBSERVED'),
+  // Keep the independently reviewed target as evidence. Neither stage
+  // creates an approval or authorizes installation.
+  const targetFields=['target_review_receipt_sha256','target_review_worker_run_id',
+   'target_review_branch','target_review_head_sha','target_review_existing_blob_sha'];
+  const pending=a.install_target_verified===false&&targetFields.every(k=>a[k]==null);
+  const reviewed=a.install_target_verified===true&&hash.test(a.target_review_receipt_sha256||'')&&
+   UUID.test(a.target_review_worker_run_id||'')&&a.target_review_receipt_sha256!==a.review_receipt_sha256&&
+   a.target_review_branch==='reality/chat-direct-work-handoff-20261115'&&sha.test(a.target_review_head_sha||'')&&
+   sha.test(a.historical_source_blob_sha||'')&&a.target_review_existing_blob_sha===a.historical_source_blob_sha;
+  if(!pending&&!reviewed)return hold('EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');
+  return freeze({...hold(reviewed?'EXACT_MAINTENANCE_INSTALL_TARGET_RECEIPT_REOBSERVED':
+    'EXACT_MAINTENANCE_ARTIFACT_INDEPENDENT_RECEIPT_REOBSERVED'),
    original_work_id:trigger.original_work_id,source_ref:trigger.source_ref,maintenance_id:a.maintenance_id,
    case_ci_receipt_sha256:a.case_ci_receipt_sha256,artifact_review_receipt_sha256:a.review_receipt_sha256,
-   github_artifact_digest:a.github_artifact_digest,verified_artifact_evidence_only:true});
+   github_artifact_digest:a.github_artifact_digest,verified_artifact_evidence_only:true,
+   install_target_verified:reviewed,owner_approval_ready:false,
+   next_action:reviewed?'EXACT_OWNER_APPROVAL_AND_ORIGINAL_RESUME_CONTRACT_REQUIRED':
+    'INDEPENDENT_INSTALL_TARGET_AND_OWNER_APPROVAL_REVIEW_REQUIRED',
+   ...(reviewed?{target_review_receipt_sha256:a.target_review_receipt_sha256,
+    target_review_worker_run_id:a.target_review_worker_run_id,target_review_head_sha:a.target_review_head_sha}:{})});
  }catch{return hold('EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');}
 }
 

@@ -237,6 +237,29 @@ test('Universe re-observes only the independently saved artifact of the exact si
  assert.equal(result.original_work_id,original);assert.equal(result.installation_authorized,false);
  assert.equal(result.original_job_completed,false);
  assert.equal((await run([unrelated])).status,'EXACT_MAINTENANCE_ARTIFACT_RECEIPT_NOT_YET_RECORDED');
+ assert.equal(result.next_action,'INDEPENDENT_INSTALL_TARGET_AND_OWNER_APPROVAL_REVIEW_REQUIRED');
+ const reviewed={...item,install_target_verified:true,target_review_receipt_sha256:'sha256:'+'d'.repeat(64),
+  target_review_worker_run_id:'11111111-2222-4333-8444-555555555557',
+  target_review_branch:'reality/chat-direct-work-handoff-20261115',target_review_head_sha:'a'.repeat(40),
+  target_review_existing_blob_sha:'b'.repeat(40),historical_source_blob_sha:'b'.repeat(40)};
+ const returned=await Universe.readExactVerifiedMaintenanceArtifactReturn({...options,
+  db:{url:'https://benchmark.invalid',secretKey:'fixture-only'},fetchImpl:async(url,req)=>{
+   assert.equal(url,'https://benchmark.invalid/rest/v1/rpc/reality_read_owner_maintenance_verified_artifacts_v1');
+   assert.deepEqual(JSON.parse(req.body),{p_owner_id:owner});
+   return Response.json({status:'OWNER_VERIFIED_MAINTENANCE_ARTIFACTS_READ_ONLY',owner_id:owner,
+    installation_authorized:false,production_changed:false,items:[unrelated,reviewed],count:2});
+  }});
+ assert.equal(returned.status,'EXACT_MAINTENANCE_INSTALL_TARGET_RECEIPT_REOBSERVED');
+ assert.equal(returned.next_action,'EXACT_OWNER_APPROVAL_AND_ORIGINAL_RESUME_CONTRACT_REQUIRED');
+ assert.equal(returned.original_work_id,original);
+ assert.equal(returned.target_review_receipt_sha256,reviewed.target_review_receipt_sha256);
+ assert.equal(returned.installation_authorized,false);
+ assert.equal(returned.owner_approval_ready,false);
+ for(const o of [{...reviewed,target_review_head_sha:'wrong'}, {...reviewed,target_review_existing_blob_sha:'c'.repeat(40)},
+  {...reviewed,target_review_receipt_sha256:item.review_receipt_sha256},{...reviewed,install_target_verified:false}]){
+  assert.equal((await run([o])).status,'EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');
+ }
+
  for(const items of [[item,item],[{...item,owner_approval_ready:true}],[{...item,original_job_completed:true}]]){
   assert.equal((await run(items)).status,'EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');
  }

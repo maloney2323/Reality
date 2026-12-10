@@ -96,7 +96,7 @@ test('signed settlement cannot acknowledge completion until the same receipt is 
  const result={status:'EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED',owner_id:f.scope.owner_id,
   shift_id:f.scope.shift_id,source_ref:origSource,original_work_id:work,continuity_root_id:f.scope.continuity_root_id,
   original_job_completed:true,continuity_return_committed:true,final_receipt_id:receipt,final_receipt_sha256:hash,
-  universe_return_event_id:event,new_authority_granted:false,new_effect_executed:false,production_changed:false};
+  universe_return_event_id:event,new_authority_granted:false,new_effect_executed:false,execution_authorized:false,production_changed:false};
  const proof={status:'VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
   worker_event_id:f.scope.event_id,worker_run_id:f.scope.worker_run_id,owner_id:f.scope.owner_id,shift_id:f.scope.shift_id,
   original_work_id:work,source_ref:origSource,continuity_root_id:f.scope.continuity_root_id,continuity_head_sha256:head,
