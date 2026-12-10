@@ -6,6 +6,7 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {assessPreparedCiAssertionEvidence} from '../src/reality-signed-maintenance-case-ci-live-verifier-v1.js';
 
 const [mode,input,output,patchPath]=process.argv.slice(2);
 const sha=process.env.EXPECTED_FIXTURE_HEAD,run=process.env.GITHUB_RUN_ID;
@@ -60,6 +61,39 @@ function execute({claim,candidate,refinement=null}){
   console.log('EXACT_PREPARED_CI_FIXTURE_EXECUTED',result.status,testHash);
  }finally{rmSync(cwd,{recursive:true,force:true});}
 }
+function verifyReviewedFixtureAssertion(receipt,green){
+ const exact=receipt.claim??receipt.refinement;
+ // These independently reviewed values belong solely to the inert fixture.
+ // A live case cannot inherit this assertion or fabricate a review record.
+ const contract={schema:'reality-reviewed-frozen-assertion-v1',assertion_name:'exact prepared CI isolated fixture',
+  expected_failure_message:'EXACT_PREPARED_CI_INTENTIONAL_RED',expected_value:'refined'};
+ const scope={independently_reviewed_assertion_verified:true,
+  independent_review_receipt_sha256:digest('isolated CI fixture review only'),
+  preparation_receipt_sha256:receipt.claim?.preparation_receipt_sha256??receipt.refinement.source_red_receipt_sha256,
+  frozen_test_source_sha256:testHash,original_work_id:exact.original_work_id,shift_id:exact.shift_id};
+ scope.reviewed_assertion_sha256=digest(JSON.stringify([contract.schema,scope.original_work_id,scope.shift_id,
+  scope.preparation_receipt_sha256,scope.frozen_test_source_sha256,scope.independent_review_receipt_sha256,
+  contract.assertion_name,contract.expected_failure_message,contract.expected_value]));
+ const observation={...scope,status:'EXACT_PRIVATE_CI_COMMAND_EXIT_INDEPENDENTLY_OBSERVED',
+  independent_provider_command_exit_verified:true,provider_exit_code:receipt.exit_code,
+  runner_session_id:'sbx_fixture_only',provider_command_id:green?'cmd_fixture_green':'cmd_fixture_red'};
+ const args={scope,contract,observation,tap:receipt.tap,stderr:receipt.stderr};
+ const matched=assessPreparedCiAssertionEvidence(args);
+ assert.equal(matched.status,'EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_MATCHED',matched.reason);
+ assert.equal(matched.asserted_outcome,green?'REVIEWED_ASSERTION_PASSED':'REVIEWED_ASSERTION_REPRODUCED');
+ assert.equal(matched.next_action_authorized,false);
+ assert.equal(matched.installation_authorized,false);
+ assert.equal(assessPreparedCiAssertionEvidence({...args,scope:{...scope,independently_reviewed_assertion_verified:false}}).reason,
+  'INDEPENDENT_EXPECTED_ASSERTION_NOT_PROVEN');
+ assert.equal(assessPreparedCiAssertionEvidence({...args,observation:{...observation,
+  original_work_id:'work:'+'0'.repeat(32)}}).reason,'PINNED_PROVIDER_OBSERVATION_UNVERIFIED');
+ assert.notEqual(assessPreparedCiAssertionEvidence({...args,stderr:'runner error'}).status,matched.status);
+ if(!green){
+  const different=receipt.tap.replace('EXACT_PREPARED_CI_INTENTIONAL_RED','UNRELATED_ASSERTION_FAILURE');
+  assert.equal(assessPreparedCiAssertionEvidence({...args,tap:different}).reason,'FAILURE_IS_NOT_THE_REVIEWED_ASSERTION');
+ }
+ return matched;
+}
 function verify(receipt,green=false){
  assert.equal(receipt.schema,'reality-isolated-prepared-ci-result-fixture-v1');
  assert.equal(receipt.fixture_only,true);
@@ -73,12 +107,13 @@ function verify(receipt,green=false){
  assert.equal(receipt.exit_code,green?0:1);
  assert.equal(receipt.stderr,'');
  assert.match(receipt.tap,/^TAP version 13$/m);
+ const verdict=verifyReviewedFixtureAssertion(receipt,green);
  if(green){
   assert.match(receipt.tap,/^ok 1 - exact prepared CI isolated fixture$/m);
   assert.match(receipt.tap,/^# tests 1$/m);
   assert.match(receipt.tap,/^# fail 0$/m);
   assert.match(receipt.tap,/^# pass 1$/m);
-  return;
+  return verdict;
  }
  assert.match(receipt.tap,/^not ok 1 - exact prepared CI isolated fixture$/m);
  assert.match(receipt.tap,/EXACT_PREPARED_CI_INTENTIONAL_RED/);
@@ -86,6 +121,7 @@ function verify(receipt,green=false){
  assert.match(receipt.tap,/^# tests 1$/m);
  assert.match(receipt.tap,/^# fail 1$/m);
  assert.match(receipt.tap,/^# pass 0$/m);
+ return verdict;
 }
 if(mode==='execute'){
  execute({claim:JSON.parse(readFileSync(input,'utf8')),candidate:redSource});

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 // Actual signed shift worker -> existing Supabase GitHub credential broker.
 // The broker independently rechecks GitHub's pinned red/green Actions job,
 // frozen source, registered work scope and artifact before a DB test receipt
@@ -255,4 +256,88 @@ export async function readPreparedPrivateCiCommandOutcome({
    independent_provider_command_exit_verified:true,provider_exit_code:command.exitCode,
    continuity_return_verified:false,next_action_authorized:false});
  }catch{return hold('EXACT_PRIVATE_CI_COMMAND_UNVERIFIED_NO_REPLAY');}
+}
+
+
+// Compare *reporter output* to one predeclared, independently reviewed
+// assertion. This is evidence interpretation, not a model verdict, permission
+// grant, or proof that a repair should be installed. Missing review fails shut.
+export function assessPreparedCiAssertionEvidence({scope,contract,observation,tap,stderr}={}){
+ const hold=reason=>Object.freeze({status:'EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_UNVERIFIED',
+  reason,installation_authorized:false,execution_authorized:false,replay_authorized:false});
+ const sha=x=>'sha256:'+createHash('sha256').update(x,'utf8').digest('hex');
+ const assertion=contract?.assertion_name;
+ const message=contract?.expected_failure_message;
+ const expected=contract?.expected_value;
+ if(contract?.schema!=='reality-reviewed-frozen-assertion-v1'||
+  scope?.independently_reviewed_assertion_verified!==true||
+  !HASH.test(scope?.independent_review_receipt_sha256||'')||
+  !HASH.test(scope?.preparation_receipt_sha256||'')||!HASH.test(scope?.frozen_test_source_sha256||'')||
+  !HASH.test(scope?.reviewed_assertion_sha256||'')||
+  typeof assertion!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 _.:()-]{2,99}$/.test(assertion)||
+  typeof message!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 _.:()-]{7,119}$/.test(message)||
+  typeof expected!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 _.:()-]{0,79}$/.test(expected)||
+  sha(JSON.stringify([contract.schema,scope.original_work_id,scope.shift_id,scope.preparation_receipt_sha256,
+   scope.frozen_test_source_sha256,scope.independent_review_receipt_sha256,assertion,message,expected]))!==
+    scope.reviewed_assertion_sha256)
+  return hold('INDEPENDENT_EXPECTED_ASSERTION_NOT_PROVEN');
+ if(observation?.status!=='EXACT_PRIVATE_CI_COMMAND_EXIT_INDEPENDENTLY_OBSERVED'||
+  observation.independent_provider_command_exit_verified!==true||
+  observation.preparation_receipt_sha256!==scope.preparation_receipt_sha256||
+  observation.frozen_test_source_sha256!==scope.frozen_test_source_sha256||
+  observation.original_work_id!==scope.original_work_id||observation.shift_id!==scope.shift_id||
+  !ORIGINAL.test(scope.original_work_id||'')||!UUID.test(scope.shift_id||'')||
+  !/^sbx_[A-Za-z0-9_-]{8,110}$/.test(observation.runner_session_id||'')||
+  !/^cmd_[A-Za-z0-9_-]{8,110}$/.test(observation.provider_command_id||'')||
+  ![0,1].includes(observation.provider_exit_code))
+  return hold('PINNED_PROVIDER_OBSERVATION_UNVERIFIED');
+ if(typeof tap!=='string'||Buffer.byteLength(tap,'utf8')>32000||stderr!==''||
+  !tap.startsWith('TAP version 13\n')||/\r|\0/.test(tap))
+  return hold('RUNNER_OUTPUT_UNVERIFIED');
+ const lines=tap.split('\n');
+ // Indented or commented output never supplies result/counter lines.
+ const results=lines.filter(x=>/^(?:not )?ok\b/.test(x));
+ const counts=(key,value)=>lines.filter(x=>x.startsWith('# '+key+' ')).join('\n')==='# '+key+' '+value;
+ if(results.length!==1||lines.filter(x=>/^1\.\./.test(x)).join('\n')!=='1..1'||
+  !counts('tests',1)||!counts('cancelled',0)||!counts('skipped',0)||!counts('todo',0)||
+  lines.some(x=>/^Bail out!/i.test(x)))
+  return hold('TEST_PLAN_OR_EXECUTION_INCOMPLETE');
+ const red=observation.provider_exit_code===1;
+ if(results[0]!==(red?'not ok':'ok')+' 1 - '+assertion||
+  !counts('fail',red?1:0)||!counts('pass',red?0:1))
+  return hold('APPROVED_ASSERTION_RESULT_MISMATCH');
+ if(red){
+  const after=lines.slice(lines.indexOf(results[0])+1);
+  const end=after.indexOf('  ...');
+  // Node TAP emits this block for AssertionError. Do not search raw
+  // stdout for substrings a test or runner could have printed itself.
+  const exactField=(k,values)=>after.slice(1,end).filter(x=>x.startsWith('  '+k+': ')).length===1&&
+   after.slice(1,end).some(x=>values.includes(x));
+  if(after[0]!=='  ---'||end<4||
+   !exactField('failureType',["  failureType: 'testCodeFailure'","  failureType: testCodeFailure"])||
+   !exactField('code',["  code: 'ERR_ASSERTION'","  code: ERR_ASSERTION"])||
+   !exactField('operator',["  operator: 'strictEqual'","  operator: strictEqual"])||
+   !exactField('expected',["  expected: '"+expected+"'","  expected: "+expected])||
+   !(exactField('error',["  error: '"+message+"'","  error: "+message])||
+     (exactField('error',['  error: |-'])&&after[after.indexOf('  error: |-')+1]==='    '+message)))
+   return hold('FAILURE_IS_NOT_THE_REVIEWED_ASSERTION');
+ }else if(lines.includes('  ---')){
+  const after=lines.slice(lines.indexOf(results[0])+1);
+  const end=after.indexOf('  ...');
+  if(after[0]!=='  ---'||end<2||
+   !after.slice(1,end).every(x=>/^  duration_ms: [0-9]+(?:\.[0-9]+)?$/.test(x)||x==="  type: 'test'"))
+   return hold('UNEXPECTED_RUNNER_DIAGNOSTIC');
+ }
+ return Object.freeze({status:'EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_MATCHED',
+  asserted_outcome:red?'REVIEWED_ASSERTION_REPRODUCED':'REVIEWED_ASSERTION_PASSED',
+  original_work_id:scope.original_work_id,shift_id:scope.shift_id,
+  preparation_receipt_sha256:scope.preparation_receipt_sha256,
+  independent_review_receipt_sha256:scope.independent_review_receipt_sha256,
+  frozen_test_source_sha256:scope.frozen_test_source_sha256,
+  reviewed_assertion_sha256:scope.reviewed_assertion_sha256,
+  transcript_sha256:sha(tap),provider_command_id:observation.provider_command_id,
+  runner_session_id:observation.runner_session_id,
+  // A keyed result becomes actionable only after separate canonical settlement.
+  continuity_return_verified:false,next_action_authorized:false,
+  installation_authorized:false,execution_authorized:false,replay_authorized:false});
 }
