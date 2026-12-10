@@ -487,6 +487,8 @@ jobs:
             -v "fixture_source_base64=$(base64 -w 0 test/fixtures/reality-exact-prepared-ci-red-fixture.mjs)" \
             -v "fixture_claim_out=$RUNNER_TEMP/reality-isolated-prepared-ci-claim.json" \
             -f test/reality-exact-prepared-maintenance-ci-evidence-v1.sql
+          createdb reality_isolated_test_delegation
+          PGDATABASE=reality_isolated_test_delegation psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-isolated-test-delegation-v1.sql
           {
             printf 'CREATE SCHEMA reality_internal;\n'
             awk '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1\(\)/{active=1} active{print} active && /^END \$function\$;/{exit}' \

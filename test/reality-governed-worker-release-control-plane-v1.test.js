@@ -452,3 +452,21 @@ test('pinned diagnostic release preparation only accepts the exact authenticated
  assert.equal(matchesPinnedDiagnosticReviewPreparation({},scope),false);
  assert.equal(matchesPinnedDiagnosticReviewPreparation(transport,{}),false);
 });
+
+test('owner test delegation and revocation are distinct explicit same-origin Chat actions',()=>{
+ const intent='OWNER_DELEGATE_ISOLATED_MAINTENANCE_TESTS',revocation='OWNER_REVOKE_ISOLATED_MAINTENANCE_TESTS';
+ const headers={host:'reality.example',origin:'https://reality.example','content-type':'application/json','sec-fetch-site':'same-origin'};
+ const req=body=>({method:'POST',headers,query:{},body});
+ const body={intent,request_id:'11111111-1111-4111-8111-111111111111',proposal_fingerprint:'sha256:'+'e'.repeat(64)};
+ assert.equal(validOwnerReleaseIntent(req(body)),true);
+ assert.equal(validOwnerReleaseIntent(req({intent})),false);
+ assert.equal(validOwnerReleaseIntent(req({...body,max_test_admissions:999})),false);
+ assert.equal(validOwnerReleaseIntent({...req(body),headers:{...headers,origin:'https://foreign.example'}}),false);
+ assert.equal(validOwnerReleaseIntent(req({intent:revocation})),true);
+ assert.equal(validOwnerReleaseIntent(req({intent:revocation,owner_id:'other'})),false);
+ assert.equal(validBenchmarkReleaseTransport(req(body),{VERCEL_ENV:'preview'}),false);
+ const native=readFileSync(new URL('../sql/reality-governed-benchmark-activation-delegation-v1.sql',import.meta.url),'utf8');
+ assert.match(native,/max_test_admissions',4/);
+ assert.match(native,/LEAST\(w\.planned_end_at,now_at\+interval '4 hours'\)/);
+ assert.match(native,/EXACT_ISOLATED_MAINTENANCE_TESTS_ONLY/);
+});

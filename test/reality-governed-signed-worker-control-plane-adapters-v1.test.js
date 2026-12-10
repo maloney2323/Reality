@@ -683,3 +683,31 @@ test('exact frozen-test approval is read by request and cannot borrow a same-rel
   release_sha:sha,scheduled_alias:alias,capability_key:cap}),/EXACT_TEST_APPROVAL_REQUIRES_PREPARATION_REQUEST_ID/);
  assert.equal(seen,4);
 });
+
+test('isolated test approval can only derive from the exact prepared packet, never dispatch',async()=>{
+ const cap='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ const owner='11111111-1111-4111-8111-111111111111',shift='22222222-2222-4222-8222-222222222222';
+ const request='33333333-3333-4333-8333-333333333333';
+ const packet={capability_key:cap,status:'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',owner_approval_granted:false,
+  owner_id:owner,shift_id:shift,request_id:request,proposal_fingerprint:'sha256:'+'d'.repeat(64),runtime_scope:{isolated_frozen_ci_only:true}};
+ const config={...env,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:cap,
+  REALITY_SIGNED_WORKER_RELEASE_OWNER_ID:owner,REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID:shift};
+ let calls=0,reply={status:'ISOLATED_TEST_DELEGATION_OR_SCOPE_NOT_CURRENT'};
+ const fetchImpl=async(address,opt)=>{
+  calls++;assert.match(address,/reality_derive_exact_isolated_maintenance_test_approval_v1$/);
+  assert.deepEqual(JSON.parse(opt.body),{p_request_id:request,p_proposal_fingerprint:packet.proposal_fingerprint});
+  return Response.json(reply);
+ };
+ const adapter=create({env:config,db,fetchImpl});
+ await assert.rejects(adapter.deriveExactPreparedCiApproval({...packet,owner_id:shift}),/PACKET_UNVERIFIED/);
+ await assert.rejects(adapter.deriveExactPreparedCiApproval({...packet,capability_key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'}),/PACKET_UNVERIFIED/);
+ const readOnly=create({env:config,db,fetchImpl,inspectionOnly:true});
+ await assert.rejects(readOnly.deriveExactPreparedCiApproval(packet),/PACKET_UNVERIFIED/);
+ assert.equal(calls,0);
+ assert.equal((await adapter.deriveExactPreparedCiApproval(packet)).status,'ISOLATED_TEST_DELEGATION_OR_SCOPE_NOT_CURRENT');
+ reply={status:'EXACT_ISOLATED_TEST_DELEGATED_APPROVAL_RECORDED',owner_id:owner,shift_id:shift,request_id:request,
+  receipt_sha256:'sha256:'+'f'.repeat(64),ci_provider_dispatch_authorized:false,installation_authorized:false,production_changed:false};
+ assert.equal((await adapter.deriveExactPreparedCiApproval(packet)).ci_provider_dispatch_authorized,false);
+ reply={...reply,ci_provider_dispatch_authorized:true};
+ await assert.rejects(adapter.deriveExactPreparedCiApproval(packet),/RECEIPT_UNVERIFIED/);
+});

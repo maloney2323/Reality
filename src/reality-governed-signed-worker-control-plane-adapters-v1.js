@@ -57,11 +57,11 @@ const operations=new Set(['VERCEL_ALIAS_READ','VERCEL_DEPLOYMENT_READ','VERCEL_A
  'reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1',
  'reality_record_governed_provider_checkpoint_v1','reality_read_governed_provider_checkpoint_v1',
  'reality_claim_governed_signed_worker_release_v1','reality_read_governed_signed_worker_release_approval_v1',
- 'reality_read_exact_prepared_maintenance_ci_admission_v1',
+ 'reality_read_exact_prepared_maintenance_ci_admission_v1','reality_derive_exact_isolated_maintenance_test_approval_v1',
  'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
 const identityFields=new Set(['alias','project_id','deployment_id','repository','release_sha','release_ref',
  'ready_state','preview_target','schedule_contract','branch_ancestry','ci_identity','ci_result','peer_host']);
-const writeOps=new Set(['VERCEL_ALIAS_ASSIGN','reality_record_governed_provider_checkpoint_v1','reality_claim_governed_signed_worker_release_v1',
+const writeOps=new Set(['reality_derive_exact_isolated_maintenance_test_approval_v1','VERCEL_ALIAS_ASSIGN','reality_record_governed_provider_checkpoint_v1','reality_claim_governed_signed_worker_release_v1',
  'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
 // Vercel GET /v13/deployments documents readyState; state is the
 // legacy compatible shape. Never accept missing or contradictory evidence.
@@ -286,7 +286,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   if(![...readRpcs,'reality_record_governed_provider_checkpoint_v1','reality_read_governed_provider_checkpoint_v1',
     'reality_claim_governed_signed_worker_release_v1',
     'reality_read_governed_signed_worker_release_approval_v1',
-    'reality_prepare_governed_signed_worker_release_v1',
+    'reality_prepare_governed_signed_worker_release_v1','reality_derive_exact_isolated_maintenance_test_approval_v1',
     'reality_record_review_release_alias_observation_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1'].includes(name))
    throw Error('RELEASE_CONTROL_RPC_NOT_ALLOWLISTED');
   return requestJson(fetchImpl,db.url.replace(/\/$/,'')+'/rest/v1/rpc/'+name,{
@@ -691,6 +691,25 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    throw Error('EXACT_TEST_APPROVAL_READBACK_UNVERIFIED');
   return Object.freeze(result);
  }
+ async function deriveExactPreparedCiApproval(packet){
+  if(inspectionOnly||env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'||
+   packet?.capability_key!==env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY||
+   packet?.status!=='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'||packet.owner_approval_granted!==false||
+   packet.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||
+   packet.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
+   !UUID.test(packet.request_id||'')||!HASH.test(packet.proposal_fingerprint||'')||
+   packet.runtime_scope?.isolated_frozen_ci_only!==true)
+   throw Error('EXACT_ISOLATED_TEST_DELEGATION_PACKET_UNVERIFIED');
+  const receipt=await serviceRpc('reality_derive_exact_isolated_maintenance_test_approval_v1',{
+   p_request_id:packet.request_id,p_proposal_fingerprint:packet.proposal_fingerprint
+  });
+  if(receipt?.status==='EXACT_ISOLATED_TEST_DELEGATED_APPROVAL_RECORDED'&&
+   (receipt.request_id!==packet.request_id||receipt.owner_id!==packet.owner_id||receipt.shift_id!==packet.shift_id||
+    receipt.ci_provider_dispatch_authorized!==false||receipt.installation_authorized!==false||
+    receipt.production_changed!==false||!HASH.test(receipt.receipt_sha256||'')))
+   throw Error('EXACT_ISOLATED_TEST_DELEGATION_RECEIPT_UNVERIFIED');
+  return receipt;
+ }
  // Reuse the existing durable preparation RPC. This does not grant consent,
  // consume the one-use claim, change an alias, or start another shift.
  async function prepareExactRelease({qualification,schedule,currentAlias}={}){
@@ -944,7 +963,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
  return Object.freeze({
   status:'TRUSTED_SIGNED_WORKER_RELEASE_ADAPTERS_CONFIGURED',
   ready:true,read_only:inspectionOnly===true,
-  readSchedule,observeAlias,readDirection,readApprovedRelease,readExactPreparedCiApproval,prepareExactRelease,deriveBenchmarkActivation,reconcileDelegatedActivation,authenticateBenchmarkTransport,reconcileRejectedBenchmarkTransport,claimApprovedRelease,assignAlias,recordObservedReviewDelivery,persistProviderCheckpoint,
+  readSchedule,observeAlias,readDirection,readApprovedRelease,readExactPreparedCiApproval,deriveExactPreparedCiApproval,prepareExactRelease,deriveBenchmarkActivation,reconcileDelegatedActivation,authenticateBenchmarkTransport,reconcileRejectedBenchmarkTransport,claimApprovedRelease,assignAlias,recordObservedReviewDelivery,persistProviderCheckpoint,
   readLastProviderFailure:()=>lastFailure,
   owner_approval_granted:false,provider_assignment_attempted:false
  });

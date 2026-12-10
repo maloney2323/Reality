@@ -186,7 +186,7 @@ CREATE OR REPLACE FUNCTION public.reality_read_exact_prepared_maintenance_ci_adm
  p_shift_id uuid,p_maintenance_id uuid,p_original_work_id text,
  p_preparation_receipt_sha256 text,p_request_id uuid
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $admission$
-DECLARE evidence jsonb; a record; bound jsonb; fp text;
+DECLARE evidence jsonb; a record; bound jsonb; fp text; authority jsonb; current_grant jsonb; expected_receipt text;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_ADMISSION_SERVICE_ONLY'; END IF;
  IF p_request_id IS NULL THEN RETURN NULL; END IF;
@@ -234,10 +234,23 @@ BEGIN
   pg_catalog.concat_ws('|',a.owner_id::text,a.shift_id::text,a.scheduled_alias,a.release_sha,a.release_ref,
    a.capability_key,a.previous_release_sha,a.previous_release_ref,a.independent_ci_run_id::text,
    a.provider_release_proof_sha256,a.independent_isolation_proof_sha256,a.runtime_scope::text),'UTF8')),'hex');
- IF fp IS DISTINCT FROM a.proposal_fingerprint OR a.approval_receipt_sha256 IS DISTINCT FROM
-  'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
-   pg_catalog.concat_ws('|','APPROVED',a.request_id::text,fp,a.owner_id::text,a.approved_at::text),'UTF8')),'hex')
- THEN RETURN NULL; END IF;
+ IF fp IS DISTINCT FROM a.proposal_fingerprint THEN RETURN NULL; END IF;
+ authority:=pg_catalog.to_jsonb(a)->'activation_authority';
+ IF authority IS NULL OR authority='null'::jsonb THEN
+  expected_receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   pg_catalog.concat_ws('|','APPROVED',a.request_id::text,fp,a.owner_id::text,a.approved_at::text),'UTF8')),'hex');
+ ELSE
+  IF authority->>'origin' IS DISTINCT FROM 'OWNER_STANDING_ISOLATED_TEST_DELEGATION'
+   OR pg_catalog.to_regprocedure('reality_internal.current_isolated_maintenance_test_delegation_v1(uuid,uuid,jsonb)') IS NULL
+  THEN RETURN NULL; END IF;
+  current_grant:=reality_internal.current_isolated_maintenance_test_delegation_v1(a.owner_id,a.shift_id,a.runtime_scope);
+  IF current_grant IS NULL OR authority->>'grant_id' IS DISTINCT FROM current_grant->>'grant_id'
+   OR authority->>'grant_receipt_sha256' IS DISTINCT FROM current_grant->>'grant_receipt_sha256'
+  THEN RETURN NULL;END IF;
+  expected_receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws('|',
+   'APPROVED_ISOLATED_TEST',a.request_id::text,fp,a.owner_id::text,a.approved_at::text,authority::text),'UTF8')),'hex');
+ END IF;
+ IF a.approval_receipt_sha256 IS DISTINCT FROM expected_receipt THEN RETURN NULL; END IF;
  RETURN evidence||pg_catalog.jsonb_build_object(
   'status','EXACT_PREPARED_FROZEN_CI_INDEPENDENT_ADMISSION_VERIFIED',
   'independent_admission_verified',true,'approval_request_id',p_request_id,
@@ -287,6 +300,17 @@ BEGIN
   AND a.state='APPROVED_ONCE' AND a.claim_id IS NULL
  FOR UPDATE OF a;
  IF NOT FOUND THEN RETURN NULL; END IF;
+ -- Serialize a delegated claim with revocation of its parent warrant.
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+  WHERE a.request_id=p_request_id
+   AND pg_catalog.to_jsonb(a)#>>'{activation_authority,origin}'='OWNER_STANDING_ISOLATED_TEST_DELEGATION')
+ THEN
+  PERFORM 1 FROM reality_internal.governed_employee_completion_warrants_v1 w
+  JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.request_id=p_request_id
+   AND a.owner_id=w.owner_id AND a.shift_id=w.shift_id AND a.runtime_scope->>'plan_fingerprint'=w.plan_fingerprint
+  FOR UPDATE OF w;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+ END IF;
  admission:=public.reality_read_exact_prepared_maintenance_ci_admission_v1(
   p_shift_id,p_maintenance_id,p_original_work_id,p_preparation_receipt_sha256,p_request_id);
  IF admission IS NULL OR p_worker_run_id::text IS NOT DISTINCT FROM admission->>'preparation_worker_run_id'

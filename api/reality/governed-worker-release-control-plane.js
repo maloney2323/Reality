@@ -87,9 +87,9 @@ export function validOwnerReleaseIntent(req){
   (req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')||
   !b||Object.getPrototypeOf(b)!==Object.prototype)return false;
  const keys=Object.keys(b).sort().join(',');
- return (keys==='intent'&&b.intent==='OWNER_PREPARE_EXACT_RELEASE')||
+ return (keys==='intent'&&['OWNER_PREPARE_EXACT_RELEASE','OWNER_REVOKE_ISOLATED_MAINTENANCE_TESTS'].includes(b.intent))||
   (keys==='intent,recovery_receipt_sha256,request_id'&&b.intent==='OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION'&&UUID.test(b.request_id||'')&&HASH.test(b.recovery_receipt_sha256||''))||
-  (keys==='intent,proposal_fingerprint,request_id'&&['OWNER_APPROVE_EXACT_RELEASE','OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE','OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION'].includes(b.intent)&&
+  (keys==='intent,proposal_fingerprint,request_id'&&['OWNER_APPROVE_EXACT_RELEASE','OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE','OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION','OWNER_DELEGATE_ISOLATED_MAINTENANCE_TESTS'].includes(b.intent)&&
    UUID.test(b.request_id||'')&&HASH.test(b.proposal_fingerprint||''));
 }
 export function ownerReleaseScopeMatches(session,db,env){
@@ -111,6 +111,18 @@ async function delegateDiagnosticActivation(session,packet){
    p_proposal_fingerprint:packet.proposal_fingerprint,p_intent:'AUTHORIZE_DIAGNOSTIC_BENCHMARK_ACTIVATION_UNTIL_WARRANT_COMPLETE'})
  });
  if(!response.ok)throw Error('OWNER_BENCHMARK_DELEGATION_RESPONSE_UNVERIFIED');
+ return response.json();
+}
+async function updateIsolatedTestDelegation(session,shiftId,packet,revoke=false){
+ const response=await fetch(session.config.url+'/rest/v1/rpc/reality_owner_delegate_isolated_maintenance_tests_v1',{
+  method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000),
+  headers:{apikey:session.config.key,Authorization:'Bearer '+session.access_token,
+   'Content-Type':'application/json',Accept:'application/json'},
+  body:JSON.stringify({p_shift_id:shiftId,p_request_id:packet?.request_id??null,
+   p_proposal_fingerprint:packet?.proposal_fingerprint??null,
+   p_intent:revoke?'REVOKE_ISOLATED_MAINTENANCE_TESTS':'AUTHORIZE_ISOLATED_MAINTENANCE_TESTS_4H_4'})
+ });
+ if(!response.ok)throw Error('OWNER_ISOLATED_TEST_DELEGATION_RESPONSE_UNVERIFIED');
  return response.json();
 }
 async function approveOwnerPacket(session,packet,additionalSourceAdmission=false){
@@ -240,7 +252,7 @@ export default async function handler(req,res){
   return res.status(405).setHeader('Allow','POST').json({
    status:'GOVERNED_RELEASE_CONTROL_POST_ONLY'});
  const env=resolveCanonicalReleaseDeployment(process.env);
- const ownerChannel=['OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION','OWNER_PREPARE_EXACT_RELEASE','OWNER_APPROVE_EXACT_RELEASE','OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE','OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION'].includes(req.body?.intent);
+ const ownerChannel=['OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION','OWNER_PREPARE_EXACT_RELEASE','OWNER_APPROVE_EXACT_RELEASE','OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE','OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION','OWNER_DELEGATE_ISOLATED_MAINTENANCE_TESTS','OWNER_REVOKE_ISOLATED_MAINTENANCE_TESTS'].includes(req.body?.intent);
  const ownerDelegate=req.body?.intent==='OWNER_DELEGATE_DIAGNOSTIC_BENCHMARK_ACTIVATION';
  const sourceAdmissionApproval=req.body?.intent==='OWNER_APPROVE_EXACT_SOURCE_ADMISSION_RELEASE';
  const ownerApprove=ownerChannel&&(req.body.intent==='OWNER_APPROVE_EXACT_RELEASE'||sourceAdmissionApproval||ownerDelegate);
@@ -268,6 +280,15 @@ export default async function handler(req,res){
   const db=shiftDatabase(env);
   if(ownerChannel&&!ownerReleaseScopeMatches(session,db,env))
    return result(res,403,'GOVERNED_RELEASE_CHAT_OWNER_SCOPE_DENIED');
+  if(ownerChannel&&req.body.intent==='OWNER_REVOKE_ISOLATED_MAINTENANCE_TESTS'){
+   const grant=await updateIsolatedTestDelegation(session,env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,null,true);
+   return result(res,grant?.status==='OWNER_ISOLATED_MAINTENANCE_TEST_DELEGATION_REVOKED'?200:409,
+    grant?.status==='OWNER_ISOLATED_MAINTENANCE_TEST_DELEGATION_REVOKED'?grant.status:'OWNER_ISOLATED_TEST_REVOCATION_UNVERIFIED',
+    {release_switch_attempted:false,dispatch_attempted:false});
+  }
+  if(ownerChannel&&req.body.intent==='OWNER_DELEGATE_ISOLATED_MAINTENANCE_TESTS'&&
+   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY')
+   return result(res,409,'ISOLATED_TEST_EXACT_QUALIFIED_PACKET_REQUIRED',{release_switch_attempted:false});
   if(ownerChannel&&['OWNER_PREPARE_EXACT_RELEASE','OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION'].includes(req.body.intent)&&
    (req.body.intent==='OWNER_AUTHORIZE_ONE_RECOVERY_PREPARATION'||
     env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY')){
@@ -452,7 +473,8 @@ export default async function handler(req,res){
   if(proof.candidate?.capability_key==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'){
    const preparing=['OWNER_PREPARE_EXACT_RELEASE','PREPARE_EXACT_RELEASE'].includes(req.body.intent);
    const approving=ownerApprove&&req.body.intent==='OWNER_APPROVE_EXACT_RELEASE';
-   if(!canonical||transportAuth||(!preparing&&!approving))
+   const delegating=ownerChannel&&req.body.intent==='OWNER_DELEGATE_ISOLATED_MAINTENANCE_TESTS';
+   if(!canonical||transportAuth||(!preparing&&!approving&&!delegating))
     return result(res,409,'EXACT_FROZEN_TEST_APPROVAL_NOT_A_RELEASE_SWITCH',{release_switch_attempted:false});
    const packet=await adapters.prepareExactRelease({qualification:proof,schedule,currentAlias});
    if(packet.status!=='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED')
@@ -462,7 +484,27 @@ export default async function handler(req,res){
       scope.installation_authorized!==false||scope.replay_authorized!==false)
     return result(res,409,'EXACT_FROZEN_TEST_PACKET_SCOPE_UNVERIFIED',{release_switch_attempted:false});
    const read=()=>adapters.readExactPreparedCiApproval({requestId:packet.request_id,scope});
-   const existing=await read();
+   let existing=await read();
+   if(delegating){
+    if(existing||packet.request_id!==req.body.request_id||packet.proposal_fingerprint!==req.body.proposal_fingerprint)
+     return result(res,409,'EXACT_FROZEN_TEST_PACKET_ALREADY_APPROVED_OR_CHANGED_NO_REPLAY',{release_switch_attempted:false});
+    const grant=await updateIsolatedTestDelegation(session,packet.shift_id,packet);
+    if(grant?.status!=='OWNER_ISOLATED_MAINTENANCE_TEST_DELEGATION_ACTIVE'||grant.owner_id!==session.user_id||
+       grant.shift_id!==packet.shift_id||grant.max_test_admissions!==4||
+       !HASH.test(grant.grant_receipt_sha256||'')||grant.installation_permitted!==false||
+       grant.production_permitted!==false||grant.external_publication_permitted!==false)
+     return result(res,409,'OWNER_ISOLATED_TEST_DELEGATION_UNVERIFIED_NO_REPLAY',{release_switch_attempted:false});
+    return result(res,200,grant.status,{grant_receipt_sha256:grant.grant_receipt_sha256,
+     expires_at:grant.expires_at,max_test_admissions:4,release_switch_attempted:false,dispatch_attempted:false});
+   }
+   if(preparing&&!existing){
+    const derived=await adapters.deriveExactPreparedCiApproval(packet);
+    if(derived?.status==='EXACT_ISOLATED_TEST_DELEGATED_APPROVAL_RECORDED'){
+     existing=await read();
+     if(existing?.approval_receipt_sha256!==derived.receipt_sha256)
+      return result(res,409,'EXACT_FROZEN_TEST_APPROVAL_READBACK_UNVERIFIED',{release_switch_attempted:false});
+    }
+   }
    if(preparing){
     return result(res,existing?200:409,existing?
      'EXACT_FROZEN_TEST_APPROVED_FOR_ISOLATED_CLAIM':'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',{
