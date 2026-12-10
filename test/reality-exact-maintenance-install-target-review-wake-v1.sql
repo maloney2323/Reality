@@ -111,5 +111,48 @@ BEGIN
  THEN RAISE EXCEPTION 'TARGET_REVIEW_ACK_REPLAYED';END IF;
 END $ack$;
 RESET ROLE;
+-- Test the real alias-observation function without installing the provider
+-- notifier in this fixture. Its timestamp is the one-use trigger input.
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1
+ ADD COLUMN request_id uuid NOT NULL DEFAULT gen_random_uuid(), ADD COLUMN release_ref text,
+ ADD COLUMN approval_receipt_sha256 text, ADD COLUMN approved_at timestamptz;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN governed_wake_request_id bigint;
+CREATE FUNCTION reality_internal.canonical_worker_release_scope_current_v1(uuid,uuid,text,jsonb)
+RETURNS boolean LANGUAGE sql AS $$
+ SELECT EXISTS(SELECT 1 FROM reality_internal.target_wake_fixture f WHERE f.shift_id=$2
+  AND f.proof->>'owner_id'=$1::text AND f.proof->>'continuity_head_sha256'=$4->>'continuity_head_sha256'
+  AND f.proof->>'revision'=$4->>'continuity_revision')
+$$;
+UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET provider_alias_observed_at=NULL,provider_alias_observed_deployment_id=NULL,
+ release_ref='fixture/exact-target-review',approval_receipt_sha256='sha256:'||repeat('5',64),
+ approved_at=claimed_at-interval '1 second';
+SET LOCAL ROLE service_role;
+DO $observe$
+DECLARE w record; x jsonb; observed_at timestamptz;
+BEGIN
+ SELECT * INTO STRICT w FROM reality_internal.governed_worker_release_approvals_v1;
+ x:=public.reality_record_exact_target_reviewer_alias_v1(w.owner_id,w.shift_id,w.release_sha,
+  w.release_ref,w.scheduled_alias,'dpl_fixture','sha256:'||repeat('0',64));
+ IF x->>'status' IS DISTINCT FROM 'EXACT_TARGET_REVIEWER_ALIAS_CLAIM_UNVERIFIED_NO_REPLAY'
+ THEN RAISE EXCEPTION 'WRONG_REVIEW_APPROVAL_OBSERVED';END IF;
+ x:=public.reality_record_exact_target_reviewer_alias_v1(w.owner_id,w.shift_id,w.release_sha,
+  w.release_ref,w.scheduled_alias,'dpl_fixture',w.approval_receipt_sha256);
+ IF NOT coalesce(x @> '{"status":"EXACT_TARGET_REVIEWER_ALIAS_OBSERVED","execution_authorized":false,"installation_authorized":false,"wake_queued":false}'::jsonb,false)
+ THEN RAISE EXCEPTION 'EXACT_REVIEW_ALIAS_NOT_OBSERVED';END IF;
+ SELECT a.provider_alias_observed_at INTO STRICT observed_at FROM reality_internal.governed_worker_release_approvals_v1 a
+ WHERE a.request_id=w.request_id;
+ x:=public.reality_record_exact_target_reviewer_alias_v1(w.owner_id,w.shift_id,w.release_sha,
+  w.release_ref,w.scheduled_alias,'dpl_fixture',w.approval_receipt_sha256);
+ IF NOT coalesce(x @> '{"status":"EXACT_TARGET_REVIEWER_ALIAS_ALREADY_OBSERVED_NO_REPLAY","execution_authorized":false,"installation_authorized":false,"wake_queued":false}'::jsonb,false)
+  OR observed_at IS NULL
+  OR observed_at IS DISTINCT FROM (SELECT a.provider_alias_observed_at FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=w.request_id)
+ THEN RAISE EXCEPTION 'EXACT_REVIEW_OBSERVATION_NOT_IDEMPOTENT';END IF;
+ x:=public.reality_record_exact_target_reviewer_alias_v1(w.owner_id,w.shift_id,w.release_sha,
+  w.release_ref,w.scheduled_alias,'dpl_wrong',w.approval_receipt_sha256);
+ IF x->>'status' IS DISTINCT FROM 'EXACT_TARGET_REVIEWER_ALIAS_CLAIM_UNVERIFIED_NO_REPLAY'
+ THEN RAISE EXCEPTION 'WRONG_REVIEW_DEPLOYMENT_OBSERVED';END IF;
+END $observe$;
+RESET ROLE;
 SELECT 'EXACT_ARTIFACT_WAKES_DISTINCT_TARGET_REVIEW_ONCE_WITH_NO_INSTALL_AUTHORITY';
 ROLLBACK;

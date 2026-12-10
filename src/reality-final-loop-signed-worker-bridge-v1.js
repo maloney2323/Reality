@@ -168,9 +168,12 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
       source_ref:j.source_ref,original_work_id:j.original_work_id,source_proof_sha256:j.source_proof_sha256});
      if(proof)held.push(proof);
     }
-    if(held.length===1)return safe('FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED',{
-     owner_id:g.owner_id,shift_id:g.shift_id,prepared_frozen_ci_admission:held[0],
-     next_governed_action:held[0].next_qualified_action,execution_authorized:false,replay_authorized:false});
+    if(held.length===1)return safe(held[0].verified_assertion_return?
+     'FINAL_LOOP_SHARED_CONTINUITY_PRIVATE_CI_QUALIFICATION_DUE':
+     'FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED',{
+      owner_id:g.owner_id,shift_id:g.shift_id,prepared_frozen_ci_admission:held[0],
+      next_governed_action:held[0].verified_assertion_return?.next_qualified_action??held[0].next_qualified_action,
+      execution_authorized:false,replay_authorized:false});
     return safe('FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
    }
    if(g.unverified_handoffs!==0)return safe('FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');

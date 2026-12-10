@@ -363,4 +363,59 @@ test('exact prepared CI changes the next proof demand without inheriting histori
   assert.equal(guarded({...prepared,...bad}).status,'FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
 
  assert.equal(guarded({...prepared,source_ref:src+'-foreign'}).status,'FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const workerRunId='77777777-7777-4777-8777-777777777777';
+ const eventId='88888888-8888-4888-8888-888888888888',runningSha='e'.repeat(40);
+ const select=ingress=>Universe.selectClaimedPreparedCiDispatch({
+  ingress,graph:{owner_id:owner},workerRunId,eligible:true,
+  env:{VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_SHA:runningSha,
+   REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+   REALITY_EXACT_PREPARED_CI_DISPATCH_ENABLED:'true',
+   REALITY_SIGNED_WORKER_RELEASE_ATTESTATION_ENABLED:'true',
+   REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:action},
+  delivery:{kind:'RESUME',event_id:eventId,release_sha:runningSha,owner_id:owner,shift_id:shift},
+  claim:{status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',worker_run_id:workerRunId,
+   event_id:eventId,shift_id:shift,original_work_id:original,source_ref:src,
+   execution_authorized:false,original_job_completed:false,production_changed:false,
+   ledger_return_only:false,investigation_only:false,independent_review_only:false,terminal_technical_evidence_only:false},
+  wake:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift,installation_authorized:false}
+ });
+ assert.equal(select(diagnostic)?.next_qualified_action,action);
+ const verified={status:'EXACT_PRIVATE_CI_ASSERTION_RETURN_VERIFIED_FOR_QUALIFICATION',
+  ...Object.fromEntries(['owner_id','shift_id','original_work_id','source_ref','continuity_head_sha256',
+   'continuity_revision','preparation_receipt_sha256','frozen_test_source_sha256'].map(k=>[k,prepared[k]])),
+  approval_request_id:root,assertion_receipt_sha256:digest('8'),read_only:true,
+  execution_authorized:false,installation_authorized:false,replay_authorized:false,
+  original_job_completed:false,production_changed:false};
+ for(const [asserted_outcome,next_qualified_action,stage] of [
+  ['REVIEWED_ASSERTION_REPRODUCED','QUALIFY_EXACT_PRIVATE_CI_REFINEMENT_NO_REPLAY','VERIFIED_FAILURE_AWAITING_REFINEMENT_QUALIFICATION'],
+  ['REVIEWED_ASSERTION_PASSED','VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW','VERIFIED_PASS_AWAITING_CORRECTION_QUALIFICATION']
+ ]){
+  const receipt={...verified,asserted_outcome,next_qualified_action};
+  const scoped={...prepared,verified_assertion_return:receipt};
+  const status=run(scoped);
+  assert.equal(status.next_governed_action,next_qualified_action);
+  assert.equal(status.original_reports[0].next_recovery_action,next_qualified_action);
+  const ci=status.original_reports[0].stages.find(x=>x.name==='Internal frozen-case CI');
+  assert.equal(ci.status,stage);
+  assert.equal(ci.verified,false);
+  assert.equal(status.full_cycle_accepted,false);
+  const result=guarded(scoped);
+  assert.equal(result.status,'FINAL_LOOP_SHARED_CONTINUITY_PRIVATE_CI_QUALIFICATION_DUE');
+  assert.equal(result.next_governed_action,next_qualified_action);
+  assert.equal(result.execution_authorized,false);
+  assert.equal(result.replay_authorized,false);
+  assert.equal(select(result),null);
+  // Even an old caller reusing its exact admission envelope cannot replay
+  // a completed receipt once the independently verified verdict is present.
+  assert.equal(select({...diagnostic,prepared_frozen_ci_admission:result.prepared_frozen_ci_admission}),null);
+  for(const drift of [{original_work_id:'work:'+'0'.repeat(32)},{continuity_revision:3},
+   {frozen_test_source_sha256:digest('0')},{installation_authorized:true},{replay_authorized:true},
+   {assertion_receipt_sha256:'unverified'},{next_qualified_action:action}]){
+   const bad={...scoped,verified_assertion_return:{...receipt,...drift}};
+   assert.notEqual(run(bad).next_governed_action,next_qualified_action);
+   assert.equal(guarded(bad).status,'FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
+  }
+ }
+
 });

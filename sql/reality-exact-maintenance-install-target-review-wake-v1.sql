@@ -158,7 +158,7 @@ GRANT EXECUTE ON FUNCTION public.reality_ack_exact_maintenance_target_review_wak
 CREATE OR REPLACE FUNCTION public.reality_record_exact_target_reviewer_alias_v1(
  p_owner uuid,p_shift uuid,p_sha text,p_ref text,p_alias text,p_deployment text,p_approval text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $review_observation$
-DECLARE r record; n int;
+DECLARE r record; n int; observation_status text;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_TARGET_REVIEWER_ALIAS_SERVICE_ONLY';END IF;
  SELECT a.* INTO STRICT r FROM reality_internal.governed_worker_release_approvals_v1 a
@@ -169,14 +169,25 @@ BEGIN
   AND a.claimed_at>pg_catalog.clock_timestamp()-interval '60 seconds' AND a.expires_at>pg_catalog.clock_timestamp()
   AND a.runtime_scope->>'target_deployment_id'=p_deployment
   AND a.runtime_scope->>'maintenance_target_review_only'='true'
-  AND a.provider_alias_observed_at IS NULL AND a.provider_alias_observed_deployment_id IS NULL
  FOR UPDATE;
  IF NOT coalesce(reality_internal.canonical_worker_release_scope_current_v1(p_owner,p_shift,p_alias,r.runtime_scope),false)
  THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_TARGET_REVIEWER_ALIAS_SCOPE_DRIFT_NO_REPLAY');END IF;
- UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_at=pg_catalog.clock_timestamp(),
-  provider_alias_observed_deployment_id=p_deployment WHERE request_id=r.request_id AND provider_alias_observed_at IS NULL;
- GET DIAGNOSTICS n=ROW_COUNT;
- RETURN pg_catalog.jsonb_build_object('status',CASE WHEN n=1 THEN 'EXACT_TARGET_REVIEWER_ALIAS_OBSERVED' ELSE 'EXACT_TARGET_REVIEWER_ALIAS_UNVERIFIED' END,
+ -- An ambiguous acknowledgement may arrive after this independent
+ -- observation committed. Return the exact durable state without updating
+ -- it again: the UPDATE is what notifies the existing governed trigger.
+ IF r.provider_alias_observed_at IS NOT NULL OR r.provider_alias_observed_deployment_id IS NOT NULL THEN
+  IF r.provider_alias_observed_at IS NULL OR r.provider_alias_observed_at<r.claimed_at
+   OR r.provider_alias_observed_deployment_id IS DISTINCT FROM p_deployment
+  THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_TARGET_REVIEWER_ALIAS_SCOPE_DRIFT_NO_REPLAY','wake_queued',false);END IF;
+  observation_status:='EXACT_TARGET_REVIEWER_ALIAS_ALREADY_OBSERVED_NO_REPLAY';
+ ELSE
+  UPDATE reality_internal.governed_worker_release_approvals_v1 SET provider_alias_observed_at=pg_catalog.clock_timestamp(),
+   provider_alias_observed_deployment_id=p_deployment WHERE request_id=r.request_id
+   AND provider_alias_observed_at IS NULL AND provider_alias_observed_deployment_id IS NULL;
+  GET DIAGNOSTICS n=ROW_COUNT;
+  observation_status:=CASE WHEN n=1 THEN 'EXACT_TARGET_REVIEWER_ALIAS_OBSERVED' ELSE 'EXACT_TARGET_REVIEWER_ALIAS_UNVERIFIED' END;
+ END IF;
+ RETURN pg_catalog.jsonb_build_object('status',observation_status,
   'wake_queued',EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.release_continuation_claim_id=r.claim_id
    AND e.signal_kind='MAINTENANCE_INSTALL_TARGET_REVIEW' AND e.governed_wake_request_id IS NOT NULL),
   'owner_approval_granted',false,'execution_authorized',false,'installation_authorized',false,'production_changed',false);

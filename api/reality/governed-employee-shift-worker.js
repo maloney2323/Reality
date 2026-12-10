@@ -360,6 +360,12 @@ export default async function handler(req,res){
     }
     }
    }
+   if(finalLoopContinuityIngress.status==='FINAL_LOOP_SHARED_CONTINUITY_PRIVATE_CI_QUALIFICATION_DUE'){
+    // A closed result is not a fresh admission. Only an independently
+    // qualified new action can use this result; do not enter the old lane.
+    workerStage='EXACT_PRIVATE_CI_QUALIFICATION_REQUIRED_NO_REPLAY';
+    throw Error(workerStage);
+   }
    if(!exactPreparedCiDirection&&!exactAssertionReviewIngress&&(finalLoopContinuityIngress.status!==
        'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING'||
       finalLoopContinuityIngress.shared_continuity_guard?.status!==
@@ -715,6 +721,10 @@ export default async function handler(req,res){
    if(ingressTrigger.status==='FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PREPARED_CI_ADMISSION_REQUIRED'&&
       ingressTrigger.dispatch_permitted===false){
     workerStage='EXACT_PREPARED_CI_ADMISSION_REQUIRED';
+    throw Error(workerStage);
+   }
+   if(ingressTrigger.status==='FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PRIVATE_CI_QUALIFICATION_DUE'){
+    workerStage='EXACT_PRIVATE_CI_QUALIFICATION_REQUIRED_NO_REPLAY';
     throw Error(workerStage);
    }
    if(originalLineageLane||ingressTrigger.status==='FINAL_LOOP_GOVERNED_ORIGINAL_LINEAGE_EVIDENCE_DUE'){

@@ -380,6 +380,9 @@ export function routeVerifiedFinalLoopResumeTrigger({continuity:c,shiftId,claime
   const hold=projectExactPreparedCaseCiAdmissionHold(h.prepared_frozen_ci_admission,{
    ...base,source_proof_sha256:h.source_proof_sha256});
   if(!hold)return reject('EXACT_PREPARED_CI_ADMISSION_SCOPE_UNVERIFIED');
+  if(hold.verified_assertion_return)return safe('FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PRIVATE_CI_QUALIFICATION_DUE',{
+   ...base,next_action:hold.verified_assertion_return.next_qualified_action,prepared_frozen_ci_admission:hold,
+   evidence_readback_permitted:true,dispatch_permitted:false,resume_event:null,new_attempt_authorized:false});
   return safe('FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PREPARED_CI_ADMISSION_REQUIRED',{
    ...base,next_action:EXACT_PREPARED_CI_ADMISSION_ACTION,prepared_frozen_ci_admission:hold,
    dispatch_permitted:false,resume_event:null,new_attempt_authorized:false});

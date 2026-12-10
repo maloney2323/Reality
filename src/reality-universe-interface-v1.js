@@ -540,7 +540,7 @@ function selectClaimedPreparedCiDispatch({ingress,graph,delivery,claim,wake,env,
   !h||h.status!=='EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED'||h.next_qualified_action!==key||
   h.read_only!==true||h.installation_authorized!==false||h.execution_authorized!==false||
   h.original_job_completed!==false||h.production_changed!==false||h.replay_authorized!==false||
-  h.ci_provider_dispatch_authorized!==false||
+  h.ci_provider_dispatch_authorized!==false||Object.hasOwn(h,'verified_assertion_return')||
   delivery?.kind!=='RESUME'||delivery?.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
   !UUID.test(delivery?.event_id||'')||!UUID.test(workerRunId||'')||
   delivery.event_id===h.preparation_event_id||workerRunId===h.preparation_worker_run_id||

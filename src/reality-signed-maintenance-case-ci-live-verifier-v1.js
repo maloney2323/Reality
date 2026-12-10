@@ -44,6 +44,24 @@ export function projectExactPreparedCaseCiAdmissionHold(proof,scope){
   'read_only','independent_admission_verified','ci_provider_dispatch_authorized','historical_dispatch_permitted',
   'independent_ci_verified','execution_authorized','replay_authorized','external_publication_authorized',
   'installation_authorized','original_job_completed','production_changed'];
+ const returned=proof.verified_assertion_return;
+ if(Object.hasOwn(proof,'verified_assertion_return')){
+  // Accept only the independently verified closed Ledger result for this
+  // exact preparation. There is no CI, installation or original authority.
+  const next=returned?.asserted_outcome==='REVIEWED_ASSERTION_REPRODUCED'?
+   'QUALIFY_EXACT_PRIVATE_CI_REFINEMENT_NO_REPLAY':returned?.asserted_outcome==='REVIEWED_ASSERTION_PASSED'?
+   'VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW':null;
+  const identity=['owner_id','shift_id','original_work_id','source_ref','continuity_head_sha256',
+   'continuity_revision','preparation_receipt_sha256','frozen_test_source_sha256'];
+  const denied=['execution_authorized','installation_authorized','replay_authorized','original_job_completed','production_changed'];
+  if(!next||returned?.status!=='EXACT_PRIVATE_CI_ASSERTION_RETURN_VERIFIED_FOR_QUALIFICATION'||
+   returned.next_qualified_action!==next||returned.read_only!==true||
+   !UUID.test(returned.approval_request_id||'')||!HASH.test(returned.assertion_receipt_sha256||'')||
+   identity.some(k=>returned[k]!==proof[k])||denied.some(k=>returned[k]!==false))return null;
+  const exact=Object.freeze(Object.fromEntries([...identity,...denied,'status','read_only','next_qualified_action',
+   'asserted_outcome','approval_request_id','assertion_receipt_sha256'].map(k=>[k,returned[k]])));
+  return Object.freeze({...Object.fromEntries(fields.map(k=>[k,proof[k]])),verified_assertion_return:exact});
+ }
  return Object.freeze(Object.fromEntries(fields.map(k=>[k,proof[k]])));
 }
 // A resume signal is a routing hint, not a warrant or proof. The broker

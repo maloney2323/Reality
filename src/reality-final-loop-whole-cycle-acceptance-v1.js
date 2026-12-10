@@ -219,6 +219,10 @@ export function evaluateRealityWholeCycleAcceptance({
    owner_id:graph.owner_id,shift_id:graph.shift_id,original_work_id:j.original_work_id,source_ref:j.source_ref,
    source_proof_sha256:j.source_proof_sha256,continuity_root_id:g.continuity_root_id,
    continuity_head_sha256:g.continuity_head_sha256,continuity_revision:g.revision});
+  if(!internalCI&&Object.hasOwn(h.prepared_frozen_ci_admission??{},'verified_assertion_return')&&!preparedCiHold)
+   return result('FULL_CYCLE_EXACT_PRIVATE_CI_RETURN_SCOPE_UNVERIFIED');
+  const privateResult=preparedCiHold?.verified_assertion_return;
+  const privateAction=privateResult?.next_qualified_action;
   const gates=Array.isArray(h.unresolved_proof_gates)?h.unresolved_proof_gates:[];
   const businessAuthorityMissing=gates.includes('BUSINESS_ORIGINAL_WARRANT_MISMATCH');
   const authorityAction=businessAuthorityMissing?
@@ -228,6 +232,8 @@ export function evaluateRealityWholeCycleAcceptance({
    stage('Continuity and independent verifier','VERIFIED',true),
    stage('Exact owner approval',approved?'APPROVED':p?'PENDING_OWNER':'PREPARE_PACKET',approved),
    stage('Internal frozen-case CI',internalCI?'INDEPENDENTLY_VERIFIED':preparedCiHold?
+    privateResult?(privateResult.asserted_outcome==='REVIEWED_ASSERTION_REPRODUCED'?
+     'VERIFIED_FAILURE_AWAITING_REFINEMENT_QUALIFICATION':'VERIFIED_PASS_AWAITING_CORRECTION_QUALIFICATION'):
     'PREPARED_AWAITING_INDEPENDENT_ADMISSION':'RECOVER_WITHIN_EXISTING_WARRANT',internalCI),
    stage('Governed original admission',admission?'ADMITTED':'AWAITING_AUTHORITY_AND_CAPACITY',admission),
    stage('Independent original outcome',final?'VERIFIED':'NOT_VERIFIED',final),
@@ -252,9 +258,9 @@ export function evaluateRealityWholeCycleAcceptance({
    next_authority_action:authorityAction,
    internal_ci_evidence_missing:!internalCI,
    ...(preparedCiHold?{prepared_frozen_ci_admission:preparedCiHold}:{}),
-   next_recovery_action:preparedCiHold?EXACT_PREPARED_CI_ADMISSION_ACTION:!internalCI?
+   next_recovery_action:preparedCiHold?(privateAction??EXACT_PREPARED_CI_ADMISSION_ACTION):!internalCI?
     'VERIFY_DISTINCT_CASE_SPECIFIC_FROZEN_CI_REUSE_PRIOR_DIAGNOSTIC':null,
-   next_governed_action:preparedCiHold?EXACT_PREPARED_CI_ADMISSION_ACTION:!p?'PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET':
+   next_governed_action:preparedCiHold?(privateAction??EXACT_PREPARED_CI_ADMISSION_ACTION):!p?'PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET':
     !approved?'PRESENT_EXACT_OWNER_PACKET_IN_REALITY_CHAT':
     businessAuthorityMissing?authorityAction:
     !internalCI?'RESUME_REGISTERED_SIGNED_MAINTENANCE_CI_VERIFIER':

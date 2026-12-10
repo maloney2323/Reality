@@ -114,6 +114,40 @@ test('Final Loop auto trigger rejects ambiguous, stale or unauthorized proof eve
    event_dispatch_enabled:false,execution_authorized:false,shadow_ready_event_count:1,ready_event_refs:[e]}};
  const route=continuity=>routeVerifiedFinalLoopResumeTrigger({continuity,shiftId});
  const change=x=>({...c,event_resume_shadow:{...c.event_resume_shadow,ready_event_refs:[{...e,...x}]}});
+ const prepare={...identity,status:'EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED',
+  next_qualified_action:'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',
+  owner_id:owner,shift_id:shiftId,continuity_root_id:root,continuity_revision:2,continuity_head_sha256:head,
+  source_proof_sha256:digest,source_head_sha:'a'.repeat(40),maintenance_id:randomUUID(),preparation_event_id:randomUUID(),
+  preparation_worker_run_id:randomUUID(),preparation_receipt_sha256:digest,frozen_test_source_sha256:digest,
+  target_source_path:'src/reality-runtime.js',target_source_blob_sha:'b'.repeat(40),read_only:true,
+  independent_admission_verified:false,ci_provider_dispatch_authorized:false,historical_dispatch_permitted:false,
+  independent_ci_verified:false,execution_authorized:false,replay_authorized:false,external_publication_authorized:false,
+  installation_authorized:false,original_job_completed:false,production_changed:false};
+ const withPreparation=proof=>route({...c,shared_continuity_guard:{...c.shared_continuity_guard,
+  handoffs:[{...h,source_proof_sha256:digest,prepared_frozen_ci_admission:proof}]}});
+ const pending=withPreparation(prepare);
+ assert.equal(pending.status,'FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PREPARED_CI_ADMISSION_REQUIRED');
+ assert.equal(pending.dispatch_permitted,false);
+ const closed={status:'EXACT_PRIVATE_CI_ASSERTION_RETURN_VERIFIED_FOR_QUALIFICATION',
+  ...Object.fromEntries(['owner_id','shift_id','original_work_id','source_ref','continuity_head_sha256',
+   'continuity_revision','preparation_receipt_sha256','frozen_test_source_sha256'].map(k=>[k,prepare[k]])),
+  approval_request_id:randomUUID(),assertion_receipt_sha256:digest,read_only:true,execution_authorized:false,
+  installation_authorized:false,replay_authorized:false,original_job_completed:false,production_changed:false};
+ for(const [asserted_outcome,next_qualified_action] of [
+  ['REVIEWED_ASSERTION_REPRODUCED','QUALIFY_EXACT_PRIVATE_CI_REFINEMENT_NO_REPLAY'],
+  ['REVIEWED_ASSERTION_PASSED','VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW']
+ ]){
+  const receipt={...closed,asserted_outcome,next_qualified_action};
+  const result=withPreparation({...prepare,verified_assertion_return:receipt});
+  assert.equal(result.status,'FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PRIVATE_CI_QUALIFICATION_DUE');
+  assert.equal(result.next_action,next_qualified_action);
+  assert.equal(result.dispatch_permitted,false);
+  assert.equal(result.new_attempt_authorized,false);
+  assert.equal(result.resume_event,null);
+  const foreign=withPreparation({...prepare,verified_assertion_return:{...receipt,shift_id:randomUUID()}});
+  assert.notEqual(foreign.next_action,next_qualified_action);
+  assert.equal(foreign.dispatch_permitted,false);
+ }
  const accepted=route(c);
  assert.equal(accepted.status,'FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY');
  assert.deepEqual(accepted.resume_event,{event_id:eventId,source_ref:source,original_work_id:accepted.original_work_id});
