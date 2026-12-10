@@ -172,7 +172,9 @@ export async function completeClaimedHistoricalReviewCurrentSource(input={}){
   !SHA.test(observed.receipt_sha256||'')||observed.event_id!==delivery.event_id||observed.worker_lease_id!==workerLeaseId||
   ['owner_id','shift_id','original_work_id','source_ref','continuity_root_id','continuity_head_sha256',
    'continuity_revision','historical_review_receipt_sha256','qualifier_receipt_sha256','worker_run_id'].some(k=>observed[k]!==scope[k])||
-  observed.release_sha!==delivery.release_sha||observed.observed_source_head_sha!==observation.observed_source_head_sha||
+  observed.release_sha!==delivery.release_sha||observed.target_current_source_head_sha!==scope.target_current_source_head_sha||
+  observed.source_head_matches_qualified_target!==(observation.observed_source_head_sha===scope.target_current_source_head_sha)||
+  observed.observed_source_head_sha!==observation.observed_source_head_sha||
   observed.provider_proof_sha256!==observation.provider_proof_sha256||
   Date.parse(observed.first_checked_at||'')!==Date.parse(observation.first_checked_at)||
   Date.parse(observed.second_checked_at||'')!==Date.parse(observation.second_checked_at)||

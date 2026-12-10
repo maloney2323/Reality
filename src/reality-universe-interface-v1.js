@@ -933,7 +933,11 @@ function projectClaimedInvestigationReviewReturn({claim,delivery,review}={}){
     'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',status,{claimedReceipt:claim,review});
   if(!verified)return {safeResult:'PINNED_REVIEW_RECEIPT_SCOPE_UNVERIFIED_NO_REPLAY',
    body:{status:'PINNED_REVIEW_RECEIPT_SCOPE_UNVERIFIED_NO_REPLAY',independent_review_only:true}};
-  return {safeResult:status,body:{status,independent_review_only:true,independent_review:review}};
+  return {safeResult:status,body:{status,independent_review_only:true,independent_review:review,
+   maintenance_review_progress:freeze({stage:'HISTORICAL_SOURCE_REVIEWED_CURRENT_SOURCE_PENDING',
+    original_work_id:review.original_work_id,shift_id:review.shift_id,review_receipt_sha256:review.independent_review_receipt_sha256,
+    next_qualified_action:'VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW',
+    current_source_checked:false,installation_authorized:false,original_job_completed:false,execution_authorized:false})}};
  }
  const verified=['SOURCE_MATCHED_NEEDS_FROZEN_TEST','SOURCE_CHANGED_NEEDS_FROZEN_TEST'].includes(review?.status)&&
   review.review_event_id===delivery.event_id&&review.independent_source_reobservation_completed===true&&

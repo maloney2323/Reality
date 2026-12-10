@@ -273,7 +273,7 @@ test('a claimed current-source check reuses the two provider reads without repla
   assert.equal(out.canonical_source_receipt_recorded,false);
   assert.equal(out.current_execution_target_qualified,false);
  }
- for(const mode of ['good','write_timeout_recovered','missing_readback','different_receipt']){
+ for(const mode of ['good','write_timeout_recovered','missing_readback','different_receipt','different_target','false_match']){
   const calls=[];let written;
   const out=await Universe.completeClaimedHistoricalReviewCurrentSource({...input,
    readSource:async ref=>({source_ref:ref,source_head_sha:currentHead,provider_proof_sha256:seal('1'),checked_at:new Date(tick).toISOString()}),
@@ -289,6 +289,10 @@ test('a claimed current-source check reuses the two provider reads without repla
     return {...target, ...written,event_id:target.event_id,worker_lease_id:target.worker_lease_id,
      status:'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',receipt_sha256:seal('2'),
      canonical_source_receipt_recorded:true,receipt_independently_reread:true,
+     target_current_source_head_sha:mode==='different_target'?'0'.repeat(40):target.target_current_source_head_sha,
+     source_head_matches_qualified_target:mode==='false_match'?
+      written.observed_source_head_sha!==target.target_current_source_head_sha:
+      written.observed_source_head_sha===target.target_current_source_head_sha,
      historical_review_receipt_sha256:mode==='different_receipt'?seal('0'):target.historical_review_receipt_sha256};
    }});
   assert.equal(calls.length,2);assert.ok(calls[0].p_observation);assert.equal(calls[1].p_observation,undefined);
@@ -318,6 +322,8 @@ test('signed saved investigation receipt returns to exactly its original and doe
  const actual=project();
  assert.equal(actual.safeResult,review.status);
  assert.equal(actual.body.independent_review.original_job_completed,false);
+ assert.equal(actual.body.maintenance_review_progress.next_qualified_action,'VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW');
+ assert.equal(actual.body.maintenance_review_progress.current_source_checked,false);
  for(const result of [project({...review,original_work_id:'work:'+'0'.repeat(32)}),
   project({...review,investigation_receipt_sha256:'sha256:'+'0'.repeat(64)}),
   project({...review,review_worker_run_id:event}),project(review,{...delivery,shift_id:owner}),
