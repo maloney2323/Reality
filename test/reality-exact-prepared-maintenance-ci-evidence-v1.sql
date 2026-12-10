@@ -23,6 +23,12 @@ CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(
  operating_lane text,registered_capabilities text[],worker_lease_id uuid);
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(
  claim_id uuid,worker_key text,released_at timestamptz);
+CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
+ request_id uuid,owner_id uuid,shift_id uuid,scheduled_alias text,release_sha text,release_ref text,
+ capability_key text,previous_release_sha text,previous_release_ref text,independent_ci_run_id bigint,
+ provider_release_proof_sha256 text,independent_isolation_proof_sha256 text,runtime_scope jsonb,
+ proposal_fingerprint text,state text,prepared_at timestamptz,expires_at timestamptz,
+ approved_at timestamptz,approval_receipt_sha256 text,claim_id uuid,claimed_at timestamptz);
 CREATE TABLE reality_internal.qualification_fixture(scope jsonb);
 CREATE FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text)
  RETURNS jsonb LANGUAGE sql AS $f$ SELECT scope FROM reality_internal.qualification_fixture $f$;
@@ -33,6 +39,8 @@ GRANT ALL ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 DO $$ BEGIN
  IF has_function_privilege('authenticated','public.reality_read_exact_prepared_maintenance_ci_evidence_v1(uuid,uuid,text,text)','EXECUTE')
  OR has_function_privilege('anon','public.reality_read_exact_prepared_maintenance_ci_evidence_v1(uuid,uuid,text,text)','EXECUTE')
+ OR has_function_privilege('authenticated','public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)','EXECUTE')
+ OR has_function_privilege('anon','public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)','EXECUTE')
  THEN RAISE EXCEPTION 'CI_PREPARATION_PUBLICLY_READABLE'; END IF;
 END $$;
 SET LOCAL ROLE service_role;
@@ -50,6 +58,14 @@ DECLARE
  frozen text:=repeat('fixture-only proof source ',5)||chr(10);
  frozen_hash text:='sha256:'||encode(sha256(convert_to(frozen,'UTF8')),'hex');
  target_path text:='src/reality-runtime.js'; target_blob text:=repeat('9',40);
+ approval_request uuid:=gen_random_uuid(); approval_scope jsonb; approval_fp text; approval_receipt text;
+ approve_time timestamptz:=now(); admit_action text:='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ alias text:='fixture-canonical-preview.vercel.app'; branch text:='reality/fixture';
+ runnable text:=repeat('8',40); artifact text:='sha256:'||repeat('7',64);
+ previous text:=repeat('6',40); other_work text:='work:'||repeat('1',32);
+ other_maintenance uuid:=gen_random_uuid(); other_event uuid:=gen_random_uuid();
+ other_run uuid:=gen_random_uuid(); other_lease uuid:=gen_random_uuid(); other_request uuid:=gen_random_uuid();
+ other_envelope jsonb; other_receipt text; other_draft jsonb;
 BEGIN
  qualified_scope:=jsonb_build_object('review_receipt_sha256',review,'investigation_receipt_sha256',investigation,
   'continuity_head_sha256',head,'continuity_revision',22,'continuity_root_id',gen_random_uuid(),
@@ -85,6 +101,69 @@ BEGIN
  IF public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,m,'work:'||repeat('0',32),receipt) IS NOT NULL
  OR public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,m,work,review) IS NOT NULL THEN
   RAISE EXCEPTION 'FOREIGN_ORIGINAL_OR_RECEIPT_ADMITTED'; END IF;
+ -- Both originals share the same source and have valid preparation.
+ -- The signed approval for the first cannot authorize the second.
+ other_envelope:=envelope||jsonb_build_object('diagnostic_event_id',other_event,
+  'maintenance_id',other_maintenance,'existing_original_work_id',other_work);
+ other_receipt:='sha256:'||encode(sha256(convert_to(jsonb_build_object(
+  'scope',other_envelope,'request_id',other_request,'candidate',candidate)::text,'UTF8')),'hex');
+ other_draft:=draft||jsonb_build_object('scope',other_envelope,'request_id',other_request,
+  'worker_run_id',other_run,'receipt_sha256',other_receipt);
+ INSERT INTO reality_internal.owner_internal_maintenance_jobs_v1 VALUES
+  (other_maintenance,o,s,other_work,source,review,investigation,'CANDIDATE_READY',other_draft,
+   jsonb_build_array(other_draft),false,false,NULL,NULL,NULL);
+ INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES
+  (other_event,o,s,other_work,source,'SHADOW_OBSERVED','VERIFIED_DIAGNOSTIC_TEST_PREPARATION',
+   action,review,investigation,other_run,c,now(),head,22);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES
+  (other_run,'COMPLETED','DIAGNOSTIC_TEST_PREPARATION_RESPONSE_PUBLICATION',now());
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES
+  (other_run,o,s,c,release,'NORMAL_SIGNED_SHIFT',ARRAY[action],other_lease);
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
+  (other_lease,'preview-governed-employee-shift-worker',now());
+ IF public.reality_read_exact_prepared_maintenance_ci_evidence_v1(s,other_maintenance,other_work,other_receipt) IS NULL
+ THEN RAISE EXCEPTION 'SECOND_ORIGINAL_FIXTURE_NOT_PREPARED'; END IF;
+ IF public.reality_read_exact_prepared_maintenance_ci_admission_v1(s,m,work,receipt,approval_request) IS NOT NULL
+ THEN RAISE EXCEPTION 'PREPARATION_MINTED_ITS_OWN_APPROVAL'; END IF;
+ SELECT jsonb_object_agg(key,value) INTO approval_scope FROM jsonb_each(proof)
+ WHERE key=ANY(ARRAY['owner_id','shift_id','maintenance_id','original_work_id','source_ref','source_head_sha',
+  'source_proof_sha256','continuity_root_id','continuity_head_sha256','continuity_revision','preparation_receipt_sha256',
+  'independent_review_receipt_sha256','frozen_test_source_sha256','target_source_path','target_source_blob_sha']);
+ approval_scope:=approval_scope||jsonb_build_object('capability_key',admit_action,
+  'target_environment','CANONICAL_BENCHMARK_PREVIEW','release_sha',release,'release_ref',branch,
+  'provider_release_proof_sha256',head,'independent_isolation_proof_sha256',review,
+  'approved_runnable_commit_sha',runnable,'approved_runnable_artifact_sha256',artifact,
+  'isolated_frozen_ci_only',true,'external_publication_authorized',false,'child_execution_enabled',false,
+  'parent_delivery_enabled',false,'installation_authorized',false,'replay_authorized',false,'production_changed',false);
+ approval_fp:='sha256:'||encode(sha256(convert_to(concat_ws('|',o::text,s::text,alias,release,branch,
+  admit_action,previous,branch,'12345',head,review,approval_scope::text),'UTF8')),'hex');
+ approval_receipt:='sha256:'||encode(sha256(convert_to(concat_ws('|','APPROVED',approval_request::text,
+  approval_fp,o::text,approve_time::text),'UTF8')),'hex');
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES
+  (approval_request,o,s,alias,release,branch,admit_action,previous,branch,12345,head,review,
+   approval_scope,approval_fp,'APPROVED_ONCE',now()-interval '1 minute',now()+interval '1 minute',
+   approve_time,approval_receipt,NULL,NULL);
+ proof:=public.reality_read_exact_prepared_maintenance_ci_admission_v1(s,m,work,receipt,approval_request);
+ IF NOT coalesce(proof @> jsonb_build_object('status','EXACT_PREPARED_FROZEN_CI_INDEPENDENT_ADMISSION_VERIFIED',
+  'approved_runnable_commit_sha',runnable,'approved_runnable_artifact_sha256',artifact,
+  'ci_provider_dispatch_authorized',false,'dispatch_claim_required',true,'installation_authorized',false),false)
+ THEN RAISE EXCEPTION 'EXACT_AUTHORITY_NOT_RECOGNIZED %',proof; END IF;
+ IF public.reality_read_exact_prepared_maintenance_ci_admission_v1(s,other_maintenance,other_work,other_receipt,approval_request) IS NOT NULL
+ THEN RAISE EXCEPTION 'SECOND_ORIGINAL_BORROWED_APPROVAL'; END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=approval_scope||
+  jsonb_build_object('approved_runnable_commit_sha',previous) WHERE request_id=approval_request;
+ IF public.reality_read_exact_prepared_maintenance_ci_admission_v1(s,m,work,receipt,approval_request) IS NOT NULL
+ THEN RAISE EXCEPTION 'CHANGED_ARTIFACT_INHERITED_APPROVAL'; END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET runtime_scope=approval_scope,expires_at=now()-interval '1 second' WHERE request_id=approval_request;
+ IF public.reality_read_exact_prepared_maintenance_ci_admission_v1(s,m,work,receipt,approval_request) IS NOT NULL
+ THEN RAISE EXCEPTION 'EXPIRED_APPROVAL_READMITTED'; END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=now()+interval '1 minute',
+  state='CLAIMED_ONCE',claim_id=gen_random_uuid(),claimed_at=now() WHERE request_id=approval_request;
+ IF public.reality_read_exact_prepared_maintenance_ci_admission_v1(s,m,work,receipt,approval_request) IS NOT NULL
+ THEN RAISE EXCEPTION 'CLAIMED_APPROVAL_READMITTED'; END IF;
+ -- Leave the existing single-preparation assertions undisturbed.
+ DELETE FROM reality_internal.owner_internal_maintenance_jobs_v1 WHERE incident_id=other_maintenance;
  -- The existing qualifier consumes this proof only after lease closeout.
  IF has_function_privilege(current_user,'reality_internal.qualify_closed_prepared_maintenance_ci_v1(uuid)','EXECUTE')
  THEN RAISE EXCEPTION 'PREPARATION_WORKER_COULD_RUN_QUALIFIER';END IF;

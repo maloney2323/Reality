@@ -136,3 +136,76 @@ $fn$;
 REVOKE ALL ON FUNCTION reality_internal.qualify_closed_prepared_maintenance_ci_v1(uuid)
  FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION reality_internal.qualify_closed_prepared_maintenance_ci_v1(uuid) TO postgres;
+
+-- Match an already-approved, exact CI request to the closed preparation.
+-- This read is not release approval, a lease claim, a runner or dispatch.
+-- A separate signed effect claim is still required before provider work.
+CREATE OR REPLACE FUNCTION public.reality_read_exact_prepared_maintenance_ci_admission_v1(
+ p_shift_id uuid,p_maintenance_id uuid,p_original_work_id text,
+ p_preparation_receipt_sha256 text,p_request_id uuid
+) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $admission$
+DECLARE evidence jsonb; a record; bound jsonb; fp text;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_ADMISSION_SERVICE_ONLY'; END IF;
+ IF p_request_id IS NULL THEN RETURN NULL; END IF;
+ evidence:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(
+  p_shift_id,p_maintenance_id,p_original_work_id,p_preparation_receipt_sha256);
+ IF evidence IS NULL THEN RETURN NULL; END IF;
+ SELECT r.* INTO a
+ FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.request_id=p_request_id AND r.shift_id=p_shift_id
+  AND r.owner_id::text=evidence->>'owner_id'
+  AND r.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  AND r.state='APPROVED_ONCE' AND r.claim_id IS NULL AND r.claimed_at IS NULL
+  AND r.approved_at>=r.prepared_at AND r.approved_at<=pg_catalog.statement_timestamp()
+  AND r.expires_at>pg_catalog.statement_timestamp()
+  AND r.approval_receipt_sha256 ~ '^sha256:[a-f0-9]{64}$'
+  AND r.independent_isolation_proof_sha256 ~ '^sha256:[a-f0-9]{64}$'
+  AND r.independent_ci_run_id>0;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ bound:=pg_catalog.jsonb_build_object(
+  'capability_key',a.capability_key,'target_environment','CANONICAL_BENCHMARK_PREVIEW',
+  'release_sha',a.release_sha,'release_ref',a.release_ref,
+  'provider_release_proof_sha256',a.provider_release_proof_sha256,
+  'independent_isolation_proof_sha256',a.independent_isolation_proof_sha256,
+  'owner_id',evidence->'owner_id','shift_id',evidence->'shift_id',
+  'maintenance_id',evidence->'maintenance_id','original_work_id',evidence->'original_work_id',
+  'source_ref',evidence->'source_ref','source_head_sha',evidence->'source_head_sha',
+  'source_proof_sha256',evidence->'source_proof_sha256',
+  'continuity_root_id',evidence->'continuity_root_id','continuity_head_sha256',evidence->'continuity_head_sha256',
+  'continuity_revision',evidence->'continuity_revision',
+  'preparation_receipt_sha256',evidence->'preparation_receipt_sha256',
+  'independent_review_receipt_sha256',evidence->'independent_review_receipt_sha256',
+  'frozen_test_source_sha256',evidence->'frozen_test_source_sha256',
+  'target_source_path',evidence->'target_source_path','target_source_blob_sha',evidence->'target_source_blob_sha',
+  'isolated_frozen_ci_only',true,'external_publication_authorized',false,
+  'child_execution_enabled',false,'parent_delivery_enabled',false,
+  'installation_authorized',false,'replay_authorized',false,'production_changed',false);
+ IF NOT coalesce(a.runtime_scope @> bound,false)
+  OR coalesce(a.runtime_scope->>'approved_runnable_commit_sha','') !~ '^[a-f0-9]{40}$'
+  OR coalesce(a.runtime_scope->>'approved_runnable_artifact_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+ THEN RETURN NULL; END IF;
+ -- Same canonical scope commitment as the existing signed release authority.
+ -- A changed scope cannot inherit the receipt for an earlier approval.
+ fp:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+  pg_catalog.concat_ws('|',a.owner_id::text,a.shift_id::text,a.scheduled_alias,a.release_sha,a.release_ref,
+   a.capability_key,a.previous_release_sha,a.previous_release_ref,a.independent_ci_run_id::text,
+   a.provider_release_proof_sha256,a.independent_isolation_proof_sha256,a.runtime_scope::text),'UTF8')),'hex');
+ IF fp IS DISTINCT FROM a.proposal_fingerprint OR a.approval_receipt_sha256 IS DISTINCT FROM
+  'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   pg_catalog.concat_ws('|','APPROVED',a.request_id::text,fp,a.owner_id::text,a.approved_at::text),'UTF8')),'hex')
+ THEN RETURN NULL; END IF;
+ RETURN evidence||pg_catalog.jsonb_build_object(
+  'status','EXACT_PREPARED_FROZEN_CI_INDEPENDENT_ADMISSION_VERIFIED',
+  'independent_admission_verified',true,'approval_request_id',p_request_id,
+  'approval_receipt_sha256',a.approval_receipt_sha256,'expires_at',a.expires_at,
+  'approved_runnable_commit_sha',a.runtime_scope->>'approved_runnable_commit_sha',
+  'approved_runnable_artifact_sha256',a.runtime_scope->>'approved_runnable_artifact_sha256',
+  'independent_isolation_proof_sha256',a.independent_isolation_proof_sha256,
+  'dispatch_claim_required',true,'historical_dispatch_permitted',false,
+  'ci_provider_dispatch_authorized',false);
+END $admission$;
+REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)
+ TO service_role;
