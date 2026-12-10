@@ -59,6 +59,29 @@ ALTER TABLE reality_internal.genuine_capability_queue_v1 ADD COLUMN quarantine_r
  ADD COLUMN blocker_receipt_sha256 text,ADD COLUMN source_message_id uuid,ADD COLUMN conversation_id uuid,
  ADD COLUMN source_sha256 text,ADD COLUMN claim_id uuid;
 GRANT SELECT,INSERT ON public.reality_chat_messages,reality_internal.chat_work_handoffs_v1 TO service_role;
+
+-- Fixture for the already-qualified observer interface. The wrapper still
+-- has to read back a matching incident and close the exact claimed event.
+ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1
+ ADD COLUMN evidence_sha256 text, ADD COLUMN source_claim_id uuid, ADD COLUMN kind text;
+CREATE FUNCTION reality_internal.observe_signed_chat_review_incident_scoped_v1(
+ p_shift uuid,p_run uuid,p_attempt uuid,p_failure text)
+ RETURNS jsonb LANGUAGE plpgsql AS $fixture$
+ DECLARE g record; e jsonb;
+ BEGIN
+  SELECT * INTO STRICT g FROM reality_internal.genuine_capability_queue_v1 q
+   WHERE q.trigger_id=p_attempt AND q.phase='SIGNED_CHAT_RECOVERY_TARGET_REVIEW_UNVERIFIED'
+    AND q.qualification_receipt->>'target_review_failure_receipt_sha256'=p_failure;
+  e:=jsonb_build_object('trigger_id',p_attempt,'source_ref',g.source_ref,'original_work_id',g.original_work_id,
+   'failure_receipt_sha256',p_failure,'investigation_only',true,'root_cause_verified',false,
+   'original_job_completed',false,'installation_authorized',false,'production_changed',false);
+  INSERT INTO reality_internal.owner_shift_continuity_incidents_v1
+   (owner_id,shift_id,incident_id,source_claim_id,kind,source_evidence,evidence_sha256)
+   VALUES(g.owner_id,p_shift,gen_random_uuid(),g.claim_id,'SIGNED_CHAT_RECOVERY_REVIEW_STALLED',e,
+    'sha256:'||encode(extensions.digest(e::text,'sha256'),'hex'));
+  RETURN jsonb_build_object('status','SIGNED_CHAT_REVIEW_INCIDENTS_OBSERVED');
+ END $fixture$;
+
 SET ROLE service_role;
 DO $expired$
 DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); rt uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
@@ -118,6 +141,16 @@ BEGIN
      AND q.qualification_receipt#>>'{target_review_lease,review_id}'=old_review::text
      AND q.qualification_receipt->>'target_review_retry_count'='2')
    THEN RAISE EXCEPTION 'EXACT_CHAT_REVIEW_RETRY_BUDGET_EXPANDED %',out; END IF;
+  IF public.reality_ack_exact_signed_chat_review_escalation_v1(ev,r,l,sha,first_try,out->>'failure_receipt_sha256') IS NOT NULL
+  OR public.reality_ack_exact_signed_chat_review_escalation_v1(ev,r,gen_random_uuid(),sha,target,out->>'failure_receipt_sha256') IS NOT NULL
+  THEN RAISE EXCEPTION 'WRONG_CHAT_ESCALATION_ATTEMPT_OR_LEASE_ACCEPTED'; END IF;
+  out:=public.reality_ack_exact_signed_chat_review_escalation_v1(ev,r,l,sha,target,out->>'failure_receipt_sha256');
+  IF NOT coalesce(out @> jsonb_build_object('status','EXACT_SIGNED_CHAT_REVIEW_STALL_OBSERVED',
+   'wake_event_id',ev,'original_work_id',original,'durable_chat_goal_receipt_reobserved',true,
+   'investigation_only',true,'execution_authorized',false,'installation_authorized',false,'original_job_completed',false),false)
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=ev AND state='SHADOW_OBSERVED')
+  OR EXISTS (SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE source_evidence->>'trigger_id'=first_try::text)
+  THEN RAISE EXCEPTION 'CHAT_REVIEW_FAILURE_NOT_RETURNED_TO_EXACT_INCIDENT %',out; END IF;
   RAISE EXCEPTION 'EXPECTED_FIXTURE_ESCALATION_ROLLBACK';
  EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'EXPECTED_FIXTURE_ESCALATION_ROLLBACK' THEN RAISE; END IF; END;
  out:=public.reality_claim_exact_signed_chat_target_review_v1(ev,r,l,sha);

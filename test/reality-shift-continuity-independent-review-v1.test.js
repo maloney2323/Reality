@@ -298,3 +298,31 @@ test('a claimed current-source check reuses the two provider reads without repla
  }
 
 });
+
+test('signed saved investigation receipt returns to exactly its original and does not settle the job',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const owner='11111111-1111-4111-8111-111111111111',shift='22222222-2222-4222-8222-222222222222';
+ const event='33333333-3333-4333-8333-333333333333',run='44444444-4444-4444-8444-444444444444';
+ const digest='sha256:'+'1'.repeat(64);
+ const scope={owner_id:owner,shift_id:shift,original_work_id:'work:'+'4'.repeat(32),source_ref:'issue:fixture',
+  investigation_receipt_sha256:digest};
+ const claim={...scope,status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:event,worker_run_id:run,
+  pinned_builder_review_only:true,maintenance_diagnostic_review:true,independent_review_only:true,
+  production_changed:false,execution_authorized:false};
+ const delivery={owner_id:owner,shift_id:shift,event_id:event};
+ const review={...scope,status:'PINNED_HISTORICAL_SOURCE_REOBSERVED',review_worker_run_id:run,
+  review_event_id:event,independent_review_receipt_sha256:digest,independent_review_receipt_recorded:true,
+  historical_source_verified:true,current_execution_target_qualified:false,original_job_completed:false,
+  execution_authorized:false,replay_authorized:false,installation_authorized:false,production_changed:false};
+ const project=(r=review,d=delivery)=>Universe.projectClaimedInvestigationReviewReturn({claim,delivery:d,review:r});
+ const actual=project();
+ assert.equal(actual.safeResult,review.status);
+ assert.equal(actual.body.independent_review.original_job_completed,false);
+ for(const result of [project({...review,original_work_id:'work:'+'0'.repeat(32)}),
+  project({...review,investigation_receipt_sha256:'sha256:'+'0'.repeat(64)}),
+  project({...review,review_worker_run_id:event}),project(review,{...delivery,shift_id:owner}),
+  project({...review,independent_review_receipt_recorded:false}),project({...review,installation_authorized:true})]){
+  assert.equal(result.safeResult,'PINNED_REVIEW_RECEIPT_SCOPE_UNVERIFIED_NO_REPLAY');
+  assert.equal(result.body.independent_review,undefined);
+ }
+});

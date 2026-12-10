@@ -43,11 +43,17 @@ test('independent recovery review requires a distinct later signed worker and pr
  assert.match(migration,/ENABLE ROW LEVEL SECURITY/);
  assert.match(migration,/REVOKE ALL ON FUNCTION public\.reality_execute_signed_continuity_recovery_v1/);
  assert.match(migration,/GRANT EXECUTE ON FUNCTION public\.reality_verify_signed_continuity_recovery_v1/);
- assert.match(worker,/shift_continuity_incident_investigation:shiftContinuityInvestigation/);
- assert.match(worker,/signed_continuity_recovery_action:signedContinuityRecoveryAction/);
- assert.match(worker,/signed_continuity_recovery_verification:signedContinuityRecoveryVerification/);
- assert.ok(worker.indexOf("reality_verify_signed_continuity_recovery_v1")<
-  worker.indexOf("reality_execute_signed_continuity_recovery_v1"));
+ assert.match(worker,/Universe\.runClaimedSuspensionInvestigation/);
+ assert.match(worker,/Universe\.runClaimedContinuityIndependentReview/);
+ assert.match(worker,/Universe\.projectClaimedInvestigationReviewReturn/);
+ assert.match(worker,/Universe\.hasVerifiedEvidenceCapabilityOutcome/);
+ assert.match(worker,/releaseCompletedWake\(db\)/);
+ // The exact reviewer, not the broad legacy worker, owns the return.
+ const source=readFileSync(new URL('../src/reality-shift-continuity-independent-review-v1.js',import.meta.url),'utf8');
+ assert.ok(source.indexOf("'reality_claim_shift_continuity_independent_review_v1'")<
+  source.indexOf("'reality_record_shift_continuity_independent_review_v1'"));
+ assert.match(source,/recorded\.review_worker_run_id!==workerRunId/);
+ assert.match(source,/recorded\.original_work_id!==claim\.original_work_id/);
 });
 const db={url:'https://isolated-fixture.supabase.co',secretKey:'not-a-real-key'};
 const uuid='11111111-2222-4333-8444-555555555555';
