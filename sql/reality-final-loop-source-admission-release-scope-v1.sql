@@ -155,71 +155,7 @@ BEGIN
    OR p_scope->>'installation_authorized' IS DISTINCT FROM 'false'
    OR p_scope->>'diagnostic_only'='true'
    OR p_scope->>'independent_target_review_continuity_ci_verified' IS DISTINCT FROM 'true'
-   OR coalesce(p_scope->>'target_review_continuity_ci_run_id','') !~ '^[1-9][0-9]{0,17}
- s:=public.reality_read_governed_worker_release_schedule_v1((p_scope->>'cron_job_id')::bigint);
- RETURN s->>'status'='GOVERNED_RELEASE_CRON_SCHEDULE_READ_ONLY'
-  AND s->>'host'=p_scheduled_alias AND s->>'active'='true'
-  AND s->>'credential_values_exposed'='false' AND s->>'method'='POST'
-  AND s->>'endpoint_path'='/api/reality/governed-employee-shift-worker'
-  AND s->>'read_only'='true';
-END $fn$;
-REVOKE ALL ON FUNCTION reality_internal.canonical_worker_release_scope_current_v1(uuid,uuid,text,jsonb)
- FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION reality_internal.canonical_worker_release_scope_current_v1(uuid,uuid,text,jsonb) TO service_role;
-
--- Preserve the existing exact approval read contract while separating a
--- current single-use activation window from historical claim evidence.
-CREATE OR REPLACE FUNCTION public.reality_read_governed_signed_worker_release_approval_v1(p_owner_id uuid, p_shift_id uuid, p_release_sha text, p_scheduled_alias text, p_capability_key text)
- RETURNS jsonb
- LANGUAGE plpgsql
- SET search_path TO ''
-AS $function$
-DECLARE a record;
-BEGIN
- IF current_user<>'service_role' THEN
-  RAISE EXCEPTION 'SIGNED_RELEASE_APPROVAL_READ_SERVICE_ONLY';
- END IF;
- SELECT * INTO a FROM
-  reality_internal.governed_worker_release_approvals_v1
- WHERE owner_id=p_owner_id AND shift_id=p_shift_id
-   AND release_sha=p_release_sha AND scheduled_alias=p_scheduled_alias
-   AND capability_key=p_capability_key
-   AND p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
-   AND ((state='APPROVED_ONCE' AND expires_at>pg_catalog.clock_timestamp()
-    AND reality_internal.canonical_worker_release_scope_current_v1(owner_id,shift_id,scheduled_alias,runtime_scope))
-    OR (state='CLAIMED_ONCE' AND claim_id IS NOT NULL AND claimed_at IS NOT NULL));
- IF NOT FOUND THEN
-  RETURN pg_catalog.jsonb_build_object(
-   'status','SIGNED_RELEASE_EXACT_OWNER_APPROVAL_NOT_FOUND',
-   'owner_approval_granted',false);
- END IF;
- RETURN pg_catalog.jsonb_build_object(
-  'status','EXACT_PREVIEW_RELEASE_OWNER_APPROVED',
-  'owner_id',a.owner_id,'shift_id',a.shift_id,
-  'release_sha',a.release_sha,'release_ref',a.release_ref,
-  'scheduled_alias',a.scheduled_alias,
-  'capability_key',a.capability_key,
-  'receipt_sha256',a.approval_receipt_sha256,
-  'approved_at',a.approved_at,'runtime_scope',a.runtime_scope,'claim_id',a.claim_id,'claimed_at',a.claimed_at,'decision_state',a.state,
-  -- Historical claimed receipts remain readable after expiry. They are not
-  -- reusable activation authority. The provider adapter requires this
-  -- separate fresh authorization before the actual external write.
-  'activation_expires_at',a.expires_at,
-  'activation_claim_current',coalesce(a.state='CLAIMED_ONCE'
-    AND a.claim_id IS NOT NULL AND a.claimed_at IS NOT NULL
-    AND a.claimed_at>=a.approved_at
-    AND a.claimed_at>pg_catalog.clock_timestamp()-interval '60 seconds'
-    AND a.claimed_at<=pg_catalog.clock_timestamp()
-    AND a.expires_at>pg_catalog.clock_timestamp()
-    AND a.provider_alias_observed_at IS NULL
-    AND a.provider_alias_observed_deployment_id IS NULL
-    AND reality_internal.canonical_worker_release_scope_current_v1(a.owner_id,a.shift_id,a.scheduled_alias,a.runtime_scope),false),
-  'target_environment','CANONICAL_BENCHMARK_PREVIEW',
-  'production_change_permitted',false);
-END $function$;
-REVOKE ALL ON FUNCTION public.reality_read_governed_signed_worker_release_approval_v1(uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.reality_read_governed_signed_worker_release_approval_v1(uuid,uuid,text,text,text) TO service_role;
-
+   OR coalesce(p_scope->>'target_review_continuity_ci_run_id','') !~ '^[1-9][0-9]{0,17}$'
    OR p_scope->>'target_review_continuity_ci_run_id'=p_scope->>'gateway_ci_run_id'
    OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_maintenance_verified_artifact_handoffs_v1 h
     JOIN reality_internal.owner_internal_maintenance_jobs_v1 m ON m.incident_id=h.maintenance_id AND m.owner_id=h.owner_id
