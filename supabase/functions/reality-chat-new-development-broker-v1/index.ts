@@ -440,7 +440,9 @@ Deno.serve(async req=>{
    'reality_read_exact_saved_chat_publish_candidate_v1':'reality_read_next_chat_new_development_candidate_v2',exact??{});
   if(['NO_CURRENT_CHAT_NEW_DEVELOPMENT_CANDIDATE','NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE'].includes(s.status))
    return bodySafe(s.status);
-  if(!cleanScope(s)||(exact&&s.publish_event_id!==exact.p_event))
+  if(!cleanScope(s))
+   return bodySafe('NEW_CHAT_DEVELOPMENT_SIGNED_SOURCE_DRIFT');
+  if(exact&&s.publish_event_id!==exact.p_event)
    return bodySafe('NEW_CHAT_DEVELOPMENT_SIGNED_SOURCE_DRIFT');
   // Release drift forbids ALL staging/writes. Only an already recorded
   // CANDIDATE_STAGED original may independently reconcile past GitHub CI.
@@ -462,7 +464,8 @@ Deno.serve(async req=>{
    return bodySafe('NEW_CHAT_DEVELOPMENT_PROVIDER_WRITER_UNAVAILABLE');
   if(s.phase==='CANDIDATE_STAGED')
    return await verifyCI(s,project.origin,secret,token);
-  return await stage(s,project.origin,secret,token,body.base_branch,exact);
+  if(exact)return await stage(s,project.origin,secret,token,body.base_branch,exact);
+  return await stage(s,project.origin,secret,token,body.base_branch);
  }catch(e){
   const code=String(e instanceof Error?e.message:'');
   return bodySafe(/^CHAT_NEW_DEVELOPMENT_PROVIDER_[A-Z0-9_]{4,90}$/.test(code)?
