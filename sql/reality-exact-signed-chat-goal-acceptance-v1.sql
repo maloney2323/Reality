@@ -581,7 +581,7 @@ CREATE OR REPLACE FUNCTION reality_internal.claim_signed_chat_recovery_draft_sco
  LANGUAGE plpgsql
  SET search_path TO ''
 AS $function$
-declare q reality_internal.genuine_capability_queue_v1%rowtype; h record; claim uuid; expires timestamptz; b jsonb;
+declare q reality_internal.genuine_capability_queue_v1%rowtype; h record; claim uuid; expires timestamptz; b jsonb; revision_retry boolean; rejection_sha text;
 begin
  if current_user<>'service_role' then raise exception 'SIGNED_CHAT_RECOVERY_SERVICE_ONLY';end if;
  if p_release_sha !~ '^[a-f0-9]{40}$' then raise exception 'SIGNED_CHAT_RECOVERY_RELEASE_SHA_INVALID';end if;
@@ -593,7 +593,15 @@ begin
  end if;
  select * into q from reality_internal.genuine_capability_queue_v1
  where source_kind='SIGNED_CHAT_DEVELOPMENT_RECOVERY'
- and phase='SIGNED_CHAT_RECOVERY_SPEC_FROZEN' and claim_id is null
+ and ((phase='SIGNED_CHAT_RECOVERY_SPEC_FROZEN' and claim_id is null)
+  OR (b is not null AND phase='SIGNED_CHAT_RECOVERY_MODEL_REJECTED'
+   AND qualified_candidate is null AND quarantine_receipt_sha256 is null
+   AND qualification_receipt->'negative_capability_memory'->>'reason'='MODEL_BOUNDED_UNIQUE_CODE_CHANGE_NOT_VERIFIED'
+   AND qualification_receipt->'negative_capability_memory'->>'spec_sha256'=recovery_spec_sha256
+   AND qualification_receipt->'negative_capability_memory'->>'blocker_receipt_sha256'=blocker_receipt_sha256
+   AND coalesce(qualification_receipt->'negative_capability_memory'->>'source_env_fingerprint','')~'^[a-f0-9]{40}$'
+   AND qualification_receipt->'negative_capability_memory'->>'source_env_fingerprint'<>p_release_sha
+   AND coalesce(qualification_receipt->>'recovery_revision_count','0')='0'))
  and (b is null or (trigger_id=(b->'approved_scope'->>'attempt_id')::uuid AND owner_id=(b->>'owner_id')::uuid
   AND original_work_id=b->>'original_work_id' AND source_ref=b->>'source_ref'
   AND recovery_spec_sha256=b->>'source_receipt_sha256'))
@@ -619,6 +627,14 @@ begin
  if h.message_id is null or q.recovery_spec_sha256 is distinct from
   'sha256:'||pg_catalog.encode(extensions.digest(q.recovery_spec::text,'sha256'),'hex')
   then raise exception 'SIGNED_CHAT_RECOVERY_SOURCE_OR_SPEC_DRIFT';end if;
+ -- A signed wake can lease a deterministic rejection once on a changed
+ -- independently qualified release. Consume the revision budget atomically
+ -- with the new claim; do not reopen the general queue or clear prior proof.
+ revision_retry:=q.phase='SIGNED_CHAT_RECOVERY_MODEL_REJECTED';
+ IF revision_retry THEN
+  rejection_sha:='sha256:'||pg_catalog.encode(extensions.digest(
+   (q.qualification_receipt->'negative_capability_memory')::text||':'||q.trigger_id::text,'sha256'),'hex');
+ END IF;
  claim:=pg_catalog.gen_random_uuid();
  expires:=clock_timestamp()+interval '3 minutes';
  update reality_internal.genuine_capability_queue_v1
@@ -629,8 +645,13 @@ begin
    'claim_release_sha',p_release_sha,
    'source_original_phase','CI_VERIFIED',
    'signed_spec_sha256',q.recovery_spec_sha256,
-   'claim_created_at',clock_timestamp())
- where trigger_id=q.trigger_id and phase='SIGNED_CHAT_RECOVERY_SPEC_FROZEN';
+   'claim_created_at',clock_timestamp())||
+   CASE WHEN revision_retry THEN pg_catalog.jsonb_build_object(
+    'recovery_revision_count',1,'prior_rejection_sha256',rejection_sha,
+    'revised_runtime_source_sha',p_release_sha,'requeued_at',clock_timestamp(),
+    'retry_policy','ONE_CHANGED_RELEASE_ONLY_PREVIOUS_REJECTION_RETAINED')
+   ELSE '{}'::jsonb END
+ where trigger_id=q.trigger_id and phase=q.phase and claim_id is not distinct from q.claim_id;
  if not found then raise exception 'SIGNED_CHAT_RECOVERY_ATOMIC_CLAIM_LOST';end if;
  return pg_catalog.jsonb_build_object(
   'status','SIGNED_CHAT_RECOVERY_SOURCE_LEASED',
