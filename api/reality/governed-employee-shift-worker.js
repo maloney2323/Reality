@@ -987,12 +987,15 @@ export default async function handler(req,res){
      db,readGraph:async()=>assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
       {expectedShiftId:wakeReceipt.shift_id}),ingress:currentReviewContinuity,continuityReturn:finalLoopContinuityReturn,
      universeFeedback:universeReturn.feedback,parentReturn:finalLoopChildReview.verified_parent_return===true?finalLoopChildReview:null});
-    const [sourceReadiness,recoveryDisposition]=claimedParentStage?[null,null]:await Promise.all([
+    const [sourceReadiness,recoveryDisposition,internalSourceObservation]=claimedParentStage?[null,null,null]:await Promise.all([
      Universe.readExactSignedPrSourceReadiness({graph:exactReviewGraph,trigger:finalLoopCategorizedReviewTrigger}),
      Universe.readExactReviewedRecoveryDisposition({db,delivery:governedWakeScope,graph:exactReviewGraph,
       stagedActions:finalLoopStagedActionRoutes,trigger:finalLoopCategorizedReviewTrigger,
       guard:finalLoopContinuityReturn.shared_continuity_guard,workerRunId:actualWorkerRunId,
-      leaseId:governedWakeClaimId,release:signedWorkerDurableReleaseWake,childReview:finalLoopChildReview})
+      leaseId:governedWakeClaimId,release:signedWorkerDurableReleaseWake,childReview:finalLoopChildReview}),
+     Universe.runClaimedInternalBusinessSourceObservation({db,delivery:governedWakeScope,claim:canonicalWakeClaim,
+      release:signedWorkerDurableReleaseWake,guard:finalLoopContinuityReturn.shared_continuity_guard,
+      workerRunId:actualWorkerRunId,supervision})
     ]);
     const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
      p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',
@@ -1033,6 +1036,7 @@ export default async function handler(req,res){
      final_loop_staged_action_routes:finalLoopStagedActionRoutes,
      riley_pr_source_readiness:sourceReadiness,final_loop_recovery_continuation:recoveryDisposition,
      exact_shift_supervision:supervision,
+     internal_company_source_observation:internalSourceObservation,
      final_loop_child_review:finalLoopChildReview,final_loop_blocker_incident:finalLoopBlockerIncident,
      shift_continuity_investigation:exactReviewInvestigation,
      ledger_return_continuation:ledgerReturnContinuation,

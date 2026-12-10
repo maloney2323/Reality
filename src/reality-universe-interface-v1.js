@@ -1592,6 +1592,12 @@ async function runClaimedOriginalDeliveryWake({runId,leaseId,env=process.env,...
 }
 
 export const Universe=freeze({
+ async runClaimedInternalBusinessSourceObservation(args){
+  try{
+   const {runClaimedInternalBusinessSourceObservation}=await import('./reality-signed-internal-business-source-readback-v1.js');
+   return await runClaimedInternalBusinessSourceObservation(args);
+  }catch{return null;}
+ },
  readOwnerCustomerMission,projectScopedOwnerMission,stageClaimedChildSourcePlan,
  // The gateway receives Reality's foundation-owned capability description;
  // this does not prove runtime readiness or grant operational authority.

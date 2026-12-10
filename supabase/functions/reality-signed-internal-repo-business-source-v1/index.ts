@@ -103,7 +103,8 @@ Deno.serve(async req=>{
    return result(400,'INTERNAL_BUSINESS_BROKER_EXACT_REQUEST_REQUIRED');
   const b=JSON.parse(body);
   if(!b||Array.isArray(b)||typeof b!=='object'||
-   Object.keys(b).sort().join(',')!=='mode,repository_full_name,worker_run_id'||
+   !['mode,repository_full_name,worker_run_id','expected_owner_id,mode,repository_full_name,worker_run_id'].includes(Object.keys(b).sort().join(','))||
+   (Object.hasOwn(b,'expected_owner_id')&&!UUID.test(b.expected_owner_id||''))||
    b.mode!=='source_reobserve'||!UUID.test(b.worker_run_id||'')||
    !REPO.test(b.repository_full_name||''))
    return result(400,'INTERNAL_BUSINESS_BROKER_SIGNED_SOURCE_SCOPE_REQUIRED');
@@ -115,6 +116,7 @@ Deno.serve(async req=>{
   if(scope.status!=='SIGNED_OWNER_INTERNAL_PROVIDER_SOURCE_SELECTED'||
    scope.worker_run_id!==b.worker_run_id||
    !UUID.test(scope.owner_id||'')||
+   (b.expected_owner_id&&scope.owner_id!==b.expected_owner_id)||
    !ROUTE.test(scope.continuity_ref||'')||
    scope.intake_family!=='EMPLOYEE_SCHEDULE'||
    !REF.test(scope.source_ref||'')||
