@@ -19,6 +19,7 @@ const BRANCH=/^(?:reality|repair)\/[A-Za-z0-9/_-]{10,160}$/;
 const SOURCE_STAGING_BRANCH=/^reality\/[A-Za-z0-9/_-]{10,160}$/;
 const allowed=new Set([
  'reality_read_next_chat_new_development_candidate_v2',
+ 'reality_read_exact_saved_chat_publish_candidate_v1','reality_fence_exact_saved_chat_publish_candidate_v1',
  'reality_fence_chat_new_development_publish_v1',
  'reality_record_chat_new_development_candidate_v1',
  'reality_record_chat_new_development_ci_v1'
@@ -219,7 +220,7 @@ async function recordCandidate(s,db,secret,receipt){
   model_generated:true,independent_ci_verified:false
  });
 }
-async function stage(s,db,secret,token,base){
+async function stage(s,db,secret,token,base,exact=null){
  const {branch,artifact}=branchAndArtifact(s);
  const text=evidenceText(s),bytes=asBytes(text);
  if(bytes.length>43000)fail('INERT_PATCH_ARTIFACT_TOO_LARGE');
@@ -234,10 +235,12 @@ async function stage(s,db,secret,token,base){
  const prior=await gh(token,'/git/ref/heads/'+branch);
  if(prior.status!==404)
   return bodySafe('CHAT_NEW_DEV_PRIOR_BRANCH_REQUIRES_RECONCILIATION');
- const fenced=await rpc(db,secret,'reality_fence_chat_new_development_publish_v1',{
-  p_message_id:s.message_id,p_candidate_sha256:s.evidence.candidate_sha256
- });
+ const fenced=await rpc(db,secret,exact?'reality_fence_exact_saved_chat_publish_candidate_v1':
+  'reality_fence_chat_new_development_publish_v1',{
+   ...(exact??{p_message_id:s.message_id}),p_candidate_sha256:s.evidence.candidate_sha256
+  });
  if(fenced.status!=='EXACT_CHAT_DEVELOPMENT_PUBLISH_FENCED'||
+  (exact&&fenced.publish_event_id!==exact.p_event)||
   fenced.message_id!==s.message_id||
   fenced.original_work_id!==s.original_work_id||
   fenced.candidate_sha256!==s.evidence.candidate_sha256||
@@ -412,8 +415,12 @@ Deno.serve(async req=>{
   if(req.method!=='POST'||req.headers.get('content-type')!=='application/json')
    return bodySafe('SIGNED_CHAT_BUILD_SERVICE_POST_ONLY',{},405);
   let body;try{body=await req.json()}catch{return bodySafe('SIGNED_CHAT_BUILD_REQUEST_INVALID',{},400)}
-  if(!body||Object.keys(body).sort().join(',')!=='action,base_branch,base_sha'||
-    body.action!=='stage_or_verify_chat_new_development'||
+  const keys=body&&typeof body==='object'&&!Array.isArray(body)?Object.keys(body).sort().join(','):'';
+  const exactlyScoped=keys==='action,base_branch,base_sha,event_id,lease_id,worker_run_id'&&
+   body.action==='stage_or_verify_exact_saved_chat_development'&&
+   [body.event_id,body.lease_id,body.worker_run_id].every(x=>typeof x==='string'&&UUID.test(x));
+  const legacy=keys==='action,base_branch,base_sha'&&body.action==='stage_or_verify_chat_new_development';
+  if(!(exactlyScoped||legacy)||
     !SHA.test(body.base_sha||'')||!BRANCH.test(body.base_branch||'')||
     body.base_branch.includes('..')||body.base_branch.includes('//')||
     body.base_branch.startsWith('reality/chat-development/')||
@@ -428,11 +435,12 @@ Deno.serve(async req=>{
      !project.hostname.endsWith('.supabase.co')||project.pathname!=='/'||
      project.search||project.hash)
    return bodySafe('PROJECT_SCOPE_UNVERIFIED',{},503);
-  const s=await rpc(project.origin,secret,
-   'reality_read_next_chat_new_development_candidate_v2');
-  if(s.status==='NO_CURRENT_CHAT_NEW_DEVELOPMENT_CANDIDATE')
+  const exact=exactlyScoped?{p_event:body.event_id,p_run:body.worker_run_id,p_lease:body.lease_id,p_sha:body.base_sha}:null;
+  const s=await rpc(project.origin,secret,exact?
+   'reality_read_exact_saved_chat_publish_candidate_v1':'reality_read_next_chat_new_development_candidate_v2',exact??{});
+  if(['NO_CURRENT_CHAT_NEW_DEVELOPMENT_CANDIDATE','NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE'].includes(s.status))
    return bodySafe(s.status);
-  if(!cleanScope(s))
+  if(!cleanScope(s)||(exact&&s.publish_event_id!==exact.p_event))
    return bodySafe('NEW_CHAT_DEVELOPMENT_SIGNED_SOURCE_DRIFT');
   // Release drift forbids ALL staging/writes. Only an already recorded
   // CANDIDATE_STAGED original may independently reconcile past GitHub CI.
@@ -440,12 +448,21 @@ Deno.serve(async req=>{
      (!SOURCE_STAGING_BRANCH.test(body.base_branch)||
       s.release_sha!==body.base_sha))
    return bodySafe('NEW_CHAT_DEVELOPMENT_SIGNED_SOURCE_DRIFT');
+  if(exact&&s.phase==='CANDIDATE_STAGED'){
+   if(s.evidence?.provider_verified!==true||s.evidence?.feature_acceptance_verified!==false||
+    !SHA.test(s.evidence?.artifact_commit_sha||''))
+    return bodySafe('NEW_CHAT_DEVELOPMENT_SIGNED_SOURCE_DRIFT');
+   return bodySafe('NEW_CHAT_DEVELOPMENT_PROVIDER_CANDIDATE_STAGED',{
+    original_work_id:s.original_work_id,artifact_commit_sha:s.evidence.artifact_commit_sha,
+    model_generated:true,independent_ci_verified:false
+   });
+  }
   const token=Deno.env.get('REALITY_GITHUB_BROKER_TOKEN')||'';
   if(token.length<24)
    return bodySafe('NEW_CHAT_DEVELOPMENT_PROVIDER_WRITER_UNAVAILABLE');
   if(s.phase==='CANDIDATE_STAGED')
    return await verifyCI(s,project.origin,secret,token);
-  return await stage(s,project.origin,secret,token,body.base_branch);
+  return await stage(s,project.origin,secret,token,body.base_branch,exact);
  }catch(e){
   const code=String(e instanceof Error?e.message:'');
   return bodySafe(/^CHAT_NEW_DEVELOPMENT_PROVIDER_[A-Z0-9_]{4,90}$/.test(code)?

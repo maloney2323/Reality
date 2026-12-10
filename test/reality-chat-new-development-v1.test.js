@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {stripTypeScriptTypes} from 'node:module';
 import {inspectSavedChatWork,authorizeSavedChatNewDevelopment}
  from '../src/reality-saved-chat-work-adapter-v1.js';
 import {admitOwnerNewDevelopment,readOwnerNewDevelopment}
  from '../src/reality-chat-new-development-adapter-v1.js';
 import {generateNextSignedChatDevelopmentDraft,runExactSavedChatDevelopmentWake}
  from '../src/reality-chat-new-development-worker-v1.js';
-import {continueChatNewDevelopmentCandidate}
+import {continueChatNewDevelopmentCandidate,runExactSavedChatCandidatePublishWake}
  from '../src/reality-chat-new-development-publisher-v1.js';
 
 const owner='85eeae0b-2988-43c4-b20c-590fb51da70d';
@@ -321,4 +322,71 @@ test('new model code never runs or installs in broker/CI, and signed wake owns g
  assert.match(index,/ADMIT_SIGNED_NEW_DEVELOPMENT/);
  assert.match(api,/authorizeSavedChatNewDevelopment/);
  assert.doesNotMatch(api,/installation_authorized:true/);
+});
+
+
+test('exact saved Chat publication returns a staged artifact only from its own signed wake',async()=>{
+ const id=n=>'11111111-2222-4333-8444-'+String(n).padStart(12,'0');
+ const event=id(41),runId=id(42),leaseId=id(43),shift=id(44),commit='c'.repeat(40);
+ const penv={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE'};
+ const flags={source_installed:false,installation_authorized:false,original_job_completed:false,production_changed:false,
+  new_shift_started:false,feature_acceptance_verified:false,independent_ci_verified:false};
+ const delivery={kind:'RESUME',event_id:event,owner_id:owner,shift_id:shift,release_sha:release};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:event,shift_id:shift,worker_run_id:runId,
+  original_work_id:workId,execution_authorized:false,original_job_completed:false,production_changed:false};
+ const witness={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:runId,
+  shift_id:shift,release_sha:release,release_activated:false};
+ const seen=[];
+ const input={db,env:penv,delivery,claim,release:witness,runId,leaseId,
+  fetchImpl:async(_url,req)=>{
+   seen.push('broker');
+   assert.deepEqual(JSON.parse(req.body),{
+    action:'stage_or_verify_exact_saved_chat_development',base_branch:penv.VERCEL_GIT_COMMIT_REF,base_sha:release,
+    event_id:event,worker_run_id:runId,lease_id:leaseId});
+   return {ok:true,json:async()=>({...flags,status:'NEW_CHAT_DEVELOPMENT_PROVIDER_CANDIDATE_STAGED',
+    original_work_id:workId,artifact_commit_sha:commit})};
+  },
+  call:async(_db,rpc,args)=>{
+   seen.push(rpc);
+   assert.deepEqual(args,{p_event:event,p_run:runId,p_lease:leaseId,p_sha:release,p_artifact_commit_sha:commit});
+   return {...flags,status:'EXACT_SAVED_CHAT_CANDIDATE_STAGE_REOBSERVED',owner_id:owner,
+    original_work_id:workId,wake_event_id:event,artifact_commit_sha:commit,durable_chat_goal_receipt_reobserved:true,
+    execution_authorized:false,replay_authorized:false};
+  }};
+ const disabled=await continueChatNewDevelopmentCandidate({db,env:penv,fetchImpl:input.fetchImpl});
+ assert.equal(disabled.status,'CHAT_NEW_DEV_EXACT_PUBLICATION_WAKE_UNVERIFIED');
+ const deny=await runExactSavedChatCandidatePublishWake({...input,release:{...witness,release_sha:commit}});
+ assert.equal(deny.status,'EXACT_SAVED_CHAT_PUBLICATION_UNVERIFIED_NO_REPLAY');
+ assert.deepEqual(seen,[]);
+ const pass=await runExactSavedChatCandidatePublishWake(input);
+ assert.equal(pass.status,'EXACT_SAVED_CHAT_CANDIDATE_STAGE_REOBSERVED');
+ assert.equal(pass.installation_authorized,false);
+ assert.equal(pass.independent_ci_verified,false);
+ assert.deepEqual(seen,['broker','reality_ack_exact_saved_chat_candidate_staged_v1']);
+});
+
+test('exact publication broker never falls back to the global candidate selector',async()=>{
+ const source=readFileSync(new URL('../supabase/functions/reality-chat-new-development-broker-v1/index.ts',import.meta.url),'utf8');
+ let handler;
+ const id=n=>'11111111-2222-4333-8444-'+String(n).padStart(12,'0');
+ const calls=[];
+ const Deno={serve:x=>{handler=x;},env:{get:k=>k==='SUPABASE_URL'?db.url:k==='REALITY_GITHUB_BROKER_TOKEN'?'x'.repeat(32):undefined}};
+ const http=async(url,request)=>{
+  calls.push(String(url));
+  assert(String(url).endsWith('/reality_read_exact_saved_chat_publish_candidate_v1'));
+  assert.deepEqual(JSON.parse(request.body),{p_event:id(51),p_run:id(52),p_lease:id(53),p_sha:release});
+  return {ok:true,json:async()=>({status:'NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE'})};
+ };
+ new Function('Deno','fetch',stripTypeScriptTypes(source))(Deno,http);
+ const send=body=>handler(new Request('https://fixture.invalid/',{method:'POST',
+  headers:{'content-type':'application/json',apikey:db.secretKey,authorization:'Bearer '+db.secretKey},body:JSON.stringify(body)}));
+ const body={action:'stage_or_verify_exact_saved_chat_development',base_branch:env.VERCEL_GIT_COMMIT_REF,base_sha:release,
+  event_id:id(51),worker_run_id:id(52),lease_id:id(53)};
+ const denied=await send({...body,lease_id:'wrong'});
+ assert.equal(denied.status,400);
+ assert.deepEqual(calls,[]);
+ const empty=await send(body);
+ assert.equal((await empty.json()).status,'NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE');
+ assert.equal(calls.length,1);
 });

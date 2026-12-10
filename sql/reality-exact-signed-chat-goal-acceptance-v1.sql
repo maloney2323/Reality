@@ -147,7 +147,7 @@ CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_work_event_binding_
 DECLARE e record; g jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_CHAT_GOAL_ACCEPTANCE_SERVICE_ONLY';END IF;
- IF p_key IS NULL OR p_key NOT IN('VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE','RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY','GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT') THEN RETURN NULL;END IF;
+ IF p_key IS NULL OR p_key NOT IN('VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE','RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY','GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT','PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE') THEN RETURN NULL;END IF;
  SELECT ev.owner_id,ev.shift_id,ev.original_work_id,ev.source_ref,ev.continuity_revision,ev.continuity_head_sha256,
   ev.source_receipt_sha256,a.runtime_scope,a.runtime_scope->>'continuity_root_id' root
  INTO STRICT e FROM reality_internal.final_loop_resume_events_v1 ev
@@ -263,13 +263,14 @@ GRANT EXECUTE ON FUNCTION public.reality_reconcile_exact_expired_chat_work_v1(uu
 
 -- Marshal an independently qualified, current signed wake into the existing
 -- saved Chat draft builder. There is no ordinary shift sweep or provider write.
-CREATE OR REPLACE FUNCTION reality_internal.lock_exact_saved_chat_development_v1(
- p_event uuid,p_run uuid,p_lease uuid,p_sha text
+CREATE OR REPLACE FUNCTION reality_internal.lock_exact_saved_chat_development_action_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text,action text
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $saved_chat$
 DECLARE b jsonb; h record; fence_deadline timestamptz;
- action constant text:='GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT';
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'CHAT_DEV_SERVICE_ONLY';END IF;
+ IF action IS NULL OR action NOT IN ('GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT',
+  'PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE') THEN RETURN NULL;END IF;
  SELECT least(a.expires_at,l.lease_expires_at) INTO fence_deadline FROM reality_internal.final_loop_resume_events_v1 e
  JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=e.release_continuation_claim_id
  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease AND l.released_at IS NULL
@@ -301,6 +302,12 @@ BEGIN
   'conversation_id',h.conversation_id,'message_sha256',h.message_sha256,'signed_expires_at',fence_deadline,'draft',h.development);
 EXCEPTION WHEN no_data_found OR too_many_rows OR invalid_text_representation THEN RETURN NULL;
 END $saved_chat$;
+REVOKE ALL ON FUNCTION reality_internal.lock_exact_saved_chat_development_action_v1(uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.lock_exact_saved_chat_development_action_v1(uuid,uuid,uuid,text,text) TO service_role;
+CREATE OR REPLACE FUNCTION reality_internal.lock_exact_saved_chat_development_v1(p_event uuid,p_run uuid,p_lease uuid,p_sha text)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $saved_draft$
+ SELECT reality_internal.lock_exact_saved_chat_development_action_v1(p_event,p_run,p_lease,p_sha,'GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT')
+$saved_draft$;
 REVOKE ALL ON FUNCTION reality_internal.lock_exact_saved_chat_development_v1(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.lock_exact_saved_chat_development_v1(uuid,uuid,uuid,text) TO service_role;
 
@@ -362,6 +369,154 @@ BEGIN
 END $saved_ack$;
 REVOKE ALL ON FUNCTION public.reality_ack_exact_saved_chat_development_v1(uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_ack_exact_saved_chat_development_v1(uuid,uuid,uuid,text,text) TO service_role;
+
+-- Only a separately signed publication event may access a signed draft's
+-- candidate. The draft receipt is lineage evidence, not publication authority.
+CREATE OR REPLACE FUNCTION public.reality_read_exact_saved_chat_publish_candidate_v1(p_event uuid,p_run uuid,p_lease uuid,p_sha text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $publish_scope$
+DECLARE b jsonb; d jsonb; digest text; expected_draft text;
+ denied constant jsonb:='{"status":"NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE"}'::jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'CHAT_DEV_SERVICE_ONLY';END IF;
+ b:=reality_internal.lock_exact_saved_chat_development_action_v1(p_event,p_run,p_lease,p_sha,
+  'PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE');
+ d:=b->'draft';
+ digest:=d->'evidence'->>'candidate_sha256';
+ expected_draft:=d->>'signed_draft_event_id';
+ IF b IS NULL OR b->'approved_scope'->>'candidate_publish_only' IS DISTINCT FROM 'true'
+  OR coalesce(d->>'phase','') NOT IN ('DRAFT_GENERATED','PUBLISH_FENCED','CANDIDATE_STAGED')
+  OR coalesce(digest,'')!~'^sha256:[a-f0-9]{64}$' OR coalesce(expected_draft,'')!~'^[a-f0-9-]{36}$'
+  OR b->'approved_scope'->>'saved_chat_draft_event_id' IS DISTINCT FROM expected_draft
+  OR b->'approved_scope'->>'saved_chat_candidate_sha256' IS DISTINCT FROM digest
+  OR (d->>'phase' IN ('PUBLISH_FENCED','CANDIDATE_STAGED') AND d->>'signed_publish_event_id' IS DISTINCT FROM p_event::text)
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+   JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=e.governed_wake_worker_run_id AND r.status='COMPLETED'
+   WHERE e.event_id=expected_draft::uuid AND e.event_id<>p_event AND e.owner_id::text=b->>'owner_id'
+   AND e.shift_id::text=b->>'shift_id' AND e.original_work_id=b->>'original_work_id' AND e.source_ref=b->>'source_ref'
+   AND e.source_receipt_sha256=b->>'message_sha256'
+   AND e.signal_next_action='GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT'
+   AND e.state='SHADOW_OBSERVED' AND e.observed_at IS NOT NULL AND r.finished_at>=e.observed_at)
+ THEN RETURN denied;END IF;
+ IF d->>'phase'<>'CANDIDATE_STAGED' AND digest IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+   pg_catalog.convert_to((d->'candidate')::text,'UTF8')),'hex') THEN RETURN denied;END IF;
+ RETURN pg_catalog.jsonb_build_object('status','EXACT_SIGNED_CHAT_NEW_DEVELOPMENT_CANDIDATE',
+  'message_id',b->'message_id','request_id',b->'request_id','owner_id',b->'owner_id','conversation_id',b->'conversation_id',
+  'source_sha256',b->'message_sha256','original_work_id',b->'original_work_id','phase',d->'phase',
+  'candidate',d->'candidate','evidence',d->'evidence','release_sha',p_sha,'publish_event_id',p_event,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false,'new_shift_started',false);
+EXCEPTION WHEN invalid_text_representation THEN RETURN denied;
+END $publish_scope$;
+REVOKE ALL ON FUNCTION public.reality_read_exact_saved_chat_publish_candidate_v1(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_exact_saved_chat_publish_candidate_v1(uuid,uuid,uuid,text) TO service_role;
+
+-- One underlying atomic fence for the old and exact entry points. The
+-- legacy caller cannot stage a candidate from the new signed-draft lane.
+CREATE OR REPLACE FUNCTION reality_internal.fence_chat_new_development_publish_scoped_v1(
+ p_message_id uuid,p_candidate_sha256 text,p_publish_event uuid,p_run uuid,p_lease uuid,p_sha text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $publish_fence$
+DECLARE i record; candidate jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'CHAT_DEV_SERVICE_ONLY';END IF;
+ IF p_publish_event IS NOT NULL THEN
+  candidate:=public.reality_read_exact_saved_chat_publish_candidate_v1(p_publish_event,p_run,p_lease,p_sha);
+  IF candidate->>'status' IS DISTINCT FROM 'EXACT_SIGNED_CHAT_NEW_DEVELOPMENT_CANDIDATE'
+   OR candidate->>'phase' IS DISTINCT FROM 'DRAFT_GENERATED'
+   OR coalesce(p_candidate_sha256,'')!~'^sha256:[a-f0-9]{64}$'
+   OR candidate->'evidence'->>'candidate_sha256' IS DISTINCT FROM p_candidate_sha256
+  THEN RETURN '{"status":"NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE"}'::jsonb;END IF;
+  p_message_id:=(candidate->>'message_id')::uuid;
+ END IF;
+ IF p_message_id IS NULL OR coalesce(p_candidate_sha256,'')!~'^sha256:[a-f0-9]{64}$'
+ THEN RAISE EXCEPTION 'CHAT_DEV_EXACT_CANDIDATE_REQUIRED';END IF;
+ SELECT * INTO STRICT i FROM reality_internal.chat_work_handoffs_v1 WHERE message_id=p_message_id FOR UPDATE;
+ IF i.development->>'phase' IS DISTINCT FROM 'DRAFT_GENERATED' OR
+  i.development->'evidence'->>'candidate_sha256' IS DISTINCT FROM p_candidate_sha256 OR
+  i.development->>'source_sha256' IS DISTINCT FROM i.message_sha256 OR
+  i.development->'candidate'->>'base_sha' IS DISTINCT FROM i.development->>'release_sha' OR
+  i.development->>'installation_authorized' IS DISTINCT FROM 'false' OR
+  (i.development ? 'signed_draft_event_id') IS DISTINCT FROM (p_publish_event IS NOT NULL)
+ THEN RAISE EXCEPTION 'CHAT_DEV_ONE_USE_PUBLISH_FENCE_DRIFT';END IF;
+ UPDATE reality_internal.chat_work_handoffs_v1 SET development=development||pg_catalog.jsonb_build_object(
+   'phase','PUBLISH_FENCED','publish_fenced_at',pg_catalog.clock_timestamp())||
+   CASE WHEN p_publish_event IS NULL THEN '{}'::jsonb ELSE pg_catalog.jsonb_build_object('signed_publish_event_id',p_publish_event) END
+ WHERE message_id=p_message_id AND development->>'phase'='DRAFT_GENERATED';
+ IF NOT FOUND THEN RAISE EXCEPTION 'CHAT_DEV_FENCE_ATOMIC_LOST';END IF;
+ RETURN pg_catalog.jsonb_build_object('status','EXACT_CHAT_DEVELOPMENT_PUBLISH_FENCED',
+  'message_id',p_message_id,'original_work_id',i.development->>'original_work_id','candidate_sha256',p_candidate_sha256,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false,'new_shift_started',false);
+END $publish_fence$;
+REVOKE ALL ON FUNCTION reality_internal.fence_chat_new_development_publish_scoped_v1(uuid,text,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.fence_chat_new_development_publish_scoped_v1(uuid,text,uuid,uuid,uuid,text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_fence_chat_new_development_publish_v1(p_message_id uuid,p_candidate_sha256 text)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $legacy_fence$
+ SELECT reality_internal.fence_chat_new_development_publish_scoped_v1(p_message_id,p_candidate_sha256,NULL,NULL,NULL,NULL)
+$legacy_fence$;
+REVOKE ALL ON FUNCTION public.reality_fence_chat_new_development_publish_v1(uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_fence_chat_new_development_publish_v1(uuid,text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_fence_exact_saved_chat_publish_candidate_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_candidate_sha256 text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $exact_publish_fence$
+DECLARE result jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'CHAT_DEV_SERVICE_ONLY';END IF;
+ IF p_event IS NULL THEN RETURN '{"status":"NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE"}'::jsonb;END IF;
+ result:=reality_internal.fence_chat_new_development_publish_scoped_v1(NULL,p_candidate_sha256,p_event,p_run,p_lease,p_sha);
+ RETURN result||pg_catalog.jsonb_build_object('publish_event_id',p_event);
+END $exact_publish_fence$;
+REVOKE ALL ON FUNCTION public.reality_fence_exact_saved_chat_publish_candidate_v1(uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_fence_exact_saved_chat_publish_candidate_v1(uuid,uuid,uuid,text,text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_read_next_chat_new_development_candidate_v2()
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $legacy_candidates$
+DECLARE i record;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'CHAT_DEV_SERVICE_ONLY';END IF;
+ SELECT * INTO i FROM reality_internal.chat_work_handoffs_v1
+ WHERE development->>'phase' IN ('DRAFT_GENERATED','PUBLISH_FENCED','CANDIDATE_STAGED')
+  AND NOT(development ? 'signed_draft_event_id')
+ ORDER BY created_at,message_id LIMIT 1;
+ IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','NO_CURRENT_CHAT_NEW_DEVELOPMENT_CANDIDATE');END IF;
+ IF i.development->>'source_sha256' IS DISTINCT FROM i.message_sha256 OR
+   i.development->>'original_work_id' !~ '^work:[a-f0-9]{32}$' OR
+   i.development->>'installation_authorized'<>'false' OR i.development->>'production_changed'<>'false'
+ THEN RAISE EXCEPTION 'CHAT_DEV_STALE_OR_UNSCOPED_SOURCE';END IF;
+ RETURN pg_catalog.jsonb_build_object('status','EXACT_SIGNED_CHAT_NEW_DEVELOPMENT_CANDIDATE',
+  'message_id',i.message_id,'request_id',i.request_id,'owner_id',i.owner_id,'conversation_id',i.conversation_id,
+  'source_sha256',i.message_sha256,'original_work_id',i.development->>'original_work_id',
+  'phase',i.development->>'phase','candidate',i.development->'candidate','evidence',i.development->'evidence',
+  'release_sha',i.development->>'release_sha','installation_authorized',false,
+  'original_job_completed',false,'production_changed',false,'new_shift_started',false);
+END $legacy_candidates$;
+REVOKE ALL ON FUNCTION public.reality_read_next_chat_new_development_candidate_v2() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_next_chat_new_development_candidate_v2() TO service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_ack_exact_saved_chat_candidate_staged_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_artifact_commit_sha text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $publish_ack$
+DECLARE c jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'CHAT_DEV_SERVICE_ONLY';END IF;
+ IF coalesce(p_artifact_commit_sha,'')!~'^[a-f0-9]{40}$' THEN RETURN NULL;END IF;
+ c:=public.reality_read_exact_saved_chat_publish_candidate_v1(p_event,p_run,p_lease,p_sha);
+ IF c->>'status' IS DISTINCT FROM 'EXACT_SIGNED_CHAT_NEW_DEVELOPMENT_CANDIDATE'
+  OR c->>'phase' IS DISTINCT FROM 'CANDIDATE_STAGED'
+  OR c->'evidence'->>'artifact_commit_sha' IS DISTINCT FROM p_artifact_commit_sha
+  OR c->'evidence'->>'provider_verified' IS DISTINCT FROM 'true'
+  OR c->'evidence'->>'feature_acceptance_verified' IS DISTINCT FROM 'false'
+ THEN RETURN NULL;END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+ WHERE event_id=p_event AND state='SHADOW_PENDING' AND governed_wake_worker_run_id=p_run;
+ IF NOT FOUND THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_PUBLICATION_EVENT_DRIFT';END IF;
+ RETURN pg_catalog.jsonb_build_object('status','EXACT_SAVED_CHAT_CANDIDATE_STAGE_REOBSERVED',
+  'wake_event_id',p_event,'owner_id',c->'owner_id','original_work_id',c->'original_work_id',
+  'artifact_commit_sha',p_artifact_commit_sha,'durable_chat_goal_receipt_reobserved',true,'independent_ci_verified',false,
+  'execution_authorized',false,'replay_authorized',false,'installation_authorized',false,
+  'production_changed',false,'original_job_completed',false);
+END $publish_ack$;
+REVOKE ALL ON FUNCTION public.reality_ack_exact_saved_chat_candidate_staged_v1(uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_ack_exact_saved_chat_candidate_staged_v1(uuid,uuid,uuid,text,text) TO service_role;
 
 CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_goal_event_scope_v1(
  p_event uuid,p_run uuid,p_lease uuid,p_sha text

@@ -321,6 +321,7 @@ SELECT 'EXACT_EXPIRED_SAVED_CHAT_WORK_RECONCILED_WITHOUT_REPLAY';
 -- lease. This fixture exposes that leaf contract so the native job can
 -- exercise the added signed scope, no-duplicate lease and receipt fence.
 ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN expires_at timestamptz DEFAULT now()+interval '1 hour';
+ALTER TABLE reality_internal.chat_work_handoffs_v1 ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
 CREATE FUNCTION public.reality_claim_chat_new_development_signed_v3(text,uuid,uuid,uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $ordinary_fixture$
 DECLARE h record; cid uuid:=gen_random_uuid();
@@ -348,6 +349,8 @@ DECLARE own uuid:=gen_random_uuid(); sid uuid:=gen_random_uuid(); root uuid:=gen
  digest text:=encode(sha256(convert_to(body,'UTF8')),'hex');
  rt jsonb; dv jsonb; received jsonb; draft jsonb:=jsonb_build_object('target_path','src/fixture.js','base_sha',sha);
  candidate text:='sha256:'||encode(sha256(convert_to(draft::text,'UTF8')),'hex');
+ pub_ev uuid:=gen_random_uuid(); pub_run uuid:=gen_random_uuid(); pub_lease uuid:=gen_random_uuid(); pub_release uuid:=gen_random_uuid();
+ pub_cap text:='PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE'; staged_commit text:=repeat('e',40);
 BEGIN
  INSERT INTO reality_internal.exact_recovery_guard_fixture VALUES(sid,jsonb_build_object(
   'status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',own,'shift_id',sid,'continuity_root_id',root,
@@ -395,7 +398,48 @@ BEGIN
  OR public.reality_ack_exact_saved_chat_development_v1(ev,run,lease,sha,candidate) IS NOT NULL
  OR (SELECT development->>'phase' FROM reality_internal.chat_work_handoffs_v1 WHERE message_id=peer) IS DISTINCT FROM 'QUEUED'
  THEN RAISE EXCEPTION 'DRAFT_RETURN_NOT_EXACT_OR_NEIGHBOR_MUTATED: %',received;END IF;
+ IF public.reality_read_next_chat_new_development_candidate_v2()->>'message_id'=msg::text
+ THEN RAISE EXCEPTION 'LEGACY_SELECTOR_EXPOSED_SIGNED_DRAFT';END IF;
+ BEGIN
+  PERFORM public.reality_fence_chat_new_development_publish_v1(msg,candidate);
+  RAISE EXCEPTION 'LEGACY_FENCE_ACCEPTED_SIGNED_DRAFT';
+ EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'CHAT_DEV_ONE_USE_PUBLISH_FENCE_DRIFT' THEN RAISE;END IF; END;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp() WHERE run_id=run;
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(pub_run,'STARTED',now(),NULL);
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(pub_release,own,sid,'CLAIMED_ONCE',sha,'fixture-ref',pub_cap,
+  rt||jsonb_build_object('saved_chat_request_id',req,'candidate_publish_only',true,'saved_chat_draft_event_id',ev,
+   'saved_chat_candidate_sha256',candidate),now()-interval '1 minute',now(),'ordinary-fixture','publish-fixture-alias',now()+interval '50 minutes');
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(own,sid,pub_run,sha,pub_lease,pub_release,'NORMAL_SIGNED_SHIFT',ARRAY[pub_cap],'fixture-ref');
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(pub_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '30 minutes');
+ INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(pub_ev,own,sid,original,src,h,2,pub_release,pub_run,1,gen_random_uuid(),
+  pub_cap,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING',digest,prior,
+  'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||h||'|2|'||prior||'|'||digest,'UTF8')),'hex'),NULL);
+ IF public.reality_fence_exact_saved_chat_publish_candidate_v1(ev,run,lease,sha,candidate)->>'status'
+  IS DISTINCT FROM 'NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE'
+ OR public.reality_fence_exact_saved_chat_publish_candidate_v1(pub_ev,pub_run,lease,sha,candidate)->>'status'
+  IS DISTINCT FROM 'NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE'
+ OR public.reality_fence_exact_saved_chat_publish_candidate_v1(pub_ev,pub_run,pub_lease,sha,'sha256:'||repeat('0',64))->>'status'
+  IS DISTINCT FROM 'NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE'
+ THEN RAISE EXCEPTION 'DRAFT_AUTHORITY_WRONG_LEASE_OR_WRONG_DIGEST_ALLOWED_PUBLICATION';END IF;
+ received:=public.reality_fence_exact_saved_chat_publish_candidate_v1(pub_ev,pub_run,pub_lease,sha,candidate);
+ IF NOT coalesce(received @> jsonb_build_object('status','EXACT_CHAT_DEVELOPMENT_PUBLISH_FENCED','message_id',msg,
+  'publish_event_id',pub_ev,'installation_authorized',false),false)
+ OR public.reality_fence_exact_saved_chat_publish_candidate_v1(pub_ev,pub_run,pub_lease,sha,candidate)->>'status'
+  IS DISTINCT FROM 'NO_EXACT_SAVED_CHAT_PUBLICATION_SCOPE'
+ THEN RAISE EXCEPTION 'SIGNED_PUBLICATION_FENCE_MISSING_OR_REPLAYED: %',received;END IF;
+ -- Fixture for the existing provider recorder's durable stage shape. The test
+ -- has no provider traffic; its receipt is used only for native acknowledgement.
+ UPDATE reality_internal.chat_work_handoffs_v1
+ SET development=(development-'candidate')||jsonb_build_object('phase','CANDIDATE_STAGED',
+  'evidence',(development->'evidence')||jsonb_build_object('artifact_commit_sha',staged_commit,
+   'provider_verified',true,'feature_acceptance_verified',false))
+ WHERE message_id=msg;
+ received:=public.reality_ack_exact_saved_chat_candidate_staged_v1(pub_ev,pub_run,pub_lease,sha,staged_commit);
+ IF NOT coalesce(received @> jsonb_build_object('status','EXACT_SAVED_CHAT_CANDIDATE_STAGE_REOBSERVED',
+  'artifact_commit_sha',staged_commit,'independent_ci_verified',false,'installation_authorized',false,'replay_authorized',false),false)
+ THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_PUBLICATION_ACK_MISSING: %',received;END IF;
 END $ordinary$;
 RESET ROLE;
 SELECT 'EXACT_ORDINARY_SAVED_CHAT_DRAFT_LEASE_AND_RETURN_NO_REPLAY';
+SELECT 'EXACT_SAVED_CHAT_PUBLICATION_FENCE_AND_STAGE_RETURN_NO_REPLAY';
 ROLLBACK;
