@@ -6,7 +6,7 @@ import {inspectSavedChatWork,authorizeSavedChatNewDevelopment}
  from '../src/reality-saved-chat-work-adapter-v1.js';
 import {admitOwnerNewDevelopment,readOwnerNewDevelopment}
  from '../src/reality-chat-new-development-adapter-v1.js';
-import {generateNextSignedChatDevelopmentDraft}
+import {generateNextSignedChatDevelopmentDraft,runExactSavedChatDevelopmentWake}
  from '../src/reality-chat-new-development-worker-v1.js';
 import {continueChatNewDevelopmentCandidate}
  from '../src/reality-chat-new-development-publisher-v1.js';
@@ -167,7 +167,17 @@ test('new development code generator cannot claim without signed model/preview s
  }
  assert.equal(claims,0);
 });
-test('signed developer can draft a bounded real source change using frozen Git readbacks',async()=>{
+for(const exact of [false,true])test(exact?
+ 'the existing builder executes an ordinary exact saved Chat wake and returns one durable draft':
+ 'signed developer can draft a bounded real source change using frozen Git readbacks',async()=>{
+ const cap='GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT';
+ const id=n=>'11111111-2222-4333-8444-'+String(n).padStart(12,'0');
+ const event=id(31),run=id(32),lease=id(33),shift=id(34);
+ const delivery={kind:'RESUME',event_id:event,owner_id:owner,shift_id:shift,release_sha:release};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:event,shift_id:shift,worker_run_id:run,
+  original_work_id:workId,source_ref,execution_authorized:false,original_job_completed:false,production_changed:false};
+ const witness={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,
+  shift_id:shift,release_sha:release,release_activated:false};
  const sourceText='// Real module source\nexport function calendarWidget() { return \'old calendar\'; }\n'+
   'export function existingDate(){return new Date(0);}\n';
  const bytes=Buffer.from(sourceText);
@@ -209,10 +219,21 @@ test('signed developer can draft a bounded real source change using frozen Git r
   }
   throw Error('UNEXPECTED_SOURCE_REQUEST:'+url);
  };
+ const sequence=[];
  const callRpc=async(_db,name,args)=>{
-  if(name==='reality_claim_chat_new_development_release_v2'){
-   assert.equal(args.p_release_sha,release);
-   return original;
+  sequence.push(name);
+  if(name===(exact?'reality_claim_exact_saved_chat_development_v1':'reality_claim_chat_new_development_release_v2')){
+   assert.deepEqual(args,exact?{p_event:event,p_run:run,p_lease:lease,p_sha:release}:{p_release_sha:release});
+   assert.equal(modelCalls,0);
+   return exact?{...original,wake_event_id:event}:original;
+  }
+  if(exact&&name==='reality_ack_exact_saved_chat_development_v1'){
+   assert.deepEqual(args,{p_event:event,p_run:run,p_lease:lease,p_sha:release,p_candidate_sha256:'sha256:'+'d'.repeat(64)});
+   assert.equal(stored,1);
+   return {status:'EXACT_SAVED_CHAT_DEVELOPMENT_DRAFT_REOBSERVED',owner_id:owner,shift_id:shift,wake_event_id:event,
+    original_work_id:workId,candidate_sha256:'sha256:'+'d'.repeat(64),durable_chat_goal_receipt_reobserved:true,
+    independent_ci_verified:false,execution_authorized:false,installation_authorized:false,
+    original_job_completed:false,replay_authorized:false,production_changed:false};
   }
   if(name==='reality_record_chat_new_development_draft_v1'){
    stored++;assert.equal(args.p_target_path,path);
@@ -228,14 +249,24 @@ test('signed developer can draft a bounded real source change using frozen Git r
   }
   throw Error('NO_OTHER_DB_WRITES:'+name);
  };
- const actual=await generateNextSignedChatDevelopmentDraft({
-  db,env:{...env,REALITY_STANDALONE_OPENAI_API_KEY:'sk-test-key-isolated-123456789012345',
-   REALITY_OPENAI_MODEL:'gpt-5.4'},
-  fetchImpl,callRpc
- });
- assert.equal(actual.status,'CHAT_NEW_DEVELOPMENT_CODE_DRAFT_GENERATED');
+ const input={db,env:{...env,REALITY_STANDALONE_OPENAI_API_KEY:'sk-test-key-isolated-123456789012345',
+   REALITY_OPENAI_MODEL:'gpt-5.4',...(exact?{REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+    REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:cap}:{})},fetchImpl,callRpc};
+ if(exact){
+  assert.equal((await generateNextSignedChatDevelopmentDraft(input)).status,'EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_WAKE_REQUIRED');
+  const wrong=await runExactSavedChatDevelopmentWake({...input,delivery,claim:{...claim,event_id:id(35)},release:witness,runId:run,leaseId:lease});
+  assert.equal(wrong.status,'EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_WAKE_UNVERIFIED_NO_REPLAY');
+  assert.equal(sequence.length,0);
+ }
+ const actual=exact?await runExactSavedChatDevelopmentWake({...input,delivery,claim,release:witness,runId:run,leaseId:lease}):
+  await generateNextSignedChatDevelopmentDraft(input);
+ assert.equal(actual.status,exact?'EXACT_SAVED_CHAT_DEVELOPMENT_DRAFT_REOBSERVED':'CHAT_NEW_DEVELOPMENT_CODE_DRAFT_GENERATED');
  assert.equal(actual.original_work_id,workId);
- assert.equal(actual.model_generated,true);
+ if(exact){
+  assert.equal(actual.durable_chat_goal_receipt_reobserved,true);
+  assert.deepEqual(sequence,['reality_claim_exact_saved_chat_development_v1','reality_record_chat_new_development_draft_v1',
+   'reality_ack_exact_saved_chat_development_v1']);
+ }else assert.equal(actual.model_generated,true);
  assert.equal(actual.independent_ci_verified,false);
  assert.equal(actual.installation_authorized,false);
  assert.equal(modelCalls,2);

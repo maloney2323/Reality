@@ -317,4 +317,85 @@ BEGIN
 END $reconciled$;
 RESET ROLE;
 SELECT 'EXACT_EXPIRED_SAVED_CHAT_WORK_RECONCILED_WITHOUT_REPLAY';
+-- The production legacy builder owns creation of the ordinary draft
+-- lease. This fixture exposes that leaf contract so the native job can
+-- exercise the added signed scope, no-duplicate lease and receipt fence.
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN expires_at timestamptz DEFAULT now()+interval '1 hour';
+CREATE FUNCTION public.reality_claim_chat_new_development_signed_v3(text,uuid,uuid,uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $ordinary_fixture$
+DECLARE h record; cid uuid:=gen_random_uuid();
+BEGIN
+ SELECT i.* INTO STRICT h FROM reality_internal.chat_work_handoffs_v1 i
+ WHERE owner_id=$2 AND conversation_id=$3 AND request_id=$4
+  AND development->>'phase'='QUEUED' AND development->>'release_sha'=$1 FOR UPDATE;
+ UPDATE reality_internal.chat_work_handoffs_v1
+ SET development=development||jsonb_build_object('phase','CLAIMED','claim_id',cid,'claim_expires_at',now()+interval '2 hours')
+ WHERE message_id=h.message_id;
+ RETURN jsonb_build_object('status','SIGNED_NEW_DEVELOPMENT_SOURCE_LEASED','claim_id',cid,'claim_expires_at',now()+interval '2 hours',
+  'message_id',h.message_id,'owner_id',h.owner_id,'conversation_id',h.conversation_id,'request_id',h.request_id,
+  'original_work_id',h.development->'original_work_id','source_ref',h.development->'source_ref',
+  'message_sha256',h.message_sha256,'release_sha',$1);
+END $ordinary_fixture$;
+SET ROLE service_role;
+DO $ordinary$
+DECLARE own uuid:=gen_random_uuid(); sid uuid:=gen_random_uuid(); root uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
+ run uuid:=gen_random_uuid(); lease uuid:=gen_random_uuid(); rel uuid:=gen_random_uuid();
+ msg uuid:=gen_random_uuid(); peer uuid:=gen_random_uuid(); conv uuid:=gen_random_uuid(); req uuid:=gen_random_uuid(); req2 uuid:=gen_random_uuid();
+ h text:='sha256:'||repeat('1',64); prior text:='sha256:'||repeat('2',64); plan text:='sha256:'||repeat('3',64);
+ src text:='supabase:reality_chat_messages:'||msg::text; original text:='work:'||repeat('a',32);
+ sha text:=repeat('b',40); act text:='GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT';
+ body text:='A saved ordinary development instruction';
+ digest text:=encode(sha256(convert_to(body,'UTF8')),'hex');
+ rt jsonb; dv jsonb; received jsonb; draft jsonb:=jsonb_build_object('target_path','src/fixture.js','base_sha',sha);
+ candidate text:='sha256:'||encode(sha256(convert_to(draft::text,'UTF8')),'hex');
+BEGIN
+ INSERT INTO reality_internal.exact_recovery_guard_fixture VALUES(sid,jsonb_build_object(
+  'status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',own,'shift_id',sid,'continuity_root_id',root,
+  'continuity_head_sha256',h,'revision',2,'worldline_parent_links_verified',true,'unverified_handoffs',0,'execution_authorized',false,
+  'obligations',jsonb_build_array(jsonb_build_object('original_work_id',original,'source_ref',src,'continuity_identity_verified',true,
+   'source_proof_verified',true,'qualifier_digest_verified',true,'independent_original_outcome_verified',false))));
+ INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES(sid,own);
+ INSERT INTO reality_internal.governed_employee_shift_worker_pulses_v1 VALUES(sid,own,'WAKE_RECEIVED',now());
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(run,'STARTED',now(),NULL);
+ rt:=jsonb_build_object('continuity_root_id',root,'continuity_head_sha256',h,'continuity_revision',2,'source_ref',src,
+  'original_work_id',original,'message_sha256',digest,'saved_chat_conversation_id',conv,'saved_chat_request_id',req2,
+  'plan_fingerprint',plan,'target_deployment_id','ordinary-fixture')||
+  '{"target_environment":"CANONICAL_BENCHMARK_PREVIEW","chat_goal_qualification_only":true,"production_changed":false,
+    "child_execution_enabled":false,"parent_delivery_enabled":false,"independent_gateway_ci_verified":true,
+    "independent_qualification_branch_verified":true}'::jsonb;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES(rel,own,sid,'CLAIMED_ONCE',sha,'fixture-ref',act,
+  rt,now()-interval '1 minute',now(),'ordinary-fixture','ordinary-fixture-alias',now()+interval '50 minutes');
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES(own,sid,run,sha,lease,rel,'NORMAL_SIGNED_SHIFT',ARRAY[act],'fixture-ref');
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES(lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '40 minutes');
+ INSERT INTO reality_internal.final_loop_resume_events_v1 VALUES(ev,own,sid,original,src,h,2,rel,run,1,gen_random_uuid(),
+  act,'QUALIFIER_PROOF_CHANGED','SHADOW_PENDING',digest,prior,
+  'sha256:'||encode(sha256(convert_to(sid::text||'|'||original||'|'||h||'|2|'||prior||'|'||digest,'UTF8')),'hex'),NULL);
+ dv:=jsonb_build_object('phase','QUEUED','original_work_id',original,'source_ref',src,'source_sha256',digest,'release_sha',sha,
+  'original_job_completed',false,'installation_authorized',false,'production_changed',false);
+ INSERT INTO public.reality_chat_messages VALUES(msg,'user',own,conv,req,body),(peer,'user',own,conv,req2,body);
+ INSERT INTO reality_internal.chat_work_handoffs_v1(message_id,owner_id,conversation_id,request_id,message_sha256,development,shift_id,plan_fingerprint)
+ VALUES(msg,own,conv,req,digest,dv,sid,plan),(peer,own,conv,req2,digest,dv,sid,plan);
+ IF public.reality_claim_exact_saved_chat_development_v1(ev,run,lease,sha) IS NOT NULL
+ THEN RAISE EXCEPTION 'DIFFERENT_CHAT_REQUEST_REACHED_BUILDER';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=jsonb_set(rt,'{saved_chat_request_id}',to_jsonb(req)) WHERE claim_id=rel;
+ received:=public.reality_claim_exact_saved_chat_development_v1(ev,run,lease,sha);
+ IF NOT coalesce(received @> jsonb_build_object('status','SIGNED_NEW_DEVELOPMENT_SOURCE_LEASED','message_id',msg,'wake_event_id',ev),false)
+ OR (received->>'claim_expires_at')::timestamptz IS DISTINCT FROM now()+interval '40 minutes'
+ OR public.reality_claim_exact_saved_chat_development_v1(ev,run,lease,sha) IS NOT NULL
+ THEN RAISE EXCEPTION 'BUILDER_CLAIM_NOT_EXACT_BOUNDED_AND_ONE_USE: %',received;END IF;
+ UPDATE reality_internal.chat_work_handoffs_v1 SET development=development||
+  jsonb_build_object('phase','DRAFT_GENERATED','model_generated',true,'independent_ci_verified',false,'candidate',draft,
+   'evidence',jsonb_build_object('candidate_sha256',candidate,'result','MODEL_CANDIDATE_UNTESTED_NO_INSTALLATION'))
+ WHERE message_id=msg;
+ IF public.reality_ack_exact_saved_chat_development_v1(ev,run,lease,sha,'sha256:'||repeat('0',64)) IS NOT NULL
+ THEN RAISE EXCEPTION 'FOREIGN_DRAFT_ACKNOWLEDGED';END IF;
+ received:=public.reality_ack_exact_saved_chat_development_v1(ev,run,lease,sha,candidate);
+ IF NOT coalesce(received @> jsonb_build_object('status','EXACT_SAVED_CHAT_DEVELOPMENT_DRAFT_REOBSERVED',
+  'original_work_id',original,'installation_authorized',false,'replay_authorized',false),false)
+ OR public.reality_ack_exact_saved_chat_development_v1(ev,run,lease,sha,candidate) IS NOT NULL
+ OR (SELECT development->>'phase' FROM reality_internal.chat_work_handoffs_v1 WHERE message_id=peer) IS DISTINCT FROM 'QUEUED'
+ THEN RAISE EXCEPTION 'DRAFT_RETURN_NOT_EXACT_OR_NEIGHBOR_MUTATED: %',received;END IF;
+END $ordinary$;
+RESET ROLE;
+SELECT 'EXACT_ORDINARY_SAVED_CHAT_DRAFT_LEASE_AND_RETURN_NO_REPLAY';
 ROLLBACK;

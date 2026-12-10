@@ -423,7 +423,8 @@ export default async function handler(req,res){
   };
 
   const deliveryCapability=process.env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY;
-  const exactChatGoalLane=['VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW','STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE','RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY'].includes(deliveryCapability);
+  const savedChatDevelopmentLane=deliveryCapability==='GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT';
+  const exactChatGoalLane=savedChatDevelopmentLane||['VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW','STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE','RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY'].includes(deliveryCapability);
   const originalLineageLane=deliveryCapability==='VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI';
   const repairCandidateLane=deliveryCapability==='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE';
   const childSourceStagingLane=deliveryCapability==='STAGE_EXACT_SIGNED_CHILD_SOURCE';
@@ -587,8 +588,11 @@ export default async function handler(req,res){
    const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
     {expectedShiftId:wakeReceipt.shift_id});
    const witness=await readSignedWorkerReleaseWitness(graph,{exactChatGoalEvent:true});
-   const outcome=await Universe.runClaimedSignedChatGoal({db,claim:canonicalWakeClaim,delivery:governedWakeScope,
-    release:witness.signedWorkerDurableReleaseWake,runId:actualWorkerRunId,leaseId:governedWakeClaimId});
+   const chatAction={db,claim:canonicalWakeClaim,delivery:governedWakeScope,
+    release:witness.signedWorkerDurableReleaseWake,runId:actualWorkerRunId,leaseId:governedWakeClaimId};
+   const outcome=savedChatDevelopmentLane?
+    await (await import('../../src/reality-chat-new-development-worker-v1.js')).runExactSavedChatDevelopmentWake(chatAction):
+    await Universe.runClaimedSignedChatGoal(chatAction);
    if((outcome.durable_chat_goal_receipt_reobserved!==true&&outcome.durable_preapproval_receipt_reobserved!==true&&
      outcome.durable_quarantine_receipt_reobserved!==true&&outcome.durable_maintenance_target_review_reobserved!==true)||
     outcome.wake_event_id!==governedWakeScope.event_id||
