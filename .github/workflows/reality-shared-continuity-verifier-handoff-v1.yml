@@ -41,8 +41,12 @@ on:
       - 'sql/reality-exact-maintenance-install-target-review-wake-v1.sql'
       - 'sql/reality-exact-maintenance-install-target-wake-connection-v1.sql'
       - 'sql/reality-exact-saved-chat-ci-wake-v1.sql'
+      - 'supabase/migrations/20261210231500_owner_internal_start_job_scope_v1.sql'
+      - 'src/reality-start-job-internal-scope-v1.js'
+      - 'test/reality-start-job-internal-scope-v1.*'
       - 'sql/reality-exact-saved-chat-ci-wake-connection-v1.sql'
       - 'test/reality-exact-maintenance-install-target-review-wake-v1.sql'
+      - 'test/reality-exact-saved-chat-ci-release-activation-v1.test.js'
       - 'test/reality-exact-original-maintenance-case-ci-scope-v1.sql'
       - 'test/reality-frozen-regressions/reality-final-loop-*.test.js'
       - 'reality-final-loop-recovery-case-specs/**'
@@ -155,8 +159,12 @@ on:
       - 'sql/reality-exact-maintenance-install-target-review-wake-v1.sql'
       - 'sql/reality-exact-maintenance-install-target-wake-connection-v1.sql'
       - 'sql/reality-exact-saved-chat-ci-wake-v1.sql'
+      - 'supabase/migrations/20261210231500_owner_internal_start_job_scope_v1.sql'
+      - 'src/reality-start-job-internal-scope-v1.js'
+      - 'test/reality-start-job-internal-scope-v1.*'
       - 'sql/reality-exact-saved-chat-ci-wake-connection-v1.sql'
       - 'test/reality-exact-maintenance-install-target-review-wake-v1.sql'
+      - 'test/reality-exact-saved-chat-ci-release-activation-v1.test.js'
       - 'test/reality-exact-original-maintenance-case-ci-scope-v1.sql'
       - 'test/reality-frozen-regressions/reality-final-loop-*.test.js'
       - 'reality-final-loop-recovery-case-specs/**'
@@ -309,6 +317,8 @@ jobs:
           run_qualification_check node --test test/reality-final-loop-whole-cycle-acceptance-v1.test.js
           run_qualification_check node --test test/reality-exact-maintenance-target-review-direction-v1.test.js
           run_qualification_check node --test test/reality-exact-maintenance-target-review-broker-v1.test.js
+          run_qualification_check node --test test/reality-start-job-internal-scope-v1.test.js
+          run_qualification_check node --test test/reality-exact-saved-chat-ci-release-activation-v1.test.js
           run_qualification_check node --test test/reality-governed-signed-worker-control-plane-adapters-v1.test.js
           run_qualification_check node --test test/reality-universe-diagnostic-frozen-preparation-v1.test.js
           run_qualification_check node --test test/reality-final-loop-proof-carrying-recovery-v1.test.js
@@ -413,6 +423,9 @@ jobs:
           PGDATABASE: reality_recovery_smoke
         run: |
           node test/reality-final-loop-current-invocation-projection-v1.mjs
+          createdb reality_exact_start_job_scope
+          scope_digest="$(node test/reality-start-job-internal-scope-v1.test.js --print-fixture-digest)"
+          PGDATABASE=reality_exact_start_job_scope psql -X -v ON_ERROR_STOP=1 -v scope_digest="$scope_digest" -f test/reality-start-job-internal-scope-v1.sql
           createdb reality_exact_case_ci_scope
           PGDATABASE=reality_exact_case_ci_scope psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-original-maintenance-case-ci-scope-v1.sql
           createdb reality_exact_child_source_stage

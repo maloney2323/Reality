@@ -45,6 +45,14 @@
   'Reading the existing signed work, not authorizing or installing anything.');
  feedback.id='realityChatMaintenanceFeedback';
  feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
+ const internalActionLabels={
+  INVESTIGATE:'investigate',BUILD_PRIVATE_CANDIDATE:'build a private candidate',
+  STAGE_PRIVATE_CANDIDATE:'stage it privately',VERIFY_INDEPENDENTLY:'verify independently',
+  REFINE_PRIVATE_CANDIDATE:'refine it',RETEST_IN_ISOLATION:'retest in isolation'
+ };
+ const internalConsentText=scope=>'Start Job allows Reality to '+scope.actions
+  .map(x=>internalActionLabels[x]).join(', ')+
+  ' for the listed work only. Each action needs its own governed claim. This does not approve installation or public publication.';
  const limits=make('p','reality-chat-maintenance-limits',
   'Continuing a shift is NOT approval to install code. Each independently tested installation requires its own exact authorization.');
  // One actual exact approval is now visible in Chat. The historical inbox
@@ -376,11 +384,17 @@
    signedIds:c.signed_maintenance_incident_ids,
    warrantVerified:c.signed_warrant_scope_verified,
    fingerprint:valid?draft.expected_fingerprint:null,
+   internalScope:valid&&SHA.test(draft.internal_start_scope?.scope_sha256||'')&&
+    Array.isArray(draft.internal_start_scope.actions)&&draft.internal_start_scope.actions.length===6&&
+    draft.internal_start_scope.actions.join(',')===Object.keys(internalActionLabels).join(',')&&
+    draft.internal_start_scope.private_only===true&&draft.internal_start_scope.installation_authorized===false?
+     draft.internal_start_scope:null,
    sourceKey:key(c.items),valid
   });
  }
  function render(scope){
   approvedScope=scope;
+  if(scope.internalScope)limits.textContent=internalConsentText(scope.internalScope);
   decisionHeadline.hidden=!scope.exactInstallCard&&!scope.exactInstallDecision;
   decisionHeadline.textContent=scope.exactInstallCard?
    'Approval needed · Repair ready':
@@ -470,6 +484,8 @@
     'Reality found '+scope.count+' unfinished employee repairs. One exact decision can continue the existing work.':
     'Reality found unfinished work, but its authorization is not yet verified.';
   dialogueJobs.replaceChildren();
+  if(scope.internalScope)dialogueJobs.append(make('p','',
+   internalConsentText(scope.internalScope)));
   for(const item of scope.jobs){
    dialogueJobs.append(make('p','',
     item.assignee+': '+roleLabels[item.kind]+
@@ -950,7 +966,8 @@
    const fresh=await read();
    if(!fresh.valid||fresh.activeId||fresh.count!==previously.count||
       fresh.fingerprint!==previously.fingerprint||
-      fresh.sourceKey!==previously.sourceKey)
+      fresh.sourceKey!==previously.sourceKey||
+      fresh.internalScope?.scope_sha256!==previously.internalScope?.scope_sha256)
     fail('SOURCE_CHANGED_REVIEW_AGAIN');
    feedback.textContent='Recording one exact owner-signed continuation; no code installation or customer work is authorized…';
    const response=await fetch(URL,{
@@ -959,6 +976,7 @@
     body:JSON.stringify({
      action:'AUTHORIZE_EXACT_INTERNAL_MAINTENANCE_CONTINUATION',
      expected_fingerprint:fresh.fingerprint,
+     ...(fresh.internalScope?{expected_internal_scope_sha256:fresh.internalScope.scope_sha256}:{}),
      planned_start_at:new Date(Date.now()+12000).toISOString(),
      requested_hours:8,completion_bound:true
     }),
@@ -967,6 +985,7 @@
    const receipt=await response.json().catch(()=>null);
    if(!response.ok||receipt?.ok!==true||
       receipt.status!=='SHIFT_DURABLY_AUTHORIZED'||
+      (fresh.internalScope&&receipt.internal_scope_sha256!==fresh.internalScope.scope_sha256)||
       !UUID.test(receipt.shift_id||'')||
       receipt.owner_scope_verified!==true||
       receipt.initial_authorization_recorded!==true||
