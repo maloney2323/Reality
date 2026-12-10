@@ -28,7 +28,7 @@ ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
  ADD COLUMN owner_id uuid,ADD COLUMN shift_id uuid,ADD COLUMN original_work_id text,ADD COLUMN source_ref text,
  ADD COLUMN completed_at timestamptz,ADD COLUMN source_head_sha text,ADD COLUMN frozen_source_head_sha text,
  ADD COLUMN current_provider_sha256 text,ADD COLUMN independent_verdict jsonb,ADD COLUMN receipt_sha256 text,ADD COLUMN claim_id uuid;
-\ir ../sql/reality-pinned-builder-triage-review-evidence-v1.sql
+\ir ../supabase/migrations/20261210172500_pinned_builder_triage_review_evidence_v1.sql
 DO $case$
 DECLARE own uuid:=gen_random_uuid(); shift uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid(); worker uuid:=gen_random_uuid();
  release_id uuid:=gen_random_uuid(); lease uuid:=gen_random_uuid(); incident uuid:=gen_random_uuid(); maint uuid:=gen_random_uuid();root uuid:=gen_random_uuid();
@@ -129,4 +129,41 @@ BEGIN
  IF public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest,review_event,reviewer) IS NOT NULL
  THEN RAISE EXCEPTION 'ALTERED_PINNED_SOURCE_ACCEPTED';END IF;
 END $case$;
+
+-- Reapplying the installable migration over work already in the Ledger must
+-- preserve both receipts and signed execution records as-is.
+CREATE TEMP TABLE saved_review_ledger_before ON COMMIT DROP AS
+ SELECT 'resume' AS kind, to_jsonb(e) AS row_data FROM reality_internal.final_loop_resume_events_v1 e
+ UNION ALL SELECT 'review', to_jsonb(r) FROM reality_internal.shift_continuity_independent_reviews_v1 r
+ UNION ALL SELECT 'maintenance', to_jsonb(m) FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+ UNION ALL SELECT 'worker', to_jsonb(w) FROM reality_internal.signed_worker_actual_runs_v1 w
+ UNION ALL SELECT 'incident', to_jsonb(i) FROM reality_internal.owner_shift_continuity_incidents_v1 i
+ UNION ALL SELECT 'release', to_jsonb(a) FROM reality_internal.governed_worker_release_approvals_v1 a;
+\ir ../supabase/migrations/20261210172500_pinned_builder_triage_review_evidence_v1.sql
+DO $upgrade$
+DECLARE
+ reader text:='public.reality_read_pinned_builder_triage_review_evidence_v1(uuid,text,uuid,uuid)';
+ returned text:='reality_internal.read_completed_pinned_builder_review_input_v1(uuid,uuid,text,text)';
+BEGIN
+ IF NOT EXISTS (SELECT FROM saved_review_ledger_before WHERE kind='maintenance')
+ OR EXISTS (
+  WITH actual(kind,row_data) AS (
+   SELECT 'resume', to_jsonb(e) FROM reality_internal.final_loop_resume_events_v1 e
+   UNION ALL SELECT 'review', to_jsonb(r) FROM reality_internal.shift_continuity_independent_reviews_v1 r
+   UNION ALL SELECT 'maintenance', to_jsonb(m) FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+   UNION ALL SELECT 'worker', to_jsonb(w) FROM reality_internal.signed_worker_actual_runs_v1 w
+   UNION ALL SELECT 'incident', to_jsonb(i) FROM reality_internal.owner_shift_continuity_incidents_v1 i
+   UNION ALL SELECT 'release', to_jsonb(a) FROM reality_internal.governed_worker_release_approvals_v1 a
+  )
+  (SELECT * FROM actual EXCEPT ALL SELECT * FROM saved_review_ledger_before)
+  UNION ALL
+  (SELECT * FROM saved_review_ledger_before EXCEPT ALL SELECT * FROM actual)
+ ) THEN RAISE EXCEPTION 'PINNED_REVIEW_MIGRATION_ALTERED_EXISTING_LEDGER'; END IF;
+ IF has_function_privilege('anon',reader,'EXECUTE') OR has_function_privilege('authenticated',reader,'EXECUTE')
+ OR has_function_privilege('anon',returned,'EXECUTE') OR has_function_privilege('authenticated',returned,'EXECUTE')
+ OR NOT has_function_privilege('service_role',reader,'EXECUTE')
+ OR NOT has_function_privilege('service_role',returned,'EXECUTE')
+ THEN RAISE EXCEPTION 'PINNED_REVIEW_MIGRATION_CHANGED_READER_PRIVILEGES'; END IF;
+END $upgrade$;
+SELECT 'PINNED_REVIEW_MIGRATION_PRESERVES_SAVED_LEDGER' AS qualification;
 ROLLBACK;
