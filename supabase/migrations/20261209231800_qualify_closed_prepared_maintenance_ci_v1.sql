@@ -214,12 +214,23 @@ GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admi
 -- The runner must call this only after independently matching its immutable
 -- runnable artifact and immediately before its provider effect. A lost
 -- response or a consumed approval cannot be used to acquire a second claim.
+-- The one-use fence is per frozen preparation, not per approval request.
+-- Two separately minted approvals can refer to the same immutable proof.
+-- Keep the fence after expiry: uncertainty about a provider effect is not
+-- grounds to authorize that exact preparation again.
+CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_one_claim_v1
+ ON reality_internal.governed_worker_release_approvals_v1
+ (owner_id,shift_id,(runtime_scope->>'maintenance_id'),(runtime_scope->>'original_work_id'),
+  (runtime_scope->>'preparation_receipt_sha256'))
+ WHERE capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  AND claim_id IS NOT NULL;
+
 CREATE OR REPLACE FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
  p_shift_id uuid,p_maintenance_id uuid,p_original_work_id text,p_preparation_receipt_sha256 text,
  p_request_id uuid,p_worker_run_id uuid,p_lease_id uuid,
  p_runnable_commit_sha text,p_runnable_artifact_sha256 text
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $claim$
-DECLARE admission jsonb; dispatch_claim uuid; t timestamptz;
+DECLARE admission jsonb; dispatch_claim uuid; t timestamptz; collision_constraint text;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_ADMISSION_SERVICE_ONLY'; END IF;
  IF p_request_id IS NULL OR p_worker_run_id IS NULL OR p_lease_id IS NULL
@@ -274,6 +285,10 @@ BEGIN
   'independent_ci_verified',false,'ci_provider_dispatch_authorized',true,
   'execution_authorized',false,'installation_authorized',false,
   'original_job_completed',false,'production_changed',false);
+EXCEPTION WHEN unique_violation THEN
+ GET STACKED DIAGNOSTICS collision_constraint=CONSTRAINT_NAME;
+ IF collision_constraint='governed_exact_prepared_ci_one_claim_v1' THEN RETURN NULL; END IF;
+ RAISE;
 END $claim$;
 REVOKE ALL ON FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text)
  FROM PUBLIC,anon,authenticated;

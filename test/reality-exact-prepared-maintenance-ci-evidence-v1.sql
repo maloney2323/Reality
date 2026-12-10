@@ -31,8 +31,9 @@ CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
  request_id uuid,owner_id uuid,shift_id uuid,scheduled_alias text,release_sha text,release_ref text,
  capability_key text,previous_release_sha text,previous_release_ref text,independent_ci_run_id bigint,
  provider_release_proof_sha256 text,independent_isolation_proof_sha256 text,runtime_scope jsonb,
- proposal_fingerprint text,state text,prepared_at timestamptz,expires_at timestamptz,
- approved_at timestamptz,approval_receipt_sha256 text,claim_id uuid,claimed_at timestamptz);
+ proposal_fingerprint text UNIQUE,state text,prepared_at timestamptz,expires_at timestamptz,
+ approved_at timestamptz,approval_receipt_sha256 text,claim_id uuid,claimed_at timestamptz,
+ UNIQUE(shift_id,release_sha,capability_key,scheduled_alias));
 CREATE TABLE reality_internal.qualification_fixture(scope jsonb);
 CREATE FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text)
  RETURNS jsonb LANGUAGE sql AS $f$ SELECT scope FROM reality_internal.qualification_fixture $f$;
@@ -64,7 +65,9 @@ DECLARE
  frozen text:=coalesce(nullif(current_setting('reality.prepared_fixture_source',true),''),repeat('fixture-only proof source ',5)||chr(10));
  frozen_hash text:='sha256:'||encode(sha256(convert_to(frozen,'UTF8')),'hex');
  target_path text:='src/reality-runtime.js'; target_blob text:=repeat('9',40);
- approval_request uuid:=gen_random_uuid(); approval_scope jsonb; approval_fp text; approval_receipt text;
+ approval_request uuid:=gen_random_uuid(); duplicate_approval uuid:=gen_random_uuid(); approval_scope jsonb; approval_fp text; approval_receipt text; duplicate_receipt text;
+ duplicate_release text:=repeat('7',40); duplicate_scope jsonb; duplicate_fp text;
+ duplicate_worker uuid:=gen_random_uuid(); duplicate_lease uuid:=gen_random_uuid();
  approve_time timestamptz:=now(); admit_action text:='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
  alias text:='fixture-canonical-preview.vercel.app'; branch text:='reality/fixture';
  runnable text:=coalesce(nullif(current_setting('reality.prepared_fixture_commit',true),''),repeat('8',40)); artifact text:=frozen_hash;
@@ -150,6 +153,19 @@ BEGIN
   (approval_request,o,s,alias,release,branch,admit_action,previous,branch,12345,head,review,
    approval_scope,approval_fp,'APPROVED_ONCE',now()-interval '1 minute',now()+interval '1 minute',
    approve_time,approval_receipt,NULL,NULL);
+ -- A different controller request can have its own valid permission
+ -- receipt but it cannot spend the same preparation twice.
+ duplicate_scope:=approval_scope||jsonb_build_object('release_sha',duplicate_release);
+ duplicate_fp:='sha256:'||encode(sha256(convert_to(concat_ws('|',o::text,s::text,alias,duplicate_release,branch,
+  admit_action,previous,branch,'12345',head,review,duplicate_scope::text),'UTF8')),'hex');
+ duplicate_receipt:='sha256:'||encode(sha256(convert_to(concat_ws('|','APPROVED',duplicate_approval::text,
+  duplicate_fp,o::text,approve_time::text),'UTF8')),'hex');
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES
+  (duplicate_approval,o,s,alias,duplicate_release,branch,admit_action,previous,branch,12345,head,review,
+   duplicate_scope,duplicate_fp,'APPROVED_ONCE',now()-interval '1 minute',now()+interval '1 minute',
+   approve_time,duplicate_receipt,NULL,NULL);
+ IF public.reality_read_exact_prepared_maintenance_ci_admission_v1(s,m,work,receipt,duplicate_approval) IS NULL
+ THEN RAISE EXCEPTION 'DUPLICATE_APPROVAL_FIXTURE_NOT_INDEPENDENTLY_VALID'; END IF;
  proof:=public.reality_read_exact_prepared_maintenance_ci_admission_v1(s,m,work,receipt,approval_request);
  IF NOT coalesce(proof @> jsonb_build_object('status','EXACT_PREPARED_FROZEN_CI_INDEPENDENT_ADMISSION_VERIFIED',
   'approved_runnable_commit_sha',runnable,'approved_runnable_artifact_sha256',artifact,
@@ -201,6 +217,17 @@ BEGIN
  OR public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
   s,m,work,receipt,approval_request,dispatch_worker,dispatch_lease,runnable,artifact) IS NOT NULL
  THEN RAISE EXCEPTION 'CLAIMED_APPROVAL_READMITTED_OR_REPLAYED'; END IF;
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES
+  (duplicate_worker,'STARTED','EXACT_CI_DISPATCH',NULL,now());
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES
+  (duplicate_worker,o,s,c,duplicate_release,'NORMAL_SIGNED_SHIFT',ARRAY[admit_action],duplicate_lease,now());
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
+  (duplicate_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 minute',now()+interval '5 minutes');
+ IF public.reality_claim_exact_prepared_maintenance_ci_admission_v1(
+  s,m,work,receipt,duplicate_approval,duplicate_worker,duplicate_lease,runnable,artifact) IS NOT NULL
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1
+  WHERE request_id=duplicate_approval AND state='APPROVED_ONCE' AND claim_id IS NULL)
+ THEN RAISE EXCEPTION 'SECOND_APPROVAL_REPLAYED_SAME_FROZEN_PREPARATION'; END IF;
  -- Leave the existing single-preparation assertions undisturbed.
  DELETE FROM reality_internal.owner_internal_maintenance_jobs_v1 WHERE incident_id=other_maintenance;
  -- The existing qualifier consumes this proof only after lease closeout.
