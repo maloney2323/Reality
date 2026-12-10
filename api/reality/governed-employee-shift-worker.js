@@ -207,26 +207,9 @@ export default async function handler(req,res){
      return {safeResult:verified.status,body:{status:verified.status,current_source_receipt:verified}};
     }],
     ['TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY',async()=>{
-     const d=claimedEvidenceReceipt.builder_failure_triage_scope;
      workerStage='EXACT_SAVED_BUILDER_SOURCE_TRIAGE';
-     if(typeof db.url!=='string'||!db.url.startsWith('https://')||
-        typeof db.secretKey!=='string'||db.secretKey.length<24)throw Error('SOURCE_TRIAGE_BROKER_CONFIG_UNVERIFIED');
-     const read=await fetch(db.url+'/functions/v1/reality-signed-maintenance-repair-source-broker-v1',{
-      method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(27000),
-      headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
-      body:JSON.stringify({mode:'saved_builder_source_triage',event_id:d.event_id,
-       worker_run_id:actualWorkerRunId,failure_receipt_sha256:d.failure_receipt_sha256})
-     });
-     const proof=read.ok?await read.json().catch(()=>null):null;
-     if(proof?.status!=='SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_RECORDED'||proof.event_id!==d.event_id||
-        proof.worker_run_id!==actualWorkerRunId||proof.shift_id!==wakeReceipt.shift_id||proof.maintenance_id!==d.maintenance_id||
-        proof.failure_receipt_sha256!==d.failure_receipt_sha256||proof.pinned_release_sha!==d.failed_worker_release_sha||
-        !/^sha256:[a-f0-9]{64}$/.test(proof.receipt_sha256||'')||proof.source_read_only!==true||
-        ['reentry_authorized','execution_authorized','replay_authorized','installation_authorized',
-         'original_job_completed','production_changed'].some(k=>proof[k]!==false))
-      throw Error('SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_UNVERIFIED_NO_REPLAY');
-     return {safeResult:proof.status,body:{status:proof.status,source_triage_receipt_sha256:proof.receipt_sha256,
-      failure_receipt_sha256:d.failure_receipt_sha256,reentry_authorized:false}};
+     return Universe.runClaimedSavedBuilderSourceTriage({db,claim:claimedEvidenceReceipt,
+      delivery:governedWakeScope,release:signedEvidenceWitness,workerRunId:actualWorkerRunId,fetchImpl:fetch});
     }],
     ['QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC',async()=>{
      workerStage='EXACT_DIAGNOSTIC_FROZEN_TEST_PREPARATION';
@@ -311,57 +294,14 @@ export default async function handler(req,res){
       reviewClaimFailure=review;
       throw Error('SIGNED_INDEPENDENT_REVIEW_CLAIM_UNVERIFIED_NO_REPLAY');
      }
-     if(claimedEvidenceReceipt?.pinned_builder_review_only===true)
-      return {safeResult:review?.status,body:{status:review?.status,independent_review_only:true,independent_review:review}};
-     const verified=['SOURCE_MATCHED_NEEDS_FROZEN_TEST','SOURCE_CHANGED_NEEDS_FROZEN_TEST'].includes(review?.status)&&
-      review.review_event_id===governedWakeScope.event_id&&review.independent_source_reobservation_completed===true&&
-      review.independent_repair_test_completed===false&&review.previous_attempt_budget_preserved===true&&
-      review.new_attempt_authorized===false&&review.replay_authorized===false&&review.execution_authorized===false&&
-      review.original_job_completed===false&&review.installation_authorized===false&&review.production_changed===false;
-     const providerArchived=review?.status==='SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED'&&
-      review.review_event_id===governedWakeScope.event_id&&review.historical_provider_signatures_verified===true&&
-      review.provider_outcome_verified===false&&review.execution_authorized===false&&
-      review.replay_authorized===false&&review.new_attempt_authorized===false&&
-      review.original_job_completed===false&&review.production_changed===false;
-     const next=review?.provider_decision?.final_loop_transition;
-     const providerRoute=providerArchived&&next?.owner_id===governedWakeScope.owner_id&&
-      next.shift_id===wakeReceipt.shift_id&&next.review_event_id===governedWakeScope.event_id&&
-      next.original_work_id===review.original_work_id&&next.execution_authorized===false&&
-      next.replay_authorized===false&&next.new_attempt_authorized===false&&
-      next.original_job_completed===false&&next.verified_learning_eligible===false&&
-      ['PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED','PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED'].includes(next.status);
-     const settlement=providerRoute&&review.provider_settlement?.status==='PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK'&&
-      review.provider_settlement.original_job_completed===false&&review.provider_settlement.execution_authorized===false;
-     const status=settlement?review.provider_settlement.status:providerRoute?next.status:
-      providerArchived?'SIGNED_PROVIDER_REVIEW_EVIDENCE_ARCHIVED_ORIGINAL_OPEN':
-      verified?'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN':'INDEPENDENT_INVESTIGATION_REVIEW_UNVERIFIED';
-     return {safeResult:status,body:{status,independent_review_only:true,independent_review:review,
-      ...(providerRoute?{final_loop_next_qualification:next}:{} )}};
+     return Universe.projectClaimedInvestigationReviewReturn({
+      claim:claimedEvidenceReceipt,delivery:governedWakeScope,review});
     }],
     ['INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY',async()=>{
      workerStage='EXACT_VERIFIED_SUSPENSION_INVESTIGATION';
-     const investigation=await investigateOneSignedShiftContinuityIncident({
-      db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
-      ...(claimedEvidenceReceipt?.reserved_provider_investigation===true?
-       {reservedProviderEventId:governedWakeScope.event_id}:{suspensionEventId:governedWakeScope.event_id}),
-      fetchImpl:fetch});
-     let observation={status:'SUSPENSION_INVESTIGATION_OUTCOME_UNVERIFIED',execution_authorized:false};
-     if(investigation?.status==='SHIFT_CONTINUITY_INVESTIGATION_RECORDED'){
-      observation=await shiftRpc(db,'reality_observe_final_loop_suspension_investigation_v1',{
-       p_shift_id:wakeReceipt.shift_id,p_event_id:governedWakeScope.event_id,
-       p_worker_run_id:actualWorkerRunId,p_incident_id:investigation.incident_id,
-       p_receipt_sha256:investigation.investigation_receipt_sha256});
-     }
-     const verified=observation?.status==='SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK'&&
-      observation.event_id===governedWakeScope.event_id&&observation.worker_run_id===actualWorkerRunId&&
-      observation.incident_id===investigation.incident_id&&
-      observation.investigation_receipt_sha256===investigation.investigation_receipt_sha256&&
-      observation.previous_attempt_budget_preserved===true&&observation.replay_authorized===false&&
-      observation.new_attempt_authorized===false&&observation.execution_authorized===false&&
-      observation.original_job_completed===false&&observation.installation_authorized===false&&observation.production_changed===false;
-     return {safeResult:verified?'SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK':'SUSPENSION_INVESTIGATION_OUTCOME_UNVERIFIED',
-      body:{status:verified?'VERIFIED_SUSPENSION_INVESTIGATION_RECORDED_ORIGINAL_OPEN':'SUSPENSION_INVESTIGATION_OUTCOME_UNVERIFIED',
-       investigation_only:true,investigation,observation}};
+     return Universe.runClaimedSuspensionInvestigation({db,claim:claimedEvidenceReceipt,
+      delivery:governedWakeScope,release:signedEvidenceWitness,workerRunId:actualWorkerRunId,
+      env:process.env,fetchImpl:fetch});
     }]
    ]);
    const handler=evidenceHandlers.get(mode.key);

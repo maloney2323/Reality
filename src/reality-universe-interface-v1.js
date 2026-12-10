@@ -637,9 +637,103 @@ async function prepareClaimedDiagnosticFrozenTest({
  return format('DIAGNOSTIC_TEST_PREPARATION_RECORDED_ORIGINAL_OPEN',draft,recovery);
 }
 
+
+// Universe owns diagnostic choice and proof interpretation. The signed
+// executor provides identity and its durable release witness, not a new
+// recovery policy, alternate job, or generic fallback.
+function requireClaimedUniverseRecoveryMode({key,kind,claim,delivery,release,workerRunId}){
+ if(selectClaimedEvidenceCapability({receipt:claim,delivery,workerRunId})?.key!==key||
+  delivery.kind!==kind||release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||
+  release.worker_run_id!==workerRunId||release.shift_id!==delivery.shift_id||
+  release.release_sha!==delivery.release_sha||
+  release.original_job_completed!==false||release.production_changed!==false)
+  throw Error('UNIVERSE_EXACT_RECOVERY_WITNESS_UNVERIFIED_NO_REPLAY');
+}
+async function runClaimedSavedBuilderSourceTriage({db,claim,delivery,release,workerRunId,fetchImpl=fetch}={}){
+ requireClaimedUniverseRecoveryMode({key:'TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY',kind:'DIAGNOSTIC',
+  claim,delivery,release,workerRunId});
+ const d=claim.builder_failure_triage_scope;
+ if(db?.strictSecrets!==true||!/^https:\/\/[a-z0-9]{20}\.supabase\.co\/?$/.test(db.url||'')||
+    db.url.replace(/\/$/,'')!=='https://'+db.project+'.supabase.co'||
+    typeof db.secretKey!=='string'||db.secretKey.length<24)throw Error('SOURCE_TRIAGE_BROKER_CONFIG_UNVERIFIED');
+ const read=await fetchImpl(db.url.replace(/\/$/,'')+'/functions/v1/reality-signed-maintenance-repair-source-broker-v1',{
+  method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(27000),
+  headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
+  body:JSON.stringify({mode:'saved_builder_source_triage',event_id:d.event_id,
+   worker_run_id:workerRunId,failure_receipt_sha256:d.failure_receipt_sha256})
+ });
+ const proof=read.ok?await read.json().catch(()=>null):null;
+ if(proof?.status!=='SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_RECORDED'||proof.event_id!==d.event_id||
+    proof.worker_run_id!==workerRunId||proof.shift_id!==delivery.shift_id||proof.maintenance_id!==d.maintenance_id||
+    proof.failure_receipt_sha256!==d.failure_receipt_sha256||proof.pinned_release_sha!==d.failed_worker_release_sha||
+    !/^sha256:[a-f0-9]{64}$/.test(proof.receipt_sha256||'')||proof.source_read_only!==true||
+    ['reentry_authorized','execution_authorized','replay_authorized','installation_authorized',
+     'original_job_completed','production_changed'].some(k=>proof[k]!==false))
+  throw Error('SIGNED_BUILDER_SOURCE_TRIAGE_RECEIPT_UNVERIFIED_NO_REPLAY');
+ return {safeResult:proof.status,body:{status:proof.status,source_triage_receipt_sha256:proof.receipt_sha256,
+  failure_receipt_sha256:d.failure_receipt_sha256,reentry_authorized:false}};
+}
+async function runClaimedSuspensionInvestigation({db,claim,delivery,release,workerRunId,
+ env=process.env,fetchImpl=fetch,call=shiftRpc,investigate}={}){
+ requireClaimedUniverseRecoveryMode({key:'INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY',kind:'RESUME',
+  claim,delivery,release,workerRunId});
+ const run=investigate??(await import('./reality-shift-continuity-auto-investigation-v1.js')).investigateOneSignedShiftContinuityIncident;
+ const investigation=await run({db,env,shiftId:delivery.shift_id,workerRunId,
+  ...(claim.reserved_provider_investigation===true?
+   {reservedProviderEventId:delivery.event_id}:{suspensionEventId:delivery.event_id}),fetchImpl});
+ let observation={status:'SUSPENSION_INVESTIGATION_OUTCOME_UNVERIFIED',execution_authorized:false};
+ if(investigation?.status==='SHIFT_CONTINUITY_INVESTIGATION_RECORDED'){
+  observation=await call(db,'reality_observe_final_loop_suspension_investigation_v1',{
+   p_shift_id:delivery.shift_id,p_event_id:delivery.event_id,p_worker_run_id:workerRunId,
+   p_incident_id:investigation.incident_id,p_receipt_sha256:investigation.investigation_receipt_sha256
+  },{fetchImpl});
+ }
+ const verified=observation?.status==='SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK'&&
+  observation.event_id===delivery.event_id&&observation.worker_run_id===workerRunId&&
+  observation.incident_id===investigation.incident_id&&
+  observation.investigation_receipt_sha256===investigation.investigation_receipt_sha256&&
+  observation.previous_attempt_budget_preserved===true&&
+  ['replay_authorized','new_attempt_authorized','execution_authorized','original_job_completed',
+   'installation_authorized','production_changed'].every(k=>observation[k]===false);
+ return {safeResult:verified?'SUSPENSION_INVESTIGATION_RECEIPT_INDEPENDENTLY_READ_BACK':'SUSPENSION_INVESTIGATION_OUTCOME_UNVERIFIED',
+  body:{status:verified?'VERIFIED_SUSPENSION_INVESTIGATION_RECORDED_ORIGINAL_OPEN':'SUSPENSION_INVESTIGATION_OUTCOME_UNVERIFIED',
+   investigation_only:true,investigation,observation}};
+}
+
 async function runClaimedContinuityIndependentReview(input){
  const {advanceOneShiftContinuityIndependentReview}=await import('./reality-shift-continuity-independent-review-v1.js');
  return advanceOneShiftContinuityIndependentReview(input);
+}
+
+// The same durable independent evidence feeds Universe's next qualification;
+// the transport never chooses settlement, retry, or another original.
+function projectClaimedInvestigationReviewReturn({claim,delivery,review}={}){
+ if(claim?.pinned_builder_review_only===true)
+  return {safeResult:review?.status,body:{status:review?.status,independent_review_only:true,independent_review:review}};
+ const verified=['SOURCE_MATCHED_NEEDS_FROZEN_TEST','SOURCE_CHANGED_NEEDS_FROZEN_TEST'].includes(review?.status)&&
+  review.review_event_id===delivery.event_id&&review.independent_source_reobservation_completed===true&&
+  review.independent_repair_test_completed===false&&review.previous_attempt_budget_preserved===true&&
+  review.new_attempt_authorized===false&&review.replay_authorized===false&&review.execution_authorized===false&&
+  review.original_job_completed===false&&review.installation_authorized===false&&review.production_changed===false;
+ const providerArchived=review?.status==='SIGNED_PROVIDER_EVIDENCE_ARCHIVED_NOT_QUALIFIED'&&
+  review.review_event_id===delivery.event_id&&review.historical_provider_signatures_verified===true&&
+  review.provider_outcome_verified===false&&review.execution_authorized===false&&
+  review.replay_authorized===false&&review.new_attempt_authorized===false&&
+  review.original_job_completed===false&&review.production_changed===false;
+ const next=review?.provider_decision?.final_loop_transition;
+ const providerRoute=providerArchived&&next?.owner_id===delivery.owner_id&&
+  next.shift_id===delivery.shift_id&&next.review_event_id===delivery.event_id&&
+  next.original_work_id===review.original_work_id&&next.execution_authorized===false&&
+  next.replay_authorized===false&&next.new_attempt_authorized===false&&
+  next.original_job_completed===false&&next.verified_learning_eligible===false&&
+  ['PROVIDER_COMMITTED_SETTLEMENT_QUALIFICATION_REQUIRED','PROVIDER_FENCED_SUCCESSOR_QUALIFICATION_REQUIRED'].includes(next.status);
+ const settlement=providerRoute&&review.provider_settlement?.status==='PROVIDER_ORIGINAL_SETTLEMENT_COMMITTED_AWAITING_INDEPENDENT_READBACK'&&
+  review.provider_settlement.original_job_completed===false&&review.provider_settlement.execution_authorized===false;
+ const status=settlement?review.provider_settlement.status:providerRoute?next.status:
+  providerArchived?'SIGNED_PROVIDER_REVIEW_EVIDENCE_ARCHIVED_ORIGINAL_OPEN':
+  verified?'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN':'INDEPENDENT_INVESTIGATION_REVIEW_UNVERIFIED';
+ return {safeResult:status,body:{status,independent_review_only:true,independent_review:review,
+  ...(providerRoute?{final_loop_next_qualification:next}:{} )}};
 }
 
 async function observeClaimedHistoricalReviewCurrentSource(input){
@@ -1171,7 +1265,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- verifyClaimedMaintenanceCaseCi,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedContinuityIndependentReview,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ verifyClaimedMaintenanceCaseCi,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedContinuityIndependentReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.
