@@ -210,6 +210,7 @@ BEGIN
  THEN RETURN NULL;END IF;
  RETURN pg_catalog.jsonb_build_object('schema','reality-verified-recovery-failure-v1',
   'provider','PRIVATE_FROZEN_CI','evidence_sha256',proof,'owner_id',p_owner,'shift_id',p_shift,
+  'maintenance_id',prep->'maintenance_id',
   'original_work_id',p_work,'source_ref',p_source,'source_proof_sha256',p_source_proof,
   'tested_commit_sha',a.runtime_scope->'approved_runnable_commit_sha',
   'tested_subject_sha256',a.runtime_scope->'approved_runnable_artifact_sha256',

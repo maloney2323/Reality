@@ -71,7 +71,7 @@ CREATE OR REPLACE FUNCTION public.reality_claim_exact_same_original_recovery_v2(
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
 DECLARE g jsonb; signed record; prior record; r record; prev record; active_count integer; evidence_hash text; failure_evidence jsonb; denied jsonb:='{"status":"EXACT_SAME_ORIGINAL_RECOVERY_SCOPE_UNVERIFIED","model_invocation_authorized":false,"installation_authorized":false,"original_job_completed":false,"production_changed":false}'::jsonb; 
  v_next integer; v_previous uuid; v_failed_run bigint; v_failed_commit text;
- v_failed_hash text;
+ v_failed_hash text; private_maintenance uuid; private_authority jsonb; private_source jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'RECOVERY_SERVICE_ROLE_ONLY'; END IF;
  SELECT * INTO signed FROM pg_catalog.jsonb_to_record(
@@ -91,6 +91,57 @@ BEGIN
    OR g->>'completion_bound' IS DISTINCT FROM 'true'
  THEN RETURN jsonb_build_object('status','NO_VERIFIED_COMPLETION_WARRANT_RECOVERY',
    'model_invocation_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false); END IF;
+ -- Use the same signed wake and attempt table for private evidence. The
+ -- source and authority are reread under the wake locks; neither the caller
+ -- nor the provider receipt can grant refinement by itself.
+ IF signed.runtime_scope @> '{"private_recovery_failure_v1":true}'::jsonb THEN
+  IF coalesce(signed.runtime_scope->>'maintenance_id','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+   OR NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(g->'jobs') j
+    WHERE j @> pg_catalog.jsonb_build_object('original_work_id',signed.original_work_id,'source_ref',signed.source_ref,
+     'source_proof_sha256',signed.runtime_scope->>'source_proof_sha256','independent_source_proof_verified',true))
+  THEN RETURN denied; END IF;
+  private_maintenance:=(signed.runtime_scope->>'maintenance_id')::uuid;
+  private_authority:=reality_internal.read_start_job_internal_action_v1(signed.owner_id,signed.shift_id,
+   signed.runtime_scope->>'plan_fingerprint',private_maintenance,signed.source_ref,'REFINE_PRIVATE_CANDIDATE');
+  IF NOT coalesce(private_authority @> '{"origin":"OWNER_EXACT_START_JOB_SCOPE","action":"REFINE_PRIVATE_CANDIDATE","claim_derived":false,"installation_authorized":false}'::jsonb,false)
+   OR (private_authority->>'scope_sha256') IS DISTINCT FROM (signed.runtime_scope->>'refinement_scope_sha256')
+  THEN RETURN denied; END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(signed.original_work_id));
+  PERFORM 1 FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+  WHERE m.incident_id=private_maintenance AND m.owner_id=signed.owner_id AND m.claimed_shift_id=signed.shift_id
+   AND m.original_customer_work_id=signed.original_work_id AND m.source_ref=signed.source_ref
+   AND m.original_job_completed=false AND m.production_changed=false
+   AND m.exact_install_approval_receipt_sha256 IS NULL AND m.repaired_capability_receipt_sha256 IS NULL
+  FOR UPDATE OF m;
+  IF NOT FOUND THEN RETURN denied; END IF;
+  failure_evidence:=reality_internal.read_exact_private_recovery_failure_evidence_v1(
+   signed.owner_id,signed.shift_id,signed.original_work_id,signed.source_ref,signed.runtime_scope->>'source_proof_sha256',
+   signed.continuity_root_id,signed.continuity_head_sha256,signed.continuity_revision);
+  IF NOT coalesce(failure_evidence @> pg_catalog.jsonb_build_object(
+   'provider','PRIVATE_FROZEN_CI','maintenance_id',private_maintenance,'evidence_sha256',signed.source_receipt_sha256,
+   'result','FAILED','read_only',true,'execution_authorized',false),false)
+  THEN RETURN denied; END IF;
+  IF EXISTS(SELECT 1 FROM reality_internal.riley_same_original_recovery_attempts_v2 a
+   WHERE a.original_work_id=signed.original_work_id)
+  THEN RETURN denied||'{"status":"EXISTING_SAME_ORIGINAL_RECOVERY_NO_REPLAY"}'::jsonb;END IF;
+  IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+   WHERE l.claim_id=p_lease_id AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp())
+   OR (private_authority->>'planned_end_at')::timestamptz<=pg_catalog.clock_timestamp()
+  THEN RETURN denied; END IF;
+  private_source:=failure_evidence->'editable_source';
+  INSERT INTO reality_internal.riley_same_original_recovery_attempts_v2(
+   original_work_id,owner_id,shift_id,attempt_number,source_ref,source_proof_sha256,
+   source_path,failed_commit_sha,failed_candidate_sha256,canonical_recovery_event_id,private_maintenance_id,verified_private_failure)
+  VALUES(signed.original_work_id,signed.owner_id,signed.shift_id,2,signed.source_ref,signed.runtime_scope->>'source_proof_sha256',
+   private_source->>'path',private_source->>'commit_sha',failure_evidence->>'tested_subject_sha256',
+   p_event_id,private_maintenance,failure_evidence)
+  ON CONFLICT DO NOTHING RETURNING * INTO r;
+  IF NOT FOUND THEN RETURN denied||'{"status":"EXISTING_SAME_ORIGINAL_RECOVERY_NO_REPLAY"}'::jsonb;END IF;
+  RETURN denied||pg_catalog.jsonb_build_object('status','SAME_ORIGINAL_PRIVATE_RECOVERY_ATTEMPT_RESERVED',
+   'attempt_id',r.attempt_id,'request_id',r.request_id,'attempt_number',r.attempt_number,
+   'canonical_recovery_event_id',p_event_id,'original_work_id',r.original_work_id,
+   'failure_evidence',failure_evidence,'dispatch_authorized',false);
+ END IF;
  -- Old verified CI supplies the first recovery failure. Exact owner/source
  -- proof is rechecked from the original authorized execution graph.
  SELECT c.*,j.issue_url,j.shift_source_proof_sha256,v.source_path
