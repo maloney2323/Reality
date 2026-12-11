@@ -162,6 +162,13 @@ BEGIN
  INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,runtime_scope)
  SELECT review_event,own,shift,public.reality_read_current_pinned_builder_triage_review_v1(shift);
  IF reality_internal.notify_qualified_benchmark_activation_v1(review_event)->>'state'
+  IS DISTINCT FROM 'RECOVERY_DEMAND_NOT_CURRENT'
+ THEN RAISE EXCEPTION 'PINNED_REVIEW_ACTIVATION_GATE_ACCEPTED_EVIDENCE_AS_REVIEW_PACKET'; END IF;
+ -- The release qualifier, not the evidence reader, sets this purpose.
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+  SET runtime_scope=runtime_scope||'{"diagnostic_review_continuation_v1":true}'::jsonb
+  WHERE request_id=review_event;
+ IF reality_internal.notify_qualified_benchmark_activation_v1(review_event)->>'state'
   IS DISTINCT FROM 'FIXTURE_CHECKED_BEFORE_TRANSPORT'
  THEN RAISE EXCEPTION 'PINNED_REVIEW_ACTIVATION_GATE_REJECTED_CURRENT_SAVED_RECEIPT'; END IF;
  UPDATE reality_internal.governed_worker_release_approvals_v1
