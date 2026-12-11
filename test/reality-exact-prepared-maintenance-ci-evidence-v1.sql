@@ -615,7 +615,7 @@ BEGIN
   BEGIN
    SELECT exact_test_dispatch INTO STRICT original_dispatch
     FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=approval_request;
-   corrected_evidence:=(original_dispatch->'independent_assertion_evidence'-'status'-'receipt_sha256')||
+   corrected_evidence:=((original_dispatch->'independent_assertion_evidence')-'status'-'receipt_sha256')||
     jsonb_build_object('approval_request_id',retest_request,'dispatch_claim_id',retest_claim,
      'execution_identity_sha256',retest_key,'asserted_outcome','REVIEWED_ASSERTION_PASSED');
    corrected_evidence:=corrected_evidence||jsonb_build_object(
@@ -627,7 +627,7 @@ BEGIN
      proposal_fingerprint,state,claim_id,exact_test_dispatch)
    VALUES(retest_request,o,s,'fixture-retest.vercel.app',release,admit_action,retest,'sha256:'||repeat('5',64),'CLAIMED_ONCE',retest_claim,
     original_dispatch||jsonb_build_object('execution_identity_sha256',retest_key,'independent_assertion_evidence',corrected_evidence,
-     'independent_process_observation',original_dispatch->'independent_process_observation'||'{"provider_exit_code":0}'));
+     'independent_process_observation',(original_dispatch->'independent_process_observation')||'{"provider_exit_code":0}'::jsonb));
    exact_preparation:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(s,m,work,receipt);
    actual:=reality_internal.read_closed_prepared_ci_assertion_return_v1(exact_preparation);
    IF NOT coalesce(actual @> jsonb_build_object('approval_request_id',retest_request,'execution_identity_sha256',retest_key,
