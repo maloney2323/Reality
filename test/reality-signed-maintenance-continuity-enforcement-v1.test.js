@@ -157,16 +157,27 @@ test('Universe persistence failure or tampering refuses progression even after o
  assert.equal(altered.events.length,2);
 });
 test('worker must refuse automatic installation until canonical approval receipt readback succeeds',()=>{
- const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const i=worker.indexOf('SIGNED_VERIFIED_MAINTENANCE_CONTINUITY_RECEIPT_ADMISSION');
- const j=worker.indexOf('EXACT_OWNER_APPROVED_MAINTENANCE_AUTOMATIC_INSTALL');
- assert.ok(i>=0&&j>i,'canonical continuity stage precedes installer');
- assert.match(worker,/routeSignedMaintenanceContinuityTrigger\(/);
- assert.match(worker,/signedMaintenanceGovernedTrigger\.status==='SIGNED_MAINTENANCE_GOVERNED_TRIGGER_READY'/);
- assert.match(worker,/signedMaintenanceGovernedTrigger\.installer_dispatch_permitted===true/);
- assert.match(worker,/signedMaintenanceGovernedTrigger\.installer_reconcile_only===true/);
- assert.match(worker,/signed_maintenance_canonical_continuity:signedMaintenanceCanonicalContinuity/);
+ const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
+ const worker=read('../api/reality/governed-employee-shift-worker.js');
+ const exactLane=worker.slice(worker.indexOf("workerStage=repairCandidateLane?"),worker.indexOf("throw Error('EXACT_RECOVERY_CLOSEOUT_UNVERIFIED')"));
+ assert.ok(exactLane.indexOf('await requireFreshFinalLoopContinuity()')>=0);
+ assert.ok(exactLane.indexOf('await Universe.runClaimedOriginalDeliveryWake(exact)')>exactLane.indexOf('await requireFreshFinalLoopContinuity()'));
+ assert.match(exactLane,/guard:continuity\.shared_continuity_guard/);
+ const universe=read('../src/reality-universe-interface-v1.js');
+ const native=universe.slice(universe.indexOf('async function deliverExactOwnerApprovedOriginal'),universe.indexOf('function isVerifiedOriginalDeliveryWakeResult'));
+ const approval=native.indexOf("await call(db,'reality_read_general_original_install_scope_v1'");
+ const dispatch=native.indexOf('await installExactSignedGeneralOriginal(args)');
+ assert.ok(approval>=0&&dispatch>approval,'exact durable preflight precedes installer');
+ for(const boundary of [
+  "guard.continuity_root_id!==scope.continuity_root_id",
+  "install?.status!=='GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE'",
+  "install.owner_id!==scope.owner_id",
+  "install.original_work_id!==scope.original_work_id",
+  "install.installation_authorized!==true"
+ ]) assert.ok(native.slice(0,dispatch).includes(boundary),boundary);
  assert.doesNotMatch(worker,/source_installed:true,original_job_completed:true/);
+ const qualification=read('../.github/workflows/reality-signed-maintenance-target-continuation-v1.yml');
+ assert.match(qualification,/check node --test test\/reality-exact-original-delivery-return\.test\.js/);
 });
 
 test('independent install proof returns to Universe and carries next original work in same shift',async()=>{

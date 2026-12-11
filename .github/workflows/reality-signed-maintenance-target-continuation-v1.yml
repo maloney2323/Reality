@@ -91,6 +91,7 @@ jobs:
           check node --test test/reality-unified-chat-maintenance-continuation-v1.test.js
           check node --test test/reality-signed-maintenance-exact-full-loop-v1.test.js
           check node --test test/reality-signed-maintenance-continuity-enforcement-v1.test.js
+          check node --test test/reality-exact-original-delivery-return.test.js
           check node --check src/reality-continuity-universe-projection-v1.js
           check node --test test/reality-maintenance-canonical-universe-reentry-v1.test.js
           check node --test test/reality-continuity-universe-projection-v1.test.js
