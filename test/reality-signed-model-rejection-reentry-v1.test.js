@@ -142,8 +142,49 @@ test('actual observer, investigator, CI verifier and generator preserve immutabl
  assert.match(investigator,/source_candidate_executed/);
  assert.match(investigator,/This is an exact signed Chat recovery candidate MODEL_REJECTED/);
  assert.match(generator,/model_rejection_investigation_diagnosis/);
- assert.match(worker,/advanceInvestigatedSignedModelRejection/);
- assert.match(worker,/signed_chat_model_rejection_reentry/);
+ const universe=code('../src/reality-universe-interface-v1.js');
+ const lane=universe.slice(universe.indexOf("if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT')"),
+  universe.indexOf("if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET')"));
+ assert.match(worker,/Universe\.runClaimedSignedChatGoal\(chatAction\)/);
+ assert.ok(lane.indexOf('reality_read_exact_signed_chat_model_rejection_reentry_v1')>=0&&
+  lane.indexOf('return advanceInvestigatedSignedModelRejection')<lane.indexOf('await generateNextSignedChatDevelopmentDraft'));
+ const exact=code('../sql/reality-exact-signed-chat-goal-acceptance-v1.sql');
+ assert.match(exact,/FUNCTION public\.reality_reenter_exact_signed_chat_model_rejection_v1/);
+ assert.match(exact,/result->>'investigation_receipt_sha256' IS DISTINCT FROM scope->>'investigation_receipt_sha256'/);
  assert.match(workflowFile,/verify-format-contract/);
  assert.doesNotMatch(sql,/security definer|installation_authorized',true|original_job_completed',true|production_changed',true/i);
+});
+
+test('signed investigated model rejection requires exact independent CI and cannot fall through to a new model invocation',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const event=id(20),lease=id(21);
+ const cfg={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT'};
+ const delivery={kind:'RESUME',event_id:event,owner_id:scope.owner_id,shift_id:scope.shift_id,release_sha:release};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:event,shift_id:scope.shift_id,
+  original_work_id:scope.original_work_id,worker_run_id:scope.worker_run_id,execution_authorized:false,
+  original_job_completed:false,production_changed:false};
+ const witness={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:scope.worker_run_id,
+  shift_id:scope.shift_id,release_sha:release,release_activated:false};
+ for(const mode of ['verified','foreign','red']){
+  const f=setup(mode==='red'?{runs:[{...run,conclusion:'failure'}]}:{}),calls=[];
+  const r=await Universe.runClaimedSignedChatGoal({db,env:cfg,delivery,claim,release:witness,runId:scope.worker_run_id,
+   leaseId:lease,fetchImpl:f.fetchImpl,call:async(_,name,args)=>{
+    calls.push(name);assert.equal(args.p_event,event);assert.equal(args.p_lease,lease);
+    if(name==='reality_read_exact_signed_chat_model_rejection_reentry_v1')
+     return {...scope,wake_event_id:event,original_work_id:mode==='foreign'?'work:'+'d'.repeat(32):scope.original_work_id};
+    assert.equal(name,'reality_reenter_exact_signed_chat_model_rejection_v1');
+    const saved=await f.call(_, 'reality_reenter_signed_chat_model_rejection_v1',args);
+    return {...saved,wake_event_id:event,durable_chat_goal_receipt_reobserved:true,
+     execution_authorized:false,replay_authorized:false};
+   }});
+  assert.deepEqual(calls,[
+   'reality_read_exact_signed_chat_model_rejection_reentry_v1','reality_read_exact_signed_chat_model_rejection_reentry_v1',
+   ...(mode==='verified'?['reality_reenter_exact_signed_chat_model_rejection_v1']:[])]);
+  assert.equal(f.write.length,mode==='verified'?1:0);
+  if(mode==='verified')assert.equal(r.durable_chat_goal_receipt_reobserved,true);
+  if(mode==='foreign')assert.equal(f.requests.length,0);
+  assert.equal(r.installation_authorized,false);
+  assert.equal(r.original_job_completed,false);
+ }
 });

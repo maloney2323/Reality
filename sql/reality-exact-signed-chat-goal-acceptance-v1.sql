@@ -1072,6 +1072,82 @@ GRANT EXECUTE ON FUNCTION public.reality_ack_exact_signed_chat_review_escalation
  TO service_role;
 
 
+-- Prefer the exact investigated, independently qualified reentry over a
+-- generic retry. These wrappers are read/metadata only for one signed event.
+CREATE OR REPLACE FUNCTION public.reality_read_exact_signed_chat_model_rejection_reentry_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $reentry_read$
+DECLARE b jsonb; q record; source_evidence jsonb; exact_scope jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_REJECTION_REENTRY_SERVICE_ONLY';END IF;
+ b:=reality_internal.read_signed_chat_work_event_binding_v1(p_event,p_run,p_lease,p_sha,
+  'GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT');
+ IF b IS NULL OR NOT coalesce(b->'approved_scope' @> '{"chat_recovery_draft_only":true}'::jsonb,false)
+  OR b->'approved_scope'->>'recovery_spec_sha256' IS DISTINCT FROM b->>'source_receipt_sha256' THEN RETURN NULL;END IF;
+ SELECT g.trigger_id,g.phase,g.owner_id,g.original_work_id INTO STRICT q
+ FROM reality_internal.genuine_capability_queue_v1 g
+ WHERE g.trigger_id::text=b->'approved_scope'->>'attempt_id'
+  AND g.owner_id=(b->>'owner_id')::uuid AND g.original_work_id=b->>'original_work_id'
+  AND g.source_ref=b->>'source_ref' AND g.recovery_spec_sha256=b->>'source_receipt_sha256'
+  AND g.source_kind='SIGNED_CHAT_DEVELOPMENT_RECOVERY';
+ IF q.phase<>'SIGNED_CHAT_RECOVERY_MODEL_REJECTED' THEN
+  RETURN pg_catalog.jsonb_build_object('status','NO_INDEPENDENTLY_INVESTIGATED_SIGNED_MODEL_REJECTION_DUE');
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i
+  WHERE i.owner_id=q.owner_id AND i.shift_id=(b->>'shift_id')::uuid
+   AND i.kind='SIGNED_CHAT_RECOVERY_MODEL_REJECTED'
+   AND i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+   AND i.source_evidence->>'trigger_id'=q.trigger_id::text
+   AND i.source_evidence->>'original_work_id'=q.original_work_id)
+ THEN RETURN pg_catalog.jsonb_build_object('status','NO_INDEPENDENTLY_INVESTIGATED_SIGNED_MODEL_REJECTION_DUE');END IF;
+ source_evidence:=reality_internal.signed_chat_model_rejection_evidence_v1(q.trigger_id,(b->>'shift_id')::uuid);
+ IF source_evidence IS NULL THEN
+  RETURN pg_catalog.jsonb_build_object('status','EXACT_SIGNED_MODEL_REJECTION_REENTRY_UNVERIFIED_NO_REPLAY');END IF;
+ exact_scope:=public.reality_read_signed_chat_model_rejection_reentry_v1((b->>'shift_id')::uuid,p_run,p_sha);
+ IF exact_scope->>'status' IS DISTINCT FROM 'SIGNED_CHAT_REJECTED_ORIGINAL_REENTRY_INDEPENDENT_CI_DUE'
+  OR exact_scope->>'trigger_id' IS DISTINCT FROM q.trigger_id::text
+  OR exact_scope->>'owner_id' IS DISTINCT FROM q.owner_id::text
+  OR exact_scope->>'original_work_id' IS DISTINCT FROM q.original_work_id
+  OR exact_scope->>'spec_sha256' IS DISTINCT FROM b->>'source_receipt_sha256'
+ THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_SIGNED_MODEL_REJECTION_REENTRY_UNVERIFIED_NO_REPLAY');END IF;
+ RETURN exact_scope||pg_catalog.jsonb_build_object('wake_event_id',p_event);
+EXCEPTION WHEN NO_DATA_FOUND OR TOO_MANY_ROWS THEN RETURN NULL;
+END $reentry_read$;
+CREATE OR REPLACE FUNCTION public.reality_reenter_exact_signed_chat_model_rejection_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_trigger_id uuid,p_ci_proof jsonb
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $reentry_write$
+DECLARE scope jsonb; result jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_REJECTION_REENTRY_SERVICE_ONLY';END IF;
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ WHERE e.event_id=p_event AND e.governed_wake_worker_run_id=p_run AND e.state='SHADOW_PENDING'
+  AND e.signal_next_action='GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT' FOR UPDATE OF e,l;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ scope:=public.reality_read_exact_signed_chat_model_rejection_reentry_v1(p_event,p_run,p_lease,p_sha);
+ IF scope->>'status' IS DISTINCT FROM 'SIGNED_CHAT_REJECTED_ORIGINAL_REENTRY_INDEPENDENT_CI_DUE'
+  OR scope->>'trigger_id' IS DISTINCT FROM p_trigger_id::text THEN RETURN NULL;END IF;
+ result:=public.reality_reenter_signed_chat_model_rejection_v1(
+  (scope->>'shift_id')::uuid,p_run,p_trigger_id,p_sha,p_ci_proof);
+ IF result->>'status' IS DISTINCT FROM 'SIGNED_MODEL_REJECTION_INDEPENDENTLY_QUALIFIED_SAME_ORIGINAL_REENTERED'
+  OR result->>'original_work_id' IS DISTINCT FROM scope->>'original_work_id'
+  OR result->>'trigger_id' IS DISTINCT FROM scope->>'trigger_id'
+  OR result->>'investigation_receipt_sha256' IS DISTINCT FROM scope->>'investigation_receipt_sha256'
+  OR NOT coalesce(result @> '{"new_original_admitted":false,"new_shift_started":false,
+   "installation_authorized":false,"original_job_completed":false,"production_changed":false}'::jsonb,false)
+ THEN RAISE EXCEPTION 'EXACT_SIGNED_MODEL_REJECTION_REENTRY_RECEIPT_UNVERIFIED';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+ WHERE event_id=p_event AND governed_wake_worker_run_id=p_run AND state='SHADOW_PENDING';
+ IF NOT FOUND THEN RAISE EXCEPTION 'EXACT_SIGNED_MODEL_REJECTION_REENTRY_EVENT_DRIFT';END IF;
+ RETURN result||pg_catalog.jsonb_build_object('wake_event_id',p_event,'durable_chat_goal_receipt_reobserved',true,
+  'execution_authorized',false,'replay_authorized',false);
+END $reentry_write$;
+REVOKE ALL ON FUNCTION public.reality_read_exact_signed_chat_model_rejection_reentry_v1(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_exact_signed_chat_model_rejection_reentry_v1(uuid,uuid,uuid,text) TO service_role;
+REVOKE ALL ON FUNCTION public.reality_reenter_exact_signed_chat_model_rejection_v1(uuid,uuid,uuid,text,uuid,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_reenter_exact_signed_chat_model_rejection_v1(uuid,uuid,uuid,text,uuid,jsonb) TO service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.claim_signed_chat_recovery_draft_scoped_v1(p_release_sha text,p_event uuid,p_run uuid,p_lease uuid)
  RETURNS jsonb
  LANGUAGE plpgsql

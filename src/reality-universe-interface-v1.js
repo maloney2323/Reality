@@ -1626,6 +1626,18 @@ async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId
    expectedSignedWake:{...delivery,lease_id:leaseId},callRpc:call,fetchImpl});
  }
  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT'){
+  let rejection;
+  try{
+   rejection=await call(db,'reality_read_exact_signed_chat_model_rejection_reentry_v1',{
+    p_event:delivery.event_id,p_run:runId,p_lease:leaseId,p_sha:delivery.release_sha
+   },{fetchImpl,timeoutMs:5000});
+  }catch{return denied();}
+  if(rejection?.status==='SIGNED_CHAT_REJECTED_ORIGINAL_REENTRY_INDEPENDENT_CI_DUE'){
+   const {advanceInvestigatedSignedModelRejection}=await import('./reality-signed-model-rejection-reentry-v1.js');
+   return advanceInvestigatedSignedModelRejection({db,env,shiftId:delivery.shift_id,workerRunId:runId,
+    expectedSignedWake:{...delivery,lease_id:leaseId,original_work_id:claim.original_work_id},call,fetchImpl});
+  }
+  if(rejection?.status!=='NO_INDEPENDENTLY_INVESTIGATED_SIGNED_MODEL_REJECTION_DUE')return denied();
   const {generateNextSignedChatDevelopmentDraft}=await import('./reality-chat-new-development-worker-v1.js');
   const draft=await generateNextSignedChatDevelopmentDraft({db,env,workerRunId:runId,recoveryMode:true,
    expectedSignedWake:{...delivery,lease_id:leaseId},callRpc:call,fetchImpl});
