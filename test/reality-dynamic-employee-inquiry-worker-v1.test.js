@@ -23,7 +23,18 @@ const answer={
  question:'Which current evidence establishes the reported defect?',
  investigation:'The current source is open, but that does not independently reproduce the reported defect.',
  next_proof:'Run the relevant acceptance test and compare results against the exact original work receipt.',
- recommendation:'INVESTIGATE_MORE'
+ recommendation:'INVESTIGATE_MORE',
+ inquiry_candidates:[
+  {dimension:'PAST',category:'Earlier evidence lineage',epistemic_standing:'OPEN_GAP',
+   question:'Did prior independently observed source changes expose this same failure?',
+   evidence_needed:'Read the previous verified source receipt.'},
+  {dimension:'PRESENT',category:'Defect reproducibility',epistemic_standing:'HYPOTHESIS',
+   question:'Which current evidence establishes the reported defect?',
+   evidence_needed:'Read the currently pinned acceptance evidence.'},
+  {dimension:'FUTURE',category:'Recurring drift exposure',epistemic_standing:'PREDICTION',
+   question:'What future source drift could invalidate this proposed correction?',
+   evidence_needed:'Identify the source dependency that could change.'}
+ ]
 };
 const modelOutput=overrides=>({
  id:'resp_example12345',status:'completed',
@@ -93,6 +104,10 @@ test('one live source generates an original question and durable non-executable 
  assert.equal(f.modelCalls,1);
  assert.equal(v.employee,'Avery');
  assert.equal(v.question,answer.question);
+ assert.deepEqual(v.inquiry_candidates.map(x=>x.dimension),['PAST','PRESENT','FUTURE']);
+ assert.deepEqual(v.inquiry_candidates.map(x=>x.category),answer.inquiry_candidates.map(x=>x.category));
+ assert.ok(v.inquiry_candidates.every(x=>x.independently_verified===false&&x.execution_authorized===false));
+ assert.equal(v.additional_inquiries_qualified_or_dispatched,false);
  assert.equal(v.routed_to_existing_employee_role,true);
  assert.equal(v.dispatched_executable_jobs,0);
  assert.equal(v.new_original_jobs_created,0);
@@ -111,6 +126,10 @@ test('invalid model source, shape and authority-like output are withheld and the
   modelOutput({source_ref:'https://github.com/other/repo/issues/12'}),
   modelOutput({question:'short'}),
   modelOutput({execution_authorized:true}),
+  modelOutput({question:'This question does not appear in the candidate set.'}),
+  modelOutput({inquiry_candidates:answer.inquiry_candidates.map(x=>({...x,epistemic_standing:'VERIFIED'}))}),
+  modelOutput({inquiry_candidates:[...answer.inquiry_candidates,
+    {...answer.inquiry_candidates[1],question:answer.question.replace('?', ' !') }]}),
   {...modelOutput(),id:'not-a-response'}
  ]){
   const f=stub({model:output});

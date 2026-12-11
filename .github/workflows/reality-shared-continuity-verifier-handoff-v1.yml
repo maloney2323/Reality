@@ -277,6 +277,8 @@ jobs:
         run: node --test --test-name-pattern='exact signed shift supervision' test/reality-mixed-shift-receipts-v1.test.js
       - name: Verify exact owner-approved installation and receipt handoff
         run: node --test test/reality-exact-original-delivery-v1.test.js
+      - name: Verify multidimensional inquiry stays within one signed evidence claim
+        run: node --test --test-name-pattern='one live source generates|invalid model source, shape and authority-like|employee inquiry consumes bounded' test/reality-dynamic-employee-inquiry-worker-v1.test.js
       - name: Verify fresh signed Universe feedback without execution authority
         run: node --test --test-name-pattern='signed worker reuses the exact owner|worker only refreshes Universe' test/reality-final-loop-universe-feedback-v1.test.js
       - name: Verify independent historical pin and separately claimed current source
