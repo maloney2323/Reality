@@ -893,3 +893,26 @@ test('the same verified maintenance card reaches model context and the final rep
  assert.equal(seen,null);
  assert.doesNotMatch(other.answer,/Signed maintenance handoff awaits receipt reconciliation/);
 });
+
+test('a next-step follow-up matches the saved shift hint against a fresh maintenance decision without dispatch',async()=>{
+ const prior={role:'assistant',text:'Maintenance shift '+conv+' Last recorded: 2026-12-08.',
+  request_id:'c1d279ca-3fd1-414e-a8ee-e233264d3b72',
+  source_ref:'supabase:reality_chat_messages:a0ed3d30-cc3d-42b2-837b-5e229068e82f'};
+ const panel={status:'OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED',owner_id:owner,
+  owner_scope_verified:true,shift_id:conv,incident_id:request,recovery_decision:'RECONCILE_PREVIOUS_REQUEST_FIRST',
+  read_only:true,shift_started:false,installation_authorized:false,production_changed:false,
+  steps:[{label:'Shift',detail:'Existing shift'},{label:'Blocker',detail:'Receipt missing'},{label:'Next',detail:'Read the receipt'}]};
+ const options={...args,message:'Good. Can you proceed with your next step',
+  verifiedPriorTurns:[prior],maintenanceProgress:panel,runtime:async()=>assert.fail('model must not make a recovery authorization')};
+ const result=await generateProportionalReadOnlyReply(options);
+ assert.equal(result.maintenance_follow_up.shift_id,conv);
+ assert.equal(result.maintenance_follow_up.incident_id,request);
+ assert.equal(result.maintenance_follow_up.controller_handoff_confirmed,false);
+ assert.match(result.answer,/reconcile what it did before any retry/);
+ for(const variant of [{verifiedPriorTurns:[]},{maintenanceProgress:{...panel,shift_id:request}},
+  {maintenanceProgress:{...panel,owner_id:request}}]){
+  const denied=await generateProportionalReadOnlyReply({...options,...variant});
+  assert.equal(denied.maintenance_follow_up.status,'EXACT_PRIOR_MAINTENANCE_REFERENCE_UNVERIFIED');
+  assert.equal(denied.maintenance_follow_up.execution_authorized,false);
+ }
+});

@@ -1,7 +1,7 @@
 // Isolated, authenticated Personal Reality conversation. No customer actions.
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
-import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,isRoutineSocialTurn,isArchitectureDesignDiscussion}
+import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,isRoutineSocialTurn,isArchitectureDesignDiscussion,isMaintenanceNextStepFollowUp}
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {collectOptionalChatEvidence} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readMaintenanceChatProgress} from '../../src/reality-maintenance-chat-progress-v1.js';
@@ -476,7 +476,7 @@ export default async function handler(req,res){
   const evidenceBudgetMs=comprehensiveRead?12000:5000;
   const contextStarted=Date.now();
   const contextReaders=[
-   ...(comprehensiveRead||requiresSourceRenderedOperationalReply(text)?[{
+   ...(comprehensiveRead||requiresSourceRenderedOperationalReply(text)||isMaintenanceNextStepFollowUp(text)?[{
     id:'maintenance_progress',timeoutMs:6800,
     read:()=>readMaintenanceChatProgress({session,db:isolated,call:shiftRpc}),
     validate:v=>v===null||v?.status==='OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED'&&
@@ -766,6 +766,7 @@ export default async function handler(req,res){
    return finish(200,{ok:true,conversation_id:conversationId,answer:advisory.answer,
     read_only_conversation:true,transient_answer_only:!publication,
     final_signal_integrity:finalSignal,
+    ...(advisory.maintenance_follow_up?{maintenance_follow_up:advisory.maintenance_follow_up}:{}),
     ...(currentHandoff&&(workInstruction||requiresSourceRenderedOperationalReply(text))?{work_handoff:currentHandoff}:{}),
     original_request_id:requestId,replayed:false,
     continuity:{history_source:'AUTHENTICATED_SUPABASE_RLS',current_answer_persisted:Boolean(publication),
