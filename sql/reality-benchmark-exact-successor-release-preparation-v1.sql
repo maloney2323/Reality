@@ -991,6 +991,122 @@ BEGIN
 END $function$
 ;
 
+-- The closed builder supplies the exact private correction, not test authority.
+-- The existing signed preparation transport only hands this proof to the
+-- independently qualified controller. The retained receipt prevents a replay.
+CREATE OR REPLACE FUNCTION reality_internal.read_benchmark_corrective_retest_preparation_v1(p_request_id uuid)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $corrective_scope$
+DECLARE r record; candidate jsonb; identity text;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') OR p_request_id IS NULL THEN RETURN NULL;END IF;
+ SELECT a.owner_id,a.shift_id,a.original_work_id,a.source_ref,a.private_maintenance_id,
+  a.attempt_id,a.attempt_number,a.source_commit_sha,a.proposed_source_sha256,a.model_response_id,
+  a.verified_private_failure,d.release_ref,d.runtime_scope INTO STRICT r
+ FROM reality_internal.governed_worker_release_approvals_v1 d
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.release_claim_id=d.claim_id
+  AND w.owner_id=d.owner_id AND w.shift_id=d.shift_id AND w.running_release_sha=d.release_sha
+  AND w.operating_lane='NORMAL_SIGNED_SHIFT' AND d.capability_key=ANY(w.registered_capabilities)
+ JOIN reality_internal.final_loop_resume_events_v1 ev ON ev.governed_wake_worker_run_id=w.worker_run_id
+  AND ev.release_continuation_claim_id=d.claim_id AND ev.owner_id=d.owner_id AND ev.shift_id=d.shift_id
+  AND ev.signal_kind='VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE'
+ JOIN reality_internal.riley_same_original_recovery_attempts_v2 a ON a.canonical_recovery_event_id=ev.event_id
+  AND a.owner_id=ev.owner_id AND a.shift_id=ev.shift_id AND a.original_work_id=ev.original_work_id
+  AND a.source_ref=ev.source_ref AND a.verified_private_failure->>'evidence_sha256'=ev.source_receipt_sha256
+ JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=w.worker_run_id
+  AND run.status='COMPLETED' AND run.worker_stage='WORKER_RESPONSE_PUBLICATION'
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+  AND l.released_at>=run.finished_at AND run.started_at>=l.claimed_at AND run.finished_at<=l.lease_expires_at
+ WHERE d.request_id=p_request_id AND d.state='CLAIMED_ONCE'
+  AND d.capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'
+  AND d.runtime_scope @> pg_catalog.jsonb_build_object('private_recovery_failure_v1',true,'maintenance_id',a.private_maintenance_id,
+   'failed_recovery_evidence_sha256',ev.source_receipt_sha256,'original_work_id',a.original_work_id,'source_ref',a.source_ref)
+  AND d.provider_alias_observed_at>=d.claimed_at
+  AND d.provider_alias_observed_deployment_id=d.runtime_scope->>'target_deployment_id'
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+    WHERE newer.scheduled_alias=d.scheduled_alias AND newer.request_id<>d.request_id
+     AND newer.provider_alias_observed_at>=d.provider_alias_observed_at)
+  AND a.private_maintenance_id IS NOT NULL AND a.phase='MODEL_PATCH_RECORDED' AND a.attempt_number>=2;
+ candidate:=public.reality_read_exact_same_original_recovery_ci_candidate_v2(pg_catalog.jsonb_build_object(
+  'provider','PRIVATE_FROZEN_CI','require_private_stage',true,'owner_id',r.owner_id,'shift_id',r.shift_id,
+  'original_work_id',r.original_work_id,'attempt_id',r.attempt_id,'attempt_number',r.attempt_number,
+  'source_commit_sha',r.source_commit_sha,'proposed_sha256',r.proposed_source_sha256,'model_response_id',r.model_response_id));
+ IF NOT coalesce(candidate @> pg_catalog.jsonb_build_object(
+  'status','SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION',
+  'private_stage_scope_verified',true,'read_only',true,'dispatch_authorized',false,'installation_authorized',false,
+  'original_job_completed',false,'production_changed',false,
+  'owner_id',r.owner_id,'shift_id',r.shift_id,'original_work_id',r.original_work_id,'source_ref',r.source_ref,
+  'maintenance_id',r.private_maintenance_id,'attempt_id',r.attempt_id,'attempt_number',r.attempt_number,
+  'proposed_sha256',r.proposed_source_sha256,'failure_receipt_sha256',r.verified_private_failure->'evidence_sha256'),false)
+ THEN RETURN NULL;END IF;
+ identity:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws('|',
+  'exact-private-corrective-retest-v1',r.owner_id::text,r.shift_id::text,r.original_work_id,r.private_maintenance_id::text,
+  r.attempt_id::text,candidate->>'preparation_receipt_sha256',candidate->>'frozen_test_source_sha256',
+  r.proposed_source_sha256),'UTF8')),'hex');
+ IF identity IS DISTINCT FROM reality_internal.prepared_ci_execution_identity_v1(
+  candidate||pg_catalog.jsonb_build_object('retest_attempt_id',r.attempt_id,'retest_identity_sha256',identity,
+   'retest_scope_sha256',candidate->'retest_scope_sha256','retest_proposed_sha256',r.proposed_source_sha256))
+ THEN RETURN NULL;END IF;
+ RETURN pg_catalog.jsonb_build_object('owner_id',r.owner_id,'shift_id',r.shift_id,'original_work_id',r.original_work_id,
+  'source_ref',r.source_ref,'maintenance_id',r.private_maintenance_id,'retest_attempt_id',r.attempt_id,
+  'retest_identity_sha256',identity,'retest_scope_sha256',candidate->'retest_scope_sha256',
+  'preparation_receipt_sha256',candidate->'preparation_receipt_sha256',
+  'frozen_test_source_sha256',candidate->'frozen_test_source_sha256','target_release_ref',r.release_ref,
+  'preparation_only',true,'execution_authorized',false,'production_changed',false);
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
+END $corrective_scope$;
+REVOKE ALL ON FUNCTION reality_internal.read_benchmark_corrective_retest_preparation_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_benchmark_corrective_retest_preparation_v1(uuid) TO service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.notify_benchmark_corrective_retest_preparation_v1(p_request_id uuid)
+ RETURNS bigint LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $corrective_queue$
+DECLARE a record; d jsonb; h text; tok text; bypass text; sig text; req bigint; marker jsonb;
+ stamp timestamptz:=pg_catalog.clock_timestamp(); issued bigint;
+ intent constant text:='PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST'; marker_key constant text:='private_corrective_retest_preparation';
+BEGIN
+ IF current_user<>'postgres' THEN RETURN NULL;END IF;
+ SELECT t.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 t
+ WHERE t.request_id=p_request_id AND t.state='CLAIMED_ONCE' AND t.capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'
+ FOR UPDATE SKIP LOCKED;
+ IF NOT FOUND OR coalesce(a.activation_dispatch,'{}'::jsonb) ? marker_key OR
+  NOT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('reality:qualified-activation:'||a.scheduled_alias,0))
+  OR EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1
+   WHERE worker_key='preview-governed-employee-shift-worker' AND released_at IS NULL AND lease_expires_at>stamp)
+ THEN RETURN NULL;END IF;
+ d:=reality_internal.read_benchmark_corrective_retest_preparation_v1(a.request_id);
+ IF d IS NULL THEN RETURN NULL;END IF;
+ SELECT max(decrypted_secret) FILTER(WHERE name='reality_final_loop_release_preparation_preview_host_v1'),
+  max(decrypted_secret) FILTER(WHERE name='reality_final_loop_release_operator_token_v1'),
+  max(decrypted_secret) FILTER(WHERE name='reality_riley_preview_vercel_bypass_20261107')
+ INTO h,tok,bypass FROM vault.decrypted_secrets WHERE name IN
+  ('reality_final_loop_release_preparation_preview_host_v1','reality_final_loop_release_operator_token_v1','reality_riley_preview_vercel_bypass_20261107');
+ IF coalesce(h,'')!~'^reality-git-[a-z0-9-]+-maloney2323-5310s-projects[.]vercel[.]app$'
+  OR h=a.scheduled_alias OR coalesce(tok,'')!~'^[a-f0-9]{64}$' THEN RETURN NULL;END IF;
+ issued:=floor(extract(epoch FROM stamp))::bigint;
+ sig:=pg_catalog.encode(extensions.hmac(pg_catalog.convert_to(pg_catalog.concat_ws('|',
+  'reality:benchmark-private-corrective-preparation:v1',intent,a.request_id::text,a.proposal_fingerprint,
+  h,d->>'target_release_ref',d->>'retest_identity_sha256',d->>'retest_scope_sha256',issued::text),'UTF8'),
+  pg_catalog.convert_to(tok,'UTF8'),'sha256'),'hex');
+ marker:=d||pg_catalog.jsonb_build_object('state','CLAIMED_FOR_QUEUE','issued_at',issued,'controller_host',h);
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET activation_dispatch=coalesce(activation_dispatch,'{}'::jsonb)||pg_catalog.jsonb_build_object(marker_key,marker)
+ WHERE request_id=a.request_id;
+ BEGIN
+  req:=net.http_post(url:='https://'||h||'/api/reality/governed-worker-release-control-plane',
+   body:=pg_catalog.jsonb_build_object('intent',intent,'request_id',a.request_id,
+    'proposal_fingerprint',a.proposal_fingerprint,'issued_at',issued,'signature',sig),
+   headers:=pg_catalog.jsonb_build_object('Content-Type','application/json')||
+     CASE WHEN coalesce(bypass,'')<>'' THEN pg_catalog.jsonb_build_object('x-vercel-protection-bypass',bypass) ELSE '{}'::jsonb END,
+   timeout_milliseconds:=65000);
+  IF req IS NULL OR req<1 THEN RAISE EXCEPTION 'CORRECTIVE_PREPARATION_QUEUE_UNVERIFIED';END IF;
+  marker:=marker||pg_catalog.jsonb_build_object('state','QUEUED','network_request_id',req,'queued_at',pg_catalog.clock_timestamp());
+ EXCEPTION WHEN OTHERS THEN marker:=marker||pg_catalog.jsonb_build_object('state','QUEUE_OUTCOME_UNVERIFIED_NO_REPLAY');req:=NULL;END;
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET activation_dispatch=activation_dispatch||pg_catalog.jsonb_build_object(marker_key,marker)
+ WHERE request_id=a.request_id;
+ RETURN req;
+END $corrective_queue$;
+REVOKE ALL ON FUNCTION reality_internal.notify_benchmark_corrective_retest_preparation_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION public.reality_authenticate_benchmark_release_transport_v1(p_request_id uuid, p_proposal_fingerprint text, p_intent text, p_issued_at bigint, p_signature text, p_target_commit text, p_target_deployment text)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -999,13 +1115,38 @@ AS $function$
 DECLARE a record; marker jsonb; is_recovery boolean; msg text; d jsonb; marker_key text; evidence_key text; domain text;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'RELEASE_TRANSPORT_SERVICE_ONLY';END IF;
- IF p_intent NOT IN ('SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR', 'OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT')
+ IF p_intent NOT IN ('SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR', 'OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT','PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST')
   OR p_request_id IS NULL OR p_issued_at IS NULL OR abs(extract(epoch FROM pg_catalog.clock_timestamp())-p_issued_at)>120
   OR coalesce(p_signature,'')!~'^[a-f0-9]{64}$' OR coalesce(p_target_commit,'')!~'^[a-f0-9]{40}$'
   OR coalesce(p_target_deployment,'')!~'^dpl_[A-Za-z0-9_-]{8,75}$'
  THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
 
 
+ IF p_intent='PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST' THEN
+  marker_key:='private_corrective_retest_preparation';
+  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
+   WHERE request_id=p_request_id AND proposal_fingerprint=p_proposal_fingerprint AND state='CLAIMED_ONCE'
+    AND capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY' FOR UPDATE;
+  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
+  marker:=a.activation_dispatch->marker_key;
+  d:=reality_internal.read_benchmark_corrective_retest_preparation_v1(a.request_id);
+  IF d IS NULL OR NOT coalesce(marker @> d,false) OR marker->>'state' IS DISTINCT FROM 'QUEUED'
+   OR marker ? 'authenticated_at' OR marker->>'issued_at' IS DISTINCT FROM p_issued_at::text
+   OR coalesce(marker->>'controller_host','')!~'^reality-git-[a-z0-9-]+-maloney2323-5310s-projects[.]vercel[.]app$'
+  THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
+  msg:=pg_catalog.concat_ws('|','reality:benchmark-private-corrective-preparation:v1',p_intent,a.request_id::text,
+   a.proposal_fingerprint,marker->>'controller_host',d->>'target_release_ref',d->>'retest_identity_sha256',
+   d->>'retest_scope_sha256',p_issued_at::text);
+  IF NOT reality_internal.verify_benchmark_release_transport_v1(msg,p_signature)
+  THEN RETURN pg_catalog.jsonb_build_object('status','RELEASE_TRANSPORT_UNVERIFIED');END IF;
+  UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=activation_dispatch||
+   pg_catalog.jsonb_build_object(marker_key,marker||pg_catalog.jsonb_build_object('authenticated_at',pg_catalog.clock_timestamp(),
+     'target_commit',p_target_commit,'target_deployment',p_target_deployment))
+   WHERE request_id=a.request_id;
+  RETURN d||pg_catalog.jsonb_build_object('status','EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED',
+   'request_id',a.request_id,'proposal_fingerprint',a.proposal_fingerprint,'intent',p_intent,
+   'target_commit',p_target_commit,'target_deployment',p_target_deployment);
+ END IF;
  IF p_intent='OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT' THEN
   SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
   WHERE request_id=p_request_id AND proposal_fingerprint=p_proposal_fingerprint AND state IN ('PREPARED','EXPIRED_UNAPPROVED')

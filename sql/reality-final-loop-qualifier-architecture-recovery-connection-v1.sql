@@ -5167,6 +5167,18 @@ BEGIN
        OR (r.worker_stage='WORKER_RESPONSE_PUBLICATION'
         AND 'READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY'=ANY(w.registered_capabilities)));
     END IF;
+    -- The closed corrective builder can notify only the exact independent
+    -- preparation controller. It cannot dispatch or approve the retest.
+    IF pg_catalog.to_regprocedure('reality_internal.notify_benchmark_corrective_retest_preparation_v1(uuid)') IS NOT NULL THEN
+     PERFORM reality_internal.notify_benchmark_corrective_retest_preparation_v1(a.request_id)
+      FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+      JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
+       AND r.status='COMPLETED' AND r.finished_at<=NEW.released_at
+      JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+       AND a.owner_id=w.owner_id AND a.shift_id=w.shift_id AND a.capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'
+       AND a.runtime_scope->>'private_recovery_failure_v1'='true'
+      WHERE w.worker_lease_id=NEW.claim_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
+    END IF;
     -- A lease-release event is the existing missed-wake recovery boundary.
     -- Never create a second scheduler or repeat a consumed claim.
     IF reality_internal.try_staged_parent_integration_recovery_v1(NULL,NULL)

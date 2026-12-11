@@ -163,10 +163,12 @@ export function resolveCanonicalReleaseDeployment(env){
 export function validBenchmarkReleaseTransport(req,env){
  const b=req.body;
  return env.VERCEL_ENV==='preview'&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&
-  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
   !Object.keys(req.query||{}).length&&b&&typeof b==='object'&&!Array.isArray(b)&&Object.getPrototypeOf(b)===Object.prototype&&
   Object.keys(b).sort().join(',')==='intent,issued_at,proposal_fingerprint,request_id,signature'&&
-  ['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR','OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT'].includes(b.intent)&&
+  (b.intent==='PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST'?
+   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY':
+   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
+   ['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR','OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT'].includes(b.intent))&&
   UUID.test(b.request_id||'')&&HASH.test(b.proposal_fingerprint||'')&&
   Number.isSafeInteger(b.issued_at)&&Math.abs(Math.floor(Date.now()/1000)-b.issued_at)<=120&&
   /^[a-f0-9]{64}$/.test(b.signature||'');
@@ -382,13 +384,22 @@ export default async function handler(req,res){
   const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
   const direction=canonical?await adapters.readDirection({ownerId:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,
     shiftId:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID}):null;
-  // Only the authenticated preparation route may stage private bytes. Approval,
-  // inspection, and switching never create or rewrite a sandbox.
-  if(canonical&&!transportAuth&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'&&
-     ['OWNER_PREPARE_EXACT_RELEASE','PREPARE_EXACT_RELEASE'].includes(req.body.intent)){
+  const correctivePreparation=transportAuth?.intent==='PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST';
+  // Only a preparation route may stage private bytes. The automatic route
+  // must match the exact closed attempt before it is allowed to touch a VM.
+  if(canonical&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'&&
+     (correctivePreparation||(!transportAuth&&['OWNER_PREPARE_EXACT_RELEASE','PREPARE_EXACT_RELEASE'].includes(req.body.intent)))){
    if(direction?.prepared_frozen_ci_admission?.verified_assertion_return!=null&&direction?.private_corrective_retest==null)
     return result(res,409,'EXACT_SAVED_CORRECTIVE_ATTEMPT_NOT_READY_NO_REPLAY',{release_switch_attempted:false});
-   const {stageExactPreparedCiArtifact}=await import('../../src/reality-foundational-vercel-sandbox-adapter-v1.0.js');
+   const {stageExactPreparedCiArtifact,exactPrivateCorrectiveRetestIdentity}=await import('../../src/reality-foundational-vercel-sandbox-adapter-v1.0.js');
+   if(correctivePreparation){
+    const h=direction?.prepared_frozen_ci_admission,r=direction?.private_corrective_retest;
+    if(!h||!r||['owner_id','shift_id','original_work_id','source_ref'].some(k=>direction[k]!==transportAuth[k])||
+     ['maintenance_id','preparation_receipt_sha256','frozen_test_source_sha256'].some(k=>h[k]!==transportAuth[k])||
+     r.attempt_id!==transportAuth.retest_attempt_id||r.retest_scope_sha256!==transportAuth.retest_scope_sha256||
+     exactPrivateCorrectiveRetestIdentity({...h,...r,owner_id:direction.owner_id,shift_id:direction.shift_id,original_work_id:direction.original_work_id})!==transportAuth.retest_identity_sha256)
+     return result(res,409,'EXACT_CORRECTIVE_PREPARATION_LINEAGE_MISMATCH_NO_REPLAY',{release_switch_attempted:false});
+   }
    const staged=await stageExactPreparedCiArtifact({db,direction,env,fetchImpl:fetch});
    if(!['EXACT_PREPARED_CI_PRIVATE_STAGE_WRITTEN_AWAITING_INDEPENDENT_VERIFICATION',
     'EXACT_PREPARED_CI_EXISTING_PRIVATE_STAGE_REQUIRES_INDEPENDENT_READ',
@@ -475,10 +486,12 @@ export default async function handler(req,res){
   // The test approval key is the exact qualified packet, never just the
   // release SHA/alias shared by unrelated original obligations.
   if(proof.candidate?.capability_key==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'){
-   const preparing=['OWNER_PREPARE_EXACT_RELEASE','PREPARE_EXACT_RELEASE'].includes(req.body.intent);
+   const preparing=correctivePreparation||['OWNER_PREPARE_EXACT_RELEASE','PREPARE_EXACT_RELEASE'].includes(req.body.intent);
    const approving=ownerApprove&&req.body.intent==='OWNER_APPROVE_EXACT_RELEASE';
    const delegating=ownerChannel&&req.body.intent==='OWNER_DELEGATE_ISOLATED_MAINTENANCE_TESTS';
-   if(!canonical||transportAuth||(!preparing&&!approving&&!delegating))
+   if(!canonical||(transportAuth&&!correctivePreparation)||(!preparing&&!approving&&!delegating)||
+     (correctivePreparation&&(proof.candidate.runtime_scope?.retest_identity_sha256!==transportAuth.retest_identity_sha256||
+      proof.candidate.runtime_scope?.retest_scope_sha256!==transportAuth.retest_scope_sha256)))
     return result(res,409,'EXACT_FROZEN_TEST_APPROVAL_NOT_A_RELEASE_SWITCH',{release_switch_attempted:false});
    const packet=await adapters.prepareExactRelease({qualification:proof,schedule,currentAlias});
    if(packet.status!=='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED')
@@ -509,6 +522,8 @@ export default async function handler(req,res){
       return result(res,409,'EXACT_FROZEN_TEST_APPROVAL_READBACK_UNVERIFIED',{release_switch_attempted:false});
     }
    }
+   if(correctivePreparation&&!existing)
+    return result(res,409,'EXACT_CORRECTIVE_RETEST_AWAITS_CURRENT_START_JOB_SCOPE',{release_switch_attempted:false,dispatch_attempted:false});
    if(preparing){
     return result(res,existing?200:409,existing?
      'EXACT_FROZEN_TEST_APPROVED_FOR_ISOLATED_CLAIM':'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',{

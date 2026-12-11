@@ -470,3 +470,16 @@ test('owner test delegation and revocation are distinct explicit same-origin Cha
  assert.match(native,/LEAST\(w\.planned_end_at,now_at\+interval '4 hours'\)/);
  assert.match(native,/EXACT_ISOLATED_MAINTENANCE_TESTS_ONLY/);
 });
+
+test('the signed corrective stage transport is not an owner or activation channel',()=>{
+ const base={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'};
+ const env={...base,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'};
+ const body={intent:'PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST',request_id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+  proposal_fingerprint:'sha256:'+'b'.repeat(64),issued_at:Math.floor(Date.now()/1000),signature:'c'.repeat(64)};
+ assert.equal(validBenchmarkReleaseTransport({body,query:{}},env),true);
+ assert.equal(validBenchmarkReleaseTransport({body,query:{}},{...base,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'}),false);
+ for(const changed of [{...body,attempt_id:body.request_id},{...body,intent:'SWITCH_EXACT_APPROVED_RELEASE'},
+  {...body,signature:''},{...body,issued_at:body.issued_at-121}]){
+  assert.equal(validBenchmarkReleaseTransport({body:changed,query:{}},env),false);
+ }
+});

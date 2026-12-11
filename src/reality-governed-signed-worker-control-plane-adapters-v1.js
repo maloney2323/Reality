@@ -903,10 +903,12 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
  }
  async function authenticateBenchmarkTransport(message){
   if(inspectionOnly||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
-   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
+   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==
+    (message?.intent==='PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST'?'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY':'REQUALIFY_EXISTING_CONTINUITY_SOURCE')||
    db.project!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF||
    !UUID.test(message?.request_id||'')||!HASH.test(message?.proposal_fingerprint||'')||
-   !['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR','OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT'].includes(message?.intent)||
+   !['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR',
+    'OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT','PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST'].includes(message?.intent)||
    !Number.isSafeInteger(message?.issued_at)||! /^[a-f0-9]{64}$/.test(message?.signature||''))
    throw Error('EXACT_RELEASE_TRANSPORT_REQUIRED');
   const auth=await serviceRpc('reality_authenticate_benchmark_release_transport_v1',{
@@ -920,6 +922,11 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    auth.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||auth.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
    auth.target_commit!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||auth.target_deployment!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID||
    auth.intent!==message.intent||auth.execution_authorized!==false||auth.production_changed!==false||
+   (message.intent==='PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST'&&
+    (auth.preparation_only!==true||auth.target_release_ref!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF||
+     !UUID.test(auth.maintenance_id||'')||!UUID.test(auth.retest_attempt_id||'')||
+     ['retest_scope_sha256','retest_identity_sha256','preparation_receipt_sha256','frozen_test_source_sha256']
+      .some(k=>!HASH.test(auth[k]||''))))||
    (message.intent==='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'&&
     (auth.preparation_only!==true||auth.target_release_ref!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF||
      (auth.preparation_kind==='INTERRUPTED_DIAGNOSTIC_SUCCESSOR'?
