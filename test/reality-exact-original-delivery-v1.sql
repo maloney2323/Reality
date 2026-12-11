@@ -629,6 +629,16 @@ BEGIN
   continuity_head_sha256,continuity_revision,signal_kind,previous_receipt_sha256)
  VALUES(e,o,s,work,src,'SHADOW_PENDING',action,run_id,c,78,now(),digest,digest,2,'QUALIFIER_PROOF_CHANGED',digest);
  UPDATE reality_internal.final_loop_resume_conditions_v1 SET next_qualified_action=action WHERE original_work_id=work;
+ BEGIN
+  PERFORM public.reality_record_general_original_independent_settlement_v1(attempt,installed_commit,installed_commit,10001,10001,
+   101,102,103,digest,e,run_id,l);
+  RAISE EXCEPTION 'EXACT_SETTLEMENT_ACCEPTED_IDENTICAL_PROVIDER_RUNS';
+ EXCEPTION WHEN OTHERS THEN
+  IF SQLERRM<>'GENERAL_SETTLEMENT_INDEPENDENT_EVIDENCE_REQUIRED' THEN RAISE;END IF;
+ END;
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_original_independent_final_receipts_v1 WHERE original_work_id=work)
+ OR (SELECT exact_original_effect_observation_v1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=e) IS NOT NULL
+ THEN RAISE EXCEPTION 'REJECTED_PROVIDER_RUNS_LEFT_SETTLEMENT_EFFECT';END IF;
  answer:=public.reality_record_general_original_independent_settlement_v1(attempt,installed_commit,installed_commit,10001,10002,
   101,102,103,digest,e,run_id,l);
  receipt:=(answer->>'final_receipt_id')::uuid;

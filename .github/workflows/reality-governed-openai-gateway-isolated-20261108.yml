@@ -255,6 +255,18 @@ jobs:
   boundary-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -271,6 +283,20 @@ jobs:
             test/reality-riley-service-original-runtime-v1.test.js \
             test/reality-riley-trusted-original-driver-bridge-v1.test.js \
             test/reality-riley-governed-original-job-v1.test.js
+      - name: Verify exact signed settlement and distinct provider runs
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: isolated-postgres
+        run: |
+          set -euo pipefail
+          createdb reality_exact_original_delivery
+          wake_contract="$RUNNER_TEMP/exact-original-delivery-wake.sql"
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()/,/^END \$function\$;/p' sql/reality-final-loop-verified-successor-authority-v1.sql > "$wake_contract"
+          test -s "$wake_contract"
+          PGDATABASE=reality_exact_original_delivery psql -X -v ON_ERROR_STOP=1 \
+            -v governed_wake_contract="$wake_contract" -f test/reality-exact-original-delivery-v1.sql
       - name: Verify Reality model boundary and original tool-continuation regressions
         run: |
           checked=0
