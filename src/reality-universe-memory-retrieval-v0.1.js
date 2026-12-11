@@ -84,7 +84,7 @@ function currentDecisionEntries(entries,root,line,assertionCutoff,effectiveCutof
   }
   return {
     entries:[...byId.values()].filter(e=>!affected.has(e.entry_id)&&e.event_kind!=='EPISTEMIC_CORRECTION'),
-    reconsider_entry_ids:[...affected].sort(),
+    reconsider_entry_ids:[...affected].filter(id=>byId.get(id)?.event_kind!=='EPISTEMIC_CORRECTION').sort(),
     correction_lineage:corrections.sort((x,y)=>x.correction_entry_id.localeCompare(y.correction_entry_id)),
   };
 }
