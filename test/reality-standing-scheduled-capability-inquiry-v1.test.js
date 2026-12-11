@@ -258,3 +258,55 @@ test('standing source discovery consumes only same-owner optional mission eviden
   assert.equal(out.execution_authorized,false);assert.equal(out.original_job_created,false);
  }
 });
+
+test('standing inquiry reads an exact Continuity gap after fresh source proof without expanding authority',async()=>{
+ const proof='sha256:'+'f'.repeat(64);
+ const identity={owner_id:owner,shift_id:lease,continuity_root_id:claimId,
+  continuity_head_sha256:proof,revision:4,read_only:true,execution_authorized:false,
+  original_job_completed:false};
+ const handoff={source_ref:issue,original_work_id:'work:'+'1'.repeat(32),
+  continuity_identity_verified:true,qualifier_digest_verified:true,
+  independent_original_outcome_verified:false,universe_return_verified:false,execution_authorized:false};
+ const time={owner_id:owner,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_scope_verified:true,
+  read_only:true,approved_new_work_by_read:false,shift_started_by_read:false,
+  final_loop_universe_feedback:{...identity,status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',
+   shared_continuity_guard_crosschecked:true,observations:[]},
+  final_loop_shared_continuity_guard:{...identity,status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
+   observation_sha256:proof,transition_committed:false,handoffs:[handoff]}};
+ const run=async(value,leased=claim,enabled=true)=>{
+  const m=mocks({leased});let readCount=0,inputs;
+  const result=await advance({db,env:{...env,REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED:String(enabled)},
+   call:m.call,fetchImpl:m.fetchImpl,readCustomerMission:async()=>null,
+   readTime:async({ownerId})=>{assert.equal(m.providerCalls,1);assert.equal(ownerId,owner);readCount++;return value;},
+   modelCall:async p=>{inputs=JSON.parse(p.input[1].content[0].text);return m.modelCall(p);}
+  });
+  assert.equal(result.status,'OWNER_SCHEDULED_CAPABILITY_INQUIRY_RECORDED');
+  assert.equal(result.execution_authorized,false);
+  assert.equal(result.installation_authorized,false);
+  assert.equal(result.verified_current_gap,false);
+  assert.equal(m.modelCalls,1);
+  assert.deepEqual(m.calls.map(x=>x.name),['reality_claim_next_scheduled_capability_inquiry_v1',
+   'reality_record_scheduled_capability_inquiry_v1']);
+  return {readCount,record:m.calls[1].args,gap:inputs.source_scoped_verified_experience.current_source_knowledge_gap};
+ };
+ const baseline=await run(null);
+ const informed=await run(time);
+ assert.equal(baseline.readCount,1);
+ assert.equal(baseline.gap,null);
+ assert.equal(informed.gap?.epistemic_standing,'OPEN_GAP');
+ assert.equal(informed.gap?.continuity_observation_sha256,proof);
+ assert.equal(informed.gap?.replay_authorized,false);
+ assert.equal(informed.gap?.verified_failure,false);
+ assert.deepEqual(informed.record,baseline.record);
+ const foreign=await run({...time,owner_id:lease});
+ assert.equal(foreign.gap,null);
+ const unrelated=await run({...time,final_loop_shared_continuity_guard:{
+  ...time.final_loop_shared_continuity_guard,handoffs:[{...handoff,source_ref:issue+'9'}]}});
+ assert.equal(unrelated.gap,null);
+ const disabled=await run(time,claim,false);
+ assert.equal(disabled.readCount,0);
+ assert.equal(disabled.gap,null);
+ const historical=await run(time,{...claim,source_url:'https://example.org/historical'});
+ assert.equal(historical.readCount,0);
+ assert.equal(historical.gap,null);
+});
