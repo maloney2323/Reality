@@ -173,8 +173,8 @@ export default async function handler(req,res){
     installation_authorized:false,production_changed:false});
   }
   const history=await readPrivateChat(session,conversationId);
+  const readDb=req.method==='GET'?resolvePrivateConversationDatabase(session):null;
   if(req.method==='GET'){
-   const readDb=resolvePrivateConversationDatabase(session);
    const context=await collectOptionalChatEvidence([
     {id:'operational_incidents',
      read:()=>readOwnerOperationalIncidentChatBriefing({session,db:readDb}),
