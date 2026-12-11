@@ -331,3 +331,53 @@ test('isolated retry ledger retains old failure, strict service gates and no dup
  assert.ok(adapter>=0&&completion>adapter);
  assert.match(worker.slice(adapter,completion),/draft\.status!==['"]SAME_ORIGINAL_RECOVERY_PATCH_RECORDED['"]/);
 });
+
+test('exact recovery without a configured OpenAI credential consumes no bounded attempt',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const scope={event_id:attempt,worker_run_id:request,lease_id:shift,owner_id:owner,shift_id:shift,
+  original_work_id:work,source_ref:'https://github.com/maloney2323/Reality/issues/87',source_proof_sha256:digest,
+  continuity_root_id:owner,continuity_head_sha256:digest,continuity_revision:2,failed_recovery_evidence_sha256:digest};
+ const result=await Universe.prepareExactSameOriginalRecovery({scope,db,
+  env:{...env,OPENAI_API_KEY:'',REALITY_STANDALONE_OPENAI_API_KEY:' '.repeat(40)},
+  fetchImpl:()=>assert.fail('no provider request without credentials'),
+  callRpc:()=>assert.fail('no claim or write before credential configuration')});
+ assert.equal(result.status,'RECOVERY_PREVIEW_MODEL_CONFIGURATION_UNVERIFIED_NO_ATTEMPT');
+ assert.equal(result.original_job_completed,false);
+ assert.equal(result.installation_authorized,false);
+});
+
+test('an uncertain OpenAI invocation is marked once and a repeated exact wake does not invoke again',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const scope={event_id:attempt,worker_run_id:request,lease_id:shift,owner_id:owner,shift_id:shift,
+  original_work_id:work,source_ref:'https://github.com/maloney2323/Reality/issues/87',source_proof_sha256:digest,
+  continuity_root_id:owner,continuity_head_sha256:digest,continuity_revision:2,failed_recovery_evidence_sha256:digest};
+ const f=setup(),actions=[];
+ let leased=false,posts=0;
+ const opts={scope,db,env,
+  fetchImpl:async(url,options)=>{
+   if(url==='https://api.openai.com/v1/responses'){
+    posts++;assert.equal(leased,true);throw Error('lost response');
+   }
+   return f.fetchImpl(url,options);
+  },
+  callRpc:async(_db,name,args)=>{
+   actions.push(name);
+   if(name==='reality_claim_exact_same_original_recovery_v2'){
+    assert.equal(args.p_event_id,scope.event_id);
+    if(leased)return {status:'EXACT_SAME_ORIGINAL_RECOVERY_EVENT_ALREADY_USED',
+     model_invocation_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false};
+    leased=true;
+    return {...await f.callRpc(db,'reality_claim_same_original_recovery_attempt_v2',{}),
+     ...scope,canonical_recovery_event_id:attempt,running_release_sha:commit};
+   }
+   assert.equal(name,'reality_mark_same_original_recovery_uncertain_v2');
+   assert.equal(args.p_attempt_id,attempt);
+   assert.equal(args.p_request_id,request);
+   return f.callRpc(db,name,args);
+  }};
+ assert.equal((await Universe.prepareExactSameOriginalRecovery(opts)).status,'RECOVERY_PROVIDER_OR_EVIDENCE_UNVERIFIED_NO_REPLAY');
+ assert.equal((await Universe.prepareExactSameOriginalRecovery(opts)).status,'EXACT_SAME_ORIGINAL_RECOVERY_EVENT_ALREADY_USED');
+ assert.equal(posts,1);
+ assert.deepEqual(actions,['reality_claim_exact_same_original_recovery_v2',
+  'reality_mark_same_original_recovery_uncertain_v2','reality_claim_exact_same_original_recovery_v2']);
+});

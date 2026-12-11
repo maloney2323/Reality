@@ -1,3 +1,4 @@
+import {reconcileSignedVerifiedMaintenanceArtifact} from './reality-signed-maintenance-verified-artifact-handoff-v1.js';
 import {recordOneFinalLoopEvidenceCheckpoint} from './reality-final-loop-signed-worker-bridge-v1.js';
 import {returnAdmittedOriginalToExistingQualifier,verifyQualifiedSourceAdmissionReadback} from './reality-final-loop-pr-source-handoff-v1.js';
 import {stageClaimedChildSourcePlan} from './reality-final-loop-pr-source-handoff-v1.js';
@@ -697,7 +698,7 @@ async function runClaimedCaseCiEvidenceReturn({db,env=process.env,delivery,claim
  trigger,ingress,readGraph,readContinuity,fetchImpl=fetch,
  verify=verifyClaimedMaintenanceCaseCi,project=projectSignedCaseCiReturn,
  readFeedback=readSignedPostActionUniverseFeedback,readArtifact=readExactVerifiedMaintenanceArtifactReturn,
- evaluate=readSignedWholeCycleVerdict}={}){
+ recordArtifact=reconcileSignedVerifiedMaintenanceArtifact,evaluate=readSignedWholeCycleVerdict}={}){
  if(trigger?.status!=='FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY'||
   trigger.event_id!==delivery?.event_id||claim?.event_id!==delivery?.event_id||
   wake?.shift_id!==delivery?.shift_id||typeof readGraph!=='function'||typeof readContinuity!=='function')
@@ -721,7 +722,25 @@ async function runClaimedCaseCiEvidenceReturn({db,env=process.env,delivery,claim
   throw Error('EXACT_SIGNED_CASE_CI_CONTINUITY_RETURN_UNVERIFIED_NO_REPLAY');
  const [universeReturn,artifactReturn]=await Promise.all([
   readFeedback({db,env,fetchImpl,ingress:ingress?.shared_continuity_guard,readCurrentContinuity:async()=>continuityReturn}),
-  readArtifact({db,env,fetchImpl,trigger,caseCi:proof,continuation})
+  (async()=>{
+   const scope={db,env,fetchImpl,trigger,caseCi:proof,continuation};
+   const prior=await readArtifact(scope);
+   if(prior?.status!=='EXACT_MAINTENANCE_ARTIFACT_RECEIPT_NOT_YET_RECORDED'||
+      env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+      proof.case_specific_frozen_red_attested!==true||proof.code_regression_green_verified!==true||
+      !Number.isSafeInteger(proof.github_run_id)||proof.github_run_id<=10000||!UUID.test(workerRunId||''))return prior;
+   // The broker can record once only for the exact signed worker and CI case.
+   // A lost acknowledgment is resolved by the Ledger, never by a second write.
+   let recorded;
+   try{recorded=await recordArtifact({db,env,fetchImpl,shiftId:trigger.shift_id,workerRunId,expectedCi:{
+    owner_id:trigger.owner_id,shift_id:trigger.shift_id,source_ref:trigger.source_ref,
+    maintenance_id:proof.maintenance_id,case_ci_receipt_sha256:proof.case_specific_ci_receipt_sha256,
+    github_run_id:proof.github_run_id
+   }});}catch{recorded=null;}
+   const returned=await readArtifact(scope);
+   if(returned?.status!=='EXACT_MAINTENANCE_ARTIFACT_RECEIPT_NOT_YET_RECORDED')return returned;
+   return freeze({...returned,artifact_recording_status:recorded?.status??'ARTIFACT_RECORD_ACKNOWLEDGMENT_UNVERIFIED'});
+  })()
  ]);
  const wholeCycle=await evaluate({db,env,fetchImpl,readGraph,ingress,continuityReturn,
   universeFeedback:universeReturn.feedback,verifiedContinuation:continuation.continuation});
@@ -760,7 +779,7 @@ async function readExactVerifiedMaintenanceArtifactReturn({db,trigger,caseCi,con
    x.source_ref===trigger.source_ref&&x.case_ci_receipt_sha256===caseCi.case_specific_ci_receipt_sha256);
   if(matches.length===0)return hold('EXACT_MAINTENANCE_ARTIFACT_RECEIPT_NOT_YET_RECORDED');
   const a=matches[0];
-  if(matches.length!==1||!sha.test(a.candidate_commit_sha||'')||!sha.test(a.candidate_source_blob_sha||'')||
+  if(matches.length!==1||a.github_run_id!==caseCi.github_run_id||!sha.test(a.candidate_commit_sha||'')||!sha.test(a.candidate_source_blob_sha||'')||
    !hash.test(a.review_receipt_sha256||'')||!hash.test(a.github_artifact_digest||'')||
    !Number.isSafeInteger(a.github_run_id)||a.github_run_id<1||!Number.isSafeInteger(a.github_artifact_id)||a.github_artifact_id<1||
    [a.owner_approval_ready,a.installation_authorized,a.repair_installed,a.original_job_completed].some(x=>x!==false))

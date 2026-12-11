@@ -1,4 +1,4 @@
-import {exactMaintenanceTargetArtifact,matchesExactMaintenanceTargetArtifact}
+import {exactMaintenanceTargetArtifact,matchesExactMaintenanceTargetArtifact,exactMaintenanceArtifactCiScope}
  from '../supabase/functions/_shared/reality-exact-maintenance-target-artifact-v1.mjs';
 // Reality's EXISTING signed worker advances independently tested source into
 // an exact reviewable artifact in the same shift, not a new AI coordinator.
@@ -14,7 +14,7 @@ const hold=(status,extra={})=>Object.freeze({
  original_job_completed:false,production_changed:false,new_shift_started:false
 });
 export async function reconcileSignedVerifiedMaintenanceArtifact({
- db,env=process.env,shiftId,workerRunId,fetchImpl=fetch
+ db,env=process.env,shiftId,workerRunId,expectedCi=null,fetchImpl=fetch
 }={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
@@ -24,6 +24,9 @@ export async function reconcileSignedVerifiedMaintenanceArtifact({
   !SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')||
   typeof fetchImpl!=='function')
   fail('EXACT_SIGNED_EXISTING_WORKER_REQUIRED');
+ const exact=exactMaintenanceArtifactCiScope(expectedCi);
+ if((expectedCi!==null||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW')&&
+  (!exact||exact.shift_id!==shiftId))return hold('EXACT_MAINTENANCE_ARTIFACT_CI_SCOPE_REQUIRED');
  let r;
  try{
   r=await fetchImpl(db.url+
@@ -33,7 +36,7 @@ export async function reconcileSignedVerifiedMaintenanceArtifact({
     headers:{apikey:db.secretKey,
      authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
     body:JSON.stringify({mode:'artifact',shift_id:shiftId,
-     worker_run_id:workerRunId,release_sha:env.VERCEL_GIT_COMMIT_SHA})
+     worker_run_id:workerRunId,release_sha:env.VERCEL_GIT_COMMIT_SHA,...(exact?{expected_ci:exact}:{})})
    });
  }catch{
   return hold('VERIFIED_MAINTENANCE_ARTIFACT_PROVIDER_UNAVAILABLE');
@@ -50,9 +53,10 @@ export async function reconcileSignedVerifiedMaintenanceArtifact({
   'NO_UNRECONCILED_VERIFIED_MAINTENANCE_ARTIFACT',
   'NO_PINNED_MAINTENANCE_ARTIFACT_CI_YET',
   'ARTIFACT_PINNED_CI_STEPS_MISSING',
-  'NO_PINNED_VERIFIED_REPAIR_ARTIFACT_MATCHED_CASE'].includes(d.status))
+  'NO_PINNED_VERIFIED_REPAIR_ARTIFACT_MATCHED_CASE','EXACT_MAINTENANCE_ARTIFACT_CI_SCOPE_MISMATCH'].includes(d.status))
   return hold(d.status);
  if(d.status!=='EXACT_MAINTENANCE_SOURCE_REPAIR_ARTIFACT_RECORDED'||
+  (exact&&Object.entries(exact).some(([key,value])=>d[key]!==value))||
   d.shift_id!==shiftId||!UUID.test(d.owner_id||'')||
   !UUID.test(d.maintenance_id||'')||
   !/^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/.test(d.source_ref||'')||

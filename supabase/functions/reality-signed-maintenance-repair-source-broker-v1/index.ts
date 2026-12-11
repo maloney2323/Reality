@@ -1,4 +1,4 @@
-import {exactMaintenanceTargetArtifact,matchesExactMaintenanceTargetArtifact}
+import {exactMaintenanceTargetArtifact,matchesExactMaintenanceTargetArtifact,exactMaintenanceArtifactCiScope}
  from '../_shared/reality-exact-maintenance-target-artifact-v1.mjs';
 import {selectExactCaseCiScope} from "./exact-case-scope.js";
 // Read-only GitHub source transport for EXACT existing signed maintenance
@@ -363,9 +363,12 @@ async function verifiedCaseCi(c:{url:string,key:string,github:string},b:any){
 // No GitHub write, independent install permission or customer settlement.
 async function verifiedArtifact(c:{url:string,key:string,github:string},b:any){
  if(!b||Array.isArray(b)||typeof b!=='object'||
- Object.keys(b).sort().join(',')!=='mode,release_sha,shift_id,worker_run_id'||
+ !['mode,release_sha,shift_id,worker_run_id','expected_ci,mode,release_sha,shift_id,worker_run_id'].includes(Object.keys(b).sort().join(','))||
  !UUID.test(b.shift_id||'')||!UUID.test(b.worker_run_id||'')||
  !SHA.test(b.release_sha||''))
+  return response(400,'ARTIFACT_SIGNED_WORKER_REQUEST_INVALID');
+ const exact=exactMaintenanceArtifactCiScope(b.expected_ci);
+ if(Object.hasOwn(b,'expected_ci')&&(!exact||exact.shift_id!==b.shift_id))
   return response(400,'ARTIFACT_SIGNED_WORKER_REQUEST_INVALID');
  const scope=await rpc(c,'reality_read_signed_existing_maintenance_artifact_scope_v1',{
   p_shift_id:b.shift_id,p_worker_run_id:b.worker_run_id});
@@ -379,6 +382,10 @@ async function verifiedArtifact(c:{url:string,key:string,github:string},b:any){
   scope.installation_authorized!==false||
   scope.original_job_completed!==false||scope.production_changed!==false)
    fail('ARTIFACT_SIGNED_LEDGER_SCOPE_INVALID');
+ // An exact continuation never searches other cases or chooses a newer run.
+ const cases=exact?scope.cases.filter((item:any)=>scope.owner_id===exact.owner_id&&
+  ['owner_id','shift_id','maintenance_id','source_ref','case_ci_receipt_sha256'].every(k=>item?.[k]===exact[k])):scope.cases;
+ if(exact&&cases.length!==1)return response(200,'EXACT_MAINTENANCE_ARTIFACT_CI_SCOPE_MISMATCH');
  const runs=await github(c,'/actions/runs?branch='+
   encodeURIComponent(EXECUTOR_BRANCH)+'&per_page=100');
  const eligible=(runs?.workflow_runs||[]).filter((r:any)=>
@@ -388,8 +395,9 @@ async function verifiedArtifact(c:{url:string,key:string,github:string},b:any){
   r.conclusion==='success'&&['push','pull_request'].includes(r.event)&&
   Number.isSafeInteger(r.id)&&r.id>10000&&
   r.html_url==='https://github.com/maloney2323/Reality/actions/runs/'+r.id);
- if(!eligible.length)return response(200,'NO_PINNED_MAINTENANCE_ARTIFACT_CI_YET');
- const run=eligible.sort((x:any,y:any)=>y.id-x.id)[0];
+ const pinned=exact?eligible.filter((r:any)=>r.id===exact.github_run_id):eligible;
+ if(!pinned.length||(exact&&pinned.length!==1))return response(200,'NO_PINNED_MAINTENANCE_ARTIFACT_CI_YET');
+ const run=pinned.sort((x:any,y:any)=>y.id-x.id)[0];
  const [jobs,arts,builder,workflow]=await Promise.all([
   github(c,'/actions/runs/'+run.id+'/jobs?per_page=100'),
   github(c,'/actions/runs/'+run.id+'/artifacts?per_page=100'),
@@ -412,7 +420,7 @@ async function verifiedArtifact(c:{url:string,key:string,github:string},b:any){
   ].every(name=>j.steps.some((z:any)=>z.name===name&&z.conclusion==='success')));
  if(jobsMatched.length!==1)
   return response(200,'ARTIFACT_PINNED_CI_STEPS_MISSING');
- for(const item of scope.cases){
+ for(const item of cases){
   if(!UUID.test(item.maintenance_id||'')||
    item.owner_id!==scope.owner_id||item.shift_id!==b.shift_id||
    !/^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/.test(item.source_ref||'')||
@@ -483,7 +491,8 @@ async function verifiedArtifact(c:{url:string,key:string,github:string},b:any){
    p_github_artifact_digest:matches[0].digest,
    p_artifact_packet_sha256:matches[0].digest});
   if(record.status!=='EXACT_MAINTENANCE_SOURCE_REPAIR_ARTIFACT_RECORDED'||
-   record.maintenance_id!==item.maintenance_id||
+   record.maintenance_id!==item.maintenance_id||record.source_ref!==item.source_ref||
+   record.case_ci_receipt_sha256!==item.case_ci_receipt_sha256||
    record.shift_id!==b.shift_id||record.owner_id!==scope.owner_id||
    record.candidate_commit_sha!==b.release_sha||
    record.source_blob_sha!==corrected.sha||

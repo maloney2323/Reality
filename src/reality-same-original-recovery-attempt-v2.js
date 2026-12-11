@@ -40,6 +40,16 @@ async function runRecoveryDraft({
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
   typeof fetchImpl!=='function'||typeof callRpc!=='function')
   return safe('RECOVERY_ISOLATED_SERVICE_BOUNDARY_UNVERIFIED');
+ const commit=String(env.VERCEL_GIT_COMMIT_SHA||'');
+ const key=String(env.REALITY_STANDALONE_OPENAI_API_KEY||
+  env.OPENAI_API_KEY||'').trim();
+ const model=String(env.REALITY_OPENAI_MODEL||'');
+ const configurationVerified=SHA.test(commit)&&key.length>=20&&/^[a-z0-9][a-z0-9._-]{3,64}$/i.test(model);
+ // The exact signed lane must not consume the original's bounded attempt
+ // when the provider cannot even be called. This check grants no authority;
+ // a configured provider still requires the exact durable claim below.
+ if(exactScope&&!configurationVerified)
+  return safe('RECOVERY_PREVIEW_MODEL_CONFIGURATION_UNVERIFIED_NO_ATTEMPT');
  const eventArgs=exactScope?{
   p_event_id:exactScope.event_id,p_worker_run_id:exactScope.worker_run_id,p_lease_id:exactScope.lease_id
  }:{};
@@ -77,19 +87,14 @@ async function runRecoveryDraft({
   !Number.isSafeInteger(claim.attempt_number)||
   claim.attempt_number<2||claim.attempt_number>8)
   return safe('RECOVERY_CLAIM_SCOPE_OR_SOURCE_UNVERIFIED');
- const commit=String(env.VERCEL_GIT_COMMIT_SHA||'');
+
  if(exactScope&&(claim.canonical_recovery_event_id!==exactScope.event_id||claim.running_release_sha!==commit||
   ['worker_run_id','lease_id','owner_id','shift_id','original_work_id','source_ref','source_proof_sha256',
    'continuity_root_id','continuity_head_sha256','continuity_revision','failed_recovery_evidence_sha256']
    .some(k=>claim[k]!==exactScope[k])))return safe('EXACT_SAME_ORIGINAL_RECOVERY_CLAIM_MISMATCH');
- const key=String(env.REALITY_STANDALONE_OPENAI_API_KEY||
-  env.OPENAI_API_KEY||'');
- const model=String(env.REALITY_OPENAI_MODEL||'');
  let stage='MODEL_PROVIDER_OR_SOURCE_UNVERIFIED';
  try{
-  if(!SHA.test(commit)||key.length<20||
-    !/^[a-z0-9][a-z0-9._-]{3,64}$/i.test(model))
-   fail('PREVIEW_MODEL_CONFIGURATION_UNVERIFIED');
+  if(!configurationVerified)fail('PREVIEW_MODEL_CONFIGURATION_UNVERIFIED');
   // Re-observe the exact independent failed provider CI, not a model claim.
   stage='INDEPENDENT_NEGATIVE_PROOF_UNVERIFIED';
   const runResponse=await fetchImpl(REPO+'/actions/runs/'+claim.failed_run_id,{
