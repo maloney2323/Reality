@@ -916,3 +916,48 @@ test('a next-step follow-up matches the saved shift hint against a fresh mainten
   assert.equal(denied.maintenance_follow_up.execution_authorized,false);
  }
 });
+
+test('the controller inspects only the exact Chat incident and never prepares or activates a release',async()=>{
+ const {inspectMaintenanceFollowUpInController:inspect}=await import('../api/reality/governed-worker-release-control-plane.js');
+ const project='abcdefghijklmnopqrst',url='https://'+project+'.supabase.co',sha='a'.repeat(40);
+ const db={project,url,strictSecrets:true};
+ const session={user_id:owner,config:{url}};
+ const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_RELEASE_CHAT_OWNER_ENABLED:'true',REALITY_SIGNED_WORKER_RELEASE_OWNER_ID:owner,
+  REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID:conv,REALITY_RELEASE_CONTROL_DB_PROJECT_REF:project,
+  REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:project};
+ const decision={status:'EXACT_MAINTENANCE_DECISION_READ_ONLY',shift_id:conv,incident_id:request,
+  recovery_decision:'CHECK_EXACT_RECOVERY_DECISION',execution_authorized:false,controller_handoff_confirmed:false};
+ const direction={owner_id:owner,shift_id:conv,diagnostic_incident_id:request,
+  original_work_id:'work:'+'b'.repeat(32),source_ref:'https://github.com/example/repo/issues/8',
+  continuity_head_sha256:'sha256:'+'c'.repeat(64),read_only:true,release_activated:false,
+  owner_approval_granted:false,original_job_completed:false,provider_assignment_attempted:false,production_changed:false};
+ const calls=[];
+ const options={session,db,decision,env,
+  createAdapters:({inspectionOnly})=>{
+   assert.equal(inspectionOnly,true);
+   return {ready:true,read_only:true,readDirection:async args=>{
+    assert.deepEqual(args,{ownerId:owner,shiftId:conv});calls.push('read');return direction;
+   },prepareExactRelease:()=>assert.fail('unexpected prepare'),assignAlias:()=>assert.fail('unexpected switch')};
+  },
+  qualify:async ({direction:d})=>{
+   assert.equal(d,direction);calls.push('qualify');
+   return {status:'QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY',read_only:true,production_changed:false,
+    candidate:{sha,runtime_scope:direction}};
+  }};
+ for(const variant of [{env:{...env,REALITY_RELEASE_CHAT_OWNER_ENABLED:'false'}},
+  {decision:{...decision,shift_id:request}},
+  {decision:{...decision,recovery_decision:'RECONCILE_PREVIOUS_REQUEST_FIRST'}}]){
+  assert.equal((await inspect({...options,...variant})).execution_authorized,false);
+ }
+ assert.deepEqual(calls,[]);
+ const wrong=await inspect({...options,decision:{...decision,incident_id:owner}});
+ assert.equal(wrong.status,'EXACT_CONTROLLER_INCIDENT_DIRECTION_UNVERIFIED');
+ assert.deepEqual(calls,['read']);
+ const eligible=await inspect(options);
+ assert.equal(eligible.status,'EXACT_MAINTENANCE_RELEASE_QUALIFIED_NO_PREPARATION');
+ assert.equal(eligible.original_work_id,direction.original_work_id);
+ assert.equal(eligible.dispatch_attempted,false);
+ assert.equal(eligible.release_switch_attempted,false);
+ assert.deepEqual(calls,['read','read','qualify']);
+});

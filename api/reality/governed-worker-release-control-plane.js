@@ -103,6 +103,52 @@ export function ownerReleaseScopeMatches(session,db,env){
   db.project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF&&
   db.url===session.config?.url;
 }
+// The saved Chat follow-up is a read-only decision, not a release approval.
+export async function inspectMaintenanceFollowUpInController({
+ session,db,decision,env=process.env,fetchImpl=fetch,
+ createAdapters=createTrustedSignedWorkerReleaseControlPlaneAdapters,
+ qualify=qualifyCurrentIsolatedSignedWorkerRelease
+}={}){
+ const outcome=(status,extra={})=>Object.freeze({status,...extra,read_only:true,
+  controller_handoff_confirmed:false,release_switch_attempted:false,dispatch_attempted:false,
+  owner_approval_granted:false,execution_authorized:false,installation_authorized:false,
+  original_job_completed:false,production_changed:false});
+ if(decision?.status!=='EXACT_MAINTENANCE_DECISION_READ_ONLY'||decision.execution_authorized!==false||
+  decision.controller_handoff_confirmed!==false||!UUID.test(decision.shift_id||'')||
+  !UUID.test(decision.incident_id||''))return outcome('EXACT_MAINTENANCE_DECISION_REQUIRED');
+ if(decision.recovery_decision!=='CHECK_EXACT_RECOVERY_DECISION')
+  return outcome('MAINTENANCE_DECISION_REQUIRES_RECONCILIATION_OR_EVIDENCE');
+ if(!ownerReleaseScopeMatches(session,db,env))
+  return outcome('PREVIEW_RELEASE_CONTROLLER_SCOPE_NOT_ENABLED');
+ if(decision.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID)
+  return outcome('EXACT_CONTROLLER_SHIFT_MISMATCH');
+ try{
+  const adapter=createAdapters({env,db,fetchImpl,inspectionOnly:true});
+  if(adapter.ready!==true||adapter.read_only!==true)return outcome('RELEASE_INSPECTION_ADAPTERS_NOT_READY');
+  const direction=await adapter.readDirection({ownerId:session.user_id,shiftId:decision.shift_id});
+  if(direction?.read_only!==true||direction.owner_id!==session.user_id||
+   direction.shift_id!==decision.shift_id||direction.production_changed!==false||
+   direction.release_activated!==false||direction.owner_approval_granted!==false||
+   direction.original_job_completed!==false||direction.provider_assignment_attempted!==false||
+   direction.diagnostic_incident_id!==decision.incident_id||
+   !/^work:[a-f0-9]{32}$/.test(direction.original_work_id||'')||
+   !HASH.test(direction.continuity_head_sha256||''))
+   return outcome('EXACT_CONTROLLER_INCIDENT_DIRECTION_UNVERIFIED');
+  const proof=await qualify({env,dbProject:db.project,db,fetchImpl,direction});
+  const scope=proof?.candidate?.runtime_scope;
+  if(proof?.status!=='QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY'||
+   proof.read_only!==true||proof.production_changed!==false||
+   scope?.owner_id!==session.user_id||scope.shift_id!==decision.shift_id||
+   scope.original_work_id!==direction.original_work_id||
+   scope.source_ref!==direction.source_ref||scope.diagnostic_incident_id!==decision.incident_id||
+   scope.continuity_head_sha256!==direction.continuity_head_sha256||
+   !SHA.test(proof.candidate.sha||''))
+   return outcome('EXACT_CONTROLLER_RELEASE_NOT_QUALIFIED');
+  return outcome('EXACT_MAINTENANCE_RELEASE_QUALIFIED_NO_PREPARATION',{
+   shift_id:decision.shift_id,incident_id:decision.incident_id,
+   original_work_id:direction.original_work_id,release_sha:proof.candidate.sha});
+ }catch{return outcome('EXACT_CONTROLLER_READBACK_UNAVAILABLE');}
+}
 async function delegateDiagnosticActivation(session,packet){
  const response=await fetch(session.config.url+'/rest/v1/rpc/reality_owner_delegate_benchmark_activation_v1',{
   method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000),

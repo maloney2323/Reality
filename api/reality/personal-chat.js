@@ -695,7 +695,7 @@ export default async function handler(req,res){
    stage='READ_ONLY_MODEL_COGNITION';
    activity('DRAFTING_RESPONSE');
    const quickStart=Date.now();
-   const advisory=await generateProportionalReadOnlyReply({
+   let advisory=await generateProportionalReadOnlyReply({
     message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,originSignal,
     verifiedPriorTurns:recent,provisionalGoalEvidence,worldlineId:scopedRoot,apiKey:key,
     authenticatedChatMemory:universe.projectAuthenticatedChatMemory({messages:history.messages,requestId}),
@@ -746,6 +746,33 @@ export default async function handler(req,res){
      return recordReadOnlyOutputClaimAssessment({runtime,requestId,sourceRef:recordedUser.source_ref,answer,assessment});
     }
    });
+   if(advisory.maintenance_follow_up?.status==='EXACT_MAINTENANCE_DECISION_READ_ONLY'){
+    const {inspectMaintenanceFollowUpInController}=await import('./governed-worker-release-control-plane.js');
+    // A bounded inspection can verify current controller eligibility. It
+    // cannot prepare an approval, stage an artifact or dispatch a worker.
+    let timer;
+    const deadline=AbortSignal.timeout(5000);
+    let checked;
+    try{
+     checked=await Promise.race([
+      inspectMaintenanceFollowUpInController({session,db:isolated,decision:advisory.maintenance_follow_up,
+       fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?
+        AbortSignal.any([options.signal,deadline]):deadline})}),
+      new Promise(resolve=>{timer=setTimeout(()=>resolve({
+       status:'EXACT_CONTROLLER_READBACK_UNAVAILABLE',read_only:true,
+       release_switch_attempted:false,dispatch_attempted:false,execution_authorized:false}),5000)})
+     ]);
+    }finally{clearTimeout(timer);}
+    const finding={
+     PREVIEW_RELEASE_CONTROLLER_SCOPE_NOT_ENABLED:'This Chat preview is not authorized for release-control inspection or activation.',
+     MAINTENANCE_DECISION_REQUIRES_RECONCILIATION_OR_EVIDENCE:'The recorded decision still requires reconciliation or evidence before release qualification.',
+     EXACT_MAINTENANCE_RELEASE_QUALIFIED_NO_PREPARATION:'The controller independently qualified the exact release for this incident. It did not prepare or activate it.',
+     EXACT_CONTROLLER_RELEASE_NOT_QUALIFIED:'The controller did not independently qualify an exact release for this incident.',
+     EXACT_CONTROLLER_INCIDENT_DIRECTION_UNVERIFIED:'The controller could not match its current release direction to this exact incident.'
+    }[checked.status]||'The exact release-control readback could not be verified.';
+    advisory={...advisory,answer:advisory.answer+'\n\n'+finding,
+     maintenance_follow_up:{...advisory.maintenance_follow_up,controller_inspection:checked}};
+   }
    governedCognitionMs=Date.now()-quickStart;
    stage='READ_ONLY_CONVERSATION_PUBLICATION';
    activity('PRESERVING_RESPONSE');
