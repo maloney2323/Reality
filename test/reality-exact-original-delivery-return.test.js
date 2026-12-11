@@ -7,11 +7,12 @@ const digest=s=>'sha256:'+s.repeat(64);
 const commit='a'.repeat(40);
 const db={project:'isolated-test',url:'https://isolated.invalid',strictSecrets:true,secretKey:'inert-fixture-key-not-credential'};
 const rpc=['read_general_original_postinstall_scope_v1','read_exact_general_original_final_receipt_v1',
- 'reconcile_exact_general_original_universe_return_v1','read_signed_original_worker_continuity_return_v1'].map(s=>'reality_'+s);
+ 'reconcile_exact_general_original_universe_return_v1','read_signed_original_worker_continuity_return_v1',
+ 'read_general_original_install_scope_v1'].map(s=>'reality_'+s);
 const installer='reality-governed-general-original-installer-v1';
 const verifier='reality-governed-general-original-postinstall-verifier-v1';
 
-function fixture({lostWrite=true,proofPatch={},ownerMismatch=false,oldLease=false,absent=false,uncertainInstall=false}={}){
+function fixture({lostWrite=true,proofPatch={},ownerMismatch=false,oldLease=false,absent=false,uncertainInstall=false,installPatch={}}={}){
  const identity={owner_id:id(1),shift_id:id(2),original_work_id:'work:'+'b'.repeat(32),source_ref:'git:isolated/repository'};
  const other='work:'+'c'.repeat(32);
  const continuity={continuity_root_id:id(3),continuity_head_sha256:digest('d'),continuity_revision:7};
@@ -39,6 +40,12 @@ function fixture({lostWrite=true,proofPatch={},ownerMismatch=false,oldLease=fals
     assert.equal(new URL(url).origin,db.url);
     assert.deepEqual(Object.fromEntries(Object.keys(wake).map(k=>[k,(body.wake??body)[k]])),wake);
     calls.push(name);
+    if(name===rpc[4]){
+     assert.equal(stage,'INSTALL');
+     return response({...identity,status:'GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE',phase:'OWNER_APPROVED',
+      approval_receipt_id:id(31),attempt_id:id(32),installation_authorized:true,
+      source_installed:false,original_job_completed:false,production_changed:false,...installPatch});
+    }
     if(name===installer){assert.equal(stage,'INSTALL'); assert.equal(installed,false);
      if(uncertainInstall)return response({...identity,...markers,status:'GENERAL_INSTALL_FENCED_EFFECT_UNCERTAIN_NO_SECOND_WRITE',
       source_installed:false,installation_authorized:false});
@@ -74,7 +81,7 @@ test('exact signed installation and separate settlement preserve the shift when 
  assert.equal(terminal.proof.original_work_id,install.original_work_id);
  assert.equal(terminal.operational_trigger_signal.decision.next_action,'RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY');
  assert.equal(terminal.operational_trigger_signal.execution_authorized,false);
- assert.deepEqual(f.calls,[installer,rpc[0],verifier,rpc[1],rpc[2],rpc[3],rpc[3]]);
+ assert.deepEqual(f.calls,[rpc[4],installer,rpc[0],verifier,rpc[1],rpc[2],rpc[3],rpc[3]]);
 });
 test('a missing or foreign canonical readback cannot acknowledge an uncertain return',async()=>{
  for(const options of [{absent:true},{proofPatch:{original_work_id:'work:'+'c'.repeat(32)}},{proofPatch:{worker_run_id:id(11)}},{proofPatch:{universe_return_event_id:null}}]){
@@ -83,7 +90,7 @@ test('a missing or foreign canonical readback cannot acknowledge an uncertain re
   const result=await Universe.runClaimedOriginalDeliveryWake(f.input('SETTLE'));
   assert.equal(result.status,'EXACT_GENERAL_ORIGINAL_RETURN_NOT_VERIFIED');
   assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(result),false);
-  assert.deepEqual(f.calls,[installer,rpc[0],verifier,rpc[1],rpc[2],rpc[3]]);
+  assert.deepEqual(f.calls,[rpc[4],installer,rpc[0],verifier,rpc[1],rpc[2],rpc[3]]);
  }
 });
 test('a stale lease or a different original stops before settlement provider work',async()=>{
@@ -104,7 +111,7 @@ test('ordinary acknowledged return still requires independent canonical proof',a
  const result=await Universe.runClaimedOriginalDeliveryWake(input);
  assert.equal(result.status,'EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED');
  assert.equal(await Universe.verifySignedOriginalWorkerContinuityReturn({...input,result}),null);
- assert.deepEqual(f.calls,[installer,rpc[0],verifier,rpc[1],rpc[2],rpc[3]]);
+ assert.deepEqual(f.calls,[rpc[4],installer,rpc[0],verifier,rpc[1],rpc[2],rpc[3]]);
 });
 
 test('an uncertain fenced install does not trigger settlement or retry the provider write',async()=>{
@@ -117,5 +124,16 @@ test('an uncertain fenced install does not trigger settlement or retry the provi
  assert.equal(result.installation_authorized,false);
  assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(result),false);
  assert.equal(await Universe.verifySignedOriginalWorkerContinuityReturn({...input,result}),null);
- assert.deepEqual(f.calls,[installer]);
+ assert.deepEqual(f.calls,[rpc[4],installer]);
+});
+
+test('the signed install wake refuses provider work without its exact current owner approval receipt',async()=>{
+ for(const installPatch of [{installation_authorized:false},{status:'GENERAL_INSTALL_AWAITING_EXACT_OWNER_APPROVAL'},
+  {approval_receipt_id:null},{original_work_id:'work:'+'c'.repeat(32)},{phase:'SETTLED'},{production_changed:true}]){
+  const f=fixture({installPatch});
+  const result=await Universe.runClaimedOriginalDeliveryWake(f.input('INSTALL'));
+  assert.equal(result.status,'EXACT_OWNER_APPROVED_ORIGINAL_DELIVERY_UNVERIFIED');
+  assert.equal(result.original_job_completed,false);
+  assert.deepEqual(f.calls,[rpc[4]]);
+ }
 });

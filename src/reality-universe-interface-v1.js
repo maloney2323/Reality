@@ -983,9 +983,17 @@ async function runClaimedSuspensionInvestigation({db,claim,delivery,release,work
 }
 
 async function runClaimedUniverseSourceDiagnosis({db,claim,delivery,release,workerRunId,
- env=process.env,fetchImpl=fetch,call=shiftRpc,investigate}={}){
+ env=process.env,fetchImpl=fetch,call=shiftRpc,investigate,qualifyRemediation}={}){
  requireClaimedUniverseRecoveryMode({key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',kind:'DIAGNOSTIC',
   claim,delivery,release,workerRunId});
+ // Reuse the existing one-use format remediation only for the incident
+ // the signed diagnostic actually owns. The legacy reader may return a
+ // different blocked incident; that is not this wake's authority.
+ const qualify=qualifyRemediation??(await import('./reality-shift-investigation-remediation-v1.js')).qualifyVerifiedInvestigationRemediation;
+ const remediation=await qualify({db,env,shiftId:delivery.shift_id,workerRunId,
+  expectedIncident:{owner_id:delivery.owner_id,shift_id:delivery.shift_id,
+   incident_id:claim.diagnostic_incident_id,evidence_sha256:claim.diagnostic_evidence_sha256},
+  call,fetchImpl}).catch(()=>null);
  const run=investigate??(await import('./reality-shift-continuity-auto-investigation-v1.js')).investigateOneSignedShiftContinuityIncident;
  const investigation=await run({
   db,env,shiftId:delivery.shift_id,workerRunId:workerRunId,
@@ -1005,7 +1013,9 @@ async function runClaimedUniverseSourceDiagnosis({db,claim,delivery,release,work
   observation.execution_authorized===false&&observation.installation_authorized===false&&
   observation.replay_authorized===false&&observation.original_job_completed===false&&observation.production_changed===false;
  const status=verified?'DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED':'DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED';
- return {safeResult:status,body:{status,diagnostic_only:true,investigation,observation}};
+ return {safeResult:status,body:{status,diagnostic_only:true,investigation,observation,
+  verified_format_remediation:remediation?.status==='ONE_VERIFIED_FORMAT_REMEDIATION_INQUIRY_READY'&&
+   remediation.incident_id===claim.diagnostic_incident_id?remediation:null}};
 }
 
 async function returnClaimedUniverseInvocationEvidence({db,claim,delivery,release,workerRunId,
@@ -1160,10 +1170,25 @@ async function deliverExactOwnerApprovedOriginal({
   guard.revision!==scope.continuity_revision||guard.execution_authorized!==false)
   return held();
  const args={scope,db,env,fetchImpl};
- if(stage==='INSTALL')return installExactSignedGeneralOriginal(args);
-
  const wakeArgs={p_event_id:scope.event_id,p_worker_run_id:scope.worker_run_id,p_lease_id:scope.lease_id};
  const opt={fetchImpl,timeoutMs:5000};
+ if(stage==='INSTALL'){
+  if(commitContinuityReturn){
+   // The canonical signed worker independently reads the exact owner
+   // approval before invoking the existing installer. The broker still
+   // owns the one-use write fence and any uncertain effect reconciliation.
+   let install;
+   try{install=await call(db,'reality_read_general_original_install_scope_v1',wakeArgs,opt);}
+   catch{return held();}
+   if(install?.status!=='GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE'||
+    install.owner_id!==scope.owner_id||install.shift_id!==scope.shift_id||install.original_work_id!==scope.original_work_id||
+    !UUID.test(install.approval_receipt_id||'')||!UUID.test(install.attempt_id||'')||
+    !['OWNER_APPROVED','INSTALL_INTENT_FENCED','SOURCE_INSTALLED','DEPLOYMENT_VERIFIED'].includes(install.phase)||
+    install.installation_authorized!==true||install.original_job_completed!==false||install.production_changed!==false)
+    return held();
+  }
+  return installExactSignedGeneralOriginal(args);
+ }
  let settlement;
  if(commitContinuityReturn){
   // A settled original may still owe its return. Do not invoke the
@@ -1466,7 +1491,8 @@ async function returnClaimedChatReviewEscalation({db,delivery,review,runId,lease
  }catch{return denied();}
 }
 
-async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId,env=process.env,call=shiftRpc,fetchImpl=fetch}={}){
+async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId,env=process.env,call=shiftRpc,fetchImpl=fetch,
+ reviewMaintenanceTarget}={}){
  const denied=()=>freeze({status:'SIGNED_CHAT_FULL_GOAL_EXACT_WAKE_UNVERIFIED',
   original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false});
  if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
@@ -1501,14 +1527,19 @@ async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId
  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW'){
   const target=claim.exact_maintenance_target_review_scope;
   if(target!=null){
+   const artifact=target.exact_target_review_artifact;
    if(target.event_id!==delivery.event_id||target.worker_run_id!==runId||target.lease_id!==leaseId||
-    target.release_sha!==delivery.release_sha||target.exact_target_review_artifact?.owner_id!==delivery.owner_id||
-    target.exact_target_review_artifact?.shift_id!==delivery.shift_id)return denied();
+    target.release_sha!==delivery.release_sha||artifact?.owner_id!==delivery.owner_id||
+    artifact.shift_id!==delivery.shift_id||!/^work:[a-f0-9]{32}$/.test(target.original_work_id||'')||
+    (claim.original_work_id!=null&&target.original_work_id!==claim.original_work_id)||
+    (claim.source_ref!=null&&artifact.source_ref!==claim.source_ref))return denied();
    try{
-    const {independentlyReviewSignedMaintenanceInstallTarget}=await import('./reality-signed-maintenance-verified-artifact-handoff-v1.js');
-    const reviewed=await independentlyReviewSignedMaintenanceInstallTarget({db,env,shiftId:delivery.shift_id,
-     workerRunId:runId,expectedArtifact:target.exact_target_review_artifact,fetchImpl});
-    if(reviewed?.install_target_verified!==true||reviewed.installation_authorized!==false||reviewed.owner_approval_ready!==false||
+    const review=reviewMaintenanceTarget??(await import('./reality-signed-maintenance-verified-artifact-handoff-v1.js')).independentlyReviewSignedMaintenanceInstallTarget;
+    const reviewed=await review({db,env,shiftId:delivery.shift_id,
+     workerRunId:runId,expectedArtifact:artifact,fetchImpl});
+    if(!reviewed||!['owner_id','shift_id','source_ref','maintenance_id','candidate_commit_sha','candidate_source_blob_sha',
+      'case_ci_receipt_sha256','artifact_receipt_sha256','github_artifact_digest'].every(k=>artifact[k]!=null&&reviewed[k]===artifact[k])||
+      reviewed.install_target_verified!==true||reviewed.installation_authorized!==false||reviewed.owner_approval_ready!==false||
      reviewed.original_job_completed!==false||reviewed.production_changed!==false||
      !/^sha256:[a-f0-9]{64}$/.test(reviewed.target_review_receipt_sha256||''))return denied();
     const ack=await call(db,'reality_ack_exact_maintenance_target_review_wake_v1',{

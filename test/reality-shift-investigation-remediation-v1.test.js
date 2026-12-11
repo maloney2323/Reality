@@ -58,6 +58,18 @@ test('independent exact release CI proof unlocks only existing one-use investiga
  for(const k of Object.keys(flags))assert.equal(result[k],false);
  assert.equal(seen.length,2);
 });
+test('a signed diagnostic never remediates a different exhausted incident',async()=>{
+ for(const expectedIncident of [
+  {...scope,owner_id:id(9)},{...scope,incident_id:id(9)},{...scope,evidence_sha256:'sha256:'+'d'.repeat(64)}
+ ]){
+  const result=await qualifyVerifiedInvestigationRemediation({db,env,shiftId:scope.shift_id,workerRunId:scope.worker_run_id,
+   expectedIncident,call:async(_db,method)=>{
+    assert.equal(method,'reality_read_shift_investigation_remediation_scope_v1');return scope;
+   },fetchImpl:async()=>assert.fail('foreign evidence must not reach CI provider')});
+  assert.equal(result.status,'FORMAT_REMEDIATION_SIGNED_INCIDENT_MISMATCH_NO_REPLAY');
+  assert.equal(result.execution_authorized,false);
+ }
+});
 test('wrong release, failed CI, old run, wrong job, missing scope and unproved cause do not unlock retry',async()=>{
  for(const variant of [
   {r:{...run,head_sha:'c'.repeat(40)}},{r:{...run,conclusion:'failure'}},
@@ -79,10 +91,16 @@ test('same ledger, signed wake, immutable attempts and no authority grants',()=>
   'failure_history_sha256','for update','one_use_inquiry_only','p_worker_run_id',
   'grant execute on function public.reality_record_shift_investigation_remediation_v1'])assert.ok(sql.includes(v),v);
  assert.doesNotMatch(sql,/security definer|set investigation_attempts\s*=|installation_authorized',true|insert into reality_internal\.governed_employee_original_claims/);
- const normal=worker.indexOf("workerStage='SOURCE_BACKED_SHIFT_CONTINUITY_SELF_OBSERVATION'");
- const remediation=worker.indexOf('await qualifyVerifiedInvestigationRemediation');
- const inquiry=worker.indexOf('await investigateOneSignedShiftContinuityIncident',normal);
- assert.ok(remediation>0&&normal>remediation&&inquiry>normal);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const start=universe.indexOf('async function runClaimedUniverseSourceDiagnosis(');
+ const route=universe.slice(start,universe.indexOf('async function returnClaimedUniverseInvocationEvidence(',start));
+ assert.match(worker,/Universe\.runClaimedUniverseSourceDiagnosis/);
+ assert.match(route,/expectedIncident:\{owner_id:delivery\.owner_id,shift_id:delivery\.shift_id,/);
+ assert.match(route,/incident_id:claim\.diagnostic_incident_id,evidence_sha256:claim\.diagnostic_evidence_sha256/);
+ const signed=route.indexOf('requireClaimedUniverseRecoveryMode');
+ const remediation=route.indexOf('await qualify(');
+ const inquiry=route.indexOf('await run(');
+ assert.ok(signed>=0&&remediation>signed&&inquiry>remediation);
  const exact=worker.slice(worker.indexOf('if(claimedEvidenceCapability){'),worker.indexOf('// Continuous, standing EVIDENCE qualification intake'));
  assert.match(exact,/suspensionEventId:governedWakeScope.event_id/);
  const router=readFileSync(new URL('../src/reality-evidence-driven-capability-router-v1.js',import.meta.url),'utf8');
@@ -191,4 +209,39 @@ test('pinned original source readback needs no write credential; verifies bytes 
  const proof=await readPinnedSignedRecoverySourceGraph({baseSha:sha,target,expectedRoots:roots,token:'',fetchImpl});
  assert.equal(proof.target_in_graph,true);assert.equal(proof.verified,true);assert.equal(reads,4);
  await assert.rejects(readPinnedSignedRecoverySourceGraph({baseSha:sha,target,expectedRoots:roots,token:'',fetchImpl:async()=>({ok:false})}),/PINNED_GITHUB_READ_UNVERIFIED/);
+});
+
+test('the already claimed diagnostic qualifies only its own incident before investigation',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const delivery={kind:'DIAGNOSTIC',event_id:id(5),owner_id:scope.owner_id,shift_id:scope.shift_id,release_sha:sha};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:delivery.event_id,
+  owner_id:scope.owner_id,shift_id:scope.shift_id,worker_run_id:scope.worker_run_id,
+  diagnostic_only:true,diagnostic_incident_id:scope.incident_id,diagnostic_evidence_sha256:scope.evidence_sha256,
+  original_work_id:'work:'+'c'.repeat(32),source_ref:'https://github.com/maloney2323/Reality/issues/42',
+  replay_authorized:false,...flags};
+ const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:scope.worker_run_id,
+  shift_id:scope.shift_id,release_sha:sha,original_job_completed:false,production_changed:false};
+ const trace=[];
+ const args={db,env,claim,release,delivery,workerRunId:scope.worker_run_id,
+  qualifyRemediation:async x=>{
+   trace.push('qualify');
+   assert.deepEqual(x.expectedIncident,{owner_id:scope.owner_id,shift_id:scope.shift_id,
+    incident_id:scope.incident_id,evidence_sha256:scope.evidence_sha256});
+   return {status:'ONE_VERIFIED_FORMAT_REMEDIATION_INQUIRY_READY',incident_id:scope.incident_id,one_use_inquiry_only:true,...flags};
+  },
+  investigate:async x=>{trace.push('investigate');assert.equal(x.diagnosticEvent,claim);return {status:'SHIFT_CONTINUITY_INVESTIGATION_RECORDED',
+   incident_id:scope.incident_id,investigation_receipt_sha256:hash};},
+  call:async(_db,method,p)=>{
+   trace.push('observe');assert.equal(method,'reality_observe_qualifier_architecture_diagnostic_v1');
+   assert.equal(p.p_incident_id,scope.incident_id);
+   return {status:'DIAGNOSTIC_INVESTIGATION_RECEIPT_READ_BACK_ORIGINAL_OPEN',event_id:delivery.event_id,
+    worker_run_id:scope.worker_run_id,incident_id:scope.incident_id,investigation_receipt_sha256:hash,
+    independent_root_cause_verified:false,independent_review_required:true,replay_authorized:false,...flags};
+  }};
+ await assert.rejects(Universe.runClaimedUniverseSourceDiagnosis({...args,release:{...release,release_sha:'1'.repeat(40)}}),/WITNESS_UNVERIFIED/);
+ assert.deepEqual(trace,[]);
+ const result=await Universe.runClaimedUniverseSourceDiagnosis(args);
+ assert.equal(result.safeResult,'DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED');
+ assert.equal(result.body.verified_format_remediation.one_use_inquiry_only,true);
+ assert.deepEqual(trace,['qualify','investigate','observe']);
 });
