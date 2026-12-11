@@ -732,6 +732,49 @@ BEGIN
   EXCEPTION WHEN SQLSTATE 'ZX001' THEN NULL;
   END;
  END IF;
+ -- A later, separately signed wake can consume the already durable
+ -- return, but cannot repeat installation, settlement or append learning.
+ DECLARE
+  later_event uuid:=gen_random_uuid(); later_run uuid:=gen_random_uuid();
+  later_lease uuid:=gen_random_uuid(); later_release uuid:=gen_random_uuid();
+  later_head text:=guard->>'continuity_head_sha256'; saved_return uuid;
+  resumed jsonb;
+ BEGIN
+  SELECT event_id INTO STRICT saved_return FROM public.universe_events
+  WHERE entity_id=receipt AND entity_type='reality_final_loop_verified_general_original_return_v1';
+  UPDATE reality_internal.governed_preview_shift_worker_leases_v1
+   SET released_at=pg_catalog.clock_timestamp() WHERE claim_id=l;
+  UPDATE reality_internal.final_loop_resume_conditions_v1 SET continuity_head_sha256=later_head,continuity_revision=4
+   WHERE original_work_id=work AND owner_id=o AND shift_id=s;
+  INSERT INTO reality_internal.governed_worker_release_approvals_v1(
+   claim_id,owner_id,shift_id,release_sha,state,provider_alias_observed_at,claimed_at,capability_key,runtime_scope,
+   scheduled_alias,provider_alias_observed_deployment_id,approval_receipt_sha256)
+  VALUES(later_release,o,s,release_sha,'CLAIMED_ONCE',clock_timestamp(),now(),action,
+   cfg||jsonb_build_object('exact_original_delivery_stage','SETTLE','continuity_head_sha256',later_head,
+    'continuity_revision',4),'fixture','fixture',digest);
+  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1
+   VALUES(later_lease,'preview-governed-employee-shift-worker',null,now()+interval '1 minute',now());
+  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(later_run,'STARTED',null,clock_timestamp());
+  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(
+   worker_run_id,owner_id,shift_id,release_claim_id,worker_lease_id,running_release_sha,registered_capabilities,recorded_at)
+  VALUES(later_run,o,s,later_release,later_lease,release_sha,ARRAY[action],clock_timestamp());
+  INSERT INTO reality_internal.final_loop_resume_events_v1(
+   event_id,owner_id,shift_id,original_work_id,source_ref,state,signal_next_action,
+   governed_wake_worker_run_id,release_continuation_claim_id,governed_wake_request_id,governed_wake_queued_at,
+   source_receipt_sha256,continuity_head_sha256,continuity_revision,signal_kind,previous_receipt_sha256)
+  VALUES(later_event,o,s,work,src,'SHADOW_PENDING',action,later_run,later_release,79,now(),digest,later_head,4,
+   'QUALIFIER_PROOF_CHANGED',digest);
+  resumed:=public.reality_reconcile_exact_general_original_universe_return_v1(later_event,later_run,later_lease,receipt,digest);
+  IF NOT coalesce(resumed @> jsonb_build_object('status','EXACT_GENERAL_ORIGINAL_RETURN_ALREADY_PRESENT',
+   'shift_id',s,'original_work_id',work,'universe_return_event_id',saved_return,'return_appended',false,
+   'new_effect_executed',false,'new_authority_granted',false),false)
+   OR (SELECT count(*) FROM public.universe_events WHERE entity_id=receipt)<>2
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1
+     WHERE event_id=later_event AND state='SHADOW_OBSERVED' AND exact_original_effect_observation_v1 IS NULL)
+  THEN RAISE EXCEPTION 'LATER_SIGNED_RETURN_REPLAYED_OR_LOST_EVIDENCE: %',resumed;END IF;
+  RAISE SQLSTATE 'ZX002' USING MESSAGE='ROLL_BACK_ISOLATED_LATER_WAKE_ONLY';
+ EXCEPTION WHEN SQLSTATE 'ZX002' THEN NULL;
+ END;
  UPDATE public.universe_events SET payload=payload||'{"tampered":true}' WHERE entity_id=receipt
   AND entity_type='reality_exact_general_original_independent_source_outcome_v1';
  IF reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,src) ? 'verified_experience_anchor'
