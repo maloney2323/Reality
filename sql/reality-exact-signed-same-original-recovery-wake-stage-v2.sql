@@ -84,7 +84,7 @@ CREATE OR REPLACE FUNCTION public.reality_read_exact_recovery_release_evidence_v
  p_owner uuid,p_shift uuid,p_work text,p_source text,p_source_proof text,
  p_root uuid,p_head text,p_revision bigint,p_plan_fingerprint text
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $read_release$
-DECLARE g jsonb; proof text; matched integer; failure_evidence jsonb; private_failure jsonb;
+DECLARE g jsonb; proof text; matched integer; failure_evidence jsonb; private_failure jsonb; private_authority jsonb;
 BEGIN
  IF current_user NOT IN ('postgres','service_role') OR p_root IS NULL OR p_revision<1
   OR coalesce(p_head,'')!~'^sha256:[a-f0-9]{64}$' OR coalesce(p_plan_fingerprint,'')!~'^sha256:[a-f0-9]{64}$'
@@ -112,6 +112,16 @@ BEGIN
  -- lease must never be issued against private evidence. Fail closed if two
  -- different failures could be interpreted as the next input.
  IF failure_evidence IS NOT NULL AND private_failure IS NOT NULL THEN RETURN NULL;END IF;
+ IF private_failure IS NOT NULL THEN
+  IF coalesce(private_failure->>'maintenance_id','')!~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+   OR pg_catalog.to_regprocedure('reality_internal.read_start_job_internal_action_v1(uuid,uuid,text,uuid,text,text)') IS NULL THEN RETURN NULL;END IF;
+  EXECUTE 'SELECT reality_internal.read_start_job_internal_action_v1($1,$2,$3,$4,$5,$6)'
+   INTO private_authority USING p_owner,p_shift,p_plan_fingerprint,(private_failure->>'maintenance_id')::uuid,p_source,'REFINE_PRIVATE_CANDIDATE';
+  IF NOT coalesce(private_authority @> '{"origin":"OWNER_EXACT_START_JOB_SCOPE","action":"REFINE_PRIVATE_CANDIDATE","claim_derived":false,"installation_authorized":false}'::jsonb,false)
+   OR coalesce(private_authority->>'scope_sha256','')!~'^sha256:[a-f0-9]{64}$'
+   OR coalesce(private_authority->>'planned_end_at','')='' OR (private_authority->>'planned_end_at')::timestamptz<=clock_timestamp()
+  THEN RETURN NULL;END IF;
+ END IF;
  failure_evidence:=coalesce(failure_evidence,private_failure);
  proof:=failure_evidence->>'evidence_sha256';
  IF proof IS NULL OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
@@ -125,14 +135,17 @@ BEGIN
   'owner_id',p_owner,'shift_id',p_shift,'original_work_id',p_work,'source_ref',p_source,
   'source_proof_sha256',p_source_proof,'continuity_root_id',p_root,'continuity_head_sha256',p_head,
   'continuity_revision',p_revision,'plan_fingerprint',p_plan_fingerprint,'failed_recovery_evidence_sha256',proof,
-  'read_only',true,'execution_authorized',false,'release_activated',false,'production_changed',false);
+  'read_only',true,'execution_authorized',false,'release_activated',false,'production_changed',false)
+  || CASE WHEN private_failure IS NOT NULL THEN pg_catalog.jsonb_build_object(
+   'private_recovery_failure_v1',true,'maintenance_id',private_failure->>'maintenance_id',
+   'refinement_scope_sha256',private_authority->>'scope_sha256') ELSE '{}'::jsonb END;
 END $read_release$;
 REVOKE ALL ON FUNCTION public.reality_read_exact_recovery_release_evidence_v2(uuid,uuid,text,text,text,uuid,text,bigint,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_recovery_release_evidence_v2(uuid,uuid,text,text,text,uuid,text,bigint,text) TO service_role;
 
 CREATE OR REPLACE FUNCTION reality_internal.stage_exact_same_original_recovery_wake_v2(p_release_claim_id uuid)
 RETURNS uuid LANGUAGE plpgsql SET search_path='' AS $exact_recovery$
-DECLARE a record; g jsonb; original text; source text; source_proof text;
+DECLARE a record; g jsonb; qualification jsonb; original text; source text; source_proof text;
  proof text; rev bigint; h text; ev uuid;
  kind constant text:='VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE';
  action constant text:='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY';
@@ -168,7 +181,20 @@ BEGIN
  THEN RETURN NULL;END IF;
 
  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(original));
- proof:=reality_internal.read_exact_same_original_recovery_failure_v2(a.owner_id,a.shift_id,original,source,source_proof);
+ IF a.runtime_scope->>'private_recovery_failure_v1'='true' THEN
+  qualification:=public.reality_read_exact_recovery_release_evidence_v2(
+   a.owner_id,a.shift_id,original,source,source_proof,(g->>'continuity_root_id')::uuid,h,rev,a.runtime_scope->>'plan_fingerprint');
+  IF NOT coalesce(qualification @> pg_catalog.jsonb_build_object(
+   'status','EXACT_PRIVATE_RECOVERY_RELEASE_EVIDENCE_READ_ONLY','private_recovery_failure_v1',true,
+   'maintenance_id',a.runtime_scope->>'maintenance_id','refinement_scope_sha256',a.runtime_scope->>'refinement_scope_sha256',
+   'read_only',true,'execution_authorized',false),false)
+   OR coalesce(a.runtime_scope->>'refinement_scope_sha256','')!~'^sha256:[a-f0-9]{64}$'
+  THEN RETURN NULL;END IF;
+  proof:=qualification->>'failed_recovery_evidence_sha256';
+ ELSE
+  IF a.runtime_scope ? 'private_recovery_failure_v1' OR a.runtime_scope ? 'refinement_scope_sha256' THEN RETURN NULL;END IF;
+  proof:=reality_internal.read_exact_same_original_recovery_failure_v2(a.owner_id,a.shift_id,original,source,source_proof);
+ END IF;
  IF proof IS NULL THEN RETURN NULL;END IF;
  IF proof IS DISTINCT FROM a.runtime_scope->>'failed_recovery_evidence_sha256'
   OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 p

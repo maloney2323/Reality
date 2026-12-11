@@ -485,6 +485,14 @@ test('exact recovery qualification rejects diagnostic scope, stale evidence and 
  assert.equal(await read({...durable,original_work_id:'work:'+'2'.repeat(32)}),null);
  assert.equal(await read({...durable,execution_authorized:true}),null);
  assert.equal(await read(durable,{...direction,diagnostic_only:true}),null);
+ const native={private_recovery_failure_v1:true,maintenance_id:id('e'),refinement_scope_sha256:hash('f')};
+ const qualified={...durable,...native,status:'EXACT_PRIVATE_RECOVERY_RELEASE_EVIDENCE_READ_ONLY'};
+ const requested={...direction,...native};
+ assert.deepEqual(await read(qualified,requested),{same_original_recovery_v2:true,source_proof_sha256:hash('c'),failed_recovery_evidence_sha256:hash('a'),...native});
+ assert.equal(await read({...qualified,refinement_scope_sha256:hash('1')},requested),null);
+ assert.equal(await read({...qualified,maintenance_id:id('f')},requested),null);
+ assert.equal(await read(qualified,direction),null);
+ assert.equal(await read(durable,requested),null);
 });
 
 test('pinned diagnostic release binds the exact signed receipt without authority or drift',async()=>{

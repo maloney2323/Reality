@@ -51,12 +51,20 @@ export async function readExactRecoveryReleaseEvidence({db,dbProject,direction,c
   p_source_proof:scope.source_proof_sha256,p_root:scope.continuity_root_id,p_head:scope.continuity_head_sha256,
   p_revision:scope.continuity_revision,p_plan_fingerprint:scope.plan_fingerprint
  },{fetchImpl,timeoutMs:5000});}catch{return null;}
- if(proof?.status!=='EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY'||proof.read_only!==true||
+ const privateFailure=d.private_recovery_failure_v1===true;
+ if((!privateFailure&&(d.private_recovery_failure_v1!=null||d.refinement_scope_sha256!=null))||
+  proof?.status!==(privateFailure?'EXACT_PRIVATE_RECOVERY_RELEASE_EVIDENCE_READ_ONLY':'EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY')||proof.read_only!==true||
   proof.execution_authorized!==false||proof.release_activated!==false||proof.production_changed!==false||
   proof.failed_recovery_evidence_sha256!==d.failed_recovery_evidence_sha256||
-  Object.entries(scope).some(([k,v])=>proof[k]!==v))return null;
+  Object.entries(scope).some(([k,v])=>proof[k]!==v)||
+  (privateFailure&&(proof.private_recovery_failure_v1!==true||
+   !UUID.test(proof.maintenance_id||'')||proof.maintenance_id!==d.maintenance_id||
+   !HASH.test(proof.refinement_scope_sha256||'')||proof.refinement_scope_sha256!==d.refinement_scope_sha256))
+ )return null;
  return Object.freeze({same_original_recovery_v2:true,source_proof_sha256:scope.source_proof_sha256,
-  failed_recovery_evidence_sha256:proof.failed_recovery_evidence_sha256});
+  failed_recovery_evidence_sha256:proof.failed_recovery_evidence_sha256,
+  ...(privateFailure?{private_recovery_failure_v1:true,maintenance_id:proof.maintenance_id,
+   refinement_scope_sha256:proof.refinement_scope_sha256}:{})});
 }
 
 const digest=fields=>'sha256:'+createHash('sha256').update(JSON.stringify(fields)).digest('hex');
@@ -579,7 +587,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   ...(pinnedReviewScope?[pinnedReviewScope.pinned_builder_triage_event_id,pinnedReviewScope.pinned_builder_investigation_receipt_sha256]:[]),
   ...(currentSourceCheck?['EXACT_CURRENT_SOURCE_CHECK',direction.qualifier_receipt_sha256,direction.historical_review_receipt_sha256,
    direction.target_current_source_head_sha,direction.target_source_proof_sha256]:[]),
-  ...(recoveryScope?[RECOVERY,recoveryScope.source_proof_sha256,recoveryScope.failed_recovery_evidence_sha256,direction.continuity_head_sha256]:[]),
+  ...(recoveryScope?[RECOVERY,recoveryScope.source_proof_sha256,recoveryScope.failed_recovery_evidence_sha256,direction.continuity_head_sha256,
+   ...(recoveryScope.private_recovery_failure_v1?[recoveryScope.maintenance_id,recoveryScope.refinement_scope_sha256]:[])]:[]),
   ...(publicCI?['PUBLIC_ONLY',publicIdentity.id]:[])]);
  const isolationProof=digest([exact[0].project_ref,exact[0].parent_project_ref,exact[0].is_default,exact[0].status,
   exact[0].preview_project_status,dbProject,...(admissionIsolationRepair?[admissionIsolationRepair.isolated_admission_repair_proof_sha256]:[])]);

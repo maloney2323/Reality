@@ -625,13 +625,15 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     return safe(seen?.status==='EXACT_PRIVATE_RECOVERY_RELEASE_EVIDENCE_READ_ONLY'?
      'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED':
      'GOVERNED_RELEASE_EXACT_RECOVERY_EVIDENCE_NOT_VERIFIED');
-   // The common receipt does not make the legacy GitHub claim compatible
-   // with a private runnable artifact. Do not issue a claim until the
-   // private artifact's source and refinement authority are bound.
-   if(evidence.tested_subject_kind==='APPROVED_RUNNABLE_ARTIFACT')
-    return safe('GOVERNED_RELEASE_PRIVATE_REFINEMENT_TRANSPORT_REQUIRED',{
+   const privateFailure=evidence.tested_subject_kind==='APPROVED_RUNNABLE_ARTIFACT';
+   if(privateFailure&&(seen?.private_recovery_failure_v1!==true||
+     !UUID.test(seen.maintenance_id||'')||seen.maintenance_id!==seen.failure_evidence?.maintenance_id||
+     !HASH.test(seen.refinement_scope_sha256||'')))
+    return safe('GOVERNED_RELEASE_PRIVATE_REFINEMENT_AUTHORITY_NOT_VERIFIED',{
      exact_private_failure_evidence:evidence,execution_authorized:false,release_activated:false});
-   exactRecovery={source_proof_sha256:evidence.source_proof_sha256,failed_recovery_evidence_sha256:evidence.evidence_sha256};
+   exactRecovery={source_proof_sha256:evidence.source_proof_sha256,failed_recovery_evidence_sha256:evidence.evidence_sha256,
+    ...(privateFailure?{private_recovery_failure_v1:true,maintenance_id:seen.maintenance_id,
+     refinement_scope_sha256:seen.refinement_scope_sha256}:{})};
   }
   // Transport verified recovery evidence into the existing qualifier's direction
   // without treating a saved decision as a preparation or activation grant.
