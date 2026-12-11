@@ -1558,9 +1558,14 @@ async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId
   return freeze(receipt);
  }
  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE'){
+  const expectedSignedWake={...delivery,lease_id:leaseId};
+  const {independentlyVerifySignedRecoverySyntax}=await import('./reality-signed-chat-recovery-syntax-verifier-v1.js');
+  const syntax=await independentlyVerifySignedRecoverySyntax({db,env,shiftId:delivery.shift_id,workerRunId:runId,
+   expectedSignedWake,call,fetchImpl});
+  if(!['SIGNED_RECOVERY_PARSE_ONLY_VERIFIED','SIGNED_RECOVERY_SYNTAX_ALREADY_VERIFIED',
+   'SIGNED_RECOVERY_SYNTAX_FENCED_RECONCILIATION_ONLY'].includes(syntax.status))return syntax;
   const {stageNextSignedChatRecoveryQuarantine}=await import('./reality-chat-recovery-quarantine-publisher-v1.js');
-  return stageNextSignedChatRecoveryQuarantine({db,env,workerRunId:runId,
-   expectedSignedWake:{...delivery,lease_id:leaseId},fetchImpl});
+  return stageNextSignedChatRecoveryQuarantine({db,env,workerRunId:runId,expectedSignedWake,fetchImpl});
  }
  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW'){
   const target=claim.exact_maintenance_target_review_scope;

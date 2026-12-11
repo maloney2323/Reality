@@ -1310,6 +1310,36 @@ BEGIN
 EXCEPTION WHEN invalid_text_representation THEN RETURN NULL;
 END $read$;
 
+-- Parse only the candidate in this exact release. The original parser
+-- ledger function still owns the independent proof and one revision budget.
+CREATE OR REPLACE FUNCTION public.reality_record_exact_signed_chat_recovery_syntax_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_base text,p_trigger_id uuid,
+ p_candidate_sha256 text,p_base_sha text,p_source_blob_sha text,p_proof jsonb
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $parse$
+DECLARE binding jsonb; q jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_CHAT_RECOVERY_SERVICE_ONLY';END IF;
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ WHERE e.event_id=p_event AND e.governed_wake_worker_run_id=p_run AND e.state='SHADOW_PENDING'
+  AND e.signal_next_action='STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE' FOR UPDATE OF e,l;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ binding:=reality_internal.read_signed_chat_work_event_binding_v1(p_event,p_run,p_lease,p_sha,
+  'STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE');
+ q:=public.reality_read_exact_signed_chat_quarantine_v1(p_event,p_run,p_lease,p_sha,p_base);
+ IF binding IS NULL OR q IS NULL OR q->>'phase' IS DISTINCT FROM 'SIGNED_CHAT_RECOVERY_TARGET_REVIEWED'
+  OR q->'syntax_verified' IS DISTINCT FROM 'false'::jsonb
+  OR q->>'trigger_id' IS DISTINCT FROM p_trigger_id::text
+  OR q->'candidate'->>'candidate_sha256' IS DISTINCT FROM p_candidate_sha256
+  OR q->'candidate'->>'base_sha' IS DISTINCT FROM p_base_sha
+  OR q->'candidate'->>'source_blob_sha' IS DISTINCT FROM p_source_blob_sha THEN RETURN NULL;END IF;
+ RETURN public.reality_record_signed_chat_recovery_syntax_v1(
+  (binding->>'shift_id')::uuid,p_run,p_trigger_id,p_candidate_sha256,p_base_sha,p_source_blob_sha,p_sha,p_proof);
+END $parse$;
+REVOKE ALL ON FUNCTION public.reality_record_exact_signed_chat_recovery_syntax_v1(uuid,uuid,uuid,text,text,uuid,text,text,text,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_exact_signed_chat_recovery_syntax_v1(uuid,uuid,uuid,text,text,uuid,text,text,text,jsonb) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.reality_fence_exact_signed_chat_quarantine_v1(
  p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_base text,p_trigger_id uuid,p_candidate_sha256 text
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $write$
@@ -1325,7 +1355,8 @@ BEGIN
  q:=public.reality_read_exact_signed_chat_quarantine_v1(p_event,p_run,p_lease,p_sha,p_base);
  IF q IS NULL OR q->>'trigger_id' IS DISTINCT FROM p_trigger_id::text
   OR q->'candidate'->>'candidate_sha256' IS DISTINCT FROM p_candidate_sha256
-  OR q->>'phase' IS DISTINCT FROM 'SIGNED_CHAT_RECOVERY_TARGET_REVIEWED' THEN RETURN NULL;END IF;
+  OR q->>'phase' IS DISTINCT FROM 'SIGNED_CHAT_RECOVERY_TARGET_REVIEWED'
+  OR q->'syntax_verified' IS DISTINCT FROM 'true'::jsonb THEN RETURN NULL;END IF;
  RETURN public.reality_fence_signed_chat_recovery_publish_v1(p_trigger_id,p_candidate_sha256);
 END $write$;
 
