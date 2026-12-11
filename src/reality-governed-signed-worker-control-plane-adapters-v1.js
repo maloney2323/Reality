@@ -606,7 +606,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   const verdict=prepared?.verified_assertion_return;
   if(targetCapability==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'&&
      verdict?.status==='EXACT_PRIVATE_CI_ASSERTION_RETURN_VERIFIED_FOR_QUALIFICATION'){
-   if(verdict.asserted_outcome!=='REVIEWED_ASSERTION_REPRODUCED'||verdict.read_only!==true||
+   if(verdict.asserted_outcome!=='REVIEWED_ASSERTION_REPRODUCED'||verdict.corrective_retest===true||verdict.read_only!==true||
       verdict.replay_authorized!==false||verdict.execution_authorized!==false||
       verdict.owner_id!==ownerId||verdict.shift_id!==shiftId||verdict.original_work_id!==exact.original_work_id||
       verdict.preparation_receipt_sha256!==prepared.preparation_receipt_sha256||

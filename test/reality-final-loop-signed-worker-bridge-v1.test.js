@@ -158,7 +158,7 @@ async function currentWorkerFence({views=[ingressFixture()],strict=true,signed=w
  const end=worker.indexOf('const deliveryCapability=',start);
  assert.ok(start>=0&&end>start);
  const fn=asyncFunction('process','wakeReceipt','shiftRpc','assertRealityUnifiedShiftGraph','inspectFinalLoopOnExistingSignedWorker',
-  'db','fetch','let workerStage;\n'+worker.slice(start,end)+'\nreturn {finalLoopContinuityIngress,requireFreshFinalLoopContinuity};');
+  'db','fetch','canonicalWakeClaim','let workerStage;\n'+worker.slice(start,end)+'\nreturn {finalLoopContinuityIngress,requireFreshFinalLoopContinuity};');
  const seen=[];
  const result=await fn({env:{VERCEL_ENV:'preview',REALITY_FINAL_LOOP_ENGINE_SHADOW_ENABLED:'true',
   REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED:'true',
@@ -166,7 +166,7 @@ async function currentWorkerFence({views=[ingressFixture()],strict=true,signed=w
   signed,async(_db,method)=>{assert.equal(method,'reality_read_current_shift_execution_graph_v1');seen.push('graph');return graph;},
   (g,o)=>{assert.equal(g,graph);assert.equal(o.expectedShiftId,shift);return g;},
   async(x)=>{assert.equal(x.graph,graph);assert.equal(x.wake,signed);seen.push('verified');return views.shift();},db,
-  async()=>assert.fail('Continuity fence attempted provider transport'));
+  async()=>assert.fail('Continuity fence attempted provider transport'),null);
  return {...result,seen};
 }
 

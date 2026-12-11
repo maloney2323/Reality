@@ -58,8 +58,12 @@ export function projectExactPreparedCaseCiAdmissionHold(proof,scope){
    returned.next_qualified_action!==next||returned.read_only!==true||
    !UUID.test(returned.approval_request_id||'')||!HASH.test(returned.assertion_receipt_sha256||'')||
    identity.some(k=>returned[k]!==proof[k])||denied.some(k=>returned[k]!==false))return null;
+  const typedAttempt=Object.hasOwn(returned,'corrective_retest')||Object.hasOwn(returned,'execution_identity_sha256');
+  if(typedAttempt&&(typeof returned.corrective_retest!=='boolean'||!HASH.test(returned.execution_identity_sha256||'')||
+   returned.corrective_retest===(returned.execution_identity_sha256===proof.preparation_receipt_sha256)))return null;
   const exact=Object.freeze(Object.fromEntries([...identity,...denied,'status','read_only','next_qualified_action',
-   'asserted_outcome','approval_request_id','assertion_receipt_sha256'].map(k=>[k,returned[k]])));
+   'asserted_outcome','approval_request_id','assertion_receipt_sha256',
+   ...(typedAttempt?['corrective_retest','execution_identity_sha256']:[])].map(k=>[k,returned[k]])));
   return Object.freeze({...Object.fromEntries(fields.map(k=>[k,proof[k]])),verified_assertion_return:exact});
  }
  return Object.freeze(Object.fromEntries(fields.map(k=>[k,proof[k]])));
@@ -243,10 +247,7 @@ export async function readPreparedPrivateCiCommandOutcome({
    !HASH.test(pinned.runner_proof_sha256||''))
    return hold('EXACT_PRIVATE_CI_PIN_SCOPE_MISMATCH_NO_REPLAY');
   const verify=verifyRunner??(await import('./reality-governed-release-independent-qualification-v1.js')).verifyPrivatePreparedCiRunner;
-  const {bindPreparedCiRunner}=await import('./reality-foundational-vercel-sandbox-adapter-v1.0.js');
-  const binding=bindPreparedCiRunner(direction,pinned);
-  if(!binding)return hold('EXACT_PRIVATE_CI_PIN_SCOPE_MISMATCH_NO_REPLAY');
-  const expectedName=binding.name;
+  const expectedName='reality-prepared-ci-'+h.preparation_receipt_sha256.slice(7,47);
   const match=sandbox=>sandbox?.name===expectedName&&sandbox.status==='running'&&
    sandbox.persistent===false&&sandbox.networkPolicy==='deny-all'&&Array.isArray(sandbox.mounts)&&
    sandbox.mounts.length===0&&sandbox.currentSession()?.sessionId===pinned.runner_session_id&&
@@ -254,13 +255,12 @@ export async function readPreparedPrivateCiCommandOutcome({
   const get=openSandbox??(async args=>(await import('@vercel/sandbox')).Sandbox.get(args));
   // Use the very same provider handle checked by the artifact verifier.
   let verifiedHandle;
-  const runner=await verify({db,dbProject:db.project,direction:binding.direction,env,fetchImpl,openSandbox:async args=>{
+  const runner=await verify({db,dbProject:db.project,direction,env,fetchImpl,openSandbox:async args=>{
    const handle=await get(args);
    if(match(handle))verifiedHandle=handle;
    return handle;
   }});
-  if(!runner||(binding.corrective&&runner.retest_identity_sha256!==binding.identity)||
-   runner.prepared_ci_sandbox_name!==expectedName||
+  if(!runner||runner.prepared_ci_sandbox_name!==expectedName||
    runner.prepared_ci_sandbox_session_id!==pinned.runner_session_id||
    runner.prepared_ci_runner_proof_sha256!==pinned.runner_proof_sha256||!match(verifiedHandle))
    return hold('EXACT_PRIVATE_CI_RUNNER_PROOF_MISMATCH_NO_REPLAY');
