@@ -386,10 +386,14 @@ export default async function handler(req,res){
   // inspection, and switching never create or rewrite a sandbox.
   if(canonical&&!transportAuth&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'&&
      ['OWNER_PREPARE_EXACT_RELEASE','PREPARE_EXACT_RELEASE'].includes(req.body.intent)){
+   if(direction?.prepared_frozen_ci_admission?.verified_assertion_return!=null&&direction?.private_corrective_retest==null)
+    return result(res,409,'EXACT_SAVED_CORRECTIVE_ATTEMPT_NOT_READY_NO_REPLAY',{release_switch_attempted:false});
    const {stageExactPreparedCiArtifact}=await import('../../src/reality-foundational-vercel-sandbox-adapter-v1.0.js');
    const staged=await stageExactPreparedCiArtifact({db,direction,env,fetchImpl:fetch});
    if(!['EXACT_PREPARED_CI_PRIVATE_STAGE_WRITTEN_AWAITING_INDEPENDENT_VERIFICATION',
-    'EXACT_PREPARED_CI_EXISTING_PRIVATE_STAGE_REQUIRES_INDEPENDENT_READ'].includes(staged.status))
+    'EXACT_PREPARED_CI_EXISTING_PRIVATE_STAGE_REQUIRES_INDEPENDENT_READ',
+    'EXACT_PRIVATE_CORRECTIVE_RETEST_STAGED_AWAITING_INDEPENDENT_VERIFICATION',
+    'EXACT_PRIVATE_CORRECTIVE_RETEST_EXISTING_STAGE_REQUIRES_INDEPENDENT_READ'].includes(staged.status))
     return result(res,409,staged.status,{release_switch_attempted:false});
   }
   const proof=await qualifyCurrentIsolatedSignedWorkerRelease({

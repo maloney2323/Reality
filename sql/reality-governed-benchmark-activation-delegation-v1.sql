@@ -385,7 +385,8 @@ CREATE OR REPLACE FUNCTION reality_internal.current_start_job_isolated_test_gran
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $start_grant$
 DECLARE proof jsonb; expires timestamptz; action text:='RUN_FROZEN_TEST_IN_ISOLATION';
 BEGIN
- IF current_user<>'service_role' OR p_scope->>'capability_key' IS DISTINCT FROM 'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+ -- The existing SECURITY DEFINER notifier rechecks this read as postgres.
+ IF current_user NOT IN ('service_role','postgres') OR p_scope->>'capability_key' IS DISTINCT FROM 'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
   OR coalesce(p_scope->>'maintenance_id','') !~ '^[a-f0-9-]{36}$'
   OR NOT coalesce(p_scope @> '{"isolated_frozen_ci_only":true,"external_publication_authorized":false,
    "installation_authorized":false,"production_changed":false,"replay_authorized":false}'::jsonb,false)

@@ -297,7 +297,7 @@ GRANT EXECUTE ON FUNCTION reality_internal.qualify_closed_prepared_maintenance_c
 CREATE OR REPLACE FUNCTION reality_internal.exact_prepared_ci_approval_scope_current_v1(
  p_owner uuid,p_shift uuid,p_scope jsonb
 ) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $scope$
-DECLARE e jsonb; k text;
+DECLARE e jsonb; correction jsonb; k text; expected_artifact text;
 BEGIN
  IF current_user NOT IN ('postgres','service_role')
   OR p_owner IS NULL OR p_shift IS NULL OR jsonb_typeof(p_scope) IS DISTINCT FROM 'object'
@@ -315,10 +315,6 @@ BEGIN
    "replay_authorized":false,"production_changed":false}'::jsonb,false)
   OR p_scope ? 'activation_artifact' OR p_scope->>'diagnostic_only'='true'
   OR reality_internal.prepared_ci_execution_identity_v1(p_scope) IS NULL
-  -- A valid digest is only an identifier. Until the exact corrective runner
-  -- and its RETEST_IN_ISOLATION warrant are admitted here, do not reuse
-  -- the original test approval to execute the corrective artifact.
-  OR p_scope ? 'retest_identity_sha256'
  THEN RETURN false; END IF;
  e:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(
   p_shift,(p_scope->>'maintenance_id')::uuid,p_scope->>'original_work_id',p_scope->>'preparation_receipt_sha256');
@@ -330,6 +326,39 @@ BEGIN
   'target_source_path','target_source_blob_sha'] LOOP
   IF e->>k IS NULL OR p_scope->k IS DISTINCT FROM e->k THEN RETURN false; END IF;
  END LOOP;
+ IF p_scope ? 'retest_identity_sha256' THEN
+  IF NOT coalesce(p_scope @> '{"assertion_review_required":true}'::jsonb,false)
+   OR coalesce(p_scope->>'prepared_ci_sandbox_session_id','') !~ '^sbx_[A-Za-z0-9_-]{8,110}$'
+   OR coalesce(p_scope->>'prepared_ci_runner_proof_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+   OR p_scope->>'prepared_ci_sandbox_name' IS DISTINCT FROM 'reality-retest-'||substring(p_scope->>'retest_identity_sha256' from 8 for 40)
+   OR p_scope->>'approved_runnable_commit_sha' IS DISTINCT FROM e->>'source_head_sha'
+   OR pg_catalog.to_regprocedure('public.reality_read_exact_same_original_recovery_ci_candidate_v2(jsonb)') IS NULL
+  THEN RETURN false;END IF;
+  correction:=public.reality_read_exact_same_original_recovery_ci_candidate_v2(
+   pg_catalog.jsonb_build_object('provider','PRIVATE_FROZEN_CI','require_private_stage',true,
+    'owner_id',p_owner,'shift_id',p_shift,'attempt_id',p_scope->'retest_attempt_id',
+    'attempt_number',p_scope->'retest_attempt_number','original_work_id',p_scope->'original_work_id',
+    'source_commit_sha',p_scope->'source_head_sha','proposed_sha256',p_scope->'retest_proposed_sha256',
+    'model_response_id',p_scope->'retest_model_response_id'));
+  IF NOT coalesce(correction @> pg_catalog.jsonb_build_object(
+   'status','SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION',
+   'private_stage_scope_verified',true,'read_only',true,'dispatch_authorized',false,
+   'installation_authorized',false,'original_job_completed',false,'production_changed',false,
+   'maintenance_id',e->'maintenance_id','source_ref',e->'source_ref','source_path',e->'target_source_path',
+   'source_blob_sha',e->'target_source_blob_sha','preparation_receipt_sha256',e->'preparation_receipt_sha256',
+   'frozen_test_source_sha256',e->'frozen_test_source_sha256','retest_scope_sha256',p_scope->'retest_scope_sha256',
+   'attempt_id',p_scope->'retest_attempt_id','attempt_number',p_scope->'retest_attempt_number',
+   'proposed_sha256',p_scope->'retest_proposed_sha256','model_response_id',p_scope->'retest_model_response_id'),false)
+  THEN RETURN false;END IF;
+  -- Match the artifact commitment independently recreated by the existing
+  -- runner verifier. This never makes the correction builder its verifier.
+  expected_artifact:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   pg_catalog.replace(pg_catalog.jsonb_build_array(
+   'exact-private-corrective-runnable-v1',p_scope->>'retest_identity_sha256',
+   e->>'source_head_sha',e->>'target_source_path',correction->>'proposed_sha256',
+   e->>'frozen_test_source_sha256')::text,', ',','),'UTF8')),'hex');
+  IF expected_artifact IS DISTINCT FROM p_scope->>'approved_runnable_artifact_sha256' THEN RETURN false;END IF;
+ END IF;
  RETURN true;
 END $scope$;
 REVOKE ALL ON FUNCTION reality_internal.exact_prepared_ci_approval_scope_current_v1(uuid,uuid,jsonb)

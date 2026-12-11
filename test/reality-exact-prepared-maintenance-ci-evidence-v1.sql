@@ -132,6 +132,12 @@ END $claim_smoke$;
 ROLLBACK TO SAVEPOINT retest_claim_smoke;
 RELEASE SAVEPOINT retest_claim_smoke;
 
+-- Separate recovery fixtures exercise the real closed builder query. This
+-- fixture substitutes only that query's independently checked row.
+CREATE FUNCTION public.reality_read_exact_same_original_recovery_ci_candidate_v2(jsonb)
+ RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT CASE WHEN $1 @> current_setting('fixture.exact_retest_expected',true)::jsonb
+   THEN current_setting('fixture.exact_retest_candidate',true)::jsonb END $f$;
 DO $retest_key$
 DECLARE ctx jsonb; receipt text:='sha256:'||repeat('a',64); identity text;
 BEGIN
@@ -206,6 +212,7 @@ DECLARE
  assertion_action text:='INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY';
  assertion_contract jsonb:='{"schema":"reality-reviewed-frozen-assertion-v1","assertion_name":"isolated fixture","expected_failure_message":"ISOLATED_FIXTURE_NOT_READY","expected_value":"ready"}';
  expectation text; review_scope jsonb; published jsonb;
+ retest jsonb; retest_key text; attempt uuid:=gen_random_uuid(); correction text:='sha256:'||repeat('e',64);
 BEGIN
  qualified_scope:=jsonb_build_object('review_receipt_sha256',review,'investigation_receipt_sha256',investigation,
   'continuity_head_sha256',head,'continuity_revision',22,'continuity_root_id',gen_random_uuid(),
@@ -291,6 +298,33 @@ BEGIN
  OR reality_internal.exact_prepared_ci_approval_scope_current_v1(o,s,
   approval_scope||'{"activation_artifact":{} }'::jsonb)
  THEN RAISE EXCEPTION 'CONTROLLER_EXACT_FROZEN_SCOPE_NOT_FAIL_CLOSED'; END IF;
+ retest_key:='sha256:'||encode(sha256(convert_to(concat_ws('|','exact-private-corrective-retest-v1',
+  o,s,work,m,attempt,receipt,frozen_hash,correction),'UTF8')),'hex');
+ retest:=approval_scope||jsonb_build_object('retest_identity_sha256',retest_key,'retest_attempt_id',attempt,
+  'retest_attempt_number',2,'retest_model_response_id','resp_fixture',
+  'retest_proposed_sha256',correction,'retest_scope_sha256',review,
+  'prepared_ci_sandbox_name','reality-retest-'||substring(retest_key from 8 for 40),
+  'approved_runnable_artifact_sha256','sha256:'||encode(sha256(convert_to(replace(jsonb_build_array(
+   'exact-private-corrective-runnable-v1',retest_key,runnable,target_path,correction,frozen_hash)::text,', ',','),'UTF8')),'hex'));
+ IF reality_internal.exact_prepared_ci_approval_scope_current_v1(o,s,retest)
+ THEN RAISE EXCEPTION 'CORRECTIVE_SCOPE_USED_WITHOUT_CLOSED_BUILDER'; END IF;
+ PERFORM set_config('fixture.exact_retest_expected',jsonb_build_object(
+  'provider','PRIVATE_FROZEN_CI','require_private_stage',true,'owner_id',o,'shift_id',s,
+  'attempt_id',attempt,'attempt_number',2,'original_work_id',work,'source_commit_sha',runnable,
+  'proposed_sha256',correction,'model_response_id','resp_fixture')::text,true);
+ PERFORM set_config('fixture.exact_retest_candidate',jsonb_build_object(
+  'status','SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION','private_stage_scope_verified',true,
+  'read_only',true,'dispatch_authorized',false,'installation_authorized',false,'original_job_completed',false,
+  'production_changed',false,'maintenance_id',m,'source_ref',source,'source_path',target_path,'source_blob_sha',target_blob,
+  'preparation_receipt_sha256',receipt,'frozen_test_source_sha256',frozen_hash,'retest_scope_sha256',review,
+  'attempt_id',attempt,'attempt_number',2,'proposed_sha256',correction,'model_response_id','resp_fixture')::text,true);
+ IF NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(o,s,retest)
+  OR reality_internal.exact_prepared_ci_approval_scope_current_v1(o,s,retest||jsonb_build_object('approved_runnable_artifact_sha256',artifact))
+  OR reality_internal.exact_prepared_ci_approval_scope_current_v1(o,s,retest||jsonb_build_object('assertion_review_required',false))
+  OR reality_internal.exact_prepared_ci_approval_scope_current_v1(o,s,retest||jsonb_build_object('retest_scope_sha256',investigation))
+  OR reality_internal.exact_prepared_ci_approval_scope_current_v1(o,s,retest||jsonb_build_object('retest_model_response_id','resp_other'))
+ THEN RAISE EXCEPTION 'CORRECTIVE_RELEASE_ADMISSION_NOT_BOUND_TO_CLOSED_ATTEMPT'; END IF;
+ RAISE NOTICE 'CORRECTIVE_RELEASE_ADMISSION_REQUIRES_EXACT_CLOSED_ATTEMPT_AND_UNCHANGED_TEST';
  approval_fp:='sha256:'||encode(sha256(convert_to(concat_ws('|',o::text,s::text,alias,release,branch,
   admit_action,previous,branch,'12345',head,review,approval_scope::text),'UTF8')),'hex');
  approval_receipt:='sha256:'||encode(sha256(convert_to(concat_ws('|','APPROVED',approval_request::text,

@@ -279,6 +279,7 @@ export async function verifyPrivatePreparedCiRunner({db,dbProject,direction,env=
     approved_runnable_commit_sha:e.source_head_sha,
     prepared_ci_sandbox_session_id:session,prepared_ci_sandbox_name:name,
     prepared_ci_runner_proof_sha256:digest(['private-corrective-provider-runner-v1',options.projectId,name,session,retestIdentity,artifact]),
+    retest_attempt_number:patch.attempt_number,retest_model_response_id:patch.model_response_id,
     read_only:true,execution_authorized:false,installation_authorized:false,replay_authorized:false});
   }
   const artifact=digest(['exact-prepared-ci-input-v1',e.source_head_sha,e.target_source_path,
@@ -317,9 +318,6 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const diagnostic=direction?.diagnostic_only===true;
  const exactRecovery=cap===RECOVERY;
  const preparedCI=cap===EXACT_PREPARED_CI_ADMISSION_ACTION;
- // The legacy packet cannot spend an original test authorization for a retest.
- if(preparedCI&&direction?.private_corrective_retest!=null)
-  return safe('EXACT_PRIVATE_CORRECTIVE_RETEST_REQUIRES_DISTINCT_ONE_USE_APPROVAL');
  const targetReview=cap===MAINTENANCE_TARGET_REVIEW_RELEASE;
  const reviewArtifact=targetReview?exactMaintenanceTargetReviewerDirection(direction):null;
  if(targetReview&&(!canonical||diagnostic||!reviewArtifact||direction.next_qualified_action!==cap))
@@ -614,8 +612,20 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   return safe('EXACT_RECOVERY_RELEASE_LIVE_RUNTIME_CONTRACT_NOT_VERIFIED');
  const pinnedReviewScope=pinnedReviewRequested?await readExactPinnedBuilderReviewScope({db,dbProject,direction,fetchImpl}):null;
  if(pinnedReviewRequested&&!pinnedReviewScope)return safe('EXACT_PINNED_REVIEW_RELEASE_EVIDENCE_UNVERIFIED');
+ if(preparedCI&&direction.prepared_frozen_ci_admission?.verified_assertion_return!=null&&direction.private_corrective_retest==null)
+  return safe('EXACT_SAVED_CORRECTIVE_ATTEMPT_NOT_READY_NO_REPLAY');
  const preparedRunner=preparedCI?await verifyPrivatePreparedCiRunner({db,dbProject,direction,env,fetchImpl}):null;
  if(preparedCI&&!preparedRunner)return safe('EXACT_PREPARED_CI_PRIVATE_RUNNER_ARTIFACT_NOT_VERIFIED');
+ const corrective=preparedRunner?.status==='EXACT_PRIVATE_CORRECTIVE_RETEST_RUNNER_VERIFIED_READ_ONLY';
+ if(preparedCI&&((direction.private_corrective_retest!=null)!==corrective))
+  return safe('EXACT_PRIVATE_CORRECTIVE_RETEST_REQUIRES_DISTINCT_ONE_USE_APPROVAL');
+ const retestScope=corrective?Object.fromEntries([
+  'owner_id','shift_id','original_work_id','source_ref','continuity_root_id','continuity_head_sha256',
+  'continuity_revision','maintenance_id','preparation_receipt_sha256','source_proof_sha256','source_head_sha',
+  'frozen_test_source_sha256','target_source_blob_sha','target_source_path','independent_review_receipt_sha256',
+  'retest_identity_sha256','retest_scope_sha256','retest_attempt_number','retest_model_response_id',
+  'approved_runnable_commit_sha','approved_runnable_artifact_sha256','prepared_ci_sandbox_session_id',
+  'prepared_ci_sandbox_name','prepared_ci_runner_proof_sha256'].map(k=>[k,preparedRunner[k]])):null;
  const providerProof=digest([repo,sha,branch,ci.id,ci.path,ci.status,ci.conclusion,d.id,d.project?.id??d.projectId,verifiedVercelDeploymentReadiness(d),d.target??null,
   ...(preparedRunner?[preparedRunner.prepared_ci_runner_proof_sha256]:[]),
   ...(targetReview?[MAINTENANCE_TARGET_REVIEW_RELEASE,reviewArtifact]:[]),
@@ -666,7 +676,10 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   ...(targetReview?{maintenance_target_review_only:true,exact_target_review_artifact:reviewArtifact,
    maintenance_id:reviewArtifact.maintenance_id,installation_authorized:false,independent_target_review_continuity_ci_verified:true,
    target_review_continuity_ci_run_id:admissionId}:{}),
-  ...(preparedRunner??{}),...(transport||{}),...(admissionIsolationRepair||{})}):null;
+  ...(corrective?{...retestScope,retest_attempt_id:preparedRunner.attempt_id,
+   retest_proposed_sha256:preparedRunner.proposed_sha256,assertion_review_required:true,
+   isolated_frozen_ci_only:true,external_publication_authorized:false,installation_authorized:false,replay_authorized:false}
+   :(preparedRunner??{})),...(transport||{}),...(admissionIsolationRepair||{})}):null;
  const candidate=Object.freeze({
   sha,branch,shift_id:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
   capability_key:cap,scheduled_alias:env.REALITY_SIGNED_WORKER_STABLE_ALIAS,

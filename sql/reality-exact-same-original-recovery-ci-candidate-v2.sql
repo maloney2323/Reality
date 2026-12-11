@@ -3,7 +3,9 @@ CREATE OR REPLACE FUNCTION public.reality_read_exact_same_original_recovery_ci_c
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
 DECLARE g jsonb; r record; guard jsonb; authority jsonb; stage_scope jsonb;
 BEGIN
- IF current_user<>'service_role' THEN RAISE EXCEPTION 'RECOVERY_CI_SERVICE_ONLY'; END IF;
+ IF current_user<>'service_role' AND NOT (current_user='postgres' AND
+   coalesce(p_expected @> '{"provider":"PRIVATE_FROZEN_CI","require_private_stage":true}',false))
+ THEN RAISE EXCEPTION 'RECOVERY_CI_SERVICE_ONLY'; END IF;
  g:=public.reality_read_current_shift_execution_graph_v1();
  IF g->>'status' IS DISTINCT FROM 'OWNER_SHIFT_UNIFIED_EXECUTION_GRAPH_VERIFIED'
   OR g->>'installation_authorized' IS DISTINCT FROM 'false' OR g->>'production_changed' IS DISTINCT FROM 'false'

@@ -64,7 +64,7 @@ RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $ac
 DECLARE w record; entry jsonb; authz jsonb; computed text; sorted_sources text; action_list text;
  version text:='EXACT_INTERNAL_MAINTENANCE_START_V1'; test_window_starts timestamptz;
 BEGIN
- IF current_user<>'service_role' OR p_owner IS NULL OR p_shift IS NULL OR p_maintenance IS NULL
+ IF current_user NOT IN ('service_role','postgres') OR p_owner IS NULL OR p_shift IS NULL OR p_maintenance IS NULL
   OR coalesce(p_plan,'') !~ '^sha256:[a-f0-9]{64}$' OR coalesce(p_action,'') NOT IN
   ('INVESTIGATE','BUILD_PRIVATE_CANDIDATE','STAGE_PRIVATE_CANDIDATE','VERIFY_INDEPENDENTLY',
    'REFINE_PRIVATE_CANDIDATE','RUN_FROZEN_TEST_IN_ISOLATION','RETEST_IN_ISOLATION')
