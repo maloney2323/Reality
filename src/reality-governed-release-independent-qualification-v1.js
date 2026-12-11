@@ -418,6 +418,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
     {qualifier_receipt_sha256:direction.qualifier_receipt_sha256}),
    ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:direction.diagnostic_incident_id,
     diagnostic_evidence_sha256:direction.diagnostic_evidence_sha256,diagnostic_run_id:discoverCI?null:diagnosticId}:{}),
+   ...(diagnostic&&pinnedReviewRequested?{pinned_builder_triage_event_id:direction.pinned_builder_triage_event_id}:{}),
    ...(targetReview?{exact_target_review_artifact:reviewArtifact,target_review_run_id:admissionId}:{}),
    ...(direction.builder_failure_triage_v1===true?{
     builder_failure_triage_v1:true,builder_failure_incident_id:direction.builder_failure_incident_id,

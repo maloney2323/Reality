@@ -62,7 +62,7 @@ const operations=new Set(['VERCEL_ALIAS_READ','VERCEL_DEPLOYMENT_READ','VERCEL_A
  'reality_read_exact_recovery_release_evidence_v2','reality_read_fresh_recovery_release_direction_v1',
  'reality_claim_governed_signed_worker_release_v1','reality_read_governed_signed_worker_release_approval_v1',
  'reality_read_exact_prepared_maintenance_ci_admission_v1','reality_derive_exact_isolated_maintenance_test_approval_v1',
- 'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
+ 'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_read_current_pinned_builder_triage_review_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
 const identityFields=new Set(['alias','project_id','deployment_id','repository','release_sha','release_ref',
  'ready_state','preview_target','schedule_contract','branch_ancestry','ci_identity','ci_result','peer_host']);
 const writeOps=new Set(['reality_record_exact_target_reviewer_alias_v1','reality_derive_exact_isolated_maintenance_test_approval_v1','VERCEL_ALIAS_ASSIGN','reality_record_governed_provider_checkpoint_v1','reality_claim_governed_signed_worker_release_v1',
@@ -288,7 +288,8 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   const readRpcs=['reality_read_governed_worker_release_schedule_v1','reality_read_exact_prepared_maintenance_ci_admission_v1',
    'reality_read_owner_maintenance_verified_artifacts_v1','reality_read_exact_saved_chat_ci_release_direction_v1',
    'reality_read_exact_recovery_release_evidence_v2','reality_read_fresh_recovery_release_direction_v1',
-   'reality_read_current_shift_execution_graph_v1','reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1','reality_read_final_loop_pr_source_plans_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1'];
+   'reality_read_current_shift_execution_graph_v1','reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1','reality_read_final_loop_pr_source_plans_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1',
+   'reality_read_current_pinned_builder_triage_review_v1'];
   if(inspectionOnly===true&&!readRpcs.includes(name))throw Error('RELEASE_INSPECTION_MUTATION_FORBIDDEN');
   if(![...readRpcs,'reality_record_governed_provider_checkpoint_v1','reality_read_governed_provider_checkpoint_v1',
     'reality_claim_governed_signed_worker_release_v1',
@@ -473,7 +474,23 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     diagnostic=saved;
    }else{
    let observed;
-   try{observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId});}
+   if(env.VERCEL_ENV==='preview'&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&
+      env.REALITY_RELEASE_GITHUB_CI_READ_MODE==='EXISTING_GOVERNED_BROKER'){
+    try{
+     const pinned=await serviceRpc('reality_read_current_pinned_builder_triage_review_v1',{p_shift_id:shiftId});
+     if(pinned?.status==='EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY'&&UUID.test(pinned.pinned_builder_triage_event_id||''))
+      observed=pinned;
+     else if(pinned?.status!=='NO_CURRENT_PINNED_TRIAGE_REVIEW'||pinned.owner_id!==ownerId||pinned.shift_id!==shiftId||
+       pinned.read_only!==true||pinned.execution_authorized!==false)
+      return safe('GOVERNED_RELEASE_SAVED_TRIAGE_REVIEW_SCOPE_UNVERIFIED');
+    }catch(error){
+     const failure=releaseFailureReceipt(error);
+     if(failure?.operation!=='reality_read_current_pinned_builder_triage_review_v1'||failure.http_status!==404)
+      return safe('GOVERNED_RELEASE_SAVED_TRIAGE_REVIEW_READ_UNAVAILABLE');
+     lastFailure=null;
+    }
+   }
+   try{if(!observed)observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId});}
    catch(error){
     const failure=releaseFailureReceipt(error);
     if(failure?.operation!=='reality_read_qualifier_architecture_diagnostic_v1'||

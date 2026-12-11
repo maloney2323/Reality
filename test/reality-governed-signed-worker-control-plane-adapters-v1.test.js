@@ -370,7 +370,7 @@ test('read-only direction inspection works before target release or switch permi
  const saved={...diagnostic,status:'CURRENT_SAVED_BUILDER_TRIAGE_RELEASE_EVIDENCE_VERIFIED',
   builder_failure_triage_v1:true,saved_builder_failure_read_only_verified:true,
   builder_failure_incident_id:owner,builder_failure_receipt_sha256:hash('c'),builder_failure_authority_sha256:hash('d')};
- for(const sample of ['saved','none','old_database','denied','stale']){
+ for(const sample of ['saved','none','old_database','denied','stale','pinned','ambiguous']){
   let previousPathReads=0,freshReads=0;
   const candidate=create({env:{...diagnosticScope,VERCEL_ENV:'preview',
    REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
@@ -380,7 +380,15 @@ test('read-only direction inspection works before target release or switch permi
    if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return {ok:true,json:async()=>proof};
    if(route.endsWith('/reality_read_current_saved_builder_triage_release_evidence_v1')){
     if(sample==='old_database'||sample==='denied')return {ok:false,status:sample==='denied'?403:404};
-    return {ok:true,json:async()=>sample==='none'?{status:'NO_CURRENT_SAVED_BUILDER_TRIAGE_FAILURE',owner_id:owner,shift_id:shift,read_only:true,execution_authorized:false}:sample==='stale'?{...saved,continuity_revision:4}:saved};
+    return {ok:true,json:async()=>['none','pinned','ambiguous'].includes(sample)?{status:'NO_CURRENT_SAVED_BUILDER_TRIAGE_FAILURE',owner_id:owner,shift_id:shift,read_only:true,execution_authorized:false}:sample==='stale'?{...saved,continuity_revision:4}:saved};
+   }
+   if(route.endsWith('/reality_read_current_pinned_builder_triage_review_v1')){
+    assert.deepEqual(JSON.parse(options.body),{p_shift_id:shift});
+    if(sample==='old_database')return {ok:false,status:404};
+    if(sample==='pinned')return {ok:true,json:async()=>({...diagnostic,pinned_builder_triage_event_id:owner,
+     pinned_builder_investigation_receipt_sha256:diagnostic.diagnostic_evidence_sha256})};
+    return {ok:true,json:async()=>({status:sample==='ambiguous'?'AMBIGUOUS_PINNED_TRIAGE_REVIEW':'NO_CURRENT_PINNED_TRIAGE_REVIEW',
+     owner_id:owner,shift_id:shift,read_only:true,execution_authorized:false})};
    }
    if(route.endsWith('/reality_read_fresh_recovery_release_direction_v1')){
     freshReads++;
@@ -402,6 +410,14 @@ test('read-only direction inspection works before target release or switch permi
    assert.equal(previousPathReads,0);
    assert.equal(freshReads,1);
    assert.equal(observed.fresh_recovery_direction,undefined);
+  }else if(sample==='pinned'){
+   assert.equal(observed.pinned_builder_triage_event_id,owner);
+   assert.equal(observed.pinned_builder_investigation_receipt_sha256,diagnostic.diagnostic_evidence_sha256);
+   assert.equal(observed.builder_failure_triage_v1,undefined);
+   assert.equal(previousPathReads,0);
+  }else if(sample==='ambiguous'){
+   assert.equal(observed.status,'GOVERNED_RELEASE_SAVED_TRIAGE_REVIEW_SCOPE_UNVERIFIED');
+   assert.equal(previousPathReads,0);
   }else if(sample==='stale'||sample==='denied'){
    assert.equal(observed.status,sample==='stale'?'GOVERNED_RELEASE_SAVED_FAILURE_SCOPE_UNVERIFIED':'GOVERNED_RELEASE_SAVED_FAILURE_READ_UNAVAILABLE');
    assert.equal(previousPathReads,0);

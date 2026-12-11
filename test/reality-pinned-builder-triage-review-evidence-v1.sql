@@ -28,6 +28,10 @@ ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
  ADD COLUMN owner_id uuid,ADD COLUMN shift_id uuid,ADD COLUMN original_work_id text,ADD COLUMN source_ref text,
  ADD COLUMN completed_at timestamptz,ADD COLUMN source_head_sha text,ADD COLUMN frozen_source_head_sha text,
  ADD COLUMN current_provider_sha256 text,ADD COLUMN independent_verdict jsonb,ADD COLUMN receipt_sha256 text,ADD COLUMN claim_id uuid;
+CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(
+ owner_id uuid,source_ref text,intake_family text,reconciliation_snapshot jsonb,reconciliation_receipt_sha256 text);
+CREATE FUNCTION public.reality_read_current_final_loop_proof_envelope_v1(uuid) RETURNS jsonb LANGUAGE sql STABLE AS
+ $fixture$ SELECT nullif(current_setting('reality.fixture_pinned_review_envelope',true),'')::jsonb $fixture$;
 \ir ../supabase/migrations/20261210172500_pinned_builder_triage_review_evidence_v1.sql
 DO $case$
 DECLARE own uuid:=gen_random_uuid(); shift uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid(); worker uuid:=gen_random_uuid();
@@ -68,6 +72,22 @@ BEGIN
  IF public.reality_read_pinned_builder_triage_review_evidence_v1(ev,h) IS NOT NULL
   OR public.reality_read_pinned_builder_triage_review_evidence_v1(gen_random_uuid(),digest) IS NOT NULL
  THEN RAISE EXCEPTION 'ALTERNATE_INCIDENT_OR_EVENT_SUBSTITUTION';END IF;
+ PERFORM set_config('reality.fixture_pinned_review_envelope',jsonb_build_object(
+  'status','FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING','owner_id',own,'shift_id',shift,
+  'continuity_root_id',root,'continuity_head_sha256',h,'revision',22,'plan_fingerprint',prior,'read_only',true,
+  'independent_owner_scope_verified',true,'owner_acceptance_verified',false,'execution_authorized',false,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false,
+  'jobs',jsonb_build_array(jsonb_build_object('original_work_id',work,'source_ref',src,'source_phase','BLOCKED',
+   'independent_source_proof_verified',true)))::text,true);
+ INSERT INTO reality_internal.owner_continuity_qualification_routes_v1
+ SELECT own,src,'SIGNED_SHIFT_SOURCE',snapshot,'sha256:'||encode(sha256(convert_to(snapshot::text,'UTF8')),'hex')
+ FROM (SELECT jsonb_build_object('shift_id',shift,'original_candidate_work_id',work) AS snapshot) x;
+ IF NOT coalesce(public.reality_read_current_pinned_builder_triage_review_v1(shift) @> jsonb_build_object(
+  'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','pinned_builder_triage_event_id',ev,
+  'diagnostic_incident_id',incident,'pinned_builder_investigation_receipt_sha256',digest,'execution_authorized',false),false)
+  OR public.reality_read_current_pinned_builder_triage_review_v1(gen_random_uuid()) IS NOT NULL
+  OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=review_event)
+ THEN RAISE EXCEPTION 'SAVED_TRIAGE_WITHOUT_WAKE_NOT_RECOVERED_FOR_QUALIFICATION';END IF;
  INSERT INTO reality_internal.shift_continuity_independent_reviews_v1 VALUES(incident,'REVIEW_CLAIMED',review_event,reviewer,digest,h);
  IF public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest) IS NOT NULL
   OR public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest,review_event,reviewer) IS NOT NULL

@@ -183,3 +183,59 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $comple
 $completed_review$;
 REVOKE ALL ON FUNCTION reality_internal.read_completed_pinned_builder_review_input_v1(uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.read_completed_pinned_builder_review_input_v1(uuid,uuid,text,text) TO service_role;
+
+-- Find the one saved triage receipt for the current canonical shift. Reuse
+-- the exact reader above; finding a receipt never grants review authority.
+CREATE OR REPLACE FUNCTION public.reality_read_current_pinned_builder_triage_review_v1(p_shift_id uuid)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $current_triage$
+DECLARE p jsonb; result jsonb; matches bigint; scanned bigint;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') OR p_shift_id IS NULL THEN RETURN NULL; END IF;
+ p:=public.reality_read_current_final_loop_proof_envelope_v1(p_shift_id);
+ IF NOT coalesce(p @> '{"status":"FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING",
+  "read_only":true,"independent_owner_scope_verified":true,"owner_acceptance_verified":false,
+  "execution_authorized":false,"installation_authorized":false,"original_job_completed":false,"production_changed":false}'::jsonb,false)
+  OR p->>'shift_id' IS DISTINCT FROM p_shift_id::text
+  OR pg_catalog.jsonb_typeof(p->'jobs') IS DISTINCT FROM 'array'
+ THEN RETURN NULL; END IF;
+ WITH saved AS MATERIALIZED (
+  SELECT e.event_id,i.investigation_receipt_sha256
+  FROM reality_internal.final_loop_resume_events_v1 e
+  JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=e.release_continuation_claim_id
+   AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id
+  JOIN reality_internal.owner_shift_continuity_incidents_v1 i ON i.incident_id::text=a.runtime_scope->>'builder_failure_incident_id'
+   AND i.owner_id=e.owner_id AND i.shift_id=e.shift_id
+   AND i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+  WHERE e.shift_id=p_shift_id AND e.owner_id::text=p->>'owner_id' AND e.state='SHADOW_OBSERVED'
+   AND e.signal_next_action='TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY'
+   AND e.continuity_head_sha256=p->>'continuity_head_sha256' AND e.continuity_revision::text=p->>'revision'
+  LIMIT 5
+ ), verified AS MATERIALIZED (
+  SELECT public.reality_read_pinned_builder_triage_review_evidence_v1(s.event_id,s.investigation_receipt_sha256) AS proof
+  FROM saved s WHERE (SELECT count(*) FROM saved)<5
+ )
+ SELECT count(*),(SELECT count(*) FROM saved),pg_catalog.jsonb_agg(v.proof||pg_catalog.jsonb_build_object(
+  'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','diagnostic_only',true,'plan_fingerprint',p->>'plan_fingerprint',
+  'diagnostic_incident_id',v.proof->'incident_id','diagnostic_evidence_sha256',v.proof->'investigation_receipt_sha256',
+  'qualifier_receipt_sha256',q.reconciliation_receipt_sha256,'pinned_builder_triage_event_id',v.proof->'triage_event_id',
+  'pinned_builder_investigation_receipt_sha256',v.proof->'investigation_receipt_sha256',
+  'signal_integrity_state','INDETERMINATE_MISSING_EVIDENCE'))->0
+ INTO matches,scanned,result
+ FROM verified v JOIN reality_internal.owner_continuity_qualification_routes_v1 q
+  ON q.owner_id::text=v.proof->>'owner_id' AND q.source_ref=v.proof->>'source_ref'
+  AND q.intake_family='SIGNED_SHIFT_SOURCE'
+  AND q.reconciliation_snapshot->>'shift_id'=p_shift_id::text
+  AND q.reconciliation_snapshot->>'original_candidate_work_id'=v.proof->>'original_work_id'
+  AND q.reconciliation_receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(
+   pg_catalog.convert_to(q.reconciliation_snapshot::text,'UTF8')),'hex')
+ WHERE v.proof->>'continuity_root_id'=p->>'continuity_root_id'
+  AND (SELECT count(*) FROM pg_catalog.jsonb_array_elements(p->'jobs') j
+   WHERE j->>'original_work_id'=v.proof->>'original_work_id' AND j->>'source_ref'=v.proof->>'source_ref'
+    AND j @> '{"source_phase":"BLOCKED","independent_source_proof_verified":true}'::jsonb)=1;
+ IF matches=1 THEN RETURN result;END IF;
+ RETURN pg_catalog.jsonb_build_object(
+  'status',CASE WHEN matches=0 AND scanned<5 THEN 'NO_CURRENT_PINNED_TRIAGE_REVIEW' ELSE 'AMBIGUOUS_PINNED_TRIAGE_REVIEW' END,
+  'owner_id',p->'owner_id','shift_id',p_shift_id,'read_only',true,'execution_authorized',false);
+END $current_triage$;
+REVOKE ALL ON FUNCTION public.reality_read_current_pinned_builder_triage_review_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_current_pinned_builder_triage_review_v1(uuid) TO service_role;

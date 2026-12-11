@@ -38,6 +38,7 @@ async function rpc(c:{url:string,key:string},name:string,args:Record<string,unkn
  if(![
   'reality_read_current_final_loop_proof_envelope_v1',
   'reality_read_qualifier_architecture_diagnostic_v1',
+  'reality_read_current_pinned_builder_triage_review_v1',
   'reality_read_final_loop_terminal_technical_context_v1',
   'reality_read_final_loop_shared_continuity_guard_v1',
   'reality_read_owner_maintenance_verified_artifacts_v1',
@@ -618,6 +619,7 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
  // Null IDs mean discover; mixed null/explicit IDs remain invalid.
  const discover=diagnostic&&!admission&&b.lifecycle_run_id===null&&b.gateway_run_id===null&&b.diagnostic_run_id===null;
  const triage=diagnostic&&b.builder_failure_triage_v1===true;
+ const pinnedReview=Object.hasOwn(b,'pinned_builder_triage_event_id');
  const targetReview=Object.hasOwn(b,'exact_target_review_artifact')||Object.hasOwn(b,'target_review_run_id');
  const targetArtifact=targetReview?exactMaintenanceTargetArtifact(b.exact_target_review_artifact):null;
  const keys=targetReview?
@@ -625,8 +627,10 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
   'continuity_head_sha256,continuity_revision,continuity_root_id,diagnostic_evidence_sha256,diagnostic_incident_id,diagnostic_only,diagnostic_run_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,qualifier_receipt_sha256,release_ref,release_sha,shift_id,source_ref':admission?
   'admission_run_id,continuity_head_sha256,continuity_revision,continuity_root_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,release_ref,release_sha,shift_id,source_head_sha,source_manifest_sha256,source_plan_digest_sha256,source_plan_id,source_proof_sha256,source_ref':
   'continuity_head_sha256,continuity_revision,continuity_root_id,gateway_run_id,lifecycle_run_id,mode,original_work_id,owner_id,plan_fingerprint,qualifier_receipt_sha256,release_ref,release_sha,shift_id,source_ref';
- const expectedKeys=triage?'builder_failure_incident_id,builder_failure_receipt_sha256,builder_failure_triage_v1,'+keys:keys;
+ const expectedKeys=pinnedReview?[...keys.split(','),'pinned_builder_triage_event_id'].sort().join(','):
+  triage?'builder_failure_incident_id,builder_failure_receipt_sha256,builder_failure_triage_v1,'+keys:keys;
  if(Object.keys(b).sort().join(',')!==expectedKeys||
+  (pinnedReview&&(!diagnostic||triage||!UUID.test(b.pinned_builder_triage_event_id||'')))||
   (targetReview&&(diagnostic||admission||!targetArtifact||
    targetArtifact.owner_id!==b.owner_id||targetArtifact.shift_id!==b.shift_id||targetArtifact.source_ref!==b.source_ref||
    !Number.isSafeInteger(b.target_review_run_id)||b.target_review_run_id<1||
@@ -692,12 +696,14 @@ async function verifiedReleaseCi(c:{url:string,key:string,github:string},b:any){
     saved.read_only===true&&saved.replay_authorized===false&&saved.execution_authorized===false;
   }
   if(diagnostic){
-   const d=await rpc(c,'reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:b.shift_id});
+   const d=await rpc(c,pinnedReview?'reality_read_current_pinned_builder_triage_review_v1':
+    'reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:b.shift_id});
    // A current exact diagnostic incident is investigation evidence, not execution authority.
    return p.execution_authorized===false&&p.installation_authorized===false&&p.production_changed===false&&
     g.read_only===true&&g.execution_authorized===false&&g.production_changed===false&&
     jobs[0].source_phase==='BLOCKED'&&hs[0].source_proof_verified===true&&
     d?.status==='EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY'&&d.owner_id===b.owner_id&&d.shift_id===b.shift_id&&
+    (!pinnedReview||d.pinned_builder_triage_event_id===b.pinned_builder_triage_event_id)&&
     d.original_work_id===b.original_work_id&&d.source_ref===b.source_ref&&d.plan_fingerprint===b.plan_fingerprint&&
     d.continuity_root_id===b.continuity_root_id&&d.continuity_revision===b.continuity_revision&&d.continuity_head_sha256===b.continuity_head_sha256&&
     d.qualifier_receipt_sha256===b.qualifier_receipt_sha256&&d.diagnostic_incident_id===b.diagnostic_incident_id&&
