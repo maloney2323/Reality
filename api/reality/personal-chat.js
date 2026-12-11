@@ -172,17 +172,18 @@ export default async function handler(req,res){
   }
   const history=await readPrivateChat(session,conversationId);
   if(req.method==='GET'){
+   const readDb=resolvePrivateConversationDatabase(session);
    const context=await collectOptionalChatEvidence([
     {id:'operational_incidents',
-     read:()=>readOwnerOperationalIncidentChatBriefing({session}),
+     read:()=>readOwnerOperationalIncidentChatBriefing({session,db:readDb}),
      validate:v=>v?.status==='OWNER_OPERATIONAL_INCIDENT_CHAT_BRIEFING_READ_ONLY'&&
       v.owner_scope_verified===true&&v.original_job_authorized_by_chat===false,
      fallback:null},
-    {id:'work_handoff',read:()=>readOwnerChatWorkHandoff({session,conversationId}),
+    {id:'work_handoff',read:()=>readOwnerChatWorkHandoff({session,conversationId,dbFactory:()=>readDb}),
      validate:v=>v!==null&&typeof v==='object',fallback:null},
-    {id:'owner_originals',read:()=>readOwnerOriginalWorkForChat({session}),
+    {id:'owner_originals',read:()=>readOwnerOriginalWorkForChat({session,db:readDb}),
      validate:v=>v?.status==='OWNER_SCOPED_ORIGINAL_WORK_INDEPENDENT_READBACK',fallback:null},
-    {id:'weekly_queue',read:()=>readOwnerWeeklyCandidateQueueForChat({session}),
+    {id:'weekly_queue',read:()=>readOwnerWeeklyCandidateQueueForChat({session,db:readDb}),
      validate:v=>typeof v?.status==='string'&&
       (v.status.startsWith('CHAT_WEEKLY_QUEUE_')||
        v.status==='CHAT_WEEKLY_SOURCE_CANDIDATES_VERIFIED'),fallback:null}
@@ -500,7 +501,7 @@ export default async function handler(req,res){
      x.state?.assistant_can_mutate_goals===false,
     fallback:null},
    {id:'work_handoff',timeoutMs:evidenceBudgetMs,read:()=>readOwnerChatWorkHandoff({
-      session,conversationId}),validate:v=>v?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK'&&v.owner_id===session.user_id&&v.conversation_id===conversationId,
+      session,conversationId,dbFactory:()=>isolated}),validate:v=>v?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK'&&v.owner_id===session.user_id&&v.conversation_id===conversationId,
       fallback:null},
    // Existing self-audit + exact pinned GitHub source tree. Fast and
    // independent of the employee-shift dashboard's readback success.
@@ -532,7 +533,7 @@ export default async function handler(req,res){
       session,db:isolated}),validate:Array.isArray,fallback:[]},
    {id:'settlements',read:()=>readVerifiedOwnerCompletedWorkForChat({
       session,db:isolated}),validate:Array.isArray,fallback:[]},
-   {id:'originals',read:()=>readOwnerOriginalWorkForChat({session}),
+   {id:'originals',read:()=>readOwnerOriginalWorkForChat({session,db:isolated}),
       validate:v=>v?.status==='OWNER_SCOPED_ORIGINAL_WORK_INDEPENDENT_READBACK',
       fallback:null},
    // Bounded optional Universe feedback from SAME owner, signed shift,
@@ -549,7 +550,7 @@ export default async function handler(req,res){
      x.approved_new_work_by_read===false&&x.shift_started_by_read===false&&
      x.deployment_changed_by_read===false&&x.new_jobs_created_by_read===0,
     fallback:null},
-   {id:'weekly_queue',read:()=>readOwnerWeeklyCandidateQueueForChat({session}),
+   {id:'weekly_queue',read:()=>readOwnerWeeklyCandidateQueueForChat({session,db:isolated}),
       validate:v=>typeof v?.status==='string'&&
        (v.status.startsWith('CHAT_WEEKLY_QUEUE_')||
         v.status==='CHAT_WEEKLY_SOURCE_CANDIDATES_VERIFIED'),fallback:null},
