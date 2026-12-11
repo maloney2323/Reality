@@ -59,6 +59,7 @@ export default async function handler(req,res){
  let workerStage='SHIFT_DB_BOUNDARY';
  let shiftDbTransportUnreachable=false;
  let reviewClaimFailure=null;
+ let signedCapabilityHandoffDiagnosis=null;
  // One signed closeout contract. Keep each lane's ordering and error code.
  const attestCompletion=async db=>{
   const receipt=await shiftRpc(db,'reality_record_signed_worker_actual_run_v1',{
@@ -1107,6 +1108,15 @@ export default async function handler(req,res){
   // capability that still lacks a canonical adapter is unfinished work.
   // The existing failure receipt and lease cleanup retain its identity.
   workerStage='EXACT_SIGNED_CAPABILITY_ADAPTER_NOT_CONNECTED';
+  if(canonicalWakeClaim?.status==='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'&&
+   canonicalWakeClaim.event_id===governedWakeScope.event_id&&canonicalWakeClaim.shift_id===governedWakeScope.shift_id&&
+   canonicalWakeClaim.worker_run_id===actualWorkerRunId&&canonicalWakeClaim.execution_authorized===false&&
+   /^[A-Z][A-Z0-9_]{5,100}$/.test(deliveryCapability||'')){
+   signedCapabilityHandoffDiagnosis=Object.freeze({status:workerStage,capability_key:deliveryCapability,
+    event_id:governedWakeScope.event_id,shift_id:governedWakeScope.shift_id,
+    adapter_invoked:false,execution_authorized:false,installation_authorized:false,
+    original_job_completed:false,production_changed:false});
+  }
   throw Error('EXACT_SIGNED_CAPABILITY_ADAPTER_NOT_CONNECTED');
  }catch(error){
   // A durable worker-completed receipt cannot be overwritten merely because
@@ -1159,6 +1169,7 @@ export default async function handler(req,res){
    ...(reviewClaimFailure?{signed_review_failure_code:reviewClaimFailure.failure_code,
     signed_review_claim_outcome:reviewClaimFailure.claim_outcome,replay_authorized:false}:{}),
    registered_capability_checkpoint:canonicalReviewCheckpoint,
+   signed_capability_handoff_diagnosis:signedCapabilityHandoffDiagnosis,
    work_completed:false,installation_authorized:false,
    production_changed:false});
  }finally{
