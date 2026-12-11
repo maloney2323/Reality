@@ -280,7 +280,7 @@ jobs:
       - name: Verify exact signed read-only supervision through Universe
         run: node --test --test-name-pattern='exact signed shift supervision' test/reality-mixed-shift-receipts-v1.test.js
       - name: Verify exact owner-approved installation and receipt handoff
-        run: node --test test/reality-exact-original-delivery-v1.test.js
+        run: node --test test/reality-exact-original-delivery-v1.test.js test/reality-exact-original-delivery-return.test.js
       - name: Verify Universe current decisions exclude superseded knowledge without erasing history
         run: node --test test/reality-universe-memory-retrieval-v0.1.test.js
       - name: Verify multidimensional inquiry stays within one signed evidence claim

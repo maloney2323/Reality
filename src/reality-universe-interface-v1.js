@@ -1189,11 +1189,11 @@ async function deliverExactOwnerApprovedOriginal({
  const wakeArgs={p_event_id:scope.event_id,p_worker_run_id:scope.worker_run_id,p_lease_id:scope.lease_id};
  const opt={fetchImpl,timeoutMs:5000};
  if(stage==='INSTALL'){
+  let install;
   if(commitContinuityReturn){
    // The canonical signed worker independently reads the exact owner
    // approval before invoking the existing installer. The broker still
    // owns the one-use write fence and any uncertain effect reconciliation.
-   let install;
    try{install=await call(db,'reality_read_general_original_install_scope_v1',wakeArgs,opt);}
    catch{return held();}
    if(install?.status!=='GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE'||
@@ -1203,7 +1203,25 @@ async function deliverExactOwnerApprovedOriginal({
     install.installation_authorized!==true||install.original_job_completed!==false||install.production_changed!==false)
     return held();
   }
-  return installExactSignedGeneralOriginal(args);
+  const outcome=await installExactSignedGeneralOriginal(args);
+  // The installer can commit the provider write and its durable observation
+  // before its response is lost. Read only under the original event and lease;
+  // never call the installer twice or infer success from an intent fence.
+  if(!commitContinuityReturn||outcome.status!=='GENERAL_INSTALL_PRIVILEGED_PROVIDER_UNVERIFIED')
+   return outcome;
+  let observed;
+  try{observed=await call(db,'reality_read_general_original_install_scope_v1',wakeArgs,opt);}
+  catch{return outcome;}
+  if(observed?.status!=='GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE'||
+   !['SOURCE_INSTALLED','DEPLOYMENT_VERIFIED'].includes(observed.phase)||
+   !['owner_id','shift_id','original_work_id','approval_receipt_id','attempt_id'].every(k=>observed[k]===install[k])||
+   observed.source_installed!==true||!(/^[a-f0-9]{40}$/).test(observed.installed_commit_sha||'')||
+   observed.original_job_completed!==false||observed.production_changed!==false)
+   return outcome;
+  return freeze({status:'EXACT_SIGNED_ORIGINAL_INSTALL_RESPONSE_LOST_REOBSERVED_NO_REPLAY',
+   original_work_id:scope.original_work_id,shift_id:scope.shift_id,installed_commit_sha:observed.installed_commit_sha,
+   durable_installation_reobserved:true,provider_write_replayed:false,replay_authorized:false,
+   installation_authorized:false,source_installed:true,original_job_completed:false,production_changed:false});
  }
  let settlement;
  if(commitContinuityReturn){
@@ -1271,6 +1289,10 @@ function isVerifiedOriginalDeliveryWakeResult(result){
    result.source_installed===true&&result.original_job_completed===false||
   result.status==='EXACT_SIGNED_ORIGINAL_INSTALL_ALREADY_RECORDED_NO_REPLAY'&&
    result.durable_installation_reobserved===true&&result.provider_write_attempted===false&&
+   result.replay_authorized===false&&result.installation_authorized===false&&
+   result.source_installed===true&&result.original_job_completed===false||
+  result.status==='EXACT_SIGNED_ORIGINAL_INSTALL_RESPONSE_LOST_REOBSERVED_NO_REPLAY'&&
+   result.durable_installation_reobserved===true&&result.provider_write_replayed===false&&
    result.replay_authorized===false&&result.installation_authorized===false&&
    result.source_installed===true&&result.original_job_completed===false||
   ['EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED','EXACT_GENERAL_ORIGINAL_RETURN_ALREADY_PRESENT'].includes(result.status)&&
