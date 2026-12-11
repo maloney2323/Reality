@@ -86,7 +86,7 @@ BEGIN
 END $fixture$;
 
 ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN independent_isolation_proof_sha256 text;
-ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN observed_at timestamptz;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN observed_at timestamptz, ADD COLUMN governed_wake_queued_at timestamptz;
 ALTER TABLE reality_internal.final_loop_resume_events_v1 ALTER COLUMN event_id SET DEFAULT gen_random_uuid(),
  ALTER COLUMN state SET DEFAULT 'SHADOW_PENDING';
 CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
@@ -238,13 +238,14 @@ CREATE FUNCTION reality_internal.stage_diagnostic_test_preparation_v1(uuid) RETU
 CREATE FUNCTION reality_internal.stage_qualifier_diagnostic_event_v1(uuid) RETURNS uuid LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'PINNED_REVIEW_FELL_BACK_TO_DIAGNOSIS'; END $$;
 CREATE FUNCTION reality_internal.notify_final_loop_governed_trigger_v1(p_shift_id uuid) RETURNS uuid LANGUAGE plpgsql AS $fixture_notify$
-DECLARE diagnostic record; diagnostic_event uuid; release_claim uuid; activation_result jsonb; delivery_recovery jsonb;
+DECLARE diagnostic record; diagnostic_event uuid; release_claim uuid; triage_release boolean; activation_result jsonb; delivery_recovery jsonb;
 BEGIN
  SELECT r.* INTO diagnostic FROM reality_internal.governed_worker_release_approvals_v1 r
  WHERE r.shift_id=p_shift_id AND r.provider_alias_observed_at IS NOT NULL ORDER BY r.provider_alias_observed_at DESC LIMIT 1;
  IF NOT FOUND THEN RETURN NULL; END IF;
  release_claim:=diagnostic.claim_id;
- IF diagnostic.runtime_scope->>'builder_failure_triage_v1'='true' THEN
+  triage_release:=diagnostic.runtime_scope->>'builder_failure_triage_v1'='true';
+  IF triage_release THEN
    diagnostic_event:=reality_internal.stage_watchdog_saved_builder_triage_v1();
    IF diagnostic_event IS NULL THEN RETURN NULL;END IF;
   ELSIF diagnostic.runtime_scope->>'diagnostic_test_preparation_v1'='true' THEN
@@ -499,6 +500,49 @@ BEGIN
    'target_current_source_head_sha',repeat('6',40),
    'execution_authorized',false,'current_execution_target_qualified',false),false)
  THEN RAISE EXCEPTION 'VERIFIED_REVIEW_NOT_USED_FOR_CURRENT_SOURCE_QUALIFICATION'; END IF;
+ -- Use a distinct observed source-only release in the fixture. The trigger,
+ -- not the test, creates the exact source event from the completed verdict.
+ DECLARE
+  sv_release uuid:=gen_random_uuid(); sv_run uuid:=gen_random_uuid(); sv_lease uuid:=gen_random_uuid();
+  sv_event uuid; sv_sha text:=repeat('7',40); sv_scope jsonb; sv_result jsonb; sv_observed jsonb;
+ BEGIN
+  INSERT INTO reality_internal.governed_worker_release_approvals_v1
+   (claim_id,release_sha,release_ref,owner_id,shift_id,state,capability_key,approval_receipt_sha256,claimed_at,
+    provider_alias_observed_at,provider_alias_observed_deployment_id,runtime_scope,scheduled_alias)
+  SELECT sv_release,sv_sha,'source-fixture',own,shift,'CLAIMED_ONCE','REQUALIFY_EXISTING_CONTINUITY_SOURCE',h,now(),
+   clock_timestamp()+interval '1 second','source-preview',q||jsonb_build_object(
+    'diagnostic_only',true,'current_source_verification_only_v1',true,'target_deployment_id','source-preview',
+    'child_execution_enabled',false,'parent_delivery_enabled',false), 'source-fixture-alias'
+  FROM (SELECT public.reality_read_qualifier_architecture_diagnostic_v1(shift) q) d;
+  sv_event:=reality_internal.notify_final_loop_governed_trigger_v1(shift);
+  IF sv_event IS NULL OR reality_internal.notify_final_loop_governed_trigger_v1(shift) IS NOT NULL
+  THEN RAISE EXCEPTION 'VERIFIED_REVIEW_DID_NOT_STAGE_ONE_SOURCE_EVENT'; END IF;
+  -- These rows emulate the signed transport and worker lease, not source proof.
+  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1
+   VALUES(sv_lease,'preview-governed-employee-shift-worker',now()-interval '1 second',now()+interval '2 minutes',NULL);
+  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(sv_run,'SOURCE_CHECK','STARTED',clock_timestamp(),NULL);
+  INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1
+   VALUES(sv_run,own,shift,sv_release,'NORMAL_SIGNED_SHIFT',ARRAY['VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'],h,
+    sv_lease,sv_sha,'source-fixture',clock_timestamp());
+  UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_worker_run_id=sv_run,
+   governed_wake_request_id=97,governed_wake_nonce=gen_random_uuid(),governed_wake_queued_at=clock_timestamp() WHERE event_id=sv_event;
+  PERFORM set_config('role','service_role',true);
+  sv_scope:=reality_internal.read_exact_current_source_verifier_wake_v1(sv_event,sv_run,sv_lease,sv_sha,true);
+  sv_observed:=(sv_scope-ARRAY['target_current_source_head_sha','lease_expires_at','worker_started_at','source_check_only','event_id','worker_lease_id','historical_review_worker_run_id'])||
+   jsonb_build_object('wake_event_id',sv_event,'release_sha',sv_sha,
+    'expected_source_head_sha',repeat('6',40),'observed_source_head_sha',repeat('6',40),
+    'provider_proof_sha256',h,'first_checked_at',clock_timestamp(),'second_checked_at',clock_timestamp(),
+    'status','SIGNED_CURRENT_SOURCE_MATCHED_RECEIPT_REQUIRED','independent_source_observation_completed',true,
+    'current_execution_target_qualified',false,'canonical_source_receipt_recorded',false,
+    'read_only',true,'original_job_completed',false,'installation_authorized',false,'production_changed',false);
+  sv_result:=public.reality_settle_exact_current_source_verification_v1(sv_event,sv_run,sv_lease,sv_sha,sv_observed);
+  IF NOT coalesce(sv_result @> '{"source_head_matches_qualified_target":true,"canonical_source_receipt_recorded":true,"execution_authorized":false}'::jsonb,false)
+   OR NOT coalesce(public.reality_settle_exact_current_source_verification_v1(sv_event,sv_run,sv_lease,sv_sha,NULL)
+     @> jsonb_build_object('receipt_sha256',sv_result->'receipt_sha256','receipt_independently_reread',true),false)
+   OR public.reality_settle_exact_current_source_verification_v1(sv_event,sv_run,sv_lease,sv_sha,sv_observed) IS NOT NULL
+  THEN RAISE EXCEPTION 'CURRENT_SOURCE_RECEIPT_NOT_RECORDED_READ_BACK_ONCE'; END IF;
+  PERFORM set_config('role','none',true);
+ END;
  PERFORM set_config('reality.fixture_current_source_demand',
    (current_setting('reality.fixture_current_source_demand')::jsonb||jsonb_build_object('continuity_root_id',gen_random_uuid()))::text,true);
  IF public.reality_read_qualifier_architecture_diagnostic_v1(shift)->>'status'='EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED'
