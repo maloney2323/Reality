@@ -117,15 +117,20 @@ test('Reality Chat exact approval requires fresh signed read, explicit click and
 });
 test('signed existing worker automatically executes only owner-approved installer and independent verifier',()=>{
  const w=read('api/reality/governed-employee-shift-worker.js');
- const a=w.indexOf('EXACT_OWNER_APPROVED_MAINTENANCE_AUTOMATIC_INSTALL');
- const b=w.indexOf('EXACT_SIGNED_MAINTENANCE_INDEPENDENT_POSTINSTALL_VERIFICATION');
- const c=w.indexOf('SIGNED_MAINTENANCE_FINAL_RECEIPT_RECONCILIATION');
- assert.ok(a>0&&b>a&&c>b);
- assert.match(w,/signedMaintenanceApprovedInstall\.source_installed!==true/);
- assert.match(w,/continueExactOwnerApprovedMaintenanceInstall/);
- assert.match(w,/independentlyReconcileSignedMaintenanceInstall/);
- assert.match(w,/signed_maintenance_approved_auto_install:signedMaintenanceApprovedInstall/);
- assert.match(w,/signed_maintenance_independent_postinstall:signedMaintenanceIndependentPostinstall/);
+ const universe=read('src/reality-universe-interface-v1.js');
+ const delivery=universe.slice(universe.indexOf('async function runClaimedOriginalDeliveryWake'),
+  universe.indexOf('export const Universe='));
+ assert.match(w,/await Universe\.runClaimedOriginalDeliveryWake\(exact\)/);
+ assert.match(w,/Universe\.isVerifiedOriginalDeliveryWakeResult\(draft\)/);
+ assert.match(delivery,/INSTALL_EXACT_OWNER_APPROVED_ORIGINAL:'INSTALL'/);
+ assert.match(delivery,/VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL:'SETTLE'/);
+ assert.match(delivery,/scope\.stage!==stage/);
+ const settle=universe.indexOf('settlement??=await settleExactSignedGeneralOriginal');
+ const independent=universe.indexOf('reality_read_exact_general_original_final_receipt_v1',settle);
+ assert.ok(settle>=0&&independent>settle);
+ const gate=read('.github/workflows/reality-signed-maintenance-target-continuation-v1.yml');
+ assert.match(gate,/check node --test test\/reality-exact-original-delivery-return\.test\.js/);
+ assert.match(gate,/-f test\/reality-exact-original-delivery-v1\.sql/);
 });
 test('privileged GitHub installer is exact-once fenced and reconcilable by GET, not retried',()=>{
  const entry=read('supabase/functions/reality-governed-general-original-installer-v1/index.ts');

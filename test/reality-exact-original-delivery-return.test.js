@@ -83,7 +83,7 @@ test('exact signed installation and separate settlement preserve the shift when 
  assert.equal(terminal.proof.original_work_id,install.original_work_id);
  assert.equal(terminal.operational_trigger_signal.decision.next_action,'RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY');
  assert.equal(terminal.operational_trigger_signal.execution_authorized,false);
- assert.deepEqual(f.calls,[rpc[4],installer,rpc[0],verifier,rpc[1],rpc[2],rpc[3],rpc[3]]);
+ assert.deepEqual(f.calls,[rpc[4],installer,rpc[4],rpc[0],verifier,rpc[1],rpc[2],rpc[3],rpc[3]]);
 });
 test('a missing or foreign canonical readback cannot acknowledge an uncertain return',async()=>{
  for(const options of [{absent:true},{proofPatch:{original_work_id:'work:'+'c'.repeat(32)}},{proofPatch:{worker_run_id:id(11)}},{proofPatch:{universe_return_event_id:null}}]){
@@ -92,7 +92,7 @@ test('a missing or foreign canonical readback cannot acknowledge an uncertain re
   const result=await Universe.runClaimedOriginalDeliveryWake(f.input('SETTLE'));
   assert.equal(result.status,'EXACT_GENERAL_ORIGINAL_RETURN_NOT_VERIFIED');
   assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(result),false);
-  assert.deepEqual(f.calls,[rpc[4],installer,rpc[0],verifier,rpc[1],rpc[2],rpc[3]]);
+  assert.deepEqual(f.calls,[rpc[4],installer,rpc[4],rpc[0],verifier,rpc[1],rpc[2],rpc[3]]);
  }
 });
 test('a stale lease or a different original stops before settlement provider work',async()=>{
@@ -113,7 +113,7 @@ test('ordinary acknowledged return still requires independent canonical proof',a
  const result=await Universe.runClaimedOriginalDeliveryWake(input);
  assert.equal(result.status,'EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED');
  assert.equal(await Universe.verifySignedOriginalWorkerContinuityReturn({...input,result}),null);
- assert.deepEqual(f.calls,[rpc[4],installer,rpc[0],verifier,rpc[1],rpc[2],rpc[3]]);
+ assert.deepEqual(f.calls,[rpc[4],installer,rpc[4],rpc[0],verifier,rpc[1],rpc[2],rpc[3]]);
 });
 
 test('an uncertain fenced install does not trigger settlement or retry the provider write',async()=>{
@@ -161,6 +161,19 @@ test('a lost installation response cannot advance from an intent fence or a diff
   const result=await Universe.runClaimedOriginalDeliveryWake(f.input('INSTALL'));
   assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(result),false);
   assert.equal(result.status,'GENERAL_INSTALL_PRIVILEGED_PROVIDER_UNVERIFIED');
+  assert.deepEqual(f.calls,[rpc[4],installer,rpc[4]]);
+ }
+});
+
+test('a successful installer response does not prove installation without the exact independent ledger read',async()=>{
+ for(const installReadbackPatch of [{phase:'INSTALL_INTENT_FENCED'},{attempt_id:id(99)},
+  {approval_receipt_id:id(98)},{source_installed:false},{installed_commit_sha:'b'.repeat(40)}]){
+  const f=fixture({installReadbackPatch});
+  const receipt=await Universe.runClaimedOriginalDeliveryWake(f.input('INSTALL'));
+  assert.equal(receipt.status,'EXACT_SIGNED_INSTALLATION_LEDGER_READBACK_UNVERIFIED_NO_REPLAY');
+  assert.equal(receipt.installation_authorized,false);
+  assert.equal(receipt.original_job_completed,false);
+  assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(receipt),false);
   assert.deepEqual(f.calls,[rpc[4],installer,rpc[4]]);
  }
 });

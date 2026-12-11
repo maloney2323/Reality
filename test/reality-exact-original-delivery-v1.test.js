@@ -143,7 +143,9 @@ test('the signed worker original route does not accept model-selected, foreign, 
   return {ok:true,json:async()=>({status:'GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT',
    original_work_id:work,shift_id:id(5),installed_commit_sha:commit,source_installed:true,original_job_completed:false,production_changed:false})};
  };
- const run=(delta={})=>Universe.runClaimedOriginalDeliveryWake({...f,runId,leaseId,fetchImpl,call:approvalScope,...delta});
+ const run=(delta={})=>Universe.runClaimedOriginalDeliveryWake({...f,runId,leaseId,fetchImpl,
+  call:async(...args)=>({...await approvalScope(...args),...(seen?{phase:'SOURCE_INSTALLED',
+    source_installed:true,installed_commit_sha:commit}:{})}),...delta});
  for(const delta of [
   {claim:{...f.claim,exact_original_delivery_scope:undefined,model_selected_work_id:work}},
   {claim:{...f.claim,exact_original_delivery_scope:{...f.scope,source_ref:'https://github.com/maloney2323/Reality/issues/2002',event_id:id(8)}}},
@@ -168,7 +170,9 @@ test('the same signed installation wake may observe a durable install without tr
   original_work_id:work,shift_id:id(5),installed_commit_sha:commit,source_installed:true,
   original_job_completed:false,production_changed:false,installation_authorized:false,
   durable_installation_reobserved:true,provider_write_attempted:false,replay_authorized:false};
- const route=async reply=>Universe.runClaimedOriginalDeliveryWake({...f,runId:id(2),leaseId:id(3),call:approvalScope,fetchImpl:async(url,opts)=>{
+ const route=async reply=>Universe.runClaimedOriginalDeliveryWake({...f,runId:id(2),leaseId:id(3),
+  call:async(...args)=>({...await approvalScope(...args),phase:'SOURCE_INSTALLED',
+   source_installed:true,installed_commit_sha:commit}),fetchImpl:async(url,opts)=>{
   assert.match(url,/general-original-installer-v1$/);
   assert.deepEqual(parseExactGeneralOriginalDeliveryBody(opts.body,'execute_exact_signed_owner_approved_original_install'),exactArgs);
   return {ok:true,json:async()=>reply};

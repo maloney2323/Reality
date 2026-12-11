@@ -1204,20 +1204,28 @@ async function deliverExactOwnerApprovedOriginal({
     return held();
   }
   const outcome=await installExactSignedGeneralOriginal(args);
-  // The installer can commit the provider write and its durable observation
-  // before its response is lost. Read only under the original event and lease;
-  // never call the installer twice or infer success from an intent fence.
-  if(!commitContinuityReturn||outcome.status!=='GENERAL_INSTALL_PRIVILEGED_PROVIDER_UNVERIFIED')
-   return outcome;
+  // A positive provider reply and a lost reply both require the same
+  // independent, lease-bound ledger read. Approval and an intent fence
+  // are not installation proof; neither may trigger another provider write.
+  const lost=outcome.status==='GENERAL_INSTALL_PRIVILEGED_PROVIDER_UNVERIFIED';
+  const providerReportsInstall=['GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT',
+   'EXACT_SIGNED_ORIGINAL_INSTALL_ALREADY_RECORDED_NO_REPLAY'].includes(outcome.status);
+  if(!commitContinuityReturn||(!lost&&!providerReportsInstall))return outcome;
+  const heldInstall=()=>lost?outcome:freeze({status:'EXACT_SIGNED_INSTALLATION_LEDGER_READBACK_UNVERIFIED_NO_REPLAY',
+   source_installed:false,original_job_completed:false,installation_authorized:false,
+   provider_write_replayed:false,replay_authorized:false,production_changed:false});
   let observed;
   try{observed=await call(db,'reality_read_general_original_install_scope_v1',wakeArgs,opt);}
-  catch{return outcome;}
+  catch{return heldInstall();}
   if(observed?.status!=='GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE'||
    !['SOURCE_INSTALLED','DEPLOYMENT_VERIFIED'].includes(observed.phase)||
    !['owner_id','shift_id','original_work_id','approval_receipt_id','attempt_id'].every(k=>observed[k]===install[k])||
    observed.source_installed!==true||!(/^[a-f0-9]{40}$/).test(observed.installed_commit_sha||'')||
+   (providerReportsInstall&&observed.installed_commit_sha!==outcome.installed_commit_sha)||
    observed.original_job_completed!==false||observed.production_changed!==false)
-   return outcome;
+   return heldInstall();
+  if(providerReportsInstall)return freeze({...outcome,durable_installation_reobserved:true,
+   provider_write_replayed:false,replay_authorized:false});
   return freeze({status:'EXACT_SIGNED_ORIGINAL_INSTALL_RESPONSE_LOST_REOBSERVED_NO_REPLAY',
    original_work_id:scope.original_work_id,shift_id:scope.shift_id,installed_commit_sha:observed.installed_commit_sha,
    durable_installation_reobserved:true,provider_write_replayed:false,replay_authorized:false,
@@ -1286,7 +1294,7 @@ async function deliverExactOwnerApprovedOriginal({
 function isVerifiedOriginalDeliveryWakeResult(result){
  return result?.production_changed===false&&(
   result.status==='GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT'&&
-   result.source_installed===true&&result.original_job_completed===false||
+   result.durable_installation_reobserved===true&&result.source_installed===true&&result.original_job_completed===false||
   result.status==='EXACT_SIGNED_ORIGINAL_INSTALL_ALREADY_RECORDED_NO_REPLAY'&&
    result.durable_installation_reobserved===true&&result.provider_write_attempted===false&&
    result.replay_authorized===false&&result.installation_authorized===false&&
