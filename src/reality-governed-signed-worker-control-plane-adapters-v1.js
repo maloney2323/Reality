@@ -601,6 +601,37 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    if(!targetReview)return safe('GOVERNED_RELEASE_EXACT_MAINTENANCE_TARGET_NOT_QUALIFIED');
   }
   const exact=targetReview??diagnostic??(candidates.length===1?candidates[0]:null);
+  let correctiveRetest=null;
+  const prepared=exact?.prepared_frozen_ci_admission;
+  const verdict=prepared?.verified_assertion_return;
+  if(targetCapability==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'&&
+     verdict?.status==='EXACT_PRIVATE_CI_ASSERTION_RETURN_VERIFIED_FOR_QUALIFICATION'){
+   if(verdict.asserted_outcome!=='REVIEWED_ASSERTION_REPRODUCED'||verdict.read_only!==true||
+      verdict.replay_authorized!==false||verdict.execution_authorized!==false||
+      verdict.owner_id!==ownerId||verdict.shift_id!==shiftId||verdict.original_work_id!==exact.original_work_id||
+      verdict.preparation_receipt_sha256!==prepared.preparation_receipt_sha256||
+      verdict.frozen_test_source_sha256!==prepared.frozen_test_source_sha256||
+      !HASH.test(verdict.assertion_receipt_sha256||''))
+    return safe('GOVERNED_RELEASE_ORIGINAL_TEST_ALREADY_HAS_VERDICT_NO_REPLAY');
+   const found=await serviceRpc('reality_read_exact_same_original_recovery_ci_candidate_v2',{p_expected:{
+    provider:'PRIVATE_FROZEN_CI',discover_closed_correction:true,owner_id:ownerId,shift_id:shiftId,
+    original_work_id:exact.original_work_id,source_ref:exact.source_ref,maintenance_id:prepared.maintenance_id,
+    source_commit_sha:prepared.source_head_sha,preparation_receipt_sha256:prepared.preparation_receipt_sha256,
+    frozen_test_source_sha256:prepared.frozen_test_source_sha256,failure_receipt_sha256:verdict.assertion_receipt_sha256}});
+   if(found?.status!=='SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION'||
+      found.private_stage_scope_verified!==true||found.read_only!==true||found.dispatch_authorized!==false||
+      found.installation_authorized!==false||found.original_job_completed!==false||found.production_changed!==false||
+      found.owner_id!==ownerId||found.shift_id!==shiftId||found.original_work_id!==exact.original_work_id||
+      found.maintenance_id!==prepared.maintenance_id||found.preparation_receipt_sha256!==prepared.preparation_receipt_sha256||
+      found.frozen_test_source_sha256!==prepared.frozen_test_source_sha256||
+      found.failure_receipt_sha256!==verdict.assertion_receipt_sha256||!UUID.test(found.attempt_id||'')||
+      !HASH.test(found.proposed_sha256||'')||!HASH.test(found.retest_scope_sha256||'')||
+      !Number.isSafeInteger(found.attempt_number)||found.attempt_number<2||
+      !/^resp_[A-Za-z0-9_-]{4,160}$/.test(found.model_response_id||''))
+    return safe('GOVERNED_RELEASE_EXACT_CORRECTIVE_RETEST_INPUT_UNVERIFIED_NO_REPLAY');
+   correctiveRetest={attempt_id:found.attempt_id,attempt_number:found.attempt_number,
+    proposed_sha256:found.proposed_sha256,retest_scope_sha256:found.retest_scope_sha256,model_response_id:found.model_response_id};
+  }
   let exactRecovery=null;
   if(targetCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'){
    // An unresolved attempt requires reconciliation, not a new model effect.
@@ -666,6 +697,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   }
   const current={original_work_id:admission?null:exact?.original_work_id??null,source_ref:admission?.source_ref??exact?.source_ref??null,
    ...(freshRecovery?{fresh_recovery_direction:freshRecovery}:{}),
+   ...(correctiveRetest?{private_corrective_retest:correctiveRetest}:{}),
    ...(exactRecovery??{}),
    ...(targetReview?{maintenance_target_review_only:true,exact_target_review_artifact:targetReview.exact_target_review_artifact,
     installation_authorized:false}:{}),

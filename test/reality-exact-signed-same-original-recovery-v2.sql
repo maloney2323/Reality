@@ -354,6 +354,22 @@ BEGIN
    OR public.reality_read_exact_same_original_recovery_ci_candidate_v2(want||jsonb_build_object('proposed_sha256',proof))
       ->>'status' IS NOT DISTINCT FROM 'SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION'
   THEN RAISE EXCEPTION 'PRIVATE_RETEST_INPUT_NOT_BOUND_TO_ORIGINAL_FROZEN_TEST %',got; END IF;
+  want:=jsonb_build_object('provider','PRIVATE_FROZEN_CI','discover_closed_correction',true,
+   'owner_id',o,'shift_id',s,'original_work_id',w,'source_ref',src,'maintenance_id',m,'source_commit_sha',source_rev,
+   'frozen_test_source_sha256',frozen,'preparation_receipt_sha256',proof,'failure_receipt_sha256',verdict);
+  IF public.reality_read_exact_same_original_recovery_ci_candidate_v2(want) IS NOT NULL
+  THEN RAISE EXCEPTION 'CORRECTIVE_DIRECTION_ACCEPTED_WITHOUT_PRIVATE_STAGING_SCOPE'; END IF;
+  retest_scope:='sha256:'||encode(sha256(convert_to('EXACT_INTERNAL_MAINTENANCE_START_V1|'||o::text||'|'||h||
+   '|REFINE_PRIVATE_CANDIDATE,RETEST_IN_ISOLATION,STAGE_PRIVATE_CANDIDATE|'||concat_ws('|',m::text,orig_shift::text,src,proof),'UTF8')),'hex');
+  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET source_scope=jsonb_set(source_scope,'{0,internal_start_scope_v1}',
+   jsonb_build_object('scope_sha256',retest_scope,'actions',jsonb_build_array('REFINE_PRIVATE_CANDIDATE','RETEST_IN_ISOLATION','STAGE_PRIVATE_CANDIDATE'),
+    'private_only',true,'installation_authorized',false,'production_changed',false)) WHERE shift_id=s;
+  got:=public.reality_read_exact_same_original_recovery_ci_candidate_v2(want);
+  IF NOT coalesce(got @> jsonb_build_object('attempt_id',signed_claim->'attempt_id','attempt_number',2,
+    'frozen_test_source_sha256',frozen,'private_stage_scope_verified',true,'dispatch_authorized',false),false)
+   OR got ?| ARRAY['find','replace','source_file_sha256']
+   OR public.reality_read_exact_same_original_recovery_ci_candidate_v2(want||jsonb_build_object('failure_receipt_sha256',h)) IS NOT NULL
+  THEN RAISE EXCEPTION 'CORRECTIVE_DIRECTION_FAILED_EXACT_EVIDENCE_OR_PRIVACY_FENCE';END IF;
  END;
  RAISE NOTICE 'EXACT_PRIVATE_BUILDER_GRANT_ONE_USE_AND_DRAFT_RETURNED';
 END $private_claim$;

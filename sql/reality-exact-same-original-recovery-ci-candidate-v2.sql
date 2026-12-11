@@ -9,6 +9,31 @@ BEGIN
   OR g->>'installation_authorized' IS DISTINCT FROM 'false' OR g->>'production_changed' IS DISTINCT FROM 'false'
  THEN RETURN jsonb_build_object('status','NO_OWNER_WARRANTED_RECOVERY_PATCH_FOR_CI',
   'installation_authorized',false,'original_job_completed',false,'production_changed',false); END IF;
+ -- The controller discovers only the correction for an exact previously
+ -- verified failure. A missing/ambiguous candidate produces no direction.
+ IF p_expected @> '{"provider":"PRIVATE_FROZEN_CI","discover_closed_correction":true}'::jsonb THEN
+  IF p_expected->>'owner_id' IS DISTINCT FROM g->>'owner_id'
+   OR p_expected->>'shift_id' IS DISTINCT FROM g->>'shift_id'
+   OR coalesce(p_expected->>'maintenance_id','')!~'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+   OR coalesce(p_expected->>'frozen_test_source_sha256','')!~'^sha256:[a-f0-9]{64}$'
+   OR coalesce(p_expected->>'preparation_receipt_sha256','')!~'^sha256:[a-f0-9]{64}$'
+   OR coalesce(p_expected->>'failure_receipt_sha256','')!~'^sha256:[a-f0-9]{64}$'
+  THEN RETURN NULL;END IF;
+  SELECT x.* INTO STRICT r FROM reality_internal.riley_same_original_recovery_attempts_v2 x
+  WHERE x.owner_id::text=p_expected->>'owner_id' AND x.shift_id::text=p_expected->>'shift_id'
+   AND x.original_work_id=p_expected->>'original_work_id' AND x.source_ref=p_expected->>'source_ref'
+   AND x.private_maintenance_id::text=p_expected->>'maintenance_id' AND x.phase='MODEL_PATCH_RECORDED'
+   AND x.source_commit_sha=p_expected->>'source_commit_sha'
+   AND x.verified_private_failure->>'evidence_sha256'=p_expected->>'failure_receipt_sha256'
+   AND x.verified_private_failure#>>'{provider_receipt,preparation_receipt_sha256}'=p_expected->>'preparation_receipt_sha256'
+   AND x.verified_private_failure#>>'{provider_receipt,frozen_test_source_sha256}'=p_expected->>'frozen_test_source_sha256';
+  guard:=public.reality_read_exact_same_original_recovery_ci_candidate_v2(pg_catalog.jsonb_build_object(
+   'provider','PRIVATE_FROZEN_CI','require_private_stage',true,'attempt_id',r.attempt_id,
+   'attempt_number',r.attempt_number,'owner_id',r.owner_id,'shift_id',r.shift_id,'original_work_id',r.original_work_id,
+   'source_commit_sha',r.source_commit_sha,'proposed_sha256',r.proposed_source_sha256,'model_response_id',r.model_response_id));
+  IF guard IS NULL THEN RETURN NULL;END IF;
+  RETURN guard-ARRAY['find','replace','source_file_sha256'];
+ END IF;
  IF p_expected IS NULL OR jsonb_typeof(p_expected)<>'object'
   OR coalesce(p_expected->>'attempt_id','')!~'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
   OR p_expected->>'owner_id' IS DISTINCT FROM g->>'owner_id' OR p_expected->>'shift_id' IS DISTINCT FROM g->>'shift_id'
