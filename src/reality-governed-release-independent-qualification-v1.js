@@ -276,6 +276,7 @@ export async function verifyPrivatePreparedCiRunner({db,dbProject,direction,env=
     ...Object.fromEntries([...fields,...caseFields,'independent_review_receipt_sha256'].map(k=>[k,e[k]])),
     retest_identity_sha256:retestIdentity,retest_scope_sha256:patch.retest_scope_sha256,attempt_id:patch.attempt_id,
     proposed_sha256:patch.proposed_sha256,approved_runnable_artifact_sha256:artifact,
+    approved_runnable_commit_sha:e.source_head_sha,
     prepared_ci_sandbox_session_id:session,prepared_ci_sandbox_name:name,
     prepared_ci_runner_proof_sha256:digest(['private-corrective-provider-runner-v1',options.projectId,name,session,retestIdentity,artifact]),
     read_only:true,execution_authorized:false,installation_authorized:false,replay_authorized:false});

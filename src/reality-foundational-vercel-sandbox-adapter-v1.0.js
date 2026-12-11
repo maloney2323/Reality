@@ -234,6 +234,33 @@ export function exactPrivateCorrectiveRetestIdentity({owner_id,shift_id,original
 // Use the existing isolated Vercel provider to stage, never execute, one
 // exact frozen test. Only the independently credentialed controller read
 // path can turn the resulting provider bytes into qualification evidence.
+// Existing Ledger approval/pin, not request input, chooses the runner.
+export function bindPreparedCiRunner(direction,readback){
+ const h=direction?.prepared_frozen_ci_admission;
+ const parent=h?.preparation_receipt_sha256;
+ if(!/^sha256:[0-9a-f]{64}$/.test(parent||''))return null;
+ const retest=readback?.private_corrective_retest;
+ const identity=readback?.execution_identity_sha256;
+ if(retest==null){
+  if(direction.private_corrective_retest!=null||direction.corrective_retest_required===true||
+   (identity!=null&&identity!==parent))return null;
+  return {direction,identity:parent,name:'reality-prepared-ci-'+parent.slice(7,47),corrective:false};
+ }
+ if(!Number.isSafeInteger(retest.attempt_number)||retest.attempt_number<2||
+  !/^resp_[A-Za-z0-9_-]{4,160}$/.test(retest.model_response_id||'')||
+  !/^sha256:[0-9a-f]{64}$/.test(retest.retest_scope_sha256||''))return null;
+ const fixed=exactPrivateCorrectiveRetestIdentity({
+  owner_id:direction.owner_id,shift_id:direction.shift_id,original_work_id:direction.original_work_id,
+  maintenance_id:h.maintenance_id,attempt_id:retest.attempt_id,preparation_receipt_sha256:parent,
+  frozen_test_source_sha256:h.frozen_test_source_sha256,proposed_sha256:retest.proposed_sha256
+ });
+ if(!fixed||fixed!==identity||
+  (direction.private_corrective_retest!=null&&Object.keys(retest).some(k=>retest[k]!==direction.private_corrective_retest[k])))
+  return null;
+ return {direction:{...direction,private_corrective_retest:retest},identity:fixed,
+  name:'reality-retest-'+fixed.slice(7,47),corrective:true};
+}
+
 export async function stageExactPreparedCiArtifact({db,direction,env=process.env,
  fetchImpl=fetch,call=shiftRpc,client=null}={}){
  const out=status=>Object.freeze({status,execution_authorized:false,approval_issued:false,
@@ -405,11 +432,14 @@ export async function executeClaimedPreparedCi({db,direction,workerRunId,leaseId
    admitted.original_job_completed!==false||admitted.production_changed!==false)
    return hold('EXACT_PREPARED_CI_APPROVAL_SCOPE_MISMATCH');
   const verify=verifyRunner??(await import('./reality-governed-release-independent-qualification-v1.js')).verifyPrivatePreparedCiRunner;
-  const artifact=await verify({db,dbProject:db.project,direction,env,fetchImpl});
-  const expectedName='reality-prepared-ci-'+h.preparation_receipt_sha256.slice(7,47);
+  const binding=bindPreparedCiRunner(direction,admitted);
+  if(!binding)return hold('EXACT_PREPARED_CI_APPROVAL_SCOPE_MISMATCH');
+  const artifact=await verify({db,dbProject:db.project,direction:binding.direction,env,fetchImpl});
+  const expectedName=binding.name;
   const sameRunner=['approved_runnable_commit_sha','approved_runnable_artifact_sha256',
    'prepared_ci_sandbox_session_id','prepared_ci_runner_proof_sha256'];
   if(!matching(artifact)||sameRunner.some(k=>artifact[k]==null||artifact[k]!==admitted[k])||
+   (binding.corrective&&artifact.retest_identity_sha256!==binding.identity)||
    artifact.prepared_ci_sandbox_name!==expectedName||
    !/^sbx_[A-Za-z0-9_-]{8,110}$/.test(artifact.prepared_ci_sandbox_session_id))
    return hold('EXACT_PREPARED_CI_APPROVED_RUNNER_CHANGED_NO_REPLAY');
@@ -435,6 +465,7 @@ export async function executeClaimedPreparedCi({db,direction,workerRunId,leaseId
    !uuid.test(claim.dispatch_claim_id||'')||claim.dispatch_worker_run_id!==workerRunId||
    claim.approval_request_id!==requestId||claim.approval_receipt_sha256!==admitted.approval_receipt_sha256||
    sameRunner.some(k=>claim[k]!==artifact[k])||
+   (binding.corrective&&claim.execution_identity_sha256!==binding.identity)||
    claim.ci_provider_dispatch_authorized!==true||claim.dispatch_attempted!==false||
    claim.execution_authorized!==false||claim.installation_authorized!==false||
    claim.original_job_completed!==false||claim.production_changed!==false||!sameSession())
@@ -452,6 +483,7 @@ export async function executeClaimedPreparedCi({db,direction,workerRunId,leaseId
    pin.provider_command_id!==command.cmdId||pin.approval_request_id!==requestId||
    pin.dispatch_claim_id!==claim.dispatch_claim_id||pin.runner_session_id!==session.sessionId||
    pin.preparation_receipt_sha256!==h.preparation_receipt_sha256||pin.original_work_id!==direction.original_work_id||
+   (binding.corrective&&pin.execution_identity_sha256!==binding.identity)||
    pin.shift_id!==direction.shift_id||pin.maintenance_id!==h.maintenance_id||
    pin.independent_ci_verified!==false||pin.installation_authorized!==false||pin.replay_authorized!==false)
    return hold('EXACT_PREPARED_CI_OUTCOME_UNCERTAIN_NO_REPLAY');

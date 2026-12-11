@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {createFoundationalBuildTicket,validateFoundationalCandidate,
  createSandboxEvidenceCandidate,independentlyVerifySandbox}
  from '../src/reality-foundational-build-loop-v1.0.js';
-import {createIsolatedVercelSandbox,stageExactPreparedCiArtifact,executeClaimedPreparedCi,exactPrivateCorrectiveRetestIdentity}
+import {createIsolatedVercelSandbox,stageExactPreparedCiArtifact,executeClaimedPreparedCi,exactPrivateCorrectiveRetestIdentity,bindPreparedCiRunner}
  from '../src/reality-foundational-vercel-sandbox-adapter-v1.0.js';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const commit='a'.repeat(40);
@@ -368,7 +368,8 @@ test('exact frozen test stages only in the isolated VM and never executes or ove
  }
 });
 
-test('exact dispatch spends the claim before a fixed detached command, pins once, and never retries ambiguity',async()=>{
+for(const corrective of [false,true])test((corrective?'corrective':'original')+
+ ' dispatch spends the claim before the fixed frozen test and never retries ambiguity',async()=>{
  const uuid=n=>'00000000-0000-4000-8000-00000000000'+n;
  const action='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
  const hash='sha256:'+'a'.repeat(64),sessionId='sbx_dispatch_fixture';
@@ -377,7 +378,12 @@ test('exact dispatch spends the claim before a fixed detached command, pins once
   source_proof_sha256:hash,frozen_test_source_sha256:hash,target_source_path:'src/fixture.js',target_source_blob_sha:commit};
  const scope={owner_id:uuid(2),shift_id:uuid(3),original_work_id:'work:'+'a'.repeat(32),source_ref:'issue:fixture',
   continuity_root_id:uuid(4),continuity_head_sha256:hash,continuity_revision:1};
- const direction={...scope,event_id:uuid(5),next_qualified_action:action,prepared_frozen_ci_admission:caseScope};
+ const direction={...scope,event_id:uuid(5),next_qualified_action:action,prepared_frozen_ci_admission:caseScope,
+  corrective_retest_required:corrective};
+ const retest={attempt_id:uuid(2),attempt_number:2,retest_scope_sha256:'sha256:'+'c'.repeat(64),
+  proposed_sha256:'sha256:'+'b'.repeat(64),model_response_id:'resp_test_case'};
+ const identity=corrective?exactPrivateCorrectiveRetestIdentity({...scope,...caseScope,...retest}):hash;
+ const retestPacket=corrective?{private_corrective_retest:retest,execution_identity_sha256:identity}:{};
  const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_SHA:commit,
   REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',REALITY_RELEASE_CONTROL_DB_PROJECT_REF:db.project,
   REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:action,REALITY_EXACT_PREPARED_CI_DISPATCH_ENABLED:'true',
@@ -386,18 +392,22 @@ test('exact dispatch spends the claim before a fixed detached command, pins once
   REALITY_EXACT_PREPARED_CI_SANDBOX_DISPATCH_TOKEN:'fixture dispatch not a credential',
   REALITY_EXACT_PREPARED_CI_SANDBOX_READ_TOKEN:'fixture read not a credential',
   REALITY_EXACT_PREPARED_CI_SANDBOX_STAGE_TOKEN:'fixture stage not a credential'};
- const artifact={...scope,...caseScope,prepared_ci_sandbox_name:'reality-prepared-ci-'+hash.slice(7,47),
+ const artifact={...scope,...caseScope,
+  prepared_ci_sandbox_name:(corrective?'reality-retest-':'reality-prepared-ci-')+identity.slice(7,47),
+  ...(corrective?{retest_identity_sha256:identity}:{}),
   approved_runnable_commit_sha:commit,approved_runnable_artifact_sha256:hash,
   prepared_ci_sandbox_session_id:sessionId,prepared_ci_runner_proof_sha256:hash};
- const admitted={...artifact,status:'EXACT_PREPARED_FROZEN_CI_INDEPENDENT_ADMISSION_VERIFIED',
+ const admitted={...artifact,...retestPacket,status:'EXACT_PREPARED_FROZEN_CI_INDEPENDENT_ADMISSION_VERIFIED',
   approval_request_id:uuid(6),approval_receipt_sha256:hash,independent_admission_verified:true,
   dispatch_claim_required:true,ci_provider_dispatch_authorized:false,installation_authorized:false,
   original_job_completed:false,production_changed:false};
  const workerRunId=uuid(7),leaseId=uuid(8),dispatchClaimId=uuid(9),cmdId='cmd_dispatch_fixture';
  const trace=[];
- let spent=false,loseResponse=false;
+ let spent=false,loseResponse=false,swapForOriginal=false;
  const invoke=()=>executeClaimedPreparedCi({db,direction,workerRunId,leaseId,env,
-  verifyRunner:async()=>{trace.push('verify');return artifact;},
+  verifyRunner:async ({direction:bound})=>{
+   trace.push('verify');assert.deepEqual(bound.private_corrective_retest,corrective?retest:undefined);return artifact;
+  },
   openSandbox:async opts=>{
    assert.equal(opts.resume,false);
    assert.equal(opts.token,env.REALITY_EXACT_PREPARED_CI_SANDBOX_DISPATCH_TOKEN);
@@ -422,7 +432,7 @@ test('exact dispatch spends the claim before a fixed detached command, pins once
 
    if(rpc.startsWith('reality_resolve')){
     trace.push('admission');assert.equal(args.p_event_id,direction.event_id);
-    return respond(spent?null:admitted);
+    return respond(spent?null:swapForOriginal?{...admitted,private_corrective_retest:null,execution_identity_sha256:hash}:admitted);
    }
    if(rpc.startsWith('reality_claim')){
     trace.push('claim');assert.equal(args.p_runner_session_id,sessionId);assert.equal(args.p_lease_id,leaseId);
@@ -433,10 +443,17 @@ test('exact dispatch spends the claim before a fixed detached command, pins once
    }
    assert.equal(rpc,'reality_pin_exact_prepared_ci_provider_run_v1');
    trace.push('pin');assert.equal(args.p_command_id,cmdId);assert.equal(args.p_claim_id,dispatchClaimId);
-   return respond({...scope,...caseScope,status:'EXACT_PREPARED_CI_PROVIDER_RUN_PINNED_AWAITING_INDEPENDENT_VERIFICATION',
+   return respond({...scope,...caseScope,...retestPacket,status:'EXACT_PREPARED_CI_PROVIDER_RUN_PINNED_AWAITING_INDEPENDENT_VERIFICATION',
     approval_request_id:uuid(6),dispatch_claim_id:dispatchClaimId,runner_session_id:sessionId,
     provider_command_id:cmdId,independent_ci_verified:false,installation_authorized:false,replay_authorized:false});
   }});
+ if(corrective){
+  swapForOriginal=true;
+  assert.equal((await invoke()).status,'EXACT_PREPARED_CI_APPROVAL_SCOPE_MISMATCH');
+  assert.deepEqual(trace,['admission']);
+  swapForOriginal=false;trace.length=0;
+  assert.equal(bindPreparedCiRunner(direction,{...admitted,execution_identity_sha256:hash}),null);
+ }
  assert.equal((await invoke()).provider_command_pinned,true);
  assert.deepEqual(trace,['admission','verify','claim','run','pin']);
  assert.equal((await invoke()).status,'EXACT_PREPARED_CI_APPROVAL_MISSING_OR_ALREADY_CLAIMED');

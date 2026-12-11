@@ -434,7 +434,11 @@ BEGIN
   'prepared_ci_sandbox_session_id',a.runtime_scope->>'prepared_ci_sandbox_session_id',
   'prepared_ci_runner_proof_sha256',a.runtime_scope->>'prepared_ci_runner_proof_sha256',
   'dispatch_claim_required',true,'historical_dispatch_permitted',false,
-  'ci_provider_dispatch_authorized',false);
+  'ci_provider_dispatch_authorized',false)||CASE WHEN a.runtime_scope ? 'retest_identity_sha256' THEN pg_catalog.jsonb_build_object(
+   'private_corrective_retest',pg_catalog.jsonb_build_object('attempt_id',a.runtime_scope->'retest_attempt_id',
+    'attempt_number',a.runtime_scope->'retest_attempt_number','proposed_sha256',a.runtime_scope->'retest_proposed_sha256',
+    'retest_scope_sha256',a.runtime_scope->'retest_scope_sha256','model_response_id',a.runtime_scope->'retest_model_response_id'))
+   ELSE '{}'::jsonb END;
 END $admission$;
 REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid)
  FROM PUBLIC,anon,authenticated;
@@ -588,7 +592,7 @@ BEGIN
     AND e.previous_receipt_sha256=evidence->>'approval_receipt_sha256'
     AND e.continuity_head_sha256=evidence->>'continuity_head_sha256'
     AND e.continuity_revision::text=evidence->>'continuity_revision')
-   THEN RETURN NULL; END IF;
+   THEN CONTINUE; END IF;
    IF matched IS NOT NULL THEN RETURN NULL; END IF;
    matched:=evidence;
   END IF;
@@ -778,6 +782,7 @@ BEGIN
    'original_work_id',scope->>'original_work_id','shift_id',a.shift_id,
    'maintenance_id',scope->>'maintenance_id','preparation_receipt_sha256',scope->>'preparation_receipt_sha256',
    'frozen_test_source_sha256',scope->>'frozen_test_source_sha256',
+   'execution_identity_sha256',reality_internal.prepared_ci_execution_identity_v1(scope),
    'runner_session_id',p_session_id,'provider_command_id',p_command_id,
    'independent_ci_verified',false,'installation_authorized',false,
    'replay_authorized',false,'original_job_completed',false,'production_changed',false);
@@ -813,12 +818,17 @@ BEGIN
   'runner_session_id',a.exact_test_dispatch->>'session_id',
   'provider_command_id',a.exact_test_dispatch->>'command_id',
   'runner_proof_sha256',a.exact_test_dispatch->>'runner_proof_sha256',
+  'execution_identity_sha256',reality_internal.prepared_ci_execution_identity_v1(a.runtime_scope),
   'dispatch_worker_run_id',a.exact_test_dispatch->>'worker_run_id',
   'independent_ci_verified',false,'execution_authorized',false,'installation_authorized',false,
   'replay_authorized',false,'original_job_completed',false,'production_changed',false)||
  CASE WHEN a.exact_test_dispatch ? 'reviewed_frozen_assertion' THEN
   pg_catalog.jsonb_build_object('reviewed_frozen_assertion',a.exact_test_dispatch->'reviewed_frozen_assertion')
-  ELSE '{}'::jsonb END
+  ELSE '{}'::jsonb END||CASE WHEN a.runtime_scope ? 'retest_identity_sha256' THEN pg_catalog.jsonb_build_object(
+   'private_corrective_retest',pg_catalog.jsonb_build_object('attempt_id',a.runtime_scope->'retest_attempt_id',
+    'attempt_number',a.runtime_scope->'retest_attempt_number','proposed_sha256',a.runtime_scope->'retest_proposed_sha256',
+    'retest_scope_sha256',a.runtime_scope->'retest_scope_sha256','model_response_id',a.runtime_scope->'retest_model_response_id'))
+   ELSE '{}'::jsonb END
  INTO reply FROM reality_internal.governed_worker_release_approvals_v1 a
  WHERE a.request_id=p_request_id AND a.shift_id=p_shift_id AND a.claim_id IS NOT NULL
   AND a.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
@@ -869,6 +879,13 @@ BEGIN
   AND t.exact_test_dispatch->>'session_id'=t.runtime_scope->>'prepared_ci_sandbox_session_id'
   AND t.exact_test_dispatch->>'runner_proof_sha256'=t.runtime_scope->>'prepared_ci_runner_proof_sha256'
   AND (p_original IS NULL OR t.runtime_scope->>'original_work_id'=p_original)
+  AND (p_pin IS NULL OR p_pin='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   pg_catalog.jsonb_build_object('approval_request_id',t.request_id,'dispatch_claim_id',t.claim_id,
+    'command_id',t.exact_test_dispatch->>'command_id','session_id',t.exact_test_dispatch->>'session_id',
+    'dispatch_worker_run_id',t.exact_test_dispatch->>'worker_run_id',
+    'preparation_receipt_sha256',t.runtime_scope->>'preparation_receipt_sha256',
+    'continuity_head_sha256',t.runtime_scope->>'continuity_head_sha256',
+    'continuity_revision',t.runtime_scope->'continuity_revision')::text,'UTF8')),'hex'))
   AND ev.state='SHADOW_OBSERVED' AND ev.signal_kind='PREPARED_CI_ADMISSION_APPROVED'
   AND ev.observed_at<=run.finished_at AND run.status='COMPLETED'
   AND run.worker_stage='EXACT_PREPARED_CI_SIGNED_DISPATCH' AND l.released_at>=run.finished_at

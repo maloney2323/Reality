@@ -546,7 +546,9 @@ function selectClaimedPreparedCiDispatch({ingress,graph,delivery,claim,wake,env,
   !h||h.status!=='EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED'||h.next_qualified_action!==key||
   h.read_only!==true||h.installation_authorized!==false||h.execution_authorized!==false||
   h.original_job_completed!==false||h.production_changed!==false||h.replay_authorized!==false||
-  h.ci_provider_dispatch_authorized!==false||Object.hasOwn(h,'verified_assertion_return')||
+  h.ci_provider_dispatch_authorized!==false||
+  (Object.hasOwn(h,'verified_assertion_return')&&claim?.prepared_ci_admission_only!==true&&
+   claim?.prepared_ci_outcome_read_only!==true)||
   delivery?.kind!=='RESUME'||delivery?.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
   !UUID.test(delivery?.event_id||'')||!UUID.test(workerRunId||'')||
   delivery.event_id===h.preparation_event_id||workerRunId===h.preparation_worker_run_id||
@@ -564,7 +566,8 @@ function selectClaimedPreparedCiDispatch({ingress,graph,delivery,claim,wake,env,
  return freeze({owner_id:h.owner_id,shift_id:h.shift_id,original_work_id:h.original_work_id,
   source_ref:h.source_ref,continuity_root_id:h.continuity_root_id,
   continuity_head_sha256:h.continuity_head_sha256,continuity_revision:h.continuity_revision,
-  next_qualified_action:key,event_id:delivery.event_id,prepared_frozen_ci_admission:h});
+  next_qualified_action:key,event_id:delivery.event_id,prepared_frozen_ci_admission:h,
+  ...(Object.hasOwn(h,'verified_assertion_return')?{corrective_retest_required:true}:{})});
 }
 
 // Only the database-claimed readback event can select this path. Reuse the

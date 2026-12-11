@@ -2062,7 +2062,7 @@ BEGIN
    IF claimed_event.signal_next_action IS DISTINCT FROM 'READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY'
     OR claimed_event.release_continuation_claim_id IS NOT NULL
     OR NOT coalesce(evidence @> pg_catalog.jsonb_build_object(
-     'preparation_receipt_sha256',claimed_event.previous_receipt_sha256,'source_ref',claimed_event.source_ref,
+     'execution_identity_sha256',claimed_event.previous_receipt_sha256,'source_ref',claimed_event.source_ref,
      'continuity_head_sha256',claimed_event.continuity_head_sha256,'continuity_revision',claimed_event.continuity_revision),false)
     OR evidence->>'dispatch_worker_run_id'=p_worker_run_id::text
    THEN RAISE EXCEPTION 'PREPARED_CI_VERIFICATION_EVENT_UNVERIFIED'; END IF;
@@ -2666,7 +2666,7 @@ BEGIN
      'reality_internal.read_prepared_ci_verification_demand_v1(uuid,uuid,text,text,text,text)') IS NOT NULL
      THEN reality_internal.read_prepared_ci_verification_demand_v1(ev.owner_id,ev.shift_id,approved_sha,w.plan_fingerprint,
       ev.original_work_id,ev.source_receipt_sha256) @> pg_catalog.jsonb_build_object(
-       'preparation_receipt_sha256',ev.previous_receipt_sha256,'source_ref',ev.source_ref,
+       'execution_identity_sha256',ev.previous_receipt_sha256,'source_ref',ev.source_ref,
        'continuity_head_sha256',ev.continuity_head_sha256,'continuity_revision',ev.continuity_revision)
      ELSE false END)
     OR (NOT review_release AND ev.signal_kind='PREPARED_CI_ADMISSION_APPROVED'
