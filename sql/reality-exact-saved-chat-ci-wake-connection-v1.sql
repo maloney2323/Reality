@@ -9,8 +9,8 @@ BEGIN
  FROM pg_catalog.pg_proc WHERE oid='reality_internal.notify_final_loop_governed_trigger_v1(uuid)'::regprocedure AND prosecdef;
  SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(prosrc,'UTF8')),'hex') INTO STRICT ch
  FROM pg_catalog.pg_proc WHERE oid='public.reality_claim_canonical_governed_wake_v1(uuid,uuid,text,uuid,uuid,text,text,uuid,uuid)'::regprocedure AND NOT prosecdef;
- IF nh='3734e7f0b1183c3b91d58207c6f9b9653d827184f08591f6bff580d20b271d53' AND ch='40c2cf50bd94f42e4f4ec7616f0916959c830b7c806079ec436cecd1d1888140' THEN RETURN;END IF;
- IF nh<>'d3ad75c5a54f9f98a655f824823e623b340732d5018410f0e286477858373f7c' OR ch<>'a97eccefa53596eb80f2e416897a5baf3836449f7fdfebc9877bd2937f7bc7d8'
+ IF nh='331f8a7dc15a6deedc4d526dc40aac75fac169f8000a5ae43cb1a6a37a23dac4' AND ch='2b5d82c25856d32e6100851502d14bd57e61be5dc56c9fcf1e5167c4b40601f7' THEN RETURN;END IF;
+ IF nh<>'164194d561a678775430554cbd9b394185c92bf8d666aeec59832a836b9d3f76' OR ch<>'c158bbeee1f7ae4471ebc44dfb99f697477999f758bb6a5379d46bcf4fbca328'
  THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_CI_WAKE_BASELINE_CHANGED';END IF;
  n:=pg_catalog.replace(n,$chat_ci_patch$   OR (a.capability_key='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW' AND a.runtime_scope->>'maintenance_target_review_only'='true'))$chat_ci_patch$,$chat_ci_patch$   OR (a.capability_key='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW' AND a.runtime_scope->>'maintenance_target_review_only'='true')
    OR (a.capability_key='VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI' AND a.runtime_scope->>'candidate_ci_only'='true'))$chat_ci_patch$);
@@ -67,5 +67,5 @@ BEGIN
  FROM pg_catalog.pg_proc WHERE oid='reality_internal.notify_final_loop_governed_trigger_v1(uuid)'::regprocedure;
  SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(prosrc,'UTF8')),'hex') INTO STRICT ch
  FROM pg_catalog.pg_proc WHERE oid='public.reality_claim_canonical_governed_wake_v1(uuid,uuid,text,uuid,uuid,text,text,uuid,uuid)'::regprocedure;
- IF nh<>'3734e7f0b1183c3b91d58207c6f9b9653d827184f08591f6bff580d20b271d53' OR ch<>'40c2cf50bd94f42e4f4ec7616f0916959c830b7c806079ec436cecd1d1888140' THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_CI_WAKE_WIRING_INCOMPLETE';END IF;
+ IF nh<>'331f8a7dc15a6deedc4d526dc40aac75fac169f8000a5ae43cb1a6a37a23dac4' OR ch<>'2b5d82c25856d32e6100851502d14bd57e61be5dc56c9fcf1e5167c4b40601f7' THEN RAISE EXCEPTION 'EXACT_SAVED_CHAT_CI_WAKE_WIRING_INCOMPLETE';END IF;
 END $wiring$;

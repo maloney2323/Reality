@@ -8,8 +8,8 @@ BEGIN
  FROM pg_catalog.pg_proc WHERE oid='reality_internal.notify_final_loop_governed_trigger_v1(uuid)'::regprocedure AND prosecdef;
  SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(prosrc,'UTF8')),'hex') INTO STRICT ch
  FROM pg_catalog.pg_proc WHERE oid='public.reality_claim_canonical_governed_wake_v1(uuid,uuid,text,uuid,uuid,text,text,uuid,uuid)'::regprocedure AND NOT prosecdef;
- IF nh='d3ad75c5a54f9f98a655f824823e623b340732d5018410f0e286477858373f7c' AND ch='a97eccefa53596eb80f2e416897a5baf3836449f7fdfebc9877bd2937f7bc7d8' THEN RETURN;END IF;
- IF nh<>'c7e5a59c1a8a2dc086f6459ace30f8ca80074201c35015e03c739a31e5b47db9' OR ch<>'2fc945beb63fefbf9242a8071bffd597ab65f0404355d929423c3e46f7678e9c' THEN RAISE EXCEPTION 'EXACT_MAINTENANCE_TARGET_WAKE_BASELINE_CHANGED';END IF;
+ IF nh='164194d561a678775430554cbd9b394185c92bf8d666aeec59832a836b9d3f76' AND ch='c158bbeee1f7ae4471ebc44dfb99f697477999f758bb6a5379d46bcf4fbca328' THEN RETURN;END IF;
+ IF nh<>'7267b737a380b4daf05e0e5b8f10ef1cf60a974c9412c3d5dd84e3c37ba0baef' OR ch<>'8dbf7e711e3105bc2e13d9981c3f4722e695f5a63b700ed66be7404470478b0e' THEN RAISE EXCEPTION 'EXACT_MAINTENANCE_TARGET_WAKE_BASELINE_CHANGED';END IF;
  n:=pg_catalog.replace(n,$target_patch$ WHERE a.capability_key IN ('PREPARE_EXACT_SAME_ORIGINAL_RECOVERY','GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE','INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY') AND a.state='CLAIMED_ONCE'$target_patch$,$target_patch$ WHERE (a.capability_key IN ('PREPARE_EXACT_SAME_ORIGINAL_RECOVERY','GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE','INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY')
    OR (a.capability_key='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW' AND a.runtime_scope->>'maintenance_target_review_only'='true'))
   AND a.state='CLAIMED_ONCE'$target_patch$);
@@ -43,5 +43,5 @@ BEGIN
  FROM pg_catalog.pg_proc WHERE oid='reality_internal.notify_final_loop_governed_trigger_v1(uuid)'::regprocedure;
  SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(prosrc,'UTF8')),'hex') INTO STRICT ch
  FROM pg_catalog.pg_proc WHERE oid='public.reality_claim_canonical_governed_wake_v1(uuid,uuid,text,uuid,uuid,text,text,uuid,uuid)'::regprocedure;
- IF nh<>'d3ad75c5a54f9f98a655f824823e623b340732d5018410f0e286477858373f7c' OR ch<>'a97eccefa53596eb80f2e416897a5baf3836449f7fdfebc9877bd2937f7bc7d8' THEN RAISE EXCEPTION 'EXACT_MAINTENANCE_TARGET_WAKE_WIRING_INCOMPLETE';END IF;
+ IF nh<>'164194d561a678775430554cbd9b394185c92bf8d666aeec59832a836b9d3f76' OR ch<>'c158bbeee1f7ae4471ebc44dfb99f697477999f758bb6a5379d46bcf4fbca328' THEN RAISE EXCEPTION 'EXACT_MAINTENANCE_TARGET_WAKE_WIRING_INCOMPLETE';END IF;
 END $wiring$;
