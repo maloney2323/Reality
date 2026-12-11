@@ -82,6 +82,23 @@ CREATE FUNCTION reality_internal.observe_signed_chat_review_incident_scoped_v1(
   RETURN jsonb_build_object('status','SIGNED_CHAT_REVIEW_INCIDENTS_OBSERVED');
  END $fixture$;
 
+-- Load the actual existing lease callback. Observe the qualifier and
+-- notifier boundary without giving this disposable fixture deployment access.
+\ir :governed_wake_contract
+CREATE TABLE reality_internal.exact_review_successor_calls(kind text,shift_id uuid);
+GRANT SELECT ON reality_internal.exact_review_successor_calls TO service_role;
+CREATE FUNCTION reality_internal.reconcile_current_qualification_proofs_v1(p_shift_id uuid)
+ RETURNS void LANGUAGE sql AS $probe$
+ INSERT INTO reality_internal.exact_review_successor_calls VALUES('qualify',p_shift_id)
+$probe$;
+CREATE FUNCTION reality_internal.notify_final_loop_governed_trigger_v1(p_shift_id uuid)
+ RETURNS void LANGUAGE sql AS $probe$
+ INSERT INTO reality_internal.exact_review_successor_calls VALUES('notify',p_shift_id)
+$probe$;
+CREATE TRIGGER exact_review_lease_wake AFTER UPDATE OF released_at
+ ON reality_internal.governed_preview_shift_worker_leases_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+
 SET ROLE service_role;
 DO $expired$
 DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); rt uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();
@@ -208,11 +225,8 @@ BEGIN
  SET status='COMPLETED',finished_at=clock_timestamp() WHERE run_id=r;
  UPDATE reality_internal.governed_preview_shift_worker_leases_v1
  SET released_at=clock_timestamp() WHERE claim_id=l;
- out:=reality_internal.recompile_exact_returned_chat_rejection_v1(l);
- IF NOT coalesce(out @> jsonb_build_object(
-    'status','SIGNED_CHAT_RECOVERY_SAME_ORIGINAL_GRAPH_CONSTRAINED_SPEC','trigger_id',target,
-    'original_work_id',original,'shift_id',sh,'prior_rejection_receipt_sha256',digest,
-    'installation_authorized',false,'original_job_completed',false,'production_changed',false),false)
+ IF (SELECT count(*) FROM reality_internal.exact_review_successor_calls WHERE kind='qualify' AND shift_id=sh)<>1
+ OR (SELECT count(*) FROM reality_internal.exact_review_successor_calls WHERE kind='notify')<>1
  OR NOT EXISTS(SELECT 1 FROM reality_internal.genuine_capability_queue_v1 WHERE trigger_id=target
     AND phase='SIGNED_CHAT_RECOVERY_SPEC_FROZEN' AND claim_id IS NULL AND qualified_candidate IS NULL
     AND recovery_spec->>'rejected_target_path'='src/fixture.js'

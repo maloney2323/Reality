@@ -458,7 +458,9 @@ jobs:
           # Exercise the scoped routines in a disposable catalog fixture. The
           # release install must separately match the audited baseline hash.
           sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_goal_acceptance_scoped_v1/,$p' sql/reality-exact-signed-chat-goal-acceptance-v1.sql > "$RUNNER_TEMP/exact-chat-goal-body.sql"
-          PGDATABASE=reality_exact_signed_chat_goal psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-chat-goal-schema-v1.sql -f "$RUNNER_TEMP/exact-chat-goal-body.sql" -f sql/reality-exact-saved-chat-ci-wake-v1.sql -f test/reality-exact-signed-chat-goal-v1.sql
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()/,/^END \$function\$;/p' sql/reality-final-loop-verified-successor-authority-v1.sql > "$RUNNER_TEMP/exact-chat-recovery-wake.sql"
+          test -s "$RUNNER_TEMP/exact-chat-recovery-wake.sql"
+          PGDATABASE=reality_exact_signed_chat_goal psql -X -v ON_ERROR_STOP=1 -v governed_wake_contract="$RUNNER_TEMP/exact-chat-recovery-wake.sql" -f test/reality-exact-signed-chat-goal-schema-v1.sql -f "$RUNNER_TEMP/exact-chat-goal-body.sql" -f sql/reality-exact-saved-chat-ci-wake-v1.sql -f test/reality-exact-signed-chat-goal-v1.sql
           createdb reality_exact_terminal_technical_return
           PGDATABASE=reality_exact_terminal_technical_return psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-terminal-technical-ci-return-v1.sql
           createdb reality_exact_signed_original_lineage
