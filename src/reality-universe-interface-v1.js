@@ -162,6 +162,7 @@ async function readOwnerCustomerMission({ownerId,db,env=process.env,fetchImpl=fe
 }
 function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
  const absent=()=>freeze({status:'SOURCE_EXPERIENCE_UNAVAILABLE',verified_source_experiences:freeze([]),
+  current_source_knowledge_gap:null,
   execution_authorized:false,capability_improvement_measured:false});
  if(!UUID.test(ownerId||'')||!validRef(sourceRef)||
   ownerTime?.status!=='REALITY_OWNER_TIME_HORIZON_READ_ONLY'||ownerTime.owner_id!==ownerId||
@@ -170,8 +171,23 @@ function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
  const scoped=projectGuardedUniverseExperience({ownerId,sourceRef,
   feedback:ownerTime.final_loop_universe_feedback,guard:ownerTime.final_loop_shared_continuity_guard});
  if(scoped.status!=='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY')return absent();
+ // The owner-time readback already validated the current continuity head.
+ // Missing independent outcome is a bounded knowledge gap, not a failed
+ // test, a supersession assertion, or permission to repeat completed work.
+ const g=ownerTime.final_loop_shared_continuity_guard;
+ const exact=g.handoffs.filter(h=>h.source_ref===sourceRef);
+ const h=exact.length===1?exact[0]:null;
+ const gap=h?.continuity_identity_verified===true&&h.qualifier_digest_verified===true&&
+  h.independent_original_outcome_verified===false&&h.universe_return_verified===false&&
+  h.execution_authorized===false&&/^work:[a-f0-9]{32}$/.test(h.original_work_id||'')?freeze({
+   status:'CURRENT_SOURCE_INDEPENDENT_OUTCOME_UNRESOLVED',source_ref:sourceRef,
+   original_work_id:h.original_work_id,continuity_head_sha256:g.continuity_head_sha256,
+   continuity_observation_sha256:g.observation_sha256,
+   epistemic_standing:'OPEN_GAP',verified_failure:false,execution_authorized:false,
+   replay_authorized:false
+  }):null;
  return freeze({status:'SOURCE_SCOPED_UNIVERSE_EXPERIENCE_READ_ONLY',verified_source_experiences:scoped.verified_experiences,
-  execution_authorized:false,capability_improvement_measured:false});
+  current_source_knowledge_gap:gap,execution_authorized:false,capability_improvement_measured:false});
 }
 // Reuse the existing outcome/experience projection and executive intelligence.
  // Both the owner and signed worker receive one result from the same evidence.

@@ -62,7 +62,7 @@ const stub=({claimed=claim,model=modelOutput(),source=provider}={})=>{
   if(name==='reality_record_owner_employee_time_inquiry_v1')return {
    status:'EMPLOYEE_INQUIRY_DURABLY_RECORDED',
    owner_id:owner,claim_id:claimId,employee:'Avery',
-   source_ref:ref,evidence_sha256:proof,
+   source_ref:claimed.source_ref,evidence_sha256:proof,
    provider_proof_sha256:provider.provider_proof_sha256,
    question:body.p_question,investigation:body.p_investigation,
    next_proof:body.p_next_proof,recommendation:body.p_recommendation,
@@ -289,4 +289,41 @@ test('employee inquiry consumes bounded Universe experience rather than a second
  assert.equal(seen.source_scoped_verified_experience.status,'SOURCE_EXPERIENCE_UNAVAILABLE');
  assert.deepEqual(seen.source_scoped_verified_experience.verified_source_experiences,[]);
  assert.equal(seen.source_scoped_verified_experience.execution_authorized,false);
+});
+
+test('employee inquiry consumes bounded Universe gap without turning unknown into failure or replay',async()=>{
+ const scopedRef='https://github.com/maloney2323/Reality/issues/12';
+ const shift='00000000-0000-4000-8000-000000000042',root='00000000-0000-4000-8000-000000000043';
+ const identity={owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:proof,revision:4,
+  read_only:true,execution_authorized:false,original_job_completed:false};
+ const handoff={source_ref:scopedRef,original_work_id:'work:'+'1'.repeat(32),
+  continuity_identity_verified:true,qualifier_digest_verified:true,
+  independent_original_outcome_verified:false,universe_return_verified:false,execution_authorized:false};
+ const time={owner_id:owner,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_scope_verified:true,read_only:true,
+  approved_new_work_by_read:false,shift_started_by_read:false,
+  final_loop_universe_feedback:{...identity,status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',
+   shared_continuity_guard_crosschecked:true,observations:[]},
+  final_loop_shared_continuity_guard:{...identity,status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
+   observation_sha256:proof,transition_committed:false,handoffs:[handoff]}};
+ const capture=async value=>{
+  const f=stub({claimed:{...claim,source_ref:scopedRef},source:{...provider,source_ref:scopedRef},
+   model:modelOutput({source_ref:scopedRef})});let seen;const original=f.options.invokeModel;
+  f.options.readTime=async()=>value;
+  f.options.invokeModel=async p=>{seen=JSON.parse(p.input[1].content[0].text);return original(p);};
+  const result=await generate(f.options);
+  assert.equal(result.execution_authorized,false);
+  assert.equal(f.calls.filter(x=>x.name==='reality_record_owner_employee_time_inquiry_v1').length,1);
+  return seen.source_scoped_verified_experience;
+ };
+ const baseline=await capture({...time,final_loop_shared_continuity_guard:{...time.final_loop_shared_continuity_guard,
+  handoffs:[{...handoff,qualifier_digest_verified:false}]}});
+ const informed=await capture(time);
+ assert.equal(baseline.current_source_knowledge_gap,null);
+ assert.equal(informed.current_source_knowledge_gap?.status,'CURRENT_SOURCE_INDEPENDENT_OUTCOME_UNRESOLVED');
+ assert.equal(informed.current_source_knowledge_gap?.continuity_observation_sha256,proof);
+ assert.equal(informed.current_source_knowledge_gap?.verified_failure,false);
+ assert.equal(informed.current_source_knowledge_gap?.replay_authorized,false);
+ const wrong=await capture({...time,final_loop_shared_continuity_guard:{...time.final_loop_shared_continuity_guard,
+  handoffs:[{...handoff,source_ref:'https://github.com/example/repo/issues/999'}]}});
+ assert.equal(wrong.current_source_knowledge_gap,null);
 });

@@ -421,6 +421,7 @@ export async function readOwnerTimeHorizonEvidence({
        handoffs:Object.freeze(raw.obligations.map(g=>Object.freeze({
         source_ref:g.source_ref,original_work_id:g.original_work_id,
         continuity_identity_verified:true,
+        qualifier_digest_verified:g.qualifier_digest_verified===true,
         independent_original_outcome_verified:
          g.independent_original_outcome_verified===true,
         universe_return_verified:g.universe_return_verified===true,
