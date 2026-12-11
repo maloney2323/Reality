@@ -246,6 +246,48 @@ BEGIN
   END IF;
   RETURN diagnostic_event;
 END $fixture_notify$;
+
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
+ ADD COLUMN qualified_job_id uuid, ADD COLUMN claimed_at timestamptz, ADD COLUMN provider_checked_at timestamptz,
+ ADD CONSTRAINT shift_continuity_independent_reviews_v1_status_check CHECK
+ (status IN ('REVIEW_CLAIMED','SOURCE_CHANGED_NEEDS_FROZEN_TEST','SOURCE_MATCHED_NEEDS_FROZEN_TEST','PROVIDER_PROOF_UNAVAILABLE'));
+CREATE FUNCTION public.reality_record_shift_continuity_independent_review_v1(
+ p_incident_id uuid,p_claim_id uuid,p_worker_run_id uuid,p_source_ref text,p_provider_sha256 text,
+ p_checked_at timestamptz,p_event_id uuid,p_source_head_sha text)
+RETURNS jsonb LANGUAGE plpgsql AS $fixture_record$
+DECLARE r reality_internal.shift_continuity_independent_reviews_v1%ROWTYPE;
+ e record; evidence jsonb; verdict jsonb; v_status text; v_receipt text;
+BEGIN
+ IF current_user<>'service_role' OR p_provider_sha256 IS NULL OR p_provider_sha256!~'^sha256:[a-f0-9]{64}$'
+ OR p_source_head_sha IS NULL OR p_source_head_sha!~'^[a-f0-9]{40}$'
+ OR p_checked_at IS NULL OR p_checked_at<pg_catalog.clock_timestamp()-interval '3 minutes'
+ OR p_checked_at>pg_catalog.clock_timestamp()+interval '1 minute'
+ THEN RAISE EXCEPTION 'CONTINUITY_PROVIDER_PROOF_REQUIRED';END IF;
+ SELECT * INTO r FROM reality_internal.shift_continuity_independent_reviews_v1
+ WHERE incident_id=p_incident_id AND claim_id=p_claim_id AND worker_run_id=p_worker_run_id
+  AND source_ref=p_source_ref AND review_event_id=p_event_id AND qualified_job_id IS NULL
+  AND status='REVIEW_CLAIMED' AND claimed_at>pg_catalog.clock_timestamp()-interval '3 minutes' FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'CONTINUITY_INDEPENDENT_REVIEW_LEASE_INVALID';END IF;
+ SELECT ev.* INTO e FROM reality_internal.final_loop_resume_events_v1 ev
+ JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=p_worker_run_id
+  AND run.status='STARTED' AND run.finished_at IS NULL
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.worker_run_id=run.run_id
+  AND w.owner_id=ev.owner_id AND w.shift_id=ev.shift_id AND w.release_claim_id=ev.release_continuation_claim_id
+  AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp() AND run.started_at>=l.claimed_at
+ WHERE ev.event_id=p_event_id AND ev.owner_id=r.owner_id AND ev.shift_id=r.shift_id
+  AND ev.original_work_id=r.original_work_id AND ev.source_ref=r.source_ref
+  AND ev.continuity_head_sha256=r.continuity_head_sha256 AND ev.state='SHADOW_PENDING'
+  AND ev.signal_kind='VERIFIED_INVESTIGATION_REVIEW' AND ev.governed_wake_worker_run_id=p_worker_run_id
+ FOR UPDATE OF ev,l,run;
+ IF NOT FOUND THEN RAISE EXCEPTION 'CONTINUITY_INDEPENDENT_REVIEW_EVENT_UNVERIFIED';END IF;
+ evidence:=reality_internal.read_final_loop_verified_investigation_v1(e.owner_id,e.shift_id,e.original_work_id,e.source_ref,e.continuity_head_sha256,e.continuity_revision);
+ RETURN NULL;
+END $fixture_record$;
+GRANT USAGE ON SCHEMA reality_internal TO service_role;
+GRANT SELECT, UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 \ir ../supabase/migrations/20261210172500_pinned_builder_triage_review_evidence_v1.sql
 DO $case$
 DECLARE own uuid:=gen_random_uuid(); shift uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid(); worker uuid:=gen_random_uuid();
@@ -396,16 +438,27 @@ BEGIN
  THEN RAISE EXCEPTION 'EXACT_ACTIVE_REVIEW_READBACK_FAILED %',res;END IF;
  IF reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,work,src) IS NOT NULL
  THEN RAISE EXCEPTION 'ACTIVE_REVIEW_FALSELY_REPORTED_COMPLETE'; END IF;
- verdict:=res||jsonb_build_object('schema','reality-pinned-builder-triage-review-receipt-v1','claim_id',review_id,
-  'review_worker_run_id',reviewer,'review_event_id',review_event,'provider_proof_sha256',h,
-  'historical_source_verified',true,'current_execution_target_qualified',false);
- UPDATE reality_internal.shift_continuity_independent_reviews_v1 SET status='PINNED_HISTORICAL_SOURCE_REOBSERVED',
-  owner_id=own,shift_id=shift,original_work_id=work,source_ref=src,claim_id=review_id,completed_at=now(),
-  source_head_sha=repeat('1',40),frozen_source_head_sha=repeat('1',40),current_provider_sha256=h,
-  independent_verdict=verdict,receipt_sha256='sha256:'||encode(sha256(convert_to(verdict::text,'UTF8')),'hex') WHERE incident_id=incident;
- UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',previous_receipt_sha256=digest,
+ UPDATE reality_internal.shift_continuity_independent_reviews_v1 SET
+  owner_id=own,shift_id=shift,original_work_id=work,source_ref=src,claim_id=review_id,claimed_at=clock_timestamp(),
+  frozen_source_head_sha=res->>'pinned_release_sha' WHERE incident_id=incident;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET previous_receipt_sha256=digest,
   event_causality_sha256='sha256:'||encode(sha256(convert_to(shift::text||'|'||work||'|'||h||'|22|'||digest||'|'||digest,'UTF8')),'hex')
   WHERE event_id=review_event;
+ PERFORM set_config('role','service_role',true);
+ BEGIN
+  PERFORM public.reality_record_shift_continuity_independent_review_v1(incident,review_id,reviewer,src,h,
+    clock_timestamp(),review_event,res->>'pinned_release_sha');
+  RAISE EXCEPTION 'PINNED_REVIEW_ACCEPTED_WRONG_PROOF';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM<>'PINNED_TRIAGE_REVIEW_OUTCOME_UNVERIFIED' THEN RAISE;END IF;
+ END;
+ verdict:=public.reality_record_shift_continuity_independent_review_v1(incident,review_id,reviewer,src,
+  'sha256:'||encode(sha256(convert_to(concat_ws('|','PINNED_BUILDER_TRIAGE_SOURCE_V1',review_event::text,reviewer::text,
+   digest,res->>'pinned_release_sha',res->>'source_tree_sha',res->>'worker_source_blob_sha',res->>'source_bytes'),'UTF8')),'hex'),
+  clock_timestamp(),review_event,res->>'pinned_release_sha');
+ PERFORM set_config('role','none',true);
+ IF NOT coalesce(verdict @> '{"status":"PINNED_HISTORICAL_SOURCE_REOBSERVED","historical_source_verified":true,"execution_authorized":false,"independent_review_receipt_recorded":true}'::jsonb,false)
+ THEN RAISE EXCEPTION 'PINNED_REVIEW_DID_NOT_RECORD_VERIFIED_VERDICT'; END IF;
  UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||
   jsonb_build_object('diagnostic_incident_id',incident,'diagnostic_evidence_sha256',digest) WHERE claim_id=review_release;
  IF reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,work,src) IS NOT NULL
@@ -424,7 +477,7 @@ BEGIN
   '{"current_execution_target_qualified":true}'::jsonb WHERE incident_id=incident;
  IF reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,work,src) IS NOT NULL
  THEN RAISE EXCEPTION 'CHANGED_REVIEW_VERDICT_ACCEPTED'; END IF;
- UPDATE reality_internal.shift_continuity_independent_reviews_v1 SET status='REVIEW_CLAIMED',independent_verdict=verdict WHERE incident_id=incident;
+ UPDATE reality_internal.shift_continuity_independent_reviews_v1 SET status='REVIEW_CLAIMED',independent_verdict=verdict-'status'-'independent_review_receipt_sha256'-'independent_review_receipt_recorded' WHERE incident_id=incident;
  UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_PENDING',previous_receipt_sha256=prior WHERE event_id=review_event;
  UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='STARTED',finished_at=NULL WHERE run_id=reviewer;
  UPDATE reality_internal.owner_internal_maintenance_jobs_v1 SET build_recovery_decisions=jsonb_set(
