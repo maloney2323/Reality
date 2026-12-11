@@ -10,7 +10,7 @@ CREATE TABLE reality_internal.riley_same_original_recovery_attempts_v2(
  attempt_id uuid,attempt_number integer,phase text,original_work_id text,shift_id uuid,owner_id uuid,
  source_ref text,source_proof_sha256 text,source_path text,source_commit_sha text,source_blob_sha text,model_response_id text,
  proposed_source_sha256 text,replacement_find text,replacement_with text,candidate_staged_branch text,candidate_staged_commit_sha text,
- ci_commit_sha text,ci_run_id bigint,ci_run_url text,ci_conclusion text,ci_verified_at timestamptz);
+ ci_commit_sha text,ci_run_id bigint,ci_run_url text,ci_conclusion text,ci_verified_at timestamptz,failed_run_id bigint);
 CREATE TABLE reality_internal.riley_unattended_repair_originals_v1(
  original_work_id text,shift_id uuid,owner_id uuid,issue_url text,shift_source_proof_sha256 text,
  phase text,production_changed boolean,exact_approval_receipt_ref text,original_settlement_receipt_ref text);
@@ -30,7 +30,7 @@ BEGIN
  INSERT INTO reality_internal.riley_same_original_recovery_attempts_v2
  SELECT a,n,'MODEL_PATCH_RECORDED','work:'||repeat(c,32),shift,owner,
   'https://github.com/example/repo/issues/'||n,h,'src/reality-riley-service-original-runtime-v1.js',source_commit,
-  repeat('4',40),'resp_test_'||n,proposal,'before','after',NULL,NULL,NULL,NULL,NULL,NULL,NULL
+  repeat('4',40),'resp_test_'||n,proposal,'before','after',NULL,NULL,NULL,NULL,NULL,NULL,NULL,10000+n
  FROM (VALUES(first_try,2,'a'),(target_try,3,'b')) x(a,n,c);
  INSERT INTO reality_internal.riley_unattended_repair_originals_v1
  SELECT original_work_id,shift_id,owner_id,source_ref,h,'SOURCE_ADMITTED',false,NULL,NULL
@@ -51,6 +51,12 @@ BEGIN
   OR public.reality_read_exact_same_original_recovery_ci_candidate_v2(expected||jsonb_build_object('source_commit_sha',repeat('5',40)))->>'status'
   IS DISTINCT FROM 'NO_UNTESTED_SAME_ORIGINAL_RECOVERY_CANDIDATE'
  THEN RAISE EXCEPTION 'WRONG_ATTEMPT_OR_COMMIT_QUALIFIED';END IF;
+ -- The legacy transport must not treat a private attempt as a GitHub candidate.
+ UPDATE reality_internal.riley_same_original_recovery_attempts_v2 SET failed_run_id=NULL WHERE attempt_id=target_try;
+ IF public.reality_read_exact_same_original_recovery_ci_candidate_v2(expected)->>'status'
+  IS DISTINCT FROM 'NO_UNTESTED_SAME_ORIGINAL_RECOVERY_CANDIDATE'
+ THEN RAISE EXCEPTION 'NON_GITHUB_ATTEMPT_PASSED_GITHUB_CI_INTAKE';END IF;
+ UPDATE reality_internal.riley_same_original_recovery_attempts_v2 SET failed_run_id=10003 WHERE attempt_id=target_try;
  -- Compare the same exact lookup after the CI recorder has already
  -- committed a result but the response has been lost.
  UPDATE reality_internal.riley_same_original_recovery_attempts_v2
