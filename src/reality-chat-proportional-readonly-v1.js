@@ -286,7 +286,7 @@ export function renderEmployeeOperatingPlan({plan,ownerId,ownerContext}={}){
 export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,originSignal=null,
  verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,provisionalGoalEvidence=null,
- verifiedUniverseObservations=[],operationalTimeHorizon=null,employeeOperatingPlan=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
+ verifiedUniverseObservations=[],operationalTimeHorizon=null,maintenanceProgress=null,employeeOperatingPlan=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
  runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false,integratedClaimReview=false,onActivity=()=>{}
 }={}){
  if(typeof message!=='string'||!message.trim()||
@@ -310,6 +310,15 @@ export async function generateProportionalReadOnlyReply({
   }));
  const strictOperational=requiresSourceRenderedOperationalReply(message);
  const expandedReadOnlyCheck=comprehensiveRead===true&&!strictOperational;
+ const maintenance=(strictOperational||comprehensiveRead===true)&&
+  maintenanceProgress?.status==='OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED'&&
+  maintenanceProgress.owner_id===ownerId&&maintenanceProgress.owner_scope_verified===true&&
+  UUID.test(maintenanceProgress.shift_id||'')&&maintenanceProgress.read_only===true&&
+  maintenanceProgress.shift_started===false&&maintenanceProgress.installation_authorized===false&&
+  maintenanceProgress.production_changed===false&&Array.isArray(maintenanceProgress.steps)&&
+  maintenanceProgress.steps.length>=3&&maintenanceProgress.steps.length<=5&&
+  maintenanceProgress.steps.every(x=>typeof x?.label==='string'&&x.label.length<=60&&
+   typeof x.detail==='string'&&x.detail.length<=340)?maintenanceProgress:null;
  // An intake row is not an instruction to dispatch work. Ordinary cognition
  // never becomes a pending-work acknowledgement.
  if(!strictOperational&&!requireClaimAssessment)currentWorkHandoff=null;
@@ -362,6 +371,7 @@ export async function generateProportionalReadOnlyReply({
    cognitive_instruction:(isArchitectureDesignDiscussion(message,prior)?'Explain or acknowledge the design using Reality-owned architectural knowledge. Distinguish design from live readiness. Do not introduce claims about actual work, approval, installation, or settlement. The current user correction supersedes prior model descriptions. ':'')+(isRoutineSocialTurn(message)?'Respond to the social greeting naturally. Do not introduce an operational status claim, report, authorization or past job receipt unless the user asks for one. ':'')+'Answer the current question naturally and fully. Synthesize available Universe evidence across Past, Present and Future. Distinguish source observations and verified outcomes from analysis, hypotheses, recommendations and possible futures. Explain gaps in evidence without abandoning the analytical question. Never substitute an inbox acknowledgement for reasoning or claim completed work without independent evidence.',
     operational_assertion_reference_facts:snapshot.facts,
    operational_time_horizon:operationalTimeHorizon,
+   verified_maintenance_panel_readback:maintenance,
    governance_proportionality:{
     mode:'READ_ONLY_CONVERSATION',
     answer_and_planning_allowed_without_new_job_or_shift:true,
@@ -564,6 +574,17 @@ export async function generateProportionalReadOnlyReply({
     released+=' The separate output-audit receipt is unavailable.';
    }
   }
+ }
+ // The model can analyze the panel evidence, but cannot suppress or invent
+ // the owner-scoped status. Add the same bounded readback to the saved reply.
+ if(maintenance){
+  const lines=maintenance.steps.map(x=>x.label+': '+x.detail);
+  const timestamp=Date.parse(maintenance.observed_at||'');
+  const checkedAt=Number.isFinite(timestamp)?' Last recorded: '+new Date(timestamp).toISOString()+'.':'';
+  // An audit of the model's text does not attest the appended source text.
+  if(claimAssessment)claimAssessment=Object.freeze({...claimAssessment,
+   readback_verified:false,durable_continuity_receipt_verified:false,released_answer_hash:null});
+  released+='\n\nMaintenance shift '+maintenance.shift_id+checkedAt+'\n'+lines.join('\n');
  }
  const signalDiscrepancy=Universe.assessOutgoingSignalConstraints({origin:signal,sourceRef,requestId,
   answer:released,priorTurns:prior,continuityRootId:worldlineId,sourceExposures:observedSources,

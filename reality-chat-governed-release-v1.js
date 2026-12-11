@@ -70,10 +70,13 @@
  });
  window.addEventListener('reality:chat-maintenance-release-requested',event=>{
   const id=event.detail?.shift_id;
-  if(!signed()||!UUID.test(id||'')||busy||uncertain)return;
+  if(!signed()||!UUID.test(id||''))return;
+  const report=typeof event.detail?.report==='function'?event.detail.report:()=>{};
+  if(busy){report('already-running');return;}
+  if(uncertain){report('previous-uncertain');return;}
   if(blockedMaintenanceShift===id)blockedMaintenanceShift=null;
   presentDecision();card.scrollIntoView({block:'nearest'});
-  void prepareRelease({expectedShift:id});
+  void prepareRelease({expectedShift:id}).finally(()=>report('finished'));
  });
  // Keep the visible Chat decision through saved-history rerenders.
  // Transcript rerenders do not trigger reads or reopen dismissed decisions.

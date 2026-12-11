@@ -476,6 +476,13 @@ export default async function handler(req,res){
   const evidenceBudgetMs=comprehensiveRead?12000:5000;
   const contextStarted=Date.now();
   const contextReaders=[
+   ...(comprehensiveRead||requiresSourceRenderedOperationalReply(text)?[{
+    id:'maintenance_progress',timeoutMs:6800,
+    read:()=>readMaintenanceChatProgress({session,db:isolated,call:shiftRpc}),
+    validate:v=>v===null||v?.status==='OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED'&&
+     v.owner_id===session.user_id&&v.read_only===true&&v.shift_started===false&&
+     v.installation_authorized===false&&v.production_changed===false,fallback:null
+   }]:[]),
    {id:'registered_capabilities',read:()=>readOwnerRegisteredCapabilities({session,db:isolated}),
     validate:v=>v?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&v.execution_authorized===false,fallback:null},
    {id:'durable_universe',timeoutMs:evidenceBudgetMs,read:async()=>{
@@ -700,7 +707,7 @@ export default async function handler(req,res){
      return {status:observed.status,more_matches:observed.more_matches,
       entries:universe.projectAuthenticatedChatMemory({messages:observed.messages,requestId})};
     },
-    operationalTimeHorizon:operationalHorizon,
+    operationalTimeHorizon:operationalHorizon,maintenanceProgress:optionalContext.values.maintenance_progress??null,
     employeeOperatingPlan:requestsOperatingPlan?optionalContext.values.employee_operating_plan:null,
     currentWorkHandoff:currentHandoff,
     comprehensiveRead,requireClaimAssessment:workInstruction,integratedClaimReview:true,onActivity:activity,

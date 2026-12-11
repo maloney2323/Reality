@@ -870,3 +870,26 @@ test('an operational self-report with no owner context does not infer an empty q
   assert.equal(result.model,null);
  }
 });
+
+test('the same verified maintenance card reaches model context and the final reply without authority',async()=>{
+ const panel={status:'OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED',owner_id:owner,
+  owner_scope_verified:true,shift_id:conv,observed_at:'2026-12-08T15:37:00Z',
+  read_only:true,shift_started:false,installation_authorized:false,production_changed:false,
+  steps:[{label:'Shift authorized',detail:'Existing maintenance shift.'},
+   {label:'Where I stopped',detail:'Signed maintenance handoff awaits receipt reconciliation.'},
+   {label:'Next step',detail:'Check original evidence before advancing the same shift.'}]};
+ let seen;
+ const options={...args,message:'What is my next operational action?',comprehensiveRead:true,
+  runtime:async input=>{seen=input.systemContext.verified_maintenance_panel_readback;
+   return {mode:'FAST',answer:'I can assess the current records.',authority_granted:false,execution_authorized:false};}};
+ const result=await generateProportionalReadOnlyReply({...options,maintenanceProgress:panel});
+ assert.deepEqual(seen,panel);
+ assert.match(result.answer,/Signed maintenance handoff awaits receipt reconciliation/);
+ assert.match(result.answer,/Check original evidence before advancing the same shift/);
+ assert.match(result.answer,/Last recorded: 2026-12-08T15:37:00.000Z/);
+ assert.equal(result.execution_authorized,false);
+ const other=await generateProportionalReadOnlyReply({...options,
+  maintenanceProgress:{...panel,owner_id:request}});
+ assert.equal(seen,null);
+ assert.doesNotMatch(other.answer,/Signed maintenance handoff awaits receipt reconciliation/);
+});
