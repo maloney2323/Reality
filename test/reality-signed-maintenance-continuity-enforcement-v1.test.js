@@ -223,12 +223,22 @@ test('missing postinstall independent receipt fails closed instead of pretending
 });
 test('signed worker reconciles independent repair receipt into Universe after verifier but before classifier',()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const verification=worker.indexOf('EXACT_SIGNED_MAINTENANCE_INDEPENDENT_POSTINSTALL_VERIFICATION');
- const universe=worker.indexOf('SIGNED_MAINTENANCE_POSTINSTALL_UNIVERSE_RECONCILIATION');
- const classification=worker.indexOf('GOVERNED_CONTINUITY_VERIFIED_EVIDENCE_CLASSIFICATION');
- assert.ok(verification>=0&&universe>verification&&classification>universe);
- assert.match(worker,/signedMaintenanceIndependentPostinstall\.repair_verified===true/);
- assert.match(worker,/signed_maintenance_universe_postinstall_return:signedMaintenanceUniverseReconciliation/);
+ const lane=worker.slice(worker.indexOf('workerStage=repairCandidateLane?'),
+  worker.indexOf("throw Error('EXACT_RECOVERY_CLOSEOUT_UNVERIFIED')"));
+ const verification=lane.indexOf('await Universe.runClaimedOriginalDeliveryWake(exact)');
+ const universe=lane.indexOf('await Universe.verifySignedOriginalWorkerContinuityReturn');
+ const release=lane.indexOf('await releaseCompletedWake(db)');
+ assert.ok(verification>=0&&universe>verification&&release>universe);
+ assert.match(lane,/draft\.original_job_completed===true&&!terminalReturn/);
+ assert.match(worker,/final_loop_continuity_return:terminalReturn/);
+ const trigger=readFileSync(new URL('../sql/reality-final-loop-verified-successor-authority-v1.sql',import.meta.url),'utf8');
+ const closeout=trigger.slice(trigger.indexOf("ELSIF TG_TABLE_NAME='governed_preview_shift_worker_leases_v1'"));
+ const anchor=closeout.indexOf('VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION');
+ const classify=closeout.indexOf('reconcile_current_qualification_proofs_v1(demand.shift_id)');
+ assert.ok(anchor>=0&&classify>anchor);
+ assert.match(closeout,/verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash/);
+ const gate=readFileSync(new URL('../.github/workflows/reality-signed-maintenance-target-continuation-v1.yml',import.meta.url),'utf8');
+ assert.match(gate,/-f test\/reality-exact-original-delivery-v1\.sql/);
 });
 
 
