@@ -5,7 +5,7 @@ import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExis
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {collectOptionalChatEvidence} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readMaintenanceChatProgress} from '../../src/reality-maintenance-chat-progress-v1.js';
-import {shiftDatabase,shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
+import {shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
  needsRealityCapabilityInspection,reconcileOwnerOriginalStatesForChat}
  from '../../src/reality-chat-self-visibility-v1.js';
@@ -87,14 +87,16 @@ export default async function handler(req,res){
   // Owner-only, source-rendered status inside Chat. This GET never sends
   // a saved turn, grants authority, starts a shift, or calls a model.
   if(req.method==='GET'&&String(req.query?.maintenance_update||'')==='1'){
-   const progress=await readMaintenanceChatProgress({session,db:shiftDatabase(),call:shiftRpc});
+   const db=resolvePrivateConversationDatabase(session);
+   if(!db)fail('CHAT_OWNER_OPERATIONAL_READBACK_UNAVAILABLE',503);
+   const progress=await readMaintenanceChatProgress({session,db,call:shiftRpc});
    return res.status(200).json({ok:true,conversation_id:conversationId,
     maintenance_shift_progress:progress,execution_authorized_by_chat:false,
     installation_authorized:false,production_changed:false});
   }
   // Automatic owner-only operational incident read, no model or write.
   if(req.method==='GET'&&String(req.query?.incident_readback||'')==='1'){
-   const result=await readOwnerOperationalIncidentChatBriefing({session});
+   const result=await readOwnerOperationalIncidentChatBriefing({session,db:resolvePrivateConversationDatabase(session)});
    return res.status(200).json({
     ok:true,conversation_id:conversationId,
     operational_incidents_readback:result,
@@ -132,7 +134,7 @@ export default async function handler(req,res){
     status:'NO_AUTHENTICATED_SAVED_USER_TURN',
     work_handoff:null,execution_authorized_by_chat:false,
     installation_authorized:false,production_changed:false});
-   const read=await readOwnerChatWorkHandoff({session,conversationId});
+   const read=await readOwnerChatWorkHandoff({session,conversationId,dbFactory:()=>resolvePrivateConversationDatabase(session)});
    if(!read)return res.status(200).json({
     ok:true,conversation_id:conversationId,request_id:targetRequestId,
     status:'WORK_HANDOFF_READBACK_UNAVAILABLE',

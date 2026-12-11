@@ -1,3 +1,4 @@
+import {resolvePrivateConversationDatabase} from '../../src/reality-private-chat-store-v0.1.js';
 import {internalMaintenanceStartScope} from '../../src/reality-start-job-internal-scope-v1.js';
 // Owner-authenticated exact-job shift creation and independent completion.
 // Legacy hour planning is not a deadline for completion-bound warrants.
@@ -215,8 +216,9 @@ export default async function handler(req,res){
   const session=await authenticatedChatSession(req,res);
   if(!session||!UUID.test(session.user_id))
    return res.status(401).json({ok:false,error:'SHIFT_SIGN_IN_REQUIRED'});
-  const db=shiftDatabase(process.env);
-  if(db.url!==session.config?.url)
+  const db=req.method==='GET'&&!fullReview&&!backlogReview?
+   resolvePrivateConversationDatabase(session):shiftDatabase(process.env);
+  if(!db||db.url!==session.config?.url)
    return res.status(403).json({ok:false,error:'SHIFT_OWNER_PROJECT_MISMATCH'});
   if(req.method==='GET'){
    const hours=req.query?.hours===undefined?null:Number(req.query.hours);

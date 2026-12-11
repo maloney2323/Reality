@@ -4,6 +4,8 @@ import crypto from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import sessionApi from '../api/reality/personal-session.js';
 import chatApi from '../api/reality/personal-chat.js';
+import horizonApi from '../api/reality/personal-time-horizon.js';
+import qualifiedApi from '../api/reality/personal-qualified-capabilities.js';
 const envKeys=['VERCEL_ENV','REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF',
  'REALITY_PERSONAL_CHAT_SUPABASE_URL','REALITY_PERSONAL_CHAT_PUBLISHABLE_KEY',
  'REALITY_CHAT_RECEIPT_HMAC_KEY','REALITY_UNIVERSE_PERSISTENCE_ENABLED',
@@ -39,6 +41,11 @@ function provider(){
     return new Response(JSON.stringify({id:user,email:'test@example.com'}),{status:200});
    }
    if(u.pathname==='/auth/v1/logout')return new Response('{}',{status:200});
+   if(serveOriginals&&u.pathname==='/rest/v1/rpc/reality_read_owner_qualified_capabilities_v1'){
+    assert.equal(JSON.parse(opts.body).p_owner_id,user);
+    assert.equal(opts.headers?.authorization,'Bearer test-only-preview-service-key');
+    return Response.json([]);
+   }
    if(serveOriginals&&u.pathname==='/rest/v1/rpc/reality_read_owner_riley_repair_original_v1'){
     assert.equal(JSON.parse(opts.body).p_owner_id,user);
     assert.equal(opts.headers?.authorization,'Bearer test-only-preview-service-key');
@@ -336,5 +343,27 @@ test('authenticated Chat history reads exact owner original records without enab
   assert.equal(original.jobs[0].independently_settled,false);
   assert.equal(original.creates_authorization,false);
   assert.equal(original.dispatches_worker,false);
+ });
+});
+
+test('owner time and qualification displays share the authenticated Chat database without enabling workers',async()=>{
+ await runFixture(async({call,provider:p})=>{
+  process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED='false';
+  p.serveOriginals();
+  const signed=await call(sessionApi,'POST',{email:'test@example.com',password:'correct'});
+  const cookie=signed.headers['Set-Cookie'].split(';')[0];
+  assert.equal((await call(horizonApi,'GET',null,null,{})).status,401);
+  const time=await call(horizonApi,'GET',null,cookie,{});
+  assert.equal(time.status,200);
+  assert.equal(time.payload.approved_new_work_by_read,false);
+  assert.equal(time.payload.shift_started_by_read,false);
+  const caps=await call(qualifiedApi,'GET',null,cookie,{});
+  assert.equal(caps.status,200);
+  assert.equal(caps.payload.installation_authorized,false);
+  assert.equal(caps.payload.changes_performed,false);
+  assert.equal((await call(qualifiedApi,'POST',{},cookie,{})).status,405);
+  process.env.REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF='aaaaaaaaaaaaaaaaaaaa';
+  assert.notEqual((await call(horizonApi,'GET',null,cookie,{})).status,200);
+  assert.notEqual((await call(qualifiedApi,'GET',null,cookie,{})).status,200);
  });
 });
