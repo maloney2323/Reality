@@ -731,6 +731,16 @@ BEGIN
         FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=retest_request)
        IS DISTINCT FROM decision->'private_artifact_evidence'
    THEN RAISE EXCEPTION 'PRIVATE_CORRECTIVE_ARTIFACT_EVIDENCE_NOT_EXACT_OR_NOT_RETAINED %',decision;END IF;
+   SET LOCAL ROLE service_role;
+   IF public.reality_read_owner_corrective_publication_request_v1(o) IS DISTINCT FROM decision->'candidate_publication_request'
+    OR public.reality_read_owner_corrective_publication_request_v1(gen_random_uuid()) IS NOT NULL
+   THEN RAISE EXCEPTION 'CHAT_PUBLICATION_REQUEST_UNVERIFIED_OR_CROSS_OWNER';END IF;
+   PERFORM set_config('fixture.verdict_can_stage','false',true);
+   IF public.reality_read_owner_corrective_publication_request_v1(o) IS NOT NULL
+   THEN RAISE EXCEPTION 'CHAT_PUBLICATION_REQUEST_VISIBLE_WITHOUT_CURRENT_SCOPE';END IF;
+   PERFORM set_config('fixture.verdict_can_stage','true',true);
+   RESET ROLE;
+   RAISE NOTICE 'EXACT_CHAT_PUBLICATION_READBACK_OWNER_BOUND_AND_FAILS_CLOSED_WITHOUT_CURRENT_SCOPE';
    UPDATE reality_internal.governed_worker_release_approvals_v1
     SET runtime_scope=runtime_scope||jsonb_build_object('target_source_blob_sha',repeat('0',40))
     WHERE request_id=retest_request;

@@ -126,6 +126,33 @@
  hint.append(verifiedLabel,hintLabel,decisionHeadline,installDetails,
   dialogueActions,chatStatus,detailDisclosure);
  thread.append(hint);
+ const publicationNotice=make('article','bubble reality-chat-maintenance-dialogue');
+ publicationNotice.id='realityChatCorrectivePublicationRequest';
+ publicationNotice.hidden=true;
+ publicationNotice.setAttribute('role','status');
+ thread.append(publicationNotice);
+ let publicationEpoch=0;
+ async function refreshPublicationRequest(){
+  const epoch=++publicationEpoch;
+  publicationNotice.hidden=true;
+  publicationNotice.replaceChildren();
+  try{
+   const response=await fetch('/api/reality/signed-maintenance-exact-install-approval?proof=corrective-publication',
+    {method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(16000)});
+   const r=await response.json().catch(()=>null);
+   if(epoch!==publicationEpoch||!signedIn()||!response.ok||r?.ok!==true||
+    r.status!=='EXACT_CORRECTIVE_PUBLICATION_REQUEST_READBACK'||r.destination_visibility!=='PUBLIC'||
+    r.publication_authorized!==false||r.installation_authorized!==false)return;
+   publicationNotice.replaceChildren(
+    make('strong','label','Verified correction publication request'),
+    make('p','reality-chat-maintenance-dialogue-proof',
+     r.source_path+' · '+r.corrected_source_sha256+' · Public destination: '+r.destination_repository),
+    make('p','reality-chat-maintenance-dialogue-proof',
+     'Not authorized or published. No approval action is available on this notice.'));
+   publicationNotice.hidden=false;
+   if(!thread.contains(publicationNotice))thread.append(publicationNotice);
+  }catch{/* An unavailable read cannot imply a request or permission. */}
+ }
  // The saved Chat history uses replaceChildren(). Re-attach this owner-ledger
  // projection once after each transcript reload. No new AI message or shift.
  const threadObserver=new MutationObserver(()=>{
@@ -133,6 +160,7 @@
     approvedScope?.exactInstallCard||approvedScope?.exactInstallDecision)&&
      !thread.contains(hint))
    thread.append(hint);
+  if(signedIn()&&!publicationNotice.hidden&&!thread.contains(publicationNotice))thread.append(publicationNotice);
  });
  threadObserver.observe(thread,{childList:true});
  let loading=false,authorizing=false,uncertain=false,installAuthorizing=false,installUncertain=false;
@@ -676,6 +704,7 @@
  async function refresh(){
   if(!signedIn()||loading||authorizing||installAuthorizing)return;
   loading=true;reload.disabled=true;
+  void refreshPublicationRequest();
   try{
    const scope=await read();
    // A previous uncertain POST is never silently retried. This button is
@@ -1048,6 +1077,7 @@
   if(signedIn()&&!initialized){initialized=true;void refresh()}
   if(!signedIn()){
    initialized=false;approvedScope=null;watching=false;
+   ++publicationEpoch;publicationNotice.hidden=true;publicationNotice.replaceChildren();
    root.hidden=true;hint.hidden=true;timeline.hidden=true;
    authorize.disabled=true;inlineContinue.disabled=true;watch.disabled=true;
    installApprove.hidden=true;installApprove.disabled=true;

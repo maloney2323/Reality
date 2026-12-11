@@ -88,6 +88,26 @@ export function verifiedExactOwnerInstallReadback(card,ownerId){
    retry_owner_approval:false};
  return null;
 }
+// GET-only request summary. The legacy installation POST never accepts this
+// schema or fingerprint and cannot be used to authorize publication.
+export function verifiedCorrectivePublicationReadback(card,ownerId){
+ if(!card||card.owner_id!==ownerId||!UUID.test(ownerId||'')||
+  card.schema!=='reality-exact-corrective-publication-request-v1'||
+  card.state!=='PUBLICATION_AUTHORITY_REQUIRED'||
+  card.requested_action!=='PUBLISH_IMMUTABLE_SOURCE_ONLY_CANDIDATE'||
+  !UUID.test(card.shift_id||'')||!UUID.test(card.maintenance_id||'')||
+  !/^src\/[a-z0-9_./-]+[.]js$/.test(card.source_path||'')||card.source_path.includes('..')||
+  !SHA.test(card.base_source_sha||'')||!HASH.test(card.corrected_source_sha256||'')||
+  !HASH.test(card.request_sha256||'')||!HASH.test(card.execution_identity_sha256||'')||
+  card.destination_repository!=='maloney2323/Reality'||card.destination_visibility!=='PUBLIC'||
+  card.destination_ref!=='refs/heads/reality/corrective-candidates/'+card.execution_identity_sha256.slice(7)||
+  [card.publication_authorized,card.installation_authorized,card.merge_permitted,
+   card.deployment_permitted,card.production_changed].some(x=>x!==false))return null;
+ return {status:'EXACT_CORRECTIVE_PUBLICATION_REQUEST_READBACK',
+  source_path:card.source_path,base_source_sha:card.base_source_sha,corrected_source_sha256:card.corrected_source_sha256,
+  destination_repository:card.destination_repository,destination_ref:card.destination_ref,
+  destination_visibility:'PUBLIC',request_sha256:card.request_sha256,publication_authorized:false,installation_authorized:false};
+}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','private,no-store');
  res.setHeader('X-Content-Type-Options','nosniff');
@@ -95,7 +115,8 @@ export default async function handler(req,res){
  // approval. A failed POST must not be automatically retried.
  let stage='VALIDATE_REQUEST';
  try{
-  if(!['GET','POST'].includes(req.method)||Object.keys(req.query||{}).length)
+  const publicationRead=req.method==='GET'&&Object.keys(req.query||{}).length===1&&req.query.proof==='corrective-publication';
+  if(!['GET','POST'].includes(req.method)||(!publicationRead&&Object.keys(req.query||{}).length))
    return respond(res,405,'EXACT_SIGNED_MAINTENANCE_OWNER_METHOD_REQUIRED');
   if(req.headers?.['sec-fetch-site']==='cross-site'||
    (req.method==='POST'&&(!req.headers?.origin||
@@ -116,6 +137,15 @@ export default async function handler(req,res){
    db.url!==session.config.url||
    typeof db.secretKey!=='string'||db.secretKey.length<25)
    return respond(res,503,'EXACT_SIGNED_PREVIEW_SERVICE_SCOPE_INVALID');
+  if(publicationRead){
+   stage='READ_CORRECTIVE_PUBLICATION_REQUEST';
+   const packet=await shiftRpc(db,'reality_read_owner_corrective_publication_request_v1',
+    {p_owner_id:session.user_id},{timeoutMs:EXACT_APPROVAL_READ_TIMEOUT_MS});
+   const checked=verifiedCorrectivePublicationReadback(packet,session.user_id);
+   if(!checked)return respond(res,200,'NO_VERIFIED_EXACT_CORRECTIVE_PUBLICATION_REQUEST',{publication_authorized:false,installation_authorized:false});
+   const {status,...safeFields}=checked;
+   return respond(res,200,status,safeFields);
+  }
   const b=req.body;
   if(req.method==='POST'&&(!b||typeof b!=='object'||Array.isArray(b)||
    Object.getPrototypeOf(b)!==Object.prototype||

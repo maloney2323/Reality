@@ -1562,3 +1562,51 @@ BEGIN
 END $verdict_ack$;
 REVOKE ALL ON FUNCTION public.reality_record_private_corrective_verdict_return_v1(uuid,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_record_private_corrective_verdict_return_v1(uuid,uuid,uuid,uuid,text) TO service_role;
+
+-- Chat may read an exact pending preparation in the authenticated owner's
+-- scope. This is not an approval, grant, or provider publication endpoint.
+CREATE OR REPLACE FUNCTION public.reality_read_owner_corrective_publication_request_v1(p_owner_id uuid)
+ RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $publication_read$
+DECLARE a record; stored jsonb; packet jsonb; checked jsonb; result jsonb;
+BEGIN
+ IF current_user<>'service_role' OR p_owner_id IS NULL THEN RETURN NULL;END IF;
+ FOR a IN
+  SELECT t.request_id,t.owner_id,t.shift_id,t.runtime_scope,t.exact_test_dispatch
+  FROM reality_internal.governed_worker_release_approvals_v1 t
+  WHERE t.owner_id=p_owner_id AND t.state='CLAIMED_ONCE'
+   AND t.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+   AND (t.exact_test_dispatch->'corrective_verdict_return') ? 'candidate_publication_request'
+ LOOP
+  stored:=a.exact_test_dispatch->'corrective_verdict_return';
+  packet:=stored->'candidate_publication_request';
+  IF NOT coalesce(packet @> pg_catalog.jsonb_build_object(
+    'schema','reality-exact-corrective-publication-request-v1','state','PUBLICATION_AUTHORITY_REQUIRED',
+    'requested_action','PUBLISH_IMMUTABLE_SOURCE_ONLY_CANDIDATE','owner_id',a.owner_id,'shift_id',a.shift_id,
+    'maintenance_id',a.runtime_scope->'maintenance_id','plan_fingerprint',a.runtime_scope->'plan_fingerprint',
+    'destination_repository','maloney2323/Reality','destination_visibility','PUBLIC',
+    'publication_authorized',false,'merge_permitted',false,'deployment_permitted',false,
+    'installation_authorized',false,'production_changed',false),false)
+   OR packet->>'request_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+      pg_catalog.convert_to((packet-'request_sha256')::text,'UTF8')),'hex')
+  THEN CONTINUE;END IF;
+  checked:=reality_internal.read_private_corrective_verdict_demand_v1(a.request_id);
+  IF checked IS NULL OR checked->>'verdict' IS DISTINCT FROM 'REVIEWED_ASSERTION_PASSED'
+   OR checked->>'receipt_sha256' IS DISTINCT FROM stored->>'receipt_sha256'
+   OR checked->'private_artifact_evidence' IS DISTINCT FROM stored->'private_artifact_evidence'
+   OR packet->>'corrected_source_sha256' IS DISTINCT FROM checked#>>'{private_artifact_evidence,corrected_source_sha256}'
+   OR packet->>'source_path' IS DISTINCT FROM checked#>>'{private_artifact_evidence,source_path}'
+   OR packet->>'destination_ref' IS DISTINCT FROM
+      'refs/heads/reality/corrective-candidates/'||substring(checked->>'execution_identity_sha256' from 8)
+   OR reality_internal.read_start_job_internal_action_v1(a.owner_id,a.shift_id,
+      a.runtime_scope->>'plan_fingerprint',(packet->>'maintenance_id')::uuid,
+      checked->>'source_ref','STAGE_PRIVATE_CANDIDATE') IS NULL
+  THEN CONTINUE;END IF;
+  -- Never pick an arbitrary candidate when multiple exact requests are open.
+  IF result IS NOT NULL THEN RETURN NULL;END IF;
+  result:=packet;
+ END LOOP;
+ RETURN result;
+EXCEPTION WHEN invalid_text_representation THEN RETURN NULL;
+END $publication_read$;
+REVOKE ALL ON FUNCTION public.reality_read_owner_corrective_publication_request_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_owner_corrective_publication_request_v1(uuid) TO service_role;
