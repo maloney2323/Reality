@@ -48,6 +48,9 @@ CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(shift_id 
 CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
  claim_id uuid,owner_id uuid,shift_id uuid,release_sha text,state text,provider_alias_observed_at timestamptz,
  claimed_at timestamptz,capability_key text,runtime_scope jsonb,scheduled_alias text,provider_alias_observed_deployment_id text,approval_receipt_sha256 text);
+ALTER TABLE reality_internal.governed_signed_worker_release_wakes_v1 ADD COLUMN operating_lane text, ADD COLUMN running_release_ref text;
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN release_ref text;
+ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN worker_stage text;
 GRANT USAGE ON SCHEMA reality_internal TO service_role;
 GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO service_role;
@@ -60,6 +63,7 @@ CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid) 
 \ir ../sql/reality-exact-signed-same-original-recovery-v2.sql
 \ir ../supabase/migrations/20261211010000_same_original_recovery_attempt_provider_evidence_v1.sql
 \ir ../sql/reality-exact-signed-same-original-recovery-wake-stage-v2.sql
+\ir ../sql/reality-exact-same-original-recovery-ci-candidate-v2.sql
 DO $permissions$BEGIN
  IF has_function_privilege('anon','public.reality_claim_exact_same_original_recovery_v2(uuid,uuid,uuid)','EXECUTE')
   OR has_function_privilege('authenticated','public.reality_claim_exact_same_original_recovery_v2(uuid,uuid,uuid)','EXECUTE')
@@ -321,6 +325,33 @@ BEGIN
   proof,art,'resp_private_fixture','the exact original text block','the exact corrected text block','corrected isolated fixture',12)
   @> jsonb_build_object('original_work_id',w,'independent_tests_passed',false,'installation_authorized',false),false)
  THEN RAISE EXCEPTION 'PRIVATE_MODEL_DRAFT_NOT_RETURNED'; END IF;
+ DECLARE want jsonb; got jsonb; retest_scope text;
+ BEGIN
+  want:=jsonb_build_object('provider','PRIVATE_FROZEN_CI','attempt_id',signed_claim->'attempt_id',
+   'attempt_number',2,'owner_id',o,'shift_id',s,'original_work_id',w,'source_commit_sha',source_rev,
+   'proposed_sha256',art,'model_response_id','resp_private_fixture');
+  IF public.reality_read_exact_same_original_recovery_ci_candidate_v2(want) IS NOT NULL
+  THEN RAISE EXCEPTION 'RETEST_INPUT_VISIBLE_BEFORE_BUILDER_COMPLETION'; END IF;
+  UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET operating_lane='NORMAL_SIGNED_SHIFT',running_release_ref='fixture' WHERE worker_run_id=r;
+  UPDATE reality_internal.governed_worker_release_approvals_v1 SET release_ref='fixture' WHERE claim_id=c;
+  UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp(),worker_stage='WORKER_RESPONSE_PUBLICATION' WHERE run_id=r;
+  UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=l;
+  IF public.reality_read_exact_same_original_recovery_ci_candidate_v2(want) IS NOT NULL
+  THEN RAISE EXCEPTION 'RETEST_INPUT_ACCEPTED_WITH_REFINEMENT_AUTHORITY_ALONE'; END IF;
+  -- A second inert scenario explicitly covers both internal actions.
+  retest_scope:='sha256:'||encode(sha256(convert_to('EXACT_INTERNAL_MAINTENANCE_START_V1|'||o::text||'|'||h||
+   '|REFINE_PRIVATE_CANDIDATE,RETEST_IN_ISOLATION|'||concat_ws('|',m::text,orig_shift::text,src,proof),'UTF8')),'hex');
+  UPDATE reality_internal.governed_employee_completion_warrants_v1 SET source_scope=jsonb_set(source_scope,'{0,internal_start_scope_v1}',
+    jsonb_build_object('scope_sha256',retest_scope,'actions',jsonb_build_array('REFINE_PRIVATE_CANDIDATE','RETEST_IN_ISOLATION'),
+     'private_only',true,'installation_authorized',false,'production_changed',false)) WHERE shift_id=s;
+  got:=public.reality_read_exact_same_original_recovery_ci_candidate_v2(want);
+  IF NOT coalesce(got @> jsonb_build_object('status','SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION',
+   'attempt_id',signed_claim->'attempt_id','frozen_test_source_sha256',frozen,'retest_scope_sha256',retest_scope,
+   'read_only',true,'dispatch_authorized',false,'installation_authorized',false),false)
+   OR public.reality_read_exact_same_original_recovery_ci_candidate_v2(want||jsonb_build_object('proposed_sha256',proof))
+      ->>'status' IS NOT DISTINCT FROM 'SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION'
+  THEN RAISE EXCEPTION 'PRIVATE_RETEST_INPUT_NOT_BOUND_TO_ORIGINAL_FROZEN_TEST %',got; END IF;
+ END;
  RAISE NOTICE 'EXACT_PRIVATE_BUILDER_GRANT_ONE_USE_AND_DRAFT_RETURNED';
 END $private_claim$;
 ROLLBACK;

@@ -1,7 +1,7 @@
 -- Draft read adapter for the existing exact attempt ledger; no effects.
 CREATE OR REPLACE FUNCTION public.reality_read_exact_same_original_recovery_ci_candidate_v2(p_expected jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
-DECLARE g jsonb; r record;
+DECLARE g jsonb; r record; guard jsonb; authority jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'RECOVERY_CI_SERVICE_ONLY'; END IF;
  g:=public.reality_read_current_shift_execution_graph_v1();
@@ -14,6 +14,77 @@ BEGIN
   OR p_expected->>'owner_id' IS DISTINCT FROM g->>'owner_id' OR p_expected->>'shift_id' IS DISTINCT FROM g->>'shift_id'
  THEN RETURN jsonb_build_object('status','NO_OWNER_WARRANTED_RECOVERY_PATCH_FOR_CI',
   'installation_authorized',false,'original_job_completed',false,'production_changed',false);END IF;
+ -- The private branch is a read adapter only. The correction must come
+ -- from the completed existing builder, with the original frozen test and
+ -- independently verified failure intact. It never grants a test claim.
+ IF p_expected->>'provider'='PRIVATE_FROZEN_CI' THEN
+  SELECT a.*,ev.continuity_head_sha256,ev.continuity_revision,rel.runtime_scope INTO STRICT r
+  FROM reality_internal.riley_same_original_recovery_attempts_v2 a
+  JOIN reality_internal.final_loop_resume_events_v1 ev ON ev.event_id=a.canonical_recovery_event_id
+   AND ev.owner_id=a.owner_id AND ev.shift_id=a.shift_id AND ev.original_work_id=a.original_work_id
+   AND ev.source_ref=a.source_ref AND ev.source_receipt_sha256=a.verified_private_failure->>'evidence_sha256'
+   AND ev.signal_kind='VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE'
+   AND ev.signal_next_action='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'
+  JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=ev.governed_wake_worker_run_id
+   AND wake.owner_id=a.owner_id AND wake.shift_id=a.shift_id AND wake.release_claim_id=ev.release_continuation_claim_id
+   AND wake.operating_lane='NORMAL_SIGNED_SHIFT' AND ev.signal_next_action=ANY(wake.registered_capabilities)
+  JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=wake.worker_run_id
+   AND run.status='COMPLETED' AND run.worker_stage='WORKER_RESPONSE_PUBLICATION' AND run.finished_at>=a.private_model_claimed_at
+  JOIN reality_internal.governed_preview_shift_worker_leases_v1 lease ON lease.claim_id=wake.worker_lease_id
+   AND lease.worker_key='preview-governed-employee-shift-worker' AND lease.released_at>=run.finished_at
+   AND run.started_at>=lease.claimed_at AND run.finished_at<=lease.lease_expires_at
+  JOIN reality_internal.governed_worker_release_approvals_v1 rel ON rel.claim_id=wake.release_claim_id
+   AND rel.owner_id=a.owner_id AND rel.shift_id=a.shift_id AND rel.state='CLAIMED_ONCE'
+   AND rel.capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'
+   AND rel.release_sha=wake.running_release_sha AND rel.release_ref=wake.running_release_ref
+   AND rel.approval_receipt_sha256=ev.previous_receipt_sha256
+   AND rel.runtime_scope @> pg_catalog.jsonb_build_object('private_recovery_failure_v1',true,
+    'maintenance_id',a.private_maintenance_id,'failed_recovery_evidence_sha256',ev.source_receipt_sha256)
+  JOIN reality_internal.owner_internal_maintenance_jobs_v1 m ON m.incident_id=a.private_maintenance_id
+   AND m.owner_id=a.owner_id AND m.claimed_shift_id=a.shift_id AND m.source_ref=a.source_ref
+   AND m.original_customer_work_id=a.original_work_id AND m.original_job_completed=false AND m.production_changed=false
+   AND m.exact_install_approval_receipt_sha256 IS NULL AND m.repaired_capability_receipt_sha256 IS NULL
+  WHERE a.attempt_id::text=p_expected->>'attempt_id' AND a.attempt_number::text=p_expected->>'attempt_number'
+   AND a.owner_id::text=p_expected->>'owner_id' AND a.shift_id::text=p_expected->>'shift_id'
+   AND a.original_work_id=p_expected->>'original_work_id' AND a.source_commit_sha=p_expected->>'source_commit_sha'
+   AND a.proposed_source_sha256=p_expected->>'proposed_sha256' AND a.model_response_id=p_expected->>'model_response_id'
+   AND a.private_maintenance_id IS NOT NULL AND a.private_model_claimed_at IS NOT NULL AND a.failed_run_id IS NULL
+   AND a.phase='MODEL_PATCH_RECORDED'
+   AND a.verified_private_failure @> '{"provider":"PRIVATE_FROZEN_CI","result":"FAILED","read_only":true,"execution_authorized":false}'::jsonb
+   AND a.source_path=a.verified_private_failure#>>'{editable_source,path}'
+   AND a.source_commit_sha=a.verified_private_failure#>>'{editable_source,commit_sha}'
+   AND a.source_blob_sha=a.verified_private_failure#>>'{editable_source,blob_sha}'
+   AND a.verified_private_failure#>>'{provider_receipt,frozen_test_source_sha256}'~'^sha256:[a-f0-9]{64}$'
+   AND a.verified_private_failure#>>'{provider_receipt,frozen_test_source_sha256}'=
+    a.verified_private_failure#>>'{editable_source,frozen_test_source_sha256}'
+   AND a.source_file_sha256 IS DISTINCT FROM a.proposed_source_sha256
+   AND a.replacement_find IS NOT NULL AND a.replacement_with IS NOT NULL
+   AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(g->'jobs') x
+    WHERE x @> pg_catalog.jsonb_build_object('original_work_id',a.original_work_id,'source_ref',a.source_ref,
+      'source_proof_sha256',a.source_proof_sha256,'independent_source_proof_verified',true));
+  guard:=public.reality_read_final_loop_shared_continuity_guard_v1(r.shift_id);
+  IF NOT coalesce(guard @> pg_catalog.jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','owner_id',r.owner_id,
+   'shift_id',r.shift_id,'continuity_root_id',r.runtime_scope->>'continuity_root_id','continuity_head_sha256',r.continuity_head_sha256),false)
+   OR guard->>'revision' IS DISTINCT FROM r.continuity_revision::text
+  THEN RETURN NULL;END IF;
+  authority:=reality_internal.read_start_job_internal_action_v1(r.owner_id,r.shift_id,
+   r.runtime_scope->>'plan_fingerprint',r.private_maintenance_id,r.source_ref,'RETEST_IN_ISOLATION');
+  IF NOT coalesce(authority @> '{"origin":"OWNER_EXACT_START_JOB_SCOPE","action":"RETEST_IN_ISOLATION","claim_derived":false,"installation_authorized":false}'::jsonb,false)
+   OR coalesce(authority->>'scope_sha256','')!~'^sha256:[a-f0-9]{64}$'
+  THEN RETURN NULL;END IF;
+  RETURN pg_catalog.jsonb_build_object('status','SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION',
+   'attempt_id',r.attempt_id,'attempt_number',r.attempt_number,'owner_id',r.owner_id,'shift_id',r.shift_id,
+   'original_work_id',r.original_work_id,'source_ref',r.source_ref,'maintenance_id',r.private_maintenance_id,
+   'source_path',r.source_path,'source_commit_sha',r.source_commit_sha,'source_blob_sha',r.source_blob_sha,
+   'source_file_sha256',r.source_file_sha256,'proposed_sha256',r.proposed_source_sha256,'model_response_id',r.model_response_id,
+   'failure_receipt_sha256',r.verified_private_failure->>'evidence_sha256',
+   'preparation_receipt_sha256',r.verified_private_failure#>>'{provider_receipt,preparation_receipt_sha256}',
+   'frozen_test_source_sha256',r.verified_private_failure#>>'{provider_receipt,frozen_test_source_sha256}',
+   'retest_scope_sha256',authority->>'scope_sha256','find',r.replacement_find,'replace',r.replacement_with,
+   'read_only',true,'dispatch_authorized',false,'installation_authorized',false,'original_job_completed',false,
+   'production_changed',false);
+ END IF;
+ IF p_expected ? 'provider' AND p_expected->>'provider' IS DISTINCT FROM 'GITHUB_ACTIONS' THEN RETURN NULL;END IF;
  SELECT a.* INTO STRICT r
  FROM reality_internal.riley_same_original_recovery_attempts_v2 a
  JOIN reality_internal.riley_unattended_repair_originals_v1 j
