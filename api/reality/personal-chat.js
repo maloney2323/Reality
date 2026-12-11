@@ -695,7 +695,7 @@ export default async function handler(req,res){
    stage='READ_ONLY_MODEL_COGNITION';
    activity('DRAFTING_RESPONSE');
    const quickStart=Date.now();
-   let advisory=await generateProportionalReadOnlyReply({
+   const advisory=await generateProportionalReadOnlyReply({
     message:text,conversationId,requestId,ownerId:session.user_id,sourceRef:recordedUser.source_ref,originSignal,
     verifiedPriorTurns:recent,provisionalGoalEvidence,worldlineId:scopedRoot,apiKey:key,
     authenticatedChatMemory:universe.projectAuthenticatedChatMemory({messages:history.messages,requestId}),
@@ -746,7 +746,8 @@ export default async function handler(req,res){
      return recordReadOnlyOutputClaimAssessment({runtime,requestId,sourceRef:recordedUser.source_ref,answer,assessment});
     }
    });
-   if(advisory.maintenance_follow_up?.status==='EXACT_MAINTENANCE_DECISION_READ_ONLY'){
+   let replyAnswer=advisory.answer,maintenanceFollowUp=advisory.maintenance_follow_up;
+   if(maintenanceFollowUp?.status==='EXACT_MAINTENANCE_DECISION_READ_ONLY'){
     const {inspectMaintenanceFollowUpInController}=await import('./governed-worker-release-control-plane.js');
     // A bounded inspection can verify current controller eligibility. It
     // cannot prepare an approval, stage an artifact or dispatch a worker.
@@ -770,30 +771,30 @@ export default async function handler(req,res){
      EXACT_CONTROLLER_RELEASE_NOT_QUALIFIED:'The controller did not independently qualify an exact release for this incident.',
      EXACT_CONTROLLER_INCIDENT_DIRECTION_UNVERIFIED:'The controller could not match its current release direction to this exact incident.'
     }[checked.status]||'The exact release-control readback could not be verified.';
-    advisory={...advisory,answer:advisory.answer+'\n\n'+finding,
-     maintenance_follow_up:{...advisory.maintenance_follow_up,controller_inspection:checked}};
+    replyAnswer+='\n\n'+finding;
+    maintenanceFollowUp={...maintenanceFollowUp,controller_inspection:checked};
    }
    governedCognitionMs=Date.now()-quickStart;
    stage='READ_ONLY_CONVERSATION_PUBLICATION';
    activity('PRESERVING_RESPONSE');
    // Every exit, including deterministic continuation acknowledgements,
    // has one exact final signal after all reasoning/fallback decisions.
-   const finalSignal=universe.contribute({message:text,answer:advisory.answer,requestId,
+   const finalSignal=universe.contribute({message:text,answer:replyAnswer,requestId,
     sourceRef:recordedUser.source_ref,originSignal,
     expectedAnswerHash:advisory.output_claim_assessment?.durable_continuity_receipt_verified===true?
       advisory.output_claim_assessment.released_answer_hash:null});
    let publication=null;
    try{
     if(isolated)publication=await publishPrivateConversationReply(session,{
-     conversationId,requestId,sourceRef:recordedUser.source_ref,text:advisory.answer,db:isolated});
+     conversationId,requestId,sourceRef:recordedUser.source_ref,text:replyAnswer,db:isolated});
    }catch(e){if(Number(e?.status)!==503)throw e;}
-   const conversationLineage=await reconcileSavedConversation({publication,answer:advisory.answer,finalSignal,discrepancy:advisory.signal_discrepancy});
+   const conversationLineage=await reconcileSavedConversation({publication,answer:replyAnswer,finalSignal,discrepancy:advisory.signal_discrepancy});
    // The exact committed INSERT receipt is the save acknowledgement.
    // A failed write is not called saved; the current request remains recoverable.
-   return finish(200,{ok:true,conversation_id:conversationId,answer:advisory.answer,
+   return finish(200,{ok:true,conversation_id:conversationId,answer:replyAnswer,
     read_only_conversation:true,transient_answer_only:!publication,
     final_signal_integrity:finalSignal,
-    ...(advisory.maintenance_follow_up?{maintenance_follow_up:advisory.maintenance_follow_up}:{}),
+    ...(maintenanceFollowUp?{maintenance_follow_up:maintenanceFollowUp}:{}),
     ...(currentHandoff&&(workInstruction||requiresSourceRenderedOperationalReply(text))?{work_handoff:currentHandoff}:{}),
     original_request_id:requestId,replayed:false,
     continuity:{history_source:'AUTHENTICATED_SUPABASE_RLS',current_answer_persisted:Boolean(publication),
