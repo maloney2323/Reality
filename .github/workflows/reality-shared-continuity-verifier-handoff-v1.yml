@@ -447,7 +447,11 @@ jobs:
           createdb reality_exact_checkpoint_event_fence
           PGDATABASE=reality_exact_checkpoint_event_fence psql -X -v ON_ERROR_STOP=1 -f test/reality-final-loop-exact-checkpoint-event-fence-v1.sql
           createdb reality_exact_original_delivery
-          PGDATABASE=reality_exact_original_delivery psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-original-delivery-v1.sql
+          wake_contract="$(mktemp)"
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()/,/^END \$function\$;/p' sql/reality-final-loop-verified-successor-authority-v1.sql > "$wake_contract"
+          test -s "$wake_contract"
+          PGDATABASE=reality_exact_original_delivery psql -X -v ON_ERROR_STOP=1 -v governed_wake_contract="$wake_contract" -f test/reality-exact-original-delivery-v1.sql
+          rm -f "$wake_contract"
           createdb reality_exact_reviewed_recovery_source
           PGDATABASE=reality_exact_reviewed_recovery_source psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-reviewed-recovery-source-v1.sql
           createdb reality_exact_signed_chat_goal

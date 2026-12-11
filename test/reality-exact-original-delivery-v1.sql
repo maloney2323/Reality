@@ -505,6 +505,22 @@ DO $grants$ BEGIN
  IF has_function_privilege('authenticated','public.reality_claim_general_original_install_v1(text,uuid,uuid,uuid)','EXECUTE')
  THEN RAISE EXCEPTION 'CUSTOMER_ROLE_CAN_CLAIM_INSTALL';END IF;
 END $grants$;
+\if :{?governed_wake_contract}
+ALTER TABLE reality_internal.governed_signed_worker_release_wakes_v1
+ ADD COLUMN operating_lane text NOT NULL DEFAULT 'NORMAL_SIGNED_SHIFT';
+CREATE TABLE reality_internal.fixture_settlement_handoff_log(kind text NOT NULL,shift_id uuid);
+GRANT SELECT ON reality_internal.fixture_settlement_handoff_log TO service_role;
+-- Only observe the qualifier and notifier boundaries in this fixture.
+-- The real lease trigger and exact terminal proof reader are loaded unchanged.
+CREATE FUNCTION reality_internal.reconcile_current_qualification_proofs_v1(p_shift uuid)
+ RETURNS void LANGUAGE sql AS 'INSERT INTO reality_internal.fixture_settlement_handoff_log VALUES (''qualified_input'',p_shift)';
+CREATE FUNCTION reality_internal.notify_final_loop_governed_trigger_v1(p_shift uuid)
+ RETURNS void LANGUAGE sql AS 'INSERT INTO reality_internal.fixture_settlement_handoff_log VALUES (''wake_scan'',p_shift)';
+\i :governed_wake_contract
+CREATE TRIGGER fixture_exact_settlement_release AFTER UPDATE OF released_at
+ ON reality_internal.governed_preview_shift_worker_leases_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+\endif
 SET LOCAL ROLE service_role;
 DO $case$
 <<exact_fixture>>
@@ -689,6 +705,23 @@ BEGIN
   OR answer#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}' IS NULL
   OR answer#>>'{verified_experience_anchor,source_outcome_event_id}'=answer#>>'{verified_experience_anchor,return_event_id}'
  THEN RAISE EXCEPTION 'ANCHORED_GENERAL_LEARNING_NOT_INDEPENDENTLY_READ_BACK: %',answer;END IF;
+ IF pg_catalog.to_regclass('reality_internal.fixture_settlement_handoff_log') IS NOT NULL THEN
+  BEGIN
+  IF EXISTS(SELECT 1 FROM reality_internal.fixture_settlement_handoff_log WHERE kind='qualified_input')
+   THEN RAISE EXCEPTION 'INSTALL_RELEASE_MISTAKEN_FOR_VERIFIED_LEARNING';END IF;
+  UPDATE reality_internal.governed_preview_shift_worker_leases_v1
+   SET released_at=greatest(clock_timestamp(),(SELECT finished_at FROM reality_internal.signed_worker_actual_runs_v1
+    WHERE reality_internal.signed_worker_actual_runs_v1.run_id=exact_fixture.run_id)) WHERE claim_id=l;
+  IF (SELECT count(*) FROM reality_internal.fixture_settlement_handoff_log WHERE kind='qualified_input' AND shift_id=s)<>1
+   THEN RAISE EXCEPTION 'ATTESTED_LEARNING_NOT_RETURNED_TO_EXISTING_QUALIFIER';END IF;
+  UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=released_at WHERE claim_id=l;
+  IF (SELECT count(*) FROM reality_internal.fixture_settlement_handoff_log WHERE kind='qualified_input')<>1
+   THEN RAISE EXCEPTION 'EXACT_SETTLEMENT_RELEASE_REPLAYED_QUALIFICATION';END IF;
+  -- Restore the fixture lease for the independent corruption assertions below.
+  RAISE SQLSTATE 'ZX001' USING MESSAGE='ROLL_BACK_ISOLATED_RELEASE_OBSERVATION_ONLY';
+  EXCEPTION WHEN SQLSTATE 'ZX001' THEN NULL;
+  END;
+ END IF;
  UPDATE public.universe_events SET payload=payload||'{"tampered":true}' WHERE entity_id=receipt
   AND entity_type='reality_exact_general_original_independent_source_outcome_v1';
  IF reality_internal.read_exact_general_original_return_for_qualification_v1(o,s,work,src) ? 'verified_experience_anchor'
