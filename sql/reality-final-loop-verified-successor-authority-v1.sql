@@ -1134,28 +1134,7 @@ BEGIN
          'status','VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
          'execution_authorized',false,'replay_authorized',false)
         AND checked.proof#>>'{verified_experience,independent_verifier_worker_run_id}'=r.run_id::text
-        AND checked.proof#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}'~'^sha256:[a-f0-9]{64}
-  ELSE
-   PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
-  END IF;
- EXCEPTION WHEN OTHERS THEN
-  RAISE WARNING 'GOVERNED_WAKE_NOT_QUEUED_DURABLE_STATE_RETAINED';
- END;
- RETURN NEW;
-END $function$;
-
--- The existing completion trigger must actually deliver the newly supported
--- evidence stages; its earlier filter excluded both ledger-return publication
--- and the verifier's preexecution fence. Same trigger, same handler.
-DROP TRIGGER IF EXISTS final_loop_completed_investigation_wake_v1 ON reality_internal.signed_worker_actual_runs_v1;
-CREATE TRIGGER final_loop_completed_investigation_wake_v1
- AFTER UPDATE OF status ON reality_internal.signed_worker_actual_runs_v1
- FOR EACH ROW WHEN (OLD.status='STARTED' AND NEW.status='COMPLETED'
- AND NEW.worker_stage IN ('SUSPENSION_INVESTIGATION_RESPONSE_PUBLICATION',
- 'INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION','WORKER_RESPONSE_PUBLICATION',
- 'SHARED_CONTINUITY_VERIFIER_RETURN_FENCE','LEDGER_RETURN_RESPONSE_PUBLICATION'))
- EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
-
+        AND checked.proof#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}'~'^sha256:[a-f0-9]{64}$'
       LOOP
        PERFORM reality_internal.reconcile_current_qualification_proofs_v1(demand.shift_id);
       END LOOP;
