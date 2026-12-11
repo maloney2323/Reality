@@ -60,6 +60,30 @@ BEGIN
  IF d IS NULL THEN RETURN NULL;END IF;
  RETURN pg_catalog.jsonb_build_object(evidence_key,d->>evidence_key,'diagnostic_review_receipt_sha256',d->>'diagnostic_review_receipt_sha256','preparation_only',true);
 END $fixture_auth$;
+
+ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1 ADD COLUMN evidence_sha256 text;
+-- Keep the previously installed gate shape; the test observes the exact packet
+-- passed onward instead of calling a real network transport.
+CREATE FUNCTION reality_internal.read_final_loop_verified_investigation_v1(uuid,uuid,text,text,text,bigint)
+RETURNS jsonb LANGUAGE sql AS $$ SELECT NULL::jsonb $$;
+CREATE FUNCTION reality_internal.notify_qualified_benchmark_activation_v1(p_request_id uuid)
+RETURNS jsonb LANGUAGE plpgsql AS $fixture$
+DECLARE a record; failed_retry_current boolean:=false;
+BEGIN
+ SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r WHERE request_id=p_request_id;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ IF false
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i
+ WHERE i.owner_id=a.owner_id AND i.shift_id=a.shift_id AND i.incident_id::text=a.runtime_scope->>'diagnostic_incident_id'
+ AND i.evidence_sha256=a.runtime_scope->>'diagnostic_evidence_sha256'
+ AND (i.phase='DETECTED' OR (i.phase='BLOCKED_NEEDS_EVIDENCE' AND failed_retry_current) OR (i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+  AND a.runtime_scope->>'diagnostic_review_continuation_v1'='true'
+  AND reality_internal.read_final_loop_verified_investigation_v1(a.owner_id,a.shift_id,
+   a.runtime_scope->>'original_work_id',a.runtime_scope->>'source_ref',
+   a.runtime_scope->>'continuity_head_sha256',(a.runtime_scope->>'continuity_revision')::bigint)->>'evidence_kind'='QUALIFIER_ARCHITECTURE_DIAGNOSTIC')))
+ THEN RETURN pg_catalog.jsonb_build_object('state','RECOVERY_DEMAND_NOT_CURRENT');END IF;
+ RETURN pg_catalog.jsonb_build_object('state','FIXTURE_CHECKED_BEFORE_TRANSPORT','request_id',p_request_id);
+END $fixture$;
 \ir ../supabase/migrations/20261210172500_pinned_builder_triage_review_evidence_v1.sql
 DO $case$
 DECLARE own uuid:=gen_random_uuid(); shift uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid(); worker uuid:=gen_random_uuid();
@@ -134,6 +158,19 @@ BEGIN
   'grant_id',gen_random_uuid(),'grant_receipt_sha256',h)::text,true);
  IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(release_request) IS NOT NULL
  THEN RAISE EXCEPTION 'SAVED_TRIAGE_PREPARED_WITH_MISMATCHED_GRANT';END IF;
+ -- Reuse the reader's exact returned scope as the prospective reviewer packet.
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1(request_id,owner_id,shift_id,runtime_scope)
+ SELECT review_event,own,shift,public.reality_read_current_pinned_builder_triage_review_v1(shift);
+ IF reality_internal.notify_qualified_benchmark_activation_v1(review_event)->>'state'
+  IS DISTINCT FROM 'FIXTURE_CHECKED_BEFORE_TRANSPORT'
+ THEN RAISE EXCEPTION 'PINNED_REVIEW_ACTIVATION_GATE_REJECTED_CURRENT_SAVED_RECEIPT'; END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+  SET runtime_scope=runtime_scope||jsonb_build_object('pinned_builder_investigation_receipt_sha256',h)
+  WHERE request_id=review_event;
+ IF reality_internal.notify_qualified_benchmark_activation_v1(review_event)->>'state'
+  IS DISTINCT FROM 'RECOVERY_DEMAND_NOT_CURRENT'
+ THEN RAISE EXCEPTION 'PINNED_REVIEW_ACTIVATION_GATE_ADMITTED_ALTERED_RECEIPT'; END IF;
+ DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=review_event;
  INSERT INTO reality_internal.shift_continuity_independent_reviews_v1 VALUES(incident,'REVIEW_CLAIMED',review_event,reviewer,digest,h);
  IF public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest) IS NOT NULL
   OR public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest,review_event,reviewer) IS NOT NULL

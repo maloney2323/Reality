@@ -295,3 +295,51 @@ $new$evidence_key,d->>evidence_key,'diagnostic_review_receipt_sha256',d->>'diagn
   END IF;
  END IF;
 END $wire_saved_triage_preparation$;
+
+-- Restore this review receipt at the older activation notifier's existing
+-- evidence gate. The same packet, grant, controller and one-use claim still
+-- govern activation; the saved evidence is not an authorization.
+DO $wire_saved_triage_activation$
+DECLARE f text; u text;
+BEGIN
+ IF pg_catalog.to_regprocedure('reality_internal.notify_qualified_benchmark_activation_v1(uuid)') IS NOT NULL THEN
+  f:=pg_catalog.pg_get_functiondef('reality_internal.notify_qualified_benchmark_activation_v1(uuid)'::regprocedure);
+  IF strpos(f,$marker$WHEN a.runtime_scope ? 'pinned_builder_triage_event_id'$marker$)=0 THEN
+   u:=pg_catalog.replace(f,$old$ OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i
+ WHERE i.owner_id=a.owner_id AND i.shift_id=a.shift_id AND i.incident_id::text=a.runtime_scope->>'diagnostic_incident_id'
+ AND i.evidence_sha256=a.runtime_scope->>'diagnostic_evidence_sha256'
+ AND (i.phase='DETECTED' OR (i.phase='BLOCKED_NEEDS_EVIDENCE' AND failed_retry_current) OR (i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+  AND a.runtime_scope->>'diagnostic_review_continuation_v1'='true'
+  AND reality_internal.read_final_loop_verified_investigation_v1(a.owner_id,a.shift_id,
+   a.runtime_scope->>'original_work_id',a.runtime_scope->>'source_ref',
+   a.runtime_scope->>'continuity_head_sha256',(a.runtime_scope->>'continuity_revision')::bigint)->>'evidence_kind'='QUALIFIER_ARCHITECTURE_DIAGNOSTIC')))$old$,
+$new$ OR NOT (CASE WHEN a.runtime_scope ? 'pinned_builder_triage_event_id' OR a.runtime_scope ? 'pinned_builder_investigation_receipt_sha256'
+ THEN a.runtime_scope->>'diagnostic_review_continuation_v1' IS NOT DISTINCT FROM 'true'
+  AND a.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
+  AND a.runtime_scope->>'builder_failure_triage_v1' IS DISTINCT FROM 'true'
+  AND coalesce(public.reality_read_current_pinned_builder_triage_review_v1(a.shift_id) @> pg_catalog.jsonb_build_object(
+   'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',a.owner_id,'shift_id',a.shift_id,
+   'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+   'plan_fingerprint',a.runtime_scope->>'plan_fingerprint','continuity_root_id',a.runtime_scope->>'continuity_root_id',
+   'continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256','continuity_revision',a.runtime_scope->'continuity_revision',
+   'qualifier_receipt_sha256',a.runtime_scope->>'qualifier_receipt_sha256',
+   'diagnostic_incident_id',a.runtime_scope->>'diagnostic_incident_id','diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256',
+   'pinned_builder_triage_event_id',a.runtime_scope->>'pinned_builder_triage_event_id',
+   'pinned_builder_investigation_receipt_sha256',a.runtime_scope->>'pinned_builder_investigation_receipt_sha256',
+   'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false,
+   'installation_authorized',false,'original_job_completed',false,'production_changed',false),false)
+
+ ELSE EXISTS(SELECT 1 FROM reality_internal.owner_shift_continuity_incidents_v1 i
+ WHERE i.owner_id=a.owner_id AND i.shift_id=a.shift_id AND i.incident_id::text=a.runtime_scope->>'diagnostic_incident_id'
+ AND i.evidence_sha256=a.runtime_scope->>'diagnostic_evidence_sha256'
+ AND (i.phase='DETECTED' OR (i.phase='BLOCKED_NEEDS_EVIDENCE' AND failed_retry_current) OR (i.phase='INVESTIGATION_RECORDED_NEEDS_INDEPENDENT_PROOF'
+  AND a.runtime_scope->>'diagnostic_review_continuation_v1'='true'
+  AND reality_internal.read_final_loop_verified_investigation_v1(a.owner_id,a.shift_id,
+   a.runtime_scope->>'original_work_id',a.runtime_scope->>'source_ref',
+   a.runtime_scope->>'continuity_head_sha256',(a.runtime_scope->>'continuity_revision')::bigint)->>'evidence_kind'='QUALIFIER_ARCHITECTURE_DIAGNOSTIC')))
+ END)$new$);
+   IF u=f THEN RAISE EXCEPTION 'PINNED_TRIAGE_ACTIVATION_BASELINE_CHANGED'; END IF;
+   EXECUTE u;
+  END IF;
+ END IF;
+END $wire_saved_triage_activation$;
