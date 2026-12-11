@@ -174,6 +174,18 @@ export function validateLedgerEntry(entry) {
   return true;
 }
 
+// Verify an exact durable entry before using its links in current decisions.
+// This verifies byte integrity, not the truth of the payload or authority.
+export function hasIntactBitemporalLedgerEntry(entry) {
+  try {
+    validateLedgerEntry(entry);
+    if (entry.ledger_version !== BITEMPORAL_LEDGER_VERSION) return false;
+    const {provenance_hash, ledger_entry_hash, ...unsigned} = entry;
+    return provenance_hash === digest(unsigned) &&
+      ledger_entry_hash === digest({...unsigned, provenance_hash});
+  } catch { return false; }
+}
+
 /**
  * Reconstruct the Universe exactly as asserted by a historical cutoff.
  *

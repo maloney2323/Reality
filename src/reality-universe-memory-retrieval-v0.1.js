@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {hasIntactBitemporalLedgerEntry} from './reality-universe-bitemporal-ledger-v0.1.js';
 
 export const UNIVERSE_MEMORY_RETRIEVAL_VERSION = '0.1.0';
 
@@ -42,6 +43,52 @@ export const UNIVERSE_MEMORY_RETRIEVAL_INVARIANTS = Object.freeze({
   deterministicOrdering: true,
 });
 
+// Work only in the exact root/worldline and at an explicit time. A durable
+// correction can require reassessment; it never grants verified standing to
+// its replacement. Corrections are inspected before query term/source filters.
+function currentDecisionEntries(entries,root,line,assertionCutoff,effectiveCutoff) {
+  const byId = new Map(), ambiguous = new Set();
+  for (const entry of entries) {
+    if (entry?.continuity_root_id !== root || entry.worldline_id !== line ||
+      !hasIntactBitemporalLedgerEntry(entry) ||
+      Date.parse(entry.assertion_time) > assertionCutoff || Date.parse(entry.effective_time) > effectiveCutoff) continue;
+    const old = byId.get(entry.entry_id);
+    if (old && old.ledger_entry_hash !== entry.ledger_entry_hash) ambiguous.add(entry.entry_id);
+    else byId.set(entry.entry_id,entry);
+  }
+  const children = new Map(), affected = new Set(ambiguous), corrections = [];
+  const validParent = (entry,parent) => parent && parent.entry_id !== entry.entry_id &&
+    entry.prior_ledger_hash === parent.ledger_entry_hash &&
+    Date.parse(entry.assertion_time) > Date.parse(parent.assertion_time);
+  for (const entry of byId.values()) {
+    const parent = byId.get(entry.parent_entry_id);
+    if (validParent(entry,parent)) {
+      const group = children.get(parent.entry_id) || [];
+      group.push(entry.entry_id); children.set(parent.entry_id,group);
+    }
+    if (entry.event_kind !== 'EPISTEMIC_CORRECTION' || ambiguous.has(entry.entry_id) ||
+      !Array.isArray(entry.evidence_references) || !entry.evidence_references.some(r=>text(r)) ||
+      !validParent(entry,parent) || entry.correction_of_entry_id !== parent.entry_id ||
+      (entry.supersedes_entry_id && entry.supersedes_entry_id !== parent.entry_id)) continue;
+    affected.add(parent.entry_id);
+    corrections.push({correction_entry_id:entry.entry_id, prior_entry_id:parent.entry_id,
+      correction_ledger_hash:entry.ledger_entry_hash});
+  }
+  // Reconsider dependent claims instead of silently returning them as current.
+  const queue = [...affected];
+  for (let i=0;i<queue.length;i++) {
+    for (const child of children.get(queue[i]) || []) {
+      if (affected.has(child)) continue;
+      affected.add(child); queue.push(child);
+    }
+  }
+  return {
+    entries:[...byId.values()].filter(e=>!affected.has(e.entry_id)&&e.event_kind!=='EPISTEMIC_CORRECTION'),
+    reconsider_entry_ids:[...affected].sort(),
+    correction_lineage:corrections.sort((x,y)=>x.correction_entry_id.localeCompare(y.correction_entry_id)),
+  };
+}
+
 export function retrieveUniverseMemory(entries = [], {
   continuityRootId = null,
   worldlineId = null,
@@ -53,6 +100,8 @@ export function retrieveUniverseMemory(entries = [], {
   epistemicKinds = [],
   terms = [],
   limit = 100,
+  view = 'HISTORY',
+  effectiveAt = null,
 } = {}) {
   if (!Array.isArray(entries)) throw new Error('MEMORY_ENTRIES_REQUIRED');
 
@@ -63,12 +112,18 @@ export function retrieveUniverseMemory(entries = [], {
     ? timestamp(assertionTime, 'MEMORY_ASSERTION_TIME_INVALID')
     : Infinity;
 
+  if (!['HISTORY','CURRENT_DECISION'].includes(view)) throw new Error('MEMORY_VIEW_INVALID');
+  if (view === 'CURRENT_DECISION' && (!continuityRootId || !worldlineId || !assertionTime || !effectiveAt))
+    throw new Error('CURRENT_DECISION_REQUIRES_EXACT_SCOPE_AND_TIMES');
+  const current = view === 'CURRENT_DECISION'
+    ? currentDecisionEntries(entries,continuityRootId,worldlineId,assertionCutoff,timestamp(effectiveAt,'MEMORY_EFFECTIVE_AT_INVALID'))
+    : null;
   const normalizedTerms = list(terms).map((term) => text(term).toLowerCase()).filter(Boolean);
   const normalizedKinds = new Set(list(eventKinds).map(String));
   const normalizedSources = new Set(list(sourceRefs).map(String));
   const normalizedEpistemics = new Set(list(epistemicKinds).map(String));
 
-  const matches = entries.filter((entry) => {
+  const matches = (current?.entries ?? entries).filter((entry) => {
     if (!entry || typeof entry !== 'object') return false;
     if (continuityRootId && entry.continuity_root_id !== continuityRootId) return false;
     if (worldlineId && entry.worldline_id !== worldlineId) return false;
@@ -118,7 +173,11 @@ export function retrieveUniverseMemory(entries = [], {
     query_id: `memory_query:${digest({
       continuityRootId, worldlineId, from, to, assertionTime,
       eventKinds, sourceRefs, epistemicKinds, terms, limit: normalizedLimit,
+      ...(current?{view,effectiveAt}:{}),
     })}`,
+    ...(current?{view, execution_authorized:false,
+      reconsider_entry_ids:Object.freeze(current.reconsider_entry_ids),
+      correction_lineage:Object.freeze(current.correction_lineage.map(Object.freeze))}:{}),
     matched_count: matches.length,
     returned_count: selected.length,
     entries: Object.freeze(selected.map((entry) => Object.freeze({
