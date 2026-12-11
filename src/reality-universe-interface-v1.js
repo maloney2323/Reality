@@ -1743,10 +1743,18 @@ async function stageClaimedOriginalLineage({
   expectedContinuityRootId:direction.continuity_root_id,expectedSignedWake:{event_id:delivery.event_id,
    lease_id:leaseId,release_sha:delivery.release_sha},call,fetchImpl});
  if(lineage?.source_reconciled!==true)return lineage;
+ let qualifiedLineage=lineage;
+ // An independent provider observation may enrich this same source's inbox
+ // entry; it cannot change the signed lineage outcome or authorize execution.
+ try{
+  const {observeQualifiedInternalBusinessSource}=await import('./reality-signed-internal-business-source-readback-v1.js');
+  const observation=await observeQualifiedInternalBusinessSource({db,gate,lineage,workerRunId:runId,env,fetchImpl});
+  if(observation?.internal_company_provider_source_verified===true)
+   qualifiedLineage=freeze({...lineage,internal_company_source_observation:observation});
+ }catch{/* Keep the independently read exact lineage if the provider is unavailable. */}
  // Qualification uses only the signed source from this lane, never weekly
  // intake, and never turns a proof into authority. Do not delay closeout
  // when the optional read is too close to the worker deadline.
- let qualifiedLineage=lineage;
  if(Number.isFinite(responseDeadline)&&responseDeadline-Date.now()>=17000){
   try{
    const {qualifyExactSignedRepairOpportunity}=await import('./reality-governed-automatic-repair-qualification-v1.js');
@@ -1766,18 +1774,11 @@ async function stageClaimedOriginalLineage({
       shiftId:gate.shift_id,workerRunId:runId,call,fetchImpl});
     }catch{/* Never promote an uncertain preparation into an approval. */}
    }
-   qualifiedLineage=freeze({...lineage,automatic_repair_work_order_qualification:qualified,
+   qualifiedLineage=freeze({...qualifiedLineage,automatic_repair_work_order_qualification:qualified,
     ...(ownerScopeHandoff?{signed_repair_owner_scope_handoff:ownerScopeHandoff}:{})});
   }catch{/* The verified lineage receipt survives an unavailable optional reader. */}
  }
- // An independent provider observation may enrich this same source's inbox
- // entry; it cannot change the signed lineage outcome or authorize execution.
- try{
-  const {observeQualifiedInternalBusinessSource}=await import('./reality-signed-internal-business-source-readback-v1.js');
-  const observation=await observeQualifiedInternalBusinessSource({db,gate,lineage,workerRunId:runId,env,fetchImpl});
-  return observation?.internal_company_provider_source_verified===true?
-   freeze({...qualifiedLineage,internal_company_source_observation:observation}):qualifiedLineage;
- }catch{return qualifiedLineage;}
+ return qualifiedLineage;
 }
 
 async function runClaimedMaintenanceCandidateWake({

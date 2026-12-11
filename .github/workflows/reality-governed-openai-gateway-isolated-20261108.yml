@@ -385,6 +385,7 @@ jobs:
           check node --test test/reality-exact-original-delivery-return.test.js
           check node --test test/reality-signed-maintenance-exact-full-loop-v1.test.js
           check node --test test/reality-signed-maintenance-verified-artifact-handoff-v1.test.js
+          check node --experimental-strip-types --test test/reality-exact-maintenance-target-review-broker-v1.test.js
           check node --test test/reality-signed-maintenance-repair-model-candidate-v1.test.js
           # Verify responsive owner Chat and safe next-week employee proposals.
           check node --check src/reality-cognitive-runtime-v1.0.js
