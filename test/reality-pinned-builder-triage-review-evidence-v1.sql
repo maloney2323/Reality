@@ -464,7 +464,7 @@ BEGIN
  IF reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,work,src) IS NOT NULL
  THEN RAISE EXCEPTION 'UNCLOSED_REVIEW_FALSELY_REPORTED_COMPLETE'; END IF;
  UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
-  worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION',finished_at=now() WHERE run_id=reviewer;
+  worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=reviewer;
  res:=reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,work,src);
  IF NOT coalesce(res @> jsonb_build_object('incident_id',incident,'next_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
   'historical_source_verified',true,'current_execution_target_qualified',false,'execution_authorized',false,
