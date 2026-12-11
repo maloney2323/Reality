@@ -413,6 +413,14 @@ test('Universe selects exact private dispatch only from the separate current sig
   wake:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id,installation_authorized:false},
   claim,workerRunId:worker,eligible:true};
  assert.equal(select(args).event_id,event_id);
+ const closed={...args.ingress,status:'FINAL_LOOP_SHARED_CONTINUITY_PRIVATE_CI_QUALIFICATION_DUE',
+  next_governed_action:'QUALIFY_EXACT_PRIVATE_CI_REFINEMENT_NO_REPLAY',
+  prepared_frozen_ci_admission:{...h,verified_assertion_return:{asserted_outcome:'REVIEWED_ASSERTION_REPRODUCED'}}};
+ assert.equal(select({...args,ingress:closed}),null);
+ assert.equal(select({...args,ingress:closed,claim:{...claim,prepared_ci_admission_only:true}}).corrective_retest_required,true);
+ assert.equal(select({...args,ingress:{...closed,prepared_frozen_ci_admission:{...closed.prepared_frozen_ci_admission,
+  verified_assertion_return:{asserted_outcome:'REVIEWED_ASSERTION_REPRODUCED',corrective_retest:true}}},
+  claim:{...claim,prepared_ci_admission_only:true}}),null);
  assert.equal(select({...args,claim:{...claim,original_work_id:'work:'+'0'.repeat(32)}}),null);
  assert.equal(select({...args,claim:{...claim,independent_review_only:true}}),null);
  assert.equal(select({...args,delivery:{...args.delivery,event_id:prep},claim:{...claim,event_id:prep}}),null);

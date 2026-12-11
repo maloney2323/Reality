@@ -17,10 +17,10 @@ BEGIN
   AND NOT prosecdef AND prorettype='pg_catalog.jsonb'::regtype
   AND EXISTS(SELECT 1 FROM pg_catalog.pg_options_to_table(proconfig) cfg
    WHERE cfg.option_name='search_path' AND cfg.option_value IN ('','""'));
- IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')='7267b737a380b4daf05e0e5b8f10ef1cf60a974c9412c3d5dd84e3c37ba0baef'
-  AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')='8dbf7e711e3105bc2e13d9981c3f4722e695f5a63b700ed66be7404470478b0e' THEN RETURN;END IF;
- IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')<>'aa34324bcd198785b86218446c1e18bc956e2504323fa9fc2bffe7e050dc2b7a'
-  OR pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')<>'edc25c0c84679cf07ada525ec1d709c174264957ea01e1700a5a21ac023ea067'
+ IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')='4f46deb10035bd7c73c4d1a418a64a0728b74bfea3b49a0eb18f430e7fedfd6e'
+  AND pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')='b3e359251b9eabdbe84394815c35ebbb64f188839d3c7096ad6205424921bcb8' THEN RETURN;END IF;
+ IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')<>'18f17d53d2a2b3e455104cf1914cfa3af779aed77fe89abaca90d3fb90c01e16'
+  OR pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')<>'3bbaee73b6afd099649355e09153cea9522c3f4a5ae5255c7335d3f54941d9c0'
  THEN RAISE EXCEPTION 'EXACT_RECOVERY_WAKE_BASELINE_CHANGED';END IF;
  n:=pg_catalog.replace(n,'DECLARE w record;', 'DECLARE recovery_release record; w record;');
  n:=pg_catalog.replace(n,$patch_text$ SELECT a.* INTO diagnostic FROM reality_internal.governed_worker_release_approvals_v1 a$patch_text$,$patch_text$ -- Reuse this notifier, nonce, alias, and network fence for exact recovery.
@@ -189,7 +189,7 @@ BEGIN
  EXECUTE c;
  SELECT prosrc INTO STRICT n_body FROM pg_catalog.pg_proc WHERE oid='reality_internal.notify_final_loop_governed_trigger_v1(uuid)'::regprocedure;
  SELECT prosrc INTO STRICT c_body FROM pg_catalog.pg_proc WHERE oid='public.reality_claim_canonical_governed_wake_v1(uuid,uuid,text,uuid,uuid,text,text,uuid,uuid)'::regprocedure;
- IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')<>'7267b737a380b4daf05e0e5b8f10ef1cf60a974c9412c3d5dd84e3c37ba0baef'
-  OR pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')<>'8dbf7e711e3105bc2e13d9981c3f4722e695f5a63b700ed66be7404470478b0e'
+ IF pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(n_body,'UTF8')),'hex')<>'4f46deb10035bd7c73c4d1a418a64a0728b74bfea3b49a0eb18f430e7fedfd6e'
+  OR pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(c_body,'UTF8')),'hex')<>'b3e359251b9eabdbe84394815c35ebbb64f188839d3c7096ad6205424921bcb8'
  THEN RAISE EXCEPTION 'EXACT_RECOVERY_WAKE_WIRING_INCOMPLETE';END IF;
 END $wiring$;

@@ -535,14 +535,18 @@ async function returnClaimedTerminalTechnicalEvidence({
 function selectClaimedPreparedCiDispatch({ingress,graph,delivery,claim,wake,env,workerRunId,eligible}={}){
  const key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
  const h=ingress?.prepared_frozen_ci_admission;
+ const corrective=ingress?.status==='FINAL_LOOP_SHARED_CONTINUITY_PRIVATE_CI_QUALIFICATION_DUE'&&
+  h?.verified_assertion_return?.asserted_outcome==='REVIEWED_ASSERTION_REPRODUCED'&&
+  h.verified_assertion_return.corrective_retest!==true&&
+  (claim?.prepared_ci_admission_only===true||claim?.prepared_ci_outcome_read_only===true);
  if(!eligible||env?.VERCEL_ENV!=='preview'||
   env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
   env.REALITY_EXACT_PREPARED_CI_DISPATCH_ENABLED!=='true'||
   env.REALITY_SIGNED_WORKER_RELEASE_ATTESTATION_ENABLED!=='true'||
   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==key||
   env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true'||env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true'||
-  ingress?.status!=='FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED'||
-  ingress.next_governed_action!==key||ingress.execution_authorized!==false||ingress.replay_authorized!==false||
+  (!corrective&&(ingress?.status!=='FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED'||ingress.next_governed_action!==key))||
+  ingress.execution_authorized!==false||ingress.replay_authorized!==false||
   !h||h.status!=='EXACT_PREPARED_FROZEN_CI_ADMISSION_REQUIRED'||h.next_qualified_action!==key||
   h.read_only!==true||h.installation_authorized!==false||h.execution_authorized!==false||
   h.original_job_completed!==false||h.production_changed!==false||h.replay_authorized!==false||
@@ -585,6 +589,53 @@ function selectClaimedPreparedCiObservation(input={}){
   return null;
  const direction=selectClaimedPreparedCiDispatch(input);
  return direction?freeze({...direction,verification_request_id:scope.approval_request_id}):null;
+}
+
+// A closed corrective result can wake a read-only Universe decision, not
+// the old test command or an installer.
+function selectClaimedPreparedCiVerdict({ingress,graph,delivery,claim,wake,env,workerRunId,eligible}={}){
+ const v=claim?.prepared_ci_corrective_verdict_scope,h=ingress?.prepared_frozen_ci_admission;
+ const hash=/^sha256:[a-f0-9]{64}$/;
+ if(!eligible||env?.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'||
+  !v||!h||!UUID.test(v.approval_request_id||'')||!UUID.test(v.independent_worker_run_id||'')||
+  !UUID.test(workerRunId||'')||v.independent_worker_run_id===workerRunId||
+  !hash.test(v.execution_identity_sha256||'')||!hash.test(v.receipt_sha256||'')||
+  v.execution_identity_sha256===h.preparation_receipt_sha256||
+  ['owner_id','shift_id','original_work_id','source_ref','maintenance_id','continuity_root_id','continuity_head_sha256',
+   'continuity_revision','preparation_receipt_sha256','frozen_test_source_sha256'].some(k=>v[k]==null||v[k]!==h[k])||
+  graph?.owner_id!==v.owner_id||delivery?.owner_id!==v.owner_id||delivery.shift_id!==v.shift_id||
+  delivery.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||v.release_sha!==delivery.release_sha||
+  claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.event_id!==delivery.event_id||
+  claim.worker_run_id!==workerRunId||claim.original_work_id!==v.original_work_id||claim.source_ref!==v.source_ref||
+  wake?.status!=='SHIFT_WORKER_PULSE_DURABLY_RECORDED'||wake.shift_id!==v.shift_id||wake.installation_authorized!==false||
+  ingress.execution_authorized!==false||ingress.replay_authorized!==false||v.read_only!==true||
+  ['execution_authorized','installation_authorized','replay_authorized','original_job_completed','production_changed'].some(k=>v[k]!==false))
+  return null;
+ return freeze({verdict_request_id:v.approval_request_id,verdict_receipt_sha256:v.receipt_sha256,
+  event_id:delivery.event_id,shift_id:v.shift_id,continuity_root_id:v.continuity_root_id,
+  continuity_head_sha256:v.continuity_head_sha256,continuity_revision:v.continuity_revision,prepared_frozen_ci_admission:h});
+}
+async function returnClaimedPreparedCiVerdict({db,env=process.env,direction,workerRunId,leaseId,release,
+ fetchImpl=fetch,call=shiftRpc}={}){
+ const hold=()=>freeze({status:'EXACT_PRIVATE_CORRECTIVE_VERDICT_RETURN_UNVERIFIED_NO_REPLAY',
+  execution_authorized:false,installation_authorized:false,replay_authorized:false});
+ if(!UUID.test(direction?.verdict_request_id||'')||!UUID.test(direction.event_id||'')||!UUID.test(leaseId||'')||
+   release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==workerRunId||
+   release.shift_id!==direction.shift_id||release.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
+   release.release_activated!==false||release.original_job_completed!==false)return hold();
+ const result=await call(db,'reality_record_private_corrective_verdict_return_v1',{
+  p_request_id:direction.verdict_request_id,p_event_id:direction.event_id,p_worker_run_id:workerRunId,
+  p_lease_id:leaseId,p_receipt_sha256:direction.verdict_receipt_sha256},{fetchImpl,timeoutMs:5500});
+ const expected={REVIEWED_ASSERTION_PASSED:'VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW',
+  REVIEWED_ASSERTION_REPRODUCED:'QUALIFY_EXACT_PRIVATE_CI_REFINEMENT_NO_REPLAY',INDETERMINATE:'RECONCILE_EXACT_PRIVATE_CI_OUTCOME_NO_REPLAY'};
+ if(result?.status!=='EXACT_PRIVATE_CORRECTIVE_VERDICT_RETURNED_TO_CONTINUITY'||result.event_id!==direction.event_id||
+  result.approval_request_id!==direction.verdict_request_id||result.return_worker_run_id!==workerRunId||
+  result.receipt_sha256!==direction.verdict_receipt_sha256||result.continuity_return_verified!==true||
+  !Object.hasOwn(expected,result.verdict)||result.next_qualified_action!==expected[result.verdict]||
+  ['execution_authorized','installation_authorized','replay_authorized','original_job_completed','production_changed'].some(k=>result[k]!==false))
+  return hold();
+ return freeze(result);
 }
 
 async function runClaimedPreparedCiDispatch({db,env=process.env,direction,workerRunId,leaseId,release,fetchImpl=fetch}={}){
@@ -1705,7 +1756,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- selectClaimedPreparedCiDispatch,selectClaimedPreparedCiObservation,runClaimedPreparedCiDispatch,returnClaimedPreparedCiProcessObservation,verifyClaimedMaintenanceCaseCi,runClaimedCaseCiEvidenceReturn,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedUniverseSourceDiagnosis,returnClaimedUniverseInvocationEvidence,runClaimedContinuityIndependentReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,returnClaimedChatReviewEscalation,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,publishClaimedPreparedAssertionReview,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ selectClaimedPreparedCiDispatch,selectClaimedPreparedCiObservation,selectClaimedPreparedCiVerdict,returnClaimedPreparedCiVerdict,runClaimedPreparedCiDispatch,returnClaimedPreparedCiProcessObservation,verifyClaimedMaintenanceCaseCi,runClaimedCaseCiEvidenceReturn,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedUniverseSourceDiagnosis,returnClaimedUniverseInvocationEvidence,runClaimedContinuityIndependentReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,returnClaimedChatReviewEscalation,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,publishClaimedPreparedAssertionReview,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

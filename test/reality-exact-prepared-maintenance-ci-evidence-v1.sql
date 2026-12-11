@@ -21,7 +21,7 @@ CREATE TABLE reality_internal.final_loop_resume_events_v1(
  signal_next_action text,source_receipt_sha256 text,previous_receipt_sha256 text,
  governed_wake_worker_run_id uuid,release_continuation_claim_id uuid,observed_at timestamptz,
  continuity_head_sha256 text,continuity_revision bigint,
- event_causality_sha256 text,governed_wake_requested_at timestamptz);
+ event_causality_sha256 text,governed_wake_requested_at timestamptz,governed_wake_request_id bigint);
 CREATE UNIQUE INDEX fixture_prepared_admission_wake_once ON reality_internal.final_loop_resume_events_v1
  (shift_id,original_work_id,source_receipt_sha256) WHERE signal_kind='PREPARED_CI_ADMISSION_APPROVED';
 CREATE UNIQUE INDEX fixture_prepared_verification_wake_once ON reality_internal.final_loop_resume_events_v1
@@ -138,6 +138,16 @@ CREATE FUNCTION public.reality_read_exact_same_original_recovery_ci_candidate_v2
  RETURNS jsonb LANGUAGE sql AS $f$
   SELECT CASE WHEN $1 @> current_setting('fixture.exact_retest_expected',true)::jsonb
    THEN current_setting('fixture.exact_retest_candidate',true)::jsonb END $f$;
+-- Verify the successor writer with a scoped warrant fixture. The separate
+-- Start Job fixtures exercise the real consent reader.
+CREATE FUNCTION reality_internal.read_start_job_internal_action_v1(uuid,uuid,text,uuid,text,text)
+ RETURNS jsonb LANGUAGE sql AS $scope$
+  SELECT CASE WHEN $1::text=current_setting('fixture.verdict_owner',true)
+   AND $2::text=current_setting('fixture.verdict_shift',true)
+   AND $3=current_setting('fixture.verdict_plan',true)
+   AND $4::text=current_setting('fixture.verdict_maintenance',true)
+   AND $5=current_setting('fixture.verdict_source',true)
+   AND $6='VERIFY_INDEPENDENTLY' THEN '{"read_only":true}'::jsonb END $scope$;
 DO $retest_key$
 DECLARE ctx jsonb; receipt text:='sha256:'||repeat('a',64); identity text;
 BEGIN
@@ -612,12 +622,21 @@ BEGIN
   DECLARE
    retest_request uuid:=gen_random_uuid(); retest_claim uuid:=gen_random_uuid();
    original_dispatch jsonb; corrected_evidence jsonb; actual jsonb; exact_preparation jsonb;
+   corrected_exit jsonb; demand jsonb; decision jsonb; successor_event uuid;
+   outcome_worker uuid:=gen_random_uuid(); outcome_lease uuid:=gen_random_uuid();
+   return_worker uuid:=gen_random_uuid(); return_lease uuid:=gen_random_uuid();
   BEGIN
    SELECT exact_test_dispatch INTO STRICT original_dispatch
     FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=approval_request;
+   corrected_exit:=((original_dispatch->'independent_process_observation')-'status'-'receipt_sha256')||
+    jsonb_build_object('approval_request_id',retest_request,'dispatch_claim_id',retest_claim,'provider_exit_code',0,
+     'independent_worker_run_id',outcome_worker,'provider_command_id','cmd_corrective_return_fixture','runner_session_id','sbx_corrective_return_fixture');
+   corrected_exit:=corrected_exit||jsonb_build_object('status','EXACT_PRIVATE_CI_EXIT_OBSERVATION_RECORDED',
+    'receipt_sha256','sha256:'||encode(sha256(convert_to(corrected_exit::text,'UTF8')),'hex'));
    corrected_evidence:=((original_dispatch->'independent_assertion_evidence')-'status'-'receipt_sha256')||
     jsonb_build_object('approval_request_id',retest_request,'dispatch_claim_id',retest_claim,
      'execution_identity_sha256',retest_key,'asserted_outcome','REVIEWED_ASSERTION_PASSED',
+     'independent_worker_run_id',outcome_worker,'exit_receipt_sha256',corrected_exit->'receipt_sha256',
      'provider_command_id','cmd_corrective_return_fixture','runner_session_id','sbx_corrective_return_fixture');
    corrected_evidence:=corrected_evidence||jsonb_build_object(
     'status','EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_RECORDED',
@@ -629,15 +648,61 @@ BEGIN
    VALUES(retest_request,o,s,'fixture-retest.vercel.app',release,admit_action,retest,'sha256:'||repeat('5',64),'CLAIMED_ONCE',retest_claim,
     original_dispatch||jsonb_build_object('execution_identity_sha256',retest_key,'independent_assertion_evidence',corrected_evidence,
      'command_id','cmd_corrective_return_fixture','session_id','sbx_corrective_return_fixture',
-     'independent_process_observation',(original_dispatch->'independent_process_observation')||jsonb_build_object(
-      'provider_exit_code',0,'provider_command_id','cmd_corrective_return_fixture','runner_session_id','sbx_corrective_return_fixture')));
+     'independent_process_observation',corrected_exit));
+   INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES
+    (outcome_worker,'COMPLETED','EXACT_PREPARED_CI_INDEPENDENT_OBSERVATION',now(),now()-interval '5 seconds');
+   INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES
+    (outcome_worker,o,s,gen_random_uuid(),release,'NORMAL_SIGNED_SHIFT',ARRAY['READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY'],outcome_lease,now());
+   INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
+    (outcome_lease,'preview-governed-employee-shift-worker',now(),now()-interval '1 minute',now()+interval '5 minutes');
+   INSERT INTO reality_internal.final_loop_resume_events_v1(owner_id,shift_id,original_work_id,source_ref,state,signal_kind,
+    signal_next_action,source_receipt_sha256,previous_receipt_sha256,governed_wake_worker_run_id)
+   VALUES(o,s,work,source,'SHADOW_OBSERVED','PREPARED_CI_COMMAND_PINNED','READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY',
+    corrected_exit->>'receipt_sha256',retest_key,outcome_worker);
    exact_preparation:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(s,m,work,receipt);
    actual:=reality_internal.read_closed_prepared_ci_assertion_return_v1(exact_preparation);
    IF NOT coalesce(actual @> jsonb_build_object('approval_request_id',retest_request,'execution_identity_sha256',retest_key,
      'corrective_retest',true,'next_qualified_action','VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW',
      'installation_authorized',false,'execution_authorized',false,'replay_authorized',false),false)
    THEN RAISE EXCEPTION 'CORRECTIVE_RESULT_LOST_BEHIND_ORIGINAL_ASSERTION %',actual;END IF;
+   IF reality_internal.stage_private_corrective_verdict_wake_v1(retest_request) IS NOT NULL
+   THEN RAISE EXCEPTION 'SUCCESSOR_WOKE_WITHOUT_CURRENT_VERIFIER_WARRANT';END IF;
+   PERFORM set_config('fixture.verdict_owner',o::text,true);
+   PERFORM set_config('fixture.verdict_shift',s::text,true);
+   PERFORM set_config('fixture.verdict_plan',review,true);
+   PERFORM set_config('fixture.verdict_maintenance',m::text,true);
+   PERFORM set_config('fixture.verdict_source',source,true);
+   UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=NULL WHERE claim_id=outcome_lease;
+   IF reality_internal.stage_private_corrective_verdict_wake_v1(retest_request) IS NOT NULL
+   THEN RAISE EXCEPTION 'SUCCESSOR_WOKE_BEFORE_VERIFIER_LEASE_CLOSED';END IF;
+   UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=now() WHERE claim_id=outcome_lease;
+   demand:=reality_internal.read_private_corrective_verdict_demand_v1(retest_request);
+   successor_event:=reality_internal.stage_private_corrective_verdict_wake_v1(retest_request);
+   IF successor_event IS NULL OR reality_internal.stage_private_corrective_verdict_wake_v1(retest_request) IS NOT NULL
+    OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=successor_event
+     AND signal_kind='PREPARED_CI_CORRECTIVE_VERDICT' AND source_receipt_sha256=demand->>'receipt_sha256')
+   THEN RAISE EXCEPTION 'EXACT_CORRECTIVE_VERDICT_DID_NOT_CREATE_ONE_SUCCESSOR'; END IF;
+   INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES
+    (return_worker,'STARTED','EXACT_PREPARED_CI_CORRECTIVE_VERDICT_RETURN',NULL,now());
+   INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1 VALUES
+    (return_worker,o,s,gen_random_uuid(),release,'NORMAL_SIGNED_SHIFT',ARRAY[admit_action],return_lease,now());
+   INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
+    (return_lease,'preview-governed-employee-shift-worker',NULL,now()-interval '1 second',now()+interval '5 minutes');
+   -- Stand in only for the existing signed HTTP delivery and claim.
+   UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_worker_run_id=return_worker,
+    governed_wake_request_id=1 WHERE event_id=successor_event;
+   SET LOCAL ROLE service_role;
+   IF public.reality_record_private_corrective_verdict_return_v1(retest_request,successor_event,return_worker,verify_lease,demand->>'receipt_sha256') IS NOT NULL
+   THEN RAISE EXCEPTION 'SUCCESSOR_ACK_ACCEPTED_FOREIGN_LEASE';END IF;
+   decision:=public.reality_record_private_corrective_verdict_return_v1(retest_request,successor_event,return_worker,return_lease,demand->>'receipt_sha256');
+   IF NOT coalesce(decision @> '{"status":"EXACT_PRIVATE_CORRECTIVE_VERDICT_RETURNED_TO_CONTINUITY",
+     "continuity_return_verified":true,"installation_authorized":false,"next_qualified_action":"VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW"}'::jsonb,false)
+   THEN RAISE EXCEPTION 'SIGNED_CORRECTIVE_SUCCESSOR_DID_NOT_RETURN_TO_CONTINUITY %',decision;END IF;
+   RESET ROLE;
+   RAISE NOTICE 'EXACT_CORRECTIVE_VERDICT_QUEUED_ONCE_AND_RETURNED_THROUGH_SIGNED_SUCCESSOR';
    DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=retest_request;
+   DELETE FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=successor_event OR governed_wake_worker_run_id=outcome_worker;
+   DELETE FROM reality_internal.final_loop_resume_conditions_v1 WHERE original_work_id=work AND condition_kind='PREPARED_CI_CORRECTIVE_VERDICT';
    IF (SELECT exact_test_dispatch FROM reality_internal.governed_worker_release_approvals_v1
     WHERE request_id=approval_request) IS DISTINCT FROM original_dispatch
    THEN RAISE EXCEPTION 'CORRECTIVE_RETURN_OVERWROTE_ORIGINAL_ASSERTION';END IF;

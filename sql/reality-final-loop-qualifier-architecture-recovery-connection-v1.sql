@@ -2056,6 +2056,23 @@ BEGIN
    ledger_context:=pg_catalog.jsonb_build_object('original_work_id',claimed_event.original_work_id,
     'source_ref',claimed_event.source_ref,'continuity_head_sha256',claimed_event.continuity_head_sha256,
     'continuity_revision',claimed_event.continuity_revision,'observation_sha256',ledger_condition->>'observation_sha256');
+  ELSIF claimed_event.signal_kind='PREPARED_CI_CORRECTIVE_VERDICT' THEN
+   SELECT v.proof INTO STRICT evidence
+   FROM reality_internal.governed_worker_release_approvals_v1 a
+   CROSS JOIN LATERAL (SELECT reality_internal.read_private_corrective_verdict_demand_v1(a.request_id) AS proof) v
+   WHERE a.owner_id=p_owner_id AND a.shift_id=p_shift_id AND a.release_sha=p_release_sha
+    AND a.runtime_scope->>'plan_fingerprint'=p_plan_fingerprint
+    AND a.runtime_scope->>'original_work_id'=claimed_event.original_work_id AND a.runtime_scope->>'source_ref'=claimed_event.source_ref
+    AND a.runtime_scope->>'retest_identity_sha256'=claimed_event.previous_receipt_sha256
+    AND v.proof @> pg_catalog.jsonb_build_object('receipt_sha256',claimed_event.source_receipt_sha256,
+     'continuity_head_sha256',claimed_event.continuity_head_sha256,'continuity_revision',claimed_event.continuity_revision);
+   IF claimed_event.signal_next_action<>'RECONCILE_EXACT_PRIVATE_CI_CORRECTIVE_VERDICT_NO_REPLAY'
+    OR claimed_event.release_continuation_claim_id IS NOT NULL
+    OR evidence->>'independent_worker_run_id'=p_worker_run_id::text THEN
+    RAISE EXCEPTION 'PRIVATE_CORRECTIVE_VERDICT_EVENT_UNVERIFIED';
+   END IF;
+   ledger_context:=pg_catalog.jsonb_build_object('original_work_id',claimed_event.original_work_id,
+    'source_ref',claimed_event.source_ref,'prepared_ci_corrective_verdict_scope',evidence);
   ELSIF claimed_event.signal_kind='PREPARED_CI_COMMAND_PINNED' THEN
    evidence:=reality_internal.read_prepared_ci_verification_demand_v1(p_owner_id,p_shift_id,p_release_sha,p_plan_fingerprint,
     claimed_event.original_work_id,claimed_event.source_receipt_sha256);
@@ -2294,7 +2311,7 @@ CREATE OR REPLACE FUNCTION reality_internal.notify_final_loop_governed_trigger_v
 AS $function$
 DECLARE w record; l record; e record; target text; token text; bypass text;
         req bigint; now_at timestamptz:=pg_catalog.clock_timestamp(); is_start boolean;
-        approved_sha text; nonce uuid; wake_event_id uuid; release_claim uuid; review_release boolean:=false; admission_release boolean:=false; admission record; diagnostic_release boolean:=false; triage_release boolean:=false; diagnostic record; diagnostic_event uuid; activation_request uuid; activation_result jsonb; delivery_recovery jsonb; triage_review jsonb;
+        approved_sha text; nonce uuid; wake_event_id uuid; release_claim uuid; review_release boolean:=false; admission_release boolean:=false; admission record; diagnostic_release boolean:=false; triage_release boolean:=false; diagnostic record; diagnostic_event uuid; activation_request uuid; activation_result jsonb; delivery_recovery jsonb; triage_review jsonb; prepared_ci_event boolean:=false;
 BEGIN
  -- Both existing release activation and Final Loop notifications coordinate
  -- on the same stable worker alias. An unavailable fence is not permission.
@@ -2368,6 +2385,74 @@ BEGIN
       'EARLIER_ACTIVATION_DELIVERY_RECONCILIATION_REQUIRED','ACTIVATION_TRANSPORT_ALREADY_CLAIMED') THEN RETURN NULL;END IF;
   END IF;
  END IF;
+ -- An exact prepared-CI packet independently proved that this same
+ -- deployment was already running on the pinned worker alias. This route
+ -- admits only its own prepared-CI events, never a legacy start or work.
+ IF target='https://reality-signed-worker-maloney2323-5310s-projects.vercel.app/api/reality/governed-employee-shift-worker'
+  AND approved_sha~'^[a-f0-9]{40}$' AND pg_catalog.to_regprocedure(
+   'reality_internal.stage_prepared_ci_approval_wake_v1(uuid,uuid,text,text)') IS NOT NULL THEN
+  SELECT x.* INTO w FROM reality_internal.governed_employee_completion_warrants_v1 x
+   JOIN reality_internal.governed_employee_shifts_v1 sh
+    ON sh.owner_id=x.owner_id AND sh.shift_id=x.shift_id AND sh.plan_fingerprint=x.plan_fingerprint
+   WHERE x.shift_id=p_shift_id AND x.state='ACTIVE'
+    AND x.mode='UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS'
+    AND sh.authorized_at IS NOT NULL AND sh.closed_at IS NULL
+    AND sh.planned_start_at<=now_at AND sh.planned_end_at>now_at
+    AND EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 p
+     WHERE p.owner_id=x.owner_id AND p.shift_id=x.shift_id AND p.release_sha=approved_sha
+      AND p.previous_release_sha=approved_sha AND p.runtime_scope->>'plan_fingerprint'=x.plan_fingerprint
+      AND p.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+      AND p.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
+      AND p.runtime_scope @> '{"target_environment":"CANONICAL_BENCHMARK_PREVIEW","runtime_same_shift_verified":true,"independent_gateway_ci_verified":true,"production_changed":false,"installation_authorized":false}'::jsonb
+      AND p.state IN ('APPROVED_ONCE','CLAIMED_ONCE') AND p.runtime_scope ? 'retest_identity_sha256'
+      AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+       WHERE newer.scheduled_alias=p.scheduled_alias AND newer.release_sha<>approved_sha
+        AND newer.provider_alias_observed_at>=p.prepared_at))
+   ORDER BY x.shift_id LIMIT 1 FOR UPDATE OF x SKIP LOCKED;
+  IF FOUND THEN
+   PERFORM reality_internal.stage_prepared_ci_approval_wake_v1(w.owner_id,w.shift_id,approved_sha,w.plan_fingerprint);
+   PERFORM reality_internal.stage_prepared_ci_verification_wake_v1(w.owner_id,w.shift_id,approved_sha,w.plan_fingerprint);
+   SELECT p.* INTO e FROM reality_internal.final_loop_resume_events_v1 p
+   JOIN reality_internal.final_loop_resume_conditions_v1 c ON c.owner_id=p.owner_id AND c.shift_id=p.shift_id
+    AND c.original_work_id=p.original_work_id AND c.source_ref=p.source_ref AND c.condition_kind=p.signal_kind
+    AND c.continuity_head_sha256=p.continuity_head_sha256 AND c.continuity_revision=p.continuity_revision
+    AND c.subscribed_receipt_sha256=p.previous_receipt_sha256 AND c.next_qualified_action=p.signal_next_action
+   WHERE p.owner_id=w.owner_id AND p.shift_id=w.shift_id AND p.state='SHADOW_PENDING'
+    AND p.governed_wake_requested_at IS NOT NULL AND p.governed_wake_request_id IS NULL AND p.governed_wake_worker_run_id IS NULL
+    AND p.parent_continuation_stage IS NULL AND p.ledger_return_condition_sha256 IS NULL
+    AND p.release_continuation_claim_id IS NULL
+    AND EXISTS (SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+     WHERE a.owner_id=p.owner_id AND a.shift_id=p.shift_id AND a.release_sha=approved_sha AND a.previous_release_sha=approved_sha
+      AND a.runtime_scope->>'plan_fingerprint'=w.plan_fingerprint AND a.runtime_scope->>'original_work_id'=p.original_work_id
+      AND a.runtime_scope->>'source_ref'=p.source_ref AND a.runtime_scope ? 'retest_identity_sha256'
+      AND a.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+      AND a.runtime_scope->>'retest_identity_sha256'=
+       CASE WHEN p.signal_kind='PREPARED_CI_ADMISSION_APPROVED' THEN p.source_receipt_sha256 ELSE p.previous_receipt_sha256 END)
+    AND (CASE p.signal_kind
+      WHEN 'PREPARED_CI_ADMISSION_APPROVED' THEN p.signal_next_action='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+       AND reality_internal.exact_prepared_ci_event_approval_current_v1(p.owner_id,p.shift_id,p.original_work_id,p.source_ref,
+        p.continuity_revision,p.continuity_head_sha256,p.source_receipt_sha256,p.previous_receipt_sha256,approved_sha)
+      WHEN 'PREPARED_CI_COMMAND_PINNED' THEN p.signal_next_action='READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY'
+       AND reality_internal.read_prepared_ci_verification_demand_v1(p.owner_id,p.shift_id,approved_sha,w.plan_fingerprint,
+        p.original_work_id,p.source_receipt_sha256) @> pg_catalog.jsonb_build_object(
+         'execution_identity_sha256',p.previous_receipt_sha256,'source_ref',p.source_ref,
+         'continuity_head_sha256',p.continuity_head_sha256,'continuity_revision',p.continuity_revision)
+      WHEN 'PREPARED_CI_CORRECTIVE_VERDICT' THEN p.signal_next_action='RECONCILE_EXACT_PRIVATE_CI_CORRECTIVE_VERDICT_NO_REPLAY'
+       AND EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 a
+        WHERE a.owner_id=p.owner_id AND a.shift_id=p.shift_id AND a.release_sha=approved_sha
+         AND a.runtime_scope->>'retest_identity_sha256'=p.previous_receipt_sha256
+         AND reality_internal.read_private_corrective_verdict_demand_v1(a.request_id) @> pg_catalog.jsonb_build_object(
+          'receipt_sha256',p.source_receipt_sha256,'continuity_head_sha256',p.continuity_head_sha256,
+          'continuity_revision',p.continuity_revision,'original_work_id',p.original_work_id,'source_ref',p.source_ref))
+      ELSE false END)
+    AND p.event_causality_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+     p.shift_id::text||'|'||p.original_work_id||'|'||p.continuity_head_sha256||'|'||p.continuity_revision::text||'|'||
+     p.previous_receipt_sha256||'|'||p.source_receipt_sha256,'UTF8')),'hex')
+   ORDER BY p.created_at,p.event_id LIMIT 1 FOR UPDATE OF p SKIP LOCKED;
+   IF FOUND THEN is_start:=false;prepared_ci_event:=true;END IF;
+  END IF;
+ END IF;
+ IF NOT prepared_ci_event THEN
  -- Select only the independently observed current alias binding. The same
  -- broker and worker lease are used before or after an original exists.
  -- A diagnostic release has a separate evidence-only event, using the same
@@ -2832,6 +2917,7 @@ BEGIN
  END IF;
  END IF; -- end legacy original-bound selection
  END IF; -- end diagnostic vs existing release selection
+ END IF; -- end exact prepared-CI transport versus existing releases
  -- A new authorized start or current evidence can clear only the idle cooldown.
  UPDATE reality_internal.governed_preview_shift_worker_leases_v1
  SET next_wake_at=now_at WHERE worker_key='preview-governed-employee-shift-worker'
@@ -4365,14 +4451,17 @@ ALTER TABLE reality_internal.final_loop_resume_conditions_v1
  ADD CONSTRAINT final_loop_resume_conditions_v1_condition_kind_check CHECK(condition_kind IN
  ('QUALIFIER_PROOF_CHANGED','INDEPENDENT_FROZEN_CI_RECEIPT','VERIFIED_SUSPENSION_INVESTIGATION',
  'VERIFIED_INVESTIGATION_REVIEW','VERIFIED_REVIEW_TECHNICAL_EVIDENCE','VERIFIED_RESERVED_PROVIDER_INVESTIGATION',
- 'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFIED_DIAGNOSTIC_TEST_PREPARATION','PREPARED_CI_ADMISSION_APPROVED','PREPARED_CI_COMMAND_PINNED'));
+ 'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFIED_DIAGNOSTIC_TEST_PREPARATION','PREPARED_CI_ADMISSION_APPROVED','PREPARED_CI_COMMAND_PINNED','PREPARED_CI_CORRECTIVE_VERDICT'));
 ALTER TABLE reality_internal.final_loop_resume_events_v1
  DROP CONSTRAINT IF EXISTS final_loop_resume_events_v1_signal_kind_check;
 ALTER TABLE reality_internal.final_loop_resume_events_v1
  ADD CONSTRAINT final_loop_resume_events_v1_signal_kind_check CHECK(signal_kind IN
  ('QUALIFIER_PROOF_CHANGED','INDEPENDENT_FROZEN_CI_RECEIPT','VERIFIED_SUSPENSION_INVESTIGATION',
  'VERIFIED_INVESTIGATION_REVIEW','VERIFIED_REVIEW_TECHNICAL_EVIDENCE','VERIFIED_RESERVED_PROVIDER_INVESTIGATION',
- 'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFIED_DIAGNOSTIC_TEST_PREPARATION','PREPARED_CI_ADMISSION_APPROVED','PREPARED_CI_COMMAND_PINNED'));
+ 'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFIED_DIAGNOSTIC_TEST_PREPARATION','PREPARED_CI_ADMISSION_APPROVED','PREPARED_CI_COMMAND_PINNED','PREPARED_CI_CORRECTIVE_VERDICT'));
+CREATE UNIQUE INDEX IF NOT EXISTS final_loop_corrective_ci_verdict_wake_once_v1
+ ON reality_internal.final_loop_resume_events_v1(owner_id,shift_id,original_work_id,previous_receipt_sha256)
+ WHERE signal_kind='PREPARED_CI_CORRECTIVE_VERDICT';
 CREATE UNIQUE INDEX IF NOT EXISTS final_loop_prepared_ci_verification_wake_once_v1
  ON reality_internal.final_loop_resume_events_v1(shift_id,original_work_id,previous_receipt_sha256)
  WHERE signal_kind='PREPARED_CI_COMMAND_PINNED';
@@ -4889,7 +4978,7 @@ BEGIN
  -- The existing notifier stages this event inside its normal transport lock.
  -- The insert trigger must not re-enter the notifier on that same event.
  IF TG_TABLE_NAME='final_loop_resume_events_v1' THEN
-  IF NEW.signal_kind IN ('VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE','PREPARED_CI_ADMISSION_APPROVED','PREPARED_CI_COMMAND_PINNED') THEN RETURN NEW;END IF;
+  IF NEW.signal_kind IN ('VERIFIED_EXACT_SAME_ORIGINAL_CI_FAILURE','PREPARED_CI_ADMISSION_APPROVED','PREPARED_CI_COMMAND_PINNED','PREPARED_CI_CORRECTIVE_VERDICT') THEN RETURN NEW;END IF;
  END IF;
  -- Preserve reserved provider uncertainty on actual terminal worker records.
  -- No new notification route, no direct HTTP call, no execution grant.
@@ -5167,6 +5256,17 @@ BEGIN
        OR (r.worker_stage='WORKER_RESPONSE_PUBLICATION'
         AND 'READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY'=ANY(w.registered_capabilities)));
     END IF;
+    IF pg_catalog.to_regprocedure('reality_internal.stage_private_corrective_verdict_wake_v1(uuid)') IS NOT NULL THEN
+     PERFORM reality_internal.stage_private_corrective_verdict_wake_v1(a.request_id)
+     FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+     JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
+      AND r.status='COMPLETED' AND r.worker_stage='EXACT_PREPARED_CI_INDEPENDENT_OBSERVATION' AND r.finished_at<=NEW.released_at
+     JOIN reality_internal.governed_worker_release_approvals_v1 a
+      ON a.owner_id=w.owner_id AND a.shift_id=w.shift_id AND a.release_sha=w.running_release_sha
+      AND a.exact_test_dispatch#>>'{independent_process_observation,independent_worker_run_id}'=r.run_id::text
+      AND a.runtime_scope ? 'retest_identity_sha256'
+     WHERE w.worker_lease_id=NEW.claim_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
+    END IF;
     -- The closed corrective builder can notify only the exact independent
     -- preparation controller. It cannot dispatch or approve the retest.
     IF pg_catalog.to_regprocedure('reality_internal.notify_benchmark_corrective_retest_preparation_v1(uuid)') IS NOT NULL THEN
@@ -5179,6 +5279,12 @@ BEGIN
        AND a.runtime_scope->>'private_recovery_failure_v1'='true'
       WHERE w.worker_lease_id=NEW.claim_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
     END IF;
+    PERFORM reality_internal.notify_final_loop_governed_trigger_v1(w.shift_id)
+    FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+    JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
+     AND r.status='COMPLETED' AND r.finished_at<=NEW.released_at
+     AND r.worker_stage IN ('EXACT_PREPARED_CI_SIGNED_DISPATCH','EXACT_PREPARED_CI_INDEPENDENT_OBSERVATION')
+    WHERE w.worker_lease_id=NEW.claim_id AND w.operating_lane='NORMAL_SIGNED_SHIFT';
     -- A lease-release event is the existing missed-wake recovery boundary.
     -- Never create a second scheduler or repeat a consumed claim.
     IF reality_internal.try_staged_parent_integration_recovery_v1(NULL,NULL)

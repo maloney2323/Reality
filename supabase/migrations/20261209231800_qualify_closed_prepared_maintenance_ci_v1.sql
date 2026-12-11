@@ -1344,3 +1344,160 @@ REVOKE ALL ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_stage_i
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_stage_input_v1(uuid,uuid,uuid,text,text)
  TO service_role;
+
+-- An observed corrective exit can only become a successor through the
+-- closed independent verifier lease. Unknown outcomes never grant a retry.
+CREATE OR REPLACE FUNCTION reality_internal.read_private_corrective_verdict_demand_v1(p_request_id uuid)
+ RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $verdict_demand$
+DECLARE a record; proof jsonb; verdict jsonb; obs jsonb; identity text; action text; result jsonb;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') OR p_request_id IS NULL THEN RETURN NULL; END IF;
+ SELECT t.* INTO STRICT a FROM reality_internal.governed_worker_release_approvals_v1 t
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w
+  ON w.worker_run_id::text=t.exact_test_dispatch#>>'{independent_process_observation,independent_worker_run_id}'
+  AND w.owner_id=t.owner_id AND w.shift_id=t.shift_id AND w.running_release_sha=t.release_sha
+  AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+  AND 'READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY'=ANY(w.registered_capabilities)
+ JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=w.worker_run_id
+  AND run.status='COMPLETED' AND run.worker_stage='EXACT_PREPARED_CI_INDEPENDENT_OBSERVATION'
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+  AND l.released_at>=run.finished_at AND run.started_at>=l.claimed_at AND run.finished_at<=l.lease_expires_at
+ JOIN reality_internal.final_loop_resume_events_v1 ev ON ev.governed_wake_worker_run_id=w.worker_run_id
+  AND ev.owner_id=t.owner_id AND ev.shift_id=t.shift_id AND ev.original_work_id=t.runtime_scope->>'original_work_id'
+  AND ev.source_ref=t.runtime_scope->>'source_ref' AND ev.signal_kind='PREPARED_CI_COMMAND_PINNED'
+  AND ev.previous_receipt_sha256=reality_internal.prepared_ci_execution_identity_v1(t.runtime_scope)
+ WHERE t.request_id=p_request_id AND t.state='CLAIMED_ONCE' AND t.claim_id IS NOT NULL
+  AND t.runtime_scope ? 'retest_identity_sha256'
+  AND t.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  AND t.exact_test_dispatch->>'state'='PROVIDER_RUN_PINNED'
+  AND t.exact_test_dispatch#>>'{independent_process_observation,independent_worker_run_id}'<>
+    t.exact_test_dispatch->>'worker_run_id';
+ identity:=reality_internal.prepared_ci_execution_identity_v1(a.runtime_scope);
+ obs:=a.exact_test_dispatch->'independent_process_observation';
+ IF identity IS NULL OR identity IS DISTINCT FROM a.exact_test_dispatch->>'execution_identity_sha256'
+  OR NOT coalesce(obs @> pg_catalog.jsonb_build_object('status','EXACT_PRIVATE_CI_EXIT_OBSERVATION_RECORDED',
+    'runner_session_id',a.exact_test_dispatch->'session_id','provider_command_id',a.exact_test_dispatch->'command_id',
+    'approval_request_id',a.request_id,'dispatch_claim_id',a.claim_id,'test_verdict_verified',false),false)
+  OR obs->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    (obs-'status'-'receipt_sha256')::text,'UTF8')),'hex')
+ THEN RETURN NULL;END IF;
+ IF pg_catalog.to_regprocedure('reality_internal.read_start_job_internal_action_v1(uuid,uuid,text,uuid,text,text)') IS NULL
+  OR reality_internal.read_start_job_internal_action_v1(a.owner_id,a.shift_id,a.runtime_scope->>'plan_fingerprint',
+   (a.runtime_scope->>'maintenance_id')::uuid,a.runtime_scope->>'source_ref','VERIFY_INDEPENDENTLY') IS NULL
+ THEN RETURN NULL; END IF;
+ proof:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(a.shift_id,
+  (a.runtime_scope->>'maintenance_id')::uuid,a.runtime_scope->>'original_work_id',a.runtime_scope->>'preparation_receipt_sha256');
+ IF NOT coalesce(proof @> pg_catalog.jsonb_build_object(
+  'owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id',a.runtime_scope->'original_work_id',
+  'source_ref',a.runtime_scope->'source_ref','continuity_head_sha256',a.runtime_scope->'continuity_head_sha256',
+  'continuity_root_id',a.runtime_scope->'continuity_root_id','continuity_revision',a.runtime_scope->'continuity_revision',
+  'frozen_test_source_sha256',a.runtime_scope->'frozen_test_source_sha256'),false)
+ THEN RETURN NULL; END IF;
+ verdict:=reality_internal.read_closed_prepared_ci_assertion_return_v1(proof);
+ IF NOT coalesce(verdict @> pg_catalog.jsonb_build_object('approval_request_id',a.request_id,
+  'corrective_retest',true,'execution_identity_sha256',identity,'execution_authorized',false,
+  'installation_authorized',false,'replay_authorized',false),false) THEN verdict:=NULL;END IF;
+ action:=CASE verdict->>'asserted_outcome'
+  WHEN 'REVIEWED_ASSERTION_PASSED' THEN 'VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW'
+  WHEN 'REVIEWED_ASSERTION_REPRODUCED' THEN 'QUALIFY_EXACT_PRIVATE_CI_REFINEMENT_NO_REPLAY'
+  ELSE 'RECONCILE_EXACT_PRIVATE_CI_OUTCOME_NO_REPLAY' END;
+ result:=pg_catalog.jsonb_build_object('owner_id',a.owner_id,'shift_id',a.shift_id,'release_sha',a.release_sha,
+  'plan_fingerprint',a.runtime_scope->'plan_fingerprint','approval_request_id',a.request_id,
+  'maintenance_id',proof->'maintenance_id','original_work_id',proof->'original_work_id','source_ref',proof->'source_ref',
+  'continuity_root_id',proof->'continuity_root_id','continuity_head_sha256',proof->'continuity_head_sha256',
+  'continuity_revision',proof->'continuity_revision','preparation_receipt_sha256',proof->'preparation_receipt_sha256',
+  'frozen_test_source_sha256',proof->'frozen_test_source_sha256','execution_identity_sha256',identity,
+  'independent_worker_run_id',obs->'independent_worker_run_id','exit_receipt_sha256',obs->'receipt_sha256',
+  'assertion_receipt_sha256',verdict->'assertion_receipt_sha256',
+  'verdict',coalesce(verdict->>'asserted_outcome','INDETERMINATE'),
+  'tested_artifact_sha256',a.runtime_scope->'approved_runnable_artifact_sha256',
+  'next_qualified_action',action,'read_only',true,'execution_authorized',false,'installation_authorized',false,
+  'replay_authorized',false,'original_job_completed',false,'production_changed',false);
+ RETURN result||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to(result::text,'UTF8')),'hex'));
+EXCEPTION WHEN no_data_found OR too_many_rows OR invalid_text_representation THEN RETURN NULL;
+END $verdict_demand$;
+REVOKE ALL ON FUNCTION reality_internal.read_private_corrective_verdict_demand_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_private_corrective_verdict_demand_v1(uuid) TO service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.stage_private_corrective_verdict_wake_v1(p_request_id uuid)
+ RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $verdict_wake$
+DECLARE d jsonb; o uuid; s uuid; w text; src text; head text; rev bigint; prior text; receipt text; ev uuid;
+ kind constant text:='PREPARED_CI_CORRECTIVE_VERDICT'; action constant text:='RECONCILE_EXACT_PRIVATE_CI_CORRECTIVE_VERDICT_NO_REPLAY';
+BEGIN
+ IF current_user<>'postgres' THEN RETURN NULL; END IF;
+ d:=reality_internal.read_private_corrective_verdict_demand_v1(p_request_id);
+ IF d IS NULL THEN RETURN NULL;END IF;
+ o:=(d->>'owner_id')::uuid;s:=(d->>'shift_id')::uuid;w:=d->>'original_work_id';src:=d->>'source_ref';
+ head:=d->>'continuity_head_sha256';rev:=(d->>'continuity_revision')::bigint;
+ prior:=d->>'execution_identity_sha256';receipt:=d->>'receipt_sha256';
+ IF EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1
+  WHERE owner_id=o AND shift_id=s AND original_work_id=w AND signal_kind=kind AND previous_receipt_sha256=prior)
+ THEN RETURN NULL;END IF;
+ INSERT INTO reality_internal.final_loop_resume_conditions_v1
+ (owner_id,shift_id,original_work_id,source_ref,condition_kind,continuity_head_sha256,continuity_revision,
+  subscribed_receipt_sha256,next_qualified_action,unresolved_proof_gates,proposed_transition,state,last_signaled_receipt_sha256)
+ VALUES(o,s,w,src,kind,head,rev,prior,action,'[]'::jsonb,'RECOVER','SHADOW_SIGNALED',receipt)
+ ON CONFLICT(shift_id,original_work_id,condition_kind) DO UPDATE
+ SET continuity_head_sha256=excluded.continuity_head_sha256,continuity_revision=excluded.continuity_revision,
+  subscribed_receipt_sha256=excluded.subscribed_receipt_sha256,last_signaled_receipt_sha256=excluded.last_signaled_receipt_sha256,
+  updated_at=pg_catalog.clock_timestamp()
+ WHERE final_loop_resume_conditions_v1.owner_id=excluded.owner_id AND final_loop_resume_conditions_v1.source_ref=excluded.source_ref
+  AND final_loop_resume_conditions_v1.continuity_revision<=excluded.continuity_revision
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+   WHERE e.owner_id=o AND e.shift_id=s AND e.original_work_id=w AND e.signal_kind=kind AND e.state='SHADOW_PENDING');
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ INSERT INTO reality_internal.final_loop_resume_events_v1
+ (owner_id,shift_id,original_work_id,source_ref,signal_kind,continuity_head_sha256,continuity_revision,
+  previous_receipt_sha256,source_receipt_sha256,event_causality_sha256,signal_next_action,governed_wake_requested_at)
+ VALUES(o,s,w,src,kind,head,rev,prior,receipt,
+  'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    s::text||'|'||w||'|'||head||'|'||rev::text||'|'||prior||'|'||receipt,'UTF8')),'hex'),
+  action,pg_catalog.clock_timestamp())
+ ON CONFLICT DO NOTHING RETURNING event_id INTO ev;
+ RETURN ev;
+END $verdict_wake$;
+REVOKE ALL ON FUNCTION reality_internal.stage_private_corrective_verdict_wake_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_record_private_corrective_verdict_return_v1(
+ p_request_id uuid,p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_receipt_sha256 text)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $verdict_ack$
+DECLARE a record; d jsonb; returned jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'CORRECTIVE_VERDICT_RETURN_SERVICE_ONLY';END IF;
+ SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
+  WHERE request_id=p_request_id AND state='CLAIMED_ONCE' AND runtime_scope ? 'retest_identity_sha256' FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ d:=reality_internal.read_private_corrective_verdict_demand_v1(p_request_id);
+ IF d IS NULL OR d->>'receipt_sha256' IS DISTINCT FROM p_receipt_sha256
+  OR d->>'independent_worker_run_id'=p_worker_run_id::text THEN RETURN NULL;END IF;
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.worker_run_id=e.governed_wake_worker_run_id
+  AND w.owner_id=e.owner_id AND w.shift_id=e.shift_id AND w.running_release_sha=a.release_sha
+  AND w.operating_lane='NORMAL_SIGNED_SHIFT' AND a.capability_key=ANY(w.registered_capabilities)
+ JOIN reality_internal.signed_worker_actual_runs_v1 run ON run.run_id=w.worker_run_id
+  AND run.status='STARTED' AND run.finished_at IS NULL
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+  AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ WHERE e.event_id=p_event_id AND w.worker_run_id=p_worker_run_id AND w.worker_lease_id=p_lease_id
+  AND e.owner_id=a.owner_id AND e.shift_id=a.shift_id AND e.original_work_id=d->>'original_work_id' AND e.source_ref=d->>'source_ref'
+  AND e.continuity_head_sha256=d->>'continuity_head_sha256' AND e.continuity_revision::text=d->>'continuity_revision'
+  AND e.source_receipt_sha256=p_receipt_sha256 AND e.previous_receipt_sha256=d->>'execution_identity_sha256'
+  AND e.signal_kind='PREPARED_CI_CORRECTIVE_VERDICT' AND e.signal_next_action='RECONCILE_EXACT_PRIVATE_CI_CORRECTIVE_VERDICT_NO_REPLAY' AND e.governed_wake_request_id IS NOT NULL
+  AND e.state IN ('SHADOW_PENDING','SHADOW_OBSERVED') FOR UPDATE OF e,w,run,l;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ returned:=d||pg_catalog.jsonb_build_object('status','EXACT_PRIVATE_CORRECTIVE_VERDICT_RETURNED_TO_CONTINUITY',
+  'event_id',p_event_id,'return_worker_run_id',p_worker_run_id,'continuity_return_verified',true);
+ IF a.exact_test_dispatch ? 'corrective_verdict_return' THEN
+  IF a.exact_test_dispatch->'corrective_verdict_return'=returned THEN RETURN returned;END IF;RETURN NULL;
+ END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+ WHERE event_id=p_event_id AND state='SHADOW_PENDING';
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET exact_test_dispatch=exact_test_dispatch||pg_catalog.jsonb_build_object('corrective_verdict_return',returned)
+ WHERE request_id=p_request_id;
+ RETURN returned;
+END $verdict_ack$;
+REVOKE ALL ON FUNCTION public.reality_record_private_corrective_verdict_return_v1(uuid,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_private_corrective_verdict_return_v1(uuid,uuid,uuid,uuid,text) TO service_role;

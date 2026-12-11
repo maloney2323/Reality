@@ -334,7 +334,15 @@ export default async function handler(req,res){
    finalLoopContinuityIngress=await inspectFinalLoopOnExistingSignedWorker({
     db,wake:wakeReceipt,graph:ingressGraph,env:process.env,fetchImpl:fetch
    });
-   if(finalLoopContinuityIngress.status==='FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED'&&
+   const closedOriginalFailure=finalLoopContinuityIngress.status==='FINAL_LOOP_SHARED_CONTINUITY_PRIVATE_CI_QUALIFICATION_DUE'&&
+    finalLoopContinuityIngress.prepared_frozen_ci_admission?.verified_assertion_return?.asserted_outcome==='REVIEWED_ASSERTION_REPRODUCED'&&
+    finalLoopContinuityIngress.prepared_frozen_ci_admission?.verified_assertion_return?.corrective_retest!==true;
+   if(canonicalWakeClaim?.prepared_ci_corrective_verdict_scope){
+    exactPreparedCiDirection=Universe.selectClaimedPreparedCiVerdict({ingress:finalLoopContinuityIngress,graph:ingressGraph,
+     delivery:governedWakeScope,claim:canonicalWakeClaim,wake:wakeReceipt,env:process.env,workerRunId:actualWorkerRunId,
+     eligible:canonicalEventRuntime&&!claimedParentStage&&claimedEvidenceCapability==null});
+    if(!exactPreparedCiDirection)throw Error('EXACT_PRIVATE_CORRECTIVE_VERDICT_SCOPE_UNVERIFIED_NO_REPLAY');
+   }else if((finalLoopContinuityIngress.status==='FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED'||closedOriginalFailure)&&
       finalLoopContinuityIngress.prepared_frozen_ci_admission?.original_work_id===canonicalWakeClaim?.original_work_id&&
       finalLoopContinuityIngress.prepared_frozen_ci_admission?.source_ref===canonicalWakeClaim?.source_ref){
     const review=canonicalWakeClaim?.exact_prepared_assertion_review_scope;
@@ -360,9 +368,10 @@ export default async function handler(req,res){
     }
     }
    }
-   if(finalLoopContinuityIngress.status==='FINAL_LOOP_SHARED_CONTINUITY_PRIVATE_CI_QUALIFICATION_DUE'){
-    // A closed result is not a fresh admission. Only an independently
-    // qualified new action can use this result; do not enter the old lane.
+   if(finalLoopContinuityIngress.status==='FINAL_LOOP_SHARED_CONTINUITY_PRIVATE_CI_QUALIFICATION_DUE'&&
+      !exactPreparedCiDirection&&!exactAssertionReviewIngress){
+    // A closed result is not a fresh admission. Only a separately signed
+    // corrective claim or its separate reviewer can continue here.
     workerStage='EXACT_PRIVATE_CI_QUALIFICATION_REQUIRED_NO_REPLAY';
     throw Error(workerStage);
    }
@@ -547,16 +556,21 @@ export default async function handler(req,res){
   }
 
   if(exactPreparedCiDirection){
+   const verdictReturn=Boolean(exactPreparedCiDirection.verdict_request_id);
    const observing=Boolean(exactPreparedCiDirection.verification_request_id);
-   workerStage=observing?'EXACT_PREPARED_CI_INDEPENDENT_OBSERVATION':'EXACT_PREPARED_CI_SIGNED_DISPATCH';
+   workerStage=verdictReturn?'EXACT_PREPARED_CI_CORRECTIVE_VERDICT_RETURN':
+    observing?'EXACT_PREPARED_CI_INDEPENDENT_OBSERVATION':'EXACT_PREPARED_CI_SIGNED_DISPATCH';
    const graph=assertRealityUnifiedShiftGraph(await shiftRpc(db,'reality_read_current_shift_execution_graph_v1',{}),
     {expectedShiftId:wakeReceipt.shift_id});
    const current=await inspectFinalLoopOnExistingSignedWorker({db,wake:wakeReceipt,graph,env:process.env,fetchImpl:fetch});
-   const selectPrepared=observing?Universe.selectClaimedPreparedCiObservation:Universe.selectClaimedPreparedCiDispatch;
+   const selectPrepared=verdictReturn?Universe.selectClaimedPreparedCiVerdict:
+    observing?Universe.selectClaimedPreparedCiObservation:Universe.selectClaimedPreparedCiDispatch;
    const direction=selectPrepared({ingress:current,graph,
     delivery:governedWakeScope,claim:canonicalWakeClaim,wake:wakeReceipt,env:process.env,
     workerRunId:actualWorkerRunId,eligible:true});
    if(!direction||direction.verification_request_id!==exactPreparedCiDirection.verification_request_id||
+    direction.verdict_request_id!==exactPreparedCiDirection.verdict_request_id||
+    direction.verdict_receipt_sha256!==exactPreparedCiDirection.verdict_receipt_sha256||
     direction.continuity_root_id!==exactPreparedCiDirection.continuity_root_id||
     direction.continuity_head_sha256!==exactPreparedCiDirection.continuity_head_sha256||
     direction.continuity_revision!==exactPreparedCiDirection.continuity_revision||
@@ -567,11 +581,12 @@ export default async function handler(req,res){
     exactPreparedCiEvent:true,exactPreparedCiObservation:observing});
    const preparedArgs={db,env:process.env,direction,workerRunId:actualWorkerRunId,
     leaseId:governedWakeClaimId,release:witness.signedWorkerDurableReleaseWake,fetchImpl:fetch};
-   const outcome=observing?
+   const outcome=verdictReturn?await Universe.returnClaimedPreparedCiVerdict(preparedArgs):observing?
     await Universe.returnClaimedPreparedCiProcessObservation({...preparedArgs,claim:canonicalWakeClaim,
      requestId:direction.verification_request_id,waitForCompletion:true}):
     await Universe.runClaimedPreparedCiDispatch(preparedArgs);
-   if(observing?outcome.status!=='EXACT_PRIVATE_CI_EXIT_OBSERVATION_RECORDED':outcome.provider_command_pinned!==true){
+   if(verdictReturn?outcome.status!=='EXACT_PRIVATE_CORRECTIVE_VERDICT_RETURNED_TO_CONTINUITY':
+     observing?outcome.status!=='EXACT_PRIVATE_CI_EXIT_OBSERVATION_RECORDED':outcome.provider_command_pinned!==true){
     workerStage=outcome.status;
     throw Error(workerStage);
    }
