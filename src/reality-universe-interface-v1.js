@@ -1573,7 +1573,23 @@ async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId
     return requalified;
   }
   const {stageNextSignedChatRecoveryQuarantine}=await import('./reality-chat-recovery-quarantine-publisher-v1.js');
-  return stageNextSignedChatRecoveryQuarantine({db,env,workerRunId:runId,expectedSignedWake,fetchImpl});
+  const published=await stageNextSignedChatRecoveryQuarantine({db,env,workerRunId:runId,expectedSignedWake,fetchImpl});
+  if(!['RECOVERY_FENCED_PROVIDER_EFFECT_UNVERIFIED_NO_REPLAY','RECOVERY_GITHUB_BRANCH_EFFECT_UNKNOWN_NO_REPLAY'].includes(published.status)||
+   published.provider_effect_settled!==false||published.write_replay_authorized!==false)return published;
+  // The existing incident ledger can retain this exact unknown effect once
+  // its native fence is old enough. This wake does not start investigation.
+  try{
+   const incident=await call(db,'reality_observe_exact_fenced_chat_transition_v1',{
+    p_event:delivery.event_id,p_run:runId,p_lease:leaseId,p_sha:delivery.release_sha,p_base:env.VERCEL_GIT_COMMIT_REF
+   },{fetchImpl,timeoutMs:5000});
+   if(incident?.status==='EXACT_SIGNED_FENCED_TRANSITION_OBSERVED'&&incident.wake_event_id===delivery.event_id&&
+    incident.original_work_id===claim.original_work_id&&UUID.test(incident.incident_id||'')&&
+    incident.durable_chat_goal_receipt_reobserved===true&&/^sha256:[a-f0-9]{64}$/.test(incident.evidence_sha256||'')&&
+    ['provider_effect_known','provider_effect_replayed','execution_authorized','installation_authorized',
+     'original_job_completed','production_changed'].every(k=>incident[k]===false))
+    return freeze(incident);
+  }catch{/* Preserve the existing fenced unknown outcome. */}
+  return published;
  }
  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW'){
   const target=claim.exact_maintenance_target_review_scope;

@@ -68,7 +68,7 @@ test('broker and ledger keep the old fenced candidate immutable and use a distin
   universe.indexOf("if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW')"));
  assert.match(worker,/Universe\.runClaimedSignedChatGoal\(chatAction\)/);
  assert.ok(lane.indexOf('await independentlyVerifySignedRecoverySyntax')>=0&&
-  lane.indexOf('await independentlyVerifySignedRecoverySyntax')<lane.indexOf('return stageNextSignedChatRecoveryQuarantine'));
+  lane.indexOf('await independentlyVerifySignedRecoverySyntax')<lane.indexOf('await stageNextSignedChatRecoveryQuarantine'));
  const exact=readFileSync(new URL('../sql/reality-exact-signed-chat-goal-acceptance-v1.sql',import.meta.url),'utf8');
  assert.match(exact,/q->'syntax_verified' IS DISTINCT FROM 'true'::jsonb THEN RETURN NULL;END IF;/);
  assert.doesNotMatch(sql,/security definer|installation_authorized',true|original_job_completed',true/);
@@ -120,17 +120,23 @@ test('signed quarantine parses its own exact candidate before first publication 
  const current={...db,url:'https://fixture.supabase.co',secretKey:'fixture-inert-key-for-test-only'};
  const delivery={kind:'RESUME',owner_id:owner,shift_id:shift,event_id:event,release_sha:sha};
  const claim={...flags,status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id:event,shift_id:shift,
-  worker_run_id:run,execution_authorized:false};
+  original_work_id:work,worker_run_id:run,execution_authorized:false};
  const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,release_sha:sha,release_activated:false};
- for(const mode of ['invalid','foreign','valid','fenced']){
+ for(const mode of ['invalid','foreign','valid','fenced','fenced_unknown']){
   const seen=[];
   const result=await Universe.runClaimedSignedChatGoal({db:current,env:cfg,delivery,claim,release,runId:run,leaseId:lease,
    call:async(_db,method,args)=>{
     seen.push(method);assert.equal(args.p_event,event);assert.equal(args.p_lease,lease);
     if(method==='reality_read_exact_signed_chat_quarantine_v1')return {...q,owner_id:mode==='foreign'?uuid(9):owner,
      message_id:uuid(10),source_ref:'supabase:reality_chat_messages:'+uuid(10),quarantine_epoch:0,feature_epoch:0,
-     phase:mode==='fenced'?'SIGNED_CHAT_RECOVERY_PUBLISH_FENCED':'SIGNED_CHAT_RECOVERY_TARGET_REVIEWED',
+     phase:mode.startsWith('fenced')?'SIGNED_CHAT_RECOVERY_PUBLISH_FENCED':'SIGNED_CHAT_RECOVERY_TARGET_REVIEWED',
      candidate:{...q.candidate,replace:mode==='valid'?' return false;\n':bad}};
+    if(method==='reality_observe_exact_fenced_chat_transition_v1'){
+     assert.equal(mode,'fenced_unknown');
+     return {...flags,status:'EXACT_SIGNED_FENCED_TRANSITION_OBSERVED',wake_event_id:event,
+      incident_id:uuid(12),original_work_id:work,evidence_sha256:hash,durable_chat_goal_receipt_reobserved:true,
+      provider_effect_known:false,provider_effect_replayed:false,execution_authorized:false};
+    }
     assert.equal(method,'reality_record_exact_signed_chat_recovery_syntax_v1');
     assert.equal(args.p_candidate_sha256,hash);
     assert.equal(args.p_proof.candidate_executed,false);
@@ -143,6 +149,9 @@ test('signed quarantine parses its own exact candidate before first publication 
     assert.equal(opts.method,'POST');
     assert.match(url,/reality-chat-recovery-quarantine-broker-v1$/);
     assert.equal(JSON.parse(opts.body).event_id,event);
+    if(mode==='fenced_unknown')return {ok:true,json:async()=>({...flags,status:'RECOVERY_FENCED_PROVIDER_EFFECT_UNVERIFIED_NO_REPLAY',
+     broker_read_only_diagnosis:'GITHUB_READBACK_NOT_VERIFIED',provider_effect_settled:false,write_replay_authorized:false,
+     source_installed:false,feature_acceptance_verified:false,independent_ci_verified:false,new_shift_started:false})};
     return {ok:true,json:async()=>({...flags,status:'SIGNED_CHAT_RECOVERY_QUARANTINE_PROVIDER_RECEIPTED',
      original_work_id:work,trigger_id:q.trigger_id,quarantine_receipt_sha256:hash,artifact_commit_sha:sha,
      pr_url:'https://github.com/maloney2323/Reality/pull/1',provider_readback_verified:true,wake_event_id:event,
@@ -150,7 +159,9 @@ test('signed quarantine parses its own exact candidate before first publication 
      independent_ci_verified:false,new_shift_started:false})};
    }});
   const read='reality_read_exact_signed_chat_quarantine_v1',record='reality_record_exact_signed_chat_recovery_syntax_v1';
-  assert.deepEqual(seen,{foreign:[read],invalid:[read,'GET',record],valid:[read,'GET',record,'POST'],fenced:[read,read,'POST']}[mode]);
+  assert.deepEqual(seen,{foreign:[read],invalid:[read,'GET',record],valid:[read,'GET',record,'POST'],fenced:[read,read,'POST'],
+    fenced_unknown:[read,read,'POST','reality_observe_exact_fenced_chat_transition_v1']}[mode]);
+  if(mode==='fenced_unknown')assert.equal(result.status,'EXACT_SIGNED_FENCED_TRANSITION_OBSERVED');
   assert.equal(result.installation_authorized,false);
   assert.equal(result.original_job_completed,false);
  }

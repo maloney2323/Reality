@@ -1384,6 +1384,64 @@ END $requal$;
 REVOKE ALL ON FUNCTION public.reality_requalify_exact_fenced_signed_chat_provider_v1(uuid,uuid,uuid,text,text,uuid,text,text,text,integer,integer,boolean) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_requalify_exact_fenced_signed_chat_provider_v1(uuid,uuid,uuid,text,text,uuid,text,text,text,integer,integer,boolean) TO service_role;
 
+-- Preserve one independently readable unresolved provider effect. This
+-- does not authorize investigation on a quarantine wake or retry the write.
+CREATE OR REPLACE FUNCTION public.reality_observe_exact_fenced_chat_transition_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_base text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $observe$
+DECLARE binding jsonb; q jsonb; attempt_id uuid; evidence jsonb; v_evidence_key text; incident uuid;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_CHAT_RECOVERY_SERVICE_ONLY';END IF;
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ WHERE e.event_id=p_event AND e.governed_wake_worker_run_id=p_run AND e.state='SHADOW_PENDING'
+  AND e.signal_next_action='STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE' FOR UPDATE OF e,l;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ binding:=reality_internal.read_signed_chat_work_event_binding_v1(p_event,p_run,p_lease,p_sha,
+  'STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE');
+ q:=public.reality_read_exact_signed_chat_quarantine_v1(p_event,p_run,p_lease,p_sha,p_base);
+ IF binding IS NULL OR q IS NULL OR q->>'phase' IS DISTINCT FROM 'SIGNED_CHAT_RECOVERY_PUBLISH_FENCED'
+ THEN RETURN NULL;END IF;
+ attempt_id:=(q->>'trigger_id')::uuid;
+ PERFORM 1 FROM reality_internal.genuine_capability_queue_v1 v WHERE v.trigger_id=attempt_id
+  AND v.owner_id=(binding->>'owner_id')::uuid AND v.original_work_id=binding->>'original_work_id'
+  AND v.source_ref=binding->>'source_ref' AND v.phase='SIGNED_CHAT_RECOVERY_PUBLISH_FENCED'
+  AND v.quarantine_receipt_sha256 IS NULL FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ evidence:=reality_internal.signed_chat_fenced_transition_evidence_v1(attempt_id,(binding->>'shift_id')::uuid);
+ IF evidence IS NULL OR evidence->>'original_work_id' IS DISTINCT FROM binding->>'original_work_id'
+  OR evidence->>'trigger_id' IS DISTINCT FROM attempt_id::text
+  OR NOT coalesce(evidence @> '{"provider_effect_known":false,"provider_effect_replayed":false,
+   "installation_authorized":false,"original_job_completed":false,"production_changed":false}'::jsonb,false)
+ THEN RETURN NULL;END IF;
+ v_evidence_key:=pg_catalog.encode(extensions.digest(evidence::text,'sha256'),'hex');
+ INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(
+  owner_id,shift_id,kind,evidence_key,evidence_sha256,source_claim_id,
+  error_summary,observation_count,phase,last_observed_at,source_evidence)
+ SELECT (binding->>'owner_id')::uuid,(binding->>'shift_id')::uuid,'SIGNED_GOVERNED_TRANSITION_STALLED',
+  v_evidence_key,'sha256:'||v_evidence_key,v.claim_id,
+  'The exact fenced provider effect remains unresolved. Reconcile it independently without repeating the write.',
+  1,'DETECTED',pg_catalog.clock_timestamp(),evidence
+ FROM reality_internal.genuine_capability_queue_v1 v WHERE v.trigger_id=attempt_id
+ ON CONFLICT(owner_id,shift_id,kind,evidence_key) DO NOTHING;
+ SELECT i.incident_id INTO STRICT incident FROM reality_internal.owner_shift_continuity_incidents_v1 i
+ WHERE i.owner_id=(binding->>'owner_id')::uuid AND i.shift_id=(binding->>'shift_id')::uuid
+  AND i.kind='SIGNED_GOVERNED_TRANSITION_STALLED' AND i.source_evidence=evidence
+  AND i.evidence_sha256='sha256:'||v_evidence_key;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+ WHERE event_id=p_event AND governed_wake_worker_run_id=p_run AND state='SHADOW_PENDING';
+ IF NOT FOUND THEN RAISE EXCEPTION 'EXACT_FENCED_TRANSITION_OBSERVATION_WAKE_DRIFT';END IF;
+ RETURN pg_catalog.jsonb_build_object('status','EXACT_SIGNED_FENCED_TRANSITION_OBSERVED',
+  'wake_event_id',p_event,'incident_id',incident,'original_work_id',binding->>'original_work_id',
+  'evidence_sha256','sha256:'||v_evidence_key,'durable_chat_goal_receipt_reobserved',true,
+  'provider_effect_known',false,'provider_effect_replayed',false,'execution_authorized',false,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+EXCEPTION WHEN NO_DATA_FOUND OR TOO_MANY_ROWS THEN RETURN NULL;
+END $observe$;
+REVOKE ALL ON FUNCTION public.reality_observe_exact_fenced_chat_transition_v1(uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_observe_exact_fenced_chat_transition_v1(uuid,uuid,uuid,text,text) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.reality_fence_exact_signed_chat_quarantine_v1(
  p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_base text,p_trigger_id uuid,p_candidate_sha256 text
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $write$

@@ -128,7 +128,7 @@ test('provider requalification has exact original and signed active shift gates'
   universe.indexOf("if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW')"));
  assert.match(worker,/Universe\.runClaimedSignedChatGoal\(chatAction\)/);
  const requal=lane.indexOf('await requalifyOneFencedSignedChatProvider');
- const quarantine=lane.indexOf('return stageNextSignedChatRecoveryQuarantine');
+ const quarantine=lane.indexOf('await stageNextSignedChatRecoveryQuarantine');
  assert.ok(requal>0&&quarantine>requal);
  const exact=readFileSync(new URL('../sql/reality-exact-signed-chat-goal-acceptance-v1.sql',import.meta.url),'utf8');
  assert.match(exact,/FUNCTION public\.reality_requalify_exact_fenced_signed_chat_provider_v1/);
