@@ -239,3 +239,59 @@ BEGIN
 END $current_triage$;
 REVOKE ALL ON FUNCTION public.reality_read_current_pinned_builder_triage_review_v1(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_current_pinned_builder_triage_review_v1(uuid) TO service_role;
+
+-- Extend the existing automatic preparation reader after its standing-grant
+-- validation. The existing notifier still owns dispatch, its one-use marker
+-- and signed message. No new trigger or activation authority is installed.
+DO $wire_saved_triage_preparation$
+DECLARE f text; u text;
+BEGIN
+ IF pg_catalog.to_regprocedure('reality_internal.read_benchmark_diagnostic_review_preparation_v1(uuid)') IS NOT NULL THEN
+  f:=pg_catalog.pg_get_functiondef('reality_internal.read_benchmark_diagnostic_review_preparation_v1(uuid)'::regprocedure);
+  IF strpos(f,'PINNED_TRIAGE_REVIEW_FROM_SAVED_RECEIPT')=0 THEN
+   u:=pg_catalog.replace(f,$old$ IF pg_catalog.to_regprocedure('public.reality_read_current_saved_builder_triage_release_evidence_v1(uuid)') IS NOT NULL THEN$old$,
+$new$ -- PINNED_TRIAGE_REVIEW_FROM_SAVED_RECEIPT
+ IF a.runtime_scope->>'builder_failure_triage_v1'='true' THEN
+  d:=public.reality_read_current_pinned_builder_triage_review_v1(a.shift_id);
+  IF NOT coalesce(d @> pg_catalog.jsonb_build_object(
+    'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',a.owner_id,'shift_id',a.shift_id,
+    'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+    'plan_fingerprint',w.plan_fingerprint,'continuity_root_id',a.runtime_scope->>'continuity_root_id',
+    'continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256','continuity_revision',a.runtime_scope->'continuity_revision',
+    'diagnostic_incident_id',a.runtime_scope->>'builder_failure_incident_id',
+    'diagnostic_only',true,'read_only',true,'execution_authorized',false,'installation_authorized',false,
+    'replay_authorized',false,'original_job_completed',false,'production_changed',false),false)
+   OR d->>'pinned_builder_investigation_receipt_sha256' IS DISTINCT FROM d->>'diagnostic_evidence_sha256'
+   OR a.runtime_scope->>'builder_failure_authority_sha256' IS DISTINCT FROM g->>'grant_receipt_sha256'
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+    WHERE e.event_id::text=d->>'pinned_builder_triage_event_id' AND e.release_continuation_claim_id=a.claim_id
+     AND e.owner_id=a.owner_id AND e.shift_id=a.shift_id AND e.state='SHADOW_OBSERVED')
+   OR EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 r
+    WHERE r.owner_id=a.owner_id AND r.shift_id=a.shift_id AND r.scheduled_alias=a.scheduled_alias
+     AND r.runtime_scope->>'pinned_builder_triage_event_id'=d->>'pinned_builder_triage_event_id'
+     AND r.runtime_scope->>'pinned_builder_investigation_receipt_sha256'=d->>'pinned_builder_investigation_receipt_sha256'
+     AND ((r.state='PREPARED' AND r.expires_at>pg_catalog.clock_timestamp()) OR r.state='CLAIMED_ONCE'))
+  THEN RETURN NULL;END IF;
+  RETURN d||pg_catalog.jsonb_build_object('prior_request_id',a.request_id,'prior_release_sha',a.release_sha,
+   'release_ref',a.release_ref,'investigation_receipt_sha256',d->>'pinned_builder_investigation_receipt_sha256',
+   'grant_id',g->>'grant_id','grant_receipt_sha256',g->>'grant_receipt_sha256');
+ END IF;
+ IF pg_catalog.to_regprocedure('public.reality_read_current_saved_builder_triage_release_evidence_v1(uuid)') IS NOT NULL THEN$new$);
+   IF u=f THEN RAISE EXCEPTION 'PINNED_TRIAGE_PREPARATION_BASELINE_CHANGED'; END IF;
+   EXECUTE u;
+  END IF;
+ END IF;
+ IF pg_catalog.to_regprocedure('public.reality_authenticate_benchmark_release_transport_v1(uuid,text,text,bigint,text,text,text)') IS NOT NULL THEN
+  f:=pg_catalog.pg_get_functiondef('public.reality_authenticate_benchmark_release_transport_v1(uuid,text,text,bigint,text,text,text)'::regprocedure);
+  IF strpos(f,'''pinned_builder_triage_event_id''')=0 THEN
+   -- The existing signature already binds investigation_receipt_sha256.
+   -- Forward the exact event identity from the recomputed qualified receipt.
+   u:=pg_catalog.replace(f,$old$evidence_key,d->>evidence_key,'diagnostic_review_receipt_sha256',d->>'diagnostic_review_receipt_sha256','preparation_only'$old$,
+$new$evidence_key,d->>evidence_key,'diagnostic_review_receipt_sha256',d->>'diagnostic_review_receipt_sha256',
+   'pinned_builder_triage_event_id',d->'pinned_builder_triage_event_id',
+   'pinned_builder_investigation_receipt_sha256',d->'pinned_builder_investigation_receipt_sha256','preparation_only'$new$);
+   IF u=f THEN RAISE EXCEPTION 'PINNED_TRIAGE_TRANSPORT_BASELINE_CHANGED'; END IF;
+   EXECUTE u;
+  END IF;
+ END IF;
+END $wire_saved_triage_preparation$;

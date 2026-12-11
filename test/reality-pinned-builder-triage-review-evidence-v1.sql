@@ -32,6 +32,34 @@ CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(
  owner_id uuid,source_ref text,intake_family text,reconciliation_snapshot jsonb,reconciliation_receipt_sha256 text);
 CREATE FUNCTION public.reality_read_current_final_loop_proof_envelope_v1(uuid) RETURNS jsonb LANGUAGE sql STABLE AS
  $fixture$ SELECT nullif(current_setting('reality.fixture_pinned_review_envelope',true),'')::jsonb $fixture$;
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN request_id uuid,
+ ADD COLUMN scheduled_alias text,ADD COLUMN expires_at timestamptz;
+-- Exercise the exact retrofit against harmless stand-ins for the existing
+-- signed transport. Neither stub makes a provider request or grants a wake.
+CREATE FUNCTION reality_internal.read_benchmark_diagnostic_review_preparation_v1(p_request_id uuid)
+RETURNS jsonb LANGUAGE plpgsql AS $fixture_read$
+DECLARE a record; w record; g jsonb; d jsonb;
+BEGIN
+ SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.request_id=p_request_id AND r.state='CLAIMED_ONCE' AND r.provider_alias_observed_at IS NOT NULL;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ SELECT a.runtime_scope->>'plan_fingerprint' AS plan_fingerprint INTO w;
+ g:=nullif(current_setting('reality.fixture_active_diagnostic_grant',true),'')::jsonb;
+ IF g IS NULL THEN RETURN NULL;END IF;
+ IF pg_catalog.to_regprocedure('public.reality_read_current_saved_builder_triage_release_evidence_v1(uuid)') IS NOT NULL THEN
+  RETURN NULL;
+ END IF;
+ RETURN NULL;
+END $fixture_read$;
+CREATE FUNCTION public.reality_authenticate_benchmark_release_transport_v1(
+ p_request_id uuid,p_proposal_fingerprint text,p_intent text,p_issued_at bigint,p_signature text,p_target_commit text,p_target_deployment text)
+RETURNS jsonb LANGUAGE plpgsql AS $fixture_auth$
+DECLARE evidence_key text:='investigation_receipt_sha256'; d jsonb;
+BEGIN
+ d:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(p_request_id);
+ IF d IS NULL THEN RETURN NULL;END IF;
+ RETURN pg_catalog.jsonb_build_object(evidence_key,d->>evidence_key,'diagnostic_review_receipt_sha256',d->>'diagnostic_review_receipt_sha256','preparation_only',true);
+END $fixture_auth$;
 \ir ../supabase/migrations/20261210172500_pinned_builder_triage_review_evidence_v1.sql
 DO $case$
 DECLARE own uuid:=gen_random_uuid(); shift uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid(); worker uuid:=gen_random_uuid();
@@ -40,7 +68,7 @@ DECLARE own uuid:=gen_random_uuid(); shift uuid:=gen_random_uuid(); ev uuid:=gen
  review_event uuid:=gen_random_uuid(); reviewer uuid:=gen_random_uuid(); review_release uuid:=gen_random_uuid(); review_lease uuid:=gen_random_uuid();
  work text:='work:'||repeat('e',32); src text:='https://github.com/example/example/pull/71';
  action text:='TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY'; receipt jsonb; digest text; res jsonb;
- verdict jsonb; review_id uuid:=gen_random_uuid();
+ verdict jsonb; review_id uuid:=gen_random_uuid(); release_request uuid:=gen_random_uuid();
 BEGIN
  INSERT INTO reality_internal.final_loop_resume_events_v1
  VALUES(ev,own,shift,work,src,h,22,worker,release_id,'VERIFIED_DIAGNOSTIC_TEST_PREPARATION',action,'SHADOW_OBSERVED',55,gen_random_uuid(),h,prior);
@@ -88,6 +116,24 @@ BEGIN
   OR public.reality_read_current_pinned_builder_triage_review_v1(gen_random_uuid()) IS NOT NULL
   OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=review_event)
  THEN RAISE EXCEPTION 'SAVED_TRIAGE_WITHOUT_WAKE_NOT_RECOVERED_FOR_QUALIFICATION';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET request_id=release_request,
+  scheduled_alias='fixture',runtime_scope=runtime_scope||jsonb_build_object(
+   'plan_fingerprint',prior,'builder_failure_authority_sha256',prior) WHERE claim_id=release_id;
+ IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(release_request) IS NOT NULL
+ THEN RAISE EXCEPTION 'SAVED_TRIAGE_PREPARED_WITHOUT_CURRENT_GRANT';END IF;
+ PERFORM set_config('reality.fixture_active_diagnostic_grant',jsonb_build_object(
+  'grant_id',gen_random_uuid(),'grant_receipt_sha256',prior)::text,true);
+ IF NOT coalesce(reality_internal.read_benchmark_diagnostic_review_preparation_v1(release_request)
+  @> jsonb_build_object('investigation_receipt_sha256',digest,'pinned_builder_triage_event_id',ev,
+   'grant_receipt_sha256',prior,'execution_authorized',false),false)
+ OR NOT coalesce(public.reality_authenticate_benchmark_release_transport_v1(release_request,null,null,null,null,null,null)
+  @> jsonb_build_object('investigation_receipt_sha256',digest,'pinned_builder_triage_event_id',ev,
+   'pinned_builder_investigation_receipt_sha256',digest,'preparation_only',true),false)
+ THEN RAISE EXCEPTION 'SAVED_TRIAGE_NOT_RETURNED_THROUGH_EXISTING_PREPARATION_TRANSPORT';END IF;
+ PERFORM set_config('reality.fixture_active_diagnostic_grant',jsonb_build_object(
+  'grant_id',gen_random_uuid(),'grant_receipt_sha256',h)::text,true);
+ IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(release_request) IS NOT NULL
+ THEN RAISE EXCEPTION 'SAVED_TRIAGE_PREPARED_WITH_MISMATCHED_GRANT';END IF;
  INSERT INTO reality_internal.shift_continuity_independent_reviews_v1 VALUES(incident,'REVIEW_CLAIMED',review_event,reviewer,digest,h);
  IF public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest) IS NOT NULL
   OR public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest,review_event,reviewer) IS NOT NULL
