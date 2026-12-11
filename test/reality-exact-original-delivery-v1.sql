@@ -587,6 +587,10 @@ BEGIN
   OR answer->>'original_work_id' IS DISTINCT FROM work
   OR (SELECT phase FROM reality_internal.governed_original_install_reviews_v1 WHERE original_work_id=other_work) IS DISTINCT FROM 'OWNER_APPROVED'
  THEN RAISE EXCEPTION 'EXACT_CLAIM_CHANGED_ANOTHER_ORIGINAL: %',answer;END IF;
+ answer:=public.reality_claim_general_original_install_v1(candidate,e,run_id,l);
+ IF answer->>'status' IS DISTINCT FROM 'GENERAL_INSTALL_INTENT_ALREADY_FENCED_READBACK_ONLY'
+  OR (SELECT phase FROM reality_internal.governed_original_install_reviews_v1 WHERE original_work_id=other_work) IS DISTINCT FROM 'OWNER_APPROVED'
+ THEN RAISE EXCEPTION 'REPEATED_SIGNED_INSTALL_CLAIM_GRANTED_PROVIDER_EFFECT: %',answer;END IF;
  -- Installation and settlement are not interchangeable permissions.
  failed:=false;
  BEGIN
