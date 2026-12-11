@@ -519,6 +519,7 @@ jobs:
           createdb reality_exact_prepared_maintenance_ci_evidence
           PGDATABASE=reality_exact_prepared_maintenance_ci_evidence psql -X -v ON_ERROR_STOP=1 \
             -v "fixture_commit=$EXPECTED_TRIAGE_HEAD" \
+            -v "fixture_source_blob=$(git hash-object test/fixtures/reality-exact-prepared-ci-candidate.mjs)" \
             -v "fixture_source_base64=$(base64 -w 0 test/fixtures/reality-exact-prepared-ci-red-fixture.mjs)" \
             -v "fixture_claim_out=$RUNNER_TEMP/reality-isolated-prepared-ci-claim.json" \
             -f test/reality-exact-prepared-maintenance-ci-evidence-v1.sql

@@ -2,6 +2,7 @@ BEGIN;
 \if :{?fixture_claim_out}
 SELECT set_config('reality.prepared_fixture_source',convert_from(decode(:'fixture_source_base64','base64'),'UTF8'),true) AS source \gset
 SELECT set_config('reality.prepared_fixture_commit',:'fixture_commit',true) AS commit \gset
+SELECT set_config('reality.prepared_fixture_source_blob',:'fixture_source_blob',true) AS source_blob \gset
 \endif
 CREATE SCHEMA reality_internal;
 DO $$ BEGIN
@@ -113,7 +114,7 @@ DECLARE
  qualified_scope jsonb; envelope jsonb; candidate jsonb; draft jsonb; receipt text; proof jsonb;
  frozen text:=coalesce(nullif(current_setting('reality.prepared_fixture_source',true),''),repeat('fixture-only proof source ',5)||chr(10));
  frozen_hash text:='sha256:'||encode(sha256(convert_to(frozen,'UTF8')),'hex');
- target_path text:='src/reality-runtime.js'; target_blob text:=repeat('9',40);
+ target_path text:='src/reality-runtime.js'; target_blob text:=coalesce(nullif(current_setting('reality.prepared_fixture_source_blob',true),''),repeat('9',40));
  approval_request uuid:=gen_random_uuid(); duplicate_approval uuid:=gen_random_uuid(); approval_scope jsonb; approval_fp text; approval_receipt text; duplicate_receipt text;
  duplicate_release text:=repeat('7',40); duplicate_scope jsonb; duplicate_fp text;
  duplicate_worker uuid:=gen_random_uuid(); duplicate_lease uuid:=gen_random_uuid();

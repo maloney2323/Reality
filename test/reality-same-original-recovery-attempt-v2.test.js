@@ -171,13 +171,16 @@ test('Universe exact recovery reaches both database RPCs through the real shift 
  const patchFind=red?"export const realityFixtureState = 'unrefined';":find;
  const patchReplace=red?"export const realityFixtureState = 'refined';":replace;
  const expectedProposal=hash(Buffer.from(candidateBytes.toString().replace(patchFind,patchReplace)));
- if(red) assert.equal(red.candidate_sha256,hash(candidateBytes));
- const f=setup({candidateBytes,patchFind,patchReplace,observedRunId:red?Number(red.workflow_run_id):runId,
-  observedCommit:red?.release_sha??failed}),calls=[];
- let saved=false;
+ if(red){
+  assert.equal(red.candidate_sha256,hash(candidateBytes));
+  assert.equal(red.claim.target_source_blob_sha,blob(candidateBytes));
+ }
+ const f=setup({candidateBytes,patchFind,patchReplace}),calls=[];
+ let saved=false,modelClaimed=false,recordedEdit=null;
  const service={...db,url:'https://'+db.project+'.supabase.co',secretKey:'synthetic-recovery-fixture-service-key'};
  const scope={event_id:attempt,worker_run_id:request,lease_id:shift,owner_id:owner,shift_id:scopedShift,
-  original_work_id:scopedWork,source_ref:'https://github.com/maloney2323/Reality/issues/87',source_proof_sha256:digest,
+  original_work_id:scopedWork,source_ref:red?'https://github.com/maloney2323/Reality/pull/901':'https://github.com/maloney2323/Reality/issues/87',
+  source_proof_sha256:digest,
   continuity_root_id:owner,continuity_head_sha256:digest,continuity_revision:2,failed_recovery_evidence_sha256:redBytes?hash(redBytes):digest};
  const claim={exact_recovery_scope:scope,event_id:attempt,shift_id:scopedShift,worker_run_id:request,
   status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',execution_authorized:false,original_job_completed:false,production_changed:false};
@@ -186,6 +189,13 @@ test('Universe exact recovery reaches both database RPCs through the real shift 
  const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:scopedShift,
   continuity_root_id:owner,continuity_head_sha256:digest,revision:2,execution_authorized:false,original_job_completed:false};
  const transport=async(url,options)=>{
+  if(red&&url.includes('/contents/')){
+   assert.equal(url,'https://api.github.com/repos/maloney2323/Reality/contents/'+red.claim.target_source_path+'?ref='+red.release_sha);
+   return Response.json({path:red.claim.target_source_path,encoding:'base64',content:candidateBytes.toString('base64'),
+    size:candidateBytes.length,sha:blob(candidateBytes)});
+  }
+  if(red&&url==='https://api.openai.com/v1/responses')assert.equal(modelClaimed,true);
+  if(red&&url.includes('/actions/runs/'))assert.fail('private verdict must not be qualified as a GitHub run');
   if(!url.startsWith(service.url+'/rest/v1/rpc/'))return f.fetchImpl(url,options);
   const name=url.split('/').at(-1),args=JSON.parse(options.body);
   calls.push(name);
@@ -195,14 +205,36 @@ test('Universe exact recovery reaches both database RPCs through the real shift 
    if(saved)return Response.json({status:'EXACT_SAME_ORIGINAL_RECOVERY_EVENT_ALREADY_USED',
     model_invocation_authorized:false,installation_authorized:false,
     original_job_completed:false,production_changed:false});
+   if(red){
+    const evidence={schema:'reality-verified-recovery-failure-v1',provider:'PRIVATE_FROZEN_CI',result:'FAILED',
+     read_only:true,execution_authorized:false,owner_id:scope.owner_id,shift_id:scope.shift_id,original_work_id:scope.original_work_id,
+     source_ref:scope.source_ref,source_proof_sha256:scope.source_proof_sha256,evidence_sha256:scope.failed_recovery_evidence_sha256,
+     tested_commit_sha:red.release_sha,tested_subject_sha256:red.claim.approved_runnable_artifact_sha256,
+     editable_source:{commit_sha:red.release_sha,path:red.claim.target_source_path,blob_sha:red.claim.target_source_blob_sha,
+      frozen_test_source_sha256:red.executed_test_sha256}};
+    if(args.p_attempt_id){
+     assert.equal(args.p_attempt_id,attempt);
+     assert.equal(modelClaimed,false);modelClaimed=true;
+     return Response.json({status:'SAME_ORIGINAL_PRIVATE_MODEL_INVOCATION_CLAIMED_ONCE',
+      attempt_id:attempt,request_id:request,canonical_recovery_event_id:scope.event_id,failure_evidence:evidence,
+      model_invocation_authorized:true,installation_authorized:false,original_job_completed:false,production_changed:false});
+    }
+    return Response.json({status:'SAME_ORIGINAL_PRIVATE_RECOVERY_ATTEMPT_RESERVED',attempt_id:attempt,request_id:request,
+     attempt_number:2,canonical_recovery_event_id:scope.event_id,original_work_id:scope.original_work_id,failure_evidence:evidence,
+     dispatch_authorized:false,model_invocation_authorized:false,installation_authorized:false,
+     original_job_completed:false,production_changed:false});
+   }
    return Response.json({...await f.callRpc(service,'reality_claim_same_original_recovery_attempt_v2',{}),
-    ...scope,canonical_recovery_event_id:attempt,running_release_sha:commit,
-    ...(red?{failed_run_id:Number(red.workflow_run_id),failed_commit_sha:red.release_sha,
-     failed_candidate_sha256:red.candidate_sha256}:{})});
+    ...scope,canonical_recovery_event_id:attempt,running_release_sha:commit});
   }
   assert.equal(name,'reality_record_exact_same_original_recovery_patch_v2');
   assert.equal(args.p_attempt_id,attempt);
   assert.equal(args.p_proposed_sha256,expectedProposal);
+  if(red){
+   assert.equal(modelClaimed,true);assert.equal(args.p_base_sha,red.release_sha);
+   assert.equal(args.p_blob_sha,red.claim.target_source_blob_sha);
+   recordedEdit={find:args.p_find,replace:args.p_replace};
+  }
   const recorded=await f.callRpc(service,'reality_record_same_original_recovery_patch_v2',args);
   saved=true;
   return Response.json({...recorded,original_work_id:scopedWork,shift_id:scopedShift});
@@ -220,7 +252,8 @@ test('Universe exact recovery reaches both database RPCs through the real shift 
  assert.equal(proof.installation_authorized,false);
  assert.equal(proof.original_job_completed,false);
  assert.equal(f.models,1);
- assert.deepEqual(calls,['reality_claim_exact_same_original_recovery_v2','reality_record_exact_same_original_recovery_patch_v2']);
+ assert.deepEqual(calls,red?['reality_claim_exact_same_original_recovery_v2','reality_claim_exact_same_original_recovery_v2',
+  'reality_record_exact_same_original_recovery_patch_v2']:['reality_claim_exact_same_original_recovery_v2','reality_record_exact_same_original_recovery_patch_v2']);
  const duplicate=await Universe.runClaimedRecoveryWake(runtime);
  assert.equal(duplicate.status,'EXACT_SAME_ORIGINAL_RECOVERY_EVENT_ALREADY_USED');
  assert.equal(f.models,1);
@@ -232,7 +265,7 @@ test('Universe exact recovery reaches both database RPCs through the real shift 
   writeFileSync(process.env.REALITY_ISOLATED_REFINEMENT_RECEIPT,JSON.stringify({
    schema:'reality-isolated-refinement-handoff-v1',source_red_receipt_sha256:hash(redBytes),
    original_work_id:scopedWork,shift_id:scopedShift,attempt_number:proof.attempt_number,
-   proposed_sha256:proof.proposed_sha256
+   proposed_sha256:proof.proposed_sha256,provider:'PRIVATE_FROZEN_CI',edit:recordedEdit
   })+'\n',{flag:'wx',mode:0o600});
   console.log('EXACT_PREPARED_CI_FIXTURE_REFINEMENT_PATCH_RECORDED',scopedWork,expectedProposal);
  }

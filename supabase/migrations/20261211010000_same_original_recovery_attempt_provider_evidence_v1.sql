@@ -68,3 +68,28 @@ BEGIN
  IF updated=f THEN RAISE EXCEPTION 'LEGACY_RECOVERY_PATCH_WRITER_BASELINE_CHANGED'; END IF;
  EXECUTE updated;
 END $legacy_patch_fence$;
+
+-- Keep the existing transition fence. Permit precisely one otherwise
+-- unchanged private attempt update to consume its model invocation.
+DO $private_invocation_fence$
+DECLARE f text; updated text;
+BEGIN
+ f:=pg_catalog.pg_get_functiondef('reality_internal.guard_same_original_recovery_attempt_v2()'::regprocedure);
+ updated:=pg_catalog.replace(f,$before$ IF OLD.phase IN ('CI_FAILED','CI_PASSED','PROVIDER_UNVERIFIED')$before$,$after$
+ IF OLD.verified_private_failure IS DISTINCT FROM NEW.verified_private_failure
+  OR OLD.private_maintenance_id IS DISTINCT FROM NEW.private_maintenance_id
+  OR OLD.canonical_recovery_event_id IS DISTINCT FROM NEW.canonical_recovery_event_id
+ THEN RAISE EXCEPTION 'RECOVERY_IMMUTABLE_PRIVATE_EVIDENCE'; END IF;
+ IF OLD.private_model_claimed_at IS DISTINCT FROM NEW.private_model_claimed_at THEN
+  IF OLD.private_model_claimed_at IS NULL AND NEW.private_model_claimed_at IS NOT NULL
+   AND OLD.verified_private_failure IS NOT NULL AND OLD.phase='MODEL_LEASED'
+   AND OLD.lease_expires_at>pg_catalog.clock_timestamp()
+   AND (pg_catalog.to_jsonb(OLD)-'private_model_claimed_at'-'legacy_github_original_work_id')=
+       (pg_catalog.to_jsonb(NEW)-'private_model_claimed_at'-'legacy_github_original_work_id')
+  THEN RETURN NEW; END IF;
+  RAISE EXCEPTION 'RECOVERY_ONE_USE_PRIVATE_MODEL_CLAIM_IMMUTABLE';
+ END IF;
+ IF OLD.phase IN ('CI_FAILED','CI_PASSED','PROVIDER_UNVERIFIED')$after$);
+ IF updated=f THEN RAISE EXCEPTION 'LEGACY_RECOVERY_PHASE_FENCE_BASELINE_CHANGED'; END IF;
+ EXECUTE updated;
+END $private_invocation_fence$;

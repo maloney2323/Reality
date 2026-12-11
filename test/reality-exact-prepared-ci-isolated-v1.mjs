@@ -144,10 +144,13 @@ if(mode==='execute'){
  assert.equal(patch.attempt_number,2);
  assert.equal(patch.original_work_id,red.claim.original_work_id);
  assert.equal(patch.shift_id,red.claim.shift_id);
- assert.equal(patch.proposed_sha256,digest(greenSource));
- // Never execute bytes received from the model or from the handoff.
- // The recorded proposal must equal this fixed inert test-only successor.
- execute({candidate:greenSource,refinement:patch});
+ assert.equal(patch.provider,'PRIVATE_FROZEN_CI');
+ assert.deepEqual(patch.edit,{find:from,replace:to});
+ const corrected=redSource.replace(patch.edit.find,patch.edit.replace);
+ assert.equal(patch.proposed_sha256,digest(corrected));
+ // Execute only the known inert fixture, even if the handoff is modified.
+ assert.equal(corrected,greenSource);
+ execute({candidate:corrected,refinement:patch});
 }else if(mode==='verify-retest'){
  const green=JSON.parse(readFileSync(input,'utf8'));
  const redBytes=readFileSync(output);
@@ -157,7 +160,7 @@ if(mode==='execute'){
  assert.deepEqual(green.refinement,{
   schema:'reality-isolated-refinement-handoff-v1',source_red_receipt_sha256:digest(redBytes),
   original_work_id:red.claim.original_work_id,shift_id:red.claim.shift_id,attempt_number:2,
-  proposed_sha256:digest(greenSource)
+  proposed_sha256:digest(greenSource),provider:'PRIVATE_FROZEN_CI',edit:{find:from,replace:to}
  });
  console.log('EXACT_PREPARED_CI_FIXTURE_REFINEMENT_GREEN_INDEPENDENTLY_VERIFIED',
   'run='+run,'release='+sha,'original='+red.claim.original_work_id,'test='+testHash);
