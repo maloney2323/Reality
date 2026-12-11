@@ -217,6 +217,20 @@ export function createIsolatedVercelSandbox({SandboxClient,timeout=180000,
  return Object.freeze({isolatedSandbox,independentReadback});
 }
 
+// This key names the logical retest, not a sandbox session or approval.
+// Reissued authority and provider retries cannot manufacture another key.
+export function exactPrivateCorrectiveRetestIdentity({owner_id,shift_id,original_work_id,maintenance_id,attempt_id,
+ preparation_receipt_sha256,frozen_test_source_sha256,proposed_sha256}={}){
+ const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+ const digest=/^sha256:[0-9a-f]{64}$/;
+ if(![owner_id,shift_id,maintenance_id,attempt_id].every(x=>typeof x==='string'&&uuid.test(x))||
+  typeof original_work_id!=='string'||!/^work:[0-9a-f]{32}$/.test(original_work_id)||
+  ![preparation_receipt_sha256,frozen_test_source_sha256,proposed_sha256].every(x=>typeof x==='string'&&digest.test(x)))
+  return null;
+ return 'sha256:'+hash(['exact-private-corrective-retest-v1',owner_id,shift_id,original_work_id,maintenance_id,attempt_id,
+  preparation_receipt_sha256,frozen_test_source_sha256,proposed_sha256].join('|'));
+}
+
 // Use the existing isolated Vercel provider to stage, never execute, one
 // exact frozen test. Only the independently credentialed controller read
 // path can turn the resulting provider bytes into qualification evidence.
@@ -290,9 +304,9 @@ export async function stageExactPreparedCiArtifact({db,direction,env=process.env
   }
   const SandboxClient=client??(await import('@vercel/sandbox')).Sandbox;
   // A correction may never replace or execute in the original runner.
-  const name=correction?'reality-retest-'+hash(JSON.stringify(['exact-private-retest-stage-v1',
-    correction.attempt_id,correction.preparation_receipt_sha256,correction.proposed_sha256,
-    correction.frozen_test_source_sha256,correction.retest_scope_sha256])).slice(0,40):
+  const retestIdentity=correction?exactPrivateCorrectiveRetestIdentity(correction):null;
+  if(correction&&retestIdentity===null)return out('EXACT_PRIVATE_CORRECTIVE_RETEST_IDENTITY_UNVERIFIED');
+  const name=correction?'reality-retest-'+retestIdentity.slice(7,47):
    'reality-prepared-ci-'+p.preparation_receipt_sha256.slice(7,47);
   const provider={name,projectId:project,teamId:team,token};
   try{

@@ -547,17 +547,32 @@ test('private frozen CI proof re-reads exact bytes and refuses foreign, drifted 
   REALITY_RELEASE_CONTROL_DB_PROJECT_REF:dbProject,REALITY_VERIFIED_VERCEL_PROJECT_ID:'prj_ControllerOnly00',
   REALITY_EXACT_PREPARED_CI_SANDBOX_PROJECT_ID:'prj_IsolatedOnly000',REALITY_VERIFIED_VERCEL_TEAM_ID:'team_TestRealm000',
   REALITY_EXACT_PREPARED_CI_SANDBOX_READ_TOKEN:'fixture-unused-sandbox-read-token'};
+ const edited=Buffer.from('export const checked = false;\n');
+ const correction={attempt_id:'55555555-5555-4555-8555-555555555555',attempt_number:2,
+  proposed_sha256:sha256(edited),retest_scope_sha256:sha256('scope'),model_response_id:'resp_fixture_retest'};
  async function run(variant){
+  const retest=variant.startsWith('retest');
   let opens=0;const read=[];
-  const proof=await verifyPrivatePreparedCiRunner({db,dbProject,direction,env:config,
+  const proof=await verifyPrivatePreparedCiRunner({db,dbProject,direction:retest?{...direction,private_corrective_retest:correction}:direction,env:config,
    call:async(_db,rpc,args)=>{
+    if(rpc==='reality_read_exact_same_original_recovery_ci_candidate_v2'){
+     assert.equal(retest,true);
+     assert.equal(args.p_expected.require_private_stage,true);
+     return {...args.p_expected,status:'SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION',read_only:true,
+      private_stage_scope_verified:variant!=='retest-unauthorized',maintenance_id:e.maintenance_id,source_ref:e.source_ref,
+      source_path:e.target_source_path,source_blob_sha:e.target_source_blob_sha,
+      preparation_receipt_sha256:e.preparation_receipt_sha256,frozen_test_source_sha256:e.frozen_test_source_sha256,
+      retest_scope_sha256:correction.retest_scope_sha256,dispatch_authorized:false,execution_authorized:false,
+      installation_authorized:false,original_job_completed:false,production_changed:false};
+    }
     assert.equal(rpc,'reality_read_exact_prepared_maintenance_ci_evidence_v1');
     assert.equal(args.p_preparation_receipt_sha256,e.preparation_receipt_sha256);
     return {...e,...(variant==='foreign'?{original_work_id:'work:'+'e'.repeat(32)}:{})};
    },
    openSandbox:async({name,resume,projectId})=>{
     assert.equal(resume,false);assert.equal(projectId,config.REALITY_EXACT_PREPARED_CI_SANDBOX_PROJECT_ID);
-    assert.equal(name,'reality-prepared-ci-'+e.preparation_receipt_sha256.slice(7,47));
+    if(retest)assert.match(name,/^reality-retest-[a-f0-9]{40}$/);
+    else assert.equal(name,'reality-prepared-ci-'+e.preparation_receipt_sha256.slice(7,47));
     opens++;
     return {name,status:'running',persistent:false,networkPolicy:variant==='networked'?'allow-all':'deny-all',
      mounts:[],currentSession:()=>({sessionId:variant==='resumed'&&opens>1?'sbx_other001':'sbx_fixture001',
@@ -566,7 +581,7 @@ test('private frozen CI proof re-reads exact bytes and refuses foreign, drifted 
        switch(path){
         case '/vercel/sandbox/.git/HEAD': return Buffer.from((variant==='source-revision'?'9'.repeat(40):head)+'\n');
         case '/vercel/sandbox/test/reality-prepared-maintenance-frozen.test.mjs': return variant==='changed'?Buffer.alloc(135):testBytes;
-        case '/vercel/sandbox/src/fixture.js': return targetBytes;
+        case '/vercel/sandbox/src/fixture.js': return retest&&variant!=='retest-old-source'?edited:targetBytes;
         default: throw Error('UNEXPECTED_PATH');
        }
       }};
@@ -575,6 +590,14 @@ test('private frozen CI proof re-reads exact bytes and refuses foreign, drifted 
  }
  const valid=await run('valid');
  assert.equal(valid.opens,2);
+ const correct=await run('retest');
+ assert.equal(correct.opens,2);
+ assert.equal(correct.proof?.status,'EXACT_PRIVATE_CORRECTIVE_RETEST_RUNNER_VERIFIED_READ_ONLY');
+ assert.equal(correct.proof?.frozen_test_source_sha256,e.frozen_test_source_sha256);
+ assert.equal(correct.proof?.execution_authorized,false);
+ assert.notEqual(correct.proof?.approved_runnable_artifact_sha256,valid.proof?.approved_runnable_artifact_sha256);
+ assert.equal((await run('retest-old-source')).proof,null);
+ assert.equal((await run('retest-unauthorized')).opens,0);
  assert.equal(valid.read.length,3);
  assert.ok(valid.proof);
  assert.equal(valid.proof.approved_runnable_commit_sha,head);

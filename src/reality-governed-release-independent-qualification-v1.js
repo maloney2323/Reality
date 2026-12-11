@@ -1,3 +1,4 @@
+import {exactPrivateCorrectiveRetestIdentity} from './reality-foundational-vercel-sandbox-adapter-v1.0.js';
 import {matchesExactMaintenanceTargetArtifact} from '../supabase/functions/_shared/reality-exact-maintenance-target-artifact-v1.mjs';
 import {MAINTENANCE_TARGET_REVIEW_RELEASE,exactMaintenanceTargetReviewerDirection}
  from './reality-exact-maintenance-target-review-direction-v1.js';
@@ -190,9 +191,7 @@ const identityFailure=(operation,value,fields)=>providerFailure(
 // write or execute the artifact, or treat a builder-supplied digest as proof.
 export async function verifyPrivatePreparedCiRunner({db,dbProject,direction,env=process.env,
  fetchImpl=fetch,call=shiftRpc,openSandbox=null}={}){
- // Never qualify the original runner on a corrective request.
- // The correction must acquire its distinct independent runner proof first.
- if(direction?.private_corrective_retest!=null)return null;
+ const retest=direction?.private_corrective_retest;
  const h=direction?.prepared_frozen_ci_admission;
  if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
   db?.strictSecrets!==true||db.project!==dbProject||
@@ -222,7 +221,27 @@ export async function verifyPrivatePreparedCiRunner({db,dbProject,direction,env=
    !SHA.test(e.source_head_sha||'')||!SHA.test(e.target_source_blob_sha||'')||
    !/^src\/[A-Za-z0-9_./-]+[.]js$/.test(e.target_source_path||'')||e.target_source_path.includes('..'))
    return null;
-  const name='reality-prepared-ci-'+e.preparation_receipt_sha256.slice(7,47);
+  let patch=null,retestIdentity=null;
+  if(retest!=null){
+   const expected={provider:'PRIVATE_FROZEN_CI',require_private_stage:true,attempt_id:retest.attempt_id,
+    attempt_number:retest.attempt_number,owner_id:e.owner_id,shift_id:e.shift_id,original_work_id:e.original_work_id,
+    source_commit_sha:e.source_head_sha,proposed_sha256:retest.proposed_sha256,model_response_id:retest.model_response_id};
+   if(!UUID.test(expected.attempt_id||'')||!Number.isSafeInteger(expected.attempt_number)||expected.attempt_number<2||
+    !HASH.test(retest.retest_scope_sha256||'')||!HASH.test(expected.proposed_sha256||'')||
+    !/^resp_[A-Za-z0-9_-]{4,160}$/.test(expected.model_response_id||''))return null;
+   patch=await call(db,'reality_read_exact_same_original_recovery_ci_candidate_v2',{p_expected:expected},{fetchImpl});
+   if(patch?.status!=='SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION'||
+    patch.read_only!==true||patch.private_stage_scope_verified!==true||
+    ['dispatch_authorized','installation_authorized','original_job_completed','production_changed'].some(k=>patch[k]!==false)||
+    Object.entries(expected).some(([k,v])=>!['provider','require_private_stage'].includes(k)&&patch[k]!==v)||
+    patch.source_ref!==e.source_ref||patch.maintenance_id!==e.maintenance_id||patch.source_path!==e.target_source_path||
+    patch.source_blob_sha!==e.target_source_blob_sha||patch.preparation_receipt_sha256!==e.preparation_receipt_sha256||
+    patch.frozen_test_source_sha256!==e.frozen_test_source_sha256||patch.retest_scope_sha256!==retest.retest_scope_sha256)
+    return null;
+   retestIdentity=exactPrivateCorrectiveRetestIdentity(patch);
+   if(!retestIdentity)return null;
+  }
+  const name=patch?'reality-retest-'+retestIdentity.slice(7,47):'reality-prepared-ci-'+e.preparation_receipt_sha256.slice(7,47);
   const options={name,resume:false,projectId:env.REALITY_EXACT_PREPARED_CI_SANDBOX_PROJECT_ID,
    teamId:env.REALITY_VERIFIED_VERCEL_TEAM_ID,token:env.REALITY_EXACT_PREPARED_CI_SANDBOX_READ_TOKEN,
    signal:AbortSignal.timeout(6500)};
@@ -244,10 +263,23 @@ export async function verifyPrivatePreparedCiRunner({db,dbProject,direction,env=
    !Buffer.isBuffer(test)||test.length<100||test.length>64000||
    !Buffer.isBuffer(source)||source.length<1||source.length>2000000||
    'sha256:'+createHash('sha256').update(test).digest('hex')!==e.frozen_test_source_sha256||
-   createHash('sha1').update('blob '+source.length+'\0').update(source).digest('hex')!==e.target_source_blob_sha)
+   (patch?'sha256:'+createHash('sha256').update(source).digest('hex')!==patch.proposed_sha256:
+    createHash('sha1').update('blob '+source.length+'\0').update(source).digest('hex')!==e.target_source_blob_sha))
    return null;
   // Re-read fresh provider state to exclude a resumed or reconfigured VM.
   if(state(await get({...options,signal:AbortSignal.timeout(5000)}))!==session)return null;
+  // Explicitly distinguish corrective evidence from the legacy release grant.
+  if(patch){
+   const artifact=digest(['exact-private-corrective-runnable-v1',retestIdentity,e.source_head_sha,
+    e.target_source_path,patch.proposed_sha256,e.frozen_test_source_sha256]);
+   return Object.freeze({status:'EXACT_PRIVATE_CORRECTIVE_RETEST_RUNNER_VERIFIED_READ_ONLY',
+    ...Object.fromEntries([...fields,...caseFields,'independent_review_receipt_sha256'].map(k=>[k,e[k]])),
+    retest_identity_sha256:retestIdentity,retest_scope_sha256:patch.retest_scope_sha256,attempt_id:patch.attempt_id,
+    proposed_sha256:patch.proposed_sha256,approved_runnable_artifact_sha256:artifact,
+    prepared_ci_sandbox_session_id:session,prepared_ci_sandbox_name:name,
+    prepared_ci_runner_proof_sha256:digest(['private-corrective-provider-runner-v1',options.projectId,name,session,retestIdentity,artifact]),
+    read_only:true,execution_authorized:false,installation_authorized:false,replay_authorized:false});
+  }
   const artifact=digest(['exact-prepared-ci-input-v1',e.source_head_sha,e.target_source_path,
    e.target_source_blob_sha,e.frozen_test_source_sha256]);
   return Object.freeze(Object.fromEntries([...fields,...caseFields,'independent_review_receipt_sha256'].map(k=>[k,e[k]]).concat([
@@ -284,6 +316,9 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const diagnostic=direction?.diagnostic_only===true;
  const exactRecovery=cap===RECOVERY;
  const preparedCI=cap===EXACT_PREPARED_CI_ADMISSION_ACTION;
+ // The legacy packet cannot spend an original test authorization for a retest.
+ if(preparedCI&&direction?.private_corrective_retest!=null)
+  return safe('EXACT_PRIVATE_CORRECTIVE_RETEST_REQUIRES_DISTINCT_ONE_USE_APPROVAL');
  const targetReview=cap===MAINTENANCE_TARGET_REVIEW_RELEASE;
  const reviewArtifact=targetReview?exactMaintenanceTargetReviewerDirection(direction):null;
  if(targetReview&&(!canonical||diagnostic||!reviewArtifact||direction.next_qualified_action!==cap))

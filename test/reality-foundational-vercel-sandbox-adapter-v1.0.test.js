@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {createFoundationalBuildTicket,validateFoundationalCandidate,
  createSandboxEvidenceCandidate,independentlyVerifySandbox}
  from '../src/reality-foundational-build-loop-v1.0.js';
-import {createIsolatedVercelSandbox,stageExactPreparedCiArtifact,executeClaimedPreparedCi}
+import {createIsolatedVercelSandbox,stageExactPreparedCiArtifact,executeClaimedPreparedCi,exactPrivateCorrectiveRetestIdentity}
  from '../src/reality-foundational-vercel-sandbox-adapter-v1.0.js';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const commit='a'.repeat(40);
@@ -445,4 +445,20 @@ test('exact dispatch spends the claim before a fixed detached command, pins once
  assert.equal((await invoke()).status,'EXACT_PREPARED_CI_OUTCOME_UNCERTAIN_NO_REPLAY');
  assert.equal((await invoke()).status,'EXACT_PREPARED_CI_APPROVAL_MISSING_OR_ALREADY_CLAIMED');
  assert.deepEqual(trace,['admission','verify','claim','run','admission']);
+});
+
+test('corrective retest identity retains evidence and is independent of grant or runner renewal',()=>{
+ const id=n=>'00000000-0000-4000-8000-00000000000'+n;
+ const digest=n=>'sha256:'+n.repeat(64);
+ const x={owner_id:id(1),shift_id:id(2),original_work_id:'work:'+'a'.repeat(32),
+  maintenance_id:id(3),attempt_id:id(4),preparation_receipt_sha256:digest('b'),
+  frozen_test_source_sha256:digest('c'),proposed_sha256:digest('d')};
+ const stable=exactPrivateCorrectiveRetestIdentity(x);
+ assert.match(stable,/^sha256:[a-f0-9]{64}$/);
+ assert.notEqual(stable,x.preparation_receipt_sha256);
+ assert.equal(exactPrivateCorrectiveRetestIdentity({...x,retest_scope_sha256:digest('e'),sandbox_session_id:'different'}),stable);
+ for(const y of [{attempt_id:id(5)},{proposed_sha256:digest('f')},{owner_id:id(6)},
+  {frozen_test_source_sha256:digest('e')},{shift_id:id(7)},{preparation_receipt_sha256:digest('0')}])
+  assert.notEqual(exactPrivateCorrectiveRetestIdentity({...x,...y}),stable);
+ assert.equal(exactPrivateCorrectiveRetestIdentity({...x,attempt_id:null}),null);
 });
