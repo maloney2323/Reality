@@ -381,3 +381,51 @@ test('an uncertain OpenAI invocation is marked once and a repeated exact wake do
  assert.deepEqual(actions,['reality_claim_exact_same_original_recovery_v2',
   'reality_mark_same_original_recovery_uncertain_v2','reality_claim_exact_same_original_recovery_v2']);
 });
+
+test('the existing builder consumes a private attempt only after a fresh one-use claim',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const sourcePath='src/reality-runtime.js',sourceRef='https://github.com/maloney2323/Reality/pull/901';
+ const scope={event_id:attempt,worker_run_id:request,lease_id:shift,owner_id:owner,shift_id:shift,
+  original_work_id:work,source_ref:sourceRef,source_proof_sha256:digest,
+  continuity_root_id:owner,continuity_head_sha256:digest,continuity_revision:2,failed_recovery_evidence_sha256:digest};
+ const editable={commit_sha:failed,path:sourcePath,blob_sha:blob(bytes),frozen_test_source_sha256:digest};
+ const evidence={schema:'reality-verified-recovery-failure-v1',provider:'PRIVATE_FROZEN_CI',result:'FAILED',
+  read_only:true,execution_authorized:false,owner_id:owner,shift_id:shift,original_work_id:work,
+  source_ref:sourceRef,source_proof_sha256:digest,evidence_sha256:digest,tested_commit_sha:failed,
+  tested_subject_sha256:hash(JSON.stringify(['exact-prepared-ci-input-v1',failed,sourcePath,editable.blob_sha,digest])),
+  editable_source:editable};
+ const reservation={status:'SAME_ORIGINAL_PRIVATE_RECOVERY_ATTEMPT_RESERVED',attempt_id:attempt,
+  request_id:request,canonical_recovery_event_id:attempt,original_work_id:work,attempt_number:2,
+  model_invocation_authorized:false,dispatch_authorized:false,installation_authorized:false,
+  original_job_completed:false,production_changed:false,failure_evidence:evidence};
+ for(const scenario of ['verified','changed-source','expired-claim']){
+  const calls=[];const fixture=setup();
+  const result=await Universe.prepareExactSameOriginalRecovery({scope,db,env,fetchImpl:async(url,opts)=>{
+   if(url.includes('/contents/')){
+    calls.push('source');
+    assert.equal(url,'https://api.github.com/repos/maloney2323/Reality/contents/'+sourcePath+'?ref='+failed);
+    const actual=scenario==='changed-source'?Buffer.from(bytes.toString()+' '):bytes;
+    return {ok:true,json:async()=>({path:sourcePath,encoding:'base64',content:actual.toString('base64'),size:actual.length,sha:blob(actual)})};
+   }
+   assert.equal(url,'https://api.openai.com/v1/responses');
+   calls.push('openai');return fixture.fetchImpl(url,opts);
+  },callRpc:async(_db,name,args)=>{
+   if(name==='reality_claim_exact_same_original_recovery_v2'){
+    if(!args.p_attempt_id){calls.push('reserve');return reservation;}
+    calls.push('claim');
+    return scenario==='expired-claim'?null:{...reservation,
+     status:'SAME_ORIGINAL_PRIVATE_MODEL_INVOCATION_CLAIMED_ONCE',model_invocation_authorized:true};
+   }
+   if(name==='reality_mark_same_original_recovery_uncertain_v2'){calls.push('hold');return {};}
+   assert.equal(name,'reality_record_exact_same_original_recovery_patch_v2');
+   calls.push('draft');assert.equal(args.p_source_path,sourcePath);assert.equal(args.p_base_sha,failed);
+   assert.equal(args.p_blob_sha,editable.blob_sha);
+   return fixture.callRpc(db,'reality_record_same_original_recovery_patch_v2',args);
+  }});
+  assert.deepEqual(calls,scenario==='verified'?['reserve','source','claim','openai','draft']:
+   scenario==='changed-source'?['reserve','source','hold']:['reserve','source','claim']);
+  assert.equal(result.installation_authorized,false);
+  assert.equal(result.independent_tests_passed,false);
+  if(scenario==='verified')assert.equal(result.status,'SAME_ORIGINAL_RECOVERY_PATCH_RECORDED');
+ }
+});

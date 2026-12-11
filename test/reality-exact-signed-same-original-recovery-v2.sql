@@ -300,5 +300,27 @@ BEGIN
   WHERE canonical_recovery_event_id=e AND failed_run_id IS NULL AND private_maintenance_id=m)<>1
  THEN RAISE EXCEPTION 'EXACT_PRIVATE_ATTEMPT_NOT_RESERVED_ONCE: %',signed_claim;END IF;
  RAISE NOTICE 'EXACT_PRIVATE_ATTEMPT_RESERVED_WITH_CURRENT_WARRANT_AND_NO_DISPATCH';
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED' WHERE shift_id=s;
+ IF public.reality_claim_exact_same_original_recovery_v2(e,r,l,(signed_claim->>'attempt_id')::uuid) IS NOT NULL
+ THEN RAISE EXCEPTION 'PRIVATE_MODEL_GRANT_SURVIVED_REVOKED_WARRANT';END IF;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='ACTIVE' WHERE shift_id=s;
+ IF NOT coalesce(public.reality_claim_exact_same_original_recovery_v2(e,r,l,(signed_claim->>'attempt_id')::uuid)
+  @> '{"status":"SAME_ORIGINAL_PRIVATE_MODEL_INVOCATION_CLAIMED_ONCE","model_invocation_authorized":true,"installation_authorized":false}'::jsonb,false)
+ OR public.reality_claim_exact_same_original_recovery_v2(e,r,l,(signed_claim->>'attempt_id')::uuid) IS NOT NULL
+ THEN RAISE EXCEPTION 'PRIVATE_MODEL_GRANT_NOT_ONE_USE';END IF;
+ BEGIN
+  PERFORM public.reality_record_same_original_recovery_patch_v2(
+   (signed_claim->>'attempt_id')::uuid,(signed_claim->>'request_id')::uuid,path,source_rev,repeat('7',40),
+   proof,art,'resp_private_fixture','the exact original text block','the exact corrected text block','corrected isolated fixture',12);
+  RAISE EXCEPTION 'LEGACY_WRITER_CONSUMED_PRIVATE_DRAFT';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM<>'RECOVERY_MODEL_LEASE_CONSUMED_OR_DRIFTED' THEN RAISE; END IF;
+ END;
+ IF NOT coalesce(public.reality_record_exact_same_original_recovery_patch_v2(e,r,l,
+  (signed_claim->>'attempt_id')::uuid,(signed_claim->>'request_id')::uuid,path,source_rev,repeat('7',40),
+  proof,art,'resp_private_fixture','the exact original text block','the exact corrected text block','corrected isolated fixture',12)
+  @> jsonb_build_object('original_work_id',w,'independent_tests_passed',false,'installation_authorized',false),false)
+ THEN RAISE EXCEPTION 'PRIVATE_MODEL_DRAFT_NOT_RETURNED'; END IF;
+ RAISE NOTICE 'EXACT_PRIVATE_BUILDER_GRANT_ONE_USE_AND_DRAFT_RETURNED';
 END $private_claim$;
 ROLLBACK;

@@ -4,6 +4,7 @@ ALTER TABLE reality_internal.riley_same_original_recovery_attempts_v2
  ADD COLUMN IF NOT EXISTS canonical_recovery_event_id uuid,
  ADD COLUMN private_maintenance_id uuid REFERENCES reality_internal.owner_internal_maintenance_jobs_v1(incident_id),
  ADD COLUMN verified_private_failure jsonb,
+ ADD COLUMN private_model_claimed_at timestamptz,
  ADD COLUMN legacy_github_original_work_id text GENERATED ALWAYS AS (
   CASE WHEN verified_private_failure IS NULL THEN original_work_id END) STORED,
  ADD CONSTRAINT recovery_attempt_legacy_original_fk
@@ -15,14 +16,14 @@ ALTER TABLE reality_internal.riley_same_original_recovery_attempts_v2
 ALTER TABLE reality_internal.riley_same_original_recovery_attempts_v2
  ADD CONSTRAINT recovery_attempt_exact_provider_identity CHECK (coalesce(
   CASE WHEN verified_private_failure IS NULL THEN
-   private_maintenance_id IS NULL AND failed_run_id IS NOT NULL
+   private_maintenance_id IS NULL AND private_model_claimed_at IS NULL AND failed_run_id IS NOT NULL
    AND source_ref ~ '^https://github[.]com/maloney2323/Reality/issues/[1-9][0-9]*$'
   ELSE
    private_maintenance_id IS NOT NULL AND canonical_recovery_event_id IS NOT NULL
    AND failed_run_id IS NULL AND original_work_id ~ '^work:[a-f0-9]{32}$'
-   -- Until the private result writer can independently attest the output,
-   -- legacy GitHub patch/CI writers must not advance private rows.
-   AND phase IN ('MODEL_LEASED','PROVIDER_UNVERIFIED')
+   -- The private builder may record a draft, not use GitHub's CI writer.
+   AND phase IN ('MODEL_LEASED','MODEL_PATCH_RECORDED','PROVIDER_UNVERIFIED')
+   AND (phase<>'MODEL_PATCH_RECORDED' OR private_model_claimed_at IS NOT NULL)
    AND ci_run_id IS NULL AND ci_run_url IS NULL AND ci_commit_sha IS NULL
    AND ci_conclusion IS NULL AND ci_verified_at IS NULL
    AND verified_private_failure @> jsonb_build_object(
@@ -55,3 +56,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS riley_recovery_one_attempt_per_canonical_event
 CREATE UNIQUE INDEX recovery_attempt_one_private_failure_receipt
  ON reality_internal.riley_same_original_recovery_attempts_v2
  ((verified_private_failure->>'evidence_sha256')) WHERE verified_private_failure IS NOT NULL;
+
+-- Keep the historical service RPC from writing any newly typed private row.
+-- The exact signed RPC owns its private path and rechecks its warrant.
+DO $legacy_patch_fence$
+DECLARE f text; updated text;
+BEGIN
+ f:=pg_catalog.pg_get_functiondef('public.reality_record_same_original_recovery_patch_v2(uuid,uuid,text,text,text,text,text,text,text,text,text,integer)'::regprocedure);
+ updated:=pg_catalog.replace(f,$before$OR r.phase<>'MODEL_LEASED' OR clock_timestamp()>r.lease_expires_at$before$,
+  $after$OR r.failed_run_id IS NULL OR r.phase<>'MODEL_LEASED' OR clock_timestamp()>r.lease_expires_at$after$);
+ IF updated=f THEN RAISE EXCEPTION 'LEGACY_RECOVERY_PATCH_WRITER_BASELINE_CHANGED'; END IF;
+ EXECUTE updated;
+END $legacy_patch_fence$;

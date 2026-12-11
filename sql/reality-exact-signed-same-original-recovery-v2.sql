@@ -258,16 +258,90 @@ REVOKE ALL ON FUNCTION public.reality_claim_exact_same_original_recovery_v2(uuid
 GRANT EXECUTE ON FUNCTION public.reality_claim_exact_same_original_recovery_v2(uuid,uuid,uuid) TO service_role;
 
 -- An expired or changed signed wake cannot record the returned model draft.
+-- Atomically consume the private reservation just before sending a model
+-- request. The original claim remains the only owner/wake authority.
+CREATE OR REPLACE FUNCTION public.reality_claim_exact_same_original_recovery_v2(
+ p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_attempt_id uuid
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $consume$
+DECLARE w jsonb; a record; auth jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'RECOVERY_SERVICE_ROLE_ONLY';END IF;
+ w:=reality_internal.read_exact_same_original_recovery_wake_v2(p_event_id,p_worker_run_id,p_lease_id);
+ IF w IS NULL OR w#>>'{runtime_scope,private_recovery_failure_v1}' IS DISTINCT FROM 'true' THEN RETURN NULL; END IF;
+ SELECT x.* INTO a FROM reality_internal.riley_same_original_recovery_attempts_v2 x
+ WHERE x.attempt_id=p_attempt_id AND x.canonical_recovery_event_id=p_event_id
+  AND x.owner_id::text=w->>'owner_id' AND x.shift_id::text=w->>'shift_id' AND x.original_work_id=w->>'original_work_id'
+  AND x.source_ref=w->>'source_ref' AND x.source_proof_sha256=w#>>'{runtime_scope,source_proof_sha256}'
+  AND x.private_maintenance_id::text=w#>>'{runtime_scope,maintenance_id}'
+  AND x.verified_private_failure->>'evidence_sha256'=w->>'source_receipt_sha256'
+  AND x.phase='MODEL_LEASED' AND x.lease_expires_at>pg_catalog.clock_timestamp()
+  AND x.private_model_claimed_at IS NULL FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ auth:=reality_internal.read_start_job_internal_action_v1(a.owner_id,a.shift_id,w#>>'{runtime_scope,plan_fingerprint}',
+  a.private_maintenance_id,a.source_ref,'REFINE_PRIVATE_CANDIDATE');
+ IF NOT coalesce(auth @> '{"origin":"OWNER_EXACT_START_JOB_SCOPE","action":"REFINE_PRIVATE_CANDIDATE","claim_derived":false,"installation_authorized":false}'::jsonb,false)
+  OR auth->>'scope_sha256' IS DISTINCT FROM w#>>'{runtime_scope,refinement_scope_sha256}'
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_internal_maintenance_jobs_v1 m WHERE m.incident_id=a.private_maintenance_id
+   AND m.owner_id=a.owner_id AND m.claimed_shift_id=a.shift_id AND m.original_customer_work_id=a.original_work_id
+   AND m.source_ref=a.source_ref AND m.original_job_completed=false AND m.production_changed=false
+   AND m.exact_install_approval_receipt_sha256 IS NULL AND m.repaired_capability_receipt_sha256 IS NULL)
+ THEN RETURN NULL;END IF;
+ UPDATE reality_internal.riley_same_original_recovery_attempts_v2 SET private_model_claimed_at=pg_catalog.clock_timestamp()
+ WHERE attempt_id=p_attempt_id AND private_model_claimed_at IS NULL AND lease_expires_at>pg_catalog.clock_timestamp();
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ RETURN pg_catalog.jsonb_build_object('status','SAME_ORIGINAL_PRIVATE_MODEL_INVOCATION_CLAIMED_ONCE',
+  'attempt_id',a.attempt_id,'request_id',a.request_id,'canonical_recovery_event_id',p_event_id,
+  'failure_evidence',a.verified_private_failure,'model_invocation_authorized',true,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+END $consume$;
+REVOKE ALL ON FUNCTION public.reality_claim_exact_same_original_recovery_v2(uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_claim_exact_same_original_recovery_v2(uuid,uuid,uuid,uuid) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.reality_record_exact_same_original_recovery_patch_v2(
  p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,
  p_attempt_id uuid,p_request_id uuid,p_source_path text,p_base_sha text,
  p_blob_sha text,p_source_file_sha256 text,p_proposed_sha256 text,
  p_model_response_id text,p_find text,p_replace text,p_reason text,p_output_tokens integer
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $patch$
-DECLARE w jsonb; receipt jsonb;
+DECLARE w jsonb; receipt jsonb; a record; auth jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'RECOVERY_SERVICE_ROLE_ONLY';END IF;
  w:=reality_internal.read_exact_same_original_recovery_wake_v2(p_event_id,p_worker_run_id,p_lease_id);
+ IF w#>>'{runtime_scope,private_recovery_failure_v1}'='true' THEN
+  SELECT x.* INTO a FROM reality_internal.riley_same_original_recovery_attempts_v2 x
+  WHERE x.attempt_id=p_attempt_id AND x.request_id=p_request_id AND x.canonical_recovery_event_id=p_event_id
+   AND x.owner_id::text=w->>'owner_id' AND x.shift_id::text=w->>'shift_id'
+   AND x.original_work_id=w->>'original_work_id' AND x.source_ref=w->>'source_ref'
+   AND x.source_proof_sha256=w#>>'{runtime_scope,source_proof_sha256}'
+   AND x.private_maintenance_id::text=w#>>'{runtime_scope,maintenance_id}'
+   AND x.verified_private_failure->>'evidence_sha256'=w->>'source_receipt_sha256'
+   AND x.private_model_claimed_at IS NOT NULL AND x.lease_expires_at>pg_catalog.clock_timestamp()
+   AND x.phase='MODEL_LEASED' FOR UPDATE;
+  IF NOT FOUND OR p_base_sha IS DISTINCT FROM a.failed_commit_sha OR p_source_path IS DISTINCT FROM a.source_path
+   OR p_blob_sha IS DISTINCT FROM a.verified_private_failure#>>'{editable_source,blob_sha}'
+   OR coalesce(p_source_file_sha256,'')!~'^sha256:[a-f0-9]{64}$'
+   OR coalesce(p_proposed_sha256,'')!~'^sha256:[a-f0-9]{64}$' OR p_proposed_sha256=p_source_file_sha256
+   OR coalesce(p_model_response_id,'')!~'^resp_[A-Za-z0-9_-]{4,160}$'
+   OR length(coalesce(p_find,'')) NOT BETWEEN 20 AND 12000 OR p_replace IS NULL OR length(p_replace)>16000
+   OR p_find=p_replace OR length(coalesce(p_reason,'')) NOT BETWEEN 8 AND 1500
+   OR p_output_tokens IS NULL OR p_output_tokens NOT BETWEEN 0 AND 10000
+  THEN RAISE EXCEPTION 'RECOVERY_EXACT_PRIVATE_PATCH_SCOPE_CHANGED';END IF;
+  auth:=reality_internal.read_start_job_internal_action_v1(a.owner_id,a.shift_id,w#>>'{runtime_scope,plan_fingerprint}',
+   a.private_maintenance_id,a.source_ref,'REFINE_PRIVATE_CANDIDATE');
+  IF auth IS NULL OR auth->>'scope_sha256' IS DISTINCT FROM w#>>'{runtime_scope,refinement_scope_sha256}'
+  THEN RAISE EXCEPTION 'RECOVERY_EXACT_PRIVATE_PATCH_WARRANT_CHANGED';END IF;
+  UPDATE reality_internal.riley_same_original_recovery_attempts_v2 SET phase='MODEL_PATCH_RECORDED',
+   model_response_id=p_model_response_id,source_commit_sha=p_base_sha,source_blob_sha=p_blob_sha,
+   source_file_sha256=p_source_file_sha256,proposed_source_sha256=p_proposed_sha256,
+   replacement_find=p_find,replacement_with=p_replace,model_reason=p_reason,
+   model_output_tokens=p_output_tokens,model_completed_at=pg_catalog.clock_timestamp()
+  WHERE attempt_id=p_attempt_id AND phase='MODEL_LEASED' AND lease_expires_at>pg_catalog.clock_timestamp();
+  IF NOT FOUND THEN RAISE EXCEPTION 'RECOVERY_EXACT_PRIVATE_PATCH_LEASE_EXPIRED';END IF;
+  receipt:=pg_catalog.jsonb_build_object('status','SAME_ORIGINAL_RECOVERY_PATCH_RECORDED',
+   'attempt_id',a.attempt_id,'attempt_number',a.attempt_number,'original_work_id',a.original_work_id,'shift_id',a.shift_id,
+   'model_response_id',p_model_response_id,'proposed_sha256',p_proposed_sha256,'independent_tests_passed',false,
+   'new_shift_started',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+ ELSE
  IF w IS NULL OR p_base_sha IS DISTINCT FROM w->>'running_release_sha' OR NOT EXISTS(
   SELECT 1 FROM reality_internal.riley_same_original_recovery_attempts_v2 a
   WHERE a.canonical_recovery_event_id=p_event_id AND a.attempt_id=p_attempt_id AND a.request_id=p_request_id
@@ -280,6 +354,7 @@ BEGIN
   p_model_response_id,p_find,p_replace,p_reason,p_output_tokens);
  IF receipt->>'status' IS DISTINCT FROM 'SAME_ORIGINAL_RECOVERY_PATCH_RECORDED' THEN
   RAISE EXCEPTION 'RECOVERY_EXACT_DRAFT_RETURN_UNVERIFIED';END IF;
+ END IF;
  -- The durable draft consumes this wake, not the original customer obligation.
  UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=clock_timestamp()
  WHERE event_id=p_event_id AND governed_wake_worker_run_id=p_worker_run_id AND state='SHADOW_PENDING';
