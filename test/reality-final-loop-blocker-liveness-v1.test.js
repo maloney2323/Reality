@@ -504,6 +504,9 @@ async function runExactReviewLane({projection={},unregistered=false,wrongEvent=f
   isDurablyCompletedShiftWorkerPulse:()=>true,
   attestCompletion:async()=>{calls.push('attest');return true;},
   releaseCompletedWake:async()=>{calls.push('release');return true;},
+  // The optional read-only owner health projection is defined outside
+  // this harness's extracted worker lane. Keep it unavailable here.
+  readOwnerHandoffHealthAfterCloseout:async()=>null,
   console:{info:()=>{}},res:{status:n=>({json:body=>{assert.equal(n,200);calls.push('response');response=body;return body;}})}
  };
  const run=new AsyncFunction(...Object.keys(deps),'let workerStage,canonicalReviewCheckpoint,durableWorkerCompletion;\n'+code.slice(start,end));
