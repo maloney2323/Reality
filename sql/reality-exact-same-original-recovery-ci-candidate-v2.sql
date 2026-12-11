@@ -23,6 +23,8 @@ BEGIN
   AND j.phase='SOURCE_ADMITTED' AND j.production_changed=false
   AND j.exact_approval_receipt_ref IS NULL AND j.original_settlement_receipt_ref IS NULL
  WHERE a.shift_id=(g->>'shift_id')::uuid AND a.owner_id=(g->>'owner_id')::uuid
+  -- This is the existing GitHub transport, not the private verifier's result path.
+  AND a.failed_run_id IS NOT NULL
   AND a.attempt_id::text=p_expected->>'attempt_id'
   AND a.attempt_number::text=p_expected->>'attempt_number'
   AND a.original_work_id=p_expected->>'original_work_id'

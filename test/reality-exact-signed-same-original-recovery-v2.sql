@@ -12,6 +12,7 @@ ALTER ROLE service_role BYPASSRLS;
 CREATE TABLE reality_internal.riley_unattended_repair_originals_v1(
  original_work_id text PRIMARY KEY,owner_id uuid,shift_id uuid,issue_url text,shift_source_proof_sha256 text,
  phase text,exact_approval_receipt_ref text,original_settlement_receipt_ref text,production_changed boolean);
+CREATE TABLE reality_internal.owner_internal_maintenance_jobs_v1(incident_id uuid PRIMARY KEY);
 CREATE TABLE reality_internal.riley_auto_corrective_ci_proofs_v1(
  original_work_id text,owner_id uuid,shift_id uuid,model_response_id text,proposed_sha256 text,
  conclusion text,independent_run_id bigint,independent_run_url text,tested_commit_sha text,checked_at timestamptz);
@@ -54,6 +55,7 @@ CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid) 
  AS $$SELECT current_setting('reality.fixture_recovery_guard')::jsonb$$;
 \ir ../supabase/migrations/20261114_same_original_evidence_backed_recovery_attempts_v2.sql
 \ir ../sql/reality-exact-signed-same-original-recovery-v2.sql
+\ir ../supabase/migrations/20261211010000_same_original_recovery_attempt_provider_evidence_v1.sql
 \ir ../sql/reality-exact-signed-same-original-recovery-wake-stage-v2.sql
 DO $permissions$BEGIN
  IF has_function_privilege('anon','public.reality_claim_exact_same_original_recovery_v2(uuid,uuid,uuid)','EXECUTE')
@@ -166,4 +168,57 @@ BEGIN
  IF NOT EXISTS(SELECT FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=e AND state='SHADOW_OBSERVED')
  THEN RAISE EXCEPTION 'EXACT_DRAFT_NOT_RETURNED_TO_EVENT_LEDGER';END IF;
 END $case$;
+-- Storage-only fixture. It exercises the identity constraints, not a claim
+-- or authority assertion. The existing GitHub claim was tested above.
+DO $private_attempt_storage$
+DECLARE m uuid:=gen_random_uuid(); o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid();
+  w text:='work:'||repeat('d',32); src text:='https://github.com/maloney2323/Reality/pull/801';
+  p text:='src/reality-runtime.js'; h text:='sha256:'||repeat('a',64);
+  proof text:='sha256:'||repeat('b',64); frozen text:='sha256:'||repeat('c',64);
+  test_commit text:=repeat('d',40); blob text:=repeat('e',40);
+  row_evidence jsonb; reserved uuid; bad record;
+BEGIN
+ INSERT INTO reality_internal.owner_internal_maintenance_jobs_v1 VALUES(m);
+ row_evidence:=jsonb_build_object(
+  'schema','reality-verified-recovery-failure-v1','provider','PRIVATE_FROZEN_CI','result','FAILED',
+  'owner_id',o,'shift_id',s,'original_work_id',w,'source_ref',src,'source_proof_sha256',proof,
+  'tested_commit_sha',test_commit,'tested_subject_sha256',h,
+  'tested_subject_kind','APPROVED_RUNNABLE_ARTIFACT','read_only',true,'execution_authorized',false,
+  'evidence_sha256',proof,'editable_source',jsonb_build_object('commit_sha',test_commit,'path',p,
+   'blob_sha',blob,'frozen_test_source_sha256',frozen),
+  'provider_receipt',jsonb_build_object('assertion_receipt_sha256',proof,'frozen_test_source_sha256',frozen,
+   'approval_request_id',gen_random_uuid(),'dispatch_claim_id',gen_random_uuid(),'preparation_receipt_sha256',h,
+   'runner_session_id','sbx_fixture_recovery','provider_command_id','cmd_fixture_recovery'));
+ INSERT INTO reality_internal.riley_same_original_recovery_attempts_v2(
+  original_work_id,owner_id,shift_id,attempt_number,source_ref,source_proof_sha256,source_path,
+  failed_commit_sha,failed_candidate_sha256,canonical_recovery_event_id,private_maintenance_id,verified_private_failure)
+ VALUES(w,o,s,2,src,proof,p,test_commit,h,gen_random_uuid(),m,row_evidence)
+ RETURNING attempt_id INTO reserved;
+ IF reserved IS NULL OR EXISTS(SELECT 1 FROM reality_internal.riley_same_original_recovery_attempts_v2
+  WHERE attempt_id=reserved AND (failed_run_id IS NOT NULL OR legacy_github_original_work_id IS NOT NULL OR ci_run_id IS NOT NULL))
+ THEN RAISE EXCEPTION 'PRIVATE_ATTEMPT_FABRICATED_GITHUB_IDENTITY';END IF;
+ FOR bad IN SELECT * FROM (VALUES
+  (90001::bigint,row_evidence), (null::bigint,row_evidence||jsonb_build_object('original_work_id','work:'||repeat('f',32))),
+  (null::bigint,row_evidence||jsonb_build_object('execution_authorized',true)),
+  (null::bigint,row_evidence||jsonb_build_object('provider_receipt','{}'::jsonb)),
+  (null::bigint,jsonb_set(row_evidence,'{provider_receipt,run_id}','90001'::jsonb))) z(run_id,evidence)
+ LOOP
+  BEGIN
+   INSERT INTO reality_internal.riley_same_original_recovery_attempts_v2(
+    original_work_id,owner_id,shift_id,attempt_number,source_ref,source_proof_sha256,source_path,
+    failed_run_id,failed_commit_sha,failed_candidate_sha256,canonical_recovery_event_id,private_maintenance_id,verified_private_failure)
+   VALUES(w,o,s,3,src,proof,p,bad.run_id,test_commit,h,gen_random_uuid(),m,bad.evidence);
+   RAISE EXCEPTION 'INVALID_PRIVATE_ATTEMPT_ADMITTED';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+ END LOOP;
+ BEGIN
+  INSERT INTO reality_internal.riley_same_original_recovery_attempts_v2(
+   original_work_id,owner_id,shift_id,attempt_number,source_ref,source_proof_sha256,source_path,
+   failed_commit_sha,failed_candidate_sha256,canonical_recovery_event_id,private_maintenance_id,verified_private_failure)
+  VALUES(w,o,s,3,src,proof,p,test_commit,h,gen_random_uuid(),m,row_evidence);
+  RAISE EXCEPTION 'PRIVATE_VERIFIER_RECEIPT_REPLAYED';
+ EXCEPTION WHEN unique_violation THEN NULL;
+ END;
+END $private_attempt_storage$;
 ROLLBACK;
