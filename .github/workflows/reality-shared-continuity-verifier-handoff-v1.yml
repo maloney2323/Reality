@@ -457,7 +457,15 @@ jobs:
           createdb reality_exact_corrective_ci_candidate
           PGDATABASE=reality_exact_corrective_ci_candidate psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-same-original-recovery-ci-candidate-v2.sql
           createdb reality_exact_signed_recovery
-          PGDATABASE=reality_exact_signed_recovery psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-same-original-recovery-v2.sql
+          transport_sql="$RUNNER_TEMP/reality-corrective-transport.sql"
+          awk '/^CREATE OR REPLACE FUNCTION reality_internal.prepared_ci_execution_identity_v1/{copy=1} /^-- Read the exact completed preparation/{copy=0} copy' \
+            supabase/migrations/20261209231800_qualify_closed_prepared_maintenance_ci_v1.sql > "$transport_sql"
+          awk '/^CREATE OR REPLACE FUNCTION reality_internal.verify_benchmark_release_transport_v1/{copy=1} /^-- The standing owner grant/{copy=0} copy' \
+            sql/reality-governed-benchmark-activation-event-connection-v1.sql >> "$transport_sql"
+          awk '/^CREATE OR REPLACE FUNCTION reality_internal.read_benchmark_corrective_retest_preparation_v1/{copy=1} /^CREATE OR REPLACE FUNCTION reality_internal.watch_governed_wake_outbox_v1/{copy=0} copy' \
+            sql/reality-benchmark-exact-successor-release-preparation-v1.sql >> "$transport_sql"
+          PGDATABASE=reality_exact_signed_recovery psql -X -v ON_ERROR_STOP=1 \
+            -v "corrective_transport_sql=$transport_sql" -f test/reality-exact-signed-same-original-recovery-v2.sql
           createdb reality_child_receipt_smoke
           PGDATABASE=reality_child_receipt_smoke node test/reality-final-loop-independent-child-receipt-return-v1.mjs
           createdb reality_interrupted_obligation_smoke

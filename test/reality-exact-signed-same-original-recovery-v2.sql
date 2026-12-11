@@ -49,7 +49,8 @@ CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
  claim_id uuid,owner_id uuid,shift_id uuid,release_sha text,state text,provider_alias_observed_at timestamptz,
  claimed_at timestamptz,capability_key text,runtime_scope jsonb,scheduled_alias text,provider_alias_observed_deployment_id text,approval_receipt_sha256 text);
 ALTER TABLE reality_internal.governed_signed_worker_release_wakes_v1 ADD COLUMN operating_lane text, ADD COLUMN running_release_ref text;
-ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN release_ref text;
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1
+ ADD COLUMN release_ref text,ADD COLUMN request_id uuid,ADD COLUMN proposal_fingerprint text,ADD COLUMN activation_dispatch jsonb;
 ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ADD COLUMN worker_stage text;
 GRANT USAGE ON SCHEMA reality_internal TO service_role;
 GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
@@ -64,6 +65,24 @@ CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid) 
 \ir ../supabase/migrations/20261211010000_same_original_recovery_attempt_provider_evidence_v1.sql
 \ir ../sql/reality-exact-signed-same-original-recovery-wake-stage-v2.sql
 \ir ../sql/reality-exact-same-original-recovery-ci-candidate-v2.sql
+\if :{?corrective_transport_sql}
+-- Use the exact shipped scope/queue/authentication functions while
+-- recording the network request locally. There are no provider credentials.
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+CREATE SCHEMA vault;
+CREATE TABLE vault.decrypted_secrets(name text,decrypted_secret text);
+INSERT INTO vault.decrypted_secrets VALUES
+ ('reality_final_loop_release_preparation_preview_host_v1','reality-git-transport-fixture-maloney2323-5310s-projects.vercel.app'),
+ ('reality_final_loop_release_operator_token_v1',repeat('a',64));
+CREATE SCHEMA net;
+CREATE TABLE net.corrective_fixture_outbox(id bigint GENERATED ALWAYS AS IDENTITY,url text,body jsonb,headers jsonb);
+CREATE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds integer) RETURNS bigint
+ LANGUAGE sql SECURITY INVOKER AS $fixture_net$
+  INSERT INTO net.corrective_fixture_outbox(url,body,headers) VALUES($1,$2,$3) RETURNING id
+ $fixture_net$;
+\i :corrective_transport_sql
+\endif
 DO $permissions$BEGIN
  IF has_function_privilege('anon','public.reality_claim_exact_same_original_recovery_v2(uuid,uuid,uuid)','EXECUTE')
   OR has_function_privilege('authenticated','public.reality_claim_exact_same_original_recovery_v2(uuid,uuid,uuid)','EXECUTE')
@@ -325,13 +344,21 @@ BEGIN
   proof,art,'resp_private_fixture','the exact original text block','the exact corrected text block','corrected isolated fixture',12)
   @> jsonb_build_object('original_work_id',w,'independent_tests_passed',false,'installation_authorized',false),false)
  THEN RAISE EXCEPTION 'PRIVATE_MODEL_DRAFT_NOT_RETURNED'; END IF;
- DECLARE want jsonb; got jsonb; retest_scope text;
+ DECLARE want jsonb; got jsonb; retest_scope text; signed_request jsonb; transport jsonb; net_id bigint;
  BEGIN
   want:=jsonb_build_object('provider','PRIVATE_FROZEN_CI','attempt_id',signed_claim->'attempt_id',
    'attempt_number',2,'owner_id',o,'shift_id',s,'original_work_id',w,'source_commit_sha',source_rev,
    'proposed_sha256',art,'model_response_id','resp_private_fixture');
   IF public.reality_read_exact_same_original_recovery_ci_candidate_v2(want) IS NOT NULL
   THEN RAISE EXCEPTION 'RETEST_INPUT_VISIBLE_BEFORE_BUILDER_COMPLETION'; END IF;
+  IF pg_catalog.to_regprocedure('reality_internal.notify_benchmark_corrective_retest_preparation_v1(uuid)') IS NOT NULL THEN
+   UPDATE reality_internal.governed_worker_release_approvals_v1 SET request_id=c,proposal_fingerprint=proof WHERE claim_id=c;
+   RESET ROLE;
+   IF reality_internal.notify_benchmark_corrective_retest_preparation_v1(c) IS NOT NULL
+    OR EXISTS(SELECT 1 FROM net.corrective_fixture_outbox)
+   THEN RAISE EXCEPTION 'AUTOMATIC_STAGING_QUEUED_WITH_UNRELEASED_BUILDER'; END IF;
+   SET LOCAL ROLE service_role;
+  END IF;
   UPDATE reality_internal.governed_signed_worker_release_wakes_v1 SET operating_lane='NORMAL_SIGNED_SHIFT',running_release_ref='fixture' WHERE worker_run_id=r;
   UPDATE reality_internal.governed_worker_release_approvals_v1 SET release_ref='fixture' WHERE claim_id=c;
   UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',finished_at=clock_timestamp(),worker_stage='WORKER_RESPONSE_PUBLICATION' WHERE run_id=r;
@@ -370,6 +397,33 @@ BEGIN
    OR got ?| ARRAY['find','replace','source_file_sha256']
    OR public.reality_read_exact_same_original_recovery_ci_candidate_v2(want||jsonb_build_object('failure_receipt_sha256',h)) IS NOT NULL
   THEN RAISE EXCEPTION 'CORRECTIVE_DIRECTION_FAILED_EXACT_EVIDENCE_OR_PRIVACY_FENCE';END IF;
+  IF pg_catalog.to_regprocedure('reality_internal.notify_benchmark_corrective_retest_preparation_v1(uuid)') IS NOT NULL THEN
+   RESET ROLE;
+   net_id:=reality_internal.notify_benchmark_corrective_retest_preparation_v1(c);
+   IF net_id IS NULL OR reality_internal.notify_benchmark_corrective_retest_preparation_v1(c) IS NOT NULL
+    OR (SELECT count(*) FROM net.corrective_fixture_outbox)<>1
+   THEN RAISE EXCEPTION 'CLOSED_BUILDER_DID_NOT_QUEUE_EXACTLY_ONE_STAGING_REQUEST';END IF;
+   SELECT body INTO STRICT signed_request FROM net.corrective_fixture_outbox WHERE id=net_id;
+   IF NOT signed_request @> jsonb_build_object('intent','PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST','request_id',c,
+    'proposal_fingerprint',proof) OR signed_request ?| ARRAY['owner_id','find','replace','private_test_bytes']
+   THEN RAISE EXCEPTION 'CORRECTIVE_PREPARATION_TRANSPORT_DISCLOSES_OR_REBINDS_SCOPE';END IF;
+   SET LOCAL ROLE service_role;
+   IF public.reality_authenticate_benchmark_release_transport_v1(c,proof,signed_request->>'intent',
+    (signed_request->>'issued_at')::bigint,repeat('b',64),release,'dpl_corrective_fixture')->>'status'
+    IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED'
+   THEN RAISE EXCEPTION 'WRONG_CORRECTIVE_TRANSPORT_SIGNATURE_AUTHENTICATED';END IF;
+   transport:=public.reality_authenticate_benchmark_release_transport_v1(c,proof,signed_request->>'intent',
+    (signed_request->>'issued_at')::bigint,signed_request->>'signature',release,'dpl_corrective_fixture');
+   IF NOT coalesce(transport @> jsonb_build_object('status','EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED',
+    'owner_id',o,'shift_id',s,'original_work_id',w,'retest_attempt_id',signed_claim->'attempt_id',
+    'preparation_receipt_sha256',proof,'frozen_test_source_sha256',frozen,'preparation_only',true,
+    'execution_authorized',false,'production_changed',false),false)
+    OR public.reality_authenticate_benchmark_release_transport_v1(c,proof,signed_request->>'intent',
+     (signed_request->>'issued_at')::bigint,signed_request->>'signature',release,'dpl_corrective_fixture')->>'status'
+      IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED'
+   THEN RAISE EXCEPTION 'CORRECTIVE_PREPARATION_RECEIPT_NOT_EXACT_OR_REPLAYABLE %',transport;END IF;
+   RAISE NOTICE 'CLOSED_BUILDER_AUTOMATIC_CORRECTIVE_STAGING_TRANSPORT_QUEUED_AND_AUTHENTICATED_ONCE';
+  END IF;
  END;
  RAISE NOTICE 'EXACT_PRIVATE_BUILDER_GRANT_ONE_USE_AND_DRAFT_RETURNED';
 END $private_claim$;
