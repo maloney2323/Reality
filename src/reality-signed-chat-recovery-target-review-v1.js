@@ -151,12 +151,38 @@ export async function independentlyReviewOneSignedChatRecoveryTarget({
  try{
   const proof=await readPinnedSignedRecoverySourceGraph({
    baseSha:scope.base_sha,target:scope.target_path,expectedRoots:scope.source_entrypoints,token,fetchImpl});
-  const result=await callRpc(db,'reality_record_signed_chat_recovery_target_review_v1',{
-   p_trigger_id:scope.trigger_id,p_review_id:scope.review_id,
-   p_worker_run_id:workerRunId,p_tree_sha:proof.tree_sha,
-   p_roots:proof.entrypoint_evidence,
-   p_target_in_graph:proof.target_in_graph
-  },{fetchImpl});
+  let result;
+  try{
+   result=await callRpc(db,'reality_record_signed_chat_recovery_target_review_v1',{
+    p_trigger_id:scope.trigger_id,p_review_id:scope.review_id,
+    p_worker_run_id:workerRunId,p_tree_sha:proof.tree_sha,
+    p_roots:proof.entrypoint_evidence,
+    p_target_in_graph:proof.target_in_graph
+   },{fetchImpl});
+  }catch(error){
+   if(!exact)throw error;
+   // The write may have committed. Ask the exact ledger acknowledgement
+   // to re-observe this review, not to regenerate or re-record a verdict.
+   const retryHeld=()=>safe('EXACT_SIGNED_CHAT_TARGET_REVIEW_READBACK_REQUIRED_NO_REPLAY');
+   let observed;
+   try{observed=await callRpc(db,'reality_ack_exact_signed_chat_target_review_v1',{
+    ...exact,p_attempt:scope.trigger_id,p_receipt:null},{fetchImpl});}
+   catch{return retryHeld();}
+   if(observed?.status!=='EXACT_SIGNED_CHAT_TARGET_REVIEW_RECEIPT_REOBSERVED'||
+    observed.wake_event_id!==exact.p_event||observed.trigger_id!==scope.trigger_id||
+    observed.original_work_id!==scope.original_work_id||observed.candidate_sha256!==scope.candidate_sha256||
+    observed.review_id!==scope.review_id||observed.provider_source_tree_sha!==proof.tree_sha||
+    observed.target_in_graph!==proof.target_in_graph||!HASH.test(observed.review_receipt_sha256||'')||
+    observed.original_job_completed!==false||observed.installation_authorized!==false||
+    observed.production_changed!==false)return retryHeld();
+   return safe(proof.target_in_graph?'SIGNED_CHAT_RECOVERY_INDEPENDENT_DEPENDENCY_TARGET_VERIFIED':
+    'SIGNED_CHAT_RECOVERY_OFF_TARGET_REJECTED_WITH_RECEIPT',{
+    wake_event_id:exact.p_event,durable_chat_goal_receipt_reobserved:true,
+    original_work_id:scope.original_work_id,trigger_id:scope.trigger_id,
+    candidate_sha256:scope.candidate_sha256,target_in_graph:proof.target_in_graph,
+    review_receipt_sha256:observed.review_receipt_sha256,provider_source_tree_sha:proof.tree_sha,
+    dependency_only:true});
+  }
   const wanted=proof.target_in_graph?
    'SIGNED_CHAT_RECOVERY_INDEPENDENT_DEPENDENCY_TARGET_VERIFIED':
    'SIGNED_CHAT_RECOVERY_OFF_TARGET_REJECTED_WITH_RECEIPT';

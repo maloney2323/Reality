@@ -92,6 +92,7 @@ DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); rt uuid:=gen_rand
  h text:='sha256:'||repeat('a',64); prior text:='sha256:'||repeat('b',64); gap text:='sha256:'||repeat('c',64);
  content text:='fixture saved owner goal'; mh text; roots jsonb; spec jsonb; spec_hash text; candidate jsonb; candidate_digest text;
  key text:='INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET'; out jsonb;
+ current_review uuid; verdict jsonb; digest text;
 BEGIN
  roots:='["api/reality/governed-employee-shift-worker.js","api/reality/generalized-original-install-review.js","api/reality/generalized-owner-install-approval.js"]';
  spec:=jsonb_build_object('source_relevance_roots',roots);
@@ -166,6 +167,36 @@ BEGIN
  out:=public.reality_claim_exact_signed_chat_target_review_v1(ev,r,l,sha);
  IF out->>'status' IS DISTINCT FROM 'NO_SIGNED_CHAT_RECOVERY_CANDIDATE_TARGET_REVIEW_READY'
  THEN RAISE EXCEPTION 'SAME_CHAT_EVENT_RECLAIMED: %',out; END IF;
+ IF public.reality_ack_exact_signed_chat_target_review_v1(ev,r,l,sha,target,NULL) IS NOT NULL
+ THEN RAISE EXCEPTION 'ACKNOWLEDGED_CHAT_REVIEW_WITHOUT_VERDICT'; END IF;
+ SELECT (qualification_receipt#>>'{target_review_lease,review_id}')::uuid INTO current_review
+ FROM reality_internal.genuine_capability_queue_v1 WHERE trigger_id=target;
+ verdict:=jsonb_build_object('schema','reality-independent-signed-chat-target-review-v1',
+  'trigger_id',target,'owner_id',o,'original_work_id',original,'candidate_sha256',candidate_digest,
+  'review_id',current_review,'review_worker_run_id',prev,'tree_sha',sha,'target_in_graph',false,
+  'installation_authorized',false,'production_changed',false,'original_job_completed',false,'full_goal_accepted',false);
+ digest:='sha256:'||encode(extensions.digest(verdict::text,'sha256'),'hex');
+ UPDATE reality_internal.genuine_capability_queue_v1
+ SET phase='SIGNED_CHAT_RECOVERY_RELEVANCE_REJECTED',
+  qualification_receipt=qualification_receipt||jsonb_build_object('target_review',verdict,'target_review_receipt_sha256',digest)
+ WHERE trigger_id=target;
+ IF public.reality_ack_exact_signed_chat_target_review_v1(ev,r,l,sha,target,NULL) IS NOT NULL
+ THEN RAISE EXCEPTION 'ACKNOWLEDGED_CHAT_VERDICT_FROM_PREVIOUS_RUN'; END IF;
+ verdict:=verdict||jsonb_build_object('review_worker_run_id',r);
+ digest:='sha256:'||encode(extensions.digest(verdict::text,'sha256'),'hex');
+ UPDATE reality_internal.genuine_capability_queue_v1
+ SET qualification_receipt=qualification_receipt||jsonb_build_object('target_review',verdict,'target_review_receipt_sha256',digest)
+ WHERE trigger_id=target;
+ IF public.reality_ack_exact_signed_chat_target_review_v1(ev,r,l,sha,target,prior) IS NOT NULL
+ THEN RAISE EXCEPTION 'ACKNOWLEDGED_CHAT_REVIEW_WITH_WRONG_DIGEST'; END IF;
+ out:=public.reality_ack_exact_signed_chat_target_review_v1(ev,r,l,sha,target,NULL);
+ IF NOT coalesce(out @> jsonb_build_object('status','EXACT_SIGNED_CHAT_TARGET_REVIEW_RECEIPT_REOBSERVED',
+  'original_work_id',original,'review_id',current_review,'review_receipt_sha256',digest,
+  'target_in_graph',false,'installation_authorized',false,'original_job_completed',false),false)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=ev AND state='SHADOW_OBSERVED')
+ THEN RAISE EXCEPTION 'EXACT_CHAT_VERDICT_NOT_REOBSERVED: %',out; END IF;
+ IF public.reality_ack_exact_signed_chat_target_review_v1(ev,r,l,sha,target,NULL) IS NOT NULL
+ THEN RAISE EXCEPTION 'CHAT_VERDICT_ACKNOWLEDGEMENT_REPLAYED'; END IF;
 END $expired$;
 RESET ROLE;
 SELECT 'EXACT_EXPIRED_CHAT_REVIEW_REENTERED_WITHOUT_OTHER_ATTEMPT';

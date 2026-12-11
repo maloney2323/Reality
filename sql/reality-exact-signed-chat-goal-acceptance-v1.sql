@@ -976,16 +976,37 @@ BEGIN
  b:=reality_internal.read_signed_chat_work_event_binding_v1(p_event,p_run,p_lease,p_sha,
   'INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET');
  IF b IS NULL OR b->'approved_scope'->>'attempt_id' IS DISTINCT FROM p_attempt::text THEN RETURN NULL;END IF;
- SELECT trigger_id,original_work_id,qualification_receipt INTO STRICT q FROM reality_internal.genuine_capability_queue_v1
+ -- A NULL receipt is permitted only for exact reconciliation after a lost
+ -- verdict write response. Recompute the stored proof; never repeat the write.
+ SELECT trigger_id,original_work_id,qualified_candidate,qualification_receipt INTO STRICT q
+ FROM reality_internal.genuine_capability_queue_v1
  WHERE trigger_id=p_attempt AND owner_id=(b->>'owner_id')::uuid AND original_work_id=b->>'original_work_id'
   AND source_ref=b->>'source_ref' AND phase IN ('SIGNED_CHAT_RECOVERY_TARGET_REVIEWED','SIGNED_CHAT_RECOVERY_RELEVANCE_REJECTED')
-  AND qualification_receipt->>'target_review_receipt_sha256'=p_receipt
-  AND qualified_candidate->>'candidate_sha256'=b->>'source_receipt_sha256';
+  AND qualification_receipt->>'target_review_receipt_sha256'=
+   'sha256:'||pg_catalog.encode(extensions.digest((qualification_receipt->'target_review')::text,'sha256'),'hex')
+  AND (p_receipt IS NULL OR qualification_receipt->>'target_review_receipt_sha256'=p_receipt)
+  AND qualification_receipt#>>'{target_review,review_worker_run_id}'=p_run::text
+  AND qualification_receipt#>>'{target_review,review_id}'=qualification_receipt#>>'{target_review_lease,review_id}'
+  AND qualification_receipt#>>'{target_review,owner_id}'=b->>'owner_id'
+  AND qualification_receipt#>>'{target_review,original_work_id}'=b->>'original_work_id'
+  AND qualification_receipt#>>'{target_review,trigger_id}'=p_attempt::text
+  AND qualification_receipt#>>'{target_review,candidate_sha256}'=b->>'source_receipt_sha256'
+  AND qualification_receipt#>>'{target_review,target_in_graph}'=CASE
+   WHEN phase='SIGNED_CHAT_RECOVERY_TARGET_REVIEWED' THEN 'true' ELSE 'false' END
+  AND qualification_receipt->'target_review' @>
+   '{"schema":"reality-independent-signed-chat-target-review-v1","installation_authorized":false,"production_changed":false,"original_job_completed":false,"full_goal_accepted":false}'::jsonb
+  AND qualified_candidate->>'candidate_sha256'=b->>'source_receipt_sha256'
+ FOR UPDATE;
  UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
  WHERE event_id=p_event AND governed_wake_worker_run_id=p_run AND state='SHADOW_PENDING';
  IF NOT FOUND THEN RAISE EXCEPTION 'EXACT_SIGNED_CHAT_TARGET_REVIEW_WAKE_DRIFT';END IF;
  RETURN pg_catalog.jsonb_build_object('status','EXACT_SIGNED_CHAT_TARGET_REVIEW_RECEIPT_REOBSERVED',
-  'wake_event_id',p_event,'trigger_id',q.trigger_id,'original_work_id',q.original_work_id,'review_receipt_sha256',p_receipt,
+  'wake_event_id',p_event,'trigger_id',q.trigger_id,'original_work_id',q.original_work_id,
+  'review_receipt_sha256',q.qualification_receipt->>'target_review_receipt_sha256',
+  'candidate_sha256',q.qualified_candidate->>'candidate_sha256',
+  'review_id',q.qualification_receipt#>>'{target_review,review_id}',
+  'provider_source_tree_sha',q.qualification_receipt#>>'{target_review,tree_sha}',
+  'target_in_graph',q.qualification_receipt#>'{target_review,target_in_graph}',
   'original_job_completed',false,'installation_authorized',false,'production_changed',false);
 EXCEPTION WHEN NO_DATA_FOUND OR TOO_MANY_ROWS THEN RETURN NULL;
 END $ack$;
