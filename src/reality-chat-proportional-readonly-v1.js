@@ -326,8 +326,9 @@ export async function generateProportionalReadOnlyReply({
   const answer='I could not read the verified operational records for this preview. I cannot confirm the current shift, unsettled work, receipts, or the next authorized action. This does not mean the queue is empty or that new approval is needed.';
   return Object.freeze({
    status:'READ_ONLY_AUTHENTICATED_SOURCE_REPLY_PREPARED',answer,model:null,
-   signal_integrity:{released:Universe.inspectSignal({message:answer,source:'SOURCE_RENDERED_OPERATIONAL_STATUS',
-    parentPacketId:signal.packet.packet_id})},
+   signal_integrity:{input:{packet_id:signal.packet.packet_id,
+    transformation_receipt_id:signal.transformation_receipt.receipt_id,
+    raw_content_digest:signal.packet.raw_content_digest}},
    semantic_correctness_independently_verified:false,independent_business_outcome_verified:false,
    external_actions_authorized:false,execution_authorized:false,installation_authorized:false
   });
