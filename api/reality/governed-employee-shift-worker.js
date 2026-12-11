@@ -786,7 +786,7 @@ export default async function handler(req,res){
      claimedEventId:governedWakeScope.event_id});
     const evidence=await Universe.stageClaimedOriginalLineage({db,delivery:governedWakeScope,claim:canonicalWakeClaim,
      release:witness.signedWorkerDurableReleaseWake,guard:current.shared_continuity_guard,direction,
-     runId:actualWorkerRunId,leaseId:governedWakeClaimId});
+     graph,wakeReceipt,responseDeadline,runId:actualWorkerRunId,leaseId:governedWakeClaimId});
     if(evidence.source_reconciled!==true||evidence.original_work_id!==direction.original_work_id||
      evidence.continuity_root_id!==direction.continuity_root_id||evidence.original_job_completed!==false||
      evidence.original_claim_admitted!==false||evidence.installation_authorized!==false)

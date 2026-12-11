@@ -1707,7 +1707,8 @@ function qualifyExactCurrentShiftAdmissionReturn({proposal,admission,graph,stage
 }
 
 async function stageClaimedOriginalLineage({
- db,delivery,claim,release,guard,direction,runId,leaseId,env=process.env,call=shiftRpc,fetchImpl=fetch
+ db,delivery,claim,release,guard,direction,runId,leaseId,env=process.env,call=shiftRpc,fetchImpl=fetch,
+ graph,wakeReceipt,responseDeadline
 }={}){
  const key='VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI';
  const denied=()=>freeze({status:'EXACT_SIGNED_ORIGINAL_LINEAGE_UNVERIFIED_NO_REPLAY',source_reconciled:false,
@@ -1742,14 +1743,26 @@ async function stageClaimedOriginalLineage({
   expectedContinuityRootId:direction.continuity_root_id,expectedSignedWake:{event_id:delivery.event_id,
    lease_id:leaseId,release_sha:delivery.release_sha},call,fetchImpl});
  if(lineage?.source_reconciled!==true)return lineage;
+ // Qualification uses only the signed source from this lane, never weekly
+ // intake, and never turns a proof into authority. Do not delay closeout
+ // when the optional read is too close to the worker deadline.
+ let qualifiedLineage=lineage;
+ if(Number.isFinite(responseDeadline)&&responseDeadline-Date.now()>=17000){
+  try{
+   const {qualifyExactSignedRepairOpportunity}=await import('./reality-governed-automatic-repair-qualification-v1.js');
+   const qualified=await qualifyExactSignedRepairOpportunity({db,env,graph,originalGate:gate,wakeReceipt,
+    expectedSourceRef:gate.source_ref,shiftId:direction.shift_id,workerRunId:runId,call,fetchImpl});
+   qualifiedLineage=freeze({...lineage,automatic_repair_work_order_qualification:qualified});
+  }catch{/* The verified lineage receipt survives an unavailable optional reader. */}
+ }
  // An independent provider observation may enrich this same source's inbox
  // entry; it cannot change the signed lineage outcome or authorize execution.
  try{
   const {observeQualifiedInternalBusinessSource}=await import('./reality-signed-internal-business-source-readback-v1.js');
   const observation=await observeQualifiedInternalBusinessSource({db,gate,lineage,workerRunId:runId,env,fetchImpl});
   return observation?.internal_company_provider_source_verified===true?
-   freeze({...lineage,internal_company_source_observation:observation}):lineage;
- }catch{return lineage;}
+   freeze({...qualifiedLineage,internal_company_source_observation:observation}):qualifiedLineage;
+ }catch{return qualifiedLineage;}
 }
 
 async function runClaimedMaintenanceCandidateWake({
