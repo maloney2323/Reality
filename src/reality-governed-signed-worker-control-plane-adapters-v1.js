@@ -6,7 +6,7 @@ import {Universe} from './reality-universe-interface-v1.js';
 // control plane. No LLM callbacks, browser credentials, arbitrary endpoints,
 // automatic alias retries or owner-approval fabrication.
 import {assertRealityUnifiedShiftGraph} from './reality-shift-unified-execution-controller-v1.js';
-import {qualifiedWorkerRuntime,matchesWorkerReleaseAuthority} from './reality-signed-worker-capability-delivery-v1.js';
+import {qualifiedWorkerRuntime,matchesWorkerReleaseAuthority,SAVED_CHAT_CI_RELEASE} from './reality-signed-worker-capability-delivery-v1.js';
 import {verifySharedFinalLoopContinuityGuard} from './reality-final-loop-signed-worker-bridge-v1.js';
 const SHA=/^[a-f0-9]{40}$/;
 const HASH=/^sha256:[a-f0-9]{64}$/;
@@ -420,10 +420,23 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     if(found)return safe('GOVERNED_RELEASE_CHAT_CI_PUBLICATION_NOT_UNIQUE');
     found=proof;
    }
-   return found?safe('GOVERNED_RELEASE_CHAT_CI_PUBLICATION_READY_FOR_QUALIFICATION',{
+   if(!found)return safe('GOVERNED_RELEASE_CHAT_CI_PUBLICATION_NOT_QUALIFIED');
+   const h=saved.find(item=>item.original_work_id===found.original_work_id&&item.source_ref===found.source_ref);
+   const schedule=await readSchedule();
+   const ref=env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF;
+   if(!HASH.test(h?.qualifier_receipt_sha256||'')||!BRANCH.test(ref||'')||
+     schedule.dedicated_stable_release_alias!==true||schedule.branch_automanaged!==false)
+    return safe('GOVERNED_RELEASE_CHAT_CI_QUALIFIER_OR_STABLE_ALIAS_UNVERIFIED');
+   const alias=await observeAlias(schedule.host);
+   return safe(alias.resolved_release_sha===target&&alias.resolved_branch===ref?
+    'GOVERNED_RELEASE_DIRECTION_MATCHES_PIN_UNVERIFIED_ACTIVATION':'GOVERNED_RELEASE_DIRECTION_DRIFT_OBSERVED',{
     owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
+    original_work_id:found.original_work_id,source_ref:found.source_ref,qualifier_receipt_sha256:h.qualifier_receipt_sha256,
+    continuity_root_id:g.continuity_root_id,continuity_head_sha256:g.continuity_head_sha256,continuity_revision:g.revision,
+    plan_fingerprint:rawGraph.plan_fingerprint,scheduled_host:schedule.host,cron_job_id:schedule.job_id,
+    configured_target_release_sha:target,configured_target_release_ref:ref,
     next_qualified_action:env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY,chat_candidate_ci_publication:found
-   }):safe('GOVERNED_RELEASE_CHAT_CI_PUBLICATION_NOT_QUALIFIED');
+   });
   }
   let graph;
   try{graph=assertRealityUnifiedShiftGraph(rawGraph,{expectedShiftId:shiftId})}
@@ -586,6 +599,11 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   const exact=targetReview??diagnostic??(candidates.length===1?candidates[0]:null);
   let exactRecovery=null;
   if(targetCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'){
+   // A saved unknown or unreturned attempt is still an open obligation.
+   // Reconciliation, not another model effect, is the next safe boundary.
+   if(exact?.operational_position?.reconcile_before_new_attempt===true)
+    return safe('GOVERNED_RELEASE_ORIGINAL_OUTCOME_RECONCILIATION_REQUIRED_NO_REPLAY',{
+     operational_position:exact.operational_position,execution_authorized:false});
    if(!exact||!HASH.test(exact.qualifier_receipt_sha256||''))
     return safe('GOVERNED_RELEASE_EXACT_RECOVERY_QUALIFIER_DIRECTION_REQUIRED');
    const jobs=graph.jobs.filter(j=>j.original_work_id===exact.original_work_id&&j.source_ref===exact.source_ref&&
@@ -829,7 +847,10 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    currentAlias.alias!==schedule.host||!SHA.test(currentAlias.resolved_release_sha||'')||
    !BRANCH.test(currentAlias.resolved_branch||''))
    throw Error('RELEASE_PREPARATION_EXACT_INDEPENDENT_SCOPE_UNVERIFIED');
-  if(cap!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'&&
+  if(cap===SAVED_CHAT_CI_RELEASE&&(currentAlias.deployment_id!==c.runtime_scope.target_deployment_id||
+    currentAlias.resolved_release_sha!==c.sha||currentAlias.resolved_branch!==c.branch))
+   throw Error('SAVED_CHAT_CI_PREPARATION_REQUIRES_ALREADY_OBSERVED_EXACT_DEPLOYMENT');
+  if(cap!==SAVED_CHAT_CI_RELEASE&&cap!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'&&
    currentAlias.resolved_release_sha===c.sha&&currentAlias.resolved_branch===c.branch)
    return Object.freeze({status:'SIGNED_RELEASE_ALREADY_AT_TARGET_NO_PREPARATION',
     owner_approval_granted:false,release_changed:false,original_job_completed:false});
@@ -1025,12 +1046,15 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   if(result.alias!==alias)fail(releaseIdentityFailure('RELEASE_PROVIDER_ASSIGNMENT_ACK_UNVERIFIED','VERCEL_ALIAS_ASSIGN',result,['alias']));
   return Object.freeze({provider:'VERCEL',alias,release_sha,claim_id});
  }
- async function recordObservedReviewDelivery({diagnosticOnly=false,maintenanceTargetApproval=null}={}){
+ async function recordObservedReviewDelivery({diagnosticOnly=false,maintenanceTargetApproval=null,chatVerifierApproval=null}={}){
   const exactTarget=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===MAINTENANCE_TARGET_REVIEW_RELEASE&&
    maintenanceTargetApproval?.capability_key===MAINTENANCE_TARGET_REVIEW_RELEASE&&
    maintenanceTargetApproval.runtime_scope?.maintenance_target_review_only===true&&HASH.test(maintenanceTargetApproval.receipt_sha256||'');
+  const exactChat=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===SAVED_CHAT_CI_RELEASE&&
+   chatVerifierApproval?.capability_key===SAVED_CHAT_CI_RELEASE&&chatVerifierApproval.runtime_scope?.candidate_ci_only===true&&
+   HASH.test(chatVerifierApproval.receipt_sha256||'');
   if(inspectionOnly===true||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
-   !(exactTarget||['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
+   !(exactTarget||exactChat||['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
     (diagnosticOnly===true&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'))||
    env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_PROBE_ONLY==='true')
    throw Error('REVIEW_RELEASE_OBSERVATION_SCOPE_UNVERIFIED');
@@ -1039,10 +1063,10 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    a.resolved_release_sha!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||
    a.resolved_branch!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF)
    throw Error('REVIEW_RELEASE_ALIAS_DRIFT_NO_REPLAY');
-  if(exactTarget)return serviceRpc('reality_record_exact_target_reviewer_alias_v1',{
+  if(exactTarget||exactChat)return serviceRpc('reality_record_exact_target_reviewer_alias_v1',{
    p_owner:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,p_shift:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
    p_sha:a.resolved_release_sha,p_ref:a.resolved_branch,p_alias:a.alias,p_deployment:a.deployment_id,
-   p_approval:maintenanceTargetApproval.receipt_sha256
+   p_approval:(exactChat?chatVerifierApproval:maintenanceTargetApproval).receipt_sha256
   });
   return serviceRpc('reality_record_review_release_alias_observation_v1',{
    p_owner_id:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,

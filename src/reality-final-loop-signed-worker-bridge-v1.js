@@ -122,6 +122,42 @@ export function reconcileGuardedQualificationHandoffs({handoffs,guard,ownerId,sh
 
 // Shared pure guard verifier: both read-only release inspection and the signed
 // worker consume the same database contract. This does not simulate a wake.
+// Reconstruct only what the shared guard has already verified. This view is
+// not an action selector, scheduling authority, or proof of provider effect.
+function recoverVerifiedOperationalPosition(h){
+ const invocation=h.execution_spine_readback;
+ const independentlySettled=h.independent_original_outcome_verified===true&&h.universe_return_verified===true&&
+  h.terminal_ledger_reconciled===true;
+ const outcomeUnknown=!independentlySettled&&(
+  invocation?.status==='SIGNED_INVOCATION_EVIDENCE_RECONCILIATION_REQUIRED'||
+  invocation?.observations?.some(o=>o.provider_outcome_unknown===true));
+ const canonicalReturnNeeded=!independentlySettled&&!outcomeUnknown&&
+  invocation?.status==='SIGNED_INVOCATION_OBSERVATIONS_READY_FOR_CANONICAL_RETURN';
+ const terminalReturnNeeded=h.independent_original_outcome_verified===true&&!independentlySettled;
+ const state=h.original_work_id===null?'SOURCE_NOT_ADMITTED':
+  independentlySettled?'INDEPENDENTLY_SETTLED':
+  terminalReturnNeeded?'VERIFIED_OUTCOME_AWAITING_UNIVERSE_RETURN':
+  outcomeUnknown?'PROVIDER_OUTCOME_UNKNOWN':
+  canonicalReturnNeeded?'OBSERVATION_AWAITING_LEDGER_RETURN':
+  invocation?.status==='SIGNED_INVOCATION_OBSERVATIONS_RETURNED_ORIGINAL_OPEN'?'OBSERVATION_RETURNED_ORIGINAL_OPEN':
+  h.prepared_frozen_ci_admission?'PREPARED_TEST_AWAITING_INDEPENDENT_ADMISSION':
+  h.independent_internal_ci_verified?'INDEPENDENT_CI_VERIFIED_ORIGINAL_OPEN':'OPEN_PENDING_PROOF';
+ return Object.freeze({
+  source_ref:h.source_ref,original_work_id:h.original_work_id,
+  position:state,qualifier_receipt_sha256:h.qualifier_receipt_sha256,
+  next_qualified_action:independentlySettled||outcomeUnknown||canonicalReturnNeeded||terminalReturnNeeded?
+   null:h.next_qualified_action??null,
+  unresolved_proof_gates:h.unresolved_proof_gates,
+  original_obligation_open:!!h.original_work_id&&!independentlySettled,
+  independent_original_outcome_verified:h.independent_original_outcome_verified,
+  learning_application_verified:independentlySettled&&h.verified_learning_application!=null,
+  independent_ci_receipt_sha256:h.internal_maintenance_verifier_receipt_sha256??null,
+  canonical_invocation_return_event_id:invocation?.canonical_return_committed===true?invocation.canonical_return_event_id:null,
+  reconcile_before_new_attempt:outcomeUnknown||canonicalReturnNeeded||terminalReturnNeeded,
+  read_only:true,execution_authorized:false,new_attempt_authorized:false,replay_authorized:false
+ });
+}
+
 export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
  if(!p||!graph||!UUID.test(shiftId||'')||!Array.isArray(p.jobs)||!Array.isArray(graph.jobs)||
     p.owner_id!==graph.owner_id||p.shift_id!==shiftId||
@@ -311,7 +347,7 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
      source_ref:j.source_ref,original_work_id:j.original_work_id,source_proof_sha256:j.source_proof_sha256});
     if(o.prepared_frozen_ci_admission!=null&&(!preparedCiHold||o.internal_maintenance_independent_frozen_ci_verified===true))
      return safe('FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_SCOPE_CONFLICT');
-    verifiedHandoffs.push(Object.freeze({
+    const verifiedHandoff=Object.freeze({
      source_ref:j.source_ref,original_work_id:j.original_work_id,
      ...(preparedCiHold?{prepared_frozen_ci_admission:preparedCiHold}:{}),
      status:o.status,continuity_identity_verified:true,
@@ -338,8 +374,11 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
      independent_original_outcome_verified:
       o.independent_original_outcome_verified===true,
      universe_return_verified:o.universe_return_verified===true,
+     terminal_ledger_reconciled:o.terminal_ledger_reconciled===true,
      execution_authorized:false,original_job_completed:false
-    }));
+    });
+    verifiedHandoffs.push(Object.freeze({...verifiedHandoff,
+     operational_position:recoverVerifiedOperationalPosition(verifiedHandoff)}));
    }
    return Object.freeze({
     status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
@@ -350,6 +389,7 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
     observation_sha256:g.handoff_observation_sha256,
     shift_signal_anchor:g.shift_signal_anchor??null,
     handoffs:Object.freeze(verifiedHandoffs),
+    operational_positions:Object.freeze(verifiedHandoffs.map(h=>h.operational_position)),
     read_only:true,execution_authorized:false,
     transition_committed:false,original_job_completed:false
    });

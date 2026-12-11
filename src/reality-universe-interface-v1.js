@@ -177,8 +177,13 @@ function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
  // No independent provider call, storage, dispatch or authority is introduced.
 function projectFinalLoopOperationalIntelligence({canonicalView,parentOutcomes,
  recoveryGuidance=null,sharedContinuityGuard=null,customerMission=null}={}){
- const feedback=projectFinalLoopUniverseFeedback({canonicalView,parentOutcomes,
+ const projected=projectFinalLoopUniverseFeedback({canonicalView,parentOutcomes,
   recoveryGuidance,sharedContinuityGuard});
+ // Position is emitted by the same Guard, not inferred from model output,
+ // current worker status, or a queue acknowledgement.
+ const feedback=projected.status==='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
+  projected.shared_continuity_guard_crosschecked===true&&Array.isArray(sharedContinuityGuard?.operational_positions)?
+   freeze({...projected,verified_operational_positions:sharedContinuityGuard.operational_positions}):projected;
  const executive=feedback.status==='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
   feedback.shared_continuity_guard_crosschecked===true?
   projectRealityFinalLoopExecutiveBrief({timeHorizon:canonicalView.time_horizon,

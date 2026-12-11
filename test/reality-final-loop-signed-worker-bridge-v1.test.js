@@ -589,6 +589,13 @@ test('same-ledger cross-layer guard requires independent receipts and denies inv
  assert.equal(good.shared_continuity_guard.handoffs[0].qualifier_receipt_sha256,sha('9'));
  assert.deepEqual(good.shared_continuity_guard.handoffs[0].unresolved_proof_gates,
   ['CASE_SPECIFIC_FROZEN_RED_NOT_VERIFIED']);
+ const frontier=good.shared_continuity_guard.operational_positions[0];
+ assert.equal(frontier,good.shared_continuity_guard.handoffs[0].operational_position);
+ assert.equal(frontier.position,'OPEN_PENDING_PROOF');
+ assert.equal(frontier.source_ref,source);
+ assert.equal(frontier.original_work_id,work);
+ assert.equal(frontier.new_attempt_authorized,false);
+ assert.equal(frontier.learning_application_verified,false);
  // Exercise the actual bridge output, not a manually enriched recovery fixture.
  const pr='https://github.com/maloney2323/Reality/pull/307';
  const raw=rawGraph();
@@ -640,6 +647,11 @@ test('same-ledger cross-layer guard requires independent receipts and denies inv
  const acceptedPartial=await observe(partial);
  assert.equal(acceptedPartial.status,'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING');
  assert.deepEqual(acceptedPartial.shared_continuity_guard.handoffs[0].execution_spine_readback,partial);
+ const uncertain=acceptedPartial.shared_continuity_guard.operational_positions[0];
+ assert.equal(uncertain.position,'PROVIDER_OUTCOME_UNKNOWN');
+ assert.equal(uncertain.original_obligation_open,true);
+ assert.equal(uncertain.reconcile_before_new_attempt,true);
+ assert.equal(uncertain.replay_authorized,false);
  assert.equal((await observe({...partial,canonical_return_committed:true,
   canonical_return_event_id:partial.historical_subset_return_event_id,
   canonical_return_head_sha256:partial.historical_subset_return_head_sha256})).status,
@@ -656,7 +668,19 @@ test('same-ledger cross-layer guard requires independent receipts and denies inv
  const terminal={...partial,status:'SIGNED_INVOCATION_OBSERVATIONS_READY_FOR_CANONICAL_RETURN',
   signed_observation_count:2,observations:[historic,failed],
   historical_subset_return_event_id:null,historical_subset_return_head_sha256:null};
- assert.equal((await observe(terminal)).status,'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING');
+ const observedFailed=await observe(terminal);
+ assert.equal(observedFailed.status,'FINAL_LOOP_ORIGINAL_GOAL_ACCEPTANCE_PENDING');
+ assert.equal(observedFailed.shared_continuity_guard.operational_positions[0].position,'PROVIDER_OUTCOME_UNKNOWN');
+ const observedCompleted=await observe({...terminal,fenced_count:1,signed_observation_count:1,observations:[historic]});
+ const pendingReturn=observedCompleted.shared_continuity_guard.operational_positions[0];
+ assert.equal(pendingReturn.position,'OBSERVATION_AWAITING_LEDGER_RETURN');
+ assert.equal(pendingReturn.independent_original_outcome_verified,false);
+ assert.equal(pendingReturn.reconcile_before_new_attempt,true);
+ const committed=await observe({...terminal,fenced_count:1,signed_observation_count:1,observations:[historic],
+  status:'SIGNED_INVOCATION_OBSERVATIONS_RETURNED_ORIGINAL_OPEN',canonical_return_committed:true,
+  canonical_return_event_id:partial.historical_subset_return_event_id,canonical_return_head_sha256:sha('e')});
+ assert.equal(committed.shared_continuity_guard.operational_positions[0].position,'OBSERVATION_RETURNED_ORIGINAL_OPEN');
+ assert.equal(committed.shared_continuity_guard.operational_positions[0].original_obligation_open,true);
  for(const bad of [{worker_failure_attested:false},{provider_outcome_unknown:false},
   {worker_failure_stage:'FOREIGN_STAGE'},{worker_completed:true},
   {model_artifact_recorded:true},{provider_outcome_verified:true},{replay_authorized:true}]){
@@ -669,6 +693,18 @@ test('same-ledger cross-layer guard requires independent receipts and denies inv
   'FINAL_LOOP_SHARED_CONTINUITY_EXECUTION_READBACK_CONFLICT');
  assert.equal(good.shared_continuity_guard.handoffs[0].universe_return_verified,false);
  assert.equal(good.executor_invoked,false);
+ const terminalLedger=async(reconciled)=>caller(async(db,name)=>name==='reality_read_final_loop_shared_continuity_guard_v1'?
+  {...guard,obligations:[{...guard.obligations[0],status:'INDEPENDENTLY_SETTLED_WITH_UNIVERSE',
+   independent_original_outcome_verified:true,universe_return_verified:true,terminal_ledger_reconciled:reconciled,
+   next_qualified_action:'RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY'}]}:load(db,name),{env:state});
+ const uncommitted=(await terminalLedger(false)).shared_continuity_guard.operational_positions[0];
+ assert.equal(uncommitted.position,'VERIFIED_OUTCOME_AWAITING_UNIVERSE_RETURN');
+ assert.equal(uncommitted.original_obligation_open,true);
+ const settled=(await terminalLedger(true)).shared_continuity_guard.operational_positions[0];
+ assert.equal(settled.position,'INDEPENDENTLY_SETTLED');
+ assert.equal(settled.original_obligation_open,false);
+ assert.equal(settled.next_qualified_action,null);
+ assert.equal(settled.learning_application_verified,false);
  for(const [mutation,expected] of [
   [{...guard,execution_authorized:true},
    'FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID'],
