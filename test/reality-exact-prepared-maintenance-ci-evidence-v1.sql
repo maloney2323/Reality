@@ -85,6 +85,32 @@ CREATE FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,te
  RETURNS jsonb LANGUAGE sql AS $f$ SELECT scope FROM reality_internal.qualification_fixture $f$;
 \ir ../supabase/migrations/20261209221000_exact_prepared_maintenance_ci_evidence_v1.sql
 \ir ../supabase/migrations/20261209231800_qualify_closed_prepared_maintenance_ci_v1.sql
+
+DO $retest_key$
+DECLARE ctx jsonb; receipt text:='sha256:'||repeat('a',64); identity text;
+BEGIN
+ ctx:=jsonb_build_object('owner_id','00000000-0000-4000-8000-000000000001',
+  'shift_id','00000000-0000-4000-8000-000000000002','original_work_id','work:'||repeat('b',32),
+  'maintenance_id','00000000-0000-4000-8000-000000000003','retest_attempt_id','00000000-0000-4000-8000-000000000004',
+  'preparation_receipt_sha256',receipt,'frozen_test_source_sha256','sha256:'||repeat('c',64),
+  'retest_proposed_sha256','sha256:'||repeat('d',64),'retest_scope_sha256','sha256:'||repeat('e',64));
+ -- Known vector independent of the SQL implementation, matching the JS
+ -- sandbox identity format for an exact correction and unchanged test.
+ identity:='sha256:'||encode(sha256(convert_to(
+  'exact-private-corrective-retest-v1|00000000-0000-4000-8000-000000000001|00000000-0000-4000-8000-000000000002|work:'||
+  repeat('b',32)||'|00000000-0000-4000-8000-000000000003|00000000-0000-4000-8000-000000000004|'||
+  receipt||'|sha256:'||repeat('c',64)||'|sha256:'||repeat('d',64),'UTF8')),'hex');
+ IF reality_internal.prepared_ci_execution_identity_v1(jsonb_build_object('preparation_receipt_sha256',receipt)) IS DISTINCT FROM receipt
+  OR reality_internal.prepared_ci_execution_identity_v1(ctx) IS NOT NULL
+  OR identity=receipt THEN RAISE EXCEPTION 'RETEST_IDENTITY_DEFAULT_OR_INCOMPLETE_SCOPE_INCORRECT';END IF;
+ ctx:=ctx||jsonb_build_object('retest_identity_sha256',identity);
+ IF reality_internal.prepared_ci_execution_identity_v1(ctx) IS DISTINCT FROM identity
+  OR reality_internal.prepared_ci_execution_identity_v1(ctx||jsonb_build_object('retest_scope_sha256','sha256:'||repeat('f',64))) IS DISTINCT FROM identity
+  OR reality_internal.prepared_ci_execution_identity_v1(ctx||jsonb_build_object('frozen_test_source_sha256','sha256:'||repeat('0',64))) IS NOT NULL
+  OR reality_internal.prepared_ci_execution_identity_v1(ctx||jsonb_build_object('retest_attempt_id','00000000-0000-4000-8000-000000000005')) IS NOT NULL
+ THEN RAISE EXCEPTION 'RETEST_IDENTITY_DRIFT_OR_INVALID_REBIND_ACCEPTED'; END IF;
+END $retest_key$;
+
 GRANT USAGE ON SCHEMA reality_internal TO service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 DO $$ BEGIN

@@ -3,6 +3,34 @@
 ALTER TABLE reality_internal.governed_worker_release_approvals_v1
  ADD COLUMN IF NOT EXISTS exact_test_dispatch jsonb;
 
+-- Use the original receipt for locating frozen bytes; use the corrective
+-- identity for executing those bytes against a new, exact recorded subject.
+-- Invalid corrective scope never falls back to the original execution key.
+CREATE OR REPLACE FUNCTION reality_internal.prepared_ci_execution_identity_v1(p_scope jsonb)
+RETURNS text LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path='' AS $execution_identity$
+ SELECT CASE
+ WHEN pg_catalog.jsonb_typeof(p_scope) IS DISTINCT FROM 'object' THEN NULL
+ WHEN NOT (p_scope ?| ARRAY['retest_identity_sha256','retest_attempt_id','retest_proposed_sha256','retest_scope_sha256'])
+  THEN CASE WHEN p_scope->>'preparation_receipt_sha256'~'^sha256:[a-f0-9]{64}$' THEN p_scope->>'preparation_receipt_sha256' END
+ WHEN p_scope->>'owner_id'~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  AND p_scope->>'shift_id'~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  AND p_scope->>'maintenance_id'~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  AND p_scope->>'retest_attempt_id'~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+  AND p_scope->>'original_work_id'~'^work:[a-f0-9]{32}$'
+  AND p_scope->>'preparation_receipt_sha256'~'^sha256:[a-f0-9]{64}$'
+  AND p_scope->>'frozen_test_source_sha256'~'^sha256:[a-f0-9]{64}$'
+  AND p_scope->>'retest_proposed_sha256'~'^sha256:[a-f0-9]{64}$'
+  AND p_scope->>'retest_scope_sha256'~'^sha256:[a-f0-9]{64}$'
+  AND p_scope->>'retest_identity_sha256'='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   pg_catalog.concat_ws('|','exact-private-corrective-retest-v1',p_scope->>'owner_id',p_scope->>'shift_id',
+    p_scope->>'original_work_id',p_scope->>'maintenance_id',p_scope->>'retest_attempt_id',p_scope->>'preparation_receipt_sha256',
+    p_scope->>'frozen_test_source_sha256',p_scope->>'retest_proposed_sha256'),'UTF8')),'hex')
+ THEN p_scope->>'retest_identity_sha256'
+ END
+$execution_identity$;
+REVOKE ALL ON FUNCTION reality_internal.prepared_ci_execution_identity_v1(jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.prepared_ci_execution_identity_v1(jsonb) TO service_role;
+
 -- Read the exact completed preparation into the admission boundary. This
 -- evidence is not an external CI warrant and does not expose draft test code.
 CREATE OR REPLACE FUNCTION reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(
@@ -286,6 +314,11 @@ BEGIN
    "child_execution_enabled":false,"parent_delivery_enabled":false,"installation_authorized":false,
    "replay_authorized":false,"production_changed":false}'::jsonb,false)
   OR p_scope ? 'activation_artifact' OR p_scope->>'diagnostic_only'='true'
+  OR reality_internal.prepared_ci_execution_identity_v1(p_scope) IS NULL
+  -- A valid digest is only an identifier. Until the exact corrective runner
+  -- and its RETEST_IN_ISOLATION warrant are admitted here, do not reuse
+  -- the original test approval to execute the corrective artifact.
+  OR p_scope ? 'retest_identity_sha256'
  THEN RETURN false; END IF;
  e:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(
   p_shift,(p_scope->>'maintenance_id')::uuid,p_scope->>'original_work_id',p_scope->>'preparation_receipt_sha256');
@@ -310,7 +343,7 @@ CREATE OR REPLACE FUNCTION public.reality_read_exact_prepared_maintenance_ci_adm
  p_shift_id uuid,p_maintenance_id uuid,p_original_work_id text,
  p_preparation_receipt_sha256 text,p_request_id uuid
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $admission$
-DECLARE evidence jsonb; a record; bound jsonb; fp text; authority jsonb; current_grant jsonb; expected_receipt text;
+DECLARE evidence jsonb; a record; bound jsonb; fp text; authority jsonb; current_grant jsonb; expected_receipt text; execution_identity text;
 BEGIN
  IF current_user NOT IN ('postgres','service_role') THEN RAISE EXCEPTION 'EXACT_PREPARED_CI_ADMISSION_SERVICE_ONLY'; END IF;
  IF p_request_id IS NULL THEN RETURN NULL; END IF;
@@ -379,11 +412,13 @@ BEGIN
   expected_receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws('|',
    'APPROVED_ISOLATED_TEST',a.request_id::text,fp,a.owner_id::text,a.approved_at::text,authority::text),'UTF8')),'hex');
  END IF;
- IF a.approval_receipt_sha256 IS DISTINCT FROM expected_receipt THEN RETURN NULL; END IF;
+ execution_identity:=reality_internal.prepared_ci_execution_identity_v1(a.runtime_scope);
+ IF execution_identity IS NULL OR a.approval_receipt_sha256 IS DISTINCT FROM expected_receipt THEN RETURN NULL; END IF;
  RETURN evidence||pg_catalog.jsonb_build_object(
   'status','EXACT_PREPARED_FROZEN_CI_INDEPENDENT_ADMISSION_VERIFIED',
   'independent_admission_verified',true,'approval_request_id',p_request_id,
   'approval_receipt_sha256',a.approval_receipt_sha256,'expires_at',a.expires_at,
+  'execution_identity_sha256',execution_identity,
   'approved_runnable_commit_sha',a.runtime_scope->>'approved_runnable_commit_sha',
   'approved_runnable_artifact_sha256',a.runtime_scope->>'approved_runnable_artifact_sha256',
   'independent_isolation_proof_sha256',a.independent_isolation_proof_sha256,
@@ -411,7 +446,8 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $revi
     AND il.released_at>=ir.finished_at
    WHERE ir.run_id::text=a.exact_test_dispatch#>>'{reviewed_frozen_assertion,independent_reviewer_worker_run_id}'
     AND ir.status='COMPLETED' AND ir.finished_at IS NOT NULL)
-  ELSE NOT coalesce((a.runtime_scope->'assertion_review_required') IS DISTINCT FROM 'false'::jsonb
+  ELSE NOT (a.runtime_scope ? 'retest_identity_sha256')
+   AND NOT coalesce((a.runtime_scope->'assertion_review_required') IS DISTINCT FROM 'false'::jsonb
     AND a.runtime_scope ? 'assertion_review_required',false)
    AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 rev
     WHERE rev.owner_id=a.owner_id AND rev.shift_id=a.shift_id
@@ -448,12 +484,13 @@ BEGIN
   AND NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 x
    WHERE x.shift_id=p_shift AND x.owner_id=p_owner AND x.signal_kind=kind
     AND x.original_work_id=t.runtime_scope->>'original_work_id'
-    AND x.source_receipt_sha256=t.runtime_scope->>'preparation_receipt_sha256');
+    AND x.source_receipt_sha256=reality_internal.prepared_ci_execution_identity_v1(t.runtime_scope));
  IF NOT reality_internal.exact_prepared_ci_assertion_dispatch_ready_v1(a.request_id) THEN RETURN NULL;END IF;
  original:=a.runtime_scope->>'original_work_id';source:=a.runtime_scope->>'source_ref';
- proof:=a.runtime_scope->>'preparation_receipt_sha256';prior:=a.approval_receipt_sha256;
+ proof:=reality_internal.prepared_ci_execution_identity_v1(a.runtime_scope);prior:=a.approval_receipt_sha256;
+ IF proof IS NULL THEN RETURN NULL;END IF;
  e:=public.reality_read_exact_prepared_maintenance_ci_admission_v1(
-  p_shift,(a.runtime_scope->>'maintenance_id')::uuid,original,proof,a.request_id);
+  p_shift,(a.runtime_scope->>'maintenance_id')::uuid,original,a.runtime_scope->>'preparation_receipt_sha256',a.request_id);
  IF e IS NULL OR e->>'owner_id' IS DISTINCT FROM p_owner::text OR e->>'source_ref' IS DISTINCT FROM source
   OR coalesce(e->>'continuity_revision','')!~'^[1-9][0-9]{0,15}$'
   OR coalesce(e->>'continuity_head_sha256','')!~'^sha256:[a-f0-9]{64}$'
@@ -498,10 +535,10 @@ BEGIN
  WHERE t.owner_id=p_owner AND t.shift_id=p_shift AND t.release_sha=p_release
   AND t.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
   AND t.approval_receipt_sha256=p_receipt AND t.runtime_scope->>'original_work_id'=p_original
-  AND t.runtime_scope->>'source_ref'=p_source AND t.runtime_scope->>'preparation_receipt_sha256'=p_proof
+  AND t.runtime_scope->>'source_ref'=p_source AND reality_internal.prepared_ci_execution_identity_v1(t.runtime_scope)=p_proof
   AND coalesce(t.runtime_scope->>'maintenance_id','')~'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$';
  d:=public.reality_read_exact_prepared_maintenance_ci_admission_v1(
-  p_shift,(a.runtime_scope->>'maintenance_id')::uuid,p_original,p_proof,a.request_id);
+  p_shift,(a.runtime_scope->>'maintenance_id')::uuid,p_original,a.runtime_scope->>'preparation_receipt_sha256',a.request_id);
  RETURN coalesce(d->>'continuity_head_sha256'=p_head AND d->>'continuity_revision'=p_rev::text
   AND d->>'source_ref'=p_source AND d->>'owner_id'=p_owner::text,false);
 EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN false;
@@ -538,7 +575,7 @@ BEGIN
     AND e.original_work_id=p_original_work_id AND e.source_ref=evidence->>'source_ref'
     AND e.signal_kind='PREPARED_CI_ADMISSION_APPROVED'
     AND e.signal_next_action='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
-    AND e.source_receipt_sha256=p_preparation_receipt_sha256
+    AND e.source_receipt_sha256=evidence->>'execution_identity_sha256'
     AND e.previous_receipt_sha256=evidence->>'approval_receipt_sha256'
     AND e.continuity_head_sha256=evidence->>'continuity_head_sha256'
     AND e.continuity_revision::text=evidence->>'continuity_revision')
@@ -642,7 +679,8 @@ BEGIN
  SET state='CLAIMED_ONCE',claim_id=dispatch_claim,claimed_at=t,
      exact_test_dispatch=pg_catalog.jsonb_build_object(
       'state','CLAIMED_OUTCOME_UNCONFIRMED','worker_run_id',p_worker_run_id,'lease_id',p_lease_id,
-      'session_id',p_runner_session_id,'runner_proof_sha256',p_runner_proof_sha256)||
+      'session_id',p_runner_session_id,'runner_proof_sha256',p_runner_proof_sha256,
+      'execution_identity_sha256',admission->>'execution_identity_sha256')||
       CASE WHEN a.exact_test_dispatch ? 'reviewed_frozen_assertion'
        THEN pg_catalog.jsonb_build_object('reviewed_frozen_assertion',a.exact_test_dispatch->'reviewed_frozen_assertion')
        ELSE '{}'::jsonb END
@@ -709,7 +747,7 @@ BEGIN
    WHERE ev.owner_id=a.owner_id AND ev.shift_id=a.shift_id AND ev.governed_wake_worker_run_id=p_worker_run_id
     AND ev.state='SHADOW_PENDING' AND ev.signal_kind='PREPARED_CI_ADMISSION_APPROVED'
     AND ev.previous_receipt_sha256=a.approval_receipt_sha256
-    AND ev.source_receipt_sha256=scope->>'preparation_receipt_sha256'
+    AND ev.source_receipt_sha256=reality_internal.prepared_ci_execution_identity_v1(scope)
     AND ev.original_work_id=scope->>'original_work_id' AND ev.source_ref=scope->>'source_ref';
    IF NOT FOUND THEN RETURN NULL; END IF;
    UPDATE reality_internal.governed_worker_release_approvals_v1 r SET exact_test_dispatch=dispatch
@@ -801,7 +839,7 @@ BEGIN
   ON ev.governed_wake_worker_run_id=w.worker_run_id AND ev.owner_id=t.owner_id AND ev.shift_id=t.shift_id
   AND ev.original_work_id=t.runtime_scope->>'original_work_id' AND ev.source_ref=t.runtime_scope->>'source_ref'
   AND ev.previous_receipt_sha256=t.approval_receipt_sha256
-  AND ev.source_receipt_sha256=t.runtime_scope->>'preparation_receipt_sha256'
+  AND ev.source_receipt_sha256=reality_internal.prepared_ci_execution_identity_v1(t.runtime_scope)
   AND ev.continuity_revision::text=t.runtime_scope->>'continuity_revision'
   AND ev.continuity_head_sha256=t.runtime_scope->>'continuity_head_sha256'
  WHERE t.owner_id=p_owner AND t.shift_id=p_shift AND t.release_sha=p_release
@@ -835,6 +873,7 @@ BEGIN
  IF p_pin IS NOT NULL AND p_pin<>k THEN RETURN NULL; END IF;
  RETURN d||pg_catalog.jsonb_build_object('verification_read_only',true,
   'approval_request_id',a.request_id,'dispatch_worker_run_id',r->>'dispatch_worker_run_id',
+  'execution_identity_sha256',reality_internal.prepared_ci_execution_identity_v1(a.runtime_scope),
   'pin_receipt_sha256',k);
 EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
 END $verify_demand$;
@@ -854,7 +893,8 @@ BEGIN
  d:=reality_internal.read_prepared_ci_verification_demand_v1(p_owner,p_shift,p_release,p_plan);
  IF d IS NULL OR coalesce(d->>'continuity_revision','')!~'^[1-9][0-9]{0,15}$' THEN RETURN NULL; END IF;
  o:=d->>'original_work_id';src:=d->>'source_ref';h:=d->>'continuity_head_sha256';
- rev:=(d->>'continuity_revision')::bigint;prior:=d->>'preparation_receipt_sha256';proof:=d->>'pin_receipt_sha256';
+ rev:=(d->>'continuity_revision')::bigint;prior:=d->>'execution_identity_sha256';proof:=d->>'pin_receipt_sha256';
+ IF prior IS NULL THEN RETURN NULL;END IF;
  INSERT INTO reality_internal.final_loop_resume_conditions_v1
  (owner_id,shift_id,original_work_id,source_ref,condition_kind,continuity_head_sha256,continuity_revision,
   subscribed_receipt_sha256,next_qualified_action,unresolved_proof_gates,proposed_transition,state,last_signaled_receipt_sha256)
@@ -911,7 +951,7 @@ BEGIN
     AND ev.original_work_id=a.runtime_scope->>'original_work_id' AND ev.source_ref=a.runtime_scope->>'source_ref'
     AND ev.continuity_head_sha256=a.runtime_scope->>'continuity_head_sha256'
     AND ev.continuity_revision::text=a.runtime_scope->>'continuity_revision'
-    AND ev.previous_receipt_sha256=a.runtime_scope->>'preparation_receipt_sha256'
+    AND ev.previous_receipt_sha256=reality_internal.prepared_ci_execution_identity_v1(a.runtime_scope)
     AND ev.signal_next_action='READ_EXACT_PREPARED_PRIVATE_CI_OUTCOME_NO_REPLAY'
     AND ev.signal_kind='PREPARED_CI_COMMAND_PINNED' AND ev.state IN ('SHADOW_PENDING','SHADOW_OBSERVED')
     AND (d ? 'independent_process_observation' OR reality_internal.read_prepared_ci_verification_demand_v1(
