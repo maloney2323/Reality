@@ -688,3 +688,53 @@ $new$);
   END IF;
  END IF;
 END $restore_pinned_review_worker$;
+
+DO $restore_pinned_review_qualification$
+DECLARE f text; u text;
+BEGIN
+ IF pg_catalog.to_regprocedure('public.reality_read_qualifier_architecture_diagnostic_v1(uuid)') IS NOT NULL
+  AND pg_catalog.to_regprocedure('reality_internal.read_qualifier_architecture_recovery_demand_v1(uuid)') IS NOT NULL THEN
+  f:=pg_catalog.pg_get_functiondef('public.reality_read_qualifier_architecture_diagnostic_v1(uuid)'::regprocedure);
+  IF strpos(f,'EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED')=0 THEN
+   u:=pg_catalog.replace(f,$old$ SELECT count(*)::integer,pg_catalog.jsonb_agg(
+  pg_catalog.jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',$old$,$new$ -- Qualify a source-only successor from a closed, independently verified
+ -- review and the already admitted current-source demand. Neither the old
+ -- source nor the historical verdict supplies execution authority.
+ WITH next_source AS MATERIALIZED (
+  SELECT DISTINCT d.owner_id,d.shift_id,d.source_evidence,p.historical
+  FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(p_shift_id) d
+  CROSS JOIN LATERAL (SELECT reality_internal.read_completed_pinned_builder_review_input_v1(
+   d.owner_id,d.shift_id,d.source_evidence->>'original_work_id',d.source_evidence->>'source_ref') historical OFFSET 0) p
+  WHERE d.source_evidence->>'diagnostic_scope'='EXISTING_EXACT_MAINTENANCE_SOURCE_INVESTIGATION_ONLY'
+   AND d.source_evidence->>'next_qualified_action'='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+   AND p.historical IS NOT NULL
+   AND d.source_evidence->>'continuity_root_id'=p.historical->>'continuity_root_id'
+   AND d.source_evidence->>'continuity_head_sha256'=p.historical->>'continuity_head_sha256'
+   AND d.source_evidence->>'continuity_revision'=p.historical->>'continuity_revision'
+   AND d.source_evidence->>'source_head_sha'~'^[a-f0-9]{40}$'
+   AND d.source_evidence->>'source_proof_sha256'~'^sha256:[a-f0-9]{64}$'
+   AND d.source_evidence->>'qualifier_receipt_sha256'~'^sha256:[a-f0-9]{64}$'
+   AND d.source_evidence @> '{"execution_authorized":false,"installation_authorized":false,"replay_authorized":false,"original_job_completed":false,"production_changed":false}'::jsonb
+ )
+ SELECT count(*)::integer,pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+  'status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED',
+  'owner_id',owner_id,'shift_id',shift_id,'original_work_id',source_evidence->'original_work_id',
+  'source_ref',source_evidence->'source_ref','target_current_source_head_sha',source_evidence->'source_head_sha',
+  'target_source_proof_sha256',source_evidence->'source_proof_sha256',
+  'continuity_root_id',source_evidence->'continuity_root_id','continuity_head_sha256',source_evidence->'continuity_head_sha256',
+  'continuity_revision',historical->'continuity_revision','qualifier_receipt_sha256',source_evidence->'qualifier_receipt_sha256',
+  'historical_review_receipt_sha256',historical->'review_receipt_sha256',
+  'diagnostic_incident_id',historical->'incident_id','diagnostic_evidence_sha256',historical->'investigation_receipt_sha256',
+  'next_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY','historical_source_verified',true,
+  'current_execution_target_qualified',false,'investigation_authorized',false,'execution_authorized',false,
+  'installation_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false,'read_only',true))->0
+ INTO n,result FROM next_source;
+ IF n=1 THEN RETURN result;END IF;
+ IF n>1 THEN RETURN pg_catalog.jsonb_build_object('status','EXACT_PINNED_REVIEW_SCOPE_AMBIGUOUS_NO_REPLAY','execution_authorized',false);END IF;
+ SELECT count(*)::integer,pg_catalog.jsonb_agg(
+  pg_catalog.jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',$new$);
+   IF u=f THEN RAISE EXCEPTION 'PINNED_REVIEW_QUALIFIER_BASELINE_CHANGED'; END IF;
+   EXECUTE u;
+  END IF;
+ END IF;
+END $restore_pinned_review_qualification$;

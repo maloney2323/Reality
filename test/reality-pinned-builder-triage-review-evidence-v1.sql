@@ -94,7 +94,20 @@ CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
  continuity_head_sha256 text,continuity_revision bigint,next_qualified_action text,
  unresolved_proof_gates jsonb NOT NULL CHECK(jsonb_typeof(unresolved_proof_gates)='array'),proposed_transition text,state text,
  UNIQUE(shift_id,original_work_id,condition_kind));
-CREATE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(uuid) RETURNS jsonb LANGUAGE sql AS $$ SELECT NULL::jsonb $$;
+CREATE FUNCTION reality_internal.read_qualifier_architecture_recovery_demand_v1(p_shift_id uuid)
+RETURNS TABLE(owner_id uuid,shift_id uuid,source_evidence jsonb) LANGUAGE sql AS $fixture$
+ SELECT (d->>'owner_id')::uuid,(d->>'shift_id')::uuid,d
+ FROM (SELECT nullif(current_setting('reality.fixture_current_source_demand',true),'')::jsonb d) x
+ WHERE (d->>'shift_id')::uuid=p_shift_id
+$fixture$;
+CREATE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(p_shift_id uuid) RETURNS jsonb LANGUAGE plpgsql AS $fixture$
+DECLARE result jsonb; n integer;
+BEGIN
+ SELECT count(*)::integer,pg_catalog.jsonb_agg(
+  pg_catalog.jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY', 'execution_authorized',false))->0
+ INTO n,result FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(p_shift_id);
+ RETURN result;
+END $fixture$;
 CREATE FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(p_release_claim uuid) RETURNS jsonb
  LANGUAGE plpgsql AS $fixture_release$
 DECLARE a record; d jsonb;
@@ -470,6 +483,26 @@ BEGIN
   'historical_source_verified',true,'current_execution_target_qualified',false,'execution_authorized',false,
   'replay_authorized',false,'original_job_completed',false),false)
  THEN RAISE EXCEPTION 'EXACT_COMPLETED_REVIEW_NOT_RETURNED_TO_QUALIFICATION: %',res; END IF;
+ -- The qualifier uses the recorder's verified receipt and the independently
+ -- bound current source. The historical commit must not become the target.
+ PERFORM set_config('reality.fixture_current_source_demand',jsonb_build_object(
+   'owner_id',own,'shift_id',shift,'original_work_id',work,'source_ref',src,
+   'source_head_sha',repeat('6',40),'source_proof_sha256',h,'qualifier_receipt_sha256',prior,
+   'continuity_root_id',root,'continuity_head_sha256',h,'continuity_revision',22,
+   'diagnostic_scope','EXISTING_EXACT_MAINTENANCE_SOURCE_INVESTIGATION_ONLY',
+   'next_qualified_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
+   'execution_authorized',false,'installation_authorized',false,'replay_authorized',false,
+   'original_job_completed',false,'production_changed',false)::text,true);
+ IF NOT coalesce(public.reality_read_qualifier_architecture_diagnostic_v1(shift) @> jsonb_build_object(
+   'status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED',
+   'historical_review_receipt_sha256',res->'review_receipt_sha256',
+   'target_current_source_head_sha',repeat('6',40),
+   'execution_authorized',false,'current_execution_target_qualified',false),false)
+ THEN RAISE EXCEPTION 'VERIFIED_REVIEW_NOT_USED_FOR_CURRENT_SOURCE_QUALIFICATION'; END IF;
+ PERFORM set_config('reality.fixture_current_source_demand',
+   (current_setting('reality.fixture_current_source_demand')::jsonb||jsonb_build_object('continuity_root_id',gen_random_uuid()))::text,true);
+ IF public.reality_read_qualifier_architecture_diagnostic_v1(shift)->>'status'='EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED'
+ THEN RAISE EXCEPTION 'REVIEW_QUALIFIED_A_DIFFERENT_CONTINUITY_ROOT'; END IF;
  IF reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,'work:'||repeat('f',32),src) IS NOT NULL
   OR reality_internal.read_completed_pinned_builder_review_input_v1(own,shift,work,src||'0') IS NOT NULL
  THEN RAISE EXCEPTION 'UNRELATED_SOURCE_RECEIVED_PINNED_REVIEW'; END IF;
