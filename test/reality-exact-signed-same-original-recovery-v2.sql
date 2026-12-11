@@ -406,6 +406,11 @@ BEGIN
    THEN RAISE EXCEPTION 'AUTOMATIC_STAGING_BYPASSED_ANOTHER_ACTIVE_LEASE'; END IF;
    UPDATE reality_internal.governed_preview_shift_worker_leases_v1
     SET released_at=clock_timestamp() WHERE claim_id<>l AND released_at IS NULL;
+   IF reality_internal.read_benchmark_corrective_retest_preparation_v1(c) IS NOT NULL
+   THEN RAISE EXCEPTION 'CLOSED_BUILDER_WITHOUT_PINNED_DEPLOYMENT_ACCEPTED';END IF;
+   UPDATE reality_internal.governed_worker_release_approvals_v1
+    SET runtime_scope=runtime_scope||jsonb_build_object('target_deployment_id',provider_alias_observed_deployment_id)
+    WHERE request_id=c;
    IF reality_internal.read_benchmark_corrective_retest_preparation_v1(c) IS NULL
    THEN RAISE EXCEPTION 'CLOSED_EXACT_BUILDER_SCOPE_NOT_READABLE';END IF;
    net_id:=reality_internal.notify_benchmark_corrective_retest_preparation_v1(c);
