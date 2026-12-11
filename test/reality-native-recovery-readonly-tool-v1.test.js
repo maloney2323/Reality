@@ -164,8 +164,12 @@ test('isolated SQL is service-only, exact original-bound, and does not grant ins
  assert.doesNotMatch(sql,/grant execute on function[^;]*authenticated/i);
  const worker=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/proveNativeOriginalReadOnlyModelTool/);
- assert.match(worker,/native_readonly_model_tool_proof:/);
+ const gateway=readFileSync(new URL(
+  '../src/reality-governed-openai-gateway-v1.js',import.meta.url),'utf8');
+ assert.match(gateway,/async originalJobCapabilitySession/);
+ assert.match(gateway,/task\.original_work_id!==plan\.original_work_id/);
+ assert.match(gateway,/task\.installation_authorized!==false/);
+ assert.match(gateway,/ORIGINAL_TOOL_CONTINUATION_CHECKPOINT_CHANGED_NO_REPLAY/);
  assert.doesNotMatch(worker,/automaticallyInstallRileyWithoutOwnerApproval/);
 });
 

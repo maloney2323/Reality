@@ -179,6 +179,11 @@ export function createGovernedLateBoundToolAdapter({
    claim.installation_authorized!==false||
    claim.production_changed!==false)
    fail('GLOBAL_ATOMIC_FENCED_CLAIM_REQUIRED');
+  // A durable claim is not permission to start after revocation or scope
+  // drift. Leave the claim fenced if this fresh read does not match.
+  const executionPlan=await ready(executionTime);
+  if(executionPlan.checkpoint_sha256!==plan.checkpoint_sha256)
+   fail('TOOL_CHECKPOINT_CHANGED_AFTER_CLAIM_NO_REPLAY');
   // Run only an already registered isolated adapter. NEVER evaluate model
   // code here or dynamically create public /tools routes from model text.
   let observed;
