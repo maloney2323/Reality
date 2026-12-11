@@ -60,6 +60,7 @@ const PREPARED_CI_NULLABLE_RPC=new Set([
  'reality_claim_exact_prepared_maintenance_ci_admission_v1',
  'reality_pin_exact_prepared_ci_provider_run_v1',
  'reality_read_exact_prepared_ci_provider_run_v1',
+ 'reality_read_signed_original_worker_continuity_return_v1',
  'reality_record_exact_prepared_ci_exit_observation_v1',
  'reality_record_private_corrective_verdict_return_v1',
 ]);
