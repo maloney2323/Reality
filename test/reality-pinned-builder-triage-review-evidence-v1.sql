@@ -84,6 +84,168 @@ BEGIN
  THEN RETURN pg_catalog.jsonb_build_object('state','RECOVERY_DEMAND_NOT_CURRENT');END IF;
  RETURN pg_catalog.jsonb_build_object('state','FIXTURE_CHECKED_BEFORE_TRANSPORT','request_id',p_request_id);
 END $fixture$;
+
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN independent_isolation_proof_sha256 text;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN observed_at timestamptz;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ALTER COLUMN event_id SET DEFAULT gen_random_uuid(),
+ ALTER COLUMN state SET DEFAULT 'SHADOW_PENDING';
+CREATE TABLE reality_internal.final_loop_resume_conditions_v1(
+ shift_id uuid,owner_id uuid,original_work_id text,source_ref text,condition_kind text,subscribed_receipt_sha256 text,
+ continuity_head_sha256 text,continuity_revision bigint,next_qualified_action text,
+ unresolved_proof_gates jsonb NOT NULL CHECK(jsonb_typeof(unresolved_proof_gates)='array'),proposed_transition text,state text,
+ UNIQUE(shift_id,original_work_id,condition_kind));
+CREATE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(uuid) RETURNS jsonb LANGUAGE sql AS $$ SELECT NULL::jsonb $$;
+CREATE FUNCTION reality_internal.read_qualifier_diagnostic_release_v1(p_release_claim uuid) RETURNS jsonb
+ LANGUAGE plpgsql AS $fixture_release$
+DECLARE a record; d jsonb;
+BEGIN
+ IF current_user NOT IN ('postgres','service_role') OR p_release_claim IS NULL THEN RETURN NULL;END IF;
+ SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.claim_id=p_release_claim AND r.state='CLAIMED_ONCE'
+  AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+  AND r.runtime_scope->>'diagnostic_only'='true'
+  AND r.approval_receipt_sha256~'^sha256:[a-f0-9]{64}$'
+  AND r.independent_isolation_proof_sha256~'^sha256:[a-f0-9]{64}$'
+  AND r.release_sha~'^[a-f0-9]{40}$'
+  AND r.runtime_scope->>'release_sha'=r.release_sha
+  AND r.runtime_scope->>'release_ref'=r.release_ref
+  AND r.runtime_scope->>'owner_id'=r.owner_id::text
+  AND r.runtime_scope->>'shift_id'=r.shift_id::text
+  AND r.runtime_scope->>'capability_key'=r.capability_key
+  AND r.scheduled_alias=r.runtime_scope->>'scheduled_alias'
+  AND r.provider_alias_observed_at>=r.claimed_at
+  AND r.provider_alias_observed_deployment_id=r.runtime_scope->>'target_deployment_id'
+  AND r.runtime_scope->>'target_environment'='CANONICAL_BENCHMARK_PREVIEW'
+  AND r.runtime_scope->>'runtime_database_project_ref'='hvkfreoagbrphwghjajw'
+  AND r.runtime_scope->>'runtime_same_shift_verified'='true'
+  AND r.runtime_scope->>'independent_qualification_branch_verified'='true'
+  AND r.runtime_scope->>'independent_gateway_ci_verified'='true'
+  AND r.runtime_scope->>'child_execution_enabled'='false'
+  AND r.runtime_scope->>'parent_delivery_enabled'='false'
+  AND r.runtime_scope->>'production_changed'='false'
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=r.scheduled_alias AND newer.provider_alias_observed_at>r.provider_alias_observed_at);
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ d:=public.reality_read_qualifier_architecture_diagnostic_v1(a.shift_id);
+ IF NOT coalesce(d @> pg_catalog.jsonb_build_object(
+  'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',a.owner_id,'shift_id',a.shift_id,
+  'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+  'plan_fingerprint',a.runtime_scope->>'plan_fingerprint','continuity_root_id',a.runtime_scope->>'continuity_root_id',
+  'continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
+  'continuity_revision',a.runtime_scope->'continuity_revision',
+  'qualifier_receipt_sha256',a.runtime_scope->>'qualifier_receipt_sha256',
+  'diagnostic_incident_id',a.runtime_scope->>'diagnostic_incident_id',
+  'diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256',
+  'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false),false)
+ THEN RETURN NULL;END IF;
+ RETURN d||pg_catalog.jsonb_build_object('release_claim_id',a.claim_id,'release_sha',a.release_sha,'release_ref',a.release_ref);
+END $fixture_release$;
+CREATE FUNCTION reality_internal.stage_final_loop_independent_investigation_review_v1(p_request_id uuid) RETURNS uuid
+ LANGUAGE plpgsql AS $fixture_stage$
+DECLARE successor jsonb; a record; evidence jsonb; sub record; fresh_id uuid; causal text; current_invocation boolean;
+ prior record; handoff jsonb; stamp timestamptz;
+BEGIN
+ -- Diagnostic maintenance reviews reuse the existing independent-review event
+ -- and worker, but must never consume business-review authority.
+ SELECT r.* INTO a FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.request_id=p_request_id AND r.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+  AND r.runtime_scope->>'diagnostic_only'='true'
+  AND r.runtime_scope->>'diagnostic_review_continuation_v1'='true'
+  AND r.state='CLAIMED_ONCE' AND r.claim_id IS NOT NULL
+  AND r.provider_alias_observed_at>=r.claimed_at
+  AND r.provider_alias_observed_deployment_id=r.runtime_scope->>'target_deployment_id'
+  AND r.runtime_scope->>'child_execution_enabled'='false' AND r.runtime_scope->>'parent_delivery_enabled'='false'
+  AND r.runtime_scope->>'production_changed'='false'
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 newer
+   WHERE newer.scheduled_alias=r.scheduled_alias AND newer.provider_alias_observed_at>r.provider_alias_observed_at);
+ IF FOUND THEN
+  IF reality_internal.read_qualifier_diagnostic_release_v1(a.claim_id) IS NULL THEN RETURN NULL;END IF;
+  evidence:=reality_internal.read_final_loop_verified_investigation_v1(a.owner_id,a.shift_id,
+   a.runtime_scope->>'original_work_id',a.runtime_scope->>'source_ref',
+   a.runtime_scope->>'continuity_head_sha256',(a.runtime_scope->>'continuity_revision')::bigint);
+  IF evidence->>'evidence_kind' IS DISTINCT FROM 'QUALIFIER_ARCHITECTURE_DIAGNOSTIC'
+   OR evidence->>'incident_id' IS DISTINCT FROM a.runtime_scope->>'diagnostic_incident_id'
+   OR evidence->>'review_predecessor_receipt_sha256' IS DISTINCT FROM a.runtime_scope->>'diagnostic_evidence_sha256'
+   THEN RETURN NULL;END IF;
+  SELECT c.* INTO sub FROM reality_internal.final_loop_resume_conditions_v1 c
+   WHERE c.owner_id=a.owner_id AND c.shift_id=a.shift_id
+    AND c.original_work_id=a.runtime_scope->>'original_work_id' AND c.source_ref=a.runtime_scope->>'source_ref'
+    AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+    AND c.continuity_head_sha256=a.runtime_scope->>'continuity_head_sha256'
+    AND c.continuity_revision::text=a.runtime_scope->>'continuity_revision' AND c.state='SUSPENDED'
+    AND c.subscribed_receipt_sha256=evidence->>'qualifier_receipt_sha256'
+   FOR UPDATE;
+  IF NOT FOUND OR EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1 r
+    WHERE r.incident_id=(evidence->>'incident_id')::uuid) THEN RETURN NULL;END IF;
+  SELECT e.event_id INTO fresh_id FROM reality_internal.final_loop_resume_events_v1 e
+   WHERE e.owner_id=a.owner_id AND e.shift_id=a.shift_id AND e.original_work_id=sub.original_work_id
+    AND e.signal_kind='VERIFIED_INVESTIGATION_REVIEW' AND e.source_receipt_sha256=evidence->>'investigation_receipt_sha256'
+    AND e.release_continuation_claim_id=a.claim_id AND e.state='SHADOW_PENDING'
+    AND e.governed_wake_request_id IS NULL AND e.governed_wake_worker_run_id IS NULL;
+  IF FOUND THEN RETURN fresh_id;END IF;
+  IF EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e
+    WHERE e.owner_id=a.owner_id AND e.shift_id=a.shift_id AND e.original_work_id=sub.original_work_id
+     AND (e.state='SHADOW_PENDING' OR (e.signal_kind='VERIFIED_INVESTIGATION_REVIEW'
+      AND e.source_receipt_sha256=evidence->>'investigation_receipt_sha256'))) THEN RETURN NULL;END IF;
+  INSERT INTO reality_internal.final_loop_resume_conditions_v1(shift_id,owner_id,original_work_id,source_ref,condition_kind,
+   subscribed_receipt_sha256,continuity_head_sha256,continuity_revision,next_qualified_action,unresolved_proof_gates,proposed_transition,state)
+  VALUES(a.shift_id,a.owner_id,sub.original_work_id,sub.source_ref,'VERIFIED_INVESTIGATION_REVIEW',
+   evidence->>'review_predecessor_receipt_sha256',sub.continuity_head_sha256,sub.continuity_revision,
+   'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',evidence->'unresolved_proof_gates','RECOVER','SUSPENDED')
+  ON CONFLICT DO NOTHING;
+  IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
+    WHERE c.owner_id=a.owner_id AND c.shift_id=a.shift_id AND c.original_work_id=sub.original_work_id
+     AND c.source_ref=sub.source_ref AND c.condition_kind='VERIFIED_INVESTIGATION_REVIEW'
+     AND c.continuity_head_sha256=sub.continuity_head_sha256 AND c.continuity_revision=sub.continuity_revision
+     AND c.subscribed_receipt_sha256=evidence->>'review_predecessor_receipt_sha256' AND c.state='SUSPENDED')
+    THEN IF handoff IS NOT NULL THEN RAISE EXCEPTION 'INTERRUPTED_TEST_REVIEW_SUBSCRIPTION_UNVERIFIED';END IF;RETURN NULL;END IF;
+  causal:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   a.shift_id::text||'|'||sub.original_work_id||'|'||sub.continuity_head_sha256||'|'||
+   sub.continuity_revision::text||'|'||(evidence->>'review_predecessor_receipt_sha256')||'|'||
+   (evidence->>'investigation_receipt_sha256'),'UTF8')),'hex');
+  INSERT INTO reality_internal.final_loop_resume_events_v1(shift_id,owner_id,original_work_id,source_ref,signal_kind,
+   source_receipt_sha256,previous_receipt_sha256,event_causality_sha256,continuity_head_sha256,continuity_revision,
+   signal_next_action,release_continuation_claim_id)
+  VALUES(a.shift_id,a.owner_id,sub.original_work_id,sub.source_ref,'VERIFIED_INVESTIGATION_REVIEW',
+   evidence->>'investigation_receipt_sha256',evidence->>'review_predecessor_receipt_sha256',causal,
+   sub.continuity_head_sha256,sub.continuity_revision,'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',a.claim_id)
+  ON CONFLICT DO NOTHING RETURNING event_id INTO fresh_id;
+  IF handoff IS NOT NULL AND fresh_id IS NULL THEN RAISE EXCEPTION 'INTERRUPTED_TEST_REVIEW_SUCCESSOR_NOT_STAGED';END IF;
+  RETURN fresh_id;
+ END IF;
+ RETURN NULL;
+END$fixture_stage$;
+CREATE TABLE reality_internal.fixture_review_preparations(request_id uuid PRIMARY KEY);
+CREATE FUNCTION reality_internal.notify_benchmark_diagnostic_review_preparation_v1(p_request_id uuid) RETURNS bigint
+ LANGUAGE plpgsql AS $$ BEGIN INSERT INTO reality_internal.fixture_review_preparations VALUES(p_request_id)
+ ON CONFLICT DO NOTHING; RETURN 1; END $$;
+CREATE FUNCTION reality_internal.stage_watchdog_saved_builder_triage_v1() RETURNS uuid LANGUAGE sql AS $$ SELECT NULL::uuid $$;
+CREATE FUNCTION reality_internal.stage_diagnostic_test_preparation_v1(uuid) RETURNS uuid LANGUAGE sql AS $$ SELECT NULL::uuid $$;
+CREATE FUNCTION reality_internal.stage_qualifier_diagnostic_event_v1(uuid) RETURNS uuid LANGUAGE plpgsql AS $$
+ BEGIN RAISE EXCEPTION 'PINNED_REVIEW_FELL_BACK_TO_DIAGNOSIS'; END $$;
+CREATE FUNCTION reality_internal.notify_final_loop_governed_trigger_v1(p_shift_id uuid) RETURNS uuid LANGUAGE plpgsql AS $fixture_notify$
+DECLARE diagnostic record; diagnostic_event uuid; release_claim uuid; activation_result jsonb; delivery_recovery jsonb;
+BEGIN
+ SELECT r.* INTO diagnostic FROM reality_internal.governed_worker_release_approvals_v1 r
+ WHERE r.shift_id=p_shift_id AND r.provider_alias_observed_at IS NOT NULL ORDER BY r.provider_alias_observed_at DESC LIMIT 1;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ release_claim:=diagnostic.claim_id;
+ IF diagnostic.runtime_scope->>'builder_failure_triage_v1'='true' THEN
+   diagnostic_event:=reality_internal.stage_watchdog_saved_builder_triage_v1();
+   IF diagnostic_event IS NULL THEN RETURN NULL;END IF;
+  ELSIF diagnostic.runtime_scope->>'diagnostic_test_preparation_v1'='true' THEN
+   diagnostic_event:=reality_internal.stage_diagnostic_test_preparation_v1(release_claim);
+  ELSE
+   IF diagnostic.runtime_scope->>'diagnostic_review_continuation_v1'='true' THEN
+    diagnostic_event:=reality_internal.stage_final_loop_independent_investigation_review_v1(diagnostic.request_id);
+   END IF;
+   IF diagnostic_event IS NULL THEN
+    diagnostic_event:=reality_internal.stage_qualifier_diagnostic_event_v1(release_claim);
+   END IF;
+  END IF;
+  RETURN diagnostic_event;
+END $fixture_notify$;
 \ir ../supabase/migrations/20261210172500_pinned_builder_triage_review_evidence_v1.sql
 DO $case$
 DECLARE own uuid:=gen_random_uuid(); shift uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid(); worker uuid:=gen_random_uuid();
@@ -133,7 +295,7 @@ BEGIN
    'independent_source_proof_verified',true)))::text,true);
  INSERT INTO reality_internal.owner_continuity_qualification_routes_v1
  SELECT own,src,'SIGNED_SHIFT_SOURCE',snapshot,'sha256:'||encode(sha256(convert_to(snapshot::text,'UTF8')),'hex')
- FROM (SELECT jsonb_build_object('shift_id',shift,'original_candidate_work_id',work) AS snapshot) x;
+ FROM (SELECT jsonb_build_object('shift_id',shift,'original_candidate_work_id',work,'unsatisfied_gates',jsonb_build_array('INDEPENDENT_REVIEW')) AS snapshot) x;
  IF NOT coalesce(public.reality_read_current_pinned_builder_triage_review_v1(shift) @> jsonb_build_object(
   'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','pinned_builder_triage_event_id',ev,
   'diagnostic_incident_id',incident,'pinned_builder_investigation_receipt_sha256',digest,'execution_authorized',false),false)
@@ -154,6 +316,12 @@ BEGIN
   @> jsonb_build_object('investigation_receipt_sha256',digest,'pinned_builder_triage_event_id',ev,
    'pinned_builder_investigation_receipt_sha256',digest,'preparation_only',true),false)
  THEN RAISE EXCEPTION 'SAVED_TRIAGE_NOT_RETURNED_THROUGH_EXISTING_PREPARATION_TRANSPORT';END IF;
+ -- Enter through the same trigger with the saved receipt, no prequeued review.
+ PERFORM reality_internal.notify_final_loop_governed_trigger_v1(shift);
+ PERFORM reality_internal.notify_final_loop_governed_trigger_v1(shift);
+ IF (SELECT count(*) FROM reality_internal.fixture_review_preparations WHERE request_id=release_request)<>1
+  OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=review_event)
+ THEN RAISE EXCEPTION 'SAVED_TRIAGE_NOT_PASSED_TO_EXISTING_REVIEW_PREPARATION'; END IF;
  PERFORM set_config('reality.fixture_active_diagnostic_grant',jsonb_build_object(
   'grant_id',gen_random_uuid(),'grant_receipt_sha256',h)::text,true);
  IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(release_request) IS NOT NULL
@@ -177,6 +345,31 @@ BEGIN
  IF reality_internal.notify_qualified_benchmark_activation_v1(review_event)->>'state'
   IS DISTINCT FROM 'RECOVERY_DEMAND_NOT_CURRENT'
  THEN RAISE EXCEPTION 'PINNED_REVIEW_ACTIVATION_GATE_ADMITTED_ALTERED_RECEIPT'; END IF;
+ -- Emulate the approved controller's independent alias observation only.
+ -- The migrated trigger must stage the actual review event from the saved receipt.
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET claim_id=review_release,state='CLAIMED_ONCE',capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+  approval_receipt_sha256=h,independent_isolation_proof_sha256=h,release_sha=repeat('d',40),
+  release_ref='fixture-ref',scheduled_alias='fixture',claimed_at=now(),provider_alias_observed_at=now()+interval '1 second',
+  provider_alias_observed_deployment_id='fixture-review-preview',
+  runtime_scope=(public.reality_read_current_pinned_builder_triage_review_v1(shift)||jsonb_build_object(
+   'diagnostic_review_continuation_v1',true,'release_sha',repeat('d',40),'release_ref','fixture-ref','scheduled_alias','fixture',
+   'capability_key','REQUALIFY_EXISTING_CONTINUITY_SOURCE','target_deployment_id','fixture-review-preview',
+   'target_environment','CANONICAL_BENCHMARK_PREVIEW','runtime_database_project_ref','hvkfreoagbrphwghjajw',
+   'runtime_same_shift_verified',true,'independent_qualification_branch_verified',true,'independent_gateway_ci_verified',true,
+   'child_execution_enabled',false,'parent_delivery_enabled',false))
+ WHERE request_id=review_event;
+ INSERT INTO reality_internal.final_loop_resume_conditions_v1 VALUES(shift,own,work,src,'QUALIFIER_DIAGNOSTIC_DEMAND',
+  public.reality_read_current_pinned_builder_triage_review_v1(shift)->>'qualifier_receipt_sha256',h,22,
+  'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY','["INDEPENDENT_REVIEW"]','RECOVER','SUSPENDED');
+ res:=to_jsonb(reality_internal.notify_final_loop_governed_trigger_v1(shift));
+ IF res IS NULL OR res IS DISTINCT FROM to_jsonb(reality_internal.notify_final_loop_governed_trigger_v1(shift))
+  OR (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1 WHERE shift_id=shift
+   AND signal_kind='VERIFIED_INVESTIGATION_REVIEW' AND source_receipt_sha256=digest AND release_continuation_claim_id=review_release)<>1
+ THEN RAISE EXCEPTION 'OBSERVED_REVIEW_RELEASE_DID_NOT_STAGE_ONE_EXACT_EVENT'; END IF;
+ -- Remove this isolated qualification scenario before the existing reader tests.
+ DELETE FROM reality_internal.final_loop_resume_events_v1 WHERE event_id::text=res#>>'{}';
+ DELETE FROM reality_internal.final_loop_resume_conditions_v1 WHERE shift_id=shift;
  DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=review_event;
  INSERT INTO reality_internal.shift_continuity_independent_reviews_v1 VALUES(incident,'REVIEW_CLAIMED',review_event,reviewer,digest,h);
  IF public.reality_read_pinned_builder_triage_review_evidence_v1(ev,digest) IS NOT NULL
