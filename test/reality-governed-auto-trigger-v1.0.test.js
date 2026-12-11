@@ -148,6 +148,28 @@ test('Final Loop auto trigger rejects ambiguous, stale or unauthorized proof eve
   assert.notEqual(foreign.next_action,next_qualified_action);
   assert.equal(foreign.dispatch_permitted,false);
  }
+ const openPosition={...identity,position:'OPEN_PENDING_PROOF',
+  qualifier_receipt_sha256:digest,next_qualified_action:action,read_only:true,execution_authorized:false,
+  replay_authorized:false,new_attempt_authorized:false,
+  original_obligation_open:true,reconcile_before_new_attempt:false};
+ const withPosition=(position,input=c)=>({...input,shared_continuity_guard:{...input.shared_continuity_guard,
+  handoffs:[{...h,operational_position:position}]}});
+ assert.equal(route(withPosition(openPosition)).dispatch_permitted,true);
+ for(const position of ['PROVIDER_OUTCOME_UNKNOWN','OBSERVATION_AWAITING_LEDGER_RETURN',
+  'VERIFIED_OUTCOME_AWAITING_UNIVERSE_RETURN']){
+  const held=route(withPosition({...openPosition,position,next_qualified_action:null,reconcile_before_new_attempt:true}));
+  assert.equal(held.reason,'VERIFIED_OPERATIONAL_POSITION_REQUIRES_RECONCILIATION');
+  assert.equal(held.dispatch_permitted,false);
+  assert.equal(held.resume_event,null);
+  assert.equal(held.new_attempt_authorized,false);
+ }
+ for(const drift of [{original_work_id:'work:'+'f'.repeat(32)},{qualifier_receipt_sha256:head},
+  {execution_authorized:true},{original_obligation_open:false},{next_qualified_action:'SOME_OTHER_ACTION'}])
+  assert.equal(route(withPosition({...openPosition,...drift})).dispatch_permitted,false);
+ const redEvent=change({event_kind:'INDEPENDENT_FROZEN_CI_RECEIPT'});
+ const reconciliation=withPosition({...openPosition,next_qualified_action:null,reconcile_before_new_attempt:true},redEvent);
+ reconciliation.shared_continuity_guard.handoffs[0].independent_internal_ci_verified=true;
+ assert.equal(route(reconciliation).status,'FINAL_LOOP_GOVERNED_TRIGGER_RECONCILIATION_DUE');
  const accepted=route(c);
  assert.equal(accepted.status,'FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY');
  assert.deepEqual(accepted.resume_event,{event_id:eventId,source_ref:source,original_work_id:accepted.original_work_id});

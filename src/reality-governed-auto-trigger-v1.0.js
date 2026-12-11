@@ -475,6 +475,26 @@ export function routeVerifiedFinalLoopResumeTrigger({continuity:c,shiftId,claime
     h.unresolved_proof_gates.includes('TERMINAL_BUILDER_DISTINCT_EVIDENCE_AND_BUDGET_REQUIRED')||
     h.independent_internal_ci_verified!==false)
   return reject('CURRENT_QUALIFIED_ACTION_OR_PROOF_MISMATCH');
+ // The shared reader distinguishes an unresolved effect from permission
+ // to start the next one. Apply this only on the dispatch path: exact
+ // evidence readback and reconciliation above must remain reachable.
+ const position=h.operational_position;
+ if(position!=null){
+  if(position.original_work_id!==r.original_work_id||position.source_ref!==r.source_ref||
+     position.qualifier_receipt_sha256!==h.qualifier_receipt_sha256||position.read_only!==true||
+     position.execution_authorized!==false||position.replay_authorized!==false||
+     position.new_attempt_authorized!==false||
+     typeof position.reconcile_before_new_attempt!=='boolean'||
+     typeof position.original_obligation_open!=='boolean')
+   return reject('VERIFIED_OPERATIONAL_POSITION_SCOPE_MISMATCH');
+  if(position.reconcile_before_new_attempt)
+   return safe('FINAL_LOOP_GOVERNED_TRIGGER_BLOCKED',{
+    ...base,reason:'VERIFIED_OPERATIONAL_POSITION_REQUIRES_RECONCILIATION',
+    operational_position:position.position,
+    dispatch_permitted:false,resume_event:null,new_attempt_authorized:false});
+  if(!position.original_obligation_open||position.next_qualified_action!==r.next_qualified_action)
+   return reject('VERIFIED_OPERATIONAL_POSITION_ACTION_NOT_CURRENT');
+ }
  return safe('FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY',{
   ...base,dispatch_permitted:true,next_action:action,
   resume_event:Object.freeze({event_id:r.event_id,source_ref:r.source_ref,original_work_id:r.original_work_id})});
