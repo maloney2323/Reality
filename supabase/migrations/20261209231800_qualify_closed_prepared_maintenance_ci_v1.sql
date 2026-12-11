@@ -601,16 +601,24 @@ CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_provider_command_v1
 -- The runner must call this only after independently matching its immutable
 -- runnable artifact and immediately before its provider effect. A lost
 -- response or a consumed approval cannot be used to acquire a second claim.
--- The one-use fence is per frozen preparation, not per approval request.
--- Two separately minted approvals can refer to the same immutable proof.
--- Keep the fence after expiry: uncertainty about a provider effect is not
--- grounds to authorize that exact preparation again.
-CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_one_claim_v1
- ON reality_internal.governed_worker_release_approvals_v1
- (owner_id,shift_id,(runtime_scope->>'maintenance_id'),(runtime_scope->>'original_work_id'),
-  (runtime_scope->>'preparation_receipt_sha256'))
- WHERE capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
-  AND claim_id IS NOT NULL;
+-- Keep both fences after expiry. Neither a new release nor uncertainty
+-- about a completed provider effect can authorize another claim.
+DO $prepared_claim_fence$
+BEGIN
+ DROP INDEX IF EXISTS reality_internal.governed_exact_prepared_ci_one_claim_v1;
+ CREATE UNIQUE INDEX governed_exact_prepared_ci_one_claim_v1
+  ON reality_internal.governed_worker_release_approvals_v1
+  (owner_id,shift_id,(runtime_scope->>'maintenance_id'),(runtime_scope->>'original_work_id'),
+   (runtime_scope->>'preparation_receipt_sha256'))
+  WHERE capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+   AND claim_id IS NOT NULL AND NOT (runtime_scope ? 'retest_attempt_id');
+ CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_retest_one_claim_v1
+  ON reality_internal.governed_worker_release_approvals_v1
+  (owner_id,shift_id,(runtime_scope->>'maintenance_id'),(runtime_scope->>'original_work_id'),
+   (runtime_scope->>'retest_attempt_id'))
+  WHERE capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+   AND claim_id IS NOT NULL AND runtime_scope ? 'retest_attempt_id';
+END $prepared_claim_fence$;
 
 -- Retire the draft claim that did not bind the approved private session.
 DROP FUNCTION IF EXISTS public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text);
@@ -702,7 +710,7 @@ BEGIN
   'original_job_completed',false,'production_changed',false);
 EXCEPTION WHEN unique_violation THEN
  GET STACKED DIAGNOSTICS collision_constraint=CONSTRAINT_NAME;
- IF collision_constraint='governed_exact_prepared_ci_one_claim_v1' THEN RETURN NULL; END IF;
+ IF collision_constraint IN ('governed_exact_prepared_ci_one_claim_v1','governed_exact_prepared_ci_retest_one_claim_v1') THEN RETURN NULL; END IF;
  RAISE;
 END $claim$;
 REVOKE ALL ON FUNCTION public.reality_claim_exact_prepared_maintenance_ci_admission_v1(uuid,uuid,text,text,uuid,uuid,uuid,text,text,text,text)

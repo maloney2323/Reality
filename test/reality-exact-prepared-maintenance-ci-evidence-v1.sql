@@ -50,7 +50,7 @@ CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
 SAVEPOINT approval_packet_smoke;
 \ir ../sql/reality-exact-prepared-ci-approval-packet-key-v1.sql
 DO $packet_smoke$
-DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid();
+DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); collided text;
  cap text:='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
  rel text:=repeat('d',40); alias text:='fixture-canonical-preview.vercel.app';
  first_scope jsonb:=jsonb_build_object('maintenance_id',gen_random_uuid(),'original_work_id','work:'||repeat('1',32),
@@ -77,6 +77,24 @@ BEGIN
   VALUES (o,s,rel,'NORMAL_FIXTURE_RELEASE',alias,second_scope,'sha256:'||repeat('5',64));
   RAISE EXCEPTION 'ORDINARY_RELEASE_SWITCH_LOST_UNIQUENESS';
  EXCEPTION WHEN unique_violation THEN NULL;END;
+ -- A correction uses the original preparation but has a separate slot.
+ -- Here direct inserts exercise the storage fence, not release eligibility.
+ first_scope:=first_scope||jsonb_build_object('retest_attempt_id',gen_random_uuid(),
+  'retest_identity_sha256','sha256:'||repeat('6',64));
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (owner_id,shift_id,release_sha,capability_key,scheduled_alias,runtime_scope,proposal_fingerprint)
+ VALUES (o,s,rel,cap,alias,first_scope,'sha256:'||repeat('7',64));
+ BEGIN
+  INSERT INTO reality_internal.governed_worker_release_approvals_v1
+   (owner_id,shift_id,release_sha,capability_key,scheduled_alias,runtime_scope,proposal_fingerprint)
+  VALUES (o,s,repeat('e',40),cap,alias,
+   first_scope||jsonb_build_object('retest_identity_sha256','sha256:'||repeat('8',64)),
+   'sha256:'||repeat('9',64));
+  RAISE EXCEPTION 'SECOND_PACKET_FOR_SAME_CORRECTIVE_ATTEMPT';
+ EXCEPTION WHEN unique_violation THEN
+  GET STACKED DIAGNOSTICS collided=CONSTRAINT_NAME;
+  IF collided<>'governed_exact_prepared_ci_retest_packet_once_v1' THEN RAISE; END IF;
+ END;
 END $packet_smoke$;
 ROLLBACK TO SAVEPOINT approval_packet_smoke;
 RELEASE SAVEPOINT approval_packet_smoke;
@@ -85,6 +103,34 @@ CREATE FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,te
  RETURNS jsonb LANGUAGE sql AS $f$ SELECT scope FROM reality_internal.qualification_fixture $f$;
 \ir ../supabase/migrations/20261209221000_exact_prepared_maintenance_ci_evidence_v1.sql
 \ir ../supabase/migrations/20261209231800_qualify_closed_prepared_maintenance_ci_v1.sql
+
+SAVEPOINT retest_claim_smoke;
+DO $claim_smoke$
+DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); collided text;
+ first_claim uuid:=gen_random_uuid(); second_claim uuid:=gen_random_uuid(); duplicate_request uuid:=gen_random_uuid();
+ cap text:='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ scope jsonb:=jsonb_build_object('maintenance_id',gen_random_uuid(),'original_work_id','work:'||repeat('1',32),
+  'preparation_receipt_sha256','sha256:'||repeat('a',64));
+ corrective jsonb;
+BEGIN
+ corrective:=scope||jsonb_build_object('retest_attempt_id',gen_random_uuid(),'retest_identity_sha256','sha256:'||repeat('b',64));
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+  (request_id,owner_id,shift_id,release_sha,capability_key,scheduled_alias,runtime_scope,proposal_fingerprint,claim_id,expires_at)
+ VALUES (gen_random_uuid(),o,s,repeat('a',40),cap,'fixture.vercel.app',scope,'sha256:'||repeat('1',64),first_claim,now()-interval '1 minute'),
+  (gen_random_uuid(),o,s,repeat('b',40),cap,'fixture.vercel.app',corrective,'sha256:'||repeat('2',64),second_claim,now()-interval '1 minute'),
+  (duplicate_request,o,s,repeat('c',40),cap,'fixture.vercel.app',corrective||jsonb_build_object('retest_identity_sha256','sha256:'||repeat('c',64)),
+   'sha256:'||repeat('3',64),NULL,now()+interval '1 minute');
+ BEGIN
+  UPDATE reality_internal.governed_worker_release_approvals_v1
+   SET claim_id=gen_random_uuid() WHERE request_id=duplicate_request;
+  RAISE EXCEPTION 'EXPIRED_RETEST_CLAIM_REOPENED';
+ EXCEPTION WHEN unique_violation THEN
+  GET STACKED DIAGNOSTICS collided=CONSTRAINT_NAME;
+  IF collided<>'governed_exact_prepared_ci_retest_one_claim_v1' THEN RAISE; END IF;
+ END;
+END $claim_smoke$;
+ROLLBACK TO SAVEPOINT retest_claim_smoke;
+RELEASE SAVEPOINT retest_claim_smoke;
 
 DO $retest_key$
 DECLARE ctx jsonb; receipt text:='sha256:'||repeat('a',64); identity text;

@@ -47,10 +47,24 @@ CREATE TABLE IF NOT EXISTS reality_internal.governed_worker_release_approvals_v1
 CREATE UNIQUE INDEX IF NOT EXISTS governed_worker_release_switch_scope_v1
  ON reality_internal.governed_worker_release_approvals_v1(shift_id,release_sha,capability_key,scheduled_alias)
  WHERE capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
-CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_packet_once_v1
+-- The original grant and a corrective attempt occupy different one-use
+-- slots. A new release, proof timestamp, or sandbox cannot open a second
+-- slot for the same recorded corrective attempt. Admission still validates
+-- the attempt and its warrant separately.
+DO $prepared_packet_fence$
+BEGIN
+ DROP INDEX IF EXISTS reality_internal.governed_exact_prepared_ci_packet_once_v1;
+ CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_packet_once_v1
  ON reality_internal.governed_worker_release_approvals_v1(owner_id,shift_id,
   (runtime_scope->>'maintenance_id'),(runtime_scope->>'original_work_id'),(runtime_scope->>'preparation_receipt_sha256'))
- WHERE capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+ WHERE capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  AND NOT (runtime_scope ? 'retest_attempt_id');
+ CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_retest_packet_once_v1
+  ON reality_internal.governed_worker_release_approvals_v1(owner_id,shift_id,
+   (runtime_scope->>'maintenance_id'),(runtime_scope->>'original_work_id'),(runtime_scope->>'retest_attempt_id'))
+  WHERE capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+   AND runtime_scope ? 'retest_attempt_id';
+END $prepared_packet_fence$;
 DO $exact_packet_key$
 DECLARE constraint_name text;
 BEGIN
