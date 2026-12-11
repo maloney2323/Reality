@@ -296,7 +296,7 @@ test('read-only direction inspection works before target release or switch permi
  const privateArtifact='sha256:'+createHash('sha256').update(JSON.stringify(['exact-prepared-ci-input-v1',
   editableSource.commit_sha,editableSource.path,editableSource.blob_sha,editableSource.frozen_test_source_sha256])).digest('hex');
  const failure={schema:'reality-verified-recovery-failure-v1',provider:'PRIVATE_FROZEN_CI',
-  result:'FAILED',tested_subject_kind:'APPROVED_RUNNABLE_ARTIFACT',tested_subject_sha256:privateArtifact,
+  result:'FAILED',tested_subject_kind:'APPROVED_RUNNABLE_ARTIFACT',tested_subject_sha256:privateArtifact,maintenance_id:owner,
   editable_source:editableSource,
   tested_commit_sha:sha,evidence_sha256:hash('e'),read_only:true,execution_authorized:false,
   provider_receipt:{approval_request_id:owner,dispatch_claim_id:shift,preparation_receipt_sha256:hash('a'),
@@ -307,7 +307,11 @@ test('read-only direction inspection works before target release or switch permi
   execution_authorized:false,release_activated:false,production_changed:false,
   failed_recovery_evidence_sha256:failure.evidence_sha256,failure_evidence:failure};
  for(const [evidence,status] of [
-  [seen,'GOVERNED_RELEASE_PRIVATE_REFINEMENT_TRANSPORT_REQUIRED'],
+  [seen,'GOVERNED_RELEASE_PRIVATE_REFINEMENT_AUTHORITY_NOT_VERIFIED'],
+  [{...seen,private_recovery_failure_v1:true,maintenance_id:owner,refinement_scope_sha256:hash('c')},
+   'GOVERNED_RELEASE_TARGET_QUALIFICATION_REQUIRED'],
+  [{...seen,private_recovery_failure_v1:true,maintenance_id:shift,refinement_scope_sha256:hash('c')},
+   'GOVERNED_RELEASE_PRIVATE_REFINEMENT_AUTHORITY_NOT_VERIFIED'],
   [null,'GOVERNED_RELEASE_EXACT_RECOVERY_EVIDENCE_NOT_VERIFIED'],
   [{...seen,continuity_revision:4},'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
   [{...seen,failure_evidence:{...failure,original_work_id:'work:'+'2'.repeat(32)}},
@@ -348,11 +352,17 @@ test('read-only direction inspection works before target release or switch permi
   assert.deepEqual(reads,[{p_owner:owner,p_shift:shift,p_work:job.original_work_id,p_source:job.source_ref,
    p_source_proof:job.source_proof_sha256,p_root:shift,p_head:proof.continuity_head_sha256,
    p_revision:3,p_plan_fingerprint:raw.plan_fingerprint}]);
-  if(status==='GOVERNED_RELEASE_PRIVATE_REFINEMENT_TRANSPORT_REQUIRED'){
+  if(status==='GOVERNED_RELEASE_PRIVATE_REFINEMENT_AUTHORITY_NOT_VERIFIED'){
    assert.equal(result.execution_authorized,false);
    assert.equal(result.exact_private_failure_evidence.evidence_sha256,failure.evidence_sha256);
    assert.deepEqual(result.exact_private_failure_evidence.editable_source,editableSource);
   }else assert.equal(result.exact_private_failure_evidence,undefined);
+  if(evidence?.private_recovery_failure_v1===true&&status==='GOVERNED_RELEASE_TARGET_QUALIFICATION_REQUIRED'){
+   assert.equal(result.private_recovery_failure_v1,true);
+   assert.equal(result.maintenance_id,owner);
+   assert.equal(result.refinement_scope_sha256,hash('c'));
+   assert.equal(result.failed_recovery_evidence_sha256,failure.evidence_sha256);
+  }
  }
  // Diagnostic work is permitted to investigate missing execution evidence.
  // A transient read failure is rechecked once; no full guard fallback,
