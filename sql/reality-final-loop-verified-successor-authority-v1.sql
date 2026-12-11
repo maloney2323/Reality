@@ -1134,7 +1134,7 @@ BEGIN
          'status','VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
          'execution_authorized',false,'replay_authorized',false)
         AND checked.proof#>>'{verified_experience,independent_verifier_worker_run_id}'=r.run_id::text
-        AND checked.proof#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}'~'^sha256:[a-f0-9]{64}$'
+        AND checked.proof#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}'~'^[a-f0-9]{64}$'
       LOOP
        PERFORM reality_internal.reconcile_current_qualification_proofs_v1(demand.shift_id);
       END LOOP;
