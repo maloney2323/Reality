@@ -152,6 +152,7 @@ BEGIN
   'candidate_staged_commit_sha',r.candidate_staged_commit_sha,
   'installation_authorized',false,'original_job_completed',false,'production_changed',false);
 EXCEPTION WHEN NO_DATA_FOUND THEN
+ IF p_expected->>'provider'='PRIVATE_FROZEN_CI' THEN RETURN NULL;END IF;
  RETURN jsonb_build_object('status','NO_UNTESTED_SAME_ORIGINAL_RECOVERY_CANDIDATE',
   'installation_authorized',false,'original_job_completed',false,'production_changed',false);
 WHEN TOO_MANY_ROWS THEN RAISE EXCEPTION 'RECOVERY_CI_MULTIPLE_CANDIDATES_NO_DISPATCH';
