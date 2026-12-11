@@ -293,6 +293,9 @@ test('read-only direction inspection works before target release or switch permi
  const failure={schema:'reality-verified-recovery-failure-v1',provider:'PRIVATE_FROZEN_CI',
   result:'FAILED',tested_subject_kind:'APPROVED_RUNNABLE_ARTIFACT',tested_subject_sha256:hash('f'),
   tested_commit_sha:sha,evidence_sha256:hash('e'),read_only:true,execution_authorized:false,
+  provider_receipt:{approval_request_id:owner,dispatch_claim_id:shift,preparation_receipt_sha256:hash('a'),
+   frozen_test_source_sha256:hash('b'),runner_session_id:'sbx_fixture01',provider_command_id:'cmd_fixture01',
+   assertion_receipt_sha256:hash('e')},
   ...Object.fromEntries(['owner_id','shift_id','original_work_id','source_ref','source_proof_sha256'].map(k=>[k,bound[k]]))};
  const seen={...bound,status:'EXACT_PRIVATE_RECOVERY_RELEASE_EVIDENCE_READ_ONLY',read_only:true,
   execution_authorized:false,release_activated:false,production_changed:false,
@@ -303,7 +306,15 @@ test('read-only direction inspection works before target release or switch permi
   [{...seen,continuity_revision:4},'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
   [{...seen,failure_evidence:{...failure,original_work_id:'work:'+'2'.repeat(32)}},
    'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,failure_evidence:{...failure,provider_receipt:{...failure.provider_receipt,assertion_receipt_sha256:hash('d')}}},
+   'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,failure_evidence:{...failure,result:'UNKNOWN'}},
+   'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
   [{...seen,status:'EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY',failure_evidence:{...failure,provider:'GITHUB_ACTIONS'}},
+   'GOVERNED_RELEASE_EXACT_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,status:'EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY',failure_evidence:{...failure,
+   provider:'GITHUB_ACTIONS',tested_subject_kind:'PROPOSED_SOURCE_BYTES',
+   provider_receipt:{run_id:12001,run_url:'https://github.com/maloney2323/Reality/actions/runs/12001'}}},
    'GOVERNED_RELEASE_TARGET_QUALIFICATION_REQUIRED']
  ]){
   const reads=[];

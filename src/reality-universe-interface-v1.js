@@ -17,7 +17,7 @@ import {readScopedOwnerMissionEvidence,projectScopedOwnerMission} from './realit
 import {buildUserGoalContinuityState,recoverPriorUserGoalState,projectProvisionalGoalLifecycle} from './reality-user-goal-continuity-state-v0.1.js';
 import {projectGoalStateContract} from './reality-goal-authority-contracts-v0.1.js';
 import {buildGovernedChatSignal,buildAuthenticatedChatOrigin,assertAuthenticatedChatOrigin,inspectSignalIntegrity,inspectFinalChatSignal,assertFinalChatSignal,
- inspectOperationalTriggerInput,inspectOperationalTriggerReturn} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+ inspectOperationalTriggerInput,inspectOperationalTriggerReturn,normalizeVerifiedRecoveryFailure} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {assessOutgoingSignalConstraints} from './reality-conversation-drift-integrity-v0.1.js';
 import {recordPublishedConversationSignalLineage} from './reality-continuity-spine-runtime-v0.1.js';
 import {planGovernedCapabilitiesFromOwnerReceipts,invokeOneRegisteredSignedCapability,
@@ -1681,7 +1681,7 @@ export const Universe=freeze({
  receiveSignal:buildGovernedChatSignal,receiveAuthenticatedOrigin:buildAuthenticatedChatOrigin,
  assertAuthenticatedOrigin:assertAuthenticatedChatOrigin,assessOutgoingSignalConstraints,
  inspectSignal:inspectSignalIntegrity,inspectConversationReturn:inspectFinalChatSignal,
- inspectOperationalTriggerInput,inspectOperationalTriggerReturn,
+ inspectOperationalTriggerInput,inspectOperationalTriggerReturn,normalizeVerifiedRecoveryFailure,
  projectFinalLoopOperationalIntelligence,readSignedPostActionUniverseFeedback,readSignedWholeCycleVerdict,readExistingMaintenanceCaseCiRoute,projectOwnerScopedFinalLoopObservations,
  projectFinalLoopProviderReviewTransition,
  projectEmployeeSourceExperience,
