@@ -1350,6 +1350,7 @@ GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_stag
 CREATE OR REPLACE FUNCTION reality_internal.read_private_corrective_verdict_demand_v1(p_request_id uuid)
  RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $verdict_demand$
 DECLARE a record; proof jsonb; verdict jsonb; obs jsonb; identity text; action text; result jsonb;
+artifact_input jsonb; source_head text; source_path text; source_blob text; corrected_bytes text; artifact_sha text;
 BEGIN
  IF current_user NOT IN ('postgres','service_role') OR p_request_id IS NULL THEN RETURN NULL; END IF;
  SELECT t.* INTO STRICT a FROM reality_internal.governed_worker_release_approvals_v1 t
@@ -1413,6 +1414,36 @@ BEGIN
   'tested_artifact_sha256',a.runtime_scope->'approved_runnable_artifact_sha256',
   'next_qualified_action',action,'read_only',true,'execution_authorized',false,'installation_authorized',false,
   'replay_authorized',false,'original_job_completed',false,'production_changed',false);
+ -- Bind only an independent pass to the exact tested correction. The source
+ -- head here is the base revision, never a published installation target.
+ IF verdict->>'asserted_outcome'='REVIEWED_ASSERTION_PASSED' THEN
+  source_head:=proof->>'source_head_sha'; source_path:=proof->>'target_source_path';
+  source_blob:=proof->>'target_source_blob_sha'; corrected_bytes:=a.runtime_scope->>'retest_proposed_sha256';
+  artifact_sha:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   pg_catalog.replace(pg_catalog.jsonb_build_array('exact-private-corrective-runnable-v1',identity,
+    source_head,source_path,corrected_bytes,proof->>'frozen_test_source_sha256')::text,', ',','),'UTF8')),'hex');
+  IF coalesce(source_head,'')~'^[a-f0-9]{40}$' AND coalesce(source_blob,'')~'^[a-f0-9]{40}$'
+   AND coalesce(source_path,'')~'^src/[a-z0-9_./-]+[.]js$' AND position('..' in source_path)=0
+   AND coalesce(corrected_bytes,'')~'^sha256:[a-f0-9]{64}$'
+   AND coalesce(verdict->>'assertion_receipt_sha256','')~'^sha256:[a-f0-9]{64}$'
+   AND NOT (ARRAY[source_head,source_path,source_blob] IS DISTINCT FROM ARRAY[
+    a.runtime_scope->>'approved_runnable_commit_sha',a.runtime_scope->>'target_source_path',
+    a.runtime_scope->>'target_source_blob_sha'])
+   AND artifact_sha=a.runtime_scope->>'approved_runnable_artifact_sha256' THEN
+   artifact_input:=pg_catalog.jsonb_build_object(
+    'schema','reality-private-corrective-artifact-evidence-v1','evidence_provider','PRIVATE_FROZEN_CI',
+    'owner_id',a.owner_id,'shift_id',a.shift_id,'maintenance_id',proof->'maintenance_id',
+    'original_work_id',proof->'original_work_id','source_ref',proof->'source_ref',
+    'base_source_sha',source_head,'base_source_blob_sha',source_blob,'source_path',source_path,
+    'corrected_source_sha256',corrected_bytes,'tested_artifact_sha256',artifact_sha,
+    'execution_identity_sha256',identity,'retest_attempt_id',a.runtime_scope->'retest_attempt_id',
+    'preparation_receipt_sha256',proof->'preparation_receipt_sha256',
+    'frozen_test_source_sha256',proof->'frozen_test_source_sha256',
+    'independent_worker_run_id',obs->'independent_worker_run_id','assertion_receipt_sha256',verdict->'assertion_receipt_sha256',
+    'candidate_publication_verified',false,'installation_authorized',false);
+   result:=result||pg_catalog.jsonb_build_object('private_artifact_evidence',artifact_input);
+  END IF;
+ END IF;
  RETURN result||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(
   pg_catalog.convert_to(result::text,'UTF8')),'hex'));
 EXCEPTION WHEN no_data_found OR too_many_rows OR invalid_text_representation THEN RETURN NULL;

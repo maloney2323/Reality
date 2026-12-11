@@ -699,6 +699,23 @@ BEGIN
      "continuity_return_verified":true,"installation_authorized":false,"next_qualified_action":"VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW"}'::jsonb,false)
    THEN RAISE EXCEPTION 'SIGNED_CORRECTIVE_SUCCESSOR_DID_NOT_RETURN_TO_CONTINUITY %',decision;END IF;
    RESET ROLE;
+   IF NOT coalesce(decision->'private_artifact_evidence' @> jsonb_build_object(
+    'schema','reality-private-corrective-artifact-evidence-v1','evidence_provider','PRIVATE_FROZEN_CI',
+    'owner_id',o,'shift_id',s,'original_work_id',work,'maintenance_id',m,'base_source_sha',runnable,
+    'base_source_blob_sha',target_blob,'source_path',target_path,'corrected_source_sha256',correction,
+    'frozen_test_source_sha256',frozen_hash,'retest_attempt_id',attempt,'execution_identity_sha256',retest_key,
+    'independent_worker_run_id',outcome_worker,'candidate_publication_verified',false,'installation_authorized',false),false)
+    OR (decision->'private_artifact_evidence') ?| ARRAY['candidate_commit_sha','github_run_id','github_job_id','github_artifact_id']
+    OR (SELECT exact_test_dispatch#>'{corrective_verdict_return,private_artifact_evidence}'
+        FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=retest_request)
+       IS DISTINCT FROM decision->'private_artifact_evidence'
+   THEN RAISE EXCEPTION 'PRIVATE_CORRECTIVE_ARTIFACT_EVIDENCE_NOT_EXACT_OR_NOT_RETAINED %',decision;END IF;
+   UPDATE reality_internal.governed_worker_release_approvals_v1
+    SET runtime_scope=runtime_scope||jsonb_build_object('target_source_blob_sha',repeat('0',40))
+    WHERE request_id=retest_request;
+   IF reality_internal.read_private_corrective_verdict_demand_v1(retest_request) ? 'private_artifact_evidence'
+   THEN RAISE EXCEPTION 'PRIVATE_CORRECTIVE_ARTIFACT_EVIDENCE_ACCEPTED_WRONG_SOURCE';END IF;
+   RAISE NOTICE 'PRIVATE_CORRECTIVE_ARTIFACT_EVIDENCE_RETAINED_WITHOUT_GITHUB_IDS_OR_INSTALL_AUTHORITY';
    RAISE NOTICE 'EXACT_CORRECTIVE_VERDICT_QUEUED_ONCE_AND_RETURNED_THROUGH_SIGNED_SUCCESSOR';
    DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=retest_request;
    DELETE FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=successor_event OR governed_wake_worker_run_id=outcome_worker;
