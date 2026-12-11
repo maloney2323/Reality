@@ -1340,6 +1340,50 @@ END $parse$;
 REVOKE ALL ON FUNCTION public.reality_record_exact_signed_chat_recovery_syntax_v1(uuid,uuid,uuid,text,text,uuid,text,text,text,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_record_exact_signed_chat_recovery_syntax_v1(uuid,uuid,uuid,text,text,uuid,text,text,text,jsonb) TO service_role;
 
+-- A fenced effect can be reconciled or requalified, never replayed. Keep
+-- the legacy independent-absence and active-warrant checks on the exact
+-- candidate in this signed release, rather than reading the owner's queue.
+CREATE OR REPLACE FUNCTION public.reality_requalify_exact_fenced_signed_chat_provider_v1(
+ p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_base text,p_trigger_id uuid,
+ p_candidate_sha256 text,p_original_branch text,p_old_release_sha text,
+ p_public_repo_status integer,p_independent_ref_status integer,p_current_preview_ref_verified boolean
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $requal$
+DECLARE binding jsonb; q jsonb; result jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_CHAT_RECOVERY_SERVICE_ONLY';END IF;
+ PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ WHERE e.event_id=p_event AND e.governed_wake_worker_run_id=p_run AND e.state='SHADOW_PENDING'
+  AND e.signal_next_action='STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE' FOR UPDATE OF e,l;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ binding:=reality_internal.read_signed_chat_work_event_binding_v1(p_event,p_run,p_lease,p_sha,
+  'STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE');
+ q:=public.reality_read_exact_signed_chat_quarantine_v1(p_event,p_run,p_lease,p_sha,p_base);
+ IF binding IS NULL OR q IS NULL OR q->>'phase' IS DISTINCT FROM 'SIGNED_CHAT_RECOVERY_PUBLISH_FENCED'
+  OR q->>'trigger_id' IS DISTINCT FROM p_trigger_id::text
+  OR q->'candidate'->>'candidate_sha256' IS DISTINCT FROM p_candidate_sha256
+  OR q->>'release_sha' IS DISTINCT FROM p_old_release_sha
+  OR p_old_release_sha IS NOT DISTINCT FROM p_sha THEN RETURN NULL;END IF;
+ result:=public.reality_requalify_fenced_signed_chat_provider_v1((binding->>'shift_id')::uuid,p_run,
+  p_trigger_id,p_candidate_sha256,p_original_branch,p_old_release_sha,p_sha,
+  p_public_repo_status,p_independent_ref_status,p_current_preview_ref_verified);
+ IF result->>'status' IS DISTINCT FROM 'SIGNED_FENCED_PROVIDER_NEW_RELEASE_SAME_ORIGINAL_SPEC_FROZEN'
+  OR result->>'original_work_id' IS DISTINCT FROM q->>'original_work_id'
+  OR result->>'trigger_id' IS DISTINCT FROM p_trigger_id::text
+  OR result->>'previous_candidate_sha256' IS DISTINCT FROM p_candidate_sha256
+  OR NOT coalesce(result @> '{"full_goal_feature_accepted":false,"installation_authorized":false,
+   "original_job_completed":false,"production_changed":false,"new_shift_started":false}'::jsonb,false)
+ THEN RAISE EXCEPTION 'EXACT_FENCED_REQUALIFICATION_RECEIPT_UNVERIFIED';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+ WHERE event_id=p_event AND governed_wake_worker_run_id=p_run AND state='SHADOW_PENDING';
+ IF NOT FOUND THEN RAISE EXCEPTION 'EXACT_FENCED_REQUALIFICATION_WAKE_DRIFT';END IF;
+ RETURN result||pg_catalog.jsonb_build_object('wake_event_id',p_event,'durable_chat_goal_receipt_reobserved',true,
+  'execution_authorized',false,'replay_authorized',false);
+END $requal$;
+REVOKE ALL ON FUNCTION public.reality_requalify_exact_fenced_signed_chat_provider_v1(uuid,uuid,uuid,text,text,uuid,text,text,text,integer,integer,boolean) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_requalify_exact_fenced_signed_chat_provider_v1(uuid,uuid,uuid,text,text,uuid,text,text,text,integer,integer,boolean) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.reality_fence_exact_signed_chat_quarantine_v1(
  p_event uuid,p_run uuid,p_lease uuid,p_sha text,p_base text,p_trigger_id uuid,p_candidate_sha256 text
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $write$

@@ -1564,6 +1564,14 @@ async function runClaimedSignedChatGoal({db,claim,delivery,release,runId,leaseId
    expectedSignedWake,call,fetchImpl});
   if(!['SIGNED_RECOVERY_PARSE_ONLY_VERIFIED','SIGNED_RECOVERY_SYNTAX_ALREADY_VERIFIED',
    'SIGNED_RECOVERY_SYNTAX_FENCED_RECONCILIATION_ONLY'].includes(syntax.status))return syntax;
+  if(syntax.status==='SIGNED_RECOVERY_SYNTAX_FENCED_RECONCILIATION_ONLY'){
+   const {requalifyOneFencedSignedChatProvider}=await import('./reality-signed-fenced-provider-requalification-v1.js');
+   const requalified=await requalifyOneFencedSignedChatProvider({db,env,shiftId:delivery.shift_id,
+    workerRunId:runId,expectedSignedWake,call,fetchImpl});
+   if(!['SIGNED_FENCED_PROVIDER_NEW_SOURCE_RELEASE_NOT_YET_AVAILABLE',
+    'SIGNED_FENCED_PROVIDER_INDEPENDENT_GITHUB_SOURCE_OR_REF_UNVERIFIED'].includes(requalified.status))
+    return requalified;
+  }
   const {stageNextSignedChatRecoveryQuarantine}=await import('./reality-chat-recovery-quarantine-publisher-v1.js');
   return stageNextSignedChatRecoveryQuarantine({db,env,workerRunId:runId,expectedSignedWake,fetchImpl});
  }

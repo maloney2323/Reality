@@ -128,6 +128,7 @@ test('signed quarantine parses its own exact candidate before first publication 
    call:async(_db,method,args)=>{
     seen.push(method);assert.equal(args.p_event,event);assert.equal(args.p_lease,lease);
     if(method==='reality_read_exact_signed_chat_quarantine_v1')return {...q,owner_id:mode==='foreign'?uuid(9):owner,
+     message_id:uuid(10),source_ref:'supabase:reality_chat_messages:'+uuid(10),quarantine_epoch:0,feature_epoch:0,
      phase:mode==='fenced'?'SIGNED_CHAT_RECOVERY_PUBLISH_FENCED':'SIGNED_CHAT_RECOVERY_TARGET_REVIEWED',
      candidate:{...q.candidate,replace:mode==='valid'?' return false;\n':bad}};
     assert.equal(method,'reality_record_exact_signed_chat_recovery_syntax_v1');
@@ -149,7 +150,7 @@ test('signed quarantine parses its own exact candidate before first publication 
      independent_ci_verified:false,new_shift_started:false})};
    }});
   const read='reality_read_exact_signed_chat_quarantine_v1',record='reality_record_exact_signed_chat_recovery_syntax_v1';
-  assert.deepEqual(seen,{foreign:[read],invalid:[read,'GET',record],valid:[read,'GET',record,'POST'],fenced:[read,'POST']}[mode]);
+  assert.deepEqual(seen,{foreign:[read],invalid:[read,'GET',record],valid:[read,'GET',record,'POST'],fenced:[read,read,'POST']}[mode]);
   assert.equal(result.installation_authorized,false);
   assert.equal(result.original_job_completed,false);
  }
