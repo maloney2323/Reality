@@ -928,3 +928,176 @@ BEGIN
   END IF;
  END IF;
 END $restore_exact_current_source_wake$;
+
+-- Drive the existing signed preparation transport from the completed review.
+DO $restore_exact_current_source_preparation$
+DECLARE f text; u text; v text;
+BEGIN
+ IF pg_catalog.to_regprocedure('reality_internal.read_benchmark_diagnostic_review_preparation_v1(uuid)') IS NOT NULL THEN
+  f:=pg_catalog.pg_get_functiondef('reality_internal.read_benchmark_diagnostic_review_preparation_v1(uuid)'::regprocedure);
+  IF strpos(f,$mark$EXACT_CURRENT_SOURCE_CHECK_PREPARATION$mark$)=0 THEN
+   u:=f;
+   v:=pg_catalog.replace(u,$old$ IF pg_catalog.to_regprocedure('public.reality_read_current_saved_builder_triage_release_evidence_v1(uuid)') IS NOT NULL THEN$old$,$new$ IF a.runtime_scope ? 'pinned_builder_triage_event_id' AND a.runtime_scope->>'diagnostic_review_continuation_v1'='true' THEN
+  d:=public.reality_read_qualifier_architecture_diagnostic_v1(a.shift_id);
+  IF NOT coalesce(d @> pg_catalog.jsonb_build_object(
+    'status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED','owner_id',a.owner_id,'shift_id',a.shift_id,
+    'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+    'continuity_root_id',a.runtime_scope->>'continuity_root_id','continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
+    'continuity_revision',a.runtime_scope->'continuity_revision','diagnostic_incident_id',a.runtime_scope->>'diagnostic_incident_id',
+    'diagnostic_evidence_sha256',a.runtime_scope->>'diagnostic_evidence_sha256',
+    'read_only',true,'current_execution_target_qualified',false,'investigation_authorized',false,
+    'execution_authorized',false,'replay_authorized',false,'installation_authorized',false,
+    'original_job_completed',false,'production_changed',false),false)
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.shift_continuity_independent_reviews_v1 v
+    JOIN reality_internal.governed_signed_worker_release_wakes_v1 wake ON wake.worker_run_id=v.worker_run_id AND wake.release_claim_id=a.claim_id
+    JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=wake.worker_lease_id AND l.released_at IS NOT NULL
+    WHERE v.owner_id=a.owner_id AND v.shift_id=a.shift_id AND v.original_work_id=d->>'original_work_id'
+     AND v.source_ref=d->>'source_ref' AND v.receipt_sha256=d->>'historical_review_receipt_sha256'
+     AND l.released_at>=v.completed_at AND v.status='PINNED_HISTORICAL_SOURCE_REOBSERVED')
+  THEN RETURN NULL;END IF;
+  RETURN d||pg_catalog.jsonb_build_object('prior_request_id',a.request_id,'prior_release_sha',a.release_sha,
+   'release_ref',a.release_ref,'preparation_kind','EXACT_CURRENT_SOURCE_CHECK_PREPARATION',
+   'source_check_preparation_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(d::text,'UTF8')),'hex'),
+   'grant_id',g->>'grant_id','grant_receipt_sha256',g->>'grant_receipt_sha256');
+ END IF;
+ IF pg_catalog.to_regprocedure('public.reality_read_current_saved_builder_triage_release_evidence_v1(uuid)') IS NOT NULL THEN$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_PREPARATION_BASELINE_CHANGED';END IF;
+   u:=v;
+   EXECUTE u;
+  END IF;
+ END IF;
+ IF pg_catalog.to_regprocedure('reality_internal.notify_benchmark_diagnostic_review_preparation_v1(uuid)') IS NOT NULL THEN
+  f:=pg_catalog.pg_get_functiondef('reality_internal.notify_benchmark_diagnostic_review_preparation_v1(uuid)'::regprocedure);
+  IF strpos(f,$mark$reality:benchmark-current-source-check-preparation:v1$mark$)=0 AND strpos(f,'net.http_post')>0 THEN
+   u:=f;
+   v:=pg_catalog.replace(u,$old$WHEN 'SIGNED_BUILDER_FAILURE_TRIAGE' THEN 'saved_builder_triage_preparation' ELSE 'review_preparation'$old$,$new$WHEN 'SIGNED_BUILDER_FAILURE_TRIAGE' THEN 'saved_builder_triage_preparation' WHEN 'EXACT_CURRENT_SOURCE_CHECK_PREPARATION' THEN 'current_source_check_preparation' ELSE 'review_preparation'$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_MARKER_BASELINE_CHANGED';END IF;
+   u:=v;
+   v:=pg_catalog.replace(u,$old$WHEN 'saved_builder_triage_preparation' THEN 'builder_failure_receipt_sha256' ELSE 'investigation_receipt_sha256'$old$,$new$WHEN 'saved_builder_triage_preparation' THEN 'builder_failure_receipt_sha256' WHEN 'current_source_check_preparation' THEN 'source_check_preparation_sha256' ELSE 'investigation_receipt_sha256'$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_DIGEST_BASELINE_CHANGED';END IF;
+   u:=v;
+   v:=pg_catalog.replace(u,$old$ELSE 'reality:benchmark-review-preparation:v1' END;$old$,$new$WHEN 'current_source_check_preparation' THEN 'reality:benchmark-current-source-check-preparation:v1' ELSE 'reality:benchmark-review-preparation:v1' END;$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_DOMAIN_BASELINE_CHANGED';END IF;
+   u:=v;
+   v:=pg_catalog.replace(u,$old$ history_key:=marker_key||'_history';$old$,$new$ IF marker_key='current_source_check_preparation' THEN
+  IF NOT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended(pg_catalog.concat_ws('|',
+   'reality:exact-current-source-preparation:v1',a.owner_id::text,a.shift_id::text,d->>'original_work_id',
+   d->>'historical_review_receipt_sha256',d->>'target_current_source_head_sha'),0))
+   OR EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 q
+    WHERE q.owner_id=a.owner_id AND q.shift_id=a.shift_id AND q.runtime_scope->>'original_work_id'=d->>'original_work_id'
+     AND q.activation_dispatch#>>'{current_source_check_preparation,source_check_preparation_sha256}'=d->>'source_check_preparation_sha256')
+  THEN RETURN NULL;END IF;
+ END IF;
+ history_key:=marker_key||'_history';$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_SINGLE_FLIGHT_BASELINE_CHANGED';END IF;
+   u:=v;
+   EXECUTE u;
+  END IF;
+ END IF;
+ IF pg_catalog.to_regprocedure('public.reality_authenticate_benchmark_release_transport_v1(uuid,text,text,bigint,text,text,text)') IS NOT NULL THEN
+  f:=pg_catalog.pg_get_functiondef('public.reality_authenticate_benchmark_release_transport_v1(uuid,text,text,bigint,text,text,text)'::regprocedure);
+  IF strpos(f,$mark$reality:benchmark-current-source-check-preparation:v1$mark$)=0 AND strpos(f,'verify_benchmark_release_transport_v1')>0 THEN
+   u:=f;
+   v:=pg_catalog.replace(u,$old$WHEN 'SIGNED_BUILDER_FAILURE_TRIAGE' THEN 'saved_builder_triage_preparation' ELSE 'review_preparation'$old$,$new$WHEN 'SIGNED_BUILDER_FAILURE_TRIAGE' THEN 'saved_builder_triage_preparation' WHEN 'EXACT_CURRENT_SOURCE_CHECK_PREPARATION' THEN 'current_source_check_preparation' ELSE 'review_preparation'$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_MARKER_BASELINE_CHANGED';END IF;
+   u:=v;
+   v:=pg_catalog.replace(u,$old$WHEN 'saved_builder_triage_preparation' THEN 'builder_failure_receipt_sha256' ELSE 'investigation_receipt_sha256'$old$,$new$WHEN 'saved_builder_triage_preparation' THEN 'builder_failure_receipt_sha256' WHEN 'current_source_check_preparation' THEN 'source_check_preparation_sha256' ELSE 'investigation_receipt_sha256'$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_DIGEST_BASELINE_CHANGED';END IF;
+   u:=v;
+   v:=pg_catalog.replace(u,$old$ELSE 'reality:benchmark-review-preparation:v1' END;$old$,$new$WHEN 'current_source_check_preparation' THEN 'reality:benchmark-current-source-check-preparation:v1' ELSE 'reality:benchmark-review-preparation:v1' END;$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_DOMAIN_BASELINE_CHANGED';END IF;
+   u:=v;
+   v:=pg_catalog.replace(u,$old$ ELSE '{}'::jsonb END;
+ END IF;
+ SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1$old$,$new$ ELSE '{}'::jsonb END||CASE WHEN marker_key='current_source_check_preparation' THEN pg_catalog.jsonb_build_object(
+   'preparation_kind',d->>'preparation_kind','historical_review_receipt_sha256',d->>'historical_review_receipt_sha256',
+   'target_current_source_head_sha',d->>'target_current_source_head_sha','target_source_proof_sha256',d->>'target_source_proof_sha256',
+   'qualifier_receipt_sha256',d->>'qualifier_receipt_sha256') ELSE '{}'::jsonb END;
+ END IF;
+ SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_AUTH_RETURN_BASELINE_CHANGED';END IF;
+   u:=v;
+   EXECUTE u;
+  END IF;
+ END IF;
+ IF pg_catalog.to_regprocedure('reality_internal.canonical_worker_release_scope_current_v1(uuid,uuid,text,jsonb)') IS NOT NULL THEN
+  f:=pg_catalog.pg_get_functiondef('reality_internal.canonical_worker_release_scope_current_v1(uuid,uuid,text,jsonb)'::regprocedure);
+  IF strpos(f,$mark$EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED$mark$)=0 THEN
+   u:=f;
+   v:=pg_catalog.replace(u,$old$  IF p_scope->>'builder_failure_triage_v1'='true' THEN$old$,$new$  IF p_scope->>'current_source_verification_only_v1'='true' THEN
+   IF p_scope->>'diagnostic_test_preparation_v1'='true' OR p_scope->>'diagnostic_review_continuation_v1'='true'
+    OR p_scope->>'builder_failure_triage_v1'='true'
+    OR p_scope ? 'pinned_builder_triage_event_id' OR p_scope ? 'additional_source_authority'
+    OR NOT coalesce(public.reality_read_qualifier_architecture_diagnostic_v1(p_shift_id) @> pg_catalog.jsonb_build_object(
+     'status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED','owner_id',p_owner_id,'shift_id',p_shift_id,
+     'original_work_id',p_scope->>'original_work_id','source_ref',p_scope->>'source_ref',
+     'continuity_root_id',p_scope->>'continuity_root_id','continuity_head_sha256',p_scope->>'continuity_head_sha256',
+     'continuity_revision',(p_scope->>'continuity_revision')::bigint,'qualifier_receipt_sha256',p_scope->>'qualifier_receipt_sha256',
+     'historical_review_receipt_sha256',p_scope->>'historical_review_receipt_sha256',
+     'diagnostic_incident_id',p_scope->>'diagnostic_incident_id','diagnostic_evidence_sha256',p_scope->>'diagnostic_evidence_sha256',
+     'target_current_source_head_sha',p_scope->>'target_current_source_head_sha',
+     'target_source_proof_sha256',p_scope->>'target_source_proof_sha256',
+     'current_execution_target_qualified',false,'read_only',true,'investigation_authorized',false,
+     'execution_authorized',false,'replay_authorized',false,'installation_authorized',false,
+     'original_job_completed',false,'production_changed',false),false) THEN RETURN false;END IF;
+  ELSIF p_scope->>'builder_failure_triage_v1'='true' THEN$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_RELEASE_SCOPE_BASELINE_CHANGED';END IF;
+   u:=v;
+   v:=pg_catalog.replace(u,$old$  diagnostic:=public.reality_read_qualifier_architecture_diagnostic_v1(p_shift_id);
+  IF coalesce(p_scope->>'diagnostic_test_preparation_v1'$old$,$new$  IF p_scope ? 'pinned_builder_triage_event_id' OR p_scope ? 'pinned_builder_investigation_receipt_sha256' THEN
+   IF p_scope->>'diagnostic_review_continuation_v1' IS DISTINCT FROM 'true'
+    OR p_scope->>'diagnostic_test_preparation_v1'='true' THEN RETURN false;END IF;
+   diagnostic:=public.reality_read_current_pinned_builder_triage_review_v1(p_shift_id);
+   IF diagnostic IS NULL
+    OR diagnostic->>'pinned_builder_triage_event_id' IS DISTINCT FROM p_scope->>'pinned_builder_triage_event_id'
+    OR diagnostic->>'pinned_builder_investigation_receipt_sha256' IS DISTINCT FROM p_scope->>'pinned_builder_investigation_receipt_sha256'
+   THEN RETURN false;END IF;
+  ELSE
+   diagnostic:=public.reality_read_qualifier_architecture_diagnostic_v1(p_shift_id);
+  END IF;
+  IF coalesce(p_scope->>'diagnostic_test_preparation_v1'$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_PINNED_RELEASE_SCOPE_BASELINE_CHANGED';END IF;
+   u:=v;
+   EXECUTE u;
+  END IF;
+ END IF;
+ IF pg_catalog.to_regprocedure('reality_internal.notify_qualified_benchmark_activation_v1(uuid)') IS NOT NULL THEN
+  f:=pg_catalog.pg_get_functiondef('reality_internal.notify_qualified_benchmark_activation_v1(uuid)'::regprocedure);
+  IF strpos(f,$mark$EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED$mark$)=0 THEN
+   u:=f;
+   v:=pg_catalog.replace(u,$old$CASE WHEN a.runtime_scope ? 'pinned_builder_triage_event_id'$old$,$new$CASE WHEN a.runtime_scope->>'current_source_verification_only_v1'='true' THEN
+  a.runtime_scope->>'diagnostic_review_continuation_v1' IS DISTINCT FROM 'true'
+  AND a.runtime_scope->>'diagnostic_test_preparation_v1' IS DISTINCT FROM 'true'
+  AND coalesce(public.reality_read_qualifier_architecture_diagnostic_v1(a.shift_id) @> pg_catalog.jsonb_build_object(
+   'status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED','owner_id',a.owner_id,'shift_id',a.shift_id,
+   'original_work_id',a.runtime_scope->>'original_work_id','source_ref',a.runtime_scope->>'source_ref',
+   'continuity_root_id',a.runtime_scope->>'continuity_root_id','continuity_head_sha256',a.runtime_scope->>'continuity_head_sha256',
+   'continuity_revision',a.runtime_scope->'continuity_revision','qualifier_receipt_sha256',a.runtime_scope->>'qualifier_receipt_sha256',
+   'historical_review_receipt_sha256',a.runtime_scope->>'historical_review_receipt_sha256',
+   'target_current_source_head_sha',a.runtime_scope->>'target_current_source_head_sha',
+   'target_source_proof_sha256',a.runtime_scope->>'target_source_proof_sha256',
+   'current_execution_target_qualified',false,'execution_authorized',false,'investigation_authorized',false,
+   'installation_authorized',false,'replay_authorized',false),false)
+ WHEN a.runtime_scope ? 'pinned_builder_triage_event_id'$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_ACTIVATION_BASELINE_CHANGED';END IF;
+   u:=v;
+   EXECUTE u;
+  END IF;
+ END IF;
+ IF pg_catalog.to_regprocedure('reality_internal.notify_final_loop_governed_trigger_v1(uuid)') IS NOT NULL THEN
+  f:=pg_catalog.pg_get_functiondef('reality_internal.notify_final_loop_governed_trigger_v1(uuid)'::regprocedure);
+  IF strpos(f,$mark$CURRENT_SOURCE_PREPARATION_FROM_COMPLETED_REVIEW$mark$)=0 THEN
+   u:=f;
+   v:=pg_catalog.replace(u,$old$  IF diagnostic_event IS NULL AND diagnostic.runtime_scope ? 'pinned_builder_triage_event_id' THEN RETURN NULL;END IF;$old$,$new$  -- CURRENT_SOURCE_PREPARATION_FROM_COMPLETED_REVIEW
+  IF diagnostic_event IS NULL AND diagnostic.runtime_scope ? 'pinned_builder_triage_event_id' THEN
+   IF pg_catalog.to_regprocedure('reality_internal.notify_benchmark_diagnostic_review_preparation_v1(uuid)') IS NOT NULL THEN
+    PERFORM reality_internal.notify_benchmark_diagnostic_review_preparation_v1(diagnostic.request_id);
+   END IF;
+   RETURN NULL;
+  END IF;$new$);
+   IF v=u THEN RAISE EXCEPTION 'CURRENT_SOURCE_REVIEW_TO_SOURCE_BASELINE_CHANGED';END IF;
+   u:=v;
+   EXECUTE u;
+  END IF;
+ END IF;
+END $restore_exact_current_source_preparation$;

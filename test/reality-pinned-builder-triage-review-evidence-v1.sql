@@ -500,6 +500,22 @@ BEGIN
    'target_current_source_head_sha',repeat('6',40),
    'execution_authorized',false,'current_execution_target_qualified',false),false)
  THEN RAISE EXCEPTION 'VERIFIED_REVIEW_NOT_USED_FOR_CURRENT_SOURCE_QUALIFICATION'; END IF;
+ -- The same qualifier cannot stage successor preparation until review lease closure.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET request_id=review_event,
+  runtime_scope=runtime_scope||jsonb_build_object('plan_fingerprint',prior)
+  WHERE claim_id=review_release;
+ IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(review_event) IS NOT NULL
+ THEN RAISE EXCEPTION 'CURRENT_SOURCE_PREPARED_WHILE_REVIEW_LEASE_STILL_OPEN'; END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1
+  SET released_at=clock_timestamp() WHERE claim_id=review_lease;
+ IF NOT coalesce(reality_internal.read_benchmark_diagnostic_review_preparation_v1(review_event) @> jsonb_build_object(
+  'preparation_kind','EXACT_CURRENT_SOURCE_CHECK_PREPARATION',
+  'historical_review_receipt_sha256',res->'review_receipt_sha256',
+  'target_current_source_head_sha',repeat('6',40),
+  'execution_authorized',false,'installation_authorized',false),false)
+ THEN RAISE EXCEPTION 'CURRENT_SOURCE_PREPARATION_DID_NOT_CONSUME_CLOSED_VERDICT'; END IF;
+ -- Restore the open-lease scenario after independently exercising the gate.
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=NULL WHERE claim_id=review_lease;
  -- Use a distinct observed source-only release in the fixture. The trigger,
  -- not the test, creates the exact source event from the completed verdict.
  DECLARE
