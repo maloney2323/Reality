@@ -147,7 +147,8 @@ CREATE FUNCTION reality_internal.read_start_job_internal_action_v1(uuid,uuid,tex
    AND $3=current_setting('fixture.verdict_plan',true)
    AND $4::text=current_setting('fixture.verdict_maintenance',true)
    AND $5=current_setting('fixture.verdict_source',true)
-   AND $6='VERIFY_INDEPENDENTLY' THEN '{"read_only":true}'::jsonb END $scope$;
+   AND ($6='VERIFY_INDEPENDENTLY' OR ($6='STAGE_PRIVATE_CANDIDATE'
+     AND current_setting('fixture.verdict_can_stage',true)='true')) THEN '{"read_only":true}'::jsonb END $scope$;
 DO $retest_key$
 DECLARE ctx jsonb; receipt text:='sha256:'||repeat('a',64); identity text;
 BEGIN
@@ -694,7 +695,27 @@ BEGIN
    SET LOCAL ROLE service_role;
    IF public.reality_record_private_corrective_verdict_return_v1(retest_request,successor_event,return_worker,verify_lease,demand->>'receipt_sha256') IS NOT NULL
    THEN RAISE EXCEPTION 'SUCCESSOR_ACK_ACCEPTED_FOREIGN_LEASE';END IF;
+   BEGIN
+    decision:=public.reality_record_private_corrective_verdict_return_v1(retest_request,successor_event,return_worker,return_lease,demand->>'receipt_sha256');
+    IF decision ? 'candidate_publication_request' OR NOT coalesce(decision ? 'private_artifact_evidence',false)
+    THEN RAISE EXCEPTION 'PUBLICATION_REQUEST_WITHOUT_PRIVATE_STAGE_SCOPE';END IF;
+    -- Roll back the test-only acknowledgment before the positive case.
+    RAISE EXCEPTION 'FIXTURE_ROLLBACK_VERDICT_WITHOUT_STAGE_SCOPE' USING ERRCODE='P5301';
+   EXCEPTION WHEN SQLSTATE 'P5301' THEN NULL;
+   END;
+   PERFORM set_config('fixture.verdict_can_stage','true',true);
    decision:=public.reality_record_private_corrective_verdict_return_v1(retest_request,successor_event,return_worker,return_lease,demand->>'receipt_sha256');
+   IF NOT coalesce(decision->'candidate_publication_request' @> jsonb_build_object(
+    'state','PUBLICATION_AUTHORITY_REQUIRED','source_path',target_path,'base_source_sha',runnable,
+    'corrected_source_sha256',correction,'plan_fingerprint',review,
+    'frozen_test_source_sha256',frozen_hash,'retest_attempt_id',attempt,
+    'destination_repository','maloney2323/Reality','destination_visibility','PUBLIC',
+    'destination_ref','refs/heads/reality/corrective-candidates/'||substring(retest_key from 8),
+    'requested_action','PUBLISH_IMMUTABLE_SOURCE_ONLY_CANDIDATE',
+    'merge_permitted',false,'deployment_permitted',false,'publication_authorized',false,'installation_authorized',false),false)
+    OR decision#>>'{candidate_publication_request,request_sha256}' IS DISTINCT FROM
+      ('sha256:'||encode(sha256(convert_to(((decision->'candidate_publication_request')-'request_sha256')::text,'UTF8')),'hex'))
+   THEN RAISE EXCEPTION 'EXACT_CORRECTIVE_PUBLICATION_REQUEST_NOT_BOUND %',decision;END IF;
    IF NOT coalesce(decision @> '{"status":"EXACT_PRIVATE_CORRECTIVE_VERDICT_RETURNED_TO_CONTINUITY",
      "continuity_return_verified":true,"installation_authorized":false,"next_qualified_action":"VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW"}'::jsonb,false)
    THEN RAISE EXCEPTION 'SIGNED_CORRECTIVE_SUCCESSOR_DID_NOT_RETURN_TO_CONTINUITY %',decision;END IF;
@@ -715,6 +736,11 @@ BEGIN
     WHERE request_id=retest_request;
    IF reality_internal.read_private_corrective_verdict_demand_v1(retest_request) ? 'private_artifact_evidence'
    THEN RAISE EXCEPTION 'PRIVATE_CORRECTIVE_ARTIFACT_EVIDENCE_ACCEPTED_WRONG_SOURCE';END IF;
+   IF (SELECT exact_test_dispatch#>'{corrective_verdict_return,candidate_publication_request}'
+        FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=retest_request)
+       IS DISTINCT FROM decision->'candidate_publication_request'
+   THEN RAISE EXCEPTION 'CORRECTIVE_PUBLICATION_REQUEST_NOT_DURABLE_OR_ACCEPTED_SOURCE_DRIFT';END IF;
+   RAISE NOTICE 'EXACT_CORRECTIVE_PUBLICATION_REQUEST_RETAINED_WITHOUT_GRANTING_PUBLICATION';
    RAISE NOTICE 'PRIVATE_CORRECTIVE_ARTIFACT_EVIDENCE_RETAINED_WITHOUT_GITHUB_IDS_OR_INSTALL_AUTHORITY';
    RAISE NOTICE 'EXACT_CORRECTIVE_VERDICT_QUEUED_ONCE_AND_RETURNED_THROUGH_SIGNED_SUCCESSOR';
    DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=retest_request;

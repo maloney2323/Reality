@@ -1351,6 +1351,7 @@ CREATE OR REPLACE FUNCTION reality_internal.read_private_corrective_verdict_dema
  RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $verdict_demand$
 DECLARE a record; proof jsonb; verdict jsonb; obs jsonb; identity text; action text; result jsonb;
 artifact_input jsonb; source_head text; source_path text; source_blob text; corrected_bytes text; artifact_sha text;
+
 BEGIN
  IF current_user NOT IN ('postgres','service_role') OR p_request_id IS NULL THEN RETURN NULL; END IF;
  SELECT t.* INTO STRICT a FROM reality_internal.governed_worker_release_approvals_v1 t
@@ -1442,6 +1443,7 @@ BEGIN
     'independent_worker_run_id',obs->'independent_worker_run_id','assertion_receipt_sha256',verdict->'assertion_receipt_sha256',
     'candidate_publication_verified',false,'installation_authorized',false);
    result:=result||pg_catalog.jsonb_build_object('private_artifact_evidence',artifact_input);
+
   END IF;
  END IF;
  RETURN result||pg_catalog.jsonb_build_object('receipt_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(
@@ -1494,6 +1496,7 @@ CREATE OR REPLACE FUNCTION public.reality_record_private_corrective_verdict_retu
  p_request_id uuid,p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_receipt_sha256 text)
  RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $verdict_ack$
 DECLARE a record; d jsonb; returned jsonb;
+ artifact_input jsonb; publication jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'CORRECTIVE_VERDICT_RETURN_SERVICE_ONLY';END IF;
  SELECT * INTO a FROM reality_internal.governed_worker_release_approvals_v1
@@ -1520,8 +1523,35 @@ BEGIN
  returned:=d||pg_catalog.jsonb_build_object('status','EXACT_PRIVATE_CORRECTIVE_VERDICT_RETURNED_TO_CONTINUITY',
   'event_id',p_event_id,'return_worker_run_id',p_worker_run_id,'continuity_return_verified',true);
  IF a.exact_test_dispatch ? 'corrective_verdict_return' THEN
-  IF a.exact_test_dispatch->'corrective_verdict_return'=returned THEN RETURN returned;END IF;RETURN NULL;
+  -- A previously recorded request remains a receipt, never current permission.
+  IF ((a.exact_test_dispatch->'corrective_verdict_return')-'candidate_publication_request')=returned
+   THEN RETURN a.exact_test_dispatch->'corrective_verdict_return';END IF;
+  RETURN NULL;
  END IF;
+   -- Prepare a source-only request under the existing private-stage scope.
+   -- The canonical Git target is public. Neither this request nor the test
+   -- receipt grants authority to create a Git object, ref, or deployment.
+   artifact_input:=d->'private_artifact_evidence';
+   IF artifact_input IS NOT NULL AND reality_internal.read_start_job_internal_action_v1(a.owner_id,a.shift_id,
+      a.runtime_scope->>'plan_fingerprint',(artifact_input->>'maintenance_id')::uuid,
+      artifact_input->>'source_ref','STAGE_PRIVATE_CANDIDATE') IS NOT NULL THEN
+    publication:=pg_catalog.jsonb_build_object(
+     'schema','reality-exact-corrective-publication-request-v1',
+     'state','PUBLICATION_AUTHORITY_REQUIRED','requested_action','PUBLISH_IMMUTABLE_SOURCE_ONLY_CANDIDATE',
+     'owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id',artifact_input->'original_work_id',
+     'maintenance_id',artifact_input->'maintenance_id','source_ref',artifact_input->'source_ref',
+     'source_path',artifact_input->'source_path','base_source_sha',artifact_input->'base_source_sha','base_source_blob_sha',artifact_input->'base_source_blob_sha',
+     'corrected_source_sha256',artifact_input->'corrected_source_sha256','frozen_test_source_sha256',artifact_input->'frozen_test_source_sha256',
+     'retest_attempt_id',a.runtime_scope->'retest_attempt_id','execution_identity_sha256',artifact_input->'execution_identity_sha256',
+     'assertion_receipt_sha256',artifact_input->'assertion_receipt_sha256','plan_fingerprint',a.runtime_scope->'plan_fingerprint',
+     'destination_repository','maloney2323/Reality','destination_visibility','PUBLIC',
+     'destination_ref','refs/heads/reality/corrective-candidates/'||substring(artifact_input->>'execution_identity_sha256' from 8),
+     'merge_permitted',false,'deployment_permitted',false,'publication_authorized',false,
+     'installation_authorized',false,'production_changed',false);
+    publication:=publication||pg_catalog.jsonb_build_object('request_sha256',
+     'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(publication::text,'UTF8')),'hex'));
+    returned:=returned||pg_catalog.jsonb_build_object('candidate_publication_request',publication);
+   END IF;
  UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
  WHERE event_id=p_event_id AND state='SHADOW_PENDING';
  IF NOT FOUND THEN RETURN NULL;END IF;
