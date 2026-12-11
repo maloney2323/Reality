@@ -344,6 +344,9 @@ BEGIN
   UPDATE reality_internal.governed_employee_completion_warrants_v1 SET source_scope=jsonb_set(source_scope,'{0,internal_start_scope_v1}',
     jsonb_build_object('scope_sha256',retest_scope,'actions',jsonb_build_array('REFINE_PRIVATE_CANDIDATE','RETEST_IN_ISOLATION'),
      'private_only',true,'installation_authorized',false,'production_changed',false)) WHERE shift_id=s;
+  IF public.reality_read_exact_same_original_recovery_ci_candidate_v2(want) IS NOT NULL
+  THEN RAISE EXCEPTION 'PRIVATE_RETEST_INPUT_ACCEPTED_WITHOUT_RELEASE_PREDECESSOR'; END IF;
+  UPDATE reality_internal.final_loop_resume_events_v1 SET previous_receipt_sha256=proof WHERE event_id=e;
   got:=public.reality_read_exact_same_original_recovery_ci_candidate_v2(want);
   IF NOT coalesce(got @> jsonb_build_object('status','SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION',
    'attempt_id',signed_claim->'attempt_id','frozen_test_source_sha256',frozen,'retest_scope_sha256',retest_scope,
