@@ -183,8 +183,14 @@ test('existing signed worker and Chat UI contain new exact decision route',()=>{
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  const ui=readFileSync(new URL(
   '../reality-chat-repair-scope-approval-v1.js',import.meta.url),'utf8');
- assert.match(worker,/await advanceSignedRepairScopeOwnerHandoff\(/);
- assert.match(worker,/signed_repair_owner_scope_handoff:/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(worker,/await Universe\.stageClaimedOriginalLineage/);
+ const start=universe.indexOf('async function stageClaimedOriginalLineage');
+ const scope=universe.slice(start,universe.indexOf('\nasync function ',start+1));
+ assert.match(scope,/work_orders\[0\]\.source_ref===gate\.source_ref/);
+ assert.match(scope,/work_orders\[0\]\.inside_existing_original_warrant===false/);
+ assert.match(scope,/await advanceSignedRepairScopeOwnerHandoff\(/);
+ assert.match(scope,/signed_repair_owner_scope_handoff:/);
  assert.match(html,/reality-chat-repair-scope-approval-v1\.js/);
  assert.match(ui,/OWNER_APPROVE_EXACT_REPAIR_INVESTIGATION_AND_INDEPENDENT_TESTING/);
  assert.match(ui,/approve\.addEventListener\('click'/);

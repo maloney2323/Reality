@@ -791,14 +791,17 @@ export default async function handler(req,res){
      evidence.continuity_root_id!==direction.continuity_root_id||evidence.original_job_completed!==false||
      evidence.original_claim_admitted!==false||evidence.installation_authorized!==false)
      throw Error('EXACT_ORIGINAL_LINEAGE_INDEPENDENT_READBACK_UNVERIFIED_NO_REPLAY');
+    const originalWorkBlocker=evidence.missing_evidence==='CANONICAL_CUSTOMER_BUSINESS_ORIGINAL_AND_ACCEPTANCE'?
+     'SIGNED_MAINTENANCE_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_REQUIRED':null;
     const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
-     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:evidence.status});
+     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:originalWorkBlocker??evidence.status});
     if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
      throw Error('EXACT_ORIGINAL_LINEAGE_PULSE_UNVERIFIED');
     durableWorkerCompletion=pulse;
     workerStage='WORKER_RESPONSE_PUBLICATION';
     if(!await attestCompletion(db)||!await releaseCompletedWake(db))throw Error('EXACT_ORIGINAL_LINEAGE_CLOSEOUT_UNVERIFIED');
     return res.status(200).json({status:evidence.status,signed_original_lineage_evidence:evidence,
+     original_work_blocker:originalWorkBlocker,
      original_job_completed:false,execution_authorized:false,installation_authorized:false,production_changed:false});
    }
    if(!claimedParentStage&&ingressTrigger.status==='FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY'){

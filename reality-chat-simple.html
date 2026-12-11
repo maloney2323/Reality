@@ -2263,7 +2263,11 @@ async function refreshShiftStatus(){
        'SAME_ORIGINAL_RECOVERY_PATCH_RECORDED',
        'EXACT_SIGNED_MAINTENANCE_CANDIDATE_RETURN_VERIFIED'
       ].includes(currentBlocker);
-      if(currentBlocker==='EXACT_PRIVATE_CORRECTIVE_TEST_FAILED_VERIFIED'){
+      if(currentBlocker==='SIGNED_MAINTENANCE_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_REQUIRED'){
+       showRileyNextAction('OWNER WORK NOT VERIFIED · Keep the existing shift',
+        'Reality verified the source handoff, but has not verified the exact owner business job and what counts as completion. '+
+        'A maintenance repair does not settle that job. Do not start a duplicate shift.');
+      }else if(currentBlocker==='EXACT_PRIVATE_CORRECTIVE_TEST_FAILED_VERIFIED'){
        showRileyNextAction('REPAIR REJECTED · Independent frozen test failed',
         'The independent test reproduced the failure on the exact correction. This receipt does not approve installation. '+
         'Any next correction must use the existing shift and its authorization; you do not need to authorize another batch.');

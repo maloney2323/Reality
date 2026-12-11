@@ -1752,7 +1752,22 @@ async function stageClaimedOriginalLineage({
    const {qualifyExactSignedRepairOpportunity}=await import('./reality-governed-automatic-repair-qualification-v1.js');
    const qualified=await qualifyExactSignedRepairOpportunity({db,env,graph,originalGate:gate,wakeReceipt,
     expectedSourceRef:gate.source_ref,shiftId:direction.shift_id,workerRunId:runId,call,fetchImpl});
-   qualifiedLineage=freeze({...lineage,automatic_repair_work_order_qualification:qualified});
+   let ownerScopeHandoff=null;
+   // Do not ask for scope already included in the existing warrant. If this
+   // exact independently qualified repair lacks one, use the existing Chat card.
+   if(qualified?.status==='AUTOMATIC_VERIFIED_REPAIR_OPPORTUNITIES_QUALIFIED'&&
+    qualified.owner_id===gate.owner_id&&qualified.shift_id===gate.shift_id&&
+    qualified.work_orders?.length===1&&qualified.work_orders[0].source_ref===gate.source_ref&&
+    qualified.work_orders[0].owner_scope_decision_ready===true&&
+    qualified.work_orders[0].inside_existing_original_warrant===false&&responseDeadline-Date.now()>=16000){
+    try{
+     const {advanceSignedRepairScopeOwnerHandoff}=await import('./reality-signed-repair-scope-handoff-v1.js');
+     ownerScopeHandoff=await advanceSignedRepairScopeOwnerHandoff({db,env,graph,qualification:qualified,
+      shiftId:gate.shift_id,workerRunId:runId,call,fetchImpl});
+    }catch{/* Never promote an uncertain preparation into an approval. */}
+   }
+   qualifiedLineage=freeze({...lineage,automatic_repair_work_order_qualification:qualified,
+    ...(ownerScopeHandoff?{signed_repair_owner_scope_handoff:ownerScopeHandoff}:{})});
   }catch{/* The verified lineage receipt survives an unavailable optional reader. */}
  }
  // An independent provider observation may enrich this same source's inbox
