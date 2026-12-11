@@ -140,7 +140,10 @@ BEGIN
  UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=cfg WHERE claim_id=c;
  claim:=public.reality_claim_exact_same_original_recovery_v2(e,r,l);
  IF NOT coalesce(claim @> jsonb_build_object('status','SAME_ORIGINAL_RECOVERY_MODEL_LEASED',
-  'canonical_recovery_event_id',e,'original_work_id',work,'failed_run_id',80001,'model_invocation_authorized',true),false)
+  'canonical_recovery_event_id',e,'original_work_id',work,'failed_run_id',80001,'model_invocation_authorized',true,
+  'failure_evidence',jsonb_build_object('schema','reality-verified-recovery-failure-v1','provider','GITHUB_ACTIONS',
+   'evidence_sha256',launch,'tested_commit_sha',failed_sha,'tested_subject_sha256',failed,
+   'execution_authorized',false,'provider_receipt',jsonb_build_object('run_id',80001))),false)
  THEN RAISE EXCEPTION 'EXACT_RECOVERY_NOT_LEASED: %',claim;END IF;
  IF public.reality_claim_exact_same_original_recovery_v2(e,r,l)->>'status' IS DISTINCT FROM 'EXACT_SAME_ORIGINAL_RECOVERY_EVENT_ALREADY_USED'
   OR (SELECT count(*) FROM reality_internal.riley_same_original_recovery_attempts_v2)<>1

@@ -69,7 +69,7 @@ GRANT EXECUTE ON FUNCTION reality_internal.read_exact_same_original_recovery_wak
 
 CREATE OR REPLACE FUNCTION public.reality_claim_exact_same_original_recovery_v2(p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
-DECLARE g jsonb; signed record; prior record; r record; prev record; active_count integer; evidence_hash text; denied jsonb:='{"status":"EXACT_SAME_ORIGINAL_RECOVERY_SCOPE_UNVERIFIED","model_invocation_authorized":false,"installation_authorized":false,"original_job_completed":false,"production_changed":false}'::jsonb; 
+DECLARE g jsonb; signed record; prior record; r record; prev record; active_count integer; evidence_hash text; failure_evidence jsonb; denied jsonb:='{"status":"EXACT_SAME_ORIGINAL_RECOVERY_SCOPE_UNVERIFIED","model_invocation_authorized":false,"installation_authorized":false,"original_job_completed":false,"production_changed":false}'::jsonb; 
  v_next integer; v_previous uuid; v_failed_run bigint; v_failed_commit text;
  v_failed_hash text;
 BEGIN
@@ -160,18 +160,25 @@ BEGIN
   v_failed_run:=prior.independent_run_id;v_failed_commit:=prior.tested_commit_sha;
   v_failed_hash:=prior.proposed_sha256;
  END IF;
- evidence_hash:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
-  pg_catalog.jsonb_build_object('schema','exact-same-original-ci-failure-v2','original_work_id',signed.original_work_id,
-   'owner_id',signed.owner_id,'shift_id',signed.shift_id,'source_ref',signed.source_ref,
-   'source_proof_sha256',prior.shift_source_proof_sha256,'failed_run_id',v_failed_run,
-   'failed_commit_sha',v_failed_commit,'failed_candidate_sha256',v_failed_hash)::text,'UTF8')),'hex');
- IF evidence_hash IS DISTINCT FROM signed.source_receipt_sha256 THEN RETURN denied;END IF;
  IF v_next>8 THEN
   RETURN jsonb_build_object('status','RECOVERY_ATTEMPT_BUDGET_REQUIRES_OWNER_REVIEW',
    'original_work_id',prior.original_work_id,'attempts_already_recorded',v_next-1,
    'model_invocation_authorized',false,'installation_authorized',false,
    'original_job_completed',false,'production_changed',false);
  END IF;
+ -- Re-read the adapter's exact verified receipt under the existing wake
+ -- and attempt locks. The provider proof is shared with release selection;
+ -- this claim still owns authority and preserves the same attempt limits.
+ failure_evidence:=reality_internal.read_exact_github_recovery_failure_evidence_v2(
+  signed.owner_id,signed.shift_id,signed.original_work_id,signed.source_ref,prior.shift_source_proof_sha256);
+ evidence_hash:=failure_evidence->>'evidence_sha256';
+ IF evidence_hash IS DISTINCT FROM signed.source_receipt_sha256
+   OR NOT coalesce(failure_evidence @> pg_catalog.jsonb_build_object(
+    'schema','reality-verified-recovery-failure-v1','provider','GITHUB_ACTIONS',
+    'tested_commit_sha',v_failed_commit,'tested_subject_sha256',v_failed_hash,
+    'tested_subject_kind','PROPOSED_SOURCE_BYTES','result','FAILED','read_only',true,'execution_authorized',false,
+    'provider_receipt',pg_catalog.jsonb_build_object('run_id',v_failed_run)),false)
+ THEN RETURN denied;END IF;
  INSERT INTO reality_internal.riley_same_original_recovery_attempts_v2(
   original_work_id,owner_id,shift_id,attempt_number,source_ref,source_proof_sha256,
   source_path,prior_attempt_id,failed_run_id,failed_commit_sha,failed_candidate_sha256,canonical_recovery_event_id)
@@ -186,6 +193,7 @@ BEGIN
   'running_release_sha',signed.running_release_sha,
   'continuity_root_id',signed.continuity_root_id,'continuity_head_sha256',signed.continuity_head_sha256,
   'continuity_revision',signed.continuity_revision,'failed_recovery_evidence_sha256',evidence_hash,
+  'failure_evidence',failure_evidence,
   'original_work_id',r.original_work_id,'owner_id',r.owner_id,'shift_id',r.shift_id,
   'source_ref',r.source_ref,'source_proof_sha256',r.source_proof_sha256,
   'source_path',r.source_path,'failed_run_id',r.failed_run_id,
