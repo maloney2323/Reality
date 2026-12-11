@@ -856,3 +856,17 @@ test('ordinary and consequential requests retain distinct materiality without mo
   assert.equal(input.authority.execution_authorized,false);
  }
 });
+
+test('an operational self-report with no owner context does not infer an empty queue or missing approval',async()=>{
+ const context={source_status:'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE',unavailable_sources:['owner_context']};
+ for(const input of [{message:'What is the exact next operational action?',comprehensiveRead:true},
+  {message:'Show me the current shift status.'}]){
+  const result=await generateProportionalReadOnlyReply({...args,...input,ownerContext:context,
+   runtime:async()=>{assert.fail('the model must not improvise a status without the owner records');}});
+  assert.match(result.answer,/could not read the verified operational records/);
+  assert.match(result.answer,/does not mean the queue is empty or that new approval is needed/);
+  assert.equal(result.execution_authorized,false);
+  assert.equal(result.installation_authorized,false);
+  assert.equal(result.model,null);
+ }
+});
