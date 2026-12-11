@@ -262,6 +262,15 @@ jobs:
           node-version: '22'
       - name: Verify existing broker release CI handler with synthetic provider and ledger evidence
         run: node --experimental-strip-types --test test/reality-existing-broker-release-ci-v1.test.js
+      # Release regression only. Do not give an integration PR the reserved
+      # candidate job identity used for independent artifact qualification.
+      - name: Run frozen original continuity assertions on the integration revision
+        run: |
+          node --check src/reality-riley-service-original-runtime-v1.js
+          node --test \
+            test/reality-riley-service-original-runtime-v1.test.js \
+            test/reality-riley-trusted-original-driver-bridge-v1.test.js \
+            test/reality-riley-governed-original-job-v1.test.js
       - name: Verify Reality model boundary and original tool-continuation regressions
         run: |
           checked=0
