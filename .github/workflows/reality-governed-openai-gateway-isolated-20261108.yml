@@ -330,6 +330,17 @@ jobs:
           createdb reality_isolated_preview_deploy_receipt
           PGDATABASE=reality_isolated_preview_deploy_receipt psql -X -v ON_ERROR_STOP=1 \
             -f test/reality-isolated-preview-deploy-original-boundary-v1.sql
+      - name: Verify exact current warrant for commit-triage admission
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: isolated-postgres
+        run: |
+          set -euo pipefail
+          createdb reality_isolated_commit_triage
+          PGDATABASE=reality_isolated_commit_triage psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-isolated-commit-triage-authority-v1.sql
       - name: Verify Reality model boundary and original tool-continuation regressions
         run: |
           checked=0
