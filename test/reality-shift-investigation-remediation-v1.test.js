@@ -162,7 +162,25 @@ test('a distinct off-target revision restricts actual candidate choices to a fre
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  for(const v of ["SIGNED_CHAT_RECOVERY_RELEVANCE_REJECTED","prior_review_epoch","prior_qualification_receipt","relevance_revision_count","CURRENT_PINNED_ENTRYPOINT_GRAPH_ONLY","prior.finished_at<sh.started_at","for update of g skip locked","SIGNED_CHAT_RECOVERY_SPEC_FROZEN"])assert.ok(sql.includes(v),v);
  assert.doesNotMatch(sql,/security definer|installation_authorized',true|original_job_completed',true/);
- assert.ok(worker.includes('reality_recompile_signed_rejected_chat_target_v1'));
+ // The signed lease callback, not the retired owner-wide worker lookup,
+ // now selects the exact verified rejection. The release workflow exercises
+ // that same callback in PostgreSQL with another rejected job for this owner.
+ const governed=readFileSync(new URL('../sql/reality-final-loop-verified-successor-authority-v1.sql',import.meta.url),'utf8');
+ const exact=readFileSync(new URL('../sql/reality-exact-signed-chat-goal-acceptance-v1.sql',import.meta.url),'utf8');
+ const qualification=readFileSync(new URL('../.github/workflows/reality-continuity-format-remediation.yml',import.meta.url),'utf8');
+ assert.doesNotMatch(worker,/reality_recompile_signed_rejected_chat_target_v1/);
+ assert.match(governed,/recompile_exact_returned_chat_rejection_v1\(NEW\.claim_id\)/);
+ for(const guard of [
+  "v.trigger_id::text=e.runtime_scope->>'attempt_id'",
+  "v.original_work_id=e.original_work_id AND v.source_ref=e.source_ref",
+  "v.observed_at BETWEEN r.started_at AND r.finished_at",
+  "review_worker_run_id',e.worker_run_id,'target_in_graph',false",
+  "v.qualification_receipt->>'target_review_receipt_sha256'",
+  "coalesce(v.qualification_receipt->>'relevance_revision_count','0')='0'",
+  "ONE_GRAPH_CONSTRAINED_CANDIDATE_DISTINCT_EPOCH"
+ ]) assert.ok(exact.includes(guard),guard);
+ assert.match(qualification,/Verify exact rejection recovery without authority changes/);
+ assert.match(qualification,/-f test\/reality-exact-signed-chat-goal-v1\.sql/);
 });
 
 test('public exact-CI readback is credential-free and never falls back to production authority',async()=>{
