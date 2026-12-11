@@ -399,6 +399,15 @@ BEGIN
   THEN RAISE EXCEPTION 'CORRECTIVE_DIRECTION_FAILED_EXACT_EVIDENCE_OR_PRIVACY_FENCE';END IF;
   IF pg_catalog.to_regprocedure('reality_internal.notify_benchmark_corrective_retest_preparation_v1(uuid)') IS NOT NULL THEN
    RESET ROLE;
+   -- The earlier public-recovery fixture leaves its own lease open. It
+   -- must fence this provider handoff until it too is released.
+   IF reality_internal.notify_benchmark_corrective_retest_preparation_v1(c) IS NOT NULL
+    OR EXISTS(SELECT 1 FROM net.corrective_fixture_outbox)
+   THEN RAISE EXCEPTION 'AUTOMATIC_STAGING_BYPASSED_ANOTHER_ACTIVE_LEASE'; END IF;
+   UPDATE reality_internal.governed_preview_shift_worker_leases_v1
+    SET released_at=clock_timestamp() WHERE claim_id<>l AND released_at IS NULL;
+   IF reality_internal.read_benchmark_corrective_retest_preparation_v1(c) IS NULL
+   THEN RAISE EXCEPTION 'CLOSED_EXACT_BUILDER_SCOPE_NOT_READABLE';END IF;
    net_id:=reality_internal.notify_benchmark_corrective_retest_preparation_v1(c);
    IF net_id IS NULL OR reality_internal.notify_benchmark_corrective_retest_preparation_v1(c) IS NOT NULL
     OR (SELECT count(*) FROM net.corrective_fixture_outbox)<>1

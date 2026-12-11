@@ -21,6 +21,13 @@ function fixture(stage){
  return {scope,claim,delivery,release,guard,env,stage,db};
 }
 const exactArgs={p_event_id:id(1),p_worker_run_id:id(2),p_lease_id:id(3)};
+const approvalScope=async(_db,name,args)=>{
+ assert.equal(name,'reality_read_general_original_install_scope_v1');
+ assert.deepEqual(args,exactArgs);
+ return {status:'GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE',phase:'OWNER_APPROVED',
+  owner_id:id(4),shift_id:id(5),original_work_id:work,approval_receipt_id:id(31),attempt_id:id(32),
+  installation_authorized:true,source_installed:false,original_job_completed:false,production_changed:false};
+};
 test('exact installer reuses the native bridge and refuses unsigned or stale delivery before reaching it',async()=>{
  const f=fixture('INSTALL');let calls=0;
  const fetchImpl=async (url,opts)=>{
@@ -136,7 +143,7 @@ test('the signed worker original route does not accept model-selected, foreign, 
   return {ok:true,json:async()=>({status:'GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT',
    original_work_id:work,shift_id:id(5),installed_commit_sha:commit,source_installed:true,original_job_completed:false,production_changed:false})};
  };
- const run=(delta={})=>Universe.runClaimedOriginalDeliveryWake({...f,runId,leaseId,fetchImpl,...delta});
+ const run=(delta={})=>Universe.runClaimedOriginalDeliveryWake({...f,runId,leaseId,fetchImpl,call:approvalScope,...delta});
  for(const delta of [
   {claim:{...f.claim,exact_original_delivery_scope:undefined,model_selected_work_id:work}},
   {claim:{...f.claim,exact_original_delivery_scope:{...f.scope,source_ref:'https://github.com/maloney2323/Reality/issues/2002',event_id:id(8)}}},
@@ -161,7 +168,7 @@ test('the same signed installation wake may observe a durable install without tr
   original_work_id:work,shift_id:id(5),installed_commit_sha:commit,source_installed:true,
   original_job_completed:false,production_changed:false,installation_authorized:false,
   durable_installation_reobserved:true,provider_write_attempted:false,replay_authorized:false};
- const route=async reply=>Universe.runClaimedOriginalDeliveryWake({...f,runId:id(2),leaseId:id(3),fetchImpl:async(url,opts)=>{
+ const route=async reply=>Universe.runClaimedOriginalDeliveryWake({...f,runId:id(2),leaseId:id(3),call:approvalScope,fetchImpl:async(url,opts)=>{
   assert.match(url,/general-original-installer-v1$/);
   assert.deepEqual(parseExactGeneralOriginalDeliveryBody(opts.body,'execute_exact_signed_owner_approved_original_install'),exactArgs);
   return {ok:true,json:async()=>reply};
@@ -181,7 +188,7 @@ test('the same signed installation wake may observe a durable install without tr
 
 test('the exact install-to-settle lane rejects cross-shift installs and incomplete fresh settlement',async()=>{
  const install=fixture('INSTALL'), settle=fixture('SETTLE');
- const invoke=(f,more)=>Universe.runClaimedOriginalDeliveryWake({...f,runId:id(2),leaseId:id(3),...more});
+ const invoke=(f,more)=>Universe.runClaimedOriginalDeliveryWake({...f,runId:id(2),leaseId:id(3),call:approvalScope,...more});
  const installed={status:'GENERAL_ORIGINAL_EXACT_SOURCE_INSTALLED_AWAITING_INDEPENDENT_SETTLEMENT',
   original_work_id:work,shift_id:id(5),installed_commit_sha:commit,source_installed:true,
   original_job_completed:false,production_changed:false};
