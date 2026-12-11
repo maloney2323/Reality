@@ -591,6 +591,14 @@ BEGIN
  PERFORM public.reality_record_general_original_installed_source_v1(attempt,installed_commit,installed_commit,e,run_id,l);
  IF (SELECT exact_original_effect_observation_v1 FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=e)
   IS DISTINCT FROM install_observation THEN RAISE EXCEPTION 'SIGNED_INSTALL_OBSERVATION_REWRITTEN';END IF;
+ -- Model a lost installer response: independently read the native durable
+ -- installed state before releasing this worker, without claiming it again.
+ answer:=public.reality_read_general_original_install_scope_v1(install_event,install_run,l);
+ IF NOT coalesce(answer @> jsonb_build_object('status','GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE',
+  'phase','SOURCE_INSTALLED','original_work_id',work,'owner_id',o,'shift_id',s,
+  'approval_receipt_id',ar,'attempt_id',attempt,'installed_commit_sha',installed_commit,
+  'source_installed',true,'original_job_completed',false,'production_changed',false),false)
+ THEN RAISE EXCEPTION 'LOST_INSTALL_REPLY_EXACT_NATIVE_READBACK_MISSING: %',answer;END IF;
  UPDATE reality_internal.signed_worker_actual_runs_v1 a SET status='COMPLETED',finished_at=clock_timestamp() WHERE a.run_id=install_run;
  UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=l;
  e:=gen_random_uuid();run_id:=gen_random_uuid();l:=gen_random_uuid();c:=gen_random_uuid();
