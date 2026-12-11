@@ -146,7 +146,9 @@ GRANT EXECUTE ON FUNCTION public.reality_read_exact_prepared_maintenance_ci_evid
 CREATE OR REPLACE FUNCTION reality_internal.read_closed_prepared_ci_assertion_return_v1(p_proof jsonb)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $assertion_return$
  WITH matches AS (
-  SELECT a.request_id, a.owner_id, a.shift_id, v.evidence
+  SELECT a.request_id, a.owner_id, a.shift_id, v.evidence,
+   reality_internal.prepared_ci_execution_identity_v1(a.runtime_scope) AS execution_identity,
+   a.runtime_scope ? 'retest_identity_sha256' AS corrective
   FROM reality_internal.governed_worker_release_approvals_v1 a
   CROSS JOIN LATERAL (SELECT a.exact_test_dispatch->'independent_assertion_evidence' AS evidence,
    a.exact_test_dispatch->'independent_process_observation' AS process,
@@ -179,6 +181,9 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $assert
     'exit_receipt_sha256',v.process->'receipt_sha256','reviewed_assertion_sha256',v.review->'reviewed_assertion_sha256',
     'independent_review_receipt_sha256',v.review->'independent_review_receipt_sha256',
     'next_action_authorized',false,'execution_authorized',false,'replay_authorized',false,'production_changed',false)
+   AND (NOT (a.runtime_scope ? 'retest_identity_sha256') OR (
+    reality_internal.prepared_ci_execution_identity_v1(a.runtime_scope)=a.exact_test_dispatch->>'execution_identity_sha256'
+    AND v.evidence->>'execution_identity_sha256'=a.exact_test_dispatch->>'execution_identity_sha256'))
    AND v.process->>'status'='EXACT_PRIVATE_CI_EXIT_OBSERVATION_RECORDED'
    AND v.process->>'independent_worker_run_id'=w.worker_run_id::text
    AND v.review->>'status'='EXACT_PREPARED_CI_REVIEWED_ASSERTION_VERIFIED_READ_ONLY'
@@ -187,9 +192,16 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $assert
     (v.evidence-'status'-'receipt_sha256')::text,'UTF8')),'hex')
    AND ((v.evidence->>'asserted_outcome'='REVIEWED_ASSERTION_REPRODUCED' AND v.process->>'provider_exit_code'='1') OR
         (v.evidence->>'asserted_outcome'='REVIEWED_ASSERTION_PASSED' AND v.process->>'provider_exit_code'='0'))
+ ), selected AS (
+  -- Keep the original observation immutable. A closed correction belongs to
+  -- a different execution and is the relevant result, not an ambiguity
+  -- with its predecessor. Multiple corrections remain an explicit hold.
+  SELECT * FROM matches
+  WHERE corrective OR NOT EXISTS(SELECT 1 FROM matches WHERE corrective)
  )
  SELECT CASE WHEN count(*)=1 THEN pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
   'status','EXACT_PRIVATE_CI_ASSERTION_RETURN_VERIFIED_FOR_QUALIFICATION',
+  'execution_identity_sha256',execution_identity,'corrective_retest',corrective,
   'approval_request_id',request_id,'owner_id',owner_id,'shift_id',shift_id,
   'original_work_id',evidence->'original_work_id','source_ref',p_proof->'source_ref',
   'continuity_head_sha256',evidence->'continuity_head_sha256','continuity_revision',p_proof->'continuity_revision',
@@ -198,7 +210,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $assert
   'next_qualified_action',CASE WHEN evidence->>'asserted_outcome'='REVIEWED_ASSERTION_REPRODUCED'
     THEN 'QUALIFY_EXACT_PRIVATE_CI_REFINEMENT_NO_REPLAY' ELSE 'VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW' END,
   'read_only',true,'execution_authorized',false,'installation_authorized',false,'replay_authorized',false,
-  'original_job_completed',false,'production_changed',false))->0 END FROM matches
+  'original_job_completed',false,'production_changed',false))->0 END FROM selected
 $assertion_return$;
 REVOKE ALL ON FUNCTION reality_internal.read_closed_prepared_ci_assertion_return_v1(jsonb)
  FROM PUBLIC,anon,authenticated;
@@ -1285,7 +1297,10 @@ BEGIN
   'reviewed_assertion_sha256',p_reviewed_assertion_sha256,'transcript_sha256',p_transcript_sha256,
   'asserted_outcome',p_asserted_outcome,'test_verdict_verified',false,'continuity_return_verified',false,
   'next_action_authorized',false,'execution_authorized',false,'installation_authorized',false,
-  'replay_authorized',false,'original_job_completed',false,'production_changed',false);
+  'replay_authorized',false,'original_job_completed',false,'production_changed',false)
+  || CASE WHEN a.runtime_scope ? 'retest_identity_sha256' THEN pg_catalog.jsonb_build_object(
+   'execution_identity_sha256',reality_internal.prepared_ci_execution_identity_v1(a.runtime_scope))
+   ELSE '{}'::jsonb END;
  receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(evidence::text,'UTF8')),'hex');
  stored:=d->'independent_assertion_evidence';
  IF stored IS NOT NULL THEN RETURN CASE WHEN stored->>'receipt_sha256'=receipt THEN stored ELSE NULL END;END IF;

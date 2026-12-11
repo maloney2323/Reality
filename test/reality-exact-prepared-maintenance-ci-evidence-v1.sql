@@ -608,6 +608,37 @@ BEGIN
   UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=saved_approval_scope
   WHERE request_id=approval_request;
   RAISE NOTICE 'PRIVATE_FAILURE_ACCEPTED_WITHOUT_GITHUB_IDENTITY_OR_EXECUTION_AUTHORITY';
+  <<exact_corrective_return>>
+  DECLARE
+   retest_request uuid:=gen_random_uuid(); retest_claim uuid:=gen_random_uuid();
+   original_dispatch jsonb; corrected_evidence jsonb; actual jsonb; exact_preparation jsonb;
+  BEGIN
+   SELECT exact_test_dispatch INTO STRICT original_dispatch
+    FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=approval_request;
+   corrected_evidence:=(original_dispatch->'independent_assertion_evidence'-'status'-'receipt_sha256')||
+    jsonb_build_object('approval_request_id',retest_request,'dispatch_claim_id',retest_claim,
+     'execution_identity_sha256',retest_key,'asserted_outcome','REVIEWED_ASSERTION_PASSED');
+   corrected_evidence:=corrected_evidence||jsonb_build_object(
+    'status','EXACT_PRIVATE_CI_ASSERTION_EVIDENCE_RECORDED',
+    'receipt_sha256','sha256:'||encode(sha256(convert_to(corrected_evidence::text,'UTF8')),'hex'));
+   -- Direct fixture rows exercise return selection only, not a provider run.
+   INSERT INTO reality_internal.governed_worker_release_approvals_v1
+    (request_id,owner_id,shift_id,scheduled_alias,release_sha,capability_key,runtime_scope,
+     proposal_fingerprint,state,claim_id,exact_test_dispatch)
+   VALUES(retest_request,o,s,'fixture-retest.vercel.app',release,admit_action,retest,'sha256:'||repeat('5',64),'CLAIMED_ONCE',retest_claim,
+    original_dispatch||jsonb_build_object('execution_identity_sha256',retest_key,'independent_assertion_evidence',corrected_evidence,
+     'independent_process_observation',original_dispatch->'independent_process_observation'||'{"provider_exit_code":0}'));
+   exact_preparation:=reality_internal.read_exact_prepared_maintenance_ci_evidence_v1(s,m,work,receipt);
+   actual:=reality_internal.read_closed_prepared_ci_assertion_return_v1(exact_preparation);
+   IF NOT coalesce(actual @> jsonb_build_object('approval_request_id',retest_request,'execution_identity_sha256',retest_key,
+     'corrective_retest',true,'next_qualified_action','VERIFY_EXACT_PRIVATE_CI_CORRECTION_FOR_INSTALL_REVIEW',
+     'installation_authorized',false,'execution_authorized',false,'replay_authorized',false),false)
+   THEN RAISE EXCEPTION 'CORRECTIVE_RESULT_LOST_BEHIND_ORIGINAL_ASSERTION %',actual;END IF;
+   DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=retest_request;
+   IF (SELECT exact_test_dispatch FROM reality_internal.governed_worker_release_approvals_v1
+    WHERE request_id=approval_request) IS DISTINCT FROM original_dispatch
+   THEN RAISE EXCEPTION 'CORRECTIVE_RETURN_OVERWROTE_ORIGINAL_ASSERTION';END IF;
+  END exact_corrective_return;
   SET LOCAL ROLE service_role;
  END assertion_receipt_case;
  IF nullif(current_setting('reality.prepared_fixture_commit',true),'') IS NOT NULL THEN
