@@ -110,7 +110,8 @@ DECLARE own uuid:='11111111-1111-4111-8111-111111111111'; sh uuid:='22222222-222
  m uuid:='33333333-3333-4333-8333-333333333333'; src text:='https://github.com/maloney2323/Reality/issues/102';
  original_shift uuid:='44444444-4444-4444-8444-444444444444'; fp text:='sha256:'||repeat('a',64);
  review text:='sha256:'||repeat('b',64); proposal text:='sha256:'||repeat('c',64);
- request uuid:=gen_random_uuid(); invalid uuid:=gen_random_uuid(); digest text; scope jsonb; result jsonb;
+ request uuid:=gen_random_uuid(); invalid uuid:=gen_random_uuid(); retest_request uuid:=gen_random_uuid();
+ digest text; scope jsonb; retest_scope jsonb; result jsonb;
  actions constant text[]:=ARRAY['INVESTIGATE','BUILD_PRIVATE_CANDIDATE','STAGE_PRIVATE_CANDIDATE','VERIFY_INDEPENDENTLY',
   'REFINE_PRIVATE_CANDIDATE','RUN_FROZEN_TEST_IN_ISOLATION','RETEST_IN_ISOLATION'];
 BEGIN
@@ -140,6 +141,36 @@ BEGIN
   OR (SELECT activation_authority->>'origin' FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=request) IS DISTINCT FROM 'OWNER_EXACT_START_JOB_SCOPE'
   OR (public.reality_derive_exact_isolated_maintenance_test_approval_v1(request,proposal))->>'status' IS DISTINCT FROM 'ISOLATED_TEST_PACKET_NOT_CURRENT_NO_REPLAY'
  THEN RAISE EXCEPTION 'START_JOB_APPROVAL_NOT_DERIVED_ONCE %',result;END IF;
+ retest_scope:=scope||jsonb_build_object('retest_attempt_id',gen_random_uuid(),
+  'retest_identity_sha256','sha256:'||repeat('d',64),'retest_proposed_sha256','sha256:'||repeat('e',64),
+  'retest_scope_sha256','sha256:'||repeat('f',64));
+ -- A valid but narrower owner grant can authorize the first test, not the retest.
+ digest:='sha256:'||encode(sha256(convert_to(concat_ws('|','EXACT_INTERNAL_MAINTENANCE_START_V1',own,fp,
+  'RUN_FROZEN_TEST_IN_ISOLATION',m,original_shift,src,review),'UTF8')),'hex');
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 w SET source_scope=jsonb_set(w.source_scope,
+  '{0,internal_start_scope_v1}',w.source_scope->0->'internal_start_scope_v1'||jsonb_build_object(
+   'scope_sha256',digest,'actions',jsonb_build_array('RUN_FROZEN_TEST_IN_ISOLATION'))) WHERE w.shift_id=sh;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ (request_id,owner_id,shift_id,proposal_fingerprint,state,expires_at,capability_key,runtime_scope,scheduled_alias)
+ VALUES(retest_request,own,sh,proposal,'PREPARED',now()+interval '10 minutes',
+  scope->>'capability_key',retest_scope,'fixture.vercel.app');
+ IF reality_internal.current_start_job_isolated_test_grant_v1(own,sh,scope) IS NULL
+  OR reality_internal.current_start_job_isolated_test_grant_v1(own,sh,retest_scope) IS NOT NULL
+  OR (public.reality_derive_exact_isolated_maintenance_test_approval_v1(retest_request,proposal))->>'status'
+   IS DISTINCT FROM 'ISOLATED_TEST_DELEGATION_OR_SCOPE_NOT_CURRENT'
+ THEN RAISE EXCEPTION 'ORIGINAL_TEST_GRANT_INHERITED_BY_CORRECTIVE_RETEST';END IF;
+ digest:='sha256:'||encode(sha256(convert_to(concat_ws('|','EXACT_INTERNAL_MAINTENANCE_START_V1',own,fp,
+  array_to_string(actions,','),m,original_shift,src,review),'UTF8')),'hex');
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 w SET source_scope=jsonb_set(w.source_scope,
+  '{0,internal_start_scope_v1}',w.source_scope->0->'internal_start_scope_v1'||jsonb_build_object(
+   'scope_sha256',digest,'actions',to_jsonb(actions))) WHERE w.shift_id=sh;
+ result:=public.reality_derive_exact_isolated_maintenance_test_approval_v1(retest_request,proposal);
+ IF result->>'status' IS DISTINCT FROM 'EXACT_ISOLATED_TEST_DELEGATED_APPROVAL_RECORDED'
+  OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1
+   WHERE request_id=retest_request AND activation_authority @> jsonb_build_object('action','RETEST_IN_ISOLATION',
+    'retest_identity_sha256',retest_scope->>'retest_identity_sha256'))
+  OR reality_internal.current_start_job_isolated_test_grant_v1(own,sh,retest_scope-'retest_attempt_id') IS NOT NULL
+ THEN RAISE EXCEPTION 'EXACT_CORRECTIVE_RETEST_GRANT_NOT_BOUND %',result;END IF;
  -- An already recorded v1 warrant must not get an extra four hours.
  UPDATE reality_internal.governed_employee_shifts_v1 SET authorized_at=now()-interval '5 hours' WHERE shift_id=sh;
  IF reality_internal.current_start_job_isolated_test_grant_v1(own,sh,scope) IS NOT NULL

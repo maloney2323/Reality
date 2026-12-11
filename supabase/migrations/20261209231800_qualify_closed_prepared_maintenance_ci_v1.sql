@@ -393,6 +393,13 @@ BEGIN
    a.provider_release_proof_sha256,a.independent_isolation_proof_sha256,a.runtime_scope::text),'UTF8')),'hex');
  IF fp IS DISTINCT FROM a.proposal_fingerprint THEN RETURN NULL; END IF;
  authority:=pg_catalog.to_jsonb(a)->'activation_authority';
+ -- A corrective scope cannot inherit a manual or standing original test
+ -- approval. Its derived receipt must commit to the distinct action/key.
+ IF a.runtime_scope ? 'retest_identity_sha256' AND (
+  authority->>'origin' IS DISTINCT FROM 'OWNER_EXACT_START_JOB_SCOPE'
+  OR authority->>'action' IS DISTINCT FROM 'RETEST_IN_ISOLATION'
+  OR authority->>'retest_identity_sha256' IS DISTINCT FROM a.runtime_scope->>'retest_identity_sha256')
+ THEN RETURN NULL; END IF;
  IF authority IS NULL OR authority='null'::jsonb THEN
   expected_receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
    pg_catalog.concat_ws('|','APPROVED',a.request_id::text,fp,a.owner_id::text,a.approved_at::text),'UTF8')),'hex');
@@ -408,6 +415,8 @@ BEGIN
   ELSE RETURN NULL;END IF;
   IF current_grant IS NULL OR authority->>'grant_id' IS DISTINCT FROM current_grant->>'grant_id'
    OR authority->>'grant_receipt_sha256' IS DISTINCT FROM current_grant->>'grant_receipt_sha256'
+   OR authority->>'action' IS DISTINCT FROM current_grant->>'action'
+   OR authority->>'retest_identity_sha256' IS DISTINCT FROM current_grant->>'retest_identity_sha256'
   THEN RETURN NULL;END IF;
   expected_receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws('|',
    'APPROVED_ISOLATED_TEST',a.request_id::text,fp,a.owner_id::text,a.approved_at::text,authority::text),'UTF8')),'hex');

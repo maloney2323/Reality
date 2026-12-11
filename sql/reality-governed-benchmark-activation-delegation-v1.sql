@@ -354,7 +354,8 @@ CREATE OR REPLACE FUNCTION reality_internal.current_isolated_maintenance_test_de
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $isolated_grant$
 DECLARE w record; g jsonb;
 BEGIN
- IF current_user<>'service_role' OR p_scope->>'capability_key' IS DISTINCT FROM 'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' THEN RETURN NULL;END IF;
+ IF current_user<>'service_role' OR p_scope->>'capability_key' IS DISTINCT FROM 'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  OR (p_scope ?| ARRAY['retest_identity_sha256','retest_attempt_id','retest_proposed_sha256','retest_scope_sha256']) THEN RETURN NULL;END IF;
  SELECT x.* INTO w FROM reality_internal.governed_employee_completion_warrants_v1 x
  JOIN reality_internal.governed_employee_shifts_v1 s ON s.shift_id=x.shift_id AND s.owner_id=x.owner_id
   AND s.plan_fingerprint=x.plan_fingerprint
@@ -382,7 +383,7 @@ GRANT EXECUTE ON FUNCTION reality_internal.current_isolated_maintenance_test_del
 -- A prepared packet still has to pass the independent exact-scope checks.
 CREATE OR REPLACE FUNCTION reality_internal.current_start_job_isolated_test_grant_v1(p_owner uuid,p_shift uuid,p_scope jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $start_grant$
-DECLARE proof jsonb; expires timestamptz;
+DECLARE proof jsonb; expires timestamptz; action text:='RUN_FROZEN_TEST_IN_ISOLATION';
 BEGIN
  IF current_user<>'service_role' OR p_scope->>'capability_key' IS DISTINCT FROM 'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
   OR coalesce(p_scope->>'maintenance_id','') !~ '^[a-f0-9-]{36}$'
@@ -393,13 +394,23 @@ BEGIN
     WHERE w.owner_id=p_owner AND w.shift_id=p_shift AND w.plan_fingerprint=p_scope->>'plan_fingerprint'
      AND w.isolated_test_delegation_history->-1->>'state'='REVOKED')
  THEN RETURN NULL;END IF;
+ IF p_scope ?| ARRAY['retest_identity_sha256','retest_attempt_id','retest_proposed_sha256','retest_scope_sha256'] THEN
+  IF coalesce(p_scope->>'retest_attempt_id','') !~ '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+   OR coalesce(p_scope->>'retest_identity_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+   OR coalesce(p_scope->>'retest_proposed_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+   OR coalesce(p_scope->>'retest_scope_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+  THEN RETURN NULL;END IF;
+  action:='RETEST_IN_ISOLATION';
+ END IF;
  proof:=reality_internal.read_start_job_internal_action_v1(p_owner,p_shift,p_scope->>'plan_fingerprint',
-  (p_scope->>'maintenance_id')::uuid,p_scope->>'source_ref','RUN_FROZEN_TEST_IN_ISOLATION');
+  (p_scope->>'maintenance_id')::uuid,p_scope->>'source_ref',action);
  IF proof IS NULL THEN RETURN NULL;END IF;
  expires:=LEAST((proof->>'planned_end_at')::timestamptz,(proof->>'frozen_test_window_starts_at')::timestamptz+interval '4 hours');
  IF expires IS NULL OR (proof->>'frozen_test_window_starts_at')::timestamptz>clock_timestamp() OR expires<=clock_timestamp() THEN RETURN NULL;END IF;
  RETURN jsonb_build_object('origin','OWNER_EXACT_START_JOB_SCOPE','grant_id',p_shift,
-  'grant_receipt_sha256',proof->>'scope_sha256','expires_at',expires);
+  'grant_receipt_sha256',proof->>'scope_sha256','expires_at',expires)
+  || CASE WHEN action='RETEST_IN_ISOLATION' THEN jsonb_build_object(
+   'action',action,'retest_identity_sha256',p_scope->>'retest_identity_sha256') ELSE '{}'::jsonb END;
 EXCEPTION WHEN invalid_text_representation THEN RETURN NULL;
 END $start_grant$;
 REVOKE ALL ON FUNCTION reality_internal.current_start_job_isolated_test_grant_v1(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated;
@@ -431,7 +442,9 @@ BEGIN
  THEN RETURN jsonb_build_object('status','ISOLATED_TEST_DELEGATION_BUDGET_EXHAUSTED');END IF;
  now_at:=clock_timestamp();
  authority:=jsonb_build_object('origin',coalesce(g->>'origin','OWNER_STANDING_ISOLATED_TEST_DELEGATION'),
-  'grant_id',g->>'grant_id','grant_receipt_sha256',g->>'grant_receipt_sha256');
+  'grant_id',g->>'grant_id','grant_receipt_sha256',g->>'grant_receipt_sha256')
+  || CASE WHEN g->>'action'='RETEST_IN_ISOLATION' THEN jsonb_build_object(
+   'action',g->>'action','retest_identity_sha256',g->>'retest_identity_sha256') ELSE '{}'::jsonb END;
  receipt:='sha256:'||encode(sha256(convert_to(concat_ws('|','APPROVED_ISOLATED_TEST',a.request_id::text,a.proposal_fingerprint,
   a.owner_id::text,now_at::text,authority::text),'UTF8')),'hex');
  UPDATE reality_internal.governed_worker_release_approvals_v1
