@@ -148,7 +148,19 @@ test('independent observation routes the frozen original through existing target
   'target_review_retry_count','reality_record_signed_chat_recovery_target_review_v1',
   'CONTINUITY_SOURCE_PROBE_ORIGINAL_SCOPE_CHANGED','SOURCE_PROBE_BLOCKED'])assert.ok(sql.includes(v),v);
  assert.doesNotMatch(sql,/security definer|installation_authorized',true|original_job_completed',true/);
- assert.ok(worker.indexOf('await independentlyReobserveStalledRecoveryReview')<worker.indexOf('await stageNextSignedChatRecoveryQuarantine'));
+ const exact=readFileSync(new URL('../sql/reality-exact-signed-chat-goal-acceptance-v1.sql',import.meta.url),'utf8');
+ const scope=exact.slice(exact.indexOf('FUNCTION reality_internal.read_signed_chat_quarantine_scoped_v1'),
+  exact.indexOf('FUNCTION public.reality_read_next_signed_chat_recovery_publish_v1'));
+ assert.match(worker,/INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET/);
+ assert.match(worker,/Universe\.runClaimedSignedChatGoal\(chatAction\)/);
+ for(const guard of [
+  "extensions.digest((q.qualification_receipt->'target_review')::text,'sha256')",
+  "'original_work_id',q.original_work_id,'spec_sha256',q.recovery_spec_sha256",
+  "'blocker_receipt_sha256',q.blocker_receipt_sha256,'target_in_graph',true",
+  "is distinct from q.qualified_candidate->>'candidate_sha256'"
+ ]) assert.ok(scope.includes(guard),guard);
+ const release=readFileSync(new URL('../.github/workflows/reality-continuity-format-remediation.yml',import.meta.url),'utf8');
+ assert.match(release,/-f test\/reality-exact-signed-chat-goal-v1\.sql/);
 });
 
 test('a distinct off-target revision restricts actual candidate choices to a fresh verified graph',async()=>{

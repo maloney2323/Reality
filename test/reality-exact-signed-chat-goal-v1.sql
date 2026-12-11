@@ -57,7 +57,7 @@ CREATE TABLE reality_internal.chat_work_handoffs_v1(message_id uuid,owner_id uui
 ALTER TABLE reality_internal.genuine_capability_queue_v1 ADD COLUMN quarantine_receipt_sha256 text,
  ADD COLUMN qualified_candidate jsonb,ADD COLUMN recovery_spec jsonb,ADD COLUMN recovery_spec_sha256 text,
  ADD COLUMN blocker_receipt_sha256 text,ADD COLUMN source_message_id uuid,ADD COLUMN conversation_id uuid,
- ADD COLUMN source_sha256 text,ADD COLUMN claim_id uuid,ADD COLUMN frozen_suite_ref text,ADD COLUMN claim_expires_at timestamptz;
+ ADD COLUMN source_sha256 text,ADD COLUMN claim_id uuid,ADD COLUMN frozen_suite_ref text,ADD COLUMN claim_expires_at timestamptz,ADD COLUMN created_at timestamptz DEFAULT clock_timestamp();
 GRANT SELECT,INSERT ON public.reality_chat_messages,reality_internal.chat_work_handoffs_v1 TO service_role;
 
 -- Fixture for the already-qualified observer interface. The wrapper still
@@ -205,6 +205,34 @@ BEGIN
  UPDATE reality_internal.genuine_capability_queue_v1
  SET qualification_receipt=qualification_receipt||jsonb_build_object('target_review',verdict,'target_review_receipt_sha256',digest)
  WHERE trigger_id=target;
+ -- An exact publication candidate must carry the independent review
+ -- unchanged. A plausible hex digest is not proof of the current record.
+ BEGIN
+  UPDATE reality_internal.genuine_capability_queue_v1
+   SET phase='SIGNED_CHAT_RECOVERY_TARGET_REVIEWED',
+    qualification_receipt=qualification_receipt||jsonb_build_object(
+      'target_review',verdict||'{"target_in_graph":true}'::jsonb,
+      'target_review_receipt_sha256','sha256:'||encode(extensions.digest(
+       (verdict||'{"target_in_graph":true}'::jsonb)::text,'sha256'),'hex'))
+  WHERE trigger_id=target;
+  out:=reality_internal.read_signed_chat_quarantine_scoped_v1(target);
+  IF NOT coalesce(out @> jsonb_build_object('status','SIGNED_CHAT_RECOVERY_QUARANTINE_CANDIDATE_READ',
+   'trigger_id',target,'original_work_id',original,'independent_target_review_verified',true,
+   'installation_authorized',false,'original_job_completed',false),false)
+  THEN RAISE EXCEPTION 'SIGNED_REVIEW_NOT_ELIGIBLE_FOR_QUARANTINE_PREFLIGHT: %',out;END IF;
+  UPDATE reality_internal.genuine_capability_queue_v1
+   SET qualification_receipt=jsonb_set(qualification_receipt,'{target_review,tree_sha}',to_jsonb(repeat('e',40)))
+  WHERE trigger_id=target;
+  BEGIN
+   PERFORM reality_internal.read_signed_chat_quarantine_scoped_v1(target);
+   RAISE EXCEPTION 'MODIFIED_SIGNED_REVIEW_ALLOWED_IN_QUARANTINE_PREFLIGHT';
+  EXCEPTION WHEN OTHERS THEN
+   IF SQLERRM<>'SIGNED_CHAT_RECOVERY_PREPUBLISH_SOURCE_OR_DIGEST_DRIFT' THEN RAISE;END IF;
+  END;
+  RAISE EXCEPTION 'EXPECTED_QUARANTINE_PREFLIGHT_FIXTURE_ROLLBACK';
+ EXCEPTION WHEN OTHERS THEN
+  IF SQLERRM<>'EXPECTED_QUARANTINE_PREFLIGHT_FIXTURE_ROLLBACK' THEN RAISE;END IF;
+ END;
  IF public.reality_ack_exact_signed_chat_target_review_v1(ev,r,l,sha,target,prior) IS NOT NULL
  THEN RAISE EXCEPTION 'ACKNOWLEDGED_CHAT_REVIEW_WITH_WRONG_DIGEST'; END IF;
  out:=public.reality_ack_exact_signed_chat_target_review_v1(ev,r,l,sha,target,NULL);
@@ -244,7 +272,7 @@ SELECT 'EXACT_EXPIRED_CHAT_REVIEW_REENTERED_WITHOUT_OTHER_ATTEMPT';
 -- A rejected model response is not replayable work. Only the exact signed
 -- attempt may spend its one changed-release allowance, with evidence kept.
 ALTER TABLE reality_internal.genuine_capability_queue_v1
- ADD COLUMN created_at timestamptz DEFAULT clock_timestamp(),
+ ADD COLUMN IF NOT EXISTS created_at timestamptz DEFAULT clock_timestamp(),
  ADD COLUMN IF NOT EXISTS claim_expires_at timestamptz;
 SET ROLE service_role;
 DO $revised$

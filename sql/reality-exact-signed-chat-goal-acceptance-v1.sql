@@ -1254,8 +1254,15 @@ begin
  if h.message_id is null or
    q.recovery_spec_sha256 is distinct from
     'sha256:'||pg_catalog.encode(extensions.digest(q.recovery_spec::text,'sha256'),'hex')
-   or q.qualification_receipt->>'target_review_receipt_sha256' !~ '^sha256:[a-f0-9]{64}$'
-   or q.qualification_receipt->'target_review'->>'target_in_graph' is distinct from 'true'
+   or q.qualification_receipt->>'target_review_receipt_sha256' is distinct from
+     'sha256:'||pg_catalog.encode(extensions.digest((q.qualification_receipt->'target_review')::text,'sha256'),'hex')
+   or not coalesce(q.qualification_receipt->'target_review' @> pg_catalog.jsonb_build_object(
+     'schema','reality-independent-signed-chat-target-review-v1','trigger_id',q.trigger_id,'owner_id',q.owner_id,
+     'original_work_id',q.original_work_id,'spec_sha256',q.recovery_spec_sha256,
+     'blocker_receipt_sha256',q.blocker_receipt_sha256,'target_in_graph',true,
+     'installation_authorized',false,'production_changed',false,'original_job_completed',false,
+     'full_goal_accepted',false),false)
+   or q.qualification_receipt->>'target_review_receipt_sha256' is null
    or q.qualification_receipt->'target_review'->>'candidate_sha256'
      is distinct from q.qualified_candidate->>'candidate_sha256'
    or q.qualified_candidate->>'candidate_sha256' is distinct from
