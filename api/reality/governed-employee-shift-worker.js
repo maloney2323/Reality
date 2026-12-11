@@ -600,8 +600,16 @@ export default async function handler(req,res){
     workerStage=outcome.status;
     throw Error(workerStage);
    }
+   // The closeout channel retains the independently verified verdict, not
+   // just that a worker happened to return a verdict. Do not conflate a
+   // process-exit observation with a separately verified failed test.
+   const safeVerdictStatus=verdictReturn?{
+    REVIEWED_ASSERTION_REPRODUCED:'EXACT_PRIVATE_CORRECTIVE_TEST_FAILED_VERIFIED',
+    REVIEWED_ASSERTION_PASSED:'EXACT_PRIVATE_CORRECTIVE_TEST_PASSED_VERIFIED',
+    INDETERMINATE:'EXACT_PRIVATE_CORRECTIVE_TEST_OUTCOME_UNCONFIRMED'
+   }[outcome.verdict]:outcome.status;
    const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
-    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:outcome.status});
+    p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:safeVerdictStatus});
    if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))
     throw Error('EXACT_PREPARED_CI_DISPATCH_PULSE_UNVERIFIED_NO_REPLAY');
    durableWorkerCompletion=pulse;

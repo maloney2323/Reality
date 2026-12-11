@@ -72,9 +72,16 @@ test('activity readback is owned by current signed-in user and inaccessible to n
 test('real queued repair blocker is displayed instead of generic healthy worker status',()=>{
  const worker=source('api/reality/governed-employee-shift-worker.js');
  const ui=source('reality-chat-simple.html');
- assert.match(worker,/RILEY_REPAIR_CANDIDATE_AND_CANONICAL_QUEUE_NOT_READY/);
- assert.match(worker,/RILEY_CURRENT_CANDIDATE_MODEL_WRITTEN_CANDIDATE_NOT_YET_STAGED/);
- assert.match(worker,/NO_EXACT_ACTIVE_ORIGINAL_JOB_TO_WAKE/);
+ assert.match(worker,/\?\('WORKER_'\+safeStage\+'_UNVERIFIED'\)|\?\?\('WORKER_'\+safeStage\+'_UNVERIFIED'\)/);
+ for(const stage of ['EXACT_SAME_ORIGINAL_RECOVERY','EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE',
+  'EXACT_SIGNED_CAPABILITY_ADAPTER_NOT_CONNECTED']){
+  assert.ok(worker.includes("'"+stage+"'"),stage);
+  assert.ok(ui.includes("'WORKER_"+stage+"_UNVERIFIED'"),stage);
+ }
+ assert.match(worker,/p_status:'WAKE_COMPLETED',p_safe_result:draft\.status/);
+ assert.match(ui,/data\.shift_activity\?\.shift_id===activeState\.shift_id\?/);
+ assert.match(ui,/CORRECTION RECORDED · Independent test not confirmed/);
+ assert.ok(ui.indexOf('}else if(exactRepairUnverified)')<ui.indexOf("showRileyNextAction('WORK IN PROGRESS"));
  assert.match(ui,/BLOCKED AT REPAIR EXECUTION/);
  assert.match(ui,/The scheduler is still waking successfully/);
  assert.match(ui,/Do not start a duplicate shift/);
