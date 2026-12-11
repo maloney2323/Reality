@@ -250,3 +250,26 @@ test('the exact install-to-settle lane rejects cross-shift installs and incomple
  assert.equal(out.continuity_return_committed,true);
  assert.deepEqual(calls,[lookup,'provider verification',read,advance]);
 });
+
+test('current signed install wake cannot use acceptance-push evidence as the separate owner approval',async()=>{
+ const f=fixture('INSTALL'),calls=[];
+ const providerProof={
+  status:'GENERALIZED_PREVIEW_AUTO_DEPLOY_GITHUB_VERCEL_STATUS_VERIFIED',
+  owner_id:id(4),shift_id:id(5),original_work_id:work,attempt_id:id(32),
+  preview_auto_deploy_verified:true,isolated_github_write_verified:true,
+  installation_authorized:false,source_installed:false,
+  original_job_completed:false,production_changed:false
+ };
+ const invoke=proof=>Universe.runClaimedOriginalDeliveryWake({...f,runId:id(2),leaseId:id(3),
+  call:async(_db,name,args)=>{calls.push(name);assert.deepEqual(args,exactArgs);return proof},
+  fetchImpl:async()=>{calls.push('provider');assert.fail('no owner approval; no provider invocation')}
+ });
+ for(const proof of [providerProof,{...providerProof,status:'GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE',
+  phase:'OWNER_APPROVED',installation_authorized:true,approval_receipt_id:null}]){
+  calls.length=0;
+  const result=await invoke(proof);
+  assert.notEqual(result.source_installed,true);
+  assert.equal(result.original_job_completed,false);
+  assert.deepEqual(calls,['reality_read_general_original_install_scope_v1']);
+ }
+});

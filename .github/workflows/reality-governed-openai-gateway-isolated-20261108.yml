@@ -368,7 +368,7 @@ jobs:
           check node --check api/reality/generalized-original-install-review.js
           check node --check reality-generalized-install-review-ui-v1.js
           check node --test test/reality-generalized-original-install-review-chat-v1.test.js
-          check node --test test/reality-general-original-acceptance-push-bridge-v1.test.js
+          check node --test test/reality-general-original-acceptance-push-bridge-v1.test.js test/reality-exact-original-delivery-v1.test.js
           check node --check api/reality/generalized-owner-install-approval.js
           check node --check src/reality-general-original-auto-install-bridge-v1.js
           check node --check src/reality-general-original-auto-settlement-bridge-v1.js
