@@ -1157,7 +1157,7 @@ async function runClaimedRecoveryWake({
  return prepareExactSameOriginalRecovery({scope,db,env,fetchImpl,callRpc});
 }
 
-import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
+import {shiftRpc,isShiftDatabaseTransportUnreachable} from './reality-governed-shift-boundary-v1.js';
 import {installExactSignedGeneralOriginal} from './reality-general-original-auto-install-bridge-v1.js';
 import {settleExactSignedGeneralOriginal} from './reality-general-original-auto-settlement-bridge-v1.js';
 
@@ -1363,11 +1363,17 @@ async function readSignedOriginalWorkerContinuityReturn({
   !/^sha256:[a-f0-9]{64}$/.test(result.final_receipt_sha256||''))return null;
  const input=inspectOperationalTriggerInput({scope,evidenceDigest:result.final_receipt_sha256,guard});
  if(!input)return null;
- let proof;
- try{proof=await call(db,'reality_read_signed_original_worker_continuity_return_v1',{
+ const readExactReturn=()=>call(db,'reality_read_signed_original_worker_continuity_return_v1',{
   p_event_id:scope.event_id,p_worker_run_id:runId,p_lease_id:leaseId,
   p_receipt_id:result.final_receipt_id,p_receipt_sha256:result.final_receipt_sha256
- },{fetchImpl,timeoutMs:5000});}catch{return null;}
+ },{fetchImpl,timeoutMs:2300});
+ let proof;
+ try{proof=await readExactReturn();}catch(error){
+  // Only the read can be retried, and only once on a transport failure.
+  // Do not retry an explicit refusal, invoke the verifier again or replay a write.
+  if(!isShiftDatabaseTransportUnreachable(error))return null;
+  try{proof=await readExactReturn();}catch{return null;}
+ }
  if(proof?.status!=='VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION'||
   proof.worker_event_id!==scope.event_id||proof.worker_run_id!==runId||
   proof.owner_id!==scope.owner_id||proof.shift_id!==scope.shift_id||

@@ -177,3 +177,23 @@ test('a successful installer response does not prove installation without the ex
   assert.deepEqual(f.calls,[rpc[4],installer,rpc[4]]);
  }
 });
+
+test('a lost closeout read is recovered using the same leased receipt without repeating settlement or granting authority',async()=>{
+ const f=fixture({lostWrite:false});
+ const installed=await Universe.runClaimedOriginalDeliveryWake(f.input('INSTALL'));
+ assert.equal(installed.durable_installation_reobserved,true);
+ const input=f.input('SETTLE'),result=await Universe.runClaimedOriginalDeliveryWake(input);
+ let reads=0;const requests=[];
+ const proof=await Universe.verifySignedOriginalWorkerContinuityReturn({...input,result,fetchImpl:async(url,opts)=>{
+  requests.push(JSON.parse(opts.body));
+  if(++reads===1)throw new DOMException('isolated lost read response','TimeoutError');
+  return input.fetchImpl(url,opts);
+ }});
+ assert.equal(reads,2);assert.deepEqual(requests[0],requests[1]);
+ assert.equal(proof.proof.original_work_id,installed.original_work_id);
+ assert.equal(proof.proof.shift_id,installed.shift_id);
+ assert.equal(proof.operational_trigger_signal.execution_authorized,false);
+ assert.equal(f.calls.filter(x=>x===installer).length,1);
+ assert.equal(f.calls.filter(x=>x===verifier).length,1);
+ assert.equal(f.calls.filter(x=>x===rpc[2]).length,1);
+});
