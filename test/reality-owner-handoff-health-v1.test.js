@@ -121,14 +121,33 @@ test('Chat receives owner-only health read and shows actual gaps, never invents 
  assert.doesNotMatch(sql,/\b(?:INSERT INTO|DELETE FROM|UPDATE reality_internal)\b/i);
 });
 
-test('same signed worker exposes bounded owner-reconciled all-handoff health and cannot stop shift if read fails',()=>{
- const worker=readFileSync(new URL(
-  '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/reality_read_owner_shift_handoff_health_v1/);
+test('same signed worker exposes bounded owner-reconciled all-handoff health and cannot stop shift if read fails',async()=>{
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ assert.match(worker,/readClosedSignedWorkerHandoffHealth\(\{db,ownerId:governedWakeScope\.owner_id/);
+ assert.match(worker,/if\(!workerCompletionAttestedBeforeResponse\|\|!wakeLeaseReleasedBeforeResponse/);
  assert.match(worker,/signed_owner_handoff_health:signedOwnerHandoffHealth/);
- assert.match(worker,/SIGNED_OWNER_HANDOFF_HEALTH_UNVERIFIED/);
- assert.match(worker,/h\.installation_authorized===false/);
- assert.match(worker,/h\.original_job_completed===false/);
- assert.match(worker,/h\.production_changed===false/);
- assert.match(worker,/catch\{\/\* Signed execution continues; no guessed work status\. \*\/\}/);
+ const {readClosedSignedWorkerHandoffHealth}=await import('../api/reality/personal-handoff-health.js');
+ const other='11111111-1111-4111-8111-111111111111';
+ const args={db:{strictSecrets:true},ownerId:owner,shiftId:shift};
+ let count=0;
+ const call=async(_db,method,input,opts)=>{
+  count++;assert.equal(method,'reality_read_owner_shift_handoff_health_v1');
+  assert.deepEqual(input,{p_owner_id:owner});assert.equal(opts.timeoutMs,1100);
+  return {...live,provider_text:'raw provider detail'};
+ };
+ const proof=await readClosedSignedWorkerHandoffHealth({...args,call});
+ assert.equal(proof.status,'SIGNED_OWNER_SHIFT_HANDOFF_HEALTH_READ_ONLY');
+ assert.equal(proof.maintenance_handoff_count,2);
+ assert.equal(proof.provider_text,undefined);
+ assert.equal(proof.maintenance_handoffs,undefined);
+ assert.equal(count,1);
+ for(const row of [{...live,owner_id:other},{...live,shift_id:other},{...live,installation_authorized:true},
+  {...live,original_job_completed:true},{...live,production_changed:true},null]){
+  const held=await readClosedSignedWorkerHandoffHealth({...args,call:async()=>row});
+  assert.equal(held.status,'SIGNED_OWNER_HANDOFF_HEALTH_UNVERIFIED');
+  assert.equal(held.original_job_completed,false);
+ }
+ const unavailable=await readClosedSignedWorkerHandoffHealth({...args,call:async()=>{throw Error('raw provider exception');}});
+ assert.equal(unavailable.status,'SIGNED_OWNER_HANDOFF_HEALTH_UNVERIFIED');
+ assert.equal(JSON.stringify(unavailable).includes('raw provider exception'),false);
 });

@@ -37,6 +37,7 @@ function validSecret(req,env){
   crypto.timingSafeEqual(Buffer.from(secret),Buffer.from(token));
 }
 export default async function handler(req,res){
+ const responseDeadline=Date.now()+maxDuration*1000;
  res.setHeader('Cache-Control','private, no-store');
  if(req.method!=='POST')
   return res.status(405).setHeader('Allow','POST').json({
@@ -87,6 +88,15 @@ export default async function handler(req,res){
     !verifyFinalLoopGovernedWakeScope(governedWakeScope,await shiftRpc(db,
      'reality_read_current_shift_execution_graph_v1',{}))))
    throw Error('GOVERNED_AUTO_TRIGGER_WAKE_SCOPE_REJECTED');
+  const readOwnerHandoffHealthAfterCloseout=async()=>{
+   if(!workerCompletionAttestedBeforeResponse||!wakeLeaseReleasedBeforeResponse||
+    governedWakeScope.shift_id!==activePulseShiftId||responseDeadline-Date.now()<1600)return null;
+   try{
+    const {readClosedSignedWorkerHandoffHealth}=await import('./personal-handoff-health.js');
+    return await readClosedSignedWorkerHandoffHealth({db,ownerId:governedWakeScope.owner_id,
+     shiftId:governedWakeScope.shift_id});
+   }catch{return null;/* Optional signed health cannot fail the worker. */}
+  };
   // A standing shift or discovery grant is not a new execution event.
   // Durable, service-role-only singleton claim prevents concurrent full
   // workers even when a legacy cron wake arrives during active execution.
@@ -653,8 +663,10 @@ export default async function handler(req,res){
    if(!await attestCompletion(db)||!await releaseCompletedWake(db))throw Error('EXACT_RECOVERY_CLOSEOUT_UNVERIFIED');
    // The exact signed lane restores the existing worker receipt contract.
    // A worker pulse is not an original settlement or an execution grant.
+   const signedOwnerHandoffHealth=await readOwnerHandoffHealthAfterCloseout();
    return res.status(200).json({...draft,
     ...(terminalReturn?{final_loop_continuity_return:terminalReturn}:{}),
+    signed_owner_handoff_health:signedOwnerHandoffHealth,
     actual_worker_wake_receipt:wakeReceipt,
     actual_worker_completion_receipt:completedPulse});
   }
@@ -1055,8 +1067,10 @@ export default async function handler(req,res){
      }
     }
     if(!await releaseCompletedWake(db))throw Error('EXACT_CLAIMED_CAPABILITY_LEASE_RELEASE_UNVERIFIED');
+    const signedOwnerHandoffHealth=await readOwnerHandoffHealthAfterCloseout();
     return res.status(200).json({
      status:canonicalReviewCheckpoint?.status||'EXACT_CLAIMED_CAPABILITY_OUTCOME_UNVERIFIED',
+     signed_owner_handoff_health:signedOwnerHandoffHealth,
      registered_capability_checkpoint:canonicalReviewCheckpoint,
      signed_worker_durable_release_wake:signedWorkerDurableReleaseWake,
      final_loop_continuity_ingress:finalLoopContinuityIngress,
