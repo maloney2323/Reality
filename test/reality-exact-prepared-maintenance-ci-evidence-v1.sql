@@ -119,7 +119,9 @@ DECLARE
  duplicate_worker uuid:=gen_random_uuid(); duplicate_lease uuid:=gen_random_uuid();
  approve_time timestamptz:=now(); admit_action text:='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
  alias text:='fixture-canonical-preview.vercel.app'; branch text:='reality/fixture';
- runnable text:=coalesce(nullif(current_setting('reality.prepared_fixture_commit',true),''),repeat('8',40)); artifact text:=frozen_hash;
+ runnable text:=coalesce(nullif(current_setting('reality.prepared_fixture_commit',true),''),repeat('8',40));
+ artifact text:='sha256:'||encode(sha256(convert_to(array_to_json(ARRAY[
+  'exact-prepared-ci-input-v1',runnable,target_path,target_blob,frozen_hash])::text,'UTF8')),'hex');
  previous text:=repeat('6',40); other_work text:='work:'||repeat('1',32);
  other_maintenance uuid:=gen_random_uuid(); other_event uuid:=gen_random_uuid();
  other_run uuid:=gen_random_uuid(); other_lease uuid:=gen_random_uuid(); other_request uuid:=gen_random_uuid();
@@ -134,7 +136,7 @@ DECLARE
 BEGIN
  qualified_scope:=jsonb_build_object('review_receipt_sha256',review,'investigation_receipt_sha256',investigation,
   'continuity_head_sha256',head,'continuity_revision',22,'continuity_root_id',gen_random_uuid(),
-  'source_head_sha',repeat('e',40),'source_proof_sha256',head,'ci_provider_dispatch_authorized',false,
+  'source_head_sha',runnable,'source_proof_sha256',head,'ci_provider_dispatch_authorized',false,
   'external_publication_authorized',false,'execution_authorized',false,'installation_authorized',false);
  envelope:=jsonb_build_object('diagnostic_event_id',e,'release_sha',release,'diagnostic_test_scope',qualified_scope,
   'action',action,'owner_id',o,'shift_id',s,'maintenance_id',m,'existing_original_work_id',work,'source_ref',source);
@@ -423,7 +425,7 @@ BEGIN
  THEN RAISE EXCEPTION 'RECORDED_EXIT_OBSERVATION_COULD_BE_REWRITTEN'; END IF;
  -- Exercise the assertion published through the separately signed pre-dispatch review.
  <<assertion_receipt_case>>
- DECLARE stored_exit jsonb; saved_assertion jsonb;
+ DECLARE stored_exit jsonb; saved_assertion jsonb; saved_approval_scope jsonb;
   transcript text:='sha256:'||repeat('b',64);
   dispatch_claim uuid:=(proof->>'dispatch_claim_id')::uuid;
  BEGIN
@@ -480,12 +482,24 @@ BEGIN
     'schema','reality-verified-recovery-failure-v1','provider','PRIVATE_FROZEN_CI',
     'evidence_sha256',saved_assertion->'receipt_sha256','tested_commit_sha',runnable,
     'tested_subject_sha256',artifact,'tested_subject_kind','APPROVED_RUNNABLE_ARTIFACT',
+    'editable_source',jsonb_build_object('commit_sha',runnable,'path',target_path,'blob_sha',target_blob,
+     'frozen_test_source_sha256',frozen_hash),
     'execution_authorized',false,'provider_receipt',jsonb_build_object('provider_command_id','cmd_prepared_fixture')),false)
    OR reality_internal.read_exact_private_recovery_failure_evidence_v1(o,s,other_work,source,
     head,(qualified_scope->>'continuity_root_id')::uuid,head,22) IS NOT NULL
    OR reality_internal.read_exact_private_recovery_failure_evidence_v1(o,s,work,source,
     head,(qualified_scope->>'continuity_root_id')::uuid,head,23) IS NOT NULL
   THEN RAISE EXCEPTION 'PRIVATE_FAILURE_CONTRACT_WRONG_ARTIFACT_OR_CONTINUITY';END IF;
+  SELECT runtime_scope INTO STRICT saved_approval_scope FROM reality_internal.governed_worker_release_approvals_v1
+  WHERE request_id=approval_request;
+  UPDATE reality_internal.governed_worker_release_approvals_v1
+  SET runtime_scope=runtime_scope||jsonb_build_object('target_source_blob_sha',repeat('0',40))
+  WHERE request_id=approval_request;
+  IF reality_internal.read_exact_private_recovery_failure_evidence_v1(o,s,work,source,
+    head,(qualified_scope->>'continuity_root_id')::uuid,head,22) IS NOT NULL
+  THEN RAISE EXCEPTION 'PRIVATE_FAILURE_ACCEPTED_DIFFERENT_EDITABLE_SOURCE'; END IF;
+  UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=saved_approval_scope
+  WHERE request_id=approval_request;
   RAISE NOTICE 'PRIVATE_FAILURE_ACCEPTED_WITHOUT_GITHUB_IDENTITY_OR_EXECUTION_AUTHORITY';
   SET LOCAL ROLE service_role;
  END assertion_receipt_case;

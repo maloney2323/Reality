@@ -199,7 +199,14 @@ BEGIN
   'next_qualified_action','QUALIFY_EXACT_PRIVATE_CI_REFINEMENT_NO_REPLAY',
   'asserted_outcome','REVIEWED_ASSERTION_REPRODUCED','read_only',true,'execution_authorized',false),false)
   OR coalesce(a.runtime_scope->>'approved_runnable_commit_sha','') !~ '^[a-f0-9]{40}$'
-  OR coalesce(a.runtime_scope->>'approved_runnable_artifact_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+  OR a.runtime_scope->>'approved_runnable_commit_sha' IS DISTINCT FROM prep->>'source_head_sha'
+  OR a.runtime_scope->>'target_source_path' IS DISTINCT FROM prep->>'target_source_path'
+  OR a.runtime_scope->>'target_source_blob_sha' IS DISTINCT FROM prep->>'target_source_blob_sha'
+  OR a.runtime_scope->>'frozen_test_source_sha256' IS DISTINCT FROM prep->>'frozen_test_source_sha256'
+  OR a.runtime_scope->>'approved_runnable_artifact_sha256' IS DISTINCT FROM
+   'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.array_to_json(ARRAY[
+    'exact-prepared-ci-input-v1',prep->>'source_head_sha',prep->>'target_source_path',
+    prep->>'target_source_blob_sha',prep->>'frozen_test_source_sha256'])::text,'UTF8')),'hex')
  THEN RETURN NULL;END IF;
  RETURN pg_catalog.jsonb_build_object('schema','reality-verified-recovery-failure-v1',
   'provider','PRIVATE_FROZEN_CI','evidence_sha256',proof,'owner_id',p_owner,'shift_id',p_shift,
@@ -207,6 +214,8 @@ BEGIN
   'tested_commit_sha',a.runtime_scope->'approved_runnable_commit_sha',
   'tested_subject_sha256',a.runtime_scope->'approved_runnable_artifact_sha256',
   'tested_subject_kind','APPROVED_RUNNABLE_ARTIFACT','result','FAILED','read_only',true,'execution_authorized',false,
+  'editable_source',pg_catalog.jsonb_build_object('commit_sha',prep->'source_head_sha','path',prep->'target_source_path',
+   'blob_sha',prep->'target_source_blob_sha','frozen_test_source_sha256',prep->'frozen_test_source_sha256'),
   'provider_receipt',pg_catalog.jsonb_build_object('approval_request_id',a.request_id,
    'dispatch_claim_id',a.claim_id,'preparation_receipt_sha256',prep->'preparation_receipt_sha256',
    'frozen_test_source_sha256',prep->'frozen_test_source_sha256','runner_session_id',a.exact_test_dispatch->'session_id',

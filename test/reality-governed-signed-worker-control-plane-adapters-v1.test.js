@@ -1,4 +1,5 @@
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createTrustedSignedWorkerReleaseControlPlaneAdapters as create,releaseFailureReceipt,requestReleaseProviderJson,verifiedVercelDeploymentReadiness,decideProviderRecoveryContinuation}
@@ -290,8 +291,13 @@ test('read-only direction inspection works before target release or switch permi
  const bound={owner_id:owner,shift_id:shift,original_work_id:job.original_work_id,source_ref:job.source_ref,
   source_proof_sha256:job.source_proof_sha256,continuity_root_id:shift,
   continuity_head_sha256:proof.continuity_head_sha256,continuity_revision:3,plan_fingerprint:raw.plan_fingerprint};
+ const editableSource={commit_sha:sha,path:'src/reality-runtime.js',blob_sha:'d'.repeat(40),
+  frozen_test_source_sha256:hash('b')};
+ const privateArtifact='sha256:'+createHash('sha256').update(JSON.stringify(['exact-prepared-ci-input-v1',
+  editableSource.commit_sha,editableSource.path,editableSource.blob_sha,editableSource.frozen_test_source_sha256])).digest('hex');
  const failure={schema:'reality-verified-recovery-failure-v1',provider:'PRIVATE_FROZEN_CI',
-  result:'FAILED',tested_subject_kind:'APPROVED_RUNNABLE_ARTIFACT',tested_subject_sha256:hash('f'),
+  result:'FAILED',tested_subject_kind:'APPROVED_RUNNABLE_ARTIFACT',tested_subject_sha256:privateArtifact,
+  editable_source:editableSource,
   tested_commit_sha:sha,evidence_sha256:hash('e'),read_only:true,execution_authorized:false,
   provider_receipt:{approval_request_id:owner,dispatch_claim_id:shift,preparation_receipt_sha256:hash('a'),
    frozen_test_source_sha256:hash('b'),runner_session_id:'sbx_fixture01',provider_command_id:'cmd_fixture01',
@@ -307,6 +313,10 @@ test('read-only direction inspection works before target release or switch permi
   [{...seen,failure_evidence:{...failure,original_work_id:'work:'+'2'.repeat(32)}},
    'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
   [{...seen,failure_evidence:{...failure,provider_receipt:{...failure.provider_receipt,assertion_receipt_sha256:hash('d')}}},
+   'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,failure_evidence:{...failure,editable_source:{...editableSource,blob_sha:'c'.repeat(40)}}},
+   'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
+  [{...seen,failure_evidence:{...failure,editable_source:{...editableSource,commit_sha:oldSha}}},
    'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
   [{...seen,failure_evidence:{...failure,result:'UNKNOWN'}},
    'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED'],
@@ -341,6 +351,7 @@ test('read-only direction inspection works before target release or switch permi
   if(status==='GOVERNED_RELEASE_PRIVATE_REFINEMENT_TRANSPORT_REQUIRED'){
    assert.equal(result.execution_authorized,false);
    assert.equal(result.exact_private_failure_evidence.evidence_sha256,failure.evidence_sha256);
+   assert.deepEqual(result.exact_private_failure_evidence.editable_source,editableSource);
   }else assert.equal(result.exact_private_failure_evidence,undefined);
  }
  // Diagnostic work is permitted to investigate missing execution evidence.

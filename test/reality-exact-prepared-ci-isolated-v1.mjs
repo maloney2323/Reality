@@ -28,7 +28,11 @@ function validateClaim(claim){
  assert.equal(claim.fixture_only,true);
  assert.equal(claim.approved_runnable_commit_sha,sha);
  assert.equal(claim.frozen_test_source_sha256,testHash);
- assert.equal(claim.approved_runnable_artifact_sha256,testHash);
+ assert.equal(claim.source_head_sha,sha);
+ assert.match(claim.target_source_path||'',/^src\/[A-Za-z0-9_./-]+[.]js$/);
+ assert.match(claim.target_source_blob_sha||'',/^[a-f0-9]{40}$/);
+ assert.equal(claim.approved_runnable_artifact_sha256,digest(JSON.stringify([
+  'exact-prepared-ci-input-v1',sha,claim.target_source_path,claim.target_source_blob_sha,testHash])));
  assert.match(claim.dispatch_claim_id||'',/^[a-f0-9-]{36}$/);
  assert.match(claim.original_work_id||'',/^work:[a-f0-9]{32}$/);
  assert.match(claim.shift_id||'',/^[a-f0-9-]{36}$/);

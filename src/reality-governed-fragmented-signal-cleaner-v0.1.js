@@ -390,7 +390,7 @@ export function normalizeVerifiedRecoveryFailure({scope,ledgerReadback}={}){
   !digest(e.evidence_sha256)||!digest(e.tested_subject_sha256)||!(/^[a-f0-9]{40}$/).test(e.tested_commit_sha||'')||
   keys.slice(0,5).some(k=>e[k]!==scope[k]))return null;
  const p=e.provider_receipt;
- let providerReceipt;
+ let providerReceipt,editableSource;
  if(r.status==='EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY'&&e.provider==='GITHUB_ACTIONS'&&
     e.tested_subject_kind==='PROPOSED_SOURCE_BYTES'&&Number.isSafeInteger(p?.run_id)&&p.run_id>10000&&
     p.run_url==='https://github.com/maloney2323/Reality/actions/runs/'+p.run_id){
@@ -400,13 +400,21 @@ export function normalizeVerifiedRecoveryFailure({scope,ledgerReadback}={}){
     digest(p.preparation_receipt_sha256)&&digest(p.frozen_test_source_sha256)&&
     /^sbx_[A-Za-z0-9_-]{8,110}$/.test(p.runner_session_id||'')&&
     /^cmd_[A-Za-z0-9_-]{8,110}$/.test(p.provider_command_id||'')&&p.assertion_receipt_sha256===e.evidence_sha256){
+  const s=e.editable_source;
+  if(!s||s.commit_sha!==e.tested_commit_sha||!/^src\/[A-Za-z0-9_./-]+[.]js$/.test(s.path||'')||
+     s.path.includes('..')||!(/^[a-f0-9]{40}$/).test(s.blob_sha||'')||
+     s.frozen_test_source_sha256!==p.frozen_test_source_sha256||
+     'sha256:'+hash(['exact-prepared-ci-input-v1',s.commit_sha,s.path,s.blob_sha,s.frozen_test_source_sha256])!==e.tested_subject_sha256)
+   return null;
+  editableSource={commit_sha:s.commit_sha,path:s.path,blob_sha:s.blob_sha,frozen_test_source_sha256:s.frozen_test_source_sha256};
   providerReceipt=Object.fromEntries(['approval_request_id','dispatch_claim_id','preparation_receipt_sha256',
    'frozen_test_source_sha256','runner_session_id','provider_command_id','assertion_receipt_sha256'].map(k=>[k,p[k]]));
  }else return null;
  return frozen({schema:e.schema,...Object.fromEntries(keys.map(k=>[k,scope[k]])),
   provider:e.provider,evidence_sha256:e.evidence_sha256,tested_commit_sha:e.tested_commit_sha,
   tested_subject_sha256:e.tested_subject_sha256,tested_subject_kind:e.tested_subject_kind,
-  result:'FAILED',provider_receipt:providerReceipt,read_only:true,execution_authorized:false});
+  result:'FAILED',provider_receipt:providerReceipt,...(editableSource?{editable_source:editableSource}:{}),
+  read_only:true,execution_authorized:false});
 }
 
 // Both existing governed triggers consume the same bounded source/Continuity
