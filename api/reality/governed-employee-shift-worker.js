@@ -645,13 +645,18 @@ export default async function handler(req,res){
     await Universe.verifySignedOriginalWorkerContinuityReturn({...exact,result:draft}):null;
    if(exactDeliveryLane&&draft.original_job_completed===true&&!terminalReturn)
     throw Error('EXACT_SETTLEMENT_CONTINUITY_RETURN_READBACK_PENDING_NO_REPLAY');
-   const pulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
+   const completedPulse=await shiftRpc(db,'reality_record_employee_shift_worker_pulse_v1',{
     p_shift_id:wakeReceipt.shift_id,p_status:'WAKE_COMPLETED',p_safe_result:draft.status});
-   if(!isDurablyCompletedShiftWorkerPulse(pulse,wakeReceipt.shift_id))throw Error('EXACT_RECOVERY_PULSE_UNVERIFIED');
-   durableWorkerCompletion=pulse;
+   if(!isDurablyCompletedShiftWorkerPulse(completedPulse,wakeReceipt.shift_id))throw Error('EXACT_RECOVERY_PULSE_UNVERIFIED');
+   durableWorkerCompletion=completedPulse;
    workerStage='WORKER_RESPONSE_PUBLICATION';
    if(!await attestCompletion(db)||!await releaseCompletedWake(db))throw Error('EXACT_RECOVERY_CLOSEOUT_UNVERIFIED');
-   return res.status(200).json(terminalReturn?{...draft,final_loop_continuity_return:terminalReturn}:draft);
+   // The exact signed lane restores the existing worker receipt contract.
+   // A worker pulse is not an original settlement or an execution grant.
+   return res.status(200).json({...draft,
+    ...(terminalReturn?{final_loop_continuity_return:terminalReturn}:{}),
+    actual_worker_wake_receipt:wakeReceipt,
+    actual_worker_completion_receipt:completedPulse});
   }
 
   // An exact evidence-only checkpoint is a separate signed wake, never a
