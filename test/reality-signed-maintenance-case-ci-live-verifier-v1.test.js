@@ -220,7 +220,7 @@ test('Universe re-observes only the independently saved artifact of the exact si
  const item={maintenance_id:exactCI.maintenance_id,shift_id:shift,source_ref:source,
   case_ci_receipt_sha256:exactCI.case_specific_ci_receipt_sha256,candidate_commit_sha:release,
   candidate_source_blob_sha:'e'.repeat(40),review_receipt_sha256:digest,github_artifact_digest:digest,
-  github_artifact_id:12,github_run_id:22,install_target_verified:false,owner_approval_ready:false,
+  github_artifact_id:12,github_run_id:exactCI.github_run_id,install_target_verified:false,owner_approval_ready:false,
   installation_authorized:false,repair_installed:false,original_job_completed:false};
  let calls=0;
  const options={trigger,caseCi:exactCI,continuation,env:{VERCEL_ENV:'preview',
@@ -262,7 +262,8 @@ test('Universe re-observes only the independently saved artifact of the exact si
   assert.equal((await run([o])).status,'EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');
  }
 
- for(const items of [[item,item],[{...item,owner_approval_ready:true}],[{...item,original_job_completed:true}]]){
+ for(const items of [[item,item],[{...item,github_run_id:exactCI.github_run_id+1}],
+  [{...item,owner_approval_ready:true}],[{...item,original_job_completed:true}]]){
   assert.equal((await run(items)).status,'EXACT_MAINTENANCE_ARTIFACT_LEDGER_UNVERIFIED');
  }
 });
