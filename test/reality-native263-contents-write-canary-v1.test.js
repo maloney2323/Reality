@@ -126,8 +126,10 @@ test('canary is fenced in SQL and cannot write to #263 or production',()=>{
  assert.match(edge,/method==='PUT'&&path===fileWrite/);
  assert.match(edge,/canary_write_verified:result_status==='WRITE_READBACK_VERIFIED'/);
  assert.match(edge,/original_job_completed:false,production_changed:false/);
- assert.match(worker,/native_github_contents_write_canary:nativeGithubWriteCanary/);
- assert.match(worker,/probeRealityNative263GithubWriteTransport/);
+ // The separate native PostgreSQL qualification proves one-use claims.
+ // The current worker must not replay the historical one-off probe.
+ assert.doesNotMatch(worker,/native_github_contents_write_canary:nativeGithubWriteCanary/);
+ assert.doesNotMatch(worker,/probeRealityNative263GithubWriteTransport/);
  const probe=edge.slice(edge.indexOf('// An inert, non-installing one-use'),
   edge.indexOf('Deno.serve(async req=>'));
  assert.doesNotMatch(probe,/method:'(?:PATCH|DELETE)'/);

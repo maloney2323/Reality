@@ -308,6 +308,17 @@ jobs:
           createdb reality_exact_maintenance_target_review
           PGDATABASE=reality_exact_maintenance_target_review psql -X -v ON_ERROR_STOP=1 \
             -f test/reality-exact-maintenance-install-target-review-wake-v1.sql
+      - name: Verify historical canary fencing in isolated PostgreSQL
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: isolated-postgres
+        run: |
+          set -euo pipefail
+          createdb reality_isolated_legacy_canary
+          PGDATABASE=reality_isolated_legacy_canary psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-isolated-legacy-canary-boundary-v1.sql
       - name: Verify Reality model boundary and original tool-continuation regressions
         run: |
           checked=0
