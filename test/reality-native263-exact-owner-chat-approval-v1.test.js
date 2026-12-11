@@ -128,6 +128,19 @@ test('authenticated owner click is one atomic original and warrant approval, def
  assert.match(ui,/same_original_continuation_and_receipt_verified===true/);
  assert.match(ui,/button\.addEventListener\('click'/);
  assert.match(ui,/request_id:crypto\.randomUUID\(\)/);
- assert.match(worker,/continueOnceApprovedNative263Install/);
- assert.match(worker,/native_exact_owner_approved_auto_install:nativeOwnerApprovedInstallation/);
+ // The current worker consumes an explicit approved artifact on a separate
+ // signed event. The historical authenticated #263 write above stays frozen.
+ assert.match(worker,/Universe\.runClaimedOriginalDeliveryWake\(exact\)/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const start=universe.indexOf("if(stage==='INSTALL')");
+ const approval=universe.indexOf("reality_read_general_original_install_scope_v1",start);
+ const provider=universe.indexOf('await installExactSignedGeneralOriginal(args)',approval);
+ assert.ok(start>=0&&approval>start&&provider>approval);
+ const preflight=universe.slice(approval,provider);
+ assert.match(preflight,/install\.installation_authorized!==true/);
+ assert.match(preflight,/install\.original_work_id!==scope\.original_work_id/);
+ assert.match(preflight,/UUID\.test\(install\.approval_receipt_id/);
+ const gate=readFileSync(new URL('../.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml',import.meta.url),'utf8');
+ assert.match(gate,/check node --test test\/reality-signed-maintenance-exact-full-loop-v1\.test\.js/);
+ assert.match(gate,/check node --test test\/reality-exact-original-delivery-return\.test\.js/);
 });
