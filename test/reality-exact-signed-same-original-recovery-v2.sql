@@ -413,6 +413,15 @@ BEGIN
     WHERE request_id=c;
    IF reality_internal.read_benchmark_corrective_retest_preparation_v1(c) IS NULL
    THEN RAISE EXCEPTION 'CLOSED_EXACT_BUILDER_SCOPE_NOT_READABLE';END IF;
+   -- Same completed correction, exact identities, and no active lease.
+   -- An operator revocation, unlike a worker interruption, must block staging.
+   UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED' WHERE shift_id=s;
+   IF reality_internal.read_benchmark_corrective_retest_preparation_v1(c) IS NOT NULL
+    OR reality_internal.notify_benchmark_corrective_retest_preparation_v1(c) IS NOT NULL
+    OR EXISTS(SELECT 1 FROM net.corrective_fixture_outbox)
+   THEN RAISE EXCEPTION 'REVOKED_WARRANT_ALLOWED_AUTOMATIC_CORRECTIVE_STAGING';END IF;
+   -- Fixture-only reset to compare the same evidence with a current warrant.
+   UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='ACTIVE' WHERE shift_id=s;
    net_id:=reality_internal.notify_benchmark_corrective_retest_preparation_v1(c);
    IF net_id IS NULL OR reality_internal.notify_benchmark_corrective_retest_preparation_v1(c) IS NOT NULL
     OR (SELECT count(*) FROM net.corrective_fixture_outbox)<>1
@@ -421,6 +430,24 @@ BEGIN
    IF NOT signed_request @> jsonb_build_object('intent','PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST','request_id',c,
     'proposal_fingerprint',proof) OR signed_request ?| ARRAY['owner_id','find','replace','private_test_bytes']
    THEN RAISE EXCEPTION 'CORRECTIVE_PREPARATION_TRANSPORT_DISCLOSES_OR_REBINDS_SCOPE';END IF;
+   -- Revoke after enqueue, before delivery. Even the genuine signed packet
+   -- must not be accepted or consumed, and must not queue another request.
+   UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED' WHERE shift_id=s;
+   SET LOCAL ROLE service_role;
+   IF public.reality_authenticate_benchmark_release_transport_v1(c,proof,signed_request->>'intent',
+    (signed_request->>'issued_at')::bigint,signed_request->>'signature',release,'dpl_corrective_fixture')->>'status'
+    IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED'
+   THEN RAISE EXCEPTION 'QUEUED_SIGNED_CORRECTIVE_TRANSPORT_ACCEPTED_AFTER_REVOCATION';END IF;
+   RESET ROLE;
+   IF (SELECT (activation_dispatch->'private_corrective_retest_preparation') ? 'authenticated_at'
+       FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=c)
+       IS DISTINCT FROM false
+    OR reality_internal.notify_benchmark_corrective_retest_preparation_v1(c) IS NOT NULL
+    OR (SELECT count(*) FROM net.corrective_fixture_outbox)<>1
+   THEN RAISE EXCEPTION 'REVOKED_CORRECTIVE_TRANSPORT_MUTATED_OR_REQUEUED';END IF;
+   RAISE NOTICE 'CORRECTIVE_STAGING_AND_QUEUED_SIGNED_TRANSPORT_FAIL_CLOSED_AFTER_REVOCATION';
+   -- Reset the rolled-back test fixture only. This is not an owner regrant test.
+   UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='ACTIVE' WHERE shift_id=s;
    SET LOCAL ROLE service_role;
    IF public.reality_authenticate_benchmark_release_transport_v1(c,proof,signed_request->>'intent',
     (signed_request->>'issued_at')::bigint,repeat('b',64),release,'dpl_corrective_fixture')->>'status'
