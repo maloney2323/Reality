@@ -343,11 +343,11 @@ BEGIN
    'new_shift_started',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false);
  ELSE
  IF w IS NULL OR p_base_sha IS DISTINCT FROM w->>'running_release_sha' OR NOT EXISTS(
-  SELECT 1 FROM reality_internal.riley_same_original_recovery_attempts_v2 a
-  WHERE a.canonical_recovery_event_id=p_event_id AND a.attempt_id=p_attempt_id AND a.request_id=p_request_id
-   AND a.owner_id::text=w->>'owner_id' AND a.shift_id::text=w->>'shift_id'
-   AND a.original_work_id=w->>'original_work_id' AND a.source_ref=w->>'source_ref'
-   AND a.source_proof_sha256=w#>>'{runtime_scope,source_proof_sha256}')
+  SELECT 1 FROM reality_internal.riley_same_original_recovery_attempts_v2 legacy_attempt
+  WHERE legacy_attempt.canonical_recovery_event_id=p_event_id AND legacy_attempt.attempt_id=p_attempt_id AND legacy_attempt.request_id=p_request_id
+   AND legacy_attempt.owner_id::text=w->>'owner_id' AND legacy_attempt.shift_id::text=w->>'shift_id'
+   AND legacy_attempt.original_work_id=w->>'original_work_id' AND legacy_attempt.source_ref=w->>'source_ref'
+   AND legacy_attempt.source_proof_sha256=w#>>'{runtime_scope,source_proof_sha256}')
  THEN RAISE EXCEPTION 'RECOVERY_EXACT_WAKE_CHANGED_NO_PATCH';END IF;
  receipt:=public.reality_record_same_original_recovery_patch_v2(
   p_attempt_id,p_request_id,p_source_path,p_base_sha,p_blob_sha,p_source_file_sha256,p_proposed_sha256,
