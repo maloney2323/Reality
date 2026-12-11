@@ -1,7 +1,7 @@
 -- Draft read adapter for the existing exact attempt ledger; no effects.
 CREATE OR REPLACE FUNCTION public.reality_read_exact_same_original_recovery_ci_candidate_v2(p_expected jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
-DECLARE g jsonb; r record; guard jsonb; authority jsonb;
+DECLARE g jsonb; r record; guard jsonb; authority jsonb; stage_scope jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'RECOVERY_CI_SERVICE_ONLY'; END IF;
  g:=public.reality_read_current_shift_execution_graph_v1();
@@ -72,6 +72,13 @@ BEGIN
   IF NOT coalesce(authority @> '{"origin":"OWNER_EXACT_START_JOB_SCOPE","action":"RETEST_IN_ISOLATION","claim_derived":false,"installation_authorized":false}'::jsonb,false)
    OR coalesce(authority->>'scope_sha256','')!~'^sha256:[a-f0-9]{64}$'
   THEN RETURN NULL;END IF;
+  IF p_expected->'require_private_stage'='true'::jsonb THEN
+   stage_scope:=reality_internal.read_start_job_internal_action_v1(r.owner_id,r.shift_id,
+    r.runtime_scope->>'plan_fingerprint',r.private_maintenance_id,r.source_ref,'STAGE_PRIVATE_CANDIDATE');
+   IF NOT coalesce(stage_scope @> '{"origin":"OWNER_EXACT_START_JOB_SCOPE","action":"STAGE_PRIVATE_CANDIDATE","claim_derived":false,"installation_authorized":false}'::jsonb,false)
+    OR stage_scope->>'scope_sha256' IS DISTINCT FROM authority->>'scope_sha256'
+   THEN RETURN NULL;END IF;
+  END IF;
   RETURN pg_catalog.jsonb_build_object('status','SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION',
    'attempt_id',r.attempt_id,'attempt_number',r.attempt_number,'owner_id',r.owner_id,'shift_id',r.shift_id,
    'original_work_id',r.original_work_id,'source_ref',r.source_ref,'maintenance_id',r.private_maintenance_id,
@@ -80,7 +87,7 @@ BEGIN
    'failure_receipt_sha256',r.verified_private_failure->>'evidence_sha256',
    'preparation_receipt_sha256',r.verified_private_failure#>>'{provider_receipt,preparation_receipt_sha256}',
    'frozen_test_source_sha256',r.verified_private_failure#>>'{provider_receipt,frozen_test_source_sha256}',
-   'retest_scope_sha256',authority->>'scope_sha256','find',r.replacement_find,'replace',r.replacement_with,
+   'retest_scope_sha256',authority->>'scope_sha256','private_stage_scope_verified',stage_scope IS NOT NULL,'find',r.replacement_find,'replace',r.replacement_with,
    'read_only',true,'dispatch_authorized',false,'installation_authorized',false,'original_job_completed',false,
    'production_changed',false);
  END IF;

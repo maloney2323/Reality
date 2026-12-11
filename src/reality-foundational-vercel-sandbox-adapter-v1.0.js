@@ -226,6 +226,7 @@ export async function stageExactPreparedCiArtifact({db,direction,env=process.env
   test_executed:false,external_publication_authorized:false,installation_authorized:false,
   original_job_completed:false,production_changed:false});
  const h=direction?.prepared_frozen_ci_admission;
+ const retest=direction?.private_corrective_retest;
  const uuid=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
  const fingerprint=/^sha256:[0-9a-f]{64}$/;
  const git=/^[0-9a-f]{40}$/;
@@ -264,12 +265,40 @@ export async function stageExactPreparedCiArtifact({db,direction,env=process.env
   const bytes=Buffer.from(p.private_test_bytes,'utf8');
   if(bytes.length<100||bytes.length>64000||'sha256:'+hash(bytes)!==p.frozen_test_source_sha256)
    return out('EXACT_PREPARED_CI_PRIVATE_STAGE_BYTES_MISMATCH');
+  let correction=null;
+  if(retest!=null){
+   if(!uuid.test(retest.attempt_id||'')||!Number.isSafeInteger(retest.attempt_number)||retest.attempt_number<2||
+    !fingerprint.test(retest.proposed_sha256||'')||!fingerprint.test(retest.retest_scope_sha256||'')||
+    !/^resp_[A-Za-z0-9_-]{4,160}$/.test(retest.model_response_id||''))
+    return out('EXACT_PRIVATE_CORRECTIVE_RETEST_SCOPE_UNVERIFIED');
+   const expected={provider:'PRIVATE_FROZEN_CI',require_private_stage:true,attempt_id:retest.attempt_id,attempt_number:retest.attempt_number,
+    owner_id:direction.owner_id,shift_id:direction.shift_id,original_work_id:direction.original_work_id,
+    source_commit_sha:p.source_head_sha,proposed_sha256:retest.proposed_sha256,model_response_id:retest.model_response_id};
+   correction=await call(db,'reality_read_exact_same_original_recovery_ci_candidate_v2',
+    {p_expected:expected},{fetchImpl,timeoutMs:5000});
+   if(correction?.status!=='SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION'||
+    correction.read_only!==true||['dispatch_authorized','installation_authorized','original_job_completed','production_changed'].some(k=>correction[k]!==false)||
+    correction.private_stage_scope_verified!==true||
+    Object.entries(expected).some(([k,v])=>!['provider','require_private_stage'].includes(k)&&correction[k]!==v)||
+    correction.source_ref!==p.source_ref||correction.maintenance_id!==p.maintenance_id||
+    correction.source_path!==p.target_source_path||correction.source_blob_sha!==p.target_source_blob_sha||
+    correction.preparation_receipt_sha256!==p.preparation_receipt_sha256||correction.frozen_test_source_sha256!==p.frozen_test_source_sha256||
+    correction.retest_scope_sha256!==retest.retest_scope_sha256||!fingerprint.test(correction.source_file_sha256||'')||
+    typeof correction.find!=='string'||correction.find.length<1||correction.find.length>16000||
+    typeof correction.replace!=='string'||correction.replace.length>16000||correction.find===correction.replace)
+    return out('EXACT_PRIVATE_CORRECTIVE_RETEST_SCOPE_UNVERIFIED');
+  }
   const SandboxClient=client??(await import('@vercel/sandbox')).Sandbox;
-  const name='reality-prepared-ci-'+p.preparation_receipt_sha256.slice(7,47);
+  // A correction may never replace or execute in the original runner.
+  const name=correction?'reality-retest-'+hash(JSON.stringify(['exact-private-retest-stage-v1',
+    correction.attempt_id,correction.preparation_receipt_sha256,correction.proposed_sha256,
+    correction.frozen_test_source_sha256,correction.retest_scope_sha256])).slice(0,40):
+   'reality-prepared-ci-'+p.preparation_receipt_sha256.slice(7,47);
   const provider={name,projectId:project,teamId:team,token};
   try{
    const current=await SandboxClient.get({...provider,resume:false,signal:AbortSignal.timeout(4500)});
-   if(current)return out('EXACT_PREPARED_CI_EXISTING_PRIVATE_STAGE_REQUIRES_INDEPENDENT_READ');
+   if(current)return out(correction?'EXACT_PRIVATE_CORRECTIVE_RETEST_EXISTING_STAGE_REQUIRES_INDEPENDENT_READ':
+    'EXACT_PREPARED_CI_EXISTING_PRIVATE_STAGE_REQUIRES_INDEPENDENT_READ');
    return out('EXACT_PREPARED_CI_PRIVATE_STAGE_LOOKUP_UNVERIFIED_NO_REPLAY');
   }catch(error){
    // On ambiguity never create or overwrite another session.
@@ -294,8 +323,21 @@ export async function stageExactPreparedCiArtifact({db,direction,env=process.env
    !Buffer.isBuffer(target)||target.length<1||target.length>2000000||occupied!==null||
    createHash('sha1').update('blob '+target.length+'\0').update(target).digest('hex')!==p.target_source_blob_sha)
    return out('EXACT_PREPARED_CI_PRIVATE_STAGE_TARGET_UNVERIFIED');
-  await sandbox.writeFiles([{path:destination,content:bytes,mode:0o400}],{signal:AbortSignal.timeout(4500)});
-  return out('EXACT_PREPARED_CI_PRIVATE_STAGE_WRITTEN_AWAITING_INDEPENDENT_VERIFICATION');
+  const files=[{path:destination,content:bytes,mode:0o400}];
+  if(correction){
+   const source=target.toString('utf8');
+   const index=source.indexOf(correction.find);
+   if(!Buffer.from(source,'utf8').equals(target)||'sha256:'+hash(target)!==correction.source_file_sha256||
+    index<0||source.indexOf(correction.find,index+1)!==-1)
+    return out('EXACT_PRIVATE_CORRECTIVE_RETEST_BASE_UNVERIFIED');
+   const edited=Buffer.from(source.slice(0,index)+correction.replace+source.slice(index+correction.find.length),'utf8');
+   if(edited.length<1||edited.length>2000000||edited.equals(target)||'sha256:'+hash(edited)!==correction.proposed_sha256)
+    return out('EXACT_PRIVATE_CORRECTIVE_RETEST_CORRECTION_UNVERIFIED');
+   files.push({path:root+'/'+p.target_source_path,content:edited,mode:0o400});
+  }
+  await sandbox.writeFiles(files,{signal:AbortSignal.timeout(4500)});
+  return out(correction?'EXACT_PRIVATE_CORRECTIVE_RETEST_STAGED_AWAITING_INDEPENDENT_VERIFICATION':
+   'EXACT_PREPARED_CI_PRIVATE_STAGE_WRITTEN_AWAITING_INDEPENDENT_VERIFICATION');
  }catch{return out('EXACT_PREPARED_CI_PRIVATE_STAGE_OUTCOME_UNVERIFIED_NO_REPLAY');}
 }
 

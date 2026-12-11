@@ -190,6 +190,9 @@ const identityFailure=(operation,value,fields)=>providerFailure(
 // write or execute the artifact, or treat a builder-supplied digest as proof.
 export async function verifyPrivatePreparedCiRunner({db,dbProject,direction,env=process.env,
  fetchImpl=fetch,call=shiftRpc,openSandbox=null}={}){
+ // Never qualify the original runner on a corrective request.
+ // The correction must acquire its distinct independent runner proof first.
+ if(direction?.private_corrective_retest!=null)return null;
  const h=direction?.prepared_frozen_ci_admission;
  if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
   db?.strictSecrets!==true||db.project!==dbProject||

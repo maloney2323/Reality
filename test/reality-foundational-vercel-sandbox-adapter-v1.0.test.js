@@ -302,10 +302,21 @@ test('exact frozen test stages only in the isolated VM and never executes or ove
   REALITY_VERIFIED_VERCEL_TEAM_ID:'team_TestRealm001',REALITY_EXACT_PREPARED_CI_SANDBOX_STAGE_TOKEN:'fixture-stage-token-only-long',
   REALITY_EXACT_PREPARED_CI_SANDBOX_READ_TOKEN:'fixture-read-token-only-long'};
  const dest='/vercel/sandbox/test/reality-prepared-maintenance-frozen.test.mjs';
+ const retest={attempt_id:'55555555-5555-4555-8555-555555555555',attempt_number:2,proposed_sha256:hex('export const mustStay = false;\n'),
+  retest_scope_sha256:hex('retest-only'),model_response_id:'resp_fixture_retest'};
  async function run(kind){
   let creates=0,writes=0;
-  const status=await stageExactPreparedCiArtifact({db,direction,env,
+  const corrective=kind.startsWith('retest');
+  const status=await stageExactPreparedCiArtifact({db,direction:corrective?{...direction,private_corrective_retest:retest}:direction,env,
    call:async(_db,rpc,args)=>{
+    if(rpc==='reality_read_exact_same_original_recovery_ci_candidate_v2'){
+     assert.equal(corrective,true);assert.equal(args.p_expected.require_private_stage,true);
+     return {...args.p_expected,status:'SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION',read_only:true,
+      ...h,source_ref:scope.source_ref,source_path:h.target_source_path,source_blob_sha:h.target_source_blob_sha,
+      private_stage_scope_verified:kind!=='retest-no-stage',source_file_sha256:hex(target),retest_scope_sha256:kind==='retest-unauthorized'?hex('wrong'):retest.retest_scope_sha256,
+      find:'true',replace:kind==='retest-incorrect'?'null':'false',
+      dispatch_authorized:false,installation_authorized:false,original_job_completed:false,production_changed:false};
+    }
     assert.equal(rpc,'reality_read_exact_prepared_maintenance_ci_stage_input_v1');
     assert.equal(args.p_preparation_receipt_sha256,h.preparation_receipt_sha256);
     return {...scope,...h,status:'EXACT_PRIVATE_FROZEN_CI_STAGE_INPUT_VERIFIED',private_staging_only:true,
@@ -314,8 +325,10 @@ test('exact frozen test stages only in the isolated VM and never executes or ove
      installation_authorized:false,production_changed:false};
    },client:{
     get:async({resume,name})=>{
-     assert.equal(resume,false);assert.equal(name,'reality-prepared-ci-'+h.preparation_receipt_sha256.slice(7,47));
-     if(kind==='exists')return {name};
+     assert.equal(resume,false);
+     if(corrective)assert.match(name,/^reality-retest-[a-f0-9]{40}$/);
+     else assert.equal(name,'reality-prepared-ci-'+h.preparation_receipt_sha256.slice(7,47));
+     if(kind==='exists'||kind==='retest-exists')return {name};
      throw Object.assign(Error('fixture'),{statusCode:kind==='ambiguous'?503:404});
     },
     create:async options=>{
@@ -326,7 +339,8 @@ test('exact frozen test stages only in the isolated VM and never executes or ove
       readFileToBuffer:async({path})=>path===dest?(kind==='occupied'?Buffer.from('do not replace'):null):
        path.endsWith('.git/HEAD')?Buffer.from(commit+'\n'):target,
       writeFiles:async files=>{
-       writes++;assert.deepEqual(files,[{path:dest,content:Buffer.from(testBytes),mode:0o400}]);
+       writes++;assert.deepEqual(files,[{path:dest,content:Buffer.from(testBytes),mode:0o400},
+        ...(corrective?[{path:'/vercel/sandbox/src/fixture.js',content:Buffer.from('export const mustStay = false;\n'),mode:0o400}]:[])]);
       },
       runCommand:()=>{throw Error('STAGING_MUST_NEVER_EXECUTE');}
      };
@@ -339,6 +353,14 @@ test('exact frozen test stages only in the isolated VM and never executes or ove
  assert.equal(yes.status.approval_issued,false);
  assert.equal(yes.status.test_executed,false);
  assert.equal(yes.writes,1);
+ const again=await run('retest');
+ assert.equal(again.status.status,'EXACT_PRIVATE_CORRECTIVE_RETEST_STAGED_AWAITING_INDEPENDENT_VERIFICATION');
+ assert.equal(again.status.test_executed,false);
+ assert.equal(again.writes,1);
+ const existing=await run('retest-exists');
+ assert.equal(existing.status.status,'EXACT_PRIVATE_CORRECTIVE_RETEST_EXISTING_STAGE_REQUIRES_INDEPENDENT_READ');
+ assert.equal(existing.creates+existing.writes,0);
+ for(const kind of ['retest-unauthorized','retest-incorrect','retest-no-stage'])assert.equal((await run(kind)).writes,0,kind);
  assert.doesNotMatch(JSON.stringify(yes.status),/private frozen test bytes only|fixture-stage-token/);
  for(const k of ['exists','ambiguous','changed','occupied']){
   const bad=await run(k);assert.equal(bad.writes,0,k);
