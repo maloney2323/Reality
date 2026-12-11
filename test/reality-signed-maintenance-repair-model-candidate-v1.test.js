@@ -791,7 +791,9 @@ test('Universe runs only the exact witnessed candidate and requires a separate s
    return {...receipt,status:'EXACT_SIGNED_MAINTENANCE_CANDIDATE_RETURN_VERIFIED',original_work_id:alter?'wrong':scope.original_work_id};}};
  const denied='EXACT_SIGNED_REPAIR_CANDIDATE_WAKE_UNVERIFIED_NO_REPLAY';
  for(const changed of [{guard:{...guard,revision:23}},{delivery:{...delivery,event_id:uid(7)}},
-  {release:{...release,worker_run_id:uid(9)}},{env:{...cfg,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'}}])
+  {release:{...release,worker_run_id:uid(9)}},{env:{...cfg,VERCEL_GIT_COMMIT_SHA:'d'.repeat(40)}},
+  {guard:{...guard,original_job_completed:true}},
+  {env:{...cfg,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'}}])
   assert.equal((await Universe.runClaimedMaintenanceCandidateWake({...args,...changed})).status,denied);
  assert.equal(generated,0);assert.equal(reads,0);
  alter=true;

@@ -56,9 +56,18 @@ test('fail closed on forged owner-original, install, settlement and unsourced ev
 test('the running signed worker uses this guard and the existing read-only original gate remains owner-scoped',()=>{
  const worker=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(worker,/isSignedMaintenanceOriginalLineageMissing\(sameOriginalPostmaintenanceGate\)/);
- assert.match(worker,/SIGNED_MAINTENANCE_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_REQUIRED/);
- assert.match(worker,/reality_read_same_original_postmaintenance_gate_v1/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const start=universe.indexOf('async function stageClaimedOriginalLineage');
+ const scope=universe.slice(start,universe.indexOf('\nasync function ',start+1));
+ assert.match(worker,/Universe\.stageClaimedOriginalLineage\(/);
+ assert.match(worker,/evidence\.original_work_id!==direction\.original_work_id/);
+ assert.match(worker,/evidence\.original_claim_admitted!==false/);
+ assert.match(scope,/reality_read_exact_signed_original_lineage_scope_v1/);
+ assert.match(scope,/delivery\.owner_id!==direction\.owner_id/);
+ assert.match(scope,/guard\.continuity_head_sha256!==direction\.continuity_head_sha256/);
+ assert.match(scope,/gate\[k\]===direction\[k\]/);
+ const release=readFileSync(new URL('../.github/workflows/reality-signed-maintenance-target-continuation-v1.yml',import.meta.url),'utf8');
+ assert.match(release,/-f test\/reality-exact-signed-original-lineage-evidence-v1\.sql/);
  const sql=readFileSync(new URL(
   '../supabase/migrations/20261120184500_existing_original_business_linkage_gate_v1.sql',
   import.meta.url),'utf8');

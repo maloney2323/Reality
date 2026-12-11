@@ -60,6 +60,18 @@ jobs:
   exact-owner-shift-target-proof:
     runs-on: ubuntu-latest
     timeout-minutes: 7
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -67,6 +79,20 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
+      - name: Verify exact owner original before maintenance can advance
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: isolated-postgres
+        run: |
+          set -euo pipefail
+          createdb reality_exact_signed_original_lineage
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.read_original_postmaintenance_gate_scoped_v1/,$p' sql/reality-exact-signed-original-lineage-evidence-v1.sql > "$RUNNER_TEMP/exact-lineage-bodies.sql"
+          test -s "$RUNNER_TEMP/exact-lineage-bodies.sql"
+          PGDATABASE=reality_exact_signed_original_lineage psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-exact-signed-original-lineage-schema-v1.sql -f "$RUNNER_TEMP/exact-lineage-bodies.sql" \
+            -f test/reality-exact-signed-original-lineage-evidence-v1.sql
       - name: Verify exact frozen repair target and original-shift continuation boundary
         run: |
           checked=0

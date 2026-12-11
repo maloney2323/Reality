@@ -1707,6 +1707,7 @@ async function runClaimedMaintenanceCandidateWake({
  if(!scope||env.VERCEL_ENV!=='preview'||
   env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE'||
+  !/^[a-f0-9]{40}$/.test(scope.release_sha||'')||env.VERCEL_GIT_COMMIT_SHA!==scope.release_sha||
   claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.execution_authorized!==false||
   claim.original_job_completed!==false||claim.production_changed!==false||
   delivery?.kind!=='RESUME'||delivery.event_id!==scope.event_id||claim.event_id!==scope.event_id||
