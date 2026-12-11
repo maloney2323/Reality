@@ -1142,6 +1142,16 @@ BEGIN
     EXCEPTION WHEN OTHERS THEN
      RAISE WARNING 'SETTLEMENT_SUCCESSOR_QUALIFICATION_PENDING_DURABLE_LEARNING_RETAINED';
     END;
+    BEGIN
+     IF pg_catalog.to_regprocedure('reality_internal.recompile_exact_returned_chat_rejection_v1(uuid)') IS NOT NULL THEN
+      ledger_stage:=reality_internal.recompile_exact_returned_chat_rejection_v1(NEW.claim_id);
+      IF ledger_stage->>'status'='SIGNED_CHAT_RECOVERY_SAME_ORIGINAL_GRAPH_CONSTRAINED_SPEC' THEN
+       PERFORM reality_internal.reconcile_current_qualification_proofs_v1((ledger_stage->>'shift_id')::uuid);
+      END IF;
+     END IF;
+    EXCEPTION WHEN OTHERS THEN
+     RAISE WARNING 'CHAT_REJECTION_SUCCESSOR_QUALIFICATION_PENDING_VERDICT_RETAINED';
+    END;
     PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NULL);
    END IF;
   ELSE

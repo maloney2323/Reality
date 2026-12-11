@@ -57,7 +57,7 @@ CREATE TABLE reality_internal.chat_work_handoffs_v1(message_id uuid,owner_id uui
 ALTER TABLE reality_internal.genuine_capability_queue_v1 ADD COLUMN quarantine_receipt_sha256 text,
  ADD COLUMN qualified_candidate jsonb,ADD COLUMN recovery_spec jsonb,ADD COLUMN recovery_spec_sha256 text,
  ADD COLUMN blocker_receipt_sha256 text,ADD COLUMN source_message_id uuid,ADD COLUMN conversation_id uuid,
- ADD COLUMN source_sha256 text,ADD COLUMN claim_id uuid;
+ ADD COLUMN source_sha256 text,ADD COLUMN claim_id uuid,ADD COLUMN frozen_suite_ref text,ADD COLUMN claim_expires_at timestamptz;
 GRANT SELECT,INSERT ON public.reality_chat_messages,reality_internal.chat_work_handoffs_v1 TO service_role;
 
 -- Fixture for the already-qualified observer interface. The wrapper still
@@ -95,7 +95,7 @@ DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); rt uuid:=gen_rand
  current_review uuid; verdict jsonb; digest text;
 BEGIN
  roots:='["api/reality/governed-employee-shift-worker.js","api/reality/generalized-original-install-review.js","api/reality/generalized-owner-install-approval.js"]';
- spec:=jsonb_build_object('source_relevance_roots',roots);
+ spec:=jsonb_build_object('schema','reality-recovery-compiler-capability-spec-v1','source_relevance_roots',roots);
  spec_hash:='sha256:'||encode(extensions.digest(spec::text,'sha256'),'hex');
  mh:=encode(sha256(convert_to(content,'UTF8')),'hex');
  candidate:=jsonb_build_object('spec_sha256',spec_hash,'blocker_receipt_sha256',gap,'original_work_id',original,
@@ -174,6 +174,7 @@ BEGIN
  verdict:=jsonb_build_object('schema','reality-independent-signed-chat-target-review-v1',
   'trigger_id',target,'owner_id',o,'original_work_id',original,'candidate_sha256',candidate_digest,
   'review_id',current_review,'review_worker_run_id',prev,'tree_sha',sha,'target_in_graph',false,
+  'target_path','src/fixture.js','spec_sha256',spec_hash,'blocker_receipt_sha256',gap,
   'installation_authorized',false,'production_changed',false,'original_job_completed',false,'full_goal_accepted',false);
  digest:='sha256:'||encode(extensions.digest(verdict::text,'sha256'),'hex');
  UPDATE reality_internal.genuine_capability_queue_v1
@@ -197,6 +198,31 @@ BEGIN
  THEN RAISE EXCEPTION 'EXACT_CHAT_VERDICT_NOT_REOBSERVED: %',out; END IF;
  IF public.reality_ack_exact_signed_chat_target_review_v1(ev,r,l,sha,target,NULL) IS NOT NULL
  THEN RAISE EXCEPTION 'CHAT_VERDICT_ACKNOWLEDGEMENT_REPLAYED'; END IF;
+ -- Make the older rejected job share the owner but not the original.
+ UPDATE reality_internal.genuine_capability_queue_v1
+ SET original_work_id='work:'||repeat('5',32),phase='SIGNED_CHAT_RECOVERY_RELEVANCE_REJECTED'
+ WHERE trigger_id=first_try;
+ IF reality_internal.recompile_exact_returned_chat_rejection_v1(l) IS NOT NULL
+ THEN RAISE EXCEPTION 'CHAT_RECOMPILED_BEFORE_VERIFIER_CLOSED'; END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1
+ SET status='COMPLETED',finished_at=clock_timestamp() WHERE run_id=r;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1
+ SET released_at=clock_timestamp() WHERE claim_id=l;
+ out:=reality_internal.recompile_exact_returned_chat_rejection_v1(l);
+ IF NOT coalesce(out @> jsonb_build_object(
+    'status','SIGNED_CHAT_RECOVERY_SAME_ORIGINAL_GRAPH_CONSTRAINED_SPEC','trigger_id',target,
+    'original_work_id',original,'shift_id',sh,'prior_rejection_receipt_sha256',digest,
+    'installation_authorized',false,'original_job_completed',false,'production_changed',false),false)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.genuine_capability_queue_v1 WHERE trigger_id=target
+    AND phase='SIGNED_CHAT_RECOVERY_SPEC_FROZEN' AND claim_id IS NULL AND qualified_candidate IS NULL
+    AND recovery_spec->>'rejected_target_path'='src/fixture.js'
+    AND qualification_receipt->>'relevance_revision_count'='1'
+    AND qualification_receipt#>>'{prior_review_epoch,prior_qualification_receipt,target_review_receipt_sha256}'=digest)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.genuine_capability_queue_v1 WHERE trigger_id=first_try
+    AND phase='SIGNED_CHAT_RECOVERY_RELEVANCE_REJECTED' AND original_work_id='work:'||repeat('5',32))
+ THEN RAISE EXCEPTION 'SIGNED_CHAT_RECOMPILE_CHANGED_WRONG_ORIGINAL_OR_LOST_PROOF: %',out; END IF;
+ IF reality_internal.recompile_exact_returned_chat_rejection_v1(l) IS NOT NULL
+ THEN RAISE EXCEPTION 'SIGNED_CHAT_RECOMPILE_USED_REVISION_BUDGET_TWICE'; END IF;
 END $expired$;
 RESET ROLE;
 SELECT 'EXACT_EXPIRED_CHAT_REVIEW_REENTERED_WITHOUT_OTHER_ATTEMPT';
@@ -205,7 +231,7 @@ SELECT 'EXACT_EXPIRED_CHAT_REVIEW_REENTERED_WITHOUT_OTHER_ATTEMPT';
 -- attempt may spend its one changed-release allowance, with evidence kept.
 ALTER TABLE reality_internal.genuine_capability_queue_v1
  ADD COLUMN created_at timestamptz DEFAULT clock_timestamp(),
- ADD COLUMN claim_expires_at timestamptz;
+ ADD COLUMN IF NOT EXISTS claim_expires_at timestamptz;
 SET ROLE service_role;
 DO $revised$
 DECLARE o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid(); rt uuid:=gen_random_uuid(); ev uuid:=gen_random_uuid();

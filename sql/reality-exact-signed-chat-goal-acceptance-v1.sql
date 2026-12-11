@@ -1359,3 +1359,122 @@ REVOKE ALL ON FUNCTION public.reality_fence_exact_signed_chat_quarantine_v1(uuid
 GRANT EXECUTE ON FUNCTION public.reality_fence_exact_signed_chat_quarantine_v1(uuid,uuid,uuid,text,text,uuid,text) TO service_role;
 REVOKE ALL ON FUNCTION public.reality_record_exact_signed_chat_quarantine_v1(uuid,uuid,uuid,text,text,uuid,text,text,text,text,bigint,text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_record_exact_signed_chat_quarantine_v1(uuid,uuid,uuid,text,text,uuid,text,text,text,text,bigint,text,text) TO service_role;
+
+-- After the existing independent review worker closes, prepare only the
+-- rejected attempt named by that signed event. This does not claim a model
+-- invocation, activate a release, publish a candidate or mint authority.
+CREATE OR REPLACE FUNCTION reality_internal.recompile_exact_returned_chat_rejection_v1(p_lease uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $recompile$
+DECLARE e record; q reality_internal.genuine_capability_queue_v1%rowtype;
+ g jsonb; old_review jsonb; archive jsonb; spec jsonb; spec_hash text;
+BEGIN
+ SELECT v.event_id,v.owner_id,v.shift_id,v.original_work_id,v.source_ref,v.continuity_head_sha256,
+  v.continuity_revision,v.source_receipt_sha256,w.worker_run_id,a.release_sha,a.runtime_scope
+ INTO STRICT e
+ FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w ON w.worker_lease_id=l.claim_id
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
+ JOIN reality_internal.final_loop_resume_events_v1 v ON v.governed_wake_worker_run_id=r.run_id
+  AND v.release_continuation_claim_id=w.release_claim_id AND v.owner_id=w.owner_id AND v.shift_id=w.shift_id
+ JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+  AND a.owner_id=v.owner_id AND a.shift_id=v.shift_id AND a.release_sha=w.running_release_sha
+  AND a.release_ref=w.running_release_ref
+ WHERE l.claim_id=p_lease AND l.worker_key='preview-governed-employee-shift-worker'
+  AND l.released_at>=r.finished_at AND r.finished_at<=l.lease_expires_at AND r.started_at>=l.claimed_at
+  AND r.status='COMPLETED' AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+  AND v.signal_next_action='INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET'
+  AND a.capability_key=v.signal_next_action AND a.capability_key=ANY(w.registered_capabilities)
+  AND v.signal_kind='QUALIFIER_PROOF_CHANGED' AND v.state='SHADOW_OBSERVED'
+  AND v.governed_wake_nonce IS NOT NULL AND v.governed_wake_request_id IS NOT NULL
+  AND v.event_causality_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   v.shift_id::text||'|'||v.original_work_id||'|'||v.continuity_head_sha256||'|'||v.continuity_revision::text||'|'||
+   v.previous_receipt_sha256||'|'||v.source_receipt_sha256,'UTF8')),'hex')
+  AND v.observed_at BETWEEN r.started_at AND r.finished_at AND a.state='CLAIMED_ONCE'
+  AND a.provider_alias_observed_at>=a.claimed_at AND a.provider_alias_observed_at<=r.started_at
+  AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+  AND a.runtime_scope @> '{"target_environment":"CANONICAL_BENCHMARK_PREVIEW","chat_goal_qualification_only":true,
+    "production_changed":false,"child_execution_enabled":false,"parent_delivery_enabled":false,
+    "independent_gateway_ci_verified":true,"independent_qualification_branch_verified":true}'::jsonb
+  AND a.runtime_scope @> pg_catalog.jsonb_build_object('original_work_id',v.original_work_id,'source_ref',v.source_ref,
+    'candidate_sha256',v.source_receipt_sha256,'continuity_head_sha256',v.continuity_head_sha256,'continuity_revision',v.continuity_revision)
+  AND reality_internal.signed_chat_goal_active_shift_v1(v.owner_id,v.shift_id);
+ g:=public.reality_read_final_loop_shared_continuity_guard_v1(e.shift_id);
+ IF NOT coalesce(g @> pg_catalog.jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED',
+    'owner_id',e.owner_id,'shift_id',e.shift_id,'continuity_root_id',e.runtime_scope->>'continuity_root_id',
+    'continuity_head_sha256',e.continuity_head_sha256,'revision',e.continuity_revision,
+    'execution_authorized',false,'worldline_parent_links_verified',true,'unverified_handoffs',0),false)
+ OR (SELECT count(*) FROM pg_catalog.jsonb_array_elements(g->'obligations') item
+     WHERE item @> pg_catalog.jsonb_build_object('original_work_id',e.original_work_id,'source_ref',e.source_ref,
+      'continuity_identity_verified',true,'source_proof_verified',true,'qualifier_digest_verified',true,
+      'independent_original_outcome_verified',false))<>1 THEN RETURN NULL; END IF;
+ SELECT v.* INTO STRICT q FROM reality_internal.genuine_capability_queue_v1 v
+ JOIN reality_internal.chat_work_handoffs_v1 w ON w.message_id=v.source_message_id
+  AND w.owner_id=v.owner_id AND w.conversation_id=v.conversation_id AND w.message_sha256=v.source_sha256
+ JOIN public.reality_chat_messages m ON m.id=w.message_id AND m.role='user'
+  AND m.user_id=w.owner_id AND m.conversation_id=w.conversation_id AND m.request_id=w.request_id
+ WHERE v.trigger_id::text=e.runtime_scope->>'attempt_id' AND v.owner_id=e.owner_id
+  AND v.original_work_id=e.original_work_id AND v.source_ref=e.source_ref
+  AND v.source_kind='SIGNED_CHAT_DEVELOPMENT_RECOVERY' AND v.phase='SIGNED_CHAT_RECOVERY_RELEVANCE_REJECTED'
+  AND v.quarantine_receipt_sha256 IS NULL AND coalesce(v.qualification_receipt->>'relevance_revision_count','0')='0'
+  AND v.recovery_spec->>'schema' IN ('reality-recovery-compiler-capability-spec-v1','reality-recovery-compiler-capability-spec-v2')
+  AND v.recovery_spec_sha256='sha256:'||pg_catalog.encode(extensions.digest(v.recovery_spec::text,'sha256'),'hex')
+  AND v.qualified_candidate->>'candidate_sha256'=e.source_receipt_sha256
+  AND v.qualified_candidate->>'candidate_sha256'='sha256:'||pg_catalog.encode(extensions.digest((v.qualified_candidate-'candidate_sha256')::text,'sha256'),'hex')
+  AND v.qualified_candidate @> pg_catalog.jsonb_build_object('original_work_id',v.original_work_id,
+     'spec_sha256',v.recovery_spec_sha256,'blocker_receipt_sha256',v.blocker_receipt_sha256)
+  AND v.qualification_receipt->>'target_review_receipt_sha256'=
+     'sha256:'||pg_catalog.encode(extensions.digest((v.qualification_receipt->'target_review')::text,'sha256'),'hex')
+  AND v.qualification_receipt->'target_review' @> pg_catalog.jsonb_build_object(
+    'schema','reality-independent-signed-chat-target-review-v1','owner_id',e.owner_id,
+    'original_work_id',e.original_work_id,'trigger_id',v.trigger_id,'candidate_sha256',e.source_receipt_sha256,
+    'spec_sha256',v.recovery_spec_sha256,'blocker_receipt_sha256',v.blocker_receipt_sha256,
+    'review_worker_run_id',e.worker_run_id,'target_in_graph',false,'full_goal_accepted',false,
+    'installation_authorized',false,'original_job_completed',false,'production_changed',false)
+  AND v.qualification_receipt#>>'{target_review,review_id}'=v.qualification_receipt#>>'{target_review_lease,review_id}'
+  AND v.qualification_receipt#>>'{target_review,target_path}'=v.qualified_candidate->>'target_path'
+  AND w.message_sha256=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(m.content,'UTF8')),'hex')
+  AND w.development @> pg_catalog.jsonb_build_object('phase','CI_VERIFIED','original_work_id',e.original_work_id,
+    'installation_authorized',false,'original_job_completed',false,'production_changed',false)
+  AND w.development#>>'{evidence,goal_gap_receipt_sha256}'=v.blocker_receipt_sha256
+ FOR UPDATE OF v SKIP LOCKED;
+ old_review:=q.qualification_receipt->'target_review';
+ archive:=pg_catalog.jsonb_build_object('prior_candidate',q.qualified_candidate,
+  'prior_spec_sha256',q.recovery_spec_sha256,'prior_claim_id',q.claim_id,
+  'prior_qualification_receipt',q.qualification_receipt,'revision_source_review_worker_run_id',e.worker_run_id,'revision_source_review_event_id',e.event_id,
+  'revised_at',clock_timestamp(),'revised_release_sha',e.release_sha,
+  'original_job_completed',false,'installation_authorized',false,'production_changed',false);
+ spec:=q.recovery_spec||pg_catalog.jsonb_build_object(
+  'schema','reality-recovery-compiler-capability-spec-v2',
+  'patch_strategy','FROZEN_GITHUB_LINE_SPAN_INDEPENDENT_EXACT_ANCHOR',
+  'line_span_max_lines',81,'source_size_max_bytes',210000,'source_excerpt_max_chars',36000,
+  'target_selection_policy','CURRENT_PINNED_ENTRYPOINT_GRAPH_ONLY',
+  'prior_target_rejection_receipt_sha256',q.qualification_receipt->>'target_review_receipt_sha256',
+  'rejected_target_path',old_review->>'target_path',
+  'full_goal_accepted',false,'installation_authorized',false,'original_job_completed',false,
+  'production_changed',false);
+ spec_hash:='sha256:'||pg_catalog.encode(extensions.digest(spec::text,'sha256'),'hex');
+ -- Preserve the complete rejected epoch. One new candidate has its own
+ -- bounded review lease budget; the prior candidate and failures never vanish.
+ update reality_internal.genuine_capability_queue_v1 set
+  phase='SIGNED_CHAT_RECOVERY_SPEC_FROZEN',claim_id=null,claim_expires_at=null,
+  qualified_candidate=null,recovery_spec=spec,recovery_spec_sha256=spec_hash,
+  frozen_suite_ref='recovery-spec:'||spec_hash,
+  qualification_receipt=(q.qualification_receipt
+   -array['target_review','target_review_receipt_sha256','target_review_lease',
+    'target_reviewed_at','target_review_retry_count','target_review_last_failure',
+    'target_review_failure_receipt_sha256','target_review_failure_history',
+    'target_review_next_action','last_target_rejection','continuity_source_probe','continuity_source_probe_sha256'])
+   ||pg_catalog.jsonb_build_object('relevance_revision_count',1,
+     'prior_review_epoch',archive,'revision_policy','ONE_GRAPH_CONSTRAINED_CANDIDATE_DISTINCT_EPOCH',
+     'revised_spec_sha256',spec_hash),
+  updated_at=clock_timestamp()
+ where trigger_id=q.trigger_id and phase='SIGNED_CHAT_RECOVERY_RELEVANCE_REJECTED';
+ if not found then raise exception 'CHAT_TARGET_REVISION_CONCURRENT_DRIFT';end if;
+ return pg_catalog.jsonb_build_object('status','SIGNED_CHAT_RECOVERY_SAME_ORIGINAL_GRAPH_CONSTRAINED_SPEC',
+  'trigger_id',q.trigger_id,'original_work_id',q.original_work_id,'shift_id',e.shift_id,'prior_spec_sha256',q.recovery_spec_sha256,
+  'revised_spec_sha256',spec_hash,'prior_rejection_receipt_sha256',q.qualification_receipt->>'target_review_receipt_sha256',
+  'original_job_completed',false,'installation_authorized',false,'production_changed',false,'new_shift_started',false);
+EXCEPTION WHEN NO_DATA_FOUND OR TOO_MANY_ROWS THEN RETURN NULL;
+END $recompile$;
+REVOKE ALL ON FUNCTION reality_internal.recompile_exact_returned_chat_rejection_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.recompile_exact_returned_chat_rejection_v1(uuid) TO service_role;
