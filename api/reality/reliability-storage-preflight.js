@@ -3,9 +3,50 @@
 import { resolveReliabilityBenchmarkDb } from '../../src/reality-reliability-db-boundary-v0.1.js';
 import { createUniversePostgresPersistence } from '../../src/reality-universe-postgres-persistence-v0.1.js';
 const ALLOWED_BRANCH='feature/reality-drift-live-continuity-v1-20261024';
+const CHECKPOINT_BRANCH='reality/isolated-openai-governance-gateway-20261108';
+const ISOLATED_PROJECT='txqgqqievsttobujcsli';
+const BENCHMARK_PROJECT='hvkfreoagbrphwghjajw';
+const ISOLATED_ORIGIN='https://'+ISOLATED_PROJECT+'.supabase.co';
+
+// Only the isolated checkpoint preview can use this path. Read zero rows
+// through its own branch-only key; no auth fallback, wake or execution.
+async function isolatedCheckpointPreflight(req,res,env=process.env,request=fetch){
+ const result=(status,extra={})=>res.status(200).json({ok:true,status,
+  database_project:ISOLATED_PROJECT,credential_compatibility_verified:status==='ISOLATED_SERVICE_READ_VERIFIED',
+  execution_authorized:false,worker_started:false,model_calls:0,writes:0,...extra});
+ if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==CHECKPOINT_BRANCH||
+  Object.keys(req.query||{}).length||
+  env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='ISOLATED_PREVIEW'||
+  env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF!==BENCHMARK_PROJECT||
+  [env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF,env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF,
+   env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF,env.REALITY_RELIABILITY_BENCHMARK_PROJECT_REF,
+   env.REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF].some(v=>v!==ISOLATED_PROJECT)||
+  [env.REALITY_UNIVERSE_PERSISTENCE_URL,env.REALITY_PERSONAL_CHAT_SUPABASE_URL,
+   env.REALITY_RELIABILITY_BENCHMARK_SUPABASE_URL,env.SUPABASE_URL].some(v=>v!==ISOLATED_ORIGIN)||
+  [env.REALITY_UNIVERSE_PERSISTENCE_ENABLED,env.REALITY_CONTINUOUS_RELIABILITY_ENABLED,
+   env.REALITY_FINAL_LOOP_EVENT_TRIGGER_ENABLED,env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_STAGING_ENABLED,
+   env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED,env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED,
+   env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ENABLED,env.REALITY_RELEASE_CHAT_OWNER_ENABLED].some(v=>v!=='false'))
+  return result('ISOLATED_CHECKPOINT_PREFLIGHT_SCOPE_REJECTED');
+ const key=env.REALITY_UNIVERSE_PERSISTENCE_KEY?.trim();
+ if(!key)return result('ISOLATED_CREDENTIAL_UNAVAILABLE');
+ try{
+  const headers={apikey:key,accept:'application/json'};
+  if(!key.startsWith('sb_'))headers.authorization='Bearer '+key;
+  const response=await request(ISOLATED_ORIGIN+'/rest/v1/universe_events?select=event_id&limit=0',{
+   method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
+  if(!response.ok)return result([401,403].includes(response.status)?
+   'ISOLATED_CREDENTIAL_NOT_AUTHORIZED':'ISOLATED_SERVICE_READ_FAILED',{http_status:response.status});
+  const body=await response.json();
+  return result(Array.isArray(body)&&body.length===0?
+   'ISOLATED_SERVICE_READ_VERIFIED':'ISOLATED_SERVICE_RESPONSE_UNVERIFIED');
+ }catch{return result('ISOLATED_SERVICE_READ_UNAVAILABLE');}
+}
+
 export default async function handler(req,res){
   res.setHeader('Cache-Control','no-store');
   if(req.method!=='GET')return res.status(405).json({ok:false,code:'METHOD_NOT_ALLOWED'});
+  if(process.env.VERCEL_GIT_COMMIT_REF===CHECKPOINT_BRANCH)return isolatedCheckpointPreflight(req,res);
   if(process.env.VERCEL_ENV!=='preview' || process.env.VERCEL_GIT_COMMIT_REF!==ALLOWED_BRANCH)
     return res.status(404).json({ok:false,code:'NOT_AVAILABLE'});
   let db;
