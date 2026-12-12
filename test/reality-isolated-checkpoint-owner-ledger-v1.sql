@@ -4,8 +4,7 @@ BEGIN;
 DO $roles$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon;END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated;END IF;
- -- The throwaway PostgreSQL instance must mirror managed Supabase. Keep
- -- application RLS and the unprivileged Auth roles unchanged.
+ -- The disposable PostgreSQL instance must match the managed service role.
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN
   CREATE ROLE service_role BYPASSRLS;
  ELSE
@@ -68,6 +67,19 @@ CREATE TRIGGER final_loop_governed_resume_v1 AFTER INSERT ON reality_internal.fi
  FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
 \ir ../sql/reality-governed-signed-worker-release-control-plane-v1.sql
 \ir ../sql/reality-isolated-checkpoint-owner-ledger-connection-v1.sql
+-- Exercise the shipped identity predicate before replacing it with the
+-- private fixture selector. GitHub runners must not impersonate the real DB.
+DO $identity$ BEGIN
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM
+  (encode(sha256(convert_to((pg_control_system()).system_identifier::text,'UTF8')),'hex')
+   = 'fa3e88b6e23b69a111adcc3229278e1533accae0021123a3c5453126ddf1c6db') THEN
+  RAISE EXCEPTION 'NATIVE_ISOLATED_DATABASE_IDENTITY_MISMATCH';
+ END IF;
+END $identity$;
+CREATE OR REPLACE FUNCTION reality_internal.isolated_checkpoint_database_identity_v1()
+RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $fixture$
+ SELECT current_setting('reality.fixture.database_project_ref',true)='txqgqqievsttobujcsli'
+$fixture$;
 DO $test$
 DECLARE
  own uuid:='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
@@ -119,10 +131,10 @@ BEGIN
  PERFORM set_config('reality.runtime.isolated_checkpoint_wake_enabled','true',true);
  PERFORM set_config('reality.runtime.isolated_checkpoint_release_sha',release,true);
  PERFORM set_config('role','service_role',true);
- PERFORM set_config('reality.runtime.database_project_ref','hvkfreoagbrphwghjajw',true);
+ PERFORM set_config('reality.fixture.database_project_ref','hvkfreoagbrphwghjajw',true);
  prepared:=public.reality_prepare_governed_signed_worker_release_v1(own,sh,target,release,br,k,repeat('d',40),br,10,h,h,scope);
  IF prepared->>'status' IS DISTINCT FROM 'ISOLATED_CHECKPOINT_PREPARATION_SCOPE_UNVERIFIED' THEN RAISE EXCEPTION 'wrong database accepted: %',prepared;END IF;
- PERFORM set_config('reality.runtime.database_project_ref','txqgqqievsttobujcsli',true);
+ PERFORM set_config('reality.fixture.database_project_ref','txqgqqievsttobujcsli',true);
  prepared:=public.reality_prepare_governed_signed_worker_release_v1(own,sh,target,release,br,k,repeat('d',40),br,10,h,h,scope);
  IF prepared->>'status' IS DISTINCT FROM 'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'
   OR prepared->>'execution_authorized' IS DISTINCT FROM 'false'

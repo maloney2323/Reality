@@ -1,13 +1,25 @@
 -- Isolated project only. Do not append to the canonical migration stack.
 -- No new tables, triggers, engines, or approval endpoints. Extends the
 -- existing release Ledger and the existing owner/worker RPC names.
--- The installed database setting must be independently verified before use.
+-- The native database identity must be independently verified before use.
 ALTER TABLE reality_internal.governed_worker_release_approvals_v1
  ADD COLUMN IF NOT EXISTS runtime_scope jsonb;
 
+-- Read the PostgreSQL identity that was verified through the isolated and
+-- canonical provider endpoints. This is not writable by the caller and
+-- does not depend on a session setting or an authority-bearing input.
+CREATE OR REPLACE FUNCTION reality_internal.isolated_checkpoint_database_identity_v1()
+RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $fn$
+ SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+  (pg_catalog.pg_control_system()).system_identifier::text,'UTF8')),'hex')
+  = 'fa3e88b6e23b69a111adcc3229278e1533accae0021123a3c5453126ddf1c6db'
+$fn$;
+REVOKE ALL ON FUNCTION reality_internal.isolated_checkpoint_database_identity_v1() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.isolated_checkpoint_database_identity_v1() TO service_role;
+
 -- Isolated checkpoint specialization of the existing preparation RPC.
 -- Deployment of this contract is isolated-only; the administrator-owned
--- database pin must match the independently checked controller scope.
+-- native identity must match the independently checked controller scope.
 CREATE OR REPLACE FUNCTION public.reality_prepare_governed_signed_worker_release_v1(
  p_owner_id uuid,p_shift_id uuid,p_scheduled_alias text,p_release_sha text,p_release_ref text,
  p_capability_key text,p_previous_release_sha text,p_previous_release_ref text,
@@ -22,7 +34,7 @@ DECLARE
  rec reality_internal.governed_worker_release_approvals_v1%ROWTYPE;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_RELEASE_PREPARE_SERVICE_ONLY';END IF;
- IF pg_catalog.current_setting('reality.runtime.database_project_ref',true) IS DISTINCT FROM 'txqgqqievsttobujcsli'
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
   OR NOT coalesce(s @> pg_catalog.jsonb_build_object(
    'authority_lane','ISOLATED_HISTORICAL_CHECKPOINT','runtime_database_project_ref','txqgqqievsttobujcsli',
    'owner_id',p_owner_id,'shift_id',p_shift_id,'release_sha',p_release_sha,'release_ref',p_release_ref,
@@ -122,7 +134,7 @@ BEGIN
    'owner_approval_granted',false);
  END IF;
  IF rec.runtime_scope->>'authority_lane'='ISOLATED_HISTORICAL_CHECKPOINT' AND
-   (pg_catalog.current_setting('reality.runtime.database_project_ref',true) IS DISTINCT FROM 'txqgqqievsttobujcsli'
+   (reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
     OR pg_catalog.current_setting('request.jwt.claim.role',true) IS DISTINCT FROM 'authenticated'
     OR rec.runtime_scope->>'runtime_database_project_ref' IS DISTINCT FROM 'txqgqqievsttobujcsli')
  THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_CHECKPOINT_APPROVAL_SCOPE_UNVERIFIED','owner_approval_granted',false);
@@ -200,7 +212,7 @@ BEGIN
    'owner_approval_granted',false);
  END IF;
  IF a.runtime_scope->>'authority_lane'='ISOLATED_HISTORICAL_CHECKPOINT' THEN
-  IF pg_catalog.current_setting('reality.runtime.database_project_ref',true) IS DISTINCT FROM 'txqgqqievsttobujcsli'
+  IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
     OR a.runtime_scope->>'runtime_database_project_ref' IS DISTINCT FROM 'txqgqqievsttobujcsli'
   THEN RETURN pg_catalog.jsonb_build_object('status','SIGNED_RELEASE_EXACT_OWNER_APPROVAL_NOT_FOUND','owner_approval_granted',false);
   END IF;
@@ -288,7 +300,7 @@ DECLARE a reality_internal.governed_worker_release_approvals_v1%ROWTYPE;
  now_at timestamptz:=pg_catalog.clock_timestamp();
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'CANONICAL_WAKE_SERVICE_ONLY';END IF;
- IF pg_catalog.current_setting('reality.runtime.database_project_ref',true) IS DISTINCT FROM 'txqgqqievsttobujcsli'
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
   OR p_kind IS DISTINCT FROM 'DIAGNOSTIC' OR p_event_id IS NULL OR p_event_id=p_shift_id OR p_nonce IS NULL
   OR coalesce(p_exact_isolated_approval_sha256,'') !~ '^sha256:[a-f0-9]{64}$'
  THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_EXACT_WAKE_SCOPE_UNVERIFIED','execution_authorized',false);
@@ -355,7 +367,7 @@ RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
 DECLARE a record; target text; pinned_sha text; token text; bypass text;
  req bigint; now_at timestamptz:=pg_catalog.clock_timestamp();
 BEGIN
- IF pg_catalog.current_setting('reality.runtime.database_project_ref',true) IS DISTINCT FROM 'txqgqqievsttobujcsli'
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
   OR pg_catalog.current_setting('reality.runtime.isolated_checkpoint_wake_enabled',true) IS DISTINCT FROM 'true'
  THEN RETURN NULL;END IF;
  -- An isolated branch must have its own Vault values. Never fall back to a
@@ -440,7 +452,7 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
 DECLARE a record; v record; row_i record; item jsonb; key text; digest text; x jsonb:=p_verified_readback;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_NO_PROGRESS_SERVICE_SCOPE_REQUIRED';END IF;
- IF pg_catalog.current_setting('reality.runtime.database_project_ref',true) IS DISTINCT FROM 'txqgqqievsttobujcsli'
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
   OR coalesce(x->>'source_id','') !~ '^[a-z][a-z0-9_]{2,48}$'
   OR coalesce(x->>'classification','') NOT IN ('READ_TIMEOUT','READ_UNAVAILABLE','READ_CONTRACT_UNVERIFIED')
   OR coalesce(x->>'idempotency_key','') !~ '^sha256:[a-f0-9]{64}$'
@@ -516,7 +528,7 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
 DECLARE i record;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'SIGNED_INFRASTRUCTURE_SERVICE_ONLY';END IF;
- IF pg_catalog.current_setting('reality.runtime.database_project_ref',true) IS DISTINCT FROM 'txqgqqievsttobujcsli'
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
  OR coalesce(p_exact_readback_key,'') !~ '^sha256:[a-f0-9]{64}$'
  THEN RETURN pg_catalog.jsonb_build_object('status','OPERATIONAL_READBACK_INCIDENT_SCOPE_UNVERIFIED','execution_authorized',false);END IF;
  SELECT phase,source_evidence,evidence_sha256 INTO STRICT i

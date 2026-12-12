@@ -172,13 +172,14 @@ test('historical migration repair requires a fresh exact isolated contract read'
  const source=readFileSync(new URL('../sql/reality-isolated-checkpoint-owner-ledger-connection-v1.sql',import.meta.url),'utf8');
  const names=['reality_prepare_governed_signed_worker_release_v1','reality_owner_approve_governed_signed_worker_release_v1',
   'reality_read_governed_signed_worker_release_approval_v1','reality_claim_canonical_governed_wake_v1',
-  'notify_final_loop_governed_trigger_v1','reality_claim_governed_signed_worker_release_v1'];
+  'notify_final_loop_governed_trigger_v1','reality_claim_governed_signed_worker_release_v1',
+  'isolated_checkpoint_database_identity_v1'];
  const hashes=Object.fromEntries(names.map(n=>{
   const body=source.match(new RegExp('FUNCTION (?:public|reality_internal)\\.'+n+'\\([\\s\\S]*?AS \\$fn\\$([\\s\\S]*?)\\$fn\\$;','i'))?.[1];
   assert.ok(body,n);
   return [n,createHash('sha256').update(body).digest('hex')];
  }));
- const exact={observed_role:'supabase_read_only_user',database_project_ref:project,bodies:names.length,hashes,
+ const exact={observed_role:'supabase_read_only_user',cluster_sha256:source.match(/= '([0-9a-f]{64})'/)[1],bodies:names.length,hashes,
   exact_roles:true,existing_trigger:true};
  const input={env,isolated:project,parent:origin,sha,branch,repair:{historical_migration_repair_verified:true,
   provider_migration_workflow_passed:false,isolated_admission_repair_proof_sha256:hash('6')}};
@@ -191,7 +192,7 @@ test('historical migration repair requires a fresh exact isolated contract read'
  const verified=await call([exact]);
  assert.equal(verified.isolated_checkpoint_runtime_contract_verified,true);
  assert.match(verified.isolated_checkpoint_runtime_contract_sha256,/^sha256:[a-f0-9]{64}$/);
- for(const bad of [{database_project_ref:origin},{observed_role:'service_role'},{bodies:4},{exact_roles:false},
+ for(const bad of [{cluster_sha256:'9'.repeat(64)},{observed_role:'service_role'},{bodies:4},{exact_roles:false},
   {existing_trigger:false},{hashes:{...hashes,[names[0]]:'9'.repeat(64)}}])
   assert.equal(await call([{...exact,...bad}]),null);
  assert.equal(await call([exact,exact]),null);

@@ -103,16 +103,18 @@ async function readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,b
 // The historical queue repair is not enough to qualify a checkpoint wake.
 // Independently match the installed isolated-only preparation, authorization,
 // readback, claim and trigger bodies to the reviewed SQL contract.
+const checkpointClusterSha='fa3e88b6e23b69a111adcc3229278e1533accae0021123a3c5453126ddf1c6db';
 const checkpointContractBodies=Object.freeze({
- notify_final_loop_governed_trigger_v1:'6209894e87f8c44ed71d2e7b45f25200b290d12ec0c2e90a3224eabfd1cc75d7',
- reality_claim_canonical_governed_wake_v1:'0872d176b31b65ede06d1a105c71cf81a4a67cc04cba584484f1bccdd0a4de70',
+ notify_final_loop_governed_trigger_v1:'4089f80c167c0062a6ac5aad31fef12e95c817f81a200e80f51ce3fe55fd3ea5',
+ reality_claim_canonical_governed_wake_v1:'5a785f41897cc8f03d22b5b61ae983f2dca8c4390804beb000305b048a949ef3',
  reality_claim_governed_signed_worker_release_v1:'aaaab6470fe00dba61dbb677d954f7b9f7cd7051d6ffa45e839e130887832bb6',
- reality_prepare_governed_signed_worker_release_v1:'929db4dfe64b7b4fc223046440a6a22bddbebec0aebc594147de359a10d35162',
- reality_owner_approve_governed_signed_worker_release_v1:'43e1b79439fbb104b7a70fcdcc21e26e0ab538ccc517f3c081700571b69e8f70',
- reality_read_governed_signed_worker_release_approval_v1:'013d71126a2046f89dfb333c1a770672b9d5d921e842fafa8adc4b987445c102'
+ reality_prepare_governed_signed_worker_release_v1:'b45b83a99c6d9b5b9e0daf74cfd495f6b904eab44da46e27f74a3b828b8294c6',
+ reality_owner_approve_governed_signed_worker_release_v1:'ed879da23417d87cb7e324bbadb00b7bbcf656c270964746245cb9f12156422a',
+ reality_read_governed_signed_worker_release_approval_v1:'603e8e5c0ac77e363bf2fd94a3f2dfe6af8138588528f266225f182583aa5201',
+ isolated_checkpoint_database_identity_v1:'f95ed2b4aaa76c33f4fd9e563b6e3e37ac9ee47bc2b12d1515e5d7b55e70440d'
 });
 const checkpointContractQuery=`select current_user::text as observed_role,
- current_setting('reality.runtime.database_project_ref',true) as database_project_ref,
+ encode(sha256(convert_to((pg_control_system()).system_identifier::text,'UTF8')),'hex') as cluster_sha256,
  count(*)::int as bodies,
  bool_and(not has_function_privilege('anon',p.oid,'EXECUTE') and case p.proname
   when 'reality_owner_approve_governed_signed_worker_release_v1' then
@@ -129,6 +131,7 @@ const checkpointContractQuery=`select current_user::text as observed_role,
  from pg_proc p join pg_namespace n on n.oid=p.pronamespace
  where (n.nspname,p.proname,p.pronargs) in
  (('reality_internal','notify_final_loop_governed_trigger_v1',1),
+  ('reality_internal','isolated_checkpoint_database_identity_v1',0),
   ('public','reality_claim_canonical_governed_wake_v1',10),
   ('public','reality_claim_governed_signed_worker_release_v1',9),
   ('public','reality_prepare_governed_signed_worker_release_v1',12),
@@ -149,14 +152,14 @@ export async function readIsolatedCheckpointRuntimeContract({fetchImpl,env,isola
    Authorization:'Bearer '+env.REALITY_RELEASE_CONTROL_SUPABASE_MANAGEMENT_TOKEN},
    body:JSON.stringify({query:checkpointContractQuery})},'SUPABASE_ISOLATED_CHECKPOINT_CONTRACT_READ');
  const x=Array.isArray(rows)&&rows.length===1?rows[0]:null;
- if(x?.observed_role!=='supabase_read_only_user'||x.database_project_ref!==isolated||
+ if(x?.observed_role!=='supabase_read_only_user'||x.cluster_sha256!==checkpointClusterSha||
   x.exact_roles!==true||x.existing_trigger!==true||
   x.bodies!==Object.keys(checkpointContractBodies).length||
   Object.keys(x.hashes||{}).length!==x.bodies||
   Object.entries(checkpointContractBodies).some(([k,v])=>x.hashes?.[k]!==v))return null;
  return Object.freeze({isolated_checkpoint_runtime_contract_verified:true,
   isolated_checkpoint_runtime_contract_sha256:digest([isolated,parent,sha,branch,
-   repair.isolated_admission_repair_proof_sha256,checkpointContractBodies])});
+   repair.isolated_admission_repair_proof_sha256,x.cluster_sha256,checkpointContractBodies])});
 }
 
 // Explicit public-only policy, never an automatic fallback after denied access.
