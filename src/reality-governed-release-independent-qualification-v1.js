@@ -106,6 +106,7 @@ async function readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,b
 const checkpointContractBodies=Object.freeze({
  notify_final_loop_governed_trigger_v1:'6209894e87f8c44ed71d2e7b45f25200b290d12ec0c2e90a3224eabfd1cc75d7',
  reality_claim_canonical_governed_wake_v1:'0872d176b31b65ede06d1a105c71cf81a4a67cc04cba584484f1bccdd0a4de70',
+ reality_claim_governed_signed_worker_release_v1:'aaaab6470fe00dba61dbb677d954f7b9f7cd7051d6ffa45e839e130887832bb6',
  reality_prepare_governed_signed_worker_release_v1:'929db4dfe64b7b4fc223046440a6a22bddbebec0aebc594147de359a10d35162',
  reality_owner_approve_governed_signed_worker_release_v1:'43e1b79439fbb104b7a70fcdcc21e26e0ab538ccc517f3c081700571b69e8f70',
  reality_read_governed_signed_worker_release_approval_v1:'013d71126a2046f89dfb333c1a770672b9d5d921e842fafa8adc4b987445c102'
@@ -129,6 +130,7 @@ const checkpointContractQuery=`select current_user::text as observed_role,
  where (n.nspname,p.proname,p.pronargs) in
  (('reality_internal','notify_final_loop_governed_trigger_v1',1),
   ('public','reality_claim_canonical_governed_wake_v1',10),
+  ('public','reality_claim_governed_signed_worker_release_v1',9),
   ('public','reality_prepare_governed_signed_worker_release_v1',12),
   ('public','reality_owner_approve_governed_signed_worker_release_v1',2),
   ('public','reality_read_governed_signed_worker_release_approval_v1',5))`;

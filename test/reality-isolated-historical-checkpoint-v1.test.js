@@ -172,13 +172,13 @@ test('historical migration repair requires a fresh exact isolated contract read'
  const source=readFileSync(new URL('../sql/reality-isolated-checkpoint-owner-ledger-connection-v1.sql',import.meta.url),'utf8');
  const names=['reality_prepare_governed_signed_worker_release_v1','reality_owner_approve_governed_signed_worker_release_v1',
   'reality_read_governed_signed_worker_release_approval_v1','reality_claim_canonical_governed_wake_v1',
-  'notify_final_loop_governed_trigger_v1'];
+  'notify_final_loop_governed_trigger_v1','reality_claim_governed_signed_worker_release_v1'];
  const hashes=Object.fromEntries(names.map(n=>{
   const body=source.match(new RegExp('FUNCTION (?:public|reality_internal)\\.'+n+'\\([\\s\\S]*?AS \\$fn\\$([\\s\\S]*?)\\$fn\\$;','i'))?.[1];
   assert.ok(body,n);
   return [n,createHash('sha256').update(body).digest('hex')];
  }));
- const exact={observed_role:'supabase_read_only_user',database_project_ref:project,bodies:5,hashes,
+ const exact={observed_role:'supabase_read_only_user',database_project_ref:project,bodies:names.length,hashes,
   exact_roles:true,existing_trigger:true};
  const input={env,isolated:project,parent:origin,sha,branch,repair:{historical_migration_repair_verified:true,
   provider_migration_workflow_passed:false,isolated_admission_repair_proof_sha256:hash('6')}};
