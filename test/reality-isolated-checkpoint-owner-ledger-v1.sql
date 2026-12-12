@@ -4,7 +4,13 @@ BEGIN;
 DO $roles$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon;END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated;END IF;
- IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role;END IF;
+ -- The throwaway PostgreSQL instance must mirror managed Supabase. Keep
+ -- application RLS and the unprivileged Auth roles unchanged.
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN
+  CREATE ROLE service_role BYPASSRLS;
+ ELSE
+  ALTER ROLE service_role BYPASSRLS;
+ END IF;
 END $roles$;
 CREATE SCHEMA reality_internal;
 CREATE SCHEMA cron;
