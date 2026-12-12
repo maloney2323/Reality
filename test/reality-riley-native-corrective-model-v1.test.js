@@ -31,7 +31,7 @@ const env={VERCEL_ENV:'preview',
  REALITY_STANDALONE_OPENAI_API_KEY:'isolated-example-credential-long'};
 const db={strictSecrets:true,project:'hvkfreoagbrphwghjajw'};
 const failProof='https://github.com/maloney2323/Reality/actions/runs/'+runId;
-function rig({duplicate=false,badRun=false,badModel=false,badEdit=false}={}){
+function rig({duplicate=false,badRun=false,badModel=false,badEdit=false,badJobs=false,jobName='Independent fixture failure',stepName='Verify frozen source outcome'}={}){
  let reads=0,models=0;const calls=[];
  const callRpc=async(_db,name,args)=>{
   calls.push({name,args});
@@ -57,6 +57,14 @@ function rig({duplicate=false,badRun=false,badModel=false,badEdit=false}={}){
   throw Error('UNEXPECTED_RPC_'+name);
  };
  const fetchImpl=async(url,options)=>{
+  if(url.includes('/jobs?')){
+   reads++;
+   return {ok:true,json:async()=>({total_count:1,jobs:[{
+    id:20001,run_id:runId,head_sha:badJobs?'d'.repeat(40):failedSha,
+    status:'completed',conclusion:'failure',name:jobName,
+    steps:[{number:3,name:stepName,conclusion:'failure'}]
+   }]})};
+  }
   if(url.includes('/actions/runs/')){
    reads++;
    return {ok:true,json:async()=>({
@@ -76,6 +84,9 @@ function rig({duplicate=false,badRun=false,badModel=false,badEdit=false}={}){
    assert.equal(options.headers['x-client-request-id'],reqId);
    const request=JSON.parse(options.body);
    assert.equal(request.store,false);
+   assert.ok(request.input[1].content[0].text.includes(jobName));
+   assert.ok(request.input[1].content[0].text.includes(stepName));
+   assert.doesNotMatch(request.input[0].content[0].text,/The independent frozen run failed two tests|draft added an advisory governed_code_generation_connected/);
    assert.equal(request.text.format.type,'json_schema');
    assert.equal(request.text.format.strict,true);
    assert.deepEqual(request.text.format.schema.required,['find','replace','reason']);
@@ -102,7 +113,7 @@ test('frozen failing run directs one genuine revised source patch to the same or
  assert.equal(out.original_job_completed,false);
  assert.equal(out.production_changed,false);
  assert.equal(out.independent_tests_passed,false);
- assert.equal(r.models,1);assert.equal(r.reads,2);
+ assert.equal(r.models,1);assert.equal(r.reads,3);
  const w=r.calls.find(x=>x.name==='reality_record_same_riley_native_model_revision_v1');
  assert.equal(w.args.p_original_work_id,work);
  assert.equal(w.args.p_find,find);assert.equal(w.args.p_replace,replace);
@@ -153,9 +164,20 @@ test('worker source and database require independent negative proof and do not i
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const rpc=readFileSync(new URL('../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
  const sql=readFileSync(new URL('../supabase/migrations/20261108_riley_native_frozen_fail_same_job_model_revision_v1.sql',import.meta.url),'utf8');
- assert.match(worker,/reviseCurrentRileyNativeRepair/);
- assert.match(worker,/riley_corrected_model_draft:rileyCorrectedDraft/);
- assert.match(worker,/RILEY_CORRECTED_CODE_DRAFT_PENDING_INDEPENDENT_TEST/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(worker,/Universe\.runClaimedRecoveryWake\(exact\)/);
+ assert.match(worker,/draft\.status!=='SAME_ORIGINAL_RECOVERY_PATCH_RECORDED'/);
+ const recovery=universe.slice(universe.indexOf('async function runClaimedRecoveryWake'),
+  universe.indexOf('// Only the existing exact installer or independent verifier'));
+ for(const required of [
+  "claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'",
+  'claim.execution_authorized!==false',
+  'guard.continuity_head_sha256!==scope.continuity_head_sha256',
+  'return prepareExactSameOriginalRecovery({scope'
+ ]) assert.ok(recovery.includes(required),required);
+ const gate=readFileSync(new URL('../.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml',import.meta.url),'utf8');
+ assert.match(gate,/check node --test test\/reality-same-original-recovery-attempt-v2\.test\.js/);
+ assert.match(gate,/check node --test test\/reality-same-original-recovery-ci-v2\.test\.js/);
  assert.match(rpc,/claim_same_riley_native_model_revision_v1/);
  assert.match(sql,/riley_native_frozen_test_findings_v1/);
  assert.match(sql,/f\.conclusion='failure'/);
@@ -170,9 +192,14 @@ test('independent failed owner-scope CI readback supersedes stale pending model 
  const ui=readFileSync(new URL('../reality-chat-simple.html',import.meta.url),'utf8');
  const boundary=readFileSync(new URL('../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
  const sql=readFileSync(new URL('../supabase/migrations/20261108_riley_current_revision_failure_readback_v1.sql',import.meta.url),'utf8');
- assert.match(worker,/reality_read_current_riley_revision_test_outcome_v1/);
- assert.match(worker,/RILEY_CORRECTED_CODE_OWNER_SCOPE_TEST_FAILED/);
- assert.match(worker,/riley_revision_frozen_test:rileyCorrectionTest/);
+ const branch=worker.slice(worker.indexOf('const outcome=verdictReturn?'),worker.indexOf("throw Error('EXACT_PREPARED_CI_DISPATCH_PULSE_UNVERIFIED_NO_REPLAY')"));
+ assert.match(branch,/await Universe\.returnClaimedPreparedCiVerdict\(preparedArgs\)/);
+ assert.match(branch,/outcome\.status!=='EXACT_PRIVATE_CORRECTIVE_VERDICT_RETURNED_TO_CONTINUITY'/);
+ assert.match(branch,/REVIEWED_ASSERTION_REPRODUCED:'EXACT_PRIVATE_CORRECTIVE_TEST_FAILED_VERIFIED'/);
+ assert.match(branch,/p_safe_result:safeVerdictStatus/);
+ assert.match(ui,/REPAIR REJECTED · Independent frozen test failed/);
+ assert.ok(ui.indexOf("currentBlocker==='EXACT_PRIVATE_CORRECTIVE_TEST_FAILED_VERIFIED'")<
+  ui.indexOf('}else if(exactRepairAwaitingTest)'));
  assert.match(ui,/REPAIR REJECTED · Independent owner-scope test failed/);
  assert.match(ui,/you do not need to authorize another batch/);
  assert.match(boundary,/read_current_riley_revision_test_outcome_v1/);
@@ -180,4 +207,18 @@ test('independent failed owner-scope CI readback supersedes stale pending model 
  assert.match(sql,/j\.exact_approval_receipt_ref is null/);
  assert.match(sql,/current_user<>'service_role'/);
  assert.doesNotMatch(sql,/grant execute[^;]*to authenticated/);
+});
+
+
+test('unrelated CI job evidence cannot reach the model; different verified failures supply different context',async()=>{
+ const bad=rig({badJobs:true});
+ const rejected=await reviseCurrentRileyNativeRepair({db,graph,env,fetchImpl:bad.fetchImpl,callRpc:bad.callRpc});
+ assert.match(rejected.status,/FROZEN_FAILURE_JOB_EVIDENCE_MISMATCH/);
+ assert.equal(bad.models,0);
+ for(const stepName of ['Verify parser boundary','Verify database transition']){
+  const r=rig({stepName});
+  const out=await reviseCurrentRileyNativeRepair({db,graph,env,fetchImpl:r.fetchImpl,callRpc:r.callRpc});
+  assert.equal(out.status,'SAME_ORIGINAL_CORRECTED_MODEL_DRAFT_AWAITING_FROZEN_TEST');
+  assert.equal(r.models,1);
+ }
 });

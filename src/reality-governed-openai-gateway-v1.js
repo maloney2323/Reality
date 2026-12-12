@@ -11,6 +11,9 @@ import {runGovernedToolSession}
 
 export const REALITY_GOVERNED_OPENAI_GATEWAY_VERSION =
  'reality-governed-openai-gateway-read-only-v1';
+// Bounded full-source payload for the existing read-only child review only.
+// Other gateway routes retain their own limits.
+export const FINAL_LOOP_CHILD_MAX_REQUEST_CHARS=110000;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SRC=/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull|actions\/runs)\/[1-9]\d{0,15}$/;
 const SHA=/^sha256:[a-f0-9]{64}$/;
@@ -66,6 +69,22 @@ export function createRealityGovernedOpenAIGateway({
     (readCurrentOriginal!==null&&typeof readCurrentOriginal!=='function')||
     typeof fetchImpl!=='function')
   fail('TRUSTED_SERVER_MODEL_AND_SCOPE_ADAPTERS_REQUIRED');
+ // One provider transport for every already qualified advisory. This
+ // helper performs no qualification, recovery, capability selection or
+ // verification; caller-specific pre/post proof checks remain authoritative.
+ async function requestAdvisory(request,timeoutMs,transportFailure,responseFailure){
+  const unavailable=reason=>Object.freeze({status:'UNAVAILABLE',reason});
+  let response;
+  try{
+   response=await fetchImpl('https://api.openai.com/v1/responses',{
+    method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(timeoutMs),
+    headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
+    body:JSON.stringify(request)});
+  }catch{return {failure:unavailable(transportFailure)};}
+  if(!response?.ok)return {failure:unavailable(safeReason(Number(response?.status)))};
+  try{return {data:await response.json()};}
+  catch{return {failure:unavailable(responseFailure)};}
+ }
  return Object.freeze({
   version:REALITY_GOVERNED_OPENAI_GATEWAY_VERSION,
 
@@ -124,25 +143,9 @@ export function createRealityGovernedOpenAIGateway({
     return Object.freeze({plan_hash:state.shift_plan_fingerprint});
    };
    const before=await verify();
-   let response;
-   try {
-    response=await fetchImpl('https://api.openai.com/v1/responses',{
-     method:'POST',redirect:'error',cache:'no-store',
-     signal:AbortSignal.timeout(20000),
-     headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
-     body:JSON.stringify(request)
-    });
-   }catch{
-    return Object.freeze({status:'UNAVAILABLE',
-     reason:'OPENAI_REQUEST_OR_TIMEOUT_UNVERIFIED'});
-   }
-   if(!response?.ok)
-    return Object.freeze({status:'UNAVAILABLE',reason:safeReason(Number(response?.status))});
-   let data;
-   try{data=await response.json()}catch{
-    return Object.freeze({status:'UNAVAILABLE',
-     reason:'OPENAI_PROVIDER_RESULT_UNVERIFIED'});
-   }
+   const {data,failure}=await requestAdvisory(request,20000,
+    'OPENAI_REQUEST_OR_TIMEOUT_UNVERIFIED','OPENAI_PROVIDER_RESULT_UNVERIFIED');
+   if(failure)return failure;
    // Do not accept a tool invocation or model-proclaimed provider receipt.
    if(data?.status!=='completed'||!Array.isArray(data.output)||
       data.output.length>12||
@@ -158,6 +161,188 @@ export function createRealityGovernedOpenAIGateway({
     original_job_completed:false,installation_authorized:false,
     production_changed:false,
     full_continuity_verified:false,model_granted_authority:false});
+  },
+  // Same canonical governed inference boundary for proposed child reviews.
+  // Exact service-only child claim, frozen parent acceptance and current
+  // GitHub source are re-read BOTH before and after the provider call.
+  // This route is advisory only: no tools, installation, publication,
+  // self-approval, independent verification, or parent settlement.
+  async finalLoopChildReadOnlyAdvisory({
+   scope,mode,request,readCurrentChild,readCurrentSource
+  }={}){
+   if(!['PREPARE','INDEPENDENT_REVIEW'].includes(mode)||
+      typeof readCurrentChild!=='function'||
+      typeof readCurrentSource!=='function'||
+      !UUID.test(scope?.owner_id||'')||
+      !UUID.test(scope?.shift_id||'')||
+      !UUID.test(scope?.worker_run_id||'')||
+      !/^work:[a-f0-9]{32}$/.test(scope?.child_work_id||'')||
+      !/^work:[a-f0-9]{32}$/.test(scope?.parent_original_work_id||'')||
+      !/^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/.test(
+       scope?.source_ref||'')||
+      !/^[a-f0-9]{40}$/.test(scope?.source_head_sha||'')||
+      !SHA.test(scope?.source_manifest_sha256)||
+      !SHA.test(scope?.scope_sha256)||
+      !SHA.test(scope?.acceptance_contract_sha256)||
+      !SHA.test(scope?.provider_evidence_sha256||'')||
+      (mode==='PREPARE'&&!UUID.test(scope?.claim_id||''))||
+      !request||request.model!==model||
+      request.tool_choice!=='none'||Object.hasOwn(request,'tools')||
+      Object.hasOwn(request,'previous_response_id')||
+      !Array.isArray(request.input)||request.input.length!==2||
+      request.input[0]?.role!=='system'||request.input[1]?.role!=='user'||
+      !Number.isSafeInteger(request.max_output_tokens)||
+      request.max_output_tokens<1||request.max_output_tokens>1800||
+      JSON.stringify(request).length>FINAL_LOOP_CHILD_MAX_REQUEST_CHARS)
+    fail('FINAL_LOOP_CHILD_EXACT_SIGNED_ADVISORY_REQUIRED');
+   const verify=async()=>{
+    const [state,source]=await Promise.all([
+     readCurrentChild(Object.freeze({...scope})),
+     readCurrentSource(Object.freeze({...scope}))
+    ]);
+    if(state?.status!==(mode==='PREPARE'?
+       'FINAL_LOOP_CHILD_CURRENT_SIGNED_MODEL_READBACK':
+       'FINAL_LOOP_INDEPENDENT_CHILD_VERIFICATION_CANDIDATE')||
+       state.owner_id!==scope.owner_id||
+       state.shift_id!==scope.shift_id||
+       state.child_work_id!==scope.child_work_id||
+       state.parent_original_work_id!==scope.parent_original_work_id||
+       state.source_ref!==scope.source_ref||
+       state.source_head_sha!==scope.source_head_sha||
+       state.source_manifest_sha256!==scope.source_manifest_sha256||
+       state.scope_sha256!==scope.scope_sha256||
+       state.acceptance_contract_sha256!==scope.acceptance_contract_sha256||
+       (mode==='PREPARE'&&(
+        state.claim_id!==scope.claim_id||
+        state.worker_run_id!==scope.worker_run_id||
+        state.phase!=='CLAIMED'||state.model_response_id!==null||
+        state.model_authorized!==true))||
+       (mode==='INDEPENDENT_REVIEW'&&(
+        state.independent_verifier_run_id!==scope.worker_run_id||
+        state.original_generation_worker_run_id===scope.worker_run_id||
+        !SHA.test(state.review_sha256||'')||
+        state.read_only!==true))||
+       state.original_job_completed!==false||
+       state.production_changed!==false||
+       source?.source_ref!==scope.source_ref||
+       source.head_sha!==scope.source_head_sha||
+       source.manifest_sha256!==scope.source_manifest_sha256||
+       source.scope_sha256!==scope.scope_sha256||
+       source.independently_read!==true||
+       source.all_patches_present!==true||
+       source.provider_evidence_sha256!==scope.provider_evidence_sha256||
+       source.read_only!==true||
+       source.production_changed!==false)
+     fail('FINAL_LOOP_CHILD_AUTHORITY_OR_PROVIDER_DRIFT');
+    return state;
+   };
+   const first=await verify();
+   const {data,failure}=await requestAdvisory(request,20000,
+    'FINAL_LOOP_CHILD_MODEL_PROVIDER_REQUEST_UNVERIFIED','FINAL_LOOP_CHILD_MODEL_PROVIDER_RESPONSE_INVALID');
+   if(failure)return failure;
+   if(data?.status!=='completed'||!Array.isArray(data.output)||
+      data.output.length>12||data.output.some(x=>
+       ['function_call','tool_search_call'].includes(x?.type))||
+      !/^resp_[a-zA-Z0-9_-]{4,160}$/.test(data.id||'')||
+      (mode==='INDEPENDENT_REVIEW'&&data.id===first.model_response_id))
+    return Object.freeze({status:'UNAVAILABLE',
+     reason:'FINAL_LOOP_CHILD_MODEL_RESPONSE_OR_INDEPENDENCE_INVALID'});
+   const after=await verify();
+   if(mode==='INDEPENDENT_REVIEW'&&
+      after.review_sha256!==first.review_sha256)
+    fail('FINAL_LOOP_CHILD_REVIEW_ARTIFACT_CHANGED_DURING_VERIFICATION');
+   return Object.freeze({
+    status:'CURRENT_FINAL_LOOP_CHILD_ADVISORY_UNTRUSTED',
+    data,child_work_id:scope.child_work_id,
+    model_authority_granted:false,independent_verification_committed:false,
+    original_job_completed:false,production_changed:false
+   });
+  },
+  // The same governed model boundary also handles independent parent
+  // integration batches. It rechecks immutable child receipts from the
+  // canonical service and current GitHub head before/after inference.
+  // The model cannot self-certify acceptance, execution or parent settlement.
+  async finalLoopParentIntegrationAdvisory({
+   scope,request,readCurrentIntegration,readCurrentSource
+  }={}){
+   if(typeof readCurrentIntegration!=='function'||
+      typeof readCurrentSource!=='function'||
+      !UUID.test(scope?.owner_id||'')||
+      !UUID.test(scope?.shift_id||'')||
+      !UUID.test(scope?.batch_id||'')||
+      !UUID.test(scope?.claim_id||'')||
+      !UUID.test(scope?.worker_run_id||'')||
+      !/^work:[a-f0-9]{32}$/.test(scope?.parent_original_work_id||'')||
+      !/^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/.test(
+       scope?.source_ref||'')||
+      !/^[a-f0-9]{40}$/.test(scope?.source_head_sha||'')||
+      !/^[a-f0-9]{40}$/.test(scope?.source_base_sha||'')||
+      !SHA.test(scope?.source_manifest_sha256)||
+      !SHA.test(scope?.verified_child_receipts_sha256)||
+      !SHA.test(scope?.acceptance_contract_sha256)||
+      !Number.isInteger(scope?.batch_index)||
+      scope.batch_index<0||scope.batch_index>12||
+      !request||request.model!==model||
+      request.tool_choice!=='none'||Object.hasOwn(request,'tools')||
+      Object.hasOwn(request,'previous_response_id')||
+      !Array.isArray(request.input)||request.input.length!==2||
+      request.input[0]?.role!=='system'||request.input[1]?.role!=='user'||
+      !Number.isSafeInteger(request.max_output_tokens)||
+      request.max_output_tokens<1||request.max_output_tokens>1300||
+      JSON.stringify(request).length>30000)
+    fail('FINAL_LOOP_INTEGRATION_EXACT_SIGNED_ADVISORY_REQUIRED');
+   const verify=async()=>{
+    const [state,source]=await Promise.all([
+     readCurrentIntegration(Object.freeze({...scope})),
+     readCurrentSource(Object.freeze({...scope}))
+    ]);
+    if(state?.status!=='CURRENT_INDEPENDENT_PARENT_INTEGRATION_SCOPE'||
+       state.owner_id!==scope.owner_id||
+       state.shift_id!==scope.shift_id||
+       state.batch_id!==scope.batch_id||
+       state.claim_id!==scope.claim_id||
+       state.worker_run_id!==scope.worker_run_id||
+       state.parent_original_work_id!==scope.parent_original_work_id||
+       state.source_ref!==scope.source_ref||
+       state.source_head_sha!==scope.source_head_sha||
+       state.source_base_sha!==scope.source_base_sha||
+       state.source_manifest_sha256!==scope.source_manifest_sha256||
+       state.acceptance_contract_sha256!==scope.acceptance_contract_sha256||
+       state.verified_child_receipts_sha256!==
+        scope.verified_child_receipts_sha256||
+       state.batch_index!==scope.batch_index||
+       state.read_only!==true||
+       state.integration_model_authorized!==true||
+       state.original_job_completed!==false||
+       state.production_changed!==false||
+       !Array.isArray(state.reviews)||state.reviews.length<1||
+       state.reviews.length>6||
+       source?.source_ref!==scope.source_ref||
+       source.head_sha!==scope.source_head_sha||
+       source.base_sha!==scope.source_base_sha||
+       source.manifest_sha256!==scope.source_manifest_sha256||
+       source.current_provider_readback!==true||
+       source.read_only!==true||source.production_changed!==false)
+     fail('FINAL_LOOP_INTEGRATION_AUTHORITY_CHILD_OR_SOURCE_DRIFT');
+    return state;
+   };
+   await verify();
+   const {data,failure}=await requestAdvisory(request,20000,
+    'FINAL_LOOP_INTEGRATION_MODEL_PROVIDER_REQUEST_UNVERIFIED','FINAL_LOOP_INTEGRATION_MODEL_PROVIDER_RESPONSE_INVALID');
+   if(failure)return failure;
+   if(data?.status!=='completed'||!Array.isArray(data.output)||
+      data.output.length>12||data.output.some(x=>
+       ['function_call','tool_search_call'].includes(x?.type))||
+      !/^resp_[a-zA-Z0-9_-]{4,160}$/.test(data.id||''))
+    return Object.freeze({status:'UNAVAILABLE',
+     reason:'FINAL_LOOP_INTEGRATION_MODEL_RESPONSE_UNVERIFIED'});
+   await verify();
+   return Object.freeze({
+    status:'CURRENT_FINAL_LOOP_INTEGRATION_ADVISORY_UNTRUSTED',
+    data,model_granted_authority:false,
+    independent_verification_committed:false,
+    original_job_completed:false,production_changed:false
+   });
   },
   // This second mode is the ONLY gateway method that may expose a capability
   // to a model, and it runs through the existing independently verified
@@ -214,15 +399,23 @@ export function createRealityGovernedOpenAIGateway({
    // Prevent even initial model inference unless exact signed original work
    // and approved/rebound tool are still eligible for the current checkpoint.
    const initial=await verifyBoundary();
+   async function verifyPinnedBoundary(){
+    const checked=await verifyBoundary();
+    if(checked.checkpoint_sha256!==initial.checkpoint_sha256||
+       checked.capability_id!==initial.capability_id||
+       checked.capability_schema_sha256!==initial.capability_schema_sha256)
+     fail('ORIGINAL_TOOL_CONTINUATION_CHECKPOINT_CHANGED_NO_REPLAY');
+    return checked;
+   }
    const guardedFetch=async(url,options)=>{
     if(url!=='https://api.openai.com/v1/responses'||
        options?.method!=='POST'||!options?.body)
      fail('PROVIDER_HOST_OR_REQUEST_OUTSIDE_GATEWAY');
-    await verifyBoundary();
+    await verifyPinnedBoundary();
     const response=await fetchImpl(url,options);
     // Drift after a provider response invalidates its output. The model
     // cannot continue on a stale job, ledger tip, authorization or tool.
-    await verifyBoundary();
+    await verifyPinnedBoundary();
     providerRequests++;
     return response;
    };
@@ -240,7 +433,7 @@ export function createRealityGovernedOpenAIGateway({
      capability_schema_sha256:initial.capability_schema_sha256
     }),
     readOriginalTask:async()=>{
-     const checked=await verifyBoundary();
+     const checked=await verifyPinnedBoundary();
      return checked.task;
     },lateBoundAdapter
    });
@@ -254,7 +447,7 @@ export function createRealityGovernedOpenAIGateway({
     governed_original_job_scope:true,
     verified_original_checkpoint_sha256:initial.checkpoint_sha256,
     model_provider_requests_verified:providerRequests,
-    model_granted_authority:false,
+    model_granted_authority:false,installation_authorized:false,
     original_job_completed:false,production_changed:false});
   },
   async readOnlyShiftAdvisory({scope,request}={}) {
@@ -274,23 +467,9 @@ export function createRealityGovernedOpenAIGateway({
    // We deliberately do not grant tools here or claim employee drift control
    // is complete until the original-job Continuity adapters are connected.
    const before=verifiedContext(await readCurrentShift(scope),scope);
-   let provider;
-   try {
-    provider=await fetchImpl('https://api.openai.com/v1/responses',{
-     method:'POST',redirect:'error',cache:'no-store',
-     signal:AbortSignal.timeout(18000),
-     headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
-     body:JSON.stringify(request)
-    });
-   }catch {
-    return Object.freeze({status:'UNAVAILABLE',reason:'OPENAI_REQUEST_OR_TIMEOUT_UNVERIFIED'});
-   }
-   if(!provider?.ok)
-    return Object.freeze({status:'UNAVAILABLE',reason:safeReason(Number(provider?.status))});
-   let data;
-   try {data=await provider.json();}catch{
-    return Object.freeze({status:'UNAVAILABLE',reason:'OPENAI_PROVIDER_RESULT_UNVERIFIED'});
-   }
+   const {data,failure}=await requestAdvisory(request,18000,
+    'OPENAI_REQUEST_OR_TIMEOUT_UNVERIFIED','OPENAI_PROVIDER_RESULT_UNVERIFIED');
+   if(failure)return failure;
    if(data?.status!=='completed'||!Array.isArray(data.output)||
       data.output.length>12||
       data.output.some(x=>['function_call','tool_search_call'].includes(x?.type))||

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
- interpretSignedInChatShiftCommand,safeShiftReadbackState,
+ interpretSignedInChatShiftCommand,interpretChatShiftProposal,safeShiftReadbackState,
+ resolveExistingSignedInChatShift,
 } from '../reality-owner-chat-shift-command-v1.js';
 
 const commands=[
@@ -196,4 +197,87 @@ test('completion-bound owner UI uses exact signed-in start and never asks for ho
  assert.match(sql,/current_user<>'service_role'/);
  assert.match(sql,/planned_end_at='infinity'::timestamptz/);
  assert.doesNotMatch(sql,/grant execute[^;]*to authenticated/);
+});
+
+
+test('main Chat prepares the exact shift in the existing approval card after saved intake',()=>{
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const saved=html.indexOf('intakeVerified=true;');
+ const route=html.indexOf('interpretChatShiftProposal(value)');
+ const model=html.indexOf("const r=await fetch('/api/reality/personal-chat',{method:'POST',");
+ assert.ok(saved>0&&route>saved&&model>route);
+ const frame=html.slice(saved,model);
+ assert.match(frame,/reality:open-shift-plan/);
+ assert.doesNotMatch(frame,/resolveExistingSignedInChatShift|AUTHORIZE_EXACT_EMPLOYEE_SHIFT|governed-employee-shift-worker/);
+});
+test('natural language three-hour all-employee request is proposal only',()=>{
+ for(const message of [
+  'Reality, build me a three-hour shift for all my employees',
+  'Reality. Create a 3 hour shift for all employees',
+  'Prepare a 3-hour shift for the entire team'
+ ]){
+  const p=interpretChatShiftProposal(message);
+  assert.equal(p?.duration_hours,3,message);
+  assert.equal(p?.all_employees,true,message);
+  assert.equal(p?.execution_authorized,false);
+ }
+ assert.equal(interpretChatShiftProposal('Start a 3 hour shift').duration_hours,3);
+ for(const s of ['Do not build a 3 hour shift','Build a 20 hour shift','Build a 3 hour shift every day'])
+  assert.equal(interpretChatShiftProposal(s),null,s);
+});
+test('repeated explicit Start uses exact existing shift GET only, never mints or dispatches',async()=>{
+ const id='9460cfff-937a-4105-9093-2e41ab39a950';
+ const conversationId='d7117f6a-b00a-4ec1-9d18-e83ab66c31b5';
+ const req=interpretSignedInChatShiftCommand('Start the jobs');
+ const seen=[];
+ const out=await resolveExistingSignedInChatShift(req,{
+  conversationId,now:Date.parse('2026-11-14T16:40:00Z'),
+  fetchImpl:async(url,opts)=>{
+   seen.push([url,opts.method]);
+   return {ok:true,json:async()=>({ok:true,shifts:[{
+    shift_id:id,status:'AWAITING_EXACT_ORIGINAL_WORK',
+    planned_start_at:'2026-11-08T13:34:27.493Z',
+    planned_end_at:'infinity'
+   }]})};
+  }
+ });
+ assert.deepEqual(seen,[['/api/reality/personal-governed-employee-shift','GET']]);
+ assert.equal(out.status,'EXISTING_SIGNED_IN_SHIFT_ALREADY_AUTHORIZED');
+ assert.equal(out.shift_id,id);
+ assert.equal(out.owner_authorization_reused,true);
+ assert.equal(out.new_shift_started,false);
+ assert.equal(out.installation_authorized,false);
+ assert.equal(out.worker_execution_verified,false);
+});
+test('without a valid frozen source draft, a new shift is never authorized',async()=>{
+ const conversationId='d7117f6a-b00a-4ec1-9d18-e83ab66c31b5';
+ const seen=[];
+ await assert.rejects(
+  ()=>resolveExistingSignedInChatShift(
+   interpretSignedInChatShiftCommand('Start the jobs'),{
+    conversationId,fetchImpl:async(url,opts)=>{
+     seen.push([url,opts.method]);
+     return {ok:true,json:async()=>url.endsWith('?hours=8')?
+      {ok:true,requested_shift_draft:{status:'NOT_VERIFIED'}}:
+      {ok:true,shifts:[]}};
+    }
+   }),/CHAT_SHIFT_FROZEN_OWNER_DRAFT_NOT_READY/
+ );
+ assert.deepEqual(seen,[
+  ['/api/reality/personal-governed-employee-shift','GET'],
+  ['/api/reality/personal-governed-employee-shift?hours=8','GET']
+ ]);
+});
+test('passive questions and hypothetical starts cannot issue new authorization',async()=>{
+ const conversationId='d7117f6a-b00a-4ec1-9d18-e83ab66c31b5';
+ for(const message of ['Can you start the shift?','Start the shift tomorrow',
+  'What if I start the jobs?','Do not start the jobs']){
+  const command=interpretSignedInChatShiftCommand(message);
+  assert.equal(command,null,message);
+ }
+ await assert.rejects(
+  ()=>resolveExistingSignedInChatShift({intent:'START_ONE_OWNER_AUTHORIZED_EMPLOYEE_SHIFT'},{
+   conversationId,fetchImpl:async()=>{throw Error('must not fetch')}
+  }),/CHAT_SHIFT_EXPLICIT_OWNER_COMMAND_REQUIRED/
+ );
 });

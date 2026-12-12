@@ -1,0 +1,692 @@
+name: Reality shared Continuity and independent verifier handoff acceptance
+on:
+  push:
+    branches:
+      - feature/final-loop-governed-qualification-handoff-20261123
+      - reality/isolated-openai-governance-gateway-20261108
+    paths:
+      - 'sql/reality-isolated-checkpoint-owner-ledger-connection-v1.sql'
+      - 'test/reality-isolated-checkpoint-owner-ledger-v1.sql'
+      - 'src/reality-governed-release-independent-qualification-v1.js'
+      - 'src/reality-final-loop-*.js'
+      - 'sql/reality-governed-provider-continuity-checkpoint-v1.sql'
+      - 'test/reality-governed-provider-continuity-checkpoint-smoke-v1.sql'
+      - 'src/reality-governed-auto-trigger-v1.0.js'
+      - 'sql/reality-final-loop-governed-auto-trigger-transport-v1.sql'
+      - 'sql/reality-signed-maintenance-frozen-test-build-v1.sql'
+      - 'sql/reality-exact-signed-maintenance-repair-candidate-v1.sql'
+      - 'sql/reality-exact-signed-original-lineage-evidence-v1.sql'
+      - 'sql/reality-exact-terminal-technical-ci-return-v1.sql'
+      - 'sql/reality-exact-signed-chat-goal-acceptance-v1.sql'
+      - 'sql/reality-exact-reviewed-recovery-source-v1.sql'
+      - 'test/reality-exact-reviewed-recovery-source-v1.sql'
+      - 'test/reality-exact-signed-chat-goal-schema-v1.sql'
+      - 'test/reality-exact-signed-chat-goal-v1.sql'
+      - 'test/reality-exact-terminal-technical-ci-return-v1.sql'
+      - 'test/reality-exact-signed-original-lineage-schema-v1.sql'
+      - 'test/reality-exact-signed-original-lineage-evidence-v1.sql'
+      - 'test/reality-exact-signed-maintenance-repair-candidate-v1.sql'
+      - 'reality-chat-employee-shift-card-v1.js'
+      - 'api/reality/personal-governed-employee-shift.js'
+      - 'api/reality/governed-employee-shift-worker.js'
+      - 'api/reality/personal-time-horizon.js'
+      - 'api/reality/personal-chat.js'
+      - 'test/reality-final-loop-*.test.js'
+      - 'test/fixtures/reality-transactional-provider-v1.js'
+      - 'test/fixtures/reality-transactional-provider-host-v1.js'
+      - 'src/reality-transactional-provider-adapter-v1.js'
+      - 'src/reality-signed-maintenance-case-ci-live-verifier-v1.js'
+      - 'test/reality-signed-maintenance-case-ci-live-verifier-v1.test.js'
+      - 'supabase/functions/reality-signed-maintenance-repair-source-broker-v1/**'
+      - 'supabase/migrations/20261209031500_exact_original_maintenance_case_ci_scope_v1.sql'
+      - 'supabase/migrations/20261210172500_pinned_builder_triage_review_evidence_v1.sql'
+      - 'sql/reality-pinned-builder-triage-review-evidence-v1.sql'
+      - 'test/reality-pinned-builder-triage-review-evidence-v1.sql'
+      - 'sql/reality-exact-maintenance-install-target-review-wake-v1.sql'
+      - 'sql/reality-exact-maintenance-install-target-wake-connection-v1.sql'
+      - 'sql/reality-exact-saved-chat-ci-wake-v1.sql'
+      - 'supabase/migrations/20261210231500_owner_internal_start_job_scope_v1.sql'
+      - 'src/reality-start-job-internal-scope-v1.js'
+      - 'test/reality-start-job-internal-scope-v1.*'
+      - 'sql/reality-exact-saved-chat-ci-wake-connection-v1.sql'
+      - 'test/reality-exact-maintenance-install-target-review-wake-v1.sql'
+      - 'test/reality-exact-saved-chat-ci-release-activation-v1.test.js'
+      - 'test/reality-exact-original-maintenance-case-ci-scope-v1.sql'
+      - 'test/reality-frozen-regressions/reality-final-loop-*.test.js'
+      - 'reality-final-loop-recovery-case-specs/**'
+      - 'scripts/reality-final-loop-technical-frozen-case-ci-v1.mjs'
+      - 'supabase/migrations/20261124005000_final_loop_shared_continuity_verifier_guard_v1.sql'
+      - 'supabase/migrations/20261124012000_final_loop_continuity_first_signal_worldline_guard_v1.sql'
+      - 'supabase/migrations/20261124013500_final_loop_original_source_identity_guard_v1.sql'
+      - 'supabase/migrations/20261124015100_final_loop_shift_genesis_root_partition_v1.sql'
+      - 'supabase/migrations/20261124015200_final_loop_independent_parent_universe_return_v1.sql'
+      - 'supabase/migrations/20261124015300_final_loop_cross_worldline_return_shared_guard_v1.sql'
+      - 'supabase/migrations/20261124015400_final_loop_evidence_checkpoint_atomic_resume_rebind_v1.sql'
+      - 'supabase/migrations/20261124033000_final_loop_proof_carrying_recovery_ledger_v1.sql'
+      - 'supabase/migrations/20261124041000_final_loop_technical_ci_continuity_observation_v1.sql'
+      - 'test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql'
+      - 'test/reality-final-loop-suspension-investigation-smoke-v1.sql'
+      - 'sql/reality-final-loop-independent-child-receipt-return-v1.sql'
+      - 'test/reality-final-loop-independent-child-receipt-return-v1.mjs'
+      - 'sql/reality-final-loop-interrupted-obligation-qualification-v1.sql'
+      - 'test/reality-final-loop-interrupted-obligation-qualification-v1.mjs'
+      - 'sql/reality-final-loop-bounded-same-obligation-claim-v1.sql'
+      - 'test/reality-final-loop-bounded-same-obligation-claim-v1.mjs'
+      - 'sql/reality-final-loop-chat-recovery-receipt-continuation-v1.sql'
+      - 'test/reality-final-loop-chat-receipt-continuation-v1.mjs'
+      - 'api/reality/owner-final-loop-child-approval.js'
+      - 'reality-chat-final-loop-child-approval-v1.js'
+      - 'src/reality-shift-continuity-independent-review-v1.js'
+      - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
+      - 'src/reality-standing-scheduled-capability-inquiry-v1.js'
+      - 'test/reality-standing-scheduled-capability-inquiry-v1.test.js'
+      - 'test/reality-shift-continuity-independent-review-v1.test.js'
+      - 'src/reality-chat-self-visibility-v1.js'
+      - 'src/reality-chat-optional-evidence-v1.js'
+      - 'test/reality-chat-self-visibility-v1.test.js'
+      - 'test/reality-chat-optional-evidence-v1.test.js'
+      - 'sql/reality-final-loop-release-continuation-v1.sql'
+      - 'sql/reality-final-loop-parent-pre-model-reconciliation-v1.sql'
+      - 'test/reality-final-loop-parent-pre-model-reconciliation-v1.sql'
+      - 'supabase/functions/reality-governed-pr-review-publisher-v1/index.ts'
+      - 'sql/reality-continuity-terminal-readback-plan-v1.sql'
+      - 'sql/reality-maintenance-chat-operational-eligibility-v1.sql'
+      - 'sql/reality-governed-chat-continuation-connection-v1.sql'
+      - 'test/reality-governed-chat-continuation-connection-smoke-v1.sql'
+      - 'test/reality-maintenance-chat-operational-eligibility-smoke-v1.sql'
+      - 'src/reality-signed-chat-to-work-v1.js'
+      - 'sql/reality-final-loop-blocker-incident-handoff-v1.sql'
+      - 'sql/reality-final-loop-parent-uncertainty-investigation-v1.sql'
+      - 'sql/reality-final-loop-provider-review-evidence-v1.sql'
+      - 'sql/reality-final-loop-provider-decision-readback-v1.sql'
+      - 'sql/reality-final-loop-provider-terminal-transitions-v1.sql'
+      - 'sql/reality-final-loop-provider-terminal-readback-v1.sql'
+      - 'sql/reality-final-loop-provider-shift-closeout-v1.sql'
+      - 'test/fixtures/reality-transactional-provider-https-qualification-v1.js'
+      - 'sql/reality-final-loop-provider-review-claim-v1.sql'
+      - 'sql/reality-final-loop-provider-original-reservation-v1.sql'
+      - 'sql/reality-final-loop-provider-reservation-incident-v1.sql'
+      - 'sql/reality-final-loop-provider-worker-lease-binding-v1.sql'
+      - 'sql/reality-final-loop-connector-source-graph-v1.sql'
+      - 'sql/reality-final-loop-connector-continuity-qualification-v1.sql'
+      - 'sql/reality-final-loop-reserved-provider-investigation-dispatch-v1.sql'
+      - 'sql/reality-final-loop-connector-qualifier-reconciliation-v1.sql'
+      - 'sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql'
+      - 'test/reality-governed-benchmark-activation-event-connection-v1.mjs'
+      - 'test/reality-qualifier-diagnostic-demand-v1.mjs'
+      - 'scripts/reality-isolated-diagnostic-dependencies-v1.mjs'
+      - 'sql/reality-confirmed-evidence-read-v1.sql'
+      - 'test/fixtures/reality-qualifier-demand-v1.sql'
+      - 'test/fixtures/reality-signed-shift-pulses-v1.sql'
+      - 'test/fixtures/reality-signed-review-qualification-v1.sql'
+      - 'test/fixtures/reality-signed-test-delegation-v1.sql'
+      - 'test/reality-signed-evidence-cycle-v1.mjs'
+      - 'test/reality-confirmed-evidence-read-v1.test.js'
+      - 'test/reality-owner-operational-incident-chat-v1.test.js'
+      - 'test/reality-final-loop-provider-original-reservation-v1.sql'
+      - 'test/reality-final-loop-provider-review-evidence-v1.sql'
+      - 'sql/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
+      - 'test/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
+      - 'sql/reality-final-loop-terminal-handoff-projection-v1.sql'
+      - 'test/reality-final-loop-terminal-handoff-projection-v1.sql'
+      - 'test/reality-final-loop-parent-uncertainty-investigation-v1.sql'
+      - 'src/reality-shift-continuity-auto-investigation-v1.js'
+      - 'src/reality-riley-service-original-runtime-v1.js'
+      - 'test/reality-riley-service-original-runtime-v1.test.js'
+      - 'src/reality-governed-shift-boundary-v1.js'
+      - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
+  pull_request:
+    paths:
+      - 'src/reality-final-loop-*.js'
+      - 'sql/reality-governed-provider-continuity-checkpoint-v1.sql'
+      - 'test/reality-governed-provider-continuity-checkpoint-smoke-v1.sql'
+      - 'src/reality-governed-auto-trigger-v1.0.js'
+      - 'sql/reality-final-loop-governed-auto-trigger-transport-v1.sql'
+      - 'sql/reality-signed-maintenance-frozen-test-build-v1.sql'
+      - 'sql/reality-exact-signed-maintenance-repair-candidate-v1.sql'
+      - 'sql/reality-exact-signed-original-lineage-evidence-v1.sql'
+      - 'sql/reality-exact-terminal-technical-ci-return-v1.sql'
+      - 'sql/reality-exact-signed-chat-goal-acceptance-v1.sql'
+      - 'sql/reality-exact-reviewed-recovery-source-v1.sql'
+      - 'test/reality-exact-reviewed-recovery-source-v1.sql'
+      - 'test/reality-exact-signed-chat-goal-schema-v1.sql'
+      - 'test/reality-exact-signed-chat-goal-v1.sql'
+      - 'test/reality-exact-terminal-technical-ci-return-v1.sql'
+      - 'test/reality-exact-signed-original-lineage-schema-v1.sql'
+      - 'test/reality-exact-signed-original-lineage-evidence-v1.sql'
+      - 'test/reality-exact-signed-maintenance-repair-candidate-v1.sql'
+      - 'reality-chat-employee-shift-card-v1.js'
+      - 'api/reality/personal-governed-employee-shift.js'
+      - 'api/reality/governed-employee-shift-worker.js'
+      - 'api/reality/personal-time-horizon.js'
+      - 'api/reality/personal-chat.js'
+      - 'test/reality-final-loop-*.test.js'
+      - 'test/fixtures/reality-transactional-provider-v1.js'
+      - 'test/fixtures/reality-transactional-provider-host-v1.js'
+      - 'src/reality-transactional-provider-adapter-v1.js'
+      - 'src/reality-signed-maintenance-case-ci-live-verifier-v1.js'
+      - 'test/reality-signed-maintenance-case-ci-live-verifier-v1.test.js'
+      - 'supabase/functions/reality-signed-maintenance-repair-source-broker-v1/**'
+      - 'supabase/migrations/20261209031500_exact_original_maintenance_case_ci_scope_v1.sql'
+      - 'supabase/migrations/20261210172500_pinned_builder_triage_review_evidence_v1.sql'
+      - 'sql/reality-pinned-builder-triage-review-evidence-v1.sql'
+      - 'test/reality-pinned-builder-triage-review-evidence-v1.sql'
+      - 'sql/reality-exact-maintenance-install-target-review-wake-v1.sql'
+      - 'sql/reality-exact-maintenance-install-target-wake-connection-v1.sql'
+      - 'sql/reality-exact-saved-chat-ci-wake-v1.sql'
+      - 'supabase/migrations/20261210231500_owner_internal_start_job_scope_v1.sql'
+      - 'src/reality-start-job-internal-scope-v1.js'
+      - 'test/reality-start-job-internal-scope-v1.*'
+      - 'sql/reality-exact-saved-chat-ci-wake-connection-v1.sql'
+      - 'test/reality-exact-maintenance-install-target-review-wake-v1.sql'
+      - 'test/reality-exact-saved-chat-ci-release-activation-v1.test.js'
+      - 'test/reality-exact-original-maintenance-case-ci-scope-v1.sql'
+      - 'test/reality-frozen-regressions/reality-final-loop-*.test.js'
+      - 'reality-final-loop-recovery-case-specs/**'
+      - 'scripts/reality-final-loop-technical-frozen-case-ci-v1.mjs'
+      - 'supabase/migrations/20261124005000_final_loop_shared_continuity_verifier_guard_v1.sql'
+      - 'supabase/migrations/20261124012000_final_loop_continuity_first_signal_worldline_guard_v1.sql'
+      - 'supabase/migrations/20261124013500_final_loop_original_source_identity_guard_v1.sql'
+      - 'supabase/migrations/20261124015100_final_loop_shift_genesis_root_partition_v1.sql'
+      - 'supabase/migrations/20261124015200_final_loop_independent_parent_universe_return_v1.sql'
+      - 'supabase/migrations/20261124015300_final_loop_cross_worldline_return_shared_guard_v1.sql'
+      - 'supabase/migrations/20261124015400_final_loop_evidence_checkpoint_atomic_resume_rebind_v1.sql'
+      - 'supabase/migrations/20261124033000_final_loop_proof_carrying_recovery_ledger_v1.sql'
+      - 'supabase/migrations/20261124041000_final_loop_technical_ci_continuity_observation_v1.sql'
+      - 'test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql'
+      - 'test/reality-final-loop-suspension-investigation-smoke-v1.sql'
+      - 'sql/reality-final-loop-independent-child-receipt-return-v1.sql'
+      - 'test/reality-final-loop-independent-child-receipt-return-v1.mjs'
+      - 'sql/reality-final-loop-interrupted-obligation-qualification-v1.sql'
+      - 'test/reality-final-loop-interrupted-obligation-qualification-v1.mjs'
+      - 'sql/reality-final-loop-bounded-same-obligation-claim-v1.sql'
+      - 'test/reality-final-loop-bounded-same-obligation-claim-v1.mjs'
+      - 'sql/reality-final-loop-chat-recovery-receipt-continuation-v1.sql'
+      - 'test/reality-final-loop-chat-receipt-continuation-v1.mjs'
+      - 'api/reality/owner-final-loop-child-approval.js'
+      - 'reality-chat-final-loop-child-approval-v1.js'
+      - 'src/reality-shift-continuity-independent-review-v1.js'
+      - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
+      - 'src/reality-standing-scheduled-capability-inquiry-v1.js'
+      - 'test/reality-standing-scheduled-capability-inquiry-v1.test.js'
+      - 'test/reality-shift-continuity-independent-review-v1.test.js'
+      - 'src/reality-chat-self-visibility-v1.js'
+      - 'src/reality-chat-optional-evidence-v1.js'
+      - 'test/reality-chat-self-visibility-v1.test.js'
+      - 'test/reality-chat-optional-evidence-v1.test.js'
+      - 'sql/reality-final-loop-release-continuation-v1.sql'
+      - 'sql/reality-final-loop-parent-pre-model-reconciliation-v1.sql'
+      - 'test/reality-final-loop-parent-pre-model-reconciliation-v1.sql'
+      - 'supabase/functions/reality-governed-pr-review-publisher-v1/index.ts'
+      - 'sql/reality-continuity-terminal-readback-plan-v1.sql'
+      - 'sql/reality-maintenance-chat-operational-eligibility-v1.sql'
+      - 'sql/reality-governed-chat-continuation-connection-v1.sql'
+      - 'test/reality-governed-chat-continuation-connection-smoke-v1.sql'
+      - 'test/reality-maintenance-chat-operational-eligibility-smoke-v1.sql'
+      - 'src/reality-signed-chat-to-work-v1.js'
+      - 'sql/reality-final-loop-blocker-incident-handoff-v1.sql'
+      - 'sql/reality-final-loop-parent-uncertainty-investigation-v1.sql'
+      - 'sql/reality-final-loop-provider-review-evidence-v1.sql'
+      - 'sql/reality-final-loop-provider-decision-readback-v1.sql'
+      - 'sql/reality-final-loop-provider-terminal-transitions-v1.sql'
+      - 'sql/reality-final-loop-provider-terminal-readback-v1.sql'
+      - 'sql/reality-final-loop-provider-shift-closeout-v1.sql'
+      - 'test/fixtures/reality-transactional-provider-https-qualification-v1.js'
+      - 'sql/reality-final-loop-provider-review-claim-v1.sql'
+      - 'sql/reality-final-loop-provider-original-reservation-v1.sql'
+      - 'sql/reality-final-loop-provider-reservation-incident-v1.sql'
+      - 'sql/reality-final-loop-provider-worker-lease-binding-v1.sql'
+      - 'sql/reality-final-loop-connector-source-graph-v1.sql'
+      - 'sql/reality-final-loop-connector-continuity-qualification-v1.sql'
+      - 'sql/reality-final-loop-reserved-provider-investigation-dispatch-v1.sql'
+      - 'sql/reality-final-loop-connector-qualifier-reconciliation-v1.sql'
+      - 'sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql'
+      - 'test/reality-governed-benchmark-activation-event-connection-v1.mjs'
+      - 'test/reality-qualifier-diagnostic-demand-v1.mjs'
+      - 'scripts/reality-isolated-diagnostic-dependencies-v1.mjs'
+      - 'sql/reality-confirmed-evidence-read-v1.sql'
+      - 'test/fixtures/reality-qualifier-demand-v1.sql'
+      - 'test/fixtures/reality-signed-shift-pulses-v1.sql'
+      - 'test/fixtures/reality-signed-review-qualification-v1.sql'
+      - 'test/fixtures/reality-signed-test-delegation-v1.sql'
+      - 'test/reality-signed-evidence-cycle-v1.mjs'
+      - 'test/reality-confirmed-evidence-read-v1.test.js'
+      - 'test/reality-owner-operational-incident-chat-v1.test.js'
+      - 'test/reality-final-loop-provider-original-reservation-v1.sql'
+      - 'test/reality-final-loop-provider-review-evidence-v1.sql'
+      - 'sql/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
+      - 'test/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
+      - 'sql/reality-final-loop-terminal-handoff-projection-v1.sql'
+      - 'test/reality-final-loop-terminal-handoff-projection-v1.sql'
+      - 'test/reality-final-loop-parent-uncertainty-investigation-v1.sql'
+      - 'src/reality-shift-continuity-auto-investigation-v1.js'
+      - 'src/reality-riley-service-original-runtime-v1.js'
+      - 'test/reality-riley-service-original-runtime-v1.test.js'
+      - 'src/reality-governed-shift-boundary-v1.js'
+      - '.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prove-cross-layer-continuity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Parse signed worker and continuity projections
+        run: |
+          node --check api/reality/governed-employee-shift-worker.js
+          node --check api/reality/personal-governed-employee-shift.js
+          node --check reality-chat-employee-shift-card-v1.js
+          node --check api/reality/personal-time-horizon.js
+          node --check api/reality/personal-chat.js
+          node --check src/reality-final-loop-signed-worker-bridge-v1.js
+          node --check src/reality-final-loop-universe-feedback-v1.js
+          node --check src/reality-final-loop-executive-brief-v1.js
+      - name: Verify exact signed source handoff through Universe
+        run: node --test test/reality-final-loop-source-admission-trigger-v1.test.js
+      - name: Verify exact signed recovery adapter through Universe
+        run: node --test --test-name-pattern='Universe exact recovery' test/reality-same-original-recovery-attempt-v2.test.js
+      - name: Verify exact original corrective CI publication and no-replay recovery
+        run: node --test test/reality-same-original-recovery-ci-v2.test.js
+      - name: Verify private dispatch and readback through signed database transport
+        run: node --test --test-name-pattern='exact dispatch spends|signed CI verdict readback' test/reality-foundational-vercel-sandbox-adapter-v1.0.test.js test/reality-signed-maintenance-case-ci-live-verifier-v1.test.js
+      - name: Verify signed release qualification and exact recovery readback
+        run: node --test test/reality-governed-release-independent-qualification-v1.test.js
+      - name: Verify exact signed read-only supervision through Universe
+        run: node --test --test-name-pattern='exact signed shift supervision' test/reality-mixed-shift-receipts-v1.test.js
+      - name: Verify exact owner-approved installation and receipt handoff
+        run: node --test test/reality-exact-original-delivery-v1.test.js test/reality-exact-original-delivery-return.test.js
+      - name: Verify Universe current decisions exclude superseded knowledge without erasing history
+        run: node --test test/reality-universe-memory-retrieval-v0.1.test.js
+      - name: Verify multidimensional inquiry stays within one signed evidence claim
+        run: node --test --test-name-pattern='one live source generates|invalid model source, shape and authority-like|employee inquiry consumes bounded' test/reality-dynamic-employee-inquiry-worker-v1.test.js
+      - name: Verify standing inquiry receives bounded Continuity evidence
+        run: node --test --test-name-pattern='standing inquiry reads an exact Continuity gap' test/reality-standing-scheduled-capability-inquiry-v1.test.js
+      - name: Verify fresh signed Universe feedback without execution authority
+        run: node --test --test-name-pattern='signed worker reuses the exact owner|worker only refreshes Universe' test/reality-final-loop-universe-feedback-v1.test.js
+      - name: Verify independent historical pin and separately claimed current source
+        run: node --test --test-name-pattern='signed pinned triage review|a claimed current-source check' test/reality-shift-continuity-independent-review-v1.test.js
+      - name: Verify exact signed checkpoint selection and causal refusal
+        run: node --test --test-name-pattern='signed exact checkpoint uses the second candidate' test/reality-final-loop-signed-worker-bridge-v1.test.js
+      - name: Verify source identity, Continuity head, verifier and Universe fences
+        run: |
+          # Run each existing isolated check even if a peer fails. The aggregate
+          # step remains a hard gate: any nonzero result blocks the source bundle.
+          set -euo pipefail
+          failed=0
+          checked=0
+          run_qualification_check() {
+            local rc=0
+            checked=$((checked + 1))
+            if "$@"; then
+              rc=0
+            else
+              rc=$?
+              failed=$((failed + 1))
+            fi
+            printf 'QUALIFICATION_CHECK %s status=%s: ' "$checked" "$rc"
+            printf '%q ' "$@"
+            printf '\n'
+          }
+          run_qualification_check node --test test/reality-governed-auto-trigger-v1.0.test.js
+          run_qualification_check node --test --test-name-pattern='signed developer can draft|existing builder executes|exact saved Chat publication|exact publication broker|exact saved Chat CI return' test/reality-chat-new-development-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-governed-start-v1.test.js test/reality-mixed-shift-receipts-v1.test.js test/reality-automatic-shift-supervisor-v1.test.js test/reality-final-loop-pr-source-handoff-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-signed-worker-bridge-v1.test.js test/reality-final-loop-universe-feedback-v1.test.js test/reality-evidence-driven-capability-router-v1.test.js
+          run_qualification_check node --test --test-name-pattern='working-version read-only preflight' test/reality-riley-service-original-runtime-v1.test.js
+          run_qualification_check node --test test/reality-shift-continuity-independent-review-v1.test.js
+          run_qualification_check node --test test/reality-chat-self-visibility-v1.test.js
+          run_qualification_check node --test test/reality-chat-optional-evidence-v1.test.js test/reality-final-loop-external-recovery-handoff-v1.test.js test/reality-final-chat-publication-proof-v0.1.test.js
+          run_qualification_check node --check reality-chat-final-loop-child-approval-v1.js
+          run_qualification_check node --test test/reality-final-loop-chat-recovery-approval-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-shared-owner-packet-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-whole-cycle-acceptance-v1.test.js
+          run_qualification_check node --test test/reality-exact-maintenance-target-review-direction-v1.test.js
+          run_qualification_check node --test test/reality-exact-maintenance-target-review-broker-v1.test.js
+          run_qualification_check node --test test/reality-start-job-internal-scope-v1.test.js
+          run_qualification_check node --test test/reality-isolated-checkpoint-storage-preflight.test.js test/reality-isolated-historical-checkpoint-v1.test.js
+          run_qualification_check node --test test/reality-exact-saved-chat-ci-release-activation-v1.test.js
+          run_qualification_check node --test test/reality-governed-signed-worker-control-plane-adapters-v1.test.js
+          run_qualification_check node --test test/reality-universe-diagnostic-frozen-preparation-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-proof-carrying-recovery-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-pr307-recovery-harness-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-signed-proof-recovery-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-existing-case-ci-bridge-v1.test.js
+          run_qualification_check node --test test/reality-signed-maintenance-case-ci-live-verifier-v1.test.js
+          run_qualification_check node --test test/reality-signed-maintenance-repair-model-candidate-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-blocker-liveness-v1.test.js
+          run_qualification_check node --test test/reality-signed-original-lineage-packet-v1.test.js
+          run_qualification_check node --experimental-strip-types --test test/reality-final-loop-technical-ci-evidence-verifier-v1.test.js
+          run_qualification_check node --experimental-strip-types --test test/reality-existing-broker-release-ci-v1.test.js
+          run_qualification_check node --check supabase/functions/reality-chat-recovery-quarantine-broker-v1/index.ts
+          run_qualification_check node --test test/reality-final-loop-technical-ci-continuity-writer-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-staged-plan-action-router-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-existing-parent-continuation-v1.test.js
+          run_qualification_check node --experimental-strip-types --test test/reality-final-loop-existing-parent-broker-v1.test.js
+          run_qualification_check node --check test/fixtures/reality-transactional-provider-host-v1.js
+          run_qualification_check node --test test/reality-final-loop-transactional-provider-proof-v1.test.js
+          run_qualification_check node --check api/reality/owner-final-loop-parent-delivery.js
+          run_qualification_check node --check reality-chat-final-loop-parent-delivery-v1.js
+          run_qualification_check node --test test/reality-final-loop-universe-feedback-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-universe-admission-contract-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-universe-admission-inventory-v1.test.js
+          # Re-run the existing Chat functional contract in the same networkless container.
+          # This is regression proof only, not the signed-original acceptance workflow receipt.
+          run_qualification_check docker pull node:22.14.0-bookworm-slim
+          run_qualification_check docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 128 --memory 1g --cpus 2 --user 65534:65534 --tmpfs /tmp:rw,noexec,nosuid,size=64m --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" -w /work node:22.14.0-bookworm-slim node --test test/reality-signed-chat-full-goal-functional-v1.test.js test/reality-signed-chat-recovery-claim-to-quarantine-v1.test.js test/reality-signed-chat-recovery-spec-target-review-v1.test.js test/reality-signed-chat-original-goal-gap-continuation-v1.test.js test/reality-generalized-original-install-review-v1.test.js test/reality-signed-chat-full-goal-adapter-v1.test.js
+          run_qualification_check node --check api/reality/personal-employee-work-audit.js
+          run_qualification_check node --check reality-employee-work-audit-ui-v1.js
+          run_qualification_check node --check reality-past-present-future-v1.js
+          run_qualification_check node --check api/reality/personal-continuous-qualification.js
+          run_qualification_check node --check reality-chat-continuous-qualification-v1.js
+          run_qualification_check node --test test/reality-final-loop-executive-brief-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-source-admission-trigger-v1.test.js
+          run_qualification_check node --test test/reality-final-loop-canonical-handoff-v1.test.js test/reality-unified-shift-execution-controller-v1.test.js test/reality-final-loop-time-horizon-v1.test.js
+          run_qualification_check node --test test/reality-current-shift-auto-admission-handoff-v1.test.js
+          printf 'QUALIFICATION_TOTAL checked=%s failed=%s\n' "$checked" "$failed"
+          test "$failed" -eq 0
+
+      - name: Execute genuine historical RED and corrected GREEN for source-bound technical blocker
+        env:
+          GITHUB_ACTIONS: "true"
+          REALITY_FROZEN_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            test "$(git rev-parse HEAD^2)" = "$REALITY_FROZEN_PR_HEAD"
+            git checkout --detach "$REALITY_FROZEN_PR_HEAD"
+          fi
+          node --check scripts/reality-final-loop-technical-frozen-case-ci-v1.mjs
+          node scripts/reality-final-loop-technical-frozen-case-ci-v1.mjs reality-final-loop-recovery-case-specs/pr307-uncertain-provider-technical-recovery-v1.json
+      - name: Freeze exact tested release source bundle
+        run: |
+          git archive --format=tar --output=/tmp/reality-qualified-release-source-bundle.tar HEAD
+      - name: Preserve exact source bundle for release qualification
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reality-qualified-release-source-bundle
+          path: /tmp/reality-qualified-release-source-bundle.tar
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Preserve case-specific RED and GREEN proof as CI artifact only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reality-final-loop-technical-recovery-frozen-red-green
+          path: artifact/reality-final-loop-technical-frozen-case-*.json
+          if-no-files-found: error
+          retention-days: 14
+
+
+  prove-recovery-ledger-postgres:
+    outputs:
+      isolated_fixture_red: ${{ steps.execute-prepared-ci.outputs.receipt }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: recovery-smoke-only
+          POSTGRES_DB: reality_recovery_smoke
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Validate service-only proof recovery migration in ephemeral PostgreSQL 17
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: recovery-smoke-only
+          PGDATABASE: reality_recovery_smoke
+        run: |
+          node test/reality-final-loop-current-invocation-projection-v1.mjs
+          createdb reality_exact_start_job_scope
+          scope_digest="$(node test/reality-start-job-internal-scope-v1.test.js --print-fixture-digest)"
+          PGDATABASE=reality_exact_start_job_scope psql -X -v ON_ERROR_STOP=1 -v scope_digest="$scope_digest" -f test/reality-start-job-internal-scope-v1.sql
+          createdb reality_exact_case_ci_scope
+          PGDATABASE=reality_exact_case_ci_scope psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-original-maintenance-case-ci-scope-v1.sql
+          createdb reality_exact_child_source_stage
+          PGDATABASE=reality_exact_child_source_stage psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-child-source-staging-v1.sql
+          createdb reality_pinned_builder_triage_review
+          PGDATABASE=reality_pinned_builder_triage_review psql -X -v ON_ERROR_STOP=1 -f test/reality-pinned-builder-triage-review-evidence-v1.sql
+          createdb reality_isolated_checkpoint_owner_ledger
+          PGDATABASE=reality_isolated_checkpoint_owner_ledger psql -X -v ON_ERROR_STOP=1 -f test/reality-isolated-checkpoint-owner-ledger-v1.sql
+          createdb reality_exact_fresh_recovery_readback
+          PGDATABASE=reality_exact_fresh_recovery_readback psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-fresh-recovery-successor-readback-v1.sql
+          createdb reality_exact_checkpoint_event_fence
+          PGDATABASE=reality_exact_checkpoint_event_fence psql -X -v ON_ERROR_STOP=1 -f test/reality-final-loop-exact-checkpoint-event-fence-v1.sql
+          createdb reality_exact_original_delivery
+          wake_contract="$(mktemp)"
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()/,/^END \$function\$;/p' sql/reality-final-loop-verified-successor-authority-v1.sql > "$wake_contract"
+          test -s "$wake_contract"
+          PGDATABASE=reality_exact_original_delivery psql -X -v ON_ERROR_STOP=1 -v governed_wake_contract="$wake_contract" -f test/reality-exact-original-delivery-v1.sql
+          rm -f "$wake_contract"
+          createdb reality_exact_reviewed_recovery_source
+          PGDATABASE=reality_exact_reviewed_recovery_source psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-reviewed-recovery-source-v1.sql
+          createdb reality_exact_signed_chat_goal
+          # Exercise the scoped routines in a disposable catalog fixture. The
+          # release install must separately match the audited baseline hash.
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.read_signed_chat_goal_acceptance_scoped_v1/,$p' sql/reality-exact-signed-chat-goal-acceptance-v1.sql > "$RUNNER_TEMP/exact-chat-goal-body.sql"
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()/,/^END \$function\$;/p' sql/reality-final-loop-verified-successor-authority-v1.sql > "$RUNNER_TEMP/exact-chat-recovery-wake.sql"
+          test -s "$RUNNER_TEMP/exact-chat-recovery-wake.sql"
+          PGDATABASE=reality_exact_signed_chat_goal psql -X -v ON_ERROR_STOP=1 -v governed_wake_contract="$RUNNER_TEMP/exact-chat-recovery-wake.sql" -f test/reality-exact-signed-chat-goal-schema-v1.sql -f "$RUNNER_TEMP/exact-chat-goal-body.sql" -f sql/reality-exact-saved-chat-ci-wake-v1.sql -f test/reality-exact-signed-chat-goal-v1.sql
+          createdb reality_exact_terminal_technical_return
+          PGDATABASE=reality_exact_terminal_technical_return psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-terminal-technical-ci-return-v1.sql
+          createdb reality_exact_signed_original_lineage
+          # Run the exact policy and RPC bodies against a disposable catalog fixture.
+          # The separate release process must still prove the audited DB baseline.
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.read_original_postmaintenance_gate_scoped_v1/,$p' sql/reality-exact-signed-original-lineage-evidence-v1.sql > "$RUNNER_TEMP/exact-lineage-bodies.sql"
+          PGDATABASE=reality_exact_signed_original_lineage psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-original-lineage-schema-v1.sql -f "$RUNNER_TEMP/exact-lineage-bodies.sql" -f test/reality-exact-signed-original-lineage-evidence-v1.sql
+          createdb reality_exact_signed_repair_candidate
+          PGDATABASE=reality_exact_signed_repair_candidate psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-maintenance-repair-candidate-v1.sql
+          createdb reality_exact_corrective_ci_candidate
+          PGDATABASE=reality_exact_corrective_ci_candidate psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-same-original-recovery-ci-candidate-v2.sql
+          createdb reality_exact_signed_recovery
+          transport_sql="$RUNNER_TEMP/reality-corrective-transport.sql"
+          awk '/^CREATE OR REPLACE FUNCTION reality_internal.prepared_ci_execution_identity_v1/{copy=1} /^-- Read the exact completed preparation/{copy=0} copy' \
+            supabase/migrations/20261209231800_qualify_closed_prepared_maintenance_ci_v1.sql > "$transport_sql"
+          awk '/^CREATE OR REPLACE FUNCTION reality_internal.verify_benchmark_release_transport_v1/{copy=1} /^-- The standing owner grant/{copy=0} copy' \
+            sql/reality-governed-benchmark-activation-event-connection-v1.sql >> "$transport_sql"
+          awk '/^CREATE OR REPLACE FUNCTION reality_internal.read_benchmark_corrective_retest_preparation_v1/{copy=1} /^CREATE OR REPLACE FUNCTION reality_internal.watch_governed_wake_outbox_v1/{copy=0} copy' \
+            sql/reality-benchmark-exact-successor-release-preparation-v1.sql >> "$transport_sql"
+          PGDATABASE=reality_exact_signed_recovery psql -X -v ON_ERROR_STOP=1 \
+            -v "corrective_transport_sql=$transport_sql" -f test/reality-exact-signed-same-original-recovery-v2.sql
+          createdb reality_child_receipt_smoke
+          PGDATABASE=reality_child_receipt_smoke node test/reality-final-loop-independent-child-receipt-return-v1.mjs
+          createdb reality_interrupted_obligation_smoke
+          PGDATABASE=reality_interrupted_obligation_smoke node test/reality-final-loop-interrupted-obligation-qualification-v1.mjs
+          createdb reality_bounded_continuation_smoke
+          PGDATABASE=reality_bounded_continuation_smoke node test/reality-final-loop-bounded-same-obligation-claim-v1.mjs
+          createdb reality_chat_receipt_continuation_smoke
+          PGDATABASE=reality_chat_receipt_continuation_smoke node test/reality-final-loop-chat-receipt-continuation-v1.mjs
+          createdb reality_parent_pre_model_smoke
+          PGDATABASE=reality_parent_pre_model_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-parent-pre-model-reconciliation-v1.sql
+          createdb reality_parent_uncertainty_smoke
+          PGDATABASE=reality_parent_uncertainty_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-parent-uncertainty-investigation-v1.sql
+          createdb reality_terminal_reconciliation_smoke
+          PGDATABASE=reality_terminal_reconciliation_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql
+          createdb reality_terminal_projection_smoke
+          PGDATABASE=reality_terminal_projection_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-terminal-handoff-projection-v1.sql
+          psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql
+          psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-governed-start-smoke-v1.sql
+          createdb reality_identity_red
+          if PGDATABASE=reality_identity_red psql -v ON_ERROR_STOP=1 -v identity_red=1 -f test/reality-final-loop-suspension-investigation-smoke-v1.sql > /tmp/reality-identity-red.log 2>&1; then
+            echo 'Original identity defect did not reproduce'; exit 1
+          fi
+          cat /tmp/reality-identity-red.log
+          grep -q 'ERROR:  TERMINAL_EVIDENCE_EVENT_NOT_STAGED_OR_LEASE_BYPASSED' /tmp/reality-identity-red.log
+          createdb reality_suspension_smoke
+          PGDATABASE=reality_suspension_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-suspension-investigation-smoke-v1.sql
+          createdb reality_provider_checkpoint_smoke
+          PGDATABASE=reality_provider_checkpoint_smoke psql -v ON_ERROR_STOP=1 -f test/reality-governed-provider-continuity-checkpoint-smoke-v1.sql
+          createdb reality_maintenance_chat_smoke
+          PGDATABASE=reality_maintenance_chat_smoke psql -v ON_ERROR_STOP=1 -f test/reality-maintenance-chat-operational-eligibility-smoke-v1.sql
+          createdb reality_governed_chat_connection_smoke
+          PGDATABASE=reality_governed_chat_connection_smoke psql -v ON_ERROR_STOP=1 -f test/reality-governed-chat-continuation-connection-smoke-v1.sql
+          createdb reality_provider_review_archive_smoke
+          PGDATABASE=reality_provider_review_archive_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-provider-review-evidence-v1.sql
+          createdb reality_provider_original_reservation_smoke
+          PGDATABASE=reality_provider_original_reservation_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-provider-original-reservation-v1.sql
+
+          createdb reality_universe_admission_inventory_smoke
+          PGDATABASE=reality_universe_admission_inventory_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-universe-admission-inventory-v1.sql
+
+          createdb reality_native_pr_admission_continuation_smoke
+          PGDATABASE=reality_native_pr_admission_continuation_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-native-pr-admission-continuation-v1.sql
+          createdb reality_large_parent_admission_smoke
+          PGDATABASE=reality_large_parent_admission_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-qualified-large-parent-admission-v1.sql
+          node --test test/reality-confirmed-evidence-read-v1.test.js test/reality-owner-operational-incident-chat-v1.test.js
+          createdb reality_signed_evidence_cycle
+          PGDATABASE=reality_signed_evidence_cycle node test/reality-signed-evidence-cycle-v1.mjs
+          createdb reality_delegated_evidence_cycle
+          PGDATABASE=reality_delegated_evidence_cycle node test/reality-signed-evidence-cycle-v1.mjs --delegated
+          createdb reality_release_evidence_cycle
+          PGDATABASE=reality_release_evidence_cycle node test/reality-signed-evidence-cycle-v1.mjs --release-read
+          createdb reality_qualifier_diagnostic_demand_smoke
+          PGDATABASE=reality_qualifier_diagnostic_demand_smoke node test/reality-qualifier-diagnostic-demand-v1.mjs
+      - name: Prove exact saved-failure triage with two different originals
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: recovery-smoke-only
+          PGDATABASE: reality_qualified_activation_event_smoke
+          EXPECTED_TRIAGE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          createdb reality_qualified_activation_event_smoke
+          node test/reality-governed-benchmark-activation-event-connection-v1.mjs
+          createdb reality_exact_prepared_maintenance_ci_evidence
+          PGDATABASE=reality_exact_prepared_maintenance_ci_evidence psql -X -v ON_ERROR_STOP=1 \
+            -v "fixture_commit=$EXPECTED_TRIAGE_HEAD" \
+            -v "fixture_source_blob=$(git hash-object test/fixtures/reality-exact-prepared-ci-candidate.mjs)" \
+            -v "fixture_source_base64=$(base64 -w 0 test/fixtures/reality-exact-prepared-ci-red-fixture.mjs)" \
+            -v "fixture_claim_out=$RUNNER_TEMP/reality-isolated-prepared-ci-claim.json" \
+            -f test/reality-exact-prepared-maintenance-ci-evidence-v1.sql
+          createdb reality_isolated_test_delegation
+          PGDATABASE=reality_isolated_test_delegation psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-isolated-test-delegation-v1.sql
+          {
+            printf 'CREATE SCHEMA reality_internal;\n'
+            awk '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1\(\)/{active=1} active{print} active && /^END \$function\$;/{exit}' \
+              sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql
+          } >/tmp/reality-consolidated-qualifier-wake.sql
+          PGDATABASE=reality_exact_prepared_maintenance_ci_evidence psql -X -v ON_ERROR_STOP=1 \
+            -f /tmp/reality-consolidated-qualifier-wake.sql -f sql/reality-final-loop-exact-ci-proof-return-wake-v1.sql
+          {
+            printf 'CREATE TABLE reality_internal.final_loop_resume_events_v1 (event_id uuid);\n'
+            awk '/^CREATE OR REPLACE FUNCTION (public.reality_claim_canonical_governed_wake_v1|reality_internal.notify_final_loop_governed_trigger_v1)\(/{active=1} active{print} active && /^END \$function\$;/{active=0}' \
+              sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql
+          } >/tmp/reality-consolidated-recovery-connection.sql
+          PGDATABASE=reality_exact_prepared_maintenance_ci_evidence psql -X -v ON_ERROR_STOP=1 \
+            -f /tmp/reality-consolidated-recovery-connection.sql \
+            -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql \
+            -f sql/reality-exact-signed-same-original-recovery-wake-connection-v2.sql \
+            -f sql/reality-exact-maintenance-install-target-wake-connection-v1.sql \
+            -f sql/reality-exact-maintenance-install-target-wake-connection-v1.sql \
+            -f sql/reality-exact-saved-chat-ci-wake-connection-v1.sql \
+            -f sql/reality-exact-saved-chat-ci-wake-connection-v1.sql
+          echo EXACT_SIGNED_RECOVERY_WAKE_CONNECTION_COMPOSED_WITH_CANONICAL_QUALIFIER
+          createdb reality_exact_maintenance_target_review_wake
+          PGDATABASE=reality_exact_maintenance_target_review_wake psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-exact-maintenance-install-target-review-wake-v1.sql
+          mkdir -p /tmp/reality-saved-builder-triage-acceptance
+          release_sha="$(git rev-parse HEAD)"
+          test "$release_sha" = "$EXPECTED_TRIAGE_HEAD"
+          jq -n --arg release_sha "$release_sha" --arg run_id "$GITHUB_RUN_ID" '{
+            schema: "reality-saved-builder-triage-acceptance-v1",
+            release_sha: $release_sha,
+            workflow_run_id: ($run_id | tonumber),
+            cases: ["distinct_signed_original_one", "distinct_signed_original_two"],
+            exact_saved_failure_staged_once: true,
+            signed_claim_and_provider_receipt_path_checked: true,
+            wrong_receipt_or_worker_rejected: true,
+            no_replay_and_attempt_history_preserved: true,
+            provider_read_fixture: true,
+            benchmark_dispatch_observed: false,
+            universe_return_observed: false,
+            authority_granted: false
+          }' > /tmp/reality-saved-builder-triage-acceptance/proof.json
+      - name: Execute the exactly claimed inert frozen test
+        id: execute-prepared-ci
+        env:
+          EXPECTED_FIXTURE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          node test/reality-exact-prepared-ci-isolated-v1.mjs execute \
+            "$RUNNER_TEMP/reality-isolated-prepared-ci-claim.json" "$RUNNER_TEMP/reality-isolated-prepared-ci-result.json"
+          printf 'receipt=%s\n' "$(base64 -w 0 "$RUNNER_TEMP/reality-isolated-prepared-ci-result.json")" >> "$GITHUB_OUTPUT"
+      - name: Preserve the isolated saved-failure acceptance proof
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reality-saved-builder-triage-acceptance-v1
+          path: /tmp/reality-saved-builder-triage-acceptance/proof.json
+          if-no-files-found: error
+          retention-days: 7
+
+  verify-isolated-prepared-ci-red:
+    needs: prove-recovery-ledger-postgres
+    outputs:
+      green: ${{ steps.refine.outputs.green }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify exact frozen RED on a separate CI worker
+        env:
+          EXPECTED_FIXTURE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PREPARED_CI_RECEIPT_B64: ${{ needs.prove-recovery-ledger-postgres.outputs.isolated_fixture_red }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$PREPARED_CI_RECEIPT_B64" | base64 --decode > "$RUNNER_TEMP/reality-isolated-prepared-ci-result.json"
+          node test/reality-exact-prepared-ci-isolated-v1.mjs verify "$RUNNER_TEMP/reality-isolated-prepared-ci-result.json"
+      - name: Refine once through the existing Universe recovery wake and retest
+        id: refine
+        env:
+          EXPECTED_FIXTURE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          export REALITY_ISOLATED_RED_FIXTURE="$RUNNER_TEMP/reality-isolated-prepared-ci-result.json"
+          export REALITY_ISOLATED_REFINEMENT_RECEIPT="$RUNNER_TEMP/reality-isolated-refinement.json"
+          node --test --test-name-pattern='Universe exact recovery reaches both database RPCs' test/reality-same-original-recovery-attempt-v2.test.js
+          node test/reality-exact-prepared-ci-isolated-v1.mjs retest "$REALITY_ISOLATED_RED_FIXTURE" \
+            "$RUNNER_TEMP/reality-isolated-green.json" "$REALITY_ISOLATED_REFINEMENT_RECEIPT"
+          printf 'green=%s\n' "$(base64 -w 0 "$RUNNER_TEMP/reality-isolated-green.json")" >> "$GITHUB_OUTPUT"
+
+  verify-isolated-prepared-ci-refinement:
+    needs: [prove-recovery-ledger-postgres, verify-isolated-prepared-ci-red]
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Independently verify the frozen retest and its link to the original RED
+        env:
+          EXPECTED_FIXTURE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          RED_RECEIPT_B64: ${{ needs.prove-recovery-ledger-postgres.outputs.isolated_fixture_red }}
+          GREEN_RECEIPT_B64: ${{ needs.verify-isolated-prepared-ci-red.outputs.green }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$RED_RECEIPT_B64" | base64 --decode > "$RUNNER_TEMP/red.json"
+          printf '%s' "$GREEN_RECEIPT_B64" | base64 --decode > "$RUNNER_TEMP/green.json"
+          node test/reality-exact-prepared-ci-isolated-v1.mjs verify-retest "$RUNNER_TEMP/green.json" "$RUNNER_TEMP/red.json"

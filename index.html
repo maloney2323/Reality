@@ -63,6 +63,12 @@ details summary{cursor:pointer;color:#c8d0de}.timeline{display:flex;gap:7px;flex
 .advanced-option{border:1px solid #303e52;border-radius:12px;padding:12px;margin:12px 0}
 .advanced-option>summary{font-size:13px;font-weight:700;cursor:pointer;color:#d5e2f0}
 #privateChat{scroll-margin-top:18px}#privateLogin,#privateReady{scroll-margin-top:16px}
+.private-password-field{position:relative;margin-top:6px}
+.private-password-field #privatePassword{margin-top:0!important;padding-right:58px!important}
+.private-password-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:44px;height:44px;display:grid;place-items:center;margin:0!important;padding:9px!important;border:1px solid transparent;background:transparent;color:#c5d8ec;border-radius:10px;cursor:pointer}
+.private-password-toggle:hover,.private-password-toggle:focus-visible{background:#243247;border-color:#6380a0;outline-offset:2px}
+.private-password-toggle svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
 #privateGoalText,#attentionQueue{scroll-margin-top:18px}
 @media(max-width:600px){.start-flow{padding:12px}.start-step{padding:14px}.start-flow-head h2{font-size:22px}}
 
@@ -251,6 +257,50 @@ details summary{cursor:pointer;color:#c8d0de}.timeline{display:flex;gap:7px;flex
 .reality-chat-progress{background:#172b39;border:1px solid #395b70;border-radius:10px;padding:12px;margin:10px 0}
 .reality-chat-progress strong{display:block;margin-bottom:4px;color:#eaf5fc}
 .reality-chat-progress small{color:#b5ccda;font-size:12px}
+#realityChatContinuityActivity[hidden]{display:none!important}
+#realityChatContinuityActivity{margin:0;overflow-wrap:anywhere}
+#realityChatContinuityActivity [hidden]{display:none!important}
+.reality-employee-live-activity{margin-top:18px;border-top:1px solid var(--line,#405060);padding-top:16px}
+.reality-employee-live-activity[hidden]{display:none!important}
+.reality-employee-live-activity h3{margin:0 0 6px;font-size:1rem}
+.reality-employee-live-activity p{margin:5px 0;line-height:1.5}
+.reality-employee-action-list{list-style:none;margin:8px 0 0;padding:0}
+.reality-employee-action-list li{border-top:1px solid var(--line,#405060);padding:8px 0;overflow-wrap:anywhere;font-size:.85rem}
+.reality-employee-action-list strong{display:block}
+.reality-employee-action-list small{display:block;margin-top:3px}
+.reality-employee-action-list [data-state="verified"] strong{color:#5bd6a4}
+.reality-employee-action-list [data-state="running"] strong{color:#77bff1}
+.reality-employee-action-list [data-state="blocked"] strong{color:#efb568}
+.reality-employee-activity-group{border-top:1px solid var(--line,#405060);padding:12px 0}
+.reality-employee-activity-group details{margin-top:8px}
+.reality-activity-progress{margin:10px 0;padding:10px 12px;border:1px solid var(--line,#405060);border-radius:10px}
+.reality-activity-progress strong{font-size:.95rem}
+.reality-activity-progress p{margin:5px 0}
+.reality-employee-progress-card{margin:10px 0;padding:12px;border:1px solid var(--line,#405060);border-radius:10px;min-width:0}
+.reality-employee-progress-card h3{font-size:1rem;margin:0 0 6px}
+.reality-employee-progress-track{display:block;width:100%;height:9px;margin:8px 0 4px;accent-color:#5bd6a4;border:0;border-radius:6px;overflow:hidden}
+.reality-employee-progress-track::-webkit-progress-bar{background:#334553;border-radius:6px}
+.reality-employee-progress-track::-webkit-progress-value{background:#5bd6a4;border-radius:6px}
+.reality-employee-progress-track::-moz-progress-bar{background:#5bd6a4;border-radius:6px}
+.reality-employee-progress-unmeasured{height:9px;background:#334553;border-radius:6px;margin:8px 0 4px}
+.reality-employee-progress-note{display:block;font-size:.77rem;line-height:1.5;color:#b5ccda}
+.reality-employee-progress-summary{display:block;margin:6px 0;font-size:.82rem}
+.reality-employee-progress-card .reality-employee-action-list li{margin-left:0}
+#realityChatContinuityHeadline{font-size:13px;line-height:1.5;color:#b5ccda;margin:8px 0}
+#realityChatContinuitySteps .reality-operational-message{margin:10px 0}
+#realityChatContinuitySteps .reality-operational-message>p{font-size:inherit;line-height:1.6}
+#realityChatContinuitySteps article{padding:0}
+#realityChatContinuitySteps ol{list-style:none;padding:0;margin:10px 0}
+#realityChatContinuitySteps li{border-left:2px solid #395b70;padding:4px 0 14px 12px;margin-left:6px}
+#realityChatContinuitySteps li[data-state="verified"]{border-left-color:#7dd3a5}
+#realityChatContinuitySteps li[data-state="blocked"]{border-left-color:#f3c577}
+#realityChatContinuitySteps li[data-state="running"]{border-left-color:#94cbf4}
+#realityChatContinuitySteps p{margin:4px 0;font-size:13px;white-space:pre-wrap;line-height:1.5}
+#realityChatContinuitySteps details{font-size:12px;margin-top:7px;color:#b5ccda}
+#realityChatContinuitySteps details summary{cursor:pointer;padding:6px 0}
+#realityChatContinuitySteps .live-step-state{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.025em;color:#b5ccda}
+#realityChatContinuitySteps .live-step-state[data-state="blocked"]{color:#f3c577}
+#realityChatContinuitySteps .live-step-state[data-state="verified"]{color:#7dd3a5}
 #privateReady #homeOwnerAuthorizations .home-owner-item{border-color:#55899c}
 #privateReady #homeOwnerAuthorizations .home-owner-item button{width:100%;min-height:50px;font-size:15px}
 @media(max-width:640px){#privateChat{padding:15px!important}.reality-chat-activity{padding:12px}}
@@ -324,7 +374,7 @@ body[data-reality-route="home"] #realityPublishedRepairEvidence,
 body[data-reality-route="home"] .reality-home-proof{display:none!important}
 
 #realityValueVerification{display:none}
-body[data-reality-route="value"] main > :not(.top):not(#realityValueVerification){display:none!important}
+body[data-reality-route="value"] main > :not(.top):not(#realityValueVerification):not(#realityTimeHorizon){display:none!important}
 body[data-reality-route="value"] main > #realityValueVerification{display:block!important}
 body[data-reality-route="value"] main{max-width:1480px}
 body[data-reality-route="value"] .top{margin-bottom:13px}
@@ -540,7 +590,7 @@ body[data-reality-route="value"] .top{margin-bottom:13px}
 @media(max-width:850px){#realityValueVerification .rv-proof-highlights{grid-template-columns:1fr 1fr}#realityValueVerification .rv-proof-highlights article:last-child:nth-child(odd){grid-column:1/-1}}
 @media(max-width:600px){#realityValueVerification .rv-proof-highlights{grid-template-columns:1fr;gap:8px}#realityValueVerification .rv-proof-highlights article:last-child:nth-child(odd){grid-column:auto}#realityValueVerification .rv-proof-highlights article{padding:13px 14px}#realityValueVerification .rv-proof-highlights strong{font-size:25px;margin:7px 0}#realityValueVerification .rv-proof-highlights small{font-size:11px}}
 
-body[data-reality-route="chat"] main > :not(.top):not(#privateChat){display:none!important}
+body[data-reality-route="chat"] main > :not(.top):not(#privateChat):not(#realityTimeHorizon){display:none!important}
 body[data-reality-route="chat"] #privateChat{
  display:block!important;position:relative!important;z-index:auto!important;
  top:auto!important;bottom:auto!important;left:auto!important;right:auto!important;
@@ -554,14 +604,36 @@ body[data-reality-route="chat"] .reality-chat-close{
  position:static;float:none;width:auto;height:auto;border-radius:10px;
  padding:9px 14px;margin:0 0 15px;font-size:13px;
 }
-body[data-reality-route="chat"] #privateTranscript{max-height:min(60vh,720px)!important}
+/* The live receipt is a conversation event: on mobile this must be an
+   actual touch-scrollable pane, not a 35-42vh clipping window. */
+body[data-reality-route="chat"] #privateTranscript{
+ max-height:min(66dvh,760px)!important;min-height:280px;
+ overflow-y:auto!important;overscroll-behavior-y:contain;
+ -webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-gutter:stable
+}
+#generalizedOriginalInstallReviewPanel{
+ scroll-margin-top:10px;min-width:0;max-width:100%
+}
+#generalizedOriginalInstallReviewPanel #generalizedOriginalInstallRecoveryUpdate{
+ font-size:15px;line-height:1.65;white-space:normal
+}
+#generalizedOriginalInstallReviewPanel details summary{
+ padding:10px 0;cursor:pointer;color:#b9deef;line-height:1.45
+}
+#generalizedOriginalInstallReviewPanel button:not([hidden]){
+ min-height:49px;max-width:100%;white-space:normal
+}
 body[data-reality-route="chat"] .reality-chat-composer{position:relative}
 body[data-reality-route="chat"] main{max-width:1200px}
 @media(max-width:700px){
  .reality-page-tabs{gap:5px;margin:0}
  .reality-page-tabs a{padding:9px 12px;font-size:13px}
  body[data-reality-route="chat"] #privateChat{min-height:calc(100dvh - 120px);padding:12px!important;border-radius:12px!important}
- body[data-reality-route="chat"] #privateTranscript{max-height:42vh!important}
+ body[data-reality-route="chat"] #privateTranscript{
+  max-height:min(66dvh,700px)!important;min-height:300px;
+  overflow-y:auto!important;overscroll-behavior-y:contain;
+  -webkit-overflow-scrolling:touch;touch-action:pan-y
+ }
 }
 
 @media(max-width:850px){.business-home-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.business-home-header{flex-direction:column;gap:3px}}
@@ -589,7 +661,7 @@ body[data-reality-route="chat"] main{max-width:1200px}
 .wc-capability-status{margin:11px 0 0;font-size:.92rem}
 
 /* Customer-first Reality: the customer sees decisions and findings before diagnostics. */
-body.reality-simple-home[data-reality-route="home"]:not(.reality-details-open) main > :not(.top):not(#realitySimpleHome):not(#privateChat){display:none!important}
+body.reality-simple-home[data-reality-route="home"]:not(.reality-details-open) main > :not(.top):not(#realitySimpleHome):not(#privateChat):not(#realityTimeHorizon){display:none!important}
 #realitySimpleHome{margin:18px 0 36px;padding:clamp(19px,4vw,32px);border:1px solid #365f82;border-radius:22px;background:linear-gradient(145deg,#112235,#10182c 65%,#19243c);color:#eaf2fa}
 #realitySimpleHome .simple-kicker{font-size:12px;font-weight:750;letter-spacing:.09em;color:#92c7e2}
 #realitySimpleHome h1{font-size:clamp(28px,5vw,38px);line-height:1.18;margin:9px 0 8px}
@@ -709,6 +781,47 @@ body.reality-simple-home[data-reality-route="home"]:not(.reality-details-open) m
 #realitySimpleHome .reality-home-proof h3{font-size:17px;margin:10px 0}
 #realitySimpleHome .reality-home-labor-source{margin:8px 0 21px}
 #realitySimpleHome .reality-home-priorities{padding:9px 0 17px}
+
+/* Compact home operating view. Detailed evidence remains in Evaluation and disclosures. */
+#realitySimpleHome .home-team-brief{margin:14px 0 17px;padding:17px 18px;border:1px solid #42667d;border-radius:17px;background:#101e2c}
+#realitySimpleHome .home-team-head{display:flex;align-items:start;justify-content:space-between;gap:13px;flex-wrap:wrap}
+#realitySimpleHome .home-team-head h2{font-size:clamp(19px,3.5vw,25px);margin:6px 0;color:#f2f8ff}
+#realitySimpleHome .home-team-head p{margin:3px 0 11px;color:#abc3d6;font-size:12px;line-height:1.5;max-width:760px}
+#realitySimpleHome .home-team-head button{font-size:12px;min-height:36px;padding:8px 12px}
+
+/* Owner-triggered employee responsibility audit, distinct from starting a shift. */
+#realitySimpleHome .reality-employee-audit-trigger{font-size:12px;min-height:36px;padding:7px 10px;margin-top:7px;width:100%;text-align:center}
+#realitySimpleHome .reality-employee-audit-all{font-size:13px;min-height:40px;margin:6px 0;padding:8px 12px}
+#realitySimpleHome .reality-employee-audit-panel{border:1px solid #4d7184;border-radius:13px;background:#102536;padding:13px;margin:12px 0;color:#e7f3ff}
+#realitySimpleHome .reality-employee-audit-panel p{font-size:12px;line-height:1.6}
+#realitySimpleHome .reality-audit-summary{font-weight:700;color:#daefff;margin:0 0 10px}
+#realitySimpleHome .reality-audit-role-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#realitySimpleHome .reality-audit-role{padding:12px;border:1px solid #45677e;border-radius:11px;background:#183047;overflow-wrap:anywhere}
+#realitySimpleHome .reality-audit-role strong{font-size:14px;color:#f2f9ff}
+#realitySimpleHome .reality-audit-role-description{color:#c8ddec}
+#realitySimpleHome .reality-audit-role-counts{color:#d5efff}
+#realitySimpleHome .reality-audit-responsibilities{padding-left:19px;margin:8px 0;font-size:12px;color:#c2d9e8;line-height:1.6}
+#realitySimpleHome .reality-audit-findings summary{cursor:pointer;color:#bde8ff;font-size:12px}
+#realitySimpleHome .reality-audit-work-item{border-top:1px solid #36576d;padding:9px 0;display:flex;flex-direction:column;gap:5px}
+#realitySimpleHome .reality-audit-work-item a{color:#bde8ff;font-size:12px;overflow-wrap:anywhere}
+#realitySimpleHome .reality-audit-work-item small{font-size:11px;color:#b9d3e4;line-height:1.5}
+#realitySimpleHome .reality-audit-warning{color:#f8d9ab}
+#realitySimpleHome .reality-audit-footnote{color:#b5d5e8}
+@media(max-width:720px){#realitySimpleHome .reality-audit-role-list{grid-template-columns:1fr}}
+
+#realitySimpleHome .home-team-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:7px 0 11px}
+#realitySimpleHome .home-team-grid article{display:flex;flex-direction:column;gap:5px;min-width:0;background:#152b3b;border:1px solid #36536b;border-radius:11px;padding:13px 11px}
+#realitySimpleHome .home-team-grid article strong{font-size:16px;line-height:1.25;color:#f1f9ff}
+#realitySimpleHome .home-team-grid article span{font-size:12px;color:#d0e0ed}
+#realitySimpleHome .home-team-grid article small{font-size:11px;line-height:1.5;color:#aac8dc;overflow-wrap:anywhere}
+#realitySimpleHome .home-team-disclaimer{font-size:11px;line-height:1.5;margin:6px 0 10px;color:#a7bccc}
+#realitySimpleHome .home-team-actions{display:flex;gap:12px;flex-wrap:wrap;font-size:13px}
+#realitySimpleHome .home-team-actions a{color:#bde9ff;text-decoration:underline;text-underline-offset:3px}
+#realitySimpleHome .home-compact-upgrades{margin:15px 0;padding:13px 15px;border:1px solid #3e5f79;border-radius:13px;background:#0c1b2b}
+#realitySimpleHome .home-compact-upgrades>summary{cursor:pointer;color:#e4f4ff;font-size:14px;font-weight:650;line-height:1.5}
+@media(max-width:900px){#realitySimpleHome .home-team-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:450px){#realitySimpleHome .home-team-brief{padding:12px}#realitySimpleHome .home-team-grid article{padding:10px 9px}}
+
 #realitySimpleHome .reality-home-priorities h2{font-size:20px;margin:7px 0 10px}
 #realitySimpleHome .reality-home-explore{border-top:1px solid #38516a;padding:20px 0 10px}
 #realitySimpleHome .reality-engine-metrics[hidden],#realitySimpleHome .reality-econ-grid[hidden]{display:none!important}
@@ -809,9 +922,39 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
 #realitySimpleHome .simple-footer{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:12px;margin-top:20px;padding-top:18px;border-top:1px solid #364a61}
 #realitySimpleHome .simple-note{font-size:13px;color:#acbecf;line-height:1.45;max-width:580px}
 @media(max-width:600px){#realitySimpleHome{margin:14px 0 24px;padding:18px;border-radius:16px}#realitySimpleHome .simple-actions{flex-direction:column}#realitySimpleHome .simple-actions button{width:100%}#realitySimpleHome .simple-list{grid-template-columns:minmax(0,1fr)}}
+/* Chat-first employee shift card and conversation exports. */
+#realitySimpleHome .reality-employee-shift-chat-primary{display:inline-flex;align-items:center;justify-content:center;max-width:100%;text-align:center;background:#d7eefc;color:#0c273a;font-weight:750;border-radius:11px;padding:13px 17px;text-decoration:none;margin:8px 0 10px}
+#realitySimpleHome .reality-employee-shift-advanced{margin-top:5px;padding:10px;border:1px solid #38566b;border-radius:10px}
+#realitySimpleHome .reality-employee-shift-advanced>summary{cursor:pointer;font-size:13px;color:#c8e0ed}
+.reality-chat-employee-shift-card{padding:15px;background:#13283a;border:1px solid #456b88;border-radius:13px;margin:8px 0 12px;max-width:100%;overflow-wrap:anywhere}
+.reality-chat-employee-shift-card h3{margin:0 0 8px;font-size:17px}
+.reality-chat-employee-shift-card p{font-size:12px;line-height:1.5;color:#c6ddec;margin:7px 0}
+.reality-shift-plan-actions{display:flex;gap:8px;flex-wrap:wrap}
+.reality-shift-plan-actions button{font-size:12px;padding:10px 12px;min-height:38px;margin:3px 0}
+.reality-shift-plan-assignments ul{margin:10px 0;padding-left:20px}
+.reality-shift-plan-assignments li{font-size:12px;margin:8px 0}
+.reality-shift-plan-assignments a{font-size:12px;color:#c6eeff}
+.reality-conversation-exports{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:7px 0 13px;padding:9px;border-top:1px solid #36536b}
+.reality-conversation-exports button,.reality-copy-message{font-size:11px!important;padding:6px 9px!important;min-height:30px!important;margin:2px!important}
+.reality-conversation-export-status{flex-basis:100%;font-size:11px;color:#a7bac8;margin:3px 0}
+.reality-chat-approved-assignments{margin-top:10px;padding:10px;border:1px solid #4f6a80;border-radius:10px}
+.reality-chat-approved-assignments>summary{cursor:pointer;font-size:12px;font-weight:650}
+.reality-chat-approved-assignments details{padding:6px 0;margin:4px 0;border-bottom:1px solid #304d63}
+.reality-chat-approved-assignments li{font-size:12px;line-height:1.4;margin:5px 0}
+.reality-chat-approved-assignments button{margin:8px 0;font-size:12px;padding:10px 12px}
 </style>
 <link rel="stylesheet" href="/reality-chat-workspace-v1.css">
 <link rel="stylesheet" href="/reality-chat-fullscreen-v2.css">
+<link rel="stylesheet" href="/reality-home-command-v1.css">
+<link rel="stylesheet" href="/reality-capability-workspace-v1.css">
+<link rel="stylesheet" href="/reality-chat-operational-incident-briefing-v1.css">
+<link rel="stylesheet" href="/reality-unified-shell-v1.css">
+ <link rel="stylesheet" href="/reality-past-present-future-v1.css">
+ <link rel="stylesheet" href="/reality-connections-workspace-v1.css">
+ <link rel="stylesheet" href="/reality-chat-mobile-usable-v3.css">
+ <link rel="stylesheet" href="/reality-chat-maintenance-continuation-v1.css">
+  <link rel="stylesheet" href="/reality-chat-repair-scope-approval-v1.css">
+  <link rel="stylesheet" href="/reality-chat-handoff-health-v1.css">
 </head>
 <body class="reality-simple-home">
 <main>
@@ -1023,12 +1166,43 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
 
 <section id="realitySimpleHome" aria-labelledby="simpleRealityTitle">
  <div class="simple-kicker">REALITY · BUSINESS VALUE FIRST</div>
- <h1 id="simpleRealityTitle">What Reality has accomplished — and what comes next</h1>
- <p class="simple-lead">See verified work, independent receipts, and transparent labor comparisons first. Reality preserves the underlying capabilities, governance, and detailed evidence for inspection without counting the same work twice.</p>
+ <h1 id="simpleRealityTitle">Your business, today</h1>
+ <p class="simple-lead">See your AI employees, current work, and independently verified value. Detailed results, forecasts, and prior work live in <a href="/value">Evaluation</a>.</p>
  <div class="simple-bar">
   <span class="simple-info" id="simpleLoginState" role="status">Checking your account…</span>
   <span class="simple-info" id="simpleResearchCount">Loading assessed upgrades…</span>
  </div>
+ <section id="realityHomeEmployees" class="home-team-brief" aria-labelledby="realityHomeEmployeesTitle">
+  <div class="home-team-head">
+   <div><div class="simple-kicker">MY AI TEAM · WORK AT A GLANCE</div>
+    <h2 id="realityHomeEmployeesTitle">Your eight AI employees</h2>
+    <p id="realityHomeEmployeesStatus" role="status" aria-live="polite">Checking source-backed work and saved Chat plans…</p>
+   </div>
+   <button type="button" id="realityHomeEmployeesRefresh" class="simple-secondary">Refresh work</button>
+  </div>
+  <div class="home-team-grid" aria-label="Eight proposed employee responsibilities and owner-scoped work">
+   <article data-home-employee="Avery"><strong>Avery</strong><span>Product strategy</span><small data-home-work>Checking saved work…</small></article>
+   <article data-home-employee="Riley"><strong>Riley</strong><span>Software engineering</span><small data-home-work>Checking saved work…</small></article>
+   <article data-home-employee="Quinn"><strong>Quinn</strong><span>Quality &amp; security</span><small data-home-work>Checking saved work…</small></article>
+   <article data-home-employee="Taylor"><strong>Taylor</strong><span>Operations</span><small data-home-work>Checking saved work…</small></article>
+   <article data-home-employee="Casey"><strong>Casey</strong><span>Customer experience</span><small data-home-work>Checking saved work…</small></article>
+   <article data-home-employee="Morgan"><strong>Morgan</strong><span>Marketing research</span><small data-home-work>Checking saved work…</small></article>
+   <article data-home-employee="Jordan"><strong>Jordan</strong><span>Sales &amp; success</span><small data-home-work>Checking saved work…</small></article>
+   <article data-home-employee="Sage"><strong>Sage</strong><span>Finance &amp; administration</span><small data-home-work>Checking saved work…</small></article>
+  </div>
+  <section id="realityEmployeeLiveActivity" class="reality-employee-live-activity" aria-label="Live employee work" hidden>
+   <div class="home-team-head"><div><h3>Live employee activity</h3>
+    <p id="realityEmployeeActivityStatus" role="status" aria-live="polite">Reading verified employee actions…</p></div>
+    <button type="button" id="realityEmployeeActivityRefresh" class="simple-secondary">Refresh activity</button>
+   </div>
+   <div id="realityEmployeeActivityTimeline"></div>
+  </section>
+  <p class="home-team-disclaimer">Employee names represent eight roles for one OpenAI model, not eight active autonomous workers. Suggestions are not authorized jobs.</p>
+  <div class="home-team-actions">
+   <a href="/employees">View employees &amp; saved work proposals</a>
+   <a href="/chat">Discuss next week's assignments</a>
+  </div>
+ </section>
  <section id="simpleEconomicEvidenceDashboard" class="reality-economic-evidence" aria-labelledby="realityEconomicTitle">
   <div class="reality-econ-heading">
    <div>
@@ -1051,7 +1225,7 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
   
   
 
-  <div class="rv-home-cta"><div><strong>Which business positions could Reality consolidate?</strong><p>Model role-by-role payroll exposure, whole-position capacity, AI operating costs and human supervision using one shared OpenAI model. Potential only — no verified staff reductions or payroll savings claimed.</p></div><a href="/chat-simple#workforceSavingsPlanner">Explore workforce savings by business function</a></div>
+  <div class="rv-home-cta"><div><strong>Which business positions could Reality consolidate?</strong><p>Model role-by-role payroll exposure, whole-position capacity, AI operating costs and human supervision using one shared OpenAI model. Potential only — no verified staff reductions or payroll savings claimed.</p></div><a href="/value#potential">Review potential value and workforce assumptions</a></div>
   <div class="rv-home-cta"><div><strong>Review value before starting automation</strong><p>Source-backed opportunities, potential costs, ROI assumptions, and verified outcomes belong together in Evaluation.</p></div><a href="/value#pre-automation">Review business case in Evaluation</a></div>
   <div class="reality-home-value-layout">
  <section id="realityShiftHomeBrief" class="reality-shift-home-brief" aria-labelledby="realityShiftHomeTitle">
@@ -1062,9 +1236,12 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
   <button type="button" id="realityShiftOpenConversation" class="simple-primary">Open Reality Chat · Live Workday</button>
  </section>
  <section id="realityEmployeeShiftPlanner" class="reality-employee-shift-planner" aria-labelledby="realityEmployeeShiftTitle">
-  <div class="simple-kicker">REALITY · PLAN BEFORE EXECUTION</div>
-  <h3 id="realityEmployeeShiftTitle">Build an employee's 8-hour workday</h3>
-  <p>Reality checks its current source-backed backlog, avoids identical records, orders investigation ahead of governed execution, and prepares an eight-hour schedule for your review. Planning is not authorization.</p>
+  <div class="simple-kicker">REALITY · AUTOMATED EMPLOYEES</div>
+  <h3 id="realityEmployeeShiftTitle">Build an automated employee shift</h3>
+  <p>Reality organizes work for your existing employees, proposes assignments, and presents the plan in Chat for review. Adjust the draft before one start approval. No duplicate shifts or extra OpenAI connections.</p>
+  <a class="reality-employee-shift-chat-primary" href="/chat#realityCreateShift">Reality, create my shift with automated employees</a>
+  <details class="reality-employee-shift-advanced">
+   <summary>Already have employee roles? Generate a detailed eight-hour work plan</summary>
   <div class="reality-employee-shift-inputs">
    <label>Proposed start time · your device's local time
     <input type="time" id="realityEmployeeShiftStart" value="09:00">
@@ -1078,6 +1255,7 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
    <p id="realityEmployeeShiftApprovalStatus" role="status" aria-live="polite">Installation of any capability will require your separate exact approval in Reality Chat.</p>
   </div>
   <div id="realityEmployeeShiftSchedule" hidden aria-label="Eight-hour source-backed shift proposal"></div>
+  </details>
  </section>
  <div class="simple-actions reality-home-primary-actions" aria-label="Start and inspect governed work">
   <button type="button" id="simpleRunFullLoop" class="simple-primary">Run Full Loop</button>
@@ -1117,6 +1295,8 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
      <a href="https://www.bls.gov/news.release/ocwage.t01.htm" target="_blank" rel="noopener noreferrer">U.S. Bureau of Labor Statistics · May 2025 software developer wage</a>
     </div>
    </section></div>
+ <details id="realityHomeUpgradeDetails" class="reality-home-expand home-compact-upgrades">
+  <summary>Upgrade opportunities · Benefits, risks, and verification details</summary>
  <section id="realityHomePriorities" class="reality-home-priorities" aria-label="Inspected upgrade opportunities">
   <div class="simple-kicker">REALITY · NEXT OPPORTUNITIES</div>
   <h2>Upgrades Reality has already inspected</h2>
@@ -1127,6 +1307,7 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
   <p id="simpleGapFeedStatus" class="simple-status" role="status" aria-live="polite">Checking complete capability intake…</p>
   <p id="simpleResearchStatus" class="simple-status" role="status">Reading automatically inspected upgrades from Reality’s ledger…</p>
  </section>
+ </details>
  <section class="reality-home-explore" aria-label="Further capability and economic evidence">
   <div class="simple-kicker">EXPLORE DETAILS · NO EVIDENCE REMOVED</div>
   <p class="reality-econ-footnote">Expand the evidence you need. Repeated summary counts stay hidden; unique capabilities, categories, sources and controls remain accessible.</p>
@@ -1443,10 +1624,24 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
   <label for="privateEmail">Account email</label>
   <input id="privateEmail" type="email" required autocomplete="username" placeholder="Email" style="width:100%;background:#0b0e14;color:#eef1f7;padding:12px;border:1px solid #303847;border-radius:10px;margin-top:6px">
   <label for="privatePassword">Password</label>
-  <input id="privatePassword" type="password" required autocomplete="current-password" placeholder="Password" style="width:100%;background:#0b0e14;color:#eef1f7;padding:12px;border:1px solid #303847;border-radius:10px;margin-top:6px">
+  <div class="private-password-field">
+   <input id="privatePassword" type="password" required name="password" autocomplete="current-password" placeholder="Password" style="width:100%;background:#0b0e14;color:#eef1f7;padding:12px;border:1px solid #303847;border-radius:10px">
+   <button id="privatePasswordToggle" class="private-password-toggle" type="button" aria-label="Show password" aria-pressed="false" aria-controls="privatePassword" title="Show password">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+     <path d="M2 12s3.7-6.5 10-6.5S22 12 22 12s-3.7 6.5-10 6.5S2 12 2 12Z"></path>
+     <circle cx="12" cy="12" r="3"></circle>
+     <path id="privatePasswordEyeSlash" d="M3 3 21 21" style="display:none"></path>
+    </svg>
+   </button>
+  </div>
   <button id="privateSignIn" type="button">Sign in to continuous chat</button>
  </div>
  <div id="privateReady" style="display:none">
+  <div id="privateAccountMissionBanner" role="status" aria-live="polite" style="padding:12px;margin:8px 0;border:1px solid #42637b;border-radius:12px;background:#11283c;font-size:13px;line-height:1.6">
+   <strong>Permanent business mission</strong>
+   <p id="privateMissionBannerText" style="margin:6px 0">Checking your account-wide mission…</p>
+   <button id="privateMissionEditShortcut" type="button" class="simple-secondary">Review or confirm permanent mission</button>
+  </div>
   <section id="realityChatShiftBrief" class="reality-chat-shift-brief" aria-label="Realtime verified eight-hour workday briefing">
     <div class="label">REALITY · EMPLOYEE WORKDAY · LIVE EVIDENCE</div>
     <h4 id="realityChatShiftHeadline" role="status" aria-live="polite">Checking your latest shift…</h4>
@@ -1471,10 +1666,16 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
    <p style="color:#afc2d5;font-size:11px">Open issues are observations, not executable job warrants. Reality must exclude previously settled jobs and independently qualify any new execution.</p>
   </section>
   <div id="privateTranscript" aria-live="polite" style="max-height:480px;overflow-y:auto;margin:12px 0"></div>
+  <div id="realityChatContinuityActivity" aria-label="Reality operational messages" hidden>
+   <div id="realityChatContinuityHeadline" role="status" aria-live="polite" hidden></div>
+   <small id="realityChatContinuityChecked" hidden></small>
+   <div id="realityChatContinuitySteps"></div>
+   <button type="button" id="realityChatContinuityRefresh" class="simple-secondary" hidden>Retry live update</button>
+  </div>
   <div id="realityRileyShiftLaunch" style="border:1px solid #5886a4;border-radius:12px;background:#142c3c;padding:14px;margin:12px 0" aria-label="Authorize Riley's three-hour shift">
     <strong style="font-size:16px">Ready to start Riley?</strong>
     <p class="muted" style="margin:8px 0">No shift starts when you set a goal or send an ordinary message. Open the signed-in shift control, inspect the exact 3-hour scope, and authorize it once. Independent upgrade installation still requires separate approval.</p>
-    <a id="realityRileyShiftLaunchLink" href="/chat-simple#riley-shift" class="simple-primary" style="display:inline-block;border-radius:10px;padding:12px 16px;text-decoration:none;background:#d6f0fc;color:#0d2430;font-weight:750">Start Riley's 3-hour shift · Review &amp; authorize</a>
+    <a id="realityRileyShiftLaunchLink" href="/shifts" class="simple-primary" style="display:inline-block;border-radius:10px;padding:12px 16px;text-decoration:none;background:#d6f0fc;color:#0d2430;font-weight:750">Start Riley's 3-hour shift · Review &amp; authorize</a>
   </div>
 
   <div id="realityChatComposer" class="reality-chat-composer" aria-label="Talk to Reality">
@@ -1546,7 +1747,18 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
    <p class="muted" style="font-size:11px">No new queue or dispatch. This opens Reality's existing authenticated original-job review. Reality checks fresh GitHub and Continuity evidence before showing the separate owner approval. No change to production.</p>
   </section>
   <div style="border:1px solid #45516a;border-radius:9px;padding:12px;margin:12px 0">
-   <strong>Confirmed user objective</strong>
+   <strong>Permanent Reality business mission (account-wide)</strong>
+   <p class="muted">Saved across every conversation and sign-in. Separate from temporary Chat goals and from execution approval.</p>
+   <p id="privateMissionStatus" class="muted" role="status" aria-live="polite">Checking the account mission ledger…</p>
+   <label for="privateMissionText">Confirm your permanent mission</label>
+   <textarea id="privateMissionText" minlength="12" maxlength="700" style="width:100%;min-height:150px" placeholder="Describe the long-term mission for your business."></textarea>
+   <button id="privateMissionConfirm" type="button">Save permanent business mission to my account</button>
+   <p id="privateMissionCount" class="muted" aria-live="polite"></p>
+   <button id="privateMissionVerify" type="button" class="simple-secondary">Check saved mission</button>
+   <button id="privateMissionAdoptHere" type="button" class="simple-secondary">Use saved mission for work in this conversation</button>
+   <p class="muted" style="font-size:12px">The mission remains saved across conversations. Using it for an individual conversation requires an explicit owner-confirmed goal binding; this alone never starts or approves work.</p>
+   <hr style="margin:18px 0;border-color:#30465d">
+   <strong>Conversation-specific objective</strong>
    <p id="privateGoalStatus" class="muted">Not checked. The model cannot change this objective.</p>
    <label for="privateGoalText">Required for business work: your confirmed active goal</label>
    <p class="muted" style="font-size:12px">Enter your objective in your own words, or resume an existing confirmed goal. Reality will not choose or change your goal for you.</p>
@@ -1589,7 +1801,7 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
  <p id="startNext" class="start-next" role="status" aria-live="polite">Checking which step you need…</p>
  <p class="start-limit">This preview supports governed discovery, explicit approval, and a separate one-time GitHub issue operation. No issue is created without fresh execution consent.</p>
 </section>
-<section class="reality-matrix" aria-label="Reality past present future"><div class="matrix-head"><div><div class="label">REALITY TIMELINE</div><h2>Past · Present · Future</h2></div><span class="badge">ONE WORK REALITY</span></div><div class="matrix-grid"><div class="matrix-card"><strong>PAST</strong><div class="matrix-count" id="matrixPastCount">0</div><p>Verified and completed work.</p></div><div class="matrix-card"><strong>PRESENT</strong><div class="matrix-count" id="matrixPresentCount">0</div><p>Work active, verifying, or needing you.</p></div><div class="matrix-card"><strong>FUTURE</strong><div class="matrix-count" id="matrixFutureCount">0</div><p>Discovered or ready work.</p></div></div></section>
+<section class="reality-matrix" aria-label="Reality past present future"><div class="matrix-head"><div><div class="label">REALITY TIMELINE</div><h2>Past · Present · Future</h2></div><span class="badge">ONE WORK REALITY</span></div><div class="matrix-grid"><div class="matrix-card"><strong>PAST</strong><div class="matrix-count" id="matrixPastCount">—</div><p>Verified and completed work.</p></div><div class="matrix-card"><strong>PRESENT</strong><div class="matrix-count" id="matrixPresentCount">—</div><p>Work active, verifying, or needing you.</p></div><div class="matrix-card"><strong>FUTURE</strong><div class="matrix-count" id="matrixFutureCount">—</div><p>Discovered or ready work.</p></div></div></section>
 <section class="work-center" id="workCenter" aria-label="Reality Work Center">
  <section id="wcRepairQuickStart" class="repair-current" aria-label="Reality guided self-repair" style="padding:18px;margin:0 0 18px;border:1px solid #6ba5ba;border-radius:16px;background:#142437">
   <div class="repair-kicker">REALITY · EASY SELF-REPAIR</div>
@@ -1814,7 +2026,7 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
 <label>Hourly labor value (USD)<input id="wcLaborRate" type="number" min="0.01" max="100000" step="0.01" placeholder="Enter your labor cost/value"></label>
 <label>Monthly automation operating cost (USD, optional)<input id="wcMonthlyCost" type="number" min="0" max="1000000000" step="0.01" placeholder="Unknown unless measured"></label>
 </div><div class="wc-feedback" id="wcValueOutput" role="status" aria-live="polite">No verified labor baseline. Select one workflow and enter assumptions to model a hypothetical opportunity.</div>
-<p class="wc-plan-desc"><a href="/chat-simple#workforceSavingsPlanner">Compare whole-position staffing scenarios across business functions using Reality's one OpenAI model</a>. This cross-role view uses company-entered costs and remains hypothetical.</p>
+<p class="wc-plan-desc"><a href="/value#potential">Review conditional staffing and workforce value assumptions</a>. This cross-role view uses company-entered costs and remains hypothetical.</p>
 <details class="wc-staffing" id="wcStaffing">
 <summary>Workforce impact · employees & FTE capacity</summary>
 <p class="wc-plan-desc">Estimate the maximum staffing capacity potentially freed, AFTER manual reviews and exceptions. This is a hypothetical planning model, not a recommendation to eliminate employees.</p>
@@ -1927,8 +2139,11 @@ const $=id=>document.getElementById(id);
 let realityChatPreviousFocus=null;
 const realityIsChatPage=()=>/^\/chat\/?$/.test(window.location.pathname);
 const realityIsValuePage=()=>/^\/value\/?$/.test(window.location.pathname);
-document.body.dataset.realityRoute=realityIsChatPage()?'chat':realityIsValuePage()?'value':'home';
-$('realityHomeTab').setAttribute('aria-current',(!realityIsChatPage()&&!realityIsValuePage())?'page':'false');
+const realityOtherPage=()=>['employees','work','shifts','connections'].find(x=>
+   window.location.pathname==='/'+x)||null;
+document.body.dataset.realityRoute=realityIsChatPage()?'chat':
+ realityIsValuePage()?'value':realityOtherPage()||'home';
+$('realityHomeTab').setAttribute('aria-current',(!realityIsChatPage()&&!realityIsValuePage()&&!realityOtherPage())?'page':'false');
 $('realityChatTab').setAttribute('aria-current',realityIsChatPage()?'page':'false');
 $('realityValueTab').setAttribute('aria-current',realityIsValuePage()?'page':'false');
 function realityOpenChatDock(focusPrompt=false){
@@ -1937,10 +2152,7 @@ function realityOpenChatDock(focusPrompt=false){
   return;
  }
  // The conversation occupies a standalone page. Focus without launching a modal.
- if($('privateReady')?.style.display==='block'){
-  void homeOwnerRefresh();
-  void realityChatRefreshEvents();
- }
+ // Opening Chat focuses the conversation; detailed work is loaded on demand.
  const focus=focusPrompt&&$('privateReady')?.style.display==='block'?
   $('privatePrompt'):$('privateLogin')?.style.display==='block'?
   $('privateEmail'):$('realityChatTitle');
@@ -2408,7 +2620,10 @@ const workCategories=[
  ['operations','Operations & workflow','Business processes'],['research','Research & opportunities','Work to evaluate'],
  ['automation','Automation & time returned','Repeatable work']
 ];
-let wcWork=[],wcCurrent='all',wcMode='tasks',wcPicked=new Set(),wcStatuses=new Map(),wcEpoch=0;
+const wcGroupedPage=/^\/work\/?$/.test(window.location.pathname);
+const wcPageSize=8;
+let wcVisibleLimit=wcPageSize;
+let wcWork=[],wcCurrent=wcGroupedPage?null:'all',wcMode='tasks',wcPicked=new Set(),wcStatuses=new Map(),wcEpoch=0;
 let wcUpgradeReviews=[]; // Owner-authenticated unfinished jobs, not discovered new defects.
 let wcMarketReviewFindings=[]; // Research is distinct from verified gaps.
 let wcGapFeed=[],wcGapHistory=[],wcGapFeedReady=false,wcGapFeedSerial=0;
@@ -4258,14 +4473,22 @@ $('wcEasyRepairMain').onclick=async()=>{
  }finally{wcEasyRepairBusy=false;button.disabled=false;}
 };
 const wcEasyOriginalDiscover=$('wcQuickFindRepair').onclick;
-setTimeout(()=>{void wcEasyRefresh();void homeOwnerRefresh();},500);
-setInterval(()=>{if($('privateReady')?.style.display==='block'&&
-  !wcEasyRepairBusy)void wcEasyRefresh();},30000);
-setInterval(()=>{if(homeOwnerSignedIn())void homeOwnerRefresh();},30000);
-setInterval(()=>{if(homeOwnerSignedIn())void realityChatRefreshEvents();},12000);
-setInterval(()=>{if(homeOwnerSignedIn())void realityBusinessRefresh();},30000);
-setInterval(()=>{if(homeOwnerSignedIn())void wcLoadGapFeed();},60000);
-setTimeout(()=>void realityBusinessRefresh(),600);
+// Hidden dashboard readers must not compete with authenticated Chat.
+// Preserve explicit refresh/action handlers and server-side continuation.
+const visibleRoute=()=>!document.hidden&&homeOwnerSignedIn()&&document.body.dataset.realityRoute;
+const onRoute=(...routes)=>routes.includes(visibleRoute());
+setInterval(()=>{if(onRoute('work','shifts')&&!wcEasyRepairBusy)void wcEasyRefresh();},60000);
+setInterval(()=>{if(onRoute('home','work','shifts'))void homeOwnerRefresh();},60000);
+setInterval(()=>{if(onRoute('home','value'))void realityBusinessRefresh();},60000);
+setInterval(()=>{if(onRoute('work'))void wcLoadGapFeed();},120000);
+let lastChatWorkRead=0,chatWorkReading=false;
+window.addEventListener('reality:chat-work-opened',async()=>{
+ if(!onRoute('chat')||chatWorkReading||Date.now()-lastChatWorkRead<30000)return;
+ chatWorkReading=true;lastChatWorkRead=Date.now();
+ try{
+  await Promise.allSettled([homeOwnerRefresh(),realityChatRefreshEvents()]);
+ }finally{chatWorkReading=false;}
+});
 
 $('wcQuickFindRepair').onclick=()=>{
  if($('privateReady')?.style.display!=='block'){
@@ -5449,7 +5672,7 @@ function wcRender(){
   'Weaknesses Reality discovered, capabilities it could improve, and verified results. An issue or code change is not automatically proof of a weakness. Value and time saved remain unmeasured until evidence confirms them.':
   'Review scores are evidence-based triage, not measured business impact. Historical commits do not prove outstanding defects.';
  $('wcDiscovered').textContent=String(wcWork.length);
- $('wcCategories').innerHTML=workCategories.map(([id,label,desc])=>{
+ $('wcCategories').innerHTML=workCategories.filter(([id])=>!wcGroupedPage||id!=='all').map(([id,label,desc])=>{
   const n=id==='all'?wcWork.length:wcWork.filter(w=>wcClass(w)===id).length;
   const unavailable=wcNeedsSource(id)&&wcCoverage[wcNeedsSource(id)]==='not_connected';
   return '<button class="wc-category" type="button" data-wc-cat="'+id+
@@ -5464,8 +5687,27 @@ function wcRender(){
   '<button type="button" class="wc-category" data-archive-open="1"><strong>Past Jobs &amp; Receipts</strong><span class="wc-num">View</span>'+
   '<small>Completed jobs · Receipts · Historical records</small></button>';
  $('wcCategories').querySelectorAll('[data-wc-cat]').forEach(b=>b.onclick=()=>{
-  wcCurrent=b.dataset.wcCat;wcRender()
+  wcCurrent=wcGroupedPage&&wcCurrent===b.dataset.wcCat?null:b.dataset.wcCat;
+  wcVisibleLimit=wcPageSize;
+  const selected=b.dataset.wcCat;
+  wcRender();
+  if(wcGroupedPage){
+   if(wcCurrent){
+    const heading=$('wcSelectedTitle');
+    heading.tabIndex=-1;heading.focus({preventScroll:true});heading.scrollIntoView({block:'nearest'});
+   }else $('wcCategories').querySelector('[data-wc-cat="'+selected+'"]')?.focus({preventScroll:true});
+  }
  });
+ const sortLabel=$('wcSort').closest('label');
+ if(wcGroupedPage&&sortLabel)sortLabel.hidden=wcCurrent===null;
+ if(wcGroupedPage&&wcCurrent===null){
+  $('wcSelectedTitle').textContent='Choose a category';
+  $('wcSelectedCount').textContent='';
+  if(valueNote)valueNote.textContent='';
+  $('wcTaskList').textContent='Open a category to see what Reality found.';
+  wcPaintSummary();
+  return;
+ }
  const category=workCategories.find(x=>x[0]===wcCurrent);
  const shown=(wcCurrent==='all'?wcWork:wcWork.filter(w=>wcClass(w)===wcCurrent)).slice().sort((a,b)=>{
  const av=a.value_assessment||{},bv=b.value_assessment||{};
@@ -5508,7 +5750,7 @@ function wcRender(){
  $('wcTaskList').innerHTML=
   (wcCurrent==='upgrades'?wcGapEvidenceCards():'')+
   marketBrief+(wcCurrent==='upgrades'?wcUpgradeReviewHTML():'')+
-  (shown.length?shown.map((w,i)=>{
+  (shown.length?(wcGroupedPage?shown.slice(0,wcVisibleLimit):shown).map((w,i)=>{
   const time=wcTime(w),status=wcStatuses.get(wcKey(w));
   const assessment=w.value_assessment||{};
   const priority=String(assessment.triage_band||'NOT_ASSESSED').replace(/_/g,' ');
@@ -5571,6 +5813,20 @@ function wcRender(){
   if(c.checked)wcPicked.add(wcKey(w));else wcPicked.delete(wcKey(w));
   wcRender();
  });
+ if(wcGroupedPage&&shown.length>wcVisibleLimit){
+  const more=document.createElement('button');
+  more.type='button';more.className='simple-secondary';
+  more.textContent='Show '+Math.min(wcPageSize,shown.length-wcVisibleLimit)+' more in this category';
+  more.onclick=()=>{
+   const next=wcVisibleLimit;
+   wcVisibleLimit+=wcPageSize;
+   wcRender();
+   const firstNew=$('wcTaskList').querySelector('[data-wc-task="'+next+'"]');
+   if(firstNew)firstNew.focus();
+   else $('wcTaskList').querySelector('button:last-child')?.focus();
+  };
+  $('wcTaskList').append(more);
+ }
  $('wcTaskList').querySelectorAll('[data-wc-start]').forEach(b=>b.onclick=()=>{
   void wcAuthorizeAndStart(b.dataset.wcStart);
  });
@@ -5849,6 +6105,15 @@ function realitySimpleRender(data){
   step.textContent='FINDING '+(i+1)+' · '+(assessed?'INSPECTED · MISSING GAP NOT YET PROVEN':'ASSESSMENT PENDING');
   const heading=document.createElement('h3');heading.textContent=String(finding.title||'Research opportunity');
   card.append(step,heading);
+  const review=finding.employee_investigation;
+  if(review?.employee==='Morgan'&&
+    review.status==='SOURCE_FRESHNESS_AND_GAP_REVALIDATION_PENDING'&&
+    review.execution_authorized===false&&review.qualified_original_job===false&&
+    review.installation_authorized===false){
+   const caption=document.createElement('p');
+   caption.textContent='Investigation owner: Morgan · Source revalidation assigned · Engineering work not yet qualified.';
+   card.append(caption);
+  }
   const wrap=document.createElement('div');wrap.className='simple-assess';
   function paragraph(label,value){
    const item=document.createElement('div');item.className='simple-aspect';
@@ -5932,6 +6197,8 @@ $('simpleViewGapCategory').onclick=()=>{
  $('wcCategories')?.scrollIntoView?.({behavior:'smooth',block:'start'});
 };
 $('simpleReviewFirst').onclick=()=>{
+ const upgradeDisclosure=$('realityHomeUpgradeDetails');
+ if(upgradeDisclosure)upgradeDisclosure.open=true;
  const first=$('simpleResearchList')?.querySelector('.simple-finding');
  if(first&&realitySimpleFindings.length){
   const details=first.querySelector('details');
@@ -6002,6 +6269,27 @@ async function wcInvestigateMarket({restore=false}={}){
    const title=document.createElement('h4');
    title.textContent=String(finding.title||'Market opportunity');
    card.append(level,title);
+   const route=finding.employee_investigation;
+   if(route?.status==='SOURCE_FRESHNESS_AND_GAP_REVALIDATION_PENDING'&&
+      route.employee==='Morgan'&&
+      /^research-review:[a-f0-9-]{36}:[a-f0-9]{64}$/.test(route.assignment_id||'')&&
+      /^[a-f0-9]{64}$/.test(route.assessment_receipt_sha256||'')&&
+      route.research_only===true&&route.qualified_original_job===false&&
+      route.execution_authorized===false&&route.job_started===false&&
+      route.installation_authorized===false&&route.production_changed===false){
+    const responsibility=document.createElement('p');
+    responsibility.textContent='Morgan · Saved research-source investigation assigned · Freshness and independent Reality capability proof pending. Assignment '+route.assignment_id+
+     '. No engineering job or upgrade is approved.';
+    card.append(responsibility);
+    const next=document.createElement('p');
+    next.textContent='Morgan’s next evidence requirement: '+
+     String(route.next_proof||'Recheck dated sources and current Reality source.').slice(0,750);
+    card.append(next);
+    const employeeLink=document.createElement('a');
+    employeeLink.href='/employees';
+    employeeLink.textContent='See Morgan’s assigned source investigations';
+    card.append(employeeLink);
+   }
    for(const [label,value] of [
     ['Market evidence',finding.market_claim],
     ['Reality comparison',finding.reality_comparison],
@@ -6030,7 +6318,10 @@ async function wcInvestigateMarket({restore=false}={}){
    ' web source(s), '+cards.length+' review hypothesis(es). '+
    'Pinned Reality commit '+data.pinned_commit_sha.slice(0,12)+
    ' · Receipt '+data.receipt_id+
-   ' · Independent DB readback confirmed. These are NOT verified gaps or approved upgrades.';
+   ' · Independent DB readback confirmed. '+
+   cards.length+' source-review candidate(s) remain unqualified; '+
+   'saved Morgan investigation ownership appears on independently matched findings. '+
+   'These are NOT verified gaps or approved upgrades.';
  }catch{
   if(restore)realitySimpleSetStatus('Could not restore saved research. Check your account connection; no new search was started.');
   status.textContent=restore?'Saved research readback unavailable. Earlier research remains recorded; no actions started.':
@@ -6064,9 +6355,14 @@ function renderWork(source){
     present:items.filter(w=>present.has(state(w))).length,
     future:items.filter(w=>future.has(state(w))).length
   };
-  $('matrixPastCount').textContent=String(counts.past);
-  $('matrixPresentCount').textContent=String(counts.present);
-  $('matrixFutureCount').textContent=String(counts.future);
+  // The original Matrix is now owner-scoped and independently evidenced
+  // by reality-past-present-future-v1.js. The broad source catalog cannot
+  // overwrite final receipt counts, active shift state, or future discovery.
+  if(!document.body.classList.contains('reality-unified-ui')){
+   $('matrixPastCount').textContent=String(counts.past);
+   $('matrixPresentCount').textContent=String(counts.present);
+   $('matrixFutureCount').textContent=String(counts.future);
+  }
   $('workCount').textContent=String(items.length);
    void wcDiscoverCatalog();
   $('workQueue').innerHTML=items.length?items.map((w,i)=>{
@@ -6368,13 +6664,19 @@ $('runShiftNow').onclick=async()=>{
   }finally{button.disabled=false;}
 };
 // Loading saved discoveries is automatic; it never starts a new LLM call,
-// authorizes a tool, or runs the cron handler.
-refreshSavedShiftHome();
-setInterval(refreshSavedShiftHome,300000);
+// authorizes a tool, or runs the cron handler. Hidden pages do not poll.
+if(['/','/work','/shifts'].includes(window.location.pathname)){
+ refreshSavedShiftHome();
+ setInterval(()=>{if(document.visibilityState==='visible')void refreshSavedShiftHome();},300000);
+}
 
 (function(){
  const el=id=>document.getElementById(id);
- const status=s=>el('privateStatus').textContent=s;
+ const status=s=>{
+  const clean=typeof s==='string'?s.trim():'';
+  el('privateStatus').textContent=clean&&
+   !['null','undefined','[object object]'].includes(clean.toLowerCase())?clean:'';
+ };
  const endpoint='/api/reality/personal-session';
  function conversationId(){
   let id=localStorage.getItem('reality.private.chat.conversation.v1');
@@ -6472,14 +6774,300 @@ setInterval(refreshSavedShiftHome,300000);
   }
  };
 
+ const realityCurrentRoute=()=>document.body.dataset.realityRoute||'home';
+ // Observe, never wake. A single in-flight GET refreshes only the visible
+ // signed-in conversation. Nothing here is an execution request.
+ let liveActivityEpoch=0,liveActivityTimer=null,liveActivityAbort=null,liveActivityFingerprint='';
+ let liveActivitySignedIn=false;
+ function stopLiveActivity(){
+  liveActivitySignedIn=false;++liveActivityEpoch;
+  clearTimeout(liveActivityTimer);liveActivityTimer=null;
+  liveActivityAbort?.abort();liveActivityAbort=null;liveActivityFingerprint='';
+  el('realityChatContinuityActivity').hidden=true;
+  el('realityChatContinuitySteps').replaceChildren();
+  el('realityChatContinuityChecked').textContent='';
+  el('realityChatContinuityHeadline').textContent='Reading actual operational events…';
+  el('realityEmployeeLiveActivity').hidden=true;
+  el('realityEmployeeActivityTimeline').replaceChildren();
+  for(const card of document.querySelectorAll('[data-home-employee]')){card.querySelector('.reality-employee-action-list')?.remove();card.querySelector('.reality-employee-progress-card')?.remove();}
+ }
+ function liveNode(tag,text,host){
+  const n=document.createElement(tag);n.textContent=String(text||'');host.append(n);return n;
+ }
+ const friendlyActivityState=state=>({verified:'Verified',running:'Running',blocked:'Needs attention',recorded:'Recorded, not yet verified',pending:'Waiting',historical:'Earlier event',proposal:'Proposed, not authorized'}[state]||'Evidence unavailable');
+ const activitySourceLabel=ref=>{
+  const match=/^https:\/\/github\.com\/[^/]+\/[^/]+\/(pull|issues)\/(\d+)\/?$/.exec(ref);
+  return match?(match[1]==='pull'?'Pull request #':'Issue #')+match[2]:'Original work';
+ };
+ function appendEmployeeAction(host,step,job){
+  const li=document.createElement('li');li.dataset.state=step.state;host.append(li);
+  liveNode('strong',friendlyActivityState(step.state)+' · '+step.label,li);
+  liveNode('p',activitySourceLabel(job.source_ref)+' · '+step.detail,li);
+  if(step.at)liveNode('small',new Date(step.at).toLocaleString(),li);
+  const details=document.createElement('details');li.append(details);liveNode('summary','Evidence',details);
+  if(step.receipt)liveNode('p','Receipt: '+step.receipt,details);
+  if(step.worker_run_id)liveNode('p','Worker run: '+step.worker_run_id,details);
+ }
+ // The progress denominator is recorded, attributed action steps only.
+ // No inferred assignment, fabricated plan, elapsed-time estimate, or job percentage.
+ function trackedEmployeeProgress(rows){
+  const unique=new Map();
+  for(const entry of rows){
+   const {job,step}=entry;
+   if(!['verified','running','blocked','pending','recorded'].includes(step.state)||!step.id)continue;
+   const identity=job.original_work_id+'|'+(step.state==='verified'&&step.receipt?'receipt:'+step.receipt:'event:'+step.id);
+   if(!unique.has(identity))unique.set(identity,entry);
+  }
+  const steps=[...unique.values()];
+  return {steps,total:steps.length,verified:steps.filter(x=>x.step.state==='verified').length,
+   running:steps.filter(x=>x.step.state==='running').length,blocked:steps.filter(x=>x.step.state==='blocked').length,
+   waiting:steps.filter(x=>['pending','recorded'].includes(x.step.state)).length};
+ }
+ function renderEmployeeStepProgress(host,rows,name,{partial=false,maxRows=12}={}){
+  const p=trackedEmployeeProgress(rows);
+  if(!p.total){
+   const empty=document.createElement('div');empty.className='reality-employee-progress-unmeasured';empty.setAttribute('aria-hidden','true');host.append(empty);
+   liveNode('small','Progress not measurable. No currently verified action attributed to this employee.',host).className='reality-employee-progress-note';
+   return;
+  }
+  const bar=document.createElement('progress');bar.className='reality-employee-progress-track';
+  bar.max=p.total;bar.value=p.verified;
+  bar.setAttribute('aria-label',name+' recorded steps independently verified');
+  bar.setAttribute('aria-valuetext',p.verified+' of '+p.total+' recorded steps verified');
+  host.append(bar);
+  liveNode('small',p.verified+' of '+p.total+' recorded steps verified · '+p.running+' running · '+p.blocked+' need attention · '+p.waiting+' waiting',host).className='reality-employee-progress-summary';
+  liveNode('small','Recorded steps only — not overall job completion.'+(partial?' Some evidence is unavailable.':''),host).className='reality-employee-progress-note';
+  const list=document.createElement('ul');list.className='reality-employee-action-list';host.append(list);
+  for(const {job,step} of p.steps.slice(-maxRows))appendEmployeeAction(list,step,job);
+  if(p.total>maxRows)liveNode('small','Showing the most recent '+maxRows+' recorded steps.',host).className='reality-employee-progress-note';
+ }
+ function renderChatEmployeeProgress(article,job,partial){
+  const groups=new Map();
+  for(const step of job.steps){
+   if(!['verified','running','blocked','pending','recorded'].includes(step.state))continue;
+   const employee=typeof step.employee==='string'&&step.employee.trim()?step.employee.trim():null;
+   // An unattributed worker event remains a shared Reality action.
+   const key=employee?'employee:'+employee:'shared';
+   if(!groups.has(key))groups.set(key,{name:employee||'Reality · Shared worker',employee,rows:[]});
+   groups.get(key).rows.push({job,step});
+  }
+  if(!groups.size)return;
+  const section=document.createElement('section');section.setAttribute('aria-label','Employee progress and current action steps');article.append(section);
+  liveNode('strong','Employee progress',section);
+  const ordered=[...groups.values()].sort((a,b)=>Number(!a.employee)-Number(!b.employee));
+  for(const group of ordered){
+   const card=document.createElement('article');card.className='reality-employee-progress-card';section.append(card);
+   liveNode('h3',group.name,card);
+   renderEmployeeStepProgress(card,group.rows,group.name,{partial});
+  }
+ }
+ function renderEmployeeLiveActivity(data){
+  const panel=el('realityEmployeeLiveActivity'),host=el('realityEmployeeActivityTimeline');
+  panel.hidden=false;
+  el('realityEmployeeActivityStatus').textContent='Last checked '+new Date(data.observed_at).toLocaleTimeString()+
+   (data.partial?' · Some source evidence unavailable.':' · Owner-scoped evidence.');
+  host.replaceChildren();
+  const cards=[...document.querySelectorAll('[data-home-employee]')];
+  const visible=[];
+  for(const job of data.obligations)for(const step of job.steps){
+   if(step.state==='historical'||step.state==='proposal')continue;
+   visible.push({job,step});
+  }
+  for(const card of cards){
+   card.querySelector('.reality-employee-action-list')?.remove();
+   card.querySelector('.reality-employee-progress-card')?.remove();
+   const rows=visible.filter(x=>x.step.employee===card.dataset.homeEmployee);
+   const progress=document.createElement('div');progress.className='reality-employee-progress-card';
+   const name=card.querySelector('strong');
+   if(name)name.insertAdjacentElement('afterend',progress);else card.append(progress);
+   renderEmployeeStepProgress(progress,rows,card.dataset.homeEmployee,{partial:data.partial,maxRows:6});
+  }
+  for(const job of data.obligations){
+   const group=document.createElement('article');group.className='reality-employee-activity-group';host.append(group);
+   liveNode('strong',activitySourceLabel(job.source_ref)+' · Continuity revision '+job.revision,group);
+   liveNode('p',job.original_complete?'Original outcome independently verified.':'Original work remains open.',group);
+   if(job.terminal_evidence)liveNode('p','Technical evidence accepted · revision '+job.terminal_evidence.prior_revision+' → '+job.terminal_evidence.revision+
+    ' · '+job.terminal_evidence.remaining_attempts+' repair attempts remaining.',group);
+   const list=document.createElement('ul');list.className='reality-employee-action-list';group.append(list);
+   // Shared worker actions with no verified employee assignment stay shared.
+   for(const {step} of visible.filter(x=>x.job===job).slice(-10)){
+    appendEmployeeAction(list,step,job);
+    if(step.employee)liveNode('small','Employee: '+step.employee,list.lastElementChild);
+   }
+  }
+  if(!data.obligations.length)liveNode('p','No current original-work activity was verified by this readback. This does not prove all employees are idle.',host);
+ }
+ function showLiveActivity(data){
+  const host=el('realityChatContinuitySteps'),headline=el('realityChatContinuityHeadline');
+  el('realityChatContinuityChecked').textContent='Checked '+new Date(data.observed_at).toLocaleTimeString()+' · live evidence';
+  headline.hidden=true;el('realityChatContinuityChecked').hidden=true;el('realityChatContinuityRefresh').hidden=true;
+  const key=JSON.stringify([data.partial,data.unverified_guard_count,data.obligations,data.final_receipts]);
+  if(realityCurrentRoute()==='employees'){
+   el('realityEmployeeLiveActivity').hidden=false;
+   el('realityEmployeeActivityStatus').textContent='Last checked '+new Date(data.observed_at).toLocaleTimeString()+(data.partial?' · Some source evidence unavailable.':' · Owner-scoped evidence.');
+  }
+  if(liveActivityFingerprint===key)return;
+  if(realityCurrentRoute()==='employees')renderEmployeeLiveActivity(data);
+  const open=new Set([...host.querySelectorAll('details[open][data-disclosure]')].map(d=>d.dataset.disclosure));
+  liveActivityFingerprint=key;host.replaceChildren();
+  headline.textContent='';
+  if(data.active_shift_count&&!data.obligations.length){
+   headline.textContent='I can see your open shift, but I cannot verify its current work yet.';
+   headline.hidden=false;
+  }
+  const disclosure=(parent,label,id)=>{
+   const d=document.createElement('details');d.dataset.disclosure=id;d.open=open.has(id);
+   parent.append(d);liveNode('summary',label,d);return d;
+  };
+  const sourceLabel=ref=>{
+   const m=/^https:\/\/github\.com\/[^/]+\/[^/]+\/(pull|issues)\/(\d+)\/?$/.exec(ref);
+   return m?(m[1]==='pull'?'Pull request #':'Issue #')+m[2]:ref;
+  };
+  const friendlyNext=action=>({
+   'independently review verified investigation no replay':'Independently review the recorded investigation.',
+   'read distinct terminal technical evidence no replay':'Read and verify distinct technical evidence.',
+   'verify existing approved child review claim':'Verify the existing authorized review claim.',
+   'independently qualify business original and case specific red':'Independently verify the original business work and its specific test evidence.',
+   'qualify distinct recovery evidence and exact budget no replay':'Qualify distinct recovery evidence within the existing budget.',
+   'independently qualify new source epoch no replay':'Verify the changed source before continuing.'
+  }[action]||action||'Next action unavailable.');
+  const renderStep=(step,list)=>{
+   const li=document.createElement('li');li.dataset.state=step.state;list.append(li);
+   const state=liveNode('div',friendlyActivityState(step.state),li);
+   state.className='live-step-state';state.dataset.state=step.state;
+   liveNode('strong',step.label,li);liveNode('p',step.detail,li);
+   if(step.employee)liveNode('p','Employee: '+step.employee,li);
+   if(step.investigator)liveNode('p','Investigator: '+step.investigator,li);
+   if(step.reviewer)liveNode('p','Independent reviewer: '+step.reviewer,li);
+   if(step.diagnosis)liveNode('p','Findings: '+step.diagnosis,li);
+   if(step.proposal)liveNode('p','Proposed correction: '+step.proposal,li);
+   if(step.test)liveNode('p','Required independent test: '+step.test,li);
+   if(step.limitations)liveNode('p','Limitations: '+step.limitations,li);
+   if(step.receipt||step.worker_run_id){
+    const d=disclosure(li,'Evidence and receipt',step.id);
+    if(step.at)liveNode('p',new Date(step.at).toLocaleString(),d);
+    if(step.receipt)liveNode('p','Receipt: '+step.receipt,d);
+    if(step.worker_run_id)liveNode('p','Signed worker: '+step.worker_run_id,d);
+   }
+  };
+  for(const job of data.obligations){
+   const article=document.createElement('div');article.className='bubble reality-operational-message';host.append(article);
+   liveNode('div','REALITY',article).className='label';
+   const verified=job.steps.filter(s=>s.state==='verified');
+   const running=job.steps.find(s=>s.state==='running');
+   const proposal=job.steps.find(s=>s.state==='proposal');
+   const failed=job.steps.find(s=>s.state==='blocked'&&s.label!=='Original obligation suspended');
+   const text=[];
+   if(job.original_complete)text.push('I have independently verified the outcome and its return to Continuity for '+sourceLabel(job.source_ref)+'.');
+   else{
+    if(verified.length)text.push('I’ve verified '+verified.at(-1).label.toLowerCase()+' for '+sourceLabel(job.source_ref)+'.');
+    else text.push('I’m tracking '+sourceLabel(job.source_ref)+' in your existing shift.');
+    if(running)text.push(running.label+' is running.');
+    else if(failed)text.push(failed.detail);
+    else if(job.gates.length)text.push('The original work is paused because required evidence is still missing. Your existing shift remains open.');
+    if(proposal&&!job.terminal_evidence)text.push((proposal.investigator?proposal.investigator+' has':'I have')+' recorded a proposed correction, which still requires independent review.');
+    text.push('My next step: '+friendlyNext(job.next_action));
+   }
+   liveNode('p',text.join(' '),article);
+   if(job.terminal_evidence){
+    const progress=document.createElement('div');progress.className='reality-activity-progress';article.append(progress);
+    liveNode('strong','Verified progress · revision '+job.terminal_evidence.prior_revision+' → '+job.terminal_evidence.revision,progress);
+    liveNode('p','Technical evidence accepted and returned to the same original work. The original job remains open.',progress);
+    liveNode('p','Repair budget: '+job.terminal_evidence.remaining_attempts+' attempts remaining. No repeat approval is implied.',progress);
+   }
+   renderChatEmployeeProgress(article,job,data.partial);
+   liveNode('small','Checked '+new Date(data.observed_at).toLocaleTimeString(),article);
+   if(data.partial)liveNode('small','Some evidence is unavailable; no additional progress is inferred.',article);
+   const d=disclosure(article,'View activity and evidence',job.original_work_id);
+   liveNode('p','Continuity revision '+job.revision+' · '+job.shift_status,d);
+   if(job.active_release)liveNode('p','Last recorded activation: '+job.active_release.sha.slice(0,12),d);
+   if(job.gates.length){
+    liveNode('strong','Unresolved proof requirements',d);
+    for(const gate of job.gates)liveNode('p','• '+gate,d);
+   }
+   const list=document.createElement('ol');d.append(list);
+   for(const step of job.steps.filter(s=>s.state!=='historical'))renderStep(step,list);
+   const past=job.steps.filter(s=>s.state==='historical');
+   if(past.length){
+    const history=disclosure(d,'Earlier recorded signals ('+past.length+')',job.original_work_id+':history');
+    const h=document.createElement('ol');history.append(h);
+    for(const step of past)renderStep(step,h);
+   }
+   liveNode('p','This read-only update does not grant new authority or confirm an installation.',d);
+  }
+  if(data.final_receipts.length){
+   const receipts=disclosure(host,'Verified completed jobs ('+data.final_receipts.length+')','final-receipts');
+   for(const r of data.final_receipts){
+    if(!/^work:[a-f0-9]{32}$/.test(r.original_work_id||''))continue;
+    const item=document.createElement('article');receipts.append(item);
+    liveNode('strong','Original completed · '+r.original_work_id,item);
+    liveNode('p','Settlement event: '+r.settlement_event_id,item);
+    liveNode('p','Installed commit: '+r.installed_commit_sha,item);
+    const a=document.createElement('a');item.append(a);
+    a.href='/api/reality/personal-genuine-final-receipt-pdf?work_id='+encodeURIComponent(r.original_work_id);
+    a.textContent='View verified final receipt (PDF)';a.target='_blank';a.rel='noopener noreferrer';
+   }
+  }
+ }
+ async function refreshLiveActivity(){
+  if(!liveActivitySignedIn||!['chat','employees'].includes(realityCurrentRoute())||document.visibilityState!=='visible'||liveActivityAbort)return;
+  const epoch=liveActivityEpoch,controller=new AbortController();liveActivityAbort=controller;
+  const deadline=setTimeout(()=>controller.abort(),15000);
+  clearTimeout(liveActivityTimer);liveActivityTimer=null;
+  if(realityCurrentRoute()==='chat')el('realityChatContinuityActivity').hidden=false;
+  else el('realityEmployeeLiveActivity').hidden=false;
+  try{
+   const r=await fetch('/api/reality/personal-continuity-activity',{
+    method:'GET',credentials:'same-origin',cache:'no-store',signal:controller.signal});
+   if(epoch!==liveActivityEpoch)return;
+   if(r.status===401||r.status===403){stopLiveActivity();return}
+   const data=await r.json();
+   if(epoch!==liveActivityEpoch)return;
+   if(!r.ok||data.ok!==true||data.status!=='OWNER_CHAT_CONTINUITY_ACTIVITY_READ_ONLY'||
+    data.read_only!==true||data.execution_authorized!==false||data.installation_authorized!==false||
+    data.production_changed!==false||!Array.isArray(data.obligations)||data.obligations.length>12||
+    !Array.isArray(data.final_receipts)||data.final_receipts.length>12||
+    !Number.isFinite(Date.parse(data.observed_at)))throw Error('ACTIVITY_READBACK_UNVERIFIED');
+   showLiveActivity(data);
+  }catch{
+   if(epoch===liveActivityEpoch){
+    liveActivityFingerprint='';
+    const notice=el('realityChatContinuityHeadline');
+    notice.textContent='I couldn’t refresh the current work status. Any previous work update is from the last successful check.';
+    notice.hidden=false;
+    el('realityChatContinuityRefresh').hidden=false;
+    el('realityEmployeeActivityStatus').textContent='Current evidence unavailable. Any previous work update is from the last successful check.';
+   }
+  }finally{
+   clearTimeout(deadline);
+   if(liveActivityAbort===controller)liveActivityAbort=null;
+   if(epoch===liveActivityEpoch&&liveActivitySignedIn&&document.visibilityState==='visible')
+    liveActivityTimer=setTimeout(refreshLiveActivity,8000);
+  }
+ }
+ function startLiveActivity(){
+  liveActivitySignedIn=true;
+  if(['chat','employees'].includes(realityCurrentRoute()))void refreshLiveActivity();
+ }
+ el('realityChatContinuityRefresh').onclick=()=>void refreshLiveActivity();
+ el('realityEmployeeActivityRefresh').onclick=()=>void refreshLiveActivity();
+ document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible')void refreshLiveActivity();
+  else{clearTimeout(liveActivityTimer);liveActivityTimer=null}
+ });
+
  function showSignedIn(yes){
+  const previouslySignedIn=el('privateReady').style.display==='block';
   el('accountShortcut').textContent=yes?'Account · Signed in':'Account · Sign in';
   el('privateAccountState').textContent=yes?
    '✓ Signed in. Your conversation and goal controls are available below.':
    'Sign in below using your existing Reality account.';
   el('privateRetrySession').hidden=true;
   el('privateLogin').style.display=yes?'none':'block';
-  el('privateReady').style.display=yes?'block':'none';
+  // Avoid re-triggering a large fan-out of private readers when revalidating.
+  if(previouslySignedIn!==yes)el('privateReady').style.display=yes?'block':'none';
+  if(yes&&!liveActivitySignedIn)startLiveActivity();
+  if(!yes)stopLiveActivity();
   guidedSetup.authenticated=yes;
   guidedSetup.accountError='';
   realitySimpleAccount(yes);
@@ -6488,19 +7076,30 @@ setInterval(refreshSavedShiftHome,300000);
    wcGapFeedStatus='Sign in to see your capability gap intake.';
    $('simpleGapFeedStatus').textContent=wcGapFeedStatus;wcRender();
   }
-  if(!yes)void realityChatMarketStage();
+  if(!yes&&realityCurrentRoute()==='work')void realityChatMarketStage();
   if(!yes){guidedSetup.goal='missing';guidedSetup.goalTitle='';
    guidedSetup.workFound=false;guidedSetup.approved=false;}
   paintGuidedSetup();
-  if(yes){void refreshRealitySelfImprovement();void homeOwnerRefresh();void realityChatRefreshEvents();void realityBusinessRefresh();}
-  if(yes&&typeof window.realityRefreshRileyWork==='function')void window.realityRefreshRileyWork();
-  if(yes){void wcInvestigateMarket({restore:true});void wcLoadGapFeed();}
-  else{void realityBusinessRefresh();void homeOwnerRefresh();
+  if(yes&&!previouslySignedIn){
+   const route=realityCurrentRoute();
+   if(route==='work')void refreshRealitySelfImprovement();
+   if(['work','shifts','home'].includes(route))void homeOwnerRefresh();
+   if(['home','value'].includes(route))void realityBusinessRefresh();
+   if(['work','shifts'].includes(route)&&
+      typeof window.realityRefreshRileyWork==='function')void window.realityRefreshRileyWork();
+   if(route==='work'){void wcEasyRefresh();void wcInvestigateMarket({restore:true});void wcLoadGapFeed();}
+  }
+  if(!yes){
+   if(['home','value'].includes(realityCurrentRoute()))void realityBusinessRefresh();
+   if(['work','shifts'].includes(realityCurrentRoute()))void homeOwnerRefresh();
    realityOriginal143Eligible=false;
    el('privateContinueOriginal143').disabled=true;
    el('privateSelfImprovementStatus').textContent=
     'Sign in to inspect original verified work. No model action is authorized.';
   }
+  // Preserve / as a public landing page. AFTER a verified owner login,
+  // always enter the conversation instead of the dashboard.
+  if(yes&&window.location.pathname==='/')window.location.assign('/chat');
  }
  function bubble(role,text){
   const node=document.createElement('div');
@@ -6510,6 +7109,7 @@ setInterval(refreshSavedShiftHome,300000);
   const body=document.createElement('div');body.style.whiteSpace='pre-wrap';
   body.textContent=String(text||'');
   node.append(head,body);el('privateTranscript').append(node);
+  return node;
  }
  async function loadConversations(){
   const r=await fetch('/api/reality/personal-chat?list=1',{cache:'no-store',signal:AbortSignal.timeout(12000)});
@@ -6534,7 +7134,103 @@ setInterval(refreshSavedShiftHome,300000);
   try{await loadSaved();await loadConversations();void wcLoadCompletionReports()}catch(e){status(e.message)}
  };
  let confirmedActiveGoal=null;
+ const realityProposedPermanentMission="Build Reality into a trustworthy, profitable Personal Operational Intelligence business. Prove value by operating Reality as Customer Zero, then serving owner-operated residential remodeling and construction companies. Continuously assess launch readiness, customers, finances, risks, and unfinished work. Each AI employee investigates its own authorized sources, qualifies useful jobs, and coordinates through one continuity ledger. Advance authorized work, recover safely, independently verify outcomes, and produce durable receipts measuring cost, time, and ROI where proven. Keep improving launch, customer value, retention, and growth, with owner control and clear Past, Present, and Future.";
+ let confirmedPermanentMission=null;
+ const updateMissionCount=()=>{el('privateMissionCount').textContent=el('privateMissionText').value.length+' / 700 characters';};
+ el('privateMissionText').addEventListener('input',updateMissionCount);
+ el('privateMissionVerify').onclick=async()=>{const b=el('privateMissionVerify');b.disabled=true;b.textContent='Checking…';try{await loadPermanentMission()}finally{b.disabled=false;b.textContent='Check saved mission';updateMissionCount()}};
+ updateMissionCount();
+ async function loadPermanentMission(){
+  const banner=el('privateMissionBannerText'),state=el('privateMissionStatus');
+  try{
+   const r=await fetch('/api/reality/personal-goals?scope=account&conversation_id='+
+    encodeURIComponent(conversationId()),{credentials:'same-origin',cache:'no-store',
+    signal:AbortSignal.timeout(15000)});
+   const out=await r.json().catch(()=>null);
+   if(!r.ok||out?.ok!==true||out.goal_scope!=='OWNER_ACCOUNT_PRIMARY_MISSION'||
+      out.goal_state?.assistant_can_mutate_goals!==false||
+      out.goal_state?.external_execution_authorized!==false)
+    throw Error('ACCOUNT_MISSION_VERIFIED_READBACK_UNAVAILABLE');
+   const g=out.goal_state.active_goal;
+   if(g?.goal_id&&out.goal_state.active_goal_id===g.goal_id&&
+     g.status==='ACTIVE'&&g.user_confirmed===true&&
+     g.title?.length<=700&&g.source_user_message_ref){
+    confirmedPermanentMission={goal_id:g.goal_id,text:g.title,
+     receipt:g.last_transition_receipt_id};
+    banner.textContent='SAVED ACROSS YOUR ACCOUNT · '+g.title;
+    state.textContent='Confirmed account-wide mission · Continuity receipt: '+
+      String(g.last_transition_receipt_id||'not returned');
+    if(!el('privateMissionText').value.trim()||el('privateMissionText').readOnly)el('privateMissionText').value=g.title;
+    updateMissionCount();
+    el('privateMissionAdoptHere').disabled=false;
+   }else{
+    confirmedPermanentMission=null;
+    el('privateMissionAdoptHere').disabled=true;
+    banner.textContent='No account-wide primary mission confirmed yet. Review the proposal in Chat settings and save it once.';
+    state.textContent='No owner-confirmed permanent mission recorded. This proposal is NOT yet your active account mission.';
+    if(!el('privateMissionText').value.trim())
+     el('privateMissionText').value=realityProposedPermanentMission;
+    updateMissionCount();
+   }
+  }catch(e){
+   confirmedPermanentMission=null;
+   el('privateMissionAdoptHere').disabled=true;
+   banner.textContent='Account mission verification unavailable; Reality cannot claim it was saved.';
+   state.textContent='Unable to read the account mission: '+String(e.message||'UNKNOWN')+
+     '. Your previous goals were not deleted.';
+  }
+ }
+ el('privateMissionEditShortcut').onclick=()=>{
+  if(el('realityChatSettings'))el('realityChatSettings').open=true;
+  el('privateMissionText').scrollIntoView({behavior:'smooth',block:'center'});
+  el('privateMissionText').focus({preventScroll:true});
+ };
+ el('privateMissionAdoptHere').disabled=true;
+ el('privateMissionAdoptHere').onclick=async()=>{
+  const mission=confirmedPermanentMission?.text;
+  if(typeof mission!=='string'||mission.length<12)
+   return status('Save your permanent mission before using it for this conversation.');
+  if(!confirm('Use your already-confirmed permanent business mission as this conversation’s active objective? This does not authorize any execution or installation.'))return;
+  const button=el('privateMissionAdoptHere');button.disabled=true;
+  try{
+   const saved=await saveGoalCommand('SET_ACTIVE',mission);
+   if(saved.goal_state?.active_goal?.title!==mission||
+      saved.goal_state?.active_goal?.user_confirmed!==true)
+    throw Error('CONVERSATION_MISSION_BINDING_READBACK_UNVERIFIED');
+   await loadGoals();
+   status('This conversation is now linked to your saved business mission. No work was started or authorized.');
+  }catch(e){status('Mission was not linked to this conversation: '+String(e.message||'UNVERIFIED'))}
+  finally{button.disabled=false}
+ };
+ el('privateMissionConfirm').onclick=async()=>{
+  const field=el('privateMissionText'),message=field.value.trim();
+  if(message.length<12||message.length>700||message.includes(String.fromCharCode(0)))
+   return status('Permanent mission must contain 12–700 characters.');
+  if(!confirm('Confirm this exact mission as your permanent Reality business objective across all conversations? This does not authorize any work, payments, releases, or external actions.'))
+   return;
+  const button=el('privateMissionConfirm');button.disabled=true;
+  button.textContent='Saving and verifying…';
+  el('privateMissionStatus').textContent='Saving your mission and checking the independent Continuity receipt…';
+  el('privateMissionText').readOnly=true;
+  try{
+   const saved=await saveGoalCommand('SET_ACTIVE',message,null,'account');
+   if(saved.goal_scope!=='OWNER_ACCOUNT_PRIMARY_MISSION'||
+      saved.goal_state?.active_goal?.title!==message||
+      saved.goal_state?.active_goal?.user_confirmed!==true||
+      !saved.transition_receipt_id)
+    throw Error('ACCOUNT_MISSION_WRITE_READBACK_UNVERIFIED');
+   await loadPermanentMission();
+   if(confirmedPermanentMission?.text!==message)
+    throw Error('ACCOUNT_MISSION_PERSISTED_SOURCE_MISMATCH');
+   status('Permanent business mission independently saved to your account. It will remain visible across conversations. No new shift or installation was authorized.');
+  }catch(e){
+   el('privateMissionStatus').textContent='Save not independently confirmed. Your text is preserved. Check saved mission before submitting again. '+String(e.message||'UNAVAILABLE');
+   status('Permanent mission verification pending.');
+  }
+  finally{button.disabled=false;button.textContent='Save permanent business mission to my account';field.readOnly=false}
+ };
  async function loadGoals(){
+  void loadPermanentMission();
   const label=el('privateGoalStatus');
   try{
    const r=await fetch('/api/reality/personal-goals?conversation_id='+encodeURIComponent(conversationId()),{cache:'no-store',signal:AbortSignal.timeout(12000)});
@@ -6552,7 +7248,7 @@ setInterval(refreshSavedShiftHome,300000);
    label.textContent=state.active_goal?
      ('USER-CONFIRMED active objective: '+String(state.active_goal.title||'').slice(0,250)+
       ' · Ledger receipt: '+state.active_goal.last_transition_receipt_id):
-     ('No explicitly confirmed active objective in this conversation. Prior suggestions are not authorization.');
+     ('No conversation-specific work objective confirmed. Your permanent account mission is displayed above; select “Use saved mission for work in this conversation” to bind it explicitly.');
    const select=el('privateSavedGoals');select.replaceChildren();
    for(const item of state.goals||[]){
     if(item.goal_id===state.active_goal_id||item.status==='ABANDONED'||
@@ -6573,11 +7269,12 @@ setInterval(refreshSavedShiftHome,300000);
    el('privateResumeGoal').disabled=true;
   }
  }
- async function saveGoalCommand(operation,message,target_goal_id=null){
+ async function saveGoalCommand(operation,message,target_goal_id=null,scope='conversation'){
   const r=await fetch('/api/reality/personal-goals',{method:'POST',
-   headers:{'content-type':'application/json'},
+   credentials:'same-origin',headers:{'content-type':'application/json'},
    body:JSON.stringify({conversation_id:conversationId(),
-    request_id:crypto.randomUUID(),operation,message,target_goal_id})});
+    request_id:crypto.randomUUID(),operation,message,target_goal_id,
+    ...(scope==='account'?{scope:'account'}:{})})});
   const data=await r.json();if(!r.ok)throw Error(data.error||'Goal change not recorded');
   if(!data.transition_receipt_id||data.goal_state?.external_execution_authorized!==false)
    throw Error('GOAL_TRANSITION_READBACK_NOT_VERIFIED');
@@ -6654,64 +7351,655 @@ setInterval(refreshSavedShiftHome,300000);
  el('privateReportGoal').onclick=()=>changeActiveGoal('REPORT_COMPLETE','privateReportGoal');
 
  async function loadSaved(){
-  const r=await fetch('/api/reality/personal-chat?conversation_id='+encodeURIComponent(conversationId()),{cache:'no-store',signal:AbortSignal.timeout(12000)});
+  const requestedConversation=conversationId();
+  const r=await fetch('/api/reality/personal-chat?conversation_id='+encodeURIComponent(requestedConversation),{cache:'no-store',signal:AbortSignal.timeout(12000)});
   const data=await r.json();if(!r.ok)throw Error(data.error||'Could not read saved conversation.');
-  el('privateTranscript').replaceChildren();
-  for(const message of data.messages||[])bubble(message.role,message.text);
-  status((data.messages?.length||0)+' saved messages restored'+
-   (data.continuity?.older_messages_may_be_missing?' · Older history is not fully loaded':''));
-  el('privateTranscript').scrollTop=el('privateTranscript').scrollHeight;
+  if(requestedConversation!==conversationId()||data.conversation_id!==requestedConversation)return;
+  const thread=el('privateTranscript');
+  const atBottom=thread.scrollHeight-thread.scrollTop-thread.clientHeight<=90;
+  const previousTop=thread.scrollTop,previousHeight=thread.scrollHeight;
+  thread.replaceChildren();
+  const workReadbackHost=el('realityChatSavedWorkReadback')||thread;
+  if(workReadbackHost!==thread)workReadbackHost.replaceChildren();
+  // Independent owner-ledger evidence stays visible even when the model
+  // fails to answer or incorrectly describes all jobs as settled.
+  const originalReadback=data.original_work_readback;
+  if(originalReadback?.status==='OWNER_SCOPED_ORIGINAL_WORK_INDEPENDENT_READBACK'&&
+     Array.isArray(originalReadback.all_recent_jobs)){
+   const open=originalReadback.all_recent_jobs.filter(job=>
+    job.requires_independent_completion_verification===true);
+   if(open.length){
+    const evidence=bubble('assistant',
+     'Original work still open in Reality’s authenticated ledger: '+
+     open.slice(0,6).map(j=>
+      j.source_ref+' · '+j.phase+' · '+j.original_work_id+
+      ' · shift '+j.shift_id).join(' | ')+
+     '. These are not completed-job receipts or automatic permission to install.');
+    evidence.querySelector('.label').textContent='REALITY · VERIFIED ORIGINAL WORK READBACK';
+    evidence.setAttribute('role','status');
+    if(workReadbackHost!==thread)workReadbackHost.append(evidence);
+   }
+  }
+  const weeklyQueue=data.weekly_queue_readback;
+  if(weeklyQueue?.status==='CHAT_WEEKLY_SOURCE_CANDIDATES_VERIFIED'&&
+     Array.isArray(weeklyQueue.source_candidates)){
+   const summary=weeklyQueue.source_candidates.slice(0,8).map(item=>
+    item.employee_role+': '+item.title+' · '+item.qualification_status).join(' | ');
+   const panel=bubble('assistant',
+    'Existing employee candidate queue · Week '+weeklyQueue.week_start+
+    ' · '+weeklyQueue.source_candidate_count+' source-backed observations. '+
+    summary+
+    '. These need evidence qualification; they are not automatically authorized executable jobs.');
+   panel.querySelector('.label').textContent='REALITY · VERIFIED WEEKLY SOURCE QUEUE';
+   panel.setAttribute('role','status');
+   if(workReadbackHost!==thread)workReadbackHost.append(panel);
+  }
+  // Only show missing replies reported by the authenticated owner-scoped
+  // readback. These notices are NOT model answers or work receipts.
+  const replyReadback=data.reply_readback;
+  const unmatched=new Map(
+   replyReadback?.source==='AUTHENTICATED_OWNER_SCOPED_RLS_HISTORY'&&
+   replyReadback?.chat_endpoint_mode==='AUTHENTICATED_CHAT_PERSISTS_TO_GOVERNED_WORK_INTAKE'&&
+   Array.isArray(replyReadback.unanswered_requests)?
+    replyReadback.unanswered_requests.filter(x=>
+     x?.status==='USER_MESSAGE_SAVED_REPLY_NOT_VERIFIED'&&
+     /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(x.request_id||'')&&
+     String(x.user_source_ref||'').startsWith('supabase:reality_chat_messages:')
+    ).map(x=>[x.request_id,x]):[]
+  );
+  // Snapshot unanswered authenticated turns for same-intent duplicate prevention.
+  window.realitySavedUnansweredTurns=(data.messages||[]).filter(x=>
+   x.role==='user'&&unmatched.has(x.request_id)).map(x=>({
+    text:x.text,request_id:x.request_id,source_ref:x.source_ref}));
+  const workReadback=data.work_handoff;
+  const verifiedWorkReadback=workReadback?.status===
+   'OWNER_CHAT_WORK_INTAKE_READBACK'&&
+   workReadback.owner_id&&
+   workReadback.conversation_id===conversationId()&&
+   workReadback.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK'&&
+   workReadback.installation_authorized===false&&
+   workReadback.production_changed===false&&
+   Array.isArray(workReadback.items);
+  const workBySource=new Map(verifiedWorkReadback?
+   workReadback.items.filter(item=>
+    /^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(item?.source_ref||'')&&
+    /^[a-f0-9-]{36}$/i.test(item?.request_id||'')&&
+    ['PENDING','CLAIMED','INVESTIGATED_SCOPED','NEEDS_AUTHORIZED_SCOPE',
+     'CONVERSATION_ONLY','PROVIDER_UNVERIFIED'].includes(item.status)&&
+    item.execution_authorized_by_chat===false&&
+    item.installation_authorized===false
+   ).map(item=>[item.source_ref,item]):[]);
+  for(const message of data.messages||[]){
+   const savedBubble=bubble(message.role,message.text);
+   savedBubble.dataset.requestId=message.request_id;
+   const handed=message.role==='user'?workBySource.get(message.source_ref):null;
+   // Normal conversation is not a worker shift. Do not attach a huge
+   // governance card to questions, brainstorming or a saved advisory
+   // merely because every Chat turn also enters the signed worker inbox.
+   const explicitWorkRequest=message.role==='user'&&
+    /\b(?:build|implement|code|repair|fix|develop|upgrade|start|run|execute|automate|install)\b/i.test(message.text||'');
+   const actualDevelopment=handed?.development&&
+    /^work:[a-f0-9]{32}$/.test(handed.development.original_work_id||'')&&
+    handed.development.installation_authorized===false&&
+    handed.development.production_changed===false;
+   const actualOriginalWork=handed?.work_chain?.some(x=>
+    /^work:[a-f0-9]{32}$/.test(x?.original_work_id||'')&&
+    ['MODEL_DRAFT_AWAITING_INDEPENDENT_CI',
+     'CORRECTIVE_MODEL_DRAFT_AWAITING_INDEPENDENT_CI',
+     'CORRECTIVE_CANDIDATE_STAGED_INDEPENDENT_CI_PENDING',
+     'CORRECTIVE_CI_PASSED_AWAITING_EXACT_INSTALL_GATE']
+      .includes(x.current_evidence_stage));
+   if(handed&&handed.request_id===message.request_id&&
+      (actualDevelopment||actualOriginalWork||explicitWorkRequest)){
+    const card=document.createElement('div');
+    card.className='bubble reality-chat-signed-work-card';
+    card.setAttribute('role','status');
+    const heading=document.createElement('div');
+    heading.className='label';
+    heading.textContent=(actualDevelopment||actualOriginalWork)?
+     'REALITY · VERIFIED WORK':'REALITY · WORK REQUEST';
+    const details=document.createElement('div');
+    const descriptions={
+     PENDING:'Saved instruction is in Reality’s durable worker inbox. Awaiting the existing signed shift worker.',
+     CLAIMED:'Reality’s authenticated worker has claimed this instruction for investigation. No code execution is implied.',
+     INVESTIGATED_SCOPED:'Reality recorded an OpenAI investigation against existing owner-authorized work. This is not an independently tested repair.',
+     NEEDS_AUTHORIZED_SCOPE:'Reality investigated, but the requested work is not sufficiently covered by the current signed work scope.',
+     CONVERSATION_ONLY:'Reality qualified this message as conversational, not a new executable job.',
+     PROVIDER_UNVERIFIED:'Reality’s worker could not independently verify its investigation result. No model outcome or repair is claimed.'
+    };
+    const suffix=typeof handed.diagnosis==='string'&&handed.diagnosis?
+     ' Verified worker record (model advisory): '+handed.diagnosis.slice(0,700):'';
+    details.textContent=(actualDevelopment||actualOriginalWork)?
+     (descriptions[handed.status]||
+      'Verified source-backed engineering work identified.')+suffix:
+     'You can ask Reality to perform this work. Execution has not been verified.';
+    card.append(heading,details);
+    const development=handed.development;
+    if(development&&
+       /^work:[a-f0-9]{32}$/.test(development.original_work_id||'')&&
+       development.installation_authorized===false&&
+       development.production_changed===false){
+      const stage=document.createElement('div');
+      stage.className='reality-chat-signed-work-stage';
+      stage.textContent='NEW DEVELOPMENT · '+development.original_work_id+
+        ' · '+String(development.phase||'QUEUED').replaceAll('_',' ')+
+        '. Separate signed build request; no other shift or repair borrowed.';
+      card.append(stage);
+      const receipt=development.evidence||{};
+      if(typeof receipt.ci_url==='string'&&
+         /^https:\/\/github\.com\/maloney2323\/Reality\/actions\/runs\/[1-9]\d*$/.test(receipt.ci_url)){
+        const link=document.createElement('a');
+        link.href=receipt.ci_url;link.target='_blank';
+        link.rel='noopener noreferrer';
+        link.textContent='Independent development CI receipt';
+        card.append(link);
+      }
+    }
+    // Server-attested original work stages only. A Chat model diagnosis is
+    // NOT a tested patch or a source-installation approval.
+    const verifiedStages=new Set([
+      'SOURCE_BACKED_ORIGINAL_AWAITING_NEXT_GOVERNED_ACTION',
+      'MODEL_DRAFT_AWAITING_INDEPENDENT_CI',
+      'INITIAL_CANDIDATE_INDEPENDENTLY_REJECTED',
+      'CORRECTIVE_MODEL_DRAFT_AWAITING_INDEPENDENT_CI',
+      'CORRECTIVE_CANDIDATE_STAGED_INDEPENDENT_CI_PENDING',
+      'CORRECTIVE_CI_REJECTED_WITH_FROZEN_EVIDENCE',
+      'CORRECTIVE_CI_PASSED_AWAITING_EXACT_INSTALL_GATE',
+      'ORIGINAL_SETTLEMENT_RECEIPT_PRESENT'
+    ]);
+    const stageLabels={
+      SOURCE_BACKED_ORIGINAL_AWAITING_NEXT_GOVERNED_ACTION:
+        'Source-backed original admitted · execution evidence still needed',
+      MODEL_DRAFT_AWAITING_INDEPENDENT_CI:
+        'Model patch drafted · independent frozen tests still needed',
+      INITIAL_CANDIDATE_INDEPENDENTLY_REJECTED:
+        'First patch rejected by independent frozen tests',
+      CORRECTIVE_MODEL_DRAFT_AWAITING_INDEPENDENT_CI:
+        'First patch failed independent tests · corrective patch drafted · independent retest not yet verified',
+      CORRECTIVE_CANDIDATE_STAGED_INDEPENDENT_CI_PENDING:
+        'Reality staged the corrective patch in its isolated GitHub branch · independent CI verdict pending',
+      CORRECTIVE_CI_REJECTED_WITH_FROZEN_EVIDENCE:
+        'Corrective patch rejected by independent tests · original job still open',
+      CORRECTIVE_CI_PASSED_AWAITING_EXACT_INSTALL_GATE:
+        'Corrective patch passed recorded independent tests · exact installation approval still required',
+      ORIGINAL_SETTLEMENT_RECEIPT_PRESENT:
+        'Original settlement reference recorded · inspect independent final receipt'
+    };
+    const verifiedChain=Array.isArray(handed.work_chain)?
+      handed.work_chain.filter(x=>
+        x&&/^work:[a-f0-9]{32}$/.test(x.original_work_id||'')&&
+        x.shift_id===handed.shift_id&&
+        verifiedStages.has(x.current_evidence_stage)&&
+        x.installation_authorized_by_chat===false&&
+        x.independent_repair_or_settlement_proven_by_chat===false
+      ).slice(0,25):[];
+    for(const original of verifiedChain){
+      const stage=document.createElement('div');
+      stage.className='reality-chat-signed-work-stage';
+      stage.textContent='Original work '+original.original_work_id+
+        ' · '+stageLabels[original.current_evidence_stage];
+      card.append(stage);
+      if(original.current_evidence_stage==='CORRECTIVE_CANDIDATE_STAGED_INDEPENDENT_CI_PENDING'&&
+         /^reality\/riley\/auto-corrective-[a-f0-9]{32}$/.test(original.corrective_candidate_branch||'')){
+        const candidateLink=document.createElement('a');
+        candidateLink.href='https://github.com/maloney2323/Reality/tree/'+original.corrective_candidate_branch;
+        candidateLink.target='_blank';candidateLink.rel='noopener noreferrer';
+        candidateLink.textContent='View isolated candidate on GitHub';
+        card.append(candidateLink);
+      }
+      const run=original.corrective_ci_url||original.initial_frozen_ci_url;
+      if(typeof run==='string'&&
+         /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actions\/runs\/[1-9]\d*$/.test(run)){
+        const a=document.createElement('a');
+        a.href=run;a.target='_blank';a.rel='noopener noreferrer';
+        a.textContent='View independent GitHub test evidence';
+        card.append(a);
+      }
+    }
+    // Chat is an operational control surface, not only an advice screen.
+    // A signed user turn can inspect its eligible WORK executor and authorize
+    // it from this conversation. Unsupported jobs are NOT falsely started.
+    // Even an earlier advisory marked conversational may contain a genuine
+    // work request; the trusted capability router makes that decision.
+    if(message.role==='user'){
+     const controls=document.createElement('div');
+     controls.className='reality-chat-signed-work-actions';
+     const inspect=document.createElement('button');
+     inspect.type='button';
+     inspect.textContent='Check available work capability';
+     const report=document.createElement('div');
+     report.setAttribute('role','status');
+     const postWork=async action=>{
+      const r=await fetch('/api/reality/personal-chat-work',{
+       method:'POST',credentials:'same-origin',cache:'no-store',
+       signal:AbortSignal.timeout(65000),
+       headers:{'content-type':'application/json'},
+       body:JSON.stringify({action,conversation_id:conversationId(),
+        request_id:message.request_id})
+      });
+      const data=await r.json().catch(()=>null);
+      if(!r.ok||data?.ok!==true)throw Error(String(data?.error||'CHAT_WORK_READBACK_UNAVAILABLE'));
+      return data;
+     };
+     inspect.onclick=async()=>{
+      inspect.disabled=true;
+      report.textContent='Checking the existing job controller and original-work authorization…';
+      try{
+       const state=await postWork('INSPECT_VERIFIED_WORK');
+       if(state.status==='CHAT_WORK_NEW_DEVELOPMENT_ELIGIBLE'){
+        report.textContent='This is a new, explicit development request. Reality can admit it as its own isolated work, without borrowing a prior job or shift.';
+        const admit=document.createElement('button');
+        admit.type='button';
+        admit.textContent='Start this new build';
+        const admitNow=async()=>{
+         admit.disabled=true;
+         report.textContent='Admitting this exact saved build instruction into Reality’s existing work inbox…';
+         try{
+          const accepted=await postWork('ADMIT_SIGNED_NEW_DEVELOPMENT');
+          if(accepted.status!=='CHAT_WORK_NEW_DEVELOPMENT_DURABLY_ADMITTED'&&
+             accepted.status!=='CHAT_WORK_NEW_DEVELOPMENT_ALREADY_ADMITTED')
+           throw Error('DEVELOPMENT_ADMISSION_NOT_VERIFIED');
+          report.textContent='New Reality development admitted: '+accepted.original_work_id+
+           '. Source: saved Chat request. Building is queued; model generation, independent tests and installation have NOT yet been verified. This is not another employee shift.';
+          void loadSaved();
+         }catch(e){
+          report.textContent='New development was not verified: '+
+           String(e.message||'UNKNOWN').slice(0,140)+
+           '. Check the existing request before retrying.';
+          admit.disabled=false;
+         }
+        };
+        controls.append(admit);
+        // The owner just pressed Send on this explicit new build request.
+        // That is sufficient to admit non-production development; no second
+        // "approve" click, no new shift and no production install.
+        if(justSaved?.conversation_id===conversationId()&&
+           justSaved.request_id===message.request_id)void admitNow();
+        else admit.onclick=admitNow;
+       }else if(state.status==='CHAT_WORK_NEW_DEVELOPMENT_ALREADY_ADMITTED'){
+        report.textContent='New development '+state.original_work_id+
+         ' · '+String(state.development_phase||'QUEUED')+
+         '. The original signed instruction is already admitted; do not create another job.';
+       }else if(state.status==='EXISTING_ORIGINAL_DISCOVERY_ELIGIBLE'&&
+          /^work:[a-f0-9]{32}$/.test(state.original_work_id||'')){
+        report.textContent='Verified unfinished original job '+state.original_work_id+
+         ' is eligible for an existing governed discovery worker. This is not installation approval.';
+        const authorize=document.createElement('button');
+        authorize.type='button';
+        authorize.textContent='Authorize this exact job from Chat';
+        authorize.onclick=async()=>{
+         authorize.disabled=true;
+         report.textContent='Submitting one owner-scoped work authorization…';
+         try{
+          const started=await postWork('AUTHORIZE_VERIFIED_ORIGINAL_DISCOVERY');
+          report.textContent=started.status==='CHAT_WORK_ORIGINAL_DISCOVERY_DISPATCHED'?
+           'Existing governed worker dispatch recorded for '+started.original_work_id+
+           '. Await independent execution and final receipts; no installation was approved.':
+           'Original job queued but dispatch is not yet verified. Reality must reconcile its worker before claiming execution.';
+         }catch(e){
+          report.textContent='No verified job dispatch: '+String(e.message||'UNKNOWN').slice(0,120);
+          authorize.disabled=false;
+         }
+        };
+        controls.append(authorize);
+       }else if(state.status==='CHAT_WORK_ENGINEERING_SCOPED_CI_READY'&&
+          /^work:[a-f0-9]{32}$/.test(state.original_work_id||'')){
+        report.textContent='Original '+state.original_work_id+
+         ' is independently scoped to this signed build instruction. Reality can continue its existing isolated candidate and CI broker. No installation authorization.';
+        const go=document.createElement('button');
+        go.type='button';
+        go.textContent='Continue verified engineering now';
+        go.onclick=async()=>{
+         go.disabled=true;
+         report.textContent='Checking the owner warrant and existing corrective CI broker…';
+         try{
+          const run=await postWork('CONTINUE_VERIFIED_SCOPED_ENGINEERING');
+          const proof=typeof run.independent_run_url==='string'&&
+            /^https:\/\/github\.com\/maloney2323\/Reality\/actions\/runs\/[1-9]\d*$/.test(run.independent_run_url)?
+             ' · Independent evidence: '+run.independent_run_url:'';
+          report.textContent='Reality engineering · '+run.status+
+           ' · '+String(run.broker_status||'UNVERIFIED')+proof+
+           '. No production change or new shift.';
+         }catch(e){
+          report.textContent='Reality could not verify the original engineering continuation: '+
+           String(e.message||'UNVERIFIED').slice(0,120)+
+           '. Do not replay an uncertain provider write.';
+         }
+        };
+        controls.append(go);
+       }else if(state.status==='CHAT_WORK_ENGINEERING_TESTED_AWAITING_EXACT_APPROVAL')
+        report.textContent='Reality already has independently tested source for original '+
+         state.original_work_id+'. Only the existing separate exact installation gate remains.';
+       else if(state.status==='CHAT_WORK_ENGINEERING_SOURCE_NOT_EXPLICIT')
+        report.textContent='This build request does not identify the authorized original. '+
+         'Reality will not change an unrelated job. Reference the exact existing source, '+
+         'or qualify a separate governed development task.';
+       else if(state.status==='CHAT_WORK_ENGINEERING_PREPARING_DRAFT')
+        report.textContent='Reality’s existing engineering worker is preparing source for original '+
+         state.original_work_id+' · verified stage: '+String(state.stage||'SOURCE_REVIEW')+
+         '. A model diagnosis is not a tested source change.';
+       else if(['CHAT_WORK_ENGINEERING_INVESTIGATION_PENDING',
+                'CHAT_WORK_ENGINEERING_INTAKE_PENDING',
+                'CHAT_WORK_ENGINEERING_READBACK_UNAVAILABLE'].includes(state.status))
+        report.textContent='The authenticated build instruction is saved. '+
+         'Reality is awaiting its independent scoped work readback; no code write is claimed.';
+       else if(state.status==='CHAT_WORK_ENGINEERING_SOURCE_UNQUALIFIED')
+        report.textContent='Reality found no matching authorized engineering original for this build. '+
+         'It cannot substitute an unrelated repair or claim work was started.';
+       else if(state.status==='ORIGINAL_JOB_ALREADY_QUEUED')
+        report.textContent='Original job '+state.original_work_id+
+         ' is already queued. Inspect its ongoing evidence; do not authorize it again.';
+       else if(state.status==='CHAT_WORK_READ_ONLY_EVIDENCE_AVAILABLE'){
+        const briefing=state.briefing||{};
+        report.textContent=briefing.status==='OWNER_SHIFT_INDEPENDENTLY_READ'?
+         'Authenticated shift readback · '+String(briefing.shift_status||'UNKNOWN')+
+          ' · '+String(briefing.work_step_count??'unknown')+
+          ' planned steps. This is status evidence, not a claim that the shift is complete.':
+         'No current employee shift found. No new work started.';
+       }else if(state.status==='CHAT_WORK_CAPABILITY_GAP')
+        report.textContent='Reality understands this as work, but no matching installed executable capability is verified. It must qualify a tool or capability before it can perform the requested change.';
+       else if(state.status==='CHAT_WORK_CONVERSATION_ONLY'){
+        report.textContent='This message is conversational. No job or approval is needed.';
+       }else if(state.status==='CHAT_WORK_INTENT_UNAVAILABLE')
+        report.textContent='Work interpretation is temporarily unavailable; conversation stays saved. No executor was run.';
+       else
+        report.textContent='No verified runnable work matched this exact saved instruction. Reality preserved the request without starting an unrelated job.';
+      }catch(e){
+       report.textContent='Execution eligibility could not be verified: '+
+        String(e.message||'UNKNOWN').slice(0,130)+'. No job started.';
+       inspect.disabled=false;
+      }
+     };
+     // A saved explicit owner instruction to CONTINUE the existing shift
+     // needs an actual, separately labeled action. "Check available work
+     // capability" above is only read-only inspection; never present it as
+     // execution. The server revalidates signed source, owner warrant,
+     // no-new-shift scope, and non-installation authority on every dispatch.
+     const signedShiftCommand=typeof message.text==='string'&&
+      /^(?:reality\s*[,.:]?\s*)?(?:please\s+)?(?:continue|resume|run|finish|execute)\s+(?:(?:the|my|our)\s+)?(?:existing\s+)?authorized\s+shift\b/i.test(message.text.trim());
+     if(signedShiftCommand){
+      const continueSigned=document.createElement('button');
+      continueSigned.type='button';
+      continueSigned.textContent='Continue existing signed shift';
+      continueSigned.setAttribute('aria-label','Continue this saved instruction in the existing authorized shift');
+      continueSigned.onclick=async()=>{
+       if(continueSigned.disabled)return;
+       continueSigned.disabled=true;
+       report.textContent='Sending this exact signed saved instruction to the existing governed worker. No new shift or installation approval.';
+       try{
+        const result=await postWork('PROCESS_SIGNED_WORK_REQUEST');
+        if(!['CHAT_EXISTING_SHIFT_WAKE_ENQUEUED',
+              'CHAT_EXISTING_SHIFT_WAKE_ALREADY_QUEUED'].includes(result.status)||
+           result.new_shift_started!==false||
+           result.installation_authorized!==false||
+           result.original_job_completed!==false||
+           result.worker_execution_verified!==false||
+           !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(result.shift_id||''))
+         throw Error('CHAT_EXISTING_SHIFT_WAKE_NOT_VERIFIED');
+        report.textContent='Existing signed shift '+result.shift_id+
+         ': '+(result.status==='CHAT_EXISTING_SHIFT_WAKE_ENQUEUED'?
+          'governed worker wake queued':'this saved request was already queued')+
+         '. No new approval, installation or original-job completion was inferred.';
+       }catch(error){
+        report.textContent='Existing-shift dispatch outcome unverified: '+
+         String(error.message||'UNKNOWN').slice(0,110)+
+         '. Inspect the exact saved request; do not submit another shift.';
+       }
+       // Fail closed after ambiguous dispatch. Never auto-replay a work POST.
+       const status=document.createElement('button');
+       status.type='button';status.textContent='Check this exact shift wake receipt';
+       status.onclick=async()=>{
+        status.disabled=true;
+        try{
+         const read=await postWork('READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS');
+         report.textContent=read.status==='CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED'?
+          'Original signed shift '+read.shift_id+
+          ' · request '+String(read.network_request_id||'unavailable')+
+          ' is independently recorded. Worker completion remains separately unverified.':
+          'No independently verified wake receipt yet ('+
+           String(read.status||'UNKNOWN')+'). Do not duplicate the request.';
+        }catch{
+         report.textContent='Exact signed shift wake readback unavailable. Do not duplicate the request.';
+        }finally{status.disabled=false}
+       };
+       controls.append(status);
+      };
+      controls.append(continueSigned);
+     }
+     controls.append(inspect,report);card.append(controls);
+     const justSaved=window.realityJustSavedWorkRequest;
+     if(justSaved?.conversation_id===conversationId()&&
+        justSaved.request_id===message.request_id&&
+        window.realityChatDirectWorkEnabled!==true){
+      window.realityJustSavedWorkRequest=null;
+      void inspect.onclick();
+     }
+    }
+    workReadbackHost.append(card);
+   }
+   const missing=message.role==='user'?unmatched.get(message.request_id):null;
+   if(missing&&missing.user_source_ref===message.source_ref){
+    const notice=document.createElement('div');
+    notice.className='bubble reality-chat-unanswered-notice';
+    notice.setAttribute('role','status');
+    const heading=document.createElement('div');
+    heading.className='label';
+    heading.textContent='Reply unavailable · message saved';
+    const explanation=document.createElement('div');
+    explanation.textContent='Your message is saved, but an answer is not available. Reality will not restart the response automatically.';
+    const retry=document.createElement('button');
+    retry.type='button';
+    retry.textContent='Check for saved answer';
+    retry.dataset.recoverRequestId=message.request_id;
+    retry.onclick=async()=>{
+     retry.disabled=true;
+     explanation.textContent='Checking saved conversation…';
+     try{
+      const recovered=await fetch('/api/reality/personal-chat?conversation_id='+
+       encodeURIComponent(data.conversation_id)+'&reply_readback=1&request_id='+
+       encodeURIComponent(message.request_id),{
+       method:'GET',credentials:'same-origin',cache:'no-store',
+       signal:AbortSignal.timeout(8500)});
+      const outcome=await recovered.json().catch(()=>null);
+      const exact=recovered.ok&&outcome?.ok===true&&
+       outcome.conversation_id===data.conversation_id&&
+       outcome.request_id===message.request_id&&Array.isArray(outcome.messages)?
+       outcome.messages.filter(x=>x.request_id===message.request_id):[];
+      const source=exact.find(x=>x.role==='user'&&x.source_ref===message.source_ref&&x.text===message.text);
+      const answer=exact.find(x=>x.role==='assistant'&&
+       typeof x.text==='string'&&x.text.trim()&&
+       /^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(x.source_ref||''));
+      if(source&&answer){
+       status('Saved answer retrieved.');
+       await loadSaved();
+      }else{
+       explanation.textContent=source?'No saved answer is available. Your message remains saved.':
+        'Saved conversation could not be checked. Your message has not been resubmitted.';
+      }
+     }catch{
+      explanation.textContent='Saved answer lookup is unavailable. Your message has not been resubmitted.';
+     }finally{retry.disabled=false;}
+    };
+    notice.append(heading,explanation,retry);
+    thread.append(notice);
+   }
+  }
+  status(unmatched.size?
+   'Saved conversation recovered · '+unmatched.size+
+    ' message(s) have no verified Reality reply. Open the delivery-status notice under the message for the actual limitation.':
+   (data.messages?.length||0)+' saved messages restored'+
+    (data.continuity?.older_messages_may_be_missing?' · Older history is not fully loaded':''));
+  // A readback must not force the owner to the newest message while
+  // scrolling through earlier conversation history.
+  thread.scrollTop=atBottom?thread.scrollHeight:
+   Math.max(0,previousTop+(thread.scrollHeight-previousHeight));
+  // Only authentic saved-history metadata may nominate the latest unanswered
+  // turn for a read-only saved-answer lookup; never restart cognition.
+  window.dispatchEvent(new CustomEvent('reality:saved-chat-readback',{
+   detail:{conversation_id:data.conversation_id,
+    messages:(data.messages||[]).map(x=>({role:x.role,
+     request_id:x.request_id,source_ref:x.source_ref,created_at:x.created_at,
+     text:x.role==='user'&&typeof x.text==='string'?x.text.slice(0,6000):null})),
+    unanswered_requests:replyReadback?.unanswered_requests||[]}
+  }));
   await loadGoals();
  }
+ let sessionRequestInFlight=false;
+ let sessionRetryTimer=null,sessionRetryDelayMs=0;
+ function resetSessionRetry(){
+  if(sessionRetryTimer!==null){clearTimeout(sessionRetryTimer);sessionRetryTimer=null;}
+  sessionRetryDelayMs=0;
+ }
+ function scheduleSessionRetry(){
+  if(sessionRetryTimer!==null)return;
+  sessionRetryDelayMs=sessionRetryDelayMs?Math.min(60000,sessionRetryDelayMs*2):12000;
+  sessionRetryTimer=setTimeout(()=>{
+   sessionRetryTimer=null;
+   if(document.visibilityState!=='hidden')void init();
+  },sessionRetryDelayMs);
+ }
  async function init(){
-  // Never hide the account section when a preview auth check is slow,
-  // blocked or unavailable. No sign-in form is enabled until session
-  // endpoint availability has been confirmed.
-  el('privateAccountState').textContent='Checking secure account session…';
+  if(sessionRequestInFlight)return;
+  sessionRequestInFlight=true;
+  const previouslyVerified=el('privateReady').style.display==='block';
+  // An expired/slow provider read must NEVER hide an already-visible email
+  // and password form. Otherwise the recovery timer traps owners behind an
+  // endless "Retry account connection" screen despite a usable login POST.
+  const loginAlreadyVisible=el('privateLogin').style.display==='block';
+  if(!previouslyVerified){
+   el('privateAccountState').textContent=loginAlreadyVisible?
+    'Checking account connection… You can still sign in below.':
+    'Checking secure account session…';
+   if(!loginAlreadyVisible)el('privateLogin').style.display='none';
+   el('privateReady').style.display='none';
+  }
   el('privateRetrySession').hidden=true;
-  el('privateLogin').style.display='none';
-  el('privateReady').style.display='none';
   try{
-   const r=await fetch(endpoint,{cache:'no-store',credentials:'same-origin'});
+   const r=await fetch(endpoint,{cache:'no-store',credentials:'same-origin',
+    signal:AbortSignal.timeout(23500)});
    if(!r.ok)throw Error(r.status===404?
     'Sign-in service is not installed on this preview (HTTP 404).':
     'Sign-in service returned HTTP '+r.status+'.');
    const data=await r.json();
    if(typeof data.authenticated!=='boolean')
     throw Error('Sign-in service returned an unrecognized session response.');
+   resetSessionRetry();
    showSignedIn(data.authenticated===true);
    if(data.authenticated){
-    await loadSaved();await loadConversations();
-    void wcLoadCompletionReports();
-    if(typeof wcReadGovernedBuild==='function')void wcReadGovernedBuild();
+    // The Chat archive belongs only to Chat. The other route readers own
+    // their individual account-scoped data and should not all boot together.
+    if(realityCurrentRoute()==='chat'){
+     void loadSaved().then(()=>loadConversations()).catch(()=>{
+      status('Signed in. Saved conversation readback is temporarily unavailable; do not resend work.');
+     });
+    }
+    if(['work','shifts'].includes(realityCurrentRoute())){
+     void wcLoadCompletionReports();
+     if(typeof wcReadGovernedBuild==='function')void wcReadGovernedBuild();
+    }
    }else status('Sign in below with your existing account to resume your conversation.');
   }catch(e){
-   guidedSetup.authenticated=false;
-   guidedSetup.accountError='Sign-in status unavailable. No work authorized.';
-   paintGuidedSetup();
-   el('accountShortcut').textContent='Account · Unavailable';
-   el('privateAccountState').textContent='Account connection unavailable: '+
-    String(e.message||'Please retry')+
-    ' The sign-in form stays disabled until the secure session can be checked. No job has started.';
+   const detail=String(e.message||'Please retry');
+   if(previouslyVerified){
+    // Transient network failure is not an authenticated sign-out.
+    // Leave the previously verified workspace, scroll position, draft and
+    // transcript mounted; every private action still requires server auth.
+    el('accountShortcut').textContent='Account · Reconnecting';
+    el('privateAccountState').textContent=
+     'Secure account check temporarily unavailable: '+detail+
+     '. Your open workspace and draft are preserved. New actions still require server verification.';
+    status('Connection interrupted. Your current conversation is preserved; checking secure session again.');
+   }else{
+    // HTTP 503 is NOT evidence of a bad password or signed-out account.
+    // Preserve a usable manual login path; every login still requires
+    // Supabase to independently verify email, password and owner identity.
+    guidedSetup.authenticated=false;
+    guidedSetup.accountError='Session readback unavailable; owner sign-in can be retried. No work authorized.';
+    paintGuidedSetup();
+    el('privateLogin').style.display='block';
+    el('privateReady').style.display='none';
+    el('accountShortcut').textContent='Account · Sign in';
+    el('privateAccountState').textContent=
+     'Account session check unavailable: '+detail+
+     '. You can try your existing Reality sign-in below or retry the connection. No job has started.';
+    status('Secure session check unavailable. Email/password sign-in remains available; no approval or job started.');
+   }
    el('privateRetrySession').hidden=false;
-   status('Sign-in unavailable. Check the message above or retry the connection.');
-  }
+   // Only re-issue a GET session check. NEVER replay a work/approval write.
+   scheduleSessionRetry();
+  }finally{sessionRequestInFlight=false;}
  }
- el('privateRetrySession').onclick=()=>{void init()};
+ el('privateRetrySession').onclick=()=>{resetSessionRetry();void init()};
+ document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState!=='hidden'&&!el('privateRetrySession').hidden){
+   resetSessionRetry();void init();
+  }
+ });
+ function setPrivatePasswordVisibility(visible){
+  const password=el('privatePassword'),toggle=el('privatePasswordToggle');
+  password.type=visible?'text':'password';
+  toggle.setAttribute('aria-pressed',String(visible));
+  toggle.setAttribute('aria-label',visible?'Hide password':'Show password');
+  toggle.title=visible?'Hide password':'Show password';
+  el('privatePasswordEyeSlash').style.display=visible?'':'none';
+ }
+ el('privatePasswordToggle').onclick=()=>{
+  const input=el('privatePassword'),start=input.selectionStart,end=input.selectionEnd;
+  setPrivatePasswordVisibility(input.type==='password');
+  input.focus({preventScroll:true});
+  try{input.setSelectionRange(start,end)}catch{}
+ };
+ // Keyboard Enter and mobile Done submit through the same bounded sign-in POST.
+ for(const id of ['privateEmail','privatePassword']){
+  el(id).addEventListener('keydown',event=>{
+   if(event.key==='Enter'){
+    event.preventDefault();
+    if(!el('privateSignIn').disabled)el('privateSignIn').click();
+   }
+  });
+ }
  el('privateSignIn').onclick=async()=>{
+  if(el('privateSignIn').disabled)return;
   for(const id of ['privateEmail','privatePassword']){
     if(!el(id).checkValidity()){el(id).reportValidity();return status('Email and password are required to sign in.');}
   }
-  el('privateSignIn').disabled=true;status('Checking account…');
+  el('privateSignIn').disabled=true;status('Checking secure account…');
   try{
-   const r=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},
+   const r=await fetch(endpoint,{method:'POST',credentials:'same-origin',
+    headers:{'content-type':'application/json'},
+    signal:AbortSignal.timeout(40000),
     body:JSON.stringify({email:el('privateEmail').value,password:el('privatePassword').value})});
-   const data=await r.json();if(!r.ok)throw Error(data.error||'Sign-in failed');
-   el('privatePassword').value='';showSignedIn(true);await loadSaved();await loadConversations();
+   const data=await r.json();
+   if(!r.ok)throw Error(data?.error||'CHAT_SIGN_IN_REQUEST_FAILED');
+   el('privatePassword').value='';setPrivatePasswordVisibility(false);
+   resetSessionRetry();showSignedIn(true);
+   // Credentials were verified by the server; don't block the login control
+   // behind unrelated endpoints and don't fetch a hidden page's Chat archive.
+   if(realityCurrentRoute()==='chat'){
+    void loadSaved().then(()=>loadConversations()).catch(()=>{
+     status('Signed in. Saved conversations are temporarily unavailable; retry readback without resending messages.');
+    });
+   }
+   if(['work','shifts'].includes(realityCurrentRoute())){
     if(typeof wcReadGovernedBuild==='function')void wcReadGovernedBuild();
-   void wcLoadCompletionReports();
-   if(!confirmedActiveGoal)jumpToWorkSetup('goal');
-  }catch(e){status(e.message)}finally{el('privateSignIn').disabled=false}
+    void wcLoadCompletionReports();
+   }
+   // Chat-first onboarding now asks for the owner's real goal in conversation.
+   // Do not pop Settings over the transcript just because a first goal is missing.
+  }catch(e){
+   const code=String(e?.message||'');
+   if(code==='CHAT_LOGIN_FAILED')
+    status('Reality could not verify the email and password. Use the eye icon to check what you entered, and confirm the account email.');
+   else if(['CHAT_AUTH_PROVIDER_TEMPORARILY_UNAVAILABLE',
+     'CHAT_AUTH_PROVIDER_RESPONSE_UNVERIFIED',
+     'CHAT_LOGIN_IDENTITY_UNVERIFIED','CHAT_SESSION_UNAVAILABLE'].includes(code))
+    status('Reality’s sign-in service is temporarily unavailable. This does not mean your password is wrong. Your account was not changed; please retry the connection.');
+   else if(code==='CHAT_AUTH_RATE_LIMITED')
+    status('Sign-in attempts are temporarily limited. Try again after the service allows another attempt.');
+   else if(e?.name==='TimeoutError'||e?.name==='AbortError')
+    status('Reality’s account connection timed out. Your password may be correct; try again when the service recovers.');
+   else status('Reality could not complete sign-in: '+(code||'ACCOUNT_CONNECTION_UNAVAILABLE'));
+  }finally{el('privateSignIn').disabled=false}
  };
  el('privateSignOut').onclick=async()=>{
   el('privateSignOut').disabled=true;
@@ -6723,34 +8011,233 @@ setInterval(refreshSavedShiftHome,300000);
  el('privateNew').onclick=async()=>{
   if(!confirm('Start a new conversation? The previous one remains saved under its earlier conversation ID.'))return;
   localStorage.setItem('reality.private.chat.conversation.v1',crypto.randomUUID());
+  window.realitySavedUnansweredTurns=[];
+  window.realityJustSavedWorkRequest=null;
   el('privateTranscript').replaceChildren();await loadConversations();void wcLoadCompletionReports();status('New conversation ready.');
  };
- el('privateSend').onclick=async()=>{
-  const value=el('privatePrompt').value.trim();if(!value)return;
-  const goalCommand=el('privateGoalCommand').value||null;
-  const sentConversation=conversationId(),sentRequest=crypto.randomUUID();
-  window.dispatchEvent(new CustomEvent('reality:chat-request-started',{
-   detail:{conversation_id:sentConversation,request_id:sentRequest}
-  }));
-  el('privateSend').disabled=true;status('Reality is working with saved context…');
+ // Receive real server activity on the same response, never an additional POST.
+ async function readRealityChatResponse(response,conversationId,requestId){
+  if(!String(response.headers.get('content-type')||'').includes('application/x-ndjson'))
+   return response.json().catch(()=>null);
+  if(!response.body)throw Error('CHAT_RESPONSE_STREAM_UNAVAILABLE');
+  const reader=response.body.getReader(),decoder=new TextDecoder();
+  let buffer='',total=0,result=null;
+  function readLine(line){
+   if(!line.trim())return;
+   let event;try{event=JSON.parse(line)}catch{throw Error('CHAT_RESPONSE_STREAM_INVALID')}
+   if(event?.conversation_id!==conversationId||event?.request_id!==requestId||result)
+    throw Error('CHAT_RESPONSE_STREAM_SCOPE_INVALID');
+   if(event.type==='activity'){
+    window.dispatchEvent(new CustomEvent('reality:chat-activity',{detail:event}));
+   }else if(event.type==='result'&&event.body&&typeof event.body.ok==='boolean'){
+    result=event.body;
+   }else throw Error('CHAT_RESPONSE_STREAM_INVALID');
+  }
   try{
+   while(true){
+    const {done,value}=await reader.read();
+    if(done)break;
+    total+=value.byteLength;
+    if(total>2*1024*1024)throw Error('CHAT_RESPONSE_STREAM_OVERSIZED');
+    buffer+=decoder.decode(value,{stream:true});
+    let next;
+    while((next=buffer.indexOf('\n'))>=0){
+     readLine(buffer.slice(0,next));buffer=buffer.slice(next+1);
+    }
+   }
+   buffer+=decoder.decode();
+   if(buffer.trim())readLine(buffer);
+   if(!result)throw Error('CHAT_RESPONSE_STREAM_INTERRUPTED');
+   return result;
+  }finally{reader.releaseLock()}
+ }
+ let privateChatSending=false;
+ el('privateSend').onclick=async()=>{
+  // A disabled control is not enough to prevent a second Enter/click event
+  // from racing the first request's immutable source identity.
+  if(privateChatSending)return;
+  const value=el('privatePrompt').value.trim();if(!value)return;
+  // A second click/paste must not create a second original work request
+  // when this EXACT text is already durably saved and awaiting a reply.
+  const outstanding=(window.realitySavedUnansweredTurns||[]).find(x=>x.text===value);
+  if(outstanding){
+   el('privatePrompt').value='';
+   el('privatePrompt').dispatchEvent(new Event('input',{bubbles:true}));
+   status('This exact instruction is already saved in Reality. Check for a saved answer underneath the original message; no duplicate was submitted.');
+   return;
+  }
+  privateChatSending=true;
+  const goalCommand=el('privateGoalCommand').value||null;
+  const sentConversation=conversationId();
+  let sentRequest=crypto.randomUUID();
+  // Present the owner's typed words immediately in their conversation.
+  // This is a LOCAL delivery candidate until the authenticated RLS readback
+  // verifies it; no synthetic saved history, model response or job event.
+  const pendingBubble=bubble('user',value);
+  pendingBubble.dataset.requestId=sentRequest;
+  pendingBubble.querySelector('.label').textContent='YOU · SENDING (save not yet verified)';
+  el('privatePrompt').value='';
+  el('privatePrompt').dispatchEvent(new Event('input',{bubbles:true}));
+  el('privateTranscript').scrollTop=el('privateTranscript').scrollHeight;
+  window.dispatchEvent(new CustomEvent('reality:chat-request-started',{
+   detail:{conversation_id:sentConversation,request_id:sentRequest,
+    // UI dispatch hint only; the server re-reads the signed user message,
+    // current original and source warrant independently before any write.
+    explicit_scoped_build:/\b(?:build|implement|code|repair|fix|develop|upgrade)\b/i.test(value)&&
+      (/https:\/\/github\.com\/maloney2323\/Reality\/issues\/[1-9]\d*/.test(value)||
+       /\b(?:issue|job|repair)\s*#?[1-9]\d*\b/i.test(value)||
+       /work:[a-f0-9]{32}/i.test(value)),
+    // Presentation hint only: don't poll a worker inbox on normal Chat.
+    work_status_requested:/\b(?:build|implement|code|repair|fix|develop|upgrade|start|run|execute|automate|install|create|generate|investigate|assign|prepare|research|deploy)\b/i.test(value)||
+      /^(?:reality\s*[,.:]?\s*)?(?:please\s+)?(?:continue|resume|finish)\s+.{0,140}(?:shift|existing|original)/i.test(value)}
+  }));
+  el('privateSend').disabled=true;
+  let intakeVerified=false,responseFailureStage=null;
+  status('Sending your message. Reality will show independently verified delivery and response stages below it.');
+  try{
+   // A conversation is durably accepted before model/reliability processing.
+   // Even if cognition times out, the exact signed-in turn can be resumed.
+   let saved=null;
+   try{
+    const accepted=await fetch('/api/reality/personal-chat-intake',{method:'POST',
+     credentials:'same-origin',signal:AbortSignal.timeout(22000),
+     headers:{'content-type':'application/json'},
+     body:JSON.stringify({conversation_id:sentConversation,request_id:sentRequest,
+       message:value})});
+    saved=await accepted.json().catch(()=>null);
+    if(typeof saved?.stage==='string'&&
+       /^[A-Z][A-Z0-9_]{3,80}$/.test(saved.stage))
+     responseFailureStage=saved.stage;
+    if(!accepted.ok||saved?.ok!==true||saved.saved!==true||
+       !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(saved.request_id||'')||
+       !/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(saved.source_ref||'')){
+     const code=String(saved?.error||'CHAT_USER_SAVE_READBACK_UNVERIFIED');
+     throw Error(/^[A-Z][A-Z0-9_]{3,119}$/.test(code)?code:
+      'CHAT_USER_SAVE_READBACK_UNVERIFIED');
+    }
+   }catch(intakeError){
+    // An HTTP timeout is NOT evidence that the INSERT failed. Confirm the
+    // exact saved owner turn before declaring failure; do not POST intake a
+    // second time or mint another request. If saved, continue cognition.
+    try{
+     const verify=await fetch('/api/reality/personal-chat?conversation_id='+
+      encodeURIComponent(sentConversation)+'&reply_readback=1&request_id='+
+      encodeURIComponent(sentRequest),{
+       method:'GET',credentials:'same-origin',cache:'no-store',
+       signal:AbortSignal.timeout(8500)});
+     const proof=verify.ok?await verify.json().catch(()=>null):null;
+     const exact=proof?.ok===true&&
+      proof.conversation_id===sentConversation&&
+      Array.isArray(proof.messages)?proof.messages.filter(x=>
+       x.role==='user'&&x.request_id===sentRequest&&x.text===value&&
+       /^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(x.source_ref||'')):[];
+     if(exact.length===1){
+      saved={ok:true,saved:true,conversation_id:sentConversation,
+       request_id:sentRequest,source_ref:exact[0].source_ref,
+       recovered_from_exact_owner_readback:true};
+     }
+    }catch{/* A readback problem never proves that the saved row is absent. */}
+    if(!saved?.ok||saved.saved!==true)throw intakeError;
+   }
+   // The server may have recovered an earlier saved, unanswered request
+   // after the old HTTP acknowledgment was lost. Use the original request
+   // ID for cognition, status and recovery; NEVER insert another message.
+   if(saved.request_id!==sentRequest){
+    const previousRequestId=sentRequest;
+    sentRequest=saved.request_id;
+    pendingBubble.dataset.requestId=sentRequest;
+    window.dispatchEvent(new CustomEvent('reality:chat-request-rebound',{
+     detail:{conversation_id:sentConversation,previous_request_id:previousRequestId,
+      request_id:sentRequest,source_ref:saved.source_ref}
+    }));
+   }
+   intakeVerified=true;
+   window.dispatchEvent(new CustomEvent('reality:chat-intake-saved',{
+    detail:{conversation_id:sentConversation,request_id:sentRequest,
+     source_ref:saved.source_ref,duplicate_content:saved.duplicate_content===true}
+   }));
+   if(pendingBubble.isConnected)
+    pendingBubble.querySelector('.label').textContent='YOU · SAVED AND VERIFIED';
+   window.realityJustSavedWorkRequest={conversation_id:sentConversation,
+    request_id:sentRequest};
+   // Restore the PRE-EXISTING explicit owner Chat command. The prior simple
+   // Chat checked the authenticated shift controller before any new Start.
+   // No broad LLM intent inference, no duplicate shift, no worker dispatch
+   // from this UI, and no new installation authority. Ordinary Chat remains
+   // on its original saved-request cognition path.
+   if(!goalCommand){
+    const {interpretChatShiftProposal}=await import('/reality-owner-chat-shift-command-v1.js');
+    const proposal=interpretChatShiftProposal(value);
+    if(proposal){
+     window.dispatchEvent(new CustomEvent('reality:open-shift-plan',{detail:proposal}));
+     status('Your shift request is saved. Review the exact proposal in Chat before authorizing any work.');
+    }
+   }
+   status('Your message is saved in Reality. Preparing the conversation answer.');
    const r=await fetch('/api/reality/personal-chat',{method:'POST',
-    signal:AbortSignal.timeout(95000),
-    headers:{'content-type':'application/json'},
+    credentials:'same-origin',signal:AbortSignal.timeout(95000),
+    headers:{'content-type':'application/json',accept:goalCommand?'application/json':'application/x-ndjson'},
     body:JSON.stringify({conversation_id:sentConversation,request_id:sentRequest,
       message:value,...(goalCommand?{goal_command:goalCommand}:{})})});
-   const data=await r.json();if(!r.ok)throw Error(data.error||'Chat failed');
-   el('privatePrompt').value='';
+   const data=await readRealityChatResponse(r,sentConversation,sentRequest);
+   if(typeof data?.stage==='string'&&/^[A-Z][A-Z0-9_]{3,80}$/.test(data.stage))
+    responseFailureStage=data.stage;
+   if(!r.ok||data?.ok!==true){
+    const code=String(data?.error||'CHAT_RESPONSE_UNAVAILABLE');
+    throw Error(/^[A-Z][A-Z0-9_]{3,119}$/.test(code)?code:'CHAT_RESPONSE_UNAVAILABLE');
+   }
+   const transientAnswer=data.transient_answer_only===true&&
+    data.read_only_conversation===true&&
+    data.original_request_id===sentRequest&&
+    data.continuity?.current_answer_persisted===false&&
+    data.continuity?.goal_publication_atomicity==='UNAVAILABLE'&&
+    data.reliability?.chat_lane==='PROPORTIONAL_READ_ONLY'&&
+    data.reliability?.transient_answer_not_a_receipt===true&&
+    data.execution?.external_actions_authorized===false&&
+    data.execution?.installation_authorized===false;
+   if(typeof data.answer!=='string'||!data.answer.trim()||
+      (!transientAnswer&&data.continuity?.current_answer_persisted!==true))
+    throw Error('CHAT_ANSWER_DURABILITY_NOT_VERIFIED');
    el('privateGoalCommand').value='';
-   // The server's completed reply must not be held hostage by UI readbacks.
-   // These are read-only refreshes, with their own deadlines.
+   if(pendingBubble.isConnected)
+    pendingBubble.querySelector('.label').textContent=transientAnswer?
+     'YOU · SAVED · ANSWER NOT YET PERSISTED':
+     'YOU · RETURNED WITH VERIFIED ANSWER';
+   // The server independently verified its saved answer before returning 200.
+   // Display it now; the GET readback below replaces temporary DOM entries
+   // with the exact authenticated history when available.
+   if(el('privateTranscript').contains(pendingBubble)){
+    const answerBubble=bubble('assistant',data.answer);
+    answerBubble.querySelector('.label').textContent=transientAnswer?
+     'REALITY · TEMPORARY ANSWER · NOT SAVED · NO EXECUTION':
+     'REALITY · VERIFIED SAVED ANSWER';
+    el('privateTranscript').scrollTop=el('privateTranscript').scrollHeight;
+   }
+   if(transientAnswer){
+    // Do not reload history here: the temporary answer is intentionally not
+    // persisted, and a reload would silently erase it. The original user turn
+    // remains saved and is eligible for the existing exact-ID recovery control.
+    const ownerRecordsUnavailable=Array.isArray(data.contextual_readback_status?.unavailable_sources)&&
+     data.contextual_readback_status.unavailable_sources.includes('owner_context');
+    status(ownerRecordsUnavailable?
+     'This preview could not read verified operational records or confirm that this reply was saved. This reply is not an approval or work receipt.':
+     'Reality could not confirm that this reply was saved. The reply is temporary, not an approval or work receipt. Check under the original message for a saved answer.');
+    return;
+   }
    void Promise.allSettled([loadSaved(),loadConversations()]).then(results=>{
     if(results.some(x=>x.status==='rejected'))
-     status('Answer returned; saved history refresh was unavailable. You can retry refreshing without resending.');
+     status('The answer was verified by the server, but reloading saved history is temporarily unavailable. Do not resend this request.');
    });
    // Refresh Reality's independently observed improvement queue after chat.
    // This request remains GET-only and cannot start a model or authorize work.
    void refreshRealitySelfImprovement();
+   // Ordinary conversational replies finish like Chat. Detailed governance
+   // diagnostics belong to Work, not a giant status string after each answer.
+   if(data.read_only_conversation===true&&
+      data.reliability?.chat_lane==='PROPORTIONAL_READ_ONLY'){
+    status('Reply saved.');
+    return;
+   }
    const reliability=data.reliability||{};
    const verifiedFrame=reliability.canonical_epistemic_state?.status==='PERSISTED_AND_READBACK_VERIFIED';
    const issues=reliability.semantic_issue_candidates?.length||0;
@@ -6863,17 +8350,129 @@ setInterval(refreshSavedShiftHome,300000);
     ' · Corrections: '+(reliability.intervention||'none')+
     (data.continuity?.older_messages_may_be_missing?' · Earlier history incomplete':'')+
     ' · External truth not independently verified');
-  }catch(e){status(e.message+' · Saved user messages may still be recoverable.');}
-  finally{el('privateSend').disabled=false}
+  }catch(e){
+   const errorCode=String(e?.message||'CHAT_RESPONSE_UNAVAILABLE');
+   const safeCode=/^[A-Z][A-Z0-9_]{3,119}$/.test(errorCode)?errorCode:'CHAT_RESPONSE_UNAVAILABLE';
+   // Distinguish a saved user turn from an unsaved draft after a
+   // synchronous Chat timeout. Do not encourage sending a duplicate request.
+   let savedUser=null,savedAnswer=null;
+   try{
+    const readback=await fetch('/api/reality/personal-chat?conversation_id='+
+     encodeURIComponent(sentConversation)+'&reply_readback=1&request_id='+
+     encodeURIComponent(sentRequest),{method:'GET',
+     credentials:'same-origin',cache:'no-store',
+     signal:AbortSignal.timeout(7500)});
+    if(readback.ok){
+     const body=await readback.json();
+     if(body?.ok===true&&body.conversation_id===sentConversation&&
+      Array.isArray(body.messages)){
+      savedUser=body.messages.find(x=>x.role==='user'&&
+       x.request_id===sentRequest&&x.text===value&&
+       String(x.source_ref||'').startsWith('supabase:reality_chat_messages:'))||null;
+      savedAnswer=body.messages.find(x=>x.role==='assistant'&&
+       x.request_id===sentRequest&&typeof x.text==='string'&&x.text.trim()&&
+       String(x.source_ref||'').startsWith('supabase:reality_chat_messages:'))||null;
+     }
+    }
+   }catch{/* A temporary readback error is not proof of failed delivery. */}
+   if(savedUser&&savedAnswer){
+    if(pendingBubble.isConnected)
+     pendingBubble.querySelector('.label').textContent='YOU · SAVED AND VERIFIED';
+    void loadSaved().catch(()=>{});
+    status('Reality saved your answer. Recovered from the authenticated conversation.');
+    return;
+   }
+   if(pendingBubble.isConnected)
+    pendingBubble.querySelector('.label').textContent=(savedUser||intakeVerified)?
+     'YOU · SAVED · REPLY NOT VERIFIED':'YOU · DELIVERY NOT VERIFIED';
+   if(savedUser||intakeVerified||window.realityJustSavedWorkRequest?.request_id===sentRequest)
+    void loadSaved().catch(()=>{});
+   // On authenticated save, keep the text in history rather than putting
+   // an already-sent message back into the composer for accidental resending.
+   if(!savedUser&&!intakeVerified&&!el('privatePrompt').value.trim()){
+    el('privatePrompt').value=value;
+    el('privatePrompt').dispatchEvent(new Event('input',{bubbles:true}));
+   }
+   window.dispatchEvent(new CustomEvent('reality:chat-request-failed',{
+    detail:{request_id:sentRequest,code:safeCode,
+     ...(responseFailureStage?{stage:responseFailureStage}:{})}
+   }));
+   const providerFailure=['CHAT_MODEL_RATE_LIMITED','CHAT_MODEL_INSUFFICIENT_QUOTA',
+    'CHAT_MODEL_AUTHENTICATION_FAILED','CHAT_MODEL_PROVIDER_UNAVAILABLE'].includes(safeCode);
+   const reason=providerFailure?'Reality could not reach its AI provider ('+safeCode+'). ':
+    safeCode==='CHAT_MODEL_REQUEST_TIMEOUT'?'Reality could not finish its response before the model deadline. ':
+    'Reality could not finish this Chat response ('+safeCode+'). ';
+   status(reason+((savedUser||intakeVerified)?
+    'Your message is saved. Check for an existing answer; no response retry is triggered.':
+    'Your draft is preserved. Check saved history before sending again.'));
+  }finally{
+   privateChatSending=false;
+   el('privateSend').disabled=false;
+  }
  };
+ // The Send action is the only client-side owner source for a draft-build
+ // continuation. The status panel observes evidence and emits a read-only
+ // notification, never a provider POST. The server independently checks the
+ // persisted human turn, scoped original and current warrant before dispatch.
+ const autoBuildSubmitted=new Set();
+ window.addEventListener('reality:chat-engineering-ready',async event=>{
+  const d=event.detail||{};
+  if(el('privateReady').style.display!=='block'||
+     d.conversation_id!==conversationId()||
+     !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(d.request_id||'')||
+     !/^work:[a-f0-9]{32}$/.test(d.original_work_id||''))return;
+  const key=d.conversation_id+'|'+d.request_id;
+  if(autoBuildSubmitted.has(key))return;
+  autoBuildSubmitted.add(key);
+  let result={status:'CHAT_WORK_ENGINEERING_EFFECT_UNVERIFIED',
+   execution_started:false,installation_authorized:false,
+   original_job_completed:false,production_changed:false};
+  try{
+   const response=await fetch('/api/reality/personal-chat-work',{
+    method:'POST',credentials:'same-origin',cache:'no-store',
+    signal:AbortSignal.timeout(45000),
+    headers:{'content-type':'application/json'},
+    body:JSON.stringify({action:'CONTINUE_VERIFIED_SCOPED_ENGINEERING',
+     conversation_id:d.conversation_id,request_id:d.request_id})
+   });
+   const body=await response.json().catch(()=>null);
+   if(response.ok&&body?.ok===true&&
+      body.request_id===d.request_id&&
+      body.original_work_id===d.original_work_id&&
+      body.installation_authorized===false&&
+      body.production_changed===false&&body.new_shift_started===false)
+    result=body;
+   else result.status=String(body?.error||'CHAT_WORK_ENGINEERING_SCOPE_OR_PROVIDER_UNVERIFIED');
+  }catch{/* An uncertain write is never automatically replayed. */}
+  window.dispatchEvent(new CustomEvent('reality:chat-engineering-result',{
+   detail:{conversation_id:d.conversation_id,request_id:d.request_id,result}
+  }));
+ });
  window.realityChatRefreshTranscript=async()=>{await loadSaved();await loadConversations();};
  init();
 })();
 
 </script>
 <script defer src="/reality-chat-workspace-v1.js"></script>
+ <script defer src="/reality-chat-maintenance-continuation-v1.js"></script>
+  <script defer src="/reality-chat-repair-scope-approval-v1.js"></script>
+  <script defer src="/reality-chat-final-loop-child-approval-v1.js"></script>
+  <script defer src="/reality-chat-governed-release-v1.js"></script>
+  <script defer src="/reality-chat-final-loop-parent-delivery-v1.js"></script>
+  <script defer src="/reality-chat-handoff-health-v1.js"></script>
+<script defer src="/reality-chat-installation-status-v1.js"></script>
+ <!-- New conversations remain empty until the owner sends a message. -->
+ <!-- Operational updates are surfaced through existing notifications/work/approval readbacks, not injected as Chat turns. -->
+<script defer src="/reality-chat-operational-incident-briefing-v1.js"></script>
+<script defer src="/reality-chat-direct-work-handoff-v1.js"></script>
+<script defer src="/reality-chat-existing-shift-status-v1.js"></script>
+<script defer src="/reality-chat-employee-shift-card-v1.js"></script>
+<script defer src="/reality-chat-continuous-qualification-v1.js"></script>
+<script defer src="/reality-chat-approved-assignments-v1.js"></script>
+<script defer src="/reality-chat-conversation-export-v1.js"></script>
 <script defer src="/reality-chat-verified-cycle-v2.js"></script>
 <script defer src="/reality-chat-request-status-v1.js"></script>
+
 <script defer src="/reality-riley-source-work-v1.js"></script>
 <script defer src="/one-button-full-loop-v1.js"></script>
 <script defer src="/reality-full-loop-chat-diagnostic-v1.js"></script>
@@ -6882,6 +8481,13 @@ setInterval(refreshSavedShiftHome,300000);
 <script defer src="/reality-value-verification-v1.js"></script>
 <script defer src="/reality-workday-brief-v1.js"></script>
 <script defer src="/reality-economic-evidence-dashboard-v1.js"></script>
+<script defer src="/reality-home-employee-brief-v1.js"></script>
+<script defer src="/reality-home-command-v1.js"></script>
+<script defer src="/reality-capability-workspace-v1.js"></script>
+<script defer src="/reality-unified-shell-v1.js"></script>
+ <script defer src="/reality-past-present-future-v1.js"></script>
+ <script defer src="/reality-connections-workspace-v1.js"></script>
+<script defer src="/reality-employee-work-audit-ui-v1.js"></script>
 <script defer src="/reality-pre-automation-business-case-v1.js"></script>
 <script defer src="/reality-engine-delta-v1.js"></script>
 <script defer src="/reality-model-capability-map-v1.js"></script>
@@ -6889,5 +8495,7 @@ setInterval(refreshSavedShiftHome,300000);
 <script defer src="/reality-automatic-backlog-value-v1.js"></script>
 <script defer src="/reality-category-economic-bridge-v1.js"></script>
 <script defer src="/reality-past-jobs-receipts-v1.js"></script>
+<script type="module" src="/reality-native263-install-approval-ui-v1.js"></script>
+<script type="module" src="/reality-generalized-install-review-ui-v1.js"></script>
 </body>
 </html>
