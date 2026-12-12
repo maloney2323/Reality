@@ -544,7 +544,7 @@ ALTER TABLE reality_internal.final_loop_resume_events_v1
 
 CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_isolated_review_completion_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
-DECLARE a record; v jsonb; digest text; qualifier text;
+DECLARE a record; v jsonb; digest text; qualifier text; qualified_scope jsonb; qualification_input jsonb; qualification_status text;
 BEGIN
  IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true THEN RETURN NEW;END IF;
  -- A verified current-source result is an input to qualification only.
@@ -591,6 +591,38 @@ BEGIN
    CASE WHEN v->'source_head_matches_qualified_target'='true'::jsonb THEN '["DISTINCT_FROZEN_TEST_QUALIFICATION_REQUIRED"]'::jsonb
     ELSE '["CURRENT_SOURCE_REQUALIFICATION_REQUIRED"]'::jsonb END,'RECOVER')
   ON CONFLICT DO NOTHING;
+  IF NOT FOUND OR v->'source_head_matches_qualified_target' IS DISTINCT FROM 'true'::jsonb THEN RETURN NEW;END IF;
+  -- The receipt supplies evidence only. The existing qualifier independently
+  -- owns proof and standing maintenance scope; this path cannot create either.
+  qualification_status:='EXISTING_FROZEN_PREPARATION_SCOPE_UNAVAILABLE';
+  BEGIN
+   IF pg_catalog.to_regprocedure('reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text)') IS NOT NULL THEN
+    EXECUTE 'SELECT reality_internal.read_qualified_diagnostic_test_scope_v1($1,$2,$3)'
+     INTO qualified_scope USING a.shift_id,a.original_work_id,a.previous_receipt_sha256;
+   END IF;
+  EXCEPTION WHEN OTHERS THEN qualified_scope:=NULL;
+  END;
+  IF coalesce(qualified_scope @> pg_catalog.jsonb_build_object(
+   'schema','reality-qualified-diagnostic-test-scope-v1','status','EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED',
+   'owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id',a.original_work_id,'source_ref',a.source_ref,
+   'source_head_sha',v->>'observed_source_head_sha',
+   'review_receipt_sha256',a.previous_receipt_sha256,
+   'continuity_head_sha256',a.continuity_head_sha256,'continuity_revision',a.continuity_revision,
+   'read_only',true,'test_preparation_authorized',true,'ci_provider_dispatch_authorized',false,
+   'external_publication_authorized',false,'execution_authorized',false,'installation_authorized',false,
+   'business_execution_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false),false)
+   AND coalesce(qualified_scope->>'grant_receipt_sha256','')~'^sha256:[a-f0-9]{64}$'
+  THEN qualification_status:='EXISTING_FROZEN_PREPARATION_SCOPE_MATCHED_READ_ONLY';
+  ELSIF qualified_scope IS NOT NULL THEN qualification_status:='EXISTING_FROZEN_PREPARATION_SCOPE_MISMATCH';END IF;
+  qualification_input:=pg_catalog.jsonb_build_object('status',qualification_status,
+   'source_event_id',a.event_id,'source_worker_run_id',NEW.run_id,'source_receipt_sha256',digest,
+   'original_work_id',a.original_work_id,'review_receipt_sha256',a.previous_receipt_sha256,
+   'qualified_scope_sha256',CASE WHEN qualification_status='EXISTING_FROZEN_PREPARATION_SCOPE_MATCHED_READ_ONLY'
+    THEN 'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(qualified_scope::text,'UTF8')),'hex') END,
+   'frozen_test_claim_created',false,'execution_authorized',false,'installation_authorized',false);
+  UPDATE reality_internal.governed_worker_release_approvals_v1
+   SET runtime_scope=runtime_scope||pg_catalog.jsonb_build_object('source_frozen_qualification_readback',qualification_input)
+  WHERE claim_id=a.release_continuation_claim_id AND NOT (runtime_scope ? 'source_frozen_qualification_readback');
   RETURN NEW;
  END IF;
  SELECT x.* INTO STRICT a FROM reality_internal.governed_worker_release_approvals_v1 x
@@ -979,7 +1011,7 @@ GRANT EXECUTE ON FUNCTION public.reality_claim_isolated_current_source_v1(uuid,u
 CREATE OR REPLACE FUNCTION public.reality_settle_isolated_current_source_verification_v1(
  p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_release_sha text,p_observation jsonb DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
-DECLARE ev record; scope jsonb; verdict jsonb; digest text; first_at timestamptz; second_at timestamptz; completed_source_run boolean; next_action text; proof_gates jsonb;
+DECLARE ev record; scope jsonb; verdict jsonb; digest text; first_at timestamptz; second_at timestamptz; completed_source_run boolean; next_action text; proof_gates jsonb; qualification_input jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'SOURCE_VERIFICATION_SERVICE_ONLY';END IF;
  SELECT e.* INTO ev FROM reality_internal.final_loop_resume_events_v1 e
@@ -987,7 +1019,8 @@ BEGIN
   AND l.lease_expires_at>pg_catalog.clock_timestamp()
  WHERE e.event_id=p_event_id AND e.governed_wake_worker_run_id=p_worker_run_id FOR UPDATE OF e,l;
  IF NOT FOUND THEN RETURN NULL;END IF;
- SELECT a.runtime_scope->'source_check_scope',r.status='COMPLETED' INTO STRICT scope,completed_source_run
+ SELECT a.runtime_scope->'source_check_scope',r.status='COMPLETED',a.runtime_scope->'source_frozen_qualification_readback'
+ INTO STRICT scope,completed_source_run,qualification_input
  FROM reality_internal.governed_worker_release_approvals_v1 a
  JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=p_worker_run_id AND (
     (r.status='STARTED' AND r.finished_at IS NULL)
@@ -1027,8 +1060,15 @@ BEGIN
       AND c.subscribed_receipt_sha256=verdict->>'receipt_sha256' AND c.next_qualified_action=next_action
       AND c.unresolved_proof_gates=proof_gates AND c.proposed_transition='RECOVER')<>1
    THEN RETURN NULL; END IF;
+   IF verdict->'source_head_matches_qualified_target'='true'::jsonb AND NOT coalesce(
+    qualification_input @> pg_catalog.jsonb_build_object('source_event_id',p_event_id,
+     'source_worker_run_id',p_worker_run_id,'source_receipt_sha256',verdict->>'receipt_sha256',
+     'original_work_id',ev.original_work_id,'review_receipt_sha256',ev.previous_receipt_sha256,
+     'frozen_test_claim_created',false,'execution_authorized',false,'installation_authorized',false),false)
+   THEN RETURN NULL;END IF;
    RETURN verdict||pg_catalog.jsonb_build_object('receipt_independently_reread',true,
-    'qualification_obligation_independently_reread',true,'execution_authorized',false);
+    'qualification_obligation_independently_reread',true,'execution_authorized',false,
+    'frozen_preparation_qualification',qualification_input);
   END IF;
   RETURN verdict||pg_catalog.jsonb_build_object('receipt_independently_reread',true);
  END IF;
