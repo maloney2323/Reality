@@ -11,6 +11,7 @@ const CONNECTOR=/^connector:[a-z][a-z0-9_-]{2,63}:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3
 const base=Object.freeze({
  schema:WHOLE_CYCLE_ACCEPTANCE_VERSION,read_only:true,
  full_cycle_accepted:false,owner_approval_granted_by_evaluator:false,
+ two_receipt_same_shift_accepted:false,
  authority_extended:false,model_execution_authorized:false,
  original_job_completed_by_evaluator:false,production_changed:false,
  new_job_created:false,new_shift_started:false
@@ -126,6 +127,35 @@ function verifyPostSettlementContinuation({job,graph,continuityReturn,feedback})
  const settledAt=Date.parse(anchor.effective_time);
  return Number.isFinite(settledAt)&&settledAt<=chronology[0]&&
   chronology.every(Number.isFinite)&&chronology.every((ts,i)=>i===0||ts>chronology[i-1]);
+}
+
+// A distinct operation can advance a single original, but it is not proof
+// of two completed jobs. Require the existing independently reconciled
+// Universe settlement observations for both originals and join the second
+// to the signed, learning-caused successor's terminal outcome event.
+function verifyTwoReceiptShiftContinuation({job,graph,continuityReturn,feedback}){
+ if(!verifyPostSettlementContinuation({job,graph,continuityReturn,feedback}))return null;
+ const handoffs=continuityReturn.shared_continuity_guard.handoffs;
+ const prior=handoffs.find(h=>h.original_work_id===job.original_work_id&&h.source_ref===job.source_ref);
+ const p=prior.verified_post_settlement_continuation;
+ if(prior.independent_original_outcome_verified!==true||prior.universe_return_verified!==true)return null;
+ if(p.next_original_work_id===job.original_work_id)return null;
+ const successor=handoffs.filter(h=>h.original_work_id===p.next_original_work_id&&h.source_ref===p.next_source_ref);
+ if(successor.length!==1||successor[0].continuity_identity_verified!==true||
+  successor[0].qualifier_digest_verified!==true||
+  successor[0].independent_original_outcome_verified!==true||successor[0].universe_return_verified!==true)return null;
+ const verified=(o,work,source,event)=>o.original_work_id===work&&o.source_ref===source&&
+  o.source_kind==='CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK'&&
+  o.independent_original_settlement_verified===true&&o.original_job_completed===true&&
+  o.execution_authorized===false&&o.production_changed===false&&
+  o.settlement_outcome_event_id===event&&UUID.test(o.settlement_receipt_id||'');
+ const recovered=feedback.observations.filter(o=>verified(o,job.original_work_id,job.source_ref,p.settled_outcome_event_id));
+ const next=feedback.observations.filter(o=>verified(o,p.next_original_work_id,p.next_source_ref,p.next_outcome_event_id));
+ if(recovered.length!==1||next.length!==1||recovered[0].settlement_receipt_id!==p.settlement_receipt_id||
+  next[0].settlement_receipt_id===p.settlement_receipt_id)return null;
+ return Object.freeze({shift_id:graph.shift_id,recovered_original_work_id:job.original_work_id,
+  recovered_settlement_receipt_id:p.settlement_receipt_id,next_original_work_id:p.next_original_work_id,
+  next_settlement_receipt_id:next[0].settlement_receipt_id,learning_delta_sha256:p.learning_delta_hash});
 }
 export function evaluateRealityWholeCycleAcceptance({
  graph,ingress,continuityReturn,ownerPackets,recovery,
@@ -319,6 +349,8 @@ export function evaluateRealityWholeCycleAcceptance({
  // admitted non-PR business or engineering original from a whole-shift verdict.
  const unassessed=graph.jobs.filter(j=>j.original_work_id!==null&&!originals.includes(j)&&!connectors.includes(j)).length;
  const coverageComplete=unadmitted===0&&unassessed===0&&reports.length===graph.jobs.length;
+ const sameShiftProofs=[...originals,...connectors].map(job=>verifyTwoReceiptShiftContinuation({
+  job,graph,continuityReturn,feedback:universeFeedback})).filter(Boolean);
  return result(allAccepted&&coverageComplete?
   'FULL_CYCLE_INDEPENDENT_ACCEPTANCE_PASS':
   'FULL_CYCLE_ACCEPTANCE_OPEN_WITH_EXACT_BLOCKERS',{
@@ -329,6 +361,8 @@ export function evaluateRealityWholeCycleAcceptance({
    unadmitted_source_count:unadmitted,
    unassessed_original_count:unassessed,
    original_reports:Object.freeze(reports),
+   two_receipt_same_shift_accepted:sameShiftProofs.length>0,
+   two_receipt_same_shift_proofs:Object.freeze(sameShiftProofs),
    full_cycle_accepted:allAccepted&&coverageComplete,
    next_governed_action:reports.find(r=>!r.full_cycle_accepted)?
     reports.find(r=>!r.full_cycle_accepted).next_governed_action:

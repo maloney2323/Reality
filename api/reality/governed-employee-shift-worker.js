@@ -1258,9 +1258,12 @@ async function advanceExactIsolatedCheckpointReview({res,env,db,scope,receipt}){
   return fetch(target,{...options,headers,redirect:'error'});
  }});
  try{
-  if(!finalLoopEventTriggerEnabled(db,env)||!verifyFinalLoopGovernedWakeScope(scope,
-   await ledger('reality_read_current_shift_execution_graph_v1')))
-   return respond(409,'ISOLATED_CHECKPOINT_GRAPH_UNVERIFIED',{worker_started:false});
+  if(!finalLoopEventTriggerEnabled(db,env))
+   return respond(409,'ISOLATED_CHECKPOINT_TRIGGER_DISABLED',{worker_started:false});
+  const checkpoint=await Universe.readIsolatedSignedCheckpointScope({db,scope,receipt,env});
+  if(checkpoint?.status!=='EXACT_ISOLATED_SIGNED_CHECKPOINT_SCOPE_VERIFIED'||
+   checkpoint.shift_id!==scope.shift_id||checkpoint.execution_authorized!==false)
+   return respond(409,'ISOLATED_CHECKPOINT_SCOPE_UNVERIFIED',{worker_started:false});
   const l=await ledger('reality_claim_governed_shift_worker_run_v1',{p_claim_id:leaseId});
   if(l?.status!=='WAKE_CLAIMED'||l.claim_id!==leaseId||l.original_job_completed!==false||l.installation_authorized!==false)
    return respond(409,'ISOLATED_CHECKPOINT_WORKER_LEASE_UNVERIFIED',{worker_started:false});

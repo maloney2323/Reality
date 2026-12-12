@@ -286,22 +286,36 @@ test('only a distinct canonical successor causally bound to persisted learning c
    source_outcome_event_id:proof.settled_outcome_event_id,parent_settlement_receipt_id:proof.settlement_receipt_id},
   learning_chain_projection:{return_event_id:proof.universe_return_event_id,derived_delta_persisted:true,
    learning_delta:{learning_delta_hash:proof.learning_delta_hash,source_outcome_id:proof.settled_outcome_event_id}}};
- const check=(receipt,verifiedExperience=experience)=>assess({...args,
+ const verdict=(receipt,verifiedExperience=experience,settlement=null)=>assess({...args,
   graph:{...graph,jobs:[...graph.jobs,{original_work_id:next,source_ref:nextSource,independent_source_proof_verified:true}]},
   ownerPackets:{...packets,packets:[{...packets.packets[0],state:'APPROVED_ONCE',approved:true}]},
   universeFeedback:{status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
    continuity_root_id:root,continuity_head_sha256:digest('b'),revision:2,shared_continuity_guard_crosschecked:true,
    read_only:true,execution_authorized:false,observations:[{original_work_id:original,source_ref:src,
     source_kind:'CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
-    original_job_completed:true,independent_original_settlement_verified:true,execution_authorized:false,
-    verified_experience:verifiedExperience}]},
+    original_job_completed:true,independent_original_settlement_verified:true,execution_authorized:false,production_changed:false,
+    settlement_receipt_id:proof.settlement_receipt_id,settlement_outcome_event_id:proof.settled_outcome_event_id,
+    verified_experience:verifiedExperience},...(settlement?[settlement]:[])]},
   continuityReturn:{...checkpoint,shared_continuity_guard:{...verifiedGuard,handoffs:[
    {...handoff,original_claim_admitted:true,independent_internal_ci_verified:true,independent_original_outcome_verified:true,
     universe_return_verified:true,verified_post_settlement_continuation:receipt},
-   {...handoff,original_work_id:next,source_ref:nextSource}]}}}).original_reports[0];
+   {...handoff,original_work_id:next,source_ref:nextSource,
+    independent_original_outcome_verified:!!settlement,universe_return_verified:!!settlement}]}}});
+ const check=(...params)=>verdict(...params).original_reports[0];
  assert.equal(check(proof).full_cycle_accepted,true);
  const sameOriginal={...proof,next_original_work_id:original,next_source_ref:src};
  assert.equal(check(sameOriginal).full_cycle_accepted,true);
+ const nextSettlement={original_work_id:next,source_ref:nextSource,
+  source_kind:'CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
+  original_job_completed:true,independent_original_settlement_verified:true,execution_authorized:false,production_changed:false,
+  settlement_receipt_id:id('8'),settlement_outcome_event_id:proof.next_outcome_event_id};
+ assert.equal(verdict(proof).two_receipt_same_shift_accepted,false);
+ assert.equal(verdict(sameOriginal,experience,nextSettlement).two_receipt_same_shift_accepted,false);
+ assert.equal(verdict(proof,experience,{...nextSettlement,settlement_receipt_id:proof.settlement_receipt_id}).two_receipt_same_shift_accepted,false);
+ assert.equal(verdict(proof,experience,{...nextSettlement,settlement_outcome_event_id:id('0')}).two_receipt_same_shift_accepted,false);
+ const completed=verdict(proof,experience,nextSettlement);
+ assert.equal(completed.two_receipt_same_shift_accepted,true);
+ assert.equal(completed.two_receipt_same_shift_proofs[0].next_settlement_receipt_id,nextSettlement.settlement_receipt_id);
  for(const target of [proof,sameOriginal]){
   assert.equal(check({...target,next_operation_identity_sha256:target.settled_operation_identity_sha256}).full_cycle_accepted,false);
   assert.equal(check({...target,canonical_operation_identity_verified:false}).full_cycle_accepted,false);

@@ -1883,6 +1883,37 @@ async function runClaimedOriginalDeliveryWake({runId,leaseId,env=process.env,...
 // The digest is pinned by the trusted release configuration after independent
 // readback, never inferred from the row or accepted as a conversational input.
 export async function readIsolatedHistoricalCheckpoint({db,session,decision,env=process.env,fetchImpl=fetch}={}){
+ if(session?.config?.url!==db?.url)return null;
+ return readIsolatedCheckpointEvidence({db,ownerId:session?.user_id,decision,env,fetchImpl});
+}
+
+// Read the bound history again before consuming an independently read exact
+// isolated approval. This proves scope; it never reconstructs a live warrant
+// or reports a runnable shift graph for the archived record.
+export async function readIsolatedSignedCheckpointScope({db,scope,receipt,env=process.env,fetchImpl=fetch}={}){
+ const approved=receipt?.runtime_scope;
+ if(scope?.kind!=='DIAGNOSTIC'||receipt?.status!=='EXACT_PREVIEW_RELEASE_OWNER_APPROVED'||
+  receipt.authority_origin!=='EXACT_ISOLATED_OWNER_CHAT_APPROVAL'||
+  receipt.target_environment!=='ISOLATED_PREVIEW'||receipt.production_change_permitted!==false||
+  approved?.authority_lane!=='ISOLATED_HISTORICAL_CHECKPOINT'||
+  approved.execution_wake_claimed!==false||approved.replay_authorized!==false||
+  approved.installation_authorized!==false||approved.production_changed!==false||
+  !['owner_id','shift_id','release_sha','plan_fingerprint','event_id','nonce'].every(k=>approved[k]===scope[k])||
+  approved.archived_evidence_event_id!==env.REALITY_ISOLATED_HISTORY_UNIVERSE_EVENT_ID||
+  approved.runtime_database_project_ref!==db?.project)return null;
+ const h=await readIsolatedCheckpointEvidence({db,ownerId:scope.owner_id,
+  decision:{shift_id:scope.shift_id,incident_id:env.REALITY_ISOLATED_HISTORY_LOCAL_INCIDENT_ID},env,fetchImpl});
+ const p=h?.past;
+ if(!p||h.execution_authorized!==false||
+  !['original_work_id','source_ref','continuity_head_sha256','continuity_revision',
+    'investigation_receipt_sha256','verified_export_sha256'].every(k=>p[k]===approved[k]))return null;
+ return freeze({status:'EXACT_ISOLATED_SIGNED_CHECKPOINT_SCOPE_VERIFIED',shift_id:scope.shift_id,
+  original_work_id:p.original_work_id,archived_evidence_event_id:approved.archived_evidence_event_id,
+  read_only:true,execution_authorized:false,replay_authorized:false,installation_authorized:false,
+  production_changed:false});
+}
+
+async function readIsolatedCheckpointEvidence({db,ownerId,decision,env,fetchImpl}){
  const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
  const sha=/^[a-f0-9]{40}$/;
  const hash=/^sha256:[a-f0-9]{64}$/;
@@ -1898,11 +1929,11 @@ export async function readIsolatedHistoricalCheckpoint({db,session,decision,env=
   env.REALITY_ISOLATED_HISTORY_READ_ENABLED!=='true'||
   !/^[a-z]{20}$/.test(project||'')||!/^[a-z]{20}$/.test(origin||'')||
   project===origin||db?.strictSecrets!==true||db.project!==project||db.url!==url||
-  !key||db.secretKey!==key||session?.config?.url!==url||
+  !key||db.secretKey!==key||
   [env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF,env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF,
    env.REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF,env.REALITY_RELIABILITY_BENCHMARK_PROJECT_REF]
     .some(ref=>ref!==project)||
-  !uuid.test(session?.user_id||'')||session.user_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||
+  !uuid.test(ownerId||'')||ownerId!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||
   !uuid.test(decision?.shift_id||'')||decision.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
   !uuid.test(decision.incident_id||'')||decision.incident_id!==env.REALITY_ISOLATED_HISTORY_LOCAL_INCIDENT_ID||
   !uuid.test(event||'')||!hash.test(expected||''))return null;
@@ -1918,7 +1949,7 @@ export async function readIsolatedHistoricalCheckpoint({db,session,decision,env=
   const row=await storage.readExactEvidenceEvent(event);
   const encoded=row?.payload?.original_verified_export;
   if(row?.provenance?.source_project_ref!==origin||
-   row?.payload?.isolated_owner_id!==session.user_id||
+   row?.payload?.isolated_owner_id!==ownerId||
    row?.payload?.isolated_shift_id!==decision.shift_id||
    row?.payload?.isolated_incident_id!==decision.incident_id||
    typeof encoded!=='string'||Buffer.byteLength(encoded)>16384||
@@ -1958,6 +1989,7 @@ export async function readIsolatedHistoricalCheckpoint({db,session,decision,env=
 
 export const Universe=freeze({
  readIsolatedHistoricalCheckpoint,
+ readIsolatedSignedCheckpointScope,
  readOwnerCustomerMission,projectScopedOwnerMission,stageClaimedChildSourcePlan,
  // The gateway receives Reality's foundation-owned capability description;
  // this does not prove runtime readiness or grant operational authority.

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {readIsolatedCheckpointRuntimeContract} from '../src/reality-governed-release-independent-qualification-v1.js';
+import {readIsolatedSignedCheckpointScope} from '../src/reality-universe-interface-v1.js';
 import {inspectMaintenanceFollowUpInController,ownerReleaseScopeMatches} from '../api/reality/governed-worker-release-control-plane.js';
 const id=(c)=>c.repeat(8)+'-'+c.repeat(4)+'-4'+c.repeat(3)+'-8'+c.repeat(3)+'-'+c.repeat(12);
 const hash=(c)=>'sha256:'+c.repeat(64);
@@ -198,6 +199,38 @@ test('historical migration repair requires a fresh exact isolated contract read'
  assert.equal(await call([exact,exact]),null);
  assert.equal(await call([exact],{repair:null}),null);
  assert.equal(await call([exact],{env:{...env,VERCEL_GIT_COMMIT_SHA:'8'.repeat(40)}}),null);
+});
+
+test('signed isolated continuation re-reads the original checkpoint before any lease or claim',async()=>{
+ const {options,call}=args();
+ const scope={kind:'DIAGNOSTIC',owner_id:owner,shift_id:shift,release_sha:'7'.repeat(40),
+  plan_fingerprint:hash('9'),event_id:id('e'),nonce:id('f')};
+ const approved={...scope,authority_lane:'ISOLATED_HISTORICAL_CHECKPOINT',
+  archived_evidence_event_id:event,runtime_database_project_ref:project,
+  execution_wake_claimed:false,replay_authorized:false,installation_authorized:false,production_changed:false,
+  verified_export_sha256:options.env.REALITY_ISOLATED_HISTORY_EXPORT_SHA256,
+  original_work_id:baseline.original_work_id,source_ref:baseline.source_ref,
+  continuity_head_sha256:baseline.continuity_head_sha256,continuity_revision:baseline.continuity_revision,
+  investigation_receipt_sha256:baseline.investigation_receipt_sha256};
+ const receipt={status:'EXACT_PREVIEW_RELEASE_OWNER_APPROVED',authority_origin:'EXACT_ISOLATED_OWNER_CHAT_APPROVAL',
+  target_environment:'ISOLATED_PREVIEW',production_change_permitted:false,runtime_scope:approved};
+ for(const x of [{owner_id:id('1')},{shift_id:id('2')},{nonce:id('3')}])
+  assert.equal(await readIsolatedSignedCheckpointScope({...options,scope:{...scope,...x},receipt}),null);
+ assert.equal(await readIsolatedSignedCheckpointScope({...options,scope,
+  receipt:{...receipt,authority_origin:'LEGACY_BENCHMARK_APPROVAL'}}),null);
+ assert.equal(call.length,0);
+ const exact=await readIsolatedSignedCheckpointScope({...options,scope,receipt});
+ assert.equal(exact?.status,'EXACT_ISOLATED_SIGNED_CHECKPOINT_SCOPE_VERIFIED');
+ assert.equal(exact.shift_id,shift);
+ assert.equal(exact.original_work_id,baseline.original_work_id);
+ for(const flag of ['execution_authorized','installation_authorized','replay_authorized','production_changed'])
+  assert.equal(exact[flag],false);
+ assert.equal(call.length,1);
+ assert.equal(call[0].opts.method,'GET');
+ const {options:tampered}=args({exports:{...baseline,continuity_revision:4},expectedExport:baseline});
+ assert.equal(await readIsolatedSignedCheckpointScope({...tampered,scope,receipt}),null);
+ assert.equal(await readIsolatedSignedCheckpointScope({...options,scope,receipt:{...receipt,
+  runtime_scope:{...approved,investigation_receipt_sha256:hash('0')}}}),null);
 });
 
 test('isolated worker independently reads owner approval and still has no effect before one-use claim',async(t)=>{
