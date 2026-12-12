@@ -539,11 +539,60 @@ GRANT EXECUTE ON FUNCTION public.reality_record_isolated_checkpoint_review_v1(uu
 -- The existing completion boundary records the next obligation only after
 -- canonical review closeout. A historical worker pin is not a qualified PR
 -- head; keep the original open until a fresh independent qualifier proves it.
+ALTER TABLE reality_internal.final_loop_resume_events_v1
+ ADD COLUMN IF NOT EXISTS current_source_verification_receipt jsonb;
+
 CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_isolated_review_completion_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
 DECLARE a record; v jsonb; digest text; qualifier text;
 BEGIN
  IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true THEN RETURN NEW;END IF;
+ -- A verified current-source result is an input to qualification only.
+ -- Keep the original review and source evidence immutable and require the
+ -- signed verifier's actual completion before exposing the next obligation.
+ IF NEW.worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION' THEN
+  SELECT e.*,x.runtime_scope->'source_check_scope' AS bound_scope INTO STRICT a
+  FROM reality_internal.final_loop_resume_events_v1 e
+  JOIN reality_internal.governed_worker_release_approvals_v1 x
+   ON x.claim_id=e.release_continuation_claim_id AND x.owner_id=e.owner_id AND x.shift_id=e.shift_id
+   AND x.state='CLAIMED_ONCE' AND x.expires_at>NEW.finished_at
+   AND x.runtime_scope->>'authority_lane'='ISOLATED_HISTORICAL_CHECKPOINT'
+   AND x.runtime_scope->'source_check_scope'->>'worker_run_id'=NEW.run_id::text
+   AND x.runtime_scope->'source_check_scope'->>'event_id'=e.event_id::text
+   AND x.runtime_scope->'independent_review_receipt'->>'independent_review_receipt_sha256'=e.previous_receipt_sha256
+   AND x.release_sha=e.current_source_verification_receipt->>'release_sha'
+  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l
+   ON l.claim_id::text=x.runtime_scope->'source_check_scope'->>'worker_lease_id'
+   AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+   AND NEW.started_at>=l.claimed_at AND NEW.finished_at<=l.lease_expires_at
+  WHERE e.governed_wake_worker_run_id=NEW.run_id AND e.state='SHADOW_OBSERVED'
+   AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+   AND e.signal_next_action='VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'
+   AND e.observed_at BETWEEN NEW.started_at AND NEW.finished_at
+  FOR UPDATE OF e,x;
+  v:=a.current_source_verification_receipt;
+  digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((v-'receipt_sha256')::text,'UTF8')),'hex');
+  IF NOT coalesce(v @> ((a.bound_scope-ARRAY['lease_expires_at','worker_started_at'])||
+    pg_catalog.jsonb_build_object('receipt_sha256',digest,'owner_id',a.owner_id,'shift_id',a.shift_id,
+     'status','EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN','original_work_id',a.original_work_id,
+     'source_ref',a.source_ref,'historical_review_receipt_sha256',a.previous_receipt_sha256,
+     'qualifier_receipt_sha256',a.source_receipt_sha256,'continuity_head_sha256',a.continuity_head_sha256,
+     'continuity_revision',a.continuity_revision,'worker_run_id',NEW.run_id,'current_execution_target_qualified',false,
+     'execution_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false)),false)
+   OR v->>'next_qualified_action' IS DISTINCT FROM (CASE WHEN v->>'observed_source_head_sha'=v->>'target_current_source_head_sha'
+    THEN 'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'
+    ELSE 'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY' END)
+  THEN RETURN NEW;END IF;
+  INSERT INTO reality_internal.final_loop_resume_conditions_v1(
+   shift_id,owner_id,original_work_id,source_ref,condition_kind,subscribed_receipt_sha256,
+   continuity_head_sha256,continuity_revision,next_qualified_action,unresolved_proof_gates,proposed_transition)
+  VALUES(a.shift_id,a.owner_id,a.original_work_id,a.source_ref,'QUALIFIER_PROOF_CHANGED',digest,
+   a.continuity_head_sha256,a.continuity_revision,v->>'next_qualified_action',
+   CASE WHEN v->'source_head_matches_qualified_target'='true'::jsonb THEN '["DISTINCT_FROZEN_TEST_QUALIFICATION_REQUIRED"]'::jsonb
+    ELSE '["CURRENT_SOURCE_REQUALIFICATION_REQUIRED"]'::jsonb END,'RECOVER')
+  ON CONFLICT DO NOTHING;
+  RETURN NEW;
+ END IF;
  SELECT x.* INTO STRICT a FROM reality_internal.governed_worker_release_approvals_v1 x
  JOIN reality_internal.final_loop_resume_events_v1 e ON e.release_continuation_claim_id=x.claim_id
   AND e.event_id::text=x.runtime_scope->>'event_id' AND e.governed_wake_worker_run_id=NEW.run_id
@@ -596,7 +645,9 @@ END $fn$;
 REVOKE ALL ON FUNCTION reality_internal.on_final_loop_isolated_review_completion_v1() FROM PUBLIC,anon,authenticated,service_role;
 DROP TRIGGER IF EXISTS final_loop_completed_investigation_wake_v1 ON reality_internal.signed_worker_actual_runs_v1;
 CREATE TRIGGER final_loop_completed_investigation_wake_v1 AFTER UPDATE OF status ON reality_internal.signed_worker_actual_runs_v1
- FOR EACH ROW WHEN (OLD.status='STARTED' AND NEW.status='COMPLETED' AND NEW.worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION')
+ FOR EACH ROW WHEN (OLD.status='STARTED' AND NEW.status='COMPLETED' AND
+  (NEW.worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION' OR
+   (OLD.worker_stage='EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION' AND NEW.worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION')))
  EXECUTE FUNCTION reality_internal.on_final_loop_isolated_review_completion_v1();
 
 -- Do not accept a successful worker reply in lieu of the completion trigger's
@@ -846,9 +897,6 @@ GRANT EXECUTE ON FUNCTION public.reality_read_signed_infrastructure_blocker_v1(u
 -- Only a completed review may open a read-only check of the approved
 -- baseline. Lock the event, release and lease on claim and on receipt write.
 -- There is no second use of the review approval and no live shift row.
-ALTER TABLE reality_internal.final_loop_resume_events_v1
- ADD COLUMN IF NOT EXISTS current_source_verification_receipt jsonb;
-
 CREATE OR REPLACE FUNCTION public.reality_claim_isolated_current_source_v1(
  p_owner_id uuid,p_shift_id uuid,p_event_id uuid,p_nonce uuid,p_plan_fingerprint text,
  p_release_sha text,p_deployment_id text,p_worker_run_id uuid,p_lease_id uuid,p_baseline_sha256 text)
@@ -882,6 +930,7 @@ BEGIN
  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease_id AND l.released_at IS NULL
   AND l.worker_key='preview-governed-employee-shift-worker' AND l.lease_expires_at>at_time AND l.claimed_at>=prior.released_at
  JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=p_worker_run_id AND r.status='STARTED'
+  AND r.worker_stage='EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION'
   AND r.finished_at IS NULL AND r.started_at>=l.claimed_at AND r.started_at<=at_time AND r.run_id<>review.run_id
   AND r.run_id::text<>x.runtime_scope->'reviewer_assignment'->>'triage_worker_run_id'
  JOIN reality_internal.final_loop_resume_conditions_v1 c ON c.owner_id=e.owner_id AND c.shift_id=e.shift_id

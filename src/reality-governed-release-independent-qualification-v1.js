@@ -106,8 +106,8 @@ async function readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,b
 const checkpointClusterSha='fa3e88b6e23b69a111adcc3229278e1533accae0021123a3c5453126ddf1c6db';
 const checkpointContractBodies=Object.freeze({
  reality_settle_isolated_current_source_verification_v1:'80f79634aa5aca819c83c32c6c21048173afa6657db03b52b6e3f35b934fa7b1',
- reality_claim_isolated_current_source_v1:'24ab68df893477c0c7a47be6241a5997d160db15fc056970da66ba6037ed659b',
- on_final_loop_isolated_review_completion_v1:'683d30a463d1705df0ec50d99bc449bb92991ca708997325bf35e92e3dccc8af',
+ reality_claim_isolated_current_source_v1:'31e6ed7df7df443010f944dc94bde4bfb55d93a5c2a887a833774e378e98e81c',
+ on_final_loop_isolated_review_completion_v1:'e0e477958c8111e08faf73aea61e4bea1fb2d334e0007bc8075248a4e0a6439e',
  reality_read_isolated_checkpoint_review_continuation_v1:'d206ee715306339102b919b7b317bd1fc5b6de6b313e2ca4757bac5107ae48f4',
  reality_record_isolated_checkpoint_review_v1:'e2bd820d6ea8f919fa89599c2344db8cf4676cd69238baeba814f44cfd9a6c48',
  read_isolated_checkpoint_reviewer_assignment_v1:'5b921489709a45fe3df886978c06715a348ece77aeec69e79fbf036dc7170eeb',
@@ -139,7 +139,13 @@ const checkpointContractQuery=`select current_user::text as observed_role,
   where t.tgrelid=to_regclass('reality_internal.signed_worker_actual_runs_v1') and not t.tgisinternal
    and t.tgname='final_loop_completed_investigation_wake_v1' and t.tgenabled in ('O','A')
    and fn.proname='on_final_loop_isolated_review_completion_v1'
-   and strpos(pg_get_triggerdef(t.oid),'INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION')>0) as existing_trigger,
+   and strpos(pg_get_triggerdef(t.oid),'INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION')>0
+   and strpos(pg_get_triggerdef(t.oid),'CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION')>0)
+ and exists(select 1 from pg_trigger t join pg_proc fn on fn.oid=t.tgfoid
+  where t.tgrelid=to_regclass('reality_internal.governed_preview_shift_worker_leases_v1') and not t.tgisinternal
+   and t.tgname='final_loop_governed_release_v1' and t.tgenabled in ('O','A')
+   and fn.proname='on_final_loop_governed_wake_v1' and strpos(fn.prosrc,'notify_final_loop_governed_trigger_v1')>0
+   and strpos(pg_get_triggerdef(t.oid),'released_at')>0) as existing_trigger,
  jsonb_object_agg(p.proname,encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')) as hashes
  from pg_proc p join pg_namespace n on n.oid=p.pronamespace
  where (n.nspname,p.proname,p.pronargs) in

@@ -345,6 +345,27 @@ BEGIN
  IF public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,
   observed||jsonb_build_object('status','SIGNED_CURRENT_SOURCE_MATCHED_RECEIPT_REQUIRED')) IS NOT NULL
  THEN RAISE EXCEPTION 'source drift presented as match';END IF;
+ -- Exercise the matched branch in a subtransaction, then roll back only
+ -- this fixture branch to test drift from the identical saved checkpoint.
+ BEGIN
+  PERFORM public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,
+   observed||jsonb_build_object('status','SIGNED_CURRENT_SOURCE_MATCHED_RECEIPT_REQUIRED','observed_source_head_sha',repeat('a',40)));
+  source_return:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release);
+  IF source_return->>'source_head_matches_qualified_target' IS DISTINCT FROM 'true'
+   OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 WHERE condition_kind='QUALIFIER_PROOF_CHANGED')
+  THEN RAISE EXCEPTION 'premature source qualification';END IF;
+  UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
+   worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=source_run;
+  IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1
+   WHERE shift_id=sh AND original_work_id=original AND condition_kind='QUALIFIER_PROOF_CHANGED'
+    AND subscribed_receipt_sha256=source_return->>'receipt_sha256'
+    AND next_qualified_action='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC')
+   OR source_return->>'execution_authorized' IS DISTINCT FROM 'false'
+   OR source_return->>'original_job_completed' IS DISTINCT FROM 'false'
+  THEN RAISE EXCEPTION 'matched receipt did not reach the distinct test qualifier';END IF;
+  RAISE EXCEPTION USING ERRCODE='Z0011',MESSAGE='rollback matched fixture branch';
+ EXCEPTION WHEN SQLSTATE 'Z0011' THEN NULL;
+ END;
  PERFORM public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,observed);
  source_return:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release);
  IF source_return->>'receipt_independently_reread' IS DISTINCT FROM 'true'
@@ -353,7 +374,18 @@ BEGIN
  OR source_return->>'original_job_completed' IS DISTINCT FROM 'false'
  OR public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,observed) IS NOT NULL
  THEN RAISE EXCEPTION 'source drift receipt not preserved: %',source_return;END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
+  worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=source_run;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1
+   WHERE shift_id=sh AND owner_id=own AND original_work_id=original AND condition_kind='QUALIFIER_PROOF_CHANGED'
+    AND subscribed_receipt_sha256=source_return->>'receipt_sha256'
+    AND next_qualified_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY')
+ THEN RAISE EXCEPTION 'drift did not return to the same original';END IF;
  PERFORM set_config('role','none',true);
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=source_lease;
+ IF (SELECT count(*) FROM net.fixture_requests)<>2 OR
+  (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1)<>2
+ THEN RAISE EXCEPTION 'source closeout replayed a consumed wake or dispatched without authority';END IF;
 END $test$;
 ROLLBACK;
 

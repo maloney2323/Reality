@@ -441,3 +441,73 @@ test('unavailable source produces no verdict and another same-shift source can s
  assert.equal(second.original_work_id,other.input.claim.source_check_scope.original_work_id);
  assert.equal(second.receipt_independently_reread,true);
 });
+
+test('signed preview worker closes a matched verification and releases its lease on a provider outage',async t=>{
+ const {default:worker}=await import('../api/reality/governed-employee-shift-worker.js');
+ const {input}=currentSourceCase();
+ const plan=hash('9'),alias='isolated-test-only.vercel.app';
+ const env={...input.env,REALITY_ISOLATED_HISTORY_APPROVAL_PREFLIGHT_ENABLED:'true',
+  REALITY_ISOLATED_CHECKPOINT_SIGNED_WORKER_ENABLED:'true',REALITY_ISOLATED_CHECKPOINT_PLAN_FINGERPRINT:plan,
+  REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN:'b'.repeat(64),REALITY_CONTINUOUS_RELIABILITY_ENABLED:'true',
+  REALITY_RELIABILITY_BENCHMARK_SUPABASE_URL:url,REALITY_SIGNED_WORKER_STABLE_ALIAS:alias,
+  REALITY_ISOLATED_CHECKPOINT_WORKER_ALIAS:alias,REALITY_FINAL_LOOP_PR_SOURCE_PLANS_DB_ISOLATED:'true',
+  REALITY_FINAL_LOOP_EVENT_TRIGGER_ENABLED:'true',REALITY_FINAL_LOOP_ENGINE_SHADOW_ENABLED:'true',
+  REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED:'true',REALITY_FINAL_LOOP_EVENT_RESUME_SHADOW_ENABLED:'true',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+  VERCEL_DEPLOYMENT_ID:'dpl_isolatedReviewFixture'};
+ const prev=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]])),prevFetch=globalThis.fetch;
+ t.after(()=>{globalThis.fetch=prevFetch;for(const [k,v] of Object.entries(prev)){
+  if(v===undefined)delete process.env[k];else process.env[k]=v;
+ }});
+ Object.assign(process.env,env);
+ const headers={authorization:'Bearer '+env.REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN,
+  'x-reality-governed-owner-id':owner,'x-reality-governed-shift-id':shift,'x-reality-governed-plan-fingerprint':plan,
+  'x-reality-governed-event-id':event,'x-reality-governed-wake-nonce':id('e'),'x-reality-governed-source-check':'1',
+  'x-reality-governed-wake-kind':'DIAGNOSTIC','x-reality-governed-release-sha':env.VERCEL_GIT_COMMIT_SHA};
+ for(const offline of [false,true]){
+  let body,lease,scope,receipt;
+  const actions=[];
+  const reply=data=>Response.json(data);
+  const flags={original_job_completed:false,installation_authorized:false,production_changed:false};
+  globalThis.fetch=async(target,opts)=>{
+   if(target==='https://api.github.com/repos/example/repo/pulls/1'){
+    actions.push('github');
+    if(offline)return new Response('',{status:503});
+    return reply({number:1,html_url:baseline.source_ref,base:{repo:{full_name:'example/repo'}},
+     head:{sha:'a'.repeat(40)},updated_at:'2026-01-01T00:00:00Z',title:'fixture',body:null,state:'open'});
+   }
+   const params=JSON.parse(opts.body);
+   const rpc=target.slice((url+'/rest/v1/rpc/reality_').length);
+   if(rpc==='claim_governed_shift_worker_run_v1'){
+    actions.push('lease');lease=params.p_claim_id;
+    return reply({...flags,status:'WAKE_CLAIMED',claim_id:lease});
+   }
+   if(rpc==='record_signed_worker_actual_run_v1'){
+    actions.push(params.p_status);
+    return reply({...flags,status:'SIGNED_WORKER_RUN_'+params.p_status,run_id:params.p_run_id});
+   }
+   if(rpc==='claim_isolated_current_source_v1'){
+    actions.push('claim');
+    const worker_run_id=params.p_worker_run_id;
+    scope={...input.claim.source_check_scope,worker_run_id,worker_lease_id:lease};
+    return reply({...input.claim,worker_run_id,source_check_scope:scope,
+     release_witness:{...input.release,worker_run_id,lease_id:lease}});
+   }
+   if(rpc==='settle_isolated_current_source_verification_v1'){
+    actions.push(params.p_observation?'record':'reread');
+    if(params.p_observation)receipt={...scope,...params.p_observation,receipt_sha256:hash('1'),
+     status:'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',canonical_source_receipt_recorded:true,
+     source_head_matches_qualified_target:true};
+    return reply({...receipt,receipt_independently_reread:!params.p_observation});
+   }
+   if(rpc==='release_governed_shift_worker_run_v1'&&params.p_claim_id===lease){
+    actions.push('release');return reply({...flags,status:'WAKE_RELEASED'});
+   }
+   actions.push('unexpected '+rpc);throw Error('unregistered RPC');
+  };
+  await worker({method:'POST',headers,query:{},body:{}},{setHeader(){},status(){return this;},json(v){body=v;}});
+  assert.deepEqual(actions,['lease','STARTED','claim','github',...(offline?['FAILED']:['github','record','reread','COMPLETED']),'release'],body.status);
+  assert.equal(body.status,offline?'SIGNED_CURRENT_SOURCE_PROVIDER_UNAVAILABLE':'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN');
+  assert.equal(body.original_job_completed,false);
+ }
+});
