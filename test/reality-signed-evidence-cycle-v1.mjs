@@ -17,12 +17,13 @@ function section(sql,from,to){
  assert.ok(i>=0&&j>i,from);
  return sql.slice(i,j);
 }
-function fn(name,file=source){
- return section(file,'CREATE OR REPLACE FUNCTION reality_internal.'+name+'(','END $function$;')+'END $function$;\n';
+function fn(name,file=source,end='END $function$;'){
+ return section(file,'CREATE OR REPLACE FUNCTION reality_internal.'+name+'(',end)+end+'\n';
 }
 function query(input){
  const r=spawnSync('psql',['-X','-qAt','-v','ON_ERROR_STOP=1'],{encoding:'utf8',input});
  if(r.stderr)console.error(r.stderr.slice(0,1900));
+ assert.doesNotMatch(r.stderr,/WARNING:/,'PostgreSQL reported an incomplete handoff');
  assert.equal(r.status,0,'PostgreSQL rejected the isolated proof');
  return r.stdout.trim();
 }
@@ -39,7 +40,6 @@ ALTER TABLE reality_internal.final_loop_child_review_work_v1 ADD COLUMN independ
 ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1 ADD COLUMN next_investigation_at timestamptz,ADD COLUMN investigation_failure_history jsonb DEFAULT '[]';
 ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN prepared_at timestamptz, ADD COLUMN independent_ci_run_id bigint,
  ADD COLUMN previous_release_sha text, ADD COLUMN previous_release_ref text, ADD COLUMN proposal_fingerprint text,ADD COLUMN expires_at timestamptz;
-ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1 ALTER COLUMN qualified_job_id DROP NOT NULL,ALTER COLUMN previously_reviewed_sha256 DROP NOT NULL;
 ALTER TABLE net._http_response ADD COLUMN error_msg text;
 CREATE TABLE reality_internal.owner_internal_maintenance_jobs_v1(
  incident_id uuid,owner_id uuid,claimed_shift_id uuid,origin_shift_id uuid,source_ref text,original_customer_work_id text,
@@ -57,17 +57,32 @@ CREATE FUNCTION reality_internal.reconcile_terminal_provider_reservation_v1(uuid
 `+fn('notify_final_loop_governed_trigger_v1')+fn('on_final_loop_governed_wake_v1')+
  read('./fixtures/reality-signed-shift-pulses-v1.sql')+
  section(read('../supabase/migrations/20261117_signed_worker_actual_run_receipts_v1.sql'),'create or replace function public.reality_record_signed_worker_actual_run_v1','create or replace function public.reality_read_owner_signed_worker_actual_runs_v1')+
- acceptanceDependencies()+`
+ acceptanceDependencies()+
+ read('./fixtures/reality-signed-review-qualification-v1.sql')+
+ fn('reconcile_expired_provider_worker_v1',read('../sql/reality-final-loop-provider-reservation-incident-v1.sql'),'END $$;')+
+ fn('stage_final_loop_terminal_technical_evidence_v1',read('../sql/reality-final-loop-verified-successor-authority-v1.sql'))+
+ fn('read_signed_diagnostic_spine_binding_v1',source,'END $diagnostic_spine_binding$;')+
+ fn('observe_verified_internal_maintenance_work_v1',source,'end $function$;')+
+ fn('reconcile_current_qualification_proofs_v1',source,'end;\n$function$;')+`
 GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 GRANT SELECT ON public.universe_events TO service_role;
-CREATE TRIGGER fixture_lease_release AFTER UPDATE OF released_at ON reality_internal.governed_preview_shift_worker_leases_v1
+CREATE TRIGGER final_loop_governed_resume_v1 AFTER INSERT ON reality_internal.final_loop_resume_events_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+CREATE TRIGGER final_loop_completed_investigation_wake_v1 AFTER UPDATE OF status ON reality_internal.signed_worker_actual_runs_v1
+ FOR EACH ROW WHEN (OLD.status='STARTED' AND NEW.status IN ('COMPLETED','FAILED'))
+ EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+CREATE TRIGGER final_loop_governed_release_v1 AFTER UPDATE OF released_at,claim_id ON reality_internal.governed_preview_shift_worker_leases_v1
  FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
 `+demand.slice(demand.indexOf('INSERT INTO reality_internal.final_loop_pr_source_plans_v1'))+`
 UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at='infinity';
 INSERT INTO vault.decrypted_secrets VALUES ('reality_riley_preview_worker_token_20261107',repeat('a',64)),('reality_riley_preview_vercel_bypass_20261107','fixture-only');
 -- Qualifier's existing incident and independent diagnostic release are
 -- prerequisites. There is no event, wake, claimed worker or investigation.
-`+section(source,'  INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(','  -- Independently reviewed obligations').replace('p_shift_id','public.fid(2)')+`
+SELECT reality_internal.reconcile_current_qualification_proofs_v1(public.fid(2));
+DO $$ BEGIN
+ IF (SELECT count(*) FROM reality_internal.owner_shift_continuity_incidents_v1)<>1
+ THEN RAISE EXCEPTION 'QUALIFIER_MUST_DISCOVER_EXACTLY_ONE_INCIDENT'; END IF;
+END $$;
 INSERT INTO reality_internal.governed_worker_release_approvals_v1(
  request_id,owner_id,shift_id,claim_id,capability_key,state,approval_receipt_sha256,provider_alias_observed_at,claimed_at,
  provider_alias_observed_deployment_id,runtime_scope,release_sha,release_ref,scheduled_alias,independent_isolation_proof_sha256)
@@ -154,7 +169,7 @@ async function deliver(id,expected){
  const headers=JSON.parse(query('SELECT headers FROM net.fake_requests WHERE id='+id));
  const res={setHeader(){return this},status(n){this.code=n;return this},json(value){this.value=value;return this}};
  await worker({method:'POST',body:{},headers:{...headers,authorization:headers.Authorization}},res);
- console.log('Signed worker',id,res.code,res.value.status,res.value.error);
+ console.log('Signed worker',id,res.code,res.value.status);
  assert.equal(res.code,200);assert.equal(res.value.status,expected);
  for(const key of ['original_job_completed','production_changed','installation_authorized','execution_authorized','replay_authorized','new_shift_started'])
   assert.equal(res.value[key],false,key);
@@ -172,4 +187,15 @@ assert.equal(query(`SELECT count(*) FROM reality_internal.shift_continuity_indep
  AND prev.governed_wake_worker_run_id<>r.worker_run_id AND r.worker_run_id=ev.governed_wake_worker_run_id`),'1');
 assert.equal(query("SELECT count(*) FROM reality_internal.signed_worker_actual_runs_v1 WHERE status='COMPLETED'"),'2');
 assert.equal(query('SELECT count(*) FROM reality_internal.governed_original_independent_final_receipts_v1'),'0');
-console.log('One confirmed read outage, one investigation, one distinct independent source review. Original remains open.');
+assert.equal(query(`SELECT count(*) FROM reality_internal.owner_internal_maintenance_jobs_v1 m
+ JOIN reality_internal.shift_continuity_independent_reviews_v1 r ON r.incident_id=m.incident_id
+ JOIN reality_internal.owner_continuity_qualification_routes_v1 q ON q.owner_id=m.owner_id AND q.source_ref=m.source_ref
+ WHERE m.origin_shift_id=r.shift_id AND m.original_customer_work_id=r.original_work_id
+ AND m.independent_review_receipt_sha256=r.receipt_sha256 AND m.investigation_receipt_sha256=r.investigation_receipt_sha256
+ AND q.reconciliation_snapshot#>>'{independently_reviewed_diagnostic_input,review_receipt_sha256}'=r.receipt_sha256
+ AND m.phase='BLOCKED_NEEDS_OWNER_AUTHORITY' AND NOT m.production_changed AND NOT m.original_job_completed
+ AND NOT m.external_action_authorized_by_discovery AND NOT m.installation_authorized_by_discovery
+ AND reality_internal.read_qualified_diagnostic_test_scope_v1(m.origin_shift_id,m.original_customer_work_id,NULL) IS NULL`),'1');
+assert.equal((await returnConfirmedEvidenceRead(observed)).wake_queued,false);
+assert.equal(count(),2);
+console.log('One confirmed outage, one investigation, one independent source review, one maintenance obligation. No test delegation. Original remains open.');

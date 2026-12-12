@@ -66,6 +66,17 @@ export function diagnosticRoutines(){
   routine(reserved,'public.reality_observe_final_loop_suspension_investigation_v1(uuid,uuid,uuid,uuid,text)')
  ].join('\n');
 }
+export function reviewBinding(){
+ const scope=sql('provider-review-evidence').match(/ADD CONSTRAINT shift_continuity_direct_original_review_scope_v1 CHECK [^;]+;/)?.[0];
+ if(!scope)throw Error('Missing original review binding');
+ return `ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1
+  ALTER COLUMN qualified_job_id DROP NOT NULL,
+  ALTER COLUMN previously_reviewed_sha256 DROP NOT NULL,
+  DROP CONSTRAINT IF EXISTS shift_continuity_direct_original_review_scope_v1,
+  ${scope}
+ CREATE UNIQUE INDEX IF NOT EXISTS shift_continuity_direct_original_review_event_once_v1
+  ON reality_internal.shift_continuity_independent_reviews_v1(review_event_id) WHERE review_event_id IS NOT NULL;`;
+}
 export function acceptanceDependencies(){
  const kinds=candidate.match(/ALTER TABLE reality_internal\.final_loop_resume_conditions_v1 DROP CONSTRAINT[^]*?CHECK\(signal_kind IN \([^;]+;/)?.[0];
  const blockers=sql('blocker-incident-handoff').match(/ALTER TABLE reality_internal\.owner_shift_continuity_incidents_v1 DROP CONSTRAINT[^]*?kind_check CHECK [^;]+;/)?.[0];
@@ -89,7 +100,7 @@ export function acceptanceDependencies(){
   ADD COLUMN IF NOT EXISTS governed_start_nonce uuid, ADD COLUMN IF NOT EXISTS governed_start_worker_run_id uuid;
  CREATE UNIQUE INDEX IF NOT EXISTS signed_worker_release_exact_lease_v1
   ON reality_internal.governed_signed_worker_release_wakes_v1(worker_lease_id) WHERE worker_lease_id IS NOT NULL;`,
- blockers,kinds,
+ blockers,kinds,reviewBinding(),
  candidate.match(/ALTER TABLE reality_internal\.shift_continuity_independent_reviews_v1\s+DROP CONSTRAINT IF EXISTS shift_continuity_independent_reviews_v1_status_check,[^;]+;/)[0],
  readOnlyTable('20261122002000_one_use_business_effect_approval_reservation_v1','owner_business_original_effect_approvals_v1'),
  readOnlyTable('20261121230000_business_original_source_executor_contract_v1','business_original_executor_contracts_v1'),
