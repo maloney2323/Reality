@@ -464,18 +464,24 @@ test('signed preview worker fences source epoch drift and closes verified eviden
   'x-reality-governed-owner-id':owner,'x-reality-governed-shift-id':shift,'x-reality-governed-plan-fingerprint':plan,
   'x-reality-governed-event-id':event,'x-reality-governed-wake-nonce':id('e'),'x-reality-governed-source-check':'1',
   'x-reality-governed-wake-kind':'DIAGNOSTIC','x-reality-governed-release-sha':env.VERCEL_GIT_COMMIT_SHA};
- for(const mode of ['matched','offline','missing_handoff','wrong_receipt','head_drift','title_drift','time_drift','stable_change']){
+ let heldLease=null,failedSourceVerified=false;
+ for(const mode of ['matched','offline','sibling_after_outage','missing_handoff','wrong_receipt','head_drift','title_drift','time_drift','stable_change']){
   const offline=mode==='offline',drift=mode.endsWith('_drift'),changed=mode==='stable_change';
+  const sibling=mode==='sibling_after_outage';
+  if(sibling)assert.equal(failedSourceVerified,true);
+  const currentEvent=sibling?id('3'):event;
+  const currentSource=sibling?'https://github.com/example/repo/pull/2':baseline.source_ref;
+  const currentWork=sibling?'work:'+'8'.repeat(32):input.claim.source_check_scope.original_work_id;
   let body,lease,scope,receipt,completed=false,providerReads=0;
   const actions=[];
   const reply=data=>Response.json(data);
   const flags={original_job_completed:false,installation_authorized:false,production_changed:false};
   globalThis.fetch=async(target,opts)=>{
-   if(target==='https://api.github.com/repos/example/repo/pulls/1'){
+   if(target==='https://api.github.com/repos/example/repo/pulls/'+(sibling?'2':'1')){
     actions.push('github');
     if(offline)return new Response('',{status:503});
     const second=++providerReads===2;
-    return reply({number:1,html_url:baseline.source_ref,base:{repo:{full_name:'example/repo'}},
+    return reply({number:sibling?2:1,html_url:currentSource,base:{repo:{full_name:'example/repo'}},
      head:{sha:(changed||(second&&mode==='head_drift')?'b':'a').repeat(40)},
      updated_at:second&&mode==='time_drift'?'2026-01-01T00:01:00Z':'2026-01-01T00:00:00Z',
      title:second&&mode==='title_drift'?'updated fixture':'fixture',body:null,state:'open'});
@@ -483,7 +489,7 @@ test('signed preview worker fences source epoch drift and closes verified eviden
    const params=JSON.parse(opts.body);
    const rpc=target.slice((url+'/rest/v1/rpc/reality_').length);
    if(rpc==='claim_governed_shift_worker_run_v1'){
-    actions.push('lease');lease=params.p_claim_id;
+    actions.push('lease');assert.equal(heldLease,null);heldLease=lease=params.p_claim_id;
     return reply({...flags,status:'WAKE_CLAIMED',claim_id:lease});
    }
    if(rpc==='record_signed_worker_actual_run_v1'){
@@ -494,15 +500,17 @@ test('signed preview worker fences source epoch drift and closes verified eviden
    if(rpc==='claim_isolated_current_source_v1'){
     actions.push('claim');
     const worker_run_id=params.p_worker_run_id;
-    scope={...input.claim.source_check_scope,worker_run_id,worker_lease_id:lease};
-    return reply({...input.claim,worker_run_id,source_check_scope:scope,
-     release_witness:{...input.release,worker_run_id,lease_id:lease}});
+    assert.equal(params.p_event_id,currentEvent);
+    scope={...input.claim.source_check_scope,event_id:currentEvent,source_ref:currentSource,
+     original_work_id:currentWork,worker_run_id,worker_lease_id:lease};
+    return reply({...input.claim,event_id:currentEvent,source_ref:currentSource,original_work_id:currentWork,worker_run_id,source_check_scope:scope,
+     release_witness:{...input.release,event_id:currentEvent,worker_run_id,lease_id:lease}});
    }
    if(rpc==='settle_isolated_current_source_verification_v1'){
     actions.push(params.p_observation?'record':completed?'handoff':'reread');
     if(completed){
      if(mode==='missing_handoff')return reply(null);
-     return reply({...receipt,event_id:event,qualification_obligation_independently_reread:true,
+     return reply({...receipt,event_id:currentEvent,qualification_obligation_independently_reread:true,
       receipt_sha256:mode==='wrong_receipt'?hash('8'):receipt.receipt_sha256,execution_authorized:false});
     }
     if(params.p_observation){
@@ -517,17 +525,23 @@ test('signed preview worker fences source epoch drift and closes verified eviden
     return reply({...receipt,receipt_independently_reread:!params.p_observation});
    }
    if(rpc==='release_governed_shift_worker_run_v1'&&params.p_claim_id===lease){
-    actions.push('release');return reply({...flags,status:'WAKE_RELEASED'});
+    actions.push('release');assert.equal(heldLease,lease);heldLease=null;return reply({...flags,status:'WAKE_RELEASED'});
    }
    actions.push('unexpected '+rpc);throw Error('unregistered RPC');
   };
-  await worker({method:'POST',headers,query:{},body:{}},{setHeader(){},status(){return this;},json(v){body=v;}});
+  await worker({method:'POST',headers:{...headers,'x-reality-governed-event-id':currentEvent,'x-reality-governed-wake-nonce':sibling?id('2'):id('e')},query:{},body:{}},{setHeader(){},status(){return this;},json(v){body=v;}});
   assert.deepEqual(actions,['lease','STARTED','claim','github',...(offline?['FAILED']:drift?['github','FAILED']:['github','record','reread','COMPLETED','handoff']),'release'],body.status);
-  assert.equal(body.status,offline?'SIGNED_CURRENT_SOURCE_PROVIDER_UNAVAILABLE':drift?'SIGNED_CURRENT_SOURCE_EPOCH_UNSTABLE':(mode==='matched'||changed)?
+  assert.equal(body.status,offline?'SIGNED_CURRENT_SOURCE_PROVIDER_UNAVAILABLE':drift?'SIGNED_CURRENT_SOURCE_EPOCH_UNSTABLE':(mode==='matched'||changed||sibling)?
     'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN':'ISOLATED_SOURCE_QUALIFICATION_HANDOFF_UNVERIFIED_NO_REPLAY');
   assert.equal(body.original_job_completed,false);
   assert.equal(body.installation_authorized,false);
   assert.equal(body.production_changed,false);
+  if(offline)failedSourceVerified=true;
+  if(sibling){
+   assert.equal(body.current_source_receipt.original_work_id,currentWork);
+   assert.equal(body.current_source_receipt.shift_id,shift);
+   assert.equal(body.current_source_receipt.source_ref,currentSource);
+  }
   if(changed){
    assert.equal(body.current_source_receipt.next_qualified_action,'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY');
    assert.equal(body.current_source_receipt.execution_authorized,false);
