@@ -49,3 +49,21 @@ export async function collectOptionalChatEvidence(entries,{timeoutMs=12000}={}){
   installation_authorized:false,
  });
 }
+
+// Keep a missing continuity subread distinct from a failed briefing. Only
+// a second observation at the same level can corroborate the first.
+export function incidentReadCheck(context,readers,timeoutMs){
+ const failure=context?.failures?.operational_incidents;
+ const missingContinuity=x=>x?.values?.operational_incidents?.shift_continuity_read_status===
+  'OWNER_SHIFT_CONTINUITY_EVIDENCE_UNAVAILABLE';
+ const reader=readers.find(entry=>entry.id==='operational_incidents');
+ if(!reader||(!failure&&!missingContinuity(context)))return null;
+ return Object.freeze({
+  source:'CHAT_OPERATIONAL_INCIDENTS',failure:failure??'UNAVAILABLE',
+  confirm:async()=>{
+   const fresh=await collectOptionalChatEvidence([reader],{timeoutMs});
+   if(failure)return fresh.failures.operational_incidents??null;
+   return fresh.all_sources_verified&&missingContinuity(fresh)?'UNAVAILABLE':null;
+  }
+ });
+}

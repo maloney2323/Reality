@@ -6,12 +6,18 @@ import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {acceptanceDependencies} from '../scripts/reality-isolated-diagnostic-dependencies-v1.mjs';
 import {returnConfirmedEvidenceRead} from '../src/reality-governed-auto-trigger-v1.0.js';
+import {collectOptionalChatEvidence,incidentReadCheck} from '../src/reality-chat-optional-evidence-v1.js';
+import {createTrustedSignedWorkerReleaseControlPlaneAdapters} from '../src/reality-governed-signed-worker-control-plane-adapters-v1.js';
 import worker from '../api/reality/governed-employee-shift-worker.js';
 
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
-const delegated=process.argv.includes('--delegated');
+const releaseRead=process.argv.includes('--release-read');
+const delegated=releaseRead||process.argv.includes('--delegated');
 const activation=read('../sql/reality-governed-benchmark-activation-event-connection-v1.sql');
-const demand=read('./fixtures/reality-qualifier-demand-v1.sql');
+// The unified release reader accepts only canonical repository identities.
+// Use a synthetic PR number, served entirely by the local fetch fixture.
+const demand=read('./fixtures/reality-qualifier-demand-v1.sql')
+ .replaceAll('example/repo/pull/1','maloney2323/Reality/pull/99999999');
 const smoke=read('./reality-final-loop-suspension-investigation-smoke-v1.sql');
 const source=read('../sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql');
 function section(sql,from,to){
@@ -70,6 +76,9 @@ CREATE FUNCTION reality_internal.reconcile_terminal_provider_reservation_v1(uuid
  fn('reconcile_current_qualification_proofs_v1',source,'end;\n$function$;')+`
 CREATE SCHEMA extensions;
 CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
+`+fn('verify_benchmark_release_transport_v1',activation,'$transport_verify$;')+
+ section(activation,'CREATE OR REPLACE FUNCTION public.reality_authenticate_benchmark_release_transport_v1(',
+ 'REVOKE ALL ON FUNCTION public.reality_authenticate_benchmark_release_transport_v1(')+`
 ALTER TABLE net.fake_requests ADD COLUMN payload jsonb;
 CREATE OR REPLACE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds integer)
  RETURNS bigint LANGUAGE sql AS 'INSERT INTO net.fake_requests(target,headers,payload) VALUES(url,headers,body) RETURNING id';
@@ -107,7 +116,7 @@ SELECT public.fid(6),public.fid(1),public.fid(2),public.fid(7),now()-interval '2
 `;
 if(process.argv.includes('--print-sql')){process.stdout.write(sql);process.exit(0)}
 assert.equal(process.env.PGHOST,'localhost');
-assert.equal(process.env.PGDATABASE,delegated?'reality_delegated_evidence_cycle':'reality_signed_evidence_cycle');
+assert.equal(process.env.PGDATABASE,releaseRead?'reality_release_evidence_cycle':delegated?'reality_delegated_evidence_cycle':'reality_signed_evidence_cycle');
 assert.equal(query("SELECT to_regnamespace('reality_internal') IS NULL"),'t');
 query(sql);
 const ownerId='00000000-0000-4000-8000-000000000001',shiftId='00000000-0000-4000-8000-000000000002';
@@ -128,22 +137,22 @@ for(const flag of ['CONTINUOUS_RELIABILITY','FINAL_LOOP_SHARED_BENCHMARK_STAGING
  process.env['REALITY_'+flag+'_ENABLED']='true';
 const literal=x=>x===null?'NULL':Array.isArray(x)?'ARRAY['+x.map(literal).join(',')+']::text[]':
  "'"+String(x).replaceAll("'","''")+"'";
-const db={project,url:origin,strictSecrets:true,secretKey:'fixture'};
+const db={project,url:origin,strictSecrets:true,secretKey:'fixture-local-transport-only'};
 let modelCalls=0,sourceReads=0;
 const result=x=>new Response(JSON.stringify(x),{status:200});
 const failures=[];
 const now=new Date().toISOString();
 globalThis.fetch=async(url,init)=>{
  const args=init?.body&&JSON.parse(init.body);
- if(url==='https://api.github.com/repos/example/repo/pulls/1'){
+ if(url==='https://api.github.com/repos/maloney2323/Reality/pulls/99999999'){
   sourceReads++;
-  return result({html_url:'https://github.com/example/repo/pull/1',base:{repo:{full_name:'example/repo'}},number:1,state:'open',
+  return result({html_url:'https://github.com/maloney2323/Reality/pull/99999999',base:{repo:{full_name:'maloney2323/Reality'}},number:99999999,state:'open',
    title:'Isolated source',body:null,updated_at:now,head:{sha:'d'.repeat(40)}});
  }
  if(url==='https://api.openai.com/v1/responses'){
   modelCalls++;
   const input=JSON.parse(args.input[1].content[0].text);
-  assert.deepEqual(input.read_failures,[{source:'CHAT_OPERATIONAL_INCIDENTS',failure:'TIMEOUT',cause_verified:false}]);
+  assert.deepEqual(input.read_failures,[{source:releaseRead?'RELEASE_DIAGNOSTIC':'CHAT_OPERATIONAL_INCIDENTS',failure:'TIMEOUT',cause_verified:false}]);
   const ids=args.text.format.schema.properties.employee_function_id.enum;
   return result({status:'completed',id:'resp_isolated',output_text:JSON.stringify({
    employee_function_id:ids[0],reviewer_function_id:ids[1],
@@ -168,12 +177,53 @@ globalThis.fetch=async(url,init)=>{
   return result(value);
  }catch(e){failures.push(name);throw e}
 };
-const observed={db,ownerId,shiftId,source:'CHAT_OPERATIONAL_INCIDENTS',failure:'TIMEOUT',confirm:async()=>'TIMEOUT'};
+let chatReads=0,releaseReads=0;
+ const controller=createTrustedSignedWorkerReleaseControlPlaneAdapters({db,fetchImpl:async(url,init)=>{
+  if(url.endsWith('/reality_read_current_shift_execution_graph_v1'))return result({
+   status:'OWNER_SHIFT_UNIFIED_EXECUTION_GRAPH_VERIFIED',owner_id:ownerId,shift_id:shiftId,plan_fingerprint:'sha256:'+'f'.repeat(64),
+   completion_bound:true,execution_scope_from_owner_warrant_only:true,selected_sources:1,new_job_created:false,
+   installation_authorized:false,production_changed:false,original_job_completed_by_graph:false,jobs:[{
+    source_step_index:2,source_ref:'https://github.com/maloney2323/Reality/pull/99999999',original_kind:'REAL_PR_REVIEW_ORIGINAL',
+    phase:'BLOCKED',original_work_id:'work:'+'e'.repeat(32),source_proof_sha256:'sha256:'+'c'.repeat(64),
+    independent_source_proof_verified:true,next_governed_action:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+    capability_installation_authorized:false,provider_effect_claimed_by_graph:false,original_job_completed_by_graph:false}]});
+  if(url.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return result({
+   ...JSON.parse(query('SELECT public.reality_read_current_final_loop_proof_envelope_v1(public.fid(2))')),
+   schema:'reality-final-loop-canonical-proof-readback-v1',read_only:true,owner_acceptance_verified:false,
+   installation_authorized:false,original_job_completed:false,production_changed:false});
+  if(url.endsWith('/reality_read_qualifier_architecture_diagnostic_v1')){
+   releaseReads++;throw new DOMException('temporary outage','TimeoutError');
+  }
+  return globalThis.fetch(url,init);
+ },env:{
+  ...process.env,REALITY_GOVERNED_RELEASE_SWITCH_TRIGGER_ENABLED:'true',REALITY_SIGNED_CAPABILITY_DELIVERY_ENABLED:'true',
+  REALITY_VERIFIED_GITHUB_REPOSITORY:'maloney2323/Reality',REALITY_VERIFIED_VERCEL_PROJECT_ID:'prj_fixture',
+  REALITY_VERIFIED_VERCEL_TEAM_ID:'team_fixture',REALITY_VERIFIED_VERCEL_RELEASE_API_TOKEN:'fixture-local-transport-only',
+  REALITY_SIGNED_WORKER_CRON_JOB_ID:'7',REALITY_SIGNED_WORKER_STABLE_ALIAS:'reality-signed-worker-maloney2323-5310s-projects.vercel.app',
+  REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID:'dpl_fixture00002',REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA:'8'.repeat(40),
+  REALITY_SIGNED_WORKER_TARGET_RELEASE_REF:'fixture/diagnostic',
+  REALITY_SIGNED_WORKER_RELEASE_OWNER_ID:ownerId,REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID:shiftId
+ }});
+ assert.equal(controller.ready,true);
+let observed;
+if(releaseRead){
+ let failure;
+ try{await controller.readDirection({ownerId,shiftId})}catch(error){failure=error}
+ assert.equal(releaseReads,2);
+ const confirm=()=>controller.confirmedDiagnosticReadFailure(failure);
+ assert.equal(confirm(),'TIMEOUT');
+ observed={db,ownerId,shiftId,source:'RELEASE_DIAGNOSTIC',failure:confirm(),confirm};
+}else{
+ const readers=[{id:'operational_incidents',read:()=>{chatReads++;return new Promise(()=>{})},validate:Boolean,fallback:null}];
+ const initial=await collectOptionalChatEvidence(readers,{timeoutMs:10});
+ observed={db,ownerId,shiftId,...incidentReadCheck(initial,readers,10)};
+}
 const count=()=>Number(query('SELECT count(*) FROM net.fake_requests'));
 assert.equal(count(),0);
 assert.equal((await returnConfirmedEvidenceRead({...observed,confirm:async()=>null})).wake_queued,false);
 const first=await returnConfirmedEvidenceRead(observed);
 assert.equal(first.wake_queued,true,JSON.stringify(first));
+assert.equal(releaseRead?releaseReads:chatReads,2);
 assert.equal((await returnConfirmedEvidenceRead(observed)).wake_queued,false);
 assert.equal(count(),1);
 async function deliver(id,expected){
@@ -223,11 +273,23 @@ if(delegated){
    'execution_authorized',false,'production_changed',false)`),'1');
  // Simulate duplicate notification while the response is outstanding.
  query('SELECT reality_internal.notify_benchmark_diagnostic_review_preparation_v1(public.fid(6))');
+ // The controller must authenticate the actual queued payload once, not a
+ // hand-written substitute. Deliberately no alias assignment or external CI.
+ const transport=JSON.parse(query('SELECT payload FROM net.fake_requests WHERE id=3'));
+ assert.equal(await controller.authenticateBenchmarkTransport({...transport,signature:'0'.repeat(64)}),null);
+ const auth=await controller.authenticateBenchmarkTransport(transport);
+ assert.equal(auth?.status,'EXACT_BENCHMARK_RELEASE_TRANSPORT_AUTHENTICATED');
+ assert.equal(auth.diagnostic_review_receipt_sha256,direction.diagnostic_review_receipt_sha256);
+ assert.equal(auth.investigation_receipt_sha256,query('SELECT investigation_receipt_sha256 FROM reality_internal.shift_continuity_independent_reviews_v1'));
+ assert.equal(auth.preparation_only,true);
+ assert.equal(auth.execution_authorized,false);
+ assert.equal(await controller.authenticateBenchmarkTransport(transport),null);
+ assert.deepEqual(failures,[]);
 }else{
  assert.equal(query('SELECT reality_internal.read_qualified_diagnostic_test_scope_v1(public.fid(2),NULL,NULL) IS NULL'),'t');
  assert.equal(direction.diagnostic_test_preparation_v1,undefined);
 }
 assert.equal((await returnConfirmedEvidenceRead(observed)).wake_queued,false);
 assert.equal(count(),delegated?3:2);
-console.log('One confirmed outage, one investigation, one independent source review, one maintenance obligation.',
- delegated?'One signed test preparation queued.':'No delegation, no test preparation.','Original remains open.');
+console.log(observed.source,'One confirmed outage, one investigation, one independent source review, one maintenance obligation.',
+ delegated?'One signed preparation authenticated. Duplicate rejected.':'No delegation, no test preparation.','Original remains open.');

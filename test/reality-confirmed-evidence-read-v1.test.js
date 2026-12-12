@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {returnConfirmedEvidenceRead} from '../src/reality-governed-auto-trigger-v1.0.js';
-import {collectOptionalChatEvidence} from '../src/reality-chat-optional-evidence-v1.js';
+import {collectOptionalChatEvidence,incidentReadCheck} from '../src/reality-chat-optional-evidence-v1.js';
 
 const project='a'.repeat(20),ownerId=randomUUID(),shiftId=randomUUID(),incident=randomUUID();
 const db={url:'https://'+project+'.supabase.co',project,strictSecrets:true,secretKey:'fixture'};
@@ -59,5 +59,21 @@ test('same RPC transport for both sources, matching durable receipt required on 
   assert.deepEqual(calls,['reality_record_confirmed_evidence_read_v1','reality_return_confirmed_evidence_read_v1']);
   assert.equal(out.wake_queued,mode==='ok'?true:mode==='held'?false:null);
   assert.equal(out.replay_authorized,false);
+ }
+});
+test('a missing continuity read and a failed incident briefing do not corroborate each other',async()=>{
+ const nested={shift_continuity_read_status:'OWNER_SHIFT_CONTINUITY_EVIDENCE_UNAVAILABLE'};
+ const ok={shift_continuity_read_status:'OWNER_SHIFT_CONTINUITY_INCIDENTS_VERIFIED_READ_ONLY'};
+ for(const [first,second,expected] of [[nested,null,null],[null,nested,null],[nested,ok,null],[nested,nested,'UNAVAILABLE'],[null,null,'UNAVAILABLE']]){
+  const values=[first,second];
+  const readers=[{id:'operational_incidents',validate:Boolean,fallback:null,read:()=>{
+   const item=values.shift();if(!item)throw Error('briefing unavailable');return item;
+  }}];
+  const ctx=await collectOptionalChatEvidence(readers);
+  const check=incidentReadCheck(ctx,readers,100);
+  assert.equal(await check.confirm(),expected);
+  assert.equal(values.length,0);
+  assert.equal(incidentReadCheck({values:{operational_incidents:ok}},readers,100),null);
+  assert.equal(incidentReadCheck({values:{}},readers,100),null);
  }
 });

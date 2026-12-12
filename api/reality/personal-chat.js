@@ -4,7 +4,7 @@ import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPr
 import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,isRoutineSocialTurn,isArchitectureDesignDiscussion,isMaintenanceNextStepFollowUp}
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigger-v1.0.js';
-import {collectOptionalChatEvidence} from '../../src/reality-chat-optional-evidence-v1.js';
+import {collectOptionalChatEvidence,incidentReadCheck} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readMaintenanceChatProgress} from '../../src/reality-maintenance-chat-progress-v1.js';
 import {shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
@@ -61,6 +61,7 @@ export default async function handler(req,res){
  let stage='AUTHENTICATION';
  let optionalContextWaitMs=null;
  let governedCognitionMs=null;
+ let evidenceReturn=null;
  // Opt-in activity events use the original authenticated response transport.
  // They are observations of actual stages, not separate requests or authority.
  let live=null;
@@ -595,17 +596,10 @@ export default async function handler(req,res){
   const verifiedOwnerShift=readExactOwnerShift(employeeShiftObservations);
   // Recheck the same server-owned read once, alongside cognition. Neither
   // a skipped context read nor an empty verified list is a failure.
-  const incidentGap=x=>x.failures?.operational_incidents??
-   (x.values.operational_incidents?.shift_continuity_read_status==='OWNER_SHIFT_CONTINUITY_EVIDENCE_UNAVAILABLE'?
-    'UNAVAILABLE':null);
-  const gap=incidentGap(ctx);
-  const evidenceReturn=gap&&verifiedOwnerShift&&isolated?.url===session.config.url?
-   returnConfirmedEvidenceRead({db:isolated,ownerId:session.user_id,shiftId:verifiedOwnerShift.active_owner_shift_id,
-    source:'CHAT_OPERATIONAL_INCIDENTS',failure:gap,confirm:async()=>{
-     const reader=contextReaders.find(x=>x.id==='operational_incidents');
-     const fresh=await collectOptionalChatEvidence([reader],{timeoutMs:comprehensiveRead?evidenceBudgetMs:1800});
-     return incidentGap(fresh);
-    }}):null;
+  const check=incidentReadCheck(ctx,contextReaders,comprehensiveRead?evidenceBudgetMs:1800);
+  if(check&&verifiedOwnerShift&&isolated?.url===session.config.url)
+   evidenceReturn=returnConfirmedEvidenceRead({db:isolated,ownerId:session.user_id,
+    shiftId:verifiedOwnerShift.active_owner_shift_id,...check});
   stage='OWNER_ORIGINAL_WORK_READBACK';
   const ownerOriginalWork=scopeOwnerOriginalWorkToShift(
    optionalContext.values.originals,verifiedOwnerShift?.active_owner_shift_id||null);
@@ -805,11 +799,6 @@ export default async function handler(req,res){
    const conversationLineage=await reconcileSavedConversation({publication,answer:replyAnswer,finalSignal,discrepancy:advisory.signal_discrepancy});
    // The exact committed INSERT receipt is the save acknowledgement.
    // A failed write is not called saved; the current request remains recoverable.
-   if(evidenceReturn){
-    // A delayed maintenance observation must not hold the owner's reply.
-    const observed=await Promise.race([evidenceReturn,new Promise(resolve=>setTimeout(resolve,100))]);
-    console.info('REALITY_CHAT_EVIDENCE_RETURN',observed?.status??'READ_RETURN_UNCONFIRMED');
-   }
    return finish(200,{ok:true,conversation_id:conversationId,answer:replyAnswer,
     read_only_conversation:true,transient_answer_only:!publication,
     final_signal_integrity:finalSignal,
@@ -866,5 +855,12 @@ export default async function handler(req,res){
     governed_cognition_ms:governedCognitionMs},
    request_saved_state:'CHECK_AUTHENTICATED_HISTORY',
    execution_authorized:false,installation_authorized:false});
+ }finally{
+  // finish() has sent the reply. Keep the bounded evidence return attached
+  // to the handler on both success and error, without delaying publication.
+  if(evidenceReturn){
+   const observed=await evidenceReturn.catch(()=>null);
+   console.info('REALITY_CHAT_EVIDENCE_RETURN',observed?.status??'READ_RETURN_UNCONFIRMED');
+  }
  }
 }

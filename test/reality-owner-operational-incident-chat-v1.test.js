@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
@@ -114,14 +115,22 @@ test('the existing Chat GET, model cognition and on-screen owner briefing all us
  assert.match(api,/incident_readback/);
  assert.match(api,/readOwnerOperationalIncidentChatBriefing/);
  assert.match(api,/incidentChatUniverseObservations/);
- assert.match(api,/owner_operational_incidents/);
+ assert.match(api,/ownerContext:wantsContext\?Universe\.projectOwnerConversationContext\(\{/);
+ assert.match(api,/incidents:operationalIncidentsReadback/);
+ const briefing=projectOwnerIncidentChatBriefing({ownerId:owner,source:base});
+ const view=Universe.projectOwnerConversationContext({incidents:briefing});
+ assert.deepEqual(view.owner_operational_incidents,briefing.items);
+ assert.equal(view.owner_operational_incidents[0].original_job_authorized_by_chat,false);
  assert.match(api,/operational_incidents_readback:context.values.operational_incidents/);
  assert.match(api,/execution_authorized_by_chat:false/);
  assert.match(ui,/What/);
  assert.match(ui,/Discuss this in Chat/);
  assert.match(ui,/customer_notified!==false/);
  assert.match(ui,/self_repair_completed!==false/);
- assert.match(ui,/window.setInterval/);
+ assert.match(ui,/window\.addEventListener\('reality:saved-chat-readback',\(\)=>\{void update\(\)/);
+ assert.match(ui,/window\.addEventListener\('reality:private-session-ready',\(\)=>\{void update\(\)/);
+ assert.match(ui,/document\.addEventListener\('visibilitychange'/);
+ assert.doesNotMatch(ui,/window\.setInterval\(/);
  assert.match(html,/reality-chat-operational-incident-briefing-v1.js/);
  assert.doesNotMatch(ui,/privateSend\.click\(/);
 });
