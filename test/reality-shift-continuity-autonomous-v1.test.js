@@ -1237,3 +1237,22 @@ test('Universe ranks competing questions within evidence scope without promoting
    {execution_authorized:true},{estimated_decision_impact:4},{question:'x'.repeat(151)}
   ].map(x=>[{...first,...x}])])assert.throws(()=>parse(invalid),/MODEL_CANDIDATE_INVALID/);
 });
+
+
+test('PPF requires an intact signed incident and narrows unknown effects to reconciliation even without history',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const sourceRef='https://github.com/example/operations/issues/12';
+ const signed={...claim,kind:'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED',
+  source_evidence:{owner_id:owner,shift_id:shift,source_ref:sourceRef,original_work_id:'work:'+'f'.repeat(32)}};
+ for(const delta of [{incident_id:undefined},{lease_id:undefined},{evidence_sha256:null},
+  {shift_id:incident},{execution_authorized:true},{model_inquiry_authorized:false}])
+  assert.throws(()=>Universe.projectTemporalInquiry({ownerId:owner,sourceRef,incident:{...signed,...delta}}),/SCOPE_MISMATCH/);
+ assert.throws(()=>Universe.projectTemporalInquiry({ownerId:owner,sourceRef:sourceRef+'9',incident:signed}),/SCOPE_MISMATCH/);
+ for(const state of [{worker_outcome:'OUTCOME_UNKNOWN'},{provider_state:'RESERVED_OUTCOME_UNRESOLVED'},
+  {blocker_code:'FINAL_LOOP_UNRESOLVED_INVOCATION_INVESTIGATION_REQUIRED'}]){
+  const {inquiry}=Universe.projectTemporalInquiry({ownerId:owner,sourceRef,
+   incident:{...signed,source_evidence:{...signed.source_evidence,...state}}});
+  assert.equal(inquiry.past.observed_failure_kinds,null);
+  assert.deepEqual(inquiry.targets.map(x=>x.subject),['RECONCILE_EFFECT_WITHOUT_REPLAY']);
+ }
+});

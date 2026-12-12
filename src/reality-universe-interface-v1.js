@@ -196,9 +196,17 @@ function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
 // A newer head is drift to reconcile, never history for a different claim.
 function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sourceVerified}={}){
  const e=incident?.source_evidence;
- if(incident&&(!e||incident.owner_id!==ownerId||e.owner_id!==ownerId||
-  incident.shift_id!==e.shift_id||e.source_ref&&e.source_ref!==sourceRef))
-  throw Error('TEMPORAL_INQUIRY_SCOPE_MISMATCH');
+ if(!UUID.test(ownerId||'')||(!incident&&!validRef(sourceRef))||
+  (incident&&(!e||incident.status!=='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'||
+   incident.kind!=='SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED'||incident.owner_id!==ownerId||e.owner_id!==ownerId||
+   !UUID.test(incident.shift_id||'')||incident.shift_id!==e.shift_id||
+   !UUID.test(incident.incident_id||'')||!UUID.test(incident.lease_id||'')||
+   !/^sha256:[a-f0-9]{64}$/.test(incident.evidence_sha256||'')||
+   !/^work:[a-f0-9]{32}$/.test(e.original_work_id||'')||
+   incident.model_inquiry_authorized!==true||incident.execution_authorized!==false||
+   incident.installation_authorized!==false||incident.production_changed!==false||
+   (e.source_ref&&e.source_ref!==sourceRef))))
+  fail('TEMPORAL_INQUIRY_SCOPE_MISMATCH');
  const feedback=time?.final_loop_universe_feedback;
  const sameScope=!incident||!!feedback&&feedback.shift_id===incident.shift_id&&
   feedback.continuity_root_id===e.continuity_root_id;
@@ -215,7 +223,8 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
   e?.blocker_code==='FINAL_LOOP_UNRESOLVED_INVOCATION_INVESTIGATION_REQUIRED';
  const constraint=uncertain?'RECONCILE_EFFECT_WITHOUT_REPLAY':settled?'RECONCILE_SETTLED_ORIGINAL':
   drift||differentOriginal?'RECONCILE_CONTINUITY_IDENTITY':null;
- const failures=incident&&recurrence?.incident_id===incident.incident_id&&
+ const failures=incident&&recurrence?.status==='SIGNED_INCIDENT_FAILURE_RECURRENCE_PROJECTED'&&
+  recurrence.incident_id===incident.incident_id&&
   recurrence.evidence_sha256===incident.evidence_sha256?recurrence.observed_failures:null;
  const targets=[];
  // Bind each model reference to this observation, not a reusable list index.
