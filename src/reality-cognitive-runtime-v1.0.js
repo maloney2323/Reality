@@ -91,6 +91,9 @@ export async function runRealityCognitiveRuntime({
   fetchImpl = fetch,
   governedSignal,
   publicResearchEnabled = false,
+  publicResearchAvailable = false,
+  cognitionEffort = 'AUTO',
+  readAuthenticatedChatHistory=null,
 } = {}) {
   if (!textOf(message)) throw new Error('MESSAGE_REQUIRED');
 
@@ -98,21 +101,37 @@ export async function runRealityCognitiveRuntime({
 
   // A signed-in public-source lookup is one provider search, not three speculative
   // analysis lanes plus synthesis. Keep ordinary deep cognition unchanged.
-  if (!needsDeepReasoning(message) || publicResearchEnabled === true) {
+  // The trusted owner Chat endpoint chooses this lane, not the user's
+  // vocabulary. Deep independent model lanes remain opt-in for audit tasks.
+  if (!['AUTO','CONVERSATION'].includes(cognitionEffort))
+    throw new Error('COGNITION_EFFORT_NOT_AUTHORIZED');
+  if (cognitionEffort === 'CONVERSATION' ||
+      !needsDeepReasoning(message) || publicResearchEnabled === true) {
     const result = await invokeRealityModel({
       governedSignal,
       systemContext: cognitionContext,
       publicResearchEnabled: publicResearchEnabled === true,
+      publicResearchAvailable: publicResearchAvailable === true,
+      readAuthenticatedChatHistory,
       model,
       apiKey,
       fetchImpl,
+      maxOutputTokens:cognitionEffort==='CONVERSATION'?1700:300,
+      ...(cognitionEffort==='CONVERSATION'?{conversationalReadBudgetMs:42000}:{})
     });
     return {
       runtime_version: REALITY_COGNITIVE_RUNTIME_VERSION,
       mode: 'FAST',
       answer: result.answer,
+      integrated_sections:result.integrated_sections||null,
       model: result.model,
       response_id: result.response_id,
+      signal_integrity:result.signal_integrity||null,
+      universe_handle_access:result.universe_handle_access||null,
+      universe_history_access:result.universe_history_access||null,
+      universe_read_session:result.universe_read_session||null,
+      source_exposures:result.source_exposures||[],source_exposure_coverage:result.source_exposure_coverage||'UNAVAILABLE',
+      research_readback:result.research_readback||null,
       materiality: result.materiality,
       lanes: [],
       synthesis: null,
@@ -144,7 +163,8 @@ export async function runRealityCognitiveRuntime({
         apiKey,
         fetchImpl,
       });
-      return { name, answer: lane.answer, response_id: lane.response_id, model: lane.model };
+      return { name, answer: lane.answer, response_id: lane.response_id, model: lane.model,
+        signal_integrity:lane.signal_integrity||null };
     }),
   );
   const lanes = laneResults;
@@ -168,6 +188,8 @@ export async function runRealityCognitiveRuntime({
     answer: synthesis.answer,
     model: synthesis.model,
     response_id: synthesis.response_id,
+    signal_integrity:synthesis.signal_integrity||null,
+    universe_handle_access:synthesis.universe_handle_access||null,
     materiality: synthesis.materiality,
     lanes,
     synthesis: {

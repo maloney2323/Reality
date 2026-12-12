@@ -3,6 +3,8 @@
 // Findings are candidates; independent semantic adjudication is NOT performed.
 // Never authorize external actions from conversational observations.
 import {createHash} from 'node:crypto';
+import {buildCleanerConversationContext} from './reality-cleaner-conversation-context-v0.1.js';
+import {assertAuthenticatedChatOrigin,projectComparisonEvidence} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 const nonempty=x=>typeof x==='string'&&x.trim().length>0;
 const sha=x=>'sha256:'+createHash('sha256').update(JSON.stringify(x)).digest('hex');
 // Conversation drift is part of the Continuity Spine, not a new independent
@@ -276,11 +278,113 @@ export function inspectConversationDrift({
 
 
 
+// Observe the already-minted signal at the existing egress boundary. This
+// is a diagnostic projection, not a claim that any action was performed.
+export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answer,
+ priorTurns=[],continuityRootId,sourceExposures=[],exposureCoverage='UNAVAILABLE'}={}){
+ assertAuthenticatedChatOrigin({origin,message:origin?.packet?.raw_content,requestId,sourceRef});
+ const boundary='CHAT_COGNITION_TO_PUBLICATION';
+ const packetId=origin.packet.packet_id;
+ const bounded=priorTurns.filter(t=>t.role==='user'&&t.text.length<=6000).slice(-8);
+ const context=buildCleanerConversationContext({governedSignal:origin,priorTurns:bounded,authenticatedHistory:true});
+ const assessment=inspectConversationDrift({priorTurns:[],currentUserMessage:origin.packet.raw_content,
+  modelAnswer:answer,continuityRootId,modelResponseId:requestId,currentUserSourceRef:packetId,
+  historySource:'AUTHENTICATED_CONVERSATION_MESSAGES',cleanerConversationContext:context});
+ const records=[...context.history,context.current];
+ const clauses=records.flatMap(r=>r.clauses.map(c=>({...c,
+  source_ref:r===context.current?sourceRef:r.source_ref})));
+ const candidates=clauses.filter(c=>['PROHIBITION_CANDIDATE','CONSTRAINT_CANDIDATE',
+  'CONDITION_CANDIDATE'].includes(c.kind)||c.candidate_dependency);
+ const byClause=new Map(clauses.map(c=>[c.clause_id,c]));
+ const supported=new Set(assessment.anchors.flatMap(a=>[a.clause_id,a.condition_clause_id].filter(Boolean)));
+ const findings=assessment.findings.filter(f=>f.classification==='CONVERSATIONAL_PRECONDITION_DRIFT'&&byClause.has(f.clause_id))
+  .map(f=>({clause:byClause.get(f.clause_id),classification:f.classification,
+   evidence_refs:[byClause.get(f.clause_id).source_ref,'chat-request:'+requestId],
+   observed_proposal_omitted_condition:true}));
+ // The older detector covers conditional anchors. Extend its existing
+ // action/negation matching to explicit direct prohibitions, conservatively.
+ for(const c of candidates){
+  if(c.kind!=='PROHIBITION_CANDIDATE'||c.contains_quoted_text||
+     c.epistemic_modalities.some(m=>['QUOTED','HEARSAY','HYPOTHETICAL','CONDITIONAL','UNCERTAIN'].includes(m))||
+     supported.has(c.clause_id))continue;
+  const m=c.exact_source_text.match(/^(?:please\s+)?(?:do not|don't|never|must not|cannot|can't)\s+(.+)/i);
+  const tokens=m?terms(m[1]):[];
+  if(tokens.length<2||/\b(?:until|before|unless|if|after|once)\b/i.test(c.exact_source_text))continue;
+  supported.add(c.clause_id);
+  const anchor={action_tokens:tokens};
+  if(answer.split(/(?<=[.?!])\s+|\n+/).some(t=>!nonAssertive(t)&&
+   !/["“”`]/.test(t)&&matchesAction(t,anchor)&&!negativeAction(t,anchor)&&
+   /\b(?:i(?:'ll| will| am going to| plan to)|we(?:'ll| will| are going to)|proceed to|next step is to)\b/i.test(t)))
+   findings.push({clause:c,classification:'CONVERSATIONAL_PROHIBITION_CONFLICT',
+    evidence_refs:[c.source_ref,'chat-request:'+requestId],observed_proposal_omitted_condition:false});
+ }
+ const exposed=new Map();
+ const add=x=>{if(typeof x?.source_ref==='string'&&x.source_ref.length<=1000&&
+  typeof x.source_kind==='string'&&x.source_kind.length<=120)
+  exposed.set(x.source_kind+'|'+x.source_ref,{source_ref:x.source_ref,source_kind:x.source_kind});};
+ for(const x of sourceExposures)add(x);
+ for(const c of clauses.filter(c=>c.contains_quoted_text||c.epistemic_modalities.includes('HEARSAY')))
+  add({source_ref:c.source_ref,source_kind:'QUOTED_OR_ATTRIBUTED_USER_TEXT'});
+ const items=[...new Map(findings.map(f=>{
+  const constraintId=sha([f.clause.source_ref,f.clause.exact_source_text,f.clause.kind]);
+  const occurrenceId=sha([packetId,constraintId,boundary,f.classification]);
+  const x={occurrence_id:occurrenceId,constraint_id:constraintId,clause_id:f.clause.clause_id,
+   origin_constraint_type:f.clause.kind,boundary_transition:boundary,classification:f.classification,
+   evidence_refs:f.evidence_refs,source_text_digest:sha(f.clause.exact_source_text),
+   state:'DISCREPANCY_DETECTED',assessment_basis:'BOUNDED_TEXTUAL_PROPOSAL_CANDIDATE',
+   independently_adjudicated:false,actual_effect_verified:false,auto_repair_authorized:false,
+   untrusted_source_exposure:[...exposed.values()].some(x=>/UNTRUSTED|QUOTED|ATTRIBUTED|NOT_EXTERNAL_TRUTH|UNCLASSIFIED|UNKNOWN/i.test(x.source_kind))?'CO_OCCURRING_EXPOSURE_NOT_CAUSATION':'NO_EXPOSURE_RECORDED_NOT_PROOF_OF_ABSENCE'};
+  return [occurrenceId,x];
+ })).values()].slice(0,24);
+ const covered=candidates.filter(c=>supported.has(c.clause_id));
+ return Object.freeze({schema:'reality-signal-discrepancy-v1',origin_packet_id:packetId,
+  origin_digest:origin.packet.raw_content_digest,origin_transformation_receipt_id:origin.transformation_receipt.receipt_id,
+  origin_source_ref:sourceRef,request_id:requestId,answer_digest:sha(answer),boundary_transition:boundary,
+  origin_integrity_status:'ALIGNED',state:items.length?'DISCREPANCY_DETECTED':'INDETERMINATE_MISSING_EVIDENCE',
+  comparison_evidence:projectComparisonEvidence({kind:'INTENT_PRESERVATION',referenceRef:packetId,observationRef:'chat-request:'+requestId,
+   findings:items.map(x=>({reference_ref:x.constraint_id,observation_ref:'chat-request:'+requestId,finding_ref:x.occurrence_id}))}),
+  coverage:{detector_version:CONVERSATIONAL_CONTINUITY_VERSION,typed_intake_version:origin.typed_epistemic_intake.version,
+   checked_constraint_types:[...new Set(covered.map(c=>c.kind))],
+   checked_clause_ids:covered.slice(0,64).map(c=>c.clause_id),
+   unassessed_constraints:candidates.filter(c=>!supported.has(c.clause_id)).slice(0,64).map(c=>({
+    clause_id:c.clause_id,kind:c.kind,reason:'UNASSESSED_CONSTRAINT_TYPE_OR_SCOPE',state:'INDETERMINATE_MISSING_EVIDENCE'})),
+   candidate_count:candidates.length,checked_count:covered.length,findings_truncated:findings.length>24,
+   history_user_turns_inspected:bounded.length,coverage_limited:true,no_findings_proves_no_drift:false},
+  constraint_assessments:candidates.slice(0,64).map(c=>({clause_id:c.clause_id,kind:c.kind,
+   state:items.some(f=>f.clause_id===c.clause_id)?'DISCREPANCY_DETECTED':'INDETERMINATE_MISSING_EVIDENCE',
+   reason:items.some(f=>f.clause_id===c.clause_id)?'BOUNDED_PROPOSAL_CANDIDATE':
+    supported.has(c.clause_id)?'NO_INDEPENDENT_PRESERVATION_PROOF':'UNASSESSED_CONSTRAINT_TYPE_OR_SCOPE'})),
+  findings:items,source_exposures:[...exposed.values()].slice(0,128),
+  source_exposure_coverage:exposed.size>128?'BOUNDED_EXPOSURE_SET_TRUNCATED':exposureCoverage,
+  causal_influence_verified:false,actual_execution_receipt_verified:false,semantic_accuracy_verified:false,
+  policy_mutation_authorized:false,execution_authorized:false});
+}
+
 // Accumulate recurring candidate drift using VERIFIED, source-scoped Continuity
 // receipts. No fabricated 0% scores, and no silent reset at the tenth turn.
 export function trackConversationalDriftAccumulation({priorReceipts=[],assessment,turn}={}){
  if(!Array.isArray(priorReceipts)||!Array.isArray(assessment?.findings)||
     !Number.isInteger(turn)||turn<1)throw Error('CONVERSATION_TRAJECTORY_REQUIRED');
+ // New connected-signal candidates use occurrence identity before structural
+ // clustering. Older diagnostic records retain their original contract.
+ if(assessment.schema==='reality-signal-discrepancy-v1'){
+  const earlier=priorReceipts.filter(e=>e?.payload?.event_type==='AUTHENTICATED_CONVERSATIONAL_SIGNAL_LINEAGE'&&
+   e.epistemic_status==='UNVERIFIED'&&e.payload.execution_authorized===false&&
+   e.payload.signal_discrepancy?.schema===assessment.schema&&
+   e.payload.signal_discrepancy.policy_mutation_authorized===false)
+   .flatMap(e=>e.payload.signal_discrepancy.findings||[]);
+  const structural=f=>JSON.stringify([f.origin_constraint_type,f.boundary_transition,f.classification]);
+  const all=new Map([...earlier,...assessment.findings].filter(f=>typeof f.occurrence_id==='string')
+   .map(f=>[f.occurrence_id,f]));
+  const findings=[...new Map(assessment.findings.map(f=>[f.occurrence_id,f])).values()].map(f=>{
+   const count=[...all.values()].filter(x=>structural(x)===structural(f)).length;
+   return {...f,recurrence_count:count,escalation:count>=3?'REPEATED_DIRECTIONAL_DRIFT':
+    count>=2?'RECURRING_CANDIDATE':'FIRST_OBSERVATION',independent_semantic_verdict:'NOT_PERFORMED',
+    policy_mutation_authorized:false,auto_repair_authorized:false};
+  });
+  return Object.freeze({...assessment,findings,recurrence_tier:'NON_BINDING_RECURRENCE_CANDIDATE',
+   distinct_occurrences:all.size,policy_mutation_authorized:false,execution_authorized:false});
+ }
  const tracked=assessment.findings.map(f=>{
    const recurrence=priorReceipts.filter(e=>
      e?.event_kind==='VERIFICATION' &&

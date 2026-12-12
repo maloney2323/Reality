@@ -129,7 +129,6 @@ export function createRileyServiceOriginalRuntime({
    loaded.work_item?.work_item_id!==ctx.original_work_id||
    loaded.work_item.connector!==null||
    loaded.work_item.consequential!==false||
-   typeof loaded.connector?.execute!=='function'||
    typeof loaded.independent_verifier?.verify!=='function')
    fail('CURRENT_CONTINUITY_ORIGINAL_PRECLAIM_MISMATCH');
   const observed=await loaded.independent_verifier.verify({
@@ -172,10 +171,20 @@ export function createRileyServiceOriginalRuntime({
    source_context.shift_id!==shiftId||
    source_context.original_work_id!==qualifiedOriginal?.original_work_id||
    source_context.source_proof_sha256!==preclaim_verified_source_digest||
-   scope?.owner_id!==ownerId||scope?.original_work_id!==qualifiedOriginal.original_work_id||
+   // The original was checked before claiming; repeat the settlement and
+   // consequence boundaries immediately before invocation. Never read an
+   // invented "original_job_settled" property from the narrow scope object.
+   source_context.original_job_settled!==false||
+   source_context.owner_scope_verified!==true||
+   source_context.source_checked!==true||
+   source_context.installation_authorized!==false||
+   source_context.production_changed!==false||
+   scope?.owner_id!==ownerId||
+   scope?.original_work_id!==qualifiedOriginal.original_work_id||
+   scope?.goal_id!==source_context.goal_id||
+   scope?.target_environment!=='ISOLATED_PREVIEW'||
    !current.shifts.some(s=>s.shift_id===shiftId&&
-    ['RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(s.status)||
-    s.shift_id===shiftId&&s.status==='AWAITING_EXACT_ORIGINAL_WORK')||
+    ['RUNNING','AWAITING_EXACT_ORIGINAL_WORK'].includes(s.status))||
    ownerLedgerReadback?.status!=='OWNER_GOVERNED_LOOP_READBACK'||
    !ownerLedgerReadback.jobs.some(j=>
     j.original_work_id===qualifiedOriginal.original_work_id&&
@@ -199,9 +208,17 @@ export function createRileyServiceOriginalRuntime({
    outcome.new_job_created!==false||
    outcome.production_changed!==false)
    fail('GOVERNED_EXECUTOR_ORIGINAL_OUTCOME_UNTRUSTED');
+  // The trusted genuine capability runner exposes the independently
+  // recorded queue result as a status STRING. It deliberately does not
+  // expose its internal self_repair object to this worker adapter.
+  // Require the actual durable-queue outcome; an arbitrary truthy value,
+  // unrelated status or failed reconciliation is not a valid handoff.
+  const validQueuedHandoff=
+   outcome.execution_status==='UNRESOLVED'&&
+   outcome.capability_response==='GENUINE_CAPABILITY_GAP_DURABLY_QUEUED';
   const status=outcome.execution_status==='BLOCKED'?
    'ORIGINAL_JOB_AUTHORIZATION_BLOCKED':
-   outcome.capability_response?
+   validQueuedHandoff?
     'SAME_ORIGINAL_JOB_SHARED_REPAIR_HANDOFF':
    outcome.execution_status==='VERIFIED'?
     'ORIGINAL_JOB_OUTCOME_NEEDS_DURABLE_SETTLEMENT':

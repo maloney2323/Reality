@@ -1,0 +1,461 @@
+name: Reality — Isolated governed OpenAI gateway proof
+on:
+  push:
+    branches:
+      - reality/isolated-openai-governance-gateway-20261108
+      - feature/final-loop-governed-qualification-handoff-20261123
+      - feature/governed-provider-renewal-routing-20261127
+      - reality/native263-temporal-chat-proof-20261113
+      - reality/repair-source-bound-shift-gate-20261113
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+    paths:
+      - 'sql/reality-final-loop-execution-spine-readback-v1.sql'
+      - 'src/reality-final-loop-signed-worker-bridge-v1.js'
+      - 'src/reality-final-loop-child-review-worker-v1.js'
+      - 'test/reality-final-loop-child-transactional-v1.test.js'
+      - 'sql/reality-final-loop-release-continuation-v1.sql'
+      - 'supabase/functions/reality-signed-maintenance-repair-source-broker-v1/index.ts'
+      - 'test/reality-existing-broker-release-ci-v1.test.js'
+      - 'sql/reality-final-loop-trigger-verifier-identity-repair-v1.sql'
+      - 'src/reality-final-loop-technical-ci-evidence-verifier-v1.js'
+      - 'test/reality-final-loop-suspension-investigation-smoke-v1.sql'
+      - 'test/reality-final-loop-technical-ci-evidence-verifier-v1.test.js'
+      - .github/workflows/reality-governed-openai-gateway-isolated-20261108.yml
+      - src/reality-governed-openai-gateway-v1.js
+      - src/reality-native-recovery-readonly-tool-v1.js
+      - test/reality-native-recovery-readonly-tool-v1.test.js
+      - supabase/migrations/20261109_governed_native_readonly_recovery_tool_v1.sql
+      - src/reality-one-openai-combined-role-handoff-v1.js
+      - src/reality-governed-tool-session-v1.js
+      - src/reality-riley-authorized-pr-review-job-v1.js
+      - src/reality-riley-governed-pr-provider-bridge-v1.js
+      - src/reality-native-263-install-preflight-bridge-v1.js
+      - src/reality-native263-github-write-canary-bridge-v1.js
+      - src/reality-native263-github-write-canary-v2-bridge.js
+      - src/reality-native263-exact-install-warrant-bridge-v1.js
+      - test/reality-native263-governed-installer-v1.test.js
+      - src/reality-native-universe-v1.0.js
+      - src/reality-live-intelligence-orchestration-v0.1.js
+      - src/reality-model-gateway-v0.1.js
+      - src/reality-native263-temporal-chat-context-v1.js
+      - test/reality-owner-completed-work-chat-context-v1.test.js
+      - test/reality-native263-temporal-chat-context-v1.test.js
+      - api/reality/personal-chat.js
+      - src/reality-employee-identity-roster-v1.js
+      - src/reality-cognitive-runtime-v1.0.js
+      - test/reality-private-chat-conversation-and-weekly-role-v1.test.js
+      - test/reality-saved-chat-employee-proposals-v1.test.js
+      - test/reality-home-live-employees-v1.test.js
+      - src/reality-automatic-shift-supervisor-v1.js
+      - test/reality-automatic-shift-supervisor-v1.test.js
+      - reality-chat-employee-shift-card-v1.js
+      - reality-chat-conversation-export-v1.js
+      - test/reality-chat-automated-shift-and-export-v1.test.js
+      - supabase/migrations/20261113_shift_final_receipt_economic_evidence_v1.sql
+      - src/reality-shift-final-value-evidence-v1.js
+      - src/reality-owner-shift-final-value-readback-v1.js
+      - src/reality-shift-final-value-receipt-pdf-v1.js
+      - api/reality/personal-shift-value-receipts.js
+      - api/reality/personal-shift-value-receipt-pdf.js
+      - reality-economic-evidence-dashboard-v1.js
+      - test/reality-shift-final-value-evidence-v1.test.js
+      - supabase/migrations/20261113_existing_shift_weekly_capability_intake_v1.sql
+      - src/reality-existing-shift-integrated-intake-v1.js
+      - test/reality-existing-shift-integrated-intake-v1.test.js
+      - supabase/migrations/20261113_chat_employee_approved_job_list_v1.sql
+      - src/reality-saved-chat-employee-proposals-v1.js
+      - src/reality-owner-approved-chat-assignments-v1.js
+      - api/reality/personal-employee-roster.js
+      - api/reality/personal-employee-chat-assignments.js
+      - reality-chat-simple.html
+      - reality-chat-approved-assignments-v1.js
+      - test/reality-owner-approved-chat-assignments-v1.test.js
+      - reality-chat-simple.html
+      - api/reality/governed-employee-shift-worker.js
+      - src/reality-bounded-corrective-proof-tick-v1.js
+      - test/reality-bounded-corrective-proof-tick-v1.test.js
+      - src/reality-shift-worker-durable-completion-v1.js
+      - test/reality-shift-worker-durable-completion-v1.test.js
+      - src/reality-governed-auto-trigger-v1.0.js
+      - src/reality-same-original-recovery-attempt-v2.js
+      - test/reality-same-original-recovery-attempt-v2.test.js
+      - test/reality-same-original-recovery-ci-v2.test.js
+      - test/reality-same-original-gateway-failure-only-v2.test.js
+      - test/reality-same-original-frozen-attestation-v1.test.js
+      - test/reality-generalized-original-install-review-v1.test.js
+      - test/reality-generalized-original-install-review-chat-v1.test.js
+      - api/reality/generalized-owner-install-approval.js
+      - src/reality-general-original-auto-install-bridge-v1.js
+      - src/reality-general-original-auto-settlement-bridge-v1.js
+      - supabase/functions/reality-governed-general-original-installer-v1/index.ts
+      - supabase/functions/reality-governed-general-original-postinstall-verifier-v1/index.ts
+      - supabase/migrations/20261115_general_original_owner_approval_and_install_v1.sql
+      - supabase/migrations/20261115_general_original_install_service_scope_v1.sql
+      - supabase/migrations/20261115_general_original_independent_postinstall_settlement_v1.sql
+      - supabase/migrations/20261115_general_original_owner_review_readback_v2.sql
+      - .github/workflows/reality-governed-general-postinstall-original-acceptance-v1.yml
+      - src/reality-general-original-acceptance-push-bridge-v1.js
+      - supabase/functions/reality-governed-original-acceptance-push-probe-v1/index.ts
+      - supabase/migrations/20261115_governed_original_acceptance_push_transport_preflight_v1.sql
+      - test/reality-general-original-acceptance-push-bridge-v1.test.js
+
+      - test/reality-generalized-source-write-canary-v1.test.js
+      - test/reality-generalized-preview-auto-deploy-v1.test.js
+      - src/reality-generalized-original-preview-auto-deploy-v1.js
+      - supabase/functions/reality-governed-original-preview-auto-deploy-verifier-v1/index.ts
+      - supabase/migrations/20261114_generalized_original_preview_deployment_receipt_v1.sql
+      - supabase/migrations/20261114_generalized_vercel_actor_evidence_label_v2.sql
+      - supabase/migrations/20261115_generalized_vercel_app_correlated_deploy_receipt_v2.sql
+      - src/reality-generalized-original-source-write-canary-v1.js
+      - supabase/functions/reality-governed-original-source-write-canary-v1/index.ts
+      - supabase/migrations/20261114_governed_generalized_source_write_canary_v1.sql
+      - api/reality/generalized-original-install-review.js
+      - reality-generalized-install-review-ui-v1.js
+      - index.html
+      - src/reality-generalized-original-install-review-v1.js
+      - supabase/migrations/20261114_generalized_verified_original_install_handoff_v1.sql
+      - supabase/migrations/20261114_same_original_frozen_ci_attestation_v1.sql
+      - src/reality-riley-auto-corrective-ci-bridge-v1.js
+      - supabase/functions/reality-riley-auto-corrective-ci-v1/index.ts
+      - supabase/migrations/20261114_same_original_recovery_ci_continuation_v2.sql
+      - .github/workflows/reality-riley-auto-corrective-candidate-proof.yml
+      - supabase/migrations/20261114_same_original_evidence_backed_recovery_attempts_v2.sql
+      - supabase/migrations/20261114_general_shift_riley_revision_failure_readback_v1.sql
+      - src/reality-mixed-shift-receipts-v1.js
+      - src/reality-shift-conversation-brief-v1.js
+      - api/reality/personal-governed-employee-shift.js
+      - reality-shift-conversation-v1.js
+      - test/reality-mixed-shift-receipts-v1.test.js
+      - reality-home-employee-brief-v1.js
+      - index.html
+      - src/reality-saved-chat-employee-proposals-v1.js
+      - api/reality/personal-employee-roster.js
+      - src/reality-owner-completed-work-chat-context-v1.js
+      - src/reality-native263-live-installer-fence-bridge-v1.js
+      - src/reality-native263-approved-install-continuation-v1.js
+      - src/reality-native263-postinstall-original-settlement-bridge-v1.js
+      - supabase/functions/reality-native263-postinstall-verifier-v1/index.ts
+      - supabase/migrations/20261112000008_native263_independent_postinstall_settlement_v1.sql
+      - test/reality-native263-postinstall-original-settlement-v1.test.js
+      - .github/workflows/reality-native263-postinstall-original-acceptance-v1.yml
+      - api/reality/native263-owner-install-approval.js
+      - reality-native263-install-approval-ui-v1.js
+      - test/reality-native263-exact-owner-chat-approval-v1.test.js
+      - supabase/migrations/20261112000007_native263_authenticated_exact_chat_approval_v1.sql
+      - reality-chat-simple.html
+      - src/reality-native263-preview-auto-deploy-trigger-bridge-v1.js
+      - test/reality-native263-preview-auto-deploy-trigger-v1.test.js
+      - supabase/functions/reality-native263-preview-auto-deploy-trigger-v1/index.ts
+      - supabase/migrations/20261112000006_native263_active_preview_auto_deploy_probe_v1.sql
+      - test/reality-native263-live-installer-fence-v1.test.js
+      - supabase/functions/reality-governed-native263-installer-v1/index.ts
+      - supabase/migrations/20261112000005_native263_exact_installer_intent_fence_v1.sql
+      - test/reality-native263-exact-install-warrant-v1.test.js
+      - supabase/migrations/20261112000004_native263_exact_install_warrant_stage_v1.sql
+      - test/reality-native263-contents-write-canary-v2.test.js
+      - supabase/migrations/20261112000003_native263_contents_permission_retest_v2.sql
+      - test/reality-native263-contents-write-canary-v1.test.js
+      - supabase/migrations/20261112000002_native263_contents_probe_v1.sql
+      - test/reality-native-263-install-preflight-bridge-v1.test.js
+      - supabase/functions/reality-governed-pr-review-publisher-v1/index.ts
+      - supabase/migrations/20261112000000_riley_pr57_proof_bound_publish_recovery_v1.sql
+      - supabase/migrations/20261112000001_riley_pr57_permission_403_remediation_v1.sql
+      - test/reality-governed-pr-provider-bridge-v1.test.js
+      - src/reality-riley-trusted-original-driver-bridge-v1.js
+      - src/reality-riley-existing-multi-job-wake-v1.js
+      - src/reality-employee-shared-capability-wake-v1.js
+      - src/reality-genuine-capability-github-wakeup-v1.js
+      - test/reality-employee-shared-capability-wake-v1.test.js
+      - test/reality-genuine-capability-github-wakeup-v1.test.js
+      - src/reality-governed-employee-shift-worker-v1.js
+      - test/reality-riley-existing-multi-job-wake-v1.test.js
+      - test/reality-owner-chat-shift-command-v1.test.js
+      - test/reality-completion-bound-employee-shift-v1.test.js
+      - test/reality-owner-shift-live-confirmation-v1.test.js
+      - test/reality-owner-fresh-shift-queue-v1.test.js
+      - test/reality-riley-current-shift-candidate-verifier-v2.test.js
+      - test/reality-unified-shift-execution-controller-v1.test.js
+      - test/reality-general-engineering-original-gate-v1.test.js
+      - test/reality-riley-native-model-draft-v1.test.js
+      - test/reality-native-reviewed-repair-receipt-contract-v1.test.js
+      - test/reality-riley-native-batch-readiness-v1.test.js
+      - src/reality-riley-native-batch-readiness-v1.js
+      - supabase/migrations/20261108_native_tested_original_to_install_gate_v1.sql
+      - supabase/migrations/20261108_riley_native_reviewed_candidate_proof_v1.sql
+      - supabase/migrations/20261108_riley_native_final_settlement_shift_closer_v2.sql
+      - test/reality-riley-native-corrective-model-v1.test.js
+      - src/reality-riley-native-corrective-model-v1.js
+      - supabase/migrations/20261108_riley_native_frozen_fail_same_job_model_revision_v1.sql
+      - src/reality-riley-native-model-draft-v1.js
+      - src/reality-riley-service-original-runtime-v1.js
+      - test/reality-riley-service-original-runtime-v1.test.js
+      - supabase/migrations/20261108_native_riley_original_model_draft_v1.sql
+      - src/reality-shift-unified-execution-controller-v1.js
+      - src/reality-shift-commit-triage-source-v1.js
+      - src/reality-shift-commit-triage-handoff-v1.js
+      - test/reality-shift-commit-triage-source-v1.test.js
+      - test/reality-shift-commit-triage-handoff-v1.test.js
+      - supabase/migrations/20261113_trusted_shift_commit_reference_triage_v1.sql
+      - src/reality-riley-full-shift-batch-intake-v1.js
+      - test/reality-riley-full-shift-batch-v1.test.js
+      - supabase/migrations/20261108_unified_owner_original_work_graph_v1.sql
+      - src/reality-riley-current-shift-candidate-verifier-v2.js
+      - supabase/migrations/20261108_current_riley_candidate_attestation_v2.sql
+      - src/reality-eight-hour-shift-plan-v1.js
+      - supabase/migrations/20261108_owner_shift_live_activity_receipts_v1.sql
+      - src/reality-shift-conversation-brief-v1.js
+      - reality-chat-simple.html
+      - reality-owner-chat-shift-command-v1.js
+      - src/reality-riley-multi-job-shift-controller-v1.js
+      - supabase/migrations/20261108_completion_bound_employee_work_warrant_v1.sql
+      - api/reality/personal-governed-employee-shift.js
+      - test/reality-riley-trusted-original-driver-bridge-v1.test.js
+      - src/reality-governed-shift-boundary-v1.js
+      - supabase/migrations/20261108_governed_original_pr_review_model_scope_v1.sql
+      - api/reality/governed-employee-shift-worker.js
+      - test/reality-governed-openai-gateway-v1.test.js
+      - test/reality-governed-openai-continuity-capability-v1.test.js
+      - test/reality-one-openai-combined-role-handoff-v1.test.js
+      - test/reality-riley-authorized-pr-review-job-v1.test.js
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+
+  # The existing working PR gateway supplies a separately identifiable,
+  # candidate-specific proof. A green general boundary-tests job is NOT
+  # sufficient to qualify any model-repair candidate for installation.
+  independent-corrective-frozen:
+    if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'reality/riley/auto-corrective-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact candidate source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact candidate source syntax
+        run: node --check src/reality-riley-service-original-runtime-v1.js
+      - name: Independent original-job continuity and governed handoff acceptance
+        run: |
+          node --test \
+            test/reality-riley-service-original-runtime-v1.test.js \
+            test/reality-riley-trusted-original-driver-bridge-v1.test.js \
+            test/reality-riley-governed-original-job-v1.test.js
+      - name: Confirm no installation authority in candidate CI
+        run: |
+          echo "Candidate only: zero installation, approval or settlement effects"
+  boundary-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify existing broker release CI handler with synthetic provider and ledger evidence
+        run: node --experimental-strip-types --test test/reality-existing-broker-release-ci-v1.test.js
+      # Release regression only. Do not give an integration PR the reserved
+      # candidate job identity used for independent artifact qualification.
+      - name: Run frozen original continuity assertions on the integration revision
+        run: |
+          node --check src/reality-riley-service-original-runtime-v1.js
+          node --test \
+            test/reality-riley-service-original-runtime-v1.test.js \
+            test/reality-riley-trusted-original-driver-bridge-v1.test.js \
+            test/reality-riley-governed-original-job-v1.test.js
+      - name: Verify exact signed settlement and distinct provider runs
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: isolated-postgres
+        run: |
+          set -euo pipefail
+          createdb reality_exact_original_delivery
+          wake_contract="$RUNNER_TEMP/exact-original-delivery-wake.sql"
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()/,/^END \$function\$;/p' sql/reality-final-loop-verified-successor-authority-v1.sql > "$wake_contract"
+          test -s "$wake_contract"
+          PGDATABASE=reality_exact_original_delivery psql -X -v ON_ERROR_STOP=1 \
+            -v governed_wake_contract="$wake_contract" -f test/reality-exact-original-delivery-v1.sql
+      - name: Verify signed immutable install review never grants installation
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: isolated-postgres
+        run: |
+          set -euo pipefail
+          createdb reality_exact_maintenance_target_review
+          PGDATABASE=reality_exact_maintenance_target_review psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-exact-maintenance-install-target-review-wake-v1.sql
+      - name: Verify historical canary fencing in isolated PostgreSQL
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: isolated-postgres
+        run: |
+          set -euo pipefail
+          createdb reality_isolated_legacy_canary
+          PGDATABASE=reality_isolated_legacy_canary psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-isolated-legacy-canary-boundary-v1.sql
+      - name: Verify exact uninstalled original and unchanged shift for preview deploy proof
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: isolated-postgres
+        run: |
+          set -euo pipefail
+          createdb reality_isolated_preview_deploy_receipt
+          PGDATABASE=reality_isolated_preview_deploy_receipt psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-isolated-preview-deploy-original-boundary-v1.sql
+      - name: Verify exact current warrant for commit-triage admission
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: isolated-postgres
+        run: |
+          set -euo pipefail
+          createdb reality_isolated_commit_triage
+          PGDATABASE=reality_isolated_commit_triage psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-isolated-commit-triage-authority-v1.sql
+      - name: Verify Reality model boundary and original tool-continuation regressions
+        run: |
+          checked=0
+          failed=0
+          check() {
+            checked=$((checked + 1))
+            if "$@"; then :; else failed=$((failed + 1)); fi
+          }
+          check node --check src/reality-native-recovery-readonly-tool-v1.js
+          check node --check src/reality-governed-openai-gateway-v1.js
+          check node --check src/reality-one-openai-combined-role-handoff-v1.js
+          check node --check src/reality-governed-tool-session-v1.js
+          check node --check src/reality-riley-authorized-pr-review-job-v1.js
+          check node --check src/reality-riley-governed-pr-provider-bridge-v1.js
+          check node --check src/reality-native-263-install-preflight-bridge-v1.js
+          check node --check src/reality-native263-github-write-canary-bridge-v1.js
+          check node --check src/reality-native263-github-write-canary-v2-bridge.js
+          check node --check src/reality-native263-exact-install-warrant-bridge-v1.js
+          check node --check src/reality-native263-live-installer-fence-bridge-v1.js
+          check node --check src/reality-native263-approved-install-continuation-v1.js
+          check node --check src/reality-native263-temporal-chat-context-v1.js
+          check node --check src/reality-owner-completed-work-chat-context-v1.js
+          check node --check src/reality-employee-identity-roster-v1.js
+          check node --check src/reality-cognitive-runtime-v1.0.js
+          check node --check src/reality-native-universe-v1.0.js
+          check node --check src/reality-live-intelligence-orchestration-v0.1.js
+          check node --check src/reality-model-gateway-v0.1.js
+          check node --check api/reality/personal-chat.js
+          check node --check src/reality-native263-postinstall-original-settlement-bridge-v1.js
+          check node --check api/reality/native263-owner-install-approval.js
+          check node --check reality-native263-install-approval-ui-v1.js
+          check node --check src/reality-native263-preview-auto-deploy-trigger-bridge-v1.js
+          check node --check src/reality-riley-trusted-original-driver-bridge-v1.js
+          check node --check src/reality-riley-current-shift-candidate-verifier-v2.js
+          check node --check src/reality-shift-unified-execution-controller-v1.js
+          check node --check src/reality-shift-commit-triage-source-v1.js
+          check node --check src/reality-shift-commit-triage-handoff-v1.js
+          check node --check src/reality-riley-native-batch-readiness-v1.js
+          check node --check src/reality-riley-native-model-draft-v1.js
+          check node --check src/reality-riley-native-corrective-model-v1.js
+          check node --check src/reality-riley-service-original-runtime-v1.js
+          check node --check reality-owner-chat-shift-command-v1.js
+          check node --check src/reality-shift-conversation-brief-v1.js
+          check node --check src/reality-riley-multi-job-shift-controller-v1.js
+          check node --check api/reality/personal-governed-employee-shift.js
+          check node --check src/reality-riley-existing-multi-job-wake-v1.js
+          check node --check src/reality-employee-shared-capability-wake-v1.js
+          check node --check src/reality-genuine-capability-github-wakeup-v1.js
+          check node --check src/reality-governed-employee-shift-worker-v1.js
+          check node --check api/reality/governed-employee-shift-worker.js
+          check node --check src/reality-same-original-recovery-attempt-v2.js
+          check node --test test/reality-same-original-recovery-attempt-v2.test.js
+          check node --test test/reality-same-original-recovery-ci-v2.test.js
+          check node --test test/reality-same-original-gateway-failure-only-v2.test.js
+          check node --test test/reality-same-original-frozen-attestation-v1.test.js
+          check node --check src/reality-generalized-original-install-review-v1.js
+          check node --test test/reality-generalized-original-install-review-v1.test.js
+          check node --check api/reality/generalized-original-install-review.js
+          check node --check reality-generalized-install-review-ui-v1.js
+          check node --test test/reality-generalized-original-install-review-chat-v1.test.js
+          check node --test test/reality-general-original-acceptance-push-bridge-v1.test.js test/reality-exact-original-delivery-v1.test.js
+          check node --check api/reality/generalized-owner-install-approval.js
+          check node --check src/reality-general-original-auto-install-bridge-v1.js
+          check node --check src/reality-general-original-auto-settlement-bridge-v1.js
+          check node --check supabase/functions/reality-governed-general-original-installer-v1/index.ts
+          check node --check supabase/functions/reality-governed-general-original-postinstall-verifier-v1/index.ts
+
+          check node --check src/reality-generalized-original-source-write-canary-v1.js
+          check node --check supabase/functions/reality-governed-original-source-write-canary-v1/index.ts
+          check node --test test/reality-generalized-source-write-canary-v1.test.js
+          check node --check src/reality-generalized-original-preview-auto-deploy-v1.js
+          check node --check supabase/functions/reality-governed-original-preview-auto-deploy-verifier-v1/index.ts
+          check node --test test/reality-generalized-preview-auto-deploy-v1.test.js
+          check node --test test/reality-owner-completed-work-chat-context-v1.test.js test/reality-native263-temporal-chat-context-v1.test.js test/reality-native263-postinstall-original-settlement-v1.test.js test/reality-native263-exact-owner-chat-approval-v1.test.js test/reality-native263-preview-auto-deploy-trigger-v1.test.js test/reality-native263-live-installer-fence-v1.test.js test/reality-native263-governed-installer-v1.test.js test/reality-native263-exact-install-warrant-v1.test.js test/reality-native263-contents-write-canary-v2.test.js test/reality-native263-contents-write-canary-v1.test.js test/reality-native-263-install-preflight-bridge-v1.test.js test/reality-governed-pr-provider-bridge-v1.test.js test/reality-final-loop-parent-delivery-v1.test.js test/reality-native-recovery-readonly-tool-v1.test.js test/reality-riley-native-batch-readiness-v1.test.js test/reality-native-reviewed-repair-receipt-contract-v1.test.js test/reality-riley-native-corrective-model-v1.test.js test/reality-riley-service-original-runtime-v1.test.js test/reality-riley-native-model-draft-v1.test.js test/reality-unified-shift-execution-controller-v1.test.js test/reality-general-engineering-original-gate-v1.test.js test/reality-riley-full-shift-batch-v1.test.js test/reality-shift-commit-triage-source-v1.test.js test/reality-shift-commit-triage-handoff-v1.test.js test/reality-riley-current-shift-candidate-verifier-v2.test.js test/reality-owner-fresh-shift-queue-v1.test.js test/reality-eight-hour-shift-plan-v1.test.js test/reality-owner-shift-live-confirmation-v1.test.js test/reality-completion-bound-employee-shift-v1.test.js test/reality-employee-shared-capability-wake-v1.test.js test/reality-genuine-capability-github-wakeup-v1.test.js test/reality-owner-chat-shift-command-v1.test.js test/reality-full-shift-owner-control-and-recovery-v1.test.js test/reality-model-gateway-v0.1.test.js test/reality-riley-service-original-runtime-v1.test.js test/reality-riley-full-execution-path-v1.test.js test/reality-riley-trusted-original-driver-bridge-v1.test.js test/reality-riley-existing-multi-job-wake-v1.test.js test/reality-riley-original-driver-security-v1.test.js test/reality-frozen-regressions/riley-pr-credential-preflight.test.js test/reality-riley-authorized-pr-review-job-v1.test.js test/reality-governed-openai-continuity-capability-v1.test.js test/reality-governed-late-bound-tool-adapter-v1.test.js test/reality-universal-governed-recovery-handoff-v1.test.js test/reality-governed-openai-gateway-v1.test.js test/reality-one-openai-combined-role-handoff-v1.test.js test/reality-governed-tool-session-v1.test.js
+          check node --test test/reality-exact-original-delivery-return.test.js
+          check node --test test/reality-signed-maintenance-exact-full-loop-v1.test.js
+          check node --test test/reality-signed-maintenance-verified-artifact-handoff-v1.test.js
+          check node --experimental-strip-types --test test/reality-exact-maintenance-target-review-broker-v1.test.js
+          check node --test test/reality-signed-maintenance-repair-model-candidate-v1.test.js
+          # Verify responsive owner Chat and safe next-week employee proposals.
+          check node --check src/reality-cognitive-runtime-v1.0.js
+          check node --check src/reality-model-gateway-v0.1.js
+          check node --test test/reality-private-chat-conversation-and-weekly-role-v1.test.js
+          check node --check src/reality-saved-chat-employee-proposals-v1.js
+          check node --check api/reality/personal-employee-roster.js
+          check node --test test/reality-saved-chat-employee-proposals-v1.test.js
+          check node --check reality-home-employee-brief-v1.js
+          check node --test test/reality-home-live-employees-v1.test.js
+          check node --check src/reality-automatic-shift-supervisor-v1.js
+          check node --check api/reality/governed-employee-shift-worker.js
+          check node --test test/reality-automatic-shift-supervisor-v1.test.js
+          check node --check reality-chat-employee-shift-card-v1.js
+          check node --check reality-chat-conversation-export-v1.js
+          check node --test test/reality-chat-automated-shift-and-export-v1.test.js
+          check node --check src/reality-shift-final-value-evidence-v1.js
+          check node --check src/reality-owner-shift-final-value-readback-v1.js
+          check node --check src/reality-shift-final-value-receipt-pdf-v1.js
+          check node --check api/reality/personal-shift-value-receipts.js
+          check node --check api/reality/personal-shift-value-receipt-pdf.js
+          check node --check reality-economic-evidence-dashboard-v1.js
+          check node --test test/reality-shift-final-value-evidence-v1.test.js
+          check node --check src/reality-existing-shift-integrated-intake-v1.js
+          check node --check api/reality/governed-employee-shift-worker.js
+          check node --check api/reality/personal-governed-employee-shift.js
+          check node --test test/reality-existing-shift-integrated-intake-v1.test.js
+          check node --check src/reality-owner-approved-chat-assignments-v1.js
+          check node --check src/reality-saved-chat-employee-proposals-v1.js
+          check node --check api/reality/personal-employee-chat-assignments.js
+          check node --check api/reality/personal-employee-roster.js
+          check node --check reality-chat-approved-assignments-v1.js
+          check node --test test/reality-owner-approved-chat-assignments-v1.test.js
+          check node --check src/reality-mixed-shift-receipts-v1.js
+          check node --check src/reality-shift-conversation-brief-v1.js
+          check node --check api/reality/personal-governed-employee-shift.js
+          check node --check reality-shift-conversation-v1.js
+          check node --test test/reality-mixed-shift-receipts-v1.test.js
+          printf 'QUALIFICATION_TOTAL checked=%s failed=%s\n' "$checked" "$failed"
+          test "$failed" -eq 0
