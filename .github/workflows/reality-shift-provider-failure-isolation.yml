@@ -31,8 +31,8 @@ jobs:
             git worktree remove --force "$RUNNER_TEMP/legacy-provider-isolation"
             node --test --test-reporter=tap --test-name-pattern='signed preview worker fences source epoch drift' test/reality-isolated-historical-checkpoint-v1.test.js |
               tee "$RUNNER_TEMP/active-sibling-isolation.tap"
-            grep -q '^# pass 1
- "$RUNNER_TEMP/active-sibling-isolation.tap"
+            grep -q '^# pass 1$' "$RUNNER_TEMP/active-sibling-isolation.tap"
+            grep -q '^# fail 0$' "$RUNNER_TEMP/active-sibling-isolation.tap"
           else
             node --test test/reality-shift-provider-failure-isolation.test.js
           fi
