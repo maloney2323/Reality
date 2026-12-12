@@ -191,6 +191,61 @@ function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
  return freeze({status:'SOURCE_SCOPED_UNIVERSE_EXPERIENCE_READ_ONLY',verified_source_experiences:scoped.verified_experiences,
   current_source_knowledge_gap:gap,execution_authorized:false,capability_improvement_measured:false});
 }
+// One owner-scoped PPF view for discovery and signed Final Loop diagnosis.
+// Only the already validated incident supplies the original and proof gates.
+// A newer head is drift to reconcile, never history for a different claim.
+function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sourceVerified}={}){
+ const e=incident?.source_evidence;
+ if(incident&&(!e||incident.owner_id!==ownerId||e.owner_id!==ownerId||
+  incident.shift_id!==e.shift_id||e.source_ref&&e.source_ref!==sourceRef))
+  throw Error('TEMPORAL_INQUIRY_SCOPE_MISMATCH');
+ const feedback=time?.final_loop_universe_feedback;
+ const sameScope=!incident||!!feedback&&feedback.shift_id===incident.shift_id&&
+  feedback.continuity_root_id===e.continuity_root_id;
+ let experience=projectEmployeeSourceExperience({ownerId,sourceRef,time:sameScope?time:null});
+ const available=experience.status==='SOURCE_SCOPED_UNIVERSE_EXPERIENCE_READ_ONLY';
+ const drift=!!incident&&available&&feedback.continuity_head_sha256!==e.continuity_head_sha256;
+ if(drift)experience=projectEmployeeSourceExperience({ownerId,sourceRef});
+ const gap=experience.current_source_knowledge_gap;
+ const differentOriginal=!!(incident&&gap&&gap.original_work_id!==e.original_work_id);
+ if(differentOriginal)experience=freeze({...experience,current_source_knowledge_gap:null});
+ const history=experience.verified_source_experiences;
+ const settled=!!incident&&history.some(x=>x.original_work_id===e.original_work_id);
+ const uncertain=e?.worker_outcome==='OUTCOME_UNKNOWN'||e?.provider_state==='RESERVED_OUTCOME_UNRESOLVED'||
+  e?.blocker_code==='FINAL_LOOP_UNRESOLVED_INVOCATION_INVESTIGATION_REQUIRED';
+ const constraint=uncertain?'RECONCILE_EFFECT_WITHOUT_REPLAY':settled?'RECONCILE_SETTLED_ORIGINAL':
+  drift||differentOriginal?'RECONCILE_CONTINUITY_IDENTITY':null;
+ const failures=incident&&recurrence?.incident_id===incident.incident_id&&
+  recurrence.evidence_sha256===incident.evidence_sha256?recurrence.observed_failures:null;
+ const targets=[];
+ // Bind each model reference to this observation, not a reusable list index.
+ const add=(dimension,subject,anchor)=>{
+  const id=createHash('sha256').update(JSON.stringify([ownerId,sourceRef,incident?.shift_id,
+   incident?.incident_id,incident?.lease_id,incident?.evidence_sha256,dimension,subject,anchor]))
+   .digest('hex').slice(0,20);
+  targets.push(freeze({id,dimension,subject,anchor}));
+ };
+ if(constraint)add('PRESENT',constraint,incident.evidence_sha256);
+ else{
+  for(const row of failures??[])add('PAST',row.failure_reason,row.fingerprint_sha256);
+  for(const row of history)add('PAST','SETTLED_DO_NOT_REPLAY',row.parent_settlement_receipt_id);
+  if(experience.current_source_knowledge_gap)add('PRESENT',gap.status,gap.continuity_observation_sha256);
+  const gates=Array.isArray(e?.unresolved_proof_gates)?e.unresolved_proof_gates:[];
+  for(const gate of new Set(gates.filter(x=>typeof x==='string'&&/^[A-Z][A-Z0-9_]{2,95}$/.test(x)).slice(0,8)))
+   add('PRESENT',gate,incident.evidence_sha256);
+  add('PRESENT',sourceVerified?'CURRENT_SOURCE_RELEVANCE':'CURRENT_SOURCE_EVIDENCE_MISSING',incident?.evidence_sha256??sourceRef);
+  add('FUTURE','INDEPENDENT_OUTCOME_REQUIRED',e?.original_work_id??sourceRef);
+ }
+ return freeze({experience,inquiry:freeze({
+  past:freeze({verified_settlements:available&&!drift?history.length:null,
+   observed_failure_kinds:failures?.length??null,root_cause_verified:false}),
+  present:freeze({original_work_id:e?.original_work_id??null,source_observed:sourceVerified===true,
+   continuity_head_changed:available&&incident?drift:null,constraint}),
+  future:freeze({independent_proof_required:true,prediction_verified:false}),
+  targets:freeze(targets),candidate_limit:incident?3:6,
+  execution_authorized:false,replay_authorized:false
+ })});
+}
 // Reuse the existing outcome/experience projection and executive intelligence.
  // Both the owner and signed worker receive one result from the same evidence.
  // No independent provider call, storage, dispatch or authority is introduced.
@@ -2086,7 +2141,7 @@ export const Universe=freeze({
  inspectOperationalTriggerInput,inspectOperationalTriggerReturn,normalizeVerifiedRecoveryFailure,
  projectFinalLoopOperationalIntelligence,readSignedPostActionUniverseFeedback,readSignedWholeCycleVerdict,readExistingMaintenanceCaseCiRoute,projectOwnerScopedFinalLoopObservations,
  projectFinalLoopProviderReviewTransition,
- projectEmployeeSourceExperience,
+ projectEmployeeSourceExperience,projectTemporalInquiry,
  hasVerifiedEvidenceCapabilityOutcome,
  boundedRegisteredCapabilityCheckpoint,selectClaimedEvidenceCapability,selectEngineeringDispatchScope,
  selectCorrectiveCiCapability,resolveQualifiedCapabilityKey,selectRegisteredCapabilityKey,

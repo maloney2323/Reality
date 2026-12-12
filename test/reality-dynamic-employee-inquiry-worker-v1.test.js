@@ -286,6 +286,10 @@ test('employee inquiry consumes bounded Universe experience rather than a second
  const original=f.options.invokeModel;
  f.options.invokeModel=async payload=>{seen=JSON.parse(payload.input[1].content[0].text);return original(payload)};
  await generate(f.options);
+ assert.equal(seen.universe_ppf.past.verified_settlements,null);
+ assert.equal(seen.universe_ppf.present.source_observed,true);
+ assert.equal(seen.universe_ppf.future.prediction_verified,false);
+ assert.equal(seen.universe_ppf.execution_authorized,false);
  assert.equal(seen.source_scoped_verified_experience.status,'SOURCE_EXPERIENCE_UNAVAILABLE');
  assert.deepEqual(seen.source_scoped_verified_experience.verified_source_experiences,[]);
  assert.equal(seen.source_scoped_verified_experience.execution_authorized,false);
@@ -313,6 +317,8 @@ test('employee inquiry consumes bounded Universe gap without turning unknown int
   const result=await generate(f.options);
   assert.equal(result.execution_authorized,false);
   assert.equal(f.calls.filter(x=>x.name==='reality_record_owner_employee_time_inquiry_v1').length,1);
+  assert.equal(seen.universe_ppf.targets.some(x=>x.subject==='CURRENT_SOURCE_INDEPENDENT_OUTCOME_UNRESOLVED'),
+   seen.source_scoped_verified_experience.current_source_knowledge_gap!==null);
   return seen.source_scoped_verified_experience;
  };
  const baseline=await capture({...time,final_loop_shared_continuity_guard:{...time.final_loop_shared_continuity_guard,
@@ -326,4 +332,17 @@ test('employee inquiry consumes bounded Universe gap without turning unknown int
  const wrong=await capture({...time,final_loop_shared_continuity_guard:{...time.final_loop_shared_continuity_guard,
   handoffs:[{...handoff,source_ref:'https://github.com/example/repo/issues/999'}]}});
  assert.equal(wrong.current_source_knowledge_gap,null);
+});
+
+test('foreign owner totals cannot influence employee PPF inquiry',async()=>{
+ const f=stub();let seen;
+ const original=f.options.invokeModel;
+ f.options.readTime=async()=>({owner_id:claimId,owner_scope_verified:true,read_only:true,
+  past:{status:'INDEPENDENT_HISTORY_VERIFIED',verified_final_loop_receipts:1234},
+  present:{status:'OWNER_SHIFT_HISTORY_READBACK_VERIFIED',active_shift_count:1234}});
+ f.options.invokeModel=async p=>{seen=JSON.parse(p.input[1].content[0].text);return original(p)};
+ await generate(f.options);
+ assert.equal(seen.past_independently_verified_final_receipts,null);
+ assert.equal(seen.present_active_shifts,null);
+ assert.equal(seen.universe_ppf.past.verified_settlements,null);
 });
