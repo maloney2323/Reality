@@ -194,6 +194,49 @@ function projectEmployeeSourceExperience({ownerId,sourceRef,time:ownerTime}={}){
 // One owner-scoped PPF view for discovery and signed Final Loop diagnosis.
 // Only the already validated incident supplies the original and proof gates.
 // A newer head is drift to reconcile, never history for a different claim.
+// Owner-level operational context is advisory, never source-level proof.
+ // Do not expose it to a signed incident claim whose evidence scope is narrower.
+function projectOwnerInquiryIntelligence(ownerId,time){
+ if(time?.ok!==true||time.status!=='REALITY_OWNER_TIME_HORIZON_READ_ONLY'||
+  time.owner_id!==ownerId||time.owner_scope_verified!==true||time.read_only!==true||
+  time.approved_new_work_by_read!==false||time.shift_started_by_read!==false||
+  time.deployment_changed_by_read!==false||time.billing_changed_by_read!==false||
+  time.new_jobs_created_by_read!==0||time.verified_cash_savings_usd!==null)
+  return null;
+ const count=(r,k)=>Number.isSafeInteger(r?.[k])&&r[k]>=0?r[k]:null;
+ const now=Date.now(),future=time.future;
+ let admission=null;
+ try{
+  const a=validateUniverseAdmissionInventory(time.universe_admission_inventory,{ownerId});
+  if(a.observed_at_ms<=now+1000&&now-a.observed_at_ms<=60_000)
+   admission=freeze({
+    status:'OBSERVED_QUALIFICATION_RECORDS_NOT_JOBS',
+    observed_at_ms:a.observed_at_ms,
+    unlinked_nonterminal_count:a.unlinked_nonterminal_count,
+    current_independent_source_review_count:a.current_independent_source_review_count,
+    exact_business_warrant_gap_count:a.exact_business_warrant_gap_count,
+    linked_independent_settlement_count:a.linked_independent_settlement_count
+   });
+ }catch{/* Unavailable evidence is not a zero backlog. */}
+ const checked=Date.parse(future?.source_checked_at||'');
+ const fresh=future?.status==='OWNER_DISCOVERY_OBSERVATIONS_VERIFIED'&&
+  future.snapshot_stale===false&&future.observations_are_not_authorized_work===true&&
+  future.qualified_executable_jobs===0&&Number.isFinite(checked)&&
+  checked<=now+5*60_000&&now-checked<=12*60*60_000;
+ const discovery=fresh?freeze({
+  status:'OBSERVED_DISCOVERY_COUNTS_NOT_EXECUTION_PROOF',
+  source_checked_at:future.source_checked_at,
+  review_observations_needing_current_proof:count(future,'review_observations_needing_current_proof'),
+  historical_observations_needing_refresh:count(future,'historical_observations_needing_refresh'),
+  settled_observations_not_to_replay:count(future,'settled_observations_not_to_replay')
+ }):null;
+ return freeze({
+  scope:'OWNER_AGGREGATE_ADVISORY_ONLY',
+  qualification:admission,discovery,
+  aggregates_do_not_establish_claimed_source_state:true,
+  execution_authorized:false,original_job_completed:false
+ });
+}
 function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sourceVerified}={}){
  const e=incident?.source_evidence;
  if(!UUID.test(ownerId||'')||(!incident&&!validRef(sourceRef))||
@@ -251,6 +294,7 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
   present:freeze({original_work_id:e?.original_work_id??null,source_observed:sourceVerified===true,
    continuity_head_changed:available&&incident?drift:null,constraint}),
   future:freeze({independent_proof_required:true,prediction_verified:false}),
+  ...(!incident?{owner_intelligence:projectOwnerInquiryIntelligence(ownerId,time)}:{}),
   targets:freeze(targets),candidate_limit:incident?3:6,
   execution_authorized:false,replay_authorized:false
  })});

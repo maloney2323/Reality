@@ -346,3 +346,54 @@ test('foreign owner totals cannot influence employee PPF inquiry',async()=>{
  assert.equal(seen.present_active_shifts,null);
  assert.equal(seen.universe_ppf.past.verified_settlements,null);
 });
+
+test('existing employee inquiry receives fresh cross-domain qualification and discovery intelligence without authority',async()=>{
+ const stamp=now();
+ const inventory={status:'OWNER_UNIVERSE_ADMISSION_INVENTORY_READ_ONLY',
+  owner_id:owner,shift_id:null,observed_at_ms:Date.now(),read_only:true,
+  original_job_admitted:false,owner_approval_granted:false,warrant_granted:false,
+  execution_authorized:false,installation_authorized:false,production_changed:false,
+  budget_reservation_verified:false,canonical_admission_contract_complete:false,
+  route_count:8,unlinked_nonterminal_count:5,current_independent_source_review_count:2,
+  exact_business_warrant_gap_count:1,linked_independent_settlement_count:3,
+  active_shift_count:1,items:[],private_note:'never expose raw inventory'};
+ const time={ok:true,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_id:owner,
+  owner_scope_verified:true,read_only:true,approved_new_work_by_read:false,
+  shift_started_by_read:false,deployment_changed_by_read:false,billing_changed_by_read:false,
+  new_jobs_created_by_read:0,verified_cash_savings_usd:null,
+  future:{status:'OWNER_DISCOVERY_OBSERVATIONS_VERIFIED',snapshot_stale:false,
+   observations_are_not_authorized_work:true,qualified_executable_jobs:0,
+   source_checked_at:stamp,review_observations_needing_current_proof:4,
+   historical_observations_needing_refresh:2,settled_observations_not_to_replay:3},
+  universe_admission_inventory:inventory};
+ const capture=async readback=>{
+  const f=stub();let seen;const original=f.options.invokeModel;
+  f.options.readTime=async()=>readback;
+  f.options.invokeModel=async payload=>{
+   seen=JSON.parse(payload.input[1].content[0].text);
+   return original(payload);
+  };
+  const result=await generate(f.options);
+  assert.equal(result.execution_authorized,false);
+  assert.equal(result.original_job_completed,false);
+  assert.equal(JSON.stringify(seen).includes('never expose raw inventory'),false);
+  return seen.universe_ppf.owner_intelligence;
+ };
+ const absent=await capture({...time,universe_admission_inventory:null,future:null});
+ assert.equal(absent.qualification,null);assert.equal(absent.discovery,null);
+ const informed=await capture(time);
+ assert.equal(informed.qualification.unlinked_nonterminal_count,5);
+ assert.equal(informed.qualification.exact_business_warrant_gap_count,1);
+ assert.equal(informed.discovery.historical_observations_needing_refresh,2);
+ assert.equal(informed.discovery.settled_observations_not_to_replay,3);
+ assert.equal(informed.aggregates_do_not_establish_claimed_source_state,true);
+ assert.equal(informed.execution_authorized,false);
+ const stale=await capture({...time,
+  universe_admission_inventory:{...inventory,observed_at_ms:Date.now()-120000},
+  future:{...time.future,snapshot_stale:true}});
+ assert.equal(stale.qualification,null);assert.equal(stale.discovery,null);
+ const mismatched=await capture({...time,universe_admission_inventory:{...inventory,owner_id:claimId}});
+ assert.equal(mismatched.qualification,null);
+ assert.equal(await capture({...time,owner_id:claimId}),null);
+ assert.equal(await capture({...time,approved_new_work_by_read:true}),null);
+});

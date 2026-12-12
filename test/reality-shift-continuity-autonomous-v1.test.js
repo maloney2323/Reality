@@ -1169,6 +1169,7 @@ test('scheduled architectural blocker reaches existing investigator with origina
     const exp=input.source_scoped_verified_universe_experience;
     assert.equal(exp.verified_source_experiences.length,expected);
     assert.equal(input.universe_ppf.past.verified_settlements,expected||null);
+    assert.equal('owner_intelligence' in input.universe_ppf,false);
     assert.equal(input.universe_ppf.targets.some(t=>t.anchor===historicReceipt),!!expected);
     assert.equal(exp.execution_authorized,false);
     assert.equal(exp.capability_improvement_measured,false);

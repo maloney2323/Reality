@@ -274,6 +274,7 @@ export async function generateOneEmployeeTemporalInquiry({
      'Develop one to six distinct unanswered inquiry candidates from the evidence and role. '+
      'Use any relevant Past, Present and Future perspectives; do not force a question where evidence is absent. '+
      'Use universe_ppf targets to find gaps. Compare plausible explanations and prioritize independent evidence that could disprove your leading one. '+
+     'Use optional universe_ppf.owner_intelligence to distinguish current-proof, historical-refresh and qualification gaps when assessing the value of this exact inquiry. Aggregate counts are not evidence about this source, not authority, and must not justify replay or new work. Null means unavailable, not zero. '+
      'State how a contrary observation would change the recommendation. Missing history is unknown, never evidence of failure. '+
      'Propose concise categories that fit the source, not a fixed list. A hypothesis, inference or prediction is not verified. '+
      'State the evidence needed for each candidate. Select exactly one candidate verbatim as question; only it is recorded by this claim. '+
