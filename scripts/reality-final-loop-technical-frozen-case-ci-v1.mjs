@@ -55,6 +55,7 @@ check(process.env.GITHUB_ACTIONS==='true'&&
 const commit=git(['rev-parse','HEAD']);
 const trustedBranch='feature/final-loop-governed-qualification-handoff-20261123';
 check(SHA.test(commit),'CURRENT_GITHUB_COMMIT_IDENTITY_MISMATCH');
+let isolatedStagingLineage=null;
 if(process.env.GITHUB_EVENT_NAME==='push'){
  check(commit===process.env.GITHUB_SHA,'CURRENT_GITHUB_COMMIT_IDENTITY_MISMATCH');
  check(process.env.GITHUB_REF==='refs/heads/'+trustedBranch,'PREVIEW_BRANCH_ONLY');
@@ -68,12 +69,18 @@ if(process.env.GITHUB_EVENT_NAME==='push'){
  const thinWorkerRestorationDraft=event.number===502&&pr?.number===502&&pr.draft===true&&
   pr.head?.ref==='refactor/universe-thin-worker-20261208'&&
   pr.base?.ref==='fix/final-loop-unified-runtime-convergence-20261129';
+ // The existing isolated preview PR may reproduce the technical test, but
+ // only for the exact qualified source lineage and immutable proof inputs.
+ // This narrow admission never accepts pushes, forks or other PRs.
+ const isolatedStagingProof=event.number===266&&pr?.number===266&&
+  process.env.GITHUB_REF==='refs/pull/266/merge'&&
+  pr.head?.ref==='reality/isolated-openai-governance-gateway-20261108';
  check(pr?.head?.repo?.full_name===process.env.GITHUB_REPOSITORY&&
   pr?.base?.repo?.full_name===process.env.GITHUB_REPOSITORY&&
   pr.head.repo.id===event.repository?.id&&pr.base.repo.id===event.repository?.id&&
   SHA.test(pr.head.sha||'')&&SHA.test(pr.base.sha||'')&&
   pr.head.ref===process.env.GITHUB_HEAD_REF&&pr.base.ref===process.env.GITHUB_BASE_REF&&
-  (pr.head.ref===trustedBranch||pr.base.ref===trustedBranch||thinWorkerRestorationDraft),
+  (pr.head.ref===trustedBranch||pr.base.ref===trustedBranch||thinWorkerRestorationDraft||isolatedStagingProof),
   'PR_HEAD_ONLY');
  check(commit===pr.head.sha&&
   git(['rev-parse',process.env.GITHUB_SHA+'^1'])===pr.base.sha&&
@@ -108,6 +115,19 @@ check(spec&&typeof spec==='object'&&!Array.isArray(spec)&&
  spec.original_job_completed===false&&
  spec.installation_authorized===false&&spec.production_changed===false,
  'FROZEN_RECOVERY_CASE_SOURCE_PROOF_FIELDS_INVALID');
+if(process.env.GITHUB_REF==='refs/pull/266/merge'){
+ const qualifiedDraft='f6801b8e4dedfef33fc502a0cbeb9ede23a74c2f';
+ check(file==='reality-final-loop-recovery-case-specs/pr307-uncertain-provider-technical-recovery-v1.json',
+  'ISOLATED_STAGING_FROZEN_CASE_ONLY');
+ git(['merge-base','--is-ancestor',qualifiedDraft,commit]);
+ for(const path of [file,spec.frozen_test_path,spec.target_source_path]){
+  check(git(['rev-parse',qualifiedDraft+':'+path])===git(['rev-parse',commit+':'+path]),
+   'ISOLATED_STAGING_PROOF_INPUT_DRIFT');
+ }
+ isolatedStagingLineage={pull_request:266,qualified_draft_pull_request:502,
+  qualified_draft_commit_sha:qualifiedDraft,isolated_pull_request_head_sha:commit,
+  frozen_proof_input_blobs_match:true};
+}
 check(readFileSync(spec.frozen_test_path,'utf8')
   .includes("test('"+spec.expected_red_test_name+"'"),
  'FROZEN_TEST_CASE_ASSERTION_MISSING');
@@ -160,6 +180,7 @@ const receipt={
  git_historical_source_sha256:sha(hist),
  git_corrected_source_sha256:sha(current),
  source_code_pinned_to_git_history:true,
+ ...(isolatedStagingLineage?{isolated_staging_lineage:isolatedStagingLineage}:{}),
  github_run_id:process.env.GITHUB_RUN_ID||null,
  historical_red:red,corrected_green:green,
  historical_exact_assertion_failed:true,
