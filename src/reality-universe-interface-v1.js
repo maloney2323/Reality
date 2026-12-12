@@ -1907,8 +1907,23 @@ export async function readIsolatedSignedCheckpointScope({db,scope,receipt,env=pr
  if(!p||h.execution_authorized!==false||
   !['original_work_id','source_ref','continuity_head_sha256','continuity_revision',
     'investigation_receipt_sha256','verified_export_sha256'].every(k=>p[k]===approved[k]))return null;
+ const assignment=approved.reviewer_assignment;
+ if(assignment?.schema!=='reality-isolated-checkpoint-independent-reviewer-assignment-v1'||
+  assignment.reviewer_function_id!=='quality_security_reliability'||
+  assignment.required_capability!=='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'||
+  assignment.review_event_id!==scope.event_id||assignment.release_sha!==scope.release_sha||
+  assignment.owner_id!==scope.owner_id||assignment.shift_id!==scope.shift_id||
+  assignment.archived_evidence_event_id!==approved.archived_evidence_event_id||
+  assignment.historical_incident_id!==p.historical_incident_id||
+  !['original_work_id','source_ref','triage_event_id','triage_worker_run_id','continuity_root_id',
+    'continuity_head_sha256','continuity_revision','investigation_receipt_sha256','verified_export_sha256']
+    .every(k=>assignment[k]===p[k])||
+  !/^sha256:[a-f0-9]{64}$/.test(assignment.assignment_receipt_sha256||'')||
+  !['independent_review_recorded','execution_authorized','replay_authorized','installation_authorized','production_changed']
+    .every(k=>assignment[k]===false))return null;
  return freeze({status:'EXACT_ISOLATED_SIGNED_CHECKPOINT_SCOPE_VERIFIED',shift_id:scope.shift_id,
   original_work_id:p.original_work_id,archived_evidence_event_id:approved.archived_evidence_event_id,
+  reviewer_assignment_receipt_sha256:assignment.assignment_receipt_sha256,
   read_only:true,execution_authorized:false,replay_authorized:false,installation_authorized:false,
   production_changed:false});
 }
@@ -1976,6 +1991,7 @@ async function readIsolatedCheckpointEvidence({db,ownerId,decision,env,fetchImpl
     pinned_release_sha:p.pinned_release_sha,source_tree_sha:p.source_tree_sha,
     worker_source_blob_sha:p.worker_source_blob_sha,
     historical_owner_id:p.owner_id,historical_shift_id:p.shift_id,triage_event_id:p.triage_event_id,
+    historical_incident_id:p.incident_id,triage_worker_run_id:p.triage_worker_run_id,
     continuity_root_id:p.continuity_root_id,continuity_head_sha256:p.continuity_head_sha256,
     continuity_revision:p.continuity_revision,investigation_receipt_sha256:p.investigation_receipt_sha256,
     verified_export_sha256:expected}),
@@ -2029,3 +2045,4 @@ export const Universe=freeze({
 // Compatibility names refer to the SAME implementation, not another path.
 export const signedUniverse=Universe;
 export {projectOwnerCapabilityRegistry};
+

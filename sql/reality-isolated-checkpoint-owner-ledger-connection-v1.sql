@@ -17,6 +17,63 @@ $fn$;
 REVOKE ALL ON FUNCTION reality_internal.isolated_checkpoint_database_identity_v1() FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.isolated_checkpoint_database_identity_v1() TO service_role;
 
+-- Derive a NEW review assignment from the immutable exported investigation.
+-- The existing release Ledger stores it separately from the historical
+-- receipt; the assigned function is the existing independent verifier role,
+-- not an invented claim that this function performed the historical triage.
+CREATE OR REPLACE FUNCTION reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(p_scope jsonb)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $fn$
+DECLARE archived text; h jsonb; a jsonb;
+BEGIN
+ IF current_user<>'service_role' OR reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
+  OR p_scope->>'authority_lane' IS DISTINCT FROM 'ISOLATED_HISTORICAL_CHECKPOINT'
+  OR p_scope->>'runtime_database_project_ref' IS DISTINCT FROM 'txqgqqievsttobujcsli'
+ THEN RETURN NULL; END IF;
+ SELECT u.payload->>'original_verified_export' INTO STRICT archived
+ FROM public.universe_events u WHERE u.event_id::text=p_scope->>'archived_evidence_event_id'
+  AND u.provenance->>'source_project_ref'='hvkfreoagbrphwghjajw'
+  AND u.payload->>'isolated_owner_id'=p_scope->>'owner_id'
+  AND u.payload->>'isolated_shift_id'=p_scope->>'shift_id';
+ IF archived IS NULL OR pg_catalog.octet_length(archived)>16384
+  OR 'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(archived,'UTF8')),'hex')
+     IS DISTINCT FROM p_scope->>'verified_export_sha256'
+ THEN RETURN NULL; END IF;
+ h:=archived::jsonb->'proof';
+ IF archived::jsonb->>'source_project_ref' IS DISTINCT FROM 'hvkfreoagbrphwghjajw'
+  OR NOT coalesce(h @> pg_catalog.jsonb_build_object(
+    'status','EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY',
+    'shift_id',p_scope->>'shift_id','original_work_id',p_scope->>'original_work_id',
+    'source_ref',p_scope->>'source_ref','investigation_receipt_sha256',p_scope->>'investigation_receipt_sha256',
+    'continuity_head_sha256',p_scope->>'continuity_head_sha256','continuity_revision',p_scope->'continuity_revision',
+    'receipt_rechecked_in_ledger',true,'read_only',true,'execution_authorized',false,
+    'review_authorized_by_reader',false,'replay_authorized',false,'installation_authorized',false,
+    'original_job_completed',false,'production_changed',false),false)
+  OR coalesce(h->>'incident_id','') !~ '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR coalesce(h->>'triage_worker_run_id','') !~ '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR coalesce(h->>'triage_event_id','') !~ '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR coalesce(h->>'continuity_root_id','') !~ '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR h->>'triage_event_id'=p_scope->>'event_id'
+ THEN RETURN NULL; END IF;
+ a:=pg_catalog.jsonb_build_object(
+  'schema','reality-isolated-checkpoint-independent-reviewer-assignment-v1',
+  'owner_id',p_scope->>'owner_id','shift_id',p_scope->>'shift_id',
+  'original_work_id',p_scope->>'original_work_id','source_ref',p_scope->>'source_ref',
+  'historical_incident_id',h->>'incident_id','investigation_receipt_sha256',h->>'investigation_receipt_sha256',
+  'verified_export_sha256',p_scope->>'verified_export_sha256','archived_evidence_event_id',p_scope->>'archived_evidence_event_id',
+  'triage_event_id',h->>'triage_event_id','triage_worker_run_id',h->>'triage_worker_run_id',
+  'continuity_root_id',h->>'continuity_root_id','continuity_head_sha256',h->>'continuity_head_sha256',
+  'continuity_revision',h->'continuity_revision','review_event_id',p_scope->>'event_id',
+  'release_sha',p_scope->>'release_sha','reviewer_function_id','quality_security_reliability',
+  'required_capability','INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',
+  'independent_review_recorded',false,'execution_authorized',false,'replay_authorized',false,
+  'installation_authorized',false,'production_changed',false);
+ RETURN a||pg_catalog.jsonb_build_object('assignment_receipt_sha256',
+  'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(a::text,'UTF8')),'hex'));
+EXCEPTION WHEN no_data_found OR too_many_rows OR invalid_text_representation THEN RETURN NULL;
+END $fn$;
+REVOKE ALL ON FUNCTION reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(jsonb) TO service_role;
+
 -- Isolated checkpoint specialization of the existing preparation RPC.
 -- Deployment of this contract is isolated-only; the administrator-owned
 -- native identity must match the independently checked controller scope.
@@ -30,6 +87,7 @@ DECLARE
  s jsonb:=p_runtime_scope;
  archived text;
  h jsonb;
+ assignment jsonb;
  fp text;
  rec reality_internal.governed_worker_release_approvals_v1%ROWTYPE;
 BEGIN
@@ -78,6 +136,12 @@ BEGIN
     'original_job_completed',false,'production_changed',false),false)
  THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_CHECKPOINT_ARCHIVE_LINEAGE_UNVERIFIED','execution_authorized',false);
  END IF;
+ -- No caller-provided assignment can replace the Ledger-derived assignment.
+ assignment:=reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(s);
+ IF assignment IS NULL OR s ? 'reviewer_assignment'
+ THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_CHECKPOINT_REVIEWER_ASSIGNMENT_UNVERIFIED','execution_authorized',false);
+ END IF;
+ s:=s||pg_catalog.jsonb_build_object('reviewer_assignment',assignment);
  -- The full scope (including the original evidence digest) is covered by the
  -- fingerprint the owner must approve. This row does not authorize a shift.
  fp:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
@@ -317,6 +381,11 @@ BEGIN
     'installation_authorized',false,'replay_authorized',false,'production_changed',false)
   FOR UPDATE;
  s:=a.runtime_scope;
+ IF s->'reviewer_assignment' IS NULL
+  OR s->'reviewer_assignment' IS DISTINCT FROM reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(s)
+  OR s->'reviewer_assignment'->>'triage_worker_run_id'=p_worker_run_id::text
+ THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_CHECKPOINT_REVIEWER_ASSIGNMENT_UNVERIFIED','execution_authorized',false);
+ END IF;
  -- A gated signed wake is native Ledger evidence, not a caller's assertion.
  -- Do not consume the approval if it has no independently witnessed wake.
  IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
@@ -349,6 +418,7 @@ BEGIN
  RETURN pg_catalog.jsonb_build_object('status','ISOLATED_EXACT_WAKE_DURABLY_CLAIMED',
   'owner_id',p_owner_id,'shift_id',p_shift_id,'event_id',p_event_id,'worker_run_id',p_worker_run_id,
   'lease_id',p_lease_id,'claim_id',new_claim,'approval_receipt_sha256',p_exact_isolated_approval_sha256,
+  'reviewer_assignment_receipt_sha256',s->'reviewer_assignment'->>'assignment_receipt_sha256',
   'release_sha',p_release_sha,'execution_authorized',false,'installation_authorized',false,
   'production_changed',false,'original_job_completed',false);
 EXCEPTION WHEN no_data_found OR too_many_rows THEN
@@ -553,3 +623,4 @@ EXCEPTION WHEN no_data_found OR too_many_rows THEN
 END $fn$;
 REVOKE ALL ON FUNCTION public.reality_read_signed_infrastructure_blocker_v1(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_signed_infrastructure_blocker_v1(uuid,uuid,uuid,text) TO service_role;
+

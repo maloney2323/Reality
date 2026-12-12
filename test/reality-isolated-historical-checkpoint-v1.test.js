@@ -174,7 +174,7 @@ test('historical migration repair requires a fresh exact isolated contract read'
  const names=['reality_prepare_governed_signed_worker_release_v1','reality_owner_approve_governed_signed_worker_release_v1',
   'reality_read_governed_signed_worker_release_approval_v1','reality_claim_canonical_governed_wake_v1',
   'notify_final_loop_governed_trigger_v1','reality_claim_governed_signed_worker_release_v1',
-  'isolated_checkpoint_database_identity_v1'];
+  'isolated_checkpoint_database_identity_v1','read_isolated_checkpoint_reviewer_assignment_v1'];
  const hashes=Object.fromEntries(names.map(n=>{
   const body=source.match(new RegExp('FUNCTION (?:public|reality_internal)\\.'+n+'\\([\\s\\S]*?AS \\$fn\\$([\\s\\S]*?)\\$fn\\$;','i'))?.[1];
   assert.ok(body,n);
@@ -212,6 +212,18 @@ test('signed isolated continuation re-reads the original checkpoint before any l
   original_work_id:baseline.original_work_id,source_ref:baseline.source_ref,
   continuity_head_sha256:baseline.continuity_head_sha256,continuity_revision:baseline.continuity_revision,
   investigation_receipt_sha256:baseline.investigation_receipt_sha256};
+ approved.reviewer_assignment={
+  schema:'reality-isolated-checkpoint-independent-reviewer-assignment-v1',
+  reviewer_function_id:'quality_security_reliability',
+  required_capability:'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',
+  review_event_id:scope.event_id,release_sha:scope.release_sha,owner_id:owner,shift_id:shift,
+  historical_incident_id:baseline.incident_id,archived_evidence_event_id:event,
+  assignment_receipt_sha256:hash('7'),
+  ...Object.fromEntries(['original_work_id','source_ref','triage_event_id','triage_worker_run_id','continuity_root_id',
+  'continuity_head_sha256','continuity_revision','investigation_receipt_sha256'].map(k=>[k,baseline[k]])),
+  verified_export_sha256:approved.verified_export_sha256,
+  independent_review_recorded:false,execution_authorized:false,replay_authorized:false,
+  installation_authorized:false,production_changed:false};
  const receipt={status:'EXACT_PREVIEW_RELEASE_OWNER_APPROVED',authority_origin:'EXACT_ISOLATED_OWNER_CHAT_APPROVAL',
   target_environment:'ISOLATED_PREVIEW',production_change_permitted:false,runtime_scope:approved};
  for(const x of [{owner_id:id('1')},{shift_id:id('2')},{nonce:id('3')}])
@@ -227,6 +239,14 @@ test('signed isolated continuation re-reads the original checkpoint before any l
   assert.equal(exact[flag],false);
  assert.equal(call.length,1);
  assert.equal(call[0].opts.method,'GET');
+ assert.equal(exact.reviewer_assignment_receipt_sha256,hash('7'));
+ for(const assignment of [undefined,{...approved.reviewer_assignment,reviewer_function_id:'software_engineering'},
+   {...approved.reviewer_assignment,triage_worker_run_id:id('9')},
+   {...approved.reviewer_assignment,investigation_receipt_sha256:hash('0')},
+   {...approved.reviewer_assignment,independent_review_recorded:true}]){
+  assert.equal(await readIsolatedSignedCheckpointScope({...options,scope,receipt:{...receipt,
+    runtime_scope:{...approved,reviewer_assignment:assignment}}}),null);
+ }
  const {options:tampered}=args({exports:{...baseline,continuity_revision:4},expectedExport:baseline});
  assert.equal(await readIsolatedSignedCheckpointScope({...tampered,scope,receipt}),null);
  assert.equal(await readIsolatedSignedCheckpointScope({...options,scope,receipt:{...receipt,
@@ -290,3 +310,4 @@ test('isolated worker independently reads owner approval and still has no effect
   assert.equal(reads[0].options.headers.authorization,undefined);
  }
 });
+

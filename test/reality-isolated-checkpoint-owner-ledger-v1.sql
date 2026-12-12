@@ -113,6 +113,8 @@ BEGIN
  data:=jsonb_build_object('source_project_ref','hvkfreoagbrphwghjajw','proof',jsonb_build_object(
   'status','EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY','shift_id',sh,'original_work_id',original,
   'source_ref',source,'investigation_receipt_sha256',h,'continuity_head_sha256',h,'continuity_revision',1,
+  'incident_id','44444444-4444-4444-8444-444444444444','triage_event_id','55555555-5555-4555-8555-555555555555',
+  'triage_worker_run_id','66666666-6666-4666-8666-666666666666','continuity_root_id','77777777-7777-4777-8777-777777777777',
   'receipt_rechecked_in_ledger',true,'read_only',true,'execution_authorized',false,'review_authorized_by_reader',false,
   'replay_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false))::text;
  INSERT INTO public.universe_events VALUES(hist,jsonb_build_object('original_verified_export',data,
@@ -140,6 +142,20 @@ BEGIN
   OR prepared->>'execution_authorized' IS DISTINCT FROM 'false'
   OR EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1)
  THEN RAISE EXCEPTION 'preparation created authority or failed: %',prepared;END IF;
+ IF NOT coalesce(prepared->'runtime_scope'->'reviewer_assignment' @> jsonb_build_object(
+  'schema','reality-isolated-checkpoint-independent-reviewer-assignment-v1',
+  'reviewer_function_id','quality_security_reliability','review_event_id',ev,
+  'shift_id',sh,'original_work_id',original,'investigation_receipt_sha256',h,
+  'historical_incident_id','44444444-4444-4444-8444-444444444444',
+  'triage_worker_run_id','66666666-6666-4666-8666-666666666666',
+  'independent_review_recorded',false,'execution_authorized',false),false)
+  OR prepared->'runtime_scope'->'reviewer_assignment'->>'assignment_receipt_sha256' IS DISTINCT FROM
+   'sha256:'||encode(sha256(convert_to((prepared->'runtime_scope'->'reviewer_assignment'-'assignment_receipt_sha256')::text,'UTF8')),'hex')
+ THEN RAISE EXCEPTION 'new reviewer assignment not linked to immutable receipt: %',prepared;END IF;
+ IF public.reality_prepare_governed_signed_worker_release_v1(own,sh,target,release,br,k,repeat('d',40),br,10,h,h,
+  scope||jsonb_build_object('reviewer_assignment',jsonb_build_object('reviewer_function_id','software_engineering')))->>'status'
+  IS DISTINCT FROM 'ISOLATED_CHECKPOINT_REVIEWER_ASSIGNMENT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'caller supplied reviewer assignment accepted';END IF;
  rid:=(prepared->>'request_id')::uuid;
  IF public.reality_read_governed_signed_worker_release_approval_v1(own,sh,release,target,k)->>'status'
   IS DISTINCT FROM 'SIGNED_RELEASE_EXACT_OWNER_APPROVAL_NOT_FOUND' THEN RAISE EXCEPTION 'pending evidence is not approval';END IF;
@@ -181,15 +197,24 @@ BEGIN
  claim:=public.reality_claim_canonical_governed_wake_v1(own,sh,h,ev,worker,'DIAGNOSTIC',release,worker,lease,approval->>'receipt_sha256');
  IF claim->>'status' IS DISTINCT FROM 'ISOLATED_EXACT_WAKE_MISSING_STALE_OR_CONSUMED'
  THEN RAISE EXCEPTION 'wrong nonce was consumed: %',claim;END IF;
+ claim:=public.reality_claim_canonical_governed_wake_v1(own,sh,h,ev,non,'DIAGNOSTIC',release,
+ '66666666-6666-4666-8666-666666666666',lease,approval->>'receipt_sha256');
+ IF claim->>'status' IS DISTINCT FROM 'ISOLATED_CHECKPOINT_REVIEWER_ASSIGNMENT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'historical triage worker accepted as independent reviewer: %',claim;END IF;
  claim:=public.reality_claim_canonical_governed_wake_v1(own,sh,h,ev,non,'DIAGNOSTIC',release,worker,lease,approval->>'receipt_sha256');
  IF claim->>'status' IS DISTINCT FROM 'ISOLATED_EXACT_WAKE_DURABLY_CLAIMED'
   OR claim->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR claim->>'reviewer_assignment_receipt_sha256' IS DISTINCT FROM prepared->'runtime_scope'->'reviewer_assignment'->>'assignment_receipt_sha256'
   OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1
    WHERE event_id=ev AND governed_wake_worker_run_id=worker AND release_continuation_claim_id::text=claim->>'claim_id')
  THEN RAISE EXCEPTION 'exact claim failed: %',claim;END IF;
  claim:=public.reality_claim_canonical_governed_wake_v1(own,sh,h,ev,non,'DIAGNOSTIC',release,worker,lease,approval->>'receipt_sha256');
  IF claim->>'status' IS DISTINCT FROM 'ISOLATED_EXACT_WAKE_MISSING_STALE_OR_CONSUMED'
  THEN RAISE EXCEPTION 'replay not rejected: %',claim;END IF;
+
+ IF (SELECT payload->>'original_verified_export' FROM public.universe_events WHERE event_id=hist) IS DISTINCT FROM data
+ OR EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1)
+ THEN RAISE EXCEPTION 'reviewer assignment rewrote history or fabricated a shift';END IF;
 
  -- This is Ledger acceptance for an independently supplied verifier event.
  -- It deliberately does not claim operational delivery or recovery.
@@ -234,3 +259,4 @@ BEGIN
  THEN RAISE EXCEPTION 'incident admission itself dispatched a new wake';END IF;
 END $test$;
 ROLLBACK;
+

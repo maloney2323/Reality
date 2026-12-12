@@ -1281,7 +1281,8 @@ async function advanceExactIsolatedCheckpointReview({res,env,db,scope,receipt}){
   if(claim?.status!=='ISOLATED_EXACT_WAKE_DURABLY_CLAIMED'||claim.owner_id!==scope.owner_id||
    claim.shift_id!==scope.shift_id||claim.event_id!==scope.event_id||claim.release_sha!==scope.release_sha||
    claim.worker_run_id!==workerRunId||claim.lease_id!==leaseId||
-   claim.approval_receipt_sha256!==receipt.receipt_sha256||claim.execution_authorized!==false||
+   claim.approval_receipt_sha256!==receipt.receipt_sha256||
+   claim.reviewer_assignment_receipt_sha256!==checkpoint.reviewer_assignment_receipt_sha256||claim.execution_authorized!==false||
    claim.installation_authorized!==false||claim.production_changed!==false)
    return respond(409,'ISOLATED_CHECKPOINT_NATIVE_WAKE_CLAIM_UNVERIFIED_NO_REPLAY',{worker_started:true});
   const review=await Universe.runClaimedContinuityIndependentReview({db,env,shiftId:scope.shift_id,
@@ -1316,3 +1317,4 @@ async function advanceExactIsolatedCheckpointReview({res,env,db,scope,receipt}){
   }
  }
 }
+

@@ -105,10 +105,11 @@ async function readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,b
 // readback, claim and trigger bodies to the reviewed SQL contract.
 const checkpointClusterSha='fa3e88b6e23b69a111adcc3229278e1533accae0021123a3c5453126ddf1c6db';
 const checkpointContractBodies=Object.freeze({
+ read_isolated_checkpoint_reviewer_assignment_v1:'5b921489709a45fe3df886978c06715a348ece77aeec69e79fbf036dc7170eeb',
  notify_final_loop_governed_trigger_v1:'cf29e2533ef83fef9c8094450b202a1fd6438b5aeb995ca20c249254c82949ea',
- reality_claim_canonical_governed_wake_v1:'336b20f707c6925c702ef0a996abe47c6c97f28a9671a8b0a8b4e8f299e48aa4',
+ reality_claim_canonical_governed_wake_v1:'6567770d6a8999111e48fa4c855e541652e528b47486455aadebd2d345ef3119',
  reality_claim_governed_signed_worker_release_v1:'aaaab6470fe00dba61dbb677d954f7b9f7cd7051d6ffa45e839e130887832bb6',
- reality_prepare_governed_signed_worker_release_v1:'b45b83a99c6d9b5b9e0daf74cfd495f6b904eab44da46e27f74a3b828b8294c6',
+ reality_prepare_governed_signed_worker_release_v1:'d05b795de6e145643acd438b441a05fe10a8fd12058719dc10a77d417345199e',
  reality_owner_approve_governed_signed_worker_release_v1:'8f7aff8cbe7305b09df954a4700d3d2d83f980e4769d7451f4700294c1c3b7c7',
  reality_read_governed_signed_worker_release_approval_v1:'603e8e5c0ac77e363bf2fd94a3f2dfe6af8138588528f266225f182583aa5201',
  isolated_checkpoint_database_identity_v1:'f95ed2b4aaa76c33f4fd9e563b6e3e37ac9ee47bc2b12d1515e5d7b55e70440d'
@@ -132,6 +133,7 @@ const checkpointContractQuery=`select current_user::text as observed_role,
  where (n.nspname,p.proname,p.pronargs) in
  (('reality_internal','notify_final_loop_governed_trigger_v1',1),
   ('reality_internal','isolated_checkpoint_database_identity_v1',0),
+  ('reality_internal','read_isolated_checkpoint_reviewer_assignment_v1',1),
   ('public','reality_claim_canonical_governed_wake_v1',10),
   ('public','reality_claim_governed_signed_worker_release_v1',9),
   ('public','reality_prepare_governed_signed_worker_release_v1',12),
@@ -868,3 +870,4 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   next_governed_action:'READ_EXACT_OWNER_RELEASE_APPROVAL'
  });
 }
+
