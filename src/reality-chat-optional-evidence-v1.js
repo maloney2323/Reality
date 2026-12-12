@@ -11,28 +11,30 @@ export async function collectOptionalChatEvidence(entries,{timeoutMs=12000}={}){
   if(!/^[a-z][a-z0-9_]{2,48}$/.test(entry?.id||'')||
      typeof entry.read!=='function'||
      typeof entry.validate!=='function'||
+     (entry.inScope!==undefined&&typeof entry.inScope!=='boolean')||
      !Object.hasOwn(entry,'fallback')||ids.has(entry.id)||
      (entry.timeoutMs!==undefined&&(!Number.isInteger(entry.timeoutMs)||entry.timeoutMs<1||entry.timeoutMs>30000)))
    throw Error('CHAT_OPTIONAL_EVIDENCE_CONTRACT_INVALID');
   ids.add(entry.id);
  }
  const outcomes=await Promise.all(entries.map(async entry=>{
-  let timer,failure='UNAVAILABLE';
+  if(entry.inScope===false)
+   return Object.freeze({id:entry.id,verified:false,value:entry.fallback,reason:'READ_NOT_IN_SCOPE'});
+  let timer,reason='READ_UNAVAILABLE';
   const timeout=new Promise((_,reject)=>{
-   timer=setTimeout(()=>{failure='TIMEOUT';reject(Error('READBACK_TIMEOUT'))},entry.timeoutMs??timeoutMs);
+   timer=setTimeout(()=>{reason='READ_TIMEOUT';reject(Error('READBACK_TIMEOUT'));},entry.timeoutMs??timeoutMs);
    // Keep the bounded deadline alive until this awaited read settles.
   });
   try{
    const value=await Promise.race([
     Promise.resolve().then(entry.read),timeout
    ]);
-   failure='INVALID_RESPONSE';
-   if(!entry.validate(value))throw Error('READBACK_SHAPE_UNVERIFIED');
+   if(!entry.validate(value)){reason='READ_CONTRACT_UNVERIFIED';throw Error('READBACK_SHAPE_UNVERIFIED');}
    return Object.freeze({id:entry.id,verified:true,value});
   }catch{
    // An unverified source is NOT evidence of zero work/zero failures.
    // Never display a provider error (which could contain secrets).
-   return Object.freeze({id:entry.id,verified:false,failure,value:entry.fallback});
+   return Object.freeze({id:entry.id,verified:false,value:entry.fallback,reason});
   }finally{if(timer)clearTimeout(timer)}
  }));
  const values=Object.fromEntries(outcomes.map(o=>[o.id,o.value]));
@@ -40,7 +42,10 @@ export async function collectOptionalChatEvidence(entries,{timeoutMs=12000}={}){
  return Object.freeze({
   values:Object.freeze(values),
   unavailable:Object.freeze(unavailable),
-  failures:Object.freeze(Object.fromEntries(outcomes.filter(o=>!o.verified).map(o=>[o.id,o.failure]))),
+  failures:Object.freeze(Object.fromEntries(outcomes.filter(o=>!o.verified&&o.reason!=='READ_NOT_IN_SCOPE').map(o=>[o.id,
+   {READ_UNAVAILABLE:'UNAVAILABLE',READ_TIMEOUT:'TIMEOUT',READ_CONTRACT_UNVERIFIED:'INVALID_RESPONSE'}[o.reason]]))),
+  readback_gaps:Object.freeze(outcomes.filter(o=>!o.verified&&o.reason!=='READ_NOT_IN_SCOPE').map(o=>Object.freeze({source_id:o.id,
+   classification:o.reason,independent_readback_verified:false,execution_authorized:false}))),
   status:unavailable.length?
    'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE':'OPTIONAL_EVIDENCE_READBACKS_VERIFIED',
   // Never claim a missing source means no work; caller must expose status.

@@ -338,7 +338,7 @@ jobs:
           run_qualification_check node --test --test-name-pattern='working-version read-only preflight' test/reality-riley-service-original-runtime-v1.test.js
           run_qualification_check node --test test/reality-shift-continuity-independent-review-v1.test.js
           run_qualification_check node --test test/reality-chat-self-visibility-v1.test.js
-          run_qualification_check node --test test/reality-chat-optional-evidence-v1.test.js
+          run_qualification_check node --test test/reality-chat-optional-evidence-v1.test.js test/reality-final-loop-external-recovery-handoff-v1.test.js test/reality-final-chat-publication-proof-v0.1.test.js
           run_qualification_check node --check reality-chat-final-loop-child-approval-v1.js
           run_qualification_check node --test test/reality-final-loop-chat-recovery-approval-v1.test.js
           run_qualification_check node --test test/reality-final-loop-shared-owner-packet-v1.test.js
@@ -346,6 +346,7 @@ jobs:
           run_qualification_check node --test test/reality-exact-maintenance-target-review-direction-v1.test.js
           run_qualification_check node --test test/reality-exact-maintenance-target-review-broker-v1.test.js
           run_qualification_check node --test test/reality-start-job-internal-scope-v1.test.js
+          run_qualification_check node --test test/reality-isolated-checkpoint-storage-preflight.test.js test/reality-isolated-historical-checkpoint-v1.test.js
           run_qualification_check node --test test/reality-exact-saved-chat-ci-release-activation-v1.test.js
           run_qualification_check node --test test/reality-governed-signed-worker-control-plane-adapters-v1.test.js
           run_qualification_check node --test test/reality-universe-diagnostic-frozen-preparation-v1.test.js
@@ -460,6 +461,8 @@ jobs:
           PGDATABASE=reality_exact_child_source_stage psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-signed-child-source-staging-v1.sql
           createdb reality_pinned_builder_triage_review
           PGDATABASE=reality_pinned_builder_triage_review psql -X -v ON_ERROR_STOP=1 -f test/reality-pinned-builder-triage-review-evidence-v1.sql
+          createdb reality_isolated_checkpoint_owner_ledger
+          PGDATABASE=reality_isolated_checkpoint_owner_ledger psql -X -v ON_ERROR_STOP=1 -f test/reality-isolated-checkpoint-owner-ledger-v1.sql
           createdb reality_exact_fresh_recovery_readback
           PGDATABASE=reality_exact_fresh_recovery_readback psql -X -v ON_ERROR_STOP=1 -f test/reality-exact-fresh-recovery-successor-readback-v1.sql
           createdb reality_exact_checkpoint_event_fence

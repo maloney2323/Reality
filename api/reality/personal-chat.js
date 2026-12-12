@@ -487,9 +487,10 @@ export default async function handler(req,res){
    }]:[]),
    {id:'registered_capabilities',read:()=>readOwnerRegisteredCapabilities({session,db:isolated}),
     validate:v=>v?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&v.execution_authorized===false,fallback:null},
-   {id:'durable_universe',timeoutMs:evidenceBudgetMs,read:async()=>{
-     if(process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true'||!isolated?.strictSecrets||
-      isolated.project!==process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||isolated.url!==session.config.url)return null;
+   {id:'durable_universe',timeoutMs:evidenceBudgetMs,
+    inScope:process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED==='true'&&isolated?.strictSecrets===true&&
+      isolated.project===process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF&&isolated.url===session.config.url,
+    read:async()=>{
      const spine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id});
      const deadline=AbortSignal.timeout(evidenceBudgetMs-500);
      const history=await createUniversePostgresPersistence({...isolated,fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?AbortSignal.any([deadline,options.signal]):deadline})}).reconstruct({continuityRootId:spine.continuity_root_id,worldlineId:spine.worldline_id});
@@ -751,7 +752,8 @@ export default async function handler(req,res){
       fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?
        AbortSignal.any([deadline,options.signal]):deadline})
      });
-     return recordReadOnlyOutputClaimAssessment({runtime,requestId,sourceRef:recordedUser.source_ref,answer,assessment});
+     return recordReadOnlyOutputClaimAssessment({runtime,requestId,sourceRef:recordedUser.source_ref,answer,assessment,
+      readbackGaps:ctx.readback_gaps??[]});
     }
    });
    let replyAnswer=advisory.answer,maintenanceFollowUp=advisory.maintenance_follow_up;
@@ -776,6 +778,9 @@ export default async function handler(req,res){
      PREVIEW_RELEASE_CONTROLLER_SCOPE_NOT_ENABLED:'This Chat preview is not authorized for release-control inspection or activation.',
      MAINTENANCE_DECISION_REQUIRES_RECONCILIATION_OR_EVIDENCE:'The recorded decision still requires reconciliation or evidence before release qualification.',
      EXACT_MAINTENANCE_RELEASE_QUALIFIED_NO_PREPARATION:'The controller independently qualified the exact release for this incident. It did not prepare or activate it.',
+     ISOLATED_HISTORICAL_CHECKPOINT_VERIFIED_NO_ACTIVATION:'The controller verified the archived checkpoint. That historical evidence does not authorize an isolated run.',
+     ISOLATED_CHECKPOINT_ELIGIBLE_FOR_OWNER_APPROVAL:'The controller verified eligibility for an isolation-only approval. It did not approve or start the run.',
+     ISOLATED_HISTORICAL_CHECKPOINT_UNVERIFIED_NO_ACTIVATION:'The controller could not verify the archived checkpoint in this isolated preview. No action was authorized.',
      EXACT_CONTROLLER_RELEASE_NOT_QUALIFIED:'The controller did not independently qualify an exact release for this incident.',
      EXACT_CONTROLLER_INCIDENT_DIRECTION_UNVERIFIED:'The controller could not match its current release direction to this exact incident.'
     }[checked.status]||'The exact release-control readback could not be verified.';

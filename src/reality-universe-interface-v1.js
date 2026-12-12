@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {createUniversePostgresPersistence} from './reality-universe-postgres-persistence-v0.1.js';
 import {reconcileSignedVerifiedMaintenanceArtifact} from './reality-signed-maintenance-verified-artifact-handoff-v1.js';
 import {recordOneFinalLoopEvidenceCheckpoint} from './reality-final-loop-signed-worker-bridge-v1.js';
 import {returnAdmittedOriginalToExistingQualifier,verifyQualifiedSourceAdmissionReadback} from './reality-final-loop-pr-source-handoff-v1.js';
@@ -1876,7 +1878,86 @@ async function runClaimedOriginalDeliveryWake({runId,leaseId,env=process.env,...
  return deliverExactOwnerApprovedOriginal({...args,stage,env,commitContinuityReturn:true});
 }
 
+// Isolated readers can acknowledge independently exported history without
+// consuming the benchmark's warrant, claim, owner session, or worker lease.
+// The digest is pinned by the trusted release configuration after independent
+// readback, never inferred from the row or accepted as a conversational input.
+export async function readIsolatedHistoricalCheckpoint({db,session,decision,env=process.env,fetchImpl=fetch}={}){
+ const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+ const sha=/^[a-f0-9]{40}$/;
+ const hash=/^sha256:[a-f0-9]{64}$/;
+ const project=env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF;
+ const origin=env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF;
+ const url='https://'+project+'.supabase.co';
+ const key=String(env.REALITY_UNIVERSE_PERSISTENCE_KEY||'').trim();
+ const event=env.REALITY_ISOLATED_HISTORY_UNIVERSE_EVENT_ID;
+ const expected=env.REALITY_ISOLATED_HISTORY_EXPORT_SHA256;
+ if(env.VERCEL_ENV!=='preview'||
+  env.VERCEL_GIT_COMMIT_REF!=='reality/isolated-openai-governance-gateway-20261108'||
+  env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='ISOLATED_PREVIEW'||
+  env.REALITY_ISOLATED_HISTORY_READ_ENABLED!=='true'||
+  !/^[a-z]{20}$/.test(project||'')||!/^[a-z]{20}$/.test(origin||'')||
+  project===origin||db?.strictSecrets!==true||db.project!==project||db.url!==url||
+  !key||db.secretKey!==key||session?.config?.url!==url||
+  [env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF,env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF,
+   env.REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF,env.REALITY_RELIABILITY_BENCHMARK_PROJECT_REF]
+    .some(ref=>ref!==project)||
+  !uuid.test(session?.user_id||'')||session.user_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||
+  !uuid.test(decision?.shift_id||'')||decision.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
+  !uuid.test(decision.incident_id||'')||decision.incident_id!==env.REALITY_ISOLATED_HISTORY_LOCAL_INCIDENT_ID||
+  !uuid.test(event||'')||!hash.test(expected||''))return null;
+ try{
+  const storage=createUniversePostgresPersistence({url,secretKey:key,strictSecrets:true,
+   fetchImpl:(target,options)=>{
+    if(!target.startsWith(url+'/rest/v1/universe_events?')||options.method!=='GET')
+     throw Error('ISOLATED_HISTORICAL_STORAGE_SCOPE_REJECTED');
+    const headers={...options.headers};
+    if(key.startsWith('sb_secret_'))delete headers.Authorization;
+    return fetchImpl(target,{...options,headers,redirect:'error',cache:'no-store'});
+   }});
+  const row=await storage.readExactEvidenceEvent(event);
+  const encoded=row?.payload?.original_verified_export;
+  if(row?.provenance?.source_project_ref!==origin||
+   row?.payload?.isolated_owner_id!==session.user_id||
+   row?.payload?.isolated_shift_id!==decision.shift_id||
+   row?.payload?.isolated_incident_id!==decision.incident_id||
+   typeof encoded!=='string'||Buffer.byteLength(encoded)>16384||
+   'sha256:'+createHash('sha256').update(encoded).digest('hex')!==expected)return null;
+  const exportData=JSON.parse(encoded);
+  const p=exportData?.proof;
+  // Require the same historical shift identifier, not a duplicate shift.
+  // The local owner session is separate; matching historical identity never
+  // transfers its warrant, approval, lease, or ability to execute.
+  if(exportData?.source_project_ref!==origin||
+   p?.status!=='EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY'||
+   p.receipt_rechecked_in_ledger!==true||p.read_only!==true||p.shift_id!==decision.shift_id||
+   !['review_authorized_by_reader','execution_authorized','replay_authorized','installation_authorized',
+    'original_job_completed','production_changed'].every(field=>p[field]===false)||
+   !['owner_id','shift_id','incident_id','continuity_root_id','triage_event_id','triage_worker_run_id']
+    .every(field=>uuid.test(p[field]||''))||
+   !['pinned_release_sha','source_tree_sha','worker_source_blob_sha'].every(field=>sha.test(p[field]||''))||
+   !hash.test(p.continuity_head_sha256||'')||!hash.test(p.investigation_receipt_sha256||'')||
+   !Number.isSafeInteger(p.continuity_revision)||p.continuity_revision<1||
+   !/^work:[a-f0-9]{32}$/.test(p.original_work_id||'')||
+   typeof p.source_ref!=='string'||p.source_ref.length===0||p.source_ref.length>512)return null;
+  return freeze({status:'ISOLATED_HISTORICAL_CHECKPOINT_VERIFIED_READ_ONLY',
+   past:freeze({original_work_id:p.original_work_id,source_project_ref:origin,source_ref:p.source_ref,
+    pinned_release_sha:p.pinned_release_sha,source_tree_sha:p.source_tree_sha,
+    worker_source_blob_sha:p.worker_source_blob_sha,
+    historical_owner_id:p.owner_id,historical_shift_id:p.shift_id,triage_event_id:p.triage_event_id,
+    continuity_root_id:p.continuity_root_id,continuity_head_sha256:p.continuity_head_sha256,
+    continuity_revision:p.continuity_revision,investigation_receipt_sha256:p.investigation_receipt_sha256,
+    verified_export_sha256:expected}),
+   present:freeze({database_project_ref:project,shift_id:decision.shift_id,incident_id:decision.incident_id,
+    eligibility_verified:false,execution_authorized:false}),
+   future:freeze({disposition:'FRESH_ISOLATED_QUALIFICATION_AND_OWNER_APPROVAL_REQUIRED'}),
+   read_only:true,execution_authorized:false,replay_authorized:false,installation_authorized:false,
+   original_job_completed:false,production_changed:false});
+ }catch{return null;}
+}
+
 export const Universe=freeze({
+ readIsolatedHistoricalCheckpoint,
  readOwnerCustomerMission,projectScopedOwnerMission,stageClaimedChildSourcePlan,
  // The gateway receives Reality's foundation-owned capability description;
  // this does not prove runtime readiness or grant operational authority.

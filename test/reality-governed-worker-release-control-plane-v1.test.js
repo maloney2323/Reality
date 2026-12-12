@@ -319,7 +319,7 @@ test('qualified authority gap preserves exact evidence and never authorizes acti
 });
 
 
-for(const scenario of ['prepared','blocked','sign-in','unavailable','existing']) {
+for(const scenario of ['prepared','isolated','isolated-replay','blocked','sign-in','unavailable','existing']) {
 test('signed-in Chat automatically prepares only and truthfully presents '+scenario,async()=>{
  const vm=await import('node:vm');
  class Node{
@@ -335,6 +335,13 @@ test('signed-in Chat automatically prepares only and truthfully presents '+scena
  const calls=[],counts=[],events={};
  const shift='22222222-2222-4222-8222-222222222222',id='33333333-3333-4333-8333-333333333333',sha='a'.repeat(40),hash='sha256:'+'b'.repeat(64);
  const packet={status:'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',request_id:id,shift_id:shift,release_sha:sha,proposal_fingerprint:hash,capability_key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',scheduled_alias:'reality-worker.vercel.app',release_ref:'fix/qualified',target_environment:'CANONICAL_BENCHMARK_PREVIEW',owner_approval_granted:false,release_changed:false,original_job_completed:false,runtime_scope:{shift_id:shift,release_sha:sha,child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false,diagnostic_only:true,activation_artifact:{artifact_sha256:hash}}};
+ if(scenario.startsWith('isolated')){
+  Object.assign(packet,{target_environment:'ISOLATED_PREVIEW',execution_authorized:false,
+   runtime_scope:{shift_id:shift,release_sha:sha,production_changed:false,authority_lane:'ISOLATED_HISTORICAL_CHECKPOINT',
+    runtime_database_project_ref:'a'.repeat(20),archived_evidence_event_id:shift,event_id:id,
+    verified_export_sha256:hash,execution_wake_claimed:false,replay_authorized:scenario==='isolated-replay',
+    installation_authorized:false}});
+ }
  vm.runInNewContext(readFileSync(new URL('../reality-chat-governed-release-v1.js',import.meta.url),'utf8'),{
   location:{pathname:'/chat'},document:{getElementById:k=>k==='privateReady'?ready:k==='privateTranscript'?thread:null,createElement:()=>new Node()},
   window:{addEventListener(k,f){events[k]=f;},dispatchEvent(e){if(e.type==='reality:pending-decisions-readback')counts.push(e.detail.count);}},
@@ -342,9 +349,14 @@ test('signed-in Chat automatically prepares only and truthfully presents '+scena
   MutationObserver:class{constructor(f){this.f=f;}observe(n){n.observe=this.f;}},AbortSignal,
   fetch:async(_url,o)=>{
    calls.push(JSON.parse(o.body));
+   if(calls.at(-1).intent==='OWNER_APPROVE_EXACT_RELEASE')
+    return {status:200,json:async()=>({status:'ISOLATED_CHECKPOINT_OWNER_APPROVAL_RECORDED_AWAITING_SIGNED_WAKE',
+     approval_receipt_sha256:hash,production_changed:false,original_job_completed:false,
+     release_switch_attempted:false,dispatch_attempted:false})};
    if(scenario==='unavailable')throw Error('offline');
-   const status=scenario==='prepared'?packet.status:scenario==='blocked'?'GOVERNED_RELEASE_STABLE_ALIAS_MIGRATION_REQUIRED':scenario==='sign-in'?'GOVERNED_RELEASE_CHAT_SIGN_IN_REQUIRED':'GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ';
-   return {status:scenario==='sign-in'?401:409,json:async()=>({status,release_preparation:scenario==='prepared'?packet:null,production_changed:false,original_job_completed:false,release_switch_attempted:false})};
+   const offersPacket=scenario==='prepared'||scenario.startsWith('isolated');
+   const status=offersPacket?packet.status:scenario==='blocked'?'GOVERNED_RELEASE_STABLE_ALIAS_MIGRATION_REQUIRED':scenario==='sign-in'?'GOVERNED_RELEASE_CHAT_SIGN_IN_REQUIRED':'GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ';
+   return {status:scenario==='sign-in'?401:409,json:async()=>({status,release_preparation:offersPacket?packet:null,production_changed:false,original_job_completed:false,release_switch_attempted:false})};
   }
  });
  await new Promise(r=>setImmediate(r));
@@ -352,9 +364,22 @@ test('signed-in Chat automatically prepares only and truthfully presents '+scena
  const flat=n=>[n,...n.children.flatMap(flat)];
  const visible=flat(thread);
  const approval=visible.some(n=>n.textContent==='Authorize qualified diagnostic activation until warrant completion'&&!n.hidden&&!n.disabled);
- assert.equal(counts.at(-1),scenario==='prepared'?1:scenario==='existing'?0:null);
+ assert.equal(counts.at(-1),['prepared','isolated'].includes(scenario)?1:scenario==='existing'?0:null);
  assert.equal(approval,scenario==='prepared');
  if(scenario==='prepared')assert.ok(visible.some(n=>n.textContent.includes('I need your standing authorization')));
+ else if(scenario==='isolated'){
+  const button=visible.find(n=>n.textContent==='Approve one isolated checkpoint review');
+  assert.ok(button&&!button.hidden&&!button.disabled);
+  assert.ok(visible.some(n=>n.textContent.includes('One review only')));
+  await button.events.click();
+  await button.events.click();
+  assert.deepEqual(calls.slice(1),[{intent:'OWNER_APPROVE_EXACT_RELEASE',request_id:id,proposal_fingerprint:hash}]);
+  assert.ok(visible.some(n=>n.textContent==='Reality · One-time approval recorded'));
+  assert.ok(visible.some(n=>n.textContent.includes('signed worker has not yet been verified')));
+ }else if(scenario==='isolated-replay'){
+  assert.ok(visible.some(n=>n.textContent==='Reality · no recovery approval yet'));
+  assert.ok(!visible.some(n=>n.textContent==='Approve one isolated checkpoint review'&&!n.hidden));
+ }
  else if(scenario==='existing')assert.equal(thread.children.length,0);
  else {
   assert.ok(visible.some(n=>n.textContent==='Reality · no recovery approval yet'));
@@ -362,7 +387,7 @@ test('signed-in Chat automatically prepares only and truthfully presents '+scena
   assert.ok(visible.some(n=>n.textContent.includes(scenario==='sign-in'?'sign in again':scenario==='unavailable'?'Nothing was approved or restarted':'STABLE ALIAS MIGRATION REQUIRED')));
  }
  ready.observe();thread.observe();await new Promise(r=>setImmediate(r));
- assert.equal(calls.length,1,'rerenders never reprepare or approve');
+ assert.equal(calls.length,scenario==='isolated'?2:1,'rerenders never reprepare or approve');
 });
 }
 

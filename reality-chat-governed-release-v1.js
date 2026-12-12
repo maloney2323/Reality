@@ -94,16 +94,28 @@
   prompt.dispatchEvent(new Event('input',{bubbles:true}));
   prompt.focus({preventScroll:true});
  });
+ const isolated=p=>p?.target_environment==='ISOLATED_PREVIEW'&&
+  p.runtime_scope?.authority_lane==='ISOLATED_HISTORICAL_CHECKPOINT'&&
+  p.capability_key==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
+  /^[a-z]{20}$/.test(p.runtime_scope.runtime_database_project_ref||'')&&
+  UUID.test(p.runtime_scope.archived_evidence_event_id||'')&&
+  UUID.test(p.runtime_scope.event_id||'')&&
+  HASH.test(p.runtime_scope.verified_export_sha256||'')&&
+  p.execution_authorized===false&&p.runtime_scope.execution_wake_claimed===false&&
+  p.runtime_scope.replay_authorized===false&&p.runtime_scope.installation_authorized===false&&
+  !p.runtime_scope.additional_source_authority;
  const valid=p=>p?.status==='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'&&
   UUID.test(p.request_id||'')&&UUID.test(p.shift_id||'')&&SHA.test(p.release_sha||'')&&
   HASH.test(p.proposal_fingerprint||'')&&KEY.test(p.capability_key||'')&&
   /^[a-z0-9-]{6,145}\.vercel\.app$/.test(p.scheduled_alias||'')&&
   /^[A-Za-z0-9][A-Za-z0-9/_-]{3,145}$/.test(p.release_ref||'')&&
-  p.target_environment==='CANONICAL_BENCHMARK_PREVIEW'&&p.owner_approval_granted===false&&
+  p.owner_approval_granted===false&&
   p.release_changed===false&&p.original_job_completed===false&&
   p.runtime_scope?.shift_id===p.shift_id&&p.runtime_scope.release_sha===p.release_sha&&
-  p.runtime_scope.child_execution_enabled===false&&p.runtime_scope.parent_delivery_enabled===false&&
-  p.runtime_scope.production_changed===false;
+  p.runtime_scope.production_changed===false&&
+  (isolated(p)||(p.target_environment==='CANONICAL_BENCHMARK_PREVIEW'&&
+   p.runtime_scope.authority_lane!=='ISOLATED_HISTORICAL_CHECKPOINT'&&
+   p.runtime_scope.child_execution_enabled===false&&p.runtime_scope.parent_delivery_enabled===false));
  async function request(body){
   const r=await fetch(URL,{method:'POST',credentials:'same-origin',cache:'no-store',
    headers:{'content-type':'application/json'},body:JSON.stringify(body),
@@ -163,7 +175,7 @@
     if(blockedMaintenanceShift===p.shift_id){
      publishPending(null);hide();return;
     }
-    if(expectedShift&&(p.shift_id!==expectedShift||(p.runtime_scope.diagnostic_only!==true&&p.runtime_scope.isolated_frozen_ci_only!==true)||
+    if(expectedShift&&(p.shift_id!==expectedShift||(!isolated(p)&&p.runtime_scope.diagnostic_only!==true&&p.runtime_scope.isolated_frozen_ci_only!==true)||
        p.runtime_scope.additional_source_authority)){
      publishPending(null);
      title.textContent='Reality · no recovery approval for this shift';
@@ -185,7 +197,12 @@
      ' · packet '+p.request_id+' · fingerprint '+p.proposal_fingerprint;
     if(uncertain){message.textContent='An earlier approval outcome is uncertain. No repeat approval is allowed here.';return;}
     const extra=p.runtime_scope.additional_source_authority==='EXACT_SOURCE_ADMISSION_ONLY'&&p.runtime_scope.additional_source_authority_minutes===480;
-    if(p.runtime_scope.isolated_frozen_ci_only===true){
+    if(isolated(p)){
+     detail.textContent='Approve one independent review of the saved checkpoint on this isolated preview.';
+     limits.textContent='One review only. No new shift, live work, replay, installation or production changes.';
+     approve.textContent='Approve one isolated checkpoint review';
+     revokeTests.hidden=true;
+    }else if(p.runtime_scope.isolated_frozen_ci_only===true){
      detail.textContent='Choose one exact frozen-test approval, or authorize up to four independently qualified isolated tests on this shift.';
      limits.textContent='The delegation ends after four approvals, after four hours, when the shift ends, or when you revoke it, whichever comes first. No installation, external publication, production or governance changes.';
      approve.textContent='Approve this exact isolated test';
@@ -200,7 +217,7 @@
      approve.textContent='Approve exact Preview release';
     }
     packet=p;approve.hidden=false;approve.disabled=false;
-    if(p.runtime_scope.diagnostic_only===true&&p.runtime_scope.activation_artifact?.artifact_sha256){
+    if(!isolated(p)&&p.runtime_scope.diagnostic_only===true&&p.runtime_scope.activation_artifact?.artifact_sha256){
      delegate.textContent='Authorize qualified diagnostic activation until warrant completion';
      delegate.hidden=false;delegate.disabled=false;
      detail.textContent='I need your standing authorization to activate independently qualified diagnostic releases for this existing maintenance warrant, so I can investigate and resolve my own blockers without asking you to approve every release.';
@@ -241,6 +258,14 @@
     receipt.textContent='Approval receipt: '+data.owner_approval_receipt_sha256;
     discussionSubject=p.shift_id;discuss.hidden=false;
     check.textContent='Recheck release qualification';
+   }else if(isolated(p)&&data.status==='ISOLATED_CHECKPOINT_OWNER_APPROVAL_RECORDED_AWAITING_SIGNED_WAKE'&&
+      data.release_switch_attempted===false&&data.dispatch_attempted===false&&HASH.test(data.approval_receipt_sha256||'')){
+    publishPending(0);
+    title.textContent='Reality · One-time approval recorded';
+    detail.textContent='Your approval covers only this exact isolated checkpoint review.';
+    message.textContent='Approval recorded. The signed worker has not yet been verified.';
+    evidenceDetails.hidden=false;
+    receipt.textContent='Approval receipt: '+data.approval_receipt_sha256;
    }else if(data.status==='EXACT_FROZEN_TEST_APPROVED_FOR_ISOLATED_CLAIM'&&HASH.test(data.approval_receipt_sha256||'')){
     publishPending(0);message.textContent='Exact isolated test approved. No test run or installation has been confirmed.';
     receipt.textContent='Approval receipt: '+data.approval_receipt_sha256;

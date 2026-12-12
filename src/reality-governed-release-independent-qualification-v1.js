@@ -295,6 +295,83 @@ export async function verifyPrivatePreparedCiRunner({db,dbProject,direction,env=
  }catch{return null;}
 }
 
+// One binding for the owner-facing eligibility and the worker's independent
+// approval read. The evidence fingerprint is deliberately not an approval.
+export function projectIsolatedCheckpointApprovalEligibility({env=process.env,db,session,history,qualification}={}){
+ const c=qualification?.candidate,ci=qualification?.ci;
+ const p=history?.past,n=history?.present;
+ const isolated=env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF;
+ if(env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='ISOLATED_PREVIEW'||env.VERCEL_ENV!=='preview'||
+  env.VERCEL_GIT_COMMIT_REF!=='reality/isolated-openai-governance-gateway-20261108'||
+  !PROJECT.test(isolated||'')||isolated===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF||
+  db?.strictSecrets!==true||db.project!==isolated||db.url!=='https://'+isolated+'.supabase.co'||
+  db.project!==env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF||session?.config?.url!==db.url||
+  !UUID.test(session?.user_id||'')||session.user_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||
+  history?.status!=='ISOLATED_HISTORICAL_CHECKPOINT_VERIFIED_READ_ONLY'||history.execution_authorized!==false||
+  history.replay_authorized!==false||history.installation_authorized!==false||
+  p?.historical_shift_id!==n?.shift_id||!UUID.test(p?.historical_shift_id||'')||
+  p.historical_shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||n.database_project_ref!==isolated||
+  !/^work:[a-f0-9]{32}$/.test(p.original_work_id||'')||
+  !HASH.test(p.verified_export_sha256||'')||p.verified_export_sha256!==env.REALITY_ISOLATED_HISTORY_EXPORT_SHA256||
+  !HASH.test(p.continuity_head_sha256||'')||!Number.isSafeInteger(p.continuity_revision)||p.continuity_revision<1||
+  qualification?.status!=='QUALIFIED_EXACT_ISOLATED_SIGNED_WORKER_RELEASE_READ_ONLY'||
+  qualification.read_only!==true||qualification.owner_approval_granted!==false||
+  qualification.release_activated!==false||qualification.production_changed!==false||
+  qualification.branch_project_ref!==isolated||qualification.provider_migration_workflow_passed!==true||
+  !ID.test(qualification.provider_deployment_id||'')||
+  qualification.provider_deployment_id!==env.VERCEL_DEPLOYMENT_ID||
+  c?.isolated_database_independently_verified!==true||c.environment!=='ISOLATED_PREVIEW'||
+  c.preview_only!==true||c.production_changed!==false||c.operating_lane!=='NORMAL_SIGNED_SHIFT'||
+  c.shift_id!==p.historical_shift_id||c.branch!==env.VERCEL_GIT_COMMIT_REF||
+  c.sha!==env.VERCEL_GIT_COMMIT_SHA||!SHA.test(c.sha||'')||
+  c.capability_key!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
+  c.capability_key!==env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY||
+  ci?.status!=='INDEPENDENT_FROZEN_CI_PASSED'||ci.release_sha!==c.sha||
+  ci.independently_verified!==true||ci.test_source_pinned!==true||!Number.isSafeInteger(ci.run_id)||ci.run_id<1||
+  !HASH.test(qualification.provider_release_proof_sha256||'')||
+  !HASH.test(qualification.independent_isolation_proof_sha256||''))return null;
+ const scope=Object.freeze({owner_id:session.user_id,shift_id:p.historical_shift_id,
+  original_work_id:p.original_work_id,continuity_head_sha256:p.continuity_head_sha256,
+  continuity_revision:p.continuity_revision,verified_export_sha256:p.verified_export_sha256,
+  runtime_database_project_ref:isolated,release_sha:c.sha,release_ref:c.branch,
+  target_deployment_id:qualification.provider_deployment_id,capability_key:c.capability_key,
+  independent_ci_run_id:ci.run_id,provider_release_proof_sha256:qualification.provider_release_proof_sha256,
+  independent_isolation_proof_sha256:qualification.independent_isolation_proof_sha256});
+ return Object.freeze({status:'ISOLATED_CHECKPOINT_ELIGIBLE_FOR_OWNER_APPROVAL',
+  scope,eligibility_sha256:digest(['isolated-checkpoint-owner-eligibility-v1',Object.values(scope)]),
+  owner_approval_granted:false,execution_authorized:false,replay_authorized:false,
+  installation_authorized:false,production_changed:false});
+}
+
+// A caller-supplied object is never sufficient; the worker obtains this
+// evidence through the same database's service-only approval readback.
+export function matchIsolatedCheckpointApprovalReadback({env=process.env,db,wake,receipt,now=Date.now()}={}){
+ const s=receipt?.runtime_scope,project=env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF;
+ const approved=Date.parse(receipt?.approved_at||''),expires=Date.parse(receipt?.expires_at||'');
+ return env.VERCEL_ENV==='preview'&& env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='ISOLATED_PREVIEW'&&
+  env.VERCEL_GIT_COMMIT_REF==='reality/isolated-openai-governance-gateway-20261108'&&
+  PROJECT.test(project||'')&&project!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF&&
+  db?.strictSecrets===true&&db.project===project&&db.url==='https://'+project+'.supabase.co'&&
+  project===env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF&&
+  db.secretKey===env.REALITY_UNIVERSE_PERSISTENCE_KEY&&typeof db.secretKey==='string'&&db.secretKey.length>0&&
+  receipt?.status==='EXACT_PREVIEW_RELEASE_OWNER_APPROVED'&&receipt.target_environment==='ISOLATED_PREVIEW'&&
+  receipt.production_change_permitted===false&&receipt.authority_origin==='EXACT_ISOLATED_OWNER_CHAT_APPROVAL'&&
+  HASH.test(receipt.receipt_sha256||'')&&Number.isFinite(approved)&&approved<=now&&expires>now&&expires-approved<=30*60000&&
+  wake?.kind==='DIAGNOSTIC'&&UUID.test(wake.event_id||'')&&UUID.test(wake.nonce||'')&&wake.event_id!==wake.shift_id&&
+  UUID.test(receipt.owner_id||'')&&receipt.owner_id===wake.owner_id&&wake.owner_id===env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID&&
+  UUID.test(receipt.shift_id||'')&&receipt.shift_id===wake.shift_id&&wake.shift_id===env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID&&
+  SHA.test(wake.release_sha||'')&&receipt.release_sha===wake.release_sha&&receipt.release_sha===env.VERCEL_GIT_COMMIT_SHA&&
+  receipt.release_ref===env.VERCEL_GIT_COMMIT_REF&&
+  receipt.scheduled_alias===env.REALITY_SIGNED_WORKER_STABLE_ALIAS&&receipt.capability_key==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
+  receipt.capability_key===env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY&&
+  s?.runtime_database_project_ref===project&&s.target_deployment_id===env.VERCEL_DEPLOYMENT_ID&&
+  s.verified_export_sha256===env.REALITY_ISOLATED_HISTORY_EXPORT_SHA256&&HASH.test(s.verified_export_sha256||'')&&
+  s.owner_id===wake.owner_id&&s.shift_id===wake.shift_id&&s.event_id===wake.event_id&&s.nonce===wake.nonce&&
+  s.plan_fingerprint===wake.plan_fingerprint&&HASH.test(wake.plan_fingerprint||'')&&
+  s.execution_wake_claimed===false&&s.replay_authorized===false&&s.installation_authorized===false&&
+  s.production_changed===false;
+}
+
 export async function qualifyCurrentIsolatedSignedWorkerRelease({
  env=process.env,dbProject,db=null,fetchImpl=fetch,direction=null
 }={}){

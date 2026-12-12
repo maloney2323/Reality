@@ -5,10 +5,10 @@
 import crypto from 'node:crypto';
 import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigger-v1.0.js';
 import {authenticatedChatSession,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
-import {shiftDatabase} from '../../src/reality-governed-shift-boundary-v1.js';
+import {shiftDatabase,shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
 import {createTrustedSignedWorkerReleaseControlPlaneAdapters,releaseFailureReceipt}
  from '../../src/reality-governed-signed-worker-control-plane-adapters-v1.js';
-import {qualifyCurrentIsolatedSignedWorkerRelease}
+import {qualifyCurrentIsolatedSignedWorkerRelease,projectIsolatedCheckpointApprovalEligibility}
  from '../../src/reality-governed-release-independent-qualification-v1.js';
 import {triggerOneGovernedSignedWorkerReleaseSwitch}
  from '../../src/reality-governed-signed-worker-release-switch-trigger-v1.js';
@@ -119,6 +119,27 @@ export async function inspectMaintenanceFollowUpInController({
   !UUID.test(decision.incident_id||''))return outcome('EXACT_MAINTENANCE_DECISION_REQUIRED');
  if(decision.recovery_decision!=='CHECK_EXACT_RECOVERY_DECISION')
   return outcome('MAINTENANCE_DECISION_REQUIRES_RECONCILIATION_OR_EVIDENCE');
+ // The isolated branch may inspect archived evidence without entering
+ // the canonical release or authority contract below. No prepare, switch,
+ // dispatch, worker invocation or owner approval runs from this branch.
+ if(env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='ISOLATED_PREVIEW'){
+  const {Universe}=await import('../../src/reality-universe-interface-v1.js');
+  const history=await Universe.readIsolatedHistoricalCheckpoint({session,db,decision,env,fetchImpl});
+  if(!history)return outcome('ISOLATED_HISTORICAL_CHECKPOINT_UNVERIFIED_NO_ACTIVATION');
+  // Preserve independent provider/CI qualification as a second read, not a
+  // property inferred from a checkpoint or supplied by an owner request.
+  let eligibility=null;
+  if(env.REALITY_ISOLATED_HISTORY_APPROVAL_PREFLIGHT_ENABLED==='true'){
+   try{
+    const qualification=await qualify({env,dbProject:db.project,db,fetchImpl});
+    eligibility=projectIsolatedCheckpointApprovalEligibility({env,db,session,history,qualification});
+   }catch{/* retain the read-only history without positive eligibility */}
+  }
+  return outcome(eligibility?.status??'ISOLATED_HISTORICAL_CHECKPOINT_VERIFIED_NO_ACTIVATION',{
+   historical_checkpoint:history,
+   ...(eligibility?{isolated_approval_eligibility:eligibility}:{})
+  });
+ }
  if(!ownerReleaseScopeMatches(session,db,env))
   return outcome('PREVIEW_RELEASE_CONTROLLER_SCOPE_NOT_ENABLED');
  if(decision.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID)
@@ -327,6 +348,8 @@ export default async function handler(req,res){
    if(!session)return result(res,401,'GOVERNED_RELEASE_CHAT_SIGN_IN_REQUIRED');
   }
   const db=shiftDatabase(env);
+  if(ownerChannel&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='ISOLATED_PREVIEW')
+   return await isolatedCheckpointOwnerPacket(req,res,{env,db,session});
   if(ownerChannel&&!ownerReleaseScopeMatches(session,db,env))
    return result(res,403,'GOVERNED_RELEASE_CHAT_OWNER_SCOPE_DENIED');
   if(ownerChannel&&req.body.intent==='OWNER_REVOKE_ISOLATED_MAINTENANCE_TESTS'){
@@ -739,4 +762,84 @@ export default async function handler(req,res){
    next_governed_action:failure?.next_governed_action??'READ_PROVIDER_AND_DATABASE_STATE_WITHOUT_REPLAY'
   });
  }
+}
+
+// Existing signed-in Chat intents only. The historical archive is reread and
+// the current provider release independently qualified on each request. The
+// packet is durable but preparation cannot request a wake or start a shift.
+async function isolatedCheckpointOwnerPacket(req,res,{env,db,session}){
+ const decline=(status)=>result(res,409,status,{release_switch_attempted:false,dispatch_attempted:false});
+ if(env.REALITY_ISOLATED_HISTORY_APPROVAL_PREFLIGHT_ENABLED!=='true'||
+  !['OWNER_PREPARE_EXACT_RELEASE','OWNER_APPROVE_EXACT_RELEASE'].includes(req.body.intent))
+  return decline('EXACT_ISOLATED_CHECKPOINT_OWNER_INTENT_REQUIRED');
+ const decision={status:'EXACT_MAINTENANCE_DECISION_READ_ONLY',execution_authorized:false,
+  controller_handoff_confirmed:false,recovery_decision:'CHECK_EXACT_RECOVERY_DECISION',
+  shift_id:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,incident_id:env.REALITY_ISOLATED_HISTORY_LOCAL_INCIDENT_ID};
+ const verification=await inspectMaintenanceFollowUpInController({session,db,decision,env});
+ const eligible=verification.isolated_approval_eligibility,p=verification.historical_checkpoint?.past;
+ const alias=env.REALITY_SIGNED_WORKER_STABLE_ALIAS;
+ if(verification.status!=='ISOLATED_CHECKPOINT_ELIGIBLE_FOR_OWNER_APPROVAL'||!eligible?.scope||!p||
+  !/^[a-z0-9-]{6,145}[.]vercel[.]app$/.test(alias||'')||alias.startsWith('reality-git-')||
+  alias!==env.REALITY_ISOLATED_CHECKPOINT_WORKER_ALIAS||
+  !UUID.test(env.REALITY_ISOLATED_CHECKPOINT_NEXT_EVENT_ID||'')||
+  !UUID.test(env.REALITY_ISOLATED_CHECKPOINT_NEXT_EVENT_NONCE||'')||
+  !HASH.test(env.REALITY_ISOLATED_CHECKPOINT_PLAN_FINGERPRINT||'')||
+  !SHA.test(env.REALITY_ISOLATED_CHECKPOINT_PREVIOUS_RELEASE_SHA||'')||
+  !/^[A-Za-z0-9][A-Za-z0-9/_-]{3,145}$/.test(env.REALITY_ISOLATED_CHECKPOINT_PREVIOUS_RELEASE_REF||''))
+  return decline('EXACT_ISOLATED_CHECKPOINT_APPROVAL_NOT_QUALIFIED');
+ const s={...eligible.scope,authority_lane:'ISOLATED_HISTORICAL_CHECKPOINT',scheduled_alias:alias,
+  eligibility_sha256:eligible.eligibility_sha256,
+  archived_evidence_event_id:env.REALITY_ISOLATED_HISTORY_UNIVERSE_EVENT_ID,
+  event_id:env.REALITY_ISOLATED_CHECKPOINT_NEXT_EVENT_ID,nonce:env.REALITY_ISOLATED_CHECKPOINT_NEXT_EVENT_NONCE,
+  plan_fingerprint:env.REALITY_ISOLATED_CHECKPOINT_PLAN_FINGERPRINT,
+  source_ref:p.source_ref,investigation_receipt_sha256:p.investigation_receipt_sha256,
+  execution_wake_claimed:false,replay_authorized:false,installation_authorized:false,production_changed:false};
+ const packet=await shiftRpc(db,'reality_prepare_governed_signed_worker_release_v1',{
+  p_owner_id:s.owner_id,p_shift_id:s.shift_id,p_scheduled_alias:alias,p_release_sha:s.release_sha,
+  p_release_ref:s.release_ref,p_capability_key:s.capability_key,
+  p_previous_release_sha:env.REALITY_ISOLATED_CHECKPOINT_PREVIOUS_RELEASE_SHA,
+  p_previous_release_ref:env.REALITY_ISOLATED_CHECKPOINT_PREVIOUS_RELEASE_REF,
+  p_independent_ci_run_id:s.independent_ci_run_id,p_provider_release_proof_sha256:s.provider_release_proof_sha256,
+  p_independent_isolation_proof_sha256:s.independent_isolation_proof_sha256,p_runtime_scope:s
+ },{fetchImpl:(target,options)=>{
+  if(target!==db.url+'/rest/v1/rpc/reality_prepare_governed_signed_worker_release_v1')
+   throw Error('ISOLATED_APPROVAL_PREPARATION_ORIGIN_MISMATCH');
+  const headers={...options.headers};
+  if(db.secretKey.startsWith('sb_secret_'))delete headers.authorization;
+  return fetch(target,{...options,headers,redirect:'error'});
+ }});
+ if(packet?.status!=='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'||
+  packet.owner_id!==session.user_id||packet.shift_id!==s.shift_id||packet.release_sha!==s.release_sha||
+  packet.owner_approval_granted!==false||packet.execution_authorized!==false||
+  !UUID.test(packet.request_id||'')||!HASH.test(packet.proposal_fingerprint||'')||
+  Object.keys(s).some(k=>packet.runtime_scope?.[k]!==s[k]))
+  return decline('EXACT_ISOLATED_CHECKPOINT_PACKET_UNVERIFIED');
+ if(req.body.intent==='OWNER_PREPARE_EXACT_RELEASE')
+  return result(res,200,packet.status,{release_preparation:{...packet,target_environment:'ISOLATED_PREVIEW'},
+   release_switch_attempted:false,dispatch_attempted:false,next_governed_action:'PRESENT_EXACT_OWNER_RELEASE_PACKET'});
+ if(packet.request_id!==req.body.request_id||packet.proposal_fingerprint!==req.body.proposal_fingerprint)
+  return decline('GOVERNED_RELEASE_CHAT_PACKET_CHANGED_NO_APPROVAL');
+ const approval=await approveOwnerPacket(session,packet);
+ if(approval?.status!=='EXACT_PREVIEW_RELEASE_OWNER_APPROVED'||approval.owner_id!==session.user_id||
+  approval.shift_id!==s.shift_id||approval.release_sha!==s.release_sha||
+  approval.target_environment!=='ISOLATED_PREVIEW'||approval.production_change_permitted!==false||
+  !HASH.test(approval.receipt_sha256||''))
+  return decline('EXACT_ISOLATED_CHECKPOINT_OWNER_APPROVAL_UNVERIFIED');
+ const observed=await shiftRpc(db,'reality_read_governed_signed_worker_release_approval_v1',{
+  p_owner_id:s.owner_id,p_shift_id:s.shift_id,p_release_sha:s.release_sha,
+  p_scheduled_alias:alias,p_capability_key:s.capability_key
+ },{fetchImpl:(target,options)=>{
+  if(target!==db.url+'/rest/v1/rpc/reality_read_governed_signed_worker_release_approval_v1')
+   throw Error('ISOLATED_APPROVAL_READBACK_ORIGIN_MISMATCH');
+  const headers={...options.headers};
+  if(db.secretKey.startsWith('sb_secret_'))delete headers.authorization;
+  return fetch(target,{...options,headers,redirect:'error'});
+ }});
+ if(observed?.status!=='EXACT_PREVIEW_RELEASE_OWNER_APPROVED'||
+  observed.request_id!==packet.request_id||observed.authority_origin!=='EXACT_ISOLATED_OWNER_CHAT_APPROVAL'||
+  observed.receipt_sha256!==approval.receipt_sha256||observed.production_change_permitted!==false||
+  Object.keys(s).some(k=>observed.runtime_scope?.[k]!==s[k]))
+  return decline('EXACT_ISOLATED_CHECKPOINT_APPROVAL_READBACK_UNVERIFIED');
+ return result(res,200,'ISOLATED_CHECKPOINT_OWNER_APPROVAL_RECORDED_AWAITING_SIGNED_WAKE',{
+  release_switch_attempted:false,dispatch_attempted:false,approval_receipt_sha256:observed.receipt_sha256});
 }

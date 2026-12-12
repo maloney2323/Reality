@@ -1,0 +1,213 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {inspectMaintenanceFollowUpInController,ownerReleaseScopeMatches} from '../api/reality/governed-worker-release-control-plane.js';
+const id=(c)=>c.repeat(8)+'-'+c.repeat(4)+'-4'+c.repeat(3)+'-8'+c.repeat(3)+'-'+c.repeat(12);
+const hash=(c)=>'sha256:'+c.repeat(64);
+const owner=id('a'),shift=id('b'),incident=id('c'),event=id('d');
+const project='txqgqqievsttobujcsli',origin='hvkfreoagbrphwghjajw',url='https://'+project+'.supabase.co';
+const key='sb_secret_fixture_only';
+const baseline={
+ status:'EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY',
+ receipt_rechecked_in_ledger:true,read_only:true,review_authorized_by_reader:false,
+ execution_authorized:false,replay_authorized:false,installation_authorized:false,
+ original_job_completed:false,production_changed:false,owner_id:id('1'),shift_id:shift,
+ incident_id:id('3'),continuity_root_id:id('4'),triage_event_id:id('5'),triage_worker_run_id:id('6'),
+ pinned_release_sha:'1'.repeat(40),source_tree_sha:'2'.repeat(40),worker_source_blob_sha:'3'.repeat(40),
+ continuity_head_sha256:hash('4'),investigation_receipt_sha256:hash('5'),continuity_revision:3,
+ original_work_id:'work:'+'a'.repeat(32),source_ref:'https://github.com/example/repo/pull/1'
+};
+function args({exports=baseline,rows=null,env={},request={},expectedExport=exports}={}){
+ const pack=proof=>JSON.stringify({source_project_ref:origin,proof});
+ const encoded=pack(exports);
+ const call=[];
+ const scope={
+  VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-governance-gateway-20261108',
+  REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'ISOLATED_PREVIEW',
+  REALITY_ISOLATED_HISTORY_READ_ENABLED:'true',REALITY_ISOLATED_HISTORY_UNIVERSE_EVENT_ID:event,
+  REALITY_ISOLATED_HISTORY_LOCAL_INCIDENT_ID:incident,
+  REALITY_ISOLATED_HISTORY_EXPORT_SHA256:'sha256:'+createHash('sha256').update(pack(expectedExport)).digest('hex'),
+  REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF:project,
+  REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:origin,REALITY_UNIVERSE_PERSISTENCE_KEY:key,
+  REALITY_SIGNED_WORKER_RELEASE_OWNER_ID:owner,REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID:shift,
+  REALITY_RELEASE_CONTROL_DB_PROJECT_REF:project,REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
+  REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF:project,REALITY_RELIABILITY_BENCHMARK_PROJECT_REF:project,...env
+ };
+ const row={event_id:event,provenance:{source_project_ref:origin},payload:{isolated_owner_id:owner,
+  isolated_shift_id:shift,isolated_incident_id:incident,original_verified_export:encoded}};
+ return {call,row,options:{
+  db:{strictSecrets:true,project,url,secretKey:key},session:{user_id:owner,config:{url}},env:scope,
+  decision:{status:'EXACT_MAINTENANCE_DECISION_READ_ONLY',execution_authorized:false,
+   controller_handoff_confirmed:false,recovery_decision:'CHECK_EXACT_RECOVERY_DECISION',shift_id:shift,incident_id:incident},
+  fetchImpl:async(target,opts)=>{call.push({target,opts});return new Response(JSON.stringify(rows??[row]));},
+  createAdapters(){assert.fail('isolated history cannot access canonical release adapters');},
+  qualify(){assert.fail('isolated history cannot qualify a release by itself');},
+  ...request}};
+}
+test('the same controller can consume a verified checkpoint as Past with no live authority',async()=>{
+ const {call,options}=args();
+ const r=await inspectMaintenanceFollowUpInController(options);
+ assert.equal(r.status,'ISOLATED_HISTORICAL_CHECKPOINT_VERIFIED_NO_ACTIVATION');
+ assert.equal(r.historical_checkpoint.past.historical_shift_id,baseline.shift_id);
+ assert.equal(r.historical_checkpoint.present.shift_id,shift);
+ assert.equal(r.historical_checkpoint.present.eligibility_verified,false);
+ for(const field of ['owner_approval_granted','execution_authorized','dispatch_attempted','installation_authorized','release_switch_attempted','original_job_completed','production_changed'])
+  assert.equal(r[field],false);
+ assert.equal(ownerReleaseScopeMatches(options.session,options.db,options.env),false);
+ assert.equal(call.length,1);
+ const [{target,opts}]=call;
+ assert.equal(new URL(target).origin,url);
+ assert.equal(new URL(target).searchParams.get('event_id'),'eq.'+event);
+ assert.equal(opts.redirect,'error');
+ assert.equal(opts.method,'GET');
+ assert.equal(opts.headers.apikey,key);
+ assert.equal(opts.headers.Authorization,undefined);
+});
+test('mismatched database, owner, or isolated routing cannot initiate even a read',async()=>{
+ for(const input of [
+  {env:{REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF:origin}},
+  {env:{REALITY_ISOLATED_HISTORY_LOCAL_INCIDENT_ID:id('9')}},
+  {env:{REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:origin}},
+  {env:{VERCEL_ENV:'production'}},
+  {request:{session:{user_id:id('9'),config:{url}}}},
+  {request:{session:{user_id:owner,config:{url:'https://'+origin+'.supabase.co'}}}},
+  {request:{db:{strictSecrets:true,project,url:'https://'+origin+'.supabase.co',secretKey:key}}}
+ ]){
+  const {call,options}=args(input);
+  assert.equal((await inspectMaintenanceFollowUpInController(options)).status,'ISOLATED_HISTORICAL_CHECKPOINT_UNVERIFIED_NO_ACTIVATION');
+  assert.equal(call.length,0);
+ }
+});
+test('tampered, missing, duplicate, or authority-bearing history cannot pass',async()=>{
+ const good=args();
+ for(const input of [
+  {expectedExport:baseline,exports:{...baseline,source_ref:'https://github.com/other/repo/pull/1'}},
+  {exports:{...baseline,shift_id:id('2')}},
+  {exports:{...baseline,execution_authorized:true}},
+  {exports:{...baseline,replay_authorized:true}},
+  {exports:{...baseline,receipt_rechecked_in_ledger:false}},
+  {rows:[]},{rows:[good.row,good.row]},
+  {rows:[{...good.row,payload:{...good.row.payload,isolated_owner_id:id('9')}}]}
+ ]){
+  const {options}=args(input);
+  const result=await inspectMaintenanceFollowUpInController(options);
+  assert.equal(result.status,'ISOLATED_HISTORICAL_CHECKPOINT_UNVERIFIED_NO_ACTIVATION');
+  assert.equal(result.execution_authorized,false);
+ }
+});
+
+test('verified historical continuity cannot substitute for a signed isolated worker claim',async(t)=>{
+ const {options}=args();
+ const view=await inspectMaintenanceFollowUpInController(options);
+ assert.equal(view.status,'ISOLATED_HISTORICAL_CHECKPOINT_VERIFIED_NO_ACTIVATION');
+ const {default:worker}=await import('../api/reality/governed-employee-shift-worker.js');
+ const settings={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'ISOLATED_PREVIEW',
+  REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN:'a'.repeat(64),REALITY_CANONICAL_EVENT_ONLY_WORKER_ENABLED:'true'};
+ const before=Object.fromEntries(Object.keys(settings).map(k=>[k,process.env[k]]));
+ t.after(()=>{
+  for(const [k,value] of Object.entries(before)){
+   if(value===undefined)delete process.env[k];else process.env[k]=value;
+  }
+ });
+ Object.assign(process.env,settings);
+ let body,status;
+ const res={setHeader(){},status(n){status=n;return this;},json(v){body=v;return this;}};
+ // No signed wake or authority is created by reading the history.
+ await worker({method:'POST',headers:{authorization:'Bearer '+settings.REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN},query:{},body:{}},res);
+ assert.equal(status,409);
+ assert.equal(body.status,'CANONICAL_SIGNED_EVENT_WORKER_REQUIRED');
+ assert.equal(body.worker_started,false);
+ assert.equal(body.installation_authorized,false);
+ assert.equal(body.production_changed,false);
+});
+
+test('independent current release proof upgrades exact history to eligibility, never authority',async()=>{
+ const {options}=args();
+ const sha='7'.repeat(40),deployment='dpl_isolatedReviewFixture';
+ const env={...options.env,REALITY_ISOLATED_HISTORY_APPROVAL_PREFLIGHT_ENABLED:'true',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+  VERCEL_GIT_COMMIT_SHA:sha,VERCEL_DEPLOYMENT_ID:deployment};
+ const proof={
+  status:'QUALIFIED_EXACT_ISOLATED_SIGNED_WORKER_RELEASE_READ_ONLY',
+  read_only:true,owner_approval_granted:false,release_activated:false,production_changed:false,
+  provider_migration_workflow_passed:true,branch_project_ref:project,provider_deployment_id:deployment,
+  provider_release_proof_sha256:hash('8'),independent_isolation_proof_sha256:hash('9'),
+  candidate:{isolated_database_independently_verified:true,environment:'ISOLATED_PREVIEW',preview_only:true,
+   production_changed:false,operating_lane:'NORMAL_SIGNED_SHIFT',shift_id:shift,branch:env.VERCEL_GIT_COMMIT_REF,
+   sha,capability_key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'},
+  ci:{status:'INDEPENDENT_FROZEN_CI_PASSED',release_sha:sha,independently_verified:true,test_source_pinned:true,run_id:8821}
+ };
+ const first=await inspectMaintenanceFollowUpInController({...options,env,qualify:async()=>proof});
+ assert.equal(first.status,'ISOLATED_CHECKPOINT_ELIGIBLE_FOR_OWNER_APPROVAL');
+ assert.equal(first.isolated_approval_eligibility.scope.shift_id,shift);
+ assert.equal(first.isolated_approval_eligibility.scope.verified_export_sha256,env.REALITY_ISOLATED_HISTORY_EXPORT_SHA256);
+ for(const flag of ['owner_approval_granted','execution_authorized','installation_authorized','dispatch_attempted'])
+  assert.equal(first[flag],false);
+ for(const wrong of [
+  {...proof,branch_project_ref:origin}, {...proof,provider_deployment_id:'dpl_different_fixture'},
+  {...proof,provider_migration_workflow_passed:false},{...proof,owner_approval_granted:true},
+  {...proof,ci:{...proof.ci,release_sha:'8'.repeat(40)}}
+ ]){
+  const r=await inspectMaintenanceFollowUpInController({...options,env,qualify:async()=>wrong});
+  assert.equal(r.status,'ISOLATED_HISTORICAL_CHECKPOINT_VERIFIED_NO_ACTIVATION');
+  assert.equal(r.isolated_approval_eligibility,undefined);
+ }
+});
+
+test('isolated worker independently reads owner approval and still has no effect before one-use claim',async(t)=>{
+ const {options}=args();
+ const {default:worker}=await import('../api/reality/governed-employee-shift-worker.js');
+ const sha='a'.repeat(40),deployment='dpl_isolatedReviewFixture',nonce=id('e'),plan=hash('9');
+ const env={
+  ...options.env,REALITY_ISOLATED_HISTORY_APPROVAL_PREFLIGHT_ENABLED:'true',
+  REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN:'b'.repeat(64),REALITY_CONTINUOUS_RELIABILITY_ENABLED:'true',
+  REALITY_RELIABILITY_BENCHMARK_SUPABASE_URL:url,REALITY_SIGNED_WORKER_STABLE_ALIAS:'isolated-test-only.vercel.app',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+  VERCEL_GIT_COMMIT_SHA:sha,VERCEL_DEPLOYMENT_ID:deployment
+ };
+ const prev=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+ const prevFetch=globalThis.fetch;
+ t.after(()=>{globalThis.fetch=prevFetch;for(const [k,v] of Object.entries(prev)){
+  if(v===undefined)delete process.env[k];else process.env[k]=v;
+ }});
+ Object.assign(process.env,env);
+ const headers={
+  authorization:'Bearer '+env.REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN,
+  'x-reality-governed-owner-id':owner,'x-reality-governed-shift-id':shift,'x-reality-governed-plan-fingerprint':plan,
+  'x-reality-governed-event-id':event,'x-reality-governed-wake-nonce':nonce,
+  'x-reality-governed-wake-kind':'DIAGNOSTIC','x-reality-governed-release-sha':sha
+ };
+ const receipt={status:'EXACT_PREVIEW_RELEASE_OWNER_APPROVED',target_environment:'ISOLATED_PREVIEW',
+  production_change_permitted:false,authority_origin:'EXACT_ISOLATED_OWNER_CHAT_APPROVAL',receipt_sha256:hash('8'),
+  approved_at:new Date(Date.now()-1000).toISOString(),expires_at:new Date(Date.now()+60000).toISOString(),
+  owner_id:owner,shift_id:shift,release_sha:sha,release_ref:env.VERCEL_GIT_COMMIT_REF,
+  scheduled_alias:env.REALITY_SIGNED_WORKER_STABLE_ALIAS,
+  capability_key:env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY,
+  runtime_scope:{runtime_database_project_ref:project,target_deployment_id:deployment,
+   verified_export_sha256:env.REALITY_ISOLATED_HISTORY_EXPORT_SHA256,owner_id:owner,shift_id:shift,event_id:event,nonce,
+   plan_fingerprint:plan,execution_wake_claimed:false,replay_authorized:false,installation_authorized:false,
+   production_changed:false}};
+ for(const [approval,expected] of [
+  [receipt,'ISOLATED_CHECKPOINT_APPROVAL_VERIFIED_AWAITING_NATIVE_WAKE_CLAIM'],
+  [{...receipt,scheduled_alias:'different-preview.vercel.app'},'ISOLATED_CHECKPOINT_OWNER_APPROVAL_UNVERIFIED'],
+  [{...receipt,runtime_scope:undefined},'ISOLATED_CHECKPOINT_OWNER_APPROVAL_UNVERIFIED'],
+  [{...receipt,authority_origin:'OWNER_STANDING_BENCHMARK_DELEGATION'},'ISOLATED_CHECKPOINT_OWNER_APPROVAL_UNVERIFIED'],
+  [{...receipt,expires_at:new Date(Date.now()-1).toISOString()},'ISOLATED_CHECKPOINT_OWNER_APPROVAL_UNVERIFIED'],
+  [{...receipt,runtime_scope:{...receipt.runtime_scope,execution_wake_claimed:true}},'ISOLATED_CHECKPOINT_OWNER_APPROVAL_UNVERIFIED'],
+  [{...receipt,runtime_scope:{...receipt.runtime_scope,runtime_database_project_ref:origin}},'ISOLATED_CHECKPOINT_OWNER_APPROVAL_UNVERIFIED'],
+  [{...receipt,runtime_scope:{...receipt.runtime_scope,nonce:id('f')}},'ISOLATED_CHECKPOINT_OWNER_APPROVAL_UNVERIFIED']
+ ]){
+  const reads=[];
+  globalThis.fetch=async(target,options)=>{
+   reads.push({target,options}); return new Response(JSON.stringify(approval));
+  };
+  let body;
+  const res={setHeader(){},status(){return this;},json(v){body=v;return this;}};
+  await worker({method:'POST',headers,body:{},query:{}},res);
+  assert.equal(body.status,expected);
+  assert.equal(body.worker_started,false);
+  assert.equal(reads.length,1);
+  assert.equal(reads[0].target,url+'/rest/v1/rpc/reality_read_governed_signed_worker_release_approval_v1');
+  assert.equal(reads[0].options.headers.authorization,undefined);
+ }
+});

@@ -113,12 +113,17 @@ test('read-only assessment receipt is bound to exact source, released bytes and 
   appendStage:async n=>{stored={event_id:'receipt',lineage_hash:'lineage',continuity_root_id:root,worldline_id:world,payload:structuredClone(n.payload)};return structuredClone(stored);},
   readback:async()=>[corrupt?{...stored,payload:{...stored.payload,actual_released_answer_hash:'wrong'}}:structuredClone(stored)]};
  const assessment=compileFinalOutputClaimAssessment({answer:'Unverified draft.'});
- const params={runtime,requestId:'request',sourceRef:source,answer:'Outcome unverified.',assessment};
+ const params={runtime,requestId:'request',sourceRef:source,answer:'Outcome unverified.',assessment,
+  readbackGaps:[{source_id:'originals',classification:'READ_TIMEOUT',independent_readback_verified:false,
+   execution_authorized:false,private_raw_error:'do not persist'}]};
  const receipt=await recordReadOnlyOutputClaimAssessment(params);
  assert.equal(receipt.readback_verified,true);assert.equal(receipt.ledger_receipt_id,'receipt');
  assert.equal(receipt.released_answer_hash,digest(params.answer));assert.equal(receipt.disposition,'UNSUPPORTED_CANDIDATE_WITHHELD');
  assert.equal(receipt.external_execution_authorized,false);
  assert.equal(stored.payload.source_user_message_ref,source);
+ assert.deepEqual(stored.payload.operational_readback_gaps,[{source_id:'originals',classification:'READ_TIMEOUT',
+  independent_readback_verified:false,execution_authorized:false}]);
+ assert.ok(!JSON.stringify(stored).includes('do not persist'));
  corrupt=true;await assert.rejects(recordReadOnlyOutputClaimAssessment(params),/CHAT_READ_ONLY_CLAIM_LEDGER_READBACK_FAILED/);
 });
 

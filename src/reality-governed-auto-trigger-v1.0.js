@@ -691,6 +691,35 @@ export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard,sourceA
   canonical_source_claim_required:true,candidate_count:1});
 }
 
+// A confirmed and durable failed read is eligible for diagnosis only.
+// Keep the real signed-event/qualifier route as the sole authority boundary.
+export function routeVerifiedOperationalReadbackIncident({db,env=process.env,scope,durableReceipt,graph}={}){
+ const outcome=(status,extra={})=>Object.freeze({status,...extra,
+  execution_authorized:false,repair_authorized:false,installation_authorized:false,
+  new_shift_started:false,production_changed:false});
+ if(!finalLoopEventTriggerEnabled(db,env)||scope?.scope_independently_verified!==true||scope.production!==false||
+  db.project!==scope.project_ref||!verifyFinalLoopGovernedWakeScope({
+   owner_id:scope.owner_id,shift_id:scope.shift_id,plan_fingerprint:scope.plan_fingerprint
+  },graph)||!signedShiftSHA.test(scope.plan_fingerprint||'')||
+  !WORK.test(scope.original_work_id||'')||!signedShiftSHA.test(scope.continuity_head_sha256||'')||
+  !Number.isSafeInteger(scope.continuity_revision)||scope.continuity_revision<1||
+  !Array.isArray(graph.jobs)||graph.jobs.filter(j=>j?.original_work_id===scope.original_work_id&&
+   j.source_ref===scope.source_ref&&j.independent_source_proof_verified===true&&
+   signedShiftSHA.test(j.source_proof_sha256||'')&&typeof j.phase==='string'&&
+   !['SETTLED','SETTLED_ISOLATED','NOT_ADMITTED'].includes(j.phase)&&
+   j.provider_final_receipt_ref===null&&j.original_job_completed_by_graph===false).length!==1||
+  durableReceipt?.status!=='SIGNED_OPERATIONAL_READBACK_INCIDENT_READBACK'||
+  durableReceipt.independent_verified!==true||durableReceipt.execution_authorized!==false||durableReceipt.production_changed!==false||
+  durableReceipt.phase!=='DETECTED'||!signedShiftUUID.test(durableReceipt.event_id||'')||
+  !signedShiftSHA.test(durableReceipt.idempotency_key||'')||
+  !['owner_id','shift_id','original_work_id','source_ref','project_ref','continuity_head_sha256','continuity_revision']
+   .every(k=>durableReceipt[k]===scope[k]))
+  return outcome('EXACT_READBACK_INVESTIGATION_SCOPE_UNVERIFIED');
+ return outcome('EXACT_SIGNED_READBACK_INVESTIGATION_ELIGIBLE_NOT_DISPATCHED',{
+  event_id:durableReceipt.event_id,idempotency_key:durableReceipt.idempotency_key,diagnostic_only:true,
+  next_governed_action:'QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY'});
+}
+
 // A trusted server read and its independent recheck are only observations.
 // The Ledger selects and revalidates the unique existing obligation. No
 // client-supplied original, generic wake, grant or fallback on a lost reply.
