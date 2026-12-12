@@ -1082,6 +1082,71 @@ async function runClaimedContinuityIndependentReview(input){
  return advanceOneShiftContinuityIndependentReview(input);
 }
 
+// Keep the original historical owner in the provider observation; only the
+// native isolated Ledger claim can bind it to the local owner and same shift.
+async function runClaimedIsolatedCheckpointReview({db,env,scope,claim,checkpoint,call=shiftRpc,fetchImpl=fetch,reobserve}={}){
+ const held=()=>freeze({status:'ISOLATED_CHECKPOINT_REVIEW_UNVERIFIED_NO_REPLAY',
+  independent_review_receipt_recorded:false,execution_authorized:false,original_job_completed:false,
+  installation_authorized:false,production_changed:false});
+ if(env?.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='ISOLATED_PREVIEW'||env?.VERCEL_ENV!=='preview'||
+  db?.project!==env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF||
+  db?.project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF||
+  claim?.status!=='ISOLATED_EXACT_WAKE_DURABLY_CLAIMED'||claim.execution_authorized!==false||
+  claim.owner_id!==scope?.owner_id||claim.shift_id!==scope.shift_id||claim.event_id!==scope.event_id||
+  claim.reviewer_assignment_receipt_sha256!==checkpoint?.reviewer_assignment_receipt_sha256)return held();
+ const args={p_claim_id:claim.claim_id,p_worker_run_id:claim.worker_run_id,p_event_id:scope.event_id};
+ let read;
+ try{read=await call(db,'reality_record_isolated_checkpoint_review_v1',args,{fetchImpl});}catch{return held();}
+ const a=read?.reviewer_assignment,h=read?.historical_proof;
+ if(read?.status!=='ISOLATED_INDEPENDENT_REVIEW_SCOPE_VERIFIED'||read.claim_id!==claim.claim_id||
+  read.owner_id!==scope.owner_id||read.shift_id!==scope.shift_id||read.event_id!==scope.event_id||
+  read.worker_run_id!==claim.worker_run_id||read.execution_authorized!==false||
+  a?.assignment_receipt_sha256!==checkpoint.reviewer_assignment_receipt_sha256||
+  a.review_event_id!==scope.event_id||a.reviewer_function_id!=='quality_security_reliability'||
+  a.owner_id!==scope.owner_id||a.shift_id!==scope.shift_id||
+  !h||h.shift_id!==scope.shift_id||h.incident_id!==a.historical_incident_id||
+  h.original_work_id!==checkpoint.original_work_id||h.investigation_receipt_sha256!==a.investigation_receipt_sha256||
+  h.triage_worker_run_id===claim.worker_run_id||
+  !['original_work_id','source_ref','triage_event_id','triage_worker_run_id','continuity_root_id',
+   'continuity_head_sha256','continuity_revision'].every(k=>h[k]===a[k])||
+  !['review_authorized_by_reader','execution_authorized','replay_authorized','installation_authorized',
+   'original_job_completed','production_changed'].every(k=>h[k]===false))return held();
+ const verify=reobserve??(await import('./reality-shift-continuity-independent-review-v1.js')).reobservePinnedBuilderTriageEvidence;
+ const observed=await verify({claim:{status:'SIGNED_CONTINUITY_PINNED_BUILDER_REVIEW_CLAIMED',
+   owner_id:h.owner_id,shift_id:h.shift_id,incident_id:h.incident_id,claim_id:claim.claim_id,
+   event_id:scope.event_id,worker_run_id:claim.worker_run_id,investigation_worker_run_id:h.triage_worker_run_id,
+   original_work_id:h.original_work_id,source_ref:h.source_ref,continuity_root_id:h.continuity_root_id,
+   continuity_head_sha256:h.continuity_head_sha256,continuity_revision:h.continuity_revision,
+   investigation_receipt_sha256:h.investigation_receipt_sha256,pinned_builder_source_review:h,
+   execution_authorized:false,replay_authorized:false,installation_authorized:false,
+   production_changed:false,original_job_completed:false},
+  reviewEventId:scope.event_id,workerRunId:claim.worker_run_id,shiftId:scope.shift_id,
+  fetchImpl,token:String(env.REALITY_GITHUB_TOKEN||'').trim()});
+ if(observed?.status!=='PINNED_BUILDER_TRIAGE_SOURCE_INDEPENDENTLY_REOBSERVED'||observed.historical_source_verified!==true)
+  return held();
+ const providerProof='sha256:'+createHash('sha256').update([
+  'PINNED_BUILDER_TRIAGE_SOURCE_V1',scope.event_id,claim.worker_run_id,h.investigation_receipt_sha256,
+  observed.pinned_release_sha,observed.source_tree_sha,observed.worker_source_blob_sha,h.source_bytes].join('|')).digest('hex');
+ let recorded;
+ try{
+  // A write failure is ambiguous. Reread exactly once; do not replay.
+  try{await call(db,'reality_record_isolated_checkpoint_review_v1',{...args,p_observation:{...observed,
+   provider_proof_sha256:providerProof}},{fetchImpl});}catch{}
+  recorded=await call(db,'reality_record_isolated_checkpoint_review_v1',args,{fetchImpl});
+ }catch{return held();}
+ if(recorded?.status!=='PINNED_HISTORICAL_SOURCE_REOBSERVED'||recorded.receipt_independently_reread!==true||
+  recorded.independent_review_receipt_recorded!==true||recorded.historical_source_verified!==true||
+  recorded.owner_id!==scope.owner_id||recorded.historical_owner_id!==h.owner_id||
+  recorded.shift_id!==scope.shift_id||recorded.original_work_id!==h.original_work_id||
+  recorded.claim_id!==claim.claim_id||recorded.review_event_id!==scope.event_id||
+  recorded.review_worker_run_id!==claim.worker_run_id||recorded.investigation_receipt_sha256!==h.investigation_receipt_sha256||
+  recorded.reviewer_assignment_receipt_sha256!==a.assignment_receipt_sha256||
+  recorded.provider_proof_sha256!==providerProof||!/^sha256:[a-f0-9]{64}$/.test(recorded.independent_review_receipt_sha256||'')||
+  !['current_execution_target_qualified','execution_authorized','replay_authorized','installation_authorized',
+   'original_job_completed','production_changed'].every(k=>recorded[k]===false))return held();
+ return freeze(recorded);
+}
+
 // The same durable independent evidence feeds Universe's next qualification;
 // the transport never chooses settlement, retry, or another original.
 function projectClaimedInvestigationReviewReturn({claim,delivery,review}={}){
@@ -2039,7 +2104,7 @@ export const Universe=freeze({
  discoverRecovery:args=>planCategorizedContinuityRecovery(args),
  qualifySignedEvent:args=>selectRegisteredSignedEventCapability(args),
  executeRegisteredCapability:args=>invokeOneRegisteredSignedCapability(args),
- selectClaimedPreparedCiDispatch,selectClaimedPreparedCiObservation,selectClaimedPreparedCiVerdict,returnClaimedPreparedCiVerdict,runClaimedPreparedCiDispatch,returnClaimedPreparedCiProcessObservation,verifyClaimedMaintenanceCaseCi,runClaimedCaseCiEvidenceReturn,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedUniverseSourceDiagnosis,returnClaimedUniverseInvocationEvidence,runClaimedContinuityIndependentReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,returnClaimedChatReviewEscalation,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,publishClaimedPreparedAssertionReview,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
+ selectClaimedPreparedCiDispatch,selectClaimedPreparedCiObservation,selectClaimedPreparedCiVerdict,returnClaimedPreparedCiVerdict,runClaimedPreparedCiDispatch,returnClaimedPreparedCiProcessObservation,verifyClaimedMaintenanceCaseCi,runClaimedCaseCiEvidenceReturn,returnClaimedTerminalTechnicalEvidence,projectSignedCaseCiReturn,readExactVerifiedMaintenanceArtifactReturn,prepareExactSameOriginalRecovery,runClaimedRecoveryWake,prepareClaimedDiagnosticFrozenTest,runClaimedSavedBuilderSourceTriage,runClaimedSuspensionInvestigation,runClaimedUniverseSourceDiagnosis,returnClaimedUniverseInvocationEvidence,runClaimedContinuityIndependentReview,runClaimedIsolatedCheckpointReview,projectClaimedInvestigationReviewReturn,observeClaimedHistoricalReviewCurrentSource,completeClaimedHistoricalReviewCurrentSource,stageClaimedOriginalLineage,runClaimedMaintenanceCandidateWake,readExactSignedShiftSupervision,runClaimedSignedChatGoal,returnClaimedChatReviewEscalation,readExactClaimedReviewRoutes,readExactReviewedRecoveryDisposition,readExactSignedPrSourceReadiness,publishClaimedPreparedAssertionReview,deliverExactOwnerApprovedOriginal,runClaimedOriginalDeliveryWake,isVerifiedOriginalDeliveryWakeResult,verifySignedOriginalWorkerContinuityReturn,recordExactSignedFinalLoopCheckpoint,
  reconcile:args=>projectFinalLoopUniverseFeedback(args)
 });
 // Compatibility names refer to the SAME implementation, not another path.

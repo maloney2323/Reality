@@ -105,6 +105,9 @@ async function readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,b
 // readback, claim and trigger bodies to the reviewed SQL contract.
 const checkpointClusterSha='fa3e88b6e23b69a111adcc3229278e1533accae0021123a3c5453126ddf1c6db';
 const checkpointContractBodies=Object.freeze({
+ on_final_loop_isolated_review_completion_v1:'1fc9ab16433be48cdaecece0af145a6bce54405510390c214f4025a504b6900e',
+ reality_read_isolated_checkpoint_review_continuation_v1:'078a69c4d1828a13b096c870b8233fc3078cb04187e0b94610479e2e9c28e791',
+ reality_record_isolated_checkpoint_review_v1:'e2bd820d6ea8f919fa89599c2344db8cf4676cd69238baeba814f44cfd9a6c48',
  read_isolated_checkpoint_reviewer_assignment_v1:'5b921489709a45fe3df886978c06715a348ece77aeec69e79fbf036dc7170eeb',
  notify_final_loop_governed_trigger_v1:'cf29e2533ef83fef9c8094450b202a1fd6438b5aeb995ca20c249254c82949ea',
  reality_claim_canonical_governed_wake_v1:'6567770d6a8999111e48fa4c855e541652e528b47486455aadebd2d345ef3119',
@@ -120,6 +123,8 @@ const checkpointContractQuery=`select current_user::text as observed_role,
  bool_and(not has_function_privilege('anon',p.oid,'EXECUTE') and case p.proname
   when 'reality_owner_approve_governed_signed_worker_release_v1' then
    p.prosecdef and has_function_privilege('authenticated',p.oid,'EXECUTE')
+  when 'on_final_loop_isolated_review_completion_v1' then
+   p.prosecdef and not has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('service_role',p.oid,'EXECUTE')
   when 'notify_final_loop_governed_trigger_v1' then
    p.prosecdef and not has_function_privilege('authenticated',p.oid,'EXECUTE')
   else not p.prosecdef and has_function_privilege('service_role',p.oid,'EXECUTE')
@@ -127,13 +132,21 @@ const checkpointContractQuery=`select current_user::text as observed_role,
  exists(select 1 from pg_trigger t join pg_proc fn on fn.oid=t.tgfoid
   where t.tgrelid=to_regclass('reality_internal.final_loop_resume_events_v1') and not t.tgisinternal
    and t.tgname='final_loop_governed_resume_v1' and t.tgenabled in ('O','A')
-   and fn.proname='on_final_loop_governed_wake_v1' and strpos(fn.prosrc,'notify_final_loop_governed_trigger_v1')>0) as existing_trigger,
+   and fn.proname='on_final_loop_governed_wake_v1' and strpos(fn.prosrc,'notify_final_loop_governed_trigger_v1')>0)
+ and exists(select 1 from pg_trigger t join pg_proc fn on fn.oid=t.tgfoid
+  where t.tgrelid=to_regclass('reality_internal.signed_worker_actual_runs_v1') and not t.tgisinternal
+   and t.tgname='final_loop_completed_investigation_wake_v1' and t.tgenabled in ('O','A')
+   and fn.proname='on_final_loop_isolated_review_completion_v1'
+   and strpos(pg_get_triggerdef(t.oid),'INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION')>0) as existing_trigger,
  jsonb_object_agg(p.proname,encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')) as hashes
  from pg_proc p join pg_namespace n on n.oid=p.pronamespace
  where (n.nspname,p.proname,p.pronargs) in
  (('reality_internal','notify_final_loop_governed_trigger_v1',1),
   ('reality_internal','isolated_checkpoint_database_identity_v1',0),
   ('reality_internal','read_isolated_checkpoint_reviewer_assignment_v1',1),
+  ('reality_internal','on_final_loop_isolated_review_completion_v1',0),
+  ('public','reality_record_isolated_checkpoint_review_v1',4),
+  ('public','reality_read_isolated_checkpoint_review_continuation_v1',3),
   ('public','reality_claim_canonical_governed_wake_v1',10),
   ('public','reality_claim_governed_signed_worker_release_v1',9),
   ('public','reality_prepare_governed_signed_worker_release_v1',12),

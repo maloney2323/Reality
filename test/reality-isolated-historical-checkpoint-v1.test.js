@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {readIsolatedCheckpointRuntimeContract} from '../src/reality-governed-release-independent-qualification-v1.js';
-import {readIsolatedSignedCheckpointScope} from '../src/reality-universe-interface-v1.js';
+import {Universe,readIsolatedSignedCheckpointScope} from '../src/reality-universe-interface-v1.js';
 import {inspectMaintenanceFollowUpInController,ownerReleaseScopeMatches} from '../api/reality/governed-worker-release-control-plane.js';
 const id=(c)=>c.repeat(8)+'-'+c.repeat(4)+'-4'+c.repeat(3)+'-8'+c.repeat(3)+'-'+c.repeat(12);
 const hash=(c)=>'sha256:'+c.repeat(64);
@@ -174,7 +174,8 @@ test('historical migration repair requires a fresh exact isolated contract read'
  const names=['reality_prepare_governed_signed_worker_release_v1','reality_owner_approve_governed_signed_worker_release_v1',
   'reality_read_governed_signed_worker_release_approval_v1','reality_claim_canonical_governed_wake_v1',
   'notify_final_loop_governed_trigger_v1','reality_claim_governed_signed_worker_release_v1',
-  'isolated_checkpoint_database_identity_v1','read_isolated_checkpoint_reviewer_assignment_v1'];
+  'isolated_checkpoint_database_identity_v1','read_isolated_checkpoint_reviewer_assignment_v1',
+  'reality_record_isolated_checkpoint_review_v1','reality_read_isolated_checkpoint_review_continuation_v1','on_final_loop_isolated_review_completion_v1'];
  const hashes=Object.fromEntries(names.map(n=>{
   const body=source.match(new RegExp('FUNCTION (?:public|reality_internal)\\.'+n+'\\([\\s\\S]*?AS \\$fn\\$([\\s\\S]*?)\\$fn\\$;','i'))?.[1];
   assert.ok(body,n);
@@ -311,3 +312,48 @@ test('isolated worker independently reads owner approval and still has no effect
  }
 });
 
+
+test('isolated signed review returns the immutable provider observation to Ledger exactly once',async()=>{
+ const {options}=args(),reviewEvent=id('e'),worker=id('f'),claimId=id('7');
+ const scope={owner_id:owner,shift_id:shift,event_id:reviewEvent};
+ const checkpoint={original_work_id:baseline.original_work_id,reviewer_assignment_receipt_sha256:hash('7')};
+ const claim={status:'ISOLATED_EXACT_WAKE_DURABLY_CLAIMED',...scope,claim_id:claimId,worker_run_id:worker,
+  reviewer_assignment_receipt_sha256:hash('7'),execution_authorized:false};
+ const assignment={assignment_receipt_sha256:hash('7'),review_event_id:reviewEvent,reviewer_function_id:'quality_security_reliability',
+  owner_id:owner,shift_id:shift,historical_incident_id:baseline.incident_id,
+  ...Object.fromEntries(['original_work_id','source_ref','triage_event_id','triage_worker_run_id','continuity_root_id',
+   'continuity_head_sha256','continuity_revision','investigation_receipt_sha256'].map(k=>[k,baseline[k]]))};
+ const h={...baseline,source_bytes:1024};
+ const read={status:'ISOLATED_INDEPENDENT_REVIEW_SCOPE_VERIFIED',...scope,claim_id:claimId,worker_run_id:worker,
+  reviewer_assignment:assignment,historical_proof:h,execution_authorized:false};
+ const safe={execution_authorized:false,replay_authorized:false,installation_authorized:false,original_job_completed:false,
+  production_changed:false,current_execution_target_qualified:false};
+ const observed={status:'PINNED_BUILDER_TRIAGE_SOURCE_INDEPENDENTLY_REOBSERVED',...safe,historical_source_verified:true,
+  owner_id:h.owner_id,shift_id:shift,original_work_id:h.original_work_id,incident_id:h.incident_id,
+  review_event_id:reviewEvent,review_worker_run_id:worker,investigation_receipt_sha256:h.investigation_receipt_sha256,
+  pinned_release_sha:h.pinned_release_sha,source_tree_sha:h.source_tree_sha,worker_source_blob_sha:h.worker_source_blob_sha};
+ const calls=[];let stored;
+ const result=await Universe.runClaimedIsolatedCheckpointReview({db:options.db,env:options.env,scope,claim,checkpoint,
+  reobserve:async input=>{assert.equal(input.claim.owner_id,h.owner_id);assert.equal(input.claim.pinned_builder_source_review,h);
+   return observed;},
+  call:async(_db,name,body)=>{
+   assert.equal(name,'reality_record_isolated_checkpoint_review_v1');calls.push(body);
+   if(body.p_observation){
+    stored={status:'PINNED_HISTORICAL_SOURCE_REOBSERVED',...safe,owner_id:owner,historical_owner_id:h.owner_id,
+     shift_id:shift,original_work_id:h.original_work_id,claim_id:claimId,review_event_id:reviewEvent,
+     review_worker_run_id:worker,investigation_receipt_sha256:h.investigation_receipt_sha256,
+     reviewer_assignment_receipt_sha256:hash('7'),provider_proof_sha256:body.p_observation.provider_proof_sha256,
+     independent_review_receipt_sha256:hash('8'),historical_source_verified:true,independent_review_receipt_recorded:true,
+     receipt_independently_reread:true};
+    throw Error('lost response after commit');
+   }return stored??read;
+  }});
+ assert.equal(result.status,'PINNED_HISTORICAL_SOURCE_REOBSERVED');
+ assert.equal(calls.length,3);
+ assert.equal(calls.filter(x=>x.p_observation).length,1);
+ assert.equal(result.original_job_completed,false);
+ const denied=await Universe.runClaimedIsolatedCheckpointReview({db:options.db,env:options.env,scope,claim,checkpoint,
+  call:async()=>({...read,historical_proof:{...h,triage_worker_run_id:worker}}),
+  reobserve:async()=>assert.fail('historical investigator cannot independently review its own proof')});
+ assert.equal(denied.independent_review_receipt_recorded,false);
+});

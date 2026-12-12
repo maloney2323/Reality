@@ -35,16 +35,17 @@ GRANT USAGE ON SCHEMA reality_internal,auth TO service_role,authenticated;
 CREATE TABLE public.universe_events(event_id uuid PRIMARY KEY,payload jsonb,provenance jsonb);
 CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,authorized_at timestamptz,closed_at timestamptz);
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid,worker_key text,claimed_at timestamptz,lease_expires_at timestamptz,released_at timestamptz);
-CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,started_at timestamptz,finished_at timestamptz);
+CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,started_at timestamptz,finished_at timestamptz,worker_stage text DEFAULT 'ISOLATED_CHECKPOINT_REVIEW');
 CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid,owner_id uuid,shift_id uuid,
  original_work_id text,source_ref text,continuity_head_sha256 text,continuity_revision integer,signal_kind text,event_causality_sha256 text,
  signal_next_action text,state text DEFAULT 'SHADOW_PENDING',governed_wake_nonce uuid,governed_wake_request_id bigint,
  created_at timestamptz DEFAULT clock_timestamp(),governed_wake_requested_at timestamptz,
  governed_wake_queued_at timestamptz,governed_wake_worker_run_id uuid,release_continuation_claim_id uuid,
- source_receipt_sha256 text,previous_receipt_sha256 text);
+ source_receipt_sha256 text,previous_receipt_sha256 text,observed_at timestamptz);
 GRANT SELECT ON public.universe_events,reality_internal.governed_employee_shifts_v1,
  reality_internal.governed_preview_shift_worker_leases_v1,reality_internal.signed_worker_actual_runs_v1 TO service_role;
 GRANT SELECT,UPDATE ON reality_internal.final_loop_resume_events_v1 TO service_role;
+GRANT SELECT ON reality_internal.final_loop_resume_conditions_v1 TO service_role;
 CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(
  incident_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  owner_id uuid NOT NULL,shift_id uuid NOT NULL,kind text NOT NULL,evidence_key text NOT NULL,
@@ -102,6 +103,10 @@ DECLARE
  approval jsonb;
  readback jsonb;
  claim jsonb;
+ review_claim uuid;
+ review_scope jsonb;
+ review_observation jsonb;
+ review_receipt jsonb;
  rid uuid;
  verifier_event uuid:='33333333-3333-4333-8333-333333333333';
  verifier jsonb;
@@ -113,6 +118,8 @@ BEGIN
  data:=jsonb_build_object('source_project_ref','hvkfreoagbrphwghjajw','proof',jsonb_build_object(
   'status','EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY','shift_id',sh,'original_work_id',original,
   'source_ref',source,'investigation_receipt_sha256',h,'continuity_head_sha256',h,'continuity_revision',1,
+  'owner_id','88888888-8888-4888-8888-888888888888','pinned_release_sha',repeat('1',40),
+  'source_tree_sha',repeat('2',40),'worker_source_blob_sha',repeat('3',40),'source_bytes',1024,
   'incident_id','44444444-4444-4444-8444-444444444444','triage_event_id','55555555-5555-4555-8555-555555555555',
   'triage_worker_run_id','66666666-6666-4666-8666-666666666666','continuity_root_id','77777777-7777-4777-8777-777777777777',
   'receipt_rechecked_in_ledger',true,'read_only',true,'execution_authorized',false,'review_authorized_by_reader',false,
@@ -208,6 +215,7 @@ BEGIN
   OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1
    WHERE event_id=ev AND governed_wake_worker_run_id=worker AND release_continuation_claim_id::text=claim->>'claim_id')
  THEN RAISE EXCEPTION 'exact claim failed: %',claim;END IF;
+ review_claim:=(claim->>'claim_id')::uuid;
  claim:=public.reality_claim_canonical_governed_wake_v1(own,sh,h,ev,non,'DIAGNOSTIC',release,worker,lease,approval->>'receipt_sha256');
  IF claim->>'status' IS DISTINCT FROM 'ISOLATED_EXACT_WAKE_MISSING_STALE_OR_CONSUMED'
  THEN RAISE EXCEPTION 'replay not rejected: %',claim;END IF;
@@ -254,6 +262,42 @@ BEGIN
  IF gap_receipt->>'event_id' IS DISTINCT FROM incident::text
   OR (SELECT count(*) FROM reality_internal.owner_shift_continuity_incidents_v1)<>1
  THEN RAISE EXCEPTION 'duplicate readback incident: %',gap_receipt;END IF;
+ review_scope:=public.reality_record_isolated_checkpoint_review_v1(review_claim,worker,ev);
+ IF review_scope->>'status' IS DISTINCT FROM 'ISOLATED_INDEPENDENT_REVIEW_SCOPE_VERIFIED'
+ OR review_scope->'historical_proof'->>'owner_id' IS DISTINCT FROM '88888888-8888-4888-8888-888888888888'
+ OR review_scope->>'owner_id' IS DISTINCT FROM own::text
+ THEN RAISE EXCEPTION 'signed historical review scope not independently readable: %',review_scope;END IF;
+ review_observation:=jsonb_build_object('status','PINNED_BUILDER_TRIAGE_SOURCE_INDEPENDENTLY_REOBSERVED',
+  'owner_id','88888888-8888-4888-8888-888888888888','shift_id',sh,'incident_id','44444444-4444-4444-8444-444444444444',
+  'original_work_id',original,'review_event_id',ev,'review_worker_run_id',worker,'investigation_receipt_sha256',h,
+  'pinned_release_sha',repeat('1',40),'source_tree_sha',repeat('2',40),'worker_source_blob_sha',repeat('3',40),
+  'provider_proof_sha256','sha256:'||encode(sha256(convert_to(concat_ws('|','PINNED_BUILDER_TRIAGE_SOURCE_V1',
+    ev::text,worker::text,h,repeat('1',40),repeat('2',40),repeat('3',40),'1024'),'UTF8')),'hex'),
+  'historical_source_verified',true,'current_execution_target_qualified',false,'independent_review_receipt_recorded',false,
+  'execution_authorized',false,'replay_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+ IF public.reality_record_isolated_checkpoint_review_v1(review_claim,worker,ev,review_observation||jsonb_build_object('provider_proof_sha256',h))->>'status'
+ IS DISTINCT FROM 'ISOLATED_REVIEW_OBSERVATION_UNVERIFIED' THEN RAISE EXCEPTION 'incorrect provider proof recorded';END IF;
+ review_receipt:=public.reality_record_isolated_checkpoint_review_v1(review_claim,worker,ev,review_observation);
+ IF review_receipt->>'status' IS DISTINCT FROM 'PINNED_HISTORICAL_SOURCE_REOBSERVED'
+ OR review_receipt->>'receipt_independently_reread' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'independent review receipt not recorded: %',review_receipt;END IF;
+ readback:=public.reality_record_isolated_checkpoint_review_v1(review_claim,worker,ev);
+ IF readback->>'receipt_independently_reread' IS DISTINCT FROM 'true'
+ OR readback->>'independent_review_receipt_sha256' IS DISTINCT FROM review_receipt->>'independent_review_receipt_sha256'
+ THEN RAISE EXCEPTION 'independent review readback failed: %',readback;END IF;
+ IF public.reality_record_isolated_checkpoint_review_v1(review_claim,worker,ev,review_observation)->>'status'
+ IS DISTINCT FROM 'ISOLATED_REVIEW_ALREADY_RECORDED_NO_REPLAY' THEN RAISE EXCEPTION 'review replay accepted';END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 WHERE condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND')
+ THEN RAISE EXCEPTION 'unclosed review staged successor';END IF;
+ PERFORM set_config('role','none',true);
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
+ worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=worker;
+ PERFORM set_config('role','service_role',true);
+ readback:=public.reality_read_isolated_checkpoint_review_continuation_v1(review_claim,worker,ev);
+ IF readback->>'status' IS DISTINCT FROM 'ISOLATED_REVIEW_CURRENT_SOURCE_OBLIGATION_RECORDED'
+ OR readback->>'independent_review_receipt_sha256' IS DISTINCT FROM review_receipt->>'independent_review_receipt_sha256'
+ OR readback->>'current_execution_target_qualified' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'real worker completion trigger did not preserve next obligation: %',readback;END IF;
  PERFORM set_config('role','none',true);
  IF (SELECT count(*) FROM net.fixture_requests)<>1
  THEN RAISE EXCEPTION 'incident admission itself dispatched a new wake';END IF;
