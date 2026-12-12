@@ -94,6 +94,45 @@ export function projectVerifiedSettlementLearning({ experience: e, anchor: a, ow
     execution_authorized: false, policy_mutation_authorized: false, capability_improvement_measured: false });
 }
 
+// Project negative knowledge from the existing signed private CI ledger
+// readback. A frozen assertion rejects only the exact tested subject; it
+// does not prove a root cause or disprove every related hypothesis.
+export function projectVerifiedPrivateRepairFailure({ evidence: e, scope } = {}) {
+  const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+  const hash = /^sha256:[a-f0-9]{64}$/;
+  const receipt = e?.provider_receipt;
+  const editable = e?.editable_source;
+  if (e?.schema !== 'reality-verified-recovery-failure-v1' ||
+      e.provider !== 'PRIVATE_FROZEN_CI' || e.result !== 'FAILED' ||
+      e.tested_subject_kind !== 'APPROVED_RUNNABLE_ARTIFACT' ||
+      e.read_only !== true || e.execution_authorized !== false ||
+      !scope || !['owner_id', 'shift_id'].every(k => uuid.test(scope[k] || '') && e[k] === scope[k]) ||
+      !/^work:[a-f0-9]{32}$/.test(scope.original_work_id || '') ||
+      e.original_work_id !== scope.original_work_id || !scope.source_ref || e.source_ref !== scope.source_ref ||
+      !hash.test(e.source_proof_sha256 || '') || e.source_proof_sha256 !== scope.source_proof_sha256 ||
+      !hash.test(e.evidence_sha256 || '') || e.evidence_sha256 !== scope.failed_recovery_evidence_sha256 ||
+      e.evidence_sha256 !== receipt?.assertion_receipt_sha256 ||
+      !hash.test(e.tested_subject_sha256 || '') ||
+      !/^[a-f0-9]{40}$/.test(e.tested_commit_sha || '') || e.tested_commit_sha !== editable?.commit_sha ||
+      !/^[a-f0-9]{40}$/.test(editable.blob_sha || '') || typeof editable.path !== 'string' ||
+      !hash.test(editable.frozen_test_source_sha256 || '') ||
+      receipt.frozen_test_source_sha256 !== editable.frozen_test_source_sha256 ||
+      !hash.test(receipt.preparation_receipt_sha256 || '') ||
+      !uuid.test(receipt.approval_request_id || '') || !uuid.test(receipt.dispatch_claim_id || '')) return null;
+  const fact = {
+    kind: 'FROZEN_ASSERTION_REPRODUCED_FOR_EXACT_TESTED_SUBJECT',
+    owner_id: e.owner_id, shift_id: e.shift_id, original_work_id: e.original_work_id, source_ref: e.source_ref,
+    source_proof_sha256: e.source_proof_sha256, tested_commit_sha: e.tested_commit_sha,
+    tested_subject_sha256: e.tested_subject_sha256, tested_source_path: editable.path,
+    tested_source_blob_sha: editable.blob_sha, frozen_test_source_sha256: editable.frozen_test_source_sha256,
+    assertion_receipt_sha256: receipt.assertion_receipt_sha256,
+    preparation_receipt_sha256: receipt.preparation_receipt_sha256,
+    approval_request_id: receipt.approval_request_id, dispatch_claim_id: receipt.dispatch_claim_id,
+    root_cause_verified: false, execution_authorized: false, policy_mutation_authorized: false
+  };
+  return freeze({ ...fact, evidence_fingerprint_sha256: 'sha256:' + digest(fact) });
+}
+
 export function assertLearningChainLink(previousRecord, nextRecord) {
   if (!previousRecord) return true;
   if (!nextRecord) throw new Error('NEXT_LEARNING_RECORD_REQUIRED');

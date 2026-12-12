@@ -426,12 +426,14 @@ test('the existing builder consumes a private attempt only after a fresh one-use
   read_only:true,execution_authorized:false,owner_id:owner,shift_id:shift,original_work_id:work,
   source_ref:sourceRef,source_proof_sha256:digest,evidence_sha256:digest,tested_commit_sha:failed,
   tested_subject_sha256:hash(JSON.stringify(['exact-prepared-ci-input-v1',failed,sourcePath,editable.blob_sha,digest])),
-  editable_source:editable};
+  tested_subject_kind:'APPROVED_RUNNABLE_ARTIFACT',editable_source:editable,
+  provider_receipt:{approval_request_id:owner,dispatch_claim_id:shift,preparation_receipt_sha256:digest,
+   frozen_test_source_sha256:digest,assertion_receipt_sha256:digest}};
  const reservation={status:'SAME_ORIGINAL_PRIVATE_RECOVERY_ATTEMPT_RESERVED',attempt_id:attempt,
   request_id:request,canonical_recovery_event_id:attempt,original_work_id:work,attempt_number:2,
   model_invocation_authorized:false,dispatch_authorized:false,installation_authorized:false,
   original_job_completed:false,production_changed:false,failure_evidence:evidence};
- for(const scenario of ['verified','changed-source','expired-claim']){
+ for(const scenario of ['verified','changed-source','expired-claim','indeterminate','rebound-claim','unbound-verdict']){
   const calls=[];const fixture=setup();
   const result=await Universe.prepareExactSameOriginalRecovery({scope,db,env,fetchImpl:async(url,opts)=>{
    if(url.includes('/contents/')){
@@ -441,12 +443,26 @@ test('the existing builder consumes a private attempt only after a fresh one-use
     return {ok:true,json:async()=>({path:sourcePath,encoding:'base64',content:actual.toString('base64'),size:actual.length,sha:blob(actual)})};
    }
    assert.equal(url,'https://api.openai.com/v1/responses');
-   calls.push('openai');return fixture.fetchImpl(url,opts);
+   calls.push('openai');
+   const prompt=JSON.parse(opts.body).input[1].content[0].text;
+   assert.match(prompt,/FROZEN_ASSERTION_REPRODUCED_FOR_EXACT_TESTED_SUBJECT/);
+   assert.ok(prompt.includes(evidence.tested_subject_sha256));
+   assert.ok(prompt.includes(evidence.provider_receipt.preparation_receipt_sha256));
+   assert.match(prompt,/"root_cause_verified":false/);
+   return fixture.fetchImpl(url,opts);
   },callRpc:async(_db,name,args)=>{
    if(name==='reality_claim_exact_same_original_recovery_v2'){
-    if(!args.p_attempt_id){calls.push('reserve');return reservation;}
+    if(!args.p_attempt_id){
+     calls.push('reserve');
+     if(scenario==='indeterminate')return {...reservation,failure_evidence:{...evidence,result:'INDETERMINATE'}};
+     if(scenario==='unbound-verdict')return {...reservation,failure_evidence:{...evidence,
+      provider_receipt:{...evidence.provider_receipt,assertion_receipt_sha256:hash('other assertion')}}};
+     return reservation;
+    }
     calls.push('claim');
-    return scenario==='expired-claim'?null:{...reservation,
+    const current=scenario==='rebound-claim'?{...evidence,provider_receipt:{...evidence.provider_receipt,
+     preparation_receipt_sha256:hash('different preparation')}}:evidence;
+    return scenario==='expired-claim'?null:{...reservation,failure_evidence:current,
      status:'SAME_ORIGINAL_PRIVATE_MODEL_INVOCATION_CLAIMED_ONCE',model_invocation_authorized:true};
    }
    if(name==='reality_mark_same_original_recovery_uncertain_v2'){calls.push('hold');return {};}
@@ -456,9 +472,14 @@ test('the existing builder consumes a private attempt only after a fresh one-use
    return fixture.callRpc(db,'reality_record_same_original_recovery_patch_v2',args);
   }});
   assert.deepEqual(calls,scenario==='verified'?['reserve','source','claim','openai','draft']:
-   scenario==='changed-source'?['reserve','source','hold']:['reserve','source','claim']);
+   scenario==='changed-source'?['reserve','source','hold']:
+   ['indeterminate','unbound-verdict'].includes(scenario)?['reserve']:['reserve','source','claim']);
   assert.equal(result.installation_authorized,false);
   assert.equal(result.independent_tests_passed,false);
-  if(scenario==='verified')assert.equal(result.status,'SAME_ORIGINAL_RECOVERY_PATCH_RECORDED');
+  if(scenario==='verified'){
+   assert.equal(result.status,'SAME_ORIGINAL_RECOVERY_PATCH_RECORDED');
+   assert.equal(result.verified_failure_basis.assertion_receipt_sha256,digest);
+   assert.match(result.verified_failure_basis.evidence_fingerprint_sha256,/^sha256:[a-f0-9]{64}$/);
+  }else assert.equal(result.verified_failure_basis,undefined);
  }
 });

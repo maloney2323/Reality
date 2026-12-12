@@ -4,6 +4,7 @@
 // all eligibility and enforces singleflight; the model only proposes one edit.
 import {createHash} from 'node:crypto';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
+import {projectVerifiedPrivateRepairFailure} from './reality-learning-chain-v0.1.js';
 import {sourceFromGitHub,validateCandidate,outputText}
  from './reality-riley-native-model-draft-v1.js';
 
@@ -75,7 +76,8 @@ async function runRecoveryDraft({
  const isPrivate=claim?.status==='SAME_ORIGINAL_PRIVATE_RECOVERY_ATTEMPT_RESERVED';
  const evidence=isPrivate?claim.failure_evidence:null;
  const editable=evidence?.editable_source;
- if(isPrivate&&(!exactScope||claim.model_invocation_authorized!==false||claim.dispatch_authorized!==false||
+ const learnedFailure=isPrivate?projectVerifiedPrivateRepairFailure({evidence,scope:exactScope}):null;
+ if(isPrivate&&(!learnedFailure||claim.model_invocation_authorized!==false||claim.dispatch_authorized!==false||
   claim.canonical_recovery_event_id!==exactScope.event_id||claim.original_work_id!==exactScope.original_work_id||
   !UUID.test(claim.attempt_id||'')||!UUID.test(claim.request_id||'')||!Number.isSafeInteger(claim.attempt_number)||
   claim.attempt_number<2||claim.attempt_number>8||
@@ -139,16 +141,18 @@ async function runRecoveryDraft({
        run.head_repository.full_name!=='maloney2323/Reality'))
    fail('INDEPENDENT_NEGATIVE_RUN_IDENTITY_DRIFT');
   failureRef='Rejected CI run: '+run.html_url+'\nPrior rejected candidate SHA256: '+claim.failed_candidate_sha256;
-  }else failureRef='Independent private assertion receipt: '+evidence.evidence_sha256+
-   '\nFrozen test SHA256: '+editable.frozen_test_source_sha256;
+  }else failureRef='Verified failed approach (same original and frozen test): '+JSON.stringify(learnedFailure)+
+   '\nThe frozen assertion reproduced for this exact tested subject. Do not re-propose it unchanged. '+
+   'The assertion does not establish root cause or invalidate untested approaches.';
   const source=await sourceFromGitHub({commit:sourceCommit,fetchImpl,sourcePath,expectedBlob:isPrivate?editable.blob_sha:null});
   if(isPrivate){
    const grant=await callRpc(db,'reality_claim_exact_same_original_recovery_v2',{
     ...eventArgs,p_attempt_id:claim.attempt_id
    },{fetchImpl});
+   const grantedFailure=projectVerifiedPrivateRepairFailure({evidence:grant?.failure_evidence,scope:exactScope});
    if(grant?.status!=='SAME_ORIGINAL_PRIVATE_MODEL_INVOCATION_CLAIMED_ONCE'||
     grant.model_invocation_authorized!==true||grant.attempt_id!==claim.attempt_id||grant.request_id!==claim.request_id||
-    grant.canonical_recovery_event_id!==exactScope.event_id||grant.failure_evidence?.evidence_sha256!==evidence.evidence_sha256||
+    grant.canonical_recovery_event_id!==exactScope.event_id||grantedFailure?.evidence_fingerprint_sha256!==learnedFailure.evidence_fingerprint_sha256||
     grant.installation_authorized!==false||grant.original_job_completed!==false||grant.production_changed!==false)
     return safe('EXACT_PRIVATE_RECOVERY_MODEL_CLAIM_UNVERIFIED_NO_REPLAY');
   }
@@ -217,6 +221,10 @@ async function runRecoveryDraft({
    original_work_id:work,shift_id:shift,
    attempt_id:claim.attempt_id,attempt_number:claim.attempt_number,
    proposed_sha256:proposed,model_response_id:data.id,
+   ...(learnedFailure?{verified_failure_basis:{
+    assertion_receipt_sha256:learnedFailure.assertion_receipt_sha256,
+    evidence_fingerprint_sha256:learnedFailure.evidence_fingerprint_sha256,
+    root_cause_verified:false}}:{}),
    next_governed_action:'STAGE_AND_INDEPENDENTLY_TEST_SAME_ORIGINAL_PATCH'
   });
  }catch{
