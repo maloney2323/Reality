@@ -87,6 +87,15 @@ CREATE OR REPLACE FUNCTION reality_internal.isolated_checkpoint_database_identit
 RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $fixture$
  SELECT current_setting('reality.fixture.database_project_ref',true)='txqgqqievsttobujcsli'
 $fixture$;
+-- Test double for an independently supplied preparation scope. The
+-- production closeout must reject authority-bearing or wrong-source scope.
+CREATE FUNCTION reality_internal.read_qualified_diagnostic_test_scope_v1(uuid,text,text)
+RETURNS jsonb LANGUAGE sql STABLE AS $fixture$
+ SELECT nullif(current_setting('reality.fixture.qualified_preparation_scope',true),'')::jsonb
+ WHERE $1::text=(nullif(current_setting('reality.fixture.qualified_preparation_scope',true),'')::jsonb->>'shift_id')
+  AND $2=(nullif(current_setting('reality.fixture.qualified_preparation_scope',true),'')::jsonb->>'original_work_id')
+  AND $3=(nullif(current_setting('reality.fixture.qualified_preparation_scope',true),'')::jsonb->>'review_receipt_sha256')
+$fixture$;
 DO $test$
 DECLARE
  own uuid:='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
@@ -122,6 +131,7 @@ DECLARE
  incident uuid;
  successor uuid; source_nonce uuid; source_run uuid:=gen_random_uuid(); source_lease uuid:=gen_random_uuid();
  observed jsonb; source_scope jsonb; source_return jsonb;
+ qualifier_variant text; qualifier_check jsonb; exact_qualifier_fixture text;
 BEGIN
  data:=jsonb_build_object('source_project_ref','hvkfreoagbrphwghjajw','proof',jsonb_build_object(
   'status','EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY','shift_id',sh,'original_work_id',original,
@@ -354,11 +364,46 @@ BEGIN
   IF source_return->>'source_head_matches_qualified_target' IS DISTINCT FROM 'true'
    OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 WHERE condition_kind='QUALIFIER_PROOF_CHANGED')
   THEN RAISE EXCEPTION 'premature source qualification';END IF;
+  PERFORM set_config('reality.fixture.qualified_preparation_scope',jsonb_build_object(
+    'schema','reality-qualified-diagnostic-test-scope-v1','status','EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED',
+    'owner_id',own,'shift_id',sh,'original_work_id',original,'source_ref',source,
+    'source_head_sha',source_return->>'observed_source_head_sha',
+    'review_receipt_sha256',source_return->>'historical_review_receipt_sha256',
+    'continuity_head_sha256',source_return->>'continuity_head_sha256',
+    'continuity_revision',source_return->'continuity_revision','grant_receipt_sha256',h,
+    'read_only',true,'test_preparation_authorized',true,'ci_provider_dispatch_authorized',false,
+    'external_publication_authorized',false,'execution_authorized',false,'installation_authorized',false,
+    'business_execution_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false)::text,true);
+  exact_qualifier_fixture:=current_setting('reality.fixture.qualified_preparation_scope');
+  FOREACH qualifier_variant IN ARRAY ARRAY['unavailable','authority_drift','source_drift'] LOOP
+   BEGIN
+    PERFORM set_config('reality.fixture.qualified_preparation_scope',CASE qualifier_variant
+     WHEN 'unavailable' THEN ''
+     WHEN 'authority_drift' THEN (exact_qualifier_fixture::jsonb||'{"ci_provider_dispatch_authorized":true}'::jsonb)::text
+     ELSE (exact_qualifier_fixture::jsonb||jsonb_build_object('source_head_sha',repeat('f',40)))::text END,true);
+    UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
+     worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=source_run;
+    qualifier_check:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release)
+      ->'frozen_preparation_qualification';
+    IF NOT coalesce(qualifier_check @> jsonb_build_object(
+     'status',CASE WHEN qualifier_variant='unavailable' THEN 'EXISTING_FROZEN_PREPARATION_SCOPE_UNAVAILABLE'
+       ELSE 'EXISTING_FROZEN_PREPARATION_SCOPE_MISMATCH' END,
+     'qualified_scope_sha256',NULL,'frozen_test_claim_created',false,'execution_authorized',false,'installation_authorized',false),false)
+    THEN RAISE EXCEPTION 'invalid independent qualifier advanced: %',qualifier_variant;END IF;
+    RAISE EXCEPTION USING ERRCODE='Z0012',MESSAGE='rollback qualifier negative variant';
+   EXCEPTION WHEN SQLSTATE 'Z0012' THEN NULL;
+   END;
+  END LOOP;
   UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
    worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=source_run;
   source_return:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release);
   IF source_return->>'qualification_obligation_independently_reread' IS DISTINCT FROM 'true'
    OR source_return->>'execution_authorized' IS DISTINCT FROM 'false'
+   OR NOT coalesce(source_return->'frozen_preparation_qualification' @> jsonb_build_object(
+    'status','EXISTING_FROZEN_PREPARATION_SCOPE_MATCHED_READ_ONLY','source_event_id',successor,
+    'source_receipt_sha256',source_return->>'receipt_sha256','frozen_test_claim_created',false,
+    'execution_authorized',false,'installation_authorized',false),false)
+   OR coalesce(source_return#>>'{frozen_preparation_qualification,qualified_scope_sha256}','')!~'^sha256:[a-f0-9]{64}$'
   THEN RAISE EXCEPTION 'completed match lacked independently readable qualification handoff'; END IF;
   IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1
    WHERE shift_id=sh AND original_work_id=original AND condition_kind='QUALIFIER_PROOF_CHANGED'
@@ -388,6 +433,7 @@ BEGIN
  source_return:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release);
  IF source_return->>'qualification_obligation_independently_reread' IS DISTINCT FROM 'true'
   OR source_return->>'next_qualified_action' IS DISTINCT FROM 'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+  OR source_return->'frozen_preparation_qualification' IS DISTINCT FROM 'null'::jsonb
  THEN RAISE EXCEPTION 'completed drift lacked independently readable requalification handoff'; END IF;
  IF public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,observed)
   IS NOT NULL THEN RAISE EXCEPTION 'post-completion write accepted'; END IF;
