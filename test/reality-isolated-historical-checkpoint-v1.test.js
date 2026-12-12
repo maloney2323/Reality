@@ -20,6 +20,17 @@ const baseline={
  continuity_head_sha256:hash('4'),investigation_receipt_sha256:hash('5'),continuity_revision:3,
  original_work_id:'work:'+'a'.repeat(32),source_ref:'https://github.com/example/repo/pull/1'
 };
+function sourceConfig(extra={}){
+ const {owner_id,shift_id,incident_id,original_work_id,source_ref,continuity_root_id,continuity_revision,
+  continuity_head_sha256,investigation_receipt_sha256}=baseline;
+ const raw=JSON.stringify({schema:'reality-isolated-source-baseline-v1',owner_id,shift_id,incident_id,
+  original_work_id,source_ref,continuity_root_id,continuity_revision,continuity_head_sha256,
+  investigation_receipt_sha256,source_proof_sha256:hash('6'),source_head_sha:'a'.repeat(40),
+  source_manifest_sha256:hash('7'),qualifier_receipt_sha256:hash('8'),
+  execution_authorized:false,replay_authorized:false,installation_authorized:false,...extra});
+ return {REALITY_ISOLATED_SOURCE_BASELINE:raw,
+  REALITY_ISOLATED_SOURCE_BASELINE_SHA256:'sha256:'+createHash('sha256').update(raw).digest('hex')};
+}
 function args({exports=baseline,rows=null,env={},request={},expectedExport=exports}={}){
  const pack=proof=>JSON.stringify({source_project_ref:origin,proof});
  const encoded=pack(exports);
@@ -127,7 +138,7 @@ test('verified historical continuity cannot substitute for a signed isolated wor
 test('independent current release proof upgrades exact history to eligibility, never authority',async()=>{
  const {options}=args();
  const sha='7'.repeat(40),deployment='dpl_isolatedReviewFixture';
- const env={...options.env,REALITY_ISOLATED_HISTORY_APPROVAL_PREFLIGHT_ENABLED:'true',
+ const env={...options.env,...sourceConfig(),REALITY_ISOLATED_HISTORY_APPROVAL_PREFLIGHT_ENABLED:'true',
   REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
   VERCEL_GIT_COMMIT_SHA:sha,VERCEL_DEPLOYMENT_ID:deployment};
  const proof={
@@ -143,6 +154,14 @@ test('independent current release proof upgrades exact history to eligibility, n
  const first=await inspectMaintenanceFollowUpInController({...options,env,qualify:async()=>proof});
  assert.equal(first.status,'ISOLATED_CHECKPOINT_ELIGIBLE_FOR_OWNER_APPROVAL');
  assert.equal(first.isolated_approval_eligibility.scope.shift_id,shift);
+ assert.equal(first.isolated_approval_eligibility.scope.target_current_source_head_sha,'a'.repeat(40));
+ for(const bad of [{REALITY_ISOLATED_SOURCE_BASELINE:undefined},{REALITY_ISOLATED_SOURCE_BASELINE_SHA256:hash('a')},
+  ...[{owner_id:owner},{shift_id:id('f')},{incident_id:incident},{source_ref:baseline.source_ref+'0'},
+   {original_work_id:'work:'+'c'.repeat(32)},{continuity_revision:4},{investigation_receipt_sha256:hash('f')},
+   {execution_authorized:true},{replay_authorized:true},{installation_authorized:true}].map(sourceConfig)]){
+  const held=await inspectMaintenanceFollowUpInController({...options,env:{...env,...bad},qualify:async()=>proof});
+  assert.equal(held.isolated_approval_eligibility,undefined);
+ }
  assert.equal(first.isolated_approval_eligibility.scope.verified_export_sha256,env.REALITY_ISOLATED_HISTORY_EXPORT_SHA256);
  for(const flag of ['owner_approval_granted','execution_authorized','installation_authorized','dispatch_attempted'])
   assert.equal(first[flag],false);
@@ -175,7 +194,8 @@ test('historical migration repair requires a fresh exact isolated contract read'
   'reality_read_governed_signed_worker_release_approval_v1','reality_claim_canonical_governed_wake_v1',
   'notify_final_loop_governed_trigger_v1','reality_claim_governed_signed_worker_release_v1',
   'isolated_checkpoint_database_identity_v1','read_isolated_checkpoint_reviewer_assignment_v1',
-  'reality_record_isolated_checkpoint_review_v1','reality_read_isolated_checkpoint_review_continuation_v1','on_final_loop_isolated_review_completion_v1'];
+  'reality_record_isolated_checkpoint_review_v1','reality_read_isolated_checkpoint_review_continuation_v1','on_final_loop_isolated_review_completion_v1',
+  'reality_claim_isolated_current_source_v1','reality_settle_isolated_current_source_verification_v1'];
  const hashes=Object.fromEntries(names.map(n=>{
   const body=source.match(new RegExp('FUNCTION (?:public|reality_internal)\\.'+n+'\\([\\s\\S]*?AS \\$fn\\$([\\s\\S]*?)\\$fn\\$;','i'))?.[1];
   assert.ok(body,n);
@@ -356,4 +376,68 @@ test('isolated signed review returns the immutable provider observation to Ledge
   call:async()=>({...read,historical_proof:{...h,triage_worker_run_id:worker}}),
   reobserve:async()=>assert.fail('historical investigator cannot independently review its own proof')});
  assert.equal(denied.independent_review_receipt_recorded,false);
+});
+
+function currentSourceCase({job='a',number=1,head='a',offline=false}={}){
+ const workerRunId=id('7'),workerLeaseId=id('8'),sha='b'.repeat(40);
+ const env={...args().options.env,...sourceConfig(),VERCEL_GIT_COMMIT_SHA:sha};
+ const scope={owner_id:owner,shift_id:shift,event_id:event,worker_run_id:workerRunId,worker_lease_id:workerLeaseId,
+  historical_review_worker_run_id:id('9'),historical_review_receipt_sha256:hash('4'),qualifier_receipt_sha256:hash('8'),
+  continuity_root_id:id('4'),continuity_revision:3,continuity_head_sha256:hash('4'),original_work_id:'work:'+job.repeat(32),
+  source_ref:'https://github.com/example/repo/pull/'+number,target_current_source_head_sha:'a'.repeat(40),
+  source_check_only:true,execution_authorized:false,investigation_authorized:false,replay_authorized:false,
+  lease_expires_at:new Date(Date.now()+60000).toISOString()};
+ const identity={event_id:event,owner_id:owner,shift_id:shift,worker_run_id:workerRunId,
+  installation_authorized:false,original_job_completed:false,production_changed:false};
+ const calls=[];
+ let written;
+ const input={env,workerRunId,workerLeaseId,
+  claim:{...identity,status:'ISOLATED_CURRENT_SOURCE_CLAIMED',execution_authorized:false,source_check_scope:scope},
+  release:{...identity,status:'ISOLATED_CURRENT_SOURCE_RELEASE_WITNESSED',lease_id:workerLeaseId,release_sha:sha,
+   approval_receipt_sha256:hash('a'),source_baseline_sha256:env.REALITY_ISOLATED_SOURCE_BASELINE_SHA256},
+  delivery:{...identity,kind:'DIAGNOSTIC',release_sha:sha},
+  readSource:async(ref,opts)=>{
+   assert.equal(ref,scope.source_ref);assert.equal(opts.requireFrozenPrHead,true);calls.push('read');
+   if(offline)throw Error('provider unavailable');
+   return {source_ref:ref,source_head_sha:head.repeat(40),checked_at:new Date().toISOString(),provider_proof_sha256:hash('3')};
+  },
+  call:async(_db,rpc,body)=>{
+   assert.equal(rpc,'reality_settle_isolated_current_source_verification_v1');
+   if(body.p_observation){
+    calls.push('write');written=body.p_observation;
+    throw Error('response lost after commit');
+   }
+   calls.push('readback');
+   return {...scope,...written,status:'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',
+    receipt_sha256:hash('1'),receipt_independently_reread:true,canonical_source_receipt_recorded:true,
+    source_head_matches_qualified_target:written.observed_source_head_sha===scope.target_current_source_head_sha};
+  }};
+ return {input,calls};
+}
+test('isolated source observation checks twice and reads back once even after an ambiguous write',async()=>{
+ for(const head of ['a','c']){
+  const {input,calls}=currentSourceCase({head});
+  const receipt=await Universe.completeClaimedHistoricalReviewCurrentSource(input);
+  assert.equal(receipt.status,'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN');
+  assert.equal(receipt.source_head_matches_qualified_target,head==='a');
+  assert.equal(receipt.current_execution_target_qualified,false);
+  assert.equal(receipt.original_job_completed,false);
+  assert.deepEqual(calls,['read','read','write','readback']);
+ }
+});
+test('invalid source witness cannot read a PR or write a receipt',async()=>{
+ for(const mismatch of [{lease_id:id('2')},{event_id:id('3')},{source_baseline_sha256:hash('f')},{release_sha:'c'.repeat(40)}]){
+  const {input,calls}=currentSourceCase();
+  Object.assign(input.release,mismatch);
+  assert.equal((await Universe.completeClaimedHistoricalReviewCurrentSource(input)).status,'SIGNED_CURRENT_SOURCE_CHECK_SCOPE_UNVERIFIED');
+  assert.deepEqual(calls,[]);
+ }
+});
+test('unavailable source produces no verdict and another same-shift source can still be verified',async()=>{
+ const blocked=currentSourceCase({offline:true}),other=currentSourceCase({job:'b',number:2});
+ const [first,second]=await Promise.all([blocked,other].map(x=>Universe.completeClaimedHistoricalReviewCurrentSource(x.input)));
+ assert.equal(first.status,'SIGNED_CURRENT_SOURCE_PROVIDER_UNAVAILABLE');
+ assert.deepEqual(blocked.calls,['read']);
+ assert.equal(second.original_work_id,other.input.claim.source_check_scope.original_work_id);
+ assert.equal(second.receipt_independently_reread,true);
 });

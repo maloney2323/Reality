@@ -44,6 +44,7 @@ CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid,owner_id
  source_receipt_sha256 text,previous_receipt_sha256 text,observed_at timestamptz);
 GRANT SELECT ON public.universe_events,reality_internal.governed_employee_shifts_v1,
  reality_internal.governed_preview_shift_worker_leases_v1,reality_internal.signed_worker_actual_runs_v1 TO service_role;
+GRANT UPDATE ON reality_internal.governed_preview_shift_worker_leases_v1,reality_internal.signed_worker_actual_runs_v1 TO service_role;
 GRANT SELECT,UPDATE ON reality_internal.final_loop_resume_events_v1 TO service_role;
 GRANT SELECT ON reality_internal.final_loop_resume_conditions_v1 TO service_role;
 CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(
@@ -59,11 +60,16 @@ GRANT SELECT,INSERT ON reality_internal.owner_shift_continuity_incidents_v1 TO s
 CREATE FUNCTION reality_internal.on_final_loop_governed_wake_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fixture$
 BEGIN
+ IF TG_TABLE_NAME='governed_preview_shift_worker_leases_v1' THEN
+  PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NULL); RETURN NEW;
+ END IF;
  UPDATE reality_internal.final_loop_resume_events_v1
  SET governed_wake_requested_at=pg_catalog.clock_timestamp() WHERE event_id=NEW.event_id;
  PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
  RETURN NEW;
 END $fixture$;
+CREATE TRIGGER final_loop_governed_release_v1 AFTER UPDATE OF released_at ON reality_internal.governed_preview_shift_worker_leases_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
 CREATE TRIGGER final_loop_governed_resume_v1 AFTER INSERT ON reality_internal.final_loop_resume_events_v1
  FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
 \ir ../sql/reality-governed-signed-worker-release-control-plane-v1.sql
@@ -114,6 +120,8 @@ DECLARE
  gap_receipt jsonb;
  gap_key text;
  incident uuid;
+ successor uuid; source_nonce uuid; source_run uuid:=gen_random_uuid(); source_lease uuid:=gen_random_uuid();
+ observed jsonb; source_scope jsonb; source_return jsonb;
 BEGIN
  data:=jsonb_build_object('source_project_ref','hvkfreoagbrphwghjajw','proof',jsonb_build_object(
   'status','EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY','shift_id',sh,'original_work_id',original,
@@ -130,6 +138,8 @@ BEGIN
   'owner_id',own,'shift_id',sh,'release_sha',release,'release_ref',br,'capability_key',k,'scheduled_alias',target,
   'independent_ci_run_id',10,'provider_release_proof_sha256',h,'independent_isolation_proof_sha256',h,
   'execution_wake_claimed',false,'replay_authorized',false,'installation_authorized',false,'production_changed',false,
+  'source_check_only',true,'source_baseline_sha256',h,'source_proof_sha256',h,
+  'target_current_source_head_sha',repeat('a',40),'qualifier_receipt_sha256','sha256:'||repeat('c',64),
   'event_id',ev,'nonce',non,'archived_evidence_event_id',hist,'verified_export_sha256','sha256:'||encode(sha256(convert_to(data,'UTF8')),'hex'),
   'eligibility_sha256',h,'plan_fingerprint',h,'target_deployment_id','dpl_fixture','original_work_id',original,
   'source_ref',source,'investigation_receipt_sha256',h,'continuity_head_sha256',h,'continuity_revision',1);
@@ -301,6 +311,49 @@ BEGIN
  PERFORM set_config('role','none',true);
  IF (SELECT count(*) FROM net.fixture_requests)<>1
  THEN RAISE EXCEPTION 'incident admission itself dispatched a new wake';END IF;
+ SELECT event_id INTO STRICT successor FROM reality_internal.final_loop_resume_events_v1
+ WHERE signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND governed_wake_request_id IS NULL AND shift_id=sh
+ AND previous_receipt_sha256=review_receipt->>'independent_review_receipt_sha256';
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=lease;
+ PERFORM reality_internal.notify_final_loop_governed_trigger_v1(sh);
+ SELECT governed_wake_nonce INTO STRICT source_nonce FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=successor;
+ IF source_nonce IS NULL OR source_nonce=non OR (SELECT count(*) FROM net.fixture_requests)<>2
+ OR (SELECT count(*) FROM net.fixture_requests WHERE headers->>'x-reality-governed-event-id'=successor::text
+  AND headers->>'x-reality-governed-wake-nonce'=source_nonce::text)<>1
+ THEN RAISE EXCEPTION 'source check must be automatically delivered once after review lease closure';END IF;
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
+  (source_lease,'preview-governed-employee-shift-worker',clock_timestamp(),clock_timestamp()+interval '2 minutes',NULL);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(source_run,'STARTED',clock_timestamp(),NULL,'EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION');
+ PERFORM set_config('role','service_role',true);
+ IF public.reality_claim_isolated_current_source_v1(own,sh,successor,non,h,release,'dpl_fixture',source_run,source_lease,h) IS NOT NULL
+ OR public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',worker,source_lease,h) IS NOT NULL
+ OR public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',source_run,source_lease,'sha256:'||repeat('f',64)) IS NOT NULL
+ THEN RAISE EXCEPTION 'stale or unrelated source wake accepted';END IF;
+ claim:=public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',source_run,source_lease,h);
+ source_scope:=claim->'source_check_scope';
+ IF claim->>'status' IS DISTINCT FROM 'ISOLATED_CURRENT_SOURCE_CLAIMED'
+  OR source_scope->>'historical_review_receipt_sha256' IS DISTINCT FROM review_receipt->>'independent_review_receipt_sha256'
+  OR public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',source_run,source_lease,h) IS NOT NULL
+ THEN RAISE EXCEPTION 'source claim or replay fence failed: %',claim;END IF;
+ observed:=(source_scope-ARRAY['target_current_source_head_sha','lease_expires_at','worker_started_at','source_check_only','event_id','worker_lease_id','historical_review_worker_run_id'])||
+  jsonb_build_object('status','SIGNED_CURRENT_SOURCE_CHANGED_RECEIPT_REQUIRED','expected_source_head_sha',repeat('a',40),
+   'wake_event_id',successor,'release_sha',release,'observed_source_head_sha',repeat('b',40),'provider_proof_sha256',h,
+   'first_checked_at',clock_timestamp(),'second_checked_at',clock_timestamp(),
+   'independent_source_observation_completed',true,'current_execution_target_qualified',false,
+   'canonical_source_receipt_recorded',false,'read_only',true,'original_job_completed',false,
+   'installation_authorized',false,'production_changed',false);
+ IF public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,
+  observed||jsonb_build_object('status','SIGNED_CURRENT_SOURCE_MATCHED_RECEIPT_REQUIRED')) IS NOT NULL
+ THEN RAISE EXCEPTION 'source drift presented as match';END IF;
+ PERFORM public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,observed);
+ source_return:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release);
+ IF source_return->>'receipt_independently_reread' IS DISTINCT FROM 'true'
+ OR source_return->>'source_head_matches_qualified_target' IS DISTINCT FROM 'false'
+ OR source_return->>'next_qualified_action' IS DISTINCT FROM 'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+ OR source_return->>'original_job_completed' IS DISTINCT FROM 'false'
+ OR public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,observed) IS NOT NULL
+ THEN RAISE EXCEPTION 'source drift receipt not preserved: %',source_return;END IF;
+ PERFORM set_config('role','none',true);
 END $test$;
 ROLLBACK;
 
