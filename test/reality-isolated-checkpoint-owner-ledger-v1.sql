@@ -131,6 +131,7 @@ DECLARE
  incident uuid;
  successor uuid; source_nonce uuid; source_run uuid:=gen_random_uuid(); source_lease uuid:=gen_random_uuid();
  observed jsonb; source_scope jsonb; source_return jsonb;
+ qualifier_variant text; qualifier_check jsonb; exact_qualifier_fixture text;
 BEGIN
  data:=jsonb_build_object('source_project_ref','hvkfreoagbrphwghjajw','proof',jsonb_build_object(
   'status','EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY','shift_id',sh,'original_work_id',original,
@@ -373,6 +374,26 @@ BEGIN
     'read_only',true,'test_preparation_authorized',true,'ci_provider_dispatch_authorized',false,
     'external_publication_authorized',false,'execution_authorized',false,'installation_authorized',false,
     'business_execution_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false)::text,true);
+  exact_qualifier_fixture:=current_setting('reality.fixture.qualified_preparation_scope');
+  FOREACH qualifier_variant IN ARRAY ARRAY['unavailable','authority_drift','source_drift'] LOOP
+   BEGIN
+    PERFORM set_config('reality.fixture.qualified_preparation_scope',CASE qualifier_variant
+     WHEN 'unavailable' THEN ''
+     WHEN 'authority_drift' THEN (exact_qualifier_fixture::jsonb||'{"ci_provider_dispatch_authorized":true}'::jsonb)::text
+     ELSE (exact_qualifier_fixture::jsonb||jsonb_build_object('source_head_sha',repeat('f',40)))::text END,true);
+    UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
+     worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=source_run;
+    qualifier_check:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release)
+      ->'frozen_preparation_qualification';
+    IF NOT coalesce(qualifier_check @> jsonb_build_object(
+     'status',CASE WHEN qualifier_variant='unavailable' THEN 'EXISTING_FROZEN_PREPARATION_SCOPE_UNAVAILABLE'
+       ELSE 'EXISTING_FROZEN_PREPARATION_SCOPE_MISMATCH' END,
+     'qualified_scope_sha256',NULL,'frozen_test_claim_created',false,'execution_authorized',false,'installation_authorized',false),false)
+    THEN RAISE EXCEPTION 'invalid independent qualifier advanced: %',qualifier_variant;END IF;
+    RAISE EXCEPTION USING ERRCODE='Z0012',MESSAGE='rollback qualifier negative variant';
+   EXCEPTION WHEN SQLSTATE 'Z0012' THEN NULL;
+   END;
+  END LOOP;
   UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
    worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=source_run;
   source_return:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release);
