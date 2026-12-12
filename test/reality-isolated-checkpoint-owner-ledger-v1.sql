@@ -356,6 +356,10 @@ BEGIN
   THEN RAISE EXCEPTION 'premature source qualification';END IF;
   UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
    worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=source_run;
+  source_return:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release);
+  IF source_return->>'qualification_obligation_independently_reread' IS DISTINCT FROM 'true'
+   OR source_return->>'execution_authorized' IS DISTINCT FROM 'false'
+  THEN RAISE EXCEPTION 'completed match lacked independently readable qualification handoff'; END IF;
   IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1
    WHERE shift_id=sh AND original_work_id=original AND condition_kind='QUALIFIER_PROOF_CHANGED'
     AND subscribed_receipt_sha256=source_return->>'receipt_sha256'
@@ -381,6 +385,12 @@ BEGIN
     AND subscribed_receipt_sha256=source_return->>'receipt_sha256'
     AND next_qualified_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY')
  THEN RAISE EXCEPTION 'drift did not return to the same original';END IF;
+ source_return:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release);
+ IF source_return->>'qualification_obligation_independently_reread' IS DISTINCT FROM 'true'
+  OR source_return->>'next_qualified_action' IS DISTINCT FROM 'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+ THEN RAISE EXCEPTION 'completed drift lacked independently readable requalification handoff'; END IF;
+ IF public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,observed)
+  IS NOT NULL THEN RAISE EXCEPTION 'post-completion write accepted'; END IF;
  PERFORM set_config('role','none',true);
  UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=source_lease;
  IF (SELECT count(*) FROM net.fixture_requests)<>2 OR

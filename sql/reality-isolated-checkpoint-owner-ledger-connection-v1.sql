@@ -979,7 +979,7 @@ GRANT EXECUTE ON FUNCTION public.reality_claim_isolated_current_source_v1(uuid,u
 CREATE OR REPLACE FUNCTION public.reality_settle_isolated_current_source_verification_v1(
  p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_release_sha text,p_observation jsonb DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
-DECLARE ev record; scope jsonb; verdict jsonb; digest text; first_at timestamptz; second_at timestamptz;
+DECLARE ev record; scope jsonb; verdict jsonb; digest text; first_at timestamptz; second_at timestamptz; completed_source_run boolean; next_action text; proof_gates jsonb;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'SOURCE_VERIFICATION_SERVICE_ONLY';END IF;
  SELECT e.* INTO ev FROM reality_internal.final_loop_resume_events_v1 e
@@ -987,9 +987,13 @@ BEGIN
   AND l.lease_expires_at>pg_catalog.clock_timestamp()
  WHERE e.event_id=p_event_id AND e.governed_wake_worker_run_id=p_worker_run_id FOR UPDATE OF e,l;
  IF NOT FOUND THEN RETURN NULL;END IF;
- SELECT a.runtime_scope->'source_check_scope' INTO STRICT scope
+ SELECT a.runtime_scope->'source_check_scope',r.status='COMPLETED' INTO STRICT scope,completed_source_run
  FROM reality_internal.governed_worker_release_approvals_v1 a
- JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=p_worker_run_id AND r.status='STARTED' AND r.finished_at IS NULL
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=p_worker_run_id AND (
+    (r.status='STARTED' AND r.finished_at IS NULL)
+    OR (p_observation IS NULL AND r.status='COMPLETED'
+      AND r.worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION'
+      AND r.finished_at BETWEEN ev.observed_at AND pg_catalog.clock_timestamp()))
  WHERE reality_internal.isolated_checkpoint_database_identity_v1() IS TRUE AND a.claim_id=ev.release_continuation_claim_id
   AND a.owner_id=ev.owner_id AND a.shift_id=ev.shift_id AND a.release_sha=p_release_sha
   AND a.state='CLAIMED_ONCE' AND a.expires_at>pg_catalog.clock_timestamp()
@@ -1007,6 +1011,25 @@ BEGIN
   IF ev.state<>'SHADOW_OBSERVED' OR verdict IS NULL OR verdict->>'receipt_sha256' IS DISTINCT FROM
     'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((verdict-'receipt_sha256')::text,'UTF8')),'hex')
   THEN RETURN NULL;END IF;
+  -- A completion attestation does not establish that the next obligation
+  -- was committed. Independently read the receipt-keyed Final Loop return.
+  IF completed_source_run THEN
+   next_action:=CASE WHEN verdict->>'observed_source_head_sha'=scope->>'target_current_source_head_sha'
+    THEN 'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'
+    ELSE 'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY' END;
+   proof_gates:=CASE WHEN verdict->'source_head_matches_qualified_target'='true'::jsonb
+    THEN '["DISTINCT_FROZEN_TEST_QUALIFICATION_REQUIRED"]'::jsonb ELSE '["CURRENT_SOURCE_REQUALIFICATION_REQUIRED"]'::jsonb END;
+   IF verdict->>'next_qualified_action' IS DISTINCT FROM next_action OR
+    (SELECT count(*) FROM reality_internal.final_loop_resume_conditions_v1 c
+     WHERE c.owner_id=ev.owner_id AND c.shift_id=ev.shift_id AND c.original_work_id=ev.original_work_id
+      AND c.source_ref=ev.source_ref AND c.continuity_head_sha256=ev.continuity_head_sha256
+      AND c.continuity_revision=ev.continuity_revision AND c.condition_kind='QUALIFIER_PROOF_CHANGED'
+      AND c.subscribed_receipt_sha256=verdict->>'receipt_sha256' AND c.next_qualified_action=next_action
+      AND c.unresolved_proof_gates=proof_gates AND c.proposed_transition='RECOVER')<>1
+   THEN RETURN NULL; END IF;
+   RETURN verdict||pg_catalog.jsonb_build_object('receipt_independently_reread',true,
+    'qualification_obligation_independently_reread',true,'execution_authorized',false);
+  END IF;
   RETURN verdict||pg_catalog.jsonb_build_object('receipt_independently_reread',true);
  END IF;
  IF ev.state<>'SHADOW_PENDING' OR ev.current_source_verification_receipt IS NOT NULL OR NOT coalesce(

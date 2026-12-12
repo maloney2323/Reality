@@ -464,8 +464,9 @@ test('signed preview worker closes a matched verification and releases its lease
   'x-reality-governed-owner-id':owner,'x-reality-governed-shift-id':shift,'x-reality-governed-plan-fingerprint':plan,
   'x-reality-governed-event-id':event,'x-reality-governed-wake-nonce':id('e'),'x-reality-governed-source-check':'1',
   'x-reality-governed-wake-kind':'DIAGNOSTIC','x-reality-governed-release-sha':env.VERCEL_GIT_COMMIT_SHA};
- for(const offline of [false,true]){
-  let body,lease,scope,receipt;
+ for(const mode of ['matched','offline','missing_handoff','wrong_receipt']){
+  const offline=mode==='offline';
+  let body,lease,scope,receipt,completed=false;
   const actions=[];
   const reply=data=>Response.json(data);
   const flags={original_job_completed:false,installation_authorized:false,production_changed:false};
@@ -484,6 +485,7 @@ test('signed preview worker closes a matched verification and releases its lease
    }
    if(rpc==='record_signed_worker_actual_run_v1'){
     actions.push(params.p_status);
+    if(params.p_status==='COMPLETED')completed=true;
     return reply({...flags,status:'SIGNED_WORKER_RUN_'+params.p_status,run_id:params.p_run_id});
    }
    if(rpc==='claim_isolated_current_source_v1'){
@@ -494,7 +496,12 @@ test('signed preview worker closes a matched verification and releases its lease
      release_witness:{...input.release,worker_run_id,lease_id:lease}});
    }
    if(rpc==='settle_isolated_current_source_verification_v1'){
-    actions.push(params.p_observation?'record':'reread');
+    actions.push(params.p_observation?'record':completed?'handoff':'reread');
+    if(completed){
+     if(mode==='missing_handoff')return reply(null);
+     return reply({...receipt,event_id:event,qualification_obligation_independently_reread:true,
+      receipt_sha256:mode==='wrong_receipt'?hash('8'):receipt.receipt_sha256,execution_authorized:false});
+    }
     if(params.p_observation)receipt={...scope,...params.p_observation,receipt_sha256:hash('1'),
      status:'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',canonical_source_receipt_recorded:true,
      source_head_matches_qualified_target:true};
@@ -506,8 +513,9 @@ test('signed preview worker closes a matched verification and releases its lease
    actions.push('unexpected '+rpc);throw Error('unregistered RPC');
   };
   await worker({method:'POST',headers,query:{},body:{}},{setHeader(){},status(){return this;},json(v){body=v;}});
-  assert.deepEqual(actions,['lease','STARTED','claim','github',...(offline?['FAILED']:['github','record','reread','COMPLETED']),'release'],body.status);
-  assert.equal(body.status,offline?'SIGNED_CURRENT_SOURCE_PROVIDER_UNAVAILABLE':'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN');
+  assert.deepEqual(actions,['lease','STARTED','claim','github',...(offline?['FAILED']:['github','record','reread','COMPLETED','handoff']),'release'],body.status);
+  assert.equal(body.status,offline?'SIGNED_CURRENT_SOURCE_PROVIDER_UNAVAILABLE':mode==='matched'?
+    'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN':'ISOLATED_SOURCE_QUALIFICATION_HANDOFF_UNVERIFIED_NO_REPLAY');
   assert.equal(body.original_job_completed,false);
  }
 });
