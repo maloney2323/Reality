@@ -100,6 +100,63 @@ async function readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,b
    x.queue_rows,x.active_shifts,x.active_leases,x.scheduler_present])});
 }
 
+// The historical queue repair is not enough to qualify a checkpoint wake.
+// Independently match the installed isolated-only preparation, authorization,
+// readback, claim and trigger bodies to the reviewed SQL contract.
+const checkpointContractBodies=Object.freeze({
+ notify_final_loop_governed_trigger_v1:'6209894e87f8c44ed71d2e7b45f25200b290d12ec0c2e90a3224eabfd1cc75d7',
+ reality_claim_canonical_governed_wake_v1:'0872d176b31b65ede06d1a105c71cf81a4a67cc04cba584484f1bccdd0a4de70',
+ reality_prepare_governed_signed_worker_release_v1:'929db4dfe64b7b4fc223046440a6a22bddbebec0aebc594147de359a10d35162',
+ reality_owner_approve_governed_signed_worker_release_v1:'43e1b79439fbb104b7a70fcdcc21e26e0ab538ccc517f3c081700571b69e8f70',
+ reality_read_governed_signed_worker_release_approval_v1:'013d71126a2046f89dfb333c1a770672b9d5d921e842fafa8adc4b987445c102'
+});
+const checkpointContractQuery=`select current_user::text as observed_role,
+ current_setting('reality.runtime.database_project_ref',true) as database_project_ref,
+ count(*)::int as bodies,
+ bool_and(not has_function_privilege('anon',p.oid,'EXECUTE') and case p.proname
+  when 'reality_owner_approve_governed_signed_worker_release_v1' then
+   p.prosecdef and has_function_privilege('authenticated',p.oid,'EXECUTE')
+  when 'notify_final_loop_governed_trigger_v1' then
+   p.prosecdef and not has_function_privilege('authenticated',p.oid,'EXECUTE')
+  else not p.prosecdef and has_function_privilege('service_role',p.oid,'EXECUTE')
+   and not has_function_privilege('authenticated',p.oid,'EXECUTE') end) as exact_roles,
+ exists(select 1 from pg_trigger t join pg_proc fn on fn.oid=t.tgfoid
+  where t.tgrelid=to_regclass('reality_internal.final_loop_resume_events_v1') and not t.tgisinternal
+   and t.tgname='final_loop_governed_resume_v1' and t.tgenabled in ('O','A')
+   and fn.proname='on_final_loop_governed_wake_v1' and strpos(fn.prosrc,'notify_final_loop_governed_trigger_v1')>0) as existing_trigger,
+ jsonb_object_agg(p.proname,encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')) as hashes
+ from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+ where (n.nspname,p.proname,p.pronargs) in
+ (('reality_internal','notify_final_loop_governed_trigger_v1',1),
+  ('public','reality_claim_canonical_governed_wake_v1',10),
+  ('public','reality_prepare_governed_signed_worker_release_v1',12),
+  ('public','reality_owner_approve_governed_signed_worker_release_v1',2),
+  ('public','reality_read_governed_signed_worker_release_approval_v1',5))`;
+export async function readIsolatedCheckpointRuntimeContract({fetchImpl,env,isolated,parent,sha,branch,repair}={}){
+ if(!repair?.historical_migration_repair_verified||repair.provider_migration_workflow_passed!==false||
+  !HASH.test(repair.isolated_admission_repair_proof_sha256||'')||
+  env?.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='ISOLATED_PREVIEW'||
+  env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
+  env.VERCEL_GIT_COMMIT_SHA!==sha||!SHA.test(sha||'')||
+  branch!=='reality/isolated-openai-governance-gateway-20261108'||
+  isolated!==env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF||isolated===parent||!PROJECT.test(isolated||'')||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE')return null;
+ const rows=await requestReleaseProviderJson(fetchImpl,
+  'https://api.supabase.com/v1/projects/'+encodeURIComponent(isolated)+'/database/query/read-only',
+  {method:'POST',headers:{Accept:'application/json','Content-Type':'application/json',
+   Authorization:'Bearer '+env.REALITY_RELEASE_CONTROL_SUPABASE_MANAGEMENT_TOKEN},
+   body:JSON.stringify({query:checkpointContractQuery})},'SUPABASE_ISOLATED_CHECKPOINT_CONTRACT_READ');
+ const x=Array.isArray(rows)&&rows.length===1?rows[0]:null;
+ if(x?.observed_role!=='supabase_read_only_user'||x.database_project_ref!==isolated||
+  x.exact_roles!==true||x.existing_trigger!==true||
+  x.bodies!==Object.keys(checkpointContractBodies).length||
+  Object.keys(x.hashes||{}).length!==x.bodies||
+  Object.entries(checkpointContractBodies).some(([k,v])=>x.hashes?.[k]!==v))return null;
+ return Object.freeze({isolated_checkpoint_runtime_contract_verified:true,
+  isolated_checkpoint_runtime_contract_sha256:digest([isolated,parent,sha,branch,
+   repair.isolated_admission_repair_proof_sha256,checkpointContractBodies])});
+}
+
 // Explicit public-only policy, never an automatic fallback after denied access.
 // An anonymous read cannot grant private access, write authority, or approval.
 const publicRepoMatches=(r,repo)=>r?.full_name===repo&&r.private===false&&
@@ -317,7 +374,12 @@ export function projectIsolatedCheckpointApprovalEligibility({env=process.env,db
   qualification?.status!=='QUALIFIED_EXACT_ISOLATED_SIGNED_WORKER_RELEASE_READ_ONLY'||
   qualification.read_only!==true||qualification.owner_approval_granted!==false||
   qualification.release_activated!==false||qualification.production_changed!==false||
-  qualification.branch_project_ref!==isolated||qualification.provider_migration_workflow_passed!==true||
+  qualification.branch_project_ref!==isolated||
+  (qualification.provider_migration_workflow_passed!==true&&
+   !(qualification.provider_migration_status==='MIGRATIONS_FAILED'&&
+     qualification.historical_migration_repair_verified===true&&
+     qualification.isolated_checkpoint_runtime_contract_verified===true&&
+     HASH.test(qualification.isolated_checkpoint_runtime_contract_sha256||'')))||
   !ID.test(qualification.provider_deployment_id||'')||
   qualification.provider_deployment_id!==env.VERCEL_DEPLOYMENT_ID||
   c?.isolated_database_independently_verified!==true||c.environment!=='ISOLATED_PREVIEW'||
@@ -505,6 +567,10 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  }
  const items=Array.isArray(branches)?branches:
   Array.isArray(branches?.branches)?branches.branches:[];
+ const isolatedCheckpoint=!canonical&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='ISOLATED_PREVIEW'&&
+  env.VERCEL_ENV==='preview'&&branch==='reality/isolated-openai-governance-gateway-20261108'&&
+  env.VERCEL_GIT_COMMIT_REF===branch&&env.VERCEL_GIT_COMMIT_SHA===sha&&
+  cap==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&dbProject===env.REALITY_RELEASE_CONTROL_DB_PROJECT_REF;
  const exact=items.filter(b=>b?.project_ref===isolated&&
   b.parent_project_ref===parent&&
   b.is_default===false&&b.preview_project_status==='ACTIVE_HEALTHY'&&
@@ -512,11 +578,19 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    // A historical migration workflow is not the exact runtime contract.
    // Only the existing read-only review capability may proceed to live
    // independent qualification; the provider's failure remains recorded.
-   (canonical&&(reviewTransport||admission||diagnostic)&&b.status==='MIGRATIONS_FAILED')));
+   ((canonical&&(reviewTransport||admission||diagnostic)||isolatedCheckpoint)&&b.status==='MIGRATIONS_FAILED')));
  if(exact.length!==1)
   return safe('ISOLATED_SUPABASE_DEVELOPMENT_BRANCH_NOT_VERIFIED',identityFailure('SUPABASE_BRANCH_READ',branches,['branch_ancestry']));
  const migrationStatus=exact[0].status;
  let admissionIsolationRepair=null;
+ let checkpointContract=null;
+ if(isolatedCheckpoint&&migrationStatus==='MIGRATIONS_FAILED'){
+  try{
+   admissionIsolationRepair=await readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,branch});
+   checkpointContract=await readIsolatedCheckpointRuntimeContract({fetchImpl,env,isolated,parent,sha,branch,repair:admissionIsolationRepair});
+  }catch(error){return safe('INDEPENDENT_ISOLATED_CHECKPOINT_CONTRACT_READ_UNAVAILABLE',providerFailure(error));}
+  if(!checkpointContract)return safe('INDEPENDENT_ISOLATED_CHECKPOINT_CONTRACT_UNVERIFIED');
+ }
  if(canonical&&(admission||diagnostic)&&migrationStatus==='MIGRATIONS_FAILED'){
   try{admissionIsolationRepair=await readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,branch});}
   catch(error){return safe('INDEPENDENT_ADMISSION_ISOLATION_REPAIR_READ_UNAVAILABLE',providerFailure(error));}
@@ -717,7 +791,8 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    ...(recoveryScope.private_recovery_failure_v1?[recoveryScope.maintenance_id,recoveryScope.refinement_scope_sha256]:[])]:[]),
   ...(publicCI?['PUBLIC_ONLY',publicIdentity.id]:[])]);
  const isolationProof=digest([exact[0].project_ref,exact[0].parent_project_ref,exact[0].is_default,exact[0].status,
-  exact[0].preview_project_status,dbProject,...(admissionIsolationRepair?[admissionIsolationRepair.isolated_admission_repair_proof_sha256]:[])]);
+  exact[0].preview_project_status,dbProject,...(admissionIsolationRepair?[admissionIsolationRepair.isolated_admission_repair_proof_sha256]:[]),
+  ...(checkpointContract?[checkpointContract.isolated_checkpoint_runtime_contract_sha256]:[])]);
  const art=brokerRead?.activation_artifact;
  const activationControllerHost=typeof d.url==='string'&&/^reality-[a-z0-9]+-maloney2323-5310s-projects[.]vercel[.]app$/.test(d.url)&&d.url!==direction?.scheduled_host?d.url:null;
  const activationArtifact=diagnostic&&activationControllerHost&&art?.artifact_kind==='GITHUB_CI_SOURCE_BUNDLE'&&art.release_sha===sha&&art.run_id===diagnosticId&&Number.isSafeInteger(art.artifact_id)&&art.artifact_id>0&&/^sha256:[a-f0-9]{64}$/.test(art.artifact_sha256||'')&&ID.test(direction.observed_alias_deployment_id||'')?art:null;
@@ -779,6 +854,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   provider_migration_status:migrationStatus,
   provider_migration_workflow_passed:['FUNCTIONS_DEPLOYED','MIGRATIONS_PASSED'].includes(migrationStatus),
   ...(admissionIsolationRepair||{}),
+  ...(checkpointContract||{}),
   provider_deployment_id:vercelId,
   // Hash only the stable, independently read provider identity fields. No
   // time-varying timestamp or secret can change the existing packet identity.

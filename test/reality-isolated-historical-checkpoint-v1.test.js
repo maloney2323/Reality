@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {readIsolatedCheckpointRuntimeContract} from '../src/reality-governed-release-independent-qualification-v1.js';
 import {inspectMaintenanceFollowUpInController,ownerReleaseScopeMatches} from '../api/reality/governed-worker-release-control-plane.js';
 const id=(c)=>c.repeat(8)+'-'+c.repeat(4)+'-4'+c.repeat(3)+'-8'+c.repeat(3)+'-'+c.repeat(12);
 const hash=(c)=>'sha256:'+c.repeat(64);
@@ -143,15 +145,58 @@ test('independent current release proof upgrades exact history to eligibility, n
  assert.equal(first.isolated_approval_eligibility.scope.verified_export_sha256,env.REALITY_ISOLATED_HISTORY_EXPORT_SHA256);
  for(const flag of ['owner_approval_granted','execution_authorized','installation_authorized','dispatch_attempted'])
   assert.equal(first[flag],false);
+ const repaired={...proof,provider_migration_workflow_passed:false,provider_migration_status:'MIGRATIONS_FAILED',
+  historical_migration_repair_verified:true,isolated_checkpoint_runtime_contract_verified:true,
+  isolated_checkpoint_runtime_contract_sha256:hash('2')};
+ const repairedResult=await inspectMaintenanceFollowUpInController({...options,env,qualify:async()=>repaired});
+ assert.equal(repairedResult.status,'ISOLATED_CHECKPOINT_ELIGIBLE_FOR_OWNER_APPROVAL');
+ assert.equal(repairedResult.execution_authorized,false);
  for(const wrong of [
   {...proof,branch_project_ref:origin}, {...proof,provider_deployment_id:'dpl_different_fixture'},
   {...proof,provider_migration_workflow_passed:false},{...proof,owner_approval_granted:true},
+  {...repaired,isolated_checkpoint_runtime_contract_verified:false},
+  {...repaired,isolated_checkpoint_runtime_contract_sha256:null},
+  {...repaired,historical_migration_repair_verified:false},
   {...proof,ci:{...proof.ci,release_sha:'8'.repeat(40)}}
  ]){
   const r=await inspectMaintenanceFollowUpInController({...options,env,qualify:async()=>wrong});
   assert.equal(r.status,'ISOLATED_HISTORICAL_CHECKPOINT_VERIFIED_NO_ACTIVATION');
   assert.equal(r.isolated_approval_eligibility,undefined);
  }
+});
+
+test('historical migration repair requires a fresh exact isolated contract read',async()=>{
+ const {options}=args(),sha='7'.repeat(40),branch=options.env.VERCEL_GIT_COMMIT_REF;
+ const env={...options.env,VERCEL_GIT_COMMIT_SHA:sha,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+  REALITY_RELEASE_CONTROL_SUPABASE_MANAGEMENT_TOKEN:'fixture-only'};
+ const source=readFileSync(new URL('../sql/reality-isolated-checkpoint-owner-ledger-connection-v1.sql',import.meta.url),'utf8');
+ const names=['reality_prepare_governed_signed_worker_release_v1','reality_owner_approve_governed_signed_worker_release_v1',
+  'reality_read_governed_signed_worker_release_approval_v1','reality_claim_canonical_governed_wake_v1',
+  'notify_final_loop_governed_trigger_v1'];
+ const hashes=Object.fromEntries(names.map(n=>{
+  const body=source.match(new RegExp('FUNCTION (?:public|reality_internal)\\.'+n+'\\([\\s\\S]*?AS \\$fn\\$([\\s\\S]*?)\\$fn\\$;','i'))?.[1];
+  assert.ok(body,n);
+  return [n,createHash('sha256').update(body).digest('hex')];
+ }));
+ const exact={observed_role:'supabase_read_only_user',database_project_ref:project,bodies:5,hashes,
+  exact_roles:true,existing_trigger:true};
+ const input={env,isolated:project,parent:origin,sha,branch,repair:{historical_migration_repair_verified:true,
+  provider_migration_workflow_passed:false,isolated_admission_repair_proof_sha256:hash('6')}};
+ const call=(rows,extra={})=>readIsolatedCheckpointRuntimeContract({...input,...extra,fetchImpl:async(target,request)=>{
+  assert.equal(target,'https://api.supabase.com/v1/projects/'+project+'/database/query/read-only');
+  assert.equal(request.method,'POST');
+  assert.match(request.body,/pg_proc/);
+  return new Response(JSON.stringify(rows));
+ }});
+ const verified=await call([exact]);
+ assert.equal(verified.isolated_checkpoint_runtime_contract_verified,true);
+ assert.match(verified.isolated_checkpoint_runtime_contract_sha256,/^sha256:[a-f0-9]{64}$/);
+ for(const bad of [{database_project_ref:origin},{observed_role:'service_role'},{bodies:4},{exact_roles:false},
+  {existing_trigger:false},{hashes:{...hashes,[names[0]]:'9'.repeat(64)}}])
+  assert.equal(await call([{...exact,...bad}]),null);
+ assert.equal(await call([exact,exact]),null);
+ assert.equal(await call([exact],{repair:null}),null);
+ assert.equal(await call([exact],{env:{...env,VERCEL_GIT_COMMIT_SHA:'8'.repeat(40)}}),null);
 });
 
 test('isolated worker independently reads owner approval and still has no effect before one-use claim',async(t)=>{
