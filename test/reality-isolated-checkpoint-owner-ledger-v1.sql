@@ -150,7 +150,7 @@ BEGIN
   'triage_worker_run_id','66666666-6666-4666-8666-666666666666',
   'independent_review_recorded',false,'execution_authorized',false),false)
   OR prepared->'runtime_scope'->'reviewer_assignment'->>'assignment_receipt_sha256' IS DISTINCT FROM
-   'sha256:'||encode(sha256(convert_to((prepared->'runtime_scope'->'reviewer_assignment'-'assignment_receipt_sha256')::text,'UTF8')),'hex')
+   'sha256:'||encode(sha256(convert_to(((prepared->'runtime_scope'->'reviewer_assignment')-'assignment_receipt_sha256')::text,'UTF8')),'hex')
  THEN RAISE EXCEPTION 'new reviewer assignment not linked to immutable receipt: %',prepared;END IF;
  IF public.reality_prepare_governed_signed_worker_release_v1(own,sh,target,release,br,k,repeat('d',40),br,10,h,h,
   scope||jsonb_build_object('reviewer_assignment',jsonb_build_object('reviewer_function_id','software_engineering')))->>'status'
