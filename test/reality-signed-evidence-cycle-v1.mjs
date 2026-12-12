@@ -147,6 +147,9 @@ const candidate={
  if_disproved:'Inspect the original admission transaction before proposing any new work.',
  estimated_decision_impact:3,estimated_effort:1
 };
+const sourceQuestion='Can an exact read now return the canonical source after the outage?';
+const nextQuestion='Does the returned source match the frozen original lineage?';
+let followedSourceProof=null;
 const result=x=>new Response(JSON.stringify(x),{status:200});
 const failures=[];
 const now=new Date().toISOString();
@@ -154,6 +157,7 @@ globalThis.fetch=async(url,init)=>{
  const args=init?.body&&JSON.parse(init.body);
  if(url==='https://api.github.com/repos/maloney2323/Reality/pulls/99999999'){
   sourceReads++;
+  if(releaseRead&&sourceReads===1)return new Response(null,{status:503});
   return result({html_url:'https://github.com/maloney2323/Reality/pull/99999999',base:{repo:{full_name:'maloney2323/Reality'}},number:99999999,state:'open',
    title:'Isolated source',body:null,updated_at:now,head:{sha:'d'.repeat(40)}});
  }
@@ -166,17 +170,29 @@ globalThis.fetch=async(url,init)=>{
   assert.equal(input.self_inquiry_questions,undefined);
   assert.equal(ppf.execution_authorized,false);
   assert.equal(ppf.present.original_work_id,input.source_evidence.original_work_id);
-  const gate=ppf.targets.find(x=>x.subject==='SOURCE_LINEAGE_UNVERIFIED');
+  const followup=input.universe_ppf_prior_inquiry_answer;
+  if(followup){
+   assert.equal(releaseRead,true);
+   assert.equal(followup.prior.question,sourceQuestion);
+   assert.equal(followup.evidence_sha256,input.independent_current_source_readback.provider_proof_sha256);
+   assert.equal(followup.root_cause_verified,false);
+   assert.equal(followup.execution_authorized,false);
+   assert.equal(ppf.present.source_observed,true);
+   followedSourceProof=followup.evidence_sha256;
+  }
+  const gate=ppf.targets.find(x=>x.subject===(releaseRead&&!followup?
+   'CURRENT_SOURCE_EVIDENCE_MISSING':'SOURCE_LINEAGE_UNVERIFIED'));
   assert.equal(gate.anchor,input.evidence_sha256);
   assert.ok(args.text.format.schema.properties.inquiry_candidates.items.properties.target.enum.includes(gate.id));
   return result({status:'completed',id:'resp_isolated',output_text:JSON.stringify({
    employee_function_id:ids[0],reviewer_function_id:ids[1],
-   inquiry_candidates:[{...candidate,target:gate.id}],
+   inquiry_candidates:[{...candidate,target:gate.id,question:followup?nextQuestion:releaseRead?sourceQuestion:candidate.question}],
    diagnosis:'The current original lacks verified lineage. An unavailable incident read does not prove the underlying cause.',
    proposed_upgrade:'Compare current source evidence with the frozen shift admission ledger and reconcile any discrepancy.',
    independent_test_requirement:'Reobserve the frozen source head and the exact investigation receipt in a separate signed review.',
    limitations:'No repair or provider outcome has been independently verified.',
-   blocker_class:'CONTINUITY_HANDOFF_DEFECT',next_governed_action:'INVESTIGATE_EXISTING_HANDOFF',
+   blocker_class:'CONTINUITY_HANDOFF_DEFECT',next_governed_action:followup?
+    'REQUALIFY_EXISTING_CONTINUITY_SOURCE':'INVESTIGATE_EXISTING_HANDOFF',
    resume_acceptance_condition:'Independently verify the same original and current source proof before resuming.'})});
  }
  if(!url.startsWith(origin+'/rest/v1/rpc/'))throw Error('External transport disabled');
@@ -254,14 +270,22 @@ async function deliver(id,expected){
 await deliver(1,'DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED');
 assert.equal(count(),2,'lease release must automatically request the independent review');
 // Read the stored proposal independently before delivering the reviewer wake.
-const saved=JSON.parse(query(`SELECT json_build_object('diagnosis',diagnosis,'proof',independent_test_requirement)
+const saved=JSON.parse(query(`SELECT json_build_object('diagnosis',diagnosis,'proof',independent_test_requirement,
+ 'route',proposed_upgrade,'limitations',limitations)
  FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE investigation_receipt_sha256 IS NOT NULL`));
-for(const text of [candidate.question,candidate.hypothesis,candidate.alternative,'SOURCE_LINEAGE_UNVERIFIED'])
+for(const text of [releaseRead?nextQuestion:candidate.question,candidate.hypothesis,candidate.alternative,'SOURCE_LINEAGE_UNVERIFIED'])
  assert.ok(saved.diagnosis.includes(text));
 for(const text of [candidate.falsifying_observation,candidate.if_disproved])assert.ok(saved.proof.includes(text));
+if(releaseRead){
+ assert.match(followedSourceProof,/^sha256:[a-f0-9]{64}$/);
+ assert.ok(saved.limitations.includes(followedSourceProof));
+ assert.ok(saved.limitations.includes(sourceQuestion));
+ assert.match(saved.route,/^\[GOVERNED_ACTION:REQUALIFY_EXISTING_CONTINUITY_SOURCE\]/);
+ console.log('PPF readback changed question and governed recommendation on the same incident; no authority granted');
+}
 console.log('PPF question, rival explanations and falsification evidence read back before independent review');
 await deliver(2,'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN');
-assert.equal(modelCalls,1);assert.equal(sourceReads,3);
+assert.equal(modelCalls,releaseRead?2:1);assert.equal(sourceReads,releaseRead?4:3);
 assert.deepEqual(failures,[]);
 assert.equal(query(`SELECT count(*) FROM reality_internal.shift_continuity_independent_reviews_v1 r
  JOIN reality_internal.owner_shift_continuity_incidents_v1 i USING(incident_id,owner_id,shift_id,investigation_receipt_sha256)

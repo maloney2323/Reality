@@ -16,6 +16,10 @@ import {readOwnerTimeHorizonEvidence} from '../api/reality/personal-time-horizon
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const HASH=/^sha256:[a-f0-9]{64}$/;
 const MODEL=/^resp_[A-Za-z0-9_-]{4,160}$/;
+const PPF_SOURCE_PROBE_MS=3000;
+const PPF_FOLLOWUP_MODEL_MS=8000;
+const PPF_RETURN_RESERVE_MS=8000;
+const questionKey=s=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const restricted=(status,other={})=>Object.freeze({
  status,...other,original_job_created:false,
  new_original_jobs_created:0,execution_authorized:false,
@@ -169,7 +173,7 @@ function inquiryRoutes(inquiry){
  return [constraint==='RECONCILE_EFFECT_WITHOUT_REPLAY'?
   'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY':'RECONCILE_EXISTING_ORIGINAL'];
 }
-export function parseContinuityModelInvestigation(response,roles,{guidedRecovery=false,inquiry=null}={}){
+export function parseContinuityModelInvestigation(response,roles,{guidedRecovery=false,inquiry=null,priorInquiry=null,onSelection=null}={}){
  if(response?.status==='incomplete')fail('MODEL_RESPONSE_INCOMPLETE');
  if(response?.status!=='completed')fail('MODEL_NOT_VERIFIED');
  if(!MODEL.test(response.id||''))fail('MODEL_RESPONSE_ID_MISSING');
@@ -208,6 +212,9 @@ export function parseContinuityModelInvestigation(response,roles,{guidedRecovery
   fail('GOVERNED_RECOVERY_ROUTE_UNVERIFIED');
  if(inquiry){
   const selected=selectTemporalInquiry(inquiry,value.inquiry_candidates);
+  if(priorInquiry&&questionKey(selected.question)===questionKey(priorInquiry.question))
+   fail('MODEL_SCHEMA_INVALID');
+  onSelection?.(selected);
   if(!inquiryRoutes(inquiry).includes(value.next_governed_action))fail('MODEL_SCHEMA_INVALID');
   const target=inquiry.targets.find(t=>t.id===selected.target);
   // Both fields are covered by the existing investigation receipt.
@@ -311,7 +318,8 @@ export async function triggerExactSignedBuilderFailureRecovery({
 export async function investigateOneSignedShiftContinuityIncident({
  db,env=process.env,shiftId,workerRunId=null,suspensionEventId=null,parentProviderEventId=null,reservedProviderEventId=null,diagnosticEvent=null,call=shiftRpc,fetchImpl=fetch,
  invokeModel=null,readSource=readFreshEmployeeInquirySource,
- rolesBuilder=buildRealityProposedEmployeeRoleDiscussionContext,readTime=readOwnerTimeHorizonEvidence
+ rolesBuilder=buildRealityProposedEmployeeRoleDiscussionContext,readTime=readOwnerTimeHorizonEvidence,
+ responseDeadline=null
 }={}){
  const exactEventId=suspensionEventId??parentProviderEventId??reservedProviderEventId;
  const diagnosticEventId=diagnosticEvent?.event_id??null;
@@ -562,7 +570,7 @@ export async function investigateOneSignedShiftContinuityIncident({
   (claim.failure_history!==undefined&&
    (!Array.isArray(claim.failure_history)||claim.failure_history.length>4)))
   fail('SOURCE_BOUND_INCIDENT_LEASE_UNVERIFIED');
- let stage='MODEL_PROOF_UNAVAILABLE';
+ let stage='MODEL_PROOF_UNAVAILABLE',modelCalls=0;
  try{
   const customerMission=await Universe.readOwnerCustomerMission({ownerId:claim.owner_id,db,env,fetchImpl});
   const roles=rolesBuilder({observedAt:new Date()}).roles;
@@ -605,19 +613,24 @@ export async function investigateOneSignedShiftContinuityIncident({
   // A PR read is supplementary evidence, not a reservation-outcome observation.
   // Preserve the exact canonical reconciliation obligation through either read result.
   const reservationReadback=sourceReadback.status==='CANONICAL_PROVIDER_RESERVATION_RECONCILIATION_REQUIRED'?sourceReadback:null;
-  if(/^https:\/\/github[.]com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(issues|pull)\/[1-9][0-9]*$/.test(sourceRef)){
+  const canReadSource=/^https:\/\/github[.]com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(issues|pull)\/[1-9][0-9]*$/.test(sourceRef);
+  const readCanonicalSource=async (sourceFetch=fetchImpl)=>{
+   if(!canReadSource)fail('CURRENT_PROVIDER_READBACK_UNVERIFIED');
    try{
-    const observed=await readSource(sourceRef,{fetchImpl,
+    const observed=await readSource(sourceRef,{fetchImpl:sourceFetch,
      token:String(env.REALITY_GITHUB_TOKEN||'').trim()});
     if(observed.source_ref!==sourceRef||!HASH.test(observed.provider_proof_sha256||'')||
      !Number.isFinite(Date.parse(observed.checked_at||'')))
      fail('CURRENT_PROVIDER_READBACK_UNVERIFIED');
-    sourceReadback={status:'CURRENT_SOURCE_READBACK_VERIFIED',
+    return {status:'CURRENT_SOURCE_READBACK_VERIFIED',
      source_ref:sourceRef,provider_proof_sha256:observed.provider_proof_sha256,
      provider_checked_at:observed.checked_at,provider_updated_at:observed.provider_updated_at,
      current_state:observed.current_state,source_title:observed.source_title,
      source_body_untrusted:String(observed.source_body||'').slice(0,4500)};
-   }catch{sourceReadback={status:'CURRENT_SOURCE_READBACK_UNVERIFIED',source_ref:sourceRef}}
+   }catch{return {status:'CURRENT_SOURCE_READBACK_UNVERIFIED',source_ref:sourceRef}}
+  };
+  if(canReadSource){
+   sourceReadback=await readCanonicalSource();
    if(reservationReadback)sourceReadback={...reservationReadback,supplementary_source_readback:sourceReadback};
   }
   const syntaxIncident=claim.kind==='SIGNED_CHAT_RECOVERY_SYNTAX_STALLED';
@@ -721,7 +734,7 @@ export async function investigateOneSignedShiftContinuityIncident({
    }catch{unsettledTransitionReadback={status:'PROVIDER_READBACK_UNAVAILABLE',
     read_only:true,effect_settled:false,replay_authorized:false}}
   }
-  const payload={
+  const buildPayload=(inquiry,currentReadback,followup=null)=>({
    model,store:false,tool_choice:'none',max_output_tokens:1500,
    // GPT-5.4 supports no reasoning effort for short evidence-grounded triage.
    // Keep the configured frontier model and do not alter other model families.
@@ -734,6 +747,7 @@ export async function investigateOneSignedShiftContinuityIncident({
       reviewer_function_id:{type:'string',enum:roles.map(x=>x.function_id)},
       ...continuityProviderTextSchema(guidedRecovery,!!inquiry),
       ...(inquiry?{inquiry_candidates:temporalCandidateSchema(inquiry)}:{}),
+      ...(followup?{limitations:{type:'string',pattern:'^[\\s\\S]{20,800}$'}}:{}),
       ...(guidedRecovery?{
        blocker_class:{type:'string',enum:GOVERNED_RECOVERY_CLASSES},
        next_governed_action:{type:'string',enum:inquiryRoutes(inquiry)}
@@ -754,11 +768,13 @@ export async function investigateOneSignedShiftContinuityIncident({
      (inquiry?
       'Use universe_ppf to generate one to three distinct questions that could change this decision. '+
       'Choose target IDs from the supplied evidence. Follow the gaps, without quotas per horizon. '+
+      'A CURRENT_SOURCE_EVIDENCE_MISSING question must distinguish current source availability, not settlement or authority. '+
       'For each, contrast a tentative explanation with a plausible rival. Specify an independent '+
       'observation that would refute the first and what would change if disproved. '+
       'Estimate decision impact and evidence gathering effort from 1 (low) to 3 (high). '+
       'Maximize impact minus effort, preferring lower effort on ties. Keep each field concise. '+
-      'Anchor the proposed test to the best question. No new model calls, tools or retries. '+
+      'Anchor the proposed test to the best question. No tool access or action replay. '+
+      (followup?'Use the returned readback to update the next question and route. Do not repeat the prior question. The readback verifies the read only, not lineage, cause, permissions or completion. Keep limitations under 800 characters. ': '')+
       'A repeated failure needs different evidence. For RECONCILE_EFFECT_WITHOUT_REPLAY recommend '+
       'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY. For other non-null constraints recommend RECONCILE_EXISTING_ORIGINAL. ':
       'Form your own incident-specific diagnostic questions, including why a PRIOR investigation may itself have failed. ')+
@@ -850,7 +866,8 @@ export async function investigateOneSignedShiftContinuityIncident({
       source_ref:claim.failed_source_ref||null,
       phase:claim.failed_job_phase||null,
       blocker:claim.failed_job_blocker||null},
-     independent_current_source_readback:sourceReadback,
+     independent_current_source_readback:currentReadback,
+     ...(followup?{universe_ppf_prior_inquiry_answer:followup}:{}),
      independent_unsettled_transition_readback:unsettledTransitionReadback,
      owner_signed_current_original_preflight:liveWorkPreflight,
       observed_same_release_capabilities_and_incident_history:observedRecoveryContext,
@@ -861,15 +878,15 @@ export async function investigateOneSignedShiftContinuityIncident({
       role:x.role,responsibilities:x.responsibilities}))
     })}]}
    ]
-  };
-  let response;
-  if(invokeModel)response=await invokeModel(payload,claim);
-  else{
+  });
+  const requestModel=async (payload,timeoutMs=30000,followup=false)=>{
+   if(invokeModel)return invokeModel(payload,claim);
+
    const result=await fetchImpl('https://api.openai.com/v1/responses',{
     method:'POST',cache:'no-store',redirect:'error',
     headers:{authorization:'Bearer '+key,'content-type':'application/json',
-     'x-client-request-id':claim.lease_id},
-    body:JSON.stringify(payload),signal:AbortSignal.timeout(30000)
+     'x-client-request-id':claim.lease_id+(followup?'.ppf-followup':'')},
+    body:JSON.stringify(payload),...(followup?{signal:AbortSignal.timeout(timeoutMs)}:{signal:AbortSignal.timeout(30000)})
    });
    if(!result?.ok){
     if([401,403].includes(result?.status))fail('MODEL_PROVIDER_AUTH_REJECTED');
@@ -878,9 +895,49 @@ export async function investigateOneSignedShiftContinuityIncident({
     if(Number(result?.status)>=500)fail('MODEL_PROVIDER_TEMPORARY_FAILURE');
     fail('MODEL_PROVIDER_REJECTED');
    }
-   response=await result.json().catch(()=>null);
+   return result.json().catch(()=>null);
+  };
+  let selected=null;
+  let response=await requestModel(buildPayload(inquiry,sourceReadback));
+  modelCalls++;
+  let proposal=parseContinuityModelInvestigation(response,roles,{guidedRecovery,inquiry,onSelection:value=>{selected=value}});
+  let readbackTrace='';
+  // One bounded read-only observation, under the same investigation lease.
+  // Do not repeat a provider effect or equate source availability with a
+  // settled effect. More question breadth does not imply more permissions.
+  const target=inquiry?.targets.find(t=>t.id===selected?.target);
+  const enoughTime=Number.isFinite(responseDeadline)&&
+   responseDeadline-Date.now()>PPF_SOURCE_PROBE_MS+PPF_FOLLOWUP_MODEL_MS+PPF_RETURN_RESERVE_MS;
+  if(enoughTime&&canReadSource&&inquiry&&!inquiry.present.constraint&&!reservationReadback&&
+    target?.subject==='CURRENT_SOURCE_EVIDENCE_MISSING'&&
+    current.status==='CURRENT_SOURCE_READBACK_UNVERIFIED'&&
+    proposal.next_governed_action==='INVESTIGATE_EXISTING_HANDOFF'){
+   const signal=AbortSignal.timeout(PPF_SOURCE_PROBE_MS);
+   const fresh=await readCanonicalSource((url,options={})=>fetchImpl(url,{
+    ...options,signal:options.signal?AbortSignal.any([signal,options.signal]):signal
+   }));
+   if(fresh.status==='CURRENT_SOURCE_READBACK_VERIFIED'&&
+     Date.parse(fresh.provider_checked_at)>=Date.now()-PPF_SOURCE_PROBE_MS&&
+     Date.parse(fresh.provider_checked_at)<=Date.now()&&
+     Number.isFinite(Date.parse(fresh.provider_updated_at||''))&&
+     Date.parse(fresh.provider_updated_at)<=Date.now()+120000&&
+     responseDeadline-Date.now()>PPF_FOLLOWUP_MODEL_MS+PPF_RETURN_RESERVE_MS){
+    const prior=selected,initialRoute=proposal.next_governed_action;
+    const refreshed=Universe.projectTemporalInquiry({ownerId:claim.owner_id,sourceRef,
+     time:ownerTime,incident:claim,recurrence,sourceVerified:true}).inquiry;
+    response=await requestModel(buildPayload(refreshed,fresh,{
+     prior,observed:'EXACT_CURRENT_SOURCE_RETURNED',evidence_sha256:fresh.provider_proof_sha256,
+     prior_route:initialRoute,root_cause_verified:false,execution_authorized:false
+    }),PPF_FOLLOWUP_MODEL_MS,true);
+    modelCalls++;
+    proposal=parseContinuityModelInvestigation(response,roles,{guidedRecovery,inquiry:refreshed,priorInquiry:prior});
+    readbackTrace=' [PPF verified source read '+fresh.provider_proof_sha256+' after question "'+
+     prior.question+'". Route: '+initialRoute+' -> '+proposal.next_governed_action+
+     '. No effect, cause, or authority verified.]';
+   }
   }
-  const proposal=parseContinuityModelInvestigation(response,roles,{guidedRecovery,inquiry});
+  const limitations=proposal.limitations+readbackTrace;
+  if(limitations.length>1200)fail('MODEL_SCHEMA_INVALID');
   // Persist a validated, machine-readable route prefix in the EXISTING
   // signed incident record. It is NOT an executor instruction or approval.
   const governedPlan=guidedRecovery?
@@ -905,7 +962,7 @@ export async function investigateOneSignedShiftContinuityIncident({
    p_diagnosis:proposal.diagnosis,
    p_proposed_upgrade:governedPlan,
    p_independent_test_requirement:independentGate,
-   p_limitations:proposal.limitations,
+   p_limitations:limitations,
    p_model_response_id:proposal.model_response_id
   },{fetchImpl});
   if(receipt?.status!=='SHIFT_CONTINUITY_INVESTIGATION_RECORDED'||
@@ -933,7 +990,7 @@ export async function investigateOneSignedShiftContinuityIncident({
    independent_resume_condition:guidedRecovery?
     proposal.resume_acceptance_condition:null,
    action_dispatched_by_model:false,original_work_resumed:false,
-   model_calls_completed:1
+   model_calls_completed:modelCalls
   });
  }catch(error){
   // The model has returned a validated investigation by this boundary. A
@@ -949,7 +1006,7 @@ export async function investigateOneSignedShiftContinuityIncident({
     investigation_attempt:claim.investigation_attempt||1,
     next_attempt_at:null,
     next_action:'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',
-    model_calls_completed:1
+    model_calls_completed:modelCalls
    });
   const failureReason=classifyInvestigationFailure(error,stage);
   let blocked=null;
@@ -982,7 +1039,7 @@ export async function investigateOneSignedShiftContinuityIncident({
    next_action:retryEligible?'REINVESTIGATE_SAME_INCIDENT_AFTER_BOUNDED_COOLDOWN':
     budgetExhausted?'PRESERVE_ORIGINAL_AND_REQUEST_EXACT_EVIDENCE_OR_AUTHORITY':
     'RECONCILE_EXISTING_INVESTIGATION_RECEIPT_WITHOUT_REPLAY',
-   model_calls_completed:0
+   model_calls_completed:modelCalls
   });
  }
 }

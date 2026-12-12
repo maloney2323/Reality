@@ -1201,6 +1201,67 @@ test('scheduled architectural blocker reaches existing investigator with origina
  assert.equal(recordCalls,before);
  assert.equal(bad.execution_authorized,false);
 
+ for(const scenario of ['answered','unavailable','wrong-source','stale-read','duplicate-question','no-time','unknown-effect']){
+  let probes=0,calls=0,writes=0,persisted;
+  const blockedClaim=scenario==='unknown-effect'?{...base,source_evidence:interrupted}:base;
+  const fixture=options(blockedClaim);
+  const expectedQuestion='Does the refreshed source match the frozen original lineage?';
+  const proof=hash('9');
+  const outcome=await investigate({...fixture,responseDeadline:Date.now()+(scenario==='no-time'?1:55000),
+   readSource:async ref=>{
+    probes++;
+    if(probes===1||scenario==='unavailable')throw Error('fixture transient read');
+    return {source_ref:scenario==='wrong-source'?ref+'1':ref,
+     provider_proof_sha256:proof,checked_at:new Date(Date.now()-(scenario==='stale-read'?10000:0)).toISOString(),
+     provider_updated_at:new Date().toISOString(),source_body:'observed fixture'};
+   },call:async (db,key,args)=>{
+    if(key==='reality_record_shift_continuity_investigation_v1'){
+     writes++;persisted=args;
+     return {status:'SHIFT_CONTINUITY_INVESTIGATION_RECORDED',owner_id:owner,shift_id:shift,incident_id:incident,
+      assigned_employee:'Repair',independent_reviewer:'Review',investigation_receipt_sha256:hash('7'),
+      independent_repair_verified:false,new_original_jobs_created:0,execution_authorized:false,installation_authorized:false,production_changed:false};
+    }
+    return fixture.call(db,key,args);
+   },
+   invokeModel:async payload=>{
+    calls++;
+    const x=JSON.parse(payload.input[1].content[0].text);
+    const returned=x.universe_ppf_prior_inquiry_answer;
+    const {targets}=x.universe_ppf;
+    const selected=targets.find(t=>t.subject===(returned?'CURRENT_SOURCE_RELEVANCE':
+     scenario==='unknown-effect'?'RECONCILE_EFFECT_WITHOUT_REPLAY':'CURRENT_SOURCE_EVIDENCE_MISSING'));
+    assert.ok(selected);
+    if(returned){
+     assert.equal(x.independent_current_source_readback.provider_proof_sha256,proof);
+     assert.equal(x.universe_ppf.present.source_observed,true);
+     assert.equal(returned.prior.question,inquiryCandidate.question);
+     assert.equal(returned.execution_authorized,false);
+     assert.ok(!targets.some(t=>t.subject==='CURRENT_SOURCE_EVIDENCE_MISSING'));
+    }
+    return modelResponse({...proposal,employee_function_id:'repair',reviewer_function_id:'review',
+     blocker_class:'CONTINUITY_HANDOFF_DEFECT',
+     next_governed_action:returned?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':scenario==='unknown-effect'?
+      'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY':'INVESTIGATE_EXISTING_HANDOFF',
+     resume_acceptance_condition:'Independently verify the exact frozen original has matching lineage.',
+     inquiry_candidates:[{...inquiryCandidate,target:selected.id,
+      question:returned&&scenario!=='duplicate-question'?expectedQuestion:inquiryCandidate.question}]});
+   }});
+  assert.equal(probes,['no-time','unknown-effect'].includes(scenario)?1:2,scenario);
+  assert.equal(calls,['answered','duplicate-question'].includes(scenario)?2:1,scenario);
+  assert.equal(writes,scenario==='duplicate-question'?0:1,scenario);
+  if(scenario==='answered'){
+   assert.equal(outcome.next_action,'REQUALIFY_EXISTING_CONTINUITY_SOURCE');
+   assert.match(persisted.p_proposed_upgrade,/^\[GOVERNED_ACTION:REQUALIFY_EXISTING_CONTINUITY_SOURCE\]/);
+   assert.ok(persisted.p_diagnosis.includes(expectedQuestion));
+   assert.ok(persisted.p_limitations.includes(proof));
+   assert.ok(persisted.p_limitations.includes(inquiryCandidate.question));
+  }else if(scenario==='duplicate-question')assert.equal(outcome.status,'SHIFT_CONTINUITY_INVESTIGATION_BLOCKED');
+  else assert.equal(outcome.next_action,scenario==='unknown-effect'?
+   'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY':'INVESTIGATE_EXISTING_HANDOFF');
+  assert.equal(outcome.execution_authorized,false);
+  assert.equal(outcome.installation_authorized,false);
+ }
+
 });
 
 test('Universe ranks competing questions within evidence scope without promoting model estimates',async()=>{
