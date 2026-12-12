@@ -342,7 +342,6 @@ export function evaluateRealityWholeCycleAcceptance({
    next_governed_action:resumed?'FULL_CYCLE_ACCEPTED':returned?'VERIFY_NEXT_OPERATION_USING_VERIFIED_EXPERIENCE':terminal?'RECONCILE_VERIFIED_PROVIDER_OUTCOME_TO_UNIVERSE':
     bound?(h.next_qualified_action||'READ_INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_NO_REPLAY'):'VERIFY_SAME_ORIGINAL_CONTINUITY_AND_INDEPENDENT_RETURN'}));
  }
- const allAccepted=reports.every(r=>r.full_cycle_accepted===true);
  // Do not quietly exclude another source selected by the original shift.
  const unadmitted=graph.jobs.filter(j=>j.original_work_id===null).length;
  // This evaluator proves PR-review originals only. Never silently omit an
@@ -351,7 +350,17 @@ export function evaluateRealityWholeCycleAcceptance({
  const coverageComplete=unadmitted===0&&unassessed===0&&reports.length===graph.jobs.length;
  const sameShiftProofs=[...originals,...connectors].map(job=>verifyTwoReceiptShiftContinuation({
   job,graph,continuityReturn,feedback:universeFeedback})).filter(Boolean);
- return result(allAccepted&&coverageComplete?
+ // Preserve every original's prior proof gates. A separately settled,
+ // learning-caused successor is sufficient as the terminal job of this
+ // two-receipt demonstration; do not demand a third operation merely to
+ // certify that successor. No unrelated job or earlier stage is waived.
+ const terminalSuccessors=new Set(sameShiftProofs.map(p=>p.next_original_work_id));
+ const acceptedForShift=r=>r.full_cycle_accepted===true||
+  (terminalSuccessors.has(r.original_work_id)&&r.business_original_authority_missing!==true&&
+   r.stages.length>1&&r.stages.slice(0,-1).every(s=>s.verified===true));
+ const allAccepted=reports.every(acceptedForShift);
+ const fullCycleAccepted=allAccepted&&coverageComplete&&sameShiftProofs.length>0;
+ return result(fullCycleAccepted?
   'FULL_CYCLE_INDEPENDENT_ACCEPTANCE_PASS':
   'FULL_CYCLE_ACCEPTANCE_OPEN_WITH_EXACT_BLOCKERS',{
    owner_id:graph.owner_id,shift_id:graph.shift_id,
@@ -363,11 +372,12 @@ export function evaluateRealityWholeCycleAcceptance({
    original_reports:Object.freeze(reports),
    two_receipt_same_shift_accepted:sameShiftProofs.length>0,
    two_receipt_same_shift_proofs:Object.freeze(sameShiftProofs),
-   full_cycle_accepted:allAccepted&&coverageComplete,
-   next_governed_action:reports.find(r=>!r.full_cycle_accepted)?
-    reports.find(r=>!r.full_cycle_accepted).next_governed_action:
-    unadmitted>0?'QUALIFY_NEXT_UNADMITTED_SOURCE':
-    unassessed>0?'VERIFY_UNASSESSED_ORIGINAL_WITH_REGISTERED_INDEPENDENT_OUTCOME_ADAPTER':'FULL_CYCLE_ACCEPTED'
+   full_cycle_accepted:fullCycleAccepted,
+   next_governed_action:fullCycleAccepted?'FULL_CYCLE_ACCEPTED':
+    reports.find(r=>!acceptedForShift(r))?.next_governed_action??
+    (unadmitted>0?'QUALIFY_NEXT_UNADMITTED_SOURCE':
+    unassessed>0?'VERIFY_UNASSESSED_ORIGINAL_WITH_REGISTERED_INDEPENDENT_OUTCOME_ADAPTER':
+    'VERIFY_NEXT_OPERATION_USING_VERIFIED_EXPERIENCE')
   });
 }
 function continuationIsUntrusted(c){

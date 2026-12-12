@@ -286,9 +286,10 @@ test('only a distinct canonical successor causally bound to persisted learning c
    source_outcome_event_id:proof.settled_outcome_event_id,parent_settlement_receipt_id:proof.settlement_receipt_id},
   learning_chain_projection:{return_event_id:proof.universe_return_event_id,derived_delta_persisted:true,
    learning_delta:{learning_delta_hash:proof.learning_delta_hash,source_outcome_id:proof.settled_outcome_event_id}}};
- const verdict=(receipt,verifiedExperience=experience,settlement=null)=>assess({...args,
-  graph:{...graph,jobs:[...graph.jobs,{original_work_id:next,source_ref:nextSource,independent_source_proof_verified:true}]},
-  ownerPackets:{...packets,packets:[{...packets.packets[0],state:'APPROVED_ONCE',approved:true}]},
+ const verdict=(receipt,verifiedExperience=experience,settlement=null,{includeNext=true,successorReady=false}={})=>assess({...args,
+  graph:{...graph,jobs:[...graph.jobs,...(includeNext?[{original_work_id:next,source_ref:nextSource,independent_source_proof_verified:true}]:[])]},
+  ownerPackets:{...packets,packets:[{...packets.packets[0],state:'APPROVED_ONCE',approved:true},
+   ...(successorReady?[{...packets.packets[0],packet_id:id('9'),source_ref:nextSource,parent_original_work_id:next,state:'APPROVED_ONCE',approved:true}]:[])]},
   universeFeedback:{status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
    continuity_root_id:root,continuity_head_sha256:digest('b'),revision:2,shared_continuity_guard_crosschecked:true,
    read_only:true,execution_authorized:false,observations:[{original_work_id:original,source_ref:src,
@@ -299,8 +300,9 @@ test('only a distinct canonical successor causally bound to persisted learning c
   continuityReturn:{...checkpoint,shared_continuity_guard:{...verifiedGuard,handoffs:[
    {...handoff,original_claim_admitted:true,independent_internal_ci_verified:true,independent_original_outcome_verified:true,
     universe_return_verified:true,verified_post_settlement_continuation:receipt},
-   {...handoff,original_work_id:next,source_ref:nextSource,
-    independent_original_outcome_verified:!!settlement,universe_return_verified:!!settlement}]}}});
+   ...(includeNext?[{...handoff,original_work_id:next,source_ref:nextSource,
+    original_claim_admitted:successorReady,independent_internal_ci_verified:successorReady,
+    independent_original_outcome_verified:!!settlement,universe_return_verified:!!settlement}]:[])]}}});
  const check=(...params)=>verdict(...params).original_reports[0];
  assert.equal(check(proof).full_cycle_accepted,true);
  const sameOriginal={...proof,next_original_work_id:original,next_source_ref:src};
@@ -316,6 +318,26 @@ test('only a distinct canonical successor causally bound to persisted learning c
  const completed=verdict(proof,experience,nextSettlement);
  assert.equal(completed.two_receipt_same_shift_accepted,true);
  assert.equal(completed.two_receipt_same_shift_proofs[0].next_settlement_receipt_id,nextSettlement.settlement_receipt_id);
+ // An operation on the same original cannot certify the entire shift.
+ const onlyOne=verdict(sameOriginal,experience,null,{includeNext:false});
+ assert.equal(onlyOne.original_reports[0].full_cycle_accepted,true);
+ assert.equal(onlyOne.two_receipt_same_shift_accepted,false);
+ assert.equal(onlyOne.full_cycle_accepted,false);
+ assert.equal(onlyOne.status,'FULL_CYCLE_ACCEPTANCE_OPEN_WITH_EXACT_BLOCKERS');
+ assert.notEqual(onlyOne.next_governed_action,'FULL_CYCLE_ACCEPTED');
+ // A second settlement may not bypass its own authority, admission or CI.
+ assert.equal(completed.full_cycle_accepted,false);
+ const both=verdict(proof,experience,nextSettlement,{successorReady:true});
+ assert.equal(both.two_receipt_same_shift_accepted,true);
+ assert.equal(both.full_cycle_accepted,true);
+ assert.equal(both.status,'FULL_CYCLE_INDEPENDENT_ACCEPTANCE_PASS');
+ assert.equal(both.next_governed_action,'FULL_CYCLE_ACCEPTED');
+ for(const invalid of [null,{...nextSettlement,settlement_receipt_id:proof.settlement_receipt_id},
+  {...nextSettlement,settlement_outcome_event_id:id('0')}]){
+  const bad=verdict(proof,experience,invalid,{successorReady:true});
+  assert.equal(bad.full_cycle_accepted,false);
+  assert.notEqual(bad.next_governed_action,'FULL_CYCLE_ACCEPTED');
+ }
  for(const target of [proof,sameOriginal]){
   assert.equal(check({...target,next_operation_identity_sha256:target.settled_operation_identity_sha256}).full_cycle_accepted,false);
   assert.equal(check({...target,canonical_operation_identity_verified:false}).full_cycle_accepted,false);

@@ -155,13 +155,13 @@ BEGIN
    shift_id,owner_id,original_work_id,source_ref,condition_kind,subscribed_receipt_sha256,
    continuity_head_sha256,continuity_revision,next_qualified_action,unresolved_proof_gates,proposed_transition)
   VALUES(rec.shift_id,rec.owner_id,rec.runtime_scope->>'original_work_id',rec.runtime_scope->>'source_ref',
-   'QUALIFIER_PROOF_CHANGED',receipt,rec.runtime_scope->>'continuity_head_sha256',
+   'VERIFIED_INVESTIGATION_REVIEW',receipt,rec.runtime_scope->>'continuity_head_sha256',
    (rec.runtime_scope->>'continuity_revision')::bigint,'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',
    '[]'::jsonb,'RECOVER')
   ON CONFLICT DO NOTHING;
   IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
    WHERE c.shift_id=rec.shift_id AND c.owner_id=rec.owner_id AND c.original_work_id=rec.runtime_scope->>'original_work_id'
-    AND c.source_ref=rec.runtime_scope->>'source_ref' AND c.condition_kind='QUALIFIER_PROOF_CHANGED'
+    AND c.source_ref=rec.runtime_scope->>'source_ref' AND c.condition_kind='VERIFIED_INVESTIGATION_REVIEW'
     AND c.subscribed_receipt_sha256=receipt AND c.continuity_head_sha256=rec.runtime_scope->>'continuity_head_sha256'
     AND c.continuity_revision=(rec.runtime_scope->>'continuity_revision')::bigint)
   THEN RAISE EXCEPTION 'ISOLATED_CHECKPOINT_RESUME_CONDITION_CONFLICT';END IF;
@@ -169,7 +169,7 @@ BEGIN
    event_id,shift_id,owner_id,original_work_id,source_ref,signal_kind,source_receipt_sha256,
    previous_receipt_sha256,event_causality_sha256,continuity_head_sha256,continuity_revision,signal_next_action)
   VALUES((rec.runtime_scope->>'event_id')::uuid,rec.shift_id,rec.owner_id,rec.runtime_scope->>'original_work_id',
-   rec.runtime_scope->>'source_ref','QUALIFIER_PROOF_CHANGED',rec.runtime_scope->>'investigation_receipt_sha256',receipt,
+   rec.runtime_scope->>'source_ref','VERIFIED_INVESTIGATION_REVIEW',rec.runtime_scope->>'investigation_receipt_sha256',receipt,
    'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
     pg_catalog.concat_ws('|',rec.shift_id,rec.runtime_scope->>'original_work_id',
      rec.runtime_scope->>'continuity_head_sha256',rec.runtime_scope->>'continuity_revision',
@@ -331,7 +331,7 @@ BEGIN
  WHERE e.event_id=p_event_id AND e.owner_id=p_owner_id AND e.shift_id=p_shift_id
   AND e.original_work_id=s->>'original_work_id' AND e.source_ref=s->>'source_ref'
   AND e.continuity_head_sha256=s->>'continuity_head_sha256' AND e.continuity_revision::text=s->>'continuity_revision'
-  AND e.signal_kind='QUALIFIER_PROOF_CHANGED'
+  AND e.signal_kind='VERIFIED_INVESTIGATION_REVIEW'
   AND e.signal_next_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'
   AND e.state='SHADOW_PENDING' AND e.governed_wake_nonce=p_nonce AND e.governed_wake_request_id IS NOT NULL
   AND e.governed_wake_queued_at>now_at-interval '5 minutes' AND e.governed_wake_queued_at<=now_at
@@ -402,7 +402,7 @@ BEGIN
   AND e.source_ref=x.runtime_scope->>'source_ref'
   AND e.continuity_head_sha256=x.runtime_scope->>'continuity_head_sha256'
   AND e.continuity_revision::text=x.runtime_scope->>'continuity_revision'
-  AND e.signal_kind='QUALIFIER_PROOF_CHANGED' AND e.signal_next_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'
+  AND e.signal_kind='VERIFIED_INVESTIGATION_REVIEW' AND e.signal_next_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'
   AND e.state='SHADOW_PENDING' AND e.governed_wake_requested_at IS NOT NULL
   AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
    WHERE l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL AND l.lease_expires_at>now_at)

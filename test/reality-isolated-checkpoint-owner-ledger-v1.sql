@@ -163,6 +163,17 @@ BEGIN
   WHERE url='https://'||target||'/api/reality/governed-employee-shift-worker'
   AND headers->>'x-reality-governed-event-id'=ev::text AND headers->>'x-reality-governed-wake-nonce'=non::text)
  THEN RAISE EXCEPTION 'existing Auto Trigger did not enqueue the exact authorized wake once';END IF;
+ IF (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1
+   WHERE event_id=ev AND shift_id=sh AND owner_id=own
+    AND original_work_id=original AND source_ref=source
+    AND signal_kind='VERIFIED_INVESTIGATION_REVIEW'
+    AND signal_next_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'
+    AND source_receipt_sha256=h AND previous_receipt_sha256=approval->>'receipt_sha256')<>1
+  OR (SELECT count(*) FROM reality_internal.final_loop_resume_conditions_v1
+   WHERE shift_id=sh AND owner_id=own AND original_work_id=original
+    AND condition_kind='VERIFIED_INVESTIGATION_REVIEW'
+    AND subscribed_receipt_sha256=approval->>'receipt_sha256')<>1
+ THEN RAISE EXCEPTION 'review event and condition must match the existing reviewer contract';END IF;
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
   (lease,'preview-governed-employee-shift-worker',clock_timestamp()-interval '3 seconds',clock_timestamp()+interval '2 minutes',NULL);
  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(worker,'STARTED',clock_timestamp(),NULL);
