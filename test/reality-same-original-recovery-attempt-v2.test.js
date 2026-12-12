@@ -210,8 +210,13 @@ test('Universe exact recovery reaches both database RPCs through the real shift 
      read_only:true,execution_authorized:false,owner_id:scope.owner_id,shift_id:scope.shift_id,original_work_id:scope.original_work_id,
      source_ref:scope.source_ref,source_proof_sha256:scope.source_proof_sha256,evidence_sha256:scope.failed_recovery_evidence_sha256,
      tested_commit_sha:red.release_sha,tested_subject_sha256:red.claim.approved_runnable_artifact_sha256,
+     tested_subject_kind:'APPROVED_RUNNABLE_ARTIFACT',
      editable_source:{commit_sha:red.release_sha,path:red.claim.target_source_path,blob_sha:red.claim.target_source_blob_sha,
-      frozen_test_source_sha256:red.executed_test_sha256}};
+      frozen_test_source_sha256:red.executed_test_sha256},
+     provider_receipt:{approval_request_id:red.claim.approval_request_id,dispatch_claim_id:red.claim.dispatch_claim_id,
+      preparation_receipt_sha256:red.claim.preparation_receipt_sha256,
+      frozen_test_source_sha256:red.claim.frozen_test_source_sha256,
+      assertion_receipt_sha256:hash(redBytes)}};
     if(args.p_attempt_id){
      assert.equal(args.p_attempt_id,attempt);
      assert.equal(modelClaimed,false);modelClaimed=true;
@@ -260,6 +265,8 @@ test('Universe exact recovery reaches both database RPCs through the real shift 
  assert.equal(calls.filter(name=>name==='reality_record_exact_same_original_recovery_patch_v2').length,1);
  if(red){
   assert.equal(proof.shift_id,scopedShift);
+  assert.equal(proof.verified_failure_basis.assertion_receipt_sha256,hash(redBytes));
+  assert.equal(proof.verified_failure_basis.root_cause_verified,false);
   assert.equal(proof.attempt_number,2);
   assert.equal(proof.proposed_sha256,expectedProposal);
   writeFileSync(process.env.REALITY_ISOLATED_REFINEMENT_RECEIPT,JSON.stringify({
