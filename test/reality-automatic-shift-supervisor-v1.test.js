@@ -87,15 +87,17 @@ test('verified source and receipt identity mismatches must fail closed',()=>{
  assert.throws(()=>projectRealityAutomaticShiftSupervisor(graph,changed),
   /CURRENT_OWNER_SCOPE_AND_INDEPENDENT_RECEIPTS_REQUIRED/);
 });
-test('supervisor is integrated in authenticated owner read and the current service wake, without starting a shift',()=>{
+test('supervision is projected after authenticated owner read and returned from the signed wake without starting a shift',()=>{
  const ownerAPI=readFileSync(new URL('../api/reality/personal-governed-employee-shift.js',import.meta.url),'utf8');
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const ownerUI=readFileSync(new URL('../reality-shift-conversation-v1.js',import.meta.url),'utf8');
  assert.match(ownerAPI,/projectRealityAutomaticShiftSupervisor\(/);
  assert.match(ownerAPI,/shift_automatic_supervisor_status/);
- assert.match(worker,/projectRealityAutomaticShiftSupervisor\(/);
- assert.match(worker,/automaticWorkSupervisor\.next_worker_pulse_code/);
- assert.match(worker,/p_safe_result:safeOutcome/);
+ // The behavior test in reality-mixed-shift-receipts exercises the shared
+ // read path with two originals, stale Continuity, and a cross-source claim.
+ assert.match(worker,/Universe\.readExactSignedShiftSupervision\(/);
+ assert.match(worker,/signedScope:finalLoopCategorizedReviewTrigger\.canonical_claim_handoff/);
+ assert.match(worker,/exact_shift_supervision:supervision/);
  assert.match(ownerUI,/Automatic supervisor:/);
  assert.match(worker,/validSecret\(req,process\.env\)/);
  assert.doesNotMatch(worker,/reality_authorize_employee_shift_v1/);

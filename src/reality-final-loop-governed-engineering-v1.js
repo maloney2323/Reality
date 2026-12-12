@@ -169,3 +169,45 @@ export function inspectFinalLoopGovernedEngineering({
   owner_action_required:false
  });
 }
+
+// Project only the receipt the signed wake already reconciled. This is not
+// the old shift-wide engineering selector and never grants another effect.
+export function projectSignedEngineeringReceipt({scope,receipt,kind}={}){
+ if(!UUID.test(scope?.owner_id||'')||!UUID.test(scope?.shift_id||'')||
+  !UUID.test(scope?.continuity_root_id||'')||!WORK.test(scope?.original_work_id||'')||
+  !PR.test(scope?.source_ref||'')||receipt?.shift_id!==scope.shift_id||
+  receipt.source_ref!==scope.source_ref||receipt.original_job_completed!==false||
+  receipt.installation_authorized!==false||receipt.production_changed!==false)
+  return result('ENGINEERING_EXACT_RECEIPT_NOT_VERIFIED');
+ const common={owner_id:scope.owner_id,shift_id:scope.shift_id,original_work_id:scope.original_work_id,
+  source_ref:scope.source_ref,continuity_root_id:scope.continuity_root_id,pending_original_obligation:true};
+ if(kind==='CASE_CI'&&scope.independent_resume_receipt_verified===true&&
+  scope.status==='FINAL_LOOP_INDEPENDENT_NEXT_ACTION_EXECUTED_AND_VERIFIED'&&scope.execution_authorized===false&&
+  receipt.status==='EXACT_SIGNED_MAINTENANCE_SOURCE_CI_RED_GREEN_INDEPENDENTLY_ATTESTED'&&
+  receipt.resume_event_id===scope.resume_event_id&&UUID.test(scope.resume_event_id||'')&&
+  HASH.test(receipt.case_specific_ci_receipt_sha256||'')&&
+  receipt.case_specific_ci_receipt_sha256===scope.independent_resume_receipt_sha256&&
+  receipt.case_specific_frozen_red_attested===true&&receipt.code_regression_green_verified===true&&
+  receipt.repair_installed===false&&receipt.repair_executed===false)
+  return result('ENGINEERING_CASE_CI_VERIFIED_ORIGINAL_STILL_OPEN',{...common,
+   case_ci_receipt_sha256:receipt.case_specific_ci_receipt_sha256,
+   next_governed_action:'INDEPENDENTLY_VERIFY_CANDIDATE_FIX_AND_REQUEST_EXACT_INSTALL_APPROVAL'});
+ if(!sameOrigin(receipt,scope)||receipt.execution_authorized===true)
+  return result('ENGINEERING_EXACT_RECEIPT_NOT_VERIFIED');
+ if(kind==='CANDIDATE'&&receipt.status==='EXACT_SIGNED_MAINTENANCE_CANDIDATE_RETURN_VERIFIED'&&
+  receipt.event_id===scope.event_id&&receipt.worker_run_id===scope.worker_run_id&&receipt.maintenance_id===scope.maintenance_id&&
+  receipt.continuity_head_sha256===scope.continuity_head_sha256&&receipt.continuity_revision===scope.continuity_revision&&
+  HASH.test(receipt.candidate_receipt_sha256||'')&&receipt.independent_frozen_red_verified===false)
+  return result('ENGINEERING_CANDIDATE_RECORDED_ORIGINAL_STILL_OPEN',{...common,
+   candidate_receipt_sha256:receipt.candidate_receipt_sha256,candidate_is_not_verified_repair:true,
+   next_governed_action:'INDEPENDENTLY_REPRODUCE_CASE_SPECIFIC_FAILURE_BEFORE_TESTING_CANDIDATE'});
+ if(kind==='TERMINAL_TECHNICAL'&&receipt.status==='EXACT_TERMINAL_TECHNICAL_CI_RETURN_INDEPENDENTLY_READ'&&
+  receipt.wake_event_id===scope.event_id&&receipt.continuity_root_id===scope.continuity_root_id&&
+  receipt.continuity_revision===scope.continuity_revision+1&&HASH.test(receipt.observation_receipt_sha256||'')&&
+  receipt.technical_evidence_only===true&&receipt.previous_attempt_budget_preserved===true&&
+  receipt.new_attempt_authorized===false&&receipt.replay_authorized===false&&receipt.original_business_red_verified===false)
+  return result('ENGINEERING_TECHNICAL_EVIDENCE_VERIFIED_BUSINESS_ORIGINAL_OPEN',{...common,
+   technical_ci_observation_receipt_sha256:receipt.observation_receipt_sha256,original_business_red_verified:false,
+   next_governed_action:'INDEPENDENTLY_QUALIFY_BUSINESS_ORIGINAL_AND_CASE_SPECIFIC_RED'});
+ return result('ENGINEERING_EXACT_RECEIPT_NOT_VERIFIED');
+}

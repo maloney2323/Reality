@@ -378,7 +378,9 @@ test('watchdog, worker and Chat use existing signed infrastructure and no new au
  assert.match(provenance,/verify_owner_shift_stall_resumption_v1/);
  assert.match(provenance,/t\.finished_at between r\.started_at and r\.finished_at/);
  assert.match(worker,/investigateOneSignedShiftContinuityIncident/);
- assert.match(worker,/shift_continuity_incident_investigation:shiftContinuityInvestigation/);
+ assert.match(worker,/Universe\.runClaimedSuspensionInvestigation/);
+ assert.match(worker,/Universe\.hasVerifiedEvidenceCapabilityOutcome/);
+ assert.match(worker,/hasVerifiedEvidenceCapabilityOutcome[\s\S]*?releaseCompletedWake\(db\)/);
  assert.match(broker,/read_owner_shift_continuity_incidents_v1/);
  assert.match(chat,/Discuss this stall in Chat/);
 });

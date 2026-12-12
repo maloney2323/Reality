@@ -1,11 +1,12 @@
 // Isolated, authenticated Personal Reality conversation. No customer actions.
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
-import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,isRoutineSocialTurn,isArchitectureDesignDiscussion}
+import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,isRoutineSocialTurn,isArchitectureDesignDiscussion,isMaintenanceNextStepFollowUp}
  from '../../src/reality-chat-proportional-readonly-v1.js';
-import {collectOptionalChatEvidence} from '../../src/reality-chat-optional-evidence-v1.js';
+import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigger-v1.0.js';
+import {collectOptionalChatEvidence,incidentReadCheck} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readMaintenanceChatProgress} from '../../src/reality-maintenance-chat-progress-v1.js';
-import {shiftDatabase,shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
+import {shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
  needsRealityCapabilityInspection,reconcileOwnerOriginalStatesForChat}
  from '../../src/reality-chat-self-visibility-v1.js';
@@ -60,6 +61,7 @@ export default async function handler(req,res){
  let stage='AUTHENTICATION';
  let optionalContextWaitMs=null;
  let governedCognitionMs=null;
+ let evidenceReturn=null;
  // Opt-in activity events use the original authenticated response transport.
  // They are observations of actual stages, not separate requests or authority.
  let live=null;
@@ -87,14 +89,16 @@ export default async function handler(req,res){
   // Owner-only, source-rendered status inside Chat. This GET never sends
   // a saved turn, grants authority, starts a shift, or calls a model.
   if(req.method==='GET'&&String(req.query?.maintenance_update||'')==='1'){
-   const progress=await readMaintenanceChatProgress({session,db:shiftDatabase(),call:shiftRpc});
+   const db=resolvePrivateConversationDatabase(session);
+   if(!db)fail('CHAT_OWNER_OPERATIONAL_READBACK_UNAVAILABLE',503);
+   const progress=await readMaintenanceChatProgress({session,db,call:shiftRpc});
    return res.status(200).json({ok:true,conversation_id:conversationId,
     maintenance_shift_progress:progress,execution_authorized_by_chat:false,
     installation_authorized:false,production_changed:false});
   }
   // Automatic owner-only operational incident read, no model or write.
   if(req.method==='GET'&&String(req.query?.incident_readback||'')==='1'){
-   const result=await readOwnerOperationalIncidentChatBriefing({session});
+   const result=await readOwnerOperationalIncidentChatBriefing({session,db:resolvePrivateConversationDatabase(session)});
    return res.status(200).json({
     ok:true,conversation_id:conversationId,
     operational_incidents_readback:result,
@@ -132,7 +136,7 @@ export default async function handler(req,res){
     status:'NO_AUTHENTICATED_SAVED_USER_TURN',
     work_handoff:null,execution_authorized_by_chat:false,
     installation_authorized:false,production_changed:false});
-   const read=await readOwnerChatWorkHandoff({session,conversationId});
+   const read=await readOwnerChatWorkHandoff({session,conversationId,dbFactory:()=>resolvePrivateConversationDatabase(session)});
    if(!read)return res.status(200).json({
     ok:true,conversation_id:conversationId,request_id:targetRequestId,
     status:'WORK_HANDOFF_READBACK_UNAVAILABLE',
@@ -171,18 +175,19 @@ export default async function handler(req,res){
     installation_authorized:false,production_changed:false});
   }
   const history=await readPrivateChat(session,conversationId);
+  const readDb=req.method==='GET'?resolvePrivateConversationDatabase(session):null;
   if(req.method==='GET'){
    const context=await collectOptionalChatEvidence([
     {id:'operational_incidents',
-     read:()=>readOwnerOperationalIncidentChatBriefing({session}),
+     read:()=>readOwnerOperationalIncidentChatBriefing({session,db:readDb}),
      validate:v=>v?.status==='OWNER_OPERATIONAL_INCIDENT_CHAT_BRIEFING_READ_ONLY'&&
       v.owner_scope_verified===true&&v.original_job_authorized_by_chat===false,
      fallback:null},
-    {id:'work_handoff',read:()=>readOwnerChatWorkHandoff({session,conversationId}),
+    {id:'work_handoff',read:()=>readOwnerChatWorkHandoff({session,conversationId,dbFactory:()=>readDb}),
      validate:v=>v!==null&&typeof v==='object',fallback:null},
-    {id:'owner_originals',read:()=>readOwnerOriginalWorkForChat({session}),
+    {id:'owner_originals',read:()=>readOwnerOriginalWorkForChat({session,db:readDb}),
      validate:v=>v?.status==='OWNER_SCOPED_ORIGINAL_WORK_INDEPENDENT_READBACK',fallback:null},
-    {id:'weekly_queue',read:()=>readOwnerWeeklyCandidateQueueForChat({session}),
+    {id:'weekly_queue',read:()=>readOwnerWeeklyCandidateQueueForChat({session,db:readDb}),
      validate:v=>typeof v?.status==='string'&&
       (v.status.startsWith('CHAT_WEEKLY_QUEUE_')||
        v.status==='CHAT_WEEKLY_SOURCE_CANDIDATES_VERIFIED'),fallback:null}
@@ -473,11 +478,19 @@ export default async function handler(req,res){
   const evidenceBudgetMs=comprehensiveRead?12000:5000;
   const contextStarted=Date.now();
   const contextReaders=[
+   ...(comprehensiveRead||requiresSourceRenderedOperationalReply(text)||isMaintenanceNextStepFollowUp(text)?[{
+    id:'maintenance_progress',timeoutMs:6800,
+    read:()=>readMaintenanceChatProgress({session,db:isolated,call:shiftRpc}),
+    validate:v=>v===null||v?.status==='OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED'&&
+     v.owner_id===session.user_id&&v.read_only===true&&v.shift_started===false&&
+     v.installation_authorized===false&&v.production_changed===false,fallback:null
+   }]:[]),
    {id:'registered_capabilities',read:()=>readOwnerRegisteredCapabilities({session,db:isolated}),
     validate:v=>v?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&v.execution_authorized===false,fallback:null},
-   {id:'durable_universe',timeoutMs:evidenceBudgetMs,read:async()=>{
-     if(process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true'||!isolated?.strictSecrets||
-      isolated.project!==process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||isolated.url!==session.config.url)return null;
+   {id:'durable_universe',timeoutMs:evidenceBudgetMs,
+    inScope:process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED==='true'&&isolated?.strictSecrets===true&&
+      isolated.project===process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF&&isolated.url===session.config.url,
+    read:async()=>{
      const spine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id});
      const deadline=AbortSignal.timeout(evidenceBudgetMs-500);
      const history=await createUniversePostgresPersistence({...isolated,fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?AbortSignal.any([deadline,options.signal]):deadline})}).reconstruct({continuityRootId:spine.continuity_root_id,worldlineId:spine.worldline_id});
@@ -500,7 +513,7 @@ export default async function handler(req,res){
      x.state?.assistant_can_mutate_goals===false,
     fallback:null},
    {id:'work_handoff',timeoutMs:evidenceBudgetMs,read:()=>readOwnerChatWorkHandoff({
-      session,conversationId}),validate:v=>v?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK'&&v.owner_id===session.user_id&&v.conversation_id===conversationId,
+      session,conversationId,dbFactory:()=>isolated}),validate:v=>v?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK'&&v.owner_id===session.user_id&&v.conversation_id===conversationId,
       fallback:null},
    // Existing self-audit + exact pinned GitHub source tree. Fast and
    // independent of the employee-shift dashboard's readback success.
@@ -532,7 +545,7 @@ export default async function handler(req,res){
       session,db:isolated}),validate:Array.isArray,fallback:[]},
    {id:'settlements',read:()=>readVerifiedOwnerCompletedWorkForChat({
       session,db:isolated}),validate:Array.isArray,fallback:[]},
-   {id:'originals',read:()=>readOwnerOriginalWorkForChat({session}),
+   {id:'originals',read:()=>readOwnerOriginalWorkForChat({session,db:isolated}),
       validate:v=>v?.status==='OWNER_SCOPED_ORIGINAL_WORK_INDEPENDENT_READBACK',
       fallback:null},
    // Bounded optional Universe feedback from SAME owner, signed shift,
@@ -549,7 +562,7 @@ export default async function handler(req,res){
      x.approved_new_work_by_read===false&&x.shift_started_by_read===false&&
      x.deployment_changed_by_read===false&&x.new_jobs_created_by_read===0,
     fallback:null},
-   {id:'weekly_queue',read:()=>readOwnerWeeklyCandidateQueueForChat({session}),
+   {id:'weekly_queue',read:()=>readOwnerWeeklyCandidateQueueForChat({session,db:isolated}),
       validate:v=>typeof v?.status==='string'&&
        (v.status.startsWith('CHAT_WEEKLY_QUEUE_')||
         v.status==='CHAT_WEEKLY_SOURCE_CANDIDATES_VERIFIED'),fallback:null},
@@ -582,6 +595,12 @@ export default async function handler(req,res){
   // model must NEVER turn a missing original-repair admission into a demand
   // that the owner re-authorize the EXISTING shift.
   const verifiedOwnerShift=readExactOwnerShift(employeeShiftObservations);
+  // Recheck the same server-owned read once, alongside cognition. Neither
+  // a skipped context read nor an empty verified list is a failure.
+  const check=incidentReadCheck(ctx,contextReaders,comprehensiveRead?evidenceBudgetMs:1800);
+  if(check&&verifiedOwnerShift&&isolated?.url===session.config.url)
+   evidenceReturn=returnConfirmedEvidenceRead({db:isolated,ownerId:session.user_id,
+    shiftId:verifiedOwnerShift.active_owner_shift_id,...check});
   stage='OWNER_ORIGINAL_WORK_READBACK';
   const ownerOriginalWork=scopeOwnerOriginalWorkToShift(
    optionalContext.values.originals,verifiedOwnerShift?.active_owner_shift_id||null);
@@ -697,7 +716,7 @@ export default async function handler(req,res){
      return {status:observed.status,more_matches:observed.more_matches,
       entries:universe.projectAuthenticatedChatMemory({messages:observed.messages,requestId})};
     },
-    operationalTimeHorizon:operationalHorizon,
+    operationalTimeHorizon:operationalHorizon,maintenanceProgress:optionalContext.values.maintenance_progress??null,
     employeeOperatingPlan:requestsOperatingPlan?optionalContext.values.employee_operating_plan:null,
     currentWorkHandoff:currentHandoff,
     comprehensiveRead,requireClaimAssessment:workInstruction,integratedClaimReview:true,onActivity:activity,
@@ -733,29 +752,62 @@ export default async function handler(req,res){
       fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?
        AbortSignal.any([deadline,options.signal]):deadline})
      });
-     return recordReadOnlyOutputClaimAssessment({runtime,requestId,sourceRef:recordedUser.source_ref,answer,assessment});
+     return recordReadOnlyOutputClaimAssessment({runtime,requestId,sourceRef:recordedUser.source_ref,answer,assessment,
+      readbackGaps:ctx.readback_gaps??[]});
     }
    });
+   let replyAnswer=advisory.answer,maintenanceFollowUp=advisory.maintenance_follow_up;
+   if(maintenanceFollowUp?.status==='EXACT_MAINTENANCE_DECISION_READ_ONLY'){
+    const {inspectMaintenanceFollowUpInController}=await import('./governed-worker-release-control-plane.js');
+    // A bounded inspection can verify current controller eligibility. It
+    // cannot prepare an approval, stage an artifact or dispatch a worker.
+    let timer;
+    const deadline=AbortSignal.timeout(5000);
+    let checked;
+    try{
+     checked=await Promise.race([
+      inspectMaintenanceFollowUpInController({session,db:isolated,decision:advisory.maintenance_follow_up,
+       fetchImpl:(url,options={})=>fetch(url,{...options,signal:options.signal?
+        AbortSignal.any([options.signal,deadline]):deadline})}),
+      new Promise(resolve=>{timer=setTimeout(()=>resolve({
+       status:'EXACT_CONTROLLER_READBACK_UNAVAILABLE',read_only:true,
+       release_switch_attempted:false,dispatch_attempted:false,execution_authorized:false}),5000)})
+     ]);
+    }finally{clearTimeout(timer);}
+    const finding={
+     PREVIEW_RELEASE_CONTROLLER_SCOPE_NOT_ENABLED:'This Chat preview is not authorized for release-control inspection or activation.',
+     MAINTENANCE_DECISION_REQUIRES_RECONCILIATION_OR_EVIDENCE:'The recorded decision still requires reconciliation or evidence before release qualification.',
+     EXACT_MAINTENANCE_RELEASE_QUALIFIED_NO_PREPARATION:'The controller independently qualified the exact release for this incident. It did not prepare or activate it.',
+     ISOLATED_HISTORICAL_CHECKPOINT_VERIFIED_NO_ACTIVATION:'The controller verified the archived checkpoint. That historical evidence does not authorize an isolated run.',
+     ISOLATED_CHECKPOINT_ELIGIBLE_FOR_OWNER_APPROVAL:'The controller verified eligibility for an isolation-only approval. It did not approve or start the run.',
+     ISOLATED_HISTORICAL_CHECKPOINT_UNVERIFIED_NO_ACTIVATION:'The controller could not verify the archived checkpoint in this isolated preview. No action was authorized.',
+     EXACT_CONTROLLER_RELEASE_NOT_QUALIFIED:'The controller did not independently qualify an exact release for this incident.',
+     EXACT_CONTROLLER_INCIDENT_DIRECTION_UNVERIFIED:'The controller could not match its current release direction to this exact incident.'
+    }[checked.status]||'The exact release-control readback could not be verified.';
+    replyAnswer+='\n\n'+finding;
+    maintenanceFollowUp={...maintenanceFollowUp,controller_inspection:checked};
+   }
    governedCognitionMs=Date.now()-quickStart;
    stage='READ_ONLY_CONVERSATION_PUBLICATION';
    activity('PRESERVING_RESPONSE');
    // Every exit, including deterministic continuation acknowledgements,
    // has one exact final signal after all reasoning/fallback decisions.
-   const finalSignal=universe.contribute({message:text,answer:advisory.answer,requestId,
+   const finalSignal=universe.contribute({message:text,answer:replyAnswer,requestId,
     sourceRef:recordedUser.source_ref,originSignal,
     expectedAnswerHash:advisory.output_claim_assessment?.durable_continuity_receipt_verified===true?
       advisory.output_claim_assessment.released_answer_hash:null});
    let publication=null;
    try{
     if(isolated)publication=await publishPrivateConversationReply(session,{
-     conversationId,requestId,sourceRef:recordedUser.source_ref,text:advisory.answer,db:isolated});
+     conversationId,requestId,sourceRef:recordedUser.source_ref,text:replyAnswer,db:isolated});
    }catch(e){if(Number(e?.status)!==503)throw e;}
-   const conversationLineage=await reconcileSavedConversation({publication,answer:advisory.answer,finalSignal,discrepancy:advisory.signal_discrepancy});
+   const conversationLineage=await reconcileSavedConversation({publication,answer:replyAnswer,finalSignal,discrepancy:advisory.signal_discrepancy});
    // The exact committed INSERT receipt is the save acknowledgement.
    // A failed write is not called saved; the current request remains recoverable.
-   return finish(200,{ok:true,conversation_id:conversationId,answer:advisory.answer,
+   return finish(200,{ok:true,conversation_id:conversationId,answer:replyAnswer,
     read_only_conversation:true,transient_answer_only:!publication,
     final_signal_integrity:finalSignal,
+    ...(maintenanceFollowUp?{maintenance_follow_up:maintenanceFollowUp}:{}),
     ...(currentHandoff&&(workInstruction||requiresSourceRenderedOperationalReply(text))?{work_handoff:currentHandoff}:{}),
     original_request_id:requestId,replayed:false,
     continuity:{history_source:'AUTHENTICATED_SUPABASE_RLS',current_answer_persisted:Boolean(publication),
@@ -808,5 +860,12 @@ export default async function handler(req,res){
     governed_cognition_ms:governedCognitionMs},
    request_saved_state:'CHECK_AUTHENTICATED_HISTORY',
    execution_authorized:false,installation_authorized:false});
+ }finally{
+  // finish() has sent the reply. Keep the bounded evidence return attached
+  // to the handler on both success and error, without delaying publication.
+  if(evidenceReturn){
+   const observed=await evidenceReturn.catch(()=>null);
+   console.info('REALITY_CHAT_EVIDENCE_RETURN',observed?.status??'READ_RETURN_UNCONFIRMED');
+  }
  }
 }

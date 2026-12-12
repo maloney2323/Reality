@@ -69,7 +69,7 @@
  new MutationObserver(attachProgressCard).observe(thread,{childList:true});
  async function updateMaintenanceProgress({checkDecision=false}={}){
   if(!isChat()||!isSigned()||document.visibilityState==='hidden')return;
-  if(progressBusy){if(!checkDecision)progressAgain=true;return;}
+  if(progressBusy){if(checkDecision)recoveryHint.textContent='A check is already in progress. Nothing has been approved.';else progressAgain=true;return;}
   const conversation=window.realityActiveConversationId?.();
   const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
   if(!uuid.test(conversation||''))return;
@@ -118,7 +118,13 @@
     recoveryHint.textContent='I can’t verify a recovery decision for this shift yet. Don’t approve or start another shift.';
    }else if(checkDecision){
     recoveryHint.textContent='Checking for a verified recovery decision for this shift. Nothing is approved by this check.';
-    window.dispatchEvent(new CustomEvent('reality:chat-maintenance-release-requested',{detail:{shift_id:p.shift_id}}));
+    const report=outcome=>{
+     if(!isSigned()||window.realityActiveConversationId?.()!==conversation)return;
+     recoveryHint.textContent=outcome==='already-running'?'The release check is already running. Nothing has been approved.':
+      outcome==='previous-uncertain'?'The previous approval outcome is not verified. Do not submit it again.':
+      'Release check finished. See the release qualification card for the result. This check did not approve or restart anything.';
+    };
+    window.dispatchEvent(new CustomEvent('reality:chat-maintenance-release-requested',{detail:{shift_id:p.shift_id,report}}));
    }else recoveryHint.textContent='Check whether this shift has a verified recovery decision for you.';
   }catch{
    if(!isSigned()||window.realityActiveConversationId?.()!==conversation)return;

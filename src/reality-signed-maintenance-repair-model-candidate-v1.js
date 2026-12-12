@@ -309,7 +309,7 @@ async function ask({apiKey,model,requestId,role,input,fetchImpl}){
  return {data,value};
 }
 export async function generateOneSignedMaintenanceRepairCandidate({
- db,env=process.env,shiftId,workerRunId,
+ db,env=process.env,shiftId,workerRunId,expectedSignedScope=null,
  fetchImpl=fetch,call=shiftRpc,readSource=readFreshEmployeeInquirySource
 }={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
@@ -323,11 +323,22 @@ export async function generateOneSignedMaintenanceRepairCandidate({
  const model=String(env.REALITY_OPENAI_MODEL||'gpt-5.4');
  if(apiKey.length<20||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,70}$/.test(model))
   return hold('SIGNED_MAINTENANCE_MODEL_PROVIDER_NOT_CONFIGURED');
- let c=await call(db,'reality_claim_signed_maintenance_repair_candidate_v1',{
-  p_shift_id:shiftId,p_worker_run_id:workerRunId,
-  p_release_sha:env.VERCEL_GIT_COMMIT_SHA
+ const exact=expectedSignedScope;
+ if((env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&!exact)||
+  (exact&&(![exact.event_id,exact.lease_id,exact.release_claim_id,exact.maintenance_id,exact.owner_id,exact.continuity_root_id]
+    .every(x=>UUID.test(x||''))||exact.worker_run_id!==workerRunId||exact.shift_id!==shiftId||
+   exact.release_sha!==env.VERCEL_GIT_COMMIT_SHA||!SOURCE.test(exact.source_ref||'')||
+   !/^work:[a-f0-9]{32}$/.test(exact.original_work_id||'')||!SHA.test(exact.source_head_sha||'')||
+   !HASH.test(exact.source_handoff_sha256||'')||!HASH.test(exact.source_epoch_receipt_sha256||'')||
+   !HASH.test(exact.continuity_head_sha256||'')||!HASH.test(exact.independent_review_receipt_sha256||'')||
+   !Number.isSafeInteger(exact.continuity_revision)||exact.continuity_revision<1)))
+  return hold('EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_SCOPE_REQUIRED');
+ let c=exact?await call(db,'reality_claim_exact_signed_maintenance_repair_candidate_v1',{
+  p_event_id:exact.event_id,p_worker_run_id:workerRunId,p_lease_id:exact.lease_id,p_release_sha:env.VERCEL_GIT_COMMIT_SHA
+ },{fetchImpl}):await call(db,'reality_claim_signed_maintenance_repair_candidate_v1',{
+  p_shift_id:shiftId,p_worker_run_id:workerRunId,p_release_sha:env.VERCEL_GIT_COMMIT_SHA
  },{fetchImpl});
- if(c?.status==='NO_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_READY'&&
+ if(!exact&&c?.status==='NO_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_READY'&&
     c.model_invocation_authorized===false&&
     c.installation_authorized===false&&c.production_changed===false&&
     c.original_job_completed===false&&c.new_shift_started===false){
@@ -340,7 +351,7 @@ export async function generateOneSignedMaintenanceRepairCandidate({
    p_release_sha:env.VERCEL_GIT_COMMIT_SHA
   },{fetchImpl});
  }
- if(c?.status==='NO_SIGNED_MAINTENANCE_SOURCE_RECOVERY_READY'&&
+ if(!exact&&c?.status==='NO_SIGNED_MAINTENANCE_SOURCE_RECOVERY_READY'&&
     c.model_invocation_authorized===false&&
     c.installation_authorized===false&&c.production_changed===false&&
     c.original_job_completed===false&&c.new_shift_started===false){
@@ -353,7 +364,7 @@ export async function generateOneSignedMaintenanceRepairCandidate({
    p_release_sha:env.VERCEL_GIT_COMMIT_SHA
   },{fetchImpl});
  }
- if(['NO_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_READY',
+ if(['NO_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_READY','NO_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_READY',
      'SIGNED_MAINTENANCE_MODEL_CANDIDATE_ALREADY_CLAIMED_NO_REPLAY',
      'NO_SIGNED_MAINTENANCE_SOURCE_RECOVERY_READY',
      'NO_SIGNED_OFFTARGET_MODEL_REVISION_READY'].includes(c?.status)){
@@ -363,6 +374,10 @@ export async function generateOneSignedMaintenanceRepairCandidate({
    fail('INELIGIBLE_CLAIM_AUTHORITY_DRIFT');
   return hold(c.status,{maintenance_id:c.maintenance_id||null});
  }
+ if(exact&&!['event_id','worker_run_id','lease_id','release_claim_id','maintenance_id','owner_id','shift_id','release_sha',
+  'source_ref','original_work_id','source_head_sha','source_handoff_sha256','source_epoch_receipt_sha256','continuity_root_id','continuity_head_sha256','continuity_revision',
+  'independent_review_receipt_sha256'].every(k=>c?.[k]===exact[k]))
+  return hold('EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_READBACK_MISMATCH_NO_REPLAY');
  if(c?.status!=='EXISTING_SIGNED_MAINTENANCE_MODEL_CANDIDATE_LEASED'||
     !UUID.test(c.maintenance_id||'')||
     !UUID.test(c.owner_id||'')||c.shift_id!==shiftId||
@@ -387,13 +402,14 @@ export async function generateOneSignedMaintenanceRepairCandidate({
  try{
   const token=String(env.REALITY_GITHUB_TOKEN||'').trim();
   const [first,second]=await Promise.all([
-   readSource(c.source_ref,{token,fetchImpl}),
-   readSource(c.source_ref,{token,fetchImpl})
+   readSource(c.source_ref,{token,fetchImpl,requireFrozenPrHead:Boolean(exact)}),
+   readSource(c.source_ref,{token,fetchImpl,requireFrozenPrHead:Boolean(exact)})
   ]);
   if(first?.source_ref!==c.source_ref||
      second?.source_ref!==c.source_ref||
      !HASH.test(first.provider_proof_sha256||'')||
-     first.provider_proof_sha256!==second.provider_proof_sha256)
+     first.provider_proof_sha256!==second.provider_proof_sha256||
+     (exact&&(first.source_head_sha!==exact.source_head_sha||second.source_head_sha!==exact.source_head_sha)))
    fail('PROVIDER_SOURCE_EPOCH_UNSTABLE');
   // The existing Supabase GitHub credential is held by a READ-ONLY
   // service broker, never copied into the Vercel preview environment.

@@ -102,7 +102,11 @@ test('static boundaries keep probe and original owner approval distinct',async()
  assert.match(edge,/reality_record_general_original_push_ci_v1/);
  assert.doesNotMatch(edge,/reality_owner_approve_general_original_install_v1/);
  assert.doesNotMatch(edge,/reality_record_general_original_independent_settlement_v1/);
- assert.match(worker,/verifyGeneralOriginalAcceptancePushTransport/);
+ // The historic probe stays covered above; governed installation now
+ // belongs to the separate exact signed worker/approval path.
+ assert.match(worker,/INSTALL_EXACT_OWNER_APPROVED_ORIGINAL/);
+ assert.match(worker,/runClaimedOriginalDeliveryWake/);
+ assert.doesNotMatch(edge,/GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE/);
  assert.match(sql,/CREATE TABLE IF NOT EXISTS reality_internal.governed_original_acceptance_push_probes_v1/);
  assert.match(sql,/fence_at timestamptz/);
  assert.match(sql,/current_user<>'service_role'/);

@@ -16,6 +16,7 @@ on:
       - '.github/workflows/reality-install-to-settlement-v1.yml'
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'test/reality-live-approved-install-to-settlement-v1.0.test.js'
       - 'supabase/migrations/20261031_general_repair_settlement_marker_v1.sql'
       - 'src/reality-live-approved-install-to-settlement-v1.0.js'

@@ -35,13 +35,20 @@ BEGIN
   OR p_scope->>'parent_delivery_enabled' IS DISTINCT FROM 'false'
   OR p_scope->>'production_changed' IS DISTINCT FROM 'false'
   OR coalesce(p_scope->>'capability_key','') NOT IN
-   ('REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL')
+   ('REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY','PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW')
   OR (p_scope->>'capability_key'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM' AND (
    coalesce(p_scope->>'isolated_deployment_id','') !~ '^dpl_[A-Za-z0-9_-]{8,75}$'
    OR p_scope->>'isolated_deployment_id'=p_scope->>'target_deployment_id'
    OR coalesce(p_scope->>'isolated_transport_host','') !~ '^[-a-z0-9]+[.]vercel[.]app$'
    OR coalesce(p_scope->>'independent_transport_proof_sha256','') !~ '^sha256:[a-f0-9]{64}$'))
  THEN RETURN false; END IF;
+ -- Keep older and unrelated approval lanes independent of this migration.
+ IF p_scope->>'capability_key'='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' THEN
+  IF pg_catalog.to_regprocedure('reality_internal.exact_prepared_ci_approval_scope_current_v1(uuid,uuid,jsonb)') IS NULL
+  THEN RETURN false; END IF;
+  IF NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(p_owner_id,p_shift_id,p_scope)
+  THEN RETURN false; END IF;
+ END IF;
  IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 sh
   JOIN reality_internal.governed_employee_completion_warrants_v1 w
    ON w.shift_id=sh.shift_id AND w.owner_id=sh.owner_id AND w.plan_fingerprint=sh.plan_fingerprint
@@ -138,9 +145,40 @@ BEGIN
   AND o->>'source_proof_verified'='true'
   AND o->>'execution_permitted_by_handoff'='false'
   AND o->>'independent_original_outcome_verified'='false'
+  AND (p_scope->>'capability_key'<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' OR
+       o->>'next_qualified_action'='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY')
   AND (p_scope->>'capability_key'<>'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM' OR
        o->>'next_qualified_action'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM');
  IF n<>1 THEN RETURN false;END IF;
+ IF p_scope->>'capability_key'='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW' THEN
+  IF p_scope->>'maintenance_target_review_only' IS DISTINCT FROM 'true'
+   OR p_scope->>'installation_authorized' IS DISTINCT FROM 'false'
+   OR p_scope->>'diagnostic_only'='true'
+   OR p_scope->>'independent_target_review_continuity_ci_verified' IS DISTINCT FROM 'true'
+   OR coalesce(p_scope->>'target_review_continuity_ci_run_id','') !~ '^[1-9][0-9]{0,17}$'
+   OR p_scope->>'target_review_continuity_ci_run_id'=p_scope->>'gateway_ci_run_id'
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.owner_maintenance_verified_artifact_handoffs_v1 h
+    JOIN reality_internal.owner_internal_maintenance_jobs_v1 m ON m.incident_id=h.maintenance_id AND m.owner_id=h.owner_id
+     AND m.claimed_shift_id=h.shift_id AND m.source_ref=h.source_ref
+    JOIN reality_internal.owner_maintenance_independent_case_ci_v1 ci ON ci.maintenance_id=h.maintenance_id
+     AND ci.owner_id=h.owner_id AND ci.shift_id=h.shift_id AND ci.source_ref=h.source_ref
+     AND ci.case_specific_ci_receipt_sha256=h.source_case_ci_receipt_sha256
+     AND ci.source_epoch_frozen_red_verified=true AND ci.code_correction_green_verified=true
+    WHERE h.owner_id=p_owner_id AND h.shift_id=p_shift_id AND h.source_ref=p_scope->>'source_ref'
+     AND h.maintenance_id::text=p_scope->>'maintenance_id' AND h.target_review_receipt_sha256 IS NULL
+     AND m.independent_frozen_test_receipt_sha256=h.source_case_ci_receipt_sha256
+     AND m.original_job_completed=false AND m.production_changed=false AND m.exact_install_approval_receipt_sha256 IS NULL
+     AND p_scope->'exact_target_review_artifact'=pg_catalog.jsonb_build_object(
+      'owner_id',h.owner_id,'shift_id',h.shift_id,'maintenance_id',h.maintenance_id,'source_ref',h.source_ref,
+      'candidate_commit_sha',h.exact_candidate_commit_sha,'candidate_source_blob_sha',h.candidate_source_blob_sha,
+      'case_ci_receipt_sha256',h.source_case_ci_receipt_sha256,'artifact_receipt_sha256',h.review_receipt_sha256,
+      'github_artifact_digest',h.github_artifact_digest)
+     AND EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(g->'obligations') o
+      WHERE o->>'original_work_id'=p_scope->>'original_work_id' AND o->>'source_ref'=h.source_ref
+       AND o->>'internal_maintenance_verifier_receipt_sha256'=h.source_case_ci_receipt_sha256
+       AND o->>'internal_maintenance_independent_frozen_ci_verified'='true'))
+  THEN RETURN false;END IF;
+ END IF;
  END IF;
  END IF; -- diagnostic vs original full handoff
  s:=public.reality_read_governed_worker_release_schedule_v1((p_scope->>'cron_job_id')::bigint);
@@ -171,6 +209,7 @@ BEGIN
  WHERE owner_id=p_owner_id AND shift_id=p_shift_id
    AND release_sha=p_release_sha AND scheduled_alias=p_scheduled_alias
    AND capability_key=p_capability_key
+   AND p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
    AND ((state='APPROVED_ONCE' AND expires_at>pg_catalog.clock_timestamp()
     AND reality_internal.canonical_worker_release_scope_current_v1(owner_id,shift_id,scheduled_alias,runtime_scope))
     OR (state='CLAIMED_ONCE' AND claim_id IS NOT NULL AND claimed_at IS NOT NULL));

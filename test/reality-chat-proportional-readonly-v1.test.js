@@ -856,3 +856,108 @@ test('ordinary and consequential requests retain distinct materiality without mo
   assert.equal(input.authority.execution_authorized,false);
  }
 });
+
+test('an operational self-report with no owner context does not infer an empty queue or missing approval',async()=>{
+ const context={source_status:'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE',unavailable_sources:['owner_context']};
+ for(const input of [{message:'What is the exact next operational action?',comprehensiveRead:true},
+  {message:'Show me the current shift status.'}]){
+  const result=await generateProportionalReadOnlyReply({...args,...input,ownerContext:context,
+   runtime:async()=>{assert.fail('the model must not improvise a status without the owner records');}});
+  assert.match(result.answer,/could not read the verified operational records/);
+  assert.match(result.answer,/does not mean the queue is empty or that new approval is needed/);
+  assert.equal(result.execution_authorized,false);
+  assert.equal(result.installation_authorized,false);
+  assert.equal(result.model,null);
+ }
+});
+
+test('the same verified maintenance card reaches model context and the final reply without authority',async()=>{
+ const panel={status:'OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED',owner_id:owner,
+  owner_scope_verified:true,shift_id:conv,observed_at:'2026-12-08T15:37:00Z',
+  read_only:true,shift_started:false,installation_authorized:false,production_changed:false,
+  steps:[{label:'Shift authorized',detail:'Existing maintenance shift.'},
+   {label:'Where I stopped',detail:'Signed maintenance handoff awaits receipt reconciliation.'},
+   {label:'Next step',detail:'Check original evidence before advancing the same shift.'}]};
+ let seen;
+ const options={...args,message:'What is my next operational action?',comprehensiveRead:true,
+  runtime:async input=>{seen=input.systemContext.verified_maintenance_panel_readback;
+   return {mode:'FAST',answer:'I can assess the current records.',authority_granted:false,execution_authorized:false};}};
+ const result=await generateProportionalReadOnlyReply({...options,maintenanceProgress:panel});
+ assert.deepEqual(seen,panel);
+ assert.match(result.answer,/Signed maintenance handoff awaits receipt reconciliation/);
+ assert.match(result.answer,/Check original evidence before advancing the same shift/);
+ assert.match(result.answer,/Last recorded: 2026-12-08T15:37:00.000Z/);
+ assert.equal(result.execution_authorized,false);
+ const other=await generateProportionalReadOnlyReply({...options,
+  maintenanceProgress:{...panel,owner_id:request}});
+ assert.equal(seen,null);
+ assert.doesNotMatch(other.answer,/Signed maintenance handoff awaits receipt reconciliation/);
+});
+
+test('a next-step follow-up matches the saved shift hint against a fresh maintenance decision without dispatch',async()=>{
+ const prior={role:'assistant',text:'Maintenance shift '+conv+' Last recorded: 2026-12-08.',
+  request_id:'c1d279ca-3fd1-414e-a8ee-e233264d3b72',
+  source_ref:'supabase:reality_chat_messages:a0ed3d30-cc3d-42b2-837b-5e229068e82f'};
+ const panel={status:'OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED',owner_id:owner,
+  owner_scope_verified:true,shift_id:conv,incident_id:request,recovery_decision:'RECONCILE_PREVIOUS_REQUEST_FIRST',
+  read_only:true,shift_started:false,installation_authorized:false,production_changed:false,
+  steps:[{label:'Shift',detail:'Existing shift'},{label:'Blocker',detail:'Receipt missing'},{label:'Next',detail:'Read the receipt'}]};
+ const options={...args,message:'Good. Can you proceed with your next step',
+  verifiedPriorTurns:[prior],maintenanceProgress:panel,runtime:async()=>assert.fail('model must not make a recovery authorization')};
+ const result=await generateProportionalReadOnlyReply(options);
+ assert.equal(result.maintenance_follow_up.shift_id,conv);
+ assert.equal(result.maintenance_follow_up.incident_id,request);
+ assert.equal(result.maintenance_follow_up.controller_handoff_confirmed,false);
+ assert.match(result.answer,/reconcile what it did before any retry/);
+ for(const variant of [{verifiedPriorTurns:[]},{maintenanceProgress:{...panel,shift_id:request}},
+  {maintenanceProgress:{...panel,owner_id:request}}]){
+  const denied=await generateProportionalReadOnlyReply({...options,...variant});
+  assert.equal(denied.maintenance_follow_up.status,'EXACT_PRIOR_MAINTENANCE_REFERENCE_UNVERIFIED');
+  assert.equal(denied.maintenance_follow_up.execution_authorized,false);
+ }
+});
+
+test('the controller inspects only the exact Chat incident and never prepares or activates a release',async()=>{
+ const {inspectMaintenanceFollowUpInController:inspect}=await import('../api/reality/governed-worker-release-control-plane.js');
+ const project='abcdefghijklmnopqrst',url='https://'+project+'.supabase.co',sha='a'.repeat(40);
+ const db={project,url,strictSecrets:true};
+ const session={user_id:owner,config:{url}};
+ const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_RELEASE_CHAT_OWNER_ENABLED:'true',REALITY_SIGNED_WORKER_RELEASE_OWNER_ID:owner,
+  REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID:conv,REALITY_RELEASE_CONTROL_DB_PROJECT_REF:project,
+  REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:project};
+ const decision={status:'EXACT_MAINTENANCE_DECISION_READ_ONLY',shift_id:conv,incident_id:request,
+  recovery_decision:'CHECK_EXACT_RECOVERY_DECISION',execution_authorized:false,controller_handoff_confirmed:false};
+ const direction={owner_id:owner,shift_id:conv,diagnostic_incident_id:request,
+  original_work_id:'work:'+'b'.repeat(32),source_ref:'https://github.com/example/repo/issues/8',
+  continuity_head_sha256:'sha256:'+'c'.repeat(64),read_only:true,release_activated:false,
+  owner_approval_granted:false,original_job_completed:false,provider_assignment_attempted:false,production_changed:false};
+ const calls=[];
+ const options={session,db,decision,env,
+  createAdapters:({inspectionOnly})=>{
+   assert.equal(inspectionOnly,true);
+   return {ready:true,read_only:true,readDirection:async args=>{
+    assert.deepEqual(args,{ownerId:owner,shiftId:conv});calls.push('read');return direction;
+   },prepareExactRelease:()=>assert.fail('unexpected prepare'),assignAlias:()=>assert.fail('unexpected switch')};
+  },
+  qualify:async ({direction:d})=>{
+   assert.equal(d,direction);calls.push('qualify');
+   return {status:'QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY',read_only:true,production_changed:false,
+    candidate:{sha,runtime_scope:direction}};
+  }};
+ for(const variant of [{env:{...env,REALITY_RELEASE_CHAT_OWNER_ENABLED:'false'}},
+  {decision:{...decision,shift_id:request}},
+  {decision:{...decision,recovery_decision:'RECONCILE_PREVIOUS_REQUEST_FIRST'}}]){
+  assert.equal((await inspect({...options,...variant})).execution_authorized,false);
+ }
+ assert.deepEqual(calls,[]);
+ const wrong=await inspect({...options,decision:{...decision,incident_id:owner}});
+ assert.equal(wrong.status,'EXACT_CONTROLLER_INCIDENT_DIRECTION_UNVERIFIED');
+ assert.deepEqual(calls,['read']);
+ const eligible=await inspect(options);
+ assert.equal(eligible.status,'EXACT_MAINTENANCE_RELEASE_QUALIFIED_NO_PREPARATION');
+ assert.equal(eligible.original_work_id,direction.original_work_id);
+ assert.equal(eligible.dispatch_attempted,false);
+ assert.equal(eligible.release_switch_attempted,false);
+ assert.deepEqual(calls,['read','read','qualify']);
+});

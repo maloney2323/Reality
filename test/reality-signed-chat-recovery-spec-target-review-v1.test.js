@@ -1,3 +1,4 @@
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -125,7 +126,8 @@ test('separate signed-worker source-target reviewer is gated by candidate proven
  assert.match(reviewer,/readGitHub|async function gh/);
  assert.match(reviewer,/independentlyReviewOneSignedChatRecoveryTarget/);
  assert.match(reviewer,/p_worker_run_id:workerRunId/);
- assert.match(worker,/workerStage='SIGNED_CHAT_RECOVERY_INDEPENDENT_TARGET_REVIEW'/);
+ assert.match(worker,/Universe\.runClaimedSignedChatGoal/);
+ assert.match(worker,/INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET/);
  assert.match(worker,/workerRunId:actualWorkerRunId/);
  assert.match(boundary,/claim_next_signed_chat_recovery_target_review_v1/);
  assert.match(boundary,/record_signed_chat_recovery_target_review_v1/);
@@ -148,4 +150,24 @@ test('publisher cannot fence or quarantine model-only or off-target drafts',()=>
   assert.ok(sql.includes('revoke all on function public.'+name));
   assert.ok(sql.includes('grant execute on function public.'+name));
  }
+});
+
+test('canonical target review refuses an unrelated signed attempt before provider access',async()=>{
+ const owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',shift='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+ const event='cccccccc-cccc-4ccc-8ccc-cccccccccccc',run='dddddddd-dddd-4ddd-8ddd-dddddddddddd',lease='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+ const sha='f'.repeat(40),p='fixture';const seen=[];
+ const r=await Universe.runClaimedSignedChatGoal({db:{strictSecrets:true,project:p},
+  env:{VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+   REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:p,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET',
+   VERCEL_GIT_COMMIT_SHA:sha},
+  delivery:{kind:'RESUME',owner_id:owner,shift_id:shift,event_id:event,release_sha:sha},leaseId:lease,runId:run,
+  claim:{status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',shift_id:shift,event_id:event,worker_run_id:run,
+   original_job_completed:false,production_changed:false,execution_authorized:false},
+  release:{status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,release_sha:sha,release_activated:false},
+  fetchImpl:async()=>assert.fail('unexpected provider read'),
+  call:async(_db,method,args)=>{seen.push(method);assert.deepEqual(args,{p_event:event,p_run:run,p_lease:lease,p_sha:sha});
+   return {wake_event_id:lease,owner_id:owner};}});
+ assert.deepEqual(seen,['reality_claim_exact_signed_chat_target_review_v1']);
+ assert.equal(r.status,'EXACT_SIGNED_CHAT_TARGET_REVIEW_CLAIM_UNVERIFIED');
+ assert.equal(r.original_job_completed,false);
 });

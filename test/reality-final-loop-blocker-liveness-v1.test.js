@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {classifyFinalLoopBlockerLiveness as classify}
  from '../src/reality-final-loop-blocker-liveness-v1.js';
 const owner='85eeae0b-2988-43c4-b20c-590fb51da70d';
@@ -143,14 +144,19 @@ test('forged technical CI from PR308 or unsupported business claim cannot advanc
   assert.equal(r.original_job_completed,false);
  }
 });
-test('every actual signed worker wake exposes the liveness next action',()=>{
- const code=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
-  import.meta.url),'utf8');
- assert.match(code,/classifyFinalLoopBlockerLiveness/);
- assert.match(code,/final_loop_blocker_liveness:finalLoopBlockerLiveness/);
- const i=code.indexOf('const finalLoopBlockerLiveness=');
- assert.ok(i>code.indexOf("workerStage='FINAL_LOOP_EXISTING_CASE_CI_RECOVERY_CLASSIFICATION'"));
- assert.ok(i<code.indexOf("workerStage='WORKER_RESPONSE_PUBLICATION'",i));
+test('exact signed review exposes verified blocker direction without granting execution or dispatch',async()=>{
+ const projection=await wholeCycleLivenessFixture();
+ assert.equal(projection.blocker_liveness.next_required_capability,'CONSTRUCT_SIGNED_FROZEN_CASE_SPEC');
+ assert.equal(projection.blocker_liveness.resume_same_obligation,true);
+ assert.equal(projection.blocker_liveness.event_dispatched,false);
+ assert.equal(projection.blocker_liveness.execution_authorized,false);
+ assert.equal(projection.blocker_liveness.original_job_completed,false);
+ const result=await runExactReviewLane({projection});
+ assert.equal(result.response.final_loop_blocker_liveness,projection.blocker_liveness);
+ assert.ok(result.calls.indexOf('verified feedback')<result.calls.indexOf('whole-cycle'));
+ assert.ok(result.calls.indexOf('whole-cycle')<result.calls.indexOf('completion pulse'));
+ const stale=await wholeCycleLivenessFixture({revision:8});
+ assert.equal(stale.blocker_liveness,undefined);
 });
 
 test('existing signed lineage evidence routes the actual admission boundary before repeating CI',()=>{
@@ -338,17 +344,19 @@ test('bounded capability checkpoint preserves negative evidence without raw prov
   status:'VALID_STATUS',provider_failure_reason:'raw private error',original_job_completed:false,production_changed:false}).provider_failure_reason,null);
  assert.equal(boundedRegisteredCapabilityCheckpoint('VALID_CAPABILITY',{
   status:'VALID_STATUS',original_job_completed:true,production_changed:false}),null);
- const code=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const select=code.indexOf('const selectedEventCapability=selectRegisteredSignedEventCapability(');
- const execute=code.indexOf('finalLoopChildReview=await selectedEventHandler()');
- const checkpoint=code.indexOf('canonicalReviewCheckpoint=boundedRegisteredCapabilityCheckpoint(');
- assert.ok(select>=0&&execute>select&&checkpoint>execute);
- assert.ok(checkpoint<code.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_RETURN_FENCE'"));
- assert.match(code,/registered_capability_checkpoint:canonicalReviewCheckpoint/);
 });
 
+test('worker preserves the bounded negative provider checkpoint across the independent return fence',async()=>{
+ const result=await runExactReviewLane();
+ assert.equal(result.response.registered_capability_checkpoint.provider_failure_reason,
+  'FINAL_LOOP_CHILD_MODEL_PROVIDER_REQUEST_UNVERIFIED');
+ assert.equal(result.response.registered_capability_checkpoint.raw_provider_error,undefined);
+ assert.equal(result.response.registered_capability_checkpoint.candidate,undefined);
+ assert.equal(result.feedbackCheckpoint,result.response.registered_capability_checkpoint);
+ assert.ok(result.calls.indexOf('selected handler')<result.calls.indexOf('verified feedback'));
+});
 
-import {selectEngineeringDispatchScope} from '../src/reality-evidence-driven-capability-router-v1.js';
+import {selectEngineeringDispatchScope,invokeOneRegisteredSignedCapability} from '../src/reality-evidence-driven-capability-router-v1.js';
 
 test('exact qualified review event does not run unrelated engineering lifecycle',()=>{
  const event_id='11111111-1111-4111-8111-111111111111';
@@ -375,42 +383,188 @@ test('exact qualified review event does not run unrelated engineering lifecycle'
   {continuity:{...continuity,event_resume_shadow:{ready_event_refs:[{...event,continuity_revision:3}]}}},
   {continuity:{...continuity,event_resume_shadow:{ready_event_refs:[{...event,next_qualified_action:'RUN_INDEPENDENT_CASE_CI'}]}}}
  ])assert.equal(selectEngineeringDispatchScope({...input,...bad}),'EXISTING_SIGNED_SHIFT_ENGINEERING');
- const code=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.ok(code.indexOf('const engineeringDispatchScope=selectEngineeringDispatchScope(')<
-  code.indexOf("workerStage='CORRECTIVE_CI_WORK_READBACK'"));
- for(const name of ['generalizedInstallReview','generalizedSourceWriteTransport',
-  'generalOriginalAcceptancePush','generalizedPreviewDeployment','generalOriginalInstall',
-  'generalOriginalRecoveryPublication','generalOriginalSettlement'])
-  assert.ok(code.includes('const '+name+'=legacyEngineeringDeferred?deferredEngineeringOutcome():'));
- assert.match(code,/if\(!legacyEngineeringDeferred&&wakeReceipt.status==='SHIFT_WORKER_PULSE_DURABLY_RECORDED'\)\{\s*workerStage='SAME_ORIGINAL_RECOVERY_ELIGIBILITY'/);
- assert.match(code,/const correctiveCiPromise=legacyEngineeringDeferred\?Promise.resolve\(deferredEngineeringOutcome\(\)\)/);
- assert.match(code,/const fencedOriginalInvestigationPromise=legacyEngineeringDeferred\?Promise.resolve\(deferredEngineeringOutcome\(\)\)/);
- assert.match(code,/const selectedEventCapability=selectRegisteredSignedEventCapability/);
 });
 
 
-test('exact canonical review dispatch owns the signed event before unrelated maintenance and cannot fall through',()=>{
- const code=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const ingress=code.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_PREEXECUTION_FENCE'");
- const selection=code.indexOf("workerStage='EXACT_CLAIMED_EVENT_CAPABILITY_SELECTION'");
- const dispatch=code.indexOf("workerStage='EXACT_CLAIMED_REVIEW_CAPABILITY_DISPATCH'");
- const run=code.indexOf('finalLoopChildReview=await selectedEventHandler()',dispatch);
- const fence=code.indexOf("workerStage='EXACT_CLAIMED_REVIEW_CONTINUITY_RETURN_FENCE'",run);
- const pulse=code.indexOf('p_safe_result:canonicalReviewCheckpoint?.status',fence);
- const finish=code.indexOf('return res.status(200).json({',pulse);
- const unrelated=code.indexOf("workerStage='EXACT_APPROVED_BUSINESS_EFFECT_SIGNED_HANDOFF'");
- assert.ok(ingress>=0&&selection>ingress&&dispatch>selection&&run>dispatch&&fence>run&&pulse>fence&&finish>pulse&&unrelated>finish);
- const lane=code.slice(selection,unrelated);
- assert.match(lane,/if\(!otherQualifiedRoute\)/);
- assert.match(lane,/if\(ingressScope!=='EXACT_CLAIMED_REVIEW_CAPABILITY_ONLY'\)\{[\s\S]*?workerStage=[\s\S]*?throw Error\('EXACT_CLAIMED_EVENT_CAPABILITY_UNVERIFIED'\)/);
- assert.ok(lane.indexOf("throw Error('EXACT_CLAIMED_EVENT_CAPABILITY_UNVERIFIED')")<lane.indexOf('await requireFreshFinalLoopContinuity()'));
- assert.match(lane,/await requireFreshFinalLoopContinuity\(\)/);
- assert.match(lane,/await readSignedWorkerReleaseWitness\(exactReviewGraph\)/);
- assert.match(lane,/connectExistingIsolatedChildTransport\(/);
- assert.match(lane,/advanceCanonicalFinalLoopChildReview\(/);
- assert.match(lane,/if\(!selectedEventHandler\)/);
- assert.match(lane,/await shiftRpc\(db,'reality_release_governed_shift_worker_run_v1'/);
- assert.match(lane,/original_job_completed:false,execution_authorized:false,installation_authorized:false/);
- assert.equal((code.match(/await advanceCanonicalFinalLoopChildReview\(/g)||[]).length,1);
- assert.doesNotMatch(lane,/continueRileyCorrectiveModelIntoIndependentCI\(|settleGeneralOwnerApprovedOriginal\(|stageGeneralizedVerifiedOriginalInstallReview\(/);
+test('canonical review only runs the selected handler and fails closed before unrelated work',async()=>{
+ const result=await runExactReviewLane();
+ assert.deepEqual(result.calls.filter(s=>['verified ingress','verified pre-effect','release witness','selected handler',
+  'verified return','completion pulse','attest','release','response'].includes(s)),
+ ['verified ingress','release witness','verified pre-effect','selected handler',
+  'verified return','completion pulse','attest','release','response']);
+ assert.equal(result.response.execution_authorized,false);
+ assert.equal(result.response.installation_authorized,false);
+ assert.equal(result.response.original_job_completed,false);
+ const noWitness=await runExactReviewLane({unregistered:true});
+ assert.match(noWitness.error.message,/EXACT_CLAIMED_CAPABILITY_DISPATCH_UNVERIFIED/);
+ assert.equal(noWitness.calls.includes('selected handler'),false);
+ assert.equal(noWitness.calls.includes('completion pulse'),false);
+ const wrongEvent=await runExactReviewLane({wrongEvent:true});
+ assert.match(wrongEvent.error.message,/EXACT_CLAIMED_EVENT_CAPABILITY_UNVERIFIED/);
+ assert.equal(wrongEvent.calls.includes('release witness'),false);
+ const drift=await runExactReviewLane({drift:true});
+ assert.match(drift.error.message,/EXACT_CLAIMED_CAPABILITY_CONTINUITY_DRIFT_NO_REPLAY/);
+ assert.equal(drift.calls.includes('selected handler'),false);
+ const forged=await runExactReviewLane({forged:true});
+ assert.match(forged.error.message,/EXACT_CLAIMED_CAPABILITY_OUTCOME_UNVERIFIED_NO_REPLAY/);
+ assert.equal(forged.calls.filter(e=>e==='selected handler').length,1);
+ assert.equal(forged.calls.includes('completion pulse'),false);
+ const unrelatedIncident=await runExactReviewLane({blocker:'FINAL_LOOP_CONTINUITY_RETURN_READBACK_UNVERIFIED'});
+ assert.ok(unrelatedIncident.calls.includes('record exact blocker'));
+ assert.ok(!unrelatedIncident.calls.includes('bound investigation'));
+ const suspension=await runExactReviewLane({suspension:true});
+ assert.ok(suspension.calls.includes('bound investigation'));
+});
+
+const AsyncFunction=Object.getPrototypeOf(async()=>{}).constructor;
+const repoSource=path=>readFileSync(new URL(path,import.meta.url),'utf8');
+const root='36f0ad48-f391-549f-8622-66cd493977e7';
+const reviewKey='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
+const signedEvent='11111111-1111-4111-8111-111111111111';
+const workerId='11111111-1111-4111-8111-111111111112';
+const guardFor=(revision=4)=>({status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',read_only:true,
+ owner_id:owner,shift_id:shift,revision,continuity_root_id:root,continuity_head_sha256:sha('a'),execution_authorized:false,
+ original_job_completed:false,handoffs:[{unresolved_proof_gates:['CASE_SPECIFIC_FROZEN_RED_NOT_VERIFIED']}]});
+async function wholeCycleLivenessFixture({revision=4}={}){
+ const code=repoSource('../src/reality-universe-interface-v1.js');
+ const start=code.indexOf('async function readSignedWholeCycleVerdict(');
+ const end=code.indexOf('\n // Distribute only',start);
+ assert.ok(start>=0&&end>start);
+ const guard=guardFor();
+ const scopedContract={...contract,contract_candidate:{...contract.contract_candidate,continuity_root_id:root}};
+ const deps={evaluateRealityWholeCycleAcceptance:()=>({status:'INDEPENDENT_WHOLE_CYCLE_NOT_VERIFIED'}),
+  projectRecoveryContractFromFinalLoop:()=>scopedContract,
+  advanceOneSignedProofRecovery:async opt=>{assert.equal(opt.observationOnly,true);return args().signedRecovery;},
+  classifySignedFinalLoopStagedPlanActions:()=>[],readExistingMaintenanceCaseCiRoute:async opt=>{
+   assert.equal(opt.shiftId,shift);assert.equal(opt.ownerId,owner);assert.equal(opt.contractProposal,scopedContract);return route;},
+  classifyFinalLoopBlockerLiveness:classify,shiftRpc:()=>assert.fail('unexpected default RPC'),
+  freeze:Object.freeze,UUID:/^[a-f0-9-]{36}$/};
+ return new AsyncFunction(...Object.keys(deps), 'input',code.slice(start,end)+'\nreturn readSignedWholeCycleVerdict(input);')(
+  ...Object.values(deps),{env:{VERCEL_ENV:'preview'},db:{},readGraph:async()=>({status:'UNIFIED_OWNER_JOB_CONTROL_READY',
+   owner_id:owner,shift_id:shift,installation_authorized:false,production_changed:false}),
+   continuityReturn:{shared_continuity_guard:guard},
+   universeFeedback:{status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',read_only:true,
+    execution_authorized:false,owner_id:owner,shift_id:shift,revision,continuity_head_sha256:sha('a')},
+   call:async(_db,name)=>{assert.ok(['reality_read_owner_final_loop_child_approvals_v1','reality_read_final_loop_pr_source_plans_v1',
+    'reality_read_final_loop_child_approval_preflight_v1'].includes(name),name);return {};}});
+}
+async function runExactReviewLane({projection={},unregistered=false,wrongEvent=false,drift=false,blocker=null,suspension=false,forged=false}={}){
+ const code=repoSource('../api/reality/governed-employee-shift-worker.js');
+ const start=code.indexOf('   const ingressScope=selectEngineeringDispatchScope');
+ const end=code.indexOf('\n  }\n\n  // There is intentionally no periodic',start);
+ assert.ok(start>=0&&end>start);
+ const calls=[];
+ const guard=guardFor();
+ const graph={status:'UNIFIED_OWNER_JOB_CONTROL_READY',owner_id:owner,shift_id:shift,
+  installation_authorized:false,production_changed:false};
+ const event={event_id:signedEvent,event_kind:'QUALIFIER_PROOF_CHANGED',next_qualified_action:reviewKey,
+  continuity_revision:4,continuity_head_sha256:sha('a'),executor_invoked:false,execution_authorized:false};
+ const view={owner_id:owner,shift_id:shift,revision:4,continuity_head_sha256:sha('a'),
+  shared_continuity_guard:guard,event_resume_shadow:{ready_event_refs:[event]}};
+ const ingressTrigger={status:'FINAL_LOOP_GOVERNED_TRIGGER_BLOCKED',reason:'CURRENT_CATEGORIZED_REVIEW_SCOPE_REQUIRED',
+  dispatch_permitted:false,execution_authorized_by_trigger:false,original_job_completed:false};
+ let fresh=0,response=null,feedbackCheckpoint=null;
+ const handoff={event_id:signedEvent,original_work_id:work,source_ref:source};
+ const deps={db:{},process:{env:{VERCEL_ENV:'preview'}},wakeReceipt:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
+  governedWakeScope:{kind:'RESUME',owner_id:owner,shift_id:shift,event_id:wrongEvent?shift:signedEvent},
+  actualWorkerRunId:workerId,governedWakeClaimId:workerId,finalLoopContinuityIngress:view,ingressTrigger,claimedParentStage:null,
+  canonicalEventRuntime:true,strictContinuityCycle:true,selectEngineeringDispatchScope,
+  requireFreshFinalLoopContinuity:async()=>{calls.push(['verified ingress','verified pre-effect','verified return'][fresh++]);return drift&&fresh===2?{...view,revision:5}:view;},
+  assertRealityUnifiedShiftGraph:g=>g,classifySignedFinalLoopStagedPlanActions:()=>[],
+  routeVerifiedFinalLoopResumeTrigger:()=>({canonical_claim_handoff:handoff}),
+  readSignedWorkerReleaseWitness:async()=>{calls.push('release witness');return {
+   registeredRecoveryActionKeys:unregistered?[]:[reviewKey],signedWorkerDurableReleaseWake:{status:unregistered?'UNVERIFIED':'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'}};},
+  Universe:{executeRegisteredCapability:invokeOneRegisteredSignedCapability,
+   readExactClaimedReviewRoutes:async()=>({routes:[]}),readExactSignedPrSourceReadiness:async()=>null,
+   readExactReviewedRecoveryDisposition:async()=>null,qualifySignedEvent:input=>{assert.equal(input.delivery.event_id,signedEvent);
+   return input.registeredActionKeys.includes(reviewKey)?reviewKey:null;},
+   readExactSignedShiftSupervision:async()=>null,
+   readSignedPostActionUniverseFeedback:async opt=>{calls.push('verified feedback');feedbackCheckpoint=opt.checkpoint;
+    assert.equal(await opt.readCurrentContinuity(),view);return {feedback:{},executive:{}};},
+   readSignedWholeCycleVerdict:async()=>{calls.push('whole-cycle');return projection;}},
+  connectExistingIsolatedChildTransport:async()=>({ready:true,runIsolatedAdvisory:()=>{}}),
+  advanceCanonicalFinalLoopChildReview:async()=>{
+   calls.push('selected handler');
+   return {status:suspension?'FINAL_LOOP_CANONICAL_SPINE_RETURN_INDEPENDENTLY_OBSERVED_ORIGINAL_OPEN':
+    'FINAL_LOOP_CANONICAL_ISOLATED_PROVIDER_UNCERTAIN_NO_REPLAY',
+    ...(suspension?{next_governed_action:'QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY',child_claimed:false,model_invoked:false}:{}),
+    continuity_blocker_code:blocker,provider_failure_reason:'FINAL_LOOP_CHILD_MODEL_PROVIDER_REQUEST_UNVERIFIED',
+    raw_provider_error:'private',candidate:'untrusted',original_job_completed:false,production_changed:false,
+    installation_authorized:forged,repair_executed:false};
+  },boundedRegisteredCapabilityCheckpoint,fetch:()=>assert.fail('unexpected provider call'),
+  investigateOneSignedShiftContinuityIncident:async opt=>{calls.push('bound investigation');assert.equal(opt.suspensionEventId,signedEvent);return {status:'TEST_EXACT'};},
+  shiftRpc:async(_db,name,payload)=>{
+   if(name==='reality_read_current_shift_execution_graph_v1')return graph;
+   if(['reality_read_final_loop_pr_source_plans_v1','reality_read_final_loop_child_approval_preflight_v1'].includes(name))return {};
+   if(name==='reality_observe_signed_shift_no_progress_v1'){
+    calls.push('record exact blocker');assert.equal(payload.p_worker_run_id,workerId);return {status:'SIGNED_FINAL_LOOP_BLOCKER_INCIDENT_RECORDED'};}
+   assert.equal(name,'reality_record_employee_shift_worker_pulse_v1','unrelated engineering RPC');
+   calls.push('completion pulse');assert.equal(payload.p_status,'WAKE_COMPLETED');return {status:'FIXTURE'};
+  },
+  isDurablyCompletedShiftWorkerPulse:()=>true,
+  attestCompletion:async()=>{calls.push('attest');return true;},
+  releaseCompletedWake:async()=>{calls.push('release');return true;},
+  // The optional read-only owner health projection is defined outside
+  // this harness's extracted worker lane. Keep it unavailable here.
+  readOwnerHandoffHealthAfterCloseout:async()=>null,
+  console:{info:()=>{}},res:{status:n=>({json:body=>{assert.equal(n,200);calls.push('response');response=body;return body;}})}
+ };
+ const run=new AsyncFunction(...Object.keys(deps),'let workerStage,canonicalReviewCheckpoint,durableWorkerCompletion;\n'+code.slice(start,end));
+ try{await run(...Object.values(deps));return {calls,response,feedbackCheckpoint};}
+ catch(error){return {calls,error};}
+}
+
+test('exact evidence lanes attest the stage consumed by native continuation only after their durable return',()=>{
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ const nativeReturn=readFileSync(new URL('../sql/reality-final-loop-exact-ci-proof-return-wake-v1.sql',import.meta.url),'utf8');
+ const effective=readFileSync(new URL('../sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql',import.meta.url),'utf8');
+ const signature='CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()';
+ const start=effective.indexOf(signature);
+ assert.ok(start>=0);
+ const body=effective.slice(start).match(/AS \$function\$([\s\S]*?)\$function\$/)?.[1];
+ assert.ok(body,'effective qualifier lost the canonical wake handler');
+ assert.match(body,/NEW\.status='COMPLETED' AND OLD\.status='STARTED' AND NEW\.worker_stage='WORKER_RESPONSE_PUBLICATION'/);
+ const branch=code=>code.slice(code.indexOf('  -- Exact maintenance CI closeout:'),code.indexOf('  -- Preserve the exact legacy trigger admission conditions.'));
+ assert.ok(branch(body).length>0,'effective qualifier lost the exact CI return branch');
+ assert.ok(nativeReturn.includes(createHash('sha256').update(body,'utf8').digest('hex')),
+  'release package does not verify the exact canonical wake handler');
+ assert.doesNotMatch(nativeReturn,/CREATE OR REPLACE FUNCTION reality_internal\.on_final_loop_governed_wake_v1/);
+ assert.match(branch(body),/NEW\.worker_stage='EXACT_SIGNED_CASE_CI_VERIFIER'/);
+ assert.match(branch(body),/ci\.reviewed_at BETWEEN NEW\.started_at AND NEW\.finished_at/);
+ assert.match(branch(body),/reconcile_current_qualification_proofs_v1\(demand\.shift_id\)/);
+ assert.match(branch(effective),/h\.existing_original_work_id=e\.original_work_id/);
+ assert.match(branch(effective),/IF demand\.matches=1 THEN/);
+
+ for(const [pulse,closeout] of [["EXACT_SIGNED_CHAT_GOAL_PULSE_UNVERIFIED","EXACT_SIGNED_CHAT_GOAL_CLOSEOUT_UNVERIFIED"],["EXACT_ORIGINAL_LINEAGE_PULSE_UNVERIFIED","EXACT_ORIGINAL_LINEAGE_CLOSEOUT_UNVERIFIED"],["EXACT_SIGNED_CASE_CI_COMPLETION_PULSE_UNVERIFIED","EXACT_SIGNED_CASE_CI_WORKER_ATTESTATION_UNVERIFIED"]]){
+  const i=worker.indexOf(pulse),j=worker.indexOf(closeout,i);
+  assert.ok(i>0&&j>i);
+  const stage=pulse==='EXACT_SIGNED_CASE_CI_COMPLETION_PULSE_UNVERIFIED'?'EXACT_SIGNED_CASE_CI_VERIFIER':'WORKER_RESPONSE_PUBLICATION';
+  assert.ok(worker.slice(i,j).includes("workerStage='"+stage+"';"));
+  assert.match(worker.slice(i,j),/durableWorkerCompletion=pulse;\s*workerStage='[A-Z_]+';\s*if\(!await attestCompletion\(db\)/);
+ }
+ assert.match(worker,/workerStage=mode\.publicationStage;\s*if\(!await attestCompletion\(db\)/);
+});
+
+test('actual worker closeout cannot infer completion from HTTP or replace a durable pulse',async()=>{
+ const worker=repoSource('../api/reality/governed-employee-shift-worker.js');
+ const start=worker.indexOf('  // Only a lane with verified durable completion');
+ const end=worker.indexOf('  // A failed release leaves a bounded lease',start);
+ assert.ok(start>=0&&end>start);
+ for(const [statusCode,durableWorkerCompletion,workerCompletionAttestedBeforeResponse,shiftDbTransportUnreachable,expected] of [
+  [202,null,false,false,'FAILED'],
+  [200,null,false,false,'FAILED'],
+  [503,null,false,false,'FAILED'],
+  [503,{worker_status:'WAKE_COMPLETED'},false,false,null],
+  [200,{worker_status:'WAKE_COMPLETED'},true,false,null],
+  [503,null,false,true,null]
+ ]){
+  const calls=[];
+  const deps={actualWorkerRunId:workerId,workerCompletionAttestedBeforeResponse,durableWorkerCompletion,
+   activePulseDb:{},shiftDbTransportUnreachable,workerStage:'EXACT_CLAIMED_REVIEW_CAPABILITY_DISPATCH',
+   res:{statusCode},console:{warn:()=>assert.fail('unexpected warning')},
+   shiftRpc:async(_db,name,payload)=>{calls.push({name,payload});}};
+  await new AsyncFunction(...Object.keys(deps),worker.slice(start,end))(...Object.values(deps));
+  assert.deepEqual(calls,expected?[{name:'reality_record_signed_worker_actual_run_v1',payload:{
+   p_run_id:workerId,p_status:expected,p_stage:'EXACT_CLAIMED_REVIEW_CAPABILITY_DISPATCH'}}]:[]);
+ }
 });

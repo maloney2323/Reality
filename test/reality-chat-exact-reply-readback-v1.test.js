@@ -71,7 +71,7 @@ test('saved Chat work status reads the exact authenticated request, without gran
  assert.ok(start>0&&start<full,'work readback must run before full Chat history');
  const route=api.slice(start,full);
  assert.match(route,/readPrivateChatRequest\(session/);
- assert.match(route,/readOwnerChatWorkHandoff\(\{session,conversationId\}\)/);
+ assert.match(route,/readOwnerChatWorkHandoff\(\{session,conversationId,dbFactory:\(\)=>resolvePrivateConversationDatabase\(session\)\}\)/);
  assert.match(route,/x\.request_id===targetRequestId&&x\.source_ref===source\.source_ref/);
  assert.match(route,/CHAT_WORK_INTAKE_IDENTITY_AMBIGUOUS/);
  assert.match(route,/NO_AUTHENTICATED_SAVED_USER_TURN/);

@@ -108,7 +108,7 @@ export function canAutomaticallyQualifyResearchRepairOnSignedWake({
 }
 export async function automaticallyQualifyVerifiedRepairOpportunity({
  db,env=process.env,graph,originalGate,shiftId,workerRunId,
- call=shiftRpc,fetchImpl=fetch
+ call=shiftRpc,fetchImpl=fetch,expectedSourceRef=null
 }={}){
  if(env.VERCEL_ENV!=='preview'||!db?.strictSecrets||!db.secretKey||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
@@ -130,7 +130,8 @@ export async function automaticallyQualifyVerifiedRepairOpportunity({
   feed.items.length>4||feed.items.some(x=>!validateProof(x))||
   new Set(feed.items.map(x=>x.key)).size!==feed.items.length)
   err('INDEPENDENT_OWNER_REPAIR_RECEIPT_UNVERIFIED');
- if(!feed.items.length)
+ const items=expectedSourceRef===null?feed.items:feed.items.filter(p=>prUrl(p.pull_request_number)===expectedSourceRef);
+ if(!items.length)
   return deny('NO_VERIFIED_REPAIR_OPPORTUNITY_IN_OWNER_LEDGER',{
    reviewed_candidate_count:0,work_orders:[]
   });
@@ -138,7 +139,7 @@ export async function automaticallyQualifyVerifiedRepairOpportunity({
    env.REALITY_BUILDER_DISPATCH_GITHUB_TOKEN:null;
  // Bounded read-only provider GETs. Each saved candidate is separately
  // checked for frozen RED, corrected GREEN, pinned PR head and source bytes.
- const workOrders=await Promise.all(feed.items.map(async p=>{
+ const workOrders=await Promise.all(items.map(async p=>{
   const ref=prUrl(p.pull_request_number);
   const existing=graph.jobs.find(x=>x.source_ref===ref&&
    x.independent_source_proof_verified===true&&
@@ -210,4 +211,23 @@ export async function automaticallyQualifyVerifiedRepairOpportunity({
   owner_scope_decisions_pending:workOrders.filter(x=>x.owner_scope_decision_ready).length,
   work_orders:Object.freeze(workOrders)
  });
+}
+
+// Exact receipt projection on the existing signed lineage lane. Missing
+// optional evidence can never widen the original or hide a held repair.
+export async function qualifyExactSignedRepairOpportunity(input={}){
+ const {wakeReceipt,graph,originalGate,expectedSourceRef}=input;
+ if(!canAutomaticallyQualifyResearchRepairOnSignedWake(input)||
+  expectedSourceRef!==originalGate.source_ref||
+  !/^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9][0-9]*$/.test(expectedSourceRef||'')||
+  !Array.isArray(graph.jobs)||graph.jobs.filter(j=>j.source_ref===expectedSourceRef&&
+   j.original_work_id===originalGate.original_work_id&&j.independent_source_proof_verified===true).length!==1||
+  graph.jobs.filter(j=>j.source_ref===expectedSourceRef).length!==1)
+  return deny('NO_EXACT_SIGNED_REPAIR_OPPORTUNITY_FOR_ORIGINAL');
+ try{return await automaticallyQualifyVerifiedRepairOpportunity(input);}
+ catch(error){
+  const failureCode=error?.message==='SHIFT_RPC_NOT_ALLOWLISTED'?'SHIFT_RPC_NOT_ALLOWLISTED':
+   'REPAIR_SOURCE_OR_PROVIDER_UNVERIFIED';
+  return deny('SIGNED_REPAIR_OPPORTUNITY_EVIDENCE_UNVERIFIED',{failure_code:failureCode});
+ }
 }

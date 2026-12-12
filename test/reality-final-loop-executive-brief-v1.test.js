@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import {projectRealityFinalLoopExecutiveBrief as brief}
  from '../src/reality-final-loop-executive-brief-v1.js';
 import {projectRealityFinalLoopTimeHorizon as horizon}
@@ -128,8 +129,13 @@ test('the worker and owner UI share one executive read model rather than new emp
  const worker=read('api/reality/governed-employee-shift-worker.js');
  const ownerApi=read('api/reality/personal-time-horizon.js');
  const matrix=read('reality-past-present-future-v1.js');
- assert.match(worker,/projectRealityFinalLoopExecutiveBrief/);
- assert.match(worker,/final_loop_executive_brief:finalLoopExecutiveBrief/);
+ const universe=read('src/reality-universe-interface-v1.js');
+ const ownerRead=read('src/reality-final-loop-owner-time-bridge-v1.js');
+ assert.equal(Universe.projectRealityFinalLoopExecutiveBrief,brief);
+ assert.match(worker,/await Universe.readSignedPostActionUniverseFeedback/);
+ assert.match(worker,/final_loop_executive_brief:universeReturn.executive/);
+ assert.match(universe,/projectRealityFinalLoopExecutiveBrief\(\{timeHorizon:canonicalView.time_horizon/);
+ assert.match(ownerRead,/projectRealityFinalLoopExecutiveBrief\(/);
  assert.match(ownerApi,/projectOwnerFinalLoopTimeReadback/);
  assert.match(ownerApi,/REALITY_FINAL_LOOP_OWNER_TIME_VIEW_ENABLED/);
  assert.match(ownerApi,/final_loop_owner:finalLoopOwner/);

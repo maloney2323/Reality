@@ -1,3 +1,4 @@
+import {projectExactPreparedCaseCiAdmissionHold} from './reality-signed-maintenance-case-ci-live-verifier-v1.js';
 // Signed-worker integration for Reality's EXISTING unified shift controller.
 // This is a feature-gated SHADOW readback until the canonical service-only
 // proof-envelope RPC and atomic transition writer are independently installed.
@@ -121,6 +122,42 @@ export function reconcileGuardedQualificationHandoffs({handoffs,guard,ownerId,sh
 
 // Shared pure guard verifier: both read-only release inspection and the signed
 // worker consume the same database contract. This does not simulate a wake.
+// Reconstruct only what the shared guard has already verified. This view is
+// not an action selector, scheduling authority, or proof of provider effect.
+function recoverVerifiedOperationalPosition(h){
+ const invocation=h.execution_spine_readback;
+ const independentlySettled=h.independent_original_outcome_verified===true&&h.universe_return_verified===true&&
+  h.terminal_ledger_reconciled===true;
+ const outcomeUnknown=!independentlySettled&&(
+  invocation?.status==='SIGNED_INVOCATION_EVIDENCE_RECONCILIATION_REQUIRED'||
+  invocation?.observations?.some(o=>o.provider_outcome_unknown===true));
+ const canonicalReturnNeeded=!independentlySettled&&!outcomeUnknown&&
+  invocation?.status==='SIGNED_INVOCATION_OBSERVATIONS_READY_FOR_CANONICAL_RETURN';
+ const terminalReturnNeeded=h.independent_original_outcome_verified===true&&!independentlySettled;
+ const state=h.original_work_id===null?'SOURCE_NOT_ADMITTED':
+  independentlySettled?'INDEPENDENTLY_SETTLED':
+  terminalReturnNeeded?'VERIFIED_OUTCOME_AWAITING_UNIVERSE_RETURN':
+  outcomeUnknown?'PROVIDER_OUTCOME_UNKNOWN':
+  canonicalReturnNeeded?'OBSERVATION_AWAITING_LEDGER_RETURN':
+  invocation?.status==='SIGNED_INVOCATION_OBSERVATIONS_RETURNED_ORIGINAL_OPEN'?'OBSERVATION_RETURNED_ORIGINAL_OPEN':
+  h.prepared_frozen_ci_admission?'PREPARED_TEST_AWAITING_INDEPENDENT_ADMISSION':
+  h.independent_internal_ci_verified?'INDEPENDENT_CI_VERIFIED_ORIGINAL_OPEN':'OPEN_PENDING_PROOF';
+ return Object.freeze({
+  source_ref:h.source_ref,original_work_id:h.original_work_id,
+  position:state,qualifier_receipt_sha256:h.qualifier_receipt_sha256,
+  next_qualified_action:independentlySettled||outcomeUnknown||canonicalReturnNeeded||terminalReturnNeeded?
+   null:h.next_qualified_action??null,
+  unresolved_proof_gates:h.unresolved_proof_gates,
+  original_obligation_open:!!h.original_work_id&&!independentlySettled,
+  independent_original_outcome_verified:h.independent_original_outcome_verified,
+  learning_application_verified:independentlySettled&&h.verified_learning_application!=null,
+  independent_ci_receipt_sha256:h.internal_maintenance_verifier_receipt_sha256??null,
+  canonical_invocation_return_event_id:invocation?.canonical_return_committed===true?invocation.canonical_return_event_id:null,
+  reconcile_before_new_attempt:outcomeUnknown||canonicalReturnNeeded||terminalReturnNeeded,
+  read_only:true,execution_authorized:false,new_attempt_authorized:false,replay_authorized:false
+ });
+}
+
 export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
  if(!p||!graph||!UUID.test(shiftId||'')||!Array.isArray(p.jobs)||!Array.isArray(graph.jobs)||
     p.owner_id!==graph.owner_id||p.shift_id!==shiftId||
@@ -132,7 +169,7 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
      x.independent_source_proof_verified===j.independent_source_proof_verified).length!==1))
   return safe('FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
    if(g?.schema!=='reality-shared-cross-layer-continuity-handoff-v1'||
-      g.status!=='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'||
+      !['FINAL_LOOP_SHARED_CONTINUITY_CHECKED','FINAL_LOOP_SHARED_CONTINUITY_HANDOFF_PROOF_GAP'].includes(g.status)||
       g.owner_id!==graph.owner_id||g.shift_id!==shiftId||
       g.continuity_root_id!==p.continuity_root_id||
       g.continuity_head_sha256!==p.continuity_head_sha256||
@@ -151,9 +188,31 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
       g.original_job_completed!==false||g.production_changed!==false||
       g.no_new_executable_authority!==true||
       !Array.isArray(g.obligations)||
-      g.obligations.length!==p.jobs.length||
-      g.unverified_handoffs!==0)
+      g.obligations.length!==p.jobs.length)
     return safe('FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
+   if(g.status==='FINAL_LOOP_SHARED_CONTINUITY_HANDOFF_PROOF_GAP'){
+    // Preserve the exact hold even if the original still lacks lineage.
+    // Never promote a gap to a verified or executable Continuity guard.
+    const held=[];
+    for(const j of p.jobs){
+     const exact=g.obligations.filter(o=>o?.source_ref===j.source_ref&&o.original_work_id===j.original_work_id);
+     if(exact.length!==1||exact[0].execution_permitted_by_handoff!==false)
+      return safe('FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
+     const proof=projectExactPreparedCaseCiAdmissionHold(exact[0].prepared_frozen_ci_admission,{
+      owner_id:g.owner_id,shift_id:g.shift_id,continuity_root_id:g.continuity_root_id,
+      continuity_head_sha256:g.continuity_head_sha256,continuity_revision:g.revision,
+      source_ref:j.source_ref,original_work_id:j.original_work_id,source_proof_sha256:j.source_proof_sha256});
+     if(proof)held.push(proof);
+    }
+    if(held.length===1)return safe(held[0].verified_assertion_return?
+     'FINAL_LOOP_SHARED_CONTINUITY_PRIVATE_CI_QUALIFICATION_DUE':
+     'FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_REQUIRED',{
+      owner_id:g.owner_id,shift_id:g.shift_id,prepared_frozen_ci_admission:held[0],
+      next_governed_action:held[0].verified_assertion_return?.next_qualified_action??held[0].next_qualified_action,
+      execution_authorized:false,replay_authorized:false});
+    return safe('FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
+   }
+   if(g.unverified_handoffs!==0)return safe('FINAL_LOOP_SHARED_CONTINUITY_SCOPE_OR_PROOF_INVALID');
    const verifiedHandoffs=[],observed=new Set();
    for(const j of p.jobs){
     const matches=g.obligations.filter(o=>
@@ -248,6 +307,19 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
      return safe('FINAL_LOOP_SHARED_CONTINUITY_PROVIDER_SETTLEMENT_REQUIRED');
     // Carry only the exact Spine proof supplied by the already verified
     // shared readback. Missing proof is not evidence of application.
+    const exactGeneral=o.exact_general_terminal_receipt??null;
+    if(exactGeneral!==null&&(exactGeneral.status!=='VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION'||
+     exactGeneral.receipt_kind!=='INDEPENDENT_GENERAL_ORIGINAL_FINAL_RECEIPT'||
+     exactGeneral.owner_id!==p.owner_id||exactGeneral.shift_id!==shiftId||exactGeneral.original_work_id!==j.original_work_id||
+     exactGeneral.source_ref!==j.source_ref||exactGeneral.source_proof_sha256!==j.source_proof_sha256||
+     exactGeneral.continuity_root_id!==p.continuity_root_id||exactGeneral.continuity_head_sha256!==p.continuity_head_sha256||
+     exactGeneral.continuity_revision!==p.revision||!UUID.test(exactGeneral.final_receipt_id||'')||
+     !UUID.test(exactGeneral.universe_return_event_id||'')||!HASH.test(exactGeneral.final_receipt_sha256||'')||
+     exactGeneral.next_action!=='RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY'||
+     exactGeneral.read_only!==true||exactGeneral.execution_authorized!==false||exactGeneral.replay_authorized!==false||
+     exactGeneral.production_changed!==false||o.independent_original_outcome_verified!==true||o.universe_return_verified!==true||
+     o.terminal_ledger_reconciled!==true))
+     return safe('FINAL_LOOP_SHARED_CONTINUITY_EXACT_GENERAL_SETTLEMENT_CONFLICT');
     const learning=o.verified_learning_application??null;
     const terminalReturn=o.verified_terminal_return_application??null;
     const boundReturn=x=>x?.owner_id===p.owner_id&&x.shift_id===shiftId&&
@@ -269,8 +341,15 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
       !HASH.test(terminalReturn.return_lineage_sha256||'')||!HASH.test(terminalReturn.return_content_sha256||'')||
       terminalReturn.replay_authorized!==false||terminalReturn.production_changed!==false||o.terminal_ledger_reconciled!==true))
      return safe('FINAL_LOOP_SHARED_CONTINUITY_TERMINAL_RETURN_CONFLICT');
-    verifiedHandoffs.push(Object.freeze({
+    const preparedCiHold=projectExactPreparedCaseCiAdmissionHold(o.prepared_frozen_ci_admission,{
+     owner_id:g.owner_id,shift_id:g.shift_id,continuity_root_id:g.continuity_root_id,
+     continuity_head_sha256:g.continuity_head_sha256,continuity_revision:g.revision,
+     source_ref:j.source_ref,original_work_id:j.original_work_id,source_proof_sha256:j.source_proof_sha256});
+    if(o.prepared_frozen_ci_admission!=null&&(!preparedCiHold||o.internal_maintenance_independent_frozen_ci_verified===true))
+     return safe('FINAL_LOOP_SHARED_CONTINUITY_PREPARED_CI_ADMISSION_SCOPE_CONFLICT');
+    const verifiedHandoff=Object.freeze({
      source_ref:j.source_ref,original_work_id:j.original_work_id,
+     ...(preparedCiHold?{prepared_frozen_ci_admission:preparedCiHold}:{}),
      status:o.status,continuity_identity_verified:true,
      qualifier_digest_verified:o.qualifier_digest_verified===true,
      // Preserve the independently checked diagnosis for the recovery policy.
@@ -288,14 +367,18 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
      source_proof_sha256:j.source_proof_sha256,
      original_signal_anchor:o.original_signal_anchor??null,
      ...(provider?{provider_terminal_receipt:provider}:{}),
+     ...(exactGeneral?{exact_general_terminal_receipt:Object.freeze({...exactGeneral})}:{}),
      ...(learning?{verified_learning_application:Object.freeze({...learning})}:{}),
      ...(terminalReturn?{verified_terminal_return_application:Object.freeze({...terminalReturn})}:{}),
      original_claim_admitted:o.original_claim_admitted===true,
      independent_original_outcome_verified:
       o.independent_original_outcome_verified===true,
      universe_return_verified:o.universe_return_verified===true,
+     terminal_ledger_reconciled:o.terminal_ledger_reconciled===true,
      execution_authorized:false,original_job_completed:false
-    }));
+    });
+    verifiedHandoffs.push(Object.freeze({...verifiedHandoff,
+     operational_position:recoverVerifiedOperationalPosition(verifiedHandoff)}));
    }
    return Object.freeze({
     status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
@@ -306,6 +389,7 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
     observation_sha256:g.handoff_observation_sha256,
     shift_signal_anchor:g.shift_signal_anchor??null,
     handoffs:Object.freeze(verifiedHandoffs),
+    operational_positions:Object.freeze(verifiedHandoffs.map(h=>h.operational_position)),
     read_only:true,execution_authorized:false,
     transition_committed:false,original_job_completed:false
    });
@@ -662,7 +746,7 @@ export async function inspectFinalLoopOnExistingSignedWorker({
 // The real service-only DB rechecks original/shift/lineage and CAS revision.
 // Nothing here executes work, authorizes repair, installs, or settles.
 export async function recordOneFinalLoopEvidenceCheckpoint({
- db,wake,workerRunId,inspection,env=process.env,
+ db,wake,workerRunId,inspection,exactCheckpointScope=null,env=process.env,
  call=shiftRpc,fetchImpl=fetch
 }={}){
  if(env.VERCEL_ENV!=='preview'||
@@ -683,7 +767,20 @@ export async function recordOneFinalLoopEvidenceCheckpoint({
   return safe('FINAL_LOOP_EVIDENCE_CHECKPOINT_SCOPE_UNVERIFIED');
  if(inspection.checkpoint_candidates.length===0)
   return safe('FINAL_LOOP_PENDING_ACCEPTANCE_ALREADY_CHECKPOINTED');
- const original=inspection.checkpoint_candidates[0];
+ const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
+ const scope=exactCheckpointScope;
+ if(canonical&&!scope)return safe('FINAL_LOOP_EXACT_SIGNED_CHECKPOINT_SCOPE_REQUIRED');
+ if(scope&&(scope.owner_id!==inspection.owner_id||scope.shift_id!==wake.shift_id||
+  scope.worker_run_id!==workerRunId||scope.continuity_root_id!==inspection.shared_continuity_guard?.continuity_root_id||
+  scope.continuity_head_sha256!==inspection.continuity_head_sha256||scope.continuity_revision!==inspection.revision||
+  scope.frozen_shift_scope_sha256!==inspection.frozen_shift_scope_sha256))
+  return safe('FINAL_LOOP_EXACT_SIGNED_CHECKPOINT_SCOPE_DRIFT');
+ const matches=scope?inspection.checkpoint_candidates.filter(x=>
+  x?.original_work_id===scope.original_work_id&&x.source_ref===scope.source_ref):
+  inspection.checkpoint_candidates;
+ // Even legacy isolated callers may not resolve ambiguity by list order.
+ if(matches.length!==1)return safe('FINAL_LOOP_EXACT_SIGNED_CHECKPOINT_CANDIDATE_UNVERIFIED');
+ const [original]=matches;
  if(!/^work:[a-f0-9]{32}$/.test(original?.original_work_id||'')||
     typeof original.source_ref!=='string')
   return safe('FINAL_LOOP_PENDING_ORIGINAL_IDENTITY_UNVERIFIED');
@@ -707,7 +804,8 @@ export async function recordOneFinalLoopEvidenceCheckpoint({
   });
  }
  if(['FINAL_LOOP_EXISTING_CHECKPOINT_NO_REPLAY',
-     'FINAL_LOOP_CAUSAL_HEAD_OR_SCOPE_DRIFT_NO_REPLAY'].includes(receipt?.status))
+     'FINAL_LOOP_CAUSAL_HEAD_OR_SCOPE_DRIFT_NO_REPLAY',
+     'FINAL_LOOP_EVENT_SUBSCRIPTION_CAUSAL_RECONCILIATION_REQUIRED'].includes(receipt?.status))
   return safe(receipt.status,{
    shift_id:wake.shift_id,original_work_id:original.original_work_id
   });
@@ -746,6 +844,8 @@ export async function recordOneFinalLoopEvidenceCheckpoint({
   checkpoint_receipt_id:receipt.receipt_id,
   checkpoint_receipt_sha256:receipt.receipt_sha256,
   evidence_checkpoint_acknowledged:true,
+  // Rebinding is a CAS result, not evidence that a successor was issued.
+  successor_signed_wake_verified:false,
   next_continuity_revision:receipt.next_continuity_revision??null,
   event_subscriptions_rebound_to_next_revision:
    receipt.event_subscriptions_rebound_to_next_revision??null

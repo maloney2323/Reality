@@ -65,7 +65,7 @@ function evaluateDurableRecovery(c,durable){
 }
 export async function advanceOneSignedProofRecovery({
  db,env=process.env,wake,graph,continuityReturn,stagedRoutes,
- ownerPackets,workerRunId,existingCiRoute=null,call=shiftRpc
+ ownerPackets,workerRunId,existingCiRoute=null,call=shiftRpc,observationOnly=false
 }={}){
  const proposal=projectRecoveryContractFromFinalLoop({
   graph,continuityReturn,stagedRoutes,ownerPackets});
@@ -97,7 +97,7 @@ export async function advanceOneSignedProofRecovery({
   UUID.test(workerRunId||'')&&UUID.test(graph.owner_id||'')&&
   UUID.test(graph.shift_id||'')&&
   typeof call==='function';
- if(!isolated)
+ if(observationOnly||!isolated)
   return no('RECOVERY_PROOF_CONTRACT_PREPARED_ISOLATED_EXECUTOR_NOT_ACTIVATED',{
    obligation_id:c.obligation_id,contract_id:c.contract_id,
    next_required_proof:'RED',missing_registered_capability:CAP,

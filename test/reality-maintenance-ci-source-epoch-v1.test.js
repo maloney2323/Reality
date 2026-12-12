@@ -88,12 +88,18 @@ test('signed transport allowlists one source epoch RPC, denies installation',asy
  await assert.rejects(shiftRpc(db,'reality_maintenance_unrestricted_install_v1',{},{
  fetchImpl:async()=>{throw Error('BAD')}}),/SHIFT_RPC_NOT_ALLOWLISTED/);
 });
-test('existing signed worker actually calls and returns source epoch result',()=>{
- const s=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(s,/attestOneSignedMaintenanceCiSourceEpoch\(/);
- assert.match(s,/preflight:signedMaintenanceCiPreflight/);
- assert.match(s,/workerRunId:actualWorkerRunId/);
- assert.match(s,/signed_maintenance_ci_source_epoch:maintenanceCiSourceEpoch/);
+test('signed original source wake verifies and returns the exact current source receipt',()=>{
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ const start=worker.indexOf("['VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW',async");
+ const finish=worker.indexOf("['TRIAGE_EXACT_SIGNED_BUILDER_FAILURE_NO_REPLAY'",start);
+ assert.ok(start>=0&&finish>start);
+ const route=worker.slice(start,finish);
+ assert.match(route,/Universe\.completeClaimedHistoricalReviewCurrentSource\(/);
+ assert.match(route,/workerRunId:actualWorkerRunId,workerLeaseId:governedWakeClaimId/);
+ assert.match(route,/current_source_receipt:verified/);
+ const verifier=readFileSync(new URL('../src/reality-shift-continuity-independent-review-v1.js',import.meta.url),'utf8');
+ assert.match(verifier,/source_head_matches_qualified_target!==/);
+ assert.match(verifier,/receipt_independently_reread!==true/);
 });
 test('database checks actual signed worker, exact warrant, reviewer and no install',()=>{
  const s=readFileSync(new URL('../supabase/migrations/20261119173000_signed_maintenance_ci_source_epoch_v1.sql',import.meta.url),'utf8');

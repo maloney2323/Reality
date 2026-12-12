@@ -1112,6 +1112,46 @@ BEGIN
    END IF;
   ELSIF TG_TABLE_NAME='governed_preview_shift_worker_leases_v1' THEN
    IF NEW.released_at IS NOT NULL AND OLD.released_at IS DISTINCT FROM NEW.released_at THEN
+    -- Terminal original learning becomes independently readable after the
+    -- settlement worker is attested, not when it initially writes the return.
+    -- Reuse the existing proof qualifier before the existing wake notifier.
+    -- A returned receipt alone supplies no authority for a subsequent action.
+    BEGIN
+     IF pg_catalog.to_regprocedure('reality_internal.read_exact_general_original_return_for_qualification_v1(uuid,uuid,text,text)') IS NOT NULL THEN
+      FOR demand IN
+       SELECT DISTINCT ev.shift_id
+       FROM reality_internal.governed_signed_worker_release_wakes_v1 w
+       JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=w.worker_run_id
+       JOIN reality_internal.final_loop_resume_events_v1 ev ON ev.governed_wake_worker_run_id=w.worker_run_id
+        AND ev.owner_id=w.owner_id AND ev.shift_id=w.shift_id AND ev.release_continuation_claim_id=w.release_claim_id
+       JOIN LATERAL reality_internal.read_exact_general_original_return_for_qualification_v1(
+        ev.owner_id,ev.shift_id,ev.original_work_id,ev.source_ref) AS checked(proof) ON true
+       WHERE w.worker_lease_id=NEW.claim_id AND w.operating_lane='NORMAL_SIGNED_SHIFT'
+        AND 'VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL'=ANY(w.registered_capabilities)
+        AND ev.signal_next_action='VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL' AND ev.state='SHADOW_OBSERVED'
+        AND r.status='COMPLETED' AND r.finished_at IS NOT NULL AND r.finished_at<=NEW.released_at
+        AND checked.proof @> pg_catalog.jsonb_build_object(
+         'status','VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',
+         'execution_authorized',false,'replay_authorized',false)
+        AND checked.proof#>>'{verified_experience,independent_verifier_worker_run_id}'=r.run_id::text
+        AND checked.proof#>>'{verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash}'~'^[a-f0-9]{64}$'
+      LOOP
+       PERFORM reality_internal.reconcile_current_qualification_proofs_v1(demand.shift_id);
+      END LOOP;
+     END IF;
+    EXCEPTION WHEN OTHERS THEN
+     RAISE WARNING 'SETTLEMENT_SUCCESSOR_QUALIFICATION_PENDING_DURABLE_LEARNING_RETAINED';
+    END;
+    BEGIN
+     IF pg_catalog.to_regprocedure('reality_internal.recompile_exact_returned_chat_rejection_v1(uuid)') IS NOT NULL THEN
+      ledger_stage:=reality_internal.recompile_exact_returned_chat_rejection_v1(NEW.claim_id);
+      IF ledger_stage->>'status'='SIGNED_CHAT_RECOVERY_SAME_ORIGINAL_GRAPH_CONSTRAINED_SPEC' THEN
+       PERFORM reality_internal.reconcile_current_qualification_proofs_v1((ledger_stage->>'shift_id')::uuid);
+      END IF;
+     END IF;
+    EXCEPTION WHEN OTHERS THEN
+     RAISE WARNING 'CHAT_REJECTION_SUCCESSOR_QUALIFICATION_PENDING_VERDICT_RETAINED';
+    END;
     PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NULL);
    END IF;
   ELSE

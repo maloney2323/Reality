@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import {inspectFinalLoopSignedWorkerOperatingLane}
  from '../src/reality-signed-worker-operating-lane-v1.js';
 import {requestFinalLoopChildApprovalFromAcceptedOriginal}
@@ -109,18 +110,79 @@ test('shared benchmark refuses execution, delivery, foreign owner, foreign proje
   assert.equal(r.execution_authorized,false);
  }
 });
-test('the existing worker registers packet handler without treating packet as authority',()=>{
- const code=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
-  import.meta.url),'utf8');
- assert.match(code,/FINAL_LOOP_WORKER_SHARED_OWNER_PACKET_PREPARATION_ONLY/);
- assert.match(code,/PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET/);
- assert.match(code,/selectStagedRegisteredCapabilities\(\{routes:finalLoopStagedActionRoutes,/);
- assert.match(code,/selectedRoutes:stagedPacketCapability.routes/);
- const router=readFileSync(new URL('../src/reality-final-loop-staged-plan-action-router-v1.js',import.meta.url),'utf8');
- assert.match(router,/routes\?\.status!=='FINAL_LOOP_STAGED_PLANS_VERIFIED_AND_NEXT_HANDLERS_CLASSIFIED'/);
- assert.match(router,/r\.authority_scope==='EXACT_OWNER_APPROVAL_PENDING'/);
- assert.match(code,/REALITY_FINAL_LOOP_CHILD_APPROVAL_PREPARATION_ENABLED/);
- assert.doesNotMatch(code,/owner_approval_granted:\s*true/);
+
+test('the exact signed admission returns an independently observed owner packet without approval or execution',async()=>{
+ const code=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ const signed=code.slice(code.indexOf('if(claimedSourceAdmission){'),code.indexOf('// A canonical RESUME'));
+ assert.match(signed,/await Universe\.returnAdmittedOriginalToExistingQualifier/);
+ assert.match(signed,/claim:claimedSourceAdmission,release:witness\.signedWorkerDurableReleaseWake/);
+ assert.doesNotMatch(signed,/owner_approval_granted:\s*true/);
+ const root='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',releaseId='bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+ const releaseSha='a'.repeat(40);
+ const exactGraph={...graph,installation_authorized:false,production_changed:false,
+  jobs:[{...graph.jobs[0],original_kind:'REAL_PR_REVIEW_ORIGINAL',source_proof_sha256:hash('a')}]};
+ const view={owner_id:owner,shift_id:shift,shared_continuity_guard:{
+  status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
+  continuity_root_id:root,continuity_head_sha256:hash('c'),revision:2,execution_authorized:false}};
+ const claim={status:'EXACT_SOURCE_ADMISSION_EVENT_CLAIMED',capability_key:'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',
+  event_id:plan,source_plan_id:plan,owner_id:owner,shift_id:shift,source_ref:source,worker_run_id:workerRunId,
+  plan_fingerprint:graph.plan_fingerprint,continuity_root_id:root,release_sha:releaseSha,
+  source_manifest_sha256:hash('2'),source_head_sha:releaseSha,source_proof_sha256:hash('a'),
+  release_claim_id:releaseId,execution_authorized:false};
+ const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:workerRunId,
+  shift_id:shift,release_claim_id:releaseId,release_sha:releaseSha,release_activated:false,original_job_completed:false};
+ const readback={status:'SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED',owner_id:owner,shift_id:shift,
+  plan_fingerprint:graph.plan_fingerprint,original_work_id:work,source_plan_id:plan,source_ref:source,
+  original_admitted:true,execution_authorized:false};
+ const staged={schema:'reality-final-loop-pr-source-plans-readback-v1',status:'FINAL_LOOP_PROPOSED_SOURCE_PLANS_NOT_EXECUTABLE',
+  owner_id:owner,shift_id:shift,plan_fingerprint:graph.plan_fingerprint,read_only:true,execution_authorized:false,
+  original_job_completed:false,child_originals_admitted:0,plans:[{plan_id:plan,source_ref:source,parent_original_work_id:work,
+   parent_source_phase:'BLOCKED',source_head_sha:releaseSha,source_manifest_sha256:hash('2'),
+   state:'PROPOSED_SOURCE_PLAN_AWAITING_INDEPENDENT_ADMISSION',file_count:9,proposed_scope_count:2,
+   child_originals_admitted:0,owner_acceptance_verified:false,independent_source_review_verified:false}]};
+ const common={worker_run_id:workerRunId,new_shift_started:false,owner_approval_granted:false,installation_authorized:false,production_changed:false};
+ const invoke=async({existing=false,observed=true,drift=false,claimOver={},releaseOver={}}={})=>{
+  let writes=0,reads=0,packets=0;
+  const result=await Universe.returnAdmittedOriginalToExistingQualifier({db,workerRunId,readback,
+   claim:{...claim,...claimOver},release:{...release,...releaseOver},env,
+   operatingLane:inspectFinalLoopSignedWorkerOperatingLane({env,dbProject}),
+   registeredActionKeys:['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'],readGraph:async()=>exactGraph,
+   readCurrentContinuity:async()=>++reads===2&&drift?{...view,shared_continuity_guard:{...view.shared_continuity_guard,revision:3}}:view,
+   fetchImpl:async()=>assert.fail('owner packet must not reach provider transport'),
+   call:async(_db,rpc,args)=>{
+    if(rpc==='reality_reconcile_continuous_qualification_inbox_v1')
+     return {...common,status:'CONTINUOUS_QUALIFICATION_INBOX_DURABLY_RECONCILED',new_original_job_admitted:false,execution_authorized:false};
+    if(rpc==='reality_reconcile_continuity_qualification_routes_v1')
+     return {...common,status:'CONTINUITY_QUALIFICATION_ROUTES_RECONCILED',model_execution_authorized:false,new_original_admitted:false};
+    if(rpc==='reality_read_final_loop_pr_source_plans_v1')return staged;
+    if(rpc==='reality_read_final_loop_child_approval_preflight_v1'){
+     packets++;
+     return {...preflight,original_job_completed:false,plans:[{
+      ...preflight.plans[0],child_review_automatically_authorized:false,
+      ...(existing||(writes&&observed)?{pending_exact_owner_approval:false,existing_exact_owner_packet_pending:true,existing_exact_owner_packet_id:packet}:{})
+     }]};
+    }
+    if(rpc==='reality_prepare_final_loop_child_approval_v1'){
+     writes++;assert.deepEqual(args,{p_plan_id:plan,p_acceptance_contract_sha256:hash('3'),p_worker_run_id:workerRunId});
+     return prepared;
+    }
+    assert.fail('Unexpected RPC '+rpc);
+   }
+  });
+  return {result,writes,packets};
+ };
+ const good=await invoke();
+ assert.equal(good.writes,1);assert.equal(good.result.packet_id,packet);
+ assert.equal(good.result.status,'SOURCE_ADMISSION_EXISTING_OWNER_PACKET_INDEPENDENTLY_REOBSERVED');
+ for(const k of ['owner_approval_granted','execution_authorized','original_job_completed','production_changed'])assert.equal(good.result[k],false);
+ const present=await invoke({existing:true});assert.equal(present.writes,0);assert.equal(present.result.packet_id,packet);
+ const missing=await invoke({observed:false});assert.equal(missing.writes,1);assert.equal(missing.result.status,'SOURCE_ADMISSION_OWNER_PACKET_READBACK_REQUIRED_NO_REPLAY');
+ const stale=await invoke({drift:true});assert.equal(stale.writes,0);assert.equal(stale.result.status,'SOURCE_ADMISSION_OWNER_PACKET_SCOPE_DRIFT_NO_REPLAY');
+ for(const invalid of [{claimOver:{capability_key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'}},
+  {claimOver:{source_ref:source+'/other'}},{releaseOver:{release_claim_id:root}},
+  {releaseOver:{worker_run_id:root}},{releaseOver:{release_activated:true}}]){
+  const no=await invoke(invalid);assert.equal(no.writes,0);assert.equal(no.packets,0);assert.equal(no.result,null);
+ }
 });
 
 

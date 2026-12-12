@@ -123,7 +123,43 @@ test('provider requalification has exact original and signed active shift gates'
  ])assert.ok(sql.includes(check),check);
  assert.doesNotMatch(sql,/security definer|update\s+public\.reality_chat_messages|insert\s+into\s+reality_internal\.governed_employee_shifts_v1/i);
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const requal=worker.indexOf("requalifyOneFencedSignedChatProvider({");
- const quarantine=worker.indexOf("stageNextSignedChatRecoveryQuarantine({");
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const lane=universe.slice(universe.indexOf("if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE')"),
+  universe.indexOf("if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW')"));
+ assert.match(worker,/Universe\.runClaimedSignedChatGoal\(chatAction\)/);
+ const requal=lane.indexOf('await requalifyOneFencedSignedChatProvider');
+ const quarantine=lane.indexOf('await stageNextSignedChatRecoveryQuarantine');
  assert.ok(requal>0&&quarantine>requal);
+ const exact=readFileSync(new URL('../sql/reality-exact-signed-chat-goal-acceptance-v1.sql',import.meta.url),'utf8');
+ assert.match(exact,/FUNCTION public\.reality_requalify_exact_fenced_signed_chat_provider_v1/);
+ assert.match(exact,/q->>'release_sha' IS DISTINCT FROM p_old_release_sha/);
+});
+
+test('canonical provider requalification uses only the exact signed attempt and independent reads',async()=>{
+ const owner='85eeae0b-2988-43c4-b20c-590fb51da70d';
+ const event='cccccccc-cccc-4ccc-8ccc-cccccccccccc',lease='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+ const cfg={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'};
+ const expectedSignedWake={event_id:event,lease_id:lease,owner_id:owner,shift_id:shift,release_sha:NEW};
+ for(const foreign of [true,false]){
+  const f=fixture(),seen=[];
+  const r=await requalifyOneFencedSignedChatProvider({db,env:cfg,shiftId:shift,workerRunId:run,expectedSignedWake,
+   fetchImpl:f.fetchImpl,call:async(_db,name,args)=>{
+    seen.push(name);
+    assert.equal(args.p_event,event);assert.equal(args.p_run,run);assert.equal(args.p_lease,lease);assert.equal(args.p_sha,NEW);
+    if(name==='reality_read_exact_signed_chat_quarantine_v1')return {...scope,owner_id:foreign?lease:owner};
+    assert.equal(name,'reality_requalify_exact_fenced_signed_chat_provider_v1');
+    assert.equal(args.p_trigger_id,scope.trigger_id);
+    assert.equal(args.p_candidate_sha256,scope.candidate.candidate_sha256);
+    assert.equal(args.p_independent_ref_status,404);
+    const result=await f.call(_db,'reality_requalify_fenced_signed_chat_provider_v1',args);
+    return {...result,wake_event_id:event,durable_chat_goal_receipt_reobserved:true};
+   }});
+  assert.equal(r.status,foreign?'SIGNED_FENCED_PROVIDER_EXACT_ORIGINAL_UNVERIFIED':
+   'SIGNED_FENCED_PROVIDER_NEW_RELEASE_SAME_ORIGINAL_SPEC_FROZEN');
+  assert.equal(f.reads.length,foreign?0:4);
+  assert.deepEqual(seen,foreign?['reality_read_exact_signed_chat_quarantine_v1']:
+   ['reality_read_exact_signed_chat_quarantine_v1','reality_requalify_exact_fenced_signed_chat_provider_v1']);
+  assert.equal(r.installation_authorized,false);
+  if(!foreign)assert.equal(r.old_provider_write_replayed,false);
+ }
 });

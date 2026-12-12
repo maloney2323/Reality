@@ -206,6 +206,31 @@ BEGIN
    END IF;
   END LOOP;
  END IF;
+ -- Exact engineering settlement has its own typed source event and
+ -- independently verified receipt. It is not a PR review comment.
+ IF pg_catalog.to_regprocedure('reality_internal.read_exact_general_original_return_for_qualification_v1(uuid,uuid,text,text)') IS NOT NULL THEN
+  FOR d IN SELECT f.original_work_id,f.source_ref
+   FROM reality_internal.governed_original_independent_final_receipts_v1 f
+   WHERE f.owner_id=p_owner_id AND f.shift_id=p_shift_id AND f.outcome='SUCCEEDED'
+    AND NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(v_entries) prior
+     WHERE prior->>'original_work_id'=f.original_work_id)
+   ORDER BY f.recorded_at,f.receipt_id LIMIT 16
+  LOOP
+   EXIT WHEN v_count>=16;
+   v:=reality_internal.read_exact_general_original_return_for_qualification_v1(p_owner_id,p_shift_id,d.original_work_id,d.source_ref);
+   IF v->>'receipt_kind'='INDEPENDENT_GENERAL_ORIGINAL_FINAL_RECEIPT' THEN
+    v_count:=v_count+1;v_verified:=v_verified+1;
+    v_entries:=v_entries||pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+     'original_work_id',d.original_work_id,'source_ref',d.source_ref,
+     'source_proof_sha256',v->>'source_proof_sha256','general_settlement_sha256',v->>'final_receipt_sha256',
+     'general_return_event_id',v->>'universe_return_event_id','status','INDEPENDENTLY_SETTLED_UNIVERSE_PAST',
+     'delivery_phase','SETTLED','original_job_completed',true,'independent_universe_verified',true,
+     'verified_provider_comment_url',NULL,'parent_settlement_receipt_id',v->>'final_receipt_id',
+     'verified_universe_outcome_event_id',coalesce(v#>>'{verified_experience,source_outcome_event_id}',v->>'universe_return_event_id'),
+     'verified_experience',v->'verified_experience','verified_experience_anchor',v->'verified_experience_anchor'));
+   END IF;
+  END LOOP;
+ END IF;
  RETURN pg_catalog.jsonb_build_object(
   'status','FINAL_LOOP_OWNER_PARENT_OUTCOMES_READ_ONLY',
   'owner_id',p_owner_id,'shift_id',p_shift_id,

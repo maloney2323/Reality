@@ -164,9 +164,20 @@ test('worker source and database require independent negative proof and do not i
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
  const rpc=readFileSync(new URL('../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
  const sql=readFileSync(new URL('../supabase/migrations/20261108_riley_native_frozen_fail_same_job_model_revision_v1.sql',import.meta.url),'utf8');
- assert.match(worker,/reviseCurrentRileyNativeRepair/);
- assert.match(worker,/riley_corrected_model_draft:rileyCorrectedDraft/);
- assert.match(worker,/RILEY_CORRECTED_CODE_DRAFT_PENDING_INDEPENDENT_TEST/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ assert.match(worker,/Universe\.runClaimedRecoveryWake\(exact\)/);
+ assert.match(worker,/draft\.status!=='SAME_ORIGINAL_RECOVERY_PATCH_RECORDED'/);
+ const recovery=universe.slice(universe.indexOf('async function runClaimedRecoveryWake'),
+  universe.indexOf('// Only the existing exact installer or independent verifier'));
+ for(const required of [
+  "claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'",
+  'claim.execution_authorized!==false',
+  'guard.continuity_head_sha256!==scope.continuity_head_sha256',
+  'return prepareExactSameOriginalRecovery({scope'
+ ]) assert.ok(recovery.includes(required),required);
+ const gate=readFileSync(new URL('../.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml',import.meta.url),'utf8');
+ assert.match(gate,/check node --test test\/reality-same-original-recovery-attempt-v2\.test\.js/);
+ assert.match(gate,/check node --test test\/reality-same-original-recovery-ci-v2\.test\.js/);
  assert.match(rpc,/claim_same_riley_native_model_revision_v1/);
  assert.match(sql,/riley_native_frozen_test_findings_v1/);
  assert.match(sql,/f\.conclusion='failure'/);
@@ -181,9 +192,14 @@ test('independent failed owner-scope CI readback supersedes stale pending model 
  const ui=readFileSync(new URL('../reality-chat-simple.html',import.meta.url),'utf8');
  const boundary=readFileSync(new URL('../src/reality-governed-shift-boundary-v1.js',import.meta.url),'utf8');
  const sql=readFileSync(new URL('../supabase/migrations/20261108_riley_current_revision_failure_readback_v1.sql',import.meta.url),'utf8');
- assert.match(worker,/reality_read_current_riley_revision_test_outcome_v1/);
- assert.match(worker,/RILEY_CORRECTED_CODE_OWNER_SCOPE_TEST_FAILED/);
- assert.match(worker,/riley_revision_frozen_test:rileyCorrectionTest/);
+ const branch=worker.slice(worker.indexOf('const outcome=verdictReturn?'),worker.indexOf("throw Error('EXACT_PREPARED_CI_DISPATCH_PULSE_UNVERIFIED_NO_REPLAY')"));
+ assert.match(branch,/await Universe\.returnClaimedPreparedCiVerdict\(preparedArgs\)/);
+ assert.match(branch,/outcome\.status!=='EXACT_PRIVATE_CORRECTIVE_VERDICT_RETURNED_TO_CONTINUITY'/);
+ assert.match(branch,/REVIEWED_ASSERTION_REPRODUCED:'EXACT_PRIVATE_CORRECTIVE_TEST_FAILED_VERIFIED'/);
+ assert.match(branch,/p_safe_result:safeVerdictStatus/);
+ assert.match(ui,/REPAIR REJECTED · Independent frozen test failed/);
+ assert.ok(ui.indexOf("currentBlocker==='EXACT_PRIVATE_CORRECTIVE_TEST_FAILED_VERIFIED'")<
+  ui.indexOf('}else if(exactRepairAwaitingTest)'));
  assert.match(ui,/REPAIR REJECTED · Independent owner-scope test failed/);
  assert.match(ui,/you do not need to authorize another batch/);
  assert.match(boundary,/read_current_riley_revision_test_outcome_v1/);

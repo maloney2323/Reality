@@ -7,97 +7,67 @@ import assert from 'node:assert/strict';
 const candidate=readFileSync(new URL('../sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql',import.meta.url),'utf8');
 const demand=candidate.match(/CREATE OR REPLACE FUNCTION reality_internal\.read_qualifier_architecture_recovery_demand_v1\(p_shift_id uuid\)[\s\S]+?\$demand\$;/)?.[0];
 assert.ok(demand,'candidate diagnostic reader missing');
-const fixture=`
-CREATE SCHEMA reality_internal;
--- Shared source contracts used by the reader and the continuation fixture.
-CREATE TABLE reality_internal.final_loop_resume_events_v1(
- event_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),shift_id uuid,owner_id uuid,
- original_work_id text,source_ref text,signal_kind text,source_receipt_sha256 text,
- previous_receipt_sha256 text,event_causality_sha256 text,continuity_head_sha256 text,
- continuity_revision bigint,signal_next_action text,release_continuation_claim_id uuid,
- state text DEFAULT 'SHADOW_PENDING',observed_at timestamptz,governed_wake_request_id bigint,
- governed_wake_worker_run_id uuid,governed_wake_queued_at timestamptz,predispatch_delivery_recovery_receipt jsonb,
- UNIQUE(release_continuation_claim_id,continuity_revision));
-CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,worker_stage text,started_at timestamptz,finished_at timestamptz,interrupted_evidence_failure_v1 jsonb);
-CREATE TABLE reality_internal.governed_signed_worker_release_wakes_v1(worker_run_id uuid,owner_id uuid,shift_id uuid,
- release_claim_id uuid,operating_lane text,release_receipt_sha256 text,worker_lease_id uuid,running_release_sha text,registered_capabilities text[]);
-CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(incident_id uuid,owner_id uuid,shift_id uuid,
- evidence_sha256 text,phase text,investigation_attempts integer,investigation_lease_id uuid,investigation_receipt_sha256 text,kind text,evidence_key text,source_evidence jsonb,source_claim_id uuid,
- investigated_at timestamptz,model_response_id text,assigned_employee text,independent_reviewer text,
- diagnosis text,proposed_upgrade text,independent_test_requirement text,limitations text);
-CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1(
- owner_id uuid,source_ref text,intake_family text,intake_key text,
- reconciliation_checked_at timestamptz,reconciliation_receipt_sha256 text,
- reconciliation_snapshot jsonb,reconciliation_next_action text);
-CREATE TABLE reality_internal.final_loop_pr_source_plans_v1(
- plan_id uuid,owner_id uuid,shift_id uuid,source_ref text,source_proof_sha256 text,
- source_head_sha text,parent_original_work_id text,plan_fingerprint text);
-CREATE TABLE reality_internal.governed_employee_shifts_v1(
- shift_id uuid,owner_id uuid,plan_fingerprint text,authorized_at timestamptz,
- closed_at timestamptz,planned_start_at timestamptz,planned_end_at timestamptz,status text);
-CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(
- shift_id uuid,owner_id uuid,plan_fingerprint text,state text,mode text,
- authorized_at timestamptz,source_scope jsonb);
-CREATE TABLE reality_internal.riley_pr_review_originals_v1(
- shift_id uuid,owner_id uuid,original_work_id text,source_ref text,source_proof_sha256 text,
- phase text,attempts int,model_response_id text,review_body text,provider_comment_id text,settlement_receipt_id uuid);
-CREATE TABLE reality_internal.governed_employee_shift_steps_v1(
- shift_id uuid,step_index int,source_ref text,proof_sha256 text,state text);
-CREATE FUNCTION public.fid(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $f$
- SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid
-$f$;
-CREATE FUNCTION public.fhash(c text) RETURNS text LANGUAGE sql IMMUTABLE AS $f$
- SELECT 'sha256:'||repeat(c,64)
-$f$;
-CREATE FUNCTION reality_internal.final_loop_pr_review_acceptance_digest_v1(p uuid)
- RETURNS text LANGUAGE sql AS $f$ SELECT public.fhash('a') WHERE p=public.fid(3) $f$;
-CREATE FUNCTION public.reality_read_current_final_loop_proof_envelope_v1(p uuid)
- RETURNS jsonb LANGUAGE sql AS $f$
- SELECT jsonb_build_object('status','FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING',
- 'owner_id',public.fid(1),'shift_id',public.fid(2),'continuity_root_id',public.fid(4),
- 'continuity_head_sha256',public.fhash('b'),'revision',2,'independent_owner_scope_verified',true,
- 'execution_authorized',false,'jobs',jsonb_build_array(jsonb_build_object(
- 'source_ref',s.source_ref,'original_work_id',s.parent_original_work_id,
- 'source_proof_sha256',s.source_proof_sha256,'independent_source_proof_verified',true,'source_phase','BLOCKED')))
- FROM reality_internal.final_loop_pr_source_plans_v1 s WHERE s.shift_id=p
-$f$;
-CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(p uuid)
- RETURNS jsonb LANGUAGE sql AS $f$
- SELECT jsonb_build_object('owner_id',public.fid(1),'shift_id',public.fid(2),'continuity_root_id',public.fid(4),
- 'continuity_head_sha256',public.fhash('b'),'revision',2,'first_signal_anchor_verified',true,
- 'execution_authorized',false,'shift_signal_anchor',jsonb_build_object('event_id',public.fid(5)))
- WHERE p=public.fid(2)
-$f$;
-INSERT INTO reality_internal.final_loop_pr_source_plans_v1 VALUES
- (public.fid(3),public.fid(1),public.fid(2),'https://github.com/example/repo/pull/1',public.fhash('c'),repeat('d',40),'work:'||repeat('e',32),public.fhash('f'));
-INSERT INTO reality_internal.governed_employee_shifts_v1 VALUES
- (public.fid(2),public.fid(1),public.fhash('f'),now()-interval '1 hour',null,now()-interval '1 hour',now()+interval '1 hour','AWAITING_EXACT_ORIGINAL_WORK');
-INSERT INTO reality_internal.governed_employee_completion_warrants_v1 VALUES
- (public.fid(2),public.fid(1),public.fhash('f'),'ACTIVE','UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',now()-interval '1 hour',
- '[{"source_ref":"https://github.com/example/repo/pull/1","step_index":2}]');
-INSERT INTO reality_internal.riley_pr_review_originals_v1
- SELECT shift_id,owner_id,parent_original_work_id,source_ref,source_proof_sha256,'BLOCKED',0,null,null,null,null
- FROM reality_internal.final_loop_pr_source_plans_v1;
-INSERT INTO reality_internal.governed_employee_shift_steps_v1
- SELECT shift_id,2,source_ref,source_proof_sha256,'SOURCE_CHECKED' FROM reality_internal.final_loop_pr_source_plans_v1;
-INSERT INTO reality_internal.owner_continuity_qualification_routes_v1
- SELECT owner_id,source_ref,'SIGNED_SHIFT_SOURCE',shift_id::text||':2',now(),null,
- jsonb_build_object('schema','reality-governed-qualifier-cross-layer-proof-v1','owner_id',owner_id,'shift_id',shift_id,
- 'plan_id',plan_id,'source_ref',source_ref,'original_candidate_work_id',parent_original_work_id,
- 'source_head_sha',source_head_sha,'source_proof_bound',true,'lineage_packet_found',false,
- 'expected_acceptance_contract_sha256',public.fhash('a'),'warrant_mode','UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',
- 'exact_goal_event_verified',false,'exact_acceptance_approval_verified',false,'original_final_receipt_verified',false,
- 'execution_authorized',false,'next_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY',
- 'unsatisfied_gates',jsonb_build_array('SOURCE_LINEAGE_UNVERIFIED','OWNER_GOAL_ACCEPTANCE_EVENT_MISSING','EXACT_ACCEPTANCE_APPROVAL_MISSING')),
- 'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
- FROM reality_internal.final_loop_pr_source_plans_v1;
-CREATE FUNCTION public.refresh_fixture_digest() RETURNS void LANGUAGE sql AS $f$
- UPDATE reality_internal.owner_continuity_qualification_routes_v1
- SET reconciliation_receipt_sha256='sha256:'||encode(sha256(convert_to(reconciliation_snapshot::text,'UTF8')),'hex')
-$f$;
-SELECT refresh_fixture_digest();
-`;
+const fixture=readFileSync(new URL('./fixtures/reality-qualifier-demand-v1.sql',import.meta.url),'utf8');
+const diagnosticReader=candidate.match(/CREATE OR REPLACE FUNCTION public\.reality_read_qualifier_architecture_diagnostic_v1\(p_shift_id uuid\)[\s\S]+?\$diagnostic\$;/)?.[0];
+assert.ok(diagnosticReader,'candidate release-scope reader missing');
 const checks=`
+BEGIN;
+CREATE TABLE reality_internal.completed_review_fixture(owner_id uuid,shift_id uuid,original_work_id text,source_ref text,proof jsonb);
+CREATE FUNCTION reality_internal.read_completed_pinned_builder_review_input_v1(uuid,uuid,text,text)
+RETURNS jsonb LANGUAGE sql AS $f$
+ SELECT proof FROM reality_internal.completed_review_fixture r
+ WHERE r.owner_id=$1 AND r.shift_id=$2 AND r.original_work_id=$3 AND r.source_ref=$4
+$f$;
+INSERT INTO reality_internal.completed_review_fixture
+ SELECT owner_id,shift_id,parent_original_work_id,source_ref,
+ jsonb_build_object('status','PINNED_HISTORICAL_SOURCE_REOBSERVED','owner_id',owner_id,'shift_id',shift_id,
+  'original_work_id',parent_original_work_id,'source_ref',source_ref,'continuity_root_id',public.fid(4),
+  'continuity_head_sha256',public.fhash('b'),'continuity_revision',2,'historical_source_verified',true,
+  'current_execution_target_qualified',false,'execution_authorized',false,'replay_authorized',false,
+  'review_receipt_sha256',public.fhash('8')) FROM reality_internal.final_loop_pr_source_plans_v1;
+UPDATE reality_internal.owner_continuity_qualification_routes_v1 r SET reconciliation_snapshot=r.reconciliation_snapshot||
+ jsonb_build_object('historical_diagnostic_review_input',f.proof)
+ FROM reality_internal.completed_review_fixture f WHERE f.owner_id=r.owner_id AND f.source_ref=r.source_ref;
+SELECT refresh_fixture_digest();
+${diagnosticReader}
+DO $source_check$ DECLARE p jsonb; receipt jsonb; signed jsonb; BEGIN
+ p:=public.reality_read_qualifier_architecture_diagnostic_v1(public.fid(2));
+ IF NOT coalesce(p @> jsonb_build_object('status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED',
+  'shift_id',public.fid(2),'original_work_id','work:'||repeat('e',32),'historical_review_receipt_sha256',public.fhash('8'),
+  'current_execution_target_qualified',false,'investigation_authorized',false,'execution_authorized',false,
+  'next_action','REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY','replay_authorized',false),false)
+ THEN RAISE EXCEPTION 'COMPLETED_PINNED_REVIEW_DID_NOT_SELECT_CURRENT_SOURCE_CHECK: %',p;END IF;
+ receipt:=jsonb_build_object(
+   'status','EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN','canonical_source_receipt_recorded',true,
+   'owner_id',p->'owner_id','shift_id',p->'shift_id','original_work_id',p->'original_work_id','source_ref',p->'source_ref',
+   'continuity_root_id',p->'continuity_root_id','continuity_head_sha256',p->'continuity_head_sha256',
+   'continuity_revision',p->'continuity_revision','target_current_source_head_sha',p->'target_current_source_head_sha',
+   'historical_review_receipt_sha256',p->'historical_review_receipt_sha256','observed_source_head_sha',p->'target_current_source_head_sha',
+   'current_execution_target_qualified',false,'investigation_authorized',false,'execution_authorized',false,
+   'installation_authorized',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false);
+ signed:=receipt||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(receipt::text,'UTF8')),'hex'));
+ UPDATE reality_internal.owner_continuity_qualification_routes_v1
+ SET reconciliation_snapshot=reconciliation_snapshot||jsonb_build_object('current_source_verification_input',signed);
+ PERFORM public.refresh_fixture_digest();
+ p:=public.reality_read_qualifier_architecture_diagnostic_v1(public.fid(2));
+ IF p->'verified_current_source_return' IS DISTINCT FROM signed
+ THEN RAISE EXCEPTION 'CURRENT_SOURCE_RETURN_NOT_CONSUMED_BY_RELEASE_DIRECTION: %',p;END IF;
+ receipt:=receipt||jsonb_build_object('original_work_id','work:'||repeat('1',32));
+ signed:=receipt||jsonb_build_object('receipt_sha256','sha256:'||encode(sha256(convert_to(receipt::text,'UTF8')),'hex'));
+ UPDATE reality_internal.owner_continuity_qualification_routes_v1
+ SET reconciliation_snapshot=reconciliation_snapshot||jsonb_build_object('current_source_verification_input',signed);
+ PERFORM public.refresh_fixture_digest();
+ IF public.reality_read_qualifier_architecture_diagnostic_v1(public.fid(2)) ? 'verified_current_source_return'
+ THEN RAISE EXCEPTION 'FOREIGN_CURRENT_SOURCE_RETURN_ACCEPTED';END IF;
+ UPDATE reality_internal.owner_continuity_qualification_routes_v1
+ SET reconciliation_snapshot=jsonb_set(reconciliation_snapshot,'{historical_diagnostic_review_input,continuity_revision}','3');
+ PERFORM public.refresh_fixture_digest();
+ IF EXISTS(SELECT 1 FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2))
+  WHERE source_evidence ? 'historical_diagnostic_review_input')
+ THEN RAISE EXCEPTION 'STALE_PINNED_REVIEW_ESCAPED_CURRENT_SOURCE_FENCE';END IF;
+END $source_check$;
+ROLLBACK;
+
 DO $test$ DECLARE d jsonb; BEGIN
  SELECT source_evidence INTO STRICT d FROM reality_internal.read_qualifier_architecture_recovery_demand_v1(public.fid(2));
  IF d->>'diagnostic_scope' IS DISTINCT FROM 'EXISTING_EXACT_MAINTENANCE_SOURCE_INVESTIGATION_ONLY'
@@ -528,3 +498,159 @@ if(retryResult.stdout)process.stdout.write(retryResult.stdout);
 if(retryResult.stderr)process.stderr.write(retryResult.stderr);
 assert.equal(retryResult.status,0,'ephemeral failed diagnostic retry fixture failed');
 assert.match(retryResult.stdout,/FAILED_DIAGNOSTIC_RETRY_FIXTURE_PASSED/);
+
+
+// Run the actual stager's locked selection against old and current digests.
+// The signed-release and pinned-evidence qualifiers remain mandatory before this query.
+const reviewStager=candidate.slice(candidate.indexOf('CREATE OR REPLACE FUNCTION reality_internal.stage_final_loop_independent_investigation_review_v1'));
+const anchor=reviewStager.match(/SELECT c\.\* INTO sub FROM reality_internal\.final_loop_resume_conditions_v1 c[\s\S]+?FOR UPDATE;/)?.[0];
+assert.ok(anchor,'missing locked diagnostic subscription query');
+assert.ok(reviewStager.indexOf('read_qualifier_diagnostic_release_v1(a.claim_id)')<reviewStager.indexOf(anchor));
+assert.ok(reviewStager.indexOf('reality_read_pinned_builder_triage_review_evidence_v1(')<reviewStager.indexOf(anchor));
+const fixtureAnchor=anchor.replaceAll('reality_internal.','pinned_anchor_fixture.');
+const pinnedAnchorFixture=`
+BEGIN;
+CREATE SCHEMA pinned_anchor_fixture;
+CREATE TABLE pinned_anchor_fixture.final_loop_resume_conditions_v1(owner_id uuid,shift_id uuid,original_work_id text,source_ref text,
+ condition_kind text,continuity_head_sha256 text,continuity_revision bigint,state text,subscribed_receipt_sha256 text,next_qualified_action text);
+CREATE TABLE pinned_anchor_fixture.final_loop_resume_events_v1(LIKE pinned_anchor_fixture.final_loop_resume_conditions_v1, signal_kind text,
+ signal_next_action text,previous_receipt_sha256 text,observed_at timestamptz);
+DO $anchor$
+DECLARE a record;sub record;evidence jsonb; t uuid:=gen_random_uuid(); o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid();root uuid:=gen_random_uuid();
+ work text:='work:'||repeat('a',32); old_digest text:='sha256:'||repeat('1',64);fresh text:='sha256:'||repeat('2',64);
+ proof text:='sha256:'||repeat('3',64);head text:='sha256:'||repeat('4',64); source text:='https://github.com/example/repo/pull/7';
+ act text:='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'; ev text:='QUALIFIER_DIAGNOSTIC_DEMAND';
+BEGIN
+ SELECT o AS owner_id, s AS shift_id,jsonb_build_object('original_work_id',work,'source_ref',source,'continuity_head_sha256',head,
+ 'continuity_revision',22,'continuity_root_id',root,'pinned_builder_triage_event_id',t,'pinned_builder_investigation_receipt_sha256',proof) AS runtime_scope INTO a;
+ evidence:=jsonb_build_object('evidence_kind','PINNED_BUILDER_TRIAGE_DIAGNOSTIC','qualifier_receipt_sha256',fresh,
+ 'receipt_rechecked_in_ledger',true,'triage_event_id',t,'investigation_receipt_sha256',proof,'continuity_root_id',root);
+ INSERT INTO pinned_anchor_fixture.final_loop_resume_conditions_v1 VALUES(o,s,work,source,ev,head,22,'SUSPENDED',old_digest,act);
+ INSERT INTO pinned_anchor_fixture.final_loop_resume_events_v1(owner_id,shift_id,original_work_id,source_ref,continuity_head_sha256,
+ continuity_revision,state,signal_kind,signal_next_action,previous_receipt_sha256,observed_at)
+ VALUES(o,s,work,source,head,22,'SHADOW_OBSERVED',ev,act,old_digest,now());
+ ${fixtureAnchor}
+ IF NOT FOUND OR sub.subscribed_receipt_sha256<>old_digest THEN RAISE EXCEPTION 'EXACT_PINNED_REVIEW_ANCHOR_NOT_RETAINED';END IF;
+ UPDATE pinned_anchor_fixture.final_loop_resume_events_v1 SET state='SHADOW_PENDING';
+ ${fixtureAnchor}
+ IF FOUND THEN RAISE EXCEPTION 'UNCONSUMED_DIAGNOSTIC_CAN_ADVANCE';END IF;
+ UPDATE pinned_anchor_fixture.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',original_work_id='work:'||repeat('f',32);
+ ${fixtureAnchor}
+ IF FOUND THEN RAISE EXCEPTION 'DIFFERENT_ORIGINAL_CAN_ADVANCE';END IF;
+ UPDATE pinned_anchor_fixture.final_loop_resume_events_v1 SET original_work_id=work;
+ evidence:=evidence||jsonb_build_object('investigation_receipt_sha256',fresh);
+ ${fixtureAnchor}
+ IF FOUND THEN RAISE EXCEPTION 'WRONG_TRIAGE_RECEIPT_CAN_ADVANCE';END IF;
+ evidence:=evidence||jsonb_build_object('evidence_kind','QUALIFIER_ARCHITECTURE_DIAGNOSTIC','investigation_receipt_sha256',proof);
+ ${fixtureAnchor}
+ IF FOUND THEN RAISE EXCEPTION 'ORDINARY_DIAGNOSTIC_CAN_SKIP_FRESH_DIGEST';END IF;
+ UPDATE pinned_anchor_fixture.final_loop_resume_conditions_v1 SET subscribed_receipt_sha256=fresh;
+ ${fixtureAnchor}
+ IF NOT FOUND THEN RAISE EXCEPTION 'ORDINARY_EXACT_PATH_REGRESSED';END IF;
+END $anchor$;
+ROLLBACK;
+SELECT 'PINNED_REVIEW_CONSUMED_SUBSCRIPTION_ANCHOR_VERIFIED';
+`;
+const pinnedAnchorResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:pinnedAnchorFixture,encoding:'utf8'});
+if(pinnedAnchorResult.stdout)process.stdout.write(pinnedAnchorResult.stdout);
+if(pinnedAnchorResult.stderr)process.stderr.write(pinnedAnchorResult.stderr);
+assert.equal(pinnedAnchorResult.status,0,'pinned review anchor fixture failed');
+assert.match(pinnedAnchorResult.stdout,/PINNED_REVIEW_CONSUMED_SUBSCRIPTION_ANCHOR_VERIFIED/);
+
+
+// Run the actual typed verifier scope and canonical receipt writer. The
+// provider and qualifier are fixtures; no remote reads or dispatch occur.
+const sourceFns=candidate.match(/ALTER TABLE reality_internal\.final_loop_resume_events_v1 ADD COLUMN IF NOT EXISTS current_source_verification_receipt jsonb;[\s\S]+?GRANT EXECUTE ON FUNCTION public\.reality_settle_exact_current_source_verification_v1\(uuid,uuid,uuid,text,jsonb\) TO service_role;/)?.[0];
+assert.ok(sourceFns,'typed source verification SQL missing');
+const verificationFixture=`
+BEGIN;
+DO $roles$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role;END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon;END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated;END IF;
+END $roles$;
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN governed_wake_nonce uuid;
+ALTER TABLE reality_internal.governed_signed_worker_release_wakes_v1 ADD COLUMN running_release_ref text;
+CREATE TABLE reality_internal.governed_worker_release_approvals_v1(claim_id uuid,owner_id uuid,shift_id uuid,
+ release_sha text,release_ref text,state text,capability_key text,claimed_at timestamptz,provider_alias_observed_at timestamptz,
+ provider_alias_observed_deployment_id text,runtime_scope jsonb,scheduled_alias text);
+CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid,released_at timestamptz,worker_key text,
+ lease_expires_at timestamptz,claimed_at timestamptz);
+CREATE TABLE reality_internal.source_check_fixture(shift_id uuid,scope jsonb);
+CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(p uuid)
+ RETURNS jsonb LANGUAGE sql AS $d$ SELECT scope FROM reality_internal.source_check_fixture WHERE shift_id=p $d$;
+CREATE OR REPLACE FUNCTION reality_internal.read_completed_pinned_builder_review_input_v1(uuid,uuid,text,text)
+ RETURNS jsonb LANGUAGE sql AS $d$
+ SELECT jsonb_build_object('continuity_root_id',scope->>'continuity_root_id',
+  'review_receipt_sha256',scope->>'historical_review_receipt_sha256','review_worker_run_id',public.fid(203))
+ FROM reality_internal.source_check_fixture WHERE shift_id=$2 AND scope->>'owner_id'=$1::text
+  AND scope->>'original_work_id'=$3 AND scope->>'source_ref'=$4
+ $d$;
+${sourceFns}
+GRANT USAGE ON SCHEMA reality_internal TO service_role;
+GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+SET ROLE service_role;
+DO $verify$
+DECLARE sid uuid:=public.fid(201); owner uuid:=public.fid(202); root uuid:=public.fid(204); run uuid:=public.fid(205);
+ ev uuid:=public.fid(206); lease uuid:=public.fid(207); rel uuid:=public.fid(208);
+ ref text:='https://github.com/example/repo/pull/5'; work text:='work:'||repeat('4',32);
+ sha text:=repeat('5',40); head text:=public.fhash('6'); hist text:=public.fhash('7'); qual text:=public.fhash('8');
+ q jsonb; authority jsonb; scope jsonb; observation jsonb; recorded jsonb; reread jsonb; now_at timestamptz:=clock_timestamp();
+BEGIN
+ q:=jsonb_build_object('status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED','owner_id',owner,'shift_id',sid,
+  'original_work_id',work,'source_ref',ref,'continuity_root_id',root,'continuity_head_sha256',head,'continuity_revision',2,
+  'qualifier_receipt_sha256',qual,'historical_review_receipt_sha256',hist,'target_current_source_head_sha',repeat('a',40),
+  'current_execution_target_qualified',false,'investigation_authorized',false,'execution_authorized',false,
+  'installation_authorized',false,'replay_authorized',false);
+ authority:=q||jsonb_build_object('diagnostic_only',true,'current_source_verification_only_v1',true,
+  'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,'target_deployment_id','fixture');
+ INSERT INTO reality_internal.source_check_fixture VALUES(sid,q);
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
+  (lease,NULL,'preview-governed-employee-shift-worker',now_at+interval '1 minute',now_at-interval '2 seconds');
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,worker_stage,started_at) VALUES
+  (run,'STARTED','EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION',now_at-interval '1 second');
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES
+  (rel,owner,sid,sha,'fixture','CLAIMED_ONCE','REQUALIFY_EXISTING_CONTINUITY_SOURCE',now_at-interval '3 seconds',
+   now_at-interval '2 seconds','fixture',authority,'fixture');
+ INSERT INTO reality_internal.final_loop_resume_events_v1(
+  event_id,owner_id,shift_id,original_work_id,source_ref,signal_kind,signal_next_action,state,
+  governed_wake_nonce,governed_wake_request_id,governed_wake_queued_at,release_continuation_claim_id,
+  continuity_head_sha256,continuity_revision,previous_receipt_sha256,source_receipt_sha256,event_causality_sha256)
+ VALUES(ev,owner,sid,work,ref,'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW','SHADOW_PENDING',
+  public.fid(209),99,now_at,rel,head,2,hist,qual,
+  'sha256:'||encode(sha256(convert_to(sid::text||'|'||work||'|'||head||'|2|'||hist||'|'||qual,'UTF8')),'hex'));
+ IF reality_internal.read_exact_current_source_verifier_wake_v1(ev,run,public.fid(999),sha,false) IS NOT NULL
+  OR reality_internal.read_exact_current_source_verifier_wake_v1(ev,run,lease,repeat('a',40),false) IS NOT NULL
+ THEN RAISE EXCEPTION 'WRONG_VERIFIER_LEASE_OR_RELEASE';END IF;
+ scope:=reality_internal.read_exact_current_source_verifier_wake_v1(ev,run,lease,sha,false);
+ IF scope IS NULL OR scope->>'historical_review_receipt_sha256' IS DISTINCT FROM hist
+ THEN RAISE EXCEPTION 'EXACT_SOURCE_VERIFIER_SCOPE_MISSING';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_worker_run_id=run WHERE event_id=ev;
+ INSERT INTO reality_internal.governed_signed_worker_release_wakes_v1(
+  worker_run_id,owner_id,shift_id,release_claim_id,operating_lane,release_receipt_sha256,worker_lease_id,running_release_sha,running_release_ref,registered_capabilities)
+ VALUES(run,owner,sid,rel,'NORMAL_SIGNED_SHIFT',public.fhash('9'),lease,sha,'fixture',ARRAY['VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW']);
+ observation:=(scope-ARRAY['target_current_source_head_sha','lease_expires_at','worker_started_at','source_check_only','event_id','worker_lease_id','historical_review_worker_run_id'])||
+  jsonb_build_object('wake_event_id',ev,'release_sha',sha,'expected_source_head_sha',repeat('a',40),
+   'observed_source_head_sha',repeat('b',40),'provider_proof_sha256',public.fhash('9'),
+   'first_checked_at',now_at,'second_checked_at',now_at,'status','SIGNED_CURRENT_SOURCE_CHANGED_RECEIPT_REQUIRED',
+   'independent_source_observation_completed',true,'current_execution_target_qualified',false,'canonical_source_receipt_recorded',false,
+   'read_only',true,'original_job_completed',false,'installation_authorized',false,'production_changed',false);
+ IF public.reality_settle_exact_current_source_verification_v1(ev,run,lease,sha) IS NOT NULL OR
+  public.reality_settle_exact_current_source_verification_v1(ev,run,lease,sha,observation||'{"investigation_authorized":true}') IS NOT NULL
+ THEN RAISE EXCEPTION 'MISSING_OR_FORGED_CURRENT_SOURCE_RECEIPT_ACCEPTED';END IF;
+ recorded:=public.reality_settle_exact_current_source_verification_v1(ev,run,lease,sha,observation);
+ reread:=public.reality_settle_exact_current_source_verification_v1(ev,run,lease,sha);
+ IF NOT coalesce(recorded @> '{"canonical_source_receipt_recorded":true,"receipt_independently_reread":false,"source_head_matches_qualified_target":false,"current_execution_target_qualified":false}'::jsonb,false)
+  OR NOT coalesce(reread @> jsonb_build_object('receipt_independently_reread',true,'receipt_sha256',recorded->>'receipt_sha256'),false)
+  OR public.reality_settle_exact_current_source_verification_v1(ev,run,lease,sha,observation) IS NOT NULL
+ THEN RAISE EXCEPTION 'SOURCE_RECEIPT_READBACK_OR_REPLAY_FENCE_FAILED % %',recorded,reread;END IF;
+END $verify$;
+RESET ROLE;
+ROLLBACK;
+SELECT 'EXACT_SIGNED_CURRENT_SOURCE_RECEIPT_REOBSERVED_NO_REPLAY';
+`;
+const sourceResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:verificationFixture,encoding:'utf8'});
+if(sourceResult.stdout)process.stdout.write(sourceResult.stdout);
+if(sourceResult.stderr)process.stderr.write(sourceResult.stderr);
+assert.equal(sourceResult.status,0,'exact current source receipt fixture failed');
+assert.match(sourceResult.stdout,/EXACT_SIGNED_CURRENT_SOURCE_RECEIPT_REOBSERVED_NO_REPLAY/);

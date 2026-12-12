@@ -2254,7 +2254,34 @@ async function refreshShiftStatus(){
        'VERIFIED_CURRENT_OWNER_EXECUTION'&&
        data.shift_execution_graph?.shift_id===activeState.shift_id?
         data.shift_execution_graph:null;
-      if(currentBlocker==='RILEY_CORRECTED_CODE_OWNER_SCOPE_TEST_FAILED'){
+      const exactRepairUnverified=[
+       'WORKER_EXACT_SAME_ORIGINAL_RECOVERY_UNVERIFIED',
+       'WORKER_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE_UNVERIFIED',
+       'WORKER_EXACT_SIGNED_CAPABILITY_ADAPTER_NOT_CONNECTED_UNVERIFIED'
+      ].includes(currentBlocker);
+      const exactRepairAwaitingTest=[
+       'SAME_ORIGINAL_RECOVERY_PATCH_RECORDED',
+       'EXACT_SIGNED_MAINTENANCE_CANDIDATE_RETURN_VERIFIED'
+      ].includes(currentBlocker);
+      if(currentBlocker==='SIGNED_MAINTENANCE_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_REQUIRED'){
+       showRileyNextAction('OWNER WORK NOT VERIFIED · Keep the existing shift',
+        'Reality verified the source handoff, but has not verified the exact owner business job and what counts as completion. '+
+        'A maintenance repair does not settle that job. Do not start a duplicate shift.');
+      }else if(currentBlocker==='EXACT_PRIVATE_CORRECTIVE_TEST_FAILED_VERIFIED'){
+       showRileyNextAction('REPAIR REJECTED · Independent frozen test failed',
+        'The independent test reproduced the failure on the exact correction. This receipt does not approve installation. '+
+        'Any next correction must use the existing shift and its authorization; you do not need to authorize another batch.');
+      }else if(currentBlocker==='EXACT_PRIVATE_CORRECTIVE_TEST_OUTCOME_UNCONFIRMED'){
+       showRileyNextAction('REPAIR OUTCOME UNCONFIRMED · Reconciliation needed',
+        'Reality must reconcile the recorded outcome before it can retry. Do not start a duplicate shift.');
+      }else if(exactRepairUnverified){
+       showRileyNextAction('BLOCKED AT REPAIR EXECUTION · Your shift remains authorized',
+        'The latest signed worker could not verify this repair step. No successful repair or installation is confirmed by this receipt. '+
+        'Check the existing shift’s recovery evidence. Do not start a duplicate shift.');
+      }else if(exactRepairAwaitingTest){
+       showRileyNextAction('CORRECTION RECORDED · Independent test not confirmed',
+        'The signed worker recorded a candidate on the existing shift. This receipt does not prove the candidate passed testing or is approved for installation.');
+      }else if(currentBlocker==='RILEY_CORRECTED_CODE_OWNER_SCOPE_TEST_FAILED'){
        showRileyNextAction('REPAIR REJECTED · Independent owner-scope test failed',
         'Reality generated and tested a revised candidate for issue #263. '+
         'The independent original-job suite rejected it because an owner-identity mismatch '+
@@ -2300,9 +2327,13 @@ async function refreshShiftStatus(){
         briefing.verified_source_checks>=0&&briefing.verified_source_checks<=5?
         briefing.verified_source_checks:null;
       const block=activeState.status==='AWAITING_EXACT_ORIGINAL_WORK'?
-        (currentBlocker==='RILEY_REPAIR_CANDIDATE_AND_CANONICAL_QUEUE_NOT_READY'?
-         ' REPAIR EXECUTION BLOCKER: original #263 is admitted, but no tested model-written candidate is staged and no canonical capability job is eligible. This is not a verified code repair. The existing shift must continue without duplicate authorization.':
-         ' QUALIFICATION BLOCKER: source checks are complete but the exact canonical original-job execution is not yet independently eligible. This is NOT a completed repair. Do not start another shift.') :'';
+        (exactRepairUnverified?
+         ' REPAIR EXECUTION BLOCKER: the exact repair step was not verified. Do not start another shift.':
+         exactRepairAwaitingTest?
+         ' CORRECTION RECORDED: the worker receipt does not establish independent testing or installation.':
+         currentBlocker==='RILEY_REPAIR_CANDIDATE_AND_CANONICAL_QUEUE_NOT_READY'?
+         ' REPAIR EXECUTION BLOCKER: no tested repair is staged and no canonical capability job is eligible. This is not a verified repair. The existing shift remains authorized.':
+         ' QUALIFICATION BLOCKER: the exact canonical original-job execution was not independently confirmed. This is not a verified repair. Do not start another shift.') :'';
       node.textContent='Existing '+(activeState.completion_bound?
        'completion-bound job batch':'time-boxed '+activeState.duration_hours+'h shift')+' · '+activeState.status+
         ' · '+activeState.shift_id+' · '+

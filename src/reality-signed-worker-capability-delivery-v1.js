@@ -1,3 +1,5 @@
+import {MAINTENANCE_TARGET_REVIEW_RELEASE,exactMaintenanceTargetReviewerDirection}
+ from './reality-exact-maintenance-target-review-direction-v1.js';
 // Signed worker capability delivery is a separate evidence gate from
 // classification, approval, executor claims, verification and settlement.
 // An installed preview cannot be called "activated" until the *scheduled*
@@ -30,8 +32,10 @@ export function validSourceAdmissionScope(s){
   HASH.test(s.source_proof_sha256||'')&&HASH.test(s.source_manifest_sha256||'')&&HASH.test(s.source_plan_digest_sha256||'')&&
   /^https:\/\/github[.]com\/maloney2323\/Reality\/pull\/[1-9][0-9]*$/.test(s.source_ref||'');
 }
+export const SAVED_CHAT_CI_RELEASE='VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI';
 export function qualifiedWorkerRuntime(candidate,env){
- if(candidate?.environment==='ISOLATED_PREVIEW')return candidate.isolated_database_independently_verified===true;
+ if(candidate?.environment==='ISOLATED_PREVIEW')
+  return candidate.capability_key!==SAVED_CHAT_CI_RELEASE&&candidate.isolated_database_independently_verified===true;
  if(candidate?.environment!=='CANONICAL_BENCHMARK_PREVIEW'||candidate.isolated_database_independently_verified!==false||
   (env&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'))return false;
  const s=candidate.runtime_scope;
@@ -47,8 +51,28 @@ export function qualifiedWorkerRuntime(candidate,env){
   UUID.test(s.continuity_root_id||'')&&Number.isSafeInteger(s.continuity_revision)&&s.continuity_revision>0&&
   Number.isSafeInteger(s.cron_job_id)&&s.cron_job_id>0&&Number.isSafeInteger(s.gateway_ci_run_id)&&s.gateway_ci_run_id>0&&
   (s.capability_key==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'?(validSourceAdmissionScope(s)&&s.independent_admission_ci_verified===true&&
-   Number.isSafeInteger(s.admission_ci_run_id)&&s.admission_ci_run_id>0&&s.admission_ci_run_id!==s.gateway_ci_run_id):(HASH.test(s.qualifier_receipt_sha256||'')&&/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')))&&/^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(s.source_ref||'')&&
-  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(s.capability_key)&&
+   Number.isSafeInteger(s.admission_ci_run_id)&&s.admission_ci_run_id>0&&s.admission_ci_run_id!==s.gateway_ci_run_id):(HASH.test(s.qualifier_receipt_sha256||'')&&/^work:[a-f0-9]{32}$/.test(s.original_work_id||'')))&&(s.capability_key===SAVED_CHAT_CI_RELEASE?
+   /^supabase:reality_chat_messages:[a-f0-9-]{36}$/.test(s.source_ref||''):
+   /^https:\/\/github[.]com\/maloney2323\/Reality\/(issues|pull)\/[1-9][0-9]*$/.test(s.source_ref||''))&&
+  ['REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY',MAINTENANCE_TARGET_REVIEW_RELEASE,SAVED_CHAT_CI_RELEASE].includes(s.capability_key)&&
+  (s.capability_key!==SAVED_CHAT_CI_RELEASE||(s.diagnostic_only!==true&&s.chat_goal_qualification_only===true&&
+   s.candidate_ci_only===true&&s.installation_authorized===false&&s.external_publication_authorized===false&&
+   s.replay_authorized===false&&/^[a-f0-9]{64}$/.test(s.message_sha256||'')&&
+   SHA.test(s.saved_chat_artifact_commit_sha||'')&&HASH.test(s.saved_chat_candidate_sha256||'')&&
+   UUID.test(s.saved_chat_request_id||'')&&UUID.test(s.saved_chat_conversation_id||'')&&
+   UUID.test(s.saved_chat_publisher_worker_run_id||'')&&UUID.test(s.saved_chat_publish_event_id||'')&&
+   /^dpl_[A-Za-z0-9_-]{8,75}$/.test(s.target_deployment_id||'')&&
+   HASH.test(s.saved_chat_qualification_set_sha256||'')&&Number.isSafeInteger(s.saved_chat_continuity_ci_run_id)&&
+   s.saved_chat_continuity_ci_run_id>0&&s.saved_chat_continuity_ci_run_id!==s.gateway_ci_run_id))&&
+  (s.capability_key!==MAINTENANCE_TARGET_REVIEW_RELEASE||(!!exactMaintenanceTargetReviewerDirection(s)&&
+   s.maintenance_id===s.exact_target_review_artifact.maintenance_id&&s.independent_target_review_continuity_ci_verified===true&&
+   Number.isSafeInteger(s.target_review_continuity_ci_run_id)&&s.target_review_continuity_ci_run_id>0&&
+   s.target_review_continuity_ci_run_id!==s.gateway_ci_run_id))&&
+  (s.capability_key!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'||(
+   s.isolated_frozen_ci_only===true&&s.external_publication_authorized===false&&s.installation_authorized===false&&
+   HASH.test(s.prepared_ci_runner_proof_sha256||'')&&HASH.test(s.approved_runnable_artifact_sha256||'')&&
+   /^sbx_[A-Za-z0-9_-]{8,110}$/.test(s.prepared_ci_sandbox_session_id||'')&&
+   /^[a-f0-9]{40}$/.test(s.approved_runnable_commit_sha||'')))&&
   (s.diagnostic_only!==true||(s.capability_key==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&
    UUID.test(s.diagnostic_incident_id||'')&&HASH.test(s.diagnostic_evidence_sha256||'')&&
    s.independent_diagnostic_ci_verified===true&&Number.isSafeInteger(s.diagnostic_ci_run_id)&&
@@ -292,8 +316,15 @@ export async function deliverOnceApprovedSignedWorkerCapability({
   return base('SIGNED_CAPABILITY_DELIVERY_OLD_ALIAS_UNVERIFIED',{
    provider_assignment_attempted:false
   });
- if(oldAlias.resolved_release_sha===targetReleaseSha&&
-   oldAlias.resolved_branch===targetReleaseRef)
+ const sameTarget=oldAlias.resolved_release_sha===targetReleaseSha&&oldAlias.resolved_branch===targetReleaseRef;
+ const chatVerifier=capabilityKey===SAVED_CHAT_CI_RELEASE;
+ // The publication belongs to the same deployed code. Only the exact
+ // owner's verifier claim is new; never repoint an alias for this action.
+ if(chatVerifier&&(!sameTarget||oldAlias.alias!==scheduledAlias||releaseCandidate.runtime_scope?.owner_id!==ownerId||
+   oldAlias.deployment_id!==releaseCandidate.runtime_scope?.target_deployment_id||
+   releaseCandidate.runtime_scope.saved_chat_continuity_ci_run_id===ci.run_id))
+  return base('SIGNED_SAVED_CHAT_CI_ALIAS_OR_INDEPENDENT_PROOF_UNVERIFIED',{provider_assignment_attempted:false});
+ if(sameTarget&&!chatVerifier)
   return base('SIGNED_CAPABILITY_DELIVERY_ALIAS_ALREADY_TARGET_NO_REPLAY',{
    provider_assignment_attempted:false,
    next_governed_action:'OBSERVE_ACTUAL_SIGNED_WORKER_WAKE_ON_SAME_SHIFT'
@@ -346,6 +377,14 @@ export async function deliverOnceApprovedSignedWorkerCapability({
   return base('SIGNED_CAPABILITY_DELIVERY_OLD_ALIAS_DRIFT_NO_WRITE',{
    provider_assignment_attempted:false
   });
+ if(chatVerifier){
+  if(before.alias!==scheduledAlias||before.deployment_id!==oldAlias.deployment_id||
+    before.preview_only!==true||before.project_verified!==true)
+   return base('SIGNED_CAPABILITY_DELIVERY_OLD_ALIAS_DRIFT_NO_WRITE',{provider_assignment_attempted:false});
+  return base('SIGNED_CAPABILITY_DELIVERY_ALIAS_VERIFIED_AWAITING_WORKER_WAKE',{
+   provider_assignment_attempted:false,claim_id:claim.claim_id,signed_worker_wake_required:true
+  });
+ }
  // The existing one-use claim is durable before provider mutation. If the
  // acknowledgement is lost, read the actual provider state immediately.
  // An unchanged alias is NOT proof the timed-out write never executed;

@@ -69,7 +69,15 @@ test('false installer success or false denial fails closed',async()=>{
 test('worker surfaces the installed service proof separately from approval',()=>{
  const s=readFileSync(new URL(
   '../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- assert.match(s,/checkNative263LiveOwnerApprovalFence/);
- assert.match(s,/native_live_installer_approval_fence:nativeInstallerApprovalFence/);
- assert.match(s,/NATIVE263_EXACT_INSTALLER_LIVE_DENIAL_UNVERIFIED/);
+ assert.match(s,/draft\.status/);
+ assert.match(s,/Universe\.isVerifiedOriginalDeliveryWakeResult\(draft\)/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const ledger=universe.indexOf('let observed;',universe.indexOf('const providerReportsInstall='));
+ const readback=universe.indexOf("await call(db,'reality_read_general_original_install_scope_v1'",ledger);
+ const result=universe.indexOf('if(providerReportsInstall)return freeze',readback);
+ assert.ok(ledger>=0&&readback>ledger&&result>readback);
+ assert.match(universe.slice(readback,result),/observed\.installed_commit_sha!==outcome\.installed_commit_sha/);
+ assert.match(universe.slice(readback,result),/observed\.original_job_completed!==false/);
+ const gate=readFileSync(new URL('../.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml',import.meta.url),'utf8');
+ assert.match(gate,/check node --test test\/reality-exact-original-delivery-return\.test\.js/);
 });

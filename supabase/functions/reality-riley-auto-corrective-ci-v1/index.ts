@@ -49,7 +49,7 @@ async function rpc(name,body,key){
  if(!['reality_read_next_riley_auto_corrective_ci_v1',
       'reality_record_riley_auto_corrective_staging_v1',
       'reality_record_riley_auto_corrective_ci_v1',
-      'reality_read_next_same_original_recovery_candidate_v2',
+      'reality_read_exact_same_original_recovery_ci_candidate_v2',
       'reality_record_same_original_recovery_staging_v2',
       'reality_record_same_original_recovery_ci_v2',
       'reality_record_same_original_frozen_ci_attestation_v1'].includes(name))
@@ -86,6 +86,13 @@ async function source(token,path,ref){
  if(await blob(bytes)!==v.sha)refuse('SOURCE_GIT_BLOB_HASH_CHANGED');
  return {bytes,text:new TextDecoder().decode(bytes),sha:v.sha};
 }
+// Report lineage from the independently selected ledger row, never the request body.
+function recoveryCiReadbackScope(c){
+ return {attempt_id:c.attempt_id,attempt_number:c.attempt_number,
+  owner_id:c.owner_id,shift_id:c.shift_id,source_commit_sha:c.source_commit_sha,
+  proposed_sha256:c.proposed_sha256,model_response_id:c.model_response_id};
+}
+
 function validClaim(c,recovery=false){
  if(c?.status!==(recovery?'SAME_ORIGINAL_RECOVERY_CANDIDATE_READY_FOR_CI':
    'EXACT_SAME_SHIFT_CORRECTIVE_DRAFT_READY_FOR_CI')||
@@ -227,7 +234,7 @@ async function verifyPinnedFrozenCiAttestation(
  return response(run.conclusion==='success'?
   'CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED':
   'CORRECTIVE_CI_REJECTED_ORIGINAL_REMAINS_OPEN',200,{
-  attempt_id:c.attempt_id,attempt_number:c.attempt_number,
+  ...recoveryCiReadbackScope(c),
   original_work_id:c.original_work_id,candidate_commit_sha:head,
   verification_runner_commit_sha:attestSha,
   independent_run_url:run.html_url,independent_ci_verified:true,
@@ -240,6 +247,15 @@ async function verifyPinnedFrozenCiAttestation(
 async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
  const branch='reality/riley/auto-corrective-'+c.original_work_id.slice(5)+
    (recovery?'-a'+c.attempt_number:'');
+ // The existing ledger is the authority for whether publication is fresh.
+ // Once staged, loss or drift of the provider ref is not permission to
+ // recreate its branch, rewrite its bytes, or pin a different revision.
+ const pinned=recovery&&c.attempt_phase==='CANDIDATE_STAGED';
+ if(recovery&&(
+    !['MODEL_PATCH_RECORDED','CANDIDATE_STAGED'].includes(c.attempt_phase)||
+    (pinned?(c.candidate_staged_branch!==branch||!SHA.test(c.candidate_staged_commit_sha||'')):
+     (c.candidate_staged_branch!=null||c.candidate_staged_commit_sha!=null))))
+  refuse('EXACT_CANDIDATE_STAGING_STATE_UNVERIFIED_NO_WRITE');
  const current=await exact(token,'/git/ref/heads/'+baseBranch);
  if(current.ref!=='refs/heads/'+baseBranch||
     !SHA.test(current.object?.sha||''))
@@ -268,6 +284,9 @@ async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
    await digest(patched)!==c.proposed_sha256)
   refuse('PROPOSED_SOURCE_SHA256_MISMATCH');
  let ref=await github(token,'/git/ref/heads/'+branch);
+ if(pinned&&(!ref.ok||ref.data?.ref!=='refs/heads/'+branch||
+    ref.data.object?.sha!==c.candidate_staged_commit_sha))
+  refuse('PINNED_CANDIDATE_BRANCH_UNVERIFIED_NO_WRITE');
  if(ref.status===404){
   const created=await github(token,'/git/refs','POST',{
    ref:'refs/heads/'+branch,sha:baseSha});
@@ -276,25 +295,30 @@ async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
   if(!ref.ok||ref.data?.ref!=='refs/heads/'+branch)
    return response('CANDIDATE_BRANCH_CREATION_UNVERIFIED_RECHECK_NEXT_WAKE',503);
  }else if(!ref.ok)refuse('CANDIDATE_BRANCH_READ_UNVERIFIED');
- const currentHead=ref.data?.object?.sha;
- if(!SHA.test(currentHead||''))refuse('CANDIDATE_BRANCH_HEAD_INVALID');
- let candidate=await source(token,TARGET,currentHead);
+ let verifiedHead=ref.data?.object?.sha;
+ if(ref.data?.ref!=='refs/heads/'+branch||!SHA.test(verifiedHead||''))
+  refuse('CANDIDATE_BRANCH_HEAD_INVALID');
+ let candidate=await source(token,TARGET,verifiedHead);
  if(await digest(candidate.bytes)!==c.proposed_sha256){
-  if(candidate.sha!==c.source_blob_sha||currentHead!==baseSha)
+  if(pinned)refuse('PINNED_CANDIDATE_BYTES_DRIFTED_NO_WRITE');
+  if(candidate.sha!==c.source_blob_sha||verifiedHead!==baseSha)
    refuse('CANDIDATE_BRANCH_CONFLICT_OR_DRIFT_NO_WRITE');
   const written=await github(token,'/contents/'+TARGET,'PUT',{
    message:'test(reality): stage signed original '+c.original_work_id+
      ' corrective candidate for independent CI only',
    branch,sha:c.source_blob_sha,content:toBase64(patched)});
   ref=await github(token,'/git/ref/heads/'+branch);
-  if(!ref.ok||!SHA.test(ref.data?.object?.sha||''))
+  if(!ref.ok||ref.data?.ref!=='refs/heads/'+branch||!SHA.test(ref.data?.object?.sha||''))
    return response('CANDIDATE_WRITE_UNKNOWN_RECHECK_NEXT_WAKE',503);
-  candidate=await source(token,TARGET,ref.data.object.sha);
+  verifiedHead=ref.data.object.sha;
+  candidate=await source(token,TARGET,verifiedHead);
   if(await digest(candidate.bytes)!==c.proposed_sha256)
    return response('CANDIDATE_WRITE_NOT_INDEPENDENTLY_RECONCILED',503);
  }
- const head=(await exact(token,'/git/ref/heads/'+branch)).object?.sha;
- if(!SHA.test(head||''))refuse('TEST_CANDIDATE_COMMIT_READBACK_INVALID');
+ const observed=await exact(token,'/git/ref/heads/'+branch);
+ const head=observed.object?.sha;
+ if(observed.ref!=='refs/heads/'+branch||head!==verifiedHead)
+  refuse('CANDIDATE_PIN_CHANGED_NO_WRITE');
  const staged=await rpc(recovery?
    'reality_record_same_original_recovery_staging_v2':
    'reality_record_riley_auto_corrective_staging_v1',{
@@ -430,6 +454,7 @@ async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
  if(recovery&&exactRuns.length===0&&!isGatewayFrozen&&matched&&matched.conclusion!=='failure')
   refuse('RECOVERY_GATEWAY_FALLBACK_FAILURE_ONLY');
  if(!matched)return response('CORRECTIVE_CANDIDATE_STAGED_AWAITING_INDEPENDENT_CI',200,{
+   ...(recovery?recoveryCiReadbackScope(c):{}),
    original_work_id:c.original_work_id,model_response_id:c.model_response_id,
    candidate_branch:branch,candidate_commit_sha:head,
    independent_ci_verified:false});
@@ -449,6 +474,7 @@ async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
    Number.isSafeInteger(j.id)&&Array.isArray(j.steps));
  if(isGatewayFrozen&&relevant.length===0)
   return response('CORRECTIVE_CANDIDATE_STAGED_AWAITING_EXACT_FROZEN_CI',200,{
+   ...(recovery?recoveryCiReadbackScope(c):{}),
    original_work_id:c.original_work_id,model_response_id:c.model_response_id,
    candidate_branch:branch,candidate_commit_sha:head,
    independent_ci_verified:false});
@@ -526,7 +552,7 @@ async function stageOrObserve(c,token,baseBranch,baseSha,key,recovery=false){
  return response(run.conclusion==='success'?
   'CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED':
   'CORRECTIVE_CI_REJECTED_ORIGINAL_REMAINS_OPEN',200,{
-    ...(recovery?{attempt_id:c.attempt_id,attempt_number:c.attempt_number}:{}),
+    ...(recovery?recoveryCiReadbackScope(c):{}),
     original_work_id:c.original_work_id,candidate_commit_sha:head,
     independent_run_url:run.html_url,independent_ci_verified:true,
     original_job_completed:false,installation_authorized:false});
@@ -550,9 +576,10 @@ Deno.serve(async req=>{
      body.base_branch.startsWith('reality/riley/'))
     refuse('TRUSTED_ISOLATED_PREVIEW_BASE_ONLY');
   const recovery=body.version===2;
+  if(recovery&&!Object.hasOwn(body,'expected_scope'))refuse('EXACT_RECOVERY_SCOPE_REQUIRED_NO_PROVIDER_EFFECT');
   const c=await rpc(recovery?
-   'reality_read_next_same_original_recovery_candidate_v2':
-   'reality_read_next_riley_auto_corrective_ci_v1',{},secret);
+   'reality_read_exact_same_original_recovery_ci_candidate_v2':
+   'reality_read_next_riley_auto_corrective_ci_v1',recovery?{p_expected:body.expected_scope}:{},secret);
   if((recovery&&[
     'NO_UNTESTED_SAME_ORIGINAL_RECOVERY_CANDIDATE',
     'NO_OWNER_WARRANTED_RECOVERY_PATCH_FOR_CI'].includes(c.status))||
@@ -560,7 +587,6 @@ Deno.serve(async req=>{
     'NO_UNTESTED_SAME_ORIGINAL_CORRECTIVE_REVISION',
     'NO_CURRENT_OWNER_WARRANTED_CORRECTIVE_CI'].includes(c.status)))
     return response(c.status);
-  validClaim(c,recovery);
   // Selection is not authority. Reject a stale selection before any provider
   // work, then keep the existing source and atomic staging/CI receipt fences.
   if(Object.hasOwn(body,'expected_scope')){
@@ -572,6 +598,23 @@ Deno.serve(async req=>{
       fields.some(k=>!Object.hasOwn(expected,k)||expected[k]!==c[k]))
     refuse('SELECTED_SCOPE_CHANGED_NO_PROVIDER_EFFECT');
   }
+  if(recovery&&c.status==='SAME_ORIGINAL_RECOVERY_CI_TERMINAL_RECEIPT_READ_ONLY'){
+   if(c.read_only!==true||c.independent_ci_verified!==true||
+      !SHA.test(c.candidate_commit_sha||'')||
+      !Number.isSafeInteger(c.independent_run_id)||c.independent_run_id<=10000||
+      c.independent_run_url!=='https://github.com/maloney2323/Reality/actions/runs/'+c.independent_run_id||
+      !['success','failure'].includes(c.ci_conclusion)||c.installation_authorized!==false||
+      c.original_job_completed!==false||c.production_changed!==false)
+    refuse('EXACT_STORED_RECOVERY_CI_RECEIPT_UNVERIFIED');
+   return response(c.ci_conclusion==='success'?
+    'CORRECTIVE_CI_PASSED_EXACT_INSTALL_REVIEW_REQUIRED':
+    'CORRECTIVE_CI_REJECTED_ORIGINAL_REMAINS_OPEN',200,{
+     ...recoveryCiReadbackScope(c),original_work_id:c.original_work_id,
+     candidate_commit_sha:c.candidate_commit_sha,independent_run_url:c.independent_run_url,
+     independent_ci_verified:true,read_only:true
+   });
+  }
+  validClaim(c,recovery);
   const token=Deno.env.get('REALITY_GITHUB_BROKER_TOKEN')||'';
   if(token.length<25)
    return response('ISOLATED_GITHUB_CANDIDATE_WRITER_NOT_CONFIGURED',503);

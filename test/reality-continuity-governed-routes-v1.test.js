@@ -46,15 +46,17 @@ test('source observations cannot impersonate canonical original, authorization o
  assert.doesNotMatch(routing,/\b(?:update|insert into)\s+reality_internal\.governed_employee_original_claims_v1/i);
  assert.doesNotMatch(routing,/\b(?:update|insert into)\s+reality_internal\.genuine_preview_install_approvals_v1/i);
 });
-test('existing signed worker advances after durable intake, never on model message or client permission',()=>{
+test('existing signed worker delegates admission routing after exact proof, never on model request',()=>{
+ const universe=file('../src/reality-universe-interface-v1.js');
+ const qualifier=file('../src/reality-final-loop-pr-source-handoff-v1.js');
  assert.match(boundary,/reconcile_continuity_qualification_routes_v1/);
- assert.match(worker,/continuousQualificationInbox.status===/);
- assert.match(worker,/reality_reconcile_continuity_qualification_routes_v1/);
- assert.match(worker,/p_worker_run_id:actualWorkerRunId/);
- assert.match(worker,/continuity_qualification_routes:continuityQualificationRoutes/);
- assert.match(worker,/status:'CONTINUITY_QUALIFICATION_ROUTE_UNVERIFIED'/);
- assert.match(worker,/new_original_admitted!==false/);
- assert.doesNotMatch(worker,/const continuityQualificationRoutes=.*reality_authorize_employee_shift_v1/);
+ assert.match(universe,/returnAdmittedOriginalToExistingQualifier/);
+ assert.match(worker,/workerStage='SOURCE_ADMISSION_EXISTING_QUALIFIER_RETURN'/);
+ assert.match(worker,/Universe\.returnAdmittedOriginalToExistingQualifier/);
+ assert.match(qualifier,/await call\(db,'reality_reconcile_continuous_qualification_inbox_v1'/);
+ assert.match(qualifier,/await call\(db,'reality_reconcile_continuity_qualification_routes_v1'/);
+ assert.match(qualifier,/new_original_admitted!==false/);
+ assert.doesNotMatch(qualifier,/reality_authorize_employee_shift_v1/);
 });
 test('owner readback projects independently routed status and retains approval barriers',()=>{
  assert.match(readback,/left join reality_internal\.owner_continuity_qualification_routes_v1 r/);

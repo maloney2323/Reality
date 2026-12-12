@@ -8217,7 +8217,11 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
     // Do not reload history here: the temporary answer is intentionally not
     // persisted, and a reload would silently erase it. The original user turn
     // remains saved and is eligible for the existing exact-ID recovery control.
-    status('Reality answered, but its goal-state provider could not verify a saved reply. This is temporary advice, not an approval or work receipt. Check for an existing saved answer under the original message.');
+    const ownerRecordsUnavailable=Array.isArray(data.contextual_readback_status?.unavailable_sources)&&
+     data.contextual_readback_status.unavailable_sources.includes('owner_context');
+    status(ownerRecordsUnavailable?
+     'This preview could not read verified operational records or confirm that this reply was saved. This reply is not an approval or work receipt.':
+     'Reality could not confirm that this reply was saved. The reply is temporary, not an approval or work receipt. Check under the original message for a saved answer.');
     return;
    }
    void Promise.allSettled([loadSaved(),loadConversations()]).then(results=>{

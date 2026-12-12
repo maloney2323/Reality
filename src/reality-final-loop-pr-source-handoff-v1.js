@@ -1,9 +1,12 @@
+import {inspectOperationalTriggerInput,inspectOperationalTriggerReturn} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {reobserveQualifiedLargePrManifest} from './reality-pr-large-source-qualification-v1.js';
 // Canonical signed-worker -> native-scope -> evidence-only DB -> Continuity
 // handoff for large PRs. This NEVER dispatches a child or overrides the
 // existing <=8-file native admission gate; no parallel engine or worker.
+import {inspectCurrentRileyPrReviewSourceReadiness} from './reality-riley-authorized-pr-review-job-v1.js';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
-import {classifySignedFinalLoopStagedPlanActions} from './reality-final-loop-staged-plan-action-router-v1.js';
+import {classifySignedFinalLoopStagedPlanActions,selectStagedRegisteredCapabilities}
+ from './reality-final-loop-staged-plan-action-router-v1.js';
 import {requestFinalLoopChildApprovalFromAcceptedOriginal} from './reality-final-loop-child-approval-request-v1.js';
 import {evaluateRealityFinalLoopChildRecovery}
  from './reality-shift-unified-execution-controller-v1.js';
@@ -298,6 +301,59 @@ export async function connectFinalLoopPrSourcePlanToSignedShift({
 }
 
 
+// A canonical wake selects exactly one signed source before any provider
+// read. Reuse the source inspector and proposal stager, not the retired
+// shift-wide worker or the downstream source-admission capability.
+export async function stageClaimedChildSourcePlan({db,graph,claim,delivery,release,guard,runId,leaseId,
+ env=process.env,call=shiftRpc,fetchImpl=fetch,inspect=inspectCurrentRileyPrReviewSourceReadiness}={}){
+ const action='STAGE_EXACT_SIGNED_CHILD_SOURCE';
+ const held=()=>result('EXACT_SIGNED_CHILD_SOURCE_STAGING_UNVERIFIED',{source_plan_staged:false});
+ const q=claim?.exact_child_source_staging_scope;
+ if(!q||env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==action||
+  claim.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.execution_authorized!==false||claim.production_changed!==false||
+  delivery?.kind!=='RESUME'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||q.event_id!==delivery.event_id||
+  q.event_id!==claim.event_id||q.worker_run_id!==runId||claim.worker_run_id!==runId||q.lease_id!==leaseId||
+  [q.event_id,runId,leaseId,q.continuity_root_id,q.owner_id,q.shift_id].some(x=>!UUID.test(x||''))||
+  q.owner_id!==delivery.owner_id||q.shift_id!==delivery.shift_id||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==runId||
+  release.shift_id!==q.shift_id||release.release_sha!==delivery.release_sha||release.release_activated!==false||
+  guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||guard.execution_authorized!==false||
+  guard.owner_id!==q.owner_id||guard.shift_id!==q.shift_id||guard.continuity_root_id!==q.continuity_root_id||
+  guard.continuity_head_sha256!==q.continuity_head_sha256||guard.revision!==q.continuity_revision||
+  graph?.owner_id!==q.owner_id||graph.shift_id!==q.shift_id||graph.plan_fingerprint!==delivery.plan_fingerprint||
+  graph.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||graph.installation_authorized!==false||graph.production_changed!==false||
+  !WORK.test(q.original_work_id||'')||!HASH.test(q.source_proof_sha256||'')||!Array.isArray(graph.jobs))return held();
+ const signalInput=inspectOperationalTriggerInput({scope:q,evidenceDigest:q.child_source_evidence_sha256,guard});
+ if(!signalInput)return held();
+ const jobs=graph.jobs.filter(j=>j.original_work_id===q.original_work_id&&j.source_ref===q.source_ref&&
+  j.source_proof_sha256===q.source_proof_sha256&&j.independent_source_proof_verified===true&&
+  j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&['BLOCKED','CLAIMED'].includes(j.phase));
+ if(jobs.length!==1)return held();
+ const exactGraph={...graph,jobs};
+ const inspection=await inspect({graph:exactGraph,env,fetchImpl});
+ const stage=await connectFinalLoopPrSourcePlanToSignedShift({db,graph:exactGraph,inspection,workerRunId:runId,env,fetchImpl,
+  call:async(db,rpc,args,opts)=>rpc==='reality_stage_final_loop_pr_source_plan_v1'?
+   call(db,'reality_stage_exact_signed_child_source_plan_v1',{
+    p_event_id:q.event_id,p_worker_run_id:runId,p_lease_id:leaseId,p_plan:args.p_plan
+   },opts):call(db,rpc,args,opts)});
+ const receipt=stage.staging_receipts?.[0];
+ if(stage.status!=='FINAL_LOOP_PROPOSED_SOURCE_PLANS_DURABLY_STAGED_NOT_EXECUTABLE'||
+  stage.staging_receipts?.length!==1||receipt.source_plan_staged!==true||receipt.source_ref!==q.source_ref||
+  !UUID.test(receipt.plan_id||'')||!HASH.test(receipt.source_manifest_sha256||''))return held();
+ const observed=await call(db,'reality_read_final_loop_pr_source_plans_v1',{p_shift_id:q.shift_id},{fetchImpl,timeoutMs:6000});
+ if(observed?.status!=='FINAL_LOOP_PROPOSED_SOURCE_PLANS_NOT_EXECUTABLE'||observed.owner_id!==q.owner_id||observed.shift_id!==q.shift_id||
+  observed.plan_fingerprint!==graph.plan_fingerprint||observed.read_only!==true||observed.execution_authorized!==false||
+  observed.original_job_completed!==false||!Array.isArray(observed.plans)||
+  observed.plans.filter(r=>r.plan_id===receipt.plan_id&&r.source_ref===q.source_ref&&r.parent_original_work_id===q.original_work_id&&
+   r.source_proof_sha256===q.source_proof_sha256&&r.source_manifest_sha256===receipt.source_manifest_sha256).length!==1)return held();
+ return result('EXACT_SIGNED_CHILD_SOURCE_PLAN_STAGED_AND_REOBSERVED',{source_plan_staged:true,plan_id:receipt.plan_id,
+  source_ref:q.source_ref,original_work_id:q.original_work_id,source_manifest_sha256:receipt.source_manifest_sha256,
+  operational_signal_return:inspectOperationalTriggerReturn({input:signalInput,status:'EXACT_SIGNED_CHILD_SOURCE_PLAN_STAGED_AND_REOBSERVED',
+   nextAction:'INDEPENDENTLY_QUALIFY_PARENT_ACCEPTANCE_AUTHORITY_AND_CHILD_REVIEW',providerWriteAttempted:false}),
+  execution_authorized:false});
+}
+
 // The registered admission adapter is deliberately unusable without a fresh
 // source-bound trigger, an independently claimed event and actual signed
 // release wake. The DB transaction independently rechecks all bindings.
@@ -393,6 +449,7 @@ export function verifyQualifiedSourceAdmissionReadback({proposal,admission,graph
  if(matches.length!==1)return safe('SOURCE_ADMISSION_CANONICAL_READBACK_REQUIRED');
  return safe('SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED',{
   original_work_id:p.parent_original_work_id,source_plan_id:p.plan_id,source_ref:p.source_ref,
+  owner_id:graph.owner_id,shift_id:graph.shift_id,plan_fingerprint:graph.plan_fingerprint,
   original_admitted:true,next_governed_action:'QUALIFY_EXISTING_PARENT_GOAL_UNDER_CURRENT_AUTHORITY'});
 }
 
@@ -416,14 +473,29 @@ export async function reconcileExistingOperationalQualification({db,workerRunId,
 
 // Connect admitted original to the EXISTING Categorizer; exact original and
 // source binding are preserved. Missing proof is not an executable action.
-export async function returnAdmittedOriginalToExistingQualifier({db,workerRunId,readback,readCurrentContinuity,readGraph,registeredActionKeys=[],env=process.env,call=shiftRpc,fetchImpl=fetch}={}){
+export async function returnAdmittedOriginalToExistingQualifier({
+ db,workerRunId,readback,claim,release,operatingLane,readCurrentContinuity,readGraph,
+ registeredActionKeys=[],env=process.env,call=shiftRpc,fetchImpl=fetch
+}={}){
  if(readback?.status!=='SOURCE_ADMISSION_ORIGINAL_INDEPENDENTLY_REOBSERVED'||
   readback.original_admitted!==true||readback.execution_authorized!==false||!WORK.test(readback.original_work_id||'')||
-  !UUID.test(readback.source_plan_id||'')||typeof readGraph!=='function'||typeof readCurrentContinuity!=='function')return null;
+  !UUID.test(readback.source_plan_id||'')||typeof readGraph!=='function'||typeof readCurrentContinuity!=='function'||
+  claim?.status!=='EXACT_SOURCE_ADMISSION_EVENT_CLAIMED'||claim.capability_key!=='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'||
+  claim.event_id!==readback.source_plan_id||claim.source_plan_id!==readback.source_plan_id||claim.worker_run_id!==workerRunId||
+  claim.owner_id!==readback.owner_id||claim.shift_id!==readback.shift_id||claim.source_ref!==readback.source_ref||
+  claim.plan_fingerprint!==readback.plan_fingerprint||claim.execution_authorized!==false||
+  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==workerRunId||
+  release.shift_id!==claim.shift_id||release.release_claim_id!==claim.release_claim_id||
+  release.release_sha!==claim.release_sha||release.release_activated!==false||release.original_job_completed!==false)
+  return null;
  await reconcileExistingOperationalQualification({db,workerRunId,call,fetchImpl});
  const continuity=await readCurrentContinuity(),graph=await readGraph();
  if(graph?.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||graph.installation_authorized!==false||graph.production_changed!==false||
   continuity?.owner_id!==graph.owner_id||continuity.shift_id!==graph.shift_id||
+  graph.owner_id!==claim.owner_id||graph.shift_id!==claim.shift_id||graph.plan_fingerprint!==claim.plan_fingerprint||
+  continuity.shared_continuity_guard?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||
+  continuity.shared_continuity_guard.continuity_root_id!==claim.continuity_root_id||
+  continuity.shared_continuity_guard.execution_authorized!==false||
   !Array.isArray(graph.jobs)||graph.jobs.filter(j=>j.original_work_id===readback.original_work_id&&j.source_ref===readback.source_ref&&
    j.phase==='BLOCKED'&&j.independent_source_proof_verified===true).length!==1)return null;
  const [staged,preflight]=await Promise.all([
@@ -434,22 +506,38 @@ export async function returnAdmittedOriginalToExistingQualifier({db,workerRunId,
  const exact=classified.routes?.filter(r=>r.plan_id===readback.source_plan_id&&r.parent_original_work_id===readback.original_work_id&&r.source_ref===readback.source_ref);
  if(classified.status!=='FINAL_LOOP_STAGED_PLANS_VERIFIED_AND_NEXT_HANDLERS_CLASSIFIED'||exact?.length!==1)return null;
  const chosen=exact[0];
- // An existing registered proposal-only adapter may prepare the selected
- // packet under the same signed admission run. It cannot approve or execute.
- if(chosen.next_registered_handler==='PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'&&
-  registeredActionKeys.includes(chosen.next_registered_handler)){
-  const packet=await requestFinalLoopChildApprovalFromAcceptedOriginal({db,graph,workerRunId,selectedRoutes:[chosen],env,call,fetchImpl});
+ if(chosen.source_manifest_sha256!==claim.source_manifest_sha256||chosen.source_head_sha!==claim.source_head_sha||
+  !graph.jobs.some(j=>j.original_work_id===readback.original_work_id&&j.source_ref===readback.source_ref&&
+   j.source_proof_sha256===claim.source_proof_sha256&&HASH.test(j.source_proof_sha256||'')))return null;
+ const observedPacket=packetId=>Object.freeze({status:'SOURCE_ADMISSION_EXISTING_OWNER_PACKET_INDEPENDENTLY_REOBSERVED',
+  original_work_id:readback.original_work_id,packet_id:packetId,next_governed_action:'AWAIT_EXISTING_EXACT_OWNER_APPROVAL',
+  next_registered_handler:null,owner_approval_granted:false,execution_authorized:false,original_job_completed:false,production_changed:false});
+ // Reuse a packet already recorded by native reconciliation; never create
+ // another on retry. A signed source admission may only propose its own.
+ if(chosen.next_governed_action==='AWAIT_EXISTING_EXACT_OWNER_APPROVAL'&&UUID.test(chosen.existing_exact_owner_packet_id||''))
+  return observedPacket(chosen.existing_exact_owner_packet_id);
+ const stagedPacketCapability=selectStagedRegisteredCapabilities({
+  routes:{...classified,routes:[chosen]},operatingLane,graph,registeredActionKeys
+ }).find(c=>c.key==='PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET');
+ if(stagedPacketCapability){
+  const fresh=await readCurrentContinuity();
+  const before=continuity.shared_continuity_guard,g=fresh?.shared_continuity_guard;
+  if(g?.status!=='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'||g.owner_id!==graph.owner_id||
+   g.shift_id!==graph.shift_id||g.continuity_root_id!==before.continuity_root_id||
+   g.continuity_head_sha256!==before.continuity_head_sha256||g.revision!==before.revision||g.execution_authorized!==false)
+   return Object.freeze({status:'SOURCE_ADMISSION_OWNER_PACKET_SCOPE_DRIFT_NO_REPLAY',
+    original_work_id:readback.original_work_id,execution_authorized:false,original_job_completed:false,production_changed:false});
+  const packet=await requestFinalLoopChildApprovalFromAcceptedOriginal({db,graph,workerRunId,selectedRoutes:stagedPacketCapability.routes,env,call,fetchImpl});
   const receipt=packet.approvals?.filter(a=>a.plan_id===chosen.plan_id&&a.source_ref===chosen.source_ref&&
-   a.status==='FINAL_LOOP_CHILD_EXACT_OWNER_APPROVAL_REQUIRED'&&UUID.test(a.packet_id||'')&&a.owner_approval_granted===false);
+   a.status==='FINAL_LOOP_CHILD_EXACT_OWNER_APPROVAL_REQUIRED'&&a.exact_packet_independently_read_back===true&&
+   UUID.test(a.packet_id||'')&&a.owner_approval_granted===false);
   if(receipt?.length===1){
    const observed=await call(db,'reality_read_final_loop_child_approval_preflight_v1',{p_shift_id:graph.shift_id},{fetchImpl,timeoutMs:6000});
    const next=classifySignedFinalLoopStagedPlanActions({graph,staged,preflight:observed,continuity});
    const matches=next.routes?.filter(x=>x.plan_id===chosen.plan_id&&x.parent_original_work_id===readback.original_work_id&&x.source_ref===readback.source_ref&&
     x.next_governed_action==='AWAIT_EXISTING_EXACT_OWNER_APPROVAL'&&x.existing_exact_owner_packet_id===receipt[0].packet_id);
    if(next.status==='FINAL_LOOP_STAGED_PLANS_VERIFIED_AND_NEXT_HANDLERS_CLASSIFIED'&&matches?.length===1)
-    return Object.freeze({status:'SOURCE_ADMISSION_EXISTING_OWNER_PACKET_INDEPENDENTLY_REOBSERVED',
-     original_work_id:readback.original_work_id,packet_id:receipt[0].packet_id,next_governed_action:matches[0].next_governed_action,
-     next_registered_handler:null,owner_approval_granted:false,execution_authorized:false,original_job_completed:false,production_changed:false});
+    return observedPacket(receipt[0].packet_id);
   }
   return Object.freeze({status:'SOURCE_ADMISSION_OWNER_PACKET_READBACK_REQUIRED_NO_REPLAY',original_work_id:readback.original_work_id,
    execution_authorized:false,original_job_completed:false,production_changed:false});

@@ -1,3 +1,5 @@
+import {MAINTENANCE_TARGET_REVIEW_RELEASE,selectExactMaintenanceTargetReviewDirection}
+ from './reality-exact-maintenance-target-review-direction-v1.js';
 import {routeQualifiedSourceAdmissionTrigger} from './reality-governed-auto-trigger-v1.0.js';
 import {Universe} from './reality-universe-interface-v1.js';
 // Trusted service-side Supabase/Vercel adapters for the independent release
@@ -56,11 +58,14 @@ const operations=new Set(['VERCEL_ALIAS_READ','VERCEL_DEPLOYMENT_READ','VERCEL_A
  'reality_read_governed_worker_release_schedule_v1','reality_read_current_shift_execution_graph_v1',
  'reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1',
  'reality_record_governed_provider_checkpoint_v1','reality_read_governed_provider_checkpoint_v1',
+ 'reality_record_exact_target_reviewer_alias_v1','reality_read_owner_maintenance_verified_artifacts_v1','reality_read_exact_saved_chat_ci_release_direction_v1',
+ 'reality_read_exact_recovery_release_evidence_v2','reality_read_fresh_recovery_release_direction_v1',
  'reality_claim_governed_signed_worker_release_v1','reality_read_governed_signed_worker_release_approval_v1',
- 'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
+ 'reality_read_exact_prepared_maintenance_ci_admission_v1','reality_derive_exact_isolated_maintenance_test_approval_v1',
+ 'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_read_current_pinned_builder_triage_review_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
 const identityFields=new Set(['alias','project_id','deployment_id','repository','release_sha','release_ref',
  'ready_state','preview_target','schedule_contract','branch_ancestry','ci_identity','ci_result','peer_host']);
-const writeOps=new Set(['VERCEL_ALIAS_ASSIGN','reality_record_governed_provider_checkpoint_v1','reality_claim_governed_signed_worker_release_v1',
+const writeOps=new Set(['reality_record_exact_target_reviewer_alias_v1','reality_derive_exact_isolated_maintenance_test_approval_v1','VERCEL_ALIAS_ASSIGN','reality_record_governed_provider_checkpoint_v1','reality_claim_governed_signed_worker_release_v1',
  'reality_prepare_governed_signed_worker_release_v1','reality_record_review_release_alias_observation_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1']);
 // Vercel GET /v13/deployments documents readyState; state is the
 // legacy compatible shape. Never accept missing or contradictory evidence.
@@ -236,6 +241,10 @@ export async function requestReleaseProviderJson(fetchImpl,url,init,operation,ti
   try{data=await response.json()}catch{
    throw new ReleaseProviderError('RELEASE_CONTROL_PROVIDER_RESPONSE_INVALID',operation,'INVALID_RESPONSE',status);
   }
+  // These exact read RPCs deliberately return SQL NULL without eligible evidence.
+  // A missing match is not a provider error or permission to execute.
+  if(data===null&&status===200&&['reality_read_exact_prepared_maintenance_ci_admission_v1',
+   'reality_read_exact_recovery_release_evidence_v2','reality_read_exact_saved_chat_ci_release_direction_v1'].includes(operation))return null;
   if(!data||typeof data!=='object')
    throw new ReleaseProviderError('RELEASE_CONTROL_PROVIDER_RESPONSE_INVALID',operation,'INVALID_RESPONSE',status);
   httpCodes.set(data,status);
@@ -256,6 +265,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    provider_assignment_attempted:false
   });
  let lastFailure=null;
+ let confirmedReadError=null;
  const fail=error=>{lastFailure=releaseFailureReceipt(error);throw error;};
  const requestJson=async(fetcher,url,init,operation)=>{
   try{
@@ -276,14 +286,17 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
  };
  const serviceRpc=async(name,payload)=>{
   // Static allowlist: never put caller input into an RPC pathname.
-  const readRpcs=['reality_read_governed_worker_release_schedule_v1',
-   'reality_read_current_shift_execution_graph_v1','reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1','reality_read_final_loop_pr_source_plans_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1'];
+  const readRpcs=['reality_read_governed_worker_release_schedule_v1','reality_read_exact_prepared_maintenance_ci_admission_v1',
+   'reality_read_owner_maintenance_verified_artifacts_v1','reality_read_exact_saved_chat_ci_release_direction_v1',
+   'reality_read_exact_recovery_release_evidence_v2','reality_read_fresh_recovery_release_direction_v1',
+   'reality_read_current_shift_execution_graph_v1','reality_read_current_final_loop_proof_envelope_v1','reality_read_final_loop_shared_continuity_guard_v1','reality_read_final_loop_pr_source_plans_v1','reality_read_qualifier_architecture_diagnostic_v1','reality_read_current_saved_builder_triage_release_evidence_v1',
+   'reality_read_current_pinned_builder_triage_review_v1'];
   if(inspectionOnly===true&&!readRpcs.includes(name))throw Error('RELEASE_INSPECTION_MUTATION_FORBIDDEN');
   if(![...readRpcs,'reality_record_governed_provider_checkpoint_v1','reality_read_governed_provider_checkpoint_v1',
     'reality_claim_governed_signed_worker_release_v1',
     'reality_read_governed_signed_worker_release_approval_v1',
-    'reality_prepare_governed_signed_worker_release_v1',
-    'reality_record_review_release_alias_observation_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1'].includes(name))
+    'reality_prepare_governed_signed_worker_release_v1','reality_derive_exact_isolated_maintenance_test_approval_v1',
+    'reality_record_review_release_alias_observation_v1','reality_record_exact_target_reviewer_alias_v1','reality_derive_benchmark_activation_approval_v1','reality_claim_benchmark_activation_rollback_v1','reality_record_benchmark_activation_rollback_v1','reality_authenticate_benchmark_release_transport_v1','reality_reconcile_rejected_benchmark_release_v1'].includes(name))
    throw Error('RELEASE_CONTROL_RPC_NOT_ALLOWLISTED');
   return requestJson(fetchImpl,db.url.replace(/\/$/,'')+'/rest/v1/rpc/'+name,{
    method:'POST',headers:dbHeaders,body:JSON.stringify(payload)
@@ -365,6 +378,55 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    shiftId!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID)
    return safe('GOVERNED_RELEASE_AUTHORITATIVE_SHIFT_SCOPE_REQUIRED');
   const rawGraph=await serviceRpc('reality_read_current_shift_execution_graph_v1',{});
+  // Chat-backed originals have their own signed source contract. Do not
+  // broaden the unified GitHub/connector graph validator to accept them.
+  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI'){
+   const target=env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA;
+   if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+    !SHA.test(target||'')||rawGraph?.owner_id!==ownerId||rawGraph.shift_id!==shiftId||
+    !HASH.test(rawGraph.plan_fingerprint||''))
+    return safe('GOVERNED_RELEASE_CHAT_CI_DIRECTION_SCOPE_UNVERIFIED');
+   const g=await serviceRpc('reality_read_final_loop_shared_continuity_guard_v1',{p_shift_id:shiftId});
+   if(g?.status!=='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'||g.owner_id!==ownerId||g.shift_id!==shiftId||
+    g.execution_authorized!==false||g.worldline_parent_links_verified!==true||g.unverified_handoffs!==0||
+    !UUID.test(g.continuity_root_id||'')||!HASH.test(g.continuity_head_sha256||'')||
+    !Number.isSafeInteger(g.revision)||g.revision<1||!Array.isArray(g.obligations))
+    return safe('GOVERNED_RELEASE_CHAT_CI_CONTINUITY_NOT_VERIFIED');
+   const saved=g.obligations.filter(h=>h?.continuity_identity_verified===true&&h.qualifier_digest_verified===true&&
+    h.source_proof_verified===true&&h.independent_original_outcome_verified===false&&
+    /^work:[a-f0-9]{32}$/.test(h.original_work_id||'')&&/^supabase:reality_chat_messages:[a-f0-9-]{36}$/.test(h.source_ref||''));
+   // Open neighbors do not stop a unique closed publication. Do not
+   // pick among several eligible candidates or read beyond this shift.
+   if(saved.length===0||saved.length>8)return safe('GOVERNED_RELEASE_CHAT_CI_ORIGINAL_SCOPE_NOT_BOUNDED');
+   let found=null;
+   for(const h of saved){
+    const pinned={owner_id:ownerId,shift_id:shiftId,release_sha:target,original_work_id:h.original_work_id,
+     source_ref:h.source_ref,continuity_head_sha256:g.continuity_head_sha256,continuity_revision:g.revision,
+     plan_fingerprint:rawGraph.plan_fingerprint};
+    const proof=await serviceRpc('reality_read_exact_saved_chat_ci_release_direction_v1',{
+     p_owner:ownerId,p_shift:shiftId,p_release:target,p_original:h.original_work_id,p_source:h.source_ref,
+     p_root:g.continuity_root_id,p_head:g.continuity_head_sha256,p_revision:g.revision,p_plan:rawGraph.plan_fingerprint
+    });
+    if(proof===null)continue;
+    const p=proof?.publication_scope;
+    if(proof?.status!=='EXACT_SAVED_CHAT_CI_PUBLICATION_READY_FOR_RELEASE_QUALIFICATION'||
+     proof.capability_key!==env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY||proof.read_only!==true||
+     [proof.execution_authorized,proof.installation_authorized,proof.owner_approval_granted,
+      proof.release_activated,proof.production_changed].some(v=>v!==false)||
+     Object.entries(pinned).some(([k,v])=>proof[k]!==v)||
+     !p||p.continuity_root_id!==g.continuity_root_id||
+     !UUID.test(p.saved_chat_publish_event_id||'')||!HASH.test(p.saved_chat_candidate_sha256||'')||
+     !SHA.test(p.saved_chat_artifact_commit_sha||'')||!HASH.test(proof.source_receipt_sha256||'')||
+     !UUID.test(proof.publisher_worker_run_id||''))
+     return safe('GOVERNED_RELEASE_CHAT_CI_PUBLICATION_NOT_QUALIFIED');
+    if(found)return safe('GOVERNED_RELEASE_CHAT_CI_PUBLICATION_NOT_UNIQUE');
+    found=proof;
+   }
+   return found?safe('GOVERNED_RELEASE_CHAT_CI_PUBLICATION_READY_FOR_QUALIFICATION',{
+    owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
+    next_qualified_action:env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY,chat_candidate_ci_publication:found
+   }):safe('GOVERNED_RELEASE_CHAT_CI_PUBLICATION_NOT_QUALIFIED');
+  }
   let graph;
   try{graph=assertRealityUnifiedShiftGraph(rawGraph,{expectedShiftId:shiftId})}
   catch{return safe('GOVERNED_RELEASE_AUTHORITATIVE_SHIFT_NOT_VERIFIED')}
@@ -413,15 +475,83 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     diagnostic=saved;
    }else{
    let observed;
-   try{observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId});}
+   if(env.VERCEL_ENV==='preview'&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&
+      env.REALITY_RELEASE_GITHUB_CI_READ_MODE==='EXISTING_GOVERNED_BROKER'){
+    try{
+     const pinned=await serviceRpc('reality_read_current_pinned_builder_triage_review_v1',{p_shift_id:shiftId});
+     if(pinned?.status==='EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY'&&UUID.test(pinned.pinned_builder_triage_event_id||''))
+      observed=pinned;
+     else if(pinned?.status!=='NO_CURRENT_PINNED_TRIAGE_REVIEW'||pinned.owner_id!==ownerId||pinned.shift_id!==shiftId||
+       pinned.read_only!==true||pinned.execution_authorized!==false)
+      return safe('GOVERNED_RELEASE_SAVED_TRIAGE_REVIEW_SCOPE_UNVERIFIED');
+    }catch(error){
+     const failure=releaseFailureReceipt(error);
+     if(failure?.operation!=='reality_read_current_pinned_builder_triage_review_v1'||failure.http_status!==404)
+      return safe('GOVERNED_RELEASE_SAVED_TRIAGE_REVIEW_READ_UNAVAILABLE');
+     lastFailure=null;
+    }
+   }
+   try{if(!observed)observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId});}
    catch(error){
     const failure=releaseFailureReceipt(error);
     if(failure?.operation!=='reality_read_qualifier_architecture_diagnostic_v1'||
        failure.effect_reconciliation_required!==false||
        !['TIMEOUT','NETWORK_OR_TRANSPORT_ERROR'].includes(failure.classification))throw error;
-    observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId});
+    try{observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId});}
+    catch(second){
+     const check=releaseFailureReceipt(second);
+     if(!inspectionOnly&&check?.operation===failure.operation&&check.effect_reconciliation_required===false&&
+      check.classification===failure.classification)confirmedReadError=second;
+     throw second;
+    }
     lastFailure=null;
    }
+   if(observed?.status==='EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED'){
+    const h=observed;
+    const matches=j=>j.original_work_id===h.original_work_id&&j.source_ref===h.source_ref&&
+     j.source_proof_sha256===h.target_source_proof_sha256&&j.independent_source_proof_verified===true;
+    const jobs=(Array.isArray(p.jobs)?p.jobs:[]).filter(matches);
+    if(p.owner_id!==ownerId||p.shift_id!==shiftId||
+     h.owner_id!==ownerId||h.shift_id!==shiftId||h.continuity_root_id!==p.continuity_root_id||
+     h.continuity_head_sha256!==p.continuity_head_sha256||h.continuity_revision!==p.revision||
+     !/^work:[a-f0-9]{32}$/.test(h.original_work_id||'')||
+     !/^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/pull\/[1-9][0-9]*$/i.test(h.source_ref||'')||
+     jobs.length!==1||graph.jobs.filter(matches).length!==1||!SHA.test(h.target_current_source_head_sha||'')||
+     !UUID.test(h.diagnostic_incident_id||'')||
+     ![h.historical_review_receipt_sha256,h.diagnostic_evidence_sha256,h.qualifier_receipt_sha256,h.target_source_proof_sha256].every(x=>HASH.test(x||''))||
+     h.next_action!=='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'||h.historical_source_verified!==true||
+     h.read_only!==true||[h.current_execution_target_qualified,h.investigation_authorized,h.execution_authorized,
+      h.installation_authorized,h.replay_authorized,h.original_job_completed,h.production_changed].some(x=>x!==false))
+     return safe('GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_CHECK_UNVERIFIED');
+    if(Object.hasOwn(h,'verified_current_source_return')){
+     const r=h.verified_current_source_return;
+     if(!r||r.status!=='EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN'||
+      !UUID.test(r.event_id||'')||!UUID.test(r.worker_run_id||'')||!UUID.test(r.worker_lease_id||'')||
+      !HASH.test(r.receipt_sha256||'')||!HASH.test(r.provider_proof_sha256||'')||
+      r.canonical_source_receipt_recorded!==true||r.read_only!==true||
+      ['owner_id','shift_id','original_work_id','source_ref','continuity_root_id','continuity_head_sha256',
+       'continuity_revision','historical_review_receipt_sha256','target_current_source_head_sha'].some(k=>r[k]!==h[k])||
+      !SHA.test(r.observed_source_head_sha||'')||
+      r.source_head_matches_qualified_target!==(r.observed_source_head_sha===h.target_current_source_head_sha)||
+      [r.current_execution_target_qualified,r.investigation_authorized,r.execution_authorized,
+       r.installation_authorized,r.replay_authorized,r.original_job_completed,r.production_changed].some(x=>x!==false))
+      return safe('GOVERNED_RELEASE_EXACT_CURRENT_SOURCE_RETURN_UNVERIFIED',{execution_authorized:false});
+     // Observed source is not independently frozen RED or an existing repair warrant.
+     // Don't prepare the already-read source again, and don't fall into the old diagnosis.
+     return safe(r.source_head_matches_qualified_target?
+      'GOVERNED_RELEASE_CURRENT_SOURCE_VERIFIED_CORRECTIVE_QUALIFICATION_REQUIRED':
+      'GOVERNED_RELEASE_CURRENT_SOURCE_DRIFT_REQUALIFICATION_REQUIRED',{
+      shift_id:h.shift_id,original_work_id:h.original_work_id,source_ref:h.source_ref,
+      source_receipt_sha256:r.receipt_sha256,historical_review_receipt_sha256:r.historical_review_receipt_sha256,
+      observed_source_head_sha:r.observed_source_head_sha,read_only:true,
+      next_governed_action:r.source_head_matches_qualified_target?
+       'QUALIFY_EXACT_CORRECTIVE_EVIDENCE_AND_EXISTING_AUTHORITY':'REQUALIFY_EXACT_SOURCE_EPOCH_NO_REPLAY',
+      execution_authorized:false,installation_authorized:false,replay_authorized:false,original_job_completed:false
+     });
+    }
+    diagnostic={...h,diagnostic_only:true,current_source_verification_only_v1:true};
+   }
+
    if(observed?.status==='EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY'&&
     observed.owner_id===ownerId&&observed.shift_id===shiftId&&observed.plan_fingerprint===graph.plan_fingerprint&&
     observed.continuity_root_id===p.continuity_root_id&&observed.continuity_head_sha256===p.continuity_head_sha256&&
@@ -432,7 +562,11 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     typeof observed.source_ref==='string'&&observed.diagnostic_only===true&&observed.read_only===true&&
     observed.execution_authorized===false&&observed.replay_authorized===false&&
     observed.installation_authorized===false&&observed.original_job_completed===false&&observed.production_changed===false&&
-    observed.signal_integrity_state==='INDETERMINATE_MISSING_EVIDENCE')diagnostic=observed;
+    observed.signal_integrity_state==='INDETERMINATE_MISSING_EVIDENCE'&&
+    ((observed.pinned_builder_triage_event_id==null&&observed.pinned_builder_investigation_receipt_sha256==null)||
+     (UUID.test(observed.pinned_builder_triage_event_id||'')&&
+      observed.pinned_builder_investigation_receipt_sha256===observed.diagnostic_evidence_sha256&&
+      observed.diagnostic_test_preparation_v1!==true)))diagnostic=observed;
    }
    if(!diagnostic)return safe('GOVERNED_RELEASE_DIAGNOSTIC_SCOPE_NOT_VERIFIED');
   }
@@ -462,8 +596,83 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    unfinished.filter(h=>h.next_qualified_action===targetCapability&&h.continuity_identity_verified===true&&
     Array.isArray(h.unresolved_proof_gates)&&
     !h.unresolved_proof_gates.includes('OWNER_GOAL_ACCEPTANCE_EVENT_MISSING')&&
-    !h.unresolved_proof_gates.includes('EXACT_ACCEPTANCE_APPROVAL_MISSING')):unfinished;
-  const exact=diagnostic??(candidates.length===1?candidates[0]:null);
+    !h.unresolved_proof_gates.includes('EXACT_ACCEPTANCE_APPROVAL_MISSING')):
+   targetCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'||targetCapability==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'?
+    unfinished.filter(h=>h.next_qualified_action===targetCapability&&h.continuity_identity_verified===true):unfinished;
+  let targetReview=null;
+  if(targetCapability===MAINTENANCE_TARGET_REVIEW_RELEASE){
+   if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW')
+    return safe('GOVERNED_RELEASE_EXACT_MAINTENANCE_TARGET_SCOPE_UNVERIFIED');
+   const artifactReadback=await serviceRpc('reality_read_owner_maintenance_verified_artifacts_v1',{p_owner_id:ownerId});
+   targetReview=selectExactMaintenanceTargetReviewDirection({artifactReadback,graph,guard,ownerId,shiftId});
+   if(!targetReview)return safe('GOVERNED_RELEASE_EXACT_MAINTENANCE_TARGET_NOT_QUALIFIED');
+  }
+  const exact=targetReview??diagnostic??(candidates.length===1?candidates[0]:null);
+  let correctiveRetest=null;
+  const prepared=exact?.prepared_frozen_ci_admission;
+  const verdict=prepared?.verified_assertion_return;
+  if(targetCapability==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'&&
+     verdict?.status==='EXACT_PRIVATE_CI_ASSERTION_RETURN_VERIFIED_FOR_QUALIFICATION'){
+   if(verdict.asserted_outcome!=='REVIEWED_ASSERTION_REPRODUCED'||verdict.corrective_retest===true||verdict.read_only!==true||
+      verdict.replay_authorized!==false||verdict.execution_authorized!==false||
+      verdict.owner_id!==ownerId||verdict.shift_id!==shiftId||verdict.original_work_id!==exact.original_work_id||
+      verdict.preparation_receipt_sha256!==prepared.preparation_receipt_sha256||
+      verdict.frozen_test_source_sha256!==prepared.frozen_test_source_sha256||
+      !HASH.test(verdict.assertion_receipt_sha256||''))
+    return safe('GOVERNED_RELEASE_ORIGINAL_TEST_ALREADY_HAS_VERDICT_NO_REPLAY');
+   const found=await serviceRpc('reality_read_exact_same_original_recovery_ci_candidate_v2',{p_expected:{
+    provider:'PRIVATE_FROZEN_CI',discover_closed_correction:true,owner_id:ownerId,shift_id:shiftId,
+    original_work_id:exact.original_work_id,source_ref:exact.source_ref,maintenance_id:prepared.maintenance_id,
+    source_commit_sha:prepared.source_head_sha,preparation_receipt_sha256:prepared.preparation_receipt_sha256,
+    frozen_test_source_sha256:prepared.frozen_test_source_sha256,failure_receipt_sha256:verdict.assertion_receipt_sha256}});
+   if(found?.status!=='SAME_ORIGINAL_PRIVATE_CORRECTION_READY_FOR_RETEST_QUALIFICATION'||
+      found.private_stage_scope_verified!==true||found.read_only!==true||found.dispatch_authorized!==false||
+      found.installation_authorized!==false||found.original_job_completed!==false||found.production_changed!==false||
+      found.owner_id!==ownerId||found.shift_id!==shiftId||found.original_work_id!==exact.original_work_id||
+      found.maintenance_id!==prepared.maintenance_id||found.preparation_receipt_sha256!==prepared.preparation_receipt_sha256||
+      found.frozen_test_source_sha256!==prepared.frozen_test_source_sha256||
+      found.failure_receipt_sha256!==verdict.assertion_receipt_sha256||!UUID.test(found.attempt_id||'')||
+      !HASH.test(found.proposed_sha256||'')||!HASH.test(found.retest_scope_sha256||'')||
+      !Number.isSafeInteger(found.attempt_number)||found.attempt_number<2||
+      !/^resp_[A-Za-z0-9_-]{4,160}$/.test(found.model_response_id||''))
+    return safe('GOVERNED_RELEASE_EXACT_CORRECTIVE_RETEST_INPUT_UNVERIFIED_NO_REPLAY');
+   correctiveRetest={attempt_id:found.attempt_id,attempt_number:found.attempt_number,
+    proposed_sha256:found.proposed_sha256,retest_scope_sha256:found.retest_scope_sha256,model_response_id:found.model_response_id};
+  }
+  let exactRecovery=null;
+  if(targetCapability==='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'){
+   // An unresolved attempt requires reconciliation, not a new model effect.
+   if(exact?.operational_position?.reconcile_before_new_attempt===true)
+    return safe('GOVERNED_RELEASE_ORIGINAL_OUTCOME_RECONCILIATION_REQUIRED_NO_REPLAY',{
+     operational_position:exact.operational_position,execution_authorized:false});
+   if(!exact||!HASH.test(exact.qualifier_receipt_sha256||''))
+    return safe('GOVERNED_RELEASE_EXACT_RECOVERY_QUALIFIER_DIRECTION_REQUIRED');
+   const jobs=graph.jobs.filter(j=>j.original_work_id===exact.original_work_id&&j.source_ref===exact.source_ref&&
+    j.independent_source_proof_verified===true&&HASH.test(j.source_proof_sha256||''));
+   if(jobs.length!==1)return safe('GOVERNED_RELEASE_EXACT_RECOVERY_SOURCE_NOT_VERIFIED');
+   const bound={owner_id:ownerId,shift_id:shiftId,original_work_id:exact.original_work_id,source_ref:exact.source_ref,
+    source_proof_sha256:jobs[0].source_proof_sha256,continuity_root_id:guard.continuity_root_id,
+    continuity_head_sha256:guard.continuity_head_sha256,continuity_revision:guard.revision,plan_fingerprint:graph.plan_fingerprint};
+   const seen=await serviceRpc('reality_read_exact_recovery_release_evidence_v2',{
+    p_owner:ownerId,p_shift:shiftId,p_work:bound.original_work_id,p_source:bound.source_ref,
+    p_source_proof:bound.source_proof_sha256,p_root:bound.continuity_root_id,p_head:bound.continuity_head_sha256,
+    p_revision:bound.continuity_revision,p_plan_fingerprint:bound.plan_fingerprint
+   });
+   const evidence=Universe.normalizeVerifiedRecoveryFailure({ledgerReadback:seen,scope:bound});
+   if(!evidence)
+    return safe(seen?.status==='EXACT_PRIVATE_RECOVERY_RELEASE_EVIDENCE_READ_ONLY'?
+     'GOVERNED_RELEASE_EXACT_PRIVATE_RECOVERY_EVIDENCE_NOT_VERIFIED':
+     'GOVERNED_RELEASE_EXACT_RECOVERY_EVIDENCE_NOT_VERIFIED');
+   const privateFailure=evidence.tested_subject_kind==='APPROVED_RUNNABLE_ARTIFACT';
+   if(privateFailure&&(seen?.private_recovery_failure_v1!==true||
+     !UUID.test(seen.maintenance_id||'')||seen.maintenance_id!==seen.failure_evidence?.maintenance_id||
+     !HASH.test(seen.refinement_scope_sha256||'')))
+    return safe('GOVERNED_RELEASE_PRIVATE_REFINEMENT_AUTHORITY_NOT_VERIFIED',{
+     exact_private_failure_evidence:evidence,execution_authorized:false,release_activated:false});
+   exactRecovery={source_proof_sha256:evidence.source_proof_sha256,failed_recovery_evidence_sha256:evidence.evidence_sha256,
+    ...(privateFailure?{private_recovery_failure_v1:true,maintenance_id:seen.maintenance_id,
+     refinement_scope_sha256:seen.refinement_scope_sha256}:{})};
+  }
   // Transport verified recovery evidence into the existing qualifier's direction
   // without treating a saved decision as a preparation or activation grant.
   let freshRecovery=null;
@@ -495,11 +704,23 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   }
   const current={original_work_id:admission?null:exact?.original_work_id??null,source_ref:admission?.source_ref??exact?.source_ref??null,
    ...(freshRecovery?{fresh_recovery_direction:freshRecovery}:{}),
+   ...(correctiveRetest?{private_corrective_retest:correctiveRetest}:{}),
+   ...(exactRecovery??{}),
+   ...(targetReview?{maintenance_target_review_only:true,exact_target_review_artifact:targetReview.exact_target_review_artifact,
+    installation_authorized:false}:{}),
+   ...(targetCapability==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'?{prepared_frozen_ci_admission:exact?.prepared_frozen_ci_admission??null}:{}),
    ...(admission?{source_plan_id:admission.source_plan_id,source_head_sha:admission.source_head_sha,
     source_proof_sha256:admission.source_proof_sha256,source_manifest_sha256:admission.source_manifest_sha256,
     source_plan_digest_sha256:admission.source_plan_digest_sha256}:{}),
    qualifier_receipt_sha256:admission?null:exact?.qualifier_receipt_sha256??null,next_qualified_action:admission?'ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL':diagnostic?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':exact?.next_qualified_action??null,owner_id:ownerId,shift_id:shiftId,authoritative_database:db.project,
    ...(diagnostic?{diagnostic_only:true,diagnostic_incident_id:diagnostic.diagnostic_incident_id,diagnostic_evidence_sha256:diagnostic.diagnostic_evidence_sha256,...(diagnostic.diagnostic_test_preparation_v1===true?{diagnostic_test_preparation_v1:true,diagnostic_review_receipt_sha256:diagnostic.diagnostic_review_receipt_sha256}:{}),
+    ...(diagnostic.current_source_verification_only_v1===true?{current_source_verification_only_v1:true,
+     historical_review_receipt_sha256:diagnostic.historical_review_receipt_sha256,
+     target_current_source_head_sha:diagnostic.target_current_source_head_sha,
+     target_source_proof_sha256:diagnostic.target_source_proof_sha256}:{}),
+    ...(diagnostic.pinned_builder_triage_event_id?{
+     pinned_builder_triage_event_id:diagnostic.pinned_builder_triage_event_id,
+     pinned_builder_investigation_receipt_sha256:diagnostic.pinned_builder_investigation_receipt_sha256}:{}),
     ...(diagnostic.builder_failure_triage_v1===true?{builder_failure_triage_v1:true,saved_builder_failure_read_only_verified:true,
      builder_failure_incident_id:diagnostic.builder_failure_incident_id,
      builder_failure_receipt_sha256:diagnostic.builder_failure_receipt_sha256,
@@ -569,6 +790,8 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    scheduled_alias!==env.REALITY_SIGNED_WORKER_STABLE_ALIAS||
    !KEY.test(capability_key||''))
    throw Error('SIGNED_RELEASE_APPROVAL_READ_SCOPE_UNVERIFIED');
+  if(capability_key==='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY')
+   throw Error('EXACT_TEST_APPROVAL_REQUIRES_PREPARATION_REQUEST_ID');
   const approval=await serviceRpc(
    'reality_read_governed_signed_worker_release_approval_v1',{
     p_owner_id:owner_id,p_shift_id:shift_id,
@@ -576,6 +799,51 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     p_capability_key:capability_key
    });
   return approval;
+ }
+ async function readExactPreparedCiApproval({requestId,scope}={}){
+  if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'||
+   !UUID.test(requestId||'')||scope?.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||
+   scope?.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
+   scope?.capability_key!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'||
+   !UUID.test(scope.maintenance_id||'')||!/^work:[a-f0-9]{32}$/.test(scope.original_work_id||'')||
+   !HASH.test(scope.preparation_receipt_sha256||''))
+   throw Error('EXACT_TEST_APPROVAL_REQUEST_SCOPE_UNVERIFIED');
+  const result=await serviceRpc('reality_read_exact_prepared_maintenance_ci_admission_v1',{
+   p_shift_id:scope.shift_id,p_maintenance_id:scope.maintenance_id,p_original_work_id:scope.original_work_id,
+   p_preparation_receipt_sha256:scope.preparation_receipt_sha256,p_request_id:requestId
+  });
+  if(result===null)return null;
+  if(result?.status!=='EXACT_PREPARED_FROZEN_CI_INDEPENDENT_ADMISSION_VERIFIED'||
+   result.approval_request_id!==requestId||result.independent_admission_verified!==true||
+   result.dispatch_claim_required!==true||result.ci_provider_dispatch_authorized!==false||
+   result.external_publication_authorized!==false||result.original_job_completed!==false||
+   result.installation_authorized!==false||result.production_changed!==false||
+   !HASH.test(result.approval_receipt_sha256||'')||
+   ['owner_id','shift_id','original_work_id','maintenance_id','preparation_receipt_sha256','source_ref',
+    'frozen_test_source_sha256','source_head_sha','target_source_path','target_source_blob_sha',
+    'approved_runnable_commit_sha','approved_runnable_artifact_sha256',
+    'independent_isolation_proof_sha256'].some(k=>scope[k]==null||scope[k]!==result[k]))
+   throw Error('EXACT_TEST_APPROVAL_READBACK_UNVERIFIED');
+  return Object.freeze(result);
+ }
+ async function deriveExactPreparedCiApproval(packet){
+  if(inspectionOnly||env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'||
+   packet?.capability_key!==env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY||
+   packet?.status!=='SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED'||packet.owner_approval_granted!==false||
+   packet.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||
+   packet.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
+   !UUID.test(packet.request_id||'')||!HASH.test(packet.proposal_fingerprint||'')||
+   packet.runtime_scope?.isolated_frozen_ci_only!==true)
+   throw Error('EXACT_ISOLATED_TEST_DELEGATION_PACKET_UNVERIFIED');
+  const receipt=await serviceRpc('reality_derive_exact_isolated_maintenance_test_approval_v1',{
+   p_request_id:packet.request_id,p_proposal_fingerprint:packet.proposal_fingerprint
+  });
+  if(receipt?.status==='EXACT_ISOLATED_TEST_DELEGATED_APPROVAL_RECORDED'&&
+   (receipt.request_id!==packet.request_id||receipt.owner_id!==packet.owner_id||receipt.shift_id!==packet.shift_id||
+    receipt.ci_provider_dispatch_authorized!==false||receipt.installation_authorized!==false||
+    receipt.production_changed!==false||!HASH.test(receipt.receipt_sha256||'')))
+   throw Error('EXACT_ISOLATED_TEST_DELEGATION_RECEIPT_UNVERIFIED');
+  return receipt;
  }
  // Reuse the existing durable preparation RPC. This does not grant consent,
  // consume the one-use claim, change an alias, or start another shift.
@@ -613,7 +881,8 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    currentAlias.alias!==schedule.host||!SHA.test(currentAlias.resolved_release_sha||'')||
    !BRANCH.test(currentAlias.resolved_branch||''))
    throw Error('RELEASE_PREPARATION_EXACT_INDEPENDENT_SCOPE_UNVERIFIED');
-  if(currentAlias.resolved_release_sha===c.sha&&currentAlias.resolved_branch===c.branch)
+  if(cap!=='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'&&
+   currentAlias.resolved_release_sha===c.sha&&currentAlias.resolved_branch===c.branch)
    return Object.freeze({status:'SIGNED_RELEASE_ALREADY_AT_TARGET_NO_PREPARATION',
     owner_approval_granted:false,release_changed:false,original_job_completed:false});
   const packet=await serviceRpc('reality_prepare_governed_signed_worker_release_v1',{
@@ -641,10 +910,12 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
  }
  async function authenticateBenchmarkTransport(message){
   if(inspectionOnly||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
-   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
+   env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!==
+    (message?.intent==='PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST'?'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY':'REQUALIFY_EXISTING_CONTINUITY_SOURCE')||
    db.project!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF||
    !UUID.test(message?.request_id||'')||!HASH.test(message?.proposal_fingerprint||'')||
-   !['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR','OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT'].includes(message?.intent)||
+   !['SWITCH_EXACT_APPROVED_RELEASE','RECOVER_REJECTED_DIAGNOSTIC_RELEASE','PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR',
+    'OBSERVE_BENCHMARK_ACTIVATION_TIMEOUT','PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST'].includes(message?.intent)||
    !Number.isSafeInteger(message?.issued_at)||! /^[a-f0-9]{64}$/.test(message?.signature||''))
    throw Error('EXACT_RELEASE_TRANSPORT_REQUIRED');
   const auth=await serviceRpc('reality_authenticate_benchmark_release_transport_v1',{
@@ -658,12 +929,21 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    auth.owner_id!==env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID||auth.shift_id!==env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID||
    auth.target_commit!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||auth.target_deployment!==env.REALITY_SIGNED_WORKER_TARGET_DEPLOYMENT_ID||
    auth.intent!==message.intent||auth.execution_authorized!==false||auth.production_changed!==false||
+   (message.intent==='PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST'&&
+    (auth.preparation_only!==true||auth.target_release_ref!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF||
+     !UUID.test(auth.maintenance_id||'')||!UUID.test(auth.retest_attempt_id||'')||
+     ['retest_scope_sha256','retest_identity_sha256','preparation_receipt_sha256','frozen_test_source_sha256']
+      .some(k=>!HASH.test(auth[k]||''))))||
    (message.intent==='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR'&&
     (auth.preparation_only!==true||auth.target_release_ref!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF||
      (auth.preparation_kind==='INTERRUPTED_DIAGNOSTIC_SUCCESSOR'?
       (!HASH.test(auth.interruption_receipt_sha256||'')||!UUID.test(auth.diagnostic_incident_id||'')||!HASH.test(auth.diagnostic_evidence_sha256||'')||auth.investigation_receipt_sha256!=null||auth.diagnostic_review_receipt_sha256!=null):
       auth.preparation_kind==='FAILED_DIAGNOSTIC_INVESTIGATION_RETRY'?
        (!HASH.test(auth.retry_receipt_sha256||'')||!UUID.test(auth.diagnostic_incident_id||'')||!HASH.test(auth.diagnostic_evidence_sha256||'')||auth.investigation_receipt_sha256!=null||auth.diagnostic_review_receipt_sha256!=null||auth.interruption_receipt_sha256!=null):
+       auth.preparation_kind==='EXACT_CURRENT_SOURCE_CHECK_PREPARATION'?
+       (!HASH.test(auth.qualifier_receipt_sha256||'')||!HASH.test(auth.historical_review_receipt_sha256||'')||
+        !SHA.test(auth.target_current_source_head_sha||'')||!HASH.test(auth.target_source_proof_sha256||'')||
+        auth.investigation_receipt_sha256!=null||auth.diagnostic_review_receipt_sha256!=null):
        auth.preparation_kind==='SIGNED_BUILDER_FAILURE_TRIAGE'?
      (!HASH.test(auth.builder_failure_receipt_sha256||'')||!UUID.test(auth.diagnostic_incident_id||'')||
       !HASH.test(auth.diagnostic_evidence_sha256||'')||auth.investigation_receipt_sha256!=null||
@@ -804,9 +1084,12 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   if(result.alias!==alias)fail(releaseIdentityFailure('RELEASE_PROVIDER_ASSIGNMENT_ACK_UNVERIFIED','VERCEL_ALIAS_ASSIGN',result,['alias']));
   return Object.freeze({provider:'VERCEL',alias,release_sha,claim_id});
  }
- async function recordObservedReviewDelivery({diagnosticOnly=false}={}){
+ async function recordObservedReviewDelivery({diagnosticOnly=false,maintenanceTargetApproval=null}={}){
+  const exactTarget=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY===MAINTENANCE_TARGET_REVIEW_RELEASE&&
+   maintenanceTargetApproval?.capability_key===MAINTENANCE_TARGET_REVIEW_RELEASE&&
+   maintenanceTargetApproval.runtime_scope?.maintenance_target_review_only===true&&HASH.test(maintenanceTargetApproval.receipt_sha256||'');
   if(inspectionOnly===true||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
-   !(['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
+   !(exactTarget||['VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)||
     (diagnosticOnly===true&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'))||
    env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_PROBE_ONLY==='true')
    throw Error('REVIEW_RELEASE_OBSERVATION_SCOPE_UNVERIFIED');
@@ -815,6 +1098,11 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    a.resolved_release_sha!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_SHA||
    a.resolved_branch!==env.REALITY_SIGNED_WORKER_TARGET_RELEASE_REF)
    throw Error('REVIEW_RELEASE_ALIAS_DRIFT_NO_REPLAY');
+  if(exactTarget)return serviceRpc('reality_record_exact_target_reviewer_alias_v1',{
+   p_owner:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,p_shift:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
+   p_sha:a.resolved_release_sha,p_ref:a.resolved_branch,p_alias:a.alias,p_deployment:a.deployment_id,
+   p_approval:maintenanceTargetApproval.receipt_sha256
+  });
   return serviceRpc('reality_record_review_release_alias_observation_v1',{
    p_owner_id:env.REALITY_SIGNED_WORKER_RELEASE_OWNER_ID,
    p_shift_id:env.REALITY_SIGNED_WORKER_RELEASE_SHIFT_ID,
@@ -825,8 +1113,10 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
  return Object.freeze({
   status:'TRUSTED_SIGNED_WORKER_RELEASE_ADAPTERS_CONFIGURED',
   ready:true,read_only:inspectionOnly===true,
-  readSchedule,observeAlias,readDirection,readApprovedRelease,prepareExactRelease,deriveBenchmarkActivation,reconcileDelegatedActivation,authenticateBenchmarkTransport,reconcileRejectedBenchmarkTransport,claimApprovedRelease,assignAlias,recordObservedReviewDelivery,persistProviderCheckpoint,
+  readSchedule,observeAlias,readDirection,readApprovedRelease,readExactPreparedCiApproval,deriveExactPreparedCiApproval,prepareExactRelease,deriveBenchmarkActivation,reconcileDelegatedActivation,authenticateBenchmarkTransport,reconcileRejectedBenchmarkTransport,claimApprovedRelease,assignAlias,recordObservedReviewDelivery,persistProviderCheckpoint,
   readLastProviderFailure:()=>lastFailure,
+  confirmedDiagnosticReadFailure:error=>error&&error===confirmedReadError?
+   (releaseFailureReceipt(error).classification==='TIMEOUT'?'TIMEOUT':'UNAVAILABLE'):null,
   owner_approval_granted:false,provider_assignment_attempted:false
  });
 }

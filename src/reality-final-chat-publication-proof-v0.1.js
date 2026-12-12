@@ -112,7 +112,7 @@ export const hashOutputClaimAssessment=assessment=>hash(ordered(assessment));
 // Reuse the canonical append-only Spine; this is an unverified claim
 // assessment, not a new authority, semantic proof, or settlement.
 export async function recordReadOnlyOutputClaimAssessment({
- runtime,requestId,sourceRef,answer,assessment
+ runtime,requestId,sourceRef,answer,assessment,readbackGaps=[]
 }={}){
  require(runtime?.enabled===true&&typeof runtime.appendStage==='function'&&
   typeof runtime.readback==='function'&&typeof requestId==='string'&&
@@ -124,6 +124,17 @@ export async function recordReadOnlyOutputClaimAssessment({
   'CHAT_OPERATIONAL_SOURCE_RENDER_REQUIRED');
  const returnSignal=inspectSignalIntegrity({message:answer,source:'MODEL_RELEASED_RESPONSE',sourceRef:sourceRef});
  require(returnSignal?.raw_content_digest===released,'CHAT_RETURN_SIGNAL_DIGEST_MISMATCH');
+ // Separately capture the server's readback observations in the existing
+ // canonical claim receipt. These are investigation inputs, not confirmed
+ // incidents, model claims, source facts or any permission to repair.
+ const categories=new Set(['READ_TIMEOUT','READ_UNAVAILABLE','READ_CONTRACT_UNVERIFIED']);
+ const gaps=Array.isArray(readbackGaps)?readbackGaps.slice(0,20).filter(g=>
+  /^[a-z][a-z0-9_]{2,48}$/.test(g?.source_id||'')&&categories.has(g.classification)&&
+  g.independent_readback_verified===false&&g.execution_authorized===false).map(g=>({
+    source_id:g.source_id,classification:g.classification,
+    independent_readback_verified:false,execution_authorized:false
+  })):[];
+ const gapHash=gaps.length?hashOutputClaimAssessment(gaps):null;
  const publication={...assessment,released_answer_hash:released,return_signal_integrity:returnSignal,
   disposition:assessment.candidate_answer_hash===released?'CANDIDATE_RELEASED_COVERAGE_LIMITED':'UNSUPPORTED_CANDIDATE_WITHHELD'};
  const digest=hashOutputClaimAssessment(publication);
@@ -134,7 +145,8 @@ export async function recordReadOnlyOutputClaimAssessment({
   payload:{event_type:'READ_ONLY_OUTPUT_CLAIM_PUBLICATION_DECISION',
    request_id:requestId,source_user_message_ref:sourceRef,
    actual_released_answer_hash:released,output_claim_assessment:publication,
-   output_claim_assessment_hash:digest,external_action_executed:false},
+   output_claim_assessment_hash:digest,external_action_executed:false,
+   ...(gapHash?{operational_readback_gaps:gaps,operational_readback_gaps_sha256:gapHash}:{})},
   provenance:{source:'reality_existing_integrity_spine_read_only_publication_boundary'}
  });
  const history=await runtime.readback();
@@ -145,7 +157,9 @@ export async function recordReadOnlyOutputClaimAssessment({
   copied?.payload?.request_id===requestId&&copied.payload.source_user_message_ref===sourceRef&&
   copied.payload.actual_released_answer_hash===released&&
   copied.payload.output_claim_assessment_hash===digest&&
-  hashOutputClaimAssessment(copied.payload.output_claim_assessment)===digest,
+  hashOutputClaimAssessment(copied.payload.output_claim_assessment)===digest&&
+  (!gapHash||(copied.payload.operational_readback_gaps_sha256===gapHash&&
+    hashOutputClaimAssessment(copied.payload.operational_readback_gaps)===gapHash)),
   'CHAT_READ_ONLY_CLAIM_LEDGER_READBACK_FAILED');
  return Object.freeze({...publication,assessment_hash:digest,ledger_receipt_id:event.event_id,readback_verified:true});
 }

@@ -172,6 +172,18 @@ test('service RPC claim has atomic insertion-before-first-provider-effect with n
  assert.match(sql,/g\.?->>'installation_authorized'<>'false'/);
  assert.match(sql,/current_user<>'service_role'/);
  assert.doesNotMatch(sql,/GRANT EXECUTE[^;]*authenticated/i);
- assert.match(worker,/verifyGeneralizedOriginalSourceWriteTransport/);
- assert.match(worker,/generalized_original_source_write_transport:generalizedSourceWriteTransport/);
+ // The canary SQL above remains qualified. The active signed worker uses
+ // the actual installer's locked one-use claim rather than running a broad
+ // source-write probe on every wake.
+ assert.match(worker,/await Universe\.runClaimedOriginalDeliveryWake\(exact\)/);
+ const edge=readFileSync(new URL('../supabase/functions/reality-governed-general-original-installer-v1/index.ts',import.meta.url),'utf8');
+ const fenced=edge.indexOf("const claimed=await rpc(base,key,chatScope(scope)?'reality_claim_signed_chat_install_v1':'reality_claim_general_original_install_v1'");
+ const effect=edge.indexOf("blob=await gh(token,'/git/blobs','POST'",fenced);
+ assert.ok(fenced>=0&&effect>fenced);
+ assert.match(edge.slice(fenced,effect),/GENERAL_INSTALL_INTENT_ALREADY_FENCED_READBACK_ONLY/);
+ assert.match(edge.slice(fenced,effect),/claimed\.approval_receipt_id!==scope\.approval_receipt_id/);
+ const gate=readFileSync(new URL('../.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml',import.meta.url),'utf8');
+ assert.match(gate,/-f test\/reality-exact-original-delivery-v1\.sql/);
+ const native=readFileSync(new URL('./reality-exact-original-delivery-v1.sql',import.meta.url),'utf8');
+ assert.match(native,/REPEATED_SIGNED_INSTALL_CLAIM_GRANTED_PROVIDER_EFFECT/);
 });

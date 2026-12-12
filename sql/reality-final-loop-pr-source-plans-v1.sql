@@ -266,6 +266,7 @@ BEGIN
   jsonb_build_object(
    'plan_id',p.plan_id,
    'source_ref',p.source_ref,'parent_original_work_id',p.parent_original_work_id,
+   'source_proof_sha256',p.source_proof_sha256,
    'parent_source_phase',p.parent_source_phase,
    'source_manifest_sha256',p.source_manifest_sha256,
    'source_head_sha',p.source_head_sha,
@@ -294,3 +295,65 @@ REVOKE ALL ON FUNCTION public.reality_read_final_loop_pr_source_plans_v1(uuid)
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_final_loop_pr_source_plans_v1(uuid)
  TO service_role;
+
+
+-- Proposal-only overload for the exact canonical child-source wake.
+-- The normal worker never falls back to the shift-wide staging entrypoint.
+CREATE OR REPLACE FUNCTION public.reality_stage_exact_signed_child_source_plan_v1(
+ p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_plan jsonb
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $exact_source_stage$
+DECLARE e record; g jsonb; staged jsonb; observed_event uuid;
+BEGIN
+ IF current_user<>'service_role' OR p_event_id IS NULL OR p_worker_run_id IS NULL OR p_lease_id IS NULL
+ THEN RAISE EXCEPTION 'EXACT_CHILD_SOURCE_SIGNED_WAKE_REQUIRED';END IF;
+ SELECT ev.*,a.runtime_scope INTO STRICT e
+ FROM reality_internal.final_loop_resume_events_v1 ev
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w
+  ON w.worker_run_id=p_worker_run_id AND w.owner_id=ev.owner_id AND w.shift_id=ev.shift_id
+  AND w.worker_lease_id=p_lease_id AND w.release_claim_id=ev.release_continuation_claim_id
+  AND 'STAGE_EXACT_SIGNED_CHILD_SOURCE'=ANY(w.registered_capabilities)
+ JOIN reality_internal.governed_worker_release_approvals_v1 a
+  ON a.claim_id=w.release_claim_id AND a.release_sha=w.running_release_sha AND a.state='CLAIMED_ONCE'
+  AND a.capability_key='STAGE_EXACT_SIGNED_CHILD_SOURCE' AND a.owner_id=ev.owner_id AND a.shift_id=ev.shift_id
+  AND a.provider_alias_observed_at>=a.claimed_at AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l
+  ON l.claim_id=p_lease_id AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ WHERE ev.event_id=p_event_id AND ev.state='SHADOW_PENDING' AND ev.governed_wake_request_id IS NOT NULL
+  AND ev.governed_wake_worker_run_id=p_worker_run_id AND ev.signal_next_action='STAGE_EXACT_SIGNED_CHILD_SOURCE'
+  AND ev.original_work_id~'^work:[a-f0-9]{32}$'
+  AND a.runtime_scope @> pg_catalog.jsonb_build_object('child_source_staging_only',true,
+   'target_environment','CANONICAL_BENCHMARK_PREVIEW','child_execution_enabled',false,'parent_delivery_enabled',false,
+   'production_changed',false,'child_source_evidence_sha256',ev.source_receipt_sha256,
+   'original_work_id',ev.original_work_id,'source_ref',ev.source_ref,
+   'continuity_revision',ev.continuity_revision,'continuity_head_sha256',ev.continuity_head_sha256)
+  AND a.runtime_scope->>'source_proof_sha256'~'^sha256:[a-f0-9]{64}$'
+  AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_worker_release_approvals_v1 n
+   WHERE n.scheduled_alias=a.scheduled_alias AND n.claim_id<>a.claim_id
+    AND n.provider_alias_observed_at>=a.provider_alias_observed_at)
+ FOR UPDATE OF ev;
+ g:=public.reality_read_final_loop_shared_continuity_guard_v1(e.shift_id);
+ IF NOT coalesce(g @> pg_catalog.jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED',
+  'owner_id',e.owner_id,'shift_id',e.shift_id,'continuity_head_sha256',e.continuity_head_sha256),false)
+  OR g->>'continuity_root_id' IS DISTINCT FROM e.runtime_scope->>'continuity_root_id'
+  OR g->>'revision' IS DISTINCT FROM e.continuity_revision::text
+  OR NOT coalesce(p_plan @> pg_catalog.jsonb_build_object('owner_id',e.owner_id,'shift_id',e.shift_id,
+   'original_work_id',e.original_work_id,'source_ref',e.source_ref,
+   'frozen_source_proof_sha256',e.runtime_scope->>'source_proof_sha256'),false)
+ THEN RAISE EXCEPTION 'EXACT_CHILD_SOURCE_EVIDENCE_SCOPE_DRIFT';END IF;
+ staged:=public.reality_stage_final_loop_pr_source_plan_v1(e.shift_id,p_worker_run_id,p_plan);
+ IF coalesce(staged->>'status','') NOT IN ('FINAL_LOOP_SOURCE_PLAN_STAGED_PENDING_GOVERNED_ADMISSION',
+  'FINAL_LOOP_SOURCE_PLAN_ALREADY_STAGED_NO_REPLAY')
+ THEN RETURN staged;END IF;
+ IF NOT coalesce(staged @> pg_catalog.jsonb_build_object('owner_id',e.owner_id,'shift_id',e.shift_id,
+  'parent_original_work_id',e.original_work_id,'source_ref',e.source_ref,'source_manifest_sha256',p_plan->>'source_manifest_sha256',
+  'source_plan_staged',true,'child_original_admitted',false,'original_job_completed',false,'production_changed',false),false)
+ THEN RAISE EXCEPTION 'EXACT_CHILD_SOURCE_STAGE_RECEIPT_SCOPE_DRIFT';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+ WHERE event_id=p_event_id AND governed_wake_worker_run_id=p_worker_run_id AND state='SHADOW_PENDING'
+ RETURNING event_id INTO observed_event;
+ IF observed_event IS NULL THEN RAISE EXCEPTION 'EXACT_CHILD_SOURCE_WAKE_ALREADY_OBSERVED';END IF;
+ RETURN staged;
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RAISE EXCEPTION 'EXACT_CHILD_SOURCE_SIGNED_WAKE_REQUIRED';
+END $exact_source_stage$;
+REVOKE ALL ON FUNCTION public.reality_stage_exact_signed_child_source_plan_v1(uuid,uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_stage_exact_signed_child_source_plan_v1(uuid,uuid,uuid,jsonb) TO service_role;

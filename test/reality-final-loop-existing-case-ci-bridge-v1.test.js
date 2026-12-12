@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import {routeExistingSignedCaseCiForRecovery}
  from '../src/reality-final-loop-existing-case-ci-bridge-v1.js';
 const sha=x=>'sha256:'+x.repeat(64);
@@ -119,24 +120,53 @@ test('reject readback from another owner and duplicate source rows',()=>{
   maintenanceLedger:ledger([item,{...item}])});
  assert.equal(duplicate.status,'RECOVERY_CASE_CI_SOURCE_AMBIGUOUS_OR_UNREGISTERED');
 });
-test('existing signed worker routes from actual owner maintenance ledger, no extra executor',()=>{
- const src=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',
-  import.meta.url),'utf8');
- assert.match(src,/routeExistingSignedCaseCiForRecovery/);
- assert.match(src,/reality_read_owner_internal_maintenance_v1/);
- assert.match(src,/final_loop_existing_case_ci_recovery:finalLoopExistingCaseCiRecovery/);
- assert.ok(src.indexOf("workerStage='FINAL_LOOP_EXISTING_CASE_CI_RECOVERY_CLASSIFICATION'")>
-  src.indexOf("workerStage='SHARED_CONTINUITY_VERIFIER_RETURN_FENCE'"));
- assert.ok(src.indexOf("workerStage='FINAL_LOOP_EXISTING_CASE_CI_RECOVERY_CLASSIFICATION'")<
-  src.indexOf("workerStage='WORKER_RESPONSE_PUBLICATION'",src.indexOf("workerStage='FINAL_LOOP_EXISTING_CASE_CI_RECOVERY_CLASSIFICATION'")));
+test('signed worker and post-action verdict share a read-only route from the exact owner maintenance ledger',async()=>{
+ const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
+ assert.match(worker,/Universe\.returnClaimedTerminalTechnicalEvidence\(/);
+ const universe=readFileSync(new URL('../src/reality-universe-interface-v1.js',import.meta.url),'utf8');
+ const terminal=universe.slice(universe.indexOf('async function returnClaimedTerminalTechnicalEvidence'),
+  universe.indexOf('function projectSignedCaseCiReturn'));
+ assert.match(terminal,/await readExistingMaintenanceCaseCiRoute\(/);
+ assert.match(terminal,/RECOVERY_TERMINAL_EXISTING_CI_DIAGNOSTIC_READBACK_READY/);
+ assert.match(worker,/final_loop_existing_case_ci_recovery:finalLoopWholeCycleAcceptance.existing_case_ci_recovery\?\?null/);
+ const after=worker.indexOf("workerStage='EXACT_CLAIMED_REVIEW_CONTINUITY_RETURN_FENCE'");
+ const verdict=worker.indexOf('await Universe.readSignedWholeCycleVerdict',after);
+ const publish=worker.indexOf('final_loop_existing_case_ci_recovery:',verdict);
+ assert.ok(after>=0&&verdict>after&&publish>verdict);
+ let reads=0;
+ const read=(over={})=>Universe.readExistingMaintenanceCaseCiRoute({ownerId:owner,shiftId:shift,contractProposal:candidate,
+  call:async(_db,method,args)=>{
+   reads++;assert.equal(method,'reality_read_owner_internal_maintenance_v1');
+   assert.deepEqual(args,{p_owner_id:owner});return ledger();
+  },...over});
+ const good=await read();
+ assert.equal(good.status,'RECOVERY_REUSE_VERIFIED_CI_DIAGNOSTIC_FROZEN_CASE_SPEC_MISSING');
+ assert.equal(good.original_job_completed,false);assert.equal(good.github_effect_performed,false);
+ assert.equal(good.claim_created,false);assert.equal(good.handler_invoked,false);
+ assert.equal(good.same_action_retry_rejected,true);
+ assert.notEqual((await read({ownerId:shift})).status,good.status);
+ assert.notEqual((await read({shiftId:owner})).status,good.status);
+ assert.equal(reads,1);
+ const failure=await read({call:async()=>{throw Error('ledger unavailable')}});
+ assert.equal(failure.status,'RECOVERY_EXISTING_MAINTENANCE_WARRANT_READBACK_REQUIRED');
+ assert.equal(failure.claim_created,false);
 });
 
 test('terminal evidence route reuses only completed diagnostic and exact event; never leases another attempt',()=>{
  const t={...candidate.contract_candidate,qualifier_receipt_sha256:sha('8'),next_qualified_action:'QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY'};
  const proposal={status:'RECOVERY_EXISTING_TERMINAL_BUILDER_REQUALIFICATION_REQUIRED',read_only:true,contract_candidate:null,terminal_requalification:t,previous_attempt_budget_preserved:true,repeat_prior_ci_dispatch_permitted:false};
  const trigger={status:'FINAL_LOOP_GOVERNED_TRIGGER_TERMINAL_EVIDENCE_REQUALIFICATION_DUE',evidence_readback_permitted:true,dispatch_permitted:false,execution_authorized_by_trigger:false,new_attempt_authorized:false,previous_attempt_budget_preserved:true,repeat_prior_ci_dispatch_permitted:false,owner_id:owner,shift_id:shift,original_work_id:work,source_ref:source,continuity_root_id:root,qualifier_receipt_sha256:sha('8')};
- const read=(resumeTrigger,maintenanceLedger=ledger())=>routeExistingSignedCaseCiForRecovery({contractProposal:proposal,resumeTrigger,maintenanceLedger});
+ const read=(resumeTrigger,maintenanceLedger=ledger(),terminalHistory)=>routeExistingSignedCaseCiForRecovery({contractProposal:proposal,resumeTrigger,maintenanceLedger,terminalHistory});
  const r=read(trigger);assert.equal(r.status,'RECOVERY_TERMINAL_EXISTING_CI_DIAGNOSTIC_READBACK_READY');assert.equal(r.contract_id,null);assert.equal(r.new_attempt_authorized,false);assert.equal(r.claim_created,false);assert.equal(r.repeat_prior_ci_dispatch_permitted,false);
  for(const invalid of [undefined,{...trigger,new_attempt_authorized:true},{...trigger,qualifier_receipt_sha256:sha('7')},{...trigger,original_work_id:'work:'+'f'.repeat(32)}])assert.notEqual(read(invalid).status,r.status);
  assert.notEqual(read(trigger,ledger([{...item,signed_executor_state:'PENDING'}])).status,r.status);
+ const sameSource={...sibling,source_ref:source};
+ const history={maintenance_id:maintenance,independent_diagnostic_receipt_sha256:sha('3')};
+ assert.equal(read(trigger,ledger([sameSource,item]),history).maintenance_id,maintenance);
+ assert.notEqual(read(trigger,ledger([sameSource]),history).status,r.status);
+ assert.notEqual(read(trigger,ledger([sameSource,item]),{...history,independent_diagnostic_receipt_sha256:sha('4')}).status,r.status);
+ assert.notEqual(read(trigger,ledger([item,item]),history).status,r.status);
+ assert.notEqual(read(trigger,ledger([item]),null).status,r.status);
+ assert.notEqual(read(trigger,ledger([{...item,original_customer_work_id:'work:'+'f'.repeat(32)}]),history).status,r.status);
+ assert.equal(read(trigger,ledger([sameSource,item])).status,'RECOVERY_CASE_CI_SOURCE_AMBIGUOUS_OR_UNREGISTERED');
 });

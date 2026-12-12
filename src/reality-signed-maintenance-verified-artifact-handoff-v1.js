@@ -1,3 +1,5 @@
+import {exactMaintenanceTargetArtifact,matchesExactMaintenanceTargetArtifact,exactMaintenanceArtifactCiScope}
+ from '../supabase/functions/_shared/reality-exact-maintenance-target-artifact-v1.mjs';
 // Reality's EXISTING signed worker advances independently tested source into
 // an exact reviewable artifact in the same shift, not a new AI coordinator.
 // Provider-backed broker reads the existing GitHub run + source; database
@@ -12,7 +14,7 @@ const hold=(status,extra={})=>Object.freeze({
  original_job_completed:false,production_changed:false,new_shift_started:false
 });
 export async function reconcileSignedVerifiedMaintenanceArtifact({
- db,env=process.env,shiftId,workerRunId,fetchImpl=fetch
+ db,env=process.env,shiftId,workerRunId,expectedCi=null,fetchImpl=fetch
 }={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
@@ -22,6 +24,9 @@ export async function reconcileSignedVerifiedMaintenanceArtifact({
   !SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')||
   typeof fetchImpl!=='function')
   fail('EXACT_SIGNED_EXISTING_WORKER_REQUIRED');
+ const exact=exactMaintenanceArtifactCiScope(expectedCi);
+ if((expectedCi!==null||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW')&&
+  (!exact||exact.shift_id!==shiftId))return hold('EXACT_MAINTENANCE_ARTIFACT_CI_SCOPE_REQUIRED');
  let r;
  try{
   r=await fetchImpl(db.url+
@@ -31,7 +36,7 @@ export async function reconcileSignedVerifiedMaintenanceArtifact({
     headers:{apikey:db.secretKey,
      authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
     body:JSON.stringify({mode:'artifact',shift_id:shiftId,
-     worker_run_id:workerRunId,release_sha:env.VERCEL_GIT_COMMIT_SHA})
+     worker_run_id:workerRunId,release_sha:env.VERCEL_GIT_COMMIT_SHA,...(exact?{expected_ci:exact}:{})})
    });
  }catch{
   return hold('VERIFIED_MAINTENANCE_ARTIFACT_PROVIDER_UNAVAILABLE');
@@ -48,9 +53,10 @@ export async function reconcileSignedVerifiedMaintenanceArtifact({
   'NO_UNRECONCILED_VERIFIED_MAINTENANCE_ARTIFACT',
   'NO_PINNED_MAINTENANCE_ARTIFACT_CI_YET',
   'ARTIFACT_PINNED_CI_STEPS_MISSING',
-  'NO_PINNED_VERIFIED_REPAIR_ARTIFACT_MATCHED_CASE'].includes(d.status))
+  'NO_PINNED_VERIFIED_REPAIR_ARTIFACT_MATCHED_CASE','EXACT_MAINTENANCE_ARTIFACT_CI_SCOPE_MISMATCH'].includes(d.status))
   return hold(d.status);
  if(d.status!=='EXACT_MAINTENANCE_SOURCE_REPAIR_ARTIFACT_RECORDED'||
+  (exact&&Object.entries(exact).some(([key,value])=>d[key]!==value))||
   d.shift_id!==shiftId||!UUID.test(d.owner_id||'')||
   !UUID.test(d.maintenance_id||'')||
   !/^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/.test(d.source_ref||'')||
@@ -91,7 +97,7 @@ export async function reconcileSignedVerifiedMaintenanceArtifact({
 // avoids copying a production GitHub secret into an isolated Vercel preview.
 // Only the existing owner/shift ledger can grant this readback and persist it.
 export async function independentlyReviewSignedMaintenanceInstallTarget({
- db,env=process.env,shiftId,workerRunId,fetchImpl=fetch
+ db,env=process.env,shiftId,workerRunId,expectedArtifact=null,fetchImpl=fetch
 }={}){
  const safe=(status,extra={})=>Object.freeze({
   status,...extra,install_target_verified:false,owner_approval_ready:false,
@@ -106,6 +112,10 @@ export async function independentlyReviewSignedMaintenanceInstallTarget({
   !SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')||
   typeof fetchImpl!=='function')
   fail('INSTALL_TARGET_SIGNED_OWNER_SCOPE_REQUIRED');
+ const exact=exactMaintenanceTargetArtifact(expectedArtifact);
+ if((expectedArtifact!==null||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW')&&
+  (!exact||exact.shift_id!==shiftId))
+  return safe('EXACT_MAINTENANCE_TARGET_ARTIFACT_REQUIRED_NO_REPLAY');
  let response;
  try{
   response=await fetchImpl(db.url+
@@ -115,7 +125,7 @@ export async function independentlyReviewSignedMaintenanceInstallTarget({
     headers:{apikey:db.secretKey,
      authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
     body:JSON.stringify({mode:'target',shift_id:shiftId,
-     worker_run_id:workerRunId,release_sha:env.VERCEL_GIT_COMMIT_SHA})
+     worker_run_id:workerRunId,release_sha:env.VERCEL_GIT_COMMIT_SHA,...(exact?{expected_artifact:exact}:{})})
    });
  }catch{return safe('SIGNED_MAINTENANCE_TARGET_PROVIDER_UNAVAILABLE')}
  if(!response?.ok)return safe('SIGNED_MAINTENANCE_TARGET_BROKER_UNVERIFIED');
@@ -130,9 +140,11 @@ export async function independentlyReviewSignedMaintenanceInstallTarget({
   fail('INSTALL_TARGET_BROKER_AUTHORITY_INVALID');
  if(['NO_SIGNED_MAINTENANCE_INSTALL_TARGET_REVIEW_DUE',
   'SIGNED_MAINTENANCE_INSTALL_TARGET_SOURCE_DRIFT_REQUALIFICATION_REQUIRED',
-  'SIGNED_MAINTENANCE_INSTALL_TARGET_PROVIDER_PROOF_UNAVAILABLE'].includes(r.status))
+  'SIGNED_MAINTENANCE_INSTALL_TARGET_PROVIDER_PROOF_UNAVAILABLE',
+  'EXACT_MAINTENANCE_TARGET_ARTIFACT_SCOPE_MISMATCH_NO_REPLAY'].includes(r.status))
   return safe(r.status,{maintenance_id:r.maintenance_id||null});
  if(r.status!=='EXACT_SIGNED_MAINTENANCE_INSTALL_TARGET_INDEPENDENTLY_REVIEWED'||
+  (exact&&!matchesExactMaintenanceTargetArtifact(exact,r))||
   r.shift_id!==shiftId||!UUID.test(r.maintenance_id||'')||
   !UUID.test(r.owner_id||'')||
   !SHA.test(r.candidate_commit_sha||'')||

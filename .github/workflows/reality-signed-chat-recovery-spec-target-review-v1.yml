@@ -31,7 +31,15 @@ jobs:
           node --check api/reality/governed-employee-shift-worker.js
       - name: Contract and negative-source checks
         run: |
-          node --test test/reality-signed-chat-recovery-spec-target-review-v1.test.js
-          node --test test/reality-signed-chat-original-goal-gap-continuation-v1.test.js
-          node --test test/reality-signed-chat-recovery-claim-to-quarantine-v1.test.js
-          node --test test/reality-signed-chat-recovery-feedback-correction-v1.test.js
+          checked=0
+          failed=0
+          check() {
+            checked=$((checked + 1))
+            if "$@"; then :; else failed=$((failed + 1)); fi
+          }
+          check node --test test/reality-signed-chat-recovery-spec-target-review-v1.test.js
+          check node --test test/reality-signed-chat-original-goal-gap-continuation-v1.test.js
+          check node --test test/reality-signed-chat-recovery-claim-to-quarantine-v1.test.js
+          check node --test test/reality-signed-chat-recovery-feedback-correction-v1.test.js
+          printf 'QUALIFICATION_TOTAL checked=%s failed=%s\n' "$checked" "$failed"
+          test "$failed" -eq 0

@@ -1,3 +1,5 @@
+import {resolvePrivateConversationDatabase} from '../../src/reality-private-chat-store-v0.1.js';
+import {internalMaintenanceStartScope} from '../../src/reality-start-job-internal-scope-v1.js';
 // Owner-authenticated exact-job shift creation and independent completion.
 // Legacy hour planning is not a deadline for completion-bound warrants.
 // First approval authorizes source checks, NOT arbitrary new original jobs or
@@ -214,8 +216,9 @@ export default async function handler(req,res){
   const session=await authenticatedChatSession(req,res);
   if(!session||!UUID.test(session.user_id))
    return res.status(401).json({ok:false,error:'SHIFT_SIGN_IN_REQUIRED'});
-  const db=shiftDatabase(process.env);
-  if(db.url!==session.config?.url)
+  const db=req.method==='GET'&&!fullReview&&!backlogReview?
+   resolvePrivateConversationDatabase(session):shiftDatabase(process.env);
+  if(!db||db.url!==session.config?.url)
    return res.status(403).json({ok:false,error:'SHIFT_OWNER_PROJECT_MISMATCH'});
   if(req.method==='GET'){
    const hours=req.query?.hours===undefined?null:Number(req.query.hours);
@@ -656,6 +659,11 @@ export default async function handler(req,res){
     try{
      requested_maintenance_draft=buildOwnerMaintenanceContinuationDraft(
       internal_maintenance_continuity,{ownerId:session.user_id});
+     const d=requested_maintenance_draft;
+     const operationScope=internalMaintenanceStartScope({ownerId:session.user_id,
+      fingerprint:d.expected_fingerprint,items:d.work_items});
+     if(!operationScope)throw Error('SHIFT_INTERNAL_START_SCOPE_INVALID');
+     requested_maintenance_draft={...d,internal_start_scope:operationScope};
      requested_maintenance_draft_status=
       'VERIFIED_EXISTING_INTERNAL_MAINTENANCE_CONTINUATION_READY';
     }catch{
@@ -725,11 +733,13 @@ export default async function handler(req,res){
   if(!String(req.headers?.['content-type']||'').includes('application/json'))
    return res.status(415).json({ok:false,error:'SHIFT_JSON_REQUIRED'});
   const b=req.body||{},keys=Object.keys(b);
-  const coreKeys=keys.filter(k=>k!=='start_mode');
+  const coreKeys=keys.filter(k=>k!=='start_mode'&&k!=='expected_internal_scope_sha256');
   if(!b||typeof b!=='object'||Array.isArray(b)||
    ![3,4,5].includes(coreKeys.length)||
    keys.some(x=>!['action','expected_fingerprint','planned_start_at',
-     'requested_hours','completion_bound','start_mode'].includes(x))||
+     'requested_hours','completion_bound','start_mode','expected_internal_scope_sha256'].includes(x))||
+   (Object.hasOwn(b,'expected_internal_scope_sha256')&&(b.action!=='AUTHORIZE_EXACT_INTERNAL_MAINTENANCE_CONTINUATION'||
+    !SHA.test(b.expected_internal_scope_sha256||'')))||
    (b.start_mode!==undefined&&(!['START_NOW','SCHEDULE'].includes(b.start_mode)||b.completion_bound!==true))||
    (b.completion_bound!==undefined&&b.completion_bound!==true)||
    (b.completion_bound===true&&
@@ -776,13 +786,18 @@ export default async function handler(req,res){
     return res.status(409).json({ok:false,
      error:'OWNER_MAINTENANCE_SCOPE_CHANGED_REFRESH_BEFORE_START'});
    const plan=drafted.plan;
+   const operationScope=internalMaintenanceStartScope({ownerId:session.user_id,
+    fingerprint:drafted.expected_fingerprint,items:drafted.work_items});
+   if(!operationScope||operationScope.scope_sha256!==b.expected_internal_scope_sha256)
+    return res.status(409).json({ok:false,error:'SHIFT_EXACT_INTERNAL_ACTION_CONSENT_REQUIRED',
+     job_started:false,installation_authorized:false,production_changed:false});
    const receipt=assertShiftReceipt(await shiftRpc(db,
     'reality_authorize_employee_maintenance_continuation_v1',{
      p_owner_id:session.user_id,p_fingerprint:drafted.expected_fingerprint,
      p_source_observed_at:plan.observed_at,p_start_at:start.toISOString(),
-     p_steps:plan.slots
+     p_steps:plan.slots,p_expected_internal_scope_sha256:operationScope.scope_sha256
     }));
-   if(receipt.completion_bound!==true||
+   if(receipt.internal_scope_sha256!==operationScope.scope_sha256||receipt.completion_bound!==true||
       receipt.carried_internal_maintenance_count!==drafted.open_maintenance_jobs||
       receipt.completion_condition!==
        'ALL_EXACT_INTERNAL_MAINTENANCE_REPAIR_RECEIPTS_VERIFIED')

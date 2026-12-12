@@ -65,7 +65,7 @@ export function projectMaintenanceChatProgress({owner,maintenance,health,inciden
    'The shift is waiting for its next job to be verified. I cannot confirm the exact blocker from this read.':
    'I cannot confirm a current blocker or a completed recovery from the available records.'));
  }
- return {status:'OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED',owner_scope_verified:true,
+ return {status:'OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED',owner_id:owner,owner_scope_verified:true,
   shift_id:warrant.shift_id,incident_id:blocker?.incident_id??null,recovery_decision:recoveryDecision,
   observed_at:blocker?.last_observed_at??(current&&date(health.checked_at)?health.checked_at:null),
   read_only:true,shift_started:false,installation_authorized:false,production_changed:false,steps};

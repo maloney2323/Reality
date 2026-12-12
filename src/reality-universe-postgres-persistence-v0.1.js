@@ -54,6 +54,16 @@ export function createUniversePostgresPersistence({
     return rows[0] || null;
   }
 
+  // Exact single-event read. An archived proof remains data: this accessor
+  // cannot reconstruct a prior authority chain or write a Universe event.
+  async function readExactEvidenceEvent(eventId) {
+    const id=required('EVENT_ID',eventId);
+    const query=new URLSearchParams({event_id:'eq.'+id,limit:'2',
+      select:'event_id,continuity_root_id,event_kind,payload,provenance,lineage_hash'});
+    const rows=await request('universe_events?'+query.toString());
+    return Array.isArray(rows)&&rows.length===1&&rows[0]?.event_id===id?rows[0]:null;
+  }
+
   async function latestEvent({ continuityRootId, worldlineId }) {
     // Never infer the tail of a cryptographic lineage from timestamps.
     // A child can be written later with an EARLIER assertion_time than its
@@ -213,5 +223,5 @@ export function createUniversePostgresPersistence({
     return rows[0] || null;
   }
 
-  return Object.freeze({ version: UNIVERSE_POSTGRES_PERSISTENCE_VERSION, appendEvent, reconstruct, getCapability });
+  return Object.freeze({ version: UNIVERSE_POSTGRES_PERSISTENCE_VERSION, appendEvent, reconstruct, getCapability, readExactEvidenceEvent });
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {authorizedReleaseOperator,validBenchmarkReleaseTransport,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,describeQualifiedReleaseAuthorityGap,buildPresentWorkerObservation,default as handler}
+import {authorizedReleaseOperator,validBenchmarkReleaseTransport,validOwnerReleaseIntent,ownerReleaseScopeMatches,resolveCanonicalReleaseDeployment,describeQualifiedReleaseAuthorityGap,buildPresentWorkerObservation,matchesPinnedDiagnosticReviewPreparation,default as handler}
  from '../api/reality/governed-worker-release-control-plane.js';
 import {readFileSync} from 'node:fs';
 import {qualifySavedBuilderTriageProof} from '../src/reality-governed-release-independent-qualification-v1.js';
@@ -319,7 +319,7 @@ test('qualified authority gap preserves exact evidence and never authorizes acti
 });
 
 
-for(const scenario of ['prepared','blocked','sign-in','unavailable','existing']) {
+for(const scenario of ['prepared','isolated','isolated-replay','blocked','sign-in','unavailable','existing']) {
 test('signed-in Chat automatically prepares only and truthfully presents '+scenario,async()=>{
  const vm=await import('node:vm');
  class Node{
@@ -335,6 +335,13 @@ test('signed-in Chat automatically prepares only and truthfully presents '+scena
  const calls=[],counts=[],events={};
  const shift='22222222-2222-4222-8222-222222222222',id='33333333-3333-4333-8333-333333333333',sha='a'.repeat(40),hash='sha256:'+'b'.repeat(64);
  const packet={status:'SIGNED_RELEASE_EXACT_OWNER_PACKET_PREPARED',request_id:id,shift_id:shift,release_sha:sha,proposal_fingerprint:hash,capability_key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',scheduled_alias:'reality-worker.vercel.app',release_ref:'fix/qualified',target_environment:'CANONICAL_BENCHMARK_PREVIEW',owner_approval_granted:false,release_changed:false,original_job_completed:false,runtime_scope:{shift_id:shift,release_sha:sha,child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false,diagnostic_only:true,activation_artifact:{artifact_sha256:hash}}};
+ if(scenario.startsWith('isolated')){
+  Object.assign(packet,{target_environment:'ISOLATED_PREVIEW',execution_authorized:false,
+   runtime_scope:{shift_id:shift,release_sha:sha,production_changed:false,authority_lane:'ISOLATED_HISTORICAL_CHECKPOINT',
+    runtime_database_project_ref:'a'.repeat(20),archived_evidence_event_id:shift,event_id:id,
+    verified_export_sha256:hash,execution_wake_claimed:false,replay_authorized:scenario==='isolated-replay',
+    installation_authorized:false}});
+ }
  vm.runInNewContext(readFileSync(new URL('../reality-chat-governed-release-v1.js',import.meta.url),'utf8'),{
   location:{pathname:'/chat'},document:{getElementById:k=>k==='privateReady'?ready:k==='privateTranscript'?thread:null,createElement:()=>new Node()},
   window:{addEventListener(k,f){events[k]=f;},dispatchEvent(e){if(e.type==='reality:pending-decisions-readback')counts.push(e.detail.count);}},
@@ -342,9 +349,14 @@ test('signed-in Chat automatically prepares only and truthfully presents '+scena
   MutationObserver:class{constructor(f){this.f=f;}observe(n){n.observe=this.f;}},AbortSignal,
   fetch:async(_url,o)=>{
    calls.push(JSON.parse(o.body));
+   if(calls.at(-1).intent==='OWNER_APPROVE_EXACT_RELEASE')
+    return {status:200,json:async()=>({status:'ISOLATED_CHECKPOINT_OWNER_APPROVAL_RECORDED_AWAITING_SIGNED_WAKE',
+     approval_receipt_sha256:hash,production_changed:false,original_job_completed:false,
+     release_switch_attempted:false,dispatch_attempted:false})};
    if(scenario==='unavailable')throw Error('offline');
-   const status=scenario==='prepared'?packet.status:scenario==='blocked'?'GOVERNED_RELEASE_STABLE_ALIAS_MIGRATION_REQUIRED':scenario==='sign-in'?'GOVERNED_RELEASE_CHAT_SIGN_IN_REQUIRED':'GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ';
-   return {status:scenario==='sign-in'?401:409,json:async()=>({status,release_preparation:scenario==='prepared'?packet:null,production_changed:false,original_job_completed:false,release_switch_attempted:false})};
+   const offersPacket=scenario==='prepared'||scenario.startsWith('isolated');
+   const status=offersPacket?packet.status:scenario==='blocked'?'GOVERNED_RELEASE_STABLE_ALIAS_MIGRATION_REQUIRED':scenario==='sign-in'?'GOVERNED_RELEASE_CHAT_SIGN_IN_REQUIRED':'GOVERNED_RELEASE_EXISTING_EXACT_APPROVAL_READ';
+   return {status:scenario==='sign-in'?401:409,json:async()=>({status,release_preparation:offersPacket?packet:null,production_changed:false,original_job_completed:false,release_switch_attempted:false})};
   }
  });
  await new Promise(r=>setImmediate(r));
@@ -352,9 +364,22 @@ test('signed-in Chat automatically prepares only and truthfully presents '+scena
  const flat=n=>[n,...n.children.flatMap(flat)];
  const visible=flat(thread);
  const approval=visible.some(n=>n.textContent==='Authorize qualified diagnostic activation until warrant completion'&&!n.hidden&&!n.disabled);
- assert.equal(counts.at(-1),scenario==='prepared'?1:scenario==='existing'?0:null);
+ assert.equal(counts.at(-1),['prepared','isolated'].includes(scenario)?1:scenario==='existing'?0:null);
  assert.equal(approval,scenario==='prepared');
  if(scenario==='prepared')assert.ok(visible.some(n=>n.textContent.includes('I need your standing authorization')));
+ else if(scenario==='isolated'){
+  const button=visible.find(n=>n.textContent==='Approve one isolated checkpoint review');
+  assert.ok(button&&!button.hidden&&!button.disabled);
+  assert.ok(visible.some(n=>n.textContent.includes('One review only')));
+  await button.events.click();
+  await button.events.click();
+  assert.deepEqual(calls.slice(1),[{intent:'OWNER_APPROVE_EXACT_RELEASE',request_id:id,proposal_fingerprint:hash}]);
+  assert.ok(visible.some(n=>n.textContent==='Reality · One-time approval recorded'));
+  assert.ok(visible.some(n=>n.textContent.includes('signed worker has not yet been verified')));
+ }else if(scenario==='isolated-replay'){
+  assert.ok(visible.some(n=>n.textContent==='Reality · no recovery approval yet'));
+  assert.ok(!visible.some(n=>n.textContent==='Approve one isolated checkpoint review'&&!n.hidden));
+ }
  else if(scenario==='existing')assert.equal(thread.children.length,0);
  else {
   assert.ok(visible.some(n=>n.textContent==='Reality · no recovery approval yet'));
@@ -362,7 +387,7 @@ test('signed-in Chat automatically prepares only and truthfully presents '+scena
   assert.ok(visible.some(n=>n.textContent.includes(scenario==='sign-in'?'sign in again':scenario==='unavailable'?'Nothing was approved or restarted':'STABLE ALIAS MIGRATION REQUIRED')));
  }
  ready.observe();thread.observe();await new Promise(r=>setImmediate(r));
- assert.equal(calls.length,1,'rerenders never reprepare or approve');
+ assert.equal(calls.length,scenario==='isolated'?2:1,'rerenders never reprepare or approve');
 });
 }
 
@@ -433,4 +458,53 @@ test('saved-failure release proof needs exact broker CI evidence and stays disti
  assert.equal(q(first,{diagnosticCI:{...diagnosticCI,conclusion:'failure'}}),null);
  assert.equal(q({...first,saved_builder_failure_read_only_verified:false}),null);
  assert.equal(q({...first,diagnostic_test_preparation_v1:true}),null);
+});
+
+test('pinned diagnostic release preparation only accepts the exact authenticated historical review',()=>{
+ const event='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',digest='sha256:'+'a'.repeat(64);
+ const scope={diagnostic_only:true,diagnostic_review_continuation_v1:true,
+  pinned_builder_triage_event_id:event,pinned_builder_investigation_receipt_sha256:digest,diagnostic_evidence_sha256:digest};
+ const transport={pinned_builder_triage_event_id:event,pinned_builder_investigation_receipt_sha256:digest,
+  investigation_receipt_sha256:digest};
+ assert.equal(matchesPinnedDiagnosticReviewPreparation(transport,scope),true);
+ assert.equal(matchesPinnedDiagnosticReviewPreparation({},{}),true);
+ for(const invalid of [{pinned_builder_triage_event_id:null},{investigation_receipt_sha256:'sha256:'+'b'.repeat(64)},
+  {pinned_builder_investigation_receipt_sha256:null}])
+  assert.equal(matchesPinnedDiagnosticReviewPreparation({...transport,...invalid},scope),false);
+ for(const invalid of [{diagnostic_test_preparation_v1:true},{builder_failure_triage_v1:true},
+  {diagnostic_review_continuation_v1:false},{diagnostic_only:false}])
+  assert.equal(matchesPinnedDiagnosticReviewPreparation(transport,{...scope,...invalid}),false);
+ assert.equal(matchesPinnedDiagnosticReviewPreparation({},scope),false);
+ assert.equal(matchesPinnedDiagnosticReviewPreparation(transport,{}),false);
+});
+
+test('owner test delegation and revocation are distinct explicit same-origin Chat actions',()=>{
+ const intent='OWNER_DELEGATE_ISOLATED_MAINTENANCE_TESTS',revocation='OWNER_REVOKE_ISOLATED_MAINTENANCE_TESTS';
+ const headers={host:'reality.example',origin:'https://reality.example','content-type':'application/json','sec-fetch-site':'same-origin'};
+ const req=body=>({method:'POST',headers,query:{},body});
+ const body={intent,request_id:'11111111-1111-4111-8111-111111111111',proposal_fingerprint:'sha256:'+'e'.repeat(64)};
+ assert.equal(validOwnerReleaseIntent(req(body)),true);
+ assert.equal(validOwnerReleaseIntent(req({intent})),false);
+ assert.equal(validOwnerReleaseIntent(req({...body,max_test_admissions:999})),false);
+ assert.equal(validOwnerReleaseIntent({...req(body),headers:{...headers,origin:'https://foreign.example'}}),false);
+ assert.equal(validOwnerReleaseIntent(req({intent:revocation})),true);
+ assert.equal(validOwnerReleaseIntent(req({intent:revocation,owner_id:'other'})),false);
+ assert.equal(validBenchmarkReleaseTransport(req(body),{VERCEL_ENV:'preview'}),false);
+ const native=readFileSync(new URL('../sql/reality-governed-benchmark-activation-delegation-v1.sql',import.meta.url),'utf8');
+ assert.match(native,/max_test_admissions',4/);
+ assert.match(native,/LEAST\(w\.planned_end_at,now_at\+interval '4 hours'\)/);
+ assert.match(native,/EXACT_ISOLATED_MAINTENANCE_TESTS_ONLY/);
+});
+
+test('the signed corrective stage transport is not an owner or activation channel',()=>{
+ const base={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'};
+ const env={...base,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'};
+ const body={intent:'PREPARE_EXACT_PRIVATE_CORRECTIVE_RETEST',request_id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+  proposal_fingerprint:'sha256:'+'b'.repeat(64),issued_at:Math.floor(Date.now()/1000),signature:'c'.repeat(64)};
+ assert.equal(validBenchmarkReleaseTransport({body,query:{}},env),true);
+ assert.equal(validBenchmarkReleaseTransport({body,query:{}},{...base,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'}),false);
+ for(const changed of [{...body,attempt_id:body.request_id},{...body,intent:'SWITCH_EXACT_APPROVED_RELEASE'},
+  {...body,signature:''},{...body,issued_at:body.issued_at-121}]){
+  assert.equal(validBenchmarkReleaseTransport({body:changed,query:{}},env),false);
+ }
 });

@@ -7,6 +7,8 @@ const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 const sql=read('../supabase/migrations/20261122005500_signed_chat_recovery_source_revision_retry_v1.sql');
 const worker=read('../api/reality/governed-employee-shift-worker.js');
 const model=read('../src/reality-chat-new-development-worker-v1.js');
+const universe=read('../src/reality-universe-interface-v1.js');
+const exactSql=read('../sql/reality-exact-signed-chat-goal-acceptance-v1.sql');
 const boundary=read('../src/reality-governed-shift-boundary-v1.js');
 test('independent exact-source validator allows one valid frozen edit',()=>{
  const src='export function original(){return "old";}\n';
@@ -67,9 +69,16 @@ test('prior failure memory cannot requeue the same source release or replay arbi
   'corrective claim MUST preserve prior anti-thrashing memory and retry count');
  assert.doesNotMatch(sql,/INSERT INTO reality_internal\.genuine_capability_queue_v1|INSERT INTO public\.reality_chat_messages|new_shift_started',true/i);
 });
-test('same existing signed worker uses one changed source revision and existing model executor',()=>{
- assert.match(worker,/reality_requeue_signed_chat_recovery_after_upgrade_v1/);
- assert.match(worker,/p_release_sha:process\.env\.VERCEL_GIT_COMMIT_SHA/);
- assert.match(worker,/generateNextSignedChatDevelopmentDraft\(\{\s*db,env:process\.env,fetchImpl:fetch,recoveryMode:true/);
- assert.match(boundary,/requeue_signed_chat_recovery_after_upgrade_v1/);
+test('changed-source retry travels through exact signed Universe draft claim, not a global worker retry',()=>{
+ assert.match(worker,/Universe\.runClaimedSignedChatGoal\(/);
+ assert.match(universe,/generateNextSignedChatDevelopmentDraft\(\{db,env,workerRunId:runId,recoveryMode:true,\s*expectedSignedWake:/);
+ assert.match(model,/reality_claim_exact_signed_chat_recovery_draft_v1/);
+ const exact=exactSql.slice(exactSql.indexOf('FUNCTION reality_internal.claim_signed_chat_recovery_draft_scoped_v1('),
+  exactSql.indexOf('FUNCTION public.reality_claim_exact_signed_chat_recovery_draft_v1('));
+ for(const condition of ["b is not null AND phase='SIGNED_CHAT_RECOVERY_MODEL_REJECTED'",
+  "trigger_id=(b->'approved_scope'->>'attempt_id')::uuid","original_work_id=b->>'original_work_id'",
+  "source_env_fingerprint'<>p_release_sha","'recovery_revision_count',1","'prior_rejection_sha256',rejection_sha",
+  'phase=q.phase and claim_id is not distinct from q.claim_id'])
+  assert.ok(exact.includes(condition),condition);
+ assert.match(boundary,/claim_exact_signed_chat_recovery_draft_v1/);
 });

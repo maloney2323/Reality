@@ -157,16 +157,27 @@ test('Universe persistence failure or tampering refuses progression even after o
  assert.equal(altered.events.length,2);
 });
 test('worker must refuse automatic installation until canonical approval receipt readback succeeds',()=>{
- const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const i=worker.indexOf('SIGNED_VERIFIED_MAINTENANCE_CONTINUITY_RECEIPT_ADMISSION');
- const j=worker.indexOf('EXACT_OWNER_APPROVED_MAINTENANCE_AUTOMATIC_INSTALL');
- assert.ok(i>=0&&j>i,'canonical continuity stage precedes installer');
- assert.match(worker,/routeSignedMaintenanceContinuityTrigger\(/);
- assert.match(worker,/signedMaintenanceGovernedTrigger\.status==='SIGNED_MAINTENANCE_GOVERNED_TRIGGER_READY'/);
- assert.match(worker,/signedMaintenanceGovernedTrigger\.installer_dispatch_permitted===true/);
- assert.match(worker,/signedMaintenanceGovernedTrigger\.installer_reconcile_only===true/);
- assert.match(worker,/signed_maintenance_canonical_continuity:signedMaintenanceCanonicalContinuity/);
+ const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
+ const worker=read('../api/reality/governed-employee-shift-worker.js');
+ const exactLane=worker.slice(worker.indexOf("workerStage=repairCandidateLane?"),worker.indexOf("throw Error('EXACT_RECOVERY_CLOSEOUT_UNVERIFIED')"));
+ assert.ok(exactLane.indexOf('await requireFreshFinalLoopContinuity()')>=0);
+ assert.ok(exactLane.indexOf('await Universe.runClaimedOriginalDeliveryWake(exact)')>exactLane.indexOf('await requireFreshFinalLoopContinuity()'));
+ assert.match(exactLane,/guard:continuity\.shared_continuity_guard/);
+ const universe=read('../src/reality-universe-interface-v1.js');
+ const native=universe.slice(universe.indexOf('async function deliverExactOwnerApprovedOriginal'),universe.indexOf('function isVerifiedOriginalDeliveryWakeResult'));
+ const approval=native.indexOf("await call(db,'reality_read_general_original_install_scope_v1'");
+ const dispatch=native.indexOf('await installExactSignedGeneralOriginal(args)');
+ assert.ok(approval>=0&&dispatch>approval,'exact durable preflight precedes installer');
+ for(const boundary of [
+  "guard.continuity_root_id!==scope.continuity_root_id",
+  "install?.status!=='GENERAL_INSTALL_OWNER_APPROVED_SOURCE_SCOPE'",
+  "install.owner_id!==scope.owner_id",
+  "install.original_work_id!==scope.original_work_id",
+  "install.installation_authorized!==true"
+ ]) assert.ok(native.slice(0,dispatch).includes(boundary),boundary);
  assert.doesNotMatch(worker,/source_installed:true,original_job_completed:true/);
+ const qualification=read('../.github/workflows/reality-signed-maintenance-target-continuation-v1.yml');
+ assert.match(qualification,/check node --test test\/reality-exact-original-delivery-return\.test\.js/);
 });
 
 test('independent install proof returns to Universe and carries next original work in same shift',async()=>{
@@ -212,12 +223,22 @@ test('missing postinstall independent receipt fails closed instead of pretending
 });
 test('signed worker reconciles independent repair receipt into Universe after verifier but before classifier',()=>{
  const worker=readFileSync(new URL('../api/reality/governed-employee-shift-worker.js',import.meta.url),'utf8');
- const verification=worker.indexOf('EXACT_SIGNED_MAINTENANCE_INDEPENDENT_POSTINSTALL_VERIFICATION');
- const universe=worker.indexOf('SIGNED_MAINTENANCE_POSTINSTALL_UNIVERSE_RECONCILIATION');
- const classification=worker.indexOf('GOVERNED_CONTINUITY_VERIFIED_EVIDENCE_CLASSIFICATION');
- assert.ok(verification>=0&&universe>verification&&classification>universe);
- assert.match(worker,/signedMaintenanceIndependentPostinstall\.repair_verified===true/);
- assert.match(worker,/signed_maintenance_universe_postinstall_return:signedMaintenanceUniverseReconciliation/);
+ const lane=worker.slice(worker.indexOf('workerStage=repairCandidateLane?'),
+  worker.indexOf("throw Error('EXACT_RECOVERY_CLOSEOUT_UNVERIFIED')"));
+ const verification=lane.indexOf('await Universe.runClaimedOriginalDeliveryWake(exact)');
+ const universe=lane.indexOf('await Universe.verifySignedOriginalWorkerContinuityReturn');
+ const release=lane.indexOf('await releaseCompletedWake(db)');
+ assert.ok(verification>=0&&universe>verification&&release>universe);
+ assert.match(lane,/draft\.original_job_completed===true&&!terminalReturn/);
+ assert.match(worker,/final_loop_continuity_return:terminalReturn/);
+ const trigger=readFileSync(new URL('../sql/reality-final-loop-verified-successor-authority-v1.sql',import.meta.url),'utf8');
+ const closeout=trigger.slice(trigger.indexOf("ELSIF TG_TABLE_NAME='governed_preview_shift_worker_leases_v1'"));
+ const anchor=closeout.indexOf('VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION');
+ const classify=closeout.indexOf('reconcile_current_qualification_proofs_v1(demand.shift_id)');
+ assert.ok(anchor>=0&&classify>anchor);
+ assert.match(closeout,/verified_experience_anchor,stored_learning,learning_delta,learning_delta_hash/);
+ const gate=readFileSync(new URL('../.github/workflows/reality-signed-maintenance-target-continuation-v1.yml',import.meta.url),'utf8');
+ assert.match(gate,/-f test\/reality-exact-original-delivery-v1\.sql/);
 });
 
 

@@ -23,7 +23,18 @@ const answer={
  question:'Which current evidence establishes the reported defect?',
  investigation:'The current source is open, but that does not independently reproduce the reported defect.',
  next_proof:'Run the relevant acceptance test and compare results against the exact original work receipt.',
- recommendation:'INVESTIGATE_MORE'
+ recommendation:'INVESTIGATE_MORE',
+ inquiry_candidates:[
+  {dimension:'PAST',category:'Earlier evidence lineage',epistemic_standing:'OPEN_GAP',
+   question:'Did prior independently observed source changes expose this same failure?',
+   evidence_needed:'Read the previous verified source receipt.'},
+  {dimension:'PRESENT',category:'Defect reproducibility',epistemic_standing:'HYPOTHESIS',
+   question:'Which current evidence establishes the reported defect?',
+   evidence_needed:'Read the currently pinned acceptance evidence.'},
+  {dimension:'FUTURE',category:'Recurring drift exposure',epistemic_standing:'PREDICTION',
+   question:'What future source drift could invalidate this proposed correction?',
+   evidence_needed:'Identify the source dependency that could change.'}
+ ]
 };
 const modelOutput=overrides=>({
  id:'resp_example12345',status:'completed',
@@ -51,7 +62,7 @@ const stub=({claimed=claim,model=modelOutput(),source=provider}={})=>{
   if(name==='reality_record_owner_employee_time_inquiry_v1')return {
    status:'EMPLOYEE_INQUIRY_DURABLY_RECORDED',
    owner_id:owner,claim_id:claimId,employee:'Avery',
-   source_ref:ref,evidence_sha256:proof,
+   source_ref:claimed.source_ref,evidence_sha256:proof,
    provider_proof_sha256:provider.provider_proof_sha256,
    question:body.p_question,investigation:body.p_investigation,
    next_proof:body.p_next_proof,recommendation:body.p_recommendation,
@@ -93,6 +104,10 @@ test('one live source generates an original question and durable non-executable 
  assert.equal(f.modelCalls,1);
  assert.equal(v.employee,'Avery');
  assert.equal(v.question,answer.question);
+ assert.deepEqual(v.inquiry_candidates.map(x=>x.dimension),['PAST','PRESENT','FUTURE']);
+ assert.deepEqual(v.inquiry_candidates.map(x=>x.category),answer.inquiry_candidates.map(x=>x.category));
+ assert.ok(v.inquiry_candidates.every(x=>x.independently_verified===false&&x.execution_authorized===false));
+ assert.equal(v.additional_inquiries_qualified_or_dispatched,false);
  assert.equal(v.routed_to_existing_employee_role,true);
  assert.equal(v.dispatched_executable_jobs,0);
  assert.equal(v.new_original_jobs_created,0);
@@ -111,6 +126,10 @@ test('invalid model source, shape and authority-like output are withheld and the
   modelOutput({source_ref:'https://github.com/other/repo/issues/12'}),
   modelOutput({question:'short'}),
   modelOutput({execution_authorized:true}),
+  modelOutput({question:'This question does not appear in the candidate set.'}),
+  modelOutput({inquiry_candidates:answer.inquiry_candidates.map(x=>({...x,epistemic_standing:'VERIFIED'}))}),
+  modelOutput({inquiry_candidates:[...answer.inquiry_candidates,
+    {...answer.inquiry_candidates[1],question:answer.question.replace('?', ' !') }]}),
   {...modelOutput(),id:'not-a-response'}
  ]){
   const f=stub({model:output});
@@ -270,4 +289,41 @@ test('employee inquiry consumes bounded Universe experience rather than a second
  assert.equal(seen.source_scoped_verified_experience.status,'SOURCE_EXPERIENCE_UNAVAILABLE');
  assert.deepEqual(seen.source_scoped_verified_experience.verified_source_experiences,[]);
  assert.equal(seen.source_scoped_verified_experience.execution_authorized,false);
+});
+
+test('employee inquiry consumes bounded Universe gap without turning unknown into failure or replay',async()=>{
+ const scopedRef='https://github.com/maloney2323/Reality/issues/12';
+ const shift='00000000-0000-4000-8000-000000000042',root='00000000-0000-4000-8000-000000000043';
+ const identity={owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:proof,revision:4,
+  read_only:true,execution_authorized:false,original_job_completed:false};
+ const handoff={source_ref:scopedRef,original_work_id:'work:'+'1'.repeat(32),
+  continuity_identity_verified:true,qualifier_digest_verified:true,
+  independent_original_outcome_verified:false,universe_return_verified:false,execution_authorized:false};
+ const time={owner_id:owner,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_scope_verified:true,read_only:true,
+  approved_new_work_by_read:false,shift_started_by_read:false,
+  final_loop_universe_feedback:{...identity,status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',
+   shared_continuity_guard_crosschecked:true,observations:[]},
+  final_loop_shared_continuity_guard:{...identity,status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
+   observation_sha256:proof,transition_committed:false,handoffs:[handoff]}};
+ const capture=async value=>{
+  const f=stub({claimed:{...claim,source_ref:scopedRef},source:{...provider,source_ref:scopedRef},
+   model:modelOutput({source_ref:scopedRef})});let seen;const original=f.options.invokeModel;
+  f.options.readTime=async()=>value;
+  f.options.invokeModel=async p=>{seen=JSON.parse(p.input[1].content[0].text);return original(p);};
+  const result=await generate(f.options);
+  assert.equal(result.execution_authorized,false);
+  assert.equal(f.calls.filter(x=>x.name==='reality_record_owner_employee_time_inquiry_v1').length,1);
+  return seen.source_scoped_verified_experience;
+ };
+ const baseline=await capture({...time,final_loop_shared_continuity_guard:{...time.final_loop_shared_continuity_guard,
+  handoffs:[{...handoff,qualifier_digest_verified:false}]}});
+ const informed=await capture(time);
+ assert.equal(baseline.current_source_knowledge_gap,null);
+ assert.equal(informed.current_source_knowledge_gap?.status,'CURRENT_SOURCE_INDEPENDENT_OUTCOME_UNRESOLVED');
+ assert.equal(informed.current_source_knowledge_gap?.continuity_observation_sha256,proof);
+ assert.equal(informed.current_source_knowledge_gap?.verified_failure,false);
+ assert.equal(informed.current_source_knowledge_gap?.replay_authorized,false);
+ const wrong=await capture({...time,final_loop_shared_continuity_guard:{...time.final_loop_shared_continuity_guard,
+  handoffs:[{...handoff,source_ref:'https://github.com/example/repo/issues/999'}]}});
+ assert.equal(wrong.current_source_knowledge_gap,null);
 });

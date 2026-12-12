@@ -127,11 +127,37 @@ export async function requestFinalLoopChildApprovalFromAcceptedOriginal({
    p.effect_type==='READ_ONLY_INTERNAL_PR_REVIEW'&&
    p.owner_approval_granted===false&&p.execution_authorized===false&&
    p.original_job_completed===false;
+  // The exact signed route may not acknowledge its write response as proof.
+  // Re-read the same pending packet through existing isolated preflight.
+  // On an ambiguous or mismatched result, never retry the preparation here.
+  let independentlyRead=false;
+  if(good&&selectedRoutes!==null){
+   try{
+    const read=await call(db,'reality_read_final_loop_child_approval_preflight_v1',
+     {p_shift_id:graph.shift_id},{fetchImpl,timeoutMs:6000});
+    independentlyRead=read?.status==='FINAL_LOOP_CHILD_GOAL_ACCEPTANCE_PREFLIGHT_READ_ONLY'&&
+     read.owner_id===graph.owner_id&&read.shift_id===graph.shift_id&&
+     read.plan_fingerprint===graph.plan_fingerprint&&read.read_only===true&&
+     read.execution_authorized===false&&Array.isArray(read.plans)&&read.plans.length<=10&&
+     read.plans.filter(x=>x?.plan_id===plan.plan_id).length===1&&
+     read.plans.some(x=>x?.plan_id===plan.plan_id&&x.source_ref===plan.source_ref&&
+      x.parent_original_work_id===plan.parent_original_work_id&&
+      x.source_manifest_sha256===plan.source_manifest_sha256&&
+      x.acceptance_contract_sha256===plan.acceptance_contract_sha256&&
+      x.verified_signed_source_goal_contract_prepared===true&&
+      x.owner_goal_acceptance_pending===true&&x.independent_goal_acceptance_verified===false&&
+      x.pending_exact_owner_approval===false&&x.existing_exact_owner_packet_pending===true&&
+      x.existing_exact_owner_packet_id===p.packet_id);
+   }catch{}
+  }
+  const acknowledged=good&&(selectedRoutes===null||independentlyRead);
   status.push(Object.freeze({
-   plan_id:plan.plan_id,status:good?p.status:
+   plan_id:plan.plan_id,status:acknowledged?p.status:good?
+    'FINAL_LOOP_CHILD_APPROVAL_PACKET_READBACK_UNVERIFIED_NO_REPLAY':
     'FINAL_LOOP_CHILD_APPROVAL_PACKET_NOT_VERIFIED',
-   packet_id:good?p.packet_id:null,
-   proposal_fingerprint:good?p.proposal_fingerprint:null,
+   packet_id:acknowledged?p.packet_id:null,
+   proposal_fingerprint:acknowledged?p.proposal_fingerprint:null,
+   exact_packet_independently_read_back:independentlyRead,
    source_ref:plan.source_ref,
    owner_approval_granted:false
   }));

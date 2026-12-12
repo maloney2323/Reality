@@ -119,6 +119,8 @@ test('one-time SQL claim and Edge restrict to inert active preview file',()=>{
  assert.match(edge,/GITHUB_COMMIT_READBACK_VERIFIED/);
  assert.match(edge,/automatic_vercel_deployment_verified:false/);
  assert.match(edge,/original_job_completed:false,production_changed:false/);
- assert.match(worker,/executeNative263GovernedPreviewAutoDeployTrigger/);
- assert.match(worker,/native_preview_auto_deploy_probe:nativePreviewAutoDeployProbe/);
+ // The separate native PostgreSQL qualification proves one-use claims.
+ // The current worker must not replay the historical one-off probe.
+ assert.doesNotMatch(worker,/executeNative263GovernedPreviewAutoDeployTrigger/);
+ assert.doesNotMatch(worker,/native_preview_auto_deploy_probe:nativePreviewAutoDeployProbe/);
 });

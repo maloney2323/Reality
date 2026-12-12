@@ -93,7 +93,7 @@ class El{
  focus(){this.focused=true;}
  contains(target){return this===target||this.children.some(x=>x.contains(target));}
 }
-function setup({readback=data,posted=receipt,signedIn=true,installPosted=undefined,installReadback=undefined}={}){
+function setup({readback=data,posted=receipt,signedIn=true,installPosted=undefined,installReadback=undefined,publicationReadback=null}={}){
  const ready=new El();ready.id='privateReady';
  ready.style.display=signedIn?'block':'none';
  const inbox=new El();inbox.id='realityChatApprovalInbox';
@@ -113,10 +113,16 @@ function setup({readback=data,posted=receipt,signedIn=true,installPosted=undefin
   for(const n of nodes){const result=scan(n);if(result)return result;}
   return null;
  };
- const calls=[],now=new Date();
+ const calls=[],publicationCalls=[],now=new Date();
  const fetch=async(url,options)=>{
   assert.equal(options.credentials,'same-origin');
   assert.equal(options.cache,'no-store');
+  if(url.endsWith('?proof=corrective-publication')){
+   assert.equal(options.method,'GET');
+   publicationCalls.push({url,options});
+   const x=publicationReadback??{ok:true,status:'NO_VERIFIED_EXACT_CORRECTIVE_PUBLICATION_REQUEST'};
+   return {ok:true,status:200,json:async()=>x};
+  }
   calls.push({url,options});
   if(url==='/api/reality/signed-maintenance-exact-install-approval'){
    if(options.method==='GET'){
@@ -162,7 +168,7 @@ function setup({readback=data,posted=receipt,signedIn=true,installPosted=undefin
    }},Date,console};
  runInNewContext(ui,context);
  const flush=async()=>{for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r));};
- return {ready,inbox,thread,locate,calls,events,flush,observers,
+ return {ready,inbox,thread,locate,calls,publicationCalls,events,flush,observers,
   click:id=>locate(id)?.click()};
 }
 test('unified signed-in Chat actually loads existing maintenance controls, not old chat-simple',()=>{
@@ -760,4 +766,39 @@ test('Chat only reports independent repair acceptance with a verified post-insta
  assert.match(v.locate('realityChatMaintenanceFeedback').textContent,/Original job completion still requires independent proof/);
  assert.equal(v.locate('realityChatMaintenanceExactInstallApprove').disabled,true);
  assert.equal(v.calls.filter(x=>x.options.method==='POST').length,0);
+});
+
+test('the existing Chat start click carries the exact displayed private action digest, never installation consent',async()=>{
+ const scope={scope_sha256:HASH('9'),private_only:true,installation_authorized:false,
+  frozen_test_window_hours:4,frozen_test_window_anchor:'SCHEDULED_START_OR_AUTHORIZATION',
+  actions:['INVESTIGATE','BUILD_PRIVATE_CANDIDATE','STAGE_PRIVATE_CANDIDATE','VERIFY_INDEPENDENTLY','REFINE_PRIVATE_CANDIDATE','RUN_FROZEN_TEST_IN_ISOLATION','RETEST_IN_ISOLATION']};
+ const v=setup({readback:{...data,requested_maintenance_draft:{...data.requested_maintenance_draft,internal_start_scope:scope}},
+  posted:{...receipt,internal_scope_sha256:scope.scope_sha256}});
+ await v.flush();
+ const panel=v.locate('realityChatMaintenanceContinuation');
+ assert.ok(panel.children.some(x=>x.textContent.includes('retest in isolation')&&x.textContent.includes('does not approve installation')&&x.textContent.includes('four hours')));
+ await v.click('realityChatMaintenanceAuthorize');await v.flush();
+ const posts=v.calls.filter(x=>x.options.method==='POST');
+ assert.equal(posts.length,1);
+ assert.equal(JSON.parse(posts[0].options.body).expected_internal_scope_sha256,scope.scope_sha256);
+ assert.equal(v.events[0].detail.shift_id,signedShiftId);
+});
+
+test('a verified publication request appears in Reality Chat without a mutation button',async()=>{
+ const v=setup({publicationReadback:{ok:true,status:'EXACT_CORRECTIVE_PUBLICATION_REQUEST_READBACK',
+  destination_visibility:'PUBLIC',destination_repository:'maloney2323/Reality',
+  source_path:'src/example.js',corrected_source_sha256:HASH('7'),
+  publication_authorized:false,installation_authorized:false}});
+ await v.flush();
+ const notice=v.locate('realityChatCorrectivePublicationRequest');
+ assert.equal(notice.hidden,false);
+ assert.ok(v.thread.contains(notice));
+ assert.ok(notice.children.some(n=>n.textContent.includes('Public destination: maloney2323/Reality')));
+ assert.ok(notice.children.every(n=>n.tagName!=='BUTTON'));
+ assert.equal(v.publicationCalls.length,1);
+ assert.ok(v.calls.every(x=>x.options.method==='GET'));
+ const denied=setup({publicationReadback:{ok:true,status:'EXACT_CORRECTIVE_PUBLICATION_REQUEST_READBACK',
+  destination_visibility:'PUBLIC',publication_authorized:true,installation_authorized:false}});
+ await denied.flush();
+ assert.equal(denied.locate('realityChatCorrectivePublicationRequest').hidden,true);
 });

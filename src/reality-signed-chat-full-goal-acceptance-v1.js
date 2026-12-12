@@ -66,12 +66,25 @@ function valid(c){
   Number.isSafeInteger(c.candidate_pr_number)&&c.candidate_pr_number>0&&
   c.installation_authorized===false&&c.original_job_completed===false&&c.production_changed===false;
 }
-export async function advanceSignedChatFullGoalAcceptance({db,env=process.env,shiftId,workerRunId,call=shiftRpc,fetchImpl=fetch}={}){
+export async function advanceSignedChatFullGoalAcceptance({db,env=process.env,shiftId,workerRunId,expectedSignedWake=null,call=shiftRpc,fetchImpl=fetch}={}){
  if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
   !UUID.test(shiftId||'')||!UUID.test(workerRunId||'')||!SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')||!signedChatPreviewBranch(env.VERCEL_GIT_COMMIT_REF))
   return safe('SIGNED_CHAT_GOAL_TRUSTED_PREVIEW_SCOPE_REQUIRED');
+ const canonical=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW';
+ if((canonical&&!expectedSignedWake)||(expectedSignedWake&&(!canonical||
+  !UUID.test(expectedSignedWake.event_id||'')||!UUID.test(expectedSignedWake.lease_id||'')||
+  !UUID.test(expectedSignedWake.owner_id||'')||expectedSignedWake.shift_id!==shiftId||
+  expectedSignedWake.release_sha!==env.VERCEL_GIT_COMMIT_SHA)))
+  return safe('SIGNED_CHAT_FULL_GOAL_EXACT_WAKE_REQUIRED');
+ const exact=expectedSignedWake?{p_event:expectedSignedWake.event_id,p_run:workerRunId,
+  p_lease:expectedSignedWake.lease_id,p_sha:expectedSignedWake.release_sha}:null;
  try{
-  const c=await call(db,'reality_read_signed_chat_goal_acceptance_scope_v1',{p_shift_id:shiftId,p_worker_run_id:workerRunId},{fetchImpl});
+  const c=exact?await call(db,'reality_read_exact_signed_chat_goal_scope_v1',exact,{fetchImpl}):
+   await call(db,'reality_read_signed_chat_goal_acceptance_scope_v1',{p_shift_id:shiftId,p_worker_run_id:workerRunId},{fetchImpl});
+  if(exact&&(c?.event_id!==exact.p_event||c.lease_id!==exact.p_lease||c.release_sha!==exact.p_sha||
+   c.owner_id!==expectedSignedWake.owner_id||c.execution_authorized!==false))
+   return safe('SIGNED_CHAT_FULL_GOAL_EXACT_READBACK_UNVERIFIED');
+
   if(c?.status==='NO_SIGNED_CHAT_FULL_GOAL_ACCEPTANCE_DUE')return safe(c.status);
   if(!valid(c)||c.shift_id!==shiftId||c.worker_run_id!==workerRunId)return safe('SIGNED_CHAT_GOAL_EXACT_ORIGINAL_CONTEXT_REQUIRED');
   const [pr,ci,source,artifact,head]=await Promise.all([
@@ -128,14 +141,19 @@ export async function advanceSignedChatFullGoalAcceptance({db,env=process.env,sh
    proof={...proof,...transport,integration_run_id:integration.id,integration_job_id:integration.job_id,
     target_branch:env.VERCEL_GIT_COMMIT_REF,target_base_sha:c.base_sha,independent_transport_verified:true};
   }
-  const result=await call(db,'reality_record_signed_chat_goal_acceptance_v1',{
-   p_shift_id:shiftId,p_worker_run_id:workerRunId,p_attempt_id:c.attempt_id,p_proof:proof},{fetchImpl});
+  const result=exact?await call(db,'reality_record_exact_signed_chat_goal_acceptance_v1',{
+   ...exact,p_shift:shiftId,p_attempt:c.attempt_id,p_proof:proof},{fetchImpl}):
+   await call(db,'reality_record_signed_chat_goal_acceptance_v1',{
+    p_shift_id:shiftId,p_worker_run_id:workerRunId,p_attempt_id:c.attempt_id,p_proof:proof},{fetchImpl});
+  if(exact&&(result?.durable_chat_goal_receipt_reobserved!==true||result.attempt_id!==c.attempt_id||
+   result.wake_event_id!==exact.p_event))return safe('SIGNED_CHAT_FULL_GOAL_EXACT_RECEIPT_NOT_DURABLE');
   if(result?.original_work_id!==c.original_work_id||!HASH.test(result.receipt_sha256||'')||
     result.installation_authorized!==false||result.original_job_completed!==false||result.production_changed!==false||
     !['SIGNED_CHAT_FULL_GOAL_FUNCTIONALLY_QUALIFIED_EXACT_OWNER_REVIEW_READY','SIGNED_CHAT_FULL_GOAL_FAILURE_RECOMPILED_SAME_ORIGINAL','SIGNED_CHAT_FEATURE_FAILURE_NEEDS_FRESH_INVESTIGATION'].includes(result.status))
    return safe('SIGNED_CHAT_GOAL_DURABLE_ACCEPTANCE_RECEIPT_UNVERIFIED');
   return safe(result.status,{original_work_id:c.original_work_id,attempt_id:c.attempt_id,receipt_sha256:result.receipt_sha256,
    owner_approval_ready:result.owner_approval_ready===true,independent_functional_acceptance_verified:!failed,
-   universe_original_event_id:result.universe_original_event_id||null});
+   universe_original_event_id:result.universe_original_event_id||null,
+   ...(exact?{wake_event_id:exact.p_event,durable_chat_goal_receipt_reobserved:true}:{})});
  }catch{return safe('SIGNED_CHAT_GOAL_INDEPENDENT_PROVIDER_OR_LEDGER_UNVERIFIED');}
 }

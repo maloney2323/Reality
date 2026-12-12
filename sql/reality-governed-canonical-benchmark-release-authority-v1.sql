@@ -41,6 +41,40 @@ CREATE TABLE IF NOT EXISTS reality_internal.governed_worker_release_approvals_v1
  claimed_at timestamptz,
  UNIQUE(shift_id,release_sha,capability_key,scheduled_alias)
 );
+-- Ordinary release switches retain their original unique key. An isolated
+-- test packet is unique per exact frozen preparation, not deployment, so two
+-- distinct originals can use the same qualified runner without sharing consent.
+CREATE UNIQUE INDEX IF NOT EXISTS governed_worker_release_switch_scope_v1
+ ON reality_internal.governed_worker_release_approvals_v1(shift_id,release_sha,capability_key,scheduled_alias)
+ WHERE capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY';
+-- The original grant and a corrective attempt occupy different one-use
+-- slots. A new release, proof timestamp, or sandbox cannot open a second
+-- slot for the same recorded corrective attempt. Admission still validates
+-- the attempt and its warrant separately.
+DO $prepared_packet_fence$
+BEGIN
+ DROP INDEX IF EXISTS reality_internal.governed_exact_prepared_ci_packet_once_v1;
+ CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_packet_once_v1
+ ON reality_internal.governed_worker_release_approvals_v1(owner_id,shift_id,
+  (runtime_scope->>'maintenance_id'),(runtime_scope->>'original_work_id'),(runtime_scope->>'preparation_receipt_sha256'))
+ WHERE capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+  AND NOT (runtime_scope ? 'retest_attempt_id');
+ CREATE UNIQUE INDEX IF NOT EXISTS governed_exact_prepared_ci_retest_packet_once_v1
+  ON reality_internal.governed_worker_release_approvals_v1(owner_id,shift_id,
+   (runtime_scope->>'maintenance_id'),(runtime_scope->>'original_work_id'),(runtime_scope->>'retest_attempt_id'))
+  WHERE capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
+   AND runtime_scope ? 'retest_attempt_id';
+END $prepared_packet_fence$;
+DO $exact_packet_key$
+DECLARE constraint_name text;
+BEGIN
+ FOR constraint_name IN SELECT conname FROM pg_catalog.pg_constraint
+  WHERE conrelid='reality_internal.governed_worker_release_approvals_v1'::pg_catalog.regclass
+   AND contype='u' AND pg_catalog.pg_get_constraintdef(oid)='UNIQUE (shift_id, release_sha, capability_key, scheduled_alias)'
+ LOOP
+  EXECUTE pg_catalog.format('ALTER TABLE reality_internal.governed_worker_release_approvals_v1 DROP CONSTRAINT %I',constraint_name);
+ END LOOP;
+END $exact_packet_key$;
 ALTER TABLE reality_internal.governed_worker_release_approvals_v1
  ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON reality_internal.governed_worker_release_approvals_v1
@@ -86,13 +120,20 @@ BEGIN
   OR p_scope->>'parent_delivery_enabled' IS DISTINCT FROM 'false'
   OR p_scope->>'production_changed' IS DISTINCT FROM 'false'
   OR coalesce(p_scope->>'capability_key','') NOT IN
-   ('REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM')
+   ('REQUALIFY_EXISTING_CONTINUITY_SOURCE','PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY')
   OR (p_scope->>'capability_key'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM' AND (
    coalesce(p_scope->>'isolated_deployment_id','') !~ '^dpl_[A-Za-z0-9_-]{8,75}$'
    OR p_scope->>'isolated_deployment_id'=p_scope->>'target_deployment_id'
    OR coalesce(p_scope->>'isolated_transport_host','') !~ '^[-a-z0-9]+[.]vercel[.]app$'
    OR coalesce(p_scope->>'independent_transport_proof_sha256','') !~ '^sha256:[a-f0-9]{64}$'))
  THEN RETURN false; END IF;
+ -- Keep older and unrelated approval lanes independent of this migration.
+ IF p_scope->>'capability_key'='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' THEN
+  IF pg_catalog.to_regprocedure('reality_internal.exact_prepared_ci_approval_scope_current_v1(uuid,uuid,jsonb)') IS NULL
+  THEN RETURN false; END IF;
+  IF NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(p_owner_id,p_shift_id,p_scope)
+  THEN RETURN false; END IF;
+ END IF;
  IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1 sh
   JOIN reality_internal.governed_employee_completion_warrants_v1 w
    ON w.shift_id=sh.shift_id AND w.owner_id=sh.owner_id AND w.plan_fingerprint=sh.plan_fingerprint
@@ -138,6 +179,8 @@ BEGIN
   AND o->>'source_proof_verified'='true'
   AND o->>'execution_permitted_by_handoff'='false'
   AND o->>'independent_original_outcome_verified'='false'
+  AND (p_scope->>'capability_key'<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' OR
+       o->>'next_qualified_action'='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY')
   AND (p_scope->>'capability_key'<>'VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM' OR
        o->>'next_qualified_action'='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM');
  IF n<>1 THEN RETURN false;END IF;
@@ -213,7 +256,9 @@ BEGIN
   SELECT * INTO existing
    FROM reality_internal.governed_worker_release_approvals_v1
    WHERE shift_id=p_shift_id AND release_sha=p_release_sha
-     AND capability_key=p_capability_key AND scheduled_alias=p_scheduled_alias;
+     AND capability_key=p_capability_key AND scheduled_alias=p_scheduled_alias
+     AND (p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' OR
+          (owner_id=p_owner_id AND proposal_fingerprint=fp));
   IF NOT FOUND OR existing.proposal_fingerprint<>fp
      OR existing.expires_at<=pg_catalog.clock_timestamp() THEN
    RETURN pg_catalog.jsonb_build_object(
@@ -259,6 +304,14 @@ BEGIN
    'status','SIGNED_RELEASE_EXACT_OWNER_PACKET_NOT_APPROVABLE',
    'owner_approval_granted',false);
  END IF;
+ IF rec.capability_key='INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY' THEN
+  IF pg_catalog.to_regprocedure('reality_internal.exact_prepared_ci_approval_scope_current_v1(uuid,uuid,jsonb)') IS NULL
+  THEN RETURN pg_catalog.jsonb_build_object('status','SIGNED_RELEASE_EXACT_OWNER_PACKET_NOT_APPROVABLE',
+   'owner_approval_granted',false); END IF;
+  IF NOT reality_internal.exact_prepared_ci_approval_scope_current_v1(rec.owner_id,rec.shift_id,rec.runtime_scope)
+  THEN RETURN pg_catalog.jsonb_build_object('status','SIGNED_RELEASE_EXACT_OWNER_PACKET_NOT_APPROVABLE',
+   'owner_approval_granted',false); END IF;
+ END IF;
  receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
   pg_catalog.concat_ws('|','APPROVED',p_request_id::text,
    rec.proposal_fingerprint,rec.owner_id::text,now_at::text),'UTF8')),'hex');
@@ -292,6 +345,7 @@ BEGIN
  WHERE owner_id=p_owner_id AND shift_id=p_shift_id
    AND release_sha=p_release_sha AND scheduled_alias=p_scheduled_alias
    AND capability_key=p_capability_key
+   AND p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
    AND state='APPROVED_ONCE'
    AND expires_at>pg_catalog.clock_timestamp()
    AND reality_internal.canonical_worker_release_scope_current_v1(owner_id,shift_id,scheduled_alias,runtime_scope);
@@ -331,6 +385,7 @@ BEGIN
  WHERE a.owner_id=p_owner_id AND a.shift_id=p_shift_id
    AND a.release_sha=p_release_sha AND a.release_ref=p_release_ref
    AND a.capability_key=p_capability_key
+   AND p_capability_key<>'INDEPENDENTLY_ADMIT_EXACT_PREPARED_MAINTENANCE_CI_NO_REPLAY'
    AND a.scheduled_alias=p_scheduled_alias
    AND a.previous_release_sha=p_previous_release_sha
    AND a.previous_release_ref=p_previous_release_ref

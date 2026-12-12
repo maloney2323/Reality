@@ -60,6 +60,18 @@ jobs:
   exact-owner-shift-target-proof:
     runs-on: ubuntu-latest
     timeout-minutes: 7
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -67,45 +79,82 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - name: Verify exact frozen repair target and original-shift continuation boundary
+      - name: Verify exact owner original before maintenance can advance
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: isolated-postgres
         run: |
           set -euo pipefail
-          node --check src/reality-signed-maintenance-verified-artifact-handoff-v1.js
-          node --check api/reality/governed-employee-shift-worker.js
-          node --check src/reality-governed-continuity-evidence-classifier-v1.js
-          node --check reality-chat-maintenance-continuation-v1.js
-          node --check src/reality-signed-maintenance-continuity-enforcement-v1.js
-          node --check src/reality-governed-auto-trigger-v1.0.js
-          node --check src/reality-signed-maintenance-approved-install-bridge-v1.js
-          node --check src/reality-signed-maintenance-postinstall-verification-bridge-v1.js
-          node --check api/reality/signed-maintenance-exact-install-approval.js
-          node --check api/reality/personal-governed-employee-shift.js
-          node --test test/reality-signed-maintenance-install-target-review-v1.test.js
-          node --test test/reality-governed-continuity-evidence-classifier-v1.test.js
-          node --test test/reality-unified-chat-maintenance-continuation-v1.test.js
-          node --test test/reality-signed-maintenance-exact-full-loop-v1.test.js
-          node --test test/reality-signed-maintenance-continuity-enforcement-v1.test.js
-          node --check src/reality-continuity-universe-projection-v1.js
-          node --test test/reality-maintenance-canonical-universe-reentry-v1.test.js
-          node --test test/reality-continuity-universe-projection-v1.test.js
-          node --test test/reality-signed-maintenance-governed-auto-trigger-v1.test.js
-          node --check src/reality-signed-maintenance-original-return-handoff-v1.js
-          node --test test/reality-signed-maintenance-original-return-handoff-v1.test.js
-          node --check src/reality-governed-automatic-repair-qualification-v1.js
-          node --test test/reality-governed-automatic-repair-qualification-v1.test.js
-          node --check src/reality-signed-repair-scope-handoff-v1.js
-          node --check api/reality/owner-repair-scope-approval.js
-          node --check reality-chat-repair-scope-approval-v1.js
-          node --test test/reality-signed-repair-scope-chat-approval-v1.test.js
-          node --check src/reality-verified-repair-progress-projection-v1.js
-          node --test test/reality-verified-repair-progress-projection-v1.test.js
-          node --check api/reality/personal-handoff-health.js
-          node --check reality-chat-handoff-health-v1.js
-          node --test test/reality-owner-handoff-health-v1.test.js
-          node --check src/reality-evidence-driven-capability-router-v1.js
-          node --test test/reality-evidence-driven-capability-router-v1.test.js
-          node --check src/reality-signed-original-lineage-packet-v1.js
-          node --test test/reality-signed-original-lineage-packet-v1.test.js
-          node --test test/reality-signed-worker-db-claim-provider-latency-v1.test.js
-          node --test test/reality-signed-maintenance-verified-artifact-handoff-v1.test.js
-          node --test test/reality-signed-maintenance-original-lineage-boundary-v1.test.js
+          createdb reality_exact_signed_original_lineage
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.read_original_postmaintenance_gate_scoped_v1/,$p' sql/reality-exact-signed-original-lineage-evidence-v1.sql > "$RUNNER_TEMP/exact-lineage-bodies.sql"
+          test -s "$RUNNER_TEMP/exact-lineage-bodies.sql"
+          PGDATABASE=reality_exact_signed_original_lineage psql -X -v ON_ERROR_STOP=1 \
+            -f test/reality-exact-signed-original-lineage-schema-v1.sql -f "$RUNNER_TEMP/exact-lineage-bodies.sql" \
+            -f test/reality-exact-signed-original-lineage-evidence-v1.sql
+      - name: Verify independent settlement returns to Universe before qualification
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: isolated-postgres
+        run: |
+          set -euo pipefail
+          createdb reality_exact_original_delivery
+          wake_contract="$RUNNER_TEMP/exact-original-delivery-wake.sql"
+          sed -n '/^CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_governed_wake_v1()/,/^END \$function\$;/p' sql/reality-final-loop-verified-successor-authority-v1.sql > "$wake_contract"
+          test -s "$wake_contract"
+          PGDATABASE=reality_exact_original_delivery psql -X -v ON_ERROR_STOP=1 \
+            -v governed_wake_contract="$wake_contract" -f test/reality-exact-original-delivery-v1.sql
+      - name: Verify exact frozen repair target and original-shift continuation boundary
+        run: |
+          checked=0
+          failed=0
+          check() {
+            checked=$((checked + 1))
+            if "$@"; then :; else failed=$((failed + 1)); fi
+          }
+          set -euo pipefail
+          check node --check src/reality-signed-maintenance-verified-artifact-handoff-v1.js
+          check node --check api/reality/governed-employee-shift-worker.js
+          check node --check src/reality-governed-continuity-evidence-classifier-v1.js
+          check node --check reality-chat-maintenance-continuation-v1.js
+          check node --check src/reality-signed-maintenance-continuity-enforcement-v1.js
+          check node --check src/reality-governed-auto-trigger-v1.0.js
+          check node --check src/reality-signed-maintenance-approved-install-bridge-v1.js
+          check node --check src/reality-signed-maintenance-postinstall-verification-bridge-v1.js
+          check node --check api/reality/signed-maintenance-exact-install-approval.js
+          check node --check api/reality/personal-governed-employee-shift.js
+          check node --test test/reality-signed-maintenance-install-target-review-v1.test.js
+          check node --test test/reality-governed-continuity-evidence-classifier-v1.test.js
+          check node --test test/reality-unified-chat-maintenance-continuation-v1.test.js
+          check node --test test/reality-signed-maintenance-exact-full-loop-v1.test.js
+          check node --test test/reality-signed-maintenance-continuity-enforcement-v1.test.js
+          check node --test test/reality-exact-original-delivery-return.test.js
+          check node --check src/reality-continuity-universe-projection-v1.js
+          check node --test test/reality-maintenance-canonical-universe-reentry-v1.test.js
+          check node --test test/reality-continuity-universe-projection-v1.test.js
+          check node --test test/reality-signed-maintenance-governed-auto-trigger-v1.test.js
+          check node --check src/reality-signed-maintenance-original-return-handoff-v1.js
+          check node --test test/reality-signed-maintenance-original-return-handoff-v1.test.js
+          check node --check src/reality-governed-automatic-repair-qualification-v1.js
+          check node --test test/reality-governed-automatic-repair-qualification-v1.test.js
+          check node --check src/reality-signed-repair-scope-handoff-v1.js
+          check node --check api/reality/owner-repair-scope-approval.js
+          check node --check reality-chat-repair-scope-approval-v1.js
+          check node --test test/reality-signed-repair-scope-chat-approval-v1.test.js
+          check node --check src/reality-verified-repair-progress-projection-v1.js
+          check node --test test/reality-verified-repair-progress-projection-v1.test.js
+          check node --check api/reality/personal-handoff-health.js
+          check node --check reality-chat-handoff-health-v1.js
+          check node --test test/reality-owner-handoff-health-v1.test.js
+          check node --check src/reality-evidence-driven-capability-router-v1.js
+          check node --test test/reality-evidence-driven-capability-router-v1.test.js
+          check node --check src/reality-signed-original-lineage-packet-v1.js
+          check node --test test/reality-signed-original-lineage-packet-v1.test.js
+          check node --test test/reality-signed-worker-db-claim-provider-latency-v1.test.js
+          check node --test test/reality-signed-maintenance-verified-artifact-handoff-v1.test.js
+          check node --test test/reality-signed-maintenance-original-lineage-boundary-v1.test.js
+          printf 'QUALIFICATION_TOTAL checked=%s failed=%s\n' "$checked" "$failed"
+          test "$failed" -eq 0

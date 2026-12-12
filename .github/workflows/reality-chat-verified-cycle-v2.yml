@@ -5,6 +5,7 @@ on:
       - fix/reality-chat-fullscreen-verified-cycle-20261105
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'index.html'
       - 'reality-chat-verified-cycle-v2.js'
       - 'reality-chat-fullscreen-v2.css'

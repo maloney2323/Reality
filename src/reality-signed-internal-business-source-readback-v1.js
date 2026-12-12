@@ -17,10 +17,12 @@ const safe=(status,other={})=>Object.freeze({status,
  installation_authorized:false,production_changed:false,...other});
 
 export async function probeOneSignedInternalBusinessProviderSource({
- db,workerRunId,env=process.env,fetchImpl=fetch,call=shiftRpc,
+ db,workerRunId,expectedOwnerId=null,expectedSourceRef=null,env=process.env,fetchImpl=fetch,call=shiftRpc,
  readSource=readFreshEmployeeInquirySource
 }={}){
  if(env.VERCEL_ENV!=='preview'||!UUID.test(workerRunId||'')||
+  (expectedOwnerId!==null&&!UUID.test(expectedOwnerId||''))||
+  (expectedSourceRef!==null&&(!expectedOwnerId||!REF.test(expectedSourceRef||'')))||
   !db?.strictSecrets||!db?.secretKey||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
   typeof call!=='function'||typeof readSource!=='function'||
@@ -47,7 +49,9 @@ export async function probeOneSignedInternalBusinessProviderSource({
       authorization:'Bearer '+db.secretKey,
       'content-type':'application/json',accept:'application/json'},
      body:JSON.stringify({mode:'source_reobserve',
-      repository_full_name:repo,worker_run_id:workerRunId})
+      repository_full_name:repo,worker_run_id:workerRunId,
+      ...(expectedOwnerId?{expected_owner_id:expectedOwnerId}:{}),
+      ...(expectedSourceRef?{expected_source_ref:expectedSourceRef}:{})})
     });
    receipt=await response.json().catch(()=>null);
   }catch{
@@ -67,6 +71,8 @@ export async function probeOneSignedInternalBusinessProviderSource({
    return safe(receipt.status);
   if(receipt.status!=='SIGNED_INTERNAL_BUSINESS_SOURCE_DOUBLE_PROVIDER_READBACK_RECORDED'||
    receipt.internal_source_provider_readback_verified!==true||
+   (expectedOwnerId&&receipt.owner_id!==expectedOwnerId)||
+   (expectedSourceRef&&receipt.source_ref!==expectedSourceRef)||
    !REF.test(receipt.source_ref||'')||
    !receipt.source_ref.startsWith('https://github.com/'+repo+'/')||
    !ROUTE.test(receipt.continuity_ref||'')||
@@ -99,6 +105,8 @@ export async function probeOneSignedInternalBusinessProviderSource({
  if(scope?.status!=='SIGNED_OWNER_INTERNAL_PROVIDER_SOURCE_SELECTED'||
   scope.worker_run_id!==workerRunId||
   !UUID.test(scope.owner_id||'')||
+  (expectedOwnerId&&scope.owner_id!==expectedOwnerId)||
+  (expectedSourceRef&&scope.source_ref!==expectedSourceRef)||
   !REF.test(scope.source_ref||'')||
   !scope.source_ref.startsWith('https://github.com/'+repo+'/')||
   !ROUTE.test(scope.continuity_ref||'')||
@@ -164,4 +172,27 @@ export async function probeOneSignedInternalBusinessProviderSource({
   continuity_ref:scope.continuity_ref,
   signed_worker_run_id:workerRunId
  });
+}
+
+// Observe only the owner and source independently re-read by the existing
+// signed original-lineage action. No speculative scan or secondary wake.
+export async function observeQualifiedInternalBusinessSource({
+ db,gate,lineage,workerRunId,env=process.env,probe=probeOneSignedInternalBusinessProviderSource,fetchImpl=fetch
+}={}){
+ const held=()=>safe('SIGNED_INTERNAL_SOURCE_OBSERVATION_SCOPE_UNVERIFIED');
+ if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+  env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI'||
+  gate?.status!=='EXISTING_ORIGINAL_AUTHORIZED_INTERNAL_MAINTENANCE'||gate.read_only!==true||
+  gate.execution_authorized!==false||gate.installation_authorized!==false||gate.original_job_completed!==false||
+  !UUID.test(gate.owner_id||'')||!UUID.test(workerRunId||'')||!REF.test(gate.source_ref||'')||
+  lineage?.source_reconciled!==true||lineage.original_work_id!==gate.original_work_id||
+  lineage.source_ref!==gate.source_ref||lineage.continuity_root_id!==gate.continuity_root_id||
+  lineage.original_claim_admitted!==false||lineage.installation_authorized!==false||lineage.original_job_completed!==false||
+  lineage.production_changed!==false)return held();
+ try{
+  const budget=AbortSignal.timeout(8000);
+  const boundedFetch=(url,options={})=>fetchImpl(url,{...options,signal:options.signal?
+   AbortSignal.any([budget,options.signal]):budget});
+  return await probe({db,workerRunId,expectedOwnerId:gate.owner_id,expectedSourceRef:gate.source_ref,env,fetchImpl:boundedFetch});
+ }catch{return held();}
 }

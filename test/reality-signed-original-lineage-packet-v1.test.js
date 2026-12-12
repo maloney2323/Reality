@@ -1,3 +1,4 @@
+import {Universe} from '../src/reality-universe-interface-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -190,8 +191,9 @@ test('existing worker and authenticated Chat use bound RPC, do not override orig
   '../api/reality/personal-handoff-health.js',import.meta.url),'utf8');
  const ui=readFileSync(new URL(
   '../reality-chat-handoff-health-v1.js',import.meta.url),'utf8');
- assert.match(worker,/await stageVerifiedSignedOriginalLineagePacket\(/);
- assert.match(worker,/signed_original_lineage_evidence:signedOriginalLineageEvidence/);
+ assert.match(worker,/await Universe\.stageClaimedOriginalLineage\(/);
+ assert.doesNotMatch(worker,/await stageVerifiedSignedOriginalLineagePacket\(/);
+ assert.match(worker,/signed_original_lineage_evidence:evidence/);
  assert.match(api,/reality_read_owner_original_lineage_packet_v1/);
  assert.match(ui,/Original evidence → customer-work handoff/);
  assert.match(ui,/No verified customer-original admission or final receipt/);
@@ -240,4 +242,66 @@ test('foreign packet, changed canonical root and unavailable read never trigger 
   assert.equal(r.packet_staged,false);
   assert.equal(r.source_reconciled,false);
  }
+});
+
+test('a signed original-lineage wake stages only its exact original and re-reads the same packet',async()=>{
+ const event_id='6a111111-1111-4111-8111-111111111111';
+ const lease_id='6a111111-1111-4111-8111-111111111112';
+ const release_sha='a'.repeat(40);
+ const config={...env,REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:gate.next_action,VERCEL_GIT_COMMIT_SHA:release_sha};
+ const direction={status:'FINAL_LOOP_GOVERNED_ORIGINAL_LINEAGE_EVIDENCE_DUE',next_action:gate.next_action,
+  event_id,owner_id:owner,shift_id:shift,original_work_id:work,source_ref:p,continuity_root_id:read.continuity_root_id,
+  continuity_head_sha256:hash,continuity_revision:22,qualifier_receipt_sha256:hash,dispatch_permitted:false,
+  execution_authorized_by_trigger:false};
+ const delivery={kind:'RESUME',owner_id:owner,shift_id:shift,event_id,release_sha};
+ const claim={status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',event_id,worker_run_id:runner,shift_id:shift,
+  execution_authorized:false,original_job_completed:false,production_changed:false};
+ const release={status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:runner,release_sha,shift_id:shift,release_activated:false};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',owner_id:owner,shift_id:shift,
+  continuity_root_id:read.continuity_root_id,revision:22,continuity_head_sha256:hash,
+  execution_authorized:false,original_job_completed:false};
+ const native={...gate,event_id,worker_run_id:runner,lease_id,release_sha,execution_authorized:false,
+  existing_maintenance_id:stage.maintenance_id,continuity_root_id:read.continuity_root_id,
+  continuity_head_sha256:hash,continuity_revision:22,qualifier_receipt_sha256:hash};
+ const methods=[];
+ const scopeReader='reality_read_exact_signed_original_lineage_scope_v1',
+  packetReader='reality_read_exact_signed_original_lineage_packet_v1',
+  writer='reality_stage_exact_signed_original_lineage_packet_v1';
+ let foreignGate=false,foreignPacket=false,hasPacket=false;
+ const opts={db,env:config,direction,delivery,claim,release,guard,runId:runner,leaseId:lease_id,
+  fetchImpl:async()=>assert.fail('unexpected provider call'),
+  call:async(_db,name,args)=>{
+   assert.deepEqual(args,{p_event:event_id,p_run:runner,p_lease:lease_id,p_sha:release_sha});
+   methods.push(name);
+   if(name===scopeReader)return foreignGate?{...native,original_work_id:'work:'+'f'.repeat(32)}:native;
+   if(name===packetReader)return foreignPacket?{...read,original_work_id:'work:'+'f'.repeat(32)}:hasPacket?read:empty;
+   assert.equal(name,writer);hasPacket=true;return stage;
+  }};
+ for(const bad of [
+  {guard:{...guard,revision:23}},{claim:{...claim,event_id:lease_id}},
+  {release:{...release,worker_run_id:lease_id}},{direction:{...direction,dispatch_permitted:true}}
+ ]){
+  const result=await Universe.stageClaimedOriginalLineage({...opts,...bad});
+  assert.equal(result.source_reconciled,false);
+  assert.equal(methods.length,0);
+ }
+ foreignGate=true;
+ assert.equal((await Universe.stageClaimedOriginalLineage(opts)).source_reconciled,false);
+ assert.deepEqual(methods.splice(0),[scopeReader]);
+ foreignGate=false;foreignPacket=true;
+ assert.equal((await Universe.stageClaimedOriginalLineage(opts)).source_reconciled,false);
+ assert.deepEqual(methods.splice(0),[scopeReader,packetReader]);
+ foreignPacket=false;
+ const result=await Universe.stageClaimedOriginalLineage(opts);
+ assert.deepEqual(methods.splice(0),[scopeReader,packetReader,writer,packetReader]);
+ assert.equal(result.status,'SIGNED_ORIGINAL_LINEAGE_EVIDENCE_STAGED_INDEPENDENTLY_READ');
+ assert.equal(result.original_work_id,work);
+ assert.equal(result.original_job_completed,false);
+ assert.equal(result.original_claim_admitted,false);
+ assert.equal(result.installation_authorized,false);
+ assert.equal(result.customer_original_verified,false);
+ const reused=await Universe.stageClaimedOriginalLineage(opts);
+ assert.equal(reused.existing_packet_reused,true);
+ assert.deepEqual(methods,[scopeReader,packetReader]);
 });

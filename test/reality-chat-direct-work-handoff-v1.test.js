@@ -166,8 +166,12 @@ test('preview only: saved intake feeds direct work and never mistakes Chat text 
  assert.match(ui,/READ_SIGNED_NEW_DEVELOPMENT_STATUS/);
  assert.match(endpoint,/processSignedSavedChatWork/);
  assert.match(adapter,/readOwnerNewDevelopment/);
- assert.match(worker,/generateNextSignedChatDevelopmentDraft/);
- assert.match(worker,/continueChatNewDevelopmentCandidate/);
+ // The thin worker must not invoke the unscoped shift-wide adapters.
+ assert.match(worker,/claim:canonicalWakeClaim,delivery:governedWakeScope/);
+ assert.match(worker,/release:witness\.signedWorkerDurableReleaseWake,runId:actualWorkerRunId,leaseId:governedWakeClaimId/);
+ assert.match(worker,/runExactSavedChatDevelopmentWake\(chatAction\)/);
+ assert.match(worker,/runExactSavedChatCandidatePublishWake\(chatAction\)/);
+ assert.doesNotMatch(worker,/\b(?:generateNextSignedChatDevelopmentDraft|continueChatNewDevelopmentCandidate)\(/);
  assert.doesNotMatch(ui,/APPROVE_EXACT_INSTALL|installation_authorized:true/);
 });
 

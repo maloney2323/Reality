@@ -1,3 +1,4 @@
+import {EXACT_PREPARED_CI_ADMISSION_ACTION,projectExactPreparedCaseCiAdmissionHold} from './reality-signed-maintenance-case-ci-live-verifier-v1.js';
 // Durable, same-original-job governed trigger. Existing owner-confirmed work
 // may initiate investigation automatically; it cannot authorize installation.
 // Database RPCs independently re-read owner goal epoch and source Continuity.
@@ -371,14 +372,34 @@ export function routeVerifiedFinalLoopResumeTrigger({continuity:c,shiftId,claime
  }
  const qualified=c.governed_qualification_handoffs.filter(q=>
   q?.source_ref===r.source_ref&&q.original_work_id===r.original_work_id);
+ const lineageAction='VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI';
  const reviewAction='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
  const terminalAction='QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY';
  const action='VERIFY_DISTINCT_CASE_SPECIFIC_FROZEN_CI_REUSE_PRIOR_DIAGNOSTIC';
+ if(r.next_qualified_action===action&&h.prepared_frozen_ci_admission!=null){
+  const hold=projectExactPreparedCaseCiAdmissionHold(h.prepared_frozen_ci_admission,{
+   ...base,source_proof_sha256:h.source_proof_sha256});
+  if(!hold)return reject('EXACT_PREPARED_CI_ADMISSION_SCOPE_UNVERIFIED');
+  if(hold.verified_assertion_return)return safe('FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PRIVATE_CI_QUALIFICATION_DUE',{
+   ...base,next_action:hold.verified_assertion_return.next_qualified_action,prepared_frozen_ci_admission:hold,
+   evidence_readback_permitted:true,dispatch_permitted:false,resume_event:null,new_attempt_authorized:false});
+  return safe('FINAL_LOOP_GOVERNED_TRIGGER_EXACT_PREPARED_CI_ADMISSION_REQUIRED',{
+   ...base,next_action:EXACT_PREPARED_CI_ADMISSION_ACTION,prepared_frozen_ci_admission:hold,
+   dispatch_permitted:false,resume_event:null,new_attempt_authorized:false});
+ }
  // Existing installed capability types, not an execution sequence. The
  // exact current qualifier and event select the type; each adapter below
  // independently enforces its own effect/authority contract.
  const selectedCapability=Universe.resolveQualifiedCapabilityKey({event:r,handoff:h,
-  qualifications:qualified,registeredActionKeys:[reviewAction,terminalAction,action]});
+  qualifications:qualified,registeredActionKeys:[reviewAction,terminalAction,action,lineageAction]});
+ if(r.next_qualified_action===lineageAction){
+  if(claimedEventId===null||selectedCapability!==lineageAction||h.next_qualified_action!==lineageAction||
+     !Array.isArray(h.unresolved_proof_gates)||!h.unresolved_proof_gates.includes('SOURCE_LINEAGE_UNVERIFIED'))
+   return reject('EXACT_ORIGINAL_LINEAGE_EVENT_QUALIFICATION_REQUIRED');
+  return safe('FINAL_LOOP_GOVERNED_ORIGINAL_LINEAGE_EVIDENCE_DUE',{...base,next_action:lineageAction,
+   qualifier_receipt_sha256:r.source_receipt_sha256,dispatch_permitted:false,resume_event:null,
+   existing_lineage_evidence_only:true,new_attempt_authorized:false});
+ }
  // An exact review route is independently accepted, READ-ONLY review scope.
  // Its trigger is not the maintenance verifier and cannot renew repair budget.
  if(r.event_kind==='QUALIFIER_PROOF_CHANGED'&&r.next_qualified_action===reviewAction){
@@ -454,9 +475,29 @@ export function routeVerifiedFinalLoopResumeTrigger({continuity:c,shiftId,claime
     h.unresolved_proof_gates.includes('TERMINAL_BUILDER_DISTINCT_EVIDENCE_AND_BUDGET_REQUIRED')||
     h.independent_internal_ci_verified!==false)
   return reject('CURRENT_QUALIFIED_ACTION_OR_PROOF_MISMATCH');
+ // The shared reader distinguishes an unresolved effect from permission
+ // to start the next one. Apply this only on the dispatch path: exact
+ // evidence readback and reconciliation above must remain reachable.
+ const position=h.operational_position;
+ if(position!=null){
+  if(position.original_work_id!==r.original_work_id||position.source_ref!==r.source_ref||
+     position.qualifier_receipt_sha256!==h.qualifier_receipt_sha256||position.read_only!==true||
+     position.execution_authorized!==false||position.replay_authorized!==false||
+     position.new_attempt_authorized!==false||
+     typeof position.reconcile_before_new_attempt!=='boolean'||
+     typeof position.original_obligation_open!=='boolean')
+   return reject('VERIFIED_OPERATIONAL_POSITION_SCOPE_MISMATCH');
+  if(position.reconcile_before_new_attempt)
+   return safe('FINAL_LOOP_GOVERNED_TRIGGER_BLOCKED',{
+    ...base,reason:'VERIFIED_OPERATIONAL_POSITION_REQUIRES_RECONCILIATION',
+    operational_position:position.position,
+    dispatch_permitted:false,resume_event:null,new_attempt_authorized:false});
+  if(!position.original_obligation_open||position.next_qualified_action!==r.next_qualified_action)
+   return reject('VERIFIED_OPERATIONAL_POSITION_ACTION_NOT_CURRENT');
+ }
  return safe('FINAL_LOOP_GOVERNED_TRIGGER_EXISTING_CASE_VERIFIER_READY',{
   ...base,dispatch_permitted:true,next_action:action,
-  resume_event:Object.freeze({event_id:r.event_id,source_ref:r.source_ref})});
+  resume_event:Object.freeze({event_id:r.event_id,source_ref:r.source_ref,original_work_id:r.original_work_id})});
 }
 
 
@@ -508,6 +549,10 @@ export function verifyCanonicalGovernedWakeDelivery(scope,env=process.env){
    env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='REQUALIFY_EXISTING_CONTINUITY_SOURCE'&&scope.event_id!==scope.shift_id:
    scope.kind==='SOURCE_ADMISSION'?
    env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED==='true'&&env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&scope.event_id!==scope.shift_id:
+   ['PREPARE_EXACT_SAME_ORIGINAL_RECOVERY','INSTALL_EXACT_OWNER_APPROVED_ORIGINAL','INDEPENDENTLY_REVIEW_EXACT_PREPARED_CI_ASSERTION_NO_REPLAY',
+    'VERIFY_AND_SETTLE_EXACT_OWNER_APPROVED_ORIGINAL','STAGE_EXACT_SIGNED_CHILD_SOURCE',
+    'GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE','VERIFY_CANONICAL_OWNER_BUSINESS_WORK_LINEAGE_BEFORE_CI','VERIFY_EXACT_SIGNED_CHAT_FULL_GOAL','RECORD_EXACT_SIGNED_CHAT_GOAL_GAP','INDEPENDENTLY_REVIEW_EXACT_SIGNED_CHAT_RECOVERY_TARGET','GENERATE_EXACT_SIGNED_CHAT_RECOVERY_DRAFT','PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW','STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE','RECONCILE_EXACT_EXPIRED_SAVED_CHAT_WORK_NO_REPLAY','GENERATE_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_DRAFT','PUBLISH_EXACT_SIGNED_SAVED_CHAT_DEVELOPMENT_CANDIDATE','VERIFY_EXACT_SIGNED_SAVED_CHAT_CANDIDATE_CI'].includes(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY)?
+   scope.kind==='RESUME'&&scope.event_id!==scope.shift_id:
    env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL'&&(scope.kind==='RESUME'||(scope.kind==='START'&&scope.event_id===scope.shift_id)));
 }
 export function verifyFinalLoopGovernedWakeScope(scope,graph){
@@ -572,7 +617,7 @@ export function resolveFinalLoopShiftStart(mode,plannedStart,nowMs=Date.now()){
 // Pre-admission differs from same-original RESUME. The exact source plan is
 // the causal identity until the existing admission transaction creates an
 // original. This is a proposal for the existing broker, not a wake claim.
-export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard}={}){
+export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard,sourceAdmissionClaim=null}={}){
  const key='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
  const safe=(status,fields={})=>Object.freeze({status,...fields,read_only:true,
   original_work_id:null,execution_authorized_by_trigger:false,
@@ -594,8 +639,20 @@ export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard}={}){
  if(new Set(staged.plans.map(p=>p?.plan_id)).size!==staged.plans.length||
   new Set(staged.plans.map(p=>p?.source_ref)).size!==staged.plans.length)
   return safe('FINAL_LOOP_ADMISSION_TRIGGER_AMBIGUOUS_SOURCE_PLAN');
+ const claim=sourceAdmissionClaim;
+ if(claim!==null&&(claim?.status!=='EXACT_SOURCE_ADMISSION_EVENT_CLAIMED'||
+  claim.capability_key!==key||claim.original_work_id!==null||
+  !signedShiftUUID.test(claim.event_id||'')||claim.source_plan_id!==claim.event_id||
+  claim.owner_id!==graph.owner_id||claim.shift_id!==graph.shift_id||claim.plan_fingerprint!==graph.plan_fingerprint||
+  claim.continuity_root_id!==guard.continuity_root_id||claim.continuity_head_sha256!==guard.continuity_head_sha256||
+  claim.continuity_revision!==guard.revision||claim.execution_authorized!==false||
+  claim.original_job_completed!==false||claim.production_changed!==false))
+  return safe('FINAL_LOOP_ADMISSION_TRIGGER_EXACT_CLAIM_MISMATCH');
  const candidates=[];
  for(const p of staged.plans){
+  // The canonical claim already names the event. Unrelated plans cannot
+  // substitute for it, and they do not need to qualify on this wake.
+  if(claim!==null&&p.plan_id!==claim.event_id)continue;
   if(p.parent_original_work_id!==null||p.parent_source_phase!=='NOT_ADMITTED')continue;
   const jobs=graph.jobs.filter(j=>j.source_ref===p.source_ref&&j.original_work_id===null&&
    j.phase==='NOT_ADMITTED'&&j.original_kind==='REAL_PR_REVIEW_ORIGINAL'&&
@@ -619,6 +676,9 @@ export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard}={}){
  }
  if(candidates.length!==1)return safe(candidates.length?'FINAL_LOOP_ADMISSION_TRIGGER_EXACT_SOURCE_SELECTION_REQUIRED':
   'FINAL_LOOP_ADMISSION_TRIGGER_NO_ELIGIBLE_UNADMITTED_SOURCE',{candidate_count:candidates.length});
+ if(claim!==null&&['source_ref','source_proof_sha256','source_head_sha',
+  'source_manifest_sha256','source_plan_digest_sha256'].some(k=>claim[k]!==candidates[0][k]))
+  return safe('FINAL_LOOP_ADMISSION_TRIGGER_EXACT_CLAIM_MISMATCH');
  const scope={...candidates[0],owner_id:graph.owner_id,shift_id:graph.shift_id,plan_fingerprint:graph.plan_fingerprint,
   continuity_root_id:guard.continuity_root_id,continuity_head_sha256:guard.continuity_head_sha256,
   continuity_revision:guard.revision,guard_observation_sha256:guard.observation_sha256};
@@ -629,4 +689,70 @@ export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard}={}){
   ...scope,operational_trigger_signal:Universe.inspectOperationalTriggerReturn({input,status,nextAction}),
   required_registered_capability:key,next_action:nextAction,
   canonical_source_claim_required:true,candidate_count:1});
+}
+
+// A confirmed and durable failed read is eligible for diagnosis only.
+// Keep the real signed-event/qualifier route as the sole authority boundary.
+export function routeVerifiedOperationalReadbackIncident({db,env=process.env,scope,durableReceipt,graph}={}){
+ const outcome=(status,extra={})=>Object.freeze({status,...extra,
+  execution_authorized:false,repair_authorized:false,installation_authorized:false,
+  new_shift_started:false,production_changed:false});
+ if(!finalLoopEventTriggerEnabled(db,env)||scope?.scope_independently_verified!==true||scope.production!==false||
+  db.project!==scope.project_ref||!verifyFinalLoopGovernedWakeScope({
+   owner_id:scope.owner_id,shift_id:scope.shift_id,plan_fingerprint:scope.plan_fingerprint
+  },graph)||!signedShiftSHA.test(scope.plan_fingerprint||'')||
+  !WORK.test(scope.original_work_id||'')||!signedShiftSHA.test(scope.continuity_head_sha256||'')||
+  !Number.isSafeInteger(scope.continuity_revision)||scope.continuity_revision<1||
+  !Array.isArray(graph.jobs)||graph.jobs.filter(j=>j?.original_work_id===scope.original_work_id&&
+   j.source_ref===scope.source_ref&&j.independent_source_proof_verified===true&&
+   signedShiftSHA.test(j.source_proof_sha256||'')&&typeof j.phase==='string'&&
+   !['SETTLED','SETTLED_ISOLATED','NOT_ADMITTED'].includes(j.phase)&&
+   j.provider_final_receipt_ref===null&&j.original_job_completed_by_graph===false).length!==1||
+  durableReceipt?.status!=='SIGNED_OPERATIONAL_READBACK_INCIDENT_READBACK'||
+  durableReceipt.independent_verified!==true||durableReceipt.execution_authorized!==false||durableReceipt.production_changed!==false||
+  durableReceipt.phase!=='DETECTED'||!signedShiftUUID.test(durableReceipt.event_id||'')||
+  !signedShiftSHA.test(durableReceipt.idempotency_key||'')||
+  !['owner_id','shift_id','original_work_id','source_ref','project_ref','continuity_head_sha256','continuity_revision']
+   .every(k=>durableReceipt[k]===scope[k]))
+  return outcome('EXACT_READBACK_INVESTIGATION_SCOPE_UNVERIFIED');
+ return outcome('EXACT_SIGNED_READBACK_INVESTIGATION_ELIGIBLE_NOT_DISPATCHED',{
+  event_id:durableReceipt.event_id,idempotency_key:durableReceipt.idempotency_key,diagnostic_only:true,
+  next_governed_action:'QUALIFY_DISTINCT_RECOVERY_EVIDENCE_AND_EXACT_BUDGET_NO_REPLAY'});
+}
+
+// A trusted server read and its independent recheck are only observations.
+// The Ledger selects and revalidates the unique existing obligation. No
+// client-supplied original, generic wake, grant or fallback on a lost reply.
+export async function returnConfirmedEvidenceRead({
+ db,env=process.env,ownerId,shiftId,source,failure,confirm,call=shiftRpc,fetchImpl=fetch
+}={}){
+ const hold=(status,wake_queued=false)=>Object.freeze({status,wake_queued,execution_authorized:false,replay_authorized:false});
+ if(!finalLoopEventTriggerEnabled(db,env)||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+    ownerId!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID||shiftId!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID||
+    !['CHAT_OPERATIONAL_INCIDENTS','RELEASE_DIAGNOSTIC'].includes(source)||
+    !['TIMEOUT','UNAVAILABLE','INVALID_RESPONSE'].includes(failure)||typeof confirm!=='function')
+  return hold('READ_SCOPE_UNVERIFIED');
+ let submitted=false;
+ try{
+  if(await confirm()!==failure)return hold('READ_FAILURE_NOT_CORROBORATED');
+  const scope={p_owner_id:ownerId,p_shift_id:shiftId,p_source:source};
+  const options={fetchImpl,timeoutMs:2200};
+  const r=await call(db,'reality_record_confirmed_evidence_read_v1',{...scope,p_failure:failure},options);
+  if(r?.status==='EXISTING_EVIDENCE_RECONCILE_ONLY')return hold(r.status);
+  if(r?.status!=='CONFIRMED_EVIDENCE_READ_RECORDED'||r.owner_id!==ownerId||r.shift_id!==shiftId||
+    r.source!==source||r.failure!==failure||!signedShiftUUID.test(r.incident_id||'')||
+    !signedShiftSHA.test(r.evidence_sha256||'')||!signedShiftSHA.test(r.receipt_sha256||'')||
+    r.cause_verified!==false||r.execution_authorized!==false||r.replay_authorized!==false||r.installation_authorized!==false)
+   return hold('READ_LEDGER_RECEIPT_UNVERIFIED');
+  submitted=true;
+  const returned=await call(db,'reality_return_confirmed_evidence_read_v1',{...scope,
+   p_incident_id:r.incident_id,p_receipt_sha256:r.receipt_sha256},options);
+  if(returned?.status==='CONFIRMED_READ_RECONCILE_ONLY'&&returned.wake_queued===false&&returned.execution_authorized===false)
+   return hold(returned.status);
+  if(returned?.status!=='CONFIRMED_READ_DIAGNOSTIC_QUEUED'||returned.incident_id!==r.incident_id||
+    returned.receipt_sha256!==r.receipt_sha256||!signedShiftUUID.test(returned.event_id||'')||
+    returned.wake_queued!==true||returned.execution_authorized!==false||returned.replay_authorized!==false)
+   return hold('READ_LEDGER_RECONCILIATION_REQUIRED',null);
+  return Object.freeze({...hold(returned.status),wake_queued:true,event_id:returned.event_id,incident_id:r.incident_id});
+ }catch{return hold('READ_RETURN_OUTCOME_UNKNOWN_NO_REPLAY',submitted?null:false)}
 }

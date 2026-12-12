@@ -32,13 +32,22 @@ test('unsettled fenced effects are source-bound to same original, canonical cand
  assert.doesNotMatch(sql,/security definer|phase='SIGNED_CHAT_RECOVERY_SPEC_FROZEN'|phase='SIGNED_CHAT_RECOVERY_PUBLISH_RETRY'|grant execute.+authenticated/i);
 });
 
-test('fenced phase is observed in existing signed wake before same-worker investigator',()=>{
+test('exact fenced phase is observed before any separate investigator and never replayed',()=>{
  const worker=read('../api/reality/governed-employee-shift-worker.js');
- const observer=worker.indexOf("reality_observe_signed_chat_review_incident_v1");
- const investigator=worker.indexOf("investigateOneSignedShiftContinuityIncident");
- assert.ok(observer>0&&investigator>0);
- const occurrence=worker.search(/(?:const|let) shiftContinuityInvestigation=/);
- assert.ok(occurrence>0&&observer<occurrence);
+ const universe=read('../src/reality-universe-interface-v1.js');
+ const lane=universe.slice(universe.indexOf("if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='STAGE_EXACT_SIGNED_CHAT_RECOVERY_QUARANTINE')"),
+  universe.indexOf("if(env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='PREPARE_EXACT_VERIFIED_ORIGINAL_INSTALL_REVIEW')"));
+ assert.match(worker,/Universe\.runClaimedSignedChatGoal\(chatAction\)/);
+ assert.ok(lane.indexOf('await stageNextSignedChatRecoveryQuarantine')>=0&&
+  lane.indexOf('reality_observe_exact_fenced_chat_transition_v1')>lane.indexOf('await stageNextSignedChatRecoveryQuarantine'));
+ assert.doesNotMatch(lane,/investigateOneSignedShiftContinuityIncident/);
+ const exact=read('../sql/reality-exact-signed-chat-goal-acceptance-v1.sql');
+ const observer=exact.slice(exact.indexOf('FUNCTION public.reality_observe_exact_fenced_chat_transition_v1'),
+  exact.indexOf('FUNCTION public.reality_fence_exact_signed_chat_quarantine_v1'));
+ assert.match(observer,/FOR UPDATE OF e,l/);
+ assert.match(observer,/signed_chat_fenced_transition_evidence_v1\(attempt_id/);
+ assert.match(observer,/ON CONFLICT\(owner_id,shift_id,kind,evidence_key\) DO NOTHING/);
+ assert.match(observer,/provider_effect_replayed',false/);
  const sql=read('../supabase/migrations/20261122151000_governed_unsettled_transition_continuity_v1.sql');
  assert.ok(sql.includes("p_worker_run_id")&&sql.includes("last_worker_status='WAKE_RECEIVED'"));
  assert.ok(sql.includes("r.status='STARTED'")||sql.includes("run.status='STARTED'"));

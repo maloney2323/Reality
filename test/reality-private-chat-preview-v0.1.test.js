@@ -4,6 +4,8 @@ import crypto from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import sessionApi from '../api/reality/personal-session.js';
 import chatApi from '../api/reality/personal-chat.js';
+import horizonApi from '../api/reality/personal-time-horizon.js';
+import qualifiedApi from '../api/reality/personal-qualified-capabilities.js';
 const envKeys=['VERCEL_ENV','REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF',
  'REALITY_PERSONAL_CHAT_SUPABASE_URL','REALITY_PERSONAL_CHAT_PUBLISHABLE_KEY',
  'REALITY_CHAT_RECEIPT_HMAC_KEY','REALITY_UNIVERSE_PERSISTENCE_ENABLED',
@@ -23,7 +25,7 @@ function mockResponse(){
 function provider(){
  const messages=[],ledger=[],calls=[],user=crypto.randomUUID(),conversation=crypto.randomUUID();
  const access='access-token-fixture',refresh='refresh-token-fixture';
- let rejectHistory=false;
+ let rejectHistory=false,serveOriginals=false;
  const fetch=async(url,opts={})=>{
   const u=new URL(String(url)),method=opts.method||'GET';
   calls.push({path:u.pathname,method});
@@ -39,6 +41,21 @@ function provider(){
     return new Response(JSON.stringify({id:user,email:'test@example.com'}),{status:200});
    }
    if(u.pathname==='/auth/v1/logout')return new Response('{}',{status:200});
+   if(serveOriginals&&u.pathname==='/rest/v1/rpc/reality_read_owner_qualified_capabilities_v1'){
+    assert.equal(JSON.parse(opts.body).p_owner_id,user);
+    assert.equal(opts.headers?.authorization,'Bearer test-only-preview-service-key');
+    return Response.json([]);
+   }
+   if(serveOriginals&&u.pathname==='/rest/v1/rpc/reality_read_owner_riley_repair_original_v1'){
+    assert.equal(JSON.parse(opts.body).p_owner_id,user);
+    assert.equal(opts.headers?.authorization,'Bearer test-only-preview-service-key');
+    return Response.json({status:'OWNER_SCOPED_UNATTENDED_REPAIR_ORIGINAL_READBACK',
+     does_not_authorize_new_work:true,production_changed:false,jobs:[{
+      original_work_id:'work:'+'a'.repeat(32),shift_id:conversation,
+      source_ref:'https://github.com/example/repo/issues/7',phase:'SOURCE_ADMITTED',
+      original_job_completed:false,production_changed:false
+     }]});
+   }
    if(u.pathname==='/rest/v1/rpc/reality_read_execution_epoch'){
     const params=JSON.parse(opts.body||'{}');
     const ownerTurns=messages.filter(m=>m.user_id===params.p_user_id&&
@@ -152,7 +169,7 @@ function provider(){
   }
   throw Error('UNEXPECTED_PROVIDER_URL '+url);
  };
- return {fetch,messages,ledger,calls,user,conversation,setFailure:v=>{rejectHistory=v}};
+ return {fetch,messages,ledger,calls,user,conversation,setFailure:v=>{rejectHistory=v},serveOriginals:()=>{serveOriginals=true}};
 }
 async function runFixture(fn){
  const saved=Object.fromEntries(envKeys.map(x=>[x,process.env[x]]));
@@ -310,4 +327,43 @@ test('preview UI is wired to authenticated chat routes, not client-side access t
  assert.match(html,/id="privateConversations"/);
  assert.match(html,/api\/reality\/personal-chat\?list=1/);
  assert.doesNotMatch(html,/localStorage\.setItem\(['"]supabase_access_token/);
+});
+
+test('authenticated Chat history reads exact owner original records without enabling worker reliability',async()=>{
+ await runFixture(async({call,provider:p})=>{
+  process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED='false';
+  p.serveOriginals();
+  const signed=await call(sessionApi,'POST',{email:'test@example.com',password:'correct'});
+  const cookie=signed.headers['Set-Cookie'].split(';')[0];
+  const read=await call(chatApi,'GET',null,cookie);
+  assert.equal(read.status,200);
+  const original=read.payload.original_work_readback;
+  assert.equal(original.status,'OWNER_SCOPED_ORIGINAL_WORK_INDEPENDENT_READBACK');
+  assert.equal(original.jobs[0].original_work_id,'work:'+'a'.repeat(32));
+  assert.equal(original.jobs[0].independently_settled,false);
+  assert.equal(original.creates_authorization,false);
+  assert.equal(original.dispatches_worker,false);
+ });
+});
+
+test('owner time and qualification displays share the authenticated Chat database without enabling workers',async()=>{
+ await runFixture(async({call,provider:p})=>{
+  process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED='false';
+  p.serveOriginals();
+  const signed=await call(sessionApi,'POST',{email:'test@example.com',password:'correct'});
+  const cookie=signed.headers['Set-Cookie'].split(';')[0];
+  assert.equal((await call(horizonApi,'GET',null,null,{})).status,401);
+  const time=await call(horizonApi,'GET',null,cookie,{});
+  assert.equal(time.status,200);
+  assert.equal(time.payload.approved_new_work_by_read,false);
+  assert.equal(time.payload.shift_started_by_read,false);
+  const caps=await call(qualifiedApi,'GET',null,cookie,{});
+  assert.equal(caps.status,200);
+  assert.equal(caps.payload.installation_authorized,false);
+  assert.equal(caps.payload.changes_performed,false);
+  assert.equal((await call(qualifiedApi,'POST',{},cookie,{})).status,405);
+  process.env.REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF='aaaaaaaaaaaaaaaaaaaa';
+  assert.notEqual((await call(horizonApi,'GET',null,cookie,{})).status,200);
+  assert.notEqual((await call(qualifiedApi,'GET',null,cookie,{})).status,200);
+ });
 });

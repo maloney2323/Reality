@@ -399,15 +399,23 @@ export function createRealityGovernedOpenAIGateway({
    // Prevent even initial model inference unless exact signed original work
    // and approved/rebound tool are still eligible for the current checkpoint.
    const initial=await verifyBoundary();
+   async function verifyPinnedBoundary(){
+    const checked=await verifyBoundary();
+    if(checked.checkpoint_sha256!==initial.checkpoint_sha256||
+       checked.capability_id!==initial.capability_id||
+       checked.capability_schema_sha256!==initial.capability_schema_sha256)
+     fail('ORIGINAL_TOOL_CONTINUATION_CHECKPOINT_CHANGED_NO_REPLAY');
+    return checked;
+   }
    const guardedFetch=async(url,options)=>{
     if(url!=='https://api.openai.com/v1/responses'||
        options?.method!=='POST'||!options?.body)
      fail('PROVIDER_HOST_OR_REQUEST_OUTSIDE_GATEWAY');
-    await verifyBoundary();
+    await verifyPinnedBoundary();
     const response=await fetchImpl(url,options);
     // Drift after a provider response invalidates its output. The model
     // cannot continue on a stale job, ledger tip, authorization or tool.
-    await verifyBoundary();
+    await verifyPinnedBoundary();
     providerRequests++;
     return response;
    };
@@ -425,7 +433,7 @@ export function createRealityGovernedOpenAIGateway({
      capability_schema_sha256:initial.capability_schema_sha256
     }),
     readOriginalTask:async()=>{
-     const checked=await verifyBoundary();
+     const checked=await verifyPinnedBoundary();
      return checked.task;
     },lateBoundAdapter
    });
@@ -439,7 +447,7 @@ export function createRealityGovernedOpenAIGateway({
     governed_original_job_scope:true,
     verified_original_checkpoint_sha256:initial.checkpoint_sha256,
     model_provider_requests_verified:providerRequests,
-    model_granted_authority:false,
+    model_granted_authority:false,installation_authorized:false,
     original_job_completed:false,production_changed:false});
   },
   async readOnlyShiftAdvisory({scope,request}={}) {

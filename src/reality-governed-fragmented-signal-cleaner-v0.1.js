@@ -375,6 +375,48 @@ export function inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,hea
 }
 
 
+// Both failure readers return the same ledger-bound receipt. Provider details
+// stay at this intake boundary; they are not a builder claim or permission.
+export function normalizeVerifiedRecoveryFailure({scope,ledgerReadback}={}){
+ const r=ledgerReadback,e=r?.failure_evidence;
+ const keys=['owner_id','shift_id','original_work_id','source_ref','source_proof_sha256',
+  'continuity_root_id','continuity_head_sha256','continuity_revision','plan_fingerprint'];
+ const digest=x=>typeof x==='string'&&/^sha256:[a-f0-9]{64}$/.test(x);
+ const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(x);
+ if(!scope||!r||!e||keys.some(k=>scope[k]==null||r[k]!==scope[k])||
+  r.read_only!==true||r.execution_authorized!==false||r.release_activated!==false||r.production_changed!==false||
+  e.schema!=='reality-verified-recovery-failure-v1'||e.result!=='FAILED'||e.read_only!==true||
+  e.execution_authorized!==false||e.evidence_sha256!==r.failed_recovery_evidence_sha256||
+  !digest(e.evidence_sha256)||!digest(e.tested_subject_sha256)||!(/^[a-f0-9]{40}$/).test(e.tested_commit_sha||'')||
+  keys.slice(0,5).some(k=>e[k]!==scope[k]))return null;
+ const p=e.provider_receipt;
+ let providerReceipt,editableSource;
+ if(r.status==='EXACT_RECOVERY_RELEASE_EVIDENCE_READ_ONLY'&&e.provider==='GITHUB_ACTIONS'&&
+    e.tested_subject_kind==='PROPOSED_SOURCE_BYTES'&&Number.isSafeInteger(p?.run_id)&&p.run_id>10000&&
+    p.run_url==='https://github.com/maloney2323/Reality/actions/runs/'+p.run_id){
+  providerReceipt={run_id:p.run_id,run_url:p.run_url};
+ }else if(r.status==='EXACT_PRIVATE_RECOVERY_RELEASE_EVIDENCE_READ_ONLY'&&e.provider==='PRIVATE_FROZEN_CI'&&
+    e.tested_subject_kind==='APPROVED_RUNNABLE_ARTIFACT'&&uuid(p?.approval_request_id)&&uuid(p.dispatch_claim_id)&&
+    digest(p.preparation_receipt_sha256)&&digest(p.frozen_test_source_sha256)&&
+    /^sbx_[A-Za-z0-9_-]{8,110}$/.test(p.runner_session_id||'')&&
+    /^cmd_[A-Za-z0-9_-]{8,110}$/.test(p.provider_command_id||'')&&p.assertion_receipt_sha256===e.evidence_sha256){
+  const s=e.editable_source;
+  if(!s||s.commit_sha!==e.tested_commit_sha||!/^src\/[A-Za-z0-9_./-]+[.]js$/.test(s.path||'')||
+     s.path.includes('..')||!(/^[a-f0-9]{40}$/).test(s.blob_sha||'')||
+     s.frozen_test_source_sha256!==p.frozen_test_source_sha256||
+     'sha256:'+hash(['exact-prepared-ci-input-v1',s.commit_sha,s.path,s.blob_sha,s.frozen_test_source_sha256])!==e.tested_subject_sha256)
+   return null;
+  editableSource={commit_sha:s.commit_sha,path:s.path,blob_sha:s.blob_sha,frozen_test_source_sha256:s.frozen_test_source_sha256};
+  providerReceipt=Object.fromEntries(['approval_request_id','dispatch_claim_id','preparation_receipt_sha256',
+   'frozen_test_source_sha256','runner_session_id','provider_command_id','assertion_receipt_sha256'].map(k=>[k,p[k]]));
+ }else return null;
+ return frozen({schema:e.schema,...Object.fromEntries(keys.map(k=>[k,scope[k]])),
+  provider:e.provider,evidence_sha256:e.evidence_sha256,tested_commit_sha:e.tested_commit_sha,
+  tested_subject_sha256:e.tested_subject_sha256,tested_subject_kind:e.tested_subject_kind,
+  result:'FAILED',provider_receipt:providerReceipt,...(editableSource?{editable_source:editableSource}:{}),
+  read_only:true,execution_authorized:false});
+}
+
 // Both existing governed triggers consume the same bounded source/Continuity
 // signal. A projection is not a new original packet, a new operational event,
 // or an assertion that the underlying user's constraints have been preserved.

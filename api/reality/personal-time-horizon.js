@@ -1,8 +1,9 @@
+import {resolvePrivateConversationDatabase} from '../../src/reality-private-chat-store-v0.1.js';
 // One owner-scoped Past / Present / Future projection of Reality's EXISTING
 // durable ledgers. This read cannot approve, create, dispatch or settle work.
 import {privateChatConfig,authenticatedChatSession}
  from '../../src/reality-private-chat-auth-v0.1.js';
-import {shiftDatabase,shiftRpc,assertShiftReadback}
+import {shiftRpc,assertShiftReadback}
  from '../../src/reality-governed-shift-boundary-v1.js';
 import {Universe} from '../../src/reality-universe-interface-v1.js';
 const {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGuidance,
@@ -421,6 +422,7 @@ export async function readOwnerTimeHorizonEvidence({
        handoffs:Object.freeze(raw.obligations.map(g=>Object.freeze({
         source_ref:g.source_ref,original_work_id:g.original_work_id,
         continuity_identity_verified:true,
+        qualifier_digest_verified:g.qualifier_digest_verified===true,
         independent_original_outcome_verified:
          g.independent_original_outcome_verified===true,
         universe_return_verified:g.universe_return_verified===true,
@@ -573,8 +575,8 @@ export default async function handler(req,res){
   const session=await authenticatedChatSession(req,res);
   if(!session||!UUID.test(session.user_id))
    return res.status(401).json({ok:false,error:'REALITY_TIME_SIGN_IN_REQUIRED'});
-  const db=shiftDatabase(process.env);
-  if(db.url!==session.config?.url)
+  const db=resolvePrivateConversationDatabase(session);
+  if(!db||db.url!==session.config?.url)
    return res.status(403).json({ok:false,error:'REALITY_TIME_PROJECT_MISMATCH'});
   const data=await readOwnerTimeHorizonEvidence({
    ownerId:session.user_id,db

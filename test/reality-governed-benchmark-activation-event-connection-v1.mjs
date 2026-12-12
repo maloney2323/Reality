@@ -1521,6 +1521,10 @@ END $obligation_fixture$;
 ROLLBACK;
 `;
 
+const successorPreparationMigration=readFileSync(new URL('../sql/reality-benchmark-exact-successor-release-preparation-v1.sql',import.meta.url),'utf8');
+const successorPreparationReader=successorPreparationMigration.match(
+ /CREATE OR REPLACE FUNCTION reality_internal\.read_benchmark_diagnostic_review_preparation_v1\(p_request_id uuid\)[\s\S]+?END \$function\$\s*;/)?.[0];
+assert.ok(successorPreparationReader,'exact successor preparation reader missing');
 const chatPreparationAuthorityChecks=`
 BEGIN;
 CREATE FUNCTION public.reality_read_current_saved_builder_triage_release_evidence_v1(uuid) RETURNS jsonb LANGUAGE sql AS $fixture_read$ SELECT current_setting('reality.fixture_chat_triage',true)::jsonb $fixture_read$;
@@ -1621,6 +1625,92 @@ BEGIN
    IS DISTINCT FROM 'RELEASE_TRANSPORT_UNVERIFIED' THEN RAISE EXCEPTION 'OWNER_PREPARATION_TRANSPORT_REPLAYED';END IF;
  PERFORM set_config('role','none',true);
 END $chat_authority_fixture$;
+${successorPreparationReader}
+CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(p_shift uuid)
+RETURNS jsonb LANGUAGE sql AS $fixture_read$
+ SELECT current_setting('reality.fixture_exact_successor_demand',true)::jsonb
+$fixture_read$;
+DO $successor_preparation_fixture$
+DECLARE prior record; demand jsonb; admitted jsonb; n bigint; negative jsonb;
+BEGIN
+ SELECT * INTO STRICT prior FROM reality_internal.governed_worker_release_approvals_v1
+ WHERE state='CLAIMED_ONCE' AND scheduled_alias='reality-signed-fixture.vercel.app'
+ AND runtime_scope->>'source_ref'='inventory://fixture/transfer';
+ SELECT count(*) INTO n FROM public.fixture_network_calls;
+ -- Model the independently verified exact successor, not a fresh authority.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||
+  jsonb_build_object('continuity_root_id',fid(700),'diagnostic_incident_id',fid(701))
+ WHERE request_id=prior.request_id;
+ PERFORM set_config('reality.fixture_chat_triage','null',true);
+ demand:=jsonb_build_object(
+  'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','owner_id',prior.owner_id,'shift_id',prior.shift_id,
+  'original_work_id',prior.runtime_scope->>'original_work_id','source_ref',prior.runtime_scope->>'source_ref',
+  'plan_fingerprint',h('a'),'continuity_root_id',fid(700),'continuity_head_sha256',h('c'),'continuity_revision',1,
+  'diagnostic_incident_id',fid(702),'diagnostic_evidence_sha256',h('6'),'qualifier_receipt_sha256',h('7'),
+  'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false,
+  'maintenance_successor_gap',jsonb_build_object('schema','reality-signed-maintenance-successor-gap-v1',
+   'triage_release_claim_id',prior.claim_id,'investigation_receipt_sha256',h('8'),
+   'investigation_only',true,'replay_authorized',false,'execution_authorized',false));
+ PERFORM set_config('reality.fixture_exact_successor_demand',demand::text,true);
+ admitted:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id);
+ IF NOT coalesce(admitted @> jsonb_build_object(
+  'preparation_kind','EXACT_SIGNED_SUCCESSOR_GAP_PREPARATION','prior_request_id',prior.request_id,
+  'successor_gap_receipt_sha256',h('8'),'qualifier_receipt_sha256',h('7'),
+  'diagnostic_incident_id',fid(702),'diagnostic_evidence_sha256',h('6'),
+  'continuity_revision',1,'execution_authorized',false,'replay_authorized',false,'installation_authorized',false),false)
+ THEN RAISE EXCEPTION 'EXACT_SUCCESSOR_PREPARATION_NOT_QUALIFIED: %',admitted;END IF;
+ FOR negative IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
+  jsonb_build_object('shift_id',fid(703)),jsonb_build_object('owner_id',fid(704)),
+  jsonb_build_object('continuity_root_id',fid(705)),jsonb_build_object('continuity_head_sha256',h('9')),
+  jsonb_build_object('continuity_revision',2),jsonb_build_object('execution_authorized',true),
+  jsonb_build_object('diagnostic_incident_id',fid(701)),jsonb_build_object('diagnostic_incident_id',null),
+  jsonb_build_object('qualifier_receipt_sha256',null),
+  jsonb_build_object('maintenance_successor_gap',(demand->'maintenance_successor_gap')||jsonb_build_object('triage_release_claim_id',fid(706)))
+ )) LOOP
+  PERFORM set_config('reality.fixture_exact_successor_demand',(demand||negative)::text,true);
+  IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id) IS NOT NULL
+  THEN RAISE EXCEPTION 'INEXACT_SUCCESSOR_PREPARATION_ACCEPTED: %',negative;END IF;
+ END LOOP;
+ PERFORM set_config('reality.fixture_exact_successor_demand',demand::text,true);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET expires_at=now()+interval '10 minutes',
+  runtime_scope=runtime_scope||jsonb_build_object('diagnostic_incident_id',fid(702),'diagnostic_evidence_sha256',h('6'))
+ WHERE owner_id=prior.owner_id AND shift_id=prior.shift_id AND state='PREPARED';
+ IF NOT FOUND OR reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'EXISTING_SUCCESSOR_PREPARATION_WAS_NOT_FENCED';END IF;
+ -- The finalized source-check request uses the same standing grant, not a
+ -- recorded investigation retry or the existing frozen-test preparation.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||
+  jsonb_build_object('pinned_builder_triage_event_id',fid(708),'pinned_builder_investigation_receipt_sha256',h('6'),
+   'diagnostic_incident_id',fid(702),'diagnostic_evidence_sha256',h('6')) WHERE request_id=prior.request_id;
+ demand:=(demand-'maintenance_successor_gap')||jsonb_build_object(
+  'status','EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED','historical_review_receipt_sha256',h('a'),
+  'target_source_proof_sha256',h('b'),'target_current_source_head_sha',repeat('c',40),
+  'current_execution_target_qualified',false,'investigation_authorized',false);
+ PERFORM set_config('reality.fixture_exact_successor_demand',demand::text,true);
+ admitted:=reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id);
+ IF NOT coalesce(admitted @> jsonb_build_object('preparation_kind','EXACT_CURRENT_SOURCE_CHECK_PREPARATION',
+  'historical_review_receipt_sha256',h('a'),'qualifier_receipt_sha256',h('7'),
+  'target_current_source_head_sha',repeat('c',40),'investigation_authorized',false,'execution_authorized',false),false)
+ THEN RAISE EXCEPTION 'EXACT_CURRENT_SOURCE_PREPARATION_NOT_QUALIFIED: %',admitted;END IF;
+ FOR negative IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
+  jsonb_build_object('continuity_revision',2),jsonb_build_object('investigation_authorized',true),
+  jsonb_build_object('historical_review_receipt_sha256',null),jsonb_build_object('target_current_source_head_sha','invalid'),
+  jsonb_build_object('diagnostic_evidence_sha256',h('0'))
+ )) LOOP
+  PERFORM set_config('reality.fixture_exact_successor_demand',(demand||negative)::text,true);
+  IF reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id) IS NOT NULL
+  THEN RAISE EXCEPTION 'INEXACT_CURRENT_SOURCE_PREPARATION_ACCEPTED: %',negative;END IF;
+ END LOOP;
+ PERFORM set_config('reality.fixture_exact_successor_demand',demand::text,true);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope||jsonb_build_object(
+  'current_source_verification_only_v1',true,'historical_review_receipt_sha256',h('a'),'qualifier_receipt_sha256',h('7'))
+ WHERE owner_id=prior.owner_id AND shift_id=prior.shift_id AND state='PREPARED';
+ IF NOT FOUND OR reality_internal.read_benchmark_diagnostic_review_preparation_v1(prior.request_id) IS NOT NULL
+ THEN RAISE EXCEPTION 'DUPLICATE_CURRENT_SOURCE_PREPARATION_WAS_NOT_FENCED';END IF;
+ IF (SELECT count(*) FROM public.fixture_network_calls)<>n
+ THEN RAISE EXCEPTION 'READ_ONLY_PREPARATION_CHECK_DISPATCHED';END IF;
+END $successor_preparation_fixture$;
 ROLLBACK;
 `;
 const spineStart=qualifier.indexOf('CREATE OR REPLACE FUNCTION reality_internal.read_signed_diagnostic_spine_binding_v1(');
@@ -1680,3 +1770,413 @@ ROLLBACK;
 const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks+'\n'+savedTriageChecks+'\n'+timeoutObservationChecks+'\n'+obligationReservationChecks+'\n'+chatPreparationAuthorityChecks+'\n'+spineFixture,encoding:'utf8'});
 assert.equal(result.status,0,result.stderr+'\n'+result.stdout);
 console.log('Qualified activation event, no-grant denial and one-use transport verified against an ephemeral PostgreSQL fixture.');
+
+const successorOverlay=readFileSync(new URL('../sql/reality-benchmark-exact-successor-release-preparation-v1.sql',import.meta.url),'utf8');
+const missedReviewBlock=successorOverlay.match(/ BEGIN\n  PERFORM reality_internal\.notify_benchmark_diagnostic_review_preparation_v1\(candidate\.request_id\)[\s\S]+?EXACT_REVIEW_OR_SOURCE_PREPARATION_PENDING_DURABLE_EVIDENCE_RETAINED SQLSTATE=%',SQLSTATE;\n END;/)?.[0];
+assert.ok(missedReviewBlock,'effective watchdog does not reach exact saved review preparation');
+const missedReviewFixture=`
+BEGIN;
+CREATE SCHEMA reality_internal;
+CREATE TABLE reality_internal.governed_worker_release_approvals_v1(
+ request_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,state text,capability_key text,
+ scheduled_alias text,provider_alias_observed_at timestamptz,runtime_scope jsonb,activation_dispatch jsonb);
+CREATE TABLE reality_internal.fixture_exact_preparation(request_id uuid PRIMARY KEY, proof jsonb);
+CREATE TABLE reality_internal.fixture_exact_sends(request_id uuid);
+CREATE FUNCTION reality_internal.read_benchmark_diagnostic_review_preparation_v1(p uuid) RETURNS jsonb
+ LANGUAGE sql AS $read$ SELECT proof FROM reality_internal.fixture_exact_preparation WHERE request_id=p $read$;
+CREATE FUNCTION reality_internal.notify_benchmark_diagnostic_review_preparation_v1(p uuid) RETURNS bigint
+ LANGUAGE plpgsql AS $send$ BEGIN
+ INSERT INTO reality_internal.fixture_exact_sends VALUES(p);
+ UPDATE reality_internal.governed_worker_release_approvals_v1 a SET activation_dispatch=jsonb_build_object(
+  CASE WHEN a.runtime_scope ? 'pinned_builder_triage_event_id' THEN 'current_source_check_preparation' ELSE 'review_preparation' END,true)
+ WHERE a.request_id=p; RETURN 1;
+ END $send$;
+CREATE FUNCTION reality_internal.fixture_call_watchdog_block() RETURNS void LANGUAGE plpgsql AS $watchdog$
+BEGIN
+${missedReviewBlock}
+END $watchdog$;
+DO $missed$ DECLARE prior uuid:=gen_random_uuid(); other uuid:=gen_random_uuid(); second_lane uuid:=gen_random_uuid(); owner_id uuid:=gen_random_uuid();
+ sid uuid:=gen_random_uuid(); pinned uuid:=gen_random_uuid(); observed timestamptz:=clock_timestamp();
+ work text:='work:'||repeat('a',32); source text:='https://github.com/example/repo/pull/9';
+ base jsonb; review jsonb;
+BEGIN
+ base:=jsonb_build_object('owner_id',owner_id,'shift_id',sid,'original_work_id',work,'source_ref',source,
+ 'diagnostic_only',true,'read_only',true,'execution_authorized',false,'replay_authorized',false);
+ review:=base||jsonb_build_object('prior_request_id',prior,'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',
+  'pinned_builder_triage_event_id',pinned,'pinned_builder_investigation_receipt_sha256','sha256:'||repeat('b',64));
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1 VALUES
+ (prior,owner_id,sid,'CLAIMED_ONCE','REQUALIFY_EXISTING_CONTINUITY_SOURCE','exact-alias',observed,
+  base||'{"builder_failure_triage_v1":true}',NULL);
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF EXISTS(SELECT 1 FROM reality_internal.fixture_exact_sends) THEN RAISE EXCEPTION 'NO_PROOF_REVIEW_PREPARATION'; END IF;
+ INSERT INTO reality_internal.fixture_exact_preparation VALUES(prior,review||'{"execution_authorized":true}');
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF EXISTS(SELECT 1 FROM reality_internal.fixture_exact_sends) THEN RAISE EXCEPTION 'AUTHORIZING_REVIEW_PREPARATION'; END IF;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=review;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ SELECT other,a.owner_id,a.shift_id,a.state,a.capability_key,a.scheduled_alias,observed+interval '1 second',a.runtime_scope,NULL
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=prior;
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF EXISTS(SELECT 1 FROM reality_internal.fixture_exact_sends) THEN RAISE EXCEPTION 'SUPERSEDED_REVIEW_PREPARATION'; END IF;
+ DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id=other;
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends WHERE request_id=prior)<>1
+ THEN RAISE EXCEPTION 'MISSED_OR_DUPLICATE_SAVED_DIAGNOSIS_REVIEW'; END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET runtime_scope=base||jsonb_build_object('pinned_builder_triage_event_id',pinned),activation_dispatch=NULL;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=base||
+ jsonb_build_object('prior_request_id',prior,'preparation_kind','EXACT_CURRENT_SOURCE_CHECK_PREPARATION',
+  'verified_current_source_return','{}'::jsonb);
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends)<>1
+ THEN RAISE EXCEPTION 'ALREADY_COMPLETED_SOURCE_CHECK_REPEATED'; END IF;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=proof-'verified_current_source_return';
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends WHERE request_id=prior)<>2
+ THEN RAISE EXCEPTION 'MISSED_OR_DUPLICATE_EXACT_SOURCE_PREPARATION'; END IF;
+ -- Two valid independent aliases can both progress; a single global
+ -- cardinality check would incorrectly return neither.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET
+ runtime_scope=base||'{"builder_failure_triage_v1":true}',activation_dispatch=NULL;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=review WHERE request_id=prior;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ SELECT second_lane,a.owner_id,a.shift_id,a.state,a.capability_key,'second-exact-alias',observed,a.runtime_scope,NULL
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=prior;
+ INSERT INTO reality_internal.fixture_exact_preparation VALUES(second_lane,review||jsonb_build_object('prior_request_id',second_lane));
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends)<>4
+ THEN RAISE EXCEPTION 'INDEPENDENT_REVIEW_LANES_MUTUALLY_BLOCKED'; END IF;
+ -- A tie on a single alias is still unsafe; never choose one of the
+ -- tied releases arbitrarily. A separate exact alias can still progress.
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET activation_dispatch=NULL;
+ INSERT INTO reality_internal.governed_worker_release_approvals_v1
+ SELECT other,a.owner_id,a.shift_id,a.state,a.capability_key,a.scheduled_alias,observed,a.runtime_scope,NULL
+ FROM reality_internal.governed_worker_release_approvals_v1 a WHERE a.request_id=prior;
+ INSERT INTO reality_internal.fixture_exact_preparation VALUES(other,review||jsonb_build_object('prior_request_id',other));
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends)<>5
+ OR (SELECT count(*) FROM reality_internal.fixture_exact_sends WHERE request_id=second_lane)<>2
+ OR EXISTS(SELECT 1 FROM reality_internal.fixture_exact_sends WHERE request_id=other)
+ THEN RAISE EXCEPTION 'AMBIGUOUS_ALIAS_ADVANCED_OR_BLOCKED_OTHER_LANE'; END IF;
+ DELETE FROM reality_internal.fixture_exact_preparation WHERE request_id IN(other,second_lane);
+ DELETE FROM reality_internal.governed_worker_release_approvals_v1 WHERE request_id IN(other,second_lane);
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET runtime_scope=base||'{"current_source_verification_only_v1":true}',activation_dispatch=NULL WHERE request_id=prior;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=(review-'pinned_builder_triage_event_id')||
+  jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256','sha256:'||repeat('5',64))
+ WHERE request_id=prior;
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends)<>5
+ THEN RAISE EXCEPTION 'SOURCE_RELEASE_WITHOUT_VERIFIED_RECEIPT_ADVANCED'; END IF;
+ UPDATE reality_internal.fixture_exact_preparation SET proof=proof||
+ jsonb_build_object('verified_predecessor_current_source',jsonb_build_object('receipt_sha256','sha256:'||repeat('6',64)))
+ WHERE request_id=prior;
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ PERFORM reality_internal.fixture_call_watchdog_block();
+ IF (SELECT count(*) FROM reality_internal.fixture_exact_sends)<>6
+ THEN RAISE EXCEPTION 'SIGNED_SOURCE_TO_FROZEN_PREPARATION_NOT_SINGLE_FLIGHT'; END IF;
+END $missed$;
+ROLLBACK;
+SELECT 'EXACT_SAVED_REVIEW_WATCHDOG_RECONCILED_ONCE';
+`;
+const missedReviewResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:missedReviewFixture.replaceAll('reality_internal.','watchdog_review_fixture.').replace('CREATE SCHEMA reality_internal;','CREATE SCHEMA watchdog_review_fixture;'),encoding:'utf8'});
+assert.equal(missedReviewResult.status,0,missedReviewResult.stderr+'\n'+missedReviewResult.stdout);
+assert.match(missedReviewResult.stdout,/EXACT_SAVED_REVIEW_WATCHDOG_RECONCILED_ONCE/);
+console.log('EXACT_SAVED_REVIEW_WATCHDOG_RECONCILED_ONCE');
+
+const actualPreparationNotifier=successorOverlay.match(/CREATE OR REPLACE FUNCTION reality_internal\.notify_benchmark_diagnostic_review_preparation_v1\(p_request_id uuid\)[\s\S]+?END \$function\$\s*;/)?.[0];
+assert.ok(actualPreparationNotifier,'effective exact preparation notifier missing');
+const crossAliasNotifierFixture=`
+BEGIN;
+CREATE SCHEMA review_notifier_fixture;
+CREATE TABLE review_notifier_fixture.governed_worker_release_approvals_v1(
+ request_id uuid PRIMARY KEY,owner_id uuid,shift_id uuid,scheduled_alias text,proposal_fingerprint text,
+ release_ref text,runtime_scope jsonb,activation_dispatch jsonb,
+ state text DEFAULT 'CLAIMED_ONCE',capability_key text DEFAULT 'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+ provider_alias_observed_at timestamptz DEFAULT clock_timestamp());
+CREATE TABLE review_notifier_fixture.governed_preview_shift_worker_leases_v1(worker_key text,released_at timestamptz,lease_expires_at timestamptz);
+CREATE TABLE review_notifier_fixture.proofs(request_id uuid PRIMARY KEY,proof jsonb);
+CREATE TABLE review_notifier_fixture.sends(request_id uuid);
+CREATE TABLE review_notifier_fixture.decrypted_secrets(name text,decrypted_secret text);
+INSERT INTO review_notifier_fixture.decrypted_secrets VALUES
+ ('reality_final_loop_release_preparation_preview_host_v1','reality-git-fixture-maloney2323-5310s-projects.vercel.app'),
+ ('reality_final_loop_release_operator_token_v1',repeat('a',64));
+CREATE FUNCTION review_notifier_fixture.read_benchmark_diagnostic_review_preparation_v1(p uuid) RETURNS jsonb
+ LANGUAGE sql AS $rf$ SELECT proof FROM review_notifier_fixture.proofs WHERE request_id=p $rf$;
+CREATE FUNCTION review_notifier_fixture.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds integer) RETURNS bigint
+ LANGUAGE plpgsql AS $rf$ BEGIN INSERT INTO review_notifier_fixture.sends VALUES((body->>'request_id')::uuid);RETURN 99;END $rf$;
+${actualPreparationNotifier.replaceAll('reality_internal.','review_notifier_fixture.')
+ .replace('vault.decrypted_secrets','review_notifier_fixture.decrypted_secrets')
+ .replace('net.http_post','review_notifier_fixture.http_post')}
+CREATE FUNCTION review_notifier_fixture.call_effective_watchdog_block() RETURNS void LANGUAGE plpgsql AS $watch$
+BEGIN
+${missedReviewBlock.replaceAll('reality_internal.','review_notifier_fixture.')}
+END $watch$;
+DO $cross$ DECLARE first uuid:=gen_random_uuid(); second uuid:=gen_random_uuid(); unrelated uuid:=gen_random_uuid();
+ o uuid:=gen_random_uuid(); sid uuid:=gen_random_uuid(); src text:='https://github.com/example/repo/pull/2';
+ work text:='work:'||repeat('a',32); h text:='sha256:'||repeat('b',64); proof jsonb;
+BEGIN
+ proof:=jsonb_build_object('original_work_id',work,'source_ref',src,'pinned_builder_triage_event_id',gen_random_uuid(),
+  'investigation_receipt_sha256',h,'pinned_builder_investigation_receipt_sha256',h,
+  'owner_id',o,'shift_id',sid,'diagnostic_only',true,'read_only',true,
+  'execution_authorized',false,'replay_authorized',false,'status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY');
+ INSERT INTO review_notifier_fixture.governed_worker_release_approvals_v1
+ (request_id,owner_id,shift_id,scheduled_alias,proposal_fingerprint,release_ref,runtime_scope,activation_dispatch) VALUES
+ (first,o,sid,'first-alias',h,'reality/fixture-ref',proof||'{"builder_failure_triage_v1":true}',NULL),
+ (second,o,sid,'second-alias',h,'reality/fixture-ref',proof||'{"builder_failure_triage_v1":true}',NULL),
+ (unrelated,o,sid,'third-alias',h,'reality/fixture-ref',proof||jsonb_build_object('original_work_id','work:'||repeat('c',32),'builder_failure_triage_v1',true),NULL);
+ INSERT INTO review_notifier_fixture.proofs VALUES(first,proof||jsonb_build_object('prior_request_id',first)),
+  (second,proof||jsonb_build_object('prior_request_id',second)),
+  (unrelated,proof||jsonb_build_object('prior_request_id',unrelated,'original_work_id','work:'||repeat('c',32)));
+ IF review_notifier_fixture.notify_benchmark_diagnostic_review_preparation_v1(first) IS NULL
+ THEN RAISE EXCEPTION 'FIRST_OBLIGATION_NOT_PREPARED'; END IF;
+ IF review_notifier_fixture.notify_benchmark_diagnostic_review_preparation_v1(second) IS NOT NULL
+ THEN RAISE EXCEPTION 'SAME_OBLIGATION_DUPLICATED_ACROSS_ALIASES'; END IF;
+ IF review_notifier_fixture.notify_benchmark_diagnostic_review_preparation_v1(unrelated) IS NULL
+ THEN RAISE EXCEPTION 'OTHER_OBLIGATION_ERRONEOUSLY_BLOCKED'; END IF;
+ IF (SELECT count(*) FROM review_notifier_fixture.sends)<>2
+  OR EXISTS(SELECT 1 FROM review_notifier_fixture.sends WHERE request_id=second)
+ THEN RAISE EXCEPTION 'CROSS_ALIAS_NOTIFIER_EFFECT_COUNT_WRONG'; END IF;
+ -- Replay this synthetic starting state only inside the rolled-back fixture.
+ -- The effective watchdog must feed all exact aliases into the real SQL
+ -- notifier; only the network transport and trusted proof input are faked.
+ DELETE FROM review_notifier_fixture.sends;
+ UPDATE review_notifier_fixture.governed_worker_release_approvals_v1 SET activation_dispatch=NULL;
+ PERFORM review_notifier_fixture.call_effective_watchdog_block();
+ PERFORM review_notifier_fixture.call_effective_watchdog_block();
+ IF (SELECT count(*) FROM review_notifier_fixture.sends WHERE request_id IN(first,second))<>1
+  OR (SELECT count(*) FROM review_notifier_fixture.sends WHERE request_id=unrelated)<>1
+  OR (SELECT count(*) FROM review_notifier_fixture.sends)<>2
+ THEN RAISE EXCEPTION 'WATCHDOG_NOTIFIER_COMBINED_ROUTING_OR_SINGLE_FLIGHT_FAILED'; END IF;
+END $cross$;
+ROLLBACK;
+SELECT 'EXACT_WATCHDOG_AND_NOTIFIER_CROSS_ALIAS_SINGLE_FLIGHT';
+`;
+const crossAliasResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:crossAliasNotifierFixture,encoding:'utf8'});
+assert.equal(crossAliasResult.status,0,crossAliasResult.stderr+'\n'+crossAliasResult.stdout);
+assert.match(crossAliasResult.stdout,/EXACT_WATCHDOG_AND_NOTIFIER_CROSS_ALIAS_SINGLE_FLIGHT/);
+console.log('EXACT_WATCHDOG_AND_NOTIFIER_CROSS_ALIAS_SINGLE_FLIGHT');
+
+// Exercise both effective native definitions. Stub their independently checked
+// inputs, not the selector or the eligibility/readiness/snapshot fence.
+const successor=readFileSync(new URL('../sql/reality-benchmark-exact-successor-release-preparation-v1.sql',import.meta.url),'utf8');
+const preflightPrefix='CREATE OR REPLACE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(';
+const preflightSql=(src)=>{
+ const start=src.indexOf(preflightPrefix);
+ const after=src.indexOf('RETURN result;\nEND $',start);
+ const end=src.indexOf(';',after+'RETURN result;'.length);
+ assert(start>=0&&after>start&&end>after);
+ return src.slice(start,end+1).replaceAll('reality_internal.','frozen_fixture.')
+  .replaceAll('public.reality_read_qualifier_architecture_diagnostic_v1','frozen_fixture.read_direction')
+  .replaceAll('public.reality_read_pinned_builder_triage_review_evidence_v1','frozen_fixture.read_unused_triage');
+};
+const preparationSql=(src)=>{
+ const start=src.indexOf('CREATE OR REPLACE FUNCTION reality_internal.read_benchmark_diagnostic_review_preparation_v1(');
+ const closing=/END \$(?:function|review_prepare_read)\$\s*;/.exec(src.slice(start));
+ assert(start>=0&&closing&&closing.index>0);
+ return src.slice(start,start+closing.index+closing[0].length).replaceAll('reality_internal.','frozen_fixture.')
+  .replaceAll('public.reality_read_qualifier_architecture_diagnostic_v1','frozen_fixture.read_direction')
+  .replaceAll('public.reality_read_current_saved_builder_triage_release_evidence_v1','frozen_fixture.read_unused_triage_release');
+};
+const frozenFixture=`
+ BEGIN;
+ CREATE SCHEMA frozen_fixture;
+ CREATE TABLE frozen_fixture.input(shift_id uuid,owner_id uuid, demand jsonb,pinned jsonb, separately_qualified jsonb);
+ CREATE TABLE frozen_fixture.owner_internal_maintenance_jobs_v1(incident_id uuid,recovery_state text,claimed_shift_id uuid,frozen_test_build jsonb,build_attempt_receipts jsonb);
+ CREATE TABLE frozen_fixture.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,plan_fingerprint text,
+  closed_at timestamptz,authorized_at timestamptz,planned_start_at timestamptz,planned_end_at timestamptz);
+ CREATE TABLE frozen_fixture.governed_employee_completion_warrants_v1(shift_id uuid,owner_id uuid,state text,mode text,plan_fingerprint text,source_scope jsonb,benchmark_activation_delegation_history jsonb);
+ CREATE TABLE frozen_fixture.governed_worker_release_approvals_v1(request_id uuid,owner_id uuid,shift_id uuid,state text,claim_id uuid,capability_key text,
+  runtime_scope jsonb,provider_alias_observed_at timestamptz,provider_alias_observed_deployment_id text,release_sha text,release_ref text,
+  scheduled_alias text,proposal_fingerprint text,prepared_at timestamptz,previous_release_sha text,previous_release_ref text,expires_at timestamptz,
+  approval_receipt_sha256 text,activation_dispatch jsonb);
+ CREATE TABLE frozen_fixture.owner_shift_continuity_incidents_v1(owner_id uuid,shift_id uuid,incident_id uuid,source_evidence jsonb,evidence_sha256 text);
+ CREATE TABLE frozen_fixture.final_loop_resume_events_v1(event_id uuid,owner_id uuid,shift_id uuid,release_continuation_claim_id uuid,
+  original_work_id text,source_ref text,continuity_head_sha256 text,continuity_revision bigint,previous_receipt_sha256 text,state text,signal_kind text,
+  signal_next_action text,governed_wake_worker_run_id uuid,observed_at timestamptz,current_source_verification_receipt jsonb);
+ CREATE TABLE frozen_fixture.signed_worker_actual_runs_v1(run_id uuid,status text,worker_stage text,finished_at timestamptz);
+ CREATE TABLE frozen_fixture.governed_signed_worker_release_wakes_v1(worker_run_id uuid,release_claim_id uuid,owner_id uuid,shift_id uuid,
+  running_release_sha text,running_release_ref text,registered_capabilities text[],worker_lease_id uuid);
+ CREATE TABLE frozen_fixture.owner_continuity_qualification_routes_v1(owner_id uuid,intake_family text,source_ref text,reconciliation_snapshot jsonb,reconciliation_receipt_sha256 text,reconciliation_next_action text);
+ CREATE FUNCTION frozen_fixture.read_qualifier_architecture_recovery_demand_v1(uuid)
+ RETURNS TABLE(owner_id uuid,shift_id uuid,source_evidence jsonb) LANGUAGE sql AS $f$
+ SELECT i.owner_id,i.shift_id,i.demand FROM frozen_fixture.input i WHERE i.shift_id=$1 $f$;
+ CREATE FUNCTION frozen_fixture.read_completed_pinned_builder_review_input_v1(uuid,uuid,text,text)
+ RETURNS jsonb LANGUAGE sql AS $f$ SELECT pinned FROM frozen_fixture.input WHERE owner_id=$1 AND shift_id=$2 $f$;
+ CREATE FUNCTION frozen_fixture.read_qualified_diagnostic_test_scope_v1(uuid,text,text)
+ RETURNS jsonb LANGUAGE sql AS $f$ SELECT separately_qualified FROM frozen_fixture.input WHERE shift_id=$1
+  AND separately_qualified->>'original_work_id'=$2 $f$;
+`;
+const frozenChecks=`
+ DO $check$
+ DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); incident uuid:=gen_random_uuid(); root uuid:=gen_random_uuid();
+ src text:='https://github.com/example/repo/pull/308'; w text:='work:'||repeat('a',32); pin jsonb; scope jsonb; same_source jsonb;
+ snapshot jsonb; base jsonb; z jsonb; warrant jsonb; allowed jsonb; runtime jsonb;
+ consent uuid:=gen_random_uuid(); prior uuid:=gen_random_uuid(); claim uuid:=gen_random_uuid(); event uuid:=gen_random_uuid();
+ runner uuid:=gen_random_uuid(); lease uuid:=gen_random_uuid();
+ h text:='sha256:'||repeat('b',64); historical text:='sha256:'||repeat('c',64); verified text:='sha256:'||repeat('d',64);
+ head text:=repeat('a',40);
+ BEGIN
+ pin:=jsonb_build_object('review_receipt_sha256',historical,'investigation_receipt_sha256',h,'incident_id',incident);
+ base:=jsonb_build_object('owner_id',o,'shift_id',s,'original_work_id',w,'source_ref',src,'continuity_root_id',root,
+  'continuity_head_sha256',h,'continuity_revision',22,'read_only',true,'execution_authorized',false,'installation_authorized',false);
+ same_source:=base||jsonb_build_object('status','EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',
+  'historical_review_receipt_sha256',historical,'target_current_source_head_sha',head,'observed_source_head_sha',head,
+  'source_head_matches_qualified_target',true,'receipt_sha256',h,'canonical_source_receipt_recorded',true,
+  'current_execution_target_qualified',false,'replay_authorized',false,'original_job_completed',false,'production_changed',false,
+  'event_id',event,'worker_run_id',runner,'worker_lease_id',lease);
+ same_source:=(same_source-'receipt_sha256')||jsonb_build_object('receipt_sha256',
+  'sha256:'||encode(sha256(convert_to((same_source-'receipt_sha256')::text,'UTF8')),'hex'));
+ allowed:=jsonb_build_array(jsonb_build_object('source_ref',src));
+ warrant:=jsonb_build_object('state','ACTIVE','scope','DIAGNOSTIC_BENCHMARK_ACTIVATION_ONLY',
+  'owner_id',o,'shift_id',s,'source_ref',src,'original_work_id',w,'plan_fingerprint',h,
+  'production_permitted',false,'installation_permitted',false,'business_execution_permitted',false,'grant_id',gen_random_uuid(),
+  'consent_request_id',consent,'consent_proposal_fingerprint',h,'expires_at','infinity',
+  'source_scope_sha256','sha256:'||encode(sha256(convert_to(allowed::text,'UTF8')),'hex'));
+ warrant:=warrant||jsonb_build_object('grant_receipt_sha256','sha256:'||encode(sha256(convert_to(warrant::text,'UTF8')),'hex'));
+ scope:=base||jsonb_build_object('status','EXACT_DIAGNOSTIC_READ_ONLY_TEST_SCOPE_QUALIFIED','maintenance_id',incident,
+  'test_preparation_authorized',true,'local_read_only_test_authorized',true,'ci_provider_dispatch_authorized',false,
+  'external_publication_authorized',false,'frozen_red_verified',false,'source_head_sha',head,'source_proof_sha256',h,
+  'review_receipt_sha256',verified,'diagnostic_evidence_sha256',h,'investigation_receipt_sha256',h,
+  'grant_receipt_sha256',warrant->>'grant_receipt_sha256');
+ INSERT INTO frozen_fixture.input VALUES(s,o,base||jsonb_build_object(
+  'diagnostic_scope','EXISTING_EXACT_MAINTENANCE_SOURCE_INVESTIGATION_ONLY','historical_diagnostic_review_input',pin,
+  'current_source_verification_input',same_source,'qualifier_receipt_sha256',h,'source_head_sha',head,'source_proof_sha256',h),pin,scope);
+ INSERT INTO frozen_fixture.owner_internal_maintenance_jobs_v1 VALUES(incident,'READY_FOR_BUILD',NULL,NULL,'[]');
+ INSERT INTO frozen_fixture.governed_employee_shifts_v1 VALUES(s,o,h,NULL,now(),now()-interval '1 hour',now()+interval '1 hour');
+ INSERT INTO frozen_fixture.governed_employee_completion_warrants_v1 VALUES(s,o,'ACTIVE',
+  'UNTIL_ALL_INDEPENDENT_INTERNAL_MAINTENANCE_RECEIPTS',h,allowed,jsonb_build_array(warrant));
+ runtime:=base||jsonb_build_object('diagnostic_only',true,'target_environment','CANONICAL_BENCHMARK_PREVIEW',
+  'runtime_database_project_ref','hvkfreoagbrphwghjajw','child_execution_enabled',false,'parent_delivery_enabled',false,
+  'production_changed',false,'target_deployment_id','dpl_fixture1234','plan_fingerprint',h,
+  'historical_review_receipt_sha256',historical,'target_current_source_head_sha',head,'current_source_verification_only_v1',true);
+ INSERT INTO frozen_fixture.governed_worker_release_approvals_v1
+ (request_id,owner_id,shift_id,state,claim_id,capability_key,runtime_scope,provider_alias_observed_at,release_sha,release_ref,
+  scheduled_alias,proposal_fingerprint,prepared_at,expires_at) VALUES
+ (consent,o,s,'CLAIMED_ONCE',gen_random_uuid(),'consent','{}',NULL,head,'fix/signed-source','fixture',h,now()-interval '2 minutes',now()+interval '5 minutes'),
+ (prior,o,s,'CLAIMED_ONCE',claim,'REQUALIFY_EXISTING_CONTINUITY_SOURCE',runtime,now(),head,'fix/signed-source','fixture',h,now(),now()+interval '5 minutes');
+ INSERT INTO frozen_fixture.final_loop_resume_events_v1 VALUES(event,o,s,claim,w,src,h,22,historical,'SHADOW_OBSERVED',
+  'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW',runner,now(),same_source);
+ INSERT INTO frozen_fixture.signed_worker_actual_runs_v1 VALUES(runner,'COMPLETED','CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION',now());
+ INSERT INTO frozen_fixture.governed_signed_worker_release_wakes_v1 VALUES(runner,claim,o,s,head,'fix/signed-source',
+  ARRAY['VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'],lease);
+ snapshot:=jsonb_build_object('shift_id',s,'original_candidate_work_id',w,'qualified_diagnostic_test_scope',scope);
+ INSERT INTO frozen_fixture.owner_continuity_qualification_routes_v1 VALUES(o,'SIGNED_SHIFT_SOURCE',src,snapshot,
+  'sha256:'||encode(sha256(convert_to(snapshot::text,'UTF8')),'hex'),'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY');
+ z:=frozen_fixture.read_direction(s);
+ IF NOT coalesce(z @> jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY',
+  'diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',verified,
+  'original_work_id',w,'diagnostic_incident_id',incident,'execution_authorized',false,
+  'installation_authorized',false,'original_job_completed',false),false)
+ THEN RAISE EXCEPTION 'EXACT_EXISTING_FROZEN_PREPARATION_NOT_REACHABLE: %',z;END IF;
+ z:=frozen_fixture.read_benchmark_diagnostic_review_preparation_v1(prior);
+ IF NOT coalesce(z @> jsonb_build_object('prior_request_id',prior,'prior_release_sha',head,
+  'diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',verified,
+  'verified_predecessor_current_source',same_source,'execution_authorized',false,'installation_authorized',false),false)
+ THEN RAISE EXCEPTION 'EXACT_FROZEN_PREPARATION_NOT_REACHED_FROM_SIGNED_RELEASE: %',z;END IF;
+ UPDATE frozen_fixture.governed_signed_worker_release_wakes_v1 SET worker_lease_id=gen_random_uuid();
+ IF frozen_fixture.read_benchmark_diagnostic_review_preparation_v1(prior) IS NOT NULL
+ THEN RAISE EXCEPTION 'WRONG_SOURCE_LEASE_ACCEPTED';END IF;
+ UPDATE frozen_fixture.governed_signed_worker_release_wakes_v1 SET worker_lease_id=lease;
+ UPDATE frozen_fixture.signed_worker_actual_runs_v1 SET status='STARTED';
+ IF frozen_fixture.read_benchmark_diagnostic_review_preparation_v1(prior) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNFINISHED_SOURCE_WAKE_ACCEPTED';END IF;
+ UPDATE frozen_fixture.signed_worker_actual_runs_v1 SET status='COMPLETED';
+ INSERT INTO frozen_fixture.governed_worker_release_approvals_v1
+ (request_id,owner_id,shift_id,state,runtime_scope,scheduled_alias,expires_at) VALUES(gen_random_uuid(),o,s,'PREPARED',
+  jsonb_build_object('diagnostic_test_preparation_v1',true,'diagnostic_review_receipt_sha256',verified),'fixture',now()+interval '5 minutes');
+ IF frozen_fixture.read_benchmark_diagnostic_review_preparation_v1(prior) IS NOT NULL
+ THEN RAISE EXCEPTION 'FROZEN_PREPARATION_LEASED_TWICE';END IF;
+ FOR z IN SELECT x FROM jsonb_array_elements(jsonb_build_array(
+  jsonb_build_object('source_head_sha',repeat('e',40)),jsonb_build_object('review_receipt_sha256',historical),
+  jsonb_build_object('ci_provider_dispatch_authorized',true),jsonb_build_object('source_proof_sha256',verified),
+  jsonb_build_object('original_work_id','work:'||repeat('f',32)))) x
+ LOOP
+  UPDATE frozen_fixture.input SET separately_qualified=scope||z;
+  IF frozen_fixture.read_direction(s)->>'status' IS DISTINCT FROM 'EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED'
+  THEN RAISE EXCEPTION 'MISMATCHED_FROZEN_SCOPE_ADVANCED: %',z;END IF;
+ END LOOP;
+ UPDATE frozen_fixture.input SET separately_qualified=scope,
+  demand=jsonb_set(demand,'{current_source_verification_input,source_head_matches_qualified_target}','false');
+ IF frozen_fixture.read_direction(s)->>'status' IS DISTINCT FROM 'EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED'
+ THEN RAISE EXCEPTION 'DRIFT_ADVANCED_FROZEN_PREPARATION';END IF;
+ UPDATE frozen_fixture.input SET demand=jsonb_set(demand,'{current_source_verification_input}',same_source);
+ UPDATE frozen_fixture.owner_internal_maintenance_jobs_v1 SET frozen_test_build='{}';
+ IF frozen_fixture.read_direction(s)->>'status' IS DISTINCT FROM 'EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED'
+ THEN RAISE EXCEPTION 'CONSUMED_FROZEN_DRAFT_REENTERED';END IF;
+ DELETE FROM frozen_fixture.governed_worker_release_approvals_v1;
+ DELETE FROM frozen_fixture.governed_employee_completion_warrants_v1;
+ DELETE FROM frozen_fixture.final_loop_resume_events_v1;
+ DELETE FROM frozen_fixture.signed_worker_actual_runs_v1;
+ DELETE FROM frozen_fixture.governed_signed_worker_release_wakes_v1;
+ DELETE FROM frozen_fixture.input;
+ DELETE FROM frozen_fixture.owner_internal_maintenance_jobs_v1;
+ DELETE FROM frozen_fixture.governed_employee_shifts_v1;
+ DELETE FROM frozen_fixture.owner_continuity_qualification_routes_v1;
+ END $check$;
+`;
+const frozenResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{
+ input:frozenFixture+preflightSql(qualifier)+preparationSql(candidate)+frozenChecks+
+  preflightSql(successor)+preparationSql(successor)+frozenChecks+
+ "\nROLLBACK; SELECT 'EXACT_CURRENT_SOURCE_UNMASKS_SEPARATELY_QUALIFIED_FROZEN_PREPARATION';",encoding:'utf8'});
+assert.equal(frozenResult.status,0,frozenResult.stderr+'\n'+frozenResult.stdout);
+assert.match(frozenResult.stdout,/EXACT_CURRENT_SOURCE_UNMASKS_SEPARATELY_QUALIFIED_FROZEN_PREPARATION/);
+console.log('EXACT_CURRENT_SOURCE_UNMASKS_SEPARATELY_QUALIFIED_FROZEN_PREPARATION');
+
+// Exercise the effective notifier branch, not a substitute decision function.
+const triageStart=qualifier.indexOf('  ELSIF triage_release THEN');
+const triageEnd=qualifier.indexOf("  ELSIF diagnostic.runtime_scope->>'diagnostic_test_preparation_v1'",triageStart);
+assert.ok(triageStart>=0&&triageEnd>triageStart);
+const triageBranch=qualifier.slice(triageStart,triageEnd).replaceAll('reality_internal.','triage_fixture.');
+const triageReleaseTest=`
+ BEGIN;
+ CREATE SCHEMA triage_fixture;
+ CREATE TABLE triage_fixture.input(request_id uuid,owner_id uuid,shift_id uuid,runtime_scope jsonb,queued_event uuid,review jsonb);
+ CREATE TABLE triage_fixture.notified(request_id uuid PRIMARY KEY);
+ CREATE FUNCTION triage_fixture.stage_watchdog_saved_builder_triage_v1() RETURNS uuid LANGUAGE sql
+ AS $f$ SELECT queued_event FROM triage_fixture.input $f$;
+ CREATE FUNCTION triage_fixture.read_benchmark_diagnostic_review_preparation_v1(uuid) RETURNS jsonb LANGUAGE sql
+ AS $f$ SELECT review FROM triage_fixture.input WHERE request_id=$1 $f$;
+ CREATE FUNCTION triage_fixture.notify_benchmark_diagnostic_review_preparation_v1(uuid) RETURNS bigint LANGUAGE plpgsql
+ AS $f$ BEGIN INSERT INTO triage_fixture.notified VALUES($1) ON CONFLICT DO NOTHING; RETURN 1; END $f$;
+ CREATE FUNCTION triage_fixture.run() RETURNS uuid LANGUAGE plpgsql AS $f$
+ DECLARE diagnostic record; diagnostic_event uuid; triage_review jsonb; triage_release boolean:=true;
+ BEGIN SELECT * INTO diagnostic FROM triage_fixture.input;
+ IF false THEN NULL;
+${triageBranch}
+ END IF; RETURN diagnostic_event; END $f$;
+ DO $check$ DECLARE r uuid:=gen_random_uuid(); o uuid:=gen_random_uuid(); sh uuid:=gen_random_uuid();
+  e uuid:=gen_random_uuid(); h text:='sha256:'||repeat('e',64); w text:='work:'||repeat('a',32);
+  src text:='https://github.com/example/repo/pull/99'; proof jsonb;
+ BEGIN
+  proof:=jsonb_build_object('status','EXACT_QUALIFIER_DIAGNOSTIC_DEMAND_READ_ONLY','prior_request_id',r,
+   'owner_id',o,'shift_id',sh,'original_work_id',w,'source_ref',src,'read_only',true,
+   'replay_authorized',false,'execution_authorized',false,'installation_authorized',false,
+   'pinned_builder_triage_event_id',e,'pinned_builder_investigation_receipt_sha256',h,'investigation_receipt_sha256',h);
+  INSERT INTO triage_fixture.input VALUES(r,o,sh,jsonb_build_object('original_work_id',w,'source_ref',src,
+   'builder_failure_triage_proof_sha256',h),e,proof);
+  IF triage_fixture.run() IS DISTINCT FROM e OR EXISTS(SELECT 1 FROM triage_fixture.notified)
+   THEN RAISE EXCEPTION 'PENDING_TRIAGE_REPLACED_BY_REVIEW'; END IF;
+  UPDATE triage_fixture.input SET queued_event=NULL,review=proof||jsonb_build_object('original_work_id','work:'||repeat('b',32));
+  PERFORM triage_fixture.run();
+  UPDATE triage_fixture.input SET review=proof||jsonb_build_object('investigation_receipt_sha256','sha256:'||repeat('c',64));
+  PERFORM triage_fixture.run();
+  UPDATE triage_fixture.input SET review=NULL;
+  PERFORM triage_fixture.run();
+  IF EXISTS(SELECT 1 FROM triage_fixture.notified) THEN RAISE EXCEPTION 'UNQUALIFIED_TRIAGE_REVIEW_NOTIFIED'; END IF;
+  UPDATE triage_fixture.input SET review=proof;
+  -- Finish the volatile function before taking the readback snapshot.
+  IF triage_fixture.run() IS NOT NULL THEN RAISE EXCEPTION 'SAVED_TRIAGE_REQUEUED_AS_WORKER_EVENT'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM triage_fixture.notified WHERE request_id=r)
+   THEN RAISE EXCEPTION 'SAVED_TRIAGE_DID_NOT_REACH_REVIEW_PREPARATION'; END IF;
+  PERFORM triage_fixture.run();
+  IF (SELECT count(*) FROM triage_fixture.notified)<>1 THEN RAISE EXCEPTION 'TRIAGE_REVIEW_DUPLICATED'; END IF;
+ END $check$;
+ ROLLBACK; SELECT 'EXACT_SAVED_TRIAGE_NOTIFIES_EXISTING_REVIEW_PREPARATION';
+`;
+const triageResult=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:triageReleaseTest,encoding:'utf8'});
+assert.equal(triageResult.status,0,triageResult.stderr+'\n'+triageResult.stdout);
+assert.match(triageResult.stdout,/EXACT_SAVED_TRIAGE_NOTIFIES_EXISTING_REVIEW_PREPARATION/);
+console.log('EXACT_SAVED_TRIAGE_NOTIFIES_EXISTING_REVIEW_PREPARATION');

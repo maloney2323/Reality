@@ -1,3 +1,4 @@
+import {parseExactGeneralOriginalDeliveryBody} from '../_shared/reality-exact-original-delivery-v1.mjs';
 // The previously authorized original job settles ONLY after its exact
 import {independentlyAcceptInstalledMaintenance} from './maintenance.ts';
 // owner-approved isolated source commit independently executes the frozen
@@ -108,7 +109,8 @@ Deno.serve(async req=>{
   if(req.method!=='POST'||req.headers.get('content-type')!=='application/json')
    return safe('GENERAL_POSTINSTALL_SIGNED_SERVICE_POST_ONLY',{},405);
   const action=await req.text();
-  if(action!=='{"version":1,"action":"verify_and_settle_previously_owner_approved_original"}'&&
+  const exactWake=parseExactGeneralOriginalDeliveryBody(action,'verify_and_settle_exact_signed_owner_approved_original');
+  if(!exactWake&&action!=='{"version":1,"action":"verify_and_settle_previously_owner_approved_original"}'&&
      action!=='{"version":1,"action":"verify_and_reconcile_owner_approved_maintenance_install"}')
    return safe('GENERAL_POSTINSTALL_EXACT_RECONCILIATION_ACTION_REQUIRED',{},400);
   const key=req.headers.get('apikey')||'';
@@ -121,9 +123,9 @@ Deno.serve(async req=>{
    return safe('GENERAL_POSTINSTALL_ISOLATED_PROJECT_UNVERIFIED',{},503);
   if(action==='{"version":1,"action":"verify_and_reconcile_owner_approved_maintenance_install"}')
    return await independentlyAcceptInstalledMaintenance(url.origin,key);
-  const signedChat=await rpc(url.origin,key,'reality_read_signed_chat_install_scope_v1',{p_postinstall:true});
-  const context=signedChat.status==='GENERAL_POSTINSTALL_EXACT_ORIGINAL_PROVIDER_VERIFICATION_ELIGIBLE'?
-   signedChat:await rpc(url.origin,key,'reality_read_general_original_postinstall_scope_v1');
+  const signedChat=exactWake?null:await rpc(url.origin,key,'reality_read_signed_chat_install_scope_v1',{p_postinstall:true});
+  const context=signedChat?.status==='GENERAL_POSTINSTALL_EXACT_ORIGINAL_PROVIDER_VERIFICATION_ELIGIBLE'?
+   signedChat:await rpc(url.origin,key,'reality_read_general_original_postinstall_scope_v1',exactWake??{});
   const isChat=chatScope(context);
   if(context.status==='GENERAL_POSTINSTALL_NO_INSTALLED_ORIGINAL'||
      context.status==='GENERAL_POSTINSTALL_OWNER_SHIFT_NOT_CURRENT')
@@ -240,7 +242,7 @@ Deno.serve(async req=>{
     p_vercel_status_id:matchingStatus[0].id,
     p_vercel_app_check_id:matchingCheck[0].id,
     p_vercel_app_id:matchingCheck[0].app.id,
-    p_final_evidence_sha256:digest
+    p_final_evidence_sha256:digest,...(exactWake??{})
   });
   if(saved.status!=='GENERAL_ORIGINAL_INDEPENDENTLY_SETTLED_WITH_FINAL_RECEIPT'||
    saved.original_work_id!==context.original_work_id||
@@ -258,6 +260,7 @@ Deno.serve(async req=>{
   return safe(saved.status,{
    original_work_id:saved.original_work_id,shift_id:saved.shift_id,
    final_receipt_id:saved.final_receipt_id,
+   ...(exactWake?{final_receipt_sha256:saved.final_receipt_sha256}:{}),
    installed_commit_sha:installed,
    original_acceptance_run_id:original.id,
    original_job_completed:true,

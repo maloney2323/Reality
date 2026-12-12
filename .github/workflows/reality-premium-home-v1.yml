@@ -2,6 +2,7 @@ name: Reality Home Command Center — original readbacks preserved
 on:
   pull_request:
     paths:
+      - '.github/workflows/reality-final-loop-engine-v1-ci.yml'
       - 'index.html'
       - 'reality-home-command-v1.js'
       - 'reality-home-command-v1.css'
