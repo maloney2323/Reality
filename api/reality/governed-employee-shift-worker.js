@@ -280,7 +280,7 @@ export default async function handler(req,res){
     ['REQUALIFY_EXISTING_CONTINUITY_SOURCE',async()=>{
      workerStage='EXACT_QUALIFIER_DIAGNOSTIC_INVESTIGATION';
      return Universe.runClaimedUniverseSourceDiagnosis({db,claim:claimedEvidenceReceipt,delivery:governedWakeScope,
-      release:signedEvidenceWitness,workerRunId:actualWorkerRunId,env:process.env,fetchImpl:fetch});
+      release:signedEvidenceWitness,workerRunId:actualWorkerRunId,env:process.env,fetchImpl:fetch,responseDeadline});
     }],
     ['RETURN_VERIFIED_INVOCATION_OBSERVATIONS_NO_REPLAY',async()=>{
      workerStage='LEDGER_RETURN_EXACT_CONTEXT';
@@ -311,7 +311,7 @@ export default async function handler(req,res){
      workerStage='EXACT_VERIFIED_SUSPENSION_INVESTIGATION';
      return Universe.runClaimedSuspensionInvestigation({db,claim:claimedEvidenceReceipt,
       delivery:governedWakeScope,release:signedEvidenceWitness,workerRunId:actualWorkerRunId,
-      env:process.env,fetchImpl:fetch});
+      env:process.env,fetchImpl:fetch,responseDeadline});
     }]
    ]);
    const handler=evidenceHandlers.get(mode.key);
@@ -1064,7 +1064,7 @@ export default async function handler(req,res){
     if(verifiedSuspensionInvestigationDue&&finalLoopBlockerIncident?.status==='SIGNED_FINAL_LOOP_BLOCKER_INCIDENT_RECORDED'){
      exactReviewInvestigation=await investigateOneSignedShiftContinuityIncident({
       db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
-      suspensionEventId:governedWakeScope.event_id,fetchImpl:fetch
+      suspensionEventId:governedWakeScope.event_id,fetchImpl:fetch,responseDeadline
      }).catch(error=>({status:'SHIFT_CONTINUITY_INVESTIGATION_PROOF_UNAVAILABLE',
        failure_code:classifySignedContinuityClaimTransportError(error),execution_authorized:false,
        installation_authorized:false,production_changed:false}));
@@ -1078,7 +1078,7 @@ export default async function handler(req,res){
   if(canonicalEventRuntime&&parentProviderInvestigationDue){
    exactReviewInvestigation=await investigateOneSignedShiftContinuityIncident({
     db,env:process.env,shiftId:wakeReceipt.shift_id,workerRunId:actualWorkerRunId,
-    parentProviderEventId:governedWakeScope.event_id,fetchImpl:fetch
+    parentProviderEventId:governedWakeScope.event_id,fetchImpl:fetch,responseDeadline
    }).catch(error=>({status:'SHIFT_CONTINUITY_INVESTIGATION_PROOF_UNAVAILABLE',
     failure_code:classifySignedContinuityClaimTransportError(error),execution_authorized:false,
     installation_authorized:false,production_changed:false}));

@@ -465,7 +465,8 @@ async function runExactReviewLane({projection={},unregistered=false,wrongEvent=f
   dispatch_permitted:false,execution_authorized_by_trigger:false,original_job_completed:false};
  let fresh=0,response=null,feedbackCheckpoint=null;
  const handoff={event_id:signedEvent,original_work_id:work,source_ref:source};
- const deps={db:{},process:{env:{VERCEL_ENV:'preview'}},wakeReceipt:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
+ const responseDeadline=Date.now()+60000;
+ const deps={responseDeadline,db:{},process:{env:{VERCEL_ENV:'preview'}},wakeReceipt:{status:'SHIFT_WORKER_PULSE_DURABLY_RECORDED',shift_id:shift},
   governedWakeScope:{kind:'RESUME',owner_id:owner,shift_id:shift,event_id:wrongEvent?shift:signedEvent},
   actualWorkerRunId:workerId,governedWakeClaimId:workerId,finalLoopContinuityIngress:view,ingressTrigger,claimedParentStage:null,
   canonicalEventRuntime:true,strictContinuityCycle:true,selectEngineeringDispatchScope,
@@ -492,7 +493,7 @@ async function runExactReviewLane({projection={},unregistered=false,wrongEvent=f
     raw_provider_error:'private',candidate:'untrusted',original_job_completed:false,production_changed:false,
     installation_authorized:forged,repair_executed:false};
   },boundedRegisteredCapabilityCheckpoint,fetch:()=>assert.fail('unexpected provider call'),
-  investigateOneSignedShiftContinuityIncident:async opt=>{calls.push('bound investigation');assert.equal(opt.suspensionEventId,signedEvent);return {status:'TEST_EXACT'};},
+  investigateOneSignedShiftContinuityIncident:async opt=>{calls.push('bound investigation');assert.equal(opt.suspensionEventId,signedEvent);assert.equal(opt.responseDeadline,responseDeadline);return {status:'TEST_EXACT'};},
   shiftRpc:async(_db,name,payload)=>{
    if(name==='reality_read_current_shift_execution_graph_v1')return graph;
    if(['reality_read_final_loop_pr_source_plans_v1','reality_read_final_loop_child_approval_preflight_v1'].includes(name))return {};

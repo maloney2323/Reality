@@ -1038,13 +1038,13 @@ async function runClaimedSavedBuilderSourceTriage({db,claim,delivery,release,wor
   failure_receipt_sha256:d.failure_receipt_sha256,reentry_authorized:false}};
 }
 async function runClaimedSuspensionInvestigation({db,claim,delivery,release,workerRunId,
- env=process.env,fetchImpl=fetch,call=shiftRpc,investigate}={}){
+ env=process.env,fetchImpl=fetch,call=shiftRpc,investigate,responseDeadline=null}={}){
  requireClaimedUniverseRecoveryMode({key:'INVESTIGATE_VERIFIED_SUSPENSION_NO_REPLAY',kind:'RESUME',
   claim,delivery,release,workerRunId});
  const run=investigate??(await import('./reality-shift-continuity-auto-investigation-v1.js')).investigateOneSignedShiftContinuityIncident;
  const investigation=await run({db,env,shiftId:delivery.shift_id,workerRunId,
   ...(claim.reserved_provider_investigation===true?
-   {reservedProviderEventId:delivery.event_id}:{suspensionEventId:delivery.event_id}),fetchImpl});
+   {reservedProviderEventId:delivery.event_id}:{suspensionEventId:delivery.event_id}),fetchImpl,responseDeadline});
  let observation={status:'SUSPENSION_INVESTIGATION_OUTCOME_UNVERIFIED',execution_authorized:false};
  if(investigation?.status==='SHIFT_CONTINUITY_INVESTIGATION_RECORDED'){
   observation=await call(db,'reality_observe_final_loop_suspension_investigation_v1',{
@@ -1065,7 +1065,7 @@ async function runClaimedSuspensionInvestigation({db,claim,delivery,release,work
 }
 
 async function runClaimedUniverseSourceDiagnosis({db,claim,delivery,release,workerRunId,
- env=process.env,fetchImpl=fetch,call=shiftRpc,investigate,qualifyRemediation}={}){
+ env=process.env,fetchImpl=fetch,call=shiftRpc,investigate,qualifyRemediation,responseDeadline=null}={}){
  requireClaimedUniverseRecoveryMode({key:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',kind:'DIAGNOSTIC',
   claim,delivery,release,workerRunId});
  // Reuse the existing one-use format remediation only for the incident
@@ -1079,7 +1079,7 @@ async function runClaimedUniverseSourceDiagnosis({db,claim,delivery,release,work
  const run=investigate??(await import('./reality-shift-continuity-auto-investigation-v1.js')).investigateOneSignedShiftContinuityIncident;
  const investigation=await run({
   db,env,shiftId:delivery.shift_id,workerRunId:workerRunId,
-  diagnosticEvent:claim,fetchImpl});
+  diagnosticEvent:claim,fetchImpl,responseDeadline});
  let observation={status:'DIAGNOSTIC_INVESTIGATION_OUTCOME_UNVERIFIED',execution_authorized:false};
  if(investigation?.status==='SHIFT_CONTINUITY_INVESTIGATION_RECORDED'&&
   investigation.incident_id===claim.diagnostic_incident_id){
