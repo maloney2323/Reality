@@ -110,6 +110,12 @@ on:
       - 'sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql'
       - 'test/reality-governed-benchmark-activation-event-connection-v1.mjs'
       - 'test/reality-qualifier-diagnostic-demand-v1.mjs'
+      - 'scripts/reality-isolated-diagnostic-dependencies-v1.mjs'
+      - 'sql/reality-confirmed-evidence-read-v1.sql'
+      - 'test/fixtures/reality-qualifier-demand-v1.sql'
+      - 'test/fixtures/reality-signed-shift-pulses-v1.sql'
+      - 'test/reality-signed-evidence-cycle-v1.mjs'
+      - 'test/reality-confirmed-evidence-read-v1.test.js'
       - 'test/reality-final-loop-provider-original-reservation-v1.sql'
       - 'test/reality-final-loop-provider-review-evidence-v1.sql'
       - 'sql/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
@@ -230,6 +236,12 @@ on:
       - 'sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql'
       - 'test/reality-governed-benchmark-activation-event-connection-v1.mjs'
       - 'test/reality-qualifier-diagnostic-demand-v1.mjs'
+      - 'scripts/reality-isolated-diagnostic-dependencies-v1.mjs'
+      - 'sql/reality-confirmed-evidence-read-v1.sql'
+      - 'test/fixtures/reality-qualifier-demand-v1.sql'
+      - 'test/fixtures/reality-signed-shift-pulses-v1.sql'
+      - 'test/reality-signed-evidence-cycle-v1.mjs'
+      - 'test/reality-confirmed-evidence-read-v1.test.js'
       - 'test/reality-final-loop-provider-original-reservation-v1.sql'
       - 'test/reality-final-loop-provider-review-evidence-v1.sql'
       - 'sql/reality-final-loop-terminal-parent-ledger-reconciliation-v1.sql'
@@ -526,6 +538,9 @@ jobs:
           PGDATABASE=reality_native_pr_admission_continuation_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-native-pr-admission-continuation-v1.sql
           createdb reality_large_parent_admission_smoke
           PGDATABASE=reality_large_parent_admission_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-qualified-large-parent-admission-v1.sql
+          node --test test/reality-confirmed-evidence-read-v1.test.js
+          createdb reality_signed_evidence_cycle
+          PGDATABASE=reality_signed_evidence_cycle node test/reality-signed-evidence-cycle-v1.mjs
           createdb reality_qualifier_diagnostic_demand_smoke
           PGDATABASE=reality_qualifier_diagnostic_demand_smoke node test/reality-qualifier-diagnostic-demand-v1.mjs
       - name: Prove exact saved-failure triage with two different originals

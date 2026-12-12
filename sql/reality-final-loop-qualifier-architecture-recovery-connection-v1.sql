@@ -830,6 +830,7 @@ BEGIN
   'investigation_attempt',i.investigation_attempts,'failed_source_ref',e.source_ref,
   'previous_failure_reason',i.limitations,'failure_history',i.investigation_failure_history,
   'diagnostic_only',true,'diagnostic_event_id',p_event_id,'diagnostic_worker_run_id',p_worker_run_id,
+  'read_failure_observations',pg_catalog.to_jsonb(i)->'read_failure_observations',
   'scope','SOURCE_BACKED_SHIFT_FAILURE_INVESTIGATION_ONLY','model_inquiry_authorized',true,
   'new_original_jobs_created',0,'execution_authorized',false,'installation_authorized',false,'production_changed',false);
 END $claim_diagnostic$;

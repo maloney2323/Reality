@@ -3,6 +3,7 @@
 // Read-only inspection is separate from a one-use explicitly owner-approved
 // release switch. This endpoint cannot touch cron or mint owner authority.
 import crypto from 'node:crypto';
+import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigger-v1.0.js';
 import {authenticatedChatSession,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
 import {shiftDatabase} from '../../src/reality-governed-shift-boundary-v1.js';
 import {createTrustedSignedWorkerReleaseControlPlaneAdapters,releaseFailureReceipt}
@@ -723,6 +724,16 @@ export default async function handler(req,res){
  }catch(error){
   // Never return raw provider exceptions, request URLs, bodies or credentials.
   const failure=releaseFailureReceipt(error)??adapters?.readLastProviderFailure()??null;
+  // An authenticated preparation can return corroborated read evidence.
+  // INSPECT, provider writes, ambiguous effects and owner decisions cannot.
+  if(req.body?.intent==='PREPARE_EXACT_RELEASE'&&failure?.effect_reconciliation_required===false&&
+    adapters?.confirmedDiagnosticReadFailure?.(error)){
+   const observed=await returnConfirmedEvidenceRead({db:shiftDatabase(env),env,
+    ownerId:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID,shiftId:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID,
+    source:'RELEASE_DIAGNOSTIC',failure:failure.classification==='TIMEOUT'?'TIMEOUT':'UNAVAILABLE',
+    confirm:()=>adapters.confirmedDiagnosticReadFailure(error)});
+   console.info('REALITY_RELEASE_EVIDENCE_RETURN',observed.status);
+  }
   return result(res,503,'GOVERNED_RELEASE_CONTROL_INDEPENDENT_READ_OR_CLAIM_FAILED',{
    provider_failure:failure,
    next_governed_action:failure?.next_governed_action??'READ_PROVIDER_AND_DATABASE_STATE_WITHOUT_REPLAY'

@@ -1,0 +1,175 @@
+// Disposable PostgreSQL only. Real Auto Trigger, signed HTTP handler,
+// worker RPCs, investigation and independent review. Only the input shift,
+// active release, out-of-scope readers and external transports are fixtures.
+import {readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {acceptanceDependencies} from '../scripts/reality-isolated-diagnostic-dependencies-v1.mjs';
+import {returnConfirmedEvidenceRead} from '../src/reality-governed-auto-trigger-v1.0.js';
+import worker from '../api/reality/governed-employee-shift-worker.js';
+
+const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
+const demand=read('./fixtures/reality-qualifier-demand-v1.sql');
+const smoke=read('./reality-final-loop-suspension-investigation-smoke-v1.sql');
+const source=read('../sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql');
+function section(sql,from,to){
+ const i=sql.indexOf(from),j=sql.indexOf(to,i+1);
+ assert.ok(i>=0&&j>i,from);
+ return sql.slice(i,j);
+}
+function fn(name,file=source){
+ return section(file,'CREATE OR REPLACE FUNCTION reality_internal.'+name+'(','END $function$;')+'END $function$;\n';
+}
+function query(input){
+ const r=spawnSync('psql',['-X','-qAt','-v','ON_ERROR_STOP=1'],{encoding:'utf8',input});
+ if(r.stderr)console.error(r.stderr.slice(0,1900));
+ assert.equal(r.status,0,'PostgreSQL rejected the isolated proof');
+ return r.stdout.trim();
+}
+const sql=section(smoke,'CREATE SCHEMA reality_internal;','CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1')+
+ section(smoke,'CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1','CREATE TABLE public.suspension_fixture_proof')+
+ section(demand,'CREATE TABLE reality_internal.owner_continuity_qualification_routes_v1','CREATE TABLE reality_internal.governed_employee_shifts_v1')+
+ section(demand,'CREATE TABLE reality_internal.riley_pr_review_originals_v1','INSERT INTO reality_internal.final_loop_pr_source_plans_v1')+`
+ALTER TABLE reality_internal.governed_signed_worker_release_wakes_v1 ADD COLUMN worker_lease_id uuid,ADD COLUMN registered_capabilities text[];
+ALTER TABLE reality_internal.governed_employee_shift_worker_pulses_v1 ADD PRIMARY KEY(shift_id),ADD COLUMN first_worker_seen_at timestamptz,ADD COLUMN wake_count int;
+ALTER TABLE reality_internal.governed_employee_completion_warrants_v1 ADD COLUMN authorized_at timestamptz;
+ALTER TABLE reality_internal.signed_worker_actual_runs_v1 ALTER COLUMN started_at SET DEFAULT clock_timestamp();
+ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN release_continuation_claim_id uuid;
+ALTER TABLE reality_internal.final_loop_child_review_work_v1 ADD COLUMN independent_verifier_run_id uuid;
+ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1 ADD COLUMN next_investigation_at timestamptz,ADD COLUMN investigation_failure_history jsonb DEFAULT '[]';
+ALTER TABLE reality_internal.governed_worker_release_approvals_v1 ADD COLUMN prepared_at timestamptz, ADD COLUMN independent_ci_run_id bigint,
+ ADD COLUMN previous_release_sha text, ADD COLUMN previous_release_ref text, ADD COLUMN proposal_fingerprint text,ADD COLUMN expires_at timestamptz;
+ALTER TABLE reality_internal.shift_continuity_independent_reviews_v1 ALTER COLUMN qualified_job_id DROP NOT NULL,ALTER COLUMN previously_reviewed_sha256 DROP NOT NULL;
+ALTER TABLE net._http_response ADD COLUMN error_msg text;
+CREATE TABLE reality_internal.owner_internal_maintenance_jobs_v1(
+ incident_id uuid,owner_id uuid,claimed_shift_id uuid,origin_shift_id uuid,source_ref text,original_customer_work_id text,
+ phase text,recovery_state text,frozen_test_build jsonb,build_attempt_receipts jsonb,maintenance_kind text,
+ exact_install_approval_receipt_sha256 text,independent_frozen_test_receipt_sha256 text,independent_review_receipt_sha256 text,
+ investigation_receipt_sha256 text,repaired_capability_receipt_sha256 text,external_action_authorized_by_discovery boolean,
+ installation_authorized_by_discovery boolean,original_job_completed boolean,production_changed boolean);
+-- No parent, historical review, provider reservation or activation in this fixture.
+CREATE FUNCTION reality_internal.read_completed_pinned_builder_review_input_v1(uuid,uuid,text,text) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb';
+CREATE FUNCTION reality_internal.read_diagnostic_activation_present_eligibility_v1(uuid,text,text) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb';
+CREATE FUNCTION reality_internal.read_observed_successor_wake_predecessor_v1(uuid) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb';
+CREATE FUNCTION reality_internal.read_unclaimed_diagnostic_delivery_recovery_v1(uuid) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb';
+CREATE FUNCTION reality_internal.try_staged_parent_integration_recovery_v1(uuid,uuid) RETURNS boolean LANGUAGE sql AS 'SELECT false';
+CREATE FUNCTION reality_internal.reconcile_terminal_provider_reservation_v1(uuid) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb';
+`+fn('notify_final_loop_governed_trigger_v1')+fn('on_final_loop_governed_wake_v1')+
+ read('./fixtures/reality-signed-shift-pulses-v1.sql')+
+ section(read('../supabase/migrations/20261117_signed_worker_actual_run_receipts_v1.sql'),'create or replace function public.reality_record_signed_worker_actual_run_v1','create or replace function public.reality_read_owner_signed_worker_actual_runs_v1')+
+ acceptanceDependencies()+`
+GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
+GRANT SELECT ON public.universe_events TO service_role;
+CREATE TRIGGER fixture_lease_release AFTER UPDATE OF released_at ON reality_internal.governed_preview_shift_worker_leases_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
+`+demand.slice(demand.indexOf('INSERT INTO reality_internal.final_loop_pr_source_plans_v1'))+`
+UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at='infinity';
+INSERT INTO vault.decrypted_secrets VALUES ('reality_riley_preview_worker_token_20261107',repeat('a',64)),('reality_riley_preview_vercel_bypass_20261107','fixture-only');
+-- Qualifier's existing incident and independent diagnostic release are
+-- prerequisites. There is no event, wake, claimed worker or investigation.
+`+section(source,'  INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(','  -- Independently reviewed obligations').replace('p_shift_id','public.fid(2)')+`
+INSERT INTO reality_internal.governed_worker_release_approvals_v1(
+ request_id,owner_id,shift_id,claim_id,capability_key,state,approval_receipt_sha256,provider_alias_observed_at,claimed_at,
+ provider_alias_observed_deployment_id,runtime_scope,release_sha,release_ref,scheduled_alias,independent_isolation_proof_sha256)
+SELECT public.fid(6),public.fid(1),public.fid(2),public.fid(7),'REQUALIFY_EXISTING_CONTINUITY_SOURCE','CLAIMED_ONCE',public.fhash('4'),now(),now()-interval '1 minute',
+ 'dpl_fixture',public.reality_read_qualifier_architecture_diagnostic_v1(public.fid(2))||jsonb_build_object(
+ 'release_sha',repeat('9',40),'release_ref','fixture/diagnostic','scheduled_alias','reality-signed-worker-maloney2323-5310s-projects.vercel.app',
+ 'capability_key','REQUALIFY_EXISTING_CONTINUITY_SOURCE','target_deployment_id','dpl_fixture','target_environment','CANONICAL_BENCHMARK_PREVIEW',
+ 'runtime_database_project_ref','hvkfreoagbrphwghjajw','runtime_same_shift_verified',true,'independent_qualification_branch_verified',true,
+ 'independent_gateway_ci_verified',true,'child_execution_enabled',false,'parent_delivery_enabled',false,'diagnostic_review_continuation_v1',true),
+ repeat('9',40),'fixture/diagnostic','reality-signed-worker-maloney2323-5310s-projects.vercel.app',public.fhash('5');
+`;
+if(process.argv.includes('--print-sql')){process.stdout.write(sql);process.exit(0)}
+assert.equal(process.env.PGHOST,'localhost');
+assert.equal(process.env.PGDATABASE,'reality_signed_evidence_cycle');
+assert.equal(query("SELECT to_regnamespace('reality_internal') IS NULL"),'t');
+query(sql);
+const ownerId='00000000-0000-4000-8000-000000000001',shiftId='00000000-0000-4000-8000-000000000002';
+const project='a'.repeat(20),origin='https://'+project+'.supabase.co';
+Object.assign(process.env,{
+ VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_SHA:'9'.repeat(40),VERCEL_GIT_COMMIT_REF:'fixture/diagnostic',
+ REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',REALITY_CANONICAL_EVENT_ONLY_WORKER_ENABLED:'true',
+ REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID:ownerId,REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID:shiftId,
+ REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF:project,REALITY_RELEASE_CONTROL_DB_PROJECT_REF:project,
+ REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,REALITY_RELIABILITY_BENCHMARK_PROJECT_REF:project,
+ REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF:project,REALITY_RELIABILITY_BENCHMARK_SUPABASE_URL:origin,
+ REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE',
+ REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN:'a'.repeat(64),REALITY_UNIVERSE_PERSISTENCE_KEY:'fixture',
+ REALITY_STANDALONE_OPENAI_API_KEY:'fixture-external-calls-disabled'
+});
+for(const flag of ['CONTINUOUS_RELIABILITY','FINAL_LOOP_SHARED_BENCHMARK_STAGING','FINAL_LOOP_EVENT_TRIGGER',
+ 'FINAL_LOOP_ENGINE_SHADOW','FINAL_LOOP_SHARED_CONTINUITY_GUARD','FINAL_LOOP_EVENT_RESUME_SHADOW','SIGNED_WORKER_RELEASE_ATTESTATION'])
+ process.env['REALITY_'+flag+'_ENABLED']='true';
+const literal=x=>x===null?'NULL':Array.isArray(x)?'ARRAY['+x.map(literal).join(',')+']::text[]':
+ "'"+String(x).replaceAll("'","''")+"'";
+const db={project,url:origin,strictSecrets:true,secretKey:'fixture'};
+let modelCalls=0,sourceReads=0;
+const result=x=>new Response(JSON.stringify(x),{status:200});
+const failures=[];
+const now=new Date().toISOString();
+globalThis.fetch=async(url,init)=>{
+ const args=init?.body&&JSON.parse(init.body);
+ if(url==='https://api.github.com/repos/example/repo/pulls/1'){
+  sourceReads++;
+  return result({html_url:'https://github.com/example/repo/pull/1',base:{repo:{full_name:'example/repo'}},number:1,state:'open',
+   title:'Isolated source',body:null,updated_at:now,head:{sha:'d'.repeat(40)}});
+ }
+ if(url==='https://api.openai.com/v1/responses'){
+  modelCalls++;
+  const input=JSON.parse(args.input[1].content[0].text);
+  assert.deepEqual(input.read_failures,[{source:'CHAT_OPERATIONAL_INCIDENTS',failure:'TIMEOUT',cause_verified:false}]);
+  const ids=args.text.format.schema.properties.employee_function_id.enum;
+  return result({status:'completed',id:'resp_isolated',output_text:JSON.stringify({
+   employee_function_id:ids[0],reviewer_function_id:ids[1],
+   diagnosis:'The current original lacks verified lineage. An unavailable incident read does not prove the underlying cause.',
+   proposed_upgrade:'Compare current source evidence with the frozen shift admission ledger and reconcile any discrepancy.',
+   independent_test_requirement:'Reobserve the frozen source head and the exact investigation receipt in a separate signed review.',
+   limitations:'No repair or provider outcome has been independently verified.',
+   blocker_class:'CONTINUITY_HANDOFF_DEFECT',next_governed_action:'INVESTIGATE_EXISTING_HANDOFF',
+   resume_acceptance_condition:'Independently verify the same original and current source proof before resuming.'})});
+ }
+ if(!url.startsWith(origin+'/rest/v1/rpc/'))throw Error('External transport disabled');
+ const name=url.split('/').at(-1);
+ if(name==='reality_read_current_shift_execution_graph_v1')return result({status:'OWNER_SHIFT_UNIFIED_EXECUTION_GRAPH_VERIFIED',
+  owner_id:ownerId,shift_id:shiftId,plan_fingerprint:'sha256:'+'f'.repeat(64),completion_bound:true,execution_scope_from_owner_warrant_only:true,
+  new_job_created:false,installation_authorized:false,production_changed:false});
+ if(name.startsWith('reality_read_'))return result({status:'OPTIONAL_CONTEXT_UNAVAILABLE'});
+ assert.match(name,/^reality_[a-z0-9_]+$/);
+ const params=Object.entries(args).map(([k,v])=>{assert.match(k,/^p_[a-z0-9_]+$/);return k+'=>'+literal(v)}).join(',');
+ try{
+  const value=JSON.parse(query('SET ROLE service_role;SELECT public.'+name+'('+params+');'));
+  console.log(name,value.status);
+  return result(value);
+ }catch(e){failures.push(name);throw e}
+};
+const observed={db,ownerId,shiftId,source:'CHAT_OPERATIONAL_INCIDENTS',failure:'TIMEOUT',confirm:async()=>'TIMEOUT'};
+const count=()=>Number(query('SELECT count(*) FROM net.fake_requests'));
+assert.equal(count(),0);
+assert.equal((await returnConfirmedEvidenceRead({...observed,confirm:async()=>null})).wake_queued,false);
+const first=await returnConfirmedEvidenceRead(observed);
+assert.equal(first.wake_queued,true,JSON.stringify(first));
+assert.equal((await returnConfirmedEvidenceRead(observed)).wake_queued,false);
+assert.equal(count(),1);
+async function deliver(id,expected){
+ const headers=JSON.parse(query('SELECT headers FROM net.fake_requests WHERE id='+id));
+ const res={setHeader(){return this},status(n){this.code=n;return this},json(value){this.value=value;return this}};
+ await worker({method:'POST',body:{},headers:{...headers,authorization:headers.Authorization}},res);
+ console.log('Signed worker',id,res.code,res.value.status,res.value.error);
+ assert.equal(res.code,200);assert.equal(res.value.status,expected);
+ for(const key of ['original_job_completed','production_changed','installation_authorized','execution_authorized','replay_authorized','new_shift_started'])
+  assert.equal(res.value[key],false,key);
+}
+await deliver(1,'DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED');
+assert.equal(count(),2,'lease release must automatically request the independent review');
+await deliver(2,'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN');
+assert.equal(count(),2);assert.equal(modelCalls,1);assert.equal(sourceReads,3);
+assert.deepEqual(failures,[]);
+assert.equal(query(`SELECT count(*) FROM reality_internal.shift_continuity_independent_reviews_v1 r
+ JOIN reality_internal.owner_shift_continuity_incidents_v1 i USING(incident_id,owner_id,shift_id,investigation_receipt_sha256)
+ JOIN reality_internal.final_loop_resume_events_v1 ev ON ev.event_id=r.review_event_id AND ev.state='SHADOW_OBSERVED'
+ JOIN reality_internal.final_loop_resume_events_v1 prev ON prev.source_receipt_sha256=i.evidence_sha256 AND prev.state='SHADOW_OBSERVED'
+ WHERE i.investigation_attempts=1 AND r.status='SOURCE_MATCHED_NEEDS_FROZEN_TEST' AND r.receipt_sha256 IS NOT NULL
+ AND prev.governed_wake_worker_run_id<>r.worker_run_id AND r.worker_run_id=ev.governed_wake_worker_run_id`),'1');
+assert.equal(query("SELECT count(*) FROM reality_internal.signed_worker_actual_runs_v1 WHERE status='COMPLETED'"),'2');
+assert.equal(query('SELECT count(*) FROM reality_internal.governed_original_independent_final_receipts_v1'),'0');
+console.log('One confirmed read outage, one investigation, one distinct independent source review. Original remains open.');

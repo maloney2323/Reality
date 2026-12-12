@@ -265,6 +265,7 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
    provider_assignment_attempted:false
   });
  let lastFailure=null;
+ let confirmedReadError=null;
  const fail=error=>{lastFailure=releaseFailureReceipt(error);throw error;};
  const requestJson=async(fetcher,url,init,operation)=>{
   try{
@@ -496,7 +497,13 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
     if(failure?.operation!=='reality_read_qualifier_architecture_diagnostic_v1'||
        failure.effect_reconciliation_required!==false||
        !['TIMEOUT','NETWORK_OR_TRANSPORT_ERROR'].includes(failure.classification))throw error;
-    observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId});
+    try{observed=await serviceRpc('reality_read_qualifier_architecture_diagnostic_v1',{p_shift_id:shiftId});}
+    catch(second){
+     const check=releaseFailureReceipt(second);
+     if(!inspectionOnly&&check?.operation===failure.operation&&check.effect_reconciliation_required===false&&
+      check.classification===failure.classification)confirmedReadError=second;
+     throw second;
+    }
     lastFailure=null;
    }
    if(observed?.status==='EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED'){
@@ -1108,6 +1115,8 @@ export function createTrustedSignedWorkerReleaseControlPlaneAdapters({
   ready:true,read_only:inspectionOnly===true,
   readSchedule,observeAlias,readDirection,readApprovedRelease,readExactPreparedCiApproval,deriveExactPreparedCiApproval,prepareExactRelease,deriveBenchmarkActivation,reconcileDelegatedActivation,authenticateBenchmarkTransport,reconcileRejectedBenchmarkTransport,claimApprovedRelease,assignAlias,recordObservedReviewDelivery,persistProviderCheckpoint,
   readLastProviderFailure:()=>lastFailure,
+  confirmedDiagnosticReadFailure:error=>error&&error===confirmedReadError?
+   (releaseFailureReceipt(error).classification==='TIMEOUT'?'TIMEOUT':'UNAVAILABLE'):null,
   owner_approval_granted:false,provider_assignment_attempted:false
  });
 }

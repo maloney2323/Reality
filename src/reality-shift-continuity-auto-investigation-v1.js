@@ -781,6 +781,15 @@ export async function investigateOneSignedShiftContinuityIncident({
      kind:claim.kind,evidence_sha256:claim.evidence_sha256,
      customer_mission:customerMission,
      source_evidence:chatReviewIncident||finalLoopIncident?claim.source_evidence:null,
+     // Supplementary context only. A read outage is not proof of a cause.
+     ...(architectureBlocker&&claim.read_failure_observations?{
+      read_failures:Object.values(claim.read_failure_observations).filter(r=>
+       r?.owner_id===claim.owner_id&&r.shift_id===shiftId&&r.incident_id===claim.incident_id&&
+       r.evidence_sha256===claim.evidence_sha256&&r.cause_verified===false&&
+       ['CHAT_OPERATIONAL_INCIDENTS','RELEASE_DIAGNOSTIC'].includes(r.source)&&
+       ['TIMEOUT','UNAVAILABLE','INVALID_RESPONSE'].includes(r.failure)
+      ).slice(0,2).map(r=>({source:r.source,failure:r.failure,cause_verified:false}))
+     }:{}),
      infrastructure_source_evidence:infrastructureIncident?claim.source_evidence:null,
      error_summary:claim.error_summary,
      claim_id:claim.source_claim_id||null,

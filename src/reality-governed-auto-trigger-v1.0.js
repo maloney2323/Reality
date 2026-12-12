@@ -690,3 +690,36 @@ export function routeQualifiedSourceAdmissionTrigger({graph,staged,guard,sourceA
   required_registered_capability:key,next_action:nextAction,
   canonical_source_claim_required:true,candidate_count:1});
 }
+
+// A trusted server read and its independent recheck are only observations.
+// The Ledger selects and revalidates the unique existing obligation. No
+// client-supplied original, generic wake, grant or fallback on a lost reply.
+export async function returnConfirmedEvidenceRead({
+ db,env=process.env,ownerId,shiftId,source,failure,confirm,call=shiftRpc,fetchImpl=fetch
+}={}){
+ const hold=status=>Object.freeze({status,wake_queued:false,execution_authorized:false,replay_authorized:false});
+ if(!finalLoopEventTriggerEnabled(db,env)||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
+    ownerId!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID||shiftId!==env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID||
+    !['CHAT_OPERATIONAL_INCIDENTS','RELEASE_DIAGNOSTIC'].includes(source)||
+    !['TIMEOUT','UNAVAILABLE','INVALID_RESPONSE'].includes(failure)||typeof confirm!=='function')
+  return hold('READ_SCOPE_UNVERIFIED');
+ try{
+  if(await confirm()!==failure)return hold('READ_FAILURE_NOT_CORROBORATED');
+  const scope={p_owner_id:ownerId,p_shift_id:shiftId,p_source:source};
+  const options={fetchImpl,timeoutMs:2200};
+  const r=await call(db,'reality_record_confirmed_evidence_read_v1',{...scope,p_failure:failure},options);
+  if(r?.status==='EXISTING_EVIDENCE_RECONCILE_ONLY')return hold(r.status);
+  if(r?.status!=='CONFIRMED_EVIDENCE_READ_RECORDED'||r.owner_id!==ownerId||r.shift_id!==shiftId||
+    r.source!==source||r.failure!==failure||!signedShiftUUID.test(r.incident_id||'')||
+    !signedShiftSHA.test(r.evidence_sha256||'')||!signedShiftSHA.test(r.receipt_sha256||'')||
+    r.cause_verified!==false||r.execution_authorized!==false||r.replay_authorized!==false||r.installation_authorized!==false)
+   return hold('READ_LEDGER_RECEIPT_UNVERIFIED');
+  const returned=await call(db,'reality_return_confirmed_evidence_read_v1',{...scope,
+   p_incident_id:r.incident_id,p_receipt_sha256:r.receipt_sha256},options);
+  if(returned?.status!=='CONFIRMED_READ_DIAGNOSTIC_QUEUED'||returned.incident_id!==r.incident_id||
+    returned.receipt_sha256!==r.receipt_sha256||!signedShiftUUID.test(returned.event_id||'')||
+    returned.wake_queued!==true||returned.execution_authorized!==false||returned.replay_authorized!==false)
+   return hold('READ_LEDGER_RECONCILIATION_REQUIRED');
+  return Object.freeze({...hold(returned.status),wake_queued:true,event_id:returned.event_id,incident_id:r.incident_id});
+ }catch{return hold('READ_RETURN_OUTCOME_UNKNOWN_NO_REPLAY')}
+}
