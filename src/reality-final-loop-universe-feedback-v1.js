@@ -406,6 +406,8 @@ export function projectFinalLoopUniverseFeedback({
    event_kind:'owner_independent_original_job_final_receipt',
    source_kind:'CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
    source_ref:x.source_ref,original_work_id:x.original_work_id,
+   settlement_receipt_id:x.parent_settlement_receipt_id,
+   settlement_outcome_event_id:x.universe_outcome_event_id,
    independent_original_settlement_verified:true,
    // Carry the already crosschecked learning evidence on this same receipt;
    // do not create a second observation or imply an improved capability.

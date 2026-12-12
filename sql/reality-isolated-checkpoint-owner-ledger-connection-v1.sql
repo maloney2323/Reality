@@ -17,6 +17,63 @@ $fn$;
 REVOKE ALL ON FUNCTION reality_internal.isolated_checkpoint_database_identity_v1() FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION reality_internal.isolated_checkpoint_database_identity_v1() TO service_role;
 
+-- Derive a NEW review assignment from the immutable exported investigation.
+-- The existing release Ledger stores it separately from the historical
+-- receipt; the assigned function is the existing independent verifier role,
+-- not an invented claim that this function performed the historical triage.
+CREATE OR REPLACE FUNCTION reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(p_scope jsonb)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $fn$
+DECLARE archived text; h jsonb; a jsonb;
+BEGIN
+ IF current_user<>'service_role' OR reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
+  OR p_scope->>'authority_lane' IS DISTINCT FROM 'ISOLATED_HISTORICAL_CHECKPOINT'
+  OR p_scope->>'runtime_database_project_ref' IS DISTINCT FROM 'txqgqqievsttobujcsli'
+ THEN RETURN NULL; END IF;
+ SELECT u.payload->>'original_verified_export' INTO STRICT archived
+ FROM public.universe_events u WHERE u.event_id::text=p_scope->>'archived_evidence_event_id'
+  AND u.provenance->>'source_project_ref'='hvkfreoagbrphwghjajw'
+  AND u.payload->>'isolated_owner_id'=p_scope->>'owner_id'
+  AND u.payload->>'isolated_shift_id'=p_scope->>'shift_id';
+ IF archived IS NULL OR pg_catalog.octet_length(archived)>16384
+  OR 'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(archived,'UTF8')),'hex')
+     IS DISTINCT FROM p_scope->>'verified_export_sha256'
+ THEN RETURN NULL; END IF;
+ h:=archived::jsonb->'proof';
+ IF archived::jsonb->>'source_project_ref' IS DISTINCT FROM 'hvkfreoagbrphwghjajw'
+  OR NOT coalesce(h @> pg_catalog.jsonb_build_object(
+    'status','EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY',
+    'shift_id',p_scope->>'shift_id','original_work_id',p_scope->>'original_work_id',
+    'source_ref',p_scope->>'source_ref','investigation_receipt_sha256',p_scope->>'investigation_receipt_sha256',
+    'continuity_head_sha256',p_scope->>'continuity_head_sha256','continuity_revision',p_scope->'continuity_revision',
+    'receipt_rechecked_in_ledger',true,'read_only',true,'execution_authorized',false,
+    'review_authorized_by_reader',false,'replay_authorized',false,'installation_authorized',false,
+    'original_job_completed',false,'production_changed',false),false)
+  OR coalesce(h->>'incident_id','') !~ '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR coalesce(h->>'triage_worker_run_id','') !~ '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR coalesce(h->>'triage_event_id','') !~ '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR coalesce(h->>'continuity_root_id','') !~ '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR h->>'triage_event_id'=p_scope->>'event_id'
+ THEN RETURN NULL; END IF;
+ a:=pg_catalog.jsonb_build_object(
+  'schema','reality-isolated-checkpoint-independent-reviewer-assignment-v1',
+  'owner_id',p_scope->>'owner_id','shift_id',p_scope->>'shift_id',
+  'original_work_id',p_scope->>'original_work_id','source_ref',p_scope->>'source_ref',
+  'historical_incident_id',h->>'incident_id','investigation_receipt_sha256',h->>'investigation_receipt_sha256',
+  'verified_export_sha256',p_scope->>'verified_export_sha256','archived_evidence_event_id',p_scope->>'archived_evidence_event_id',
+  'triage_event_id',h->>'triage_event_id','triage_worker_run_id',h->>'triage_worker_run_id',
+  'continuity_root_id',h->>'continuity_root_id','continuity_head_sha256',h->>'continuity_head_sha256',
+  'continuity_revision',h->'continuity_revision','review_event_id',p_scope->>'event_id',
+  'release_sha',p_scope->>'release_sha','reviewer_function_id','quality_security_reliability',
+  'required_capability','INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',
+  'independent_review_recorded',false,'execution_authorized',false,'replay_authorized',false,
+  'installation_authorized',false,'production_changed',false);
+ RETURN a||pg_catalog.jsonb_build_object('assignment_receipt_sha256',
+  'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(a::text,'UTF8')),'hex'));
+EXCEPTION WHEN no_data_found OR too_many_rows OR invalid_text_representation THEN RETURN NULL;
+END $fn$;
+REVOKE ALL ON FUNCTION reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(jsonb) TO service_role;
+
 -- Isolated checkpoint specialization of the existing preparation RPC.
 -- Deployment of this contract is isolated-only; the administrator-owned
 -- native identity must match the independently checked controller scope.
@@ -30,6 +87,7 @@ DECLARE
  s jsonb:=p_runtime_scope;
  archived text;
  h jsonb;
+ assignment jsonb;
  fp text;
  rec reality_internal.governed_worker_release_approvals_v1%ROWTYPE;
 BEGIN
@@ -78,6 +136,19 @@ BEGIN
     'original_job_completed',false,'production_changed',false),false)
  THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_CHECKPOINT_ARCHIVE_LINEAGE_UNVERIFIED','execution_authorized',false);
  END IF;
+ -- No caller-provided assignment can replace the Ledger-derived assignment.
+ assignment:=reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(s);
+ IF s ?| ARRAY['source_check_scope','independent_review_receipt','worker_run_id','lease_id']
+  OR s->'source_check_only' IS DISTINCT FROM 'true'::jsonb
+  OR coalesce(s->>'source_baseline_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(s->>'target_current_source_head_sha','') !~ '^[a-f0-9]{40}$'
+  OR coalesce(s->>'qualifier_receipt_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(s->>'source_proof_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+ THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_SOURCE_BASELINE_REQUIRED','execution_authorized',false);END IF;
+ IF assignment IS NULL OR s ? 'reviewer_assignment'
+ THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_CHECKPOINT_REVIEWER_ASSIGNMENT_UNVERIFIED','execution_authorized',false);
+ END IF;
+ s:=s||pg_catalog.jsonb_build_object('reviewer_assignment',assignment);
  -- The full scope (including the original evidence digest) is covered by the
  -- fingerprint the owner must approve. This row does not authorize a shift.
  fp:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
@@ -155,13 +226,13 @@ BEGIN
    shift_id,owner_id,original_work_id,source_ref,condition_kind,subscribed_receipt_sha256,
    continuity_head_sha256,continuity_revision,next_qualified_action,unresolved_proof_gates,proposed_transition)
   VALUES(rec.shift_id,rec.owner_id,rec.runtime_scope->>'original_work_id',rec.runtime_scope->>'source_ref',
-   'QUALIFIER_PROOF_CHANGED',receipt,rec.runtime_scope->>'continuity_head_sha256',
+   'VERIFIED_INVESTIGATION_REVIEW',receipt,rec.runtime_scope->>'continuity_head_sha256',
    (rec.runtime_scope->>'continuity_revision')::bigint,'INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY',
    '[]'::jsonb,'RECOVER')
   ON CONFLICT DO NOTHING;
   IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 c
    WHERE c.shift_id=rec.shift_id AND c.owner_id=rec.owner_id AND c.original_work_id=rec.runtime_scope->>'original_work_id'
-    AND c.source_ref=rec.runtime_scope->>'source_ref' AND c.condition_kind='QUALIFIER_PROOF_CHANGED'
+    AND c.source_ref=rec.runtime_scope->>'source_ref' AND c.condition_kind='VERIFIED_INVESTIGATION_REVIEW'
     AND c.subscribed_receipt_sha256=receipt AND c.continuity_head_sha256=rec.runtime_scope->>'continuity_head_sha256'
     AND c.continuity_revision=(rec.runtime_scope->>'continuity_revision')::bigint)
   THEN RAISE EXCEPTION 'ISOLATED_CHECKPOINT_RESUME_CONDITION_CONFLICT';END IF;
@@ -169,7 +240,7 @@ BEGIN
    event_id,shift_id,owner_id,original_work_id,source_ref,signal_kind,source_receipt_sha256,
    previous_receipt_sha256,event_causality_sha256,continuity_head_sha256,continuity_revision,signal_next_action)
   VALUES((rec.runtime_scope->>'event_id')::uuid,rec.shift_id,rec.owner_id,rec.runtime_scope->>'original_work_id',
-   rec.runtime_scope->>'source_ref','QUALIFIER_PROOF_CHANGED',rec.runtime_scope->>'investigation_receipt_sha256',receipt,
+   rec.runtime_scope->>'source_ref','VERIFIED_INVESTIGATION_REVIEW',rec.runtime_scope->>'investigation_receipt_sha256',receipt,
    'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
     pg_catalog.concat_ws('|',rec.shift_id,rec.runtime_scope->>'original_work_id',
      rec.runtime_scope->>'continuity_head_sha256',rec.runtime_scope->>'continuity_revision',
@@ -317,6 +388,11 @@ BEGIN
     'installation_authorized',false,'replay_authorized',false,'production_changed',false)
   FOR UPDATE;
  s:=a.runtime_scope;
+ IF s->'reviewer_assignment' IS NULL
+  OR s->'reviewer_assignment' IS DISTINCT FROM reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(s)
+  OR s->'reviewer_assignment'->>'triage_worker_run_id'=p_worker_run_id::text
+ THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_CHECKPOINT_REVIEWER_ASSIGNMENT_UNVERIFIED','execution_authorized',false);
+ END IF;
  -- A gated signed wake is native Ledger evidence, not a caller's assertion.
  -- Do not consume the approval if it has no independently witnessed wake.
  IF NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
@@ -331,7 +407,7 @@ BEGIN
  WHERE e.event_id=p_event_id AND e.owner_id=p_owner_id AND e.shift_id=p_shift_id
   AND e.original_work_id=s->>'original_work_id' AND e.source_ref=s->>'source_ref'
   AND e.continuity_head_sha256=s->>'continuity_head_sha256' AND e.continuity_revision::text=s->>'continuity_revision'
-  AND e.signal_kind='QUALIFIER_PROOF_CHANGED'
+  AND e.signal_kind='VERIFIED_INVESTIGATION_REVIEW'
   AND e.signal_next_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'
   AND e.state='SHADOW_PENDING' AND e.governed_wake_nonce=p_nonce AND e.governed_wake_request_id IS NOT NULL
   AND e.governed_wake_queued_at>now_at-interval '5 minutes' AND e.governed_wake_queued_at<=now_at
@@ -349,6 +425,7 @@ BEGIN
  RETURN pg_catalog.jsonb_build_object('status','ISOLATED_EXACT_WAKE_DURABLY_CLAIMED',
   'owner_id',p_owner_id,'shift_id',p_shift_id,'event_id',p_event_id,'worker_run_id',p_worker_run_id,
   'lease_id',p_lease_id,'claim_id',new_claim,'approval_receipt_sha256',p_exact_isolated_approval_sha256,
+  'reviewer_assignment_receipt_sha256',s->'reviewer_assignment'->>'assignment_receipt_sha256',
   'release_sha',p_release_sha,'execution_authorized',false,'installation_authorized',false,
   'production_changed',false,'original_job_completed',false);
 EXCEPTION WHEN no_data_found OR too_many_rows THEN
@@ -359,6 +436,254 @@ REVOKE ALL ON FUNCTION public.reality_claim_canonical_governed_wake_v1(
 GRANT EXECUTE ON FUNCTION public.reality_claim_canonical_governed_wake_v1(
  uuid,uuid,text,uuid,uuid,text,text,uuid,uuid,text) TO service_role;
 
+
+-- The local claim binds the archived incident to the isolated owner without
+-- inventing a live incident row or copying its execution warrant. The existing
+-- independent verifier reobserves the original Git object before this Ledger
+-- accepts a receipt. Null observation is an independent receipt readback.
+CREATE OR REPLACE FUNCTION public.reality_record_isolated_checkpoint_review_v1(
+ p_claim_id uuid,p_worker_run_id uuid,p_event_id uuid,p_observation jsonb DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
+DECLARE a reality_internal.governed_worker_release_approvals_v1%ROWTYPE;
+ s jsonb; assignment jsonb; archived text; h jsonb; result jsonb; expected text; now_at timestamptz:=pg_catalog.clock_timestamp();
+BEGIN
+ IF current_user<>'service_role' OR reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
+ THEN RAISE EXCEPTION 'ISOLATED_REVIEW_SERVICE_SCOPE_REQUIRED';END IF;
+ SELECT x.* INTO STRICT a FROM reality_internal.governed_worker_release_approvals_v1 x
+ JOIN reality_internal.final_loop_resume_events_v1 e ON e.event_id=p_event_id
+  AND e.owner_id=x.owner_id AND e.shift_id=x.shift_id AND e.release_continuation_claim_id=x.claim_id
+  AND e.governed_wake_worker_run_id=p_worker_run_id
+  AND e.signal_kind='VERIFIED_INVESTIGATION_REVIEW' AND e.signal_next_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'
+  AND e.original_work_id=x.runtime_scope->>'original_work_id' AND e.source_ref=x.runtime_scope->>'source_ref'
+  AND e.source_receipt_sha256=x.runtime_scope->>'investigation_receipt_sha256' AND e.previous_receipt_sha256=x.approval_receipt_sha256
+  AND e.continuity_head_sha256=x.runtime_scope->>'continuity_head_sha256'
+  AND e.continuity_revision::text=x.runtime_scope->>'continuity_revision'
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id::text=x.runtime_scope->>'lease_id'
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL AND l.lease_expires_at>now_at
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=p_worker_run_id AND r.status='STARTED'
+  AND r.finished_at IS NULL AND r.started_at>=l.claimed_at
+ WHERE x.claim_id=p_claim_id AND x.state='CLAIMED_ONCE' AND x.expires_at>now_at
+  AND x.runtime_scope @> pg_catalog.jsonb_build_object('authority_lane','ISOLATED_HISTORICAL_CHECKPOINT',
+   'execution_wake_claimed',true,'worker_run_id',p_worker_run_id,'event_id',p_event_id,'production_changed',false)
+ FOR UPDATE OF x,e;
+ s:=a.runtime_scope;assignment:=reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(s);
+ IF assignment IS NULL OR assignment IS DISTINCT FROM s->'reviewer_assignment'
+  OR assignment->>'triage_worker_run_id'=p_worker_run_id::text
+ THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_REVIEW_SCOPE_UNVERIFIED','execution_authorized',false);END IF;
+ SELECT u.payload->>'original_verified_export' INTO STRICT archived FROM public.universe_events u
+ WHERE u.event_id::text=s->>'archived_evidence_event_id';
+ IF 'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(archived,'UTF8')),'hex')
+  IS DISTINCT FROM s->>'verified_export_sha256' THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_REVIEW_ARCHIVE_UNVERIFIED','execution_authorized',false);END IF;
+ h:=archived::jsonb->'proof';
+ IF coalesce(h->>'owner_id','') !~ '^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$'
+  OR coalesce(h->>'pinned_release_sha','') !~ '^[a-f0-9]{40}$'
+  OR coalesce(h->>'source_tree_sha','') !~ '^[a-f0-9]{40}$'
+  OR coalesce(h->>'worker_source_blob_sha','') !~ '^[a-f0-9]{40}$'
+  OR NOT coalesce((h->>'source_bytes')~'^[0-9]{4,6}$' AND (h->>'source_bytes')::integer BETWEEN 1000 AND 393216,false)
+ THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_REVIEW_ARCHIVE_UNVERIFIED','execution_authorized',false);END IF;
+ result:=s->'independent_review_receipt';
+ IF result IS NOT NULL THEN
+  IF p_observation IS NOT NULL OR result->>'independent_review_receipt_sha256' IS DISTINCT FROM
+   'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((result-'independent_review_receipt_sha256')::text,'UTF8')),'hex')
+   OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.event_id=p_event_id
+    AND e.state='SHADOW_OBSERVED' AND e.governed_wake_worker_run_id=p_worker_run_id)
+  THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_REVIEW_ALREADY_RECORDED_NO_REPLAY','execution_authorized',false);END IF;
+  RETURN result||pg_catalog.jsonb_build_object('receipt_independently_reread',true);
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1 e WHERE e.event_id=p_event_id
+  AND e.state='SHADOW_PENDING' AND e.governed_wake_worker_run_id=p_worker_run_id)
+ THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_REVIEW_EVENT_UNVERIFIED','execution_authorized',false);END IF;
+ IF p_observation IS NULL THEN
+  RETURN pg_catalog.jsonb_build_object('status','ISOLATED_INDEPENDENT_REVIEW_SCOPE_VERIFIED','claim_id',p_claim_id,
+   'owner_id',a.owner_id,'shift_id',a.shift_id,'event_id',p_event_id,'worker_run_id',p_worker_run_id,
+   'reviewer_assignment',assignment,'historical_proof',h,'execution_authorized',false);
+ END IF;
+ expected:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+  pg_catalog.concat_ws('|','PINNED_BUILDER_TRIAGE_SOURCE_V1',p_event_id::text,p_worker_run_id::text,
+   h->>'investigation_receipt_sha256',h->>'pinned_release_sha',h->>'source_tree_sha',h->>'worker_source_blob_sha',h->>'source_bytes'),'UTF8')),'hex');
+ IF NOT coalesce(p_observation @> pg_catalog.jsonb_build_object(
+  'status','PINNED_BUILDER_TRIAGE_SOURCE_INDEPENDENTLY_REOBSERVED','owner_id',h->>'owner_id','shift_id',a.shift_id,
+  'incident_id',h->>'incident_id','original_work_id',h->>'original_work_id','review_event_id',p_event_id,
+  'review_worker_run_id',p_worker_run_id,'investigation_receipt_sha256',h->>'investigation_receipt_sha256',
+  'pinned_release_sha',h->>'pinned_release_sha','source_tree_sha',h->>'source_tree_sha','worker_source_blob_sha',h->>'worker_source_blob_sha',
+  'provider_proof_sha256',expected,'historical_source_verified',true,'current_execution_target_qualified',false,
+  'independent_review_receipt_recorded',false,'execution_authorized',false,'replay_authorized',false,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false),false)
+ THEN RETURN pg_catalog.jsonb_build_object('status','ISOLATED_REVIEW_OBSERVATION_UNVERIFIED','execution_authorized',false);END IF;
+ result:=pg_catalog.jsonb_build_object('schema','reality-isolated-pinned-builder-review-receipt-v1',
+  'status','PINNED_HISTORICAL_SOURCE_REOBSERVED','owner_id',a.owner_id,'historical_owner_id',h->>'owner_id',
+  'shift_id',a.shift_id,'original_work_id',h->>'original_work_id','source_ref',h->>'source_ref','incident_id',h->>'incident_id',
+  'claim_id',p_claim_id,'review_event_id',p_event_id,'review_worker_run_id',p_worker_run_id,'triage_event_id',h->>'triage_event_id',
+  'investigation_receipt_sha256',h->>'investigation_receipt_sha256','reviewer_assignment_receipt_sha256',assignment->>'assignment_receipt_sha256',
+  'verified_export_sha256',s->>'verified_export_sha256','continuity_root_id',h->>'continuity_root_id',
+  'continuity_head_sha256',h->>'continuity_head_sha256','continuity_revision',h->'continuity_revision',
+  'pinned_release_sha',h->>'pinned_release_sha','provider_proof_sha256',expected,'completed_at',now_at,
+  'historical_source_verified',true,'independent_review_receipt_recorded',true,'current_execution_target_qualified',false,
+  'read_only',true,'execution_authorized',false,'replay_authorized',false,'installation_authorized',false,
+  'original_job_completed',false,'production_changed',false);
+ result:=result||pg_catalog.jsonb_build_object('independent_review_receipt_sha256',
+  'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(result::text,'UTF8')),'hex'));
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=s||pg_catalog.jsonb_build_object('independent_review_receipt',result)
+ WHERE request_id=a.request_id AND runtime_scope=s AND state='CLAIMED_ONCE';
+ IF NOT FOUND THEN RAISE EXCEPTION 'ISOLATED_REVIEW_RECEIPT_CAS_FAILED';END IF;
+ UPDATE reality_internal.final_loop_resume_events_v1 SET state='SHADOW_OBSERVED',observed_at=now_at
+ WHERE event_id=p_event_id AND state='SHADOW_PENDING' AND governed_wake_worker_run_id=p_worker_run_id;
+ IF NOT FOUND THEN RAISE EXCEPTION 'ISOLATED_REVIEW_EVENT_CAS_FAILED';END IF;
+ RETURN result||pg_catalog.jsonb_build_object('receipt_independently_reread',false);
+EXCEPTION WHEN no_data_found OR too_many_rows OR invalid_text_representation THEN
+ RETURN pg_catalog.jsonb_build_object('status','ISOLATED_REVIEW_SCOPE_UNVERIFIED','execution_authorized',false);
+END $fn$;
+REVOKE ALL ON FUNCTION public.reality_record_isolated_checkpoint_review_v1(uuid,uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_record_isolated_checkpoint_review_v1(uuid,uuid,uuid,jsonb) TO service_role;
+
+-- The existing completion boundary records the next obligation only after
+-- canonical review closeout. A historical worker pin is not a qualified PR
+-- head; keep the original open until a fresh independent qualifier proves it.
+ALTER TABLE reality_internal.final_loop_resume_events_v1
+ ADD COLUMN IF NOT EXISTS current_source_verification_receipt jsonb;
+
+CREATE OR REPLACE FUNCTION reality_internal.on_final_loop_isolated_review_completion_v1()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
+DECLARE a record; v jsonb; digest text; qualifier text;
+BEGIN
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true THEN RETURN NEW;END IF;
+ -- A verified current-source result is an input to qualification only.
+ -- Keep the original review and source evidence immutable and require the
+ -- signed verifier's actual completion before exposing the next obligation.
+ IF NEW.worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION' THEN
+  SELECT e.*,x.runtime_scope->'source_check_scope' AS bound_scope INTO STRICT a
+  FROM reality_internal.final_loop_resume_events_v1 e
+  JOIN reality_internal.governed_worker_release_approvals_v1 x
+   ON x.claim_id=e.release_continuation_claim_id AND x.owner_id=e.owner_id AND x.shift_id=e.shift_id
+   AND x.state='CLAIMED_ONCE' AND x.expires_at>NEW.finished_at
+   AND x.runtime_scope->>'authority_lane'='ISOLATED_HISTORICAL_CHECKPOINT'
+   AND x.runtime_scope->'source_check_scope'->>'worker_run_id'=NEW.run_id::text
+   AND x.runtime_scope->'source_check_scope'->>'event_id'=e.event_id::text
+   AND x.runtime_scope->'independent_review_receipt'->>'independent_review_receipt_sha256'=e.previous_receipt_sha256
+   AND x.release_sha=e.current_source_verification_receipt->>'release_sha'
+  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l
+   ON l.claim_id::text=x.runtime_scope->'source_check_scope'->>'worker_lease_id'
+   AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+   AND NEW.started_at>=l.claimed_at AND NEW.finished_at<=l.lease_expires_at
+  WHERE e.governed_wake_worker_run_id=NEW.run_id AND e.state='SHADOW_OBSERVED'
+   AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+   AND e.signal_next_action='VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'
+   AND e.observed_at BETWEEN NEW.started_at AND NEW.finished_at
+  FOR UPDATE OF e,x;
+  v:=a.current_source_verification_receipt;
+  digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((v-'receipt_sha256')::text,'UTF8')),'hex');
+  IF NOT coalesce(v @> ((a.bound_scope-ARRAY['lease_expires_at','worker_started_at'])||
+    pg_catalog.jsonb_build_object('receipt_sha256',digest,'owner_id',a.owner_id,'shift_id',a.shift_id,
+     'status','EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN','original_work_id',a.original_work_id,
+     'source_ref',a.source_ref,'historical_review_receipt_sha256',a.previous_receipt_sha256,
+     'qualifier_receipt_sha256',a.source_receipt_sha256,'continuity_head_sha256',a.continuity_head_sha256,
+     'continuity_revision',a.continuity_revision,'worker_run_id',NEW.run_id,'current_execution_target_qualified',false,
+     'execution_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false)),false)
+   OR v->>'next_qualified_action' IS DISTINCT FROM (CASE WHEN v->>'observed_source_head_sha'=v->>'target_current_source_head_sha'
+    THEN 'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'
+    ELSE 'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY' END)
+  THEN RETURN NEW;END IF;
+  INSERT INTO reality_internal.final_loop_resume_conditions_v1(
+   shift_id,owner_id,original_work_id,source_ref,condition_kind,subscribed_receipt_sha256,
+   continuity_head_sha256,continuity_revision,next_qualified_action,unresolved_proof_gates,proposed_transition)
+  VALUES(a.shift_id,a.owner_id,a.original_work_id,a.source_ref,'QUALIFIER_PROOF_CHANGED',digest,
+   a.continuity_head_sha256,a.continuity_revision,v->>'next_qualified_action',
+   CASE WHEN v->'source_head_matches_qualified_target'='true'::jsonb THEN '["DISTINCT_FROZEN_TEST_QUALIFICATION_REQUIRED"]'::jsonb
+    ELSE '["CURRENT_SOURCE_REQUALIFICATION_REQUIRED"]'::jsonb END,'RECOVER')
+  ON CONFLICT DO NOTHING;
+  RETURN NEW;
+ END IF;
+ SELECT x.* INTO STRICT a FROM reality_internal.governed_worker_release_approvals_v1 x
+ JOIN reality_internal.final_loop_resume_events_v1 e ON e.release_continuation_claim_id=x.claim_id
+  AND e.event_id::text=x.runtime_scope->>'event_id' AND e.governed_wake_worker_run_id=NEW.run_id
+  AND e.state='SHADOW_OBSERVED' AND e.owner_id=x.owner_id AND e.shift_id=x.shift_id
+  AND e.source_receipt_sha256=x.runtime_scope->>'investigation_receipt_sha256'
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id::text=x.runtime_scope->>'lease_id'
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+  AND NEW.started_at>=l.claimed_at AND NEW.finished_at<=l.lease_expires_at
+ WHERE x.state='CLAIMED_ONCE' AND x.runtime_scope @> pg_catalog.jsonb_build_object(
+  'authority_lane','ISOLATED_HISTORICAL_CHECKPOINT','worker_run_id',NEW.run_id,'execution_wake_claimed',true,'production_changed',false)
+ FOR UPDATE OF x;
+ v:=a.runtime_scope->'independent_review_receipt';
+ digest:=v->>'independent_review_receipt_sha256';
+ IF v IS NULL OR digest IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+  pg_catalog.convert_to((v-'independent_review_receipt_sha256')::text,'UTF8')),'hex')
+  OR NOT coalesce(v @> pg_catalog.jsonb_build_object('status','PINNED_HISTORICAL_SOURCE_REOBSERVED',
+   'owner_id',a.owner_id,'shift_id',a.shift_id,'claim_id',a.claim_id,'review_worker_run_id',NEW.run_id,
+   'review_event_id',a.runtime_scope->>'event_id','investigation_receipt_sha256',a.runtime_scope->>'investigation_receipt_sha256',
+   'reviewer_assignment_receipt_sha256',a.runtime_scope->'reviewer_assignment'->>'assignment_receipt_sha256',
+   'independent_review_receipt_recorded',true,'historical_source_verified',true,'current_execution_target_qualified',false,
+   'execution_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false),false)
+  OR (v->>'completed_at')::timestamptz NOT BETWEEN NEW.started_at AND NEW.finished_at
+ THEN RETURN NEW;END IF;
+ INSERT INTO reality_internal.final_loop_resume_conditions_v1(
+  shift_id,owner_id,original_work_id,source_ref,condition_kind,subscribed_receipt_sha256,
+  continuity_head_sha256,continuity_revision,next_qualified_action,unresolved_proof_gates,proposed_transition)
+ VALUES(a.shift_id,a.owner_id,v->>'original_work_id',v->>'source_ref','QUALIFIER_DIAGNOSTIC_DEMAND',digest,
+  v->>'continuity_head_sha256',(v->>'continuity_revision')::bigint,
+  'VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW','["INDEPENDENT_CURRENT_SOURCE_READ_REQUIRED"]'::jsonb,'RECOVER')
+ ON CONFLICT DO NOTHING;
+ IF NOT FOUND THEN RETURN NEW;END IF;
+ qualifier:=a.runtime_scope->>'qualifier_receipt_sha256';
+ IF a.runtime_scope->'source_check_only' IS DISTINCT FROM 'true'::jsonb
+  OR coalesce(qualifier,'') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(a.runtime_scope->>'target_current_source_head_sha','') !~ '^[a-f0-9]{40}$'
+  OR a.expires_at<=pg_catalog.clock_timestamp() THEN RETURN NEW;END IF;
+ -- Insert on the existing resume bus. The active review lease defers
+ -- transport until its release callback, and the approval remains consumed.
+ INSERT INTO reality_internal.final_loop_resume_events_v1(event_id,owner_id,shift_id,original_work_id,source_ref,
+  signal_kind,signal_next_action,source_receipt_sha256,previous_receipt_sha256,event_causality_sha256,
+  continuity_head_sha256,continuity_revision,release_continuation_claim_id)
+ VALUES(pg_catalog.gen_random_uuid(),a.owner_id,a.shift_id,v->>'original_work_id',v->>'source_ref',
+  'QUALIFIER_DIAGNOSTIC_DEMAND','VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW',qualifier,digest,
+  'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws('|',a.shift_id,
+   v->>'original_work_id',v->>'continuity_head_sha256',v->>'continuity_revision',digest,qualifier),'UTF8')),'hex'),
+  v->>'continuity_head_sha256',(v->>'continuity_revision')::bigint,a.claim_id);
+ RETURN NEW;
+EXCEPTION WHEN no_data_found OR too_many_rows OR invalid_text_representation THEN RETURN NEW;
+END $fn$;
+REVOKE ALL ON FUNCTION reality_internal.on_final_loop_isolated_review_completion_v1() FROM PUBLIC,anon,authenticated,service_role;
+DROP TRIGGER IF EXISTS final_loop_completed_investigation_wake_v1 ON reality_internal.signed_worker_actual_runs_v1;
+CREATE TRIGGER final_loop_completed_investigation_wake_v1 AFTER UPDATE OF status ON reality_internal.signed_worker_actual_runs_v1
+ FOR EACH ROW WHEN (OLD.status='STARTED' AND NEW.status='COMPLETED' AND
+  (NEW.worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION' OR
+   (OLD.worker_stage='EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION' AND NEW.worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION')))
+ EXECUTE FUNCTION reality_internal.on_final_loop_isolated_review_completion_v1();
+
+-- Do not accept a successful worker reply in lieu of the completion trigger's
+-- durable, independently read next-action obligation.
+CREATE OR REPLACE FUNCTION public.reality_read_isolated_checkpoint_review_continuation_v1(
+ p_claim_id uuid,p_worker_run_id uuid,p_event_id uuid)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $fn$
+ SELECT pg_catalog.jsonb_build_object('status','ISOLATED_REVIEW_CURRENT_SOURCE_OBLIGATION_RECORDED',
+  'owner_id',a.owner_id,'shift_id',a.shift_id,'original_work_id',c.original_work_id,'review_event_id',p_event_id,
+  'review_worker_run_id',p_worker_run_id,'independent_review_receipt_sha256',c.subscribed_receipt_sha256,
+  'next_qualified_action',c.next_qualified_action,'current_execution_target_qualified',false,
+  'execution_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false)
+ FROM reality_internal.governed_worker_release_approvals_v1 a
+ JOIN reality_internal.final_loop_resume_events_v1 e ON e.event_id=p_event_id AND e.release_continuation_claim_id=a.claim_id
+  AND e.governed_wake_worker_run_id=p_worker_run_id AND e.state='SHADOW_OBSERVED' AND e.owner_id=a.owner_id AND e.shift_id=a.shift_id
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=p_worker_run_id AND r.status='COMPLETED'
+  AND r.worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION'
+ JOIN reality_internal.final_loop_resume_conditions_v1 c ON c.shift_id=a.shift_id AND c.owner_id=a.owner_id
+  AND c.original_work_id=e.original_work_id AND c.source_ref=e.source_ref AND c.condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+  AND c.continuity_head_sha256=e.continuity_head_sha256 AND c.continuity_revision=e.continuity_revision
+  AND c.subscribed_receipt_sha256=a.runtime_scope->'independent_review_receipt'->>'independent_review_receipt_sha256'
+  AND c.next_qualified_action='VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'
+ JOIN reality_internal.final_loop_resume_events_v1 next ON next.release_continuation_claim_id=a.claim_id
+  AND next.owner_id=c.owner_id AND next.shift_id=c.shift_id AND next.original_work_id=c.original_work_id
+  AND next.source_ref=c.source_ref AND next.previous_receipt_sha256=c.subscribed_receipt_sha256
+  AND next.signal_kind=c.condition_kind AND next.signal_next_action=c.next_qualified_action
+  AND next.source_receipt_sha256=a.runtime_scope->>'qualifier_receipt_sha256'
+ WHERE current_user='service_role' AND reality_internal.isolated_checkpoint_database_identity_v1() IS TRUE
+  AND a.claim_id=p_claim_id AND a.state='CLAIMED_ONCE'
+  AND a.runtime_scope @> pg_catalog.jsonb_build_object('authority_lane','ISOLATED_HISTORICAL_CHECKPOINT','worker_run_id',p_worker_run_id,
+   'event_id',p_event_id,'execution_wake_claimed',true,'production_changed',false)
+  AND c.subscribed_receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   ((a.runtime_scope->'independent_review_receipt')-'independent_review_receipt_sha256')::text,'UTF8')),'hex')
+$fn$;
+REVOKE ALL ON FUNCTION public.reality_read_isolated_checkpoint_review_continuation_v1(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_isolated_checkpoint_review_continuation_v1(uuid,uuid,uuid) TO service_role;
 
 -- Isolated implementation of the existing notifier, invoked by the existing
 -- final_loop_governed_resume_v1 trigger. No separate queue or trigger.
@@ -383,26 +708,40 @@ BEGIN
   OR coalesce(pinned_sha,'') !~ '^[a-f0-9]{40}$'
   OR target IS NULL OR target LIKE 'https://reality-signed-worker-maloney2323-5310s-projects.vercel.app/%'
  THEN RETURN NULL;END IF;
- SELECT x.owner_id,x.shift_id,x.release_sha,x.runtime_scope,e.event_id
+ SELECT x.owner_id,x.shift_id,x.release_sha,x.runtime_scope,e.event_id,
+  e.signal_kind,CASE WHEN e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' THEN pg_catalog.gen_random_uuid() ELSE (x.runtime_scope->>'nonce')::uuid END AS wake_nonce
  INTO a FROM reality_internal.governed_worker_release_approvals_v1 x
  JOIN reality_internal.final_loop_resume_events_v1 e
-  ON e.event_id::text=x.runtime_scope->>'event_id' AND e.shift_id=x.shift_id AND e.owner_id=x.owner_id
+  ON e.shift_id=x.shift_id AND e.owner_id=x.owner_id AND
+  (e.event_id::text=x.runtime_scope->>'event_id' OR e.release_continuation_claim_id=x.claim_id)
  JOIN reality_internal.final_loop_resume_conditions_v1 c
   ON c.shift_id=e.shift_id AND c.owner_id=e.owner_id AND c.original_work_id=e.original_work_id
   AND c.source_ref=e.source_ref AND c.condition_kind=e.signal_kind
   AND c.subscribed_receipt_sha256=e.previous_receipt_sha256
   AND c.continuity_head_sha256=e.continuity_head_sha256 AND c.continuity_revision=e.continuity_revision
  WHERE (p_shift_id IS NULL OR e.shift_id=p_shift_id)
-  AND x.state='APPROVED_ONCE' AND x.approved_at IS NOT NULL AND x.expires_at>now_at
+  AND x.approved_at IS NOT NULL AND x.expires_at>now_at
+  AND ((x.state='APPROVED_ONCE' AND e.event_id::text=x.runtime_scope->>'event_id'
   AND x.runtime_scope @> '{"authority_lane":"ISOLATED_HISTORICAL_CHECKPOINT","runtime_database_project_ref":"txqgqqievsttobujcsli","execution_wake_claimed":false}'::jsonb
-  AND x.release_sha=pinned_sha AND target='https://'||x.scheduled_alias||'/api/reality/governed-employee-shift-worker'
+
   AND e.previous_receipt_sha256=x.approval_receipt_sha256
   AND e.source_receipt_sha256=x.runtime_scope->>'investigation_receipt_sha256'
+  AND e.signal_kind='VERIFIED_INVESTIGATION_REVIEW' AND e.signal_next_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY')
+  OR (x.state='CLAIMED_ONCE' AND e.release_continuation_claim_id=x.claim_id
+   AND x.runtime_scope @> '{"authority_lane":"ISOLATED_HISTORICAL_CHECKPOINT","runtime_database_project_ref":"txqgqqievsttobujcsli","execution_wake_claimed":true,"source_check_only":true}'::jsonb
+   AND NOT (x.runtime_scope ? 'source_check_scope')
+   AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND e.signal_next_action='VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'
+   AND c.next_qualified_action=e.signal_next_action
+   AND e.previous_receipt_sha256=x.runtime_scope->'independent_review_receipt'->>'independent_review_receipt_sha256'
+   AND e.source_receipt_sha256=x.runtime_scope->>'qualifier_receipt_sha256'
+   AND EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 prior
+    WHERE prior.claim_id::text=x.runtime_scope->>'lease_id' AND prior.released_at IS NOT NULL)))
+  AND x.release_sha=pinned_sha AND target='https://'||x.scheduled_alias||'/api/reality/governed-employee-shift-worker'
   AND e.original_work_id=x.runtime_scope->>'original_work_id'
   AND e.source_ref=x.runtime_scope->>'source_ref'
   AND e.continuity_head_sha256=x.runtime_scope->>'continuity_head_sha256'
   AND e.continuity_revision::text=x.runtime_scope->>'continuity_revision'
-  AND e.signal_kind='QUALIFIER_PROOF_CHANGED' AND e.signal_next_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'
+
   AND e.state='SHADOW_PENDING' AND e.governed_wake_requested_at IS NOT NULL
   AND NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 l
    WHERE l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL AND l.lease_expires_at>now_at)
@@ -413,13 +752,14 @@ BEGIN
   'Authorization','Bearer '||token,'x-vercel-protection-bypass',bypass,'Content-Type','application/json',
   'x-reality-governed-owner-id',a.owner_id,'x-reality-governed-shift-id',a.shift_id,
   'x-reality-governed-plan-fingerprint',a.runtime_scope->>'plan_fingerprint',
-  'x-reality-governed-event-id',a.event_id,'x-reality-governed-wake-nonce',a.runtime_scope->>'nonce',
+  'x-reality-governed-event-id',a.event_id,'x-reality-governed-wake-nonce',a.wake_nonce,
+  'x-reality-governed-source-check',CASE WHEN a.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' THEN '1' ELSE '0' END,
   'x-reality-governed-wake-kind','DIAGNOSTIC','x-reality-governed-release-sha',a.release_sha),
   timeout_milliseconds:=45000);
  IF req IS NULL OR req<1 THEN RAISE EXCEPTION 'ISOLATED_CHECKPOINT_WAKE_TRANSPORT_NOT_QUEUED';END IF;
  UPDATE reality_internal.final_loop_resume_events_v1
  SET governed_wake_request_id=req,governed_wake_queued_at=now_at,
-  governed_wake_nonce=(a.runtime_scope->>'nonce')::uuid WHERE event_id=a.event_id;
+  governed_wake_nonce=a.wake_nonce WHERE event_id=a.event_id;
  RETURN req;
 END $fn$;
 REVOKE ALL ON FUNCTION reality_internal.notify_final_loop_governed_trigger_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
@@ -553,3 +893,180 @@ EXCEPTION WHEN no_data_found OR too_many_rows THEN
 END $fn$;
 REVOKE ALL ON FUNCTION public.reality_read_signed_infrastructure_blocker_v1(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_signed_infrastructure_blocker_v1(uuid,uuid,uuid,text) TO service_role;
+
+-- Only a completed review may open a read-only check of the approved
+-- baseline. Lock the event, release and lease on claim and on receipt write.
+-- There is no second use of the review approval and no live shift row.
+CREATE OR REPLACE FUNCTION public.reality_claim_isolated_current_source_v1(
+ p_owner_id uuid,p_shift_id uuid,p_event_id uuid,p_nonce uuid,p_plan_fingerprint text,
+ p_release_sha text,p_deployment_id text,p_worker_run_id uuid,p_lease_id uuid,p_baseline_sha256 text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
+DECLARE a record; scope jsonb; at_time timestamptz:=pg_catalog.clock_timestamp();
+BEGIN
+ IF current_user<>'service_role' OR reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
+ THEN RAISE EXCEPTION 'ISOLATED_SOURCE_SERVICE_REQUIRED';END IF;
+ SELECT x.runtime_scope s,x.claim_id,x.approval_receipt_sha256,e.previous_receipt_sha256,e.source_receipt_sha256,
+  l.lease_expires_at,r.started_at INTO STRICT a
+ FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_worker_release_approvals_v1 x ON x.claim_id=e.release_continuation_claim_id
+  AND x.owner_id=e.owner_id AND x.shift_id=e.shift_id AND x.state='CLAIMED_ONCE'
+  AND x.release_sha=p_release_sha AND x.expires_at>at_time AND x.approved_at IS NOT NULL
+  AND x.capability_key='REQUALIFY_EXISTING_CONTINUITY_SOURCE'
+  AND x.runtime_scope @> pg_catalog.jsonb_build_object('authority_lane','ISOLATED_HISTORICAL_CHECKPOINT',
+   'runtime_database_project_ref','txqgqqievsttobujcsli','execution_wake_claimed',true,
+   'target_deployment_id',p_deployment_id,'plan_fingerprint',p_plan_fingerprint,'source_baseline_sha256',p_baseline_sha256,
+   'source_check_only',true,'original_work_id',e.original_work_id,'source_ref',e.source_ref,
+   'continuity_head_sha256',e.continuity_head_sha256,'continuity_revision',e.continuity_revision,
+   'qualifier_receipt_sha256',e.source_receipt_sha256,'replay_authorized',false,'installation_authorized',false,'production_changed',false)
+ JOIN reality_internal.final_loop_resume_events_v1 old ON old.event_id::text=x.runtime_scope->>'event_id'
+  AND old.state='SHADOW_OBSERVED' AND old.release_continuation_claim_id=x.claim_id
+  AND old.owner_id=e.owner_id AND old.shift_id=e.shift_id AND old.original_work_id=e.original_work_id
+  AND old.source_ref=e.source_ref AND old.source_receipt_sha256=x.runtime_scope->>'investigation_receipt_sha256'
+  AND old.previous_receipt_sha256=x.approval_receipt_sha256 AND old.governed_wake_worker_run_id::text=x.runtime_scope->>'worker_run_id'
+ JOIN reality_internal.signed_worker_actual_runs_v1 review ON review.run_id=old.governed_wake_worker_run_id
+  AND review.status='COMPLETED' AND review.worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION'
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 prior ON prior.claim_id::text=x.runtime_scope->>'lease_id'
+  AND prior.released_at>=review.finished_at AND review.finished_at<=prior.lease_expires_at
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease_id AND l.released_at IS NULL
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.lease_expires_at>at_time AND l.claimed_at>=prior.released_at
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=p_worker_run_id AND r.status='STARTED'
+  AND r.worker_stage='EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION'
+  AND r.finished_at IS NULL AND r.started_at>=l.claimed_at AND r.started_at<=at_time AND r.run_id<>review.run_id
+  AND r.run_id::text<>x.runtime_scope->'reviewer_assignment'->>'triage_worker_run_id'
+ JOIN reality_internal.final_loop_resume_conditions_v1 c ON c.owner_id=e.owner_id AND c.shift_id=e.shift_id
+  AND c.original_work_id=e.original_work_id AND c.source_ref=e.source_ref AND c.condition_kind=e.signal_kind
+  AND c.next_qualified_action=e.signal_next_action AND c.subscribed_receipt_sha256=e.previous_receipt_sha256
+  AND c.continuity_head_sha256=e.continuity_head_sha256 AND c.continuity_revision=e.continuity_revision
+ WHERE e.event_id=p_event_id AND e.owner_id=p_owner_id AND e.shift_id=p_shift_id AND e.state='SHADOW_PENDING'
+  AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND e.signal_next_action='VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'
+  AND e.governed_wake_nonce=p_nonce AND e.governed_wake_request_id IS NOT NULL AND e.governed_wake_worker_run_id IS NULL
+  AND e.governed_wake_queued_at BETWEEN at_time-interval '5 minutes' AND at_time
+  AND e.current_source_verification_receipt IS NULL AND NOT (x.runtime_scope ? 'source_check_scope')
+  AND e.previous_receipt_sha256=x.runtime_scope->'independent_review_receipt'->>'independent_review_receipt_sha256'
+  AND e.previous_receipt_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   ((x.runtime_scope->'independent_review_receipt')-'independent_review_receipt_sha256')::text,'UTF8')),'hex')
+  AND e.event_causality_sha256='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+   pg_catalog.concat_ws('|',e.shift_id,e.original_work_id,e.continuity_head_sha256,e.continuity_revision,
+    e.previous_receipt_sha256,e.source_receipt_sha256),'UTF8')),'hex')
+  AND x.runtime_scope->'reviewer_assignment'=reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(x.runtime_scope)
+ FOR UPDATE OF e,x,l,r;
+ scope:=pg_catalog.jsonb_build_object('event_id',p_event_id,'owner_id',p_owner_id,'shift_id',p_shift_id,
+  'original_work_id',a.s->>'original_work_id','source_ref',a.s->>'source_ref',
+  'continuity_root_id',a.s->'reviewer_assignment'->>'continuity_root_id','continuity_head_sha256',a.s->>'continuity_head_sha256',
+  'continuity_revision',a.s->'continuity_revision','historical_review_receipt_sha256',a.previous_receipt_sha256,
+  'historical_review_worker_run_id',a.s->>'worker_run_id','qualifier_receipt_sha256',a.source_receipt_sha256,
+  'target_current_source_head_sha',a.s->>'target_current_source_head_sha','worker_run_id',p_worker_run_id,
+  'worker_lease_id',p_lease_id,'lease_expires_at',a.lease_expires_at,'worker_started_at',a.started_at,
+  'source_check_only',true,'investigation_authorized',false,'execution_authorized',false,'replay_authorized',false);
+ UPDATE reality_internal.final_loop_resume_events_v1 SET governed_wake_worker_run_id=p_worker_run_id
+ WHERE event_id=p_event_id AND governed_wake_worker_run_id IS NULL;
+ IF NOT FOUND THEN RAISE EXCEPTION 'ISOLATED_SOURCE_CLAIM_CONFLICT';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=a.s||pg_catalog.jsonb_build_object('source_check_scope',scope)
+ WHERE claim_id=a.claim_id AND runtime_scope=a.s;
+ IF NOT FOUND THEN RAISE EXCEPTION 'ISOLATED_SOURCE_RELEASE_CHANGED';END IF;
+ RETURN pg_catalog.jsonb_build_object('status','ISOLATED_CURRENT_SOURCE_CLAIMED','event_id',p_event_id,'owner_id',p_owner_id,
+  'shift_id',p_shift_id,'worker_run_id',p_worker_run_id,'source_check_scope',scope,'execution_authorized',false,
+  'installation_authorized',false,'production_changed',false,'original_job_completed',false,
+  'release_witness',pg_catalog.jsonb_build_object('status','ISOLATED_CURRENT_SOURCE_RELEASE_WITNESSED',
+   'release_sha',p_release_sha,'shift_id',p_shift_id,'worker_run_id',p_worker_run_id,'lease_id',p_lease_id,
+   'event_id',p_event_id,'approval_receipt_sha256',a.approval_receipt_sha256,'source_baseline_sha256',p_baseline_sha256,
+   'production_changed',false,'original_job_completed',false));
+EXCEPTION WHEN no_data_found OR too_many_rows THEN RETURN NULL;
+END $fn$;
+REVOKE ALL ON FUNCTION public.reality_claim_isolated_current_source_v1(uuid,uuid,uuid,uuid,text,text,text,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_claim_isolated_current_source_v1(uuid,uuid,uuid,uuid,text,text,text,uuid,uuid,text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_settle_isolated_current_source_verification_v1(
+ p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_release_sha text,p_observation jsonb DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $fn$
+DECLARE ev record; scope jsonb; verdict jsonb; digest text; first_at timestamptz; second_at timestamptz; completed_source_run boolean; next_action text; proof_gates jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'SOURCE_VERIFICATION_SERVICE_ONLY';END IF;
+ SELECT e.* INTO ev FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease_id AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp()
+ WHERE e.event_id=p_event_id AND e.governed_wake_worker_run_id=p_worker_run_id FOR UPDATE OF e,l;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ SELECT a.runtime_scope->'source_check_scope',r.status='COMPLETED' INTO STRICT scope,completed_source_run
+ FROM reality_internal.governed_worker_release_approvals_v1 a
+ JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=p_worker_run_id AND (
+    (r.status='STARTED' AND r.finished_at IS NULL)
+    OR (p_observation IS NULL AND r.status='COMPLETED'
+      AND r.worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION'
+      AND r.finished_at BETWEEN ev.observed_at AND pg_catalog.clock_timestamp()))
+ WHERE reality_internal.isolated_checkpoint_database_identity_v1() IS TRUE AND a.claim_id=ev.release_continuation_claim_id
+  AND a.owner_id=ev.owner_id AND a.shift_id=ev.shift_id AND a.release_sha=p_release_sha
+  AND a.state='CLAIMED_ONCE' AND a.expires_at>pg_catalog.clock_timestamp()
+  AND a.runtime_scope->>'authority_lane'='ISOLATED_HISTORICAL_CHECKPOINT'
+  AND a.runtime_scope->'source_check_scope' @> pg_catalog.jsonb_build_object(
+   'worker_run_id',p_worker_run_id,'worker_lease_id',p_lease_id,'event_id',p_event_id,'source_check_only',true,
+   'owner_id',ev.owner_id,'shift_id',ev.shift_id,'original_work_id',ev.original_work_id,'source_ref',ev.source_ref,
+   'qualifier_receipt_sha256',ev.source_receipt_sha256,'historical_review_receipt_sha256',ev.previous_receipt_sha256,
+   'target_current_source_head_sha',a.runtime_scope->>'target_current_source_head_sha',
+   'continuity_head_sha256',ev.continuity_head_sha256,'continuity_revision',ev.continuity_revision)
+ FOR UPDATE OF a,r;
+ IF scope IS NULL THEN RETURN NULL;END IF;
+ IF p_observation IS NULL THEN
+  verdict:=ev.current_source_verification_receipt;
+  IF ev.state<>'SHADOW_OBSERVED' OR verdict IS NULL OR verdict->>'receipt_sha256' IS DISTINCT FROM
+    'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to((verdict-'receipt_sha256')::text,'UTF8')),'hex')
+  THEN RETURN NULL;END IF;
+  -- A completion attestation does not establish that the next obligation
+  -- was committed. Independently read the receipt-keyed Final Loop return.
+  IF completed_source_run THEN
+   next_action:=CASE WHEN verdict->>'observed_source_head_sha'=scope->>'target_current_source_head_sha'
+    THEN 'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'
+    ELSE 'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY' END;
+   proof_gates:=CASE WHEN verdict->'source_head_matches_qualified_target'='true'::jsonb
+    THEN '["DISTINCT_FROZEN_TEST_QUALIFICATION_REQUIRED"]'::jsonb ELSE '["CURRENT_SOURCE_REQUALIFICATION_REQUIRED"]'::jsonb END;
+   IF verdict->>'next_qualified_action' IS DISTINCT FROM next_action OR
+    (SELECT count(*) FROM reality_internal.final_loop_resume_conditions_v1 c
+     WHERE c.owner_id=ev.owner_id AND c.shift_id=ev.shift_id AND c.original_work_id=ev.original_work_id
+      AND c.source_ref=ev.source_ref AND c.continuity_head_sha256=ev.continuity_head_sha256
+      AND c.continuity_revision=ev.continuity_revision AND c.condition_kind='QUALIFIER_PROOF_CHANGED'
+      AND c.subscribed_receipt_sha256=verdict->>'receipt_sha256' AND c.next_qualified_action=next_action
+      AND c.unresolved_proof_gates=proof_gates AND c.proposed_transition='RECOVER')<>1
+   THEN RETURN NULL; END IF;
+   RETURN verdict||pg_catalog.jsonb_build_object('receipt_independently_reread',true,
+    'qualification_obligation_independently_reread',true,'execution_authorized',false);
+  END IF;
+  RETURN verdict||pg_catalog.jsonb_build_object('receipt_independently_reread',true);
+ END IF;
+ IF ev.state<>'SHADOW_PENDING' OR ev.current_source_verification_receipt IS NOT NULL OR NOT coalesce(
+  p_observation @> ((scope-ARRAY['target_current_source_head_sha','lease_expires_at','worker_started_at','source_check_only','event_id','worker_lease_id','historical_review_worker_run_id'])||
+   pg_catalog.jsonb_build_object('wake_event_id',p_event_id,'release_sha',p_release_sha,
+    'expected_source_head_sha',scope->>'target_current_source_head_sha','independent_source_observation_completed',true,
+    'current_execution_target_qualified',false,'canonical_source_receipt_recorded',false,
+    'read_only',true,'original_job_completed',false,'installation_authorized',false,'production_changed',false)),false)
+  OR coalesce(p_observation->>'observed_source_head_sha','')!~'^[a-f0-9]{40}$'
+  OR coalesce(p_observation->>'provider_proof_sha256','')!~'^sha256:[a-f0-9]{64}$'
+  OR p_observation->>'status' IS DISTINCT FROM (CASE WHEN p_observation->>'observed_source_head_sha'=scope->>'target_current_source_head_sha'
+   THEN 'SIGNED_CURRENT_SOURCE_MATCHED_RECEIPT_REQUIRED' ELSE 'SIGNED_CURRENT_SOURCE_CHANGED_RECEIPT_REQUIRED' END)
+ THEN RETURN NULL;END IF;
+ first_at:=(p_observation->>'first_checked_at')::timestamptz;
+ second_at:=(p_observation->>'second_checked_at')::timestamptz;
+ IF first_at IS NULL OR second_at IS NULL OR first_at<(scope->>'worker_started_at')::timestamptz
+  OR first_at>second_at OR second_at>pg_catalog.clock_timestamp()
+  OR pg_catalog.clock_timestamp()>=(scope->>'lease_expires_at')::timestamptz THEN RETURN NULL;END IF;
+ verdict:=(scope-ARRAY['lease_expires_at','worker_started_at'])||pg_catalog.jsonb_build_object(
+  'status','EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN','release_sha',p_release_sha,
+  'observed_source_head_sha',p_observation->>'observed_source_head_sha','provider_proof_sha256',p_observation->>'provider_proof_sha256',
+  'first_checked_at',first_at,'second_checked_at',second_at,
+  'source_head_matches_qualified_target',p_observation->>'observed_source_head_sha'=scope->>'target_current_source_head_sha',
+  'next_qualified_action',CASE WHEN p_observation->>'observed_source_head_sha'=scope->>'target_current_source_head_sha'
+   THEN 'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'
+   ELSE 'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY' END,
+  'canonical_source_receipt_recorded',true,'current_execution_target_qualified',false,'read_only',true,
+  'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+ digest:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(verdict::text,'UTF8')),'hex');
+ verdict:=verdict||pg_catalog.jsonb_build_object('receipt_sha256',digest);
+ UPDATE reality_internal.final_loop_resume_events_v1 SET current_source_verification_receipt=verdict,
+  state='SHADOW_OBSERVED',observed_at=pg_catalog.clock_timestamp()
+ WHERE event_id=p_event_id AND governed_wake_worker_run_id=p_worker_run_id AND state='SHADOW_PENDING'
+  AND current_source_verification_receipt IS NULL;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ RETURN verdict||pg_catalog.jsonb_build_object('receipt_independently_reread',false);
+EXCEPTION WHEN no_data_found OR too_many_rows OR invalid_datetime_format OR datetime_field_overflow THEN RETURN NULL;
+END $fn$;
+REVOKE ALL ON FUNCTION public.reality_settle_isolated_current_source_verification_v1(uuid,uuid,uuid,text,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_settle_isolated_current_source_verification_v1(uuid,uuid,uuid,text,jsonb) TO service_role;

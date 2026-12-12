@@ -139,6 +139,14 @@ const literal=x=>x===null?'NULL':Array.isArray(x)?'ARRAY['+x.map(literal).join('
  "'"+String(x).replaceAll("'","''")+"'";
 const db={project,url:origin,strictSecrets:true,secretKey:'fixture-local-transport-only'};
 let modelCalls=0,sourceReads=0;
+const candidate={
+ question:'Did the unavailable read hide an existing source lineage receipt?',
+ hypothesis:'The current lineage receipt was temporarily inaccessible.',
+ alternative:'No lineage receipt was originally committed.',
+ falsifying_observation:'An independent complete admission history has no matching receipt.',
+ if_disproved:'Inspect the original admission transaction before proposing any new work.',
+ estimated_decision_impact:3,estimated_effort:1
+};
 const result=x=>new Response(JSON.stringify(x),{status:200});
 const failures=[];
 const now=new Date().toISOString();
@@ -154,8 +162,16 @@ globalThis.fetch=async(url,init)=>{
   const input=JSON.parse(args.input[1].content[0].text);
   assert.deepEqual(input.read_failures,[{source:releaseRead?'RELEASE_DIAGNOSTIC':'CHAT_OPERATIONAL_INCIDENTS',failure:'TIMEOUT',cause_verified:false}]);
   const ids=args.text.format.schema.properties.employee_function_id.enum;
+  const ppf=input.universe_ppf;
+  assert.equal(input.self_inquiry_questions,undefined);
+  assert.equal(ppf.execution_authorized,false);
+  assert.equal(ppf.present.original_work_id,input.source_evidence.original_work_id);
+  const gate=ppf.targets.find(x=>x.subject==='SOURCE_LINEAGE_UNVERIFIED');
+  assert.equal(gate.anchor,input.evidence_sha256);
+  assert.ok(args.text.format.schema.properties.inquiry_candidates.items.properties.target.enum.includes(gate.id));
   return result({status:'completed',id:'resp_isolated',output_text:JSON.stringify({
    employee_function_id:ids[0],reviewer_function_id:ids[1],
+   inquiry_candidates:[{...candidate,target:gate.id}],
    diagnosis:'The current original lacks verified lineage. An unavailable incident read does not prove the underlying cause.',
    proposed_upgrade:'Compare current source evidence with the frozen shift admission ledger and reconcile any discrepancy.',
    independent_test_requirement:'Reobserve the frozen source head and the exact investigation receipt in a separate signed review.',
@@ -237,6 +253,13 @@ async function deliver(id,expected){
 }
 await deliver(1,'DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED');
 assert.equal(count(),2,'lease release must automatically request the independent review');
+// Read the stored proposal independently before delivering the reviewer wake.
+const saved=JSON.parse(query(`SELECT json_build_object('diagnosis',diagnosis,'proof',independent_test_requirement)
+ FROM reality_internal.owner_shift_continuity_incidents_v1 WHERE investigation_receipt_sha256 IS NOT NULL`));
+for(const text of [candidate.question,candidate.hypothesis,candidate.alternative,'SOURCE_LINEAGE_UNVERIFIED'])
+ assert.ok(saved.diagnosis.includes(text));
+for(const text of [candidate.falsifying_observation,candidate.if_disproved])assert.ok(saved.proof.includes(text));
+console.log('PPF question, rival explanations and falsification evidence read back before independent review');
 await deliver(2,'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN');
 assert.equal(modelCalls,1);assert.equal(sourceReads,3);
 assert.deepEqual(failures,[]);

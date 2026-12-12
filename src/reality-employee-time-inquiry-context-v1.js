@@ -129,3 +129,52 @@ export function projectRealityEmployeeTimeInquiryContext({
   production_changed:false
  });
 }
+
+// The investigator can propose questions only against evidence slots built
+// by Universe for this claim. No question text or industry labels live here.
+const inquiryBounds=Object.freeze({
+ question:[15,150],hypothesis:[12,120],alternative:[12,120],
+ falsifying_observation:[15,180],if_disproved:[15,140]
+});
+const estimate={type:'integer',enum:[1,2,3]};
+export function temporalCandidateSchema(inquiry){
+ const properties={
+  target:{type:'string',enum:inquiry.targets.map(x=>x.id)},
+  ...Object.fromEntries(Object.entries(inquiryBounds).map(([key,[min,max]])=>
+   [key,{type:'string',pattern:'^.{'+min+','+max+'}$'}])),
+  estimated_decision_impact:estimate,estimated_effort:estimate
+ };
+ return {type:'array',minItems:1,maxItems:inquiry.candidate_limit,
+  items:{type:'object',additionalProperties:false,properties,required:Object.keys(properties)}};
+}
+
+// Ordinal estimates are advisory. Rank only *within* the independently
+// constrained scope. Never convert a model score into spending authority.
+export function selectTemporalInquiry(inquiry,candidates){
+ const invalid=()=>fail('MODEL_CANDIDATE_INVALID');
+ if(!Array.isArray(candidates)||!candidates.length||candidates.length>inquiry.candidate_limit)invalid();
+ const expected=temporalCandidateSchema(inquiry).items.required.sort().join(',');
+ const seen=new Set();
+ const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+ const ranked=candidates.map(c=>{
+  const target=inquiry.targets.find(x=>x.id===c?.target);
+  if(!target||Object.keys(c).sort().join(',')!==expected||
+   !estimate.enum.includes(c.estimated_effort)||!estimate.enum.includes(c.estimated_decision_impact))invalid();
+  const distinct=new Set();
+  for(const [field,[min,max]] of Object.entries(inquiryBounds)){
+   const s=c[field];
+   if(typeof s!=='string'||s.trim()!==s||s.length<min||s.length>max||
+    /[\p{Cc}\p{Cf}\u2028\u2029]|\[(GOVERNED_ACTION|BLOCKER_CLASS):/iu.test(s))invalid();
+   const key=normalize(s);
+   if(key.length<8||distinct.has(key))invalid();
+   distinct.add(key);
+  }
+  const key=normalize(c.question);
+  if(seen.has(key))invalid();
+  seen.add(key);
+  return {...c,dimension:target.dimension,estimated_value:c.estimated_decision_impact-c.estimated_effort};
+ });
+ ranked.sort((a,b)=>b.estimated_value-a.estimated_value||a.estimated_effort-b.estimated_effort);
+ return Object.freeze({...ranked[0],candidate_count:ranked.length,
+  independently_verified:false,execution_authorized:false,replay_authorized:false});
+}

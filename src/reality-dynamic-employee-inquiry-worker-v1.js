@@ -219,19 +219,24 @@ export async function generateOneEmployeeTemporalInquiry({
    fail('PROVIDER_RESULT_NOT_SOURCE_BOUND');
   let time=null;
   try{time=await readTime({ownerId,db,call:callRpc})}catch{}
+  if(time?.owner_id!==ownerId||time.owner_scope_verified!==true||time.read_only!==true)time=null;
   const past=time?.past?.status==='INDEPENDENT_HISTORY_VERIFIED'?
    time.past.verified_final_loop_receipts:null;
   const present=time?.present?.status==='OWNER_SHIFT_HISTORY_READBACK_VERIFIED'?
    time.present.active_shift_count:null;
   if(key.length<20||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,70}$/.test(model))
    fail('MODEL_PROVIDER_NOT_CONFIGURED');
+  const context=Universe.projectTemporalInquiry({
+   ownerId,sourceRef:claimed.source_ref,time,sourceVerified:true
+  });
   const modelInput=JSON.stringify({
    source_evidence:provider,
    existing_employee:{name:claimed.employee,function:role.role,
     responsibilities:role.responsibilities},
    past_independently_verified_final_receipts:past,
    present_active_shifts:present,
-   source_scoped_verified_experience:Universe.projectEmployeeSourceExperience({ownerId,sourceRef:claimed.source_ref,time}),
+   source_scoped_verified_experience:context.experience,
+   universe_ppf:context.inquiry,
    customer_mission:time?.owner_id===ownerId&&time.customer_mission?.owner_id===ownerId&&
     time.customer_mission.execution_authorized===false?time.customer_mission:null,
    future:claimed.source_title,
@@ -268,6 +273,8 @@ export async function generateOneEmployeeTemporalInquiry({
      'You are Reality intelligence acting for ONE existing business-function employee. '+
      'Develop one to six distinct unanswered inquiry candidates from the evidence and role. '+
      'Use any relevant Past, Present and Future perspectives; do not force a question where evidence is absent. '+
+     'Use universe_ppf targets to find gaps. Compare plausible explanations and prioritize independent evidence that could disprove your leading one. '+
+     'State how a contrary observation would change the recommendation. Missing history is unknown, never evidence of failure. '+
      'Propose concise categories that fit the source, not a fixed list. A hypothesis, inference or prediction is not verified. '+
      'State the evidence needed for each candidate. Select exactly one candidate verbatim as question; only it is recorded by this claim. '+
      'Investigate what the supplied provider snapshot '+

@@ -35,16 +35,18 @@ GRANT USAGE ON SCHEMA reality_internal,auth TO service_role,authenticated;
 CREATE TABLE public.universe_events(event_id uuid PRIMARY KEY,payload jsonb,provenance jsonb);
 CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,authorized_at timestamptz,closed_at timestamptz);
 CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid,worker_key text,claimed_at timestamptz,lease_expires_at timestamptz,released_at timestamptz);
-CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,started_at timestamptz,finished_at timestamptz);
+CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,started_at timestamptz,finished_at timestamptz,worker_stage text DEFAULT 'ISOLATED_CHECKPOINT_REVIEW');
 CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid,owner_id uuid,shift_id uuid,
  original_work_id text,source_ref text,continuity_head_sha256 text,continuity_revision integer,signal_kind text,event_causality_sha256 text,
  signal_next_action text,state text DEFAULT 'SHADOW_PENDING',governed_wake_nonce uuid,governed_wake_request_id bigint,
  created_at timestamptz DEFAULT clock_timestamp(),governed_wake_requested_at timestamptz,
  governed_wake_queued_at timestamptz,governed_wake_worker_run_id uuid,release_continuation_claim_id uuid,
- source_receipt_sha256 text,previous_receipt_sha256 text);
+ source_receipt_sha256 text,previous_receipt_sha256 text,observed_at timestamptz);
 GRANT SELECT ON public.universe_events,reality_internal.governed_employee_shifts_v1,
  reality_internal.governed_preview_shift_worker_leases_v1,reality_internal.signed_worker_actual_runs_v1 TO service_role;
+GRANT UPDATE ON reality_internal.governed_preview_shift_worker_leases_v1,reality_internal.signed_worker_actual_runs_v1 TO service_role;
 GRANT SELECT,UPDATE ON reality_internal.final_loop_resume_events_v1 TO service_role;
+GRANT SELECT ON reality_internal.final_loop_resume_conditions_v1 TO service_role;
 CREATE TABLE reality_internal.owner_shift_continuity_incidents_v1(
  incident_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  owner_id uuid NOT NULL,shift_id uuid NOT NULL,kind text NOT NULL,evidence_key text NOT NULL,
@@ -58,11 +60,16 @@ GRANT SELECT,INSERT ON reality_internal.owner_shift_continuity_incidents_v1 TO s
 CREATE FUNCTION reality_internal.on_final_loop_governed_wake_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fixture$
 BEGIN
+ IF TG_TABLE_NAME='governed_preview_shift_worker_leases_v1' THEN
+  PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NULL); RETURN NEW;
+ END IF;
  UPDATE reality_internal.final_loop_resume_events_v1
  SET governed_wake_requested_at=pg_catalog.clock_timestamp() WHERE event_id=NEW.event_id;
  PERFORM reality_internal.notify_final_loop_governed_trigger_v1(NEW.shift_id);
  RETURN NEW;
 END $fixture$;
+CREATE TRIGGER final_loop_governed_release_v1 AFTER UPDATE OF released_at ON reality_internal.governed_preview_shift_worker_leases_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
 CREATE TRIGGER final_loop_governed_resume_v1 AFTER INSERT ON reality_internal.final_loop_resume_events_v1
  FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
 \ir ../sql/reality-governed-signed-worker-release-control-plane-v1.sql
@@ -102,6 +109,10 @@ DECLARE
  approval jsonb;
  readback jsonb;
  claim jsonb;
+ review_claim uuid;
+ review_scope jsonb;
+ review_observation jsonb;
+ review_receipt jsonb;
  rid uuid;
  verifier_event uuid:='33333333-3333-4333-8333-333333333333';
  verifier jsonb;
@@ -109,10 +120,16 @@ DECLARE
  gap_receipt jsonb;
  gap_key text;
  incident uuid;
+ successor uuid; source_nonce uuid; source_run uuid:=gen_random_uuid(); source_lease uuid:=gen_random_uuid();
+ observed jsonb; source_scope jsonb; source_return jsonb;
 BEGIN
  data:=jsonb_build_object('source_project_ref','hvkfreoagbrphwghjajw','proof',jsonb_build_object(
   'status','EXACT_PINNED_BUILDER_TRIAGE_EVIDENCE_READ_ONLY','shift_id',sh,'original_work_id',original,
   'source_ref',source,'investigation_receipt_sha256',h,'continuity_head_sha256',h,'continuity_revision',1,
+  'owner_id','88888888-8888-4888-8888-888888888888','pinned_release_sha',repeat('1',40),
+  'source_tree_sha',repeat('2',40),'worker_source_blob_sha',repeat('3',40),'source_bytes',1024,
+  'incident_id','44444444-4444-4444-8444-444444444444','triage_event_id','55555555-5555-4555-8555-555555555555',
+  'triage_worker_run_id','66666666-6666-4666-8666-666666666666','continuity_root_id','77777777-7777-4777-8777-777777777777',
   'receipt_rechecked_in_ledger',true,'read_only',true,'execution_authorized',false,'review_authorized_by_reader',false,
   'replay_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false))::text;
  INSERT INTO public.universe_events VALUES(hist,jsonb_build_object('original_verified_export',data,
@@ -121,6 +138,8 @@ BEGIN
   'owner_id',own,'shift_id',sh,'release_sha',release,'release_ref',br,'capability_key',k,'scheduled_alias',target,
   'independent_ci_run_id',10,'provider_release_proof_sha256',h,'independent_isolation_proof_sha256',h,
   'execution_wake_claimed',false,'replay_authorized',false,'installation_authorized',false,'production_changed',false,
+  'source_check_only',true,'source_baseline_sha256',h,'source_proof_sha256',h,
+  'target_current_source_head_sha',repeat('a',40),'qualifier_receipt_sha256','sha256:'||repeat('c',64),
   'event_id',ev,'nonce',non,'archived_evidence_event_id',hist,'verified_export_sha256','sha256:'||encode(sha256(convert_to(data,'UTF8')),'hex'),
   'eligibility_sha256',h,'plan_fingerprint',h,'target_deployment_id','dpl_fixture','original_work_id',original,
   'source_ref',source,'investigation_receipt_sha256',h,'continuity_head_sha256',h,'continuity_revision',1);
@@ -140,6 +159,20 @@ BEGIN
   OR prepared->>'execution_authorized' IS DISTINCT FROM 'false'
   OR EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1)
  THEN RAISE EXCEPTION 'preparation created authority or failed: %',prepared;END IF;
+ IF NOT coalesce(prepared->'runtime_scope'->'reviewer_assignment' @> jsonb_build_object(
+  'schema','reality-isolated-checkpoint-independent-reviewer-assignment-v1',
+  'reviewer_function_id','quality_security_reliability','review_event_id',ev,
+  'shift_id',sh,'original_work_id',original,'investigation_receipt_sha256',h,
+  'historical_incident_id','44444444-4444-4444-8444-444444444444',
+  'triage_worker_run_id','66666666-6666-4666-8666-666666666666',
+  'independent_review_recorded',false,'execution_authorized',false),false)
+  OR prepared->'runtime_scope'->'reviewer_assignment'->>'assignment_receipt_sha256' IS DISTINCT FROM
+   'sha256:'||encode(sha256(convert_to(((prepared->'runtime_scope'->'reviewer_assignment')-'assignment_receipt_sha256')::text,'UTF8')),'hex')
+ THEN RAISE EXCEPTION 'new reviewer assignment not linked to immutable receipt: %',prepared;END IF;
+ IF public.reality_prepare_governed_signed_worker_release_v1(own,sh,target,release,br,k,repeat('d',40),br,10,h,h,
+  scope||jsonb_build_object('reviewer_assignment',jsonb_build_object('reviewer_function_id','software_engineering')))->>'status'
+  IS DISTINCT FROM 'ISOLATED_CHECKPOINT_REVIEWER_ASSIGNMENT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'caller supplied reviewer assignment accepted';END IF;
  rid:=(prepared->>'request_id')::uuid;
  IF public.reality_read_governed_signed_worker_release_approval_v1(own,sh,release,target,k)->>'status'
   IS DISTINCT FROM 'SIGNED_RELEASE_EXACT_OWNER_APPROVAL_NOT_FOUND' THEN RAISE EXCEPTION 'pending evidence is not approval';END IF;
@@ -163,6 +196,17 @@ BEGIN
   WHERE url='https://'||target||'/api/reality/governed-employee-shift-worker'
   AND headers->>'x-reality-governed-event-id'=ev::text AND headers->>'x-reality-governed-wake-nonce'=non::text)
  THEN RAISE EXCEPTION 'existing Auto Trigger did not enqueue the exact authorized wake once';END IF;
+ IF (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1
+   WHERE event_id=ev AND shift_id=sh AND owner_id=own
+    AND original_work_id=original AND source_ref=source
+    AND signal_kind='VERIFIED_INVESTIGATION_REVIEW'
+    AND signal_next_action='INDEPENDENTLY_REVIEW_VERIFIED_INVESTIGATION_NO_REPLAY'
+    AND source_receipt_sha256=h AND previous_receipt_sha256=approval->>'receipt_sha256')<>1
+  OR (SELECT count(*) FROM reality_internal.final_loop_resume_conditions_v1
+   WHERE shift_id=sh AND owner_id=own AND original_work_id=original
+    AND condition_kind='VERIFIED_INVESTIGATION_REVIEW'
+    AND subscribed_receipt_sha256=approval->>'receipt_sha256')<>1
+ THEN RAISE EXCEPTION 'review event and condition must match the existing reviewer contract';END IF;
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
   (lease,'preview-governed-employee-shift-worker',clock_timestamp()-interval '3 seconds',clock_timestamp()+interval '2 minutes',NULL);
  INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(worker,'STARTED',clock_timestamp(),NULL);
@@ -170,15 +214,25 @@ BEGIN
  claim:=public.reality_claim_canonical_governed_wake_v1(own,sh,h,ev,worker,'DIAGNOSTIC',release,worker,lease,approval->>'receipt_sha256');
  IF claim->>'status' IS DISTINCT FROM 'ISOLATED_EXACT_WAKE_MISSING_STALE_OR_CONSUMED'
  THEN RAISE EXCEPTION 'wrong nonce was consumed: %',claim;END IF;
+ claim:=public.reality_claim_canonical_governed_wake_v1(own,sh,h,ev,non,'DIAGNOSTIC',release,
+ '66666666-6666-4666-8666-666666666666',lease,approval->>'receipt_sha256');
+ IF claim->>'status' IS DISTINCT FROM 'ISOLATED_CHECKPOINT_REVIEWER_ASSIGNMENT_UNVERIFIED'
+ THEN RAISE EXCEPTION 'historical triage worker accepted as independent reviewer: %',claim;END IF;
  claim:=public.reality_claim_canonical_governed_wake_v1(own,sh,h,ev,non,'DIAGNOSTIC',release,worker,lease,approval->>'receipt_sha256');
  IF claim->>'status' IS DISTINCT FROM 'ISOLATED_EXACT_WAKE_DURABLY_CLAIMED'
   OR claim->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR claim->>'reviewer_assignment_receipt_sha256' IS DISTINCT FROM prepared->'runtime_scope'->'reviewer_assignment'->>'assignment_receipt_sha256'
   OR NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_events_v1
    WHERE event_id=ev AND governed_wake_worker_run_id=worker AND release_continuation_claim_id::text=claim->>'claim_id')
  THEN RAISE EXCEPTION 'exact claim failed: %',claim;END IF;
+ review_claim:=(claim->>'claim_id')::uuid;
  claim:=public.reality_claim_canonical_governed_wake_v1(own,sh,h,ev,non,'DIAGNOSTIC',release,worker,lease,approval->>'receipt_sha256');
  IF claim->>'status' IS DISTINCT FROM 'ISOLATED_EXACT_WAKE_MISSING_STALE_OR_CONSUMED'
  THEN RAISE EXCEPTION 'replay not rejected: %',claim;END IF;
+
+ IF (SELECT payload->>'original_verified_export' FROM public.universe_events WHERE event_id=hist) IS DISTINCT FROM data
+ OR EXISTS(SELECT 1 FROM reality_internal.governed_employee_shifts_v1)
+ THEN RAISE EXCEPTION 'reviewer assignment rewrote history or fabricated a shift';END IF;
 
  -- This is Ledger acceptance for an independently supplied verifier event.
  -- It deliberately does not claim operational delivery or recovery.
@@ -218,8 +272,130 @@ BEGIN
  IF gap_receipt->>'event_id' IS DISTINCT FROM incident::text
   OR (SELECT count(*) FROM reality_internal.owner_shift_continuity_incidents_v1)<>1
  THEN RAISE EXCEPTION 'duplicate readback incident: %',gap_receipt;END IF;
+ review_scope:=public.reality_record_isolated_checkpoint_review_v1(review_claim,worker,ev);
+ IF review_scope->>'status' IS DISTINCT FROM 'ISOLATED_INDEPENDENT_REVIEW_SCOPE_VERIFIED'
+ OR review_scope->'historical_proof'->>'owner_id' IS DISTINCT FROM '88888888-8888-4888-8888-888888888888'
+ OR review_scope->>'owner_id' IS DISTINCT FROM own::text
+ THEN RAISE EXCEPTION 'signed historical review scope not independently readable: %',review_scope;END IF;
+ review_observation:=jsonb_build_object('status','PINNED_BUILDER_TRIAGE_SOURCE_INDEPENDENTLY_REOBSERVED',
+  'owner_id','88888888-8888-4888-8888-888888888888','shift_id',sh,'incident_id','44444444-4444-4444-8444-444444444444',
+  'original_work_id',original,'review_event_id',ev,'review_worker_run_id',worker,'investigation_receipt_sha256',h,
+  'pinned_release_sha',repeat('1',40),'source_tree_sha',repeat('2',40),'worker_source_blob_sha',repeat('3',40),
+  'provider_proof_sha256','sha256:'||encode(sha256(convert_to(concat_ws('|','PINNED_BUILDER_TRIAGE_SOURCE_V1',
+    ev::text,worker::text,h,repeat('1',40),repeat('2',40),repeat('3',40),'1024'),'UTF8')),'hex'),
+  'historical_source_verified',true,'current_execution_target_qualified',false,'independent_review_receipt_recorded',false,
+  'execution_authorized',false,'replay_authorized',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false);
+ IF public.reality_record_isolated_checkpoint_review_v1(review_claim,worker,ev,review_observation||jsonb_build_object('provider_proof_sha256',h))->>'status'
+ IS DISTINCT FROM 'ISOLATED_REVIEW_OBSERVATION_UNVERIFIED' THEN RAISE EXCEPTION 'incorrect provider proof recorded';END IF;
+ review_receipt:=public.reality_record_isolated_checkpoint_review_v1(review_claim,worker,ev,review_observation);
+ IF review_receipt->>'status' IS DISTINCT FROM 'PINNED_HISTORICAL_SOURCE_REOBSERVED'
+ OR review_receipt->>'receipt_independently_reread' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'independent review receipt not recorded: %',review_receipt;END IF;
+ readback:=public.reality_record_isolated_checkpoint_review_v1(review_claim,worker,ev);
+ IF readback->>'receipt_independently_reread' IS DISTINCT FROM 'true'
+ OR readback->>'independent_review_receipt_sha256' IS DISTINCT FROM review_receipt->>'independent_review_receipt_sha256'
+ THEN RAISE EXCEPTION 'independent review readback failed: %',readback;END IF;
+ IF public.reality_record_isolated_checkpoint_review_v1(review_claim,worker,ev,review_observation)->>'status'
+ IS DISTINCT FROM 'ISOLATED_REVIEW_ALREADY_RECORDED_NO_REPLAY' THEN RAISE EXCEPTION 'review replay accepted';END IF;
+ IF EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 WHERE condition_kind='QUALIFIER_DIAGNOSTIC_DEMAND')
+ THEN RAISE EXCEPTION 'unclosed review staged successor';END IF;
+ PERFORM set_config('role','none',true);
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
+ worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=worker;
+ PERFORM set_config('role','service_role',true);
+ readback:=public.reality_read_isolated_checkpoint_review_continuation_v1(review_claim,worker,ev);
+ IF readback->>'status' IS DISTINCT FROM 'ISOLATED_REVIEW_CURRENT_SOURCE_OBLIGATION_RECORDED'
+ OR readback->>'independent_review_receipt_sha256' IS DISTINCT FROM review_receipt->>'independent_review_receipt_sha256'
+ OR readback->>'current_execution_target_qualified' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'real worker completion trigger did not preserve next obligation: %',readback;END IF;
  PERFORM set_config('role','none',true);
  IF (SELECT count(*) FROM net.fixture_requests)<>1
  THEN RAISE EXCEPTION 'incident admission itself dispatched a new wake';END IF;
+ SELECT event_id INTO STRICT successor FROM reality_internal.final_loop_resume_events_v1
+ WHERE signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND governed_wake_request_id IS NULL AND shift_id=sh
+ AND previous_receipt_sha256=review_receipt->>'independent_review_receipt_sha256';
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=lease;
+ PERFORM reality_internal.notify_final_loop_governed_trigger_v1(sh);
+ SELECT governed_wake_nonce INTO STRICT source_nonce FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=successor;
+ IF source_nonce IS NULL OR source_nonce=non OR (SELECT count(*) FROM net.fixture_requests)<>2
+ OR (SELECT count(*) FROM net.fixture_requests WHERE headers->>'x-reality-governed-event-id'=successor::text
+  AND headers->>'x-reality-governed-wake-nonce'=source_nonce::text)<>1
+ THEN RAISE EXCEPTION 'source check must be automatically delivered once after review lease closure';END IF;
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
+  (source_lease,'preview-governed-employee-shift-worker',clock_timestamp(),clock_timestamp()+interval '2 minutes',NULL);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(source_run,'STARTED',clock_timestamp(),NULL,'EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION');
+ PERFORM set_config('role','service_role',true);
+ IF public.reality_claim_isolated_current_source_v1(own,sh,successor,non,h,release,'dpl_fixture',source_run,source_lease,h) IS NOT NULL
+ OR public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',worker,source_lease,h) IS NOT NULL
+ OR public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',source_run,source_lease,'sha256:'||repeat('f',64)) IS NOT NULL
+ THEN RAISE EXCEPTION 'stale or unrelated source wake accepted';END IF;
+ claim:=public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',source_run,source_lease,h);
+ source_scope:=claim->'source_check_scope';
+ IF claim->>'status' IS DISTINCT FROM 'ISOLATED_CURRENT_SOURCE_CLAIMED'
+  OR source_scope->>'historical_review_receipt_sha256' IS DISTINCT FROM review_receipt->>'independent_review_receipt_sha256'
+  OR public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',source_run,source_lease,h) IS NOT NULL
+ THEN RAISE EXCEPTION 'source claim or replay fence failed: %',claim;END IF;
+ observed:=(source_scope-ARRAY['target_current_source_head_sha','lease_expires_at','worker_started_at','source_check_only','event_id','worker_lease_id','historical_review_worker_run_id'])||
+  jsonb_build_object('status','SIGNED_CURRENT_SOURCE_CHANGED_RECEIPT_REQUIRED','expected_source_head_sha',repeat('a',40),
+   'wake_event_id',successor,'release_sha',release,'observed_source_head_sha',repeat('b',40),'provider_proof_sha256',h,
+   'first_checked_at',clock_timestamp(),'second_checked_at',clock_timestamp(),
+   'independent_source_observation_completed',true,'current_execution_target_qualified',false,
+   'canonical_source_receipt_recorded',false,'read_only',true,'original_job_completed',false,
+   'installation_authorized',false,'production_changed',false);
+ IF public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,
+  observed||jsonb_build_object('status','SIGNED_CURRENT_SOURCE_MATCHED_RECEIPT_REQUIRED')) IS NOT NULL
+ THEN RAISE EXCEPTION 'source drift presented as match';END IF;
+ -- Exercise the matched branch in a subtransaction, then roll back only
+ -- this fixture branch to test drift from the identical saved checkpoint.
+ BEGIN
+  PERFORM public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,
+   observed||jsonb_build_object('status','SIGNED_CURRENT_SOURCE_MATCHED_RECEIPT_REQUIRED','observed_source_head_sha',repeat('a',40)));
+  source_return:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release);
+  IF source_return->>'source_head_matches_qualified_target' IS DISTINCT FROM 'true'
+   OR EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1 WHERE condition_kind='QUALIFIER_PROOF_CHANGED')
+  THEN RAISE EXCEPTION 'premature source qualification';END IF;
+  UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
+   worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=source_run;
+  source_return:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release);
+  IF source_return->>'qualification_obligation_independently_reread' IS DISTINCT FROM 'true'
+   OR source_return->>'execution_authorized' IS DISTINCT FROM 'false'
+  THEN RAISE EXCEPTION 'completed match lacked independently readable qualification handoff'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1
+   WHERE shift_id=sh AND original_work_id=original AND condition_kind='QUALIFIER_PROOF_CHANGED'
+    AND subscribed_receipt_sha256=source_return->>'receipt_sha256'
+    AND next_qualified_action='QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC')
+   OR source_return->>'execution_authorized' IS DISTINCT FROM 'false'
+   OR source_return->>'original_job_completed' IS DISTINCT FROM 'false'
+  THEN RAISE EXCEPTION 'matched receipt did not reach the distinct test qualifier';END IF;
+  RAISE EXCEPTION USING ERRCODE='Z0011',MESSAGE='rollback matched fixture branch';
+ EXCEPTION WHEN SQLSTATE 'Z0011' THEN NULL;
+ END;
+ PERFORM public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,observed);
+ source_return:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release);
+ IF source_return->>'receipt_independently_reread' IS DISTINCT FROM 'true'
+ OR source_return->>'source_head_matches_qualified_target' IS DISTINCT FROM 'false'
+ OR source_return->>'next_qualified_action' IS DISTINCT FROM 'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+ OR source_return->>'original_job_completed' IS DISTINCT FROM 'false'
+ OR public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,observed) IS NOT NULL
+ THEN RAISE EXCEPTION 'source drift receipt not preserved: %',source_return;END IF;
+ UPDATE reality_internal.signed_worker_actual_runs_v1 SET status='COMPLETED',
+  worker_stage='CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION',finished_at=clock_timestamp() WHERE run_id=source_run;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.final_loop_resume_conditions_v1
+   WHERE shift_id=sh AND owner_id=own AND original_work_id=original AND condition_kind='QUALIFIER_PROOF_CHANGED'
+    AND subscribed_receipt_sha256=source_return->>'receipt_sha256'
+    AND next_qualified_action='REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY')
+ THEN RAISE EXCEPTION 'drift did not return to the same original';END IF;
+ source_return:=public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release);
+ IF source_return->>'qualification_obligation_independently_reread' IS DISTINCT FROM 'true'
+  OR source_return->>'next_qualified_action' IS DISTINCT FROM 'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY'
+ THEN RAISE EXCEPTION 'completed drift lacked independently readable requalification handoff'; END IF;
+ IF public.reality_settle_isolated_current_source_verification_v1(successor,source_run,source_lease,release,observed)
+  IS NOT NULL THEN RAISE EXCEPTION 'post-completion write accepted'; END IF;
+ PERFORM set_config('role','none',true);
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=source_lease;
+ IF (SELECT count(*) FROM net.fixture_requests)<>2 OR
+  (SELECT count(*) FROM reality_internal.final_loop_resume_events_v1)<>2
+ THEN RAISE EXCEPTION 'source closeout replayed a consumed wake or dispatched without authority';END IF;
 END $test$;
 ROLLBACK;
+

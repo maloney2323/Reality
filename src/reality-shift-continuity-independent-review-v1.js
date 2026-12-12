@@ -97,8 +97,18 @@ export async function observeClaimedHistoricalReviewCurrentSource({
   current_execution_target_qualified:false,investigation_authorized:false,execution_authorized:false,
   replay_authorized:false,installation_authorized:false});
  const target=claim?.source_check_scope;
- if(env.VERCEL_ENV!=='preview'||env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY!=='CANONICAL_BENCHMARK_PREVIEW'||
-  claim?.status!=='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'||claim.execution_authorized!==false||
+ const isolated=env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='ISOLATED_PREVIEW';
+ const signed=isolated?
+  env.VERCEL_GIT_COMMIT_REF==='reality/isolated-openai-governance-gateway-20261108'&&
+  env.REALITY_FINAL_LOOP_PR_SOURCE_PLANS_ISOLATED_PROJECT_REF==='txqgqqievsttobujcsli'&&
+  env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF==='hvkfreoagbrphwghjajw'&&
+  claim?.status==='ISOLATED_CURRENT_SOURCE_CLAIMED'&&claim.installation_authorized===false&&
+  release?.status==='ISOLATED_CURRENT_SOURCE_RELEASE_WITNESSED'&&release.lease_id===workerLeaseId&&
+  release.event_id===delivery?.event_id&&SHA.test(release.approval_receipt_sha256||'')&&
+  SHA.test(release.source_baseline_sha256||'')&&release.source_baseline_sha256===env.REALITY_ISOLATED_SOURCE_BASELINE_SHA256:
+  env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='CANONICAL_BENCHMARK_PREVIEW'&&
+  claim?.status==='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'&&release?.status==='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED';
+ if(env.VERCEL_ENV!=='preview'||!signed||claim.execution_authorized!==false||
   claim.original_job_completed!==false||claim.production_changed!==false||!target||
   delivery?.kind!=='DIAGNOSTIC'||delivery.release_sha!==env.VERCEL_GIT_COMMIT_SHA||
   !/^[a-f0-9]{40}$/.test(delivery.release_sha||'')||
@@ -115,7 +125,7 @@ export async function observeClaimedHistoricalReviewCurrentSource({
   target.worker_run_id!==workerRunId||claim.worker_run_id!==workerRunId||target.worker_lease_id!==workerLeaseId||
   target.source_check_only!==true||target.investigation_authorized!==false||target.execution_authorized!==false||
   target.replay_authorized!==false||
-  release?.status!=='SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED'||release.worker_run_id!==workerRunId||
+  release.worker_run_id!==workerRunId||
   release.shift_id!==target.shift_id||release.release_sha!==delivery.release_sha||
   release.original_job_completed!==false||release.production_changed!==false||
   typeof readSource!=='function'||typeof fetchImpl!=='function'||typeof now!=='function')
@@ -160,12 +170,14 @@ export async function completeClaimedHistoricalReviewCurrentSource(input={}){
  const {db,workerRunId,workerLeaseId,delivery,call=shiftRpc,fetchImpl=fetch}=input;
  const args={p_event_id:delivery.event_id,p_worker_run_id:workerRunId,p_lease_id:workerLeaseId,p_release_sha:delivery.release_sha};
  const scope=input.claim.source_check_scope;
+ const rpc=input.claim.status==='ISOLATED_CURRENT_SOURCE_CLAIMED'?
+  'reality_settle_isolated_current_source_verification_v1':'reality_settle_exact_current_source_verification_v1';
  let observed;
  try{
   // A write timeout is ambiguous. Read once independently; never retry it.
-  try{await call(db,'reality_settle_exact_current_source_verification_v1',{
+  try{await call(db,rpc,{
    ...args,p_observation:observation},{fetchImpl,timeoutMs:7000});}catch{}
-  observed=await call(db,'reality_settle_exact_current_source_verification_v1',args,{fetchImpl,timeoutMs:7000});
+  observed=await call(db,rpc,args,{fetchImpl,timeoutMs:7000});
  }catch{return held();}
  if(observed?.status!=='EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN'||
   observed.canonical_source_receipt_recorded!==true||observed.receipt_independently_reread!==true||

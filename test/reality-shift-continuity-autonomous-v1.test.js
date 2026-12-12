@@ -1008,6 +1008,13 @@ test('owner Chat retains repeated no-progress incident and independently reviewe
  }
 });
 
+const inquiryCandidate={
+ question:'Could the missing lineage be an observation delay?',
+ hypothesis:'The source reader has stale evidence.',alternative:'The original packet was never committed.',
+ falsifying_observation:'A fresh independent read shows the same missing original packet.',
+ if_disproved:'Check the original transaction receipt for a recorded rollback.',
+ estimated_decision_impact:3,estimated_effort:1
+};
 test('scheduled architectural blocker reaches existing investigator with original and signal evidence, not execution authority',async()=>{
  const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
  const hash=x=>'sha256:'+x.repeat(64),owner=id(1),shift=id(2),root=id(3),plan=id(4),run=id(5);
@@ -1039,6 +1046,11 @@ test('scheduled architectural blocker reaches existing investigator with origina
   call:async(_db,key,args)=>{
    if(key==='reality_claim_next_shift_continuity_investigation_v1')return claim;
    if(key==='reality_record_shift_continuity_investigation_v1'){
+    assert.ok(args.p_diagnosis.includes(inquiryCandidate.question));
+    assert.ok(args.p_diagnosis.includes(inquiryCandidate.alternative));
+    assert.ok(args.p_independent_test_requirement.includes(inquiryCandidate.falsifying_observation));
+    assert.ok(args.p_independent_test_requirement.includes(inquiryCandidate.if_disproved));
+    assert.ok(args.p_diagnosis.length<=1500&&args.p_independent_test_requirement.length<=1600);
     recordCalls++;assert.equal(args.p_incident_id,incident);assert.equal(args.p_evidence_sha256,base.evidence_sha256);
     return {status:'SHIFT_CONTINUITY_INVESTIGATION_RECORDED',owner_id:owner,shift_id:shift,incident_id:incident,
      assigned_employee:'Repair',independent_reviewer:'Review',investigation_receipt_sha256:hash('7'),
@@ -1051,6 +1063,23 @@ test('scheduled architectural blocker reaches existing investigator with origina
    modelCalls++;
    const input=JSON.parse(payload.input[1].content[0].text);
    assert.deepEqual(input.source_evidence,claim.source_evidence);
+   assert.equal(input.self_inquiry_questions,undefined);
+   const ppf=input.universe_ppf;
+   assert.equal(ppf.present.original_work_id,original);
+   assert.equal(ppf.execution_authorized,false);
+   assert.equal(ppf.replay_authorized,false);
+   const schema=payload.text.format.schema;
+   assert.ok(schema.required.includes('inquiry_candidates'));
+   assert.deepEqual(schema.properties.inquiry_candidates.items.properties.target.enum,ppf.targets.map(t=>t.id));
+   assert.equal(payload.tool_choice,'none');
+   assert.equal(payload.max_output_tokens,1500);
+   if(claim.source_evidence.worker_outcome==='OUTCOME_UNKNOWN'){
+    assert.deepEqual(ppf.targets.map(x=>x.subject),['RECONCILE_EFFECT_WITHOUT_REPLAY']);
+    assert.deepEqual(schema.properties.next_governed_action.enum,['RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY']);
+   }else if(!ppf.present.constraint){
+    assert.ok(ppf.targets.some(x=>x.subject==='SOURCE_LINEAGE_UNVERIFIED'));
+    assert.ok(ppf.targets.some(x=>x.dimension==='FUTURE'));
+   }
    if(claim.source_evidence.blocker_code==='LEASE_EXPIRED_UNSETTLED'){
     assert.match(payload.input[0].content[0].text,/Lease expiry is not nonexecution/);
     assert.equal(input.source_evidence.worker_outcome,'OUTCOME_UNKNOWN');
@@ -1059,11 +1088,14 @@ test('scheduled architectural blocker reaches existing investigator with origina
    assert.equal(input.code_changes_not_authorized_by_this_claim,true);
    return {status:'completed',id:'resp_fixture',output_text:JSON.stringify({
     employee_function_id:'repair',reviewer_function_id:'review',
+    inquiry_candidates:[{...inquiryCandidate,target:ppf.targets[0].id}],
     diagnosis:'The current signed source has no verified legacy lineage packet; independently check existing admission evidence before concluding a defect.',
     proposed_upgrade:'Reobserve the existing admission and recovery connection using the canonical source and original identity.',
     independent_test_requirement:'Compare the frozen original and signed source receipts before any change or independent correction acceptance.',
     limitations:'No provider effect or repair is independently established.',
-    blocker_class:'CONTINUITY_HANDOFF_DEFECT',next_governed_action:'INVESTIGATE_EXISTING_HANDOFF',
+    blocker_class:'CONTINUITY_HANDOFF_DEFECT',next_governed_action:
+     ppf.present.constraint==='RECONCILE_EFFECT_WITHOUT_REPLAY'?'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY':
+     ppf.present.constraint?'RECONCILE_EXISTING_ORIGINAL':'INVESTIGATE_EXISTING_HANDOFF',
     resume_acceptance_condition:'Independently verify the same original source and the required lineage qualification evidence.'})};
   }
  });
@@ -1087,6 +1119,7 @@ test('scheduled architectural blocker reaches existing investigator with origina
   prior_attempt_cannot_commit:false,new_attempt_authorized:false};
  const resumed=await investigate(options({...base,source_evidence:interrupted}));
  assert.equal(resumed.status,'SHIFT_CONTINUITY_INVESTIGATION_RECORDED');
+ assert.equal(resumed.next_action,'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY');
  assert.equal(resumed.execution_authorized,false);assert.equal(resumed.installation_authorized,false);
  assert.equal(resumed.original_work_resumed,false);assert.equal(resumed.self_repair_proven,false);
  for(const delta of [{worker_outcome:'FAILED_NO_EFFECT'},{provider_nonexecution_verified:true},
@@ -1135,6 +1168,8 @@ test('scheduled architectural blocker reaches existing investigator with origina
     const input=JSON.parse(payload.input[1].content[0].text);
     const exp=input.source_scoped_verified_universe_experience;
     assert.equal(exp.verified_source_experiences.length,expected);
+    assert.equal(input.universe_ppf.past.verified_settlements,expected||null);
+    assert.equal(input.universe_ppf.targets.some(t=>t.anchor===historicReceipt),!!expected);
     assert.equal(exp.execution_authorized,false);
     assert.equal(exp.capability_improvement_measured,false);
     if(expected)assert.equal(exp.verified_source_experiences[0].disposition,'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY');
@@ -1143,5 +1178,81 @@ test('scheduled architectural blocker reaches existing investigator with origina
    }});
   assert.equal(r.status,'SHIFT_CONTINUITY_INVESTIGATION_RECORDED');
   assert.equal(r.original_work_resumed,false);
+ }
+ const opts=options(base);
+ const moved=await investigate({...opts,env:{...opts.env,REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED:'true',
+  REALITY_FINAL_LOOP_OWNER_TIME_VIEW_ENABLED:'true'},readTime:async()=>({...time,
+   final_loop_universe_feedback:{...feedback,continuity_head_sha256:hash('e')},
+   final_loop_shared_continuity_guard:{...guard,continuity_head_sha256:hash('e')}}),
+  invokeModel:async payload=>{
+   const input=JSON.parse(payload.input[1].content[0].text);
+   assert.equal(input.universe_ppf.present.continuity_head_changed,true);
+   assert.equal(JSON.stringify(input).includes(historicReceipt),false);
+   return opts.invokeModel(payload);
+  }});
+ assert.equal(moved.next_action,'RECONCILE_EXISTING_ORIGINAL');
+ const before=recordCalls;
+ const unsafe=options({...base,source_evidence:interrupted});
+ const bad=await investigate({...unsafe,invokeModel:async payload=>{
+  const response=await unsafe.invokeModel(payload);
+  return modelResponse({...JSON.parse(response.output_text),next_governed_action:'RUN_INDEPENDENT_FROZEN_TEST'});
+ }});
+ assert.equal(bad.status,'SHIFT_CONTINUITY_INVESTIGATION_BLOCKED');
+ assert.equal(recordCalls,before);
+ assert.equal(bad.execution_authorized,false);
+
+});
+
+test('Universe ranks competing questions within evidence scope without promoting model estimates',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const {projectInvestigationFailureRecurrence}=await import('../src/reality-shift-continuity-auto-investigation-v1.js');
+ const signed={...claim,kind:'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED',investigation_attempt:3,
+  failure_history:[1,2].map(attempt=>({attempt,failure_reason:'MODEL_RATE_LIMITED'})),
+  source_evidence:{owner_id:owner,shift_id:shift,original_work_id:'work:'+'a'.repeat(32)}};
+ const {inquiry}=Universe.projectTemporalInquiry({ownerId:owner,incident:signed,sourceVerified:false,
+  recurrence:projectInvestigationFailureRecurrence(signed)});
+ assert.equal(inquiry.past.observed_failure_kinds,1);
+ assert.equal(inquiry.past.root_cause_verified,false);
+ assert.equal(inquiry.targets[0].dimension,'PAST');
+ assert.equal(inquiry.targets[1].subject,'CURRENT_SOURCE_EVIDENCE_MISSING');
+ assert.equal(inquiry.future.prediction_verified,false);
+ const first={...inquiryCandidate,target:inquiry.targets[0].id};
+ const other={...first,target:inquiry.targets[1].id,estimated_effort:3,
+  question:'What independent evidence would contradict the current source observation?'};
+ const parse=(candidates)=>parseContinuityModelInvestigation(modelResponse({...proposal,
+  blocker_class:'UNKNOWN',next_governed_action:'INVESTIGATE_EXISTING_HANDOFF',
+  resume_acceptance_condition:'Independent readback of the same source and response.',
+  inquiry_candidates:candidates}),roles,{guidedRecovery:true,inquiry});
+ const best=parse([other,first]);
+ assert.ok(best.diagnosis.includes(first.question));
+ assert.ok(!best.diagnosis.includes(other.question));
+ assert.ok(best.independent_test_requirement.includes(first.falsifying_observation));
+ assert.ok(parse([{...first,estimated_decision_impact:1,estimated_effort:3},other]).diagnosis.includes(other.question));
+ for(const invalid of [[],[other,other], [other,{...other,question:other.question.toUpperCase()}],
+  [first,other,other,first], ...[
+   {target:Universe.projectTemporalInquiry({ownerId:owner,incident:{...signed,lease_id:owner},
+    recurrence:projectInvestigationFailureRecurrence(signed)}).inquiry.targets[0].id},
+   {target:'T99'},{alternative:first.hypothesis},{falsifying_observation:''},
+   {if_disproved:first.falsifying_observation},{estimated_effort:0},
+   {execution_authorized:true},{estimated_decision_impact:4},{question:'x'.repeat(151)}
+  ].map(x=>[{...first,...x}])])assert.throws(()=>parse(invalid),/MODEL_CANDIDATE_INVALID/);
+});
+
+
+test('PPF requires an intact signed incident and narrows unknown effects to reconciliation even without history',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const sourceRef='https://github.com/example/operations/issues/12';
+ const signed={...claim,kind:'SIGNED_FINAL_LOOP_CONTINUITY_BLOCKED',
+  source_evidence:{owner_id:owner,shift_id:shift,source_ref:sourceRef,original_work_id:'work:'+'f'.repeat(32)}};
+ for(const delta of [{incident_id:undefined},{lease_id:undefined},{evidence_sha256:null},
+  {shift_id:incident},{execution_authorized:true},{model_inquiry_authorized:false}])
+  assert.throws(()=>Universe.projectTemporalInquiry({ownerId:owner,sourceRef,incident:{...signed,...delta}}),/SCOPE_MISMATCH/);
+ assert.throws(()=>Universe.projectTemporalInquiry({ownerId:owner,sourceRef:sourceRef+'9',incident:signed}),/SCOPE_MISMATCH/);
+ for(const state of [{worker_outcome:'OUTCOME_UNKNOWN'},{provider_state:'RESERVED_OUTCOME_UNRESOLVED'},
+  {blocker_code:'FINAL_LOOP_UNRESOLVED_INVOCATION_INVESTIGATION_REQUIRED'}]){
+  const {inquiry}=Universe.projectTemporalInquiry({ownerId:owner,sourceRef,
+   incident:{...signed,source_evidence:{...signed.source_evidence,...state}}});
+  assert.equal(inquiry.past.observed_failure_kinds,null);
+  assert.deepEqual(inquiry.targets.map(x=>x.subject),['RECONCILE_EFFECT_WITHOUT_REPLAY']);
  }
 });

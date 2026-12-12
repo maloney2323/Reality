@@ -93,6 +93,17 @@ export default async function handler(req,res){
      scope.release_sha!==env.VERCEL_GIT_COMMIT_SHA)
      return reject('ISOLATED_CHECKPOINT_OWNER_APPROVAL_UNVERIFIED');
     const db=shiftDatabase(env);
+    if(req.headers['x-reality-governed-source-check']==='1'){
+     if(env.REALITY_ISOLATED_CHECKPOINT_SIGNED_WORKER_ENABLED!=='true'||
+      db.secretKey!==env.REALITY_UNIVERSE_PERSISTENCE_KEY||db.project!==project||
+      env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY!=='REQUALIFY_EXISTING_CONTINUITY_SOURCE'||
+      env.REALITY_ISOLATED_CHECKPOINT_WORKER_ALIAS!==env.REALITY_SIGNED_WORKER_STABLE_ALIAS||
+      scope.plan_fingerprint!==env.REALITY_ISOLATED_CHECKPOINT_PLAN_FINGERPRINT||
+      !env.REALITY_ISOLATED_SOURCE_BASELINE||env.REALITY_ISOLATED_SOURCE_BASELINE.length>4096||
+      'sha256:'+crypto.createHash('sha256').update(env.REALITY_ISOLATED_SOURCE_BASELINE).digest('hex')!==env.REALITY_ISOLATED_SOURCE_BASELINE_SHA256||
+      !env.VERCEL_DEPLOYMENT_ID)return reject('ISOLATED_SOURCE_CHECK_SCOPE_UNVERIFIED');
+     return await advanceExactIsolatedCheckpointReview({res,env,db,scope,sourceCheck:true});
+    }
     const receipt=await shiftRpc(db,'reality_read_governed_signed_worker_release_approval_v1',{
      p_owner_id:scope.owner_id,p_shift_id:scope.shift_id,p_release_sha:scope.release_sha,
      p_scheduled_alias:env.REALITY_SIGNED_WORKER_STABLE_ALIAS,
@@ -1246,7 +1257,7 @@ export default async function handler(req,res){
 // Reuse the existing signed worker lease, Ledger claim and independent
 // verifier. Do not consume an owner approval if the isolated graph is not
 // independently read back: historical identity alone is never the graph.
-async function advanceExactIsolatedCheckpointReview({res,env,db,scope,receipt}){
+async function advanceExactIsolatedCheckpointReview({res,env,db,scope,receipt,sourceCheck=false}){
  const respond=(code,status,extra={})=>res.status(code).json({status,...extra,
   original_job_completed:false,installation_authorized:false,production_changed:false});
  const workerRunId=crypto.randomUUID(),leaseId=crypto.randomUUID();
@@ -1258,19 +1269,54 @@ async function advanceExactIsolatedCheckpointReview({res,env,db,scope,receipt}){
   return fetch(target,{...options,headers,redirect:'error'});
  }});
  try{
-  if(!finalLoopEventTriggerEnabled(db,env)||!verifyFinalLoopGovernedWakeScope(scope,
-   await ledger('reality_read_current_shift_execution_graph_v1')))
-   return respond(409,'ISOLATED_CHECKPOINT_GRAPH_UNVERIFIED',{worker_started:false});
+  if(!finalLoopEventTriggerEnabled(db,env))
+   return respond(409,'ISOLATED_CHECKPOINT_TRIGGER_DISABLED',{worker_started:false});
+  const stage=sourceCheck?'EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION':'ISOLATED_CHECKPOINT_REVIEW';
+  const checkpoint=sourceCheck?null:await Universe.readIsolatedSignedCheckpointScope({db,scope,receipt,env});
+  if(!sourceCheck&&(checkpoint?.status!=='EXACT_ISOLATED_SIGNED_CHECKPOINT_SCOPE_VERIFIED'||
+   checkpoint.shift_id!==scope.shift_id||checkpoint.execution_authorized!==false))
+   return respond(409,'ISOLATED_CHECKPOINT_SCOPE_UNVERIFIED',{worker_started:false});
   const l=await ledger('reality_claim_governed_shift_worker_run_v1',{p_claim_id:leaseId});
   if(l?.status!=='WAKE_CLAIMED'||l.claim_id!==leaseId||l.original_job_completed!==false||l.installation_authorized!==false)
    return respond(409,'ISOLATED_CHECKPOINT_WORKER_LEASE_UNVERIFIED',{worker_started:false});
   ownLease=true;
   const run=await ledger('reality_record_signed_worker_actual_run_v1',{
-   p_run_id:workerRunId,p_status:'STARTED',p_stage:'ISOLATED_CHECKPOINT_REVIEW'});
+   p_run_id:workerRunId,p_status:'STARTED',p_stage:stage});
   if(run?.status!=='SIGNED_WORKER_RUN_STARTED'||run.run_id!==workerRunId)
    return respond(409,'ISOLATED_CHECKPOINT_WORKER_READBACK_UNVERIFIED',{worker_started:false});
   started=true;
   claimStarted=true;
+  if(sourceCheck){
+   const claim=await ledger('reality_claim_isolated_current_source_v1',{
+    p_owner_id:scope.owner_id,p_shift_id:scope.shift_id,p_event_id:scope.event_id,p_nonce:scope.nonce,
+    p_plan_fingerprint:scope.plan_fingerprint,p_release_sha:scope.release_sha,p_deployment_id:env.VERCEL_DEPLOYMENT_ID,
+    p_worker_run_id:workerRunId,p_lease_id:leaseId,p_baseline_sha256:env.REALITY_ISOLATED_SOURCE_BASELINE_SHA256});
+   if(claim?.status!=='ISOLATED_CURRENT_SOURCE_CLAIMED'||claim.owner_id!==scope.owner_id)
+    return respond(409,'ISOLATED_SOURCE_CHECK_CLAIM_UNVERIFIED',{worker_started:true});
+   const source=await Universe.completeClaimedHistoricalReviewCurrentSource({
+    db,claim,delivery:scope,release:claim.release_witness,env,workerRunId,workerLeaseId:leaseId,
+    call:(_db,name,body)=>ledger(name,body),fetchImpl:fetch});
+   if(source?.status!=='EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN'||source.receipt_independently_reread!==true)
+    return respond(409,source?.status||'ISOLATED_SOURCE_UNVERIFIED_NO_REPLAY',{worker_started:true});
+   completion=await ledger('reality_record_signed_worker_actual_run_v1',{p_run_id:workerRunId,p_status:'COMPLETED',
+    p_stage:'CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION'});
+   if(completion?.status!=='SIGNED_WORKER_RUN_COMPLETED'||completion.run_id!==workerRunId)
+    return respond(409,'ISOLATED_SOURCE_CLOSEOUT_UNVERIFIED_NO_REPLAY',{worker_started:true});
+   const handoff=await ledger('reality_settle_isolated_current_source_verification_v1',{
+    p_event_id:scope.event_id,p_worker_run_id:workerRunId,p_lease_id:leaseId,
+    p_release_sha:scope.release_sha,p_observation:null}).catch(()=>null);
+   if(handoff?.status!==source.status||handoff.receipt_sha256!==source.receipt_sha256||
+    handoff.event_id!==scope.event_id||handoff.worker_run_id!==workerRunId||
+    handoff.owner_id!==scope.owner_id||handoff.shift_id!==scope.shift_id||
+    handoff.original_work_id!==source.original_work_id||handoff.next_qualified_action!==source.next_qualified_action||
+    handoff.qualification_obligation_independently_reread!==true||handoff.execution_authorized!==false)
+    return respond(409,'ISOLATED_SOURCE_QUALIFICATION_HANDOFF_UNVERIFIED_NO_REPLAY',{worker_started:true});
+   ownLease=false;
+   const released=await ledger('reality_release_governed_shift_worker_run_v1',{p_claim_id:leaseId});
+   if(released?.status!=='WAKE_RELEASED'||released.installation_authorized!==false||released.original_job_completed!==false)
+    return respond(409,'ISOLATED_SOURCE_LEASE_RELEASE_UNVERIFIED_NO_REPLAY',{worker_started:true});
+   return respond(200,source.status,{worker_started:true,current_source_receipt:handoff});
+  }
   const claim=await ledger('reality_claim_canonical_governed_wake_v1',{
    p_owner_id:scope.owner_id,p_shift_id:scope.shift_id,p_plan_fingerprint:scope.plan_fingerprint,
    p_event_id:scope.event_id,p_nonce:scope.nonce,p_kind:'DIAGNOSTIC',p_release_sha:scope.release_sha,
@@ -1278,38 +1324,50 @@ async function advanceExactIsolatedCheckpointReview({res,env,db,scope,receipt}){
   if(claim?.status!=='ISOLATED_EXACT_WAKE_DURABLY_CLAIMED'||claim.owner_id!==scope.owner_id||
    claim.shift_id!==scope.shift_id||claim.event_id!==scope.event_id||claim.release_sha!==scope.release_sha||
    claim.worker_run_id!==workerRunId||claim.lease_id!==leaseId||
-   claim.approval_receipt_sha256!==receipt.receipt_sha256||claim.execution_authorized!==false||
+   claim.approval_receipt_sha256!==receipt.receipt_sha256||
+   claim.reviewer_assignment_receipt_sha256!==checkpoint.reviewer_assignment_receipt_sha256||claim.execution_authorized!==false||
    claim.installation_authorized!==false||claim.production_changed!==false)
    return respond(409,'ISOLATED_CHECKPOINT_NATIVE_WAKE_CLAIM_UNVERIFIED_NO_REPLAY',{worker_started:true});
-  const review=await Universe.runClaimedContinuityIndependentReview({db,env,shiftId:scope.shift_id,
-   workerRunId,reviewEventId:scope.event_id,call:(_db,name,body)=>ledger(name,body),fetchImpl:fetch});
+  const review=await Universe.runClaimedIsolatedCheckpointReview({db,env,scope,claim,checkpoint,
+   call:(_db,name,body)=>ledger(name,body),fetchImpl:fetch});
   const verified=review?.status==='PINNED_HISTORICAL_SOURCE_REOBSERVED'&&
     review.independent_review_receipt_recorded===true&&review.shift_id===scope.shift_id&&
     review.review_event_id===scope.event_id&&review.review_worker_run_id===workerRunId&&
     /^sha256:[a-f0-9]{64}$/.test(review.independent_review_receipt_sha256||'');
   if(!verified)return respond(409,'ISOLATED_CHECKPOINT_INDEPENDENT_REVIEW_NOT_VERIFIED_NO_REPLAY',{worker_started:true});
   completion=await ledger('reality_record_signed_worker_actual_run_v1',{
-   p_run_id:workerRunId,p_status:'COMPLETED',p_stage:'ISOLATED_CHECKPOINT_REVIEW'});
+   p_run_id:workerRunId,p_status:'COMPLETED',p_stage:'INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION'});
   if(completion?.status!=='SIGNED_WORKER_RUN_COMPLETED'||completion.run_id!==workerRunId)
    return respond(409,'ISOLATED_CHECKPOINT_REVIEW_CLOSEOUT_UNVERIFIED_NO_REPLAY',{worker_started:true});
+  const continuation=await ledger('reality_read_isolated_checkpoint_review_continuation_v1',{
+   p_claim_id:claim.claim_id,p_worker_run_id:workerRunId,p_event_id:scope.event_id});
+  if(continuation?.status!=='ISOLATED_REVIEW_CURRENT_SOURCE_OBLIGATION_RECORDED'||
+   continuation.shift_id!==scope.shift_id||continuation.owner_id!==scope.owner_id||
+   continuation.original_work_id!==checkpoint.original_work_id||continuation.review_event_id!==scope.event_id||
+   continuation.review_worker_run_id!==workerRunId||
+   continuation.independent_review_receipt_sha256!==review.independent_review_receipt_sha256||
+   continuation.current_execution_target_qualified!==false||continuation.execution_authorized!==false)
+   return respond(409,'ISOLATED_CHECKPOINT_CONTINUATION_UNVERIFIED_NO_REPLAY',{worker_started:true});
   // The release is itself a reconciliation boundary. Do not issue another
   // release from finally after an ambiguous transport outcome.
   ownLease=false;
   const released=await ledger('reality_release_governed_shift_worker_run_v1',{p_claim_id:leaseId});
   if(released?.status!=='WAKE_RELEASED'||released.original_job_completed!==false||released.installation_authorized!==false)
    return respond(409,'ISOLATED_CHECKPOINT_LEASE_RELEASE_UNVERIFIED_NO_REPLAY',{worker_started:true});
-  return respond(200,'ISOLATED_CHECKPOINT_REVIEW_VERIFIED',{worker_started:true,
-   independent_review_receipt_sha256:review.independent_review_receipt_sha256});
+  return respond(200,'ISOLATED_CHECKPOINT_REVIEW_VERIFIED_CURRENT_SOURCE_PENDING',{worker_started:true,
+   independent_review_receipt_sha256:review.independent_review_receipt_sha256,next_qualified_action:continuation.next_qualified_action,
+   current_execution_target_qualified:false});
  }catch{
   return respond(409,claimStarted?'ISOLATED_CHECKPOINT_OUTCOME_UNCONFIRMED_NO_REPLAY':
    'ISOLATED_CHECKPOINT_WORKER_BOUNDARY_UNVERIFIED',{worker_started:started});
  }finally{
   if(started&&!completion){
    try{await ledger('reality_record_signed_worker_actual_run_v1',{
-    p_run_id:workerRunId,p_status:'FAILED',p_stage:'ISOLATED_CHECKPOINT_REVIEW'});}catch{}
+    p_run_id:workerRunId,p_status:'FAILED',p_stage:sourceCheck?'EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION':'ISOLATED_CHECKPOINT_REVIEW'});}catch{}
   }
   if(ownLease){
    try{await ledger('reality_release_governed_shift_worker_run_v1',{p_claim_id:leaseId});}catch{}
   }
  }
 }
+

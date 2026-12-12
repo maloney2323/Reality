@@ -105,11 +105,17 @@ async function readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,b
 // readback, claim and trigger bodies to the reviewed SQL contract.
 const checkpointClusterSha='fa3e88b6e23b69a111adcc3229278e1533accae0021123a3c5453126ddf1c6db';
 const checkpointContractBodies=Object.freeze({
- notify_final_loop_governed_trigger_v1:'4089f80c167c0062a6ac5aad31fef12e95c817f81a200e80f51ce3fe55fd3ea5',
- reality_claim_canonical_governed_wake_v1:'5a785f41897cc8f03d22b5b61ae983f2dca8c4390804beb000305b048a949ef3',
+ reality_settle_isolated_current_source_verification_v1:'cb019d2b4f999ccbefacd23a944d3453e7544d8a1eae707ecf622b43b8edb611',
+ reality_claim_isolated_current_source_v1:'31e6ed7df7df443010f944dc94bde4bfb55d93a5c2a887a833774e378e98e81c',
+ on_final_loop_isolated_review_completion_v1:'e0e477958c8111e08faf73aea61e4bea1fb2d334e0007bc8075248a4e0a6439e',
+ reality_read_isolated_checkpoint_review_continuation_v1:'d206ee715306339102b919b7b317bd1fc5b6de6b313e2ca4757bac5107ae48f4',
+ reality_record_isolated_checkpoint_review_v1:'e2bd820d6ea8f919fa89599c2344db8cf4676cd69238baeba814f44cfd9a6c48',
+ read_isolated_checkpoint_reviewer_assignment_v1:'5b921489709a45fe3df886978c06715a348ece77aeec69e79fbf036dc7170eeb',
+ notify_final_loop_governed_trigger_v1:'1a38fa87959fc00752e5112f04471004c3a8af1234da9c56ad7a83017acdd39e',
+ reality_claim_canonical_governed_wake_v1:'6567770d6a8999111e48fa4c855e541652e528b47486455aadebd2d345ef3119',
  reality_claim_governed_signed_worker_release_v1:'aaaab6470fe00dba61dbb677d954f7b9f7cd7051d6ffa45e839e130887832bb6',
- reality_prepare_governed_signed_worker_release_v1:'b45b83a99c6d9b5b9e0daf74cfd495f6b904eab44da46e27f74a3b828b8294c6',
- reality_owner_approve_governed_signed_worker_release_v1:'ed879da23417d87cb7e324bbadb00b7bbcf656c270964746245cb9f12156422a',
+ reality_prepare_governed_signed_worker_release_v1:'8559fc72f05e7642a676ec641261f15f9701d3996b1bed734e70e648ce654ae1',
+ reality_owner_approve_governed_signed_worker_release_v1:'8f7aff8cbe7305b09df954a4700d3d2d83f980e4769d7451f4700294c1c3b7c7',
  reality_read_governed_signed_worker_release_approval_v1:'603e8e5c0ac77e363bf2fd94a3f2dfe6af8138588528f266225f182583aa5201',
  isolated_checkpoint_database_identity_v1:'f95ed2b4aaa76c33f4fd9e563b6e3e37ac9ee47bc2b12d1515e5d7b55e70440d'
 });
@@ -119,6 +125,8 @@ const checkpointContractQuery=`select current_user::text as observed_role,
  bool_and(not has_function_privilege('anon',p.oid,'EXECUTE') and case p.proname
   when 'reality_owner_approve_governed_signed_worker_release_v1' then
    p.prosecdef and has_function_privilege('authenticated',p.oid,'EXECUTE')
+  when 'on_final_loop_isolated_review_completion_v1' then
+   p.prosecdef and not has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('service_role',p.oid,'EXECUTE')
   when 'notify_final_loop_governed_trigger_v1' then
    p.prosecdef and not has_function_privilege('authenticated',p.oid,'EXECUTE')
   else not p.prosecdef and has_function_privilege('service_role',p.oid,'EXECUTE')
@@ -126,13 +134,30 @@ const checkpointContractQuery=`select current_user::text as observed_role,
  exists(select 1 from pg_trigger t join pg_proc fn on fn.oid=t.tgfoid
   where t.tgrelid=to_regclass('reality_internal.final_loop_resume_events_v1') and not t.tgisinternal
    and t.tgname='final_loop_governed_resume_v1' and t.tgenabled in ('O','A')
-   and fn.proname='on_final_loop_governed_wake_v1' and strpos(fn.prosrc,'notify_final_loop_governed_trigger_v1')>0) as existing_trigger,
+   and fn.proname='on_final_loop_governed_wake_v1' and strpos(fn.prosrc,'notify_final_loop_governed_trigger_v1')>0)
+ and exists(select 1 from pg_trigger t join pg_proc fn on fn.oid=t.tgfoid
+  where t.tgrelid=to_regclass('reality_internal.signed_worker_actual_runs_v1') and not t.tgisinternal
+   and t.tgname='final_loop_completed_investigation_wake_v1' and t.tgenabled in ('O','A')
+   and fn.proname='on_final_loop_isolated_review_completion_v1'
+   and strpos(pg_get_triggerdef(t.oid),'INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION')>0
+   and strpos(pg_get_triggerdef(t.oid),'CURRENT_SOURCE_VERIFICATION_RESPONSE_PUBLICATION')>0)
+ and exists(select 1 from pg_trigger t join pg_proc fn on fn.oid=t.tgfoid
+  where t.tgrelid=to_regclass('reality_internal.governed_preview_shift_worker_leases_v1') and not t.tgisinternal
+   and t.tgname='final_loop_governed_release_v1' and t.tgenabled in ('O','A')
+   and fn.proname='on_final_loop_governed_wake_v1' and strpos(fn.prosrc,'notify_final_loop_governed_trigger_v1')>0
+   and strpos(pg_get_triggerdef(t.oid),'released_at')>0) as existing_trigger,
  jsonb_object_agg(p.proname,encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')) as hashes
  from pg_proc p join pg_namespace n on n.oid=p.pronamespace
  where (n.nspname,p.proname,p.pronargs) in
  (('reality_internal','notify_final_loop_governed_trigger_v1',1),
   ('reality_internal','isolated_checkpoint_database_identity_v1',0),
+  ('reality_internal','read_isolated_checkpoint_reviewer_assignment_v1',1),
+  ('reality_internal','on_final_loop_isolated_review_completion_v1',0),
+  ('public','reality_record_isolated_checkpoint_review_v1',4),
+  ('public','reality_read_isolated_checkpoint_review_continuation_v1',3),
   ('public','reality_claim_canonical_governed_wake_v1',10),
+  ('public','reality_settle_isolated_current_source_verification_v1',5),
+  ('public','reality_claim_isolated_current_source_v1',10),
   ('public','reality_claim_governed_signed_worker_release_v1',9),
   ('public','reality_prepare_governed_signed_worker_release_v1',12),
   ('public','reality_owner_approve_governed_signed_worker_release_v1',2),
@@ -357,6 +382,27 @@ export async function verifyPrivatePreparedCiRunner({db,dbProject,direction,env=
  }catch{return null;}
 }
 
+// Evidence-only export from the original source plan and qualifier. The
+// release configuration pins the bytes separately from the historical triage.
+// Neither Chat nor a fresh GitHub response chooses the comparison target.
+export function readIsolatedSourceBaseline({env,history}={}){
+ const raw=env?.REALITY_ISOLATED_SOURCE_BASELINE,hash=env?.REALITY_ISOLATED_SOURCE_BASELINE_SHA256;
+ const p=history?.past;
+ if(!p||typeof raw!=='string'||raw.length>4096||!HASH.test(hash||'')||
+  'sha256:'+createHash('sha256').update(raw).digest('hex')!==hash)return null;
+ let b;try{b=JSON.parse(raw);}catch{return null;}
+ if(b?.schema!=='reality-isolated-source-baseline-v1'||b.owner_id!==p.historical_owner_id||
+  b.shift_id!==p.historical_shift_id||b.incident_id!==p.historical_incident_id||
+  !['original_work_id','source_ref','continuity_head_sha256','continuity_root_id','continuity_revision',
+   'investigation_receipt_sha256'].every(k=>b[k]===p[k])||
+  !/^https:\/\/github[.]com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/.test(b.source_ref||'')||
+  !SHA.test(b.source_head_sha||'')||!['source_proof_sha256','source_manifest_sha256','qualifier_receipt_sha256']
+   .every(k=>HASH.test(b[k]||''))||
+  !['execution_authorized','replay_authorized','installation_authorized'].every(k=>b[k]===false))return null;
+ return Object.freeze({source_baseline_sha256:hash,target_current_source_head_sha:b.source_head_sha,
+  source_proof_sha256:b.source_proof_sha256,qualifier_receipt_sha256:b.qualifier_receipt_sha256,source_check_only:true});
+}
+
 // One binding for the owner-facing eligibility and the worker's independent
 // approval read. The evidence fingerprint is deliberately not an approval.
 export function projectIsolatedCheckpointApprovalEligibility({env=process.env,db,session,history,qualification}={}){
@@ -397,7 +443,9 @@ export function projectIsolatedCheckpointApprovalEligibility({env=process.env,db
   ci.independently_verified!==true||ci.test_source_pinned!==true||!Number.isSafeInteger(ci.run_id)||ci.run_id<1||
   !HASH.test(qualification.provider_release_proof_sha256||'')||
   !HASH.test(qualification.independent_isolation_proof_sha256||''))return null;
- const scope=Object.freeze({owner_id:session.user_id,shift_id:p.historical_shift_id,
+ const baseline=readIsolatedSourceBaseline({env,history});
+ if(!baseline)return null;
+ const scope=Object.freeze({...baseline,owner_id:session.user_id,shift_id:p.historical_shift_id,
   original_work_id:p.original_work_id,continuity_head_sha256:p.continuity_head_sha256,
   continuity_revision:p.continuity_revision,verified_export_sha256:p.verified_export_sha256,
   runtime_database_project_ref:isolated,release_sha:c.sha,release_ref:c.branch,
@@ -868,3 +916,4 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   next_governed_action:'READ_EXACT_OWNER_RELEASE_APPROVAL'
  });
 }
+
