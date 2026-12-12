@@ -15,6 +15,7 @@ ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1
 ALTER TABLE reality_internal.governed_original_independent_final_receipts_v1
  ADD COLUMN source_ref text,ADD COLUMN outcome text,ADD COLUMN final_evidence_sha256 text;
 ALTER TABLE reality_internal.owner_internal_maintenance_jobs_v1
+ ALTER COLUMN recovery_state SET DEFAULT 'READY_FOR_BUILD',ALTER COLUMN build_attempt_receipts SET DEFAULT '[]'::jsonb,
  ADD PRIMARY KEY(incident_id),ADD COLUMN build_recovery_decisions jsonb,ADD COLUMN independent_failure_baseline_receipt_sha256 text,
  ADD COLUMN assignee text,ADD COLUMN independent_reviewer text,ADD COLUMN independent_review_status text,
  ALTER COLUMN original_job_completed SET DEFAULT false,ALTER COLUMN production_changed SET DEFAULT false,

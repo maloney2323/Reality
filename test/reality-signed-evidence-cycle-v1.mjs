@@ -9,6 +9,8 @@ import {returnConfirmedEvidenceRead} from '../src/reality-governed-auto-trigger-
 import worker from '../api/reality/governed-employee-shift-worker.js';
 
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
+const delegated=process.argv.includes('--delegated');
+const activation=read('../sql/reality-governed-benchmark-activation-event-connection-v1.sql');
 const demand=read('./fixtures/reality-qualifier-demand-v1.sql');
 const smoke=read('./reality-final-loop-suspension-investigation-smoke-v1.sql');
 const source=read('../sql/reality-final-loop-qualifier-architecture-recovery-connection-v1.sql');
@@ -59,11 +61,19 @@ CREATE FUNCTION reality_internal.reconcile_terminal_provider_reservation_v1(uuid
  section(read('../supabase/migrations/20261117_signed_worker_actual_run_receipts_v1.sql'),'create or replace function public.reality_record_signed_worker_actual_run_v1','create or replace function public.reality_read_owner_signed_worker_actual_runs_v1')+
  acceptanceDependencies()+
  read('./fixtures/reality-signed-review-qualification-v1.sql')+
+ fn('read_benchmark_diagnostic_review_preparation_v1',activation,'END $review_prepare_read$;')+
+ fn('notify_benchmark_diagnostic_review_preparation_v1',activation,'END $review_prepare_notify$;')+
  fn('reconcile_expired_provider_worker_v1',read('../sql/reality-final-loop-provider-reservation-incident-v1.sql'),'END $$;')+
  fn('stage_final_loop_terminal_technical_evidence_v1',read('../sql/reality-final-loop-verified-successor-authority-v1.sql'))+
  fn('read_signed_diagnostic_spine_binding_v1',source,'END $diagnostic_spine_binding$;')+
  fn('observe_verified_internal_maintenance_work_v1',source,'end $function$;')+
  fn('reconcile_current_qualification_proofs_v1',source,'end;\n$function$;')+`
+CREATE SCHEMA extensions;
+CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
+ALTER TABLE net.fake_requests ADD COLUMN payload jsonb;
+CREATE OR REPLACE FUNCTION net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds integer)
+ RETURNS bigint LANGUAGE sql AS 'INSERT INTO net.fake_requests(target,headers,payload) VALUES(url,headers,body) RETURNING id';
+CREATE VIEW net.http_request_queue AS SELECT id FROM net.fake_requests;
 GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 GRANT SELECT ON public.universe_events TO service_role;
 CREATE TRIGGER final_loop_governed_resume_v1 AFTER INSERT ON reality_internal.final_loop_resume_events_v1
@@ -75,6 +85,7 @@ CREATE TRIGGER final_loop_governed_release_v1 AFTER UPDATE OF released_at,claim_
  FOR EACH ROW EXECUTE FUNCTION reality_internal.on_final_loop_governed_wake_v1();
 `+demand.slice(demand.indexOf('INSERT INTO reality_internal.final_loop_pr_source_plans_v1'))+`
 UPDATE reality_internal.governed_employee_shifts_v1 SET planned_end_at='infinity';
+`+(delegated?read('./fixtures/reality-signed-test-delegation-v1.sql'):'')+`
 INSERT INTO vault.decrypted_secrets VALUES ('reality_riley_preview_worker_token_20261107',repeat('a',64)),('reality_riley_preview_vercel_bypass_20261107','fixture-only');
 -- Qualifier's existing incident and independent diagnostic release are
 -- prerequisites. There is no event, wake, claimed worker or investigation.
@@ -84,19 +95,19 @@ DO $$ BEGIN
  THEN RAISE EXCEPTION 'QUALIFIER_MUST_DISCOVER_EXACTLY_ONE_INCIDENT'; END IF;
 END $$;
 INSERT INTO reality_internal.governed_worker_release_approvals_v1(
- request_id,owner_id,shift_id,claim_id,capability_key,state,approval_receipt_sha256,provider_alias_observed_at,claimed_at,
+ request_id,owner_id,shift_id,claim_id,prepared_at,proposal_fingerprint,capability_key,state,approval_receipt_sha256,provider_alias_observed_at,claimed_at,
  provider_alias_observed_deployment_id,runtime_scope,release_sha,release_ref,scheduled_alias,independent_isolation_proof_sha256)
-SELECT public.fid(6),public.fid(1),public.fid(2),public.fid(7),'REQUALIFY_EXISTING_CONTINUITY_SOURCE','CLAIMED_ONCE',public.fhash('4'),now(),now()-interval '1 minute',
- 'dpl_fixture',public.reality_read_qualifier_architecture_diagnostic_v1(public.fid(2))||jsonb_build_object(
+SELECT public.fid(6),public.fid(1),public.fid(2),public.fid(7),now()-interval '2 minutes',public.fhash('9'),'REQUALIFY_EXISTING_CONTINUITY_SOURCE','CLAIMED_ONCE',public.fhash('4'),now(),now()-interval '1 minute',
+ 'dpl_fixture00001',public.reality_read_qualifier_architecture_diagnostic_v1(public.fid(2))||jsonb_build_object(
  'release_sha',repeat('9',40),'release_ref','fixture/diagnostic','scheduled_alias','reality-signed-worker-maloney2323-5310s-projects.vercel.app',
- 'capability_key','REQUALIFY_EXISTING_CONTINUITY_SOURCE','target_deployment_id','dpl_fixture','target_environment','CANONICAL_BENCHMARK_PREVIEW',
+ 'capability_key','REQUALIFY_EXISTING_CONTINUITY_SOURCE','target_deployment_id','dpl_fixture00001','target_environment','CANONICAL_BENCHMARK_PREVIEW',
  'runtime_database_project_ref','hvkfreoagbrphwghjajw','runtime_same_shift_verified',true,'independent_qualification_branch_verified',true,
  'independent_gateway_ci_verified',true,'child_execution_enabled',false,'parent_delivery_enabled',false,'diagnostic_review_continuation_v1',true),
  repeat('9',40),'fixture/diagnostic','reality-signed-worker-maloney2323-5310s-projects.vercel.app',public.fhash('5');
 `;
 if(process.argv.includes('--print-sql')){process.stdout.write(sql);process.exit(0)}
 assert.equal(process.env.PGHOST,'localhost');
-assert.equal(process.env.PGDATABASE,'reality_signed_evidence_cycle');
+assert.equal(process.env.PGDATABASE,delegated?'reality_delegated_evidence_cycle':'reality_signed_evidence_cycle');
 assert.equal(query("SELECT to_regnamespace('reality_internal') IS NULL"),'t');
 query(sql);
 const ownerId='00000000-0000-4000-8000-000000000001',shiftId='00000000-0000-4000-8000-000000000002';
@@ -177,7 +188,7 @@ async function deliver(id,expected){
 await deliver(1,'DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED');
 assert.equal(count(),2,'lease release must automatically request the independent review');
 await deliver(2,'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN');
-assert.equal(count(),2);assert.equal(modelCalls,1);assert.equal(sourceReads,3);
+assert.equal(modelCalls,1);assert.equal(sourceReads,3);
 assert.deepEqual(failures,[]);
 assert.equal(query(`SELECT count(*) FROM reality_internal.shift_continuity_independent_reviews_v1 r
  JOIN reality_internal.owner_shift_continuity_incidents_v1 i USING(incident_id,owner_id,shift_id,investigation_receipt_sha256)
@@ -195,7 +206,28 @@ assert.equal(query(`SELECT count(*) FROM reality_internal.owner_internal_mainten
  AND q.reconciliation_snapshot#>>'{independently_reviewed_diagnostic_input,review_receipt_sha256}'=r.receipt_sha256
  AND m.phase='BLOCKED_NEEDS_OWNER_AUTHORITY' AND NOT m.production_changed AND NOT m.original_job_completed
  AND NOT m.external_action_authorized_by_discovery AND NOT m.installation_authorized_by_discovery
- AND reality_internal.read_qualified_diagnostic_test_scope_v1(m.origin_shift_id,m.original_customer_work_id,NULL) IS NULL`),'1');
+`),'1');
+const direction=JSON.parse(query('SET ROLE service_role; SELECT public.reality_read_qualifier_architecture_diagnostic_v1(public.fid(2))'));
+if(delegated){
+ assert.equal(direction.diagnostic_test_preparation_v1,true,direction.status);
+ assert.equal(direction.execution_authorized,false);
+ assert.equal(direction.diagnostic_review_receipt_sha256,query('SELECT receipt_sha256 FROM reality_internal.shift_continuity_independent_reviews_v1'));
+ assert.equal(count(),3,'one preparation request should follow release of the review lease');
+ assert.equal(query(`SELECT count(*) FROM net.fake_requests req
+  JOIN reality_internal.governed_worker_release_approvals_v1 p ON p.request_id::text=req.payload->>'request_id'
+  JOIN reality_internal.shift_continuity_independent_reviews_v1 r ON r.owner_id=p.owner_id AND r.shift_id=p.shift_id
+  WHERE req.id=3 AND req.target LIKE '%/api/reality/governed-worker-release-control-plane'
+  AND req.payload->>'intent'='PREPARE_DIAGNOSTIC_REVIEW_SUCCESSOR' AND req.payload->>'signature'~'^[a-f0-9]{64}$'
+  AND p.activation_dispatch->'review_preparation' @> jsonb_build_object('state','QUEUED','network_request_id',req.id,
+   'diagnostic_review_receipt_sha256',r.receipt_sha256,'investigation_receipt_sha256',r.investigation_receipt_sha256,
+   'execution_authorized',false,'production_changed',false)`),'1');
+ // Simulate duplicate notification while the response is outstanding.
+ query('SELECT reality_internal.notify_benchmark_diagnostic_review_preparation_v1(public.fid(6))');
+}else{
+ assert.equal(query('SELECT reality_internal.read_qualified_diagnostic_test_scope_v1(public.fid(2),NULL,NULL) IS NULL'),'t');
+ assert.equal(direction.diagnostic_test_preparation_v1,undefined);
+}
 assert.equal((await returnConfirmedEvidenceRead(observed)).wake_queued,false);
-assert.equal(count(),2);
-console.log('One confirmed outage, one investigation, one independent source review, one maintenance obligation. No test delegation. Original remains open.');
+assert.equal(count(),delegated?3:2);
+console.log('One confirmed outage, one investigation, one independent source review, one maintenance obligation.',
+ delegated?'One signed test preparation queued.':'No delegation, no test preparation.','Original remains open.');

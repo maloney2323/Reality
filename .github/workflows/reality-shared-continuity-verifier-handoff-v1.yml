@@ -115,6 +115,7 @@ on:
       - 'test/fixtures/reality-qualifier-demand-v1.sql'
       - 'test/fixtures/reality-signed-shift-pulses-v1.sql'
       - 'test/fixtures/reality-signed-review-qualification-v1.sql'
+      - 'test/fixtures/reality-signed-test-delegation-v1.sql'
       - 'test/reality-signed-evidence-cycle-v1.mjs'
       - 'test/reality-confirmed-evidence-read-v1.test.js'
       - 'test/reality-final-loop-provider-original-reservation-v1.sql'
@@ -242,6 +243,7 @@ on:
       - 'test/fixtures/reality-qualifier-demand-v1.sql'
       - 'test/fixtures/reality-signed-shift-pulses-v1.sql'
       - 'test/fixtures/reality-signed-review-qualification-v1.sql'
+      - 'test/fixtures/reality-signed-test-delegation-v1.sql'
       - 'test/reality-signed-evidence-cycle-v1.mjs'
       - 'test/reality-confirmed-evidence-read-v1.test.js'
       - 'test/reality-final-loop-provider-original-reservation-v1.sql'
@@ -543,6 +545,8 @@ jobs:
           node --test test/reality-confirmed-evidence-read-v1.test.js
           createdb reality_signed_evidence_cycle
           PGDATABASE=reality_signed_evidence_cycle node test/reality-signed-evidence-cycle-v1.mjs
+          createdb reality_delegated_evidence_cycle
+          PGDATABASE=reality_delegated_evidence_cycle node test/reality-signed-evidence-cycle-v1.mjs --delegated
           createdb reality_qualifier_diagnostic_demand_smoke
           PGDATABASE=reality_qualifier_diagnostic_demand_smoke node test/reality-qualifier-diagnostic-demand-v1.mjs
       - name: Prove exact saved-failure triage with two different originals

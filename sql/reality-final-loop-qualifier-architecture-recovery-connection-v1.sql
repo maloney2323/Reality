@@ -976,7 +976,7 @@ CREATE OR REPLACE FUNCTION reality_internal.reconcile_current_qualification_proo
  SET search_path TO ''
 AS $function$
 declare v_seen integer:=0; v_changed integer:=0; v_return record; v_proposal jsonb; v_prepared integer:=0;
- v_prepared_ci jsonb:='[]'::jsonb;
+ v_prepared_ci jsonb:='[]'::jsonb; v_pass_changed integer;
 begin
   if current_user <> 'postgres' then
     raise exception 'QUALIFIER_RECONCILIATION_SCHEDULED_POSTGRES_ONLY';
@@ -1037,6 +1037,11 @@ begin
     $prepared_ci$ INTO v_prepared_ci;
    END IF;
   END IF;
+  -- The observer needs a signed review snapshot before it can register
+  -- maintenance. That new row is itself an input to the scope reader.
+  -- Refresh the same shift once on discovery, before the lease releases.
+  -- No second review, provider request, or permission is created here.
+  FOR qualification_pass IN 1..2 LOOP
   with candidates as (
     select p.plan_id,p.shift_id,p.owner_id,p.source_ref,
       p.parent_original_work_id,p.source_proof_sha256,
@@ -1476,9 +1481,10 @@ begin
         or (p_shift_id is null and r.reconciliation_checked_at < pg_catalog.clock_timestamp()-interval '15 minutes')
         or r.reconciliation_checked_at is null)
     returning r.owner_id,r.reconciliation_receipt_sha256,r.reconciliation_next_action
-  ) select count(*)::integer into v_changed from changed;
-
-  v_changed:=v_changed+reality_internal.reconcile_connector_qualification_proofs_v1(p_shift_id);
+  ) select count(*)::integer into v_pass_changed from changed;
+  -- A second snapshot of the same route is not another updated source.
+  IF qualification_pass=2 THEN EXIT;END IF;
+  v_changed:=v_pass_changed+reality_internal.reconcile_connector_qualification_proofs_v1(p_shift_id);
 
   -- A missing legacy lineage packet is evidence for investigation, not a
   -- prerequisite for making that investigation visible. The same original
@@ -1504,7 +1510,15 @@ begin
        AND qr.reconciliation_snapshot->'independently_reviewed_diagnostic_input'->>'status'='SOURCE_MATCHED_NEEDS_FROZEN_TEST'
        AND NOT EXISTS(SELECT 1 FROM reality_internal.owner_internal_maintenance_jobs_v1 m
         WHERE m.incident_id::text=qr.reconciliation_snapshot->'independently_reviewed_diagnostic_input'->>'incident_id'))
-  THEN PERFORM reality_internal.observe_verified_internal_maintenance_work_v1();END IF;
+  THEN
+    IF reality_internal.observe_verified_internal_maintenance_work_v1()>0 AND p_shift_id IS NOT NULL
+      AND EXISTS(SELECT 1 FROM reality_internal.governed_employee_completion_warrants_v1 w
+       WHERE w.shift_id=p_shift_id AND w.state='ACTIVE'
+        AND w.benchmark_activation_delegation_history->-1->>'state'='ACTIVE')
+    THEN CONTINUE;END IF;
+  END IF;
+  EXIT;
+  END LOOP;
 
   select count(*)::integer into v_seen
   from reality_internal.owner_continuity_qualification_routes_v1 r

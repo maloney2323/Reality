@@ -438,6 +438,28 @@ test('read-only direction inspection works before target release or switch permi
   }
  }
  const sourceJob={...job,original_kind:'REAL_PR_REVIEW_ORIGINAL',source_ref:'https://github.com/maloney2323/Reality/pull/301'};
+ // Only two matching failures from the exact read can reach the Ledger.
+ for(const mode of ['confirmed','inspection','mismatch','recovered']){
+  let reads=0;
+  const verifier=create({env:{...diagnosticScope,...env},db,inspectionOnly:mode==='inspection',fetchImpl:async(address,options)=>{
+   const route=String(address);
+   if(route.endsWith('/reality_read_current_shift_execution_graph_v1'))return Response.json({...raw,jobs:[sourceJob]});
+   if(route.endsWith('/reality_read_current_final_loop_proof_envelope_v1'))return Response.json({...proof,jobs:[sourceJob]});
+   if(route.endsWith('/reality_read_qualifier_architecture_diagnostic_v1')){
+    reads++;
+    if(reads===2&&mode==='recovered')return Response.json({...diagnostic,source_ref:sourceJob.source_ref});
+    if(reads===2&&mode==='mismatch')throw new DOMException('deadline','TimeoutError');
+    throw new TypeError('unavailable');
+   }
+   return f.fetchImpl(address,options);
+  }});
+  let failure=null;
+  try{await verifier.readDirection({ownerId:owner,shiftId:shift})}catch(error){failure=error}
+  assert.equal(reads,2,mode);
+  assert.equal(!!failure,mode!=='recovered',mode);
+  assert.equal(verifier.confirmedDiagnosticReadFailure(failure),mode==='confirmed'?'UNAVAILABLE':null,mode);
+  assert.equal(verifier.confirmedDiagnosticReadFailure(new Error('unrelated')),null);
+ }
  const typedSource={...diagnostic,status:'EXACT_HISTORICAL_DIAGNOSTIC_CURRENT_SOURCE_CHECK_REQUIRED',
   source_ref:sourceJob.source_ref,target_source_proof_sha256:sourceJob.source_proof_sha256,
   target_current_source_head_sha:'c'.repeat(40),historical_review_receipt_sha256:hash('5'),

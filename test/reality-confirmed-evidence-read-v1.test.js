@@ -43,20 +43,21 @@ test('duplicate and uncertain writes never submit another wake',async()=>{
  }
 });
 test('same RPC transport for both sources, matching durable receipt required on return',async()=>{
- for(const source of ['CHAT_OPERATIONAL_INCIDENTS','RELEASE_DIAGNOSTIC'])for(const mode of ['ok','lost','stale']){
+ for(const source of ['CHAT_OPERATIONAL_INCIDENTS','RELEASE_DIAGNOSTIC'])for(const mode of ['ok','lost','stale','held']){
   const calls=[];
   const out=await returnConfirmedEvidenceRead({...common,source,fetchImpl:async(url,init)=>{
    const body=JSON.parse(init.body);
    calls.push(url.split('/').at(-1));
    if(calls.length===1)return Response.json({...receipt,source});
    assert.equal(body.p_receipt_sha256,receipt.receipt_sha256);
+   if(mode==='held')return Response.json({status:'CONFIRMED_READ_RECONCILE_ONLY',wake_queued:false,execution_authorized:false});
    if(mode==='lost')throw Error('private response lost');
    return Response.json({status:'CONFIRMED_READ_DIAGNOSTIC_QUEUED',wake_queued:true,event_id:randomUUID(),
     incident_id:mode==='stale'?randomUUID():incident,receipt_sha256:receipt.receipt_sha256,
     execution_authorized:false,replay_authorized:false});
   }});
   assert.deepEqual(calls,['reality_record_confirmed_evidence_read_v1','reality_return_confirmed_evidence_read_v1']);
-  assert.equal(out.wake_queued,mode==='ok');
+  assert.equal(out.wake_queued,mode==='ok'?true:mode==='held'?false:null);
   assert.equal(out.replay_authorized,false);
  }
 });
