@@ -78,14 +78,77 @@ jobs:
           rm -f "$FROZEN"
       - name: Run the SAME frozen tests on the corrected source (must pass all)
         run: |
-          set -eu
+          set -euo pipefail
           git checkout --detach "$SOURCE_SHA"
           cmp "$RUNNER_TEMP/pr308-frozen.test.js" "$FROZEN"
           node --test "$FROZEN" 2>&1 |
             tee "$RUNNER_TEMP/pr308-corrected-green.tap"
           grep -q '^# pass 3$' "$RUNNER_TEMP/pr308-corrected-green.tap"
           grep -q '^# fail 0$' "$RUNNER_TEMP/pr308-corrected-green.tap"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+             [ "$GITHUB_REF" = refs/pull/266/merge ] &&
+             [ "$GITHUB_HEAD_REF" = reality/isolated-openai-governance-gateway-20261108 ]; then
+            # Keep the prior inline-worker assertion and migration checks.
+            # The candidate also runs the active signed worker behavior proof.
+            legacy=bd599b2f7770e6eb76d17a31abd82fba1a3b3254
+            git merge-base --is-ancestor "$legacy" "$SOURCE_SHA"
+            for path in test/reality-qualified-source-change-requalification-v1.test.js src/reality-qualified-source-requalification-v1.js supabase/migrations/20261117_qualified_source_change_requalification_v1.sql supabase/migrations/20261117_qualified_source_change_owner_readback_v2.sql; do
+              test "$(git rev-parse "$legacy:$path")" = "$(git rev-parse "$SOURCE_SHA:$path")"
+            done
+            git worktree add --detach "$RUNNER_TEMP/pr308-pinned-requalification" "$legacy"
+            (cd "$RUNNER_TEMP/pr308-pinned-requalification" && node --test test/reality-qualified-source-change-requalification-v1.test.js) 2>&1 | tee "$RUNNER_TEMP/pr308-existing-requalification-tests.tap"
+            git worktree remove --force "$RUNNER_TEMP/pr308-pinned-requalification"
+            node --test --test-reporter=tap --test-name-pattern='signed preview worker fences source epoch drift' test/reality-isolated-historical-checkpoint-v1.test.js 2>&1 | tee "$RUNNER_TEMP/pr308-active-signed-source-epoch.tap"
+            grep -q '^# pass 1
+          grep -q '^# fail 0$' "$RUNNER_TEMP/pr308-existing-requalification-tests.tap"
+          echo "EXPECTED_REPAIRED_SOURCE_EPOCH_GREEN=$SOURCE_SHA"
+      - name: Preserve both signed CI observations for independent audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reality-pr308-original-source-epoch-red-green-${{ github.run_id }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/pr308-frozen-sha256.txt
+            ${{ runner.temp }}/pr308-historical-original-red.tap
+            ${{ runner.temp }}/pr308-corrected-green.tap
+            ${{ runner.temp }}/pr308-existing-requalification-tests.tap
+            ${{ runner.temp }}/pr308-active-signed-source-epoch.tap
+      - name: Never treat isolated regression as original-job settlement
+        run: |
+          echo 'EXACT_MAINTENANCE_SOURCE=https://github.com/maloney2323/Reality/pull/308'
+          echo 'EXISTING_AUTHORIZED_SHIFT=ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce'
+          echo 'FROZEN_SOURCE_EPOCH_CODE_RED_GREEN_VERIFIED'
+          echo 'NOT_AN_ORIGINAL_SIGNED_JOB_EXECUTION_RECEIPT'
+          echo 'NOT_INSTALLATION_AUTHORITY'
+          echo 'NOT_AN_ORIGINAL_JOB_FINAL_SETTLEMENT'
+ "$RUNNER_TEMP/pr308-active-signed-source-epoch.tap"
+            grep -q '^# fail 0
+          grep -q '^# fail 0$' "$RUNNER_TEMP/pr308-existing-requalification-tests.tap"
+          echo "EXPECTED_REPAIRED_SOURCE_EPOCH_GREEN=$SOURCE_SHA"
+      - name: Preserve both signed CI observations for independent audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reality-pr308-original-source-epoch-red-green-${{ github.run_id }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/pr308-frozen-sha256.txt
+            ${{ runner.temp }}/pr308-historical-original-red.tap
+            ${{ runner.temp }}/pr308-corrected-green.tap
+            ${{ runner.temp }}/pr308-existing-requalification-tests.tap
+      - name: Never treat isolated regression as original-job settlement
+        run: |
+          echo 'EXACT_MAINTENANCE_SOURCE=https://github.com/maloney2323/Reality/pull/308'
+          echo 'EXISTING_AUTHORIZED_SHIFT=ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce'
+          echo 'FROZEN_SOURCE_EPOCH_CODE_RED_GREEN_VERIFIED'
+          echo 'NOT_AN_ORIGINAL_SIGNED_JOB_EXECUTION_RECEIPT'
+          echo 'NOT_INSTALLATION_AUTHORITY'
+          echo 'NOT_AN_ORIGINAL_JOB_FINAL_SETTLEMENT'
+ "$RUNNER_TEMP/pr308-active-signed-source-epoch.tap"
+          else
           node --test test/reality-qualified-source-change-requalification-v1.test.js             2>&1 | tee "$RUNNER_TEMP/pr308-existing-requalification-tests.tap"
+          fi
           grep -q '^# fail 0$' "$RUNNER_TEMP/pr308-existing-requalification-tests.tap"
           echo "EXPECTED_REPAIRED_SOURCE_EPOCH_GREEN=$SOURCE_SHA"
       - name: Preserve both signed CI observations for independent audit

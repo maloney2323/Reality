@@ -442,7 +442,7 @@ test('unavailable source produces no verdict and another same-shift source can s
  assert.equal(second.receipt_independently_reread,true);
 });
 
-test('signed preview worker closes a matched verification and releases its lease on a provider outage',async t=>{
+test('signed preview worker fences source epoch drift and closes verified evidence',async t=>{
  const {default:worker}=await import('../api/reality/governed-employee-shift-worker.js');
  const {input}=currentSourceCase();
  const plan=hash('9'),alias='isolated-test-only.vercel.app';
@@ -464,9 +464,9 @@ test('signed preview worker closes a matched verification and releases its lease
   'x-reality-governed-owner-id':owner,'x-reality-governed-shift-id':shift,'x-reality-governed-plan-fingerprint':plan,
   'x-reality-governed-event-id':event,'x-reality-governed-wake-nonce':id('e'),'x-reality-governed-source-check':'1',
   'x-reality-governed-wake-kind':'DIAGNOSTIC','x-reality-governed-release-sha':env.VERCEL_GIT_COMMIT_SHA};
- for(const mode of ['matched','offline','missing_handoff','wrong_receipt']){
-  const offline=mode==='offline';
-  let body,lease,scope,receipt,completed=false;
+ for(const mode of ['matched','offline','missing_handoff','wrong_receipt','head_drift','title_drift','time_drift','stable_change']){
+  const offline=mode==='offline',drift=mode.endsWith('_drift'),changed=mode==='stable_change';
+  let body,lease,scope,receipt,completed=false,providerReads=0;
   const actions=[];
   const reply=data=>Response.json(data);
   const flags={original_job_completed:false,installation_authorized:false,production_changed:false};
@@ -474,8 +474,11 @@ test('signed preview worker closes a matched verification and releases its lease
    if(target==='https://api.github.com/repos/example/repo/pulls/1'){
     actions.push('github');
     if(offline)return new Response('',{status:503});
+    const second=++providerReads===2;
     return reply({number:1,html_url:baseline.source_ref,base:{repo:{full_name:'example/repo'}},
-     head:{sha:'a'.repeat(40)},updated_at:'2026-01-01T00:00:00Z',title:'fixture',body:null,state:'open'});
+     head:{sha:(changed||(second&&mode==='head_drift')?'b':'a').repeat(40)},
+     updated_at:second&&mode==='time_drift'?'2026-01-01T00:01:00Z':'2026-01-01T00:00:00Z',
+     title:second&&mode==='title_drift'?'updated fixture':'fixture',body:null,state:'open'});
    }
    const params=JSON.parse(opts.body);
    const rpc=target.slice((url+'/rest/v1/rpc/reality_').length);
@@ -502,9 +505,15 @@ test('signed preview worker closes a matched verification and releases its lease
      return reply({...receipt,event_id:event,qualification_obligation_independently_reread:true,
       receipt_sha256:mode==='wrong_receipt'?hash('8'):receipt.receipt_sha256,execution_authorized:false});
     }
-    if(params.p_observation)receipt={...scope,...params.p_observation,receipt_sha256:hash('1'),
-     status:'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',canonical_source_receipt_recorded:true,
-     source_head_matches_qualified_target:true};
+    if(params.p_observation){
+     assert.equal(params.p_observation.status,changed?'SIGNED_CURRENT_SOURCE_CHANGED_RECEIPT_REQUIRED':
+      'SIGNED_CURRENT_SOURCE_MATCHED_RECEIPT_REQUIRED');
+     receipt={...scope,...params.p_observation,receipt_sha256:hash('1'),
+      status:'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN',canonical_source_receipt_recorded:true,
+      source_head_matches_qualified_target:!changed,
+      next_qualified_action:changed?'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY':
+       'QUALIFY_DISTINCT_FROZEN_CASE_SPEC_AND_RED_TEST_FROM_EXISTING_DIAGNOSTIC'};
+    }
     return reply({...receipt,receipt_independently_reread:!params.p_observation});
    }
    if(rpc==='release_governed_shift_worker_run_v1'&&params.p_claim_id===lease){
@@ -513,9 +522,15 @@ test('signed preview worker closes a matched verification and releases its lease
    actions.push('unexpected '+rpc);throw Error('unregistered RPC');
   };
   await worker({method:'POST',headers,query:{},body:{}},{setHeader(){},status(){return this;},json(v){body=v;}});
-  assert.deepEqual(actions,['lease','STARTED','claim','github',...(offline?['FAILED']:['github','record','reread','COMPLETED','handoff']),'release'],body.status);
-  assert.equal(body.status,offline?'SIGNED_CURRENT_SOURCE_PROVIDER_UNAVAILABLE':mode==='matched'?
+  assert.deepEqual(actions,['lease','STARTED','claim','github',...(offline?['FAILED']:drift?['github','FAILED']:['github','record','reread','COMPLETED','handoff']),'release'],body.status);
+  assert.equal(body.status,offline?'SIGNED_CURRENT_SOURCE_PROVIDER_UNAVAILABLE':drift?'SIGNED_CURRENT_SOURCE_EPOCH_UNSTABLE':(mode==='matched'||changed)?
     'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN':'ISOLATED_SOURCE_QUALIFICATION_HANDOFF_UNVERIFIED_NO_REPLAY');
   assert.equal(body.original_job_completed,false);
+  assert.equal(body.installation_authorized,false);
+  assert.equal(body.production_changed,false);
+  if(changed){
+   assert.equal(body.current_source_receipt.next_qualified_action,'REQUALIFY_EXACT_SOURCE_EVIDENCE_NO_NEW_AUTHORITY');
+   assert.equal(body.current_source_receipt.execution_authorized,false);
+  }
  }
 });
