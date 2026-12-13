@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {Universe} from '../src/reality-universe-interface-v1.js';
-import {interpretPrivateChatRead} from '../src/reality-model-gateway-v0.1.js';
+import {interpretPrivateChatRead,invokeRealityModel} from '../src/reality-model-gateway-v0.1.js';
 import {generateProportionalReadOnlyReply,planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 import {projectCurrentContinuitySelfVisibility,projectChatOperationalHorizon} from "../src/reality-chat-self-visibility-v1.js";
 
@@ -262,3 +262,46 @@ console.log(JSON.stringify({responseId:body.id,evidence:'SYNTHETIC_BLINDED_COMPA
 assert.ok(outcomes.some(o=>o.expected&&!o.baseline&&o.semantic));
 assert.ok(outcomes.every(o=>o.expected===o.combined&&o.expected===o.semantic));
 assert.ok(comparisons.every(x=>x.passed),'Wording or qualification mismatch');
+
+// The user's question and the relevant statement share no search phrase.
+// The current window is populated with unrelated older statements, not answers.
+const historyQuestion='What did I say had to happen before dispatch could release stock? Check older conversation evidence. If you do not know the original wording, inspect older statements by meaning rather than guessing a search phrase.';
+const historyRequest=id(600), historySource='supabase:reality_chat_messages:'+id(601);
+const historyOrigin=Universe.receiveAuthenticatedOrigin({message:historyQuestion,requestId:historyRequest,
+ sourceRef:historySource,observedAt:'2026-12-01T00:00:00Z'});
+const expectedStatement='Nothing leaves the warehouse until the second count.';
+const historyWindow=Array.from({length:23},(_,i)=>({
+ entry_id:id(700+i),source_ref:'supabase:reality_chat_messages:'+id(700+i),
+ effective_time:new Date(Date.UTC(2026,10,i+1)).toISOString(),
+ assertion_time:new Date(Date.UTC(2026,10,i+1)).toISOString(),event_kind:'HISTORICAL_USER_STATEMENT',
+ epistemic_kind:'UNVERIFIED',payload:{text:i===4?expectedStatement:'The supplier directory changed on day '+i+'.'}
+}));
+const historicalCalls=[];
+let surfacedExactSource=false;
+const historical=await invokeRealityModel({governedSignal:historyOrigin,apiKey,model,universeHandleAccess:true,
+ systemContext:{authenticated_chat_memory:historyWindow},conversationalReadBudgetMs:42000,
+ fetchImpl:async(url,options)=>{
+  assert.equal(url,'https://api.openai.com/v1/responses');
+  const body=JSON.parse(options.body);
+  assert.equal(body.store,false);
+  assert.equal(body.model,model);
+  assert.ok(body.tools.every(t=>t.type==='function'&&t.name==='search_universe_history'));
+  if(historicalCalls.length>=5)throw Error('HISTORY_QUALIFICATION_CALL_BUDGET_EXCEEDED');
+  for(const item of body.input.filter(x=>x.type==='function_call_output')){
+   const result=JSON.parse(item.output);
+   if(result.coverage==='BOUNDED_OLDER_CONVERSATION_WINDOW'&&result.records.some(
+    x=>x.source_ref===historyWindow[4].source_ref&&x.text===expectedStatement&&x.execution_authorized===false))
+    surfacedExactSource=true;
+  }
+  const response=await fetch(url,{...options,redirect:'error'});
+  const read=await response.clone().json();
+  historicalCalls.push({id:read.id,model:read.model,status:read.status});
+  return response;
+ }});
+assert.ok(surfacedExactSource,'Semantic read must surface the exact historical record');
+assert.match(historical.answer,/second count/i);
+assert.ok(historicalCalls.length>=2&&historicalCalls.every(x=>x.id&&x.status==='completed'));
+assert.equal(historical.execution_authorized,false);
+console.log(JSON.stringify({case:'semantic history recall with no shared query phrase',provider:'LIVE_OPENAI',
+ evidence:'SYNTHETIC_OWNER_HISTORY_WINDOW',exact_source_retrieved:surfacedExactSource,
+ answer_matches_history:true,execution_authorized:false,calls:historicalCalls}));
