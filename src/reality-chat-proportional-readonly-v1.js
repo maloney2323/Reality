@@ -115,7 +115,7 @@ export function planAuthenticatedChatReads({message,origin,readPlan=null,
  const domain=name=>readPlan?.domains.includes(name)===true;
  const semanticWork=purpose==='WORK_REQUEST';
  const sourceRequired=requiresSourceRenderedOperationalReply(message)||workInstruction===true||
-  semanticWork||purpose==='STATUS';
+  semanticWork||purpose==='STATUS'||purpose==='CONTINUE_EXISTING_WORK';
  const maintenanceRead=purpose==='MAINTENANCE_FOLLOW_UP'||domain('MAINTENANCE')||
   (!readPlan&&isMaintenanceNextStepFollowUp(message));
  const requestsOperatingPlan=readPlan?purpose==='EMPLOYEE_PLAN':requestsEmployeeOperatingPlan(message);
@@ -327,6 +327,43 @@ export function renderEmployeeOperatingPlan({plan,ownerId,ownerContext}={}){
  lines.push('The expected outcome of this review plan is current source evidence and independently qualified work or an exact approval request. I have not started a shift, claimed a job, executed a repair, granted authority or installed anything.');
  return {answer:lines.join('\n'),facts:rows};
 }
+// An authenticated classifier selects a read purpose, never a target or a grant.
+// The current horizon comes from the existing owner-scoped Continuity reader.
+function renderExistingOperationalContinuation(horizon, ownerContext){
+ const present=horizon?.present;
+ const decision=(status,answer,extra={})=>Object.freeze({status,answer,...extra,
+  execution_authorized:false,installation_authorized:false,replay_authorized:false});
+ if(horizon?.schema!=='reality-chat-operational-time-horizon-v1'||
+    horizon.read_only!==true||present?.status!=='CURRENT_READBACK_VERIFIED')
+  return decision('CURRENT_EVIDENCE_REQUIRED','I could not verify the current shifts and obligations. Nothing was resumed.');
+ if(present.active_shift_count>1)
+  return decision('SHIFT_CLARIFICATION_REQUIRED','More than one authorized shift is open. Which shift should I continue? Nothing was resumed.');
+ if(present.active_shift_count!==1)
+  return decision('EXECUTION_AUTHORITY_UNVERIFIED','I could not verify an active shift warrant for this request. I won’t execute work without it.');
+ const rows=present.obligations;
+ const settled=new Set((horizon.past?.independent_original_settlements||[]).map(x=>x.original_work_id));
+ for(const row of rows)if(row.independent_original_outcome_verified===true)settled.add(row.original_work_id);
+ const open=rows.filter(row=>!settled.has(row.original_work_id));
+ const exactShift=new Set(rows.map(row=>row.shift_id));
+ const briefing=ownerContext?.currently_authorized_shift?.active_owner_shift_id;
+ if(exactShift.size>1||(briefing&&exactShift.size===1&&!exactShift.has(briefing)))
+  return decision('CURRENT_EVIDENCE_REQUIRED','The shift records disagree. I won’t select or resume a shift until they match.');
+ if(!open.length&&rows.length>0&&rows.every(row=>settled.has(row.original_work_id)))
+  return decision('SETTLED_ORIGINALS_EXCLUDED','The identified obligations are independently settled. I won’t replay them.');
+ if(open.length!==1)
+  return decision(open.length?'OBLIGATION_CLARIFICATION_REQUIRED':'EXACT_OBLIGATION_UNVERIFIED',
+   open.length?'Which outstanding obligation should I continue? Nothing was resumed.':'I could not verify an exact outstanding obligation. Nothing was resumed.');
+ const ob=open[0],exact={shift_id:ob.shift_id,original_work_id:ob.original_work_id};
+ const prefix='Shift '+ob.shift_id+', outstanding obligation '+ob.original_work_id+'. ';
+ const currentSourcePending=ob.qualifier_next_action==='VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'||
+  (ob.current_events||[]).some(x=>x.signal_next_action==='VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'&&x.state==='SHADOW_PENDING');
+ if(currentSourcePending||ob.verified_independent_review)
+  return decision('CURRENT_SOURCE_VERIFICATION_REQUIRED',prefix+
+   'The saved review is not sufficient authority for a correction. The exact current-source proof must be checked before any correction. Nothing was executed.',exact);
+ return decision('EXACT_OBLIGATION_IDENTIFIED_READ_ONLY',prefix+
+  'The existing executor must independently verify action-specific authority and remaining proof before any execution. Chat did not dispatch work.',exact);
+}
+
 export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,originSignal=null,readPlan=null,
  verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,provisionalGoalEvidence=null,
@@ -377,6 +414,17 @@ export async function generateProportionalReadOnlyReply({
  // When the authenticated route could not load any owner context, an
  // operational self-report cannot describe an empty queue or missing consent.
  // Reuse the source-rendered path instead of asking the model to fill the gap.
+ if(plan?.purpose==='CONTINUE_EXISTING_WORK'){
+  const decision=renderExistingOperationalContinuation(operationalTimeHorizon,ownerContext);
+  return Object.freeze({
+   status:'READ_ONLY_AUTHENTICATED_SOURCE_REPLY_PREPARED',answer:decision.answer,model:null,
+   continuation_decision:decision,
+   signal_integrity:{input:{packet_id:signal.packet.packet_id,
+    transformation_receipt_id:signal.transformation_receipt.receipt_id,raw_content_digest:signal.packet.raw_content_digest}},
+   semantic_correctness_independently_verified:false,independent_business_outcome_verified:false,
+   external_actions_authorized:false,execution_authorized:false,installation_authorized:false
+  });
+ }
  if(!continuation&&(strictOperational||comprehensiveRead===true)&&
     ownerContext?.source_status==='OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE'&&
     Array.isArray(ownerContext.unavailable_sources)&&ownerContext.unavailable_sources.includes('owner_context')){

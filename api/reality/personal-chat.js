@@ -806,6 +806,7 @@ export default async function handler(req,res){
     read_only_conversation:true,transient_answer_only:!publication,
     final_signal_integrity:finalSignal,
     ...(maintenanceFollowUp?{maintenance_follow_up:maintenanceFollowUp}:{}),
+    ...(advisory.continuation_decision?{continuation_decision:advisory.continuation_decision}:{}),
     ...(currentHandoff&&sourceRequired?{work_handoff:currentHandoff}:{}),
     original_request_id:requestId,replayed:false,
     continuity:{history_source:'AUTHENTICATED_SUPABASE_RLS',current_answer_persisted:Boolean(publication),
