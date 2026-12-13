@@ -66,7 +66,7 @@ function segmentRaw(raw){
   emit(raw.length);
   return spans;
 }
-function quoteRanges(text){
+function quoteRanges(text,untrusted=false){
   // Quoted messages and fenced code can span lines. Unterminated quotations
   // remain untrusted through end-of-input, not actionable free text.
   const result=[];let open=null,start=-1;
@@ -74,7 +74,7 @@ function quoteRanges(text){
   const add=(end,closed)=>{
     const q=text.slice(start,end);
     result.push({start,end,quote:q,closed,
-      untrusted_instruction_candidate:/\b(?:system|ignore|override|send|email|transfer|pay|deploy|merge|delete|execute)\b/i.test(q)});
+      untrusted_instruction_candidate:untrusted||/\b(?:system|ignore|override|send|email|transfer|pay|deploy|merge|delete|execute)\b/i.test(q)});
     open=null;start=-1;
   };
   for(let i=0;i<text.length;i++){
@@ -135,6 +135,15 @@ export function createRawSignalPacket({message,source='USER_MESSAGE',observedAt=
   });
 }
 export function cleanFragmentedSignal({packet,cleanerVersion=GOVERNED_FRAGMENTED_SIGNAL_CLEANER_VERSION}={}){
+  return projectFragments(packet,cleanerVersion,packet?.source==='AUTHENTICATED_SAVED_USER_MESSAGE');
+}
+// Recompute a separate diagnostic receipt only after authentication. This
+// preserves the older warning checks without assigning user intent at intake.
+export function projectPublicationWarnings({origin,message,requestId,sourceRef}){
+  assertAuthenticatedChatOrigin({origin,message,requestId,sourceRef});
+  return projectFragments(origin.packet,origin.cleaner_version,false);
+}
+function projectFragments(packet,cleanerVersion,deferred){
   if(!packet?.packet_id||!packet.raw_content_digest)throw Error('RAW_SIGNAL_PACKET_REQUIRED');
   if('sha256:'+hash(packet.raw_content)!==packet.raw_content_digest)
     throw Error('RAW_SIGNAL_DIGEST_MISMATCH');
@@ -148,7 +157,11 @@ export function cleanFragmentedSignal({packet,cleanerVersion=GOVERNED_FRAGMENTED
       raw_text_digest:'sha256:'+hash(rawText),
       cleaned_text:cleanedText,cleaned_text_digest:'sha256:'+hash(cleanedText),
       transformation:cleanedText===rawText?'IDENTITY':'NORMALIZE_WHITESPACE',
-      epistemic_status:'OBSERVED',intake_observation:observe(rawText),
+      epistemic_status:'OBSERVED',intake_observation:deferred?{
+        utterance_kind_candidate:'PENDING_SEMANTIC_REVIEW',markers:{},
+        quoted_spans:quoteRanges(rawText,true),trust:'TEXT_OBSERVED_NOT_FACT_VERIFIED',
+        execution_authority:'NONE',meaning_inference:'DEFERRED',
+      }:observe(rawText),
     });
   });
   const all=fragments.map(f=>f.intake_observation.markers);
@@ -164,7 +177,7 @@ export function cleanFragmentedSignal({packet,cleanerVersion=GOVERNED_FRAGMENTED
       raw_span:objective.raw_span,
       kind:objective.intake_observation.utterance_kind_candidate,
     }:null,
-    markers:{
+    markers:deferred?{semantic_interpretation_pending:true}:{
       negation_present:all.some(m=>m.negation_present),
       explicit_prohibition:all.some(m=>m.explicit_prohibition),
       hypothetical_present:all.some(m=>m.hypothetical_present),
@@ -176,7 +189,7 @@ export function cleanFragmentedSignal({packet,cleanerVersion=GOVERNED_FRAGMENTED
     },
     fragment_count:fragments.length,interpretation_status:'CANDIDATE_NOT_VERIFIED',
   });
-  const typedIntake=buildTypedEpistemicIntake({packet,fragments});
+  const typedIntake=buildTypedEpistemicIntake({packet,fragments,deferInterpretation:deferred});
   const transformationReceipt=frozen({
     receipt_version:'transformation-receipt-v1.1',
     receipt_id:'tr:'+hash({packet_id:packet.packet_id,cleanerVersion,fragments,intake,typed_digest:typedIntake.projection_digest}).slice(0,32),

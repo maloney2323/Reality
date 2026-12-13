@@ -130,7 +130,7 @@ function interpret(clause,fragment,rawText){
       uncertain||hypo||isResponse||negativeInstruction),
   };
 }
-export function buildTypedEpistemicIntake({packet,fragments}={}){
+export function buildTypedEpistemicIntake({packet,fragments,deferInterpretation=false}={}){
   if(!packet||!Array.isArray(fragments))throw Error('TYPED_INTAKE_SOURCE_REQUIRED');
   const clauses=[];
   const rawText=packet.raw_content;
@@ -138,6 +138,21 @@ export function buildTypedEpistemicIntake({packet,fragments}={}){
     if(!fragment?.raw_span||typeof fragment.raw_span.start!=='number')
       throw Error('TYPED_INTAKE_RAW_SPAN_REQUIRED');
     const raw=rawText.slice(fragment.raw_span.start,fragment.raw_span.end);
+    // A saved Chat origin records source spans only. Its scoped semantic
+    // proposal is a separate read, never part of the authenticated bytes.
+    if(deferInterpretation){
+      clauses.push({
+        clause_id:'epistemic:'+digest({fragment_id:fragment.fragment_id,text:raw}).slice(7,39),
+        fragment_id:fragment.fragment_id,source_span:{...fragment.raw_span},
+        exact_source_text:raw,source_text_digest:digest(raw),
+        kind:'PENDING_SEMANTIC_REVIEW',epistemic_modalities:[],
+        agency:{candidate:'UNRESOLVED',execution_authorized:false},
+        epistemic:{status:'UNVERIFIED_INTAKE',external_truth_established:false},
+        source_attribution:'SOURCE_TEXT_ONLY_NOT_AUTHENTICATED_BY_PARSER',
+        candidate_relations:[],candidate_dependency:null,requires_semantic_review:true
+      });
+      continue;
+    }
     // Trust raw offsets instead of possibly collapsed whitespace.
     const scoped={...fragment,_raw_for_typing:raw};
     // quote ranges from v1 are relative to the RAW fragment.
@@ -146,7 +161,7 @@ export function buildTypedEpistemicIntake({packet,fragments}={}){
     }
   }
   // Preserve coordinated scope for comma-separated negative directives.
-  for(let i=1;i<clauses.length;i++){
+  for(let i=1;!deferInterpretation&&i<clauses.length;i++){
     const a=clauses[i-1],b=clauses[i];
     const gap=rawText.slice(a.source_span.end,b.source_span.start);
     const same=a.fragment_id===b.fragment_id&&gap.includes(',')&&!/[.!?]/.test(gap);
@@ -160,7 +175,7 @@ export function buildTypedEpistemicIntake({packet,fragments}={}){
   }
   // Preserve explicit conditions as dependency candidates, without creating
   // a task or asserting that the condition has been satisfied.
-  for(let i=1;i<clauses.length;i++){
+  for(let i=1;!deferInterpretation&&i<clauses.length;i++){
     const prev=clauses[i-1],cur=clauses[i];
     if(prev.kind==='CONDITION_CANDIDATE' &&
       cur.kind==='TASK_REQUEST_CANDIDATE'){

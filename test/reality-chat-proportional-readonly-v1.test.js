@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,
+import {Universe} from '../src/reality-universe-interface-v1.js';
+import {interpretPrivateChatRead} from '../src/reality-model-gateway-v0.1.js';
+import {planAuthenticatedChatReads,isProportionalReadOnlyChat,generateProportionalReadOnlyReply,
  reconcileReadOnlyOperationalAnswer,isExistingWorkContinuationReply,prepareExistingWorkContinuationReply}
  from '../src/reality-chat-proportional-readonly-v1.js';
 const owner='85eeae0b-2988-43c4-b20c-590fb51da70d';
@@ -18,6 +20,17 @@ const args={message,conversationId:conv,requestId:request,
  ownerContext:{current_work_intake_status:'NEEDS_AUTHORIZED_SCOPE',
   worker_scope_limits_external_execution_only:true},
  verifiedUniverseObservations:[],apiKey:'sk-test-model-key-1234567890123456789'};
+// These tests exercise routing and binding. The pinned OpenAI job independently
+// checks interpretation of the corresponding messages.
+async function interpreted(message,purpose,priorTurns=[],domains=[]){
+ const originSignal=Universe.receiveAuthenticatedOrigin({...args,message,observedAt:'2026-12-13T10:00:00Z'});
+ const readPlan=await interpretPrivateChatRead({...args,origin:originSignal,message,priorTurns,model:'fixture',
+  fetchImpl:async()=>Response.json({status:'completed',output_text:JSON.stringify({
+   purpose,domains,quote:message.slice(0,360),references:[],qualifications:[],
+   evidence:purpose==='CONVERSATION'?'GENERAL':'CONTEXT'})})});
+ assert.ok(readPlan);
+ return {originSignal,readPlan,route:planAuthenticatedChatReads({message,origin:originSignal,readPlan})};
+}
 test('conversation and planning do not need a work approval or a new engine',()=>{
  for(const q of [
   message,
@@ -682,10 +695,10 @@ test('routine cognition emits no qualification stages; evidence review stages re
 });
 
 test('ordinary social greeting addressed to Reality is not an operational context request',async()=>{
- const {isRoutineSocialTurn}=await import('../src/reality-chat-proportional-readonly-v1.js');
- assert.equal(isRoutineSocialTurn('Hello reality... hows it going?'),true);
- assert.equal(isRoutineSocialTurn('Hello Reality, how is the shift going?'),false);
- assert.equal(isRoutineSocialTurn('Hello Reality, deploy the release now.'),false);
+ const greeting=await interpreted('Hello reality... hows it going?','CONVERSATION');
+ assert.equal(greeting.route.wantsContext,false);
+ assert.equal((await interpreted('Hello Reality, how is the shift going?','STATUS')).route.sourceRequired,true);
+ assert.equal((await interpreted('Hello Reality, deploy the release now.','WORK_REQUEST')).route.workInstruction,true);
  const activity=[];
  const r=await generateProportionalReadOnlyReply({...args,message:'Hello reality... hows it going?',ownerContext:null,verifiedUniverseObservations:[],onActivity:x=>activity.push(x),runtime:async p=>{
   assert.equal(p.systemContext.owner_business_context,null);
@@ -697,15 +710,14 @@ test('ordinary social greeting addressed to Reality is not an operational contex
 });
 
 test('architecture design and owner corrections do not load operational reports merely because they mention the Universe',async()=>{
- const {isArchitectureDesignDiscussion}=await import('../src/reality-chat-proportional-readonly-v1.js');
  const {Universe}=await import('../src/reality-universe-interface-v1.js');
  const design=Universe.modelCapabilityContext().architecture;
  assert.equal(design.foundation,'REALITY_UNIVERSE');
  assert.match(design.provider_relationship,/not the foundation of Reality/);
  for(const message of ['What does you foundation and architecture consist of from top to bottom',"Ok I didn't see past present future in there. Thats an important part","Also you're foundation is not open ai its Reality's universe past present future ang governance the operate open ai"])
-  assert.equal(isArchitectureDesignDiscussion(message),true,message);
+  assert.equal((await interpreted(message,'CONVERSATION')).route.wantsContext,false,message);
  for(const message of ['Inspect your architecture and identify missing capabilities','Verify the current deployment of the Universe','Explain your architecture and execute the release now','What is the current shift status?'])
-  assert.equal(isArchitectureDesignDiscussion(message),false,message);
+  assert.equal((await interpreted(message,'OWNER_CONTEXT',[],['CAPABILITIES'])).route.wantsContext,true,message);
 });
 
 
@@ -765,7 +777,7 @@ test('questions about continuous shift design are not work instructions or stric
 });
 
 test('actual owner operating calendar is readable and presented before worker admission, with exact authorization boundaries',async()=>{
- const {readOwnerEmployeeOperatingPlanForChat,requestsEmployeeOperatingPlan}=await import('../src/reality-employee-shift-chat-context-v1.js');
+ const {readOwnerEmployeeOperatingPlanForChat}=await import('../src/reality-employee-shift-chat-context-v1.js');
  const day='2026-12-04',shift='ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce';
  const now=new Date('2026-12-04T15:30:00Z');
  const calendar={status:'OWNER_EIGHT_ROLE_WORK_CALENDAR_CURRENT',owner_id:owner,owner_scope_verified:true,
@@ -795,8 +807,9 @@ test('actual owner operating calendar is readable and presented before worker ad
  }});
  assert.equal(calls.length,2);assert.equal(plan.calendar_current,true);assert.equal(plan.execution_authorized,false);
  const question='What shift do you currently have ready for me? Show me your recommended plan, prioritized objectives, assigned employees, expected outcomes and any authorization you need from me. Present the plan for my approval, then execute it continuously within the authorized boundaries.';
- assert.equal(requestsEmployeeOperatingPlan(question),true);
- const result=await generateProportionalReadOnlyReply({...args,message:question,employeeOperatingPlan:plan,
+ const calendarRead=await interpreted(question,'EMPLOYEE_PLAN');
+ assert.equal(calendarRead.route.requestsOperatingPlan,true);
+ const result=await generateProportionalReadOnlyReply({...args,...calendarRead,message:question,employeeOperatingPlan:plan,
   ownerContext:{currently_authorized_shift:{owner_shift_authorization_recorded:true,shift_status:'AWAITING_EXACT_ORIGINAL_WORK',active_owner_shift_id:shift}},
   runtime:async()=>{throw Error('MODEL_OR_WORKER_NOT_NEEDED_FOR_SOURCE_CALENDAR')},
   recordClaimAssessment:async()=>{throw Error('OPTIONAL_AUDIT_UNAVAILABLE')}
@@ -814,21 +827,20 @@ test('actual owner operating calendar is readable and presented before worker ad
  const stale=await readOwnerEmployeeOperatingPlanForChat({...readArgs,callRpc:async(_db,name)=>
   name.includes('operating_schedule')?{...calendar,reconciled_at:'2026-12-02T15:30:00Z'}:gates});
  assert.equal(stale.calendar_current,false);
- const staleResult=await generateProportionalReadOnlyReply({...args,message:question,employeeOperatingPlan:stale,
+ const staleResult=await generateProportionalReadOnlyReply({...args,...calendarRead,message:question,employeeOperatingPlan:stale,
   runtime:async()=>{throw Error('MODEL_NOT_NEEDED')}});
  assert.match(staleResult.answer,/recheck the current source calendar before treating this as ready/);
 });
 
 
 test('shift status and release authorization follow-ups are not calendar requests',async()=>{
- const {requestsEmployeeOperatingPlan}=await import('../src/reality-employee-shift-chat-context-v1.js');
  const questions=[
   'What happened after my release approval, and what happens next for my existing authorized shift? Check current independent worker and original-work evidence. Explain whether I need to do anything. Shift: ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce.',
   'Does this shift specifically relate to the final completion loop? And if it does, can you send me an authorization for you to complete it?',
   'Is my existing shift ready for autonomous activation?'
  ];
  for(const q of questions){
-  assert.equal(requestsEmployeeOperatingPlan(q),false,q);
+  assert.equal((await interpreted(q,'STATUS')).route.requestsOperatingPlan,false,q);
   assert.equal(isProportionalReadOnlyChat({message:q}),true,q);
   let invoked=0;
   const reply=await generateProportionalReadOnlyReply({...args,message:q,
@@ -844,7 +856,7 @@ test('shift status and release authorization follow-ups are not calendar request
   assert.equal(reply.execution_authorized,false);
   assert.equal(reply.installation_authorized,false);
  }
- assert.equal(requestsEmployeeOperatingPlan('Show me the employee operating calendar and recommended shift plan.'),true);
+ assert.equal((await interpreted('Show me the employee operating calendar and recommended shift plan.','EMPLOYEE_PLAN')).route.requestsOperatingPlan,true);
 });
 
 
@@ -907,6 +919,7 @@ test('a next-step follow-up matches the saved shift hint against a fresh mainten
   steps:[{label:'Shift',detail:'Existing shift'},{label:'Blocker',detail:'Receipt missing'},{label:'Next',detail:'Read the receipt'}]};
  const options={...args,message:'Good. Can you proceed with your next step',
   verifiedPriorTurns:[prior],maintenanceProgress:panel,runtime:async()=>assert.fail('model must not make a recovery authorization')};
+ Object.assign(options,await interpreted(options.message,'MAINTENANCE_FOLLOW_UP',[prior],['MAINTENANCE']));
  const result=await generateProportionalReadOnlyReply(options);
  assert.equal(result.maintenance_follow_up.shift_id,conv);
  assert.equal(result.maintenance_follow_up.incident_id,request);

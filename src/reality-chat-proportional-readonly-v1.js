@@ -3,11 +3,10 @@
 // without creating another shift, job, installation or authority engine.
 // Final saved-reply authority remains the existing atomic owner/goal CAS
 // in /api/reality/personal-chat. This module has NO provider write tools.
-import {matchesPrivateReadPlan} from './reality-model-gateway-v0.1.js';
+import {matchesPrivateReadPlan,matchesFollowUpSource} from './reality-model-gateway-v0.1.js';
 import {Universe} from './reality-universe-interface-v1.js';
 import {containsPrivateResearchCue,isPublicResearchRequest}
  from './reality-chat-research-bridge-v1.js';
-import {requestsEmployeeOperatingPlan} from './reality-employee-shift-chat-context-v1.js';
 import {runRealityCognitiveRuntime}
  from './reality-cognitive-runtime-v1.0.js';
 import {extractReliabilityClaims,normalizeReliabilityClaims,bindReadOnlySectionAssertions} from './reality-reliability-claim-extraction-v0.1.js';
@@ -30,26 +29,6 @@ const fail=code=>{throw Error('CHAT_READ_ONLY_'+code)};
 // is explicitly returned by a separate work adapter. Historical quotations and
 // suggestions are not authority. Reconcile the saved owner shift before any
 // model-authored claim that the owner must start or authorize a new shift.
-// A social opening needs no owner-wide operational inventory. This narrow
-// presentation hint does not grant authority or bypass any effect boundary.
-// The model still generates the actual answer from the original signal.
-export function isRoutineSocialTurn(message){
- const t=String(message||'').toLowerCase().replace(/[’']/g,'').replace(/\breality\b/g,' ').replace(/[.,!?…]+/g,' ').replace(/\s+/g,' ').trim();
- return /^(?:(?:hello|hi|hey|good morning|good afternoon|good evening)(?: (?:hows it going|how are you|how are you doing|how are you doing today|how is it going|how you doing|whats up))?|(?:hows it going|how are you|how are you doing|how is it going|whats up))$/.test(t);
-}
-// Design questions and corrections use the foundation-owned description
-// rather than the live owner-wide operational inventory. This selects
-// context only, never authority, and does not generate a canned response.
-// Mixed or current-runtime requests retain the existing proof path.
-export function isArchitectureDesignDiscussion(message,priorTurns=[]){
- const t=String(message||'');
- if(!isProportionalReadOnlyChat({message:t})||requiresSourceRenderedOperationalReply(t))return false;
- const design=/\b(?:architectur\w*|foundation|past[\s,–—-]+present[\s,–—-]+future|temporal intelligence|underlying (?:llm|model))\b/i;
- const correction=/\b(?:not|instead|rather|missing|important|didn.t see|forgot|correc\w*)\b/i;
- const runtime=/\b(?:currently|live|readiness|operational status|actually|verify|verified|independent|inspect|audit|self.assessment|evidence.grounded|connected|disconnected|inactive|activated|failing|failure|missing capabilit\w*|complete(?:d|tion)|install\w*|deploy\w*|execut\w*|shift|worker|receipt|backlog|authoriz\w*)\b/i;
- if(runtime.test(t))return false;
- return design.test(t)||(correction.test(t)&&Array.isArray(priorTurns)&&priorTurns.slice(-4).some(x=>design.test(x?.text||'')));
-}
 export function reconcileReadOnlyOperationalAnswer({answer,ownerContext,operationalTimeHorizon=null}={}){
  const a=String(answer||'');
  const s=ownerContext?.currently_authorized_shift;
@@ -92,18 +71,26 @@ export function reconcileReadOnlyOperationalAnswer({answer,ownerContext,operatio
  });
 }
 // The saved reply can identify a referent. It never authorizes execution.
-export function isMaintenanceNextStepFollowUp(message){
- return /^(?:(?:good|okay|ok)[.! ,]+)?\s*(?:(?:please|can you|could you|would you)\s+)?(?:proceed with|take|go ahead with|continue with)\s+(?:your|the|that)\s+next\s+(?:step|action)[.?!\s]*$/i.test(String(message||'').trim());
-}
-function resolveMaintenanceFollowUp(prior,maintenance){
+function resolveMaintenanceFollowUp(prior,maintenance,plan){
  const last=prior.at(-1);
- const hint=last?.role==='assistant'&&/^Maintenance shift ([a-f0-9-]{36})(?=\s|\.)/im.exec(last.text)?.[1];
+ // Text can refer to an existing record, never establish authority. Bind
+ // both the saved turn used by the interpreter and every identifier in it.
+ const ids=last?.role==='assistant'?[...new Set(last.text.match(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi)||[])]:[];
+ const hint=matchesFollowUpSource(plan,last)&&ids.includes(maintenance?.shift_id)&&
+  ids.every(id=>id===maintenance.shift_id||id===maintenance.incident_id)?maintenance.shift_id:null;
  const decision=maintenance?.recovery_decision;
  const bound=UUID.test(hint||'')&&hint===maintenance?.shift_id&&UUID.test(maintenance?.incident_id||'')&&
   ['CHECK_EXACT_RECOVERY_DECISION','RECONCILE_PREVIOUS_REQUEST_FIRST','RECOVERY_EVIDENCE_UNAVAILABLE'].includes(decision);
  return Object.freeze({status:bound?'EXACT_MAINTENANCE_DECISION_READ_ONLY':'EXACT_PRIOR_MAINTENANCE_REFERENCE_UNVERIFIED',
   shift_id:bound?maintenance.shift_id:null,incident_id:bound?maintenance.incident_id:null,recovery_decision:bound?decision:null,
   execution_authorized:false,controller_handoff_confirmed:false});
+}
+// One evidence policy for retrieval and publication. Pre-schema callers
+// keep the original stricter check until they supply a complete read plan.
+function needsOwnerReport(message,plan){
+ if(plan?.evidence==='OWNER_REPORT'||['STATUS','WORK_REQUEST','CONTINUE_EXISTING_WORK'].includes(plan?.purpose))return true;
+ if(plan?.evidence&&plan.purpose!=='AMBIGUOUS')return false;
+ return requiresSourceRenderedOperationalReply(message);
 }
 // A model proposes reads for the exact saved turn. It cannot turn a strict
 // work request into a social reply, publish private content or grant authority.
@@ -113,18 +100,21 @@ export function planAuthenticatedChatReads({message,origin,readPlan=null,
  const purpose=readPlan?.purpose;
  const domain=name=>readPlan?.domains.includes(name)===true;
  const semanticWork=purpose==='WORK_REQUEST'||purpose==='CONTINUE_EXISTING_WORK';
- const sourceRequired=requiresSourceRenderedOperationalReply(message)||workInstruction===true||
+ const sourceRequired=needsOwnerReport(message,readPlan)||workInstruction===true||
   semanticWork||purpose==='STATUS'||purpose==='MAINTENANCE_FOLLOW_UP';
  const maintenanceRead=purpose==='MAINTENANCE_FOLLOW_UP'||domain('MAINTENANCE');
  const requestsOperatingPlan=purpose==='EMPLOYEE_PLAN';
  const wantsContext=sourceRequired||maintenanceRead||requestsOperatingPlan||
-  purpose==='OWNER_CONTEXT'||Boolean(readPlan?.domains.length);
+  purpose==='OWNER_CONTEXT'||readPlan?.evidence==='CONTEXT'||Boolean(readPlan?.domains.length);
  const comprehensiveRead=wantsContext&&(sourceRequired||maintenanceRead||
-  domain('CAPABILITIES'));
+  domain('CAPABILITIES')||readPlan?.evidence==='CONTEXT');
  const allowPublic=purpose==='PUBLIC_RESEARCH'&&!wantsContext&&!containsPrivateResearchCue(message);
  return Object.freeze({purpose,domain,semanticWork,workInstruction:semanticWork||workInstruction===true,sourceRequired,maintenanceRead,requestsOperatingPlan,
   wantsContext,comprehensiveRead,evidenceBudgetMs:comprehensiveRead?12000:5000,
-  publicResearchEnabled:allowPublic&&isPublicResearchRequest(message),
+  publicResearchEnabled:allowPublic&&(readPlan.evidence?
+   readPlan.evidence==='EXPLICIT_PUBLIC_LOOKUP'&&message.length<=1200&&
+    (allowAutomaticPublicSearch===true||isPublicResearchRequest(message)):
+   isPublicResearchRequest(message)),
   publicResearchAvailable:allowPublic&&allowAutomaticPublicSearch===true&&
    message.trim().length>0&&message.length<=1200,
   publishedResearchReferences:allowPublic?readPlan.publishedReferences:[],
@@ -389,12 +379,11 @@ export async function generateProportionalReadOnlyReply({
   }));
  const plan=matchesPrivateReadPlan(readPlan,originSignal)?readPlan:null;
  if(readPlan&&!plan)fail('READ_PLAN_SCOPE_MISMATCH');
- const strictOperational=requiresSourceRenderedOperationalReply(message)||
+ const strictOperational=needsOwnerReport(message,plan)||
   plan?.purpose==='STATUS'||plan?.purpose==='WORK_REQUEST'||(plan&&requireClaimAssessment===true);
  // This path only returns a verified decision or an explicit unresolved reference.
  // A stricter proof requirement cannot demote it into generic conversation.
- const continuation=plan?plan.purpose==='MAINTENANCE_FOLLOW_UP':
-  !originSignal&&isMaintenanceNextStepFollowUp(message);
+ const continuation=plan?.purpose==='MAINTENANCE_FOLLOW_UP';
  const expandedReadOnlyCheck=comprehensiveRead===true&&!strictOperational;
  const maintenance=(continuation||strictOperational||comprehensiveRead===true)&&
   maintenanceProgress?.status==='OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED'&&
@@ -440,7 +429,7 @@ export async function generateProportionalReadOnlyReply({
   });
  }
  if(continuation){
-  const decision=resolveMaintenanceFollowUp(prior,maintenance);
+  const decision=resolveMaintenanceFollowUp(prior,maintenance,plan);
   const reason=decision.recovery_decision==='RECONCILE_PREVIOUS_REQUEST_FIRST'?
    'The previous request has no verified final receipt. The next step is to reconcile what it did before any retry.':
    decision.recovery_decision==='CHECK_EXACT_RECOVERY_DECISION'?
@@ -462,9 +451,9 @@ export async function generateProportionalReadOnlyReply({
   });
  }
  const started=Date.now();
- const sourcePlan=(plan?plan.purpose==='EMPLOYEE_PLAN'&&!strictOperational:!originSignal&&requestsEmployeeOperatingPlan(message))?renderEmployeeOperatingPlan({plan:employeeOperatingPlan,ownerId,ownerContext}):null;
+ const sourcePlan=plan?.purpose==='EMPLOYEE_PLAN'&&!strictOperational?renderEmployeeOperatingPlan({plan:employeeOperatingPlan,ownerId,ownerContext}):null;
  const useIntegratedClaims=integratedClaimReview===true&&!strictOperational&&publicResearchEnabled!==true&&publicResearchAvailable!==true&&
-  (requireClaimAssessment||snapshot.facts.length>0||Boolean(ownerContext?.currently_authorized_shift||operationalTimeHorizon?.present?.obligations?.length));
+  (plan?.evidence!=null||requireClaimAssessment||snapshot.facts.length>0||Boolean(ownerContext?.currently_authorized_shift||operationalTimeHorizon?.present?.obligations?.length));
  const runtimeInput={
   message,governedSignal:signal,
   systemContext:{
@@ -474,7 +463,7 @@ export async function generateProportionalReadOnlyReply({
    exact_authenticated_user_source_ref:sourceRef,
    current_message_authenticated:true,
    ...(plan?{current_turn_interpretation:{purpose:plan.purpose,
-    qualifications:plan.qualifications,execution_authorized:false,semantic_accuracy_verified:false}}:{}),
+    evidence:plan.evidence,qualifications:plan.qualifications,execution_authorized:false,semantic_accuracy_verified:false}}:{}),
    integrated_read_only_claim_review:useIntegratedClaims,
    review_private_signal_meaning:integratedClaimReview===true&&!strictOperational&&!publicResearchEnabled&&!publicResearchAvailable,
    conversation_continuity:{
@@ -536,7 +525,7 @@ export async function generateProportionalReadOnlyReply({
  const publicOnly=result.research_readback?.status==='PROVIDER_SEARCH_COMPLETED_WITH_SOURCE_URLS'&&
   result.research_readback.private_universe_context_sent_to_hosted_search===false&&
   result.research_readback.source_count>0&&(publicResearchEnabled===true||publicResearchAvailable===true);
- const operational=strictOperational||requireClaimAssessment||(!publicOnly&&(
+ const operational=strictOperational||requireClaimAssessment||useIntegratedClaims||(!publicOnly&&(
   snapshot.facts.length>0||Boolean(ownerContext?.currently_authorized_shift||
   operationalTimeHorizon?.present?.obligations?.length)));
  if(sourcePlan){
@@ -544,6 +533,10 @@ export async function generateProportionalReadOnlyReply({
   claimAssessment=Object.freeze({...compileFinalOutputClaimAssessment({answer:released,snapshot,extractionStatus:'OWNER_SCOPED_CALENDAR_SOURCE_RENDER'}),
    publication_contract:'OWNER_SCOPED_CALENDAR_SOURCE_RENDER',released_source_facts:sourcePlan.facts,
    released_source_fact_refs:[...new Set(sourcePlan.facts.map(x=>x.evidence_ref))]});
+ }else if(useIntegratedClaims&&plan?.evidence&&!sectionReview){
+  // A missing assessment on a private read cannot release unreviewed prose.
+  released='I could not check the proposed reply against the available records. No work was started.';
+  claimAssessment=compileFinalOutputClaimAssessment({answer:result.answer,snapshot,extractionStatus:'EXTRACTION_UNAVAILABLE'});
  }else if(sectionReview){
   onActivity('CHECKING_RESPONSE_EVIDENCE');
   const accepted=[],checks=[],withheld=[];

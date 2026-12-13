@@ -124,3 +124,74 @@ test('only allowlisted public references selected by the scoped plan can enter r
  assert.equal(await planFor(a,{...proposal,purpose:'OWNER_CONTEXT'}),null);
  assert.equal(planAuthenticatedChatReads({...a,readPlan}).publicResearchAvailable,false);
 });
+
+test('saved first signal retains literal bytes without treating verbs as user intent',async()=>{
+ for(const message of ['Deploy the release now.','“Deploy the release now.”','El cambio queda pendiente.']){
+  const a=saved(message);
+  assert.equal(a.origin.packet.raw_content,message);
+  assert.equal(a.origin.intake_semantics.current_objective_candidate,null);
+  assert.ok(a.origin.typed_epistemic_intake.clauses.every(c=>
+   c.kind==='PENDING_SEMANTIC_REVIEW'&&c.agency.execution_authorized===false&&
+   c.exact_source_text===message.slice(c.source_span.start,c.source_span.end)));
+  assert.equal(a.origin.typed_epistemic_intake.execution_authorized,false);
+ }
+});
+const scoped=(a,purpose,evidence,domains=[])=>planFor(a,{
+ purpose,evidence,domains,quote:a.message,qualifications:[],references:[]});
+test('evidence needs apply even without a status keyword or an operational purpose',async()=>{
+ const a=saved('¿Se hizo lo que acordamos?');
+ const plan=await scoped(a,'OWNER_CONTEXT','OWNER_REPORT');
+ const route=planAuthenticatedChatReads({...a,readPlan:plan});
+ assert.equal(route.sourceRequired,true);
+ assert.equal(route.comprehensiveRead,true);
+ assert.equal(route.execution_authorized,false);
+ const result=await generateProportionalReadOnlyReply({...a,originSignal:a.origin,readPlan:plan,
+  ownerContext:{source_status:'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE',unavailable_sources:['owner_context']},
+  runtime:async()=>assert.fail('missing evidence must stay unavailable')});
+ assert.match(result.answer,/could not read/);
+ assert.equal(await scoped(a,'PUBLIC_RESEARCH','OWNER_REPORT'),null);
+ assert.equal(await scoped(a,'OWNER_CONTEXT','APPROVED'),null);
+ assert.equal(await scoped(a,'CONVERSATION','EXPLICIT_PUBLIC_LOOKUP'),null);
+});
+test('discussion gets section checks even with zero projected facts, and cannot publish an unassessed answer',async()=>{
+ const a=saved('Translate “deploy the release now” into French.');
+ const readPlan=await scoped(a,'CONVERSATION','GENERAL');
+ assert.equal(planAuthenticatedChatReads({...a,readPlan}).sourceRequired,false);
+ let seen=false;
+ const r=await generateProportionalReadOnlyReply({...a,originSignal:a.origin,readPlan,integratedClaimReview:true,
+  runtime:async input=>{
+   seen=input.systemContext.integrated_read_only_claim_review;
+   return {mode:'FAST',authority_granted:false,execution_authorized:false,answer:'The release went live.'};
+  }});
+ assert.equal(seen,true);
+ assert.doesNotMatch(r.answer,/went live/);
+ assert.equal(r.execution_authorized,false);
+});
+test('search interpretation accepts paraphrases only within server public scope',async()=>{
+ const a=saved('Consulta fuentes publicadas sobre la germinación del maíz.');
+ const readPlan=await scoped(a,'PUBLIC_RESEARCH','EXPLICIT_PUBLIC_LOOKUP');
+ assert.equal(planAuthenticatedChatReads({...a,readPlan,allowAutomaticPublicSearch:true}).publicResearchEnabled,true);
+ assert.equal(planAuthenticatedChatReads({...a,readPlan,allowAutomaticPublicSearch:false}).publicResearchEnabled,false);
+ const b=saved(a.message+' My private account number is 123.');
+ const denied=await scoped(b,'PUBLIC_RESEARCH','EXPLICIT_PUBLIC_LOOKUP');
+ assert.equal(planAuthenticatedChatReads({...b,readPlan:denied,allowAutomaticPublicSearch:true}).publicResearchEnabled,false);
+});
+test('maintenance references bind the exact prior response and current evidence across languages',async()=>{
+ const shift=id(8),incident=id(9);
+ const panel={status:'OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED',owner_id:id(3),owner_scope_verified:true,
+  shift_id:shift,incident_id:incident,recovery_decision:'RECONCILE_PREVIOUS_REQUEST_FIRST',
+  read_only:true,shift_started:false,installation_authorized:false,production_changed:false,
+  steps:['Shift','Problem','Next'].map(label=>({label,detail:'Review'}))};
+ const prior={role:'assistant',text:'Revisemos el incidente '+incident+' del turno '+shift+'.',request_id:id(6),source_ref:ref(7)};
+ const a=saved('Adelante con esa revisión.');
+ for(const [text,changed,ok] of [[prior.text,false,true],[prior.text+' '+id(5),false,false],
+   [prior.text,true,false],['Sin identificar.',false,false]]){
+  const last={...prior,text};
+  const plan=await scoped({...a,priorTurns:[last]},'MAINTENANCE_FOLLOW_UP','OWNER_REPORT',['MAINTENANCE']);
+  const result=await generateProportionalReadOnlyReply({...a,originSignal:a.origin,readPlan:plan,
+   verifiedPriorTurns:[changed?{...last,source_ref:ref(10)}:last],maintenanceProgress:panel,
+   runtime:async()=>assert.fail('follow-up must never call an execution path')});
+  assert.equal(result.maintenance_follow_up.shift_id,ok?shift:null);
+  assert.equal(result.maintenance_follow_up.execution_authorized,false);
+ }
+});

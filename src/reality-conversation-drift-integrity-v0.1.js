@@ -4,7 +4,7 @@
 // Never authorize external actions from conversational observations.
 import {createHash} from 'node:crypto';
 import {buildCleanerConversationContext} from './reality-cleaner-conversation-context-v0.1.js';
-import {assertAuthenticatedChatOrigin,projectComparisonEvidence} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {projectPublicationWarnings,projectComparisonEvidence} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 const nonempty=x=>typeof x==='string'&&x.trim().length>0;
 const sha=x=>'sha256:'+createHash('sha256').update(JSON.stringify(x)).digest('hex');
 // Conversation drift is part of the Continuity Spine, not a new independent
@@ -315,11 +315,13 @@ function bindSemanticReview(rows,origin,sourceRef,prior,answer){
 }
 export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answer,semanticReview=null,
  priorTurns=[],continuityRootId,sourceExposures=[],exposureCoverage='UNAVAILABLE'}={}){
- assertAuthenticatedChatOrigin({origin,message:origin?.packet?.raw_content,requestId,sourceRef});
+ const diagnostic=projectPublicationWarnings({origin,message:origin?.packet?.raw_content,requestId,sourceRef});
  const boundary='CHAT_COGNITION_TO_PUBLICATION';
  const packetId=origin.packet.packet_id;
  const bounded=priorTurns.filter(t=>t.role==='user'&&t.text.length<=6000).slice(-8);
- const context=buildCleanerConversationContext({governedSignal:origin,priorTurns:bounded,authenticatedHistory:true});
+ // Preserve the independent, conservative prohibition and condition alarms
+ // at publication. These diagnostics cannot choose reads or change the origin.
+ const context=buildCleanerConversationContext({governedSignal:diagnostic,priorTurns:bounded,authenticatedHistory:true});
  const assessment=inspectConversationDrift({priorTurns:[],currentUserMessage:origin.packet.raw_content,
   modelAnswer:answer,continuityRootId,modelResponseId:requestId,currentUserSourceRef:packetId,
   historySource:'AUTHENTICATED_CONVERSATION_MESSAGES',cleanerConversationContext:context});

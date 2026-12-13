@@ -320,3 +320,34 @@ console.log(JSON.stringify({case:'semantic history recall with no shared query p
  }
  console.log('SYNTHETIC: bilingual category suggestions, abstention and paired research relevance passed');
 }
+
+const semanticCases=[
+ ['Hello Reality, how is the shift going?',r=>r.sourceRequired&&!r.workInstruction],
+ ['Hello Reality, deploy the release now.',r=>r.workInstruction&&r.sourceRequired],
+ ['How does your architecture fit together in principle?',r=>!r.sourceRequired&&!r.workInstruction],
+ ['Translate “Deploy the release now” into French.',r=>!r.workInstruction&&!r.sourceRequired&&!r.publicResearchEnabled],
+ ['Consulta fuentes públicas sobre la germinación del maíz.',r=>r.publicResearchEnabled],
+ ['Show me the employee operating calendar and recommended shift plan.',r=>r.requestsOperatingPlan],
+ ['Is my existing shift ready for autonomous activation?',r=>!r.requestsOperatingPlan&&r.wantsContext&&!r.workInstruction],
+ ['¿Qué ocurrió con el trabajo que ya habíamos empezado?',r=>r.sourceRequired&&!r.workInstruction]
+];
+for(const [i,[message,accept]] of semanticCases.entries()){
+ const requestId=id(940+i),sourceRef='supabase:reality_chat_messages:'+id(950+i);
+ const origin=Universe.receiveAuthenticatedOrigin({message,requestId,sourceRef,observedAt:now});
+ assert.equal(origin.intake_semantics.current_objective_candidate,null);
+ let responseId;
+ const readPlan=await interpretPrivateChatRead({origin,message,requestId,sourceRef,model,apiKey,
+  fetchImpl:async(url,options)=>{
+   const body=JSON.parse(options.body);
+   assert.equal(url,'https://api.openai.com/v1/responses');
+   assert.equal(body.store,false);assert.equal(body.tools,undefined);assert.equal(body.model,model);
+   const result=await fetch(url,options);
+   responseId=(await result.clone().json()).id;
+   return result;
+  }});
+ const route=planAuthenticatedChatReads({message,origin,readPlan,allowAutomaticPublicSearch:true});
+ const passed=Boolean(responseId&&readPlan?.evidence&&accept(route)&&route.execution_authorized===false);
+ console.log(JSON.stringify({case:'saved-turn evidence '+i,provider:'LIVE_OPENAI',evidence:'SYNTHETIC',
+  responseId,purpose:route.purpose,requirement:readPlan?.evidence,passed}));
+ assert.ok(passed,'Saved turn semantic routing '+i);
+}
