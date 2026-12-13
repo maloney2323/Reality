@@ -5484,7 +5484,7 @@ function wcUpgradeReviewHTML(){
     '<button type="button" data-recovery-run="'+esc(job.work_id)+
     '" data-recovery-conversation="'+esc(job.conversation_id)+
     '">Run recovery loop · Save findings</button>'+
-    (new URLSearchParams(location.search).get('ppf_comparison')==='1'?
+    (globalThis.location&&new URLSearchParams(globalThis.location.search).get('ppf_comparison')==='1'?
      '<button type="button" data-recovery-comparison="true" data-recovery-run="'+esc(job.work_id)+
      '" data-recovery-conversation="'+esc(job.conversation_id)+
      '">Compare PPF recommendations (read-only)</button>':''):
