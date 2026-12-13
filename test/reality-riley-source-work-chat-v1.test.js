@@ -35,7 +35,7 @@ test('Riley work exists as authenticated provider SOURCE even without authorized
   return {ok:true,json:async()=>raw()};
  };
  const observation=await readVerifiedRileySourceWorkForChat({
-  session,env,db,fetchImpl,now:NOW,
+  session,env,db,fetchImpl,now:NOW,includeEvidence:true,
   message:"I'm ready to verify that I'm ready for Riley's 3hr automation shift to start"
  });
  assert.equal(observation.length,1);
@@ -43,7 +43,7 @@ test('Riley work exists as authenticated provider SOURCE even without authorized
  assert.equal(observation[0].event_kind,'riley_discovered_source_work_readback_before_shift');
  assert.match(observation[0].summary,/Issue #263/);
  assert.match(observation[0].summary,/only a source inventory, NOT a shift authorization readback/);
- assert.match(observation[0].summary,/signed-in explicit chat instruction "start the shift"/);
+ assert.match(observation[0].summary,/authenticated controller receipt for the exact shift/);
  assert.match(observation[0].summary,/Never claim the absence of qualified originals means Riley has no unfinished work/);
  assert.equal(observation[0].external_execution_authorized,false);
  assert.equal(observation[0].installation_authorized,false);
@@ -58,7 +58,7 @@ test('does not read provider or mint authority on unrelated chat or without a ve
  }),[]);
  assert.deepEqual(await readVerifiedRileySourceWorkForChat({
   session:{user_id:UID,config:{url:'https://other.supabase.co'}},
-  env,db,fetchImpl,message:'Where is Riley work?',now:NOW
+  env,db,fetchImpl,includeEvidence:true,message:'Where is Riley work?',now:NOW
  }),[]);
  await assert.rejects(()=>readRileySourceWorkSnapshot({
   session:null,env,db,fetchImpl,now:NOW

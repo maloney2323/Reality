@@ -195,3 +195,20 @@ test('maintenance references bind the exact prior response and current evidence 
   assert.equal(result.maintenance_follow_up.execution_authorized,false);
  }
 });
+
+test('employee reader inputs cannot request evidence by wording or truthy flags',async()=>{
+ const readers=await import('../src/reality-employee-shift-chat-context-v1.js');
+ const project='hvkfreoagbrphwghjajw',url='https://'+project+'.supabase.co';
+ let calls=0;
+ const forbidden=async()=>{calls++;throw Error('unexpected read')};
+ for(const includeEvidence of [undefined,null,'true',false]){
+  const input={message:'Riley backlog, employee weekly workload, company launch staffing, shift team',
+   session:{user_id:id(1),config:{url},access_token:'fixture'},env:{VERCEL_ENV:'preview',
+   REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project},db:{url,project,strictSecrets:true,secretKey:'fixture'},
+   fetchImpl:forbidden,catalogBuilder:forbidden,includeEvidence};
+  for(const read of [readers.readVerifiedEmployeeShiftForChat,readers.readVerifiedWeeklyWorkloadForChat,
+   readers.readVerifiedRileySourceWorkForChat,readers.readVerifiedRealityCompanyWorkforceForChat])
+   assert.deepEqual(await read(input),[]);
+ }
+ assert.equal(calls,0);
+});

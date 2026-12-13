@@ -67,7 +67,7 @@ test('staffing is an observation in the existing owner-authenticated Chat path',
  const context=readFileSync(new URL('../src/reality-employee-shift-chat-context-v1.js',import.meta.url),'utf8');
  const api=readFileSync(new URL('../api/reality/personal-governed-employee-shift.js',import.meta.url),'utf8');
  const html=readFileSync(new URL('../reality-chat-simple.html',import.meta.url),'utf8');
- assert.match(context,/teamRequested\(message\)/);
+ assert.match(context,/if\(includeTeam===true\)/);
  assert.match(context,/assessRealityWorkdayTeam\(workday\)/);
  assert.match(context,/active_ai_workers:null/);
  assert.match(context,/human_employees_needed_verified:null/);
@@ -129,7 +129,7 @@ test('company workforce questions use a dedicated non-shift read-only Chat path'
  assert.match(functionBody,/actual_company_launch_verified:false/);
  assert.match(functionBody,/work_started:false/);
  assert.match(functionBody,/exact_human_employee_count_required:null/);
- assert.match(context,/if\(teamRequested\(message\)\)/);
+ assert.doesNotMatch(context,/teamRequested|companyRequested|weeklyRequested|rileyWorkRequested/);
  assert.doesNotMatch(api,/companyWorkforceObservations[^\n]*execution_authorized:true/);
 });
 
