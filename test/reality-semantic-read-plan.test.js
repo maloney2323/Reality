@@ -111,3 +111,16 @@ test('private interpretation binds current qualifiers exactly and rejects invent
  assert.equal(await planFor(ambiguous,{purpose:'CONVERSATION',domains:[],quote:'Later.',
   qualifications:[{kind:'UNCERTAINTY',quote:'Later'}]}),null);
 });
+
+test('only allowlisted public references selected by the scoped plan can enter research',async()=>{
+ const a=saved('¿Cuánto se gana en este oficio?');
+ const proposal={purpose:'PUBLIC_RESEARCH',domains:[],quote:a.message,qualifications:[],references:['OCCUPATIONAL_WAGES']};
+ const readPlan=await planFor(a,proposal);
+ const result=planAuthenticatedChatReads({...a,readPlan,allowAutomaticPublicSearch:true});
+ assert.equal(result.publicResearchAvailable,true);
+ assert.equal(result.publishedResearchReferences.length,1);
+ assert.match(result.publishedResearchReferences[0].source_url,/bls\.gov/);
+ assert.equal(await planFor(a,{...proposal,references:['FAKE']}),null);
+ assert.equal(await planFor(a,{...proposal,purpose:'OWNER_CONTEXT'}),null);
+ assert.equal(planAuthenticatedChatReads({...a,readPlan}).publicResearchAvailable,false);
+});

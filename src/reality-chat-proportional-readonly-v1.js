@@ -5,7 +5,7 @@
 // in /api/reality/personal-chat. This module has NO provider write tools.
 import {matchesPrivateReadPlan} from './reality-model-gateway-v0.1.js';
 import {Universe} from './reality-universe-interface-v1.js';
-import {containsPrivateResearchCue,isPublicResearchRequest,publishedReferencesForChat}
+import {containsPrivateResearchCue,isPublicResearchRequest}
  from './reality-chat-research-bridge-v1.js';
 import {requestsEmployeeOperatingPlan} from './reality-employee-shift-chat-context-v1.js';
 import {runRealityCognitiveRuntime}
@@ -127,7 +127,7 @@ export function planAuthenticatedChatReads({message,origin,readPlan=null,
   publicResearchEnabled:allowPublic&&isPublicResearchRequest(message),
   publicResearchAvailable:allowPublic&&allowAutomaticPublicSearch===true&&
    message.trim().length>0&&message.length<=1200,
-  publishedResearchReferences:allowPublic?publishedReferencesForChat(message):[],
+  publishedResearchReferences:allowPublic?readPlan.publishedReferences:[],
   execution_authorized:false});
 }
 export function isProportionalReadOnlyChat({message,goalCommand=null,publicResearch=false}={}){

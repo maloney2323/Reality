@@ -559,8 +559,8 @@ export async function processSignedSavedChatWork({
  const args={session,conversationId,requestId,messages};
  // Existing shift work is NEVER routed into unrelated new development.
  // A service-only signed-warrant readback is required before dispatch.
- if(isExplicitSignedShiftContinuation(signed.text))
-  return await continueExistingShift(args);
+ // Never short-circuit interpretation because a saved message starts with
+ // a familiar verb. The legacy exact-command check may only veto rerouting.
  const eligible=await inspect(args);
  if(!eligible||typeof eligible.status!=='string')
   fail('CHAT_WORK_PROCESS_INSPECTION_UNVERIFIED',503);
@@ -570,9 +570,14 @@ export async function processSignedSavedChatWork({
     eligible.production_changed!==false)
   fail('CHAT_WORK_PROCESS_SOURCE_OR_AUTHORITY_MISMATCH',503);
  const inspection=async()=>eligible;
+ if(isExplicitSignedShiftContinuation(signed.text)&&eligible.action_eligible===true&&
+    eligible.capability_id!=='governed-existing-shift-continuation')
+  fail('CHAT_WORK_EXISTING_SHIFT_TARGET_CONFLICT',409);
  if(eligible.status==='CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE'&&
     eligible.capability_id==='governed-existing-shift-continuation'&&
-    eligible.action_eligible===true&&eligible.explicit_request===true)
+    eligible.action_eligible===true&&eligible.explicit_request===true&&
+    eligible.intent_kind==='WORK_REQUEST'&&typeof eligible.source_quote==='string'&&
+    eligible.source_quote.trim()&&eligible.source_quote.length<=500&&signed.text.includes(eligible.source_quote))
   return await continueExistingShift({...args,classifiedIntent:eligible});
  if(eligible.status==='CHAT_WORK_NEW_DEVELOPMENT_ELIGIBLE'&&
     eligible.capability_id==='governed-chat-new-development'&&

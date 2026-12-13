@@ -211,7 +211,7 @@ for(const [i,[message,purpose,priorTurns=[],kind]] of contrast.entries()){
   (purpose!=='MAINTENANCE_FOLLOW_UP'||route.maintenanceRead)&&
   (purpose!=='EMPLOYEE_PLAN'||route.requestsOperatingPlan)&&
   (!kind||readPlan.qualifications?.some(q=>q.kind===kind)));
- comparisons.push({i,purpose,observed:route.purpose,responseId,passed});
+ comparisons.push({i,purpose,observed:route.purpose,qualifiers:readPlan?.qualifications?.map(q=>q.kind),responseId,passed});
 }
 console.log(JSON.stringify({evidence:'SYNTHETIC',provider:'LIVE_OPENAI',comparisons}));
 

@@ -817,7 +817,9 @@ test('explicit existing-shift continuation retains safety PROHIBITIONS without a
  let continued=0,classified=0,admissions=0;
  const r=await processSignedSavedChatWork({...args,
   messages:[{...messages[0],text:signed}],
-  inspect:async()=>{classified++;throw Error('MUST_NOT_RECLASSIFY')},
+  inspect:async()=>{classified++;return {...eligible('CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',
+   'governed-existing-shift-continuation'),intent_kind:'WORK_REQUEST',explicit_request:true,
+   source_quote:'continue existing authorized shift'}},
   admitNew:async()=>{admissions++;throw Error('MUST_NOT_CREATE_NEW_SHIFT')},
   continueExistingShift:async()=>{
    continued++;
@@ -829,7 +831,7 @@ test('explicit existing-shift continuation retains safety PROHIBITIONS without a
  });
  assert.equal(r.status,'CHAT_EXISTING_SHIFT_WAKE_ENQUEUED');
  assert.equal(continued,1);
- assert.equal(classified,0);
+ assert.equal(classified,1);
  assert.equal(admissions,0);
  assert.equal(r.installation_authorized,false);
  assert.equal(r.original_job_completed,false);
@@ -886,4 +888,16 @@ test('database standing-shift router accepts negated install instructions withou
  assert.match(sql,/on conflict do nothing/);
  assert.match(sql,/net\.http_post\(/);
  assert.doesNotMatch(sql,/SECURITY DEFINER|GRANT ALL TO PUBLIC|reality_start_owner_shift/);
+});
+
+test('neither continuation phrasing can bypass a negative or ambiguous saved-turn interpretation',async()=>{
+ for(const text of ['Resume the existing shift.','Pick up the existing shift where we left off.']){
+  for(const status of ['CHAT_WORK_CONVERSATION_ONLY','CHAT_WORK_INTENT_NEEDS_CLARIFICATION']){
+   const result=await processSignedSavedChatWork({...args,messages:[{...messages[0],text}],
+    inspect:async()=>eligible(status,null,false),
+    continueExistingShift:()=>assert.fail('a phrase cannot request a wake'),
+    admitNew:()=>assert.fail('no new work')});
+   assert.equal(result.status,status);assert.equal(result.execution_started,false);
+  }
+ }
 });

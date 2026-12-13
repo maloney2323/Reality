@@ -79,9 +79,9 @@ export async function classifyChatWorkWithCurrentModel({
   method:'POST',redirect:'error',cache:'no-store',
   signal:AbortSignal.timeout(12000),
   headers:{authorization:'Bearer '+key,'content-type':'application/json'},
-  body:JSON.stringify({model,
+  body:JSON.stringify({model,store:false,
    input:[{role:'system',content:[{type:'input_text',text:system+
-    '\nSource-typed integrity observations (not truth or authority): '+JSON.stringify(inputSignal)}]},
+    ' Interpret meaning across languages and paraphrases. Distinguish a request to carry existing work forward from asking about progress. If the requested effect or target is ambiguous, return UNCERTAIN. Do not treat conditional, negated, attributed or superseded statements as permission.'}]},
     {role:'user',content:[{type:'input_text',text:String(message).slice(0,6000)}]}],
    text:{format:{type:'json_schema',name:'reality_chat_work_intent',
     strict:true,schema}},
