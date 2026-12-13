@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {createRealityGovernedOpenAIGateway} from './reality-governed-openai-gateway-v1.js';
 // Actual authenticated original-job recovery coordinator (read-only phase).
 // It connects: persisted owner Continuity checkpoint -> external GitHub
 // re-observation -> existing autonomous capability loop -> bounded job decision.
@@ -156,7 +158,7 @@ export async function inspectAuthenticatedOriginalJobRecoveryLoop({
  session,conversationId,workId,env=process.env,
  inspectEvidence=inspectAuthenticatedOriginalWorkRepairEvidence,
  readGoal=readFreshPersonalGoalState,
- cognition=runAutonomousClosurePass,
+ cognition=runAutonomousClosurePass,comparePPF=false,createGateway=createRealityGovernedOpenAIGateway,
 }={}){
  requireScope(validUuid(session?.user_id)&&validUuid(conversationId)&&
   SAME_WORK.test(String(workId||''))&&env.VERCEL_ENV==='preview',
@@ -199,8 +201,65 @@ export async function inspectAuthenticatedOriginalJobRecoveryLoop({
  requireScope(typeof original.worldline_id==='string'&&
   original.worldline_id.length>0,'LIVE_LOOP_ORIGINAL_WORLDLINE_REQUIRED');
  const result=await cognition({universe,workItem:original,existingWork:discovery.existingWork});
- return projectOriginalJobRecoveryLoop({
+ const report=projectOriginalJobRecoveryLoop({
   originalWorkId:workId,conversationId,evidence,
   cognitionState:result,goalId:grounded.state.active_goal_id,
  });
+ if(!comparePPF)return report;
+ // Refuse an unqualified or payload-supplied case before spending model tokens.
+ requireScope(env.REALITY_RECOVERY_PPF_COMPARISON_ENABLED==='true'&&evidence.operational_evidence&&
+  result.cognition?.state?.continuity_root_id===canonical.continuity_root_id&&
+  result.cognition?.state?.worldline_id===worldline,'LIVE_LOOP_PPF_COMPARISON_NOT_ENABLED_OR_UNSCOPED');
+ const frame=(e,g)=>{
+  const op=e.operational_evidence;
+  const active=g.state.active_goal;
+  const objective_id=g.state.active_goal_id;
+  requireScope(g.principal_id===session.user_id&&g.conversation_id===conversationId&&
+   g.state.continuity_root_id===canonical.continuity_root_id&&g.scope.worldline===grounded.scope.worldline&&
+   active?.user_confirmed===true&&active.status==='ACTIVE'&&active.goal_id===objective_id&&
+   objective_id===report.original_goal_id&&e.recovery_receipt_id===report.recovery_receipt_id&&
+   e.original_work_id===workId&&e.original_job_completed===false&&e.execution_authorized===false&&
+   e.external_action_performed===false&&op?.original_work_id===workId&&op.original_goal_id===objective_id&&
+   op.checkpoint_receipt_id===e.recovery_receipt_id,'LIVE_LOOP_PPF_COMPARISON_EVIDENCE_CHANGED');
+  projectScopedRecoveryObservations({evidence:e,workId,goalId:objective_id,canonical});
+  const pass=e.later_success;
+  requireScope(e.status==='LATER_SUCCESSFUL_CI_RUN_INDEPENDENTLY_OBSERVED'?
+   RUN_REF+pass?.run_id===pass?.run_url&&/^[a-f0-9]{40}$/.test(pass?.head_sha||'')&&
+    pass?.run_url===op.source_success?.run_url&&pass?.head_sha===op.source_success?.head_sha:
+   e.status==='NO_LATER_VERIFIED_SUCCESS_IN_BOUNDED_PROVIDER_WINDOW'&&pass===null&&op.source_success===null,
+   'LIVE_LOOP_PPF_COMPARISON_PROVIDER_EVIDENCE_UNVERIFIED');
+  return {objective_id,objective:typeof active.title==='string'?active.title.slice(0,700):null,
+   goal_receipt:active.last_transition_receipt_id??null,
+   original_work_id:workId,workflow_id:op.workflow_id,past_failures:op.failures.map(x=>({receipt_ref:x.receipt_ref,run_id:x.run_id,observed_at:x.observed_at})),
+   outcome_window_status:e.status,later_pass:pass,original_job_completed:false,
+   refs:[e.recovery_receipt_id,...e.historical_run_urls,...(pass?[pass.run_url]:[])]};
+ };
+ const hash=x=>'sha256:'+createHash('sha256').update(JSON.stringify(x)).digest('hex');
+ const facts=frame(evidence,grounded);
+ const evidence_sha256=hash(facts);
+ const gateway=createGateway({apiKey:String(env.REALITY_STANDALONE_OPENAI_API_KEY||env.OPENAI_API_KEY||''),
+  model:String(env.REALITY_OPENAI_MODEL||'gpt-4.1-mini')});
+ const comparison=await gateway.compareReadOnlyRecoveryAdvisories({
+  scope:{owner_id:session.user_id,conversation_id:conversationId,original_work_id:workId,
+   evidence_sha256,execution_authorized:false},evidence:facts,
+  ppf:{past:{independently_read_failures:facts.past_failures.map(x=>x.receipt_ref)},
+   present:{objective_id:facts.objective_id,later_pass:facts.later_pass?.run_url??null,
+    original_job_completed:false,candidates:report.work_discovery.map(x=>({work_key:x.work_key,
+     objective:x.objective,evidence_refs:x.evidence_refs}))},
+   future:{conditional_consequences:result.cognition.state.work_discovery_consequences,
+    uncertainty:'A prior passing run can change diagnostic priority but cannot settle the original.'}},
+  recheckEvidence:async()=>{
+   const [fresh,goal]=await Promise.all([inspectEvidence({session,conversationId,workId,env}),
+    readGoal({session,conversationId,env})]);
+   return hash(frame(fresh,goal));
+  }
+ });
+ // This is a readback of the evidence-qualified next step, not the independent
+ // original-outcome Verifier or evidence of operational benefit.
+ const expected=facts.later_pass?'RECHECK_EXISTING_ACCEPTANCE':'INVESTIGATE_EXISTING_HANDOFF';
+ const agrees=a=>a.decision===expected&&a.evidence_refs.includes(
+  facts.later_pass?.run_url??facts.past_failures[0]?.receipt_ref);
+ return Object.freeze({...report,ppf_comparison:Object.freeze({...comparison,
+  evidence_gate_agreement:{expected,baseline:agrees(comparison.baseline),universe:agrees(comparison.universe)},
+  independent_operational_improvement_verified:false})});
 }

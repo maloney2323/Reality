@@ -232,3 +232,62 @@ test('authenticated recovery coordinator binds conditional Work Discovery priori
  assert.equal(newer.work_discovery[0].conditional_priority,undefined);
  assert.equal(newer.action_authorized,false);
 });
+
+test('authenticated coordinator compares two tool-free advisories on identical evidence and rejects drift',async()=>{
+ const {createRealityGovernedOpenAIGateway}=await import('../src/reality-governed-openai-gateway-v1.js');
+ const urls=['https://github.com/maloney2323/Reality/actions/runs/40591283500',
+  'https://github.com/maloney2323/Reality/actions/runs/40591264324'];
+ const pass={run_url:verifiedEvidence.later_success.run_url,
+  run_id:40605639502,head_sha:'a'.repeat(40)};
+ const observed={...verifiedEvidence,historical_run_urls:urls,later_success:pass,operational_evidence:{
+  schema:'reality-verified-original-recovery-observations-v1',original_work_id:work,
+  original_goal_id:'goal:real',checkpoint_receipt_id:verifiedEvidence.recovery_receipt_id,
+  workflow_id:63,source_success:pass,existing_work_keys:[],execution_authorized:false,
+  failures:urls.map((receipt_ref,i)=>({
+   receipt_ref,run_id:Number(receipt_ref.split('/').at(-1)),
+   operational_event_id:'github-actions-run:'+receipt_ref.split('/').at(-1),
+   observed_at:new Date(Date.now()-(i+1)*86400000).toISOString(),
+  })),
+ }};
+ let reads=0;
+ const bodies=[];
+ const run=({changed=false,ungrounded=false,disabled=false}={})=>{
+  reads=0; bodies.length=0;
+  return inspectAuthenticatedOriginalJobRecoveryLoop({
+   session,conversationId,workId:work,readGoal:async()=>goal,comparePPF:true,
+   env:{VERCEL_ENV:'preview',REALITY_RECOVERY_PPF_COMPARISON_ENABLED:disabled?'false':'true',
+    REALITY_STANDALONE_OPENAI_API_KEY:'fixture-key-not-real',REALITY_OPENAI_MODEL:'gpt-4.1-mini'},
+   inspectEvidence:async()=>++reads===2&&changed?{...observed,
+    later_success:{...pass,head_sha:'b'.repeat(40)},
+    operational_evidence:{...observed.operational_evidence,source_success:{...pass,head_sha:'b'.repeat(40)}},
+   }:observed,
+   createGateway:cfg=>createRealityGovernedOpenAIGateway({...cfg,fetchImpl:async(url,options)=>{
+    assert.equal(url,'https://api.openai.com/v1/responses');
+    const body=JSON.parse(options.body);bodies.push(body);
+    const p=JSON.parse(body.input[1].content).projection;
+    return {ok:true,json:async()=>({status:'completed',id:p?'resp_universe':'resp_baseline',model:cfg.model,
+     output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
+      decision:p?'RECHECK_EXISTING_ACCEPTANCE':'INVESTIGATE_EXISTING_HANDOFF',
+      evidence_refs:ungrounded?['invented']:[p?pass.run_url:urls[0]],
+      consequence:'Verify the existing acceptance evidence before repeating repair work.',
+     })}]}]})};
+   }}),
+  });
+ };
+ const result=await run();
+ assert.equal(reads,2);
+ assert.equal(bodies.length,2);
+ const [control,upgrade]=bodies.map(x=>JSON.parse(x.input[1].content));
+ assert.deepEqual(control.evidence,upgrade.evidence);
+ assert.equal(control.projection,null);
+ assert.ok(upgrade.projection.present.candidates.length);
+ assert.ok(bodies.every(x=>x.model===bodies[0].model&&x.store===false&&x.tool_choice==='none'&&!Object.hasOwn(x,'tools')));
+ assert.equal(result.ppf_comparison.evidence_gate_agreement.baseline,false);
+ assert.equal(result.ppf_comparison.evidence_gate_agreement.universe,true);
+ assert.equal(result.ppf_comparison.independent_operational_improvement_verified,false);
+ assert.equal(result.ppf_comparison.execution_authorized,false);
+ await assert.rejects(run({changed:true}),/RECOVERY_ADVISORY_COMPARISON_DRIFT/);
+ await assert.rejects(run({ungrounded:true}),/RECOVERY_ADVISORY_RESPONSE_UNGROUNDED/);
+ await assert.rejects(run({disabled:true}),/LIVE_LOOP_PPF_COMPARISON_NOT_ENABLED_OR_UNSCOPED/);
+ assert.equal(bodies.length,0);
+});
