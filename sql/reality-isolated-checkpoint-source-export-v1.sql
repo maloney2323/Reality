@@ -1,3 +1,8 @@
+-- Direct-original reviews have their own receipt format. Explicit review pins
+-- select only that path. Never fall back to a builder baseline on a failed match.
+\if :{?review_receipt_sha256}
+\ir reality-isolated-direct-review-source-export-v1.sql
+\else
 -- Read only on the source benchmark. Supply the verified triage incident ID
 -- as a psql variable. Publish only the bounded evidence and digest through
 -- trusted preview configuration, never a live database key or warrant.
@@ -43,3 +48,4 @@ WITH original AS (
 )
 SELECT baseline,'sha256:'||encode(sha256(convert_to(baseline,'UTF8')),'hex') baseline_sha256
 FROM evidence WHERE (SELECT count(*) FROM evidence)=1;
+\endif
