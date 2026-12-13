@@ -67,7 +67,7 @@ const provider={
 function scenario({
  leased=claim,recovered=null,revised=null,selectedPath=path,patchBody=patch,
  recorded=result,changedSource=false,throwProvider=false,
- manifestFiles=[{path,sha:blob,size:buf.length}],sourcePath=path,sourceTree=treeSha,importCount=manifestFiles.length
+ binding='',manifestFiles=[{path,sha:blob,size:buf.length}],sourcePath=path,sourceTree=treeSha,importCount=manifestFiles.length
 }={}){
  const calls=[],modelCalls=[],urls=[];
  const fetchImpl=async(url,opts={})=>{
@@ -98,7 +98,7 @@ function scenario({
    return {ok:true,json:async()=>({
     status:'completed',id:which==='target'?'resp_target_AAAAA':'resp_patch_BBBBB',
     output_text:JSON.stringify(which==='target'?
-     {path:selectedPath,reason:'Signed case-specific source correction target'}:
+     {path:selectedPath,binding,reason:'Signed case-specific source correction target'}:
      patchBody)
    })};
   }
@@ -816,7 +816,7 @@ test('a dependency with no filename match remains selectable beyond 90 lexical d
   "import {\n guardSignedQualifiedWork as check\n} from '../../src/zeta.js';\n"+
   "import {other} from '../../src/not-in-scope.js';",files);
  assert.equal(manifestFiles.length,111);
- const f=scenario({manifestFiles,sourcePath:neutral,selectedPath:neutral,recorded:{...result,source_path:neutral}});
+ const f=scenario({manifestFiles,binding:"guardSignedQualifiedWork",sourcePath:neutral,selectedPath:neutral,recorded:{...result,source_path:neutral}});
  const r=await f.run();
  assert.equal(r.status,'SIGNED_MAINTENANCE_REPAIR_CODE_CANDIDATE_RECORDED');
  const prompt=f.modelCalls[0].input[1].content[0].text;
@@ -833,6 +833,7 @@ test('ambiguous manifests, abstention and source drift cannot reach a patch prop
  for(const [options,count] of [
   [{manifestFiles:[row,row]},0],[{importCount:2},0],
   [{manifestFiles:[{...row,worker_imports:['bad name']} ]},0],
+  [{manifestFiles:[{...row,worker_imports:['aDifferentFunction']}],binding:'invented'},1],
   [{selectedPath:''},1],[{sourceTree:'f'.repeat(40)},1]
  ]){
   const f=scenario(options);
