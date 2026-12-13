@@ -2,12 +2,6 @@ const DECISIONS = Object.freeze(['ACT', 'ASK', 'INVESTIGATE', 'WAIT', 'ESCALATE'
 
 export const INTENT_VERSION = '0.2.0';
 
-const WORLD_HINTS = Object.freeze({
-  github: ['github', 'repository', 'repo', 'commit', 'pull request', 'code', 'branch'],
-  vercel: ['vercel', 'deployment', 'deploy', 'production', 'preview', 'runtime'],
-  base44: ['base44', 'app builder', 'legacy app', 'connector'],
-});
-
 function normalizeText(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
@@ -16,11 +10,13 @@ function normalizeList(value) {
   return Array.isArray(value) ? value.filter(Boolean).map((item) => typeof item === 'string' ? item.trim() : item) : [];
 }
 
-function inferWorlds(text) {
-  const lower = normalizeText(text).toLowerCase();
-  return Object.entries(WORLD_HINTS)
-    .filter(([, hints]) => hints.some((hint) => lower.includes(hint)))
-    .map(([world]) => world);
+// This intake does not have authenticated connector evidence. Declared IDs
+// limit an advisory proposal only; they do not establish a connection or grant.
+function projectDeclaredWorlds(connectedSystems,requestedWorlds) {
+  const declared = new Set(normalizeList(connectedSystems)
+    .map(item => typeof item === 'object' ? item?.system_id : item)
+    .filter(id => typeof id === 'string' && /^[a-z][a-z0-9_-]{0,79}$/.test(id)));
+  return [...new Set(normalizeList(requestedWorlds).filter(id => declared.has(id)))];
 }
 
 export function createBusinessUpdate({
@@ -70,12 +66,12 @@ export function createBusinessUpdate({
   });
 }
 
-export function interpretAsk({ ask, businessUpdate, knownFacts = [], unknowns = [], requestedDecision = null } = {}) {
+export function interpretAsk({ ask, businessUpdate, knownFacts = [], unknowns = [], requestedDecision = null, requestedWorlds = [] } = {}) {
   const normalizedAsk = normalizeText(ask);
   if (!normalizedAsk) throw new Error('ASK_REQUIRED');
   if (!businessUpdate?.purpose) throw new Error('BUSINESS_CONTEXT_REQUIRED');
 
-  const worlds = inferWorlds(normalizedAsk);
+  const worlds = projectDeclaredWorlds(businessUpdate.connected_systems, requestedWorlds);
   const explicitDecision = DECISIONS.includes(requestedDecision) ? requestedDecision : null;
   const derivedUnknowns = normalizeList(unknowns);
 
@@ -91,6 +87,7 @@ export function interpretAsk({ ask, businessUpdate, knownFacts = [], unknowns = 
     known_facts: normalizeList(knownFacts),
     unknowns: [...new Set(derivedUnknowns)],
     candidate_worlds: worlds,
+    candidate_world_scope: worlds.length ? 'DECLARED_SCOPE_NOT_VERIFIED' : 'SOURCE_SCOPE_UNRESOLVED',
     connected_systems: businessUpdate.connected_systems,
     requested_decision: explicitDecision,
     next_decision: nextDecision,
@@ -102,7 +99,7 @@ export function interpretAsk({ ask, businessUpdate, knownFacts = [], unknowns = 
 export function createInvestigationWork({ interpretation, hypothesis = null } = {}) {
   if (!interpretation?.ask) throw new Error('INTERPRETATION_REQUIRED');
 
-  const worlds = interpretation.candidate_worlds?.length ? interpretation.candidate_worlds : ['github', 'vercel', 'base44'];
+  const worlds = Array.isArray(interpretation.candidate_worlds) ? interpretation.candidate_worlds : [];
 
   return {
     work_version: INTENT_VERSION,

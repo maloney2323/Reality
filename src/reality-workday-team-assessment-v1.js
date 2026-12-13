@@ -199,23 +199,14 @@ export function assessRealityCompanyWorkforce(brief){
 // catalog. This is a read-only assignment PROPOSAL, not a new employee queue.
 // One source-backed finding has one primary owner; independent verification
 // remains a distinct responsibility and no job is admitted by this mapping.
-const WORK_CATEGORY_EMPLOYEE_OWNER=Object.freeze({
- bugs:'software_engineering',
- reliability:'software_engineering',
- upgrades:'software_engineering',
- features:'software_engineering',
- security:'quality_security_reliability',
- integrations:'infrastructure_operations',
- automation:'infrastructure_operations',
- research:'product_strategy',
- customer:'experience_onboarding',
- operations:'infrastructure_operations',
-});
-// Existing role IDs only. A provider label cannot nominate an arbitrary
-// employee, change the authority of a job or bypass independent review.
-const specialistByCategory=Object.freeze({research:'marketing_competitive',customer:'sales_customer_success'});
-export const employeeCategoryIds=Object.freeze(Object.keys(WORK_CATEGORY_EMPLOYEE_OWNER));
-const roleIds=new Set([...Object.values(WORK_CATEGORY_EMPLOYEE_OWNER),...Object.values(specialistByCategory)]);
+export const employeeCategoryIds=Object.freeze([
+ 'bugs','reliability','upgrades','features','security','integrations','automation',
+ 'research','customer','operations'
+]);
+// Catalog validation of declared role IDs, never a routing rule.
+const roleIds=new Set(['product_strategy','software_engineering','quality_security_reliability',
+ 'infrastructure_operations','experience_onboarding','marketing_competitive',
+ 'sales_customer_success','financial_legal_admin']);
 export const isEmployeeRoleId=id=>roleIds.has(id);
 const REALITY_SOURCE_URL=/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull|actions\/runs)\/[1-9]\d*$/;
 export function routeRealityWorkCategoriesToEmployees(brief,{
@@ -244,17 +235,21 @@ export function routeRealityWorkCategoriesToEmployees(brief,{
   const categoryIds=Array.isArray(finding.source_category_ids)?finding.source_category_ids:[];
   const roles=Array.isArray(finding.source_label_ids)?
    [...new Set(finding.source_label_ids.filter(id=>byRole.has(id)))]:[];
-  const defaultOwner=Object.hasOwn(WORK_CATEGORY_EMPLOYEE_OWNER,category)?WORK_CATEGORY_EMPLOYEE_OWNER[category]:null;
-  if(categoryIds.length>1||roles.length>1||categoryIds.length===1&&categoryIds[0]!==category||
-     roles.length===1&&(!categoryIds.length||roles[0]!==defaultOwner&&roles[0]!==specialistByCategory[category])){
+  if(categoryIds.length>1||roles.length>1||categoryIds.length===1&&categoryIds[0]!==category){
    unassigned.push(Object.freeze({finding_id:id,category,reason:'CONFLICTING_SOURCE_CLASSIFICATION'}));
    continue;
   }
-  const owner=defaultOwner&&categoryIds.length===1&&roles.length===1?roles[0]:defaultOwner;
-  if(!owner||!byRole.has(owner)){
+  if(!employeeCategoryIds.includes(category)){
    unassigned.push(Object.freeze({finding_id:id,category,reason:'UNRECOGNIZED_CATEGORY_REQUIRES_OWNER_CLASSIFICATION'}));
    continue;
   }
+  // A category identifies the work, not who is capable or authorized.
+  // Missing role evidence remains visible rather than silently picking a person.
+  if(categoryIds.length!==1||roles.length!==1){
+   unassigned.push(Object.freeze({finding_id:id,category,reason:'EXACT_SOURCE_ROLE_REQUIRED'}));
+   continue;
+  }
+  const owner=roles[0];
   const nasaApplicable=owner==='software_engineering'&&
     (category==='bugs'||category==='reliability');
   byRole.get(owner).push(Object.freeze({
@@ -268,6 +263,7 @@ export function routeRealityWorkCategoriesToEmployees(brief,{
    proposed_employee_function_id:owner,
    original_job_id:null,
    current_source_proof:'PROVIDER_OBSERVATION_REQUIRES_INDEPENDENT_VALIDATION',
+   proposed_employee_basis:'EXPLICIT_SOURCE_ROLE_NEEDS_CAPABILITY_QUALIFICATION',
    scheduled_shift_id:null,
    authorized_execution:false,
    execution_started:false,

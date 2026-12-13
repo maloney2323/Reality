@@ -35,6 +35,7 @@ export default async function handler(req, res) {
       knownFacts: body.knownFacts,
       unknowns: body.unknowns,
       requestedDecision: body.requestedDecision,
+      requestedWorlds: body.requestedWorlds,
     });
     const work = interpretation.next_decision === 'INVESTIGATE'
       ? createInvestigationWork({ interpretation, hypothesis: body.hypothesis })

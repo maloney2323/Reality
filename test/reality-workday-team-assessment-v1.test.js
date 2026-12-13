@@ -16,6 +16,8 @@ const fixture=(kinds=[],coverage='not_connected')=>({
   title:'Existing source record',evidence_refs:[
    'https://github.com/maloney2323/Reality/issues/'+(101+i)],
   category:finding_type==='OPEN_PULL_REQUEST'?'upgrades':'bugs',
+  source_category_ids:[finding_type==='OPEN_PULL_REQUEST'?'upgrades':'bugs'],
+  source_label_ids:['software_engineering'],
   priority_heuristic:80-i,
   authorized_execution:false,customer_job_approved:false,
   verified_current_defect:false,verified_time_saved_minutes:null,
@@ -166,10 +168,9 @@ test('categories route across employees without manufacturing competitor jobs',(
  d.items.forEach((x,i)=>{
   x.category=['bugs','security','integrations','research','customer','research'][i];
   x.title=i===3?'Competitor capability analysis request':'Existing issue '+i;
-  if(i===5){
-   x.source_category_ids=['research'];
-   x.source_label_ids=['research','marketing_competitive'];
-  }
+  x.source_category_ids=[x.category];
+  x.source_label_ids=[['software_engineering','quality_security_reliability','infrastructure_operations',
+   'product_strategy','experience_onboarding','marketing_competitive'][i]];
  });
  const routed=routeRealityWorkCategoriesToEmployees(d);
  const expected={
@@ -192,6 +193,7 @@ test('duplicate source IDs and unknown categories are never double-dispatched',(
  const d=fixture(['OPEN_ISSUE','OPEN_ISSUE','OPEN_ISSUE']);
  d.items[1].finding_id=d.items[0].finding_id;
  d.items[2].category='unknown-business-type';
+ d.items[2].source_category_ids=['unknown-business-type'];
  const r=routeRealityWorkCategoriesToEmployees(d);
  assert.equal(r.assigned_category_candidates,1);
  assert.equal(r.unassigned_category_candidates.length,1);
@@ -214,4 +216,20 @@ test('existing authenticated shift draft and company Chat reuse the same categor
  assert.match(html,/Category candidates by employee/);
  assert.match(html,/These are source observations awaiting qualification/);
  assert.doesNotMatch(api,/employee_category_assignments[^;]*executeOriginalWork/);
+});
+
+test('same category with different explicit source roles preserves both proposals; missing role does not invent an owner',()=>{
+ const d=fixture(['OPEN_ISSUE','OPEN_ISSUE','OPEN_ISSUE']);
+ d.items[0].title='Duplicate inventory signal';
+ d.items[1].title='Duplicate inventory signal';
+ d.items[1].source_label_ids=['infrastructure_operations'];
+ d.items[2].source_label_ids=[];
+ const result=routeRealityWorkCategoriesToEmployees(d);
+ assert.equal(result.assigned_category_candidates,2);
+ assert.equal(result.first_pilot_employee.candidate_jobs[0].finding_id,d.items[0].finding_id);
+ const other=result.employee_assignments.find(x=>x.employee_function_id==='infrastructure_operations');
+ assert.equal(other.candidate_jobs[0].finding_id,d.items[1].finding_id);
+ assert.equal(other.candidate_jobs[0].authorized_execution,false);
+ assert.equal(other.candidate_jobs[0].proposed_employee_basis,'EXPLICIT_SOURCE_ROLE_NEEDS_CAPABILITY_QUALIFICATION');
+ assert.deepEqual(result.unassigned_category_candidates,[{finding_id:d.items[2].finding_id,category:'bugs',reason:'EXACT_SOURCE_ROLE_REQUIRED'}]);
 });

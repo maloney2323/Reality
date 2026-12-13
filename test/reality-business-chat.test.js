@@ -8,15 +8,18 @@ const business = createBusinessUpdate({
   businessName: 'Example Service Business',
   purpose: 'Protect customer commitments and reduce missed operational work.',
   currentPriorities: ['on-time delivery'],
+  connectedSystems: ['github', {system_id:'vercel'}],
 });
 
 const interpretation = interpretAsk({
   ask: 'Why is the Vercel deployment not reflecting the latest GitHub commit?',
   businessUpdate: business,
+  requestedWorlds: ['github', 'vercel', 'base44'],
 });
 
 assert.equal(interpretation.business_outcome, business.purpose);
 assert.deepEqual(interpretation.candidate_worlds, ['github', 'vercel']);
+assert.equal(interpretation.candidate_world_scope, 'DECLARED_SCOPE_NOT_VERIFIED');
 assert.equal(interpretation.next_decision, 'INVESTIGATE');
 assert.equal(interpretation.action_authorized, false);
 

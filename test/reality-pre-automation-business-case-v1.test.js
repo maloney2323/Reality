@@ -12,10 +12,10 @@ import {buildRealityShiftValuePreview}
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const client=readFileSync(new URL(
  '../reality-pre-automation-business-case-v1.js',import.meta.url),'utf8');
-const source=(i,category,url)=>({
+const source=(i,category,url,role)=>({
  finding_id:'catalog:'+i.repeat(32),finding_type:'OPEN_ISSUE',
  source:'github_issues',state:'TRACKED_NEEDS_REVIEW',
- title:'Current source issue '+i,category,
+ title:'Current source issue '+i,category,source_category_ids:[category],source_label_ids:[role],
  evidence_refs:['https://github.com/maloney2323/Reality/issues/'+url],
  value_assessment:{triage_score:80},
  execution_work_item:null,authorization_required:false
@@ -25,8 +25,8 @@ function fixture(){
   version:'reality-work-catalog-v0.1',status:'OBSERVED',
   observed_at:'2026-11-06T17:00:00.000Z',
   authority:'NONE_GRANTED',execution_enabled:false,
-  items:[source('a','bugs',263),source('b','reliability',143),
-   source('c','customer',62)],
+  items:[source('a','bugs',263,'software_engineering'),source('b','reliability',143,'software_engineering'),
+   source('c','customer',62,'experience_onboarding')],
   source_coverage:{issues:'checked',pull_requests:'checked',actions:'checked',
    commits:'checked',customer_feedback:'not_connected',
    business_operations:'not_connected',external_research:'not_connected'}

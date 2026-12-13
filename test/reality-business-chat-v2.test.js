@@ -20,10 +20,17 @@ const interpretation = interpretAsk({
   ask: 'Why is the Vercel deployment not reflecting the latest GitHub commit?',
   businessUpdate: business,
 });
-assert.deepEqual(interpretation.candidate_worlds, ['github', 'vercel']);
+assert.deepEqual(interpretation.candidate_worlds, []);
+assert.equal(interpretation.candidate_world_scope, 'SOURCE_SCOPE_UNRESOLVED');
+const scoped = interpretAsk({ask: 'Could you check what changed?', businessUpdate: business,
+ requestedWorlds: ['accounting', 'github', 'accounting']});
+assert.deepEqual(scoped.candidate_worlds, ['accounting']);
+assert.deepEqual(createInvestigationWork({interpretation:scoped}).required_worlds, ['accounting']);
+assert.equal(scoped.action_authorized, false);
 assert.equal(interpretation.next_decision, 'INVESTIGATE');
 
 const work = createInvestigationWork({ interpretation, hypothesis: 'The deployment may be stale.' });
+assert.deepEqual(work.required_worlds, []);
 assert.equal(work.hypothesis.status, 'UNVERIFIED');
 assert.equal(work.authorization_created, false);
 
