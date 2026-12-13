@@ -205,7 +205,7 @@ for(const [i,[message,purpose,priorTurns=[],kind]] of contrast.entries()){
    responseId=observed.id;
    const raw=observed.output?.flatMap(x=>x.content??[]).find(x=>x.type==='output_text')?.text;
    let decoded;try{decoded=JSON.parse(raw)}catch{}
-   diagnostics={completed:observed.status==='completed',currentQuote:Boolean(decoded?.quote&&message.includes(decoded.quote)),
+   diagnostics={completed:observed.status==='completed',proposed:decoded?.purpose,domains:decoded?.domains,references:decoded?.references,qualifierKinds:decoded?.qualifications?.map(q=>q.kind),currentQuote:Boolean(decoded?.quote&&message.includes(decoded.quote)),
     scopedQualifiers:decoded?.qualifications?.every(q=>message.includes(q.quote))};
    return response;
   }});
