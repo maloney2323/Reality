@@ -322,6 +322,7 @@ console.log(JSON.stringify({case:'semantic history recall with no shared query p
 }
 
 const semanticCases=[
+ ['How much of our employee workweek is unfilled?',r=>r.domain('WEEKLY')&&!r.requestsOperatingPlan&&!r.workInstruction],
  ['Hello Reality, how is the shift going?',r=>r.sourceRequired&&!r.workInstruction],
  ['Hello Reality, deploy the release now.',r=>r.workInstruction&&r.sourceRequired],
  ['How does your architecture fit together in principle?',r=>!r.sourceRequired&&!r.workInstruction],

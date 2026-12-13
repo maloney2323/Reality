@@ -135,7 +135,7 @@ test('authenticated weekly question projects the same source plan into existing 
   REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:'hvkfreoagbrphwghjajw'};
  let calls=0;
  const evidence=await readVerifiedWeeklyWorkloadForChat({
-  session,message:'How much of our employee workweek is unfilled?',
+  session,includeEvidence:true,message:'How much of our employee workweek is unfilled?',
   env,now,catalogBuilder:async()=>{calls++;return catalog();}
  });
  assert.equal(calls,1);
@@ -155,6 +155,12 @@ test('authenticated weekly question projects the same source plan into existing 
  assert.equal(e.execution_authorized,false);
  assert.equal(e.installation_authorized,false);
  assert.equal(e.work_execution_verified,false);
+ const unselected=await readVerifiedWeeklyWorkloadForChat({
+  session,message:'How much of our employee workweek is unfilled?',env,now,
+  catalogBuilder:async()=>{calls++;return catalog();}
+ });
+ assert.deepEqual(unselected,[]);
+ assert.equal(calls,1);
  const unrelated=await readVerifiedWeeklyWorkloadForChat({
   session,message:'Tell me a joke.',env,now,
   catalogBuilder:async()=>{throw Error('Should not fetch unrelated')},
@@ -162,7 +168,7 @@ test('authenticated weekly question projects the same source plan into existing 
  assert.deepEqual(unrelated,[]);
  const noOwner=await readVerifiedWeeklyWorkloadForChat({
   session:{...session,user_id:'different-tenant'},
-  message:'weekly capacity',env,now,catalogBuilder:async()=>catalog()
+  includeEvidence:true,message:'weekly capacity',env,now,catalogBuilder:async()=>catalog()
  });
  assert.deepEqual(noOwner,[]);
 });
