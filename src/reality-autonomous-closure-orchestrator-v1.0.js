@@ -27,6 +27,7 @@ export async function runAutonomousClosurePass({
   // It may identify recurring/revenue-bearing work, but never grants authority.
   const workDiscovery = Object.freeze(discoverAutonomousWork({
     observations: cognition.state.work_discovery_observations,
+    conditionalConsequences: cognition.state.work_discovery_consequences,
     existingWork:Array.isArray(existingWork)?existingWork.filter(item=>item&&
       (!item.continuity_root_id||item.continuity_root_id===cognition.state.continuity_root_id)&&
       (!item.worldline_id||item.worldline_id===cognition.state.worldline_id)):[],

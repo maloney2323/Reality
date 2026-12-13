@@ -119,7 +119,7 @@ export async function inspectOriginalWorkRepairEvidence({
    original_work_id:recovery.original_work_id,
    original_goal_id:recovery.original_goal_id||null,
    checkpoint_receipt_id:recovery.checkpoint_receipt_id,
-   workflow_id:anchor.workflow_id,source_success:latestSuccess,
+   workflow_id:anchor.workflow_id,source_success:latestSuccess,source_checked_at:new Date().toISOString(),
    failures:Object.freeze(failed.map(run=>Object.freeze({
     operational_event_id:'github-actions-run:'+run.id, run_id:run.id,
     receipt_ref:run.html_url, observed_at:run.created_at,

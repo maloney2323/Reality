@@ -129,15 +129,24 @@ function projectScopedRecoveryObservations({ evidence, workId, goalId, canonical
   'LIVE_LOOP_DISCOVERY_EVIDENCE_SCOPE_UNVERIFIED');
  const scope={continuity_root_id:canonical.continuity_root_id,worldline_id:canonical.worldline_id};
  const workKey='review-recurring-ci-outcome:'+input.workflow_id+':'+workId;
+ const checkedAt=Date.parse(input.source_checked_at||'');
+ const present=Number.isFinite(checkedAt)&&evidence.status==='NO_LATER_VERIFIED_SUCCESS_IN_BOUNDED_PROVIDER_WINDOW'&&
+  input.source_success===null&&evidence.later_success===null?[{
+   ...scope,id:input.checkpoint_receipt_id+':current-workflow:'+input.workflow_id,
+   kind:'OBSERVED',claim:'A bounded source read found no later successful run.',
+   evidence_type:'SCOPED_WORK_RECURRENCE_READBACK',work_key:workKey,objective_id:goalId,
+   checked_at:input.source_checked_at,status:'NO_LATER_SUCCESS_OBSERVED_IN_BOUNDED_READ',
+   evidence_refs:[input.checkpoint_receipt_id],execution_authorized:false
+  }]:[];
  return {
-  evidence:input.failures.map(x=>({
+  evidence:[...present,...input.failures.map(x=>({
    ...scope,id:x.operational_event_id,operational_event_id:x.operational_event_id,
    kind:'OBSERVED',claim:'An independently read provider receipt records a failed run of the same workflow.',
    work_key:workKey,work_kind:'RECURRING_OPERATION',occurred_at:x.observed_at,
    evidence_refs:[x.receipt_ref],
    objective:'Compare recurring workflow failures with current acceptance evidence before treating the original repair as resolved.',
    independently_verified:false,execution_authorized:false,
-  })),
+  }))],
   existingWork:(Array.isArray(input.existing_work_keys)?input.existing_work_keys:[])
    .filter(key=>typeof key==='string'&&key.length<=200).map(work_key=>({...scope,work_key})),
  };

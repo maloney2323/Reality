@@ -311,6 +311,55 @@ function projectWorkDiscoveryObservations(snapshot) {
   };
 }
 
+// A recent read may keep a historical pattern relevant, but only within
+// its own objective and source. Forecasts never become discovery observations.
+function projectWorkDiscoveryConsequences(snapshot, observations, now) {
+  const day = 86400000, currentByKey = new Map(), historyByKey = new Map();
+  for (const e of snapshot.evidence) {
+    if (e?.kind !== 'OBSERVED' || e.evidence_type !== 'SCOPED_WORK_RECURRENCE_READBACK' ||
+        e.continuity_root_id !== snapshot.continuity_root_id || e.worldline_id !== snapshot.worldline_id ||
+        !text(e.work_key)) continue;
+    const current = currentByKey.get(e.work_key) || [];
+    current.push(e); currentByKey.set(e.work_key, current);
+  }
+  for (const row of observations) {
+    if (row.kind !== 'RECURRING_OPERATION') continue;
+    const history = historyByKey.get(row.work_key) || [];
+    history.push(row); historyByKey.set(row.work_key, history);
+  }
+  const projections = [];
+  for (const [key, rows] of historyByKey) {
+    // Distinct events are already deduplicated by the existing observation projection.
+    if (rows.length < 3 || currentByKey.get(key)?.length !== 1) continue;
+    const current = currentByKey.get(key)[0];
+    const checkedAt = Date.parse(current.checked_at || '');
+    const refs = list(current.evidence_refs);
+    const dates = rows.map(row => Date.parse(row.occurred_at));
+    const last = dates.at(-1);
+    if (current.status !== 'NO_LATER_SUCCESS_OBSERVED_IN_BOUNDED_READ' ||
+        current.execution_authorized !== false || !text(current.objective_id) ||
+        !text(current.id) || !refs.length || !Number.isFinite(checkedAt) ||
+        checkedAt < last || checkedAt > now || now - checkedAt > 5 * 60000 ||
+        now - dates[0] > 45 * day) continue;
+    const intervals = dates.slice(1).map((date,i) => date - dates[i]);
+    const shortest = Math.min(...intervals), longest = Math.max(...intervals);
+    // No forecast from same-time alias events or irregular clusters.
+    if (shortest < 60000 || longest > shortest * 1.25) continue;
+    const expected = last + intervals.reduce((sum,n) => sum+n,0) / intervals.length;
+    if (expected <= now) continue;
+    const basis = Object.freeze([current.id, current.objective_id, ...rows.map(row => row.operational_event_id)]);
+    projections.push(Object.freeze({
+      work_key:key, kind:'PREDICTION', status:'CONDITIONAL_NOT_VERIFIED',
+      conditional_on:'OBSERVED_CADENCE_CONTINUES_WITHOUT_LATER_CONFIRMED_SUCCESS',
+      predicted_recurrence_at:new Date(expected).toISOString(), priority_window_at:new Date(last+shortest).toISOString(),
+      evidence_refs:Object.freeze([...new Set([...refs,...rows.flatMap(row=>row.evidence_refs)])]),
+      basis_id:'sha256:'+digest([snapshot.snapshot_id,basis,checkedAt]),
+      checked_at:current.checked_at, execution_authorized:false,
+    }));
+  }
+  return Object.freeze(projections);
+}
+
 export function materializeCognitiveState(snapshot) {
   if (!snapshot?.snapshot_id) throw new Error('UNIVERSE_SNAPSHOT_REQUIRED');
 
@@ -328,6 +377,7 @@ export function materializeCognitiveState(snapshot) {
     worldline_id: snapshot.worldline_id,
     observations: [...claimGroups.values()].flat().filter((claim) => claim.kind === 'OBSERVED'),
     work_discovery_observations: discovery.observations,
+    work_discovery_consequences: projectWorkDiscoveryConsequences(snapshot, discovery.observations, Date.now()),
     work_discovery_evidence_resolution: discovery.resolutions,
     verified_outcomes: claims.filter(claim => claim.kind === 'VERIFIED_OUTCOME'),
     // These are source windows, not new truth stores or a forecast engine.
@@ -431,6 +481,7 @@ export function buildReasonerContext(state, consequences = []) {
     verified_outcomes: state.verified_outcomes,
     contradictions: state.contradictions,
     temporal_evidence:state.temporal_evidence,
+    work_discovery_consequences:state.work_discovery_consequences,
     architectural_self_knowledge:state.architectural_self_knowledge,
     derived_consequences: consequences,
     instruction: 'Reason over this state. Do not convert hypotheses into observations. Return uncertainty explicitly.',

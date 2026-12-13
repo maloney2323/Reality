@@ -118,3 +118,48 @@ test('contested and opposing source observations go to evidence resolution, not 
   assert.ok(resolution.evidence_refs.includes('receipt:b'));
  }
 });
+
+test('the same scoped PPF evidence changes Work Discovery order without altering qualification',async()=>{
+ const history=(key,days)=>days.map((day,i)=>({
+  ...currentObservation(key+'-'+i,day),work_key:key,
+ }));
+ const present=(key,patch={})=>({
+  id:'current:'+key,kind:'OBSERVED',claim:'A bounded current read did not find a later success.',
+  continuity_root_id:'root-a',worldline_id:'worldline-a',
+  evidence_type:'SCOPED_WORK_RECURRENCE_READBACK',status:'NO_LATER_SUCCESS_OBSERVED_IN_BOUNDED_READ',
+  checked_at:new Date().toISOString(),objective_id:'confirmed-goal',work_key:key,
+  evidence_refs:['current-receipt:'+key],execution_authorized:false,...patch,
+ });
+ const slow=history('longer-window',[19,11,3]);
+ const urgent=history('nearer-window',[6,3.5,1]);
+ // The existing score alone keeps the longer-window candidate first.
+ assert.equal(discoverAutonomousWork({observations:[...slow,...urgent].map(o=>({...o,kind:o.work_kind}))})[0].work_key,'longer-window');
+ const rows=[...slow,...urgent,present('longer-window'),present('nearer-window')];
+ let reasonerContext;
+ const run=(evidence,existingWork=[])=>runAutonomousClosurePass({
+  universe:scopedUniverse(evidence),existingWork,
+  reasoner:{reason:async context=>{reasonerContext=context;return {decisions:[{execution_authorized:true}]};}},
+ });
+ const r=await run(rows);
+ assert.equal(r.work_discovery[0].work_key,'nearer-window');
+ const p=r.work_discovery[0].conditional_priority;
+ assert.equal(p.kind,'PREDICTION');
+ assert.equal(p.status,'CONDITIONAL_NOT_VERIFIED');
+ assert.equal(reasonerContext.work_discovery_consequences.find(x=>x.work_key==='nearer-window'),p);
+ assert.equal(r.work_discovery[0].state,'PROPOSED');
+ assert.equal(r.work_discovery[0].independent_qualification_verified,false);
+ assert.equal(r.work_discovery[0].execution_authorized,false);
+
+ for(const changed of [
+  present('nearer-window',{status:'LATER_SUCCESS_INDEPENDENTLY_OBSERVED'}),
+  present('nearer-window',{checked_at:new Date(Date.now()-6*60000).toISOString()}),
+  present('nearer-window',{worldline_id:'other-worldline'}),
+ ]){
+  const updated=await run([...rows.slice(0,-1),changed]);
+  assert.equal(updated.work_discovery[0].work_key,'longer-window');
+  assert.equal(updated.work_discovery[1].conditional_priority,undefined);
+ }
+ const dedup=await run(rows,[{work_key:'nearer-window',continuity_root_id:'root-a',worldline_id:'worldline-a'}]);
+ assert.equal(dedup.work_discovery.length,1);
+ assert.equal(dedup.work_discovery[0].work_key,'longer-window');
+});

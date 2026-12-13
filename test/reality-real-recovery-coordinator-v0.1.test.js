@@ -203,3 +203,32 @@ test('authenticated recovery coordinator returns discovered work without scope o
   {failures:[operational.failures[0],operational.failures[0]]}])
   await assert.rejects(run(bad),/LIVE_LOOP_DISCOVERY_EVIDENCE_SCOPE_UNVERIFIED/);
 });
+
+test('authenticated recovery coordinator binds conditional Work Discovery priority to the current provider check',async()=>{
+ const urls=[40591283500,40591264324,40591212500].map(id=>'https://github.com/maloney2323/Reality/actions/runs/'+id);
+ const checkedAt=Date.now();
+ const input={
+  schema:'reality-verified-original-recovery-observations-v1',original_work_id:work,original_goal_id:'goal:real',
+  checkpoint_receipt_id:verifiedEvidence.recovery_receipt_id,workflow_id:63,existing_work_keys:[],
+  execution_authorized:false, source_success:null,source_checked_at:new Date(checkedAt).toISOString(),
+  failures:urls.map((receipt_ref,i)=>({
+   receipt_ref,run_id:Number(receipt_ref.split('/').at(-1)),
+   operational_event_id:'github-actions-run:'+receipt_ref.split('/').at(-1),
+   observed_at:new Date(checkedAt-(1+2*i)*86400000).toISOString(),
+  })),
+ };
+ const run=overrides=>inspectAuthenticatedOriginalJobRecoveryLoop({
+  session,conversationId,workId:work,env:{VERCEL_ENV:'preview'},readGoal:async()=>goal,
+  inspectEvidence:async()=>({...verifiedEvidence,historical_run_urls:urls,operational_evidence:input,
+   status:'NO_LATER_VERIFIED_SUCCESS_IN_BOUNDED_PROVIDER_WINDOW',later_success:null,...overrides}),
+ });
+ const report=await run();
+ assert.equal(report.work_discovery.length,1);
+ assert.ok(report.work_discovery[0].conditional_priority.evidence_refs.includes(verifiedEvidence.recovery_receipt_id));
+ assert.equal(report.work_discovery[0].independent_qualification_verified,false);
+ assert.equal(report.action_authorized,false);
+ const newer=await run({status:verifiedEvidence.status,later_success:verifiedEvidence.later_success,
+  operational_evidence:{...input,source_success:verifiedEvidence.later_success}});
+ assert.equal(newer.work_discovery[0].conditional_priority,undefined);
+ assert.equal(newer.action_authorized,false);
+});
