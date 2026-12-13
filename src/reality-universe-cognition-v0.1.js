@@ -225,14 +225,20 @@ function deriveState(snapshot, claimGroups, contradictions) {
 // Retain the work identity of scoped observations for discovery, without
 // reclassifying hypotheses, granting standing, or exposing raw records.
 function projectWorkDiscoveryObservations(snapshot) {
-  const rows = new Map(), conflicting = new Set();
+  const rows = new Map(), resolutions = new Map(), claimsById = new Map();
+  const addResolution=(row,reason)=>{
+    const r=resolutions.get(row.work_key)||{ids:new Set(),refs:new Set(),reasons:new Set()};
+    r.ids.add(row.id); for(const x of row.evidence_refs)r.refs.add(x);
+    r.reasons.add(reason); resolutions.set(row.work_key,r);
+  };
+  const scoped = [];
   const now = Date.now();
   for (const item of [...snapshot.particles, ...snapshot.evidence]) {
     if (!item || (item.kind != null && item.kind !== 'OBSERVED') ||
         item.continuity_root_id !== snapshot.continuity_root_id ||
         item.worldline_id !== snapshot.worldline_id ||
         item.evidence_window === 'HISTORICAL_LINEAGE' ||
-        ['CONTESTED','SUPERSEDED','INVALIDATED','RETRACTED'].includes(item.status)) continue;
+        ['SUPERSEDED','INVALIDATED','RETRACTED'].includes(item.status)) continue;
     const claim = normalizeClaim(item);
     if (!claim || claim.kind !== 'OBSERVED') continue;
     const id = text(item.observation_id || claim.id);
@@ -241,12 +247,13 @@ function projectWorkDiscoveryObservations(snapshot) {
     if (!id || id.length > 200 || !workKey || workKey.length > 200 ||
         !Number.isFinite(occurred) || occurred > now) continue;
     const refs = [...new Set(list(item.evidence_refs || item.evidence_references ||
-      item.source_refs || [item.evidence_ref]).map(text).filter(x=>x && x.length<=1024))].sort().slice(0,16);
-    if (!refs.length) continue;
+      item.source_refs || [item.evidence_ref]).map(text).filter(x=>x && x.length<=1024))].sort();
+    if (!refs.length || refs.length>16) continue;
     const value = item.expected_revenue ?? item.revenue ?? item.value;
     const estimate = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
     const row = Object.freeze({
       id, observation_id:id, work_key:workKey, kind:text(item.work_kind).slice(0,48),
+      operational_event_id:text(item.operational_event_id).slice(0,200)||id,
       occurred_at:new Date(occurred).toISOString(),
       evidence_refs:Object.freeze(refs),
       objective:(text(item.objective || item.action) || claim.claim).slice(0,500),
@@ -257,11 +264,51 @@ function projectWorkDiscoveryObservations(snapshot) {
       independently_verified:false, execution_authorized:false,
     });
     const prior = rows.get(id);
-    if (prior && digest(prior) !== digest(row)) conflicting.add(id);
-    else if (!prior) rows.set(id,row);
+    if (prior && (digest(prior) !== digest(row) || claimsById.get(id)!==claim.claim)) {
+      addResolution(prior,'CONFLICTING_OBSERVATION_ID');
+      addResolution(row,'CONFLICTING_OBSERVATION_ID');
+    } else if (!prior) {
+      rows.set(id,row); claimsById.set(id,claim.claim);
+    }
+    if (['CONTESTED','CONTRADICTED'].includes(item.status)) addResolution(row,'CONTESTED_SOURCE_EVIDENCE');
+    scoped.push({ ...claim,id });
   }
-  return Object.freeze([...rows.values()].filter(row=>!conflicting.has(row.id))
-    .sort((a,b)=>a.occurred_at.localeCompare(b.occurred_at) || a.id.localeCompare(b.id)));
+  const scopedClaims=new Map(scoped.map(claim=>[claim.id,[claim]]));
+  for(const conflict of detectContradictions(scopedClaims)){
+    for(const id of conflict.claims) if(rows.has(id)) addResolution(rows.get(id),conflict.type);
+  }
+  // One component per observed event or overlapping source receipt, even
+  // when alias observations arrive out of order or share a chain of refs.
+  const ordered=[...rows.values()].sort((a,b)=>a.occurred_at.localeCompare(b.occurred_at)||a.id.localeCompare(b.id));
+  const sourceIndex=new Map(), parent=ordered.map((_,i)=>i);
+  const find=i=>{while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}return i;};
+  ordered.forEach((row,i)=>{
+    const keys=['event:'+row.operational_event_id,...row.evidence_refs.map(x=>'receipt:'+x)];
+    for(const key of keys){
+      const previous=sourceIndex.get(key);
+      if(previous===undefined)sourceIndex.set(key,i);
+      else {
+        const other=ordered[previous];
+        if(other.work_key!==row.work_key){
+          addResolution(other,'CONFLICTING_RECEIPT_WORK_IDENTITY');addResolution(row,'CONFLICTING_RECEIPT_WORK_IDENTITY');
+        } else if(other.kind!==row.kind || claimsById.get(other.id)!==claimsById.get(row.id)){
+          addResolution(other,'CONFLICTING_EVENT_EVIDENCE');addResolution(row,'CONFLICTING_EVENT_EVIDENCE');
+        }
+        const a=find(i),b=find(previous); if(a!==b)parent[Math.max(a,b)]=Math.min(a,b);
+      }
+    }
+  });
+  return {
+    observations:Object.freeze(ordered.filter((row,i)=>find(i)===i&&!resolutions.has(row.work_key))),
+    resolutions:Object.freeze([...resolutions.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([workKey,r])=>Object.freeze({
+      work_key:workKey,status:'EVIDENCE_RESOLUTION_REQUIRED',
+      continuity_root_id:snapshot.continuity_root_id,worldline_id:snapshot.worldline_id,
+      observation_ids:Object.freeze([...r.ids].sort()),
+      evidence_refs:Object.freeze([...r.refs].sort()),
+      reasons:Object.freeze([...r.reasons].sort()),
+      execution_authorized:false,
+    }))),
+  };
 }
 
 export function materializeCognitiveState(snapshot) {
@@ -271,6 +318,7 @@ export function materializeCognitiveState(snapshot) {
   const contradictions = detectContradictions(claimGroups);
   const derived = deriveState(snapshot, claimGroups, contradictions);
   const claims=[...claimGroups.values()].flat();
+  const discovery=projectWorkDiscoveryObservations(snapshot);
 
   return Object.freeze({
     state_id: `cognitive_state:${digest([snapshot.snapshot_id, derived])}`,
@@ -279,7 +327,8 @@ export function materializeCognitiveState(snapshot) {
     continuity_root_id: snapshot.continuity_root_id,
     worldline_id: snapshot.worldline_id,
     observations: [...claimGroups.values()].flat().filter((claim) => claim.kind === 'OBSERVED'),
-    work_discovery_observations: projectWorkDiscoveryObservations(snapshot),
+    work_discovery_observations: discovery.observations,
+    work_discovery_evidence_resolution: discovery.resolutions,
     verified_outcomes: claims.filter(claim => claim.kind === 'VERIFIED_OUTCOME'),
     // These are source windows, not new truth stores or a forecast engine.
     temporal_evidence: Object.freeze({

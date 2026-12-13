@@ -79,7 +79,7 @@ test('predictions, unscoped observations, duplicates and historical-only claims 
  const b=currentObservation('b',1);
  const scoped=scopedUniverse([a,a,{...b,kind:'HYPOTHESIS'},{...b,kind:'PREDICTION'},
   {...b,kind:'VERIFIED_OUTCOME'},{...b,worldline_id:'another'},{...b,continuity_root_id:null},
-  {...b,evidence_window:'HISTORICAL_LINEAGE'},{...b,status:'CONTESTED'},{...b,evidence_refs:[]},
+  {...b,evidence_window:'HISTORICAL_LINEAGE'},{...b,evidence_refs:[]},
   {...b,occurred_at:new Date(Date.now()+86400000).toISOString()}]);
  const result=await runAutonomousClosurePass({universe:scoped,
   reasoner:{reason:async()=>({decisions:[{...b,execution_authorized:true}],observations:[b]})}});
@@ -89,4 +89,32 @@ test('predictions, unscoped observations, duplicates and historical-only claims 
  assert.equal(result.work_discovery[0].execution_authorized,false);
  const conflict=await runAutonomousClosurePass({universe:scopedUniverse([a,{...a,work_key:'different'}])});
  assert.deepEqual(conflict.work_discovery,[]);
+});
+
+
+test('receipt aliases and operational-event aliases do not manufacture recurrence',async()=>{
+ const a=currentObservation('a',3);
+ const b=currentObservation('b',2);
+ const alias={...b,evidence_refs:['receipt:a','receipt:b']};
+ const c={...currentObservation('c',1),evidence_refs:['receipt:b']};
+ const r=await runAutonomousClosurePass({universe:scopedUniverse([c,a,alias])});
+ assert.equal(r.work_discovery[0].recurrence_count,1);
+ assert.equal(r.work_discovery[0].state,'EVIDENCE_NEEDED');
+ const sameEvent=await runAutonomousClosurePass({universe:scopedUniverse([
+  {...a,operational_event_id:'source-event'}, {...b,operational_event_id:'source-event'}
+ ])});
+ assert.equal(sameEvent.work_discovery[0].recurrence_count,1);
+});
+
+test('contested and opposing source observations go to evidence resolution, not work discovery',async()=>{
+ const a=currentObservation('a',3);
+ const b=currentObservation('b',2);
+ for(const conflict of [{...b,status:'CONTRADICTED'},{...b,claim:'Not '+a.claim}]){
+  const r=await runAutonomousClosurePass({universe:scopedUniverse([a,conflict])});
+  assert.deepEqual(r.work_discovery,[]);
+  const [resolution]=r.work_discovery_evidence_resolution;
+  assert.equal(resolution.status,'EVIDENCE_RESOLUTION_REQUIRED');
+  assert.equal(resolution.execution_authorized,false);
+  assert.ok(resolution.evidence_refs.includes('receipt:b'));
+ }
 });

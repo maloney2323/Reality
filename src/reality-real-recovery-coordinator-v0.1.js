@@ -79,6 +79,19 @@ export function projectOriginalJobRecoveryLoop({
   provider_passing_sha:evidence.later_success?.head_sha||null,
   capability_engine_state:cognitionState.state,
   upgrade_discovery:upgradeDiscovery,
+  work_discovery:Object.freeze((cognitionState.work_discovery||[]).filter(c=>
+   ['PROPOSED','EVIDENCE_NEEDED'].includes(c?.state)&&c.independent_qualification_verified===false&&
+   c.execution_authorized===false&&c.external_effects_permitted===false&&c.original_work_created===false&&
+   c.continuity_root_id===cognitionState.cognition?.state?.continuity_root_id&&
+   c.worldline_id===cognitionState.cognition?.state?.worldline_id).map(c=>Object.freeze({
+    ...c, parent_original_work_id:originalWorkId, finding_kind:'EVIDENCE_FOLLOW_UP_FOR_EXISTING_ORIGINAL',
+    contextual_evidence_refs:Object.freeze(later?[evidence.later_success.run_url]:[]),
+    independently_settled:false,
+   }))),
+  work_discovery_evidence_resolution:Object.freeze((cognitionState.work_discovery_evidence_resolution||[])
+   .filter(r=>r?.status==='EVIDENCE_RESOLUTION_REQUIRED'&&r.execution_authorized===false&&
+    r.continuity_root_id===cognitionState.cognition?.state?.continuity_root_id&&
+    r.worldline_id===cognitionState.cognition?.state?.worldline_id)),
   current_decision:later?'RECHECK_ACCEPTANCE_NO_UPGRADE_NEEDED':
    'BLOCKED_REQUIRES_ROOT_CAUSE_DIAGNOSIS',
   timeline,
@@ -93,6 +106,41 @@ export function projectOriginalJobRecoveryLoop({
   external_action_performed:false,
   requires_fresh_owner_authorization_for_code_changes:true,
  });
+}
+
+const RUN_REF='https://github.com/maloney2323/Reality/actions/runs/';
+function projectScopedRecoveryObservations({ evidence, workId, goalId, canonical }){
+ const input=evidence?.operational_evidence;
+ // Older readbacks without observation lineage can still inform the
+ // recovery report, but cannot be promoted into discovery evidence.
+ if(!input) return { evidence:[],existingWork:[] };
+ requireScope(input.schema==='reality-verified-original-recovery-observations-v1'&&
+  input.original_work_id===workId&&input.original_goal_id===goalId&&
+  input.checkpoint_receipt_id===evidence.recovery_receipt_id&&input.execution_authorized===false&&
+  evidence.original_job_completed===false&&evidence.execution_authorized===false&&
+  evidence.external_action_performed===false&&Number.isSafeInteger(input.workflow_id)&&input.workflow_id>0&&
+  Array.isArray(input.failures)&&input.failures.length>=2&&input.failures.length<=12&&
+  Array.isArray(evidence.historical_run_urls)&&input.failures.length===evidence.historical_run_urls.length&&
+  new Set(input.failures.map(x=>x?.run_id)).size===input.failures.length&&
+  input.failures.every((x,i)=>Number.isSafeInteger(x?.run_id)&&x.run_id>0&&
+   x.operational_event_id==='github-actions-run:'+x.run_id&&x.receipt_ref===RUN_REF+x.run_id&&
+   x.receipt_ref===evidence.historical_run_urls[i]&&Number.isFinite(Date.parse(x.observed_at))&&
+   Date.parse(x.observed_at)<=Date.now()),
+  'LIVE_LOOP_DISCOVERY_EVIDENCE_SCOPE_UNVERIFIED');
+ const scope={continuity_root_id:canonical.continuity_root_id,worldline_id:canonical.worldline_id};
+ const workKey='review-recurring-ci-outcome:'+input.workflow_id+':'+workId;
+ return {
+  evidence:input.failures.map(x=>({
+   ...scope,id:x.operational_event_id,operational_event_id:x.operational_event_id,
+   kind:'OBSERVED',claim:'An independently read provider receipt records a failed run of the same workflow.',
+   work_key:workKey,work_kind:'RECURRING_OPERATION',occurred_at:x.observed_at,
+   evidence_refs:[x.receipt_ref],
+   objective:'Compare recurring workflow failures with current acceptance evidence before treating the original repair as resolved.',
+   independently_verified:false,execution_authorized:false,
+  })),
+  existingWork:(Array.isArray(input.existing_work_keys)?input.existing_work_keys:[])
+   .filter(key=>typeof key==='string'&&key.length<=200).map(work_key=>({...scope,work_key})),
+ };
 }
 
 export async function inspectAuthenticatedOriginalJobRecoveryLoop({
@@ -123,6 +171,8 @@ export async function inspectAuthenticatedOriginalJobRecoveryLoop({
   grounded.state.continuity_root_id,
   'LIVE_LOOP_CANONICAL_CONTINUITY_SCOPE_CHANGED');
  const worldline=canonical.worldline_id;
+ const discovery=projectScopedRecoveryObservations({evidence,workId,
+  goalId:grounded.state.active_goal_id,canonical});
  // Cognition examines observed evidence without asserting a missing
  // capability, inventing a new job, or installing an upgrade.
  const original={
@@ -135,11 +185,11 @@ export async function inspectAuthenticatedOriginalJobRecoveryLoop({
   continuityRootId:original.continuity_root_id,
   worldlineId:worldline,
   work:[{id:workId,status:'BLOCKED',missing_capabilities:[]}],
-  capabilities:[],particles:[],evidence:[],
+  capabilities:[],particles:[],evidence:discovery.evidence,
  };
  requireScope(typeof original.worldline_id==='string'&&
   original.worldline_id.length>0,'LIVE_LOOP_ORIGINAL_WORLDLINE_REQUIRED');
- const result=await cognition({universe,workItem:original});
+ const result=await cognition({universe,workItem:original,existingWork:discovery.existingWork});
  return projectOriginalJobRecoveryLoop({
   originalWorkId:workId,conversationId,evidence,
   cognitionState:result,goalId:grounded.state.active_goal_id,

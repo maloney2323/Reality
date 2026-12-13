@@ -169,3 +169,37 @@ test('owner repair-source verification is same-work and never closes the issue',
  assert.match(script,/p\.original_issue_closed!==false/);
  assert.doesNotMatch(api,/githubWrite|close_issue|executeSelfBuild|method:'PATCH'/);
 });
+
+
+test('authenticated recovery coordinator returns discovered work without scope or authority escalation',async()=>{
+ const urls=['https://github.com/maloney2323/Reality/actions/runs/40591283500',
+  'https://github.com/maloney2323/Reality/actions/runs/40591264324'];
+ const operational={
+  schema:'reality-verified-original-recovery-observations-v1',original_work_id:work,original_goal_id:'goal:real',
+  checkpoint_receipt_id:verifiedEvidence.recovery_receipt_id,workflow_id:63,
+  existing_work_keys:[],execution_authorized:false,
+  failures:urls.map((receipt_ref,i)=>({
+   receipt_ref,run_id:Number(receipt_ref.split('/').at(-1)),
+   operational_event_id:'github-actions-run:'+receipt_ref.split('/').at(-1),
+   observed_at:new Date(Date.now()-(i+1)*86400000).toISOString(),
+  })),
+ };
+ const run=patch=>inspectAuthenticatedOriginalJobRecoveryLoop({
+  session,conversationId,workId:work,env:{VERCEL_ENV:'preview'},readGoal:async()=>goal,
+  inspectEvidence:async()=>({...verifiedEvidence,historical_run_urls:urls,operational_evidence:{...operational,...patch}}),
+ });
+ const report=await run();
+ const [candidate]=report.work_discovery;
+ assert.equal(candidate.state,'PROPOSED');
+ assert.deepEqual([...candidate.evidence_refs].sort(),[...urls].sort());
+ assert.equal(candidate.recurrence_count,2);
+ assert.equal(candidate.execution_authorized,false);
+ assert.equal(candidate.external_effects_permitted,false);
+ assert.equal(candidate.independent_qualification_verified,false);
+ assert.equal(report.original_job_completed,false);
+ assert.deepEqual((await run({existing_work_keys:[candidate.work_key]})).work_discovery,[]);
+ for(const bad of [{original_goal_id:'goal:foreign'},{original_work_id:'work:'+'f'.repeat(32)},
+  {checkpoint_receipt_id:'different'},{execution_authorized:true},
+  {failures:[operational.failures[0],operational.failures[0]]}])
+  await assert.rejects(run(bad),/LIVE_LOOP_DISCOVERY_EVIDENCE_SCOPE_UNVERIFIED/);
+});
