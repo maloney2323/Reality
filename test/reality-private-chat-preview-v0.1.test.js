@@ -148,7 +148,8 @@ function provider(){
    if(body.text?.format?.name==='reality_read_needs'){
     const turn=JSON.parse(body.input[1].content[0].text);
     return Response.json({status:'completed',output_text:JSON.stringify({
-     purpose:'CONVERSATION',domains:[],quote:turn.current.slice(0,80)})});
+     purpose:'CONVERSATION',domains:[],quote:turn.current.slice(0,80),
+     evidence:'GENERAL',references:[],qualifications:[]})});
    }
    if(body.text?.format?.name==='reality_semantic_review'){
     const payload=JSON.parse(body.input[1].content[0].text);
@@ -164,13 +165,16 @@ function provider(){
       }),
     }),{status:200});
    }
+   const answer=text=>body.text?.format?.name==='reality_read_only_answer'?
+    JSON.stringify({sections:[{text,assertions:{claims:[],actions:[],operational:false,
+     provenance_assertions:[],recipient_scope:{target_id:'',assertion:'UNCERTAIN'}}}],signal_review:[]}):text;
    if(body.input[1].content[0].text.includes('conversation_continuity')){
     const context=JSON.parse(body.input[1].content[0].text).system_context.conversation_continuity;
     if(context.source_message_count>=2&&messages.length>=3)
      return new Response(JSON.stringify({id:'model-two',status:'completed',
-      output_text:'I recall the first question from our saved conversation.'}),{status:200});
+      output_text:answer('I recall the first question from our saved conversation.')}),{status:200});
    }
-   return new Response(JSON.stringify({id:'model-one',status:'completed',output_text:'First answer saved.'}),{status:200});
+   return new Response(JSON.stringify({id:'model-one',status:'completed',output_text:answer('First answer saved.')}),{status:200});
   }
   throw Error('UNEXPECTED_PROVIDER_URL '+url);
  };
@@ -372,5 +376,29 @@ test('owner time and qualification displays share the authenticated Chat databas
   process.env.REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF='aaaaaaaaaaaaaaaaaaaa';
   assert.notEqual((await call(horizonApi,'GET',null,cookie,{})).status,200);
   assert.notEqual((await call(qualifiedApi,'GET',null,cookie,{})).status,200);
+ });
+});
+
+test('an incomplete saved-turn plan cannot enable research through its wording',async()=>{
+ await runFixture(async({call,provider:p})=>{
+  const login=await call(sessionApi,'POST',{email:'test@example.com',password:'correct'});
+  const cookie=login.headers['Set-Cookie'].split(';')[0];
+  const message='Search the web for public labor statistics.';
+  const providerFetch=globalThis.fetch;
+  let calls=0;
+  globalThis.fetch=async(url,options)=>{
+   if(String(url)!=='https://api.openai.com/v1/responses')return providerFetch(url,options);
+   calls++;
+   const body=JSON.parse(options.body);
+   assert.equal(body.text.format.name,'reality_read_needs');
+   assert.equal(body.tools,undefined);
+   return Response.json({status:'completed',output_text:JSON.stringify({purpose:'PUBLIC_RESEARCH',domains:[],quote:message})});
+  };
+  const reply=await call(chatApi,'POST',{conversation_id:p.conversation,request_id:crypto.randomUUID(),message},cookie);
+  assert.equal(reply.status,503);
+  assert.equal(reply.payload.error,'CHAT_READ_PLAN_UNAVAILABLE');
+  assert.equal(reply.payload.execution_authorized,false);
+  assert.equal(calls,1);
+  assert.equal(p.messages.filter(m=>m.role==='assistant').length,0);
  });
 });
