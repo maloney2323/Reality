@@ -520,7 +520,7 @@ export default async function handler(req,res){
    // independent of the employee-shift dashboard's readback success.
    // A model MUST NOT infer "missing engine" from absent optional evidence.
    {id:'self_visibility',timeoutMs:evidenceBudgetMs,read:()=>readOperationalSelfVisibilityForChat({
-      session,message:text,priorTurns:recent,includeInventory:readPlan?domain('CAPABILITIES'):undefined,
+      session,includeInventory:domain('CAPABILITIES'),inventoryTopics:readPlan?.inventoryTopics,
       db:isolated,readBudgetMs:evidenceBudgetMs-1000}),validate:v=>Array.isArray(v?.observations),fallback:null},
    {id:'market',read:()=>readVerifiedMarketStageForChat({
       session,message:text,includeEvidence:domain('MARKET'),db:isolated}),validate:Array.isArray,fallback:[]},

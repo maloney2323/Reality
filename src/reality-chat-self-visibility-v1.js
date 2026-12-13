@@ -15,35 +15,9 @@ import {buildRealityCapabilityOperatingContext}
 const SHA=/^[a-f0-9]{40}$/;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const GITHUB='https://api.github.com/repos/maloney2323/Reality';
-const TOPICS=Object.freeze({
- governance:/\b(govern|authoriz|approv|permission|constitution|control|policy)\w*/i,
- verification:/\b(verif|proof|receipt|settlement|acceptance|test)\w*/i,
- capability:/\b(capabilit|upgrade|engine|self.repair|automation)\w*/i,
- roi:/\b(roi|return on investment|value|saving|labor|econom|cost)\w*/i,
- drift:/\b(drift|continuity|memory|context|integrity|grounding)\w*/i,
- employee:/\b(employee|shift|workforce|staff|workday|job)\w*/i,
- inspection:/\b(self.inspec|self.audit|self.aware|introspec|architect|repo|source|system|see everything|see itself)\w*/i,
- universe:/\b(universe|worldline|world model|underlying llm|memory|knowledge graph)\b/i,
-});
-const relevant=text=>/\b(reality|itself|own|existing|already|your|system|capability|engine|authorization|verification|governance|drift|roi|inspection|architecture|source|code|self|universe|underlying|memory|context)\b/i.test(text||'')&&
- /\b(capabilit|authorization|verification|govern|existing|already|architect|inspect|engine|system|source|code|roi|drift|self|ability|abilities|upgrade|improve|universe|underlying|memory|context|what can|what do you have)\b|see everything|see itself|what it can do/i.test(text||'');
-export function needsRealityCapabilityInspection(message,priorTurns=[]){
- if(typeof message!=='string'||!message.trim())return false;
- if(relevant(message)||/\b(shift|original work|original job|worker|release|recovery|continuation|full loop|autonomous|investigation|independent review)\b/i.test(message))return true;
- // A short "yes please" may refer to a prior explicit inspection request.
- if(!/^(?:yes|sure|go ahead|please|okay|ok)(?:[,.! ]+.{0,55})?$/i.test(message.trim()))
-  return false;
- return Array.isArray(priorTurns)&&priorTurns.slice(-6).some(x=>
-  x?.role==='user'&&relevant(String(x.text||'')));
-}
 const nowIso=()=>new Date().toISOString();
-function choosePaths(paths,topicText){
- const topics=Object.entries(TOPICS).filter(([,rx])=>rx.test(topicText))
-  .map(([name])=>name);
- const active=topics.length?topics:['governance','verification','capability'];
- // Any architectural self-question must also surface the existing
- // self-inspection and owner audit implementation, not only topic matches.
- if(!active.includes('inspection'))active.push('inspection');
+function choosePaths(paths,inventoryTopics){
+ // These fragments match repository filenames only. Never compare them to conversation text.
  const labels={
   governance:['govern','authoriz','approv','constitution'],
   verification:['verif','receipt','test','settlement','acceptance'],
@@ -54,6 +28,8 @@ function choosePaths(paths,topicText){
   inspection:['self-inspect','self-audit','system-access','capability-operating','registry','universe'],
   universe:['universe','continuity','world','cognition','memory'],
  };
+ const topics=Array.isArray(inventoryTopics)?inventoryTopics.filter(t=>typeof t==='string'&&Object.hasOwn(labels,t)):[];
+ const active=[...new Set([...(topics.length?topics:Object.keys(labels)),'inspection'])];
  const ranked=paths.map(path=>{
   const low=path.toLowerCase();
   const relevance=active.reduce((n,topic)=>n+
@@ -235,11 +211,11 @@ export async function readCurrentContinuitySelfVisibility({session,db,env=proces
  }catch{return null}
 }
 export async function readRealitySelfVisibilityForChat({
- session,message,priorTurns=[],includeInventory=null,env=process.env,db=null,
+ session,inventoryTopics=[],includeInventory=false,env=process.env,db=null,
  fetchImpl=fetch,callRpc=shiftRpc,readBudgetMs=4000,
  readSource=readPinnedArchitectureManifest,readAudit=ownerAudit,readCurrent=readCurrentContinuitySelfVisibility
 }={}){
- if(!(includeInventory??needsRealityCapabilityInspection(message,priorTurns))||
+ if(includeInventory!==true||
    env.VERCEL_ENV!=='preview'||!SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')||
    !UUID.test(session?.user_id||'')||
    !db?.strictSecrets||db.url!==session?.config?.url||
@@ -263,9 +239,7 @@ export async function readRealitySelfVisibilityForChat({
  if(source?.sha===env.VERCEL_GIT_COMMIT_SHA&&
     SHA.test(source.tree_sha||'')&&Array.isArray(source.files)&&
     source.files.length<=12000){
-  const prior=Array.isArray(priorTurns)?priorTurns.slice(-5)
-   .filter(x=>x.role==='user').map(x=>String(x.text||'').slice(0,500)).join(' '):'';
-  const selected=choosePaths(source.files,(message||'')+' '+prior);
+  const selected=choosePaths(source.files,inventoryTopics);
   observations.push(Object.freeze({
    entry_id:'reality:source-self-visibility:'+source.sha,
    event_kind:'reality_pinned_provider_source_capability_inventory',

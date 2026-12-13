@@ -5,7 +5,6 @@
 // in /api/reality/personal-chat. This module has NO provider write tools.
 import {matchesPrivateReadPlan} from './reality-model-gateway-v0.1.js';
 import {Universe} from './reality-universe-interface-v1.js';
-import {needsRealityCapabilityInspection} from './reality-chat-self-visibility-v1.js';
 import {containsPrivateResearchCue,isPublicResearchRequest,isStandalonePublicResearchCandidate,publishedReferencesForChat}
  from './reality-chat-research-bridge-v1.js';
 import {requestsEmployeeOperatingPlan} from './reality-employee-shift-chat-context-v1.js';
@@ -122,7 +121,7 @@ export function planAuthenticatedChatReads({message,origin,readPlan=null,
  const wantsContext=sourceRequired||maintenanceRead||requestsOperatingPlan||
   purpose==='OWNER_CONTEXT'||Boolean(readPlan?.domains.length);
  const comprehensiveRead=wantsContext&&(sourceRequired||maintenanceRead||
-  (readPlan?domain('CAPABILITIES'):needsRealityCapabilityInspection(message,priorTurns)));
+  domain('CAPABILITIES'));
  const allowPublic=purpose==='PUBLIC_RESEARCH'&&!wantsContext&&!containsPrivateResearchCue(message);
  return Object.freeze({purpose,domain,semanticWork,sourceRequired,maintenanceRead,requestsOperatingPlan,
   wantsContext,comprehensiveRead,evidenceBudgetMs:comprehensiveRead?12000:5000,
