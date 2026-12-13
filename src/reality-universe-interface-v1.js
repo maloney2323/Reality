@@ -1693,7 +1693,8 @@ async function readExactReviewedRecoveryDisposition({
   if(i.length!==1||ac.length!==1||i[0].investigation_receipt_sha256!==native.investigation_receipt_sha256||
    ac[0].independent_review_receipt_sha256!==native.independent_review_receipt_sha256)return noLink();
   const classification=classifyRealityContinuityRecoveryHandoff({ownerId:h.owner_id,shiftId:h.shift_id,
-   incidentsReadback:{...incidents,count:1,items:i},actionsReadback:{...actions,count:1,items:ac}});
+   incidentsReadback:{...incidents,count:1,items:i},actionsReadback:{...actions,count:1,items:ac},
+   exactReviewedSource:native});
   const route=planCategorizedContinuityRecovery({classification,ownerId:h.owner_id,shiftId:h.shift_id});
   const candidate=reconcileReviewedRecoveryToFinalLoopSource({graph,stagedActions,
    continuityClassification:classification,registeredRouting:route});

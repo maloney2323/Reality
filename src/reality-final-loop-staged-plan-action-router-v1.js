@@ -394,7 +394,13 @@ export function reconcileReviewedRecoveryToFinalLoopSource({
  if(independentlyReviewed.length!==1)
   return result('FINAL_LOOP_MULTIPLE_REVIEWED_RECOVERIES_REQUIRE_EXACT_LINEAGE',{
    reviewed_incident_count:independentlyReviewed.length});
+ // The exact source selected by the authenticated Universe read must survive
+ // categorization. An unrelated eligible original is neither a substitute
+ // nor a reason to mark this one ambiguous.
+ const classified=continuityClassification.items.find(i=>i.incident_id===independentlyReviewed[0].incident_id);
+ const binding=classified.reviewed_source_binding;
  const eligible=stagedActions.routes.filter(route=>
+  (!binding||(route.parent_original_work_id===binding.original_work_id&&route.source_ref===binding.source_ref))&&
   (route.next_registered_handler==='PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET'||
    route.existing_owner_goal_acceptance_verified===true)&&
   route.parent_source_phase==='BLOCKED'&&

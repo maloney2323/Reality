@@ -257,8 +257,13 @@ test('reviewed recovery requires a native exact-original binding before reading 
   original_work_id:work,source_ref:admitted.source_ref,continuity_root_id:root,continuity_head_sha256:hash('9'),
   incident_id:reviewedIncident,investigation_receipt_sha256:hash('b'),independent_review_receipt_sha256:hash('a'),
   execution_authorized:false};
- const disposition=async(native,guard={...h})=>Universe.readExactReviewedRecoveryDisposition({
-  db:{},graph,stagedActions:classify({graph,staged,preflight}),trigger,guard,workerRunId:run,leaseId:lease,
+ const normalRoutes=classify({graph,staged,preflight});
+ const otherWork='work:'+'2'.repeat(32);
+ const otherJob={...graph.jobs[0],original_work_id:otherWork,source_ref:src(90)};
+ const otherRoute={...normalRoutes.routes.find(r=>r.parent_original_work_id===work),
+  parent_original_work_id:otherWork,source_ref:otherJob.source_ref};
+ const disposition=async(native,guard={...h},candidateRoutes=normalRoutes)=>Universe.readExactReviewedRecoveryDisposition({
+  db:{},graph:{...graph,jobs:[...graph.jobs,otherJob]},stagedActions:candidateRoutes,trigger,guard,workerRunId:run,leaseId:lease,
   delivery:{kind:'RESUME',owner_id:owner,shift_id:shift,event_id:event,release_sha:releaseSha},
   env:{VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW'},
   release:{status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',worker_run_id:run,shift_id:shift,release_sha:releaseSha,release_activated:false},
@@ -289,6 +294,15 @@ test('reviewed recovery requires a native exact-original binding before reading 
  assert.equal(good.recovery_verified,false);
  assert.equal(good.original_job_completed,false);
  assert.equal(good.owner_approval_granted,false);
+ const both=await disposition(base,{...h},{...normalRoutes,routes:[otherRoute,...normalRoutes.routes]});
+ assert.equal(both.original_work_id,work);
+ assert.equal(both.status,good.status);
+ assert.equal(both.owner_approval_granted,false);
+ const unrelatedOnly=await disposition(base,{...h},{...normalRoutes,routes:[otherRoute]});
+ assert.equal(unrelatedOnly.status,'FINAL_LOOP_REENTRY_REQUIRES_INDEPENDENT_SOURCE_QUALIFICATION');
+ assert.notEqual(unrelatedOnly.original_work_id,otherWork);
+ assert.equal(unrelatedOnly.recovery_verified,false);
+ assert.equal(unrelatedOnly.owner_approval_granted,false);
 });
 
 test('after-action Continuity readback detects real head revision but cannot self-certify recovery',()=>{
