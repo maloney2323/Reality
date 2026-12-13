@@ -110,7 +110,7 @@ jobs:
       - name: Limit provider calls to the authorized qualification revision
         id: scope
         run: |
-          if [[ "$(git rev-parse HEAD^)" == "65a5caa5ea6feac2730131524afa59d4a2e58b45" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+          if [[ "$(git rev-parse HEAD^)" == "16e510e260edb60b83cd62e363d9722de3712090" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
             echo "armed=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Compare unseen wording and evidence states with the real OpenAI model
