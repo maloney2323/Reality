@@ -93,14 +93,12 @@ export async function runRealityCognitiveRuntime({
 
   const cognitionContext = buildCognitionContext(systemContext, universeEntries);
 
-  // A signed-in public-source lookup is one provider search, not three speculative
-  // analysis lanes plus synthesis. Keep ordinary deep cognition unchanged.
-  // The trusted owner Chat endpoint chooses this lane, not the user's
-  // vocabulary. Deep independent model lanes remain opt-in for audit tasks.
+  // Evidence grounds the answer; its presence is not a request to fan out.
+  // Only the trusted caller can opt into deeper analysis. The downstream
+  // independent semantic review still runs on the single synthesized answer.
   if (!['AUTO','CONVERSATION','ANALYSIS'].includes(cognitionEffort))
     throw new Error('COGNITION_EFFORT_NOT_AUTHORIZED');
-  if (cognitionEffort === 'CONVERSATION' ||
-      (cognitionEffort === 'AUTO' && !(Array.isArray(universeEntries) && universeEntries.length)) ||
+  if (cognitionEffort !== 'ANALYSIS' ||
       publicResearchEnabled === true || publicResearchAvailable === true) {
     const result = await invokeRealityModel({
       governedSignal,

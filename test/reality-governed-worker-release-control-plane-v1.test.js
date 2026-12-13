@@ -5,6 +5,8 @@ import {authorizedReleaseOperator,validBenchmarkReleaseTransport,validOwnerRelea
 import {readFileSync} from 'node:fs';
 import {qualifySavedBuilderTriageProof} from '../src/reality-governed-release-independent-qualification-v1.js';
 
+import {readVerifiedIndependentWorkerForChat} from '../src/reality-independent-worker-chat-context-v1.js';
+
 function res(){
  const out={statusCode:200,headers:{},body:null};
  return {out,setHeader(k,v){out.headers[k]=v;return this},
@@ -213,7 +215,7 @@ test('release explanation separates verified delivery from completion and preser
  assert.match(chat,/employee_shift:employeeShiftObservations,worker_wake:workerWakeObservations/);
  assert.match(chat,/\.\.\.workerWakeObservations/);
  const reader=readFileSync(new URL('../src/reality-independent-worker-chat-context-v1.js',import.meta.url),'utf8');
- assert.match(reader,/if\(!relevant\(message\)\|\|env\.VERCEL_ENV!=='preview'/);
+ assert.match(chat,/includeEvidence:domain\('INDEPENDENT_WORKER'\)/);
  assert.match(reader,/db\.url!==session\?\.config\?\.url/);
  assert.match(reader,/execution_authorized_by_read!==false/);
 });
@@ -507,4 +509,32 @@ test('the signed corrective stage transport is not an owner or activation channe
   {...body,signature:''},{...body,issued_at:body.issued_at-121}]){
   assert.equal(validBenchmarkReleaseTransport({body:changed,query:{}},env),false);
  }
+});
+
+
+test('independent evidence reads do not depend on wording and cannot leave the verified owner scope',async()=>{
+ const project='hvkfreoagbrphwghjajw';
+ const url='https://'+project+'.supabase.co';
+ const user_id='11111111-2222-4333-8444-555555555555';
+ let calls=0;
+ const scope={message:'¿Por qué quedó así?',includeEvidence:true,
+  session:{user_id,config:{url}},db:{project,url,secretKey:'fixture',strictSecrets:true},
+  env:{VERCEL_ENV:'preview',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project},
+  fetchImpl:async(target,request)=>{
+   calls++;
+   assert.equal(target,url+'/rest/v1/rpc/reality_read_owner_governed_wakes_v1');
+   assert.deepEqual(JSON.parse(request.body),{p_owner_id:user_id});
+   return Response.json({status:'OWNER_GOVERNED_WAKE_READBACK',read_only:true,
+    production_changed:false,execution_authorized_by_read:true,wakes:[],watchdog:{}});
+  }};
+ assert.deepEqual(await readVerifiedIndependentWorkerForChat(scope),[]);
+ assert.deepEqual(await readVerifiedIndependentWorkerForChat({...scope,message:'Why did the worker stop?'}),[]);
+ assert.equal(calls,2,'Both phrasings read the same scope and reject a receipt claiming execution authority');
+ for(const denied of [
+  {...scope,includeEvidence:false,message:'Why did the worker stop?'},
+  {...scope,env:{...scope.env,VERCEL_ENV:'production'}},
+  {...scope,session:{...scope.session,user_id:null}},
+  {...scope,session:{...scope.session,config:{url:'https://different.supabase.co'}}},
+ ])assert.deepEqual(await readVerifiedIndependentWorkerForChat(denied),[]);
+ assert.equal(calls,2,'Ineligible reads never reached the provider');
 });

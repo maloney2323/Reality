@@ -2,14 +2,14 @@
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
 import {interpretPrivateChatRead} from '../../src/reality-model-gateway-v0.1.js';
-import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,isMaintenanceNextStepFollowUp}
+import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,planAuthenticatedChatReads}
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigger-v1.0.js';
 import {collectOptionalChatEvidence,incidentReadCheck} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readMaintenanceChatProgress} from '../../src/reality-maintenance-chat-progress-v1.js';
 import {shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
- needsRealityCapabilityInspection,reconcileOwnerOriginalStatesForChat}
+ reconcileOwnerOriginalStatesForChat}
  from '../../src/reality-chat-self-visibility-v1.js';
 import {readOwnerRegisteredCapabilities} from '../../src/reality-general-preview-capability-registry-v1.0.js';
 import {Universe} from '../../src/reality-universe-interface-v1.js';
@@ -22,7 +22,7 @@ import {readVerifiedMarketStageForChat}
  from '../../src/reality-market-stage-chat-context-v1.js';
 import {readVerifiedResearchUpgradeForChat}
  from '../../src/reality-verified-repair-chat-context-v1.js';
-import {readVerifiedEmployeeShiftForChat,readVerifiedRealityCompanyWorkforceForChat,readVerifiedRileySourceWorkForChat,readVerifiedWeeklyWorkloadForChat,requestsEmployeeOperatingPlan,readOwnerEmployeeOperatingPlanForChat}
+import {readVerifiedEmployeeShiftForChat,readVerifiedRealityCompanyWorkforceForChat,readVerifiedRileySourceWorkForChat,readVerifiedWeeklyWorkloadForChat,readOwnerEmployeeOperatingPlanForChat}
  from '../../src/reality-employee-shift-chat-context-v1.js';
 import {readVerifiedNative263TemporalForChat}
  from '../../src/reality-native263-temporal-chat-context-v1.js';
@@ -42,7 +42,6 @@ import {readOwnerOriginalWorkForChat,originalWorkObservation,
  from '../../src/reality-owner-original-work-chat-readback-v1.js';
 import {createHash} from 'node:crypto';
 import {resolvePrivateChatContinuity} from '../../src/reality-private-chat-continuity-recovery-v1.js';
-import {isPublicResearchRequest,isStandalonePublicResearchCandidate,publishedReferencesForChat} from '../../src/reality-chat-research-bridge-v1.js';
 import {recordReadOnlyOutputClaimAssessment,requiresSourceRenderedOperationalReply}
  from '../../src/reality-final-chat-publication-proof-v0.1.js';
 import {startContinuityRuntime} from '../../src/reality-continuity-spine-runtime-v0.1.js';
@@ -473,21 +472,11 @@ export default async function handler(req,res){
   const model=process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini';
   const readPlan=await interpretPrivateChatRead({origin:originSignal,message:text,requestId,
    sourceRef:recordedUser.source_ref,priorTurns:recent,apiKey:key,model});
-  const purpose=readPlan?.purpose;
-  const domain=name=>readPlan?.domains.includes(name);
-  // The pre-save signed intake check can require stricter handling. A
-  // proposal can never waive it or convert a chat into a work command.
-  const semanticWork=purpose==='WORK_REQUEST';
-  const sourceRequired=requiresSourceRenderedOperationalReply(text)||workInstruction||semanticWork||purpose==='STATUS';
-  const maintenanceRead=purpose==='MAINTENANCE_FOLLOW_UP'||domain('MAINTENANCE')||
-   (!readPlan&&isMaintenanceNextStepFollowUp(text));
-  const requestsOperatingPlan=readPlan?purpose==='EMPLOYEE_PLAN':requestsEmployeeOperatingPlan(text);
-  const wantsContext=sourceRequired||maintenanceRead||requestsOperatingPlan||
-   purpose==='OWNER_CONTEXT'||Boolean(readPlan?.domains.length);
-  const comprehensiveRead=wantsContext&&(sourceRequired||maintenanceRead||
-   (readPlan?domain('CAPABILITIES'):needsRealityCapabilityInspection(text,recent)));
-  const allowPublic=purpose==='PUBLIC_RESEARCH'&&!wantsContext;
-  const evidenceBudgetMs=comprehensiveRead?12000:5000;
+  const readNeeds=planAuthenticatedChatReads({message:text,origin:originSignal,readPlan,
+   priorTurns:recent,workInstruction,
+   allowAutomaticPublicSearch:process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'});
+  const {purpose,domain,semanticWork,sourceRequired,maintenanceRead,requestsOperatingPlan,
+   wantsContext,comprehensiveRead,evidenceBudgetMs}=readNeeds;
   const contextStarted=Date.now();
   const contextReaders=[
    ...(comprehensiveRead||maintenanceRead?[{
@@ -733,13 +722,9 @@ export default async function handler(req,res){
     employeeOperatingPlan:requestsOperatingPlan?optionalContext.values.employee_operating_plan:null,
     currentWorkHandoff:currentHandoff,
     comprehensiveRead,requireClaimAssessment:workInstruction||semanticWork,readPlan,integratedClaimReview:true,onActivity:activity,
-    publicResearchEnabled:isPublicResearchRequest(text)&&allowPublic,
-    publishedResearchReferences:allowPublic?publishedReferencesForChat(text):[],
-    // Optional hosted public research for general conversation. Owner-scoped
-    // operational evidence and private history are never submitted to the
-    // hosted search lane; the same cognitive runtime selects its read tool.
-    publicResearchAvailable:allowPublic&&process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'&&
-      isStandalonePublicResearchCandidate(text),
+    publicResearchEnabled:readNeeds.publicResearchEnabled,
+    publishedResearchReferences:readNeeds.publishedResearchReferences,
+    publicResearchAvailable:readNeeds.publicResearchAvailable,
     model,
     ownerContext:wantsContext?Universe.projectOwnerConversationContext({
      projection:ownerUniverse,conversationGoal,shift,handoff:currentHandoff,

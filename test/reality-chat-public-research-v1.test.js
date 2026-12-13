@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {buildModelInput,invokeRealityModel} from '../src/reality-model-gateway-v0.1.js';
+import {buildModelInput,invokeRealityModel,interpretPrivateChatRead} from '../src/reality-model-gateway-v0.1.js';
 import {runRealityCognitiveRuntime} from '../src/reality-cognitive-runtime-v1.0.js';
 import {isPublicResearchRequest,publishedReferencesForChat} from '../src/reality-chat-research-bridge-v1.js';
+
+import {Universe} from '../src/reality-universe-interface-v1.js';
+import {planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 
 const signal={
  cleaner_version:'0.1.0',
@@ -97,8 +100,8 @@ test('public research stays on FAST read-only path, not 3-lane model fanout',asy
 test('public research permission originates in server-side Chat adapter, not browser payload',()=>{
  const handler=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  const source=readFileSync(new URL('../src/reality-live-intelligence-orchestration-v0.1.js',import.meta.url),'utf8');
- assert.match(handler,/publicResearchEnabled:isPublicResearchRequest\(text\)/);
- assert.match(handler,/publishedResearchReferences:publishedReferencesForChat\(text\)/);
+ assert.match(handler,/publicResearchEnabled:readNeeds\.publicResearchEnabled/);
+ assert.match(handler,/publishedResearchReferences:readNeeds\.publishedResearchReferences/);
  const shared=readFileSync(new URL('../src/reality-chat-proportional-readonly-v1.js',import.meta.url),'utf8');
  assert.match(shared,/published_research_references:publishedResearchReferences/);
  assert.match(source,/publicResearchEnabled: publicResearchEnabled === true/);
@@ -130,4 +133,33 @@ test('private mixed explicit request retains local cognition without hosted sear
  assert.equal(calls[0].payload.tools,undefined);
  assert.match(result.answer,/Public web search was not used/);
  assert.equal(result.research_readback.status,'PUBLIC_SEARCH_NOT_USED_PRIVATE_OR_MIXED_INPUT');
+});
+
+
+test('hosted search requires an exact server-issued public plan and refuses private or governed work',async()=>{
+ const requestId='7f353844-d6d7-4f46-8467-a2a911e7304d';
+ const sourceRef='supabase:reality_chat_messages:'+requestId;
+ for(const [message,purpose,expected] of [
+  ['Find published NASA labor statistics','PUBLIC_RESEARCH',true],
+  ['Find published NASA data using our private customer record','PUBLIC_RESEARCH',false],
+  ['Find published NASA labor statistics','STATUS',false],
+ ]){
+  const origin=Universe.receiveAuthenticatedOrigin({message,sourceRef,requestId,observedAt:'2026-12-13T09:00:00Z'});
+  const readPlan=await interpretPrivateChatRead({message,sourceRef,requestId,origin,
+   model:'fixture',apiKey:'fixture',fetchImpl:async()=>Response.json({
+    status:'completed',output_text:JSON.stringify({purpose,domains:[],quote:message})
+   })});
+  assert.ok(readPlan);
+  const input={message,origin,readPlan,allowAutomaticPublicSearch:true};
+  const allowed=planAuthenticatedChatReads(input);
+  assert.equal(allowed.publicResearchEnabled,expected);
+  if(!expected){
+   assert.equal(allowed.publicResearchAvailable,false);
+   assert.deepEqual(allowed.publishedResearchReferences,[]);
+  }
+  const trustedWork=planAuthenticatedChatReads({...input,workInstruction:true});
+  assert.equal(trustedWork.publicResearchEnabled,false);
+  assert.equal(trustedWork.publicResearchAvailable,false);
+  assert.throws(()=>planAuthenticatedChatReads({...input,readPlan:{...readPlan}}),/SCOPE_MISMATCH/);
+ }
 });

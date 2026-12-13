@@ -561,7 +561,7 @@ test('one shared conversational route for questions, work instructions and publi
  assert.doesNotMatch(api,/const continuationReply=|continuationReply\?prepareExistingWorkContinuationReply/);
  const readOnly=api.slice(api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'"));
  assert.match(readOnly,/verifiedUniverseObservations:ownerUniverse\.observations/);
- assert.match(readOnly,/publicResearchEnabled:isPublicResearchRequest\(text\)/);
+ assert.match(readOnly,/publicResearchEnabled:readNeeds\.publicResearchEnabled/);
  assert.match(readOnly,/requireClaimAssessment:workInstruction/);
  assert.doesNotMatch(readOnly,/runLiveIntelligenceOrchestration\(|appendAuthenticatedUserGoalCommand\(/);
  for(const message of ['Hello','Continue the existing original job','Build a dashboard now','Research public labor statistics']){
