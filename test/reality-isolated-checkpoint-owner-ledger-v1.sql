@@ -35,7 +35,7 @@ GRANT USAGE ON SCHEMA reality_internal,auth TO service_role,authenticated;
 CREATE TABLE public.universe_events(event_id uuid PRIMARY KEY,payload jsonb,provenance jsonb);
 CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,authorized_at timestamptz,closed_at timestamptz);
 \ir ../supabase/migrations/20261119040000_bounded_preview_shift_worker_wake.sql
-CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,started_at timestamptz,finished_at timestamptz,worker_stage text DEFAULT 'ISOLATED_CHECKPOINT_REVIEW');
+\ir ../supabase/migrations/20261117_signed_worker_actual_run_receipts_v1.sql
 CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid,owner_id uuid,shift_id uuid,
  original_work_id text,source_ref text,continuity_head_sha256 text,continuity_revision integer,signal_kind text,event_causality_sha256 text,
  signal_next_action text,state text DEFAULT 'SHADOW_PENDING',governed_wake_nonce uuid,governed_wake_request_id bigint,
@@ -220,7 +220,8 @@ BEGIN
  INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1
   (claim_id,worker_key,claimed_at,lease_expires_at,next_wake_at,released_at) VALUES
   (lease,'preview-governed-employee-shift-worker',clock_timestamp()-interval '3 seconds',clock_timestamp()+interval '2 minutes',clock_timestamp(),NULL);
- INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(worker,'STARTED',clock_timestamp(),NULL);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,started_at,worker_stage)
+ VALUES(worker,'STARTED',clock_timestamp(),'ISOLATED_CHECKPOINT_REVIEW');
  PERFORM set_config('role','service_role',true);
  claim:=public.reality_claim_canonical_governed_wake_v1(own,sh,h,ev,worker,'DIAGNOSTIC',release,worker,lease,approval->>'receipt_sha256');
  IF claim->>'status' IS DISTINCT FROM 'ISOLATED_EXACT_WAKE_MISSING_STALE_OR_CONSUMED'
@@ -339,16 +340,6 @@ BEGIN
  IF public.reality_claim_governed_shift_worker_run_v1(source_lease)->>'status' IS DISTINCT FROM 'WAKE_COALESCED_ACTIVE_OR_COOLDOWN'
  THEN RAISE EXCEPTION 'ordinary lease cooldown was weakened';END IF;
  PERFORM set_config('role','none',true);
- -- Advance the fixture through cooldown without waiting four minutes. The
- -- real claim must overwrite the old singleton row, not keep both leases.
- UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET next_wake_at=clock_timestamp() WHERE claim_id=lease;
- PERFORM set_config('role','service_role',true);
- IF public.reality_claim_governed_shift_worker_run_v1(source_lease)->>'status' IS DISTINCT FROM 'WAKE_CLAIMED'
- THEN RAISE EXCEPTION 'real successor lease claim failed';END IF;
- PERFORM set_config('role','none',true);
- IF EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 WHERE claim_id=lease)
- THEN RAISE EXCEPTION 'fixture did not replace the review lease';END IF;
- INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(source_run,'STARTED',clock_timestamp(),NULL,'EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION');
  PERFORM set_config('role','service_role',true);
  IF public.reality_claim_isolated_current_source_v1(own,sh,successor,non,h,release,'dpl_fixture',source_run,source_lease,h) IS NOT NULL
  OR public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',worker,source_lease,h) IS NOT NULL
@@ -371,6 +362,9 @@ BEGIN
  WHERE claim_id=review_claim;
  PERFORM set_config('role','service_role',true);
  claim:=public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',source_run,source_lease,h);
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 WHERE claim_id=lease)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 WHERE claim_id=source_lease AND released_at IS NULL)
+ THEN RAISE EXCEPTION 'bound successor did not transfer the singleton review lease';END IF;
  source_scope:=claim->'source_check_scope';
  IF claim->>'status' IS DISTINCT FROM 'ISOLATED_CURRENT_SOURCE_CLAIMED'
   OR source_scope->>'historical_review_receipt_sha256' IS DISTINCT FROM review_receipt->>'independent_review_receipt_sha256'
