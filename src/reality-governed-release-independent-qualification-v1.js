@@ -105,16 +105,17 @@ async function readAdmissionIsolationRepair({fetchImpl,env,isolated,parent,sha,b
 // readback, claim and trigger bodies to the reviewed SQL contract.
 const checkpointClusterSha='fa3e88b6e23b69a111adcc3229278e1533accae0021123a3c5453126ddf1c6db';
 const checkpointContractBodies=Object.freeze({
+ record_isolated_checkpoint_review_lease_release_v1:'cc44c96677fabec3384d97375614d210c0ac35418b914def2c102ec357d9e84d',
  reality_settle_isolated_current_source_verification_v1:'49135ed568f20684be38206957af31d70983e638ca15a345def405cf56575f23',
- reality_claim_isolated_current_source_v1:'31e6ed7df7df443010f944dc94bde4bfb55d93a5c2a887a833774e378e98e81c',
+ reality_claim_isolated_current_source_v1:'733ea88ccb5f139091f77eddf31be564e09663cca1eb91185851e62262f5bede',
  on_final_loop_isolated_review_completion_v1:'9e6e9dd15a64f3c03fe9a378059f1bbf797161b2bebdc674bb8f26a6a21434c5',
  reality_read_isolated_checkpoint_review_continuation_v1:'d206ee715306339102b919b7b317bd1fc5b6de6b313e2ca4757bac5107ae48f4',
  reality_record_isolated_checkpoint_review_v1:'e2bd820d6ea8f919fa89599c2344db8cf4676cd69238baeba814f44cfd9a6c48',
  read_isolated_checkpoint_reviewer_assignment_v1:'5b921489709a45fe3df886978c06715a348ece77aeec69e79fbf036dc7170eeb',
- notify_final_loop_governed_trigger_v1:'1a38fa87959fc00752e5112f04471004c3a8af1234da9c56ad7a83017acdd39e',
+ notify_final_loop_governed_trigger_v1:'40d06fe998d6a26fd64b5cdf10aa828851eaddaf2ed889d241a05c09f0f4f323',
  reality_claim_canonical_governed_wake_v1:'6567770d6a8999111e48fa4c855e541652e528b47486455aadebd2d345ef3119',
  reality_claim_governed_signed_worker_release_v1:'aaaab6470fe00dba61dbb677d954f7b9f7cd7051d6ffa45e839e130887832bb6',
- reality_prepare_governed_signed_worker_release_v1:'8559fc72f05e7642a676ec641261f15f9701d3996b1bed734e70e648ce654ae1',
+ reality_prepare_governed_signed_worker_release_v1:'81cf4518b701f36e0e6ffde4eb72a9591233690be024aff1756437af887864f9',
  reality_owner_approve_governed_signed_worker_release_v1:'8f7aff8cbe7305b09df954a4700d3d2d83f980e4769d7451f4700294c1c3b7c7',
  reality_read_governed_signed_worker_release_approval_v1:'603e8e5c0ac77e363bf2fd94a3f2dfe6af8138588528f266225f182583aa5201',
  isolated_checkpoint_database_identity_v1:'f95ed2b4aaa76c33f4fd9e563b6e3e37ac9ee47bc2b12d1515e5d7b55e70440d'
@@ -126,6 +127,8 @@ const checkpointContractQuery=`select current_user::text as observed_role,
   when 'reality_owner_approve_governed_signed_worker_release_v1' then
    p.prosecdef and has_function_privilege('authenticated',p.oid,'EXECUTE')
   when 'on_final_loop_isolated_review_completion_v1' then
+   p.prosecdef and not has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('service_role',p.oid,'EXECUTE')
+  when 'record_isolated_checkpoint_review_lease_release_v1' then
    p.prosecdef and not has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('service_role',p.oid,'EXECUTE')
   when 'notify_final_loop_governed_trigger_v1' then
    p.prosecdef and not has_function_privilege('authenticated',p.oid,'EXECUTE')
@@ -145,7 +148,12 @@ const checkpointContractQuery=`select current_user::text as observed_role,
   where t.tgrelid=to_regclass('reality_internal.governed_preview_shift_worker_leases_v1') and not t.tgisinternal
    and t.tgname='final_loop_governed_release_v1' and t.tgenabled in ('O','A')
    and fn.proname='on_final_loop_governed_wake_v1' and strpos(fn.prosrc,'notify_final_loop_governed_trigger_v1')>0
-   and strpos(pg_get_triggerdef(t.oid),'released_at')>0) as existing_trigger,
+   and strpos(pg_get_triggerdef(t.oid),'released_at')>0)
+ and exists(select 1 from pg_trigger t join pg_proc fn on fn.oid=t.tgfoid
+  where t.tgrelid=to_regclass('reality_internal.governed_preview_shift_worker_leases_v1') and not t.tgisinternal
+   and t.tgname='isolated_checkpoint_review_lease_closure_v1' and t.tgenabled in ('O','A')
+   and fn.proname='record_isolated_checkpoint_review_lease_release_v1'
+   and strpos(pg_get_triggerdef(t.oid),'BEFORE UPDATE OF released_at')>0) as existing_trigger,
  jsonb_object_agg(p.proname,encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')) as hashes
  from pg_proc p join pg_namespace n on n.oid=p.pronamespace
  where (n.nspname,p.proname,p.pronargs) in
@@ -153,6 +161,7 @@ const checkpointContractQuery=`select current_user::text as observed_role,
   ('reality_internal','isolated_checkpoint_database_identity_v1',0),
   ('reality_internal','read_isolated_checkpoint_reviewer_assignment_v1',1),
   ('reality_internal','on_final_loop_isolated_review_completion_v1',0),
+  ('reality_internal','record_isolated_checkpoint_review_lease_release_v1',0),
   ('public','reality_record_isolated_checkpoint_review_v1',4),
   ('public','reality_read_isolated_checkpoint_review_continuation_v1',3),
   ('public','reality_claim_canonical_governed_wake_v1',10),

@@ -195,7 +195,8 @@ test('historical migration repair requires a fresh exact isolated contract read'
   'notify_final_loop_governed_trigger_v1','reality_claim_governed_signed_worker_release_v1',
   'isolated_checkpoint_database_identity_v1','read_isolated_checkpoint_reviewer_assignment_v1',
   'reality_record_isolated_checkpoint_review_v1','reality_read_isolated_checkpoint_review_continuation_v1','on_final_loop_isolated_review_completion_v1',
-  'reality_claim_isolated_current_source_v1','reality_settle_isolated_current_source_verification_v1'];
+  'reality_claim_isolated_current_source_v1','reality_settle_isolated_current_source_verification_v1',
+  'record_isolated_checkpoint_review_lease_release_v1'];
  const hashes=Object.fromEntries(names.map(n=>{
   const body=source.match(new RegExp('FUNCTION (?:public|reality_internal)\\.'+n+'\\([\\s\\S]*?AS \\$fn\\$([\\s\\S]*?)\\$fn\\$;','i'))?.[1];
   assert.ok(body,n);
@@ -490,6 +491,7 @@ test('signed preview worker closes a matched verification and releases its lease
    }
    if(rpc==='claim_isolated_current_source_v1'){
     actions.push('claim');
+    lease=params.p_lease_id;
     const worker_run_id=params.p_worker_run_id;
     scope={...input.claim.source_check_scope,worker_run_id,worker_lease_id:lease};
     return reply({...input.claim,worker_run_id,source_check_scope:scope,
@@ -513,7 +515,7 @@ test('signed preview worker closes a matched verification and releases its lease
    actions.push('unexpected '+rpc);throw Error('unregistered RPC');
   };
   await worker({method:'POST',headers,query:{},body:{}},{setHeader(){},status(){return this;},json(v){body=v;}});
-  assert.deepEqual(actions,['lease','STARTED','claim','github',...(offline?['FAILED']:['github','record','reread','COMPLETED','handoff']),'release'],body.status);
+  assert.deepEqual(actions,['claim','github',...(offline?['FAILED']:['github','record','reread','COMPLETED','handoff']),'release'],body.status);
   assert.equal(body.status,offline?'SIGNED_CURRENT_SOURCE_PROVIDER_UNAVAILABLE':mode==='matched'?
     'EXACT_CURRENT_SOURCE_EVIDENCE_RECORDED_ORIGINAL_OPEN':'ISOLATED_SOURCE_QUALIFICATION_HANDOFF_UNVERIFIED_NO_REPLAY');
   assert.equal(body.original_job_completed,false);
