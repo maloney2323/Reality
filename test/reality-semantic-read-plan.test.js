@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Universe} from '../src/reality-universe-interface-v1.js';
-import {interpretPrivateChatRead,matchesPrivateReadPlan} from '../src/reality-model-gateway-v0.1.js';
+import {interpretPrivateChatRead,matchesPrivateReadPlan,reviewExplicitLookup} from '../src/reality-model-gateway-v0.1.js';
 import {generateProportionalReadOnlyReply,planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 import {buildRealityWorkCatalog} from '../src/reality-work-catalog-v0.1.js';
 import {buildRealityWorkdayOpportunityBrief} from '../src/reality-workday-opportunity-brief-v1.js';
@@ -114,7 +114,7 @@ test('private interpretation binds current qualifiers exactly and rejects invent
 
 test('only allowlisted public references selected by the scoped plan can enter research',async()=>{
  const a=saved('¿Cuánto se gana en este oficio?');
- const proposal={purpose:'PUBLIC_RESEARCH',domains:[],quote:a.message,qualifications:[],references:['OCCUPATIONAL_WAGES']};
+ const proposal={purpose:'PUBLIC_RESEARCH',evidence:'GENERAL',domains:[],quote:a.message,qualifications:[],references:['OCCUPATIONAL_WAGES']};
  const readPlan=await planFor(a,proposal);
  const result=planAuthenticatedChatReads({...a,readPlan,allowAutomaticPublicSearch:true});
  assert.equal(result.publicResearchAvailable,true);
@@ -211,4 +211,41 @@ test('employee reader inputs cannot request evidence by wording or truthy flags'
    assert.deepEqual(await read(input),[]);
  }
  assert.equal(calls,0);
+});
+
+test('manual public lookup requires a current scoped review in any language',async()=>{
+ for(const message of ['Search the web for corn germination.','Consulta fuentes públicas sobre la germinación del maíz.']){
+  const a=saved(message),readPlan=await scoped(a,'PUBLIC_RESEARCH','EXPLICIT_PUBLIC_LOOKUP');
+  const route=lookupReview=>planAuthenticatedChatReads({...a,readPlan,lookupReview});
+  const verdict={direct_request:true,standalone_public_only:true,quote:message};
+  const lookupReview=await reviewExplicitLookup({...a,readPlan,fetchImpl:async(url,options)=>{
+   const body=JSON.parse(options.body);
+   assert.equal(body.store,false);
+   assert.equal(body.tools,undefined);
+   assert.deepEqual(JSON.parse(body.input[1].content),{message});
+   return provide(verdict)();
+  }});
+  assert.equal(route(lookupReview).publicResearchEnabled,true);
+  assert.equal(route(lookupReview).execution_authorized,false);
+  assert.equal(route({...lookupReview}).publicResearchEnabled,false);
+  const other=await scoped(a,'PUBLIC_RESEARCH','EXPLICIT_PUBLIC_LOOKUP');
+  assert.equal(planAuthenticatedChatReads({...a,readPlan:other,lookupReview}).publicResearchEnabled,false);
+  for(const invalid of [{direct_request:false},{standalone_public_only:false},{quote:'fabricated'},{extra:true}]){
+   const denied=await reviewExplicitLookup({...a,readPlan,fetchImpl:provide({...verdict,...invalid})});
+   assert.equal(route(denied).publicResearchEnabled,false);
+  }
+  const legacy=await planFor(a,{purpose:'PUBLIC_RESEARCH',domains:[],quote:message});
+  const blocked=planAuthenticatedChatReads({...a,readPlan:legacy,allowAutomaticPublicSearch:true});
+  assert.equal(blocked.publicResearchEnabled,false);
+  assert.equal(blocked.publicResearchAvailable,false);
+ }
+});
+test('private input never reaches the lookup reviewer and unavailable review stays local',async()=>{
+ for(const message of ['Search the web for my private account number','Search the web for public data']){
+  const a=saved(message),readPlan=await scoped(a,'PUBLIC_RESEARCH','EXPLICIT_PUBLIC_LOOKUP');
+  let calls=0;
+  const lookupReview=await reviewExplicitLookup({...a,readPlan,fetchImpl:async()=>{calls++;throw Error('offline')}});
+  assert.equal(calls,message.includes('private')?0:1);
+  assert.equal(planAuthenticatedChatReads({...a,readPlan,lookupReview}).publicResearchEnabled,false);
+ }
 });

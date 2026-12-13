@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {buildModelInput,invokeRealityModel,interpretPrivateChatRead} from '../src/reality-model-gateway-v0.1.js';
 import {runRealityCognitiveRuntime} from '../src/reality-cognitive-runtime-v1.0.js';
-import {isPublicResearchRequest,publishedReferencesForChat} from '../src/reality-chat-research-bridge-v1.js';
+import {publishedReferencesForChat} from '../src/reality-chat-research-bridge-v1.js';
 
 import {Universe} from '../src/reality-universe-interface-v1.js';
 import {planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
@@ -34,15 +34,13 @@ const fakeProvider=(captured,body=observedSearch())=>async(url,options)=>{
    relevant:true,source:0,quote:'university research'})})};
  return {ok:true,json:async()=>body};
 };
-test('Chat research bridge recognizes public lookup, not installation or account commands',()=>{
- assert.equal(isPublicResearchRequest('Search the system for NASA labor statistics'),true);
- assert.equal(isPublicResearchRequest('Look up recent public labor data'),true);
- assert.equal(isPublicResearchRequest('Please install and approve an upgrade'),false);
- assert.equal(isPublicResearchRequest('Find my private auth tokens'),false);
- assert.equal(isPublicResearchRequest('Hello there'),false);
+test('words and unregistered references cannot select published sources',()=>{
+ for(const input of ['Search the system for NASA labor statistics','Look up recent public labor data',
+  'Please install and approve an upgrade','Find my private auth tokens','Hello there',['REPAIR_EFFORT','UNKNOWN']])
+  assert.deepEqual(publishedReferencesForChat(input),[]);
 });
 test('NASA source on existing Reality homepage becomes available to Chat without invented ROI',()=>{
- const refs=publishedReferencesForChat('Find NASA labor statistics');
+ const refs=publishedReferencesForChat(['REPAIR_EFFORT','OCCUPATIONAL_WAGES']);
  assert.equal(refs.length,2);
  assert.equal(refs[0].source_url,nasa);
  assert.equal(refs[0].investigation_effort_median_hours,2);
@@ -57,7 +55,7 @@ test('signed-in public research calls read-only OpenAI hosted web_search exactly
   governedSignal:signal,
   apiKey:'test-key',model:'gpt-4.1-mini',fetchImpl:fakeProvider(calls),
   publicResearchEnabled:true,
-  systemContext:{published_research_references:publishedReferencesForChat('NASA labor statistics')}
+  systemContext:{published_research_references:publishedReferencesForChat(['REPAIR_EFFORT','OCCUPATIONAL_WAGES'])}
  });
  assert.equal(calls.length,2);
  assert.equal(calls[1].payload.tools,undefined);
@@ -124,7 +122,7 @@ test('hosted research request contains current public question and static public
    universe_context_entries:[{summary:'PRIVATE_UNIVERSE_CANARY'}],
    owner_business_context:{owner_id:'PRIVATE_OWNER_CANARY'},
    published_research_references:[{title:'PRIVATE_CALLER_REFERENCE_CANARY',
-    source_url:publishedReferencesForChat('NASA labor statistics')[0].source_url},
+    source_url:publishedReferencesForChat(['REPAIR_EFFORT','OCCUPATIONAL_WAGES'])[0].source_url},
     {title:'PRIVATE_UNLISTED_CANARY',source_url:'https://example.invalid/PRIVATE_URL_CANARY'}]
   }});
  const payload=JSON.stringify(calls);
@@ -156,7 +154,7 @@ test('hosted search requires an exact server-issued public plan and refuses priv
   const origin=Universe.receiveAuthenticatedOrigin({message,sourceRef,requestId,observedAt:'2026-12-13T09:00:00Z'});
   const readPlan=await interpretPrivateChatRead({message,sourceRef,requestId,origin,
    model:'fixture',apiKey:'fixture',fetchImpl:async()=>Response.json({
-    status:'completed',output_text:JSON.stringify({purpose,domains:[],quote:message})
+    status:'completed',output_text:JSON.stringify({purpose,domains:[],quote:message,qualifications:[],references:[],evidence:purpose==='PUBLIC_RESEARCH'?'EXPLICIT_PUBLIC_LOOKUP':'OWNER_REPORT'})
    })});
   assert.ok(readPlan);
   const input={message,origin,readPlan,allowAutomaticPublicSearch:true};

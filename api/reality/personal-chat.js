@@ -1,7 +1,7 @@
 // Isolated, authenticated Personal Reality conversation. No customer actions.
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
-import {interpretPrivateChatRead,suggestWorkCategories,proposeInventoryPositions} from '../../src/reality-model-gateway-v0.1.js';
+import {interpretPrivateChatRead,reviewExplicitLookup,suggestWorkCategories,proposeInventoryPositions} from '../../src/reality-model-gateway-v0.1.js';
 import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,planAuthenticatedChatReads}
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigger-v1.0.js';
@@ -475,9 +475,12 @@ export default async function handler(req,res){
   const model=process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini';
   const readPlan=await interpretPrivateChatRead({origin:originSignal,message:text,requestId,
    sourceRef:recordedUser.source_ref,priorTurns:recent,apiKey:key,model});
+  if(!readPlan?.evidence)fail('CHAT_READ_PLAN_UNAVAILABLE',503);
+  const allowAutomaticPublicSearch=process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true';
+  const lookupReview=allowAutomaticPublicSearch?null:
+   await reviewExplicitLookup({origin:originSignal,readPlan,apiKey:key,model});
   const readNeeds=planAuthenticatedChatReads({message:text,origin:originSignal,readPlan,
-   priorTurns:recent,
-   allowAutomaticPublicSearch:process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'});
+   priorTurns:recent,lookupReview,allowAutomaticPublicSearch});
   const {purpose,domain,sourceRequired,maintenanceRead,requestsOperatingPlan,
    wantsContext,comprehensiveRead,evidenceBudgetMs}=readNeeds;
   const workInstruction=readNeeds.workInstruction;

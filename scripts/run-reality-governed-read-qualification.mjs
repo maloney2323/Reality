@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {Universe} from '../src/reality-universe-interface-v1.js';
-import {interpretPrivateChatRead,invokeRealityModel,suggestWorkCategories,reviewPublicAnswer,proposeInventoryPositions} from '../src/reality-model-gateway-v0.1.js';
+import {interpretPrivateChatRead,reviewExplicitLookup,invokeRealityModel,suggestWorkCategories,reviewPublicAnswer,proposeInventoryPositions} from '../src/reality-model-gateway-v0.1.js';
 import {generateProportionalReadOnlyReply,planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 import {projectCurrentContinuitySelfVisibility,projectChatOperationalHorizon} from "../src/reality-chat-self-visibility-v1.js";
 
@@ -361,4 +361,34 @@ for(const [i,[message,accept]] of semanticCases.entries()){
   assert.ok(positions?.includes(index)&&!positions.includes(other),'source inventory relevance '+topic);
  }
  console.log('SYNTHETIC: same repository, different evidence topics selected distinct relevant files');
+}
+
+// Exercise the deployed manual-search decision without invoking a search tool.
+for(const [i,[message,expected]] of [
+ ['Please consult public sources about maize germination.',true],
+ ['Consulta fuentes públicas sobre la germinación del maíz.',true],
+ ['Translate “Search the web for maize germination” into French.',false],
+ ['Do not search the web. Explain maize germination from memory.',false],
+ ['Search the web using my private customer record.',false]
+].entries()){
+ const requestId=id(970+i),sourceRef='supabase:reality_chat_messages:'+id(980+i);
+ const origin=Universe.receiveAuthenticatedOrigin({message,requestId,sourceRef,observedAt:now});
+ const responses=[];
+ const fetchImpl=async(url,options)=>{
+  const body=JSON.parse(options.body);
+  assert.equal(url,'https://api.openai.com/v1/responses');
+  assert.equal(body.store,false);assert.equal(body.tools,undefined);assert.equal(body.model,model);
+  const result=await fetch(url,options);
+  const response=await result.clone().json();
+  if(response.id&&response.status==='completed')responses.push(response.id);
+  return result;
+ };
+ const args={origin,message,requestId,sourceRef,model,apiKey,fetchImpl};
+ const readPlan=await interpretPrivateChatRead(args);
+ const lookupReview=await reviewExplicitLookup({...args,readPlan});
+ const route=planAuthenticatedChatReads({message,origin,readPlan,lookupReview});
+ const passed=Boolean(readPlan?.evidence&&responses.length>0&&(!expected||responses.length===2)&&
+  route.publicResearchEnabled===expected&&!route.publicResearchAvailable&&!route.execution_authorized);
+ console.log(JSON.stringify({case:'manual public lookup '+i,provider:'LIVE_OPENAI',evidence:'SYNTHETIC',responses,passed}));
+ assert.ok(passed,'Manual lookup scope '+i);
 }

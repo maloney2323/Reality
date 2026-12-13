@@ -27,29 +27,16 @@ export const BLS_WAGE_SOURCE=Object.freeze({
   limitations:'Wage rates are date and occupation specific. Verify the current value before using it; never imply measured customer savings.',
 });
 
-export function isPublicResearchRequest(message){
- const q=String(message||'').trim();
- if(!q||q.length>12000)return false;
- const research= /\b(search|searching|find|lookup|look up|research|browse|verify|check|cite|source|sources|retrieve|locate)\b/i.test(q);
- const publicScope=/\b(nasa|bls|bureau of labor statistics|public|web|online|internet|published|study|studies|scientific|government|labor statistics|labor data|wage statistics|industry research|market research|competitor research)\b/i.test(q);
- return Boolean((research&&publicScope)||/\b(search the (?:web|internet)|web search|browse online)\b/i.test(q));
+// Resolve only registered IDs selected by the scoped read plan.
+const published=new Map([
+ ['REPAIR_EFFORT',PUBLISHED_REPAIR_EVIDENCE],
+ ['OCCUPATIONAL_WAGES',BLS_WAGE_SOURCE]
+]);
+export function publishedReferencesForChat(ids){
+ if(!Array.isArray(ids)||ids.length>published.size||ids.some(id=>!published.has(id)))return [];
+ return [...new Set(ids)].map(id=>published.get(id));
 }
 
-export function publishedReferencesForChat(message){
- const q=String(message||'');
- if(!/\b(nasa|labor (?:statistics|statistic|research|effort|benchmark)|software (?:defect|fault|failure|repair)|human repair effort|bls|wages|economic value|roi|return on investment)\b/i.test(q))return [];
- return [PUBLISHED_REPAIR_EVIDENCE,BLS_WAGE_SOURCE];
-}
-
-// Eligibility for optional hosted search, not a decision that search is needed.
-// Keep private follow-ups in the normal Universe lane. The model decides
-// whether current public information is required once this option is exposed.
-export function isStandalonePublicResearchCandidate(message){
- const q=String(message||'').trim();
- if(!q||q.length>1200||containsPrivateResearchCue(q))return false;
- return /\b(?:latest|current|recent|today|news|research|studies|published|statistics|market trends|industry|weather|population|public|regulation|law|science|technology)\b/i.test(q)&&
-  /\b(?:what|why|how|which|when|where|compare|explain|tell|find|research|look up|search)\b/i.test(q);
-}
 // Conservative direct-input screening only; not a complete PII detector.
 // Never use prior history, owner data or dynamic Universe handles to build
 // a hosted search request. For a private/mixed request, retain local cognition.

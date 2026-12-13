@@ -3,9 +3,9 @@
 // without creating another shift, job, installation or authority engine.
 // Final saved-reply authority remains the existing atomic owner/goal CAS
 // in /api/reality/personal-chat. This module has NO provider write tools.
-import {matchesPrivateReadPlan,matchesFollowUpSource} from './reality-model-gateway-v0.1.js';
+import {matchesPrivateReadPlan,matchesFollowUpSource,matchesLookupReview} from './reality-model-gateway-v0.1.js';
 import {Universe} from './reality-universe-interface-v1.js';
-import {containsPrivateResearchCue,isPublicResearchRequest}
+import {containsPrivateResearchCue}
  from './reality-chat-research-bridge-v1.js';
 import {runRealityCognitiveRuntime}
  from './reality-cognitive-runtime-v1.0.js';
@@ -89,13 +89,13 @@ function resolveMaintenanceFollowUp(prior,maintenance,plan){
 // keep the original stricter check until they supply a complete read plan.
 function needsOwnerReport(message,plan){
  if(plan?.evidence==='OWNER_REPORT'||['STATUS','WORK_REQUEST','CONTINUE_EXISTING_WORK'].includes(plan?.purpose))return true;
- if(plan?.evidence&&plan.purpose!=='AMBIGUOUS')return false;
+ if(plan?.evidence)return false;
  return requiresSourceRenderedOperationalReply(message);
 }
 // A model proposes reads for the exact saved turn. It cannot turn a strict
 // work request into a social reply, publish private content or grant authority.
 export function planAuthenticatedChatReads({message,origin,readPlan=null,
- workInstruction=false,priorTurns=[],allowAutomaticPublicSearch=false}={}){
+ workInstruction=false,priorTurns=[],lookupReview=null,allowAutomaticPublicSearch=false}={}){
  if(readPlan&&(!matchesPrivateReadPlan(readPlan,origin)||origin?.packet?.raw_content!==message))fail('READ_PLAN_SCOPE_MISMATCH');
  const purpose=readPlan?.purpose;
  const domain=name=>readPlan?.domains.includes(name)===true;
@@ -108,13 +108,11 @@ export function planAuthenticatedChatReads({message,origin,readPlan=null,
   purpose==='OWNER_CONTEXT'||readPlan?.evidence==='CONTEXT'||Boolean(readPlan?.domains.length);
  const comprehensiveRead=wantsContext&&(sourceRequired||maintenanceRead||
   domain('CAPABILITIES')||readPlan?.evidence==='CONTEXT');
- const allowPublic=purpose==='PUBLIC_RESEARCH'&&!wantsContext&&!containsPrivateResearchCue(message);
+ const allowPublic=purpose==='PUBLIC_RESEARCH'&&Boolean(readPlan.evidence)&&!wantsContext&&!containsPrivateResearchCue(message);
  return Object.freeze({purpose,domain,semanticWork,workInstruction:semanticWork||workInstruction===true,sourceRequired,maintenanceRead,requestsOperatingPlan,
   wantsContext,comprehensiveRead,evidenceBudgetMs:comprehensiveRead?12000:5000,
-  publicResearchEnabled:allowPublic&&(readPlan.evidence?
-   readPlan.evidence==='EXPLICIT_PUBLIC_LOOKUP'&&message.length<=1200&&
-    (allowAutomaticPublicSearch===true||isPublicResearchRequest(message)):
-   isPublicResearchRequest(message)),
+  publicResearchEnabled:allowPublic&&readPlan.evidence==='EXPLICIT_PUBLIC_LOOKUP'&&message.length<=1200&&
+   (allowAutomaticPublicSearch===true||matchesLookupReview(readPlan,lookupReview)),
   publicResearchAvailable:allowPublic&&allowAutomaticPublicSearch===true&&
    message.trim().length>0&&message.length<=1200,
   publishedResearchReferences:allowPublic?readPlan.publishedReferences:[],
