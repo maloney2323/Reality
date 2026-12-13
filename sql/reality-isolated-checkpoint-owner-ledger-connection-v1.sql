@@ -138,7 +138,7 @@ BEGIN
  END IF;
  -- No caller-provided assignment can replace the Ledger-derived assignment.
  assignment:=reality_internal.read_isolated_checkpoint_reviewer_assignment_v1(s);
- IF s ?| ARRAY['source_check_scope','independent_review_receipt','worker_run_id','lease_id']
+ IF s ?| ARRAY['source_check_scope','independent_review_receipt','isolated_review_lease_closure','worker_run_id','lease_id']
   OR s->'source_check_only' IS DISTINCT FROM 'true'::jsonb
   OR coalesce(s->>'source_baseline_sha256','') !~ '^sha256:[a-f0-9]{64}$'
   OR coalesce(s->>'target_current_source_head_sha','') !~ '^[a-f0-9]{40}$'
@@ -719,6 +719,44 @@ GRANT EXECUTE ON FUNCTION public.reality_read_isolated_checkpoint_review_continu
 
 -- Isolated implementation of the existing notifier, invoked by the existing
 -- final_loop_governed_resume_v1 trigger. No separate queue or trigger.
+-- The lease table keeps only the current worker lease. Persist the exact
+-- closure on the existing release Ledger before the next claim replaces it.
+CREATE OR REPLACE FUNCTION reality_internal.record_isolated_checkpoint_review_lease_release_v1()
+ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
+BEGIN
+ IF reality_internal.isolated_checkpoint_database_identity_v1() IS DISTINCT FROM true
+  OR OLD.worker_key<>'preview-governed-employee-shift-worker'
+  OR OLD.claim_id IS DISTINCT FROM NEW.claim_id OR OLD.claimed_at IS DISTINCT FROM NEW.claimed_at
+  OR OLD.released_at IS NOT NULL OR NEW.released_at IS NULL OR NEW.released_at<OLD.claimed_at
+ THEN RETURN NEW;END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 x
+ SET runtime_scope=x.runtime_scope||pg_catalog.jsonb_build_object(
+  'isolated_review_lease_closure',pg_catalog.jsonb_build_object(
+   'lease_id',OLD.claim_id,'review_worker_run_id',r.run_id,'review_receipt_sha256',e.previous_receipt_sha256,
+   'claimed_at',OLD.claimed_at,'lease_deadline',OLD.lease_expires_at,'released_at',NEW.released_at))
+ FROM reality_internal.final_loop_resume_events_v1 e,reality_internal.signed_worker_actual_runs_v1 r
+ WHERE x.state='CLAIMED_ONCE' AND x.approved_at IS NOT NULL AND x.expires_at>NEW.released_at
+  AND x.runtime_scope @> pg_catalog.jsonb_build_object('authority_lane','ISOLATED_HISTORICAL_CHECKPOINT',
+   'runtime_database_project_ref','txqgqqievsttobujcsli','execution_wake_claimed',true,
+   'source_check_only',true,'lease_id',OLD.claim_id,'worker_run_id',r.run_id)
+  AND NOT (x.runtime_scope ? 'isolated_review_lease_closure')
+  AND r.status='COMPLETED' AND r.worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION'
+  AND r.started_at>=OLD.claimed_at AND r.finished_at BETWEEN r.started_at AND OLD.lease_expires_at
+  AND r.finished_at<=NEW.released_at
+  AND e.release_continuation_claim_id=x.claim_id AND e.owner_id=x.owner_id AND e.shift_id=x.shift_id
+  AND e.state='SHADOW_PENDING' AND e.signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND'
+  AND e.signal_next_action='VERIFY_EXACT_CURRENT_SOURCE_FROM_HISTORICAL_REVIEW'
+  AND e.previous_receipt_sha256=x.runtime_scope->'independent_review_receipt'->>'independent_review_receipt_sha256'
+  AND e.source_receipt_sha256=x.runtime_scope->>'qualifier_receipt_sha256';
+ RETURN NEW;
+END $fn$;
+REVOKE ALL ON FUNCTION reality_internal.record_isolated_checkpoint_review_lease_release_v1()
+ FROM PUBLIC,anon,authenticated,service_role;
+DROP TRIGGER IF EXISTS isolated_checkpoint_review_lease_closure_v1 ON reality_internal.governed_preview_shift_worker_leases_v1;
+CREATE TRIGGER isolated_checkpoint_review_lease_closure_v1 BEFORE UPDATE OF released_at
+ ON reality_internal.governed_preview_shift_worker_leases_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.record_isolated_checkpoint_review_lease_release_v1();
+
 CREATE OR REPLACE FUNCTION reality_internal.notify_final_loop_governed_trigger_v1(p_shift_id uuid DEFAULT NULL)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $fn$
 DECLARE a record; target text; pinned_sha text; token text; bypass text;
@@ -766,6 +804,9 @@ BEGIN
    AND c.next_qualified_action=e.signal_next_action
    AND e.previous_receipt_sha256=x.runtime_scope->'independent_review_receipt'->>'independent_review_receipt_sha256'
    AND e.source_receipt_sha256=x.runtime_scope->>'qualifier_receipt_sha256'
+   AND x.runtime_scope->'isolated_review_lease_closure' @> pg_catalog.jsonb_build_object(
+    'lease_id',x.runtime_scope->>'lease_id','review_worker_run_id',x.runtime_scope->>'worker_run_id',
+    'review_receipt_sha256',e.previous_receipt_sha256)
    AND EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 prior
     WHERE prior.claim_id::text=x.runtime_scope->>'lease_id' AND prior.released_at IS NOT NULL)))
   AND x.release_sha=pinned_sha AND target='https://'||x.scheduled_alias||'/api/reality/governed-employee-shift-worker'
@@ -957,10 +998,16 @@ BEGIN
   AND old.previous_receipt_sha256=x.approval_receipt_sha256 AND old.governed_wake_worker_run_id::text=x.runtime_scope->>'worker_run_id'
  JOIN reality_internal.signed_worker_actual_runs_v1 review ON review.run_id=old.governed_wake_worker_run_id
   AND review.status='COMPLETED' AND review.worker_stage='INDEPENDENT_INVESTIGATION_REVIEW_RESPONSE_PUBLICATION'
- JOIN reality_internal.governed_preview_shift_worker_leases_v1 prior ON prior.claim_id::text=x.runtime_scope->>'lease_id'
-  AND prior.released_at>=review.finished_at AND review.finished_at<=prior.lease_expires_at
  JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=p_lease_id AND l.released_at IS NULL
-  AND l.worker_key='preview-governed-employee-shift-worker' AND l.lease_expires_at>at_time AND l.claimed_at>=prior.released_at
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.lease_expires_at>at_time
+  AND p_lease_id::text<>x.runtime_scope->>'lease_id'
+  AND x.runtime_scope->'isolated_review_lease_closure' @> pg_catalog.jsonb_build_object(
+   'lease_id',x.runtime_scope->>'lease_id','review_worker_run_id',review.run_id,
+   'review_receipt_sha256',e.previous_receipt_sha256)
+  AND review.started_at>=(x.runtime_scope->'isolated_review_lease_closure'->>'claimed_at')::timestamptz
+  AND review.finished_at BETWEEN review.started_at AND (x.runtime_scope->'isolated_review_lease_closure'->>'lease_deadline')::timestamptz
+  AND review.finished_at<=(x.runtime_scope->'isolated_review_lease_closure'->>'released_at')::timestamptz
+  AND l.claimed_at>=(x.runtime_scope->'isolated_review_lease_closure'->>'released_at')::timestamptz
  JOIN reality_internal.signed_worker_actual_runs_v1 r ON r.run_id=p_worker_run_id AND r.status='STARTED'
   AND r.worker_stage='EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION'
   AND r.finished_at IS NULL AND r.started_at>=l.claimed_at AND r.started_at<=at_time AND r.run_id<>review.run_id
