@@ -110,7 +110,7 @@ jobs:
       - name: Limit provider calls to the authorized qualification revision
         id: scope
         run: |
-          if [[ "$(git rev-parse HEAD^)" == "c69f3176ac0de549c4832d1aca039b266af0e01f" ]]; then
+          if [[ "$(git rev-parse HEAD^)" == "99072f473971011b39aea8339cfd44bd9e7bebc3" ]]; then
             echo "armed=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Compare unseen wording and evidence states with the real OpenAI model
