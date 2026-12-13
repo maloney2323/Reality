@@ -402,6 +402,17 @@ export async function generateProportionalReadOnlyReply({
  // When the authenticated route could not load any owner context, an
  // operational self-report cannot describe an empty queue or missing consent.
  // Reuse the source-rendered path instead of asking the model to fill the gap.
+ if(plan?.read_plan_conflict==='PUBLIC_AND_PRIVATE_EVIDENCE'){
+  return Object.freeze({
+   status:'READ_ONLY_AUTHENTICATED_SOURCE_REPLY_PREPARED',
+   answer:'Should I use public information only, or keep the request private and use your authorized records? I have not performed an external lookup.',
+   model:null,signal_integrity:{input:{packet_id:signal.packet.packet_id,
+    transformation_receipt_id:signal.transformation_receipt.receipt_id,
+    raw_content_digest:signal.packet.raw_content_digest}},
+   semantic_correctness_independently_verified:false,independent_business_outcome_verified:false,
+   external_actions_authorized:false,execution_authorized:false,installation_authorized:false
+  });
+ }
  if(plan?.purpose==='CONTINUE_EXISTING_WORK'){
   const decision=renderExistingOperationalContinuation(operationalTimeHorizon,ownerContext);
   return Object.freeze({

@@ -652,15 +652,21 @@ export async function interpretPrivateChatRead({origin,message,requestId,sourceR
   const evidence=Object.hasOwn(value,'evidence')?value.evidence:null;
   if(Object.hasOwn(value,'evidence')&&!evidenceKinds.includes(evidence))return null;
   if(evidence==='EXPLICIT_PUBLIC_LOOKUP'&&value.purpose!=='PUBLIC_RESEARCH')return null;
-  if(value.purpose==='PUBLIC_RESEARCH'&&['OWNER_REPORT','CONTEXT'].includes(evidence))return null;
+  // A public candidate with a private evidence requirement is inconsistent.
+  // Preserve uncertainty and keep retrieval local; do not invent private scope.
+  // The model must clarify the mixed request before any lookup is enabled.
+  const mixed=value.purpose==='PUBLIC_RESEARCH'&&['OWNER_REPORT','CONTEXT'].includes(evidence);
+  const purpose=mixed?'AMBIGUOUS':value.purpose;
+  const requirement=mixed?'GENERAL':evidence;
   // A conceptual explanation supplies no basis for inspecting the owner's
   // repository. Inconsistent optional capability proposals can only reduce reads.
   const domains=value.purpose==='CONVERSATION'&&value.evidence==='GENERAL'?[]:value.domains;
-  const candidates=publishedReferencesForChat(references);
+  const candidates=mixed?[]:publishedReferencesForChat(references);
   const publicReferences=await selectRelevantPublishedReferences({message,candidates,model,apiKey,fetchImpl});
   const inventoryTopics=domains.filter(d=>inventoryDomains.includes(d))
    .map(d=>d.slice('CAPABILITIES_'.length).toLowerCase());
-  const plan=Object.freeze({packet_id:origin.packet.packet_id,purpose:value.purpose,evidence,
+  const plan=Object.freeze({packet_id:origin.packet.packet_id,purpose,evidence:requirement,
+   read_plan_conflict:mixed?'PUBLIC_AND_PRIVATE_EVIDENCE':null,
    publishedReferences:Object.freeze(publicReferences),
    qualifications:value.qualifications?Object.freeze(qualifications):null,
    inventoryTopics:Object.freeze([...new Set(inventoryTopics)]),

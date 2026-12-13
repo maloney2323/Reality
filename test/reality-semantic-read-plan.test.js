@@ -152,7 +152,19 @@ test('evidence needs apply even without a status keyword or an operational purpo
   ownerContext:{source_status:'OPTIONAL_EVIDENCE_PARTIALLY_UNAVAILABLE',unavailable_sources:['owner_context']},
   runtime:async()=>assert.fail('missing evidence must stay unavailable')});
  assert.match(result.answer,/could not read/);
- assert.equal(await scoped(a,'PUBLIC_RESEARCH','OWNER_REPORT'),null);
+ const mixed=await scoped(a,'PUBLIC_RESEARCH','OWNER_REPORT');
+ assert.equal(mixed.purpose,'AMBIGUOUS');
+ const mixedReads=planAuthenticatedChatReads({...a,readPlan:mixed,allowAutomaticPublicSearch:true});
+ assert.equal(mixedReads.wantsContext,false);
+ assert.equal(mixedReads.sourceRequired,false);
+ assert.equal(mixedReads.publicResearchEnabled,false);
+ assert.equal(mixedReads.publicResearchAvailable,false);
+ assert.deepEqual(mixedReads.publishedResearchReferences,[]);
+ assert.equal(mixedReads.execution_authorized,false);
+ const clarification=await generateProportionalReadOnlyReply({...a,originSignal:a.origin,readPlan:mixed,
+  runtime:async()=>assert.fail('mixed scope must not enter generation')});
+ assert.match(clarification.answer,/public information only/);
+ assert.equal(clarification.execution_authorized,false);
  assert.equal(await scoped(a,'OWNER_CONTEXT','APPROVED'),null);
  assert.equal(await scoped(a,'CONVERSATION','EXPLICIT_PUBLIC_LOOKUP'),null);
 });
