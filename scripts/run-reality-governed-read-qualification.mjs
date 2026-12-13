@@ -368,9 +368,11 @@ for(const [i,[message,accept]] of semanticCases.entries()){
   'src/intent-divergence-detector.js','src/avatar-crop.js'];
  for(const [topic,index,other] of [['roi',2,3],['drift',3,2]]){
   const positions=await proposeInventoryPositions({paths,topics:[topic],apiKey,model});
-  assert.ok(positions?.includes(index)&&!positions.includes(other),'source inventory relevance '+topic);
+  const passed=Boolean(positions?.includes(index)&&!positions.includes(other));
+  console.log(JSON.stringify({case:'source inventory '+topic,positions,passed}));
+  if(!passed)failures.push('source inventory relevance '+topic);
  }
- console.log('SYNTHETIC: same repository, different evidence topics selected distinct relevant files');
+
 }
 
 // Exercise the deployed manual-search decision without invoking a search tool.
@@ -384,6 +386,7 @@ for(const [i,[message,expected]] of [
  const requestId=id(970+i),sourceRef='supabase:reality_chat_messages:'+id(980+i);
  const origin=Universe.receiveAuthenticatedOrigin({message,requestId,sourceRef,observedAt:now});
  const responses=[];
+ const reviews=[];
  const fetchImpl=async(url,options)=>{
   const body=JSON.parse(options.body);
   assert.equal(url,'https://api.openai.com/v1/responses');
@@ -391,16 +394,20 @@ for(const [i,[message,expected]] of [
   const result=await fetch(url,options);
   const response=await result.clone().json();
   if(body.text.format.name==='reality_read_needs')recordSyntheticPlan(response);
-  if(response.id&&response.status==='completed')responses.push(response.id);
+  if(response.id&&response.status==='completed'){
+   responses.push(response.id);
+   if(body.text.format.name==='explicit_public_lookup')reviews.push(response.id);
+  }
   return result;
  };
  const args={origin,message,requestId,sourceRef,model,apiKey,fetchImpl};
  const readPlan=await interpretPrivateChatRead(args);
  const lookupReview=await reviewExplicitLookup({...args,readPlan});
  const route=planAuthenticatedChatReads({message,origin,readPlan,lookupReview});
- const passed=Boolean(readPlan?.evidence&&responses.length>0&&(!expected||responses.length===2)&&
+ const passed=Boolean(readPlan?.evidence&&responses.length>0&&(!expected||reviews.length===1)&&
+  route.publishedResearchReferences.length===0&&
   route.publicResearchEnabled===expected&&!route.publicResearchAvailable&&!route.execution_authorized);
- console.log(JSON.stringify({case:'manual public lookup '+i,provider:'LIVE_OPENAI',evidence:'SYNTHETIC',responses,passed}));
+ console.log(JSON.stringify({case:'manual public lookup '+i,provider:'LIVE_OPENAI',evidence:'SYNTHETIC',responses,reviews,passed}));
  if(!passed)failures.push('Manual lookup scope '+i);
 }
 

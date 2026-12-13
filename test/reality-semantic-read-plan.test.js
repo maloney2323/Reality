@@ -115,7 +115,10 @@ test('private interpretation binds current qualifiers exactly and rejects invent
 test('only allowlisted public references selected by the scoped plan can enter research',async()=>{
  const a=saved('¿Cuánto se gana en este oficio?');
  const proposal={purpose:'PUBLIC_RESEARCH',evidence:'GENERAL',domains:[],quote:a.message,qualifications:[],references:['OCCUPATIONAL_WAGES']};
- const readPlan=await planFor(a,proposal);
+ const readPlan=await interpretPrivateChatRead({...a,fetchImpl:async(url,opts)=>{
+  const name=JSON.parse(opts.body).text.format.name;
+  return provide(name==='published_reference_relevance'?{positions:[0]}:proposal)();
+ }});
  const result=planAuthenticatedChatReads({...a,readPlan,allowAutomaticPublicSearch:true});
  assert.equal(result.publicResearchAvailable,true);
  assert.equal(result.publishedResearchReferences.length,1);
@@ -247,5 +250,36 @@ test('private input never reaches the lookup reviewer and unavailable review sta
   const lookupReview=await reviewExplicitLookup({...a,readPlan,fetchImpl:async()=>{calls++;throw Error('offline')}});
   assert.equal(calls,message.includes('private')?0:1);
   assert.equal(planAuthenticatedChatReads({...a,readPlan,lookupReview}).publicResearchEnabled,false);
+ }
+});
+
+test('conceptual answers cannot acquire owner repository access through contradictory capability suggestions',async()=>{
+ const a=saved('Explain the design in principle.');
+ const readPlan=await scoped(a,'CONVERSATION','GENERAL',['CAPABILITIES','CAPABILITIES_DRIFT']);
+ const reads=planAuthenticatedChatReads({...a,readPlan});
+ assert.equal(reads.wantsContext,false);
+ assert.equal(reads.domain('CAPABILITIES'),false);
+ assert.equal(reads.publicResearchAvailable,false);
+ assert.equal(await scoped(a,'CONVERSATION','OWNER_REPORT',['CAPABILITIES']),null);
+ assert.equal(await scoped(a,'CONVERSATION','GENERAL',['SHIFT']),null);
+});
+test('a public reference proposal needs its own relevance assessment',async()=>{
+ const a=saved('Explain maize germination.');
+ const proposal={purpose:'PUBLIC_RESEARCH',evidence:'GENERAL',domains:[],quote:a.message,qualifications:[],references:['REPAIR_EFFORT']};
+ for(const verdict of [{positions:[]},{positions:[7]},{positions:[0,0]},null]){
+  let calls=0;
+  const readPlan=await interpretPrivateChatRead({...a,fetchImpl:async(url,opts)=>{
+   const body=JSON.parse(opts.body);
+   if(++calls===1)return provide(proposal)();
+   assert.equal(body.text.format.name,'published_reference_relevance');
+   assert.equal(body.tools,undefined);
+   assert.equal(body.store,false);
+   assert.equal(JSON.parse(body.input[1].content).question,a.message);
+   if(!verdict)throw Error('unavailable');
+   return provide(verdict)();
+  }});
+  assert.equal(calls,2);
+  assert.deepEqual(readPlan.publishedReferences,[]);
+  assert.equal(readPlan.execution_authorized,false);
  }
 });
