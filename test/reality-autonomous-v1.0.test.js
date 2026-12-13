@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AUTONOMOUS_CAPABILITY_LOOP_VERSION, detectCapabilityGap, confirmCapabilityGap, createSandboxExperiment, authorizeSandboxExperiment, validateSandboxResult } from '../src/reality-autonomous-capability-loop-v1.0.js';
 import { discoverAutonomousWork, CAPABILITY_GAP_DETECTOR_VERSION } from '../src/reality-capability-gap-detector-v1.0.js';
-import { AUTONOMOUS_CLOSURE_VERSION } from '../src/reality-autonomous-closure-orchestrator-v1.0.js';
+import { AUTONOMOUS_CLOSURE_VERSION, runAutonomousClosurePass } from '../src/reality-autonomous-closure-orchestrator-v1.0.js';
 
 test('v1.0 capability loop preserves governance', () => {
   // This module is v0.2.0 despite its historical -v1.0 path; assert its real contract.
@@ -35,4 +35,58 @@ test('v1.0 work discovery is economic but cannot invent revenue', () => {
 
 test('v1.0 closure is explicitly versioned', () => {
   assert.equal(AUTONOMOUS_CLOSURE_VERSION, '1.0.0');
+});
+
+
+const currentObservation=(id,days=0)=>({
+ id,kind:'OBSERVED',claim:'An inventory reconciliation was missed',
+ continuity_root_id:'root-a',worldline_id:'worldline-a',
+ work_key:'inventory-reconciliation',work_kind:'RECURRING_OPERATION',
+ occurred_at:new Date(Date.now()-days*86400000).toISOString(),
+ evidence_refs:['receipt:'+id],objective:'Reconcile inventory against the source of record'
+});
+const scopedUniverse=evidence=>({
+ worldId:'world-a',continuityRootId:'root-a',worldlineId:'worldline-a',evidence
+});
+test('Universe and closure preserve recurring evidence as one unauthorized work proposal',async()=>{
+ const first=currentObservation('a',7),second=currentObservation('b',1);
+ const universe=scopedUniverse([first,second]);
+ const result=await runAutonomousClosurePass({universe});
+ assert.equal(result.state,'NO_CAPABILITY_GAP');
+ assert.equal(result.work_discovery.length,1);
+ const [candidate]=result.work_discovery;
+ assert.equal(candidate.work_key,'inventory-reconciliation');
+ assert.equal(candidate.kind,'RECURRING_OPERATION');
+ assert.equal(candidate.recurrence_count,2);
+ assert.deepEqual(candidate.evidence_refs,['receipt:a','receipt:b']);
+ assert.equal(candidate.state,'PROPOSED');
+ assert.equal(candidate.independent_qualification_verified,false);
+ assert.equal(candidate.external_effects_permitted,false);
+ assert.equal(candidate.execution_authorized,false);
+ assert.equal(candidate.authorization_required,true);
+ assert.equal(candidate.authority,'NONE_UNLESS_EXPLICITLY_ESTABLISHED');
+ assert.equal(result.resumed_work_item_id,null);
+ const reversed=await runAutonomousClosurePass({universe:scopedUniverse([second,first])});
+ assert.equal(reversed.work_discovery[0].work_id,candidate.work_id);
+ const alreadyKnown=await runAutonomousClosurePass({universe,existingWork:[candidate]});
+ assert.deepEqual(alreadyKnown.work_discovery,[]);
+ const foreign=await runAutonomousClosurePass({universe,existingWork:[{...candidate,worldline_id:'other'}]});
+ assert.equal(foreign.work_discovery[0].work_id,candidate.work_id);
+});
+
+test('predictions, unscoped observations, duplicates and historical-only claims cannot create recurrence',async()=>{
+ const a=currentObservation('a',3);
+ const b=currentObservation('b',1);
+ const scoped=scopedUniverse([a,a,{...b,kind:'HYPOTHESIS'},{...b,kind:'PREDICTION'},
+  {...b,kind:'VERIFIED_OUTCOME'},{...b,worldline_id:'another'},{...b,continuity_root_id:null},
+  {...b,evidence_window:'HISTORICAL_LINEAGE'},{...b,status:'CONTESTED'},{...b,evidence_refs:[]},
+  {...b,occurred_at:new Date(Date.now()+86400000).toISOString()}]);
+ const result=await runAutonomousClosurePass({universe:scoped,
+  reasoner:{reason:async()=>({decisions:[{...b,execution_authorized:true}],observations:[b]})}});
+ assert.equal(result.work_discovery.length,1);
+ assert.equal(result.work_discovery[0].recurrence_count,1);
+ assert.equal(result.work_discovery[0].state,'EVIDENCE_NEEDED');
+ assert.equal(result.work_discovery[0].execution_authorized,false);
+ const conflict=await runAutonomousClosurePass({universe:scopedUniverse([a,{...a,work_key:'different'}])});
+ assert.deepEqual(conflict.work_discovery,[]);
 });

@@ -222,6 +222,48 @@ function deriveState(snapshot, claimGroups, contradictions) {
   };
 }
 
+// Retain the work identity of scoped observations for discovery, without
+// reclassifying hypotheses, granting standing, or exposing raw records.
+function projectWorkDiscoveryObservations(snapshot) {
+  const rows = new Map(), conflicting = new Set();
+  const now = Date.now();
+  for (const item of [...snapshot.particles, ...snapshot.evidence]) {
+    if (!item || (item.kind != null && item.kind !== 'OBSERVED') ||
+        item.continuity_root_id !== snapshot.continuity_root_id ||
+        item.worldline_id !== snapshot.worldline_id ||
+        item.evidence_window === 'HISTORICAL_LINEAGE' ||
+        ['CONTESTED','SUPERSEDED','INVALIDATED','RETRACTED'].includes(item.status)) continue;
+    const claim = normalizeClaim(item);
+    if (!claim || claim.kind !== 'OBSERVED') continue;
+    const id = text(item.observation_id || claim.id);
+    const workKey = text(item.work_key || item.task_key || item.commitment_key || item.opportunity_key);
+    const occurred = Date.parse(item.occurred_at || item.effective_time || item.created_at || '');
+    if (!id || id.length > 200 || !workKey || workKey.length > 200 ||
+        !Number.isFinite(occurred) || occurred > now) continue;
+    const refs = [...new Set(list(item.evidence_refs || item.evidence_references ||
+      item.source_refs || [item.evidence_ref]).map(text).filter(x=>x && x.length<=1024))].sort().slice(0,16);
+    if (!refs.length) continue;
+    const value = item.expected_revenue ?? item.revenue ?? item.value;
+    const estimate = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+    const row = Object.freeze({
+      id, observation_id:id, work_key:workKey, kind:text(item.work_kind).slice(0,48),
+      occurred_at:new Date(occurred).toISOString(),
+      evidence_refs:Object.freeze(refs),
+      objective:(text(item.objective || item.action) || claim.claim).slice(0,500),
+      recurring_work:item.recurring_work === true,
+      ...(estimate === null ? {} : {expected_revenue:estimate}),
+      continuity_root_id:snapshot.continuity_root_id,
+      worldline_id:snapshot.worldline_id,
+      independently_verified:false, execution_authorized:false,
+    });
+    const prior = rows.get(id);
+    if (prior && digest(prior) !== digest(row)) conflicting.add(id);
+    else if (!prior) rows.set(id,row);
+  }
+  return Object.freeze([...rows.values()].filter(row=>!conflicting.has(row.id))
+    .sort((a,b)=>a.occurred_at.localeCompare(b.occurred_at) || a.id.localeCompare(b.id)));
+}
+
 export function materializeCognitiveState(snapshot) {
   if (!snapshot?.snapshot_id) throw new Error('UNIVERSE_SNAPSHOT_REQUIRED');
 
@@ -237,6 +279,7 @@ export function materializeCognitiveState(snapshot) {
     continuity_root_id: snapshot.continuity_root_id,
     worldline_id: snapshot.worldline_id,
     observations: [...claimGroups.values()].flat().filter((claim) => claim.kind === 'OBSERVED'),
+    work_discovery_observations: projectWorkDiscoveryObservations(snapshot),
     verified_outcomes: claims.filter(claim => claim.kind === 'VERIFIED_OUTCOME'),
     // These are source windows, not new truth stores or a forecast engine.
     temporal_evidence: Object.freeze({
