@@ -1203,7 +1203,7 @@ test('scheduled architectural blocker reaches existing investigator with origina
  assert.equal(bad.execution_authorized,false);
 
  for(const scenario of ['answered','unavailable','wrong-source','stale-read','duplicate-question','no-time','unknown-effect']){
-  let probes=0,calls=0,writes=0,persisted;
+  let probes=0,calls=0,writes=0,persisted,initialFuture;
   const blockedClaim=scenario==='unknown-effect'?{...base,source_evidence:interrupted}:base;
   const fixture=options(blockedClaim);
   const expectedQuestion='Does the refreshed source match the frozen original lineage?';
@@ -1228,13 +1228,26 @@ test('scheduled architectural blocker reaches existing investigator with origina
     calls++;
     const x=JSON.parse(payload.input[1].content[0].text);
     const returned=x.universe_ppf_prior_inquiry_answer;
-    const {targets}=x.universe_ppf;
+    const {targets,future,present}=x.universe_ppf;
+    assert.equal(future.conditional_consequence.kind,'PREDICTION');
+    assert.equal(future.conditional_consequence.execution_authorized,false);
+    assert.equal(future.conditional_consequence.assumed_provider_effect,false);
+    if(!returned){
+     initialFuture=future;
+     assert.equal(present.source.proof_ref,null);
+     assert.equal(future.conditional_consequence.condition,scenario==='unknown-effect'?
+      'RECONCILE_EFFECT_WITHOUT_REPLAY':'EXACT_CURRENT_SOURCE_UNVERIFIED');
+    }
     const selected=targets.find(t=>t.subject===(returned?'CURRENT_SOURCE_RELEVANCE':
      scenario==='unknown-effect'?'RECONCILE_EFFECT_WITHOUT_REPLAY':'CURRENT_SOURCE_EVIDENCE_MISSING'));
     assert.ok(selected);
     if(returned){
      assert.equal(x.independent_current_source_readback.provider_proof_sha256,proof);
      assert.equal(x.universe_ppf.present.source_observed,true);
+     assert.equal(present.source.proof_ref,proof);
+     assert.notEqual(future.basis_id,initialFuture.basis_id);
+     assert.equal(future.conditional_consequence.condition,'INDEPENDENT_PROOF_GATES_REMAIN');
+     assert.notEqual(targets.find(t=>t.dimension==='FUTURE').anchor,initialFuture.basis_id);
      assert.equal(returned.prior.question,inquiryCandidate.question);
      assert.equal(returned.execution_authorized,false);
      assert.ok(!targets.some(t=>t.subject==='CURRENT_SOURCE_EVIDENCE_MISSING'));

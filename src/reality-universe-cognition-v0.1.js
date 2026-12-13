@@ -387,6 +387,37 @@ export function deriveCognitiveConsequences(state) {
   return Object.freeze(consequences);
 }
 
+// A source-scoped forecast is a conditional decision aid, never observed truth.
+// Called only after Universe admits the signed incident and verifies its scope.
+export function projectOperationalInquiryHorizon({
+  binding, scope, sourceRef, sourceReadback, mission, constraint, proofGates=[],
+} = {}) {
+  const sha = /^sha256:[a-f0-9]{64}$/;
+  if (!sha.test(binding || '')) return null;
+  const exact = !!sourceRef && sourceReadback?.source_ref === sourceRef &&
+    sourceReadback.status === 'CURRENT_SOURCE_READBACK_VERIFIED' &&
+    sha.test(sourceReadback.provider_proof_sha256 || '') &&
+    Number.isFinite(Date.parse(sourceReadback.provider_checked_at || ''));
+  const source = Object.freeze({
+    status: exact ? 'CURRENT_SOURCE_READBACK_VERIFIED' : 'CURRENT_SOURCE_READBACK_UNVERIFIED',
+    proof_ref: exact ? sourceReadback.provider_proof_sha256 : null,
+    checked_at: exact ? sourceReadback.provider_checked_at : null,
+  });
+  const basis = Object.freeze([binding, source.proof_ref, mission?.goal_transition_receipt_id || null]);
+  const condition = constraint || (exact ? 'INDEPENDENT_PROOF_GATES_REMAIN' : 'EXACT_CURRENT_SOURCE_UNVERIFIED');
+  return Object.freeze({
+    basis_id: 'sha256:' + digest([basis, scope, sourceRef, source, condition, proofGates]),
+    present: Object.freeze({ source, objective: mission || null }),
+    future: Object.freeze({
+      kind: 'PREDICTION', status: 'CONDITIONAL_NOT_VERIFIED', condition, basis,
+      open_proof_gates: Object.freeze([...proofGates]),
+      assumed_provider_effect: false, assumed_job_completion: false,
+      // A consumer must recompute against its own current readback before use.
+      invalidated_when_basis_changes: true, execution_authorized: false,
+    }),
+  });
+}
+
 export function buildReasonerContext(state, consequences = []) {
   if (!state?.state_id) throw new Error('COGNITIVE_STATE_REQUIRED');
 

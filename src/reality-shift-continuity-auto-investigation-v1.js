@@ -658,7 +658,7 @@ export async function investigateOneSignedShiftContinuityIncident({
   const current=sourceReadback.supplementary_source_readback??sourceReadback;
   const context=finalLoopIncident?Universe.projectTemporalInquiry({
    ownerId:claim.owner_id,sourceRef,time:ownerTime,incident:claim,recurrence,
-   sourceVerified:current.status==='CURRENT_SOURCE_READBACK_VERIFIED'
+   sourceVerified:current.status==='CURRENT_SOURCE_READBACK_VERIFIED',sourceReadback:current,customerMission
   }):null;
   const inquiry=context?.inquiry;
   const sourceExperience=context?.experience??Universe.projectEmployeeSourceExperience({
@@ -768,6 +768,8 @@ export async function investigateOneSignedShiftContinuityIncident({
      (inquiry?
       'Use universe_ppf to generate one to three distinct questions that could change this decision. '+
       'Choose target IDs from the supplied evidence. Follow the gaps, without quotas per horizon. '+
+      'Treat the Future consequence as conditional on its evidence basis, not a verified outcome. '+
+      'Current scope, source proof and verified history take precedence over an earlier projection. '+
       'A CURRENT_SOURCE_EVIDENCE_MISSING question must distinguish current source availability, not settlement or authority. '+
       'For each, contrast a tentative explanation with a plausible rival. Specify an independent '+
       'observation that would refute the first and what would change if disproved. '+
@@ -924,7 +926,7 @@ export async function investigateOneSignedShiftContinuityIncident({
      responseDeadline-Date.now()>PPF_FOLLOWUP_MODEL_MS+PPF_RETURN_RESERVE_MS){
     const prior=selected,initialRoute=proposal.next_governed_action;
     const refreshed=Universe.projectTemporalInquiry({ownerId:claim.owner_id,sourceRef,
-     time:ownerTime,incident:claim,recurrence,sourceVerified:true}).inquiry;
+     time:ownerTime,incident:claim,recurrence,sourceVerified:true,sourceReadback:fresh,customerMission}).inquiry;
     response=await requestModel(buildPayload(refreshed,fresh,{
      prior,observed:'EXACT_CURRENT_SOURCE_RETURNED',evidence_sha256:fresh.provider_proof_sha256,
      prior_route:initialRoute,root_cause_verified:false,execution_authorized:false

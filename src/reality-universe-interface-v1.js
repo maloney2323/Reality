@@ -1,3 +1,4 @@
+import {projectOperationalInquiryHorizon} from './reality-universe-cognition-v0.1.js';
 import {createHash} from 'node:crypto';
 import {createUniversePostgresPersistence} from './reality-universe-postgres-persistence-v0.1.js';
 import {reconcileSignedVerifiedMaintenanceArtifact} from './reality-signed-maintenance-verified-artifact-handoff-v1.js';
@@ -237,7 +238,7 @@ function projectOwnerInquiryIntelligence(ownerId,time){
   execution_authorized:false,original_job_completed:false
  });
 }
-function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sourceVerified}={}){
+function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sourceVerified,sourceReadback,customerMission}={}){
  const e=incident?.source_evidence;
  if(!UUID.test(ownerId||'')||(!incident&&!validRef(sourceRef))||
   (incident&&(!e||incident.status!=='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'||
@@ -269,6 +270,16 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
  const failures=incident&&recurrence?.status==='SIGNED_INCIDENT_FAILURE_RECURRENCE_PROJECTED'&&
   recurrence.incident_id===incident.incident_id&&
   recurrence.evidence_sha256===incident.evidence_sha256?recurrence.observed_failures:null;
+ const mission=customerMission?.status==='OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY'&&
+  customerMission.owner_id===ownerId&&customerMission.execution_authorized===false&&
+  customerMission.goal_mutation_authorized===false&&customerMission.mission?.user_confirmed===true?
+  customerMission.mission:null;
+ const gates=[...new Set((Array.isArray(e?.unresolved_proof_gates)?e.unresolved_proof_gates:[])
+  .filter(x=>typeof x==='string'&&/^[A-Z][A-Z0-9_]{2,95}$/.test(x)))].sort().slice(0,8);
+ const operational=incident?projectOperationalInquiryHorizon({
+  binding:incident.evidence_sha256,scope:[ownerId,incident.shift_id,incident.incident_id,incident.lease_id],
+  sourceRef,sourceReadback,mission,constraint,proofGates:gates
+ }):null;
  const targets=[];
  // Bind each model reference to this observation, not a reusable list index.
  const add=(dimension,subject,anchor)=>{
@@ -282,18 +293,19 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
   for(const row of failures??[])add('PAST',row.failure_reason,row.fingerprint_sha256);
   for(const row of history)add('PAST','SETTLED_DO_NOT_REPLAY',row.parent_settlement_receipt_id);
   if(experience.current_source_knowledge_gap)add('PRESENT',gap.status,gap.continuity_observation_sha256);
-  const gates=Array.isArray(e?.unresolved_proof_gates)?e.unresolved_proof_gates:[];
-  for(const gate of new Set(gates.filter(x=>typeof x==='string'&&/^[A-Z][A-Z0-9_]{2,95}$/.test(x)).slice(0,8)))
+  for(const gate of gates)
    add('PRESENT',gate,incident.evidence_sha256);
   add('PRESENT',sourceVerified?'CURRENT_SOURCE_RELEVANCE':'CURRENT_SOURCE_EVIDENCE_MISSING',incident?.evidence_sha256??sourceRef);
-  add('FUTURE','INDEPENDENT_OUTCOME_REQUIRED',e?.original_work_id??sourceRef);
+  add('FUTURE','INDEPENDENT_OUTCOME_REQUIRED',operational?.basis_id??e?.original_work_id??sourceRef);
  }
  return freeze({experience,inquiry:freeze({
   past:freeze({verified_settlements:available&&!drift?history.length:null,
    observed_failure_kinds:failures?.length??null,root_cause_verified:false}),
   present:freeze({original_work_id:e?.original_work_id??null,source_observed:sourceVerified===true,
-   continuity_head_changed:available&&incident?drift:null,constraint}),
-  future:freeze({independent_proof_required:true,prediction_verified:false}),
+   continuity_head_changed:available&&incident?drift:null,constraint,
+   ...(operational?operational.present:{})}),
+  future:freeze({independent_proof_required:true,prediction_verified:false,
+   ...(operational?{conditional_consequence:operational.future,basis_id:operational.basis_id}:{})}),
   ...(!incident?{owner_intelligence:projectOwnerInquiryIntelligence(ownerId,time)}:{}),
   targets:freeze(targets),candidate_limit:incident?3:6,
   execution_authorized:false,replay_authorized:false
