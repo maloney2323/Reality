@@ -42,7 +42,7 @@ import {readOwnerOriginalWorkForChat,originalWorkObservation,
  from '../../src/reality-owner-original-work-chat-readback-v1.js';
 import {createHash} from 'node:crypto';
 import {resolvePrivateChatContinuity} from '../../src/reality-private-chat-continuity-recovery-v1.js';
-import {recordReadOnlyOutputClaimAssessment,requiresSourceRenderedOperationalReply}
+import {recordReadOnlyOutputClaimAssessment}
  from '../../src/reality-final-chat-publication-proof-v0.1.js';
 import {startContinuityRuntime} from '../../src/reality-continuity-spine-runtime-v0.1.js';
 import {appendAuthenticatedUserGoalCommand,projectAuthoritativeUserGoals,
@@ -253,16 +253,9 @@ export default async function handler(req,res){
   // Text never selects another intelligence pipeline. The only separate
   // transaction is an explicit authenticated UI command that changes a goal.
   const readOnlyTurn=goalCommand==null;
-  const workInstruction=!isProportionalReadOnlyChat({message:text});
-  // Qualify the existing signed work-intake environment BEFORE saving a
-  // consequential instruction. This is a precondition for admission, not a
-  // second cognition route or a grant of execution authority.
-  // Conversation identity and storage are independent of worker configuration.
-  // Explicit goal mutation retains every existing goal/authority gate.
-  let isolated=null;
-  if(readOnlyTurn&&!workInstruction){
-   isolated=resolvePrivateConversationDatabase(session);
-  }else{
+  // The inbox receives every saved user row. Preserve its existing pre-save
+  // veto on an unconfigured deployment, without using it as a read plan.
+  const requireWorkDatabase=()=>{
   // The isolated preview has the database's shared goal/user publication
   // lock installed. Never permit the older non-atomic assistant insert path.
   if(process.env.REALITY_ATOMIC_GOAL_PUBLICATION_ENABLED!=='true')
@@ -274,11 +267,21 @@ export default async function handler(req,res){
      process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED!=='true'||
      process.env.REALITY_SEMANTIC_REVIEW_ENABLED!=='true')
    fail('CHAT_UNIFIED_RELIABILITY_REQUIRED',503);
-  isolated=resolveReliabilityBenchmarkDb();
+  const isolated=resolveReliabilityBenchmarkDb();
   if(!isolated||isolated.url!==session.config.url||
      isolated.project!==process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF)
     fail('CHAT_PRIVATE_LEDGER_SCOPE_MISMATCH',503);
 
+   return isolated;
+  };
+  let isolated=null;
+  if(readOnlyTurn){
+   isolated=resolvePrivateConversationDatabase(session);
+   try{requireWorkDatabase()}catch(error){
+    if(!isProportionalReadOnlyChat({message:text}))throw error;
+   }
+  }else{
+   isolated=requireWorkDatabase();
   }
   stage=readOnlyTurn?'READ_ONLY_OWNER_ATOMIC_EPOCH':
    'CONTINUITY_RECONSTRUCTION';
@@ -473,10 +476,17 @@ export default async function handler(req,res){
   const readPlan=await interpretPrivateChatRead({origin:originSignal,message:text,requestId,
    sourceRef:recordedUser.source_ref,priorTurns:recent,apiKey:key,model});
   const readNeeds=planAuthenticatedChatReads({message:text,origin:originSignal,readPlan,
-   priorTurns:recent,workInstruction,
+   priorTurns:recent,
    allowAutomaticPublicSearch:process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'});
-  const {purpose,domain,semanticWork,sourceRequired,maintenanceRead,requestsOperatingPlan,
+  const {purpose,domain,sourceRequired,maintenanceRead,requestsOperatingPlan,
    wantsContext,comprehensiveRead,evidenceBudgetMs}=readNeeds;
+  const workInstruction=readNeeds.workInstruction;
+  if(workInstruction){
+   const ledger=requireWorkDatabase();
+   if(!isolated||ledger.url!==isolated.url||ledger.project!==isolated.project)
+    fail('CHAT_PRIVATE_LEDGER_SCOPE_MISMATCH',503);
+   isolated=ledger;
+  }
   const contextStarted=Date.now();
   const contextReaders=[
    ...(comprehensiveRead||maintenanceRead?[{
@@ -600,7 +610,7 @@ export default async function handler(req,res){
   // a skipped context read nor an empty verified list is a failure.
   const check=incidentReadCheck(ctx,contextReaders,comprehensiveRead?evidenceBudgetMs:1800);
   if(check&&verifiedOwnerShift&&isolated?.url===session.config.url&&
-     (workInstruction||requiresSourceRenderedOperationalReply(text)))
+     sourceRequired)
    evidenceReturn=returnConfirmedEvidenceRead({db:isolated,ownerId:session.user_id,
     shiftId:verifiedOwnerShift.active_owner_shift_id,...check});
   stage='OWNER_ORIGINAL_WORK_READBACK';
@@ -721,7 +731,7 @@ export default async function handler(req,res){
     operationalTimeHorizon:operationalHorizon,maintenanceProgress:optionalContext.values.maintenance_progress??null,
     employeeOperatingPlan:requestsOperatingPlan?optionalContext.values.employee_operating_plan:null,
     currentWorkHandoff:currentHandoff,
-    comprehensiveRead,requireClaimAssessment:workInstruction||semanticWork,readPlan,integratedClaimReview:true,onActivity:activity,
+    comprehensiveRead,requireClaimAssessment:workInstruction,readPlan,integratedClaimReview:true,onActivity:activity,
     publicResearchEnabled:readNeeds.publicResearchEnabled,
     publishedResearchReferences:readNeeds.publishedResearchReferences,
     publicResearchAvailable:readNeeds.publicResearchAvailable,

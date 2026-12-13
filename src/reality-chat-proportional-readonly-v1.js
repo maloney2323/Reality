@@ -5,7 +5,7 @@
 // in /api/reality/personal-chat. This module has NO provider write tools.
 import {matchesPrivateReadPlan} from './reality-model-gateway-v0.1.js';
 import {Universe} from './reality-universe-interface-v1.js';
-import {containsPrivateResearchCue,isPublicResearchRequest,isStandalonePublicResearchCandidate,publishedReferencesForChat}
+import {containsPrivateResearchCue,isPublicResearchRequest,publishedReferencesForChat}
  from './reality-chat-research-bridge-v1.js';
 import {requestsEmployeeOperatingPlan} from './reality-employee-shift-chat-context-v1.js';
 import {runRealityCognitiveRuntime}
@@ -109,25 +109,24 @@ function resolveMaintenanceFollowUp(prior,maintenance){
 // work request into a social reply, publish private content or grant authority.
 export function planAuthenticatedChatReads({message,origin,readPlan=null,
  workInstruction=false,priorTurns=[],allowAutomaticPublicSearch=false}={}){
- if(readPlan&&!matchesPrivateReadPlan(readPlan,origin))fail('READ_PLAN_SCOPE_MISMATCH');
+ if(readPlan&&(!matchesPrivateReadPlan(readPlan,origin)||origin?.packet?.raw_content!==message))fail('READ_PLAN_SCOPE_MISMATCH');
  const purpose=readPlan?.purpose;
  const domain=name=>readPlan?.domains.includes(name)===true;
- const semanticWork=purpose==='WORK_REQUEST';
+ const semanticWork=purpose==='WORK_REQUEST'||purpose==='CONTINUE_EXISTING_WORK';
  const sourceRequired=requiresSourceRenderedOperationalReply(message)||workInstruction===true||
-  semanticWork||purpose==='STATUS'||purpose==='CONTINUE_EXISTING_WORK';
- const maintenanceRead=purpose==='MAINTENANCE_FOLLOW_UP'||domain('MAINTENANCE')||
-  (!readPlan&&isMaintenanceNextStepFollowUp(message));
- const requestsOperatingPlan=readPlan?purpose==='EMPLOYEE_PLAN':requestsEmployeeOperatingPlan(message);
+  semanticWork||purpose==='STATUS'||purpose==='MAINTENANCE_FOLLOW_UP';
+ const maintenanceRead=purpose==='MAINTENANCE_FOLLOW_UP'||domain('MAINTENANCE');
+ const requestsOperatingPlan=purpose==='EMPLOYEE_PLAN';
  const wantsContext=sourceRequired||maintenanceRead||requestsOperatingPlan||
   purpose==='OWNER_CONTEXT'||Boolean(readPlan?.domains.length);
  const comprehensiveRead=wantsContext&&(sourceRequired||maintenanceRead||
   domain('CAPABILITIES'));
  const allowPublic=purpose==='PUBLIC_RESEARCH'&&!wantsContext&&!containsPrivateResearchCue(message);
- return Object.freeze({purpose,domain,semanticWork,sourceRequired,maintenanceRead,requestsOperatingPlan,
+ return Object.freeze({purpose,domain,semanticWork,workInstruction:semanticWork||workInstruction===true,sourceRequired,maintenanceRead,requestsOperatingPlan,
   wantsContext,comprehensiveRead,evidenceBudgetMs:comprehensiveRead?12000:5000,
   publicResearchEnabled:allowPublic&&isPublicResearchRequest(message),
   publicResearchAvailable:allowPublic&&allowAutomaticPublicSearch===true&&
-   isStandalonePublicResearchCandidate(message),
+   message.trim().length>0&&message.length<=1200,
   publishedResearchReferences:allowPublic?publishedReferencesForChat(message):[],
   execution_authorized:false});
 }
@@ -392,7 +391,10 @@ export async function generateProportionalReadOnlyReply({
  if(readPlan&&!plan)fail('READ_PLAN_SCOPE_MISMATCH');
  const strictOperational=requiresSourceRenderedOperationalReply(message)||
   plan?.purpose==='STATUS'||plan?.purpose==='WORK_REQUEST'||(plan&&requireClaimAssessment===true);
- const continuation=plan?plan.purpose==='MAINTENANCE_FOLLOW_UP'&&!strictOperational:isMaintenanceNextStepFollowUp(message);
+ // This path only returns a verified decision or an explicit unresolved reference.
+ // A stricter proof requirement cannot demote it into generic conversation.
+ const continuation=plan?plan.purpose==='MAINTENANCE_FOLLOW_UP':
+  !originSignal&&isMaintenanceNextStepFollowUp(message);
  const expandedReadOnlyCheck=comprehensiveRead===true&&!strictOperational;
  const maintenance=(continuation||strictOperational||comprehensiveRead===true)&&
   maintenanceProgress?.status==='OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED'&&
@@ -460,7 +462,7 @@ export async function generateProportionalReadOnlyReply({
   });
  }
  const started=Date.now();
- const sourcePlan=(plan?plan.purpose==='EMPLOYEE_PLAN'&&!strictOperational:requestsEmployeeOperatingPlan(message))?renderEmployeeOperatingPlan({plan:employeeOperatingPlan,ownerId,ownerContext}):null;
+ const sourcePlan=(plan?plan.purpose==='EMPLOYEE_PLAN'&&!strictOperational:!originSignal&&requestsEmployeeOperatingPlan(message))?renderEmployeeOperatingPlan({plan:employeeOperatingPlan,ownerId,ownerContext}):null;
  const useIntegratedClaims=integratedClaimReview===true&&!strictOperational&&publicResearchEnabled!==true&&publicResearchAvailable!==true&&
   (requireClaimAssessment||snapshot.facts.length>0||Boolean(ownerContext?.currently_authorized_shift||operationalTimeHorizon?.present?.obligations?.length));
  const runtimeInput={
@@ -471,6 +473,8 @@ export async function generateProportionalReadOnlyReply({
    current_owner_request_id:requestId,
    exact_authenticated_user_source_ref:sourceRef,
    current_message_authenticated:true,
+   ...(plan?{current_turn_interpretation:{purpose:plan.purpose,
+    qualifications:plan.qualifications,execution_authorized:false,semantic_accuracy_verified:false}}:{}),
    integrated_read_only_claim_review:useIntegratedClaims,
    review_private_signal_meaning:integratedClaimReview===true&&!strictOperational&&!publicResearchEnabled&&!publicResearchAvailable,
    conversation_continuity:{

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Universe} from '../src/reality-universe-interface-v1.js';
 import {interpretPrivateChatRead,matchesPrivateReadPlan} from '../src/reality-model-gateway-v0.1.js';
-import {generateProportionalReadOnlyReply} from '../src/reality-chat-proportional-readonly-v1.js';
+import {generateProportionalReadOnlyReply,planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 import {buildRealityWorkCatalog} from '../src/reality-work-catalog-v0.1.js';
 import {buildRealityWorkdayOpportunityBrief} from '../src/reality-workday-opportunity-brief-v1.js';
 import {routeRealityWorkCategoriesToEmployees} from '../src/reality-workday-team-assessment-v1.js';
@@ -71,4 +71,43 @@ test('category and role metadata survive catalog and briefing, conflicting role 
   assert.equal(jobs.length,1);
   assert.equal(jobs[0].authorized_execution,false);
  }
+});
+
+test('equivalent saved requests select the same governed reads and never grant authority',async()=>{
+ for(const [purpose,work,pair] of [
+  ['CONTINUE_EXISTING_WORK',true,['Resume the existing shift.','Pick up the existing shift where we left off.']],
+  ['STATUS',false,['What is the current shift status?','Where does my shift stand?']],
+  ['MAINTENANCE_FOLLOW_UP',false,['Proceed with the next step?','Could we move ahead with that next step?']]
+ ]){
+  for(const message of pair){
+   const a=saved(message);
+   const readPlan=await planFor(a,{purpose,domains:[],quote:message,qualifications:[]});
+   const route=planAuthenticatedChatReads({...a,readPlan});
+   assert.equal(route.workInstruction,work);
+   assert.equal(route.sourceRequired,true);
+   assert.equal(route.comprehensiveRead,true);
+   assert.equal(route.maintenanceRead,purpose==='MAINTENANCE_FOLLOW_UP');
+   assert.equal(route.execution_authorized,false);
+   assert.throws(()=>planAuthenticatedChatReads({...a,message:'Different request',readPlan}),/SCOPE_MISMATCH/);
+   if(route.maintenanceRead){
+    const reply=await generateProportionalReadOnlyReply({...a,originSignal:a.origin,readPlan,
+      runtime:async()=>assert.fail('ambiguous follow-up must stay unresolved')});
+    assert.equal(reply.maintenance_follow_up.status,'EXACT_PRIOR_MAINTENANCE_REFERENCE_UNVERIFIED');
+    assert.equal(reply.maintenance_follow_up.execution_authorized,false);
+   }
+  }
+ }
+});
+test('private interpretation binds current qualifiers exactly and rejects invented authority',async()=>{
+ const a=saved('Only after review. Keep the earlier version.');
+ const q={kind:'CONDITION',quote:'Only after review'};
+ const propose=qualifications=>planFor(a,{purpose:'OWNER_CONTEXT',domains:[],quote:a.message,qualifications});
+ const plan=await propose([q]);
+ assert.deepEqual(plan.qualifications,[{...q,start:0,end:q.quote.length}]);
+ assert.ok(Object.isFrozen(plan.qualifications[0]));
+ for(const invalid of [[{...q,quote:'Already reviewed'}],[{...q,authorized:true}],[{...q,kind:'APPROVE'}],null])
+  assert.equal(await propose(invalid),null);
+ const ambiguous=saved('Later. Later.');
+ assert.equal(await planFor(ambiguous,{purpose:'CONVERSATION',domains:[],quote:'Later.',
+  qualifications:[{kind:'UNCERTAINTY',quote:'Later'}]}),null);
 });

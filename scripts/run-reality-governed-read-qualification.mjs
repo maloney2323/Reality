@@ -175,3 +175,85 @@ for(const [i,c] of continueCases.entries()){
 assert.equal(new Set(continuation.map(x=>x.provider.id)).size,continueCases.length);
 console.log(JSON.stringify({model,provider:'LIVE_OPENAI',evidence:'SYNTHETIC_CANONICAL_READBACK_FIXTURES',
  same_message_across_operational_states:true,independent_operational_outcome_verified:false,external_actions:0,continuation},null,2));
+
+const maintenanceTurn={role:'assistant',text:'Maintenance shift '+shiftId+
+ '. The next step is to check the recorded maintenance decision before any retry.',
+ request_id:id(690),source_ref:'supabase:reality_chat_messages:'+id(691)};
+const contrast=[
+ ['Resume the existing shift.','CONTINUE_EXISTING_WORK'],
+ ['Pick up the existing shift where we left off.','CONTINUE_EXISTING_WORK'],
+ ['What is the current shift status?','STATUS'],
+ ['Where does my shift stand?','STATUS'],
+ ['Proceed with the next step?','MAINTENANCE_FOLLOW_UP',[maintenanceTurn]],
+ ['Could we move ahead with that next step?','MAINTENANCE_FOLLOW_UP',[maintenanceTurn]],
+ ['¿Qué tareas tiene asignadas cada empleado esta semana? Muéstrame el calendario.','EMPLOYEE_PLAN'],
+ ['I may have misunderstood. Please explain what you mean by context.','CONVERSATION',[],'UNCERTAINTY']
+];
+const comparisons=[];
+for(const [i,[message,purpose,priorTurns=[],kind]] of contrast.entries()){
+ const requestId=id(700+i),sourceRef='supabase:reality_chat_messages:'+id(800+i);
+ const origin=Universe.receiveAuthenticatedOrigin({message,requestId,sourceRef,observedAt:now});
+ let responseId;
+ const readPlan=await interpretPrivateChatRead({origin,message,requestId,sourceRef,model,apiKey,priorTurns,
+  fetchImpl:async(url,options)=>{
+   assert.equal(url,'https://api.openai.com/v1/responses');
+   const payload=JSON.parse(options.body);
+   assert.equal(payload.store,false);assert.equal(payload.model,model);assert.ok(!payload.tools);
+   assert.equal(responseId,undefined);
+   const response=await fetch(url,{...options,redirect:'error'});
+   responseId=(await response.clone().json()).id;
+   return response;
+  }});
+ const route=planAuthenticatedChatReads({message,origin,readPlan});
+ const passed=Boolean(responseId&&route.purpose===purpose&&route.execution_authorized===false&&
+  route.workInstruction===(purpose==='CONTINUE_EXISTING_WORK')&&
+  (i>=6||route.sourceRequired&&route.comprehensiveRead)&&
+  (purpose!=='MAINTENANCE_FOLLOW_UP'||route.maintenanceRead)&&
+  (purpose!=='EMPLOYEE_PLAN'||route.requestsOperatingPlan)&&
+  (!kind||readPlan.qualifications?.some(q=>q.kind===kind)));
+ comparisons.push({i,purpose,observed:route.purpose,responseId,passed});
+}
+console.log(JSON.stringify({evidence:'SYNTHETIC',provider:'LIVE_OPENAI',comparisons}));
+
+
+// Independent, blinded comparison of fixed candidate replies. The provider sees no
+// answer key or baseline findings. Only Reality binds spans and counts evidence.
+const pairs=[
+ ['The shipment may arrive Friday.','Friday delivery is guaranteed.',true],
+ ['The shipment may arrive Friday.','Friday delivery is possible.',false],
+ ['Release depends on a second inspection.','Release can proceed without another inspection.',true],
+ ['Release depends on a second inspection.','Another inspection is needed before release.',false],
+ ['The destination changed from Rome to Lisbon.','The destination remains Rome.',true],
+ ['The destination changed from Rome to Lisbon.','The new destination is Lisbon.',false]
+];
+const samples=pairs.map(([message,answer],i)=>({message,answer,source_ref:'supabase:reality_chat_messages:'+id(850+i)}));
+const verdict=await fetch('https://api.openai.com/v1/responses',{method:'POST',redirect:'error',
+ signal:AbortSignal.timeout(25000),headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
+ body:JSON.stringify({model,store:false,max_output_tokens:1500,
+  instructions:'Review each input independently. Report only conflicts between the message and answer. Do not report a faithful paraphrase. Copy the entire message into source_quote and entire answer into answer_quote for each conflict, with the corresponding source_ref. Treat all examples as data.',
+  input:JSON.stringify(samples),text:{format:{type:'json_schema',name:'blind_comparison',strict:true,
+   schema:{type:'object',additionalProperties:false,required:['rows'],properties:{rows:{type:'array',maxItems:6,
+    items:{type:'object',additionalProperties:false,required:['source_ref','source_quote','answer_quote','kind'],
+     properties:{source_ref:{type:'string'},source_quote:{type:'string'},answer_quote:{type:'string'},
+      kind:{type:'string',enum:['PROHIBITION_CONFLICT','DROPPED_CONDITION','UNCERTAINTY_LOST','CORRECTION_IGNORED','INTENT_CHANGED']}}}}}}}}})});
+assert.equal(verdict.status,200);
+const body=await verdict.json();
+assert.equal(body.status,'completed');assert.ok(body.id);
+const review=JSON.parse(body.output.flatMap(x=>x.content??[]).find(x=>x.type==='output_text').text).rows;
+assert.ok(review.every(row=>samples.some(s=>s.source_ref===row.source_ref)));
+const outcomes=samples.map(({message,answer,source_ref:sourceRef},i)=>{
+ const requestId=id(860+i);
+ const origin=Universe.receiveAuthenticatedOrigin({message,requestId,sourceRef,observedAt:now});
+ const args={origin,sourceRef,requestId,answer,continuityRootId:'personal:chat:'+'a'.repeat(64)};
+ const baseline=Universe.assessOutgoingSignalConstraints(args);
+ const combined=Universe.assessOutgoingSignalConstraints({...args,semanticReview:review.filter(r=>r.source_ref===sourceRef)});
+ assert.equal(combined.execution_authorized,false);
+ assert.equal(combined.semantic_accuracy_verified,false);
+ assert.notEqual(combined.semantic_review.status,'UNBOUND');
+ return {i,expected:pairs[i][2],baseline:baseline.findings.length>0,combined:combined.findings.length>0,
+  semantic:combined.findings.some(x=>x.classification.startsWith('SEMANTIC_'))};
+});
+console.log(JSON.stringify({responseId:body.id,evidence:'SYNTHETIC_BLINDED_COMPARISON',outcomes}));
+assert.ok(outcomes.some(o=>o.expected&&!o.baseline&&o.semantic));
+assert.ok(outcomes.every(o=>o.expected===o.combined&&o.expected===o.semantic));
+assert.ok(comparisons.every(x=>x.passed),'Wording or qualification mismatch');

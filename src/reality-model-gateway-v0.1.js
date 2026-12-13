@@ -567,7 +567,10 @@ export async function interpretPrivateChatRead({origin,message,requestId,sourceR
   previous.unshift({role:t.role,text:t.text});
   remaining-=t.text.length;
  }
- const schema={type:'object',additionalProperties:false,required:['purpose','domains','quote'],properties:{
+ const kinds=['CONDITION','UNCERTAINTY','CORRECTION','PROHIBITION','ATTRIBUTION'];
+ const schema={type:'object',additionalProperties:false,required:['purpose','domains','quote','qualifications'],properties:{
+  qualifications:{type:'array',maxItems:6,items:{type:'object',additionalProperties:false,
+   required:['kind','quote'],properties:{kind:{type:'string',enum:kinds},quote:{type:'string',maxLength:240}}}},
   purpose:{type:'string',enum:readPurposes},domains:{type:'array',items:{type:'string',enum:readDomains},maxItems:readDomains.length},
   quote:{type:'string',maxLength:360}
  }};
@@ -583,6 +586,7 @@ export async function interpretPrivateChatRead({origin,message,requestId,sourceR
       'First distinguish requesting information from requesting an effect. Classify by what the speaker asks for now, not by the subject or by actions described in the sentence. An inquiry about the progress or position of ongoing or previously started work is STATUS; mention of that work is not an instruction to change it. Use CONTINUE_EXISTING_WORK only when a present, affirmative request asks Reality to carry an outstanding operational obligation forward. A polite question can request an effect, but a status question does not. Use WORK_REQUEST for other requested effects, MAINTENANCE_FOLLOW_UP for a specific previous maintenance decision, and EMPLOYEE_PLAN for the existing employee calendar. Only governed evidence establishes which shift was meant and what can proceed.',
       'Use OWNER_CONTEXT for advice needing private evidence, CONVERSATION for general discussion and design, PUBLIC_RESEARCH only for standalone public information with no private dependency. Mixed requests stay private. Use AMBIGUOUS for unresolved references.',
       'For questions about existing Reality components, choose CAPABILITIES and the relevant CAPABILITIES_ subdomains by meaning. ROI covers costs and benefits, DRIFT covers alignment with prior goals, UNIVERSE covers memory and temporal context. Follow the current correction over older topics. Do not infer an inspection request from quoted text or a prior assistant suggestion alone.',
+      'In qualifications preserve conditions, uncertainty, corrections, prohibitions and attributed speech by copying short unique verbatim passages of the current message. Return [] when absent. Never promote a conditional or quoted instruction to unconditional work. A next-step reference to a saved maintenance decision requires MAINTENANCE_FOLLOW_UP, even when phrased as a question. An unresolved reference without an identified subject requires AMBIGUOUS.',
       'Select relevant evidence domains only. Leave domains empty for PUBLIC_RESEARCH, AMBIGUOUS and CONVERSATION. Preserve conditions, negation and corrections. Copy a short exact quote from the current message supporting your reading. Never answer the request or select an action.'
      ].join(' ')}]},
      {role:'user',content:[{type:'input_text',text:JSON.stringify({previous,current:message})}]}
@@ -591,14 +595,29 @@ export async function interpretPrivateChatRead({origin,message,requestId,sourceR
   const body=await response.json();
   if(deadline.aborted||body.status!=='completed')return null;
   const value=JSON.parse(extractOutputText(body));
-  if(!value||Object.keys(value).sort().join(',')!=='domains,purpose,quote'||
+  if(!value||!['domains,purpose,quote','domains,purpose,qualifications,quote'].includes(Object.keys(value).sort().join(','))||
      !readPurposes.includes(value.purpose)||!Array.isArray(value.domains)||
      value.domains.length>readDomains.length||value.domains.some(d=>!readDomains.includes(d))||
      typeof value.quote!=='string'||!value.quote.trim()||value.quote.length>360||!message.includes(value.quote)||
      (['PUBLIC_RESEARCH','AMBIGUOUS','CONVERSATION'].includes(value.purpose)&&value.domains.length))return null;
+  // Legacy adapter results may have no qualifiers. Never infer their absence
+  // from a missing field or accept a label on an invented/ambiguous passage.
+  const qualifications=[];
+  if(Object.hasOwn(value,'qualifications')){
+   if(!Array.isArray(value.qualifications)||value.qualifications.length>6)return null;
+   for(const item of value.qualifications){
+    if(!item||Object.keys(item).sort().join(',')!=='kind,quote'||!kinds.includes(item.kind)||
+       typeof item.quote!=='string'||!item.quote.trim()||item.quote.length>240)return null;
+    const start=message.indexOf(item.quote);
+    if(start<0||start!==message.lastIndexOf(item.quote))return null;
+    qualifications.push(Object.freeze({kind:item.kind,quote:item.quote,start,end:start+item.quote.length}));
+   }
+  }
+  if(value.purpose==='PUBLIC_RESEARCH'&&qualifications.length)return null;
   const inventoryTopics=value.domains.filter(d=>inventoryDomains.includes(d))
    .map(d=>d.slice('CAPABILITIES_'.length).toLowerCase());
   const plan=Object.freeze({packet_id:origin.packet.packet_id,purpose:value.purpose,
+   qualifications:value.qualifications?Object.freeze(qualifications):null,
    inventoryTopics:Object.freeze([...new Set(inventoryTopics)]),
    domains:Object.freeze([...new Set(inventoryTopics.length?[...value.domains,'CAPABILITIES']:value.domains)]),read_only:true,execution_authorized:false});
   issuedReadPlans.add(plan);

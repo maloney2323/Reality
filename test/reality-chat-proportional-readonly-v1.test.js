@@ -156,7 +156,8 @@ test('ordinary conversation is routed before operational flags and never needs g
  const conversation=api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'",gate);
  const action=api.indexOf("stage='AUTHENTICATED_GOAL_TRANSACTION'",gate);
  assert.ok(classify>=0&&gate>classify&&action>gate&&conversation>action);
- assert.match(api.slice(classify,gate),/if\(readOnlyTurn&&!workInstruction\)[\s\S]*resolvePrivateConversationDatabase\(session\)[\s\S]*else\{/);
+ assert.match(api.slice(classify,conversation),/if\(readOnlyTurn\)\{[\s\S]*resolvePrivateConversationDatabase\(session\)[\s\S]*requireWorkDatabase\(\)[\s\S]*throw error/);
+ assert.ok(api.indexOf('requireWorkDatabase();',gate)<api.indexOf('await recordPrivateMessage(session',gate));
  const lane=api.slice(conversation);
  assert.match(lane,/publishPrivateConversationReply/);
  assert.match(lane,/current_answer_persisted:Boolean\(publication\)/);
@@ -174,7 +175,9 @@ test('read-only HTTP publication preserves exact saved turn while consequential 
  const sql=readFileSync(new URL('../supabase/migrations/20261115020000_indexed_governed_wake_health_readback_v1.sql',import.meta.url),'utf8');
  const index=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  assert.match(api,/const readOnlyTurn=goalCommand==null;/);
- assert.match(api,/const workInstruction=!isProportionalReadOnlyChat\(\{message:text\}\)/);
+ assert.match(api,/const workInstruction=readNeeds\.workInstruction;/);
+ assert.match(api,/if\(workInstruction\)\{\s*const ledger=requireWorkDatabase\(\)/);
+ assert.doesNotMatch(api,/const workInstruction=!isProportionalReadOnlyChat/);
  assert.match(api,/generateProportionalReadOnlyReply/);
  assert.match(api,/READ_ONLY_CONVERSATION_PUBLICATION/);
  assert.match(api,/publishPrivateAssistantAtomically/);
