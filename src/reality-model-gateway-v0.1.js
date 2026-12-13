@@ -757,9 +757,28 @@ export async function suggestWorkCategories({titles,categories,model,apiKey,fetc
 export async function proposeInventoryPositions({paths,topics,model,apiKey,fetchImpl}){
  if(!Array.isArray(paths)||!paths.length||paths.length>12000||
    JSON.stringify(paths).length>180000)return null;
+ // These IDs are the existing semantic read-plan vocabulary, not tokens
+ // matched against user text or filenames. Supply only the requested concepts.
+ const descriptions={
+  roi:'Financial return on investment, labor cost, savings and economic value',
+  drift:'Divergence between original authenticated intent and later interpretations or outcomes',
+  governance:'Constitutional rules, authority and permissions',
+  verification:'Independent confirmation of claims and operational outcomes',
+  capability:'Capabilities, capability registry and supported operations',
+  employee:'Employee reasoning, role and operational responsibilities',
+  universe:'Past, present and future evidence, knowledge and operational continuity',
+  inspection:'General repository architecture and component relationships'
+ };
+ if(!Array.isArray(topics)||topics.some(topic=>!Object.hasOwn(descriptions,topic)))return null;
+ // General inspection metadata must not widen a focused semantic request.
+ const focused=topics.filter(topic=>topic!=='inspection');
+ const requested=[...new Set(focused.length?focused:['inspection'])].map(topic=>({id:topic,meaning:descriptions[topic]}));
  const result=await reviewPublicData({model,apiKey,fetchImpl,name:'inventory_positions',
-  instruction:'Select up to 18 repository entries worth examining for the requested capability concepts. In this operational intelligence system, drift means divergence between authenticated original intent and subsequent interpretation or observed outcomes. ROI means costs, labor, financial returns and value. These are descriptions of the capability vocabulary, not filename filters. Reason about functional relationships; select entries only if their names suggest a direct relationship to at least one requested concept. Exclude unrelated entries. Return zero-based indexes only. Do not infer runtime behavior. If unsupported return an empty list.',
-  data:{topics,entries:paths.map((path,i)=>[i,path])},
+  instruction:'Select up to 18 entries whose apparent functional responsibility directly supports one or more of the supplied requested concepts. Think about meaning, including differently named implementations. Do not select entries merely because they may be useful to the same product. Exclude entries supporting only unrequested concerns. Return zero-based indexes only. File names are hypotheses about responsibility, never runtime proof. If no entry has a substantive connection, return an empty list.',
+  data:{requested,entries:paths.map((path,i)=>[i,path])},
   properties:{positions:{type:'array',items:{type:'integer'},maxItems:18}}});
- return result?.positions??null;
+ const positions=result?.positions;
+ if(!Array.isArray(positions)||positions.length>18||new Set(positions).size!==positions.length||
+    positions.some(i=>!Number.isSafeInteger(i)||i<0||i>=paths.length))return null;
+ return positions;
 }

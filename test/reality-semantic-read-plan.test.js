@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Universe} from '../src/reality-universe-interface-v1.js';
-import {interpretPrivateChatRead,matchesPrivateReadPlan,reviewExplicitLookup} from '../src/reality-model-gateway-v0.1.js';
+import {interpretPrivateChatRead,matchesPrivateReadPlan,reviewExplicitLookup,proposeInventoryPositions} from '../src/reality-model-gateway-v0.1.js';
 import {generateProportionalReadOnlyReply,planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 import {buildRealityWorkCatalog} from '../src/reality-work-catalog-v0.1.js';
 import {buildRealityWorkdayOpportunityBrief} from '../src/reality-workday-opportunity-brief-v1.js';
@@ -281,5 +281,24 @@ test('a public reference proposal needs its own relevance assessment',async()=>{
   assert.equal(calls,2);
   assert.deepEqual(readPlan.publishedReferences,[]);
   assert.equal(readPlan.execution_authorized,false);
+ }
+});
+
+test('focused inventory requests do not introduce unrelated semantic topics or accept invented positions',async()=>{
+ const paths=['src/defects.js','src/costs.js','src/menu.js'];
+ for(const topic of ['roi','drift']){
+  const result=await proposeInventoryPositions({paths,topics:[topic,'inspection'],model:'fixture',apiKey:'fixture',
+   fetchImpl:async(url,opts)=>{
+    const body=JSON.parse(opts.body);
+    const input=JSON.parse(body.input[1].content);
+    assert.deepEqual(input.requested.map(x=>x.id),[topic]);
+    assert.deepEqual(input.entries,paths.map((path,i)=>[i,path]));
+    assert.equal(body.tools,undefined);
+    return provide({positions:[topic==='roi'?1:0]})();
+   }});
+  assert.deepEqual(result,[topic==='roi'?1:0]);
+ }
+ for(const positions of [[3],[-1],[0,0],['0']]){
+  assert.equal(await proposeInventoryPositions({paths,topics:['roi'],model:'fixture',apiKey:'fixture',fetchImpl:provide({positions})}),null);
  }
 });
