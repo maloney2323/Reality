@@ -116,7 +116,9 @@ test('hosted research request contains current public question and static public
    conversation_continuity:{recent_exchanges:[{text:'PRIVATE_TRANSCRIPT_CANARY'}]},
    universe_context_entries:[{summary:'PRIVATE_UNIVERSE_CANARY'}],
    owner_business_context:{owner_id:'PRIVATE_OWNER_CANARY'},
-   published_research_references:[{title:'PRIVATE_CALLER_REFERENCE_CANARY'}]
+   published_research_references:[{title:'PRIVATE_CALLER_REFERENCE_CANARY',
+    source_url:publishedReferencesForChat('NASA labor statistics')[0].source_url},
+    {title:'PRIVATE_UNLISTED_CANARY',source_url:'https://example.invalid/PRIVATE_URL_CANARY'}]
   }});
  const payload=JSON.stringify(calls[0].payload);
  assert.doesNotMatch(payload,/PRIVATE_.*CANARY|research:test/);

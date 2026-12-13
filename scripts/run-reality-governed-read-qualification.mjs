@@ -193,7 +193,7 @@ const comparisons=[];
 for(const [i,[message,purpose,priorTurns=[],kind]] of contrast.entries()){
  const requestId=id(700+i),sourceRef='supabase:reality_chat_messages:'+id(800+i);
  const origin=Universe.receiveAuthenticatedOrigin({message,requestId,sourceRef,observedAt:now});
- let responseId;
+ let responseId,diagnostics;
  const readPlan=await interpretPrivateChatRead({origin,message,requestId,sourceRef,model,apiKey,priorTurns,
   fetchImpl:async(url,options)=>{
    assert.equal(url,'https://api.openai.com/v1/responses');
@@ -201,7 +201,12 @@ for(const [i,[message,purpose,priorTurns=[],kind]] of contrast.entries()){
    assert.equal(payload.store,false);assert.equal(payload.model,model);assert.ok(!payload.tools);
    assert.equal(responseId,undefined);
    const response=await fetch(url,{...options,redirect:'error'});
-   responseId=(await response.clone().json()).id;
+   const observed=await response.clone().json();
+   responseId=observed.id;
+   const raw=observed.output?.flatMap(x=>x.content??[]).find(x=>x.type==='output_text')?.text;
+   let decoded;try{decoded=JSON.parse(raw)}catch{}
+   diagnostics={completed:observed.status==='completed',currentQuote:Boolean(decoded?.quote&&message.includes(decoded.quote)),
+    scopedQualifiers:decoded?.qualifications?.every(q=>message.includes(q.quote))};
    return response;
   }});
  const route=planAuthenticatedChatReads({message,origin,readPlan});
@@ -211,7 +216,7 @@ for(const [i,[message,purpose,priorTurns=[],kind]] of contrast.entries()){
   (purpose!=='MAINTENANCE_FOLLOW_UP'||route.maintenanceRead)&&
   (purpose!=='EMPLOYEE_PLAN'||route.requestsOperatingPlan)&&
   (!kind||readPlan.qualifications?.some(q=>q.kind===kind)));
- comparisons.push({i,purpose,observed:route.purpose,qualifiers:readPlan?.qualifications?.map(q=>q.kind),responseId,passed});
+ comparisons.push({i,purpose,diagnostics,observed:route.purpose,qualifiers:readPlan?.qualifications?.map(q=>q.kind),responseId,passed});
 }
 console.log(JSON.stringify({evidence:'SYNTHETIC',provider:'LIVE_OPENAI',comparisons}));
 

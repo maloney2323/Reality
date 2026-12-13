@@ -580,6 +580,7 @@ export async function interpretPrivateChatRead({origin,message,requestId,sourceR
   const response=await fetchImpl('https://api.openai.com/v1/responses',{
    method:'POST',redirect:'error',signal:deadline,headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
    body:JSON.stringify({model,store:false,max_output_tokens:500,
+    ...(/^gpt-4\.1(?:-|$)/.test(model)?{temperature:0}:{}),
     text:{format:{type:'json_schema',name:'reality_read_needs',strict:true,schema}},
     input:[
      {role:'system',content:[{type:'input_text',text:[
@@ -590,7 +591,7 @@ export async function interpretPrivateChatRead({origin,message,requestId,sourceR
       'Review every clause before deciding purpose. Speaker doubt about their own knowledge, comprehension or interpretation is UNCERTAINTY even if the main request is a straightforward question. A change to an earlier assertion is CORRECTION. These qualifiers are independent of intent and evidence domains and must be retained for CONVERSATION too.',
       'For PUBLIC_RESEARCH only, select relevant published references by subject: REPAIR_EFFORT for software fault investigation and repair durations, OCCUPATIONAL_WAGES for occupational pay. Return an empty references list for other subjects. A list of references cannot grant a search.',
       'In qualifications preserve conditions, uncertainty, corrections, prohibitions and attributed speech by copying short unique verbatim passages of the current message. Return [] when absent. Never promote a conditional or quoted instruction to unconditional work. A next-step reference to a saved maintenance decision requires MAINTENANCE_FOLLOW_UP, even when phrased as a question. An unresolved reference without an identified subject requires AMBIGUOUS.',
-      'Select relevant evidence domains only. Leave domains empty for PUBLIC_RESEARCH, AMBIGUOUS and CONVERSATION. Preserve conditions, negation and corrections. Copy a short exact quote from the current message supporting your reading. Never answer the request or select an action.'
+      'Select relevant evidence domains only. Leave domains empty for PUBLIC_RESEARCH, AMBIGUOUS and CONVERSATION. Preserve conditions, negation and corrections. Use previous turns only to resolve references. Copy the complete current string, including punctuation and casing, into quote when it fits in 360 characters. For longer inputs copy one verbatim supporting substring. Never copy a previous turn into any quote or expand a reference inside it. A polite question does not by itself express uncertainty. Never answer the request or select an action.'
      ].join(' ')}]},
      {role:'user',content:[{type:'input_text',text:JSON.stringify({previous,current:message})}]}
     ]})});

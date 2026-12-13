@@ -75,12 +75,16 @@ test('repeat saved Chat delivery returns same network receipt instead of a secon
  assert.equal(result.network_request_id,19625);
  assert.equal(result.wake_enqueued,true);
 });
-test('direct saved-work route does not consult the model or admit new development for exact shift continuation',async()=>{
+test('direct saved-work route checks intent without admitting new development for exact shift continuation',async()=>{
  let calls=0;
  const result=await processSignedSavedChatWork({...args,
-  inspect:async()=>{throw Error('MODEL_OR_NEW_DEV_MUST_NOT_RUN');},
+  inspect:async()=>({status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',
+   intent_kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',
+   request_id:requestId,source_ref:sourceRef,source_quote:message.slice(0,150),
+   explicit_request:true,action_eligible:true,installation_authorized:false,production_changed:false}),
+  admitNew:async()=>assert.fail('existing shift cannot enter new development'),
   continueExistingShift:async(input)=>{
-   calls++;assert.equal(input.requestId,requestId);
+   calls++;assert.equal(input.requestId,requestId);assert.equal(input.classifiedIntent.source_ref,sourceRef);
    return verifiedReceipt();
   }
  });
@@ -145,8 +149,8 @@ test('Chat composer and cognition both classify explicit same-shift continuation
  assert.match(html,/reality:chat-intake-saved/);
  const adapter=readFileSync(new URL(
   '../src/reality-saved-chat-work-adapter-v1.js',import.meta.url),'utf8');
- assert.match(adapter,/if\(isExplicitSignedShiftContinuation\(signed\.text\)\)/);
- assert.match(adapter,/return await continueExistingShift\(args\)/);
+ assert.doesNotMatch(adapter,/return await continueExistingShift\(args\)/);
+ assert.match(adapter,/return await continueExistingShift\(\{\.\.\.args,classifiedIntent:eligible\}\)/);
 });
 
 test('saved Chat shift wake can be independently read back after reload, with no replay',async()=>{
