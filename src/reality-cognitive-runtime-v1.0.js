@@ -124,6 +124,7 @@ export async function runRealityCognitiveRuntime({
       mode: 'FAST',
       answer: result.answer,
       integrated_sections:result.integrated_sections||null,
+      signal_review:result.signal_review??null,
       model: result.model,
       response_id: result.response_id,
       signal_integrity:result.signal_integrity||null,

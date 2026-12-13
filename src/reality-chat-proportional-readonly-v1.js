@@ -392,6 +392,7 @@ export async function generateProportionalReadOnlyReply({
    exact_authenticated_user_source_ref:sourceRef,
    current_message_authenticated:true,
    integrated_read_only_claim_review:useIntegratedClaims,
+   review_private_signal_meaning:integratedClaimReview===true&&!strictOperational&&!publicResearchEnabled&&!publicResearchAvailable,
    conversation_continuity:{
     status:'AUTHENTICATED_SAVED_CONVERSATION_HISTORY',
     source:'OWNER_RLS_READBACK',
@@ -405,7 +406,7 @@ export async function generateProportionalReadOnlyReply({
    owner_completed_work_context_status:ownerContext?.owner_completed_work_context_status??'NO_INDEPENDENT_OWNER_RECEIPT_AVAILABLE_THIS_TURN',
    published_research_references:publishedResearchReferences,
    current_authenticated_work_handoff:currentWorkHandoff,
-   cognitive_instruction:(isArchitectureDesignDiscussion(message,prior)?'Explain or acknowledge the design using Reality-owned architectural knowledge. Distinguish design from live readiness. Do not introduce claims about actual work, approval, installation, or settlement. The current user correction supersedes prior model descriptions. ':'')+(isRoutineSocialTurn(message)?'Respond to the social greeting naturally. Do not introduce an operational status claim, report, authorization or past job receipt unless the user asks for one. ':'')+'Answer the current question naturally and fully. Synthesize available Universe evidence across Past, Present and Future. Distinguish source observations and verified outcomes from analysis, hypotheses, recommendations and possible futures. Explain gaps in evidence without abandoning the analytical question. Never substitute an inbox acknowledgement for reasoning or claim completed work without independent evidence.',
+   cognitive_instruction:'Interpret the latest request in context. Distinguish architecture and design from operational readiness. Respect later corrections to earlier descriptions without inferring a change in authority. For a greeting, respond to the social greeting naturally without volunteering operational claims. '+'Answer the current question naturally and fully. Synthesize available Universe evidence across Past, Present and Future. Distinguish source observations and verified outcomes from analysis, hypotheses, recommendations and possible futures. Explain gaps in evidence without abandoning the analytical question. Never substitute an inbox acknowledgement for reasoning or claim completed work without independent evidence.',
     operational_assertion_reference_facts:snapshot.facts,
    operational_time_horizon:operationalTimeHorizon,
    verified_maintenance_panel_readback:maintenance,
@@ -625,6 +626,8 @@ export async function generateProportionalReadOnlyReply({
  }
  const signalDiscrepancy=Universe.assessOutgoingSignalConstraints({origin:signal,sourceRef,requestId,
   answer:released,priorTurns:prior,continuityRootId:worldlineId,sourceExposures:observedSources,
+  semanticReview:runtimeInput.systemContext.review_private_signal_meaning&&released===result.answer?
+    result.signal_review:null,
   exposureCoverage:result.source_exposure_coverage||'UNAVAILABLE'});
  return Object.freeze({
   status:'READ_ONLY_AUTHENTICATED_MODEL_REPLY_PREPARED',

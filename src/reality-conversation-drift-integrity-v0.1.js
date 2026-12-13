@@ -280,7 +280,40 @@ export function inspectConversationDrift({
 
 // Observe the already-minted signal at the existing egress boundary. This
 // is a diagnostic projection, not a claim that any action was performed.
-export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answer,
+// Untrusted semantic proposals are admitted only against literal, scoped
+// evidence. An empty review cannot certify alignment or cancel another finding.
+function bindSemanticReview(rows,origin,sourceRef,prior,answer){
+ const result=(status,findings=[])=>({status,findings});
+ if(rows==null)return result('UNAVAILABLE');
+ const invalid=()=>result('UNBOUND');
+ if(!Array.isArray(rows)||rows.length>8)return invalid();
+ const sources=new Map([[sourceRef,origin.packet.raw_content]]);
+ for(const t of prior){
+  if(t.role!=='user'||typeof t.source_ref!=='string')continue;
+  sources.set(t.source_ref,sources.has(t.source_ref)?null:t.text);
+ }
+ const kinds=new Set(['PROHIBITION_CONFLICT','DROPPED_CONDITION','UNCERTAINTY_LOST','CORRECTION_IGNORED','INTENT_CHANGED']);
+ const span=(text,quote)=>{
+  if(typeof text!=='string'||typeof quote!=='string'||!quote.trim()||quote.length>1200)return null;
+  const start=text.indexOf(quote);
+  if(start<0||start!==text.lastIndexOf(quote))return null;
+  return {start,end:start+quote.length,digest:sha(quote)};
+ };
+ const findings=[];
+ for(const row of rows){
+  if(!kinds.has(row?.kind)||Object.keys(row).length!==4)return invalid();
+  const input=span(sources.get(row.source_ref),row.source_quote),output=span(answer,row.answer_quote);
+  if(!input||!output)return invalid();
+  const constraint=sha([row.source_ref,input]);
+  findings.push({classification:'SEMANTIC_'+row.kind,
+   clause:{clause_id:'semantic:'+constraint.slice(7,39),kind:'USER_PASSAGE',
+    source_ref:row.source_ref,exact_source_text:row.source_quote},
+   evidence_refs:[row.source_ref,'chat-request:'+origin.packet.origin_request_id],
+   semantic_spans:{input,output},observed_proposal_omitted_condition:row.kind==='DROPPED_CONDITION'});
+ }
+ return result('SOURCE_BOUND_CANDIDATES_ONLY',findings);
+}
+export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answer,semanticReview=null,
  priorTurns=[],continuityRootId,sourceExposures=[],exposureCoverage='UNAVAILABLE'}={}){
  assertAuthenticatedChatOrigin({origin,message:origin?.packet?.raw_content,requestId,sourceRef});
  const boundary='CHAT_COGNITION_TO_PUBLICATION';
@@ -318,6 +351,9 @@ export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answ
    findings.push({clause:c,classification:'CONVERSATIONAL_PROHIBITION_CONFLICT',
     evidence_refs:[c.source_ref,'chat-request:'+requestId],observed_proposal_omitted_condition:false});
  }
+ // No phrase match or prior parser label is required for a semantic finding.
+ const semantic=bindSemanticReview(semanticReview,origin,sourceRef,priorTurns,answer);
+ findings.push(...semantic.findings);
  const exposed=new Map();
  const add=x=>{if(typeof x?.source_ref==='string'&&x.source_ref.length<=1000&&
   typeof x.source_kind==='string'&&x.source_kind.length<=120)
@@ -331,7 +367,9 @@ export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answ
   const x={occurrence_id:occurrenceId,constraint_id:constraintId,clause_id:f.clause.clause_id,
    origin_constraint_type:f.clause.kind,boundary_transition:boundary,classification:f.classification,
    evidence_refs:f.evidence_refs,source_text_digest:sha(f.clause.exact_source_text),
-   state:'DISCREPANCY_DETECTED',assessment_basis:'BOUNDED_TEXTUAL_PROPOSAL_CANDIDATE',
+   state:'DISCREPANCY_DETECTED',
+   ...(f.semantic_spans?{assessment_basis:'MODEL_SEMANTIC_CANDIDATE',semantic_spans:f.semantic_spans}:
+     {assessment_basis:'BOUNDED_TEXTUAL_PROPOSAL_CANDIDATE'}),
    independently_adjudicated:false,actual_effect_verified:false,auto_repair_authorized:false,
    untrusted_source_exposure:[...exposed.values()].some(x=>/UNTRUSTED|QUOTED|ATTRIBUTED|NOT_EXTERNAL_TRUTH|UNCLASSIFIED|UNKNOWN/i.test(x.source_kind))?'CO_OCCURRING_EXPOSURE_NOT_CAUSATION':'NO_EXPOSURE_RECORDED_NOT_PROOF_OF_ABSENCE'};
   return [occurrenceId,x];
@@ -343,6 +381,8 @@ export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answ
   origin_integrity_status:'ALIGNED',state:items.length?'DISCREPANCY_DETECTED':'INDETERMINATE_MISSING_EVIDENCE',
   comparison_evidence:projectComparisonEvidence({kind:'INTENT_PRESERVATION',referenceRef:packetId,observationRef:'chat-request:'+requestId,
    findings:items.map(x=>({reference_ref:x.constraint_id,observation_ref:'chat-request:'+requestId,finding_ref:x.occurrence_id}))}),
+  semantic_review:{status:semantic.status,candidate_count:semantic.findings.length,
+   independent_verification:false,execution_authorized:false},
   coverage:{detector_version:CONVERSATIONAL_CONTINUITY_VERSION,typed_intake_version:origin.typed_epistemic_intake.version,
    checked_constraint_types:[...new Set(covered.map(c=>c.kind))],
    checked_clause_ids:covered.slice(0,64).map(c=>c.clause_id),
