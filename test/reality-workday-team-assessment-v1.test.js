@@ -116,7 +116,7 @@ test('GitHub source evidence does not invent customer sales or automated competi
 test('company workforce questions use a dedicated non-shift read-only Chat path',()=>{
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  const context=readFileSync(new URL('../src/reality-employee-shift-chat-context-v1.js',import.meta.url),'utf8');
- assert.match(api,/readVerifiedRealityCompanyWorkforceForChat\(\{\s*session,message:text,db:isolated\s*\}\)/);
+ assert.match(api,/readVerifiedRealityCompanyWorkforceForChat\(\{\s*session,message:text,includeEvidence:readPlan\?domain\('WORKFORCE'\)\|\|domain\('TEAM'\):undefined,db:isolated\s*\}\)/);
  assert.match(api,/\.\.\.workerWakeObservations,\s*\.\.\.companyWorkforceObservations/);
  assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);
  assert.doesNotMatch(api,/runLiveIntelligenceOrchestration/);
@@ -165,7 +165,11 @@ test('categories route across employees without manufacturing competitor jobs',(
  const d=fixture(Array(6).fill('OPEN_ISSUE'));
  d.items.forEach((x,i)=>{
   x.category=['bugs','security','integrations','research','customer','research'][i];
-  x.title=i===5?'Competitor capability analysis request':'Existing issue '+i;
+  x.title=i===3?'Competitor capability analysis request':'Existing issue '+i;
+  if(i===5){
+   x.source_category_ids=['research'];
+   x.source_label_ids=['research','marketing_competitive'];
+  }
  });
  const routed=routeRealityWorkCategoriesToEmployees(d);
  const expected={
@@ -178,6 +182,7 @@ test('categories route across employees without manufacturing competitor jobs',(
  assert.equal(routed.first_pilot_employee.candidate_count,1);
  assert.equal(routed.assigned_category_candidates,6);
  const marketer=routed.employee_assignments.find(x=>x.employee_function_id==='marketing_competitive');
+ assert.equal(marketer.candidate_jobs[0].finding_id,d.items[5].finding_id);
  assert.equal(marketer.candidate_jobs[0].current_source_proof,
   'PROVIDER_OBSERVATION_REQUIRES_INDEPENDENT_VALIDATION');
  assert.equal(marketer.candidate_jobs[0].nasa_software_fault_reference,null);

@@ -8,10 +8,10 @@ const SHA=/^[a-f0-9]{64}$/;
 const COMMIT=/^[a-f0-9]{40}$/;
 const relevant=text=>/\b(reality|repair|upgrade|budget|evaluation|capabilit(?:y|ies)|install|approve|approval|proof|verified|risk|benefit|cost|chat|progress|frozen|pr|original job)\b/i.test(String(text||''));
 export async function readVerifiedResearchUpgradeForChat({
- session,message,env=process.env,
+ session,message,includeEvidence=null,env=process.env,
  db=resolveReliabilityBenchmarkDb(env),fetchImpl=fetch
 }={}){
- if(!relevant(message)||env.VERCEL_ENV!=='preview'||
+ if(!(includeEvidence??relevant(message))||env.VERCEL_ENV!=='preview'||
    !UUID.test(session?.user_id)||
    !db?.strictSecrets||!db.secretKey||db.url!==session?.config?.url||
    db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||

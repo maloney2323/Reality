@@ -211,6 +211,12 @@ const WORK_CATEGORY_EMPLOYEE_OWNER=Object.freeze({
  customer:'experience_onboarding',
  operations:'infrastructure_operations',
 });
+// Existing role IDs only. A provider label cannot nominate an arbitrary
+// employee, change the authority of a job or bypass independent review.
+const specialistByCategory=Object.freeze({research:'marketing_competitive',customer:'sales_customer_success'});
+export const employeeCategoryIds=Object.freeze(Object.keys(WORK_CATEGORY_EMPLOYEE_OWNER));
+const roleIds=new Set([...Object.values(WORK_CATEGORY_EMPLOYEE_OWNER),...Object.values(specialistByCategory)]);
+export const isEmployeeRoleId=id=>roleIds.has(id);
 const REALITY_SOURCE_URL=/^https:\/\/github\.com\/maloney2323\/Reality\/(?:issues|pull|actions\/runs)\/[1-9]\d*$/;
 export function routeRealityWorkCategoriesToEmployees(brief,{
  pilotEmployee='software_engineering'
@@ -235,11 +241,16 @@ export function routeRealityWorkCategoriesToEmployees(brief,{
    throw Error('REALITY_EMPLOYEE_CATEGORY_SOURCE_UNVERIFIED');
   if(seenIds.has(id)||seenSources.has(url))continue;
   seenIds.add(id);seenSources.add(url);
-  let owner=WORK_CATEGORY_EMPLOYEE_OWNER[category];
-  if(category==='research'&&/\b(competitor|competitive|market positioning)\b/i.test(finding.title))
-   owner='marketing_competitive';
-  if(category==='customer'&&/\b(support|retention|renewal|sales)\b/i.test(finding.title))
-   owner='sales_customer_success';
+  const categoryIds=Array.isArray(finding.source_category_ids)?finding.source_category_ids:[];
+  const roles=Array.isArray(finding.source_label_ids)?
+   [...new Set(finding.source_label_ids.filter(id=>byRole.has(id)))]:[];
+  const defaultOwner=Object.hasOwn(WORK_CATEGORY_EMPLOYEE_OWNER,category)?WORK_CATEGORY_EMPLOYEE_OWNER[category]:null;
+  if(categoryIds.length>1||roles.length>1||categoryIds.length===1&&categoryIds[0]!==category||
+     roles.length===1&&(!categoryIds.length||roles[0]!==defaultOwner&&roles[0]!==specialistByCategory[category])){
+   unassigned.push(Object.freeze({finding_id:id,category,reason:'CONFLICTING_SOURCE_CLASSIFICATION'}));
+   continue;
+  }
+  const owner=defaultOwner&&categoryIds.length===1&&roles.length===1?roles[0]:defaultOwner;
   if(!owner||!byRole.has(owner)){
    unassigned.push(Object.freeze({finding_id:id,category,reason:'UNRECOGNIZED_CATEGORY_REQUIRES_OWNER_CLASSIFICATION'}));
    continue;

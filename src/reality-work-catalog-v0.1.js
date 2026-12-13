@@ -18,6 +18,19 @@ const PROVIDER_MAX_PAGES=5;
 const CATALOG_MAX_VISIBLE_FINDINGS=1200;
 const safeString=(v,max=220)=>String(v||'').slice(0,max);
 const id=(type,v)=>'catalog:'+crypto.createHash('sha256').update(type+':'+v).digest('hex').slice(0,32);
+import {employeeCategoryIds as catalogCategories,isEmployeeRoleId} from './reality-workday-team-assessment-v1.js';
+// Only exact taxonomy IDs from provider metadata can specialize an
+// assignment. Issue text is still a provisional triage hint for display.
+function catalogMetadata(record,fallback){
+ const ids=[...new Set((Array.isArray(record.labels)?record.labels:[])
+  .map(label=>typeof label==='string'?label:label?.name)
+  .filter(id=>typeof id==='string'&&/^[a-z_]{1,64}$/.test(id)))];
+ const categories=ids.filter(id=>catalogCategories.includes(id));
+ return {
+  category:categories.length===1?categories[0]:category(record.title,fallback),
+  source_category_ids:categories,source_label_ids:ids.filter(isEmployeeRoleId)
+ };
+}
 const category=(label,defaultCategory)=>{
  const s=safeString(label,400).toLowerCase();
  // A capability gap found during a real job is an improvement opportunity,
@@ -163,7 +176,7 @@ export async function buildRealityWorkCatalog({
    if(!url||!Number.isSafeInteger(issue.number))continue;
    findings.push({
     finding_id:id('issue',issue.number),title:'Review open issue #'+issue.number+': '+safeString(issue.title),
-    category:category(issue.title,'operations'),
+    ...catalogMetadata(issue,'operations'),
     finding_type:'OPEN_ISSUE',state:'TRACKED_NEEDS_REVIEW',
     reason:'GitHub issue is open. Its completion, priority and business impact have not been independently established.',
     source:'github_issues',evidence_refs:[url],
@@ -182,7 +195,7 @@ export async function buildRealityWorkCatalog({
    findings.push({
     finding_id:id('pr',pr.number),
     title:'Review '+(pr.draft?'draft ':'')+'PR #'+pr.number+': '+safeString(pr.title),
-    category:category(pr.title,'upgrades'),
+    ...catalogMetadata(pr,'upgrades'),
     finding_type:'OPEN_PULL_REQUEST',state:pr.draft?'DRAFT_AWAITING_REVIEW':'OPEN_AWAITING_REVIEW',
     reason:'GitHub pull request is open. Code review, testing and merge authority remain separate. This is tracked work, not evidence of a deployed improvement.',
     source:'github_pull_requests',evidence_refs:[url],execution_work_item:null,
@@ -213,10 +226,7 @@ export async function buildRealityWorkCatalog({
  const ranked=prioritizeEvidenceBackedFindings(findings);
  if(ranked.length>CATALOG_MAX_VISIBLE_FINDINGS)
   failures.push('Work Center display bound reached; more provider records exist');
- const groups=Object.fromEntries([
-  'customer','bugs','upgrades','features','reliability','integrations',
-  'security','operations','research','automation',
- ].map(k=>[k,ranked.filter(w=>w.category===k).length]));
+ const groups=Object.fromEntries(catalogCategories.map(k=>[k,ranked.filter(w=>w.category===k).length]));
  return Object.freeze({
   version:'reality-work-catalog-v0.1',
   status:failures.length?'PARTIAL':'OBSERVED',

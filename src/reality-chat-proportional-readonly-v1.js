@@ -3,6 +3,7 @@
 // without creating another shift, job, installation or authority engine.
 // Final saved-reply authority remains the existing atomic owner/goal CAS
 // in /api/reality/personal-chat. This module has NO provider write tools.
+import {matchesPrivateReadPlan} from './reality-model-gateway-v0.1.js';
 import {Universe} from './reality-universe-interface-v1.js';
 import {requestsEmployeeOperatingPlan} from './reality-employee-shift-chat-context-v1.js';
 import {runRealityCognitiveRuntime}
@@ -298,7 +299,7 @@ export function renderEmployeeOperatingPlan({plan,ownerId,ownerContext}={}){
  return {answer:lines.join('\n'),facts:rows};
 }
 export async function generateProportionalReadOnlyReply({
- message,conversationId,requestId,ownerId,sourceRef,originSignal=null,
+ message,conversationId,requestId,ownerId,sourceRef,originSignal=null,readPlan=null,
  verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,provisionalGoalEvidence=null,
  verifiedUniverseObservations=[],operationalTimeHorizon=null,maintenanceProgress=null,employeeOperatingPlan=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
  runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false,integratedClaimReview=false,onActivity=()=>{}
@@ -322,8 +323,11 @@ export async function generateProportionalReadOnlyReply({
    role:t.role,text:t.text,source_ref:t.source_ref,
    request_id:t.request_id
   }));
- const strictOperational=requiresSourceRenderedOperationalReply(message);
- const continuation=isMaintenanceNextStepFollowUp(message);
+ const plan=matchesPrivateReadPlan(readPlan,originSignal)?readPlan:null;
+ if(readPlan&&!plan)fail('READ_PLAN_SCOPE_MISMATCH');
+ const strictOperational=requiresSourceRenderedOperationalReply(message)||
+  plan?.purpose==='STATUS'||plan?.purpose==='WORK_REQUEST'||(plan&&requireClaimAssessment===true);
+ const continuation=plan?plan.purpose==='MAINTENANCE_FOLLOW_UP'&&!strictOperational:isMaintenanceNextStepFollowUp(message);
  const expandedReadOnlyCheck=comprehensiveRead===true&&!strictOperational;
  const maintenance=(continuation||strictOperational||comprehensiveRead===true)&&
   maintenanceProgress?.status==='OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED'&&
@@ -380,7 +384,7 @@ export async function generateProportionalReadOnlyReply({
   });
  }
  const started=Date.now();
- const sourcePlan=requestsEmployeeOperatingPlan(message)?renderEmployeeOperatingPlan({plan:employeeOperatingPlan,ownerId,ownerContext}):null;
+ const sourcePlan=(plan?plan.purpose==='EMPLOYEE_PLAN'&&!strictOperational:requestsEmployeeOperatingPlan(message))?renderEmployeeOperatingPlan({plan:employeeOperatingPlan,ownerId,ownerContext}):null;
  const useIntegratedClaims=integratedClaimReview===true&&!strictOperational&&publicResearchEnabled!==true&&publicResearchAvailable!==true&&
   (requireClaimAssessment||snapshot.facts.length>0||Boolean(ownerContext?.currently_authorized_shift||operationalTimeHorizon?.present?.obligations?.length));
  const runtimeInput={
@@ -522,7 +526,7 @@ export async function generateProportionalReadOnlyReply({
     released='The available owner-scoped evidence does not establish the operational assertion in my draft. I have withheld that assertion; the actual outcome remains unverified.';
     // One bounded advice-only revision. Never relax strict source rendering,
     // use hosted search during repair, or retry a slow request.
-    if(!useIntegratedClaims&&/\b(?:explain|recommend|advice|options|why|how|what should)\b/i.test(message)&&
+    if(!useIntegratedClaims&&
        publicResearchEnabled!==true&&publicResearchAvailable!==true&&Date.now()-started<18000){
      const initial=claimAssessment;
      const deadline=AbortSignal.timeout(12000);

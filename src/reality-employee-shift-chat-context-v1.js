@@ -27,7 +27,7 @@ export async function readVerifiedEmployeeShiftForChat({
  session,message,env=process.env,
  db=resolveReliabilityBenchmarkDb(env),fetchImpl=fetch,now=new Date(),briefOnly=false
 }={}){
- if(!relevant(message)||env.VERCEL_ENV!=='preview'||
+ if((briefOnly!==true&&!relevant(message))||env.VERCEL_ENV!=='preview'||
   !UUID.test(session?.user_id)||!db?.strictSecrets||!db.secretKey||
   db.url!==session?.config?.url||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
@@ -306,10 +306,10 @@ export async function readRileySourceWorkSnapshot({
  return verifyRileySourceWorkSnapshot(raw,{now});
 }
 export async function readVerifiedRileySourceWorkForChat({
- session,message,env=process.env,db=resolveReliabilityBenchmarkDb(env),
+ session,message,includeEvidence=null,env=process.env,db=resolveReliabilityBenchmarkDb(env),
  fetchImpl=fetch,now=new Date()
 }={}){
- if(!rileyWorkRequested(message))return [];
+ if(!(includeEvidence??rileyWorkRequested(message)))return [];
  let snapshot;
  try{snapshot=await readRileySourceWorkSnapshot({
   session,env,db,fetchImpl,now
@@ -349,11 +349,11 @@ export async function readVerifiedRileySourceWorkForChat({
  * creating, inspecting or authorizing an employee-shift work order.
  */
 export async function readVerifiedRealityCompanyWorkforceForChat({
- session,message,env=process.env,
+ session,message,includeEvidence=null,env=process.env,
  db=resolveReliabilityBenchmarkDb(env),
  now=new Date()
 }={}){
- if(!companyRequested(message)||env.VERCEL_ENV!=='preview'||
+ if(!(includeEvidence??companyRequested(message))||env.VERCEL_ENV!=='preview'||
   !UUID.test(session?.user_id)||!db?.strictSecrets||!db.secretKey||
   db.url!==session?.config?.url||
   db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
@@ -414,10 +414,10 @@ const weeklyRequested=message=>
  /\b(?:workweek|work week|weekly|week|schedule|scheduled|scheduling|staffing|employee|employees|workload|capacity|hours|unfilled|underfilled|assignments|role allocation|not enough work)\b/i
  .test(String(message||''));
 export async function readVerifiedWeeklyWorkloadForChat({
- session,message,env=process.env,now=new Date(),
+ session,message,includeEvidence=null,env=process.env,now=new Date(),
  catalogBuilder=buildRealityWorkCatalog
 }={}){
- if(!weeklyRequested(message))return [];
+ if(!(includeEvidence??weeklyRequested(message)))return [];
  if(env.VERCEL_ENV!=='preview'||!UUID.test(session?.user_id||'')||
   typeof session?.config?.url!=='string'||
   session.config.url!=='https://'+env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF+'.supabase.co'||

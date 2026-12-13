@@ -1,7 +1,8 @@
 // Isolated, authenticated Personal Reality conversation. No customer actions.
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
-import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,isRoutineSocialTurn,isArchitectureDesignDiscussion,isMaintenanceNextStepFollowUp}
+import {interpretPrivateChatRead} from '../../src/reality-model-gateway-v0.1.js';
+import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,isMaintenanceNextStepFollowUp}
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigger-v1.0.js';
 import {collectOptionalChatEvidence,incidentReadCheck} from '../../src/reality-chat-optional-evidence-v1.js';
@@ -469,16 +470,27 @@ export default async function handler(req,res){
   // One shared evidence window. The explicit goal transaction has already returned.
   stage='READ_ONLY_BOUNDED_CONTEXT';
   const recent=history.messages.filter(x=>x.request_id!==requestId).slice(-18);
-  const routineSocial=isRoutineSocialTurn(text);
-  const designDiscussion=isArchitectureDesignDiscussion(text,recent);
-  const requestsOperatingPlan=requestsEmployeeOperatingPlan(text);
-  const wantsContext=!routineSocial&&!designDiscussion&&(requestsOperatingPlan||workInstruction||needsRealityCapabilityInspection(text,recent)||/\b(past|present|future|universe|ceo|reality|work|job|shift|goal|history|yesterday|today|tomorrow|remember|progress|status|done|next|revision|release|receipt|approval|worker|continuity|recovery|blocker|capability|capabilities)\b/i.test(text)||
-   (/\b(it|that|this|they|them)\b/i.test(text)&&recent.some(t=>t.role==='user'&&needsRealityCapabilityInspection(t.text,[]))));
-  const comprehensiveRead=wantsContext&&needsRealityCapabilityInspection(text,recent);
+  const model=process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini';
+  const readPlan=await interpretPrivateChatRead({origin:originSignal,message:text,requestId,
+   sourceRef:recordedUser.source_ref,priorTurns:recent,apiKey:key,model});
+  const purpose=readPlan?.purpose;
+  const domain=name=>readPlan?.domains.includes(name);
+  // The pre-save signed intake check can require stricter handling. A
+  // proposal can never waive it or convert a chat into a work command.
+  const semanticWork=purpose==='WORK_REQUEST';
+  const sourceRequired=requiresSourceRenderedOperationalReply(text)||workInstruction||semanticWork||purpose==='STATUS';
+  const maintenanceRead=purpose==='MAINTENANCE_FOLLOW_UP'||domain('MAINTENANCE')||
+   (!readPlan&&isMaintenanceNextStepFollowUp(text));
+  const requestsOperatingPlan=readPlan?purpose==='EMPLOYEE_PLAN':requestsEmployeeOperatingPlan(text);
+  const wantsContext=sourceRequired||maintenanceRead||requestsOperatingPlan||
+   purpose==='OWNER_CONTEXT'||Boolean(readPlan?.domains.length);
+  const comprehensiveRead=wantsContext&&(sourceRequired||maintenanceRead||
+   (readPlan?domain('CAPABILITIES'):needsRealityCapabilityInspection(text,recent)));
+  const allowPublic=purpose==='PUBLIC_RESEARCH'&&!wantsContext;
   const evidenceBudgetMs=comprehensiveRead?12000:5000;
   const contextStarted=Date.now();
   const contextReaders=[
-   ...(comprehensiveRead||requiresSourceRenderedOperationalReply(text)||isMaintenanceNextStepFollowUp(text)?[{
+   ...(comprehensiveRead||maintenanceRead?[{
     id:'maintenance_progress',timeoutMs:6800,
     read:()=>readMaintenanceChatProgress({session,db:isolated,call:shiftRpc}),
     validate:v=>v===null||v?.status==='OWNER_MAINTENANCE_CHAT_PROGRESS_VERIFIED'&&
@@ -519,12 +531,12 @@ export default async function handler(req,res){
    // independent of the employee-shift dashboard's readback success.
    // A model MUST NOT infer "missing engine" from absent optional evidence.
    {id:'self_visibility',timeoutMs:evidenceBudgetMs,read:()=>readOperationalSelfVisibilityForChat({
-      session,message:text,priorTurns:recent,
+      session,message:text,priorTurns:recent,includeInventory:readPlan?domain('CAPABILITIES'):undefined,
       db:isolated,readBudgetMs:evidenceBudgetMs-1000}),validate:v=>Array.isArray(v?.observations),fallback:null},
    {id:'market',read:()=>readVerifiedMarketStageForChat({
-      session,message:text,db:isolated}),validate:Array.isArray,fallback:[]},
+      session,message:text,includeEvidence:domain('MARKET'),db:isolated}),validate:Array.isArray,fallback:[]},
    {id:'upgrade',read:()=>readVerifiedResearchUpgradeForChat({
-      session,message:text,db:isolated}),validate:Array.isArray,fallback:[]},
+      session,message:text,includeEvidence:domain('UPGRADE'),db:isolated}),validate:Array.isArray,fallback:[]},
    {id:'employee_shift',timeoutMs:evidenceBudgetMs,read:()=>readVerifiedEmployeeShiftForChat({
       session,message:text,db:isolated,briefOnly:true}),validate:Array.isArray,fallback:[]},
    // Same canonical source-review allocation read model as Home. An optional
@@ -533,14 +545,14 @@ export default async function handler(req,res){
     readOwnerEmployeeOperatingPlanForChat({session,db:isolated}),
     validate:v=>v?.status==='OWNER_EMPLOYEE_OPERATING_PLAN_READ_ONLY'&&v.owner_id===session.user_id&&v.execution_authorized===false,fallback:null}]:[]),
    {id:'weekly_workload',read:()=>readVerifiedWeeklyWorkloadForChat({
-      session,message:text}),validate:Array.isArray,fallback:[]},
+      session,message:text,includeEvidence:domain('WEEKLY')}),validate:Array.isArray,fallback:[]},
    {id:'worker_wake',read:()=>readVerifiedIndependentWorkerForChat({
-      session,message:text,db:isolated}),
+      session,message:text,includeEvidence:domain('INDEPENDENT_WORKER'),db:isolated}),
      validate:Array.isArray,fallback:[]},
    {id:'workforce',read:()=>readVerifiedRealityCompanyWorkforceForChat({
-      session,message:text,db:isolated}),validate:Array.isArray,fallback:[]},
+      session,message:text,includeEvidence:readPlan?domain('WORKFORCE')||domain('TEAM'):undefined,db:isolated}),validate:Array.isArray,fallback:[]},
    {id:'riley_sources',read:()=>readVerifiedRileySourceWorkForChat({
-      session,message:text,db:isolated}),validate:Array.isArray,fallback:[]},
+      session,message:text,includeEvidence:domain('BACKLOG'),db:isolated}),validate:Array.isArray,fallback:[]},
    {id:'native263',read:()=>readVerifiedNative263TemporalForChat({
       session,db:isolated}),validate:Array.isArray,fallback:[]},
    {id:'settlements',read:()=>readVerifiedOwnerCompletedWorkForChat({
@@ -598,7 +610,8 @@ export default async function handler(req,res){
   // Recheck the same server-owned read once, alongside cognition. Neither
   // a skipped context read nor an empty verified list is a failure.
   const check=incidentReadCheck(ctx,contextReaders,comprehensiveRead?evidenceBudgetMs:1800);
-  if(check&&verifiedOwnerShift&&isolated?.url===session.config.url)
+  if(check&&verifiedOwnerShift&&isolated?.url===session.config.url&&
+     (workInstruction||requiresSourceRenderedOperationalReply(text)))
    evidenceReturn=returnConfirmedEvidenceRead({db:isolated,ownerId:session.user_id,
     shiftId:verifiedOwnerShift.active_owner_shift_id,...check});
   stage='OWNER_ORIGINAL_WORK_READBACK';
@@ -719,15 +732,15 @@ export default async function handler(req,res){
     operationalTimeHorizon:operationalHorizon,maintenanceProgress:optionalContext.values.maintenance_progress??null,
     employeeOperatingPlan:requestsOperatingPlan?optionalContext.values.employee_operating_plan:null,
     currentWorkHandoff:currentHandoff,
-    comprehensiveRead,requireClaimAssessment:workInstruction,integratedClaimReview:true,onActivity:activity,
-    publicResearchEnabled:isPublicResearchRequest(text),
-    publishedResearchReferences:publishedReferencesForChat(text),
+    comprehensiveRead,requireClaimAssessment:workInstruction||semanticWork,readPlan,integratedClaimReview:true,onActivity:activity,
+    publicResearchEnabled:isPublicResearchRequest(text)&&allowPublic,
+    publishedResearchReferences:allowPublic?publishedReferencesForChat(text):[],
     // Optional hosted public research for general conversation. Owner-scoped
     // operational evidence and private history are never submitted to the
     // hosted search lane; the same cognitive runtime selects its read tool.
-    publicResearchAvailable:process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'&&
+    publicResearchAvailable:allowPublic&&process.env.REALITY_CHAT_PUBLIC_RESEARCH_AUTO_ENABLED==='true'&&
       isStandalonePublicResearchCandidate(text),
-    model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini',
+    model,
     ownerContext:wantsContext?Universe.projectOwnerConversationContext({
      projection:ownerUniverse,conversationGoal,shift,handoff:currentHandoff,
      selfVisibilityObservations,ownerTime:t,finalLoopObservations:scopedReturn,
@@ -808,7 +821,7 @@ export default async function handler(req,res){
     read_only_conversation:true,transient_answer_only:!publication,
     final_signal_integrity:finalSignal,
     ...(maintenanceFollowUp?{maintenance_follow_up:maintenanceFollowUp}:{}),
-    ...(currentHandoff&&(workInstruction||requiresSourceRenderedOperationalReply(text))?{work_handoff:currentHandoff}:{}),
+    ...(currentHandoff&&sourceRequired?{work_handoff:currentHandoff}:{}),
     original_request_id:requestId,replayed:false,
     continuity:{history_source:'AUTHENTICATED_SUPABASE_RLS',current_answer_persisted:Boolean(publication),
      coverage:history.history_status,recovered_messages:history.messages.length,
@@ -827,7 +840,7 @@ export default async function handler(req,res){
      research_readback:advisory.research_readback||null,
      advisory_repair:advisory.advisory_repair||null,
      independently_verified_semantic_correctness:false,business_outcome_verified:false,external_actions_authorized:false},
-    contextual_readback_status:{evidence:ctx.status,unavailable_sources:ctx.unavailable,missing_context_is_not_evidence_of_no_work:true,grants_execution_authority:false},
+    contextual_readback_status:{read_purpose:purpose??'UNAVAILABLE',evidence:ctx.status,unavailable_sources:ctx.unavailable,missing_context_is_not_evidence_of_no_work:true,grants_execution_authority:false},
     execution:{status:'NOT_EXECUTED',external_actions_authorized:false,installation_authorized:false},
     response_timing:{total_ms:Date.now()-chatStartedAt,optional_context_wait_ms:optionalContextWaitMs,governed_cognition_ms:governedCognitionMs}});
   }

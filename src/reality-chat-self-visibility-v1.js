@@ -235,11 +235,11 @@ export async function readCurrentContinuitySelfVisibility({session,db,env=proces
  }catch{return null}
 }
 export async function readRealitySelfVisibilityForChat({
- session,message,priorTurns=[],env=process.env,db=null,
+ session,message,priorTurns=[],includeInventory=null,env=process.env,db=null,
  fetchImpl=fetch,callRpc=shiftRpc,readBudgetMs=4000,
  readSource=readPinnedArchitectureManifest,readAudit=ownerAudit,readCurrent=readCurrentContinuitySelfVisibility
 }={}){
- if(!needsRealityCapabilityInspection(message,priorTurns)||
+ if(!(includeInventory??needsRealityCapabilityInspection(message,priorTurns))||
    env.VERCEL_ENV!=='preview'||!SHA.test(env.VERCEL_GIT_COMMIT_SHA||'')||
    !UUID.test(session?.user_id||'')||
    !db?.strictSecrets||db.url!==session?.config?.url||

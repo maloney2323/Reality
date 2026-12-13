@@ -145,6 +145,11 @@ function provider(){
   }
   if(u.hostname==='api.openai.com'){
    const body=JSON.parse(opts.body||'{}');
+   if(body.text?.format?.name==='reality_read_needs'){
+    const turn=JSON.parse(body.input[1].content[0].text);
+    return Response.json({status:'completed',output_text:JSON.stringify({
+     purpose:'CONVERSATION',domains:[],quote:turn.current.slice(0,80)})});
+   }
    if(body.text?.format?.name==='reality_semantic_review'){
     const payload=JSON.parse(body.input[1].content[0].text);
     const items=payload.conversation_evidence?.candidates||[];
@@ -225,6 +230,8 @@ test('sign in, recover signed-in session, persist two real chat turns, restore h
    conversation_id:p.conversation,request_id:firstRequest,message:'First question about the estimate.'},cookie);
   assert.equal(first.status,200,JSON.stringify(first.payload));
   assert.equal(first.payload.answer,'First answer saved.');
+  assert.equal(first.payload.contextual_readback_status.read_purpose,'CONVERSATION');
+  assert.equal(first.payload.contextual_readback_status.grants_execution_authority,false);
   assert.equal(first.payload.continuity.current_answer_persisted,true);
   assert.equal(first.payload.reliability.canonical_epistemic_state.status,'NOT_ASSERTED_FOR_READ_ONLY_CHAT');
   assert.equal(first.payload.reliability.chat_lane,'PROPORTIONAL_READ_ONLY');

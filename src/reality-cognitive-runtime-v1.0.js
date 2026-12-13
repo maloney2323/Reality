@@ -12,12 +12,6 @@ function textOf(message) {
   return String(message || '').trim();
 }
 
-function needsDeepReasoning(message) {
-  const q = textOf(message).toLowerCase();
-  return /\b(why|how should|what do you think|assessment|assess|analy[sz]e|audit|inspect|compare|research|investigate|prove|evidence|architecture|capability|governance|builder|reality|plan|strategy|problem|broken|wrong)\b/.test(q)
-    || q.length > 1800;
-}
-
 function buildCognitionContext(systemContext, universeEntries) {
   const entries = Array.isArray(universeEntries) ? universeEntries.slice(0, 100) : [];
   return {
@@ -103,10 +97,11 @@ export async function runRealityCognitiveRuntime({
   // analysis lanes plus synthesis. Keep ordinary deep cognition unchanged.
   // The trusted owner Chat endpoint chooses this lane, not the user's
   // vocabulary. Deep independent model lanes remain opt-in for audit tasks.
-  if (!['AUTO','CONVERSATION'].includes(cognitionEffort))
+  if (!['AUTO','CONVERSATION','ANALYSIS'].includes(cognitionEffort))
     throw new Error('COGNITION_EFFORT_NOT_AUTHORIZED');
   if (cognitionEffort === 'CONVERSATION' ||
-      !needsDeepReasoning(message) || publicResearchEnabled === true) {
+      (cognitionEffort === 'AUTO' && !(Array.isArray(universeEntries) && universeEntries.length)) ||
+      publicResearchEnabled === true || publicResearchAvailable === true) {
     const result = await invokeRealityModel({
       governedSignal,
       systemContext: cognitionContext,
