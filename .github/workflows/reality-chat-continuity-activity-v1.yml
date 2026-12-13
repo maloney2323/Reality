@@ -94,3 +94,27 @@ jobs:
           if(errors.length){console.error(errors.join('\n'));process.exitCode=1;}
           else console.log('Frozen protections and supplemental detector-miss probes passed; live acceptance remains separate.');
           NODE
+
+  bounded-real-model-read-qualification:
+    if: github.event.pull_request.number == 502 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'refactor/universe-thin-worker-20261208'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Limit provider calls to the authorized qualification revision
+        id: scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "348293b6cd60c7c5b00de88664de7e7c8cc3ee8e" ]]; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Compare unseen wording and evidence states with the real OpenAI model
+        if: steps.scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: node scripts/run-reality-governed-read-qualification.mjs
