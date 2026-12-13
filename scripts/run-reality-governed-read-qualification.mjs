@@ -321,6 +321,14 @@ console.log(JSON.stringify({case:'semantic history recall with no shared query p
  console.log('SYNTHETIC: bilingual category suggestions, abstention and paired research relevance passed');
 }
 
+const failures=[];
+function recordSyntheticPlan(body){
+ const output=body.output_text??body.output?.flatMap(item=>item.content||[]).find(x=>x.type==='output_text')?.text;
+ try{
+  const {purpose,evidence,domains,references,qualifications}=JSON.parse(output);
+  console.log(JSON.stringify({syntheticPlan:body.id,purpose,evidence,domains,references,qualifiers:qualifications?.map(q=>q.kind)}));
+ }catch{console.log('Missing structured synthetic response',body.status)}
+}
 const semanticCases=[
  ['How much of our employee workweek is unfilled?',r=>r.domain('WEEKLY')&&!r.requestsOperatingPlan&&!r.workInstruction],
  ['Hello Reality, how is the shift going?',r=>r.sourceRequired&&!r.workInstruction],
@@ -343,14 +351,16 @@ for(const [i,[message,accept]] of semanticCases.entries()){
    assert.equal(url,'https://api.openai.com/v1/responses');
    assert.equal(body.store,false);assert.equal(body.tools,undefined);assert.equal(body.model,model);
    const result=await fetch(url,options);
-   responseId=(await result.clone().json()).id;
+   const response=await result.clone().json();
+   recordSyntheticPlan(response);
+   responseId=response.id;
    return result;
   }});
  const route=planAuthenticatedChatReads({message,origin,readPlan,allowAutomaticPublicSearch:true});
  const passed=Boolean(responseId&&readPlan?.evidence&&accept(route)&&route.execution_authorized===false);
  console.log(JSON.stringify({case:'saved-turn evidence '+i,provider:'LIVE_OPENAI',evidence:'SYNTHETIC',
   responseId,purpose:route.purpose,requirement:readPlan?.evidence,passed}));
- assert.ok(passed,'Saved turn semantic routing '+i);
+ if(!passed)failures.push('Saved turn semantic routing '+i);
 }
 
 {
@@ -380,6 +390,7 @@ for(const [i,[message,expected]] of [
   assert.equal(body.store,false);assert.equal(body.tools,undefined);assert.equal(body.model,model);
   const result=await fetch(url,options);
   const response=await result.clone().json();
+  if(body.text.format.name==='reality_read_needs')recordSyntheticPlan(response);
   if(response.id&&response.status==='completed')responses.push(response.id);
   return result;
  };
@@ -390,5 +401,7 @@ for(const [i,[message,expected]] of [
  const passed=Boolean(readPlan?.evidence&&responses.length>0&&(!expected||responses.length===2)&&
   route.publicResearchEnabled===expected&&!route.publicResearchAvailable&&!route.execution_authorized);
  console.log(JSON.stringify({case:'manual public lookup '+i,provider:'LIVE_OPENAI',evidence:'SYNTHETIC',responses,passed}));
- assert.ok(passed,'Manual lookup scope '+i);
+ if(!passed)failures.push('Manual lookup scope '+i);
 }
+
+assert.deepEqual(failures,[],'Synthetic saved-turn and manual lookup qualification');
