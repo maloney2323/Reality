@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {projectOwnerRealityUniverseForChat}
  from '../src/reality-chat-universe-cognitive-projection-v1.js';
-import {needsRealityCapabilityInspection}
- from '../src/reality-chat-self-visibility-v1.js';
+import {interpretPrivateChatRead} from '../src/reality-model-gateway-v0.1.js';
+import {planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 
 const ownerRoot='a61c7791-9d0d-4969-881b-05af149e37ae';
 const world='personal:chat:'+'f'.repeat(64);
@@ -42,12 +42,27 @@ const selfAudit={
  execution_authorized:false
 };
 
-test('underlying LLM Universe awareness is an owner source-inspection request',()=>{
+test('Universe inspection follows the authenticated evidence plan across different requests',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
  for(const q of [
   'The Universe should carry all this stuff and be available to underlying LLMs',
   'Can Reality use its Universe to see its capabilities?',
   'Why is the Universe not connected to the Chat context?'
- ])assert.equal(needsRealityCapabilityInspection(q),true,q);
+ ]){
+  const requestId=ownerRoot,sourceRef='supabase:reality_chat_messages:'+requestId;
+  const origin=Universe.receiveAuthenticatedOrigin({message:q,requestId,sourceRef,observedAt:'2026-12-13T09:00:00Z'});
+  for(const inspect of [true,false]){
+   const readPlan=await interpretPrivateChatRead({message:q,requestId,sourceRef,origin,
+    apiKey:'fixture',model:'fixture',fetchImpl:async()=>Response.json({status:'completed',
+     output_text:JSON.stringify({purpose:inspect?'OWNER_CONTEXT':'CONVERSATION',
+      domains:inspect?['CAPABILITIES_UNIVERSE']:[],quote:q})})});
+   assert.ok(readPlan);
+   const needs=planAuthenticatedChatReads({message:q,origin,readPlan});
+   assert.equal(needs.domain('CAPABILITIES'),inspect,q);
+   assert.deepEqual(readPlan.inventoryTopics,inspect?['universe']:[]);
+   assert.equal(needs.execution_authorized,false);
+  }
+ }
 });
 test('existing Universe cognition classifies source-present abilities without inventing execution',()=>{
  const result=projectOwnerRealityUniverseForChat({
