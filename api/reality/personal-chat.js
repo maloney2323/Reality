@@ -1,7 +1,7 @@
 // Isolated, authenticated Personal Reality conversation. No customer actions.
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
-import {interpretPrivateChatRead,suggestWorkCategories} from '../../src/reality-model-gateway-v0.1.js';
+import {interpretPrivateChatRead,suggestWorkCategories,proposeInventoryPositions} from '../../src/reality-model-gateway-v0.1.js';
 import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,planAuthenticatedChatReads}
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigger-v1.0.js';
@@ -531,6 +531,7 @@ export default async function handler(req,res){
    // A model MUST NOT infer "missing engine" from absent optional evidence.
    {id:'self_visibility',timeoutMs:evidenceBudgetMs,read:()=>readOperationalSelfVisibilityForChat({
       session,includeInventory:domain('CAPABILITIES'),inventoryTopics:readPlan?.inventoryTopics,
+      selectInventory:(paths,topics)=>proposeInventoryPositions({paths,topics,model,apiKey:key}),
       db:isolated,readBudgetMs:evidenceBudgetMs-1000}),validate:v=>Array.isArray(v?.observations),fallback:null},
    {id:'market',read:()=>readVerifiedMarketStageForChat({
       session,message:text,includeEvidence:domain('MARKET'),db:isolated}),validate:Array.isArray,fallback:[]},

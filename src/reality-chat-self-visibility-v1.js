@@ -16,29 +16,21 @@ const SHA=/^[a-f0-9]{40}$/;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const GITHUB='https://api.github.com/repos/maloney2323/Reality';
 const nowIso=()=>new Date().toISOString();
-function choosePaths(paths,inventoryTopics){
- // These fragments match repository filenames only. Never compare them to conversation text.
- const labels={
-  governance:['govern','authoriz','approv','constitution'],
-  verification:['verif','receipt','test','settlement','acceptance'],
-  capability:['capability','self-repair','self-improvement','engine'],
-  roi:['roi','value','labor','econom'],
-  drift:['drift','continuity','integrity','ground'],
-  employee:['shift','employee','workday','workforce'],
-  inspection:['self-inspect','self-audit','system-access','capability-operating','registry','universe'],
-  universe:['universe','continuity','world','cognition','memory'],
- };
- const topics=Array.isArray(inventoryTopics)?inventoryTopics.filter(t=>typeof t==='string'&&Object.hasOwn(labels,t)):[];
- const active=[...new Set([...(topics.length?topics:Object.keys(labels)),'inspection'])];
- const ranked=paths.map(path=>{
-  const low=path.toLowerCase();
-  const relevance=active.reduce((n,topic)=>n+
-   labels[topic].reduce((v,fragment)=>v+(low.includes(fragment)?7:0),0),0);
-  return {path,score:relevance+
-   (low.startsWith('src/')?2:0)+(low.startsWith('api/reality/')?1:0)};
- }).filter(p=>p.score>2).sort((a,b)=>b.score-a.score||
-  a.path.localeCompare(b.path)).slice(0,18);
- return {topics:active,paths:ranked.map(p=>p.path)};
+async function choosePaths(files,inventoryTopics,selectInventory){
+ const topics=Object.freeze([...new Set([...(Array.isArray(inventoryTopics)?
+  inventoryTopics.filter(t=>typeof t==='string'&&/^[a-z_]{1,40}$/.test(t)):[]),'inspection'])]);
+ const unavailable={topics,paths:[],status:'SELECTION_UNAVAILABLE'};
+ if(!files.length||typeof selectInventory!=='function')return unavailable;
+ const paths=Object.freeze([...files]);
+ if(new Set(paths).size!==paths.length||paths.some(path=>typeof path!=='string'||
+  !/^(src\/|api\/reality\/|test\/)[a-zA-Z0-9_./-]+\.(js|css|mjs)$/.test(path)||path.includes('..')))return unavailable;
+ try{
+  const positions=await selectInventory(paths,topics);
+  if(!Array.isArray(positions)||positions.length>18||new Set(positions).size!==positions.length||
+    positions.some(i=>!Number.isSafeInteger(i)||i<0||i>=paths.length))return unavailable;
+  return {topics,paths:Object.freeze(positions.map(i=>paths[i])),
+   status:positions.length?'PROPOSED_FROM_PINNED_TREE':'NO_PROPOSAL'};
+ }catch{return unavailable}
 }
 const repoCache=new Map();
 async function githubGet(path,{fetchImpl,token}){
@@ -211,7 +203,7 @@ export async function readCurrentContinuitySelfVisibility({session,db,env=proces
  }catch{return null}
 }
 export async function readRealitySelfVisibilityForChat({
- session,inventoryTopics=[],includeInventory=false,env=process.env,db=null,
+ session,inventoryTopics=[],selectInventory=null,includeInventory=false,env=process.env,db=null,
  fetchImpl=fetch,callRpc=shiftRpc,readBudgetMs=4000,
  readSource=readPinnedArchitectureManifest,readAudit=ownerAudit,readCurrent=readCurrentContinuitySelfVisibility
 }={}){
@@ -221,6 +213,7 @@ export async function readRealitySelfVisibilityForChat({
    !db?.strictSecrets||db.url!==session?.config?.url||
    db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF)
   return [];
+ const started=Date.now();
  const sourcePending=Promise.resolve().then(()=>readSource({
   sha:env.VERCEL_GIT_COMMIT_SHA,env,fetchImpl})).catch(()=>null);
  const auditPending=Promise.resolve().then(()=>readAudit({
@@ -239,7 +232,13 @@ export async function readRealitySelfVisibilityForChat({
  if(source?.sha===env.VERCEL_GIT_COMMIT_SHA&&
     SHA.test(source.tree_sha||'')&&Array.isArray(source.files)&&
     source.files.length<=12000){
-  const selected=choosePaths(source.files,inventoryTopics);
+  const remaining=Math.min(12000,Math.max(1000,readBudgetMs))-(Date.now()-started)-80;
+  let timer;
+  const selected=remaining>0?await Promise.race([
+   choosePaths(source.files,inventoryTopics,selectInventory),
+   new Promise(resolve=>{timer=setTimeout(()=>resolve(null),remaining)})
+  ]).finally(()=>clearTimeout(timer)):null;
+  const selection=selected??await choosePaths([],inventoryTopics,null);
   observations.push(Object.freeze({
    entry_id:'reality:source-self-visibility:'+source.sha,
    event_kind:'reality_pinned_provider_source_capability_inventory',
@@ -249,15 +248,15 @@ export async function readRealitySelfVisibilityForChat({
    epistemic_status:'SOURCE_PATHS_VERIFIED_RUNTIME_EFFECTS_NOT_INFERRED',
    summary:'Reality source inspection: exact currently deployed commit '+source.sha+
     '. Repository tree contains '+source.files.length+
-    ' inspectable source/test files. Relevant EXISTING components: '+
-    (selected.paths.length?selected.paths.join(' | '):'no matching file paths')+
+    ' inspectable source/test files. Candidate paths from the existing source tree: '+
+    (selection.paths.length?selection.paths.join(' | '):'selection inconclusive, absence cannot be inferred')+
     '. Source presence is NOT independent proof of runtime availability or completed work.'+
     ' Investigate existing implementations before proposing a NEW engine.',
-   relevant_existing_source_paths:selected.paths,
+   relevant_existing_source_paths:selection.paths,
    inspectable_source_file_count:source.files.length,
    architecture_census:source.architecture_census??null,
-   selected_source_path_count:selected.paths.length,
-   topics:selected.topics,
+   selected_source_path_count:selection.paths.length,
+   topics:selection.topics,source_selection_status:selection.status,
    installed_capability_proven_by_source_tree:false,
    current_operational_readback_status:current?'OWNER_SCOPED_READBACK_AVAILABLE':'UNKNOWN_CURRENT_OPERATIONAL_READBACK_UNAVAILABLE',
    execution_authorized:false,installation_authorized:false,

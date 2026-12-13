@@ -38,6 +38,10 @@ const sourceGet=async(u,request)=>{
 };
 const base={session,includeInventory:true,inventoryTopics:['drift','roi','verification'],message:'Investigate Reality drifting ROI visualization and existing verification capabilities',
  env,db,fetchImpl:sourceGet,
+ selectInventory:async(files,topics)=>{
+  assert.deepEqual(files,paths);
+  return [...(topics.includes('roi')?[3,4]:[]),...(topics.includes('drift')?[5,6]:[]),1];
+ },
  readAudit:async()=>null,readCurrent:async()=>null};
 
 test('the same evidence selection survives paraphrases and irrelevant earlier topics',async()=>{
@@ -377,5 +381,24 @@ test('only a scoped semantic plan selects source topics across wording and corre
    includeInventory:needs.domain('CAPABILITIES'),inventoryTopics:readPlan.inventoryTopics});
   assert.deepEqual(result.topics,[topic,'inspection']);
   assert(result.relevant_existing_source_paths.some(path=>path.includes(topic)));
+ }
+});
+
+test('the entire pinned manifest is eligible, failures preserve the census without guessing',async()=>{
+ const files=Array.from({length:150},(_,i)=>'src/reality-drift-'+i+'.js');
+ files.push('src/balance.js');
+ const input={...base,readSource:async()=>({sha,tree_sha:tree,files})};
+ const [selected]=await readRealitySelfVisibilityForChat({...input,selectInventory:async list=>{
+  assert.ok(Object.isFrozen(list));
+  assert.equal(list.length,151);
+  return [150];
+ }});
+ assert.deepEqual(selected.relevant_existing_source_paths,['src/balance.js']);
+ for(const invalid of [[151],[-1],[2,2],['3'],new Array(19).fill(0),null]){
+  const [held]=await readRealitySelfVisibilityForChat({...input,selectInventory:async()=>invalid});
+  assert.equal(held.inspectable_source_file_count,151);
+  assert.equal(held.source_selection_status,'SELECTION_UNAVAILABLE');
+  assert.deepEqual(held.relevant_existing_source_paths,[]);
+  assert.equal(held.execution_authorized,false);
  }
 });

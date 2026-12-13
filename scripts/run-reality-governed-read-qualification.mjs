@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {Universe} from '../src/reality-universe-interface-v1.js';
-import {interpretPrivateChatRead,invokeRealityModel,suggestWorkCategories,reviewPublicAnswer} from '../src/reality-model-gateway-v0.1.js';
+import {interpretPrivateChatRead,invokeRealityModel,suggestWorkCategories,reviewPublicAnswer,proposeInventoryPositions} from '../src/reality-model-gateway-v0.1.js';
 import {generateProportionalReadOnlyReply,planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 import {projectCurrentContinuitySelfVisibility,projectChatOperationalHorizon} from "../src/reality-chat-self-visibility-v1.js";
 
@@ -350,4 +350,14 @@ for(const [i,[message,accept]] of semanticCases.entries()){
  console.log(JSON.stringify({case:'saved-turn evidence '+i,provider:'LIVE_OPENAI',evidence:'SYNTHETIC',
   responseId,purpose:route.purpose,requirement:readPlan?.evidence,passed}));
  assert.ok(passed,'Saved turn semantic routing '+i);
+}
+
+{
+ const paths=['src/header-colors.js','src/cart-theme.js','src/cashflow-return-on-investment.js',
+  'src/intent-divergence-detector.js','src/avatar-crop.js'];
+ for(const [topic,index,other] of [['roi',2,3],['drift',3,2]]){
+  const positions=await proposeInventoryPositions({paths,topics:[topic],apiKey,model});
+  assert.ok(positions?.includes(index)&&!positions.includes(other),'source inventory relevance '+topic);
+ }
+ console.log('SYNTHETIC: same repository, different evidence topics selected distinct relevant files');
 }
