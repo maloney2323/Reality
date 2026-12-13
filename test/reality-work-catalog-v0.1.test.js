@@ -242,11 +242,11 @@ test('neither a title nor conflicting provider labels can select an employee',as
  const {buildRealityWorkdayOpportunityBrief}=await import('../src/reality-workday-opportunity-brief-v1.js');
  const {routeRealityWorkCategoriesToEmployees}=await import('../src/reality-workday-team-assessment-v1.js');
  const catalog=await buildRealityWorkCatalog({steward:async()=>({work:[]}),
-  readCatalog:async kind=>kind!=='issues'?[]:[[],['security','bugs'],['research']].map((labels,i)=>({
+  readCatalog:async kind=>kind!=='issues'?[]:[[],['security','bugs','software_engineering'],['research','product_strategy'],['research']].map((labels,i)=>({
    number:i+1,labels,title:'Critical customer login bug fix',html_url:root+'/issues/'+(i+1)}))});
  const routed=routeRealityWorkCategoriesToEmployees(buildRealityWorkdayOpportunityBrief(catalog));
  assert.equal(routed.assigned_category_candidates,1);
- assert.equal(routed.unassigned_category_candidates.length,2);
- assert.equal(catalog.counts.research,1);
+ assert.equal(routed.unassigned_category_candidates.length,3);
+ assert.equal(catalog.counts.research,2);
  assert.equal(routed.actual_work_shift_started,false);
 });

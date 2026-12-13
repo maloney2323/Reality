@@ -118,7 +118,7 @@ test('GitHub source evidence does not invent customer sales or automated competi
 test('company workforce questions use a dedicated non-shift read-only Chat path',()=>{
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  const context=readFileSync(new URL('../src/reality-employee-shift-chat-context-v1.js',import.meta.url),'utf8');
- assert.match(api,/readVerifiedRealityCompanyWorkforceForChat\(\{\s*session,message:text,includeEvidence:readPlan\?domain\('WORKFORCE'\)\|\|domain\('TEAM'\):undefined,db:isolated\s*\}\)/);
+ assert.match(api,/readVerifiedRealityCompanyWorkforceForChat\(\{\s*session,message:text,includeEvidence:domain\('WORKFORCE'\)\|\|domain\('TEAM'\),db:isolated,\s*suggestCategories:\(titles,categories\)=>suggestWorkCategories\(\{titles,categories,model,apiKey:key\}\)\s*\}\)/);
  assert.match(api,/\.\.\.workerWakeObservations,\s*\.\.\.companyWorkforceObservations/);
  assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);
  assert.doesNotMatch(api,/runLiveIntelligenceOrchestration/);
