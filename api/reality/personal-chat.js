@@ -1,7 +1,7 @@
 // Isolated, authenticated Personal Reality conversation. No customer actions.
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
-import {interpretPrivateChatRead} from '../../src/reality-model-gateway-v0.1.js';
+import {interpretPrivateChatRead,suggestWorkCategories} from '../../src/reality-model-gateway-v0.1.js';
 import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,planAuthenticatedChatReads}
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigger-v1.0.js';
@@ -548,8 +548,9 @@ export default async function handler(req,res){
    {id:'worker_wake',read:()=>readVerifiedIndependentWorkerForChat({
       session,message:text,includeEvidence:domain('INDEPENDENT_WORKER'),db:isolated}),
      validate:Array.isArray,fallback:[]},
-   {id:'workforce',read:()=>readVerifiedRealityCompanyWorkforceForChat({
-      session,message:text,includeEvidence:readPlan?domain('WORKFORCE')||domain('TEAM'):undefined,db:isolated}),validate:Array.isArray,fallback:[]},
+   {id:'workforce',timeoutMs:evidenceBudgetMs,read:()=>readVerifiedRealityCompanyWorkforceForChat({
+      session,message:text,includeEvidence:domain('WORKFORCE')||domain('TEAM'),db:isolated,
+      suggestCategories:(titles,categories)=>suggestWorkCategories({titles,categories,model,apiKey:key})}),validate:Array.isArray,fallback:[]},
    {id:'riley_sources',read:()=>readVerifiedRileySourceWorkForChat({
       session,message:text,includeEvidence:domain('BACKLOG'),db:isolated}),validate:Array.isArray,fallback:[]},
    {id:'native263',read:()=>readVerifiedNative263TemporalForChat({

@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
- currentAuthenticatedQuestion,isNASARepairResearch,nasaResearchAnswerOnTopic,
+ currentAuthenticatedQuestion,
  releaseCurrentTurnAnswer
 } from '../src/reality-current-turn-release-v1.js';
-import {invokeRealityModel} from '../src/reality-model-gateway-v0.1.js';
+import {invokeRealityModel,suggestWorkCategories} from '../src/reality-model-gateway-v0.1.js';
 
 const question='Find the NASA-hosted research on human software defect investigation and repair effort. Give me published statistics and original links.';
 const nasa='https://ntrs.nasa.gov/api/citations/20160008693/downloads/20160008693.pdf';
@@ -35,14 +35,11 @@ const invoke=(q,provider,ctx={},capture=[])=>invokeRealityModel({
 
 test('current question comes only from governed current signal, not unrelated conversation history',()=>{
  assert.equal(currentAuthenticatedQuestion(signal()),question);
- assert.equal(isNASARepairResearch(question),true);
- assert.equal(isNASARepairResearch('What is the Federal Reserve interest rate?'),false);
 });
 test('real on-topic NASA software repair answer with NASA citation remains unchanged',()=>{
  const answer='NASA-hosted Hamill and Goseva-Popstojanova study reports separate medians for software fault investigation and repair efforts.';
- assert.equal(nasaResearchAnswerOnTopic({answer,urls:[{url:nasa}]}),true);
  const r=releaseCurrentTurnAnswer({
-  question,answer,publicResearchEnabled:true,sourceUrls:[{url:nasa}]
+  question,answer,publicResearchEnabled:true,sourceUrls:[{url:nasa}],researchReview:{relevant:true,source:0,quote:'software fault'}
  });
  assert.equal(r.disposition,'ORIGINAL_ANSWER_WITHIN_BOUNDED_CHECK');
  assert.equal(r.answer,answer);
@@ -56,23 +53,21 @@ test('the actual wrong inflation web-search topic is rejected before Reality pub
  ]),{
   published_research_references:[{source_url:nasa}]
  },captures);
- assert.equal(captures.length,1);
+ assert.equal(captures.length,2);
+ assert.equal(captures[1].tools,undefined);
  assert.equal(captures[0].input.at(-1).role,'user');
  assert.match(captures[0].input.at(-1).content[0].text,/CURRENT AUTHENTICATED PUBLIC RESEARCH REQUEST/);
  assert.match(captures[0].input.at(-1).content[0].text,/NASA-hosted research/);
  assert.equal(r.current_turn_release_disposition,
-  'OFF_TOPIC_WEB_RESEARCH_REPLACED_WITH_KNOWN_PUBLISHED_REFERENCE');
- assert.match(r.answer,/Hamill and Goseva-Popstojanova/);
- assert.match(r.answer,/2 hours investigating/);
- assert.match(r.answer,/3 hours implementing/);
- assert.match(r.answer,/https:\/\/ntrs\.nasa\.gov\//);
+  'RESEARCH_RELEVANCE_UNESTABLISHED');
+ assert.doesNotMatch(r.answer,/Hamill|2 hours|3 hours|ntrs/);
  assert.doesNotMatch(r.answer,/sigmanomics|axios\.com|Federal Reserve|3\.7%/);
  assert.equal(r.execution_authorized,false);
 });
 test('unrelated public research is not replaced by NASA fallback',()=>{
  const q='Research published NASA rocket propulsion systems';
  const r=releaseCurrentTurnAnswer({question:q,answer:'Propulsion research answer',
-  publicResearchEnabled:true});
+  publicResearchEnabled:true,sourceUrls:[{url:nasa}],researchReview:{relevant:true,source:0,quote:'Propulsion'}});
  assert.equal(r.answer,'Propulsion research answer');
 });
 test('ordinary Chat cannot claim it started the authorized investigation without dispatch evidence',async()=>{
@@ -114,4 +109,27 @@ test('endpoint advertises cognition-only bridge and retains exact action endpoin
  assert.match(work,/QUEUE_SAFE_AUTONOMOUS_DISCOVERY/);
  assert.doesNotMatch(chat,/await queueOwnerGovernedBuild/);
  assert.doesNotMatch(chat,/await queueVerifiedOriginalRepair/);
+});
+
+test('a plausible citation cannot rescue an unrelated answer or fabricated review',()=>{
+ for(const researchReview of [null,{relevant:false,source:0,quote:'CPI'},
+  {relevant:true,source:1,quote:'CPI'},{relevant:true,source:0,quote:'science'}]){
+  const released=releaseCurrentTurnAnswer({question,answer:'CPI data',publicResearchEnabled:true,
+   sourceUrls:[{url:nasa}],researchReview});
+  assert.equal(released.disposition,'RESEARCH_RELEVANCE_UNESTABLISHED');
+  assert.doesNotMatch(released.answer,/CPI|NASA/);
+  assert.equal(released.external_execution_authorized,false);
+ }
+});
+
+test('category review rejects invented, duplicated and authority-bearing suggestions',async()=>{
+ const titles=['Something is missing'];
+ for(const rows of [[{index:0,category:'bugs',quote:'imaginary'}],
+   [{index:1,category:'bugs',quote:'missing'}],
+   [{index:0,category:'bugs',quote:'missing',authorized:true}],
+   [{index:0,category:'bugs',quote:'missing'},{index:0,category:'bugs',quote:'missing'}]]){
+  const actual=await suggestWorkCategories({titles,categories:['bugs'],model:'fixture',apiKey:'test',
+   fetchImpl:async()=>({ok:true,json:async()=>({status:'completed',output_text:JSON.stringify({rows})})})});
+  assert.deepEqual(actual,[]);
+ }
 });

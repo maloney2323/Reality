@@ -18,7 +18,7 @@ import {prepareNextWeekEmployeePlan}
  from './reality-next-week-employee-plan-v1.js';
 import {projectRealityWeeklyWorkloadInsight}
  from './reality-weekly-workload-insight-v1.js';
-import {assessRealityWorkdayTeam,assessRealityCompanyWorkforce,routeRealityWorkCategoriesToEmployees} from './reality-workday-team-assessment-v1.js';
+import {employeeCategoryIds,assessRealityWorkdayTeam,assessRealityCompanyWorkforce,routeRealityWorkCategoriesToEmployees} from './reality-workday-team-assessment-v1.js';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const relevant=text=>/\b(shift|workday|work day|employee|employees|staff|staffing|team|headcount|roles|jobs|hire|workers|what did|did you do|doing now|next|progress|task|status|schedule|approval|approved|authorize|authorized|authorization|maintenance|repairs?|continuation|what happened|what now|update|tell me|explain|why|how|okay|ok|yes|capabilit(?:y|ies)|automati(?:on|c)|self.aware|self.understand|know itself|own abilities|workload|hours saved|launch|market|business|company|startup|build|operate|workforce)\b/i.test(String(text||''));
 const teamRequested=text=>/(?:\b(?:shift|workday|work day)\b.{0,80}\b(?:staff|staffing|team|headcount|roles|workers)\b|\b(?:staff|staffing|team|headcount|roles|workers)\b.{0,80}\b(?:shift|workday|work day)\b)/i.test(String(text||''));
@@ -349,7 +349,7 @@ export async function readVerifiedRileySourceWorkForChat({
  * creating, inspecting or authorizing an employee-shift work order.
  */
 export async function readVerifiedRealityCompanyWorkforceForChat({
- session,message,includeEvidence=null,env=process.env,
+ session,message,includeEvidence=null,env=process.env,suggestCategories=null,
  db=resolveReliabilityBenchmarkDb(env),
  now=new Date()
 }={}){
@@ -363,6 +363,21 @@ export async function readVerifiedRealityCompanyWorkforceForChat({
   const workday=buildRealityWorkdayOpportunityBrief(catalog);
   const company=assessRealityCompanyWorkforce(workday);
   const categorized=routeRealityWorkCategoriesToEmployees(workday);
+  // Keep hypotheses out of role assignments, hours, priority and dispatch.
+  const held=categorized.unassigned_category_candidates;
+  const candidates=workday.items.filter(x=>x.category==='unclassified'&&
+   !x.source_category_ids.length&&!x.source_label_ids.length&&
+   held.some(h=>h.finding_id===x.finding_id)).slice(0,8);
+  const suggestions=[];
+  if(includeEvidence===true&&suggestCategories&&candidates.length){
+   try{
+    const rows=await suggestCategories(candidates.map(x=>x.title),employeeCategoryIds);
+    for(const {index,category} of rows){
+     if(candidates[index]&&employeeCategoryIds.includes(category))
+      suggestions.push({finding_id:candidates[index].finding_id,suggested_category:category});
+    }
+   }catch{/* Preserve the catalog even when optional interpretation fails. */}
+  }
   return [Object.freeze({
    entry_id:'reality-company:launch-workforce:'+String(workday.observed_at||now.toISOString()),
    event_kind:'company_launch_workforce_evidence_assessment',
@@ -380,6 +395,8 @@ export async function readVerifiedRealityCompanyWorkforceForChat({
     '. Exact human employee headcount and actual AI worker count cannot be verified without measured weekly workload, '+
     'existing worker throughput, human oversight time, sales/customer data and launch readiness evidence. '+
     'Priorities: '+company.priority_work.join('; ')+
+    '. Unassigned findings in this view: '+held.length+
+    '. Unverified suggestions for owner review only: '+JSON.stringify(suggestions)+
     '. CATEGORY ROUTING: '+categorized.assigned_category_candidates+
      ' read-only source findings assigned across '+categorized.proposed_company_functions+
      ' business functions. FIRST PILOT: '+categorized.first_pilot_employee.employee_title+
@@ -391,6 +408,7 @@ export async function readVerifiedRealityCompanyWorkforceForChat({
    required_business_functions:company.required_business_functions,
    staffing_method:company.staffing_method,
    category_employee_work_routing:categorized,
+   unverified_category_suggestions:suggestions,
    measured_human_staffing_fte:null,
    exact_human_employee_count_required:null,
    exact_ai_employee_count_required:null,

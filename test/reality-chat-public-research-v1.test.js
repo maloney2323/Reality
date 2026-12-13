@@ -29,6 +29,9 @@ const observedSearch=()=>({
 });
 const fakeProvider=(captured,body=observedSearch())=>async(url,options)=>{
  captured.push({url,payload:JSON.parse(options.body)});
+ if(captured.at(-1).payload.text?.format?.name==='public_answer_relevance')
+  return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify({
+   relevant:true,source:0,quote:'university research'})})};
  return {ok:true,json:async()=>body};
 };
 test('Chat research bridge recognizes public lookup, not installation or account commands',()=>{
@@ -56,7 +59,9 @@ test('signed-in public research calls read-only OpenAI hosted web_search exactly
   publicResearchEnabled:true,
   systemContext:{published_research_references:publishedReferencesForChat('NASA labor statistics')}
  });
- assert.equal(calls.length,1);
+ assert.equal(calls.length,2);
+ assert.equal(calls[1].payload.tools,undefined);
+ assert.equal(calls[1].payload.store,false);
  assert.equal(calls[0].url,'https://api.openai.com/v1/responses');
  assert.deepEqual(calls[0].payload.tools,[{type:'web_search',search_context_size:'low'}]);
  assert.equal(calls[0].payload.tool_choice,'required');
@@ -91,7 +96,9 @@ test('public research stays on FAST read-only path, not 3-lane model fanout',asy
   governedSignal:signal,apiKey:'test-key',model:'gpt-4.1-mini',
   fetchImpl:fakeProvider(calls),publicResearchEnabled:true
  });
- assert.equal(calls.length,1);
+ assert.equal(calls.length,2);
+ assert.equal(calls[1].payload.tools,undefined);
+ assert.equal(calls[1].payload.store,false);
  assert.equal(result.mode,'FAST');
  assert.match(result.answer,/NASA technical report/);
  assert.equal(result.authority_granted,false);
@@ -120,7 +127,7 @@ test('hosted research request contains current public question and static public
     source_url:publishedReferencesForChat('NASA labor statistics')[0].source_url},
     {title:'PRIVATE_UNLISTED_CANARY',source_url:'https://example.invalid/PRIVATE_URL_CANARY'}]
   }});
- const payload=JSON.stringify(calls[0].payload);
+ const payload=JSON.stringify(calls);
  assert.doesNotMatch(payload,/PRIVATE_.*CANARY|research:test/);
  assert.match(payload,/NASA labor statistics/);
  assert.match(payload,/20160008693/);

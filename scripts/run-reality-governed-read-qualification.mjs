@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {Universe} from '../src/reality-universe-interface-v1.js';
-import {interpretPrivateChatRead,invokeRealityModel} from '../src/reality-model-gateway-v0.1.js';
+import {interpretPrivateChatRead,invokeRealityModel,suggestWorkCategories,reviewPublicAnswer} from '../src/reality-model-gateway-v0.1.js';
 import {generateProportionalReadOnlyReply,planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 import {projectCurrentContinuitySelfVisibility,projectChatOperationalHorizon} from "../src/reality-chat-self-visibility-v1.js";
 
@@ -305,3 +305,18 @@ assert.equal(historical.execution_authorized,false);
 console.log(JSON.stringify({case:'semantic history recall with no shared query phrase',provider:'LIVE_OPENAI',
  evidence:'SYNTHETIC_OWNER_HISTORY_WINDOW',exact_source_retrieved:surfacedExactSource,
  answer_matches_history:true,execution_authorized:false,calls:historicalCalls}));
+
+{
+ const titles=['An unauthenticated visitor can read another person’s private messages',
+  'Sin iniciar sesión puedo ver mensajes privados de otras personas','Follow up later'];
+ const rows=await suggestWorkCategories({titles,categories:['security','features','research'],apiKey,model});
+ assert.deepEqual(rows.map(r=>[r.index,r.category]).sort(),[[0,'security'],[1,'security']]);
+ const question='How long do these seeds take to germinate?';
+ const sources=[{title:'Bean germination time',url:'https://example.org/bean-germination'}];
+ for(const [answer,expected] of [['Bean seeds sprout in seven days.',true],['Rail fares rose last year.',false]]){
+  const review=await reviewPublicAnswer({question,answer,sources,apiKey,model});
+  assert.equal(review?.relevant,expected);
+  if(expected)assert.ok(review.source===0&&review.quote&&answer.includes(review.quote));
+ }
+ console.log('SYNTHETIC: bilingual category suggestions, abstention and paired research relevance passed');
+}

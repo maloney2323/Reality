@@ -9,7 +9,7 @@ test('catalog federates real-shaped workflows, open issues, active PRs, and code
  const readCatalog=async type=>{
   calls.push(type);
   if(type==='issues')return [
-   {number:62,title:'Customer support response regression',html_url:root+'/issues/62'},
+   {number:62,labels:['customer'],title:'Customer support response regression',html_url:root+'/issues/62'},
    {number:64,title:'Should not include pull request in issue list',
     html_url:root+'/issues/64',pull_request:{url:'provider'}},
   ];
@@ -18,7 +18,7 @@ test('catalog federates real-shaped workflows, open issues, active PRs, and code
    {sha:'b'.repeat(40),html_url:root+'/commit/'+'b'.repeat(40),commit:{message:'feat: add shift planner'}},
   ];
   if(type==='pulls')return [{
-   number:140,draft:true,title:'Upgrade continuity proposal',
+   number:140,labels:['upgrades'],draft:true,title:'Upgrade continuity proposal',
    html_url:root+'/pull/140',
   }];
   throw Error('bad source');
@@ -36,8 +36,8 @@ test('catalog federates real-shaped workflows, open issues, active PRs, and code
  assert.equal(observed.status,'OBSERVED');
  assert.equal(observed.total_findings,5);
  assert.equal(observed.counts.reliability,1);
- assert.ok(observed.counts.bugs>=1);
- assert.ok(observed.counts.features>=1);
+ assert.equal(observed.counts.unclassified,2);
+ assert.equal(observed.counts.bugs+observed.counts.features,0);
  assert.ok(observed.counts.upgrades>=1);
  assert.ok(observed.counts.customer>=1);
  assert.equal(observed.source_coverage.issues,'checked');
@@ -154,7 +154,7 @@ test('an error on page two retains earlier evidence but advertises PARTIAL cover
  assert.equal(out.status,'PARTIAL');
  assert.equal(out.source_coverage.issues,'partial');
  assert.equal(out.items.length,100);
- assert.equal(out.counts.operations,100);
+ assert.equal(out.counts.unclassified,100);
  assert.ok(out.source_failures.some(x=>/GitHub open issues scanned only/.test(x)));
 });
 test('maximum source-page bound never pretends a page-five census is complete',async()=>{
@@ -236,4 +236,17 @@ test('a stale PR with a fabricated Actions link never becomes an authenticated r
  });
  assert.equal(result.items.filter(x=>x.finding_type==='RECURRING_FAILURE').length,0);
  assert.equal(result.total_findings,0);
+});
+
+test('neither a title nor conflicting provider labels can select an employee',async()=>{
+ const {buildRealityWorkdayOpportunityBrief}=await import('../src/reality-workday-opportunity-brief-v1.js');
+ const {routeRealityWorkCategoriesToEmployees}=await import('../src/reality-workday-team-assessment-v1.js');
+ const catalog=await buildRealityWorkCatalog({steward:async()=>({work:[]}),
+  readCatalog:async kind=>kind!=='issues'?[]:[[],['security','bugs'],['research']].map((labels,i)=>({
+   number:i+1,labels,title:'Critical customer login bug fix',html_url:root+'/issues/'+(i+1)}))});
+ const routed=routeRealityWorkCategoriesToEmployees(buildRealityWorkdayOpportunityBrief(catalog));
+ assert.equal(routed.assigned_category_candidates,1);
+ assert.equal(routed.unassigned_category_candidates.length,2);
+ assert.equal(catalog.counts.research,1);
+ assert.equal(routed.actual_work_shift_started,false);
 });
