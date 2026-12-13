@@ -436,7 +436,10 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
     throw new Error('MODEL_RESPONSE_NOT_COMPLETED');
   }
   let integratedSections=null,signalReview=null;
-  if(semantic&&!integratedClaims){
+  // A completed plain-text response from a legacy adapter has no model
+  // assessment. Preserve the usual answer checks, never treat it as reviewed.
+  // Structured output and integrated claims must still parse in full.
+  if(semantic&&!integratedClaims&&(completedBody.status!=='completed'||/^\s*[\[{`"]/.test(rawAnswer))){
     let parsed;
     try{parsed=JSON.parse(rawAnswer)}catch{throw Error('MODEL_PRIVATE_REPLY_MALFORMED')}
     if(typeof parsed?.answer!=='string'||!parsed.answer.trim())throw Error('MODEL_PRIVATE_REPLY_INVALID');

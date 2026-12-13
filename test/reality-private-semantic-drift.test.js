@@ -81,3 +81,12 @@ test('ambiguous quote and missing assessment stay unverified',async()=>{
  assert.equal(d.semantic_review.status,'UNBOUND');
  assert.equal((await gateway(undefined)).semantic_review.status,'UNAVAILABLE');
 });
+test('legacy completed prose stays unreviewed and invalid structured replies fail closed',async()=>{
+ const run=text=>generateProportionalReadOnlyReply({...args,fetchImpl:async()=>({
+  ok:true,json:async()=>({status:'completed',output_text:text})})});
+ const plain=await run('First answer saved.');
+ assert.equal(plain.answer,'First answer saved.');
+ assert.equal(plain.signal_discrepancy.semantic_review.status,'UNAVAILABLE');
+ assert.equal(plain.execution_authorized,false);
+ await assert.rejects(run('{"answer":'),/MODEL_PRIVATE_REPLY_MALFORMED/);
+});
