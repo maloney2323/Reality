@@ -4910,6 +4910,7 @@ $('wcUnfinishedList').addEventListener('click',async event=>{
 
 $('wcTaskList').addEventListener('click',async event=>{
  const button=event.target.closest('button[data-recovery-run]');
+ const compare=button?.dataset.recoveryComparison==='true';
  if(!button||button.disabled)return;
  const workId=button.dataset.recoveryRun;
  const conversationId=button.dataset.recoveryConversation;
@@ -4919,15 +4920,37 @@ $('wcTaskList').addEventListener('click',async event=>{
  const place=card?.querySelector('[data-recovery-timeline]');
  if(!place)return;
  button.disabled=true;
- place.textContent='Restoring original job → checking GitHub → running capability diagnosis · No provider writes…';
+ place.textContent=compare?'Checking saved evidence and comparing two read-only recommendations…':
+  'Restoring original job → checking GitHub → running capability diagnosis · No provider writes…';
  try{
   const response=await fetch('/api/reality/personal-recovery-loop',{
    method:'POST',credentials:'same-origin',
    headers:{'content-type':'application/json'},
-   body:JSON.stringify({intent:'RUN_AND_RECORD_RECOVERY_DIAGNOSIS',
+   body:JSON.stringify({intent:compare?'COMPARE_AUTHENTICATED_PPF':'RUN_AND_RECORD_RECOVERY_DIAGNOSIS',
     conversation_id:conversationId,work_id:workId}),
   });
   const info=await response.json();
+  if(compare){
+   const c=info.ppf_comparison;
+   if(!response.ok||info.ok!==true||info.original_work_id!==workId||
+      info.original_job_completed!==false||info.external_action_performed!==false||info.action_authorized!==false||
+      c?.execution_authorized!==false||c?.independent_operational_improvement_verified!==false||
+      c?.baseline?.model!==c?.universe?.model||!c?.baseline?.decision||!c?.universe?.decision)
+    throw Error(info.error_code||'RECOVERY_PPF_COMPARISON_UNVERIFIED');
+   place.replaceChildren();
+   for(const [label,advice] of [['Baseline',c.baseline],['With Universe PPF',c.universe]]){
+    const p=document.createElement('p');
+    p.textContent=label+': '+advice.decision.replaceAll('_',' ')+' · '+advice.consequence;
+    place.appendChild(p);
+   }
+   const verdict=document.createElement('p');
+   verdict.textContent='Same model: '+c.universe.model+'. Evidence gate: baseline '+
+    (c.evidence_gate_agreement.baseline?'agreed':'did not agree')+', Universe '+
+    (c.evidence_gate_agreement.universe?'agreed':'did not agree')+
+    '. Read-only comparison; independent operational improvement not established.';
+   place.appendChild(verdict);
+   return;
+  }
   if(!response.ok||info.ok!==true||info.original_work_id!==workId||
      info.original_job_completed!==false||
      info.external_action_performed!==false||
@@ -5460,7 +5483,11 @@ function wcUpgradeReviewHTML(){
    (ready?
     '<button type="button" data-recovery-run="'+esc(job.work_id)+
     '" data-recovery-conversation="'+esc(job.conversation_id)+
-    '">Run recovery loop · Save findings</button>':
+    '">Run recovery loop · Save findings</button>'+
+    (new URLSearchParams(location.search).get('ppf_comparison')==='1'?
+     '<button type="button" data-recovery-comparison="true" data-recovery-run="'+esc(job.work_id)+
+     '" data-recovery-conversation="'+esc(job.conversation_id)+
+     '">Compare PPF recommendations (read-only)</button>':''):
     '<p class="wc-note">Next: '+esc(job.state==='PRIOR_ACTION_UNRESOLVED'?
      'Reconcile the earlier external action before diagnosing a missing capability.':
      'Restore the original confirmed goal and recovery checkpoint before reassessment.')+'</p>')+
