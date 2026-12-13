@@ -1,3 +1,4 @@
+import {describeWorkerImports} from '../supabase/functions/reality-signed-maintenance-repair-source-broker-v1/import-context.js';
 import {Universe} from '../src/reality-universe-interface-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -65,7 +66,8 @@ const provider={
 };
 function scenario({
  leased=claim,recovered=null,revised=null,selectedPath=path,patchBody=patch,
- recorded=result,changedSource=false,throwProvider=false
+ recorded=result,changedSource=false,throwProvider=false,
+ manifestFiles=[{path,sha:blob,size:buf.length}],sourcePath=path,sourceTree=treeSha,importCount=manifestFiles.length
 }={}){
  const calls=[],modelCalls=[],urls=[];
  const fetchImpl=async(url,opts={})=>{
@@ -84,10 +86,10 @@ function scenario({
    return {ok:true,json:async()=>body.mode==='manifest'?
     {...base,status:'SIGNED_MAINTENANCE_SOURCE_MANIFEST_VERIFIED',
      source_tree_sha:treeSha,worker_source_blob_sha:'c'.repeat(40),
-     runtime_imports_count:1,files:[{path,sha:blob,size:buf.length}]}:
+     runtime_imports_count:importCount,files:manifestFiles}:
     {...base,status:'SIGNED_MAINTENANCE_SOURCE_FILE_VERIFIED',
-     path,sha:blob,size:buf.length,encoding:'base64',
-     source_tree_sha:treeSha,content:buf.toString('base64')}};
+     path:sourcePath,sha:blob,size:buf.length,encoding:'base64',
+     source_tree_sha:sourceTree,content:buf.toString('base64')}};
   }
   if(url==='https://api.openai.com/v1/responses'){
    const request=JSON.parse(opts.body);
@@ -804,4 +806,39 @@ test('Universe runs only the exact witnessed candidate and requires a separate s
  assert.equal(outcome.original_job_completed,false);
  assert.equal(outcome.installation_authorized,false);
  assert.equal(generated,2);assert.equal(reads,2);
+});
+
+test('a dependency with no filename match remains selectable beyond 90 lexical distractors',async()=>{
+ const neutral='src/zeta.js';
+ const files=Array.from({length:110},(_,i)=>({path:'src/employee-qualification-'+i+'.js',sha:blob,size:buf.length}));
+ files.push({path:neutral,sha:blob,size:buf.length});
+ const manifestFiles=describeWorkerImports(
+  "import {\n guardSignedQualifiedWork as check\n} from '../../src/zeta.js';\n"+
+  "import {other} from '../../src/not-in-scope.js';",files);
+ assert.equal(manifestFiles.length,111);
+ const f=scenario({manifestFiles,sourcePath:neutral,selectedPath:neutral,recorded:{...result,source_path:neutral}});
+ const r=await f.run();
+ assert.equal(r.status,'SIGNED_MAINTENANCE_REPAIR_CODE_CANDIDATE_RECORDED');
+ const prompt=f.modelCalls[0].input[1].content[0].text;
+ const graph=JSON.parse(prompt.split('\n').at(-1));
+ assert.deepEqual(graph.map(x=>x.path),files.map(x=>x.path));
+ assert.deepEqual(graph.at(-1).worker_imports,['guardSignedQualifiedWork']);
+ assert.ok(!prompt.includes(provider.source_body));
+ assert.equal(f.modelCalls.length,2);
+ assert.equal(r.installation_authorized,false);
+ assert.equal(r.repair_executed,false);
+});
+test('ambiguous manifests, abstention and source drift cannot reach a patch proposal',async()=>{
+ const row={path,sha:blob,size:buf.length};
+ for(const [options,count] of [
+  [{manifestFiles:[row,row]},0],[{importCount:2},0],
+  [{manifestFiles:[{...row,worker_imports:['bad name']} ]},0],
+  [{selectedPath:''},1],[{sourceTree:'f'.repeat(40)},1]
+ ]){
+  const f=scenario(options);
+  const r=await f.run();
+  assert.equal(r.status,'SIGNED_MAINTENANCE_MODEL_CANDIDATE_NOT_VERIFIED');
+  assert.equal(f.modelCalls.length,count);
+  assert.ok(!f.calls.some(x=>x.name==='reality_record_signed_maintenance_repair_candidate_v1'));
+ }
 });

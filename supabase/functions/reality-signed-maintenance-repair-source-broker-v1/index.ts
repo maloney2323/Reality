@@ -1,3 +1,4 @@
+import {describeWorkerImports} from "./import-context.js";
 import {exactMaintenanceTargetArtifact,matchesExactMaintenanceTargetArtifact,exactMaintenanceArtifactCiScope}
  from '../_shared/reality-exact-maintenance-target-artifact-v1.mjs';
 import {selectExactCaseCiScope} from "./exact-case-scope.js";
@@ -1131,7 +1132,7 @@ Deno.serve(async req=>{
     maintenance_id:b.maintenance_id,request_id:b.request_id,
     release_sha:b.release_sha,source_tree_sha:tree.sha,
     worker_source_blob_sha:worker.sha,runtime_imports_count:eligible.length,
-    files:eligible
+    files:testDraft?eligible:describeWorkerImports(workerText,eligible)
    });
   const match=eligible.find((x:{path:string})=>x.path===b.target_path);
   if(!match)fail('SOURCE_FILE_NOT_IN_PINNED_TREE');

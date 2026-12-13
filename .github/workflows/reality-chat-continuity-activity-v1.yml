@@ -48,7 +48,7 @@ jobs:
           node --check api/reality/personal-chat.js
           node --test test/reality-chat-self-visibility-v1.test.js test/reality-chat-proportional-readonly-v1.test.js
       - name: Test existing objective and publication boundaries
-        run: node --test test/reality-semantic-read-plan.test.js test/reality-private-semantic-drift.test.js test/reality-governed-tool-session-v1.test.js test/reality-governed-late-bound-tool-adapter-v1.test.js test/reality-final-chat-publication-proof-v0.1.test.js test/reality-live-intelligence-orchestration-v0.1.test.js test/reality-active-path-audit-regression.test.js test/reality-adversarial-negative-external-action-regression.test.js test/reality-continuous-reliability-v0.1.test.js test/reality-unified-semantic-review-v0.1.test.js
+        run: node --test test/reality-signed-maintenance-repair-model-candidate-v1.test.js test/reality-semantic-read-plan.test.js test/reality-private-semantic-drift.test.js test/reality-governed-tool-session-v1.test.js test/reality-governed-late-bound-tool-adapter-v1.test.js test/reality-final-chat-publication-proof-v0.1.test.js test/reality-live-intelligence-orchestration-v0.1.test.js test/reality-active-path-audit-regression.test.js test/reality-adversarial-negative-external-action-regression.test.js test/reality-continuous-reliability-v0.1.test.js test/reality-unified-semantic-review-v0.1.test.js
       - name: Record identical five-failure benchmark before and after
         if: always()
         run: |
@@ -117,4 +117,6 @@ jobs:
         if: steps.scope.outputs.armed == 'true'
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: node scripts/run-reality-governed-read-qualification.mjs
+        run: |
+          node scripts/run-reality-source-selection-qualification.mjs
+          node scripts/run-reality-governed-read-qualification.mjs
