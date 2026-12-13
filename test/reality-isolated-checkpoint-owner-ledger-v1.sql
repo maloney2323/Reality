@@ -34,8 +34,8 @@ CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
 GRANT USAGE ON SCHEMA reality_internal,auth TO service_role,authenticated;
 CREATE TABLE public.universe_events(event_id uuid PRIMARY KEY,payload jsonb,provenance jsonb);
 CREATE TABLE reality_internal.governed_employee_shifts_v1(shift_id uuid,owner_id uuid,authorized_at timestamptz,closed_at timestamptz);
-CREATE TABLE reality_internal.governed_preview_shift_worker_leases_v1(claim_id uuid,worker_key text,claimed_at timestamptz,lease_expires_at timestamptz,released_at timestamptz);
-CREATE TABLE reality_internal.signed_worker_actual_runs_v1(run_id uuid,status text,started_at timestamptz,finished_at timestamptz,worker_stage text DEFAULT 'ISOLATED_CHECKPOINT_REVIEW');
+\ir ../supabase/migrations/20261119040000_bounded_preview_shift_worker_wake.sql
+\ir ../supabase/migrations/20261117_signed_worker_actual_run_receipts_v1.sql
 CREATE TABLE reality_internal.final_loop_resume_events_v1(event_id uuid,owner_id uuid,shift_id uuid,
  original_work_id text,source_ref text,continuity_head_sha256 text,continuity_revision integer,signal_kind text,event_causality_sha256 text,
  signal_next_action text,state text DEFAULT 'SHADOW_PENDING',governed_wake_nonce uuid,governed_wake_request_id bigint,
@@ -129,7 +129,7 @@ DECLARE
  gap_receipt jsonb;
  gap_key text;
  incident uuid;
- successor uuid; source_nonce uuid; source_run uuid:=gen_random_uuid(); source_lease uuid:=gen_random_uuid();
+ lease_proof jsonb; successor uuid; source_nonce uuid; source_run uuid:=gen_random_uuid(); source_lease uuid:=gen_random_uuid();
  observed jsonb; source_scope jsonb; source_return jsonb;
  qualifier_variant text; qualifier_check jsonb; exact_qualifier_fixture text;
 BEGIN
@@ -217,9 +217,11 @@ BEGIN
     AND condition_kind='VERIFIED_INVESTIGATION_REVIEW'
     AND subscribed_receipt_sha256=approval->>'receipt_sha256')<>1
  THEN RAISE EXCEPTION 'review event and condition must match the existing reviewer contract';END IF;
- INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
-  (lease,'preview-governed-employee-shift-worker',clock_timestamp()-interval '3 seconds',clock_timestamp()+interval '2 minutes',NULL);
- INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(worker,'STARTED',clock_timestamp(),NULL);
+ INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1
+  (claim_id,worker_key,claimed_at,lease_expires_at,next_wake_at,released_at) VALUES
+  (lease,'preview-governed-employee-shift-worker',clock_timestamp()-interval '3 seconds',clock_timestamp()+interval '2 minutes',clock_timestamp(),NULL);
+ INSERT INTO reality_internal.signed_worker_actual_runs_v1(run_id,status,started_at,worker_stage)
+ VALUES(worker,'STARTED',clock_timestamp(),'ISOLATED_CHECKPOINT_REVIEW');
  PERFORM set_config('role','service_role',true);
  claim:=public.reality_claim_canonical_governed_wake_v1(own,sh,h,ev,worker,'DIAGNOSTIC',release,worker,lease,approval->>'receipt_sha256');
  IF claim->>'status' IS DISTINCT FROM 'ISOLATED_EXACT_WAKE_MISSING_STALE_OR_CONSUMED'
@@ -324,22 +326,45 @@ BEGIN
  SELECT event_id INTO STRICT successor FROM reality_internal.final_loop_resume_events_v1
  WHERE signal_kind='QUALIFIER_DIAGNOSTIC_DEMAND' AND governed_wake_request_id IS NULL AND shift_id=sh
  AND previous_receipt_sha256=review_receipt->>'independent_review_receipt_sha256';
- UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=clock_timestamp() WHERE claim_id=lease;
+ PERFORM set_config('role','service_role',true);
+ IF public.reality_release_governed_shift_worker_run_v1(lease)->>'status' IS DISTINCT FROM 'WAKE_RELEASED'
+ THEN RAISE EXCEPTION 'real review release failed';END IF;
+ PERFORM set_config('role','none',true);
  PERFORM reality_internal.notify_final_loop_governed_trigger_v1(sh);
  SELECT governed_wake_nonce INTO STRICT source_nonce FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=successor;
  IF source_nonce IS NULL OR source_nonce=non OR (SELECT count(*) FROM net.fixture_requests)<>2
  OR (SELECT count(*) FROM net.fixture_requests WHERE headers->>'x-reality-governed-event-id'=successor::text
   AND headers->>'x-reality-governed-wake-nonce'=source_nonce::text)<>1
  THEN RAISE EXCEPTION 'source check must be automatically delivered once after review lease closure';END IF;
- INSERT INTO reality_internal.governed_preview_shift_worker_leases_v1 VALUES
-  (source_lease,'preview-governed-employee-shift-worker',clock_timestamp(),clock_timestamp()+interval '2 minutes',NULL);
- INSERT INTO reality_internal.signed_worker_actual_runs_v1 VALUES(source_run,'STARTED',clock_timestamp(),NULL,'EXACT_SIGNED_CURRENT_SOURCE_VERIFICATION');
+ PERFORM set_config('role','service_role',true);
+ IF public.reality_claim_governed_shift_worker_run_v1(source_lease)->>'status' IS DISTINCT FROM 'WAKE_COALESCED_ACTIVE_OR_COOLDOWN'
+ THEN RAISE EXCEPTION 'ordinary lease cooldown was weakened';END IF;
+ PERFORM set_config('role','none',true);
  PERFORM set_config('role','service_role',true);
  IF public.reality_claim_isolated_current_source_v1(own,sh,successor,non,h,release,'dpl_fixture',source_run,source_lease,h) IS NOT NULL
  OR public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',worker,source_lease,h) IS NOT NULL
  OR public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',source_run,source_lease,'sha256:'||repeat('f',64)) IS NOT NULL
  THEN RAISE EXCEPTION 'stale or unrelated source wake accepted';END IF;
+ PERFORM set_config('role','none',true);
+ SELECT runtime_scope->'isolated_review_lease_closure' INTO STRICT lease_proof
+ FROM reality_internal.governed_worker_release_approvals_v1 WHERE claim_id=review_claim;
+ IF lease_proof->>'lease_id' IS DISTINCT FROM lease::text
+ OR lease_proof->>'review_receipt_sha256' IS DISTINCT FROM review_receipt->>'independent_review_receipt_sha256'
+ THEN RAISE EXCEPTION 'exact review lease closure not preserved';END IF;
+ UPDATE reality_internal.governed_worker_release_approvals_v1 SET runtime_scope=runtime_scope-'isolated_review_lease_closure'
+ WHERE claim_id=review_claim;
+ PERFORM set_config('role','service_role',true);
+ IF public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',source_run,source_lease,h) IS NOT NULL
+ THEN RAISE EXCEPTION 'successor accepted without durable review lease closure';END IF;
+ PERFORM set_config('role','none',true);
+ UPDATE reality_internal.governed_worker_release_approvals_v1
+ SET runtime_scope=runtime_scope||jsonb_build_object('isolated_review_lease_closure',lease_proof)
+ WHERE claim_id=review_claim;
+ PERFORM set_config('role','service_role',true);
  claim:=public.reality_claim_isolated_current_source_v1(own,sh,successor,source_nonce,h,release,'dpl_fixture',source_run,source_lease,h);
+ IF EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 WHERE claim_id=lease)
+ OR NOT EXISTS(SELECT 1 FROM reality_internal.governed_preview_shift_worker_leases_v1 WHERE claim_id=source_lease AND released_at IS NULL)
+ THEN RAISE EXCEPTION 'bound successor did not transfer the singleton review lease';END IF;
  source_scope:=claim->'source_check_scope';
  IF claim->>'status' IS DISTINCT FROM 'ISOLATED_CURRENT_SOURCE_CLAIMED'
   OR source_scope->>'historical_review_receipt_sha256' IS DISTINCT FROM review_receipt->>'independent_review_receipt_sha256'

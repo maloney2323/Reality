@@ -1276,23 +1276,29 @@ async function advanceExactIsolatedCheckpointReview({res,env,db,scope,receipt,so
   if(!sourceCheck&&(checkpoint?.status!=='EXACT_ISOLATED_SIGNED_CHECKPOINT_SCOPE_VERIFIED'||
    checkpoint.shift_id!==scope.shift_id||checkpoint.execution_authorized!==false))
    return respond(409,'ISOLATED_CHECKPOINT_SCOPE_UNVERIFIED',{worker_started:false});
-  const l=await ledger('reality_claim_governed_shift_worker_run_v1',{p_claim_id:leaseId});
-  if(l?.status!=='WAKE_CLAIMED'||l.claim_id!==leaseId||l.original_job_completed!==false||l.installation_authorized!==false)
-   return respond(409,'ISOLATED_CHECKPOINT_WORKER_LEASE_UNVERIFIED',{worker_started:false});
-  ownLease=true;
-  const run=await ledger('reality_record_signed_worker_actual_run_v1',{
-   p_run_id:workerRunId,p_status:'STARTED',p_stage:stage});
-  if(run?.status!=='SIGNED_WORKER_RUN_STARTED'||run.run_id!==workerRunId)
-   return respond(409,'ISOLATED_CHECKPOINT_WORKER_READBACK_UNVERIFIED',{worker_started:false});
-  started=true;
+  if(!sourceCheck){
+   const l=await ledger('reality_claim_governed_shift_worker_run_v1',{p_claim_id:leaseId});
+   if(l?.status!=='WAKE_CLAIMED'||l.claim_id!==leaseId||l.original_job_completed!==false||l.installation_authorized!==false)
+    return respond(409,'ISOLATED_CHECKPOINT_WORKER_LEASE_UNVERIFIED',{worker_started:false});
+   ownLease=true;
+   const run=await ledger('reality_record_signed_worker_actual_run_v1',{
+    p_run_id:workerRunId,p_status:'STARTED',p_stage:stage});
+   if(run?.status!=='SIGNED_WORKER_RUN_STARTED'||run.run_id!==workerRunId)
+    return respond(409,'ISOLATED_CHECKPOINT_WORKER_READBACK_UNVERIFIED',{worker_started:false});
+   started=true;
+  }
   claimStarted=true;
   if(sourceCheck){
    const claim=await ledger('reality_claim_isolated_current_source_v1',{
     p_owner_id:scope.owner_id,p_shift_id:scope.shift_id,p_event_id:scope.event_id,p_nonce:scope.nonce,
     p_plan_fingerprint:scope.plan_fingerprint,p_release_sha:scope.release_sha,p_deployment_id:env.VERCEL_DEPLOYMENT_ID,
     p_worker_run_id:workerRunId,p_lease_id:leaseId,p_baseline_sha256:env.REALITY_ISOLATED_SOURCE_BASELINE_SHA256});
-   if(claim?.status!=='ISOLATED_CURRENT_SOURCE_CLAIMED'||claim.owner_id!==scope.owner_id)
-    return respond(409,'ISOLATED_SOURCE_CHECK_CLAIM_UNVERIFIED',{worker_started:true});
+   if(claim?.status!=='ISOLATED_CURRENT_SOURCE_CLAIMED'||claim.owner_id!==scope.owner_id||
+    claim.shift_id!==scope.shift_id||claim.event_id!==scope.event_id||claim.worker_run_id!==workerRunId||
+    claim.source_check_scope?.worker_lease_id!==leaseId||claim.execution_authorized!==false)
+    return respond(409,'ISOLATED_SOURCE_CHECK_CLAIM_UNVERIFIED',{worker_started:false});
+   started=true;
+   ownLease=true;
    const source=await Universe.completeClaimedHistoricalReviewCurrentSource({
     db,claim,delivery:scope,release:claim.release_witness,env,workerRunId,workerLeaseId:leaseId,
     call:(_db,name,body)=>ledger(name,body),fetchImpl:fetch});
