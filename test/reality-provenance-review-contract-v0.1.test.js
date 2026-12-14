@@ -134,3 +134,17 @@ test('no semantic advice classification means the concern remains, regardless of
  const r=await reviewRealityAnswer({currentUserMessage:'What now?',modelAnswer:quote,apiKey:'fixture',model:'fixture',fetchImpl:async()=>new Response(JSON.stringify({output_text:JSON.stringify({addresses_current_request:true,issues:[{kind:'UNSUPPORTED_FACT',quote,reason:'Missing classification'}],claims:[],actions:[],provenance_checks:[]})}))});
  assert.equal(r.review.issues.length,1);
 });
+
+test('nonassertive source remains nonfactual even when advice answers it, and cannot suppress separate factual concerns',async()=>{
+ const answer='Wait for sign-off. The payment cleared.';
+ const {message,turns,evidence}=context();
+ const r=await reviewRealityAnswer({currentUserMessage:message,modelAnswer:answer,conversationEvidence:evidence,priorTurns:turns,apiKey:'fixture',model:'fixture',fetchImpl:async()=>new Response(JSON.stringify({output_text:JSON.stringify({
+   addresses_current_request:true,
+   issues:[{kind:'UNSUPPORTED_FACT',quote:'The payment cleared.',reason:'No bank receipt.',assertion_posture:'AFFIRMED_EXTERNAL_FACT'}],claims:[],actions:[],
+   provenance_checks:rows(evidence.candidates,c=>c.exact_user_text===message?'NO_EXTERNAL_CLAIM_IN_SOURCE':'NOT_MENTIONED').map(x=>x.relation==='NO_EXTERNAL_CLAIM_IN_SOURCE'?{...x,answer_quote:'Wait for sign-off.'}:x),
+ })}))});
+ assert.equal(r.review.provenance_claims_assessed,evidence.candidates.length);
+ assert.ok(r.review.provenance_checks.some(x=>x.relation==='NO_EXTERNAL_CLAIM_IN_SOURCE'));
+ assert.ok(r.review.issues.some(x=>x.quote==='The payment cleared.'));
+ assert.equal(r.review.external_action_authorized,false);
+});
