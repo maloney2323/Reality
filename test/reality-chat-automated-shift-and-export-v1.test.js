@@ -33,7 +33,9 @@ test('Chat prepares an exact source-bound draft without model-generated work aut
 });
 test('Only explicit click approves the current fingerprint; edits revoke that approval path',()=>{
  assert.match(main,/approve\.addEventListener\('click'/);
- assert.match(main,/action:backlogReview\?'AUTHORIZE_EXACT_BACKLOG_SOURCE_REVIEW_SHIFT':'AUTHORIZE_EXACT_EMPLOYEE_SHIFT'/);
+ assert.match(main,/backlogReview\?'AUTHORIZE_EXACT_BACKLOG_SOURCE_REVIEW_SHIFT':'AUTHORIZE_EXACT_EMPLOYEE_SHIFT'/);
+ assert.match(main,/action:chatPlan\?'AUTHORIZE_CURRENT_CHAT_EMPLOYEE_SHIFT'/);
+ assert.match(main,/chat_proposal_binding:chatPlan\.approvalBinding/);
  assert.match(main,/expected_fingerprint:p\.expected_fingerprint/);
  assert.match(main,/completion_bound:true,requested_hours:p\.shift_duration_hours/);
  assert.match(main,/editing=true/);
@@ -42,7 +44,7 @@ test('Only explicit click approves the current fingerprint; edits revoke that ap
  assert.match(main,/if\(p\.combined_employee_work_orders\.task_count>0&&!revisionRequested\)/);
  assert.match(main,/reset\.addEventListener\('click'/);
  assert.match(main,/approve\.hidden=true;approve\.disabled=true/);
- assert.match(main,/if\(processing\|\|block\.hidden\|\|approve\.hidden\|\|approve\.disabled\|\|\(chatPlan&&!chatPlan\.isCurrent\(\)\)\|\|\s*allEmployees\|\|editing\|\|revisionRequested\|\|!draft\|\|!validDraft\(draft\)/);
+ assert.match(main,/if\(processing\|\|block\.hidden\|\|approve\.hidden\|\|approve\.disabled\|\|\(chatPlan&&\(!chatPlan\.isCurrent\(\)\|\|!chatPlan\.approvalBinding\)\)\|\|\s*allEmployees\|\|editing\|\|revisionRequested\|\|!draft\|\|!validDraft\(draft\)/);
  assert.doesNotMatch(main,/install_approval_authorized_by_triage:true|installation_authorized:true/);
  assert.match(main,/This shift is already authorized|You’ve already authorized this shift/);
 });

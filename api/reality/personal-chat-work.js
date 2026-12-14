@@ -5,6 +5,8 @@ import {privateChatConfig,authenticatedChatSession,assertSameOrigin}
  from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,validUuid}
  from '../../src/reality-private-chat-store-v0.1.js';
+import {requireChatWorkDatabase} from '../../src/reality-chat-durable-intake-boundary-v1.js';
+import {bindChatShiftProposal} from '../../src/reality-chat-shift-proposal-binding-v1.js';
 import {inspectSavedChatWork,authorizeSavedChatExistingOriginal,continueVerifiedChatEngineering,authorizeSavedChatNewDevelopment,processSignedSavedChatWork,advanceSignedChatDevelopment,readSignedChatDevelopmentStatus,readSignedExistingShiftWakeStatus,recoverSignedExistingShiftIntent}
  from '../../src/reality-saved-chat-work-adapter-v1.js';
 export const maxDuration=180;
@@ -54,6 +56,9 @@ export default async function handler(req,res){
    action==='CONTINUE_VERIFIED_SCOPED_ENGINEERING'?
    await continueVerifiedChatEngineering(args):
    await authorizeSavedChatNewDevelopment(args);
+  const shiftProposalBinding=action==='INSPECT_VERIFIED_WORK'&&
+    result.status==='CHAT_WORK_SHIFT_PROPOSAL_READY'&&result.shift_proposal?.all_employees===false?
+   await bindChatShiftProposal({session,db:requireChatWorkDatabase(session),conversationId,requestId,result}):null;
   // An exact, signed owner development advancement returns its true worker
   // state; it does not imply preview installation or production authority.
   // A non-actionable signed message remains an inspected conversation, not
@@ -69,7 +74,7 @@ export default async function handler(req,res){
   return res.status(['INSPECT_VERIFIED_WORK','READ_SIGNED_NEW_DEVELOPMENT_STATUS',
    'READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS'].includes(action)||(
    action==='PROCESS_SIGNED_WORK_REQUEST'&&!transition)?200:202)
-   .json({ok:true,...result});
+   .json({ok:true,...result,...(shiftProposalBinding?{shift_proposal_binding:shiftProposalBinding}:{})});
  }catch(error){
   const code=String(error?.message||'CHAT_WORK_UNAVAILABLE');
   const safe=/^CHAT_WORK_[A-Z0-9_]{4,110}$/.test(code)?code:'CHAT_WORK_UNAVAILABLE';

@@ -309,6 +309,11 @@ function mountRealityShiftCard(){
     info.textContent='All-employee planning preview for '+requestedHours+' hours. The exact signed scope currently covers Riley + Taylor only. No full-team work has been authorized.';
     return;
    }
+   if(opening&&!opening.approvalBinding){
+    draft=null;
+    info.textContent='This Chat proposal is missing its saved-request proof. Nothing can be authorized from this card.';
+    return;
+   }
    if(p.combined_employee_work_orders.task_count>0&&!revisionRequested){
     approve.hidden=false;approve.disabled=false;scheduling.hidden=false;
    }
@@ -348,7 +353,7 @@ function mountRealityShiftCard(){
   revisionRequested=false;editing=false;reset.hidden=true;void load();
  });
  approve.addEventListener('click',async()=>{
-  if(processing||block.hidden||approve.hidden||approve.disabled||(chatPlan&&!chatPlan.isCurrent())||
+  if(processing||block.hidden||approve.hidden||approve.disabled||(chatPlan&&(!chatPlan.isCurrent()||!chatPlan.approvalBinding))||
      allEmployees||editing||revisionRequested||!draft||!validDraft(draft)||
      draft.combined_employee_work_orders.task_count===0)return;
   processing=true;approve.disabled=true;prepare.disabled=true;
@@ -362,7 +367,9 @@ function mountRealityShiftCard(){
    }
    const after=await request('/api/reality/personal-governed-employee-shift',{
     method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify({action:backlogReview?'AUTHORIZE_EXACT_BACKLOG_SOURCE_REVIEW_SHIFT':'AUTHORIZE_EXACT_EMPLOYEE_SHIFT',
+    body:JSON.stringify({action:chatPlan?'AUTHORIZE_CURRENT_CHAT_EMPLOYEE_SHIFT':
+     backlogReview?'AUTHORIZE_EXACT_BACKLOG_SOURCE_REVIEW_SHIFT':'AUTHORIZE_EXACT_EMPLOYEE_SHIFT',
+     ...(chatPlan?{chat_proposal_binding:chatPlan.approvalBinding}:{}),
      expected_fingerprint:p.expected_fingerprint,
      planned_start_at:requestedStart.toISOString(),
      start_mode:startAt.value?'SCHEDULE':'START_NOW',
@@ -382,6 +389,12 @@ function mountRealityShiftCard(){
    draft=null;approve.hidden=true;scheduling.hidden=true;edit.hidden=true;
   }catch(err){
    draft=null;approve.hidden=true;
+   if(err?.message==='CHAT_SHIFT_PROPOSAL_SUPERSEDED'||err?.message==='CHAT_SHIFT_PROPOSAL_BINDING_REQUIRED'){
+    title.textContent='Shift proposal no longer current';
+    info.textContent='No approval was recorded. Review the plan tied to your latest saved request.';
+    detail.textContent='';edit.hidden=true;scheduling.hidden=true;work.replaceChildren();
+    return;
+   }
    title.textContent='Start not yet confirmed';
    info.textContent='Reality couldn’t confirm whether your approval was saved. Check shift status before trying again.';
    detail.textContent='Don’t start a second shift.';

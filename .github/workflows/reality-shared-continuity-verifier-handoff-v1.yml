@@ -521,6 +521,8 @@ jobs:
           PGDATABASE=reality_terminal_projection_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-terminal-handoff-projection-v1.sql
           psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql
           psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-governed-start-smoke-v1.sql
+          createdb reality_chat_shift_approval_epoch_v1
+          PGDATABASE=reality_chat_shift_approval_epoch_v1 bash test/reality-chat-shift-approval-concurrency-v1.sh
           createdb reality_identity_red
           if PGDATABASE=reality_identity_red psql -v ON_ERROR_STOP=1 -v identity_red=1 -f test/reality-final-loop-suspension-investigation-smoke-v1.sql > /tmp/reality-identity-red.log 2>&1; then
             echo 'Original identity defect did not reproduce'; exit 1

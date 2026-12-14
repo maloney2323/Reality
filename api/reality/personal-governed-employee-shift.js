@@ -1,4 +1,5 @@
 import {resolvePrivateConversationDatabase} from '../../src/reality-private-chat-store-v0.1.js';
+import {verifyChatShiftProposalBinding} from '../../src/reality-chat-shift-proposal-binding-v1.js';
 import {internalMaintenanceStartScope} from '../../src/reality-start-job-internal-scope-v1.js';
 // Owner-authenticated exact-job shift creation and independent completion.
 // Legacy hour planning is not a deadline for completion-bound warrants.
@@ -733,11 +734,14 @@ export default async function handler(req,res){
   if(!String(req.headers?.['content-type']||'').includes('application/json'))
    return res.status(415).json({ok:false,error:'SHIFT_JSON_REQUIRED'});
   const b=req.body||{},keys=Object.keys(b);
-  const coreKeys=keys.filter(k=>k!=='start_mode'&&k!=='expected_internal_scope_sha256');
+  const chatAction=b.action==='AUTHORIZE_CURRENT_CHAT_EMPLOYEE_SHIFT';
+  const coreKeys=keys.filter(k=>k!=='start_mode'&&k!=='expected_internal_scope_sha256'&&k!=='chat_proposal_binding');
   if(!b||typeof b!=='object'||Array.isArray(b)||
    ![3,4,5].includes(coreKeys.length)||
    keys.some(x=>!['action','expected_fingerprint','planned_start_at',
-     'requested_hours','completion_bound','start_mode','expected_internal_scope_sha256'].includes(x))||
+     'requested_hours','completion_bound','start_mode','expected_internal_scope_sha256','chat_proposal_binding'].includes(x))||
+   (Object.hasOwn(b,'chat_proposal_binding')!==chatAction)||
+   (chatAction&&b.completion_bound!==true)||
    (Object.hasOwn(b,'expected_internal_scope_sha256')&&(b.action!=='AUTHORIZE_EXACT_INTERNAL_MAINTENANCE_CONTINUATION'||
     !SHA.test(b.expected_internal_scope_sha256||'')))||
    (b.start_mode!==undefined&&(!['START_NOW','SCHEDULE'].includes(b.start_mode)||b.completion_bound!==true))||
@@ -750,13 +754,17 @@ export default async function handler(req,res){
       (keys.length===3&&Object.hasOwn(b,'requested_hours'))))||
    (!Number.isSafeInteger(b.requested_hours??8)||
    (b.requested_hours??8)<1||(b.requested_hours??8)>12)||
-   !['AUTHORIZE_EXACT_EMPLOYEE_SHIFT',
+   !['AUTHORIZE_EXACT_EMPLOYEE_SHIFT','AUTHORIZE_CURRENT_CHAT_EMPLOYEE_SHIFT',
      'AUTHORIZE_EXACT_INTERNAL_MAINTENANCE_CONTINUATION',BACKLOG_SOURCE_REVIEW_ACTION].includes(b.action)||
    (b.action===BACKLOG_SOURCE_REVIEW_ACTION&&b.completion_bound!==true)||
    (b.action==='AUTHORIZE_EXACT_INTERNAL_MAINTENANCE_CONTINUATION'&&
     (b.completion_bound!==true||b.requested_hours!==8))||
    !SHA.test(b.expected_fingerprint||''))
    return res.status(400).json({ok:false,error:'SHIFT_EXACT_APPROVAL_REQUIRED'});
+  const chatBinding=chatAction?verifyChatShiftProposalBinding({binding:b.chat_proposal_binding,
+   session,db,hours:b.requested_hours}):null;
+  if(chatAction&&!chatBinding)
+   return res.status(403).json({ok:false,error:'CHAT_SHIFT_PROPOSAL_BINDING_REQUIRED'});
   let start;
   try{
    if(typeof b.planned_start_at!=='string'||!/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d\d\dZ/.test(b.planned_start_at))
@@ -857,14 +865,24 @@ export default async function handler(req,res){
     job_started:false,installation_authorized:false,production_changed:false});
   if(fingerprint!==b.expected_fingerprint)
    return res.status(409).json({ok:false,error:'SHIFT_SOURCE_CHANGED_REBUILD_PLAN'});
-  const receipt=assertShiftReceipt(await shiftRpc(db,
+  const authorization=await shiftRpc(db,
+   chatBinding?'reality_authorize_current_chat_employee_shift_v1':
    b.completion_bound===true?
     'reality_authorize_employee_completion_shift_v1':
     'reality_authorize_employee_shift_v1',{
     p_owner_id:session.user_id,p_fingerprint:fingerprint,
     p_source_observed_at:plan.observed_at,p_start_at:start.toISOString(),
-    p_steps:plan.slots
-   }));
+    p_steps:plan.slots,
+    ...(chatBinding?{
+     p_conversation_id:chatBinding.conversation_id,p_request_id:chatBinding.request_id,
+     p_user_message_id:chatBinding.message_id,p_user_message_revision:chatBinding.user_message_revision,
+     p_goal_revision:chatBinding.goal_revision,p_goal_event_id:chatBinding.goal_event_id
+    }:{})
+   });
+  if(chatBinding&&['CHAT_SHIFT_PROPOSAL_SUPERSEDED','CHAT_SHIFT_PROPOSAL_BINDING_REQUIRED'].includes(authorization?.status))
+   return res.status(409).json({ok:false,error:authorization.status,
+    job_started:false,installation_authorized:false,production_changed:false});
+  const receipt=assertShiftReceipt(authorization);
   const read=assertShiftReadback(await shiftRpc(db,
    'reality_read_owner_employee_shifts_v1',
    {p_owner_id:session.user_id}));

@@ -745,7 +745,8 @@
         !Number.isSafeInteger(plan?.duration_hours)||plan.duration_hours<1||plan.duration_hours>12||
         typeof plan.all_employees!=='boolean'||plan.execution_authorized!==false||
         plan.installation_authorized!==false||plan.production_changed!==false)return;
-     window.dispatchEvent(new CustomEvent('reality:open-shift-plan',{detail:{...plan,isCurrent}}));
+     window.dispatchEvent(new CustomEvent('reality:open-shift-plan',{detail:{...plan,isCurrent,
+      approvalBinding:result.shift_proposal_binding??null}}));
      return;
     }
     if(planOnly&&result.status!=='CHAT_WORK_INTENT_NEEDS_CLARIFICATION')return;

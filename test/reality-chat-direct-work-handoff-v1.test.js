@@ -965,7 +965,7 @@ test('a saved exact plan candidate opens the existing approval card without a wo
  assert.equal(shown[0].detail.execution_authorized,false);
 });
 
-function mountShiftRace(){
+function mountShiftRace({missingBinding=false,rejectStale=false}={}){
  const listeners=new Map(),elements=new Map(),reads=[],posts=[],renders=[];
  const element=tag=>({tag,hidden:false,disabled:false,value:'',style:{},children:[],events:{},
   setAttribute(){},scrollIntoView(){},insertBefore(node){this.append(node)},
@@ -1008,10 +1008,13 @@ function mountShiftRace(){
      request_id:req.request_id,source_ref:ref,status:'CHAT_WORK_SHIFT_PROPOSAL_READY',
      action_eligible:false,execution_started:false,execution_authorized:false,new_shift_started:false,
      installation_authorized:false,production_changed:false,shift_proposal:{duration_hours:hours,
-      all_employees:false,installation_authorized:false,execution_authorized:false,production_changed:false}}))}));
+      all_employees:false,installation_authorized:false,execution_authorized:false,production_changed:false},
+     ...(!missingBinding?{shift_proposal_binding:{fixture_request_id:req.request_id}}:{})}))}));
    }
    if(o.method==='POST'){
     posts.push(JSON.parse(o.body));
+    if(rejectStale)return Promise.resolve({ok:false,json:async()=>({
+     ok:false,error:'CHAT_SHIFT_PROPOSAL_SUPERSEDED'})});
     return Promise.resolve(response({status:'SHIFT_DURABLY_AUTHORIZED',shift_id:conversationId,
      initial_authorization_recorded:true,installation_authorized:false,worker_dispatch_verified:false,production_changed:false}));
    }
@@ -1032,9 +1035,11 @@ function mountShiftRace(){
   window.dispatchEvent(new Event('reality:chat-activity',{detail:{...detail,stage:'GOVERNED_SHIFT_PLAN_CANDIDATE',
    execution_authorized:false,installation_authorized:false}}));
  }
- const buttons=elements.get('realityChatShiftHome').children[0].children.at(-1).children;
+ const card=elements.get('realityChatShiftHome').children[0];
+ const buttons=card.children.at(-1).children;
  const submit=buttons[0];
  return {send,reads,posts,renders,submit,tick,second,secondarySource,
+  info:()=>card.children[1].textContent,
   openWorkspacePlan(){window.dispatchEvent(new Event('reality:open-shift-plan'))},
   leave(){activeConversation='another-conversation'}};
 }
@@ -1053,6 +1058,8 @@ test('latest saved shift proposal wins when the earlier inspection arrives last'
  await t.submit.events.click();
  assert.equal(t.posts.length,1);
  assert.equal(t.posts[0].requested_hours,6);
+ assert.equal(t.posts[0].action,"AUTHORIZE_CURRENT_CHAT_EMPLOYEE_SHIFT");
+ assert.equal(t.posts[0].chat_proposal_binding.fixture_request_id,t.second);
 });
 
 test('new send retires the earlier draft before a delayed read or approval',async()=>{
@@ -1091,4 +1098,31 @@ test('the explicit workspace button still opens its own read-only shift planner'
  t.reads[0].answer();await t.tick();
  assert.equal(t.submit.hidden,false);
  assert.deepEqual(t.posts,[]);
+ await t.submit.events.click();
+ assert.equal(t.posts[0].action,'AUTHORIZE_EXACT_EMPLOYEE_SHIFT');
+ assert.equal(Object.hasOwn(t.posts[0],'chat_proposal_binding'),false);
+});
+
+test('a Chat card without its saved-request attestation cannot fall back to manual approval',async()=>{
+ const t=mountShiftRace({missingBinding:true});
+ t.send(requestId,source_ref);
+ t.reads[0].answer(source_ref,4);await t.tick();
+ t.reads[1].answer();await t.tick();
+ assert.equal(t.submit.hidden,true);
+ await t.submit.events.click();
+ assert.deepEqual(t.posts,[]);
+});
+
+test('cross-window supersession reported by the database retires the stale card without retry',async()=>{
+ const t=mountShiftRace({rejectStale:true});
+ t.send(requestId,source_ref);
+ t.reads[0].answer(source_ref,4);await t.tick();
+ t.reads[1].answer();await t.tick();
+ await t.submit.events.click();
+ assert.equal(t.posts.length,1);
+ assert.equal(t.posts[0].action,'AUTHORIZE_CURRENT_CHAT_EMPLOYEE_SHIFT');
+ assert.equal(t.submit.hidden,true);
+ assert.match(t.info(),/No approval was recorded/);
+ await t.submit.events.click();
+ assert.equal(t.posts.length,1);
 });

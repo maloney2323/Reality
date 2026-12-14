@@ -128,7 +128,7 @@ test('actual Chat click handler prepares, authorizes and refreshes the same shif
  assert.equal(calls.length,0);
  // This card receives a proposal only after the saved-turn handoff has
  // bound it to the current Chat request. That handoff is tested separately.
- windowHandlers['reality:open-shift-plan']({detail:{duration_hours:3,all_employees:false,isCurrent:()=>true}});await new Promise(resolve=>setImmediate(resolve));
+ windowHandlers['reality:open-shift-plan']({detail:{duration_hours:3,all_employees:false,isCurrent:()=>true,approvalBinding:{fixture:"bound"}}});await new Promise(resolve=>setImmediate(resolve));
  assert.match(calls[1].url,/hours=3$/);
  assert.equal(card.parentNode,transcript);assert.equal(card.hidden,false);
  assert.equal(approve.hidden,false);
@@ -138,6 +138,8 @@ test('actual Chat click handler prepares, authorizes and refreshes the same shif
  const posts=calls.filter(x=>x.method==='POST');
  assert.equal(posts.length,1);
  assert.equal(posts[0].body.expected_fingerprint,fingerprint);
+ assert.equal(posts[0].body.action,'AUTHORIZE_CURRENT_CHAT_EMPLOYEE_SHIFT');
+ assert.equal(posts[0].body.chat_proposal_binding.fixture,'bound');
  assert.equal(posts[0].body.start_mode,'START_NOW');
  assert.equal(posts[0].body.completion_bound,true);
  assert.equal(posts[0].body.requested_hours,3);
@@ -148,4 +150,33 @@ test('actual Chat click handler prepares, authorizes and refreshes the same shif
  assert.match(status.textContent,/worker has picked up this shift/);
  assert.match(card.children[2].textContent,/already authorized this shift/);
  assert.equal(calls.filter(x=>x.method==='POST').length,1);
+});
+
+test('proposal binding attests the exact saved turn but does not approve it',async()=>{
+ const {bindChatShiftProposal,verifyChatShiftProposalBinding}=await import('../src/reality-chat-shift-proposal-binding-v1.js');
+ const owner='f1927b4e-6be1-4af7-84ae-945097a58313';
+ const requestId='a23f9ecd-5134-44a1-b7b5-0419f1c39da1';
+ const conversationId='58ca7d36-01b8-4cf5-8853-f8a6bea4789a';
+ const messageId='2b8fa231-06c0-43b5-aaf0-6d6edaab173f';
+ const db={url:'https://test.invalid',strictSecrets:true,secretKey:'not-a-real-key'};
+ const session={user_id:owner,config:{url:db.url}};
+ const result={status:'CHAT_WORK_SHIFT_PROPOSAL_READY',source_ref:'supabase:reality_chat_messages:'+messageId,
+  request_id:requestId,shift_proposal:{duration_hours:6,all_employees:false,execution_authorized:false}};
+ const binding=await bindChatShiftProposal({session,db,conversationId,requestId,result},{
+  readEpoch:async(sess,shape)=>{
+   assert.equal(sess,session);assert.deepEqual(shape,{conversationId,requestId,isolatedDb:db});
+   return {user_message_revision:2,expected_revision:0,expected_last_goal_event_id:null};
+  }});
+ const verify=(p,hours=6,s=session)=>verifyChatShiftProposalBinding({binding:p,session:s,db,hours});
+ assert.equal(verify(binding),binding);
+ assert.equal(verify(null),null);
+ assert.equal(verify({...binding,user_message_revision:3}),null);
+ assert.equal(verify({...binding,request_id:messageId}),null);
+ assert.equal(verify(binding,4),null);
+ assert.equal(verify(binding,6,{...session,user_id:messageId}),null);
+ assert.equal(verify({...binding,execution_authorized:true}),null);
+ assert.equal(binding.execution_authorized,undefined);
+ await assert.rejects(bindChatShiftProposal({session,db,conversationId,requestId,result},
+  {readEpoch:async()=>{throw Error('CHAT_NEWER_USER_MESSAGE_DURING_COGNITION_RETRY_NEW_TURN')}}),
+ /CHAT_NEWER_USER_MESSAGE_DURING_COGNITION_RETRY_NEW_TURN/);
 });
