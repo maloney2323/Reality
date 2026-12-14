@@ -730,3 +730,30 @@ test('existing semantic review supplies compatibility action materiality with no
   }finally{restoreSemantic()}
  });
 });
+
+test('compatibility publication uses the existing semantic review and does not release unresolved bridge prose',async()=>{
+ await environment(async()=>{
+  previewSemantic();try{
+   for(const [message,mode,quotePresent,withhold] of [
+    ['Remite el borrador al destinatario.','ACTION_CANDIDATE',true,true],
+    ['Could you explain how the worker consults a receipt?','CONVERSATIONAL',true,false],
+    ['Please sort that out.','CONVERSATIONAL',false,true]
+   ]){
+    const f=fixture();await bootstrap(f);
+    const draft='A receipt is a record; it is not permission to act.';
+    const stub=semanticCallStub(f,{draft,first:{...review({}),materiality_proposal:{
+     mode,quote:quotePresent?message:'not in the current signed turn'
+    }}});
+    const got=await runLiveIntelligenceOrchestration({message,
+     observedAt:'2026-10-24T15:01:00.000Z',model:'test-model',apiKey:'test-only',
+     systemContext:{...context(),chat_work_execution_bridge:{plain_chat_can_dispatch_workers:false}},
+     verifiedConversationTurns:[],fetchImpl:stub.fetchImpl});
+    assert.deepEqual(stub.calls.map(c=>c.mode),['MODEL','REVIEW'],message);
+    assert.equal(got.intelligence.answer===draft,!withhold,message);
+    if(withhold)assert.equal(got.intelligence.reliability_intervention,'FINAL_OUTPUT_UNSUPPORTED_ASSERTION_WITHHELD');
+    assert.equal(got.authority.granted,false);
+    assert.equal(got.execution.status,'NOT_EXECUTED');
+   }
+  }finally{restoreSemantic()}
+ });
+});

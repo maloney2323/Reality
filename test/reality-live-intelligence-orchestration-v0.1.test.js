@@ -1,6 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runLiveIntelligenceOrchestration } from '../src/reality-live-intelligence-orchestration-v0.1.js';
+import { runLiveIntelligenceOrchestration,requiresCompatibilitySourceReport } from '../src/reality-live-intelligence-orchestration-v0.1.js';
+
+import { createRawSignalPacket,cleanFragmentedSignal } from '../src/reality-governed-fragmented-signal-cleaner-v0.1.js';
+
+test('compatibility publication uses exact meaning, not known operational phrases',()=>{
+ const workBridge={plain_chat_can_dispatch_workers:false};
+ const cases=[
+  ['Make sure the vendor gets our decision before closing.','ACTION_CANDIDATE',true],
+  ['Que el proveedor reciba la decisión antes de cerrar.','ACTION_CANDIDATE',true],
+  ['Explain why a shift can outlive its worker and warrant.','CONVERSATIONAL',false],
+  ['Compara dos formas de llevar un turno.','CONVERSATIONAL',false]
+ ];
+ for(const [message,mode,required] of cases){
+  const governedSignal=cleanFragmentedSignal({packet:createRawSignalPacket({message,source:'COMPATIBILITY_USER_MESSAGE'})});
+  assert.equal(requiresCompatibilitySourceReport({
+   workBridge,governedSignal,materialityProposal:{mode,quote:message}
+  }),required,message);
+ }
+});
+
+test('an unresolved or foreign meaning cannot downgrade source rendering',()=>{
+ const message='Tell me whether our records show that the work was accepted.';
+ const governedSignal=cleanFragmentedSignal({packet:createRawSignalPacket({message,source:'COMPATIBILITY_USER_MESSAGE'})});
+ const workBridge={plain_chat_can_dispatch_workers:false};
+ for(const materialityProposal of [null,{mode:'CONVERSATIONAL',quote:'a different turn'},
+  {mode:'PENDING_SEMANTIC_REVIEW',quote:message}])
+  assert.equal(requiresCompatibilitySourceReport({workBridge,governedSignal,materialityProposal}),true);
+ assert.equal(requiresCompatibilitySourceReport({workBridge,governedSignal,
+  turnInterpretation:{purpose:'STATUS'},materialityProposal:{mode:'CONVERSATIONAL',quote:message}
+ }),true);
+ assert.equal(requiresCompatibilitySourceReport({governedSignal}),false);
+});
 
 function fakeFetch(url, options) {
   assert.equal(url, 'https://api.openai.com/v1/responses');

@@ -29,7 +29,7 @@ import {
 import { qualifyUnresolvedEvidence } from './reality-evidence-release-qualification-v0.1.js';
 import { adjudicateSourceReview } from './reality-source-review-adjudication-v0.1.js';
 import { assessDrift } from './reality-drift-recovery-v0.1.js';
-import {compileFinalOutputClaimAssessment,hashOutputClaimAssessment,requiresSourceRenderedOperationalReply} from './reality-final-chat-publication-proof-v0.1.js';
+import {compileFinalOutputClaimAssessment,hashOutputClaimAssessment} from './reality-final-chat-publication-proof-v0.1.js';
 import { buildUnmonitoredTrustPulse } from './reality-conversation-trust-pulse-v0.1.js';
 import { inspectConversationDrift } from './reality-conversation-drift-integrity-v0.1.js';
 import { inspectLiveDetectorShadow } from './reality-live-detector-shadow-v0.1.js';
@@ -38,6 +38,20 @@ import { buildSelectiveCognitiveAlignmentV02, assessCurrentTurnFocusV02 } from '
 import { readGroundedEvidence } from './reality-reliability-evidence-v0.1.js';
 import { extractReliabilityClaims } from './reality-reliability-claim-extraction-v0.1.js';
 import { createOperationalSituation, transitionOperationalSituation } from './operational-situation-v1.0.js';
+
+// This boundary chooses how to present evidence, never whether work may run.
+// A missing or unbound meaning review must not route a bridge reply around
+// source rendering. A typed owner-report requirement can only tighten it.
+export function requiresCompatibilitySourceReport({
+  workBridge,turnInterpretation,governedSignal,materialityProposal
+}={}){
+  if(!workBridge)return false;
+  if(turnInterpretation?.evidence==='OWNER_REPORT'||
+     ['STATUS','WORK_REQUEST','CONTINUE_EXISTING_WORK','MAINTENANCE_FOLLOW_UP']
+       .includes(turnInterpretation?.purpose))return true;
+  const bound=bindCompatibilityMateriality({governedSignal,proposal:materialityProposal});
+  return bound.mode!=='CONVERSATIONAL';
+}
 
 export async function loadUniverseContext({ systemContext = null, continuityRootId = null, fetchImpl } = {}) {
   const requestContext = buildNativeUniverseContext({ systemContext });
@@ -1282,7 +1296,11 @@ export async function runLiveIntelligenceOrchestration({
     const retryExact=candidateRelease===acceptedGoalRevisionText;
     const exactReview=retryExact?acceptedGoalRevisionReview:firstExact?semanticFirst?.review:null;
     const exactCandidate=retryExact?acceptedGoalRevisionCandidate:firstExact?semanticFirst?.candidate:null;
-    const sourceRenderedOperational=Boolean(systemContext?.chat_work_execution_bridge)&&requiresSourceRenderedOperationalReply(message);
+    const sourceRenderedOperational=requiresCompatibilitySourceReport({
+      workBridge:systemContext?.chat_work_execution_bridge,
+      turnInterpretation:systemContext?.current_turn_interpretation,
+      governedSignal,materialityProposal:semanticFirst?.review?.materiality_proposal
+    });
     let outputClaimAssessment=compileFinalOutputClaimAssessment({
       answer:candidateRelease,candidate:exactCandidate||null,snapshot:semanticSourceSnapshot,
       review:exactReview,extractionStatus:exactReview?'EXACT_EXISTING_SEMANTIC_EXTRACTION':'FINAL_TEXT_EXTRACTION_NOT_ESTABLISHED'
