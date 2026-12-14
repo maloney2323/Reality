@@ -58,7 +58,7 @@ ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1
  ADD COLUMN investigation_failure_history jsonb DEFAULT '[]',ADD COLUMN first_detected_at timestamptz,
  ADD COLUMN last_observed_at timestamptz DEFAULT clock_timestamp(),ADD COLUMN assigned_employee text,
  ADD COLUMN independent_reviewer text,ADD COLUMN diagnosis text,ADD COLUMN proposed_upgrade text,
- ADD COLUMN independent_test_requirement text,ADD COLUMN limitations jsonb,
+ ADD COLUMN independent_test_requirement text,ADD COLUMN limitations text,
  ADD COLUMN investigation_receipt_sha256 text,ADD COLUMN recovery_receipt_sha256 text,
  ADD COLUMN recovered_at timestamptz,ADD COLUMN resolved_worker_run_id uuid,
  ADD COLUMN resolved_inquiry_claim_id uuid,ADD COLUMN recovery_attribution text,
@@ -1109,9 +1109,8 @@ const savedTriageFns=[
 
 const savedTriageChecks=`
 BEGIN;
-ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1 ADD COLUMN investigation_attempts int DEFAULT 0, ADD COLUMN investigation_lease_id uuid;
-ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1 ADD COLUMN diagnosis text,ADD COLUMN proposed_upgrade text,
- ADD COLUMN independent_test_requirement text,ADD COLUMN limitations text,ADD COLUMN investigation_receipt_sha256 text, ADD COLUMN investigated_at timestamptz;
+ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1
+ ADD COLUMN investigation_lease_id uuid, ADD COLUMN investigated_at timestamptz;
 ALTER TABLE reality_internal.governed_preview_shift_worker_leases_v1 ADD COLUMN claim_id uuid, ADD COLUMN claimed_at timestamptz;
 ALTER TABLE reality_internal.final_loop_resume_events_v1 ADD COLUMN governed_wake_nonce uuid,ADD COLUMN governed_wake_queued_at timestamptz,
  ADD COLUMN parent_continuation_stage text, ADD COLUMN ledger_return_condition_sha256 text;

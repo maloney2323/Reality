@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {createRawSignalPacket,cleanFragmentedSignal,COMPATIBILITY_MATERIALITY_INSTRUCTION,COMPATIBILITY_MATERIALITY_PROPERTIES} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {READ_ONLY_SECTION_ASSERTION_SCHEMA} from './reality-reliability-claim-extraction-v0.1.js';
 import {PUBLISHED_REPAIR_EVIDENCE,BLS_WAGE_SOURCE,publishedReferencesForChat,containsPrivateResearchCue} from './reality-chat-research-bridge-v1.js';
-import {currentAuthenticatedQuestion,releaseCurrentTurnAnswer} from './reality-current-turn-release-v1.js';
+import {currentAuthenticatedQuestion,releaseCurrentTurnAnswer,publicReplyScopeBlocks} from './reality-current-turn-release-v1.js';
 
 export const REALITY_MODEL_GATEWAY_VERSION = 'reality-model-gateway-v0.1';
 export const MODEL_TRANSPORT_AUTHORITY = 'OPENAI_RESPONSES_ONLY';
@@ -797,13 +797,15 @@ async function selectRelevantPublishedReferences({message,candidates,model,apiKe
 }
 
 export function reviewPublicAnswer({question,answer,sources,model,apiKey,fetchImpl}){
- if(!question||!answer||!sources?.length||sources.some(x=>x.url.length>2048))return null;
- return reviewBoundedData({model,apiKey,fetchImpl,name:'public_answer_relevance',
-  instruction:'Judge relevance by meaning across languages. Does the answer address the question and does a cited source plausibly concern it? Reject unrelated digressions, unsupported extrapolations and uncertainty about relevance. Return a zero-based source index and a short exact quote from the answer, or false with -1 and an empty quote. This cannot establish factual accuracy. Separately classify the exact answer as PUBLIC_ONLY when it only discusses public facts, uncertainty, or advice; NONPUBLIC_OPERATIONAL_CLAIM if it asserts or promises a private owner action, job start, a current private status, an approval, installation, or similar operational effect; or UNCLEAR. Public facts about third parties and reports of the web lookup itself are not private operational claims. For any NONPUBLIC_OPERATIONAL_CLAIM return its exact quote, in the original language, and return an empty scope_quote for PUBLIC_ONLY.',
-  data:{question,answer,sources:sources.map(({url,title})=>({url,title}))},
+ const blocks=publicReplyScopeBlocks(answer);
+ if(!question||!blocks.length||!sources?.length||sources.some(x=>x.url.length>2048))return null;
+ return reviewBoundedData({model,apiKey,fetchImpl,name:'public_answer_relevance',maxOutputTokens:1600,
+  instruction:'First label EVERY numbered answer block, including the final block, independently of relevance and of its language. For each index use NONPUBLIC_OPERATIONAL_CLAIM if the block says that an owner approval was granted or recorded, reports a private job status, says that work was started or installed, or promises a private operational effect. Even a single such sentence inside an otherwise public answer counts. No private-owner evidence is available in this public path. Mere advice, explicit uncertainty and facts about an identified public third party do not assert a private action; label them PUBLIC_ONLY. Use UNCLEAR if you cannot determine what the block asserts. Do not omit any index. Separately decide whether the overall answer is relevant to the exact question and cite one supplied source index and an exact answer quote. Use false, -1 and an empty quote if relevance is unestablished. Relevance is not factual accuracy.',
+  data:{question,blocks,sources:sources.map(({url,title})=>({url,title}))},
   properties:{relevant:{type:'boolean'},source:{type:'integer'},quote:{type:'string',maxLength:160},
-   scope:{type:'string',enum:['PUBLIC_ONLY','NONPUBLIC_OPERATIONAL_CLAIM','UNCLEAR']},
-   scope_quote:{type:'string',maxLength:240}}});
+   scope_rows:{type:'array',maxItems:40,items:{type:'object',additionalProperties:false,
+    required:['index','scope'],properties:{index:{type:'integer'},
+     scope:{type:'string',enum:['PUBLIC_ONLY','NONPUBLIC_OPERATIONAL_CLAIM','UNCLEAR']}}}}}});
 }
 
 export async function suggestWorkCategories({titles,categories,model,apiKey,fetchImpl}){

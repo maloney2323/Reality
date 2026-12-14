@@ -6,6 +6,22 @@ export function currentAuthenticatedQuestion(governedSignal){
  return fragments.map(x=>typeof x?.cleaned_text==='string'?x.cleaned_text.trim():'')
   .filter(Boolean).join(' ').slice(0,6000);
 }
+// Bound the blocks to the candidate before interpretation. Unicode
+// sentence segmentation is structural, not an English intent classifier.
+export function publicReplyScopeBlocks(answer){
+ if(typeof answer!=='string'||!answer.trim()||answer.length>12000)return [];
+ const chunks=[...new Intl.Segmenter('und',{granularity:'sentence'}).segment(answer)]
+  .map(x=>x.segment.trim()).filter(Boolean);
+ return chunks.length<=40?chunks.map((text,index)=>({index,text})):[];
+}
+function exactPublicScopeIsClear(answer,review){
+ const blocks=publicReplyScopeBlocks(answer);
+ const rows=review?.scope_rows;
+ return blocks.length>0&&Array.isArray(rows)&&rows.length===blocks.length&&
+  new Set(rows.map(row=>row?.index)).size===blocks.length&&
+  rows.every(row=>Number.isSafeInteger(row?.index)&&Boolean(blocks[row.index])&&
+    row.scope==='PUBLIC_ONLY');
+}
 export function releaseCurrentTurnAnswer({
  answer,publicResearchEnabled=false,sourceUrls=[],researchReview=null,
  chatWorkDispatches=false,requirePublicScopeReview=false,
@@ -24,7 +40,7 @@ export function releaseCurrentTurnAnswer({
  // authorization. This review sees only public text and existing citations.
  // Absence, disputed scope, or an unanchored assertion is not a safe reply.
  if(requirePublicScopeReview===true&&
-    !(researchReview?.scope==='PUBLIC_ONLY'&&researchReview.scope_quote===''))
+    !exactPublicScopeIsClear(initial,researchReview))
   return Object.freeze({
    answer:'I could not verify that the reply stayed within public research. I withheld it. This lookup did not start work or authorize any action.',
    disposition:'PUBLIC_REPLY_SCOPE_UNVERIFIED',
