@@ -123,7 +123,7 @@ function semanticCallStub(f,{draft,first,repair,second,completeProvenance=false}
       ...(selected?.goal_lifecycle_review||{}),
     },
     future_goal_proposals:selected?.future_goal_proposals||[],
-    materiality_proposal:selected?.materiality_proposal||{mode:'CONVERSATIONAL',quote:comparison.current_user_request},
+    current_user_deliverable:selected?.current_user_deliverable||{requested_outcome:'REQUESTED_INFORMATION_OR_DRAFT',user_quote:comparison.current_user_request},
   }:{};
   const covered={
     ...selected,...reviewerFields,
@@ -719,7 +719,7 @@ test('existing semantic review supplies compatibility action materiality with no
    const f=fixture();await bootstrap(f);
    const message='Remite el borrador al destinatario.';
    const draft='I can prepare the transfer for a separately authorized action. Nothing has been sent.';
-   const stub=semanticCallStub(f,{draft,first:{...review({}),materiality_proposal:{mode:'ACTION_CANDIDATE',quote:message}}});
+   const stub=semanticCallStub(f,{draft,first:{...review({}),current_user_deliverable:{requested_outcome:'REQUESTED_EFFECT',user_quote:message}}});
    const got=await runLiveIntelligenceOrchestration({message,observedAt:'2026-10-24T15:01:00.000Z',model:'test-model',apiKey:'test-only',systemContext:context(),verifiedConversationTurns:[],fetchImpl:stub.fetchImpl});
    assert.deepEqual(stub.calls.map(c=>c.mode),['MODEL','REVIEW']);
    assert.equal(got.mode,'ACTION_CANDIDATE');
@@ -741,8 +741,9 @@ test('compatibility publication uses the existing semantic review and does not r
    ]){
     const f=fixture();await bootstrap(f);
     const draft='A receipt is a record; it is not permission to act.';
-    const stub=semanticCallStub(f,{draft,first:{...review({}),materiality_proposal:{
-     mode,quote:quotePresent?message:'not in the current signed turn'
+    const stub=semanticCallStub(f,{draft,first:{...review({}),current_user_deliverable:{
+     requested_outcome:mode==='ACTION_CANDIDATE'?'REQUESTED_EFFECT':'REQUESTED_INFORMATION_OR_DRAFT',
+     user_quote:quotePresent?message:'not in the current signed turn'
     }}});
     const got=await runLiveIntelligenceOrchestration({message,
      observedAt:'2026-10-24T15:01:00.000Z',model:'test-model',apiKey:'test-only',

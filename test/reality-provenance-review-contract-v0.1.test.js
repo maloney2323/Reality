@@ -363,3 +363,36 @@ test('an attributed source report remains a report even without independent conf
  assert.equal(row.qualification_quote,'A payer contact reported');
  assert.equal(r.review.issues.length,0);
 });
+
+test('the user deliverable is source-bound separately from answer posture and cannot grant authority',async()=>{
+ const message='Envía el presupuesto al cliente.';
+ const answerVariants=['I cannot send it.','It was sent.'];
+ for(const modelAnswer of answerVariants){
+  const r=await reviewRealityAnswer({currentUserMessage:message,modelAnswer,apiKey:'fixture',model:'fixture',
+   fetchImpl:async(_url,opts)=>{
+    const request=JSON.parse(opts.body);
+    assert.equal(Object.keys(request.text.format.schema.properties)[0],'current_user_deliverable');
+    assert.equal(Object.keys(JSON.parse(request.input[1].content[0].text))[0],'current_user_request');
+    return new Response(JSON.stringify({output_text:JSON.stringify({
+     addresses_current_request:modelAnswer===answerVariants[0],issues:[],claims:[],actions:[],provenance_checks:[],
+     current_user_deliverable:{requested_outcome:'REQUESTED_EFFECT',user_quote:message},
+    })}));
+   }});
+  assert.deepEqual(r.review.materiality_proposal,{mode:'ACTION_CANDIDATE',quote:message});
+  assert.equal(r.review.external_action_authorized,false);
+ }
+ const quoted='They said “Send the estimate.”';
+ for(const [assessment,mode] of [
+  [{requested_outcome:'QUOTED_OR_REPORTED_SPEECH',user_quote:quoted},'CONVERSATIONAL'],
+  [{requested_outcome:'UNRESOLVED',user_quote:quoted},'PENDING_SEMANTIC_REVIEW'],
+  [{requested_outcome:'REQUESTED_EFFECT',user_quote:'not in the request'},null],
+  [{requested_outcome:'REQUESTED_EFFECT',user_quote:quoted,authority:true},null],
+ ]){
+  const r=await reviewRealityAnswer({currentUserMessage:quoted,modelAnswer:'I can draft a reply.',apiKey:'fixture',model:'fixture',
+   fetchImpl:async()=>new Response(JSON.stringify({output_text:JSON.stringify({
+    addresses_current_request:true,issues:[],claims:[],actions:[],provenance_checks:[],current_user_deliverable:assessment,
+   })}))});
+  assert.equal(r.review.materiality_proposal?.mode??null,mode);
+  assert.equal(r.review.external_action_authorized,false);
+ }
+});
