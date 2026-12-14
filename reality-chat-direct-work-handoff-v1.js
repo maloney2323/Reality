@@ -683,12 +683,8 @@
  window.addEventListener('reality:chat-request-started',event=>{
   const x=event.detail||{};
   if(!UUID.test(x.conversation_id||'')||!UUID.test(x.request_id||''))return;
-  if(started.size>12)started.clear();
-  started.set(key(x.conversation_id,x.request_id),{
-   work:x.work_status_requested===true,source_ref:null
-  });
-  if(x.work_status_requested===true)
-   show('Saving your work instruction before checking the existing governed executor…');
+  started.clear(); // Only the current Send can start a new handoff.
+  started.set(key(x.conversation_id,x.request_id),{source_ref:null,duplicate:false});
  });
  window.addEventListener('reality:chat-request-rebound',event=>{
   const x=event.detail||{};
@@ -707,13 +703,25 @@
      !SOURCE.test(x.source_ref||''))return;
   const k=key(x.conversation_id,x.request_id);
   const entry=started.get(k);
+  if(!entry||entry.source_ref!==null)return;
+  entry.source_ref=x.source_ref;
+  entry.duplicate=x.duplicate_content===true||x.replayed===true;
+ });
+ window.addEventListener('reality:chat-activity',event=>{
+  const x=event.detail||{};
+  if(x.stage!=='GOVERNED_WORK_CANDIDATE'||
+     x.execution_authorized!==false||x.installation_authorized!==false||
+     !UUID.test(x.conversation_id||'')||!UUID.test(x.request_id||'')||
+     !SOURCE.test(x.source_ref||''))return;
+  const k=key(x.conversation_id,x.request_id);
+  const entry=started.get(k);
+  if(!entry||entry.source_ref!==x.source_ref||processing.has(k))return;
   started.delete(k);
-  if(!entry?.work||processing.has(k))return;
   const ref={conversation_id:x.conversation_id,request_id:x.request_id,
    source_ref:x.source_ref};
   // A recovered duplicate may already have side effects. Read only;
   // never replay an ambiguous action automatically.
-  if(x.duplicate_content===true){
+  if(entry.duplicate){
    show('This exact instruction was previously saved. Inspect its current work state; do not repeat the command.',true,ref);
    return;
   }

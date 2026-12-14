@@ -25,7 +25,7 @@ function mockResponse(){
 function provider(){
  const messages=[],ledger=[],calls=[],user=crypto.randomUUID(),conversation=crypto.randomUUID();
  const access='access-token-fixture',refresh='refresh-token-fixture';
- let rejectHistory=false,serveOriginals=false;
+ let rejectHistory=false,serveOriginals=false,readDecision=null;
  const fetch=async(url,opts={})=>{
   const u=new URL(String(url)),method=opts.method||'GET';
   calls.push({path:u.pathname,method});
@@ -149,7 +149,7 @@ function provider(){
     const turn=JSON.parse(body.input[1].content[0].text);
     return Response.json({status:'completed',output_text:JSON.stringify({
      purpose:'CONVERSATION',domains:[],quote:turn.current.slice(0,80),
-     evidence:'GENERAL',references:[],qualifications:[]})});
+     evidence:'GENERAL',references:[],qualifications:[],...readDecision})});
    }
    if(body.text?.format?.name==='reality_semantic_review'){
     const payload=JSON.parse(body.input[1].content[0].text);
@@ -178,7 +178,7 @@ function provider(){
   }
   throw Error('UNEXPECTED_PROVIDER_URL '+url);
  };
- return {fetch,messages,ledger,calls,user,conversation,setFailure:v=>{rejectHistory=v},serveOriginals:()=>{serveOriginals=true}};
+ return {fetch,messages,ledger,calls,user,conversation,setReadDecision:v=>{readDecision=v},setFailure:v=>{rejectHistory=v},serveOriginals:()=>{serveOriginals=true}};
 }
 async function runFixture(fn){
  const saved=Object.fromEntries(envKeys.map(x=>[x,process.env[x]]));
@@ -205,9 +205,15 @@ async function runFixture(fn){
  });
  delete process.env.REALITY_GITHUB_TOKEN;
  globalThis.fetch=providerState.fetch;
- const call=async(api,method,body,cookie,queryOverride=null)=>{
+ const call=async(api,method,body,cookie,queryOverride=null,stream=false)=>{
   const response=mockResponse();
+  if(stream){
+   response.state.lines=[];
+   response.write=text=>response.state.lines.push(JSON.parse(text));
+   response.end=text=>{if(text)response.write(text);};
+  }
   await api({method,headers:{host:'localhost',...(cookie?{cookie}:{}),
+    ...(stream?{accept:'application/x-ndjson'}:{}),
     ...(body?{'content-type':'application/json'}:{})},body,
     query:queryOverride||{conversation_id:providerState.conversation}},response);
   return response.state;
@@ -400,5 +406,34 @@ test('an incomplete saved-turn plan cannot enable research through its wording',
   assert.equal(reply.payload.execution_authorized,false);
   assert.equal(calls,1);
   assert.equal(p.messages.filter(m=>m.role==='assistant').length,0);
+ });
+});
+
+test('only the exact, qualified work read plan exposes a candidate on the signed-in Chat stream',async()=>{
+ await runFixture(async({call,provider:p})=>{
+  const login=await call(sessionApi,'POST',{email:'test@example.com',password:'correct'});
+  const cookie=login.headers['Set-Cookie'].split(';')[0];
+  const cases=[
+   {message:'Can you pick up where we left off?',purpose:'CONTINUE_EXISTING_WORK',qualifications:[],candidate:true},
+   {message:'Retoma el trabajo pendiente.',purpose:'CONTINUE_EXISTING_WORK',qualifications:[],candidate:true},
+   {message:'Translate “Retoma el trabajo pendiente.”',purpose:'CONVERSATION',qualifications:[],candidate:false},
+   {message:'Carry on if the foreman confirms.',purpose:'CONTINUE_EXISTING_WORK',
+    qualifications:[{kind:'CONDITION',quote:'if the foreman confirms'}],candidate:false},
+   {message:'How far did the shift get?',purpose:'STATUS',qualifications:[],candidate:false}
+  ];
+  for(const {message,purpose,qualifications,candidate} of cases){
+   const request_id=crypto.randomUUID();
+   p.setReadDecision({purpose,qualifications,evidence:purpose==='CONVERSATION'?'GENERAL':'OWNER_REPORT'});
+   const r=await call(chatApi,'POST',{message,request_id,conversation_id:p.conversation},cookie,null,true);
+   assert.equal(r.lines?.[0]?.stage,'ORIGIN_PRESERVED');
+   const hints=r.lines.filter(x=>x.stage==='GOVERNED_WORK_CANDIDATE');
+   assert.equal(hints.length,candidate?1:0,JSON.stringify(r.lines.map(x=>x.stage||x.body?.error)));
+   if(candidate){
+    const user=p.messages.find(m=>m.request_id===request_id&&m.role==='user');
+    assert.deepEqual(hints[0],{type:'activity',conversation_id:p.conversation,request_id,
+     stage:'GOVERNED_WORK_CANDIDATE',source_ref:'supabase:reality_chat_messages:'+user.id,
+     execution_authorized:false,installation_authorized:false});
+   }
+  }
  });
 });

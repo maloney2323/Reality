@@ -8113,10 +8113,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
     explicit_scoped_build:/\b(?:build|implement|code|repair|fix|develop|upgrade)\b/i.test(value)&&
       (/https:\/\/github\.com\/maloney2323\/Reality\/issues\/[1-9]\d*/.test(value)||
        /\b(?:issue|job|repair)\s*#?[1-9]\d*\b/i.test(value)||
-       /work:[a-f0-9]{32}/i.test(value)),
-    // Presentation hint only: don't poll a worker inbox on normal Chat.
-    work_status_requested:/\b(?:build|implement|code|repair|fix|develop|upgrade|start|run|execute|automate|install|create|generate|investigate|assign|prepare|research|deploy)\b/i.test(value)||
-      /^(?:reality\s*[,.:]?\s*)?(?:please\s+)?(?:continue|resume|finish)\s+.{0,140}(?:shift|existing|original)/i.test(value)}
+       /work:[a-f0-9]{32}/i.test(value))}
   }));
   el('privateSend').disabled=true;
   let intakeVerified=false,responseFailureStage=null;
@@ -8181,7 +8178,8 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
    intakeVerified=true;
    window.dispatchEvent(new CustomEvent('reality:chat-intake-saved',{
     detail:{conversation_id:sentConversation,request_id:sentRequest,
-     source_ref:saved.source_ref,duplicate_content:saved.duplicate_content===true}
+     source_ref:saved.source_ref,duplicate_content:saved.duplicate_content===true,
+     replayed:saved.replayed===true||saved.recovered_from_exact_owner_readback===true}
    }));
    if(pendingBubble.isConnected)
     pendingBubble.querySelector('.label').textContent='YOU · SAVED AND VERIFIED';

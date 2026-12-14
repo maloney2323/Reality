@@ -207,7 +207,7 @@
    saved:null,answer:null,complete:false,reading:false,failure:null,failureStage:null,
    work:null,workReading:false,lastWorkCheck:0,
    explicitBuild:event.detail?.explicit_scoped_build===true,
-   monitorWork:event.detail?.work_status_requested===true,
+   monitorWork:false,
    buildPosted:false,buildReading:false,buildResult:null};
   // If a previous attempt is still visible, give the new attempt its own
   // current inline status immediately after its user bubble.
@@ -219,10 +219,6 @@
   transcript.scrollTop=transcript.scrollHeight;
   clockInterval=setInterval(render,1000);
   pollInterval=setInterval(()=>{void readback()},2500);
-  // Work evidence is independent of Chat's answer. Keep checking even after
-  // the assistant has replied; a worker may write and test code later.
-  if(current.monitorWork)
-   workInterval=setInterval(()=>{if(current?.saved)void readWork(current)},8500);
   setTimeout(()=>{void readback()},800);
  }
  // Saved-history refresh replaces the transcript's children. Preserve the
@@ -246,6 +242,7 @@
      d.request_id!==state.requestId||
      !/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(d.source_ref||''))return;
   state.saved={source_ref:d.source_ref};
+  if(d.duplicate_content===true||d.replayed===true)state.explicitBuild=false;
   void readWork(state);
   render();
  });
@@ -273,6 +270,7 @@
  // These labels describe server-observed request activity, not hidden reasoning.
  const activityLabels=Object.freeze({
   ORIGIN_PRESERVED:'Message received',
+  GOVERNED_WORK_CANDIDATE:'Checking saved work evidence…',
   SCOPED_UNIVERSE_READ:'Reviewing available evidence…',
   DRAFTING_RESPONSE:'Preparing your answer…',
   CHECKING_RESPONSE_EVIDENCE:'Checking the evidence…',
@@ -283,6 +281,17 @@
   const d=event.detail||{},state=current;
   if(!state||state.complete||state.answer||d.conversation_id!==state.conversationId||
      d.request_id!==state.requestId||!Object.hasOwn(activityLabels,d.stage))return;
+  if(d.stage==='GOVERNED_WORK_CANDIDATE'){
+   if(!state.saved?.source_ref||d.source_ref!==state.saved.source_ref||
+      d.execution_authorized!==false||d.installation_authorized!==false)return;
+   if(!state.monitorWork){
+    state.monitorWork=true;
+    // Work evidence is independent of the answer. Retain the existing
+    // read-only monitor after the conversation reply.
+    workInterval=setInterval(()=>{void readWork(state)},8500);
+    void readWork(state);
+   }
+  }
   state.activityLabel=activityLabels[d.stage];render();
  });
  window.addEventListener('reality:chat-request-started',start);

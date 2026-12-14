@@ -139,14 +139,17 @@ test('transport is an idempotent signed service-only adaptation, never an instal
  assert.match(rpc,/dispatch_existing_chat_maintenance_shift_v1/);
 });
 
-test('Chat composer and cognition both classify explicit same-shift continuation as governed work',()=>{
+test('Chat composer uses the governed evidence route for same-shift continuation',()=>{
  assert.equal(isProportionalReadOnlyChat({message}),false);
  assert.equal(isProportionalReadOnlyChat({message:'Please resume the existing shift'}),false);
  assert.equal(isProportionalReadOnlyChat({message:'Can we discuss the shift?'}),true);
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- assert.match(html,/work_status_requested:/);
- assert.match(html,/\(\?:continue\|resume\|finish\)/);
+ assert.doesNotMatch(html,/work_status_requested:/);
  assert.match(html,/reality:chat-intake-saved/);
+ const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
+ assert.match(api,/activity\('GOVERNED_WORK_CANDIDATE',\{source_ref:recordedUser\.source_ref/);
+ assert.ok(api.indexOf('const ledger=requireWorkDatabase();')<
+   api.indexOf("activity('GOVERNED_WORK_CANDIDATE'"));
  const adapter=readFileSync(new URL(
   '../src/reality-saved-chat-work-adapter-v1.js',import.meta.url),'utf8');
  assert.doesNotMatch(adapter,/return await continueExistingShift\(args\)/);

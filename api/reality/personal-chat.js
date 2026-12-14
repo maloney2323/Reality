@@ -65,9 +65,9 @@ export default async function handler(req,res){
  // Opt-in activity events use the original authenticated response transport.
  // They are observations of actual stages, not separate requests or authority.
  let live=null;
- const activity=(name)=>{
+ const activity=(name,details={})=>{
   if(!live||res.writableEnded||res.destroyed)return;
-  res.write(JSON.stringify({type:'activity',...live,stage:name})+'\n');
+  res.write(JSON.stringify({type:'activity',...live,stage:name,...details})+'\n');
  };
  const finish=(status,body)=>{
   if(!live)return res.status(status).json(body);
@@ -489,6 +489,13 @@ export default async function handler(req,res){
    if(!isolated||ledger.url!==isolated.url||ledger.project!==isolated.project)
     fail('CHAT_PRIVATE_LEDGER_SCOPE_MISMATCH',503);
    isolated=ledger;
+   // A UI handoff candidate is observational and tied to this exact
+   // authenticated turn. The existing work endpoint must still requalify
+   // the source, authority and effect independently. Do not auto-route a
+   // conditional, uncertain or legacy plan without explicit qualifier coverage.
+   if(Array.isArray(readPlan.qualifications)&&readPlan.qualifications.length===0)
+    activity('GOVERNED_WORK_CANDIDATE',{source_ref:recordedUser.source_ref,
+     execution_authorized:false,installation_authorized:false});
   }
   const contextStarted=Date.now();
   const contextReaders=[

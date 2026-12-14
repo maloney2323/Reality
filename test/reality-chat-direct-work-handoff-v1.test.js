@@ -241,8 +241,28 @@ test('Chat work UI binds existing authenticated composer and dispatches one sign
  assert.ok(received.has('reality:chat-request-started'));
  assert.ok(received.has('reality:chat-intake-saved'));
  const detail={conversation_id:conversationId,request_id:requestId,source_ref};
- received.get('reality:chat-request-started')({detail:{...detail,work_status_requested:true}});
- received.get('reality:chat-intake-saved')({detail:{...detail,duplicate_content:false}});
+ const candidate={...detail,stage:'GOVERNED_WORK_CANDIDATE',
+  execution_authorized:false,installation_authorized:false};
+ const start=()=>received.get('reality:chat-request-started')({detail});
+ const save=(duplicate_content,replayed=false)=>received.get('reality:chat-intake-saved')({detail:{...detail,duplicate_content,replayed}});
+ const observe=state=>received.get('reality:chat-activity')({detail:state});
+ start();
+ observe(candidate); // No durable source yet.
+ save(true);
+ observe(candidate); // A recovered request must not auto-replay.
+ start();
+ save(false,true);
+ observe(candidate); // Exact request-ID replay is also read-only.
+ assert.equal(outbound.length,0);
+ start();
+ save(false);
+ assert.equal(outbound.length,0); // Saving is not a dispatch decision.
+ observe({...candidate,source_ref:'supabase:reality_chat_messages:99999999-9999-4999-8999-999999999999'});
+ observe({...candidate,execution_authorized:true});
+ observe({...candidate,stage:'SCOPED_UNIVERSE_READ'});
+ assert.equal(outbound.length,0);
+ observe(candidate);
+ observe(candidate); // Repeated activity does not send another handoff.
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(outbound.length,2);
  assert.equal(outbound[0].url,'/api/reality/personal-chat-work');
