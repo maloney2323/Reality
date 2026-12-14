@@ -736,7 +736,7 @@ export default async function handler(req,res){
     operationalTimeHorizon:operationalHorizon,maintenanceProgress:optionalContext.values.maintenance_progress??null,
     employeeOperatingPlan:requestsOperatingPlan?optionalContext.values.employee_operating_plan:null,
     currentWorkHandoff:currentHandoff,
-    comprehensiveRead,requireClaimAssessment:workInstruction,readPlan,integratedClaimReview:true,onActivity:activity,
+    comprehensiveRead,requireClaimAssessment:workInstruction,readPlan,integratedClaimReview:true,separateSignalReview:true,onActivity:activity,
     publicResearchEnabled:readNeeds.publicResearchEnabled,
     publishedResearchReferences:readNeeds.publishedResearchReferences,
     publicResearchAvailable:readNeeds.publicResearchAvailable,

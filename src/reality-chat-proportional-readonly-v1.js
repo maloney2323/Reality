@@ -3,7 +3,7 @@
 // without creating another shift, job, installation or authority engine.
 // Final saved-reply authority remains the existing atomic owner/goal CAS
 // in /api/reality/personal-chat. This module has NO provider write tools.
-import {matchesPrivateReadPlan,matchesFollowUpSource,matchesLookupReview} from './reality-model-gateway-v0.1.js';
+import {matchesPrivateReadPlan,matchesFollowUpSource,matchesLookupReview,reviewPrivateSignalMeaning} from './reality-model-gateway-v0.1.js';
 import {Universe} from './reality-universe-interface-v1.js';
 import {containsPrivateResearchCue}
  from './reality-chat-research-bridge-v1.js';
@@ -354,7 +354,7 @@ export async function generateProportionalReadOnlyReply({
  message,conversationId,requestId,ownerId,sourceRef,originSignal=null,readPlan=null,
  verifiedPriorTurns=[],authenticatedChatMemory=[],readAuthenticatedChatHistory=null,worldlineId,ownerContext=null,provisionalGoalEvidence=null,
  verifiedUniverseObservations=[],operationalTimeHorizon=null,maintenanceProgress=null,employeeOperatingPlan=null,currentWorkHandoff=null,apiKey,model='gpt-4.1-mini',
- runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false,integratedClaimReview=false,onActivity=()=>{}
+ runtime=runRealityCognitiveRuntime,fetchImpl=fetch,recordClaimAssessment=null,publicResearchAvailable=false,publicResearchEnabled=false,publishedResearchReferences=[],comprehensiveRead=false,requireClaimAssessment=false,integratedClaimReview=false,separateSignalReview=false,onActivity=()=>{}
 }={}){
  if(typeof message!=='string'||!message.trim()||
     !UUID.test(conversationId||'')||!UUID.test(requestId||'')||
@@ -710,7 +710,12 @@ export async function generateProportionalReadOnlyReply({
    readback_verified:false,durable_continuity_receipt_verified:false,released_answer_hash:null});
   released+='\n\nMaintenance shift '+maintenance.shift_id+checkedAt+'\n'+lines.join('\n');
  }
- const signalDiscrepancy=Universe.assessOutgoingSignalConstraints({origin:signal,sourceRef,requestId,
+ // The final comparison sees the exact returned text, including any
+ // evidence-based rewrite. It has no external tools and never receives
+ // private history on a public lookup path.
+ const separateReview=separateSignalReview===true&&plan&&!publicResearchEnabled&&!publicResearchAvailable&&plan.purpose!=='PUBLIC_RESEARCH'?
+  await reviewPrivateSignalMeaning({origin:signal,readPlan:plan,answer:released,priorTurns:prior,model,apiKey,fetchImpl}):null;
+ const signalDiscrepancy=Universe.assessOutgoingSignalConstraints({origin:signal,sourceRef,requestId,separateSemanticReview:separateReview,
   answer:released,priorTurns:prior,continuityRootId:worldlineId,sourceExposures:observedSources,
   semanticReview:runtimeInput.systemContext.review_private_signal_meaning&&released===result.answer?
     result.signal_review:null,

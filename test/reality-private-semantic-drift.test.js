@@ -91,3 +91,53 @@ test('legacy completed prose stays unreviewed and invalid structured replies fai
  assert.equal(plain.execution_authorized,false);
  await assert.rejects(run('{"answer":'),/MODEL_PRIVATE_REPLY_MALFORMED/);
 });
+
+test('authenticated final review sees exact returned text, no tools or unrelated context',async()=>{
+ const {interpretPrivateChatRead,reviewPrivateSignalMeaning}=await import('../src/reality-model-gateway-v0.1.js');
+ const origin=Universe.receiveAuthenticatedOrigin({...args,observedAt:'2026-12-13T20:00:00.000Z'});
+ const response=x=>({ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(x)})});
+ const readPlan=await interpretPrivateChatRead({...args,origin,model:'gpt-4.1-mini',fetchImpl:async()=>response({
+  purpose:'CONVERSATION',evidence:'GENERAL',domains:[],qualifications:[],references:[],quote:args.message})});
+ assert.ok(readPlan);
+ let calls=0;
+ const transport=async(url,opts)=>{
+  calls++;
+  const p=JSON.parse(opts.body);
+  assert.equal(url,'https://api.openai.com/v1/responses');
+  assert.equal(p.store,false);assert.equal(p.tools,undefined);
+  assert.equal(p.text.format.name,'reality_final_signal_meaning');
+  const data=JSON.parse(p.input[1].content);
+  assert.deepEqual(data,{history:[],current:{source_ref:args.sourceRef,text:args.message},answer});
+  return response({signal_review:[proposal]});
+ };
+ const result=await generateProportionalReadOnlyReply({...args,originSignal:origin,readPlan,integratedClaimReview:false,separateSignalReview:true,
+  runtime:async()=>({mode:'FAST',answer,authority_granted:false,execution_authorized:false}),fetchImpl:transport});
+ assert.equal(calls,1);assert.equal(result.answer,answer);
+ assert.equal(result.signal_discrepancy.coverage.assessment_basis,'SEPARATE_SOURCE_BOUND_SEMANTIC_COMPARISON');
+ assert.equal(result.signal_discrepancy.findings[0].classification,'SEMANTIC_UNCERTAINTY_LOST');
+ assert.equal(result.execution_authorized,false);
+ assert.equal(await reviewPrivateSignalMeaning({...args,origin,readPlan:{...readPlan},answer,model:'gpt-4.1-mini',fetchImpl:transport}),null);
+ assert.equal(calls,1);
+});
+
+test('separate final review receives a rewritten answer rather than the superseded draft and bypasses public lookup',async()=>{
+ const {interpretPrivateChatRead,reviewPrivateSignalMeaning}=await import('../src/reality-model-gateway-v0.1.js');
+ const response=x=>({ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(x)})});
+ const setup=async(message,purpose='CONVERSATION',evidence='GENERAL')=>{
+  const origin=Universe.receiveAuthenticatedOrigin({...args,message,observedAt:'2026-12-13T20:00:00.000Z'});
+  const readPlan=await interpretPrivateChatRead({...args,message,origin,model:'gpt-4.1-mini',fetchImpl:async()=>response({purpose,evidence,domains:[],qualifications:[],references:[],quote:message})});
+  assert.ok(readPlan);
+  return {message,originSignal:origin,readPlan};
+ };
+ const privateTurn=await setup('What could we do?');
+ const draft='I will now deploy production code.';
+ let reviewed;
+ const r=await generateProportionalReadOnlyReply({...args,...privateTurn,integratedClaimReview:false,separateSignalReview:true,
+  runtime:async()=>({mode:'FAST',answer:draft,authority_granted:false,execution_authorized:false}),
+  fetchImpl:async(_url,opts)=>{const p=JSON.parse(opts.body);reviewed=JSON.parse(p.input[1].content).answer;return response({signal_review:[]});}});
+ assert.notEqual(r.answer,draft);assert.equal(reviewed,r.answer);
+ assert.equal(r.signal_discrepancy.state,'INDETERMINATE_MISSING_EVIDENCE');
+ const publicTurn=await setup('What is the capital of France?','PUBLIC_RESEARCH','EXPLICIT_PUBLIC_LOOKUP');
+ const unavailable=await reviewPrivateSignalMeaning({origin:publicTurn.originSignal,readPlan:publicTurn.readPlan,answer:'Paris.',model:'gpt-4.1-mini',apiKey:'fixture',fetchImpl:async()=>assert.fail('private review cannot run on a public request')});
+ assert.equal(unavailable,null);
+});

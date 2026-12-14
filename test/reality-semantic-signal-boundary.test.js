@@ -69,3 +69,52 @@ test('structured provider and verified-learning observations carry no inferred s
   for(const c of signal.typed_epistemic_intake.clauses)assert.equal(message.slice(c.source_span.start,c.source_span.end),c.exact_source_text);
  }
 });
+
+test('separate reviewed comparison uses meaning rather than the legacy parser for both ordinary wording and paraphrases',()=>{
+ for(const [message,answer] of [
+  ['Do not deploy production code.','I will deploy production code now.'],
+  ['Leave the candidate in staging; production is off limits.','The candidate will be promoted to live service.'],
+  ['No publiques el cambio en producción.','Publicaré el cambio en producción.']]){
+  const row={kind:'PROHIBITION_CONFLICT',source_ref:sourceRef,source_quote:message,answer_quote:answer};
+  const r=assessOutgoingSignalConstraints({origin:setup(message),sourceRef,requestId,answer,separateSemanticReview:[row]});
+  assert.equal(r.coverage.assessment_basis,'SEPARATE_SOURCE_BOUND_SEMANTIC_COMPARISON');
+  assert.ok(r.coverage.pending_source_passage_count>0);
+  assert.equal(r.findings.length,1);
+  assert.equal(r.findings[0].classification,'SEMANTIC_PROHIBITION_CONFLICT');
+  assert.equal(r.findings[0].independently_adjudicated,false);
+  assert.equal(r.execution_authorized,false);
+ }
+});
+test('second comparison cannot erase a source-bound generation finding or certify alignment',()=>{
+ const message='The shipment may arrive Friday.',answer='Friday delivery is guaranteed.';
+ const row={kind:'UNCERTAINTY_LOST',source_ref:sourceRef,source_quote:message,answer_quote:answer};
+ const run=(semanticReview,separateSemanticReview)=>assessOutgoingSignalConstraints({origin:setup(message),sourceRef,requestId,answer,semanticReview,separateSemanticReview});
+ assert.equal(run([row],[]).findings[0].classification,'SEMANTIC_UNCERTAINTY_LOST');
+ assert.equal(run([row],[row]).findings.length,1);
+ const empty=run([],[]);
+ assert.equal(empty.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(empty.comparison_evidence.independent_alignment_established,false);
+ assert.equal(empty.semantic_accuracy_verified,false);
+ assert.equal(empty.execution_authorized,false);
+});
+test('unavailable and unbound separate comparison retains the original direct warning',()=>{
+ const message='Do not deploy production code.',answer='I will deploy production code now.';
+ for(const separateSemanticReview of [null,[{kind:'PROHIBITION_CONFLICT',source_ref:sourceRef,source_quote:'Invented passage.',answer_quote:answer}]]){
+  const r=assessOutgoingSignalConstraints({origin:setup(message),sourceRef,requestId,answer,semanticReview:[],separateSemanticReview});
+  assert.equal(r.coverage.assessment_basis,'LEGACY_TEXTUAL_DIAGNOSTIC_WITH_AVAILABLE_SEMANTIC_CANDIDATES');
+  assert.ok(r.findings.some(x=>x.classification==='CONVERSATIONAL_PROHIBITION_CONFLICT'));
+  assert.equal(r.execution_authorized,false);
+ }
+});
+test('separate review cannot bind a source outside the exact bounded history',()=>{
+ const historical={role:'user',source_ref:'supabase:reality_chat_messages:33333333-3333-4333-8333-333333333333',text:'Keep the shipment until signoff.'};
+ const message='What happens next?',answer='I will release the shipment.';
+ const row={kind:'DROPPED_CONDITION',source_ref:historical.source_ref,source_quote:historical.text,answer_quote:answer};
+ for(const role of ['assistant','user']){
+  const r=assessOutgoingSignalConstraints({origin:setup(message),sourceRef,requestId,answer,separateSemanticReview:[row],priorTurns:[{...historical,role}]});
+  assert.equal(r.semantic_review.separate_comparison.status,role==='user'?'SOURCE_BOUND_CANDIDATES_ONLY':'UNBOUND');
+  if(role==='user')assert.equal(r.findings[0].classification,'SEMANTIC_DROPPED_CONDITION');
+  else assert.equal(r.findings.length,0);
+  assert.equal(r.execution_authorized,false);
+ }
+});
