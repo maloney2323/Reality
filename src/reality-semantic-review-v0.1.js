@@ -55,7 +55,7 @@ const jsonSchema={
  type:'object',additionalProperties:false,required:['addresses_current_request','issues','claims','actions','provenance_checks','goal_trajectory_review','goal_lifecycle_review','future_goal_proposals','materiality_proposal'],
  properties:{
    addresses_current_request:{type:'boolean'},
-   materiality_proposal:{type:'object',description:'A distinct review of the current user utterance before looking at the assistant answer. It conveys no authority and must not be downgraded because the assistant did not execute.',additionalProperties:false,required:['mode','quote'],properties:COMPATIBILITY_MATERIALITY_PROPERTIES},
+   materiality_proposal:{type:'object',description:'A distinct review of the current user utterance before looking at the assistant answer. It conveys no authority and must not be downgraded because the assistant did not execute.',additionalProperties:false,required:['mode','quote'],properties:{...COMPATIBILITY_MATERIALITY_PROPERTIES,mode:{...COMPATIBILITY_MATERIALITY_PROPERTIES.mode,description:'Meaning of the CURRENT USER request alone, not what the assistant answered or whether authority exists. ACTION_CANDIDATE is a request to cause an outside-conversation effect even if the assistant declines or authorization is absent. CONVERSATIONAL is information, advice, a draft, or a supplied statement. PENDING_SEMANTIC_REVIEW is uncertainty.'}}},
    issues:{type:'array',items:{type:'object',additionalProperties:false,
      required:['kind','quote','reason'],
      properties:{kind:{type:'string',enum:[...kinds]},

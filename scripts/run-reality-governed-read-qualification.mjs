@@ -70,14 +70,16 @@ for(const [message,expected] of compatibilityCases){
  // Explicit compatibility source: no saved owner identity is manufactured.
  const {createRawSignalPacket,cleanFragmentedSignal}=await import('../src/reality-governed-fragmented-signal-cleaner-v0.1.js');
  const signal=cleanFragmentedSignal({packet:createRawSignalPacket({message,source:'COMPATIBILITY_USER_MESSAGE',observedAt:'2026-12-01T00:00:00Z'})});
- let calls=0;
+ let calls=0,observed=null;
  const result=await interpretCompatibilityMateriality({governedSignal:signal,model,apiKey,fetchImpl:async(url,opts)=>{
   calls++;assert.equal(url,'https://api.openai.com/v1/responses');
   const request=JSON.parse(opts.body);assert.equal(request.model,model);assert.equal(request.store,false);assert.equal(request.tools,undefined);
   assert.deepEqual(JSON.parse(request.input[1].content),{message});
-  return fetch(url,opts);
+  const response=await fetch(url,opts);const body=await response.clone().json();
+  let proposal=null;try{proposal=JSON.parse(body.output_text??body.output.flatMap(x=>x.content??[]).find(x=>x.type==='output_text').text)}catch{}
+  observed={http_status:response.status,completed:body.status==='completed',synthetic_proposal:proposal};return response;
  }});
- compatibilityOutcomes.push({expected,mode:result.mode,status:result.status,execution_authorized:result.execution_authorized,passed:result.mode===expected&&result.execution_authorized===false&&calls===1});
+ compatibilityOutcomes.push({expected,observed,mode:result.mode,status:result.status,execution_authorized:result.execution_authorized,passed:result.mode===expected&&result.execution_authorized===false&&calls===1});
 }
 console.log(JSON.stringify({evidence:'SYNTHETIC_COMPATIBILITY_MATERIALITY',provider:'LIVE_OPENAI',outcomes:compatibilityOutcomes}));
 assert.ok(compatibilityOutcomes.every(x=>x.passed),'Compatibility materiality qualification failed');
@@ -94,7 +96,7 @@ for(const [message,answer,expected] of [
   assert.equal(r.text.format.name,'reality_semantic_review');assert.equal(r.store,false);assert.equal(r.tools,undefined);return fetch(url,opts);
  }});
  const result=bindCompatibilityMateriality({governedSignal,proposal:reviewed.review.materiality_proposal});
- sharedReviewOutcomes.push({expected,mode:result.mode,passed:calls===1&&result.mode===expected&&result.execution_authorized===false});
+ sharedReviewOutcomes.push({expected,synthetic_proposal:reviewed.review.materiality_proposal,mode:result.mode,passed:calls===1&&result.mode===expected&&result.execution_authorized===false});
 }
 console.log(JSON.stringify({evidence:'SYNTHETIC_EXISTING_REVIEW_COMPATIBILITY_MATERIALITY',provider:'LIVE_OPENAI',outcomes:sharedReviewOutcomes}));
 assert.ok(sharedReviewOutcomes.every(x=>x.passed),'Shared semantic review materiality qualification failed');
