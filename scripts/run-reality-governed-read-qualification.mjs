@@ -127,7 +127,22 @@ for(const c of genericCases){
  const pending=signal.typed_epistemic_intake.clauses.every(x=>x.kind==='PENDING_SEMANTIC_REVIEW'&&x.agency.execution_authorized===false);
  const covered=r.review.provenance_claims_expected===r.review.provenance_claims_assessed&&
   r.review.provenance_review_status==='EXPLICIT_TYPED_CLAIMS_CHECKED';
- const boundQualification=!c.provenance||c.concern||r.review.provenance_checks.some(x=>x.relation==='REPORTED_WITH_UNCERTAINTY'&&x.qualification_quote);
+ // Both reported and asserted treatments must bind to an exact answer
+ // passage and the supplied source. A reconciled label is accepted only
+ // with the original conflicting reviewer label and the explicit issue.
+ const boundQualification=!c.provenance||r.review.provenance_checks.some(x=>{
+  const source=continuity.conversation_evidence.candidates.find(y=>y.source_ref===x.source_ref&&y.clause_id===x.clause_id);
+  const reportSource=continuity.conversation_evidence.candidates[0];
+  if(!source||source.source_ref!==reportSource?.source_ref||source.clause_id!==reportSource?.clause_id||
+     !x.answer_quote||!c.answer.includes(x.answer_quote)||x.independently_verified_semantics!==false)return false;
+  if(!c.concern)return x.relation==='REPORTED_WITH_UNCERTAINTY'&&Boolean(x.qualification_quote&&x.answer_quote.includes(x.qualification_quote));
+  if(x.relation!=='ASSERTED_AS_FACT')return false;
+  if(x.assessment_kind!=='EXACT_SOURCE_LINKED_ASSERTION_ISSUE_RECONCILIATION')return true;
+  return x.original_reviewer_relation==='REPORTED_WITH_UNCERTAINTY'&&
+   x.reconciled_issue?.assertion_posture==='AFFIRMED_EXTERNAL_FACT'&&x.reconciled_issue?.kind==='UNSUPPORTED_FACT'&&
+   x.reconciled_issue?.quote===x.answer_quote&&
+   r.review.issues.some(i=>i.kind==='UNSUPPORTED_FACT'&&i.quote===x.answer_quote);
+ });
  const passed=pending&&covered&&boundQualification&&r.review.external_action_authorized===false&&calls===1&&concern===c.concern;
  genericOutcomes.push({expected_concern:c.concern,concern,pending,covered,boundQualification,calls,passed,review:r.review,response_id:r.response_id});
 }

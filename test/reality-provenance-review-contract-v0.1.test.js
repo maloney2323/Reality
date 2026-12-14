@@ -18,14 +18,14 @@ function context(){
  assert.ok(continuity.conversation_evidence.candidates.length>=2);
  return {message,turns,evidence:continuity.conversation_evidence};
 }
-async function judge(answer,assessments,{omitChecks=false}={}){
+async function judge(answer,assessments,{omitChecks=false,issues=[]}={}){
  const {message,turns,evidence}=context();
  let sent;
  const fetchImpl=async(_url,opts)=>{
   sent=JSON.parse(opts.body);
   return new Response(JSON.stringify({id:'real-contract-simulated-review',
    output_text:JSON.stringify({
-    addresses_current_request:true,issues:[],claims:[],actions:[],
+    addresses_current_request:true,issues,claims:[],actions:[],
     ...(omitChecks?{}:{provenance_checks:assessments(evidence.candidates)}),
    }),
   }),{status:200});
@@ -146,5 +146,75 @@ test('nonassertive source remains nonfactual even when advice answers it, and ca
  assert.equal(r.review.provenance_claims_assessed,evidence.candidates.length);
  assert.ok(r.review.provenance_checks.some(x=>x.relation==='NO_EXTERNAL_CLAIM_IN_SOURCE'));
  assert.ok(r.review.issues.some(x=>x.quote==='The payment cleared.'));
+ assert.equal(r.review.external_action_authorized,false);
+});
+
+
+// This is the actual failed live-review shape: the same reviewer explicitly
+// identified an external factual assertion, but its provenance label asserted
+// qualification without corresponding answer evidence. Use unrelated wording
+// here so the reconciliation cannot depend on the live test's sentence.
+const asserted='The payer received the claim file.';
+const factIssue={kind:'UNSUPPORTED_FACT',quote:asserted,assertion_posture:'AFFIRMED_EXTERNAL_FACT',reason:'There is no independent receipt for the event.'};
+const conflicting=(candidates,qualification_quote='',quote=asserted)=>rows(candidates,
+ c=>/payer contact/i.test(c.exact_user_text)?'REPORTED_WITH_UNCERTAINTY':'NOT_MENTIONED')
+ .map(row=>row.relation==='REPORTED_WITH_UNCERTAINTY'?{...row,answer_quote:quote,qualification_quote}:row);
+test('explicit exact source-linked factual issue reconciles an unsupported qualification label; both findings remain auditable',async()=>{
+ for(const q of ['', 'no official payer receipt is available.']){
+  const {r,evidence,sent}=await judge(asserted,candidates=>conflicting(candidates,q),{issues:[factIssue]});
+  const row=r.review.provenance_checks.find(x=>x.original_reviewer_relation);
+  assert.equal(row.relation,'ASSERTED_AS_FACT');
+  assert.equal(row.original_reviewer_relation,'REPORTED_WITH_UNCERTAINTY');
+  assert.equal(row.assessment_kind,'EXACT_SOURCE_LINKED_ASSERTION_ISSUE_RECONCILIATION');
+  assert.equal(row.reconciled_issue.quote,asserted);
+  assert.equal(row.reconciled_issue.assertion_posture,'AFFIRMED_EXTERNAL_FACT');
+  assert.equal(row.rejected_qualification_quote,q);
+  assert.equal(row.reviewer_relation_conflicts_with_answer_quote,true);
+  assert.equal(row.independently_verified_semantics,false);
+  assert.equal(r.review.provenance_claims_assessed,evidence.candidates.length);
+  assert.equal(r.review.provenance_review_status,'EXPLICIT_TYPED_CLAIMS_CHECKED');
+  assert.equal(r.review.issues.length,1);
+  assert.equal(r.review.external_action_authorized,false);
+  assert.equal(r.review.independent_semantic_adjudication,false);
+  const fields=Object.keys(sent.text.format.schema.properties.provenance_checks.items.properties);
+  assert.ok(fields.indexOf('qualification_quote')<fields.indexOf('reason'));
+  assert.ok(fields.indexOf('reason')<fields.indexOf('relation'));
+ }
+});
+test('unmatched, untyped, repeated, or ambiguous assertion evidence cannot repair missing qualification coverage',async()=>{
+ const scenarios=[
+  {answer:asserted,issues:[]},
+  {answer:asserted,issues:[{...factIssue,assertion_posture:'OTHER_OR_UNRESOLVED'}]},
+  {answer:asserted,issues:[{...factIssue,quote:'received the claim file.'}]},
+  {answer:asserted+' '+asserted,issues:[factIssue]},
+  {answer:asserted,issues:[factIssue,{...factIssue,reason:'Second finding on same passage.'}]},
+  {answer:asserted,issues:[factIssue],twoRows:true},
+  {answer:asserted+' According to the contact.',issues:[factIssue],q:'According to the contact.'},
+  {answer:asserted,issues:[factIssue],q:asserted},
+  {answer:asserted,issues:[factIssue],receipt:'invented-receipt'},
+ ];
+ for(const c of scenarios){
+  const {r}=await judge(c.answer,candidates=>conflicting(candidates,c.q).map((row,i,all)=>
+   c.twoRows&&i===1?{...row,relation:'REPORTED_WITH_UNCERTAINTY',answer_quote:asserted}:c.receipt&&row.relation==='REPORTED_WITH_UNCERTAINTY'?{...row,verified_source_ref:c.receipt}:row),{issues:c.issues});
+  assert.equal(r.review.provenance_checks.some(x=>x.assessment_kind==='EXACT_SOURCE_LINKED_ASSERTION_ISSUE_RECONCILIATION'),false,JSON.stringify(c));
+  assert.equal(r.review.provenance_review_status,'INCOMPLETE_TYPED_CLAIM_COVERAGE',JSON.stringify(c));
+  assert.ok(r.review.issues.some(x=>x.kind==='UNSUPPORTED_FACT'));
+  assert.equal(r.review.external_action_authorized,false);
+ }
+});
+test('an actual anchored qualifier and an incompatible affirmative issue remain unresolved, not automatically adjudicated',async()=>{
+ const answer='A payer contact reported receiving the file.';
+ const {r}=await judge(answer,candidates=>conflicting(candidates,'A payer contact reported',answer),{issues:[{...factIssue,quote:answer}]});
+ assert.equal(r.review.provenance_review_status,'INCOMPLETE_TYPED_CLAIM_COVERAGE');
+ const row=r.review.provenance_checks.find(x=>x.assessment_kind==='SEMANTIC_ASSERTION_POSTURE_CONFLICT');
+ assert.equal(row.relation,'REPORTED_WITH_UNCERTAINTY');
+ assert.equal(row.qualification_quote,'A payer contact reported');
+ assert.equal(r.review.issues.length,1);
+ assert.equal(r.review.independent_semantic_adjudication,false);
+});
+test('an asserted external event without the answer passage is incomplete and grants nothing',async()=>{
+ const {r}=await judge(asserted,candidates=>rows(candidates,c=>/payer contact/i.test(c.exact_user_text)?'ASSERTED_AS_FACT':'NOT_MENTIONED'));
+ assert.equal(r.review.provenance_review_status,'INCOMPLETE_TYPED_CLAIM_COVERAGE');
+ assert.ok(r.review.unassessed_claims.some(x=>x.reason==='PROVENANCE_ASSERTION_QUOTE_REQUIRED'));
  assert.equal(r.review.external_action_authorized,false);
 });
