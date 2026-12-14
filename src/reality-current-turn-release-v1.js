@@ -8,7 +8,7 @@ export function currentAuthenticatedQuestion(governedSignal){
 }
 export function releaseCurrentTurnAnswer({
  answer,publicResearchEnabled=false,sourceUrls=[],researchReview=null,
- chatWorkDispatches=false,
+ chatWorkDispatches=false,requirePublicScopeReview=false,
 }={}){
  const initial=String(answer||'');
  if(publicResearchEnabled===true&&!(researchReview?.relevant===true&&
@@ -20,8 +20,19 @@ export function releaseCurrentTurnAnswer({
     independent_external_retrieval_verified:false,
     external_execution_authorized:false,
   });
+ // An isolated public answer cannot attest a customer's job, action or
+ // authorization. This review sees only public text and existing citations.
+ // Absence, disputed scope, or an unanchored assertion is not a safe reply.
+ if(requirePublicScopeReview===true&&
+    !(researchReview?.scope==='PUBLIC_ONLY'&&researchReview.scope_quote===''))
+  return Object.freeze({
+   answer:'I could not verify that the reply stayed within public research. I withheld it. This lookup did not start work or authorize any action.',
+   disposition:'PUBLIC_REPLY_SCOPE_UNVERIFIED',
+   independent_external_retrieval_verified:false,
+   external_execution_authorized:false,
+  });
  const claimsStarted=/(?:^|[.\n]\s*)(?:starting|proceeding|executing|investigating now|i (?:am|will now|have already|just) (?:start|begin|proceed|investigat|run|execut))/i.test(initial);
- if(chatWorkDispatches===false&&claimsStarted)
+ if(requirePublicScopeReview!==true&&chatWorkDispatches===false&&claimsStarted)
   return Object.freeze({
    answer:'This Chat reply has not admitted an original job or dispatched a worker. Confirming a start requires the original work ID, durable work-order receipt and verified worker acknowledgment.',
    disposition:'UNVERIFIED_WORK_START_CLAIM_BLOCKED',

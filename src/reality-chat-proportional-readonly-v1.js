@@ -505,17 +505,19 @@ export async function generateProportionalReadOnlyReply({
  // the entire conversation as one operational assertion.
  const sectionReview=useIntegratedClaims&&Array.isArray(result.integrated_sections)&&result.integrated_sections.length>0&&
   result.integrated_sections.map(s=>s.text).join('\n\n')===result.answer;
- const reconciled=(sectionReview||Boolean(plan?.evidence)&&strictOperational)?{answer:result.answer,disposition:'CONVERSATIONAL_CLAIMS_UNCHANGED'}:
-  reconcileReadOnlyOperationalAnswer({answer:result.answer,ownerContext,operationalTimeHorizon});
- let released=reconciled.answer,claimAssessment=null,advisoryRepair=null;
- // Only owner-operational status turns need the extra bounded extraction.
- // Greetings/advice without operational context stay on the ordinary fast lane.
  // Hosted public research is isolated by the existing gateway. Its cited
  // public facts are not private owner-ledger assertions. Mixed/private
  // requests remain subject to the ordinary owner evidence assessment.
  const publicOnly=result.research_readback?.status==='PROVIDER_SEARCH_COMPLETED_WITH_SOURCE_URLS'&&
   result.research_readback.private_universe_context_sent_to_hosted_search===false&&
   result.research_readback.source_count>0&&(publicResearchEnabled===true||publicResearchAvailable===true);
+ // The gateway already reviewed the exact public candidate before adding
+ // citations. Do not reinterpret that text through an English phrase veto.
+ const checkedPublic=publicOnly&&result.research_readback.exact_public_scope_review_applied===true;
+ const reconciled=(sectionReview||checkedPublic||Boolean(plan?.evidence)&&strictOperational)?
+  {answer:result.answer,disposition:'CONVERSATIONAL_CLAIMS_UNCHANGED'}:
+  reconcileReadOnlyOperationalAnswer({answer:result.answer,ownerContext,operationalTimeHorizon});
+ let released=reconciled.answer,claimAssessment=null,advisoryRepair=null;
  const operational=strictOperational||requireClaimAssessment||useIntegratedClaims||(!publicOnly&&(
   snapshot.facts.length>0||Boolean(ownerContext?.currently_authorized_shift||
   operationalTimeHorizon?.present?.obligations?.length)));

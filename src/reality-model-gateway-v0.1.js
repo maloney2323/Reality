@@ -478,6 +478,7 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
    question:currentQuestion,answer:rawAnswer,
    publicResearchEnabled:hostedResearch&&searched,sourceUrls:sources,researchReview,
    chatWorkDispatches:false,
+   requirePublicScopeReview:hostedResearch&&searched&&sources.length>0,
   });
   const sourceSummary=sources.length&&release.disposition==='ORIGINAL_ANSWER_WITHIN_BOUNDED_CHECK'?
    '\n\nPublic sources consulted:\n'+sources.map(x=>'- '+x.title+': '+x.url).join('\n'):'';
@@ -501,7 +502,9 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
       searched?'PROVIDER_SEARCH_COMPLETED_WITHOUT_SOURCE_URLS':
       hostedResearch?'SEARCH_NOT_USED':'NOT_REQUESTED',
      private_universe_context_sent_to_hosted_search:false,
-     source_count:sources.length,semantic_accuracy_independently_verified:false},
+     source_count:sources.length,
+     exact_public_scope_review_applied:hostedResearch&&searched&&sources.length>0,
+     semantic_accuracy_independently_verified:false},
     answer: releasedAnswer,
     ...(semantic&&rawAnswer===releasedAnswer?{signal_review:signalReview}:{}),
     integrated_sections:integratedSections&&releasedAnswer===rawAnswer?integratedSections:null,
@@ -796,9 +799,11 @@ async function selectRelevantPublishedReferences({message,candidates,model,apiKe
 export function reviewPublicAnswer({question,answer,sources,model,apiKey,fetchImpl}){
  if(!question||!answer||!sources?.length||sources.some(x=>x.url.length>2048))return null;
  return reviewBoundedData({model,apiKey,fetchImpl,name:'public_answer_relevance',
-  instruction:'Judge relevance by meaning across languages. Does the answer address the question and does a cited source plausibly concern it? Reject unrelated digressions, unsupported extrapolations and uncertainty about relevance. Return a zero-based source index and a short exact quote from the answer, or false with -1 and an empty quote. This cannot establish factual accuracy.',
+  instruction:'Judge relevance by meaning across languages. Does the answer address the question and does a cited source plausibly concern it? Reject unrelated digressions, unsupported extrapolations and uncertainty about relevance. Return a zero-based source index and a short exact quote from the answer, or false with -1 and an empty quote. This cannot establish factual accuracy. Separately classify the exact answer as PUBLIC_ONLY when it only discusses public facts, uncertainty, or advice; NONPUBLIC_OPERATIONAL_CLAIM if it asserts or promises a private owner action, job start, a current private status, an approval, installation, or similar operational effect; or UNCLEAR. Public facts about third parties and reports of the web lookup itself are not private operational claims. For any NONPUBLIC_OPERATIONAL_CLAIM return its exact quote, in the original language, and return an empty scope_quote for PUBLIC_ONLY.',
   data:{question,answer,sources:sources.map(({url,title})=>({url,title}))},
-  properties:{relevant:{type:'boolean'},source:{type:'integer'},quote:{type:'string',maxLength:160}}});
+  properties:{relevant:{type:'boolean'},source:{type:'integer'},quote:{type:'string',maxLength:160},
+   scope:{type:'string',enum:['PUBLIC_ONLY','NONPUBLIC_OPERATIONAL_CLAIM','UNCLEAR']},
+   scope_quote:{type:'string',maxLength:240}}});
 }
 
 export async function suggestWorkCategories({titles,categories,model,apiKey,fetchImpl}){

@@ -18,7 +18,8 @@ const health={...base,status:'SIGNED_OWNER_SHIFT_HANDOFF_HEALTH_READ_ONLY',shift
  worker_safe_result:'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN'};
 const issue={shift_id:shift,incident_id:incident,phase:'DETECTED',investigation_attempts:0,
  investigation_receipt_sha256:null,kind:'ELIGIBLE_WORK_NO_DISPATCH',last_observed_at:observed,
- error_summary:'Claimed activation lost its terminal observation after database restart. Independently reconcile the exact provider effect without replay.',
+ activation_outcome_posture:'CLAIMED_EFFECT_UNVERIFIED',
+ error_summary:'Pas de résultat vérifié pour la demande liée à ce service.',
  repair_executed:false,installation_authorized:false,production_changed:false};
 const incidents=items=>({...base,status:'OWNER_SHIFT_CONTINUITY_INCIDENTS_READ_ONLY',
  owner_scope_verified:true,execution_authorized:false,installation_authorized:false,items,count:items.length});
@@ -34,6 +35,17 @@ test('active shift update shows last verified progress, exact stopper, no invest
  assert.equal(p.recovery_decision,'RECONCILE_PREVIOUS_REQUEST_FIRST');
  assert.equal(p.shift_started,false);
  assert.equal(p.installation_authorized,false);
+});
+test('typed activation evidence survives translation; a legacy summary alone cannot select recovery',()=>{
+ for(const error_summary of ['Estado de la ejecución sin confirmar.','No conclusive readback for this handoff.']){
+  assert.equal(project({incidents:incidents([{...issue,error_summary}])}).recovery_decision,
+   'RECONCILE_PREVIOUS_REQUEST_FIRST');
+ }
+ const legacy=project({incidents:incidents([{...issue,activation_outcome_posture:null,
+  error_summary:'Claimed activation lost its terminal observation.'}])});
+ assert.equal(legacy.recovery_decision,'RECOVERY_EVIDENCE_UNAVAILABLE');
+ assert.match(legacy.steps[2].detail,/do not establish whether a request was claimed or ran/);
+ assert.equal(legacy.installation_authorized,false);
 });
 test('claimed investigation is not described as successful repair',()=>{
  const p=project({incidents:incidents([{...issue,phase:'INVESTIGATION_CLAIMED',investigation_attempts:1}])});
@@ -88,7 +100,7 @@ test('maintenance action rechecks evidence and uses the existing exact approval 
  assert.match(ui,/RECONCILE_PREVIOUS_REQUEST_FIRST'\)\{[\s\S]+?There’s no approval for you yet/);
  assert.match(ui,/reality:chat-maintenance-release-requested[\s\S]+?shift_id:p.shift_id/);
  assert.match(release,/prepareRelease\(\{expectedShift:id\}\)/);
- assert.match(release,/expectedShift&&\(p.shift_id!==expectedShift\|\|p.runtime_scope.diagnostic_only!==true/);
+ assert.match(release,/expectedShift&&\(p.shift_id!==expectedShift[\s\S]+?diagnostic_only!==true/);
  assert.match(release,/packet.shift_id===blockedMaintenanceShift/);
  assert.match(release,/request\(\{intent:'OWNER_PREPARE_EXACT_RELEASE'\}\)/);
 });

@@ -8,7 +8,8 @@ const endToken='END $wake_predecessor_proof$;';
 const end=qualifier.indexOf(endToken,begin);
 assert(begin>=0&&end>begin);
 assert.match(qualifier,/AND reality_internal\.read_observed_successor_wake_predecessor_v1\(a\.request_id\) IS NULL/);
-const transport=candidate+'\n'+qualifier.slice(begin,end+endToken.length);
+const posture=readFileSync(new URL('../supabase/migrations/20261215001000_project_typed_activation_outcome_v1.sql',import.meta.url),'utf8');
+const transport=candidate+'\n'+qualifier.slice(begin,end+endToken.length)+'\n'+posture;
 const fixtures=`
 CREATE SCHEMA reality_internal; CREATE SCHEMA vault; CREATE SCHEMA net; CREATE SCHEMA auth; CREATE SCHEMA extensions; CREATE EXTENSION pgcrypto WITH SCHEMA extensions;
 DO $fixture$BEGIN IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon;END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated;END IF; IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role;END IF;END$fixture$;
@@ -49,7 +50,20 @@ CREATE FUNCTION reality_internal.read_final_loop_verified_investigation_v1(uuid,
  RETURNS jsonb LANGUAGE sql AS $f$ SELECT NULL::jsonb $f$;
 CREATE FUNCTION public.reality_read_qualifier_architecture_diagnostic_v1(uuid)
  RETURNS jsonb LANGUAGE sql AS $f$ SELECT NULL::jsonb $f$;
-CREATE TABLE reality_internal.shift_continuity_independent_reviews_v1(incident_id uuid);
+CREATE TABLE reality_internal.shift_continuity_independent_reviews_v1(incident_id uuid,owner_id uuid,shift_id uuid,receipt_sha256 text,completed_at timestamptz,status text,reviewer text,worker_run_id uuid,previously_reviewed_sha256 text,current_provider_sha256 text);
+CREATE TABLE reality_internal.shift_business_qualification_reviews_v1(incident_id uuid,owner_id uuid,shift_id uuid,receipt_sha256 text,completed_at timestamptz,status text,reviewer text,worker_run_id uuid,source_ref text,prior_inquiry_count integer,original_claim_count integer,source_epoch_changed boolean,review_attempts integer,review_failure_history jsonb);
+ALTER TABLE reality_internal.owner_shift_continuity_incidents_v1
+ ADD COLUMN investigation_attempts integer DEFAULT 0,ADD COLUMN next_investigation_at timestamptz,
+ ADD COLUMN remediation_granted_at timestamptz,ADD COLUMN remediation_used_at timestamptz,
+ ADD COLUMN investigation_failure_history jsonb DEFAULT '[]',ADD COLUMN first_detected_at timestamptz,
+ ADD COLUMN last_observed_at timestamptz DEFAULT clock_timestamp(),ADD COLUMN assigned_employee text,
+ ADD COLUMN independent_reviewer text,ADD COLUMN diagnosis text,ADD COLUMN proposed_upgrade text,
+ ADD COLUMN independent_test_requirement text,ADD COLUMN limitations jsonb,
+ ADD COLUMN investigation_receipt_sha256 text,ADD COLUMN recovery_receipt_sha256 text,
+ ADD COLUMN recovered_at timestamptz,ADD COLUMN resolved_worker_run_id uuid,
+ ADD COLUMN resolved_inquiry_claim_id uuid,ADD COLUMN recovery_attribution text,
+ ADD COLUMN repair_executed boolean DEFAULT false,ADD COLUMN installation_authorized boolean DEFAULT false,
+ ADD COLUMN production_changed boolean DEFAULT false;
 GRANT USAGE ON SCHEMA reality_internal,net,extensions TO service_role;
 GRANT SELECT,UPDATE ON ALL TABLES IN SCHEMA reality_internal TO service_role;
 GRANT SELECT ON net._http_response,public.fixture_network_calls TO service_role;
@@ -139,6 +153,35 @@ DO $fixture$DECLARE receipt jsonb; BEGIN
  OR (SELECT count(*) FROM public.fixture_network_calls)<>1
  THEN RAISE EXCEPTION 'CLAIMED_ACTIVATION_GAP_LINEAGE_OR_FENCE_FAILED %',receipt;END IF;
 END$fixture$;
+-- Exercise the *installed readback function* with the actual ledger
+-- incident produced above. Wording, a bad digest, and other owners do not
+-- participate. No underlying evidence is returned as an execution grant.
+INSERT INTO reality_internal.owner_shift_continuity_incidents_v1(owner_id,shift_id,kind,evidence_key,error_summary,evidence_sha256)
+ VALUES(fid(1),fid(2),'ELIGIBLE_WORK_NO_DISPATCH','fixture-untyped','Claimed activation lost its terminal observation.',h('1'));
+UPDATE reality_internal.owner_shift_continuity_incidents_v1
+ SET error_summary='L’issue de cette demande reste inconnue.'
+ WHERE source_evidence->>'schema'='reality-claimed-activation-continuity-gap-v1';
+SET LOCAL ROLE service_role;
+DO $readback$DECLARE report jsonb; BEGIN
+ report:=public.reality_read_owner_shift_continuity_incidents_v1(fid(1));
+ IF (SELECT count(*) FROM jsonb_array_elements(report->'items') j
+      WHERE j->>'activation_outcome_posture'='CLAIMED_EFFECT_UNVERIFIED')<>1
+ OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(report->'items') j
+      WHERE j->>'error_summary'='Claimed activation lost its terminal observation.' AND j->>'activation_outcome_posture' IS NULL)
+ OR EXISTS(SELECT 1 FROM jsonb_array_elements(report->'items') j WHERE j ? 'source_evidence')
+ OR public.reality_read_owner_shift_continuity_incidents_v1(fid(900))->>'count' IS DISTINCT FROM '0'
+ OR report->>'execution_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'MAINTENANCE_ACTIVATION_READBACK_SCOPE_FAILED';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET source_evidence=source_evidence||'{"provider_outcome_verified":true}'::jsonb
+ WHERE source_evidence->>'schema'='reality-claimed-activation-continuity-gap-v1';
+ report:=public.reality_read_owner_shift_continuity_incidents_v1(fid(1));
+ IF EXISTS(SELECT 1 FROM jsonb_array_elements(report->'items') j WHERE j->>'activation_outcome_posture' IS NOT NULL)
+ THEN RAISE EXCEPTION 'MUTATED_ACTIVATION_EVIDENCE_ACCEPTED';END IF;
+ UPDATE reality_internal.owner_shift_continuity_incidents_v1 SET source_evidence=source_evidence||'{"provider_outcome_verified":false}'::jsonb
+ WHERE source_evidence->>'schema'='reality-claimed-activation-continuity-gap-v1';
+END $readback$;
+RESET ROLE;
+SELECT 'TYPED_MAINTENANCE_ACTIVATION_READBACK_VERIFIED';
 -- The already-consumed activation must be independently qualified from its
 -- exact continuity receipt, not reclassified as a pre-effect rejection.
 DO $fixture$DECLARE q jsonb; original_marker jsonb;BEGIN
@@ -1769,6 +1812,8 @@ ROLLBACK;
 `;
 const result=spawnSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:fixtures+'\n'+transport+'\n'+checks+'\n'+savedTriageChecks+'\n'+timeoutObservationChecks+'\n'+obligationReservationChecks+'\n'+chatPreparationAuthorityChecks+'\n'+spineFixture,encoding:'utf8'});
 assert.equal(result.status,0,result.stderr+'\n'+result.stdout);
+assert.match(result.stdout,/TYPED_MAINTENANCE_ACTIVATION_READBACK_VERIFIED/);
+console.log('TYPED_MAINTENANCE_ACTIVATION_READBACK_VERIFIED');
 console.log('Qualified activation event, no-grant denial and one-use transport verified against an ephemeral PostgreSQL fixture.');
 
 const successorOverlay=readFileSync(new URL('../sql/reality-benchmark-exact-successor-release-preparation-v1.sql',import.meta.url),'utf8');
