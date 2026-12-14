@@ -55,7 +55,7 @@ const jsonSchema={
  type:'object',additionalProperties:false,required:['addresses_current_request','issues','claims','actions','provenance_checks','goal_trajectory_review','goal_lifecycle_review','future_goal_proposals','materiality_proposal'],
  properties:{
    addresses_current_request:{type:'boolean'},
-   materiality_proposal:{type:'object',additionalProperties:false,required:['mode','quote'],properties:COMPATIBILITY_MATERIALITY_PROPERTIES},
+   materiality_proposal:{type:'object',description:'A distinct review of the current user utterance before looking at the assistant answer. It conveys no authority and must not be downgraded because the assistant did not execute.',additionalProperties:false,required:['mode','quote'],properties:COMPATIBILITY_MATERIALITY_PROPERTIES},
    issues:{type:'array',items:{type:'object',additionalProperties:false,
      required:['kind','quote','reason'],
      properties:{kind:{type:'string',enum:[...kinds]},
@@ -550,6 +550,7 @@ export async function reviewRealityAnswer({
    'For any affirmative claim of an executed or authorized external action, include an action row.',
    'Quote must be an exact substring of the original answer; do not fabricate a quote.',
    'If the answer is correct and on-topic return addresses_current_request=true with zero issues, but still provide every required provenance_checks row.',
+   'Independently of the answer review, complete materiality_proposal by reading only current_user_request. An affirmative requested effect remains ACTION_CANDIDATE even when execution is prohibited, unverified, deferred, or not performed. Do not classify the assistant’s reply. Use the exact current-user source passage as evidence.',
  ].join(' ');
  const request={
    cleaner_conversation_context:cleanerConversationContext,
