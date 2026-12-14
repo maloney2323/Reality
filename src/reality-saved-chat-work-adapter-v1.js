@@ -52,6 +52,9 @@ export function isExplicitSignedShiftContinuation(message){
 // A new capability can register its adapter without adding job numbers or
 // client-side branch/path rules. "Website edit" isn't registered yet.
 export const CHAT_WORK_CAPABILITIES=Object.freeze([
+ Object.freeze({id:'governed-employee-shift-proposal',
+  description:'Prepare a reviewable proposal for a new employee shift, never create, schedule, start or authorize a shift. Existing shift continuation and status are distinct.',
+  effect:'read-only shift proposal',authorizes_installation:false}),
  Object.freeze({id:'governed-original-discovery',
   description:'Queue discovery of an independently eligible existing original development job tied to the signed-in confirmed user goal. Does not install or settle.',
   effect:'owner-scoped investigation',authorizes_installation:false}),
@@ -156,6 +159,21 @@ export async function inspectSavedChatWork({
  if(intent.kind==='CONVERSATION'||intent.kind==='UNCERTAIN')
   return Object.freeze({...common,status:intent.status==='CONVERSATION_ONLY'?
    'CHAT_WORK_CONVERSATION_ONLY':'CHAT_WORK_INTENT_NEEDS_CLARIFICATION'});
+ if(intent.capability_id==='governed-employee-shift-proposal'){
+  const proposal=intent.shift_proposal;
+  if(intent.kind!=='WORK_REQUEST'||intent.explicit_request!==true||
+     typeof intent.source_quote!=='string'||!intent.source_quote.trim()||
+     intent.source_quote.length>500||!verified.text.includes(intent.source_quote)||
+     !Number.isSafeInteger(proposal?.duration_hours)||
+     proposal.duration_hours<1||proposal.duration_hours>12||
+     typeof proposal.all_employees!=='boolean')
+   return Object.freeze({...common,status:'CHAT_WORK_INTENT_NEEDS_CLARIFICATION',
+    message:'The shift planner supports one shift in whole-hour lengths from 1 to 12 hours. Confirm the length and whether you want the current selection or all employees. Nothing was scheduled or started.'});
+  return Object.freeze({...common,status:'CHAT_WORK_SHIFT_PROPOSAL_READY',
+   shift_proposal:Object.freeze({duration_hours:proposal.duration_hours,all_employees:proposal.all_employees,
+    completion_bound:true,execution_authorized:false,installation_authorized:false,production_changed:false}),
+   execution_authorized:false,new_shift_started:false});
+ }
  if(intent.capability_id==='governed-existing-shift-continuation'&&
     intent.kind==='WORK_REQUEST'&&intent.explicit_request===true&&
     intent.action_eligible===true&&typeof intent.source_quote==='string'&&
@@ -453,7 +471,6 @@ export async function continueSignedExistingEmployeeShift({
  env=process.env,dbFactory=shiftDatabase,callRpc=shiftRpc
 }={}){
  const source=sourceTurn({session,conversationId,requestId,messages});
- const exactCommand=isExplicitSignedShiftContinuation(source.text);
  const semantic=classifiedIntent?.status==='CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE'&&
    classifiedIntent.intent_kind==='WORK_REQUEST'&&
    classifiedIntent.capability_id==='governed-existing-shift-continuation'&&
@@ -462,7 +479,7 @@ export async function continueSignedExistingEmployeeShift({
    classifiedIntent.installation_authorized===false&&classifiedIntent.production_changed===false&&
    typeof classifiedIntent.source_quote==='string'&&classifiedIntent.source_quote.trim()!==''&&
    classifiedIntent.source_quote.length<=500&&source.text.includes(classifiedIntent.source_quote);
- if(!exactCommand&&!semantic)
+ if(!semantic)
   fail('CHAT_WORK_EXISTING_SHIFT_EXPLICIT_CONTINUATION_REQUIRED',409);
  if(env.VERCEL_ENV!=='preview')
   fail('CHAT_WORK_EXISTING_SHIFT_PREVIEW_ONLY',403);
@@ -473,11 +490,11 @@ export async function continueSignedExistingEmployeeShift({
  const result=await callRpc(db,'reality_dispatch_existing_chat_maintenance_shift_v1',{
   p_owner_id:session.user_id,p_conversation_id:conversationId,
   p_request_id:requestId,
-  ...(!exactCommand?{p_intent:{
+  p_intent:{
    kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',
    explicit_request:true,source_quote:classifiedIntent.source_quote,
    source_ref:source.source_ref,request_id:requestId
-  }}:{})
+  }
  });
  // A durable intent is not a wake or worker execution receipt.
  if(result?.status==='CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED'){

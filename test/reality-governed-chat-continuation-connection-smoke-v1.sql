@@ -143,18 +143,27 @@ SELECT reality_internal.reconcile_current_qualification_proofs_v1();
 INSERT INTO reality_internal.final_loop_resume_conditions_v1(shift_id,owner_id,original_work_id,source_ref,condition_kind,subscribed_receipt_sha256,continuity_head_sha256,continuity_revision,state)
  SELECT p.shift_id,p.owner_id,p.parent_original_work_id,p.source_ref,'QUALIFIER_PROOF_CHANGED',r.reconciliation_receipt_sha256,'sha256:'||repeat('e',64),4,'SUSPENDED' FROM reality_internal.final_loop_pr_source_plans_v1 p JOIN reality_internal.owner_continuity_qualification_routes_v1 r ON r.owner_id=p.owner_id AND r.source_ref=p.source_ref;
 INSERT INTO public.reality_chat_messages(id,user_id,conversation_id,request_id,role,content) VALUES
-('60000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000001','user','Continue the existing authorized shift.'),
+('60000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000001','user','Retoma el trabajo pendiente del turno autorizado.'),
 ('60000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000002','user','I approve installation of the tested artifact.'),
 ('60000000-0000-4000-8000-000000000003','20000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000003','user','Hello');
 INSERT INTO reality_internal.chat_work_handoffs_v1(message_id,owner_id,conversation_id,request_id,message_sha256,created_at)
  SELECT id,user_id,conversation_id,request_id,encode(sha256(convert_to(content,'UTF8')),'hex'),created_at FROM public.reality_chat_messages;
 SET ROLE service_role;
-DO $$DECLARE j jsonb;BEGIN
+DO $$DECLARE j jsonb; p jsonb:=jsonb_build_object(
+ 'kind','WORK_REQUEST','capability_id','governed-existing-shift-continuation','explicit_request',true,
+ 'source_ref','supabase:reality_chat_messages:60000000-0000-4000-8000-000000000001',
+ 'request_id','80000000-0000-4000-8000-000000000001',
+ 'source_quote','Retoma el trabajo pendiente del turno autorizado.');
+BEGIN
+ j:=public.reality_dispatch_existing_chat_maintenance_shift_v1('20000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000001');
+ IF j->>'status' IS DISTINCT FROM 'CHAT_EXISTING_SHIFT_EXPLICIT_SIGNED_COMMAND_REQUIRED' THEN RAISE EXCEPTION 'MISSING_INTERPRETATION_ACCEPTED';END IF;
+ j:=public.reality_dispatch_existing_chat_maintenance_shift_v1('20000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000001',p||'{"source_quote":"invented"}');
+ IF j->>'status' IS DISTINCT FROM 'CHAT_EXISTING_SHIFT_EXPLICIT_SIGNED_COMMAND_REQUIRED' THEN RAISE EXCEPTION 'INVENTED_QUOTE_ACCEPTED';END IF;
  j:=public.reality_dispatch_existing_chat_maintenance_shift_v1('20000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000002');
  IF j->>'status' IS DISTINCT FROM 'CHAT_EXISTING_SHIFT_EXPLICIT_SIGNED_COMMAND_REQUIRED' THEN RAISE EXCEPTION 'INSTALL_APPROVAL_ACCEPTED_AS_CONTINUATION';END IF;
- j:=public.reality_dispatch_existing_chat_maintenance_shift_v1('20000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000001');
+ j:=public.reality_dispatch_existing_chat_maintenance_shift_v1('20000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000001',p);
  IF j->>'status' IS DISTINCT FROM 'CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED' OR j->>'wake_enqueued' IS DISTINCT FROM 'false' OR j->>'installation_authorized' IS DISTINCT FROM 'false' OR j->>'execution_authorized' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'INTENT_RECEIPT_UNVERIFIED: %',j;END IF;
- j:=public.reality_dispatch_existing_chat_maintenance_shift_v1('20000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000001');
+ j:=public.reality_dispatch_existing_chat_maintenance_shift_v1('20000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000001',p);
  IF j->>'status' IS DISTINCT FROM 'CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED' THEN RAISE EXCEPTION 'DUPLICATE_INTENT_REJECTED';END IF;
  j:=public.reality_claim_signed_maintenance_chat_investigation_v1();
  IF j->>'message_id' IS DISTINCT FROM '60000000-0000-4000-8000-000000000001' OR j->>'investigation_only' IS DISTINCT FROM 'true' OR j->>'execution_authorized' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'WRONG_CHAT_CLAIMED: %',j;END IF;

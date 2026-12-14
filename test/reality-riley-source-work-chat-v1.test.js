@@ -102,7 +102,7 @@ test('source-read service function is service-role only and cannot authorize or 
  assert.match(chat,/readVerifiedRileySourceWorkForChat/);
  assert.match(chat,/\.\.\.rileySourceWorkObservations/);
  assert.match(chat,/Universe\.projectOwnerConversationContext/);
- assert.match(read('src/reality-universe-interface-v1.js'),/shift_owner_authorization_requires_explicit_button_click:false/);
+ assert.match(read('src/reality-universe-interface-v1.js'),/shift_owner_authorization_requires_explicit_button_click:true/);
 });
 test('main conversation displays qualified source names before opening owner shift button, with no passive automation',()=>{
  const index=read('index.html');

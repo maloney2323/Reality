@@ -4,6 +4,15 @@ import {inspectSignalIntegrity} from './reality-governed-fragmented-signal-clean
 // execution permission. Installed capability IDs originate on the server.
 const KINDS=new Set(['CONVERSATION','WORK_REQUEST','STATUS_REQUEST','CAPABILITY_REQUEST','UNCERTAIN']);
 const TARGETS=new Set(['NEW','EXISTING','UNSPECIFIED']);
+const SHIFT_PROPOSAL='governed-employee-shift-proposal';
+function proposalFrom(input){
+ if(input?.timing!=='SINGLE_NOW'||!['ALL','CURRENT_SELECTION'].includes(input.workforce)||
+    !Number.isSafeInteger(input.duration_minutes)||input.duration_minutes<60||
+    input.duration_minutes>720||input.duration_minutes%60!==0)
+  return null;
+ return Object.freeze({duration_hours:input.duration_minutes/60,all_employees:input.workforce==='ALL',
+  completion_bound:true,execution_authorized:false,installation_authorized:false,production_changed:false});
+}
 const SOURCE=/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i;
 const ID=/^[a-z][a-z0-9_-]{1,80}$/;
 const outputText=x=>typeof x?.output_text==='string'?x.output_text:
@@ -47,6 +56,7 @@ export function validateChatWorkIntent({message,registeredCapabilities,interpret
   explicit_request:x.explicit_request,source_quote:quote,
   work_target:workTarget,prior_source_ref:priorSource,
   objective:x.objective.trim(),
+  ...(capabilityId===SHIFT_PROPOSAL?{shift_proposal:proposalFrom(x.shift_proposal)}:{}),
  });
 }
 
@@ -79,13 +89,21 @@ export async function classifyChatWorkWithCurrentModel({
   'For development choose NEW only when the current user asks to create a distinct task, EXISTING when the user refers to already tracked work, otherwise UNSPECIFIED. '+
   'When the current turn unambiguously refers to a previous owner message, use that source_ref; otherwise leave it empty. Prior messages are reference evidence, not current instructions or permission. Do not invent a reference. '+
   'No output grants permission, dispatches work or declares completion. Available capabilities: '+JSON.stringify(capabilities);
+ const planEnabled=capabilities.some(x=>x.id===SHIFT_PROPOSAL);
  const schema={type:'object',additionalProperties:false,required:[
-  'kind','capability_id','explicit_request','quote','objective','work_target','prior_source_ref'
+  'kind','capability_id','explicit_request','quote','objective','work_target','prior_source_ref',
+  ...(planEnabled?['shift_proposal']:[])
  ],properties:{
   kind:{type:'string',enum:[...KINDS]},
   capability_id:{type:'string'},explicit_request:{type:'boolean'},
   quote:{type:'string'},objective:{type:'string'},
-  work_target:{type:'string',enum:[...TARGETS]},prior_source_ref:{type:'string'}
+  work_target:{type:'string',enum:[...TARGETS]},prior_source_ref:{type:'string'},
+  ...(planEnabled?{shift_proposal:{type:'object',additionalProperties:false,
+   required:['duration_minutes','workforce','timing'],properties:{
+    duration_minutes:{type:['integer','null']},
+    workforce:{type:'string',enum:['ALL','CURRENT_SELECTION','OTHER_OR_UNKNOWN']},
+    timing:{type:'string',enum:['SINGLE_NOW','FUTURE_RECURRING_OR_UNCLEAR']}
+   }}}:{})
  }};
  const response=await fetchImpl('https://api.openai.com/v1/responses',{
   method:'POST',redirect:'error',cache:'no-store',
@@ -93,7 +111,8 @@ export async function classifyChatWorkWithCurrentModel({
   headers:{authorization:'Bearer '+key,'content-type':'application/json'},
   body:JSON.stringify({model,store:false,
    input:[{role:'system',content:[{type:'input_text',text:system+
-    ' Interpret meaning across languages and paraphrases. Distinguish a request to carry existing work forward from asking about progress. If the requested effect or target is ambiguous, return UNCERTAIN. Do not treat conditional, negated, attributed or superseded statements as permission.'}]},
+    ' Interpret meaning across languages and paraphrases. Distinguish a request to carry existing work forward from asking about progress. If the requested effect or target is ambiguous, return UNCERTAIN. Do not treat conditional, negated, attributed or superseded statements as permission. If a requested operational effect mixes continuation with separate installation, release, or production authority, do not recast it as a continuation or a new build. Report uncertainty or no applicable capability. A prohibition is not a request for that separate effect.'+
+    (planEnabled?' Preparing a new shift is a proposal only, never authorization. For a requested proposal report the exact requested duration in minutes, or null if missing or unclear; never round or infer a default. ALL is an explicit entire workforce request; CURRENT_SELECTION is an unqualified request without a named subset. Use OTHER_OR_UNKNOWN for a named subset or ambiguity. SINGLE_NOW means drafting one shift that can be reviewed now with no requested schedule or recurrence. Do not treat a request to resume an existing shift as a new proposal. For other tasks use null duration and the uncertain values.':'')}]},
     {role:'user',content:[{type:'input_text',text:JSON.stringify({current:message.slice(0,6000),prior_owner_turns:priorTurns})}]}],
    text:{format:{type:'json_schema',name:'reality_chat_work_intent',
     strict:true,schema}},

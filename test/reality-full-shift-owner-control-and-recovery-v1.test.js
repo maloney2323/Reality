@@ -47,8 +47,7 @@ test('one click always uses original authenticated owner shift endpoint',()=>{
  assert.match(html,/Start Fresh Riley \+ Taylor Jobs/);
  assert.match(html,/One authorization starts a verified fresh work batch/);
  assert.doesNotMatch(mainChat,/realityRileyShiftLaunch[^\n]*onclick/);
- assert.match(html,/Start the jobs until complete/);
- assert.match(html,/command.completion_bound!==true/);
+ assert.match(html,/const command=Object\.freeze\(\{duration_hours:8,completion_bound:true,/);
  assert.match(html,/const receipt=await authorizeShiftFromChat\(command\)/);
  assert.match(html,/safeShiftReadbackState\(before/);
  assert.match(html,/expected_fingerprint:draft.expected_fingerprint/);

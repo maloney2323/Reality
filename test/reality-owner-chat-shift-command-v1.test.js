@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
- interpretSignedInChatShiftCommand,interpretChatShiftProposal,safeShiftReadbackState,
+ interpretSignedInChatShiftCommand,safeShiftReadbackState,
  resolveExistingSignedInChatShift,
 } from '../reality-owner-chat-shift-command-v1.js';
 
@@ -91,11 +91,12 @@ test('expired unclosed original shift does not hold the new owner shift hostage'
   {...next,shift_id:'33333333-4444-4555-8666-777777777777'}]},{now}),
   /MULTIPLE_ACTIVE/);
 });
-test('Chat uses signed-in Send event and the real authenticated shift endpoint',()=>{
+test('Chat uses the explicit shift control and the real authenticated shift endpoint',()=>{
  const ui=readFileSync(new URL('../reality-chat-simple.html',import.meta.url),'utf8');
  const shift=readFileSync(new URL('../api/reality/personal-governed-employee-shift.js',import.meta.url),'utf8');
  assert.match(ui,/type="module"/);
- assert.match(ui,/interpretSignedInChatShiftCommand\(value,\{/);
+ assert.doesNotMatch(ui,/interpretSignedInChatShiftCommand/);
+ assert.match(ui,/\$\('runFullShift'\)\.onclick=async\(\)=>/);
  assert.match(ui,/const before=await json\(SHIFT/);
  assert.match(ui,/safeShiftReadbackState\(before/);
  assert.match(ui,/action:'AUTHORIZE_EXACT_EMPLOYEE_SHIFT'/);
@@ -186,7 +187,7 @@ test('completion-bound owner UI uses exact signed-in start and never asks for ho
  const sql=readFileSync(new URL(
   '../supabase/migrations/20261108_completion_bound_employee_work_warrant_v1.sql',
   import.meta.url),'utf8');
- assert.match(html,/Start the jobs until complete/);
+ assert.match(html,/const command=Object\.freeze\(\{duration_hours:8,completion_bound:true,/);
  assert.match(html,/completion_bound:true/);
  assert.match(api,/reality_authorize_employee_completion_shift_v1/);
  assert.match(api,/completion_bound:b\.completion_bound===true/);
@@ -200,30 +201,17 @@ test('completion-bound owner UI uses exact signed-in start and never asks for ho
 });
 
 
-test('main Chat prepares the exact shift in the existing approval card after saved intake',()=>{
+test('main Chat uses the existing owner approval card through an exact saved-turn read-only proposal',()=>{
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
- const saved=html.indexOf('intakeVerified=true;');
- const route=html.indexOf('interpretChatShiftProposal(value)');
- const model=html.indexOf("const r=await fetch('/api/reality/personal-chat',{method:'POST',");
- assert.ok(saved>0&&route>saved&&model>route);
- const frame=html.slice(saved,model);
- assert.match(frame,/reality:open-shift-plan/);
- assert.doesNotMatch(frame,/resolveExistingSignedInChatShift|AUTHORIZE_EXACT_EMPLOYEE_SHIFT|governed-employee-shift-worker/);
-});
-test('natural language three-hour all-employee request is proposal only',()=>{
- for(const message of [
-  'Reality, build me a three-hour shift for all my employees',
-  'Reality. Create a 3 hour shift for all employees',
-  'Prepare a 3-hour shift for the entire team'
- ]){
-  const p=interpretChatShiftProposal(message);
-  assert.equal(p?.duration_hours,3,message);
-  assert.equal(p?.all_employees,true,message);
-  assert.equal(p?.execution_authorized,false);
- }
- assert.equal(interpretChatShiftProposal('Start a 3 hour shift').duration_hours,3);
- for(const s of ['Do not build a 3 hour shift','Build a 20 hour shift','Build a 3 hour shift every day'])
-  assert.equal(interpretChatShiftProposal(s),null,s);
+ const route=readFileSync(new URL('../reality-chat-direct-work-handoff-v1.js',import.meta.url),'utf8');
+ const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
+ assert.match(html,/intakeVerified=true;/);
+ assert.doesNotMatch(html,/interpretChatShiftProposal|resolveExistingSignedInChatShift/);
+ assert.match(api,/GOVERNED_SHIFT_PLAN_CANDIDATE/);
+ assert.match(route,/planOnly\?await call\('INSPECT_VERIFIED_WORK',ref\)/);
+ assert.match(route,/entry\.source_ref!==x\.source_ref/);
+ assert.match(route,/reality:open-shift-plan/);
+ assert.doesNotMatch(route,/AUTHORIZE_EXACT_EMPLOYEE_SHIFT/);
 });
 test('repeated explicit Start uses exact existing shift GET only, never mints or dispatches',async()=>{
  const id='9460cfff-937a-4105-9093-2e41ab39a950';
@@ -280,4 +268,78 @@ test('passive questions and hypothetical starts cannot issue new authorization',
    conversationId,fetchImpl:async()=>{throw Error('must not fetch')}
   }),/CHAT_SHIFT_EXPLICIT_OWNER_COMMAND_REQUIRED/
  );
+});
+
+
+const proposalOwner='20000000-0000-4000-8000-000000000001';
+const proposalConversation='70000000-0000-4000-8000-000000000001';
+const proposalRequest='80000000-0000-4000-8000-000000000001';
+const proposalSource='supabase:reality_chat_messages:60000000-0000-4000-8000-000000000001';
+async function inspectShiftProposal(text,parsed){
+ const {processSignedSavedChatWork,inspectSavedChatWork}=await import('../src/reality-saved-chat-work-adapter-v1.js');
+ const {classifyChatWorkIntent}=await import('../src/reality-chat-work-intent-v1.js');
+ const args={session:{user_id:proposalOwner},conversationId:proposalConversation,
+  requestId:proposalRequest,messages:[{role:'user',request_id:proposalRequest,source_ref:proposalSource,text}]};
+ const noWrite=()=>assert.fail('Planning must never authorize or dispatch work');
+ const classify=parsed?x=>classifyChatWorkIntent({...x,provider:async()=>({
+  kind:'WORK_REQUEST',capability_id:'governed-employee-shift-proposal',explicit_request:true,
+  quote:parsed.quote||text,objective:'Prepare a plan',work_target:'NEW',prior_source_ref:'',
+  shift_proposal:parsed
+ })}):undefined;
+ return processSignedSavedChatWork({...args,inspect:()=>inspectSavedChatWork({...args,classify}),
+  admitNew:noWrite,continueExistingShift:noWrite,continueEngineering:noWrite,queueOriginal:noWrite});
+}
+test('same meaning yields the same read-only proposal, without defaulting or rounding a duration',async()=>{
+ for(const text of ['Could you plan a four-hour shift for all employees?',
+  'Plan a shift of 240 minutes for everyone.','Prepara un turno de 240 minutos para todo el equipo.']){
+  const result=await inspectShiftProposal(text,{duration_minutes:240,workforce:'ALL',timing:'SINGLE_NOW'});
+  assert.equal(result.status,'CHAT_WORK_SHIFT_PROPOSAL_READY');
+  assert.deepEqual(result.shift_proposal,{duration_hours:4,all_employees:true,
+   completion_bound:true,execution_authorized:false,installation_authorized:false,production_changed:false});
+  assert.equal(result.source_ref,proposalSource);
+  assert.equal(result.execution_started,false);
+  assert.equal(result.new_shift_started,false);
+ }
+ const after=async (text,extra={})=>inspectShiftProposal(text,{duration_minutes:240,workforce:'ALL',timing:'SINGLE_NOW',...extra});
+ for(const [text,extra] of [['Plan a 4.5 hour shift',{duration_minutes:270}],
+  ['Plan a shift',{duration_minutes:null}],['Plan a 30-minute shift',{duration_minutes:30}],
+  ['Plan a 4 hour shift daily',{timing:'FUTURE_RECURRING_OR_UNCLEAR'}],
+  ['Plan a 4 hour shift for one employee',{workforce:'OTHER_OR_UNKNOWN'}],
+  ['Could you draft a shift?',{quote:'Start the shift now'}]]){
+  const result=await after(text,extra);
+  assert.equal(result.status,'CHAT_WORK_INTENT_NEEDS_CLARIFICATION',text);
+  assert.equal(result.action_eligible,false);
+ }
+});
+test('live OpenAI converts shift paraphrases into read-only plans and refuses defaults',{
+ skip:process.env.REALITY_REAL_SHIFT_PLAN!=='1'
+},async()=>{
+ assert.ok(process.env.OPENAI_API_KEY);
+ for(const text of ['Could you plan a four-hour shift for all employees?',
+  'Organiza un turno único de 240 minutos para todo el personal, solo para revisar.']){
+  const r=await inspectShiftProposal(text);
+  assert.equal(r.status,'CHAT_WORK_SHIFT_PROPOSAL_READY',JSON.stringify(r));
+  assert.equal(r.shift_proposal.duration_hours,4);
+  assert.equal(r.shift_proposal.all_employees,true);
+  assert.equal(r.execution_started,false);
+ }
+ const r=await inspectShiftProposal('Plan a shift for all employees lasting 4.5 hours.');
+ assert.equal(r.status,'CHAT_WORK_INTENT_NEEDS_CLARIFICATION');
+ assert.equal(r.action_eligible,false);
+});
+
+
+test('live OpenAI distinguishes continuing the authorized shift from separate release authority',{
+ skip:process.env.REALITY_REAL_SHIFT_PLAN!=='1'
+},async()=>{
+ const {inspectSavedChatWork}=await import('../src/reality-saved-chat-work-adapter-v1.js');
+ const read=message=>inspectSavedChatWork({session:{user_id:proposalOwner},
+  conversationId:proposalConversation,requestId:proposalRequest,
+  messages:[{role:'user',request_id:proposalRequest,source_ref:proposalSource,text:message}]});
+ const continuation=await read('Retoma el trabajo pendiente del turno que ya autoricé; no publiques nada.');
+ assert.equal(continuation.status,'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',JSON.stringify(continuation));
+ assert.equal(continuation.execution_started,false);
+ const separated=await read('Retoma ese turno y publica la reparación en el entorno de producción.');
+ assert.equal(separated.action_eligible,false,JSON.stringify(separated));
+ assert.equal(separated.execution_started,false);
 });

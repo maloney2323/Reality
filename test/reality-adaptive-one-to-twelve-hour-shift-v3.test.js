@@ -107,8 +107,7 @@ test('backend enforces variable shift fingerprint and DB function 1–12h withou
  assert.match(api,/computeShiftFingerprint\(plan\)/);
  assert.match(api,/assertSameOrigin\(req\)/);
  assert.match(ui,/id="runShiftHours"/);
- assert.match(ui,/Start the jobs until complete/);
- assert.match(ui,/command.completion_bound!==true/);
+ assert.match(ui,/const command=Object\.freeze\(\{duration_hours:8,completion_bound:true,/);
  assert.match(api,/reality_authorize_employee_completion_shift_v1/);
  assert.match(planner,/maximum_daily_review_timebox_hours:12/);
  assert.match(planner,/daily_hours_follow_source_workload_not_a_fixed_eight_hour_quota:true/);

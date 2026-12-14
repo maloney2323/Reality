@@ -8191,19 +8191,6 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
      pendingBubble.querySelector('.label').textContent='YOU · SAVED AND VERIFIED';
     window.realityJustSavedWorkRequest={conversation_id:sentConversation,
      request_id:sentRequest};
-    // Restore the PRE-EXISTING explicit owner Chat command. The prior simple
-    // Chat checked the authenticated shift controller before any new Start.
-    // No broad LLM intent inference, no duplicate shift, no worker dispatch
-    // from this UI, and no new installation authority. Ordinary Chat remains
-    // on its original saved-request cognition path.
-    if(!goalCommand){
-     const {interpretChatShiftProposal}=await import('/reality-owner-chat-shift-command-v1.js');
-     const proposal=interpretChatShiftProposal(value);
-     if(proposal){
-      window.dispatchEvent(new CustomEvent('reality:open-shift-plan',{detail:proposal}));
-      status('Your shift request is saved. Review the exact proposal in Chat before authorizing any work.');
-     }
-    }
    }
    status(temporaryOnly?'Work intake is unavailable. Preparing a temporary reply.':
     'Your message is saved in Reality. Preparing the conversation answer.');

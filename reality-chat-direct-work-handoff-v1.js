@@ -711,7 +711,8 @@
  });
  window.addEventListener('reality:chat-activity',event=>{
   const x=event.detail||{};
-  if(x.stage!=='GOVERNED_WORK_CANDIDATE'||
+  const planOnly=x.stage==='GOVERNED_SHIFT_PLAN_CANDIDATE';
+  if((!planOnly&&x.stage!=='GOVERNED_WORK_CANDIDATE')||
      x.execution_authorized!==false||x.installation_authorized!==false||
      !UUID.test(x.conversation_id||'')||!UUID.test(x.request_id||'')||
      !SOURCE.test(x.source_ref||''))return;
@@ -731,7 +732,19 @@
   show('Instruction saved. Reality is matching it to a currently installed, governed work capability…');
   void (async()=>{
    try{
-    const result=await processAndAdvance(ref);
+    const result=planOnly?await call('INSPECT_VERIFIED_WORK',ref):await processAndAdvance(ref);
+    if(result.status==='CHAT_WORK_SHIFT_PROPOSAL_READY'){
+     const plan=result.shift_proposal;
+     if(window.realityActiveConversationId?.()!==ref.conversation_id||
+        result.action_eligible!==false||result.execution_started!==false||
+        result.execution_authorized!==false||result.new_shift_started!==false||
+        !Number.isSafeInteger(plan?.duration_hours)||plan.duration_hours<1||plan.duration_hours>12||
+        typeof plan.all_employees!=='boolean'||plan.execution_authorized!==false||
+        plan.installation_authorized!==false||plan.production_changed!==false)return;
+     window.dispatchEvent(new CustomEvent('reality:open-shift-plan',{detail:plan}));
+     return;
+    }
+    if(planOnly&&result.status!=='CHAT_WORK_INTENT_NEEDS_CLARIFICATION')return;
     if(window.realityJustSavedWorkRequest?.conversation_id===ref.conversation_id&&
        window.realityJustSavedWorkRequest?.request_id===ref.request_id)
      window.realityJustSavedWorkRequest=null;

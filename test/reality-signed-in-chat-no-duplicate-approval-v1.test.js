@@ -8,11 +8,13 @@ const api=read('api/reality/personal-chat.js');
 const context=read('src/reality-employee-shift-chat-context-v1.js');
 const model=read('src/reality-model-gateway-v0.1.js');
 const ownerAPI=read('api/reality/personal-governed-employee-shift.js');
+const bridge=read('src/reality-universe-interface-v1.js');
 const script=page.match(/<script type="module">([\s\S]*?)<\/script>/)?.[1]||'';
 
-test('signed-in direct Start utterance uses one owner shift controller and selected source scope',()=>{
- assert.match(script,/interpretSignedInChatShiftCommand\(value,\{/);
- assert.match(script,/selectedHours:Number\(\$\('runShiftHours'\)\.value\)/);
+test('signed-in Start control uses one owner shift controller and selected source scope',()=>{
+ assert.doesNotMatch(script,/interpretSignedInChatShiftCommand/);
+ const send=script.slice(script.indexOf("$('composer').onsubmit=async"));
+ assert.doesNotMatch(send,/authorizeShiftFromChat\(|AUTHORIZE_EXACT_EMPLOYEE_SHIFT/);
  assert.match(script,/const receipt=await authorizeShiftFromChat\(command\)/);
  assert.match(script,/const before=await json\(SHIFT/);
  assert.match(script,/safeShiftReadbackState\(before/);
@@ -39,21 +41,16 @@ test('second Start means existing shift state, not a repeat intake, duplicate sh
  assert.match(script,/const created=await json\(SHIFT/);
  assert.match(script,/await intakeVerifiedRileyShiftJobs\(created.shift_id/);
 });
-test('model receives trusted CURRENT authorization state, no obsolete button-only requirement',()=>{
+test('current owner readback prevents repeat authorization; Chat wording cannot start a shift',()=>{
  assert.match(context,/owner_shift_authorization_recorded:alreadyAuthorized/);
  assert.match(context,/active_owner_shift_id:alreadyAuthorized\?brief.shift_id:null/);
  assert.match(context,/Do not ask the owner to repeat approval/);
  assert.match(context,/engineer(?:ing)? admission\/dispatch is blocking execution/i);
- assert.match(context,/Never demand a magic authorization phrase/);
- assert.match(api,/const verifiedOwnerShift=ownerShiftFacts.length===1/);
- assert.match(api,/source_kind==='AUTHENTICATED_OWNER_SCOPED_SUPABASE_READBACK'/);
- assert.match(api,/shift_owner_authorization_requires_explicit_button_click:false/);
- assert.match(api,/explicit_signed_in_start_message_is_first_shift_authorization:true/);
- assert.match(api,/owner_already_authorized_current_shift:verifiedOwnerShift!==null/);
- assert.match(api,/existing_shift_blocked_at_original_admission_is_not_missing_owner_shift_permission:true/);
- assert.doesNotMatch(api,/shift_owner_authorization_requires_explicit_button_click:true/);
- assert.match(model,/OWNER SHIFT AUTHORIZATION TRUTH CONTRACT/);
- assert.match(model,/do NOT demand a special wording/i);
- assert.match(model,/If system_context.chat_work_execution_bridge.owner_already_authorized_current_shift is true/);
- assert.match(model,/never request a duplicate shift authorization/);
+ assert.match(context,/Do not ask the owner to repeat approval, repeat a magic command/);
+ assert.match(bridge,/owner_already_authorized_current_shift:Boolean\(activeShift\)/);
+ assert.match(bridge,/another_shift_start_or_approval_required:activeShift\?false:null/);
+ assert.match(bridge,/shift_owner_authorization_requires_explicit_button_click:true/);
+ assert.match(bridge,/explicit_signed_in_start_message_is_first_shift_authorization:false/);
+ assert.match(bridge,/conversation_never_grants_execution_authority:true/);
+ assert.match(context,/Only an authenticated controller receipt for the exact shift establishes authorization/);
 });

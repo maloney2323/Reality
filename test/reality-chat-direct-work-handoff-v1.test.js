@@ -921,3 +921,46 @@ test('neither continuation phrasing can bypass a negative or ambiguous saved-tur
   }
  }
 });
+
+test('a saved exact plan candidate opens the existing approval card without a work action',async()=>{
+ const code=readFileSync(new URL('../reality-chat-direct-work-handoff-v1.js',import.meta.url),'utf8');
+ const events=new Map(),calls=[],shown=[];
+ const element=()=>({hidden:false,style:{},children:[],setAttribute(){},
+  append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},
+  insertBefore(node){this.children.push(node)}});
+ const ready=element(),container=element(),composer=element();
+ composer.parentElement=container;
+ ready.contains=node=>node===composer;
+ const window={location:{pathname:'/chat'},realityActiveConversationId:()=>conversationId,
+  addEventListener(name,fn){events.set(name,fn)},dispatchEvent(e){shown.push(e)}};
+ const plan={duration_hours:4,all_employees:true,completion_bound:true,execution_authorized:false,
+  installation_authorized:false,production_changed:false};
+ runInNewContext(code,{window,document:{getElementById:id=>
+  id==='privateReady'?ready:id==='realityChatComposer'?composer:null,createElement:element},
+  CustomEvent:class{constructor(type,{detail}){this.type=type;this.detail=detail}},AbortSignal,
+  fetch:async(url,o)=>{
+   calls.push({url,...JSON.parse(o.body)});
+   return {ok:true,json:async()=>({ok:true,status:'CHAT_WORK_SHIFT_PROPOSAL_READY',
+    request_id:requestId,source_ref,shift_proposal:plan,new_shift_started:false,
+    action_eligible:false,execution_started:false,execution_authorized:false,
+    installation_authorized:false,production_changed:false})};
+  }});
+ const ids={conversation_id:conversationId,request_id:requestId,source_ref};
+ const detail={...ids,stage:'GOVERNED_SHIFT_PLAN_CANDIDATE',
+  execution_authorized:false,installation_authorized:false};
+ events.get('reality:chat-request-started')({detail:ids});
+ events.get('reality:chat-activity')({detail});
+ assert.equal(calls.length,0);
+ events.get('reality:chat-intake-saved')({detail:ids});
+ events.get('reality:chat-activity')({detail:{...detail,source_ref:'wrong'}});
+ assert.equal(calls.length,0);
+ events.get('reality:chat-activity')({detail});
+ events.get('reality:chat-activity')({detail});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(calls,[{url:'/api/reality/personal-chat-work',
+  action:'INSPECT_VERIFIED_WORK',conversation_id:conversationId,request_id:requestId}]);
+ assert.equal(shown.length,1);
+ assert.equal(shown[0].type,'reality:open-shift-plan');
+ assert.equal(shown[0].detail.duration_hours,4);
+ assert.equal(shown[0].detail.execution_authorized,false);
+});

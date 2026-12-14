@@ -490,6 +490,9 @@ export default async function handler(req,res){
    if(Array.isArray(readPlan.qualifications)&&readPlan.qualifications.length===0)
     activity('GOVERNED_WORK_CANDIDATE',{source_ref:recordedUser.source_ref,
      execution_authorized:false,installation_authorized:false});
+  }else if(requestsOperatingPlan&&Array.isArray(readPlan.qualifications)&&readPlan.qualifications.length===0){
+   activity('GOVERNED_SHIFT_PLAN_CANDIDATE',{source_ref:recordedUser.source_ref,
+    execution_authorized:false,installation_authorized:false});
   }
   const contextStarted=Date.now();
   const contextReaders=[

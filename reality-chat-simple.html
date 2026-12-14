@@ -293,6 +293,7 @@ header strong{font-size:19px}header a{font-size:13px;text-decoration:none}
 <summary>Reality Chat · Expand conversation and message Reality</summary>
 <div id="thread" role="log" aria-live="polite" aria-label="Reality conversation"></div>
 <p id="status" class="status" role="status" aria-live="polite">Ready.</p>
+<p>Use <a href="/chat">Chat</a> to prepare and review a shift proposal, or the shift controls above for an exact verified work batch.</p>
 <form id="composer" class="composer">
 <textarea id="prompt" maxlength="6000" placeholder="Message Reality…" aria-label="Message Reality"></textarea>
 <button id="send" type="submit">Send</button>
@@ -302,7 +303,7 @@ header strong{font-size:19px}header a{font-size:13px;text-decoration:none}
 <p id="startup" class="status" role="status">Checking your Reality session…</p>
 </div>
 <script type="module">
-import {interpretSignedInChatShiftCommand,safeShiftReadbackState}
+import {safeShiftReadbackState}
  from '/reality-owner-chat-shift-command-v1.js';
 (()=>{
 'use strict';
@@ -2727,11 +2728,8 @@ $('runFullShift').onclick=async()=>{
  // Direct owner click is the sole trigger. The model and passive page load
  // cannot authorize the shift. Reuses the existing signed-in endpoint.
  if(pending)return;
- const command=interpretSignedInChatShiftCommand(
-  'Start the jobs until complete');
- if(command?.intent!=='START_ONE_OWNER_AUTHORIZED_EMPLOYEE_SHIFT'||
-    command.completion_bound!==true||command.installation_authorized!==false)
-  return status('Exact completion-bound owner command could not be validated.');
+ const command=Object.freeze({duration_hours:8,completion_bound:true,
+  installation_authorized:false,production_changed:false});
  pending=true;$('runFullShift').disabled=true;$('send').disabled=true;
  showPendingStartRequest();
  const pendingResult=bubble('assistant',
@@ -2785,20 +2783,6 @@ $('composer').onsubmit=async(e)=>{
   elapsed=setInterval(showTime,1000);
   status('Message submitted. Waiting for a reply…');
   try{
-    const command=interpretSignedInChatShiftCommand(value,{
-      selectedHours:Number($('runShiftHours').value)
-    });
-    if(command){
-      const receipt=await authorizeShiftFromChat(command);
-      if(receipt.start_confirmation)
-       showDurableStartConfirmation(receipt.start_confirmation);
-      optimistic.classList.remove('pending');
-      waiting.classList.remove('pending');
-      waiting.lastChild.textContent=receipt.text;
-      status('Verified shift command receipt displayed. This action is not a model answer.');
-      void refreshShiftStatus();
-      return;
-    }
     const data=await json(API,{method:'POST',
       headers:{'content-type':'application/json'},
       body:JSON.stringify({conversation_id:id,request_id:requestId,message:value}),
