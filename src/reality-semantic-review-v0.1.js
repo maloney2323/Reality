@@ -408,9 +408,10 @@ function validate(parsed,answer,snapshot,worldId,conversationEvidence=null,goalT
    }
    const nonClaim=proposal.source_claim_posture==='NO_EVENT_REPORT_OR_ASSERTION';
    const sourceClaim=['REPORTED_EVENT','DIRECT_EVENT_ASSERTION'].includes(proposal.source_claim_posture);
-   if(nonClaim&&proposal.source_claim_quote||
-      sourceClaim&&(!valid(proposal.source_claim_quote)||typeof source.exact_user_text!=='string'||
-       !source.exact_user_text.includes(proposal.source_claim_quote))){
+   const sourceText=source.exact_user_text;
+   const sourceQuoteAnchored=valid(proposal.source_claim_quote)&&typeof sourceText==='string'&&
+     sourceText.includes(proposal.source_claim_quote);
+   if((sourceClaim||nonClaim&&proposal.source_claim_quote)&&!sourceQuoteAnchored){
      unassessed.push({key:proposal.clause_id,reason:'PROVENANCE_SOURCE_CLAIM_QUOTE_NOT_ANCHORED'});
      continue;
    }
@@ -433,12 +434,16 @@ function validate(parsed,answer,snapshot,worldId,conversationEvidence=null,goalT
    const cited=check.verified_source_ref.trim();
    const backed=Boolean(cited&&(snapshot?.source_receipt_ids||[]).includes(cited));
    const row={source_ref:check.source_ref,clause_id:check.clause_id,
-     source_claim_posture:check.source_claim_posture,reviewer_source_claim_posture:check.reviewer_source_claim_posture,source_claim_quote:check.source_claim_quote.slice(0,600),
+     source_claim_posture:check.source_claim_posture,reviewer_source_claim_posture:check.reviewer_source_claim_posture,
+     source_claim_quote:sourceClaim?check.source_claim_quote.slice(0,600):'',
      reviewer_answer_event_posture:check.answer_event_posture,
      relation:check.relation,answer_quote:check.answer_quote.slice(0,350),
      verified_source_ref:backed?cited:null,
      reviewer_reason:check.reason.slice(0,350),
      independently_verified_semantics:false};
+   // An exact quotation of a question or other nonclaim is provenance,
+   // not an event assertion. Keep it separately; it cannot bind a receipt.
+   if(nonClaim&&sourceQuoteAnchored)row.nonassertive_source_quote=check.source_claim_quote.slice(0,600);
    if(nonClaim&&check.answer_event_posture!=='NOT_APPLICABLE'){
      row.assessment_kind='NONASSERTIVE_SOURCE_NO_EVENT_RELATION';
    }

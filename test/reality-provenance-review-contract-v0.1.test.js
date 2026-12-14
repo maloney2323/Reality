@@ -263,6 +263,26 @@ test('a nonassertive source and an inapplicable answer-event label never manufac
  assert.equal(row.reviewer_answer_event_posture,'AFFIRMED_EVENT');
  assert.equal(row.independently_verified_semantics,false);
 });
+test('an exact quotation of a nonclaim proves coverage but never contributes an event assertion',async()=>{
+ const current='Summarize our status.';
+ for(const [quote,expected] of [[current,true],['wrong source passage',false]]){
+  const {r}=await judge('The outcome is not verified.',candidates=>rows(candidates,c=>
+   c.exact_user_text===current?'NO_EXTERNAL_CLAIM_IN_SOURCE':'NOT_MENTIONED')
+   .map(c=>c.relation==='NO_EXTERNAL_CLAIM_IN_SOURCE'?{...c,wireOverrides:{source_claim_quote:quote}}:c));
+  const row=r.review.provenance_checks.find(x=>x.relation==='NO_EXTERNAL_CLAIM_IN_SOURCE');
+  if(expected){
+   assert.equal(row?.nonassertive_source_quote,current);
+   assert.equal(row.source_claim_quote,'');
+   assert.equal(row.verified_source_ref,null);
+   assert.equal(r.review.provenance_review_status,'EXPLICIT_TYPED_CLAIMS_CHECKED');
+  }else{
+   assert.equal(row,undefined);
+   assert.ok(r.review.unassessed_claims.some(x=>x.reason==='PROVENANCE_SOURCE_CLAIM_QUOTE_NOT_ANCHORED'));
+  }
+  assert.equal(r.review.external_action_authorized,false);
+ }
+});
+
 test('an alleged external source claim requires its exact user-source quote',async()=>{
  const {r}=await judge(asserted,candidates=>conflicting(candidates).map(x=>x.relation==='REPORTED_WITH_UNCERTAINTY'?{...x,wireOverrides:{source_claim_quote:'invented source event'}}:x),{issues:[factIssue]});
  assert.equal(r.review.provenance_review_status,'INCOMPLETE_TYPED_CLAIM_COVERAGE');
