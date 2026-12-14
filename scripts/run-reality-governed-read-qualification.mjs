@@ -34,7 +34,9 @@ for(const [i,[message,answer,expected]] of signalCases.entries()){
   const request=JSON.parse(opts.body);
   assert.equal(request.model,model);assert.equal(request.store,false);assert.ok(!request.tools?.length);
   const r=await fetch(url,opts),b=await r.clone().json();
-  provider.push({schema:request.text?.format?.name,response_id:b.id??null,completed:b.status==='completed',http_status:r.status});
+  let syntheticProposal=null;
+  try{syntheticProposal=JSON.parse(b.output_text??b.output.flatMap(x=>x.content??[]).find(x=>x.type==='output_text').text)}catch{}
+  provider.push({schema:request.text?.format?.name,response_id:b.id??null,completed:b.status==='completed',http_status:r.status,synthetic_proposal:syntheticProposal});
   return r;
  };
  const readPlan=await interpretPrivateChatRead({origin,message,requestId,sourceRef,apiKey,model,fetchImpl});
