@@ -4,6 +4,8 @@ import { runLiveIntelligenceOrchestration } from '../../src/reality-live-intelli
 import { getOrCreateSessionPrincipal } from '../../src/reality-session-principal-v0.1.js';
 import { loadAuthenticatedConversationHistory } from '../../src/reality-authenticated-conversation-history-v0.1.js';
 
+const CHAT_INPUT_FIELDS = new Set(['message', 'conversation_id', 'thought_id']);
+
 const BASE44_API = 'https://base44.app/api';
 const BASE44_APP_ID = '6a7bd610756b32bc21c39ad0';
 
@@ -244,11 +246,13 @@ export default async function handler(req, res) {
 
   try {
     const body = req.body || {};
-    const principal = getOrCreateSessionPrincipal(req, res);
-
-    // Legacy natural-language self-build is NOT an action approval. Stop
-    // before any OpenAI build-generation call or GitHub provider write.
-    if (isChatBuildRequest(body.message)) {
+    if (typeof body !== 'object' || Array.isArray(body)) {
+      return res.status(400).json({ok:false,error:'INVALID_CHAT_REQUEST'});
+    }
+    // This endpoint accepts only conversation data. A structured operation,
+    // work item or authority assertion must never reach legacy cognition.
+    // Message wording is neither a command selector nor an authority input.
+    if (Object.keys(body).some(key => !CHAT_INPUT_FIELDS.has(key))) {
       return res.status(403).json({
         ok:false,status:'BLOCKED',
         error:'CHAT_BUILD_DIRECT_EXECUTION_DISABLED',
@@ -259,7 +263,14 @@ export default async function handler(req, res) {
       });
     }
 
+    if (typeof body.message !== 'string' || !body.message.trim()) {
+      return res.status(400).json({ok:false,error:'MESSAGE_REQUIRED'});
+    }
+    if (!bearer(req)) {
+      return res.status(401).json({ok:false,error:'REALITY_SESSION_REQUIRED'});
+    }
     const realityContext = await loadRealityContext(req, body);
+    const principal = getOrCreateSessionPrincipal(req, res);
 
     const worldObservations = await observeConnectedWorld();
     const operationalContext = {
