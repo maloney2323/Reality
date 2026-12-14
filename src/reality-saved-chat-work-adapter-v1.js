@@ -256,8 +256,12 @@ export async function inspectSavedChatWork({
   // A contextual reference cannot pick from conflicting signed history.
   const priorMatches=anchorsMatch(priorAnchors,selected[0],chains[0].original_work_id)&&
    anchorsMatch(priorTurns.flatMap(t=>workAnchors(t.text)),selected[0],chains[0].original_work_id);
+  // A number in the current turn may name a different original even without
+  // a canonical anchor (for example, a plain issue number). Never fall back
+  // to history in that case. A number alone is not proof of work identity.
+  const contextualOnly=!/\p{Nd}/u.test(verified.text);
   const exactSource=reference.length?
-   currentMatches&&(!intent.prior_source_ref||priorMatches):priorMatches;
+   currentMatches&&(!intent.prior_source_ref||priorMatches):contextualOnly&&priorMatches;
   if(!exactSource)
    return Object.freeze({...common,status:'CHAT_WORK_INTENT_NEEDS_CLARIFICATION',
     message:'Which exact existing job do you mean? The work reference could not be verified.'});

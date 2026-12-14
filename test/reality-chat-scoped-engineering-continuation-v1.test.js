@@ -239,6 +239,24 @@ test('context can identify an original only through earlier owner source and the
  assert.equal(unavailable.action_eligible,false);
  assert.equal(unavailable.status,'CHAT_WORK_ENGINEERING_READBACK_UNAVAILABLE');
 });
+test('a current number without a canonical work anchor cannot inherit an older issue',async()=>{
+ const noDispatch=async()=>assert.fail('Unverified work identity cannot dispatch');
+ for(const text of ['Prepare the fix for issue 1850.',
+  'Prepara la corrección para la incidencia 1850.',
+  'Prepare the fix for 185.',
+  'Prepare the fix for issue １８５０.']){
+  const input=withText(text,[prior]);
+  const result=await processSignedSavedChatWork({...input,
+   inspect:()=>inspectSavedChatWork(input),
+   admitNew:noDispatch,queueOriginal:noDispatch,continueEngineering:noDispatch,
+   continueExistingShift:noDispatch});
+  assert.equal(result.status,clarify,text);
+  assert.equal(result.action_eligible,false,text);
+  assert.equal(result.execution_started,false,text);
+ }
+ const explicit=await inspectSavedChatWork(withText('Prepare the fix for #185 in 2 hours.',[prior]));
+ assert.equal(explicit.status,scoped);
+});
 test('live OpenAI routes signed paraphrases and leaves execution to scoped evidence',{
  skip:process.env.REALITY_REAL_WORK_ROUTING!=='1'
 },async()=>{
@@ -255,6 +273,12 @@ test('live OpenAI routes signed paraphrases and leaves execution to scoped evide
   assert.equal(result.execution_started,false);
   assert.equal(result.installation_authorized,false);
  }
+ const mismatched=await inspectSavedChatWork(withText(
+  'Prepare the code correction for our existing GitHub issue 1850.',[prior],
+  {classify:undefined}));
+ assert.equal(mismatched.action_eligible,false);
+ assert.equal(mismatched.execution_started,false);
+ assert.notEqual(mismatched.original_work_id,original);
 });
 
 test('wrong or ambiguous targets never dispatch or read the unrelated discovery queue',async()=>{
