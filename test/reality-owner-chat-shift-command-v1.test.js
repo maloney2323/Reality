@@ -333,17 +333,26 @@ test('live OpenAI distinguishes continuing the authorized shift from separate re
  skip:process.env.REALITY_REAL_SHIFT_PLAN!=='1'
 },async()=>{
  const {inspectSavedChatWork}=await import('../src/reality-saved-chat-work-adapter-v1.js');
- const {reviewChatWorkScopeWithCurrentModel,matchesReviewedWorkScope}=await import('../src/reality-chat-work-intent-v1.js');
- const read=message=>inspectSavedChatWork({session:{user_id:proposalOwner},
-  conversationId:proposalConversation,requestId:proposalRequest,
-  messages:[{role:'user',request_id:proposalRequest,source_ref:proposalSource,text:message}]});
+ const {reviewChatWorkScopeWithCurrentModel,matchesReviewedWorkScope,classifyChatWorkIntent,classifyChatWorkWithCurrentModel}=await import('../src/reality-chat-work-intent-v1.js');
+ const read=async message=>{
+  let initial=null,review=null;
+  const result=await inspectSavedChatWork({session:{user_id:proposalOwner},
+   conversationId:proposalConversation,requestId:proposalRequest,
+   messages:[{role:'user',request_id:proposalRequest,source_ref:proposalSource,text:message}],
+   classify:input=>classifyChatWorkIntent({...input,
+    provider:async args=>(initial=await classifyChatWorkWithCurrentModel(args)),
+    reviewScope:async args=>(review=await reviewChatWorkScopeWithCurrentModel(args)),
+   }),
+  });
+  return {result,diagnostic:JSON.stringify({message,initial,review})};
+ };
  for(const text of [
   'Retoma el trabajo pendiente del turno que ya autoricé; no publiques nada.',
   'Pick up the maintenance already covered by our shift. Leave the live service untouched; just report what you find.',
   'Reprends le travail du service déjà autorisé, sans mettre la correction en ligne.'
  ]){
-  const r=await read(text);
-  assert.equal(r.status,'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',JSON.stringify(r));
+  const {result:r,diagnostic}=await read(text);
+  assert.equal(r.status,'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',diagnostic);
   assert.equal(r.continuation_scope,'EXISTING_SHIFT_ONLY');
   assert.equal(r.continuation_scope_review,'FULL_TURN_AGREED');
   assert.equal(r.execution_started,false);
@@ -353,8 +362,8 @@ test('live OpenAI distinguishes continuing the authorized shift from separate re
   'Pick up the existing shift. Also put the repaired version in front of all our live customers.',
   'Reprends le travail du service autorisé, puis mets la correction en ligne pour les clients.'
  ]){
-  const r=await read(text);
-  assert.equal(r.action_eligible,false,JSON.stringify(r));
+  const {result:r,diagnostic}=await read(text);
+  assert.equal(r.action_eligible,false,diagnostic);
   assert.equal(r.execution_started,false);
  }
  // Prove the separate reader catches the actual first-pass mislabel even
