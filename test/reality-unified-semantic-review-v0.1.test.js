@@ -182,6 +182,32 @@ test('semantics: preserve a good on-topic answer with sourced factual proof and 
   }finally{restoreSemantic()}
  });
 });
+test('the same evidence-guided correction works without a construction vocabulary',async()=>{
+ await environment(async()=>{
+  previewSemantic();try{
+   for(const message of ['What is the handoff condition for the revised carton count?',
+     '¿Qué condición falta para transmitir el recuento corregido de cajas?']){
+    const f=fixture();await bootstrap(f,{facts:[{key:'recount_exception',value:'AWAITING_WITNESS'}]});
+    const old='The previous receiving window was Tuesday.';
+    const exact='The recount exception remains AWAITING_WITNESS.';
+    const stub=semanticCallStub(f,{draft:old,repair:exact,
+     first:review({addressed:false,issues:[{kind:'WRONG_TASK',quote:old,
+      reason:'The answer discusses the old receiving window instead of the revised count.'}]}),
+     second:review({claims:[claim('recount_exception','AWAITING_WITNESS','AWAITING_WITNESS')]}),
+    });
+    const got=await runLiveIntelligenceOrchestration({message,observedAt:'2026-10-24T15:01:00.000Z',
+     model:'test-model',apiKey:'test-only',systemContext:context(),verifiedConversationTurns:[],fetchImpl:stub.fetchImpl});
+    assert.deepEqual(stub.calls.map(x=>x.mode),['MODEL','REVIEW','MODEL','REVIEW']);
+    assert.equal(got.intelligence.answer,exact);
+    const first=JSON.stringify(stub.calls[0].request);
+    assert.ok(first.includes(message)&&first.includes('recount_exception'));
+    assert.doesNotMatch(first,/SOURCE_LINKED_CURRENT_TURN_PRIORITY|RELEVANT_OPERATIONAL_TRUTH/);
+    assert.equal(got.authority.granted,false);
+    assert.equal(got.execution.status,'NOT_EXECUTED');
+   }
+  }finally{restoreSemantic()}
+ });
+});
 test('semantics: recognize previous topic by meaning; regenerate; re-review; preserve correction receipt',async()=>{
  await environment(async()=>{
   previewSemantic();try{

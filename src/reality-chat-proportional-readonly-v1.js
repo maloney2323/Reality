@@ -505,7 +505,7 @@ export async function generateProportionalReadOnlyReply({
  // the entire conversation as one operational assertion.
  const sectionReview=useIntegratedClaims&&Array.isArray(result.integrated_sections)&&result.integrated_sections.length>0&&
   result.integrated_sections.map(s=>s.text).join('\n\n')===result.answer;
- const reconciled=sectionReview?{answer:result.answer,disposition:'CONVERSATIONAL_CLAIMS_UNCHANGED'}:
+ const reconciled=(sectionReview||Boolean(plan?.evidence)&&strictOperational)?{answer:result.answer,disposition:'CONVERSATIONAL_CLAIMS_UNCHANGED'}:
   reconcileReadOnlyOperationalAnswer({answer:result.answer,ownerContext,operationalTimeHorizon});
  let released=reconciled.answer,claimAssessment=null,advisoryRepair=null;
  // Only owner-operational status turns need the extra bounded extraction.
@@ -555,7 +555,7 @@ export async function generateProportionalReadOnlyReply({
    try{
     const legacyCheck=!independentRequired&&reconcileReadOnlyOperationalAnswer({answer:section.text,ownerContext,operationalTimeHorizon});
     const parsed=bindReadOnlySectionAssertions(section.text,section.assertions);
-    const extraction=normalizeReliabilityClaims({modelOutput:section.text,worldId:worldlineId,snapshot,parsed});
+    const extraction=normalizeReliabilityClaims({modelOutput:section.text,worldId:worldlineId,snapshot,parsed,reviewOperationalReply:independentRequired});
     const assessment=compileFinalOutputClaimAssessment({answer:section.text,candidate:extraction.candidate,
      snapshot,review:{unassessed_claims:extraction.unadjudicated_claims},extractionStatus:extraction.extraction_status});
     const separatelyCompared=whole?whole.claim_rows.filter(x=>section.text.includes(x.quote)):[];
@@ -776,11 +776,12 @@ export async function generateTemporaryReadOnlyReply({message,apiKey,model,fetch
      !result.answer.trim()||result.answer.length>12000)return notice;
   const worldId='temporary-chat-with-no-operational-evidence';
   const snapshot={world_id:worldId,facts:[],obligations:[],authorities:[],receipts:[]};
-  const extraction=await extractReliabilityClaims({modelOutput:result.answer,worldId,snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true});
+  const extraction=await extractReliabilityClaims({modelOutput:result.answer,worldId,snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true,reviewOperationalReply:true});
   const report=compileFinalOutputClaimAssessment({answer:result.answer,candidate:extraction.candidate,
    snapshot,review:{unassessed_claims:extraction.unadjudicated_claims},extractionStatus:extraction.extraction_status});
   if(report.unsupported_assertion_detected||report.deterministic_violation_codes.length||
-     report.candidate_scope!=='CONVERSATIONAL'||report.claim_rows.length||
+     (report.candidate_scope!=='CONVERSATIONAL'&&
+      !(report.candidate_scope==='OPERATIONAL'&&report.unassessed_claims.length>0))||report.claim_rows.length||
      report.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED'))return notice;
   return result.answer+'\n\n'+notice;
  }catch{return notice}

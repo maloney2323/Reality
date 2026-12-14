@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {Universe} from '../src/reality-universe-interface-v1.js';
 import {interpretPrivateChatRead} from '../src/reality-model-gateway-v0.1.js';
 import {planAuthenticatedChatReads,generateProportionalReadOnlyReply,
- reconcileReadOnlyOperationalAnswer,prepareExistingWorkContinuationReply}
+ reconcileReadOnlyOperationalAnswer,prepareExistingWorkContinuationReply,generateTemporaryReadOnlyReply}
  from '../src/reality-chat-proportional-readonly-v1.js';
 const owner='85eeae0b-2988-43c4-b20c-590fb51da70d';
 const conv='9d5b6de1-ecf0-42d8-a86a-b9c5396a4139';
@@ -998,6 +998,20 @@ test('hosted semantic reply review separates advice and uncertainty from omitted
  assert.equal(r.output_claim_assessment.unsupported_assertion_detected,true);
 });
 
+test('a negative approval or delivery report is not uncertainty even when labeled DENIED',async()=>{
+ const notApproved='La autorización no se concedió.';
+ const notDelivered='The cartons did not arrive.';
+ const r=await checkedReply({sections:[reviewReplyAdvice,reviewReplyStatus,notApproved,notDelivered],
+  operational:true,claims:[
+   {key:'owner.approval',value:'unknown',quote:reviewReplyStatus,assertion:'UNCERTAIN'},
+   {key:'owner.approval',value:'false',quote:notApproved,assertion:'DENIED'},
+   {key:'shipment.delivered',value:'false',quote:notDelivered,assertion:'DENIED'},
+  ]});
+ assert.ok(r.answer.includes(reviewReplyAdvice));
+ assert.ok(r.answer.includes(reviewReplyStatus));
+ assert.ok(!r.answer.includes(notApproved));
+ assert.ok(!r.answer.includes(notDelivered));
+});
 test('independent reply check agrees with verified state and rejects contradictory state',async()=>{
  for(const value of ['AWAITING_EXACT_ORIGINAL_WORK','RUNNING']){
   const section=value==='RUNNING'?'El turno está en estado RUNNING.':reviewReplyCheckedStatus;
@@ -1024,4 +1038,47 @@ test('live OpenAI reviews exact bilingual operational reply assertions without E
  const supported=await checkedReply({sections:[reviewReplyAdvice,reviewReplyCheckedStatus],
   hasShift:true,usingReal:true});
  assert.ok(supported.answer.includes(reviewReplyCheckedStatus),'known spoken status reconciled to exact source');
+});
+
+async function checkedTemporary(draft,classification,usingReal=false){
+ const calls=[];
+ const reply=await generateTemporaryReadOnlyReply({
+  message:'¿Qué podemos decir del envío y cuál es el siguiente paso?',
+  model:'gpt-4.1-mini',apiKey:usingReal?process.env.OPENAI_API_KEY:'synthetic',
+  fetchImpl:async(url,opts)=>{
+   const body=JSON.parse(opts.body);
+   if(body.text?.format?.name==='reliability_assertions'){
+    calls.push('REVIEW');
+    assert.equal(JSON.parse(body.input[1].content[0].text).model_output,draft);
+    if(usingReal)return fetch(url,opts);
+    return Response.json({output_text:JSON.stringify({...reviewReplyEmpty,...classification})});
+   }
+   calls.push('DRAFT');
+   return Response.json({id:'draft-synthetic',status:'completed',output_text:draft});
+  }
+ });
+ assert.deepEqual(calls,['DRAFT','REVIEW']);
+ assert.match(reply,/Work intake is unavailable/);
+ return reply;
+}
+const uncertainShipment='No puedo confirmar si el envío llegó. Puedes consultar el comprobante del transportista.';
+const negativeShipment='El envío no llegó.';
+test('degraded Chat preserves uncertainty but not an unverified negative outcome',async()=>{
+ const r=await checkedTemporary(uncertainShipment,{operational:true,
+  claims:[{key:'shipment.delivered',value:'unknown',quote:'No puedo confirmar si el envío llegó.',assertion:'UNCERTAIN'}]});
+ assert.ok(r.includes(uncertainShipment));
+ const denied=await checkedTemporary(negativeShipment,{operational:false,
+  claims:[{key:'shipment.delivered',value:'false',quote:negativeShipment,assertion:'DENIED'}]});
+ assert.ok(!denied.includes(negativeShipment));
+});
+test('live OpenAI reviews exact bilingual temporary replies with no operational evidence',{
+ skip:process.env.REALITY_REAL_OPERATIONAL_REPLY!=='1',timeout:60000
+},async()=>{
+ assert.ok(process.env.OPENAI_API_KEY);
+ const reply=await checkedTemporary(uncertainShipment,null,true);
+ assert.ok(reply.includes(uncertainShipment));
+ for(const unsupported of [negativeShipment,'The carrier did not deliver the shipment.']){
+  const withheld=await checkedTemporary(unsupported,null,true);
+  assert.ok(!withheld.includes(unsupported));
+ }
 });

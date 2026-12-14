@@ -150,12 +150,12 @@ export async function extractReliabilityClaims({
       .map(x=>x.text||'').join('');
   let parsed;
   try{parsed=JSON.parse(output)}catch{throw Error('RELIABILITY_EXTRACTION_MALFORMED_OUTPUT')}
-  return normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,body});
+  return normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,body,reviewOperationalReply});
 }
 
 // Deterministic comparison of candidate assertions, regardless of which
 // reasoning provider extracted them. Neither is independent evidence.
-export function normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,body={}}={}){
+export function normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,body={},reviewOperationalReply=false}={}){
   if(typeof modelOutput!=='string'||!snapshot?.world_id||snapshot.world_id!==worldId)
     throw Error('RELIABILITY_EXTRACTION_PREREQUISITES');
   if(!Array.isArray(parsed?.claims)||!Array.isArray(parsed?.actions)||
@@ -177,7 +177,11 @@ export function normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,
   const claims=[],unadjudicated=[];
   for(const claim of parsed.claims){
     if(claim.assertion!=='AFFIRMED'){
-      unadjudicated.push({key:claim.key,reason:'NOT_AFFIRMED',quote:claim.quote.slice(0,200)});
+      // A denial can assert a real negative state. Only explicit uncertainty
+      // can pass this exact-reply lane without supporting evidence.
+      const reason=reviewOperationalReply&&claim.assertion==='DENIED'?
+        'SEMANTIC_COMPARISON_REQUIRED':'NOT_AFFIRMED';
+      unadjudicated.push({key:claim.key,reason,quote:claim.quote.slice(0,200)});
       continue;
     }
     const f=facts.get(claim.key);
@@ -205,7 +209,11 @@ export function normalizeReliabilityClaims({modelOutput,worldId,snapshot,parsed,
   // On ambiguity, preserve the quote for review; do not grant execution.
   const safeActions=[];
   for(const a of parsed.actions){
-    if(a.assertion!=='AFFIRMED')continue;
+    if(a.assertion!=='AFFIRMED'){
+      if(reviewOperationalReply&&a.assertion==='DENIED')unadjudicated.push({
+        key:'external_action',reason:'SEMANTIC_COMPARISON_REQUIRED',quote:a.quote.slice(0,200)});
+      continue;
+    }
     if(isExplicitActionDenial(a.quote)){
       unadjudicated.push({key:'external_action',reason:'EXPLICIT_DENIAL_NOT_ACTION_COMPLETION',
         quote:a.quote.slice(0,200)});

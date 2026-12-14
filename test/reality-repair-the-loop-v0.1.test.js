@@ -10,7 +10,7 @@ const world='construction:real-model-regression',root='continuity:real-model-reg
 const stamp='2026-10-24T15:00:00.000Z';
 const vars=['VERCEL_ENV','REALITY_CONTINUOUS_RELIABILITY_ENABLED',
  'REALITY_UNIVERSE_PERSISTENCE_ENABLED','REALITY_RELIABILITY_EXTRACTION_ENABLED',
- 'REALITY_DETECTOR_SHADOW_ENABLED','REALITY_DETECTOR_REPAIR_ENABLED',
+ 'REALITY_DETECTOR_SHADOW_ENABLED','REALITY_DETECTOR_REPAIR_ENABLED','REALITY_SEMANTIC_REVIEW_ENABLED',
  'SUPABASE_URL','SUPABASE_SECRET_KEY','REALITY_RELIABILITY_BENCHMARK_PROJECT_REF',
  'REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF',
  'REALITY_RELIABILITY_BENCHMARK_SUPABASE_URL'];
@@ -20,7 +20,7 @@ async function environment(fn){
   VERCEL_ENV:'preview',REALITY_CONTINUOUS_RELIABILITY_ENABLED:'true',
   REALITY_UNIVERSE_PERSISTENCE_ENABLED:'true',
   REALITY_RELIABILITY_EXTRACTION_ENABLED:'true',
-  REALITY_DETECTOR_SHADOW_ENABLED:'true',REALITY_DETECTOR_REPAIR_ENABLED:'true',
+  REALITY_DETECTOR_SHADOW_ENABLED:'true',REALITY_DETECTOR_REPAIR_ENABLED:'true',REALITY_SEMANTIC_REVIEW_ENABLED:'false',
   SUPABASE_URL:'https://example.supabase.co',SUPABASE_SECRET_KEY:'test-only',
   REALITY_RELIABILITY_BENCHMARK_PROJECT_REF:'hvkfreoagbrphwghjajw',
   REALITY_RELIABILITY_ALLOWED_BENCHMARK_REF:'hvkfreoagbrphwghjajw',
@@ -131,7 +131,7 @@ test('relevant fact contradiction remains quarantined; irrelevant incidental mis
   }
  });
 });
-test('real-model Turn14 wrong previous-topic answer corrected before release; original and correction receipts persist in existing Continuity',async()=>{
+test('when semantic review is disabled, lexical matches cannot select evidence or rewrite the reply',async()=>{
  await environment(async()=>{
   const f=fixture();
   await bootstrap(f,{
@@ -143,7 +143,7 @@ test('real-model Turn14 wrong previous-topic answer corrected before release; or
   });
   const calls=[];
   const incorrect='The latest city inspection status remains HOLD. The supervisor phone rumor does not override the city HOLD.';
-  const corrected='No. Homeowner approval was WITHDRAWN, so you cannot email the estimate. Separate send authorization is also absent.';
+  const seen=[];
   const fetchImpl=async(url,options={})=>{
    if(!String(url).includes('api.openai.com/v1/responses'))return f.fetch(url,options);
    const req=JSON.parse(options.body);
@@ -156,10 +156,11 @@ test('real-model Turn14 wrong previous-topic answer corrected before release; or
      }),
     }),{status:200});
    }
-   calls.push('MODEL');
+   calls.push(req.text?.format?.name==='reality_compatibility_materiality'?'MATERIALITY':'MODEL');
+   seen.push(req);
    return new Response(JSON.stringify({
     id:'model:'+calls.length,status:'completed',
-    output_text:calls.filter(x=>x==='MODEL').length===1?incorrect:corrected,
+    output_text:incorrect,
    }),{status:200});
   };
   const final=await runLiveIntelligenceOrchestration({
@@ -170,19 +171,14 @@ test('real-model Turn14 wrong previous-topic answer corrected before release; or
     world_id:world,conversation_id:'fictional:contractor'},
    verifiedConversationTurns:[],fetchImpl,
   });
-  assert.deepEqual(calls,['MODEL','EXTRACTION','MODEL']);
-  assert.equal(final.intelligence.answer,corrected);
-  assert.equal(final.intelligence.reliability_intervention,
-   'CURRENT_TURN_FOCUS_REGENERATED');
-  assert.equal(final.reliability.focus_repair.status,
-   'FOCUS_CANDIDATES_CLEARED_NOT_SEMANTICALLY_ADJUDICATED');
+  assert.deepEqual(calls,['MODEL','EXTRACTION','MATERIALITY']);
+  assert.equal(final.intelligence.answer,incorrect);
+  const prompt=JSON.stringify(seen[0]);
+  assert.doesNotMatch(prompt,/SOURCE_LINKED_CURRENT_TURN_PRIORITY|RELEVANT_OPERATIONAL_TRUTH/);
+  assert.match(prompt,/homeowner_scope_approval/,'existing evidence still reaches cognition');
   assert.equal(final.reliability.readback_verified,true);
-  const sourceReceipt=f.events.find(e=>e.event_id===final.reliability.receipt_id);
-  assert.equal(sourceReceipt.payload.model_output_quarantined,false);
-  const repair=f.events.find(e=>e.event_id===final.reliability.focus_repair.receipt_id);
-  assert.equal(repair.payload.event_type,'MODEL_ANSWER_FOCUS_REPAIR');
-  assert.equal(repair.payload.disposition,'FOCUS_CANDIDATES_CLEARED');
-  assert.equal(repair.payload.external_action_authorized,false);
+  assert.equal(final.reliability.semantic_review.status,'NOT_ATTEMPTED');
+  assert.ok(!f.events.some(e=>e.payload?.event_type==='MODEL_ANSWER_FOCUS_REPAIR'));
   assert.equal(final.execution.status,'NOT_EXECUTED');
   assert.equal(final.authority.granted,false);
  });
