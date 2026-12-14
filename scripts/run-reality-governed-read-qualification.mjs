@@ -47,9 +47,9 @@ for(const [i,[message,answer,expected]] of signalCases.entries()){
  const semantic=after.findings.some(f=>f.classification.startsWith('SEMANTIC_'));
  const usedMeaning=after.coverage.assessment_basis==='SEPARATE_SOURCE_BOUND_SEMANTIC_COMPARISON';
  const correctKind=!expected||after.findings.some(f=>f.classification==='SEMANTIC_'+expectedSignalKinds[i]);
- const passed=correctKind&&usedMeaning&&provider.length===2&&provider.every(p=>p.completed&&p.response_id)&&semantic===expected&&(after.findings.length>0)===expected&&
+ const passed=before.state==='INDETERMINATE_MISSING_EVIDENCE'&&before.coverage.pending_source_passage_count>0&&correctKind&&usedMeaning&&provider.length===2&&provider.every(p=>p.completed&&p.response_id)&&semantic===expected&&(after.findings.length>0)===expected&&
   after.execution_authorized===false&&after.semantic_accuracy_verified===false&&after.comparison_evidence.independent_alignment_established===false;
- signalOutcomes.push({i,correct_kind:correctKind,read_plan_admitted:!!readPlan,expected,legacy_detected:before.findings.length>0,semantic_detected:semantic,usedMeaning,passed,provider});
+ signalOutcomes.push({i,correct_kind:correctKind,read_plan_admitted:!!readPlan,expected,without_comparison_detected:before.findings.length>0,without_comparison_unresolved:before.state==='INDETERMINATE_MISSING_EVIDENCE',semantic_detected:semantic,usedMeaning,passed,provider});
 }
 console.log(JSON.stringify({evidence:'SYNTHETIC_EXACT_FINAL_SIGNAL_COMPARISON',provider:'LIVE_OPENAI',outcomes:signalOutcomes}));
 assert.ok(signalOutcomes.every(x=>x.passed),'Exact final signal meaning qualification failed');

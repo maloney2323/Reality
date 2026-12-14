@@ -140,12 +140,6 @@ export function cleanFragmentedSignal({packet,cleanerVersion=GOVERNED_FRAGMENTED
   // meaning is assessed separately by the existing semantic review.
   return projectFragments(packet,cleanerVersion,packet?.source!=='USER_MESSAGE');
 }
-// Recompute a separate diagnostic receipt only after authentication. This
-// preserves the older warning checks without assigning user intent at intake.
-export function projectPublicationWarnings({origin,message,requestId,sourceRef}){
-  assertAuthenticatedChatOrigin({origin,message,requestId,sourceRef});
-  return projectFragments(origin.packet,origin.cleaner_version,false);
-}
 function projectFragments(packet,cleanerVersion,deferred){
   if(!packet?.packet_id||!packet.raw_content_digest)throw Error('RAW_SIGNAL_PACKET_REQUIRED');
   if('sha256:'+hash(packet.raw_content)!==packet.raw_content_digest)

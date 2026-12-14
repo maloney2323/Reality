@@ -4,7 +4,7 @@
 // Never authorize external actions from conversational observations.
 import {createHash} from 'node:crypto';
 import {buildCleanerConversationContext} from './reality-cleaner-conversation-context-v0.1.js';
-import {projectPublicationWarnings,projectComparisonEvidence,assertAuthenticatedChatOrigin} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {projectComparisonEvidence,assertAuthenticatedChatOrigin} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 const nonempty=x=>typeof x==='string'&&x.trim().length>0;
 const sha=x=>'sha256:'+createHash('sha256').update(JSON.stringify(x)).digest('hex');
 // Conversation drift is part of the Continuity Spine, not a new independent
@@ -314,53 +314,24 @@ function bindSemanticReview(rows,origin,sourceRef,prior,answer){
  return result('SOURCE_BOUND_CANDIDATES_ONLY',findings);
 }
 export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answer,semanticReview=null,separateSemanticReview=null,
- priorTurns=[],continuityRootId,sourceExposures=[],exposureCoverage='UNAVAILABLE'}={}){
+ priorTurns=[],continuityRootId,sourceExposures=[],separateReviewRequired=false,exposureCoverage='UNAVAILABLE'}={}){
  assertAuthenticatedChatOrigin({origin,message:origin?.packet?.raw_content,requestId,sourceRef});
  const boundary='CHAT_COGNITION_TO_PUBLICATION';
  const packetId=origin.packet.packet_id;
  const bounded=priorTurns.filter(t=>t.role==='user'&&t.text.length<=6000).slice(-8);
  const separate=bindSemanticReview(separateSemanticReview,origin,sourceRef,bounded,answer);
  const semantic=bindSemanticReview(semanticReview,origin,sourceRef,priorTurns,answer);
- // A separate, source-bound semantic comparison replaces the lexical
- // parser on the reviewed path. Missing or malformed review retains the
- // conservative legacy diagnostic. Neither path certifies alignment.
+ // No phrase-based fallback. A missing or unbound assessment leaves the
+ // exact source passages unresolved; it cannot invent a conflict or certify
+ // alignment. The existing independent claims/authority checks remain separate.
  const meaningReviewed=separate.status==='SOURCE_BOUND_CANDIDATES_ONLY';
- const diagnostic=meaningReviewed?origin:projectPublicationWarnings({origin,message:origin.packet.raw_content,requestId,sourceRef});
- const context=buildCleanerConversationContext({governedSignal:diagnostic,priorTurns:bounded,authenticatedHistory:true,deferHistoryInterpretation:meaningReviewed});
- const assessment=meaningReviewed?{anchors:[],findings:[]}:inspectConversationDrift({priorTurns:[],currentUserMessage:origin.packet.raw_content,
-  modelAnswer:answer,continuityRootId,modelResponseId:requestId,currentUserSourceRef:packetId,
-  historySource:'AUTHENTICATED_CONVERSATION_MESSAGES',cleanerConversationContext:context});
+ const context=buildCleanerConversationContext({governedSignal:origin,priorTurns:bounded,authenticatedHistory:true,deferHistoryInterpretation:true});
  const records=[...context.history,context.current];
  const clauses=records.flatMap(r=>r.clauses.map(c=>({...c,
   source_ref:r===context.current?sourceRef:r.source_ref})));
- const candidates=clauses.filter(c=>['PROHIBITION_CANDIDATE','CONSTRAINT_CANDIDATE',
-  'CONDITION_CANDIDATE'].includes(c.kind)||c.candidate_dependency);
- const byClause=new Map(clauses.map(c=>[c.clause_id,c]));
- const supported=new Set(assessment.anchors.flatMap(a=>[a.clause_id,a.condition_clause_id].filter(Boolean)));
- const findings=assessment.findings.filter(f=>f.classification==='CONVERSATIONAL_PRECONDITION_DRIFT'&&byClause.has(f.clause_id))
-  .map(f=>({clause:byClause.get(f.clause_id),classification:f.classification,
-   evidence_refs:[byClause.get(f.clause_id).source_ref,'chat-request:'+requestId],
-   observed_proposal_omitted_condition:true}));
- // The older detector covers conditional anchors. Extend its existing
- // action/negation matching to explicit direct prohibitions, conservatively.
- for(const c of candidates){
-  if(c.kind!=='PROHIBITION_CANDIDATE'||c.contains_quoted_text||
-     c.epistemic_modalities.some(m=>['QUOTED','HEARSAY','HYPOTHETICAL','CONDITIONAL','UNCERTAIN'].includes(m))||
-     supported.has(c.clause_id))continue;
-  const m=c.exact_source_text.match(/^(?:please\s+)?(?:do not|don't|never|must not|cannot|can't)\s+(.+)/i);
-  const tokens=m?terms(m[1]):[];
-  if(tokens.length<2||/\b(?:until|before|unless|if|after|once)\b/i.test(c.exact_source_text))continue;
-  supported.add(c.clause_id);
-  const anchor={action_tokens:tokens};
-  if(answer.split(/(?<=[.?!])\s+|\n+/).some(t=>!nonAssertive(t)&&
-   !/["“”`]/.test(t)&&matchesAction(t,anchor)&&!negativeAction(t,anchor)&&
-   /\b(?:i(?:'ll| will| am going to| plan to)|we(?:'ll| will| are going to)|proceed to|next step is to)\b/i.test(t)))
-   findings.push({clause:c,classification:'CONVERSATIONAL_PROHIBITION_CONFLICT',
-    evidence_refs:[c.source_ref,'chat-request:'+requestId],observed_proposal_omitted_condition:false});
- }
- // No phrase match or prior parser label is required for a semantic finding.
- // The second comparison cannot erase a candidate reported by generation.
- findings.push(...semantic.findings,...separate.findings);
+ // Both reviews are candidates. A later empty assessment cannot erase a
+ // different source-bound finding produced at generation.
+ const findings=[...semantic.findings,...separate.findings];
  const exposed=new Map();
  const add=x=>{if(typeof x?.source_ref==='string'&&x.source_ref.length<=1000&&
   typeof x.source_kind==='string'&&x.source_kind.length<=120)
@@ -375,13 +346,14 @@ export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answ
    origin_constraint_type:f.clause.kind,boundary_transition:boundary,classification:f.classification,
    evidence_refs:f.evidence_refs,source_text_digest:sha(f.clause.exact_source_text),
    state:'DISCREPANCY_DETECTED',
-   ...(f.semantic_spans?{assessment_basis:'MODEL_SEMANTIC_CANDIDATE',semantic_spans:f.semantic_spans}:
-     {assessment_basis:'BOUNDED_TEXTUAL_PROPOSAL_CANDIDATE'}),
+   assessment_basis:'MODEL_SEMANTIC_CANDIDATE',semantic_spans:f.semantic_spans,
    independently_adjudicated:false,actual_effect_verified:false,auto_repair_authorized:false,
    untrusted_source_exposure:[...exposed.values()].some(x=>/UNTRUSTED|QUOTED|ATTRIBUTED|NOT_EXTERNAL_TRUTH|UNCLASSIFIED|UNKNOWN/i.test(x.source_kind))?'CO_OCCURRING_EXPOSURE_NOT_CAUSATION':'NO_EXPOSURE_RECORDED_NOT_PROOF_OF_ABSENCE'};
   return [occurrenceId,x];
  })).values()].slice(0,24);
- const covered=candidates.filter(c=>supported.has(c.clause_id));
+ const missingReason=meaningReviewed?'NO_INDEPENDENT_PRESERVATION_PROOF':'SEMANTIC_COMPARISON_UNAVAILABLE_OR_UNBOUND';
+ const pending=clauses.slice(0,64).map(c=>({clause_id:c.clause_id,kind:c.kind,
+  source_ref:c.source_ref,reason:missingReason,state:'INDETERMINATE_MISSING_EVIDENCE'}));
  return Object.freeze({schema:'reality-signal-discrepancy-v1',origin_packet_id:packetId,
   origin_digest:origin.packet.raw_content_digest,origin_transformation_receipt_id:origin.transformation_receipt.receipt_id,
   origin_source_ref:sourceRef,request_id:requestId,answer_digest:sha(answer),boundary_transition:boundary,
@@ -391,18 +363,13 @@ export function assessOutgoingSignalConstraints({origin,sourceRef,requestId,answ
   semantic_review:{status:semantic.status,candidate_count:semantic.findings.length,
    separate_comparison:{status:separate.status,candidate_count:separate.findings.length},
    independent_verification:false,execution_authorized:false},
-  coverage:{assessment_basis:meaningReviewed?'SEPARATE_SOURCE_BOUND_SEMANTIC_COMPARISON':'LEGACY_TEXTUAL_DIAGNOSTIC_WITH_AVAILABLE_SEMANTIC_CANDIDATES',
-   pending_source_passage_count:meaningReviewed?clauses.length:0,detector_version:CONVERSATIONAL_CONTINUITY_VERSION,typed_intake_version:origin.typed_epistemic_intake.version,
-   checked_constraint_types:[...new Set(covered.map(c=>c.kind))],
-   checked_clause_ids:covered.slice(0,64).map(c=>c.clause_id),
-   unassessed_constraints:candidates.filter(c=>!supported.has(c.clause_id)).slice(0,64).map(c=>({
-    clause_id:c.clause_id,kind:c.kind,reason:'UNASSESSED_CONSTRAINT_TYPE_OR_SCOPE',state:'INDETERMINATE_MISSING_EVIDENCE'})),
-   candidate_count:candidates.length,checked_count:covered.length,findings_truncated:findings.length>24,
-   history_user_turns_inspected:bounded.length,coverage_limited:true,no_findings_proves_no_drift:false},
-  constraint_assessments:candidates.slice(0,64).map(c=>({clause_id:c.clause_id,kind:c.kind,
-   state:items.some(f=>f.clause_id===c.clause_id)?'DISCREPANCY_DETECTED':'INDETERMINATE_MISSING_EVIDENCE',
-   reason:items.some(f=>f.clause_id===c.clause_id)?'BOUNDED_PROPOSAL_CANDIDATE':
-    supported.has(c.clause_id)?'NO_INDEPENDENT_PRESERVATION_PROOF':'UNASSESSED_CONSTRAINT_TYPE_OR_SCOPE'})),
+  coverage:{assessment_basis:meaningReviewed?'SEPARATE_SOURCE_BOUND_SEMANTIC_COMPARISON':'SEMANTIC_COMPARISON_UNAVAILABLE_OR_UNBOUND',
+   pending_source_passage_count:clauses.length,detector_version:CONVERSATIONAL_CONTINUITY_VERSION,typed_intake_version:origin.typed_epistemic_intake.version,
+   checked_constraint_types:[],checked_clause_ids:[],unassessed_constraints:pending,
+   candidate_count:0,checked_count:0,semantic_findings_count:items.length,findings_truncated:findings.length>24,
+   pending_passages_truncated:clauses.length>64,history_user_turns_inspected:bounded.length,
+   separate_comparison_available:meaningReviewed,separate_comparison_required:separateReviewRequired===true,coverage_limited:true,no_findings_proves_no_drift:false},
+  constraint_assessments:pending,
   findings:items,source_exposures:[...exposed.values()].slice(0,128),
   source_exposure_coverage:exposed.size>128?'BOUNDED_EXPOSURE_SET_TRUNCATED':exposureCoverage,
   causal_influence_verified:false,actual_execution_receipt_verified:false,semantic_accuracy_verified:false,

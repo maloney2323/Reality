@@ -57,12 +57,14 @@ test('source must be the authenticated user, never a prior assistant',async()=>{
   assert.equal(d.findings.length,role==='user'?1:0);
  }
 });
-test('empty semantic proposals cannot certify alignment or clear a direct warning',async()=>{
+test('empty semantic proposals cannot certify alignment or erase the unresolved exact source',async()=>{
  assert.equal((await gateway([])).state,'INDETERMINATE_MISSING_EVIDENCE');
  const message='Do not deploy the update.';
  const origin=Universe.receiveAuthenticatedOrigin({...args,message,observedAt:'2026-11-03T00:00:00Z'});
  const d=Universe.assessOutgoingSignalConstraints({...args,origin,semanticReview:[],answer:'I will deploy the update.'});
- assert.equal(d.state,'DISCREPANCY_DETECTED');
+ assert.equal(d.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.ok(d.coverage.pending_source_passage_count);
+ assert.equal(d.coverage.separate_comparison_available,false);
 });
 test('hosted public research never receives private context or a semantic schema',async()=>{
  const {invokeRealityModel}=await import('../src/reality-model-gateway-v0.1.js');

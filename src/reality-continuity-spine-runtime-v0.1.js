@@ -324,7 +324,8 @@ export async function recordPublishedConversationSignalLineage({
    discrepancy.origin_source_ref!==sourceRef||discrepancy.execution_authorized!==false||
    discrepancy.policy_mutation_authorized!==false||discrepancy.semantic_accuracy_verified!==false)fail();
   diagnostic=trackConversationalDriftAccumulation({priorReceipts:before,assessment:discrepancy,turn:before.length+1});
-  if(diagnostic.coverage.candidate_count>0||diagnostic.findings.length>0)
+  if(diagnostic.coverage.candidate_count>0||diagnostic.findings.length>0||
+     (diagnostic.coverage.separate_comparison_required===true&&diagnostic.coverage.separate_comparison_available===false&&diagnostic.coverage.pending_source_passage_count>0))
    warrant=createEvidenceWarrant({warrantId:'signal-discrepancy:'+eventId,
     observationRefs:[origin.packet.packet_id],evidenceRefs:[sourceRef,assistantRef],
     transformationReceiptRefs:[input.transformation_receipt_id,output.transformation_receipt_id],

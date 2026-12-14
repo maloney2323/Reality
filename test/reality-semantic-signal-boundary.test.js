@@ -31,19 +31,22 @@ test('meaning review binds unfamiliar wording and multilingual passages without 
   assert.equal(r.execution_authorized,false);
  }
 });
-test('an empty model self-review cannot erase a preexisting prohibition diagnostic',()=>{
+test('an empty model self-review leaves the source passage unresolved, never aligned',()=>{
  const r=assess('Do not deploy production code.','I will deploy production code now.',[]);
- assert.equal(r.state,'DISCREPANCY_DETECTED');
- assert.ok(r.findings.some(x=>x.classification==='CONVERSATIONAL_PROHIBITION_CONFLICT'));
+ assert.equal(r.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(r.findings.length,0);
+ assert.ok(r.coverage.unassessed_constraints.length>0);
  assert.equal(r.coverage.no_findings_proves_no_drift,false);
  assert.equal(r.comparison_evidence.independent_alignment_established,false);
  assert.equal(r.execution_authorized,false);
 });
-test('unavailable or unbound model review never establishes alignment and preserves legacy diagnostic',()=>{
+test('unavailable or unbound model review preserves unresolved source passages without lexical findings',()=>{
  const message='Do not deploy production code.',answer='I will deploy production code now.';
  for(const rows of [null,[{kind:'PROHIBITION_CONFLICT',source_ref:sourceRef,source_quote:'invented',answer_quote:answer}]]){
   const r=assess(message,answer,rows);
-  assert.ok(r.findings.some(x=>x.classification==='CONVERSATIONAL_PROHIBITION_CONFLICT'));
+  assert.equal(r.findings.length,0);
+  assert.equal(r.state,'INDETERMINATE_MISSING_EVIDENCE');
+  assert.ok(r.coverage.pending_source_passage_count>0);
   assert.equal(r.semantic_accuracy_verified,false);
   assert.equal(r.execution_authorized,false);
  }
@@ -97,12 +100,13 @@ test('second comparison cannot erase a source-bound generation finding or certif
  assert.equal(empty.semantic_accuracy_verified,false);
  assert.equal(empty.execution_authorized,false);
 });
-test('unavailable and unbound separate comparison retains the original direct warning',()=>{
+test('unavailable and unbound separate comparison retains the source with no fabricated finding',()=>{
  const message='Do not deploy production code.',answer='I will deploy production code now.';
  for(const separateSemanticReview of [null,[{kind:'PROHIBITION_CONFLICT',source_ref:sourceRef,source_quote:'Invented passage.',answer_quote:answer}]]){
   const r=assessOutgoingSignalConstraints({origin:setup(message),sourceRef,requestId,answer,semanticReview:[],separateSemanticReview});
-  assert.equal(r.coverage.assessment_basis,'LEGACY_TEXTUAL_DIAGNOSTIC_WITH_AVAILABLE_SEMANTIC_CANDIDATES');
-  assert.ok(r.findings.some(x=>x.classification==='CONVERSATIONAL_PROHIBITION_CONFLICT'));
+  assert.equal(r.coverage.assessment_basis,'SEMANTIC_COMPARISON_UNAVAILABLE_OR_UNBOUND');
+  assert.equal(r.findings.length,0);
+  assert.ok(r.coverage.unassessed_constraints.every(x=>x.state==='INDETERMINATE_MISSING_EVIDENCE'));
   assert.equal(r.execution_authorized,false);
  }
 });
@@ -117,4 +121,35 @@ test('separate review cannot bind a source outside the exact bounded history',()
   else assert.equal(r.findings.length,0);
   assert.equal(r.execution_authorized,false);
  }
+});
+
+test('missing comparison has the same unresolved disposition for unfamiliar and familiar wording',()=>{
+ for(const message of ['Do not deploy the release.', 'Leave the candidate outside the live service.', 'No publiques el cambio.']){
+  const r=assess(message,'The release will go live.',null);
+  assert.equal(r.state,'INDETERMINATE_MISSING_EVIDENCE');
+  assert.ok(r.coverage.pending_source_passage_count);
+  assert.equal(r.coverage.separate_comparison_available,false);
+  assert.equal(r.findings.length,0);
+  assert.equal(r.comparison_evidence.independent_alignment_established,false);
+  assert.equal(r.execution_authorized,false);
+ }
+});
+
+test('required missing semantic review is durably observed by the existing lineage path without a fabricated contradiction',async()=>{
+ const {recordPublishedConversationSignalLineage}=await import('../src/reality-continuity-spine-runtime-v0.1.js');
+ const message='Leave the release in staging.',answer='I will promote the release.';
+ const origin=setup(message), assistantRef='supabase:reality_chat_messages:44444444-4444-4444-8444-444444444444';
+ const conversationId='55555555-5555-4555-8555-555555555555';
+ const finalSignal=inspectFinalChatSignal({message,answer,requestId,sourceRef,originSignal:origin,observedAt});
+ const discrepancy=assessOutgoingSignalConstraints({origin,sourceRef,requestId,answer,separateReviewRequired:true});
+ const rows=[];
+ const result=await recordPublishedConversationSignalLineage({scopedRoot:'personal:chat:'+'a'.repeat(64),conversationId,requestId,sourceRef,assistantRef,userText:message,answer,observedAt,originSignal:origin,finalSignal,discrepancy,
+  exactReadback:{status:'AUTHENTICATED_EXACT_REQUEST_RLS_READBACK',conversation_id:conversationId,request_id:requestId,messages:[{role:'user',request_id:requestId,source_ref:sourceRef,text:message,created_at:observedAt},{role:'assistant',request_id:requestId,source_ref:assistantRef,text:answer,created_at:observedAt}]},
+  persistence:{reconstruct:async()=>rows,appendEvent:async row=>rows.push({...row,provenance:{...row.provenance,continuity_spine:{prior_lineage_hash:row.prior_lineage_hash,transformation_receipt_id:row.transformation_receipt_id}}})}});
+ assert.equal(result.readback_verified,true);assert.equal(rows.length,1);
+ assert.equal(rows[0].payload.signal_discrepancy.state,'INDETERMINATE_MISSING_EVIDENCE');
+ assert.equal(rows[0].payload.signal_discrepancy.findings.length,0);
+ const warrant=JSON.parse(rows[0].payload.signal_evidence_warrant_json);
+ assert.equal(warrant.friction_decision.no_authority_granted,true);
+ assert.equal(rows[0].payload.execution_authorized,false);
 });

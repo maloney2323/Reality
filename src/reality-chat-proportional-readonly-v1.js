@@ -713,9 +713,10 @@ export async function generateProportionalReadOnlyReply({
  // The final comparison sees the exact returned text, including any
  // evidence-based rewrite. It has no external tools and never receives
  // private history on a public lookup path.
- const separateReview=separateSignalReview===true&&!publicResearchEnabled&&!publicResearchAvailable&&plan?.purpose!=='PUBLIC_RESEARCH'?
+ const separateReviewRequired=separateSignalReview===true&&!publicResearchEnabled&&!publicResearchAvailable&&plan?.purpose!=='PUBLIC_RESEARCH';
+ const separateReview=separateReviewRequired?
   await reviewPrivateSignalMeaning({origin:signal,readPlan:plan,answer:released,priorTurns:prior,model,apiKey,fetchImpl}):null;
- const signalDiscrepancy=Universe.assessOutgoingSignalConstraints({origin:signal,sourceRef,requestId,separateSemanticReview:separateReview,
+ const signalDiscrepancy=Universe.assessOutgoingSignalConstraints({origin:signal,sourceRef,requestId,separateSemanticReview:separateReview,separateReviewRequired,
   answer:released,priorTurns:prior,continuityRootId:worldlineId,sourceExposures:observedSources,
   semanticReview:runtimeInput.systemContext.review_private_signal_meaning&&released===result.answer?
     result.signal_review:null,
