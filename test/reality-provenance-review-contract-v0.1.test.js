@@ -198,6 +198,22 @@ test('explicit exact source-linked factual issue reconciles an unsupported quali
   assert.equal(fields.includes('relation'),false);
  }
 });
+test('a whole-answer duplicate is not a qualification if the same exact passage has explicit unsupported assertion evidence',async()=>{
+ const {r,evidence,sent}=await judge(asserted,candidates=>conflicting(candidates,asserted),{
+  issues:[factIssue],
+  answerExternalAssertions:[{quote:asserted,supporting_source_ref:'',reason:'The passage affirms the event, but a provider receipt is missing.'}],
+ });
+ const row=r.review.provenance_checks.find(x=>x.original_reviewer_relation);
+ assert.equal(row?.relation,'ASSERTED_AS_FACT');
+ assert.equal(row.rejected_qualification_quote,asserted);
+ assert.equal(row.independently_verified_semantics,false);
+ assert.equal(r.review.provenance_review_status,'EXPLICIT_TYPED_CLAIMS_CHECKED');
+ assert.equal(r.review.external_action_authorized,false);
+ const shape=sent.text.format.schema.properties.provenance_checks;
+ assert.equal(shape.minItems,evidence.candidates.length);
+ assert.equal(shape.maxItems,evidence.candidates.length);
+});
+
 test('unmatched, untyped, repeated, or ambiguous assertion evidence cannot repair missing qualification coverage',async()=>{
  const scenarios=[
   {answer:asserted,issues:[]},

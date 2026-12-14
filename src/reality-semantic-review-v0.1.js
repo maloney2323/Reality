@@ -472,7 +472,12 @@ function validate(parsed,answer,snapshot,worldId,conversationEvidence=null,goalT
        }
      }else if(!anchored){
        row.reviewer_relation_conflicts_with_answer_quote=true;
-       if(explicitlyAffirmed&&!cited&&typeof q==='string'&&(!valid(q)||!answer.includes(q))){
+       // Repeating the entire asserted passage isn't a separate qualifier.
+       // Recover this provider conflict only with a second explicit,
+       // quote-matched assertion extraction; the issue label alone is not enough.
+       const copiedAssertionAsQualifier=Boolean(exactAssertion)&&q===check.answer_quote;
+       if(explicitlyAffirmed&&!cited&&typeof q==='string'&&
+          (!valid(q)||!answer.includes(q)||copiedAssertionAsQualifier)){
          // The valid issue already states the external-assertion posture
          // explicitly; the invalid alternative has no answer-bound evidence.
          // Preserve the contradictory provider label rather than deleting it.
@@ -685,6 +690,13 @@ export async function reviewRealityAnswer({
    external_execution_receipts:[], // Never grant authority from model claims.
    evidence_coverage:actualFacts.length?'SOURCE_ATTESTED_RECORDS_ONLY':'NO_GROUNDED_FACTS_AVAILABLE',
  };
+ // Require coverage at generation as well as receipt validation. Cardinality
+ // does not prove identity: the exact source/clause checks still reject omissions,
+ // duplicates, and crossed citations even when this row count is satisfied.
+ const sourceCount=request.conversation_evidence?.candidates.length||0;
+ const schema=sourceCount?{...jsonSchema,properties:{...jsonSchema.properties,
+   provenance_checks:{...jsonSchema.properties.provenance_checks,
+     minItems:sourceCount,maxItems:sourceCount}}}:jsonSchema;
  const response=await fetchImpl('https://api.openai.com/v1/responses',{
    signal:AbortSignal.timeout(25000),
    method:'POST',headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
@@ -692,7 +704,7 @@ export async function reviewRealityAnswer({
      {role:'system',content:[{type:'input_text',text:instructions}]},
      {role:'user',content:[{type:'input_text',text:JSON.stringify(request)}]},
    ],text:{format:{type:'json_schema',name:'reality_semantic_review',
-     strict:true,schema:jsonSchema}}}),
+     strict:true,schema}}}),
  });
  const body=await response.json();
  if(!response.ok)throw Error('SEMANTIC_REVIEW_PROVIDER_'+response.status+
