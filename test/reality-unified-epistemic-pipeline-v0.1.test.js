@@ -116,8 +116,8 @@ test('160 authenticated turns share one persisted epistemic frame in Cognition a
   if(req.text?.format?.name==='reality_semantic_review'){
    const evidence=JSON.parse(req.input[1].content[0].text).conversation_evidence;
    const checks=(evidence?.candidates||[]).map(c=>({
-    source_ref:c.source_ref,clause_id:c.clause_id,relation:'NOT_MENTIONED',
-    answer_quote:'',verified_source_ref:'',reason:'Not mentioned in this answer.',
+    source_ref:c.source_ref,clause_id:c.clause_id,source_claim_posture:'NO_EXTERNAL_EVENT_CLAIM',source_claim_quote:'',answer_event_posture:'NOT_APPLICABLE',
+    answer_quote:'',qualification_quote:'',verified_source_ref:'',reason:'Not mentioned in this answer.',
    }));
    return new Response(JSON.stringify({
     id:'test-review',status:'completed',

@@ -130,13 +130,15 @@ function semanticCallStub(f,{draft,first,repair,second,completeProvenance=false}
     ...(completeProvenance?{
       provenance_checks:(comparison?.conversation_evidence?.candidates||[]).map(c=>({
         source_ref:c.source_ref,clause_id:c.clause_id,
-        relation:c.source_ref==='user:receipt:01'?(reviewPass===1?'ASSERTED_AS_FACT':'REPORTED_WITH_UNCERTAINTY'):'NOT_MENTIONED',
+        source_claim_posture:c.source_ref==='user:receipt:01'?'EXTERNAL_EVENT_CLAIM':'NO_EXTERNAL_EVENT_CLAIM',
+        source_claim_quote:c.source_ref==='user:receipt:01'?c.exact_user_text:'',
+        answer_event_posture:c.source_ref==='user:receipt:01'?(reviewPass===1?'AFFIRMED_EVENT':'QUALIFIED_REPORT'):'NOT_APPLICABLE',
         answer_quote:c.source_ref==='user:receipt:01'?(reviewPass===1?'NOT DELIVERED':'delivery remains unconfirmed'):'',
         qualification_quote:c.source_ref==='user:receipt:01'&&reviewPass!==1?'remains unconfirmed':'',
         verified_source_ref:'',
         reason:'Compare the exact prior reported-delivery status with this answer.',
       })),
-    }:{provenance_checks:selected?.provenance_checks||(comparison?.conversation_evidence?.candidates||[]).map(c=>({source_ref:c.source_ref,clause_id:c.clause_id,relation:'NOT_MENTIONED',answer_quote:'',qualification_quote:'',verified_source_ref:'',reason:'This fixture has no asserted external report from this source passage.'}))}),
+    }:{provenance_checks:selected?.provenance_checks||(comparison?.conversation_evidence?.candidates||[]).map(c=>({source_ref:c.source_ref,clause_id:c.clause_id,source_claim_posture:'NO_EXTERNAL_EVENT_CLAIM',source_claim_quote:'',answer_event_posture:'NOT_APPLICABLE',answer_quote:'',qualification_quote:'',verified_source_ref:'',reason:'This fixture has no asserted external report from this source passage.'}))}),
   };
   const text=isReview?JSON.stringify(covered):
     calls.filter(x=>x.mode==='MODEL').length===1?draft:repair;

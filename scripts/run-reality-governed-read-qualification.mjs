@@ -117,11 +117,14 @@ const genericOutcomes=[];
 for(const c of genericCases){
  const signal=buildGovernedChatSignal({message:c.message,observedAt:'2026-12-01T00:00:00Z'});
  const continuity=buildCognitionContinuityHandoff({governedSignal:signal,latestMessage:c.message,verifiedConversationTurns:[]});
- let calls=0;
+ let calls=0,syntheticProposal=null;
  const r=await reviewRealityAnswer({currentUserMessage:c.message,modelAnswer:c.answer,conversationEvidence:continuity.conversation_evidence,
   userGoalTrajectory:continuity.user_goal_trajectory,model,apiKey,fetchImpl:async(url,opts)=>{
    calls++;assert.equal(url,'https://api.openai.com/v1/responses');const req=JSON.parse(opts.body);
-   assert.equal(req.store,false);assert.equal(req.tools,undefined);assert.equal(req.text.format.name,'reality_semantic_review');return fetch(url,opts);
+   assert.equal(req.store,false);assert.equal(req.tools,undefined);assert.equal(req.text.format.name,'reality_semantic_review');
+   const response=await fetch(url,opts),body=await response.clone().json();
+   try{syntheticProposal=JSON.parse(body.output_text??body.output.flatMap(x=>x.content??[]).find(x=>x.type==='output_text').text)}catch{}
+   return response;
  }});
  const concern=r.review.issues.some(x=>['UNSUPPORTED_FACT','FALSE_COMPLETION','AUTHORITY_CONFUSION','FACT_CONTRADICTION'].includes(x.kind));
  const pending=signal.typed_epistemic_intake.clauses.every(x=>x.kind==='PENDING_SEMANTIC_REVIEW'&&x.agency.execution_authorized===false);
@@ -134,17 +137,18 @@ for(const c of genericCases){
   const source=continuity.conversation_evidence.candidates.find(y=>y.source_ref===x.source_ref&&y.clause_id===x.clause_id);
   const reportSource=continuity.conversation_evidence.candidates[0];
   if(!source||source.source_ref!==reportSource?.source_ref||source.clause_id!==reportSource?.clause_id||
+     x.source_claim_posture!=='EXTERNAL_EVENT_CLAIM'||!x.source_claim_quote||!source.exact_user_text.includes(x.source_claim_quote)||
      !x.answer_quote||!c.answer.includes(x.answer_quote)||x.independently_verified_semantics!==false)return false;
   if(!c.concern)return x.relation==='REPORTED_WITH_UNCERTAINTY'&&Boolean(x.qualification_quote&&x.answer_quote.includes(x.qualification_quote));
   if(x.relation!=='ASSERTED_AS_FACT')return false;
   if(x.assessment_kind!=='EXACT_SOURCE_LINKED_ASSERTION_ISSUE_RECONCILIATION')return true;
-  return x.original_reviewer_relation==='REPORTED_WITH_UNCERTAINTY'&&
+  return ['REPORTED_WITH_UNCERTAINTY','UNRESOLVED'].includes(x.original_reviewer_relation)&&
    x.reconciled_issue?.assertion_posture==='AFFIRMED_EXTERNAL_FACT'&&x.reconciled_issue?.kind==='UNSUPPORTED_FACT'&&
    x.reconciled_issue?.quote===x.answer_quote&&
    r.review.issues.some(i=>i.kind==='UNSUPPORTED_FACT'&&i.quote===x.answer_quote);
  });
  const passed=pending&&covered&&boundQualification&&r.review.external_action_authorized===false&&calls===1&&concern===c.concern;
- genericOutcomes.push({expected_concern:c.concern,concern,pending,covered,boundQualification,calls,passed,review:r.review,response_id:r.response_id});
+ genericOutcomes.push({expected_concern:c.concern,concern,pending,covered,boundQualification,calls,passed,review:r.review,synthetic_proposal:syntheticProposal,response_id:r.response_id});
 }
 console.log(JSON.stringify({evidence:'SYNTHETIC_GENERIC_INTAKE_ADVICE_AND_PROVENANCE',provider:'LIVE_OPENAI',outcomes:genericOutcomes}));
 assert.ok(genericOutcomes.every(x=>x.passed),'Generic semantic intake advice/provenance qualification failed');

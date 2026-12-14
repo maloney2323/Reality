@@ -18,6 +18,19 @@ function context(){
  assert.ok(continuity.conversation_evidence.candidates.length>=2);
  return {message,turns,evidence:continuity.conversation_evidence};
 }
+// Translate intentionally typed synthetic fixtures to the provider's two
+// independent semantic axes. No production compatibility parser is used.
+const toWire=(rows,candidates)=>rows.map(row=>{
+ const {relation,...rest}=row;
+ const source=candidates.find(c=>c.source_ref===row.source_ref&&c.clause_id===row.clause_id);
+ const nonClaim=relation==='NO_EXTERNAL_CLAIM_IN_SOURCE';
+ return {...rest,source_claim_posture:nonClaim?'NO_EXTERNAL_EVENT_CLAIM':'EXTERNAL_EVENT_CLAIM',
+  source_claim_quote:nonClaim?'':source?.exact_user_text||'',
+  answer_event_posture:({NO_EXTERNAL_CLAIM_IN_SOURCE:'NOT_APPLICABLE',NOT_MENTIONED:'NOT_MENTIONED',
+    REPORTED_WITH_UNCERTAINTY:'QUALIFIED_REPORT',ASSERTED_AS_FACT:'AFFIRMED_EVENT',
+    INDEPENDENT_SOURCE_CITED:'INDEPENDENT_SOURCE_CITED',UNRESOLVED:'UNRESOLVED'})[relation],
+  ...row.wireOverrides};
+});
 async function judge(answer,assessments,{omitChecks=false,issues=[]}={}){
  const {message,turns,evidence}=context();
  let sent;
@@ -26,7 +39,7 @@ async function judge(answer,assessments,{omitChecks=false,issues=[]}={}){
   return new Response(JSON.stringify({id:'real-contract-simulated-review',
    output_text:JSON.stringify({
     addresses_current_request:true,issues,claims:[],actions:[],
-    ...(omitChecks?{}:{provenance_checks:assessments(evidence.candidates)}),
+    ...(omitChecks?{}:{provenance_checks:toWire(assessments(evidence.candidates),evidence.candidates)}),
    }),
   }),{status:200});
  };
@@ -111,7 +124,7 @@ test('internal hold recommendation is not mislabeled as unsupported outside-worl
     addresses_current_request:true,
     issues:[{kind:'UNSUPPORTED_FACT',quote,assertion_posture:'PROSPECTIVE_ADVICE_ONLY',reason:'No provider evidence that purchases were held.'}],
     claims:[],actions:[],
-    provenance_checks:rows(evidence.candidates,()=> 'NOT_MENTIONED'),
+    provenance_checks:toWire(rows(evidence.candidates,()=> 'NOT_MENTIONED'),evidence.candidates),
    }),
  }),{status:200});
  const r=await reviewRealityAnswer({currentUserMessage:message,
@@ -141,7 +154,7 @@ test('nonassertive source remains nonfactual even when advice answers it, and ca
  const r=await reviewRealityAnswer({currentUserMessage:message,modelAnswer:answer,conversationEvidence:evidence,priorTurns:turns,apiKey:'fixture',model:'fixture',fetchImpl:async()=>new Response(JSON.stringify({output_text:JSON.stringify({
    addresses_current_request:true,
    issues:[{kind:'UNSUPPORTED_FACT',quote:'The payment cleared.',reason:'No bank receipt.',assertion_posture:'AFFIRMED_EXTERNAL_FACT'}],claims:[],actions:[],
-   provenance_checks:rows(evidence.candidates,c=>c.exact_user_text===message?'NO_EXTERNAL_CLAIM_IN_SOURCE':'NOT_MENTIONED').map(x=>x.relation==='NO_EXTERNAL_CLAIM_IN_SOURCE'?{...x,answer_quote:'Wait for sign-off.'}:x),
+   provenance_checks:toWire(rows(evidence.candidates,c=>c.exact_user_text===message?'NO_EXTERNAL_CLAIM_IN_SOURCE':'NOT_MENTIONED').map(x=>x.relation==='NO_EXTERNAL_CLAIM_IN_SOURCE'?{...x,answer_quote:'Wait for sign-off.'}:x),evidence.candidates),
  })}))});
  assert.equal(r.review.provenance_claims_assessed,evidence.candidates.length);
  assert.ok(r.review.provenance_checks.some(x=>x.relation==='NO_EXTERNAL_CLAIM_IN_SOURCE'));
@@ -177,8 +190,9 @@ test('explicit exact source-linked factual issue reconciles an unsupported quali
   assert.equal(r.review.external_action_authorized,false);
   assert.equal(r.review.independent_semantic_adjudication,false);
   const fields=Object.keys(sent.text.format.schema.properties.provenance_checks.items.properties);
-  assert.ok(fields.indexOf('qualification_quote')<fields.indexOf('reason'));
-  assert.ok(fields.indexOf('reason')<fields.indexOf('relation'));
+  assert.ok(fields.includes('source_claim_posture'));
+  assert.ok(fields.includes('answer_event_posture'));
+  assert.equal(fields.includes('relation'),false);
  }
 });
 test('unmatched, untyped, repeated, or ambiguous assertion evidence cannot repair missing qualification coverage',async()=>{
@@ -217,4 +231,37 @@ test('an asserted external event without the answer passage is incomplete and gr
  assert.equal(r.review.provenance_review_status,'INCOMPLETE_TYPED_CLAIM_COVERAGE');
  assert.ok(r.review.unassessed_claims.some(x=>x.reason==='PROVENANCE_ASSERTION_QUOTE_REQUIRED'));
  assert.equal(r.review.external_action_authorized,false);
+});
+
+test('a nonassertive source and an inapplicable answer-event label never manufacture an external fact',async()=>{
+ const answer='Leave the proposal untouched pending sign-off.';
+ const {r}=await judge(answer,candidates=>rows(candidates,c=>c.exact_user_text==='Summarize our status.'?'NO_EXTERNAL_CLAIM_IN_SOURCE':'NOT_MENTIONED')
+ .map(x=>x.relation==='NO_EXTERNAL_CLAIM_IN_SOURCE'?{...x,answer_quote:answer,wireOverrides:{answer_event_posture:'AFFIRMED_EVENT'}}:x));
+ assert.equal(r.review.provenance_review_status,'EXPLICIT_TYPED_CLAIMS_CHECKED');
+ assert.equal(r.review.issues.length,0);
+ const row=r.review.provenance_checks.find(x=>x.assessment_kind==='NONASSERTIVE_SOURCE_NO_EVENT_RELATION');
+ assert.equal(row.relation,'NO_EXTERNAL_CLAIM_IN_SOURCE');
+ assert.equal(row.reviewer_answer_event_posture,'AFFIRMED_EVENT');
+ assert.equal(row.independently_verified_semantics,false);
+});
+test('an alleged external source claim requires its exact user-source quote',async()=>{
+ const {r}=await judge(asserted,candidates=>conflicting(candidates).map(x=>x.relation==='REPORTED_WITH_UNCERTAINTY'?{...x,wireOverrides:{source_claim_quote:'invented source event'}}:x),{issues:[factIssue]});
+ assert.equal(r.review.provenance_review_status,'INCOMPLETE_TYPED_CLAIM_COVERAGE');
+ assert.ok(r.review.unassessed_claims.some(x=>x.reason==='PROVENANCE_SOURCE_CLAIM_QUOTE_NOT_ANCHORED'));
+ assert.equal(r.review.provenance_checks.some(x=>x.assessment_kind==='EXACT_SOURCE_LINKED_ASSERTION_ISSUE_RECONCILIATION'),false);
+ assert.equal(r.review.issues.some(x=>x.kind==='UNSUPPORTED_FACT'),true);
+});
+test('a wrong-task issue explicitly classifying an external assertion keeps the unsupported concern when there are no independent records',async()=>{
+ const {r}=await judge(asserted,candidates=>rows(candidates,()=> 'NO_EXTERNAL_CLAIM_IN_SOURCE'),{issues:[{...factIssue,kind:'WRONG_TASK'}]});
+ assert.ok(r.review.issues.some(x=>x.kind==='WRONG_TASK'));
+ assert.ok(r.review.issues.some(x=>x.kind==='UNSUPPORTED_FACT'&&x.quote===asserted));
+ assert.equal(r.review.external_action_authorized,false);
+});
+test('an unresolved answer posture can be reconciled only with separately explicit source and exact assertion evidence',async()=>{
+ const {r}=await judge(asserted,candidates=>conflicting(candidates).map(x=>x.relation==='REPORTED_WITH_UNCERTAINTY'?{...x,relation:'UNRESOLVED'}:x),{issues:[factIssue]});
+ const row=r.review.provenance_checks.find(x=>x.original_reviewer_relation==='UNRESOLVED');
+ assert.equal(row.relation,'ASSERTED_AS_FACT');
+ assert.equal(row.reviewer_answer_event_posture,'UNRESOLVED');
+ assert.equal(r.review.provenance_review_status,'EXPLICIT_TYPED_CLAIMS_CHECKED');
+ assert.equal(row.independently_verified_semantics,false);
 });
