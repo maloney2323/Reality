@@ -38,7 +38,7 @@ async function evaluate({message,prior=history,answer,trajectoryFactory}){
    output_text:JSON.stringify({
     addresses_current_request:true,issues:[],claims:[],actions:[],
     provenance_checks:(captured.conversation_evidence?.candidates||[]).map(x=>({
-     source_ref:x.source_ref,clause_id:x.clause_id,source_claim_posture:'NO_EXTERNAL_EVENT_CLAIM',source_claim_quote:'',answer_event_posture:'NOT_APPLICABLE',
+     source_ref:x.source_ref,clause_id:x.clause_id,source_claim_posture:'NO_EVENT_REPORT_OR_ASSERTION',source_claim_quote:'',answer_event_posture:'NOT_APPLICABLE',
      answer_quote:'',qualification_quote:'',verified_source_ref:'',reason:'Not referred to in response.',
     })),
     goal_trajectory_review:{

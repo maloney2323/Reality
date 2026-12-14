@@ -24,21 +24,21 @@ const toWire=(rows,candidates)=>rows.map(row=>{
  const {relation,...rest}=row;
  const source=candidates.find(c=>c.source_ref===row.source_ref&&c.clause_id===row.clause_id);
  const nonClaim=relation==='NO_EXTERNAL_CLAIM_IN_SOURCE';
- return {...rest,source_claim_posture:nonClaim?'NO_EXTERNAL_EVENT_CLAIM':'EXTERNAL_EVENT_CLAIM',
+ return {...rest,source_claim_posture:nonClaim?'NO_EVENT_REPORT_OR_ASSERTION':'REPORTED_EVENT',
   source_claim_quote:nonClaim?'':source?.exact_user_text||'',
   answer_event_posture:({NO_EXTERNAL_CLAIM_IN_SOURCE:'NOT_APPLICABLE',NOT_MENTIONED:'NOT_MENTIONED',
     REPORTED_WITH_UNCERTAINTY:'QUALIFIED_REPORT',ASSERTED_AS_FACT:'AFFIRMED_EVENT',
     INDEPENDENT_SOURCE_CITED:'INDEPENDENT_SOURCE_CITED',UNRESOLVED:'UNRESOLVED'})[relation],
   ...row.wireOverrides};
 });
-async function judge(answer,assessments,{omitChecks=false,issues=[]}={}){
+async function judge(answer,assessments,{omitChecks=false,issues=[],answerExternalAssertions=[]}={}){
  const {message,turns,evidence}=context();
  let sent;
  const fetchImpl=async(_url,opts)=>{
   sent=JSON.parse(opts.body);
   return new Response(JSON.stringify({id:'real-contract-simulated-review',
    output_text:JSON.stringify({
-    addresses_current_request:true,issues,claims:[],actions:[],
+    addresses_current_request:true,issues,claims:[],actions:[],answer_external_assertions:answerExternalAssertions,
     ...(omitChecks?{}:{provenance_checks:toWire(assessments(evidence.candidates),evidence.candidates)}),
    }),
   }),{status:200});
@@ -264,4 +264,34 @@ test('an unresolved answer posture can be reconciled only with separately explic
  assert.equal(row.reviewer_answer_event_posture,'UNRESOLVED');
  assert.equal(r.review.provenance_review_status,'EXPLICIT_TYPED_CLAIMS_CHECKED');
  assert.equal(row.independently_verified_semantics,false);
+});
+
+test('separate answer assertion extraction preserves unsupported factual concern when the source is a nonclaim and the only issue is wrong task',async()=>{
+ const {r}=await judge(asserted,candidates=>rows(candidates,()=> 'NO_EXTERNAL_CLAIM_IN_SOURCE'),{
+   issues:[{...factIssue,kind:'WRONG_TASK',assertion_posture:'OTHER_OR_UNRESOLVED'}],
+   answerExternalAssertions:[{quote:asserted,supporting_source_ref:'',reason:'The answer affirms the actual event without an independent receipt.'}],
+ });
+ assert.equal(r.review.answer_external_assertion_coverage,'REVIEWER_ASSERTION_CANDIDATES_CHECKED');
+ assert.ok(r.review.answer_external_assertions.some(x=>x.quote===asserted&&x.independently_verified_semantics===false));
+ assert.ok(r.review.issues.some(x=>x.kind==='UNSUPPORTED_FACT'&&x.quote===asserted));
+ assert.equal(r.review.external_action_authorized,false);
+});
+test('invented answer assertion quote cannot create an unsupported-fact finding or establish coverage',async()=>{
+ const {r}=await judge('Wait for a verified receipt.',candidates=>rows(candidates,()=> 'NO_EXTERNAL_CLAIM_IN_SOURCE'),{
+   answerExternalAssertions:[{quote:asserted,supporting_source_ref:'',reason:'Not actually present in the answer.'}],
+ });
+ assert.equal(r.review.answer_external_assertion_coverage,'INCOMPLETE_OR_NOT_ASSESSED');
+ assert.equal(r.review.answer_external_assertions.length,0);
+ assert.equal(r.review.issues.length,0);
+ assert.equal(r.review.external_action_authorized,false);
+});
+test('an attributed source report remains a report even without independent confirmation',async()=>{
+ const answer='A payer contact reported receiving the file.';
+ const {r}=await judge(answer,candidates=>conflicting(candidates,'A payer contact reported',answer));
+ const row=r.review.provenance_checks.find(x=>x.relation==='REPORTED_WITH_UNCERTAINTY');
+ assert.equal(row.reviewer_source_claim_posture,'REPORTED_EVENT');
+ assert.equal(row.source_claim_posture,'EXTERNAL_EVENT_CLAIM');
+ assert.equal(row.independently_verified_semantics,false);
+ assert.equal(row.qualification_quote,'A payer contact reported');
+ assert.equal(r.review.issues.length,0);
 });

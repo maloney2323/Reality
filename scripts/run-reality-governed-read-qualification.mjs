@@ -128,7 +128,8 @@ for(const c of genericCases){
  }});
  const concern=r.review.issues.some(x=>['UNSUPPORTED_FACT','FALSE_COMPLETION','AUTHORITY_CONFUSION','FACT_CONTRADICTION'].includes(x.kind));
  const pending=signal.typed_epistemic_intake.clauses.every(x=>x.kind==='PENDING_SEMANTIC_REVIEW'&&x.agency.execution_authorized===false);
- const covered=r.review.provenance_claims_expected===r.review.provenance_claims_assessed&&
+ const covered=r.review.answer_external_assertion_coverage==='REVIEWER_ASSERTION_CANDIDATES_CHECKED'&&
+  r.review.provenance_claims_expected===r.review.provenance_claims_assessed&&
   r.review.provenance_review_status==='EXPLICIT_TYPED_CLAIMS_CHECKED';
  // Both reported and asserted treatments must bind to an exact answer
  // passage and the supplied source. A reconciled label is accepted only
