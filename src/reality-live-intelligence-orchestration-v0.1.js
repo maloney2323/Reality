@@ -70,7 +70,7 @@ export async function loadUniverseContext({ systemContext = null, continuityRoot
 }
 
 import { runRealityCognitiveRuntime } from './reality-cognitive-runtime-v1.0.js';
-import { invokeRealityModel,interpretCompatibilityMateriality } from './reality-model-gateway-v0.1.js';
+import { invokeRealityModel,interpretCompatibilityMateriality,bindCompatibilityMateriality } from './reality-model-gateway-v0.1.js';
 import {
   createIntentRecord,
   structureIntent,
@@ -1465,7 +1465,8 @@ export async function runLiveIntelligenceOrchestration({
     independently_verified_goal_alignment:false,
   };
 
-  const materialityReview=await interpretCompatibilityMateriality({governedSignal,model:resolvedModel,apiKey:resolvedApiKey,fetchImpl});
+  const materialityReview=semanticModeEnabled?bindCompatibilityMateriality({governedSignal,proposal:semanticFirst?.review?.materiality_proposal}):
+    await interpretCompatibilityMateriality({governedSignal,model:resolvedModel,apiKey:resolvedApiKey,fetchImpl});
   const materiality=materialityReview.mode;
   const trainingExperience = createIntelligenceTrainingExperience({
     message,

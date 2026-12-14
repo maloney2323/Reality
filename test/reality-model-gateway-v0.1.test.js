@@ -17,7 +17,7 @@ test('model input preserves signal lineage and does not grant authority', () => 
   assert.equal(input.governed_signal.transformation_receipt.receipt_id, 'tr:test');
   assert.equal(input.authority.granted, false);
   assert.equal(input.authority.execution_authorized, false);
-  assert.equal(input.materiality.mode, 'CONVERSATIONAL');
+  assert.equal(input.materiality.mode, 'PENDING_SEMANTIC_REVIEW');
 });
 
 test('trusted Universe architecture supplies connected signal boundaries and optional mission without authority', () => {
@@ -37,15 +37,15 @@ test('trusted Universe architecture supplies connected signal boundaries and opt
   assert.equal(input.authority.execution_authorized, false);
 });
 
-test('consequential language is classified without blocking intelligence', () => {
+test('untyped consequential language stays unresolved without blocking intelligence', () => {
   const input = buildModelInput({
     governedSignal: {
       ...signal,
       fragments: [{ fragment_id: 'sig:test', cleaned_text: 'Send the email to the customer.' }],
     },
   });
-  assert.equal(input.materiality.mode, 'ACTION_CANDIDATE');
-  assert.equal(input.materiality.governance, 'PROPORTIONAL_ACTION_GOVERNANCE');
+  assert.equal(input.materiality.mode, 'PENDING_SEMANTIC_REVIEW');
+  assert.equal(input.materiality.governance, 'READ_ONLY_NO_EXECUTION');
   assert.equal(input.authority.granted, false);
 });
 
@@ -217,7 +217,7 @@ test('natural conversation preserves governed context and denies authority witho
  const context=JSON.parse(payload.input[1].content[0].text);
  assert.equal(context.authority.granted,false);
  assert.equal(context.authority.execution_authorized,false);
- assert.equal(context.materiality.mode,'CONVERSATIONAL');
+ assert.equal(context.materiality.mode,'PENDING_SEMANTIC_REVIEW');
  assert.equal(context.governed_signal.packet_id,signal.packet.packet_id);
  assert.equal(calls,1);
  assert.equal(result.answer,'Hello! How can I help?');
@@ -445,3 +445,4 @@ test('semantic history browsing returns bounded exact past statements without re
  assert.ok(one.records.every(x=>x.epistemic_kind==='UNVERIFIED'&&x.execution_authorized===false));
  assert.equal(result.execution_authorized,false);
 });
+

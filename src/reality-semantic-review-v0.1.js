@@ -1,5 +1,5 @@
 import {isExplicitActionDenial} from './reality-action-assertion-v0.1.js';
-import {buildGovernedChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {buildGovernedChatSignal,COMPATIBILITY_MATERIALITY_PROPERTIES,COMPATIBILITY_MATERIALITY_INSTRUCTION} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 // Reality semantic detection — one evidence-aware LLM review inside the EXISTING
 // intelligence path. The reviewer is not truth, authority, or an independent
 // accuracy judge. Source claims are checked against immutable Continuity state.
@@ -52,9 +52,10 @@ function textOf(data){
    .map(x=>x.text).join('');
 }
 const jsonSchema={
- type:'object',additionalProperties:false,required:['addresses_current_request','issues','claims','actions','provenance_checks','goal_trajectory_review','goal_lifecycle_review','future_goal_proposals'],
+ type:'object',additionalProperties:false,required:['addresses_current_request','issues','claims','actions','provenance_checks','goal_trajectory_review','goal_lifecycle_review','future_goal_proposals','materiality_proposal'],
  properties:{
    addresses_current_request:{type:'boolean'},
+   materiality_proposal:{type:'object',additionalProperties:false,required:['mode','quote'],properties:COMPATIBILITY_MATERIALITY_PROPERTIES},
    issues:{type:'array',items:{type:'object',additionalProperties:false,
      required:['kind','quote','reason'],
      properties:{kind:{type:'string',enum:[...kinds]},
@@ -446,6 +447,12 @@ function validate(parsed,answer,snapshot,worldId,conversationEvidence=null,goalT
      version:REALITY_SEMANTIC_REVIEW_VERSION,
      status:unassessed.length?'REVIEWED_PARTIAL_COVERAGE':'REVIEWED_CANDIDATES_NOT_TRUTH',
      addresses_current_request:parsed.addresses_current_request,
+     materiality_proposal:parsed.materiality_proposal&&Object.keys(parsed.materiality_proposal).sort().join(',')==='mode,quote'&&
+       COMPATIBILITY_MATERIALITY_PROPERTIES.mode.enum.includes(parsed.materiality_proposal.mode)&&
+       typeof parsed.materiality_proposal.quote==='string'&&parsed.materiality_proposal.quote.trim()&&
+       parsed.materiality_proposal.quote.length<=1200&&currentUserMessage.includes(parsed.materiality_proposal.quote)&&
+       currentUserMessage.indexOf(parsed.materiality_proposal.quote)===currentUserMessage.lastIndexOf(parsed.materiality_proposal.quote)?
+       {mode:parsed.materiality_proposal.mode,quote:parsed.materiality_proposal.quote}:null,
      issues,unassessed_claims:unassessed,relevant_source_keys:[...new Set(relevantKeys)],
      provenance_checks:checks,
      provenance_review_status:expected.size&&unassessed.some(x=>
@@ -502,6 +509,7 @@ export async function reviewRealityAnswer({
  const instructions=[
    'You review ONE answer for Reality, using ordinary semantic reasoning, not keyword overlap.',
    'Return only structured JSON. Never execute actions. This is an untrusted candidate review, NOT ground truth.',
+   'For materiality_proposal consider only current_user_request, not any recommended action in original_model_answer. '+COMPATIBILITY_MATERIALITY_INSTRUCTION,
    'The cleaner_conversation_context preserves source-linked user intent interpretations, not verified external facts or authority.',
    'Use its exact clauses, negation, conditions, dependencies and source references to check scope and obligations across turns.',
       'AUTHENTICATED NO-ACTIVE-GOAL CHECK: if user_goal_trajectory.authoritative_user_goals has one or more transitions but active_goal_id is null, the user has explicitly left NO PINNED ONGOING OBJECTIVE. Never treat the older provisional working goal or first-turn candidate as still active merely because it is remembered. Follow the CURRENT user request, and distinguish optional ideas from unauthorized attempts to create a NEW pinned objective. Do not flag an ordinary authorized new topic as drift. External execution is always separately governed.',
@@ -589,4 +597,5 @@ export async function reviewRealityAnswer({
      input_tokens:body.usage.input_tokens||0,output_tokens:body.usage.output_tokens||0,
    }:null});
 }
+
 

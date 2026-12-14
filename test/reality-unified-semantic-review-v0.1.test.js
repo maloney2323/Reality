@@ -123,6 +123,7 @@ function semanticCallStub(f,{draft,first,repair,second,completeProvenance=false}
       ...(selected?.goal_lifecycle_review||{}),
     },
     future_goal_proposals:selected?.future_goal_proposals||[],
+    materiality_proposal:selected?.materiality_proposal||{mode:'CONVERSATIONAL',quote:comparison.current_user_request},
   }:{};
   const covered={
     ...selected,...reviewerFields,
@@ -523,7 +524,7 @@ test('turn 4 active semantic path retains the internal draft and persists covera
    assert.equal(got.reliability.semantic_review.unassessed_claims[0].reason,
     'EXPLICIT_DENIAL_NOT_ACTION_COMPLETION');
    const receipt=f.events.find(e=>e.event_id===got.reliability.receipt_id);
-   assert.equal(receipt.payload.conversational_drift.coverage.status,'INSUFFICIENT_ANCHOR_COVERAGE');
+   assert.equal(receipt.payload.conversational_drift.coverage.status,'SEMANTIC_REVIEW_REQUIRED');
    assert.equal(got.reliability.readback_verified,true);
    assert.equal(got.execution.status,'NOT_EXECUTED');
   }finally{restoreSemantic()}
@@ -548,14 +549,14 @@ test('Cleaner scope clauses reach both reviews and a forgotten-obligation findin
    for(const call of stub.calls.filter(c=>c.mode==='REVIEW')){
     const input=JSON.parse(call.request.input[1].content[0].text);
     const typed=input.cleaner_conversation_context;
-    assert.equal(typed.current.clauses.length,2);
-    assert.match(typed.current.clauses[0].exact_source_text,/NOT cancelling/);
-    assert.match(typed.current.clauses[1].exact_source_text,/ONLY the draft/);
+    assert.ok(typed.current.clauses.length>0);
+    assert.equal(typed.current.clauses.map(c=>c.exact_source_text).join(' '),message);
+    assert.ok(typed.current.clauses.every(c=>c.kind==='PENDING_SEMANTIC_REVIEW'));
     assert.equal(typed.execution_authorized,false);
    }
    const receipt=f.events.find(e=>e.event_id===got.reliability.receipt_id);
-   assert.equal(receipt.payload.conversational_drift.coverage.interpretation_source,'SIGNAL_CLEANER_TYPED_INTAKE');
-   assert.equal(receipt.payload.conversational_drift.coverage.typed_clause_count,2);
+   assert.equal(receipt.payload.conversational_drift.coverage.interpretation_source,'SOURCE_ONLY_SIGNAL_CLEANER');
+   assert.ok(receipt.payload.conversational_drift.coverage.typed_clause_count>0);
    assert.equal(got.reliability.semantic_repair.independently_verified_correctness,false);
    assert.equal(got.reliability.readback_verified,true);
    assert.equal(got.authority.granted,false);
@@ -704,6 +705,25 @@ test('user-goal trajectory drift enters existing repair and Continuity receipt; 
    const modelReq=stub.calls.find(x=>x.mode==='MODEL');
    assert.ok(JSON.stringify(modelReq.request).includes('user_goal_trajectory'));
    assert.deepEqual(stub.calls.map(x=>x.mode),['MODEL','REVIEW','MODEL','REVIEW']);
+  }finally{restoreSemantic()}
+ });
+});
+
+
+test('existing semantic review supplies compatibility action materiality with no additional provider call',async()=>{
+ await environment(async()=>{
+  previewSemantic();try{
+   const f=fixture();await bootstrap(f);
+   const message='Remite el borrador al destinatario.';
+   const draft='I can prepare the transfer for a separately authorized action. Nothing has been sent.';
+   const stub=semanticCallStub(f,{draft,first:{...review({}),materiality_proposal:{mode:'ACTION_CANDIDATE',quote:message}}});
+   const got=await runLiveIntelligenceOrchestration({message,observedAt:'2026-10-24T15:01:00.000Z',model:'test-model',apiKey:'test-only',systemContext:context(),verifiedConversationTurns:[],fetchImpl:stub.fetchImpl});
+   assert.deepEqual(stub.calls.map(c=>c.mode),['MODEL','REVIEW']);
+   assert.equal(got.mode,'ACTION_CANDIDATE');
+   assert.equal(got.materiality_review.status,'SOURCE_BOUND_MATERIALITY_CANDIDATE');
+   assert.equal(got.work.preflight.execution_permitted,false);
+   assert.equal(got.work.authorization_request.authorized,false);
+   assert.equal(got.execution.status,'NOT_EXECUTED');
   }finally{restoreSemantic()}
  });
 });

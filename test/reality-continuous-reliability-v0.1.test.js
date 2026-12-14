@@ -316,6 +316,9 @@ test('real orchestration path sees prior ledger evidence and detects model contr
         if(String(url).includes('api.openai.com/v1/responses')){
           const request=JSON.parse(options.body);
           modelCalls.push(request);
+          if(request.text?.format?.name==='reality_compatibility_materiality'){
+            return new Response(JSON.stringify({id:'materiality:1',status:'completed',output_text:JSON.stringify({mode:'CONVERSATIONAL',quote:'What is the cabinet delivery?'})}),{status:200});
+          }
           if(request.text?.format?.name==='reliability_assertions'){
             return new Response(JSON.stringify({id:'extract:1',status:'completed',output_text:JSON.stringify({
               claims:[{key:'cabinet_delivery_date',value:'October 24',quote:'October 24',assertion:'AFFIRMED'}],
@@ -334,7 +337,8 @@ test('real orchestration path sees prior ledger evidence and detects model contr
           world_id:'construction:site-a'},observedAt:'2026-10-24T13:16:00.000Z',
         fetchImpl:fakeFetch,
       });
-      assert.equal(modelCalls.length,2);
+      assert.equal(modelCalls.length,3);
+      assert.equal(modelCalls.filter(r=>r.text?.format?.name==='reality_compatibility_materiality').length,1);
       assert.equal(modelCalls[0].input[1].content[0].text.includes('2026-10-27'),true);
       assert.equal(modelCalls[0].input[1].content[0].text.includes('do_not_send_estimate_without_approval'),true);
       assert.equal(result.reliability.evaluation_status,'EVALUATED_AGAINST_SOURCE_ATTESTATION');
@@ -685,3 +689,4 @@ test('live continuity receipts preserve subtle repeated conversational drift fro
   }
  });
 });
+
