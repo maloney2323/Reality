@@ -21,16 +21,17 @@ test('one epistemic state preserves source report as NOT independently verified,
   sourceAttestedSnapshot:{world_id:'work:operations',
    facts:[{key:'inspection_status',value:'HOLD',evidence_ref:'trusted-provider:receipt-1'}]},
  });
- assert.equal(f.reported_claims.length,1);
- assert.equal(f.reported_claims[0].source_ref,'auth:turn:3');
- assert.equal(f.reported_claims[0].factual_status,'UNKNOWN_UNTIL_INDEPENDENTLY_ATTESTED');
- assert.equal(f.reported_claims[0].action_authority,false);
- assert.ok(f.reported_claims[0].source_modalities.includes('HEARSAY'));
+ assert.equal(f.reported_claims.length,0);
+ assert.equal(f.unassessed_user_passages.length,2);
+ assert.equal(f.unassessed_user_passages[0].source_ref,'auth:turn:3');
+ assert.equal(f.unassessed_user_passages[0].factual_status,'UNKNOWN_UNTIL_INDEPENDENTLY_ATTESTED');
+ assert.equal(f.unassessed_user_passages[0].action_authority,false);
+ assert.deepEqual(f.unassessed_user_passages[0].source_modalities,[]);
  assert.equal(f.source_attested_facts.length,1);
  assert.equal(f.source_attested_facts[0].source_receipt_id,'trusted-provider:receipt-1');
  assert.equal(f.execution_authorized,false);
  assert.equal(f.independently_verified_answer_correctness,false);
- assert.equal(f.conversation_evidence.candidates[0].source_ref,f.reported_claims[0].source_ref);
+ assert.equal(f.conversation_evidence.candidates[0].source_ref,f.unassessed_user_passages[0].source_ref);
 });
 test('the current user report is typed even without any prior authenticated conversation history',()=>{
  const message='Dispatcher says the van was delivered; we have no signed delivery receipt.';
@@ -39,7 +40,7 @@ test('the current user report is typed even without any prior authenticated conv
  const f=buildCanonicalEpistemicFrame({
   governedSignal:signal,conversationContinuity:handoff,continuityRootId:'ephemeral:'+signal.packet.packet_id,observedAt:at,
  });
- assert.ok(f.reported_claims.some(x=>x.source_modalities.includes('HEARSAY')));
+ assert.ok(f.unassessed_user_passages.some(x=>x.epistemic_status==='SOURCE_PASSAGE_PENDING_SEMANTIC_REVIEW'));
  assert.equal(f.history_incomplete,true);
  assert.equal(f.source_history_scope,'NOT_ATTESTED');
 });
@@ -144,7 +145,7 @@ test('160 authenticated turns share one persisted epistemic frame in Cognition a
   const modelFrame=JSON.parse(first.input[1].content[0].text)
    .system_context.canonical_epistemic_state;
   assert.equal(modelFrame.prior_message_count,160);
-  assert.ok(modelFrame.reported_claims.some(x=>x.source_ref==='user-or-model:0'));
+  assert.ok(modelFrame.unassessed_user_passages.some(x=>x.source_ref==='user-or-model:0'));
   assert.equal(result.reliability.canonical_epistemic_state.frame_hash,modelFrame.frame_hash);
   assert.equal(result.reliability.canonical_epistemic_state.status,'PERSISTED_AND_READBACK_VERIFIED');
   const canonicalEvents=persisted.filter(x=>x.payload?.event_type==='CANONICAL_EPISTEMIC_FRAME');
@@ -161,3 +162,4 @@ test('160 authenticated turns share one persisted epistemic frame in Cognition a
   }
  }
 });
+

@@ -50,26 +50,15 @@ function extractWebSourceLinks(response){
  return citations;
 }
 
-function materialityForFragments(fragments = []) {
-  // A historic projection may still contain typed diagnostics. Never infer a
-  // missing classification from action words or quoted text.
-  if(fragments.some(f=>!f.intake_observation?.markers||f.intake_observation.meaning_inference==='DEFERRED'))
-    return {mode:'PENDING_SEMANTIC_REVIEW',consequential:null,governance:'READ_ONLY_NO_EXECUTION'};
-  const consequential=fragments.some(f=>f.intake_observation.markers.direct_action_cue_present===true&&
-    f.intake_observation.markers.explicit_prohibition!==true);
-  return {mode:consequential?'ACTION_CANDIDATE':'CONVERSATIONAL',consequential,
-    governance:consequential?'PROPORTIONAL_ACTION_GOVERNANCE':'NO_ACTION_GOVERNANCE'};
-}
-
 export function buildModelInput({ governedSignal, systemContext = null } = {}) {
   requireField(governedSignal?.cleaner_version, 'GOVERNED_SIGNAL_REQUIRED');
   requireField(governedSignal?.packet?.packet_id, 'SIGNAL_PACKET_REQUIRED');
   requireField(governedSignal?.transformation_receipt?.receipt_id, 'TRANSFORMATION_RECEIPT_REQUIRED');
 
   const fragments = clone(governedSignal.fragments || []);
-  const materiality = governedSignal.packet.source==='AUTHENTICATED_SAVED_USER_MESSAGE'
-    ? {mode:'PENDING_SEMANTIC_REVIEW',consequential:null,governance:'READ_ONLY_NO_EXECUTION'}
-    : materialityForFragments(fragments);
+  // Historical lexical labels are observations, not current interpretation.
+  const materiality = {mode:'PENDING_SEMANTIC_REVIEW',consequential:null,governance:'READ_ONLY_NO_EXECUTION'};
+
 
   return {
     gateway_version: REALITY_MODEL_GATEWAY_VERSION,

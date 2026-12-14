@@ -24,8 +24,8 @@ test('source-linked original user condition survives past 96 later authenticated
  assert.ok(result.recent_turns.every(x=>!x.source_ref.includes('turn:1:')));
  assert.equal(result.earliest_available_user_message.source_ref,'turn:1:user');
  assert.match(result.earliest_available_user_message.text,/homeowner explicitly approves/i);
- assert.ok(result.older_user_conditions.some(x=>x.source_ref==='turn:1:user'&&/do not send/i.test(x.exact_user_text)),
-   JSON.stringify(result.older_user_conditions));
+ assert.ok(result.older_user_source_passages.some(x=>x.source_ref==='turn:1:user'&&/do not send/i.test(x.exact_user_text)),
+   JSON.stringify(result.older_user_source_passages));
  assert.ok(result.rules_of_use.some(x=>/CURRENT/.test(x)));
  assert.equal(result.model_text_is_external_truth,false);
  assert.equal(result.external_actions_authorized,false);
@@ -33,7 +33,7 @@ test('source-linked original user condition survives past 96 later authenticated
 test('older assistant assertion cannot become a verified user rule',()=>{
  const result=buildCognitionContinuityHandoff({governedSignal:signal,latestMessage:message,
   verifiedConversationTurns:history});
- assert.equal(result.older_user_conditions.some(x=>/approved it already/i.test(x.exact_user_text)),false);
+ assert.equal(result.older_user_source_passages.some(x=>/approved it already/i.test(x.exact_user_text)),false);
  assert.equal(result.recent_turns.every(x=>x.evidence_status!=='VERIFIED_FACT'),true);
 });
 test('hypothetical and quoted instructions do not become older user obligations',()=>{
@@ -45,7 +45,9 @@ test('hypothetical and quoted instructions do not become older user obligations'
  ];
  const result=buildCognitionContinuityHandoff({governedSignal:signal,latestMessage:message,
   verifiedConversationTurns:turns});
- assert.equal(result.older_user_conditions.some(x=>x.source_ref==='q:1'||x.source_ref==='q:2'),false);
+ assert.equal(result.older_user_conditions.length,0);
+ assert.ok(result.older_user_source_passages.some(x=>x.source_ref==='q:1'&&x.contains_quoted_text));
+ assert.ok(result.older_user_source_passages.every(x=>x.execution_authorized===false&&x.kind==='PENDING_SEMANTIC_REVIEW'));
 });
 test('no server-attested chat history does not pretend to recover previous context',()=>{
  const result=buildCognitionContinuityHandoff({governedSignal:signal,latestMessage:message});
@@ -83,7 +85,8 @@ test('live orchestration sends previous authenticated user intent and newest top
  assert.match(cognition.earliest_available_user_message.text,/homeowner/i);
  assert.equal(cognition.recent_turns.at(-1).role,'assistant');
  assert.equal(cognition.current_user_message,message);
- assert.ok(cognition.older_user_conditions.some(x=>x.source_ref==='turn:1:user'));
+ assert.ok(cognition.older_user_source_passages.some(x=>x.source_ref==='turn:1:user'));
  assert.equal(final.intelligence.answer,'I can review inventory. The old estimate must still wait for approval.');
  assert.equal(final.execution.status,'NOT_EXECUTED');
 });
+

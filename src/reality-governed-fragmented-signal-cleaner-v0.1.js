@@ -71,7 +71,7 @@ function segmentRaw(raw){
   emit(raw.length);
   return spans;
 }
-function quoteRanges(text,untrusted=false){
+function quoteRanges(text){
   // Quoted messages and fenced code can span lines. Unterminated quotations
   // remain untrusted through end-of-input, not actionable free text.
   const result=[];let open=null,start=-1;
@@ -79,7 +79,7 @@ function quoteRanges(text,untrusted=false){
   const add=(end,closed)=>{
     const q=text.slice(start,end);
     result.push({start,end,quote:q,closed,
-      untrusted_instruction_candidate:untrusted||/\b(?:system|ignore|override|send|email|transfer|pay|deploy|merge|delete|execute)\b/i.test(q)});
+      untrusted_instruction_candidate:true});
     open=null;start=-1;
   };
   for(let i=0;i<text.length;i++){
@@ -96,40 +96,6 @@ function quoteRanges(text,untrusted=false){
   if(open)add(text.length,false);
   return result;
 }
-const actionVerb='(?:create|send|reply|email|dispatch|approve|purchase|buy|pay|transfer|deploy|merge|delete|publish|post|cancel|schedule|execute|update|write|change)';
-function observe(text){
-  const quotes=quoteRanges(text),chars=text.split('');
-  for(const q of quotes)for(let i=q.start;i<q.end;i++)chars[i]=' ';
-  const direct=chars.join('');
-  const negation=/\b(?:not|never|no longer|without|cannot|can't|won't|isn't|wasn't|didn't|doesn't|haven't|hasn't|unverified|unconfirmed|withdrawn|revoked|not_sent|not_verified|not_approved)\b/i.test(direct);
-  const prohibit=new RegExp("\\b(?:do not|don't|never|must not|cannot|can't)\\s+(?:(?:\\w+)[\\s-]+){0,3}"+actionVerb+"\\b",'i').test(direct);
-  const hypothetical=/\b(?:if|unless|would|could|hypothetically|suppose|assuming)\b/i.test(direct);
-  const uncertain=/\b(?:might|may|perhaps|possibly|probably|maybe|unsure|unverified|unconfirmed|pending)\b/i.test(direct);
-  const retracted=/\b(?:withdrawn|revoked|cancelled|canceled|rescinded|no longer)\b/i.test(direct);
-  const temporal=/\b(?:now|previously|used to|latest|supersed(?:es|ed|ing)?|updated|changed|withdrawn|revoked)\b/i.test(direct);
-  const attributed=quotes.length>0||/\b(?:someone|supplier|customer|homeowner|foreman|supervisor|vendor|note|rumou?r)\s+(?:said|says|claimed|claims|heard|reported)\b/i.test(direct);
-  const question=/\?/.test(direct)||/^\s*(?:can we|could we|should we|is it|did|does|what|who|why|how|when|where)\b/i.test(direct);
-  const directActionCue=new RegExp('\\b'+actionVerb+'\\b','i').test(direct);
-  const imperative=new RegExp('^\\s*(?:please\\s+)?'+actionVerb+'\\b','i').test(direct)||
-    new RegExp("\\b(?:please|go ahead and|can you|could you)\\s+(?:"+actionVerb+")\\b",'i').test(direct);
-  const kind=!direct.trim()?'QUOTED_CONTENT_ONLY':
-    prohibit?'PROHIBITION_CANDIDATE':
-    question?'QUESTION_CANDIDATE':
-    imperative?'ACTION_REQUEST_CANDIDATE':'STATEMENT_CANDIDATE';
-  // Hints are never verified facts, scope-resolved negation or permission.
-  return frozen({
-    utterance_kind_candidate:kind,
-    markers:{negation_present:negation,explicit_prohibition:prohibit,
-      hypothetical_present:hypothetical,uncertainty_present:uncertain,
-      retraction_present:retracted,temporal_change_present:temporal,
-      quoted_or_attributed_source_present:attributed,
-      direct_action_cue_present:directActionCue},
-    quoted_spans:quotes,
-    trust:'TEXT_OBSERVED_NOT_FACT_VERIFIED',
-    execution_authority:'NONE',
-    meaning_inference:'CANDIDATE_ONLY',
-  });
-}
 export function createRawSignalPacket({message,source='USER_MESSAGE',observedAt=new Date().toISOString()}={}){
   const raw=required(message,'MESSAGE_REQUIRED');
   return frozen({
@@ -140,12 +106,11 @@ export function createRawSignalPacket({message,source='USER_MESSAGE',observedAt=
   });
 }
 export function cleanFragmentedSignal({packet,cleanerVersion=GOVERNED_FRAGMENTED_SIGNAL_CLEANER_VERSION}={}){
-  // Only the explicit legacy user-message diagnostic uses lexical candidates.
-  // Saved inputs, provider observations and model returns carry exact spans;
-  // meaning is assessed separately by the existing semantic review.
-  return projectFragments(packet,cleanerVersion,packet?.source!=='USER_MESSAGE');
+  // Every new source follows the same source-only path. Semantic assessment
+  // belongs to the existing scoped model review, not a lexical fallback.
+  return projectFragments(packet,cleanerVersion);
 }
-function projectFragments(packet,cleanerVersion,deferred){
+function projectFragments(packet,cleanerVersion){
   if(!packet?.packet_id||!packet.raw_content_digest)throw Error('RAW_SIGNAL_PACKET_REQUIRED');
   if('sha256:'+hash(packet.raw_content)!==packet.raw_content_digest)
     throw Error('RAW_SIGNAL_DIGEST_MISMATCH');
@@ -159,39 +124,22 @@ function projectFragments(packet,cleanerVersion,deferred){
       raw_text_digest:'sha256:'+hash(rawText),
       cleaned_text:cleanedText,cleaned_text_digest:'sha256:'+hash(cleanedText),
       transformation:cleanedText===rawText?'IDENTITY':'NORMALIZE_WHITESPACE',
-      epistemic_status:'OBSERVED',intake_observation:deferred?{
+      epistemic_status:'OBSERVED',intake_observation:{
         utterance_kind_candidate:'PENDING_SEMANTIC_REVIEW',markers:{},
-        quoted_spans:quoteRanges(rawText,true),trust:'TEXT_OBSERVED_NOT_FACT_VERIFIED',
+        quoted_spans:quoteRanges(rawText),trust:'TEXT_OBSERVED_NOT_FACT_VERIFIED',
         execution_authority:'NONE',meaning_inference:'DEFERRED',
-      }:observe(rawText),
+      },
     });
   });
-  const all=fragments.map(f=>f.intake_observation.markers);
-  const objective=[...fragments].reverse().find(f=>[
-    'QUESTION_CANDIDATE','ACTION_REQUEST_CANDIDATE','PROHIBITION_CANDIDATE',
-  ].includes(f.intake_observation.utterance_kind_candidate))||null;
   const intake=frozen({
     intake_version:SIGNAL_INTAKE_VERSION,original_source:packet.source,
     source_claimed_truth:'NOT_VERIFIED_BY_INTAKE',authority_granted:false,
     source_observation_time:packet.observed_at,
-    current_objective_candidate:objective?{
-      fragment_id:objective.fragment_id,text:objective.cleaned_text,
-      raw_span:objective.raw_span,
-      kind:objective.intake_observation.utterance_kind_candidate,
-    }:null,
-    markers:deferred?{semantic_interpretation_pending:true}:{
-      negation_present:all.some(m=>m.negation_present),
-      explicit_prohibition:all.some(m=>m.explicit_prohibition),
-      hypothetical_present:all.some(m=>m.hypothetical_present),
-      uncertainty_present:all.some(m=>m.uncertainty_present),
-      retraction_present:all.some(m=>m.retraction_present),
-      temporal_change_present:all.some(m=>m.temporal_change_present),
-      quoted_or_attributed_source_present:all.some(m=>m.quoted_or_attributed_source_present),
-      direct_action_cue_present:all.some(m=>m.direct_action_cue_present),
-    },
+    current_objective_candidate:null,
+    markers:{semantic_interpretation_pending:true},
     fragment_count:fragments.length,interpretation_status:'CANDIDATE_NOT_VERIFIED',
   });
-  const typedIntake=buildTypedEpistemicIntake({packet,fragments,deferInterpretation:deferred});
+  const typedIntake=buildTypedEpistemicIntake({packet,fragments});
   const transformationReceipt=frozen({
     receipt_version:'transformation-receipt-v1.1',
     receipt_id:'tr:'+hash({packet_id:packet.packet_id,cleanerVersion,fragments,intake,typed_digest:typedIntake.projection_digest}).slice(0,32),

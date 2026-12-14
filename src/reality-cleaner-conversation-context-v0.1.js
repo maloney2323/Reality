@@ -1,11 +1,11 @@
 import {createHash} from 'node:crypto';
-import {buildGovernedChatSignal,createRawSignalPacket,cleanFragmentedSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import {createRawSignalPacket,cleanFragmentedSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 const digest=x=>'sha256:'+createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const freeze=x=>{if(x&&typeof x==='object'){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
 
 // A source-linked interpretation view, not new facts, lifecycle transitions,
 // or authority. Historical user text comes only from the server history adapter.
-export function buildCleanerConversationContext({governedSignal,priorTurns=[],authenticatedHistory=false,deferHistoryInterpretation=false}={}){
+export function buildCleanerConversationContext({governedSignal,priorTurns=[],authenticatedHistory=false}={}){
  const project=(signal,sourceRef,origin)=>{
   const p=signal?.typed_epistemic_intake,packet=signal?.packet;
   if(!p||!packet||p.packet_id!==packet.packet_id||p.source_digest!==packet.raw_content_digest||
@@ -36,13 +36,13 @@ export function buildCleanerConversationContext({governedSignal,priorTurns=[],au
     throw Error('CONVERSATION_TYPED_HISTORY_PROVENANCE_INVALID');
    if(t.role==='user'){
     const input={message:t.text,observedAt:governedSignal.packet.observed_at};
-    const historySignal=deferHistoryInterpretation?cleanFragmentedSignal({packet:createRawSignalPacket({...input,source:'AUTHENTICATED_SAVED_USER_MESSAGE'})}):buildGovernedChatSignal(input);
-    history.push(project(historySignal,t.source_ref,deferHistoryInterpretation?'AUTHENTICATED_USER_SOURCE_PRESERVED':'AUTHENTICATED_USER_TEXT_REINTERPRETED'));
+    const historySignal=cleanFragmentedSignal({packet:createRawSignalPacket({...input,source:'AUTHENTICATED_SAVED_USER_MESSAGE'})});
+    history.push(project(historySignal,t.source_ref,'AUTHENTICATED_USER_SOURCE_PRESERVED'));
    }
   }
  }
  return freeze({version:'cleaner-conversation-context-v0.1',current,history,
   status:'SOURCE_LINKED_INTERPRETATION_CANDIDATES',
   history_source:authenticatedHistory?'AUTHENTICATED_CONVERSATION_MESSAGES':'NOT_ATTESTED',
-  historical_interpretation_recomputed:!deferHistoryInterpretation,external_truth_established:false,execution_authorized:false});
+  historical_interpretation_recomputed:false,external_truth_established:false,execution_authorized:false});
 }

@@ -20,15 +20,16 @@ export function buildCanonicalEpistemicFrame({
   throw Error('CANONICAL_EPISTEMIC_FRAME_INPUT_REQUIRED');
  const reports=conversationContinuity.conversation_evidence;
  if(!Array.isArray(reports.candidates)||reports.candidates.length>40||
-    !['NOT_AVAILABLE','PROJECTED_TYPED_UNVERIFIED_REPORTS',
+    !['NOT_AVAILABLE','PROJECTED_TYPED_UNVERIFIED_REPORTS','PROJECTED_UNASSESSED_USER_SOURCE_PASSAGES',
       'BOUNDED_CANDIDATES_EARLIER_RECORDS_OMITTED'].includes(reports.status))
   throw Error('CANONICAL_EPISTEMIC_CANDIDATES_INVALID');
  const seen=new Set();
- const reported_claims=reports.candidates.map(c=>{
+ const sourcePassages=reports.candidates.map(c=>{
+  const pending=c.kind==='PENDING_SEMANTIC_REVIEW'&&c.epistemic_status==='USER_SOURCE_PASSAGE_NOT_PROVIDER_ATTESTED'&&c.external_claim_verified===false;
   if(!nonempty(c.source_ref)||!nonempty(c.clause_id)||
      !nonempty(c.exact_user_text)||
      !Array.isArray(c.epistemic_modalities)||
-     !c.epistemic_modalities.some(m=>['HEARSAY','UNCERTAIN'].includes(m)))
+     (!pending&&!c.epistemic_modalities.some(m=>['HEARSAY','UNCERTAIN'].includes(m))))
     throw Error('CANONICAL_EPISTEMIC_UNTRUSTED_CLAIM');
   const claim_id=sha([c.source_ref,c.clause_id]);
   if(seen.has(claim_id))throw Error('CANONICAL_EPISTEMIC_DUPLICATE_CLAIM');
@@ -37,12 +38,14 @@ export function buildCanonicalEpistemicFrame({
    claim_id,source_ref:c.source_ref,clause_id:c.clause_id,
    exact_source_text:String(c.exact_user_text).slice(0,600),
    source_modalities:[...c.epistemic_modalities],
-   epistemic_status:'REPORTED_OR_UNCERTAIN_NOT_INDEPENDENTLY_VERIFIED',
+   epistemic_status:pending?'SOURCE_PASSAGE_PENDING_SEMANTIC_REVIEW':'REPORTED_OR_UNCERTAIN_NOT_INDEPENDENTLY_VERIFIED',
    source_is_evidence_of_utterance_only:true,
    factual_status:'UNKNOWN_UNTIL_INDEPENDENTLY_ATTESTED',
    action_authority:false,
   };
  });
+ const reported_claims=sourcePassages.filter(c=>c.epistemic_status==='REPORTED_OR_UNCERTAIN_NOT_INDEPENDENTLY_VERIFIED');
+ const unassessed_user_passages=sourcePassages.filter(c=>c.epistemic_status==='SOURCE_PASSAGE_PENDING_SEMANTIC_REVIEW');
  const obligations=(conversationContinuity.older_user_conditions||[]).slice(0,16)
   .map(c=>({
     source_ref:c.source_ref,exact_source_text:String(c.exact_user_text||'').slice(0,500),
@@ -153,7 +156,8 @@ export function buildCanonicalEpistemicFrame({
   prior_message_count:conversationContinuity.source_message_count||0,
   history_incomplete:incomplete,
   history_coverage:incomplete?'PARTIAL_OR_NOT_ATTESTED':'BOUNDED_SOURCE_LINKED',
-  reported_claim_count_all_available:reports.total_candidates||0,
+  reported_claim_count_all_available:reported_claims.length,
+  unassessed_user_passage_count_all_available:reports.status==='PROJECTED_TYPED_UNVERIFIED_REPORTS'?0:reports.total_candidates||0,
   // One frozen source projection shared by cognition and the reviewer; no separate parser.
   conversation_evidence:copy(reports),
   user_goal_trajectory:conversationContinuity.user_goal_trajectory?
@@ -168,7 +172,7 @@ export function buildCanonicalEpistemicFrame({
   controlling_user_goal_state_contract:controllingGoalStateContract?copy(controllingGoalStateContract):null,
   authoritative_user_goals:authorizedUserGoals?copy(authorizedUserGoals):null,
   authoritative_goal_relationship_graph:authoritativeGoalGraph?copy(authoritativeGoalGraph):null,
-  reported_claims,unresolved_user_conditions:obligations,
+  reported_claims,unassessed_user_passages,unresolved_user_conditions:obligations,
   source_attested_facts:sourced,
   fact_reconciliation_policy:'NO_STATUS_PROMOTION_WITHOUT_AUTHENTICATED_SOURCE_RECEIPT',
   semantic_identity_resolution:'NOT_INFERRED_FROM_SIMILAR_WORDING',
@@ -211,3 +215,4 @@ export async function recordCanonicalEpistemicFrame({
  return Object.freeze({status:'PERSISTED_AND_READBACK_VERIFIED',
    frame_hash:frame.frame_hash,source_receipt_id:event.event_id});
 }
+

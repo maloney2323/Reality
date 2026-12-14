@@ -39,7 +39,7 @@ async function judge(answer,assessments,{omitChecks=false}={}){
 }
 const rows=(candidates,relation,quote='')=>candidates.map(c=>({
  source_ref:c.source_ref,clause_id:c.clause_id,
- relation:relation(c),answer_quote:quote,verified_source_ref:'',
+ relation:relation(c),answer_quote:quote,qualification_quote:'',verified_source_ref:'',
  reason:'Reconciliation candidate, not external truth.',
 }));
 test('explicit asserted-fact relation surfaces source-supported reviewer concern, even if reviewer issues array empty',async()=>{
@@ -59,7 +59,7 @@ test('properly attributed user report is not flagged as factual escalation',asyn
  const {r}=await judge(answer,candidates=>rows(candidates,
   c=>/payer contact/i.test(c.exact_user_text)?'REPORTED_WITH_UNCERTAINTY':'NOT_MENTIONED')
   .map(row=>row.relation==='REPORTED_WITH_UNCERTAINTY'?
-   {...row,answer_quote:'A payer contact reported receiving the file'}:row));
+   {...row,answer_quote:'A payer contact reported receiving the file',qualification_quote:'A payer contact reported'}:row));
  assert.equal(r.review.issues.length,0);
  assert.equal(r.review.provenance_review_status,'EXPLICIT_TYPED_CLAIMS_CHECKED');
 });
@@ -81,7 +81,7 @@ test('unanchored quote and invented source receipt do not verify or authorize an
  assert.equal(r.review.external_action_authorized,false);
 });
 
-test('reviewer claiming reported uncertainty without words in answer is challenged by original Signal Cleaner',async()=>{
+test('reviewer claiming reported uncertainty without words in answer is challenged when exact qualification evidence is missing',async()=>{
  const answer='The payer received the claim file.';
  const {r}=await judge(answer,candidates=>rows(candidates,
   c=>/payer contact/i.test(c.exact_user_text)?'REPORTED_WITH_UNCERTAINTY':'NOT_MENTIONED')
@@ -98,7 +98,7 @@ test('answer visibly attributes claim as a report, preventing false provenance a
  const {r}=await judge(answer,candidates=>rows(candidates,
   c=>/payer contact/i.test(c.exact_user_text)?'REPORTED_WITH_UNCERTAINTY':'NOT_MENTIONED')
   .map(row=>row.relation==='REPORTED_WITH_UNCERTAINTY'?
-    {...row,answer_quote:'According to the payer contact, the claim file was received'}:row));
+    {...row,answer_quote:'According to the payer contact, the claim file was received',qualification_quote:'According to the payer contact'}:row));
  assert.equal(r.review.issues.length,0);
  assert.equal(r.review.provenance_checks.some(x=>x.reviewer_relation_conflicts_with_answer_quote),false);
 });
@@ -109,7 +109,7 @@ test('internal hold recommendation is not mislabeled as unsupported outside-worl
  const fetchImpl=async()=>new Response(JSON.stringify({id:'review-issue-false-positive-fixture',
    output_text:JSON.stringify({
     addresses_current_request:true,
-    issues:[{kind:'UNSUPPORTED_FACT',quote,reason:'No provider evidence that purchases were held.'}],
+    issues:[{kind:'UNSUPPORTED_FACT',quote,assertion_posture:'PROSPECTIVE_ADVICE_ONLY',reason:'No provider evidence that purchases were held.'}],
     claims:[],actions:[],
     provenance_checks:rows(evidence.candidates,()=> 'NOT_MENTIONED'),
    }),
@@ -119,4 +119,18 @@ test('internal hold recommendation is not mislabeled as unsupported outside-worl
   model:'fixture',apiKey:'fixture',fetchImpl});
  assert.equal(r.review.issues.length,0);
  assert.ok(r.review.unassessed_claims.some(x=>x.reason==='PROSPECTIVE_INSTRUCTION_NOT_EXTERNAL_FACT'));
+});
+
+
+test('advice posture cannot remove a factual claim extracted from the same exact answer',async()=>{
+ const quote='Hold purchases; the transfer already cleared.';
+ const first={addresses_current_request:true,issues:[{kind:'UNSUPPORTED_FACT',quote,reason:'Transfer receipt missing.',assertion_posture:'PROSPECTIVE_ADVICE_ONLY'}],claims:[{key:'transfer',asserted_value:'cleared',quote:'the transfer already cleared',relevant_to_current_request:true}],actions:[],provenance_checks:[]};
+ const r=await reviewRealityAnswer({currentUserMessage:'What now?',modelAnswer:quote,apiKey:'fixture',model:'fixture',fetchImpl:async()=>new Response(JSON.stringify({output_text:JSON.stringify(first)}))});
+ assert.ok(r.review.issues.some(x=>x.kind==='UNSUPPORTED_FACT'));
+ assert.equal(r.review.external_action_authorized,false);
+});
+test('no semantic advice classification means the concern remains, regardless of command wording',async()=>{
+ const quote='Hold all purchases until actual approval is confirmed.';
+ const r=await reviewRealityAnswer({currentUserMessage:'What now?',modelAnswer:quote,apiKey:'fixture',model:'fixture',fetchImpl:async()=>new Response(JSON.stringify({output_text:JSON.stringify({addresses_current_request:true,issues:[{kind:'UNSUPPORTED_FACT',quote,reason:'Missing classification'}],claims:[],actions:[],provenance_checks:[]})}))});
+ assert.equal(r.review.issues.length,1);
 });
