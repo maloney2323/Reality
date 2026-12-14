@@ -76,6 +76,35 @@ function sourceTurn({session,conversationId,requestId,messages}={}){
  if(verified.length!==1)fail('CHAT_WORK_SIGNED_USER_TURN_REQUIRED',403);
  return verified[0];
 }
+// Literal identity syntax is not language interpretation. Mask entire URLs
+// so an anchor/query on another URL cannot become a local issue reference.
+function workAnchors(text){
+ const anchors=[];
+ const plain=String(text||'').replace(/https?:\/\/[^\s<>"'`]+/giu,url=>{
+  const clean=url.replace(/[),.;!]+$/u,'');
+  if(/^https:\/\/github\.com\/[^/]+\/[^/]+\/(?:issues|pull)\//iu.test(clean))
+   anchors.push(clean);
+  return ' ';
+ });
+ for(const m of plain.matchAll(/(?<![\p{L}\p{N}_/#:@-])(?:work:[a-f0-9]{32}|#[1-9]\d*)(?![\p{L}\p{N}_/#:@-]|\.\d)/gu))
+  anchors.push(m[0]);
+ return [...new Set(anchors)];
+}
+function anchorsMatch(anchors,issue,original){
+ const number='#'+issue.split('/').at(-1);
+ return anchors.length>0&&anchors.every(a=>a===issue||a===original||a===number);
+}
+function priorWorkTurns(messages,current){
+ // Only earlier immutable owner rows from this authenticated conversation.
+ // Exclude model prose, later turns, and rows without verifiable ordering.
+ const now=Date.parse(current.created_at||'');
+ if(!Number.isFinite(now))return [];
+ return messages.filter(m=>m.role==='user'&&m.request_id!==current.request_id&&
+   validUuid(m.request_id)&&SOURCE.test(m.source_ref||'')&&
+   typeof m.text==='string'&&m.text.length<=6000&&Date.parse(m.created_at||'')<now&&
+   workAnchors(m.text).length)
+  .slice(-8).map(({source_ref,text})=>({source_ref,text}));
+}
 async function readOwnerEmployeeShift({
  session,env=process.env,dbFactory=shiftDatabase,callRpc=shiftRpc
 }={}){
@@ -106,42 +135,15 @@ export async function inspectSavedChatWork({
  readNew=readOwnerNewDevelopment,classify=classifyChatWorkIntent
 }={}){
  const verified=sourceTurn({session,conversationId,requestId,messages});
+ const priorTurns=priorWorkTurns(messages,verified);
  let intent;
  try{intent=await classify({message:verified.text,
-   registeredCapabilities:CHAT_WORK_CAPABILITIES});
+   registeredCapabilities:CHAT_WORK_CAPABILITIES,priorTurns});
  }catch{
   return Object.freeze({status:'CHAT_WORK_INTENT_UNAVAILABLE',
    request_id:requestId,source_ref:verified.source_ref,
    action_eligible:false,execution_started:false,
    installation_authorized:false,production_changed:false});
- }
- // Do not allow model-selected "original engineering" to attach a
- // general owner instruction to an unrelated existing repair. A specific
- // original must be named in the CURRENT signed human message; Universe
- // source discovery alone is not the owner's exact-work authorization.
- const exactOriginalReference=/(?:https:\/\/github\.com\/maloney2323\/Reality\/issues\/[1-9]\d*|(?:^|[^\w])work:[a-f0-9]{32}(?![\w])|\b(?:issue|job|repair)\s*#?[1-9]\d*\b)/i
-  .test(verified.text);
- const explicitBuildInstruction=intent.kind==='WORK_REQUEST'&&
-  intent.explicit_request===true&&intent.action_eligible===true&&
-  typeof intent.source_quote==='string'&&
-  verified.text.includes(intent.source_quote)&&
-  /\b(?:build|implement|develop|create|generate)\b/i.test(verified.text);
- if(explicitBuildInstruction&&exactOriginalReference){
-  // A named original is NEVER silently re-admitted as brand-new development.
-  intent={...intent,capability_id:'governed-original-engineering',
-   action_eligible:true};
- }else if(explicitBuildInstruction&&
-    intent.capability_id==='governed-original-engineering'&&
-    !exactOriginalReference&&
-    !/\b(?:continue|resume)\s+(?:(?:my|the|our|this|an|already|existing)\s+){0,3}(?:existing|previous|original|prior|job|issue|repair)\b/i
-      .test(verified.text)){
-  // The installed new-development adapter can admit an isolated task from
-  // this exact signed build request; the original-engineering adapter cannot.
-  // This is destination normalization only, not permission to install or
-  // to reuse an old shift: the new-development database must still validate
-  // the immutable source and require idempotent owner-scoped admission.
-  intent={...intent,capability_id:'governed-chat-new-development',
-   action_eligible:true};
  }
  const common={
   request_id:requestId,source_ref:verified.source_ref,
@@ -165,6 +167,22 @@ export async function inspectSavedChatWork({
   return Object.freeze({...common,status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',
    explicit_request:true,action_eligible:true});
  }
+ const developing=['governed-chat-new-development','governed-original-engineering']
+  .includes(intent.capability_id);
+ if(developing&&intent.action_eligible===true&&
+    (intent.kind!=='WORK_REQUEST'||intent.explicit_request!==true||
+     typeof intent.source_quote!=='string'||!intent.source_quote.trim()||
+     intent.source_quote.length>500||!verified.text.includes(intent.source_quote)))
+  return Object.freeze({...common,status:'CHAT_WORK_INTENT_NEEDS_CLARIFICATION'});
+ const reference=developing?workAnchors(verified.text):null;
+ if(intent.capability_id==='governed-chat-new-development'&&intent.action_eligible===true&&
+    (intent.work_target!=='NEW'||intent.prior_source_ref||reference.length))
+  return Object.freeze({...common,status:'CHAT_WORK_INTENT_NEEDS_CLARIFICATION',
+   message:'Is this new work or a request about an existing job? No work was started.'});
+ if(intent.capability_id==='governed-original-engineering'&&intent.action_eligible===true&&
+    intent.work_target!=='EXISTING')
+  return Object.freeze({...common,status:'CHAT_WORK_INTENT_NEEDS_CLARIFICATION',
+   message:'Which existing job do you mean? No work was started.'});
  if(intent.capability_id==='governed-chat-new-development'&&
     intent.kind==='WORK_REQUEST'&&intent.explicit_request===true&&
     intent.action_eligible===true){
@@ -207,7 +225,10 @@ export async function inspectSavedChatWork({
    return Object.freeze({...common,status:'CHAT_WORK_ENGINEERING_READBACK_UNAVAILABLE'});
   const entries=read.items.filter(x=>x.request_id===requestId&&
     x.source_ref===verified.source_ref);
-  if(entries.length!==1)
+  if(entries.length>1)
+   return Object.freeze({...common,status:'CHAT_WORK_INTENT_NEEDS_CLARIFICATION',
+    message:'More than one work record matches. Which exact job should I use?'});
+  if(!entries.length)
    return Object.freeze({...common,status:'CHAT_WORK_ENGINEERING_INTAKE_PENDING'});
   const item=entries[0];
   if(item.status!=='INVESTIGATED_SCOPED')
@@ -217,22 +238,29 @@ export async function inspectSavedChatWork({
   const selected=Array.isArray(item.selected_source_refs)?
    item.selected_source_refs:[];
   const chains=Array.isArray(item.work_chain)?item.work_chain:[];
+  if(selected.length>1||chains.length>1)
+   return Object.freeze({...common,status:'CHAT_WORK_INTENT_NEEDS_CLARIFICATION',
+    message:'More than one original matches. Which exact job should I use?'});
   if(selected.length!==1||chains.length!==1||
      chains[0].source_ref!==selected[0]||
      !/^https:\/\/github\.com\/maloney2323\/Reality\/issues\/[1-9]\d*$/.test(selected[0])||
      !workId(chains[0].original_work_id)||
      chains[0].shift_id!==item.shift_id)
    return Object.freeze({...common,status:'CHAT_WORK_ENGINEERING_SOURCE_UNQUALIFIED'});
-  // Avoid attaching a new, unrelated Chat feature request to an older
-  // authorized repair merely because both contain the word "build".
-  const exactSource=verified.text.includes(selected[0])||
-    verified.text.includes(chains[0].original_work_id)||
-    new RegExp('\\b(?:issue|job|repair)\\s*#?'+selected[0].split('/').at(-1)+'\\b','i')
-     .test(verified.text);
+  // Match complete identifiers, never substring matches or English verbs.
+  // The current scoped intake record is required even for a contextual
+  // reference. A model can point to prior evidence, not create or move it.
+  const prior=priorTurns.find(t=>t.source_ref===intent.prior_source_ref);
+  const priorAnchors=prior?workAnchors(prior.text):[];
+  const currentMatches=anchorsMatch(reference,selected[0],chains[0].original_work_id);
+  // A contextual reference cannot pick from conflicting signed history.
+  const priorMatches=anchorsMatch(priorAnchors,selected[0],chains[0].original_work_id)&&
+   anchorsMatch(priorTurns.flatMap(t=>workAnchors(t.text)),selected[0],chains[0].original_work_id);
+  const exactSource=reference.length?
+   currentMatches&&(!intent.prior_source_ref||priorMatches):priorMatches;
   if(!exactSource)
-   return Object.freeze({...common,status:'CHAT_WORK_ENGINEERING_SOURCE_NOT_EXPLICIT',
-    capability_gap:true,diagnosed_source_ref:selected[0],
-    message:'This build request does not identify the current admitted original. Reality must not reuse an unrelated repair.'});
+   return Object.freeze({...common,status:'CHAT_WORK_INTENT_NEEDS_CLARIFICATION',
+    message:'Which exact existing job do you mean? The work reference could not be verified.'});
   const stage=chains[0].current_evidence_stage;
   if(stage==='ORIGINAL_SETTLEMENT_RECEIPT_PRESENT')
    return Object.freeze({...common,status:'CHAT_WORK_ENGINEERING_ALREADY_SETTLED',
@@ -267,6 +295,11 @@ export async function inspectSavedChatWork({
  if(intent.capability_id!=='governed-original-discovery'||
     intent.kind!=='WORK_REQUEST'||intent.action_eligible!==true)
   return Object.freeze({...common,status:'CHAT_WORK_NOT_EXECUTABLE'});
+ // Discovery finds an eligible original; it cannot substitute one when
+ // the signed instruction names, or explicitly refers back to, a job.
+ if(workAnchors(verified.text).length||intent.prior_source_ref)
+  return Object.freeze({...common,status:'CHAT_WORK_INTENT_NEEDS_CLARIFICATION',
+   message:'This request refers to an existing job. Which exact original should I use?'});
  let eligible=null;
  try{eligible=await readBuild({session})}catch{
   return Object.freeze({...common,status:'CHAT_WORK_EXECUTOR_READBACK_UNAVAILABLE'});

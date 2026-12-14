@@ -412,6 +412,8 @@
   if(result.status==='CHAT_WORK_CAPABILITY_GAP'||
      result.status==='CHAT_WORK_NEEDS_A_VERIFIED_EXECUTION_ADAPTER')
    return 'Reality saved your instruction, but does not have a verified executable adapter for this work. No job was falsely started.';
+  if(result.status==='CHAT_WORK_INTENT_NEEDS_CLARIFICATION')
+   return result.message||'Which work did you mean? No work was started.';
   if(result.status==='CHAT_WORK_INTENT_UNAVAILABLE')
    return 'The intent provider is unavailable. The instruction remains durably saved; no execution was inferred.';
   if(result.status==='CHAT_WORK_CONVERSATION_ONLY')

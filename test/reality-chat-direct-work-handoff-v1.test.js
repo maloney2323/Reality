@@ -374,7 +374,7 @@ test('saved work lookup shows an actionable authenticated readback error, never 
 });
 
 
-test('signed Chat build with no exact existing issue routes to NEW isolated development even when model chooses old engineering',async()=>{
+test('conflicting target and engineering capability never silently route to new development',async()=>{
  let existingReads=0,newReads=0;
  const instruction='Reality, build an isolated code repair so Chat recognizes my already-authorized employee shift. Use the existing Chat infrastructure and produce a GitHub code candidate; do not create a duplicate shift or install production.';
  const x=await inspectSavedChatWork({...args,
@@ -382,17 +382,17 @@ test('signed Chat build with no exact existing issue routes to NEW isolated deve
   classify:async()=>({kind:'WORK_REQUEST',explicit_request:true,
    source_quote:'build an isolated code repair',
    objective:'Build isolated Chat-to-work repair',
-   capability_id:'governed-original-engineering',action_eligible:true}),
+   capability_id:'governed-original-engineering',work_target:'NEW',action_eligible:true}),
   readNew:async()=>{newReads++;return {status:'OWNER_CHAT_NEW_DEVELOPMENT_READBACK',
    owner_id:owner,conversation_id:conversationId,items:[]}},
   readWork:async()=>{existingReads++;throw Error('INCORRECT_OLD_ORIGINAL')},
   readBuild:async()=>{existingReads++;throw Error('INCORRECT_OLD_ORIGINAL')}
  });
- assert.equal(x.status,'CHAT_WORK_NEW_DEVELOPMENT_ELIGIBLE');
- assert.equal(x.capability_id,'governed-chat-new-development');
- assert.equal(x.action_eligible,true);
+ assert.equal(x.status,'CHAT_WORK_INTENT_NEEDS_CLARIFICATION');
+ assert.equal(x.capability_id,'governed-original-engineering');
+ assert.equal(x.action_eligible,false);
  assert.equal(x.source_ref,source_ref);
- assert.equal(newReads,1);
+ assert.equal(newReads,0);
  assert.equal(existingReads,0);
  assert.equal(x.installation_authorized,false);
 });
@@ -404,7 +404,7 @@ test('named issue #185 is not quietly converted into new work and a mismatched s
   messages:[{...messages[0],text:message}],
   classify:async()=>({kind:'WORK_REQUEST',explicit_request:true,
    source_quote:'build a corrective patch',objective:'Patch original issue #185',
-   capability_id:'governed-chat-new-development',action_eligible:true}),
+   capability_id:'governed-chat-new-development',work_target:'NEW',action_eligible:true}),
   readWork:async()=>{oldReads++;return {status:'OWNER_CHAT_WORK_INTAKE_READBACK',
    owner_id:owner,conversation_id:conversationId,
    installation_authorized:false,production_changed:false,
@@ -416,8 +416,8 @@ test('named issue #185 is not quietly converted into new work and a mismatched s
       current_evidence_stage:'CORRECTIVE_MODEL_DRAFT_AWAITING_INDEPENDENT_CI'}]}]}},
   readNew:async()=>{newReads++;throw Error('NEVER_ADMIT_AS_NEW')}
  });
- assert.equal(actual.status,'CHAT_WORK_ENGINEERING_SOURCE_NOT_EXPLICIT');
- assert.equal(oldReads,1);
+ assert.equal(actual.status,'CHAT_WORK_INTENT_NEEDS_CLARIFICATION');
+ assert.equal(oldReads,0);
  assert.equal(newReads,0);
  assert.equal(actual.installation_authorized,false);
 });

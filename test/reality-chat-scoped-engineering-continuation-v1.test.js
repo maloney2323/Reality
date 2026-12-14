@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {inspectSavedChatWork,continueVerifiedChatEngineering,
+import {inspectSavedChatWork,continueVerifiedChatEngineering,processSignedSavedChatWork,
  CHAT_WORK_CAPABILITIES} from '../src/reality-saved-chat-work-adapter-v1.js';
 
 const user='85eeae0b-2988-43c4-b20c-590fb51da70d';
@@ -15,7 +15,7 @@ const shift='9460cfff-937a-4105-9093-2e41ab39a950';
 const session={user_id:user,config:{url:'https://hvkfreoagbrphwghjajw.supabase.co'}};
 const directive='Reality, build the code fix for GitHub issue #185.';
 const messages=[{role:'user',source_ref,request_id:requestId,text:directive}];
-const classified={kind:'WORK_REQUEST',capability_id:'governed-original-discovery',
+const classified={kind:'WORK_REQUEST',work_target:'EXISTING',capability_id:'governed-original-engineering',
  action_eligible:true,explicit_request:true,
  source_quote:'build the code fix for GitHub issue #185',
  objective:'Build source for existing issue #185'};
@@ -44,7 +44,7 @@ test('unrelated feature requests cannot reuse an old authorized original, but ma
  let oldOriginalReads=0,newDevelopmentReads=0;
  const r=await inspectSavedChatWork({...args,
   messages:[{...messages[0],text:'Build a new calendar dashboard'}],
-  classify:async()=>({...classified,capability_id:'governed-original-engineering',
+  classify:async()=>({...classified,work_target:'NEW',capability_id:'governed-chat-new-development',
    source_quote:'Build a new calendar dashboard'}),
   readWork:async()=>{oldOriginalReads++;throw Error('OLD_ORIGINAL_IS_UNRELATED')},
   readNew:async()=>{newDevelopmentReads++;return {
@@ -190,4 +190,82 @@ test('Chat retains an independently refreshed engineering timeline after answer 
  assert.match(index,/Continue verified engineering now/);
  assert.match(api,/CONTINUE_VERIFIED_SCOPED_ENGINEERING/);
  assert.doesNotMatch(api,/force:true|installation_authorized:true/);
+});
+
+const currentAt='2026-12-14T15:00:00Z';
+const prior={role:'user',request_id:'ce09596d-472e-4c18-a25d-b2d93d8a898f',
+ source_ref:'supabase:reality_chat_messages:fa02c76e-197f-44ae-8047-ec13c41e94db',
+ text:'The existing task is '+issue,created_at:'2026-12-14T14:55:00Z'};
+const scoped='CHAT_WORK_ENGINEERING_SCOPED_CI_READY';
+const clarify='CHAT_WORK_INTENT_NEEDS_CLARIFICATION';
+function withText(text,history=[],extra={}){
+ return {...args,messages:[...history,{...messages[0],created_at:currentAt,text}],
+  classify:async({priorTurns})=>({...classified,source_quote:text,
+   prior_source_ref:priorTurns[0]?.source_ref||''}),...extra};
+}
+test('literal work identity is exact across languages, IDs, and conflicting evidence',async()=>{
+ for(const text of ['Build the fix for issue #185.',
+   'Prepara la corrección de la incidencia #185.',
+   'Carry the corrective work forward for '+issue+'.',
+   'Prepare the existing correction for '+original+'.'])
+  assert.equal((await inspectSavedChatWork(withText(text))).status,scoped,text);
+ for(const ref of [
+  issue+'0',original+'b', 'https://github.com/other/Reality/issues/185',
+  'https://github.com/maloney2323/Reality/pull/185','#1850','#185-'+2,'#185.2',
+  '#185 and #186',
+ ])assert.equal((await inspectSavedChatWork(withText('Prepare the fix for '+ref))).status,
+  clarify,ref);
+ const ambiguous={...work,items:[work.items[0],work.items[0]]};
+ const match='Prepare the fix for #185.';
+ assert.equal((await inspectSavedChatWork(withText(match,[],{
+  readWork:async()=>ambiguous}))).status,clarify);
+ const settled={...work,items:[{...work.items[0],work_chain:[{
+  ...work.items[0].work_chain[0],current_evidence_stage:'ORIGINAL_SETTLEMENT_RECEIPT_PRESENT'
+ }]}]};
+ const closed=await inspectSavedChatWork(withText(match,[],{readWork:async()=>settled}));
+ assert.equal(closed.status,'CHAT_WORK_ENGINEERING_ALREADY_SETTLED');
+ assert.equal(closed.action_eligible,false);
+});
+test('context can identify an original only through earlier owner source and the current scoped receipt',async()=>{
+ const text='Prepare the correction for the job we discussed.';
+ assert.equal((await inspectSavedChatWork(withText(text,[prior]))).status,scoped);
+ for(const history of [[],[{...prior,role:'assistant'}],
+   [{...prior,created_at:'2026-12-14T15:05:00Z'}],
+   [prior,{...prior,text:'The other existing task is #186'}]]){
+  const reply=await inspectSavedChatWork(withText(text,history));
+  assert.equal(reply.status,clarify);assert.equal(reply.action_eligible,false);
+ }
+ const unavailable=await inspectSavedChatWork(withText(text,[prior],{readWork:async()=>null}));
+ assert.equal(unavailable.action_eligible,false);
+ assert.equal(unavailable.status,'CHAT_WORK_ENGINEERING_READBACK_UNAVAILABLE');
+});
+test('live OpenAI routes signed paraphrases and leaves execution to scoped evidence',{
+ skip:process.env.REALITY_REAL_WORK_ROUTING!=='1'
+},async()=>{
+ assert.ok(process.env.OPENAI_API_KEY,'real qualification requires existing provider credential');
+ for(const [text,history] of [
+  ['Prepare the code correction for our existing GitHub issue #185.',[]],
+  ['Prepara la corrección de código para la incidencia de GitHub #185 que ya tenemos abierta.',[]],
+  ['Prepare the code correction for the existing GitHub issue we just discussed.',[prior]],
+ ]){
+  const result=await inspectSavedChatWork(withText(text,history,{classify:undefined}));
+  assert.equal(result.status,scoped,JSON.stringify({
+   text,status:result.status,kind:result.intent_kind,capability:result.capability_id}));
+  assert.equal(result.original_work_id,original);
+  assert.equal(result.execution_started,false);
+  assert.equal(result.installation_authorized,false);
+ }
+});
+
+test('wrong or ambiguous targets never dispatch or read the unrelated discovery queue',async()=>{
+ const reject=async()=>assert.fail('No capability may run for unresolved work');
+ const named=withText('Prepare the correction for existing issue #1850.');
+ for(const capability of ['governed-original-engineering','governed-chat-new-development',
+  'governed-original-discovery']){
+  const result=await processSignedSavedChatWork({...named,
+   inspect:async()=>inspectSavedChatWork({...named,readBuild:reject,readNew:reject,
+    classify:async()=>({...classified,capability_id:capability,source_quote:named.messages[0].text})}),
+   admitNew:reject,queueOriginal:reject,continueEngineering:reject,continueExistingShift:reject});
+  assert.equal(result.status,clarify);assert.equal(result.execution_started,false);
+ }
 });

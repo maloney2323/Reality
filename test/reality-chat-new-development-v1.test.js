@@ -23,7 +23,7 @@ const session={user_id:owner,config:{url:'https://hvkfreoagbrphwghjajw.supabase.
 const objective='Build a calendar widget in Reality chat';
 const instructions='Reality, build a calendar widget in Reality chat.';
 const messages=[{role:'user',request_id:requestId,source_ref,text:instructions}];
-const modelIntent={kind:'WORK_REQUEST',capability_id:'governed-chat-new-development',
+const modelIntent={kind:'WORK_REQUEST',work_target:'NEW',capability_id:'governed-chat-new-development',
  action_eligible:true,explicit_request:true,source_quote:instructions,
  objective};
 const env={VERCEL_ENV:'preview',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:'hvkfreoagbrphwghjajw',
