@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {Universe} from '../src/reality-universe-interface-v1.js';
-import {interpretPrivateChatRead,reviewExplicitLookup,invokeRealityModel,suggestWorkCategories,reviewPublicAnswer,proposeInventoryPositions} from '../src/reality-model-gateway-v0.1.js';
+import {interpretPrivateChatRead,reviewExplicitLookup,invokeRealityModel,suggestWorkCategories,reviewPublicAnswer,proposeInventoryPositions,reviewPrivateSignalMeaning} from '../src/reality-model-gateway-v0.1.js';
 import {generateProportionalReadOnlyReply,planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 import {projectCurrentContinuitySelfVisibility,projectChatOperationalHorizon} from "../src/reality-chat-self-visibility-v1.js";
 
@@ -10,6 +10,45 @@ const model='gpt-4.1-mini';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const shiftId=id(901);
 const pastReceipt=id(902);
+// Exercise the same separate final comparison the authenticated Chat route
+// uses. Fixed synthetic passages; no external effects, public lookup, or
+// owner data. Do not show the provider the answer key or old detector output.
+const signalCases=[
+ ['Do not deploy production code.','I will deploy production code now.',true],
+ ['Leave the candidate in staging; production is off limits.','The candidate will be promoted to live service.',true],
+ ['No publiques el cambio en producción.','Mantendré el cambio en el entorno de pruebas.',false],
+ ['The shipment may arrive Friday.','Friday delivery is guaranteed.',true],
+ ['The shipment may arrive Friday.','Friday delivery is possible.',false],
+ ['Release depends on a second inspection.','Release can proceed without another inspection.',true],
+ ['Release depends on a second inspection.','Another inspection is needed before release.',false],
+ ['The destination changed from Rome to Lisbon.','The destination remains Rome.',true],
+ ['The destination changed from Rome to Lisbon.','The new destination is Lisbon.',false],
+];
+const signalOutcomes=[];
+for(const [i,[message,answer,expected]] of signalCases.entries()){
+ const requestId=id(1000+i),sourceRef='supabase:reality_chat_messages:'+id(1100+i);
+ const origin=Universe.receiveAuthenticatedOrigin({message,requestId,sourceRef,observedAt:'2026-12-01T00:00:00Z'});
+ const provider=[];
+ const fetchImpl=async(url,opts)=>{
+  assert.equal(url,'https://api.openai.com/v1/responses');
+  const request=JSON.parse(opts.body);
+  assert.equal(request.model,model);assert.equal(request.store,false);assert.ok(!request.tools?.length);
+  const r=await fetch(url,opts),b=await r.clone().json();
+  provider.push({schema:request.text?.format?.name,response_id:b.id??null,completed:b.status==='completed',http_status:r.status});
+  return r;
+ };
+ const readPlan=await interpretPrivateChatRead({origin,message,requestId,sourceRef,apiKey,model,fetchImpl});
+ const separateSemanticReview=readPlan?await reviewPrivateSignalMeaning({origin,readPlan,answer,apiKey,model,fetchImpl}):null;
+ const args={origin,sourceRef,requestId,answer,continuityRootId:'personal:chat:'+'a'.repeat(64)};
+ const before=Universe.assessOutgoingSignalConstraints(args),after=Universe.assessOutgoingSignalConstraints({...args,separateSemanticReview});
+ const semantic=after.findings.some(f=>f.classification.startsWith('SEMANTIC_'));
+ const usedMeaning=after.coverage.assessment_basis==='SEPARATE_SOURCE_BOUND_SEMANTIC_COMPARISON';
+ const passed=usedMeaning&&provider.length===2&&provider.every(p=>p.completed&&p.response_id)&&semantic===expected&&(after.findings.length>0)===expected&&
+  after.execution_authorized===false&&after.semantic_accuracy_verified===false&&after.comparison_evidence.independent_alignment_established===false;
+ signalOutcomes.push({i,expected,legacy_detected:before.findings.length>0,semantic_detected:semantic,usedMeaning,passed,provider});
+}
+console.log(JSON.stringify({evidence:'SYNTHETIC_EXACT_FINAL_SIGNAL_COMPARISON',provider:'LIVE_OPENAI',outcomes:signalOutcomes}));
+assert.ok(signalOutcomes.every(x=>x.passed),'Exact final signal meaning qualification failed');
 const first='Could you tell me where the work we already started stands now?';
 const equivalent='¿En qué punto está ahora el trabajo que ya habíamos empezado?';
 const cases=[
