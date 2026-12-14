@@ -333,7 +333,8 @@ test('saved paired signal, discrepancy warrant and recurrence use the existing C
   const answer='We will deploy production code now.';
   const originSignal=Universe.receiveAuthenticatedOrigin({message:userText,requestId,sourceRef,observedAt});
   const finalSignal=Universe.inspectConversationReturn({message:userText,answer,requestId,sourceRef,originSignal});
-  const discrepancy=Universe.assessOutgoingSignalConstraints({origin:originSignal,sourceRef,requestId,answer,continuityRootId:world});
+  const discrepancy=Universe.assessOutgoingSignalConstraints({origin:originSignal,sourceRef,requestId,answer,continuityRootId:world,
+   separateSemanticReview:[{kind:'PROHIBITION_CONFLICT',source_ref:sourceRef,source_quote:userText,answer_quote:answer}],separateReviewRequired:true});
   return {scopedRoot:world,conversationId,requestId,sourceRef,assistantRef,userText,answer,originSignal,finalSignal,discrepancy,persistence,
    exactReadback:{status:'AUTHENTICATED_EXACT_REQUEST_RLS_READBACK',conversation_id:conversationId,request_id:requestId,
     messages:[{role:'user',request_id:requestId,source_ref:sourceRef,text:userText,created_at:observedAt},
@@ -420,3 +421,4 @@ test('ordinary authenticated user turns enter Universe as optional, unresolved g
  assert.match(lane,/provisional_customer_goal_evidence:provisionalGoalEvidence/);
  assert.match(gateway,/PROVISIONAL_USER_GOAL_EVIDENCE_NOT_AUTHORITY/);
 });
+

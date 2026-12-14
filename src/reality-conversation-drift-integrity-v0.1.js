@@ -200,6 +200,22 @@ export function inspectConversationDrift({
  if(priorTurns.length>80)throw Error('CONVERSATION_HISTORY_BOUNDS_EXCEEDED');
  const authenticated=historySource==='AUTHENTICATED_CONVERSATION_MESSAGES';
  const eligible=authenticated?priorTurns:[],anchors=[],seen=new Set();
+ // Source-only Cleaner input must not revive the retired text interpreter.
+ // Existing semantic review issues are merged by the live orchestration below
+ // the evidence boundary; until then every passage remains unassessed.
+ if(cleanerConversationContext?.current?.clauses?.every(c=>c.kind==='PENDING_SEMANTIC_REVIEW')){
+  const records=[...cleanerConversationContext.history,cleanerConversationContext.current];
+  return Object.freeze({version:CONVERSATIONAL_CONTINUITY_VERSION,status:'INDETERMINATE_MISSING_EVIDENCE',
+   assessment_scope:'SOURCE_PASSAGES_PENDING_SEMANTIC_REVIEW',history_scope:authenticated?'AUTHENTICATED_PRIOR_TURNS_PLUS_CURRENT':'CURRENT_USER_TURN_ONLY',
+   observed_prior_turn_count:eligible.length,anchor_count:0,anchors:[],revision_candidates:[],findings:[],
+   coverage:{status:'SEMANTIC_REVIEW_REQUIRED',received_prior_message_count:priorTurns.length,
+    inspected_prior_message_count:eligible.length,extracted_anchor_count:0,interpretation_source:'SOURCE_ONLY_SIGNAL_CLEANER',
+    typed_clause_count:records.reduce((n,r)=>n+r.clauses.length,0),typed_source_refs:records.map(r=>({source_ref:r.source_ref,projection_digest:r.projection_digest})),
+    typed_scope_and_negation_require_semantic_review:true,general_semantic_drift_assessed:false,no_findings_proves_no_drift:false},
+   unknown_semantic_claims_possible:true,semantic_recall:null,drift_rate:null,false_positive_rate:null,
+   authoritative_state_mutated:false,action_authorized:false});
+ }
+
  for(let i=0;i<eligible.length;i++){
   const turn=eligible[i];
   if(!['user','assistant'].includes(turn?.role)||typeof turn?.text!=='string'||

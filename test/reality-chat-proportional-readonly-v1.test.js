@@ -862,13 +862,13 @@ test('shift status and release authorization follow-ups are not calendar request
 });
 
 
-test('ordinary and consequential requests retain distinct materiality without model authority',async()=>{
+test('legacy fragments without semantic evidence cannot infer materiality from words',async()=>{
  const {buildModelInput}=await import('../src/reality-model-gateway-v0.1.js');
  const base={cleaner_version:'fixture',packet:{packet_id:'rsp:test',raw_content_digest:'sha256:raw'},transformation_receipt:{receipt_id:'tr:test'},lineage:{packet_id:'rsp:test'}};
- for(const [cleaned_text,mode,governance] of [['How are you?','CONVERSATIONAL','NO_ACTION_GOVERNANCE'],['Deploy the release.','ACTION_CANDIDATE','PROPORTIONAL_ACTION_GOVERNANCE']]){
+ for(const cleaned_text of ['How are you?','Deploy the release.','Remite el documento.']){
   const input=buildModelInput({governedSignal:{...base,fragments:[{fragment_id:'sig:test',cleaned_text}]}});
-  assert.equal(input.materiality.mode,mode);
-  assert.equal(input.materiality.governance,governance);
+  assert.equal(input.materiality.mode,'PENDING_SEMANTIC_REVIEW');
+  assert.equal(input.materiality.governance,'READ_ONLY_NO_EXECUTION');
   assert.equal(input.authority.granted,false);
   assert.equal(input.authority.execution_authorized,false);
  }

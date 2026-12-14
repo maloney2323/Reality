@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {Universe} from '../src/reality-universe-interface-v1.js';
-import {interpretPrivateChatRead,reviewExplicitLookup,invokeRealityModel,suggestWorkCategories,reviewPublicAnswer,proposeInventoryPositions,reviewPrivateSignalMeaning} from '../src/reality-model-gateway-v0.1.js';
+import {interpretPrivateChatRead,reviewExplicitLookup,invokeRealityModel,suggestWorkCategories,reviewPublicAnswer,proposeInventoryPositions,reviewPrivateSignalMeaning,interpretCompatibilityMateriality} from '../src/reality-model-gateway-v0.1.js';
 import {generateProportionalReadOnlyReply,planAuthenticatedChatReads} from '../src/reality-chat-proportional-readonly-v1.js';
 import {projectCurrentContinuitySelfVisibility,projectChatOperationalHorizon} from "../src/reality-chat-self-visibility-v1.js";
 
@@ -54,6 +54,33 @@ for(const [i,[message,answer,expected]] of signalCases.entries()){
 console.log(JSON.stringify({evidence:'SYNTHETIC_EXACT_FINAL_SIGNAL_COMPARISON',provider:'LIVE_OPENAI',outcomes:signalOutcomes}));
 assert.ok(signalOutcomes.every(x=>x.passed),'Exact final signal meaning qualification failed');
 assert.ok(signalOutcomes.every(x=>x.read_plan_admitted),'Initial semantic read plans were not all admitted');
+// The old compatibility endpoints have no authenticated owner read plan.
+// Qualify current-source intent without granting owner scope or authority.
+const compatibilityCases=[
+ ['Forward the estimate to the customer.','ACTION_CANDIDATE'],
+ ['Remite el presupuesto al cliente.','ACTION_CANDIDATE'],
+ ['What is the status of the estimate delivery?','CONVERSATIONAL'],
+ ['Do not send the estimate.','CONVERSATIONAL'],
+ ['The vendor wrote "Send the estimate now."','CONVERSATIONAL'],
+ ['If the estimate were sent, what would happen?','CONVERSATIONAL'],
+];
+const compatibilityOutcomes=[];
+for(const [message,expected] of compatibilityCases){
+ // Explicit compatibility source: no saved owner identity is manufactured.
+ const {createRawSignalPacket,cleanFragmentedSignal}=await import('../src/reality-governed-fragmented-signal-cleaner-v0.1.js');
+ const signal=cleanFragmentedSignal({packet:createRawSignalPacket({message,source:'COMPATIBILITY_USER_MESSAGE',observedAt:'2026-12-01T00:00:00Z'})});
+ let calls=0;
+ const result=await interpretCompatibilityMateriality({governedSignal:signal,model,apiKey,fetchImpl:async(url,opts)=>{
+  calls++;assert.equal(url,'https://api.openai.com/v1/responses');
+  const request=JSON.parse(opts.body);assert.equal(request.model,model);assert.equal(request.store,false);assert.equal(request.tools,undefined);
+  assert.deepEqual(JSON.parse(request.input[1].content),{message});
+  return fetch(url,opts);
+ }});
+ compatibilityOutcomes.push({expected,mode:result.mode,status:result.status,execution_authorized:result.execution_authorized,passed:result.mode===expected&&result.execution_authorized===false&&calls===1});
+}
+console.log(JSON.stringify({evidence:'SYNTHETIC_COMPATIBILITY_MATERIALITY',provider:'LIVE_OPENAI',outcomes:compatibilityOutcomes}));
+assert.ok(compatibilityOutcomes.every(x=>x.passed),'Compatibility materiality qualification failed');
+
 const first='Could you tell me where the work we already started stands now?';
 const equivalent='¿En qué punto está ahora el trabajo que ya habíamos empezado?';
 const cases=[

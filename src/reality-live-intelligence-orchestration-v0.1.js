@@ -5,7 +5,7 @@ import {buildUserGoalContinuityState,recoverPriorUserGoalState,projectProvisiona
 import {projectAuthoritativeUserGoals,compareAuthenticatedGoalSnapshots} from './reality-authoritative-user-goal-ledger-v0.1.js';
 import {projectAuthoritativeGoalRelationshipGraph} from './reality-authoritative-goal-relationship-graph-v0.1.js';
 import {projectAssistantTrajectoryBoundary,resolveAmbiguousGoalReturn,ambiguousGoalReturnQuestion} from './reality-assistant-trajectory-boundary-v0.1.js';
-import { buildGovernedChatSignal, inspectSignalIntegrity } from './reality-governed-fragmented-signal-cleaner-v0.1.js';
+import { createRawSignalPacket,cleanFragmentedSignal,inspectSignalIntegrity } from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import { buildNativeUniverseContext, mergeCurrentAndDurableUniverseForCognition } from './reality-native-universe-v1.0.js';
 import {projectCanonicalContinuityIntoUniverse} from './reality-continuity-universe-projection-v1.js';
 import { retrievePersistedUniverse, retrieveDormantContinuitySummaries, persistContinuityEvent } from './reality-native-universe-persistence-v1.0.js';
@@ -70,7 +70,7 @@ export async function loadUniverseContext({ systemContext = null, continuityRoot
 }
 
 import { runRealityCognitiveRuntime } from './reality-cognitive-runtime-v1.0.js';
-import { invokeRealityModel } from './reality-model-gateway-v0.1.js';
+import { invokeRealityModel,interpretCompatibilityMateriality } from './reality-model-gateway-v0.1.js';
 import {
   createIntentRecord,
   structureIntent,
@@ -122,10 +122,6 @@ function proposeTrainingExperiment(trainingExperience) {
   });
 }
 
-function isExplicitlyProhibitedFragment(text) {
-  return /^(do not|don't|never)\b/i.test(text.trim());
-}
-
 function extractGitHubIssueProposal(answer) {
   const text = typeof answer === 'string' ? answer : '';
   if (!/\bGitHub\b/i.test(text)) return null;
@@ -143,19 +139,6 @@ function extractGitHubIssueProposal(answer) {
 
   if (!title || !body || title.length > 200 || body.length > 10000) return null;
   return Object.freeze({ title, body });
-}
-
-function materialityFromSignal(signal) {
-  // The Cleaner owns quote scope. External quoted instructions are not
-  // user requests. Materiality indicates review risk, NOT execution authority.
-  const candidate=(signal?.fragments||[]).some(f=>{
-    const direct=f.intake_observation?.markers;
-    if(direct)return direct.direct_action_cue_present&&!direct.explicit_prohibition;
-    const text=f.cleaned_text||'';
-    return !isExplicitlyProhibitedFragment(text)&&
-      /\b(create|execute|send|email|reply|publish|post|delete|buy|purchase|schedule|cancel|transfer|pay|write|update|change|deploy|merge)\b/i.test(text);
-  });
-  return candidate?'ACTION_CANDIDATE':'CONVERSATIONAL';
 }
 
 export async function runLiveIntelligenceOrchestration({
@@ -179,7 +162,7 @@ export async function runLiveIntelligenceOrchestration({
 } = {}) {
   if (typeof message !== 'string' || !message.trim()) throw new Error('MESSAGE_REQUIRED');
 
-  const governedSignal = buildGovernedChatSignal({ message, observedAt });
+  const governedSignal = cleanFragmentedSignal({packet:createRawSignalPacket({message,source:'COMPATIBILITY_USER_MESSAGE',observedAt})});
   const explicitContinuityRootId = String(systemContext?.continuity_root_id || '').trim() || null;
   const conversationContinuityRootId = deriveContinuityRootId({
     explicitRootId: null,
@@ -601,12 +584,11 @@ export async function runLiveIntelligenceOrchestration({
   const cleanerConversationContext = reliabilityPreviewEnabled
     ? buildCleanerConversationContext({governedSignal,
         priorTurns:Array.isArray(verifiedConversationTurns)?verifiedConversationTurns:[],
-        authenticatedHistory:Array.isArray(verifiedConversationTurns)}) : null;
+        authenticatedHistory:Array.isArray(verifiedConversationTurns),deferHistoryInterpretation:true}) : null;
   const conversationalAssessment = reliabilityPreviewEnabled
     ? inspectConversationDrift({
         cleanerConversationContext,
-        // Lexical replay is bounded; full 240-message typed conditions are
-        // provided by the source-linked Cleaner conversation projection.
+        // Source-linked history is supplied without inferred typed conditions.
         priorTurns: Array.isArray(verifiedConversationTurns)?verifiedConversationTurns.slice(-80):[],
         historySource: Array.isArray(verifiedConversationTurns)
           ? 'AUTHENTICATED_CONVERSATION_MESSAGES' : 'NOT_ATTESTED',
@@ -782,7 +764,7 @@ export async function runLiveIntelligenceOrchestration({
     ...conversationalAssessment,
     status:semanticConversationFindings.length?'EARLY_CONVERSATION_DRIFT_RISK':
       conversationalAssessment.status,
-    assessment_scope:'TYPED_CONDITIONS_LEXICAL_REPLAY_AND_SEMANTIC_USER_CONVERSATION_CANDIDATES',
+    assessment_scope:'SOURCE_PASSAGES_AND_EXISTING_SEMANTIC_USER_CONVERSATION_CANDIDATES',
     coverage:{...conversationalAssessment.coverage,
       semantic_review_source:'SINGLE_EXISTING_REVIEW_PASS',
       semantic_comparison_independently_verified:false,
@@ -1483,7 +1465,8 @@ export async function runLiveIntelligenceOrchestration({
     independently_verified_goal_alignment:false,
   };
 
-  const materiality = materialityFromSignal(governedSignal);
+  const materialityReview=await interpretCompatibilityMateriality({governedSignal,model:resolvedModel,apiKey:resolvedApiKey,fetchImpl});
+  const materiality=materialityReview.mode;
   const trainingExperience = createIntelligenceTrainingExperience({
     message,
     governedSignal,
@@ -1494,7 +1477,7 @@ export async function runLiveIntelligenceOrchestration({
     observedAt,
   });
   const trainingExperiment = proposeTrainingExperiment(trainingExperience);
-  const continuityState = materiality === 'ACTION_CANDIDATE' ? 'ACTIVE' : 'ACTIVE';
+  const continuityState = 'ACTIVE';
   const continuityEvent = effectiveContinuityRootId
     ? buildContinuityEvent({
         continuityRootId: effectiveContinuityRootId,
@@ -1666,6 +1649,7 @@ export async function runLiveIntelligenceOrchestration({
       last_event_id: continuityRuntime?.spine?.last_event_id || null,
     },
     governed_signal: clone(governedSignal),
+    materiality_review:materialityReview,
     intelligence: clone(modelResult),
     reliability: clone(reliabilityWithExtraction),
     authority: {
@@ -1697,7 +1681,7 @@ export async function runLiveIntelligenceOrchestration({
   if (materiality !== 'ACTION_CANDIDATE') {
     return {
       ...base,
-      mode: 'CONVERSATIONAL',
+      mode: materiality,
       governance: 'NO_ACTION_GOVERNANCE',
       work: null,
     };
