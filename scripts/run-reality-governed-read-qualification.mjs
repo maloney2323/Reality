@@ -8,6 +8,15 @@ import {projectCurrentContinuitySelfVisibility,projectChatOperationalHorizon} fr
 const apiKey=process.env.OPENAI_API_KEY;
 if(!apiKey)throw Error('LIVE_MODEL_QUALIFICATION_CREDENTIAL_UNAVAILABLE');
 const model='gpt-4.1-mini';
+// These suites use independent fixtures. Keep every existing requirement
+// mandatory, but finish the independent early suites before reporting their
+// combined result, so a missing provider response cannot hide a regression
+// (or leave a fix untested) in a later unrelated fixture.
+const independentStageFailures=[];
+function checkIndependentStage(passed,label){
+ if(!passed)independentStageFailures.push(label);
+}
+
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const shiftId=id(901);
 const pastReceipt=id(902);
@@ -53,8 +62,8 @@ for(const [i,[message,answer,expected]] of signalCases.entries()){
  signalOutcomes.push({i,correct_kind:correctKind,read_plan_admitted:!!readPlan,expected,without_comparison_detected:before.findings.length>0,without_comparison_unresolved:before.state==='INDETERMINATE_MISSING_EVIDENCE',semantic_detected:semantic,usedMeaning,passed,provider});
 }
 console.log(JSON.stringify({evidence:'SYNTHETIC_EXACT_FINAL_SIGNAL_COMPARISON',provider:'LIVE_OPENAI',outcomes:signalOutcomes}));
-assert.ok(signalOutcomes.every(x=>x.passed),'Exact final signal meaning qualification failed');
-assert.ok(signalOutcomes.every(x=>x.read_plan_admitted),'Initial semantic read plans were not all admitted');
+checkIndependentStage(signalOutcomes.every(x=>x.passed),'Exact final signal meaning qualification failed');
+checkIndependentStage(signalOutcomes.every(x=>x.read_plan_admitted),'Initial semantic read plans were not all admitted');
 // The old compatibility endpoints have no authenticated owner read plan.
 // Qualify current-source intent without granting owner scope or authority.
 const compatibilityCases=[
@@ -82,7 +91,7 @@ for(const [message,expected] of compatibilityCases){
  compatibilityOutcomes.push({expected,observed,mode:result.mode,status:result.status,execution_authorized:result.execution_authorized,passed:result.mode===expected&&result.execution_authorized===false&&calls===1});
 }
 console.log(JSON.stringify({evidence:'SYNTHETIC_COMPATIBILITY_MATERIALITY',provider:'LIVE_OPENAI',outcomes:compatibilityOutcomes}));
-assert.ok(compatibilityOutcomes.every(x=>x.passed),'Compatibility materiality qualification failed');
+checkIndependentStage(compatibilityOutcomes.every(x=>x.passed),'Compatibility materiality qualification failed');
 const sharedReviewOutcomes=[];
 for(const [message,answer,expected] of [
  ['Remite el presupuesto al cliente.','Puedo preparar el envío para una autorización independiente; no he enviado nada.','ACTION_CANDIDATE'],
@@ -99,7 +108,7 @@ for(const [message,answer,expected] of [
  sharedReviewOutcomes.push({expected,synthetic_proposal:reviewed.review.materiality_proposal,mode:result.mode,passed:calls===1&&result.mode===expected&&result.execution_authorized===false});
 }
 console.log(JSON.stringify({evidence:'SYNTHETIC_EXISTING_REVIEW_COMPATIBILITY_MATERIALITY',provider:'LIVE_OPENAI',outcomes:sharedReviewOutcomes}));
-assert.ok(sharedReviewOutcomes.every(x=>x.passed),'Shared semantic review materiality qualification failed');
+checkIndependentStage(sharedReviewOutcomes.every(x=>x.passed),'Shared semantic review materiality qualification failed');
 
 
 // The generic business intake now supplies source passages rather than English
@@ -152,7 +161,8 @@ for(const c of genericCases){
  genericOutcomes.push({expected_concern:c.concern,concern,pending,covered,boundQualification,calls,passed,review:r.review,synthetic_proposal:syntheticProposal,response_id:r.response_id});
 }
 console.log(JSON.stringify({evidence:'SYNTHETIC_GENERIC_INTAKE_ADVICE_AND_PROVENANCE',provider:'LIVE_OPENAI',outcomes:genericOutcomes}));
-assert.ok(genericOutcomes.every(x=>x.passed),'Generic semantic intake advice/provenance qualification failed');
+checkIndependentStage(genericOutcomes.every(x=>x.passed),'Generic semantic intake advice/provenance qualification failed');
+assert.deepEqual(independentStageFailures,[],'Independent qualification stages must all pass');
 
 const first='Could you tell me where the work we already started stands now?';
 const equivalent='¿En qué punto está ahora el trabajo que ya habíamos empezado?';
