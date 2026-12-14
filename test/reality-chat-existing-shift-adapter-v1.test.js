@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {CHAT_WORK_CAPABILITIES,isExplicitSignedShiftContinuation,
+import {createHash} from 'node:crypto';
+import {CHAT_WORK_CAPABILITIES,
  continueSignedExistingEmployeeShift,readSignedExistingShiftWakeStatus,
  processSignedSavedChatWork,recoverSignedExistingShiftIntent}
  from '../src/reality-saved-chat-work-adapter-v1.js';
@@ -22,7 +23,7 @@ const args={session,conversationId,requestId,
  messages:[{request_id:requestId,role:'user',source_ref:sourceRef,text:message}]};
 const classifiedIntent={
  status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',intent_kind:'WORK_REQUEST',
- capability_id:'governed-existing-shift-continuation',explicit_request:true,action_eligible:true,
+ capability_id:'governed-existing-shift-continuation',continuation_scope:'EXISTING_SHIFT_ONLY',explicit_request:true,action_eligible:true,
  request_id:requestId,source_ref:sourceRef,source_quote:message,
  installation_authorized:false,production_changed:false
 };
@@ -38,17 +39,7 @@ test('signed existing-shift Chat continuation is a registered adapter and requir
  assert.ok(CHAT_WORK_CAPABILITIES.some(x=>
   x.id==='governed-existing-shift-continuation'&&
   x.authorizes_installation===false));
- assert.equal(isExplicitSignedShiftContinuation(message),true);
- assert.equal(isExplicitSignedShiftContinuation('Please resume the original work'),true);
- assert.equal(isExplicitSignedShiftContinuation('Continue the shift'),true);
- for(const unsafe of [
-  'I am curious how the shift works',
-  'Okay, I approve the installation',
-  'Continue the shift and install the production package',
-  'Do we need an adapter?',
-  'Install the exact tested package now',
-  'Please start a brand new shift'
- ])assert.equal(isExplicitSignedShiftContinuation(unsafe),false,unsafe);
+
 });
 test('qualified signed turn selects the existing service-only route without new shift',async()=>{
  const calls=[];
@@ -60,7 +51,8 @@ test('qualified signed turn selects the existing service-only route without new 
   rpc:'reality_dispatch_existing_chat_maintenance_shift_v1',
   payload:{p_owner_id:owner,p_conversation_id:conversationId,p_request_id:requestId,
    p_intent:{kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',
-    explicit_request:true,source_quote:message,source_ref:sourceRef,request_id:requestId}}
+    explicit_request:true,source_quote:message,source_ref:sourceRef,request_id:requestId,
+    continuation_scope:'EXISTING_SHIFT_ONLY',source_sha256:createHash('sha256').update(message).digest('hex')}}
  }]);
  assert.equal(result.status,'CHAT_EXISTING_SHIFT_WAKE_ENQUEUED');
  assert.equal(result.shift_id,shiftId);
@@ -85,7 +77,7 @@ test('direct saved-work route checks intent without admitting new development fo
  let calls=0;
  const result=await processSignedSavedChatWork({...args,
   inspect:async()=>({status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',
-   intent_kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',
+   intent_kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',continuation_scope:'EXISTING_SHIFT_ONLY',
    request_id:requestId,source_ref:sourceRef,source_quote:message.slice(0,150),
    explicit_request:true,action_eligible:true,installation_authorized:false,production_changed:false}),
   admitNew:async()=>assert.fail('existing shift cannot enter new development'),
@@ -229,7 +221,7 @@ test('natural authenticated operational objective selects the existing intent ad
  const text='Your objective is to restore continuous autonomous operation. Begin using your existing authorized shift and capabilities.';
  const input={...args,messages:[{...args.messages[0],text}]};
  const eligible={status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',intent_kind:'WORK_REQUEST',
-  capability_id:'governed-existing-shift-continuation',explicit_request:true,action_eligible:true,
+  capability_id:'governed-existing-shift-continuation',continuation_scope:'EXISTING_SHIFT_ONLY',explicit_request:true,action_eligible:true,
   request_id:requestId,source_ref:sourceRef,source_quote:'Begin using your existing authorized shift and capabilities.',
   installation_authorized:false,production_changed:false};
  const result=await processSignedSavedChatWork({...input,inspect:async()=>eligible,
@@ -242,7 +234,8 @@ test('natural authenticated operational objective selects the existing intent ad
     return {...verifiedReceipt('CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED'),intent_recorded:true,wake_enqueued:false,execution_authorized:false};
    }})});
  assert.equal(result.intent_recorded,true);assert.equal(result.wake_enqueued,false);assert.equal(result.execution_authorized,false);
- for(const bad of [{source_quote:'invented'},{source_ref:'foreign'},{explicit_request:false},{installation_authorized:true}]){
+ for(const bad of [{source_quote:'invented'},{source_ref:'foreign'},{explicit_request:false},{installation_authorized:true},
+  {continuation_scope:undefined},{continuation_scope:'MIXED_OR_UNCLEAR'}]){
   await assert.rejects(()=>continueSignedExistingEmployeeShift({...input,env,dbFactory:()=>db,classifiedIntent:{...eligible,...bad},
    callRpc:async()=>{throw Error('MUST_NOT_DISPATCH')}}),/CHAT_WORK_EXISTING_SHIFT_EXPLICIT_CONTINUATION_REQUIRED/);
  }
@@ -282,7 +275,7 @@ test('recovering exact pending saved instruction is restricted to existing-shift
  let dispatches=0;
  const inputs={...natural,readStatus:async()=>previous,readHandoff:async()=>pending,
  classify:async({registeredCapabilities})=>{assert.deepEqual(registeredCapabilities.map(x=>x.id),['governed-existing-shift-continuation']);
- return {kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',explicit_request:true,action_eligible:true,source_quote:'existing authorized shift'}},
+ return {kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',continuation_scope:'EXISTING_SHIFT_ONLY',explicit_request:true,action_eligible:true,source_quote:'existing authorized shift'}},
  continueExistingShift:async({classifiedIntent})=>{dispatches++;assert.equal(classifiedIntent.request_id,requestId);return {...previous,status:'CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED'}}};
  assert.equal((await recoverSignedExistingShiftIntent(inputs)).status,'CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED');
  assert.equal(dispatches,1);

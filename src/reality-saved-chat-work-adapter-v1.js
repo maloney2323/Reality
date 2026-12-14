@@ -1,11 +1,12 @@
 // Authenticated, readback-verified Reality Chat -> installed-capability router.
 // Only the signed user message can be classified. Models NEVER grant authority.
+import {createHash} from 'node:crypto';
 import {validUuid} from './reality-private-chat-store-v0.1.js';
 import {readOwnerGovernedBuild,queueOwnerGovernedBuild}
  from './reality-governed-build-chat-connection-v1.0.js';
 import {shiftDatabase,shiftRpc,assertShiftReadback}
  from './reality-governed-shift-boundary-v1.js';
-import {classifyChatWorkIntent} from './reality-chat-work-intent-v1.js';
+import {classifyChatWorkIntent,SHIFT_ONLY} from './reality-chat-work-intent-v1.js';
 import {readOwnerChatWorkHandoff} from './reality-private-chat-work-readback-v1.js';
 import {continueRileyCorrectiveModelIntoIndependentCI}
  from './reality-riley-auto-corrective-ci-bridge-v1.js';
@@ -19,34 +20,6 @@ import {continueChatNewDevelopmentCandidate}
 const workId=x=>/^work:[a-f0-9]{32}$/.test(String(x||''));
 const SOURCE=/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i;
 const fail=(code,status=409)=>{throw Object.assign(new Error(code),{status})};
-
-// A precise saved owner command, never a model-only explanation or approval.
-export function isExplicitSignedShiftContinuation(message){
- const t=String(message||'').trim();
- if(!t||t.length>6000||
-    !/^(?:reality\s*[,.:]?\s*)?(?:please\s+)?(?:continue|resume|run|finish|execute)\s+.{0,140}(?:shift|existing|original)/i.test(t))
-  return false;
- // A prohibition is not a request to install. Previously the word
- // "install" anywhere, including "DO NOT install", rejected the owner's
- // signed existing-shift command before it reached the governed worker.
- // Keep affirmative high-consequence instructions on their own authority
- // path. Only an explicitly NEGATED sentence can contain these words.
- // Splitting adversatives prevents "do not install BUT deploy" from being
- // mistaken for a safe continuation. The worker remains independently
- // fenced by its service-role owner warrant, including installation scope.
- const statements=t.split(/(?:[.!?]+(?=\s|$)|\n+|;\s*|\b(?:but|however|instead|then|also|afterward)\b)/i);
- return statements.every(part=>{
-  const clause=part.trim();
-  if(!/\b(?:install|deploy|production|approve)\b/i.test(clause))
-   return true;
-  if(!/^(?:do\s+not|don't|never)\b/i.test(clause))
-   return false;
-  // A conditional or later permission is not an unqualified prohibition.
-  if(/\b(?:unless|except|as\s+soon\s+as|go\s+ahead\s+and|please\s+(?:install|deploy|approve))\b/i.test(clause))
-   return false;
-  return true;
- });
-}
 
 // These are INSTALLED server adapters, not model-suggested permissions.
 // A new capability can register its adapter without adding job numbers or
@@ -153,9 +126,13 @@ export async function inspectSavedChatWork({
   intent_kind:intent.kind,objective:intent.objective||null,
   source_quote:intent.source_quote||null,
   capability_id:intent.capability_id||null,
+  continuation_scope:intent.continuation_scope??null,
   action_eligible:false,execution_started:false,
   installation_authorized:false,production_changed:false
  };
+ if(intent.continuation_scope==='MIXED_OR_UNCLEAR'||
+    intent.continuation_scope===SHIFT_ONLY&&intent.capability_id!=='governed-existing-shift-continuation')
+  return Object.freeze({...common,status:'CHAT_WORK_INTENT_NEEDS_CLARIFICATION'});
  if(intent.kind==='CONVERSATION'||intent.kind==='UNCERTAIN')
   return Object.freeze({...common,status:intent.status==='CONVERSATION_ONLY'?
    'CHAT_WORK_CONVERSATION_ONLY':'CHAT_WORK_INTENT_NEEDS_CLARIFICATION'});
@@ -174,7 +151,7 @@ export async function inspectSavedChatWork({
     completion_bound:true,execution_authorized:false,installation_authorized:false,production_changed:false}),
    execution_authorized:false,new_shift_started:false});
  }
- if(intent.capability_id==='governed-existing-shift-continuation'&&
+ if(intent.capability_id==='governed-existing-shift-continuation'&&intent.continuation_scope===SHIFT_ONLY&&
     intent.kind==='WORK_REQUEST'&&intent.explicit_request===true&&
     intent.action_eligible===true&&typeof intent.source_quote==='string'&&
     intent.source_quote.length>0&&intent.source_quote.length<=500&&
@@ -471,7 +448,7 @@ export async function continueSignedExistingEmployeeShift({
  env=process.env,dbFactory=shiftDatabase,callRpc=shiftRpc
 }={}){
  const source=sourceTurn({session,conversationId,requestId,messages});
- const semantic=classifiedIntent?.status==='CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE'&&
+ const semantic=source.text.length<=6000&&classifiedIntent?.continuation_scope===SHIFT_ONLY&&classifiedIntent?.status==='CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE'&&
    classifiedIntent.intent_kind==='WORK_REQUEST'&&
    classifiedIntent.capability_id==='governed-existing-shift-continuation'&&
    classifiedIntent.explicit_request===true&&classifiedIntent.action_eligible===true&&
@@ -493,7 +470,8 @@ export async function continueSignedExistingEmployeeShift({
   p_intent:{
    kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',
    explicit_request:true,source_quote:classifiedIntent.source_quote,
-   source_ref:source.source_ref,request_id:requestId
+   source_ref:source.source_ref,request_id:requestId,
+   continuation_scope:SHIFT_ONLY,source_sha256:createHash('sha256').update(source.text,'utf8').digest('hex')
   }
  });
  // A durable intent is not a wake or worker execution receipt.
@@ -584,7 +562,7 @@ export async function recoverSignedExistingShiftIntent({
   fail('CHAT_WORK_RECOVERY_PENDING_SOURCE_REQUIRED',409);
  const capability=CHAT_WORK_CAPABILITIES.filter(x=>x.id==='governed-existing-shift-continuation');
  const candidate=await classify({message:signed.text,registeredCapabilities:capability});
- if(candidate?.kind!=='WORK_REQUEST'||candidate.capability_id!==capability[0].id||
+ if(candidate?.kind!=='WORK_REQUEST'||candidate.continuation_scope!==SHIFT_ONLY||candidate.capability_id!==capability[0].id||
     candidate.explicit_request!==true||candidate.action_eligible!==true||
     typeof candidate.source_quote!=='string'||!candidate.source_quote.trim()||
     candidate.source_quote.length>500||!signed.text.includes(candidate.source_quote))
@@ -596,7 +574,7 @@ export async function recoverSignedExistingShiftIntent({
   status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',
   intent_kind:candidate.kind,capability_id:candidate.capability_id,explicit_request:true,
   action_eligible:true,request_id:requestId,source_ref:signed.source_ref,
-  source_quote:candidate.source_quote,installation_authorized:false,production_changed:false
+  source_quote:candidate.source_quote,continuation_scope:candidate.continuation_scope,installation_authorized:false,production_changed:false
  }});
 }
 
@@ -613,8 +591,7 @@ export async function processSignedSavedChatWork({
  const args={session,conversationId,requestId,messages};
  // Existing shift work is NEVER routed into unrelated new development.
  // A service-only signed-warrant readback is required before dispatch.
- // Never short-circuit interpretation because a saved message starts with
- // a familiar verb. The legacy exact-command check may only veto rerouting.
+ // A conflicting whole-turn scope cannot route into another adapter.
  const eligible=await inspect(args);
  if(!eligible||typeof eligible.status!=='string')
   fail('CHAT_WORK_PROCESS_INSPECTION_UNVERIFIED',503);
@@ -624,8 +601,8 @@ export async function processSignedSavedChatWork({
     eligible.production_changed!==false)
   fail('CHAT_WORK_PROCESS_SOURCE_OR_AUTHORITY_MISMATCH',503);
  const inspection=async()=>eligible;
- if(isExplicitSignedShiftContinuation(signed.text)&&eligible.action_eligible===true&&
-    eligible.capability_id!=='governed-existing-shift-continuation')
+ if(eligible.action_eligible===true&&(eligible.continuation_scope==='MIXED_OR_UNCLEAR'||
+    (eligible.continuation_scope===SHIFT_ONLY)!==(eligible.capability_id==='governed-existing-shift-continuation')))
   fail('CHAT_WORK_EXISTING_SHIFT_TARGET_CONFLICT',409);
  if(eligible.status==='CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE'&&
     eligible.capability_id==='governed-existing-shift-continuation'&&

@@ -53,3 +53,22 @@ test('model transport failure cannot authorize action',async()=>{
   provider:async()=>{throw Error('CONNECTION_LOST');}
  }),/CONNECTION_LOST/);
 });
+
+test('whole-turn semantic scope is required and cannot conflict with routing or hide an unread tail',()=>{
+ const shift='governed-existing-shift-continuation';
+ const installed=[...capabilities,{id:shift},{id:'governed-chat-new-development'}];
+ const message='Use our approved maintenance coverage to pick up the open obligation.';
+ const intent={kind:'WORK_REQUEST',capability_id:shift,explicit_request:true,
+  quote:message,objective:'Resume existing work',continuation_scope:'EXISTING_SHIFT_ONLY'};
+ assert.equal(validateChatWorkIntent({message,registeredCapabilities:installed,interpretation:intent}).action_eligible,true);
+ for(const [text,x] of [
+  [message,{...intent,continuation_scope:undefined}],
+  [message,{...intent,continuation_scope:'MIXED_OR_UNCLEAR'}],
+  [message,{...intent,capability_id:'governed-chat-new-development'}],
+  [message+' '.repeat(6000)+'Separate operational effect.',intent],
+ ]){
+  const r=validateChatWorkIntent({message:text,registeredCapabilities:installed,interpretation:x});
+  assert.equal(r.status,'INTENT_CONTINUATION_SCOPE_UNVERIFIED');
+  assert.equal(r.action_eligible,false);
+ }
+});

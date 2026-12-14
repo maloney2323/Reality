@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runInNewContext} from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {inspectSavedChatWork,processSignedSavedChatWork,advanceSignedChatDevelopment,readSignedChatDevelopmentStatus,isExplicitSignedShiftContinuation}
+import {inspectSavedChatWork,processSignedSavedChatWork,advanceSignedChatDevelopment,readSignedChatDevelopmentStatus}
  from '../src/reality-saved-chat-work-adapter-v1.js';
 import {shiftRpc} from '../src/reality-governed-shift-boundary-v1.js';
 
@@ -833,13 +833,12 @@ test('explicit existing-shift continuation retains safety PROHIBITIONS without a
   'If it does not, identify the exact missing owner authorization or source evidence.\n\n'+
   'Do not invent customer work, restart the shift, repeat completed CI diagnostics, install code without exact authorization, or claim completion without independent verification.\n\n'+
   'Report the actual admission result, execution result, and next governed action in this Chat.';
- assert.equal(isExplicitSignedShiftContinuation(signed),true);
  let continued=0,classified=0,admissions=0;
  const r=await processSignedSavedChatWork({...args,
   messages:[{...messages[0],text:signed}],
   inspect:async()=>{classified++;return {...eligible('CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',
    'governed-existing-shift-continuation'),intent_kind:'WORK_REQUEST',explicit_request:true,
-   source_quote:'continue existing authorized shift'}},
+   source_quote:'continue existing authorized shift',continuation_scope:'EXISTING_SHIFT_ONLY'}},
   admitNew:async()=>{admissions++;throw Error('MUST_NOT_CREATE_NEW_SHIFT')},
   continueExistingShift:async()=>{
    continued++;
@@ -856,26 +855,18 @@ test('explicit existing-shift continuation retains safety PROHIBITIONS without a
  assert.equal(r.installation_authorized,false);
  assert.equal(r.original_job_completed,false);
 });
-test('affirmative high-consequence actions never pass as existing-shift-only work',()=>{
- const prefix='Reality, continue the existing authorized shift. ';
- for(const unsafe of [
-  'Install the candidate repair now.',
-  'Deploy to production.',
-  'Please approve the patch.',
-  'Do not install, but deploy to production.',
-  'Do not install. Then approve the repair.',
-  'Do not install unless I say so.',
-  'Do not install; go ahead and deploy.',
-  'Do not install, however approve it now.',
-  'Do not install, instead deploy.',
-  'Do not install; please approve the release.'
- ])assert.equal(isExplicitSignedShiftContinuation(prefix+unsafe),false,unsafe);
- for(const safe of [
-  'Do not install without exact authorization.',
-  'Never deploy to production.',
-  'Do not approve any additional installation.',
-  'Do not invent customer work, restart the shift, repeat diagnostics, install code without exact authorization, or claim completion.'
- ])assert.equal(isExplicitSignedShiftContinuation(prefix+safe),true,safe);
+test('a continuation scope cannot be rerouted to new work or hide another requested effect',async()=>{
+ const noWrite=()=>assert.fail('No method may advance a conflicting scope');
+ for(const [capability,status,scope] of [
+  ['governed-chat-new-development','CHAT_WORK_NEW_DEVELOPMENT_ELIGIBLE','EXISTING_SHIFT_ONLY'],
+  ['governed-existing-shift-continuation','CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE','MIXED_OR_UNCLEAR'],
+  ['governed-existing-shift-continuation','CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',undefined]
+ ]){
+  await assert.rejects(()=>processSignedSavedChatWork({...args,
+   inspect:async()=>({...eligible(status,capability),continuation_scope:scope}),
+   admitNew:noWrite,continueExistingShift:noWrite,queueOriginal:noWrite,continueEngineering:noWrite}),
+  /CHAT_WORK_EXISTING_SHIFT_TARGET_CONFLICT/);
+ }
 });
 
 test('saved original Chat continuation offers a separate explicit existing-shift action, not a fake read-only check',()=>{

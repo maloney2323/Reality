@@ -11,7 +11,7 @@ AS $function$
 declare
  v_message record;v_shift record;v_existing record;
  v_created uuid;v_scope_count integer;
- v_clause text;
+ v_source_sha256 text;
 begin
  if current_user<>'service_role' or p_owner_id is null or
     p_conversation_id is null or p_request_id is null then
@@ -21,7 +21,10 @@ begin
  from public.reality_chat_messages m
  where m.user_id=p_owner_id and m.conversation_id=p_conversation_id
   and m.request_id=p_request_id and m.role='user' limit 1;
- if not found or v_message.content is null or
+ if found then
+  v_source_sha256:=pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(v_message.content,'UTF8')),'hex');
+ end if;
+ if v_source_sha256 is null or
     length(v_message.content)>6000 or
     NOT coalesce(
        pg_catalog.jsonb_typeof(p_intent)='object'
@@ -30,38 +33,21 @@ begin
        AND p_intent->'explicit_request'='true'::jsonb
        AND p_intent->>'source_ref'='supabase:reality_chat_messages:'||v_message.id::text
        AND p_intent->>'request_id'=p_request_id::text
+       AND p_intent->>'continuation_scope'='EXISTING_SHIFT_ONLY'
+       AND p_intent->>'source_sha256'=v_source_sha256
        AND char_length(p_intent->>'source_quote') BETWEEN 1 AND 500
        AND pg_catalog.btrim(p_intent->>'source_quote')<>''
        AND pg_catalog.strpos(v_message.content,p_intent->>'source_quote')>0
        AND NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_object_keys(
            CASE WHEN pg_catalog.jsonb_typeof(p_intent)='object' THEN p_intent ELSE '{}'::jsonb END) AS k
-           WHERE k NOT IN ('kind','capability_id','explicit_request','source_ref','request_id','source_quote')),
+           WHERE k NOT IN ('kind','capability_id','explicit_request','source_ref','request_id','source_quote','continuation_scope','source_sha256')),
        false) then
   return jsonb_build_object('status','CHAT_EXISTING_SHIFT_EXPLICIT_SIGNED_COMMAND_REQUIRED',
    'installation_authorized',false,'production_changed',false,
    'original_job_completed',false,'new_shift_started',false);
  end if;
- -- The owner may prohibit installation or production in a valid standing
- -- continuation instruction. The old whole-message keyword filter rejected
- -- "do not install without authorization" and silently disabled the signed
- -- worker route. Only independently NEGATED clauses are allowed here.
- -- Any affirmative or ambiguous high-consequence clause remains blocked.
- for v_clause in select pg_catalog.btrim(piece)
-  from pg_catalog.regexp_split_to_table(v_message.content,
-   '[.[:cntrl:];]+') as piece
- loop
-  if v_clause ~* '(^|[^a-z])(install|deploy|production|approve)([^a-z]|$)'
-   and (v_clause !~*
-       '^[[:space:]]*(do[[:space:]]+not|don''t|never)[[:space:]]'
-    or v_clause ~*
-       '(^|[^a-z])(but|however|instead|then|also|afterward|unless|except)([^a-z]|$)')
-  then
-   return pg_catalog.jsonb_build_object(
-    'status','CHAT_EXISTING_SHIFT_EXPLICIT_SIGNED_COMMAND_REQUIRED',
-    'installation_authorized',false,'production_changed',false,
-    'original_job_completed',false,'new_shift_started',false);
-  end if;
- end loop;
+ -- The scoped interpretation binds the whole saved instruction, not a
+ -- safe-looking clause alone. It supplies no execution or install authority.
  select s.shift_id,s.owner_id,s.authorized_at,w.source_scope into v_shift
  from reality_internal.governed_employee_shifts_v1 s
  join reality_internal.governed_employee_completion_warrants_v1 w
@@ -114,8 +100,7 @@ begin
    select 1 from reality_internal.chat_work_handoffs_v1 h
    where h.message_id=v_message.id and h.owner_id=p_owner_id
     and h.conversation_id=p_conversation_id and h.request_id=p_request_id
-    and h.message_sha256=pg_catalog.encode(pg_catalog.sha256(
-      pg_catalog.convert_to(v_message.content,'UTF8')),'hex')
+    and h.message_sha256=v_source_sha256
     and h.created_at>=v_shift.authorized_at
  ) then
   return jsonb_build_object('status','CHAT_EXISTING_SHIFT_SAVED_SOURCE_UNVERIFIED',

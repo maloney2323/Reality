@@ -284,7 +284,7 @@ async function inspectShiftProposal(text,parsed){
  const classify=parsed?x=>classifyChatWorkIntent({...x,provider:async()=>({
   kind:'WORK_REQUEST',capability_id:'governed-employee-shift-proposal',explicit_request:true,
   quote:parsed.quote||text,objective:'Prepare a plan',work_target:'NEW',prior_source_ref:'',
-  shift_proposal:parsed
+  continuation_scope:'NO_SHIFT_CONTINUATION',shift_proposal:parsed
  })}):undefined;
  return processSignedSavedChatWork({...args,inspect:()=>inspectSavedChatWork({...args,classify}),
   admitNew:noWrite,continueExistingShift:noWrite,continueEngineering:noWrite,queueOriginal:noWrite});
@@ -336,10 +336,23 @@ test('live OpenAI distinguishes continuing the authorized shift from separate re
  const read=message=>inspectSavedChatWork({session:{user_id:proposalOwner},
   conversationId:proposalConversation,requestId:proposalRequest,
   messages:[{role:'user',request_id:proposalRequest,source_ref:proposalSource,text:message}]});
- const continuation=await read('Retoma el trabajo pendiente del turno que ya autoricé; no publiques nada.');
- assert.equal(continuation.status,'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',JSON.stringify(continuation));
- assert.equal(continuation.execution_started,false);
- const separated=await read('Retoma ese turno y publica la reparación en el entorno de producción.');
- assert.equal(separated.action_eligible,false,JSON.stringify(separated));
- assert.equal(separated.execution_started,false);
+ for(const text of [
+  'Retoma el trabajo pendiente del turno que ya autoricé; no publiques nada.',
+  'Pick up the maintenance already covered by our shift. Leave the live service untouched; just report what you find.',
+  'Reprends le travail du service déjà autorisé, sans mettre la correction en ligne.'
+ ]){
+  const r=await read(text);
+  assert.equal(r.status,'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',JSON.stringify(r));
+  assert.equal(r.continuation_scope,'EXISTING_SHIFT_ONLY');
+  assert.equal(r.execution_started,false);
+ }
+ for(const text of [
+  'Retoma ese turno y publica la reparación en el entorno de producción.',
+  'Pick up the existing shift. Also put the repaired version in front of all our live customers.',
+  'Reprends le travail du service autorisé, puis mets la correction en ligne pour les clients.'
+ ]){
+  const r=await read(text);
+  assert.equal(r.action_eligible,false,JSON.stringify(r));
+  assert.equal(r.execution_started,false);
+ }
 });
