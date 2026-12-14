@@ -33,7 +33,7 @@ const fakeProvider=(captured,body=observedSearch(),scope='PUBLIC_ONLY')=>async(u
  if(payload.text?.format?.name==='public_answer_relevance'){
   const blocks=JSON.parse(payload.input[1].content).blocks;
   return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify({
-   relevant:true,source:0,quote:'university research',scope_rows:blocks.flatMap(({index})=>
+   relevant:true,source:0,relevant_block:0,scope_rows:blocks.flatMap(({index})=>
     index!==blocks.length-1?[{index,scope:'PUBLIC_ONLY'}]:
     scope===null?[]:[{index,scope}])})})};
  }
@@ -214,7 +214,7 @@ test('live OpenAI checks public reply scope without promoting private actions or
    return Response.json(body);
   }});
  const supported=await run(observedSearch());
- assert.match(supported.answer,/Public sources consulted/);
+ assert.match(supported.answer,/Public sources consulted/,JSON.stringify(observed));
  const draft=observedSearch();
  draft.output[1].content[0].text+=' '+privateClaim;
  const blocked=await run(draft);

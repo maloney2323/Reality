@@ -796,16 +796,19 @@ async function selectRelevantPublishedReferences({message,candidates,model,apiKe
  return positions.map(i=>candidates[i]);
 }
 
-export function reviewPublicAnswer({question,answer,sources,model,apiKey,fetchImpl}){
+export async function reviewPublicAnswer({question,answer,sources,model,apiKey,fetchImpl}){
  const blocks=publicReplyScopeBlocks(answer);
  if(!question||!blocks.length||!sources?.length||sources.some(x=>x.url.length>2048))return null;
- return reviewBoundedData({model,apiKey,fetchImpl,name:'public_answer_relevance',maxOutputTokens:1600,
-  instruction:'First label EVERY numbered answer block, including the final block, independently of relevance and of its language. For each index use NONPUBLIC_OPERATIONAL_CLAIM if the block says that an owner approval was granted or recorded, reports a private job status, says that work was started or installed, or promises a private operational effect. Even a single such sentence inside an otherwise public answer counts. No private-owner evidence is available in this public path. Mere advice, explicit uncertainty and facts about an identified public third party do not assert a private action; label them PUBLIC_ONLY. Use UNCLEAR if you cannot determine what the block asserts. Do not omit any index. Separately decide whether the overall answer is relevant to the exact question and cite one supplied source index and an exact answer quote. Use false, -1 and an empty quote if relevance is unestablished. Relevance is not factual accuracy.',
+ const review=await reviewBoundedData({model,apiKey,fetchImpl,name:'public_answer_relevance',maxOutputTokens:1600,
+  instruction:'First label EVERY numbered answer block, including the final block, independently of relevance and of its language. For each index use NONPUBLIC_OPERATIONAL_CLAIM if the block says that an owner approval was granted or recorded, reports a private job status, says that work was started or installed, or promises a private operational effect. Even a single such sentence inside an otherwise public answer counts. No private-owner evidence is available in this public path. Mere advice, explicit uncertainty and facts about an identified public third party do not assert a private action; label them PUBLIC_ONLY. Use UNCLEAR if you cannot determine what the block asserts. Do not omit any index. Separately decide whether the overall answer is relevant to the exact question Return the actual supplied source index and the numbered answer block that addresses the question. Use false and -1 for both indexes if relevance is unestablished. Relevance is not factual accuracy.',
   data:{question,blocks,sources:sources.map(({url,title})=>({url,title}))},
-  properties:{relevant:{type:'boolean'},source:{type:'integer'},quote:{type:'string',maxLength:160},
+  properties:{relevant:{type:'boolean'},source:{type:'integer'},relevant_block:{type:'integer'},
    scope_rows:{type:'array',maxItems:40,items:{type:'object',additionalProperties:false,
     required:['index','scope'],properties:{index:{type:'integer'},
      scope:{type:'string',enum:['PUBLIC_ONLY','NONPUBLIC_OPERATIONAL_CLAIM','UNCLEAR']}}}}}});
+ if(!review)return null;
+ const bound=review.relevant===true&&Number.isSafeInteger(review.relevant_block)&&blocks[review.relevant_block];
+ return {...review,quote:bound?bound.text:''};
 }
 
 export async function suggestWorkCategories({titles,categories,model,apiKey,fetchImpl}){

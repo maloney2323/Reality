@@ -133,3 +133,17 @@ test('category review rejects invented, duplicated and authority-bearing suggest
   assert.deepEqual(actual,[]);
  }
 });
+
+test('a public answer cannot pass on repeated or incomplete scope coverage',()=>{
+ const answer='This is a published study. Es un informe disponible.';
+ const base={answer,requirePublicScopeReview:true,publicResearchEnabled:true,
+  sourceUrls:[{url:'https://example.com/study'}]};
+ const checked=(scope_rows)=>releaseCurrentTurnAnswer({...base,researchReview:{
+  relevant:true,source:0,quote:'This is a published study.',scope_rows}});
+ for(const rows of [[{index:0,scope:'PUBLIC_ONLY'}],
+  [{index:0,scope:'PUBLIC_ONLY'},{index:0,scope:'PUBLIC_ONLY'}],
+  [{index:0,scope:'PUBLIC_ONLY'},{index:1,scope:'NONPUBLIC_OPERATIONAL_CLAIM'}]]){
+  assert.equal(checked(rows).disposition,'PUBLIC_REPLY_SCOPE_UNVERIFIED');
+ }
+ assert.equal(checked([{index:0,scope:'PUBLIC_ONLY'},{index:1,scope:'PUBLIC_ONLY'}]).answer,answer);
+});
