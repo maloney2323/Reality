@@ -1,4 +1,5 @@
 import test from 'node:test';
+import './reality-semantic-signal-boundary.test.js';
 import assert from 'node:assert/strict';
 import {generateProportionalReadOnlyReply} from '../src/reality-chat-proportional-readonly-v1.js';
 import {Universe} from '../src/reality-universe-interface-v1.js';

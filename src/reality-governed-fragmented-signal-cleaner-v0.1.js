@@ -135,7 +135,10 @@ export function createRawSignalPacket({message,source='USER_MESSAGE',observedAt=
   });
 }
 export function cleanFragmentedSignal({packet,cleanerVersion=GOVERNED_FRAGMENTED_SIGNAL_CLEANER_VERSION}={}){
-  return projectFragments(packet,cleanerVersion,packet?.source==='AUTHENTICATED_SAVED_USER_MESSAGE');
+  // Only the explicit legacy user-message diagnostic uses lexical candidates.
+  // Saved inputs, provider observations and model returns carry exact spans;
+  // meaning is assessed separately by the existing semantic review.
+  return projectFragments(packet,cleanerVersion,packet?.source!=='USER_MESSAGE');
 }
 // Recompute a separate diagnostic receipt only after authentication. This
 // preserves the older warning checks without assigning user intent at intake.
@@ -220,7 +223,6 @@ function projectFragments(packet,cleanerVersion,deferred){
 export function buildGovernedChatSignal({message,observedAt}={}){
   return cleanFragmentedSignal({packet:createRawSignalPacket({message,observedAt})});
 }
-
 // The authenticated saved row is the stable origin anchor, not a model
 // response, publication clock or client-supplied identity.
 const CHAT_SOURCE=/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i;
@@ -268,6 +270,8 @@ export function inspectSignalIntegrity({message,source,sourceRef=null,observedAt
  if(!['USER_MESSAGE','AUTHENTICATED_SAVED_USER_MESSAGE','MODEL_RESPONSE','MODEL_RELEASED_RESPONSE','MODEL_INVESTIGATION','PROVIDER_OBSERVATION','OPERATIONAL_CONTINUITY_READBACK'].includes(source))
   throw Error('SIGNAL_INTEGRITY_SOURCE_REQUIRED');
  if(typeof message!=='string'||!message.trim())return null;
+ // Return signals are evidence of observed bytes, not inferred assertions.
+ // Do not label model/provider language using the old English action lexicon.
  const signal=cleanFragmentedSignal({packet:createRawSignalPacket({message,source,observedAt})});
  return projectSignalIntegrity({signal,sourceRef,parentPacketId});
 }
