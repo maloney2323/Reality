@@ -65,6 +65,9 @@ test('explicit asserted-fact relation surfaces source-supported reviewer concern
  assert.equal(r.review.issues.some(x=>x.kind==='UNSUPPORTED_FACT'&&
   x.quote==='The payer received the claim file.'),true);
  assert.ok(sent.text.format.schema.required.includes('provenance_checks'));
+ assert.ok(sent.text.format.schema.required.includes('answer_speech_acts'));
+ const keys=Object.keys(sent.text.format.schema.properties);
+ assert.ok(keys.indexOf('answer_speech_acts')<keys.indexOf('answer_external_assertions'));
  assert.equal(r.review.independent_semantic_adjudication,false);
 });
 test('properly attributed user report is not flagged as factual escalation',async()=>{
