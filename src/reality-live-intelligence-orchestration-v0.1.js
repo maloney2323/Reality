@@ -90,7 +90,6 @@ import {
   structureIntent,
   createWorkItem,
   buildPreflightPackage,
-  buildAuthorizationRequest,
   createWorkflowRun,
 } from './reality-governed-work-runtime-v0.1.js';
 
@@ -134,25 +133,6 @@ function proposeTrainingExperiment(trainingExperience) {
     authority_change: 'NONE',
     capability_change: 'NONE',
   });
-}
-
-function extractGitHubIssueProposal(answer) {
-  const text = typeof answer === 'string' ? answer : '';
-  if (!/\bGitHub\b/i.test(text)) return null;
-
-  const titleMatch = text.match(/(?:\*\*\s*)?(?:Issue\s+title|Title)(?:\s*\*\*)?\s*:\s*([^\n]+)/i);
-  const bodyMarker = text.match(/(?:\*\*\s*)?(?:Issue\s+body|Body)(?:\s*\*\*)?\s*:/i);
-  if (!titleMatch || !bodyMarker) return null;
-
-  const title = titleMatch[1].trim().replace(/^\`\`\`(?:text)?\s*/i, '').replace(/\s*\`\`\`$/i, '');
-  const bodyStart = bodyMarker.index + bodyMarker[0].length;
-  const remainder = text.slice(bodyStart).replace(/^\s*\n/, '');
-  const nextSection = remainder.search(/\n\s*\*\*[^\n]+\*\*\s*:/i);
-  const body = (nextSection >= 0 ? remainder.slice(0, nextSection) : remainder)
-    .trim().replace(/^\`\`\`(?:markdown|text)?\s*\n?/i, '').replace(/\n\s*\`\`\`\s*$/i, '');
-
-  if (!title || !body || title.length > 200 || body.length > 10000) return null;
-  return Object.freeze({ title, body });
 }
 
 export async function runLiveIntelligenceOrchestration({
@@ -1706,9 +1686,6 @@ export async function runLiveIntelligenceOrchestration({
     };
   }
 
-  const githubIssueProposal = extractGitHubIssueProposal(modelResult?.answer);
-  const isGitHubIssueAction = Boolean(githubIssueProposal) && /\bGitHub\b/i.test(message);
-
   const intent = createIntentRecord({
     requestedBy,
     statement: message,
@@ -1716,41 +1693,39 @@ export async function runLiveIntelligenceOrchestration({
     trigger: 'live_model_interpretation',
   });
 
+  // An action candidate identifies intent, not a connector or a target.
+  // Compatibility model prose cannot bind operational scope. Keep the exact
+  // request as a clarification, and reserve real approvals for the existing
+  // owner-scoped work adapter after it verifies the connector and target.
   const workflow = structureIntent(intent, {
     objective: message,
-    requiredConnectors: isGitHubIssueAction ? ['github'] : ['TO_BE_DETERMINED'],
+    requiredInformation: ['Owner-scoped connector, target, and operation'],
+    clarificationQuestions: ['Which verified connector and target should this request use?'],
     successConditions: ['External result is independently verified before completion.'],
   });
 
-  const item = createWorkItem({
+  const item = Object.freeze({...createWorkItem({
     workflowId: workflow.workflow_id,
     action: message,
-    connector: isGitHubIssueAction ? 'github' : 'TO_BE_DETERMINED',
-    operation: isGitHubIssueAction ? 'create_issue' : 'external_send',
-    inputs: isGitHubIssueAction
-      ? [{ repository: 'maloney2323/Reality', title: githubIssueProposal.title, body: githubIssueProposal.body }]
-      : [],
+    connector: null,
+    operation: 'SCOPE_UNRESOLVED',
+    inputs: [],
     consequential: true,
     authorityRequired: ['EXPLICIT_USER_AUTHORIZATION'],
-    expectedEffect: 'External effect only after matching authorization.',
-    verificationMethod: 'Independent observation of the resulting GitHub issue state.',
-    successConditions: isGitHubIssueAction
-      ? ['GitHub issue is created in maloney2323/Reality.', 'Fresh GitHub readback independently verifies issue number, title, and open state.']
-      : [],
-  });
+    expectedEffect: 'External effect only after target verification and matching authorization.',
+    verificationMethod: 'Independent readback of the exact authorized outcome.',
+  }),status:'SCOPE_UNRESOLVED'});
 
   const finalWorkflow = Object.freeze({ ...workflow, work_items: [item] });
   const preflight = buildPreflightPackage({
     intent,
     workflow: finalWorkflow,
-    risks: ['External side effect requested by signal.'],
+    risks: ['Exact operation and target are not yet independently established.'],
     verificationPlan: [item.verification_method],
   });
-  const authorizationRequest = buildAuthorizationRequest({
-    workflow: finalWorkflow,
-    preflight,
-    principal: requestedBy,
-    scope: [{ connector: item.connector, operation: item.operation, work_item_id: item.work_item_id }],
+  const authorizationRequest = Object.freeze({
+    authorization_id:null,workflow_id:workflow.workflow_id,
+    allowed_operations:[],status:'SCOPE_UNRESOLVED_NO_AUTHORIZATION_REQUEST',authorized:false,
   });
   const run = createWorkflowRun({ workflow: finalWorkflow, intent });
 
@@ -1771,19 +1746,7 @@ export async function runLiveIntelligenceOrchestration({
       },
       provenance: { source: 'reality_governed_work_runtime' },
     });
-    await continuityRuntime.appendStage({
-      stage: 'AUTHORITY',
-      entityId: authorizationRequest.authorization_request_id || workflow.workflow_id,
-      evidenceRefs: [item.work_item_id],
-      epistemicStatus: 'PROPOSED',
-      payload: {
-        authorization_request_id: authorizationRequest.authorization_request_id || null,
-        granted: false,
-        status: 'REQUIRES_EXPLICIT_AUTHORIZATION',
-        production_merge_permitted: false,
-      },
-      provenance: { source: 'reality_governed_authorization_request' },
-    });
+
   }
 
   return {

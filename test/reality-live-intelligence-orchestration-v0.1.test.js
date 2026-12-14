@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { runLiveIntelligenceOrchestration,requiresCompatibilitySourceReport } from '../src/reality-live-intelligence-orchestration-v0.1.js';
 
 import { createRawSignalPacket,cleanFragmentedSignal } from '../src/reality-governed-fragmented-signal-cleaner-v0.1.js';
+import { canExecute } from '../src/reality-governed-work-runtime-v0.1.js';
 
 test('compatibility publication uses exact meaning, not known operational phrases',()=>{
  const workBridge={plain_chat_can_dispatch_workers:false};
@@ -124,5 +125,34 @@ test('compatibility requests use source-bound semantic proposals across language
   assert.equal(result.governed_signal.intake_semantics.current_objective_candidate,null);
   if(c.expected==='ACTION_CANDIDATE')assert.equal(result.work.preflight.execution_permitted,false);
   else assert.equal(result.work,null);
+ }
+});
+
+
+test('compatibility prose cannot guess a repository, connector, or authorize an unresolved action',async()=>{
+ for(const message of ['Create a GitHub issue in client/returns.', 'Plasma la incidencia en el registro del cliente.']){
+  const result=await runLiveIntelligenceOrchestration({message,apiKey:'test-key',fetchImpl:async(url,options)=>{
+   const body=JSON.parse(options.body);
+   const output=body.text?.format?.name==='reality_compatibility_materiality'?
+    JSON.stringify({mode:'ACTION_CANDIDATE',quote:message}):
+    'GitHub\nIssue title: Test report\nIssue body: File it in maloney2323/Reality.';
+   assert.equal(url,'https://api.openai.com/v1/responses');
+   return {ok:true,json:async()=>({id:'response-fixture',status:'completed',output_text:output})};
+  }});
+  assert.equal(result.mode,'ACTION_CANDIDATE');
+  assert.equal(result.work.intent.statement,message);
+  assert.equal(result.work.preflight.status,'CLARIFICATION_REQUIRED');
+  assert.equal(result.work.preflight.execution_permitted,false);
+  const item=result.work.workflow.work_items[0];
+  assert.equal(item.status,'SCOPE_UNRESOLVED');
+  assert.equal(item.connector,null);
+  assert.equal(item.operation,'SCOPE_UNRESOLVED');
+  assert.equal(canExecute({workItem:item}).allowed,false);
+  assert.deepEqual(item.inputs,[]);
+  assert.deepEqual(result.work.authorization_request.allowed_operations,[]);
+  assert.equal(result.work.authorization_request.authorization_id,null);
+  assert.equal(result.work.authorization_request.authorized,false);
+  assert.doesNotMatch(JSON.stringify(result.work),/maloney2323|create_issue|external_send/);
+  assert.equal(result.execution.status,'NOT_EXECUTED');
  }
 });
