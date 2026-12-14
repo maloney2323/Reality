@@ -2,8 +2,9 @@
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
 import {interpretPrivateChatRead,reviewExplicitLookup,suggestWorkCategories,proposeInventoryPositions} from '../../src/reality-model-gateway-v0.1.js';
-import {isProportionalReadOnlyChat,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,planAuthenticatedChatReads}
+import {generateTemporaryReadOnlyReply,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,planAuthenticatedChatReads}
  from '../../src/reality-chat-proportional-readonly-v1.js';
+import {requireChatWorkDatabase,verifyChatWorkIntake} from '../../src/reality-chat-durable-intake-boundary-v1.js';
 import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigger-v1.0.js';
 import {collectOptionalChatEvidence,incidentReadCheck} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readMaintenanceChatProgress} from '../../src/reality-maintenance-chat-progress-v1.js';
@@ -253,35 +254,28 @@ export default async function handler(req,res){
   // Text never selects another intelligence pipeline. The only separate
   // transaction is an explicit authenticated UI command that changes a goal.
   const readOnlyTurn=goalCommand==null;
-  // The inbox receives every saved user row. Preserve its existing pre-save
-  // veto on an unconfigured deployment, without using it as a read plan.
-  const requireWorkDatabase=()=>{
-  // The isolated preview has the database's shared goal/user publication
-  // lock installed. Never permit the older non-atomic assistant insert path.
-  if(process.env.REALITY_ATOMIC_GOAL_PUBLICATION_ENABLED!=='true')
-   fail('CHAT_ATOMIC_GOAL_PUBLICATION_REQUIRED',503);
-  // Use the SAME canonical Continuity + Reliability pipeline as benchmarks,
-  // but only on a configuration independently restricted to this signed-in
-  // user's isolated preview project. Never silently fall back to unmonitored chat.
-  if(process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true'||
-     process.env.REALITY_CONTINUOUS_RELIABILITY_ENABLED!=='true'||
-     process.env.REALITY_SEMANTIC_REVIEW_ENABLED!=='true')
-   fail('CHAT_UNIFIED_RELIABILITY_REQUIRED',503);
-  const isolated=resolveReliabilityBenchmarkDb();
-  if(!isolated||isolated.url!==session.config.url||
-     isolated.project!==process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF)
-    fail('CHAT_PRIVATE_LEDGER_SCOPE_MISMATCH',503);
-
-   return isolated;
-  };
+  // A client may explicitly request LESS authority, never more. Keep the
+  // temporary decision sticky if the server recovers between intake and reply.
+  const temporaryOnly=req.body?.temporary_reply_only===true;
+  if(temporaryOnly&&goalCommand)fail('CHAT_TEMPORARY_GOAL_MUTATION_FORBIDDEN',409);
+  const requireWorkDatabase=()=>requireChatWorkDatabase(session);
   let isolated=null;
-  if(readOnlyTurn){
-   isolated=resolvePrivateConversationDatabase(session);
-   try{requireWorkDatabase()}catch(error){
-    if(!isProportionalReadOnlyChat({message:text}))throw error;
-   }
-  }else{
-   isolated=requireWorkDatabase();
+  try{
+   if(!temporaryOnly)isolated=await verifyChatWorkIntake(session,conversationId);
+  }catch(error){
+   if(!readOnlyTurn)throw error;
+  }
+  if(!isolated){
+   stage='TEMPORARY_CHAT_WITHOUT_WORK_INTAKE';
+   const answer=await generateTemporaryReadOnlyReply({message:text,
+    apiKey:String(process.env.REALITY_STANDALONE_OPENAI_API_KEY||process.env.OPENAI_API_KEY||''),
+    model:process.env.REALITY_CHAT_OPENAI_MODEL||'gpt-4.1-mini'});
+   return res.status(200).json({ok:true,conversation_id:conversationId,
+    original_request_id:requestId,answer,read_only_conversation:true,transient_answer_only:true,
+    current_message_persisted:Boolean(previouslySavedUser),
+    continuity:{current_answer_persisted:false,goal_publication_atomicity:'UNAVAILABLE'},
+    reliability:{chat_lane:'TEMPORARY_NO_WORK_INTAKE',transient_answer_not_a_receipt:true},
+    execution:{status:'NOT_EXECUTED',external_actions_authorized:false,installation_authorized:false}});
   }
   stage=readOnlyTurn?'READ_ONLY_OWNER_ATOMIC_EPOCH':
    'CONTINUITY_RECONSTRUCTION';

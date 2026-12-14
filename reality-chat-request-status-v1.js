@@ -68,7 +68,7 @@
   const actualWork=Boolean(legitimateDevelopment||chain||broker);
   // Never show ordinary conversational PENDING / NEEDS_AUTHORIZED_SCOPE /
   // model-advice checks as a nine-step "operational" workflow.
-  if(state.answer&&!actualWork){
+  if(state.temporaryReply||(state.answer&&!actualWork)){
    block.hidden=true;
    return;
   }
@@ -173,7 +173,7 @@
  }
  async function readback(){
   const state=current;
-  if(!state||state.reading||state.answer||document.hidden)return;
+  if(!state||state.temporaryReply||state.reading||state.answer||document.hidden)return;
   state.reading=true;
   try{
    const response=await fetch(
@@ -295,6 +295,12 @@
   state.activityLabel=activityLabels[d.stage];render();
  });
  window.addEventListener('reality:chat-request-started',start);
+ window.addEventListener('reality:chat-temporary-reply',event=>{
+  const state=current,d=event.detail||{};
+  if(!state||d.conversation_id!==state.conversationId||d.request_id!==state.requestId)return;
+  state.complete=true;state.temporaryReply=true;
+  stopClocks();render();
+ });
  window.addEventListener('reality:chat-request-failed',event=>{
   const state=current;
   if(!state||event.detail?.request_id!==state.requestId)return;

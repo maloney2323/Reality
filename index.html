@@ -8116,7 +8116,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
        /work:[a-f0-9]{32}/i.test(value))}
   }));
   el('privateSend').disabled=true;
-  let intakeVerified=false,responseFailureStage=null;
+  let intakeVerified=false,temporaryOnly=false,responseFailureStage=null;
   status('Sending your message. Reality will show independently verified delivery and response stages below it.');
   try{
    // A conversation is durably accepted before model/reliability processing.
@@ -8132,9 +8132,13 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
     if(typeof saved?.stage==='string'&&
        /^[A-Z][A-Z0-9_]{3,80}$/.test(saved.stage))
      responseFailureStage=saved.stage;
-    if(!accepted.ok||saved?.ok!==true||saved.saved!==true||
+    temporaryOnly=accepted.ok&&saved?.ok===true&&saved.saved===false&&
+     saved.temporary_reply_only===true&&saved.request_id===sentRequest&&
+     saved.conversation_id===sentConversation&&saved.execution_authorized===false&&
+     saved.installation_authorized===false;
+    if(!temporaryOnly&&(!accepted.ok||saved?.ok!==true||saved.saved!==true||
        !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(saved.request_id||'')||
-       !/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(saved.source_ref||'')){
+       !/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(saved.source_ref||''))){
      const code=String(saved?.error||'CHAT_USER_SAVE_READBACK_UNVERIFIED');
      throw Error(/^[A-Z][A-Z0-9_]{3,119}$/.test(code)?code:
       'CHAT_USER_SAVE_READBACK_UNVERIFIED');
@@ -8163,47 +8167,52 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
     }catch{/* A readback problem never proves that the saved row is absent. */}
     if(!saved?.ok||saved.saved!==true)throw intakeError;
    }
-   // The server may have recovered an earlier saved, unanswered request
-   // after the old HTTP acknowledgment was lost. Use the original request
-   // ID for cognition, status and recovery; NEVER insert another message.
-   if(saved.request_id!==sentRequest){
-    const previousRequestId=sentRequest;
-    sentRequest=saved.request_id;
-    pendingBubble.dataset.requestId=sentRequest;
-    window.dispatchEvent(new CustomEvent('reality:chat-request-rebound',{
-     detail:{conversation_id:sentConversation,previous_request_id:previousRequestId,
-      request_id:sentRequest,source_ref:saved.source_ref}
+   if(temporaryOnly&&goalCommand)throw Error('CHAT_TEMPORARY_GOAL_MUTATION_FORBIDDEN');
+   if(!temporaryOnly){
+    // The server may have recovered an earlier saved, unanswered request
+    // after the old HTTP acknowledgment was lost. Use the original request
+    // ID for cognition, status and recovery; NEVER insert another message.
+    if(saved.request_id!==sentRequest){
+     const previousRequestId=sentRequest;
+     sentRequest=saved.request_id;
+     pendingBubble.dataset.requestId=sentRequest;
+     window.dispatchEvent(new CustomEvent('reality:chat-request-rebound',{
+      detail:{conversation_id:sentConversation,previous_request_id:previousRequestId,
+       request_id:sentRequest,source_ref:saved.source_ref}
+     }));
+    }
+    intakeVerified=true;
+    window.dispatchEvent(new CustomEvent('reality:chat-intake-saved',{
+     detail:{conversation_id:sentConversation,request_id:sentRequest,
+      source_ref:saved.source_ref,duplicate_content:saved.duplicate_content===true,
+      replayed:saved.replayed===true||saved.recovered_from_exact_owner_readback===true}
     }));
-   }
-   intakeVerified=true;
-   window.dispatchEvent(new CustomEvent('reality:chat-intake-saved',{
-    detail:{conversation_id:sentConversation,request_id:sentRequest,
-     source_ref:saved.source_ref,duplicate_content:saved.duplicate_content===true,
-     replayed:saved.replayed===true||saved.recovered_from_exact_owner_readback===true}
-   }));
-   if(pendingBubble.isConnected)
-    pendingBubble.querySelector('.label').textContent='YOU · SAVED AND VERIFIED';
-   window.realityJustSavedWorkRequest={conversation_id:sentConversation,
-    request_id:sentRequest};
-   // Restore the PRE-EXISTING explicit owner Chat command. The prior simple
-   // Chat checked the authenticated shift controller before any new Start.
-   // No broad LLM intent inference, no duplicate shift, no worker dispatch
-   // from this UI, and no new installation authority. Ordinary Chat remains
-   // on its original saved-request cognition path.
-   if(!goalCommand){
-    const {interpretChatShiftProposal}=await import('/reality-owner-chat-shift-command-v1.js');
-    const proposal=interpretChatShiftProposal(value);
-    if(proposal){
-     window.dispatchEvent(new CustomEvent('reality:open-shift-plan',{detail:proposal}));
-     status('Your shift request is saved. Review the exact proposal in Chat before authorizing any work.');
+    if(pendingBubble.isConnected)
+     pendingBubble.querySelector('.label').textContent='YOU · SAVED AND VERIFIED';
+    window.realityJustSavedWorkRequest={conversation_id:sentConversation,
+     request_id:sentRequest};
+    // Restore the PRE-EXISTING explicit owner Chat command. The prior simple
+    // Chat checked the authenticated shift controller before any new Start.
+    // No broad LLM intent inference, no duplicate shift, no worker dispatch
+    // from this UI, and no new installation authority. Ordinary Chat remains
+    // on its original saved-request cognition path.
+    if(!goalCommand){
+     const {interpretChatShiftProposal}=await import('/reality-owner-chat-shift-command-v1.js');
+     const proposal=interpretChatShiftProposal(value);
+     if(proposal){
+      window.dispatchEvent(new CustomEvent('reality:open-shift-plan',{detail:proposal}));
+      status('Your shift request is saved. Review the exact proposal in Chat before authorizing any work.');
+     }
     }
    }
-   status('Your message is saved in Reality. Preparing the conversation answer.');
+   status(temporaryOnly?'Work intake is unavailable. Preparing a temporary reply.':
+    'Your message is saved in Reality. Preparing the conversation answer.');
    const r=await fetch('/api/reality/personal-chat',{method:'POST',
     credentials:'same-origin',signal:AbortSignal.timeout(95000),
     headers:{'content-type':'application/json',accept:goalCommand?'application/json':'application/x-ndjson'},
     body:JSON.stringify({conversation_id:sentConversation,request_id:sentRequest,
-      message:value,...(goalCommand?{goal_command:goalCommand}:{})})});
+      message:value,...(goalCommand?{goal_command:goalCommand}:{}),
+      ...(temporaryOnly?{temporary_reply_only:true}:{})})});
    const data=await readRealityChatResponse(r,sentConversation,sentRequest);
    if(typeof data?.stage==='string'&&/^[A-Z][A-Z0-9_]{3,80}$/.test(data.stage))
     responseFailureStage=data.stage;
@@ -8211,22 +8220,25 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
     const code=String(data?.error||'CHAT_RESPONSE_UNAVAILABLE');
     throw Error(/^[A-Z][A-Z0-9_]{3,119}$/.test(code)?code:'CHAT_RESPONSE_UNAVAILABLE');
    }
+   const temporaryIntakeLane=data.reliability?.chat_lane==='TEMPORARY_NO_WORK_INTAKE'&&
+    typeof data.current_message_persisted==='boolean';
    const transientAnswer=data.transient_answer_only===true&&
     data.read_only_conversation===true&&
-    data.original_request_id===sentRequest&&
+    data.original_request_id===sentRequest&&data.conversation_id===sentConversation&&
     data.continuity?.current_answer_persisted===false&&
     data.continuity?.goal_publication_atomicity==='UNAVAILABLE'&&
-    data.reliability?.chat_lane==='PROPORTIONAL_READ_ONLY'&&
+    (data.reliability?.chat_lane==='PROPORTIONAL_READ_ONLY'||temporaryIntakeLane)&&
     data.reliability?.transient_answer_not_a_receipt===true&&
     data.execution?.external_actions_authorized===false&&
     data.execution?.installation_authorized===false;
    if(typeof data.answer!=='string'||!data.answer.trim()||
       (!transientAnswer&&data.continuity?.current_answer_persisted!==true))
     throw Error('CHAT_ANSWER_DURABILITY_NOT_VERIFIED');
+   const unsavedTurn=transientAnswer&&temporaryIntakeLane&&!data.current_message_persisted;
    el('privateGoalCommand').value='';
    if(pendingBubble.isConnected)
     pendingBubble.querySelector('.label').textContent=transientAnswer?
-     'YOU · SAVED · ANSWER NOT YET PERSISTED':
+     (unsavedTurn?'YOU · TEMPORARY · NOT SAVED':'YOU · SAVED · ANSWER NOT YET PERSISTED'):
      'YOU · RETURNED WITH VERIFIED ANSWER';
    // The server independently verified its saved answer before returning 200.
    // Display it now; the GET readback below replaces temporary DOM entries
@@ -8240,8 +8252,15 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
    }
    if(transientAnswer){
     // Do not reload history here: the temporary answer is intentionally not
-    // persisted, and a reload would silently erase it. The original user turn
-    // remains saved and is eligible for the existing exact-ID recovery control.
+    // persisted, and a reload would silently erase it.
+    if(temporaryIntakeLane){
+     window.dispatchEvent(new CustomEvent('reality:chat-temporary-reply',{detail:{
+      conversation_id:sentConversation,request_id:sentRequest
+     }}));
+     status(unsavedTurn?'Temporary reply. This request did not save or queue a new message.':
+      'Your message was already saved. This temporary reply is not a work receipt.');
+     return;
+    }
     const ownerRecordsUnavailable=Array.isArray(data.contextual_readback_status?.unavailable_sources)&&
      data.contextual_readback_status.unavailable_sources.includes('owner_context');
     status(ownerRecordsUnavailable?

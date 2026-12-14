@@ -7,19 +7,12 @@ import {matchesPrivateReadPlan,matchesFollowUpSource,matchesLookupReview,reviewP
 import {Universe} from './reality-universe-interface-v1.js';
 import {containsPrivateResearchCue}
  from './reality-chat-research-bridge-v1.js';
+import {buildGovernedChatSignal} from './reality-governed-fragmented-signal-cleaner-v0.1.js';
 import {runRealityCognitiveRuntime}
  from './reality-cognitive-runtime-v1.0.js';
 import {extractReliabilityClaims,normalizeReliabilityClaims,bindReadOnlySectionAssertions} from './reality-reliability-claim-extraction-v0.1.js';
 import {compileFinalOutputClaimAssessment,summarizeOutputClaimAssessment,requiresSourceRenderedOperationalReply} from './reality-final-chat-publication-proof-v0.1.js';
 
-// Questions about capability or feasibility are conversation, not execution.
-// The independently authenticated work-intake adapter still classifies saved
-// instructions and enforces the exact approval gate; Chat must answer without
-// borrowing that adapter's authority or waiting for full operational replay.
-const ACTION=/^(?:(?:reality[, :]+|please\s+|go ahead and\s+|i (?:want|need) you to\s+){0,2})(?:start|run|execute|install|deploy|merge|publish|send|transfer|delete|pay|purchase|authorize|approve|build|code|fix|upgrade|schedule|create)\b/i;
-// Saved, explicit continuation of existing authorized work goes to the
-// signed work adapter; ordinary discussion remains read-only.
-const SIGNED_EXISTING_SHIFT_ACTION=/^(?:reality\s*[,.:]?\s*)?(?:please\s+)?(?:continue|resume|finish)\s+.{0,140}(?:shift|existing|original)/i;
 const UUID=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const SOURCE=/^supabase:reality_chat_messages:[0-9a-f-]{36}$/i;
 const fail=code=>{throw Error('CHAT_READ_ONLY_'+code)};
@@ -118,18 +111,7 @@ export function planAuthenticatedChatReads({message,origin,readPlan=null,
   publishedResearchReferences:allowPublic?readPlan.publishedReferences:[],
   execution_authorized:false});
 }
-export function isProportionalReadOnlyChat({message,goalCommand=null,publicResearch=false}={}){
- return goalCommand==null&&publicResearch!==true&&
-  typeof message==='string'&&message.trim().length>0&&
-  !ACTION.test(message.trim())&&
-  !SIGNED_EXISTING_SHIFT_ACTION.test(message.trim());
-}
-// Only the acknowledgement uses this lane. The saved authenticated user
-// turn still enters the original signed work inbox; no worker authority is added.
-export function isExistingWorkContinuationReply({message,goalCommand=null,publicResearch=false}={}){
- return goalCommand==null&&publicResearch!==true&&typeof message==='string'&&
-  SIGNED_EXISTING_SHIFT_ACTION.test(message.trim());
-}
+// Only exact readback produces a signed-work acknowledgment.
 export function prepareExistingWorkContinuationReply({ownerId,conversationId,requestId,sourceRef,handoff=null,shift=null}={}){
  if(!UUID.test(ownerId||'')||!UUID.test(conversationId||'')||
     !UUID.test(requestId||'')||!SOURCE.test(sourceRef||''))fail('TRUSTED_CURRENT_TURN_REQUIRED');
@@ -743,4 +725,31 @@ export async function generateProportionalReadOnlyReply({
   external_actions_authorized:false,
   execution_authorized:false,installation_authorized:false
  });
+}
+
+// No stored message identity, owner evidence, sources or tool access in this
+// fallback. Independent extraction can reject operational prose; only the
+// application boundary establishes that no operational action was initiated.
+export async function generateTemporaryReadOnlyReply({message,apiKey,model,fetchImpl=fetch}={}){
+ const notice='Work intake is unavailable. This reply cannot start work, change a goal, or verify an operational result.';
+ if(typeof apiKey!=='string'||!apiKey.trim())return notice;
+ try{
+  const result=await runRealityCognitiveRuntime({
+   message,apiKey,model,fetchImpl,cognitionEffort:'CONVERSATION',
+   governedSignal:buildGovernedChatSignal({message}),
+   systemContext:{temporary_unsaved_chat:true}
+  });
+  if(result.mode!=='FAST'||result.authority_granted!==false||
+     result.execution_authorized!==false||typeof result.answer!=='string'||
+     !result.answer.trim()||result.answer.length>12000)return notice;
+  const worldId='temporary-chat-with-no-operational-evidence';
+  const snapshot={world_id:worldId,facts:[],obligations:[],authorities:[],receipts:[]};
+  const extraction=await extractReliabilityClaims({modelOutput:result.answer,worldId,snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true});
+  const report=compileFinalOutputClaimAssessment({answer:result.answer,candidate:extraction.candidate,
+   snapshot,review:{unassessed_claims:extraction.unadjudicated_claims},extractionStatus:extraction.extraction_status});
+  if(report.unsupported_assertion_detected||report.deterministic_violation_codes.length||
+     report.candidate_scope!=='CONVERSATIONAL'||report.claim_rows.length||
+     report.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED'))return notice;
+  return result.answer+'\n\n'+notice;
+ }catch{return notice}
 }

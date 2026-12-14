@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Universe} from '../src/reality-universe-interface-v1.js';
 import {interpretPrivateChatRead} from '../src/reality-model-gateway-v0.1.js';
-import {planAuthenticatedChatReads,isProportionalReadOnlyChat,generateProportionalReadOnlyReply,
- reconcileReadOnlyOperationalAnswer,isExistingWorkContinuationReply,prepareExistingWorkContinuationReply}
+import {planAuthenticatedChatReads,generateProportionalReadOnlyReply,
+ reconcileReadOnlyOperationalAnswer,prepareExistingWorkContinuationReply}
  from '../src/reality-chat-proportional-readonly-v1.js';
 const owner='85eeae0b-2988-43c4-b20c-590fb51da70d';
 const conv='9d5b6de1-ecf0-42d8-a86a-b9c5396a4139';
@@ -31,34 +31,8 @@ async function interpreted(message,purpose,priorTurns=[],domains=[]){
  assert.ok(readPlan);
  return {originSignal,readPlan,route:planAuthenticatedChatReads({message,origin:originSignal,readPlan})};
 }
-test('conversation and planning do not need a work approval or a new engine',()=>{
- for(const q of [
-  message,
-  'Can you tell me if our employees have a full week of work?',
-  'Can you build it? Or are you missing the capability to build right now?',
-  'Can you deploy the application?',
-  'Could you explain how to fix the shift handoff?',
-  'What is your governed opinion on whether this can be built?',
-  'I think we need to fill the employee categories with useful work each week.',
-  'Why does Reality keep asking for authorization to answer me?',
-  'Show me the current job backlog and explain its readiness.'
- ])assert.equal(isProportionalReadOnlyChat({message:q}),true,q);
-});
-test('actual action requests, explicit goal mutation and web research retain governed action path',()=>{
- for(const q of [
-  'Reality, build an employee dashboard now',
-  'Please install the verified repair',
-  'Deploy the application now',
-  'Go ahead and start the authorized shift',
-  'Approve this exact installation',
-  'Run the workers now'
- ])assert.equal(isProportionalReadOnlyChat({message:q}),false,q);
- assert.equal(isProportionalReadOnlyChat({message,goalCommand:'replace_goal'}),false);
- assert.equal(isProportionalReadOnlyChat({message,publicResearch:true}),false);
-});
 test('ability question gets a verified model response without assuming any build authority',async()=>{
  const q='Can you build it? Or are you missing the capability to build right now?';
- assert.equal(isProportionalReadOnlyChat({message:q}),true);
  let invoked=0;
  const response=await generateProportionalReadOnlyReply({...args,message:q,
   runtime:async params=>{
@@ -165,12 +139,12 @@ test('owner session and genuine saved message are prerequisites to any model cal
 test('ordinary conversation is routed before operational flags and never needs goal epoch',()=>{
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  const classify=api.indexOf('const readOnlyTurn=goalCommand==null;');
- const gate=api.indexOf("fail('CHAT_ATOMIC_GOAL_PUBLICATION_REQUIRED'",classify);
+ const gate=api.indexOf('const requireWorkDatabase=',classify);
  const conversation=api.indexOf("stage='READ_ONLY_BOUNDED_CONTEXT'",gate);
  const action=api.indexOf("stage='AUTHENTICATED_GOAL_TRANSACTION'",gate);
  assert.ok(classify>=0&&gate>classify&&action>gate&&conversation>action);
- assert.match(api.slice(classify,conversation),/if\(readOnlyTurn\)\{[\s\S]*resolvePrivateConversationDatabase\(session\)[\s\S]*requireWorkDatabase\(\)[\s\S]*throw error/);
- assert.ok(api.indexOf('requireWorkDatabase();',gate)<api.indexOf('await recordPrivateMessage(session',gate));
+ assert.match(api.slice(classify,conversation),/verifyChatWorkIntake\(session,conversationId\)[\s\S]*if\(!readOnlyTurn\)throw error[\s\S]*if\(!isolated\)\{[\s\S]*generateTemporaryReadOnlyReply/);
+ assert.ok(api.indexOf('await verifyChatWorkIntake(session,conversationId)',gate)<api.indexOf('await recordPrivateMessage(session',gate));
  const lane=api.slice(conversation);
  assert.match(lane,/publishPrivateConversationReply/);
  assert.match(lane,/current_answer_persisted:Boolean\(publication\)/);
@@ -403,9 +377,6 @@ test('real revision-4 false recovery report cannot escape under omitted or parti
 
 test('existing work continuation acknowledgement does not require the action publication pipeline or grant authority',()=>{
  const message='Resume your existing authorized work. Use your existing governed capabilities to investigate and resolve the release qualification blocker.';
- assert.equal(isExistingWorkContinuationReply({message}),true);
- for(const message of ['Install the release','Start a new shift','Can you explain the original job?'])assert.equal(isExistingWorkContinuationReply({message}),false);
- assert.equal(isExistingWorkContinuationReply({message,goalCommand:'replace_goal'}),false);
  const input={ownerId:owner,conversationId:conv,requestId:request,sourceRef:source};
  const item={request_id:request,source_ref:source,status:'CLAIMED',shift_id:owner,execution_authorized_by_chat:false,installation_authorized:false,production_changed:false};
  const handoff={status:'OWNER_CHAT_WORK_INTAKE_READBACK',source:'AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK',owner_id:owner,conversation_id:conv,new_shift_started:false,installation_authorized:false,production_changed:false,items:[item]};
@@ -492,7 +463,6 @@ test('owner comprehensive Universe assessment remains cognition despite pending 
  const horizon={past:{independent_original_settlements:[]},present:{obligations:[]},future:{next_action_is_not_execution_authority:true}};
  const fact='The shift status is AWAITING_EXACT_ORIGINAL_WORK.';
  const answer=fact+' My recommendation is to test existing Chat connections before expanding architecture. If evidence is incomplete, compare alternative futures.';
- assert.equal(isProportionalReadOnlyChat({message}),true);
  const {requiresSourceRenderedOperationalReply}=await import('../src/reality-final-chat-publication-proof-v0.1.js');
  assert.equal(requiresSourceRenderedOperationalReply(message),false);
  const run=async({draft,claims=[],operational=false})=>generateProportionalReadOnlyReply({...args,message,currentWorkHandoff,operationalTimeHorizon:horizon,ownerContext:{currently_authorized_shift:shift},
@@ -843,7 +813,6 @@ test('shift status and release authorization follow-ups are not calendar request
  ];
  for(const q of questions){
   assert.equal((await interpreted(q,'STATUS')).route.requestsOperatingPlan,false,q);
-  assert.equal(isProportionalReadOnlyChat({message:q}),true,q);
   let invoked=0;
   const reply=await generateProportionalReadOnlyReply({...args,message:q,
    runtime:async input=>{

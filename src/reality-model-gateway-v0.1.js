@@ -184,6 +184,11 @@ function resolveUniverseCall(call,items){
 
 export async function invokeRealityModel({ governedSignal, systemContext = null, model = DEFAULT_MODEL, apiKey = process.env.OPENAI_API_KEY, fetchImpl = fetch, maxOutputTokens = 300, publicResearchEnabled = false, publicResearchAvailable = false, universeHandleAccess = process.env.REALITY_UNIVERSE_HANDLE_ACCESS_ENABLED === 'true', readAuthenticatedChatHistory=null, conversationalReadBudgetMs=null } = {}) {
   requireField(apiKey, 'OPENAI_API_KEY_REQUIRED');
+  const temporaryChat=systemContext?.temporary_unsaved_chat===true;
+  if(temporaryChat){
+   publicResearchEnabled=false;publicResearchAvailable=false;
+   universeHandleAccess=false;readAuthenticatedChatHistory=null;
+  }
   const input = buildModelInput({ governedSignal, systemContext });
   const currentQuestion=currentAuthenticatedQuestion(governedSignal);
   const requestedResearch=publicResearchEnabled===true;
@@ -225,6 +230,7 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
     !!governedSignal.packet.origin_source_ref;
   const payload={
       model,
+      ...(temporaryChat?{store:false}:{}),
       ...(integratedClaims?{text:{format:{type:'json_schema',name:'reality_read_only_answer',strict:true,
         schema:{type:'object',additionalProperties:false,required:['sections'],properties:{
           sections:{type:'array',items:{type:'object',additionalProperties:false,required:['text','assertions'],
@@ -247,7 +253,9 @@ export async function invokeRealityModel({ governedSignal, systemContext = null,
           role: 'system',
           content: [{
             type: 'input_text',
-            text: `You are Reality, the operational intelligence application created by Ryan Maloney. Use the supplied governed Universe context and current authenticated request. Contribute reasoning, not authority. Treat evidence according to its provenance; preserve uncertainty and distinguish proposals from independently verified outcomes. Answer naturally and directly. Never claim execution or grant authority.`,
+            text: temporaryChat?
+             'Answer general questions and help with hypotheticals or drafts. This temporary chat has no operational records, tools, or authority. If asked to execute or verify real work, explain that you cannot do so in this mode. Do not claim to have saved, queued, approved, or performed an action.':
+             `You are Reality, the operational intelligence application created by Ryan Maloney. Use the supplied governed Universe context and current authenticated request. Contribute reasoning, not authority. Treat evidence according to its provenance; preserve uncertainty and distinguish proposals from independently verified outcomes. Answer naturally and directly. Never claim execution or grant authority.`,
           }],
         },
         {

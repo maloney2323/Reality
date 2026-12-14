@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {isProportionalReadOnlyChat}
- from '../src/reality-chat-proportional-readonly-v1.js';
 import {CHAT_WORK_CAPABILITIES,isExplicitSignedShiftContinuation,
  continueSignedExistingEmployeeShift,readSignedExistingShiftWakeStatus,
  processSignedSavedChatWork,recoverSignedExistingShiftIntent}
@@ -140,9 +138,6 @@ test('transport is an idempotent signed service-only adaptation, never an instal
 });
 
 test('Chat composer uses the governed evidence route for same-shift continuation',()=>{
- assert.equal(isProportionalReadOnlyChat({message}),false);
- assert.equal(isProportionalReadOnlyChat({message:'Please resume the existing shift'}),false);
- assert.equal(isProportionalReadOnlyChat({message:'Can we discuss the shift?'}),true);
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  assert.doesNotMatch(html,/work_status_requested:/);
  assert.match(html,/reality:chat-intake-saved/);
