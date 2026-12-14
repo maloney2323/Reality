@@ -318,6 +318,7 @@ test('saved build buttons work after login without history event and distinguish
     'CHAT_WORK_NEW_DEVELOPMENT_NOT_ADMITTED':
     requests.at(-1).body.action==='ADVANCE_SIGNED_NEW_DEVELOPMENT'?
     'CHAT_WORK_NEW_DEVELOPMENT_DRAFT_BLOCKED':
+    requests.at(-1).body.action==='INSPECT_VERIFIED_WORK'?'CHAT_WORK_NEW_DEVELOPMENT_ELIGIBLE':
     'CHAT_WORK_NEW_DEVELOPMENT_ADMITTED_AND_READ_BACK',
    worker_status:requests.at(-1).body.action==='ADVANCE_SIGNED_NEW_DEVELOPMENT'?
     'CHAT_NEW_DEVELOPMENT_MODEL_CREDENTIAL_UNAVAILABLE':undefined,
@@ -327,28 +328,24 @@ test('saved build buttons work after login without history event and distinguish
  const panel=container.children[0];
  assert.equal(panel.hidden,false,'saved work control is visible without a history event');
  const finder=panel.children[2].children[0];
- assert.match(finder.textContent,/Find my saved build request/);
+ assert.match(finder.textContent,/Find saved work/);
  assert.equal(requests.length,0,'mounting the control never starts or reads work');
  await finder.onclick();
- assert.equal(requests.length,2);
  assert.equal(requests[0].method,'GET');
  assert.match(requests[0].url,/\/api\/reality\/personal-chat\?conversation_id=/);
- assert.equal(requests[1].body.action,'READ_SIGNED_NEW_DEVELOPMENT_STATUS');
- assert.match(panel.children[1].textContent,/no admitted development record/);
- const buttons=panel.children[3].children;
- assert.equal(buttons.length,2);
- assert.match(buttons[0].textContent,/Inspect saved work/);
- assert.match(buttons[1].textContent,/Continue this exact saved build/);
- assert.equal(requests.length,2,'saved-work lookup makes no write');
- await buttons[1].onclick();
- assert.equal(requests.length,4);
- assert.equal(requests[2].method,'POST');
- assert.equal(requests[2].url,'/api/reality/personal-chat-work');
- assert.equal(requests[2].body.action,'PROCESS_SIGNED_WORK_REQUEST');
- assert.equal(requests[3].body.action,'ADVANCE_SIGNED_NEW_DEVELOPMENT');
- assert.equal(requests[2].body.request_id,requestId);
- assert.equal(requests[3].body.request_id,requestId);
- assert.equal(requests[2].body.conversation_id,conversationId);
+ assert.ok(requests.slice(1).every(x=>x.body.action.startsWith('READ_SIGNED_')));
+ const pick=panel.children[3].children.find(x=>x.textContent.includes('source-code repair'));
+ assert.ok(pick);
+ await pick.onclick();
+ assert.equal(requests.at(-1).body.action,'INSPECT_VERIFIED_WORK');
+ assert.equal(requests.at(-1).body.request_id,requestId);
+ assert.match(panel.children[1].textContent,/no durable admission/);
+ const advance=panel.children[3].children.find(x=>/Continue this exact saved build/.test(x.textContent));
+ assert.ok(advance);
+ assert.ok(!requests.some(x=>x.body?.action==='PROCESS_SIGNED_WORK_REQUEST'));
+ await advance.onclick();
+ assert.deepEqual(requests.slice(-2).map(x=>x.body.action),['PROCESS_SIGNED_WORK_REQUEST','ADVANCE_SIGNED_NEW_DEVELOPMENT']);
+ assert.ok(requests.slice(-2).every(x=>x.body.request_id===requestId&&x.body.conversation_id===conversationId));
  assert.match(panel.children[1].textContent,/REAL BUILD BLOCKER/);
 });
 
@@ -622,8 +619,8 @@ test('saved PR on mobile displays independent CI next step and records actual ve
  },AbortSignal,Date,encodeURIComponent});
  const panel=container.children[0];
  await panel.children[2].children[0].onclick();
- assert.equal(requests.length,2,'authenticated history GET and one read-only status POST');
- assert.equal(requests[1].body.action,'READ_SIGNED_NEW_DEVELOPMENT_STATUS');
+ assert.equal(requests.length,3,'authenticated history GET and two bounded receipt reads');
+ assert.deepEqual(requests.slice(1).map(x=>x.body.action),['READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS','READ_SIGNED_NEW_DEVELOPMENT_STATUS']);
  assert.match(panel.children[1].textContent,/CANDIDATE_STAGED/);
  const buttons=panel.children[3].children;
  assert.equal(buttons.length,3,'read-only Inspect, link, governed CI reconciliation');
@@ -633,11 +630,11 @@ test('saved PR on mobile displays independent CI next step and records actual ve
  assert.match(panel.children[4].textContent,/GitHub draft PR contains code/);
  assert.match(panel.children[4].textContent,/○ Independent CI/);
  await buttons[2].onclick();
- assert.equal(requests.length,4,'one exact CI write plus one read-only final receipt check');
- assert.equal(requests[2].body.action,'ADVANCE_SIGNED_NEW_DEVELOPMENT');
- assert.equal(requests[3].method,'GET');
- assert.match(requests[3].url,/personal-genuine-loop-status/);
- assert.equal(requests[2].body.request_id,requestId);
+ assert.equal(requests.length,5,'one exact CI write plus one read-only final receipt check');
+ assert.equal(requests[3].body.action,'ADVANCE_SIGNED_NEW_DEVELOPMENT');
+ assert.equal(requests[4].method,'GET');
+ assert.match(requests[4].url,/personal-genuine-loop-status/);
+ assert.equal(requests[3].body.request_id,requestId);
  assert.match(panel.children[1].textContent,/INDEPENDENT SOURCE\/SYNTAX CI VERIFIED/);
  assert.match(panel.children[4].textContent,/✓ Independent CI recorded/);
 });
@@ -740,7 +737,7 @@ test('existing signed shift notice has a real X; dismissal persists across saved
   getItem:key=>storage.get(key)||null,
   setItem:(key,value)=>{storage.set(key,value)}
  };
- const makeFixture=()=>{
+ const makeFixture=({receipt=true}={})=>{
   const events=new Map(),dom={};
   function element(tag='section'){
    return {tagName:tag.toUpperCase(),textContent:'',hidden:false,style:{},children:[],
@@ -773,7 +770,12 @@ test('existing signed shift notice has a real X; dismissal persists across saved
    getElementById:id=>dom[id]||null,
    createElement:element
   },AbortSignal,fetch:async(url,opt)=>{
-   fetches.push({url,method:opt.method,action:JSON.parse(opt.body).action});
+   const action=JSON.parse(opt.body).action;
+   fetches.push({url,method:opt.method,action});
+   if(!receipt)return {ok:true,status:200,json:async()=>({
+    ok:true,status:action==='READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS'?'CHAT_EXISTING_SHIFT_NO_WAKE_RECEIPT':'CHAT_WORK_NEW_DEVELOPMENT_NOT_ADMITTED',
+    request_id:requestId,source_ref,installation_authorized:false,production_changed:false
+   })};
    return {ok:true,status:200,json:async()=>({
     ok:true,status:'CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED',
     capability_id:'governed-existing-shift-continuation',
@@ -788,7 +790,7 @@ test('existing signed shift notice has a real X; dismissal persists across saved
    events.get('reality:saved-chat-readback')({detail:{
     conversation_id:conversationId,
     messages:[{role:'user',request_id:requestId,source_ref,
-     text:'Reality, continue the existing authorized shift.',
+     text:'Retoma lo pendiente del turno que ya autoricé.',
      created_at:'2026-11-20T23:00:00Z'}]
    }});
    for(let i=0;i<7;i++)await new Promise(resolve=>setImmediate(resolve));
@@ -821,6 +823,14 @@ test('existing signed shift notice has a real X; dismissal persists across saved
  assert.equal(receipts(reloaded.work).length,0,'dismissed notice stays gone after browser reload');
  assert.equal(reloaded.transcript.children.length,0);
  assert.ok(fetches.every(x=>x.action==='READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS'));
+ storage.clear();
+ const empty=makeFixture({receipt:false});
+ const start=fetches.length;
+ await empty.rehydrate();
+ assert.equal(receipts(empty.work).length,0,'absence of a receipt cannot imply pending work');
+ assert.deepEqual(fetches.slice(start).map(x=>x.action),[
+  'READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS','READ_SIGNED_NEW_DEVELOPMENT_STATUS']);
+
 });
 
 test('explicit existing-shift continuation retains safety PROHIBITIONS without authorizing installation',async()=>{

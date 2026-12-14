@@ -190,8 +190,8 @@ test('reload timeline renders persisted signed shift receipt, not a second work 
   import.meta.url),'utf8');
  assert.match(js,/READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS/);
  assert.match(js,/CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED/);
- assert.match(js,/const signedShiftCommand=text=>/);
- assert.match(js,/signedShiftCommand\(m\.text\)/);
+ assert.doesNotMatch(js,/signedShiftCommand|possibleShiftIntent/);
+ assert.match(js,/readSavedWorkReceipt\(ref\)/);
  const api=readFileSync(new URL('../api/reality/personal-chat-work.js',
   import.meta.url),'utf8');
  assert.match(api,/await readSignedExistingShiftWakeStatus\(args\)/);
@@ -259,7 +259,7 @@ test('natural-language signed intent is recoverable by exact read-only source wi
 
 test('existing Chat timeline can restore the durable intent without reporting worker execution',()=>{
  const js=readFileSync(new URL('../reality-chat-direct-work-handoff-v1.js',import.meta.url),'utf8');
- assert.match(js,/possibleShiftIntent\(m\.text\)/);
+ assert.match(js,/readSavedWorkReceipt\(ref\)/);
  assert.match(js,/CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED/);
  assert.match(js,/Durable continuation intent recorded \(not execution\)/);
  assert.match(js,/Awaiting governed qualification and independent worker delivery/);

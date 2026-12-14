@@ -35,7 +35,7 @@
  recoverControls.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:8px 0';
  const recoverButton=document.createElement('button');
  recoverButton.type='button';
- recoverButton.textContent='Find my saved build request';
+ recoverButton.textContent='Find saved work';
  recoverControls.append(recoverButton);
  const timeline=document.createElement('div');
  timeline.id='realityChatBuildTimeline';
@@ -315,11 +315,11 @@
    actions.append(inspect);
   }
  }
- async function call(action,ref){
+ async function call(action,ref,timeoutMs=null){
   const response=await fetch('/api/reality/personal-chat-work',{
    method:'POST',credentials:'same-origin',cache:'no-store',
    headers:{'content-type':'application/json'},
-   signal:AbortSignal.timeout(action==='ADVANCE_SIGNED_NEW_DEVELOPMENT'?185000:65000),
+   signal:AbortSignal.timeout(timeoutMs??(action==='ADVANCE_SIGNED_NEW_DEVELOPMENT'?185000:65000)),
    body:JSON.stringify({action,conversation_id:ref.conversation_id,
     request_id:ref.request_id})
   });
@@ -485,7 +485,7 @@
     result.worker_status==='CHAT_NEW_DEV_INDEPENDENT_SOURCE_CI_PENDING';
   const canCheck=phase==='CANDIDATE_STAGED'||pending||
     result?.status==='CHAT_WORK_NEW_DEVELOPMENT_CANDIDATE_STAGED';
-  const canContinue=result?.status==='CHAT_WORK_NEW_DEVELOPMENT_NOT_ADMITTED'||
+  const canContinue=['CHAT_WORK_NEW_DEVELOPMENT_NOT_ADMITTED','CHAT_WORK_NEW_DEVELOPMENT_ELIGIBLE'].includes(result?.status)||
    ['QUEUED','DRAFT_GENERATED','PUBLISH_FENCED'].includes(phase);
   const ciAccepted=result?.development_phase==='CI_VERIFIED'||
      result?.status==='CHAT_WORK_NEW_DEVELOPMENT_CI_VERIFIED';
@@ -537,15 +537,51 @@
   };
   (inline?.actions||actions).append(btn);
  }
- // The durable signed history is looked up by an explicit user click.
- // Do not depend on page-load CustomEvents, event timing or old Chat bubbles.
- // A successful lookup does not authorize execution or installation.
+ // Restore only actual source-matched receipts. Text (including language)
+ // is never a hint to query one worker or to display a pending action.
+ const recentSources=(messages,limit=4)=>messages.filter(m=>m?.role==='user'&&
+  UUID.test(m.request_id||'')&&SOURCE.test(m.source_ref||'')&&
+  Number.isFinite(Date.parse(m.created_at||'')))
+  .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)).slice(0,limit);
+ const sourceRefFor=(conversationId,m)=>({conversation_id:conversationId,
+  request_id:m.request_id,source_ref:m.source_ref});
+ const currentRef=ref=>window.realityActiveConversationId?.()===ref.conversation_id;
+ const persistedShift=status=>['CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED',
+  'CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED'].includes(status);
+ async function readSavedWorkReceipt(ref){
+  const shift=await call('READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS',ref,6000).catch(()=>null);
+  if(!currentRef(ref))return null;
+  if(persistedShift(shift?.status))return shift;
+  const build=await call('READ_SIGNED_NEW_DEVELOPMENT_STATUS',ref,6000).catch(()=>null);
+  return currentRef(ref)&&build?.status==='CHAT_WORK_NEW_DEVELOPMENT_STATUS_READBACK'?build:null;
+ }
+ // A saved request with no receipt stays saved. It is not a pending shift
+ // until the owner explicitly inspects that exact source.
+ async function inspectSavedSource(ref){
+  const result=await call('INSPECT_VERIFIED_WORK',ref);
+  if(!currentRef(ref))return;
+  showCheckedResult(result,ref);
+  if(result.status!=='CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE'||
+     result.action_eligible!==true||isNoticeDismissed(ref))return;
+  const inline=inlineWork(ref,'Saved continuation request. No worker has been started by this check.',result);
+  const recover=document.createElement('button');
+  recover.type='button';recover.textContent='Recover existing shift instruction (no resend)';
+  recover.onclick=async()=>{
+   if(recover.disabled||!currentRef(ref))return;
+   recover.disabled=true;
+   try{
+    const receipt=await call('RECOVER_SIGNED_EXISTING_SHIFT_INTENT',ref);
+    if(currentRef(ref))showCheckedResult(receipt,ref);
+   }catch{
+    if(currentRef(ref))show('Existing shift recovery could not be verified. The original request remains saved.');
+   }finally{recover.disabled=false}
+  };
+  (inline?.actions||actions).append(recover);
+ }
  recoverButton.onclick=async()=>{
   if(recoverButton.disabled)return;
   recoverButton.disabled=true;
-  panel.hidden=false;
-  description.textContent='Reading the authenticated saved conversation (no work is being started)…';
-  actions.replaceChildren();
+  show('Reading the authenticated saved conversation (no work is being started)…');
   try{
    const conversationId=window.realityActiveConversationId?.();
    if(!UUID.test(conversationId||''))throw Error('CHAT_WORK_CONVERSATION_NOT_SELECTED');
@@ -559,55 +595,46 @@
       !Array.isArray(data.messages))
     throw Error(response.status===401?'CHAT_WORK_SIGN_IN_REQUIRED':
       'CHAT_WORK_SAVED_HISTORY_READBACK_UNAVAILABLE');
-   const candidates=data.messages.filter(m=>m?.role==='user'&&
-     UUID.test(m.request_id||'')&&SOURCE.test(m.source_ref||'')&&
-     typeof m.text==='string'&&
-     /\b(?:build|implement|code|repair|fix|develop|upgrade|create|generate)\b/i.test(m.text)&&
-     Number.isFinite(Date.parse(m.created_at||'')))
-     .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
-   if(candidates.length===0){
-    description.textContent='No source-verified build instruction found in this conversation. Nothing was executed. You may send a new build instruction once.';
-    return;
-   }
-   const latest=candidates[0];
-   const ref={conversation_id:conversationId,
-    request_id:latest.request_id,source_ref:latest.source_ref};
-   const preview=latest.text.trim().replace(/\s+/g,' ').slice(0,200);
-   description.textContent='Saved, signed request found: “'+preview+'” · Request '+latest.request_id+
-    '. Review this source before continuing. This lookup made no changes.';
-   // The server reads only this exact signed source from the owner's
-   // durable Chat record. No model call, worker claim or approval occurs.
-   try{
-    const state=await call('READ_SIGNED_NEW_DEVELOPMENT_STATUS',ref);
-    showCheckedResult(state,ref);
-   }catch(err){
-    description.textContent='Saved Chat request found, but work status is not available: '+
-     String(err?.message||'UNVERIFIED')+'. No work was restarted.';
-    const resume=document.createElement('button');
-    resume.type='button';
-    resume.textContent='Continue this exact saved build (no resend)';
-    resume.onclick=async()=>{
-     resume.disabled=true;
-     try{showCheckedResult(await processAndAdvance(ref),ref)}
-     catch(error){description.textContent='Work handoff not verified: '+
-      String(error?.message||'UNVERIFIED')+'. The request remains saved.'}
-     finally{resume.disabled=false}
+   if(window.realityActiveConversationId?.()!==conversationId)return;
+   const recent=recentSources(data.messages,18);
+   const receipts=await Promise.all(recent.slice(0,4).map(async m=>{
+    const ref=sourceRefFor(conversationId,m);
+    const receipt=isNoticeDismissed(ref)?null:await readSavedWorkReceipt(ref);
+    return {ref,receipt};
+   }));
+   if(window.realityActiveConversationId?.()!==conversationId)return;
+   const known=receipts.find(x=>x.receipt);
+   if(known){showCheckedResult(known.receipt,known.ref);return}
+   show(recent.length?'Choose a saved request to check. Nothing has been started.':
+    'No recent authenticated requests were available to check.');
+   for(const m of recent){
+    const ref=sourceRefFor(conversationId,m);
+    const inspect=document.createElement('button');
+    inspect.type='button';
+    inspect.textContent='Check saved request: '+String(m.text||'').trim().slice(0,130);
+    inspect.onclick=async()=>{
+     if(inspect.disabled||!currentRef(ref))return;
+     inspect.disabled=true;
+     try{
+      const receipt=await readSavedWorkReceipt(ref);
+      if(!currentRef(ref))return;
+      if(receipt&&!isNoticeDismissed(ref))showCheckedResult(receipt,ref);
+      else if(!receipt)await inspectSavedSource(ref);
+     }catch{
+      if(currentRef(ref))show('Could not verify this saved request. No work was restarted.');
+     }finally{inspect.disabled=false}
     };
-    actions.append(resume);
+    actions.append(inspect);
    }
-
   }catch(err){
    const code=String(err?.message||'CHAT_WORK_HISTORY_UNAVAILABLE');
-   description.textContent='Could not read your saved work: '+
+   show('Could not read your saved work: '+
     (/^CHAT_WORK_[A-Z0-9_]{4,110}$/.test(code)?code:'CHAT_WORK_HISTORY_UNAVAILABLE')+
-    '. No request was sent or approved.';
-  }finally{
-   recoverButton.disabled=false;
-  }
+    '. No request was sent or approved.');
+  }finally{recoverButton.disabled=false}
  };
- // Rehydrate the most recent *persisted* signed build within its Chat
- // transcript after saved history is rendered. This is a read-only action.
- // No hidden work admission, worker claim or approval on page load.
+ // On reload use the existing, bounded read-only services. Do not call the
+ // classifier, recover a pending instruction, or advance a worker.
  let restoring=false,lastRestored='';
  window.addEventListener('reality:saved-chat-readback',async event=>{
   const x=event.detail||{};
@@ -619,65 +646,19 @@
   if(restoring||!UUID.test(x.conversation_id||'')||
      window.realityActiveConversationId?.()!==x.conversation_id||
      !Array.isArray(x.messages))return;
-  const signedShiftCommand=text=>
-   /^(?:reality\s*[,.:]?\s*)?(?:please\s+)?(?:continue|resume|run|finish|execute)\s+.{0,140}(?:shift|existing|original)/i.test(text)&&
-   !/\b(?:install|deploy|production|approve)\b/i.test(text);
-  // This broad hint chooses a READ ONLY status query, never authority or
-  // execution. The server binds the actual persisted receipt to the source.
-  const possibleShiftIntent=text=>signedShiftCommand(text)||
-   /\b(?:existing|authorized|active|current)\s+(?:(?:authorized|existing|maintenance|employee)\s+){0,2}shift\b/i.test(text);
-  const recent=x.messages.filter(m=>m?.role==='user'&&
-   UUID.test(m.request_id||'')&&SOURCE.test(m.source_ref||'')&&
-   typeof m.text==='string'&&
-   (possibleShiftIntent(m.text)||
-    /\b(?:build|implement|code|repair|fix|develop|upgrade|generate)\b/i.test(m.text)))
-   .sort((a,b)=>Date.parse(b.created_at||'')-Date.parse(a.created_at||''))
-   .slice(0,4);
-  if(!recent.length)return;
   restoring=true;
   try{
-   for(const m of recent){
-    const ref={conversation_id:x.conversation_id,
-     request_id:m.request_id,source_ref:m.source_ref};
-    if(lastRestored===key(ref.conversation_id,ref.request_id)&&activeRef?.request_id===ref.request_id)
-     return;
-    const existingShift=signedShiftCommand(m.text)||possibleShiftIntent(m.text);
-    let result=await call(existingShift?
-     'READ_SIGNED_EXISTING_SHIFT_WAKE_STATUS':
-     'READ_SIGNED_NEW_DEVELOPMENT_STATUS',ref);
-    if(existingShift&&result.status==='CHAT_EXISTING_SHIFT_NO_WAKE_RECEIPT'){
-     // A read-only history restore must not silently claim or classify work.
-     // The explicit recovery action can only bind the already saved source
-     // to the existing shift; it cannot route into new development.
-     const inline=inlineWork(ref,'Saved instruction preserved. No continuation receipt exists yet. Recover the exact instruction without resending it.',{
-      ...result,capability_id:'governed-existing-shift-continuation'});
-     if(inline){
-      const recover=document.createElement('button');
-      recover.type='button';recover.textContent='Recover existing shift instruction (no resend)';
-      recover.onclick=async()=>{
-       if(recover.disabled)return;recover.disabled=true;
-       try{showCheckedResult(await call('RECOVER_SIGNED_EXISTING_SHIFT_INTENT',ref),ref)}
-       catch{inlineWork(ref,'Existing shift recovery could not be verified. The original instruction remains saved.',{
-        ...result,capability_id:'governed-existing-shift-continuation'})}
-       finally{recover.disabled=false}
-      };
-      inline.actions.append(recover);
-      lastRestored=key(ref.conversation_id,ref.request_id);
-      return;
-     }
-     continue;
-    }
-    if(!['CHAT_EXISTING_SHIFT_WAKE_RECEIPT_VERIFIED',
-      'CHAT_EXISTING_SHIFT_CONTINUATION_INTENT_RECORDED',
-      'CHAT_WORK_NEW_DEVELOPMENT_STATUS_READBACK'].includes(result.status))
-     continue;
+   for(const m of recentSources(x.messages)){
+    const ref=sourceRefFor(x.conversation_id,m);
+    if(isNoticeDismissed(ref))continue;
+    if(lastRestored===key(ref.conversation_id,ref.request_id)&&activeRef?.request_id===ref.request_id)return;
+    const result=await readSavedWorkReceipt(ref);
+    if(!currentRef(ref))return;
+    if(!result)continue;
     lastRestored=key(ref.conversation_id,ref.request_id);
     showCheckedResult(result,ref);
     return;
    }
-  }catch{
-   // Saved history is still authoritative. A failed transient status read
-   // cannot create a job, replay a write or claim success.
   }finally{restoring=false}
  });
  // A saved-history update is evidence only. It never automatically replays
