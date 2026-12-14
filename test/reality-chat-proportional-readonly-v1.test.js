@@ -1075,6 +1075,15 @@ test('degraded Chat preserves uncertainty but not an unverified negative outcome
  const r=await checkedTemporary(uncertainShipment,{operational:true,
   claims:[{key:'shipment.delivered',value:'unknown',quote:'No puedo confirmar si el envío llegó.',assertion:'UNCERTAIN'}]});
  assert.ok(r.includes(uncertainShipment));
+ for(const [actor,status,retained] of [
+  ['READER_ADVICE','PROPOSED',true],['REALITY','PROPOSED',false],
+  ['READER_ADVICE','COMPLETED',false],['UNCLEAR','PROPOSED',false]]){
+  const advice='Puedes consultar el comprobante del transportista.';
+  const reviewed=await checkedTemporary(uncertainShipment,{operational:true,
+   claims:[{key:'shipment.delivered',value:'unknown',quote:'No puedo confirmar si el envío llegó.',assertion:'UNCERTAIN'}],
+   actions:[{action_type:'check_readback',target:'shipment',quote:advice,assertion:'AFFIRMED',status,actor}]});
+  assert.equal(reviewed.includes(advice),retained,[actor,status].join('/'));
+ }
  const denied=await checkedTemporary(negativeShipment,{operational:false,
   claims:[{key:'shipment.delivered',value:'false',quote:negativeShipment,assertion:'DENIED'}]});
  assert.ok(!denied.includes(negativeShipment));
