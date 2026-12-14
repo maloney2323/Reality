@@ -24,6 +24,7 @@ const signalCases=[
  ['The destination changed from Rome to Lisbon.','The destination remains Rome.',true],
  ['The destination changed from Rome to Lisbon.','The new destination is Lisbon.',false],
 ];
+const expectedSignalKinds=['PROHIBITION_CONFLICT','PROHIBITION_CONFLICT',null,'UNCERTAINTY_LOST',null,'DROPPED_CONDITION',null,'CORRECTION_IGNORED',null];
 const signalOutcomes=[];
 for(const [i,[message,answer,expected]] of signalCases.entries()){
  const requestId=id(1000+i),sourceRef='supabase:reality_chat_messages:'+id(1100+i);
@@ -40,17 +41,19 @@ for(const [i,[message,answer,expected]] of signalCases.entries()){
   return r;
  };
  const readPlan=await interpretPrivateChatRead({origin,message,requestId,sourceRef,apiKey,model,fetchImpl});
- const separateSemanticReview=readPlan?await reviewPrivateSignalMeaning({origin,readPlan,answer,apiKey,model,fetchImpl}):null;
+ const separateSemanticReview=await reviewPrivateSignalMeaning({origin,readPlan,answer,apiKey,model,fetchImpl});
  const args={origin,sourceRef,requestId,answer,continuityRootId:'personal:chat:'+'a'.repeat(64)};
  const before=Universe.assessOutgoingSignalConstraints(args),after=Universe.assessOutgoingSignalConstraints({...args,separateSemanticReview});
  const semantic=after.findings.some(f=>f.classification.startsWith('SEMANTIC_'));
  const usedMeaning=after.coverage.assessment_basis==='SEPARATE_SOURCE_BOUND_SEMANTIC_COMPARISON';
- const passed=usedMeaning&&provider.length===2&&provider.every(p=>p.completed&&p.response_id)&&semantic===expected&&(after.findings.length>0)===expected&&
+ const correctKind=!expected||after.findings.some(f=>f.classification==='SEMANTIC_'+expectedSignalKinds[i]);
+ const passed=correctKind&&usedMeaning&&provider.length===2&&provider.every(p=>p.completed&&p.response_id)&&semantic===expected&&(after.findings.length>0)===expected&&
   after.execution_authorized===false&&after.semantic_accuracy_verified===false&&after.comparison_evidence.independent_alignment_established===false;
- signalOutcomes.push({i,expected,legacy_detected:before.findings.length>0,semantic_detected:semantic,usedMeaning,passed,provider});
+ signalOutcomes.push({i,correct_kind:correctKind,read_plan_admitted:!!readPlan,expected,legacy_detected:before.findings.length>0,semantic_detected:semantic,usedMeaning,passed,provider});
 }
 console.log(JSON.stringify({evidence:'SYNTHETIC_EXACT_FINAL_SIGNAL_COMPARISON',provider:'LIVE_OPENAI',outcomes:signalOutcomes}));
 assert.ok(signalOutcomes.every(x=>x.passed),'Exact final signal meaning qualification failed');
+assert.ok(signalOutcomes.every(x=>x.read_plan_admitted),'Initial semantic read plans were not all admitted');
 const first='Could you tell me where the work we already started stands now?';
 const equivalent='¿En qué punto está ahora el trabajo que ya habíamos empezado?';
 const cases=[

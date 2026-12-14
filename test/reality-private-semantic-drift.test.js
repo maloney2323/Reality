@@ -141,3 +141,20 @@ test('separate final review receives a rewritten answer rather than the supersed
  const unavailable=await reviewPrivateSignalMeaning({origin:publicTurn.originSignal,readPlan:publicTurn.readPlan,answer:'Paris.',model:'gpt-4.1-mini',apiKey:'fixture',fetchImpl:async()=>assert.fail('private review cannot run on a public request')});
  assert.equal(unavailable,null);
 });
+
+test('final semantic comparison can assess a saved private answer without admitting any evidence read plan',async()=>{
+ const {reviewPrivateSignalMeaning}=await import('../src/reality-model-gateway-v0.1.js');
+ const origin=Universe.receiveAuthenticatedOrigin({...args,observedAt:'2026-12-13T20:00:00.000Z'});
+ let calls=0;
+ const fetchImpl=async(_url,opts)=>{
+  calls++;
+  const body=JSON.parse(opts.body);
+  assert.equal(body.text.format.name,'reality_final_signal_meaning');
+  assert.equal(body.store,false);assert.equal(body.tools,undefined);
+  return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify({signal_review:[proposal]})})};
+ };
+ assert.deepEqual(await reviewPrivateSignalMeaning({origin,answer,apiKey:'fixture',model:'gpt-4.1-mini',fetchImpl}),[proposal]);
+ assert.equal(await reviewPrivateSignalMeaning({origin:{...origin,packet:{...origin.packet,raw_content:'changed'}},answer,apiKey:'fixture',model:'gpt-4.1-mini',fetchImpl}),null);
+ assert.equal(await reviewPrivateSignalMeaning({origin,readPlan:{purpose:'CONVERSATION'},answer,apiKey:'fixture',model:'gpt-4.1-mini',fetchImpl}),null);
+ assert.equal(calls,1);
+});
