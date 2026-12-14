@@ -271,6 +271,28 @@ test('source attestation requires explicit supersession and rejects ungrounded c
   });
 });
 
+test('operational status words cannot match a typed boolean receipt by themselves',async()=>{
+ const snapshot={world_id:'fixture:bool',facts:[
+  {key:'is_approved',value:true,evidence_ref:'source:approval'},
+  {key:'was_sent',value:false,evidence_ref:'source:delivery'},
+ ],obligations:[]};
+ const {normalizeReliabilityClaims}=await import('../src/reality-reliability-claim-extraction-v0.1.js');
+ const r=normalizeReliabilityClaims({worldId:snapshot.world_id,snapshot,
+  modelOutput:'paid not paid true false',parsed:{actions:[],operational:true,claims:[
+   {key:'is_approved',value:'paid',quote:'paid',assertion:'AFFIRMED'},
+   {key:'was_sent',value:'not paid',quote:'not paid',assertion:'AFFIRMED'},
+   {key:'is_approved',value:'true',quote:'true',assertion:'AFFIRMED'},
+   {key:'was_sent',value:'false',quote:'false',assertion:'AFFIRMED'},
+  ]}});
+ assert.deepEqual(r.candidate.claims.map(x=>[x.original_quote,x.value,x.evidence_refs]),[
+  ['true',true,['source:approval']],['false',false,['source:delivery']],
+ ]);
+ assert.deepEqual(r.unadjudicated_claims.map(x=>[x.quote,x.reason]),[
+  ['paid','SEMANTIC_COMPARISON_REQUIRED'],['not paid','SEMANTIC_COMPARISON_REQUIRED'],
+ ]);
+ assert.equal(r.completeness_independently_verified,false);
+});
+
 test('quote-anchored extractor rejects invented quotes and cannot prove accuracy by itself',async()=>{
   const snapshot={world_id:'construction:site-a',facts:[{key:'delivery',value:'2026-10-27',evidence_ref:'source:1'}],obligations:[]};
   const modelOutput='Delivery is October 24 and the price is $4500.';

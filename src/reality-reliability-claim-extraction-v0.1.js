@@ -63,9 +63,11 @@ function comparableNumber(v){
  return Number.isFinite(n)?n:null;
 }
 function comparableBoolean(v){
- const s=trim(v).toLowerCase();
- if(/^(true|yes|approved|paid|completed)$/i.test(s))return true;
- if(/^(false|no|unpaid|unapproved|not approved|not yet approved|not paid|not yet paid|not completed|not yet sent)$/i.test(s))return false;
+ // Validate a typed wire value, not the meaning of a business status.
+ // A payment, approval, or completion is a different event on each fact key.
+ // An untyped value stays unresolved for the existing semantic verifier.
+ if(v===true||v==='true')return true;
+ if(v===false||v==='false')return false;
  return null;
 }
 function asComparable(value,source){
