@@ -964,3 +964,121 @@ test('a saved exact plan candidate opens the existing approval card without a wo
  assert.equal(shown[0].detail.duration_hours,4);
  assert.equal(shown[0].detail.execution_authorized,false);
 });
+
+function mountShiftRace(){
+ const listeners=new Map(),elements=new Map(),reads=[],posts=[],renders=[];
+ const element=tag=>({tag,hidden:false,disabled:false,value:'',style:{},children:[],events:{},
+  setAttribute(){},scrollIntoView(){},insertBefore(node){this.append(node)},
+  append(...nodes){for(const n of nodes){n.parentNode=this;this.children.push(n)}},
+  replaceChildren(){this.children=[]},
+  contains(node){return node===this||this.children.some(n=>n.contains(node))},
+  addEventListener(name,fn){this.events[name]=fn}});
+ for(const id of ['privateReady','realityChatComposer','realityChatConversation','realityChatShiftHome',
+  'privateTranscript','privatePrompt'])elements.set(id,element('div'));
+ const panel=elements.get('realityChatConversation'),composer=elements.get('realityChatComposer');
+ panel.append(composer);composer.parentElement=panel;elements.get('privateReady').append(panel);
+ class Event{constructor(type,{detail}={}){this.type=type;this.detail=detail}}
+ let activeConversation=conversationId;
+ const window={location:{pathname:'/chat'},realityActiveConversationId:()=>activeConversation,
+  addEventListener(name,fn){if(!listeners.has(name))listeners.set(name,[]);listeners.get(name).push(fn)},
+  dispatchEvent(e){if(e.type==='reality:open-shift-plan')renders.push(e.detail.duration_hours);
+   for(const fn of listeners.get(e.type)||[])fn(e)}};
+ const response=data=>({ok:true,json:async()=>({ok:true,...data})});
+ const shiftState={status:'OWNER_SCOPED_EMPLOYEE_SHIFT_READBACK',production_changed:false,
+  shift_approval_does_not_authorize_installation:true,shifts:[]};
+ const fingerprint='sha256:'+'c'.repeat(64);
+ const draft=hours=>({version:'reality-eight-hour-employee-shift-draft-v1',
+  status:'DRAFT_ONLY_NOT_SCHEDULED_OR_AUTHORIZED',read_only:true,owner_approval_created:false,
+  job_started:false,production_changed:false,installation_authorized:false,
+  expected_fingerprint:fingerprint,shift_duration_hours:hours,shift_duration_minutes:hours*60,
+  slots:Array.from({length:8},(_,i)=>({sequence:i+1})),
+  combined_employee_work_orders:{version:'reality-riley-taylor-combined-work-orders-v1',
+   plan_fingerprint:fingerprint,operating_model:'ONE_OPENAI_MODEL_SWITCHES_EMPLOYEE_ROLE_CONTEXT',
+   execution_started:false,installation_authorized:false,production_changed:false,task_count:1,
+   tasks:[{source_ref:'https://github.com/maloney2323/Reality/issues/812',employees:['Riley','Taylor'],
+    state:'READY_FOR_ONE_OWNER_SHIFT_AUTHORIZATION',title:'Read signed work source',
+    owner_authorization_required:true,production_changed:false,installation_authorized:false}]}});
+ const ctx={window,location:window.location,document:{getElementById:id=>elements.get(id),
+  body:{dataset:{}},createElement:element},CustomEvent:Event,AbortSignal,
+  MutationObserver:class{observe(){}},fetch:(url,o)=>{
+   if(url.endsWith('/personal-chat-work')){
+    const req=JSON.parse(o.body);
+    assert.equal(req.action,'INSPECT_VERIFIED_WORK');
+    return new Promise(resolve=>reads.push({id:req.request_id,answer:(ref,hours)=>resolve(response({
+     request_id:req.request_id,source_ref:ref,status:'CHAT_WORK_SHIFT_PROPOSAL_READY',
+     action_eligible:false,execution_started:false,execution_authorized:false,new_shift_started:false,
+     installation_authorized:false,production_changed:false,shift_proposal:{duration_hours:hours,
+      all_employees:false,installation_authorized:false,execution_authorized:false,production_changed:false}}))}));
+   }
+   if(o.method==='POST'){
+    posts.push(JSON.parse(o.body));
+    return Promise.resolve(response({status:'SHIFT_DURABLY_AUTHORIZED',shift_id:conversationId,
+     initial_authorization_recorded:true,installation_authorized:false,worker_dispatch_verified:false,production_changed:false}));
+   }
+   if(!url.includes('?hours='))return Promise.resolve(response(shiftState));
+   const hours=Number(url.split('=').at(-1));
+   return new Promise(resolve=>reads.push({hours,answer:()=>resolve(response({...shiftState,requested_shift_draft:draft(hours)}))}));
+  }};
+ // Same order as the page: card listens before the direct-work handoff.
+ for(const name of ['reality-chat-employee-shift-card-v1.js','reality-chat-direct-work-handoff-v1.js'])
+  runInNewContext(readFileSync(new URL('../'+name,import.meta.url),'utf8'),ctx);
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ const second='4b298123-3188-44ec-a75c-a51e201a8e5a';
+ const secondarySource='supabase:reality_chat_messages:'+second;
+ function send(id,ref){
+  const detail={conversation_id:conversationId,request_id:id,source_ref:ref};
+  window.dispatchEvent(new Event('reality:chat-request-started',{detail}));
+  window.dispatchEvent(new Event('reality:chat-intake-saved',{detail}));
+  window.dispatchEvent(new Event('reality:chat-activity',{detail:{...detail,stage:'GOVERNED_SHIFT_PLAN_CANDIDATE',
+   execution_authorized:false,installation_authorized:false}}));
+ }
+ const buttons=elements.get('realityChatShiftHome').children[0].children.at(-1).children;
+ const submit=buttons[0];
+ return {send,reads,posts,renders,submit,tick,second,secondarySource,
+  leave(){activeConversation='another-conversation'}};
+}
+
+test('latest saved shift proposal wins when the earlier inspection arrives last',async()=>{
+ const t=mountShiftRace();
+ t.send(requestId,source_ref);
+ t.send(t.second,t.secondarySource);
+ assert.equal(t.reads.length,2);
+ t.reads[1].answer(t.secondarySource,6);
+ await t.tick();t.reads[2].answer();await t.tick();
+ assert.equal(t.submit.disabled,false);
+ t.reads[0].answer(source_ref,4);await t.tick();
+ assert.deepEqual(t.renders,[6]);
+ assert.deepEqual(t.posts,[]);
+ await t.submit.events.click();
+ assert.equal(t.posts.length,1);
+ assert.equal(t.posts[0].requested_hours,6);
+});
+
+test('new send retires the earlier draft before a delayed read or approval',async()=>{
+ const t=mountShiftRace();
+ t.send(requestId,source_ref);
+ t.reads[0].answer(source_ref,4);await t.tick();
+ assert.equal(t.reads[1].hours,4);
+ t.send(t.second,t.secondarySource);
+ t.reads[2].answer(t.secondarySource,6);await t.tick();
+ await t.submit.events.click();assert.deepEqual(t.posts,[]);
+ t.reads[1].answer();await t.tick();
+ assert.deepEqual(t.renders,[4,6]);
+ assert.equal(t.reads[3].hours,6);
+ assert.equal(t.submit.hidden,true);
+ t.reads[3].answer();await t.tick();
+ assert.equal(t.submit.hidden,false);
+ t.leave();await t.submit.events.click();assert.deepEqual(t.posts,[]);
+});
+
+test('a correction immediately disables a previously reviewable proposal',async()=>{
+ const t=mountShiftRace();
+ t.send(requestId,source_ref);
+ t.reads[0].answer(source_ref,4);await t.tick();
+ t.reads[1].answer();await t.tick();
+ assert.equal(t.submit.disabled,false);
+ t.send(t.second,t.secondarySource);
+ assert.equal(t.submit.hidden,true);
+ assert.equal(t.submit.disabled,true);
+ await t.submit.events.click();assert.deepEqual(t.posts,[]);
+});

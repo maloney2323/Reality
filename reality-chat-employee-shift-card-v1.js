@@ -42,6 +42,7 @@ function mountRealityShiftCard(){
  block.hidden=standalone;
  workPanel.append(block);
  let inWork=true;
+ let chatPlan=null,pendingChatPlan=null;
  function showPlan(){
   inWork=false;close.hidden=false;block.hidden=false;
   if(block.parentNode!==transcript)transcript.append(block);
@@ -49,6 +50,11 @@ function mountRealityShiftCard(){
  }
  function openWork(){
   if(processing)return;
+  if(chatPlan){
+   chatPlan=null;pendingChatPlan=null;
+   requestedHours=8;allEmployees=false;fullWorkforce=false;backlogReview=false;
+   revisionRequested=false;editing=false;startAt.value='';
+  }
   if(!inWork){
    inWork=true;close.hidden=true;block.hidden=false;workPanel.append(block);
   }
@@ -65,17 +71,34 @@ function mountRealityShiftCard(){
    void load();
   });
  }else window.addEventListener('reality:chat-work-opened',openWork);
- window.addEventListener('reality:open-shift-plan',event=>{
-  if(standalone||processing)return;
-  const p=event?.detail;
+ window.addEventListener('reality:chat-request-started',event=>{
+  const {conversation_id,request_id}=event.detail||{};
+  if(!chatPlan||!UUID.test(conversation_id||'')||!UUID.test(request_id||''))return;
+  draft=null;approve.hidden=true;approve.disabled=true;scheduling.hidden=true;
+  edit.hidden=true;reset.hidden=true;work.replaceChildren();
+  title.textContent='Review a current shift proposal';
+  info.textContent='The earlier Chat proposal is no longer available to approve.';
+  detail.textContent='';
+ });
+ function openChatPlan(p){
+  if(standalone||typeof p?.isCurrent!=='function'||!p.isCurrent()||
+     !Number.isSafeInteger(p.duration_hours)||p.duration_hours<1||p.duration_hours>12)return;
+  if(processing){pendingChatPlan=p;return;}
+  chatPlan=p;
   fullWorkforce=false;backlogReview=false;
-  requestedHours=Number.isSafeInteger(p?.duration_hours)&&p.duration_hours>=1&&p.duration_hours<=12?p.duration_hours:8;
+  requestedHours=p.duration_hours;
   allEmployees=p?.all_employees===true;
   revisionRequested=false;editing=false;startAt.value='';
   title.textContent=requestedHours+'-hour proposed employee shift';
   approve.textContent='Authorize & start shift';
   showPlan();void load();
- });
+ }
+ window.addEventListener('reality:open-shift-plan',event=>openChatPlan(event.detail));
+ function finishProcessing(){
+  processing=false;prepare.disabled=false;
+  const pending=pendingChatPlan;pendingChatPlan=null;
+  if(pending)openChatPlan(pending);
+ }
  if(!standalone)new MutationObserver(()=>{if(!inWork&&!block.hidden&&block.parentNode!==transcript)transcript.append(block);}).observe(transcript,{childList:true});
  const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
  const SHA=/^sha256:[a-f0-9]{64}$/;
@@ -137,8 +160,9 @@ function mountRealityShiftCard(){
    }if(list.children.length){evidence.append(list);work.append(evidence);}
   }
  }
- async function appendAllRoleProposals(){
+ async function appendAllRoleProposals(stillCurrent=()=>true){
   const data=await request('/api/reality/personal-employee-roster');
+  if(!stillCurrent())return;
   const roles=data.proposed_employees;
   if(data.owner_scope_verified!==true||data.worker_execution_authorized!==false||
      data.production_changed!==false||!Array.isArray(roles)||roles.length!==8||
@@ -206,7 +230,9 @@ function mountRealityShiftCard(){
   coverage.append(team);work.append(coverage);
  }
  async function load(){
-  if(processing)return;
+  const opening=chatPlan;
+  const stillCurrent=()=>!opening||opening===chatPlan&&opening.isCurrent();
+  if(processing||!stillCurrent())return;
   processing=true;draft=null;prepare.disabled=true;approve.hidden=true;approve.disabled=true;
   edit.hidden=true;reset.hidden=true;scheduling.hidden=true;
   work.replaceChildren();title.textContent='Your shift';detail.textContent='';
@@ -228,7 +254,8 @@ function mountRealityShiftCard(){
    }
    const current=backlogReview?
     await readShift('?view=work_backlog_source_review&hours='+requestedHours):await readShift();
-   if(current.existing){showExisting(current.existing,current.data.governed_auto_trigger);if(allEmployees)await appendAllRoleProposals();return;}
+   if(!stillCurrent())return;
+   if(current.existing){showExisting(current.existing,current.data.governed_auto_trigger);if(allEmployees)await appendAllRoleProposals(stillCurrent);return;}
    if(standalone&&allEmployees){
     title.textContent='Plan by employee';
     info.textContent='Checking candidate assignments…';
@@ -238,7 +265,8 @@ function mountRealityShiftCard(){
    }
    info.textContent='Checking for work Reality can propose…';
    const {data,existing}=backlogReview?current:await readShift('?hours='+requestedHours);
-   if(existing){showExisting(existing,data.governed_auto_trigger);if(allEmployees)await appendAllRoleProposals();return;}
+   if(!stillCurrent())return;
+   if(existing){showExisting(existing,data.governed_auto_trigger);if(allEmployees)await appendAllRoleProposals(stillCurrent);return;}
    const p=data.requested_shift_draft;
    if(!validDraft(p))throw Error('Exact owner shift draft was not independently verified');
    if(backlogReview&&(p.backlog_source_review?.source_review_only!==true||
@@ -266,7 +294,8 @@ function mountRealityShiftCard(){
    if(list.children.length)work.append(list);
 
    if(allEmployees){
-    await appendAllRoleProposals();
+    await appendAllRoleProposals(stillCurrent);
+    if(!stillCurrent())return;
     title.textContent='Full team planning preview';
     detail.textContent='This preview cannot be authorized from here.';
     info.textContent='All-employee planning preview for '+requestedHours+' hours. The exact signed scope currently covers Riley + Taylor only. No full-team work has been authorized.';
@@ -276,6 +305,7 @@ function mountRealityShiftCard(){
     approve.hidden=false;approve.disabled=false;scheduling.hidden=false;
    }
   }catch(err){
+   if(!stillCurrent())return;
    draft=null;
    const reason=String(err?.message||'Unverified source').slice(0,160);
    title.textContent=fullWorkforce?'Full employee shift draft unavailable':'Shift status unavailable';
@@ -287,7 +317,7 @@ function mountRealityShiftCard(){
    if(standalone&&reason==='SHIFT_SIGN_IN_REQUIRED'){
     const signIn=x('a','Sign in to Reality');signIn.href='/chat';work.append(signIn);
    }
-  }finally{processing=false;prepare.disabled=false;}
+  }finally{finishProcessing();}
  }
  prepare.addEventListener('click',()=>void load());
  edit.addEventListener('click',()=>{
@@ -310,7 +340,8 @@ function mountRealityShiftCard(){
   revisionRequested=false;editing=false;reset.hidden=true;void load();
  });
  approve.addEventListener('click',async()=>{
-  if(processing||allEmployees||editing||revisionRequested||!draft||!validDraft(draft)||
+  if(processing||block.hidden||approve.hidden||approve.disabled||(chatPlan&&!chatPlan.isCurrent())||
+     allEmployees||editing||revisionRequested||!draft||!validDraft(draft)||
      draft.combined_employee_work_orders.task_count===0)return;
   processing=true;approve.disabled=true;prepare.disabled=true;
   info.textContent='Verifying the current source fingerprint and recording your one explicit start approval…';
@@ -347,7 +378,7 @@ function mountRealityShiftCard(){
    info.textContent='Reality couldn’t confirm whether your approval was saved. Check shift status before trying again.';
    detail.textContent='Don’t start a second shift.';
    edit.hidden=true;work.replaceChildren();
-  }finally{processing=false;prepare.disabled=false;approve.disabled=false;}
+  }finally{finishProcessing();}
  });
  function revealLinkedShift(){
   if(standalone||location.hash!=='#realityCreateShift')return;

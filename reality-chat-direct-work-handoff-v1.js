@@ -682,11 +682,13 @@
  });
  // A saved-history update is evidence only. It never automatically replays
  // a previous request, so missed page-load events cannot disable recovery.
+ let latestSend=null;
  window.addEventListener('reality:chat-request-started',event=>{
   const x=event.detail||{};
   if(!UUID.test(x.conversation_id||'')||!UUID.test(x.request_id||''))return;
   started.clear(); // Only the current Send can start a new handoff.
-  started.set(key(x.conversation_id,x.request_id),{source_ref:null,duplicate:false});
+  latestSend={source_ref:null,duplicate:false};
+  started.set(key(x.conversation_id,x.request_id),latestSend);
  });
  window.addEventListener('reality:chat-request-rebound',event=>{
   const x=event.detail||{};
@@ -722,6 +724,7 @@
   started.delete(k);
   const ref={conversation_id:x.conversation_id,request_id:x.request_id,
    source_ref:x.source_ref};
+  const isCurrent=()=>latestSend===entry&&window.realityActiveConversationId?.()===ref.conversation_id;
   // A recovered duplicate may already have side effects. Read only;
   // never replay an ambiguous action automatically.
   if(entry.duplicate){
@@ -733,15 +736,16 @@
   void (async()=>{
    try{
     const result=planOnly?await call('INSPECT_VERIFIED_WORK',ref):await processAndAdvance(ref);
+    if(planOnly&&!isCurrent())return;
     if(result.status==='CHAT_WORK_SHIFT_PROPOSAL_READY'){
      const plan=result.shift_proposal;
-     if(window.realityActiveConversationId?.()!==ref.conversation_id||
+     if(!planOnly||
         result.action_eligible!==false||result.execution_started!==false||
         result.execution_authorized!==false||result.new_shift_started!==false||
         !Number.isSafeInteger(plan?.duration_hours)||plan.duration_hours<1||plan.duration_hours>12||
         typeof plan.all_employees!=='boolean'||plan.execution_authorized!==false||
         plan.installation_authorized!==false||plan.production_changed!==false)return;
-     window.dispatchEvent(new CustomEvent('reality:open-shift-plan',{detail:plan}));
+     window.dispatchEvent(new CustomEvent('reality:open-shift-plan',{detail:{...plan,isCurrent}}));
      return;
     }
     if(planOnly&&result.status!=='CHAT_WORK_INTENT_NEEDS_CLARIFICATION')return;
@@ -750,6 +754,7 @@
      window.realityJustSavedWorkRequest=null;
     showCheckedResult(result,ref);
    }catch{
+    if(planOnly&&!isCurrent())return;
     show('The instruction is saved, but this attempt to verify a governed work handoff failed. Check the exact saved request; do not resend it.',true,ref);
    }finally{
     processing.delete(k);
