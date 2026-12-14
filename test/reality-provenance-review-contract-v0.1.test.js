@@ -198,6 +198,35 @@ test('explicit exact source-linked factual issue reconciles an unsupported quali
   assert.equal(fields.includes('relation'),false);
  }
 });
+test('an anchored unsupported assertion can preserve its exact reported-event link when the other view misses it',async()=>{
+ const {evidence}=context();
+ const src=evidence.candidates.find(c=>c.source_ref==='turn:9:user');
+ const one={quote:asserted,supporting_source_ref:'',reason:'No payer receipt.',related_report:{
+  source_ref:src.source_ref,clause_id:src.clause_id,source_quote:src.exact_user_text,
+ }};
+ for(const [a,matched] of [
+  [one,true],
+  [{...one,related_report:{...one.related_report,clause_id:'unknown'}},false],
+  [{...one,related_report:{...one.related_report,source_ref:'turn:10:user'}},false],
+  [{...one,related_report:{...one.related_report,source_quote:'file was received'}},false],
+  [{...one,related_report:{...one.related_report,source_quote:'invented source'}},false],
+ ]){
+  const {r}=await judge(asserted,candidates=>rows(candidates,c=>
+   c.exact_user_text==='Summarize our status.'?'NO_EXTERNAL_CLAIM_IN_SOURCE':'NOT_MENTIONED'),
+   {answerExternalAssertions:[a]});
+  const row=r.review.provenance_checks.find(x=>x.source_ref===src.source_ref&&x.clause_id===src.clause_id);
+  assert.equal(row?.relation,matched?'ASSERTED_AS_FACT':'NOT_MENTIONED');
+  if(matched){
+   assert.equal(row.original_reviewer_relation,'NOT_MENTIONED');
+   assert.equal(row.assessment_kind,'EXACT_REPORT_LINKED_UNSUPPORTED_ASSERTION');
+   assert.equal(row.answer_quote,asserted);
+   assert.equal(row.independently_verified_semantics,false);
+   assert.equal(row.verified_source_ref,null);
+  }
+  assert.ok(r.review.issues.some(x=>x.kind==='UNSUPPORTED_FACT'));
+  assert.equal(r.review.external_action_authorized,false);
+ }
+});
 test('a whole-answer duplicate is not a qualification if the same exact passage has explicit unsupported assertion evidence',async()=>{
  const {r,evidence,sent}=await judge(asserted,candidates=>conflicting(candidates,asserted),{
   issues:[factIssue],
