@@ -1041,7 +1041,7 @@ test('live OpenAI reviews exact bilingual operational reply assertions without E
 });
 
 async function checkedTemporary(draft,classification,usingReal=false){
- const calls=[];
+ const calls=[], reviews=[];
  const reply=await generateTemporaryReadOnlyReply({
   message:'¿Qué podemos decir del envío y cuál es el siguiente paso?',
   model:'gpt-4.1-mini',apiKey:usingReal?process.env.OPENAI_API_KEY:'synthetic',
@@ -1050,7 +1050,15 @@ async function checkedTemporary(draft,classification,usingReal=false){
    if(body.text?.format?.name==='reliability_assertions'){
     calls.push('REVIEW');
     assert.equal(JSON.parse(body.input[1].content[0].text).model_output,draft);
-    if(usingReal)return fetch(url,opts);
+    if(usingReal){
+     const response=await fetch(url,opts);
+     const body=await response.clone().json();
+     // These are synthetic drafts only; surface classification if a real
+     // provider result fails, not user content, an API key or raw headers.
+     reviews.push({status:response.status,output:body.output_text??
+      body.output?.flatMap(x=>x.content||[]).map(x=>x.text||x.type)});
+     return response;
+    }
     return Response.json({output_text:JSON.stringify({...reviewReplyEmpty,...classification})});
    }
    calls.push('DRAFT');
@@ -1059,7 +1067,7 @@ async function checkedTemporary(draft,classification,usingReal=false){
  });
  assert.deepEqual(calls,['DRAFT','REVIEW']);
  assert.match(reply,/Work intake is unavailable/);
- return reply;
+ return usingReal?{reply,reviews}:reply;
 }
 const uncertainShipment='No puedo confirmar si el envío llegó. Puedes consultar el comprobante del transportista.';
 const negativeShipment='El envío no llegó.';
@@ -1075,10 +1083,8 @@ test('live OpenAI reviews exact bilingual temporary replies with no operational 
  skip:process.env.REALITY_REAL_OPERATIONAL_REPLY!=='1',timeout:60000
 },async()=>{
  assert.ok(process.env.OPENAI_API_KEY);
- const reply=await checkedTemporary(uncertainShipment,null,true);
- assert.ok(reply.includes(uncertainShipment));
- for(const unsupported of [negativeShipment,'The carrier did not deliver the shipment.']){
-  const withheld=await checkedTemporary(unsupported,null,true);
-  assert.ok(!withheld.includes(unsupported));
- }
+ const drafts=[uncertainShipment,negativeShipment,'The carrier did not deliver the shipment.'];
+ const outcomes=await Promise.all(drafts.map(draft=>checkedTemporary(draft,null,true)));
+ for(const [i,outcome] of outcomes.entries())
+  assert.equal(outcome.reply.includes(drafts[i]),i===0,JSON.stringify(outcome.reviews));
 });
