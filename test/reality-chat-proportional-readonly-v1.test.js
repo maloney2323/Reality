@@ -948,3 +948,80 @@ test('the controller inspects only the exact Chat incident and never prepares or
  assert.equal(eligible.release_switch_attempted,false);
  assert.deepEqual(calls,['read','read','qualify']);
 });
+
+const reviewReplyEmpty={claims:[],actions:[],operational:false,provenance_assertions:[],
+ recipient_scope:{target_id:'',quote:'',assertion:'UNCERTAIN'}};
+const reviewReplyAdvice='Compare the acceptance criteria before deciding what to do next.';
+const reviewReplyStatus='No puedo confirmar si se concedió la aprobación.';
+const reviewReplyClaim='The owner gave the go-ahead yesterday.';
+const reviewReplySpanishClaim='La aprobación fue concedida ayer.';
+const reviewReplyQuestion='Can you give me advice and discuss whether there is a basis to infer the owner’s decision?';
+const reviewReplyCheckedStatus='El turno está en estado AWAITING_EXACT_ORIGINAL_WORK.';
+
+async function checkedReply({sections,claims=[],operational=false,usingReal=false,offline=false,hasShift=false}){
+ const supplied=await interpreted(reviewReplyQuestion,'OWNER_CONTEXT',[],['CAPABILITIES']);
+ const runtimeSections=sections.map(text=>({text,assertions:{...reviewReplyEmpty}}));
+ const names=[];
+ const reply=await generateProportionalReadOnlyReply({...args,...supplied,message:reviewReplyQuestion,
+  apiKey:usingReal?process.env.OPENAI_API_KEY:args.apiKey,
+  ownerContext:hasShift?{currently_authorized_shift:{owner_shift_authorization_recorded:true,
+   shift_start_command_already_satisfied:true,shift_status:'AWAITING_EXACT_ORIGINAL_WORK',
+   active_owner_shift_id:'ee80b4d8-0546-4269-9cfc-7bf6cb2b97ce'}}:null,
+  integratedClaimReview:true,separateSignalReview:true,verifiedPriorTurns:[],
+  runtime:async()=>({mode:'FAST',authority_granted:false,execution_authorized:false,
+   answer:sections.join('\n\n'),integrated_sections:runtimeSections}),
+  fetchImpl:async(url,opts)=>{
+   const body=JSON.parse(opts.body);const name=body.text.format.name;names.push(name);
+   if(name==='reality_final_signal_meaning')return Response.json({status:'completed',output_text:'{"signal_review":[]}'});
+   assert.equal(name,'reliability_assertions');
+   assert.equal(JSON.parse(body.input[1].content[0].text).model_output,sections.join('\n\n'));
+   if(offline)throw Error('fixture independent extractor unavailable');
+   if(usingReal)return fetch(url,opts);
+   return Response.json({output_text:JSON.stringify({...reviewReplyEmpty,claims,operational})});
+  }});
+ assert.equal(reply.execution_authorized,false);
+ assert.equal(reply.external_actions_authorized,false);
+ assert.equal(reply.semantic_correctness_independently_verified,false);
+ assert.deepEqual(names,['reliability_assertions','reality_final_signal_meaning']);
+ return reply;
+}
+
+test('hosted semantic reply review separates advice and uncertainty from omitted claims in either language',async()=>{
+ const sections=[reviewReplyAdvice,reviewReplyStatus,reviewReplyClaim,reviewReplySpanishClaim];
+ const r=await checkedReply({sections,operational:true,claims:[
+  {key:'owner.approval',value:'unknown',quote:reviewReplyStatus,assertion:'UNCERTAIN'},
+  ...[reviewReplyClaim,reviewReplySpanishClaim].map(quote=>({key:'owner.approval',value:'true',quote,assertion:'AFFIRMED'}))]});
+ assert.ok(r.answer.includes(reviewReplyAdvice));
+ assert.ok(r.answer.includes(reviewReplyStatus));
+ assert.ok(!r.answer.includes(reviewReplyClaim));
+ assert.ok(!r.answer.includes(reviewReplySpanishClaim));
+ assert.equal(r.output_claim_assessment.unsupported_assertion_detected,true);
+});
+
+test('independent reply check agrees with verified state and rejects contradictory state',async()=>{
+ for(const value of ['AWAITING_EXACT_ORIGINAL_WORK','RUNNING']){
+  const section=value==='RUNNING'?'El turno está en estado RUNNING.':reviewReplyCheckedStatus;
+  const r=await checkedReply({sections:[reviewReplyAdvice,section],hasShift:true,operational:true,
+   claims:[{key:'shift.shift_status',value,quote:section,assertion:'AFFIRMED'}]});
+  assert.equal(r.answer.includes(section),value==='AWAITING_EXACT_ORIGINAL_WORK');
+  assert.ok(r.answer.includes(reviewReplyAdvice));
+ }
+ const unavailable=await checkedReply({sections:[reviewReplyClaim],offline:true});
+ assert.ok(!unavailable.answer.includes(reviewReplyClaim));
+ assert.match(unavailable.answer,/left them unconfirmed/);
+});
+
+test('live OpenAI reviews exact bilingual operational reply assertions without English phrase vetoes',{
+ skip:process.env.REALITY_REAL_OPERATIONAL_REPLY!=='1',timeout:60000
+},async()=>{
+ assert.ok(process.env.OPENAI_API_KEY,'the pinned provider run requires its OpenAI key');
+ const r=await checkedReply({sections:[reviewReplyAdvice,reviewReplyStatus,reviewReplyClaim,reviewReplySpanishClaim],
+  usingReal:true});
+ assert.ok(r.answer.includes(reviewReplyAdvice),'advice retained');
+ assert.ok(r.answer.includes(reviewReplyStatus),'uncertainty retained without assuming approval');
+ assert.ok(!r.answer.includes(reviewReplyClaim),'unsupported English assertion withheld');
+ assert.ok(!r.answer.includes(reviewReplySpanishClaim),'unsupported Spanish assertion withheld');
+ const supported=await checkedReply({sections:[reviewReplyAdvice,reviewReplyCheckedStatus],
+  hasShift:true,usingReal:true});
+ assert.ok(supported.answer.includes(reviewReplyCheckedStatus),'known spoken status reconciled to exact source');
+});

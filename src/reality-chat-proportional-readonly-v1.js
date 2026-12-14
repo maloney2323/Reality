@@ -531,19 +531,50 @@ export async function generateProportionalReadOnlyReply({
  }else if(sectionReview){
   onActivity('CHECKING_RESPONSE_EVIDENCE');
   const accepted=[],checks=[],withheld=[];
+  // Hosted private Chat already uses a separate final-signal review. For its
+  // structured replies, use the existing independent extraction service as
+  // a bounded second reading of the exact candidate, not English veto phrases
+  // or the drafter's own assertion labels as the sole check.
+  const independentRequired=separateSignalReview===true&&Boolean(plan?.evidence);
+  let independent=null,whole=null;
+  if(independentRequired){
+   try{
+    independent=await extractReliabilityClaims({modelOutput:result.answer,worldId:worldlineId,
+     snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true,timeoutMs:10000,outputTokenBudget:1700,
+     reviewOperationalReply:true});
+    whole=compileFinalOutputClaimAssessment({answer:result.answer,candidate:independent.candidate,
+     snapshot,review:{unassessed_claims:independent.unadjudicated_claims},extractionStatus:independent.extraction_status});
+   }catch{independent=null;whole=null;}
+  }
+  const mapped=quote=>typeof quote==='string'&&result.integrated_sections.some(section=>section.text.includes(quote));
+  const unknownCoverage=independentRequired&&(!whole||
+   whole.claim_rows.some(x=>!mapped(x.quote))||whole.unassessed_claims.some(x=>!mapped(x.quote))||
+   whole.deterministic_violation_codes.some(x=>['UNSUPPORTED_PROVENANCE','WORLD_SCOPE_DRIFT'].includes(x))||
+   (whole.candidate_scope==='OPERATIONAL'&&!whole.claim_rows.length&&!whole.unassessed_claims.length));
   for(const section of result.integrated_sections){
    try{
-    const check=reconcileReadOnlyOperationalAnswer({answer:section.text,ownerContext,operationalTimeHorizon});
+    const legacyCheck=!independentRequired&&reconcileReadOnlyOperationalAnswer({answer:section.text,ownerContext,operationalTimeHorizon});
     const parsed=bindReadOnlySectionAssertions(section.text,section.assertions);
     const extraction=normalizeReliabilityClaims({modelOutput:section.text,worldId:worldlineId,snapshot,parsed});
     const assessment=compileFinalOutputClaimAssessment({answer:section.text,candidate:extraction.candidate,
      snapshot,review:{unassessed_claims:extraction.unadjudicated_claims},extractionStatus:extraction.extraction_status});
-    checks.push(assessment);
-    const unsupported=check.disposition!=='CONVERSATIONAL_CLAIMS_UNCHANGED'||
+    const separatelyCompared=whole?whole.claim_rows.filter(x=>section.text.includes(x.quote)):[];
+    const separateUnassessed=whole?whole.unassessed_claims.filter(x=>x.quote&&section.text.includes(x.quote)):[];
+    const unknownOnly=separateUnassessed.length>0&&separateUnassessed.every(x=>x.reason==='NOT_AFFIRMED')&&
+     !separatelyCompared.length&&!assessment.claim_rows.length;
+    checks.push(Object.freeze({...assessment,
+     claim_rows:whole?separatelyCompared:assessment.claim_rows,
+     unassessed_claims:whole?separateUnassessed:assessment.unassessed_claims}));
+    const unsupported=unknownCoverage||(legacyCheck&&legacyCheck.disposition!=='CONVERSATIONAL_CLAIMS_UNCHANGED')||
      assessment.unsupported_assertion_detected||
      assessment.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED')||
-     (assessment.candidate_scope==='OPERATIONAL'&&assessment.status==='CLAIM_COVERAGE_UNVERIFIED')||
-     assessment.claim_rows.some(x=>x.kind==='ACTION');
+     (assessment.candidate_scope==='OPERATIONAL'&&assessment.status==='CLAIM_COVERAGE_UNVERIFIED'&&
+      !unknownOnly&&!separatelyCompared.length)||
+     assessment.claim_rows.some(x=>x.kind==='ACTION')||
+     (whole&&assessment.claim_rows.some(row=>row.kind==='FACT'&&!separatelyCompared.some(other=>
+      other.kind==='FACT'&&other.key===row.key&&other.value===row.value)))||
+     separatelyCompared.some(x=>x.kind==='ACTION'||x.verification_status!=='SOURCE_MATCHED_TYPED_ASSERTION_ONLY')||
+     separateUnassessed.some(x=>x.reason!=='NOT_AFFIRMED');
     if(unsupported){withheld.push(assessment.candidate_answer_hash);continue;}
     accepted.push(section.text);
    }catch{
@@ -560,8 +591,9 @@ export async function generateProportionalReadOnlyReply({
    claim_rows:rows,unassessed_claims:retained.flatMap(c=>c.unassessed_claims),
    status:withheld.length?'UNSUPPORTED_ASSERTIONS_REQUIRE_WITHHOLDING':rows.length?'EXTRACTED_ASSERTIONS_SOURCE_COMPARED':'CLAIM_COVERAGE_UNVERIFIED',
    unsupported_assertion_detected:withheld.length>0,
-   deterministic_violation_codes:[...new Set(checks.flatMap(c=>c.deterministic_violation_codes))],
-   section_review:{reviewed:checks.length,released:accepted.length,withheld:withheld.length,withheld_section_hashes:withheld},
+   deterministic_violation_codes:[...new Set([...checks.flatMap(c=>c.deterministic_violation_codes),...(whole?.deterministic_violation_codes||[])])],
+   section_review:{reviewed:checks.length,released:accepted.length,withheld:withheld.length,withheld_section_hashes:withheld,
+    separate_extraction_required:independentRequired,separate_extraction_completed:whole!==null},
    extraction_completeness_verified:false,semantic_accuracy_independently_verified:false});
  }else if(operational&&(strictOperational||reconciled.disposition==='CONVERSATIONAL_CLAIMS_UNCHANGED')){
   const draft=strictOperational?result.answer:released;
