@@ -126,7 +126,9 @@ test('actual Chat click handler prepares, authorizes and refreshes the same shif
  const status=card.children[1];
  assert.equal(approve.hidden,true);
  assert.equal(calls.length,0);
- windowHandlers['reality:open-shift-plan']({detail:{duration_hours:3,all_employees:false}});await new Promise(resolve=>setImmediate(resolve));
+ // This card receives a proposal only after the saved-turn handoff has
+ // bound it to the current Chat request. That handoff is tested separately.
+ windowHandlers['reality:open-shift-plan']({detail:{duration_hours:3,all_employees:false,isCurrent:()=>true}});await new Promise(resolve=>setImmediate(resolve));
  assert.match(calls[1].url,/hours=3$/);
  assert.equal(card.parentNode,transcript);assert.equal(card.hidden,false);
  assert.equal(approve.hidden,false);

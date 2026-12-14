@@ -19,7 +19,8 @@ test('Home presents a single Chat-first automated employee shift card and retain
 });
 test('Chat prepares an exact source-bound draft without model-generated work authority',()=>{
  assert.match(main,/await readShift\('\?hours='\+requestedHours\)/);
- assert.match(main,/Number\.isSafeInteger\(p\?\.duration_hours\)&&p\.duration_hours>=1&&p\.duration_hours<=12\?p\.duration_hours:8/);
+ assert.match(main,/!Number\.isSafeInteger\(p\.duration_hours\)\|\|p\.duration_hours<1\|\|p\.duration_hours>12\)return/);
+ assert.match(main,/requestedHours=p\?\.duration_hours\?\?8/);
  assert.match(main,/p\.shift_duration_hours===requestedHours&&p\.shift_duration_minutes===requestedHours\*60/);
  assert.match(main,/OWNER_SCOPED_EMPLOYEE_SHIFT_READBACK/);
  assert.match(main,/validDraft\(p\)/);
@@ -27,7 +28,7 @@ test('Chat prepares an exact source-bound draft without model-generated work aut
  assert.match(main,/p\.owner_approval_created===false/);
  assert.match(main,/tasks\.operating_model==='ONE_OPENAI_MODEL_SWITCHES_EMPLOYEE_ROLE_CONTEXT'/);
  assert.match(main,/new Set\(\['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK'\]\)/);
- assert.match(main,/if\(existing\)\{showExisting\(existing,data\.governed_auto_trigger\);if\(allEmployees\)await appendAllRoleProposals\(\);return;\}/);
+ assert.match(main,/if\(!stillCurrent\(\)\)return;\s*if\(existing\)\{showExisting\(existing,data\.governed_auto_trigger\);if\(allEmployees\)await appendAllRoleProposals\(stillCurrent\);return;\}/);
  assert.match(main,/Starting authorizes Reality to check the work, not to install changes/);
 });
 test('Only explicit click approves the current fingerprint; edits revoke that approval path',()=>{
@@ -41,7 +42,7 @@ test('Only explicit click approves the current fingerprint; edits revoke that ap
  assert.match(main,/if\(p\.combined_employee_work_orders\.task_count>0&&!revisionRequested\)/);
  assert.match(main,/reset\.addEventListener\('click'/);
  assert.match(main,/approve\.hidden=true;approve\.disabled=true/);
- assert.match(main,/if\(processing\|\|allEmployees\|\|editing\|\|revisionRequested\|\|!draft\|\|!validDraft\(draft\)/);
+ assert.match(main,/if\(processing\|\|block\.hidden\|\|approve\.hidden\|\|approve\.disabled\|\|\(chatPlan&&!chatPlan\.isCurrent\(\)\)\|\|\s*allEmployees\|\|editing\|\|revisionRequested\|\|!draft\|\|!validDraft\(draft\)/);
  assert.doesNotMatch(main,/install_approval_authorized_by_triage:true|installation_authorized:true/);
  assert.match(main,/This shift is already authorized|You’ve already authorized this shift/);
 });
