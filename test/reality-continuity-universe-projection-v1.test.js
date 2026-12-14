@@ -135,7 +135,10 @@ test('pre-cognition evidence and user-goal views share one Spine readback',()=>{
  const model=src.indexOf('const cognitiveResult = await runRealityCognitiveRuntime({');
  const pre=src.slice(first,model);
  assert.ok(first>=0&&model>first);
- assert.match(pre,/const history = preCognitionSpineHistory/);
+ // The shared read still drives source evidence and goals. It no longer feeds
+ // the separate keyword-selected construction frame.
+ assert.doesNotMatch(pre,/buildSelectiveCognitiveAlignmentV02|buildInvariantFrame/);
+ assert.match(pre,/readGroundedEvidence\(evidenceHistory,/);
  assert.match(pre,/const evidenceHistory = preCognitionSpineHistory/);
  assert.match(pre,/const priorGoalContinuityHistory=preCognitionSpineHistory/);
  assert.equal(pre.match(/await continuityRuntime\.readback\(\)/g)?.length||0,1);
