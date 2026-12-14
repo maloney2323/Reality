@@ -542,8 +542,8 @@ export async function generateProportionalReadOnlyReply({
   if(independentRequired){
    try{
     independent=await extractReliabilityClaims({modelOutput:result.answer,worldId:worldlineId,
-     snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true,timeoutMs:10000,outputTokenBudget:1700,
-     reviewOperationalReply:true});
+     snapshot,apiKey,model,fetchImpl,allowEmptyEvidence:true,timeoutMs:10000,outputTokenBudget:2200,
+     reviewOperationalReply:true,reviewSections:result.integrated_sections.map(section=>section.text)});
     whole=compileFinalOutputClaimAssessment({answer:result.answer,candidate:independent.candidate,
      snapshot,review:{unassessed_claims:independent.unadjudicated_claims},extractionStatus:independent.extraction_status});
    }catch{independent=null;whole=null;}
@@ -553,7 +553,7 @@ export async function generateProportionalReadOnlyReply({
    whole.claim_rows.some(x=>!mapped(x.quote))||whole.unassessed_claims.some(x=>!mapped(x.quote))||
    whole.deterministic_violation_codes.some(x=>['UNSUPPORTED_PROVENANCE','WORLD_SCOPE_DRIFT'].includes(x))||
    (whole.candidate_scope==='OPERATIONAL'&&!whole.claim_rows.length&&!whole.unassessed_claims.length));
-  for(const section of result.integrated_sections){
+  for(const [index,section] of result.integrated_sections.entries()){
    try{
     const legacyCheck=!independentRequired&&reconcileReadOnlyOperationalAnswer({answer:section.text,ownerContext,operationalTimeHorizon});
     const parsed=bindReadOnlySectionAssertions(section.text,section.assertions);
@@ -567,7 +567,10 @@ export async function generateProportionalReadOnlyReply({
     checks.push(Object.freeze({...assessment,
      claim_rows:whole?separatelyCompared:assessment.claim_rows,
      unassessed_claims:whole?separateUnassessed:assessment.unassessed_claims}));
-    const unsupported=unknownCoverage||(legacyCheck&&legacyCheck.disposition!=='CONVERSATIONAL_CLAIMS_UNCHANGED')||
+    const posture=independent?.section_postures?.[index];
+    const unsafePosture=independentRequired&&(posture==='UNCLEAR'||
+      posture==='ASSERTS_OPERATIONAL_STATE'&&!separatelyCompared.length);
+    const unsupported=unknownCoverage||unsafePosture||(legacyCheck&&legacyCheck.disposition!=='CONVERSATIONAL_CLAIMS_UNCHANGED')||
      assessment.unsupported_assertion_detected||
      assessment.unassessed_claims.some(x=>x.reason!=='NOT_AFFIRMED')||
      (assessment.candidate_scope==='OPERATIONAL'&&assessment.status==='CLAIM_COVERAGE_UNVERIFIED'&&

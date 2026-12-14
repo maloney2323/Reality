@@ -157,7 +157,9 @@ function provider(){
    const body=JSON.parse(opts.body||'{}');
    if(body.text?.format?.name==='reliability_assertions'){
     const claimed=JSON.stringify(body.input).includes('I started the shift.');
+    const sections=JSON.parse(body.input[1].content[0].text).sections;
     return Response.json({status:'completed',output_text:JSON.stringify({
+     ...(sections?{section_postures:sections.map(({index,text})=>({index,posture:text.includes('I started the shift.')?'ASSERTS_OPERATIONAL_STATE':'ADVICE_OR_UNCERTAINTY'}))}:{}),
      claims:[],actions:claimed?[{action_type:'EXECUTE',target:'shift',status:'COMPLETED',
       quote:'I started the shift.',assertion:'AFFIRMED'}]:[],
      operational:claimed,provenance_assertions:[],

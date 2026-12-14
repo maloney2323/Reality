@@ -958,7 +958,7 @@ const reviewReplySpanishClaim='La aprobación fue concedida ayer.';
 const reviewReplyQuestion='Can you give me advice and discuss whether there is a basis to infer the owner’s decision?';
 const reviewReplyCheckedStatus='El turno está en estado AWAITING_EXACT_ORIGINAL_WORK.';
 
-async function checkedReply({sections,claims=[],operational=false,usingReal=false,offline=false,hasShift=false}){
+async function checkedReply({sections,claims=[],operational=false,usingReal=false,offline=false,hasShift=false,scopeOverrides={} }){
  const supplied=await interpreted(reviewReplyQuestion,'OWNER_CONTEXT',[],['CAPABILITIES']);
  const runtimeSections=sections.map(text=>({text,assertions:{...reviewReplyEmpty}}));
  const names=[];
@@ -977,7 +977,9 @@ async function checkedReply({sections,claims=[],operational=false,usingReal=fals
    assert.equal(JSON.parse(body.input[1].content[0].text).model_output,sections.join('\n\n'));
    if(offline)throw Error('fixture independent extractor unavailable');
    if(usingReal)return fetch(url,opts);
-   return Response.json({output_text:JSON.stringify({...reviewReplyEmpty,claims,operational})});
+   return Response.json({output_text:JSON.stringify({...reviewReplyEmpty,claims,operational,
+    section_postures:sections.map((text,index)=>({index,posture:scopeOverrides[index]||
+     (claims.some(c=>c.assertion!=='UNCERTAIN'&&text.includes(c.quote))?'ASSERTS_OPERATIONAL_STATE':'ADVICE_OR_UNCERTAINTY')}))})});
   }});
  assert.equal(reply.execution_authorized,false);
  assert.equal(reply.external_actions_authorized,false);
@@ -1011,6 +1013,14 @@ test('a negative approval or delivery report is not uncertainty even when labele
  assert.ok(r.answer.includes(reviewReplyStatus));
  assert.ok(!r.answer.includes(notApproved));
  assert.ok(!r.answer.includes(notDelivered));
+});
+test('an asserted section cannot slip through when extraction omitted its duplicate assertion',async()=>{
+ const r=await checkedReply({sections:[reviewReplyAdvice,reviewReplyClaim,reviewReplySpanishClaim],
+  operational:true,scopeOverrides:{1:'ASSERTS_OPERATIONAL_STATE'},
+  claims:[{key:'owner.approval',value:'true',quote:reviewReplySpanishClaim,assertion:'AFFIRMED'}]});
+ assert.ok(r.answer.includes(reviewReplyAdvice));
+ assert.ok(!r.answer.includes(reviewReplyClaim));
+ assert.ok(!r.answer.includes(reviewReplySpanishClaim));
 });
 test('independent reply check agrees with verified state and rejects contradictory state',async()=>{
  for(const value of ['AWAITING_EXACT_ORIGINAL_WORK','RUNNING']){
