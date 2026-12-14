@@ -155,7 +155,7 @@ DO $$DECLARE j jsonb; p jsonb:=jsonb_build_object(
  'source_ref','supabase:reality_chat_messages:60000000-0000-4000-8000-000000000001',
  'request_id','80000000-0000-4000-8000-000000000001',
  'source_quote','Reprends le travail du service autorisé, sans mise en production.',
- 'continuation_scope','EXISTING_SHIFT_ONLY',
+ 'continuation_scope','EXISTING_SHIFT_ONLY','continuation_scope_review','FULL_TURN_AGREED',
  'source_sha256',encode(sha256(convert_to('Reprends le travail du service autorisé, sans mise en production.','UTF8')),'hex'));
  bad jsonb;
 BEGIN
@@ -163,7 +163,7 @@ BEGIN
  IF j->>'status' IS DISTINCT FROM 'CHAT_EXISTING_SHIFT_EXPLICIT_SIGNED_COMMAND_REQUIRED' THEN RAISE EXCEPTION 'MISSING_INTERPRETATION_ACCEPTED';END IF;
  j:=public.reality_dispatch_existing_chat_maintenance_shift_v1('20000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000001',p||'{"source_quote":"invented"}');
  IF j->>'status' IS DISTINCT FROM 'CHAT_EXISTING_SHIFT_EXPLICIT_SIGNED_COMMAND_REQUIRED' THEN RAISE EXCEPTION 'INVENTED_QUOTE_ACCEPTED';END IF;
- FOREACH bad IN ARRAY ARRAY[p-'continuation_scope',p-'source_sha256',
+ FOREACH bad IN ARRAY ARRAY[p-'continuation_scope',p-'continuation_scope_review',p-'source_sha256',
    p||'{"continuation_scope":"MIXED_OR_UNCLEAR"}',
    p||'{"source_sha256":"different"}',
    p||'{"installation_authorized":true}'] LOOP

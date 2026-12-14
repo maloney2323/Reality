@@ -838,7 +838,7 @@ test('explicit existing-shift continuation retains safety PROHIBITIONS without a
   messages:[{...messages[0],text:signed}],
   inspect:async()=>{classified++;return {...eligible('CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',
    'governed-existing-shift-continuation'),intent_kind:'WORK_REQUEST',explicit_request:true,
-   source_quote:'continue existing authorized shift',continuation_scope:'EXISTING_SHIFT_ONLY'}},
+   source_quote:'continue existing authorized shift',continuation_scope:'EXISTING_SHIFT_ONLY',continuation_scope_review:'FULL_TURN_AGREED'}},
   admitNew:async()=>{admissions++;throw Error('MUST_NOT_CREATE_NEW_SHIFT')},
   continueExistingShift:async()=>{
    continued++;

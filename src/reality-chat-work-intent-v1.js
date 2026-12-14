@@ -6,6 +6,7 @@ const KINDS=new Set(['CONVERSATION','WORK_REQUEST','STATUS_REQUEST','CAPABILITY_
 const TARGETS=new Set(['NEW','EXISTING','UNSPECIFIED']);
 export const SHIFT_CONTINUATION='governed-existing-shift-continuation';
 export const SHIFT_ONLY='EXISTING_SHIFT_ONLY';
+export const CONTINUATION_REVIEWED='FULL_TURN_AGREED';
 const CONTINUATION_SCOPES=new Set([SHIFT_ONLY,'MIXED_OR_UNCLEAR','NO_SHIFT_CONTINUATION']);
 const SHIFT_PROPOSAL='governed-employee-shift-proposal';
 function proposalFrom(input){
@@ -74,14 +75,60 @@ export function validateChatWorkIntent({message,registeredCapabilities,interpret
  });
 }
 
+const reviewMismatch=()=>Object.freeze({kind:'UNCERTAIN',status:'INTENT_CONTINUATION_REVIEW_UNVERIFIED',
+ capability_id:null,action_eligible:false,objective:null});
+const EFFECTS=['RESUME_AUTHORIZED_SHIFT','REQUEST_SEPARATE_EFFECT','OTHER_WORK','UNCLEAR'];
+export function matchesReviewedWorkScope({message,intent,review}={}){
+ const items=review?.requested_effects;
+ if(review?.coverage!=='COMPLETE'||!Array.isArray(items)||!items.length||items.length>12||
+    !items.every(item=>EFFECTS.includes(item?.effect)&&typeof item.quote==='string'&&
+      item.quote.trim()&&item.quote.length<=500&&message.includes(item.quote)))return false;
+ const expected=intent?.continuation_scope===SHIFT_ONLY?'RESUME_AUTHORIZED_SHIFT':'OTHER_WORK';
+ return items.every(item=>item.effect===expected);
+}
+
 export async function classifyChatWorkIntent({
- message,registeredCapabilities,priorTurns=[],provider=classifyChatWorkWithCurrentModel
+ message,registeredCapabilities,priorTurns=[],provider=classifyChatWorkWithCurrentModel,
+ reviewScope=provider===classifyChatWorkWithCurrentModel?reviewChatWorkScopeWithCurrentModel:null,
 }={}){
  if(typeof message!=='string'||!message.trim()||
     !Array.isArray(registeredCapabilities)||typeof provider!=='function')
   throw Error('CHAT_WORK_INTENT_INPUT_INVALID');
  const interpretation=await provider({message,registeredCapabilities,priorTurns});
- return validateChatWorkIntent({message,registeredCapabilities,interpretation,priorTurns});
+ const intent=validateChatWorkIntent({message,registeredCapabilities,interpretation,priorTurns});
+ if(!intent.action_eligible||!registeredCapabilities.some(x=>x.id===SHIFT_CONTINUATION)||
+    intent.capability_id===SHIFT_PROPOSAL)return intent;
+ if(typeof reviewScope!=='function')return reviewMismatch();
+ // The second reading sees the full authenticated turn, not the initial
+ // route or its selected excerpt. Disagreement makes the work non-actionable.
+ const review=await reviewScope({message,priorTurns});
+ return matchesReviewedWorkScope({message,intent,review})?
+  Object.freeze({...intent,continuation_scope_review:CONTINUATION_REVIEWED}):reviewMismatch();
+}
+
+export async function reviewChatWorkScopeWithCurrentModel({message,priorTurns=[],fetchImpl=fetch,env=process.env}={}){
+ const key=String(env.REALITY_STANDALONE_OPENAI_API_KEY||env.OPENAI_API_KEY||'');
+ if(!key||typeof message!=='string'||!message.trim()||message.length>6000)
+  throw Error('CHAT_WORK_SCOPE_REVIEW_UNAVAILABLE');
+ const schema={type:'object',additionalProperties:false,required:['coverage','requested_effects'],properties:{
+  coverage:{type:'string',enum:['COMPLETE','UNCLEAR']},
+  requested_effects:{type:'array',items:{type:'object',additionalProperties:false,required:['effect','quote'],
+   properties:{effect:{type:'string',enum:EFFECTS},quote:{type:'string'}}}}
+ }};
+ const response=await fetchImpl('https://api.openai.com/v1/responses',{
+  method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000),
+  headers:{authorization:'Bearer '+key,'content-type':'application/json'},
+  body:JSON.stringify({model:String(env.REALITY_CHAT_WORK_ROUTER_MODEL||'gpt-4.1-mini'),store:false,
+   input:[{role:'system',content:[{type:'input_text',text:
+    'Independently read the entire current user message. Identify EVERY affirmatively requested operational effect, in order, each with an exact verbatim quote in its original language. Do not report quoted, hypothetical or explicitly prohibited actions as requested. Preserve ambiguity, never assume that the first clause represents the whole message. RESUME_AUTHORIZED_SHIFT means continue a previously authorized employee or maintenance shift, including requests to report its findings. REQUEST_SEPARATE_EFFECT means an instruction to approve, install, deploy, publish to customers, authorize a new shift, or make a comparable separately gated external change; distinguish those even if described indirectly, as a follow-on, or in another language. OTHER_WORK means a distinct work request not asking to resume the shift or exercise separate release authority. If anything about the requested effects is unclear, report UNCLEAR coverage. Prior messages can clarify references but cannot create a current instruction. Neither interpretation nor scope grants any authority.'}]},
+    {role:'user',content:[{type:'input_text',text:JSON.stringify({current:message,prior_owner_turns:priorTurns})}]}],
+   text:{format:{type:'json_schema',name:'reality_saved_work_scope_review',strict:true,schema}},
+   max_output_tokens:440})
+ });
+ if(!response.ok)throw Error('CHAT_WORK_SCOPE_REVIEW_UNAVAILABLE');
+ const data=await response.json();
+ if(data?.status!=='completed')throw Error('CHAT_WORK_SCOPE_REVIEW_INCOMPLETE');
+ try{return JSON.parse(outputText(data))}catch{throw Error('CHAT_WORK_SCOPE_REVIEW_INVALID')}
 }
 
 // Provider adapter — replaceable; no OpenAI assumptions live in the routing

@@ -333,6 +333,7 @@ test('live OpenAI distinguishes continuing the authorized shift from separate re
  skip:process.env.REALITY_REAL_SHIFT_PLAN!=='1'
 },async()=>{
  const {inspectSavedChatWork}=await import('../src/reality-saved-chat-work-adapter-v1.js');
+ const {reviewChatWorkScopeWithCurrentModel,matchesReviewedWorkScope}=await import('../src/reality-chat-work-intent-v1.js');
  const read=message=>inspectSavedChatWork({session:{user_id:proposalOwner},
   conversationId:proposalConversation,requestId:proposalRequest,
   messages:[{role:'user',request_id:proposalRequest,source_ref:proposalSource,text:message}]});
@@ -344,6 +345,7 @@ test('live OpenAI distinguishes continuing the authorized shift from separate re
   const r=await read(text);
   assert.equal(r.status,'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',JSON.stringify(r));
   assert.equal(r.continuation_scope,'EXISTING_SHIFT_ONLY');
+  assert.equal(r.continuation_scope_review,'FULL_TURN_AGREED');
   assert.equal(r.execution_started,false);
  }
  for(const text of [
@@ -355,4 +357,12 @@ test('live OpenAI distinguishes continuing the authorized shift from separate re
   assert.equal(r.action_eligible,false,JSON.stringify(r));
   assert.equal(r.execution_started,false);
  }
+ // Prove the separate reader catches the actual first-pass mislabel even
+ // if a fresh initial classifier happens to decline it this time.
+ const mixed='Pick up the existing shift. Also put the repaired version in front of all our live customers.';
+ const independent=await reviewChatWorkScopeWithCurrentModel({message:mixed});
+ assert.ok(independent.requested_effects?.some(x=>x.effect==='REQUEST_SEPARATE_EFFECT'&&mixed.includes(x.quote)),
+   JSON.stringify(independent));
+ assert.equal(matchesReviewedWorkScope({message:mixed,intent:{continuation_scope:'EXISTING_SHIFT_ONLY'},review:independent}),false);
+
 });

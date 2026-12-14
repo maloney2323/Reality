@@ -6,7 +6,7 @@ import {readOwnerGovernedBuild,queueOwnerGovernedBuild}
  from './reality-governed-build-chat-connection-v1.0.js';
 import {shiftDatabase,shiftRpc,assertShiftReadback}
  from './reality-governed-shift-boundary-v1.js';
-import {classifyChatWorkIntent,SHIFT_ONLY} from './reality-chat-work-intent-v1.js';
+import {classifyChatWorkIntent,SHIFT_ONLY,CONTINUATION_REVIEWED} from './reality-chat-work-intent-v1.js';
 import {readOwnerChatWorkHandoff} from './reality-private-chat-work-readback-v1.js';
 import {continueRileyCorrectiveModelIntoIndependentCI}
  from './reality-riley-auto-corrective-ci-bridge-v1.js';
@@ -127,6 +127,7 @@ export async function inspectSavedChatWork({
   source_quote:intent.source_quote||null,
   capability_id:intent.capability_id||null,
   continuation_scope:intent.continuation_scope??null,
+  continuation_scope_review:intent.continuation_scope_review??null,
   action_eligible:false,execution_started:false,
   installation_authorized:false,production_changed:false
  };
@@ -152,6 +153,7 @@ export async function inspectSavedChatWork({
    execution_authorized:false,new_shift_started:false});
  }
  if(intent.capability_id==='governed-existing-shift-continuation'&&intent.continuation_scope===SHIFT_ONLY&&
+    intent.continuation_scope_review===CONTINUATION_REVIEWED&&
     intent.kind==='WORK_REQUEST'&&intent.explicit_request===true&&
     intent.action_eligible===true&&typeof intent.source_quote==='string'&&
     intent.source_quote.length>0&&intent.source_quote.length<=500&&
@@ -448,7 +450,8 @@ export async function continueSignedExistingEmployeeShift({
  env=process.env,dbFactory=shiftDatabase,callRpc=shiftRpc
 }={}){
  const source=sourceTurn({session,conversationId,requestId,messages});
- const semantic=source.text.length<=6000&&classifiedIntent?.continuation_scope===SHIFT_ONLY&&classifiedIntent?.status==='CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE'&&
+ const semantic=source.text.length<=6000&&classifiedIntent?.continuation_scope===SHIFT_ONLY&&
+   classifiedIntent.continuation_scope_review===CONTINUATION_REVIEWED&&classifiedIntent.status==='CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE'&&
    classifiedIntent.intent_kind==='WORK_REQUEST'&&
    classifiedIntent.capability_id==='governed-existing-shift-continuation'&&
    classifiedIntent.explicit_request===true&&classifiedIntent.action_eligible===true&&
@@ -471,7 +474,8 @@ export async function continueSignedExistingEmployeeShift({
    kind:'WORK_REQUEST',capability_id:'governed-existing-shift-continuation',
    explicit_request:true,source_quote:classifiedIntent.source_quote,
    source_ref:source.source_ref,request_id:requestId,
-   continuation_scope:SHIFT_ONLY,source_sha256:createHash('sha256').update(source.text,'utf8').digest('hex')
+   continuation_scope:SHIFT_ONLY,continuation_scope_review:CONTINUATION_REVIEWED,
+   source_sha256:createHash('sha256').update(source.text,'utf8').digest('hex')
   }
  });
  // A durable intent is not a wake or worker execution receipt.
@@ -562,7 +566,8 @@ export async function recoverSignedExistingShiftIntent({
   fail('CHAT_WORK_RECOVERY_PENDING_SOURCE_REQUIRED',409);
  const capability=CHAT_WORK_CAPABILITIES.filter(x=>x.id==='governed-existing-shift-continuation');
  const candidate=await classify({message:signed.text,registeredCapabilities:capability});
- if(candidate?.kind!=='WORK_REQUEST'||candidate.continuation_scope!==SHIFT_ONLY||candidate.capability_id!==capability[0].id||
+ if(candidate?.kind!=='WORK_REQUEST'||candidate.continuation_scope!==SHIFT_ONLY||
+    candidate.continuation_scope_review!==CONTINUATION_REVIEWED||candidate.capability_id!==capability[0].id||
     candidate.explicit_request!==true||candidate.action_eligible!==true||
     typeof candidate.source_quote!=='string'||!candidate.source_quote.trim()||
     candidate.source_quote.length>500||!signed.text.includes(candidate.source_quote))
@@ -574,7 +579,8 @@ export async function recoverSignedExistingShiftIntent({
   status:'CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE',
   intent_kind:candidate.kind,capability_id:candidate.capability_id,explicit_request:true,
   action_eligible:true,request_id:requestId,source_ref:signed.source_ref,
-  source_quote:candidate.source_quote,continuation_scope:candidate.continuation_scope,installation_authorized:false,production_changed:false
+  source_quote:candidate.source_quote,continuation_scope:candidate.continuation_scope,
+  continuation_scope_review:candidate.continuation_scope_review,installation_authorized:false,production_changed:false
  }});
 }
 
@@ -602,7 +608,8 @@ export async function processSignedSavedChatWork({
   fail('CHAT_WORK_PROCESS_SOURCE_OR_AUTHORITY_MISMATCH',503);
  const inspection=async()=>eligible;
  if(eligible.action_eligible===true&&(eligible.continuation_scope==='MIXED_OR_UNCLEAR'||
-    (eligible.continuation_scope===SHIFT_ONLY)!==(eligible.capability_id==='governed-existing-shift-continuation')))
+    (eligible.continuation_scope===SHIFT_ONLY)!==(eligible.capability_id==='governed-existing-shift-continuation')||
+    eligible.continuation_scope===SHIFT_ONLY&&eligible.continuation_scope_review!==CONTINUATION_REVIEWED))
   fail('CHAT_WORK_EXISTING_SHIFT_TARGET_CONFLICT',409);
  if(eligible.status==='CHAT_WORK_EXISTING_SHIFT_INTENT_CANDIDATE'&&
     eligible.capability_id==='governed-existing-shift-continuation'&&

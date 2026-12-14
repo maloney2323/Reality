@@ -30,13 +30,14 @@ begin
        AND p_intent->>'source_ref'='supabase:reality_chat_messages:'||v_message.id::text
        AND p_intent->>'request_id'=p_request_id::text
        AND p_intent->>'continuation_scope'='EXISTING_SHIFT_ONLY'
+       AND p_intent->>'continuation_scope_review'='FULL_TURN_AGREED'
        AND p_intent->>'source_sha256'=v_source_sha256
        AND char_length(p_intent->>'source_quote') BETWEEN 1 AND 500
        AND pg_catalog.btrim(p_intent->>'source_quote')<>''
        AND pg_catalog.strpos(v_message.content,p_intent->>'source_quote')>0
        AND NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_object_keys(
            CASE WHEN pg_catalog.jsonb_typeof(p_intent)='object' THEN p_intent ELSE '{}'::jsonb END) AS k
-           WHERE k NOT IN ('kind','capability_id','explicit_request','source_ref','request_id','source_quote','continuation_scope','source_sha256')),
+           WHERE k NOT IN ('kind','capability_id','explicit_request','source_ref','request_id','source_quote','continuation_scope','continuation_scope_review','source_sha256')),
        false) then
   return jsonb_build_object('status','CHAT_EXISTING_SHIFT_EXPLICIT_SIGNED_COMMAND_REQUIRED',
    'installation_authorized',false,'production_changed',false,

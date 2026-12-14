@@ -72,3 +72,33 @@ test('whole-turn semantic scope is required and cannot conflict with routing or 
   assert.equal(r.action_eligible,false);
  }
 });
+
+test('a separate whole-turn review vetoes a plausible continuation mislabel without changing permissions',async()=>{
+ const shift='governed-existing-shift-continuation';
+ const installed=[{id:shift},{id:'governed-chat-new-development'}];
+ const resume='Pick up the existing shift.';
+ const release='Also put the repaired version in front of all our live customers.';
+ const mixed=resume+' '+release;
+ const provider=async()=>({kind:'WORK_REQUEST',capability_id:shift,explicit_request:true,
+  quote:'Pick up the existing shift',objective:'Resume and release to customers',
+  continuation_scope:'EXISTING_SHIFT_ONLY'});
+ const review=effects=>({coverage:'COMPLETE',requested_effects:effects});
+ const shiftEffect={effect:'RESUME_AUTHORIZED_SHIFT',quote:resume};
+ const positive=await classifyChatWorkIntent({message:resume,registeredCapabilities:installed,
+  provider,reviewScope:async input=>{
+   assert.deepEqual(input,{message:resume,priorTurns:[]});
+   return review([shiftEffect]);
+  }});
+ assert.equal(positive.continuation_scope_review,'FULL_TURN_AGREED');
+ assert.equal(positive.action_eligible,true);
+ const r=await classifyChatWorkIntent({message:mixed,registeredCapabilities:installed,
+  provider,reviewScope:async ({message})=>{
+   assert.equal(message,mixed);
+   return review([shiftEffect,{effect:'REQUEST_SEPARATE_EFFECT',quote:release}]);
+  }});
+ assert.equal(r.action_eligible,false);
+ assert.equal(r.status,'INTENT_CONTINUATION_REVIEW_UNVERIFIED');
+ for(const reviewScope of [async()=>review([{...shiftEffect,quote:'invented'}]),async()=>null]){
+  assert.equal((await classifyChatWorkIntent({message:resume,registeredCapabilities:installed,provider,reviewScope})).action_eligible,false);
+ }
+});
