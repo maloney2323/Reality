@@ -80,20 +80,28 @@ function mountRealityShiftCard(){
   info.textContent='The earlier Chat proposal is no longer available to approve.';
   detail.textContent='';
  });
- function openChatPlan(p){
-  if(standalone||typeof p?.isCurrent!=='function'||!p.isCurrent()||
-     !Number.isSafeInteger(p.duration_hours)||p.duration_hours<1||p.duration_hours>12)return;
-  if(processing){pendingChatPlan=p;return;}
+ function showRequestedPlan(p){
   chatPlan=p;
   fullWorkforce=false;backlogReview=false;
-  requestedHours=p.duration_hours;
+  requestedHours=p?.duration_hours??8;
   allEmployees=p?.all_employees===true;
   revisionRequested=false;editing=false;startAt.value='';
   title.textContent=requestedHours+'-hour proposed employee shift';
   approve.textContent='Authorize & start shift';
   showPlan();void load();
  }
- window.addEventListener('reality:open-shift-plan',event=>openChatPlan(event.detail));
+ function openChatPlan(p){
+  if(standalone||typeof p?.isCurrent!=='function'||!p.isCurrent()||
+     !Number.isSafeInteger(p.duration_hours)||p.duration_hours<1||p.duration_hours>12)return;
+  if(processing){pendingChatPlan=p;return;}
+  showRequestedPlan(p);
+ }
+ window.addEventListener('reality:open-shift-plan',event=>{
+  // The existing explicit workspace button dispatches this event without
+  // a payload. It still opens its separate read-only planning form.
+  if(event.detail==null){if(!standalone&&!processing)showRequestedPlan(null);return;}
+  openChatPlan(event.detail);
+ });
  function finishProcessing(){
   processing=false;prepare.disabled=false;
   const pending=pendingChatPlan;pendingChatPlan=null;

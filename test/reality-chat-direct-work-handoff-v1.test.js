@@ -981,7 +981,7 @@ function mountShiftRace(){
  let activeConversation=conversationId;
  const window={location:{pathname:'/chat'},realityActiveConversationId:()=>activeConversation,
   addEventListener(name,fn){if(!listeners.has(name))listeners.set(name,[]);listeners.get(name).push(fn)},
-  dispatchEvent(e){if(e.type==='reality:open-shift-plan')renders.push(e.detail.duration_hours);
+  dispatchEvent(e){if(e.type==='reality:open-shift-plan'&&e.detail)renders.push(e.detail.duration_hours);
    for(const fn of listeners.get(e.type)||[])fn(e)}};
  const response=data=>({ok:true,json:async()=>({ok:true,...data})});
  const shiftState={status:'OWNER_SCOPED_EMPLOYEE_SHIFT_READBACK',production_changed:false,
@@ -1035,6 +1035,7 @@ function mountShiftRace(){
  const buttons=elements.get('realityChatShiftHome').children[0].children.at(-1).children;
  const submit=buttons[0];
  return {send,reads,posts,renders,submit,tick,second,secondarySource,
+  openWorkspacePlan(){window.dispatchEvent(new Event('reality:open-shift-plan'))},
   leave(){activeConversation='another-conversation'}};
 }
 
@@ -1081,4 +1082,13 @@ test('a correction immediately disables a previously reviewable proposal',async(
  assert.equal(t.submit.hidden,true);
  assert.equal(t.submit.disabled,true);
  await t.submit.events.click();assert.deepEqual(t.posts,[]);
+});
+
+test('the explicit workspace button still opens its own read-only shift planner',async()=>{
+ const t=mountShiftRace();
+ t.openWorkspacePlan();await t.tick();
+ assert.equal(t.reads[0].hours,8);
+ t.reads[0].answer();await t.tick();
+ assert.equal(t.submit.hidden,false);
+ assert.deepEqual(t.posts,[]);
 });
