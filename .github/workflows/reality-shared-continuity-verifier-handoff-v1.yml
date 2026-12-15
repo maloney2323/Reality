@@ -63,6 +63,7 @@ on:
       - 'test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql'
       - 'sql/reality-exact-employee-inquiry-ledger-v1.sql'
       - 'test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs'
+      - 'sql/reality-exact-employee-inquiry-delegation-v1.sql'
       - 'test/reality-final-loop-suspension-investigation-smoke-v1.sql'
       - 'sql/reality-final-loop-independent-child-receipt-return-v1.sql'
       - 'test/reality-final-loop-independent-child-receipt-return-v1.mjs'
@@ -194,6 +195,7 @@ on:
       - 'test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql'
       - 'sql/reality-exact-employee-inquiry-ledger-v1.sql'
       - 'test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs'
+      - 'sql/reality-exact-employee-inquiry-delegation-v1.sql'
       - 'test/reality-final-loop-suspension-investigation-smoke-v1.sql'
       - 'sql/reality-final-loop-independent-child-receipt-return-v1.sql'
       - 'test/reality-final-loop-independent-child-receipt-return-v1.mjs'
@@ -536,6 +538,8 @@ jobs:
           SQL
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-ledger-v1.sql
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-ledger-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-delegation-v1.sql
           node test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs
           export PGDATABASE=reality_recovery_smoke
           psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-governed-start-smoke-v1.sql

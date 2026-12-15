@@ -27,17 +27,38 @@ const append=(scope,basis,decision)=>JSON.parse(pg(
  'select reality_internal.append_exact_employee_inquiry_decision_v1('+json(scope)+','+
  asText(claim_id)+'::uuid,'+asText(basis)+','+asText(JSON.stringify(decision))+');'
 ));
+const claim=(scope,kind='EMPLOYEE_INQUIRY_EVIDENCE_ONLY')=>JSON.parse(pg(
+ 'select reality_internal.claim_exact_employee_inquiry_delegation_v1('+json(scope)+','+asText(kind)+');'
+));
+const record=({claim_id,basis_sha256,decision},current=basis_sha256)=>JSON.parse(pg(
+ 'select reality_internal.record_exact_employee_inquiry_under_delegation_v1('+json(inquiryScope)+','+
+ asText(claim_id)+'::uuid,'+asText(basis_sha256)+','+asText(current)+','+asText(JSON.stringify(decision))+');'
+));
+const daily=()=>pg('select daily_reserved from reality_internal.owner_routine_delegations_v1;');
+assert.equal(claim(inquiryScope).model_inquiry_authorized,false);
+pg("insert into reality_internal.owner_routine_delegations_v1(owner_id,enabled,activated_at,expires_at,max_daily_inquiries) values ("+
+ asText(inquiryScope.owner_id)+"::uuid,true,clock_timestamp(),clock_timestamp()+interval '1 hour',1);");
+assert.equal(claim(inquiryScope,'DIAGNOSTIC').model_inquiry_authorized,false);
+assert.equal(claim({...inquiryScope,owner_id:claim_id}).model_inquiry_authorized,false);
+assert.equal(daily(),'0');
 let modelCalls=0,writes=0,original;
 const initial=await inquire({
  scope:inquiryScope,
- claimExact:async scope=>({...scope,...noEffects,claim_id,model_inquiry_authorized:true,status:'EXACT_EMPLOYEE_INQUIRY_LEASED'}),
+ claimExact:async scope=>claim(scope),
  readExact:async scope=>({...scope,...noEffects,model_inquiry_authorized:true,status:'EXACT_EMPLOYEE_INQUIRY_EVIDENCE_CURRENT',
   objective:'Complete the approved synthetic delivery.',
   observations:[{...inquiryScope,observation:'Both batches arrived; the supporting receipts are available.'}]}),
  review:async()=>{modelCalls++;return {mode:'defer',reason:'The receipts support stopping this inquiry.',next_step:'',evidence_ids:['evidence_1']};},
- recordExact:async ({basis_sha256,decision})=>{
+ recordExact:async input=>{
   writes++;
-  original=append(inquiryScope,basis_sha256,decision);
+  assert.equal(daily(),'1');
+  assert.equal(claim(retryScope).model_inquiry_authorized,false);
+  assert.equal(claim({...retryScope,event_id:claim_id}).model_inquiry_authorized,false);
+  assert.equal(record(input,'sha256:'+'f'.repeat(64)).status,'EXACT_INQUIRY_WRITE_WITHHELD');
+  pg('update reality_internal.owner_routine_delegations_v1 set enabled=false;');
+  assert.equal(record(input).status,'EXACT_INQUIRY_WRITE_WITHHELD');
+  pg('update reality_internal.owner_routine_delegations_v1 set enabled=true;');
+  original=record(input);
   assert.equal(original.status,'EXACT_EMPLOYEE_INQUIRY_DURABLY_RECORDED');
   throw new Error('fixture: worker loses the response after the PostgreSQL commit');
  }
@@ -45,7 +66,7 @@ const initial=await inquire({
 assert.equal(initial.reason,'EXACT_INQUIRY_RESULT_UNCONFIRMED_NO_REPLAY');
 const retry=await inquire({
  scope:retryScope,
- claimExact:async scope=>read(scope),
+ claimExact:async scope=>claim(scope),
  readExact:async()=>assert.fail('recovery read live evidence'),
  review:async()=>{modelCalls++;assert.fail('recovery called the model');},
  recordExact:async()=>{writes++;assert.fail('recovery attempted to write');}
@@ -57,6 +78,7 @@ assert.equal(read(retryScope).recorded_receipt.worker_run_id,inquiryScope.worker
 assert.deepEqual(retry.decision,original.decision);
 assert.equal(modelCalls,1);
 assert.equal(writes,1);
+assert.equal(daily(),'1');
 assert.equal(read({...retryScope,continuity_revision:4}),null);
 assert.equal(read({...retryScope,owner_id:claim_id}),null);
 assert.equal(read({...retryScope,source_receipt_sha256:retryScope.continuity_head_sha256}),null);
