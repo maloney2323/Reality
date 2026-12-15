@@ -347,6 +347,11 @@ export default async function handler(req,res){
    session=await authenticatedChatSession(req,res,{env});
    if(!session)return result(res,401,'GOVERNED_RELEASE_CHAT_SIGN_IN_REQUIRED');
   }
+  const inquiryEvidenceOnly=env.REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY==='EMPLOYEE_INQUIRY_EVIDENCE_ONLY';
+  if(inquiryEvidenceOnly&&req.body.intent!=='INSPECT')
+   return result(res,409,'EXACT_EMPLOYEE_INQUIRY_RELEASE_INSPECT_ONLY',{
+    read_only:true,execution_authorized:false,release_switch_attempted:false,dispatch_attempted:false
+   });
   const db=shiftDatabase(env);
   if(ownerChannel&&env.REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY==='ISOLATED_PREVIEW')
    return await isolatedCheckpointOwnerPacket(req,res,{env,db,session});
@@ -395,6 +400,13 @@ export default async function handler(req,res){
   const transportAuth=benchmarkTransport?await adapters.authenticateBenchmarkTransport(req.body):null;
   if(benchmarkTransport&&!transportAuth)
    return result(res,403,'GOVERNED_RELEASE_CONTROL_OPERATOR_AUTH_REQUIRED');
+  if(inquiryEvidenceOnly){
+   const direction=await adapters.readDirection({ownerId:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID,
+    shiftId:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID});
+   const proof=await qualifyCurrentIsolatedSignedWorkerRelease({env,dbProject:db.project,db,fetchImpl:fetch,direction});
+   return result(res,proof.status==='EXACT_EMPLOYEE_INQUIRY_RELEASE_EVIDENCE_READ_ONLY'?200:409,
+    proof.status,{...proof,release_switch_attempted:false,dispatch_attempted:false});
+  }
   if(req.body.intent==='INSPECT'&&db.project===env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_PROJECT_REF){
    const direction=await adapters.readDirection({ownerId:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID,
     shiftId:env.REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID});

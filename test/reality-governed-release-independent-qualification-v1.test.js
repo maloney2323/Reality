@@ -150,6 +150,41 @@ test('canonical benchmark qualification is a distinct topology, requires same cu
  const run=extra=>qualify({env:e,dbProject:parent,direction,fetchImpl,...extra});
  const result=await run();
  assert.equal(result.status,'QUALIFIED_EXACT_CANONICAL_SIGNED_WORKER_RELEASE_READ_ONLY');
+ const inquiryEnv={...e,REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'EMPLOYEE_INQUIRY_EVIDENCE_ONLY',
+  REALITY_EXACT_EMPLOYEE_INQUIRY_ENABLED:'true',REALITY_EXACT_EMPLOYEE_INQUIRY_EMPLOYEE:'Riley',
+  REALITY_EXACT_EMPLOYEE_INQUIRY_ORIGINAL_WORK_ID:direction.original_work_id,
+  REALITY_EXACT_EMPLOYEE_INQUIRY_SOURCE_REF:direction.source_ref,REALITY_SIGNED_WORKER_RELEASE_ADMISSION_CI_RUN_ID:'2006'};
+ let inquiryJobPatch={};
+ const inf=async(url,init)=>{
+  assert.equal(init.method,'GET');
+  if(String(url).endsWith('/2006'))return {ok:true,json:async()=>({
+   id:2006,head_sha:sha,head_branch:branch,run_attempt:1,repository:publicRepo,
+   name:'Reality shared Continuity and independent verifier handoff acceptance',
+   path:'.github/workflows/reality-shared-continuity-verifier-handoff-v1.yml',status:'completed',conclusion:'success',event:'push'
+  })};
+  if(String(url).endsWith('/2006/jobs?per_page=100'))return {ok:true,json:async()=>({jobs:[{
+   name:'prove-recovery-ledger-postgres',id:77,run_id:2006,run_attempt:1,head_sha:sha,status:'completed',conclusion:'success',
+   steps:[{name:'Validate service-only proof recovery migration in ephemeral PostgreSQL 17',status:'completed',conclusion:'success'}],
+   ...inquiryJobPatch
+  }]})};
+  return fetchImpl(url,init);
+ };
+ const proof=await run({env:inquiryEnv,fetchImpl:inf});
+ assert.equal(proof.status,'EXACT_EMPLOYEE_INQUIRY_RELEASE_EVIDENCE_READ_ONLY');
+ assert.equal(proof.postgres_job_id,77);
+ for(const k of ['hosted_inquiry_runtime_verified','release_activated','owner_approval_granted','execution_authorized','dispatch_attempted'])
+  assert.equal(proof[k],false,k);
+ assert.equal(Object.hasOwn(proof,'candidate'),false);
+ assert.equal((await run({env:{...inquiryEnv,REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED:'true'},fetchImpl:inf})).status,
+  'EXACT_EMPLOYEE_INQUIRY_RELEASE_SCOPE_UNVERIFIED');
+ assert.equal((await run({env:inquiryEnv,direction:{...direction,source_ref:direction.source_ref+'/changed'},fetchImpl:inf})).status,
+  'EXACT_EMPLOYEE_INQUIRY_RELEASE_SCOPE_UNVERIFIED');
+ assert.equal((await run({env:{...inquiryEnv,REALITY_RELEASE_GITHUB_CI_READ_MODE:'EXISTING_GOVERNED_BROKER'},fetchImpl:inf})).status,
+  'EXACT_EMPLOYEE_INQUIRY_INDEPENDENT_CI_TRANSPORT_UNVERIFIED');
+ for(const patch of [{head_sha:'c'.repeat(40)},{run_attempt:2},{steps:[]},{conclusion:'skipped'}]){
+  inquiryJobPatch=patch;
+  assert.equal((await run({env:inquiryEnv,fetchImpl:inf})).status,'INDEPENDENT_EMPLOYEE_INQUIRY_POSTGRES_JOB_UNVERIFIED');
+ }
  const brokerPath='.github/workflows/reality-governed-openai-gateway-isolated-20261108.yml';
  const be={...e,REALITY_RELEASE_GITHUB_CI_READ_MODE:'EXISTING_GOVERNED_BROKER',
   REALITY_RELEASE_CONTROL_GITHUB_READ_TOKEN:undefined,REALITY_SIGNED_WORKER_RELEASE_GATEWAY_CI_WORKFLOW_PATH:brokerPath};

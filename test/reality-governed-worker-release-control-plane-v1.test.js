@@ -538,3 +538,25 @@ test('independent evidence reads do not depend on wording and cannot leave the v
  ])assert.deepEqual(await readVerifiedIndependentWorkerForChat(denied),[]);
  assert.equal(calls,2,'Ineligible reads never reached the provider');
 });
+
+test('evidence-only employee inquiry controller rejects preparation and switch before any outbound request',async t=>{
+ t.mock.method(globalThis,'fetch',async()=>{throw Error('unexpected provider call');});
+ const env={VERCEL_ENV:'preview',REALITY_RELEASE_CONTROL_OPERATOR_TOKEN:'c'.repeat(64),
+  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'EMPLOYEE_INQUIRY_EVIDENCE_ONLY'};
+ const prev=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
+ Object.assign(process.env,env);
+ try{
+  for(const intent of ['PREPARE_EXACT_RELEASE','SWITCH_EXACT_APPROVED_RELEASE']){
+   const response=res();
+   await handler({method:'POST',headers:{authorization:'Bearer '+env.REALITY_RELEASE_CONTROL_OPERATOR_TOKEN},
+    query:{},body:{intent}},response);
+   assert.equal(response.out.statusCode,409);
+   assert.equal(response.out.body.status,'EXACT_EMPLOYEE_INQUIRY_RELEASE_INSPECT_ONLY');
+   assert.equal(response.out.body.dispatch_attempted,false);
+   assert.equal(response.out.body.release_switch_attempted,false);
+  }
+  assert.equal(fetch.mock.callCount(),0);
+ }finally{
+  for(const [key,value] of Object.entries(prev))if(value===undefined)delete process.env[key];else process.env[key]=value;
+ }
+});

@@ -514,6 +514,15 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   return safe(canonical&&direction?.chat_candidate_ci_publication?.status==='EXACT_SAVED_CHAT_CI_PUBLICATION_READY_FOR_RELEASE_QUALIFICATION'?
    'EXACT_SAVED_CHAT_CI_RELEASE_APPROVAL_CONTRACT_NOT_CONNECTED':
    'EXACT_SAVED_CHAT_CI_RELEASE_PUBLICATION_SCOPE_UNVERIFIED');
+ const employeeInquiry=cap==='EMPLOYEE_INQUIRY_EVIDENCE_ONLY';
+ if(employeeInquiry&&(!canonical||env.VERCEL_ENV!=='preview'||
+  env.REALITY_EXACT_EMPLOYEE_INQUIRY_ENABLED!=='true'||
+  env.REALITY_FINAL_LOOP_PARENT_ADMISSION_ENABLED==='true'||
+  direction?.diagnostic_only===true||
+  !direction||direction.original_work_id!==env.REALITY_EXACT_EMPLOYEE_INQUIRY_ORIGINAL_WORK_ID||
+  direction.source_ref!==env.REALITY_EXACT_EMPLOYEE_INQUIRY_SOURCE_REF||
+  !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/.test(env.REALITY_EXACT_EMPLOYEE_INQUIRY_EMPLOYEE||'')))
+  return safe('EXACT_EMPLOYEE_INQUIRY_RELEASE_SCOPE_UNVERIFIED');
  const reviewTransport=cap==='VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM';
  const admission=cap==='ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL';
  const diagnostic=direction?.diagnostic_only===true;
@@ -540,6 +549,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  const ciReadMode=env.REALITY_RELEASE_GITHUB_CI_READ_MODE??'AUTHENTICATED';
  const publicCI=ciReadMode==='PUBLIC_ONLY';
  const brokerCI=ciReadMode==='EXISTING_GOVERNED_BROKER';
+ if(employeeInquiry&&brokerCI)return safe('EXACT_EMPLOYEE_INQUIRY_INDEPENDENT_CI_TRANSPORT_UNVERIFIED');
  const discoverCI=canonical&&diagnostic&&brokerCI&&cap==='REQUALIFY_EXISTING_CONTINUITY_SOURCE';
  if(discoverCI&&(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_SHA!==sha||env.VERCEL_GIT_COMMIT_REF!==branch))
   return safe('EXACT_DIAGNOSTIC_DEPLOYMENT_IDENTITY_UNVERIFIED');
@@ -592,7 +602,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   env.REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED!=='true'||
   env.REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED==='true'||
   env.REALITY_FINAL_LOOP_PARENT_DELIVERY_ENABLED==='true'||
-  !['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','REQUALIFY_EXISTING_CONTINUITY_SOURCE','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',RECOVERY,EXACT_PREPARED_CI_ADMISSION_ACTION,MAINTENANCE_TARGET_REVIEW_RELEASE].includes(cap)||
+  !['PREPARE_FINAL_LOOP_CHILD_OWNER_PACKET','REQUALIFY_EXISTING_CONTINUITY_SOURCE','VERIFY_EXISTING_APPROVED_CHILD_REVIEW_CLAIM','ADMIT_EXACT_QUALIFIED_PARENT_ORIGINAL',RECOVERY,EXACT_PREPARED_CI_ADMISSION_ACTION,MAINTENANCE_TARGET_REVIEW_RELEASE,'EMPLOYEE_INQUIRY_EVIDENCE_ONLY'].includes(cap)||
   (reviewTransport&&(direction?.next_qualified_action!==cap||db?.project!==dbProject||db.strictSecrets!==true||
    env.REALITY_FINAL_LOOP_REVIEW_TRANSPORT_ROLE!=='CANONICAL'))||
   (!discoverCI&&(!Number.isSafeInteger(gatewayId)||gatewayId<1||gatewayId===ciId))||
@@ -617,7 +627,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
  if(preparedCI&&brokerCI)return safe('EXACT_PREPARED_CI_RELEASE_PROOF_TRANSPORT_UNVERIFIED');
  if(targetReview&&!brokerCI)return safe('EXACT_MAINTENANCE_TARGET_REVIEW_REQUIRES_COMPLETE_BROKER_QUALIFICATION');
  if(exactRecovery&&brokerCI)return safe('EXACT_RECOVERY_RELEASE_INDEPENDENT_CI_TRANSPORT_UNVERIFIED');
- if((exactRecovery||preparedCI||targetReview)&&(!Number.isSafeInteger(admissionId)||admissionId<1||admissionId===ciId||admissionId===gatewayId))
+ if((exactRecovery||preparedCI||targetReview||employeeInquiry)&&(!Number.isSafeInteger(admissionId)||admissionId<1||admissionId===ciId||admissionId===gatewayId))
   return safe('EXACT_RECOVERY_SHARED_CONTINUITY_CI_NOT_PINNED');
  let branches;
  try{
@@ -750,7 +760,7 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    return safe('INDEPENDENT_GATEWAY_CI_NOT_PASSED',identityFailure('GITHUB_GATEWAY_CI_READ',gateway,[...(gateway?.head_sha!==sha?['release_sha']:[]),...(gateway?.head_branch!==branch?['release_ref']:[]),...(gateway?.id!==gatewayId||gateway?.name!=='Reality — Isolated governed OpenAI gateway proof'||gateway?.path!==gatewayPath?['ci_identity']:[]),...(gateway?.status!=='completed'||gateway?.conclusion!=='success'||!['push','pull_request'].includes(gateway?.event)?['ci_result']:[])]));
  }
  let admissionCI=null;
- if(canonical&&(admission||exactRecovery||preparedCI||targetReview)){
+ if(canonical&&(admission||exactRecovery||preparedCI||targetReview||employeeInquiry)){
   try{admissionCI=brokerCI?brokerRead.admission:await getJson(fetchImpl,githubBase+'/actions/runs/'+admissionId,githubToken,'GITHUB_ADMISSION_CI_READ')}
   catch(error){return safe('INDEPENDENT_ADMISSION_CI_READ_UNAVAILABLE',providerFailure(error));}
   if((publicCI&&!publicRunMatches(admissionCI,repo,publicIdentity))||
@@ -758,6 +768,23 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
    admissionCI.head_branch!==branch||admissionCI.name!==admissionName||admissionCI.path!==admissionPath||
    admissionCI.status!=='completed'||admissionCI.conclusion!=='success'||!['push','pull_request'].includes(admissionCI.event))
    return safe(exactRecovery?'INDEPENDENT_RECOVERY_SHARED_CONTINUITY_CI_NOT_PASSED':'INDEPENDENT_SOURCE_ADMISSION_CI_NOT_PASSED');
+ }
+ let inquiryJob=null;
+ if(employeeInquiry){
+  let jobs;
+  try{jobs=await getJson(fetchImpl,githubBase+'/actions/runs/'+admissionId+'/jobs?per_page=100',
+   githubToken,'GITHUB_EMPLOYEE_INQUIRY_POSTGRES_JOB_READ')}
+  catch(error){return safe('INDEPENDENT_EMPLOYEE_INQUIRY_POSTGRES_JOB_READ_UNAVAILABLE',providerFailure(error));}
+  const matches=Array.isArray(jobs?.jobs)?jobs.jobs.filter(job=>job?.name==='prove-recovery-ledger-postgres'):[];
+  const job=matches[0];
+  const steps=Array.isArray(job?.steps)?job.steps.filter(step=>
+   step?.name==='Validate service-only proof recovery migration in ephemeral PostgreSQL 17'):[];
+  if(matches.length!==1||!Number.isSafeInteger(job.id)||job.id<1||job.run_id!==admissionId||
+   job.head_sha!==sha||job.run_attempt!==admissionCI.run_attempt||!Number.isSafeInteger(job.run_attempt)||job.run_attempt<1||
+   job.status!=='completed'||job.conclusion!=='success'||
+   steps.length!==1||steps[0].status!=='completed'||steps[0].conclusion!=='success')
+   return safe('INDEPENDENT_EMPLOYEE_INQUIRY_POSTGRES_JOB_UNVERIFIED');
+  inquiryJob=job.id;
  }
  let diagnosticCI=null;
  if(diagnostic){
@@ -787,6 +814,14 @@ export async function qualifyCurrentIsolatedSignedWorkerRelease({
   d.meta?.githubCommitRef!==branch||
   d.meta?.githubOrg!==org||d.meta?.githubRepo!==name)
   return safe('VERCEL_RELEASE_COMMIT_OR_PROJECT_IDENTITY_MISMATCH',identityFailure('VERCEL_CANDIDATE_READ',d,[...(d?.id!==vercelId?['deployment_id']:[]),...((d?.project?.id??d?.projectId)!==env.REALITY_VERIFIED_VERCEL_PROJECT_ID?['project_id']:[]),...(verifiedVercelDeploymentReadiness(d)!=='READY'?['ready_state']:[]),...(d?.target==='production'?['preview_target']:[]),...(d?.meta?.githubCommitSha!==sha?['release_sha']:[]),...(d?.meta?.githubCommitRef!==branch?['release_ref']:[]),...(d?.meta?.githubOrg!==org||d?.meta?.githubRepo!==name?['repository']:[])]));
+ if(employeeInquiry)return safe('EXACT_EMPLOYEE_INQUIRY_RELEASE_EVIDENCE_READ_ONLY',{
+  capability_key:cap,release_sha:sha,release_ref:branch,provider_deployment_id:vercelId,
+  lifecycle_run_id:ciId,gateway_run_id:gatewayId,postgres_run_id:admissionId,postgres_job_id:inquiryJob,
+  original_work_id:direction.original_work_id,source_ref:direction.source_ref,
+  continuity_revision:direction.continuity_revision,continuity_head_sha256:direction.continuity_head_sha256,
+  independent_preview_identity_and_ci_readback_verified:true,hosted_inquiry_runtime_verified:false,
+  inquiry_authorized:false,execution_authorized:false,dispatch_attempted:false,installation_authorized:false
+ });
  let transport=null;
  if(reviewTransport){
   if(!canonical)return safe('CANONICAL_REVIEW_TRANSPORT_REQUIRED');
