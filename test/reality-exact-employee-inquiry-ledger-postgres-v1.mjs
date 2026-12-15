@@ -167,7 +167,6 @@ assert.equal(staged(),'0');
 pg("update reality_internal.governed_worker_release_approvals_v1 set scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app';");
 observe(['FIXTURE_AUTHORIZED_NEW_QUALIFIER_EVIDENCE']);
 observe(['FIXTURE_AUTHORIZED_NEW_QUALIFIER_EVIDENCE']);
-observe(['FIXTURE_AUTHORIZED_NEW_QUALIFIER_EVIDENCE']);
 assert.equal(staged(),'1');
 assert.equal(sent(),'0','must not preempt the active worker');
 pg("update reality_internal.governed_preview_shift_worker_leases_v1 set released_at=clock_timestamp(),lease_expires_at=clock_timestamp();");

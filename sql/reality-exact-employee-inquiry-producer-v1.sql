@@ -125,6 +125,7 @@ BEGIN
   AND r.runtime_scope->>'original_work_id'=e.original_work_id AND r.runtime_scope->>'source_ref'=e.source_ref
   AND r.runtime_scope->>'plan_fingerprint'=s.plan_fingerprint
   AND length(coalesce(r.runtime_scope->>'employee','')) BETWEEN 1 AND 100
+  AND r.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
   AND r.runtime_scope->>'child_execution_enabled'='false'
   AND r.runtime_scope->>'parent_delivery_enabled'='false'
   AND r.runtime_scope->>'production_changed'='false'
