@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateChatWorkIntent,classifyChatWorkIntent} from '../src/reality-chat-work-intent-v1.js';
+import {validateChatWorkIntent,classifyChatWorkIntent,classifyChatWorkWithCurrentModel} from '../src/reality-chat-work-intent-v1.js';
 
 const capabilities=[
  {id:'governed-original-discovery',description:'Existing development work'},
@@ -100,5 +100,32 @@ test('a separate whole-turn review vetoes a plausible continuation mislabel with
  assert.equal(r.status,'INTENT_CONTINUATION_REVIEW_UNVERIFIED');
  for(const reviewScope of [async()=>review([{...shiftEffect,quote:'invented'}]),async()=>null]){
   assert.equal((await classifyChatWorkIntent({message:resume,registeredCapabilities:installed,provider,reviewScope})).action_eligible,false);
+ }
+});
+
+test('provider route schema binds shift scope to the registered continuation capability',async()=>{
+ const shift='governed-existing-shift-continuation';
+ const engineering='governed-original-engineering';
+ const installed=[{id:shift},{id:engineering}];
+ const message='Prepare the change for the already tracked task.';
+ const payload={kind:'WORK_REQUEST',explicit_request:true,quote:message,objective:'Prepare change',
+  work_target:'EXISTING',prior_source_ref:''};
+ const invoke=route=>classifyChatWorkWithCurrentModel({message,registeredCapabilities:installed,
+  env:{OPENAI_API_KEY:'synthetic-test-key'},fetchImpl:async (_url,req)=>{
+   const schema=JSON.parse(req.body).text.format.schema;
+   assert.ok(schema.required.includes('route'));
+   assert.equal(schema.properties.capability_id,undefined);
+   assert.deepEqual(Object.fromEntries(schema.properties.route.anyOf.map(v=>[
+    v.properties.continuation_scope.enum[0],v.properties.capability_id.enum
+   ])),{EXISTING_SHIFT_ONLY:[shift],NO_SHIFT_CONTINUATION:['',engineering],MIXED_OR_UNCLEAR:['']});
+   return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify({...payload,route})})};
+  }});
+ const good=await invoke({capability_id:engineering,continuation_scope:'NO_SHIFT_CONTINUATION'});
+ assert.deepEqual(good,{...payload,capability_id:engineering,continuation_scope:'NO_SHIFT_CONTINUATION'});
+ const validate=interpretation=>validateChatWorkIntent({message,registeredCapabilities:installed,interpretation});
+ assert.equal(validate(good).action_eligible,true);
+ for(const route of [undefined,{capability_id:engineering,continuation_scope:'EXISTING_SHIFT_ONLY'},
+  {capability_id:'',continuation_scope:'MIXED_OR_UNCLEAR'}]){
+  assert.equal(validate(await invoke(route)).action_eligible,false);
  }
 });
