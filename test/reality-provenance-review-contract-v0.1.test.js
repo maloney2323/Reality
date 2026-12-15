@@ -192,10 +192,14 @@ test('explicit exact source-linked factual issue reconciles an unsupported quali
   assert.equal(r.review.issues.length,1);
   assert.equal(r.review.external_action_authorized,false);
   assert.equal(r.review.independent_semantic_adjudication,false);
-  const fields=Object.keys(sent.text.format.schema.properties.provenance_checks.items.properties);
-  assert.ok(fields.includes('source_claim_posture'));
-  assert.ok(fields.includes('answer_event_posture'));
-  assert.equal(fields.includes('relation'),false);
+  const variants=sent.text.format.schema.properties.provenance_checks.items.anyOf;
+  assert.equal(variants.length,3);
+  for(const variant of variants){
+   assert.ok(variant.required.includes('source_claim_posture'));
+   assert.ok(variant.required.includes('answer_event_posture'));
+   assert.equal(Object.hasOwn(variant.properties,'relation'),false);
+   assert.equal(variant.additionalProperties,false);
+  }
  }
 });
 test('an anchored unsupported assertion can preserve its exact reported-event link when the other view misses it',async()=>{
