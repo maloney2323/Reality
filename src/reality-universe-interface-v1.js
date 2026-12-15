@@ -7,7 +7,7 @@ import {returnAdmittedOriginalToExistingQualifier,verifyQualifiedSourceAdmission
 import {stageClaimedChildSourcePlan} from './reality-final-loop-pr-source-handoff-v1.js';
 // Thin Universe logical contract. Existing sources, scope fences and
 // independent verification remain authoritative. No new storage or dispatcher.
-import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry,projectUniverseClaimSnapshot}
+import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry,projectSavedWorkEvidence,projectUniverseClaimSnapshot}
  from './reality-chat-universe-cognitive-projection-v1.js';
 import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
 import {projectVerifiedRecoveryTransfer,selectVerifiedRecoveryFinding} from './reality-learning-chain-v0.1.js';
@@ -583,7 +583,7 @@ function projectConversationGoalEvidence({continuityHistory,continuityRootId,wor
 function projectOwnerConversationContext({projection,conversationGoal,shift,handoff,
  selfVisibilityObservations=[],ownerTime=null,finalLoopObservations=[],mission=null,
  incidents=null,weeklyWorkload=null,originalWork=null,reconciledOriginals=null,
- weeklyQueue=null,sourceStatus,unavailableSources=[]}={}){
+ weeklyQueue=null,savedWorkEvidence=null,sourceStatus,unavailableSources=[]}={}){
  const observations=projection?.observations||[];
  const verifiedOwnerReceipt=observations.some(x=>
   x.event_kind==='owner_independent_original_job_final_receipt'&&
@@ -593,6 +593,7 @@ function projectOwnerConversationContext({projection,conversationGoal,shift,hand
  return freeze({
   source_status:sourceStatus,unavailable_sources:unavailableSources,
   canonical_continuity_is_universe_source:true,
+  saved_request_evidence:savedWorkEvidence,
   universe_cognitive_state:projection?.cognition_context||null,
   authoritative_conversation_goal:conversationGoal,
   currently_authorized_shift:activeShift,current_authenticated_work_handoff:handoff,
@@ -2270,7 +2271,7 @@ export const Universe=freeze({
  boundedRegisteredCapabilityCheckpoint,selectClaimedEvidenceCapability,selectEngineeringDispatchScope,
  selectCorrectiveCiCapability,resolveQualifiedCapabilityKey,selectRegisteredCapabilityKey,
  forConversation:createUniverseInterface,
- projectOwnerCapabilityRegistry,
+ projectOwnerCapabilityRegistry,projectSavedWorkEvidence,
  projectUniverseAdmissionObservations,
  validateUniverseAdmissionInventory,planOriginalAdmission:planUniverseOriginalAdmission,qualifyExactCurrentShiftAdmissionReturn,returnAdmittedOriginalToExistingQualifier,
  projectOwnerFinalLoopTimeReadback,

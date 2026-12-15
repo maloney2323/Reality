@@ -2551,6 +2551,32 @@ async function authorizeShiftFromChat(command){
       'original-job admission for consequential repairs. No installation or production change was authorized.'+batch
   };
 }
+function attachUniverseReadback(node,conversationId,requestId){
+  const button=textNode('button','Check current evidence');
+  button.type='button';
+  const report=document.createElement('div');
+  report.setAttribute('role','status');
+  button.addEventListener('click',async()=>{
+    button.disabled=true;
+    report.textContent='Checking Reality’s evidence…';
+    try{
+      const query=new URLSearchParams({conversation_id:conversationId,request_id:requestId,
+        universe_readback:'1'});
+      const data=await json(API+'?'+query,{signal:AbortSignal.timeout(10000)});
+      const v=data.universe_readback;
+      if(data.conversation_id!==conversationId||data.request_id!==requestId||
+         v?.status!=='UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY'||
+         v.execution_authorized!==false||v.installation_authorized!==false||
+         ![v.past,v.present,v.future].every(value=>typeof value==='string'&&value.trim()))
+        throw Error('Universe readback unavailable');
+      report.replaceChildren(textNode('p','Past: '+v.past),textNode('p','Present: '+v.present),
+        textNode('p','Possible next step: '+v.future));
+    }catch{
+      report.textContent='Current evidence could not be read. This does not establish that no work exists.';
+    }finally{button.disabled=false}
+  });
+  node.append(button,report);
+}
 async function refreshHistory(id=active){
   if(pending)return;
   const seq=++sequence;
@@ -2558,7 +2584,13 @@ async function refreshHistory(id=active){
     const data=await json(API+'?conversation_id='+encodeURIComponent(id),{signal:AbortSignal.timeout(10000)});
     if(seq!==sequence||id!==active||pending)return;
     $('thread').replaceChildren();
-    for(const m of data.messages||[])bubble(m.role==='user'?'user':'assistant',m.text);
+    const messages=data.messages||[];
+    const replied=new Set(messages.filter(m=>m.role==='assistant').map(m=>m.request_id));
+    for(const m of messages){
+      const node=bubble(m.role==='user'?'user':'assistant',m.text);
+      if(m.role==='user'&&uuid(m.request_id)&&!replied.has(m.request_id))
+        attachUniverseReadback(node,id,m.request_id);
+    }
     status('Ready.');
   }catch(e){if(seq===sequence&&id===active)status('History unavailable. You can still type a message. '+e.message)}
 }

@@ -125,3 +125,109 @@ test('latest user readback rejects another owner and a spoofed row role',async()
   }),/CHAT_LATEST_USER_READBACK_INVALID/);
  }
 });
+
+import {runInNewContext} from 'node:vm';
+import {Universe} from '../src/reality-universe-interface-v1.js';
+{
+const id='3a2978fc-3188-44ec-a75c-a51e201a8e5a';
+const ref='supabase:reality_chat_messages:3d5f5555-44e5-4d43-a7ac-af0de70b2c2b';
+const source={role:'user',request_id:id,source_ref:ref};
+const handoff=items=>({source:'AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK',items});
+const registry=(coverage,registrations=[])=>({
+ status:'OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',execution_authorized:false,coverage,registrations
+});
+const project=(r,h=handoff([]))=>Universe.projectSavedWorkEvidence({source,requestId:id,handoff:h,registry:r});
+
+test('the same saved request changes understanding with owner-scoped evidence and never gains authority',()=>{
+ const unknown=project(null),empty=project(registry('RETURNED_OWNER_BOUND_REGISTRATIONS'));
+ const partial=project(registry('BOUNDED_MORE_REGISTRATIONS_EXIST',[{}]));
+ const present=project(registry('RETURNED_OWNER_BOUND_REGISTRATIONS',[{}]),
+  handoff([{request_id:id,source_ref:ref}]));
+ assert.match(unknown.present,/availability is unknown/);
+ assert.equal(unknown.returned_registration_count,null);
+ assert.match(empty.present,/returned no registrations/);
+ assert.equal(empty.returned_registration_count,0);
+ assert.match(partial.present,/other registrations may exist/);
+ assert.match(present.present,/applicability.*not been verified/);
+ assert.match(present.present,/matching work handoff was found/);
+ assert.notEqual(empty.future,unknown.future);
+ assert.notEqual(present.future,empty.future);
+ for(const v of [unknown,empty,partial,present]){
+  assert.equal(v.evidence_refs[0],ref);
+  assert.equal(v.execution_authorized,false);
+  assert.equal(v.installation_authorized,false);
+ }
+});
+
+test('a mismatched turn, ambiguous handoff or failed read is not verified work',()=>{
+ assert.equal(Universe.projectSavedWorkEvidence({source,requestId:ref}),null);
+ const wrong={request_id:id,source_ref:'other-saved-turn'};
+ assert.match(project(null,handoff([wrong])).present,/No matching handoff/);
+ const match={request_id:id,source_ref:ref};
+ assert.match(project(null,handoff([match,match])).present,/could not be verified/);
+ assert.match(project(null,null).present,/handoff could not be verified/);
+});
+
+test('the signed-in Chat control renders server evidence and refreshes without resending the turn',async()=>{
+ const html=readFileSync(new URL('../reality-chat-simple.html',import.meta.url),'utf8');
+ const script=html.slice(html.indexOf('function attachUniverseReadback('),html.indexOf('async function refreshHistory('));
+ const element=()=>({children:[],append(...x){this.children.push(...x)},
+  replaceChildren(...x){this.children=x},setAttribute(){},addEventListener(_,callback){this.click=callback}});
+ const root=element();
+ let value=project(null),requested;
+ const json=async(url,options)=>{
+  assert.equal(options.method,undefined);
+  requested=new URL(url,'https://example.invalid');
+  return {conversation_id:'conversation',request_id:id,universe_readback:value};
+ };
+ const attach=runInNewContext(script+'\nattachUniverseReadback',{document:{createElement:element},
+  textNode:(tag,textContent)=>Object.assign(element(),{tag,textContent}),json,API:'/api/reality/personal-chat',URLSearchParams,AbortSignal});
+ attach(root,'conversation',id);
+ const [button,report]=root.children;
+ await button.click();
+ assert.equal(requested.searchParams.get('universe_readback'),'1');
+ assert.equal(requested.searchParams.get('request_id'),id);
+ assert.equal(requested.searchParams.has('message'),false);
+ assert.equal(report.children[1].textContent,'Present: '+value.present);
+ value=project(registry('RETURNED_OWNER_BOUND_REGISTRATIONS'));
+ await button.click();
+ assert.equal(report.children[2].textContent,'Possible next step: '+value.future);
+ assert.match(report.children[1].textContent,/no registrations/);
+ value={...value,execution_authorized:true};
+ await button.click();
+ assert.match(report.textContent,/could not be read/);
+});
+
+test('the exact saved-turn endpoint reads evidence without replaying Chat or starting work',async()=>{
+ const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
+ const start=api.indexOf("  if(req.method==='GET'&&String(req.query?.universe_readback");
+ const end=api.indexOf('  // Progress polling',start);
+ assert.ok(start>=0&&end>start);
+ const run=runInNewContext('(async ({req,res,session,conversationId})=>{'+api.slice(start,end)+'})',{
+  validUuid:value=>value===id,
+  readPrivateChatRequest:async(s,args)=>{
+   assert.equal(args.conversationId,'owner-conversation');
+   assert.equal(args.requestId,id);
+   return {messages:s.hasSource?[source]:[]};
+  },
+  fail:(code,status)=>{throw Object.assign(Error(code),{status})},
+  resolvePrivateConversationDatabase:()=>({}),
+  readOwnerChatWorkHandoff:async()=>handoff([]),
+  readOwnerRegisteredCapabilities:async()=>{throw Error('READ_UNAVAILABLE')},
+  collectOptionalChatEvidence:async inputs=>({values:Object.fromEntries(await Promise.all(inputs.map(async input=>{
+   try{const value=await input.read();return [input.id,input.validate(value)?value:null]}
+   catch{return [input.id,null]}
+  })))}),
+  Universe
+ });
+ const args={req:{method:'GET',query:{universe_readback:'1',request_id:id}},
+  res:{status:code=>({json:body=>({code,body})})},conversationId:'owner-conversation'};
+ await assert.rejects(run({...args,session:{hasSource:false}}),{status:404});
+ const result=await run({...args,session:{hasSource:true}});
+ assert.equal(result.code,200);
+ assert.equal(result.body.request_id,id);
+ assert.match(result.body.universe_readback.present,/availability is unknown/);
+ assert.equal(result.body.execution_authorized_by_chat,false);
+ assert.equal(result.body.production_changed,false);
+});
+}

@@ -435,3 +435,35 @@ export function projectUniverseClaimSnapshot({worldId,ownerContext,horizon,obser
   conflicting_fact_keys:[...conflicted]};
 }
 
+
+/** Project evidence for one saved request, not eligibility or authorization. */
+export function projectSavedWorkEvidence({source,requestId,handoff,registry}={}){
+ if(source?.role!=='user'||!UUID.test(requestId||'')||source.request_id!==requestId||
+    !/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(source.source_ref||''))return null;
+ const observed=projectOwnerCapabilityRegistry(registry)[0];
+ const complete=observed?.registry_coverage==='RETURNED_OWNER_BOUND_REGISTRATIONS';
+ const partial=observed?.registry_coverage==='BOUNDED_MORE_REGISTRATIONS_EXIST';
+ const count=complete||partial?observed.registrations.length:null;
+ const registryFinding=partial?'Only part of the scoped registry was read; other registrations may exist.':
+  !complete?'The scoped registry could not be verified. Capability availability is unknown.':
+  count===0?'The checked owner-scoped registry returned no registrations.':
+  'Registrations were found, but their applicability to this request has not been verified.';
+ const available=handoff?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK'&&Array.isArray(handoff.items);
+ const matches=available?handoff.items.filter(row=>row.request_id===requestId&&row.source_ref===source.source_ref):[];
+ const workKnown=available&&matches.length<=1;
+ const found=workKnown&&matches.length===1;
+ return Object.freeze({
+  status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',
+  past:'The original request is saved in this conversation.',
+  present:(!workKnown?'The exact work handoff could not be verified.':
+   found?'A matching work handoff was found; it does not establish execution or settlement.':
+    'No matching handoff was found in the returned work records.')+' '+registryFinding,
+  future:!workKnown?'Resolve the exact work readback.':
+   found?'Inspect the evidence attached to the existing handoff.':
+    !complete?'Complete the scoped capability read before ruling out an existing route.':
+     'Check for an existing capability and exact approval path within current authority.',
+  evidence_refs:Object.freeze([source.source_ref,...(count!==null?[observed.source_ref]:[])]),
+  registry_coverage:complete||partial?observed.registry_coverage:null,
+  returned_registration_count:count,execution_authorized:false,installation_authorized:false
+ });
+}

@@ -107,6 +107,25 @@ export default async function handler(req,res){
     installation_authorized:false,production_changed:false
    });
   }
+  // Explicit inspection, with no model or publication, of the exact saved objective.
+  if(req.method==='GET'&&String(req.query?.universe_readback||'')==='1'){
+   const targetRequestId=String(req.query?.request_id||'');
+   if(!validUuid(targetRequestId))fail('CHAT_REQUEST_ID_INVALID',400);
+   const exact=await readPrivateChatRequest(session,{conversationId,requestId:targetRequestId});
+   const source=exact.messages.find(x=>x.role==='user');
+   if(!source)fail('NO_AUTHENTICATED_SAVED_USER_TURN',404);
+   const db=resolvePrivateConversationDatabase(session);
+   const reads=await collectOptionalChatEvidence([
+    {id:'handoff',read:()=>readOwnerChatWorkHandoff({session,conversationId,dbFactory:()=>db}),
+     validate:v=>v?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK',fallback:null},
+    {id:'registry',read:()=>readOwnerRegisteredCapabilities({session,db}),
+     validate:v=>v?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',fallback:null}
+   ],{timeoutMs:2500});
+   return res.status(200).json({ok:true,conversation_id:conversationId,request_id:targetRequestId,
+    universe_readback:Universe.projectSavedWorkEvidence({source,requestId:targetRequestId,
+     handoff:reads.values.handoff,registry:reads.values.registry}),
+    execution_authorized_by_chat:false,installation_authorized:false,production_changed:false});
+  }
   // Progress polling is exact-request owner-RLS readback only, with
   // no model, worker, full-history reconstruction or dashboard lookups.
   if(req.method==='GET'&&String(req.query?.reply_readback||'')==='1'){
@@ -751,7 +770,10 @@ export default async function handler(req,res){
      mission,incidents:operationalIncidentsReadback,
      weeklyWorkload:weeklyWorkloadObservations[0]?.weekly_workload_insight,
      originalWork:ownerOriginalWork,reconciledOriginals,weeklyQueue:ownerWeeklyQueue,
-     sourceStatus:ctx.status,unavailableSources:ctx.unavailable
+     savedWorkEvidence:Universe.projectSavedWorkEvidence({
+       source:{...recordedUser,role:'user',request_id:requestId},requestId,
+       handoff:chatWorkReadback,registry:ctx.values.registered_capabilities}),
+      sourceStatus:ctx.status,unavailableSources:ctx.unavailable
     }):null,
     verifiedUniverseObservations:ownerUniverse.observations,
     recordClaimAssessment:async({answer,assessment})=>{
