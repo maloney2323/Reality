@@ -1,8 +1,11 @@
 
+ALTER TABLE reality_internal.owner_maintenance_repair_candidates_v1
+ ADD COLUMN IF NOT EXISTS exact_candidate_event_id uuid;
+
 -- Canonical candidate workers must use this event-bound claim. The older
 -- three-argument discovery RPC is not a fallback for a signed event.
-CREATE OR REPLACE FUNCTION public.reality_claim_exact_signed_maintenance_repair_candidate_v1(
- p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_release_sha text
+CREATE OR REPLACE FUNCTION reality_internal.recheck_exact_signed_maintenance_candidate_v1(
+ p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_release_sha text,p_record_request_id uuid
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $exact_candidate$
 DECLARE v record; c record; g jsonb;
  no_claim constant jsonb:=pg_catalog.jsonb_build_object(
@@ -13,6 +16,17 @@ BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'EXACT_CANDIDATE_SIGNED_SERVICE_REQUIRED';END IF;
  IF p_event_id IS NULL OR p_worker_run_id IS NULL OR p_lease_id IS NULL
   OR coalesce(p_release_sha,'')!~'^[a-f0-9]{40}$' THEN RETURN no_claim;END IF;
+ -- The existing canonical checkpoint takes the shift lock before reading
+ -- its evidence and updating event subscriptions. Use that same order.
+ PERFORM 1
+ FROM reality_internal.governed_employee_shifts_v1 s
+ JOIN reality_internal.final_loop_resume_events_v1 e ON e.shift_id=s.shift_id AND e.owner_id=s.owner_id
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 sw ON sw.worker_run_id=e.governed_wake_worker_run_id
+  AND sw.owner_id=e.owner_id AND sw.shift_id=e.shift_id AND sw.release_claim_id=e.release_continuation_claim_id
+ WHERE e.event_id=p_event_id AND sw.worker_run_id=p_worker_run_id AND sw.worker_lease_id=p_lease_id
+  AND sw.running_release_sha=p_release_sha
+ FOR UPDATE OF s;
+ IF NOT FOUND THEN RETURN no_claim;END IF;
  BEGIN
   SELECT e.event_id,e.continuity_head_sha256,e.continuity_revision,a.runtime_scope,a.claim_id AS release_claim_id,
    h.*,m.maintenance_kind,m.failure_baseline_kind,r.receipt_sha256 AS review_sha256,r.source_head_sha,
@@ -92,9 +106,25 @@ BEGIN
     'independent_original_outcome_verified',false))<>1
   OR v.lease_expires_at<=pg_catalog.clock_timestamp()
  THEN RETURN no_claim;END IF;
+ IF p_record_request_id IS NOT NULL THEN
+  -- The row update already owns the candidate lock. Recheck, never re-claim.
+  SELECT * INTO c FROM reality_internal.owner_maintenance_repair_candidates_v1
+   WHERE maintenance_id=v.maintenance_id AND request_id=p_record_request_id
+    AND owner_id=v.owner_id AND shift_id=v.shift_id AND source_ref=v.source_ref
+    AND source_handoff_sha256=v.handoff_receipt_sha256 AND signed_worker_run_id=p_worker_run_id
+    AND release_sha=p_release_sha AND state='CLAIMED'
+    AND (exact_candidate_event_id IS NULL OR exact_candidate_event_id=v.event_id);
+  RETURN no_claim||pg_catalog.jsonb_build_object('candidate_save_current',FOUND);
+ END IF;
+
+ IF EXISTS(SELECT 1 FROM reality_internal.owner_maintenance_repair_candidates_v1
+   WHERE maintenance_id=v.maintenance_id) THEN
+  RETURN no_claim||pg_catalog.jsonb_build_object(
+   'status','SIGNED_MAINTENANCE_MODEL_CANDIDATE_ALREADY_CLAIMED_NO_REPLAY','maintenance_id',v.maintenance_id);
+ END IF;
  INSERT INTO reality_internal.owner_maintenance_repair_candidates_v1(
-  maintenance_id,owner_id,shift_id,source_ref,source_handoff_sha256,signed_worker_run_id,release_sha)
- VALUES(v.maintenance_id,v.owner_id,v.shift_id,v.source_ref,v.handoff_receipt_sha256,p_worker_run_id,p_release_sha)
+  maintenance_id,owner_id,shift_id,source_ref,source_handoff_sha256,signed_worker_run_id,release_sha,exact_candidate_event_id)
+ VALUES(v.maintenance_id,v.owner_id,v.shift_id,v.source_ref,v.handoff_receipt_sha256,p_worker_run_id,p_release_sha,v.event_id)
  ON CONFLICT(maintenance_id) DO NOTHING RETURNING * INTO c;
  IF NOT FOUND THEN RETURN no_claim||pg_catalog.jsonb_build_object(
   'status','SIGNED_MAINTENANCE_MODEL_CANDIDATE_ALREADY_CLAIMED_NO_REPLAY','maintenance_id',v.maintenance_id);END IF;
@@ -111,8 +141,72 @@ BEGIN
   'request_id',c.request_id,'release_sha',p_release_sha,'model_invocation_authorized',true,
   'independent_frozen_red_verified',false,'independent_ci_verified',false);
 END $exact_candidate$;
+REVOKE ALL ON FUNCTION reality_internal.recheck_exact_signed_maintenance_candidate_v1(uuid,uuid,uuid,text,uuid)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION reality_internal.recheck_exact_signed_maintenance_candidate_v1(uuid,uuid,uuid,text,uuid) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_claim_exact_signed_maintenance_repair_candidate_v1(
+ p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_release_sha text
+) RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $claim$
+ SELECT reality_internal.recheck_exact_signed_maintenance_candidate_v1(p_event_id,p_worker_run_id,p_lease_id,p_release_sha,NULL);
+$claim$;
 REVOKE ALL ON FUNCTION public.reality_claim_exact_signed_maintenance_repair_candidate_v1(uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_claim_exact_signed_maintenance_repair_candidate_v1(uuid,uuid,uuid,text) TO service_role;
+
+-- Fence the durable save, including callers of the existing recording RPC.
+-- A checkpoint in the worker alone cannot order a save against a committed
+-- change in Continuity or a withdrawn warrant. Reuse the exact claim checks
+-- and the protected shift/warrant/event/lease rows; do not grant a new attempt.
+CREATE OR REPLACE FUNCTION reality_internal.fence_exact_maintenance_candidate_save_v1()
+ RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $save_fence$
+DECLARE basis record; current_basis jsonb;
+BEGIN
+ IF NEW.exact_candidate_event_id IS DISTINCT FROM OLD.exact_candidate_event_id THEN
+  RAISE EXCEPTION 'EXACT_MAINTENANCE_CANDIDATE_EVENT_IMMUTABLE';
+ END IF;
+ IF NEW.state IS DISTINCT FROM 'MODEL_CANDIDATE_RECORDED' OR OLD.state IS NOT DISTINCT FROM NEW.state THEN
+  RETURN NEW;
+ END IF;
+ BEGIN
+  SELECT sw.worker_lease_id,e.event_id INTO STRICT basis
+  FROM reality_internal.governed_signed_worker_release_wakes_v1 sw
+  JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=sw.release_claim_id
+    AND a.owner_id=OLD.owner_id AND a.shift_id=OLD.shift_id
+    AND a.capability_key='GENERATE_EXACT_SIGNED_MAINTENANCE_REPAIR_CANDIDATE'
+  LEFT JOIN reality_internal.final_loop_resume_events_v1 e ON e.release_continuation_claim_id=sw.release_claim_id
+    AND e.governed_wake_worker_run_id=sw.worker_run_id AND e.owner_id=OLD.owner_id AND e.shift_id=OLD.shift_id
+    AND e.source_ref=OLD.source_ref AND e.signal_next_action=a.capability_key
+    AND (OLD.exact_candidate_event_id IS NULL OR e.event_id=OLD.exact_candidate_event_id)
+  WHERE sw.worker_run_id=OLD.signed_worker_run_id AND sw.running_release_sha=OLD.release_sha
+   AND sw.owner_id=OLD.owner_id AND sw.shift_id=OLD.shift_id;
+ EXCEPTION
+  WHEN NO_DATA_FOUND THEN
+   -- Legacy non-exact candidates retain their existing writer. An exact
+   -- claim with missing lineage is not a legacy claim.
+   IF OLD.exact_candidate_event_id IS NULL THEN RETURN NEW;END IF;
+   RAISE EXCEPTION 'EXACT_MAINTENANCE_CANDIDATE_SAVE_BASIS_UNVERIFIED';
+  WHEN TOO_MANY_ROWS THEN
+   RAISE EXCEPTION 'EXACT_MAINTENANCE_CANDIDATE_SAVE_BASIS_UNVERIFIED';
+ END;
+ IF OLD.state IS DISTINCT FROM 'CLAIMED' OR
+    ROW(NEW.maintenance_id,NEW.owner_id,NEW.shift_id,NEW.source_ref,NEW.source_handoff_sha256,
+      NEW.signed_worker_run_id,NEW.request_id,NEW.release_sha) IS DISTINCT FROM
+    ROW(OLD.maintenance_id,OLD.owner_id,OLD.shift_id,OLD.source_ref,OLD.source_handoff_sha256,
+      OLD.signed_worker_run_id,OLD.request_id,OLD.release_sha) THEN
+  RAISE EXCEPTION 'EXACT_MAINTENANCE_CANDIDATE_SAVE_BASIS_UNVERIFIED';
+ END IF;
+ current_basis:=reality_internal.recheck_exact_signed_maintenance_candidate_v1(
+  basis.event_id,OLD.signed_worker_run_id,basis.worker_lease_id,OLD.release_sha,OLD.request_id);
+ IF current_basis->'candidate_save_current' IS DISTINCT FROM 'true'::jsonb THEN
+  RAISE EXCEPTION 'EXACT_MAINTENANCE_CANDIDATE_SAVE_BASIS_UNVERIFIED';
+ END IF;
+ RETURN NEW;
+END $save_fence$;
+REVOKE ALL ON FUNCTION reality_internal.fence_exact_maintenance_candidate_save_v1() FROM PUBLIC,anon,authenticated;
+DROP TRIGGER IF EXISTS fence_exact_maintenance_candidate_save_v1 ON reality_internal.owner_maintenance_repair_candidates_v1;
+CREATE TRIGGER fence_exact_maintenance_candidate_save_v1
+ BEFORE UPDATE ON reality_internal.owner_maintenance_repair_candidates_v1
+ FOR EACH ROW EXECUTE FUNCTION reality_internal.fence_exact_maintenance_candidate_save_v1();
 
 -- A model response or RPC write acknowledgment cannot complete the wake.
 -- Re-read the candidate's existing receipt under the same event and lease.

@@ -185,6 +185,49 @@ BEGIN
  IF public.reality_read_exact_signed_maintenance_candidate_return_v1(events[2],workers[2],leases[2],
   (SELECT request_id FROM reality_internal.owner_maintenance_repair_candidates_v1 WHERE maintenance_id=jobs[2]),head)
   IS NOT NULL THEN RAISE EXCEPTION 'unrecorded candidate read as complete'; END IF;
+ -- The worker passed preflight and already held a claim. Commit-change
+ -- scenarios must hit the actual storage trigger, not another client read.
+ UPDATE reality_internal.guard_fixture SET guard=guard_fixture.guard||'{"revision":10}';
+ BEGIN
+  UPDATE reality_internal.owner_maintenance_repair_candidates_v1 SET state='MODEL_CANDIDATE_RECORDED'
+   WHERE maintenance_id=jobs[2];
+  RAISE EXCEPTION 'candidate was saved after its Continuity revision changed';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM<>'EXACT_MAINTENANCE_CANDIDATE_SAVE_BASIS_UNVERIFIED' THEN RAISE;END IF;
+ END;
+ UPDATE reality_internal.guard_fixture SET guard=jsonb_set(guard_fixture.guard,'{revision}','9');
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='REVOKED';
+ BEGIN
+  UPDATE reality_internal.owner_maintenance_repair_candidates_v1 SET state='MODEL_CANDIDATE_RECORDED'
+   WHERE maintenance_id=jobs[2];
+  RAISE EXCEPTION 'candidate was saved after warrant revocation';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM<>'EXACT_MAINTENANCE_CANDIDATE_SAVE_BASIS_UNVERIFIED' THEN RAISE;END IF;
+ END;
+ UPDATE reality_internal.governed_employee_completion_warrants_v1 SET state='ACTIVE';
+
+ -- Ending the exact lease holds only that candidate; it does not stop an
+ -- unrelated eligible original on the same shift or settle either one.
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=now() WHERE claim_id=leases[2];
+ BEGIN
+  UPDATE reality_internal.owner_maintenance_repair_candidates_v1 SET state='MODEL_CANDIDATE_RECORDED'
+   WHERE maintenance_id=jobs[2];
+  RAISE EXCEPTION 'candidate was saved after lease release';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM<>'EXACT_MAINTENANCE_CANDIDATE_SAVE_BASIS_UNVERIFIED' THEN RAISE;END IF;
+ END;
+ out:=public.reality_claim_exact_signed_maintenance_repair_candidate_v1(events[1],workers[1],leases[1],sha);
+ IF out->>'status' IS DISTINCT FROM 'EXISTING_SIGNED_MAINTENANCE_MODEL_CANDIDATE_LEASED'
+ THEN RAISE EXCEPTION 'unrelated work stopped: %',out;END IF;
+ IF NOT EXISTS(SELECT 1 FROM reality_internal.owner_maintenance_repair_candidates_v1
+   WHERE maintenance_id=jobs[2]
+    AND exact_candidate_event_id=events[2] AND state='CLAIMED' AND candidate_receipt_sha256 IS NULL
+    AND NOT original_job_completed AND NOT installation_authorized)
+ THEN RAISE EXCEPTION 'stale save consumed or altered the original claim';END IF;
+
+ -- Restore fixture conditions (not an operational reinstatement), then
+ -- prove the same canonical write and its independent receipt still work.
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=NULL WHERE claim_id=leases[2];
  UPDATE reality_internal.owner_maintenance_repair_candidates_v1 SET state='MODEL_CANDIDATE_RECORDED',
  recorded_at=now(),source_path='src/fixture.js',source_blob_sha=sha,source_file_sha256=head,provider_observation_sha256=head,
  model_response_id='resp_fixture',proposed_source_sha256=head,candidate_patch='{"find":"before","replace":"after","reason":"fixture"}'
