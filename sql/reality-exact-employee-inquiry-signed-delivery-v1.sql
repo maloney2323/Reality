@@ -12,6 +12,10 @@ CREATE TABLE IF NOT EXISTS reality_internal.exact_employee_inquiry_deliveries_v1
  CHECK(event_scope->>'event_id' IS NOT DISTINCT FROM event_id::text),
  CHECK(NOT event_scope ? 'worker_run_id')
 );
+ALTER TABLE reality_internal.exact_employee_inquiry_deliveries_v1
+ ADD COLUMN IF NOT EXISTS qualifier_event_id uuid UNIQUE,
+ ADD COLUMN IF NOT EXISTS release_claim_id uuid,
+ ADD COLUMN IF NOT EXISTS queued_request_id bigint;
 ALTER TABLE reality_internal.exact_employee_inquiry_deliveries_v1 ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE reality_internal.exact_employee_inquiry_deliveries_v1 FROM public,anon,authenticated,service_role;
 
@@ -49,6 +53,23 @@ BEGIN
   AND x.event_scope->>'owner_id'=p_owner_id::text AND x.event_scope->>'shift_id'=p_shift_id::text
  FOR SHARE OF x;
  IF NOT FOUND THEN RETURN v_no; END IF;
+ IF d.qualifier_event_id IS NOT NULL THEN
+  -- Newer source evidence and superseded releases invalidate even an
+  -- otherwise correct signed envelope. Lock authoritative rows through write.
+  PERFORM 1 FROM reality_internal.final_loop_resume_events_v1 e
+  JOIN reality_internal.owner_continuity_qualification_routes_v1 q
+    ON q.owner_id=e.owner_id AND q.source_ref=e.source_ref AND q.original_work_id=e.original_work_id
+  JOIN reality_internal.governed_worker_release_approvals_v1 a
+    ON a.claim_id=d.release_claim_id AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id
+  WHERE e.event_id=d.qualifier_event_id AND e.owner_id=p_owner_id AND e.shift_id=p_shift_id
+   AND d.queued_request_id>0 AND q.reconciliation_receipt_sha256=e.source_receipt_sha256
+   AND a.state='CLAIMED_ONCE' AND a.release_sha=d.release_sha
+   AND a.capability_key='EMPLOYEE_INQUIRY_EVIDENCE_ONLY'
+   AND a.provider_alias_observed_deployment_id=a.runtime_scope->>'target_deployment_id'
+   AND a.provider_alias_observed_at>=a.claimed_at
+  FOR SHARE OF e,q,a;
+  IF NOT FOUND THEN RETURN v_no; END IF;
+ END IF;
  v_scope:=d.event_scope||jsonb_build_object('worker_run_id',p_worker_run_id);
  -- Use the same lock order as the delegation gate: grant before revision.
  SELECT * INTO g FROM reality_internal.owner_routine_delegations_v1

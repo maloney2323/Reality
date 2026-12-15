@@ -117,11 +117,10 @@ assert.equal(read(stale),null);
 assert.equal(pg('select count(*) from reality_internal.exact_employee_inquiry_decisions_v1;'),'1');
 console.log('Native Continuity revision advanced; matching stale worker hashes could not commit a decision.');
 
-const transport={...stale,event_id:'71000000-0000-4000-8000-000000000007',
- original_work_id:'work:'+'e'.repeat(32),nonce:'72000000-0000-4000-8000-000000000007',
- kind:'EMPLOYEE_INQUIRY',release_sha:'f'.repeat(40),plan_fingerprint:oldBasis};
+const transport={...stale,original_work_id:'work:'+'e'.repeat(32),
+ release_sha:'f'.repeat(40),plan_fingerprint:oldBasis};
 const lease='73000000-0000-4000-8000-000000000007';
-const {nonce,kind,release_sha,plan_fingerprint,worker_run_id,...pinned}=transport;
+const {release_sha,plan_fingerprint,worker_run_id,...pinned}=transport;
 seedCondition(pinned);
 pg('update reality_internal.owner_routine_delegations_v1 set max_daily_inquiries=3;');
 const quoted=value=>asText(value)+'::uuid';
@@ -129,27 +128,58 @@ pg('insert into reality_internal.governed_employee_shifts_v1 '+
  '(shift_id,owner_id,plan_fingerprint,source_observed_at,planned_start_at,planned_end_at,status) values ('+
  [quoted(pinned.shift_id),quoted(pinned.owner_id),asText(plan_fingerprint),'clock_timestamp()',
  "transaction_timestamp()-interval '1 hour'","transaction_timestamp()+interval '7 hours'","'RUNNING'"].join(',')+');');
+pg("insert into reality_internal.governed_employee_completion_warrants_v1 values ("+
+ [quoted(pinned.shift_id),quoted(pinned.owner_id),asText(plan_fingerprint),"'ACTIVE'"].join(',')+");");
 pg("insert into reality_internal.governed_preview_shift_worker_leases_v1 "+
  "(worker_key,claim_id,claimed_at,lease_expires_at,next_wake_at) values ('preview-governed-employee-shift-worker',"+
  quoted(lease)+",clock_timestamp()-interval '1 second',clock_timestamp()+interval '2 minutes',clock_timestamp());");
+const releaseScope={target_environment:'CANONICAL_BENCHMARK_PREVIEW',original_work_id:pinned.original_work_id,
+ source_ref:pinned.source_ref,plan_fingerprint,employee:pinned.employee,target_deployment_id:'dpl_fixturePreview',
+ independent_qualification_branch_verified:true,independent_gateway_ci_verified:true,
+ exact_runtime_database_contract_verified:true,child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false};
+pg("insert into reality_internal.governed_worker_release_approvals_v1 values ("+
+ [quoted(claim_id),quoted(pinned.owner_id),quoted(pinned.shift_id),asText(release_sha),"'CLAIMED_ONCE'",
+ "'EMPLOYEE_INQUIRY_EVIDENCE_ONLY'","'dedicated-inquiry-preview.vercel.app'",json(releaseScope),asText(oldBasis),
+ "clock_timestamp()-interval '1 minute'","clock_timestamp()","'dpl_fixturePreview'"].join(',')+");");
+const route=" where original_work_id="+asText(pinned.original_work_id);
+pg("insert into reality_internal.owner_continuity_qualification_routes_v1(owner_id,source_ref,original_work_id,intake_family) values ("+
+ [quoted(pinned.owner_id),asText(pinned.source_ref),asText(pinned.original_work_id),"'SIGNED_SHIFT_SOURCE'"].join(',')+");");
+const observe=(gates,role='postgres')=>{
+ const b=json({schema:'reality-governed-qualifier-cross-layer-proof-v1',owner_id:pinned.owner_id,shift_id:pinned.shift_id,
+  source_ref:pinned.source_ref,original_candidate_work_id:pinned.original_work_id,source_proof_bound:true,
+  lineage_packet_found:true,original_final_receipt_verified:false,execution_authorized:false,
+  production_changed:false,unsatisfied_gates:gates,next_action:'REQUALIFY_SOURCE_ONLY'});
+ pg('set role '+role+'; update reality_internal.owner_continuity_qualification_routes_v1 set reconciliation_snapshot='+b+
+  ",reconciliation_receipt_sha256='sha256:'||encode(sha256(convert_to(("+b+")::text,'UTF8')),'hex'),"+
+  "reconciliation_next_action='REQUALIFY_SOURCE_ONLY',reconciliation_checked_at=clock_timestamp()"+route+';');
+};
+const sent=()=>pg('select count(*) from net.fixture_inquiry_posts;');
+const staged=()=>pg('select count(*) from reality_internal.exact_employee_inquiry_deliveries_v1;');
+observe(['FIXTURE_SERVICE_ROLE_CANNOT_ORIGINATE'],'service_role');
+assert.equal(staged(),'0');
+pg("update reality_internal.governed_worker_release_approvals_v1 set capability_key='MAINTENANCE_ONLY';");
+observe(['FIXTURE_MAINTENANCE_CANNOT_ORIGINATE']);
+assert.equal(staged(),'0');
+pg("update reality_internal.governed_worker_release_approvals_v1 set capability_key='EMPLOYEE_INQUIRY_EVIDENCE_ONLY';");
+observe(['FIXTURE_AUTHORIZED_NEW_QUALIFIER_EVIDENCE']);
+observe(['FIXTURE_AUTHORIZED_NEW_QUALIFIER_EVIDENCE']);
+assert.equal(staged(),'1');
+assert.equal(sent(),'0','must not preempt the active worker');
+pg("update reality_internal.governed_preview_shift_worker_leases_v1 set released_at=clock_timestamp(),lease_expires_at=clock_timestamp();");
+assert.equal(sent(),'1');
+assert.equal(staged(),'1');
+assert.equal(pg("select queued_request_id>0 from reality_internal.exact_employee_inquiry_deliveries_v1;"),'t');
+const headers=JSON.parse(pg('select headers::text from net.fixture_inquiry_posts;'));
+assert.match(headers['x-reality-governed-event-id'],/^[a-f0-9-]{36}$/);
+pg("update reality_internal.governed_preview_shift_worker_leases_v1 set released_at=null,claimed_at=clock_timestamp()-interval '1 second',lease_expires_at=clock_timestamp()+interval '2 minutes';");
 for(const run of [worker_run_id,retryScope.worker_run_id])pg(
  "insert into reality_internal.signed_worker_actual_runs_v1 (run_id,status,worker_stage) values ("+
  quoted(run)+",'STARTED','INQUIRY_TEST');");
-const basisRows=JSON.stringify([{id:'objective',observation:'Check the approved receipt.'},
- {id:'evidence_1',observation:'Delivery was independently matched to the receipt.'}]);
-pg('insert into reality_internal.exact_employee_inquiry_deliveries_v1 '+
- '(event_id,nonce,release_sha,plan_fingerprint,event_scope,basis_rows_text,expires_at) values ('+
- [quoted(pinned.event_id),quoted(nonce),asText(release_sha),asText(plan_fingerprint),json(pinned),
- asText(basisRows),"clock_timestamp()+interval '3 minutes'"].join(',')+');');
 const originalEnv={REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
  REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID:pinned.owner_id,
  REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID:pinned.shift_id,VERCEL_GIT_COMMIT_SHA:release_sha,
  REALITY_EXACT_EMPLOYEE_INQUIRY_ENABLED:'true',
  REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'EMPLOYEE_INQUIRY_EVIDENCE_ONLY'};
-const headers=Object.fromEntries(Object.entries({
- 'owner-id':pinned.owner_id,'shift-id':pinned.shift_id,'plan-fingerprint':plan_fingerprint,
- 'event-id':pinned.event_id,'wake-nonce':nonce,'wake-kind':kind,'release-sha':release_sha
-}).map(([k,v])=>['x-reality-governed-'+k,v]));
 const signed=parseFinalLoopGovernedWake(headers);
 assert.equal(verifyCanonicalGovernedWakeDelivery(signed,originalEnv),true);
 assert.equal(verifyCanonicalGovernedWakeDelivery(signed,{...originalEnv,
@@ -187,4 +217,9 @@ const saved=await deliverSignedEmployeeInquiry({...workerInput,workerRunId:retry
 assert.equal(saved.status,'EXACT_EMPLOYEE_INQUIRY_DEFERRED');
 assert.equal(saved.recovered_from_ledger,true);
 assert.equal(calls,1);
-console.log('Dedicated inquiry delivery verified nonce, kept advisory scope and recovered without repeating the model.');
+assert.equal(sent(),'1');
+pg("update reality_internal.owner_continuity_qualification_routes_v1 set reconciliation_receipt_sha256=null"+route+";");
+assert.equal((await deliverSignedEmployeeInquiry({...workerInput,workerRunId:retryScope.worker_run_id,
+ workerLeaseId:retryLease})).status,'EXACT_EMPLOYEE_INQUIRY_DELIVERY_WITHHELD');
+assert.equal(calls,1);
+console.log('Qualifier change automatically staged one exact inquiry; lease release queued one delivery, with blocked scope and no model replay.');
