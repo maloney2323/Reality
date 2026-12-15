@@ -112,7 +112,7 @@ jobs:
       - name: Limit provider calls to the authorized qualification revision
         id: scope
         run: |
-          if [[ "$(git rev-parse HEAD^)" == "12c79ae6c1ae92017e085dc14f3a410f9d46f20c" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+          if [[ "$(git rev-parse HEAD^)" == "59eee8addf192e064dda9565084c8a7ceaf2b0d9" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
             echo "armed=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Compare unseen wording and evidence states with the real OpenAI model
@@ -124,6 +124,7 @@ jobs:
           REALITY_REAL_PUBLIC_REPLY=1 node --test --test-name-pattern='live OpenAI checks public reply scope' test/reality-chat-public-research-v1.test.js
           REALITY_REAL_OPERATIONAL_REPLY=1 node --test --test-name-pattern='live OpenAI reviews exact bilingual' test/reality-chat-proportional-readonly-v1.test.js
           REALITY_REAL_SHIFT_PLAN=1 node --test --test-name-pattern='live OpenAI' test/reality-owner-chat-shift-command-v1.test.js
+          node --test test/reality-chat-work-intent-v1.test.js
           REALITY_REAL_WORK_ROUTING=1 node --test --test-name-pattern='live OpenAI routes signed paraphrases' test/reality-chat-scoped-engineering-continuation-v1.test.js
           node scripts/run-reality-source-selection-qualification.mjs
           node scripts/run-reality-governed-read-qualification.mjs
