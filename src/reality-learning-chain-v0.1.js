@@ -133,6 +133,70 @@ export function projectVerifiedPrivateRepairFailure({ evidence: e, scope } = {})
   return freeze({ ...fact, evidence_fingerprint_sha256: 'sha256:' + digest(fact) });
 }
 
+// The caller is the exact signed investigator, not a client or model. SQL
+// has independently checked frozen RED, GREEN and post-install receipts.
+// Expose only structured evidence to compare, never another original's
+// source, raw payload or authority. A past qualification cannot qualify B.
+export function projectVerifiedRecoveryTransfer({readback:r, scope:s, observedAt, currentProof, currentHead} = {}) {
+  const hash = /^sha256:[a-f0-9]{64}$/;
+  const work = /^work:[a-f0-9]{32}$/;
+  const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+  const git = /^[a-f0-9]{40}$/;
+  const cutoff = Date.parse(observedAt || '');
+  const scopeIds = ['owner_id','shift_id','continuity_root_id'];
+  const revision=String(s?.continuity_revision??'');
+  const readRevision=String(r?.continuity_revision??'');
+  if (r?.status !== 'VERIFIED_SETTLEMENT_LEARNING_INPUT_READ_ONLY' ||
+      !scopeIds.every(k=>uuid.test(s?.[k]||'')&&r[k]===s[k]) ||
+      !hash.test(s?.continuity_head_sha256||'') || r.continuity_head_sha256!==s.continuity_head_sha256 ||
+      !/^[1-9][0-9]{0,14}$/.test(revision) ||
+      readRevision!==revision || !work.test(s.original_work_id||'') ||
+      typeof s.source_ref!=='string'||!s.source_ref||!uuid.test(s.incident_id||'') ||
+      ![r.execution_authorized,r.policy_mutation_authorized,r.capability_improvement_measured].every(x=>x===false) ||
+      !hash.test(currentProof||'')||!Number.isFinite(cutoff) ||
+      !Array.isArray(r.verified_recovery_learning)||r.verified_recovery_learning.length>8) return freeze([]);
+  const counts=new Map();
+  for(const x of r.verified_recovery_learning)
+    counts.set(x?.origin_incident_id,(counts.get(x?.origin_incident_id)||0)+1);
+  const seen=new Set(), out=[];
+  for(const x of r.verified_recovery_learning) {
+    if(x?.kind!=='VERIFIED_FROZEN_CASE_CORRECTION'||x.owner_id!==s.owner_id||x.shift_id!==s.shift_id||
+       !uuid.test(x.origin_incident_id||'')||x.origin_incident_id===s.incident_id||counts.get(x.origin_incident_id)!==1||
+       !work.test(x.original_work_id||'')||x.original_work_id===s.original_work_id||
+       typeof x.source_ref!=='string'||!x.source_ref||x.source_ref===s.source_ref||
+       x.causal_scope!=='EXACT_FROZEN_FAILURE_REPRODUCED_AND_CORRECTED'||
+       x.disposition!=='CONSIDER_VERIFIED_CORRECTION_REQUALIFY_CURRENT_CAUSE_NO_REPLAY'||
+       ![x.root_cause_generalized,x.current_applicability_verified,x.original_job_completed,x.execution_authorized,
+         x.replay_authorized,x.installation_authorized,x.policy_mutation_authorized,x.production_changed].every(v=>v===false)||
+       !/^[A-Z][A-Z0-9_]{2,95}$/.test(x.historical_failure_kind||'')||
+       !['failure_baseline_receipt_sha256','independent_review_receipt_sha256','source_epoch_receipt_sha256',
+         'case_specific_ci_receipt_sha256','independent_postinstall_receipt_sha256'].every(k=>hash.test(x[k]||''))||
+       !['frozen_test_blob_sha','corrected_release_sha','installed_commit_sha','verified_source_blob_sha'].every(k=>git.test(x[k]||''))||
+       !Number.isFinite(Date.parse(x.verified_at||''))||Date.parse(x.verified_at)>cutoff||
+       seen.has(x.case_specific_ci_receipt_sha256))continue;
+    seen.add(x.case_specific_ci_receipt_sha256);
+    const basis={
+      historical_failure_kind:x.historical_failure_kind,
+      failure_baseline_receipt_sha256:x.failure_baseline_receipt_sha256,
+      source_epoch_receipt_sha256:x.source_epoch_receipt_sha256,
+      independently_corrected_case_receipt_sha256:x.case_specific_ci_receipt_sha256,
+      independent_postinstall_receipt_sha256:x.independent_postinstall_receipt_sha256,
+      historical_verified_at:x.verified_at,
+      current_provider_proof_sha256:currentProof,
+      // A changed (or matching) artifact is evidence to compare, not a
+      // diagnosis. In particular, never replay the failed historical case.
+      current_artifact_matches_verified_historical_install:git.test(currentHead||'')?
+        currentHead===x.installed_commit_sha:null,
+      historical_failure_and_correction_verified:true,current_applicability_verified:false,
+      current_root_cause_verified:false,execution_authorized:false,replay_authorized:false
+    };
+    out.push(freeze({...basis,candidate_id:'sha256:'+digest({...basis,incident_id:s.incident_id,
+      current_original:s.original_work_id,continuity_head:s.continuity_head_sha256})}));
+    if(out.length===4)break;
+  }
+  return freeze(out);
+}
+
 export function assertLearningChainLink(previousRecord, nextRecord) {
   if (!previousRecord) return true;
   if (!nextRecord) throw new Error('NEXT_LEARNING_RECORD_REQUIRED');

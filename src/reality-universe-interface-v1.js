@@ -10,6 +10,7 @@ import {stageClaimedChildSourcePlan} from './reality-final-loop-pr-source-handof
 import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry,projectUniverseClaimSnapshot}
  from './reality-chat-universe-cognitive-projection-v1.js';
 import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
+import {projectVerifiedRecoveryTransfer} from './reality-learning-chain-v0.1.js';
 import {createBitemporalLedgerEntry,createLedgerCorrection} from './reality-universe-bitemporal-ledger-v0.1.js';
 import {projectArchitectureSelfKnowledge} from './reality-evidence-grounded-self-audit-v1.js';
 import {readPinnedArchitectureManifest} from './reality-chat-self-visibility-v1.js';
@@ -327,6 +328,12 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
   reconsider_source_dependent_conclusions:true,
   unrelated_evidence_invalidated:false,execution_authorized:false
  }):null;
+ const transfer=incident?.diagnostic_only===true&&!constraint&&
+  operational?.present?.source?.status==='CURRENT_SOURCE_READBACK_VERIFIED'?
+  projectVerifiedRecoveryTransfer({readback:incident.verified_learning_input,
+   scope:{...e,incident_id:incident.incident_id,source_ref:sourceRef},
+   observedAt:sourceReadback.provider_checked_at,currentProof:sourceReadback.provider_proof_sha256,
+   currentHead:sourceReadback.source_head_sha}):freeze([]);
  const targets=[];
  // Bind each model reference to this observation, not a reusable list index.
  const add=(dimension,subject,anchor)=>{
@@ -344,11 +351,13 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
    add('PRESENT',gate,incident.evidence_sha256);
   add('PRESENT',sourceVerified?'CURRENT_SOURCE_RELEVANCE':'CURRENT_SOURCE_EVIDENCE_MISSING',incident?.evidence_sha256??sourceRef);
   if(revision)add('PRESENT','REASSESS_SOURCE_DEPENDENT_CONCLUSIONS',revision.current_basis_id);
+  for(const candidate of transfer)add('PAST','TEST_HISTORICAL_RELATION_ON_CURRENT_EVIDENCE',candidate.candidate_id);
   add('FUTURE','INDEPENDENT_OUTCOME_REQUIRED',operational?.basis_id??e?.original_work_id??sourceRef);
  }
  return freeze({experience,inquiry:freeze({
   past:freeze({verified_settlements:available&&!drift?history.length:null,
-   observed_failure_kinds:failures?.length??null,root_cause_verified:false}),
+   observed_failure_kinds:failures?.length??null,root_cause_verified:false,
+   ...(transfer.length?{verified_recovery_analogies:transfer}:{})}),
   present:freeze({original_work_id:e?.original_work_id??null,source_observed:sourceVerified===true,
    continuity_head_changed:available&&incident?drift:null,constraint,
    ...(operational?operational.present:{}),

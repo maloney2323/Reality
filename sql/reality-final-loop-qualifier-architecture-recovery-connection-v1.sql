@@ -785,7 +785,7 @@ REVOKE ALL ON FUNCTION reality_internal.stage_qualifier_diagnostic_event_v1(uuid
 
 CREATE OR REPLACE FUNCTION public.reality_claim_qualifier_architecture_diagnostic_v1(p_shift_id uuid,p_worker_run_id uuid,p_event_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $claim_diagnostic$
-DECLARE e record; d jsonb; i reality_internal.owner_shift_continuity_incidents_v1%ROWTYPE;
+DECLARE e record; d jsonb; learning jsonb; i reality_internal.owner_shift_continuity_incidents_v1%ROWTYPE;
 BEGIN
  IF current_user<>'service_role' THEN RAISE EXCEPTION 'DIAGNOSTIC_CLAIM_SERVICE_ONLY';END IF;
  SELECT ev.* INTO e FROM reality_internal.final_loop_resume_events_v1 ev
@@ -823,6 +823,13 @@ BEGIN
  RETURNING * INTO i;
  IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','NO_DETECTED_SHIFT_CONTINUITY_INCIDENT',
   'model_inquiry_authorized',false,'execution_authorized',false,'installation_authorized',false,'production_changed',false);END IF;
+ -- Same exact scope as the signed claim; no separate public reader or grant.
+ -- An older schema without the verified learning reader continues without lessons.
+ IF coalesce(i.source_evidence->>'continuity_root_id','') ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+  AND pg_catalog.to_regprocedure('reality_internal.read_current_qualification_learning_v1(uuid,uuid,uuid,text,bigint)') IS NOT NULL THEN
+  learning:=reality_internal.read_current_qualification_learning_v1(
+   i.owner_id,i.shift_id,(i.source_evidence->>'continuity_root_id')::uuid,e.continuity_head_sha256,e.continuity_revision);
+ END IF;
  RETURN pg_catalog.jsonb_build_object('status','SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED',
   'owner_id',i.owner_id,'shift_id',i.shift_id,'incident_id',i.incident_id,'lease_id',i.investigation_lease_id,
   'kind',i.kind,'source_claim_id',i.source_claim_id,'source_evidence',i.source_evidence,
@@ -831,6 +838,7 @@ BEGIN
   'previous_failure_reason',i.limitations,'failure_history',i.investigation_failure_history,
   'diagnostic_only',true,'diagnostic_event_id',p_event_id,'diagnostic_worker_run_id',p_worker_run_id,
   'read_failure_observations',pg_catalog.to_jsonb(i)->'read_failure_observations',
+  'verified_learning_input',learning,
   'scope','SOURCE_BACKED_SHIFT_FAILURE_INVESTIGATION_ONLY','model_inquiry_authorized',true,
   'new_original_jobs_created',0,'execution_authorized',false,'installation_authorized',false,'production_changed',false);
 END $claim_diagnostic$;

@@ -1276,6 +1276,127 @@ test('scheduled architectural blocker reaches existing investigator with origina
   assert.equal(outcome.installation_authorized,false);
  }
 
+ // Paired signed-path rehearsal. Both arms get the same raw source and
+ // authority. These provider responses are fixtures, not transfer scores.
+ const historicalCase={
+  kind:'VERIFIED_FROZEN_CASE_CORRECTION',owner_id:owner,shift_id:shift,origin_incident_id:id(91),
+  original_work_id:'work:'+'b'.repeat(32),source_ref:'https://github.com/maloney2323/Reality/pull/998',
+  historical_failure_kind:'SOURCE_BYTES_DRIFTED',failure_baseline_receipt_sha256:hash('a'),
+  independent_review_receipt_sha256:hash('b'),source_epoch_receipt_sha256:hash('c'),
+  case_specific_ci_receipt_sha256:hash('d'),independent_postinstall_receipt_sha256:hash('e'),
+  frozen_test_blob_sha:'b'.repeat(40),corrected_release_sha:'c'.repeat(40),
+  installed_commit_sha:'d'.repeat(40),verified_source_blob_sha:'e'.repeat(40),
+  verified_at:'2026-12-01T00:00:00Z',causal_scope:'EXACT_FROZEN_FAILURE_REPRODUCED_AND_CORRECTED',
+  disposition:'CONSIDER_VERIFIED_CORRECTION_REQUALIFY_CURRENT_CAUSE_NO_REPLAY',
+  root_cause_generalized:false,current_applicability_verified:false,original_job_completed:false,
+  execution_authorized:false,replay_authorized:false,installation_authorized:false,
+  policy_mutation_authorized:false,production_changed:false
+ };
+ const learned={status:'VERIFIED_SETTLEMENT_LEARNING_INPUT_READ_ONLY',owner_id:owner,shift_id:shift,
+  continuity_root_id:root,continuity_head_sha256:evidence.continuity_head_sha256,continuity_revision:3,
+  verified_recovery_learning:[historicalCase],verified_learning:[],execution_authorized:false,
+  policy_mutation_authorized:false,capability_improvement_measured:false};
+ const event={event_id:id(70),diagnostic_incident_id:incident,diagnostic_evidence_sha256:base.evidence_sha256,
+  diagnostic_only:true,worker_run_id:run,shift_id:shift,owner_id:owner,original_work_id:original,source_ref:source,
+  execution_authorized:false,replay_authorized:false};
+ const transferRequests=[];
+ const qualificationPayloads=[];
+ for(const [which,readback,visible,head] of [
+  ['baseline',null,false,'a'],
+  ['paired',learned,true,'a'],
+  ['already installed',learned,true,'d'],
+  ['same original',{...learned,verified_recovery_learning:[{...historicalCase,original_work_id:original}]},false,'a'],
+  ['scope mismatch',{...learned,owner_id:id(92)},false,'a'],
+  ['stale revision',{...learned,continuity_revision:2},false,'a'],
+  ['later evidence',{...learned,verified_recovery_learning:[{...historicalCase,verified_at:'2030-01-01T00:00:00Z'}]},false,'a'],
+  ['forged verification',{...learned,verified_recovery_learning:[{...historicalCase,independent_postinstall_receipt_sha256:'fake'}]},false,'a'],
+  ['duplicate',{...learned,verified_recovery_learning:[historicalCase,historicalCase]},false,'a'],
+  ['unsafe route',learned,true,'a']
+ ]){
+  const fixture=options(base);
+  let persisted=null;
+  const result=await investigate({...fixture,diagnosticEvent:event,
+   readSource:async ref=>({source_ref:ref,provider_proof_sha256:hash('6'),source_head_sha:head.repeat(40),
+    checked_at:'2026-12-02T00:00:00Z',provider_updated_at:'2026-12-02T00:00:00Z',source_body:'fixture'}),
+   call:async(db,key,args)=>{
+    if(key==='reality_claim_qualifier_architecture_diagnostic_v1')return {...base,diagnostic_only:true,
+     diagnostic_event_id:event.event_id,diagnostic_worker_run_id:run,verified_learning_input:readback};
+    if(key==='reality_block_shift_continuity_investigation_v1')return {status:'CONTINUITY_INVESTIGATION_BLOCKED_NEEDS_PROOF',
+     investigation_attempts:1,automatic_reinvestigation_eligible:false,
+     execution_authorized:false,installation_authorized:false,production_changed:false};
+    if(key==='reality_record_shift_continuity_investigation_v1')persisted=args;
+    return fixture.call(db,key,args);
+   },
+   invokeModel:async payload=>{
+    const request=JSON.parse(payload.input[1].content[0].text);
+    const ppf=request.universe_ppf;
+    const candidate=ppf.past.verified_recovery_analogies?.[0];
+    if(['paired','baseline'].includes(which))transferRequests.push(request);
+    if(['paired','baseline','already installed'].includes(which))qualificationPayloads.push(payload);
+
+    assert.equal(Boolean(candidate),visible,which);
+    assert.equal(JSON.stringify(request).includes(historicalCase.source_ref),false,which);
+    assert.equal(JSON.stringify(request).includes(historicalCase.original_work_id),false,which);
+    if(candidate){
+     assert.equal(candidate.current_artifact_matches_verified_historical_install,head==='d',which);
+     assert.equal(candidate.current_applicability_verified,false,which);
+     assert.equal(candidate.historical_failure_and_correction_verified,true,which);
+     assert.equal(candidate.current_provider_proof_sha256,hash('6'),which);
+     assert.equal(candidate.execution_authorized,false,which);
+    }
+    const use=visible&&which!=='already installed';
+    const target=use?ppf.targets.find(t=>t.anchor===candidate.candidate_id):ppf.targets.find(t=>t.subject==='CURRENT_SOURCE_RELEVANCE');
+    assert.ok(target,which);
+    return modelResponse({...proposal,employee_function_id:'repair',reviewer_function_id:'review',
+     blocker_class:'CONTINUITY_HANDOFF_DEFECT',next_governed_action:which==='unsafe route'?
+      'RUN_INDEPENDENT_FROZEN_TEST':'INVESTIGATE_EXISTING_HANDOFF',
+     resume_acceptance_condition:'Independently verify the exact frozen original has matching lineage.',
+     inquiry_candidates:[{...inquiryCandidate,target:target.id}]});
+   }
+  });
+  assert.equal(Boolean(persisted),which!=='unsafe route',which);
+  if(persisted)assert.equal(persisted.p_diagnosis.includes('TEST_HISTORICAL_RELATION_ON_CURRENT_EVIDENCE'),which==='paired',which);
+  assert.equal(result.execution_authorized,false,which);
+ }
+ assert.equal(transferRequests.length,2);
+ const [control,treatment]=transferRequests;
+ const removeDerived=x=>{
+  const {verified_recovery_analogies:_,...past}=x.universe_ppf.past;
+  return {...x,universe_ppf:{...x.universe_ppf,past,targets:x.universe_ppf.targets.filter(
+   t=>t.subject!=='TEST_HISTORICAL_RELATION_ON_CURRENT_EVIDENCE')}};
+ };
+ assert.deepEqual(removeDerived(control),removeDerived(treatment));
+
+ // Unscored provider rehearsal only; never run from an ordinary CI test.
+ // Keep the frozen benchmark/authority untouched. Only synthetic records
+ // are used here, and no provider output is dispatched or settled.
+ if(process.env.REALITY_REAL_VERIFIED_TRANSFER_REHEARSAL==='1'){
+  const key=process.env.OPENAI_API_KEY;
+  assert.ok(key,'OPENAI_API_KEY required for explicit transfer rehearsal');
+  const {parseContinuityModelInvestigation:parse}=await import('../src/reality-shift-continuity-auto-investigation-v1.js');
+  const model=process.env.REALITY_OPENAI_MODEL||qualificationPayloads[0].model;
+  assert.match(model,/^[A-Za-z0-9._-]{3,80}$/);
+  for(const [index,payload] of qualificationPayloads.entries()){
+   const {reasoning:_,...body}=payload;
+   const response=await fetch('https://api.openai.com/v1/responses',{method:'POST',redirect:'error',
+    headers:{authorization:'Bearer '+key,'content-type':'application/json'},signal:AbortSignal.timeout(30000),
+    body:JSON.stringify({...body,model,...(model==='gpt-5.4'?{reasoning:{effort:'none'}}:{})})});
+   assert.ok(response.ok,'Bounded transfer provider HTTP '+response.status);
+   const value=await response.json();
+   const projected=JSON.parse(payload.input[1].content[0].text);
+   const roles=[{function_id:'repair',employee_name:'Repair'},{function_id:'review',employee_name:'Review'}];
+   let selection;
+   const decision=parse(value,roles,{guidedRecovery:true,inquiry:projected.universe_ppf,onSelection:x=>{selection=x}});
+   const selected=projected.universe_ppf.targets.find(t=>t.id===selection.target);
+   console.log(JSON.stringify({schema:'unscored-reality-transfer-rehearsal-v1',case_index:index+1,
+    model:value.model??model,provider_response_id:value.id,decision_target:selected.subject,
+    question:selection.question,alternative:selection.alternative,independent_check:selection.falsifying_observation,
+    suggested_route:decision.next_governed_action,model_usage:value.usage??null,independent_score:null,
+    execution_authorized:false}));
+  }
+ }
+
+
  // Same signed original and evidence at start; the provider changes while
  // the model is working. Observe both sides of the revision before publication.
  for(const scenario of ['stable','revised','changed-again','unreadable','no-reserve','head-only']){

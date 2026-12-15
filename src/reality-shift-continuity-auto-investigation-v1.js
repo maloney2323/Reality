@@ -217,6 +217,9 @@ export function parseContinuityModelInvestigation(response,roles,{guidedRecovery
   onSelection?.(selected);
   if(!inquiryRoutes(inquiry).includes(value.next_governed_action))fail('MODEL_SCHEMA_INVALID');
   const target=inquiry.targets.find(t=>t.id===selected.target);
+  // An analogy is evidence for an investigation, not a qualified repair.
+  if(target.subject==='TEST_HISTORICAL_RELATION_ON_CURRENT_EVIDENCE'&&
+   value.next_governed_action!=='INVESTIGATE_EXISTING_HANDOFF')fail('MODEL_SCHEMA_INVALID');
   // Both fields are covered by the existing investigation receipt.
   // Keep the independently qualified route prefix separate.
   normalized.diagnosis+=' [PPF '+target.dimension+' '+target.subject+' '+target.anchor+
@@ -797,6 +800,8 @@ export async function investigateOneSignedShiftContinuityIncident({
      'Select two DISTINCT available role function IDs. '+
      'Do not generate executable SQL or claim permission to deploy. Do not '+
      'assign fixed employee names; select function IDs using the role roster. '+
+     (inquiry?.past?.verified_recovery_analogies?.length?
+      'Past cases verified a failure and correction on a different exact original. Compare the relationship between failed condition, required proof and actual result against the current evidence, not matching words. If a material constraint changed, treat previous failure as historical and consider only a fresh read-only check; if evidence is insufficient or current proof already answers the question, do not select the analogy. If selecting TEST_HISTORICAL_RELATION_ON_CURRENT_EVIDENCE choose INVESTIGATE_EXISTING_HANDOFF and state what independent current observation would disprove applicability. An analogy does not authorize reuse or establish causation. ': '')+
      (followup?'If a prior source basis is no longer current, treat the prior answer as historical. Reassess what depended on it; retain unrelated evidence. Do not infer when the actual change occurred, that a historical fact was false, or that a root cause is verified. ': '')+
      'Return only the specified fields. '+CONTINUITY_AUTONOMOUS_RESOLUTION_OBJECTIVE+' '+
      (infrastructureIncident?
