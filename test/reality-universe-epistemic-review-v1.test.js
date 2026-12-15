@@ -21,10 +21,8 @@ const reasoner={reason:({observations:[first]})=>({...answer,candidates:[{
   evidence_ids:[first.evidence_id],
 }]})};
 const reply=({observations})=>({...reviewId,assessments:[{
-  index:0,finding:'Cabinet A was closed.',citations:[{
-    evidence_id:observations.find(x=>x.statement==='Cabinet A was closed.').evidence_id,
-    quote:'Cabinet A was closed.',
-  }],decision_effect:'',uncertainty:'Other cabinets were not observed.',
+  index:0,finding:'Cabinet A was closed.',evidence_ids:[observations.find(x=>x.statement==='Cabinet A was closed.').evidence_id],
+  would_change_decision:false,decision_effect:'Keep the same checks.',uncertainty:'Other cabinets were not observed.',
   resolving_evidence:'A dated check for the other cabinets.',
 }]});
 const run=(assess)=>discoverLearningInUniverse({...options,reasoner,reviewer:{assess}});
@@ -49,7 +47,7 @@ test('review can narrow and preserve a fact without deeming it a lesson',async()
 });
 
 test('useful narrowed finding remains only a proposal; editing assessment changes its hash',async()=>{
- const a=await run(input=>{const r=reply(input);r.assessments[0].decision_effect='Review the other cabinets instead of treating them as closed.';return r;});
+ const a=await run(input=>{const r=reply(input);r.assessments[0].would_change_decision=true;r.assessments[0].decision_effect='Review the other cabinets instead of treating them as closed.';return r;});
  const b=await run(reply);
  assert.equal(a.provisional_review.assessments[0].suggested_for_further_review,true);
  assert.notEqual(a.provisional_review.assessments[0].assessment_sha256,b.provisional_review.assessments[0].assessment_sha256);
@@ -59,9 +57,9 @@ test('useful narrowed finding remains only a proposal; editing assessment change
 
 test('rejects invented quotes and foreign IDs, unsupported narrowing, missing rows or promotion fields',async()=>{
  const modifiers=[
-  r=>{r.assessments[0].citations[0].quote='All cabinets were closed.'},
-  r=>{r.assessments[0].citations[0].evidence_id='e404'},
-  r=>{r.assessments[0].citations=[]},
+  r=>{r.assessments[0].quote='All cabinets were closed.'},
+  r=>{r.assessments[0].evidence_ids=['e404']},
+  r=>{r.assessments[0].evidence_ids=[]},
   r=>{r.assessments=[]},
   r=>{r.assessments[0].independently_verified=true},
   r=>{r.model_response_id='resp_discovery'},
@@ -86,7 +84,7 @@ test('review failure is not abstention, and no candidates means no review call',
 
 test('bounded gateway has no tools or storage and treats quotes as untrusted data',async()=>{
  let req;
- const response=await assessUniverseLearning({observations:[{statement:'data'}],decision_context:[],
+ const response=await assessUniverseLearning({observations:[{statement:'data',evidence_id:'e1'}],decision_context:[],
   candidates:[{index:0}],model:'gpt-4.1-mini-2025-04-14',apiKey:'mock',fetchImpl:async(_url,o)=>{
     req=JSON.parse(o.body);
     return new Response(JSON.stringify({id:'resp_gateway',model:'test_model',status:'completed',

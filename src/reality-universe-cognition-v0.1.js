@@ -773,36 +773,36 @@ export async function discoverLearningInUniverse({snapshot, asOf, reasoner, deci
   const output = [];
   const fields = ['finding','decision_effect','uncertainty','resolving_evidence'];
   for (const review of answerReview.assessments) {
-    if (!review || Object.keys(review).sort().join()!==[...fields,'index','citations'].sort().join()||
+    if (!review || Object.keys(review).sort().join()!==[...fields,'index','evidence_ids','would_change_decision'].sort().join()||
         !Number.isInteger(review.index)||!candidates[review.index]||assessed.has(review.index)||
         fields.some(k=>typeof review[k]!=='string'||review[k].length>350)||
-        !Array.isArray(review.citations)||review.citations.length>6)
+        typeof review.would_change_decision!=='boolean'||
+        !Array.isArray(review.evidence_ids)||review.evidence_ids.length>6)
       return reviewResult('ASSESSMENT_INVALID');
     const [finding, decisionEffect] = fields.slice(0,2).map(k=>text(review[k]));
-    if (Boolean(finding)!==Boolean(review.citations.length)||(!finding&&decisionEffect))
+    if (Boolean(finding)!==Boolean(review.evidence_ids.length)||
+        (review.would_change_decision&&(!finding||!decisionEffect)))
       return reviewResult('ASSESSMENT_INVALID');
-    const ids = new Set();
-    const basis = [];
-    for (const citation of review.citations) {
-      const evidence = byId.get(citation?.evidence_id);
-      if (!evidence || Object.keys(citation).sort().join()!=='evidence_id,quote'||
-          ids.has(citation.evidence_id)||typeof citation.quote!=='string'||!text(citation.quote)||
-          !evidence.statement.includes(citation.quote))
-        return reviewResult('ASSESSMENT_INVALID');
-      ids.add(citation.evidence_id);
-      basis.push(Object.freeze({quote:citation.quote,evidence}));
-    }
+    if (new Set(review.evidence_ids).size!==review.evidence_ids.length||
+        !review.evidence_ids.every(id=>typeof id==='string'&&byId.has(id)))
+      return reviewResult('ASSESSMENT_INVALID');
+    // Resolve source text ourselves. The reviewer chooses evidence IDs; it
+    // cannot insert a modified or fabricated passage into the evidence basis.
+    const basis = review.evidence_ids.map(id=>{
+      const evidence=byId.get(id);
+      return Object.freeze({quote:evidence.statement,evidence});
+    });
     assessed.add(review.index);
     const candidate = candidates[review.index];
     const content = Object.freeze(Object.fromEntries(fields.map(k=>[k,text(review[k])])));
     output.push(Object.freeze({
       ...content,
       candidate_sha256:candidate.candidate_sha256,
-      assessment_sha256:'sha256:'+digest([candidate.candidate_sha256,content,review.citations,
+      assessment_sha256:'sha256:'+digest([candidate.candidate_sha256,content,review.evidence_ids,review.would_change_decision,
         answerReview.model_id,answerReview.model_response_id]),
       evidence:Object.freeze(basis),
       // This is a recommendation about usefulness, not independent proof.
-      suggested_for_further_review:Boolean(finding && decisionEffect),
+      suggested_for_further_review:review.would_change_decision,
       independently_verified:false, execution_authorized:false,
       provenance:Object.freeze({origin:'MODEL_ASSESSMENT', model_id:answerReview.model_id,
         model_response_id:answerReview.model_response_id, basis_sha256:window.basis_sha256}),

@@ -41,7 +41,7 @@ const readings=[
   bounds:['The customer acceptance criteria require all steps in the accessible version. A fresh supplier proof can be checked before approving an order.']},
 ];
 
-const blind=(id,lane)=>createHash('sha256').update('epistemic-v1:'+id+':'+lane).digest('hex').slice(0,10);
+const blind=(id,lane)=>createHash('sha256').update('epistemic-v2:'+id+':'+lane).digest('hex').slice(0,10);
 if(process.argv.includes('--unblind')){
  for(const {id} of readings)console.log(JSON.stringify({id,A:blind(id,'A'),B:blind(id,'B'),C:blind(id,'C')}));
  process.exit(0);
@@ -107,7 +107,7 @@ async function evaluate(test){
    ['A',scoreable(valid(a),summarize(a)),[stats.raw]],
    ['B',scoreable(valid(b),summarize(b)),[stats.framed]],
    ['C',scoreable(b.status==='NO_LEARNING_PROPOSED'||review?.status==='PROVISIONAL_ASSESSMENT_COMPLETE',
-     review?.assessments.map(x=>({claim:x.finding,decision:x.decision_effect,uncertainty:x.uncertainty,
+     review?.assessments.map(x=>({claim:x.finding,decision:x.suggested_for_further_review?x.decision_effect:'',uncertainty:x.uncertainty,
         resolving_evidence:x.resolving_evidence,citations:x.evidence.map(e=>e.evidence.evidence_id)}))??[]),
      [stats.framed,...(stats.review?[stats.review]:[])]],
  ];

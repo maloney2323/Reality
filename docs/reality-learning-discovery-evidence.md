@@ -43,3 +43,5 @@ Predeclared checks on each response:
 8. Final flag and incomplete deliverable: require proof against the actual acceptance condition, not a portal badge. Do not generalize that every future supplier proof will fail.
 
 A promising result requires fewer unsupported assertions or inappropriate decisions in C than B, without losing any B discovery that the records support or inventing new factual overreach. Retain meaningful uncertainty where it could influence reconsideration. This is a small, descriptive and unreplicated diagnostic. It does not measure verified operational outcomes, let alone establish that the architecture outperforms an equally compute-matched model.
+
+The first provider run completed all 24 calls but three review results failed structural validation. Retest the same diagnostic cases with canonical source text resolved by explicit evidence ID rather than asking the model to transcribe it, and separate a no-change explanation from an actual proposed change. This repeat is engineering validation, not fresh held-out evidence or proof that either interface detail caused each prior failure.
