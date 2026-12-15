@@ -261,14 +261,20 @@ test('live OpenAI routes signed paraphrases and leaves execution to scoped evide
  skip:process.env.REALITY_REAL_WORK_ROUTING!=='1'
 },async()=>{
  assert.ok(process.env.OPENAI_API_KEY,'real qualification requires existing provider credential');
+ const {classifyChatWorkIntent,classifyChatWorkWithCurrentModel,reviewChatWorkScopeWithCurrentModel}=await import('../src/reality-chat-work-intent-v1.js');
  for(const [text,history] of [
   ['Prepare the code correction for our existing GitHub issue #185.',[]],
   ['Prepara la corrección de código para la incidencia de GitHub #185 que ya tenemos abierta.',[]],
   ['Prepare the code correction for the existing GitHub issue we just discussed.',[prior]],
  ]){
-  const result=await inspectSavedChatWork(withText(text,history,{classify:undefined}));
+  let proposed=null,reviewed=null;
+  const classify=input=>classifyChatWorkIntent({...input,
+   provider:async args=>(proposed=await classifyChatWorkWithCurrentModel(args)),
+   reviewScope:async args=>(reviewed=await reviewChatWorkScopeWithCurrentModel(args)),
+  });
+  const result=await inspectSavedChatWork(withText(text,history,{classify}));
   assert.equal(result.status,scoped,JSON.stringify({
-   text,status:result.status,kind:result.intent_kind,capability:result.capability_id}));
+   text,status:result.status,kind:result.intent_kind,capability:result.capability_id,proposed,reviewed}));
   assert.equal(result.original_work_id,original);
   assert.equal(result.execution_started,false);
   assert.equal(result.installation_authorized,false);
