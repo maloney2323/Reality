@@ -784,3 +784,40 @@ test('compatibility publication uses the existing semantic review and does not r
   }finally{restoreSemantic()}
  });
 });
+
+test('provider can choose only supplied provenance identifiers; crossed pairs still fail closed',async()=>{
+ const {reviewRealityAnswer}=await import('../src/reality-semantic-review-v0.1.js');
+ const candidates=[
+  {source_ref:'rsp:first-exact',clause_id:'epistemic:fe1426a55ee26293',exact_user_text:'Should we wait for approval?',kind:'PENDING_SEMANTIC_REVIEW'},
+  {source_ref:'rsp:second-exact',clause_id:'epistemic:808825bb01ed9000',exact_user_text:'What does the record say?',kind:'PENDING_SEMANTIC_REVIEW'},
+ ];
+ for(const crossed of [false,true]){
+  const result=await reviewRealityAnswer({currentUserMessage:'What does the record say?',modelAnswer:'Wait for verified evidence.',
+   model:'fixture',apiKey:'fixture',conversationEvidence:{candidates},
+   fetchImpl:async(_url,opts)=>{
+    const schema=JSON.parse(opts.body).text.format.schema.properties;
+    const provenance=schema.provenance_checks;
+    const related=schema.answer_external_assertions.items.properties.related_report.properties;
+    const refs=candidates.map(x=>x.source_ref), ids=candidates.map(x=>x.clause_id);
+    assert.deepEqual(provenance.items.properties.source_ref.enum,refs);
+    assert.deepEqual(provenance.items.properties.clause_id.enum,ids);
+    assert.deepEqual(related.source_ref.enum,['',...refs]);
+    assert.deepEqual(related.clause_id.enum,['',...ids]);
+    assert.equal(provenance.minItems,2);
+    assert.equal(provenance.maxItems,2);
+    const rows=candidates.map((c,i)=>({
+     source_ref:c.source_ref,clause_id:ids[crossed?1-i:i],
+     source_claim_posture:'NO_EVENT_REPORT_OR_ASSERTION',source_claim_quote:'',
+     answer_event_posture:'NOT_APPLICABLE',answer_quote:'',qualification_quote:'',
+     verified_source_ref:'',reason:'These are questions, not external event claims.',
+    }));
+    return Response.json({status:'completed',output_text:JSON.stringify({
+     addresses_current_request:true,answer_external_assertions:[],answer_speech_acts:[],
+     issues:[],claims:[],actions:[],provenance_checks:rows
+    })});
+   }});
+  assert.equal(result.review.provenance_claims_assessed,crossed?0:2);
+  assert.equal(result.review.provenance_review_status,crossed?'INCOMPLETE_TYPED_CLAIM_COVERAGE':'EXPLICIT_TYPED_CLAIMS_CHECKED');
+  assert.equal(result.review.external_action_authorized,false);
+ }
+});

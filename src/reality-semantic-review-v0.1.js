@@ -749,13 +749,27 @@ export async function reviewRealityAnswer({
    external_execution_receipts:[], // Never grant authority from model claims.
    evidence_coverage:actualFacts.length?'SOURCE_ATTESTED_RECORDS_ONLY':'NO_GROUNDED_FACTS_AVAILABLE',
  };
- // Require coverage at generation as well as receipt validation. Cardinality
- // does not prove identity: the exact source/clause checks still reject omissions,
- // duplicates, and crossed citations even when this row count is satisfied.
- const sourceCount=request.conversation_evidence?.candidates.length||0;
- const schema=sourceCount?{...jsonSchema,properties:{...jsonSchema.properties,
-   provenance_checks:{...jsonSchema.properties.provenance_checks,
-     minItems:sourceCount,maxItems:sourceCount}}}:jsonSchema;
+ // Constrain the provider to the IDs supplied for this exact request.
+ // Enum membership does not establish a source/clause pair or a receipt:
+ // validate() still enforces exact pair, quote, uniqueness and coverage.
+ const sources=request.conversation_evidence?.candidates||[];
+ const sourceCount=sources.length;
+ const sourceRefs=[...new Set(sources.map(x=>x.source_ref))];
+ const clauseIds=[...new Set(sources.map(x=>x.clause_id))];
+ const fields=jsonSchema.properties;
+ const checks=fields.provenance_checks;
+ const assertions=fields.answer_external_assertions;
+ const link=assertions.items.properties.related_report;
+ const schema={...jsonSchema,properties:{...fields,
+   provenance_checks:{...checks,minItems:sourceCount,maxItems:sourceCount,
+     items:{...checks.items,properties:{...checks.items.properties,
+       ...(sourceCount?{source_ref:{...checks.items.properties.source_ref,enum:sourceRefs},
+         clause_id:{...checks.items.properties.clause_id,enum:clauseIds}}:{})}}},
+   answer_external_assertions:{...assertions,items:{...assertions.items,
+     properties:{...assertions.items.properties,related_report:{...link,
+       properties:{...link.properties,source_ref:{...link.properties.source_ref,enum:['',...sourceRefs]},
+         clause_id:{...link.properties.clause_id,enum:['',...clauseIds]}}}}}},
+ }};
  const response=await fetchImpl('https://api.openai.com/v1/responses',{
    signal:AbortSignal.timeout(25000),
    method:'POST',headers:{authorization:'Bearer '+apiKey,'content-type':'application/json'},
