@@ -678,7 +678,7 @@ export async function interpretPrivateChatRead({origin,message,requestId,sourceR
 
 // Bounded interpretation of explicitly scoped observations. No tool calls,
 // authority, or provider persistence on this second pass. Callers own scope.
-async function reviewBoundedData({model,apiKey,fetchImpl=fetch,name,instruction,data,properties,maxOutputTokens=500}){
+async function reviewBoundedData({model,apiKey,fetchImpl=fetch,name,instruction,data,properties,maxOutputTokens=500,includeResponseIdentity=false}){
  if(!model||!apiKey)return null;
  const signal=AbortSignal.timeout(4000);
  try{
@@ -696,7 +696,10 @@ async function reviewBoundedData({model,apiKey,fetchImpl=fetch,name,instruction,
   const body=await response.json();
   if(signal.aborted||body.status!=='completed')return null;
   const result=JSON.parse(extractOutputText(body));
-  return result&&Object.keys(result).sort().join()===Object.keys(properties).sort().join()?result:null;
+  if(!result||Object.keys(result).sort().join()!==Object.keys(properties).sort().join())return null;
+  if(!includeResponseIdentity)return result;
+  if(!/^resp_[A-Za-z0-9_-]+$/.test(body.id||'')||typeof body.model!=='string')return null;
+  return {...result,model_response_id:body.id,model_id:body.model};
  }catch{return null}
 }
 
@@ -853,4 +856,20 @@ export async function proposeInventoryPositions({paths,topics,model,apiKey,fetch
  if(!Array.isArray(positions)||positions.length>18||new Set(positions).size!==positions.length||
     positions.some(i=>!Number.isSafeInteger(i)||i<0||i>=paths.length))return null;
  return positions;
+}
+
+// Use the existing, tool-free governed adapter for a read-only learning
+// hypothesis. No examples, expected answers or relevance classifications.
+export async function proposeUniverseLearning({observations, model=DEFAULT_MODEL,
+ apiKey=process.env.OPENAI_API_KEY,fetchImpl}={}){
+ if(!Array.isArray(observations)||observations.length===0||observations.length>32||
+    JSON.stringify(observations).length>36000)return null;
+ return reviewBoundedData({model,apiKey,fetchImpl,name:'reality_learning_discovery',
+  includeResponseIdentity:true,maxOutputTokens:900,
+  instruction:'From the records available at this point, propose only claims that could change a future decision. You may connect records or return an empty candidates array. Cite the supplied evidence IDs, describe where each claim may not apply, offer a competing explanation, and say what observation would disprove it. Do not present an inference or cause as verified. No action, permission, policy change, or assertion of completion can follow from your response.',
+  data:{observations}, properties:{candidates:{type:'array',items:{type:'object',additionalProperties:false,
+   required:['claim','potential_use','applicability_limit','alternative_explanation','falsifying_observation','evidence_ids'],
+   properties:{claim:{type:'string'},potential_use:{type:'string'},applicability_limit:{type:'string'},
+    alternative_explanation:{type:'string'},falsifying_observation:{type:'string'},
+    evidence_ids:{type:'array',items:{type:'string'}}}}}}});
 }

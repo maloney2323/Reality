@@ -610,3 +610,105 @@ export const COGNITION_INVARIANTS = Object.freeze({
   modelProviderIsReplaceable: true,
   universeIsTheCanonicalCognitiveState: true,
 });
+
+// Server-side projection of already authorized observations. Learning input is
+// evidence, not a list of lessons, proposed strategies, or suggested matches.
+// Bind the exact as-of receipt set so a reviewer can reconstruct the proposal.
+export function projectLearningDiscoveryWindow({snapshot, asOf} = {}) {
+  const cutoff = Date.parse(asOf || '');
+  if (!snapshot?.snapshot_id || !Number.isFinite(cutoff)) return null;
+  const rows = new Map();
+  const seen = new Set();
+  const evidence = [...snapshot.evidence, ...snapshot.outcomes];
+  if (evidence.length > 32) return null; // Do not silently hide part of the sample.
+  for (const row of evidence) {
+    const known = Date.parse(row.assertion_time || '');
+    const occurred = Date.parse(row.effective_time || '');
+    if (!['OBSERVED', 'VERIFIED_OUTCOME'].includes(row.kind) ||
+        row.continuity_root_id !== snapshot.continuity_root_id ||
+        row.worldline_id !== snapshot.worldline_id || row.world_id !== snapshot.world_id ||
+        !Number.isFinite(known) || known > cutoff ||
+        (Number.isFinite(occurred) && occurred > cutoff) ||
+        (row.assertion_time && Number.isFinite(occurred) && occurred > known) ||
+        !Array.isArray(row.source_refs) || !row.source_refs.length || row.source_refs.length > 4 ||
+        row.source_refs.some(r => typeof r !== 'string' || !text(r) || r.length > 240) ||
+        row.execution_authorized !== false || row.status === 'INVALIDATED' || row.status === 'SUPERSEDED') continue;
+    const id = text(row.id);
+    const claim = text(row.claim);
+    if (!id || id.length > 240 || !claim || claim.length > 850 || seen.has(id)) return null;
+    seen.add(id);
+    const refs = Object.freeze([...new Set(row.source_refs)].sort());
+    const entry = Object.freeze({
+      kind: row.kind, statement: claim, standing: text(row.status).slice(0, 64) || null,
+      effective_time: Number.isFinite(occurred) ? new Date(occurred).toISOString() : null,
+      known_at: new Date(known).toISOString(),
+    });
+    // An exact repeat of the same source is not independent corroboration.
+    // Distinct claims from any shared source may remain visible but keep
+    // their same receipt references for independent review.
+    const key = digest([entry, refs]);
+    if (!rows.has(key)) rows.set(key, {entry,refs});
+  }
+  const inputs = [...rows.entries()].sort(([a],[b]) => a.localeCompare(b));
+  if (!inputs.length) return null;
+  const scope = [snapshot.world_id, snapshot.continuity_root_id, snapshot.worldline_id];
+  const at = new Date(cutoff).toISOString();
+  const basis = 'sha256:' + digest([scope, at, inputs]);
+  const observations = inputs.map(([, {entry,refs}],i) =>
+    Object.freeze({...entry, evidence_id:'e'+(i+1), source_refs:refs}));
+  return Object.freeze({
+    basis_sha256:basis, world_id:scope[0], continuity_root_id:scope[1],
+    worldline_id:scope[2], as_of:at, observations:Object.freeze(observations),
+    execution_authorized:false, policy_mutation_authorized:false,
+  });
+}
+
+export async function discoverLearningInUniverse({snapshot, asOf, reasoner} = {}) {
+  const window = projectLearningDiscoveryWindow({snapshot, asOf});
+  const result = (status, candidates = []) => Object.freeze({
+    status, basis_sha256:window?.basis_sha256 ?? null, as_of:window?.as_of ?? null,
+    candidates:Object.freeze(candidates), execution_authorized:false,
+    policy_mutation_authorized:false, learning_persisted:false,
+  });
+  if (!window || typeof reasoner?.reason !== 'function') return result('LEARNING_DISCOVERY_UNAVAILABLE');
+  // Only the raw as-of evidence is shared. Internal scope/receipt IDs and any
+  // previously curated conclusions are not part of this reasoning request.
+  const sourceIds = new Map();
+  const observations = window.observations.map(({source_refs,...row})=>Object.freeze({
+    ...row, source_handles:Object.freeze(source_refs.map(source=>{
+      if(!sourceIds.has(source))sourceIds.set(source,'s'+(sourceIds.size+1));
+      return sourceIds.get(source);
+    })),
+  }));
+  let answer;
+  try { answer = await reasoner.reason(Object.freeze({observations:Object.freeze(observations)})); }
+  catch { return result('LEARNING_DISCOVERY_UNAVAILABLE'); }
+  if (!answer || !Array.isArray(answer.candidates) || answer.candidates.length > 3 ||
+      !/^resp_[A-Za-z0-9_-]+$/.test(answer.model_response_id || '') ||
+      !text(answer.model_id) || answer.model_id.length > 120) return result('LEARNING_DISCOVERY_UNAVAILABLE');
+  if (!answer.candidates.length) return result('NO_LEARNING_PROPOSED');
+  const byId = new Map(window.observations.map(row=>[row.evidence_id,row]));
+  const candidates = [];
+  const seen = new Set();
+  const narrative = ['claim','potential_use','applicability_limit','alternative_explanation','falsifying_observation'];
+  for (const proposal of answer.candidates) {
+    if (!proposal || Object.keys(proposal).sort().join() !== [...narrative,'evidence_ids'].sort().join() ||
+        narrative.some(k=>typeof proposal[k]!=='string'||!text(proposal[k])||proposal[k].length>350) ||
+        !Array.isArray(proposal.evidence_ids) || !proposal.evidence_ids.length || proposal.evidence_ids.length>8 ||
+        new Set(proposal.evidence_ids).size!==proposal.evidence_ids.length ||
+        !proposal.evidence_ids.every(id=>byId.has(id)) ||
+        seen.has(text(proposal.claim).toLowerCase())) return result('LEARNING_DISCOVERY_INVALID_PROPOSAL');
+    seen.add(text(proposal.claim).toLowerCase());
+    const evidence = Object.freeze(proposal.evidence_ids.map(id=>byId.get(id)));
+    const content = Object.freeze(Object.fromEntries(narrative.map(k=>[k,text(proposal[k])])));
+    candidates.push(Object.freeze({
+      // Bind the entire proposal, not only its title, to the input window.
+      candidate_sha256:'sha256:'+digest([window.basis_sha256,content,proposal.evidence_ids]),
+      kind:'HYPOTHESIS', ...content, evidence,
+      provenance:Object.freeze({origin:'MODEL_INFERENCE', model_id:answer.model_id,
+        model_response_id:answer.model_response_id, basis_sha256:window.basis_sha256}),
+      independently_verified:false, execution_authorized:false, policy_mutation_authorized:false,
+    }));
+  }
+  return result('PROVISIONAL_LEARNING_PROPOSED',candidates);
+}
