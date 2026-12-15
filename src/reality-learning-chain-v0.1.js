@@ -156,6 +156,28 @@ function readReviewedCondition(record) {
     record.signed_case_spec_blob_sha===f.signed_case_spec_blob_sha ? f : null;
 }
 
+// Keep full provenance in the scoped readback. The model sees only what
+// the tested condition can contribute, joined by the existing candidate ID.
+export function compactVerifiedRecoveryFinding(candidate) {
+  if (!candidate?.verified_test_finding) return null;
+  return freeze({
+    candidate_id:candidate.candidate_id,
+    finding:'A matching checksum did not resolve conflicting decision-relevant source metadata. Matching reviewed observations supported requalification of evidence only.',
+    limits:'An exact regression result, not evidence of current applicability or original completion, and not a reason to repeat a read by default.',
+    current_applicability_verified:false,execution_authorized:false,replay_authorized:false
+  });
+}
+
+// Only an observed revision of this decision's source basis makes this
+// source-stability finding eligible. This does not decide an inquiry or
+// require additional reads. No historical information can loosen a fence.
+export function selectVerifiedRecoveryFinding(candidates, revision) {
+  if (revision?.status!=='PRIOR_SOURCE_BASIS_NO_LONGER_CURRENT' ||
+      revision.reconsider_source_dependent_conclusions!==true ||
+      revision.execution_authorized!==false) return freeze([]);
+  return freeze(candidates.map(compactVerifiedRecoveryFinding).filter(Boolean));
+}
+
 export function projectVerifiedRecoveryTransfer({readback:r, scope:s, observedAt, currentProof, currentHead} = {}) {
   const hash = /^sha256:[a-f0-9]{64}$/;
   const work = /^work:[a-f0-9]{32}$/;

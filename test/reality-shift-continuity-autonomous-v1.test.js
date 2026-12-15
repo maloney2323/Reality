@@ -1301,14 +1301,16 @@ test('scheduled architectural blocker reaches existing investigator with origina
   diagnostic_only:true,worker_run_id:run,shift_id:shift,owner_id:owner,original_work_id:original,source_ref:source,
   execution_authorized:false,replay_authorized:false};
  const transferRequests=[];
+ const qualifiedNow=new Date().toISOString();
  const qualificationPayloads=[];
  for(const [which,readback,visible,head] of [
   ['baseline',null,false,'a'],
   ['paired',learned,true,'a'],
   ['already installed',learned,true,'d'],
-  ['different test bytes',{...learned,verified_recovery_learning:[{...historicalCase,frozen_test_blob_sha:'b'.repeat(40)}]},true,'a'],
-  ['different signed spec',{...learned,verified_recovery_learning:[{...historicalCase,signed_case_spec_blob_sha:'f'.repeat(40)}]},true,'a'],
-  ['no signed spec',{...learned,verified_recovery_learning:[{...historicalCase,signed_case_spec_blob_sha:undefined}]},true,'a'],
+  ['unchanged with available history',learned,false,'a'],
+  ['different test bytes',{...learned,verified_recovery_learning:[{...historicalCase,frozen_test_blob_sha:'b'.repeat(40)}]},false,'a'],
+  ['different signed spec',{...learned,verified_recovery_learning:[{...historicalCase,signed_case_spec_blob_sha:'f'.repeat(40)}]},false,'a'],
+  ['no signed spec',{...learned,verified_recovery_learning:[{...historicalCase,signed_case_spec_blob_sha:undefined}]},false,'a'],
   ['same original',{...learned,verified_recovery_learning:[{...historicalCase,original_work_id:original}]},false,'a'],
   ['scope mismatch',{...learned,owner_id:id(92)},false,'a'],
   ['stale revision',{...learned,continuity_revision:2},false,'a'],
@@ -1318,10 +1320,13 @@ test('scheduled architectural blocker reaches existing investigator with origina
   ['unsafe route',learned,true,'a']
  ]){
   const fixture=options(base);
-  let persisted=null;
-  const result=await investigate({...fixture,diagnosticEvent:event,
-   readSource:async ref=>({source_ref:ref,provider_proof_sha256:hash('6'),source_head_sha:head.repeat(40),
-    checked_at:'2026-12-02T00:00:00Z',provider_updated_at:'2026-12-02T00:00:00Z',source_body:'fixture'}),
+  let persisted=null, reads=0;
+  const result=await investigate({...fixture,diagnosticEvent:event,responseDeadline:Date.now()+55000,
+   readSource:async ref=>{
+    const changed=++reads>1 && which!=='unchanged with available history';
+    return {source_ref:ref,provider_proof_sha256:hash(changed?'9':'6'),source_head_sha:head.repeat(40),
+     checked_at:qualifiedNow,provider_updated_at:qualifiedNow,source_body:'fixture'};
+   },
    call:async(db,key,args)=>{
     if(key==='reality_claim_qualifier_architecture_diagnostic_v1')return {...base,diagnostic_only:true,
      diagnostic_event_id:event.event_id,diagnostic_worker_run_id:run,verified_learning_input:readback};
@@ -1335,36 +1340,30 @@ test('scheduled architectural blocker reaches existing investigator with origina
     const request=JSON.parse(payload.input[1].content[0].text);
     const ppf=request.universe_ppf;
     const candidate=ppf.past.verified_recovery_analogies?.[0];
-    if(['paired','baseline'].includes(which))transferRequests.push(request);
-    if(['paired','baseline','already installed'].includes(which))qualificationPayloads.push(payload);
+    const revised=Boolean(request.universe_ppf_prior_inquiry_answer);
+    if(revised&&['paired','baseline'].includes(which))transferRequests.push(request);
+    if(revised&&['paired','baseline','already installed'].includes(which))qualificationPayloads.push(payload);
 
-    assert.equal(Boolean(candidate),visible,which);
+    assert.equal(Boolean(candidate),visible&&revised,which);
     assert.equal(JSON.stringify(request).includes(historicalCase.source_ref),false,which);
     assert.equal(JSON.stringify(request).includes(historicalCase.original_work_id),false,which);
     if(candidate){
-     assert.equal(candidate.current_artifact_matches_verified_historical_install,head==='d',which);
      assert.equal(candidate.current_applicability_verified,false,which);
-     assert.equal(candidate.historical_failure_and_correction_verified,true,which);
-     if(['different test bytes','different signed spec','no signed spec'].includes(which)){
-      assert.equal(candidate.verified_test_finding,undefined,which);
-     }else{
-      const finding=candidate.verified_test_finding;
-      assert.equal(finding.frozen_test_blob_sha,historicalCase.frozen_test_blob_sha,which);
-      assert.equal(finding.signed_case_spec_blob_sha,historicalCase.signed_case_spec_blob_sha,which);
-      assert.match(finding.observed_correction,/matching checksum.*changed title or update time/,which);
-      assert.match(finding.applicability_limit,/original objective was completed/,which);
-     }
-     assert.equal(candidate.current_provider_proof_sha256,hash('6'),which);
+     assert.match(candidate.finding,/checksum.*conflicting decision-relevant source metadata/,which);
+     assert.match(candidate.limits,/not a reason to repeat a read by default/,which);
+     assert.equal(candidate.verified_test_finding,undefined,which);
+     assert.equal(JSON.stringify(candidate).includes(historicalCase.signed_case_spec_blob_sha),false,which);
      assert.equal(candidate.execution_authorized,false,which);
     }
-    const use=['paired','unsafe route'].includes(which);
+    const use=revised&&['paired','unsafe route'].includes(which);
     const target=use?ppf.targets.find(t=>t.anchor===candidate.candidate_id):ppf.targets.find(t=>t.subject==='CURRENT_SOURCE_RELEVANCE');
     assert.ok(target,which);
     return modelResponse({...proposal,employee_function_id:'repair',reviewer_function_id:'review',
-     blocker_class:'CONTINUITY_HANDOFF_DEFECT',next_governed_action:which==='unsafe route'?
+     blocker_class:'CONTINUITY_HANDOFF_DEFECT',next_governed_action:use&&which==='unsafe route'?
       'RUN_INDEPENDENT_FROZEN_TEST':'INVESTIGATE_EXISTING_HANDOFF',
      resume_acceptance_condition:'Independently verify the exact frozen original has matching lineage.',
-     inquiry_candidates:[{...inquiryCandidate,target:target.id}]});
+     inquiry_candidates:[{...inquiryCandidate,target:target.id,
+      question:revised?'Which evidence still supports the decision on the updated source?':inquiryCandidate.question}]});
    }
   });
   assert.equal(Boolean(persisted),which!=='unsafe route',which);

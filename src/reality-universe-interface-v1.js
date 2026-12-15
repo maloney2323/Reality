@@ -10,7 +10,7 @@ import {stageClaimedChildSourcePlan} from './reality-final-loop-pr-source-handof
 import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry,projectUniverseClaimSnapshot}
  from './reality-chat-universe-cognitive-projection-v1.js';
 import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
-import {projectVerifiedRecoveryTransfer} from './reality-learning-chain-v0.1.js';
+import {projectVerifiedRecoveryTransfer,selectVerifiedRecoveryFinding} from './reality-learning-chain-v0.1.js';
 import {createBitemporalLedgerEntry,createLedgerCorrection} from './reality-universe-bitemporal-ledger-v0.1.js';
 import {projectArchitectureSelfKnowledge} from './reality-evidence-grounded-self-audit-v1.js';
 import {readPinnedArchitectureManifest} from './reality-chat-self-visibility-v1.js';
@@ -328,12 +328,12 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
   reconsider_source_dependent_conclusions:true,
   unrelated_evidence_invalidated:false,execution_authorized:false
  }):null;
- const transfer=incident?.diagnostic_only===true&&!constraint&&
+ const transfer=incident?.diagnostic_only===true&&!constraint&&revision&&
   operational?.present?.source?.status==='CURRENT_SOURCE_READBACK_VERIFIED'?
-  projectVerifiedRecoveryTransfer({readback:incident.verified_learning_input,
+  selectVerifiedRecoveryFinding(projectVerifiedRecoveryTransfer({readback:incident.verified_learning_input,
    scope:{...e,incident_id:incident.incident_id,source_ref:sourceRef},
    observedAt:sourceReadback.provider_checked_at,currentProof:sourceReadback.provider_proof_sha256,
-   currentHead:sourceReadback.source_head_sha}):freeze([]);
+   currentHead:sourceReadback.source_head_sha}),revision):freeze([]);
  const targets=[];
  // Bind each model reference to this observation, not a reusable list index.
  const add=(dimension,subject,anchor)=>{
