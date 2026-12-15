@@ -194,15 +194,16 @@ CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
 SET ROLE service_role;
 DO $$
 DECLARE r record; scope jsonb; observations jsonb; evidence jsonb; receipt jsonb; got jsonb; fresh jsonb; decision jsonb; digests jsonb;
+ stamp text:=to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
 BEGIN
  SELECT * INTO r FROM reality_internal.shift_continuity_independent_reviews_v1 WHERE incident_id=public.fid(6);
  scope:=r.provider_review_scope->'provider_scope';
  IF public.reality_read_claimed_provider_decision_evidence_v1(r.incident_id,r.claim_id,r.worker_run_id,r.review_event_id) IS NOT NULL
  THEN RAISE EXCEPTION 'MISSING_ARCHIVE_ACCEPTED_FOR_DECISION';END IF;
- SELECT jsonb_agg(jsonb_build_object('challenge',public.fid(n),'verified_at','2026-01-01T00:00:00Z',
+ SELECT jsonb_agg(jsonb_build_object('challenge',public.fid(n),'verified_at',stamp,
   'envelope',jsonb_build_object('receipt',scope||jsonb_build_object('schema','reality-provider-attempt-observation-v1',
   'challenge',public.fid(n),'state','FENCED_UNCOMMITTED','effect_count',0,'sequence',1,'committed_attempt_nonce',NULL,
-  'observed_at','2026-01-01T00:00:00Z'),'signature',repeat('A',86)||'==')) ORDER BY n)
+  'observed_at',stamp),'signature',repeat('A',86)||'==')) ORDER BY n)
  INTO observations FROM generate_series(20,21) n;
  evidence:=jsonb_build_object('schema','reality-archived-provider-review-evidence-v1','provider_scope',scope,
  'publisher_worker_run_id',r.provider_review_scope->>'publisher_worker_run_id','review_worker_run_id',r.worker_run_id,
@@ -219,10 +220,10 @@ BEGIN
  IF public.reality_read_claimed_provider_decision_evidence_v1(r.incident_id,public.fid(99),r.worker_run_id,r.review_event_id) IS NOT NULL
  OR public.reality_read_claimed_provider_decision_evidence_v1(r.incident_id,r.claim_id,public.fid(5),r.review_event_id) IS NOT NULL
  THEN RAISE EXCEPTION 'CROSS_CLAIM_DECISION_EVIDENCE_ACCEPTED';END IF;
- SELECT jsonb_agg(jsonb_build_object('challenge',public.fid(n),'verified_at','2026-01-01T00:00:00Z',
+ SELECT jsonb_agg(jsonb_build_object('challenge',public.fid(n),'verified_at',stamp,
   'envelope',jsonb_build_object('receipt',scope||jsonb_build_object('schema','reality-provider-attempt-observation-v1',
   'challenge',public.fid(n),'state','FENCED_UNCOMMITTED','effect_count',0,'sequence',1,'committed_attempt_nonce',NULL,
-  'observed_at','2026-01-01T00:00:00Z'),'signature',repeat('A',86)||'==')) ORDER BY n)
+  'observed_at',stamp),'signature',repeat('A',86)||'==')) ORDER BY n)
  INTO fresh FROM generate_series(30,31) n;
  digests:=jsonb_build_array(public.fhash('c'),public.fhash('d'));
  BEGIN
