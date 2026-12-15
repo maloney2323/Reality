@@ -11,6 +11,7 @@ const {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGu
  validateUniverseAdmissionInventory}=Universe;
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
+import {finalLoopReturnConflict} from '../../src/reality-final-loop-signed-worker-bridge-v1.js';
 import {assessExecutiveAttention} from '../../src/reality-final-loop-executive-brief-v1.js';
 import {reviewExecutiveAttention} from '../../src/reality-model-gateway-v0.1.js';
 export const maxDuration=18;
@@ -26,6 +27,25 @@ const shiftStillActive=(s,now)=>ACTIVE.has(s.status)&&
    Date.parse(s.planned_end_at)>now));
 const goodDate=value=>typeof value==='string'&&
  Number.isFinite(Date.parse(value));
+// Carry only checked receipt fields, never a worker payload. Universe still
+// reconciles these with the independent parent outcome and persisted delta.
+function ownerReturnEvidence(g){
+ const t=g.verified_terminal_return_application,l=g.verified_learning_application;
+ if(t==null&&l==null)return {};
+ const project=(x,keys)=>Object.freeze(Object.fromEntries([
+  'status','owner_id','shift_id','continuity_root_id','continuity_head_sha256',
+  'continuity_revision','original_work_id','source_ref','parent_settlement_receipt_id',
+  'qualification_receipt_sha256','next_action','read_only','execution_authorized',...keys
+ ].map(key=>[key,x[key]])));
+ return {
+  qualifier_receipt_sha256:g.qualifier_receipt_sha256,
+  ...(t?{verified_terminal_return_application:project(t,[
+   'universe_return_event_id','replay_authorized','production_changed'])}:{}),
+  ...(l?{verified_learning_application:project(l,[
+   'return_event_id','source_outcome_event_id','learning_delta_hash',
+   'policy_mutation_authorized','capability_improvement_measured'])}:{})
+ };
+}
 function pastReceiptProjection(value){
  if(value?.status!=='INDEPENDENT_FINAL_RECEIPT_READBACK'||
   value.does_not_authorize_actions!==true||
@@ -410,6 +430,10 @@ export async function readOwnerTimeHorizonEvidence({
          g.continuity_identity_verified===true&&
          g.execution_permitted_by_handoff===false&&
          g.source_proof_verified===true&&
+         ((g.verified_terminal_return_application==null&&g.verified_learning_application==null)||
+          (raw.executor_invoked===false&&WORK.test(g.original_work_id||'')&&
+           typeof g.qualifier_receipt_sha256==='string'&&SHA.test(g.qualifier_receipt_sha256)&&
+           !finalLoopReturnConflict({scope:current,shiftId:finalLoopOwner.shift_id,job:o,handoff:g})))&&
          (g.original_work_id===null||
           (g.qualifier_digest_verified===true&&
            g.original_work_universe_event_verified===true))
@@ -428,6 +452,7 @@ export async function readOwnerTimeHorizonEvidence({
         independent_original_outcome_verified:
          g.independent_original_outcome_verified===true,
         universe_return_verified:g.universe_return_verified===true,
+        ...ownerReturnEvidence(g),
         execution_authorized:false,original_job_completed:false
        }))),
        read_only:true,execution_authorized:false,

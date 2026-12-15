@@ -158,6 +158,33 @@ function recoverVerifiedOperationalPosition(h){
  });
 }
 
+// Shared by the signed worker and the read-only owner projection after
+// matching the current scope and obligation. Absence is not application.
+export function finalLoopReturnConflict({scope:p,shiftId,job:j,handoff:o}){
+ const learning=o.verified_learning_application??null;
+ const terminalReturn=o.verified_terminal_return_application??null;
+ const boundReturn=x=>x?.owner_id===p.owner_id&&x.shift_id===shiftId&&
+  x.continuity_root_id===p.continuity_root_id&&x.continuity_head_sha256===p.continuity_head_sha256&&
+  x.continuity_revision===p.revision&&x.original_work_id===j.original_work_id&&x.source_ref===j.source_ref&&
+  x.qualification_receipt_sha256===o.qualifier_receipt_sha256&&
+  o.independent_original_outcome_verified===true&&o.universe_return_verified===true&&
+  x.next_action==='RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY'&&x.read_only===true&&x.execution_authorized===false;
+ if(learning!==null&&(!boundReturn(learning)||
+   learning.status!=='VERIFIED_UNIVERSE_RETURN_APPLIED_TO_NEXT_QUALIFICATION'||
+   !UUID.test(learning.return_event_id||'')||!UUID.test(learning.source_outcome_event_id||'')||
+   !UUID.test(learning.parent_settlement_receipt_id||'')||!/^[a-f0-9]{64}$/.test(learning.learning_delta_hash||'')||
+   learning.policy_mutation_authorized!==false||learning.capability_improvement_measured!==false))
+  return 'FINAL_LOOP_SHARED_CONTINUITY_LEARNING_RETURN_CONFLICT';
+ if(terminalReturn!==null&&(!boundReturn(terminalReturn)||
+   terminalReturn.status!=='VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION'||
+   !UUID.test(terminalReturn.universe_return_event_id||'')||!UUID.test(terminalReturn.parent_settlement_receipt_id||'')||
+   !UUID.test(terminalReturn.independent_verifier_worker_run_id||'')||
+   !HASH.test(terminalReturn.return_lineage_sha256||'')||!HASH.test(terminalReturn.return_content_sha256||'')||
+   terminalReturn.replay_authorized!==false||terminalReturn.production_changed!==false||o.terminal_ledger_reconciled!==true))
+  return 'FINAL_LOOP_SHARED_CONTINUITY_TERMINAL_RETURN_CONFLICT';
+ return null;
+}
+
 export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
  if(!p||!graph||!UUID.test(shiftId||'')||!Array.isArray(p.jobs)||!Array.isArray(graph.jobs)||
     p.owner_id!==graph.owner_id||p.shift_id!==shiftId||
@@ -322,25 +349,8 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
      return safe('FINAL_LOOP_SHARED_CONTINUITY_EXACT_GENERAL_SETTLEMENT_CONFLICT');
     const learning=o.verified_learning_application??null;
     const terminalReturn=o.verified_terminal_return_application??null;
-    const boundReturn=x=>x?.owner_id===p.owner_id&&x.shift_id===shiftId&&
-     x.continuity_root_id===p.continuity_root_id&&x.continuity_head_sha256===p.continuity_head_sha256&&
-     x.continuity_revision===p.revision&&x.original_work_id===j.original_work_id&&x.source_ref===j.source_ref&&
-     x.qualification_receipt_sha256===o.qualifier_receipt_sha256&&
-     o.independent_original_outcome_verified===true&&o.universe_return_verified===true&&
-     x.next_action==='RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY'&&x.read_only===true&&x.execution_authorized===false;
-    if(learning!==null&&(!boundReturn(learning)||
-      learning.status!=='VERIFIED_UNIVERSE_RETURN_APPLIED_TO_NEXT_QUALIFICATION'||
-      !UUID.test(learning.return_event_id||'')||!UUID.test(learning.source_outcome_event_id||'')||
-      !UUID.test(learning.parent_settlement_receipt_id||'')||!/^[a-f0-9]{64}$/.test(learning.learning_delta_hash||'')||
-      learning.policy_mutation_authorized!==false||learning.capability_improvement_measured!==false))
-     return safe('FINAL_LOOP_SHARED_CONTINUITY_LEARNING_RETURN_CONFLICT');
-    if(terminalReturn!==null&&(!boundReturn(terminalReturn)||
-      terminalReturn.status!=='VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION'||
-      !UUID.test(terminalReturn.universe_return_event_id||'')||!UUID.test(terminalReturn.parent_settlement_receipt_id||'')||
-      !UUID.test(terminalReturn.independent_verifier_worker_run_id||'')||
-      !HASH.test(terminalReturn.return_lineage_sha256||'')||!HASH.test(terminalReturn.return_content_sha256||'')||
-      terminalReturn.replay_authorized!==false||terminalReturn.production_changed!==false||o.terminal_ledger_reconciled!==true))
-     return safe('FINAL_LOOP_SHARED_CONTINUITY_TERMINAL_RETURN_CONFLICT');
+    const conflict=finalLoopReturnConflict({scope:p,shiftId,job:j,handoff:o});
+    if(conflict)return safe(conflict);
     const preparedCiHold=projectExactPreparedCaseCiAdmissionHold(o.prepared_frozen_ci_admission,{
      owner_id:g.owner_id,shift_id:g.shift_id,continuity_root_id:g.continuity_root_id,
      continuity_head_sha256:g.continuity_head_sha256,continuity_revision:g.revision,

@@ -517,6 +517,64 @@ test('existing operational anchors cross recovery and independent settlement wit
  }
 });
 
+function ownerReturnFixture(){
+ const scope={owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('1'),revision:3,
+  frozen_shift_scope_sha256:hash('3'),plan_fingerprint:hash('4')};
+ const shared={schema:'reality-shared-cross-layer-continuity-handoff-v1',...scope,status:'FINAL_LOOP_SHARED_CONTINUITY_CHECKED',
+  handoff_observation_sha256:hash('d'),first_signal_anchor_verified:true,worldline_parent_links_verified:true,
+  shift_scope_authority_event_present:true,verified_evidence_event_count:1,read_only:true,
+  execution_authorized:false,transition_committed:false,executor_invoked:false,installation_authorized:false,
+  original_job_completed:false,production_changed:false,no_new_executable_authority:true,unverified_handoffs:0};
+ const row=x=>({source_ref:x.source_ref,original_work_id:x.original_work_id,
+  status:'CONTINUITY_OPEN_PENDING_PROOFS',continuity_identity_verified:true,execution_permitted_by_handoff:false,
+  source_proof_verified:true,qualifier_digest_verified:true,original_work_universe_event_verified:true,
+  qualifier_receipt_sha256:hash('7'),unresolved_proof_gates:[],executor_authorized_by_observation:false,
+  original_claim_admitted:true,internal_maintenance_independent_frozen_ci_verified:false,
+  independent_original_outcome_verified:false,universe_return_verified:false});
+ const terminal={...row(obligations[0]),status:'INDEPENDENTLY_SETTLED_WITH_UNIVERSE',terminal_ledger_reconciled:true,
+  independent_original_outcome_verified:true,universe_return_verified:true};
+ const application={status:'VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',...scope,continuity_revision:scope.revision,
+  source_ref:terminal.source_ref,original_work_id:work,qualification_receipt_sha256:terminal.qualifier_receipt_sha256,
+  universe_return_event_id:'11111111-1111-4111-8111-111111111111',parent_settlement_receipt_id:receipt,
+  independent_verifier_worker_run_id:'22222222-2222-4222-8222-222222222222',
+  return_lineage_sha256:hash('9'),return_content_sha256:hash('8'),next_action:'RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY',
+  read_only:true,execution_authorized:false,replay_authorized:false,production_changed:false};
+ return {scope,shared,row,terminal,application};
+}
+
+// Exercise the owner route, not just feedback with an already-projected guard.
+// All reads below are synthetic; no worker, provider or settlement is invoked.
+async function ownerReturnRead({scope,jobs,raw,parent=verified}){
+ const {readOwnerTimeHorizonEvidence}=await import('../api/reality/personal-time-horizon.js');
+ const now=Date.parse('2026-12-10T12:00:00Z');
+ const proof={...scope,schema:'reality-final-loop-canonical-proof-readback-v1',
+  status:'FINAL_LOOP_FROZEN_SCOPE_VERIFIED_ORIGINAL_ACCEPTANCE_PENDING',
+  read_only:true,independent_owner_scope_verified:true,owner_acceptance_verified:false,
+  acceptance_frozen:false,acceptance_contract_sha256:null,missing_proofs:[
+   'FROZEN_CUSTOMER_ORIGINAL_ACCEPTANCE','EXACT_ORIGINAL_EFFECT_AUTHORITY',
+   'SCHEDULED_WORKER_CAPACITY_ATTESTATION','INDEPENDENT_ORIGINAL_OUTCOME_AND_UNIVERSE_RECONCILIATION'],
+  execution_authorized:false,installation_authorized:false,original_job_completed:false,
+  production_changed:false,observed_at:new Date(now).toISOString(),
+  jobs:jobs.map((j,i)=>({source_ref:j.source_ref,original_work_id:j.original_work_id,
+   source_step_index:i+2,source_phase:'SOURCE_ADMITTED',native_next_governed_action:'GENERATE_AND_TEST_ORIGINAL',
+   original_kind:'REAL_ENGINEERING_REPAIR_ORIGINAL',source_proof_sha256:hash('2'),independent_source_proof_verified:true,
+   original_acceptance_verified:false,authority_proof_verified:false,capacity_proof_verified:false,
+   final_outcome_verified:false,settlement_eligible:false,evidence_checkpoint_recorded_on_head:false}))};
+ const responses={
+  reality_read_owner_employee_shifts_v1:{status:'OWNER_SCOPED_EMPLOYEE_SHIFT_READBACK',
+   work_installation_authorized_by_read:false,production_changed:false,verified_human_hours_saved:null,
+   shifts:[{shift_id:shift,plan_fingerprint:scope.plan_fingerprint,status:'RUNNING',planned_end_at:'infinity',
+    steps:Array.from({length:8},(_,i)=>({step_index:i+1,state:'QUEUED'}))}]},
+  reality_read_current_final_loop_proof_envelope_v1:proof,
+  reality_read_final_loop_shared_continuity_guard_v1:raw,
+  reality_read_owner_final_loop_parent_outcomes_v1:{...outcomes([parent]),
+   status:'FINAL_LOOP_OWNER_PARENT_OUTCOMES_READ_ONLY',shift_completed_by_read:false}};
+ const env={VERCEL_ENV:'preview',REALITY_FINAL_LOOP_OWNER_TIME_VIEW_ENABLED:'true',
+  REALITY_FINAL_LOOP_PARENT_OUTCOME_OWNER_VIEW_ENABLED:'true',REALITY_FINAL_LOOP_SHARED_CONTINUITY_GUARD_ENABLED:'true',
+  REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED:'true'};
+ return readOwnerTimeHorizonEvidence({ownerId:owner,db:{},env,now,call:async(_,name)=>responses[name]??null});
+}
+
 test('durable return anchor produces a stable Learning Chain projection, not a new signal or authority',async()=>{
  const e={schema:'reality-final-loop-verified-experience-v1',owner_id:owner,shift_id:shift,original_work_id:work,source_ref:pr307,
   source_outcome_event_id:universe,parent_settlement_receipt_id:receipt,independent_verifier_worker_run_id:root,
@@ -588,6 +646,22 @@ test('durable return anchor produces a stable Learning Chain projection, not a n
  assert.equal(ceoVerified.next_qualification_application_verified,true);
  assert.equal(ceoVerified.verified_qualification_application.qualification_receipt_sha256,hash('8'));
  assert.equal(ceoVerified.execution_authorized,false);
+ const {scope,shared,terminal}=ownerReturnFixture();
+ const ownerLearning=patch=>ownerReturnRead({scope,jobs:[obligations[0]],
+  parent:{...verified,verified_experience:e,verified_experience_anchor:{...a,stored_learning:stored}},
+  raw:{...shared,obligations:[{...terminal,qualifier_receipt_sha256:hash('8'),
+   verified_learning_application:{...application,...patch}}]}});
+ const ownerResult=await ownerLearning({});
+ assert.equal(ownerResult.final_loop_universe_feedback.verified_next_qualification_application_count,1);
+ const experience=ownerResult.final_loop_owner.executive.universe_verified_experience.verified_experiences[0];
+ assert.equal(experience.next_qualification_application_verified,true);
+ assert.equal(experience.verified_qualification_application.return_event_id,a.return_event_id);
+ assert.equal(experience.execution_authorized,false);
+ const differentDelta=await ownerLearning({learning_delta_hash:'f'.repeat(64)});
+ assert.equal(differentDelta.final_loop_universe_feedback.verified_next_qualification_application_count,0);
+ const elevated=await ownerLearning({policy_mutation_authorized:true});
+ assert.equal(elevated.final_loop_shared_continuity_guard.status,'FINAL_LOOP_SHARED_CONTINUITY_OWNER_SCOPE_OR_PROOF_UNVERIFIED');
+
  const ceoWithoutCurrentReceipt=projectGuardedUniverseExperience({ownerId:owner,feedback:applied,guard:g}).verified_experiences[0];
  assert.equal(ceoWithoutCurrentReceipt.next_qualification_application_verified,false);
  assert.equal(ceoWithoutCurrentReceipt.verified_qualification_application,undefined);
@@ -675,28 +749,8 @@ test('verified terminal return remains bound through Spine, Universe Past/Presen
    original_work_id:workNext,source_ref:sourceNext,proposed_next_action:next.next_governed_action,
    automatically_executable:false,expected_outcome_verified:false}]}}};
  const jobs=[obligations[0],next].map(x=>({...x,source_proof_sha256:hash('2'),independent_source_proof_verified:true}));
- const scope={owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('1'),revision:3,
-  frozen_shift_scope_sha256:hash('3'),plan_fingerprint:hash('4')};
+ const {scope,shared,row,terminal,application}=ownerReturnFixture();
  const proof={...scope,jobs};
- const shared={schema:'reality-shared-cross-layer-continuity-handoff-v1',...scope,status:'FINAL_LOOP_SHARED_CONTINUITY_CHECKED',
-  handoff_observation_sha256:hash('d'),first_signal_anchor_verified:true,worldline_parent_links_verified:true,
-  shift_scope_authority_event_present:true,verified_evidence_event_count:1,read_only:true,
-  execution_authorized:false,transition_committed:false,executor_invoked:false,installation_authorized:false,
-  original_job_completed:false,production_changed:false,no_new_executable_authority:true,unverified_handoffs:0};
- const row=x=>({source_ref:x.source_ref,original_work_id:x.original_work_id,
-  status:'CONTINUITY_OPEN_PENDING_PROOFS',continuity_identity_verified:true,execution_permitted_by_handoff:false,
-  source_proof_verified:true,qualifier_digest_verified:true,original_work_universe_event_verified:true,
-  qualifier_receipt_sha256:hash('7'),unresolved_proof_gates:[],executor_authorized_by_observation:false,
-  original_claim_admitted:true,internal_maintenance_independent_frozen_ci_verified:false,
-  independent_original_outcome_verified:false,universe_return_verified:false});
- const terminal={...row(obligations[0]),status:'INDEPENDENTLY_SETTLED_WITH_UNIVERSE',terminal_ledger_reconciled:true,
-  independent_original_outcome_verified:true,universe_return_verified:true};
- const application={status:'VERIFIED_TERMINAL_UNIVERSE_RETURN_FOR_READ_ONLY_QUALIFICATION',...scope,continuity_revision:scope.revision,
-  source_ref:terminal.source_ref,original_work_id:work,qualification_receipt_sha256:terminal.qualifier_receipt_sha256,
-  universe_return_event_id:'11111111-1111-4111-8111-111111111111',parent_settlement_receipt_id:receipt,
-  independent_verifier_worker_run_id:'22222222-2222-4222-8222-222222222222',
-  return_lineage_sha256:hash('9'),return_content_sha256:hash('8'),next_action:'RECONCILE_EXISTING_FINAL_RECEIPT_NO_REPLAY',
-  read_only:true,execution_authorized:false,replay_authorized:false,production_changed:false};
  const guardFor=(patch={})=>verifySharedFinalLoopContinuityGuard({
   g:{...shared,obligations:[{...terminal,verified_terminal_return_application:{...application,...patch}},row(next)]},
   p:proof,graph:proof,shiftId:shift});
@@ -718,6 +772,37 @@ test('verified terminal return remains bound through Spine, Universe Past/Presen
  assert.equal(guardFor({execution_authorized:true}).status,'FINAL_LOOP_SHARED_CONTINUITY_TERMINAL_RETURN_CONFLICT');
  const wrong=feedback({canonicalView:current,parentOutcomes:outcomes([{...verified,parent_settlement_receipt_id:shift}]),sharedContinuityGuard:guard});
  assert.equal(wrong.status,'FINAL_LOOP_UNIVERSE_TERMINAL_RETURN_SCOPE_CONFLICT');
+});
+
+test('owner PPF links the exact terminal return to pending attention without granting execution',async()=>{
+ const {scope,shared,row,terminal,application}=ownerReturnFixture();
+ const workNext='work:'+'6'.repeat(32);
+ const next={original_work_id:workNext,source_ref:'https://github.com/maloney2323/Reality/pull/601'};
+ const jobs=[obligations[0],next];
+ const ownerRead=(patch={},parent=verified)=>ownerReturnRead({scope,jobs,parent,
+  raw:{...shared,obligations:[{...terminal,verified_terminal_return_application:{
+   ...application,private_extra:'not-for-projection',...patch}},row(next)]}});
+ const readback=await ownerRead();
+ const spine=readback.final_loop_universe_feedback.continuity_spine_return;
+ assert.equal(spine?.status,'EXACT_UNIVERSE_RETURN_CONSUMED_BY_SPINE_QUALIFICATION');
+ assert.equal(spine.past[0].qualification_receipt_sha256,hash('7'));
+ assert.equal(spine.present.terminal_originals_excluded_from_pending,1);
+ assert.equal(spine.present.pending_originals,1);
+ assert.equal(spine.future.original_work_id,workNext);
+ assert.equal(spine.future.automatically_executable,false);
+ assert.equal(readback.final_loop_owner.executive.primary_attention.original_work_id,workNext);
+ assert.equal(readback.final_loop_universe_feedback.execution_authorized,false);
+ assert.doesNotMatch(JSON.stringify(readback),/not-for-projection/);
+ for(const patch of [{owner_id:shift},{continuity_revision:2},{qualification_receipt_sha256:hash('8')},
+  {original_work_id:workNext},{execution_authorized:true},{replay_authorized:true}]){
+  const bad=await ownerRead(patch);
+  assert.equal(bad.final_loop_shared_continuity_guard.status,'FINAL_LOOP_SHARED_CONTINUITY_OWNER_SCOPE_OR_PROOF_UNVERIFIED');
+  assert.ok(!bad.final_loop_universe_feedback.continuity_spine_return);
+ }
+ const mismatch=await ownerRead({},{...verified,parent_settlement_receipt_id:shift});
+ assert.equal(mismatch.final_loop_universe_feedback.status,'FINAL_LOOP_UNIVERSE_TERMINAL_RETURN_SCOPE_CONFLICT');
+ const legacy=await ownerReturnRead({scope,jobs,raw:{...shared,obligations:[terminal,row(next)]}});
+ assert.equal(legacy.final_loop_universe_feedback.continuity_spine_return,null);
 });
 
 
