@@ -33,11 +33,10 @@ BEGIN
   AND r.runtime_scope->>'child_execution_enabled'='false'
   AND r.runtime_scope->>'parent_delivery_enabled'='false'
   AND r.runtime_scope->>'production_changed'='false'
+  AND r.scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app'
   AND r.approval_receipt_sha256 ~ '^sha256:[a-f0-9]{64}$'
   AND r.provider_alias_observed_at>=r.claimed_at
   AND r.provider_alias_observed_deployment_id=r.runtime_scope->>'target_deployment_id'
-  AND r.scheduled_alias ~ '^[a-z0-9-]{6,145}[.]vercel[.]app$'
-  AND r.scheduled_alias !~ '^reality-git-'
   AND r.owner_id::text=d.event_scope->>'owner_id' AND r.shift_id::text=d.event_scope->>'shift_id'
   AND s.plan_fingerprint=d.plan_fingerprint AND s.authorized_at IS NOT NULL AND s.closed_at IS NULL
   AND s.status IN ('QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK')

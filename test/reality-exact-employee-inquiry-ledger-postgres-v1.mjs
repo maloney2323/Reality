@@ -139,7 +139,7 @@ const releaseScope={target_environment:'CANONICAL_BENCHMARK_PREVIEW',original_wo
  exact_runtime_database_contract_verified:true,child_execution_enabled:false,parent_delivery_enabled:false,production_changed:false};
 pg("insert into reality_internal.governed_worker_release_approvals_v1 values ("+
  [quoted(claim_id),quoted(pinned.owner_id),quoted(pinned.shift_id),asText(release_sha),"'CLAIMED_ONCE'",
- "'EMPLOYEE_INQUIRY_EVIDENCE_ONLY'","'dedicated-inquiry-preview.vercel.app'",json(releaseScope),asText(oldBasis),
+ "'EMPLOYEE_INQUIRY_EVIDENCE_ONLY'","'reality-signed-worker-maloney2323-5310s-projects.vercel.app'",json(releaseScope),asText(oldBasis),
  "clock_timestamp()-interval '1 minute'","clock_timestamp()","'dpl_fixturePreview'"].join(',')+");");
 const route=" where original_work_id="+asText(pinned.original_work_id);
 pg("insert into reality_internal.owner_continuity_qualification_routes_v1(owner_id,source_ref,original_work_id,intake_family) values ("+
@@ -161,6 +161,11 @@ pg("update reality_internal.governed_worker_release_approvals_v1 set capability_
 observe(['FIXTURE_MAINTENANCE_CANNOT_ORIGINATE']);
 assert.equal(staged(),'0');
 pg("update reality_internal.governed_worker_release_approvals_v1 set capability_key='EMPLOYEE_INQUIRY_EVIDENCE_ONLY';");
+pg("update reality_internal.governed_worker_release_approvals_v1 set scheduled_alias='unrelated-preview-host.vercel.app';");
+observe(['FIXTURE_WRONG_RELEASE_HOST_CANNOT_ORIGINATE']);
+assert.equal(staged(),'0');
+pg("update reality_internal.governed_worker_release_approvals_v1 set scheduled_alias='reality-signed-worker-maloney2323-5310s-projects.vercel.app';");
+observe(['FIXTURE_AUTHORIZED_NEW_QUALIFIER_EVIDENCE']);
 observe(['FIXTURE_AUTHORIZED_NEW_QUALIFIER_EVIDENCE']);
 observe(['FIXTURE_AUTHORIZED_NEW_QUALIFIER_EVIDENCE']);
 assert.equal(staged(),'1');
