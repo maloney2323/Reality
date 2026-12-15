@@ -98,7 +98,8 @@ export function projectOwnerRealityUniverseForChat({
  const legacyAudit=current.find(e=>e.event_kind==='reality_owner_scoped_existing_capability_audit'&&
   e.source_kind==='AUTHENTICATED_OWNER_SHIFT_AND_CAPABILITY_LEDGER');
  const ownerRegistry=current.find(e=>e.event_kind==='reality_owner_bound_capability_registry'&&
-  e.source_kind==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK');
+  e.source_kind==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&
+  e.source_ref==='supabase:universe_capabilities:owner-scoped'&&Array.isArray(e.registrations));
  const architecture=projectArchitectureSelfKnowledge({census:source?.architecture_census,
   capabilityAudit:legacyAudit?.capabilities,registry:ownerRegistry?{
    status:'OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',registrations:ownerRegistry.registrations,
@@ -137,7 +138,8 @@ export function projectOwnerRealityUniverseForChat({
    id:e.entry_id,kind:'VERIFIED_OUTCOME',
    claim:'Independently settled original job '+e.original_work_id,
    source_refs:[e.source_ref],worldline_id:worldlineId,
-   continuity_root_id:rootId,status:'EXACT_ORIGINAL_TERMINAL_RECEIPT'
+   continuity_root_id:rootId,status:'EXACT_ORIGINAL_TERMINAL_RECEIPT',
+   evidence_window:'HISTORICAL_LINEAGE',effective_time:e.effective_time??null,assertion_time:e.assertion_time??null
   }));
  // Use only the bounded, receipt-linked evidence passed by the authenticated
  // Final Loop return adapter. This is recall, not policy mutation or new proof.
@@ -177,6 +179,14 @@ export function projectOwnerRealityUniverseForChat({
  const state=materializeCognitiveState(snapshot);
  const consequences=deriveCognitiveConsequences(state);
  const reasoner=buildReasonerContext(state,consequences);
+ // A successful scoped registry read describes its returned entries only.
+ // Source inventory can still be useful when the runtime registry is unavailable.
+ const registryEvidence=Object.freeze({
+  status:ownerRegistry?'OWNER_SCOPED_REGISTRATION_READBACK':'UNAVAILABLE_NOT_ABSENCE',
+  source_ref:ownerRegistry?.source_ref??null,
+  returned_registration_count:ownerRegistry?.registrations.length??null,
+  implementation_absence_proven:false,execution_authorized:false
+ });
  const projection=Object.freeze({
   entry_id:'reality:universe:owner-cognitive-state:'+state.state_id,
   event_kind:'reality_owner_universe_cognitive_projection',
@@ -214,7 +224,8 @@ export function projectOwnerRealityUniverseForChat({
    existing_capabilities:caps,
    verified_operational_experiences:verifiedExperiences,
    persistent_learning_improvement_verified:false,
-   capability_coverage:current.some(x=>x.event_kind==='reality_owner_bound_capability_registry')?
+   capability_registry_evidence:registryEvidence,
+   capability_coverage:ownerRegistry?
     'REGISTERED_CHAT_ADAPTERS_OWNER_DATABASE_REGISTRATIONS_AND_AVAILABLE_SOURCE_EVIDENCE':
     'REGISTERED_CHAT_ADAPTERS_AND_AVAILABLE_OWNER_EVIDENCE_ONLY',
    conversational_knowledge_reconciliation:knowledge,

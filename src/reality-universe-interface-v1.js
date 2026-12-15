@@ -130,7 +130,8 @@ export function createUniverseInterface({rootId,worldlineId,worldId}={}){
     const known=time(e.assertion_time)?e.assertion_time:null;
     return freeze({source_ref:e.source_ref,status:settled?'ATTESTED':e.epistemic_status==='CONTESTED'?'CONTESTED':'PROPOSED',
      independent_receipt_ref:settled?e.source_ref:null,
-     valid_time:time(e.effective_time)?e.effective_time:settled?known:null,known_at:known,
+     // Attestation establishes what was known, not necessarily when it happened.
+     valid_time:time(e.effective_time)?e.effective_time:null,known_at:known,
      freshness:settled?'HISTORICAL':'UNKNOWN',continuity_rev:null,execution_authorized:false});
   });
   const envelope=validateUniverseEnvelope({schema:UNIVERSE_INTERFACE_VERSION,operation:'observe',lens_scope:scope,

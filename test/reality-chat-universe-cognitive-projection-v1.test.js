@@ -422,3 +422,62 @@ test('ordinary authenticated user turns enter Universe as optional, unresolved g
  assert.match(gateway,/PROVISIONAL_USER_GOAL_EVIDENCE_NOT_AUTHORITY/);
 });
 
+
+test('verified receipt time does not fill in unknown event time or overwrite an earlier effective time',async()=>{
+ const {createUniverseInterface}=await import('../src/reality-universe-interface-v1.js');
+ const observedAt='2026-12-14T22:45:00Z', effectiveAt='2026-12-14T22:15:00Z';
+ const sourceRef='supabase:genuine_independent_final_receipts_v1:'+ownerRoot;
+ const receipt={
+  entry_id:'owner:verified-original:'+workId+':'+ownerRoot,
+  event_kind:'owner_independent_original_job_final_receipt',
+  source_kind:'SERVICE_VERIFIED_OWNER_SCOPED_EXISTING_FINAL_RECEIPT_LEDGER',
+  epistemic_status:'INDEPENDENT_ORIGINAL_JOB_SETTLEMENT_VERIFIED',
+  source_ref:sourceRef,independent_settlement_event_id:ownerRoot,
+  installed_commit_sha:sourceSha,original_work_id:workId,original_job_completed:true,
+  assertion_time:observedAt,summary:'Independent review confirmed the original outcome.',
+  execution_authorized:false,installation_authorized:false,production_changed:false
+ };
+ const universe=createUniverseInterface(base);
+ for(const [supplied,expected] of [
+  [undefined,null],['unknown',null],[effectiveAt,effectiveAt]
+ ]){
+  const view=universe.observe({continuityHistory:[],currentObservations:[{...receipt,effective_time:supplied}]});
+  const row=view.universe_envelope.epistemic_frame.find(x=>x.source_ref===sourceRef);
+  assert.equal(row.status,'ATTESTED');
+  assert.equal(row.known_at,observedAt);
+  assert.equal(row.valid_time,expected);
+  assert.equal(row.execution_authorized,false);
+  const outcome=view.cognition_context.verified_outcomes.find(x=>x.source_refs.includes(sourceRef));
+  assert.equal(outcome.effective_time,expected);
+  assert.equal(outcome.assertion_time,observedAt);
+  assert.equal(outcome.execution_authorized,false);
+ }
+});
+
+test('an unavailable capability registry does not establish absence or authority',async()=>{
+ const {createUniverseInterface}=await import('../src/reality-universe-interface-v1.js');
+ const view=createUniverseInterface(base).observe({continuityHistory:[],currentObservations:[visibility]});
+ const coverage=view.cognition_context.capability_registry_evidence;
+ assert.equal(coverage.status,'UNAVAILABLE_NOT_ABSENCE');
+ assert.equal(coverage.source_ref,null);
+ assert.equal(coverage.returned_registration_count,null);
+ assert.equal(coverage.implementation_absence_proven,false);
+ assert.equal(coverage.execution_authorized,false);
+ assert.ok(view.cognition_context.existing_capabilities.length>0);
+});
+
+test('a successfully read empty registry is only zero scoped registrations',async()=>{
+ const {createUniverseInterface}=await import('../src/reality-universe-interface-v1.js');
+ const {projectOwnerCapabilityRegistry}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const records=projectOwnerCapabilityRegistry({
+  status:'OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',registrations:[],
+  coverage:'OWNER_SCOPED',execution_authorized:false
+ });
+ const view=createUniverseInterface(base).observe({continuityHistory:[],currentObservations:records});
+ const coverage=view.cognition_context.capability_registry_evidence;
+ assert.equal(coverage.status,'OWNER_SCOPED_REGISTRATION_READBACK');
+ assert.equal(coverage.source_ref,'supabase:universe_capabilities:owner-scoped');
+ assert.equal(coverage.returned_registration_count,0);
+ assert.equal(coverage.implementation_absence_proven,false);
+ assert.equal(coverage.execution_authorized,false);
+});
