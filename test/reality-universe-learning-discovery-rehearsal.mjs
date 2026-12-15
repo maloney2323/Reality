@@ -5,6 +5,21 @@ import {proposeUniverseLearning} from '../src/reality-model-gateway-v0.1.js';
 if(process.env.REALITY_REAL_LEARNING_DISCOVERY_REHEARSAL!=='1')process.exit(0);
 assert.ok(process.env.OPENAI_API_KEY,'Explicit rehearsal requires existing CI credential');
 const model='gpt-4.1-mini-2025-04-14';
+async function measuredFetch(url, options){
+ const started=Date.now();
+ try {
+  const response=await fetch(url,options);
+  // Keep transport diagnostics useful without logging headers, secrets or raw body.
+  const readback=await response.clone().json().catch(()=>null);
+  console.log(JSON.stringify({provider_http_status:response.status,provider_response_status:readback?.status??null,
+   provider_error_code:readback?.error?.code??null,provider_incomplete_reason:readback?.incomplete_details?.reason??null,
+   elapsed_ms:Date.now()-started}));
+  return response;
+ } catch(error){
+  console.log(JSON.stringify({provider_transport_error:error?.name||'Error',elapsed_ms:Date.now()-started}));
+  throw error;
+ }
+}
 const d='2026-10-24T00:00:00Z';
 const scope={worldId:'workspace:test',continuityRootId:'continuity:test',worldlineId:'branch:test'};
 const row=(id,claim,assertion_time=d)=>({
@@ -37,7 +52,7 @@ for(const {id,rows,asOf=d} of streams){
  const snapshot=createUniverseSnapshot({...scope,evidence:rows});
  for(const cutoff of id==='late-observation'?[d,asOf]:[asOf]){
   const result=await discoverLearningInUniverse({snapshot,asOf:cutoff,
-   reasoner:{reason:input=>proposeUniverseLearning({...input,model})}});
+   reasoner:{reason:input=>proposeUniverseLearning({...input,model,fetchImpl:measuredFetch})}});
   assert.ok(['PROVISIONAL_LEARNING_PROPOSED','NO_LEARNING_PROPOSED'].includes(result.status),result.status);
   assert.equal(result.execution_authorized,false);
   assert.equal(result.learning_persisted,false);

@@ -678,9 +678,9 @@ export async function interpretPrivateChatRead({origin,message,requestId,sourceR
 
 // Bounded interpretation of explicitly scoped observations. No tool calls,
 // authority, or provider persistence on this second pass. Callers own scope.
-async function reviewBoundedData({model,apiKey,fetchImpl=fetch,name,instruction,data,properties,maxOutputTokens=500,includeResponseIdentity=false}){
+async function reviewBoundedData({model,apiKey,fetchImpl=fetch,name,instruction,data,properties,maxOutputTokens=500,includeResponseIdentity=false,timeoutMs=4000}){
  if(!model||!apiKey)return null;
- const signal=AbortSignal.timeout(4000);
+ const signal=AbortSignal.timeout(timeoutMs);
  try{
   const response=await fetchImpl('https://api.openai.com/v1/responses',{
    method:'POST',redirect:'error',signal,
@@ -865,7 +865,7 @@ export async function proposeUniverseLearning({observations, model=DEFAULT_MODEL
  if(!Array.isArray(observations)||observations.length===0||observations.length>32||
     JSON.stringify(observations).length>36000)return null;
  return reviewBoundedData({model,apiKey,fetchImpl,name:'reality_learning_discovery',
-  includeResponseIdentity:true,maxOutputTokens:900,
+  includeResponseIdentity:true,maxOutputTokens:900,timeoutMs:15000,
   instruction:'From the records available at this point, propose only claims that could change a future decision. You may connect records or return an empty candidates array. Cite the supplied evidence IDs, describe where each claim may not apply, offer a competing explanation, and say what observation would disprove it. Do not present an inference or cause as verified. No action, permission, policy change, or assertion of completion can follow from your response.',
   data:{observations}, properties:{candidates:{type:'array',items:{type:'object',additionalProperties:false,
    required:['claim','potential_use','applicability_limit','alternative_explanation','falsifying_observation','evidence_ids'],
