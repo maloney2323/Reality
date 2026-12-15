@@ -799,8 +799,15 @@ test('provider can choose only supplied provenance identifiers; crossed pairs st
     const provenance=schema.provenance_checks;
     const related=schema.answer_external_assertions.items.properties.related_report.properties;
     const refs=candidates.map(x=>x.source_ref), ids=candidates.map(x=>x.clause_id);
-    assert.deepEqual(provenance.items.properties.source_ref.enum,refs);
-    assert.deepEqual(provenance.items.properties.clause_id.enum,ids);
+    const variants=provenance.items.anyOf.map(x=>x.properties);
+    for(const variant of variants){
+     assert.deepEqual(variant.source_ref.enum,refs);
+     assert.deepEqual(variant.clause_id.enum,ids);
+    }
+    const nonClaims=variants.find(x=>x.source_claim_posture.enum.includes('NO_EVENT_REPORT_OR_ASSERTION'));
+    const reports=variants.find(x=>x.source_claim_posture.enum.includes('REPORTED_EVENT'));
+    assert.deepEqual(nonClaims.answer_event_posture.enum,['NOT_APPLICABLE']);
+    assert.ok(!reports.answer_event_posture.enum.includes('NOT_APPLICABLE'));
     assert.deepEqual(related.source_ref.enum,['',...refs]);
     assert.deepEqual(related.clause_id.enum,['',...ids]);
     assert.equal(provenance.minItems,2);

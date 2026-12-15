@@ -760,11 +760,24 @@ export async function reviewRealityAnswer({
  const checks=fields.provenance_checks;
  const assertions=fields.answer_external_assertions;
  const link=assertions.items.properties.related_report;
+ // A question without a claim has no event for the answer to affirm.
+ // Keep the postures consistent in the wire schema; never reinterpret a
+ // contradictory pair from the model's free-text explanation.
+ const provenanceFields={...checks.items.properties,
+   ...(sourceCount?{source_ref:{...checks.items.properties.source_ref,enum:sourceRefs},
+     clause_id:{...checks.items.properties.clause_id,enum:clauseIds}}:{})};
+ const provenanceVariant=(sourcePostures,answerPostures)=>({...checks.items,properties:{
+   ...provenanceFields,
+   source_claim_posture:{...provenanceFields.source_claim_posture,enum:sourcePostures},
+   answer_event_posture:{...provenanceFields.answer_event_posture,enum:answerPostures},
+ }});
  const schema={...jsonSchema,properties:{...fields,
-   provenance_checks:{...checks,minItems:sourceCount,maxItems:sourceCount,
-     items:{...checks.items,properties:{...checks.items.properties,
-       ...(sourceCount?{source_ref:{...checks.items.properties.source_ref,enum:sourceRefs},
-         clause_id:{...checks.items.properties.clause_id,enum:clauseIds}}:{})}}},
+   provenance_checks:{...checks,minItems:sourceCount,maxItems:sourceCount,items:{anyOf:[
+     provenanceVariant(['NO_EVENT_REPORT_OR_ASSERTION'],['NOT_APPLICABLE']),
+     provenanceVariant(['REPORTED_EVENT','DIRECT_EVENT_ASSERTION'],
+       provenanceFields.answer_event_posture.enum.filter(x=>x!=='NOT_APPLICABLE')),
+     provenanceVariant(['UNRESOLVED'],['UNRESOLVED']),
+   ]}},
    answer_external_assertions:{...assertions,items:{...assertions.items,
      properties:{...assertions.items.properties,related_report:{...link,
        properties:{...link.properties,source_ref:{...link.properties.source_ref,enum:['',...sourceRefs]},
