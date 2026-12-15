@@ -13,7 +13,7 @@ const json=value=>asText(JSON.stringify(value))+'::jsonb';
 const inquiryScope={
  event_id:'10000000-0000-4000-8000-000000000001',owner_id:'20000000-0000-4000-8000-000000000002',
  shift_id:'30000000-0000-4000-8000-000000000003',worker_run_id:'40000000-0000-4000-8000-000000000004',
- original_work_id:'work:'+'a'.repeat(32),employee:'Avery',source_ref:'fixture:verified-delivery',
+ original_work_id:'work:'+'a'.repeat(32),employee:'Avery',source_ref:'https://github.com/fixture/operations/issues/1',
  continuity_revision:3,continuity_head_sha256:'sha256:'+'b'.repeat(64),source_receipt_sha256:'sha256:'+'c'.repeat(64)
 };
 const retryScope={...inquiryScope,worker_run_id:'50000000-0000-4000-8000-000000000005'};
@@ -30,17 +30,27 @@ const append=(scope,basis,decision)=>JSON.parse(pg(
 const claim=(scope,kind='EMPLOYEE_INQUIRY_EVIDENCE_ONLY')=>JSON.parse(pg(
  'select reality_internal.claim_exact_employee_inquiry_delegation_v1('+json(scope)+','+asText(kind)+');'
 ));
-const record=({claim_id,basis_sha256,decision},current=basis_sha256)=>JSON.parse(pg(
- 'select reality_internal.record_exact_employee_inquiry_under_delegation_v1('+json(inquiryScope)+','+
+const record=({claim_id,basis_sha256,decision},current=basis_sha256,scope=inquiryScope)=>JSON.parse(pg(
+ 'select reality_internal.record_exact_employee_inquiry_under_delegation_v1('+json(scope)+','+
  asText(claim_id)+'::uuid,'+asText(basis_sha256)+','+asText(current)+','+asText(JSON.stringify(decision))+');'
 ));
+const seedCondition=scope=>pg(
+ 'insert into reality_internal.final_loop_resume_conditions_v1 ('+
+ 'shift_id,owner_id,original_work_id,source_ref,subscribed_receipt_sha256,continuity_head_sha256,'+
+ 'continuity_revision,next_qualified_action,unresolved_proof_gates,proposed_transition) select '+
+ [asText(scope.shift_id)+'::uuid',asText(scope.owner_id)+'::uuid',asText(scope.original_work_id),
+ asText(scope.source_ref),asText(scope.source_receipt_sha256),asText(scope.continuity_head_sha256),
+ scope.continuity_revision,"'REQUALIFY_SOURCE_ONLY'","'[]'::jsonb","'SUSPEND'"].join(',')+';'
+);
 const daily=()=>pg('select daily_reserved from reality_internal.owner_routine_delegations_v1;');
 assert.equal(claim(inquiryScope).model_inquiry_authorized,false);
 pg("insert into reality_internal.owner_routine_delegations_v1(owner_id,enabled,activated_at,expires_at,max_daily_inquiries) values ("+
  asText(inquiryScope.owner_id)+"::uuid,true,clock_timestamp(),clock_timestamp()+interval '1 hour',1);");
 assert.equal(claim(inquiryScope,'DIAGNOSTIC').model_inquiry_authorized,false);
 assert.equal(claim({...inquiryScope,owner_id:claim_id}).model_inquiry_authorized,false);
+assert.equal(claim(inquiryScope).model_inquiry_authorized,false);
 assert.equal(daily(),'0');
+seedCondition(inquiryScope);
 let modelCalls=0,writes=0,original;
 const initial=await inquire({
  scope:inquiryScope,
@@ -89,3 +99,18 @@ assert.equal(pg('select count(*) from reality_internal.exact_employee_inquiry_de
 assert.equal(pg("select has_function_privilege('service_role','reality_internal.append_exact_employee_inquiry_decision_v1(jsonb,uuid,text,text)','EXECUTE');"),'f');
 assert.equal(pg("select has_function_privilege('authenticated','reality_internal.read_exact_employee_inquiry_decision_v1(jsonb)','EXECUTE');"),'f');
 console.log('A new worker recovered one committed advisory decision without retrying the model or changing the receipt.');
+
+const stale={...inquiryScope,event_id:'70000000-0000-4000-8000-000000000007',
+ original_work_id:'work:'+'d'.repeat(32)};
+seedCondition(stale);
+pg('update reality_internal.owner_routine_delegations_v1 set max_daily_inquiries=2;');
+const staleClaim=claim(stale);
+assert.equal(staleClaim.status,'EXACT_EMPLOYEE_INQUIRY_LEASED');
+const oldBasis=original.basis_sha256;
+pg('update reality_internal.final_loop_resume_conditions_v1 set continuity_revision=continuity_revision+1 '+
+ 'where original_work_id='+asText(stale.original_work_id)+';');
+assert.equal(record({claim_id:staleClaim.claim_id,basis_sha256:oldBasis,decision:original.decision},oldBasis,stale).status,
+ 'EXACT_INQUIRY_WRITE_WITHHELD');
+assert.equal(read(stale),null);
+assert.equal(pg('select count(*) from reality_internal.exact_employee_inquiry_decisions_v1;'),'1');
+console.log('Native Continuity revision advanced; matching stale worker hashes could not commit a decision.');

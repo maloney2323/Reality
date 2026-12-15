@@ -539,6 +539,8 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-ledger-v1.sql
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-ledger-v1.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql
+          # Install the real event/subscription schema; their writers are outside this disposable test.
+          sed '/^CREATE OR REPLACE FUNCTION/,$d' supabase/migrations/20261123235957_final_loop_event_driven_resume_shadow_v1.sql | psql -X -v ON_ERROR_STOP=1
           psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-delegation-v1.sql
           node test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs
           export PGDATABASE=reality_recovery_smoke
