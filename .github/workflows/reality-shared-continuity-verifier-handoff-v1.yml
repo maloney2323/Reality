@@ -61,6 +61,8 @@ on:
       - 'supabase/migrations/20261124033000_final_loop_proof_carrying_recovery_ledger_v1.sql'
       - 'supabase/migrations/20261124041000_final_loop_technical_ci_continuity_observation_v1.sql'
       - 'test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql'
+      - 'sql/reality-exact-employee-inquiry-ledger-v1.sql'
+      - 'test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs'
       - 'test/reality-final-loop-suspension-investigation-smoke-v1.sql'
       - 'sql/reality-final-loop-independent-child-receipt-return-v1.sql'
       - 'test/reality-final-loop-independent-child-receipt-return-v1.mjs'
@@ -190,6 +192,8 @@ on:
       - 'supabase/migrations/20261124033000_final_loop_proof_carrying_recovery_ledger_v1.sql'
       - 'supabase/migrations/20261124041000_final_loop_technical_ci_continuity_observation_v1.sql'
       - 'test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql'
+      - 'sql/reality-exact-employee-inquiry-ledger-v1.sql'
+      - 'test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs'
       - 'test/reality-final-loop-suspension-investigation-smoke-v1.sql'
       - 'sql/reality-final-loop-independent-child-receipt-return-v1.sql'
       - 'test/reality-final-loop-independent-child-receipt-return-v1.mjs'
@@ -520,6 +524,20 @@ jobs:
           createdb reality_terminal_projection_smoke
           PGDATABASE=reality_terminal_projection_smoke psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-terminal-handoff-projection-v1.sql
           psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-proof-recovery-ledger-smoke-v1.sql
+          createdb reality_exact_employee_inquiry_ledger_smoke
+          export PGDATABASE=reality_exact_employee_inquiry_ledger_smoke
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE SCHEMA reality_internal;
+          DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role; END IF;
+          END $$;
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-ledger-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f sql/reality-exact-employee-inquiry-ledger-v1.sql
+          node test/reality-exact-employee-inquiry-ledger-postgres-v1.mjs
+          export PGDATABASE=reality_recovery_smoke
           psql -v ON_ERROR_STOP=1 -f test/reality-final-loop-governed-start-smoke-v1.sql
           createdb reality_chat_shift_approval_epoch_v1
           PGDATABASE=reality_chat_shift_approval_epoch_v1 bash test/reality-chat-shift-approval-concurrency-v1.sh
