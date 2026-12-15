@@ -269,6 +269,8 @@ async function deliver(id,expected){
 }
 await deliver(1,'DIAGNOSTIC_INVESTIGATION_RECORDED_INDEPENDENT_REVIEW_REQUIRED');
 assert.equal(count(),2,'lease release must automatically request the independent review');
+const readsAfterInvestigation=sourceReads;
+assert.equal(readsAfterInvestigation,releaseRead?3:2,'investigator must confirm the usable provider source before saving');
 // Read the stored proposal independently before delivering the reviewer wake.
 const saved=JSON.parse(query(`SELECT json_build_object('diagnosis',diagnosis,'proof',independent_test_requirement,
  'route',proposed_upgrade,'limitations',limitations)
@@ -285,7 +287,8 @@ if(releaseRead){
 }
 console.log('PPF question, rival explanations and falsification evidence read back before independent review');
 await deliver(2,'INDEPENDENT_INVESTIGATION_REVIEW_RECORDED_ORIGINAL_OPEN');
-assert.equal(modelCalls,releaseRead?2:1);assert.equal(sourceReads,releaseRead?4:3);
+assert.equal(modelCalls,releaseRead?2:1);
+assert.equal(sourceReads-readsAfterInvestigation,2,'reviewer must independently read and confirm the source');
 assert.deepEqual(failures,[]);
 assert.equal(query(`SELECT count(*) FROM reality_internal.shift_continuity_independent_reviews_v1 r
  JOIN reality_internal.owner_shift_continuity_incidents_v1 i USING(incident_id,owner_id,shift_id,investigation_receipt_sha256)
