@@ -66,7 +66,7 @@ test('progress polling bypasses full history and dashboard context and remains r
 
 test('saved Chat work status reads the exact authenticated request, without granting execution',()=>{
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
- const start=api.indexOf("if(req.method==='GET'&&String(req.query?.work_readback||'')==='1')");
+ const start=api.indexOf("const savedWorkAdvisory=req.method==='POST'&&req.body?.saved_work_advisory===true;");
  const full=api.indexOf('const history=await readPrivateChat(session,conversationId);');
  assert.ok(start>0&&start<full,'work readback must run before full Chat history');
  const route=api.slice(start,full);
@@ -128,6 +128,7 @@ test('latest user readback rejects another owner and a spoofed row role',async()
 
 import {runInNewContext} from 'node:vm';
 import {Universe} from '../src/reality-universe-interface-v1.js';
+import {reviewSavedWorkInquiry} from '../src/reality-model-gateway-v0.1.js';
 {
 const id='3a2978fc-3188-44ec-a75c-a51e201a8e5a';
 const ref='supabase:reality_chat_messages:3d5f5555-44e5-4d43-a7ac-af0de70b2c2b';
@@ -150,8 +151,8 @@ test('the same saved request changes understanding with owner-scoped evidence an
  assert.match(partial.present,/other registrations may exist/);
  assert.match(present.present,/applicability.*not been verified/);
  assert.match(present.present,/matching work handoff was found/);
- assert.notEqual(empty.future,unknown.future);
- assert.notEqual(present.future,empty.future);
+ assert.equal(Object.hasOwn(empty,'future'),false);
+ assert.notEqual(empty.present,unknown.present);
  for(const v of [unknown,empty,partial,present]){
   assert.equal(v.evidence_refs[0],ref);
   assert.equal(v.execution_authorized,false);
@@ -174,43 +175,110 @@ test('the signed-in Chat control renders server evidence and refreshes without r
  const element=()=>({children:[],append(...x){this.children.push(...x)},
   replaceChildren(...x){this.children=x},setAttribute(){},addEventListener(_,callback){this.click=callback}});
  const root=element();
- let value=project(null),requested;
+ let value=project(null),requested,advisory=null;
  const json=async(url,options)=>{
-  assert.equal(options.method,undefined);
-  requested=new URL(url,'https://example.invalid');
-  return {conversation_id:'conversation',request_id:id,universe_readback:value};
+  requested={url:new URL(url,'https://example.invalid'),method:options.method,body:options.body};
+  return {conversation_id:'conversation',request_id:id,universe_readback:value,universe_advisory:advisory};
  };
  const attach=runInNewContext(script+'\nattachUniverseReadback',{document:{createElement:element},
   textNode:(tag,textContent)=>Object.assign(element(),{tag,textContent}),json,API:'/api/reality/personal-chat',URLSearchParams,AbortSignal});
  attach(root,'conversation',id);
- const [button,report]=root.children;
+ const [button,ask,report]=root.children;
  await button.click();
- assert.equal(requested.searchParams.get('universe_readback'),'1');
- assert.equal(requested.searchParams.get('request_id'),id);
- assert.equal(requested.searchParams.has('message'),false);
+ assert.equal(requested.method,undefined);
+ assert.equal(requested.url.searchParams.get('universe_readback'),'1');
+ assert.equal(requested.url.searchParams.get('request_id'),id);
+ assert.equal(requested.url.searchParams.has('message'),false);
  assert.equal(report.children[1].textContent,'Present: '+value.present);
+ assert.equal(report.children.length,2);
  value=project(registry('RETURNED_OWNER_BOUND_REGISTRATIONS'));
  await button.click();
- assert.equal(report.children[2].textContent,'Possible next step: '+value.future);
  assert.match(report.children[1].textContent,/no registrations/);
- value={...value,execution_authorized:true};
- await button.click();
- assert.match(report.textContent,/could not be read/);
+ advisory={status:'UNIVERSE_INQUIRY_SUGGESTED',reason:'Seen in current evidence.',
+  next_step:'Read the supplied record.',independently_verified:false,execution_authorized:false,installation_authorized:false};
+ await ask.click();
+ assert.equal(requested.method,'POST');
+ assert.deepEqual(JSON.parse(requested.body),{conversation_id:'conversation',request_id:id,saved_work_advisory:true});
+ assert.match(report.children[2].textContent,/Read the supplied record/);
+ advisory={...advisory,execution_authorized:true};
+ await ask.click();
+ assert.match(report.children[2].textContent,/did not provide/);
+});
+
+test('existing Universe reasoning receives materially different observed facts for the same request',async()=>{
+ const objective={...source,text:'Determine what remains unknown about the already saved objective.'};
+ const existing={request_id:id,source_ref:ref,status:'CLAIMED',worker_invocation_claimed:false};
+ const records=registry('RETURNED_OWNER_BOUND_REGISTRATIONS');
+ const before=project(records,handoff([existing]));
+ const after=project(records,handoff([{...existing,worker_invocation_claimed:true}]));
+ const seen=[];
+ const review=async ({evidence})=>{
+  seen.push(evidence);
+  // This stub deliberately differs by condition: it verifies plumbing and
+  // exact evidence binding, not that an actual LLM reasons well.
+  return {mode:'suggest',reason:'The current record changes what is worth checking.',
+   next_step:evidence.find(e=>e.id==='handoff').detail.worker_claim_observed?
+    'Independently verify the possible result before any repeat.':'Qualify the available capability.',
+   evidence_ids:['handoff']};
+ };
+ const invoke=(readback,provider=review)=>Universe.reasonAboutSavedWork({source:objective,requestId:id,readback,review:provider});
+ const a=await invoke(before),b=await invoke(after);
+ assert.equal(a.status,'UNIVERSE_INQUIRY_SUGGESTED');
+ assert.equal(b.status,'UNIVERSE_INQUIRY_SUGGESTED');
+ assert.notEqual(a.basis_id,b.basis_id);
+ assert.notEqual(a.next_step,b.next_step);
+ assert.equal(b.independently_verified,false);
+ assert.equal(b.execution_authorized,false);
+ assert.equal(b.installation_authorized,false);
+ assert.equal(JSON.stringify(seen).includes(ref),false);
+ assert.equal(await invoke(after,async()=>({...b,mode:'suggest',evidence_ids:['unknown']})),null);
+ assert.equal(await invoke(after,async()=>({mode:'suggest',reason:'A reason',next_step:'Check.',evidence_ids:['objective']})),null);
+ assert.equal(await invoke(after,async()=>({mode:'suggest',reason:'A reason',next_step:'Check.',evidence_ids:['handoff'],execution_authorized:true})),null);
+ assert.equal(await invoke(after,async()=>{throw Error('provider unavailable')}),null);
+ assert.equal((await invoke(after,async()=>({mode:'defer',reason:'Further checks would not help.',next_step:'',evidence_ids:['registry']}))).status,'UNIVERSE_REVIEW_DEFERRED');
+});
+
+test('saved-work review uses one bounded tool-free provider request and binds evidence',async()=>{
+ const objective={...source,text:'Review what remains unknown.'};
+ const response={mode:'suggest',reason:'Only partial evidence is available.',
+  next_step:'Read the exact provider record.',evidence_ids:['handoff']};
+ let calls=0;
+ const advice=await Universe.reasonAboutSavedWork({source:objective,requestId:id,readback:project(null),
+  review:context=>reviewSavedWorkInquiry({...context,apiKey:'mock-key',model:'gpt-4.1-mini',
+   fetchImpl:async(url,{body,signal})=>{
+    calls++;
+    const sent=JSON.parse(body);
+    assert.equal(url,'https://api.openai.com/v1/responses');
+    assert.equal(sent.store,false);
+    assert.equal(sent.max_output_tokens,300);
+    assert.equal(sent.tools,undefined);
+    assert.ok(signal instanceof AbortSignal);
+    assert.equal(body.includes(ref),false);
+    assert.equal(JSON.parse(sent.input[1].content).evidence.length,3);
+    return {ok:true,json:async()=>({status:'completed',output:[{type:'message',content:[
+     {type:'output_text',text:JSON.stringify(response)}
+    ]}]})};
+   }})});
+ assert.equal(calls,1);
+ assert.equal(advice.next_step,response.next_step);
+ assert.equal(advice.execution_authorized,false);
 });
 
 test('the exact saved-turn endpoint reads evidence without replaying Chat or starting work',async()=>{
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
  const helperStart=api.indexOf('async function readSavedWorkUniverse(');
  const helperEnd=api.indexOf('export const maxDuration',helperStart);
- const start=api.indexOf("  if(req.method==='GET'&&String(req.query?.work_readback");
+ const start=api.indexOf('  const savedWorkAdvisory=');
  const end=api.indexOf('  const history=await readPrivateChat',start);
  assert.ok(helperStart>=0&&helperEnd>helperStart&&start>=0&&end>start);
  const run=runInNewContext(api.slice(helperStart,helperEnd)+'\n(async ({req,res,session,conversationId})=>{'+api.slice(start,end)+'})',{
+  process:{env:{VERCEL_ENV:'preview',OPENAI_API_KEY:'mock'}},
+  reviewSavedWorkInquiry:async()=>({mode:'suggest',reason:'One reason.',next_step:'Read the registry again.',evidence_ids:['registry']}),
   validUuid:value=>value===id,
   readPrivateChatRequest:async(s,args)=>{
    assert.equal(args.conversationId,'owner-conversation');
    assert.equal(args.requestId,id);
-   return {messages:s.hasSource?[source]:[]};
+   return {messages:s.hasSource?[{...source,text:'The already saved objective'}]:[]};
   },
   fail:(code,status)=>{throw Object.assign(Error(code),{status})},
   resolvePrivateConversationDatabase:()=>({}),
@@ -233,5 +301,11 @@ test('the exact saved-turn endpoint reads evidence without replaying Chat or sta
  assert.match(result.body.universe_readback.present,/availability is unknown/);
  assert.equal(result.body.execution_authorized_by_chat,false);
  assert.equal(result.body.production_changed,false);
+ const post={method:'POST',headers:{origin:'https://example.invalid','content-type':'application/json'},
+  body:{saved_work_advisory:true,conversation_id:'owner-conversation',request_id:id}};
+ const advised=await run({...args,req:post,session:{hasSource:true}});
+ assert.equal(advised.body.universe_advisory.status,'UNIVERSE_INQUIRY_SUGGESTED');
+ await assert.rejects(run({...args,req:{...post,body:{...post.body,message:'replace source'}},session:{hasSource:true}}),{status:403});
+ await assert.rejects(run({...args,req:{...post,headers:{}},session:{hasSource:true}}),{status:403});
 });
 }

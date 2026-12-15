@@ -1,7 +1,7 @@
 // Isolated, authenticated Personal Reality conversation. No customer actions.
 import {authenticatedChatSession,privateChatConfig,assertSameOrigin} from '../../src/reality-private-chat-auth-v0.1.js';
 import {readPrivateChat,searchPrivateChatHistory,readPrivateChatRequest,recordPrivateMessage,publishPrivateAssistantAtomically,listPrivateConversations,validUuid,resolvePrivateConversationDatabase,publishPrivateConversationReply} from '../../src/reality-private-chat-store-v0.1.js';
-import {interpretPrivateChatRead,reviewExplicitLookup,suggestWorkCategories,proposeInventoryPositions} from '../../src/reality-model-gateway-v0.1.js';
+import {interpretPrivateChatRead,reviewExplicitLookup,suggestWorkCategories,proposeInventoryPositions,reviewSavedWorkInquiry} from '../../src/reality-model-gateway-v0.1.js';
 import {generateTemporaryReadOnlyReply,generateProportionalReadOnlyReply,prepareExistingWorkContinuationReply,planAuthenticatedChatReads}
  from '../../src/reality-chat-proportional-readonly-v1.js';
 import {requireChatWorkDatabase,verifyChatWorkIntake} from '../../src/reality-chat-durable-intake-boundary-v1.js';
@@ -139,8 +139,14 @@ export default async function handler(req,res){
   // Exact saved Chat request -> existing governed work inbox readback.
   // This is evidence only: neither a model answer nor a browser poll can
   // authorize execution, claim a job or fabricate a worker completion.
-  if(req.method==='GET'&&String(req.query?.work_readback||'')==='1'){
-   const targetRequestId=String(req.query?.request_id||'');
+  const savedWorkAdvisory=req.method==='POST'&&req.body?.saved_work_advisory===true;
+  if(savedWorkAdvisory&&(process.env.VERCEL_ENV!=='preview'||!req.headers?.origin||
+     req.headers?.['sec-fetch-site']==='cross-site'||
+     !String(req.headers?.['content-type']||'').includes('application/json')||
+     Object.keys(req.body).some(key=>!['saved_work_advisory','conversation_id','request_id'].includes(key))))
+   fail('SAVED_WORK_ADVISORY_REQUEST_NOT_ALLOWED',403);
+  if(req.method==='GET'&&String(req.query?.work_readback||'')==='1'||savedWorkAdvisory){
+   const targetRequestId=String((savedWorkAdvisory?req.body?.request_id:req.query?.request_id)||'');
    if(!validUuid(targetRequestId))fail('CHAT_REQUEST_ID_INVALID',400);
    const exact=await readPrivateChatRequest(session,{
     conversationId,requestId:targetRequestId});
@@ -150,10 +156,13 @@ export default async function handler(req,res){
     status:'NO_AUTHENTICATED_SAVED_USER_TURN',
     work_handoff:null,execution_authorized_by_chat:false,
     installation_authorized:false,production_changed:false});
-   if(String(req.query?.universe_readback||'')==='1'){
+   if(savedWorkAdvisory||String(req.query?.universe_readback||'')==='1'){
     const readback=await readSavedWorkUniverse({session,conversationId,source,requestId:targetRequestId});
+    const apiKey=savedWorkAdvisory?(process.env.REALITY_STANDALONE_OPENAI_API_KEY||process.env.OPENAI_API_KEY):null;
+    const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,
+     review:context=>reviewSavedWorkInquiry({...context,apiKey,model:process.env.REALITY_CHAT_OPENAI_MODEL})}):null;
     return res.status(200).json({ok:true,conversation_id:conversationId,request_id:targetRequestId,
-     universe_readback:readback,execution_authorized_by_chat:false,
+     universe_readback:readback,...(savedWorkAdvisory?{universe_advisory:advisory}:{}),execution_authorized_by_chat:false,
      installation_authorized:false,production_changed:false});
    }
    const read=await readOwnerChatWorkHandoff({session,conversationId,dbFactory:()=>resolvePrivateConversationDatabase(session)});

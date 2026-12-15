@@ -5,7 +5,7 @@
 // The pluggable LLM receives the SAME Universe projection as Reality does.
 import {
  createUniverseSnapshot,materializeCognitiveState,
- deriveCognitiveConsequences,buildReasonerContext
+ deriveCognitiveConsequences,buildReasonerContext,reasonOverUniverse
 } from './reality-universe-cognition-v0.1.js';
 import {projectCanonicalContinuityIntoUniverse}
  from './reality-continuity-universe-projection-v1.js';
@@ -457,18 +457,75 @@ export function projectSavedWorkEvidence({source,requestId,handoff,registry}={})
  const matches=available?handoff.items.filter(row=>row.request_id===requestId&&row.source_ref===source.source_ref):[];
  const workKnown=available&&matches.length<=1;
  const found=workKnown&&matches.length===1;
+ const item=found?matches[0]:null;
+ const workFinding=!workKnown?'The exact work handoff could not be verified.':
+  found?'A matching work handoff was found; it does not establish execution or settlement.':
+   'No matching handoff was found in the returned work records.';
+ const condition=(value)=>typeof value==='string'&&/^[A-Z][A-Z0-9_]{2,95}$/.test(value)?value:null;
+ const handoffFacts=item?Object.freeze({
+  recorded_handoff_status:condition(item.status),
+  worker_claim_observed:typeof item.worker_invocation_claimed==='boolean'?item.worker_invocation_claimed:null,
+  work_evidence_stages:Object.freeze((Array.isArray(item.work_chain)?item.work_chain:[])
+   .filter(row=>row?.shift_id===item.shift_id&&WORK.test(row?.original_work_id||''))
+   .map(row=>condition(row.current_evidence_stage)).filter(Boolean).slice(0,4)),
+  claim_or_stage_does_not_establish_settlement:true
+ }):null;
+ const observedCapabilities=(observed?.registrations??[]).slice(0,8).map(x=>Object.freeze({
+  purpose:typeof x?.purpose==='string'?x.purpose.slice(0,250):null,
+  recorded_status:condition(x?.registration_status)
+ }));
  return Object.freeze({
   status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',
   past:'The original request is saved in this conversation.',
-  present:(!workKnown?'The exact work handoff could not be verified.':
-   found?'A matching work handoff was found; it does not establish execution or settlement.':
-    'No matching handoff was found in the returned work records.')+' '+registryFinding,
-  future:!workKnown?'Resolve the exact work readback.':
-   found?'Inspect the evidence attached to the existing handoff.':
-    !complete?'Complete the scoped capability read before ruling out an existing route.':
-     'Check for an existing capability and exact approval path within current authority.',
+  present:workFinding+' '+registryFinding,
+  evidence_window:Object.freeze([
+   Object.freeze({id:'handoff',observation:workFinding,detail:handoffFacts}),
+   Object.freeze({id:'registry',observation:registryFinding,detail:Object.freeze({
+    returned_count:count,registration_details:Object.freeze(observedCapabilities),
+    details_truncated:count!==null&&count>observedCapabilities.length})})
+  ]),
   evidence_refs:Object.freeze([source.source_ref,...(count!==null?[observed.source_ref]:[])]),
   registry_coverage:complete||partial?observed.registry_coverage:null,
   returned_registration_count:count,execution_authorized:false,installation_authorized:false
  });
+}
+
+/** Evaluate the evidence from the exact saved request using the existing
+ * pluggable Universe reasoner. Nothing here publishes proof or runs work. */
+export async function reasonAboutSavedWork({source,requestId,readback,review}={}){
+ if(source?.role!=='user'||source.request_id!==requestId||!UUID.test(requestId||'')||
+    readback?.status!=='UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY'||
+    readback.execution_authorized!==false||readback.evidence_refs?.[0]!==source.source_ref||
+    typeof source.text!=='string'||!source.text.trim()||source.text.length>6000||
+    !Array.isArray(readback.evidence_window)||typeof review!=='function')return null;
+ const scope='saved-request:'+requestId;
+ const rows=[{id:'objective',observation:source.text,detail:null},...readback.evidence_window];
+ const byId=new Map(rows.map(row=>[row.id,row]));
+ const state=materializeCognitiveState(createUniverseSnapshot({
+  worldId:scope,worldlineId:scope,continuityRootId:scope,
+  evidence:rows.map(row=>({kind:'OBSERVED',id:row.id,source_refs:[row.id],
+   claim:JSON.stringify({statement:row.observation,details:row.detail}),
+   continuity_root_id:scope,worldline_id:scope,
+   evidence_window:row.id==='objective'?'HISTORICAL_LINEAGE':'CURRENT_SOURCE_WINDOW'}))
+ }));
+ try{
+  const proposal=await reasonOverUniverse({state,reasoner:{reason:async context=>{
+   const evidence=context.observations.map(observation=>byId.get(observation.id)).filter(Boolean);
+   const answer=await review({evidence});
+   return {decisions:answer?[answer]:[]};
+  }}});
+  const decision=proposal.decisions[0];
+  if(!decision||!['suggest','defer'].includes(decision.mode)||
+     !Object.keys(decision).every(key=>['mode','reason','next_step','evidence_ids','kind'].includes(key))||
+     typeof decision.reason!=='string'||!decision.reason.trim()||decision.reason.length>440||
+     typeof decision.next_step!=='string'||decision.next_step.length>360||
+     (decision.mode==='defer'?decision.next_step!=='' : !decision.next_step.trim())||
+     !Array.isArray(decision.evidence_ids)||!decision.evidence_ids.some(id=>id!=='objective')||
+     new Set(decision.evidence_ids).size!==decision.evidence_ids.length||
+     decision.evidence_ids.some(id=>!byId.has(id)))return null;
+  return Object.freeze({status:decision.mode==='defer'?'UNIVERSE_REVIEW_DEFERRED':'UNIVERSE_INQUIRY_SUGGESTED',
+   basis_id:proposal.context.state_id,reason:decision.reason, next_step:decision.next_step||null,
+   evidence_ids:Object.freeze([...decision.evidence_ids]),
+   independently_verified:false,execution_authorized:false,installation_authorized:false});
+ }catch{return null}
 }
