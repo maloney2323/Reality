@@ -495,3 +495,43 @@ test('bounded registry coverage reaches the reasoning context without implying a
  assert.equal(evidence.implementation_absence_proven,false);
  assert.equal(evidence.execution_authorized,false);
 });
+
+test('saved-work model input distinguishes unreadable, empty, and partially available memory',async()=>{
+ const {projectSavedWorkMemory,reasonAboutSavedWork}=
+  await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const {reviewSavedWorkInquiry}=await import('../src/reality-model-gateway-v0.1.js');
+ const scope={rootId:ownerRoot,worldlineId:ownerRoot,knownAt:'2026-12-15T18:00:00Z'};
+ const source={role:'user',request_id:ownerRoot,source_ref:'saved:exact',text:'Find the missing confirmation.'};
+ const readback={status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',execution_authorized:false,
+  evidence_refs:[source.source_ref],evidence_window:[
+   {id:'handoff',observation:'No exact handoff observed.',detail:null},
+   {id:'registry',observation:'Registry unavailable.',detail:null}]};
+ const cases=[
+  [null,null,'UNAVAILABLE','UNAVAILABLE'],
+  [[],null,'BOUNDED_READ','UNAVAILABLE'],
+  [[{continuity_root_id:'foreign'}],
+   {status:'GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY',execution_authorized:false,verified_experiences:[]},
+   'UNAVAILABLE','BOUNDED_READ']
+ ];
+ for(const [continuityHistory,outcomes,continuity,verified_outcomes] of cases){
+  const memory=projectSavedWorkMemory({...scope,continuityHistory,outcomes});
+  assert.deepEqual(memory.entries,[]);
+  let delivered;
+  const decision=await reasonAboutSavedWork({source,requestId:ownerRoot,readback,memory,
+   review:input=>reviewSavedWorkInquiry({...input,apiKey:'fixture',fetchImpl:async(_url,opts)=>{
+    const request=JSON.parse(opts.body);
+    delivered=JSON.parse(request.input[1].content);
+    assert.equal(request.store,false);
+    assert.equal(request.tools,undefined);
+    assert.deepEqual(request.text.format.schema.properties.evidence_ids.items.enum,
+     ['objective','handoff','registry']);
+    return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify({
+     mode:'defer',reason:'Current evidence is insufficient.',next_step:'',evidence_ids:['handoff']})})};
+   }})});
+  assert.deepEqual(delivered.history_coverage,{continuity,verified_outcomes});
+  assert.equal(delivered.evidence.length,3);
+  assert.equal(decision?.status,'UNIVERSE_REVIEW_DEFERRED');
+  assert.equal(decision?.independently_verified,false);
+  assert.equal(decision?.execution_authorized,false);
+ }
+});

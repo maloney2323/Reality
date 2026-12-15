@@ -501,6 +501,11 @@ export async function reasonAboutSavedWork({source,requestId,readback,memory=nul
  const scope='saved-request:'+requestId;
  const historical=memory?.execution_authorized===false&&Array.isArray(memory.entries)?
   memory.entries.slice(0,8).map((row,index)=>({id:'past_'+(index+1),observation:row.observation,detail:row.detail})):[]; 
+ const validMemory=memory?.execution_authorized===false;
+ const history_coverage={
+  continuity:validMemory&&memory.coverage?.continuity==='BOUNDED_READ'?'BOUNDED_READ':'UNAVAILABLE',
+  verified_outcomes:validMemory&&memory.coverage?.verified_outcomes==='BOUNDED_READ'?'BOUNDED_READ':'UNAVAILABLE'
+ };
  const rows=[{id:'objective',observation:source.text,detail:null},...readback.evidence_window,...historical];
  const byId=new Map(rows.map(row=>[row.id,row]));
  const state=materializeCognitiveState(createUniverseSnapshot({
@@ -513,7 +518,7 @@ export async function reasonAboutSavedWork({source,requestId,readback,memory=nul
  try{
   const proposal=await reasonOverUniverse({state,reasoner:{reason:async context=>{
    const evidence=context.observations.map(observation=>byId.get(observation.id)).filter(Boolean);
-   const answer=await review({evidence});
+   const answer=await review({evidence,history_coverage});
    return {decisions:answer?[answer]:[]};
   }}});
   const decision=proposal.decisions[0];
@@ -537,6 +542,7 @@ export async function reasonAboutSavedWork({source,requestId,readback,memory=nul
 export function projectSavedWorkMemory({rootId,worldlineId,continuityHistory,
  outcomes=null,knownAt}={}){
  const unavailable=()=>Object.freeze({status:'SCOPED_MEMORY_UNAVAILABLE_NOT_ABSENCE',
+  coverage:Object.freeze({continuity:'UNAVAILABLE',verified_outcomes:'UNAVAILABLE'}),
   entries:Object.freeze([]),execution_authorized:false});
  if(!UUID.test(rootId||'')||!UUID.test(worldlineId||'')||!Number.isFinite(Date.parse(knownAt||'')))
   return unavailable();
@@ -562,7 +568,9 @@ export function projectSavedWorkMemory({rootId,worldlineId,continuityHistory,
  }
  // A separate, already reconciled owner/shift/root guard supplies these
  // exact settlements. An empty returned window is not global absence.
- if(outcomes?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY'&&outcomes.execution_authorized===false){
+ const outcomesRead=outcomes?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY'&&
+  outcomes.execution_authorized===false&&Array.isArray(outcomes.verified_experiences);
+ if(outcomesRead){
   for(const row of outcomes.verified_experiences.slice(0,4)){
    if(!UUID.test(row.source_outcome_event_id||'')||!UUID.test(row.parent_settlement_receipt_id||'')||
       row.disposition!=='HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY'||row.execution_authorized!==false||
@@ -576,7 +584,9 @@ export function projectSavedWorkMemory({rootId,worldlineId,continuityHistory,
      next_qualification_application_verified:row.next_qualification_application_verified===true})}));
   }
  }
- return Object.freeze({status:durable||outcomes?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY'?
+ return Object.freeze({status:durable||outcomesRead?
    'BOUNDED_SCOPED_MEMORY_READ':'SCOPED_MEMORY_UNAVAILABLE_NOT_ABSENCE',
+  coverage:Object.freeze({continuity:durable?'BOUNDED_READ':'UNAVAILABLE',
+   verified_outcomes:outcomesRead?'BOUNDED_READ':'UNAVAILABLE'}),
   entries:Object.freeze(rows.slice(-8)),execution_authorized:false});
 }
