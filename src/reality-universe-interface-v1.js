@@ -342,8 +342,7 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
   if(experience.current_source_knowledge_gap)add('PRESENT',gap.status,gap.continuity_observation_sha256);
   for(const gate of gates)
    add('PRESENT',gate,incident.evidence_sha256);
-  add('PRESENT',sourceVerified?'CURRENT_SOURCE_RELEVANCE':'CURRENT_SOURCE_EVIDENCE_MISSING',
-   operational?.basis_id??incident?.evidence_sha256??sourceRef);
+  add('PRESENT',sourceVerified?'CURRENT_SOURCE_RELEVANCE':'CURRENT_SOURCE_EVIDENCE_MISSING',incident?.evidence_sha256??sourceRef);
   if(revision)add('PRESENT','REASSESS_SOURCE_DEPENDENT_CONCLUSIONS',revision.current_basis_id);
   add('FUTURE','INDEPENDENT_OUTCOME_REQUIRED',operational?.basis_id??e?.original_work_id??sourceRef);
  }
