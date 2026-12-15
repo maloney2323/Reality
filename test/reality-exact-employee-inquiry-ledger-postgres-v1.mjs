@@ -1,3 +1,5 @@
+import {deliverSignedEmployeeInquiry} from '../src/reality-exact-employee-inquiry-delivery-v1.js';
+import {verifyCanonicalGovernedWakeDelivery,parseFinalLoopGovernedWake} from '../src/reality-governed-auto-trigger-v1.0.js';
 // Uses the workflow's disposable PostgreSQL. Delivery authorization,
 // source evidence, and model output are fixtures; storage is not.
 import assert from 'node:assert/strict';
@@ -114,3 +116,75 @@ assert.equal(record({claim_id:staleClaim.claim_id,basis_sha256:oldBasis,decision
 assert.equal(read(stale),null);
 assert.equal(pg('select count(*) from reality_internal.exact_employee_inquiry_decisions_v1;'),'1');
 console.log('Native Continuity revision advanced; matching stale worker hashes could not commit a decision.');
+
+const transport={...stale,event_id:'71000000-0000-4000-8000-000000000007',
+ original_work_id:'work:'+'e'.repeat(32),nonce:'72000000-0000-4000-8000-000000000007',
+ kind:'EMPLOYEE_INQUIRY',release_sha:'f'.repeat(40),plan_fingerprint:oldBasis};
+const lease='73000000-0000-4000-8000-000000000007';
+const {nonce,kind,release_sha,plan_fingerprint,worker_run_id,...pinned}=transport;
+seedCondition(pinned);
+pg('update reality_internal.owner_routine_delegations_v1 set max_daily_inquiries=3;');
+const quoted=value=>asText(value)+'::uuid';
+pg('insert into reality_internal.governed_employee_shifts_v1 '+
+ '(shift_id,owner_id,plan_fingerprint,source_observed_at,planned_start_at,planned_end_at,status) values ('+
+ [quoted(pinned.shift_id),quoted(pinned.owner_id),asText(plan_fingerprint),'clock_timestamp()',
+ "transaction_timestamp()-interval '1 hour'","transaction_timestamp()+interval '7 hours'","'RUNNING'"].join(',')+');');
+pg("insert into reality_internal.governed_preview_shift_worker_leases_v1 "+
+ "(worker_key,claim_id,claimed_at,lease_expires_at,next_wake_at) values ('preview-governed-employee-shift-worker',"+
+ quoted(lease)+",clock_timestamp()-interval '1 second',clock_timestamp()+interval '2 minutes',clock_timestamp());");
+for(const run of [worker_run_id,retryScope.worker_run_id])pg(
+ "insert into reality_internal.signed_worker_actual_runs_v1 (run_id,status,worker_stage) values ("+
+ quoted(run)+",'STARTED','INQUIRY_TEST');");
+const basisRows=JSON.stringify([{id:'objective',observation:'Check the approved receipt.'},
+ {id:'evidence_1',observation:'Delivery was independently matched to the receipt.'}]);
+pg('insert into reality_internal.exact_employee_inquiry_deliveries_v1 '+
+ '(event_id,nonce,release_sha,plan_fingerprint,event_scope,basis_rows_text,expires_at) values ('+
+ [quoted(pinned.event_id),quoted(nonce),asText(release_sha),asText(plan_fingerprint),json(pinned),
+ asText(basisRows),"clock_timestamp()+interval '3 minutes'"].join(',')+');');
+const originalEnv={REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+ REALITY_FINAL_LOOP_SHARED_BENCHMARK_OWNER_ID:pinned.owner_id,
+ REALITY_FINAL_LOOP_SHARED_BENCHMARK_SHIFT_ID:pinned.shift_id,VERCEL_GIT_COMMIT_SHA:release_sha,
+ REALITY_EXACT_EMPLOYEE_INQUIRY_ENABLED:'true',
+ REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'EMPLOYEE_INQUIRY_EVIDENCE_ONLY'};
+const headers=Object.fromEntries(Object.entries({
+ 'owner-id':pinned.owner_id,'shift-id':pinned.shift_id,'plan-fingerprint':plan_fingerprint,
+ 'event-id':pinned.event_id,'wake-nonce':nonce,'wake-kind':kind,'release-sha':release_sha
+}).map(([k,v])=>['x-reality-governed-'+k,v]));
+const signed=parseFinalLoopGovernedWake(headers);
+assert.equal(verifyCanonicalGovernedWakeDelivery(signed,originalEnv),true);
+assert.equal(verifyCanonicalGovernedWakeDelivery(signed,{...originalEnv,
+ REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'REQUALIFY_EXISTING_CONTINUITY_SOURCE'}),false);
+assert.equal(verifyCanonicalGovernedWakeDelivery({...signed,kind:'RESUME'},originalEnv),false);
+assert.equal(verifyCanonicalGovernedWakeDelivery(signed,{...originalEnv,
+ REALITY_FINAL_LOOP_CHILD_EXECUTION_ENABLED:'true'}),false);
+let calls=0,dropReply=true;
+const sqlAdapter=async (_db,name,p)=>{
+ assert.equal(name,'reality_deliver_exact_employee_inquiry_v1');
+ const args=Object.entries(p).map(([k,v])=>k+'=> '+asText(v)+(
+  ['p_owner_id','p_shift_id','p_event_id','p_nonce','p_worker_run_id','p_lease_id','p_claim_id'].includes(k)?'::uuid':''));
+ const persisted=JSON.parse(pg('set role service_role;select public.'+name+'('+args.join(',')+');'));
+ if(p.p_phase==='record'&&dropReply){
+  assert.equal(persisted.status,'EXACT_EMPLOYEE_INQUIRY_DURABLY_RECORDED');
+  dropReply=false;
+  throw Error('fixture: transport drops committed reply');
+ }
+ return persisted;
+};
+const workerInput={delivery:signed,workerRunId:worker_run_id,workerLeaseId:lease,call:sqlAdapter,
+ review:async()=>{calls++;return original.decision;}};
+assert.equal((await deliverSignedEmployeeInquiry({...workerInput,delivery:{...signed,nonce:claim_id}})).status,
+ 'EXACT_EMPLOYEE_INQUIRY_DELIVERY_WITHHELD');
+assert.equal(calls,0);
+const interrupted=await deliverSignedEmployeeInquiry(workerInput);
+assert.equal(dropReply,false);
+assert.equal(interrupted.reason,'EXACT_INQUIRY_RESULT_UNCONFIRMED_NO_REPLAY');
+const retryLease='74000000-0000-4000-8000-000000000007';
+pg("update reality_internal.signed_worker_actual_runs_v1 set status='FAILED',finished_at=clock_timestamp() where run_id="+quoted(worker_run_id)+";");
+pg("update reality_internal.governed_preview_shift_worker_leases_v1 set claim_id="+quoted(retryLease)+
+ ",claimed_at=clock_timestamp()-interval '1 second',lease_expires_at=clock_timestamp()+interval '2 minutes';");
+pg("update reality_internal.signed_worker_actual_runs_v1 set started_at=clock_timestamp() where run_id="+quoted(retryScope.worker_run_id)+";");
+const saved=await deliverSignedEmployeeInquiry({...workerInput,workerRunId:retryScope.worker_run_id,workerLeaseId:retryLease});
+assert.equal(saved.status,'EXACT_EMPLOYEE_INQUIRY_DEFERRED');
+assert.equal(saved.recovered_from_ledger,true);
+assert.equal(calls,1);
+console.log('Dedicated inquiry delivery verified nonce, kept advisory scope and recovered without repeating the model.');

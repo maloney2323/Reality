@@ -27,6 +27,7 @@ import {attestSignedWorkerLoadedCapabilities}
 import {inspectFinalLoopSignedWorkerOperatingLane}
  from '../../src/reality-signed-worker-operating-lane-v1.js';
 import {routeVerifiedFinalLoopResumeTrigger, routeQualifiedSourceAdmissionTrigger, finalLoopEventTriggerEnabled, parseFinalLoopGovernedWake, verifyFinalLoopGovernedWakeScope, verifyCanonicalGovernedWakeDelivery} from '../../src/reality-governed-auto-trigger-v1.0.js';
+import {deliverSignedEmployeeInquiry} from '../../src/reality-exact-employee-inquiry-delivery-v1.js';
 export const maxDuration=60;
 function validSecret(req,env){
  const secret=String(env.REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN||'');
@@ -195,7 +196,7 @@ export default async function handler(req,res){
   let claimedParentStage=null;
   let canonicalWakeClaim=null;
   let claimedSourceAdmission=null;
-  if(governedWakeScope&&canonicalEventRuntime){
+  if(governedWakeScope&&canonicalEventRuntime&&governedWakeScope.kind!=='EMPLOYEE_INQUIRY'){
    const receipt=await shiftRpc(db,'reality_claim_canonical_governed_wake_v1',{
     p_owner_id:governedWakeScope.owner_id,p_shift_id:governedWakeScope.shift_id,p_plan_fingerprint:governedWakeScope.plan_fingerprint,
     p_event_id:governedWakeScope.event_id,p_nonce:governedWakeScope.nonce,p_kind:governedWakeScope.kind==='RESUME'?'RESUME_WITH_LEDGER_RETURN':governedWakeScope.kind,p_release_sha:governedWakeScope.release_sha,
@@ -236,6 +237,22 @@ export default async function handler(req,res){
    throw Error('GOVERNED_AUTO_TRIGGER_WAKE_SCOPE_CHANGED');
   if(wakeReceipt.status==='SHIFT_WORKER_PULSE_DURABLY_RECORDED')
    activePulseShiftId=wakeReceipt.shift_id;
+  if(governedWakeScope.kind==='EMPLOYEE_INQUIRY'){
+   // Never dispatch original execution, source admission or maintenance from
+   // this event. The dedicated DB gate handles claim and read-only recovery.
+   workerStage='EXACT_SIGNED_EMPLOYEE_INQUIRY';
+   const inquiry=await deliverSignedEmployeeInquiry({
+    db,delivery:governedWakeScope,workerRunId:actualWorkerRunId,workerLeaseId:governedWakeClaimId
+   });
+   const recorded=['EXACT_EMPLOYEE_INQUIRY_PROPOSED','EXACT_EMPLOYEE_INQUIRY_DEFERRED'].includes(inquiry.status);
+   if(!await attestCompletion(db))throw Error('EMPLOYEE_INQUIRY_WORKER_ATTESTATION_UNVERIFIED');
+   if(!await releaseCompletedWake(db))throw Error('EMPLOYEE_INQUIRY_WAKE_RELEASE_UNVERIFIED');
+   return res.status(recorded?200:202).json({
+    status:inquiry.status,receipt_sha256:inquiry.receipt_sha256??null,
+    recovered_from_ledger:inquiry.recovered_from_ledger===true,
+    original_job_completed:false,execution_authorized:false,installation_authorized:false,
+    replay_authorized:false,production_changed:false,new_shift_started:false});
+  }
   // One evidence-selected capability, one shared trusted lifecycle. The
   // signed claim determines which adapter runs; ordinary worker effects are
   // never entered for an evidence-only event.
