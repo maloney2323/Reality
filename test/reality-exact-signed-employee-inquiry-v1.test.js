@@ -108,3 +108,61 @@ test('uncited or broadened model advice cannot be recorded; an unconfirmed write
  assert.equal((await run(uncertain.args)).reason,'EXACT_INQUIRY_RESULT_UNCONFIRMED_NO_REPLAY');
  assert.equal(writes,1);
 });
+
+const nextRun='66666666-7777-4888-8999-000000000000';
+
+async function simulateInterruptedWrite(){
+ const first=exactRehearsal();
+ let ledger=null;
+ first.args.recordExact=async input=>{
+  assert.equal(ledger,null);
+  ledger=JSON.stringify({...input,...noEffects,status:'EXACT_EMPLOYEE_INQUIRY_DURABLY_RECORDED',
+   mode:input.decision.mode,receipt_sha256:proof});
+  throw Error('reply interrupted after commit');
+ };
+ assert.equal((await run(first.args)).reason,'EXACT_INQUIRY_RESULT_UNCONFIRMED_NO_REPLAY');
+ const saved=JSON.parse(ledger);
+ const second=exactRehearsal();
+ second.args.scope={...signedScope,worker_run_id:nextRun};
+ const readback={...second.args.scope,...noEffects,status:'EXACT_EMPLOYEE_INQUIRY_LEDGER_READBACK',
+  model_inquiry_authorized:false,recorded_receipt:saved};
+ second.args.claimExact=async scope=>{
+  second.calls.push('claim');
+  assert.deepEqual(scope,second.args.scope);
+  return readback;
+ };
+ for(const key of ['readExact','review','recordExact'])second.args[key]=async()=>{
+  second.calls.push(key);
+  throw Error('recovery must not repeat work');
+ };
+ return {first,second,readback,ledger};
+}
+
+test('a different worker recovers an interrupted write from the exact existing receipt',async()=>{
+ const {first,second,ledger}=await simulateInterruptedWrite();
+ const result=await run(second.args);
+ assert.deepEqual(first.calls,['claim','read','review','read']);
+ assert.deepEqual(second.calls,['claim']);
+ assert.equal(result.status,'EXACT_EMPLOYEE_INQUIRY_PROPOSED');
+ assert.equal(result.recovered_from_ledger,true);
+ assert.equal(result.receipt_sha256,JSON.parse(ledger).receipt_sha256);
+ assert.deepEqual(result.decision,JSON.parse(ledger).decision);
+ assert.equal(result.execution_authorized,false);
+});
+
+test('recovery rejects another event, stale evidence, altered decisions and unscoped envelopes without retrying',async()=>{
+ for(const mutate of [
+  r=>{r.recorded_receipt.event_id=nextRun},
+  r=>{r.recorded_receipt.continuity_revision++},
+  r=>{r.recorded_receipt.source_receipt_sha256=proof},
+  r=>{r.recorded_receipt.decision.reason='Edited after the original write.'},
+  r=>{r.recorded_receipt.execution_authorized=true},
+  r=>{r.worker_run_id=signedScope.worker_run_id},
+  r=>{r.model_inquiry_authorized=true}
+ ]){
+  const {second,readback}=await simulateInterruptedWrite();
+  mutate(readback);
+  assert.equal((await run(second.args)).reason,'EXACT_INQUIRY_LEDGER_READBACK_UNVERIFIED');
+  assert.deepEqual(second.calls,['claim']);
+ }
+});

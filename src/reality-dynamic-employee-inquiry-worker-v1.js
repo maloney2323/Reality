@@ -379,8 +379,44 @@ export async function generateExactSignedEmployeeTemporalInquiry({
  scope=requested;
  const advisory=value=>value?.execution_authorized===false&&value?.installation_authorized===false&&
   value?.external_actions_authorized===false&&value?.production_changed===false;
+ // claimExact is the atomic boundary: verify the current signed delivery,
+ // then either return the settled receipt for this exact event and revision,
+ // grant its first model lease, or withhold. Never lease a settled event.
+ const validateDecision=(answer,validId)=>{
+  if(!answer||Object.keys(answer).sort().join(',')!=='evidence_ids,mode,next_step,reason'||
+     !['suggest','defer'].includes(answer.mode)||!boundedText(answer.reason,1,440)||
+     (answer.mode==='defer'?answer.next_step!=='':!boundedText(answer.next_step,1,360))||
+     !Array.isArray(answer.evidence_ids)||answer.evidence_ids.length>4||
+     !answer.evidence_ids.some(id=>id!=='objective')||
+     new Set(answer.evidence_ids).size!==answer.evidence_ids.length||
+     answer.evidence_ids.some(id=>typeof id!=='string'||!validId(id)))return null;
+  return Object.freeze({mode:answer.mode,reason:answer.reason,
+   next_step:answer.next_step,evidence_ids:Object.freeze([...answer.evidence_ids])});
+ };
+ const result=(receipt,decision,recovered)=>safe(
+  decision.mode==='defer'?'EXACT_EMPLOYEE_INQUIRY_DEFERRED':'EXACT_EMPLOYEE_INQUIRY_PROPOSED',{
+   event_id:scope.event_id,source_ref:scope.source_ref,original_work_id:scope.original_work_id,
+   receipt_sha256:receipt.receipt_sha256,basis_sha256:receipt.basis_sha256,
+   decision,recovered_from_ledger:recovered,independently_verified:false,external_actions_authorized:false
+  });
  try{
   const lease=await claimExact(requested);
+  if(lease?.status==='EXACT_EMPLOYEE_INQUIRY_LEDGER_READBACK'){
+   // A validated delivery can read the historical receipt, but cannot take
+   // over the writing lease. Bind the envelope to this run and the inner
+   // receipt to the run that actually recorded the decision.
+   const saved=lease.recorded_receipt;
+   const decision=validateDecision(saved?.decision,id=>/^(objective|evidence_[1-8])$/.test(id));
+   if(!matches(lease)||!advisory(lease)||lease.model_inquiry_authorized!==false||
+      !UUID.test(saved?.worker_run_id||'')||
+      !identity.filter(key=>key!=='worker_run_id').every(key=>saved?.[key]===requested[key])||
+      !advisory(saved)||saved.status!=='EXACT_EMPLOYEE_INQUIRY_DURABLY_RECORDED'||
+      !UUID.test(saved.claim_id||'')||!SHA.test(saved.basis_sha256||'')||
+      !SHA.test(saved.receipt_sha256||'')||!decision||saved.mode!==decision.mode||
+      saved.decision_sha256!==hash(JSON.stringify(decision)))
+    return blocked('EXACT_INQUIRY_LEDGER_READBACK_UNVERIFIED');
+   return result(saved,decision,true);
+  }
   if(!matches(lease)||!advisory(lease)||lease.status!=='EXACT_EMPLOYEE_INQUIRY_LEASED'||
      !UUID.test(lease.claim_id||'')||lease.model_inquiry_authorized!==true)
    return blocked('EXACT_ONE_USE_INQUIRY_LEASE_UNVERIFIED');
@@ -400,17 +436,8 @@ export async function generateExactSignedEmployeeTemporalInquiry({
   const rows=await read();
   if(!rows)return blocked('EXACT_INQUIRY_EVIDENCE_UNVERIFIED');
   const basis=hash(JSON.stringify(rows));
-  const answer=await review({evidence:rows});
-  if(!answer||Object.keys(answer).sort().join(',')!=='evidence_ids,mode,next_step,reason'||
-     !['suggest','defer'].includes(answer.mode)||!boundedText(answer.reason,1,440)||
-     (answer.mode==='defer'?answer.next_step!=='':!boundedText(answer.next_step,1,360))||
-     !Array.isArray(answer.evidence_ids)||answer.evidence_ids.length>4||
-     !answer.evidence_ids.some(id=>id!=='objective')||
-     new Set(answer.evidence_ids).size!==answer.evidence_ids.length||
-     answer.evidence_ids.some(id=>!rows.some(row=>row.id===id)))
-   return blocked('ADVISORY_RESULT_NOT_EVIDENCE_BOUND');
-  const decision=Object.freeze({mode:answer.mode,reason:answer.reason,
-   next_step:answer.next_step,evidence_ids:Object.freeze([...answer.evidence_ids])});
+  const decision=validateDecision(await review({evidence:rows}),id=>rows.some(row=>row.id===id));
+  if(!decision)return blocked('ADVISORY_RESULT_NOT_EVIDENCE_BOUND');
   const current=await read();
   if(!current||hash(JSON.stringify(current))!==basis)
    return blocked('INQUIRY_BASIS_CHANGED_DURING_REVIEW');
@@ -427,11 +454,7 @@ export async function generateExactSignedEmployeeTemporalInquiry({
      receipt.decision_sha256!==decisionSha||
      !SHA.test(receipt.receipt_sha256||''))
    return blocked('EXACT_INQUIRY_RESULT_UNCONFIRMED_NO_REPLAY');
-  return safe(decision.mode==='defer'?'EXACT_EMPLOYEE_INQUIRY_DEFERRED':'EXACT_EMPLOYEE_INQUIRY_PROPOSED',{
-   event_id:scope.event_id,source_ref:scope.source_ref,original_work_id:scope.original_work_id,
-   receipt_sha256:receipt.receipt_sha256,basis_sha256:basis,
-   decision,independently_verified:false,external_actions_authorized:false
-  });
+  return result(receipt,decision,false);
  }catch{
   return blocked('EXACT_INQUIRY_UNCONFIRMED_NO_REPLAY');
  }
