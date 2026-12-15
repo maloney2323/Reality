@@ -876,3 +876,24 @@ export async function proposeUniverseLearning({observations, decision_context, m
     alternative_explanation:{type:'string'},falsifying_observation:{type:'string'},
     evidence_ids:{type:'array',items:{type:'string'}}}}}}});
 }
+
+// A separate, tool-free critique. It cannot certify a new fact, take an
+// action or save learning; Universe binds the result to the exact window.
+export async function assessUniverseLearning({observations, decision_context, candidates,
+  model=DEFAULT_MODEL, apiKey=process.env.OPENAI_API_KEY, fetchImpl}={}) {
+  if (!Array.isArray(observations)||!observations.length||
+      !Array.isArray(decision_context)||observations.length+decision_context.length>32||
+      !Array.isArray(candidates)||!candidates.length||candidates.length>3) return null;
+  const data={observations,decision_context,candidates};
+  if (JSON.stringify(data).length>42000) return null;
+  return reviewBoundedData({model,apiKey,fetchImpl,name:'reality_learning_epistemic_assessment',
+    includeResponseIdentity:true, maxOutputTokens:1350, timeoutMs:15000,
+    instruction:'Assess each candidate against the full supplied record, including contrary evidence. A citation verifies neither its own accuracy nor an inference from it. Keep only what the records support at the exact scope and time; you may preserve a narrower finding, but justify its wording independently of the original claim. Use quotation excerpts of actual supplied statements as citations for the resulting finding, or leave the finding and citations empty if no such finding can be stated. Preserve meaningful uncertainty and evidence that could resolve it without treating a plausible explanation as fact. Separately describe a concrete decision that would reasonably change relative to what was already known or planned; leave decision_effect empty if no change is justified. Further investigation counts only if it could resolve a material uncertainty that affects the decision. This is provisional reasoning, not a verification receipt, permission, or an instruction to act.',
+    data,properties:{assessments:{type:'array',items:{type:'object',additionalProperties:false,
+      required:['index','finding','citations','decision_effect','uncertainty','resolving_evidence'],
+      properties:{index:{type:'integer'},finding:{type:'string'},decision_effect:{type:'string'},
+        uncertainty:{type:'string'},resolving_evidence:{type:'string'},
+        citations:{type:'array',items:{type:'object',additionalProperties:false,
+          required:['evidence_id','quote'],properties:{evidence_id:{type:'string'},quote:{type:'string'}}}}
+      }}}}});
+}

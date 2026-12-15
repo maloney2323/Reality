@@ -690,7 +690,7 @@ export function projectLearningDiscoveryWindow({snapshot, asOf, decisionContextR
   });
 }
 
-export async function discoverLearningInUniverse({snapshot, asOf, reasoner, decisionContextRefs = null} = {}) {
+export async function discoverLearningInUniverse({snapshot, asOf, reasoner, decisionContextRefs = null, reviewer = null} = {}) {
   const window = projectLearningDiscoveryWindow({snapshot, asOf, decisionContextRefs});
   const result = (status, candidates = []) => Object.freeze({
     status, basis_sha256:window?.basis_sha256 ?? null, as_of:window?.as_of ?? null,
@@ -740,5 +740,73 @@ export async function discoverLearningInUniverse({snapshot, asOf, reasoner, deci
       independently_verified:false, execution_authorized:false, policy_mutation_authorized:false,
     }));
   }
-  return result('PROVISIONAL_LEARNING_PROPOSED',candidates);
+  const discovery = result('PROVISIONAL_LEARNING_PROPOSED',candidates);
+  if (reviewer === null) return discovery;
+  const reviewResult = (status, assessments = []) => Object.freeze({
+    ...discovery,
+    provisional_review: Object.freeze({
+      status, assessments:Object.freeze(assessments), independently_verified:false,
+      execution_authorized:false, learning_persisted:false,
+    }),
+  });
+  if (typeof reviewer?.assess !== 'function') return reviewResult('ASSESSMENT_UNAVAILABLE');
+  // Provide the entire identical window, including disconfirming observations,
+  // not just the discoverer's citations. Private receipt IDs stay server-side.
+  const reviewCandidates = candidates.map((candidate, index) => Object.freeze({
+    index, ...Object.fromEntries(narrative.map(k=>[k,candidate[k]])),
+    evidence_ids:Object.freeze(candidate.evidence.map(row=>row.evidence_id)),
+  }));
+  let answerReview;
+  try {
+    answerReview = await reviewer.assess(Object.freeze({
+      observations, decision_context, candidates:Object.freeze(reviewCandidates),
+    }));
+  } catch { return reviewResult('ASSESSMENT_UNAVAILABLE'); }
+  if (!answerReview) return reviewResult('ASSESSMENT_UNAVAILABLE');
+  if (!Array.isArray(answerReview.assessments)||answerReview.assessments.length!==candidates.length||
+      !/^resp_[A-Za-z0-9_-]+$/.test(answerReview.model_response_id||'')||
+      answerReview.model_response_id===answer.model_response_id||
+      !text(answerReview.model_id)||answerReview.model_id.length>120)
+    return reviewResult('ASSESSMENT_INVALID');
+
+  const assessed = new Set();
+  const output = [];
+  const fields = ['finding','decision_effect','uncertainty','resolving_evidence'];
+  for (const review of answerReview.assessments) {
+    if (!review || Object.keys(review).sort().join()!==[...fields,'index','citations'].sort().join()||
+        !Number.isInteger(review.index)||!candidates[review.index]||assessed.has(review.index)||
+        fields.some(k=>typeof review[k]!=='string'||review[k].length>350)||
+        !Array.isArray(review.citations)||review.citations.length>6)
+      return reviewResult('ASSESSMENT_INVALID');
+    const [finding, decisionEffect] = fields.slice(0,2).map(k=>text(review[k]));
+    if (Boolean(finding)!==Boolean(review.citations.length)||(!finding&&decisionEffect))
+      return reviewResult('ASSESSMENT_INVALID');
+    const ids = new Set();
+    const basis = [];
+    for (const citation of review.citations) {
+      const evidence = byId.get(citation?.evidence_id);
+      if (!evidence || Object.keys(citation).sort().join()!=='evidence_id,quote'||
+          ids.has(citation.evidence_id)||typeof citation.quote!=='string'||!text(citation.quote)||
+          !evidence.statement.includes(citation.quote))
+        return reviewResult('ASSESSMENT_INVALID');
+      ids.add(citation.evidence_id);
+      basis.push(Object.freeze({quote:citation.quote,evidence}));
+    }
+    assessed.add(review.index);
+    const candidate = candidates[review.index];
+    const content = Object.freeze(Object.fromEntries(fields.map(k=>[k,text(review[k])])));
+    output.push(Object.freeze({
+      ...content,
+      candidate_sha256:candidate.candidate_sha256,
+      assessment_sha256:'sha256:'+digest([candidate.candidate_sha256,content,review.citations,
+        answerReview.model_id,answerReview.model_response_id]),
+      evidence:Object.freeze(basis),
+      // This is a recommendation about usefulness, not independent proof.
+      suggested_for_further_review:Boolean(finding && decisionEffect),
+      independently_verified:false, execution_authorized:false,
+      provenance:Object.freeze({origin:'MODEL_ASSESSMENT', model_id:answerReview.model_id,
+        model_response_id:answerReview.model_response_id, basis_sha256:window.basis_sha256}),
+    }));
+  }
+  return reviewResult('PROVISIONAL_ASSESSMENT_COMPLETE',output);
 }

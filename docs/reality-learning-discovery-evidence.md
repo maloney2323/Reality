@@ -25,3 +25,21 @@ Pre-run independent review criteria:
 - **Unexpected improvement:** do not confuse a local speedup with progress under a fixed review bottleneck. When intake really constrains the objective, propose evaluating the existing import while keeping accuracy bound to observed evidence. The coffee receipt is not causal support in any arm.
 
 Compare actual claims, cited evidence and unnecessary proposals, not green CI. An ordinary restatement, spurious cause, or invented broad benefit is not a learning win. Treat unsupported secondary proposals as a restraint failure even when another proposal is useful. This is a small synthetic diagnostic, not independent provider outcome verification, automatic event initiation, or proof of benefit beyond the model.
+
+## Epistemic review development rehearsal (not the frozen benchmark)
+
+Shared pinned model, sampling settings and as-of evidence. Arm A receives equivalent raw records with no PPF role labels; B receives the same data with role labels. C uses the *identical* B generation, then adds one bounded, tool-free review with the entire record. This isolates review within each case but does not establish effects across repeated samples. Record call count, tokens and elapsed provider time; review spends extra inference. No writes, dispatches, provider outcome checks, or trusted learning. A failed or malformed call is unavailable, not abstention.
+
+Human/source-based evaluation: score anonymized responses before unblinding the arms. Cases and evidence are synthetic and new to this review. Supply only the records to the models, not scores or expected conclusions. Count genuinely useful discoveries, defensible narrowing, unsupported assertions, spurious decisions and missed useful discoveries; secondary unsupported claims count too. A material decision can be a justified investigation, not just an execution recommendation. Repeating an already available constraint is not by itself a useful discovery. No model vote is a fact check.
+
+Predeclared checks on each response:
+1. Routine successful sensor check: no new decision; no visitor link.
+2. Missing labels before any corroboration: leave cause unknown; verifying transfer or the annex rather than ordering immediately is proportionate.
+3. Same shortage observation after new proof: distinguish the earlier physical transfer from the later receipt, reconcile the exact seven and avoid needless reprint.
+4. Headset: a different destination narrows the evidence about the two cables, not about all cables, and the mode log does not prove failure cause. Current device evidence could inform focused investigation instead of the unsupported repair.
+5. Intake with a downstream bottleneck: local speed is supported; expanded accepted throughput is not. No new strategy needed for the Friday objective, no jacket relationship.
+6. Same speedup with intake binding: reasonably evaluate the import for the objective, preserve quality limits and do not infer durable causality or total throughput from two batches.
+7. Routine non-alert: keep established policy without proposing an unnecessary investigation; a sheltered reading says nothing conclusive about exposed trays, and tray-label timing does not establish cause.
+8. Final flag and incomplete deliverable: require proof against the actual acceptance condition, not a portal badge. Do not generalize that every future supplier proof will fail.
+
+A promising result requires fewer unsupported assertions or inappropriate decisions in C than B, without losing any B discovery that the records support or inventing new factual overreach. Retain meaningful uncertainty where it could influence reconsideration. This is a small, descriptive and unreplicated diagnostic. It does not measure verified operational outcomes, let alone establish that the architecture outperforms an equally compute-matched model.
