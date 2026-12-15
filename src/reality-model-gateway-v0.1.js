@@ -860,14 +860,17 @@ export async function proposeInventoryPositions({paths,topics,model,apiKey,fetch
 
 // Use the existing, tool-free governed adapter for a read-only learning
 // hypothesis. No examples, expected answers or relevance classifications.
-export async function proposeUniverseLearning({observations, model=DEFAULT_MODEL,
+export async function proposeUniverseLearning({observations, decision_context, model=DEFAULT_MODEL,
  apiKey=process.env.OPENAI_API_KEY,fetchImpl}={}){
- if(!Array.isArray(observations)||observations.length===0||observations.length>32||
-    JSON.stringify(observations).length>36000)return null;
+ if(!Array.isArray(observations)||observations.length===0||
+    (decision_context!==undefined&&!Array.isArray(decision_context))||
+    observations.length+(decision_context?.length??0)>32)return null;
+ const data={observations,...(decision_context?.length?{decision_context}:{})};
+ if(JSON.stringify(data).length>36000)return null;
  return reviewBoundedData({model,apiKey,fetchImpl,name:'reality_learning_discovery',
   includeResponseIdentity:true,maxOutputTokens:900,timeoutMs:15000,
   instruction:'From the records available at this point, propose only claims that could change a future decision. You may connect records or return an empty candidates array. Cite the supplied evidence IDs, describe where each claim may not apply, offer a competing explanation, and say what observation would disprove it. Do not present an inference or cause as verified. No action, permission, policy change, or assertion of completion can follow from your response.',
-  data:{observations}, properties:{candidates:{type:'array',items:{type:'object',additionalProperties:false,
+  data, properties:{candidates:{type:'array',items:{type:'object',additionalProperties:false,
    required:['claim','potential_use','applicability_limit','alternative_explanation','falsifying_observation','evidence_ids'],
    properties:{claim:{type:'string'},potential_use:{type:'string'},applicability_limit:{type:'string'},
     alternative_explanation:{type:'string'},falsifying_observation:{type:'string'},

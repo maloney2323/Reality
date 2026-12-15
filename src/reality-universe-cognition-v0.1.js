@@ -614,11 +614,32 @@ export const COGNITION_INVARIANTS = Object.freeze({
 // Server-side projection of already authorized observations. Learning input is
 // evidence, not a list of lessons, proposed strategies, or suggested matches.
 // Bind the exact as-of receipt set so a reviewer can reconstruct the proposal.
-export function projectLearningDiscoveryWindow({snapshot, asOf} = {}) {
+export function projectLearningDiscoveryWindow({snapshot, asOf, decisionContextRefs = null} = {}) {
   const cutoff = Date.parse(asOf || '');
   if (!snapshot?.snapshot_id || !Number.isFinite(cutoff)) return null;
   const rows = new Map();
   const seen = new Set();
+  // Context roles describe existing records, not what is worth learning.
+  // The trusted caller supplies IDs from its already scoped PPF read. Every
+  // supplied ID must resolve at this cutoff; don't silently omit context.
+  const roles = ['current_objective','prior_expectations','prior_experience','current_constraints','open_uncertainties'];
+  const roleFor = new Map();
+  if (decisionContextRefs !== null) {
+    if (!decisionContextRefs || typeof decisionContextRefs !== 'object' ||
+        Array.isArray(decisionContextRefs) ||
+        Object.keys(decisionContextRefs).some(role=>!roles.includes(role)) ||
+        !Array.isArray(decisionContextRefs.current_objective) || decisionContextRefs.current_objective.length!==1) return null;
+    for (const role of roles) {
+      if (!Object.hasOwn(decisionContextRefs,role)) continue;
+      const ids=decisionContextRefs[role];
+      if (!Array.isArray(ids)||ids.length>12) return null;
+      for (const id of ids) {
+        if (typeof id!=='string'||!id||id.length>240||roleFor.has(id)) return null;
+        roleFor.set(id,role);
+      }
+    }
+  }
+  const exactContext = new Set();
   const evidence = [...snapshot.evidence, ...snapshot.outcomes];
   if (evidence.length > 32) return null; // Do not silently hide part of the sample.
   for (const row of evidence) {
@@ -638,6 +659,11 @@ export function projectLearningDiscoveryWindow({snapshot, asOf} = {}) {
     if (!id || id.length > 240 || !claim || claim.length > 850 || seen.has(id)) return null;
     seen.add(id);
     const refs = Object.freeze([...new Set(row.source_refs)].sort());
+    const role=roleFor.get(id) ?? null;
+    if (role) {
+      if (role==='current_objective' && ['CONTESTED','CONTRADICTED'].includes(row.status)) return null;
+      exactContext.add(id);
+    }
     const entry = Object.freeze({
       kind: row.kind, statement: claim, standing: text(row.status).slice(0, 64) || null,
       effective_time: Number.isFinite(occurred) ? new Date(occurred).toISOString() : null,
@@ -647,15 +673,16 @@ export function projectLearningDiscoveryWindow({snapshot, asOf} = {}) {
     // Distinct claims from any shared source may remain visible but keep
     // their same receipt references for independent review.
     const key = digest([entry, refs]);
-    if (!rows.has(key)) rows.set(key, {entry,refs});
+    if (rows.has(key) && (role || rows.get(key).role)) return null;
+    if (!rows.has(key)) rows.set(key, {entry,refs,role});
   }
-  const inputs = [...rows.entries()].sort(([a],[b]) => a.localeCompare(b));
-  if (!inputs.length) return null;
+  const inputs = [...rows.entries()].sort(([a,x],[b,y]) => Number(Boolean(x.role))-Number(Boolean(y.role))||a.localeCompare(b));
+  if (!inputs.some(([,row])=>!row.role) || exactContext.size!==roleFor.size) return null;
   const scope = [snapshot.world_id, snapshot.continuity_root_id, snapshot.worldline_id];
   const at = new Date(cutoff).toISOString();
   const basis = 'sha256:' + digest([scope, at, inputs]);
-  const observations = inputs.map(([, {entry,refs}],i) =>
-    Object.freeze({...entry, evidence_id:'e'+(i+1), source_refs:refs}));
+  const observations = inputs.map(([, {entry,refs,role}],i) =>
+    Object.freeze({...entry, evidence_id:'e'+(i+1), source_refs:refs, ...(role?{context_role:role}:{})}));
   return Object.freeze({
     basis_sha256:basis, world_id:scope[0], continuity_root_id:scope[1],
     worldline_id:scope[2], as_of:at, observations:Object.freeze(observations),
@@ -663,8 +690,8 @@ export function projectLearningDiscoveryWindow({snapshot, asOf} = {}) {
   });
 }
 
-export async function discoverLearningInUniverse({snapshot, asOf, reasoner} = {}) {
-  const window = projectLearningDiscoveryWindow({snapshot, asOf});
+export async function discoverLearningInUniverse({snapshot, asOf, reasoner, decisionContextRefs = null} = {}) {
+  const window = projectLearningDiscoveryWindow({snapshot, asOf, decisionContextRefs});
   const result = (status, candidates = []) => Object.freeze({
     status, basis_sha256:window?.basis_sha256 ?? null, as_of:window?.as_of ?? null,
     candidates:Object.freeze(candidates), execution_authorized:false,
@@ -674,14 +701,17 @@ export async function discoverLearningInUniverse({snapshot, asOf, reasoner} = {}
   // Only the raw as-of evidence is shared. Internal scope/receipt IDs and any
   // previously curated conclusions are not part of this reasoning request.
   const sourceIds = new Map();
-  const observations = window.observations.map(({source_refs,...row})=>Object.freeze({
+  const wireRows = window.observations.map(({source_refs,...row})=>Object.freeze({
     ...row, source_handles:Object.freeze(source_refs.map(source=>{
       if(!sourceIds.has(source))sourceIds.set(source,'s'+(sourceIds.size+1));
       return sourceIds.get(source);
     })),
   }));
+  const observations = Object.freeze(wireRows.filter(x=>!x.context_role));
+  const decision_context = Object.freeze(wireRows.filter(x=>x.context_role));
   let answer;
-  try { answer = await reasoner.reason(Object.freeze({observations:Object.freeze(observations)})); }
+  try { answer = await reasoner.reason(Object.freeze({observations,
+    ...(decision_context.length?{decision_context}:{})})); }
   catch { return result('LEARNING_DISCOVERY_UNAVAILABLE'); }
   if (!answer || !Array.isArray(answer.candidates) || answer.candidates.length > 3 ||
       !/^resp_[A-Za-z0-9_-]+$/.test(answer.model_response_id || '') ||

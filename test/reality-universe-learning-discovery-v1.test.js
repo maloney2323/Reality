@@ -103,3 +103,54 @@ test('availability failures and ambiguous windows are not abstentions',async()=>
  const many=snapshot(Array.from({length:33},(_,i)=>row('id'+i,'A record.')));
  assert.equal(projectLearningDiscoveryWindow({snapshot:many,asOf:t}),null);
 });
+
+test('as-of decision context is separate and its exact roles and provenance bind the same focal input',async()=>{
+ const focal=row('focal','The door closed at 11:04.');
+ const objective=row('goal','Owner recorded: reduce disruption without changing opening hours.');
+ const history=row('history','The previous delivery missed its scheduled receiving window.');
+ const first=snapshot([focal,objective,history]);
+ const second=snapshot([focal,objective,{...history,claim:'The previous delivery met its scheduled receiving window.'}]);
+ const decisionContextRefs={current_objective:['goal'],prior_experience:['history']};
+ const contexts=[];
+ const reasoner={reason:async ctx=>{contexts.push(ctx);return respond([]);}};
+ const a=await discoverLearningInUniverse({snapshot:first,asOf:t,decisionContextRefs,reasoner});
+ const b=await discoverLearningInUniverse({snapshot:second,asOf:t,decisionContextRefs,reasoner});
+ assert.deepEqual(contexts[0].observations,contexts[1].observations);
+ assert.deepEqual(contexts[0].observations.map(x=>x.statement),[focal.claim]);
+ assert.equal(contexts[0].decision_context.length,2);
+ assert.equal(contexts[0].decision_context.find(x=>x.context_role==='current_objective').statement,objective.claim);
+ assert.notEqual(a.basis_sha256,b.basis_sha256);
+ const otherRole=projectLearningDiscoveryWindow({snapshot:first,asOf:t,
+  decisionContextRefs:{current_objective:['goal'],current_constraints:['history']}});
+ assert.notEqual(a.basis_sha256,otherRole.basis_sha256);
+});
+
+test('a future, foreign or replaced decision context cannot quietly be omitted or promoted',async()=>{
+ const focal=row('focal','An observation.');
+ for(const overrides of [{world_id:'foreign'},{assertion_time:'2026-10-13T00:00:00Z'},
+   {status:'SUPERSEDED'},{status:'CONTESTED'},{execution_authorized:true}]){
+  const x=snapshot([focal,row('goal','A reported objective.',overrides)]);
+  const result=await discoverLearningInUniverse({snapshot:x,asOf:t,
+    decisionContextRefs:{current_objective:['goal']},reasoner:{reason:()=>assert.fail('invalid context crossed gateway')}});
+  assert.equal(result.status,'LEARNING_DISCOVERY_UNAVAILABLE');
+ }
+ assert.equal(projectLearningDiscoveryWindow({snapshot:snapshot([focal]),asOf:t,
+  decisionContextRefs:{current_objective:['missing']}}),null);
+});
+
+test('contexts can be cited as evidence but still cannot verify a proposal',async()=>{
+ const x=snapshot([row('one','A relay switched.'),row('two','The operator wants reliable service.')]);
+ let sent;
+ const answer=await discoverLearningInUniverse({snapshot:x,asOf:t,decisionContextRefs:{current_objective:['two']},reasoner:{
+  reason:ctx=>proposeUniverseLearning({...ctx,apiKey:'test',fetchImpl:async (url,options)=>{
+   sent=JSON.parse(JSON.parse(options.body).input[1].content);
+   return {ok:true,json:async()=>({status:'completed',id:'resp_pair',model:'test-model',
+    output_text:JSON.stringify({candidates:[{...thought,evidence_ids:[sent.observations[0].evidence_id,sent.decision_context[0].evidence_id]}]})})};
+  }})
+ }});
+ assert.equal(sent.decision_context.length,1);
+ assert.ok(!JSON.stringify(sent).includes('private:receipt:two'));
+ assert.equal(answer.candidates[0].evidence[1].context_role,'current_objective');
+ assert.equal(answer.candidates[0].independently_verified,false);
+ assert.equal(answer.learning_persisted,false);
+});
