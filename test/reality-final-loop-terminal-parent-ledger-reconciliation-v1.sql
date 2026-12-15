@@ -252,11 +252,15 @@ SET LOCAL ROLE service_role;
 DO $causal$DECLARE l jsonb;BEGIN
  l:=reality_internal.read_current_qualification_learning_v1(public.fid(202),public.fid(201),NULL,NULL,NULL);
  IF l#>>'{verified_recovery_learning,0,causal_scope}' IS DISTINCT FROM 'EXACT_FROZEN_FAILURE_REPRODUCED_AND_CORRECTED'
+ OR l#>>'{verified_recovery_learning,0,signed_case_spec_blob_sha}' IS DISTINCT FROM repeat('c',40)
  OR l#>>'{verified_recovery_learning,0,current_applicability_verified}' IS DISTINCT FROM 'false'
  OR l#>>'{verified_recovery_learning,0,execution_authorized}' IS DISTINCT FROM 'false'
  OR l->'verified_learning' IS DISTINCT FROM '[]'::jsonb
  THEN RAISE EXCEPTION 'VERIFIED_RECOVERY_LEARNING_NOT_CONNECTED %',l;END IF;
  IF reality_internal.read_current_qualification_learning_v1(public.fid(102),public.fid(201),NULL,NULL,NULL) IS NOT NULL THEN RAISE EXCEPTION 'FOREIGN_RECOVERY_LEARNING';END IF;
+ UPDATE reality_internal.owner_maintenance_independent_case_ci_v1 SET signed_case_spec_blob_sha=repeat('0',40);
+ IF reality_internal.read_current_qualification_learning_v1(public.fid(202),public.fid(201),NULL,NULL,NULL) IS NOT NULL THEN RAISE EXCEPTION 'MISMATCHED_SIGNED_CASE_SPEC_LEARNED';END IF;
+ UPDATE reality_internal.owner_maintenance_independent_case_ci_v1 SET signed_case_spec_blob_sha=repeat('c',40);
  UPDATE reality_internal.owner_signed_maintenance_install_decisions_v1 SET independent_postinstall_receipt_sha256=public.fhash('0');
  IF reality_internal.read_current_qualification_learning_v1(public.fid(202),public.fid(201),NULL,NULL,NULL) IS NOT NULL THEN RAISE EXCEPTION 'CORRUPTED_REPAIR_RECEIPT_LEARNED';END IF;
 END $causal$;

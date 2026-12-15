@@ -137,6 +137,25 @@ export function projectVerifiedPrivateRepairFailure({ evidence: e, scope } = {})
 // has independently checked frozen RED, GREEN and post-install receipts.
 // Expose only structured evidence to compare, never another original's
 // source, raw payload or authority. A past qualification cannot qualify B.
+// Evidence annotation for an already independently reviewed pair of immutable
+// artifacts. This names what the test observed, not how to handle new work.
+// If either artifact changes, retain provenance but do not invent semantics.
+const REVIEWED_SOURCE_STABILITY_FINDING = freeze({
+  frozen_test_blob_sha:'92151ec3512d0699a2ebb0288399be754270cc21',
+  signed_case_spec_blob_sha:'d5938e002fbfba8881d79954403478bd6416fc98',
+  initial_condition:'An exact source under review had a prior changed-source finding.',
+  expected_behavior:'Do not accept evidence as current when decision-relevant observations conflict.',
+  observed_failure:'The historical implementation relied on one observation and could not detect a change between observations in the frozen regression.',
+  observed_correction:'The unchanged regression passed when conflicting observations prevented requalification, including a matching checksum with a changed title or update time. Consistent observations matching the reviewed evidence allowed requalification only as evidence.',
+  applicability_limit:'This tests source stability for a particular decision. It does not establish that repeated observation is necessary elsewhere, that matching evidence is relevant, or that the original objective was completed.'
+});
+
+function readReviewedCondition(record) {
+  const f=REVIEWED_SOURCE_STABILITY_FINDING;
+  return record.frozen_test_blob_sha===f.frozen_test_blob_sha &&
+    record.signed_case_spec_blob_sha===f.signed_case_spec_blob_sha ? f : null;
+}
+
 export function projectVerifiedRecoveryTransfer({readback:r, scope:s, observedAt, currentProof, currentHead} = {}) {
   const hash = /^sha256:[a-f0-9]{64}$/;
   const work = /^work:[a-f0-9]{32}$/;
@@ -175,8 +194,10 @@ export function projectVerifiedRecoveryTransfer({readback:r, scope:s, observedAt
        !Number.isFinite(Date.parse(x.verified_at||''))||Date.parse(x.verified_at)>cutoff||
        seen.has(x.case_specific_ci_receipt_sha256))continue;
     seen.add(x.case_specific_ci_receipt_sha256);
+    const condition=readReviewedCondition(x);
     const basis={
       historical_failure_kind:x.historical_failure_kind,
+      ...(condition?{verified_test_finding:condition}:{}),
       failure_baseline_receipt_sha256:x.failure_baseline_receipt_sha256,
       source_epoch_receipt_sha256:x.source_epoch_receipt_sha256,
       independently_corrected_case_receipt_sha256:x.case_specific_ci_receipt_sha256,

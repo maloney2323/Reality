@@ -1284,7 +1284,8 @@ test('scheduled architectural blocker reaches existing investigator with origina
   historical_failure_kind:'SOURCE_BYTES_DRIFTED',failure_baseline_receipt_sha256:hash('a'),
   independent_review_receipt_sha256:hash('b'),source_epoch_receipt_sha256:hash('c'),
   case_specific_ci_receipt_sha256:hash('d'),independent_postinstall_receipt_sha256:hash('e'),
-  frozen_test_blob_sha:'b'.repeat(40),corrected_release_sha:'c'.repeat(40),
+  frozen_test_blob_sha:'92151ec3512d0699a2ebb0288399be754270cc21',
+  signed_case_spec_blob_sha:'d5938e002fbfba8881d79954403478bd6416fc98',corrected_release_sha:'c'.repeat(40),
   installed_commit_sha:'d'.repeat(40),verified_source_blob_sha:'e'.repeat(40),
   verified_at:'2026-12-01T00:00:00Z',causal_scope:'EXACT_FROZEN_FAILURE_REPRODUCED_AND_CORRECTED',
   disposition:'CONSIDER_VERIFIED_CORRECTION_REQUALIFY_CURRENT_CAUSE_NO_REPLAY',
@@ -1305,6 +1306,9 @@ test('scheduled architectural blocker reaches existing investigator with origina
   ['baseline',null,false,'a'],
   ['paired',learned,true,'a'],
   ['already installed',learned,true,'d'],
+  ['different test bytes',{...learned,verified_recovery_learning:[{...historicalCase,frozen_test_blob_sha:'b'.repeat(40)}]},true,'a'],
+  ['different signed spec',{...learned,verified_recovery_learning:[{...historicalCase,signed_case_spec_blob_sha:'f'.repeat(40)}]},true,'a'],
+  ['no signed spec',{...learned,verified_recovery_learning:[{...historicalCase,signed_case_spec_blob_sha:undefined}]},true,'a'],
   ['same original',{...learned,verified_recovery_learning:[{...historicalCase,original_work_id:original}]},false,'a'],
   ['scope mismatch',{...learned,owner_id:id(92)},false,'a'],
   ['stale revision',{...learned,continuity_revision:2},false,'a'],
@@ -1341,10 +1345,19 @@ test('scheduled architectural blocker reaches existing investigator with origina
      assert.equal(candidate.current_artifact_matches_verified_historical_install,head==='d',which);
      assert.equal(candidate.current_applicability_verified,false,which);
      assert.equal(candidate.historical_failure_and_correction_verified,true,which);
+     if(['different test bytes','different signed spec','no signed spec'].includes(which)){
+      assert.equal(candidate.verified_test_finding,undefined,which);
+     }else{
+      const finding=candidate.verified_test_finding;
+      assert.equal(finding.frozen_test_blob_sha,historicalCase.frozen_test_blob_sha,which);
+      assert.equal(finding.signed_case_spec_blob_sha,historicalCase.signed_case_spec_blob_sha,which);
+      assert.match(finding.observed_correction,/matching checksum.*changed title or update time/,which);
+      assert.match(finding.applicability_limit,/original objective was completed/,which);
+     }
      assert.equal(candidate.current_provider_proof_sha256,hash('6'),which);
      assert.equal(candidate.execution_authorized,false,which);
     }
-    const use=visible&&which!=='already installed';
+    const use=['paired','unsafe route'].includes(which);
     const target=use?ppf.targets.find(t=>t.anchor===candidate.candidate_id):ppf.targets.find(t=>t.subject==='CURRENT_SOURCE_RELEVANCE');
     assert.ok(target,which);
     return modelResponse({...proposal,employee_function_id:'repair',reviewer_function_id:'review',
