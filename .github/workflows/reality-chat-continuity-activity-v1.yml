@@ -164,6 +164,18 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           REALITY_REAL_LEARNING_DISCOVERY_REHEARSAL: '1'
         run: node test/reality-universe-learning-discovery-rehearsal.mjs
+      - name: Pin the context-only discovery rehearsal
+        id: contextual_scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "dd285b9e64f9a36736455a353ef5a407b6b4f482" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Compare paired discovery contexts without changing focal evidence or instructions
+        if: steps.contextual_scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_REAL_CONTEXTUAL_DISCOVERY: '1'
+        run: node test/reality-universe-contextual-discovery-rehearsal.mjs
       - name: Compare unseen wording and evidence states with the real OpenAI model
         if: steps.scope.outputs.armed == 'true'
         env:
