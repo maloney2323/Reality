@@ -114,6 +114,7 @@ export function projectGuardedUniverseExperience({ownerId,feedback:f,guard:g,sou
   rows.push(Object.freeze({source_ref:source,original_work_id:e.original_work_id,
    source_outcome_event_id:x.source_outcome_event_id,parent_settlement_receipt_id:x.parent_settlement_receipt_id,
    disposition:'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY',execution_authorized:false,
+   known_at:typeof e.assertion_time==='string'&&Number.isFinite(Date.parse(e.assertion_time))?e.assertion_time:null,
    // Reconstruct only from this exact guarded settlement; a supplied forecast
    // assertion cannot promote the result to an independent comparison.
    expectation_comparison:projectComparisonEvidence({kind:'EXPECTATION_OUTCOME',observationRef:'independent-settlement:'+x.parent_settlement_receipt_id}),

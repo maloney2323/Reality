@@ -222,7 +222,11 @@ export function parseContinuityModelInvestigation(response,roles,{guidedRecovery
    value.next_governed_action!=='INVESTIGATE_EXISTING_HANDOFF')fail('MODEL_SCHEMA_INVALID');
   // Both fields are covered by the existing investigation receipt.
   // Keep the independently qualified route prefix separate.
-  normalized.diagnosis+=' [PPF '+target.dimension+' '+target.subject+' '+target.anchor+
+  const basis=inquiry.future?.basis_id;
+  // Preserve the exact pre-action reasoning basis on the existing signed
+  // investigation receipt. It is not a forecast measurement or grant.
+  const basisTag=HASH.test(basis||'')?' basis '+basis:'';
+  normalized.diagnosis+=' [PPF '+target.dimension+' '+target.subject+' '+target.anchor+basisTag+
    ' estimated impact/effort '+selected.estimated_decision_impact+'/'+selected.estimated_effort+
    '] '+selected.question+' Hypothesis: '+selected.hypothesis+' Alternative: '+selected.alternative;
   normalized.independent_test_requirement+=' Falsifying observation: '+selected.falsifying_observation+
@@ -772,7 +776,7 @@ export async function investigateOneSignedShiftContinuityIncident({
      (inquiry?
       'Use universe_ppf to generate one to three distinct questions that could change this decision. '+
       'Choose target IDs from the supplied evidence. Follow the gaps, without quotas per horizon. '+
-      'Treat the Future consequence as conditional on its evidence basis, not a verified outcome. '+
+      'Treat the Future consequence as conditional on its evidence basis, not a verified outcome. Compare feasible paths, retained constraints and downstream effects without treating the closure of one blocker as completion. '+
       'Current scope, source proof and verified history take precedence over an earlier projection. '+
       'A CURRENT_SOURCE_EVIDENCE_MISSING question must distinguish current source availability, not settlement or authority. '+
       'For each, contrast a tentative explanation with a plausible rival. Specify an independent '+

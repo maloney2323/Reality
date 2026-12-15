@@ -30,6 +30,9 @@ function checkedOwnerProviderReturn(g,scope,sourceProof){
  const p=g.provider_terminal_receipt;
  return Object.freeze({...evidenceFields(p,['status','receipt_sha256','read_only','execution_authorized',
   'original_job_completed','independent_original_outcome_verified','universe_return_verified','production_changed']),
+  ...(p.receipt.ppf_effect_comparison?{ppf_effect_comparison:evidenceFields(p.receipt.ppf_effect_comparison,[
+   'status','expectation_ref','decision_evidence_ref','expected_state','observed_state','expected_effect_count',
+   'observed_effect_count','not_a_model_forecast','causal_influence_verified','execution_authorized'])}:{}),
   receipt:evidenceFields(p.receipt,['owner_id','shift_id','original_work_id','source_ref','continuity_root_id',
    'source_proof_sha256','receipt_id','universe_event_id','goal_event_id','acceptance_contract_sha256',
    'independent_verifier_worker_run_id','publisher_worker_run_id','verified_effect_count','acceptance_kind',

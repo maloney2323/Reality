@@ -128,6 +128,7 @@ test('latest user readback rejects another owner and a spoofed row role',async()
 
 import {runInNewContext} from 'node:vm';
 import {Universe} from '../src/reality-universe-interface-v1.js';
+import {createContinuitySpine,appendContinuityNode} from '../src/reality-continuity-spine-v2.0.js';
 import {reviewSavedWorkInquiry} from '../src/reality-model-gateway-v0.1.js';
 {
 const id='3a2978fc-3188-44ec-a75c-a51e201a8e5a';
@@ -262,6 +263,41 @@ test('saved-work review uses one bounded tool-free provider request and binds ev
  assert.equal(calls,1);
  assert.equal(advice.next_step,response.next_step);
  assert.equal(advice.execution_authorized,false);
+});
+
+test('saved-work cognition receives prior evidence but rejects foreign, edited or future records',async()=>{
+ const spine=createContinuitySpine({subjectId:'owner-sample',worldlineId:'owner-sample-world'});
+ const original=appendContinuityNode({spine,stage:'RAW_SIGNAL',entityId:'conversation-original',
+  assertionTime:'2026-12-01T09:10:00.000Z',effectiveTime:'2026-12-01T09:00:00.000Z',
+  epistemicStatus:'UNVERIFIED',
+  payload:{event_type:'AUTHENTICATED_CONVERSATIONAL_SIGNAL_LINEAGE',user_source_ref:ref,
+   semantic_accuracy_verified:false,execution_authorized:false,
+   knowledge_candidates:[{source_ref:ref,exact_source_text:'The current count may exclude the annex.',
+    epistemic_status:'USER_STATEMENT_INTERPRETATION_CANDIDATE',external_truth_verified:false,execution_authorized:false}]}});
+ const scope={rootId:spine.continuity_root_id,worldlineId:spine.worldline_id,knownAt:'2026-12-01T10:00:00.000Z'};
+ const memory=Universe.projectSavedWorkMemory({...scope,continuityHistory:[original]});
+ assert.equal(memory.status,'BOUNDED_SCOPED_MEMORY_READ');
+ assert.equal(memory.entries[0].detail.epistemic_standing,'RECORDED_CONVERSATION_OR_LINEAGE_NOT_EXTERNAL_TRUTH');
+ assert.equal(memory.entries[0].detail.prior_owner_statements[0],'The current count may exclude the annex.');
+ assert.equal(memory.entries[0].detail.known_at,'2026-12-01T09:10:00.000Z');
+ assert.equal(memory.entries[0].detail.effective_time,'2026-12-01T09:00:00.000Z');
+ const later=Universe.projectSavedWorkMemory({...scope,knownAt:'2026-12-01T09:05:00.000Z',continuityHistory:[original]});
+ assert.equal(later.entries.length,0);
+ const edited=Universe.projectSavedWorkMemory({...scope,continuityHistory:[{...original,payload:{claimed:true}}]});
+ assert.equal(edited.status,'SCOPED_MEMORY_UNAVAILABLE_NOT_ABSENCE');
+ const foreign=Universe.projectSavedWorkMemory({...scope,worldlineId:id,continuityHistory:[original]});
+ assert.equal(foreign.entries.length,0);
+ let seen;
+ const result=await Universe.reasonAboutSavedWork({source:{...source,text:'Review the count.'},requestId:id,
+  readback:project(null),memory,review:async ({evidence})=>{
+   seen=evidence;
+   return {mode:'suggest',reason:'Validate current relevance of the earlier observation.',
+    next_step:'Check current scope of the count.',evidence_ids:['past_1','handoff']};
+  }});
+ assert.equal(seen.find(x=>x.id==='past_1').detail.prior_owner_statements[0],'The current count may exclude the annex.');
+ assert.equal(JSON.stringify(seen).includes(original.event_id),false);
+ assert.equal(result.independently_verified,false);
+ assert.equal(result.execution_authorized,false);
 });
 
 test('the exact saved-turn endpoint reads evidence without replaying Chat or starting work',async()=>{

@@ -710,6 +710,21 @@ export async function qualifyClaimedProviderDecision({
    original_obligation_remains_open:true,execution_authorized:false,replay_authorized:false,new_attempt_authorized:false,
    recovery_grant_issued:false,settlement_receipt_issued:false,verified_learning_eligible:false,
    original_job_completed:false,production_changed:false};
+  const reserveAt=Date.parse(row.ppf_reserved_at??'');
+  if(canonical(row.ppf_frozen_effect_expectation)===canonical({
+   schema:'reality-frozen-provider-effect-expectation-v1',expected_state:'COMMITTED',expected_effect_count:1,
+   condition:'EXACT_RESERVED_EFFECT_ON_APPROVED_PAYLOAD',not_a_model_forecast:true
+  })&&Number.isFinite(reserveAt)&&fresh.signed_provider_observations.every(o=>
+   Date.parse(o.envelope?.receipt?.observed_at??'')>reserveAt&&
+   o.envelope?.receipt?.effect_count===(committed?1:0))){
+   expectedPreparation.ppf_effect_comparison={
+    status:committed?'FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION':'FROZEN_EFFECT_EXPECTATION_NOT_REALIZED',
+    expectation_ref:scope.reservation_receipt_sha256,decision_evidence_ref:persisted.provider_decision_evidence_sha256,
+    expected_state:'COMMITTED',observed_state:committed?'COMMITTED':'FENCED_UNCOMMITTED',
+    expected_effect_count:1,observed_effect_count:committed?1:0,
+    not_a_model_forecast:true,causal_influence_verified:false,execution_authorized:false
+   };
+  }
   if(prepared?.status!=='PROVIDER_TRANSITION_PREPARATION_DURABLY_RECORDED'||
    !SHA.test(prepared.preparation_sha256||'')||prepared.execution_authorized!==false||
    prepared.original_job_completed!==false||canonical(prepared.preparation)!==canonical(expectedPreparation))
@@ -719,6 +734,7 @@ export async function qualifyClaimedProviderDecision({
   if(route.status==='PROVIDER_DECISION_UNCERTAIN')return providerDecisionHold(route.reason);
   return safe(route.status,{
    transition_evidence:transitionEvidence,final_loop_transition:route,settlement_disposition:route.settlement_disposition,
+   ...(expectedPreparation.ppf_effect_comparison?{ppf_effect_comparison:expectedPreparation.ppf_effect_comparison}:{}),
    original_obligation_remains_open:true,verified_learning_eligible:false,
    provider_decision_evidence_sha256:persisted.provider_decision_evidence_sha256,
    next_qualified_action:route.next_qualified_action,

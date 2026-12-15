@@ -56,7 +56,7 @@ import {readFreshPersonalAccountMissionState}
  from '../../src/reality-personal-goal-readback-v0.1.js';
 // Share one exact authenticated request read with the work inspector.
 // This optional projection never calls a model or writes an operational record.
-async function readSavedWorkUniverse({session,conversationId,source,requestId}){
+async function readSavedWorkUniverse({session,conversationId,source,requestId,advisory=false}){
    const db=resolvePrivateConversationDatabase(session);
    const reads=await collectOptionalChatEvidence([
     {id:'handoff',read:()=>readOwnerChatWorkHandoff({session,conversationId,dbFactory:()=>db}),
@@ -64,8 +64,37 @@ async function readSavedWorkUniverse({session,conversationId,source,requestId}){
     {id:'registry',read:()=>readOwnerRegisteredCapabilities({session,db}),
      validate:v=>v?.status==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',fallback:null}
    ],{timeoutMs:2500});
- return Universe.projectSavedWorkEvidence({source,requestId,
-  handoff:reads.values.handoff,registry:reads.values.registry});
+ const handoff=reads.values.handoff;
+ const evidence=Universe.projectSavedWorkEvidence({source,requestId,
+  handoff,registry:reads.values.registry});
+ if(!advisory||process.env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||
+    db.project!==process.env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
+    db.url!==session.config.url||process.env.REALITY_UNIVERSE_PERSISTENCE_ENABLED!=='true')
+  return {evidence,memory:null};
+ const scopedRoot='personal:chat:'+createHash('sha256').update(session.user_id+'|'+conversationId).digest('hex');
+ const spine=createContinuitySpine({continuityRootId:scopedRoot,worldlineId:scopedRoot,subjectId:session.user_id});
+ const knownAt=new Date().toISOString();
+ const scope={rootId:spine.continuity_root_id,worldlineId:spine.worldline_id,knownAt};
+ const matches=handoff?.items?.filter(x=>x.request_id===requestId&&x.source_ref===source.source_ref)??[];
+ const exactShift=matches.length===1&&validUuid(matches[0].shift_id)?matches[0].shift_id:null;
+ const bounded=AbortSignal.timeout(2200);
+ const memory=await collectOptionalChatEvidence([
+  {id:'history',read:()=>createUniversePostgresPersistence({...db,
+   fetchImpl:(url,options={})=>fetch(url,{...options,
+    signal:options.signal?AbortSignal.any([options.signal,bounded]):bounded})
+  }).reconstruct({continuityRootId:scope.rootId,worldlineId:scope.worldlineId,assertionTime:knownAt}),
+   validate:Array.isArray,fallback:null},
+  ...(!exactShift?[]:[{id:'outcomes',read:async()=>{
+   const t=await readChatOwnerTimeHorizonEvidence({ownerId:session.user_id,db,budgetMs:2200,
+    now:Date.parse(knownAt)});
+   if(t?.owner_id!==session.user_id||t.read_only!==true||t.shift_started_by_read!==false||
+      t.final_loop_universe_feedback?.shift_id!==exactShift)return null;
+   return Universe.projectGuardedUniverseExperience({ownerId:session.user_id,
+    feedback:t.final_loop_universe_feedback,guard:t.final_loop_shared_continuity_guard});
+  },validate:v=>v?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY',fallback:null}])
+ ],{timeoutMs:2300});
+ return {evidence,memory:Universe.projectSavedWorkMemory({...scope,continuityHistory:memory.values.history,
+  outcomes:memory.values.outcomes})};
 }
 export const maxDuration=90;
 function fail(code,status){const e=new Error(code);e.status=status;throw e}
@@ -157,12 +186,14 @@ export default async function handler(req,res){
     work_handoff:null,execution_authorized_by_chat:false,
     installation_authorized:false,production_changed:false});
    if(savedWorkAdvisory||String(req.query?.universe_readback||'')==='1'){
-    const readback=await readSavedWorkUniverse({session,conversationId,source,requestId:targetRequestId});
+    const {evidence:readback,memory}=await readSavedWorkUniverse({session,conversationId,source,
+     requestId:targetRequestId,advisory:savedWorkAdvisory});
     const apiKey=savedWorkAdvisory?(process.env.REALITY_STANDALONE_OPENAI_API_KEY||process.env.OPENAI_API_KEY):null;
-    const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,
+    const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,memory,
      review:context=>reviewSavedWorkInquiry({...context,apiKey,model:process.env.REALITY_CHAT_OPENAI_MODEL})}):null;
     return res.status(200).json({ok:true,conversation_id:conversationId,request_id:targetRequestId,
-     universe_readback:readback,...(savedWorkAdvisory?{universe_advisory:advisory}:{}),execution_authorized_by_chat:false,
+     universe_readback:readback,...(savedWorkAdvisory?{universe_advisory:advisory,
+      universe_memory_status:memory?.status??'SCOPED_MEMORY_UNAVAILABLE_NOT_ABSENCE'}:{}),execution_authorized_by_chat:false,
      installation_authorized:false,production_changed:false});
    }
    const read=await readOwnerChatWorkHandoff({session,conversationId,dbFactory:()=>resolvePrivateConversationDatabase(session)});

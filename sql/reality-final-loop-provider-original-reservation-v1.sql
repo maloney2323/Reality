@@ -183,7 +183,13 @@ begin
    'publisher_worker_run_id',p_worker_run_id,'publisher_worker_lease_id',v_wake.worker_lease_id,'release_sha',v_wake.running_release_sha,
    'release_receipt_sha256',v_wake.release_receipt_sha256,'release_claim_id',v_wake.release_claim_id,
    'continuity_root_id',v_guard->>'continuity_root_id','continuity_head_sha256',v_guard->>'continuity_head_sha256',
-   'continuity_revision',(v_guard->>'revision')::bigint);
+   'continuity_revision',(v_guard->>'revision')::bigint,
+   -- Hash the expectation in the same one-use receipt, before any effect.
+   'ppf_effect_expectation',pg_catalog.jsonb_build_object(
+    'schema','reality-frozen-provider-effect-expectation-v1',
+    'expected_state','COMMITTED','expected_effect_count',1,
+    'condition','EXACT_RESERVED_EFFECT_ON_APPROVED_PAYLOAD',
+    'not_a_model_forecast',true));
   v_attempt:=pg_catalog.jsonb_build_object('provider_id',v_provider_id,'owner_id',v_p.owner_id,
    'shift_id',v_p.shift_id,'original_work_id',v_p.original_work_id,'effect_id',v_effect,'attempt_nonce',v_nonce,
    'payload_sha256',v_p.payload_sha256,'reservation_receipt_sha256',

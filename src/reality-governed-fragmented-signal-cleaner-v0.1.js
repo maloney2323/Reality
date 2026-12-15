@@ -325,6 +325,12 @@ export function inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,hea
   uuid.test(pr.independent_verifier_worker_run_id||'')&&uuid.test(pr.publisher_worker_run_id||'')&&
   pr.independent_verifier_worker_run_id!==pr.publisher_worker_run_id&&
   pr.execution_authorized===false&&pr.production_changed===false;
+ const reflect=provider?.ppf_effect_comparison??pr?.ppf_effect_comparison;
+ const compared=exactAcceptance&&reflect?.status==='FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION'&&
+  digest.test(reflect.expectation_ref||'')&&digest.test(reflect.decision_evidence_ref||'')&&
+  reflect.expected_state==='COMMITTED'&&reflect.observed_state==='COMMITTED'&&
+  reflect.expected_effect_count===1&&reflect.observed_effect_count===pr.verified_effect_count&&
+  reflect.not_a_model_forecast===true&&reflect.causal_influence_verified===false&&reflect.execution_authorized===false;
  // The existing WORK event is an event anchor, not a raw-signal packet ID.
  // Use its recorded assertion time only as a deterministic projection basis;
  // the returned projection is not a newly observed provider effect.
@@ -353,7 +359,13 @@ export function inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,hea
    receipt_id:pr.receipt_id,outcome_event_id:pr.universe_event_id,
    verified_effect_count:pr.verified_effect_count,receipt_sha256:provider.receipt_sha256,
    forecast_accuracy_measured:false,causal_influence_verified:false,
-   broader_objective_verified:false,execution_authorized:false
+   broader_objective_verified:false,execution_authorized:false,
+   ...(compared?{frozen_effect_comparison:{
+    status:reflect.status,expectation_ref:reflect.expectation_ref,decision_evidence_ref:reflect.decision_evidence_ref,
+    expected_state:reflect.expected_state,observed_state:reflect.observed_state,
+    expected_effect_count:reflect.expected_effect_count,observed_effect_count:reflect.observed_effect_count,
+    not_a_model_forecast:true,causal_influence_verified:false,execution_authorized:false
+   }}:{})
   }:null,
   recovery_observation_count:h.execution_spine_readback?.observations?.length||0,
   provider_source_exposure:sourceRef.startsWith('connector:')?'EXTERNAL_SOURCE_OBSERVED_NOT_CAUSATION':'SOURCE_REFERENCE_OBSERVED',

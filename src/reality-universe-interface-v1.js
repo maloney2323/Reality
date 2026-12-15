@@ -7,7 +7,7 @@ import {returnAdmittedOriginalToExistingQualifier,verifyQualifiedSourceAdmission
 import {stageClaimedChildSourcePlan} from './reality-final-loop-pr-source-handoff-v1.js';
 // Thin Universe logical contract. Existing sources, scope fences and
 // independent verification remain authoritative. No new storage or dispatcher.
-import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry,projectSavedWorkEvidence,reasonAboutSavedWork,projectUniverseClaimSnapshot}
+import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry,projectSavedWorkEvidence,reasonAboutSavedWork,projectSavedWorkMemory,projectUniverseClaimSnapshot}
  from './reality-chat-universe-cognitive-projection-v1.js';
 import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
 import {projectVerifiedRecoveryTransfer,selectVerifiedRecoveryFinding} from './reality-learning-chain-v0.1.js';
@@ -356,6 +356,15 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
  }
  return freeze({experience,inquiry:freeze({
   past:freeze({verified_settlements:available&&!drift?history.length:null,
+   // A signed incident sees only its exact source experience, not the
+   // owner's broader conversation or work history.
+   ...(available&&!drift?{scoped_verified_outcomes:freeze(history.slice(0,4).map(row=>freeze({
+    outcome_ref:row.source_outcome_event_id,receipt_ref:row.parent_settlement_receipt_id,
+    known_at:row.known_at,scope:'THIS_ORIGINAL_SOURCE_ONLY',
+    frozen_effect_comparison:row.operational_signal_integrity?.verified_original_acceptance?.frozen_effect_comparison?.status??null,
+    settlement_prevents_replay:true,current_applicability_verified:false,
+    subsequent_qualification_application_verified:row.next_qualification_application_verified===true
+   })))}:{}),
    observed_failure_kinds:failures?.length??null,root_cause_verified:false,
    ...(transfer.length?{verified_recovery_analogies:transfer}:{})}),
   present:freeze({original_work_id:e?.original_work_id??null,source_observed:sourceVerified===true,
@@ -2276,12 +2285,12 @@ export const Universe=freeze({
  inspectOperationalTriggerInput,inspectOperationalTriggerReturn,normalizeVerifiedRecoveryFailure,
  projectFinalLoopOperationalIntelligence,readSignedPostActionUniverseFeedback,readSignedWholeCycleVerdict,readExistingMaintenanceCaseCiRoute,projectOwnerScopedFinalLoopObservations,
  projectFinalLoopProviderReviewTransition,
- projectEmployeeSourceExperience,projectTemporalInquiry,
+ projectEmployeeSourceExperience,projectTemporalInquiry,projectGuardedUniverseExperience,
  hasVerifiedEvidenceCapabilityOutcome,
  boundedRegisteredCapabilityCheckpoint,selectClaimedEvidenceCapability,selectEngineeringDispatchScope,
  selectCorrectiveCiCapability,resolveQualifiedCapabilityKey,selectRegisteredCapabilityKey,
  forConversation:createUniverseInterface,
- projectOwnerCapabilityRegistry,projectSavedWorkEvidence,reasonAboutSavedWork,
+ projectOwnerCapabilityRegistry,projectSavedWorkEvidence,reasonAboutSavedWork,projectSavedWorkMemory,
  projectUniverseAdmissionObservations,
  validateUniverseAdmissionInventory,planOriginalAdmission:planUniverseOriginalAdmission,qualifyExactCurrentShiftAdmissionReturn,returnAdmittedOriginalToExistingQualifier,
  projectOwnerFinalLoopTimeReadback,

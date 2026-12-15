@@ -492,21 +492,23 @@ export function projectSavedWorkEvidence({source,requestId,handoff,registry}={})
 
 /** Evaluate the evidence from the exact saved request using the existing
  * pluggable Universe reasoner. Nothing here publishes proof or runs work. */
-export async function reasonAboutSavedWork({source,requestId,readback,review}={}){
+export async function reasonAboutSavedWork({source,requestId,readback,memory=null,review}={}){
  if(source?.role!=='user'||source.request_id!==requestId||!UUID.test(requestId||'')||
     readback?.status!=='UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY'||
     readback.execution_authorized!==false||readback.evidence_refs?.[0]!==source.source_ref||
     typeof source.text!=='string'||!source.text.trim()||source.text.length>6000||
     !Array.isArray(readback.evidence_window)||typeof review!=='function')return null;
  const scope='saved-request:'+requestId;
- const rows=[{id:'objective',observation:source.text,detail:null},...readback.evidence_window];
+ const historical=memory?.execution_authorized===false&&Array.isArray(memory.entries)?
+  memory.entries.slice(0,8).map((row,index)=>({id:'past_'+(index+1),observation:row.observation,detail:row.detail})):[]; 
+ const rows=[{id:'objective',observation:source.text,detail:null},...readback.evidence_window,...historical];
  const byId=new Map(rows.map(row=>[row.id,row]));
  const state=materializeCognitiveState(createUniverseSnapshot({
   worldId:scope,worldlineId:scope,continuityRootId:scope,
   evidence:rows.map(row=>({kind:'OBSERVED',id:row.id,source_refs:[row.id],
    claim:JSON.stringify({statement:row.observation,details:row.detail}),
    continuity_root_id:scope,worldline_id:scope,
-   evidence_window:row.id==='objective'?'HISTORICAL_LINEAGE':'CURRENT_SOURCE_WINDOW'}))
+   evidence_window:row.id==='objective'||row.id.startsWith('past_')?'HISTORICAL_LINEAGE':'CURRENT_SOURCE_WINDOW'}))
  }));
  try{
   const proposal=await reasonOverUniverse({state,reasoner:{reason:async context=>{
@@ -520,7 +522,7 @@ export async function reasonAboutSavedWork({source,requestId,readback,review}={}
      typeof decision.reason!=='string'||!decision.reason.trim()||decision.reason.length>440||
      typeof decision.next_step!=='string'||decision.next_step.length>360||
      (decision.mode==='defer'?decision.next_step!=='' : !decision.next_step.trim())||
-     !Array.isArray(decision.evidence_ids)||!decision.evidence_ids.some(id=>id!=='objective')||
+     !Array.isArray(decision.evidence_ids)||!decision.evidence_ids.some(id=>id==='handoff'||id==='registry')||
      new Set(decision.evidence_ids).size!==decision.evidence_ids.length||
      decision.evidence_ids.some(id=>!byId.has(id)))return null;
   return Object.freeze({status:decision.mode==='defer'?'UNIVERSE_REVIEW_DEFERRED':'UNIVERSE_INQUIRY_SUGGESTED',
@@ -528,4 +530,53 @@ export async function reasonAboutSavedWork({source,requestId,readback,review}={}
    evidence_ids:Object.freeze([...decision.evidence_ids]),
    independently_verified:false,execution_authorized:false,installation_authorized:false});
  }catch{return null}
+}
+
+// Carry a bounded, source-linked historical window, not prior model answers,
+// raw provider payloads, or authority. Relevance within it is a model decision.
+export function projectSavedWorkMemory({rootId,worldlineId,continuityHistory,
+ outcomes=null,knownAt}={}){
+ const unavailable=()=>Object.freeze({status:'SCOPED_MEMORY_UNAVAILABLE_NOT_ABSENCE',
+  entries:Object.freeze([]),execution_authorized:false});
+ if(!UUID.test(rootId||'')||!UUID.test(worldlineId||'')||!Number.isFinite(Date.parse(knownAt||'')))
+  return unavailable();
+ let durable=null;
+ try{
+  if(Array.isArray(continuityHistory)&&continuityHistory.length<=1000)
+   durable=projectCanonicalContinuityIntoUniverse({history:continuityHistory,rootId,worldlineId,limit:12});
+ }catch{/* No mixed scope, missing parent, or invalid content enters memory. */}
+ const rows=[];
+ for(const e of durable?.entries??[]){
+  if(!Number.isFinite(Date.parse(e.assertion_time||''))||Date.parse(e.assertion_time)>Date.parse(knownAt))continue;
+  const candidates=e.conversational_signal_lineage?.knowledge_candidates??[];
+  const statements=candidates.slice(0,2).map(x=>x.exact_source_text.slice(0,220));
+  const revisions=(durable.knowledge_reconciliation?.possible_corrections??[])
+   .filter(r=>r.source?.event_id===e.event_id)
+   .slice(0,2).map(r=>Object.freeze({status:r.status,
+    correction_text:r.text.slice(0,220),supersession_verified:false}));
+  rows.push(Object.freeze({source_ref:e.source_ref,observation:e.summary,
+   detail:Object.freeze({known_at:e.assertion_time,effective_time:e.effective_time??null,
+    recorded_type:e.event_type,prior_owner_statements:Object.freeze(statements),
+    possible_corrections:Object.freeze(revisions),
+    epistemic_standing:'RECORDED_CONVERSATION_OR_LINEAGE_NOT_EXTERNAL_TRUTH'})}));
+ }
+ // A separate, already reconciled owner/shift/root guard supplies these
+ // exact settlements. An empty returned window is not global absence.
+ if(outcomes?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY'&&outcomes.execution_authorized===false){
+  for(const row of outcomes.verified_experiences.slice(0,4)){
+   if(!UUID.test(row.source_outcome_event_id||'')||!UUID.test(row.parent_settlement_receipt_id||'')||
+      row.disposition!=='HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY'||row.execution_authorized!==false||
+      !Number.isFinite(Date.parse(row.known_at||''))||Date.parse(row.known_at)>Date.parse(knownAt))continue;
+   rows.push(Object.freeze({source_ref:'independent-settlement:'+row.parent_settlement_receipt_id,
+    observation:'An original objective in this authorized operating context was independently settled.',
+    detail:Object.freeze({known_at:row.known_at??null,effective_time:null,
+     acceptance_effect:row.operational_signal_integrity?.verified_original_acceptance?.status??null,
+     frozen_effect_comparison:row.operational_signal_integrity?.verified_original_acceptance?.frozen_effect_comparison?.status??null,
+     current_applicability_verified:false,replay_authorized:false,
+     next_qualification_application_verified:row.next_qualification_application_verified===true})}));
+  }
+ }
+ return Object.freeze({status:durable||outcomes?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY'?
+   'BOUNDED_SCOPED_MEMORY_READ':'SCOPED_MEMORY_UNAVAILABLE_NOT_ABSENCE',
+  entries:Object.freeze(rows.slice(-8)),execution_authorized:false});
 }
