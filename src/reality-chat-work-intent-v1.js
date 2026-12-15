@@ -156,7 +156,7 @@ export async function classifyChatWorkWithCurrentModel({
  const capabilityIds=['',...new Set(capabilities.map(x=>x.id).filter(x=>ID.test(x||'')))];
  // Bind the provider's capability and whole-turn scope as a single choice.
  // The deterministic validator and separate full-turn review still decide eligibility.
- const route=(scope,ids)=>({type:'object',additionalProperties:false,
+ const route=(scope,ids,description)=>({type:'object',description,additionalProperties:false,
   required:['continuation_scope','capability_id'],properties:{
    continuation_scope:{type:'string',enum:[scope]},capability_id:{type:'string',enum:ids}
   }});
@@ -166,9 +166,9 @@ export async function classifyChatWorkWithCurrentModel({
  ],properties:{
   kind:{type:'string',enum:[...KINDS]},explicit_request:{type:'boolean'},
   ...(checkContinuation?{route:{anyOf:[
-   route(SHIFT_ONLY,[SHIFT_CONTINUATION]),
-   route('NO_SHIFT_CONTINUATION',capabilityIds.filter(id=>id!==SHIFT_CONTINUATION)),
-   route('MIXED_OR_UNCLEAR',[''])
+   route(SHIFT_ONLY,[SHIFT_CONTINUATION],'Only a request to resume the previously authorized shift itself, not to prepare a change for a tracked task.'),
+   route('NO_SHIFT_CONTINUATION',capabilityIds.filter(id=>id!==SHIFT_CONTINUATION),'Other requested effects or conversation, including preparing work for an already tracked item without resuming a shift.'),
+   route('MIXED_OR_UNCLEAR',[''],'Conflicting, mixed or unclear continuation instructions: no capability.' )
   ]}}:{capability_id:{type:'string',enum:capabilityIds}}),
   quote:{type:'string'},objective:{type:'string'},
   work_target:{type:'string',enum:[...TARGETS]},prior_source_ref:{type:'string',enum:['',...knownPriorRefs]},
@@ -186,7 +186,7 @@ export async function classifyChatWorkWithCurrentModel({
   body:JSON.stringify({model,store:false,
    input:[{role:'system',content:[{type:'input_text',text:system+
     ' Interpret meaning across languages and paraphrases. Distinguish a request to carry existing work forward from asking about progress. If the requested effect or target is ambiguous, return UNCERTAIN. Do not treat conditional, negated, attributed or superseded statements as permission. If a requested operational effect mixes continuation with separate installation, release, or production authority, do not recast it as a continuation or a new build. Report uncertainty or no applicable capability. A prohibition is not a request for that separate effect.'+
-    (checkContinuation?' Assess the entire current instruction, not just the selected quote. EXISTING_SHIFT_ONLY requires a clear request to continue a previously authorized shift with no separately requested operational effect. Safety prohibitions and requests for an evidence report do not add an effect. Use MIXED_OR_UNCLEAR if continuation is combined with a distinct effect or its meaning is unclear, even if one substring looks like a valid continuation. Use NO_SHIFT_CONTINUATION when the intent is unrelated or merely asks about the shift. Return scope and capability together in route. For MIXED_OR_UNCLEAR leave capability_id empty.':'')+
+    (checkContinuation?' Assess the entire current instruction, not just the selected quote. First distinguish the entity the user asks to act on from whether it already exists: resuming a previously authorized shift and preparing a change for an existing tracked task are different effects. A reference to an existing issue, job, or correction does not imply resuming a shift. For preparing work on a tracked item, choose a matching registered capability and NO_SHIFT_CONTINUATION. EXISTING_SHIFT_ONLY requires a clear request to continue the previously authorized shift itself with no separately requested operational effect. Safety prohibitions and requests for an evidence report do not add an effect. Use MIXED_OR_UNCLEAR if continuation is combined with a distinct effect or its meaning is unclear, even if one substring looks like a valid continuation. Use NO_SHIFT_CONTINUATION when the intent is unrelated or merely asks about the shift. Return scope and capability together in route. For MIXED_OR_UNCLEAR leave capability_id empty.':'')+
     (planEnabled?' Preparing a new shift is a proposal only, never authorization. For a requested proposal report the exact requested duration in minutes, or null if missing or unclear; never round or infer a default. ALL is an explicit entire workforce request; CURRENT_SELECTION is an unqualified request without a named subset. Use OTHER_OR_UNKNOWN for a named subset or ambiguity. SINGLE_NOW means drafting one shift that can be reviewed now with no requested schedule or recurrence. Do not treat a request to resume an existing shift as a new proposal. For other tasks use null duration and the uncertain values.':'')}]},
     {role:'user',content:[{type:'input_text',text:JSON.stringify({current:message.slice(0,6000),prior_owner_turns:priorTurns})}]}],
    text:{format:{type:'json_schema',name:'reality_chat_work_intent',
