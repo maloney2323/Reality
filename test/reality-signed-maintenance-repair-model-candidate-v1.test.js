@@ -66,10 +66,11 @@ const provider={
 };
 function scenario({
  leased=claim,recovered=null,revised=null,selectedPath=path,patchBody=patch,
- recorded=result,changedSource=false,throwProvider=false,
+ recorded=result,changedSource=false,throwProvider=false,expected=null,change=null,
  binding='',manifestFiles=[{path,sha:blob,size:buf.length}],sourcePath=path,sourceTree=treeSha,importCount=manifestFiles.length
 }={}){
  const calls=[],modelCalls=[],urls=[];
+ let checks=0;
  const fetchImpl=async(url,opts={})=>{
   urls.push({url,method:opts.method||'GET'});
   if(throwProvider)throw Error('PROVIDER_DOWN');
@@ -106,8 +107,17 @@ function scenario({
  };
  const call=async(_db,name,args)=>{
   calls.push({name,args});
-  if(name==='reality_claim_signed_maintenance_repair_candidate_v1')
+  if(['reality_claim_signed_maintenance_repair_candidate_v1','reality_claim_exact_signed_maintenance_repair_candidate_v1'].includes(name))
    return leased;
+  if(name==='reality_read_final_loop_shared_continuity_guard_v1'){
+   checks++;
+   return {status:'FINAL_LOOP_SHARED_CONTINUITY_CHECKED',owner_id:expected.owner_id,shift_id:shift,
+    continuity_root_id:expected.continuity_root_id,continuity_head_sha256:expected.continuity_head_sha256,
+    revision:expected.continuity_revision+(change==='continuity'&&modelCalls.length===1?1:0),
+    worldline_parent_links_verified:true,unverified_handoffs:0,execution_authorized:false,production_changed:false,
+    obligations:[{original_work_id:expected.original_work_id,source_ref:expected.source_ref,continuity_identity_verified:true,
+     qualifier_digest_verified:true,source_proof_verified:true,independent_original_outcome_verified:false}]};
+  }
   if(name==='reality_recover_signed_maintenance_repair_candidate_source_v1')
    return recovered||{
     status:'NO_SIGNED_MAINTENANCE_SOURCE_RECOVERY_READY',
@@ -120,18 +130,21 @@ function scenario({
     model_invocation_authorized:false,
     installation_authorized:false,production_changed:false,
     original_job_completed:false,new_shift_started:false};
-  if(name==='reality_record_signed_maintenance_repair_candidate_v1')
+  if(name==='reality_record_signed_maintenance_repair_candidate_v1'){
+   if(change==='lost-receipt')throw Error('write acknowledgement lost');
    return {...recorded,proposed_source_sha256:args.p_proposed_source_sha256};
+  }
   if(name==='reality_mark_signed_maintenance_repair_candidate_unverified_v1')
    return {status:'MAINTENANCE_REPAIR_MODEL_CANDIDATE_NOT_VERIFIED'};
   throw Error('UNAUTHORIZED_RPC_'+name);
  };
- const readSource=async()=>({...provider,
+ const readSource=async()=>({...provider,checked_at:new Date().toISOString(),
+  source_head_sha:expected?(change==='queued'||change==='draft'&&modelCalls.length===2?'d'.repeat(40):expected.source_head_sha):undefined,
   provider_proof_sha256:changedSource?hash('9'):provider.provider_proof_sha256});
  return {
-  calls,modelCalls,urls,
+  calls,modelCalls,urls,get checks(){return checks;},
   run:()=>generateOneSignedMaintenanceRepairCandidate({
-   db,env,shiftId:shift,workerRunId:run,fetchImpl,call,readSource
+   db,env,shiftId:shift,workerRunId:run,fetchImpl,call,readSource,expectedSignedScope:expected
   })
  };
 }
@@ -724,6 +737,32 @@ test('source broker permits only its registered signed recovery RPCs',async()=>{
  assert.deepEqual(seen,names.map(name=>({name,method:'POST'})));
  await assert.rejects(()=>invoke(c,'unregistered_recovery_scope',{}),/UNREGISTERED_SOURCE_RPC/);
  assert.equal(seen.length,3);
+});
+
+test('exact repair wake revalidates at safe checkpoints and never repeats an uncertain publication',async()=>{
+ const id=n=>'aaaaaaaa-aaaa-4aaa-8aaa-'+String(n).padStart(12,'0');
+ const expected={event_id:id(1),lease_id:id(2),release_claim_id:id(3),maintenance_id:maint,owner_id:owner,
+  worker_run_id:run,shift_id:shift,release_sha:sha,source_ref:claim.source_ref,
+  original_work_id:claim.original_work_id,source_head_sha:'b'.repeat(40),continuity_root_id:id(4),
+  continuity_head_sha256:hash('5'),continuity_revision:22,independent_review_receipt_sha256:hash('6'),
+  source_handoff_sha256:claim.source_handoff_sha256,source_epoch_receipt_sha256:claim.source_epoch_receipt_sha256};
+ for(const [change,modelCount,writes] of [
+  ['queued',0,0],['continuity',1,0],['draft',2,0],['lost-receipt',2,1],[null,2,1]]){
+  const f=scenario({expected,leased:{...claim,...expected},recorded:{...result,request_id:req,source_ref:expected.source_ref},change});
+  const r=await f.run();
+  assert.equal(f.modelCalls.length,modelCount,String(change));
+  assert.equal(f.calls.filter(x=>x.name==='reality_record_signed_maintenance_repair_candidate_v1').length,writes,String(change));
+  assert.equal(r.original_job_completed,false);
+  assert.equal(r.installation_authorized,false);
+  if(change==='lost-receipt'){
+   assert.equal(r.status,'SIGNED_MAINTENANCE_CANDIDATE_RECEIPT_OUTCOME_UNVERIFIED_NO_REPLAY');
+   assert.equal(f.calls.some(x=>x.name==='reality_mark_signed_maintenance_repair_candidate_unverified_v1'),false);
+  }
+  if(change===null){
+   assert.equal(r.status,'SIGNED_MAINTENANCE_REPAIR_CODE_CANDIDATE_RECORDED');
+   assert.equal(f.checks,3);
+  }
+ }
 });
 
 test('canonical repair generation refuses broad, duplicate or mismatched signed scope without model calls',async()=>{

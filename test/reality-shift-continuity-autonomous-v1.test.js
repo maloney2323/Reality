@@ -1260,7 +1260,7 @@ test('scheduled architectural blocker reaches existing investigator with origina
      inquiry_candidates:[{...inquiryCandidate,target:selected.id,
       question:returned&&scenario!=='duplicate-question'?expectedQuestion:inquiryCandidate.question}]});
    }});
-  assert.equal(probes,['no-time','unknown-effect'].includes(scenario)?1:2,scenario);
+  assert.equal(probes,['no-time','unknown-effect'].includes(scenario)?1:scenario==='answered'?3:2,scenario);
   assert.equal(calls,['answered','duplicate-question'].includes(scenario)?2:1,scenario);
   assert.equal(writes,scenario==='duplicate-question'?0:1,scenario);
   if(scenario==='answered'){
@@ -1276,6 +1276,86 @@ test('scheduled architectural blocker reaches existing investigator with origina
   assert.equal(outcome.installation_authorized,false);
  }
 
+ // Same signed original and evidence at start; the provider changes while
+ // the model is working. Observe both sides of the revision before publication.
+ for(const scenario of ['stable','revised','changed-again','unreadable','no-reserve','head-only']){
+  const fixture=options(base);
+  const proofs=scenario==='stable'?['6','6']:scenario==='head-only'?['6','6','6']:
+   scenario==='changed-again'?['6','9','8']:['6','9','9'];
+  let reads=0,modelRuns=0,persisted=null,blocked=null,initialBasis;
+  const result=await investigate({...fixture,responseDeadline:Date.now()+(scenario==='no-reserve'?1:55000),
+   readSource:async ref=>{
+    const i=reads++;
+    if(scenario==='unreadable'&&i===1)throw Error('fixture provider unavailable');
+    return {source_ref:ref,provider_proof_sha256:hash(proofs[i]??'9'),
+     source_head_sha:(scenario==='head-only'&&i>0?'b':'a').repeat(40),
+     checked_at:new Date().toISOString(),provider_updated_at:new Date().toISOString()};
+   },
+   call:async (database,key,args)=>{
+    if(key==='reality_block_shift_continuity_investigation_v1'){
+     blocked=args;
+     return {status:'CONTINUITY_INVESTIGATION_BLOCKED_NEEDS_PROOF',investigation_attempts:1,
+      automatic_reinvestigation_eligible:true,next_investigation_at:new Date().toISOString(),
+      execution_authorized:false,installation_authorized:false,production_changed:false};
+    }
+    if(key==='reality_record_shift_continuity_investigation_v1')persisted=args;
+    if(key==='reality_record_shift_continuity_investigation_v1')return {
+     status:'SHIFT_CONTINUITY_INVESTIGATION_RECORDED',owner_id:owner,shift_id:shift,
+     incident_id:incident,assigned_employee:'Repair',independent_reviewer:'Review',
+     investigation_receipt_sha256:hash('7'),independent_repair_verified:false,
+     new_original_jobs_created:0,execution_authorized:false,installation_authorized:false,production_changed:false};
+    return fixture.call(database,key,args);
+   },
+   invokeModel:async payload=>{
+    modelRuns++;
+    const input=JSON.parse(payload.input[1].content[0].text);
+    const ppf=input.universe_ppf;
+    const revised=input.universe_ppf_prior_inquiry_answer;
+    if(!revised)initialBasis=ppf.future.basis_id;
+    if(revised){
+     assert.equal(revised.observed,'EXACT_CURRENT_SOURCE_CHANGED_DURING_INQUIRY');
+     assert.equal(revised.prior_evidence_sha256,hash('6'));
+     assert.equal(revised.prior_source_head_sha,'a'.repeat(40));
+     assert.notEqual(ppf.future.basis_id,initialBasis);
+     assert.equal(revised.execution_authorized,false);
+    }
+    return modelResponse({...proposal,employee_function_id:'repair',reviewer_function_id:'review',
+     blocker_class:'CONTINUITY_HANDOFF_DEFECT',
+     next_governed_action:revised?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':'RUN_INDEPENDENT_FROZEN_TEST',
+     resume_acceptance_condition:'Independently verify the exact frozen original has matching lineage.',
+     inquiry_candidates:[{...inquiryCandidate,target:ppf.targets[0].id,
+      question:revised?'Which proof remains valid against the new source revision?':inquiryCandidate.question}]});
+   }
+  });
+  const publishes=['stable','revised','head-only'].includes(scenario);
+  assert.equal(Boolean(persisted),publishes,scenario);
+  assert.equal(result.status,publishes?'SHIFT_CONTINUITY_INVESTIGATION_RECORDED':'SHIFT_CONTINUITY_INVESTIGATION_BLOCKED',scenario);
+  assert.equal(Boolean(blocked),!publishes,scenario);
+  assert.equal(modelRuns,['revised','changed-again','head-only'].includes(scenario)?2:1,scenario);
+  assert.equal(result.execution_authorized,false,scenario);
+  if(publishes)assert.equal(result.next_action,scenario==='stable'?'RUN_INDEPENDENT_FROZEN_TEST':'REQUALIFY_EXISTING_CONTINUITY_SOURCE',scenario);
+  if(persisted&&scenario!=='stable'){
+   assert.ok(persisted.p_limitations.includes(hash('6')));
+   assert.ok(persisted.p_limitations.includes(inquiryCandidate.question));
+  }
+  if(!publishes)assert.equal(blocked.p_lease_id,lease,scenario);
+ }
+
+});
+
+test('an observation-only timestamp change does not supersede a projection',async()=>{
+ const {projectOperationalInquiryHorizon}=await import('../src/reality-universe-cognition-v0.1.js');
+ const sourceRef='https://github.com/example/operations/pull/17';
+ const build=(time,head)=>projectOperationalInquiryHorizon({
+  binding:'sha256:'+'a'.repeat(64),scope:['fixture'],sourceRef,
+  sourceReadback:{status:'CURRENT_SOURCE_READBACK_VERIFIED',source_ref:sourceRef,
+   provider_proof_sha256:'sha256:'+'b'.repeat(64),source_head_sha:head.repeat(40),provider_checked_at:time}
+ });
+ const first=build('2026-12-15T10:00:00Z','c'),second=build('2026-12-15T10:00:01Z','c');
+ assert.equal(first.basis_id,second.basis_id);
+ assert.notEqual(first.present.source.checked_at,second.present.source.checked_at);
+ assert.notEqual(second.basis_id,build('2026-12-15T10:00:01Z','d').basis_id);
+ assert.equal(second.future.execution_authorized,false);
 });
 
 test('Universe ranks competing questions within evidence scope without promoting model estimates',async()=>{

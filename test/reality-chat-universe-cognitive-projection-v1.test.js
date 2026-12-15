@@ -481,3 +481,17 @@ test('a successfully read empty registry is only zero scoped registrations',asyn
  assert.equal(coverage.implementation_absence_proven,false);
  assert.equal(coverage.execution_authorized,false);
 });
+
+test('bounded registry coverage reaches the reasoning context without implying absence',async()=>{
+ const {createUniverseInterface}=await import('../src/reality-universe-interface-v1.js');
+ const {projectOwnerCapabilityRegistry}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const records=projectOwnerCapabilityRegistry({
+  status:'OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',registrations:[],
+  coverage:'BOUNDED_MORE_REGISTRATIONS_EXIST',execution_authorized:false
+ });
+ const view=createUniverseInterface(base).observe({continuityHistory:[],currentObservations:records});
+ const evidence=view.cognition_context.capability_registry_evidence;
+ assert.equal(evidence.coverage,'BOUNDED_MORE_REGISTRATIONS_EXIST');
+ assert.equal(evidence.implementation_absence_proven,false);
+ assert.equal(evidence.execution_authorized,false);
+});

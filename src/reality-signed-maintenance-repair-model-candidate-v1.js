@@ -399,7 +399,7 @@ export async function generateOneSignedMaintenanceRepairCandidate({
     c.original_job_completed!==false||
     c.production_changed!==false||c.new_shift_started!==false)
   fail('SOURCE_WARRANT_AND_MODEL_LEASE_UNVERIFIED');
- let reason='PROVIDER_OR_SOURCE_UNVERIFIED';
+ let reason='PROVIDER_OR_SOURCE_UNVERIFIED',candidateWriteAttempted=false;
  try{
   const token=String(env.REALITY_GITHUB_TOKEN||'').trim();
   const [first,second]=await Promise.all([
@@ -412,6 +412,37 @@ export async function generateOneSignedMaintenanceRepairCandidate({
      first.provider_proof_sha256!==second.provider_proof_sha256||
      (exact&&(first.source_head_sha!==exact.source_head_sha||second.source_head_sha!==exact.source_head_sha)))
    fail('PROVIDER_SOURCE_EPOCH_UNSTABLE');
+  // A successfully claimed wake is not a perpetual source or continuity
+  // decision. Stop the remaining draft steps at their safe boundaries if
+  // either basis changes. The old claim is preserved; no new grant is minted.
+  const revalidateExactBasis=async()=>{
+   const signal=AbortSignal.timeout(4000);
+   const readFetch=(url,options={})=>fetchImpl(url,{
+    ...options,signal:options.signal?AbortSignal.any([signal,options.signal]):signal
+   });
+   const [fresh,latest]=await Promise.all([
+    readSource(c.source_ref,{token,fetchImpl:readFetch,requireFrozenPrHead:true}),
+    call(db,'reality_read_final_loop_shared_continuity_guard_v1',{
+     p_shift_id:shiftId
+    },{fetchImpl:readFetch,timeoutMs:4000})
+   ]);
+   const checked=Date.parse(fresh?.checked_at||''),now=Date.now();
+   if(fresh?.source_ref!==c.source_ref||fresh.source_head_sha!==exact.source_head_sha||
+      fresh.provider_proof_sha256!==second.provider_proof_sha256||
+      !Number.isFinite(checked)||checked<now-4000||checked>now)
+    fail('SOURCE_REVISION_CHANGED_OR_UNVERIFIED');
+   const matches=Array.isArray(latest?.obligations)?latest.obligations.filter(o=>
+    o?.original_work_id===exact.original_work_id&&o.source_ref===c.source_ref):[];
+   const original=matches[0];
+   if(latest?.status!=='FINAL_LOOP_SHARED_CONTINUITY_CHECKED'||latest.owner_id!==exact.owner_id||
+      latest.shift_id!==shiftId||latest.continuity_root_id!==exact.continuity_root_id||
+      latest.continuity_head_sha256!==exact.continuity_head_sha256||latest.revision!==exact.continuity_revision||
+      latest.worldline_parent_links_verified!==true||latest.unverified_handoffs!==0||
+      latest.execution_authorized!==false||latest.production_changed!==false||matches.length!==1||
+      original.continuity_identity_verified!==true||original.qualifier_digest_verified!==true||
+      original.source_proof_verified!==true||original.independent_original_outcome_verified!==false)
+    fail('CONTINUITY_REVISION_CHANGED_OR_UNVERIFIED');
+  };
   // The existing Supabase GitHub credential is held by a READ-ONLY
   // service broker, never copied into the Vercel preview environment.
   const tree=await sourceBroker('manifest',{
@@ -448,6 +479,7 @@ export async function generateOneSignedMaintenanceRepairCandidate({
    '\nCurrent source-epoch receipt: '+c.source_epoch_receipt_sha256+
    '\nRelease: '+c.release_sha+' Tree: '+tree.source_tree_sha+' Worker: '+tree.worker_source_blob_sha;
   const selectBinding=[...manifest.values()].some(item=>item.worker_imports.length);
+  if(exact)await revalidateExactBasis();
   const target=await ask({apiKey,model,requestId:c.request_id,
    role:'target',selectBinding,fetchImpl,input:context+
    (selectBinding?'\nFirst identify the operation whose behavior would produce the historical symptom. Compare the responsibilities of the imported functions across the entire list. The maintenance class is administrative metadata. A matching filename provides no evidence of behavior. Copy the exact imported function into binding, explain its connection to the symptom, then copy its associated path. Use an empty binding only for an entry without named imports or when abstaining.':'')+
@@ -474,6 +506,7 @@ export async function generateOneSignedMaintenanceRepairCandidate({
   if(bytes.length!==file.size||blob(bytes)!==file.sha)
    fail('PINNED_SOURCE_BLOB_MISMATCH');
   const original=bytes.toString('utf8');
+  if(exact)await revalidateExactBasis();
   const patch=await ask({apiKey,model,requestId:c.request_id,
    role:'patch',fetchImpl,input:context+
    '\nPinned release commit: '+c.release_sha+
@@ -498,6 +531,8 @@ export async function generateOneSignedMaintenanceRepairCandidate({
     fail('UNUSED_COMPARISON_ONLY');
   }
   const proposedHash=digest(candidate.proposed);
+  if(exact)await revalidateExactBasis();
+  candidateWriteAttempted=true;
   const result=await call(db,'reality_record_signed_maintenance_repair_candidate_v1',{
    p_maintenance_id:c.maintenance_id,p_request_id:c.request_id,
    p_source_path:path,p_source_blob_sha:file.sha,
@@ -512,6 +547,7 @@ export async function generateOneSignedMaintenanceRepairCandidate({
      result.shift_id!==shiftId||
      result.owner_id!==c.owner_id||
      result.source_path!==path||
+     (exact&&(result.request_id!==c.request_id||result.source_ref!==c.source_ref))||
      result.proposed_source_sha256!==proposedHash||
      !HASH.test(result.candidate_receipt_sha256||'')||
      result.model_generated!==true||
@@ -526,6 +562,12 @@ export async function generateOneSignedMaintenanceRepairCandidate({
    original_work_id:c.original_work_id,
    existing_owner_shift_preserved:true});
  }catch(e){
+  // After a write was attempted, a lost or malformed acknowledgement does
+  // not establish non-occurrence. Keep the exact claim for independent readback.
+  if(exact&&candidateWriteAttempted)
+   return hold('SIGNED_MAINTENANCE_CANDIDATE_RECEIPT_OUTCOME_UNVERIFIED_NO_REPLAY',{
+    maintenance_id:c.maintenance_id,request_id:c.request_id,
+    next_action:'RECONCILE_EXACT_CANDIDATE_RECEIPT_WITHOUT_REPLAY'});
   const raw=String(e?.message||'');
   reason=/^SIGNED_MAINTENANCE_MODEL_[A-Z0-9_]{5,110}$/.test(raw)?
    raw:'MODEL_SOURCE_OR_TRANSPORT_UNVERIFIED';

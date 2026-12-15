@@ -185,6 +185,7 @@ export function projectOwnerRealityUniverseForChat({
   status:ownerRegistry?'OWNER_SCOPED_REGISTRATION_READBACK':'UNAVAILABLE_NOT_ABSENCE',
   source_ref:ownerRegistry?.source_ref??null,
   returned_registration_count:ownerRegistry?.registrations.length??null,
+  coverage:ownerRegistry?.registry_coverage??null,
   implementation_absence_proven:false,execution_authorized:false
  });
  const projection=Object.freeze({

@@ -451,12 +451,13 @@ export function projectOperationalInquiryHorizon({
   const source = Object.freeze({
     status: exact ? 'CURRENT_SOURCE_READBACK_VERIFIED' : 'CURRENT_SOURCE_READBACK_UNVERIFIED',
     proof_ref: exact ? sourceReadback.provider_proof_sha256 : null,
+    head_sha: exact && /^[a-f0-9]{40}$/.test(sourceReadback.source_head_sha || '') ? sourceReadback.source_head_sha : null,
     checked_at: exact ? sourceReadback.provider_checked_at : null,
   });
-  const basis = Object.freeze([binding, source.proof_ref, mission?.goal_transition_receipt_id || null]);
+  const basis = Object.freeze([binding, source.proof_ref, source.head_sha, mission?.goal_transition_receipt_id || null]);
   const condition = constraint || (exact ? 'INDEPENDENT_PROOF_GATES_REMAIN' : 'EXACT_CURRENT_SOURCE_UNVERIFIED');
   return Object.freeze({
-    basis_id: 'sha256:' + digest([basis, scope, sourceRef, source, condition, proofGates]),
+    basis_id: 'sha256:' + digest([basis, scope, sourceRef, condition, proofGates]),
     present: Object.freeze({ source, objective: mission || null }),
     future: Object.freeze({
       kind: 'PREDICTION', status: 'CONDITIONAL_NOT_VERIFIED', condition, basis,

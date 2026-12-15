@@ -618,13 +618,14 @@ export async function investigateOneSignedShiftContinuityIncident({
    if(!canReadSource)fail('CURRENT_PROVIDER_READBACK_UNVERIFIED');
    try{
     const observed=await readSource(sourceRef,{fetchImpl:sourceFetch,
-     token:String(env.REALITY_GITHUB_TOKEN||'').trim()});
+     token:String(env.REALITY_GITHUB_TOKEN||'').trim(),requireFrozenPrHead:true});
     if(observed.source_ref!==sourceRef||!HASH.test(observed.provider_proof_sha256||'')||
      !Number.isFinite(Date.parse(observed.checked_at||'')))
      fail('CURRENT_PROVIDER_READBACK_UNVERIFIED');
     return {status:'CURRENT_SOURCE_READBACK_VERIFIED',
      source_ref:sourceRef,provider_proof_sha256:observed.provider_proof_sha256,
      provider_checked_at:observed.checked_at,provider_updated_at:observed.provider_updated_at,
+     ...(/^[a-f0-9]{40}$/.test(observed.source_head_sha||'')?{source_head_sha:observed.source_head_sha}:{}),
      current_state:observed.current_state,source_title:observed.source_title,
      source_body_untrusted:String(observed.source_body||'').slice(0,4500)};
    }catch{return {status:'CURRENT_SOURCE_READBACK_UNVERIFIED',source_ref:sourceRef}}
@@ -747,7 +748,7 @@ export async function investigateOneSignedShiftContinuityIncident({
       reviewer_function_id:{type:'string',enum:roles.map(x=>x.function_id)},
       ...continuityProviderTextSchema(guidedRecovery,!!inquiry),
       ...(inquiry?{inquiry_candidates:temporalCandidateSchema(inquiry)}:{}),
-      ...(followup?{limitations:{type:'string',pattern:'^[\\s\\S]{20,800}$'}}:{}),
+      ...(followup?{limitations:{type:'string',pattern:'^[\\s\\S]{20,650}$'}}:{}),
       ...(guidedRecovery?{
        blocker_class:{type:'string',enum:GOVERNED_RECOVERY_CLASSES},
        next_governed_action:{type:'string',enum:inquiryRoutes(inquiry)}
@@ -776,7 +777,7 @@ export async function investigateOneSignedShiftContinuityIncident({
       'Estimate decision impact and evidence gathering effort from 1 (low) to 3 (high). '+
       'Maximize impact minus effort, preferring lower effort on ties. Keep each field concise. '+
       'Anchor the proposed test to the best question. No tool access or action replay. '+
-      (followup?'Use the returned readback to update the next question and route. Do not repeat the prior question. The readback verifies the read only, not lineage, cause, permissions or completion. Keep limitations under 800 characters. ': '')+
+      (followup?'Use the returned readback to update the next question and route. Do not repeat the prior question. The readback verifies the read only, not lineage, cause, permissions or completion. Keep limitations under 650 characters. ': '')+
       'A repeated failure needs different evidence. For RECONCILE_EFFECT_WITHOUT_REPLAY recommend '+
       'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY. For other non-null constraints recommend RECONCILE_EXISTING_ORIGINAL. ':
       'Form your own incident-specific diagnostic questions, including why a PRIOR investigation may itself have failed. ')+
@@ -904,38 +905,62 @@ export async function investigateOneSignedShiftContinuityIncident({
   modelCalls++;
   let proposal=parseContinuityModelInvestigation(response,roles,{guidedRecovery,inquiry,onSelection:value=>{selected=value}});
   let readbackTrace='';
-  // One bounded read-only observation, under the same investigation lease.
-  // Do not repeat a provider effect or equate source availability with a
-  // settled effect. More question breadth does not imply more permissions.
+  // A forecast and proposal are only current for the material source version
+  // used to reason about them. Reuse the signed read-only inquiry budget;
+  // a newer observation timestamp alone does not change that version.
   const target=inquiry?.targets.find(t=>t.id===selected?.target);
-  const enoughTime=Number.isFinite(responseDeadline)&&
-   responseDeadline-Date.now()>PPF_SOURCE_PROBE_MS+PPF_FOLLOWUP_MODEL_MS+PPF_RETURN_RESERVE_MS;
-  if(enoughTime&&canReadSource&&inquiry&&!inquiry.present.constraint&&!reservationReadback&&
-    target?.subject==='CURRENT_SOURCE_EVIDENCE_MISSING'&&
-    current.status==='CURRENT_SOURCE_READBACK_UNVERIFIED'&&
-    proposal.next_governed_action==='INVESTIGATE_EXISTING_HANDOFF'){
+  const inScope=canReadSource&&inquiry&&!inquiry.present.constraint&&!reservationReadback&&
+   Number.isFinite(responseDeadline);
+  const wasObserved=current.status==='CURRENT_SOURCE_READBACK_VERIFIED';
+  const enoughTime=ms=>responseDeadline-Date.now()>ms+PPF_RETURN_RESERVE_MS;
+  const sameSource=(a,b)=>a.provider_proof_sha256===b.provider_proof_sha256&&
+   (a.source_head_sha??null)===(b.source_head_sha??null);
+  const probe=async()=>{
    const signal=AbortSignal.timeout(PPF_SOURCE_PROBE_MS);
    const fresh=await readCanonicalSource((url,options={})=>fetchImpl(url,{
     ...options,signal:options.signal?AbortSignal.any([signal,options.signal]):signal
    }));
-   if(fresh.status==='CURRENT_SOURCE_READBACK_VERIFIED'&&
-     Date.parse(fresh.provider_checked_at)>=Date.now()-PPF_SOURCE_PROBE_MS&&
-     Date.parse(fresh.provider_checked_at)<=Date.now()&&
-     Number.isFinite(Date.parse(fresh.provider_updated_at||''))&&
-     Date.parse(fresh.provider_updated_at)<=Date.now()+120000&&
-     responseDeadline-Date.now()>PPF_FOLLOWUP_MODEL_MS+PPF_RETURN_RESERVE_MS){
+   const now=Date.now(),checked=Date.parse(fresh.provider_checked_at||'');
+   return fresh.status==='CURRENT_SOURCE_READBACK_VERIFIED'&&
+    checked>=now-PPF_SOURCE_PROBE_MS&&checked<=now&&
+    Number.isFinite(Date.parse(fresh.provider_updated_at||''))&&
+    Date.parse(fresh.provider_updated_at)<=now+120000?fresh:null;
+  };
+  const holdRevision=()=>{
+   stage='PPF_CURRENT_SOURCE_REVALIDATION';
+   fail('CURRENT_PROVIDER_READBACK_UNVERIFIED');
+  };
+  if(inScope&&(wasObserved||(
+    target?.subject==='CURRENT_SOURCE_EVIDENCE_MISSING'&&
+    current.status==='CURRENT_SOURCE_READBACK_UNVERIFIED'&&
+    proposal.next_governed_action==='INVESTIGATE_EXISTING_HANDOFF'&&
+    enoughTime(2*PPF_SOURCE_PROBE_MS+PPF_FOLLOWUP_MODEL_MS)))){
+   if(!enoughTime(PPF_SOURCE_PROBE_MS))holdRevision();
+   const fresh=await probe();
+   // Losing previously available proof is not the same as proving failure.
+   // Do not publish a new actionable proposal against the old observation.
+   if(wasObserved&&!fresh)holdRevision();
+   if(fresh&&(!wasObserved||!sameSource(current,fresh))){
+    if(!enoughTime(PPF_FOLLOWUP_MODEL_MS+PPF_SOURCE_PROBE_MS))holdRevision();
     const prior=selected,initialRoute=proposal.next_governed_action;
     const refreshed=Universe.projectTemporalInquiry({ownerId:claim.owner_id,sourceRef,
      time:ownerTime,incident:claim,recurrence,sourceVerified:true,sourceReadback:fresh,customerMission}).inquiry;
     response=await requestModel(buildPayload(refreshed,fresh,{
-     prior,observed:'EXACT_CURRENT_SOURCE_RETURNED',evidence_sha256:fresh.provider_proof_sha256,
+     prior,observed:wasObserved?'EXACT_CURRENT_SOURCE_CHANGED_DURING_INQUIRY':'EXACT_CURRENT_SOURCE_RETURNED',
+     prior_evidence_sha256:current.provider_proof_sha256??null,
+     prior_source_head_sha:current.source_head_sha??null,evidence_sha256:fresh.provider_proof_sha256,
      prior_route:initialRoute,root_cause_verified:false,execution_authorized:false
     }),PPF_FOLLOWUP_MODEL_MS,true);
     modelCalls++;
     proposal=parseContinuityModelInvestigation(response,roles,{guidedRecovery,inquiry:refreshed,priorInquiry:prior});
-    readbackTrace=' [PPF verified source read '+fresh.provider_proof_sha256+' after question "'+
-     prior.question+'". Route: '+initialRoute+' -> '+proposal.next_governed_action+
-     '. No effect, cause, or authority verified.]';
+    if(!enoughTime(PPF_SOURCE_PROBE_MS))holdRevision();
+    const finalRead=await probe();
+    if(!finalRead||!sameSource(fresh,finalRead))holdRevision();
+    readbackTrace=' [PPF question "'+prior.question+'". Source proof: '+
+     (current.provider_proof_sha256??'unavailable')+' -> '+fresh.provider_proof_sha256+
+     (current.source_head_sha||fresh.source_head_sha?
+      '. Head: '+(current.source_head_sha??'unknown')+' -> '+(fresh.source_head_sha??'unknown'):'')+
+     '. Route: '+initialRoute+' -> '+proposal.next_governed_action+'. Read only.]';
    }
   }
   const limitations=proposal.limitations+readbackTrace;
