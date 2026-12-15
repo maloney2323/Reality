@@ -179,7 +179,7 @@ jobs:
       - name: Pin the three-way provisional epistemic review rehearsal
         id: epistemic_scope
         run: |
-          if [[ "$(git rev-parse HEAD^)" == "289c582e7d7f6c2b4baff22f236f4404759bb6de" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+          if [[ "$(git rev-parse HEAD^)" == "b79ec9e118f48107d9694f8502b38dd6caa22152" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
             echo "armed=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Compare raw evidence, contextual discovery and bounded epistemic review
