@@ -152,6 +152,18 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           REALITY_REAL_SELECTIVE_TRANSFER_REHEARSAL: '1'
         run: node test/reality-selective-condition-transfer-rehearsal.mjs
+      - name: Pin the separate unscored learning discovery rehearsal
+        id: discovery_scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "321ddba2ceed6f20c7fcb83396352647b83d1d70" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Exercise unlabeled synthetic evidence through the governed discovery path
+        if: steps.discovery_scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_REAL_LEARNING_DISCOVERY_REHEARSAL: '1'
+        run: node test/reality-universe-learning-discovery-rehearsal.mjs
       - name: Compare unseen wording and evidence states with the real OpenAI model
         if: steps.scope.outputs.armed == 'true'
         env:
