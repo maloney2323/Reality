@@ -140,6 +140,18 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           REALITY_REAL_CONDITION_TRANSFER_REHEARSAL: '1'
         run: node test/reality-verified-condition-transfer-rehearsal.mjs
+      - name: Pin the selective transfer development rehearsal
+        id: selective_scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "52173cf84e5072ae729b8aebccdcce2f75e4c453" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Compare full, compact, and selective context against no lesson
+        if: steps.selective_scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_REAL_SELECTIVE_TRANSFER_REHEARSAL: '1'
+        run: node test/reality-selective-condition-transfer-rehearsal.mjs
       - name: Compare unseen wording and evidence states with the real OpenAI model
         if: steps.scope.outputs.armed == 'true'
         env:
