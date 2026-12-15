@@ -91,3 +91,64 @@ test('current decision excludes an explicitly corrected claim and its dependents
   const tampered={...correction,evidence_references:['unbound']};
   assert.equal(retrieveUniverseMemory([old,dependent,current,tampered],{...options,view:'CURRENT_DECISION'}).returned_count,3);
 });
+
+const scopedAt=(at,asKnownAt=at)=>({
+  continuityRootId:root,worldlineId:worldline,view:'CURRENT_DECISION',
+  assertionTime:`2026-10-01T${asKnownAt}Z`,effectiveAt:`2026-10-01T${at}Z`,
+});
+const at=(time)=>`2026-10-01T${time}Z`;
+const pointer=e=>({entry_id:e.entry_id,ledger_entry_hash:e.ledger_entry_hash});
+const verdict=(original,id,effect,effective,known)=>createLedgerCorrection({
+  correctionEntryId:id,originalEntry:original,correctionPayload:{observation:'separate scoped readback'},
+  effectiveTime:at(effective),assertionTime:at(known),
+  evidenceReferences:[`readback:${id}`],metadata:{decision_effect:effect}
+});
+
+test('a source correction reconsiders only conclusions whose required support no longer stands',()=>{
+  const a=entry('feed-a',at('08:00:00'),at('08:00:01'),{reading:'one'});
+  const b=entry('feed-b',at('08:01:00'),at('08:01:01'),{reading:'independent'});
+  const claim=(id,groups)=>entry(id,at('08:02:00'),at('08:02:02'),{statement:id},{
+    metadata:{decision_support:groups}
+  });
+  const supported=claim('still-supported',[[pointer(a)],[pointer(b)]]);
+  const bothRequired=claim('joint-support-required',[[pointer(a),pointer(b)]]);
+  const affected=claim('only-a',[[pointer(a)]]);
+  const descendant=entry('dependent',at('08:03:00'),at('08:03:01'),{statement:'dependent'},{
+    metadata:{decision_support:[[pointer(affected)]]}
+  });
+  const incorrectDigest=claim('mismatched-alternative',[[pointer(a)],[{
+    entry_id:b.entry_id,ledger_entry_hash:'not-the-attestation'
+  }]]);
+  const correction=verdict(a,'correction','RETROACTIVE_CORRECTION','08:00:00','08:04:00');
+  const data=[descendant,b,incorrectDigest,correction,affected,supported,bothRequired,a];
+  const earlier=retrieveUniverseMemory(data,scopedAt('08:05:00','08:03:30'));
+  const now=retrieveUniverseMemory(data,scopedAt('08:05:00'));
+  assert.deepEqual(now.entries.map(x=>x.entry_id),['still-supported','feed-b']);
+  assert.ok(earlier.entries.some(x=>x.entry_id===affected.entry_id));
+  assert.deepEqual(now.reconsider_entry_ids,[
+    'dependent','feed-a','joint-support-required','mismatched-alternative','only-a'
+  ]);
+  assert.ok(now.decision_reassessment.some(x=>x.entry_id==='only-a'&&x.reason==='SUPPORT_REASSESSMENT_REQUIRED'));
+  assert.equal(now.entries[0].ledger_entry_hash,supported.ledger_entry_hash);
+  assert.equal(now.correction_lineage[0].replacement_independently_verified,false);
+  assert.equal(now.execution_authorized,false);
+});
+
+test('supersession preserves past validity; an unresolved contradiction remains contested',()=>{
+  const original=entry('old-window',at('08:00:00'),at('08:01:00'),{limit:3});
+  const update=verdict(original,'new-window','SUPERSEDED_FROM_EFFECTIVE_TIME','09:00:00','09:05:00');
+  const challenger=entry('arrival-report',at('08:00:00'),at('08:02:00'),{reported:true});
+  const disputed=verdict(challenger,'contradictory-read','CONTESTED','08:00:00','09:06:00');
+  const rows=[original,update,challenger,disputed];
+  const query=(when,known)=>retrieveUniverseMemory(rows,scopedAt(when,known));
+  assert.ok(query('08:30:00','09:10:00').entries.some(x=>x.entry_id==='old-window'));
+  assert.ok(query('09:04:00','09:04:00').entries.some(x=>x.entry_id==='old-window'));
+  const view=query('09:10:00','09:10:00');
+  assert.ok(!view.entries.some(x=>x.entry_id==='old-window'||x.entry_id==='arrival-report'));
+  assert.deepEqual(Object.fromEntries(view.decision_reassessment.map(r=>[r.entry_id,r.reason])),{
+    'arrival-report':'CONTESTED','old-window':'SUPERSEDED_FROM_EFFECTIVE_TIME'
+  });
+  assert.deepEqual(view.correction_lineage.find(x=>x.decision_effect==='CONTESTED').evidence_refs,['readback:contradictory-read']);
+  assert.equal(view.correction_lineage.find(x=>x.decision_effect==='CONTESTED').replacement_independently_verified,false);
+  assert.equal(retrieveUniverseMemory(rows).returned_count,4);
+});

@@ -797,6 +797,7 @@ export async function investigateOneSignedShiftContinuityIncident({
      'Select two DISTINCT available role function IDs. '+
      'Do not generate executable SQL or claim permission to deploy. Do not '+
      'assign fixed employee names; select function IDs using the role roster. '+
+     (followup?'If a prior source basis is no longer current, treat the prior answer as historical. Reassess what depended on it; retain unrelated evidence. Do not infer when the actual change occurred, that a historical fact was false, or that a root cause is verified. ': '')+
      'Return only the specified fields. '+CONTINUITY_AUTONOMOUS_RESOLUTION_OBJECTIVE+' '+
      (infrastructureIncident?
       ' The recorded failure concerns an isolated Supabase branch. Identify the exact failed migration and provider error needed for causal proof. The branch status alone is NOT a cause. Do not reset the branch, copy credentials, change the scheduled worker, widen authority, or infer permission to mutate any environment. ': '')+
@@ -944,7 +945,9 @@ export async function investigateOneSignedShiftContinuityIncident({
     if(!enoughTime(PPF_FOLLOWUP_MODEL_MS+PPF_SOURCE_PROBE_MS))holdRevision();
     const prior=selected,initialRoute=proposal.next_governed_action;
     const refreshed=Universe.projectTemporalInquiry({ownerId:claim.owner_id,sourceRef,
-     time:ownerTime,incident:claim,recurrence,sourceVerified:true,sourceReadback:fresh,customerMission}).inquiry;
+     time:ownerTime,incident:claim,recurrence,sourceVerified:true,sourceReadback:fresh,
+     priorSourceReadback:current,priorBasisId:inquiry.future.basis_id,customerMission}).inquiry;
+    if(wasObserved&&!refreshed.present.knowledge_revision)holdRevision();
     response=await requestModel(buildPayload(refreshed,fresh,{
      prior,observed:wasObserved?'EXACT_CURRENT_SOURCE_CHANGED_DURING_INQUIRY':'EXACT_CURRENT_SOURCE_RETURNED',
      prior_evidence_sha256:current.provider_proof_sha256??null,

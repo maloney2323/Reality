@@ -1311,19 +1311,33 @@ test('scheduled architectural blocker reaches existing investigator with origina
     const input=JSON.parse(payload.input[1].content[0].text);
     const ppf=input.universe_ppf;
     const revised=input.universe_ppf_prior_inquiry_answer;
-    if(!revised)initialBasis=ppf.future.basis_id;
+    if(!revised){
+     initialBasis=ppf.future.basis_id;
+     assert.equal(ppf.present.knowledge_revision,undefined);
+    }
     if(revised){
      assert.equal(revised.observed,'EXACT_CURRENT_SOURCE_CHANGED_DURING_INQUIRY');
      assert.equal(revised.prior_evidence_sha256,hash('6'));
      assert.equal(revised.prior_source_head_sha,'a'.repeat(40));
      assert.notEqual(ppf.future.basis_id,initialBasis);
      assert.equal(revised.execution_authorized,false);
+     const correction=ppf.present.knowledge_revision;
+     assert.equal(correction.status,'PRIOR_SOURCE_BASIS_NO_LONGER_CURRENT');
+     assert.equal(correction.decision_memory_effect,'SUPERSEDED_FROM_EFFECTIVE_TIME');
+     assert.equal(correction.prior_basis_id,initialBasis);
+     assert.equal(correction.current_basis_id,ppf.future.basis_id);
+     assert.equal(correction.prior_historical_truth_disproved,false);
+     assert.equal(correction.unrelated_evidence_invalidated,false);
+     assert.equal(correction.effective_change_time_verified,false);
+     assert.equal(correction.execution_authorized,false);
+     assert.equal(ppf.targets.find(x=>x.subject==='REASSESS_SOURCE_DEPENDENT_CONCLUSIONS')?.anchor,ppf.future.basis_id);
     }
     return modelResponse({...proposal,employee_function_id:'repair',reviewer_function_id:'review',
      blocker_class:'CONTINUITY_HANDOFF_DEFECT',
      next_governed_action:revised?'REQUALIFY_EXISTING_CONTINUITY_SOURCE':'RUN_INDEPENDENT_FROZEN_TEST',
      resume_acceptance_condition:'Independently verify the exact frozen original has matching lineage.',
-     inquiry_candidates:[{...inquiryCandidate,target:ppf.targets[0].id,
+     inquiry_candidates:[{...inquiryCandidate,target:(revised?
+       ppf.targets.find(x=>x.subject==='REASSESS_SOURCE_DEPENDENT_CONCLUSIONS'):ppf.targets[0]).id,
       question:revised?'Which proof remains valid against the new source revision?':inquiryCandidate.question}]});
    }
   });

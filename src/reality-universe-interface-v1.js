@@ -10,6 +10,7 @@ import {stageClaimedChildSourcePlan} from './reality-final-loop-pr-source-handof
 import {projectOwnerRealityUniverseForChat,projectAuthenticatedChatMemory,projectOwnerCapabilityRegistry,projectUniverseClaimSnapshot}
  from './reality-chat-universe-cognitive-projection-v1.js';
 import {retrieveUniverseMemory} from './reality-universe-memory-retrieval-v0.1.js';
+import {createBitemporalLedgerEntry,createLedgerCorrection} from './reality-universe-bitemporal-ledger-v0.1.js';
 import {projectArchitectureSelfKnowledge} from './reality-evidence-grounded-self-audit-v1.js';
 import {readPinnedArchitectureManifest} from './reality-chat-self-visibility-v1.js';
 import {readSignedOwnerRegisteredCapabilities} from './reality-general-preview-capability-registry-v1.0.js';
@@ -239,7 +240,7 @@ function projectOwnerInquiryIntelligence(ownerId,time){
   execution_authorized:false,original_job_completed:false
  });
 }
-function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sourceVerified,sourceReadback,customerMission}={}){
+function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sourceVerified,sourceReadback,priorSourceReadback,priorBasisId,customerMission}={}){
  const e=incident?.source_evidence;
  if(!UUID.test(ownerId||'')||(!incident&&!validRef(sourceRef))||
   (incident&&(!e||incident.status!=='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'||
@@ -281,6 +282,51 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
   binding:incident.evidence_sha256,scope:[ownerId,incident.shift_id,incident.incident_id,incident.lease_id],
   sourceRef,sourceReadback,mission,constraint,proofGates:gates
  }):null;
+ // Both observations came through the exact read-only source reader for
+ // this signed incident. The prior observation survives as evidence of what
+ // was known, not evidence that its derived decision is still appropriate.
+ const priorObserved=priorSourceReadback?.status==='CURRENT_SOURCE_READBACK_VERIFIED'
+  &&priorSourceReadback.source_ref===sourceRef
+  &&/^sha256:[a-f0-9]{64}$/.test(priorSourceReadback.provider_proof_sha256||'')
+  &&Number.isFinite(Date.parse(priorSourceReadback.provider_checked_at||''));
+ const sourceChanged=!!(incident&&!constraint&&sourceVerified===true&&priorObserved
+  &&operational?.present?.source?.status==='CURRENT_SOURCE_READBACK_VERIFIED'
+  &&/^sha256:[a-f0-9]{64}$/.test(priorBasisId||'')&&priorBasisId!==operational.basis_id
+  &&Date.parse(sourceReadback.provider_checked_at)>=Date.parse(priorSourceReadback.provider_checked_at)
+  &&(priorSourceReadback.provider_proof_sha256!==sourceReadback.provider_proof_sha256||
+    (priorSourceReadback.source_head_sha??null)!==(sourceReadback.source_head_sha??null)));
+ let reassessment=null;
+ if(sourceChanged){
+  // Translate the two observed versions into the existing decision-memory
+  // view. This projection is read-only; the signed incident still owns the
+  // receipt, and neither checked_at asserts when the provider changed.
+  const scope={continuityRootId:e.continuity_root_id??incident.shift_id,worldlineId:incident.incident_id};
+  const checkedAt=sourceReadback.provider_checked_at;
+  const prior=createBitemporalLedgerEntry({...scope,entryId:priorBasisId,eventKind:'OBSERVATION',
+   sourceRef,effectiveTime:priorSourceReadback.provider_checked_at,assertionTime:priorSourceReadback.provider_checked_at,
+   payload:{source_proof_sha256:priorSourceReadback.provider_proof_sha256,observation_only:true},
+   evidenceReferences:[priorSourceReadback.provider_proof_sha256]});
+  const correction=createLedgerCorrection({correctionEntryId:operational.basis_id,originalEntry:prior,
+   correctionPayload:{source_proof_sha256:sourceReadback.provider_proof_sha256,observation_only:true},
+   effectiveTime:checkedAt,assertionTime:checkedAt,evidenceReferences:[sourceReadback.provider_proof_sha256],
+   metadata:{decision_effect:'SUPERSEDED_FROM_EFFECTIVE_TIME'}});
+  const decision=retrieveUniverseMemory([prior,correction],{...scope,assertionTime:checkedAt,
+   effectiveAt:checkedAt,view:'CURRENT_DECISION'});
+  reassessment=decision.decision_reassessment.find(row=>row.entry_id===priorBasisId)??null;
+ }
+ const revision=reassessment?freeze({
+  status:'PRIOR_SOURCE_BASIS_NO_LONGER_CURRENT', decision_memory_effect:reassessment.reason,
+  prior_basis_id:priorBasisId,current_basis_id:operational.basis_id,
+  prior_observed_at:priorSourceReadback.provider_checked_at??null,
+  current_observed_at:sourceReadback.provider_checked_at??null,
+  prior_source_proof_sha256:priorSourceReadback.provider_proof_sha256,
+  current_source_proof_sha256:sourceReadback.provider_proof_sha256,
+  prior_source_head_sha:priorSourceReadback.source_head_sha??null,
+  current_source_head_sha:sourceReadback.source_head_sha??null,
+  effective_change_time_verified:false,prior_historical_truth_disproved:false,
+  reconsider_source_dependent_conclusions:true,
+  unrelated_evidence_invalidated:false,execution_authorized:false
+ }):null;
  const targets=[];
  // Bind each model reference to this observation, not a reusable list index.
  const add=(dimension,subject,anchor)=>{
@@ -296,7 +342,9 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
   if(experience.current_source_knowledge_gap)add('PRESENT',gap.status,gap.continuity_observation_sha256);
   for(const gate of gates)
    add('PRESENT',gate,incident.evidence_sha256);
-  add('PRESENT',sourceVerified?'CURRENT_SOURCE_RELEVANCE':'CURRENT_SOURCE_EVIDENCE_MISSING',incident?.evidence_sha256??sourceRef);
+  add('PRESENT',sourceVerified?'CURRENT_SOURCE_RELEVANCE':'CURRENT_SOURCE_EVIDENCE_MISSING',
+   operational?.basis_id??incident?.evidence_sha256??sourceRef);
+  if(revision)add('PRESENT','REASSESS_SOURCE_DEPENDENT_CONCLUSIONS',revision.current_basis_id);
   add('FUTURE','INDEPENDENT_OUTCOME_REQUIRED',operational?.basis_id??e?.original_work_id??sourceRef);
  }
  return freeze({experience,inquiry:freeze({
@@ -304,7 +352,8 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
    observed_failure_kinds:failures?.length??null,root_cause_verified:false}),
   present:freeze({original_work_id:e?.original_work_id??null,source_observed:sourceVerified===true,
    continuity_head_changed:available&&incident?drift:null,constraint,
-   ...(operational?operational.present:{})}),
+   ...(operational?operational.present:{}),
+   ...(revision?{knowledge_revision:revision}:{})}),
   future:freeze({independent_proof_required:true,prediction_verified:false,
    ...(operational?{conditional_consequence:operational.future,basis_id:operational.basis_id}:{})}),
   ...(!incident?{owner_intelligence:projectOwnerInquiryIntelligence(ownerId,time)}:{}),
