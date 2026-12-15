@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
 import {buildRealityProposedEmployeeRoleDiscussionContext}
  from './reality-employee-identity-roster-v1.js';
+import {reviewExactEmployeeInquiry} from './reality-model-gateway-v0.1.js';
 import {outputText} from './reality-riley-native-model-draft-v1.js';
 import {Universe} from './reality-universe-interface-v1.js';
 import {readOwnerTimeHorizonEvidence}
@@ -354,5 +355,84 @@ export async function generateOneEmployeeTemporalInquiry({
    employee:claimed.employee,source_ref:claimed.source_ref,
    failed_stage:stage,model_invocations_completed:0
   });
+ }
+}
+
+// Signed-event inquiry deliberately does not use the owner-wide selector above.
+// Only the existing worker's trusted adapters may supply the one-use claim,
+// exact evidence reread and compare-and-record. No adapter is inferred from a
+// signed transport envelope: the envelope alone is not an inquiry grant.
+export async function generateExactSignedEmployeeTemporalInquiry({
+ scope,claimExact,readExact,review=reviewExactEmployeeInquiry,recordExact
+}={}){
+ const identity=['event_id','owner_id','shift_id','worker_run_id','original_work_id','employee',
+  'source_ref','continuity_revision','continuity_head_sha256','source_receipt_sha256'];
+ const matches=value=>identity.every(key=>value?.[key]===scope?.[key]);
+ const blocked=(why)=>safe('EXACT_EMPLOYEE_INQUIRY_WITHHELD',{reason:why,external_actions_authorized:false});
+ if(!scope||!['event_id','owner_id','shift_id','worker_run_id'].every(key=>UUID.test(scope[key]||''))||
+    !boundedText(scope.employee,1,100)||!boundedText(scope.original_work_id,1,240)||!boundedText(scope.source_ref,1,1024)||
+    !Number.isSafeInteger(scope.continuity_revision)||scope.continuity_revision<1||
+    !SHA.test(scope.continuity_head_sha256||'')||!SHA.test(scope.source_receipt_sha256||'')||
+    [claimExact,readExact,review,recordExact].some(fn=>typeof fn!=='function'))
+  return blocked('EXACT_INQUIRY_SCOPE_OR_ADAPTER_UNAVAILABLE');
+ const requested=Object.freeze(Object.fromEntries(identity.map(key=>[key,scope[key]])));
+ scope=requested;
+ const advisory=value=>value?.execution_authorized===false&&value?.installation_authorized===false&&
+  value?.external_actions_authorized===false&&value?.production_changed===false;
+ try{
+  const lease=await claimExact(requested);
+  if(!matches(lease)||!advisory(lease)||lease.status!=='EXACT_EMPLOYEE_INQUIRY_LEASED'||
+     !UUID.test(lease.claim_id||'')||lease.model_inquiry_authorized!==true)
+   return blocked('EXACT_ONE_USE_INQUIRY_LEASE_UNVERIFIED');
+  const leaseId=lease.claim_id;
+  const read=async()=>{
+   const snapshot=await readExact(Object.freeze({...requested,claim_id:leaseId}));
+   if(!matches(snapshot)||!advisory(snapshot)||snapshot.status!=='EXACT_EMPLOYEE_INQUIRY_EVIDENCE_CURRENT'||
+      snapshot.claim_id!==leaseId||snapshot.model_inquiry_authorized!==true||
+      !Array.isArray(snapshot.observations)||snapshot.observations.length<1||snapshot.observations.length>8||
+      !boundedText(snapshot.objective,1,4000))return null;
+   if(!snapshot.observations.every(row=>matches(row)&&boundedText(row.observation,1,1800)))return null;
+   return Object.freeze([
+    Object.freeze({id:'objective',observation:snapshot.objective}),
+    ...snapshot.observations.map((row,index)=>Object.freeze({id:'evidence_'+(index+1),observation:row.observation}))
+   ]);
+  };
+  const rows=await read();
+  if(!rows)return blocked('EXACT_INQUIRY_EVIDENCE_UNVERIFIED');
+  const basis=hash(JSON.stringify(rows));
+  const answer=await review({evidence:rows});
+  if(!answer||Object.keys(answer).sort().join(',')!=='evidence_ids,mode,next_step,reason'||
+     !['suggest','defer'].includes(answer.mode)||!boundedText(answer.reason,1,440)||
+     (answer.mode==='defer'?answer.next_step!=='':!boundedText(answer.next_step,1,360))||
+     !Array.isArray(answer.evidence_ids)||answer.evidence_ids.length>4||
+     !answer.evidence_ids.some(id=>id!=='objective')||
+     new Set(answer.evidence_ids).size!==answer.evidence_ids.length||
+     answer.evidence_ids.some(id=>!rows.some(row=>row.id===id)))
+   return blocked('ADVISORY_RESULT_NOT_EVIDENCE_BOUND');
+  const decision=Object.freeze({mode:answer.mode,reason:answer.reason,
+   next_step:answer.next_step,evidence_ids:Object.freeze([...answer.evidence_ids])});
+  const current=await read();
+  if(!current||hash(JSON.stringify(current))!==basis)
+   return blocked('INQUIRY_BASIS_CHANGED_DURING_REVIEW');
+  // The writer must compare current scope and basis atomically and settle
+  // this lease once, including a valid defer. A model result is never proof.
+  const decisionSha=hash(JSON.stringify(decision));
+  let receipt;
+  try{
+   receipt=await recordExact(Object.freeze({...requested,claim_id:leaseId,
+    basis_sha256:basis,decision_sha256:decisionSha,decision}));
+  }catch{return blocked('EXACT_INQUIRY_RESULT_UNCONFIRMED_NO_REPLAY')}
+  if(!matches(receipt)||!advisory(receipt)||receipt.status!=='EXACT_EMPLOYEE_INQUIRY_DURABLY_RECORDED'||
+     receipt.claim_id!==leaseId||receipt.basis_sha256!==basis||receipt.mode!==decision.mode||
+     receipt.decision_sha256!==decisionSha||
+     !SHA.test(receipt.receipt_sha256||''))
+   return blocked('EXACT_INQUIRY_RESULT_UNCONFIRMED_NO_REPLAY');
+  return safe(decision.mode==='defer'?'EXACT_EMPLOYEE_INQUIRY_DEFERRED':'EXACT_EMPLOYEE_INQUIRY_PROPOSED',{
+   event_id:scope.event_id,source_ref:scope.source_ref,original_work_id:scope.original_work_id,
+   receipt_sha256:receipt.receipt_sha256,basis_sha256:basis,
+   decision,independently_verified:false,external_actions_authorized:false
+  });
+ }catch{
+  return blocked('EXACT_INQUIRY_UNCONFIRMED_NO_REPLAY');
  }
 }
