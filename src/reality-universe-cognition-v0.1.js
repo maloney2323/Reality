@@ -775,7 +775,7 @@ export async function discoverLearningInUniverse({snapshot, asOf, reasoner, deci
   for (const review of answerReview.assessments) {
     if (!review || Object.keys(review).sort().join()!==[...fields,'index','evidence_ids','would_change_decision'].sort().join()||
         !Number.isInteger(review.index)||!candidates[review.index]||assessed.has(review.index)||
-        fields.some(k=>typeof review[k]!=='string'||review[k].length>350)||
+        fields.some(k=>typeof review[k]!=='string'||review[k].length>=350)||
         typeof review.would_change_decision!=='boolean'||
         !Array.isArray(review.evidence_ids)||review.evidence_ids.length>6)
       return reviewResult('ASSESSMENT_INVALID');

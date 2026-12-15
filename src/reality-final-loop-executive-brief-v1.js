@@ -165,6 +165,8 @@ export function projectRealityFinalLoopExecutiveBrief({
  const past=timeHorizon.past;
  return wrap('EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY',{
   owner_id:p.owner_id,shift_id:p.shift_id,
+  continuity_root_id:p.continuity_root_id,continuity_head_sha256:p.continuity_head_sha256,
+  continuity_revision:p.revision,
   priority_count:actionable.length,
   priority_items:Object.freeze(actionable),
   verified_terminal_excluded_count:terminal.size,
@@ -204,4 +206,66 @@ export function projectRealityFinalLoopExecutiveBrief({
     'An independently verified settlement request still needs durable atomic readback.':
    'One exact original is eligible for a separately authorized governed continuation.'
  });
+}
+
+// Contextual attention only. The existing canonical ordering, queue, signed
+// claims, and verifier results are deliberately not modified by this review.
+export async function assessExecutiveAttention({
+ executive, timeHorizon, review
+}={}){
+ const p=timeHorizon?.present;
+ const rows=executive?.priority_items;
+ const mission=executive?.customer_mission;
+ if(typeof review!=='function'||executive?.status!=='EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY'||
+    executive.decision_support_only!==true||executive.execution_authorized!==false||
+    executive.shared_continuity_guard_crosschecked!==true||
+    executive.owner_id!==p?.owner_id||executive.shift_id!==p?.shift_id||
+    !UUID.test(p.continuity_root_id||'')||executive.continuity_root_id!==p.continuity_root_id||
+    executive.continuity_head_sha256!==p.continuity_head_sha256||executive.continuity_revision!==p.revision||
+    !/^sha256:[a-f0-9]{64}$/.test(p.continuity_head_sha256||'')||
+    !Number.isSafeInteger(p.revision)||p.revision<1||
+    mission?.user_confirmed!==true||typeof mission.title!=='string'||
+    !mission.title.trim()||mission.title.length>700||
+    !Number.isSafeInteger(mission.goal_revision)||mission.goal_revision<1||
+    !Array.isArray(rows)||rows.length<2||rows.length>4||
+    !Array.isArray(p.obligations)||!Array.isArray(timeHorizon.future?.preparations)) return null;
+ // Pass only a bounded decision context. No raw provider payloads, grant
+ // material, owner identifiers, private links or receipt identifiers.
+ const choices=rows.map((row,i)=>{
+  const o=p.obligations.find(x=>x.source_ref===row.source_ref&&x.original_work_id===row.original_work_id);
+  const f=timeHorizon.future.preparations.find(x=>x.source_ref===row.source_ref&&x.original_work_id===row.original_work_id);
+  if(!o||!f||row.execution_authorized!==false||row.approval_granted!==false||
+     f.automatically_executable!==false||f.expected_outcome_verified!==false||
+     f.proposed_next_action!==row.required_next_evidence_action||
+     o.decision!==row.engine_decision)return null;
+  return Object.freeze({id:'w'+(i+1),current_state:o.decision,
+   reason:o.reason??null,required_evidence_action:row.required_next_evidence_action,
+   independent_acceptance_pending:row.independent_original_acceptance_pending});
+ });
+ if(choices.some(x=>x===null))return null;
+ const past=executive.universe_verified_experience;
+ const verifiedCount=past?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY'?
+  past.verified_experiences.length:null;
+ const context=Object.freeze({objective:mission.title,
+  past:Object.freeze({independent_shift_settlements:verifiedCount}),
+  present:Object.freeze({choices:Object.freeze(choices)}),
+  future:Object.freeze({independent_outcome_required:true,projections_are_not_outcomes:true})});
+ try{
+  const r=await review(context);
+  if(!r||Object.keys(r).sort().join()!=='choice,reason'||
+     typeof r.reason!=='string'||!r.reason.trim()||r.reason.length>=280) return null;
+  const i=choices.findIndex(c=>c.id===r.choice);
+  if(i<0&&r.choice!=='defer')return null;
+  const selected=rows[i]??null;
+  return Object.freeze({
+   status:selected?'EXECUTIVE_ATTENTION_SUGGESTED_PROVISIONALLY':'EXECUTIVE_ATTENTION_DEFERRED',
+   continuity_head_sha256:p.continuity_head_sha256,continuity_revision:p.revision,
+   mission_revision:mission.goal_revision,
+   source_ref:selected?.source_ref??null,original_work_id:selected?.original_work_id??null,
+   // Resolve the action locally, never from the model's response.
+   next_evidence_action:selected?.required_next_evidence_action??null,
+   reason:r.reason.trim(),read_only:true,independent_verification:false,
+   execution_authorized:false,original_job_completed:false
+  });
+ }catch{return null;}
 }

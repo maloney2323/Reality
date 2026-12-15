@@ -719,3 +719,70 @@ test('verified terminal return remains bound through Spine, Universe Past/Presen
  const wrong=feedback({canonicalView:current,parentOutcomes:outcomes([{...verified,parent_settlement_receipt_id:shift}]),sharedContinuityGuard:guard});
  assert.equal(wrong.status,'FINAL_LOOP_UNIVERSE_TERMINAL_RETURN_SCOPE_CONFLICT');
 });
+
+
+test('independent operational return informs contextual CEO attention but never advances a claim',async()=>{
+ const {assessExecutiveAttention}=await import('../src/reality-final-loop-executive-brief-v1.js');
+ const {projectRealityFinalLoopTimeHorizon}=await import('../src/reality-final-loop-time-horizon-v1.js');
+ const pendingRef='https://github.com/maloney2323/Reality/issues/1042';
+ const newRef='https://github.com/maloney2323/Reality/issues/1043';
+ const active=[
+  {original_work_id:'work:'+'2'.repeat(32),source_ref:pendingRef,decision:'REFRESH',
+   next_governed_action:'REOBSERVE_CURRENT_SOURCE',reason:'STALE_SOURCE_EVIDENCE',transition_committed:false},
+  {original_work_id:'work:'+'3'.repeat(32),source_ref:newRef,decision:'RECOVER',
+   next_governed_action:'RECONCILE_EXISTING_PARENT_BLOCKER',reason:'UNRESOLVED_PROVIDER_EVIDENCE',transition_committed:false}
+ ];
+ const sourceWork=[{...obligations[0],transition_committed:false,reason:'INDEPENDENT_RECOVERY_CANDIDATE_REQUIRED'},...active];
+ const engine={schema:'reality-final-loop-engine-v1',owner_id:owner,shift_id:shift,
+  continuity_root_id:root,continuity_head_sha256:hash('1'),revision:3,decisions:sourceWork,
+  original_job_completed:false,shift_completed:false,installation_authorized:false,production_changed:false};
+ const h=projectRealityFinalLoopTimeHorizon({engine});
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
+  owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('1'),
+  revision:3,observation_sha256:hash('8'),read_only:true,execution_authorized:false,
+  transition_committed:false,original_job_completed:false,
+  handoffs:sourceWork.map((o,i)=>({source_ref:o.source_ref,original_work_id:o.original_work_id,
+   continuity_identity_verified:true,qualifier_digest_verified:true,independent_original_outcome_verified:i===0,
+   universe_return_verified:i===0,execution_authorized:false}))};
+ const mission={status:'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY',owner_id:owner,
+  execution_authorized:false,goal_mutation_authorized:false,goal_outcome_verified:false,
+  mission:{title:'Determine whether a previously requested shipment was received before issuing a replacement.',
+   goal_revision:2,user_confirmed:true}};
+ const current=Universe.projectFinalLoopOperationalIntelligence({
+  canonicalView:{...view,time_horizon:h},parentOutcomes:outcomes([verified]),
+  sharedContinuityGuard:guard,customerMission:mission});
+ assert.equal(current.feedback.status,'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY');
+ assert.equal(current.feedback.verified_parent_count,1);
+ assert.equal(current.executive.status,'EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY');
+ assert.equal(current.executive.verified_terminal_excluded_count,1);
+ assert.equal(current.executive.primary_attention.source_ref,pendingRef);
+ let calls=0;
+ const request={executive:current.executive,timeHorizon:h,review:ctx=>{
+  calls++;
+  assert.deepEqual(ctx.present.choices.map(x=>x.id),['w1','w2']);
+  assert.equal(ctx.present.choices[1].required_evidence_action,active[1].next_governed_action);
+  assert.ok(!JSON.stringify(ctx).includes(receipt));
+  assert.ok(!JSON.stringify(ctx).includes(newRef));
+  assert.equal(ctx.objective,mission.mission.title);
+  return {choice:'w2',reason:'Reconcile the unresolved receipt before considering another shipment.'};
+ }};
+ const answer=await assessExecutiveAttention(request);
+ assert.equal(answer.status,'EXECUTIVE_ATTENTION_SUGGESTED_PROVISIONALLY');
+ assert.equal(answer.source_ref,newRef);
+ assert.equal(answer.next_evidence_action,active[1].next_governed_action);
+ assert.equal(answer.independent_verification,false);
+ assert.equal(answer.original_job_completed,false);
+ assert.equal(answer.execution_authorized,false);
+ assert.equal(current.executive.primary_attention.source_ref,pendingRef);
+ assert.deepEqual(current.executive.atomic_claim_candidates,[]);
+ assert.equal((await assessExecutiveAttention({...request,review:()=>({choice:'defer',
+  reason:'The evidence does not distinguish the options.'})})).original_work_id,null);
+ for(const malformed of [{choice:'w3',reason:'unknown'}, {choice:'w1',reason:'x'.repeat(280)},
+  {choice:'w1',reason:'test',execution_authorized:true}]){
+  assert.equal(await assessExecutiveAttention({...request,review:()=>malformed}),null);
+ }
+ assert.equal(await assessExecutiveAttention({...request,timeHorizon:{...h,
+  present:{...h.present,continuity_head_sha256:hash('2')}}}),null);
+ assert.equal(await assessExecutiveAttention({...request,executive:{...current.executive,customer_mission:null}}),null);
+ assert.equal(calls,1);
+});

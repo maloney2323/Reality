@@ -11,6 +11,8 @@ const {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGu
  validateUniverseAdmissionInventory}=Universe;
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
+import {assessExecutiveAttention} from '../../src/reality-final-loop-executive-brief-v1.js';
+import {reviewExecutiveAttention} from '../../src/reality-model-gateway-v0.1.js';
 export const maxDuration=18;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^sha256:[a-f0-9]{64}$/;
@@ -110,7 +112,7 @@ function futureDiscoveryProjection(value,now){
 // Shared owner-scoped readback for Home and employee inquiry context.
 // This reads existing ledgers; it cannot qualify, approve, create or dispatch work.
 export async function readOwnerTimeHorizonEvidence({
- ownerId,db,call=shiftRpc,now=Date.now(),env=process.env,onCore=null
+ ownerId,db,call=shiftRpc,now=Date.now(),env=process.env,onCore=null,executiveReview=null
 }={}){
  if(!UUID.test(ownerId||'')||!db||!Number.isFinite(now))
   throw Error('REALITY_TIME_OWNER_READ_INPUT_UNVERIFIED');
@@ -512,6 +514,16 @@ export async function readOwnerTimeHorizonEvidence({
    }
   }
 
+  // The authenticated owner endpoint can request contextual attention advice.
+  // Do not call it in the Chat temporal budget or signed execution path.
+  if(env.VERCEL_ENV==='preview'&&typeof executiveReview==='function'&&
+     finalLoopUniverseFeedback.status==='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
+     finalLoopUniverseFeedback.shared_continuity_guard_crosschecked===true){
+   const advice=await assessExecutiveAttention({executive:finalLoopOwner.executive,
+    timeHorizon:finalLoopOwner.time_horizon,review:executiveReview});
+   if(advice)finalLoopOwner=Object.freeze({...finalLoopOwner,executive_attention:advice});
+  }
+
   // Each horizon can fail independently; never represent missing evidence as
   // zero jobs, zero receipts, a completed task, or a fresh plan.
   return Object.freeze({
@@ -571,6 +583,7 @@ export default async function handler(req,res){
  if(Object.keys(req.query||{}).length)
   return res.status(400).json({ok:false,error:'REALITY_TIME_QUERY_SCOPE_DENIED'});
  try{
+  const requestStartedAt=Date.now();
   privateChatConfig();
   const session=await authenticatedChatSession(req,res);
   if(!session||!UUID.test(session.user_id))
@@ -579,7 +592,11 @@ export default async function handler(req,res){
   if(!db||db.url!==session.config?.url)
    return res.status(403).json({ok:false,error:'REALITY_TIME_PROJECT_MISMATCH'});
   const data=await readOwnerTimeHorizonEvidence({
-   ownerId:session.user_id,db
+   ownerId:session.user_id,db,
+   executiveReview:context=>{
+    const timeoutMs=Math.min(2200,requestStartedAt+15500-Date.now());
+    return timeoutMs>300?reviewExecutiveAttention({context,timeoutMs}):null;
+   }
   });
   return res.status(200).json(data);
  }catch(e){

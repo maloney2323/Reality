@@ -181,7 +181,10 @@
      brief.original_job_completed===false&&
      Number.isSafeInteger(brief.priority_count)&&
      brief.priority_count>=0&&brief.priority_count<=4&&
-     brief.priority_count===time.time_horizon?.present?.obligations?.length){
+     brief.priority_count===brief.priority_items?.length&&
+     isNonnegInt(brief.verified_terminal_excluded_count)&&
+     brief.priority_count+brief.verified_terminal_excluded_count===
+      time.time_horizon?.present?.obligations?.length){
    const needsAcceptance=brief.priority_items?.some(x=>
     x.independent_original_acceptance_pending===true);
    const native=brief.priority_native_diagnostic;
@@ -211,12 +214,26 @@
     ' frozen manifest(s), '+sourcePlans.plans.reduce(
      (sum,p)=>sum+p.proposed_scope_count,0)+
     ' proposed bounded review scopes; none admitted or executed.':'';
+   const attention=time.executive_attention;
+   const scopeMatches=attention?.continuity_head_sha256===time.continuity_head_sha256&&
+    attention?.continuity_revision===time.time_horizon?.present?.revision&&
+    attention?.mission_revision===brief.customer_mission?.goal_revision&&
+    attention?.execution_authorized===false&&attention?.independent_verification===false;
+   const suggested=scopeMatches&&attention?.status==='EXECUTIVE_ATTENTION_SUGGESTED_PROVISIONALLY'&&
+    brief.priority_items.find(x=>x.source_ref===attention.source_ref&&
+     x.original_work_id===attention.original_work_id&&
+     x.required_next_evidence_action===attention.next_evidence_action);
+   const adviceNote=suggested&&typeof attention.reason==='string'&&attention.reason.length<280?
+    ' Provisional CEO advice: look first at '+suggested.source_ref+
+    '. '+attention.reason:
+    scopeMatches&&attention?.status==='EXECUTIVE_ATTENTION_DEFERRED'?
+     ' CEO found no grounded reason to prefer one item.':'';
    executive.textContent='Executive briefing · '+brief.priority_count+
     ' current obligation(s). '+
     (needsAcceptance?
      'Customer-goal acceptance still needs independent proof.':
      'Inspect the governed next step before authorizing any effect.')+
-    nativeStatus+sourceNote+' This read does not authorize execution.';
+    nativeStatus+sourceNote+adviceNote+' This read does not authorize execution.';
   }else{
    executive.textContent=
     'Executive briefing · Final Loop owner proof view not yet verified. Existing Past, Present and Future remain read-only.';

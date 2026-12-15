@@ -877,6 +877,19 @@ export async function proposeUniverseLearning({observations, decision_context, m
     evidence_ids:{type:'array',items:{type:'string'}}}}}}});
 }
 
+// Executive prioritization over the existing owner-scoped PPF readback.
+export async function reviewExecutiveAttention({context,model=DEFAULT_MODEL,
+ apiKey=process.env.OPENAI_API_KEY,fetchImpl,timeoutMs=2200}={}){
+ const ids=context?.present?.choices?.map(x=>x.id);
+ if(!Array.isArray(ids)||ids.length<2||ids.length>4||
+    !ids.every((x,i)=>x==='w'+(i+1))||JSON.stringify(context).length>6000||
+    !Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>2500)return null;
+ return reviewBoundedData({model,apiKey,fetchImpl,name:'reality_executive_attention',
+  maxOutputTokens:220,timeoutMs,
+  instruction:'Advise the owner which existing evidence check deserves attention first given the stated objective and the supplied state. Compare the choices; defer if the record does not justify preferring one. Explain the distinction in one complete sentence, under 160 characters. Do not invent urgency, cost, capacity, obligations, completed outcomes or permissions. Never recommend bypassing blockers. This is a suggestion for attention, not execution, an independent verification, or a change to the work queue.',
+  data:context,properties:{choice:{type:'string',enum:['defer',...ids]},reason:{type:'string'}}});
+}
+
 // A separate, tool-free critique. It cannot certify a new fact, take an
 // action or save learning; Universe binds the result to the exact window.
 export async function assessUniverseLearning({observations, decision_context, candidates,
@@ -889,12 +902,12 @@ export async function assessUniverseLearning({observations, decision_context, ca
   if (JSON.stringify(data).length>42000) return null;
   return reviewBoundedData({model,apiKey,fetchImpl,name:'reality_learning_epistemic_assessment',
     includeResponseIdentity:true, maxOutputTokens:1350, timeoutMs:15000,
-    instruction:'Assess each candidate against the full supplied record, including contrary evidence. A citation verifies neither its own accuracy nor an inference from it. Keep only what the records support at the exact scope and time; you may preserve a narrower finding, but justify its wording independently of the original claim. Cite only supplied evidence IDs that support the resulting finding, once each. If no finding can be stated, leave the finding and evidence IDs empty. Preserve meaningful uncertainty and evidence that could resolve it without treating a plausible explanation as fact. Separately describe a concrete decision that would reasonably change relative to what was already known or planned; set would_change_decision to false when no change is justified, noting why if useful. Reaffirming the already planned action is not a changed decision; decide within the supplied objective and constraints. Further investigation counts only if it could resolve a material uncertainty that affects the decision. This is provisional reasoning, not a verification receipt, permission, or an instruction to act.',
+    instruction:'Assess each candidate against the full supplied record, including contrary evidence. A citation verifies neither its own accuracy nor an inference from it. Use one short, complete statement per field (target 160 characters); leave optional fields empty instead of clipping a thought. Keep only what the records support at the exact scope and time; you may preserve a narrower finding, but justify its wording independently of the original claim. Cite only supplied evidence IDs that support the resulting finding, once each. If no finding can be stated, leave the finding and evidence IDs empty. Preserve meaningful uncertainty and evidence that could resolve it without treating a plausible explanation as fact. Separately describe a concrete decision that would reasonably change relative to what was already known or planned; set would_change_decision to false when no change is justified, noting why if useful. Reaffirming the already planned action is not a changed decision; decide within the supplied objective and constraints. Further investigation counts only if it could resolve a material uncertainty that affects the decision. This is provisional reasoning, not a verification receipt, permission, or an instruction to act.',
     data,properties:{assessments:{type:'array',items:{type:'object',additionalProperties:false,
       required:['index','finding','evidence_ids','would_change_decision','decision_effect','uncertainty','resolving_evidence'],
-      properties:{index:{type:'integer'},finding:{type:'string',maxLength:350},
-        decision_effect:{type:'string',maxLength:350},uncertainty:{type:'string',maxLength:350},
-        resolving_evidence:{type:'string',maxLength:350},would_change_decision:{type:'boolean'},
+      properties:{index:{type:'integer'},finding:{type:'string'},
+        decision_effect:{type:'string'},uncertainty:{type:'string'},
+        resolving_evidence:{type:'string'},would_change_decision:{type:'boolean'},
         evidence_ids:{type:'array',maxItems:6,items:{type:'string',enum:[
           ...new Set([...observations,...decision_context].map(row=>row.evidence_id).filter(id=>typeof id==='string')),
         ]}}

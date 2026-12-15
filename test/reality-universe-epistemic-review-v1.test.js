@@ -98,3 +98,15 @@ test('bounded gateway has no tools or storage and treats quotes as untrusted dat
  assert.match(req.input[0].content,/untrusted/i);
  assert.equal(await assessUniverseLearning({observations:Array(33).fill({}),decision_context:[],candidates:[{}]}),null);
 });
+
+
+test('a finding clipped at the old provider character limit stays provisional and unusable',async()=>{
+ const out=await run(input=>{
+  const r=reply(input);
+  r.assessments[0].finding='x'.repeat(350);
+  return r;
+ });
+ assert.equal(out.provisional_review.status,'ASSESSMENT_INVALID');
+ assert.deepEqual(out.provisional_review.assessments,[]);
+ assert.equal(out.learning_persisted,false);
+});
