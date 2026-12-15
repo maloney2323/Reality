@@ -112,7 +112,7 @@ jobs:
       - name: Limit provider calls to the authorized qualification revision
         id: scope
         run: |
-          if [[ "$(git rev-parse HEAD^)" == "6bb48e521cafeb3a67f9d8e7ebd8baee68507cf8" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
+          if [[ "$(git rev-parse HEAD^)" == "d71b780581b9777a5b7d5fe31d02f0c00f3f263a" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml'; then
             echo "armed=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Compare unseen wording and evidence states with the real OpenAI model
@@ -120,6 +120,7 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
+          node --test --test-name-pattern='provider can choose only supplied provenance identifiers' test/reality-unified-semantic-review-v0.1.test.js
           REALITY_REAL_PUBLIC_REPLY=1 node --test --test-name-pattern='live OpenAI checks public reply scope' test/reality-chat-public-research-v1.test.js
           REALITY_REAL_OPERATIONAL_REPLY=1 node --test --test-name-pattern='live OpenAI reviews exact bilingual' test/reality-chat-proportional-readonly-v1.test.js
           REALITY_REAL_SHIFT_PLAN=1 node --test --test-name-pattern='live OpenAI' test/reality-owner-chat-shift-command-v1.test.js
