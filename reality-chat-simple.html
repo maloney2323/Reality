@@ -2561,7 +2561,7 @@ function attachUniverseReadback(node,conversationId,requestId){
     report.textContent='Checking Reality’s evidence…';
     try{
       const query=new URLSearchParams({conversation_id:conversationId,request_id:requestId,
-        universe_readback:'1'});
+        work_readback:'1',universe_readback:'1'});
       const data=await json(API+'?'+query,{signal:AbortSignal.timeout(10000)});
       const v=data.universe_readback;
       if(data.conversation_id!==conversationId||data.request_id!==requestId||

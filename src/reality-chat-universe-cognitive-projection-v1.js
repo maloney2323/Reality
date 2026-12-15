@@ -164,6 +164,11 @@ export function projectOwnerRealityUniverseForChat({
    signal_cleaner_transformation_receipt_id:x.signal_cleaner_transformation_receipt_id,
    expectation_comparison:projectComparisonEvidence({kind:'EXPECTATION_OUTCOME',observationRef:'independent-settlement:'+x.parent_settlement_receipt_id}),
    learning_status:x.learning_status,policy_mutation_authorized:false,
+   ...(e.verified_original_acceptance?.status==='EXACT_FROZEN_ACCEPTANCE_EFFECT_VERIFIED'&&
+     e.verified_original_acceptance.receipt_id===x.parent_settlement_receipt_id&&
+     e.verified_original_acceptance.outcome_event_id===x.source_outcome_event_id&&
+     e.verified_original_acceptance.execution_authorized===false?
+      {verified_original_acceptance:e.verified_original_acceptance}:{}),
    capability_improvement_measured:false,execution_authorized:false,
    ...(x.learning_chain_projection?.status==='LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT'&&
      x.learning_chain_projection.learning_delta?.source_outcome_id===x.source_outcome_event_id&&

@@ -200,10 +200,12 @@ test('the signed-in Chat control renders server evidence and refreshes without r
 
 test('the exact saved-turn endpoint reads evidence without replaying Chat or starting work',async()=>{
  const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
- const start=api.indexOf("  if(req.method==='GET'&&String(req.query?.universe_readback");
- const end=api.indexOf('  // Progress polling',start);
- assert.ok(start>=0&&end>start);
- const run=runInNewContext('(async ({req,res,session,conversationId})=>{'+api.slice(start,end)+'})',{
+ const helperStart=api.indexOf('async function readSavedWorkUniverse(');
+ const helperEnd=api.indexOf('export const maxDuration',helperStart);
+ const start=api.indexOf("  if(req.method==='GET'&&String(req.query?.work_readback");
+ const end=api.indexOf('  const history=await readPrivateChat',start);
+ assert.ok(helperStart>=0&&helperEnd>helperStart&&start>=0&&end>start);
+ const run=runInNewContext(api.slice(helperStart,helperEnd)+'\n(async ({req,res,session,conversationId})=>{'+api.slice(start,end)+'})',{
   validUuid:value=>value===id,
   readPrivateChatRequest:async(s,args)=>{
    assert.equal(args.conversationId,'owner-conversation');
@@ -220,9 +222,11 @@ test('the exact saved-turn endpoint reads evidence without replaying Chat or sta
   })))}),
   Universe
  });
- const args={req:{method:'GET',query:{universe_readback:'1',request_id:id}},
+ const args={req:{method:'GET',query:{work_readback:'1',universe_readback:'1',request_id:id}},
   res:{status:code=>({json:body=>({code,body})})},conversationId:'owner-conversation'};
- await assert.rejects(run({...args,session:{hasSource:false}}),{status:404});
+ const missing=await run({...args,session:{hasSource:false}});
+ assert.equal(missing.body.status,'NO_AUTHENTICATED_SAVED_USER_TURN');
+ assert.equal(missing.body.universe_readback,undefined);
  const result=await run({...args,session:{hasSource:true}});
  assert.equal(result.code,200);
  assert.equal(result.body.request_id,id);

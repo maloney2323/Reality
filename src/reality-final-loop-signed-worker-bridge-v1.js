@@ -160,6 +160,26 @@ function recoverVerifiedOperationalPosition(h){
 
 // Shared by the signed worker and the read-only owner projection after
 // matching the current scope and obligation. Absence is not application.
+// The owner and signed-worker views use the same exact provider proof checks.
+export function validProviderTerminalHandoff({scope:p,shiftId,job:j,handoff:o}={}){
+ const provider=o?.provider_terminal_receipt;
+ if(!p||!j||!provider)return false;
+ const r=provider.receipt;
+ return !(j.original_kind!=='REAL_REGISTERED_BUSINESS_ORIGINAL'||provider.status!=='INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK'||
+  provider.read_only!==true||provider.execution_authorized!==false||provider.production_changed!==false||
+  provider.original_job_completed!==true||provider.independent_original_outcome_verified!==true||provider.universe_return_verified!==true||
+  o.independent_original_outcome_verified!==true||o.universe_return_verified!==true||o.terminal_ledger_reconciled!==true||
+  !HASH.test(provider.receipt_sha256||'')||!HASH.test(provider.return_head_sha256||'')||
+  r?.schema!=='reality-provider-neutral-original-settlement-v1'||r.owner_id!==p.owner_id||r.shift_id!==shiftId||
+  r.original_work_id!==j.original_work_id||r.source_ref!==j.source_ref||r.continuity_root_id!==p.continuity_root_id||
+  !Number.isSafeInteger(r.prior_revision)||r.prior_revision>=p.revision||
+  r.source_proof_sha256!==j.source_proof_sha256||r.qualifier_receipt_sha256!==o.qualifier_receipt_sha256||
+  !UUID.test(r.receipt_id||'')||!UUID.test(r.universe_event_id||'')||
+  !UUID.test(r.independent_verifier_worker_run_id||'')||!UUID.test(r.publisher_worker_run_id||'')||
+  r.independent_verifier_worker_run_id===r.publisher_worker_run_id||!HASH.test(r.acceptance_contract_sha256||'')||
+  r.verified_effect_count!==1||r.execution_authorized!==false||r.production_changed!==false);
+}
+
 export function finalLoopReturnConflict({scope:p,shiftId,job:j,handoff:o}){
  const learning=o.verified_learning_application??null;
  const terminalReturn=o.verified_terminal_return_application??null;
@@ -315,20 +335,7 @@ export function verifySharedFinalLoopContinuityGuard({g,p,graph,shiftId}={}){
     }
     const provider=o.provider_terminal_receipt??null;
     if(provider!==null){
-     const r=provider.receipt;
-     if(j.original_kind!=='REAL_REGISTERED_BUSINESS_ORIGINAL'||provider.status!=='INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK'||
-      provider.read_only!==true||provider.execution_authorized!==false||provider.production_changed!==false||
-      provider.original_job_completed!==true||provider.independent_original_outcome_verified!==true||provider.universe_return_verified!==true||
-      o.independent_original_outcome_verified!==true||o.universe_return_verified!==true||o.terminal_ledger_reconciled!==true||
-      !HASH.test(provider.receipt_sha256||'')||!HASH.test(provider.return_head_sha256||'')||
-      r?.schema!=='reality-provider-neutral-original-settlement-v1'||r.owner_id!==graph.owner_id||r.shift_id!==shiftId||
-      r.original_work_id!==j.original_work_id||r.source_ref!==j.source_ref||r.continuity_root_id!==p.continuity_root_id||
-      !Number.isSafeInteger(r.prior_revision)||r.prior_revision>=p.revision||
-      r.source_proof_sha256!==j.source_proof_sha256||r.qualifier_receipt_sha256!==o.qualifier_receipt_sha256||
-      !UUID.test(r.receipt_id||'')||!UUID.test(r.universe_event_id||'')||
-      !UUID.test(r.independent_verifier_worker_run_id||'')||!UUID.test(r.publisher_worker_run_id||'')||
-      r.independent_verifier_worker_run_id===r.publisher_worker_run_id||!HASH.test(r.acceptance_contract_sha256||'')||
-      r.verified_effect_count!==1||r.execution_authorized!==false||r.production_changed!==false)
+     if(!validProviderTerminalHandoff({scope:p,shiftId,job:j,handoff:o}))
       return safe('FINAL_LOOP_SHARED_CONTINUITY_PROVIDER_SETTLEMENT_CONFLICT');
     }else if(j.original_kind==='REAL_REGISTERED_BUSINESS_ORIGINAL'&&(o.independent_original_outcome_verified===true||o.universe_return_verified===true))
      return safe('FINAL_LOOP_SHARED_CONTINUITY_PROVIDER_SETTLEMENT_REQUIRED');

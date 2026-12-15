@@ -11,13 +11,30 @@ const {projectOwnerFinalLoopTimeReadback,projectFinalLoopOwnerReviewedRecoveryGu
  validateUniverseAdmissionInventory}=Universe;
 import {inspectFinalLoopGovernedEngineering}
  from '../../src/reality-final-loop-governed-engineering-v1.js';
-import {finalLoopReturnConflict} from '../../src/reality-final-loop-signed-worker-bridge-v1.js';
+import {isCanonicalConnectorSourceRef as isConnectorSource}
+ from '../../src/reality-final-loop-canonical-handoff-v1.js';
+import {finalLoopReturnConflict,validProviderTerminalHandoff} from '../../src/reality-final-loop-signed-worker-bridge-v1.js';
 import {assessExecutiveAttention} from '../../src/reality-final-loop-executive-brief-v1.js';
 import {reviewExecutiveAttention} from '../../src/reality-model-gateway-v0.1.js';
 export const maxDuration=18;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^sha256:[a-f0-9]{64}$/;
 const WORK=/^work:[a-f0-9]{32}$/;
+const evidenceFields=(object,keys)=>Object.freeze(Object.fromEntries(keys.map(key=>[key,object[key]])));
+function checkedOwnerProviderReturn(g,scope,sourceProof){
+ if(!isConnectorSource(g.source_ref)||!SHA.test(sourceProof||'')||
+    !SHA.test(g.qualifier_receipt_sha256||'')||
+    !validProviderTerminalHandoff({scope,shiftId:scope.shift_id,
+     job:{original_kind:'REAL_REGISTERED_BUSINESS_ORIGINAL',original_work_id:g.original_work_id,
+      source_ref:g.source_ref,source_proof_sha256:sourceProof},handoff:g}))return null;
+ const p=g.provider_terminal_receipt;
+ return Object.freeze({...evidenceFields(p,['status','receipt_sha256','read_only','execution_authorized',
+  'original_job_completed','independent_original_outcome_verified','universe_return_verified','production_changed']),
+  receipt:evidenceFields(p.receipt,['owner_id','shift_id','original_work_id','source_ref','continuity_root_id',
+   'source_proof_sha256','receipt_id','universe_event_id','goal_event_id','acceptance_contract_sha256',
+   'independent_verifier_worker_run_id','publisher_worker_run_id','verified_effect_count','acceptance_kind',
+   'execution_authorized','production_changed'])});
+}
 const EMPLOYEES=new Set(['Avery','Riley','Quinn','Taylor','Casey',
  'Morgan','Jordan','Sage']);
 const ACTIVE=new Set(['QUEUED','RUNNING','AWAITING_EXACT_ORIGINAL_WORK']);
@@ -351,15 +368,18 @@ export async function readOwnerTimeHorizonEvidence({
        items.filter(x=>x.original_job_completed===true).length&&
       items.every(x=>
        WORK.test(x.original_work_id||'')&&
-       /^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/.test(
-        x.source_ref||'')&&
-       SHA.test(x.source_manifest_sha256||'')&&
+       (isConnectorSource(x.source_ref)?
+        x.original_job_completed===true&&SHA.test(x.source_proof_sha256||'')&&
+        SHA.test(x.provider_settlement_sha256||''):
+        /^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*$/.test(x.source_ref||'')&&
+        SHA.test(x.source_manifest_sha256||''))&&
        typeof x.independent_universe_verified==='boolean'&&
        x.independent_universe_verified===x.original_job_completed&&
        (x.original_job_completed?
         x.status==='INDEPENDENTLY_SETTLED_UNIVERSE_PAST'&&
-        /^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*#issuecomment-[1-9]\d*$/.test(
-         x.verified_provider_comment_url||'')&&
+        (isConnectorSource(x.source_ref)?x.verified_provider_comment_url==null:
+         /^https:\/\/github\.com\/maloney2323\/Reality\/pull\/[1-9]\d*#issuecomment-[1-9]\d*$/.test(
+          x.verified_provider_comment_url||''))&&
         UUID.test(x.verified_universe_outcome_event_id||'')&&
         UUID.test(x.parent_settlement_receipt_id||''):
         x.status==='PARENT_DELIVERY_UNFINISHED_PRESENT'&&
@@ -445,7 +465,14 @@ export async function readOwnerTimeHorizonEvidence({
        continuity_head_sha256:raw.continuity_head_sha256,
        revision:raw.revision,
        observation_sha256:raw.handoff_observation_sha256,
-       handoffs:Object.freeze(raw.obligations.map(g=>Object.freeze({
+       shift_signal_anchor:raw.shift_signal_anchor?evidenceFields(raw.shift_signal_anchor,[
+        'event_id','worldline_id','content_sha256','lineage_sha256','packet_id']):null,
+       handoffs:Object.freeze(raw.obligations.map(g=>{
+        const matched=finalLoopParentOutcomes.outcomes.filter(x=>
+         x.source_ref===g.source_ref&&x.original_work_id===g.original_work_id);
+        const provider=raw.executor_invoked===false&&matched.length===1?
+         checkedOwnerProviderReturn(g,current,matched[0].source_proof_sha256):null;
+        return Object.freeze({
         source_ref:g.source_ref,original_work_id:g.original_work_id,
         continuity_identity_verified:true,
         qualifier_digest_verified:g.qualifier_digest_verified===true,
@@ -453,8 +480,14 @@ export async function readOwnerTimeHorizonEvidence({
          g.independent_original_outcome_verified===true,
         universe_return_verified:g.universe_return_verified===true,
         ...ownerReturnEvidence(g),
+        ...(g.original_signal_anchor?{
+         source_proof_sha256:provider?.receipt.source_proof_sha256??g.original_signal_anchor.source_proof_sha256,
+         original_signal_anchor:evidenceFields(g.original_signal_anchor,['event_id','content_sha256',
+          'lineage_sha256','assertion_time','source_proof_sha256','goal_event_id','acceptance_contract_sha256'])
+        }:{}),
+        ...(provider?{provider_terminal_receipt:provider}:{}),
         execution_authorized:false,original_job_completed:false
-       }))),
+       })})),
        read_only:true,execution_authorized:false,
        transition_committed:false,original_job_completed:false
       });
@@ -470,6 +503,22 @@ export async function readOwnerTimeHorizonEvidence({
      read_only:true,execution_authorized:false,original_job_completed:false
     };
    }
+  }
+
+  // A provider outcome is not owner-visible Past unless both independent
+  // readers agree on the same original and receipt in the current guard.
+  if(finalLoopParentOutcomes.outcomes.some(x=>{
+   if(!isConnectorSource(x.source_ref))return false;
+   const entry=finalLoopSharedContinuityGuard.handoffs?.find(h=>
+    h.source_ref===x.source_ref&&h.original_work_id===x.original_work_id);
+   const proof=entry?.provider_terminal_receipt;
+   return !proof||proof.receipt_sha256!==x.provider_settlement_sha256||
+    proof.receipt.receipt_id!==x.parent_settlement_receipt_id||
+    proof.receipt.universe_event_id!==x.verified_universe_outcome_event_id;
+  })){
+   finalLoopParentOutcomes={status:'FINAL_LOOP_OWNER_PROVIDER_RETURN_NOT_RECONCILED',
+    owner_scope_verified:false,read_only:true,outcomes:[],parent_delivery_count:null,
+    verified_parent_count:null,unfinished_parent_count:null,execution_authorized:false};
   }
 
   // One owner/shift/root-bound Universe feedback projection over the

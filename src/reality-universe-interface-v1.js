@@ -522,7 +522,17 @@ function projectOwnerScopedFinalLoopObservations({ownerId,shiftId,time:ownerTime
    g.read_only!==true||g.execution_authorized!==false||
    g.original_job_completed!==false||g.transition_committed!==false))
   return freeze([]);
- return freeze([...f.observations]);
+ // Do not copy a supplied reflection. Reproject it on the same current
+ // guard and exact independent outcome before giving it to Chat cognition.
+ const scoped=projectGuardedUniverseExperience({ownerId,feedback:f,guard:g});
+ return freeze(f.observations.map(e=>{
+  const experience=scoped.verified_experiences.find(x=>x.source_ref===e.source_ref&&
+   x.original_work_id===e.original_work_id&&x.source_outcome_event_id===e.settlement_outcome_event_id&&
+   x.parent_settlement_receipt_id===e.settlement_receipt_id);
+  const {verified_original_acceptance:untrusted,...observation}=e;
+  const reflection=experience?.operational_signal_integrity?.verified_original_acceptance;
+  return freeze({...observation,...(reflection?{verified_original_acceptance:reflection}:{})});
+ }));
 }
 // Active owner intent is a view of the existing authenticated goal ledger,
 // not model inference, an additional goal store, or execution authority.

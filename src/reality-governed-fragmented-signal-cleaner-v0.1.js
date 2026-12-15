@@ -311,6 +311,20 @@ export function inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,hea
   (!sourceRef.startsWith('connector:')||(hasGoalContract&&provider?.receipt?.source_proof_sha256===a.source_proof_sha256&&
    provider.receipt.goal_event_id===a.goal_event_id&&provider.receipt.acceptance_contract_sha256===a.acceptance_contract_sha256&&
    provider.receipt.receipt_id===outcome.parent_settlement_receipt_id&&provider.receipt.universe_event_id===outcome.verified_universe_outcome_event_id));
+ const pr=provider?.receipt;
+ // This attested effect satisfies a frozen acceptance contract, not a model's
+ // prediction and not necessarily the owner's broader business purpose.
+ const exactAcceptance=settled&&sourceRef.startsWith('connector:')&&
+  provider.status==='INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK'&&
+  provider.read_only===true&&provider.execution_authorized===false&&
+  provider.production_changed===false&&provider.original_job_completed===true&&
+  provider.independent_original_outcome_verified===true&&provider.universe_return_verified===true&&
+  digest.test(provider.receipt_sha256||'')&&pr.owner_id===ownerId&&pr.shift_id===shiftId&&
+  pr.continuity_root_id===rootId&&pr.source_ref===sourceRef&&pr.original_work_id===originalWorkId&&
+  pr.acceptance_kind==='EXACT_REGISTERED_DRAFT_COMMIT'&&pr.verified_effect_count===1&&
+  uuid.test(pr.independent_verifier_worker_run_id||'')&&uuid.test(pr.publisher_worker_run_id||'')&&
+  pr.independent_verifier_worker_run_id!==pr.publisher_worker_run_id&&
+  pr.execution_authorized===false&&pr.production_changed===false;
  // The existing WORK event is an event anchor, not a raw-signal packet ID.
  // Use its recorded assertion time only as a deterministic projection basis;
  // the returned projection is not a newly observed provider effect.
@@ -333,6 +347,14 @@ export function inspectOperationalSignalReturn({guard,ownerId,shiftId,rootId,hea
   original_goal_outcome_comparison:projectComparisonEvidence({kind:'EXPECTATION_OUTCOME',
    referenceRef:hasGoalContract?'continuity-spine:'+a.goal_event_id:null,
    observationRef:settled?'independent-settlement:'+outcome.parent_settlement_receipt_id:null}),
+  verified_original_acceptance:exactAcceptance?{
+   status:'EXACT_FROZEN_ACCEPTANCE_EFFECT_VERIFIED',
+   goal_event_id:a.goal_event_id,acceptance_contract_sha256:a.acceptance_contract_sha256,
+   receipt_id:pr.receipt_id,outcome_event_id:pr.universe_event_id,
+   verified_effect_count:pr.verified_effect_count,receipt_sha256:provider.receipt_sha256,
+   forecast_accuracy_measured:false,causal_influence_verified:false,
+   broader_objective_verified:false,execution_authorized:false
+  }:null,
   recovery_observation_count:h.execution_spine_readback?.observations?.length||0,
   provider_source_exposure:sourceRef.startsWith('connector:')?'EXTERNAL_SOURCE_OBSERVED_NOT_CAUSATION':'SOURCE_REFERENCE_OBSERVED',
   raw_original_intent_preserved:null,causal_influence_verified:false,replay_authorized:false});

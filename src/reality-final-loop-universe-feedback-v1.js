@@ -409,6 +409,12 @@ export function projectFinalLoopUniverseFeedback({
    settlement_receipt_id:x.parent_settlement_receipt_id,
    settlement_outcome_event_id:x.universe_outcome_event_id,
    independent_original_settlement_verified:true,
+   // Carry knowledge time only from the exact persisted outcome. The
+   // independently observed external effective time may still be unknown.
+   assertion_time:experiences.find(e=>e.original_work_id===x.original_work_id&&
+    e.source_ref===x.source_ref&&e.source_outcome_event_id===x.universe_outcome_event_id)
+     ?.verified_experience_anchor?.assertion_time??null,
+   effective_time:null,
    // Carry the already crosschecked learning evidence on this same receipt;
    // do not create a second observation or imply an improved capability.
    verified_experience:experiences.find(e=>e.original_work_id===x.original_work_id&&
