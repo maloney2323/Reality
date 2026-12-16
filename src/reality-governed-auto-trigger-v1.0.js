@@ -886,15 +886,22 @@ export async function stimulateStandaloneUniverse({
   const prior=snapshot.prior_findings;
   if(prior!=null){
    const known=typeof prior.known_at==='string'?Date.parse(prior.known_at):NaN;
-   if(scope.kind!=='TEMPORAL_OBSERVATION'||options.length||option||
-      prior.source_ref!==scope.source_ref||!signedShiftSHA.test(prior.decision_receipt_sha256||'')||
-      !Number.isFinite(known)||known>Date.parse(snapshot.observations[0].known_at))return null;
+   const previousAnchor=Date.parse(snapshot.observations[0].known_at);
+   if(prior.source_ref!==scope.source_ref||!signedShiftSHA.test(prior.decision_receipt_sha256||'')||
+      !Number.isFinite(known)||known>previousAnchor)return null;
+   if(scope.kind==='TEMPORAL_OBSERVATION'){
+    if(options.length||option||rows.length!==1)return null;
+   }else if(prior.owner_id!==scope.owner_id||prior.read_only!==true||
+      prior.execution_authorized!==false||prior.independently_verified!==false||
+      !signedShiftSHA.test(prior.anchor_receipt_sha256||'')||
+      refs.has(prior.anchor_receipt_sha256)||known>=previousAnchor||rows.length>=8)return null;
    const historical=validateStandaloneUniverseDecision({mode:'defer',reason:'Historical advisory only',
     next_step:'',evidence_ids:['evidence_1'],findings:prior.findings},id=>/^evidence_[1-8]$/.test(id));
-   if(!historical?.findings?.length||rows.length!==1)return null;
-   rows.push({id:'evidence_2',observation:JSON.stringify({
+   if(!historical?.findings?.length)return null;
+   rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify({
     kind:'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED',source_ref:scope.source_ref,
     decision_receipt_sha256:prior.decision_receipt_sha256,known_at:prior.known_at,
+    ...(scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?{prior_anchor_receipt_sha256:prior.anchor_receipt_sha256}:{}),
     findings:historical.findings.map(({kind,finding,reconsider_if,temporal_links})=>({kind,finding,reconsider_if,
      // Old IDs belonged to the earlier evidence packet. Keep the earlier
      // reasoning, but don't present those IDs as citations in this inquiry.

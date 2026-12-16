@@ -84,6 +84,41 @@ test('a changed second source prevents the previously grounded decision from rec
  },recordExact:async()=>assert.fail('stale decision reached recording')});
  assert.equal(r.status,'UNIVERSE_WAKE_BASIS_CHANGED');
 });
+test('external changes can reconsider a same-owner advisory without importing old citations or authority',async()=>{
+ const f=fixture();
+ const prior={owner_id:owner,source_ref:source,read_only:true,execution_authorized:false,
+  independently_verified:false,anchor_receipt_sha256:sha('c'),decision_receipt_sha256:sha('d'),
+  known_at:'2026-12-15T12:00:00Z',findings:[{kind:'CONDITIONAL_POSSIBILITY',
+   finding:'The earlier quantity may suffice.',reconsider_if:'An updated count changes availability.',
+   evidence_ids:['evidence_1']}]};
+ let rec;
+ const opts={...f.args,async readExact(s){return {...await f.args.readExact(s),prior_findings:prior};},
+  async review({evidence,universePPF}){
+   const saved=JSON.parse(evidence[2].observation);
+   assert.equal(saved.kind,'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED');
+   assert.equal(saved.prior_anchor_receipt_sha256,sha('c'));
+   assert.equal(saved.current_applicability_verified,false);
+   assert.equal(saved.findings[0].evidence_ids,undefined);
+   assert.deepEqual(universePPF.evidence_horizons.past.known_before_anchor,['evidence_3']);
+   return {mode:'defer',reason:'The earlier estimate is not a verified count.',next_step:'',evidence_ids:['evidence_1']};
+  },async recordExact(s){rec=s;return f.args.recordExact(s);}};
+ assert.equal((await stimulateStandaloneUniverse(opts)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.equal(rec.prior_advisory_receipt_sha256,sha('d'));
+ const x=fixture();
+ for(const bad of [{owner_id:event},{source_ref:'provider:other'},{independently_verified:true},
+  {anchor_receipt_sha256:sha('a')},{known_at:when}]){
+   const result=await stimulateStandaloneUniverse({...opts,claimExact:x.args.claimExact,
+    readExact:async s=>({...await x.args.readExact(s),prior_findings:{...prior,...bad}}),
+    review:async()=>assert.fail('unscoped prior reached reasoning')});
+   assert.equal(result.status,'UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
+ }
+ let reads=0;
+ const changed=await stimulateStandaloneUniverse({...opts,claimExact:x.args.claimExact,async readExact(s){
+  return {...await x.args.readExact(s),prior_findings:{...prior,decision_receipt_sha256:++reads===1?sha('d'):sha('e')}};
+ },recordExact:async()=>assert.fail('changed history reached recording')});
+ assert.equal(changed.status,'UNIVERSE_WAKE_BASIS_CHANGED');
+});
+
 test('no supplied objective is required only in standalone gateway mode',async()=>{
  const evidence=[{id:'evidence_1',observation:'Ordinary observation'}];
  const fetchImpl=async()=>{throw Error('no transport expected for malformed model request')};
@@ -373,7 +408,12 @@ test('one Universe inquiry preserves all relevant directions as one evidence-lin
  const input=JSON.parse(sent.input[1].content);
  assert.deepEqual(input.universe_ppf.evidence_horizons.past.known_before_anchor,['evidence_2']);
  assert.deepEqual(input.universe_ppf.evidence_horizons.future.future_effective_claims,['evidence_3']);
- assert.ok(input.evidence.every(e=>!e.observation.includes(modelAnswer.findings[0].finding)));
+ assert.ok(input.evidence.every(e=>!JSON.stringify(e).includes(modelAnswer.findings[0].finding)));
+ assert.deepEqual(input.evidence.map(e=>[e.id,e.effective_period,e.knowledge_period]),[
+  ['evidence_1','AT_ANCHOR','KNOWN_AT_OR_AFTER_ANCHOR'],
+  ['evidence_2','PAST','KNOWN_BEFORE_ANCHOR'],
+  ['evidence_3','FUTURE','KNOWN_AT_OR_AFTER_ANCHOR']]);
+ assert.equal(input.evidence[1].source.untrusted_observation,observations[1].text);
  assert.ok(sent.text.format.schema.properties.findings.items.required.includes('temporal_links'));
  assert.match(sent.input[0].content,/not as three summaries/);
  assert.deepEqual(recorded.decision,modelAnswer);
