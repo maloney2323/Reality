@@ -33,7 +33,15 @@ jobs:
         id: node_tests
         shell: bash
         run: |
+          # The frozen #201 holdout imports a candidate staged by its dedicated
+          # workflow. Use the same checked-in fixture here without installing it
+          # into the application or changing the frozen assertions.
+          candidate="src/reality-extensions/reality-continuity-settlement-reconciler.mjs"
+          test ! -e "$candidate" && test ! -L "$candidate"
           log="$(mktemp)"
+          trap 'rm -f -- "$candidate" "$log"' EXIT
+          mkdir -p "$(dirname "$candidate")"
+          cp evidence/reality-201-corrected-candidate/reality-continuity-settlement-reconciler.mjs "$candidate"
           result=0
           npm test >"$log" 2>&1 || result=$?
           cat "$log"
