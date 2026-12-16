@@ -6,12 +6,14 @@ on:
       - 'src/reality-universe-memory-retrieval-v0.1.js'
       - 'src/reality-universe-bitemporal-ledger-v0.1.js'
       - 'test/reality-universe-memory-retrieval-v0.1.test.js'
+      - 'scripts/qualify-reality-universe-relations-v1.mjs'
       - '.github/workflows/reality-universe-memory-retrieval-v0.1.yml'
   pull_request:
     paths:
       - 'src/reality-universe-memory-retrieval-v0.1.js'
       - 'src/reality-universe-bitemporal-ledger-v0.1.js'
       - 'test/reality-universe-memory-retrieval-v0.1.test.js'
+      - 'scripts/qualify-reality-universe-relations-v1.mjs'
       - '.github/workflows/reality-universe-memory-retrieval-v0.1.yml'
 
 jobs:
