@@ -439,22 +439,40 @@ export function deriveCognitiveConsequences(state) {
 
 // A source-scoped forecast is a conditional decision aid, never observed truth.
 // Called only after Universe admits the signed incident and verifies its scope.
+// Same model judgment for both entry points; authority is checked separately.
+export const OPERATIONAL_INQUIRY_COURSE_GUIDANCE =
+  'Distinguish past evidence from current observations and conditional future consequences. ' +
+  'Compare keeping the current approach with any credible alternative. A working approach can warrant reconsideration if the potential benefit justifies switching; otherwise retain it. ' +
+  'Identify uncertainty that could change the judgment. Past results do not prove present applicability, future outcomes, or authority.';
+
 export function projectOperationalInquiryHorizon({
-  binding, scope, sourceRef, sourceReadback, mission, constraint, proofGates=[], guardedHistory=[],
+  binding, scope, sourceRef, sourceReadback, qualifierReadback, mission, constraint, proofGates=[], guardedHistory=[],
 } = {}) {
   const sha = /^sha256:[a-f0-9]{64}$/;
   if (!sha.test(binding || '')) return null;
-  const exact = !!sourceRef && sourceReadback?.source_ref === sourceRef &&
+  const provider = !!sourceRef && sourceReadback?.source_ref === sourceRef &&
     sourceReadback.status === 'CURRENT_SOURCE_READBACK_VERIFIED' &&
     sha.test(sourceReadback.provider_proof_sha256 || '') &&
     Number.isFinite(Date.parse(sourceReadback.provider_checked_at || ''));
+  const qualifier = !provider && !!sourceRef && qualifierReadback?.source === sourceRef &&
+    qualifierReadback.kind === 'CURRENT_INDEPENDENT_QUALIFIER_OBSERVATION' &&
+    sha.test(qualifierReadback.current_qualifier_receipt || '') &&
+    Number.isFinite(Date.parse(qualifierReadback.observed_at || ''));
+  const exact = provider || qualifier;
+  const head = provider ? sourceReadback.source_head_sha : qualifierReadback?.source_head;
+  const expectedContract = qualifier && sha.test(qualifierReadback.expected_acceptance_contract_sha256 || '') ?
+    qualifierReadback.expected_acceptance_contract_sha256 : null;
   const source = Object.freeze({
-    status: exact ? 'CURRENT_SOURCE_READBACK_VERIFIED' : 'CURRENT_SOURCE_READBACK_UNVERIFIED',
-    proof_ref: exact ? sourceReadback.provider_proof_sha256 : null,
-    head_sha: exact && /^[a-f0-9]{40}$/.test(sourceReadback.source_head_sha || '') ? sourceReadback.source_head_sha : null,
-    checked_at: exact ? sourceReadback.provider_checked_at : null,
+    status: provider ? 'CURRENT_SOURCE_READBACK_VERIFIED' :
+      qualifier ? 'CURRENT_QUALIFIER_READBACK_VERIFIED' : 'CURRENT_SOURCE_READBACK_UNVERIFIED',
+    proof_ref: provider ? sourceReadback.provider_proof_sha256 :
+      qualifier ? qualifierReadback.current_qualifier_receipt : null,
+    head_sha: exact && /^[a-f0-9]{40}$/.test(head || '') ? head : null,
+    checked_at: provider ? sourceReadback.provider_checked_at :
+      qualifier ? qualifierReadback.observed_at : null,
   });
-  const basis = Object.freeze([binding, source.proof_ref, source.head_sha, mission?.goal_transition_receipt_id || null]);
+  const basis = Object.freeze([binding, source.proof_ref, source.head_sha,
+    mission?.goal_transition_receipt_id || null, ...(qualifier ? [expectedContract] : [])]);
   const condition = constraint || (exact ? 'INDEPENDENT_PROOF_GATES_REMAIN' : 'EXACT_CURRENT_SOURCE_UNVERIFIED');
   // An exact past outcome can inform a forecast, not certify it. Use only
   // observations already known by the current observation, from this source.
@@ -477,13 +495,14 @@ export function projectOperationalInquiryHorizon({
   const basisId = 'sha256:' + digest([basis, scope, sourceRef, condition, proofGates]);
   // Scope the reasoning to one objective, observation and evidence set.
   // The existing signed-work basis stays unchanged; this is advisory context.
-  const comparison = exact && !constraint && mission?.goal_transition_receipt_id ?
+  const comparison = exact && !constraint && (mission?.goal_transition_receipt_id || expectedContract) ?
     Object.freeze({
       basis_id: 'sha256:' + digest([basisId, history]),
       current_source_proof: source.proof_ref,
       current_source_head: source.head_sha,
       current_source_observed_at: source.checked_at,
-      objective_receipt_ref: mission.goal_transition_receipt_id,
+      objective_receipt_ref: mission?.goal_transition_receipt_id || null,
+      ...(expectedContract ? {expected_acceptance_contract_sha256: expectedContract} : {}),
       prior_verified_outcomes: Object.freeze(history),
       current_applicability_verified: false,
       forecast_verified: false,
@@ -496,11 +515,41 @@ export function projectOperationalInquiryHorizon({
     future: Object.freeze({
       kind: 'PREDICTION', status: 'CONDITIONAL_NOT_VERIFIED', condition, basis,
       open_proof_gates: Object.freeze([...proofGates]),
+      ...(qualifier ? {expected_acceptance_contract_sha256: expectedContract,
+        exact_acceptance_outcome_verified: false} : {}),
       assumed_provider_effect: false, assumed_job_completion: false,
       // A consumer must recompute against its own current readback before use.
       invalidated_when_basis_changes: true, execution_authorized: false,
     }),
   });
+}
+
+// Only call after the existing exact signed claim has read private Ledger
+// observations. A text payload cannot establish scope or supply authority.
+export function projectSignedQualifierInquiryHorizon({scope,evidence,binding}={}){
+ const read=id=>{
+  try{return JSON.parse(evidence?.find(row=>row.id===id)?.observation??'null')}
+  catch{return null}
+ };
+ const current=read('evidence_1'),prior=read('evidence_2');
+ const validGates=value=>Array.isArray(value)&&value.length<=32&&value.every(
+  gate=>typeof gate==='string'&&/^[A-Z][A-Z0-9_]{2,95}$/.test(gate));
+ if(!scope||!current||!prior||current.kind!=='CURRENT_INDEPENDENT_QUALIFIER_OBSERVATION'||
+  prior.kind!=='PAST_SUBSCRIBED_QUALIFIER_EVIDENCE'||current.source!==scope.source_ref||prior.source!==scope.source_ref||
+  prior.subscribed_receipt!==scope.source_receipt_sha256||prior.continuity_revision!==scope.continuity_revision||
+  current.current_qualifier_receipt===prior.subscribed_receipt||
+  prior.proves_job_failed!==false||prior.proves_job_completed!==false||
+  current.original_final_receipt_verified!==false||
+  !validGates(current.unsatisfied_gates)||(prior.unresolved_gates!==null&&!validGates(prior.unresolved_gates)))return null;
+ const view=projectOperationalInquiryHorizon({binding,sourceRef:scope.source_ref,qualifierReadback:current,
+  scope:[scope.owner_id,scope.shift_id,scope.original_work_id,scope.event_id],
+  proofGates:current.unsatisfied_gates});
+ if(view?.present.source.status!=='CURRENT_QUALIFIER_READBACK_VERIFIED')return null;
+ return Object.freeze({...view,
+  past:Object.freeze({receipt_ref:prior.subscribed_receipt,
+   unresolved_proof_gates:prior.unresolved_gates===null?null:Object.freeze([...prior.unresolved_gates]),
+   verified_outcomes:null,proves_job_failed:false,proves_job_completed:false}),
+  execution_authorized:false,replay_authorized:false});
 }
 
 export function buildReasonerContext(state, consequences = []) {

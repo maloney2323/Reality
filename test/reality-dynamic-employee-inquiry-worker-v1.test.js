@@ -1,5 +1,5 @@
 import test from 'node:test';
-import {projectOperationalInquiryHorizon} from '../src/reality-universe-cognition-v0.1.js';
+import {projectOperationalInquiryHorizon,projectSignedQualifierInquiryHorizon,OPERATIONAL_INQUIRY_COURSE_GUIDANCE} from '../src/reality-universe-cognition-v0.1.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
@@ -431,7 +431,7 @@ test('a current, non-failure signal is a provisional opportunity tied to the ori
   assert.equal(comparison.current_source_proof,provider.provider_proof_sha256);
   assert.deepEqual(comparison.prior_verified_outcomes,[]);
   assert.equal(comparison.forecast_verified,false);
-  assert.match(p.input[0].content[0].text,/working approach can warrant reconsideration/);
+  assert.ok(p.input[0].content[0].text.includes(OPERATIONAL_INQUIRY_COURSE_GUIDANCE));
   return review(p);
  };
  const result=await generate(f.options);
@@ -549,4 +549,29 @@ test('course comparison uses past same-source receipts, not later or unrelated o
   {mission:null},{sourceReadback:{...input.sourceReadback,source_ref:ref+'1'}}]){
   assert.equal(projectOperationalInquiryHorizon({...input,...override,guardedHistory:[record]}).course_comparison,null);
  }
+});
+
+test('shared Universe projection rejects qualifier evidence from another source or revision',()=>{
+ const scope={source_ref:ref,source_receipt_sha256:proof,continuity_revision:4,
+  owner_id:owner,original_work_id:'work:'+'4'.repeat(32)};
+ const acceptance='sha256:'+'b'.repeat(64);
+ const prior={kind:'PAST_SUBSCRIBED_QUALIFIER_EVIDENCE',source:ref,continuity_revision:4,
+  subscribed_receipt:proof,unresolved_gates:['OLD_GAP'],proves_job_failed:false,proves_job_completed:false};
+ const current={kind:'CURRENT_INDEPENDENT_QUALIFIER_OBSERVATION',source:ref,
+  current_qualifier_receipt:'sha256:'+'e'.repeat(64),observed_at:'2026-12-16T11:00:00.000Z',
+  unsatisfied_gates:['CURRENT_GAP'],expected_acceptance_contract_sha256:acceptance,
+  original_final_receipt_verified:false};
+ const read=(a,b)=>projectSignedQualifierInquiryHorizon({scope,binding:proof,
+  evidence:[{id:'evidence_1',observation:JSON.stringify(a)},{id:'evidence_2',observation:JSON.stringify(b)}]});
+ const r=read(current,prior);
+ assert.equal(r.past.verified_outcomes,null);
+ assert.equal(r.present.source.status,'CURRENT_QUALIFIER_READBACK_VERIFIED');
+ assert.equal(r.future.expected_acceptance_contract_sha256,acceptance);
+ assert.equal(r.future.exact_acceptance_outcome_verified,false);
+ assert.equal(r.course_comparison.objective_receipt_ref,null);
+ assert.equal(r.execution_authorized,false);
+ assert.equal(read({...current,source:ref+'1'},prior),null);
+ assert.equal(read(current,{...prior,continuity_revision:5}),null);
+ assert.equal(read(current,{...prior,proves_job_completed:true}),null);
+ assert.equal(read({...current,expected_acceptance_contract_sha256:null},prior).course_comparison,null);
 });

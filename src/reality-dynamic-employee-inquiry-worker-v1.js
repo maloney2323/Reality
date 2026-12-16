@@ -7,6 +7,8 @@ import {shiftRpc} from './reality-governed-shift-boundary-v1.js';
 import {buildRealityProposedEmployeeRoleDiscussionContext}
  from './reality-employee-identity-roster-v1.js';
 import {reviewExactEmployeeInquiry} from './reality-model-gateway-v0.1.js';
+import {OPERATIONAL_INQUIRY_COURSE_GUIDANCE,projectSignedQualifierInquiryHorizon}
+ from './reality-universe-cognition-v0.1.js';
 import {outputText} from './reality-riley-native-model-draft-v1.js';
 import {Universe} from './reality-universe-interface-v1.js';
 import {readOwnerTimeHorizonEvidence}
@@ -303,7 +305,7 @@ export async function generateOneEmployeeTemporalInquiry({
      'Use any relevant Past, Present and Future perspectives; do not force a question where evidence is absent. A verified improvement or a plausible opportunity can matter even when no failure occurred. Distinguish those, ordinary activity, and unresolved evidence. '+
      'Use universe_ppf targets to find gaps. Compare plausible explanations and prioritize independent evidence that could disprove your leading one. '+
      'Use optional universe_ppf.owner_intelligence to distinguish current-proof, historical-refresh and qualification gaps when assessing the value of this exact inquiry. Aggregate counts are not evidence about this source, not authority, and must not justify replay or new work. Null means unavailable, not zero. '+
-     'When course_comparison is present, compare continuing the current approach with any credible alternative the evidence supports. A working approach can warrant reconsideration if the expected benefit exceeds the switching cost; if the evidence does not show a better course, say so. Treat prior outcomes as context, not proof they apply now. State what assumption could reverse the comparison, without presenting a forecast as fact. '+
+     OPERATIONAL_INQUIRY_COURSE_GUIDANCE+' '+
      'State how a contrary observation would change the recommendation. Missing history is unknown, never evidence of failure. '+
      'Propose concise categories that fit the source, not a fixed list. A hypothesis, inference or prediction is not verified. '+
      'State the evidence needed for each candidate. Select exactly one candidate verbatim as question; only it is recorded by this claim. '+
@@ -492,7 +494,8 @@ export async function generateExactSignedEmployeeTemporalInquiry({
   const rows=await read();
   if(!rows)return blocked('EXACT_INQUIRY_EVIDENCE_UNVERIFIED');
   const basis=hash(JSON.stringify(rows));
-  const decision=validateDecision(await review({evidence:rows}),id=>rows.some(row=>row.id===id));
+  const universePPF=projectSignedQualifierInquiryHorizon({scope,evidence:rows,binding:basis});
+  const decision=validateDecision(await review({evidence:rows,universePPF}),id=>rows.some(row=>row.id===id));
   if(!decision)return blocked('ADVISORY_RESULT_NOT_EVIDENCE_BOUND');
   const current=await read();
   if(!current||hash(JSON.stringify(current))!==basis)

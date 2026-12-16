@@ -150,7 +150,8 @@ const observe=(gates,role='postgres')=>{
  const b=json({schema:'reality-governed-qualifier-cross-layer-proof-v1',owner_id:pinned.owner_id,shift_id:pinned.shift_id,
   source_ref:pinned.source_ref,original_candidate_work_id:pinned.original_work_id,source_proof_bound:true,
   lineage_packet_found:true,original_final_receipt_verified:false,execution_authorized:false,
-  production_changed:false,unsatisfied_gates:gates,next_action:'REQUALIFY_SOURCE_ONLY'});
+  production_changed:false,unsatisfied_gates:gates,
+  expected_acceptance_contract_sha256:'sha256:'+'b'.repeat(64),next_action:'REQUALIFY_SOURCE_ONLY'});
  pg('set role '+role+'; update reality_internal.owner_continuity_qualification_routes_v1 set reconciliation_snapshot='+b+
   ",reconciliation_receipt_sha256='sha256:'||encode(sha256(convert_to(("+b+")::text,'UTF8')),'hex'),"+
   "reconciliation_next_action='REQUALIFY_SOURCE_ONLY',reconciliation_checked_at=clock_timestamp()"+route+';');
@@ -207,7 +208,7 @@ const sqlAdapter=async (_db,name,p)=>{
  return persisted;
 };
 const workerInput={delivery:signed,workerRunId:worker_run_id,workerLeaseId:lease,call:sqlAdapter,
- review:async({evidence})=>{
+ review:async({evidence,universePPF})=>{
   calls++;
   const present=JSON.parse(evidence.find(r=>r.id==='evidence_1').observation);
   const past=JSON.parse(evidence.find(r=>r.id==='evidence_2').observation);
@@ -216,6 +217,14 @@ const workerInput={delivery:signed,workerRunId:worker_run_id,workerLeaseId:lease
   assert.equal(past.proves_job_failed,false);
   assert.deepEqual(present.unsatisfied_gates,['FIXTURE_AUTHORIZED_NEW_QUALIFIER_EVIDENCE']);
   assert.notEqual(present.current_qualifier_receipt,past.subscribed_receipt);
+  assert.equal(universePPF.past.receipt_ref,past.subscribed_receipt);
+  assert.equal(universePPF.past.verified_outcomes,null);
+  assert.equal(universePPF.present.source.status,'CURRENT_QUALIFIER_READBACK_VERIFIED');
+  assert.equal(universePPF.present.source.proof_ref,present.current_qualifier_receipt);
+  assert.equal(universePPF.future.kind,'PREDICTION');
+  assert.equal(universePPF.future.expected_acceptance_contract_sha256,'sha256:'+'b'.repeat(64));
+  assert.equal(universePPF.course_comparison.forecast_verified,false);
+  assert.equal(universePPF.execution_authorized,false);
   return {...original.decision,evidence_ids:['evidence_1','evidence_2']};
  }};
 assert.equal((await deliverSignedEmployeeInquiry({...workerInput,delivery:{...signed,nonce:claim_id}})).status,

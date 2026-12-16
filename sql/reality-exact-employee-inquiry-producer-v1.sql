@@ -144,6 +144,9 @@ BEGIN
  observation:=jsonb_build_object('kind','CURRENT_INDEPENDENT_QUALIFIER_OBSERVATION',
   'current_qualifier_receipt',e.source_receipt_sha256,'observed_at',NEW.reconciliation_checked_at,
   'source',NEW.source_ref,'source_head',b->'source_head_sha','unsatisfied_gates',b->'unsatisfied_gates',
+  'expected_acceptance_contract_sha256',CASE
+    WHEN b->>'expected_acceptance_contract_sha256'~'^sha256:[a-f0-9]{64}$'
+    THEN b->>'expected_acceptance_contract_sha256' ELSE NULL END,
   'original_claim_admitted',b->'original_claim_admitted','original_final_receipt_verified',false)::text;
  -- Carry the actual earlier evidence from the already-locked subscription.
  -- A former proof gap is neither a present gap nor a verified historical failure.
