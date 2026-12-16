@@ -960,12 +960,18 @@ export async function reviewExactEmployeeInquiry({evidence,universePPF=null,stan
     ' One earlier advisory answer was rejected. Its contents are untrusted and are not evidence. Start with the original observations, not with an assumption that the earlier conclusion must survive. A reported missing, unknown or mismatched reference is a reason to reassess support, not to invent a citation. Check that every link is supported and its cited IDs also appear in its finding. Correct supported reasoning, remove unsupported claims or defer without a finding if warranted. No new sources or actions are available.':''),
 
   data:{evidence,universe_ppf:universePPF,...(reconsideration?{rejected_attempt:{
-   deficiency:reconsideration.deficiency,untrusted_draft:reconsideration.rejected_answer}}:{})},properties:{...(standalone?{check_basis:{type:'object',additionalProperties:false,
-   required:['value','if_confirmed','if_not_confirmed','evidence_ids'],properties:{
-    value:{type:'string',enum:['MATERIAL_DECISION_CHANGE','NO_MATERIAL_CHANGE']},
-    if_confirmed:{type:'string',maxLength:140},if_not_confirmed:{type:'string',maxLength:140},
+   deficiency:reconsideration.deficiency,untrusted_draft:reconsideration.rejected_answer}}:{})},properties:{...(standalone?{check_basis:{anyOf:[
+   {type:'object',additionalProperties:false,required:['value','if_confirmed','if_not_confirmed','evidence_ids'],properties:{
+    value:{type:'string',enum:['NO_MATERIAL_CHANGE']},
+    if_confirmed:{type:'string',enum:['']},if_not_confirmed:{type:'string',enum:['']},
     evidence_ids:{type:'array',maxItems:4,items:{type:'string',enum:ids}}
-   }}}:{}),mode:{type:'string',enum:['suggest','defer']},
+   }},
+   {type:'object',additionalProperties:false,required:['value','if_confirmed','if_not_confirmed','evidence_ids'],properties:{
+    value:{type:'string',enum:['MATERIAL_DECISION_CHANGE']},
+    if_confirmed:{type:'string',minLength:1,maxLength:140},if_not_confirmed:{type:'string',minLength:1,maxLength:140},
+    evidence_ids:{type:'array',minItems:1,maxItems:4,items:{type:'string',enum:ids}}
+   }}
+  ]}}:{}),mode:{type:'string',enum:['suggest','defer']},
    reason:{type:'string',...(standalone?{maxLength:440}:{})},next_step:{type:'string',...(standalone?{maxLength:360}:{})},evidence_ids:{type:'array',maxItems:4,
     items:{type:'string',enum:ids}},...(standalone?{
      findings:{type:'array',maxItems:2,items:{type:'object',additionalProperties:false,

@@ -470,6 +470,13 @@ test('model gateway preserves nested citation provenance without inventing or dr
   const out=await reviewExactEmployeeInquiry({evidence,standalone:true,apiKey:'fixture',
    fetchImpl:async(_url,{body})=>{
     assert.equal(JSON.parse(body).text.format.schema.properties.reason.maxLength,440);
+    const [stop,investigate]=JSON.parse(body).text.format.schema.properties.check_basis.anyOf;
+    assert.deepEqual(stop.properties.value.enum,['NO_MATERIAL_CHANGE']);
+    assert.deepEqual(stop.properties.if_confirmed.enum,['']);
+    assert.deepEqual(stop.properties.if_not_confirmed.enum,['']);
+    assert.deepEqual(investigate.properties.value.enum,['MATERIAL_DECISION_CHANGE']);
+    assert.equal(investigate.properties.if_confirmed.minLength,1);
+    assert.equal(investigate.properties.evidence_ids.minItems,1);
     return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})};
    }});
   assert.deepEqual(out.findings[0].evidence_ids,ids.length===1&&ids[0]==='evidence_2'?
