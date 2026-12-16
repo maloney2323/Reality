@@ -112,6 +112,8 @@ on:
       - 'sql/reality-final-loop-provider-worker-lease-binding-v1.sql'
       - 'sql/reality-final-loop-expectation-deadlines-v1.sql'
       - 'test/reality-final-loop-expectation-deadlines-v1.sql'
+      - 'src/reality-ppf-deadline-delivery-adapter-v1.js'
+      - 'test/reality-ppf-deadline-delivery-adapter-v1.test.js'
       - 'sql/reality-final-loop-connector-source-graph-v1.sql'
       - 'sql/reality-final-loop-connector-continuity-qualification-v1.sql'
       - 'sql/reality-final-loop-reserved-provider-investigation-dispatch-v1.sql'
@@ -250,6 +252,8 @@ on:
       - 'sql/reality-final-loop-provider-worker-lease-binding-v1.sql'
       - 'sql/reality-final-loop-expectation-deadlines-v1.sql'
       - 'test/reality-final-loop-expectation-deadlines-v1.sql'
+      - 'src/reality-ppf-deadline-delivery-adapter-v1.js'
+      - 'test/reality-ppf-deadline-delivery-adapter-v1.test.js'
       - 'sql/reality-final-loop-connector-source-graph-v1.sql'
       - 'sql/reality-final-loop-connector-continuity-qualification-v1.sql'
       - 'sql/reality-final-loop-reserved-provider-investigation-dispatch-v1.sql'
@@ -305,6 +309,8 @@ jobs:
           node --check src/reality-final-loop-executive-brief-v1.js
       - name: Verify exact signed source handoff through Universe
         run: node --test test/reality-final-loop-source-admission-trigger-v1.test.js
+      - name: Qualify the isolated one-time PPF deadline delivery adapter
+        run: node --test test/reality-ppf-deadline-delivery-adapter-v1.test.js
       - name: Verify exact signed recovery adapter through Universe
         run: node --test --test-name-pattern='Universe exact recovery' test/reality-same-original-recovery-attempt-v2.test.js
       - name: Verify exact original corrective CI publication and no-replay recovery
