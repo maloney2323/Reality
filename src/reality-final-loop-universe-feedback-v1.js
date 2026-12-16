@@ -139,37 +139,6 @@ export function projectGuardedUniverseExperience({ownerId,feedback:f,guard:g,sou
   execution_authorized:false,capability_improvement_measured:false});
 }
 
-// Give decision makers the verified operational comparison, not a raw
-// provider packet, a forecast score, or a claim about why it worked.
-// The input is a row from projectGuardedUniverseExperience, whose signal
-// integrity projection was reconstructed from the same independent guard.
-export function summarizeVerifiedEffectExperience(row){
- const signal=row?.operational_signal_integrity;
- const acceptance=signal?.verified_original_acceptance;
- const comparison=acceptance?.frozen_effect_comparison;
- if(row?.disposition!=='HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY'||
-    row.execution_authorized!==false||!PENDING_SOURCE.test(row.source_ref||'')||
-    !row.source_ref.startsWith('connector:')||!UUID.test(row.parent_settlement_receipt_id||'')||
-    !UUID.test(row.source_outcome_event_id||'')||!Number.isFinite(Date.parse(row.known_at||''))||
-    signal?.independent_settlement_receipt_linked!==true||
-    acceptance?.status!=='EXACT_FROZEN_ACCEPTANCE_EFFECT_VERIFIED'||
-    acceptance.receipt_id!==row.parent_settlement_receipt_id||
-    acceptance.outcome_event_id!==row.source_outcome_event_id||
-    acceptance.forecast_accuracy_measured!==false||acceptance.broader_objective_verified!==false||
-    acceptance.causal_influence_verified!==false||acceptance.execution_authorized!==false||
-    comparison?.status!=='FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION'||
-    !HASH.test(comparison.expectation_ref||'')||!HASH.test(comparison.decision_evidence_ref||'')||
-    comparison.expected_state!=='COMMITTED'||comparison.observed_state!=='COMMITTED'||
-    comparison.expected_effect_count!==1||comparison.observed_effect_count!==1||
-    acceptance.verified_effect_count!==comparison.observed_effect_count||
-    comparison.not_a_model_forecast!==true||comparison.causal_influence_verified!==false||
-    comparison.execution_authorized!==false)return null;
- return Object.freeze({kind:'FROZEN_OPERATIONAL_EXPECTATION_MATCHED',known_at:row.known_at,
-  expected_effect_count:comparison.expected_effect_count,observed_effect_count:comparison.observed_effect_count,
-  applies_to_current_work:null,broader_objective_verified:false,causal_influence_verified:false,
-  forecast_accuracy_measured:false,execution_authorized:false});
-}
-
 function verifiedReturnApplication({identity:i,guard,experience:e,anchor,chain}){
  if(chain?.derived_delta_persisted!==true||!anchor||!Array.isArray(guard?.handoffs))return null;
  const matches=guard.handoffs.filter(h=>h.original_work_id===e.original_work_id&&h.source_ref===e.source_ref&&

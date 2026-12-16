@@ -1,5 +1,37 @@
 import crypto from 'node:crypto';
-import {summarizeVerifiedEffectExperience} from './reality-final-loop-universe-feedback-v1.js';
+
+const effectUuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const effectHash=/^sha256:[a-f0-9]{64}$/;
+
+// Give decision makers the verified operational comparison, not a raw
+// provider packet, a forecast score, or a claim about why it worked.
+// The input is a row from projectGuardedUniverseExperience, whose signal
+// integrity projection was reconstructed from the same independent guard.
+export function summarizeVerifiedEffectExperience(row){
+ const signal=row?.operational_signal_integrity;
+ const acceptance=signal?.verified_original_acceptance;
+ const comparison=acceptance?.frozen_effect_comparison;
+ if(row?.disposition!=='HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY'||
+    row.execution_authorized!==false||!/^connector:[a-z][a-z0-9_-]{2,63}:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(row.source_ref||'')||!effectUuid.test(row.parent_settlement_receipt_id||'')||
+    !effectUuid.test(row.source_outcome_event_id||'')||!Number.isFinite(Date.parse(row.known_at||''))||
+    signal?.independent_settlement_receipt_linked!==true||
+    acceptance?.status!=='EXACT_FROZEN_ACCEPTANCE_EFFECT_VERIFIED'||
+    acceptance.receipt_id!==row.parent_settlement_receipt_id||
+    acceptance.outcome_event_id!==row.source_outcome_event_id||
+    acceptance.forecast_accuracy_measured!==false||acceptance.broader_objective_verified!==false||
+    acceptance.causal_influence_verified!==false||acceptance.execution_authorized!==false||
+    comparison?.status!=='FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION'||
+    !effectHash.test(comparison.expectation_ref||'')||!effectHash.test(comparison.decision_evidence_ref||'')||
+    comparison.expected_state!=='COMMITTED'||comparison.observed_state!=='COMMITTED'||
+    comparison.expected_effect_count!==1||comparison.observed_effect_count!==1||
+    acceptance.verified_effect_count!==comparison.observed_effect_count||
+    comparison.not_a_model_forecast!==true||comparison.causal_influence_verified!==false||
+    comparison.execution_authorized!==false)return null;
+ return Object.freeze({kind:'FROZEN_OPERATIONAL_EXPECTATION_MATCHED',known_at:row.known_at,
+  expected_effect_count:comparison.expected_effect_count,observed_effect_count:comparison.observed_effect_count,
+  applies_to_current_work:null,broader_objective_verified:false,causal_influence_verified:false,
+  forecast_accuracy_measured:false,execution_authorized:false});
+}
 
 export const UNIVERSE_COGNITION_VERSION = '0.1.0';
 

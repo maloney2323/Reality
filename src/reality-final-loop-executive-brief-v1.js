@@ -2,7 +2,8 @@
 // This is a view for the owner and CEO-like prioritization, not a replacement
 // for a separately installed CEO implementation or a second control plane.
 // No model output, future prediction, or role recommendation can grant authority.
-import {projectGuardedUniverseExperience,summarizeVerifiedEffectExperience} from './reality-final-loop-universe-feedback-v1.js';
+import {projectGuardedUniverseExperience} from './reality-final-loop-universe-feedback-v1.js';
+import {summarizeVerifiedEffectExperience} from './reality-universe-cognition-v0.1.js';
 export const REALITY_FINAL_LOOP_EXECUTIVE_BRIEF_VERSION=
  'reality-final-loop-executive-brief-v1';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
