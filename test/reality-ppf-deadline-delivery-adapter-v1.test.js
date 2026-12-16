@@ -144,7 +144,7 @@ test('a standalone due wake carries elapsed time but does not invent a missed ou
    assert.equal(expectationReceipt,sha('b'));
    const status=first?'OBSERVATION_RECORDED':'OBSERVATION_ALREADY_RECORDED';
    first=false;
-   return {status,observedAt,receipt:sha('c'),executionAuthorized:false};
+   return {status,observedAt,receipt:sha('c'),executionAuthorized:false,sourceCurrent:true};
   }
  });
  await adapter.schedule(id);
@@ -164,4 +164,38 @@ test('a standalone due wake carries elapsed time but does not invent a missed ou
  assert.deepEqual(replay.temporal_evidence,original.temporal_evidence);
  f.state.continuityHead=sha('d');
  assert.deepEqual(await adapter.deliver(payload,metadata),{status:'EXPECTATION_NO_LONGER_CURRENT'});
+});
+
+test('owner Universe keeps observed, missing and superseded deadlines distinct', async()=>{
+ const {projectOwnerUniverseTimeObservations}=await import('../src/reality-ppf-deadline-delivery-adapter-v1.js');
+ const common={owner_id:ownerId,source_id:continuityRootId,expectation_id:id,
+  source_head_sha256:sha('a'),expectation_receipt_sha256:sha('b'),
+  due_at:'2026-12-16T00:30:00.000Z',source_current:true,
+  observation_receipt_sha256:sha('c'),known_at:'2026-12-16T00:35:00.000Z'};
+ const project=(...observations)=>projectOwnerUniverseTimeObservations({
+  status:'OWNER_UNIVERSE_TIME_OBSERVATIONS_READ_ONLY',owner_id:ownerId,
+  execution_authorized:false,model_inquiry_authorized:false,observations
+ },{ownerId,now:baseline});
+ const observed=project(common).observations[0];
+ assert.equal(observed.standing,'DUE_OBSERVED_OUTCOME_UNKNOWN');
+ assert.equal(observed.reconsider_source_dependent_conclusions,true);
+ assert.equal(observed.non_occurrence_verified,false);
+ assert.equal(observed.actual_event_at,null);
+ const pending=project({...common,known_at:null,observation_receipt_sha256:null}).observations[0];
+ assert.equal(pending.standing,'DUE_OBSERVATION_MISSING');
+ assert.equal(pending.reconsider_source_dependent_conclusions,false);
+ const future=project({...common,due_at:'2026-12-16T01:45:00.000Z',
+  known_at:null,observation_receipt_sha256:null}).observations[0];
+ assert.equal(future.standing,'NOT_YET_DUE');
+ const old=project({...common,source_current:false}).observations[0];
+ assert.equal(old.standing,'HISTORICAL_SOURCE_SUPERSEDED');
+ assert.equal(old.known_at,observed.known_at);
+ assert.equal(old.reconsider_source_dependent_conclusions,false);
+ for(const altered of [
+  {...common,owner_id:continuityRootId},
+  {...common,known_at:'2026-12-16T00:20:00.000Z'},
+  {...common,known_at:'2026-12-16T01:35:00.000Z'},
+  {...common,observation_receipt_sha256:null}
+ ])assert.equal(project(altered),null);
+ assert.equal(project(common,common),null);
 });

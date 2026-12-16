@@ -16,6 +16,8 @@ import {isCanonicalConnectorSourceRef as isConnectorSource}
 import {finalLoopReturnConflict,validProviderTerminalHandoff} from '../../src/reality-final-loop-signed-worker-bridge-v1.js';
 import {reviewCurrentExecutiveAttention,projectExecutiveDeadlineOversight} from '../../src/reality-final-loop-executive-brief-v1.js';
 import {reviewExecutiveAttention} from '../../src/reality-model-gateway-v0.1.js';
+import {projectOwnerUniverseTimeObservations}
+ from '../../src/reality-ppf-deadline-delivery-adapter-v1.js';
 export const maxDuration=18;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA=/^sha256:[a-f0-9]{64}$/;
@@ -165,8 +167,13 @@ export async function readOwnerTimeHorizonEvidence({
     {p_owner_id:ownerId}),
    env.VERCEL_ENV==='preview'&&env.REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED==='true'?
     call(db,'reality_read_owner_universe_admission_inventory_v1',{p_owner_id:ownerId},{timeoutMs:3500}):null,
-   Universe.readOwnerCustomerMission({ownerId,db,env})
+   Universe.readOwnerCustomerMission({ownerId,db,env}),
+   env.VERCEL_ENV==='preview'&&db.strictSecrets===true&&db.project===env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF?
+    Promise.resolve().then(()=>call(db,'reality_read_owner_universe_time_observations_v1',
+     {p_owner_id:ownerId},{timeoutMs:2500})):null
   ]);
+  const timeObservations=checks[5]?.status==='fulfilled'?
+   projectOwnerUniverseTimeObservations(checks[5].value,{ownerId,now}):null;
   const customerMission=checks[4].status==='fulfilled'?checks[4].value:null;
   const past=checks[0].status==='fulfilled'?
    pastReceiptProjection(checks[0].value):null;
@@ -191,6 +198,7 @@ export async function readOwnerTimeHorizonEvidence({
    future:potential||{status:'FUTURE_DISCOVERY_NOT_VERIFIED'},
    universe_admission_inventory:universeAdmissionInventory,
    customer_mission:customerMission,
+   universe_time_observations:timeObservations,
    detail_status:'OPTIONAL_FINAL_LOOP_DETAILS_NOT_YET_AVAILABLE',
    approved_new_work_by_read:false,shift_started_by_read:false,
    deployment_changed_by_read:false,billing_changed_by_read:false,
@@ -648,6 +656,7 @@ export async function readOwnerTimeHorizonEvidence({
    future:potential||{status:'FUTURE_DISCOVERY_NOT_VERIFIED'},
    universe_admission_inventory:universeAdmissionInventory,
    customer_mission:customerMission,
+   universe_time_observations:timeObservations,
    final_loop_owner:finalLoopOwner,
    final_loop_source_plans:finalLoopSourcePlans,
    final_loop_parent_outcomes:finalLoopParentOutcomes,

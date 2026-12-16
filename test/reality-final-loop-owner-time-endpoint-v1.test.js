@@ -513,3 +513,40 @@ test('owner PPF and Chat retain exact connector acceptance and never equate it w
   assert.equal(blocked.final_loop_universe_feedback.universe_readback_verified,false);
  }
 });
+
+test('owner Universe reads a time transition without looking for CEO or active work',async()=>{
+ const observed=new Date(moment-60_000).toISOString();
+ const env={VERCEL_ENV:'preview',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:'isolated'};
+ const planned={
+  owner_id:owner,source_id:root,expectation_id:shift,
+  source_head_sha256:sha('a'),expectation_receipt_sha256:sha('b'),
+  observation_receipt_sha256:sha('c'),source_current:true,
+  due_at:new Date(moment-120_000).toISOString(),known_at:observed
+ };
+ const read=async({foreign=false,offline=false,db={strictSecrets:true,project:'isolated'}}={})=>{
+  const hits=[];
+  const view=await readOwnerTimeHorizonEvidence({ownerId:owner,db,env,now:moment,call:async(_db,name,args)=>{
+   hits.push(name);
+   if(name==='reality_read_owner_employee_shifts_v1')return {...shifts,shifts:[]};
+   if(name==='reality_read_owner_universe_time_observations_v1'){
+    assert.deepEqual(args,{p_owner_id:owner});
+    if(offline)throw Error('UNAVAILABLE');
+    return {status:'OWNER_UNIVERSE_TIME_OBSERVATIONS_READ_ONLY',
+     owner_id:foreign?shift:owner,execution_authorized:false,model_inquiry_authorized:false,
+     observations:[planned]};
+   }
+   return null;
+  }});
+  assert.equal(hits.some(x=>x.includes('ceo')),false);
+  assert.equal(view.present.active_shift_count,0);
+  return {view,hits};
+ };
+ const {view}=await read();
+ assert.equal(view.universe_time_observations.observations[0].known_at,observed);
+ assert.equal(view.universe_time_observations.observations[0].non_occurrence_verified,false);
+ assert.equal((await read({foreign:true})).view.universe_time_observations,null);
+ assert.equal((await read({offline:true})).view.universe_time_observations,null);
+ const other=await read({db:{strictSecrets:true,project:'other'}});
+ assert.equal(other.view.universe_time_observations,null);
+ assert.equal(other.hits.includes('reality_read_owner_universe_time_observations_v1'),false);
+});

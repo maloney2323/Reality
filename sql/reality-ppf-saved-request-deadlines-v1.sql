@@ -91,6 +91,8 @@ BEGIN
   RETURN pg_catalog.jsonb_build_object('status','OBSERVATION_ALREADY_RECORDED',
    'receipt',a.observation->>'receipt_sha256','observedAt',
    pg_catalog.to_char((a.observation->>'observed_at')::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+   'sourceCurrent',reality_internal.ppf_saved_request_deadline_head_v1(a.owner_id,a.source_id)
+    IS NOT DISTINCT FROM a.source_head,
    'executionAuthorized',false);
  END IF;
  IF reality_internal.ppf_saved_request_deadline_head_v1(a.owner_id,a.source_id) IS DISTINCT FROM a.source_head
@@ -105,6 +107,7 @@ BEGIN
   pg_catalog.jsonb_build_object('receipt_sha256',stamp) WHERE expectation_id=p_id;
  RETURN pg_catalog.jsonb_build_object('status','OBSERVATION_RECORDED','receipt',stamp,'observedAt',
   pg_catalog.to_char((detail->>'observed_at')::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+  'sourceCurrent',true,
   'executionAuthorized',false);
 END $fn$;
 
@@ -114,3 +117,39 @@ REVOKE ALL ON FUNCTION reality_internal.ppf_saved_request_deadline_head_v1(uuid,
  reality_internal.confirm_ppf_saved_request_deadline_v1(uuid,uuid,uuid,timestamptz,text,timestamptz),
  reality_internal.record_ppf_saved_request_deadline_publication_v1(uuid,uuid,uuid,text,text),
  reality_internal.observe_ppf_saved_request_deadline_v1(uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Publish only temporal facts, not the saved request content, through the
+-- existing owner-authenticated time view. No queue, confirmation or model
+-- privileges are inherited through this RPC.
+CREATE INDEX IF NOT EXISTS ppf_saved_request_deadlines_owner_due_v1
+ ON reality_internal.ppf_saved_request_deadlines_v1(owner_id,due_at DESC,expectation_id);
+CREATE OR REPLACE FUNCTION public.reality_read_owner_universe_time_observations_v1(p_owner_id uuid)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $fn$
+ SELECT pg_catalog.jsonb_build_object(
+  'status','OWNER_UNIVERSE_TIME_OBSERVATIONS_READ_ONLY','owner_id',p_owner_id,
+  'execution_authorized',false,'model_inquiry_authorized',false,
+  'observations',COALESCE((
+   SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+    'owner_id',a.owner_id,'source_id',a.source_id,'expectation_id',a.expectation_id,
+    'source_head_sha256',a.source_head,'expectation_receipt_sha256',a.receipt,
+    'observation_receipt_sha256',a.observation->>'receipt_sha256',
+    'due_at',pg_catalog.to_char(a.due_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'known_at',CASE WHEN a.observation IS NULL THEN NULL ELSE
+      pg_catalog.to_char((a.observation->>'observed_at')::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END,
+    'source_current',m.id IS NOT NULL AND
+     ('sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+      pg_catalog.jsonb_build_array('saved-owner-request-v1',m.id,m.user_id,m.conversation_id,
+       m.request_id,pg_catalog.date_part('epoch',m.created_at),m.content)::text,'UTF8')),'hex'))=a.source_head
+   ) ORDER BY a.due_at DESC,a.expectation_id)
+   FROM (
+    SELECT * FROM reality_internal.ppf_saved_request_deadlines_v1
+    WHERE owner_id=p_owner_id
+    ORDER BY due_at DESC,expectation_id LIMIT 16
+   ) a
+   LEFT JOIN public.reality_chat_messages m ON m.id=a.source_id AND m.user_id=a.owner_id
+    AND m.role='user' AND m.request_id IS NOT NULL
+  ),'[]'::jsonb))
+ WHERE p_owner_id IS NOT NULL
+$fn$;
+REVOKE ALL ON FUNCTION public.reality_read_owner_universe_time_observations_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_owner_universe_time_observations_v1(uuid) TO service_role;

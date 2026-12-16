@@ -12,6 +12,11 @@ on:
       - 'supabase/migrations/20261216185500_universe_prior_claim_observation_v1.sql'
       - 'test/reality-employee-inquiry-atomic-objective-basis-v1.sql'
       - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
+      - 'sql/reality-ppf-saved-request-deadlines-v1.sql'
+      - 'test/reality-ppf-owner-time-observations-v1.sql'
+      - 'api/reality/personal-time-horizon.js'
+      - 'src/reality-ppf-deadline-delivery-adapter-v1.js'
+      - 'test/reality-ppf-deadline-delivery-adapter-v1.test.js'
       - 'src/reality-universe-persistence-contract-v1.0.js'
       - 'test/reality-universe-persistence-contract-v1.0.test.js'
       - 'src/reality-native-universe-v1.0.js'
@@ -26,6 +31,11 @@ on:
       - 'supabase/migrations/20261216185500_universe_prior_claim_observation_v1.sql'
       - 'test/reality-employee-inquiry-atomic-objective-basis-v1.sql'
       - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
+      - 'sql/reality-ppf-saved-request-deadlines-v1.sql'
+      - 'test/reality-ppf-owner-time-observations-v1.sql'
+      - 'api/reality/personal-time-horizon.js'
+      - 'src/reality-ppf-deadline-delivery-adapter-v1.js'
+      - 'test/reality-ppf-deadline-delivery-adapter-v1.test.js'
       - 'src/reality-universe-persistence-contract-v1.0.js'
       - 'test/reality-universe-persistence-contract-v1.0.test.js'
 
@@ -128,5 +138,6 @@ jobs:
           PGPASSWORD: inquiry-fixture-only
           PGDATABASE: reality_employee_inquiry
         run: |
+          psql -X -v ON_ERROR_STOP=1 -f test/reality-ppf-owner-time-observations-v1.sql
           mission_root="$(node --input-type=module -e "import {personalAccountMissionScope as scope} from './src/reality-personal-goal-readback-v0.1.js'; import {continuityUuidFromSource as id} from './src/reality-continuity-spine-v2.0.js'; console.log(id(scope({userId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}).root));")"
           psql -X -v ON_ERROR_STOP=1 -v mission_root="$mission_root" -f test/reality-employee-inquiry-atomic-objective-basis-v1.sql
