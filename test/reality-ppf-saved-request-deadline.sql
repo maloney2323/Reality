@@ -44,7 +44,7 @@ BEGIN
     IS DISTINCT FROM 'DEADLINE_DUE_OUTCOME_UNVERIFIED'
   THEN RAISE EXCEPTION 'exact evidence-only observation failed'; END IF;
  p:=reality_internal.confirm_ppf_saved_request_deadline_v1(o,s,stale,due,h,t);
- UPDATE public.reality_chat_messages SET content='a revised objective' WHERE id=s;
+ UPDATE public.reality_chat_messages AS m SET content='a revised objective' WHERE m.id=s;
  IF (reality_internal.read_exact_ppf_saved_request_deadline_v1(stale)->>'status') IS DISTINCT FROM 'SUPERSEDED' OR
    (reality_internal.observe_ppf_saved_request_deadline_v1(stale,p->>'expectation_receipt_sha256')->>'status')
      IS DISTINCT FROM 'EXPECTATION_SUPERSEDED' OR
