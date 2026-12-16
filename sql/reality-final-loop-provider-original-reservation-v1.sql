@@ -56,6 +56,7 @@ CREATE OR REPLACE FUNCTION public.reality_claim_approved_business_original_effec
 AS $function$
 declare v_p record; v jsonb;v_epoch record;
  v_registered int; v_provider record; v_wake record; v_guard jsonb;
+ v_due_at timestamptz;
  v_binding jsonb:=NULL; v_attempt jsonb:=NULL; v_nonce uuid; v_effect uuid; v_provider_id text;
 begin
  if current_user<>'service_role' or p_packet_id is null
@@ -171,6 +172,8 @@ begin
        AND o->>'qualifier_digest_verified'='true' AND o->>'independent_original_outcome_verified'='false')
   THEN RAISE EXCEPTION 'EXACT_PROVIDER_RESERVATION_CONTINUITY_REQUIRED'; END IF;
   v_nonce:=pg_catalog.gen_random_uuid();v_effect:=pg_catalog.split_part(v_p.source_ref,':',3)::uuid;
+  SELECT l.lease_expires_at INTO STRICT v_due_at FROM reality_internal.governed_preview_shift_worker_leases_v1 l
+   WHERE l.claim_id=v_wake.worker_lease_id AND l.released_at IS NULL AND l.lease_expires_at>pg_catalog.clock_timestamp();
   v_binding:=pg_catalog.jsonb_build_object(
    'schema','reality-canonical-provider-reservation-v1','packet_id',v_p.packet_id,
    'owner_id',v_p.owner_id,'shift_id',v_p.shift_id,'original_work_id',v_p.original_work_id,
@@ -184,6 +187,7 @@ begin
    'release_receipt_sha256',v_wake.release_receipt_sha256,'release_claim_id',v_wake.release_claim_id,
    'continuity_root_id',v_guard->>'continuity_root_id','continuity_head_sha256',v_guard->>'continuity_head_sha256',
    'continuity_revision',(v_guard->>'revision')::bigint,
+   'ppf_deadline',pg_catalog.jsonb_build_object('kind','SIGNED_ATTEMPT_LEASE_CHECKPOINT','due_at',v_due_at),
    -- Hash the expectation in the same one-use receipt, before any effect.
    'ppf_effect_expectation',pg_catalog.jsonb_build_object(
     'schema','reality-frozen-provider-effect-expectation-v1',

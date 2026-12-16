@@ -237,6 +237,15 @@ export default async function handler(req,res){
    throw Error('GOVERNED_AUTO_TRIGGER_WAKE_SCOPE_CHANGED');
   if(wakeReceipt.status==='SHIFT_WORKER_PULSE_DURABLY_RECORDED')
    activePulseShiftId=wakeReceipt.shift_id;
+  if(process.env.REALITY_PPF_DEADLINE_OBSERVATIONS_ENABLED==='true'&&
+     canonicalWakeClaim?.status==='CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED'){
+   // Existing signed wake, no new scheduler or authority. A late wake can
+   // recover a due checkpoint even if the original worker is gone.
+   await shiftRpc(db,'reality_record_due_ppf_expectations_v1',{
+    p_owner_id:governedWakeScope.owner_id,p_shift_id:governedWakeScope.shift_id,
+    p_worker_run_id:actualWorkerRunId,p_lease_id:governedWakeClaimId
+   },{timeoutMs:1000}).catch(()=>null);
+  }
   if(governedWakeScope.kind==='EMPLOYEE_INQUIRY'){
    // Never dispatch original execution, source admission or maintenance from
    // this event. The dedicated DB gate handles claim and read-only recovery.

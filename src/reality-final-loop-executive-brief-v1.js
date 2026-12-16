@@ -208,6 +208,35 @@ export function projectRealityFinalLoopExecutiveBrief({
  });
 }
 
+export function projectExecutiveDeadlineOversight({readback,timeHorizon,ownerId,shiftId}={}){
+ const p=timeHorizon?.present;
+ const base={read_only:true,execution_authorized:false,retry_authorized:false};
+ const empty=(status)=>Object.freeze({status,coverage_complete:false,expectations:Object.freeze([]),...base});
+ if(!UUID.test(ownerId??'')||!UUID.test(shiftId??'')||p?.owner_id!==ownerId||p?.shift_id!==shiftId||
+    !Array.isArray(p?.obligations)||readback?.owner_id!==ownerId||readback?.shift_id!==shiftId||
+    readback.status!=='PPF_EXPECTATION_DEADLINES_READ_ONLY'||readback.read_only!==true||
+    readback.execution_authorized!==false||!Array.isArray(readback.expectations)||readback.expectations.length>16)
+  return empty('EXECUTIVE_DEADLINE_EVIDENCE_UNAVAILABLE');
+ const rows=[];
+ for(const w of readback.expectations){
+  if(!w||w.execution_authorized!==false||w.retry_authorized!==false||w.non_occurrence_verified!==false||
+     !['INDEPENDENT_OUTCOME_VERIFIED','INDEPENDENT_VERIFIER_UNAVAILABLE','CHECKPOINT_DUE_OUTCOME_UNVERIFIED','CHECKPOINT_NOT_DUE'].includes(w.status)||
+     !Number.isFinite(Date.parse(w.due_at))||typeof w.checkpoint_due!=='boolean'||
+     !Number.isSafeInteger(w.continuity_revision)||w.continuity_revision<1||
+     !/^sha256:[a-f0-9]{64}$/.test(w.continuity_head_sha256||'')||w.continuity_root_id!==p.continuity_root_id||
+     (w.receipt_sha256!==null&&!/^sha256:[a-f0-9]{64}$/.test(w.receipt_sha256||'')))
+   return empty('EXECUTIVE_DEADLINE_EVIDENCE_UNAVAILABLE');
+  if(!p.obligations.some(o=>o.original_work_id===w.original_work_id&&o.source_ref===w.source_ref))continue;
+  const current=w.continuity_revision===p.revision&&w.continuity_head_sha256===p.continuity_head_sha256;
+  rows.push(Object.freeze({original_work_id:w.original_work_id,source_ref:w.source_ref,checkpoint_at:w.due_at,
+   status:w.status,checkpoint_due:w.checkpoint_due,observation_receipt_sha256:w.receipt_sha256,
+   expectation_basis_current:current,requires_current_evidence_recheck:!current&&w.status!=='INDEPENDENT_OUTCOME_VERIFIED',
+   non_occurrence_verified:false,...base}));
+ }
+ return Object.freeze({status:'EXECUTIVE_DEADLINE_OVERSIGHT_READ_ONLY',coverage_complete:readback.coverage_complete===true,
+  expectations:Object.freeze(rows),...base});
+}
+
 // Contextual attention only. The existing canonical ordering, queue, signed
 // claims, and verifier results are deliberately not modified by this review.
 export async function assessExecutiveAttention({
@@ -238,7 +267,12 @@ export async function assessExecutiveAttention({
      f.automatically_executable!==false||f.expected_outcome_verified!==false||
      f.proposed_next_action!==row.required_next_evidence_action||
      o.decision!==row.engine_decision)return null;
+  const checkpoints=executive.deadline_oversight?.status==='EXECUTIVE_DEADLINE_OVERSIGHT_READ_ONLY'?
+   executive.deadline_oversight.expectations.filter(x=>x.original_work_id===row.original_work_id&&x.source_ref===row.source_ref):null;
   return Object.freeze({id:'w'+(i+1),current_state:o.decision,
+   ...(checkpoints!==null?{expectation_checkpoints:checkpoints.map(x=>Object.freeze({status:x.status,
+    checkpoint_due:x.checkpoint_due,expectation_basis_current:x.expectation_basis_current,
+    non_occurrence_verified:false}))}:{}),
    reason:o.reason??null,required_evidence_action:row.required_next_evidence_action,
    independent_acceptance_pending:row.independent_original_acceptance_pending});
  });

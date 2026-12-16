@@ -14,7 +14,7 @@ import {inspectFinalLoopGovernedEngineering}
 import {isCanonicalConnectorSourceRef as isConnectorSource}
  from '../../src/reality-final-loop-canonical-handoff-v1.js';
 import {finalLoopReturnConflict,validProviderTerminalHandoff} from '../../src/reality-final-loop-signed-worker-bridge-v1.js';
-import {assessExecutiveAttention} from '../../src/reality-final-loop-executive-brief-v1.js';
+import {assessExecutiveAttention,projectExecutiveDeadlineOversight} from '../../src/reality-final-loop-executive-brief-v1.js';
 import {reviewExecutiveAttention} from '../../src/reality-model-gateway-v0.1.js';
 export const maxDuration=18;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -589,6 +589,21 @@ export async function readOwnerTimeHorizonEvidence({
      engineering_handler_dispatch_authorized:false
     };
    }
+  }
+
+  // Read-only early CEO oversight. A due check or unavailable verifier
+  // never means the expected effect did not happen.
+  if(env.VERCEL_ENV==='preview'&&env.REALITY_PPF_DEADLINE_OBSERVATIONS_ENABLED==='true'&&
+     finalLoopOwner?.status==='FINAL_LOOP_OWNER_TIME_AND_EXECUTIVE_EVIDENCE_READY'&&
+     finalLoopOwner.owner_scope_verified===true){
+   const deadlineRead=await call(db,'reality_read_owner_ppf_expectation_deadlines_v1',{
+    p_owner_id:ownerId,p_shift_id:finalLoopOwner.shift_id
+   },{timeoutMs:1200}).catch(()=>null);
+   const deadlineOversight=projectExecutiveDeadlineOversight({readback:deadlineRead,
+    timeHorizon:finalLoopOwner.time_horizon,ownerId,shiftId:finalLoopOwner.shift_id});
+   finalLoopOwner=Object.freeze({...finalLoopOwner,
+    time_horizon:Object.freeze({...finalLoopOwner.time_horizon,deadline_oversight:deadlineOversight}),
+    executive:Object.freeze({...finalLoopOwner.executive,deadline_oversight:deadlineOversight})});
   }
 
   // The authenticated owner endpoint can request contextual attention advice.
