@@ -394,7 +394,7 @@ BEGIN
   OR has_schema_privilege('service_role','reality_internal','CREATE')
   OR has_function_privilege('authenticated','reality_internal.read_ppf_business_deadline_continuity_v1(uuid)','EXECUTE')
   OR has_function_privilege('anon','reality_internal.read_ppf_business_deadline_continuity_v1(uuid)','EXECUTE')
-  OR (SELECT count(*) FROM reality_internal.ceo_deadline_review_decisions_v1
-      WHERE expectation_id=ui_expectation AND claim_id IS NULL AND decision IS NULL)<>1
+  OR (SELECT count(*) FROM reality_internal.ceo_deadline_review_decisions_v1 d
+      WHERE d.expectation_id=ui_expectation AND d.claim_id IS NULL AND d.decision IS NULL)<>1
  THEN RAISE EXCEPTION 'DEADLINE_OBSERVER_AUTHORITY_EXPANDED'; END IF;
 END $fn$;
