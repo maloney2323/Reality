@@ -323,3 +323,43 @@ test('CEO withholds obsolete advice and distinguishes owner revision from confli
  }
  assert.equal((await checkExecutiveAdviceBasis({executive,guard,reread:async()=>{throw Error()}})).advice_current,false);
 });
+
+test('CEO can judge one unresolved business expectation without claiming failure or treating routine work as urgent',async()=>{
+ const timeHorizon={present:{owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:sha('a'),revision:7,
+  obligations:[{original_work_id:work,source_ref:source,decision:'REFRESH'}]},
+  future:{preparations:[{original_work_id:work,source_ref:source,
+   automatically_executable:false,expected_outcome_verified:false,proposed_next_action:'READ_EVIDENCE'}]}};
+ const executive={status:'EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY',decision_support_only:true,
+  execution_authorized:false,shared_continuity_guard_crosschecked:true,
+  owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_revision:7,
+  continuity_head_sha256:sha('a'),customer_mission:{user_confirmed:true,goal_revision:1,title:'Verify pilot readiness'},
+  priority_items:[{original_work_id:work,source_ref:source,execution_authorized:false,
+   approval_granted:false,required_next_evidence_action:'READ_EVIDENCE',engine_decision:'REFRESH'}]};
+ const {assessExecutiveAttention}=await import('../src/reality-final-loop-executive-brief-v1.js');
+ const {reviewExecutiveAttention}=await import('../src/reality-model-gateway-v0.1.js');
+ let calls=0,coverage;
+ const review=async context=>{
+  coverage=context.present.deadline_evidence_coverage;
+  assert.equal(context.present.choices[0].expectation_checkpoints[0].non_occurrence_verified,false);
+  return reviewExecutiveAttention({context,apiKey:'test',fetchImpl:async(_url,opts)=>{
+   calls++;
+   assert.deepEqual(JSON.parse(opts.body).text.format.schema.properties.choice.enum,['defer','w1']);
+   return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[
+    {type:'output_text',text:JSON.stringify({choice:'w1',reason:'Check for the outcome before drawing conclusions.'})}]}]}));
+  }});
+ };
+ const current={status:'EXECUTIVE_DEADLINE_OVERSIGHT_READ_ONLY',coverage_complete:false,expectations:[{
+  original_work_id:work,source_ref:source,checkpoint_kind:'OWNER_CONFIRMED_BUSINESS_DEADLINE',
+  expectation_basis_current:true,requires_current_evidence_recheck:true,status:'DEADLINE_DUE_OUTCOME_UNVERIFIED'}]};
+ const run=deadline_oversight=>assessExecutiveAttention({executive:{...executive,deadline_oversight},timeHorizon,review});
+ assert.equal(await run(null),null);
+ assert.equal(await run({...current,expectations:[{...current.expectations[0],requires_current_evidence_recheck:false}]}),null);
+ assert.equal(calls,0);
+ const advice=await run(current);
+ assert.equal(advice?.next_evidence_action,'READ_EVIDENCE');
+ assert.equal(advice.execution_authorized,false);
+ assert.equal(advice.original_job_completed,false);
+ assert.equal(coverage,'PARTIAL');
+ assert.equal(calls,1);
+});

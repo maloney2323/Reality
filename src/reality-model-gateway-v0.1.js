@@ -901,12 +901,12 @@ export async function reviewSavedWorkInquiry({evidence,history_coverage,model=DE
 export async function reviewExecutiveAttention({context,model=DEFAULT_MODEL,
  apiKey=process.env.OPENAI_API_KEY,fetchImpl,timeoutMs=2200}={}){
  const ids=context?.present?.choices?.map(x=>x.id);
- if(!Array.isArray(ids)||ids.length<2||ids.length>4||
+ if(!Array.isArray(ids)||ids.length<1||ids.length>4||
     !ids.every((x,i)=>x==='w'+(i+1))||JSON.stringify(context).length>6000||
     !Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>2500)return null;
  return reviewBoundedData({model,apiKey,fetchImpl,name:'reality_executive_attention',
   maxOutputTokens:220,timeoutMs,
-  instruction:'Advise the owner which existing evidence check deserves attention first given the stated objective and the supplied state. Compare the choices; defer if the record does not justify preferring one. Explain the distinction in one complete sentence, under 160 characters. Do not invent urgency, cost, capacity, obligations, completed outcomes or permissions. Never recommend bypassing blockers. This is a suggestion for attention, not execution, an independent verification, or a change to the work queue.',
+  instruction:'Advise the owner which existing evidence check deserves attention first given the stated objective and the supplied state. Compare multiple choices when present. With one choice, decide whether it merits attention at all. Defer if the evidence does not justify attention. Incomplete or unavailable deadline evidence is not evidence of absence, and an unverified result is not proof of failure. Explain the distinction in one complete sentence, under 160 characters. Do not invent urgency, cost, capacity, obligations, completed outcomes or permissions. Never recommend bypassing blockers. This is a suggestion for attention, not execution, an independent verification, or a change to the work queue.',
   data:context,properties:{choice:{type:'string',enum:['defer',...ids]},reason:{type:'string'}}});
 }
 

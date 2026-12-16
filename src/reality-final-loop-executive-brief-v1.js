@@ -296,10 +296,15 @@ export async function assessExecutiveAttention({
     mission?.user_confirmed!==true||typeof mission.title!=='string'||
     !mission.title.trim()||mission.title.length>700||
     !Number.isSafeInteger(mission.goal_revision)||mission.goal_revision<1||
-    !Array.isArray(rows)||rows.length<2||rows.length>4||
+    !Array.isArray(rows)||rows.length<1||rows.length>4||
     !Array.isArray(p.obligations)||!Array.isArray(timeHorizon.future?.preparations)) return null;
  // Pass only a bounded decision context. No raw provider payloads, grant
  // material, owner identifiers, private links or receipt identifiers.
+ const deadlines=executive.deadline_oversight;
+ const deadlineReadValid=deadlines?.status==='EXECUTIVE_DEADLINE_OVERSIGHT_READ_ONLY'&&
+  Array.isArray(deadlines.expectations);
+ const deadlineCoverage=deadlineReadValid?(deadlines.coverage_complete===true?'COMPLETE':'PARTIAL'):
+  (deadlines?'UNAVAILABLE':'NOT_REQUESTED');
  const choices=rows.map((row,i)=>{
   const o=p.obligations.find(x=>x.source_ref===row.source_ref&&x.original_work_id===row.original_work_id);
   const f=timeHorizon.future.preparations.find(x=>x.source_ref===row.source_ref&&x.original_work_id===row.original_work_id);
@@ -307,8 +312,8 @@ export async function assessExecutiveAttention({
      f.automatically_executable!==false||f.expected_outcome_verified!==false||
      f.proposed_next_action!==row.required_next_evidence_action||
      o.decision!==row.engine_decision)return null;
-  const checkpoints=executive.deadline_oversight?.status==='EXECUTIVE_DEADLINE_OVERSIGHT_READ_ONLY'?
-   executive.deadline_oversight.expectations.filter(x=>x.original_work_id===row.original_work_id&&x.source_ref===row.source_ref):null;
+  const checkpoints=deadlineReadValid?
+   deadlines.expectations.filter(x=>x.original_work_id===row.original_work_id&&x.source_ref===row.source_ref):null;
   return Object.freeze({id:'w'+(i+1),current_state:o.decision,
    ...(checkpoints!==null?{expectation_checkpoints:checkpoints.map(x=>Object.freeze({status:x.status,
     checkpoint_kind:x.checkpoint_kind,expected_business_completion_at:x.expected_business_completion_at,
@@ -319,12 +324,17 @@ export async function assessExecutiveAttention({
    independent_acceptance_pending:row.independent_original_acceptance_pending});
  });
  if(choices.some(x=>x===null))return null;
+ // Do not spend a model call on routine single-item readback. A current
+ // business expectation that needs reconsideration is not routine.
+ if(choices.length===1&&!choices[0].expectation_checkpoints?.some(x=>
+    x.checkpoint_kind==='OWNER_CONFIRMED_BUSINESS_DEADLINE'&&x.expectation_basis_current===true&&
+    x.requires_current_evidence_recheck===true))return null;
  const past=executive.universe_verified_experience;
  const verifiedCount=past?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY'?
   past.verified_experiences.length:null;
  const context=Object.freeze({objective:mission.title,
   past:Object.freeze({independent_shift_settlements:verifiedCount}),
-  present:Object.freeze({choices:Object.freeze(choices)}),
+  present:Object.freeze({choices:Object.freeze(choices),deadline_evidence_coverage:deadlineCoverage}),
   future:Object.freeze({independent_outcome_required:true,projections_are_not_outcomes:true})});
  try{
   const r=await review(context);
