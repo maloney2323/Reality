@@ -440,7 +440,7 @@ export function deriveCognitiveConsequences(state) {
 // A source-scoped forecast is a conditional decision aid, never observed truth.
 // Called only after Universe admits the signed incident and verifies its scope.
 export function projectOperationalInquiryHorizon({
-  binding, scope, sourceRef, sourceReadback, mission, constraint, proofGates=[],
+  binding, scope, sourceRef, sourceReadback, mission, constraint, proofGates=[], guardedHistory=[],
 } = {}) {
   const sha = /^sha256:[a-f0-9]{64}$/;
   if (!sha.test(binding || '')) return null;
@@ -456,8 +456,42 @@ export function projectOperationalInquiryHorizon({
   });
   const basis = Object.freeze([binding, source.proof_ref, source.head_sha, mission?.goal_transition_receipt_id || null]);
   const condition = constraint || (exact ? 'INDEPENDENT_PROOF_GATES_REMAIN' : 'EXACT_CURRENT_SOURCE_UNVERIFIED');
+  // An exact past outcome can inform a forecast, not certify it. Use only
+  // observations already known by the current observation, from this source.
+  // The caller is the existing guarded Universe experience projection.
+  const history = (Array.isArray(guardedHistory) ? guardedHistory : [])
+    .filter(row => row?.source_ref === sourceRef &&
+      row.disposition === 'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY' &&
+      row.execution_authorized === false &&
+      /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(row.parent_settlement_receipt_id || '') &&
+      Number.isFinite(Date.parse(row.known_at || '')) &&
+      exact && Date.parse(row.known_at) <= Date.parse(source.checked_at))
+    .map(row => Object.freeze({
+      receipt_ref: row.parent_settlement_receipt_id,
+      known_at: row.known_at,
+      original_work_id: row.original_work_id,
+      historical_result_only: true,
+    }))
+    .sort((a,b) => Date.parse(b.known_at) - Date.parse(a.known_at) || a.receipt_ref.localeCompare(b.receipt_ref))
+    .slice(0,4);
+  const basisId = 'sha256:' + digest([basis, scope, sourceRef, condition, proofGates]);
+  // Scope the reasoning to one objective, observation and evidence set.
+  // The existing signed-work basis stays unchanged; this is advisory context.
+  const comparison = exact && !constraint && mission?.goal_transition_receipt_id ?
+    Object.freeze({
+      basis_id: 'sha256:' + digest([basisId, history]),
+      current_source_proof: source.proof_ref,
+      current_source_head: source.head_sha,
+      current_source_observed_at: source.checked_at,
+      objective_receipt_ref: mission.goal_transition_receipt_id,
+      prior_verified_outcomes: Object.freeze(history),
+      current_applicability_verified: false,
+      forecast_verified: false,
+      execution_authorized: false,
+    }) : null;
   return Object.freeze({
-    basis_id: 'sha256:' + digest([basis, scope, sourceRef, condition, proofGates]),
+    basis_id: basisId,
+    course_comparison: comparison,
     present: Object.freeze({ source, objective: mission || null }),
     future: Object.freeze({
       kind: 'PREDICTION', status: 'CONDITIONAL_NOT_VERIFIED', condition, basis,

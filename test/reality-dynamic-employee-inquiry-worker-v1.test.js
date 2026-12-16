@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {projectOperationalInquiryHorizon} from '../src/reality-universe-cognition-v0.1.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
@@ -425,6 +426,12 @@ test('a current, non-failure signal is a provisional opportunity tied to the ori
   assert.equal(x.universe_ppf.future.conditional_consequence.kind,'PREDICTION');
   assert.equal(x.universe_ppf.future.conditional_consequence.assumed_job_completion,false);
   assert.equal(x.universe_ppf.future.prediction_verified,false);
+  const comparison=x.universe_ppf.future.course_comparison;
+  assert.equal(comparison.objective_receipt_ref,claimId);
+  assert.equal(comparison.current_source_proof,provider.provider_proof_sha256);
+  assert.deepEqual(comparison.prior_verified_outcomes,[]);
+  assert.equal(comparison.forecast_verified,false);
+  assert.match(p.input[0].content[0].text,/working approach can warrant reconsideration/);
   return review(p);
  };
  const result=await generate(f.options);
@@ -470,5 +477,76 @@ test('changed or unreadable source evidence withholds the advisory without anoth
   assert.equal(f.calls.filter(x=>x.name==='reality_record_owner_employee_time_inquiry_v1').length,change==='time-only'?1:0);
   assert.equal(out.execution_authorized,false);
   if(change!=='time-only')assert.match(out.failed_stage,/^SOURCE_/);
+ }
+});
+
+test('the actual owner inquiry supplies settled past evidence with the present source and objective',async()=>{
+ const scopedRef='https://github.com/maloney2323/Reality/issues/12';
+ const shift='00000000-0000-4000-8000-000000000042',root='00000000-0000-4000-8000-000000000043';
+ const original='work:'+'1'.repeat(32);
+ const identity={owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:proof,revision:4,
+  read_only:true,execution_authorized:false,original_job_completed:false};
+ const handoff={source_ref:scopedRef,original_work_id:original,
+  continuity_identity_verified:true,qualifier_digest_verified:true,
+  independent_original_outcome_verified:true,universe_return_verified:true,execution_authorized:false};
+ const outcome={source_ref:scopedRef,original_work_id:original,
+  source_kind:'CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
+  entry_id:'reality:final-loop:universe:'+root,assertion_time:'2025-01-01T00:00:00.000Z',
+  original_job_completed:true,independent_original_settlement_verified:true,
+  execution_authorized:false,installation_authorized:false,production_changed:false,
+  verified_experience:{source_ref:scopedRef,original_work_id:original,source_outcome_event_id:root,
+   parent_settlement_receipt_id:claimId,independent_verifier_worker_run_id:shift,
+   learning_status:'RECORDED',policy_mutation_authorized:false,capability_improvement_measured:false,
+   execution_authorized:false,signal_cleaner_transformation_receipt_id:'tr:synthetic',signal_cleaner_claims_truth:false}};
+ const missionEvidence={owner_id:owner,status:'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY',execution_authorized:false,
+  goal_mutation_authorized:false,goal_outcome_verified:false,mission:{user_confirmed:true,title:'Owner objective',
+   goal_transition_receipt_id:root,goal_revision:2,goal_id:'user-goal:'+'a'.repeat(32)}};
+ const time={owner_id:owner,status:'REALITY_OWNER_TIME_HORIZON_READ_ONLY',owner_scope_verified:true,read_only:true,
+  approved_new_work_by_read:false,shift_started_by_read:false,customer_mission:missionEvidence,
+  final_loop_universe_feedback:{...identity,status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',
+   shared_continuity_guard_crosschecked:true,observations:[outcome]},
+  final_loop_shared_continuity_guard:{...identity,status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
+   observation_sha256:proof,transition_committed:false,handoffs:[handoff]}};
+ const f=stub({claimed:{...claim,source_ref:scopedRef},source:{...provider,source_ref:scopedRef},
+  model:modelOutput({source_ref:scopedRef})});
+ f.options.readTime=async()=>time;
+ f.options.readMission=async()=>missionEvidence;
+ const invoke=f.options.invokeModel;
+ f.options.invokeModel=async payload=>{
+  const {universe_ppf:ppf}=JSON.parse(payload.input[1].content[0].text);
+  assert.equal(ppf.past.verified_settlements,1);
+  assert.equal(ppf.present.source.proof_ref,provider.provider_proof_sha256);
+  assert.equal(ppf.future.course_comparison.objective_receipt_ref,root);
+  assert.equal(ppf.future.course_comparison.prior_verified_outcomes[0].receipt_ref,claimId);
+  assert.equal(ppf.future.course_comparison.forecast_verified,false);
+  return invoke(payload);
+ };
+ const result=await generate(f.options);
+ assert.equal(result.execution_authorized,false);
+ assert.equal(f.calls.filter(x=>x.name==='reality_record_owner_employee_time_inquiry_v1').length,1);
+});
+test('course comparison uses past same-source receipts, not later or unrelated observations',()=>{
+ const now='2026-12-16T12:00:00.000Z';
+ const past='2026-12-16T11:00:00.000Z';
+ const input={binding:proof,scope:[owner,'owner-source-discovery'],sourceRef:ref,
+  mission:{goal_transition_receipt_id:claimId,title:'Owner objective'},
+  sourceReadback:{status:'CURRENT_SOURCE_READBACK_VERIFIED',source_ref:ref,
+   provider_proof_sha256:provider.provider_proof_sha256,provider_checked_at:now}};
+ const before=projectOperationalInquiryHorizon(input);
+ const record={source_ref:ref,known_at:past,parent_settlement_receipt_id:claimId,
+  original_work_id:'work:'+'a'.repeat(32),
+  disposition:'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY',execution_authorized:false};
+ const withPast=projectOperationalInquiryHorizon({...input,guardedHistory:[record,
+  {...record,source_ref:ref+'1'},{...record,known_at:'2026-12-16T13:00:00.000Z'},
+  {...record,known_at:null}]});
+ assert.equal(withPast.basis_id,before.basis_id,'existing signed claim basis is unchanged');
+ assert.notEqual(withPast.course_comparison.basis_id,before.course_comparison.basis_id);
+ assert.deepEqual(withPast.course_comparison.prior_verified_outcomes.map(x=>x.receipt_ref),[claimId]);
+ assert.equal(withPast.course_comparison.current_applicability_verified,false);
+ assert.equal(withPast.course_comparison.forecast_verified,false);
+ assert.equal(withPast.course_comparison.execution_authorized,false);
+ for(const override of [{constraint:'RECONCILE_EFFECT_WITHOUT_REPLAY'},
+  {mission:null},{sourceReadback:{...input.sourceReadback,source_ref:ref+'1'}}]){
+  assert.equal(projectOperationalInquiryHorizon({...input,...override,guardedHistory:[record]}).course_comparison,null);
  }
 });

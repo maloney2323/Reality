@@ -287,7 +287,8 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
   binding:incident?incident.evidence_sha256:discoveryEvidenceSha256,
   scope:incident?[ownerId,incident.shift_id,incident.incident_id,incident.lease_id]:[ownerId,'owner-source-discovery'],
   sourceRef,sourceReadback,mission:discovery&&mission?freeze({title:mission.title,
-   goal_transition_receipt_id:mission.goal_transition_receipt_id}):mission,constraint,proofGates:gates
+   goal_transition_receipt_id:mission.goal_transition_receipt_id}):mission,constraint,proofGates:gates,
+  guardedHistory:history
  }):null;
  // Both observations came through the exact read-only source reader for
  // this signed incident. The prior observation survives as evidence of what
@@ -378,7 +379,8 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
    ...(operational?{...operational.present,...(discovery&&mission?{objective:freeze({title:mission.title})}:{})}:{}),
    ...(revision?{knowledge_revision:revision}:{})}),
   future:freeze({independent_proof_required:true,prediction_verified:false,
-   ...(operational?{conditional_consequence:operational.future,basis_id:operational.basis_id}:{})}),
+   ...(operational?{conditional_consequence:operational.future,basis_id:operational.basis_id}:{}),
+   ...(operational?.course_comparison?{course_comparison:operational.course_comparison}:{})}),
   ...(!incident?{owner_intelligence:projectOwnerInquiryIntelligence(ownerId,time)}:{}),
   targets:freeze(targets),candidate_limit:incident?3:6,
   execution_authorized:false,replay_authorized:false
