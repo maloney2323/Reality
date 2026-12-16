@@ -454,6 +454,8 @@ test('one Universe inquiry preserves all relevant directions as one evidence-lin
   ['evidence_3','FUTURE','KNOWN_AT_OR_AFTER_ANCHOR']]);
  assert.equal(input.evidence[1].source.untrusted_observation,observations[1].text);
  assert.ok(sent.text.format.schema.properties.findings.items.required.includes('temporal_links'));
+ assert.deepEqual(Object.keys(sent.text.format.schema.properties),
+  ['findings','check_basis','mode','reason','next_step','evidence_ids']);
  assert.match(sent.input[0].content,/not as three summaries/);
  assert.deepEqual(recorded.decision,modelAnswer);
  assert.equal((await stimulateStandaloneUniverse(args)).recovered,true);

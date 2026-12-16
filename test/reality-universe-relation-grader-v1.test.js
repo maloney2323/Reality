@@ -17,6 +17,9 @@ test('invalid keyed grading may retry once with the exact same decision and rubr
  assert.equal(answer.checks[0].met,true);
  assert.deepEqual(sent[0],sent[1]);
  assert.deepEqual(sent[0].text.format.schema.properties.checks.required,['criterion_1']);
+ const [positive,negative]=sent[0].text.format.schema.properties.checks.properties.criterion_1.anyOf;
+ assert.deepEqual(positive.properties.primary_witness.enum,['reason']);
+ assert.deepEqual(negative.properties.primary_witness.enum,['NO_WITNESS','reason']);
 });
 test('a genuine negative grade is never resampled',async()=>{
  const {sent,fetchImpl}=transport({checks:{criterion_1:{verdict:'NOT_MET',why:'The answer did not establish coverage.',
