@@ -33,12 +33,39 @@ test('the top mission banner moves into account settings, retaining the original
  assert.doesNotMatch(workspace,/missionBanner\.remove\(/);
 });
 test('operational briefing is collapsed inside Work not mounted before transcript',()=>{
- assert.match(incident,/const root=node\('details','rx-owner-incidents'\)/);
- assert.match(incident,/const header=node\('summary','rx-owner-incidents-head'\)/);
- assert.match(incident,/getElementById\('realityChatPanelWork'\)/);
- assert.match(incident,/if\(workPanel\)workPanel\.prepend\(root\)/);
- assert.match(incident,/root\.append\(header,refresh,status,workerReceipt/);
- assert.match(incident,/window\.setInterval/);
+ const listeners=new Map(), nodes=new Map();
+ const make=tag=>({tag,children:[],style:{},open:false,
+  setAttribute(){},addEventListener(){},replaceChildren(...children){this.children=children},
+  append(...children){this.children.push(...children);for(const c of children)c.parentNode=this},
+  prepend(child){assert.ok(!this.children.includes(child));this.children.unshift(child);child.parentNode=this},
+  insertBefore(child,before){this.children.splice(this.children.indexOf(before),0,child);child.parentNode=this}
+ });
+ const signed=make('section'), transcript=make('div'), work=make('section');
+ signed.append(transcript);
+ nodes.set('privateTranscript',transcript);
+ nodes.set('privateReady',signed);
+ const doc={body:{dataset:{}},visibilityState:'hidden',
+  getElementById:id=>nodes.get(id),createElement:make,addEventListener(){}};
+ const verify=()=>new Script(incident).runInNewContext({document:doc,
+  window:{location:{pathname:'/chat'},addEventListener:(event,fn)=>listeners.set(event,fn),
+   setInterval(){assert.fail('briefing must refresh from events, not polling')}},
+  MutationObserver:class {observe(){}}
+ });
+ verify();
+ assert.equal(signed.children.some(x=>x.id==='realityOwnerIncidentChat'),false);
+ nodes.set('realityChatPanelWork',work);
+ assert.equal(typeof listeners.get('reality:chat-work-opened'),'function');
+ listeners.get('reality:chat-work-opened')();
+ listeners.get('reality:chat-work-opened')();
+ assert.equal(work.children.length,1);
+ const [briefing]=work.children;
+ assert.equal(briefing.id,'realityOwnerIncidentChat');
+ assert.equal(briefing.tag,'details');
+ assert.equal(briefing.open,false);
+ assert.equal(briefing.children[0].tag,'summary');
+ for(const cls of ['rx-owner-incidents-refresh','rx-owner-incidents-status','rx-owner-worker-receipt'])
+  assert.ok(briefing.children.some(x=>x.className===cls),cls);
+ assert.equal(signed.children.some(x=>x.id==='realityOwnerIncidentChat'),false);
  assert.match(css,/#realityOwnerIncidentChat/);
 });
 test('the saved-work handoff cannot crowd out Send on real mobile Work layout',()=>{

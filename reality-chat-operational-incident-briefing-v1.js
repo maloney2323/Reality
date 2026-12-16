@@ -143,9 +143,13 @@
   if(!isSigned()){progressCard.hidden=true;progressSteps.replaceChildren();progressTime.textContent='';
    recoveryHint.textContent='';recoveryCheck.hidden=true;progressFingerprint='';}
  }).observe(signed,{attributes:true,attributeFilter:['style']});
- const workPanel=document.getElementById('realityChatPanelWork');
- if(workPanel)workPanel.prepend(root);
- else thread.parentNode.insertBefore(root,thread);
+ const mountWorkBriefing=()=>{
+  const workPanel=document.getElementById('realityChatPanelWork');
+  if(workPanel&&root.parentNode!==workPanel)workPanel.prepend(root);
+ };
+ // The workspace can mount after this script. Do not put the briefing in
+ // the transcript while Work is absent or make visibility depend on polling.
+ mountWorkBriefing();
  let busy=false,seen=null;
  const isChat=()=>document.body?.dataset?.realityRoute==='chat'||
   window.location.pathname==='/chat';
@@ -519,7 +523,10 @@
  document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState==='visible'){void update();void updateMaintenanceProgress();}
  });
- window.addEventListener('reality:chat-work-opened',()=>{if(document.visibilityState==='visible')void update()});
+ window.addEventListener('reality:chat-work-opened',()=>{
+  mountWorkBriefing();
+  if(document.visibilityState==='visible')void update();
+ });
  void update();
  // Auth may finish after the view script loads; read the same owner ledger on
  // the next visible signed-in refresh rather than pretending the user logged in.

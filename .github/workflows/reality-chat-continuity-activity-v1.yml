@@ -201,3 +201,14 @@ jobs:
           REALITY_REAL_WORK_ROUTING=1 node --test --test-name-pattern='live OpenAI routes signed paraphrases' test/reality-chat-scoped-engineering-continuation-v1.test.js
           node scripts/run-reality-source-selection-qualification.mjs
           node scripts/run-reality-governed-read-qualification.mjs
+      - name: Pin the no-objective discovery rehearsal to its exact draft change
+        id: objective_free_scope
+        run: |
+          if [[ "$(git rev-parse HEAD^)" == "86a5bb896a2da50198ebb331fc37594764997ad8" ]] && git diff --quiet HEAD^ HEAD -- . ':(exclude).github/workflows/reality-chat-continuity-activity-v1.yml' ':(exclude)test/reality-no-objective-live-discovery-rehearsal.mjs' ':(exclude)reality-chat-operational-incident-briefing-v1.js' ':(exclude)test/reality-chat-mobile-usable-v3.test.js'; then
+            echo "armed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Ask real OpenAI to investigate unlabeled synthetic business observations
+        if: steps.objective_free_scope.outputs.armed == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: node test/reality-no-objective-live-discovery-rehearsal.mjs
