@@ -1,4 +1,5 @@
 const SHA=/^sha256:[a-f0-9]{64}$/;
+const unresolvedStatus=new Set(['DEADLINE_DUE_OUTCOME_UNVERIFIED','INDEPENDENT_VERIFIER_UNAVAILABLE']);
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 function confirmedMission(data,owner){
@@ -45,9 +46,19 @@ export function bindExecutiveDeadlineDecision({ledger,readMission,review}={}){
      evidence?.checkpoint_kind!=='OWNER_CONFIRMED_BUSINESS_DEADLINE'||evidence.checkpoint_due!==true||
      evidence.non_occurrence_verified!==false||evidence.execution_authorized!==false||
      evidence.retry_authorized!==false||evidence.receipt_sha256!==scope[3]||
-     !['DEADLINE_DUE_OUTCOME_UNVERIFIED','INDEPENDENT_VERIFIER_UNAVAILABLE'].includes(evidence.status)||
-     typeof evidence.due_at!=='string'||!Number.isFinite(Date.parse(evidence.due_at))) return null;
-  const decision=await review({objective:mission[4],present:{choices:[{id:'w1',
+     !unresolvedStatus.has(evidence.status)||!unresolvedStatus.has(evidence.recorded_observation_status)||
+     typeof evidence.due_at!=='string'||!Number.isFinite(Date.parse(evidence.due_at))||
+     typeof evidence.checkpoint_observed_at!=='string'||
+     !Number.isFinite(Date.parse(evidence.checkpoint_observed_at))||
+     Date.parse(evidence.checkpoint_observed_at)<Date.parse(evidence.due_at)) return null;
+  // The exact Ledger claim binds both the original observation and the
+  // current independent reread. A verifier outage can clear without the
+  // outcome becoming known. Do not overwrite the original observation,
+  // infer a missed outcome, or forward internal receipts to the model.
+  const decision=await review({objective:mission[4],
+   past:{at_checkpoint:{observed_at:evidence.checkpoint_observed_at,
+    observed_status:evidence.recorded_observation_status,non_occurrence_verified:false}},
+   present:{choices:[{id:'w1',
    current_state:evidence.status,expected_business_completion_at:evidence.due_at,
    non_occurrence_verified:false,required_evidence_action:'CHECK_INDEPENDENT_OUTCOME_EVIDENCE'}]},
    future:{independent_outcome_required:true,projections_are_not_outcomes:true}});

@@ -8,12 +8,13 @@ const event={status:'CEO_DEADLINE_REVIEW_EVIDENCE_READY',owner_id:owner,shift_id
  observation_sha256:receipt,read_only:true,execution_authorized:false,model_inquiry_authorized:false};
 const basis={...event,evidence:{checkpoint_kind:'OWNER_CONFIRMED_BUSINESS_DEADLINE',checkpoint_due:true,
  non_occurrence_verified:false,execution_authorized:false,retry_authorized:false,receipt_sha256:receipt,
- status:'INDEPENDENT_VERIFIER_UNAVAILABLE',due_at:'2026-12-15T19:30:00Z'}};
+ status:'INDEPENDENT_VERIFIER_UNAVAILABLE',recorded_observation_status:'INDEPENDENT_VERIFIER_UNAVAILABLE',
+ due_at:'2026-12-15T19:30:00Z',checkpoint_observed_at:'2026-12-15T19:30:07Z'}};
 const mission={status:'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY',owner_id:owner,
  execution_authorized:false,goal_mutation_authorized:false,goal_outcome_verified:false,
  mission:{goal_id:goal,goal_transition_receipt_id:goalReceipt,goal_revision:4,
  source_ref:'private-ref-not-for-model',title:'Get the first pilot ready',user_confirmed:true}};
-function fixture({allowed=true,changeMission=false,stale=false,loseResponse=false,beforeReviewReturn=async()=>{}}={}){
+function fixture({allowed=true,changeMission=false,stale=false,loseResponse=false,beforeReviewReturn=async()=>{},claimedBasis=basis,makeDecision=()=>({choice:'defer',reason:'Wait for independent evidence.'})}={}){
  let claims=0,decisions=0,models=0,reads=0,decision,currentMission=mission;
  const ledger={async query(sql,args){
   assert.deepEqual(args.slice(0,4),[owner,shift,expectation,receipt]);
@@ -21,7 +22,7 @@ function fixture({allowed=true,changeMission=false,stale=false,loseResponse=fals
   if(sql.includes('claim_exact')){
    if(decision)value={status:'CEO_DECISION_ALREADY_RECORDED',decision,observation_sha256:receipt,
     model_inquiry_authorized:false,execution_authorized:false};
-   else if(allowed&&claims++===0)value={status:'EXACT_CEO_DEADLINE_REVIEW_CLAIMED',claim_id:grant,basis,
+   else if(allowed&&claims++===0)value={status:'EXACT_CEO_DEADLINE_REVIEW_CLAIMED',claim_id:grant,basis:claimedBasis,
     observation_sha256:receipt,model_inquiry_authorized:true,execution_authorized:false};
   }else{
    assert.equal(args[4],grant);decisions++;
@@ -40,7 +41,7 @@ function fixture({allowed=true,changeMission=false,stale=false,loseResponse=fals
    assert.equal(context.present.choices[0].non_occurrence_verified,false);
    assert.ok(!JSON.stringify(context).includes('private-ref-not-for-model'));
    await beforeReviewReturn();
-   return {choice:'defer',reason:'Wait for independent evidence.'};
+   return makeDecision(context);
   }});
  return {run,counts:()=>[models,decisions],changeConfirmedMission:m=>{currentMission=m;}};
 }
@@ -102,4 +103,37 @@ test('a recovered decision stays historical if the confirmed objective changes a
  }
  assert.equal(committed.decision.mission_revision,4);
  assert.equal(committed.decision.mission_receipt_id,goalReceipt);
+});
+
+test('CEO gets original deadline observation and fresh read as separate evidence',async()=>{
+ const contexts=[];
+ const decide=context=>{
+  contexts.push(context);
+  return context.present.choices[0].current_state==='INDEPENDENT_VERIFIER_UNAVAILABLE'?
+   {choice:'defer',reason:'The independent verifier is unavailable.'}:
+   {choice:'w1',reason:'Check the independent outcome now that evidence is accessible.'};
+ };
+ const unchanged=fixture({makeDecision:decide});
+ const changed=fixture({makeDecision:decide,claimedBasis:{...basis,evidence:{...basis.evidence,
+  status:'DEADLINE_DUE_OUTCOME_UNVERIFIED',source_ref:'private-evidence-source',expectation_receipt_sha256:receipt}}});
+ assert.equal((await unchanged.run(event)).decision.disposition,'DEFER');
+ const recorded=await changed.run(event);
+ assert.equal(recorded.decision.disposition,'REVIEW_EXPECTATION');
+ assert.equal(recorded.execution_authorized,false);
+ assert.deepEqual(contexts[0].past,contexts[1].past);
+ assert.deepEqual(contexts[1].past.at_checkpoint,{observed_at:'2026-12-15T19:30:07Z',
+  observed_status:'INDEPENDENT_VERIFIER_UNAVAILABLE',non_occurrence_verified:false});
+ assert.equal(contexts[1].present.choices[0].current_state,'DEADLINE_DUE_OUTCOME_UNVERIFIED');
+ assert.ok(!JSON.stringify(contexts[1]).includes(receipt));
+ assert.ok(!JSON.stringify(contexts[1]).includes('private-evidence-source'));
+});
+
+test('missing or premature historical observation cannot reach CEO reasoning',async()=>{
+ for(const edits of [{recorded_observation_status:null},{checkpoint_observed_at:null},
+  {checkpoint_observed_at:'2026-12-15T19:29:59Z'},
+  {recorded_observation_status:'INDEPENDENT_OUTCOME_VERIFIED'}]){
+  const f=fixture({claimedBasis:{...basis,evidence:{...basis.evidence,...edits}}});
+  assert.equal(await f.run(event),null);
+  assert.deepEqual(f.counts(),[0,0]);
+ }
 });

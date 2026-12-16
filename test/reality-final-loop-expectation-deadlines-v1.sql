@@ -306,6 +306,15 @@ BEGIN
   OR (SELECT ppf_business_deadline_observation->>'status' FROM reality_internal.owner_business_original_effect_approvals_v1
      WHERE packet_id=p) IS DISTINCT FROM 'INDEPENDENT_VERIFIER_UNAVAILABLE'
  THEN RAISE EXCEPTION 'ORIGINAL_UNCERTAINTY_REWRITTEN: %',r; END IF;
+ event:=reality_internal.read_exact_ceo_deadline_review_event_v1(o,s,e,first_receipt);
+ IF event#>>'{evidence,status}' IS DISTINCT FROM 'DEADLINE_DUE_OUTCOME_UNVERIFIED'
+  OR event#>>'{evidence,recorded_observation_status}' IS DISTINCT FROM 'INDEPENDENT_VERIFIER_UNAVAILABLE'
+  OR event#>>'{evidence,checkpoint_observed_at}' IS NULL
+  OR event#>>'{evidence,non_occurrence_verified}' IS DISTINCT FROM 'false'
+  OR reality_internal.claim_exact_ceo_deadline_review_v1(o,s,e,first_receipt) IS NOT NULL
+  OR (SELECT d.decision FROM reality_internal.ceo_deadline_review_decisions_v1 d
+      WHERE d.expectation_id=e) IS DISTINCT FROM decision
+ THEN RAISE EXCEPTION 'CEO_VERIFIER_RECOVERY_LOST_HISTORY_OR_REPLAYED_ADVICE: %',event; END IF;
  -- A new verification is not the event time and cannot rewrite the missed read.
  UPDATE reality_internal.owner_business_original_effect_approvals_v1
   SET provider_attempt_scope='{"attempt":"first"}'::jsonb WHERE packet_id=p;
