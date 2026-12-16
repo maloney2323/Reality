@@ -53,6 +53,21 @@ BEGIN
     IS DISTINCT FROM 'DEADLINE_DUE_OUTCOME_UNVERIFIED'
   THEN RAISE EXCEPTION 'exact evidence-only observation failed'; END IF;
  obs:=first->>'receipt';
+ IF public.reality_isolate_universe_deadline_delivery_v1(repeat('a',64),o,'read',jsonb_build_array(id)) IS NOT NULL
+ THEN RAISE EXCEPTION 'unconfigured isolated consumer was admitted'; END IF;
+ INSERT INTO reality_internal.isolate_universe_deadline_delivery_v1(capability_sha256,owner_id,expectation_id,expires_at)
+ VALUES('sha256:'||encode(sha256(convert_to(repeat('a',64),'UTF8')),'hex'),o,id,clock_timestamp()+interval '5 minutes');
+ IF public.reality_isolate_universe_deadline_delivery_v1(repeat('b',64),o,'read',jsonb_build_array(id)) IS NOT NULL
+  OR public.reality_isolate_universe_deadline_delivery_v1(repeat('a',64),stale,'read',jsonb_build_array(id)) IS NOT NULL
+  OR public.reality_isolate_universe_deadline_delivery_v1(repeat('a',64),o,'read',jsonb_build_array(stale)) IS NOT NULL
+  OR public.reality_isolate_universe_deadline_delivery_v1(repeat('a',64),o,'confirm',jsonb_build_array(id)) IS NOT NULL
+  OR has_function_privilege('authenticated',
+   'public.reality_isolate_universe_deadline_delivery_v1(text,uuid,text,jsonb)','execute')
+ THEN RAISE EXCEPTION 'consumer accepted wrong credentials, identity or operation'; END IF;
+ IF public.reality_isolate_universe_deadline_delivery_v1(repeat('a',64),o,'observe',jsonb_build_array(id,r)) IS DISTINCT FROM replay
+  OR public.reality_isolate_universe_deadline_delivery_v1(repeat('a',64),o,'universe',
+    jsonb_build_array('claim',o,id,ref,obs,NULL,NULL,NULL)) IS NOT NULL
+ THEN RAISE EXCEPTION 'consumer did not replay exactly or bypassed model authority'; END IF;
  IF reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,id,ref,obs,NULL,NULL,NULL) IS NOT NULL
  THEN RAISE EXCEPTION 'deadline granted inquiry by itself'; END IF;
  INSERT INTO reality_internal.owner_routine_delegations_v1(owner_id,scope,enabled,expires_at)
@@ -78,7 +93,9 @@ BEGIN
   replace(decision,'evidence_1','evidence_2')) IS NOT NULL
  THEN RAISE EXCEPTION 'unauthorized citation accepted'; END IF;
  out:=reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,decision);
- IF out->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
+ IF public.reality_isolate_universe_deadline_delivery_v1(repeat('a',64),o,'universe',
+    jsonb_build_array('claim',o,id,ref,obs,NULL,NULL,NULL)) IS DISTINCT FROM out
+  OR out->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
   OR out IS DISTINCT FROM reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,id,ref,obs,NULL,NULL,NULL)
   OR (SELECT daily_reserved FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id=o)<>1
  THEN RAISE EXCEPTION 'decisions are not durable or charged once'; END IF;

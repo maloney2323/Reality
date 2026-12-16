@@ -248,3 +248,51 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION reality_internal.ppf_saved_request_universe_inquiry_v1(text,uuid,uuid,text,text,uuid,text,text)
  FROM PUBLIC,anon,authenticated,service_role;
+
+-- Delivery credential for one already confirmed expectation in the isolate.
+-- No row is seeded by this draft, and this record never grants model work.
+CREATE TABLE IF NOT EXISTS reality_internal.isolate_universe_deadline_delivery_v1(
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+ capability_sha256 text NOT NULL CHECK(capability_sha256 ~ '^sha256:[a-f0-9]{64}$'),
+ owner_id uuid NOT NULL, expectation_id uuid NOT NULL, expires_at timestamptz NOT NULL
+);
+ALTER TABLE reality_internal.isolate_universe_deadline_delivery_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.isolate_universe_deadline_delivery_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION public.reality_isolate_universe_deadline_delivery_v1(
+ p_capability text,p_owner uuid,p_op text,p_args jsonb
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $fn$
+DECLARE p_id uuid; g reality_internal.isolate_universe_deadline_delivery_v1%rowtype;
+BEGIN
+ IF p_owner IS NULL OR coalesce(p_capability,'') !~ '^[a-f0-9]{64}$'
+  OR pg_catalog.jsonb_typeof(p_args) IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
+ SELECT * INTO g FROM reality_internal.isolate_universe_deadline_delivery_v1
+  WHERE singleton AND owner_id=p_owner AND expires_at>pg_catalog.clock_timestamp()
+   AND capability_sha256='sha256:'||pg_catalog.encode(
+    pg_catalog.sha256(pg_catalog.convert_to(p_capability,'UTF8')),'hex') FOR SHARE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ CASE p_op
+  WHEN 'read','observe' THEN
+   IF pg_catalog.jsonb_array_length(p_args) <> (CASE WHEN p_op='read' THEN 1 ELSE 2 END)
+    THEN RETURN NULL; END IF;
+   p_id:=(p_args->>0)::uuid;
+  WHEN 'universe' THEN
+   IF pg_catalog.jsonb_array_length(p_args) <> 8 OR (p_args->>1)::uuid IS DISTINCT FROM p_owner
+    THEN RETURN NULL; END IF;
+   p_id:=(p_args->>2)::uuid;
+  ELSE RETURN NULL;
+ END CASE;
+ IF p_id IS DISTINCT FROM g.expectation_id THEN RETURN NULL; END IF;
+ PERFORM 1 FROM reality_internal.ppf_saved_request_deadlines_v1
+  WHERE expectation_id=p_id AND owner_id=p_owner FOR UPDATE;
+ IF NOT FOUND THEN RETURN pg_catalog.jsonb_build_object('status','NOT_FOUND'); END IF;
+ CASE p_op
+  WHEN 'read' THEN RETURN reality_internal.read_exact_ppf_saved_request_deadline_v1(p_id);
+  WHEN 'observe' THEN RETURN reality_internal.observe_ppf_saved_request_deadline_v1(p_id,p_args->>1);
+  WHEN 'universe' THEN RETURN reality_internal.ppf_saved_request_universe_inquiry_v1(
+   p_args->>0,p_owner,p_id,p_args->>3,p_args->>4,(p_args->>5)::uuid,p_args->>6,p_args->>7);
+ END CASE;
+ RETURN NULL;
+END $fn$;
+REVOKE ALL ON FUNCTION public.reality_isolate_universe_deadline_delivery_v1(text,uuid,text,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_isolate_universe_deadline_delivery_v1(text,uuid,text,jsonb) TO service_role;
