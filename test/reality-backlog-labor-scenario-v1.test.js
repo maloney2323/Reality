@@ -133,7 +133,7 @@ const ids=['realityBacklogValuePanel','realityBacklogValueStatus','realityBacklo
  'realityBacklogCompute','privateReady','realityBacklogDiscoveryValue','realityBacklogExecutionValue',
  'realityBacklogTotalValue','realityBacklogTotalHours','realityBacklogWageContext',
  'realityBacklogValueFootnote'];
-function fixture({signed=true,data=brief(),badScenario=false}={}){
+function fixture({signed=true,data=brief(),badScenario=false,pathname='/value'}={}){
  const elements=Object.fromEntries(ids.map(id=>[id,node()]));
  elements.privateReady.style.display=signed?'block':'none';
  let observer=null;
@@ -145,7 +145,7 @@ function fixture({signed=true,data=brief(),badScenario=false}={}){
  const context={
   document:{getElementById:id=>elements[id],createElement:node,visibilityState:'visible',
    addEventListener(name,fn){listeners[name]=fn}},
-  window:{addEventListener(name,fn){listeners['window:'+name]=fn}},
+  window:{location:{pathname},addEventListener(name,fn){listeners['window:'+name]=fn}},
   MutationObserver:FakeObserver,
   fetch:async(url,options)=>{
    calls.push({url,options});
@@ -201,4 +201,11 @@ test('forged financial scenario is rejected; sign out clears owner-entered and p
  assert.equal(f.elements.realityBacklogInputItems.children.length,0);
  assert.equal(f.elements.realityBacklogTotalValue.textContent,'Not estimated');
  assert.equal(f.calls.length,2);
+});
+
+test('backlog estimate panel stays inactive off the Value page',async()=>{
+ const f=fixture({pathname:'/work'});
+ await f.flush();
+ assert.deepEqual(f.calls,[]);
+ assert.equal(f.elements.realityBacklogCompute.listeners.click,undefined);
 });
