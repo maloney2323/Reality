@@ -183,6 +183,8 @@ DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); p uuid:=gen_random
  g jsonb; confirmed jsonb; r jsonb; event jsonb; first_receipt text; receipt text;
  review_claim uuid; decision jsonb;
  late_p uuid:=gen_random_uuid(); late_e uuid:=gen_random_uuid();
+ ceo_p uuid:=gen_random_uuid(); ceo_e uuid:=gen_random_uuid(); ceo_consent text:='sha256:'||repeat('d',64);
+ ceo_due timestamptz:=clock_timestamp()+interval '5 minutes';
 BEGIN
  INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
   (packet_id,owner_id,shift_id,original_work_id,source_ref) VALUES (p,o,s,org,ref);
@@ -252,7 +254,8 @@ BEGIN
  THEN RAISE EXCEPTION 'CEO_MODEL_AUTHORITY_MINTED_FROM_EVIDENCE'; END IF;
  -- Fixture only: production must supply an independently approved exact-review allowance.
  INSERT INTO reality_internal.ceo_deadline_review_decisions_v1(observation_sha256,owner_id,shift_id,expectation_id,
-  owner_approval_receipt_sha256,expires_at) VALUES(first_receipt,o,s,e,receipt,clock_timestamp()+interval '1 minute');
+  expectation_receipt_sha256,owner_approval_receipt_sha256,expires_at)
+ VALUES(first_receipt,o,s,e,receipt,receipt,clock_timestamp()+interval '1 minute');
  r:=reality_internal.claim_exact_ceo_deadline_review_v1(o,s,e,first_receipt);
  review_claim:=(r->>'claim_id')::uuid;
  IF review_claim IS NULL OR r->>'model_inquiry_authorized' IS DISTINCT FROM 'true'
@@ -318,6 +321,27 @@ BEGIN
   OR reality_internal.observe_ppf_business_deadline_v1(late_e,r->>'expectation_receipt_sha256')->>'status'
        IS DISTINCT FROM 'OBSERVATION_RECORDED'
  THEN RAISE EXCEPTION 'ATTESTED_LATE_DELIVERY_WAS_LOST: %',r; END IF;
+ -- A separate explicit approval, made before observation, binds only this
+ -- deadline. Replaying it does not grant a second review or extend expiry.
+ INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
+  (packet_id,owner_id,shift_id,original_work_id,source_ref) VALUES (ceo_p,o,s,org,ref);
+ IF reality_internal.confirm_deadline_with_exact_ceo_review_v1(
+  gen_random_uuid(),ceo_p,ceo_e,ceo_due,h,statement_timestamp(),ceo_consent) IS NOT NULL
+ OR has_function_privilege('service_role',
+  'reality_internal.confirm_deadline_with_exact_ceo_review_v1(uuid,uuid,uuid,timestamptz,text,timestamptz,text)','EXECUTE')
+ THEN RAISE EXCEPTION 'CEO_APPROVAL_OWNER_FENCE_BYPASSED'; END IF;
+ r:=reality_internal.confirm_deadline_with_exact_ceo_review_v1(o,ceo_p,ceo_e,ceo_due,h,statement_timestamp(),ceo_consent);
+ IF r->>'ceo_review_scope' IS DISTINCT FROM 'ONE_ADVISORY_DEADLINE_REVIEW'
+  OR r->>'model_inquiry_authorized' IS DISTINCT FROM 'false'
+  OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR reality_internal.confirm_deadline_with_exact_ceo_review_v1(
+   o,ceo_p,ceo_e,ceo_due,h,statement_timestamp(),ceo_consent) IS DISTINCT FROM r
+  OR reality_internal.confirm_deadline_with_exact_ceo_review_v1(
+   o,ceo_p,ceo_e,ceo_due,h,statement_timestamp(),'sha256:'||repeat('e',64)) IS NOT NULL
+  OR reality_internal.claim_exact_ceo_deadline_review_v1(o,s,ceo_e,ceo_consent) IS NOT NULL
+  OR (SELECT count(*) FROM reality_internal.ceo_deadline_review_decisions_v1
+   WHERE expectation_id=ceo_e AND observation_sha256 IS NULL AND expires_at=ceo_due+interval '1 day')<>1
+ THEN RAISE EXCEPTION 'EXACT_CEO_PREAPPROVAL_INVALID: %',r; END IF;
  IF has_function_privilege('service_role','reality_internal.observe_ppf_business_deadline_v1(uuid,text)','EXECUTE')
  THEN RAISE EXCEPTION 'DEADLINE_OBSERVER_AUTHORITY_EXPANDED'; END IF;
 END $fn$;

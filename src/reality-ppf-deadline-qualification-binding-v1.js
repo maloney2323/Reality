@@ -3,6 +3,7 @@ import { createDeadlineQualificationAdapter } from './reality-ppf-deadline-deliv
 
 const shiftSql = {
  confirm: 'select reality_internal.confirm_ppf_business_deadline_v1($1,$2,$3,$4,$5,$6) as value',
+ confirmWithCeo: 'select reality_internal.confirm_deadline_with_exact_ceo_review_v1($1,$2,$3,$4,$5,$6,$7) as value',
  read: 'select reality_internal.read_exact_ppf_business_deadline_v1($1) as value',
  pending: 'select reality_internal.read_ppf_business_deadline_publication_v1($1,$2,$3) as value',
  ack: 'select reality_internal.record_ppf_business_deadline_publication_v1($1,$2,$3,$4,$5) as value',
@@ -83,10 +84,17 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
  return {
   // The owner confirmation transaction completes before touching the queue.
   // Existing authenticated callers must supply this session from server auth.
-  async confirmAndPublish({ session, packetId, sourceId, confirmationId, dueAt, expectedContinuityHead, confirmedAt = null }) {
+  async confirmAndPublish({ session, packetId, sourceId, confirmationId, dueAt, expectedContinuityHead, confirmedAt = null, ceoApprovalReceipt = null }) {
    const ownerId=session?.user_id;
    if (typeof ownerId!=='string') throw new Error('DEADLINE_OWNER_SESSION_REQUIRED');
-   const confirmed=await call('confirm',[ownerId,standalone?sourceId:packetId,confirmationId,dueAt,expectedContinuityHead,confirmedAt]);
+   const args=[ownerId,standalone?sourceId:packetId,confirmationId,dueAt,expectedContinuityHead,confirmedAt];
+   if(ceoApprovalReceipt!==null&&(standalone||!reviewEvidence||
+      !/^sha256:[a-f0-9]{64}$/.test(ceoApprovalReceipt)))throw Error('EXACT_CEO_APPROVAL_PATH_UNAVAILABLE');
+   const confirmed=ceoApprovalReceipt===null?await call('confirm',args):
+    await call('confirmWithCeo',[...args,ceoApprovalReceipt]);
+   if(ceoApprovalReceipt!==null&&(confirmed?.ceo_review_scope!=='ONE_ADVISORY_DEADLINE_REVIEW'||
+      confirmed.ceo_approval_receipt_sha256!==ceoApprovalReceipt||confirmed.model_inquiry_authorized!==false))
+    throw Error('EXACT_CEO_APPROVAL_NOT_RECORDED');
    if (!confirmed || confirmed.execution_authorized!==false || confirmed.expectation_id!==confirmationId)
     throw new Error('EXACT_DEADLINE_CONFIRMATION_UNVERIFIED');
    const fresh=await read(confirmationId);
