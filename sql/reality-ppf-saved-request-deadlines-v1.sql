@@ -89,7 +89,9 @@ BEGIN
  IF NOT FOUND OR a.due_at>pg_catalog.clock_timestamp() THEN RETURN NULL; END IF;
  IF a.observation IS NOT NULL THEN
   RETURN pg_catalog.jsonb_build_object('status','OBSERVATION_ALREADY_RECORDED',
-   'receipt',a.observation->>'receipt_sha256','executionAuthorized',false);
+   'receipt',a.observation->>'receipt_sha256','observedAt',
+   pg_catalog.to_char((a.observation->>'observed_at')::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+   'executionAuthorized',false);
  END IF;
  IF reality_internal.ppf_saved_request_deadline_head_v1(a.owner_id,a.source_id) IS DISTINCT FROM a.source_head
  THEN RETURN pg_catalog.jsonb_build_object('status','EXPECTATION_SUPERSEDED','executionAuthorized',false); END IF;
@@ -101,7 +103,9 @@ BEGIN
  stamp:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(detail::text,'UTF8')),'hex');
  UPDATE reality_internal.ppf_saved_request_deadlines_v1 SET observation=detail||
   pg_catalog.jsonb_build_object('receipt_sha256',stamp) WHERE expectation_id=p_id;
- RETURN pg_catalog.jsonb_build_object('status','OBSERVATION_RECORDED','receipt',stamp,'executionAuthorized',false);
+ RETURN pg_catalog.jsonb_build_object('status','OBSERVATION_RECORDED','receipt',stamp,'observedAt',
+  pg_catalog.to_char((detail->>'observed_at')::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+  'executionAuthorized',false);
 END $fn$;
 
 REVOKE ALL ON FUNCTION reality_internal.ppf_saved_request_deadline_head_v1(uuid,uuid),

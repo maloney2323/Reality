@@ -251,13 +251,31 @@ export async function generateOneEmployeeTemporalInquiry({
    fail(stage);
   }
   const mission=missionBasis?time.customer_mission.mission:null;
+  // Recover a prior independently provider-backed revision from the exact
+  // owner's existing claim Ledger, never from a model or request payload.
+  let discoveryPriorObservation=null;
+  try{
+   const prior=await callRpc(db,'reality_read_claim_prior_inquiry_observation_v1',{
+    p_claim_id:claimed.claim_id,p_owner_id:ownerId
+   },{fetchImpl});
+   if(prior?.status==='PRIOR_INQUIRY_PROVIDER_OBSERVATION_READ_ONLY'&&
+      prior.owner_id===ownerId&&prior.claim_id===claimed.claim_id&&
+      prior.employee===claimed.employee&&prior.source_ref===claimed.source_ref&&
+      prior.execution_authorized===false&&prior.prior_claim_id!==claimed.claim_id&&
+      UUID.test(prior.prior_claim_id||'')&&SHA.test(prior.proof_ref||'')&&
+      Number.isFinite(Date.parse(prior.known_at||''))&&
+      Date.parse(prior.known_at)<=Date.parse(provider.checked_at)){
+    discoveryPriorObservation=Object.freeze({source_ref:prior.source_ref,
+     proof_ref:prior.proof_ref,head_sha:prior.head_sha??null,known_at:prior.known_at});
+   }
+  }catch{/* Unavailable history is not evidence of an unchanged source. */}
   const context=Universe.projectTemporalInquiry({
    ownerId,sourceRef:claimed.source_ref,time,sourceVerified:true,
    customerMission:missionBasis?time.customer_mission:null,
-   discoveryEvidenceSha256:claimed.evidence_sha256,
+   discoveryEvidenceSha256:claimed.evidence_sha256,discoveryPriorObservation,
    sourceReadback:{status:'CURRENT_SOURCE_READBACK_VERIFIED',source_ref:provider.source_ref,
     provider_proof_sha256:provider.provider_proof_sha256,source_head_sha:provider.source_head_sha??null,
-    provider_checked_at:provider.checked_at}
+    provider_checked_at:provider.checked_at,provider_updated_at:provider.provider_updated_at}
   });
   const modelInput=JSON.stringify({
    source_evidence:provider,
@@ -306,6 +324,7 @@ export async function generateOneEmployeeTemporalInquiry({
      'Use universe_ppf targets to find gaps. Compare plausible explanations and prioritize independent evidence that could disprove your leading one. '+
      'Use optional universe_ppf.owner_intelligence to distinguish current-proof, historical-refresh and qualification gaps when assessing the value of this exact inquiry. Aggregate counts are not evidence about this source, not authority, and must not justify replay or new work. Null means unavailable, not zero. '+
      OPERATIONAL_INQUIRY_COURSE_GUIDANCE+' '+
+     'Use temporal_relation to distinguish a changed evidence basis from a merely later read. Reconsider only affected conclusions. Historical observations are not current facts. '+
      'State how a contrary observation would change the recommendation. Missing history is unknown, never evidence of failure. '+
      'Propose concise categories that fit the source, not a fixed list. A hypothesis, inference or prediction is not verified. '+
      'State the evidence needed for each candidate. Select exactly one candidate verbatim as question; only it is recorded by this claim. '+

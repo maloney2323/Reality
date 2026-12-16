@@ -94,6 +94,23 @@ export function createDeadlineQualificationAdapter({
        (result.status !== 'EXPECTATION_SUPERSEDED' && !SHA.test(result.receipt ?? ''))) {
     throw new Error('DEADLINE_RECONSIDERATION_UNCONFIRMED');
    }
+   const observedAt=timestamp(result.observedAt);
+   // Only the exact standalone Ledger observation establishes this time
+   // transition. Never interpret silence as proof of non-occurrence.
+   const due=timestamp(e.dueAt);
+   if(e.kind==='OWNER_CONFIRMED_SAVED_REQUEST_DEADLINE'&&
+      result.status!=='EXPECTATION_SUPERSEDED'&&
+      Number.isFinite(observedAt)&&observedAt>=due&&observedAt<=clock+120000){
+    return {status:result.status,temporal_evidence:Object.freeze({
+     kind:'EXPECTED_OBSERVATION_WINDOW_ELAPSED',
+     source_id:e.sourceId,source_head_sha256:e.continuityHead,
+     expectation_receipt_sha256:e.expectationReceipt,
+     observation_receipt_sha256:result.receipt,
+     due_at:e.dueAt,known_at:result.observedAt,actual_event_at:null,
+     outcome_status:'UNKNOWN',non_occurrence_verified:false,
+     reconsider_source_dependent_conclusions:true,execution_authorized:false
+    })};
+   }
    return { status: result.status };
   }
  };

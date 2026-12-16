@@ -241,7 +241,7 @@ function projectOwnerInquiryIntelligence(ownerId,time){
   execution_authorized:false,original_job_completed:false
  });
 }
-function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sourceVerified,sourceReadback,priorSourceReadback,priorBasisId,customerMission,discoveryEvidenceSha256}={}){
+function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sourceVerified,sourceReadback,priorSourceReadback,priorBasisId,customerMission,discoveryEvidenceSha256,discoveryPriorObservation}={}){
  const e=incident?.source_evidence;
  if(!UUID.test(ownerId||'')||(!incident&&!validRef(sourceRef))||
   (incident&&(!e||incident.status!=='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'||
@@ -288,7 +288,8 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
   scope:incident?[ownerId,incident.shift_id,incident.incident_id,incident.lease_id]:[ownerId,'owner-source-discovery'],
   sourceRef,sourceReadback,mission:discovery&&mission?freeze({title:mission.title,
    goal_transition_receipt_id:mission.goal_transition_receipt_id}):mission,constraint,proofGates:gates,
-  guardedHistory:history,scopedDiscovery:discovery
+  guardedHistory:history,scopedDiscovery:discovery,
+  priorSourceReadback:discovery?discoveryPriorObservation:null
  }):null;
  // Both observations came through the exact read-only source reader for
  // this signed incident. The prior observation survives as evidence of what

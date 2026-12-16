@@ -132,3 +132,36 @@ test('invalid or authority-bearing recorder result never acknowledges the delive
   await assert.rejects(adapter.deliver(f.messages[0].payload,metadata), /RECONSIDERATION_UNCONFIRMED/);
  }
 });
+
+test('a standalone due wake carries elapsed time but does not invent a missed outcome',async()=>{
+ const f=fixture();
+ Object.assign(f.state,{kind:'OWNER_CONFIRMED_SAVED_REQUEST_DEADLINE',sourceId:continuityRootId});
+ const observedAt=new Date(baseline+2_000).toISOString();
+ let first=true;
+ const adapter=createDeadlineQualificationAdapter({...f.bindings,
+  async reconsiderExactExpectation({ownerId:owner,expectationReceipt}){
+   assert.equal(owner,ownerId);
+   assert.equal(expectationReceipt,sha('b'));
+   const status=first?'OBSERVATION_RECORDED':'OBSERVATION_ALREADY_RECORDED';
+   first=false;
+   return {status,observedAt,receipt:sha('c'),executionAuthorized:false};
+  }
+ });
+ await adapter.schedule(id);
+ const [{payload}]=f.messages;
+ await assert.rejects(adapter.deliver(payload,metadata),/NOT_YET_DUE/);
+ f.advance(2000);
+ const original=await adapter.deliver(payload,metadata);
+ assert.equal(original.temporal_evidence.kind,'EXPECTED_OBSERVATION_WINDOW_ELAPSED');
+ assert.equal(original.temporal_evidence.known_at,observedAt);
+ assert.equal(original.temporal_evidence.due_at,f.state.dueAt);
+ assert.equal(original.temporal_evidence.actual_event_at,null);
+ assert.equal(original.temporal_evidence.non_occurrence_verified,false);
+ assert.equal(original.temporal_evidence.outcome_status,'UNKNOWN');
+ assert.equal(original.temporal_evidence.execution_authorized,false);
+ f.advance(700);
+ const replay=await adapter.deliver(payload,metadata);
+ assert.deepEqual(replay.temporal_evidence,original.temporal_evidence);
+ f.state.continuityHead=sha('d');
+ assert.deepEqual(await adapter.deliver(payload,metadata),{status:'EXPECTATION_NO_LONGER_CURRENT'});
+});

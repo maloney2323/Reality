@@ -631,3 +631,64 @@ test('authorized source discovery keeps Past, Present and Future usable before a
  const binding=proof,sourceRef=ref;
  assert.equal(projectOperationalInquiryHorizon({binding,sourceRef,scopedDiscovery:true}).course_comparison,null);
 });
+
+test('owner inquiry reasons over the previous pinned external source revision with no objective',async()=>{
+ const f=stub();
+ const fallback=f.options.callRpc;
+ f.options.callRpc=async(db,name,body,opts)=>name==='reality_read_claim_prior_inquiry_observation_v1'?{
+  status:'PRIOR_INQUIRY_PROVIDER_OBSERVATION_READ_ONLY',owner_id:owner,
+  claim_id:claimId,prior_claim_id:'33333333-4444-4555-8666-777777777777',
+  employee:'Avery',source_ref:ref,proof_ref:proof,known_at:'2026-01-01T00:00:00.000Z',execution_authorized:false,
+ }:fallback(db,name,body,opts);
+ f.options.invokeModel=async payload=>{
+  const input=JSON.parse(payload.input[1].content[0].text);
+  const temporal=input.universe_ppf.present.temporal_relation;
+  assert.equal(input.customer_mission,null);
+  assert.equal(temporal.status,'SOURCE_EVIDENCE_CHANGED');
+  assert.equal(temporal.past.proof_ref,proof);
+  assert.equal(temporal.present.proof_ref,provider.provider_proof_sha256);
+  assert.equal(temporal.present.effective_at,null);
+  assert.equal(temporal.future.reconsider_source_dependent_conclusions,true);
+  assert.equal(temporal.outcome_verified,false);
+  return modelOutput();
+ };
+ assert.equal((await generate(f.options)).status,'EMPLOYEE_SOURCE_QUESTION_AND_INVESTIGATION_RECORDED');
+});
+
+test('foreign or not-yet-known history never affects owner inquiry',async()=>{
+ for(const overrides of [{owner_id:claimId},{known_at:'2999-01-01T00:00:00.000Z'}]){
+  const f=stub();
+  const fallback=f.options.callRpc;
+  f.options.callRpc=async(db,name,body,opts)=>name==='reality_read_claim_prior_inquiry_observation_v1'?{
+   status:'PRIOR_INQUIRY_PROVIDER_OBSERVATION_READ_ONLY',owner_id:owner,
+   claim_id:claimId,prior_claim_id:'33333333-4444-4555-8666-777777777777',
+   employee:'Avery',source_ref:ref,proof_ref:proof,known_at:'2026-01-01T00:00:00.000Z',execution_authorized:false,
+   ...overrides
+  }:fallback(db,name,body,opts);
+  f.options.invokeModel=async payload=>{
+   const temporal=JSON.parse(payload.input[1].content[0].text).universe_ppf.present.temporal_relation;
+   assert.equal(temporal.status,'PRIOR_OBSERVATION_UNAVAILABLE');
+   assert.equal(temporal.past,null);
+   assert.equal(temporal.future.reconsider_source_dependent_conclusions,null);
+   return modelOutput();
+  };
+  assert.equal((await generate(f.options)).status,'EMPLOYEE_SOURCE_QUESTION_AND_INVESTIGATION_RECORDED');
+ }
+});
+
+test('a later read of identical source evidence does not force reconsideration',()=>{
+ const earlier='2026-12-16T10:00:00.000Z';
+ const later='2026-12-16T11:00:00.000Z';
+ const result=projectOperationalInquiryHorizon({
+  binding:proof,scope:[owner,'owner-source-discovery'],sourceRef:ref,scopedDiscovery:true,
+  sourceReadback:{status:'CURRENT_SOURCE_READBACK_VERIFIED',source_ref:ref,
+   provider_proof_sha256:proof,provider_checked_at:later},
+  priorSourceReadback:{source_ref:ref,proof_ref:proof,known_at:earlier}
+ });
+ const change=result.present.temporal_relation;
+ assert.equal(change.status,'NO_SOURCE_EVIDENCE_CHANGE');
+ assert.equal(change.future.reconsider_source_dependent_conclusions,false);
+ assert.equal(change.past.known_at,earlier);
+ assert.equal(change.present.known_at,later);
+ assert.equal(change.change_cause_verified,false);
+});

@@ -480,9 +480,41 @@ export const OPERATIONAL_INQUIRY_COURSE_GUIDANCE =
   'Judge inquiry by whether it could change a consequential decision enough to justify its cost and timing. A change in evidence does not establish its cause. ' +
   'Past results do not prove present applicability, future outcomes, or authority.';
 
+// Shared temporal comparison for already scoped, read-only evidence. This
+// describes how the knowledge basis changed, not why the world changed.
+export function projectInquiryTemporalRelation({sourceRef,current,prior}={}){
+ const timestamp=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
+ const valid=row=>row?.source_ref===sourceRef&&effectHash.test(row.proof_ref||'')&&
+  (row.known_at==null||timestamp(row.known_at))&&
+  (row.head_sha==null||/^[a-f0-9]{40}$/.test(row.head_sha));
+ if(typeof sourceRef!=='string'||!valid(current)||!timestamp(current.known_at))return null;
+ const previous=valid(prior)&&(!prior.known_at||Date.parse(prior.known_at)<=Date.parse(current.known_at))?prior:null;
+ const view=row=>Object.freeze({
+  source_ref:sourceRef,proof_ref:row.proof_ref,head_sha:row.head_sha??null,
+  known_at:row.known_at??null,
+  // A provider's last-edit marker is not the time the underlying business event occurred.
+  provider_updated_at:timestamp(row.provider_updated_at)&&
+   (!row.known_at||Date.parse(row.provider_updated_at)<=Date.parse(row.known_at))?row.provider_updated_at:null,
+  effective_at:null
+ });
+ const material=previous?(previous.proof_ref!==current.proof_ref||
+  (previous.head_sha??null)!==(current.head_sha??null)):null;
+ return Object.freeze({
+  status:material===null?'PRIOR_OBSERVATION_UNAVAILABLE':
+   material?'SOURCE_EVIDENCE_CHANGED':'NO_SOURCE_EVIDENCE_CHANGE',
+  past:previous?view(previous):null,present:view(current),
+  future:Object.freeze({
+   reconsider_source_dependent_conclusions:material,
+   preserve_unrelated_conclusions:true,
+   possibilities_remain_conditional:true,
+  }),
+  change_cause_verified:false,outcome_verified:false,execution_authorized:false
+ });
+}
+
 export function projectOperationalInquiryHorizon({
   binding, scope, sourceRef, sourceReadback, qualifierReadback, mission, constraint, proofGates=[], guardedHistory=[],
-  scopedDiscovery=false,
+  scopedDiscovery=false, priorSourceReadback=null,
 } = {}) {
   const sha = /^sha256:[a-f0-9]{64}$/;
   if (!sha.test(binding || '')) return null;
@@ -510,6 +542,11 @@ export function projectOperationalInquiryHorizon({
     checked_at: provider ? sourceReadback.provider_checked_at :
       qualifier ? qualifierReadback.observed_at : null,
   });
+  const temporalRelation=exact?projectInquiryTemporalRelation({
+    sourceRef,current:{source_ref:sourceRef,proof_ref:source.proof_ref,head_sha:source.head_sha,
+     known_at:source.checked_at,provider_updated_at:sourceReadback?.provider_updated_at},
+    prior:priorSourceReadback,
+  }):null;
   const basis = Object.freeze([binding, source.proof_ref, source.head_sha,
     mission?.goal_transition_receipt_id || null, ...(qualifier ? [expectedContract] : [])]);
   const condition = constraint || (discovery ? 'AUTHORIZED_OBSERVATION_OPEN_TO_NEW_POSSIBILITIES' :
@@ -541,7 +578,7 @@ export function projectOperationalInquiryHorizon({
   // The existing signed-work basis stays unchanged; this is advisory context.
   const comparison = exact && !constraint && (discovery || mission?.goal_transition_receipt_id || expectedContract) ?
     Object.freeze({
-      basis_id: 'sha256:' + digest([basisId, history]),
+      basis_id: 'sha256:' + digest([basisId, history, ...(temporalRelation?.past?[temporalRelation.past.proof_ref,temporalRelation.past.head_sha]:[])]),
       current_source_proof: source.proof_ref,
       current_source_head: source.head_sha,
       current_source_observed_at: source.checked_at,
@@ -556,7 +593,7 @@ export function projectOperationalInquiryHorizon({
   return Object.freeze({
     basis_id: basisId,
     course_comparison: comparison,
-    present: Object.freeze({ source, objective: mission || null }),
+    present: Object.freeze({ source, objective: mission || null, ...(temporalRelation?{temporal_relation:temporalRelation}:{}) }),
     future: Object.freeze({
       kind: 'PREDICTION', status: 'CONDITIONAL_NOT_VERIFIED', condition, basis,
       open_proof_gates: Object.freeze([...proofGates]),
@@ -588,7 +625,8 @@ export function projectSignedQualifierInquiryHorizon({scope,evidence,binding}={}
   !validGates(current.unsatisfied_gates)||(prior.unresolved_gates!==null&&!validGates(prior.unresolved_gates)))return null;
  const view=projectOperationalInquiryHorizon({binding,sourceRef:scope.source_ref,qualifierReadback:current,
   scope:[scope.owner_id,scope.shift_id,scope.original_work_id,scope.event_id],
-  proofGates:current.unsatisfied_gates});
+  proofGates:current.unsatisfied_gates,priorSourceReadback:{source_ref:prior.source,
+   proof_ref:prior.subscribed_receipt,known_at:prior.observed_at??null}});
  if(view?.present.source.status!=='CURRENT_QUALIFIER_READBACK_VERIFIED')return null;
  // Compare like with like: a report losing a proof requirement is an
  // opening to reconsider, not proof it was satisfied or that work succeeded.
