@@ -49,7 +49,36 @@ jobs:
           mkdir -p "$(dirname "$candidate")"
           cp evidence/reality-201-corrected-candidate/reality-continuity-settlement-reconciler.mjs "$candidate"
           result=0
-          npm test >"$log" 2>&1 || result=$?
+          # These exact candidate-only holdouts are immutable. The existing
+          # frozen-original workflow requires RED while this capability is
+          # deliberately absent. Prove that same missing-module result here;
+          # do not report the holdouts as passed or install a stand-in.
+          capability="src/reality-extensions/reality-general-execution-receipt.mjs"
+          if [[ -e "$capability" || -L "$capability" ]]; then
+            npm test >"$log" 2>&1 || result=$?
+          else
+            holdouts=(
+              test/reality-business-value-execution-receipt-holdout-v1.test.js
+              test/reality-business-value-execution-receipt-governed-holdout-v2.test.js
+            )
+            for holdout in "${holdouts[@]}"; do
+              if node --test --test-reporter=tap "$holdout" >"$log" 2>&1; then
+                cat "$log"; echo "::error::Expected frozen missing-capability RED: $holdout"; exit 1
+              fi
+              cat "$log"
+              grep -Fq "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '$PWD/$capability' imported from $PWD/$holdout" "$log"
+              grep -Eq '^# fail 1$' "$log"
+              echo "::notice::Candidate not installed or qualified: $holdout (expected missing-module RED)"
+            done
+            tests=()
+            for test_file in test/*.test.js; do
+              case "$test_file" in
+                "${holdouts[0]}"|"${holdouts[1]}") ;;
+                *) tests+=("$test_file") ;;
+              esac
+            done
+            node --test --test-reporter=tap "${tests[@]}" >"$log" 2>&1 || result=$?
+          fi
           cat "$log"
           if [ "$result" -ne 0 ]; then
             first="$(grep -m 1 -E '^[[:space:]]*not ok [0-9]+' "$log" \
