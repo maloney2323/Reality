@@ -894,7 +894,10 @@ export async function stimulateStandaloneUniverse({
    rows.push({id:'evidence_2',observation:JSON.stringify({
     kind:'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED',source_ref:scope.source_ref,
     decision_receipt_sha256:prior.decision_receipt_sha256,known_at:prior.known_at,
-    findings:historical.findings.map(({kind,finding,reconsider_if})=>({kind,finding,reconsider_if})),
+    findings:historical.findings.map(({kind,finding,reconsider_if,temporal_links})=>({kind,finding,reconsider_if,
+     // Old IDs belonged to the earlier evidence packet. Keep the earlier
+     // reasoning, but don't present those IDs as citations in this inquiry.
+     ...(temporal_links?{temporal_links:temporal_links.map(({from,to,assessment})=>({from,to,assessment}))}:{})})),
     current_applicability_verified:false,execution_authorized:false
    })});
   }

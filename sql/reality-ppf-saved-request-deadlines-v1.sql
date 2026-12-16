@@ -172,6 +172,9 @@ DECLARE
  temporal jsonb;
  d jsonb;
  finding jsonb;
+ link jsonb;
+ direction text;
+ directions text[];
  prior jsonb;
  reply jsonb;
 BEGIN
@@ -244,7 +247,7 @@ BEGIN
  END IF;
  IF p_basis IS NULL OR p_basis !~ '^sha256:[a-f0-9]{64}([|]sha256:[a-f0-9]{64})?$'
   OR NULLIF(pg_catalog.split_part(p_basis,'|',2),'') IS DISTINCT FROM prior->>'decision_receipt_sha256'
-  OR coalesce(pg_catalog.octet_length(p_decision_text),0) NOT BETWEEN 2 AND 4000 THEN RETURN NULL; END IF;
+  OR coalesce(pg_catalog.octet_length(p_decision_text),0) NOT BETWEEN 2 AND 10000 THEN RETURN NULL; END IF;
  d:=p_decision_text::jsonb;
  IF pg_catalog.jsonb_typeof(d) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
  IF NOT (d ?& ARRAY['mode','reason','next_step','evidence_ids'])
@@ -264,7 +267,7 @@ BEGIN
   FOR finding IN SELECT value FROM pg_catalog.jsonb_array_elements(d->'findings') LOOP
    IF pg_catalog.jsonb_typeof(finding) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
    IF NOT (finding ?& ARRAY['kind','finding','reconsider_if','evidence_ids'])
-    OR (SELECT count(*) FROM pg_catalog.jsonb_object_keys(finding))<>4
+    OR (SELECT count(*) FROM pg_catalog.jsonb_object_keys(finding))<>(CASE WHEN finding ? 'temporal_links' THEN 5 ELSE 4 END)
     OR coalesce(finding->>'kind','') NOT IN
      ('RELATIONSHIP_HYPOTHESIS','CONDITIONAL_POSSIBILITY','MATERIAL_UNCERTAINTY')
     OR pg_catalog.jsonb_typeof(finding->'finding') IS DISTINCT FROM 'string'
@@ -275,6 +278,31 @@ BEGIN
      finding->'evidence_ids' IN ('["evidence_1","evidence_2"]'::jsonb,'["evidence_2","evidence_1"]'::jsonb)))
     OR finding->'evidence_ids' IS NULL
    THEN RETURN NULL; END IF;
+   IF finding ? 'temporal_links' THEN
+    IF pg_catalog.jsonb_typeof(finding->'temporal_links') IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
+    IF pg_catalog.jsonb_array_length(finding->'temporal_links')>3 THEN RETURN NULL; END IF;
+    directions:=ARRAY[]::text[];
+    FOR link IN SELECT value FROM pg_catalog.jsonb_array_elements(finding->'temporal_links') LOOP
+     IF pg_catalog.jsonb_typeof(link) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
+     IF NOT (link ?& ARRAY['from','to','assessment','evidence_ids'])
+      OR (SELECT count(*) FROM pg_catalog.jsonb_object_keys(link))<>4
+      OR coalesce(link->>'from','') NOT IN ('PAST','PRESENT','FUTURE')
+      OR coalesce(link->>'to','') NOT IN ('PAST','PRESENT','FUTURE')
+      OR link->>'from'=link->>'to'
+      OR pg_catalog.jsonb_typeof(link->'assessment') IS DISTINCT FROM 'string'
+      OR pg_catalog.length(pg_catalog.btrim(link->>'assessment')) NOT BETWEEN 1 AND 180
+      OR pg_catalog.jsonb_typeof(link->'evidence_ids') IS DISTINCT FROM 'array'
+     THEN RETURN NULL; END IF;
+     IF pg_catalog.jsonb_array_length(link->'evidence_ids') NOT BETWEEN 1 AND 4
+      OR NOT ((finding->'evidence_ids') @> (link->'evidence_ids'))
+      OR (SELECT count(DISTINCT value) FROM pg_catalog.jsonb_array_elements(link->'evidence_ids'))
+       <>pg_catalog.jsonb_array_length(link->'evidence_ids')
+     THEN RETURN NULL; END IF;
+     direction:=(link->>'from')||':'||(link->>'to');
+     IF direction=ANY(directions) THEN RETURN NULL; END IF;
+     directions:=pg_catalog.array_append(directions,direction);
+    END LOOP;
+   END IF;
   END LOOP;
  END IF;
  reply:=common||pg_catalog.jsonb_build_object('status','UNIVERSE_WAKE_DECISION_RECORDED',

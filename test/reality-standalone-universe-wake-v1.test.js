@@ -337,3 +337,74 @@ test('standalone findings are bound to the selected evidence, recoverable, and n
   assert.equal(result.status,'UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND');
  }
 });
+
+test('one Universe inquiry preserves all relevant directions as one evidence-linked assessment',async()=>{
+ const f=fixture(),date='2026-12-12T13:00:00Z';
+ const observations=[
+  {text:'The west room is available this week; the lift inspection is not yet recorded.',known:when,actual:when},
+  {text:'Last winter an accessible meeting moved when the lift was closed.',known:date,actual:date},
+  {text:'The spring roster may include guests who need step-free access.',known:when,actual:'2027-03-20T13:00:00Z'}
+ ];
+ const cite=['evidence_1','evidence_2','evidence_3'];
+ const modelAnswer={mode:'defer',reason:'Current access and future attendance are not confirmed.',next_step:'',evidence_ids:cite,findings:[
+  {kind:'RELATIONSHIP_HYPOTHESIS',finding:'Room availability and accessibility are separate constraints.',
+   reconsider_if:'The inspection or venue record resolves step-free access.',evidence_ids:cite,temporal_links:[
+    {from:'PAST',to:'PRESENT',assessment:'The past move suggests verifying access separately from booking.',evidence_ids:cite.slice(0,2)},
+    {from:'PRESENT',to:'PAST',assessment:'Today’s unrecorded inspection does not explain the earlier closure.',evidence_ids:cite.slice(0,2)},
+    {from:'FUTURE',to:'PAST',assessment:'Potential access needs make the earlier move relevant.',evidence_ids:cite.slice(1)}]},
+  {kind:'CONDITIONAL_POSSIBILITY',finding:'The west room could host the meeting if accessible.',
+   reconsider_if:'The confirmed roster or access route changes.',evidence_ids:cite,temporal_links:[
+    {from:'PAST',to:'FUTURE',assessment:'The past move suggests having a fallback room ready.',evidence_ids:cite.slice(1)},
+    {from:'PRESENT',to:'FUTURE',assessment:'A booked room alone would not establish an accessible event.',evidence_ids:[cite[0],cite[2]]},
+    {from:'FUTURE',to:'PRESENT',assessment:'The prospective roster makes current lift evidence material.',evidence_ids:[cite[0],cite[2]]}]}
+ ]};
+ let sent,recorded;
+ const args={...f.args,async readExact(scope){
+  const r=await f.args.readExact(scope);
+  return {...r,observations:observations.map(({text,known,actual},i)=>({...r.observations[0],
+   source_ref:i===0?source:'provider:facility:'+i,observation_receipt_sha256:sha('abc'[i]),
+   evidence_basis_sha256:sha('123'[i]),observation:text,known_at:known,effective_at:actual}))};
+ },review:context=>reviewExactEmployeeInquiry({...context,apiKey:'fixture',model:'fixture',fetchImpl:async(_,req)=>{
+  sent=JSON.parse(req.body);
+  return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(modelAnswer)})};
+ }}),async recordExact(row){recorded=row;return f.args.recordExact(row);}};
+ assert.equal((await stimulateStandaloneUniverse(args)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ const input=JSON.parse(sent.input[1].content);
+ assert.deepEqual(input.universe_ppf.evidence_horizons.past.known_before_anchor,['evidence_2']);
+ assert.deepEqual(input.universe_ppf.evidence_horizons.future.future_effective_claims,['evidence_3']);
+ assert.ok(input.evidence.every(e=>!e.observation.includes(modelAnswer.findings[0].finding)));
+ assert.ok(sent.text.format.schema.properties.findings.items.required.includes('temporal_links'));
+ assert.match(sent.input[0].content,/not as three summaries/);
+ assert.deepEqual(recorded.decision,modelAnswer);
+ assert.equal((await stimulateStandaloneUniverse(args)).recovered,true);
+});
+
+test('invalid temporal links cannot widen the finding, assert proof, or reach recording',async()=>{
+ const f=fixture();
+ const valid={from:'PAST',to:'FUTURE',assessment:'The earlier pattern may reappear.',evidence_ids:['evidence_1']};
+ for(const temporal_links of [
+  [{...valid,to:'PAST'}],[{...valid,from:'UNKNOWN'}],[{...valid,evidence_ids:['evidence_2']}],
+  [{...valid,execution_authorized:true}],[{...valid,causation_verified:true}],
+  [{...valid,evidence_ids:[]}],[valid,valid]
+ ]){
+  const r=await stimulateStandaloneUniverse({...f.args,review:async()=>({
+   mode:'defer',reason:'Material uncertainty.',next_step:'',evidence_ids:['evidence_1'],
+   findings:[{kind:'RELATIONSHIP_HYPOTHESIS',finding:'Provisional connection.',
+    reconsider_if:'Evidence changes.',evidence_ids:['evidence_1'],temporal_links}]
+  }),recordExact:async()=>assert.fail('invalid temporal link reached the Ledger')});
+  assert.equal(r.status,'UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND');
+ }
+});
+
+test('no meaningful relationship produces no temporal link, even with multiple dated records',async()=>{
+ const f=fixture();
+ const response={mode:'defer',reason:'The two records do not establish a material temporal relationship.',
+  next_step:'',evidence_ids:['evidence_1','evidence_2'],findings:[]};
+ let decision;
+ const result=await stimulateStandaloneUniverse({...f.args,
+  review:async()=>response,
+  async recordExact(row){decision=row.decision;return f.args.recordExact(row);}
+ });
+ assert.equal(result.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.deepEqual(decision.findings,[]);
+});

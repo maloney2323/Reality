@@ -28,7 +28,7 @@ DECLARE o uuid:='00000000-0000-0000-0000-000000000002'; s uuid:='00000000-0000-0
  h text; p jsonb; r text; first jsonb; replay jsonb; later_obs text; later_claim uuid;
  ref text:='supabase:reality_chat_messages:'||s::text; obs text; claim uuid; out jsonb;
  basis text:='sha256:'||repeat('a',64);
- decision text:='{"mode":"defer","reason":"Outcome unavailable.","next_step":"","evidence_ids":["evidence_1"],"findings":[{"kind":"MATERIAL_UNCERTAINTY","finding":"The outcome remains open.","reconsider_if":"An independently verified outcome becomes available.","evidence_ids":["evidence_1"]}]}';
+ decision text:='{"mode":"defer","reason":"Outcome unavailable.","next_step":"","evidence_ids":["evidence_1"],"findings":[{"kind":"MATERIAL_UNCERTAINTY","finding":"The outcome remains open.","reconsider_if":"An independently verified outcome becomes available.","temporal_links":[{"from":"PRESENT","to":"FUTURE","assessment":"The overdue expectation leaves a future check unresolved.","evidence_ids":["evidence_1"]}],"evidence_ids":["evidence_1"]}]}';
  t timestamptz:=statement_timestamp()-interval '2 minutes'; due timestamptz:=statement_timestamp()-interval '1 minute';
 BEGIN
  h:=reality_internal.ppf_saved_request_deadline_head_v1(o,s);
@@ -100,10 +100,19 @@ BEGIN
   OR reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,
    replace(decision,'"evidence_ids":["evidence_1"]}]}','"evidence_ids":["evidence_2"]}]}')) IS NOT NULL
  THEN RAISE EXCEPTION 'unqualified finding accepted'; END IF;
+ IF reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,
+  replace(decision,'"to":"FUTURE"','"to":"PRESENT"')) IS NOT NULL
+  OR reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,
+   replace(decision,'"assessment":','"causation_verified":true,"assessment":')) IS NOT NULL
+  OR reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,
+   replace(decision,'"evidence_ids":["evidence_1"]}],"evidence_ids"',
+    '"evidence_ids":["evidence_2"]}],"evidence_ids"')) IS NOT NULL
+ THEN RAISE EXCEPTION 'invalid temporal link accepted'; END IF;
  out:=reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,decision);
  IF public.reality_isolate_universe_deadline_delivery_v1(repeat('a',64),o,'universe',
     jsonb_build_array('claim',o,id,ref,obs,NULL,NULL,NULL)) IS DISTINCT FROM out
   OR out->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
+  OR out #>> '{decision,findings,0,temporal_links,0,to}' IS DISTINCT FROM 'FUTURE'
   OR out #>> '{decision,findings,0,kind}' IS DISTINCT FROM 'MATERIAL_UNCERTAINTY'
   OR out IS DISTINCT FROM reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,id,ref,obs,NULL,NULL,NULL)
   OR (SELECT daily_reserved FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id=o)<>1
@@ -116,6 +125,7 @@ BEGIN
  later_claim:=(p->>'claim_id')::uuid;
  p:=reality_internal.ppf_saved_request_universe_inquiry_v1('read',o,later,ref,later_obs,later_claim,NULL,NULL);
  IF p #>> '{prior_findings,decision_receipt_sha256}' IS DISTINCT FROM out->>'decision_receipt_sha256'
+  OR p #>> '{prior_findings,findings,0,temporal_links,0,to}' IS DISTINCT FROM 'FUTURE'
   OR p #>> '{prior_findings,findings,0,kind}' IS DISTINCT FROM 'MATERIAL_UNCERTAINTY'
   OR p->>'execution_authorized' IS DISTINCT FROM 'false'
  THEN RAISE EXCEPTION 'later observation did not recover exact prior advisory'; END IF;
