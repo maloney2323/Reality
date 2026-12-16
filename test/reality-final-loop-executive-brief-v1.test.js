@@ -392,3 +392,54 @@ test('CEO can judge one unresolved business expectation without claiming failure
  assert.equal(revised.advice.execution_authorized,false);
  assert.equal((await reads(current)).advice,null);
 });
+
+test('executive gives the reviewer materially different work states without making up capacity',async()=>{
+ const {assessExecutiveAttention}=await import('../src/reality-final-loop-executive-brief-v1.js');
+ const peer={source_ref:'private-source-b',original_work_id:'work:'+'b'.repeat(32)};
+ const first={source_ref:source,original_work_id:work};
+ const mission={title:'Prepare a customer pilot without duplicating work',goal_revision:4,user_confirmed:true};
+ const contextFor=(pending,duplicate=false)=>{
+  const obligations=[first,peer].map((item,i)=>({...item,decision:'SUSPEND',
+   source_admission_verified:i===pending,settlement_disposition:i===pending?'SETTLEMENT_PENDING_VERIFICATION':null,
+   next_governed_action:'READ_EVIDENCE'}));
+  const rows=obligations.map(o=>({source_ref:o.source_ref,original_work_id:o.original_work_id,
+   approval_granted:false,execution_authorized:false,engine_decision:o.decision,
+   settlement_disposition:o.settlement_disposition,required_next_evidence_action:o.next_governed_action}));
+  const present={owner_id:owner,shift_id:shift,continuity_root_id:root,
+   revision:7,continuity_head_sha256:sha('a'),obligations};
+  return {timeHorizon:{present,future:{preparations:obligations.map(o=>({
+   source_ref:o.source_ref,original_work_id:o.original_work_id,automatically_executable:false,
+   expected_outcome_verified:false,settlement_disposition:o.settlement_disposition,
+   proposed_next_action:o.next_governed_action}))}},
+   executive:{status:'EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY',decision_support_only:true,
+    execution_authorized:false,shared_continuity_guard_crosschecked:true,owner_id:owner,shift_id:shift,
+    continuity_root_id:root,continuity_head_sha256:sha('a'),continuity_revision:7,
+    customer_mission:mission,priority_items:duplicate?[rows[0],rows[0]]:rows}};
+ };
+ const contexts=[];
+ const review=async context=>{
+  contexts.push(context);
+  const c=context.present;
+  assert.equal(c.staffing_and_cost_evidence,'UNAVAILABLE_IN_THIS_VIEW');
+  const pending=c.choices.find(x=>x.effect_verification==='SETTLEMENT_PENDING_VERIFICATION');
+  assert.equal(pending.original_admission,'ADMITTED');
+  assert.equal(c.choices.find(x=>x.id!==pending.id).original_admission,'NOT_ADMITTED');
+  assert.ok(!JSON.stringify(context).includes(peer.source_ref));
+  assert.ok(!JSON.stringify(context).includes(work));
+  return {choice:pending.id,reason:'Verify the earlier effect before assigning new work.'};
+ };
+ const a=await assessExecutiveAttention({...contextFor(0),review});
+ const unchanged=await assessExecutiveAttention({...contextFor(0),review});
+ const changed=await assessExecutiveAttention({...contextFor(1),review});
+ assert.deepEqual(contexts[0],contexts[1]);
+ assert.deepEqual(a,unchanged);
+ assert.equal(a.original_work_id,first.original_work_id);
+ assert.equal(changed.original_work_id,peer.original_work_id);
+ assert.equal(changed.execution_authorized,false);
+ assert.equal(changed.independent_verification,false);
+ assert.equal(await assessExecutiveAttention({...contextFor(1,true),review}),null);
+ const contradictory=contextFor(0);
+ contradictory.timeHorizon.future.preparations[0].settlement_disposition=null;
+ assert.equal(await assessExecutiveAttention({...contradictory,review}),null);
+ assert.equal(contexts.length,3);
+});

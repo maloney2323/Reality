@@ -305,13 +305,20 @@ export async function assessExecutiveAttention({
   Array.isArray(deadlines.expectations);
  const deadlineCoverage=deadlineReadValid?(deadlines.coverage_complete===true?'COMPLETE':'PARTIAL'):
   (deadlines?'UNAVAILABLE':'NOT_REQUESTED');
+ const seenSources=new Set();
  const choices=rows.map((row,i)=>{
+  if(seenSources.has(row.source_ref))return null;
+  seenSources.add(row.source_ref);
   const o=p.obligations.find(x=>x.source_ref===row.source_ref&&x.original_work_id===row.original_work_id);
   const f=timeHorizon.future.preparations.find(x=>x.source_ref===row.source_ref&&x.original_work_id===row.original_work_id);
   if(!o||!f||row.execution_authorized!==false||row.approval_granted!==false||
      f.automatically_executable!==false||f.expected_outcome_verified!==false||
      f.proposed_next_action!==row.required_next_evidence_action||
-     o.decision!==row.engine_decision)return null;
+     o.decision!==row.engine_decision||
+     (o.settlement_disposition??null)!==(f.settlement_disposition??null)||
+     (o.settlement_disposition??null)!==(row.settlement_disposition??null)||
+     (o.qualification_verdict?.disposition??null)!==(f.qualification_disposition??null)||
+     (o.qualification_verdict?.disposition??null)!==(row.qualification_disposition??null))return null;
   const checkpoints=deadlineReadValid?
    deadlines.expectations.filter(x=>x.original_work_id===row.original_work_id&&x.source_ref===row.source_ref):null;
   return Object.freeze({id:'w'+(i+1),current_state:o.decision,
@@ -320,6 +327,12 @@ export async function assessExecutiveAttention({
     completion_timing:x.completion_timing??'UNKNOWN',requires_current_evidence_recheck:x.requires_current_evidence_recheck,
     checkpoint_due:x.checkpoint_due,expectation_basis_current:x.expectation_basis_current,
     non_occurrence_verified:false}))}:{}),
+   // Carry established distinctions that influence priority, without
+   // converting qualification or an unresolved effect into permission.
+   original_admission:p.status==='CURRENT_SHIFT_HAS_NO_ADMITTED_ORIGINAL_DECISIONS'||o.source_admission_verified===false?
+    'NOT_ADMITTED':o.source_admission_verified===true?'ADMITTED':'UNESTABLISHED',
+   effect_verification:o.settlement_disposition??null,
+   qualification:o.qualification_verdict?.disposition??null,
    reason:o.reason??null,required_evidence_action:row.required_next_evidence_action,
    independent_acceptance_pending:row.independent_original_acceptance_pending});
  });
@@ -334,7 +347,8 @@ export async function assessExecutiveAttention({
   past.verified_experiences.length:null;
  const context=Object.freeze({objective:mission.title,
   past:Object.freeze({independent_shift_settlements:verifiedCount}),
-  present:Object.freeze({choices:Object.freeze(choices),deadline_evidence_coverage:deadlineCoverage}),
+  present:Object.freeze({choices:Object.freeze(choices),deadline_evidence_coverage:deadlineCoverage,
+   staffing_and_cost_evidence:'UNAVAILABLE_IN_THIS_VIEW'}),
   future:Object.freeze({independent_outcome_required:true,projections_are_not_outcomes:true})});
  try{
   const r=await review(context);
