@@ -24,7 +24,7 @@ const savedRequestSql = {
 export function bindDeadlineQualification({ environment, enabled, ledger, queue, now, scope = 'shift', onExecutiveReviewEvidence = null, executiveReviewDb = null, standaloneUniverseBindings = null }) {
  if (!['shift','saved-request'].includes(scope)) throw new Error('UNKNOWN_DEADLINE_SCOPE');
  const standalone = scope === 'saved-request';
- if(standaloneUniverseBindings!==null&&(!standalone||
+ if(standaloneUniverseBindings!==null&&standaloneUniverseBindings!==true&&(!standalone||
     ['claimExact','readExact','recordExact'].some(k=>typeof standaloneUniverseBindings?.[k]!=='function')))
   throw Error('EXACT_STANDALONE_UNIVERSE_BINDINGS_REQUIRED');
  if(onExecutiveReviewEvidence!==null&&(standalone||typeof onExecutiveReviewEvidence!=='function'))
@@ -45,6 +45,23 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
  });
  const sql = standalone ? savedRequestSql : shiftSql;
  const call = async (key, args) => (await ledger.query(sql[key], args))?.rows?.[0]?.value;
+ // This opt-in only selects the private binding. The Ledger, not the
+ // callback configuration, checks the exact source and standing grant.
+ if(standaloneUniverseBindings===true&&!standalone)
+  throw Error('EXACT_STANDALONE_UNIVERSE_BINDINGS_REQUIRED');
+ const standaloneLedger=async(phase,r)=>{
+  const value=(await ledger.query(
+   'select reality_internal.ppf_saved_request_universe_inquiry_v1($1,$2,$3,$4,$5,$6,$7,$8) as value',
+   [phase,r.owner_id,r.event_id,r.source_ref,r.evidence_receipt_sha256,
+    r.claim_id??null,r.basis_sha256??null,r.decision?JSON.stringify(r.decision):null]))?.rows?.[0]?.value;
+  if(value?.status==='UNIVERSE_WAKE_LEASE_BUSY')throw Error(value.status);
+  return value;
+ };
+ const universeBindings=standaloneUniverseBindings===true?{
+  claimExact:r=>standaloneLedger('claim',r),
+  readExact:r=>standaloneLedger('read',r),
+  recordExact:r=>standaloneLedger('record',r)
+ }:standaloneUniverseBindings;
  const read = id => call('read',[id]);
  const adapter = createDeadlineQualificationAdapter({
   environment, enabled, now, send:queue.send.bind(queue), readExactExpectation:read,
@@ -71,7 +88,7 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
  async function deliverAuthenticated(message, metadata) {
   const observation=await adapter.deliver(message,metadata);
   const evidence=observation.temporal_evidence;
-  if(!standaloneUniverseBindings||evidence?.standing!=='DUE_OBSERVED_OUTCOME_UNKNOWN')return observation;
+  if(!universeBindings||evidence?.standing!=='DUE_OBSERVED_OUTCOME_UNKNOWN')return observation;
   const current=await read(evidence.expectation_id);
   const expectation=current?.expectation;
   if(['NOT_FOUND','SUPERSEDED'].includes(current?.status))return observation;
@@ -80,7 +97,7 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
      expectation?.continuityHead!==evidence.source_head_sha256)
    throw Error('UNIVERSE_WAKE_EXPECTATION_READBACK_UNCONFIRMED');
   const {stimulateStandaloneUniverse}=await import('./reality-governed-auto-trigger-v1.0.js');
-  const wake=await stimulateStandaloneUniverse({...standaloneUniverseBindings,delivery:{
+  const wake=await stimulateStandaloneUniverse({now,...universeBindings,delivery:{
    event_id:evidence.expectation_id,owner_id:expectation.ownerId,kind:'TEMPORAL_OBSERVATION',
    source_ref:'supabase:reality_chat_messages:'+evidence.source_id,
    evidence_receipt_sha256:evidence.observation_receipt_sha256

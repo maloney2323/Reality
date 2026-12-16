@@ -153,3 +153,98 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $fn$
 $fn$;
 REVOKE ALL ON FUNCTION public.reality_read_owner_universe_time_observations_v1(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_read_owner_universe_time_observations_v1(uuid) TO service_role;
+
+-- Reuse the same exact saved expectation for the evidence-only claim and
+-- receipt. This does not register a provider callback or enable a grant.
+ALTER TABLE reality_internal.ppf_saved_request_deadlines_v1
+ ADD COLUMN IF NOT EXISTS universe_claim_id uuid,
+ ADD COLUMN IF NOT EXISTS universe_claim_until timestamptz,
+ ADD COLUMN IF NOT EXISTS universe_decision jsonb;
+
+CREATE OR REPLACE FUNCTION reality_internal.ppf_saved_request_universe_inquiry_v1(
+ p_phase text,p_owner uuid,p_id uuid,p_ref text,p_observation text,p_claim uuid,
+ p_basis text,p_decision_text text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $fn$
+DECLARE
+ a reality_internal.ppf_saved_request_deadlines_v1%rowtype;
+ at_time timestamptz;
+ common jsonb;
+ temporal jsonb;
+ d jsonb;
+ reply jsonb;
+BEGIN
+ IF p_phase IS NULL OR p_phase NOT IN ('claim','read','record')
+  OR p_observation IS NULL OR p_observation !~ '^sha256:[a-f0-9]{64}$' THEN RETURN NULL; END IF;
+ SELECT * INTO a FROM reality_internal.ppf_saved_request_deadlines_v1
+ WHERE expectation_id=p_id AND owner_id=p_owner
+  AND p_ref='supabase:reality_chat_messages:'||source_id::text
+  AND observation->>'receipt_sha256'=p_observation
+ FOR UPDATE;
+ IF NOT FOUND OR reality_internal.ppf_saved_request_deadline_head_v1(a.owner_id,a.source_id)
+  IS DISTINCT FROM a.source_head THEN RETURN NULL; END IF;
+ common:=pg_catalog.jsonb_build_object('event_id',p_id,'owner_id',p_owner,'source_ref',p_ref,
+  'kind','TEMPORAL_OBSERVATION','evidence_receipt_sha256',p_observation,'read_only',true,
+  'execution_authorized',false,'installation_authorized',false,'external_actions_authorized',false,
+  'production_changed',false);
+ IF p_phase='claim' AND a.universe_decision IS NOT NULL THEN RETURN a.universe_decision; END IF;
+ PERFORM 1 FROM reality_internal.owner_routine_delegations_v1 g
+ WHERE g.owner_id=p_owner AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+  AND g.enabled AND g.expires_at>pg_catalog.clock_timestamp()
+ FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ at_time:=pg_catalog.clock_timestamp();
+ IF p_phase='claim' THEN
+  IF a.universe_claim_until>at_time THEN
+   RETURN common||pg_catalog.jsonb_build_object('status','UNIVERSE_WAKE_LEASE_BUSY');
+  END IF;
+  UPDATE reality_internal.owner_routine_delegations_v1
+  SET daily_reserved=CASE WHEN daily_date=current_date THEN daily_reserved+1 ELSE 1 END,
+   daily_date=current_date,last_reserved_at=at_time,updated_at=at_time
+  WHERE owner_id=p_owner AND expires_at>at_time
+   AND (CASE WHEN daily_date=current_date THEN daily_reserved ELSE 0 END)<max_daily_inquiries;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  a.universe_claim_id:=pg_catalog.gen_random_uuid();
+  UPDATE reality_internal.ppf_saved_request_deadlines_v1
+  SET universe_claim_id=a.universe_claim_id,universe_claim_until=at_time+interval '2 minutes'
+  WHERE expectation_id=p_id;
+  RETURN common||pg_catalog.jsonb_build_object('status','UNIVERSE_EVIDENCE_WAKE_LEASED',
+   'claim_id',a.universe_claim_id,'scope','EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1','model_inquiry_authorized',true);
+ END IF;
+ IF p_claim IS NULL OR p_claim IS DISTINCT FROM a.universe_claim_id
+  OR a.universe_claim_until IS NULL OR a.universe_claim_until<=at_time OR a.universe_decision IS NOT NULL
+ THEN RETURN NULL; END IF;
+ IF p_phase='read' THEN
+  temporal:=pg_catalog.jsonb_build_object('source_id',a.source_id,'expectation_id',p_id,
+   'source_head_sha256',a.source_head,'expectation_receipt_sha256',a.receipt,
+   'observation_receipt_sha256',p_observation,'source_current',true,
+   'due_at',pg_catalog.to_char(a.due_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+   'known_at',pg_catalog.to_char((a.observation->>'observed_at')::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
+  RETURN common||pg_catalog.jsonb_build_object('status','UNIVERSE_EVIDENCE_WAKE_CURRENT',
+   'claim_id',p_claim,'model_inquiry_authorized',true,'observations',pg_catalog.jsonb_build_array(
+    pg_catalog.jsonb_build_object('owner_id',p_owner,'source_read_authorized',true,'source_ref',p_ref,
+     'observation_receipt_sha256',p_observation,'evidence_basis_sha256',a.source_head,
+     'known_at',temporal->>'known_at','effective_at',temporal->>'due_at','temporal',temporal)));
+ END IF;
+ IF p_basis IS NULL OR p_basis !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(pg_catalog.octet_length(p_decision_text),0) NOT BETWEEN 2 AND 4000 THEN RETURN NULL; END IF;
+ d:=p_decision_text::jsonb;
+ IF pg_catalog.jsonb_typeof(d) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
+ IF NOT (d ?& ARRAY['mode','reason','next_step','evidence_ids'])
+  OR (SELECT count(*) FROM pg_catalog.jsonb_object_keys(d))<>4
+  OR coalesce(d->>'mode','') NOT IN ('suggest','defer')
+  OR pg_catalog.jsonb_typeof(d->'reason') IS DISTINCT FROM 'string'
+  OR length(d->>'reason') NOT BETWEEN 1 AND 440
+  OR pg_catalog.jsonb_typeof(d->'next_step') IS DISTINCT FROM 'string'
+  OR (CASE WHEN d->>'mode'='defer' THEN d->>'next_step'<>''
+      ELSE length(d->>'next_step') NOT BETWEEN 1 AND 360 END)
+  OR d->'evidence_ids' IS DISTINCT FROM '["evidence_1"]'::jsonb THEN RETURN NULL; END IF;
+ reply:=common||pg_catalog.jsonb_build_object('status','UNIVERSE_WAKE_DECISION_RECORDED',
+  'claim_id',p_claim,'model_inquiry_authorized',false,'basis_sha256',p_basis,'decision',d,
+  'decision_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_decision_text,'UTF8')),'hex'));
+ reply:=reply||pg_catalog.jsonb_build_object('decision_receipt_sha256',
+  'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(reply::text,'UTF8')),'hex'));
+ UPDATE reality_internal.ppf_saved_request_deadlines_v1 SET universe_decision=reply WHERE expectation_id=p_id;
+ RETURN reply;
+END $fn$;
+REVOKE ALL ON FUNCTION reality_internal.ppf_saved_request_universe_inquiry_v1(text,uuid,uuid,text,text,uuid,text,text)
+ FROM PUBLIC,anon,authenticated,service_role;

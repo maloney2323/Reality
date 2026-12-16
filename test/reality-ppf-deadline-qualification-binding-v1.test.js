@@ -229,3 +229,40 @@ test('standalone queue delivery carries exact deadline observation into authoriz
  assert.equal(returned.universe_wake.execution_authorized,false);
  assert.equal(modelCalls,1);
 });
+
+test('private standalone callback checks the scoped Ledger grant rather than treating delivery as permission',async()=>{
+ const proof='sha256:'+'c'.repeat(64), observed=new Date(base+1000).toISOString();
+ const obs={expectationId:id,ownerId,sourceId:shiftId,dueAt,
+  continuityHead:sha,expectationReceipt:sha,kind:'OWNER_CONFIRMED_SAVED_REQUEST_DEADLINE'};
+ let calls=0,payload,clock=base;
+ const ledger={async query(query,args){
+  const name=query.match(/reality_internal\.(\w+)/)[1];
+  if(name==='ppf_saved_request_universe_inquiry_v1'){
+   calls++;
+   assert.deepEqual(args,['claim',ownerId,id,'supabase:reality_chat_messages:'+shiftId,proof,null,null,null]);
+   return {rows:[{value:null}]};
+  }
+  const value={
+   read_ppf_saved_request_deadline_publication_v1:{status:'PUBLICATION_PENDING',expectation_id:id,
+    expectation_receipt_sha256:sha,execution_authorized:false},
+   record_ppf_saved_request_deadline_publication_v1:{expectation_id:id,expectation_receipt_sha256:sha,
+    message_id:'only-message',execution_authorized:false},
+   read_exact_ppf_saved_request_deadline_v1:{status:'CURRENT',expectation:obs},
+   observe_ppf_saved_request_deadline_v1:{status:'OBSERVATION_RECORDED',receipt:proof,observedAt:observed,
+    sourceCurrent:true,executionAuthorized:false}
+  }[name];
+  assert.ok(value,name);
+  return {rows:[{value}]};
+ }};
+ const queue={handleNodeCallback:fn=>fn,async send(topic,body){payload=body;return {messageId:'only-message'}}};
+ const baseConfig={ledger,queue,environment:'preview',enabled:true,now:()=>clock,standaloneUniverseBindings:true};
+ assert.throws(()=>bindDeadlineQualification(baseConfig),/EXACT_STANDALONE_UNIVERSE_BINDINGS_REQUIRED/);
+ const bound=bindDeadlineQualification({...baseConfig,scope:'saved-request'});
+ await bound.publishSaved({ownerId,sourceId:shiftId,expectationId:id});
+ assert.equal(calls,0);
+ clock+=1000;
+ const result=await bound.queueCallback(payload,{topicName:DEADLINE_TOPIC});
+ assert.equal(result.universe_wake.status,'UNIVERSE_EVIDENCE_WAKE_NOT_ADMITTED');
+ assert.equal(result.universe_wake.execution_authorized,false);
+ assert.equal(calls,1);
+});

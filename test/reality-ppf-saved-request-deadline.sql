@@ -11,6 +11,12 @@ CREATE TABLE public.reality_chat_messages (
  request_id uuid NOT NULL, role text NOT NULL, content text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE reality_internal.owner_routine_delegations_v1 (
+ owner_id uuid PRIMARY KEY, scope text NOT NULL, enabled boolean NOT NULL,
+ expires_at timestamptz, daily_date date, daily_reserved integer NOT NULL DEFAULT 0,
+ max_daily_inquiries integer NOT NULL DEFAULT 2, last_reserved_at timestamptz,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
 \ir ../sql/reality-ppf-saved-request-deadlines-v1.sql
 INSERT INTO public.reality_chat_messages(id,user_id,conversation_id,request_id,role,content) VALUES
  ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',
@@ -19,6 +25,9 @@ DO $check$
 DECLARE o uuid:='00000000-0000-0000-0000-000000000002'; s uuid:='00000000-0000-0000-0000-000000000001';
  id uuid:='00000000-0000-0000-0000-000000000005'; stale uuid:='00000000-0000-0000-0000-000000000006';
  h text; p jsonb; r text; first jsonb; replay jsonb;
+ ref text:='supabase:reality_chat_messages:'||s::text; obs text; claim uuid; out jsonb;
+ basis text:='sha256:'||repeat('a',64);
+ decision text:='{"mode":"defer","reason":"Outcome unavailable.","next_step":"","evidence_ids":["evidence_1"]}';
  t timestamptz:=statement_timestamp()-interval '2 minutes'; due timestamptz:=statement_timestamp()-interval '1 minute';
 BEGIN
  h:=reality_internal.ppf_saved_request_deadline_head_v1(o,s);
@@ -43,6 +52,36 @@ BEGIN
   OR (SELECT observation->>'status' FROM reality_internal.ppf_saved_request_deadlines_v1 WHERE expectation_id=id)
     IS DISTINCT FROM 'DEADLINE_DUE_OUTCOME_UNVERIFIED'
   THEN RAISE EXCEPTION 'exact evidence-only observation failed'; END IF;
+ obs:=first->>'receipt';
+ IF reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,id,ref,obs,NULL,NULL,NULL) IS NOT NULL
+ THEN RAISE EXCEPTION 'deadline granted inquiry by itself'; END IF;
+ INSERT INTO reality_internal.owner_routine_delegations_v1(owner_id,scope,enabled,expires_at)
+ VALUES(o,'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',true,clock_timestamp()+interval '5 minutes');
+ IF reality_internal.ppf_saved_request_universe_inquiry_v1('claim',stale,id,ref,obs,NULL,NULL,NULL) IS NOT NULL
+  OR reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,id,ref,basis,NULL,NULL,NULL) IS NOT NULL
+ THEN RAISE EXCEPTION 'mismatched receipt or owner accepted'; END IF;
+ p:=reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,id,ref,obs,NULL,NULL,NULL);
+ claim:=(p->>'claim_id')::uuid;
+ IF claim IS NULL OR p->>'status' IS DISTINCT FROM 'UNIVERSE_EVIDENCE_WAKE_LEASED'
+  OR (reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,id,ref,obs,NULL,NULL,NULL)->>'status')
+   IS DISTINCT FROM 'UNIVERSE_WAKE_LEASE_BUSY'
+ THEN RAISE EXCEPTION 'claim not exact'; END IF;
+ p:=reality_internal.ppf_saved_request_universe_inquiry_v1('read',o,id,ref,obs,claim,NULL,NULL);
+ IF p #>> '{observations,0,temporal,observation_receipt_sha256}' IS DISTINCT FROM obs
+  OR p->>'execution_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'read is not exact or read-only'; END IF;
+ UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false WHERE owner_id=o;
+ IF reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,decision) IS NOT NULL
+ THEN RAISE EXCEPTION 'revocation did not block persistence'; END IF;
+ UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=true WHERE owner_id=o;
+ IF reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,
+  replace(decision,'evidence_1','evidence_2')) IS NOT NULL
+ THEN RAISE EXCEPTION 'unauthorized citation accepted'; END IF;
+ out:=reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,decision);
+ IF out->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
+  OR out IS DISTINCT FROM reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,id,ref,obs,NULL,NULL,NULL)
+  OR (SELECT daily_reserved FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id=o)<>1
+ THEN RAISE EXCEPTION 'decisions are not durable or charged once'; END IF;
  p:=reality_internal.confirm_ppf_saved_request_deadline_v1(o,s,stale,due,h,t);
  UPDATE public.reality_chat_messages AS m SET content='a revised objective' WHERE m.id=s;
  IF (reality_internal.read_exact_ppf_saved_request_deadline_v1(stale)->>'status') IS DISTINCT FROM 'SUPERSEDED' OR
@@ -50,6 +89,13 @@ BEGIN
      IS DISTINCT FROM 'EXPECTATION_SUPERSEDED' OR
   (SELECT count(*) FROM reality_internal.ppf_saved_request_deadlines_v1 WHERE observation IS NOT NULL)<>1
   THEN RAISE EXCEPTION 'superseded source produced an observation'; END IF;
+ IF reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,id,ref,obs,NULL,NULL,NULL) IS NOT NULL
+  OR (SELECT universe_decision FROM reality_internal.ppf_saved_request_deadlines_v1 WHERE expectation_id=id)
+    IS DISTINCT FROM out
+ THEN RAISE EXCEPTION 'stale decision reused or history overwritten'; END IF;
+ IF has_function_privilege('service_role',
+  'reality_internal.ppf_saved_request_universe_inquiry_v1(text,uuid,uuid,text,text,uuid,text,text)','execute')
+ THEN RAISE EXCEPTION 'private model claim unexpectedly exposed'; END IF;
  IF has_function_privilege('service_role','reality_internal.observe_ppf_saved_request_deadline_v1(uuid,text)','execute')
   OR has_table_privilege('authenticated','reality_internal.ppf_saved_request_deadlines_v1','select')
   THEN RAISE EXCEPTION 'standalone deadline promoted ordinary caller authority'; END IF;
