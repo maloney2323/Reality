@@ -144,6 +144,31 @@ test('unscoped, circular, modified or not-yet-known verification never enters mo
   assert.equal(r.status,'UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
  }
 });
+test('an independently verified late correction revises present understanding without rewriting what was known',async()=>{
+ const f=fixture(),item=experience('DISPROVEN');
+ item.verification.verified_at='2026-12-16T13:00:01Z';
+ let reviewed=false;
+ const r=await stimulateStandaloneUniverse({...f.args,async readExact(scope){
+  return {...await f.args.readExact(scope),external_experiences:[item]};
+ },async review({evidence,universePPF}){
+  reviewed=true;
+  const historical=JSON.parse(evidence[2].observation);
+  assert.equal(historical.known_at,'2026-12-15T01:00:00Z');
+  assert.equal(historical.verified_at,'2026-12-16T13:00:01Z');
+  assert.equal(historical.causal_explanation_verified,false);
+  const horizon=universePPF.evidence_horizons;
+  assert.ok(horizon.past.known_before_anchor.includes('evidence_3'));
+  assert.deepEqual(horizon.past.independently_checked_outcomes,[]);
+  assert.deepEqual(horizon.present.independent_checks_after_anchor,[{
+   id:'evidence_3',disposition:'DISPROVEN',verified_at:item.verification.verified_at
+  }]);
+  return {mode:'defer',next_step:'',reason:'The later verification disproves the earlier claim, not the current delivery.',
+   evidence_ids:['evidence_1','evidence_3']};
+ }});
+ assert.equal(r.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.equal(reviewed,true);
+});
+
 test('a withdrawn prior verification changes the record basis without overwriting history',async()=>{
  const f=fixture(),item=experience();
  let readCount=0;
@@ -240,7 +265,7 @@ test('objective-free inquiry distinguishes past knowledge, late effective eviden
   const h=universePPF.evidence_horizons;
   assert.deepEqual(h.past.known_before_anchor,['evidence_4']);
   assert.deepEqual(h.past.earlier_effective_time,['evidence_2']);
-  assert.deepEqual(h.past.independently_checked_outcomes,[{id:'evidence_4',disposition:'CONFIRMED'}]);
+  assert.deepEqual(h.past.independently_checked_outcomes,[{id:'evidence_4',disposition:'CONFIRMED',verified_at:'2026-12-15T02:00:00Z'}]);
   assert.deepEqual(h.present.known_at_or_after_anchor,['evidence_1','evidence_2','evidence_3']);
   assert.deepEqual(h.present.effective_time_unknown,['evidence_1','evidence_4']);
   assert.deepEqual(h.future.future_effective_claims,['evidence_3']);

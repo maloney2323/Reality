@@ -903,9 +903,8 @@ export async function stimulateStandaloneUniverse({
   const experiences=snapshot.external_experiences??[];
   if(!Array.isArray(experiences)||experiences.length>3||rows.length+experiences.length>8)return null;
   const verificationIds=new Set();
-  const historical=scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?Date.parse(snapshot.observations[0].known_at):at;
-  for(const item of experiences){
-   const projected=projectExternalOutcomeExperience({...item,ownerId:scope.owner_id,asOf:historical});
+   for(const item of experiences){
+   const projected=projectExternalOutcomeExperience({...item,ownerId:scope.owner_id,asOf:at});
    if(!projected||verificationIds.has(projected.verification_id)||
       projected.observation_receipt_sha256===scope.evidence_receipt_sha256)return null;
    verificationIds.add(projected.verification_id);
