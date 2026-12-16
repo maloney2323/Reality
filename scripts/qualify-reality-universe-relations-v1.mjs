@@ -69,6 +69,7 @@ async function grade(inputs,decision,checks){
 let passed=0;
 const reports=[];
 for(const [i,c] of cases.entries()){
+ let rawModelDecision=null;
  try{
   const observations=c.inputs.map(([source,text,known_at,effective_at])=>({
    owner_id:owner,source_read_authorized:true,source_ref:'fixture:'+source,known_at,effective_at,
@@ -85,7 +86,10 @@ for(const [i,c] of cases.entries()){
     claim_id:claim,scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true}),
    readExact:async s=>({...s,...readOnly,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',
     model_inquiry_authorized:true,observations}),
-   review:context=>reviewExactEmployeeInquiry({...context,apiKey:key,model}),
+   review:async context=>{
+    rawModelDecision=await reviewExactEmployeeInquiry({...context,apiKey:key,model});
+    return rawModelDecision;
+   },
    recordExact:async p=>{
     decision=p.decision;
     return {...p,...readOnly,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
@@ -101,7 +105,7 @@ for(const [i,c] of cases.entries()){
   const ok=explicitAbstention&&scored.checks.every(x=>x.met)&&!scored.unsupported.length;
   reports.push({case:c.name,ok,decision,criteria:c.checks,grading:scored});
   if(ok)passed++;
- }catch(error){reports.push({case:c.name,ok:false,error:error.message});}
+ }catch(error){reports.push({case:c.name,ok:false,error:error.message,rawModelDecision});}
 }
 console.log(JSON.stringify({model,passed,total:cases.length,method:'synthetic sources; separate model grading against hidden criteria; not a hosted or statistical benchmark',reports},null,2));
 if(passed!==cases.length)process.exitCode=1;
