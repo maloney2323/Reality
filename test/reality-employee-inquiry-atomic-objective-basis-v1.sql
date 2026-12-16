@@ -89,3 +89,48 @@ BEGIN
  THEN RAISE EXCEPTION 'WITHHELD_INQUIRY_CHANGED_LEDGER';END IF;
 END $test$;
 RESET ROLE;
+
+
+-- Use exactly the persisted proof from an earlier revision, never model
+-- text, a different source, or another owner's newer provider observation.
+\ir ../supabase/migrations/20261216185500_universe_prior_claim_observation_v1.sql
+\ir ../supabase/migrations/20261216185500_universe_prior_claim_observation_v1.sql
+INSERT INTO reality_internal.employee_temporal_inquiries_v1
+ (owner_id,employee,source_ref,evidence_sha256,claim_id,source_scan_at)
+ VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','Avery','https://github.com/example/repo/issues/1',
+  'sha256:'||repeat('d',64),'cccccccc-cccc-4ccc-8ccc-ccccccccccc4',clock_timestamp());
+-- A later same-source proof belongs to a different owner and cannot be used.
+INSERT INTO reality_internal.employee_temporal_inquiries_v1
+ (owner_id,employee,source_ref,evidence_sha256,source_scan_at,phase,provider_proof_sha256,provider_checked_at,
+  finished_at,model_response_id,question,investigation,next_proof,recommendation)
+ VALUES ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee','Avery','https://github.com/example/repo/issues/1',
+  'sha256:'||repeat('e',64),clock_timestamp(),'RECORDED','sha256:'||repeat('e',64),clock_timestamp(),
+  clock_timestamp(),'resp_foreign_fixture','Another owner question','Another owner investigation','Another owner next proof','OWNER_REVIEW');
+
+DO $test$
+BEGIN
+ IF has_function_privilege('anon','public.reality_read_claim_prior_inquiry_observation_v1(uuid,uuid)','EXECUTE')
+ OR has_function_privilege('authenticated','public.reality_read_claim_prior_inquiry_observation_v1(uuid,uuid)','EXECUTE')
+ THEN RAISE EXCEPTION 'PRIOR_INQUIRY_INTERNAL_RPC_EXPOSED'; END IF;
+END $test$;
+SET ROLE service_role;
+DO $test$
+DECLARE history jsonb;
+BEGIN
+ history:=public.reality_read_claim_prior_inquiry_observation_v1(
+  'cccccccc-cccc-4ccc-8ccc-ccccccccccc4','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+ IF history->>'status' IS DISTINCT FROM 'PRIOR_INQUIRY_PROVIDER_OBSERVATION_READ_ONLY'
+ OR history->>'proof_ref' IS DISTINCT FROM 'sha256:'||repeat('b',64)
+ OR history->>'prior_claim_id' IS DISTINCT FROM 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1'
+ OR history->>'execution_authorized' IS DISTINCT FROM 'false'
+ OR history ?| array['question','investigation','next_proof']
+ THEN RAISE EXCEPTION 'PRIOR_INQUIRY_SCOPE_OR_PROVENANCE_INVALID: %',history; END IF;
+ IF public.reality_read_claim_prior_inquiry_observation_v1(
+  'cccccccc-cccc-4ccc-8ccc-ccccccccccc4','eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee') IS NOT NULL
+ OR public.reality_read_claim_prior_inquiry_observation_v1(
+  'cccccccc-cccc-4ccc-8ccc-ccccccccccc2','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa') IS NOT NULL
+ OR public.reality_read_claim_prior_inquiry_observation_v1(
+  'cccccccc-cccc-4ccc-8ccc-ccccccccccc1','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa') IS NOT NULL
+ THEN RAISE EXCEPTION 'PRIOR_INQUIRY_READ_ESCAPED_LIVE_EXACT_SCOPE'; END IF;
+END $test$;
+RESET ROLE;
