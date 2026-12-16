@@ -27,6 +27,7 @@ import {attestSignedWorkerLoadedCapabilities}
 import {inspectFinalLoopSignedWorkerOperatingLane}
  from '../../src/reality-signed-worker-operating-lane-v1.js';
 import {routeVerifiedFinalLoopResumeTrigger, routeQualifiedSourceAdmissionTrigger, finalLoopEventTriggerEnabled, parseFinalLoopGovernedWake, verifyFinalLoopGovernedWakeScope, verifyCanonicalGovernedWakeDelivery} from '../../src/reality-governed-auto-trigger-v1.0.js';
+import {deliverSignedWeeklyInvestigation} from '../../src/reality-signed-weekly-investigation-v1.js';
 import {deliverSignedEmployeeInquiry} from '../../src/reality-exact-employee-inquiry-delivery-v1.js';
 export const maxDuration=60;
 function validSecret(req,env){
@@ -196,7 +197,7 @@ export default async function handler(req,res){
   let claimedParentStage=null;
   let canonicalWakeClaim=null;
   let claimedSourceAdmission=null;
-  if(governedWakeScope&&canonicalEventRuntime&&governedWakeScope.kind!=='EMPLOYEE_INQUIRY'){
+  if(governedWakeScope&&canonicalEventRuntime&&!['EMPLOYEE_INQUIRY','WEEKLY_SOURCE_INVESTIGATION'].includes(governedWakeScope.kind)){
    const receipt=await shiftRpc(db,'reality_claim_canonical_governed_wake_v1',{
     p_owner_id:governedWakeScope.owner_id,p_shift_id:governedWakeScope.shift_id,p_plan_fingerprint:governedWakeScope.plan_fingerprint,
     p_event_id:governedWakeScope.event_id,p_nonce:governedWakeScope.nonce,p_kind:governedWakeScope.kind==='RESUME'?'RESUME_WITH_LEDGER_RETURN':governedWakeScope.kind,p_release_sha:governedWakeScope.release_sha,
@@ -261,6 +262,18 @@ export default async function handler(req,res){
     recovered_from_ledger:inquiry.recovered_from_ledger===true,
     original_job_completed:false,execution_authorized:false,installation_authorized:false,
     replay_authorized:false,production_changed:false,new_shift_started:false});
+  }
+  if(governedWakeScope.kind==='WEEKLY_SOURCE_INVESTIGATION'){
+   workerStage='EXACT_SIGNED_WEEKLY_SOURCE_INVESTIGATION';
+   const evidence=await deliverSignedWeeklyInvestigation({
+    db,delivery:governedWakeScope,workerRunId:actualWorkerRunId,workerLeaseId:governedWakeClaimId
+   });
+   const recorded=['WEEKLY_EMPLOYEE_SOURCE_INVESTIGATIONS_INDEPENDENTLY_RECORDED',
+    'WEEKLY_ASSIGNED_SOURCE_INVESTIGATIONS_ALREADY_INSPECTED'].includes(evidence.status);
+   if(!await attestCompletion(db))throw Error('WEEKLY_INVESTIGATION_WORKER_ATTESTATION_UNVERIFIED');
+   if(!await releaseCompletedWake(db))throw Error('WEEKLY_INVESTIGATION_WAKE_RELEASE_UNVERIFIED');
+   return res.status(recorded?200:202).json({...evidence,execution_authorized:false,
+    original_job_completed:false,installation_authorized:false,production_changed:false});
   }
   // One evidence-selected capability, one shared trusted lifecycle. The
   // signed claim determines which adapter runs; ordinary worker effects are
