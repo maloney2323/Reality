@@ -203,6 +203,11 @@ header strong{font-size:19px}header a{font-size:13px;text-decoration:none}
  <p id="rileyNextActionText">Reading the current owner shift and excluding previously settled source work from a new draft.</p>
  <button id="rileyHistoryToggle" type="button" aria-expanded="false" aria-controls="rileyLiveProgressPanel">Show previous shift's receipts and investigation</button>
 </details>
+<details id="realityCeoQualificationApproval" class="team-value section-fold" aria-live="polite" open hidden>
+ <summary>CEO review qualification</summary>
+ <p data-ceo-review-note></p>
+ <button type="button" hidden disabled>Approve one advisory review</button>
+</details>
 <details id="realityUnfinishedMaintenance" class="team-value section-fold" aria-label="Unfinished Reality internal maintenance work" aria-live="polite" hidden>
  <summary id="realityUnfinishedMaintenanceTitle">Unfinished maintenance from earlier shifts</summary>
  <div id="realityUnfinishedMaintenanceRows"></div>
@@ -2944,5 +2949,6 @@ void init();
 </script>
 <script type="module">import '/reality-native263-install-approval-ui-v1.js';</script>
 <script defer src="/reality-chat-conversation-export-v1.js"></script>
+<script type="module" src="/reality-ceo-qualification-approval-ui-v1.js"></script>
 </body>
 </html>

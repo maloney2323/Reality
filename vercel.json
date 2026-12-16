@@ -47,5 +47,23 @@
       "source": "/shifts",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/reality/ceo-deadline-qualification-queue.js": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "reality-ppf-deadline-qualification-v1"
+        }
+      ]
+    },
+    "api/reality/ceo-deadline-confirmation-queue.js": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "reality-ppf-deadline-confirmation-qualification-v1"
+        }
+      ]
+    }
+  }
 }

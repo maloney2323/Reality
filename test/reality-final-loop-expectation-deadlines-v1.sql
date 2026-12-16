@@ -176,6 +176,7 @@ END $fn$;
 
 \ir ../sql/reality-ppf-business-deadline-recorder-v1.sql
 \ir ../sql/reality-ceo-deadline-decision-v1.sql
+\ir ../sql/reality-isolate-ceo-deadline-rehearsal-v1.sql
 DO $fn$
 DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); p uuid:=gen_random_uuid();
  e uuid:=gen_random_uuid(); org text:='work:'||repeat('4',32); ref text:='synthetic:confirmed-deadline';
@@ -185,6 +186,8 @@ DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); p uuid:=gen_random
  late_p uuid:=gen_random_uuid(); late_e uuid:=gen_random_uuid();
  ceo_p uuid:=gen_random_uuid(); ceo_e uuid:=gen_random_uuid(); ceo_consent text:='sha256:'||repeat('d',64);
  ceo_due timestamptz:=clock_timestamp()+interval '5 minutes';
+ ui_packet uuid:=gen_random_uuid(); ui_expectation uuid:=gen_random_uuid();
+ cap text:=repeat('a',64); ui_due text; ui_args jsonb;
 BEGIN
  INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
   (packet_id,owner_id,shift_id,original_work_id,source_ref) VALUES (p,o,s,org,ref);
@@ -342,6 +345,30 @@ BEGIN
   OR (SELECT count(*) FROM reality_internal.ceo_deadline_review_decisions_v1
    WHERE expectation_id=ceo_e AND observation_sha256 IS NULL AND expires_at=ceo_due+interval '1 day')<>1
  THEN RAISE EXCEPTION 'EXACT_CEO_PREAPPROVAL_INVALID: %',r; END IF;
+ INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
+  (packet_id,owner_id,shift_id,original_work_id,source_ref) VALUES (ui_packet,o,s,org,ref);
+ ui_due:=pg_catalog.to_char(ceo_due AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+ INSERT INTO reality_internal.isolate_ceo_deadline_rehearsal_v1
+  (capability_sha256,owner_id,shift_id,packet_id,expectation_id,due_at,continuity_head)
+ VALUES('sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(cap,'UTF8')),'hex'),
+  o,s,ui_packet,ui_expectation,ui_due::timestamptz,h);
+ r:=public.reality_isolate_ceo_deadline_rehearsal_v1(cap,'card',jsonb_build_array(o));
+ IF r->>'status' IS DISTINCT FROM 'ONE_REVIEW_READY'
+  OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR public.reality_isolate_ceo_deadline_rehearsal_v1(cap,'card',jsonb_build_array(gen_random_uuid())) IS NOT NULL
+  OR public.reality_isolate_ceo_deadline_rehearsal_v1(repeat('b',64),'card',jsonb_build_array(o)) IS NOT NULL
+  OR has_function_privilege('authenticated','public.reality_isolate_ceo_deadline_rehearsal_v1(text,text,jsonb)','EXECUTE')
+ THEN RAISE EXCEPTION 'ISOLATE_CEO_OWNER_CARD_SCOPE_INVALID: %',r; END IF;
+ ui_args:=jsonb_build_array(o,ui_packet,ui_expectation,ui_due,h,statement_timestamp(),ceo_consent);
+ IF public.reality_isolate_ceo_deadline_rehearsal_v1(cap,'confirm',
+    jsonb_set(ui_args,'{2}',to_jsonb(ceo_e))) IS NOT NULL
+ THEN RAISE EXCEPTION 'ISOLATE_CEO_WRONG_EXPECTATION_ADMITTED'; END IF;
+ r:=public.reality_isolate_ceo_deadline_rehearsal_v1(cap,'confirm',ui_args);
+ IF r->>'ceo_review_scope' IS DISTINCT FROM 'ONE_ADVISORY_DEADLINE_REVIEW'
+  OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR public.reality_isolate_ceo_deadline_rehearsal_v1(cap,'card',jsonb_build_array(o))->>'status'
+    IS DISTINCT FROM 'APPROVAL_RECORDED'
+ THEN RAISE EXCEPTION 'ISOLATE_CEO_OWNER_APPROVAL_FAILED: %',r; END IF;
  IF has_function_privilege('service_role','reality_internal.observe_ppf_business_deadline_v1(uuid,text)','EXECUTE')
  THEN RAISE EXCEPTION 'DEADLINE_OBSERVER_AUTHORITY_EXPANDED'; END IF;
 END $fn$;
