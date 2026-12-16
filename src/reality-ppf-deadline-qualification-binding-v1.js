@@ -21,9 +21,12 @@ const savedRequestSql = {
 // For the isolated deployment entry points only. The caller binds the already
 // authenticated owner session (not req.body), an isolated exact Ledger
 // connection, and the official QueueClient. No production route is registered.
-export function bindDeadlineQualification({ environment, enabled, ledger, queue, now, scope = 'shift', onExecutiveReviewEvidence = null, executiveReviewDb = null }) {
+export function bindDeadlineQualification({ environment, enabled, ledger, queue, now, scope = 'shift', onExecutiveReviewEvidence = null, executiveReviewDb = null, standaloneUniverseBindings = null }) {
  if (!['shift','saved-request'].includes(scope)) throw new Error('UNKNOWN_DEADLINE_SCOPE');
  const standalone = scope === 'saved-request';
+ if(standaloneUniverseBindings!==null&&(!standalone||
+    ['claimExact','readExact','recordExact'].some(k=>typeof standaloneUniverseBindings?.[k]!=='function')))
+  throw Error('EXACT_STANDALONE_UNIVERSE_BINDINGS_REQUIRED');
  if(onExecutiveReviewEvidence!==null&&(standalone||typeof onExecutiveReviewEvidence!=='function'))
   throw new Error('CEO_REVIEW_REQUIRES_AUTHENTICATED_SHIFT_DEADLINE');
  if(executiveReviewDb!==null&&(standalone||onExecutiveReviewEvidence!==null||
@@ -65,6 +68,25 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
    return observation;
   }
  });
+ async function deliverAuthenticated(message, metadata) {
+  const observation=await adapter.deliver(message,metadata);
+  const evidence=observation.temporal_evidence;
+  if(!standaloneUniverseBindings||evidence?.standing!=='DUE_OBSERVED_OUTCOME_UNKNOWN')return observation;
+  const current=await read(evidence.expectation_id);
+  const expectation=current?.expectation;
+  if(['NOT_FOUND','SUPERSEDED'].includes(current?.status))return observation;
+  if(current?.status!=='CURRENT'||expectation?.sourceId!==evidence.source_id||
+     expectation?.expectationReceipt!==evidence.expectation_receipt_sha256||
+     expectation?.continuityHead!==evidence.source_head_sha256)
+   throw Error('UNIVERSE_WAKE_EXPECTATION_READBACK_UNCONFIRMED');
+  const {stimulateStandaloneUniverse}=await import('./reality-governed-auto-trigger-v1.0.js');
+  const wake=await stimulateStandaloneUniverse({...standaloneUniverseBindings,delivery:{
+   event_id:evidence.expectation_id,owner_id:expectation.ownerId,kind:'TEMPORAL_OBSERVATION',
+   source_ref:'supabase:reality_chat_messages:'+evidence.source_id,
+   evidence_receipt_sha256:evidence.observation_receipt_sha256
+  }});
+  return {...observation,universe_wake:wake};
+ }
  async function publishSaved({ownerId,shiftId,sourceId,expectationId}) {
   const scopeId=standalone?sourceId:shiftId;
   const pending=await call('pending',[ownerId,scopeId,expectationId]);
@@ -107,7 +129,7 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
   // For a trusted existing, exact-record recovery event (no scan or new poller).
   publishSaved,
   // Never call deliver directly on an HTTP body; the SDK authenticates delivery.
-  deliverAuthenticated:adapter.deliver,
-  queueCallback: queue.handleNodeCallback((message, metadata) => adapter.deliver(message,metadata))
+  deliverAuthenticated,
+  queueCallback: queue.handleNodeCallback(deliverAuthenticated)
  };
 }

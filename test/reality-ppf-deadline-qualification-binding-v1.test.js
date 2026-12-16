@@ -162,3 +162,70 @@ test('authenticated deadline compares the original observation to current eviden
  assert.equal(decision.mission_receipt_id,id);
  assert.equal(decision.mission_revision,2);
 });
+
+test('standalone queue delivery carries exact deadline observation into authorized Universe judgment',async()=>{
+ let clock=base,payload,modelCalls=0,stored;
+ const observed=new Date(base+1000).toISOString(), proof='sha256:'+'b'.repeat(64);
+ const obs={expectationId:id,ownerId,sourceId:shiftId,dueAt,
+  continuityHead:sha,expectationReceipt:sha,kind:'OWNER_CONFIRMED_SAVED_REQUEST_DEADLINE'};
+ const ledger={async query(query,args){
+  const name=query.match(/reality_internal\.(\w+)/)[1];
+  const result={
+   read_ppf_saved_request_deadline_publication_v1:{status:'PUBLICATION_PENDING',expectation_id:id,
+    expectation_receipt_sha256:sha,execution_authorized:false},
+   record_ppf_saved_request_deadline_publication_v1:{expectation_id:id,expectation_receipt_sha256:sha,
+    message_id:'only-message',execution_authorized:false},
+   read_exact_ppf_saved_request_deadline_v1:{status:'CURRENT',expectation:obs},
+   observe_ppf_saved_request_deadline_v1:{status:'OBSERVATION_RECORDED',receipt:proof,observedAt:observed,
+    sourceCurrent:true,executionAuthorized:false}
+  }[name];
+  assert.ok(result,name);
+  assert.ok(args.includes(id));
+  return {rows:[{value:result}]};
+ }};
+ const queue={handleNodeCallback:fn=>fn,async send(topic,body){
+  assert.equal(topic,DEADLINE_TOPIC);payload=body;return {messageId:'only-message'};
+ }};
+ const flags={read_only:true,execution_authorized:false,external_actions_authorized:false,
+  production_changed:false,installation_authorized:false};
+ const make=()=>bindDeadlineQualification({ledger,queue,environment:'preview',enabled:true,
+  scope:'saved-request',now:()=>clock,standaloneUniverseBindings:{
+   now:()=>clock,
+   async claimExact(scope){
+    assert.deepEqual(scope,{event_id:id,owner_id:ownerId,kind:'TEMPORAL_OBSERVATION',
+     source_ref:'supabase:reality_chat_messages:'+shiftId,evidence_receipt_sha256:proof});
+    return stored??{...scope,...flags,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',claim_id:shiftId,
+     scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true};
+   },
+   async readExact(scope){
+    return {...scope,...flags,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
+     observations:[{owner_id:ownerId,source_ref:scope.source_ref,known_at:observed,
+      observation_receipt_sha256:proof,evidence_basis_sha256:proof,source_read_authorized:true,
+      temporal:{source_id:shiftId,expectation_id:id,observation_receipt_sha256:proof,
+       source_head_sha256:sha,expectation_receipt_sha256:sha,due_at:dueAt,
+       known_at:observed,source_current:true}
+     }]};
+   },
+   async review({standalone,universePPF}){
+    modelCalls++;
+    assert.equal(standalone,true);
+    assert.equal(universePPF.present.temporal_observation.outcome_status,'UNKNOWN');
+    assert.equal(universePPF.present.temporal_observation.non_occurrence_verified,false);
+    return {mode:'defer',reason:'No independent outcome evidence.',next_step:'',evidence_ids:['evidence_1']};
+   },
+   async recordExact(r){
+    stored={...r,...flags,status:'UNIVERSE_WAKE_DECISION_RECORDED',
+     model_inquiry_authorized:false,decision_receipt_sha256:sha};
+    throw Error('lost response after commit');
+   }
+  }});
+ await make().publishSaved({ownerId,sourceId:shiftId,expectationId:id});
+ await assert.rejects(make().queueCallback(payload,{topicName:DEADLINE_TOPIC}),/NOT_YET_DUE/);
+ assert.equal(modelCalls,0);
+ clock+=1000;
+ await assert.rejects(make().queueCallback(payload,{topicName:DEADLINE_TOPIC}),/lost response/);
+ const returned=await make().queueCallback(payload,{topicName:DEADLINE_TOPIC});
+ assert.equal(returned.universe_wake.recovered,true);
+ assert.equal(returned.universe_wake.execution_authorized,false);
+ assert.equal(modelCalls,1);
+});

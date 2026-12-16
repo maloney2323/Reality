@@ -439,6 +439,18 @@ export async function generateOneEmployeeTemporalInquiry({
 // Only the existing worker's trusted adapters may supply the one-use claim,
 // exact evidence reread and compare-and-record. No adapter is inferred from a
 // signed transport envelope: the envelope alone is not an inquiry grant.
+export function validateEvidenceOnlyInquiryDecision(answer,validId){
+  if(!answer||Object.keys(answer).sort().join(',')!=='evidence_ids,mode,next_step,reason'||
+     !['suggest','defer'].includes(answer.mode)||!boundedText(answer.reason,1,440)||
+     (answer.mode==='defer'?answer.next_step!=='':!boundedText(answer.next_step,1,360))||
+     !Array.isArray(answer.evidence_ids)||answer.evidence_ids.length>4||
+     !answer.evidence_ids.some(id=>id!=='objective')||
+     new Set(answer.evidence_ids).size!==answer.evidence_ids.length||
+     answer.evidence_ids.some(id=>typeof id!=='string'||!validId(id)))return null;
+  return Object.freeze({mode:answer.mode,reason:answer.reason,
+   next_step:answer.next_step,evidence_ids:Object.freeze([...answer.evidence_ids])});
+ }
+
 export async function generateExactSignedEmployeeTemporalInquiry({
  scope,claimExact,readExact,review=reviewExactEmployeeInquiry,recordExact
 }={}){
@@ -459,17 +471,7 @@ export async function generateExactSignedEmployeeTemporalInquiry({
  // claimExact is the atomic boundary: verify the current signed delivery,
  // then either return the settled receipt for this exact event and revision,
  // grant its first model lease, or withhold. Never lease a settled event.
- const validateDecision=(answer,validId)=>{
-  if(!answer||Object.keys(answer).sort().join(',')!=='evidence_ids,mode,next_step,reason'||
-     !['suggest','defer'].includes(answer.mode)||!boundedText(answer.reason,1,440)||
-     (answer.mode==='defer'?answer.next_step!=='':!boundedText(answer.next_step,1,360))||
-     !Array.isArray(answer.evidence_ids)||answer.evidence_ids.length>4||
-     !answer.evidence_ids.some(id=>id!=='objective')||
-     new Set(answer.evidence_ids).size!==answer.evidence_ids.length||
-     answer.evidence_ids.some(id=>typeof id!=='string'||!validId(id)))return null;
-  return Object.freeze({mode:answer.mode,reason:answer.reason,
-   next_step:answer.next_step,evidence_ids:Object.freeze([...answer.evidence_ids])});
- };
+
  const result=(receipt,decision,recovered)=>safe(
   decision.mode==='defer'?'EXACT_EMPLOYEE_INQUIRY_DEFERRED':'EXACT_EMPLOYEE_INQUIRY_PROPOSED',{
    event_id:scope.event_id,source_ref:scope.source_ref,original_work_id:scope.original_work_id,
@@ -483,7 +485,7 @@ export async function generateExactSignedEmployeeTemporalInquiry({
    // over the writing lease. Bind the envelope to this run and the inner
    // receipt to the run that actually recorded the decision.
    const saved=lease.recorded_receipt;
-   const decision=validateDecision(saved?.decision,id=>/^(objective|evidence_[1-8])$/.test(id));
+   const decision=validateEvidenceOnlyInquiryDecision(saved?.decision,id=>/^(objective|evidence_[1-8])$/.test(id));
    if(!matches(lease)||!advisory(lease)||lease.model_inquiry_authorized!==false||
       !UUID.test(saved?.worker_run_id||'')||
       !identity.filter(key=>key!=='worker_run_id').every(key=>saved?.[key]===requested[key])||
@@ -514,7 +516,7 @@ export async function generateExactSignedEmployeeTemporalInquiry({
   if(!rows)return blocked('EXACT_INQUIRY_EVIDENCE_UNVERIFIED');
   const basis=hash(JSON.stringify(rows));
   const universePPF=projectSignedQualifierInquiryHorizon({scope,evidence:rows,binding:basis});
-  const decision=validateDecision(await review({evidence:rows,universePPF}),id=>rows.some(row=>row.id===id));
+  const decision=validateEvidenceOnlyInquiryDecision(await review({evidence:rows,universePPF}),id=>rows.some(row=>row.id===id));
   if(!decision)return blocked('ADVISORY_RESULT_NOT_EVIDENCE_BOUND');
   const current=await read();
   if(!current||hash(JSON.stringify(current))!==basis)
