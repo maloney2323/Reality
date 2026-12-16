@@ -14,7 +14,7 @@ const mission={status:'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY',owner_id:owne
  mission:{goal_id:goal,goal_transition_receipt_id:goalReceipt,goal_revision:4,
  source_ref:'private-ref-not-for-model',title:'Get the first pilot ready',user_confirmed:true}};
 function fixture({allowed=true,changeMission=false,stale=false,loseResponse=false,beforeReviewReturn=async()=>{}}={}){
- let claims=0,decisions=0,models=0,reads=0,decision;
+ let claims=0,decisions=0,models=0,reads=0,decision,currentMission=mission;
  const ledger={async query(sql,args){
   assert.deepEqual(args.slice(0,4),[owner,shift,expectation,receipt]);
   let value=null;
@@ -35,14 +35,14 @@ function fixture({allowed=true,changeMission=false,stale=false,loseResponse=fals
   return {rows:[{value}]};
  }};
  const run=bindExecutiveDeadlineDecision({ledger,readMission:async()=>++reads>1&&changeMission?
-  {...mission,mission:{...mission.mission,goal_revision:5}}:mission,review:async context=>{
+  {...mission,mission:{...mission.mission,goal_revision:5}}:currentMission,review:async context=>{
    models++;assert.equal(context.objective,mission.mission.title);
    assert.equal(context.present.choices[0].non_occurrence_verified,false);
    assert.ok(!JSON.stringify(context).includes('private-ref-not-for-model'));
    await beforeReviewReturn();
    return {choice:'defer',reason:'Wait for independent evidence.'};
   }});
- return {run,counts:()=>[models,decisions]};
+ return {run,counts:()=>[models,decisions],changeConfirmedMission:m=>{currentMission=m;}};
 }
 test('an evidence event or claimed execution authority cannot fund CEO reasoning',async()=>{
  const f=fixture({allowed:false});
@@ -85,4 +85,21 @@ test('concurrent delivery cannot call the model or overwrite an in-flight execut
  assert.equal(recovered.status,'CEO_DECISION_ALREADY_RECORDED');
  assert.deepEqual(recovered.decision,committed.decision);
  assert.deepEqual(f.counts(),[1,1]);
+});
+
+test('a recovered decision stays historical if the confirmed objective changes after commitment',async()=>{
+ const f=fixture();
+ const committed=await f.run(event);
+ assert.equal(committed.status,'CEO_DECISION_RECORDED');
+ for(const updates of [
+  {goal_revision:5,goal_transition_receipt_id:id('9'),title:'Qualify onboarding instead'},
+  {goal_transition_receipt_id:id('9')},
+  {goal_revision:5}
+ ]){
+  f.changeConfirmedMission({...mission,mission:{...mission.mission,...updates}});
+  assert.equal(await f.run(event),null);
+  assert.deepEqual(f.counts(),[1,1]);
+ }
+ assert.equal(committed.decision.mission_revision,4);
+ assert.equal(committed.decision.mission_receipt_id,goalReceipt);
 });

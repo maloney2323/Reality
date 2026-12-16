@@ -327,6 +327,11 @@ BEGIN
  THEN RAISE EXCEPTION 'BUSINESS_DEADLINE_VERIFICATION_REWROTE_HISTORY: %',r; END IF;
  IF reality_internal.read_exact_ceo_deadline_review_event_v1(o,s,e,first_receipt) IS NOT NULL
  THEN RAISE EXCEPTION 'SETTLED_CEO_DEADLINE_EVENT_READ'; END IF;
+ IF reality_internal.claim_exact_ceo_deadline_review_v1(o,s,e,first_receipt) IS NOT NULL
+  OR reality_internal.record_exact_ceo_deadline_decision_v1(o,s,e,first_receipt,review_claim,decision) IS NOT NULL
+  OR (SELECT d.decision FROM reality_internal.ceo_deadline_review_decisions_v1 d
+      WHERE d.expectation_id=e) IS DISTINCT FROM decision
+ THEN RAISE EXCEPTION 'SETTLED_CEO_ADVICE_REPLAYED_OR_HISTORY_LOST'; END IF;
  -- The owner confirmation arrived before the deadline; durable queue delivery
  -- was delayed until after it. A late callback must not rewrite that chronology.
  INSERT INTO reality_internal.owner_business_original_effect_approvals_v1

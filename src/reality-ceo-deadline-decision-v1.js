@@ -11,6 +11,11 @@ function confirmedMission(data,owner){
  return [m.goal_id,m.goal_transition_receipt_id,m.goal_revision,m.source_ref,m.title];
 }
 
+function decisionUsesMission(result,mission){
+ return result?.decision?.mission_revision===mission[2]&&
+  result.decision.mission_receipt_id===mission[1];
+}
+
 export function bindExecutiveDeadlineDecision({ledger,readMission,review}={}){
  if(typeof ledger?.query!=='function'||typeof readMission!=='function'||typeof review!=='function')
   throw Error('CEO_DEADLINE_REVIEW_BINDINGS_REQUIRED');
@@ -25,7 +30,12 @@ export function bindExecutiveDeadlineDecision({ledger,readMission,review}={}){
   if(!mission)return null;
   const claim=await query('select reality_internal.claim_exact_ceo_deadline_review_v1($1,$2,$3,$4) as value',scope);
   if(claim?.status==='CEO_DECISION_ALREADY_RECORDED'&&claim.observation_sha256===scope[3]&&
-     claim.model_inquiry_authorized===false&&claim.execution_authorized===false)return claim;
+     claim.model_inquiry_authorized===false&&claim.execution_authorized===false){
+   // A receipt is historical, not permission to repeat stale advice.
+   if(!decisionUsesMission(claim,mission))return null;
+   const fresh=confirmedMission(await readMission(event.owner_id),event.owner_id);
+   return JSON.stringify(fresh)===JSON.stringify(mission)?claim:null;
+  }
   const basis=claim?.basis, evidence=basis?.evidence;
   if(claim?.status!=='EXACT_CEO_DEADLINE_REVIEW_CLAIMED'||claim.observation_sha256!==scope[3]||
      !UUID.test(claim.claim_id??'')||claim.model_inquiry_authorized!==true||claim.execution_authorized!==false||
@@ -48,7 +58,7 @@ export function bindExecutiveDeadlineDecision({ledger,readMission,review}={}){
   const persisted=await query('select reality_internal.record_exact_ceo_deadline_decision_v1($1,$2,$3,$4,$5,$6) as value',
    [...scope,claim.claim_id,JSON.stringify({disposition:decision.choice==='w1'?'REVIEW_EXPECTATION':'DEFER',reason:decision.reason.trim(),
     mission_revision:mission[2],mission_receipt_id:mission[1]})]);
-  return persisted?.observation_sha256===scope[3]&&persisted.execution_authorized===false&&
+  return decisionUsesMission(persisted,mission)&&persisted.observation_sha256===scope[3]&&persisted.execution_authorized===false&&
    persisted.model_inquiry_authorized===false&&['CEO_DECISION_RECORDED','CEO_DECISION_ALREADY_RECORDED'].includes(persisted.status)?
    persisted:null;
  };

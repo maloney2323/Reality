@@ -64,6 +64,9 @@ BEGIN
  IF NOT FOUND OR slot.revoked_at IS NOT NULL OR slot.expires_at<=pg_catalog.clock_timestamp()
   OR (slot.observation_sha256 IS NOT NULL AND slot.observation_sha256<>p_receipt) THEN RETURN NULL; END IF;
  IF slot.decision IS NOT NULL THEN
+  -- Recovery may reveal a receipt, but must not publish old advice as current.
+  IF reality_internal.read_exact_ceo_deadline_review_event_v1(p_owner,p_shift,p_expectation,p_receipt)
+       IS DISTINCT FROM slot.claimed_basis THEN RETURN NULL; END IF;
   RETURN pg_catalog.jsonb_build_object('status','CEO_DECISION_ALREADY_RECORDED','observation_sha256',p_receipt,
    'decision',slot.decision,'model_inquiry_authorized',false,'execution_authorized',false);
  END IF;
@@ -88,13 +91,14 @@ BEGIN
   WHERE observation_sha256=p_receipt AND owner_id=p_owner AND shift_id=p_shift AND expectation_id=p_expectation
    AND claim_id=p_claim FOR UPDATE;
  IF NOT FOUND OR slot.revoked_at IS NOT NULL OR slot.expires_at<=pg_catalog.clock_timestamp() THEN RETURN NULL; END IF;
+ -- Recheck the exact Continuity event before returning either a new or prior decision.
+ IF reality_internal.read_exact_ceo_deadline_review_event_v1(p_owner,p_shift,p_expectation,p_receipt)
+     IS DISTINCT FROM slot.claimed_basis THEN RETURN NULL; END IF;
  IF slot.decision IS NOT NULL THEN
   IF slot.decision IS DISTINCT FROM p_decision THEN RETURN NULL; END IF;
   RETURN pg_catalog.jsonb_build_object('status','CEO_DECISION_ALREADY_RECORDED','observation_sha256',p_receipt,
    'decision',slot.decision,'model_inquiry_authorized',false,'execution_authorized',false);
  END IF;
- IF reality_internal.read_exact_ceo_deadline_review_event_v1(p_owner,p_shift,p_expectation,p_receipt)
-     IS DISTINCT FROM slot.claimed_basis THEN RETURN NULL; END IF;
  IF pg_catalog.jsonb_typeof(p_decision) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
  IF (SELECT count(*) FROM pg_catalog.jsonb_object_keys(p_decision))<>4
   OR coalesce(p_decision->>'disposition','') NOT IN ('REVIEW_EXPECTATION','DEFER')
