@@ -32,7 +32,7 @@ async function readGitHub(path,{fetchImpl,token}){
   fail('GITHUB_PROVIDER_PAYLOAD_INVALID');
  return data;
 }
-async function inspectOne(x,{fetchImpl,token,callRpc,db,snapshot}){
+async function inspectOne(x,{fetchImpl,token,callRpc,db,snapshot,exactArgs}){
  const match=WORK.exec(x.source_url||'');
  if(!match||!ROLES.has(x.investigation_employee)||
   !STATES.has(x.upstream_qualification_status)||!x.source_provider_checked_upstream||
@@ -77,8 +77,9 @@ async function inspectOne(x,{fetchImpl,token,callRpc,db,snapshot}){
   source_ref:x.source_url,issue_number:n,issue_updated_at:issue.updated_at,
   issue_body_sha256:bodySha,provider_run:runEvidence,status
  }));
- const result=await callRpc(db,'reality_record_current_shift_weekly_investigation_v1',{
-  p_source_ref:x.source_url,p_snapshot_sha256:snapshot,
+ const result=await callRpc(db,exactArgs?'reality_record_exact_shift_weekly_investigation_v1':
+  'reality_record_current_shift_weekly_investigation_v1',{
+  ...exactArgs,p_source_ref:x.source_url,p_snapshot_sha256:snapshot,
   p_issue_number:n,p_employee:x.investigation_employee,
   p_issue_updated_at:issue.updated_at,p_issue_body_sha256:bodySha,
   p_provider_evidence_sha256:evidenceSha,p_evidence_run_id:runId,
@@ -86,6 +87,7 @@ async function inspectOne(x,{fetchImpl,token,callRpc,db,snapshot}){
  },{fetchImpl});
  if(result?.status!=='WEEKLY_EMPLOYEE_PROVIDER_INVESTIGATION_DURABLY_RECORDED'||
   result.source_ref!==x.source_url||result.employee!==x.investigation_employee||
+  (exactArgs&&(result.owner_id!==exactArgs.p_owner_id||result.shift_id!==exactArgs.p_shift_id))||
   result.issue_number!==n||result.investigation_status!==status||
   result.executable_original_admitted!==false||
   result.installation_authorized!==false||
@@ -125,8 +127,13 @@ export async function runCurrentShiftWeeklyInvestigations({
    sources[0].is_executable_original!==false||sources[0].installation_authorized!==false)
    fail('EXACT_WEEKLY_ASSIGNMENT_NOT_ELIGIBLE');
  }
- const read=await callRpc(db,'reality_read_current_shift_weekly_investigations_v1',
-  {},{fetchImpl});
+ const exactArgs=exact?Object.freeze({p_owner_id:exactAssignment.owner_id,
+  p_shift_id:exactAssignment.shift_id,p_plan_fingerprint:exactAssignment.plan_fingerprint,
+  p_snapshot_sha256:exactAssignment.snapshot_sha256,p_source_ref:exactAssignment.source_ref,
+  p_employee:exactAssignment.employee}):null;
+ const readReceipt=()=>callRpc(db,exact?'reality_read_exact_shift_weekly_investigation_v1':
+  'reality_read_current_shift_weekly_investigations_v1',exactArgs??{}, {fetchImpl});
+ const read=await readReceipt();
  if(read?.status!=='CURRENT_SIGNED_WEEKLY_INVESTIGATION_READBACK'||
   read.shift_id!==graph.shift_id||read.owner_id!==graph.owner_id||
   read.plan_fingerprint!==graph.plan_fingerprint||
@@ -154,15 +161,14 @@ export async function runCurrentShiftWeeklyInvestigations({
   source_receipts:scopedBefore,investigations_pending:0});
  const attempts=await Promise.allSettled(candidates.slice(0,5).map(x=>
   inspectOne(x,{db,fetchImpl,token,callRpc,
-   snapshot:intake.week_source_sha256})));
+   snapshot:intake.week_source_sha256,exactArgs})));
  const completed=attempts.filter(x=>x.status==='fulfilled').map(x=>x.value);
  const failed=attempts.filter(x=>x.status==='rejected').map(x=>{
   const message=String(x.reason?.message||'');
   return /^ACTIVE_WEEKLY_SOURCE_INVESTIGATION_[A-Z0-9_]{4,100}$/.test(message)?
    message:'ACTIVE_WEEKLY_SOURCE_INVESTIGATION_PROVIDER_OR_RECEIPT_UNVERIFIED';
  });
- const after=await callRpc(db,
-  'reality_read_current_shift_weekly_investigations_v1',{}, {fetchImpl});
+ const after=await readReceipt();
  if(after?.status!=='CURRENT_SIGNED_WEEKLY_INVESTIGATION_READBACK'||
   after.shift_id!==graph.shift_id||after.owner_id!==graph.owner_id||
   after.plan_fingerprint!==graph.plan_fingerprint||

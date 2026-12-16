@@ -184,11 +184,17 @@ test('exact weekly investigation does not inspect neighboring assignments or ret
   intake:{...intake,weekly_sources:[item(263),item(185),item(201)]},
   fetchImpl:async url=>{provider.push(url);return {ok:true,json:async()=>issue};},
   callRpc:async(db,name,args)=>{
-   if(name==='reality_read_current_shift_weekly_investigations_v1')return {...baseRead(),items:[...rows]};
-   assert.equal(name,'reality_record_current_shift_weekly_investigation_v1');
+   assert.equal(args.p_owner_id,owner);
+   assert.equal(args.p_shift_id,shift);
+   assert.equal(args.p_plan_fingerprint,fingerprint);
+   assert.equal(args.p_snapshot_sha256,snapshot);
+   assert.equal(args.p_source_ref,source(185));
+   assert.equal(args.p_employee,'Riley');
+   if(name==='reality_read_exact_shift_weekly_investigation_v1')return {...baseRead(),items:[...rows]};
+   assert.equal(name,'reality_record_exact_shift_weekly_investigation_v1');
    records.push(args.p_issue_number);
    const row={status:'WEEKLY_EMPLOYEE_PROVIDER_INVESTIGATION_DURABLY_RECORDED',
-    source_ref:args.p_source_ref,employee:args.p_employee,issue_number:args.p_issue_number,
+    owner_id:owner,shift_id:shift,source_ref:args.p_source_ref,employee:args.p_employee,issue_number:args.p_issue_number,
     investigation_status:args.p_investigation_status,investigation_receipt_ref:receipt,
     provider_evidence_sha256:args.p_provider_evidence_sha256,
     executable_original_admitted:false,installation_authorized:false,production_changed:false};
@@ -210,5 +216,13 @@ test('invalid exact weekly bindings never fall back to the general scan',async()
   await assert.rejects(runExactCurrentShiftWeeklyInvestigation({...options,exactAssignment}),/EXACT_WEEKLY_ASSIGNMENT/);
  await assert.rejects(runExactCurrentShiftWeeklyInvestigation({...options,exactAssignment:exactWeekly,
   intake:{...intake,weekly_sources:[item(185),item(185)]}}),/EXACT_WEEKLY_ASSIGNMENT_NOT_ELIGIBLE/);
+ assert.equal(calls,0);
+});
+
+test('exact investigation does not call the provider when the scoped database read refuses',async()=>{
+ let calls=0;
+ await assert.rejects(runExactCurrentShiftWeeklyInvestigation({db:{},graph,intake,exactAssignment:exactWeekly,
+  callRpc:async (_db,name)=>{assert.equal(name,'reality_read_exact_shift_weekly_investigation_v1');
+   throw Error('Exact assignment no longer authorized');},fetchImpl:async()=>{calls++;}}),/no longer authorized/);
  assert.equal(calls,0);
 });
