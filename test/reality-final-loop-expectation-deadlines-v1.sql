@@ -101,3 +101,75 @@ BEGIN
  IF has_function_privilege('authenticated','public.reality_record_due_ppf_expectations_v1(uuid,uuid,uuid,uuid)','EXECUTE')
  THEN RAISE EXCEPTION 'UNAUTHORIZED_DEADLINE_WRITER'; END IF;
 END $$;
+
+\ir ../sql/reality-ppf-business-deadline-publication-v1.sql
+CREATE TEMP TABLE deadline_publication_fixture AS
+ SELECT gen_random_uuid() AS packet_id,gen_random_uuid() AS expectation_id,
+  gen_random_uuid() AS owner_id,gen_random_uuid() AS shift_id,
+  'sha256:'||repeat('1',64) AS confirmation,now()+interval '1 hour' AS due_at;
+-- Autocommitted before the simulated publisher begins. A lease is irrelevant.
+INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
+ (packet_id,owner_id,shift_id,original_work_id,source_ref,ppf_business_expectation_id,
+  ppf_business_due_at,ppf_business_expectation_receipt_sha256)
+ SELECT packet_id,owner_id,shift_id,'deadline-work','synthetic:deadline',
+  expectation_id,due_at,confirmation FROM deadline_publication_fixture;
+
+DO $fn$
+DECLARE f record; r jsonb;
+BEGIN
+ SELECT * INTO f FROM deadline_publication_fixture;
+ r:=reality_internal.read_ppf_business_deadline_publication_v1(f.owner_id,f.shift_id,f.expectation_id);
+ IF r->>'status' IS DISTINCT FROM 'PUBLICATION_PENDING' OR (r->>'publication') IS NOT NULL
+  OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'SAVED_DEADLINE_NOT_PENDING: %',r; END IF;
+ IF reality_internal.read_ppf_business_deadline_publication_v1(gen_random_uuid(),f.shift_id,f.expectation_id) IS NOT NULL
+  OR reality_internal.record_ppf_business_deadline_publication_v1(
+   f.owner_id,f.shift_id,f.expectation_id,'sha256:'||repeat('2',64),'wrong-binding') IS NOT NULL
+ THEN RAISE EXCEPTION 'DEADLINE_SCOPE_OR_RECEIPT_BYPASSED'; END IF;
+ BEGIN
+  r:=reality_internal.record_ppf_business_deadline_publication_v1(
+   f.owner_id,f.shift_id,f.expectation_id,f.confirmation,'provider-message');
+  IF r->>'message_id' IS DISTINCT FROM 'provider-message' THEN RAISE EXCEPTION 'MISSING_ACK'; END IF;
+  RAISE EXCEPTION USING ERRCODE='PT002',MESSAGE='simulated interruption before ack commit';
+ EXCEPTION WHEN SQLSTATE 'PT002' THEN NULL; END;
+ IF reality_internal.read_ppf_business_deadline_publication_v1(
+   f.owner_id,f.shift_id,f.expectation_id)->>'status' IS DISTINCT FROM 'PUBLICATION_PENDING'
+ THEN RAISE EXCEPTION 'DEADLINE_LOST_AFTER_INTERRUPTION'; END IF;
+END $fn$;
+
+-- A later worker confirms publication. Its receipt commits before the replay.
+CREATE TEMP TABLE deadline_ack_fixture AS
+ SELECT reality_internal.record_ppf_business_deadline_publication_v1(
+  owner_id,shift_id,expectation_id,confirmation,'provider-message') AS receipt FROM deadline_publication_fixture;
+DO $fn$
+DECLARE f record; original jsonb; r jsonb; long_id uuid:=gen_random_uuid();
+BEGIN
+ SELECT * INTO f FROM deadline_publication_fixture;
+ SELECT receipt INTO original FROM deadline_ack_fixture;
+ r:=reality_internal.record_ppf_business_deadline_publication_v1(
+  f.owner_id,f.shift_id,f.expectation_id,f.confirmation,'duplicate-provider-message');
+ IF original IS NULL OR r IS DISTINCT FROM original OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR reality_internal.read_ppf_business_deadline_publication_v1(
+   f.owner_id,f.shift_id,f.expectation_id)->>'status' IS DISTINCT FROM 'DELIVERY_ACCEPTED_NOT_OBSERVED'
+ THEN RAISE EXCEPTION 'COMMITTED_PUBLICATION_REPLACED'; END IF;
+ INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
+  (packet_id,owner_id,shift_id,original_work_id,source_ref,ppf_business_expectation_id,
+   ppf_business_due_at,ppf_business_expectation_receipt_sha256)
+  VALUES(gen_random_uuid(),f.owner_id,f.shift_id,'long-work','synthetic:long',
+   long_id,now()+interval '7 days',f.confirmation);
+ IF reality_internal.read_ppf_business_deadline_publication_v1(
+    f.owner_id,f.shift_id,long_id)->>'status' IS DISTINCT FROM 'DEADLINE_BEYOND_DELIVERY_WINDOW'
+  OR reality_internal.record_ppf_business_deadline_publication_v1(
+    f.owner_id,f.shift_id,long_id,f.confirmation,'unsupported') IS NOT NULL
+ THEN RAISE EXCEPTION 'LONG_DEADLINE_DROPPED_OR_FALSE_ACK'; END IF;
+ BEGIN
+  UPDATE reality_internal.owner_business_original_effect_approvals_v1
+   SET ppf_business_due_at=ppf_business_due_at+interval '1 hour' WHERE packet_id=f.packet_id;
+  RAISE EXCEPTION 'deadline rewrite accepted';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'PPF_DEADLINE_EXPECTATION_IMMUTABLE' THEN RAISE; END IF;
+ END;
+ IF has_function_privilege('service_role','reality_internal.record_ppf_business_deadline_publication_v1(uuid,uuid,uuid,text,text)','EXECUTE')
+  OR has_function_privilege('authenticated','reality_internal.read_ppf_business_deadline_publication_v1(uuid,uuid,uuid)','EXECUTE')
+ THEN RAISE EXCEPTION 'DEADLINE_PUBLICATION_AUTHORITY_EXPANDED'; END IF;
+END $fn$;

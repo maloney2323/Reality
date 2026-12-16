@@ -32,3 +32,10 @@ request. Interrupt before recording, after observation, and after commit;
 replay the same delivery against the same expectation. Require an unchanged
 receipt, no second decision or action, and no recording for superseded versions.
 Do not claim hosted proof from a green fixture or from queue acceptance.
+
+The native PostgreSQL fixture also tests pending versus accepted publication
+on the existing exact-work row. No provider ID is required to keep an obligation
+pending; the first confirmed ID is immutable. Recovery still needs a governed
+event that invokes an authorized publisher for that pending row. SQL results are
+not proof that such an event was delivered, that the owner approved a deadline
+in Reality Chat, or that a queue callback can record the eventual observation.
