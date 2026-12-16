@@ -512,6 +512,37 @@ export function projectInquiryTemporalRelation({sourceRef,current,prior}={}){
  });
 }
 
+// Advisory index over the already authenticated, receipt-bound wake rows.
+// It separates when something was learned from when it reportedly took
+// effect. It deliberately does not infer relevance, relationships or cause.
+export function projectStandaloneInquiryHorizons(rows) {
+ const [anchor,...related]=rows.map(({id,observation})=>({...JSON.parse(observation),id}));
+ if(!anchor)return null;
+ const cutoff=Date.parse(anchor.known_at);
+ const past=[],present=[anchor.id],unknownEffective=[],earlierEffective=[],futureEffectiveClaims=[];
+ const independentlyChecked=[];
+ for(const row of [anchor,...related]){
+  const known=Date.parse(row.known_at);
+  const effective=Date.parse(row.effective_at);
+  if(row!==anchor)(known<cutoff?past:present).push(row.id);
+  if(!Number.isFinite(effective))unknownEffective.push(row.id);
+  else if(effective<cutoff)earlierEffective.push(row.id);
+  else if(effective>cutoff)futureEffectiveClaims.push(row.id);
+  if(row.kind==='INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME')
+   independentlyChecked.push({id:row.id,disposition:row.disposition});
+ }
+ return {
+  anchor_id:anchor.id,anchor_known_at:anchor.known_at,
+  past:{known_before_anchor:past,earlier_effective_time:earlierEffective,
+   independently_checked_outcomes:independentlyChecked},
+  present:{known_at_or_after_anchor:present,effective_time_unknown:unknownEffective,
+   source_window_is_bounded:true},
+  future:{future_effective_claims:futureEffectiveClaims,possibilities_are_conditional:true},
+  missing_evidence_is_not_non_occurrence:true,
+  causation_established_by_this_index:false,execution_authorized:false
+ };
+}
+
 export function projectOperationalInquiryHorizon({
   binding, scope, sourceRef, sourceReadback, qualifierReadback, mission, constraint, proofGates=[], guardedHistory=[],
   scopedDiscovery=false, priorSourceReadback=null,

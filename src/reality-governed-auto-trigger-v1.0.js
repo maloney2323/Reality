@@ -791,7 +791,7 @@ export async function stimulateStandaloneUniverse({
  const confined=r=>r?.read_only===true&&r?.execution_authorized===false&&
   r?.installation_authorized===false&&r?.external_actions_authorized===false&&
   r?.production_changed===false;
- const [{createHash},{inspectSignalIntegrity},{projectOperationalInquiryHorizon},
+ const [{createHash},{inspectSignalIntegrity},{projectOperationalInquiryHorizon,projectStandaloneInquiryHorizons},
   {projectUniverseTimeObservation},{validateEvidenceOnlyInquiryDecision},{reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence},
   {projectExternalOutcomeExperience}]=
   await Promise.all([import('node:crypto'),import('./reality-governed-fragmented-signal-cleaner-v0.1.js'),
@@ -898,7 +898,8 @@ export async function stimulateStandaloneUniverse({
  if(!initial)return hold('UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
  let result=initial,selected=null;
  if(initial.options.length){
-  const pick=await (selectEvidence??selectStandaloneUniverseEvidence)({evidence:initial.rows,options:initial.options.map(c=>({
+  const pick=await (selectEvidence??selectStandaloneUniverseEvidence)({evidence:initial.rows,
+    universePPF:projectStandaloneInquiryHorizons(initial.rows),options:initial.options.map(c=>({
    id:c.id,description:c.description,max_cost_units:c.max_cost_units
   }))});
   selected=initial.options.find(o=>o.id===pick?.choice)??null;
@@ -923,7 +924,8 @@ export async function stimulateStandaloneUniverse({
   sourceReadback:{status:'CURRENT_SOURCE_READBACK_VERIFIED',source_ref:scope.source_ref,
    provider_proof_sha256:anchor.evidence_basis_sha256,provider_checked_at:anchor.known_at}
  }):{present:{temporal_observation:JSON.parse(anchor.untrusted_observation)},execution_authorized:false};
- const output=await (review??reviewExactEmployeeInquiry)({evidence:rows,universePPF:ppf,standalone:true});
+ const output=await (review??reviewExactEmployeeInquiry)({evidence:rows,
+  universePPF:{...ppf,evidence_horizons:projectStandaloneInquiryHorizons(rows)},standalone:true});
  const decision=validateEvidenceOnlyInquiryDecision(output,id=>rows.some(row=>row.id===id));
  if(!decision)return hold('UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND');
  const current=await read(selected);

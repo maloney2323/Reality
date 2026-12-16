@@ -180,8 +180,9 @@ function adaptiveFixture({reserved=true,choice='read_2',stale=false}={}){
      observation_receipt_sha256:stale&&chosen.length===2?sha('d'):sha('e'),evidence_basis_sha256:sha('3'),
      known_at:when,observation:'Recipient confirmed eight units as the consignment total.'}};
   },
-  async selectEvidence({evidence,options}){
+  async selectEvidence({evidence,options,universePPF}){
    assert.equal(evidence.length,2);
+    assert.equal(universePPF.anchor_id,"evidence_1");
    assert.deepEqual(options.map(({id,max_cost_units})=>[id,max_cost_units]),[['read_1',1],['read_2',2]]);
    assert.ok(options.every(o=>!Object.hasOwn(o,'source_ref')));
    return {choice};
@@ -224,4 +225,53 @@ test('a model cannot name a new endpoint; a stale selected read prevents recordi
  const stale=adaptiveFixture({stale:true});
  assert.equal((await stimulateStandaloneUniverse({...stale.args,
   recordExact:async()=>assert.fail('stale selected evidence reached record')})).status,'UNIVERSE_WAKE_BASIS_CHANGED');
+});
+
+test('objective-free inquiry distinguishes past knowledge, late effective evidence, and reported future dates',async()=>{
+ const f=fixture(),past=experience('CONFIRMED');
+ const result=await stimulateStandaloneUniverse({...f.args,async readExact(scope){
+  const r=await f.args.readExact(scope);
+  r.observations[1].effective_at='2026-12-14T00:00:00.000Z';
+  r.observations.push({...r.observations[1],source_ref:'provider:agreement:7',
+   observation_receipt_sha256:sha('7'),effective_at:'2026-12-22T00:00:00.000Z',
+   observation:'An agreement lists a future effective date.'});
+  return {...r,external_experiences:[past]};
+ },async review({universePPF}){
+  const h=universePPF.evidence_horizons;
+  assert.deepEqual(h.past.known_before_anchor,['evidence_4']);
+  assert.deepEqual(h.past.earlier_effective_time,['evidence_2']);
+  assert.deepEqual(h.past.independently_checked_outcomes,[{id:'evidence_4',disposition:'CONFIRMED'}]);
+  assert.deepEqual(h.present.known_at_or_after_anchor,['evidence_1','evidence_2','evidence_3']);
+  assert.deepEqual(h.present.effective_time_unknown,['evidence_1','evidence_4']);
+  assert.deepEqual(h.future.future_effective_claims,['evidence_3']);
+  assert.equal(h.future.possibilities_are_conditional,true);
+  assert.equal(h.causation_established_by_this_index,false);
+  return {mode:'defer',reason:'The earlier record does not establish the outcome of the later agreement.',
+   next_step:'',evidence_ids:['evidence_2','evidence_3']};
+ }});
+ assert.equal(result.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+});
+
+test('time-only wakes use the same evidence horizons and do not equate silence with non-occurrence',async()=>{
+ const f=fixture();
+ const delivery={...identity,kind:'TEMPORAL_OBSERVATION',source_ref:'supabase:reality_chat_messages:'+claim};
+ const result=await stimulateStandaloneUniverse({...f.args,delivery,
+  async claimExact(s){return {...s,...flags,claim_id:claim,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',
+   scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true};},
+  async readExact(s){
+   const temporal={source_id:claim,expectation_id:event,source_head_sha256:sha('1'),
+    expectation_receipt_sha256:sha('2'),observation_receipt_sha256:sha('a'),source_current:true,
+    due_at:'2026-12-16T12:00:00.000Z',known_at:when};
+   return {...s,...flags,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
+    observations:[{owner_id:owner,source_read_authorized:true,source_ref:delivery.source_ref,
+     observation_receipt_sha256:sha('a'),evidence_basis_sha256:sha('1'),known_at:when,temporal}]};
+  },async review({universePPF}){
+   const {present,evidence_horizons:h}=universePPF;
+   assert.equal(present.temporal_observation.actual_event_at,null);
+   assert.equal(present.temporal_observation.non_occurrence_verified,false);
+   assert.deepEqual(h.present.effective_time_unknown,['evidence_1']);
+   assert.equal(h.missing_evidence_is_not_non_occurrence,true);
+   return {mode:'defer',reason:'The expectation came due, but the outcome is unknown.',next_step:'',evidence_ids:['evidence_1']};
+  }});
+ assert.equal(result.status,'UNIVERSE_WAKE_DECISION_RECORDED');
 });
