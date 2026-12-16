@@ -395,3 +395,23 @@ export async function checkExecutiveAdviceBasis({executive,guard,reread}={}){
   return result('ADVICE_BASIS_RECHECKED');
  }catch{return unknown()}finally{clearTimeout(timer)}
 }
+
+// Reconsider once when only deadline evidence changes during the review.
+// A changed goal/Continuity record needs a fresh owner view, not a patch.
+export async function reviewCurrentExecutiveAttention({executive,timeHorizon,guard,review,reread}={}){
+ const assess=(e,h)=>assessExecutiveAttention({executive:e,timeHorizon:h,review});
+ const advice=await assess(executive,timeHorizon);
+ if(!advice)return null;
+ let fresh;
+ const basis=await checkExecutiveAdviceBasis({executive,guard,reread:async()=>{fresh=await reread();return fresh;}});
+ if(basis.status!=='DEADLINE_EVIDENCE_CHANGED')
+  return Object.freeze({basis,advice:basis.advice_current?advice:null});
+ const deadlines=fresh.deadlines;
+ const updated=Object.freeze({...executive,deadline_oversight:deadlines});
+ const horizon=Object.freeze({...timeHorizon,deadline_oversight:deadlines});
+ const next=await assess(updated,horizon);
+ if(!next)return Object.freeze({basis,advice:null});
+ const last=await checkExecutiveAdviceBasis({executive:updated,guard,reread});
+ if(!last.advice_current)return Object.freeze({basis:last,advice:null});
+ return Object.freeze({basis:last,advice:next,deadlines,reconsidered:true});
+}

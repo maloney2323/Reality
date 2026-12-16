@@ -336,7 +336,7 @@ test('CEO can judge one unresolved business expectation without claiming failure
   continuity_head_sha256:sha('a'),customer_mission:{user_confirmed:true,goal_revision:1,title:'Verify pilot readiness'},
   priority_items:[{original_work_id:work,source_ref:source,execution_authorized:false,
    approval_granted:false,required_next_evidence_action:'READ_EVIDENCE',engine_decision:'REFRESH'}]};
- const {assessExecutiveAttention}=await import('../src/reality-final-loop-executive-brief-v1.js');
+ const {assessExecutiveAttention,reviewCurrentExecutiveAttention}=await import('../src/reality-final-loop-executive-brief-v1.js');
  const {reviewExecutiveAttention}=await import('../src/reality-model-gateway-v0.1.js');
  let calls=0,coverage;
  const review=async context=>{
@@ -362,4 +362,33 @@ test('CEO can judge one unresolved business expectation without claiming failure
  assert.equal(advice.original_job_completed,false);
  assert.equal(coverage,'PARTIAL');
  assert.equal(calls,1);
+
+ // A due check, then an authoritative verifier outage: rethink once. A
+ // later material change invalidates the second recommendation too.
+ const mission={...executive.customer_mission,source_ref:source,goal_id:root,goal_transition_receipt_id:shift};
+ const guard={status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',
+  owner_id:owner,shift_id:shift,continuity_root_id:root,revision:7,continuity_head_sha256:sha('a'),
+  observation_sha256:sha('b')};
+ const changed={...current,expectations:[{...current.expectations[0],status:'INDEPENDENT_VERIFIER_UNAVAILABLE'}]};
+ const reads=async (last=changed)=>{
+  const choices=[];
+  let rereads=0;
+  const result=await reviewCurrentExecutiveAttention({executive:{...executive,customer_mission:mission,deadline_oversight:current},
+   timeHorizon,guard,review:async ctx=>{
+    const status=ctx.present.choices[0].expectation_checkpoints[0].status;
+    choices.push(status);
+    return status==='INDEPENDENT_VERIFIER_UNAVAILABLE'?
+     {choice:'defer',reason:'The verifier is unavailable.'}:{choice:'w1',reason:'Check whether the result arrived.'};
+   },reread:async()=>({guard,missionEvidence:{mission,owner_id:owner,
+    status:'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY',execution_authorized:false,goal_mutation_authorized:false,
+    goal_outcome_verified:false},deadlines:++rereads===1?changed:last})});
+  assert.deepEqual(choices,['DEADLINE_DUE_OUTCOME_UNVERIFIED','INDEPENDENT_VERIFIER_UNAVAILABLE']);
+  assert.equal(rereads,2);
+  return result;
+ };
+ const revised=await reads();
+ assert.equal(revised.reconsidered,true);
+ assert.equal(revised.advice.status,'EXECUTIVE_ATTENTION_DEFERRED');
+ assert.equal(revised.advice.execution_authorized,false);
+ assert.equal((await reads(current)).advice,null);
 });

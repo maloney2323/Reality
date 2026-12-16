@@ -14,7 +14,7 @@ import {inspectFinalLoopGovernedEngineering}
 import {isCanonicalConnectorSourceRef as isConnectorSource}
  from '../../src/reality-final-loop-canonical-handoff-v1.js';
 import {finalLoopReturnConflict,validProviderTerminalHandoff} from '../../src/reality-final-loop-signed-worker-bridge-v1.js';
-import {assessExecutiveAttention,checkExecutiveAdviceBasis,projectExecutiveDeadlineOversight} from '../../src/reality-final-loop-executive-brief-v1.js';
+import {reviewCurrentExecutiveAttention,projectExecutiveDeadlineOversight} from '../../src/reality-final-loop-executive-brief-v1.js';
 import {reviewExecutiveAttention} from '../../src/reality-model-gateway-v0.1.js';
 export const maxDuration=18;
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -614,25 +614,27 @@ export async function readOwnerTimeHorizonEvidence({
   if(env.VERCEL_ENV==='preview'&&typeof executiveReview==='function'&&
      finalLoopUniverseFeedback.status==='FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY'&&
      finalLoopUniverseFeedback.shared_continuity_guard_crosschecked===true){
-   const advice=await assessExecutiveAttention({executive:finalLoopOwner.executive,
-    timeHorizon:finalLoopOwner.time_horizon,review:executiveReview});
-   if(advice){
-    const basis=await checkExecutiveAdviceBasis({executive:finalLoopOwner.executive,
-     guard:finalLoopSharedContinuityGuard,reread:async()=>{
-      const [missionEvidence,guard,deadlineRead]=await Promise.all([
-       Universe.readOwnerCustomerMission({ownerId,db,env}),readExecutiveGuard(1200),
-       finalLoopOwner.executive.deadline_oversight?
-        call(db,'reality_read_owner_ppf_expectation_deadlines_v1',{
-         p_owner_id:ownerId,p_shift_id:finalLoopOwner.shift_id
-        },{timeoutMs:1200}):null
-      ]);
-      return {missionEvidence,guard,deadlines:finalLoopOwner.executive.deadline_oversight?
-       projectExecutiveDeadlineOversight({readback:deadlineRead,timeHorizon:finalLoopOwner.time_horizon,
-        ownerId,shiftId:finalLoopOwner.shift_id}):null};
-     }});
-    finalLoopOwner=Object.freeze({...finalLoopOwner,executive_advice_basis:basis,
-     ...(basis.advice_current?{executive_attention:advice}:{})});
-   }
+   const result=await reviewCurrentExecutiveAttention({executive:finalLoopOwner.executive,
+    timeHorizon:finalLoopOwner.time_horizon,guard:finalLoopSharedContinuityGuard,
+    review:executiveReview,reread:async()=>{
+     const [missionEvidence,guard,deadlineRead]=await Promise.all([
+      Universe.readOwnerCustomerMission({ownerId,db,env}),readExecutiveGuard(1200),
+      finalLoopOwner.executive.deadline_oversight?
+       call(db,'reality_read_owner_ppf_expectation_deadlines_v1',{
+        p_owner_id:ownerId,p_shift_id:finalLoopOwner.shift_id
+       },{timeoutMs:1200}):null
+     ]);
+     return {missionEvidence,guard,deadlines:finalLoopOwner.executive.deadline_oversight?
+      projectExecutiveDeadlineOversight({readback:deadlineRead,timeHorizon:finalLoopOwner.time_horizon,
+       ownerId,shiftId:finalLoopOwner.shift_id}):null};
+    }});
+   if(result)finalLoopOwner=Object.freeze({...finalLoopOwner,executive_advice_basis:result.basis,
+    ...(result.deadlines?{
+     executive:Object.freeze({...finalLoopOwner.executive,deadline_oversight:result.deadlines}),
+     time_horizon:Object.freeze({...finalLoopOwner.time_horizon,deadline_oversight:result.deadlines}),
+     executive_attention_reconsidered:true
+    }:{}),
+    ...(result.advice?{executive_attention:result.advice}:{})});
   }
 
   // Each horizon can fail independently; never represent missing evidence as
