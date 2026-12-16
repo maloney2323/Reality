@@ -74,7 +74,7 @@ DECLARE
 BEGIN
  -- Follow the same lock order on every phase. Revocation and cursor
  -- replacement cannot race a committed provider page.
- IF p_phase NOT IN ('read','enqueue','lease','access','commit','dispatch','ack') OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
+ IF coalesce(p_phase,'') NOT IN ('read','enqueue','lease','access','commit','dispatch','ack') OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
  SELECT * INTO w FROM reality_internal.calendar_evidence_watch_v1 WHERE channel_id=p_channel FOR UPDATE;
  IF NOT FOUND OR w.revoked_at IS NOT NULL THEN RETURN NULL; END IF;
  PERFORM 1 FROM reality_internal.owner_routine_delegations_v1

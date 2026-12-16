@@ -15,6 +15,9 @@ on:
       - 'src/reality-calendar-evidence-queue-binding-v1.js'
       - 'test/reality-calendar-evidence-queue-binding-v1.test.js'
       - 'sql/reality-calendar-evidence-delivery-v1.sql'
+      - 'sql/reality-external-universe-inquiry-v1.sql'
+      - 'src/reality-external-universe-inquiry-queue-v1.js'
+      - 'test/reality-external-universe-inquiry-queue-v1.test.js'
       - 'test/reality-calendar-evidence-delivery-v1.pg.sql'
       - 'test/reality-calendar-evidence-feed-v1.test.js'
       - 'test/reality-universe-relation-grader-v1.test.js'
@@ -33,6 +36,9 @@ on:
       - 'src/reality-calendar-evidence-queue-binding-v1.js'
       - 'test/reality-calendar-evidence-queue-binding-v1.test.js'
       - 'sql/reality-calendar-evidence-delivery-v1.sql'
+      - 'sql/reality-external-universe-inquiry-v1.sql'
+      - 'src/reality-external-universe-inquiry-queue-v1.js'
+      - 'test/reality-external-universe-inquiry-queue-v1.test.js'
       - 'test/reality-calendar-evidence-delivery-v1.pg.sql'
       - 'test/reality-calendar-evidence-feed-v1.test.js'
       - 'test/reality-universe-relation-grader-v1.test.js'
@@ -46,7 +52,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js
+      - run: node --test test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js
 
   calendar-evidence-postgres:
     runs-on: ubuntu-latest
@@ -72,7 +78,7 @@ jobs:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           mkdir -p "$RUNNER_TEMP/calendar-db"/{sql,test,supabase/migrations}
-          cp sql/reality-calendar-evidence-delivery-v1.sql "$RUNNER_TEMP/calendar-db/sql/"
+          cp sql/reality-calendar-evidence-delivery-v1.sql sql/reality-external-universe-inquiry-v1.sql "$RUNNER_TEMP/calendar-db/sql/"
           cp test/reality-calendar-evidence-delivery-v1.pg.sql "$RUNNER_TEMP/calendar-db/test/"
           cp supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql "$RUNNER_TEMP/calendar-db/supabase/migrations/"
           docker cp "$RUNNER_TEMP/calendar-db" "$POSTGRES_CONTAINER:/tmp/calendar-db"

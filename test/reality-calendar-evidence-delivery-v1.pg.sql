@@ -6,10 +6,11 @@ CREATE ROLE authenticated;
 CREATE ROLE service_role;
 \ir ../supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql
 \ir ../sql/reality-calendar-evidence-delivery-v1.sql
+\ir ../sql/reality-external-universe-inquiry-v1.sql
 
 DO $$
 DECLARE
- owner uuid:='10000000-0000-0000-0000-000000000001';
+ d text; inquiry jsonb; evidence jsonb; owner uuid:='10000000-0000-0000-0000-000000000001';
  channel uuid:='10000000-0000-0000-0000-000000000002';
  connection uuid:='10000000-0000-0000-0000-000000000003';
  hash text:='sha256:'||repeat('a',64);
@@ -88,6 +89,41 @@ BEGIN
   OR reality_internal.calendar_evidence_delivery_v1('ack',channel,act)->>'status' IS DISTINCT FROM 'CALENDAR_DURABLE_OBSERVATION_ACKNOWLEDGED'
   OR reality_internal.calendar_evidence_delivery_v1('dispatch',channel,wake)->'deliveries' IS DISTINCT FROM '[]'::jsonb
  THEN RAISE EXCEPTION 'outbox acknowledgement was not durable and repeatable'; END IF;
+ IF reality_internal.external_universe_inquiry_v1('claim',delivery||jsonb_build_object('evidence_receipt_sha256',other)) IS NOT NULL
+ THEN RAISE EXCEPTION 'mismatched model evidence was admitted'; END IF;
+ inquiry:=reality_internal.external_universe_inquiry_v1('claim',delivery);
+ IF inquiry->>'status' IS DISTINCT FROM 'UNIVERSE_EVIDENCE_WAKE_LEASED'
+  OR reality_internal.external_universe_inquiry_v1('claim',delivery)->>'status' IS DISTINCT FROM 'UNIVERSE_EXTERNAL_INQUIRY_BUSY'
+ THEN RAISE EXCEPTION 'concurrent or missing Universe claim'; END IF;
+ act:=delivery||jsonb_build_object('claim_id',inquiry->>'claim_id');
+ evidence:=reality_internal.external_universe_inquiry_v1('read',act)->'observations';
+ IF jsonb_array_length(evidence) IS DISTINCT FROM 1 OR evidence->0->>'source_ref' IS DISTINCT FROM delivery->>'source_ref'
+  OR evidence->0->>'observation_receipt_sha256' IS DISTINCT FROM delivery->>'evidence_receipt_sha256'
+ THEN RAISE EXCEPTION 'source observation not available under lease'; END IF;
+ d:='{"mode":"defer","reason":"No further read needed.","next_step":"","evidence_ids":["evidence_1"]}';
+ act:=act||jsonb_build_object('decision_text',d,'basis_sha256',other,'decision_sha256',
+  'sha256:'||encode(sha256(convert_to(d,'UTF8')),'hex'));
+ BEGIN
+  INSERT INTO reality_internal.external_business_observation_outbox_v1
+    (intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,
+     evidence_receipt_sha256,known_at,observation)
+  VALUES(hash,'google-calendar',owner,delivery->>'source_ref',other,other,now()+interval '1 second','newer evidence');
+  IF reality_internal.external_universe_inquiry_v1('record',act) IS DISTINCT FROM
+    (delivery||'{"read_only":true,"execution_authorized":false,"installation_authorized":false,"external_actions_authorized":false,"production_changed":false,"status":"UNIVERSE_EXTERNAL_OBSERVATION_SUPERSEDED"}')
+  THEN RAISE EXCEPTION 'stale inquiry recorded'; END IF;
+  RAISE EXCEPTION 'synthetic rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic rollback' THEN RAISE; END IF;
+ END;
+ UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false WHERE owner_id=owner;
+ IF reality_internal.external_universe_inquiry_v1('record',act) IS NOT NULL
+ THEN RAISE EXCEPTION 'inquiry recorded after revocation'; END IF;
+ UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=true WHERE owner_id=owner;
+ inquiry:=reality_internal.external_universe_inquiry_v1('record',act);
+ IF inquiry->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
+  OR inquiry->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR reality_internal.external_universe_inquiry_v1('claim',delivery) IS DISTINCT FROM inquiry
+ THEN RAISE EXCEPTION 'advisory not committed or not recoverable'; END IF;
  UPDATE reality_internal.owner_routine_delegations_v1 SET activated_at=now()+interval '1 second' WHERE owner_id=owner;
  IF reality_internal.calendar_evidence_delivery_v1('read',channel,'{}') IS NOT NULL
  THEN RAISE EXCEPTION 'new grant silently revived prior watch'; END IF;
