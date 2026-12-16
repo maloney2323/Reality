@@ -11,6 +11,8 @@ on:
       - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
       - 'src/reality-governed-auto-trigger-v1.0.js'
       - 'test/reality-standalone-universe-wake-v1.test.js'
+      - 'src/reality-calendar-evidence-feed-v1.js'
+      - 'test/reality-calendar-evidence-feed-v1.test.js'
       - 'test/reality-universe-relation-grader-v1.test.js'
       - '.github/workflows/reality-universe-memory-retrieval-v0.1.yml'
   pull_request:
@@ -23,6 +25,8 @@ on:
       - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
       - 'src/reality-governed-auto-trigger-v1.0.js'
       - 'test/reality-standalone-universe-wake-v1.test.js'
+      - 'src/reality-calendar-evidence-feed-v1.js'
+      - 'test/reality-calendar-evidence-feed-v1.test.js'
       - 'test/reality-universe-relation-grader-v1.test.js'
       - '.github/workflows/reality-universe-memory-retrieval-v0.1.yml'
 
@@ -34,7 +38,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js
+      - run: node --test test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js
 
   bounded-real-universe-reasoning:
     needs: test
