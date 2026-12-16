@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/workflows/reality-governed-operation-ledger-v1.yml'
       - 'src/reality-operation-ledger-v1.0.js'
       - 'test/reality-operation-ledger-v1.0.test.js'
       - 'package.json'
@@ -13,6 +14,7 @@ on:
       - 'test/reality-universe-context-handoff-v1.0.test.js'
   pull_request:
     paths:
+      - '.github/workflows/reality-governed-operation-ledger-v1.yml'
       - 'src/reality-operation-ledger-v1.0.js'
       - 'test/reality-operation-ledger-v1.0.test.js'
       - 'package.json'
