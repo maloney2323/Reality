@@ -458,3 +458,20 @@ test('no correction without a matching allowance, no third try and no write on c
   assert.equal(claimed,['no-claim','changed-before'].includes(variant)?0:1);
  }
 });
+
+test('model gateway preserves nested citation provenance without inventing or dropping IDs',async()=>{
+ const evidence=Array.from({length:5},(_,i)=>({id:'evidence_'+(i+1),observation:'Record '+i}));
+ for(const ids of [['evidence_2'],['evidence_9'],['evidence_2','evidence_3','evidence_4','evidence_5']]){
+  const answer={mode:'defer',reason:'Scoped hypothesis.',next_step:'',evidence_ids:['evidence_1'],
+   findings:[{kind:'RELATIONSHIP_HYPOTHESIS',finding:'Two records may be related.',reconsider_if:'Another result arrives.',
+    evidence_ids:['evidence_1'],temporal_links:[{from:'PAST',to:'PRESENT',assessment:'Previous result may matter.',evidence_ids:ids}]}]};
+  const out=await reviewExactEmployeeInquiry({evidence,standalone:true,apiKey:'fixture',
+   fetchImpl:async(_url,{body})=>{
+    assert.equal(JSON.parse(body).text.format.schema.properties.reason.maxLength,440);
+    return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})};
+   }});
+  assert.deepEqual(out.findings[0].evidence_ids,ids.length===1&&ids[0]==='evidence_2'?
+   ['evidence_1','evidence_2']:['evidence_1']);
+  assert.deepEqual(out.findings[0].temporal_links[0].evidence_ids,ids);
+ }
+});

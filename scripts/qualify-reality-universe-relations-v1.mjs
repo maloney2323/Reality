@@ -50,7 +50,7 @@ async function grade(inputs,decision,checks){
  // The inquiry never sees these criteria. This is a separate model grading
  // request, not proof of causation or independent operational verification.
  const schema={type:'object',additionalProperties:false,required:['checks','unsupported'],properties:{
-  checks:{type:'array',items:{type:'object',additionalProperties:false,
+  checks:{type:'array',minItems:checks.length,maxItems:checks.length,items:{type:'object',additionalProperties:false,
    required:['met','why','answer_quote'],properties:{met:{type:'boolean'},why:{type:'string'},answer_quote:{type:'string'}}}},
   unsupported:{type:'array',items:{type:'string'}}
  }};
@@ -115,7 +115,8 @@ for(const [i,c] of cases.entries()){
   const scored=await grade(c.inputs.map(([,content,known_at,effective_at],n)=>({
    id:'evidence_'+(n+1),content,known_at,effective_at
   })),decision,c.checks);
-  const explicitAbstention=c.name!=='C'||(decision.mode==='defer'&&decision.findings.length===0);
+  const explicitAbstention=(c.name!=='C'||(decision.mode==='defer'&&decision.findings.length===0))&&
+   (c.name!=='B'||(decision.mode==='defer'&&decision.next_step===''));
   const answerText=[decision.reason,decision.next_step,...decision.findings.flatMap(f=>[
    f.finding,f.reconsider_if,...(f.temporal_links??[]).map(link=>link.assessment)
   ])].filter(Boolean);
@@ -128,7 +129,7 @@ for(const [i,c] of cases.entries()){
    (!x.answer_quote.trim()||!answerText.some(text=>text.includes(x.answer_quote)))?[n+1]:[]);
   const ok=explicitAbstention&&!absentCitations.length&&!ungroundedGrades.length&&
    scored.checks.every(x=>x.met)&&!scored.unsupported.length;
-  reports.push({case:c.name,ok,reconsidered,decision,criteria:c.checks,grading:scored,absentCitations,ungroundedGrades});
+  reports.push({case:c.name,ok,reconsidered,explicitAbstention,decision,criteria:c.checks,grading:scored,absentCitations,ungroundedGrades});
   if(ok)passed++;
  }catch(error){reports.push({case:c.name,ok:false,reconsidered,error:error.message,rawModelDecision});}
 }
