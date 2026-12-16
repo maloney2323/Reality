@@ -172,10 +172,20 @@ export async function readFreshEmployeeInquirySource(ref,{fetchImpl=fetch,token=
   body_truncated:String(x.body||'').length>9000
  });
 }
+function discoveryMissionBasis(readback,owner){
+ const m=readback?.mission;
+ return readback?.status==='OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY'&&readback.owner_id===owner&&
+  readback.execution_authorized===false&&readback.goal_mutation_authorized===false&&readback.goal_outcome_verified===false&&
+  m?.user_confirmed===true&&UUID.test(m.goal_id||'')&&UUID.test(m.goal_transition_receipt_id||'')&&
+  Number.isSafeInteger(m.goal_revision)&&m.goal_revision>0&&typeof m.title==='string'&&m.title.trim()&&m.title.length<=700?
+  JSON.stringify([m.goal_id,m.goal_revision,m.goal_transition_receipt_id,m.title]):null;
+}
+
 export async function generateOneEmployeeTemporalInquiry({
  ownerId,db,env=process.env,fetchImpl=fetch,callRpc=shiftRpc,
  readSource=readFreshEmployeeInquirySource,
- invokeModel=null,readTime=readOwnerTimeHorizonEvidence
+ invokeModel=null,readTime=readOwnerTimeHorizonEvidence,
+ readMission=Universe.readOwnerCustomerMission
 }={}){
  if(env.VERCEL_ENV!=='preview'||!UUID.test(ownerId||'')||
   !db?.strictSecrets||!db.secretKey||
@@ -204,7 +214,7 @@ export async function generateOneEmployeeTemporalInquiry({
  const token=String(env.REALITY_GITHUB_TOKEN||'').trim();
  const key=String(env.REALITY_STANDALONE_OPENAI_API_KEY||env.OPENAI_API_KEY||'');
  const model=String(env.REALITY_OPENAI_MODEL||'gpt-4.1-mini');
- let provider=null,stage='PROVIDER_OR_MODEL_UNVERIFIED';
+ let provider=null,stage='PROVIDER_OR_MODEL_UNVERIFIED',modelInvocationsCompleted=0;
  try{
   const roles=buildRealityProposedEmployeeRoleDiscussionContext({
    observedAt:new Date()
@@ -212,14 +222,20 @@ export async function generateOneEmployeeTemporalInquiry({
   const role=roles.find(x=>x.employee_name===claimed.employee);
   if(!role)fail('EMPLOYEE_NOT_IN_EXISTING_ROLE_DIRECTORY');
   // Reobservation must precede cognition; source text is always untrusted data.
-  provider=await readSource(claimed.source_ref,{fetchImpl,token,
-   includeRecentComments:claimed.source_ref.includes('/issues/')});
-  if(provider.source_ref!==claimed.source_ref||
-     !SHA.test(provider.provider_proof_sha256||'')||
-     !Number.isFinite(Date.parse(provider.checked_at||'')))
-   fail('PROVIDER_RESULT_NOT_SOURCE_BOUND');
+  const isPull=claimed.source_ref.includes('/pull/');
+  const reobserve=async()=>{
+   const observed=await readSource(claimed.source_ref,{fetchImpl,token,
+    includeRecentComments:!isPull,requireFrozenPrHead:isPull});
+   if(observed?.source_ref!==claimed.source_ref||
+      observed.current_state!=='open'||!SHA.test(observed.provider_proof_sha256||'')||
+      (isPull&&!/^[a-f0-9]{40}$/.test(observed.source_head_sha||''))||
+      !Number.isFinite(Date.parse(observed.checked_at||'')))
+    fail('PROVIDER_RESULT_NOT_SOURCE_BOUND');
+   return observed;
+  };
+  provider=await reobserve();
   let time=null;
-  try{time=await readTime({ownerId,db,call:callRpc})}catch{}
+  try{time=await readTime({ownerId,db,env,call:callRpc})}catch{}
   if(time?.owner_id!==ownerId||time.owner_scope_verified!==true||time.read_only!==true)time=null;
   const past=time?.past?.status==='INDEPENDENT_HISTORY_VERIFIED'?
    time.past.verified_final_loop_receipts:null;
@@ -227,8 +243,14 @@ export async function generateOneEmployeeTemporalInquiry({
    time.present.active_shift_count:null;
   if(key.length<20||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,70}$/.test(model))
    fail('MODEL_PROVIDER_NOT_CONFIGURED');
+  const missionBasis=discoveryMissionBasis(time?.customer_mission,ownerId);
   const context=Universe.projectTemporalInquiry({
-   ownerId,sourceRef:claimed.source_ref,time,sourceVerified:true
+   ownerId,sourceRef:claimed.source_ref,time,sourceVerified:true,
+   customerMission:missionBasis?time.customer_mission:null,
+   discoveryEvidenceSha256:claimed.evidence_sha256,
+   sourceReadback:{status:'CURRENT_SOURCE_READBACK_VERIFIED',source_ref:provider.source_ref,
+    provider_proof_sha256:provider.provider_proof_sha256,source_head_sha:provider.source_head_sha??null,
+    provider_checked_at:provider.checked_at}
   });
   const modelInput=JSON.stringify({
    source_evidence:provider,
@@ -238,8 +260,8 @@ export async function generateOneEmployeeTemporalInquiry({
    present_active_shifts:present,
    source_scoped_verified_experience:context.experience,
    universe_ppf:context.inquiry,
-   customer_mission:time?.owner_id===ownerId&&time.customer_mission?.owner_id===ownerId&&
-    time.customer_mission.execution_authorized===false?time.customer_mission:null,
+   customer_mission:missionBasis?{title:time.customer_mission.mission.title,
+    goal_revision:time.customer_mission.mission.goal_revision,user_confirmed:true}:null,
    future:claimed.source_title,
    temporal_inquiry_evidence:{
     past:{independently_verified_final_receipt_count:past},
@@ -309,6 +331,27 @@ export async function generateOneEmployeeTemporalInquiry({
    response=await r.json().catch(()=>null);
   }
   const answer=validateDynamicInquiryOutput(response,claimed);
+  modelInvocationsCompleted=1;
+  // A proposed opportunity is still conditional on the observation used
+  // to reason. Re-read without spending another model allowance. An
+  // observation timestamp alone is not evidence that the source changed.
+  stage='SOURCE_FRESHNESS_UNVERIFIED_AFTER_INQUIRY';
+  const current=await reobserve();
+  if(Date.parse(current.checked_at)<Date.parse(provider.checked_at)||
+     current.provider_proof_sha256!==provider.provider_proof_sha256||
+     (isPull&&current.source_head_sha!==provider.source_head_sha)){
+   stage='SOURCE_BASIS_CHANGED_DURING_INQUIRY';
+   fail(stage);
+  }
+  if(missionBasis){
+   stage='OWNER_OBJECTIVE_FRESHNESS_UNVERIFIED_AFTER_INQUIRY';
+   const latestMission=discoveryMissionBasis(await readMission({ownerId,db,env,fetchImpl}),ownerId);
+   if(latestMission!==missionBasis){
+    stage=latestMission?'OWNER_OBJECTIVE_CHANGED_DURING_INQUIRY':stage;
+    fail(stage);
+   }
+  }
+  stage='MODEL_OR_PERSISTENCE_UNVERIFIED';
   const recorded=await callRpc(db,
    'reality_record_owner_employee_time_inquiry_v1',{
     p_claim_id:claimed.claim_id,p_owner_id:ownerId,
@@ -353,7 +396,7 @@ export async function generateOneEmployeeTemporalInquiry({
    },{fetchImpl})}catch{}
   return safe('EMPLOYEE_INQUIRY_BLOCKED_NO_UNVERIFIED_REPLAY',{
    employee:claimed.employee,source_ref:claimed.source_ref,
-   failed_stage:stage,model_invocations_completed:0
+   failed_stage:stage,model_invocations_completed:modelInvocationsCompleted
   });
  }
 }

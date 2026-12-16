@@ -261,15 +261,17 @@ test('legacy source checks and pull requests do not inherit issue-comment readba
  assert.equal('recent_source_comments' in out,false);
 });
 
-test('dynamic questioning is connected to the existing signed shift and employee audit, never a new scheduler',()=>{
+test('automatic inquiry uses exact signed delivery while the owner inquiry stays authenticated',()=>{
  const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
  const worker=read('api/reality/governed-employee-shift-worker.js');
  const audit=read('api/reality/personal-employee-work-audit.js');
  const endpoint=read('api/reality/personal-employee-inquiry.js');
  const model=read('src/reality-dynamic-employee-inquiry-worker-v1.js');
  const db=read('supabase/migrations/20261117_dynamic_employee_temporal_inquiries_v1.sql');
- assert.match(worker,/employeeTemporalInquiryPromise/);
- assert.match(worker,/generateOneEmployeeTemporalInquiry/);
+ assert.match(worker,/parseFinalLoopGovernedWake\(req\.headers\)/);
+ assert.match(worker,/if\(governedWakeScope.kind==='EMPLOYEE_INQUIRY'\)[\s\S]*?await deliverSignedEmployeeInquiry\(/);
+ assert.doesNotMatch(worker,/employeeTemporalInquiryPromise|generateOneEmployeeTemporalInquiry|runOneStandingEmployeeDiscovery/);
+ assert.match(endpoint,/await generateOneEmployeeTemporalInquiry\(/);
  assert.match(audit,/reality_read_owner_employee_time_inquiries_v1/);
  assert.match(endpoint,/assertSameOrigin\(req\)/);
  assert.match(endpoint,/authenticatedChatSession\(req,res\)/);
@@ -396,4 +398,67 @@ test('existing employee inquiry receives fresh cross-domain qualification and di
  assert.equal(mismatched.qualification,null);
  assert.equal(await capture({...time,owner_id:claimId}),null);
  assert.equal(await capture({...time,approved_new_work_by_read:true}),null);
+});
+
+
+test('a current, non-failure signal is a provisional opportunity tied to the original objective and future verification',async()=>{
+ const question='Could using half-empty return trucks for pickups reduce the cost per stop?';
+ const f=stub({source:{...provider,source_body:'The regular return trips have unused space. No service failures were reported.'},
+  model:modelOutput({question,inquiry_candidates:[{dimension:'FUTURE',category:'Capacity',
+   epistemic_standing:'HYPOTHESIS',question,evidence_needed:'Compare independently logged load and marginal route cost.'}],
+   recommendation:'OWNER_REVIEW',investigation:'The extra capacity suggests a possible use, not a verified saving.',
+   next_proof:'Check verified manifests and marginal pickup costs before proposing an authorized trial.'})});
+ const missionEvidence={owner_id:owner,status:'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY',execution_authorized:false,
+  goal_mutation_authorized:false,goal_outcome_verified:false,mission:{user_confirmed:true,title:'Improve route economics',
+   goal_transition_receipt_id:claimId,goal_revision:2,goal_id:owner}};
+ f.options.readTime=async()=>({owner_id:owner,owner_scope_verified:true,read_only:true,customer_mission:missionEvidence});
+ f.options.readMission=async()=>missionEvidence;
+ let calls=0;
+ const review=f.options.invokeModel;
+ f.options.invokeModel=p=>{
+  calls++;
+  const x=JSON.parse(p.input[1].content[0].text);
+  assert.equal(x.universe_ppf.past.verified_settlements,null);
+  assert.equal(x.universe_ppf.present.source.status,'CURRENT_SOURCE_READBACK_VERIFIED');
+  assert.equal(x.universe_ppf.present.objective.title,'Improve route economics');
+  assert.equal(x.universe_ppf.future.conditional_consequence.kind,'PREDICTION');
+  assert.equal(x.universe_ppf.future.conditional_consequence.assumed_job_completion,false);
+  assert.equal(x.universe_ppf.future.prediction_verified,false);
+  return review(p);
+ };
+ const result=await generate(f.options);
+ assert.equal(calls,1);
+ assert.equal(result.recommendation,'OWNER_REVIEW');
+ assert.equal(result.execution_authorized,false);
+ assert.equal(result.new_original_jobs_created,0);
+ assert.equal(f.calls.filter(x=>x.name==='reality_record_owner_employee_time_inquiry_v1').length,1);
+ const revised=stub();
+ revised.options.readTime=f.options.readTime;
+ revised.options.readMission=async()=>({...missionEvidence,mission:{...missionEvidence.mission,goal_revision:3,title:'Complete regulatory readiness'}});
+ const withheld=await generate(revised.options);
+ assert.equal(withheld.failed_stage,'OWNER_OBJECTIVE_CHANGED_DURING_INQUIRY');
+ assert.equal(revised.calls.some(x=>x.name==='reality_record_owner_employee_time_inquiry_v1'),false);
+});
+test('changed or unreadable source evidence withholds the advisory without another model call',async()=>{
+ for(const change of ['time-only','material','unavailable','moved-pull-head']){
+  const pr=change==='moved-pull-head',source_ref=pr?'https://github.com/example/repo/pull/12':ref;
+  const original={...provider,source_ref,...(pr?{source_head_sha:'a'.repeat(40)}:{})};
+  const f=stub({claimed:{...claim,source_ref},source:original,model:modelOutput({source_ref})});
+  let reads=0;
+  f.options.readSource=async(_ref,options)=>{
+   assert.equal(options.requireFrozenPrHead,pr);
+   if(++reads===1)return original;
+   if(change==='unavailable')throw Error();
+   return {...original,checked_at:new Date(Date.parse(original.checked_at)+1000).toISOString(),
+    ...(pr?{source_head_sha:'b'.repeat(40)}:{}),
+    ...(change==='material'?{provider_proof_sha256:proof}:{})};
+  };
+  const out=await generate(f.options);
+  assert.equal(reads,2,change);
+  assert.equal(f.modelCalls,1,change);
+  assert.equal(out.model_invocations_completed,1,change);
+  assert.equal(f.calls.filter(x=>x.name==='reality_record_owner_employee_time_inquiry_v1').length,change==='time-only'?1:0);
+  assert.equal(out.execution_authorized,false);
+  if(change!=='time-only')assert.match(out.failed_stage,/^SOURCE_/);
+ }
 });

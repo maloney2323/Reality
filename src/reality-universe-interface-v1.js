@@ -241,7 +241,7 @@ function projectOwnerInquiryIntelligence(ownerId,time){
   execution_authorized:false,original_job_completed:false
  });
 }
-function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sourceVerified,sourceReadback,priorSourceReadback,priorBasisId,customerMission}={}){
+function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sourceVerified,sourceReadback,priorSourceReadback,priorBasisId,customerMission,discoveryEvidenceSha256}={}){
  const e=incident?.source_evidence;
  if(!UUID.test(ownerId||'')||(!incident&&!validRef(sourceRef))||
   (incident&&(!e||incident.status!=='SIGNED_SHIFT_CONTINUITY_INVESTIGATION_CLAIMED'||
@@ -279,9 +279,15 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
   customerMission.mission:null;
  const gates=[...new Set((Array.isArray(e?.unresolved_proof_gates)?e.unresolved_proof_gates:[])
   .filter(x=>typeof x==='string'&&/^[A-Z][A-Z0-9_]{2,95}$/.test(x)))].sort().slice(0,8);
- const operational=incident?projectOperationalInquiryHorizon({
-  binding:incident.evidence_sha256,scope:[ownerId,incident.shift_id,incident.incident_id,incident.lease_id],
-  sourceRef,sourceReadback,mission,constraint,proofGates:gates
+ // The existing owner discovery path isn't a signed incident. Its basis
+ // is the exact claimed discovery observation, not a borrowed shift.
+ const discovery=!incident&&sourceVerified===true&&
+  /^sha256:[a-f0-9]{64}$/.test(discoveryEvidenceSha256||'');
+ const operational=incident||discovery?projectOperationalInquiryHorizon({
+  binding:incident?incident.evidence_sha256:discoveryEvidenceSha256,
+  scope:incident?[ownerId,incident.shift_id,incident.incident_id,incident.lease_id]:[ownerId,'owner-source-discovery'],
+  sourceRef,sourceReadback,mission:discovery&&mission?freeze({title:mission.title,
+   goal_transition_receipt_id:mission.goal_transition_receipt_id}):mission,constraint,proofGates:gates
  }):null;
  // Both observations came through the exact read-only source reader for
  // this signed incident. The prior observation survives as evidence of what
@@ -369,7 +375,7 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
    ...(transfer.length?{verified_recovery_analogies:transfer}:{})}),
   present:freeze({original_work_id:e?.original_work_id??null,source_observed:sourceVerified===true,
    continuity_head_changed:available&&incident?drift:null,constraint,
-   ...(operational?operational.present:{}),
+   ...(operational?{...operational.present,...(discovery&&mission?{objective:freeze({title:mission.title})}:{})}:{}),
    ...(revision?{knowledge_revision:revision}:{})}),
   future:freeze({independent_proof_required:true,prediction_verified:false,
    ...(operational?{conditional_consequence:operational.future,basis_id:operational.basis_id}:{})}),
