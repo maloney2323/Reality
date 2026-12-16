@@ -13,7 +13,7 @@ const mission={status:'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY',owner_id:owne
  execution_authorized:false,goal_mutation_authorized:false,goal_outcome_verified:false,
  mission:{goal_id:goal,goal_transition_receipt_id:goalReceipt,goal_revision:4,
  source_ref:'private-ref-not-for-model',title:'Get the first pilot ready',user_confirmed:true}};
-function fixture({allowed=true,changeMission=false,stale=false,loseResponse=false}={}){
+function fixture({allowed=true,changeMission=false,stale=false,loseResponse=false,beforeReviewReturn=async()=>{}}={}){
  let claims=0,decisions=0,models=0,reads=0,decision;
  const ledger={async query(sql,args){
   assert.deepEqual(args.slice(0,4),[owner,shift,expectation,receipt]);
@@ -39,6 +39,7 @@ function fixture({allowed=true,changeMission=false,stale=false,loseResponse=fals
    models++;assert.equal(context.objective,mission.mission.title);
    assert.equal(context.present.choices[0].non_occurrence_verified,false);
    assert.ok(!JSON.stringify(context).includes('private-ref-not-for-model'));
+   await beforeReviewReturn();
    return {choice:'defer',reason:'Wait for independent evidence.'};
   }});
  return {run,counts:()=>[models,decisions]};
@@ -64,4 +65,24 @@ test('changed owner objective or stale evidence cannot publish the old decision'
  assert.deepEqual(moved.counts(),[1,0]);
  assert.equal(await stale.run(event),null);
  assert.deepEqual(stale.counts(),[1,1]);
+});
+
+test('concurrent delivery cannot call the model or overwrite an in-flight executive decision',async()=>{
+ let entered,release;
+ const reviewing=new Promise(resolve=>{entered=resolve;});
+ const holdReview=new Promise(resolve=>{release=resolve;});
+ const f=fixture({beforeReviewReturn:async()=>{entered();await holdReview;}});
+ const original=f.run(event);
+ try {
+  await reviewing;
+  assert.equal(await f.run(event),null);
+  assert.deepEqual(f.counts(),[1,0]);
+ } finally { release(); }
+ const committed=await original;
+ assert.equal(committed.status,'CEO_DECISION_RECORDED');
+ assert.equal(committed.execution_authorized,false);
+ const recovered=await f.run(event);
+ assert.equal(recovered.status,'CEO_DECISION_ALREADY_RECORDED');
+ assert.deepEqual(recovered.decision,committed.decision);
+ assert.deepEqual(f.counts(),[1,1]);
 });
