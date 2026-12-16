@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Universe} from '../src/reality-universe-interface-v1.js';
-import {projectRealityFinalLoopExecutiveBrief as brief,projectExecutiveDeadlineOversight}
+import {projectRealityFinalLoopExecutiveBrief as brief,projectExecutiveDeadlineOversight,checkExecutiveAdviceBasis}
  from '../src/reality-final-loop-executive-brief-v1.js';
 import {projectRealityFinalLoopTimeHorizon as horizon}
  from '../src/reality-final-loop-time-horizon-v1.js';
@@ -295,4 +295,31 @@ test('CEO separates a confirmed deadline from a lease, stale evidence, and verif
  assert.equal(project({...proof,actual_event_at:'2026-01-01T09:55:00Z'}).completion_timing,'ON_TIME');
  assert.equal(project({...proof,actual_event_at:'2026-01-01T10:05:00Z'}).completion_timing,'LATE');
  assert.equal(project({actual_event_at:'2026-01-01T10:05:00Z'}),undefined);
+});
+
+test('CEO withholds obsolete advice and distinguishes owner revision from conflicting evidence',async()=>{
+ const mission={goal_id:root,title:'Oversight before closure',source_ref:'supabase:reality_chat_messages:'+owner,
+  user_confirmed:true,goal_revision:4,goal_transition_receipt_id:shift};
+ const executive={owner_id:owner,shift_id:shift,customer_mission:mission,continuity_root_id:root,
+  continuity_head_sha256:sha('a'),continuity_revision:7,
+  deadline_oversight:{status:'EXECUTIVE_DEADLINE_OVERSIGHT_READ_ONLY',coverage_complete:true,expectations:[]}};
+ const guard={owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:sha('a'),
+  revision:7,observation_sha256:sha('b'),status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'};
+ const current={missionEvidence:{status:'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY',owner_id:owner,
+  execution_authorized:false,goal_mutation_authorized:false,goal_outcome_verified:false,mission},
+  guard,deadlines:structuredClone(executive.deadline_oversight)};
+ const read=(patch={},extra={})=>checkExecutiveAdviceBasis({executive,guard,reread:async()=>({...current,
+  missionEvidence:{...current.missionEvidence,mission:{...mission,...patch}},...extra})});
+ assert.equal((await read()).advice_current,true);
+ const rewrite={title:'Oversight after closure'};
+ assert.equal((await read(rewrite)).status,'MISSION_RECORD_CONFLICT');
+ assert.equal((await read({...rewrite,goal_revision:5,goal_transition_receipt_id:owner})).status,'OWNER_MISSION_REVISED');
+ assert.equal((await read({...rewrite,goal_revision:5})).advice_current,false);
+ for(const changed of [{missionEvidence:null},{guard:{...guard,revision:8}},{guard:{...guard,observation_sha256:sha('c')}},
+  {deadlines:{...current.deadlines,coverage_complete:false}},{missionEvidence:{...current.missionEvidence,owner_id:shift}}]){
+  const result=await read({},changed);
+  assert.equal(result.advice_current,false);
+  assert.equal(result.execution_authorized,false);
+ }
+ assert.equal((await checkExecutiveAdviceBasis({executive,guard,reread:async()=>{throw Error()}})).advice_current,false);
 });

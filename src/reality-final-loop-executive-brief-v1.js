@@ -345,3 +345,43 @@ export async function assessExecutiveAttention({
   });
  }catch{return null;}
 }
+
+// Advice is a snapshot, not an authorization. Never use an LLM to decide
+// whether a different mission was actually confirmed by the owner.
+export async function checkExecutiveAdviceBasis({executive,guard,reread}={}){
+ const result=status=>Object.freeze({status,advice_current:status==='ADVICE_BASIS_RECHECKED',
+  read_only:true,execution_authorized:false,goal_mutation_authorized:false});
+ const unknown=()=>result('ADVICE_BASIS_UNAVAILABLE');
+ let timer;
+ try{
+  const fresh=await Promise.race([reread(),new Promise(resolve=>{timer=setTimeout(resolve,1500)})]);
+  const evidence=fresh?.missionEvidence;
+  const before=executive.customer_mission,after=evidence?.mission;
+  if(evidence?.status!=='OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY'||evidence.owner_id!==executive.owner_id||
+     evidence.execution_authorized!==false||evidence.goal_mutation_authorized!==false||
+     evidence.goal_outcome_verified!==false||![before,after].every(m=>m?.user_confirmed===true&&
+      Number.isSafeInteger(m.goal_revision)&&m.goal_revision>0&&
+      ['title','source_ref','goal_id','goal_transition_receipt_id'].every(k=>typeof m[k]==='string'&&m[k].trim())))
+   return unknown();
+  if(after.goal_revision<before.goal_revision)return unknown();
+  const newReceipt=after.goal_transition_receipt_id!==before.goal_transition_receipt_id;
+  if(newReceipt&&after.goal_revision>before.goal_revision)return result('OWNER_MISSION_REVISED');
+  if(newReceipt||after.goal_id!==before.goal_id||after.title!==before.title||after.source_ref!==before.source_ref)
+   return result('MISSION_RECORD_CONFLICT');
+  if(after.goal_revision!==before.goal_revision)return result('MISSION_HISTORY_CHANGED');
+  const current=fresh.guard;
+  if(![guard,current].every(g=>g?.status==='FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY'&&
+    g.owner_id===executive.owner_id&&g.shift_id===executive.shift_id&&
+    /^sha256:[0-9a-f]{64}$/.test(g.observation_sha256??'')))return unknown();
+  if(current.observation_sha256!==guard.observation_sha256||current.revision!==executive.continuity_revision||
+     current.continuity_root_id!==executive.continuity_root_id||
+     current.continuity_head_sha256!==executive.continuity_head_sha256)return result('WORK_EVIDENCE_CHANGED');
+  // Compare only canonical projections, not raw provider objects.
+  if(executive.deadline_oversight||fresh.deadlines){
+   if(![executive.deadline_oversight,fresh.deadlines].every(d=>d?.status==='EXECUTIVE_DEADLINE_OVERSIGHT_READ_ONLY'))
+    return unknown();
+   if(JSON.stringify(executive.deadline_oversight)!==JSON.stringify(fresh.deadlines))return result('DEADLINE_EVIDENCE_CHANGED');
+  }
+  return result('ADVICE_BASIS_RECHECKED');
+ }catch{return unknown()}finally{clearTimeout(timer)}
+}
