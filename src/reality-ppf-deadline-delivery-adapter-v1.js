@@ -24,13 +24,15 @@ function exactPayload(value) {
 
 function envelope(e, id) {
  if (!e || e.expectationId !== id || !UUID.test(id) || !UUID.test(e.ownerId ?? '') ||
-     !UUID.test(e.continuityRootId ?? '') || !SHA.test(e.continuityHead ?? '') ||
-     !Number.isSafeInteger(e.revision) || e.revision < 1 ||
-     e.kind !== 'OWNER_CONFIRMED_BUSINESS_DEADLINE' ||
+     !SHA.test(e.continuityHead ?? '') ||
      !SHA.test(e.expectationReceipt ?? '') || !Number.isFinite(timestamp(e.dueAt))) return null;
+ const saved=e.kind==='OWNER_CONFIRMED_SAVED_REQUEST_DEADLINE';
+ if (saved ? !UUID.test(e.sourceId??'') :
+     e.kind!=='OWNER_CONFIRMED_BUSINESS_DEADLINE'||!UUID.test(e.continuityRootId??'')||
+     !Number.isSafeInteger(e.revision)||e.revision<1) return null;
  const binding = 'sha256:' + createHash('sha256').update(JSON.stringify([
-  SCHEMA, e.expectationId, e.ownerId, e.continuityRootId, e.continuityHead,
-  e.revision, e.expectationReceipt, e.kind, e.dueAt
+  SCHEMA, e.expectationId, e.ownerId, saved?e.sourceId:e.continuityRootId, e.continuityHead,
+  saved?null:e.revision, e.expectationReceipt, e.kind, e.dueAt
  ])).digest('hex');
  return { schema: SCHEMA, expectationId: id, binding };
 }

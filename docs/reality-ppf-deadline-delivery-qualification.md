@@ -63,3 +63,19 @@ draft. Keep the isolate signing key stable across retries for that deployment
 scope; a new deployment must not silently claim an older deployment's messages.
 The crash test kills a real child process after a fixture Ledger commit; it
 uses a file-backed queue/Ledger fixture, not Vercel or hosted PostgreSQL.
+
+## Standalone saved-request deadline
+
+The preview-only `saved-request` binding uses the existing recoverable ingress
+with a distinct signed intent schema. It binds to one exact saved user message
+and its content commitment, not a shift, worker or effect-approval packet.
+Only an authenticated owner route can supply the saved-source ID and verified
+head. Calculate the head from the exact authenticated request; never treat a
+browser-supplied hash as proof. A changed or missing bound message is not a
+live expectation. A different message is not automatically a replacement.
+
+The private SQL migration does not require the provider settlement reader.
+Without an independently qualified business outcome source, the only new
+observation is due/outcome unverified. Never report non-occurrence or settlement.
+The migration is a draft candidate, not a hosted binding or an authorization
+to install. Retain the separate existing shift-scoped path unchanged in authority.
