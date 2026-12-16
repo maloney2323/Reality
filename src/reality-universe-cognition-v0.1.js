@@ -443,7 +443,9 @@ export function deriveCognitiveConsequences(state) {
 export const OPERATIONAL_INQUIRY_COURSE_GUIDANCE =
   'Distinguish past evidence from current observations and conditional future consequences. ' +
   'Compare keeping the current approach with any credible alternative. A working approach can warrant reconsideration if the potential benefit justifies switching; otherwise retain it. ' +
-  'Identify uncertainty that could change the judgment. Past results do not prove present applicability, future outcomes, or authority.';
+  'Identify uncertainty that could change the judgment. An unexpected result or a constraint no longer observed may reveal a better option, but surprise alone does not justify another read. ' +
+  'Judge inquiry by whether it could change a consequential decision enough to justify its cost and timing. A change in evidence does not establish its cause. ' +
+  'Past results do not prove present applicability, future outcomes, or authority.';
 
 export function projectOperationalInquiryHorizon({
   binding, scope, sourceRef, sourceReadback, qualifierReadback, mission, constraint, proofGates=[], guardedHistory=[],
@@ -545,7 +547,26 @@ export function projectSignedQualifierInquiryHorizon({scope,evidence,binding}={}
   scope:[scope.owner_id,scope.shift_id,scope.original_work_id,scope.event_id],
   proofGates:current.unsatisfied_gates});
  if(view?.present.source.status!=='CURRENT_QUALIFIER_READBACK_VERIFIED')return null;
- return Object.freeze({...view,
+ // Compare like with like: a report losing a proof requirement is an
+ // opening to reconsider, not proof it was satisfied or that work succeeded.
+ // An unavailable earlier list is not an observed empty earlier list.
+ const before=prior.unresolved_gates===null?null:new Set(prior.unresolved_gates);
+ const after=new Set(current.unsatisfied_gates);
+ const difference=(a,b)=>Object.freeze([...a].filter(gate=>!b.has(gate)).sort());
+ const noLongerReported=before?difference(before,after):null;
+ const newlyReported=before?difference(after,before):null;
+ const proofChange=Object.freeze({
+  status:!before?'PRIOR_PROOF_REQUIREMENTS_UNAVAILABLE':
+   noLongerReported.length||newlyReported.length?'PROOF_REQUIREMENTS_CHANGED':'NO_MATERIAL_PROOF_REQUIREMENT_CHANGE',
+  prior_receipt_ref:prior.subscribed_receipt,current_receipt_ref:current.current_qualifier_receipt,
+  no_longer_reported:noLongerReported,newly_reported:newlyReported,
+  cause_established:false,outcome_verified:false,execution_authorized:false,
+ });
+ const comparison=view.course_comparison&&Object.freeze({...view.course_comparison,
+  basis_id:'sha256:'+digest([view.course_comparison.basis_id,proofChange]),
+ });
+ return Object.freeze({...view,course_comparison:comparison,
+  present:Object.freeze({...view.present,proof_change:proofChange}),
   past:Object.freeze({receipt_ref:prior.subscribed_receipt,
    unresolved_proof_gates:prior.unresolved_gates===null?null:Object.freeze([...prior.unresolved_gates]),
    verified_outcomes:null,proves_job_failed:false,proves_job_completed:false}),

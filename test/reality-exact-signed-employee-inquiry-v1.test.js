@@ -166,3 +166,38 @@ test('recovery rejects another event, stale evidence, altered decisions and unsc
   assert.deepEqual(second.calls,['claim']);
  }
 });
+
+test('a disappearing proof gap reaches the bounded OpenAI request without becoming a success or a command',async()=>{
+ const {args,calls,snapshot}=exactRehearsal();
+ snapshot.observations[0].observation=JSON.stringify({
+  kind:'CURRENT_INDEPENDENT_QUALIFIER_OBSERVATION',source:signedScope.source_ref,
+  current_qualifier_receipt:'sha256:'+'c'.repeat(64),observed_at:'2026-12-16T16:00:00Z',
+  unsatisfied_gates:[],original_final_receipt_verified:false,
+  expected_acceptance_contract_sha256:'sha256:'+'d'.repeat(64)
+ });
+ snapshot.observations[1].observation=JSON.stringify({
+  kind:'PAST_SUBSCRIBED_QUALIFIER_EVIDENCE',source:signedScope.source_ref,
+  continuity_revision:signedScope.continuity_revision,subscribed_receipt:signedScope.source_receipt_sha256,
+  unresolved_gates:['SOURCE_PROOF_GAP'],proves_job_failed:false,proves_job_completed:false
+ });
+ args.review=async input=>reviewExactEmployeeInquiry({...input,apiKey:'test',model:'gpt-4.1-mini',
+  fetchImpl:async (_url,request)=>{
+   calls.push('review');
+   const data=JSON.parse(JSON.parse(request.body).input[1].content);
+   const view=data.universe_ppf;
+   assert.deepEqual(view.present.proof_change.no_longer_reported,['SOURCE_PROOF_GAP']);
+   assert.equal(view.present.proof_change.outcome_verified,false);
+   assert.equal(view.present.proof_change.cause_established,false);
+   assert.equal(view.future.exact_acceptance_outcome_verified,false);
+   assert.equal(view.execution_authorized,false);
+   const answer={mode:'defer',reason:'No additional read is justified by a changed report alone.',
+    next_step:'',evidence_ids:['evidence_1','evidence_2']};
+   return new Response(JSON.stringify({status:'completed',
+    output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(answer)}]}]}));
+  }});
+ const result=await run(args);
+ assert.equal(result.status,'EXACT_EMPLOYEE_INQUIRY_DEFERRED');
+ assert.equal(result.independently_verified,false);
+ assert.equal(result.execution_authorized,false);
+ assert.deepEqual(calls,['claim','read','review','read','record']);
+});
