@@ -366,7 +366,8 @@ test('one Universe inquiry preserves all relevant directions as one evidence-lin
    evidence_basis_sha256:sha('123'[i]),observation:text,known_at:known,effective_at:actual}))};
  },review:context=>reviewExactEmployeeInquiry({...context,apiKey:'fixture',model:'fixture',fetchImpl:async(_,req)=>{
   sent=JSON.parse(req.body);
-  return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(modelAnswer)})};
+  return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify({...modelAnswer,
+   check_basis:{value:'NO_MATERIAL_CHANGE',if_confirmed:'',if_not_confirmed:'',evidence_ids:[]}})})};
  }}),async recordExact(row){recorded=row;return f.args.recordExact(row);}};
  assert.equal((await stimulateStandaloneUniverse(args)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
  const input=JSON.parse(sent.input[1].content);
@@ -462,7 +463,8 @@ test('no correction without a matching allowance, no third try and no write on c
 test('model gateway preserves nested citation provenance without inventing or dropping IDs',async()=>{
  const evidence=Array.from({length:5},(_,i)=>({id:'evidence_'+(i+1),observation:'Record '+i}));
  for(const ids of [['evidence_2'],['evidence_9'],['evidence_2','evidence_3','evidence_4','evidence_5']]){
-  const answer={mode:'defer',reason:'Scoped hypothesis.',next_step:'',evidence_ids:['evidence_1'],
+  const answer={check_basis:{value:'NO_MATERIAL_CHANGE',if_confirmed:'',if_not_confirmed:'',evidence_ids:[]},
+   mode:'defer',reason:'Scoped hypothesis.',next_step:'',evidence_ids:['evidence_1'],
    findings:[{kind:'RELATIONSHIP_HYPOTHESIS',finding:'Two records may be related.',reconsider_if:'Another result arrives.',
     evidence_ids:['evidence_1'],temporal_links:[{from:'PAST',to:'PRESENT',assessment:'Previous result may matter.',evidence_ids:ids}]}]};
   const out=await reviewExactEmployeeInquiry({evidence,standalone:true,apiKey:'fixture',
@@ -473,5 +475,22 @@ test('model gateway preserves nested citation provenance without inventing or dr
   assert.deepEqual(out.findings[0].evidence_ids,ids.length===1&&ids[0]==='evidence_2'?
    ['evidence_1','evidence_2']:['evidence_1']);
   assert.deepEqual(out.findings[0].temporal_links[0].evidence_ids,ids);
+ }
+});
+
+test('standalone next reads require a distinct evidence-bound decision fork',async()=>{
+ const evidence=[{id:'evidence_1',observation:'A verified current route covers this delivery.'}];
+ for(const [value,yes,no,ids,allowed] of [
+  ['NO_MATERIAL_CHANGE','','',[],false],
+  ['MATERIAL_DECISION_CHANGE','Keep route','Keep route',['evidence_1'],false],
+  ['MATERIAL_DECISION_CHANGE','Consider alternate route','Keep route',['evidence_9'],false],
+  ['MATERIAL_DECISION_CHANGE','Consider alternate route','Keep route',['evidence_1'],true]
+ ]){
+  const generated={check_basis:{value,if_confirmed:yes,if_not_confirmed:no,evidence_ids:ids},
+   mode:'suggest',reason:'An advisory assessment.',next_step:'Check the stated route constraint.',
+   evidence_ids:['evidence_1'],findings:[]};
+  const result=await reviewExactEmployeeInquiry({evidence,standalone:true,apiKey:'fixture',
+   fetchImpl:async()=>({ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(generated)})})});
+  assert.equal(Object.hasOwn(result,'check_basis'),!allowed);
  }
 });
