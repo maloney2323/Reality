@@ -16,14 +16,14 @@ const iso=value=>typeof value==='string' && Number.isFinite(Date.parse(value)) &
 // a Ledger confirmation is attempted, so a terminated publisher can be retried
 // by the same delivery. It does not depend on any different event or a scan.
 export function bindRecoverableDeadlineIngress({
- environment, enabled, deploymentId, attestationKey, ledger, queue, now=Date.now, scope='shift', onExecutiveReviewEvidence=null
+ environment, enabled, deploymentId, attestationKey, ledger, queue, now=Date.now, scope='shift', onExecutiveReviewEvidence=null, executiveReviewDb=null
 }) {
  if(environment!=='preview'||enabled!==true||typeof deploymentId!=='string'||
     !/^[a-zA-Z0-9_-]{8,128}$/.test(deploymentId)||!Buffer.isBuffer(attestationKey)||attestationKey.length<32)
   throw new Error('ISOLATED_DEADLINE_INGRESS_NOT_CONFIGURED');
  const standalone=scope==='saved-request';
  const schema=standalone?'reality-ppf-saved-request-deadline-intent-v1':SCHEMA;
- const bound=bindDeadlineQualification({environment,enabled,ledger,queue,now,scope,onExecutiveReviewEvidence});
+ const bound=bindDeadlineQualification({environment,enabled,ledger,queue,now,scope,onExecutiveReviewEvidence,executiveReviewDb});
  const signedParts=intent=>[schema,deploymentId,intent.ownerId,intent.packetId,intent.confirmationId,
   intent.dueAt,intent.expectedContinuityHead,intent.confirmedAt];
  const mac=intent=>createHmac('sha256',attestationKey).update(JSON.stringify(signedParts(intent))).digest('hex');

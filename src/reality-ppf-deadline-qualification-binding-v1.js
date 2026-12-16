@@ -1,3 +1,4 @@
+import { bindExecutiveDeadlineDecision } from './reality-ceo-deadline-decision-v1.js';
 import { createDeadlineQualificationAdapter } from './reality-ppf-deadline-delivery-adapter-v1.js';
 
 const shiftSql = {
@@ -19,11 +20,25 @@ const savedRequestSql = {
 // For the isolated deployment entry points only. The caller binds the already
 // authenticated owner session (not req.body), an isolated exact Ledger
 // connection, and the official QueueClient. No production route is registered.
-export function bindDeadlineQualification({ environment, enabled, ledger, queue, now, scope = 'shift', onExecutiveReviewEvidence = null }) {
+export function bindDeadlineQualification({ environment, enabled, ledger, queue, now, scope = 'shift', onExecutiveReviewEvidence = null, executiveReviewDb = null }) {
  if (!['shift','saved-request'].includes(scope)) throw new Error('UNKNOWN_DEADLINE_SCOPE');
  const standalone = scope === 'saved-request';
  if(onExecutiveReviewEvidence!==null&&(standalone||typeof onExecutiveReviewEvidence!=='function'))
   throw new Error('CEO_REVIEW_REQUIRES_AUTHENTICATED_SHIFT_DEADLINE');
+ if(executiveReviewDb!==null&&(standalone||onExecutiveReviewEvidence!==null||
+     executiveReviewDb.strictSecrets!==true))
+  throw new Error('CEO_REVIEW_REQUIRES_EXCLUSIVE_ISOLATED_OWNER_EVIDENCE_BINDING');
+ // Only trusted preview composition can supply this binding. The model is
+ // reached after the private one-use Ledger claim, never from the queue alone.
+ const reviewEvidence=executiveReviewDb===null?onExecutiveReviewEvidence:bindExecutiveDeadlineDecision({
+  ledger,readMission:async ownerId=>{
+   const {Universe}=await import('./reality-universe-interface-v1.js');
+   return Universe.readOwnerCustomerMission({ownerId,db:executiveReviewDb});
+  },review:async context=>{
+   const {reviewExecutiveAttention}=await import('./reality-model-gateway-v0.1.js');
+   return reviewExecutiveAttention({context});
+  }
+ });
  const sql = standalone ? savedRequestSql : shiftSql;
  const call = async (key, args) => (await ledger.query(sql[key], args))?.rows?.[0]?.value;
  const read = id => call('read',[id]);
@@ -31,7 +46,7 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
   environment, enabled, now, send:queue.send.bind(queue), readExactExpectation:read,
   reconsiderExactExpectation:async({expectationId,expectationReceipt,ownerId,shiftId})=>{
    const observation=await call('observe',[expectationId,expectationReceipt]);
-   if(!onExecutiveReviewEvidence||!['OBSERVATION_RECORDED','OBSERVATION_ALREADY_RECORDED'].includes(observation?.status)||
+   if(!reviewEvidence||!['OBSERVATION_RECORDED','OBSERVATION_ALREADY_RECORDED'].includes(observation?.status)||
      observation.executionAuthorized!==false||!/^sha256:[a-f0-9]{64}$/.test(observation.receipt??''))
     return observation;
    const event=(await ledger.query(
@@ -45,7 +60,7 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
    // The authenticated deadline transport supplies evidence only. A future
    // consumer must separately reserve review authority and deduplicate by
    // this receipt before doing model work. Callback failure retries delivery.
-   await onExecutiveReviewEvidence(event);
+   await reviewEvidence(event);
    return observation;
   }
  });

@@ -175,11 +175,13 @@ BEGIN
 END $fn$;
 
 \ir ../sql/reality-ppf-business-deadline-recorder-v1.sql
+\ir ../sql/reality-ceo-deadline-decision-v1.sql
 DO $fn$
 DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); p uuid:=gen_random_uuid();
  e uuid:=gen_random_uuid(); org text:='work:'||repeat('4',32); ref text:='synthetic:confirmed-deadline';
  due timestamptz:=pg_catalog.clock_timestamp()+interval '1 second'; h text:='sha256:'||repeat('8',64);
  g jsonb; confirmed jsonb; r jsonb; event jsonb; first_receipt text; receipt text;
+ review_claim uuid; decision jsonb;
  late_p uuid:=gen_random_uuid(); late_e uuid:=gen_random_uuid();
 BEGIN
  INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
@@ -244,10 +246,39 @@ BEGIN
   OR reality_internal.read_exact_ceo_deadline_review_event_v1(o,s,e,receipt) IS NOT NULL
   OR has_function_privilege('service_role','reality_internal.read_exact_ceo_deadline_review_event_v1(uuid,uuid,uuid,text)','EXECUTE')
  THEN RAISE EXCEPTION 'CEO_DEADLINE_EVENT_BASIS_OR_AUTHORITY_INVALID: %',event; END IF;
+ IF reality_internal.claim_exact_ceo_deadline_review_v1(o,s,e,first_receipt) IS NOT NULL
+  OR has_function_privilege('service_role','reality_internal.claim_exact_ceo_deadline_review_v1(uuid,uuid,uuid,text)','EXECUTE')
+  OR has_table_privilege('service_role','reality_internal.ceo_deadline_review_decisions_v1','INSERT')
+ THEN RAISE EXCEPTION 'CEO_MODEL_AUTHORITY_MINTED_FROM_EVIDENCE'; END IF;
+ -- Fixture only: production must supply an independently approved exact-review allowance.
+ INSERT INTO reality_internal.ceo_deadline_review_decisions_v1(observation_sha256,owner_id,shift_id,expectation_id,
+  owner_approval_receipt_sha256,expires_at) VALUES(first_receipt,o,s,e,receipt,clock_timestamp()+interval '1 minute');
+ r:=reality_internal.claim_exact_ceo_deadline_review_v1(o,s,e,first_receipt);
+ review_claim:=(r->>'claim_id')::uuid;
+ IF review_claim IS NULL OR r->>'model_inquiry_authorized' IS DISTINCT FROM 'true'
+  OR r->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR reality_internal.claim_exact_ceo_deadline_review_v1(o,s,e,first_receipt) IS NOT NULL
+ THEN RAISE EXCEPTION 'CEO_REVIEW_NOT_EXACTLY_ONCE: %',r; END IF;
+ decision:=jsonb_build_object('disposition','DEFER','reason','The verifier is unavailable.',
+  'mission_revision',2,'mission_receipt_id',gen_random_uuid());
+ IF reality_internal.record_exact_ceo_deadline_decision_v1(o,s,e,first_receipt,gen_random_uuid(),decision) IS NOT NULL
+ THEN RAISE EXCEPTION 'FOREIGN_CEO_CLAIM_ACCEPTED'; END IF;
+ UPDATE reality_internal.ceo_deadline_review_decisions_v1 SET revoked_at=clock_timestamp() WHERE observation_sha256=first_receipt;
+ IF reality_internal.record_exact_ceo_deadline_decision_v1(o,s,e,first_receipt,review_claim,decision) IS NOT NULL
+ THEN RAISE EXCEPTION 'REVOKED_CEO_CLAIM_ACCEPTED'; END IF;
+ UPDATE reality_internal.ceo_deadline_review_decisions_v1 SET revoked_at=NULL WHERE observation_sha256=first_receipt;
  UPDATE reality_internal.current_continuity_fixture_v1 SET proof=g||'{"revision":4}'::jsonb;
  IF reality_internal.read_exact_ceo_deadline_review_event_v1(o,s,e,first_receipt) IS NOT NULL
  THEN RAISE EXCEPTION 'SUPERSEDED_CEO_DEADLINE_EVENT_READ'; END IF;
+ IF reality_internal.record_exact_ceo_deadline_decision_v1(o,s,e,first_receipt,review_claim,decision) IS NOT NULL
+ THEN RAISE EXCEPTION 'SUPERSEDED_CEO_DECISION_ACCEPTED'; END IF;
  UPDATE reality_internal.current_continuity_fixture_v1 SET proof=g;
+ r:=reality_internal.record_exact_ceo_deadline_decision_v1(o,s,e,first_receipt,review_claim,decision);
+ IF r->>'status' IS DISTINCT FROM 'CEO_DECISION_RECORDED'
+  OR reality_internal.claim_exact_ceo_deadline_review_v1(o,s,e,first_receipt)->'decision' IS DISTINCT FROM decision
+  OR reality_internal.record_exact_ceo_deadline_decision_v1(o,s,e,first_receipt,review_claim,
+    decision||'{"reason":"overwrite"}'::jsonb) IS NOT NULL
+ THEN RAISE EXCEPTION 'CEO_DECISION_NOT_DURABLY_REPLAY_SAFE: %',r; END IF;
  UPDATE reality_internal.independent_verifier_fixture_v1 SET reachable=true;
  r:=reality_internal.observe_ppf_business_deadline_v1(e,receipt);
  IF r->>'status' IS DISTINCT FROM 'OBSERVATION_ALREADY_RECORDED' OR r->>'receipt' IS DISTINCT FROM first_receipt
