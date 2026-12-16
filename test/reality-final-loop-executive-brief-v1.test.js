@@ -252,6 +252,13 @@ test('deadline oversight treats missing evidence, a due expectation and a verifi
  assert.equal(out.requires_current_evidence_recheck,true);
  assert.equal(out.non_occurrence_verified,false);
  assert.equal(out.retry_authorized,false);
+ assert.equal(out.expected_business_completion_at,null);
+ assert.equal(out.business_deadline_status,'BUSINESS_DEADLINE_UNESTABLISHED');
+ const delayed=assess({...base,expectations:[{...expectation,status:'INDEPENDENT_OUTCOME_VERIFIED',
+  provider_observed_at:'2026-01-01T00:20:00Z',independent_verification_recorded_at:'2026-01-01T00:25:00Z',
+  understanding_asserted_at:'2026-01-01T00:27:00Z'}]}).expectations[0];
+ assert.equal(delayed.chronology.actual_event_at,null);
+ assert.equal(delayed.chronology.provider_observed_at,'2026-01-01T00:20:00Z');
  for(const status of ['INDEPENDENT_VERIFIER_UNAVAILABLE','INDEPENDENT_OUTCOME_VERIFIED'])
   assert.equal(assess({...base,expectations:[{...expectation,status}]}).expectations[0].status,status);
  assert.equal(assess({...base,owner_id:shift,expectations:[expectation]}).status,'EXECUTIVE_DEADLINE_EVIDENCE_UNAVAILABLE');

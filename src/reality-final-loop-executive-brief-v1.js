@@ -227,8 +227,17 @@ export function projectExecutiveDeadlineOversight({readback,timeHorizon,ownerId,
      (w.receipt_sha256!==null&&!/^sha256:[a-f0-9]{64}$/.test(w.receipt_sha256||'')))
    return empty('EXECUTIVE_DEADLINE_EVIDENCE_UNAVAILABLE');
   if(!p.obligations.some(o=>o.original_work_id===w.original_work_id&&o.source_ref===w.source_ref))continue;
+  const times=['actual_event_at','provider_observed_at','independent_verification_recorded_at',
+   'understanding_asserted_at','checkpoint_observed_at'];
+  if(times.some(key=>w[key]!=null&&(typeof w[key]!=='string'||!Number.isFinite(Date.parse(w[key]))))||
+     w.expected_business_completion_at!=null||
+     (w.business_deadline_status!=null&&w.business_deadline_status!=='BUSINESS_DEADLINE_UNESTABLISHED'))
+   return empty('EXECUTIVE_DEADLINE_EVIDENCE_UNAVAILABLE');
+  const chronology=Object.freeze(Object.fromEntries(times.map(key=>[key,w[key]??null])));
   const current=w.continuity_revision===p.revision&&w.continuity_head_sha256===p.continuity_head_sha256;
   rows.push(Object.freeze({original_work_id:w.original_work_id,source_ref:w.source_ref,checkpoint_at:w.due_at,
+   checkpoint_kind:'SIGNED_ATTEMPT_LEASE_CHECKPOINT',expected_business_completion_at:null,
+   business_deadline_status:'BUSINESS_DEADLINE_UNESTABLISHED',chronology,
    status:w.status,checkpoint_due:w.checkpoint_due,observation_receipt_sha256:w.receipt_sha256,
    expectation_basis_current:current,requires_current_evidence_recheck:!current&&w.status!=='INDEPENDENT_OUTCOME_VERIFIED',
    non_occurrence_verified:false,...base}));

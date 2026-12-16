@@ -25,7 +25,7 @@ CREATE OR REPLACE FUNCTION reality_internal.project_ppf_expectation_deadline_v1(
  b jsonb,a jsonb,o jsonb
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path TO '' AS $fn$
 DECLARE d jsonb:=b->'ppf_deadline'; expected jsonb:=b->'ppf_effect_expectation';
- due timestamptz; readback jsonb; state text;
+ due timestamptz; readback jsonb; chronology jsonb; state text;
 BEGIN
  IF d->>'kind' IS DISTINCT FROM 'SIGNED_ATTEMPT_LEASE_CHECKPOINT' OR
   d->>'due_at' IS NULL OR (a->>'reservation_receipt_sha256'=
@@ -44,7 +44,7 @@ BEGIN
   AND readback->>'independent_original_outcome_verified'='true'
   AND readback#>>'{receipt,original_work_id}'=b->>'original_work_id'
   AND readback#>'{receipt,provider_scope}'=a
- THEN state:='INDEPENDENT_OUTCOME_VERIFIED';
+ THEN state:='INDEPENDENT_OUTCOME_VERIFIED'; chronology:=readback->'chronology';
  ELSIF state IS NULL THEN
   state:=CASE WHEN due<=pg_catalog.statement_timestamp()
    THEN 'CHECKPOINT_DUE_OUTCOME_UNVERIFIED' ELSE 'CHECKPOINT_NOT_DUE' END;
@@ -56,9 +56,17 @@ BEGIN
   'packet_id',b->>'packet_id','original_work_id',b->>'original_work_id','source_ref',b->>'source_ref',
   'continuity_root_id',b->>'continuity_root_id','continuity_revision',b->'continuity_revision',
   'continuity_head_sha256',b->>'continuity_head_sha256','due_at',due,
+  'checkpoint_kind','SIGNED_ATTEMPT_LEASE_CHECKPOINT',
+  -- No confirmed business deadline is in this reservation contract.
+  -- Do not infer it from the lease, shift, or a recommendation.
+  'expected_business_completion_at',NULL,'business_deadline_status','BUSINESS_DEADLINE_UNESTABLISHED',
+  'actual_event_at',chronology->'actual_event_at','provider_observed_at',chronology->'provider_observed_at',
+  'independent_verification_recorded_at',chronology->'independent_verification_recorded_at',
+  'understanding_asserted_at',chronology->'understanding_asserted_at',
   'checkpoint_due',due<=pg_catalog.statement_timestamp(),
   'expected_state',expected->>'expected_state','status',state,
   'receipt_sha256',o->>'receipt_sha256','recorded_observation_status',o->>'status',
+  'checkpoint_observed_at',o->'observed_at',
   'non_occurrence_verified',false,'execution_authorized',false,'retry_authorized',false);
 END $fn$;
 REVOKE ALL ON FUNCTION reality_internal.project_ppf_expectation_deadline_v1(jsonb,jsonb,jsonb)
@@ -67,7 +75,7 @@ REVOKE ALL ON FUNCTION reality_internal.project_ppf_expectation_deadline_v1(json
 CREATE OR REPLACE FUNCTION public.reality_record_due_ppf_expectations_v1(
  p_owner_id uuid,p_shift_id uuid,p_worker_run_id uuid,p_lease_id uuid
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $fn$
-DECLARE a record; basis jsonb; witness jsonb; n int:=0;
+DECLARE a record; basis jsonb; witness jsonb; g jsonb; n int:=0; stale int:=0;
 BEGIN
  -- Only a wake with a real active lease and the canonical claimed event can
  -- record evidence. This cannot create a new wake, release, grant or effect.
@@ -89,6 +97,23 @@ BEGIN
  LOOP
   witness:=reality_internal.project_ppf_expectation_deadline_v1(a.provider_reservation_binding,a.provider_attempt_scope,NULL);
   IF witness IS NULL OR witness->>'checkpoint_due'<>'true' THEN CONTINUE; END IF;
+  -- If no outcome has been independently reconciled, don't publish a
+  -- current observation for an expectation whose revision was superseded.
+  IF witness->>'status'<>'INDEPENDENT_OUTCOME_VERIFIED' THEN
+   g:=public.reality_read_final_loop_shared_continuity_guard_v1(p_shift_id);
+   IF g->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED'
+    OR g->>'owner_id' IS DISTINCT FROM p_owner_id::text
+    OR g->>'shift_id' IS DISTINCT FROM p_shift_id::text
+    OR g->>'continuity_root_id' IS DISTINCT FROM witness->>'continuity_root_id'
+    OR g->>'continuity_head_sha256' IS DISTINCT FROM witness->>'continuity_head_sha256'
+    OR g->>'revision' IS DISTINCT FROM witness->>'continuity_revision'
+    OR g->>'execution_authorized' IS DISTINCT FROM 'false'
+    OR NOT EXISTS(SELECT 1 FROM pg_catalog.jsonb_array_elements(
+     CASE WHEN pg_catalog.jsonb_typeof(g->'obligations')='array' THEN g->'obligations' ELSE '[]'::jsonb END) x
+     WHERE x->>'original_work_id'=a.original_work_id AND x->>'source_ref'=a.source_ref
+       AND x->>'continuity_identity_verified'='true')
+   THEN stale:=stale+1; CONTINUE; END IF;
+  END IF;
   basis:=pg_catalog.jsonb_build_object(
    'schema','reality-ppf-deadline-observation-v1','status',witness->>'status',
    'packet_id',a.packet_id,'owner_id',p_owner_id,'shift_id',p_shift_id,
@@ -102,7 +127,7 @@ BEGIN
    WHERE packet_id=a.packet_id AND ppf_deadline_observation IS NULL;
   IF FOUND THEN n:=n+1; END IF;
  END LOOP;
- RETURN pg_catalog.jsonb_build_object('status','PPF_DEADLINE_READBACK_OBSERVED','new_observations',n,
+ RETURN pg_catalog.jsonb_build_object('status','PPF_DEADLINE_READBACK_OBSERVED','new_observations',n,'unverified_or_superseded_expectations',stale,
   'execution_authorized',false,'original_job_completed',false);
 END $fn$;
 REVOKE ALL ON FUNCTION public.reality_record_due_ppf_expectations_v1(uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated;

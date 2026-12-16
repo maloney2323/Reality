@@ -6,7 +6,7 @@ BEGIN;
 CREATE OR REPLACE FUNCTION reality_internal.read_provider_neutral_original_settlement_v1(
  p_owner uuid,p_shift uuid,p_source text
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path TO '' AS $fn$
-DECLARE r record; b jsonb; e record; prior record; t record; tail record; res record; v_count integer; basis jsonb; iso text; proof jsonb;
+DECLARE r record; b jsonb; e record; prior record; t record; tail record; res record; v_count integer; basis jsonb; iso text; proof jsonb; observed_at timestamptz;
 BEGIN
  IF current_user NOT IN ('service_role','postgres') OR p_owner IS NULL OR p_shift IS NULL OR p_source NOT LIKE 'connector:%'
  THEN RETURN NULL;END IF;
@@ -62,6 +62,10 @@ BEGIN
     'expected_state','COMMITTED','observed_state','COMMITTED','expected_effect_count',1,'observed_effect_count',1,
     'not_a_model_forecast',true,'causal_influence_verified',false,'execution_authorized',false)
   THEN RETURN NULL;END IF;
+  -- These signed times prove when the state was observed, not the time
+  -- the effect occurred. The source contract does not attest event time.
+  SELECT min((x#>>'{envelope,receipt,observed_at}')::timestamptz) INTO observed_at
+   FROM pg_catalog.jsonb_array_elements(proof->'signed_provider_observations') x;
  END IF;
  SELECT u.* INTO e FROM public.universe_events u WHERE u.event_id::text=b->>'universe_event_id' AND u.event_kind='OUTCOME'
  AND u.entity_type='reality_provider_neutral_original_outcome_v1' AND u.epistemic_status='VERIFIED'
@@ -111,6 +115,9 @@ BEGIN
  SELECT 1 FROM chain WHERE event_id=e.event_id) THEN RETURN NULL;END IF;
  RETURN pg_catalog.jsonb_build_object('status','INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK',
  'receipt',b,'receipt_sha256',r.provider_original_settlement_sha256,'verified_experience',e.payload->'verified_experience',
+ 'chronology',pg_catalog.jsonb_build_object(
+  'actual_event_at',NULL,'provider_observed_at',observed_at,
+  'independent_verification_recorded_at',b->>'recorded_at','understanding_asserted_at',e.assertion_time),
  'return_head_sha256','sha256:'||e.lineage_hash,'independent_original_outcome_verified',true,'universe_return_verified',true,
  'original_job_completed',true,'read_only',true,'execution_authorized',false,'production_changed',false);
 END $fn$;
