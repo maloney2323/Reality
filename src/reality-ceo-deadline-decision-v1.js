@@ -2,11 +2,13 @@ const SHA=/^sha256:[a-f0-9]{64}$/;
 const unresolvedStatus=new Set(['DEADLINE_DUE_OUTCOME_UNVERIFIED','INDEPENDENT_VERIFIER_UNAVAILABLE']);
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
+const OWNER_GOAL=/^user-goal:[a-f0-9]{32}$/;
+
 function confirmedMission(data,owner){
  const m=data?.mission;
  if(data?.status!=='OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY'||data.owner_id!==owner||
     data.execution_authorized!==false||data.goal_mutation_authorized!==false||data.goal_outcome_verified!==false||
-    m?.user_confirmed!==true||!UUID.test(m.goal_id??'')||!UUID.test(m.goal_transition_receipt_id??'')||
+    m?.user_confirmed!==true||!OWNER_GOAL.test(m.goal_id??'')||!UUID.test(m.goal_transition_receipt_id??'')||
     !Number.isSafeInteger(m.goal_revision)||m.goal_revision<1||typeof m.source_ref!=='string'||!m.source_ref||
     typeof m.title!=='string'||!m.title.trim()||m.title.length>700)return null;
  return [m.goal_id,m.goal_transition_receipt_id,m.goal_revision,m.source_ref,m.title];

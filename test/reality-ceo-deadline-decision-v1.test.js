@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {bindExecutiveDeadlineDecision} from '../src/reality-ceo-deadline-decision-v1.js';
 const id=n=>n.repeat(8)+'-'+n.repeat(4)+'-4'+n.repeat(3)+'-8'+n.repeat(3)+'-'+n.repeat(12);
-const owner=id('a'),shift=id('b'),expectation=id('c'),grant=id('d'),goal=id('e'),goalReceipt=id('f');
+const owner=id('a'),shift=id('b'),expectation=id('c'),grant=id('d'),goal='user-goal:'+'e'.repeat(32),goalReceipt=id('f');
 const receipt='sha256:'+'a'.repeat(64);
 const event={status:'CEO_DEADLINE_REVIEW_EVIDENCE_READY',owner_id:owner,shift_id:shift,expectation_id:expectation,
  observation_sha256:receipt,read_only:true,execution_authorized:false,model_inquiry_authorized:false};
@@ -135,5 +135,24 @@ test('missing or premature historical observation cannot reach CEO reasoning',as
   const f=fixture({claimedBasis:{...basis,evidence:{...basis.evidence,...edits}}});
   assert.equal(await f.run(event),null);
   assert.deepEqual(f.counts(),[0,0]);
+ }
+});
+
+test('an absent, unconfirmed, or wrongly scoped mission cannot purchase a CEO review',async()=>{
+ for(const candidate of [
+  null,
+  {...mission,owner_id:id('9')},
+  {...mission,mission:{...mission.mission,user_confirmed:false}},
+  {...mission,mission:{...mission.mission,goal_id:id('e')}},
+  {...mission,mission:{...mission.mission,goal_transition_receipt_id:goal}}
+ ]){
+  const f=fixture();
+  f.changeConfirmedMission(candidate);
+  assert.equal(await f.run(event),null);
+  assert.deepEqual(f.counts(),[0,0]);
+  // Correcting the input must still leave the original one-use review available.
+  f.changeConfirmedMission(mission);
+  assert.equal((await f.run(event)).status,'CEO_DECISION_RECORDED');
+  assert.deepEqual(f.counts(),[1,1]);
  }
 });
