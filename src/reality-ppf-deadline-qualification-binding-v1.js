@@ -1,7 +1,7 @@
 import { createDeadlineQualificationAdapter } from './reality-ppf-deadline-delivery-adapter-v1.js';
 
 const sql = {
- confirm: 'select reality_internal.confirm_ppf_business_deadline_v1($1,$2,$3,$4,$5) as value',
+ confirm: 'select reality_internal.confirm_ppf_business_deadline_v1($1,$2,$3,$4,$5,$6) as value',
  read: 'select reality_internal.read_exact_ppf_business_deadline_v1($1) as value',
  pending: 'select reality_internal.read_ppf_business_deadline_publication_v1($1,$2,$3) as value',
  ack: 'select reality_internal.record_ppf_business_deadline_publication_v1($1,$2,$3,$4,$5) as value',
@@ -37,10 +37,10 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
  return {
   // The owner confirmation transaction completes before touching the queue.
   // Existing authenticated callers must supply this session from server auth.
-  async confirmAndPublish({ session, packetId, confirmationId, dueAt, expectedContinuityHead }) {
+  async confirmAndPublish({ session, packetId, confirmationId, dueAt, expectedContinuityHead, confirmedAt = null }) {
    const ownerId=session?.user_id;
    if (typeof ownerId!=='string') throw new Error('DEADLINE_OWNER_SESSION_REQUIRED');
-   const confirmed=await call('confirm',[ownerId,packetId,confirmationId,dueAt,expectedContinuityHead]);
+   const confirmed=await call('confirm',[ownerId,packetId,confirmationId,dueAt,expectedContinuityHead,confirmedAt]);
    if (!confirmed || confirmed.execution_authorized!==false || confirmed.expectation_id!==confirmationId)
     throw new Error('EXACT_DEADLINE_CONFIRMATION_UNVERIFIED');
    const fresh=await read(confirmationId);
@@ -52,6 +52,7 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
   // For a trusted existing, exact-record recovery event (no scan or new poller).
   publishSaved,
   // Never call deliver directly on an HTTP body; the SDK authenticates delivery.
+  deliverAuthenticated:adapter.deliver,
   queueCallback: queue.handleNodeCallback((message, metadata) => adapter.deliver(message,metadata))
  };
 }

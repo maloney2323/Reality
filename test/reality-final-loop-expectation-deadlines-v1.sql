@@ -180,6 +180,7 @@ DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); p uuid:=gen_random
  e uuid:=gen_random_uuid(); org text:='work:'||repeat('4',32); ref text:='synthetic:confirmed-deadline';
  due timestamptz:=pg_catalog.clock_timestamp()+interval '1 second'; h text:='sha256:'||repeat('8',64);
  g jsonb; confirmed jsonb; r jsonb; first_receipt text; receipt text;
+ late_p uuid:=gen_random_uuid(); late_e uuid:=gen_random_uuid();
 BEGIN
  INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
   (packet_id,owner_id,shift_id,original_work_id,source_ref) VALUES (p,o,s,org,ref);
@@ -189,13 +190,13 @@ BEGIN
   'source_ref',ref,'continuity_identity_verified',true)));
  UPDATE reality_internal.current_continuity_fixture_v1 SET proof=g;
  UPDATE reality_internal.independent_verifier_fixture_v1 SET receipt=NULL,reachable=false;
- IF reality_internal.confirm_ppf_business_deadline_v1(gen_random_uuid(),p,e,due,h) IS NOT NULL
-  OR reality_internal.confirm_ppf_business_deadline_v1(o,p,e,due,'sha256:'||repeat('9',64)) IS NOT NULL
+ IF reality_internal.confirm_ppf_business_deadline_v1(gen_random_uuid(),p,e,due,h,NULL) IS NOT NULL
+  OR reality_internal.confirm_ppf_business_deadline_v1(o,p,e,due,'sha256:'||repeat('9',64),NULL) IS NOT NULL
  THEN RAISE EXCEPTION 'OWNER_OR_SOURCE_CHECK_BYPASSED'; END IF;
- confirmed:=reality_internal.confirm_ppf_business_deadline_v1(o,p,e,due,h);
+ confirmed:=reality_internal.confirm_ppf_business_deadline_v1(o,p,e,due,h,NULL);
  receipt:=confirmed->>'expectation_receipt_sha256';
  IF receipt IS NULL OR confirmed->>'status' IS DISTINCT FROM 'PUBLICATION_PENDING'
-  OR reality_internal.confirm_ppf_business_deadline_v1(o,p,e,due+interval '1 hour',h) IS NOT NULL
+  OR reality_internal.confirm_ppf_business_deadline_v1(o,p,e,due+interval '1 hour',h,NULL) IS NOT NULL
   OR reality_internal.observe_ppf_business_deadline_v1(e,receipt) IS NOT NULL
  THEN RAISE EXCEPTION 'EXPECTATION_CONFIRMATION_OR_PREMATURE_OBSERVATION: %',confirmed; END IF;
  PERFORM pg_catalog.pg_sleep(1.1);
@@ -221,6 +222,18 @@ BEGIN
   OR (SELECT ppf_business_deadline_observation->>'status' FROM reality_internal.owner_business_original_effect_approvals_v1
      WHERE packet_id=p) IS DISTINCT FROM 'INDEPENDENT_VERIFIER_UNAVAILABLE'
  THEN RAISE EXCEPTION 'ORIGINAL_UNCERTAINTY_REWRITTEN: %',r; END IF;
+ -- The owner confirmation arrived before the deadline; durable queue delivery
+ -- was delayed until after it. A late callback must not rewrite that chronology.
+ INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
+  (packet_id,owner_id,shift_id,original_work_id,source_ref) VALUES (late_p,o,s,org,ref);
+ IF reality_internal.confirm_ppf_business_deadline_v1(o,late_p,late_e,now()-interval '1 minute',h,NULL) IS NOT NULL
+ THEN RAISE EXCEPTION 'UNATTESTED_PAST_DEADLINE_ACCEPTED'; END IF;
+ r:=reality_internal.confirm_ppf_business_deadline_v1(
+  o,late_p,late_e,now()-interval '1 minute',h,now()-interval '2 minutes');
+ IF r->>'status' IS DISTINCT FROM 'PUBLICATION_PENDING'
+  OR reality_internal.observe_ppf_business_deadline_v1(late_e,r->>'expectation_receipt_sha256')->>'status'
+       IS DISTINCT FROM 'OBSERVATION_RECORDED'
+ THEN RAISE EXCEPTION 'ATTESTED_LATE_DELIVERY_WAS_LOST: %',r; END IF;
  IF has_function_privilege('service_role','reality_internal.observe_ppf_business_deadline_v1(uuid,text)','EXECUTE')
  THEN RAISE EXCEPTION 'DEADLINE_OBSERVER_AUTHORITY_EXPANDED'; END IF;
 END $fn$;

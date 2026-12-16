@@ -42,3 +42,24 @@ trusted entry points. No API route, queue subscription, credentials, or owner
 confirmation have been activated by this draft. The automatic wake after a
 process dies before first publication still requires a real retrying handoff
 from the isolate; manually invoking the recovery function does not prove that.
+
+## Recovering the first publication without a second event
+
+A preview owner route must use `bindRecoverableDeadlineIngress`: accept the
+signed owner intent into the durable confirmation topic first, then do Ledger
+confirmation and delayed publication inside that topic's retrying SDK callback.
+An accepted owner intent is not yet a saved deadline. The callback only returns
+success after pending publication is reconciled (or a supported parked status is
+returned). If it dies after Ledger commit but before deadline publication, the
+same provider delivery retries the exact confirmation and pending row. A signed
+confirmation made before its deadline can be delivered late without inventing
+a new owner action. Attestation is scoped to the isolate deployment and expires
+after the confirmation topic's one-day retention window.
+
+Configure the two topics only in the existing isolate using authenticated push
+consumption. Bind the trusted owner session to the submit method and an
+isolate-only Ledger credential to the callback. Neither is configured by this
+draft. Keep the isolate signing key stable across retries for that deployment
+scope; a new deployment must not silently claim an older deployment's messages.
+The crash test kills a real child process after a fixture Ledger commit; it
+uses a file-backed queue/Ledger fixture, not Vercel or hosted PostgreSQL.

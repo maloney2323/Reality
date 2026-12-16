@@ -55,11 +55,13 @@ END $fn$;
 
 -- Private entry for the authenticated owner-confirmation caller. An effect
 -- approval, model suggestion or lease alone must never call this routine.
+DROP FUNCTION IF EXISTS reality_internal.confirm_ppf_business_deadline_v1(uuid,uuid,uuid,timestamptz,text);
 CREATE OR REPLACE FUNCTION reality_internal.confirm_ppf_business_deadline_v1(
  p_owner_id uuid,p_packet_id uuid,p_confirmation_id uuid,p_due_at timestamptz,
- p_current_head text
+ p_current_head text,p_confirmed_at timestamptz
 ) RETURNS jsonb LANGUAGE plpgsql SET search_path TO '' AS $fn$
 DECLARE a record; src jsonb; b jsonb; receipt text;
+ confirmed_at timestamptz:=COALESCE(p_confirmed_at,pg_catalog.statement_timestamp());
 BEGIN
  IF p_confirmation_id IS NULL OR p_due_at IS NULL OR NOT pg_catalog.isfinite(p_due_at)
   OR COALESCE(p_current_head,'') !~ '^sha256:[0-9a-f]{64}$' THEN RETURN NULL; END IF;
@@ -73,9 +75,10 @@ BEGIN
    OR a.ppf_business_due_at IS DISTINCT FROM p_due_at OR a.ppf_business_deadline_basis IS DISTINCT FROM src
   THEN RETURN NULL; END IF;
  ELSE
-  IF p_due_at<=pg_catalog.statement_timestamp() THEN RETURN NULL; END IF;
+  IF NOT pg_catalog.isfinite(confirmed_at) OR confirmed_at>pg_catalog.statement_timestamp()
+   OR p_due_at<=confirmed_at THEN RETURN NULL; END IF;
   b:=pg_catalog.jsonb_build_array(p_confirmation_id,a.owner_id,a.shift_id,a.packet_id,a.original_work_id,
-   a.source_ref,pg_catalog.date_part('epoch',p_due_at),src);
+   a.source_ref,pg_catalog.date_part('epoch',p_due_at),pg_catalog.date_part('epoch',confirmed_at),src);
   receipt:='sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(b::text,'UTF8')),'hex');
   UPDATE reality_internal.owner_business_original_effect_approvals_v1
    SET ppf_business_expectation_id=p_confirmation_id,ppf_business_due_at=p_due_at,
@@ -150,6 +153,6 @@ END $fn$;
 
 REVOKE ALL ON FUNCTION reality_internal.read_exact_ppf_business_deadline_v1(uuid), reality_internal.protect_ppf_business_deadline_basis_v1(),
  reality_internal.ppf_business_deadline_source_v1(uuid,uuid,text,text),
- reality_internal.confirm_ppf_business_deadline_v1(uuid,uuid,uuid,timestamptz,text),
+ reality_internal.confirm_ppf_business_deadline_v1(uuid,uuid,uuid,timestamptz,text,timestamptz),
  reality_internal.observe_ppf_business_deadline_v1(uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
