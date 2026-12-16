@@ -4,6 +4,10 @@ DO $$ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF;
  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role; END IF;
 END $$;
+-- Match the existing hosted service role in this disposable PostgreSQL fixture.
+-- Save and restore the role attribute because Actions reuses the cluster.
+SELECT rolbypassrls AS prior_service_bypass FROM pg_roles WHERE rolname='service_role' \gset
+ALTER ROLE service_role BYPASSRLS;
 CREATE SCHEMA reality_internal;
 CREATE TABLE reality_internal.governed_employee_shifts_v1(
  owner_id uuid,shift_id uuid PRIMARY KEY,plan_fingerprint text,authorized_at timestamptz,
@@ -204,3 +208,8 @@ DO $$ BEGIN
  OR has_table_privilege('service_role','reality_internal.signed_weekly_investigation_wakes_v1','INSERT')
  THEN RAISE EXCEPTION 'untrusted caller can produce or claim a signed weekly wake'; END IF;
 END $$;
+
+\if :prior_service_bypass
+\else
+ALTER ROLE service_role NOBYPASSRLS;
+\endif
