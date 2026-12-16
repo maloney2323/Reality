@@ -174,6 +174,21 @@ BEGIN
  THEN RAISE EXCEPTION 'DEADLINE_PUBLICATION_AUTHORITY_EXPANDED'; END IF;
 END $fn$;
 
+-- Match the hosted guard's effective-role fence, absent from earlier
+-- disposable coverage. The old card and writer paths must fail against this.
+GRANT USAGE ON SCHEMA reality_internal TO service_role;
+GRANT SELECT ON reality_internal.current_continuity_fixture_v1 TO service_role;
+CREATE OR REPLACE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid)
+ RETURNS jsonb LANGUAGE plpgsql STABLE AS $fixture$
+ BEGIN
+  IF current_user <> 'service_role' THEN
+   RAISE EXCEPTION 'FINAL_LOOP_SHARED_CONTINUITY_SERVICE_ONLY' USING ERRCODE='42501';
+  END IF;
+  RETURN (SELECT proof FROM reality_internal.current_continuity_fixture_v1);
+ END $fixture$;
+REVOKE ALL ON FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid) TO service_role;
 \ir ../sql/reality-ppf-business-deadline-recorder-v1.sql
 \ir ../sql/reality-ceo-deadline-decision-v1.sql
 \ir ../sql/reality-isolate-ceo-deadline-rehearsal-v1.sql
@@ -352,7 +367,11 @@ BEGIN
   (capability_sha256,owner_id,shift_id,packet_id,expectation_id,due_at,continuity_head)
  VALUES('sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(cap,'UTF8')),'hex'),
   o,s,ui_packet,ui_expectation,ui_due::timestamptz,h);
+ -- Call the owner ingress under the same effective role as the hosted
+ -- database API. Its writer must not inherit the read-only guard's role.
+ PERFORM set_config('role','service_role',true);
  r:=public.reality_isolate_ceo_deadline_rehearsal_v1(cap,'card',jsonb_build_array(o));
+ PERFORM set_config('role','none',true);
  IF r->>'status' IS DISTINCT FROM 'ONE_REVIEW_READY'
   OR r->>'execution_authorized' IS DISTINCT FROM 'false'
   OR public.reality_isolate_ceo_deadline_rehearsal_v1(cap,'card',jsonb_build_array(gen_random_uuid())) IS NOT NULL
@@ -363,12 +382,19 @@ BEGIN
  IF public.reality_isolate_ceo_deadline_rehearsal_v1(cap,'confirm',
     jsonb_set(ui_args,'{2}',to_jsonb(ceo_e))) IS NOT NULL
  THEN RAISE EXCEPTION 'ISOLATE_CEO_WRONG_EXPECTATION_ADMITTED'; END IF;
+ PERFORM set_config('role','service_role',true);
  r:=public.reality_isolate_ceo_deadline_rehearsal_v1(cap,'confirm',ui_args);
+ PERFORM set_config('role','none',true);
  IF r->>'ceo_review_scope' IS DISTINCT FROM 'ONE_ADVISORY_DEADLINE_REVIEW'
   OR r->>'execution_authorized' IS DISTINCT FROM 'false'
   OR public.reality_isolate_ceo_deadline_rehearsal_v1(cap,'card',jsonb_build_array(o))->>'status'
     IS DISTINCT FROM 'APPROVAL_RECORDED'
  THEN RAISE EXCEPTION 'ISOLATE_CEO_OWNER_APPROVAL_FAILED: %',r; END IF;
  IF has_function_privilege('service_role','reality_internal.observe_ppf_business_deadline_v1(uuid,text)','EXECUTE')
+  OR has_schema_privilege('service_role','reality_internal','CREATE')
+  OR has_function_privilege('authenticated','reality_internal.read_ppf_business_deadline_continuity_v1(uuid)','EXECUTE')
+  OR has_function_privilege('anon','reality_internal.read_ppf_business_deadline_continuity_v1(uuid)','EXECUTE')
+  OR (SELECT count(*) FROM reality_internal.ceo_deadline_review_decisions_v1
+      WHERE expectation_id=ui_expectation AND claim_id IS NULL AND decision IS NULL)<>1
  THEN RAISE EXCEPTION 'DEADLINE_OBSERVER_AUTHORITY_EXPANDED'; END IF;
 END $fn$;

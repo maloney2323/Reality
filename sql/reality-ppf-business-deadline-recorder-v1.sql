@@ -32,12 +32,32 @@ CREATE TRIGGER protect_ppf_business_deadline_basis_v1 BEFORE INSERT OR UPDATE
  ON reality_internal.owner_business_original_effect_approvals_v1
  FOR EACH ROW EXECUTE FUNCTION reality_internal.protect_ppf_business_deadline_basis_v1();
 
+-- The deadline writer owns the private ledger, but the existing read-only
+-- guard and its upstream readers require the service role. Change roles only
+-- for that fixed read, in the same transaction. Do not loosen either guard
+-- or let the read role write deadline evidence.
+CREATE OR REPLACE FUNCTION reality_internal.read_ppf_business_deadline_continuity_v1(uuid)
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO '' AS $fn$
+ SELECT public.reality_read_final_loop_shared_continuity_guard_v1($1)
+$fn$;
+REVOKE ALL ON FUNCTION reality_internal.read_ppf_business_deadline_continuity_v1(uuid)
+ FROM PUBLIC,anon,authenticated;
+DO $fn$
+DECLARE writer name:=current_user;
+ had_schema_create boolean:=pg_catalog.has_schema_privilege('service_role','reality_internal','CREATE');
+BEGIN
+ IF NOT had_schema_create THEN GRANT CREATE ON SCHEMA reality_internal TO service_role; END IF;
+ ALTER FUNCTION reality_internal.read_ppf_business_deadline_continuity_v1(uuid) OWNER TO service_role;
+ EXECUTE pg_catalog.format('GRANT EXECUTE ON FUNCTION reality_internal.read_ppf_business_deadline_continuity_v1(uuid) TO %I',writer);
+ IF NOT had_schema_create THEN REVOKE CREATE ON SCHEMA reality_internal FROM service_role; END IF;
+END $fn$;
+
 CREATE OR REPLACE FUNCTION reality_internal.ppf_business_deadline_source_v1(
  p_owner_id uuid,p_shift_id uuid,p_work text,p_source text
 ) RETURNS jsonb LANGUAGE plpgsql SET search_path TO '' AS $fn$
 DECLARE g jsonb;
 BEGIN
- g:=public.reality_read_final_loop_shared_continuity_guard_v1(p_shift_id);
+ g:=reality_internal.read_ppf_business_deadline_continuity_v1(p_shift_id);
  IF g->>'status' IS DISTINCT FROM 'FINAL_LOOP_SHARED_CONTINUITY_CHECKED' OR g->>'execution_authorized' IS DISTINCT FROM 'false'
   OR g->>'owner_id' IS DISTINCT FROM p_owner_id::text OR g->>'shift_id' IS DISTINCT FROM p_shift_id::text
   OR COALESCE(g->>'continuity_root_id','') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
