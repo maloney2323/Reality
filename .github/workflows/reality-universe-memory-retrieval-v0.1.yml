@@ -53,7 +53,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - name: Qualify seven fictional evidence sets twice with bounded grading
+      - name: Qualify eight fictional evidence sets twice with bounded grading
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           REALITY_PPF_QUALIFICATION_MODEL: gpt-4.1-mini

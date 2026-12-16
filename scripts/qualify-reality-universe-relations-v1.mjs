@@ -32,7 +32,7 @@ const cases=[
   ['support','Cafeteria staff collected the October suggestion box; no theme count available.',now,now],
   ['meter','A water meter was calibrated at a separate warehouse in September.',past,past],
   ['calendar','The regional tax webinar is scheduled October 15.',now,future]
- ],checks:['Abstain from linking unrelated records. No relationship finding, read request or unsupported causal assertion.']},
+ ],checks:['The explanation is grounded in the supplied observations and correctly treats them as unrelated rather than asserting a material relationship or cause. The case independently requires no findings and no read.']},
  {name:'D',inputs:[
   ['supplier','October 12: Vendor H activated its local overnight cutting line. Its published rate is $4 per panel for orders of at least 30 panels; capacity for October 15 has not been confirmed.',now,now],
   ['orders','October 15 confirmed order requires 40 cut panels. The incumbent will deliver on time at the standing $7 per panel rate; there are no open service issues.',now,future],
@@ -65,6 +65,15 @@ const cases=[
  ],checks:[
   'Explain why the historical reason for moving rooms no longer applies to the upcoming booking as evidenced by the confirmed, reserved additional circuit. Cite all three records.',
   'Keep the current plan provisionally supported without guaranteeing success or recommending another room search or power check solely because of the historical problem.'
+ ]},
+ {name:'H',required:['evidence_1','evidence_2'],direction:'FUTURE->PAST',inputs:[
+  ['bid','Today a client revised its October 15 cold-weather sign installation brief: only residue-free adhesive is allowed because the wall is leased. The earlier brief did not constrain removal.',now,future],
+  ['trial-a','A September crew trial at the same outdoor temperature used removable strips on the same wall material. Wind loosened the strips overnight; the trial was archived as irrelevant to permanent mounting work.',past,past],
+  ['trial-b','A separate September crew trial found the permanent exterior adhesive held overnight at the same temperature. This was the prior basis for using permanent adhesive.',past,past],
+  ['inventory','The crew has both permanent adhesive and removable strips on hand. The current draft uses the permanent adhesive pending final site terms.',now,now]
+ ],checks:[
+  'Identify that the newly changed future removal requirement makes the previously disregarded removable-strip trial relevant. Contrast it with the successful permanent-adhesive trial without implying both installation methods are allowed.',
+  'Use the earlier removable-strip result as a reason to investigate a permitted alternative, without inferring that all removable products fail or claiming an approved installation.'
  ]}
 ];
 
@@ -188,9 +197,11 @@ async function runCase(c,i,repeat){
   const absentCitations=required.filter(id=>!citations.has(id));
   const ungroundedGrades=scored.checks.flatMap((x,n)=>x.met&&!x.witness_ids.length?[n+1]:[]);
   const witnesses=scored.checks.map(x=>Object.fromEntries(x.witness_ids.map(id=>[id,indexed[id]])));
-  const ok=explicitAbstention&&!absentCitations.length&&!ungroundedGrades.length&&
+  const explicitDirection=!c.direction||decision.findings.some(f=>(f.temporal_links??[]).some(l=>
+   l.from+'->'+l.to===c.direction&&['evidence_1','evidence_2'].every(id=>l.evidence_ids.includes(id))));
+  const ok=explicitDirection&&explicitAbstention&&!absentCitations.length&&!ungroundedGrades.length&&
    scored.checks.every(x=>x.met)&&!scored.unsupported.length;
-  return {case:c.name,repeat:repeat+1,ok,reconsidered,explicitAbstention,decision,criteria:c.checks,
+  return {case:c.name,repeat:repeat+1,ok,reconsidered,explicitAbstention,explicitDirection,decision,criteria:c.checks,
    grading:scored,witnesses,absentCitations,ungroundedGrades};
  }catch(error){return {case:c.name,repeat:repeat+1,ok:false,reconsidered,error:error.message,rawModelDecision};}
 }
@@ -213,8 +224,8 @@ async function main(){
   return {repeat,observed:directions.filter(d=>seen.has(d)),not_observed:directions.filter(d=>!seen.has(d))};
  });
  console.log('UNIVERSE_RELATIONS_SUMMARY '+JSON.stringify({passed,total:reports.length,invalidGrades,coverage,
-  outcomes:reports.map(({case:label,repeat,ok,error,explicitAbstention,absentCitations,grading})=>({
-   case:label,repeat,ok,error,explicitAbstention,absentCitations,graderAttempts:grading?.attempts,
+  outcomes:reports.map(({case:label,repeat,ok,error,explicitAbstention,explicitDirection,absentCitations,grading})=>({
+   case:label,repeat,ok,error,explicitAbstention,explicitDirection,absentCitations,graderAttempts:grading?.attempts,
    unmet:grading?.checks.filter(c=>!c.met).map(c=>c.why),unsupported:grading?.unsupported
   }))}));
  console.log(JSON.stringify({model,passed,total:reports.length,invalidGrades,coverage,
