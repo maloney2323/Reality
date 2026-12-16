@@ -178,7 +178,27 @@ export function selectVerifiedRecoveryFinding(candidates, revision) {
   return freeze(candidates.map(compactVerifiedRecoveryFinding).filter(Boolean));
 }
 
-export function projectVerifiedRecoveryTransfer({readback:r, scope:s, observedAt, currentProof, currentHead} = {}) {
+// Operational inquiry receives twice-verified historical observations, not a
+// hand-authored interpretation of a specific fixture. Comparing that evidence
+// to today's source is the investigator's job; a match does not grant standing.
+export function selectVerifiedRecoveryEvidence(candidates, revision) {
+  if (revision?.status!=='PRIOR_SOURCE_BASIS_NO_LONGER_CURRENT' ||
+      revision.reconsider_source_dependent_conclusions!==true ||
+      revision.execution_authorized!==false) return freeze([]);
+  return freeze(candidates.filter(x=>x.historical_failure_and_correction_verified===true  &&
+    x.current_applicability_verified===false && x.current_root_cause_verified===false &&
+    x.execution_authorized===false && x.replay_authorized===false).map(x=>freeze({
+    candidate_id:x.candidate_id,
+    historical_failure_kind:x.historical_failure_kind,
+    historical_verified_at:x.historical_verified_at,
+    historical_outcome:'EXACT_FAILURE_AND_CORRECTION_INDEPENDENTLY_VERIFIED',
+    current_artifact_matches_verified_historical_install:x.current_artifact_matches_verified_historical_install,
+    current_applicability_verified:false,current_root_cause_verified:false,
+    execution_authorized:false,replay_authorized:false
+  })));
+}
+
+export function projectVerifiedRecoveryTransfer({readback:r, scope:s, observedAt, currentProof, currentHead, requireSignedCaseSpec = false} = {}) {
   const hash = /^sha256:[a-f0-9]{64}$/;
   const work = /^work:[a-f0-9]{32}$/;
   const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -213,6 +233,7 @@ export function projectVerifiedRecoveryTransfer({readback:r, scope:s, observedAt
        !['failure_baseline_receipt_sha256','independent_review_receipt_sha256','source_epoch_receipt_sha256',
          'case_specific_ci_receipt_sha256','independent_postinstall_receipt_sha256'].every(k=>hash.test(x[k]||''))||
        !['frozen_test_blob_sha','corrected_release_sha','installed_commit_sha','verified_source_blob_sha'].every(k=>git.test(x[k]||''))||
+       (requireSignedCaseSpec && !git.test(x.signed_case_spec_blob_sha||'')) ||
        !Number.isFinite(Date.parse(x.verified_at||''))||Date.parse(x.verified_at)>cutoff||
        seen.has(x.case_specific_ci_receipt_sha256))continue;
     seen.add(x.case_specific_ci_receipt_sha256);

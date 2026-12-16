@@ -1308,8 +1308,8 @@ test('scheduled architectural blocker reaches existing investigator with origina
   ['paired',learned,true,'a'],
   ['already installed',learned,true,'d'],
   ['unchanged with available history',learned,false,'a'],
-  ['different test bytes',{...learned,verified_recovery_learning:[{...historicalCase,frozen_test_blob_sha:'b'.repeat(40)}]},false,'a'],
-  ['different signed spec',{...learned,verified_recovery_learning:[{...historicalCase,signed_case_spec_blob_sha:'f'.repeat(40)}]},false,'a'],
+  ['different test bytes',{...learned,verified_recovery_learning:[{...historicalCase,frozen_test_blob_sha:'b'.repeat(40)}]},true,'a'],
+  ['different signed spec',{...learned,verified_recovery_learning:[{...historicalCase,signed_case_spec_blob_sha:'f'.repeat(40),historical_failure_kind:'EXACT_RECEIPT_ORDER_MISMATCH'}]},true,'a'],
   ['no signed spec',{...learned,verified_recovery_learning:[{...historicalCase,signed_case_spec_blob_sha:undefined}]},false,'a'],
   ['same original',{...learned,verified_recovery_learning:[{...historicalCase,original_work_id:original}]},false,'a'],
   ['scope mismatch',{...learned,owner_id:id(92)},false,'a'],
@@ -1349,13 +1349,17 @@ test('scheduled architectural blocker reaches existing investigator with origina
     assert.equal(JSON.stringify(request).includes(historicalCase.original_work_id),false,which);
     if(candidate){
      assert.equal(candidate.current_applicability_verified,false,which);
-     assert.match(candidate.finding,/checksum.*conflicting decision-relevant source metadata/,which);
-     assert.match(candidate.limits,/not a reason to repeat a read by default/,which);
+     assert.equal(candidate.historical_failure_kind,which==='different signed spec'?
+      'EXACT_RECEIPT_ORDER_MISMATCH':historicalCase.historical_failure_kind,which);
+     assert.equal(candidate.historical_outcome,'EXACT_FAILURE_AND_CORRECTION_INDEPENDENTLY_VERIFIED',which);
+     assert.equal(candidate.finding,undefined,which);
+     assert.equal(candidate.current_root_cause_verified,false,which);
+     assert.equal(candidate.current_artifact_matches_verified_historical_install,which==='already installed',which);
      assert.equal(candidate.verified_test_finding,undefined,which);
      assert.equal(JSON.stringify(candidate).includes(historicalCase.signed_case_spec_blob_sha),false,which);
      assert.equal(candidate.execution_authorized,false,which);
     }
-    const use=revised&&['paired','unsafe route'].includes(which);
+    const use=revised&&['paired','different test bytes','different signed spec','unsafe route'].includes(which);
     const target=use?ppf.targets.find(t=>t.anchor===candidate.candidate_id):ppf.targets.find(t=>t.subject==='CURRENT_SOURCE_RELEVANCE');
     assert.ok(target,which);
     return modelResponse({...proposal,employee_function_id:'repair',reviewer_function_id:'review',
@@ -1367,7 +1371,7 @@ test('scheduled architectural blocker reaches existing investigator with origina
    }
   });
   assert.equal(Boolean(persisted),which!=='unsafe route',which);
-  if(persisted)assert.equal(persisted.p_diagnosis.includes('TEST_HISTORICAL_RELATION_ON_CURRENT_EVIDENCE'),which==='paired',which);
+  if(persisted)assert.equal(persisted.p_diagnosis.includes('TEST_HISTORICAL_RELATION_ON_CURRENT_EVIDENCE'),['paired','different test bytes','different signed spec'].includes(which),which);
   assert.equal(result.execution_authorized,false,which);
  }
  assert.equal(transferRequests.length,2);
