@@ -27,7 +27,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm test
+      - name: Run npm test
+        id: node_tests
+        shell: bash
+        run: |
+          log="$(mktemp)"
+          result=0
+          npm test >"$log" 2>&1 || result=$?
+          cat "$log"
+          if [ "$result" -ne 0 ]; then
+            first="$(grep -m 1 -E '^[[:space:]]*not ok [0-9]+' "$log" \
+              | LC_ALL=C tr -cd '[:alnum:] _.,:/()-' | cut -c 1-160 || true)"
+            printf 'first_failure=%s\n' "${first:-npm test exited before reporting a test name}" >>"$GITHUB_OUTPUT"
+          fi
+          exit "$result"
+      - name: 'First failing test: ${{ steps.node_tests.outputs.first_failure }}'
+        if: ${{ failure() && steps.node_tests.outputs.first_failure != '' }}
+        run: echo "Full output is in the preceding test step."
       - run: node --test test/reality-governed-operation-proof-v1.0.test.js
       - run: node --test test/reality-universe-context-handoff-v1.0.test.js
       - run: node --test test/reality-native-universe-persistence-v1.0.test.js
