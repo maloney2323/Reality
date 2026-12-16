@@ -3,6 +3,10 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {stimulateStandaloneUniverse} from '../src/reality-governed-auto-trigger-v1.0.js';
 import {reviewExactEmployeeInquiry} from '../src/reality-model-gateway-v0.1.js';
+function modelInquiryOutput({mode,next_step,check_basis,...data}){
+ return {...data,check_basis:{...check_basis,mode,next_step}};
+}
+
 
 const owner='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const event='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -440,8 +444,8 @@ test('one Universe inquiry preserves all relevant directions as one evidence-lin
    evidence_basis_sha256:sha('123'[i]),observation:text,known_at:known,effective_at:actual}))};
  },review:context=>reviewExactEmployeeInquiry({...context,apiKey:'fixture',model:'fixture',fetchImpl:async(_,req)=>{
   sent=JSON.parse(req.body);
-  return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify({...modelAnswer,
-   check_basis:{value:'NO_MATERIAL_CHANGE',if_confirmed:'',if_not_confirmed:'',evidence_ids:[]}})})};
+  return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(modelInquiryOutput({...modelAnswer,
+   check_basis:{value:'NO_MATERIAL_CHANGE',if_confirmed:'',if_not_confirmed:'',evidence_ids:[]}}))})};
  }}),async recordExact(row){recorded=row;return f.args.recordExact(row);}};
  assert.equal((await stimulateStandaloneUniverse(args)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
  const input=JSON.parse(sent.input[1].content);
@@ -455,7 +459,7 @@ test('one Universe inquiry preserves all relevant directions as one evidence-lin
  assert.equal(input.evidence[1].source.untrusted_observation,observations[1].text);
  assert.ok(sent.text.format.schema.properties.findings.items.required.includes('temporal_links'));
  assert.deepEqual(Object.keys(sent.text.format.schema.properties),
-  ['findings','check_basis','mode','reason','next_step','evidence_ids']);
+  ['reason','findings','check_basis','evidence_ids']);
  assert.match(sent.input[0].content,/not as three summaries/);
  assert.deepEqual(recorded.decision,modelAnswer);
  assert.equal((await stimulateStandaloneUniverse(args)).recovered,true);
@@ -555,10 +559,14 @@ test('model gateway preserves nested citation provenance without inventing or dr
     assert.deepEqual(stop.properties.value.enum,['NO_MATERIAL_CHANGE']);
     assert.deepEqual(stop.properties.if_confirmed.enum,['']);
     assert.deepEqual(stop.properties.if_not_confirmed.enum,['']);
+    assert.deepEqual(stop.properties.next_step.enum,['']);
+    assert.deepEqual(stop.properties.mode.enum,['defer']);
     assert.deepEqual(investigate.properties.value.enum,['MATERIAL_DECISION_CHANGE']);
     assert.equal(investigate.properties.if_confirmed.minLength,1);
+    assert.equal(investigate.properties.next_step.minLength,1);
+    assert.deepEqual(investigate.properties.mode.enum,['suggest']);
     assert.equal(investigate.properties.evidence_ids.minItems,1);
-    return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})};
+    return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(modelInquiryOutput(answer))})};
    }});
   assert.deepEqual(out.findings[0].evidence_ids,ids.length===1&&ids[0]==='evidence_2'?
    ['evidence_1','evidence_2']:['evidence_1']);
@@ -578,7 +586,7 @@ test('standalone next reads require a distinct evidence-bound decision fork',asy
    mode:'suggest',reason:'An advisory assessment.',next_step:'Check the stated route constraint.',
    evidence_ids:['evidence_1'],findings:[]};
   const result=await reviewExactEmployeeInquiry({evidence,standalone:true,apiKey:'fixture',
-   fetchImpl:async()=>({ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(generated)})})});
+   fetchImpl:async()=>({ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(modelInquiryOutput(generated))})})});
   assert.equal(Object.hasOwn(result,'check_basis'),!allowed);
  }
 });
@@ -589,8 +597,20 @@ test('no-read decisions may cite why inquiry would not change anything',async()=
   evidence_ids:['evidence_1']},mode:'defer',reason:'The existing commitment is covered.',next_step:'',
   evidence_ids:['evidence_1'],findings:[]};
  const out=await reviewExactEmployeeInquiry({evidence,standalone:true,apiKey:'fixture',
-  fetchImpl:async()=>({ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})})});
+  fetchImpl:async()=>({ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(modelInquiryOutput(answer))})})});
  assert.equal(out.mode,'defer');
  assert.equal(Object.hasOwn(out,'check_basis'),false);
  assert.deepEqual(out.evidence_ids,['evidence_1']);
+});
+
+
+test('a contradictory no-read response cannot become a standalone finding receipt',async()=>{
+ const evidence=[{id:'evidence_1',observation:'The documented prerequisite is already satisfied.'}];
+ const answer=modelInquiryOutput({mode:'defer',next_step:'Recheck the known prerequisite.',
+  check_basis:{value:'NO_MATERIAL_CHANGE',if_confirmed:'',if_not_confirmed:'',evidence_ids:['evidence_1']},
+  reason:'The prerequisite is already met.',evidence_ids:['evidence_1'],findings:[]});
+ const r=await reviewExactEmployeeInquiry({evidence,standalone:true,apiKey:'fixture',
+  fetchImpl:async()=>({ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})})});
+ assert.equal(Object.hasOwn(r,'mode'),false);
+ assert.ok(Object.hasOwn(r,'check_basis'));
 });
