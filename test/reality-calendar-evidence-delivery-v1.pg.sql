@@ -1,0 +1,80 @@
+\set ON_ERROR_STOP on
+BEGIN;
+CREATE SCHEMA reality_internal;
+CREATE ROLE anon;
+CREATE ROLE authenticated;
+CREATE ROLE service_role;
+\ir ../supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql
+\ir ../sql/reality-calendar-evidence-delivery-v1.sql
+
+DO $$
+DECLARE
+ owner uuid:='10000000-0000-0000-0000-000000000001';
+ channel uuid:='10000000-0000-0000-0000-000000000002';
+ connection uuid:='10000000-0000-0000-0000-000000000003';
+ hash text:='sha256:'||repeat('a',64);
+ other text:='sha256:'||repeat('b',64);
+ wake jsonb; wake2 jsonb; lease jsonb; act jsonb; obs jsonb; pag jsonb; result jsonb;
+BEGIN
+ IF has_function_privilege('service_role','reality_internal.calendar_evidence_delivery_v1(text,uuid,jsonb)','EXECUTE')
+  OR has_table_privilege('authenticated','reality_internal.external_business_observation_outbox_v1','SELECT')
+ THEN RAISE EXCEPTION 'unscoped access'; END IF;
+ INSERT INTO reality_internal.calendar_evidence_watch_v1(channel_id,owner_id,connection_id,resource_id,
+  channel_revision,channel_token_sha256,expires_at,grant_activated_at,sync_token)
+ VALUES(channel,owner,connection,'resource',hash,hash,now()+interval '1 hour',now(),'baseline');
+ IF reality_internal.calendar_evidence_delivery_v1('read',channel,'{}') IS NOT NULL THEN RAISE EXCEPTION 'missing grant accepted'; END IF;
+ INSERT INTO reality_internal.owner_routine_delegations_v1(owner_id,enabled,activated_at,expires_at)
+ VALUES(owner,true,now(),now()+interval '1 hour');
+ wake:=jsonb_build_object('kind','GOOGLE_CALENDAR_EVIDENCE_WAKE','owner_id',owner,'connection_id',connection,
+  'channel_id',channel,'resource_id','resource','message_number','12345678901234567890','channel_revision',hash,'wake_sha256',hash);
+ wake2:=wake||jsonb_build_object('message_number','12','wake_sha256',other);
+ IF (reality_internal.calendar_evidence_delivery_v1('enqueue',channel,wake||'{"resource_id":"wrong"}')->>'status') IS NOT NULL
+ THEN RAISE EXCEPTION 'wrong watch accepted'; END IF;
+ IF reality_internal.calendar_evidence_delivery_v1('enqueue',channel,wake)->>'status' IS DISTINCT FROM 'CALENDAR_WAKE_RECORDED'
+  OR reality_internal.calendar_evidence_delivery_v1('enqueue',channel,wake)->>'status' IS DISTINCT FROM 'CALENDAR_WAKE_ALREADY_RECORDED'
+  OR reality_internal.calendar_evidence_delivery_v1('enqueue',channel,wake2)->>'status' IS DISTINCT FROM 'CALENDAR_WAKE_RECORDED'
+ THEN RAISE EXCEPTION 'wake redelivery'; END IF;
+ lease:=reality_internal.calendar_evidence_delivery_v1('lease',channel,wake);
+ IF lease->>'status' IS DISTINCT FROM 'CALENDAR_EVIDENCE_PAGE_LEASED' OR lease->>'sync_token' IS DISTINCT FROM 'baseline'
+  OR reality_internal.calendar_evidence_delivery_v1('lease',channel,wake2)->>'status' IS DISTINCT FROM 'CALENDAR_EVIDENCE_LEASE_BUSY'
+ THEN RAISE EXCEPTION 'competing cursor'; END IF;
+ act:=wake||jsonb_build_object('claim_id',lease->>'claim_id','cursor_basis_sha256',lease->>'cursor_basis_sha256');
+ IF reality_internal.calendar_evidence_delivery_v1('access',channel,act)->>'status' IS DISTINCT FROM 'CALENDAR_PAGE_READ_FENCE_CURRENT'
+  OR reality_internal.calendar_evidence_delivery_v1('access',channel,act||jsonb_build_object('cursor_basis_sha256',other)) IS NOT NULL
+ THEN RAISE EXCEPTION 'provider read fence'; END IF;
+ obs:=jsonb_build_object('owner_id',owner,'source_ref','provider:google-calendar:'||repeat('a',64),
+  'provider_revision_sha256',hash,'known_at',now(),'effective_at',NULL,'observation','{"event_status":"confirmed"}');
+ pag:=act||jsonb_build_object('previous_page_token',NULL,'next_page_token','page-two','next_sync_token',NULL);
+ BEGIN
+  PERFORM reality_internal.calendar_evidence_delivery_v1('commit',channel,pag||jsonb_build_object('observations',
+   jsonb_build_array(obs,obs||'{"owner_id":"20000000-0000-0000-0000-000000000001"}')));
+  RAISE EXCEPTION 'invalid page did not throw';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'CALENDAR_OBSERVATION_REJECTED' THEN RAISE; END IF;
+ END;
+ IF EXISTS(SELECT 1 FROM reality_internal.external_business_observation_outbox_v1)
+  OR EXISTS(SELECT 1 FROM reality_internal.calendar_evidence_watch_v1 WHERE page_token IS NOT NULL)
+ THEN RAISE EXCEPTION 'partial commit'; END IF;
+ result:=reality_internal.calendar_evidence_delivery_v1('commit',channel,pag||jsonb_build_object('observations',jsonb_build_array(obs)));
+ IF result->>'status' IS DISTINCT FROM 'CALENDAR_EVIDENCE_PAGE_COMMITTED'
+  OR result->>'more_pages_queued' IS DISTINCT FROM 'true' OR jsonb_array_length(result->'deliveries') IS DISTINCT FROM 1
+  OR reality_internal.calendar_evidence_delivery_v1('commit',channel,pag||'{"observations":[]}') IS NOT NULL
+ THEN RAISE EXCEPTION 'first page'; END IF;
+ lease:=reality_internal.calendar_evidence_delivery_v1('lease',channel,wake);
+ act:=wake||jsonb_build_object('claim_id',lease->>'claim_id','cursor_basis_sha256',lease->>'cursor_basis_sha256',
+  'previous_page_token','page-two','next_sync_token','final','observations',jsonb_build_array(obs));
+ UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false WHERE owner_id=owner;
+ IF reality_internal.calendar_evidence_delivery_v1('commit',channel,act) IS NOT NULL
+  OR reality_internal.calendar_evidence_delivery_v1('access',channel,act) IS NOT NULL
+ THEN RAISE EXCEPTION 'revocation bypass'; END IF;
+ UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=true WHERE owner_id=owner;
+ result:=reality_internal.calendar_evidence_delivery_v1('commit',channel,act);
+ IF result->>'more_pages_queued' IS DISTINCT FROM 'false' OR jsonb_array_length(result->'deliveries') IS DISTINCT FROM 0
+  OR reality_internal.calendar_evidence_delivery_v1('lease',channel,wake)->>'status' IS DISTINCT FROM 'CALENDAR_EVIDENCE_PAGE_ALREADY_COMMITTED'
+  OR reality_internal.calendar_evidence_delivery_v1('lease',channel,wake2)->>'sync_token' IS DISTINCT FROM 'final'
+ THEN RAISE EXCEPTION 'final page not atomic or deduped'; END IF;
+ UPDATE reality_internal.owner_routine_delegations_v1 SET activated_at=now()+interval '1 second' WHERE owner_id=owner;
+ IF reality_internal.calendar_evidence_delivery_v1('read',channel,'{}') IS NOT NULL
+ THEN RAISE EXCEPTION 'new grant silently revived prior watch'; END IF;
+END $$;
+ROLLBACK;

@@ -12,6 +12,8 @@ on:
       - 'src/reality-governed-auto-trigger-v1.0.js'
       - 'test/reality-standalone-universe-wake-v1.test.js'
       - 'src/reality-calendar-evidence-feed-v1.js'
+      - 'sql/reality-calendar-evidence-delivery-v1.sql'
+      - 'test/reality-calendar-evidence-delivery-v1.pg.sql'
       - 'test/reality-calendar-evidence-feed-v1.test.js'
       - 'test/reality-universe-relation-grader-v1.test.js'
       - '.github/workflows/reality-universe-memory-retrieval-v0.1.yml'
@@ -26,6 +28,8 @@ on:
       - 'src/reality-governed-auto-trigger-v1.0.js'
       - 'test/reality-standalone-universe-wake-v1.test.js'
       - 'src/reality-calendar-evidence-feed-v1.js'
+      - 'sql/reality-calendar-evidence-delivery-v1.sql'
+      - 'test/reality-calendar-evidence-delivery-v1.pg.sql'
       - 'test/reality-calendar-evidence-feed-v1.test.js'
       - 'test/reality-universe-relation-grader-v1.test.js'
       - '.github/workflows/reality-universe-memory-retrieval-v0.1.yml'
@@ -39,6 +43,36 @@ jobs:
         with:
           node-version: 22
       - run: node --test test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js
+
+  calendar-evidence-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: synthetic-qualification-only
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify durable Calendar receipts and cursor fences on PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/calendar-db"/{sql,test,supabase/migrations}
+          cp sql/reality-calendar-evidence-delivery-v1.sql "$RUNNER_TEMP/calendar-db/sql/"
+          cp test/reality-calendar-evidence-delivery-v1.pg.sql "$RUNNER_TEMP/calendar-db/test/"
+          cp supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql "$RUNNER_TEMP/calendar-db/supabase/migrations/"
+          docker cp "$RUNNER_TEMP/calendar-db" "$POSTGRES_CONTAINER:/tmp/calendar-db"
+          docker exec "$POSTGRES_CONTAINER" psql -X -U postgres -v ON_ERROR_STOP=1 -f /tmp/calendar-db/test/reality-calendar-evidence-delivery-v1.pg.sql
 
   bounded-real-universe-reasoning:
     needs: test
