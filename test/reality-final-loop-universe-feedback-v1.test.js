@@ -734,6 +734,72 @@ test('connector signal return requires actual goal contract identity and does no
  assert.equal(missing.independent_settlement_receipt_linked,false);
  assert.equal(missing.original_goal_contract_reference,null);
  assert.equal(missing.original_goal_outcome_comparison.state,'INDETERMINATE_MISSING_EVIDENCE');
+
+ // The same independently checked receipt goes through the guarded
+ // history projection and reaches both actual reasoning entry points.
+ const {projectGuardedUniverseExperience}=await import('../src/reality-final-loop-universe-feedback-v1.js');
+ const {assessExecutiveAttention}=await import('../src/reality-final-loop-executive-brief-v1.js');
+ const {projectOperationalInquiryHorizon}=await import('../src/reality-universe-cognition-v0.1.js');
+ const frozenComparison={status:'FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION',
+  expectation_ref:hash('e'),decision_evidence_ref:hash('f'),expected_state:'COMMITTED',observed_state:'COMMITTED',
+  expected_effect_count:1,observed_effect_count:1,not_a_model_forecast:true,causal_influence_verified:false,execution_authorized:false};
+ const verified={...h.provider_terminal_receipt,status:'INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK',
+  receipt_sha256:hash('8'),read_only:true,execution_authorized:false,production_changed:false,original_job_completed:true,
+  independent_original_outcome_verified:true,universe_return_verified:true,
+  ppf_effect_comparison:frozenComparison,
+  receipt:{...h.provider_terminal_receipt.receipt,owner_id:owner,shift_id:shift,continuity_root_id:root,
+   source_ref:source,original_work_id:work,acceptance_kind:'EXACT_REGISTERED_DRAFT_COMMIT',verified_effect_count:1,
+   independent_verifier_worker_run_id:'77777777-7777-4777-8777-777777777777',
+   publisher_worker_run_id:'88888888-8888-4888-8888-888888888888',execution_authorized:false,production_changed:false}};
+ const guarded=provider=>projectGuardedUniverseExperience({ownerId:owner,
+  guard:{...guard,original_job_completed:false,observation_sha256:hash('9'),handoffs:[{...h,provider_terminal_receipt:provider}]},
+  feedback:{status:'FINAL_LOOP_UNIVERSE_CONTINUITY_FEEDBACK_VERIFIED_READ_ONLY',
+   owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('1'),revision:3,
+   read_only:true,execution_authorized:false,original_job_completed:false,shared_continuity_guard_crosschecked:true,
+   observations:[{source_kind:'CANONICAL_FINAL_LOOP_ATOMIC_UNIVERSE_SETTLEMENT_READBACK',
+    source_ref:source,original_work_id:work,entry_id:'reality:final-loop:universe:'+event,
+    assertion_time:'2026-12-02T12:00:00Z',original_job_completed:true,
+    independent_original_settlement_verified:true,execution_authorized:false,installation_authorized:false,
+    production_changed:false,verified_experience:{source_ref:source,original_work_id:work,
+     source_outcome_event_id:event,parent_settlement_receipt_id:receipt,
+     independent_verifier_worker_run_id:verified.receipt.independent_verifier_worker_run_id,
+     learning_status:'RECORDED',policy_mutation_authorized:false,capability_improvement_measured:false,
+     execution_authorized:false,signal_cleaner_transformation_receipt_id:'tr:fixture',signal_cleaner_claims_truth:false}}]}});
+ const history=guarded(verified);
+ const forecast=guarded({...verified,ppf_effect_comparison:{...frozenComparison,not_a_model_forecast:false}});
+ const input={binding:hash('1'),scope:[owner,shift],sourceRef:source,mission:{goal_transition_receipt_id:goalEvent},
+  sourceReadback:{status:'CURRENT_SOURCE_READBACK_VERIFIED',source_ref:source,
+   provider_proof_sha256:hash('5'),provider_checked_at:'2026-12-03T12:00:00Z'}};
+ const readHistory=history=>projectOperationalInquiryHorizon({...input,guardedHistory:history.verified_experiences})
+  .course_comparison.prior_verified_outcomes[0]?.verified_operational_comparison;
+ const fact=readHistory(history);
+ assert.equal(fact.kind,'FROZEN_OPERATIONAL_EXPECTATION_MATCHED');
+ assert.equal(fact.observed_effect_count,1);
+ assert.equal(fact.causal_influence_verified,false);
+ assert.equal(fact.applies_to_current_work,null);
+ assert.equal(readHistory(forecast),undefined);
+
+ const obligations=['new-a','new-b'].map((source_ref,i)=>({source_ref,original_work_id:'work:'+String(i+2).repeat(32),
+  decision:'ADVANCE',next_governed_action:'READ_EVIDENCE'}));
+ const timeHorizon={present:{owner_id:owner,shift_id:shift,continuity_root_id:root,
+  continuity_head_sha256:hash('1'),revision:3,obligations},
+  future:{preparations:obligations.map(o=>({...o,proposed_next_action:'READ_EVIDENCE',
+   automatically_executable:false,expected_outcome_verified:false}))}};
+ const makeExecutive=history=>({status:'EXECUTIVE_SIGNED_SHIFT_PRIORITIES_READY',
+  decision_support_only:true,execution_authorized:false,shared_continuity_guard_crosschecked:true,
+  owner_id:owner,shift_id:shift,continuity_root_id:root,continuity_head_sha256:hash('1'),continuity_revision:3,
+  customer_mission:{title:'Select the next worthwhile obligation',goal_revision:1,user_confirmed:true},
+  universe_verified_experience:history,priority_items:obligations.map(o=>({...o,engine_decision:'ADVANCE',
+   required_next_evidence_action:'READ_EVIDENCE',execution_authorized:false,approval_granted:false}))});
+ for(const [past,comparisons] of [[history,[fact]],[forecast,[]],[undefined,null]]){
+  const advice=await assessExecutiveAttention({executive:makeExecutive(past),timeHorizon,review:async context=>{
+   assert.deepEqual(context.past.verified_operational_comparisons,comparisons);
+   assert.ok(!JSON.stringify(context).includes(receipt));
+   return {choice:'defer',reason:'A prior match alone does not determine which new obligation is more valuable.'};
+  }});
+  assert.equal(advice.status,'EXECUTIVE_ATTENTION_DEFERRED');
+  assert.equal(advice.execution_authorized,false);
+ }
 });
 
 

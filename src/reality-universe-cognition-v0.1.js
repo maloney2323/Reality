@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {summarizeVerifiedEffectExperience} from './reality-final-loop-universe-feedback-v1.js';
 
 export const UNIVERSE_COGNITION_VERSION = '0.1.0';
 
@@ -486,12 +487,16 @@ export function projectOperationalInquiryHorizon({
       /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(row.parent_settlement_receipt_id || '') &&
       Number.isFinite(Date.parse(row.known_at || '')) &&
       exact && Date.parse(row.known_at) <= Date.parse(source.checked_at))
-    .map(row => Object.freeze({
-      receipt_ref: row.parent_settlement_receipt_id,
-      known_at: row.known_at,
-      original_work_id: row.original_work_id,
-      historical_result_only: true,
-    }))
+    .map(row => {
+      const effect=summarizeVerifiedEffectExperience(row);
+      return Object.freeze({
+        receipt_ref: row.parent_settlement_receipt_id,
+        known_at: row.known_at,
+        original_work_id: row.original_work_id,
+        historical_result_only: true,
+        ...(effect?{verified_operational_comparison:effect}:{}),
+      });
+    })
     .sort((a,b) => Date.parse(b.known_at) - Date.parse(a.known_at) || a.receipt_ref.localeCompare(b.receipt_ref))
     .slice(0,4);
   const basisId = 'sha256:' + digest([basis, scope, sourceRef, condition, proofGates]);

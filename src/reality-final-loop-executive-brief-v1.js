@@ -2,7 +2,7 @@
 // This is a view for the owner and CEO-like prioritization, not a replacement
 // for a separately installed CEO implementation or a second control plane.
 // No model output, future prediction, or role recommendation can grant authority.
-import {projectGuardedUniverseExperience} from './reality-final-loop-universe-feedback-v1.js';
+import {projectGuardedUniverseExperience,summarizeVerifiedEffectExperience} from './reality-final-loop-universe-feedback-v1.js';
 export const REALITY_FINAL_LOOP_EXECUTIVE_BRIEF_VERSION=
  'reality-final-loop-executive-brief-v1';
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -360,10 +360,14 @@ export async function assessExecutiveAttention({
     x.checkpoint_kind==='OWNER_CONFIRMED_BUSINESS_DEADLINE'&&x.expectation_basis_current===true&&
     x.requires_current_evidence_recheck===true))return null;
  const past=executive.universe_verified_experience;
- const verifiedCount=past?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY'?
-  past.verified_experiences.length:null;
+ const guardedHistory=past?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY'&&
+  Array.isArray(past.verified_experiences)&&past.verified_experiences.length<=8&&
+  past.execution_authorized===false?past.verified_experiences:null;
+ const effects=guardedHistory?.map(summarizeVerifiedEffectExperience).filter(Boolean)
+  .sort((a,b)=>Date.parse(b.known_at)-Date.parse(a.known_at)).slice(0,4)??null;
  const context=Object.freeze({objective:mission.title,
-  past:Object.freeze({independent_shift_settlements:verifiedCount}),
+  past:Object.freeze({independent_shift_settlements:guardedHistory?.length??null,
+   verified_operational_comparisons:effects===null?null:Object.freeze(effects)}),
   present:Object.freeze({choices:Object.freeze(choices),deadline_evidence_coverage:deadlineCoverage,
    staffing_and_cost_evidence:'UNAVAILABLE_IN_THIS_VIEW'}),
   future:Object.freeze({independent_outcome_required:true,projections_are_not_outcomes:true})});
