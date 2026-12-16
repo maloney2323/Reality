@@ -12,6 +12,8 @@ on:
       - 'src/reality-governed-auto-trigger-v1.0.js'
       - 'test/reality-standalone-universe-wake-v1.test.js'
       - 'src/reality-calendar-evidence-feed-v1.js'
+      - 'src/reality-calendar-evidence-queue-binding-v1.js'
+      - 'test/reality-calendar-evidence-queue-binding-v1.test.js'
       - 'sql/reality-calendar-evidence-delivery-v1.sql'
       - 'test/reality-calendar-evidence-delivery-v1.pg.sql'
       - 'test/reality-calendar-evidence-feed-v1.test.js'
@@ -28,6 +30,8 @@ on:
       - 'src/reality-governed-auto-trigger-v1.0.js'
       - 'test/reality-standalone-universe-wake-v1.test.js'
       - 'src/reality-calendar-evidence-feed-v1.js'
+      - 'src/reality-calendar-evidence-queue-binding-v1.js'
+      - 'test/reality-calendar-evidence-queue-binding-v1.test.js'
       - 'sql/reality-calendar-evidence-delivery-v1.sql'
       - 'test/reality-calendar-evidence-delivery-v1.pg.sql'
       - 'test/reality-calendar-evidence-feed-v1.test.js'
@@ -42,7 +46,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js
+      - run: node --test test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js
 
   calendar-evidence-postgres:
     runs-on: ubuntu-latest

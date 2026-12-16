@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS reality_internal.calendar_evidence_wake_v1 (
 -- receives only event_id/owner/source/receipt/kind, not the provider cursor.
 CREATE TABLE IF NOT EXISTS reality_internal.external_business_observation_outbox_v1 (
  event_id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
+ intake_wake_sha256 text NOT NULL CHECK (intake_wake_sha256 ~ '^sha256:[0-9a-f]{64}$'),
+ source_provider text NOT NULL,
  owner_id uuid NOT NULL,
  source_ref text NOT NULL,
  provider_revision_sha256 text NOT NULL,
@@ -42,6 +44,10 @@ CREATE TABLE IF NOT EXISTS reality_internal.external_business_observation_outbox
  published_at timestamptz,
  UNIQUE (owner_id,source_ref,provider_revision_sha256)
 );
+
+CREATE INDEX IF NOT EXISTS external_business_observation_unpublished_v1
+ ON reality_internal.external_business_observation_outbox_v1(source_provider,intake_wake_sha256,owner_id,known_at,event_id)
+ WHERE published_at IS NULL;
 
 REVOKE ALL ON TABLE reality_internal.calendar_evidence_watch_v1,
  reality_internal.calendar_evidence_wake_v1,reality_internal.external_business_observation_outbox_v1
@@ -68,7 +74,7 @@ DECLARE
 BEGIN
  -- Follow the same lock order on every phase. Revocation and cursor
  -- replacement cannot race a committed provider page.
- IF p_phase NOT IN ('read','enqueue','lease','access','commit') OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
+ IF p_phase NOT IN ('read','enqueue','lease','access','commit','dispatch','ack') OR jsonb_typeof(p_payload) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
  SELECT * INTO w FROM reality_internal.calendar_evidence_watch_v1 WHERE channel_id=p_channel FOR UPDATE;
  IF NOT FOUND OR w.revoked_at IS NOT NULL THEN RETURN NULL; END IF;
  PERFORM 1 FROM reality_internal.owner_routine_delegations_v1
@@ -111,6 +117,25 @@ BEGIN
 
  SELECT * INTO q FROM reality_internal.calendar_evidence_wake_v1 WHERE wake_sha256=key AND channel_id=p_channel FOR UPDATE;
  IF NOT FOUND OR q.envelope IS DISTINCT FROM wake THEN RETURN NULL; END IF;
+ IF p_phase='dispatch' THEN
+  SELECT coalesce(jsonb_agg(jsonb_build_object('kind','EXTERNAL_BUSINESS_OBSERVATION','event_id',d.event_id,
+   'owner_id',d.owner_id,'source_ref',d.source_ref,'evidence_receipt_sha256',d.evidence_receipt_sha256)
+   ORDER BY d.known_at,d.event_id),'[]'::jsonb) INTO deliveries
+  FROM (SELECT o.event_id,o.owner_id,o.source_ref,o.evidence_receipt_sha256,o.known_at
+   FROM reality_internal.external_business_observation_outbox_v1 o
+   WHERE o.source_provider='google-calendar' AND o.intake_wake_sha256=key AND o.owner_id=w.owner_id AND o.published_at IS NULL
+   ORDER BY o.known_at,o.event_id LIMIT 25) d;
+  RETURN common||jsonb_build_object('status','CALENDAR_DURABLE_OBSERVATIONS_READY','deliveries',deliveries);
+ END IF;
+ IF p_phase='ack' THEN
+  UPDATE reality_internal.external_business_observation_outbox_v1
+  SET published_at=coalesce(published_at,at_time)
+  WHERE source_provider='google-calendar' AND intake_wake_sha256=key AND owner_id=w.owner_id
+    AND event_id::text=p_payload->>'event_id' AND evidence_receipt_sha256=p_payload->>'evidence_receipt_sha256';
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  RETURN common||jsonb_build_object('status','CALENDAR_DURABLE_OBSERVATION_ACKNOWLEDGED',
+   'event_id',p_payload->>'event_id','evidence_receipt_sha256',p_payload->>'evidence_receipt_sha256');
+ END IF;
  IF q.completed_at IS NOT NULL THEN
   IF p_phase='lease' THEN RETURN common||jsonb_build_object('status','CALENDAR_EVIDENCE_PAGE_ALREADY_COMMITTED','page_receipt_sha256',q.page_receipt); END IF;
   RETURN NULL;
@@ -153,9 +178,9 @@ BEGIN
     OR event->>'known_at' IS NULL THEN RAISE EXCEPTION 'CALENDAR_OBSERVATION_REJECTED'; END IF;
   receipt:='sha256:'||encode(sha256(convert_to(jsonb_build_array('calendar-observation-v1',w.owner_id,
     w.connection_id,event->>'source_ref',event->>'provider_revision_sha256',event->>'observation')::text,'UTF8')),'hex');
-  INSERT INTO reality_internal.external_business_observation_outbox_v1(owner_id,source_ref,provider_revision_sha256,
+  INSERT INTO reality_internal.external_business_observation_outbox_v1(intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,
     evidence_receipt_sha256,effective_at,known_at,observation)
-  VALUES(w.owner_id,event->>'source_ref',event->>'provider_revision_sha256',receipt,
+  VALUES(key,'google-calendar',w.owner_id,event->>'source_ref',event->>'provider_revision_sha256',receipt,
     (event->>'effective_at')::timestamptz,(event->>'known_at')::timestamptz,event->>'observation')
   ON CONFLICT (owner_id,source_ref,provider_revision_sha256) DO NOTHING RETURNING * INTO e;
   IF FOUND THEN

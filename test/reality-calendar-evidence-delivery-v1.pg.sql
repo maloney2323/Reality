@@ -14,7 +14,7 @@ DECLARE
  connection uuid:='10000000-0000-0000-0000-000000000003';
  hash text:='sha256:'||repeat('a',64);
  other text:='sha256:'||repeat('b',64);
- wake jsonb; wake2 jsonb; lease jsonb; act jsonb; obs jsonb; pag jsonb; result jsonb;
+ wake jsonb; wake2 jsonb; lease jsonb; delivery jsonb; act jsonb; obs jsonb; pag jsonb; result jsonb;
 BEGIN
  IF has_function_privilege('service_role','reality_internal.calendar_evidence_delivery_v1(text,uuid,jsonb)','EXECUTE')
   OR has_table_privilege('authenticated','reality_internal.external_business_observation_outbox_v1','SELECT')
@@ -60,6 +60,11 @@ BEGIN
   OR result->>'more_pages_queued' IS DISTINCT FROM 'true' OR jsonb_array_length(result->'deliveries') IS DISTINCT FROM 1
   OR reality_internal.calendar_evidence_delivery_v1('commit',channel,pag||'{"observations":[]}') IS NOT NULL
  THEN RAISE EXCEPTION 'first page'; END IF;
+ delivery:=result->'deliveries'->0;
+ IF reality_internal.calendar_evidence_delivery_v1('dispatch',channel,wake)->'deliveries' IS DISTINCT FROM
+    jsonb_build_array(delivery)
+  OR reality_internal.calendar_evidence_delivery_v1('dispatch',channel,wake2)->'deliveries' IS DISTINCT FROM '[]'::jsonb
+ THEN RAISE EXCEPTION 'durable delivery not scoped to exact wake'; END IF;
  lease:=reality_internal.calendar_evidence_delivery_v1('lease',channel,wake);
  act:=wake||jsonb_build_object('claim_id',lease->>'claim_id','cursor_basis_sha256',lease->>'cursor_basis_sha256',
   'previous_page_token','page-two','next_sync_token','final','observations',jsonb_build_array(obs));
@@ -73,6 +78,16 @@ BEGIN
   OR reality_internal.calendar_evidence_delivery_v1('lease',channel,wake)->>'status' IS DISTINCT FROM 'CALENDAR_EVIDENCE_PAGE_ALREADY_COMMITTED'
   OR reality_internal.calendar_evidence_delivery_v1('lease',channel,wake2)->>'sync_token' IS DISTINCT FROM 'final'
  THEN RAISE EXCEPTION 'final page not atomic or deduped'; END IF;
+ IF reality_internal.calendar_evidence_delivery_v1('dispatch',channel,wake)->'deliveries' IS DISTINCT FROM
+    jsonb_build_array(delivery)
+  OR reality_internal.calendar_evidence_delivery_v1('ack',channel,wake||jsonb_build_object('event_id',delivery->>'event_id',
+     'evidence_receipt_sha256',other)) IS NOT NULL
+ THEN RAISE EXCEPTION 'lost reply discarded outbox or accepted an invalid ack'; END IF;
+ act:=wake||jsonb_build_object('event_id',delivery->>'event_id','evidence_receipt_sha256',delivery->>'evidence_receipt_sha256');
+ IF reality_internal.calendar_evidence_delivery_v1('ack',channel,act)->>'status' IS DISTINCT FROM 'CALENDAR_DURABLE_OBSERVATION_ACKNOWLEDGED'
+  OR reality_internal.calendar_evidence_delivery_v1('ack',channel,act)->>'status' IS DISTINCT FROM 'CALENDAR_DURABLE_OBSERVATION_ACKNOWLEDGED'
+  OR reality_internal.calendar_evidence_delivery_v1('dispatch',channel,wake)->'deliveries' IS DISTINCT FROM '[]'::jsonb
+ THEN RAISE EXCEPTION 'outbox acknowledgement was not durable and repeatable'; END IF;
  UPDATE reality_internal.owner_routine_delegations_v1 SET activated_at=now()+interval '1 second' WHERE owner_id=owner;
  IF reality_internal.calendar_evidence_delivery_v1('read',channel,'{}') IS NOT NULL
  THEN RAISE EXCEPTION 'new grant silently revived prior watch'; END IF;

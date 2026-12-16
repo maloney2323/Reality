@@ -10,7 +10,7 @@ const flags=Object.freeze({read_only:true,execution_authorized:false,installatio
 const safe=(status,extra={})=>Object.freeze({status,...flags,...extra});
 const confined=r=>!!r&&Object.keys(flags).every(k=>r[k]===flags[k]);
 const shape=['kind','owner_id','connection_id','channel_id','resource_id','message_number','channel_revision','wake_sha256'];
-const verifiedWake=w=>!!w&&Object.keys(w).length===shape.length&&shape.every(k=>Object.hasOwn(w,k))&&
+export const isVerifiedCalendarEvidenceWake=w=>!!w&&Object.keys(w).length===shape.length&&shape.every(k=>Object.hasOwn(w,k))&&
  w.kind==='GOOGLE_CALENDAR_EVIDENCE_WAKE'&&[w.owner_id,w.connection_id,w.channel_id].every(x=>uuid.test(x||''))&&
  string(w.resource_id,256)&&/^[1-9][0-9]{0,19}$/.test(w.message_number||'')&&sha.test(w.channel_revision||'')&&
  w.wake_sha256===digest([w.kind,w.owner_id,w.connection_id,w.channel_id,w.resource_id,w.message_number,w.channel_revision]);
@@ -69,10 +69,11 @@ function normalizeEvent(item,scope,known){
 // One incremental page at a time; the durable commit must advance its cursor
 // and append generic observation wakes atomically, or neither may advance.
 export async function consumeCalendarEvidencePage({wake,leaseExact,readAccess,commitExact,fetchImpl=fetch,now=Date.now}={}){
- if(!verifiedWake(wake)||[leaseExact,readAccess,commitExact,fetchImpl].some(f=>typeof f!=='function'))
+ if(!isVerifiedCalendarEvidenceWake(wake)||[leaseExact,readAccess,commitExact,fetchImpl].some(f=>typeof f!=='function'))
   return safe('CALENDAR_EVIDENCE_SCOPE_UNVERIFIED');
  const lease=await leaseExact(Object.freeze({...wake}));
  if(!confined(lease)||!shape.every(k=>lease[k]===wake[k]))return safe('CALENDAR_EVIDENCE_NOT_ADMITTED');
+ if(lease.status==='CALENDAR_EVIDENCE_LEASE_BUSY')return safe(lease.status);
  if(lease.status==='CALENDAR_EVIDENCE_PAGE_ALREADY_COMMITTED')
   return sha.test(lease.page_receipt_sha256||'')?safe(lease.status,{page_receipt_sha256:lease.page_receipt_sha256}):
    safe('CALENDAR_EVIDENCE_NOT_ADMITTED');
