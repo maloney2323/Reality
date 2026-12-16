@@ -33,9 +33,12 @@ replay the same delivery against the same expectation. Require an unchanged
 receipt, no second decision or action, and no recording for superseded versions.
 Do not claim hosted proof from a green fixture or from queue acceptance.
 
-The native PostgreSQL fixture also tests pending versus accepted publication
-on the existing exact-work row. No provider ID is required to keep an obligation
-pending; the first confirmed ID is immutable. Recovery still needs a governed
-event that invokes an authorized publisher for that pending row. SQL results are
-not proof that such an event was delivered, that the owner approved a deadline
-in Reality Chat, or that a queue callback can record the eventual observation.
+The preview-only binding now calls the exact private Ledger routines in order:
+owner confirmation, pending publication, queue acceptance, and due observation.
+It can resume the same saved publication by exact owner/shift/expectation, and
+uses the SDK callback boundary rather than accepting a raw HTTP message. Its
+database connection and owner session must be bound by the existing isolate's
+trusted entry points. No API route, queue subscription, credentials, or owner
+confirmation have been activated by this draft. The automatic wake after a
+process dies before first publication still requires a real retrying handoff
+from the isolate; manually invoking the recovery function does not prove that.

@@ -173,3 +173,54 @@ BEGIN
   OR has_function_privilege('authenticated','reality_internal.read_ppf_business_deadline_publication_v1(uuid,uuid,uuid)','EXECUTE')
  THEN RAISE EXCEPTION 'DEADLINE_PUBLICATION_AUTHORITY_EXPANDED'; END IF;
 END $fn$;
+
+\ir ../sql/reality-ppf-business-deadline-recorder-v1.sql
+DO $fn$
+DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); p uuid:=gen_random_uuid();
+ e uuid:=gen_random_uuid(); org text:='work:'||repeat('4',32); ref text:='synthetic:confirmed-deadline';
+ due timestamptz:=pg_catalog.clock_timestamp()+interval '1 second'; h text:='sha256:'||repeat('8',64);
+ g jsonb; confirmed jsonb; r jsonb; first_receipt text; receipt text;
+BEGIN
+ INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
+  (packet_id,owner_id,shift_id,original_work_id,source_ref) VALUES (p,o,s,org,ref);
+ g:=pg_catalog.jsonb_build_object('status','FINAL_LOOP_SHARED_CONTINUITY_CHECKED','execution_authorized',false,
+  'owner_id',o,'shift_id',s,'continuity_root_id',gen_random_uuid(),'continuity_head_sha256',h,'revision',3,
+  'obligations',pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object('original_work_id',org,
+  'source_ref',ref,'continuity_identity_verified',true)));
+ UPDATE reality_internal.current_continuity_fixture_v1 SET proof=g;
+ UPDATE reality_internal.independent_verifier_fixture_v1 SET receipt=NULL,reachable=false;
+ IF reality_internal.confirm_ppf_business_deadline_v1(gen_random_uuid(),p,e,due,h) IS NOT NULL
+  OR reality_internal.confirm_ppf_business_deadline_v1(o,p,e,due,'sha256:'||repeat('9',64)) IS NOT NULL
+ THEN RAISE EXCEPTION 'OWNER_OR_SOURCE_CHECK_BYPASSED'; END IF;
+ confirmed:=reality_internal.confirm_ppf_business_deadline_v1(o,p,e,due,h);
+ receipt:=confirmed->>'expectation_receipt_sha256';
+ IF receipt IS NULL OR confirmed->>'status' IS DISTINCT FROM 'PUBLICATION_PENDING'
+  OR reality_internal.confirm_ppf_business_deadline_v1(o,p,e,due+interval '1 hour',h) IS NOT NULL
+  OR reality_internal.observe_ppf_business_deadline_v1(e,receipt) IS NOT NULL
+ THEN RAISE EXCEPTION 'EXPECTATION_CONFIRMATION_OR_PREMATURE_OBSERVATION: %',confirmed; END IF;
+ PERFORM pg_catalog.pg_sleep(1.1);
+ UPDATE reality_internal.current_continuity_fixture_v1 SET proof=g||'{"revision":4}'::jsonb;
+ r:=reality_internal.observe_ppf_business_deadline_v1(e,receipt);
+ IF r->>'status' IS DISTINCT FROM 'EXPECTATION_SUPERSEDED' THEN RAISE EXCEPTION 'STALE_EXPECTATION: %',r; END IF;
+ UPDATE reality_internal.current_continuity_fixture_v1 SET proof=g;
+ -- Roll back before commit. The same expectation can be re-read and observed.
+ BEGIN
+  r:=reality_internal.observe_ppf_business_deadline_v1(e,receipt);
+  IF r->>'status' IS DISTINCT FROM 'OBSERVATION_RECORDED' THEN RAISE EXCEPTION 'BEFORE_COMMIT: %',r; END IF;
+  RAISE EXCEPTION USING ERRCODE='PT003', MESSAGE='simulated interruption';
+ EXCEPTION WHEN SQLSTATE 'PT003' THEN NULL; END;
+ IF (SELECT ppf_business_deadline_observation FROM reality_internal.owner_business_original_effect_approvals_v1
+     WHERE packet_id=p) IS NOT NULL THEN RAISE EXCEPTION 'OBSERVATION_NOT_ROLLED_BACK'; END IF;
+ r:=reality_internal.observe_ppf_business_deadline_v1(e,receipt); first_receipt:=r->>'receipt';
+ IF r->>'status' IS DISTINCT FROM 'OBSERVATION_RECORDED' OR first_receipt IS NULL
+   OR r->>'executionAuthorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'OBSERVATION_MISSING: %',r; END IF;
+ UPDATE reality_internal.independent_verifier_fixture_v1 SET reachable=true;
+ r:=reality_internal.observe_ppf_business_deadline_v1(e,receipt);
+ IF r->>'status' IS DISTINCT FROM 'OBSERVATION_ALREADY_RECORDED' OR r->>'receipt' IS DISTINCT FROM first_receipt
+  OR (SELECT ppf_business_deadline_observation->>'status' FROM reality_internal.owner_business_original_effect_approvals_v1
+     WHERE packet_id=p) IS DISTINCT FROM 'INDEPENDENT_VERIFIER_UNAVAILABLE'
+ THEN RAISE EXCEPTION 'ORIGINAL_UNCERTAINTY_REWRITTEN: %',r; END IF;
+ IF has_function_privilege('service_role','reality_internal.observe_ppf_business_deadline_v1(uuid,text)','EXECUTE')
+ THEN RAISE EXCEPTION 'DEADLINE_OBSERVER_AUTHORITY_EXPANDED'; END IF;
+END $fn$;

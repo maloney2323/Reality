@@ -85,7 +85,8 @@ export function createDeadlineQualificationAdapter({
    // authoritative clock under its write lock, and return the existing receipt
    // on replay. This function cannot call a worker, grant, retry, or business effect.
    const result = await reconsiderExactExpectation({
-    expectationId: payload.expectationId, binding: payload.binding
+    expectationId: payload.expectationId, binding: payload.binding,
+    expectationReceipt: e.expectationReceipt
    });
    if (!acknowledged.has(result?.status) || result?.executionAuthorized !== false ||
        (result.status !== 'EXPECTATION_SUPERSEDED' && !SHA.test(result.receipt ?? ''))) {
