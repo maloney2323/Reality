@@ -18,15 +18,19 @@ test('owner-only SQL shift readback exposes advisory status but does not turn it
  assert.doesNotMatch(sql,/grant execute on function public\.reality_read_owner_employee_shifts_v1\(uuid\)\s+to authenticated/);
  assert.doesNotMatch(sql,/update\s+reality_internal|insert\s+into\s+reality_internal/i);
 });
-test('verified worker uses one OpenAI model only for already-fenced source review',()=>{
+test('signed worker and legacy source review both preserve their independent scope fences',()=>{
  const source=file('api/reality/governed-employee-shift-worker.js');
  const controller=file('src/reality-governed-employee-shift-worker-v1.js');
  assert.match(source,/REALITY_EMPLOYEE_SHIFT_WORKER_TOKEN/);
  assert.match(source,/validSecret\(req,process\.env\)/);
  assert.match(source,/VERCEL_ENV!=='preview'/);
- assert.match(source,/createOneOpenAICombinedRoleCoordinator/);
- assert.match(source,/processGovernedEmployeeShiftTick\(db,\{/);
- assert.doesNotMatch(source,/installCapability|owner_approve|new_job_admission/i);
+ assert.doesNotMatch(source,/createOneOpenAICombinedRoleCoordinator|processGovernedEmployeeShiftTick/);
+ assert.match(source,/verifyCanonicalGovernedWakeDelivery\(governedWakeScope,process\.env\)/);
+ assert.match(source,/governedWakeScope\.kind==='EMPLOYEE_INQUIRY'[\s\S]*?deliverSignedEmployeeInquiry\(/);
+ const inquiry=source.match(/if\(governedWakeScope\.kind==='EMPLOYEE_INQUIRY'\)\{([\s\S]*?)\n  \}/)?.[1];
+ assert.ok(inquiry);
+ assert.match(inquiry,/execution_authorized:false,installation_authorized:false/);
+ assert.doesNotMatch(inquiry,/installCapability|owner_approve|new_job_admission|shiftRpc\(/i);
  assert.match(controller,/READ_ONLY_STEP_CLAIMED/);
  assert.match(controller,/readProviderSource\(claimed\.source_ref/);
  assert.match(controller,/combined_role_handoff:handoff/);

@@ -220,8 +220,10 @@ test('only existing original proof ledger may mark current gap verified; schedul
  assert.match(cron,/owner_capability_employee_schedule_v1/);
  assert.match(cron,/cron\.alter_job/);
  assert.doesNotMatch(cron,/cron\.schedule\(/);
- assert.match(worker,/scheduleOneStandingCapability/);
- assert.match(worker,/runOneStandingEmployeeDiscovery/);
+ assert.doesNotMatch(worker,/scheduleOneStandingCapability|runOneStandingEmployeeDiscovery/);
+ assert.match(worker,/UNGOVERNED_PERIODIC_WAKE_IGNORED[^\n]*worker_started:false/);
+ assert.match(worker,/verifyCanonicalGovernedWakeDelivery\(governedWakeScope,process\.env\)/);
+ assert.match(worker,/governedWakeScope\.kind==='EMPLOYEE_INQUIRY'[\s\S]*?deliverSignedEmployeeInquiry\(/);
  assert.doesNotMatch(sql,/UPDATE reality_internal\.genuine_capability_queue_v1/i);
 });
 
