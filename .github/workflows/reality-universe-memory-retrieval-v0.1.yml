@@ -11,6 +11,7 @@ on:
       - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
       - 'src/reality-governed-auto-trigger-v1.0.js'
       - 'test/reality-standalone-universe-wake-v1.test.js'
+      - 'test/reality-universe-relation-grader-v1.test.js'
       - '.github/workflows/reality-universe-memory-retrieval-v0.1.yml'
   pull_request:
     paths:
@@ -22,6 +23,7 @@ on:
       - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
       - 'src/reality-governed-auto-trigger-v1.0.js'
       - 'test/reality-standalone-universe-wake-v1.test.js'
+      - 'test/reality-universe-relation-grader-v1.test.js'
       - '.github/workflows/reality-universe-memory-retrieval-v0.1.yml'
 
 jobs:
@@ -32,7 +34,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js
+      - run: node --test test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js
 
   bounded-real-universe-reasoning:
     needs: test
@@ -41,7 +43,7 @@ jobs:
       github.ref == 'refs/heads/refactor/universe-thin-worker-20261208' &&
       contains(github.event.head_commit.message, '[qualify-universe-relations]')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     permissions:
       contents: read
     steps:
@@ -51,7 +53,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
-      - name: Qualify five fictional evidence sets using at most fifteen OpenAI requests
+      - name: Qualify seven fictional evidence sets twice with bounded grading
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           REALITY_PPF_QUALIFICATION_MODEL: gpt-4.1-mini
