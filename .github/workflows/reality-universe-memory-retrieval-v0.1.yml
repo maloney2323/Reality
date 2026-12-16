@@ -23,3 +23,26 @@ jobs:
         with:
           node-version: 22
       - run: node --test test/reality-universe-memory-retrieval-v0.1.test.js
+
+  bounded-real-universe-reasoning:
+    needs: test
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/refactor/universe-thin-worker-20261208' &&
+      contains(github.event.head_commit.message, '[qualify-universe-relations]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Qualify three fictional evidence sets using at most six OpenAI requests
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_PPF_QUALIFICATION_MODEL: gpt-4.1-mini
+        run: node scripts/qualify-reality-universe-relations-v1.mjs
