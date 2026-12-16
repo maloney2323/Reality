@@ -46,9 +46,19 @@ test('authenticated GET and existing Chat UI show status, never pretend to have 
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  assert.match(api,/reply_readback:summarizeSavedChatReplyReadback\(history.messages\)/);
  assert.match(api,/execution:\{status:'NOT_EXECUTED',external_actions_authorized:false\}/);
- assert.match(html,/CHAT DELIVERY STATUS · NOT A REALITY ANSWER/);
- assert.match(html,/The exact server failure was not durably recorded/);
- assert.match(html,/Its separate governed work intake and worker status are shown above/);
+ // Verify the current notice and its behavior, not retired copy from the
+ // previous Chat design. Scope checks to this notice, not other GET routes.
+ const notice=html.split("if(missing&&missing.user_source_ref===message.source_ref){")[1]
+  ?.split('thread.append(notice);')[0];
+ assert.ok(notice,'missing status notice for the exact saved request');
+ assert.match(notice,/Reply unavailable · message saved/);
+ assert.match(notice,/Your message is saved, but an answer is not available/);
+ assert.match(notice,/will not restart the response automatically/);
+ assert.match(notice,/method:'GET',credentials:'same-origin',cache:'no-store'/);
+ assert.match(notice,/outcome.request_id===message.request_id/);
+ assert.match(notice,/x.source_ref===message.source_ref&&x.text===message.text/);
+ assert.match(notice,/if\(source&&answer\)/);
+ assert.doesNotMatch(notice,/method:'POST'/);
  assert.match(html,/missing.user_source_ref===message.source_ref/);
  assert.match(html,/role','status'/);
  assert.doesNotMatch(api,/response_failure_reason:'CHAT_COMPLETED'/);
