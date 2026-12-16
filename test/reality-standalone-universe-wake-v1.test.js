@@ -264,14 +264,51 @@ test('time-only wakes use the same evidence horizons and do not equate silence w
     due_at:'2026-12-16T12:00:00.000Z',known_at:when};
    return {...s,...flags,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
     observations:[{owner_id:owner,source_read_authorized:true,source_ref:delivery.source_ref,
-     observation_receipt_sha256:sha('a'),evidence_basis_sha256:sha('1'),known_at:when,temporal}]};
-  },async review({universePPF}){
+     observation_receipt_sha256:sha('a'),evidence_basis_sha256:sha('1'),known_at:when,temporal}],
+    prior_findings:{source_ref:delivery.source_ref,decision_receipt_sha256:sha('d'),
+     known_at:'2026-12-16T11:00:00.000Z',findings:[{kind:'CONDITIONAL_POSSIBILITY',
+      finding:'A different route may be available.',reconsider_if:'A new report rules out that route.',
+      evidence_ids:['evidence_1']}]}};
+  },async review({universePPF,evidence}){
    const {present,evidence_horizons:h}=universePPF;
+   const earlier=JSON.parse(evidence[1].observation);
+   assert.equal(earlier.kind,'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED');
+   assert.equal(earlier.current_applicability_verified,false);
+   assert.equal(earlier.decision_receipt_sha256,sha('d'));
+   assert.deepEqual(h.past.known_before_anchor,['evidence_2']);
    assert.equal(present.temporal_observation.actual_event_at,null);
    assert.equal(present.temporal_observation.non_occurrence_verified,false);
-   assert.deepEqual(h.present.effective_time_unknown,['evidence_1']);
+   assert.deepEqual(h.present.effective_time_unknown,['evidence_1','evidence_2']);
    assert.equal(h.missing_evidence_is_not_non_occurrence,true);
    return {mode:'defer',reason:'The expectation came due, but the outcome is unknown.',next_step:'',evidence_ids:['evidence_1']};
   }});
  assert.equal(result.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+});
+
+test('standalone findings are bound to the selected evidence, recoverable, and never authority',async()=>{
+ const finding={kind:'CONDITIONAL_POSSIBILITY',finding:'An alternative may be viable if the second source confirms.',
+  reconsider_if:'The independent record shows a different scope.',evidence_ids:['evidence_1','evidence_2']};
+ const f=fixture();let recorded,calls=0;
+ const args={...f.args,async review(){
+  calls++;
+  return {mode:'defer',reason:'No authorized comparison is currently available.',next_step:'',
+   evidence_ids:['evidence_1'],findings:[finding]};
+ },async recordExact(row){
+  recorded=await f.args.recordExact(row);
+  return recorded;
+ }};
+ assert.equal((await stimulateStandaloneUniverse(args)).status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.deepEqual(recorded.decision.findings,[finding]);
+ assert.equal(recorded.execution_authorized,false);
+ const replay=await stimulateStandaloneUniverse(args);
+ assert.equal(replay.recovered,true);
+ assert.equal(calls,1);
+ for(const invalid of [{...finding,evidence_ids:['evidence_8']},{...finding,execution_authorized:true},
+  {...finding,kind:'INDEPENDENTLY_PROVEN_CAUSE'}]){
+  const x=fixture();
+  const result=await stimulateStandaloneUniverse({...x.args,async review(){
+   return {mode:'defer',reason:'Uncertainty remains.',next_step:'',evidence_ids:['evidence_1'],findings:[invalid]};
+  },recordExact:async()=>assert.fail('invalid finding reached Ledger')});
+  assert.equal(result.status,'UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND');
+ }
 });

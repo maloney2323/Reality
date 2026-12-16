@@ -171,6 +171,8 @@ DECLARE
  common jsonb;
  temporal jsonb;
  d jsonb;
+ finding jsonb;
+ prior jsonb;
  reply jsonb;
 BEGIN
  IF p_phase IS NULL OR p_phase NOT IN ('claim','read','record')
@@ -213,6 +215,18 @@ BEGIN
  IF p_claim IS NULL OR p_claim IS DISTINCT FROM a.universe_claim_id
   OR a.universe_claim_until IS NULL OR a.universe_claim_until<=at_time OR a.universe_decision IS NOT NULL
  THEN RETURN NULL; END IF;
+ -- A later wake may see one earlier advisory receipt for exactly the
+ -- same version of the owner's source. Exclude findings recorded after this
+ -- observation was known to keep redelivery and historical replay stable.
+ SELECT q.universe_decision INTO prior
+ FROM reality_internal.ppf_saved_request_deadlines_v1 q
+ WHERE q.owner_id=p_owner AND q.source_id=a.source_id AND q.source_head=a.source_head
+  AND q.expectation_id<>p_id
+  AND q.universe_decision->'decision'->'findings' IS NOT NULL
+  AND pg_catalog.jsonb_array_length(q.universe_decision->'decision'->'findings')>0
+  AND (q.universe_decision->>'recorded_at')::timestamptz < (a.observation->>'observed_at')::timestamptz
+ ORDER BY (q.universe_decision->>'recorded_at')::timestamptz DESC,q.expectation_id
+ LIMIT 1;
  IF p_phase='read' THEN
   temporal:=pg_catalog.jsonb_build_object('source_id',a.source_id,'expectation_id',p_id,
    'source_head_sha256',a.source_head,'expectation_receipt_sha256',a.receipt,
@@ -223,23 +237,50 @@ BEGIN
    'claim_id',p_claim,'model_inquiry_authorized',true,'observations',pg_catalog.jsonb_build_array(
     pg_catalog.jsonb_build_object('owner_id',p_owner,'source_read_authorized',true,'source_ref',p_ref,
      'observation_receipt_sha256',p_observation,'evidence_basis_sha256',a.source_head,
-     'known_at',temporal->>'known_at','effective_at',temporal->>'due_at','temporal',temporal)));
+     'known_at',temporal->>'known_at','effective_at',temporal->>'due_at','temporal',temporal)),
+    'prior_findings',CASE WHEN prior IS NULL THEN NULL ELSE pg_catalog.jsonb_build_object(
+     'decision_receipt_sha256',prior->>'decision_receipt_sha256','source_ref',p_ref,
+     'known_at',prior->>'recorded_at','findings',prior->'decision'->'findings') END);
  END IF;
- IF p_basis IS NULL OR p_basis !~ '^sha256:[a-f0-9]{64}$'
+ IF p_basis IS NULL OR p_basis !~ '^sha256:[a-f0-9]{64}([|]sha256:[a-f0-9]{64})?$'
+  OR NULLIF(pg_catalog.split_part(p_basis,'|',2),'') IS DISTINCT FROM prior->>'decision_receipt_sha256'
   OR coalesce(pg_catalog.octet_length(p_decision_text),0) NOT BETWEEN 2 AND 4000 THEN RETURN NULL; END IF;
  d:=p_decision_text::jsonb;
  IF pg_catalog.jsonb_typeof(d) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
  IF NOT (d ?& ARRAY['mode','reason','next_step','evidence_ids'])
-  OR (SELECT count(*) FROM pg_catalog.jsonb_object_keys(d))<>4
+  OR (SELECT count(*) FROM pg_catalog.jsonb_object_keys(d))<>(CASE WHEN d ? 'findings' THEN 5 ELSE 4 END)
   OR coalesce(d->>'mode','') NOT IN ('suggest','defer')
   OR pg_catalog.jsonb_typeof(d->'reason') IS DISTINCT FROM 'string'
   OR length(d->>'reason') NOT BETWEEN 1 AND 440
   OR pg_catalog.jsonb_typeof(d->'next_step') IS DISTINCT FROM 'string'
   OR (CASE WHEN d->>'mode'='defer' THEN d->>'next_step'<>''
       ELSE length(d->>'next_step') NOT BETWEEN 1 AND 360 END)
-  OR d->'evidence_ids' IS DISTINCT FROM '["evidence_1"]'::jsonb THEN RETURN NULL; END IF;
+  OR NOT (d->'evidence_ids'='["evidence_1"]'::jsonb OR (prior IS NOT NULL AND
+  d->'evidence_ids' IN ('["evidence_1","evidence_2"]'::jsonb,'["evidence_2","evidence_1"]'::jsonb)))
+  OR d->'evidence_ids' IS NULL THEN RETURN NULL; END IF;
+ IF d ? 'findings' THEN
+  IF pg_catalog.jsonb_typeof(d->'findings') IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
+  IF pg_catalog.jsonb_array_length(d->'findings')>2 THEN RETURN NULL; END IF;
+  FOR finding IN SELECT value FROM pg_catalog.jsonb_array_elements(d->'findings') LOOP
+   IF pg_catalog.jsonb_typeof(finding) IS DISTINCT FROM 'object' THEN RETURN NULL; END IF;
+   IF NOT (finding ?& ARRAY['kind','finding','reconsider_if','evidence_ids'])
+    OR (SELECT count(*) FROM pg_catalog.jsonb_object_keys(finding))<>4
+    OR coalesce(finding->>'kind','') NOT IN
+     ('RELATIONSHIP_HYPOTHESIS','CONDITIONAL_POSSIBILITY','MATERIAL_UNCERTAINTY')
+    OR pg_catalog.jsonb_typeof(finding->'finding') IS DISTINCT FROM 'string'
+    OR pg_catalog.length(pg_catalog.btrim(finding->>'finding')) NOT BETWEEN 1 AND 320
+    OR pg_catalog.jsonb_typeof(finding->'reconsider_if') IS DISTINCT FROM 'string'
+    OR pg_catalog.length(pg_catalog.btrim(finding->>'reconsider_if')) NOT BETWEEN 1 AND 240
+    OR NOT (finding->'evidence_ids'='["evidence_1"]'::jsonb OR (prior IS NOT NULL AND
+     finding->'evidence_ids' IN ('["evidence_1","evidence_2"]'::jsonb,'["evidence_2","evidence_1"]'::jsonb)))
+    OR finding->'evidence_ids' IS NULL
+   THEN RETURN NULL; END IF;
+  END LOOP;
+ END IF;
  reply:=common||pg_catalog.jsonb_build_object('status','UNIVERSE_WAKE_DECISION_RECORDED',
-  'claim_id',p_claim,'model_inquiry_authorized',false,'basis_sha256',p_basis,'decision',d,
+  'claim_id',p_claim,'model_inquiry_authorized',false,'basis_sha256',pg_catalog.split_part(p_basis,'|',1),'decision',d,
+  'prior_advisory_receipt_sha256',prior->>'decision_receipt_sha256',
+  'recorded_at',pg_catalog.to_char(at_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
   'decision_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_decision_text,'UTF8')),'hex'));
  reply:=reply||pg_catalog.jsonb_build_object('decision_receipt_sha256',
   'sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(reply::text,'UTF8')),'hex'));

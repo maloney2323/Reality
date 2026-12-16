@@ -50,10 +50,15 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
  if(standaloneUniverseBindings===true&&!standalone)
   throw Error('EXACT_STANDALONE_UNIVERSE_BINDINGS_REQUIRED');
  const standaloneLedger=async(phase,r)=>{
+  // Keep the installed private signature. The record-only basis argument
+  // carries the asserted predecessor separately; the Ledger checks both
+  // while holding the exact source and inquiry grant.
+  const recordingBasis=phase==='record'&&r.prior_advisory_receipt_sha256?
+   r.basis_sha256+'|'+r.prior_advisory_receipt_sha256:r.basis_sha256??null;
   const value=(await ledger.query(
    'select reality_internal.ppf_saved_request_universe_inquiry_v1($1,$2,$3,$4,$5,$6,$7,$8) as value',
    [phase,r.owner_id,r.event_id,r.source_ref,r.evidence_receipt_sha256,
-    r.claim_id??null,r.basis_sha256??null,r.decision?JSON.stringify(r.decision):null]))?.rows?.[0]?.value;
+    r.claim_id??null,recordingBasis,r.decision?JSON.stringify(r.decision):null]))?.rows?.[0]?.value;
   if(value?.status==='UNIVERSE_WAKE_LEASE_BUSY')throw Error(value.status);
   return value;
  };

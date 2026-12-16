@@ -792,7 +792,7 @@ export async function stimulateStandaloneUniverse({
   r?.installation_authorized===false&&r?.external_actions_authorized===false&&
   r?.production_changed===false;
  const [{createHash},{inspectSignalIntegrity},{projectOperationalInquiryHorizon,projectStandaloneInquiryHorizons},
-  {projectUniverseTimeObservation},{validateEvidenceOnlyInquiryDecision},{reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence},
+  {projectUniverseTimeObservation},{validateStandaloneUniverseDecision},{reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence},
   {projectExternalOutcomeExperience}]=
   await Promise.all([import('node:crypto'),import('./reality-governed-fragmented-signal-cleaner-v0.1.js'),
    import('./reality-universe-cognition-v0.1.js'),import('./reality-ppf-deadline-delivery-adapter-v1.js'),
@@ -803,7 +803,7 @@ export async function stimulateStandaloneUniverse({
   if(!matches(r)||!confined(r)||r.model_inquiry_authorized!==false||
      r.status!=='UNIVERSE_WAKE_DECISION_RECORDED'||!signedShiftUUID.test(r.claim_id||'')||
      !signedShiftSHA.test(r.basis_sha256||'')||!signedShiftSHA.test(r.decision_receipt_sha256||''))return false;
-  const decision=validateEvidenceOnlyInquiryDecision(r.decision,id=>/^evidence_[1-8]$/.test(id));
+  const decision=validateStandaloneUniverseDecision(r.decision,id=>/^evidence_[1-8]$/.test(id));
   return !!decision&&r.decision_sha256===digest(decision);
  };
  const lease=await claimExact(scope);
@@ -879,6 +879,25 @@ export async function stimulateStandaloneUniverse({
     untrusted_observation:observation
    })});
   }
+  // Prior durable findings are inputs for reconsideration, not facts or
+  // independent learning. The private adapter selects an earlier receipt for
+  // the exact source version, never an arbitrary provider or model result.
+  const prior=snapshot.prior_findings;
+  if(prior!=null){
+   const known=typeof prior.known_at==='string'?Date.parse(prior.known_at):NaN;
+   if(scope.kind!=='TEMPORAL_OBSERVATION'||options.length||option||
+      prior.source_ref!==scope.source_ref||!signedShiftSHA.test(prior.decision_receipt_sha256||'')||
+      !Number.isFinite(known)||known>Date.parse(snapshot.observations[0].known_at))return null;
+   const historical=validateStandaloneUniverseDecision({mode:'defer',reason:'Historical advisory only',
+    next_step:'',evidence_ids:['evidence_1'],findings:prior.findings},id=>/^evidence_[1-8]$/.test(id));
+   if(!historical?.findings?.length||rows.length!==1)return null;
+   rows.push({id:'evidence_2',observation:JSON.stringify({
+    kind:'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED',source_ref:scope.source_ref,
+    decision_receipt_sha256:prior.decision_receipt_sha256,known_at:prior.known_at,
+    findings:historical.findings.map(({kind,finding,reconsider_if})=>({kind,finding,reconsider_if})),
+    current_applicability_verified:false,execution_authorized:false
+   })});
+  }
   // Only the private, grant-scoped Ledger read can supply experience.
   // Re-reading this exact basis before commit includes changes in standing.
   const experiences=snapshot.external_experiences??[];
@@ -892,7 +911,7 @@ export async function stimulateStandaloneUniverse({
    verificationIds.add(projected.verification_id);
    rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify(projected)});
   }
-  return {rows,options, anchorCount:snapshot.observations.length};
+  return {rows,options,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null};
  };
  const initial=await read();
  if(!initial)return hold('UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
@@ -926,8 +945,11 @@ export async function stimulateStandaloneUniverse({
  }):{present:{temporal_observation:JSON.parse(anchor.untrusted_observation)},execution_authorized:false};
  const output=await (review??reviewExactEmployeeInquiry)({evidence:rows,
   universePPF:{...ppf,evidence_horizons:projectStandaloneInquiryHorizons(rows)},standalone:true});
- const decision=validateEvidenceOnlyInquiryDecision(output,id=>rows.some(row=>row.id===id));
- if(!decision)return hold('UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND');
+ const decision=validateStandaloneUniverseDecision(output,id=>rows.some(row=>row.id===id));
+ if(!decision||scope.kind==='TEMPORAL_OBSERVATION'&&
+    (!decision.evidence_ids.includes('evidence_1')||
+     decision.findings?.some(f=>!f.evidence_ids.includes('evidence_1'))))
+  return hold('UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND');
  const current=await read(selected);
  if(!current||seal(current)!==basis)return hold('UNIVERSE_WAKE_BASIS_CHANGED');
  // This adapter must recheck current grant, evidence and lease AT recording.
@@ -935,9 +957,11 @@ export async function stimulateStandaloneUniverse({
  // the committed receipt rather than acquiring another model allowance.
  const receipt=await recordExact(Object.freeze({...request,basis_sha256:basis,
   ...(selected?{evidence_option_id:selected.id,evidence_option_sha256:selected.basis_sha256}:{}),
+   ...(result.priorReceipt?{prior_advisory_receipt_sha256:result.priorReceipt}:{}),
   decision_sha256:digest(decision),decision}));
  if(!recorded(receipt)||receipt.claim_id!==request.claim_id||receipt.basis_sha256!==basis||
-    receipt.decision_sha256!==digest(decision))
+    receipt.decision_sha256!==digest(decision)||
+     (receipt.prior_advisory_receipt_sha256??null)!==result.priorReceipt)
   throw Error('UNIVERSE_WAKE_RECORDING_UNCONFIRMED');
  return Object.freeze({...hold(receipt.status),decision_receipt_sha256:receipt.decision_receipt_sha256,recovered:false});
 }

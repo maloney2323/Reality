@@ -451,6 +451,28 @@ export function validateEvidenceOnlyInquiryDecision(answer,validId){
    next_step:answer.next_step,evidence_ids:Object.freeze([...answer.evidence_ids])});
  }
 
+// Backwards-compatible extension of the standalone receipt only. The model
+// cannot choose a standing, authority, causal verdict, or a durable ID.
+export function validateStandaloneUniverseDecision(answer,validId){
+ if(!answer||!Object.hasOwn(answer,'findings'))return validateEvidenceOnlyInquiryDecision(answer,validId);
+ const {findings,...base}=answer;
+ const decision=validateEvidenceOnlyInquiryDecision(base,validId);
+ if(!decision||!Array.isArray(findings)||findings.length>2)return null;
+ const exact='evidence_ids,finding,kind,reconsider_if';
+ const clean=[];
+ for(const row of findings){
+  if(!row||Object.keys(row).sort().join(',')!==exact||
+    !['RELATIONSHIP_HYPOTHESIS','CONDITIONAL_POSSIBILITY','MATERIAL_UNCERTAINTY'].includes(row.kind)||
+    !boundedText(row.finding,1,320)||!boundedText(row.reconsider_if,1,240)||
+    !Array.isArray(row.evidence_ids)||row.evidence_ids.length<1||row.evidence_ids.length>4||
+    new Set(row.evidence_ids).size!==row.evidence_ids.length||
+    row.evidence_ids.some(id=>typeof id!=='string'||!validId(id)))return null;
+  clean.push(Object.freeze({kind:row.kind,finding:row.finding,reconsider_if:row.reconsider_if,
+   evidence_ids:Object.freeze([...row.evidence_ids])}));
+ }
+ return Object.freeze({...decision,findings:Object.freeze(clean)});
+}
+
 export async function generateExactSignedEmployeeTemporalInquiry({
  scope,claimExact,readExact,review=reviewExactEmployeeInquiry,recordExact
 }={}){

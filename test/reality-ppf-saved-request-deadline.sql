@@ -24,10 +24,11 @@ INSERT INTO public.reality_chat_messages(id,user_id,conversation_id,request_id,r
 DO $check$
 DECLARE o uuid:='00000000-0000-0000-0000-000000000002'; s uuid:='00000000-0000-0000-0000-000000000001';
  id uuid:='00000000-0000-0000-0000-000000000005'; stale uuid:='00000000-0000-0000-0000-000000000006';
- h text; p jsonb; r text; first jsonb; replay jsonb;
+ later uuid:='00000000-0000-0000-0000-000000000007';
+ h text; p jsonb; r text; first jsonb; replay jsonb; later_obs text; later_claim uuid;
  ref text:='supabase:reality_chat_messages:'||s::text; obs text; claim uuid; out jsonb;
  basis text:='sha256:'||repeat('a',64);
- decision text:='{"mode":"defer","reason":"Outcome unavailable.","next_step":"","evidence_ids":["evidence_1"]}';
+ decision text:='{"mode":"defer","reason":"Outcome unavailable.","next_step":"","evidence_ids":["evidence_1"],"findings":[{"kind":"MATERIAL_UNCERTAINTY","finding":"The outcome remains open.","reconsider_if":"An independently verified outcome becomes available.","evidence_ids":["evidence_1"]}]}';
  t timestamptz:=statement_timestamp()-interval '2 minutes'; due timestamptz:=statement_timestamp()-interval '1 minute';
 BEGIN
  h:=reality_internal.ppf_saved_request_deadline_head_v1(o,s);
@@ -92,19 +93,46 @@ BEGIN
  IF reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,
   replace(decision,'evidence_1','evidence_2')) IS NOT NULL
  THEN RAISE EXCEPTION 'unauthorized citation accepted'; END IF;
+ IF reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,
+  replace(decision,'MATERIAL_UNCERTAINTY','INDEPENDENTLY_PROVEN_CAUSE')) IS NOT NULL
+  OR reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,
+   replace(decision,'"findings":[{','"findings":[{"execution_authorized":true,')) IS NOT NULL
+  OR reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,
+   replace(decision,'"evidence_ids":["evidence_1"]}]}','"evidence_ids":["evidence_2"]}]}')) IS NOT NULL
+ THEN RAISE EXCEPTION 'unqualified finding accepted'; END IF;
  out:=reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,decision);
  IF public.reality_isolate_universe_deadline_delivery_v1(repeat('a',64),o,'universe',
     jsonb_build_array('claim',o,id,ref,obs,NULL,NULL,NULL)) IS DISTINCT FROM out
   OR out->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
+  OR out #>> '{decision,findings,0,kind}' IS DISTINCT FROM 'MATERIAL_UNCERTAINTY'
   OR out IS DISTINCT FROM reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,id,ref,obs,NULL,NULL,NULL)
   OR (SELECT daily_reserved FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id=o)<>1
  THEN RAISE EXCEPTION 'decisions are not durable or charged once'; END IF;
+ -- Native cross-wake proof: separately delivered later deadline, same exact
+ -- source version, prior receipt returned as advisory context, not authority.
+ p:=reality_internal.confirm_ppf_saved_request_deadline_v1(o,s,later,due,h,t);
+ later_obs:=reality_internal.observe_ppf_saved_request_deadline_v1(later,p->>'expectation_receipt_sha256')->>'receipt';
+ p:=reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,later,ref,later_obs,NULL,NULL,NULL);
+ later_claim:=(p->>'claim_id')::uuid;
+ p:=reality_internal.ppf_saved_request_universe_inquiry_v1('read',o,later,ref,later_obs,later_claim,NULL,NULL);
+ IF p #>> '{prior_findings,decision_receipt_sha256}' IS DISTINCT FROM out->>'decision_receipt_sha256'
+  OR p #>> '{prior_findings,findings,0,kind}' IS DISTINCT FROM 'MATERIAL_UNCERTAINTY'
+  OR p->>'execution_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'later observation did not recover exact prior advisory'; END IF;
+ IF reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,later,ref,later_obs,later_claim,basis,decision) IS NOT NULL
+  OR reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,later,ref,later_obs,later_claim,basis||'|'||basis,decision) IS NOT NULL
+ THEN RAISE EXCEPTION 'missing or mismatched predecessor accepted'; END IF;
+ p:=reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,later,ref,later_obs,later_claim,
+  basis||'|'||(out->>'decision_receipt_sha256'),replace(decision,'["evidence_1"]','["evidence_1","evidence_2"]'));
+ IF p->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
+  OR p->>'prior_advisory_receipt_sha256' IS DISTINCT FROM out->>'decision_receipt_sha256'
+ THEN RAISE EXCEPTION 'later observation did not record against both receipts'; END IF;
  p:=reality_internal.confirm_ppf_saved_request_deadline_v1(o,s,stale,due,h,t);
  UPDATE public.reality_chat_messages AS m SET content='a revised objective' WHERE m.id=s;
  IF (reality_internal.read_exact_ppf_saved_request_deadline_v1(stale)->>'status') IS DISTINCT FROM 'SUPERSEDED' OR
    (reality_internal.observe_ppf_saved_request_deadline_v1(stale,p->>'expectation_receipt_sha256')->>'status')
      IS DISTINCT FROM 'EXPECTATION_SUPERSEDED' OR
-  (SELECT count(*) FROM reality_internal.ppf_saved_request_deadlines_v1 WHERE observation IS NOT NULL)<>1
+  (SELECT count(*) FROM reality_internal.ppf_saved_request_deadlines_v1 WHERE observation IS NOT NULL)<>2
   THEN RAISE EXCEPTION 'superseded source produced an observation'; END IF;
  IF reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,id,ref,obs,NULL,NULL,NULL) IS NOT NULL
   OR (SELECT universe_decision FROM reality_internal.ppf_saved_request_deadlines_v1 WHERE expectation_id=id)
