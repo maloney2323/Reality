@@ -122,6 +122,8 @@ const transport={...stale,original_work_id:'work:'+'e'.repeat(32),
 const lease='73000000-0000-4000-8000-000000000007';
 const {release_sha,plan_fingerprint,worker_run_id,...pinned}=transport;
 seedCondition(pinned);
+pg("update reality_internal.final_loop_resume_conditions_v1 set unresolved_proof_gates="+
+ json(['FIXTURE_PRIOR_PROOF_GAP'])+" where original_work_id="+asText(pinned.original_work_id)+";");
 pg('update reality_internal.owner_routine_delegations_v1 set max_daily_inquiries=3;');
 const quoted=value=>asText(value)+'::uuid';
 pg('insert into reality_internal.governed_employee_shifts_v1 '+
@@ -205,7 +207,17 @@ const sqlAdapter=async (_db,name,p)=>{
  return persisted;
 };
 const workerInput={delivery:signed,workerRunId:worker_run_id,workerLeaseId:lease,call:sqlAdapter,
- review:async()=>{calls++;return original.decision;}};
+ review:async({evidence})=>{
+  calls++;
+  const present=JSON.parse(evidence.find(r=>r.id==='evidence_1').observation);
+  const past=JSON.parse(evidence.find(r=>r.id==='evidence_2').observation);
+  assert.equal(past.subscribed_receipt,pinned.source_receipt_sha256);
+  assert.deepEqual(past.unresolved_gates,['FIXTURE_PRIOR_PROOF_GAP']);
+  assert.equal(past.proves_job_failed,false);
+  assert.deepEqual(present.unsatisfied_gates,['FIXTURE_AUTHORIZED_NEW_QUALIFIER_EVIDENCE']);
+  assert.notEqual(present.current_qualifier_receipt,past.subscribed_receipt);
+  return {...original.decision,evidence_ids:['evidence_1','evidence_2']};
+ }};
 assert.equal((await deliverSignedEmployeeInquiry({...workerInput,delivery:{...signed,nonce:claim_id}})).status,
  'EXACT_EMPLOYEE_INQUIRY_DELIVERY_WITHHELD');
 assert.equal(calls,0);

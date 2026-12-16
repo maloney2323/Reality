@@ -75,7 +75,7 @@ REVOKE ALL ON FUNCTION reality_internal.queue_exact_employee_inquiry_v1(uuid) FR
 CREATE OR REPLACE FUNCTION reality_internal.stage_exact_employee_inquiry_from_qualifier_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $$
 DECLARE b jsonb:=NEW.reconciliation_snapshot; e record; a record; v_id uuid;
- objective text; observation text;
+ objective text; observation text; prior_observation text; prior_gates jsonb;
 BEGIN
  -- The shared API role can update a shadow route. Only the existing
  -- postgres-owned independent qualifier may turn its write into an inquiry.
@@ -99,7 +99,7 @@ BEGIN
  THEN RETURN NEW; END IF;
  -- Reuse the same exact event that the existing trusted reconciliation
  -- trigger creates. Never repurpose that event as the worker's authority.
- SELECT ev.* INTO e FROM reality_internal.final_loop_resume_events_v1 ev
+ SELECT ev.*,c.unresolved_proof_gates AS prior_unresolved_gates INTO e FROM reality_internal.final_loop_resume_events_v1 ev
  JOIN reality_internal.final_loop_resume_conditions_v1 c
   ON c.owner_id=ev.owner_id AND c.shift_id=ev.shift_id AND c.original_work_id=ev.original_work_id
   AND c.source_ref=ev.source_ref AND c.condition_kind=ev.signal_kind
@@ -141,11 +141,21 @@ BEGIN
  IF NOT FOUND THEN RETURN NEW; END IF;
  objective:='Assess whether the new independently reconciled evidence materially changes what is worth investigating for the existing obligation. Do not authorize or perform work.';
  -- Only receipt-bound fields; never feed a suggested action as the answer.
- observation:=jsonb_build_object('current_qualifier_receipt',e.source_receipt_sha256,
-  'previous_qualifier_receipt',e.previous_receipt_sha256,'source',NEW.source_ref,
-  'source_head',b->'source_head_sha','unsatisfied_gates',b->'unsatisfied_gates',
+ observation:=jsonb_build_object('kind','CURRENT_INDEPENDENT_QUALIFIER_OBSERVATION',
+  'current_qualifier_receipt',e.source_receipt_sha256,'observed_at',NEW.reconciliation_checked_at,
+  'source',NEW.source_ref,'source_head',b->'source_head_sha','unsatisfied_gates',b->'unsatisfied_gates',
   'original_claim_admitted',b->'original_claim_admitted','original_final_receipt_verified',false)::text;
- IF length(observation)>3000 THEN RETURN NEW; END IF;
+ -- Carry the actual earlier evidence from the already-locked subscription.
+ -- A former proof gap is neither a present gap nor a verified historical failure.
+ prior_gates:=e.prior_unresolved_gates;
+ prior_observation:=jsonb_build_object('kind','PAST_SUBSCRIBED_QUALIFIER_EVIDENCE',
+  'subscribed_receipt',e.previous_receipt_sha256,
+  'continuity_revision',e.continuity_revision,
+  'source',NEW.source_ref,
+  'unresolved_gates',CASE WHEN jsonb_typeof(prior_gates)='array' AND length(prior_gates::text)<=1200
+   THEN prior_gates ELSE NULL END,
+  'proves_job_failed',false,'proves_job_completed',false)::text;
+ IF length(observation)>1800 OR length(prior_observation)>1800 THEN RETURN NEW; END IF;
  v_id:=gen_random_uuid();
  INSERT INTO reality_internal.exact_employee_inquiry_deliveries_v1(
   event_id,nonce,release_sha,plan_fingerprint,event_scope,basis_rows_text,expires_at,qualifier_event_id,release_claim_id)
@@ -154,7 +164,8 @@ BEGIN
    'employee',a.runtime_scope->>'employee','source_ref',e.source_ref,'continuity_revision',e.continuity_revision,
    'continuity_head_sha256',e.continuity_head_sha256,'source_receipt_sha256',e.previous_receipt_sha256),
    '[{"id":"objective","observation":'||to_json(objective)::text||
-    '},{"id":"evidence_1","observation":'||to_json(observation)::text||'}]',
+    '},{"id":"evidence_1","observation":'||to_json(observation)::text||
+    '},{"id":"evidence_2","observation":'||to_json(prior_observation)::text||'}]',
    least(a.planned_end_at,a.delegation_expires_at,clock_timestamp()+interval '10 minutes'),e.event_id,a.claim_id)
  ON CONFLICT(qualifier_event_id) DO NOTHING RETURNING event_id INTO v_id;
  IF v_id IS NOT NULL THEN
