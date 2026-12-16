@@ -742,6 +742,18 @@ export async function investigateOneSignedShiftContinuityIncident({
    }catch{unsettledTransitionReadback={status:'PROVIDER_READBACK_UNAVAILABLE',
     read_only:true,effect_settled:false,replay_authorized:false}}
   }
+  // This claim permits only an optional retry of the exact scoped source.
+  // Show the actual option and budget, not a model-selected locator.
+  const inquiryReadOption=(inquiry,currentReadback,followup)=>(
+   inquiry&&!inquiry.present.constraint&&!reservationReadback&&canReadSource&&!followup&&
+   currentReadback?.status==='CURRENT_SOURCE_READBACK_UNVERIFIED'&&
+   Number.isFinite(responseDeadline)&&responseDeadline-Date.now()>
+    2*PPF_SOURCE_PROBE_MS+PPF_FOLLOWUP_MODEL_MS+PPF_RETURN_RESERVE_MS?
+   Object.freeze({kind:'RETRY_EXACT_AUTHORIZED_SOURCE_READ_ONLY',
+    target:inquiry.targets.find(t=>t.subject==='CURRENT_SOURCE_EVIDENCE_MISSING')?.id??null,
+    attempt_limit:1,read_deadline_ms:PPF_SOURCE_PROBE_MS,reassessment_within_existing_budget:true,
+    execution_authorized:false}):null
+  );
   const buildPayload=(inquiry,currentReadback,followup=null)=>({
    model,store:false,tool_choice:'none',max_output_tokens:1500,
    // GPT-5.4 supports no reasoning effort for short evidence-grounded triage.
@@ -781,7 +793,7 @@ export async function investigateOneSignedShiftContinuityIncident({
       'A CURRENT_SOURCE_EVIDENCE_MISSING question must distinguish current source availability, not settlement or authority. '+
       'For each, contrast a tentative explanation with a plausible rival. Specify an independent '+
       'observation that would refute the first and what would change if disproved. '+
-      'Estimate decision impact and evidence gathering effort from 1 (low) to 3 (high). '+
+      'Estimate decision impact and evidence gathering effort from 1 (low) to 3 (high). Judge any available_optional_evidence_read against whether it could actually change the decision; do not equate obtaining another result with decision value. '+
       'Maximize impact minus effort, preferring lower effort on ties. Keep each field concise. '+
       'Anchor the proposed test to the best question. No tool access or action replay. '+
       (followup?'Use the returned readback to update the next question and route. Do not repeat the prior question. The readback verifies the read only, not lineage, cause, permissions or completion. Keep limitations under 650 characters. ': '')+
@@ -880,6 +892,7 @@ export async function investigateOneSignedShiftContinuityIncident({
       phase:claim.failed_job_phase||null,
       blocker:claim.failed_job_blocker||null},
      independent_current_source_readback:currentReadback,
+     available_optional_evidence_read:inquiryReadOption(inquiry,currentReadback,followup),
      ...(followup?{universe_ppf_prior_inquiry_answer:followup}:{}),
      independent_unsettled_transition_readback:unsettledTransitionReadback,
      owner_signed_current_original_preflight:liveWorkPreflight,
@@ -940,11 +953,14 @@ export async function investigateOneSignedShiftContinuityIncident({
    stage='PPF_CURRENT_SOURCE_REVALIDATION';
    fail('CURRENT_PROVIDER_READBACK_UNVERIFIED');
   };
-  if(inScope&&(wasObserved||(
-    target?.subject==='CURRENT_SOURCE_EVIDENCE_MISSING'&&
-    current.status==='CURRENT_SOURCE_READBACK_UNVERIFIED'&&
-    proposal.next_governed_action==='INVESTIGATE_EXISTING_HANDOFF'&&
-    enoughTime(2*PPF_SOURCE_PROBE_MS+PPF_FOLLOWUP_MODEL_MS)))){
+  const optionalRead=inquiryReadOption(inquiry,current,null);
+  const selectedOptional=!!optionalRead&&optionalRead.target===target?.id&&
+    proposal.next_governed_action==='INVESTIGATE_EXISTING_HANDOFF';
+  // Reuse the existing advisory cost/impact estimate for this optional read.
+  // A low estimate never overrides required freshness or governance checks.
+  const worthwhile=selectedOptional&&selected.estimated_value>0;
+  if(selectedOptional&&!worthwhile)readbackTrace=' [PPF optional read declined: estimated impact did not exceed effort. Source outcome remains unknown.]';
+  if(inScope&&(wasObserved||worthwhile)){
    if(!enoughTime(PPF_SOURCE_PROBE_MS))holdRevision();
    const fresh=await probe();
    // Losing previously available proof is not the same as proving failure.

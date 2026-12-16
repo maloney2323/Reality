@@ -1202,7 +1202,7 @@ test('scheduled architectural blocker reaches existing investigator with origina
  assert.equal(recordCalls,before);
  assert.equal(bad.execution_authorized,false);
 
- for(const scenario of ['answered','unavailable','wrong-source','stale-read','duplicate-question','no-time','unknown-effect']){
+ for(const scenario of ['answered','unavailable','wrong-source','stale-read','duplicate-question','no-time','unknown-effect','low-value']){
   let probes=0,calls=0,writes=0,persisted,initialFuture;
   const blockedClaim=scenario==='unknown-effect'?{...base,source_evidence:interrupted}:base;
   const fixture=options(blockedClaim);
@@ -1229,6 +1229,14 @@ test('scheduled architectural blocker reaches existing investigator with origina
     const x=JSON.parse(payload.input[1].content[0].text);
     const returned=x.universe_ppf_prior_inquiry_answer;
     const {targets,future,present}=x.universe_ppf;
+    if(returned||['no-time','unknown-effect'].includes(scenario))
+     assert.equal(x.available_optional_evidence_read,null);
+    else {
+     assert.equal(x.available_optional_evidence_read.kind,'RETRY_EXACT_AUTHORIZED_SOURCE_READ_ONLY');
+     assert.equal(x.available_optional_evidence_read.execution_authorized,false);
+     assert.equal(x.available_optional_evidence_read.target,
+      targets.find(t=>t.subject==='CURRENT_SOURCE_EVIDENCE_MISSING').id);
+    }
     assert.equal(future.conditional_consequence.kind,'PREDICTION');
     assert.equal(future.conditional_consequence.execution_authorized,false);
     assert.equal(future.conditional_consequence.assumed_provider_effect,false);
@@ -1258,11 +1266,16 @@ test('scheduled architectural blocker reaches existing investigator with origina
       'RECONCILE_PROVIDER_EFFECT_WITHOUT_REPLAY':'INVESTIGATE_EXISTING_HANDOFF',
      resume_acceptance_condition:'Independently verify the exact frozen original has matching lineage.',
      inquiry_candidates:[{...inquiryCandidate,target:selected.id,
+      ...(scenario==='low-value'?{estimated_decision_impact:2,estimated_effort:2}:{}),
       question:returned&&scenario!=='duplicate-question'?expectedQuestion:inquiryCandidate.question}]});
    }});
-  assert.equal(probes,['no-time','unknown-effect'].includes(scenario)?1:scenario==='answered'?3:2,scenario);
+  assert.equal(probes,['no-time','unknown-effect','low-value'].includes(scenario)?1:scenario==='answered'?3:2,scenario);
   assert.equal(calls,['answered','duplicate-question'].includes(scenario)?2:1,scenario);
   assert.equal(writes,scenario==='duplicate-question'?0:1,scenario);
+  if(scenario==='low-value'){
+   assert.match(persisted.p_limitations,/optional read declined/);
+   assert.match(persisted.p_limitations,/Source outcome remains unknown/);
+  }
   if(scenario==='answered'){
    assert.equal(outcome.next_action,'REQUALIFY_EXISTING_CONTINUITY_SOURCE');
    assert.match(persisted.p_proposed_upgrade,/^\[GOVERNED_ACTION:REQUALIFY_EXISTING_CONTINUITY_SOURCE\]/);
