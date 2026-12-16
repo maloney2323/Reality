@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { bindDeadlineQualification } from '../src/reality-ppf-deadline-qualification-binding-v1.js';
 import { DEADLINE_TOPIC } from '../src/reality-ppf-deadline-delivery-adapter-v1.js';
 
+import {bindExecutiveDeadlineDecision} from '../src/reality-ceo-deadline-decision-v1.js';
+
 const id='47f16d45-61ae-4146-bbda-194f594a7e04', ownerId='c182a803-9093-4ad8-be0a-0fec0ab1dcb5';
 const shiftId='82c53623-d207-4f8a-8251-a2ff1b8798f0';
 const sha='sha256:'+'a'.repeat(64);
@@ -93,4 +95,70 @@ test('authenticated business deadline emits the same CEO evidence on retry witho
  settled=true;
  await bind().queueCallback(payload,metadata);
  assert.equal(calls,2);
+});
+
+test('authenticated deadline compares the original observation to current evidence and records one advisory decision after a lost reply',async()=>{
+ const event={status:'CEO_DEADLINE_REVIEW_EVIDENCE_READY',observation_sha256:sha,
+  owner_id:ownerId,shift_id:shiftId,expectation_id:id,read_only:true,
+  model_inquiry_authorized:false,execution_authorized:false};
+ const evidence={checkpoint_kind:'OWNER_CONFIRMED_BUSINESS_DEADLINE',checkpoint_due:true,
+  non_occurrence_verified:false,execution_authorized:false,retry_authorized:false,receipt_sha256:sha,
+  status:'DEADLINE_DUE_OUTCOME_UNVERIFIED',recorded_observation_status:'INDEPENDENT_VERIFIER_UNAVAILABLE',
+  due_at:dueAt,checkpoint_observed_at:new Date(base+1100).toISOString()};
+ const recorded=value=>({status:'CEO_DECISION_ALREADY_RECORDED',decision:value,
+  observation_sha256:sha,model_inquiry_authorized:false,execution_authorized:false});
+ let observed=0,claims=0,models=0,records=0,payload,decision=null;
+ const ledger={async query(sql,args){
+  const name=sql.match(/reality_internal\.(\w+)/)[1];
+  let value;
+  switch(name){
+   case 'read_exact_ppf_business_deadline_v1':
+    value={status:'CURRENT',expectation:{expectationId:id,ownerId,shiftId,dueAt,
+     continuityRootId:shiftId,continuityHead:sha,revision:3,expectationReceipt:sha,
+     kind:'OWNER_CONFIRMED_BUSINESS_DEADLINE'}};break;
+   case 'read_ppf_business_deadline_publication_v1':
+    value={status:'PUBLICATION_PENDING',expectation_id:id,expectation_receipt_sha256:sha,execution_authorized:false};break;
+   case 'record_ppf_business_deadline_publication_v1':
+    value={expectation_id:id,expectation_receipt_sha256:sha,message_id:'signed-message',execution_authorized:false};break;
+   case 'observe_ppf_business_deadline_v1':
+    value={status:++observed===1?'OBSERVATION_RECORDED':'OBSERVATION_ALREADY_RECORDED',receipt:sha,executionAuthorized:false};break;
+   case 'read_exact_ceo_deadline_review_event_v1':value=event;break;
+   case 'claim_exact_ceo_deadline_review_v1':
+    assert.deepEqual(args,[ownerId,shiftId,id,sha]);
+    claims++;
+    value=decision?recorded(decision):{status:'EXACT_CEO_DEADLINE_REVIEW_CLAIMED',claim_id:id,
+     observation_sha256:sha,basis:{...event,evidence},model_inquiry_authorized:true,execution_authorized:false};break;
+   case 'record_exact_ceo_deadline_decision_v1':
+    assert.deepEqual(args.slice(0,5),[ownerId,shiftId,id,sha,id]);
+    records++;
+    decision=JSON.parse(args[5]);
+    throw Error('reply lost after durable commit');
+   default:throw Error('Unexpected Ledger call: '+name);
+  }
+  return {rows:[{value}]};
+ }};
+ const review=()=>bindExecutiveDeadlineDecision({ledger,readMission:async owner=>{
+  assert.equal(owner,ownerId);
+  return {status:'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY',owner_id:ownerId,
+   execution_authorized:false,goal_mutation_authorized:false,goal_outcome_verified:false,
+   mission:{goal_id:'user-goal:'+'a'.repeat(32),goal_transition_receipt_id:id,goal_revision:2,
+    source_ref:'supabase:reality_chat_messages:'+id,title:'Prepare the first pilot',user_confirmed:true}};
+ },review:async context=>{
+  models++;
+  assert.equal(context.objective,'Prepare the first pilot');
+  assert.equal(context.past.at_checkpoint.observed_status,'INDEPENDENT_VERIFIER_UNAVAILABLE');
+  assert.equal(context.present.choices[0].current_state,'DEADLINE_DUE_OUTCOME_UNVERIFIED');
+  assert.equal(context.present.choices[0].non_occurrence_verified,false);
+  return {choice:'w1',reason:'Independently reconcile the outcome before intervening.'};
+ }});
+ const queue={handleNodeCallback:fn=>fn,async send(_topic,body){payload=body;return {messageId:'signed-message'};}};
+ const bind=()=>bindDeadlineQualification({ledger,queue,environment:'preview',enabled:true,
+  now:()=>base+2000,onExecutiveReviewEvidence:review()});
+ await bind().publishSaved({ownerId,shiftId,expectationId:id});
+ await assert.rejects(bind().queueCallback(payload,{topicName:DEADLINE_TOPIC}),/reply lost after durable commit/);
+ assert.equal((await bind().queueCallback(payload,{topicName:DEADLINE_TOPIC})).status,'OBSERVATION_ALREADY_RECORDED');
+ assert.deepEqual([claims,models,records],[2,1,1]);
+ assert.equal(decision.disposition,'REVIEW_EXPECTATION');
+ assert.equal(decision.mission_receipt_id,id);
+ assert.equal(decision.mission_revision,2);
 });
