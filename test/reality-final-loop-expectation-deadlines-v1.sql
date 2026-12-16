@@ -227,6 +227,10 @@ BEGIN
  IF r->>'status' IS DISTINCT FROM 'OBSERVATION_RECORDED' OR first_receipt IS NULL
    OR r->>'executionAuthorized' IS DISTINCT FROM 'false'
  THEN RAISE EXCEPTION 'OBSERVATION_MISSING: %',r; END IF;
+ -- This statement began before the deadline. The immutable receipt, not
+ -- a clock reset or a fresh statement, makes the expectation due.
+ IF pg_catalog.statement_timestamp()>=due OR pg_catalog.clock_timestamp()<due
+ THEN RAISE EXCEPTION 'CEO_DEADLINE_CLOCK_FIXTURE_DID_NOT_CROSS_DEADLINE'; END IF;
  event:=reality_internal.read_exact_ceo_deadline_review_event_v1(o,s,e,first_receipt);
  IF event->>'status' IS DISTINCT FROM 'CEO_DEADLINE_REVIEW_EVIDENCE_READY'
   OR event->>'observation_sha256' IS DISTINCT FROM first_receipt
@@ -234,6 +238,7 @@ BEGIN
   OR event->>'execution_authorized' IS DISTINCT FROM 'false'
   OR event#>>'{evidence,status}' IS DISTINCT FROM 'INDEPENDENT_VERIFIER_UNAVAILABLE'
   OR event#>>'{evidence,non_occurrence_verified}' IS DISTINCT FROM 'false'
+  OR event#>>'{evidence,checkpoint_due}' IS DISTINCT FROM 'true'
   OR reality_internal.read_exact_ceo_deadline_review_event_v1(gen_random_uuid(),s,e,first_receipt) IS NOT NULL
   OR reality_internal.read_exact_ceo_deadline_review_event_v1(o,gen_random_uuid(),e,first_receipt) IS NOT NULL
   OR reality_internal.read_exact_ceo_deadline_review_event_v1(o,s,e,receipt) IS NOT NULL

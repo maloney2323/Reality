@@ -163,7 +163,7 @@ CREATE OR REPLACE FUNCTION reality_internal.project_business_deadline_for_ceo_v1
  a reality_internal.owner_business_original_effect_approvals_v1
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path TO '' AS $fn$
 DECLARE basis jsonb:=a.ppf_business_deadline_basis; obs jsonb:=a.ppf_business_deadline_observation;
- proof jsonb; chronology jsonb; state text; due boolean;
+ proof jsonb; chronology jsonb; state text; due boolean; observed_at timestamptz;
 BEGIN
  IF basis IS NULL OR a.ppf_business_expectation_id IS NULL OR a.ppf_business_due_at IS NULL
   OR NOT pg_catalog.isfinite(a.ppf_business_due_at)
@@ -175,7 +175,16 @@ BEGIN
   OR obs->>'execution_authorized' IS DISTINCT FROM 'false' OR obs->>'observation_only' IS DISTINCT FROM 'true'
   OR obs->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
      pg_catalog.convert_to((obs-'receipt_sha256')::text,'UTF8')),'hex')) THEN RETURN NULL; END IF;
- due:=a.ppf_business_due_at<=pg_catalog.statement_timestamp();
+ -- Use the statement clock for unobserved work. A verified native
+ -- observation carries its own authoritative time; a long statement may
+ -- have started before that deadline even though it can read the receipt.
+ IF obs IS NOT NULL THEN
+  observed_at:=(obs->>'observed_at')::timestamptz;
+  IF observed_at IS NULL OR NOT pg_catalog.isfinite(observed_at)
+   OR (obs->>'due_at')::timestamptz IS DISTINCT FROM a.ppf_business_due_at
+   OR observed_at<a.ppf_business_due_at THEN RETURN NULL; END IF;
+ END IF;
+ due:=observed_at IS NOT NULL OR a.ppf_business_due_at<=pg_catalog.statement_timestamp();
  state:=CASE WHEN due THEN 'DEADLINE_DUE_OUTCOME_UNVERIFIED' ELSE 'BUSINESS_DEADLINE_NOT_DUE' END;
  -- Fresh proof can change the current assessment, not the prior observation.
  BEGIN
