@@ -47,5 +47,19 @@
       "source": "/shifts",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/reality/ppf-deadline-queue.js": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "reality-ppf-deadline-confirmation-qualification-v1"
+        },
+        {
+          "type": "queue/v2beta",
+          "topic": "reality-ppf-deadline-qualification-v1"
+        }
+      ]
+    }
+  }
 }

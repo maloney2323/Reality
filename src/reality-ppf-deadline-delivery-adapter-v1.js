@@ -1,0 +1,100 @@
+import { createHash } from 'node:crypto';
+
+// Draft qualification only. Bind the SDK and the exact, evidence-only Ledger
+// operation from the isolated consumer, not from a public HTTP route.
+export const DEADLINE_TOPIC = 'reality-ppf-deadline-qualification-v1';
+const DAY = 86_400;
+const MAX_DELAY = 7 * DAY - DAY;
+const SCHEMA = 'reality-ppf-deadline-wake-v1';
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const SHA = /^sha256:[0-9a-f]{64}$/;
+const acknowledged = new Set(['OBSERVATION_RECORDED', 'OBSERVATION_ALREADY_RECORDED', 'EXPECTATION_SUPERSEDED']);
+
+function timestamp(value) {
+ const ms = typeof value === 'string' ? Date.parse(value) : NaN;
+ return Number.isFinite(ms) && new Date(ms).toISOString() === value ? ms : NaN;
+}
+
+function exactPayload(value) {
+ return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+  Object.keys(value).length === 3 && value.schema === SCHEMA &&
+  typeof value.expectationId === 'string' && UUID.test(value.expectationId) &&
+  typeof value.binding === 'string' && SHA.test(value.binding);
+}
+
+function envelope(e, id) {
+ if (!e || e.expectationId !== id || !UUID.test(id) || !UUID.test(e.ownerId ?? '') ||
+     !SHA.test(e.continuityHead ?? '') ||
+     !SHA.test(e.expectationReceipt ?? '') || !Number.isFinite(timestamp(e.dueAt))) return null;
+ const saved=e.kind==='OWNER_CONFIRMED_SAVED_REQUEST_DEADLINE';
+ if (saved ? !UUID.test(e.sourceId??'') :
+     e.kind!=='OWNER_CONFIRMED_BUSINESS_DEADLINE'||!UUID.test(e.continuityRootId??'')||
+     !Number.isSafeInteger(e.revision)||e.revision<1) return null;
+ const binding = 'sha256:' + createHash('sha256').update(JSON.stringify([
+  SCHEMA, e.expectationId, e.ownerId, saved?e.sourceId:e.continuityRootId, e.continuityHead,
+  saved?null:e.revision, e.expectationReceipt, e.kind, e.dueAt
+ ])).digest('hex');
+ return { schema: SCHEMA, expectationId: id, binding };
+}
+
+export function createDeadlineQualificationAdapter({
+ environment, enabled, send, readExactExpectation, reconsiderExactExpectation, now = Date.now
+}) {
+ if (environment !== 'preview' || enabled !== true) throw new Error('DEADLINE_QUALIFICATION_DISABLED');
+ for (const fn of [send, readExactExpectation, reconsiderExactExpectation, now]) {
+  if (typeof fn !== 'function') throw new TypeError('DEADLINE_ADAPTER_BINDINGS_REQUIRED');
+ }
+
+ return {
+  // The caller must publish from a previously committed expectation and retain
+  // its pending delivery obligation durably until provider acceptance is known.
+  async schedule(expectationId) {
+   if (typeof expectationId !== 'string' || !UUID.test(expectationId)) return { status:'UNESTABLISHED_EXPECTATION' };
+   const entry = await readExactExpectation(expectationId);
+   if (entry?.status === 'NOT_FOUND' || entry?.status === 'SUPERSEDED') return { status:'UNESTABLISHED_EXPECTATION' };
+   if (entry?.status !== 'CURRENT') throw new Error('DEADLINE_LEDGER_UNAVAILABLE');
+   const e = entry.expectation;
+   const payload = envelope(e, expectationId);
+   if (!payload) return { status:'UNESTABLISHED_EXPECTATION' };
+   const clock = now();
+   if (!Number.isFinite(clock)) throw new Error('DEADLINE_CLOCK_UNAVAILABLE');
+   const delaySeconds = Math.max(0, Math.ceil((timestamp(e.dueAt) - clock) / 1000));
+   if (delaySeconds > MAX_DELAY) return { status:'DEADLINE_BEYOND_DELIVERY_WINDOW' };
+   // Retain a full extra day for interrupted delivery. Deduplication here is
+   // only an optimization, never a substitute for the immutable Ledger receipt.
+   const result = await send(DEADLINE_TOPIC, payload, {
+    delaySeconds, retentionSeconds: delaySeconds + DAY,
+    idempotencyKey: payload.binding.slice(7)
+   });
+   if (typeof result?.messageId !== 'string' || !result.messageId) throw new Error('DEADLINE_PUBLISH_UNCONFIRMED');
+   return { status:'DELIVERY_ACCEPTED_NOT_OBSERVED', messageId:result.messageId };
+  },
+
+  // Use only inside the authenticated QueueClient callback. A thrown error
+  // leaves delivery unacknowledged for retry. The queue never supplies identity,
+  // deadline, or authority; the current expectation must be reread from Ledger.
+  async deliver(payload, metadata) {
+   if (!exactPayload(payload) || metadata?.topicName !== DEADLINE_TOPIC) return { status:'DELIVERY_REJECTED' };
+   const entry = await readExactExpectation(payload.expectationId);
+   if (entry?.status === 'SUPERSEDED' || entry?.status === 'NOT_FOUND') return { status:'EXPECTATION_NO_LONGER_CURRENT' };
+   if (entry?.status !== 'CURRENT') throw new Error('DEADLINE_LEDGER_UNAVAILABLE');
+   const e = entry.expectation;
+   const current = envelope(e, payload.expectationId);
+   if (!current || current.binding !== payload.binding) return { status:'EXPECTATION_NO_LONGER_CURRENT' };
+   const clock = now();
+   if (!Number.isFinite(clock) || clock < timestamp(e.dueAt)) throw new Error('DEADLINE_NOT_YET_DUE');
+   // The existing governed recorder must re-check this exact binding and the
+   // authoritative clock under its write lock, and return the existing receipt
+   // on replay. This function cannot call a worker, grant, retry, or business effect.
+   const result = await reconsiderExactExpectation({
+    expectationId: payload.expectationId, binding: payload.binding,
+    expectationReceipt: e.expectationReceipt
+   });
+   if (!acknowledged.has(result?.status) || result?.executionAuthorized !== false ||
+       (result.status !== 'EXPECTATION_SUPERSEDED' && !SHA.test(result.receipt ?? ''))) {
+    throw new Error('DEADLINE_RECONSIDERATION_UNCONFIRMED');
+   }
+   return { status: result.status };
+  }
+ };
+}
