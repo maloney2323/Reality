@@ -204,6 +204,36 @@ END $fn$;
 REVOKE ALL ON FUNCTION reality_internal.project_business_deadline_for_ceo_v1(
  reality_internal.owner_business_original_effect_approvals_v1) FROM PUBLIC,anon,authenticated,service_role;
 
+
+-- The committed observation is the replay-stable event identity. Independently
+-- reread it against current Continuity and outcome evidence before presenting
+-- it for executive review. This is not a worker claim or a model allowance.
+CREATE OR REPLACE FUNCTION reality_internal.read_exact_ceo_deadline_review_event_v1(
+ p_owner_id uuid,p_shift_id uuid,p_expectation_id uuid,p_observation_sha256 text
+) RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path TO '' AS $fn$
+DECLARE a reality_internal.owner_business_original_effect_approvals_v1; witness jsonb;
+BEGIN
+ IF p_owner_id IS NULL OR p_shift_id IS NULL OR p_expectation_id IS NULL
+  OR coalesce(p_observation_sha256,'') !~ '^sha256:[a-f0-9]{64}$' THEN RETURN NULL; END IF;
+ SELECT * INTO a FROM reality_internal.owner_business_original_effect_approvals_v1
+ WHERE owner_id=p_owner_id AND shift_id=p_shift_id AND ppf_business_expectation_id=p_expectation_id
+  AND ppf_business_deadline_observation->>'receipt_sha256'=p_observation_sha256;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ witness:=reality_internal.project_business_deadline_for_ceo_v1(a);
+ IF witness IS NULL OR witness->>'checkpoint_due' IS DISTINCT FROM 'true'
+  OR witness->>'receipt_sha256' IS DISTINCT FROM p_observation_sha256
+  OR coalesce(witness->>'recorded_observation_status','') NOT IN
+      ('DEADLINE_DUE_OUTCOME_UNVERIFIED','INDEPENDENT_VERIFIER_UNAVAILABLE')
+  OR coalesce(witness->>'status','') NOT IN ('DEADLINE_DUE_OUTCOME_UNVERIFIED','INDEPENDENT_VERIFIER_UNAVAILABLE')
+ THEN RETURN NULL; END IF;
+ RETURN pg_catalog.jsonb_build_object('status','CEO_DEADLINE_REVIEW_EVIDENCE_READY',
+  'observation_sha256',p_observation_sha256,'owner_id',a.owner_id,'shift_id',a.shift_id,
+  'expectation_id',p_expectation_id,'evidence',witness,'read_only',true,
+  'model_inquiry_authorized',false,'execution_authorized',false);
+END $fn$;
+REVOKE ALL ON FUNCTION reality_internal.read_exact_ceo_deadline_review_event_v1(uuid,uuid,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 -- Install after reality-final-loop-expectation-deadlines-v1.sql. Preserve the
 -- 16-row bound, show business deadlines first and mark any omissions.
 CREATE OR REPLACE FUNCTION public.reality_read_owner_ppf_expectation_deadlines_v1(p_owner_id uuid,p_shift_id uuid)

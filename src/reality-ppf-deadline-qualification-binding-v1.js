@@ -19,16 +19,35 @@ const savedRequestSql = {
 // For the isolated deployment entry points only. The caller binds the already
 // authenticated owner session (not req.body), an isolated exact Ledger
 // connection, and the official QueueClient. No production route is registered.
-export function bindDeadlineQualification({ environment, enabled, ledger, queue, now, scope = 'shift' }) {
+export function bindDeadlineQualification({ environment, enabled, ledger, queue, now, scope = 'shift', onExecutiveReviewEvidence = null }) {
  if (!['shift','saved-request'].includes(scope)) throw new Error('UNKNOWN_DEADLINE_SCOPE');
  const standalone = scope === 'saved-request';
+ if(onExecutiveReviewEvidence!==null&&(standalone||typeof onExecutiveReviewEvidence!=='function'))
+  throw new Error('CEO_REVIEW_REQUIRES_AUTHENTICATED_SHIFT_DEADLINE');
  const sql = standalone ? savedRequestSql : shiftSql;
  const call = async (key, args) => (await ledger.query(sql[key], args))?.rows?.[0]?.value;
  const read = id => call('read',[id]);
  const adapter = createDeadlineQualificationAdapter({
   environment, enabled, now, send:queue.send.bind(queue), readExactExpectation:read,
-  reconsiderExactExpectation:({expectationId,expectationReceipt}) =>
-   call('observe',[expectationId,expectationReceipt])
+  reconsiderExactExpectation:async({expectationId,expectationReceipt,ownerId,shiftId})=>{
+   const observation=await call('observe',[expectationId,expectationReceipt]);
+   if(!onExecutiveReviewEvidence||!['OBSERVATION_RECORDED','OBSERVATION_ALREADY_RECORDED'].includes(observation?.status)||
+     observation.executionAuthorized!==false||!/^sha256:[a-f0-9]{64}$/.test(observation.receipt??''))
+    return observation;
+   const event=(await ledger.query(
+    'select reality_internal.read_exact_ceo_deadline_review_event_v1($1,$2,$3,$4) as value',
+    [ownerId,shiftId,expectationId,observation.receipt]))?.rows?.[0]?.value;
+   if(event==null)return observation;
+   if(event.status!=='CEO_DEADLINE_REVIEW_EVIDENCE_READY'||event.owner_id!==ownerId||
+     event.shift_id!==shiftId||event.expectation_id!==expectationId||event.observation_sha256!==observation.receipt||
+     event.read_only!==true||event.model_inquiry_authorized!==false||event.execution_authorized!==false)
+    throw new Error('EXACT_CEO_REVIEW_EVENT_UNVERIFIED');
+   // The authenticated deadline transport supplies evidence only. A future
+   // consumer must separately reserve review authority and deduplicate by
+   // this receipt before doing model work. Callback failure retries delivery.
+   await onExecutiveReviewEvidence(event);
+   return observation;
+  }
  });
  async function publishSaved({ownerId,shiftId,sourceId,expectationId}) {
   const scopeId=standalone?sourceId:shiftId;

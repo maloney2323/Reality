@@ -88,7 +88,7 @@ export function createDeadlineQualificationAdapter({
    // on replay. This function cannot call a worker, grant, retry, or business effect.
    const result = await reconsiderExactExpectation({
     expectationId: payload.expectationId, binding: payload.binding,
-    expectationReceipt: e.expectationReceipt
+    expectationReceipt: e.expectationReceipt, ownerId:e.ownerId, shiftId:e.shiftId
    });
    if (!acknowledged.has(result?.status) || result?.executionAuthorized !== false ||
        (result.status !== 'EXPECTATION_SUPERSEDED' && !SHA.test(result.receipt ?? ''))) {

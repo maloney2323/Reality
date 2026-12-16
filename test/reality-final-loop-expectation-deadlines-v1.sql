@@ -179,7 +179,7 @@ DO $fn$
 DECLARE o uuid:=gen_random_uuid(); s uuid:=gen_random_uuid(); p uuid:=gen_random_uuid();
  e uuid:=gen_random_uuid(); org text:='work:'||repeat('4',32); ref text:='synthetic:confirmed-deadline';
  due timestamptz:=pg_catalog.clock_timestamp()+interval '1 second'; h text:='sha256:'||repeat('8',64);
- g jsonb; confirmed jsonb; r jsonb; first_receipt text; receipt text;
+ g jsonb; confirmed jsonb; r jsonb; event jsonb; first_receipt text; receipt text;
  late_p uuid:=gen_random_uuid(); late_e uuid:=gen_random_uuid();
 BEGIN
  INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
@@ -227,6 +227,22 @@ BEGIN
  IF r->>'status' IS DISTINCT FROM 'OBSERVATION_RECORDED' OR first_receipt IS NULL
    OR r->>'executionAuthorized' IS DISTINCT FROM 'false'
  THEN RAISE EXCEPTION 'OBSERVATION_MISSING: %',r; END IF;
+ event:=reality_internal.read_exact_ceo_deadline_review_event_v1(o,s,e,first_receipt);
+ IF event->>'status' IS DISTINCT FROM 'CEO_DEADLINE_REVIEW_EVIDENCE_READY'
+  OR event->>'observation_sha256' IS DISTINCT FROM first_receipt
+  OR event->>'model_inquiry_authorized' IS DISTINCT FROM 'false'
+  OR event->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR event#>>'{evidence,status}' IS DISTINCT FROM 'INDEPENDENT_VERIFIER_UNAVAILABLE'
+  OR event#>>'{evidence,non_occurrence_verified}' IS DISTINCT FROM 'false'
+  OR reality_internal.read_exact_ceo_deadline_review_event_v1(gen_random_uuid(),s,e,first_receipt) IS NOT NULL
+  OR reality_internal.read_exact_ceo_deadline_review_event_v1(o,gen_random_uuid(),e,first_receipt) IS NOT NULL
+  OR reality_internal.read_exact_ceo_deadline_review_event_v1(o,s,e,receipt) IS NOT NULL
+  OR has_function_privilege('service_role','reality_internal.read_exact_ceo_deadline_review_event_v1(uuid,uuid,uuid,text)','EXECUTE')
+ THEN RAISE EXCEPTION 'CEO_DEADLINE_EVENT_BASIS_OR_AUTHORITY_INVALID: %',event; END IF;
+ UPDATE reality_internal.current_continuity_fixture_v1 SET proof=g||'{"revision":4}'::jsonb;
+ IF reality_internal.read_exact_ceo_deadline_review_event_v1(o,s,e,first_receipt) IS NOT NULL
+ THEN RAISE EXCEPTION 'SUPERSEDED_CEO_DEADLINE_EVENT_READ'; END IF;
+ UPDATE reality_internal.current_continuity_fixture_v1 SET proof=g;
  UPDATE reality_internal.independent_verifier_fixture_v1 SET reachable=true;
  r:=reality_internal.observe_ppf_business_deadline_v1(e,receipt);
  IF r->>'status' IS DISTINCT FROM 'OBSERVATION_ALREADY_RECORDED' OR r->>'receipt' IS DISTINCT FROM first_receipt
@@ -252,6 +268,8 @@ BEGIN
    OR r#>>'{expectations,0,actual_event_at}' IS NOT NULL
    OR r#>>'{expectations,0,independent_verification_recorded_at}' IS NULL
  THEN RAISE EXCEPTION 'BUSINESS_DEADLINE_VERIFICATION_REWROTE_HISTORY: %',r; END IF;
+ IF reality_internal.read_exact_ceo_deadline_review_event_v1(o,s,e,first_receipt) IS NOT NULL
+ THEN RAISE EXCEPTION 'SETTLED_CEO_DEADLINE_EVENT_READ'; END IF;
  -- The owner confirmation arrived before the deadline; durable queue delivery
  -- was delayed until after it. A late callback must not rewrite that chronology.
  INSERT INTO reality_internal.owner_business_original_effect_approvals_v1
