@@ -270,6 +270,45 @@ test('Universe weighs two authorized reads, uses the exact selected receipt and 
  assert.equal(r.status,'UNIVERSE_WAKE_DECISION_RECORDED');
  assert.deepEqual(f.chosen,['read_2','read_2']);
 });
+test('a new business observation can reconsider prior advice after an authorized read and independent correction',async()=>{
+ const f=adaptiveFixture();
+ const prior={owner_id:owner,source_ref:source,read_only:true,execution_authorized:false,
+  independently_verified:false,anchor_receipt_sha256:sha('c'),decision_receipt_sha256:sha('d'),
+  known_at:'2026-12-15T11:00:00Z',findings:[{kind:'CONDITIONAL_POSSIBILITY',
+   finding:'The earlier shipment may have been accepted.',reconsider_if:'An independent recipient record contradicts the report.',
+   evidence_ids:['evidence_1']}]};
+ let modelCalls=0,stored;
+ const args={...f.args,async readExact(scope){
+  return {...await f.args.readExact(scope),prior_findings:prior,external_experiences:[experience('DISPROVEN')]};
+ },async selectEvidence({evidence,options}){
+  assert.deepEqual(evidence.map(e=>e.id),['evidence_1','evidence_2','evidence_3','evidence_4']);
+  assert.equal(options.length,2);
+  return {choice:'read_2'};
+ },async review({evidence,standalone,universePPF}){
+  modelCalls++;
+  assert.equal(standalone,true);
+  assert.equal(universePPF.course_comparison.existing_objective_required,false);
+  assert.match(evidence[2].observation,/consignment total/);
+  assert.equal(JSON.parse(evidence[3].observation).current_applicability_verified,false);
+  assert.equal(JSON.parse(evidence[4].observation).disposition,'DISPROVEN');
+  return {mode:'defer',next_step:'',reason:'The current exact read explains the count; the earlier acceptance claim was disproven.',
+   evidence_ids:['evidence_1','evidence_3','evidence_5']};
+ },async recordExact(s){
+  stored=s;
+  return f.args.recordExact(s);
+ }};
+ const first=await stimulateStandaloneUniverse(args);
+ assert.equal(first.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.equal(first.execution_authorized,false);
+ assert.equal(stored.prior_advisory_receipt_sha256,sha('d'));
+ assert.equal(stored.evidence_option_id,'read_2');
+ const replay=await stimulateStandaloneUniverse(args);
+ assert.equal(replay.recovered,true);
+ assert.equal(replay.decision_receipt_sha256,first.decision_receipt_sha256);
+ assert.equal(modelCalls,1);
+ assert.deepEqual(f.chosen,['read_2','read_2']);
+});
+
 test('Universe stops without reading more when no option is worth it, or no model budget is reserved',async()=>{
  for(const config of [{choice:'none'},{reserved:false}]){
   const f=adaptiveFixture(config);
