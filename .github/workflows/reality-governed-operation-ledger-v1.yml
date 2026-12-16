@@ -50,7 +50,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # Repository tests use node:module stripTypeScriptTypes.
+          node-version: 22
       - name: Run npm test
         id: node_tests
         shell: bash
