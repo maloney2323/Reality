@@ -277,6 +277,21 @@ export function projectExecutiveDeadlineOversight({readback,timeHorizon,ownerId,
   expectations:Object.freeze(rows),...base});
 }
 
+// Preserve what was knowable at the original checkpoint separately from
+// the current verifier state. Only the exact current business expectation
+// can contribute a prior observation; a worker lease is not a deadline.
+function priorBusinessCheckpoint(x){
+ const observed=x.chronology?.checkpoint_observed_at;
+ const expected=x.expected_business_completion_at;
+ if(x.checkpoint_kind!=='OWNER_CONFIRMED_BUSINESS_DEADLINE'||x.expectation_basis_current!==true||
+    !/^sha256:[a-f0-9]{64}$/.test(x.observation_receipt_sha256??'')||
+    !['INDEPENDENT_VERIFIER_UNAVAILABLE','DEADLINE_DUE_OUTCOME_UNVERIFIED','INDEPENDENT_OUTCOME_VERIFIED'].includes(x.recorded_observation_status)||
+    typeof observed!=='string'||typeof expected!=='string'||
+    !Number.isFinite(Date.parse(observed))||!Number.isFinite(Date.parse(expected))||
+    Date.parse(observed)<Date.parse(expected))return null;
+ return Object.freeze({status:x.recorded_observation_status,observed_at:observed});
+}
+
 // Contextual attention only. The existing canonical ordering, queue, signed
 // claims, and verifier results are deliberately not modified by this review.
 export async function assessExecutiveAttention({
@@ -326,6 +341,8 @@ export async function assessExecutiveAttention({
     checkpoint_kind:x.checkpoint_kind,expected_business_completion_at:x.expected_business_completion_at,
     completion_timing:x.completion_timing??'UNKNOWN',requires_current_evidence_recheck:x.requires_current_evidence_recheck,
     checkpoint_due:x.checkpoint_due,expectation_basis_current:x.expectation_basis_current,
+    ...(x.checkpoint_kind==='OWNER_CONFIRMED_BUSINESS_DEADLINE'?
+     {prior_observation:priorBusinessCheckpoint(x)}:{}),
     non_occurrence_verified:false}))}:{}),
    // Carry established distinctions that influence priority, without
    // converting qualification or an unresolved effect into permission.

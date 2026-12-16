@@ -342,6 +342,10 @@ test('CEO can judge one unresolved business expectation without claiming failure
  const review=async context=>{
   coverage=context.present.deadline_evidence_coverage;
   assert.equal(context.present.choices[0].expectation_checkpoints[0].non_occurrence_verified,false);
+  assert.deepEqual(context.present.choices[0].expectation_checkpoints[0].prior_observation,
+   {status:'INDEPENDENT_VERIFIER_UNAVAILABLE',observed_at:'2026-01-01T00:10:00.000Z'});
+  assert.equal(context.present.choices[0].expectation_checkpoints[0].status,'DEADLINE_DUE_OUTCOME_UNVERIFIED');
+  assert.ok(!JSON.stringify(context).includes(sha('e')));
   return reviewExecutiveAttention({context,apiKey:'test',fetchImpl:async(_url,opts)=>{
    calls++;
    assert.deepEqual(JSON.parse(opts.body).text.format.schema.properties.choice.enum,['defer','w1']);
@@ -351,7 +355,10 @@ test('CEO can judge one unresolved business expectation without claiming failure
  };
  const current={status:'EXECUTIVE_DEADLINE_OVERSIGHT_READ_ONLY',coverage_complete:false,expectations:[{
   original_work_id:work,source_ref:source,checkpoint_kind:'OWNER_CONFIRMED_BUSINESS_DEADLINE',
-  expectation_basis_current:true,requires_current_evidence_recheck:true,status:'DEADLINE_DUE_OUTCOME_UNVERIFIED'}]};
+  expectation_basis_current:true,requires_current_evidence_recheck:true,status:'DEADLINE_DUE_OUTCOME_UNVERIFIED',
+  expected_business_completion_at:'2026-01-01T00:00:00.000Z',
+  recorded_observation_status:'INDEPENDENT_VERIFIER_UNAVAILABLE',observation_receipt_sha256:sha('e'),
+  chronology:{checkpoint_observed_at:'2026-01-01T00:10:00.000Z'}}]};
  const run=deadline_oversight=>assessExecutiveAttention({executive:{...executive,deadline_oversight},timeHorizon,review});
  assert.equal(await run(null),null);
  assert.equal(await run({...current,expectations:[{...current.expectations[0],requires_current_evidence_recheck:false}]}),null);
@@ -362,6 +369,18 @@ test('CEO can judge one unresolved business expectation without claiming failure
  assert.equal(advice.original_job_completed,false);
  assert.equal(coverage,'PARTIAL');
  assert.equal(calls,1);
+ // A prior observation with no receipt or impossible chronology is not passed as history.
+ for(const patch of [{observation_receipt_sha256:null},
+  {chronology:{checkpoint_observed_at:'2025-12-31T23:59:59.000Z'}}]){
+  const bad={...current,expectations:[{...current.expectations[0],...patch}]};
+  let history;
+  const advice=await assessExecutiveAttention({executive:{...executive,deadline_oversight:bad},timeHorizon,review:async ctx=>{
+   history=ctx.present.choices[0].expectation_checkpoints[0].prior_observation;
+   return {choice:'defer',reason:'No grounded historical checkpoint.'};
+  }});
+  assert.equal(history,null);
+  assert.equal(advice.status,'EXECUTIVE_ATTENTION_DEFERRED');
+ }
 
  // A due check, then an authoritative verifier outage: rethink once. A
  // later material change invalidates the second recommendation too.
@@ -377,6 +396,8 @@ test('CEO can judge one unresolved business expectation without claiming failure
    timeHorizon,guard,review:async ctx=>{
     const status=ctx.present.choices[0].expectation_checkpoints[0].status;
     choices.push(status);
+    assert.equal(ctx.present.choices[0].expectation_checkpoints[0].prior_observation?.status,
+     'INDEPENDENT_VERIFIER_UNAVAILABLE');
     return status==='INDEPENDENT_VERIFIER_UNAVAILABLE'?
      {choice:'defer',reason:'The verifier is unavailable.'}:{choice:'w1',reason:'Check whether the result arrived.'};
    },reread:async()=>({guard,missionEvidence:{mission,owner_id:owner,
