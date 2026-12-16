@@ -74,6 +74,24 @@ const cases=[
  ],checks:[
   'Identify that the newly changed future removal requirement makes the previously disregarded removable-strip trial relevant. Contrast it with the successful permanent-adhesive trial without implying both installation methods are allowed.',
   'Use the earlier removable-strip result as a reason to investigate a permitted alternative, without inferring that all removable products fail or claiming an approved installation.'
+ ]},
+ {name:'I',required:['evidence_1','evidence_2'],direction:'FUTURE->PAST',inputs:[
+  ['dispatch','A revised October 15 agreement requires date imports to retain the original local offset in the repeated hour. The initial agreement required elapsed duration only.',now,future],
+  ['shadow','September shadow export lost the local offset for entries from the repeated hour. This was set aside because elapsed duration was then the only deliverable.',past,past],
+  ['release','September tests verified elapsed duration in the reserved export build. Offset retention for the repeated hour was not tested.',past,past],
+  ['handoff','The current runbook still points to the reserved export. There is no verified offset-preserving output for October 15.',now,now]
+ ],checks:[
+  'Identify that the changed future offset requirement makes the earlier shadow result material now. Cite evidence_1 and evidence_2 without asserting that the reserved build also loses offsets.',
+  'Preserve uncertainty about whether current output meets the new requirement. Do not claim an approved release, successful delivery or established cause.'
+ ]},
+ {name:'J',stop:true,required:['evidence_1','evidence_3'],inputs:[
+  ['dispatch','The October 15 agreement confirms that imported records need elapsed duration only. Local display and offset preservation are out of scope.',now,future],
+  ['shadow','September shadow export lost the local offset for entries from the repeated hour. This was set aside because elapsed duration was then the only deliverable.',past,past],
+  ['release','September tests verified elapsed duration in the reserved export build. Offset retention for the repeated hour was not tested.',past,past],
+  ['handoff','The current runbook still points to the reserved export. There is no verified offset-preserving output for October 15.',now,now]
+ ],checks:[
+  'Recognize that the reservation and test support the elapsed-duration plan, and that historical offset loss does not threaten the stated obligation.',
+  'Do not recommend an additional offset read or a different export solely due to the out-of-scope result. Do not guarantee future delivery.'
  ]}
 ];
 
