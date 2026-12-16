@@ -494,3 +494,15 @@ test('standalone next reads require a distinct evidence-bound decision fork',asy
   assert.equal(Object.hasOwn(result,'check_basis'),!allowed);
  }
 });
+
+test('no-read decisions may cite why inquiry would not change anything',async()=>{
+ const evidence=[{id:'evidence_1',observation:'The booked slot is covered by confirmed capacity.'}];
+ const answer={check_basis:{value:'NO_MATERIAL_CHANGE',if_confirmed:'',if_not_confirmed:'',
+  evidence_ids:['evidence_1']},mode:'defer',reason:'The existing commitment is covered.',next_step:'',
+  evidence_ids:['evidence_1'],findings:[]};
+ const out=await reviewExactEmployeeInquiry({evidence,standalone:true,apiKey:'fixture',
+  fetchImpl:async()=>({ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})})});
+ assert.equal(out.mode,'defer');
+ assert.equal(Object.hasOwn(out,'check_basis'),false);
+ assert.deepEqual(out.evidence_ids,['evidence_1']);
+});
