@@ -772,7 +772,7 @@ export async function returnConfirmedEvidenceRead({
 // claimExact must claim the persisted event against the current owner grant
 // and model budget in one transaction; receipt flags do not grant authority.
 export async function stimulateStandaloneUniverse({
- delivery,claimExact,readExact,recordExact,review,selectEvidence,now=Date.now
+ delivery,claimExact,readExact,recordExact,claimReconsideration,review,selectEvidence,now=Date.now
 }={}){
  const hold=status=>Object.freeze({status,execution_authorized:false});
  const keys=['event_id','owner_id','kind','source_ref','evidence_receipt_sha256'];
@@ -783,6 +783,7 @@ export async function stimulateStandaloneUniverse({
     !['EXTERNAL_BUSINESS_OBSERVATION','TEMPORAL_OBSERVATION'].includes(delivery.kind)||
     !sourceRef(delivery.source_ref)||!signedShiftSHA.test(delivery.evidence_receipt_sha256||'')||
     [claimExact,readExact,recordExact,now].some(fn=>typeof fn!=='function')||
+    (claimReconsideration!==undefined&&typeof claimReconsideration!=='function')||
     (review!==undefined&&typeof review!=='function')||
     (selectEvidence!==undefined&&typeof selectEvidence!=='function'))
   return hold('UNIVERSE_WAKE_SCOPE_UNVERIFIED');
@@ -945,13 +946,50 @@ export async function stimulateStandaloneUniverse({
   sourceReadback:{status:'CURRENT_SOURCE_READBACK_VERIFIED',source_ref:scope.source_ref,
    provider_proof_sha256:anchor.evidence_basis_sha256,provider_checked_at:anchor.known_at}
  }):{present:{temporal_observation:JSON.parse(anchor.untrusted_observation)},execution_authorized:false};
- const output=await (review??reviewExactEmployeeInquiry)({evidence:rows,
-  universePPF:{...ppf,evidence_horizons:projectStandaloneInquiryHorizons(rows)},standalone:true});
- const decision=validateStandaloneUniverseDecision(output,id=>rows.some(row=>row.id===id));
- if(!decision||scope.kind==='TEMPORAL_OBSERVATION'&&
-    (!decision.evidence_ids.includes('evidence_1')||
-     decision.findings?.some(f=>!f.evidence_ids.includes('evidence_1'))))
-  return hold('UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND');
+ const reasoner=review??reviewExactEmployeeInquiry;
+ const context={evidence:rows,universePPF:{...ppf,evidence_horizons:projectStandaloneInquiryHorizons(rows)},standalone:true};
+ const validId=id=>rows.some(row=>row.id===id);
+ const check=output=>{
+  const decision=validateStandaloneUniverseDecision(output,validId);
+  if(scope.kind==='TEMPORAL_OBSERVATION'&&decision&&
+     (!decision.evidence_ids.includes('evidence_1')||
+      decision.findings?.some(f=>!f.evidence_ids.includes('evidence_1'))))return null;
+  return decision;
+ };
+ const output=await reasoner(structuredClone(context));
+ let decision=check(output);
+ if(!decision&&output&&claimReconsideration){
+  // The private adapter must atomically consume one separate correction allowance for this
+  // event, lease and basis. It must not mint an allowance on delivery or retry.
+  const rejected=JSON.stringify(output);
+  if(rejected.length<=6000){
+   const fresh=await read(selected);
+   if(!fresh||seal(fresh)!==basis)return hold('UNIVERSE_WAKE_BASIS_CHANGED');
+   const rejection_sha256=digest(output);
+   const attempt=await claimReconsideration(Object.freeze({...request,basis_sha256:basis,rejection_sha256}));
+   if(matches(attempt)&&confined(attempt)&&attempt.model_inquiry_authorized===true&&
+      attempt.status==='UNIVERSE_RECONSIDERATION_CLAIMED'&&attempt.claim_id===request.claim_id&&
+      attempt.basis_sha256===basis&&attempt.rejection_sha256===rejection_sha256){
+    const unknown=[...(Array.isArray(output.evidence_ids)?output.evidence_ids:[]),
+     ...(Array.isArray(output.findings)?output.findings.flatMap(f=>[
+      ...(Array.isArray(f?.evidence_ids)?f.evidence_ids:[]),
+      ...(Array.isArray(f?.temporal_links)?f.temporal_links.flatMap(l=>
+       Array.isArray(l?.evidence_ids)?l.evidence_ids:[]):[])
+     ]):[])].some(id=>!validId(id));
+    const unboundLink=Array.isArray(output.findings)&&output.findings.some(f=>
+     Array.isArray(f?.temporal_links)&&f.temporal_links.some(l=>
+      Array.isArray(l?.evidence_ids)&&l.evidence_ids.some(id=>
+       !Array.isArray(f.evidence_ids)||!f.evidence_ids.includes(id))));
+    const deficiency=unknown?'UNKNOWN_EVIDENCE_REFERENCE':unboundLink?'LINK_CITATION_MISSING_FROM_FINDING':
+     scope.kind==='TEMPORAL_OBSERVATION'&&validateStandaloneUniverseDecision(output,validId)?
+      'DEADLINE_ANCHOR_NOT_CITED':'FINDING_OR_LINK_CONTRACT_FAILED';
+    decision=check(await reasoner({...structuredClone(context),reconsideration:{
+     deficiency,rejected_answer:rejected
+    }}));
+   }
+  }
+ }
+ if(!decision)return hold('UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND');
  const current=await read(selected);
  if(!current||seal(current)!==basis)return hold('UNIVERSE_WAKE_BASIS_CHANGED');
  // This adapter must recheck current grant, evidence and lease AT recording.

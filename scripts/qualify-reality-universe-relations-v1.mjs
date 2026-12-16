@@ -77,7 +77,7 @@ async function grade(inputs,decision,checks){
 let passed=0;
 const reports=[];
 for(const [i,c] of cases.entries()){
- let rawModelDecision=null;
+ let rawModelDecision=null,reconsidered=false;
  try{
   const observations=c.inputs.map(([source,text,known_at,effective_at])=>({
    owner_id:owner,source_read_authorized:true,source_ref:'fixture:'+source,known_at,effective_at,
@@ -94,6 +94,12 @@ for(const [i,c] of cases.entries()){
     claim_id:claim,scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true}),
    readExact:async s=>({...s,...readOnly,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',
     model_inquiry_authorized:true,observations}),
+   // Synthetic-only allowance, not an installed or owner-authorized hosted grant.
+   claimReconsideration:async s=>{
+    if(reconsidered)return null;
+    reconsidered=true;
+    return {...s,...readOnly,status:'UNIVERSE_RECONSIDERATION_CLAIMED',model_inquiry_authorized:true};
+   },
    review:async context=>{
     rawModelDecision=await reviewExactEmployeeInquiry({...context,apiKey:key,model});
     return rawModelDecision;
@@ -122,9 +128,9 @@ for(const [i,c] of cases.entries()){
    (!x.answer_quote.trim()||!answerText.some(text=>text.includes(x.answer_quote)))?[n+1]:[]);
   const ok=explicitAbstention&&!absentCitations.length&&!ungroundedGrades.length&&
    scored.checks.every(x=>x.met)&&!scored.unsupported.length;
-  reports.push({case:c.name,ok,decision,criteria:c.checks,grading:scored,absentCitations,ungroundedGrades});
+  reports.push({case:c.name,ok,reconsidered,decision,criteria:c.checks,grading:scored,absentCitations,ungroundedGrades});
   if(ok)passed++;
- }catch(error){reports.push({case:c.name,ok:false,error:error.message,rawModelDecision});}
+ }catch(error){reports.push({case:c.name,ok:false,reconsidered,error:error.message,rawModelDecision});}
 }
 console.log(JSON.stringify({model,passed,total:cases.length,method:'synthetic sources; separate model grading against hidden criteria; not a hosted or statistical benchmark',reports},null,2));
 if(passed!==cases.length)process.exitCode=1;

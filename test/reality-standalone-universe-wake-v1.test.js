@@ -408,3 +408,53 @@ test('no meaningful relationship produces no temporal link, even with multiple d
  assert.equal(result.status,'UNIVERSE_WAKE_DECISION_RECORDED');
  assert.deepEqual(decision.findings,[]);
 });
+
+test('reconsideration can correct an advisory citation once under the same scoped evidence',async()=>{
+ const f=fixture();
+ let reviewed=0,claimed=0;
+ const r=await stimulateStandaloneUniverse({...f.args,
+  async claimReconsideration(s){
+   claimed++;
+   assert.equal(s.claim_id,claim);
+   assert.match(s.basis_sha256,/^sha256:[0-9a-f]{64}$/);
+   return {...s,...flags,model_inquiry_authorized:true,status:'UNIVERSE_RECONSIDERATION_CLAIMED'};
+  },
+  async review(input){
+   if(++reviewed===1)return {mode:'defer',reason:'Counts differ.',next_step:'',evidence_ids:['evidence_9']};
+   assert.equal(input.reconsideration.deficiency,'UNKNOWN_EVIDENCE_REFERENCE');
+   assert.equal(input.evidence.length,2);
+   return f.args.review(input);
+  }
+ });
+ assert.equal(r.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.equal(r.execution_authorized,false);
+ assert.equal((await stimulateStandaloneUniverse(f.args)).recovered,true);
+ assert.deepEqual([reviewed,claimed],[2,1]);
+});
+test('no correction without a matching allowance, no third try and no write on changed evidence',async()=>{
+ for(const variant of ['no-claim','foreign','second-invalid','changed-before','changed-after']){
+  const f=fixture();
+  let reads=0,reviewed=0,claimed=0;
+  const r=await stimulateStandaloneUniverse({...f.args,
+   claimReconsideration:variant==='no-claim'?undefined:async s=>{
+    claimed++;
+    return {...s,...flags,owner_id:variant==='foreign'?event:owner,
+     status:'UNIVERSE_RECONSIDERATION_CLAIMED',model_inquiry_authorized:true};
+   },
+   async readExact(s){
+    const result=await f.args.readExact(s);
+    if(++reads===(variant==='changed-before'?2:variant==='changed-after'?3:99))
+     result.observations[1].evidence_basis_sha256=sha('f');
+    return result;
+   },
+   async review(){
+    const invalid=++reviewed===1||variant==='second-invalid';
+    return {mode:'defer',reason:'Counts differ.',next_step:'',evidence_ids:[invalid?'evidence_9':'evidence_1']};
+   },
+   recordExact:async()=>assert.fail('rejected or stale decision reached recording')
+  });
+  assert.equal(r.status,variant.startsWith('changed-')?'UNIVERSE_WAKE_BASIS_CHANGED':'UNIVERSE_WAKE_DECISION_NOT_EVIDENCE_BOUND');
+  assert.equal(reviewed,['second-invalid','changed-after'].includes(variant)?2:1);
+  assert.equal(claimed,['no-claim','changed-before'].includes(variant)?0:1);
+ }
+});
