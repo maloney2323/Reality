@@ -482,6 +482,7 @@ export const OPERATIONAL_INQUIRY_COURSE_GUIDANCE =
 
 export function projectOperationalInquiryHorizon({
   binding, scope, sourceRef, sourceReadback, qualifierReadback, mission, constraint, proofGates=[], guardedHistory=[],
+  scopedDiscovery=false,
 } = {}) {
   const sha = /^sha256:[a-f0-9]{64}$/;
   if (!sha.test(binding || '')) return null;
@@ -494,6 +495,9 @@ export function projectOperationalInquiryHorizon({
     sha.test(qualifierReadback.current_qualifier_receipt || '') &&
     Number.isFinite(Date.parse(qualifierReadback.observed_at || ''));
   const exact = provider || qualifier;
+  // Only the already authorized owner-discovery lane can reason without a
+  // goal. An absent goal does not upgrade a qualifier hint or unverified read.
+  const discovery = scopedDiscovery === true && provider;
   const head = provider ? sourceReadback.source_head_sha : qualifierReadback?.source_head;
   const expectedContract = qualifier && sha.test(qualifierReadback.expected_acceptance_contract_sha256 || '') ?
     qualifierReadback.expected_acceptance_contract_sha256 : null;
@@ -508,7 +512,8 @@ export function projectOperationalInquiryHorizon({
   });
   const basis = Object.freeze([binding, source.proof_ref, source.head_sha,
     mission?.goal_transition_receipt_id || null, ...(qualifier ? [expectedContract] : [])]);
-  const condition = constraint || (exact ? 'INDEPENDENT_PROOF_GATES_REMAIN' : 'EXACT_CURRENT_SOURCE_UNVERIFIED');
+  const condition = constraint || (discovery ? 'AUTHORIZED_OBSERVATION_OPEN_TO_NEW_POSSIBILITIES' :
+    exact ? 'INDEPENDENT_PROOF_GATES_REMAIN' : 'EXACT_CURRENT_SOURCE_UNVERIFIED');
   // An exact past outcome can inform a forecast, not certify it. Use only
   // observations already known by the current observation, from this source.
   // The caller is the existing guarded Universe experience projection.
@@ -534,13 +539,14 @@ export function projectOperationalInquiryHorizon({
   const basisId = 'sha256:' + digest([basis, scope, sourceRef, condition, proofGates]);
   // Scope the reasoning to one objective, observation and evidence set.
   // The existing signed-work basis stays unchanged; this is advisory context.
-  const comparison = exact && !constraint && (mission?.goal_transition_receipt_id || expectedContract) ?
+  const comparison = exact && !constraint && (discovery || mission?.goal_transition_receipt_id || expectedContract) ?
     Object.freeze({
       basis_id: 'sha256:' + digest([basisId, history]),
       current_source_proof: source.proof_ref,
       current_source_head: source.head_sha,
       current_source_observed_at: source.checked_at,
       objective_receipt_ref: mission?.goal_transition_receipt_id || null,
+      ...(discovery ? {scope: 'OWNER_SOURCE_DISCOVERY', existing_objective_required:false, goal_mutation_authorized:false} : {}),
       ...(expectedContract ? {expected_acceptance_contract_sha256: expectedContract} : {}),
       prior_verified_outcomes: Object.freeze(history),
       current_applicability_verified: false,

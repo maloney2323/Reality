@@ -594,3 +594,40 @@ test('shared Universe projection rejects qualifier evidence from another source 
  assert.notEqual(positive.course_comparison.basis_id,unavailable.course_comparison.basis_id);
  assert.equal(positive.basis_id,unavailable.basis_id,'signed record basis is unchanged');
 });
+
+test('authorized source discovery keeps Past, Present and Future usable before any goal exists',async()=>{
+ const observed={...provider,source_title:'Dispatch and returns, Tuesday',
+  source_body:'Truck 04 returned to Hub at 14:20 with 6 of 20 slots used. Pickup 431 was separately routed from River at 15:00. Required service checks passed.'};
+ const question='Could using the existing return trip for Pickup 431 avoid a separate trip without affecting service?';
+ const f=stub({source:observed,claimed:{...claim,source_title:observed.source_title},model:modelOutput({
+  question,investigation:'Avoiding a separate trip is a possible new efficiency objective, not an approved job or verified saving.',
+  next_proof:'Verify routes, remaining capacity and service time limits before proposing work.',
+  recommendation:'OWNER_REVIEW',inquiry_candidates:[{dimension:'FUTURE',category:'Route overlap',
+   epistemic_standing:'HYPOTHESIS',question,evidence_needed:'Compare timed pickup, load and return records.'}]
+ })});
+ const result=await generate({...f.options,readTime:async()=>({owner_id:owner,owner_scope_verified:true,read_only:true}),
+  readMission:async()=>{throw Error('NO_GOAL_SHOULD_NOT_REQUIRE_A_GOAL_REREAD')},
+  invokeModel:async payload=>{
+   const input=JSON.parse(payload.input[1].content[0].text);
+   assert.equal(input.customer_mission,null);
+   assert.equal(input.universe_ppf.present.objective,null);
+   assert.equal(JSON.stringify(input).includes(question),false);
+   const comparison=input.universe_ppf.future.course_comparison;
+   assert.equal(comparison.scope,'OWNER_SOURCE_DISCOVERY');
+   assert.equal(comparison.existing_objective_required,false);
+   assert.equal(comparison.objective_receipt_ref,null);
+   assert.equal(comparison.forecast_verified,false);
+   assert.equal(comparison.goal_mutation_authorized,false);
+   return f.options.invokeModel(payload);
+  }});
+ assert.equal(result.status,'EMPLOYEE_SOURCE_QUESTION_AND_INVESTIGATION_RECORDED');
+ assert.equal(result.recommendation,'OWNER_REVIEW');
+ assert.equal(result.execution_authorized,false);
+ assert.equal(result.new_original_jobs_created,0);
+ const record=f.calls.find(x=>x.name==='reality_record_owner_employee_time_inquiry_v1').body;
+ assert.equal(record.p_mission_goal_id,null);
+ assert.equal(record.p_mission_revision,null);
+ assert.equal(record.p_mission_receipt_id,null);
+ const binding=proof,sourceRef=ref;
+ assert.equal(projectOperationalInquiryHorizon({binding,sourceRef,scopedDiscovery:true}).course_comparison,null);
+});

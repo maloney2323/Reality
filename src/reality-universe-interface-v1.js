@@ -288,7 +288,7 @@ function projectTemporalInquiry({ownerId,sourceRef,time,incident,recurrence,sour
   scope:incident?[ownerId,incident.shift_id,incident.incident_id,incident.lease_id]:[ownerId,'owner-source-discovery'],
   sourceRef,sourceReadback,mission:discovery&&mission?freeze({title:mission.title,
    goal_transition_receipt_id:mission.goal_transition_receipt_id}):mission,constraint,proofGates:gates,
-  guardedHistory:history
+  guardedHistory:history,scopedDiscovery:discovery
  }):null;
  // Both observations came through the exact read-only source reader for
  // this signed incident. The prior observation survives as evidence of what
