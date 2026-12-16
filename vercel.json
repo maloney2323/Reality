@@ -53,11 +53,15 @@
       "experimentalTriggers": [
         {
           "type": "queue/v2beta",
-          "topic": "reality-ppf-deadline-confirmation-qualification-v1"
-        },
+          "topic": "reality-ppf-deadline-qualification-v1"
+        }
+      ]
+    },
+    "api/reality/ppf-deadline-confirmation-queue.js": {
+      "experimentalTriggers": [
         {
           "type": "queue/v2beta",
-          "topic": "reality-ppf-deadline-qualification-v1"
+          "topic": "reality-ppf-deadline-confirmation-qualification-v1"
         }
       ]
     }
