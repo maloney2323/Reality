@@ -18,7 +18,7 @@ CREATE TABLE reality_internal.governed_employee_completion_warrants_v1(
  governed_start_worker_run_id uuid,owner_id uuid,shift_id uuid);
 CREATE TABLE reality_internal.current_continuity_fixture_v1(proof jsonb);
 CREATE FUNCTION public.reality_read_final_loop_shared_continuity_guard_v1(uuid)
- RETURNS jsonb LANGUAGE sql STABLE AS $SELECT proof FROM reality_internal.current_continuity_fixture_v1$;
+ RETURNS jsonb LANGUAGE sql STABLE AS $fixture$SELECT proof FROM reality_internal.current_continuity_fixture_v1$fixture$;
 CREATE TABLE reality_internal.independent_verifier_fixture_v1(receipt jsonb, reachable boolean);
 INSERT INTO reality_internal.independent_verifier_fixture_v1 VALUES(NULL,true);
 CREATE FUNCTION reality_internal.read_provider_neutral_original_settlement_v1(uuid,uuid,text)
