@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {stimulateStandaloneUniverse} from '../src/reality-governed-auto-trigger-v1.0.js';
 import {reviewExactEmployeeInquiry} from '../src/reality-model-gateway-v0.1.js';
@@ -90,4 +91,137 @@ test('no supplied objective is required only in standalone gateway mode',async()
  assert.equal(await reviewExactEmployeeInquiry({evidence:[
   {id:'objective',observation:'not a standalone input'},...evidence
  ],standalone:true,fetchImpl}),null);
+});
+
+function experience(disposition='DISPROVEN'){
+ const claim='The recipient accepted the prior delivery.';
+ const target_claim_sha256='sha256:'+createHash('sha256').update(JSON.stringify(claim)).digest('hex');
+ const observation={
+  owner_id:owner,observation_id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+  source_ref:'provider:carrier:historic',receipt_sha256:sha('5'),known_at:'2026-12-15T01:00:00Z',
+  source_read_authorized:true,claim
+ };
+ const verification={
+  owner_id:owner,verification_id:'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',source_ref:'provider:recipient:historic',
+  receipt_sha256:sha('6'),verified_at:'2026-12-15T02:00:00Z',target_observation_id:observation.observation_id,
+  target_receipt_sha256:observation.receipt_sha256,target_claim_sha256,source_read_authorized:true,
+  schema:'reality-independent-external-outcome-readback-v1',read_only:true,execution_authorized:false,
+  standing:'CURRENT_VERIFIED',disposition
+ };
+ return {observation,verification};
+}
+test('historical external verification is available in the same objective-free inquiry, not as present truth',async()=>{
+ for(const disposition of ['CONFIRMED','DISPROVEN']){
+  const f=fixture(),item=experience(disposition);
+  const r=await stimulateStandaloneUniverse({...f.args,async readExact(scope){
+   return {...await f.args.readExact(scope),external_experiences:[item]};
+  },async review({evidence}){
+   const prior=JSON.parse(evidence[2].observation);
+   assert.equal(prior.disposition,disposition);
+   assert.equal(prior.current_applicability_verified,false);
+   assert.equal(prior.causal_explanation_verified,false);
+   assert.equal(prior.verification_receipt_sha256,item.verification.receipt_sha256);
+   return {mode:'defer',next_step:'',reason:'The earlier recipient record does not settle this delivery.',
+    evidence_ids:['evidence_1','evidence_3']};
+  }});
+  assert.equal(r.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ }
+});
+test('unscoped, circular, modified or not-yet-known verification never enters model context',async()=>{
+ for(const mutate of [
+  item=>{item.verification.owner_id=event;},
+  item=>{item.verification.source_ref=item.observation.source_ref;},
+  item=>{item.observation.claim='A different claim';},
+  item=>{item.verification.verified_at='2026-12-16T14:00:00Z';},
+  item=>{item.verification.source_read_authorized=false;},
+  item=>{item.verification.standing='SUPERSEDED';}
+ ]){
+  const f=fixture(),item=experience();
+  mutate(item);
+  const r=await stimulateStandaloneUniverse({...f.args,async readExact(scope){
+   return {...await f.args.readExact(scope),external_experiences:[item]};
+  },review:async()=>assert.fail('unqualified history reached the model')});
+  assert.equal(r.status,'UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
+ }
+});
+test('a withdrawn prior verification changes the record basis without overwriting history',async()=>{
+ const f=fixture(),item=experience();
+ let readCount=0;
+ const r=await stimulateStandaloneUniverse({...f.args,async readExact(scope){
+  const snapshot=await f.args.readExact(scope);
+  return {...snapshot,external_experiences:++readCount===1?[item]:[]};
+ },async review(){
+  return {mode:'defer',next_step:'',reason:'The historical failure is not proof of current failure.',
+   evidence_ids:['evidence_1','evidence_3']};
+ },recordExact:async()=>assert.fail('outdated experience reached commit')});
+ assert.equal(r.status,'UNIVERSE_WAKE_BASIS_CHANGED');
+ assert.equal(item.verification.standing,'CURRENT_VERIFIED');
+});
+
+function adaptiveFixture({reserved=true,choice='read_2',stale=false}={}){
+ const f=fixture();
+ const chosen=[];
+ const options=['carrier status','recipient log'].map((description,i)=>({
+  owner_id:owner,id:'read_'+(i+1),description,max_cost_units:i+1,
+  source_ref:'provider:inventory:option'+(i+1),basis_sha256:sha(String(i+7)),
+  read_only:true,exact_read_authorized:true
+ }));
+ return {chosen,args:{...f.args,
+  async claimExact(scope){return {...await f.args.claimExact(scope),follow_up_model_reserved:reserved};},
+  async readExact(scope){
+   const {evidence_option_id,evidence_option_sha256,...base}=scope;
+   const r={...await f.args.readExact(base),authorized_read_options:options};
+   if(!evidence_option_id)return r;
+   chosen.push(evidence_option_id);
+   const exact=options.find(item=>item.id===evidence_option_id);
+   assert.equal(evidence_option_sha256,exact.basis_sha256);
+   return {...r,selected_option_id:exact.id,selected_option_sha256:exact.basis_sha256,
+    selected_observation:{owner_id:owner,source_ref:exact.source_ref,source_read_authorized:true,
+     observation_receipt_sha256:stale&&chosen.length===2?sha('d'):sha('e'),evidence_basis_sha256:sha('3'),
+     known_at:when,observation:'Recipient confirmed eight units as the consignment total.'}};
+  },
+  async selectEvidence({evidence,options}){
+   assert.equal(evidence.length,2);
+   assert.deepEqual(options.map(({id,max_cost_units})=>[id,max_cost_units]),[['read_1',1],['read_2',2]]);
+   assert.ok(options.every(o=>!Object.hasOwn(o,'source_ref')));
+   return {choice};
+  },
+  async review({evidence}){
+   if(chosen.length){
+    assert.match(evidence[2].observation,/consignment total/);
+    return {mode:'defer',next_step:'',reason:'The additional evidence resolves the count uncertainty.',
+     evidence_ids:['evidence_1','evidence_3']};
+   }
+   return f.args.review({evidence,standalone:true,universePPF:{
+    course_comparison:{existing_objective_required:false}
+   }});
+  }
+ }};
+}
+test('Universe weighs two authorized reads, uses the exact selected receipt and rechecks it before recording',async()=>{
+ const f=adaptiveFixture();
+ const record=f.args.recordExact;
+ const r=await stimulateStandaloneUniverse({...f.args,async recordExact(basis){
+  assert.equal(basis.evidence_option_id,'read_2');
+  assert.equal(basis.evidence_option_sha256,sha('8'));
+  return record(basis);
+ }});
+ assert.equal(r.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+ assert.deepEqual(f.chosen,['read_2','read_2']);
+});
+test('Universe stops without reading more when no option is worth it, or no model budget is reserved',async()=>{
+ for(const config of [{choice:'none'},{reserved:false}]){
+  const f=adaptiveFixture(config);
+  const r=await stimulateStandaloneUniverse(f.args);
+  assert.equal(r.status,'UNIVERSE_WAKE_DECISION_RECORDED');
+  assert.deepEqual(f.chosen,[]);
+ }
+});
+test('a model cannot name a new endpoint; a stale selected read prevents recording',async()=>{
+ const fabricated=adaptiveFixture({choice:'read_99'});
+ assert.equal((await stimulateStandaloneUniverse(fabricated.args)).status,'UNIVERSE_FOLLOW_UP_CHOICE_UNVERIFIED');
+ assert.deepEqual(fabricated.chosen,[]);
+ const stale=adaptiveFixture({stale:true});
+ assert.equal((await stimulateStandaloneUniverse({...stale.args,
+  recordExact:async()=>assert.fail('stale selected evidence reached record')})).status,'UNIVERSE_WAKE_BASIS_CHANGED');
 });

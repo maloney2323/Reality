@@ -298,3 +298,40 @@ export function validateLearningChain(records = []) {
   }
   return Object.freeze({ valid: true, record_count: records.length, terminal_hash: records.length ? records[records.length - 1].learning_delta_hash || records[records.length - 1].outcome_hash || records[records.length - 1].ledger_entry_hash || records[records.length - 1].correction_hash || null : null });
 }
+
+// Project only from the separately read Verifier anchor, never from a model
+// response, provider body, or delivery request. The Ledger adapter must check
+// owner/source permissions and current standing in its record transaction.
+// An external outcome needs no Reality execution receipt, shift or objective.
+export function projectExternalOutcomeExperience({observation:o,verification:v,ownerId,asOf}={}){
+ const sha=/^sha256:[a-f0-9]{64}$/;
+ const id=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+ const ref=x=>typeof x==='string'&&!!x.trim()&&x.length<=1024;
+ const at=x=>typeof x==='string'?Date.parse(x):NaN;
+ if(!id.test(ownerId||'')||!Number.isFinite(asOf)||
+    o?.owner_id!==ownerId||v?.owner_id!==ownerId||
+    !ref(o.source_ref)||!ref(v.source_ref)||o.source_ref===v.source_ref||
+    !id.test(o.observation_id||'')||!id.test(v.verification_id||'')||
+    o.observation_id===v.verification_id||v.target_observation_id!==o.observation_id||
+    !sha.test(o.receipt_sha256||'')||!sha.test(v.receipt_sha256||'')||
+    o.receipt_sha256===v.receipt_sha256||v.target_receipt_sha256!==o.receipt_sha256||
+    o.source_read_authorized!==true||v.source_read_authorized!==true||
+    v.schema!=='reality-independent-external-outcome-readback-v1'||
+    v.read_only!==true||v.execution_authorized!==false||v.standing!=='CURRENT_VERIFIED'||
+    !['CONFIRMED','DISPROVEN'].includes(v.disposition)||
+    typeof o.claim!=='string'||!o.claim.trim()||o.claim.length>500||
+    v.target_claim_sha256!=='sha256:'+digest(o.claim)||
+    !Number.isFinite(at(o.known_at))||!Number.isFinite(at(v.verified_at))||
+    at(o.known_at)>at(v.verified_at)||at(v.verified_at)>asOf||
+    (o.effective_at!=null&&(!Number.isFinite(at(o.effective_at))||at(o.effective_at)>at(o.known_at))))return null;
+ return freeze({
+  kind:'INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME',
+  observation_id:o.observation_id,verification_id:v.verification_id,
+  observation_source_ref:o.source_ref,verification_source_ref:v.source_ref,
+  observation_receipt_sha256:o.receipt_sha256,verification_receipt_sha256:v.receipt_sha256,
+  externally_reported_claim:o.claim,disposition:v.disposition,
+  effective_at:o.effective_at??null,known_at:o.known_at,verified_at:v.verified_at,
+  current_applicability_verified:false,causal_explanation_verified:false,
+  execution_authorized:false
+ });
+}
