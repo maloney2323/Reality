@@ -218,23 +218,54 @@ export function projectExecutiveDeadlineOversight({readback,timeHorizon,ownerId,
     readback.execution_authorized!==false||!Array.isArray(readback.expectations)||readback.expectations.length>16)
   return empty('EXECUTIVE_DEADLINE_EVIDENCE_UNAVAILABLE');
  const rows=[];
+ let complete=readback.coverage_complete===true;
+ const businessKind='OWNER_CONFIRMED_BUSINESS_DEADLINE';
  for(const w of readback.expectations){
+  const business=w?.checkpoint_kind===businessKind;
+  const verified=w?.status==='INDEPENDENT_OUTCOME_VERIFIED';
+  const expectedStatus=business?
+   (w.checkpoint_due?'DEADLINE_DUE_OUTCOME_UNVERIFIED':'BUSINESS_DEADLINE_NOT_DUE'):
+   (w?.checkpoint_due?'CHECKPOINT_DUE_OUTCOME_UNVERIFIED':'CHECKPOINT_NOT_DUE');
   if(!w||w.execution_authorized!==false||w.retry_authorized!==false||w.non_occurrence_verified!==false||
-     !['INDEPENDENT_OUTCOME_VERIFIED','INDEPENDENT_VERIFIER_UNAVAILABLE','CHECKPOINT_DUE_OUTCOME_UNVERIFIED','CHECKPOINT_NOT_DUE'].includes(w.status)||
+     (!verified&&w.status!=='INDEPENDENT_VERIFIER_UNAVAILABLE'&&w.status!==expectedStatus)||
      !Number.isFinite(Date.parse(w.due_at))||typeof w.checkpoint_due!=='boolean'||
      !Number.isSafeInteger(w.continuity_revision)||w.continuity_revision<1||
      !/^sha256:[a-f0-9]{64}$/.test(w.continuity_head_sha256||'')||w.continuity_root_id!==p.continuity_root_id||
      (w.receipt_sha256!==null&&!/^sha256:[a-f0-9]{64}$/.test(w.receipt_sha256||'')))
    return empty('EXECUTIVE_DEADLINE_EVIDENCE_UNAVAILABLE');
-  if(!p.obligations.some(o=>o.original_work_id===w.original_work_id&&o.source_ref===w.source_ref))continue;
+  if(!p.obligations.some(o=>o.original_work_id===w.original_work_id&&o.source_ref===w.source_ref)){complete=false;continue;}
   const times=['actual_event_at','provider_observed_at','independent_verification_recorded_at',
    'understanding_asserted_at','checkpoint_observed_at'];
   if(times.some(key=>w[key]!=null&&(typeof w[key]!=='string'||!Number.isFinite(Date.parse(w[key]))))||
+     (business?(
+      w.business_deadline_status!==businessKind||w.expected_business_completion_at!==w.due_at||
+      typeof w.due_at!=='string'||!UUID.test(w.expectation_id??'')||
+      !/^sha256:[a-f0-9]{64}$/.test(w.expectation_receipt_sha256??'')||
+      (!verified&&times.slice(0,4).some(key=>w[key]!=null))||
+      (w.receipt_sha256===null?(w.recorded_observation_status!=null||w.checkpoint_observed_at!=null):
+       (!['INDEPENDENT_VERIFIER_UNAVAILABLE','INDEPENDENT_OUTCOME_VERIFIED','DEADLINE_DUE_OUTCOME_UNVERIFIED'].includes(w.recorded_observation_status)||w.checkpoint_observed_at==null))
+     ):(
+     (w.checkpoint_kind!=null&&w.checkpoint_kind!=='SIGNED_ATTEMPT_LEASE_CHECKPOINT')||
      w.expected_business_completion_at!=null||
-     (w.business_deadline_status!=null&&w.business_deadline_status!=='BUSINESS_DEADLINE_UNESTABLISHED'))
+     (w.business_deadline_status!=null&&w.business_deadline_status!=='BUSINESS_DEADLINE_UNESTABLISHED'))))
    return empty('EXECUTIVE_DEADLINE_EVIDENCE_UNAVAILABLE');
   const chronology=Object.freeze(Object.fromEntries(times.map(key=>[key,w[key]??null])));
   const current=w.continuity_revision===p.revision&&w.continuity_head_sha256===p.continuity_head_sha256;
+  if(business){
+   if(!current){complete=false;continue;}
+   // Provider observation and verification do not establish when the effect occurred.
+   const timing=chronology.actual_event_at===null?'UNKNOWN':
+    Date.parse(chronology.actual_event_at)<=Date.parse(w.due_at)?'ON_TIME':'LATE';
+   rows.push(Object.freeze({original_work_id:w.original_work_id,source_ref:w.source_ref,
+    checkpoint_kind:businessKind,checkpoint_at:w.due_at,checkpoint_due:w.checkpoint_due,
+    expectation_id:w.expectation_id,expectation_receipt_sha256:w.expectation_receipt_sha256,
+    expected_business_completion_at:w.due_at,business_deadline_status:businessKind,
+    completion_timing:timing,status:w.status,chronology,observation_receipt_sha256:w.receipt_sha256,
+    recorded_observation_status:w.recorded_observation_status??null,expectation_basis_current:true,
+    requires_current_evidence_recheck:!verified&&(w.checkpoint_due||w.status==='INDEPENDENT_VERIFIER_UNAVAILABLE'),
+    non_occurrence_verified:false,...base}));
+   continue;
+  }
   rows.push(Object.freeze({original_work_id:w.original_work_id,source_ref:w.source_ref,checkpoint_at:w.due_at,
    checkpoint_kind:'SIGNED_ATTEMPT_LEASE_CHECKPOINT',expected_business_completion_at:null,
    business_deadline_status:'BUSINESS_DEADLINE_UNESTABLISHED',chronology,
@@ -242,7 +273,7 @@ export function projectExecutiveDeadlineOversight({readback,timeHorizon,ownerId,
    expectation_basis_current:current,requires_current_evidence_recheck:!current&&w.status!=='INDEPENDENT_OUTCOME_VERIFIED',
    non_occurrence_verified:false,...base}));
  }
- return Object.freeze({status:'EXECUTIVE_DEADLINE_OVERSIGHT_READ_ONLY',coverage_complete:readback.coverage_complete===true,
+ return Object.freeze({status:'EXECUTIVE_DEADLINE_OVERSIGHT_READ_ONLY',coverage_complete:complete,
   expectations:Object.freeze(rows),...base});
 }
 
@@ -280,6 +311,8 @@ export async function assessExecutiveAttention({
    executive.deadline_oversight.expectations.filter(x=>x.original_work_id===row.original_work_id&&x.source_ref===row.source_ref):null;
   return Object.freeze({id:'w'+(i+1),current_state:o.decision,
    ...(checkpoints!==null?{expectation_checkpoints:checkpoints.map(x=>Object.freeze({status:x.status,
+    checkpoint_kind:x.checkpoint_kind,expected_business_completion_at:x.expected_business_completion_at,
+    completion_timing:x.completion_timing??'UNKNOWN',requires_current_evidence_recheck:x.requires_current_evidence_recheck,
     checkpoint_due:x.checkpoint_due,expectation_basis_current:x.expectation_basis_current,
     non_occurrence_verified:false}))}:{}),
    reason:o.reason??null,required_evidence_action:row.required_next_evidence_action,

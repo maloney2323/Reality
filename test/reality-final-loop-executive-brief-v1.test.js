@@ -265,3 +265,34 @@ test('deadline oversight treats missing evidence, a due expectation and a verifi
  assert.equal(assess({...base,expectations:[{...expectation,source_ref:'unrelated'}]}).expectations.length,0);
  assert.equal(assess({...base,expectations:[{...expectation,retry_authorized:true}]}).status,'EXECUTIVE_DEADLINE_EVIDENCE_UNAVAILABLE');
 });
+
+test('CEO separates a confirmed deadline from a lease, stale evidence, and verification delay',()=>{
+ const timeHorizon={present:{owner_id:owner,shift_id:shift,continuity_root_id:root,revision:7,
+  continuity_head_sha256:sha('a'),obligations:[{original_work_id:work,source_ref:source}]}};
+ const due='2026-01-01T10:00:00.000Z';
+ const row={original_work_id:work,source_ref:source,continuity_root_id:root,
+  continuity_revision:7,continuity_head_sha256:sha('a'),due_at:due,checkpoint_due:true,
+  status:'DEADLINE_DUE_OUTCOME_UNVERIFIED',non_occurrence_verified:false,execution_authorized:false,
+  retry_authorized:false,receipt_sha256:null,checkpoint_kind:'OWNER_CONFIRMED_BUSINESS_DEADLINE',
+  business_deadline_status:'OWNER_CONFIRMED_BUSINESS_DEADLINE',expected_business_completion_at:due,
+  expectation_id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',expectation_receipt_sha256:sha('e')};
+ const project=patch=>projectExecutiveDeadlineOversight({ownerId:owner,shiftId:shift,timeHorizon,
+  readback:{owner_id:owner,shift_id:shift,read_only:true,execution_authorized:false,
+   status:'PPF_EXPECTATION_DEADLINES_READ_ONLY',coverage_complete:true,expectations:[{...row,...patch}]}}).expectations[0];
+ assert.equal(project({})?.expected_business_completion_at,due);
+ assert.equal(project({}).non_occurrence_verified,false);
+ assert.equal(project({}).requires_current_evidence_recheck,true);
+ assert.equal(project({status:'INDEPENDENT_VERIFIER_UNAVAILABLE'}).retry_authorized,false);
+ assert.equal(project({continuity_revision:6}),undefined);
+ assert.equal(project({expectation_receipt_sha256:null}),undefined);
+ assert.equal(project({checkpoint_kind:'SIGNED_ATTEMPT_LEASE_CHECKPOINT'}),undefined);
+ assert.equal(project({expected_business_completion_at:'2026-01-02T10:00:00Z'}),undefined);
+ const proof={status:'INDEPENDENT_OUTCOME_VERIFIED',independent_verification_recorded_at:'2026-01-01T10:15:00Z',
+  provider_observed_at:'2026-01-01T10:14:00Z',receipt_sha256:sha('d'),
+  recorded_observation_status:'INDEPENDENT_VERIFIER_UNAVAILABLE',checkpoint_observed_at:due};
+ assert.equal(project(proof).completion_timing,'UNKNOWN');
+ assert.equal(project(proof).recorded_observation_status,'INDEPENDENT_VERIFIER_UNAVAILABLE');
+ assert.equal(project({...proof,actual_event_at:'2026-01-01T09:55:00Z'}).completion_timing,'ON_TIME');
+ assert.equal(project({...proof,actual_event_at:'2026-01-01T10:05:00Z'}).completion_timing,'LATE');
+ assert.equal(project({actual_event_at:'2026-01-01T10:05:00Z'}),undefined);
+});

@@ -199,10 +199,21 @@ BEGIN
   OR reality_internal.confirm_ppf_business_deadline_v1(o,p,e,due+interval '1 hour',h,NULL) IS NOT NULL
   OR reality_internal.observe_ppf_business_deadline_v1(e,receipt) IS NOT NULL
  THEN RAISE EXCEPTION 'EXPECTATION_CONFIRMATION_OR_PREMATURE_OBSERVATION: %',confirmed; END IF;
+ r:=public.reality_read_owner_ppf_expectation_deadlines_v1(o,s);
+ IF r#>>'{expectations,0,checkpoint_kind}' IS DISTINCT FROM 'OWNER_CONFIRMED_BUSINESS_DEADLINE'
+   OR r#>>'{expectations,0,status}' IS DISTINCT FROM 'INDEPENDENT_VERIFIER_UNAVAILABLE'
+   OR (r#>>'{expectations,0,expected_business_completion_at}')::timestamptz IS DISTINCT FROM due
+   OR r#>>'{expectations,0,expectation_receipt_sha256}' IS DISTINCT FROM receipt
+   OR r#>>'{expectations,0,retry_authorized}' IS DISTINCT FROM 'false'
+   OR public.reality_read_owner_ppf_expectation_deadlines_v1(gen_random_uuid(),s)->'expectations' IS DISTINCT FROM '[]'::jsonb
+ THEN RAISE EXCEPTION 'BUSINESS_DEADLINE_SCOPE: %',r; END IF;
  PERFORM pg_catalog.pg_sleep(1.1);
  UPDATE reality_internal.current_continuity_fixture_v1 SET proof=g||'{"revision":4}'::jsonb;
  r:=reality_internal.observe_ppf_business_deadline_v1(e,receipt);
  IF r->>'status' IS DISTINCT FROM 'EXPECTATION_SUPERSEDED' THEN RAISE EXCEPTION 'STALE_EXPECTATION: %',r; END IF;
+ r:=public.reality_read_owner_ppf_expectation_deadlines_v1(o,s);
+ IF r->'expectations' IS DISTINCT FROM '[]'::jsonb OR r->>'coverage_complete' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'CEO_STALE_DEADLINE: %',r; END IF;
  UPDATE reality_internal.current_continuity_fixture_v1 SET proof=g;
  -- Roll back before commit. The same expectation can be re-read and observed.
  BEGIN
@@ -222,6 +233,25 @@ BEGIN
   OR (SELECT ppf_business_deadline_observation->>'status' FROM reality_internal.owner_business_original_effect_approvals_v1
      WHERE packet_id=p) IS DISTINCT FROM 'INDEPENDENT_VERIFIER_UNAVAILABLE'
  THEN RAISE EXCEPTION 'ORIGINAL_UNCERTAINTY_REWRITTEN: %',r; END IF;
+ -- A new verification is not the event time and cannot rewrite the missed read.
+ UPDATE reality_internal.owner_business_original_effect_approvals_v1
+  SET provider_attempt_scope='{"attempt":"first"}'::jsonb WHERE packet_id=p;
+ UPDATE reality_internal.independent_verifier_fixture_v1 SET receipt=jsonb_build_object(
+  'status','INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK','independent_original_outcome_verified',true,
+  'receipt',jsonb_build_object('original_work_id',org,'provider_scope','{"attempt":"another"}'::jsonb),
+  'chronology',jsonb_build_object('independent_verification_recorded_at',clock_timestamp()));
+ r:=public.reality_read_owner_ppf_expectation_deadlines_v1(o,s);
+ IF r#>>'{expectations,0,status}'='INDEPENDENT_OUTCOME_VERIFIED'
+ THEN RAISE EXCEPTION 'FOREIGN_ATTEMPT_ADMITTED'; END IF;
+ UPDATE reality_internal.independent_verifier_fixture_v1 AS t
+ SET receipt=jsonb_set(t.receipt,'{receipt,provider_scope}','{"attempt":"first"}'::jsonb);
+ r:=public.reality_read_owner_ppf_expectation_deadlines_v1(o,s);
+ IF r#>>'{expectations,0,status}' IS DISTINCT FROM 'INDEPENDENT_OUTCOME_VERIFIED'
+   OR r#>>'{expectations,0,receipt_sha256}' IS DISTINCT FROM first_receipt
+   OR r#>>'{expectations,0,recorded_observation_status}' IS DISTINCT FROM 'INDEPENDENT_VERIFIER_UNAVAILABLE'
+   OR r#>>'{expectations,0,actual_event_at}' IS NOT NULL
+   OR r#>>'{expectations,0,independent_verification_recorded_at}' IS NULL
+ THEN RAISE EXCEPTION 'BUSINESS_DEADLINE_VERIFICATION_REWROTE_HISTORY: %',r; END IF;
  -- The owner confirmation arrived before the deadline; durable queue delivery
  -- was delayed until after it. A late callback must not rewrite that chronology.
  INSERT INTO reality_internal.owner_business_original_effect_approvals_v1

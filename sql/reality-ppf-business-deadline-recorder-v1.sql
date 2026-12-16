@@ -156,3 +156,79 @@ REVOKE ALL ON FUNCTION reality_internal.read_exact_ppf_business_deadline_v1(uuid
  reality_internal.confirm_ppf_business_deadline_v1(uuid,uuid,uuid,timestamptz,text,timestamptz),
  reality_internal.observe_ppf_business_deadline_v1(uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
+
+-- Use the existing owner/shift read boundary, never the observation writer.
+-- Only the native business expectation (not a lease) establishes a due time.
+CREATE OR REPLACE FUNCTION reality_internal.project_business_deadline_for_ceo_v1(
+ a reality_internal.owner_business_original_effect_approvals_v1
+) RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path TO '' AS $fn$
+DECLARE basis jsonb:=a.ppf_business_deadline_basis; obs jsonb:=a.ppf_business_deadline_observation;
+ proof jsonb; chronology jsonb; state text; due boolean;
+BEGIN
+ IF basis IS NULL OR a.ppf_business_expectation_id IS NULL OR a.ppf_business_due_at IS NULL
+  OR NOT pg_catalog.isfinite(a.ppf_business_due_at)
+  OR coalesce(a.ppf_business_expectation_receipt_sha256,'') !~ '^sha256:[a-f0-9]{64}$'
+  OR reality_internal.ppf_business_deadline_source_v1(a.owner_id,a.shift_id,a.original_work_id,a.source_ref)
+     IS DISTINCT FROM basis THEN RETURN NULL; END IF;
+ IF obs IS NOT NULL AND (obs->>'expectation_id' IS DISTINCT FROM a.ppf_business_expectation_id::text
+  OR obs->>'expectation_receipt_sha256' IS DISTINCT FROM a.ppf_business_expectation_receipt_sha256
+  OR obs->>'execution_authorized' IS DISTINCT FROM 'false' OR obs->>'observation_only' IS DISTINCT FROM 'true'
+  OR obs->>'receipt_sha256' IS DISTINCT FROM 'sha256:'||pg_catalog.encode(pg_catalog.sha256(
+     pg_catalog.convert_to((obs-'receipt_sha256')::text,'UTF8')),'hex')) THEN RETURN NULL; END IF;
+ due:=a.ppf_business_due_at<=pg_catalog.statement_timestamp();
+ state:=CASE WHEN due THEN 'DEADLINE_DUE_OUTCOME_UNVERIFIED' ELSE 'BUSINESS_DEADLINE_NOT_DUE' END;
+ -- Fresh proof can change the current assessment, not the prior observation.
+ BEGIN
+  proof:=reality_internal.read_provider_neutral_original_settlement_v1(a.owner_id,a.shift_id,a.source_ref);
+  IF proof->>'status'='INDEPENDENT_PROVIDER_ORIGINAL_SETTLEMENT_READ_BACK'
+   AND proof->>'independent_original_outcome_verified'='true'
+   AND proof#>>'{receipt,original_work_id}'=a.original_work_id
+   AND pg_catalog.jsonb_typeof(a.provider_attempt_scope)='object'
+   AND a.provider_attempt_scope<>'{}'::jsonb AND proof#>'{receipt,provider_scope}'=a.provider_attempt_scope
+  THEN state:='INDEPENDENT_OUTCOME_VERIFIED'; chronology:=proof->'chronology'; END IF;
+ EXCEPTION WHEN OTHERS THEN state:='INDEPENDENT_VERIFIER_UNAVAILABLE'; END;
+ RETURN pg_catalog.jsonb_build_object(
+  'packet_id',a.packet_id,'original_work_id',a.original_work_id,'source_ref',a.source_ref,
+  'continuity_root_id',basis->>'continuity_root_id','continuity_revision',basis->'revision',
+  'continuity_head_sha256',basis->>'continuity_head','due_at',a.ppf_business_due_at,
+  'checkpoint_kind','OWNER_CONFIRMED_BUSINESS_DEADLINE','checkpoint_due',due,
+  'expectation_id',a.ppf_business_expectation_id,'expectation_receipt_sha256',a.ppf_business_expectation_receipt_sha256,
+  'expected_business_completion_at',a.ppf_business_due_at,'business_deadline_status','OWNER_CONFIRMED_BUSINESS_DEADLINE',
+  'status',state,'receipt_sha256',obs->>'receipt_sha256','recorded_observation_status',obs->>'status',
+  'checkpoint_observed_at',obs->'observed_at','actual_event_at',chronology->'actual_event_at',
+  'provider_observed_at',chronology->'provider_observed_at',
+  'independent_verification_recorded_at',chronology->'independent_verification_recorded_at',
+  'understanding_asserted_at',chronology->'understanding_asserted_at',
+  'non_occurrence_verified',false,'execution_authorized',false,'retry_authorized',false);
+END $fn$;
+REVOKE ALL ON FUNCTION reality_internal.project_business_deadline_for_ceo_v1(
+ reality_internal.owner_business_original_effect_approvals_v1) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Install after reality-final-loop-expectation-deadlines-v1.sql. Preserve the
+-- 16-row bound, show business deadlines first and mark any omissions.
+CREATE OR REPLACE FUNCTION public.reality_read_owner_ppf_expectation_deadlines_v1(p_owner_id uuid,p_shift_id uuid)
+ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $fn$
+ WITH candidates AS MATERIALIZED (
+  SELECT p AS item,k.business
+  FROM reality_internal.owner_business_original_effect_approvals_v1 p
+  CROSS JOIN (VALUES (true),(false)) AS k(business)
+  WHERE p.owner_id=p_owner_id AND p.shift_id=p_shift_id AND
+   CASE WHEN k.business THEN p.ppf_business_expectation_id IS NOT NULL
+        ELSE p.provider_reservation_binding ? 'ppf_deadline' END
+  ORDER BY k.business DESC,p.ppf_business_due_at ASC NULLS LAST,p.reserved_at DESC,p.packet_id LIMIT 17
+ ), rows_to_show AS MATERIALIZED (
+  SELECT pg_catalog.row_number() OVER(ORDER BY business DESC,(item).ppf_business_due_at ASC NULLS LAST,
+   (item).reserved_at DESC,(item).packet_id) AS n,
+   CASE WHEN business THEN reality_internal.project_business_deadline_for_ceo_v1(item)
+    ELSE reality_internal.project_ppf_expectation_deadline_v1((item).provider_reservation_binding,
+     (item).provider_attempt_scope,(item).ppf_deadline_observation) END AS witness
+  FROM candidates
+ )
+ SELECT pg_catalog.jsonb_build_object('status','PPF_EXPECTATION_DEADLINES_READ_ONLY',
+  'owner_id',p_owner_id,'shift_id',p_shift_id,'read_only',true,'execution_authorized',false,
+  'coverage_complete',pg_catalog.count(*)<=16 AND pg_catalog.count(*) FILTER(WHERE witness IS NULL)=0,
+  'expectations',coalesce(pg_catalog.jsonb_agg(witness ORDER BY n)
+   FILTER(WHERE n<=16 AND witness IS NOT NULL),'[]'::jsonb))
+ FROM rows_to_show
+$fn$;
+REVOKE ALL ON FUNCTION public.reality_read_owner_ppf_expectation_deadlines_v1(uuid,uuid) FROM PUBLIC,anon,authenticated;
