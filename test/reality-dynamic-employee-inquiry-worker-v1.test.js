@@ -64,6 +64,7 @@ const stub=({claimed=claim,model=modelOutput(),source=provider}={})=>{
    owner_id:owner,claim_id:claimId,employee:'Avery',
    source_ref:claimed.source_ref,evidence_sha256:proof,
    provider_proof_sha256:provider.provider_proof_sha256,
+   source_head_sha:body.p_source_head_sha,mission_revision:body.p_mission_revision,mission_receipt_id:body.p_mission_receipt_id,
    question:body.p_question,investigation:body.p_investigation,
    next_proof:body.p_next_proof,recommendation:body.p_recommendation,
    execution_authorized:false,installation_authorized:false,
@@ -410,7 +411,7 @@ test('a current, non-failure signal is a provisional opportunity tied to the ori
    next_proof:'Check verified manifests and marginal pickup costs before proposing an authorized trial.'})});
  const missionEvidence={owner_id:owner,status:'OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY',execution_authorized:false,
   goal_mutation_authorized:false,goal_outcome_verified:false,mission:{user_confirmed:true,title:'Improve route economics',
-   goal_transition_receipt_id:claimId,goal_revision:2,goal_id:owner}};
+   goal_transition_receipt_id:claimId,goal_revision:2,goal_id:'user-goal:'+'a'.repeat(32)}};
  f.options.readTime=async()=>({owner_id:owner,owner_scope_verified:true,read_only:true,customer_mission:missionEvidence});
  f.options.readMission=async()=>missionEvidence;
  let calls=0;
@@ -431,7 +432,16 @@ test('a current, non-failure signal is a provisional opportunity tied to the ori
  assert.equal(result.recommendation,'OWNER_REVIEW');
  assert.equal(result.execution_authorized,false);
  assert.equal(result.new_original_jobs_created,0);
- assert.equal(f.calls.filter(x=>x.name==='reality_record_owner_employee_time_inquiry_v1').length,1);
+ const commits=f.calls.filter(x=>x.name==='reality_record_owner_employee_time_inquiry_v1');
+ assert.equal(commits.length,1);
+ assert.equal(commits[0].body.p_mission_goal_id,missionEvidence.mission.goal_id);
+ assert.equal(commits[0].body.p_mission_revision,2);
+ assert.equal(commits[0].body.p_mission_receipt_id,claimId);
+ const invalid=stub();
+ invalid.options.readTime=async()=>({...await f.options.readTime(),customer_mission:{...missionEvidence,
+  mission:{...missionEvidence.mission,goal_id:owner}}});
+ assert.equal((await generate(invalid.options)).failed_stage,'OWNER_OBJECTIVE_BASIS_INVALID');
+ assert.equal(invalid.modelCalls,0);
  const revised=stub();
  revised.options.readTime=f.options.readTime;
  revised.options.readMission=async()=>({...missionEvidence,mission:{...missionEvidence.mission,goal_revision:3,title:'Complete regulatory readiness'}});

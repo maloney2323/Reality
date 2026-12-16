@@ -176,7 +176,7 @@ function discoveryMissionBasis(readback,owner){
  const m=readback?.mission;
  return readback?.status==='OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY'&&readback.owner_id===owner&&
   readback.execution_authorized===false&&readback.goal_mutation_authorized===false&&readback.goal_outcome_verified===false&&
-  m?.user_confirmed===true&&UUID.test(m.goal_id||'')&&UUID.test(m.goal_transition_receipt_id||'')&&
+  m?.user_confirmed===true&&/^user-goal:[a-f0-9]{32}$/.test(m.goal_id||'')&&UUID.test(m.goal_transition_receipt_id||'')&&
   Number.isSafeInteger(m.goal_revision)&&m.goal_revision>0&&typeof m.title==='string'&&m.title.trim()&&m.title.length<=700?
   JSON.stringify([m.goal_id,m.goal_revision,m.goal_transition_receipt_id,m.title]):null;
 }
@@ -244,6 +244,11 @@ export async function generateOneEmployeeTemporalInquiry({
   if(key.length<20||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,70}$/.test(model))
    fail('MODEL_PROVIDER_NOT_CONFIGURED');
   const missionBasis=discoveryMissionBasis(time?.customer_mission,ownerId);
+  if(time?.customer_mission?.status==='OWNER_CONFIRMED_MISSION_EVIDENCE_READ_ONLY'&&!missionBasis){
+   stage='OWNER_OBJECTIVE_BASIS_INVALID';
+   fail(stage);
+  }
+  const mission=missionBasis?time.customer_mission.mission:null;
   const context=Universe.projectTemporalInquiry({
    ownerId,sourceRef:claimed.source_ref,time,sourceVerified:true,
    customerMission:missionBasis?time.customer_mission:null,
@@ -356,7 +361,11 @@ export async function generateOneEmployeeTemporalInquiry({
    'reality_record_owner_employee_time_inquiry_v1',{
     p_claim_id:claimed.claim_id,p_owner_id:ownerId,
     p_provider_proof_sha256:provider.provider_proof_sha256,
-    p_provider_checked_at:provider.checked_at,
+    p_provider_checked_at:current.checked_at,
+    p_source_head_sha:current.source_head_sha??null,
+    p_mission_goal_id:mission?.goal_id??null,
+    p_mission_revision:mission?.goal_revision??null,
+    p_mission_receipt_id:mission?.goal_transition_receipt_id??null,
     p_model_response_id:answer.model_response_id,
     p_question:answer.question,p_investigation:answer.investigation,
     p_next_proof:answer.next_proof,p_recommendation:answer.recommendation
@@ -368,6 +377,9 @@ export async function generateOneEmployeeTemporalInquiry({
      recorded.source_ref!==claimed.source_ref||
      recorded.evidence_sha256!==claimed.evidence_sha256||
      recorded.provider_proof_sha256!==provider.provider_proof_sha256||
+     (recorded.source_head_sha??null)!==(current.source_head_sha??null)||
+     (recorded.mission_revision??null)!==(mission?.goal_revision??null)||
+     (recorded.mission_receipt_id??null)!==(mission?.goal_transition_receipt_id??null)||
      recorded.question!==answer.question||
      recorded.investigation!==answer.investigation||
      recorded.next_proof!==answer.next_proof||

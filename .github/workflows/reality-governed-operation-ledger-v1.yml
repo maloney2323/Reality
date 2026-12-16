@@ -8,6 +8,9 @@ on:
       - 'src/reality-operation-ledger-v1.0.js'
       - 'test/reality-operation-ledger-v1.0.test.js'
       - 'package.json'
+      - 'supabase/migrations/20261216162100_employee_inquiry_atomic_objective_basis_v1.sql'
+      - 'test/reality-employee-inquiry-atomic-objective-basis-v1.sql'
+      - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
       - 'src/reality-universe-persistence-contract-v1.0.js'
       - 'test/reality-universe-persistence-contract-v1.0.test.js'
       - 'src/reality-native-universe-v1.0.js'
@@ -18,6 +21,9 @@ on:
       - 'src/reality-operation-ledger-v1.0.js'
       - 'test/reality-operation-ledger-v1.0.test.js'
       - 'package.json'
+      - 'supabase/migrations/20261216162100_employee_inquiry_atomic_objective_basis_v1.sql'
+      - 'test/reality-employee-inquiry-atomic-objective-basis-v1.sql'
+      - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
       - 'src/reality-universe-persistence-contract-v1.0.js'
       - 'test/reality-universe-persistence-contract-v1.0.test.js'
 
@@ -57,3 +63,35 @@ jobs:
       - run: node --test test/reality-governed-operation-proof-v1.0.test.js
       - run: node --test test/reality-universe-context-handoff-v1.0.test.js
       - run: node --test test/reality-native-universe-persistence-v1.0.test.js
+
+  inquiry-record-transaction:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: inquiry-fixture-only
+          POSTGRES_DB: reality_employee_inquiry
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Qualify atomic owner objective and inquiry evidence recording
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: inquiry-fixture-only
+          PGDATABASE: reality_employee_inquiry
+        run: |
+          mission_root="$(node --input-type=module -e "import {personalAccountMissionScope as scope} from './src/reality-personal-goal-readback-v0.1.js'; import {continuityUuidFromSource as id} from './src/reality-continuity-spine-v2.0.js'; console.log(id(scope({userId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}).root));")"
+          psql -X -v ON_ERROR_STOP=1 -v mission_root="$mission_root" -f test/reality-employee-inquiry-atomic-objective-basis-v1.sql
