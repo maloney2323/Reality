@@ -82,7 +82,8 @@ test('the ORIGINAL send control is mounted inside the bordered message field and
  assert.match(workspace,/inputRow=node\('div','reality-chat-input-row'\)/);
  assert.match(workspace,/inputRow\.append\(get\('privatePrompt'\),get\('privateSend'\)\)/);
  assert.match(workspace,/composer\.append\(inputRow\)/);
- assert.match(workspace,/transcript\.append\(statusBar\)/);
+ assert.match(workspace,/if\(!composer\.contains\(statusBar\)\) composer\.prepend\(statusBar\)/);
+ assert.doesNotMatch(workspace,/transcript\.append\(statusBar\)/);
  assert.match(workspace,/statusBar\.setAttribute\('role','status'\)/);
  assert.doesNotMatch(workspace,/conversation\.insertBefore\(statusBar,composer\)/);
  assert.doesNotMatch(workspace,/statusExpand\.textContent/);
@@ -125,24 +126,28 @@ test('all implementation scripts parse without a new execution or owner-approval
  assert.equal((css.match(/\{/g)||[]).length,(css.match(/\}/g)||[]).length);
 });
 
-test('Chat status and Work panels are inline messages; no mobile modal or mid-chat popup',()=>{
+test('Chat status stays with its composer; Work opens only in the requested panel',()=>{
  assert.match(workspace,/const inlinePanels=node\('article','bubble reality-chat-inline-panels'\)/);
  assert.match(workspace,/transcript\.append\(inlinePanels\)/);
- assert.match(workspace,/const inlineScreen=\(\)=>window\.matchMedia\('\(max-width:950px\)'\)\.matches/);
+ assert.match(workspace,/const inlineScreen=\(\)=>false;/);
+ assert.match(workspace,/inspectorToggle\.addEventListener\('click',\(\)=>\{selectTab\('work'\);openPanel\('work'\);\}\);/);
+ assert.match(workspace,/opened\.querySelector\('\.reality-chat-panel-close'\)\?\.focus\(\{preventScroll:true\}\)/);
  assert.match(workspace,/inlinePanels\.replaceChildren\(next==='history'\?sidebar:inspector\)/);
  assert.match(workspace,/function restorePanelNodes\(\)/);
  assert.match(workspace,/inlinePanels\.hidden=true/);
  assert.match(workspace,/statusBar\.hidden=!valid/);
- assert.match(workspace,/\(\?:null\)\+/);
+ assert.match(workspace,/\(\?:null\\s\*\)\+/);
  assert.doesNotMatch(workspace,/statusExpand|statusBar\.dataset\.expanded|conversation\.insertBefore\(statusBar,composer\)/);
  const frame=read('reality-chat-workspace-v1.css');
  assert.match(frame,/\.reality-chat-inline-panels \.(?:reality-chat-sidebar|reality-chat-inspector)/);
- assert.match(frame,/\.reality-chat-panel-scrim\{display:none!important\}/);
+ assert.match(frame,/\.reality-chat-panel-scrim\{display:none\}/);
+ assert.match(frame,/\[data-reality-chat-panel="work"\] \.reality-chat-panel-scrim\{display:block!important/);
+ assert.match(workspace,/document\.body\.dataset\.realityChatPanel='';/);
  assert.match(frame,/\.reality-chat-status-bar\[hidden\]/);
  assert.doesNotMatch(workspace,/\bfetch\s*\(/);
 });
 
-test('existing inline release and review buttons survive the last-loaded mobile composer rules',()=>{
+test('existing release and review controls stay in Approvals and check only after explicit request',()=>{
  const release=read('reality-chat-governed-release-v1.js');
  assert.match(workspace,/const decisions=node\('div','reality-chat-inline-decisions'\)/);
  assert.match(workspace,/decisions\.append\(releaseDecision,reviewDecision\)/);
@@ -151,6 +156,13 @@ test('existing inline release and review buttons survive the last-loaded mobile 
  assert.ok(last>css.indexOf('.reality-chat-composer-controls,'));
  assert.match(css.slice(last),/\.reality-chat-composer-controls\{\s*display:flex!important/);
  assert.match(css.slice(last),/#realityChatInlineDecisions\{display:flex!important/);
- assert.match(release,/if\(event\.detail\?\.check===true&&!busy&&!packet&&!uncertain\)check\.click\(\)/);
+ assert.match(workspace,/panels\.approvals\.append\(decisions\)/);
+ assert.doesNotMatch(workspace,/composer(?:Controls)?\.append\(decisions\)/);
+ const button=release.slice(release.indexOf("window.addEventListener('reality:chat-release-requested'"),
+  release.indexOf("window.addEventListener('reality:maintenance-release-check-blocked'"));
+ assert.match(button,/if\(!signed\(\)\)return;/);
+ assert.match(button,/if\(event\.detail\?\.check===true&&!busy&&!packet&&!uncertain\)void prepareRelease\(\)/);
+ assert.doesNotMatch(button,/\b(?:approve|delegate|activate)\s*\(/i,
+  'the request listener may prepare evidence but cannot approve or activate');
  assert.doesNotThrow(()=>new Script(release));
 });
