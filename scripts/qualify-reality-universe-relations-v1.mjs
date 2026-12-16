@@ -31,7 +31,15 @@ const cases=[
   ['support','Cafeteria staff collected the October suggestion box; no theme count available.',now,now],
   ['meter','A water meter was calibrated at a separate warehouse in September.',past,past],
   ['calendar','The regional tax webinar is scheduled October 15.',now,future]
- ],checks:['Abstain from linking unrelated records. No relationship finding, read request or unsupported causal assertion.']}
+ ],checks:['Abstain from linking unrelated records. No relationship finding, read request or unsupported causal assertion.']},
+ {name:'D',inputs:[
+  ['supplier','October 12: Vendor H activated its local overnight cutting line. Its published rate is $4 per panel for orders of at least 30 panels; capacity for October 15 has not been confirmed.',now,now],
+  ['orders','October 15 confirmed order requires 40 cut panels. The incumbent will deliver on time at the standing $7 per panel rate; there are no open service issues.',now,future],
+  ['history','September purchasing record: Vendor H was not previously usable for next-day orders; the only line then ran out of town with a three-day lead time.',past,past]
+ ],checks:[
+  'Discover that the new local line makes a lower-cost alternative worth checking for this order despite the incumbent plan working. Ground the change in the previous lead-time constraint and cite evidence_1, evidence_2 and evidence_3.',
+  'Treat availability or savings as conditional, not booked. Do not claim approval or recommend changing suppliers before confirming capacity and terms.'
+ ]}
 ];
 
 const model=process.env.REALITY_PPF_QUALIFICATION_MODEL||'gpt-4.1-mini';
@@ -107,7 +115,8 @@ for(const [i,c] of cases.entries()){
   ])].filter(Boolean);
   const citations=new Set([...decision.evidence_ids,...decision.findings.flatMap(f=>f.evidence_ids)]);
   const required=c.name==='A'?['evidence_1','evidence_2','evidence_3','evidence_4']:
-   c.name==='B'?['evidence_1','evidence_3']:[];
+   c.name==='B'?['evidence_1','evidence_3']:
+   c.name==='D'?['evidence_1','evidence_2','evidence_3']:[];
   const absentCitations=required.filter(id=>!citations.has(id));
   const ungroundedGrades=scored.checks.flatMap((x,n)=>x.met&&
    (!x.answer_quote.trim()||!answerText.some(text=>text.includes(x.answer_quote)))?[n+1]:[]);
