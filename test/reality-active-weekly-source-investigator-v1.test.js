@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {runCurrentShiftWeeklyInvestigations}
+import {runCurrentShiftWeeklyInvestigations,runExactCurrentShiftWeeklyInvestigation}
  from '../src/reality-active-weekly-source-investigator-v1.js';
 const shift='9460cfff-937a-4105-9093-2e41ab39a950';
 const owner='85eeae0b-2988-43c4-b20c-590fb51da70d';
@@ -172,4 +172,43 @@ test('owner-signed SOURCE_ADMITTED original appears separately from completed in
  assert.match(home,/awaiting model draft and tests/);
  assert.match(home,/work not yet installed or settled/);
  assert.doesNotMatch(home,/work has been completed automatically/);
+});
+
+const exactWeekly={owner_id:owner,shift_id:shift,plan_fingerprint:fingerprint,
+ snapshot_sha256:snapshot,source_ref:source(185),employee:'Riley'};
+test('exact weekly investigation does not inspect neighboring assignments or return their receipts',async()=>{
+ const unrelated={source_ref:source(201),employee:'Taylor'};
+ const rows=[unrelated],provider=[],records=[];
+ const result=await runExactCurrentShiftWeeklyInvestigation({
+  db:{},graph,exactAssignment:exactWeekly,
+  intake:{...intake,weekly_sources:[item(263),item(185),item(201)]},
+  fetchImpl:async url=>{provider.push(url);return {ok:true,json:async()=>issue};},
+  callRpc:async(db,name,args)=>{
+   if(name==='reality_read_current_shift_weekly_investigations_v1')return {...baseRead(),items:[...rows]};
+   assert.equal(name,'reality_record_current_shift_weekly_investigation_v1');
+   records.push(args.p_issue_number);
+   const row={status:'WEEKLY_EMPLOYEE_PROVIDER_INVESTIGATION_DURABLY_RECORDED',
+    source_ref:args.p_source_ref,employee:args.p_employee,issue_number:args.p_issue_number,
+    investigation_status:args.p_investigation_status,investigation_receipt_ref:receipt,
+    provider_evidence_sha256:args.p_provider_evidence_sha256,
+    executable_original_admitted:false,installation_authorized:false,production_changed:false};
+   rows.push(row);return row;
+  }});
+ assert.deepEqual(provider,['https://api.github.com/repos/maloney2323/Reality/issues/185']);
+ assert.deepEqual(records,[185]);
+ assert.deepEqual(result.source_receipts.map(x=>x.source_ref),[source(185)]);
+ assert.equal(result.just_investigated,1);
+ assert.equal(result.installation_authorized,false);
+});
+test('invalid exact weekly bindings never fall back to the general scan',async()=>{
+ let calls=0;
+ const options={db:{},graph,intake,
+  callRpc:async()=>{calls++;},fetchImpl:async()=>{calls++;}};
+ for(const exactAssignment of [undefined,{...exactWeekly,shift_id:owner},
+  {...exactWeekly,snapshot_sha256:'0'.repeat(64)},{...exactWeekly,source_ref:source(263)},
+  {...exactWeekly,employee:'Taylor'}])
+  await assert.rejects(runExactCurrentShiftWeeklyInvestigation({...options,exactAssignment}),/EXACT_WEEKLY_ASSIGNMENT/);
+ await assert.rejects(runExactCurrentShiftWeeklyInvestigation({...options,exactAssignment:exactWeekly,
+  intake:{...intake,weekly_sources:[item(185),item(185)]}}),/EXACT_WEEKLY_ASSIGNMENT_NOT_ELIGIBLE/);
+ assert.equal(calls,0);
 });

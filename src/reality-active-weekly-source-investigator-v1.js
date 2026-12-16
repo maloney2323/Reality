@@ -95,7 +95,7 @@ async function inspectOne(x,{fetchImpl,token,callRpc,db,snapshot}){
  return Object.freeze({...result,provider_evidence_sha256:evidenceSha});
 }
 export async function runCurrentShiftWeeklyInvestigations({
- db,graph,intake,fetchImpl=fetch,callRpc=shiftRpc,token=null
+ db,graph,intake,fetchImpl=fetch,callRpc=shiftRpc,token=null,exactAssignment=null
 }={}){
  if(graph?.status!=='UNIFIED_OWNER_JOB_CONTROL_READY'||
   intake?.status!=='CURRENT_WARRANT_AND_EXISTING_WORK_INVENTORY_RECONCILED_READ_ONLY'||
@@ -108,6 +108,23 @@ export async function runCurrentShiftWeeklyInvestigations({
   !Array.isArray(intake.weekly_sources)||intake.weekly_sources.length>30||
   typeof callRpc!=='function'||typeof fetchImpl!=='function'||!db)
   fail('EXISTING_SIGNED_SHIFT_AND_SOURCE_INTAKE_REQUIRED');
+ // With a verified exact assignment, never fall back to the weekly scan.
+ const exact=exactAssignment!==null;
+ let sources=intake.weekly_sources;
+ if(exact){
+  const a=exactAssignment;
+  if(a?.owner_id!==graph.owner_id||a.shift_id!==graph.shift_id||
+   a.plan_fingerprint!==graph.plan_fingerprint||a.snapshot_sha256!==intake.week_source_sha256||
+   !WORK.test(a.source_ref??'')||!ROLES.has(a.employee))
+   fail('EXACT_WEEKLY_ASSIGNMENT_SCOPE_MISMATCH');
+  sources=sources.filter(x=>x.source_url===a.source_ref);
+  if(sources.length!==1||sources[0].investigation_employee!==a.employee||
+   sources[0].source_provider_checked_upstream!==true||
+   sources[0].scope_status!=='INSIDE_CURRENT_WARRANT_QUALIFICATION_REQUIRED'||
+   !STATES.has(sources[0].upstream_qualification_status)||
+   sources[0].is_executable_original!==false||sources[0].installation_authorized!==false)
+   fail('EXACT_WEEKLY_ASSIGNMENT_NOT_ELIGIBLE');
+ }
  const read=await callRpc(db,'reality_read_current_shift_weekly_investigations_v1',
   {},{fetchImpl});
  if(read?.status!=='CURRENT_SIGNED_WEEKLY_INVESTIGATION_READBACK'||
@@ -120,8 +137,12 @@ export async function runCurrentShiftWeeklyInvestigations({
   fail('SAME_SHIFT_PREVIOUS_INVESTIGATION_READBACK_UNVERIFIED');
  if(new Set(read.items.map(i=>i.source_ref)).size!==read.items.length)
   fail('DUPLICATE_SOURCE_INVESTIGATION_RECEIPTS');
- const existing=new Set(read.items.map(i=>i.source_ref));
- const candidates=intake.weekly_sources.filter(x=>
+ const scopeRows=rows=>exact?rows.filter(i=>i.source_ref===exactAssignment.source_ref):rows;
+ const scopedBefore=scopeRows(read.items);
+ if(exact&&scopedBefore.some(i=>i.employee!==exactAssignment.employee))
+  fail('EXACT_WEEKLY_ASSIGNMENT_PRIOR_RECEIPT_MISMATCH');
+ const existing=new Set(scopedBefore.map(i=>i.source_ref));
+ const candidates=sources.filter(x=>
   x.source_provider_checked_upstream===true&&
   x.scope_status!=='SETTLED_CURRENT_WARRANT_NO_REPLAY'&&
   x.upstream_qualification_status!=='PRIOR_ORIGINAL_SETTLED_NO_REPLAY'&&
@@ -129,8 +150,8 @@ export async function runCurrentShiftWeeklyInvestigations({
   !existing.has(x.source_url));
  if(candidates.length>10)fail('UNBOUNDED_PENDING_INVESTIGATIONS');
  if(!candidates.length)return apiResult('WEEKLY_ASSIGNED_SOURCE_INVESTIGATIONS_ALREADY_INSPECTED',{
-  already_investigated:read.items.length,just_investigated:0,
-  source_receipts:read.items,investigations_pending:0});
+  already_investigated:scopedBefore.length,just_investigated:0,
+  source_receipts:scopedBefore,investigations_pending:0});
  const attempts=await Promise.allSettled(candidates.slice(0,5).map(x=>
   inspectOne(x,{db,fetchImpl,token,callRpc,
    snapshot:intake.week_source_sha256})));
@@ -155,10 +176,18 @@ export async function runCurrentShiftWeeklyInvestigations({
  return apiResult(completed.length?
   'WEEKLY_EMPLOYEE_SOURCE_INVESTIGATIONS_INDEPENDENTLY_RECORDED':
   'WEEKLY_EMPLOYEE_SOURCE_INVESTIGATIONS_UNVERIFIED',{
-  already_investigated:read.items.length,
+  already_investigated:scopedBefore.length,
   just_investigated:completed.length,
-  source_receipts:after.items,
+  source_receipts:scopeRows(after.items),
   investigations_pending:Math.max(0,candidates.length-completed.length),
   failure_codes:failed.slice(0,5)
  });
+}
+
+// Use only with an independently authorized exact weekly assignment. The
+// authority check belongs to the signed caller; input matching here is not a grant.
+export async function runExactCurrentShiftWeeklyInvestigation({exactAssignment,...options}={}){
+ if(!exactAssignment||typeof exactAssignment!=='object'||Array.isArray(exactAssignment))
+  fail('EXACT_WEEKLY_ASSIGNMENT_REQUIRED');
+ return runCurrentShiftWeeklyInvestigations({...options,exactAssignment});
 }
