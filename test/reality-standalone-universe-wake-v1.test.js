@@ -3,8 +3,9 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {stimulateStandaloneUniverse} from '../src/reality-governed-auto-trigger-v1.0.js';
 import {reviewExactEmployeeInquiry} from '../src/reality-model-gateway-v0.1.js';
-function modelInquiryOutput({mode,next_step,check_basis,...data}){
- return {...data,check_basis:{...check_basis,mode,next_step}};
+function modelInquiryOutput({mode,next_step,check_basis,findings,...data}){
+ return {...data,materiality:{significance:findings.length?'SUPPORTED_OPERATIONAL_IMPLICATION':'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings},
+  check_basis:{...check_basis,mode,next_step}};
 }
 
 
@@ -457,9 +458,12 @@ test('one Universe inquiry preserves all relevant directions as one evidence-lin
   ['evidence_2','PAST','KNOWN_BEFORE_ANCHOR'],
   ['evidence_3','FUTURE','KNOWN_AT_OR_AFTER_ANCHOR']]);
  assert.equal(input.evidence[1].source.untrusted_observation,observations[1].text);
- assert.ok(sent.text.format.schema.properties.findings.items.required.includes('temporal_links'));
+ const [immaterial,material]=sent.text.format.schema.properties.materiality.anyOf;
+ assert.equal(immaterial.properties.findings.maxItems,0);
+ assert.equal(material.properties.findings.minItems,1);
+ assert.ok(material.properties.findings.items.required.includes('temporal_links'));
  assert.deepEqual(Object.keys(sent.text.format.schema.properties),
-  ['reason','findings','check_basis','evidence_ids']);
+  ['reason','materiality','check_basis','evidence_ids']);
  assert.match(sent.input[0].content,/not as three summaries/);
  assert.deepEqual(recorded.decision,modelAnswer);
  assert.equal((await stimulateStandaloneUniverse(args)).recovered,true);

@@ -34,3 +34,15 @@ test('unknown witnesses and unsupported positive grades fail closed after two at
  await assert.rejects(grade([],{},criteria,indexed,{fetchImpl,apiKey:'fixture'}),/QUALIFICATION_REVIEW_INVALID/);
  assert.equal(sent.length,2);
 });
+
+
+test('provider failure may retry the very same grade once, but never upgrades a valid negative',async()=>{
+ const {sent,fetchImpl}=transport(undefined,correct);
+ const bounded=async (...args)=>{
+  const r=await fetchImpl(...args);
+  return sent.length===1?{...r,status:503,ok:false}:r;
+ };
+ const out=await grade([],{},criteria,indexed,{fetchImpl:bounded,apiKey:'fixture'});
+ assert.equal(out.attempts,2);
+ assert.deepEqual(sent[0],sent[1]);
+});
