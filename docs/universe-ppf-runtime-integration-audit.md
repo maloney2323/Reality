@@ -39,3 +39,10 @@
 
 **Still external:** isolate installation/readback; approved authenticated business and independent outcome sources; live hosted loop and real OpenAI reasoning under the API restriction; and the unchanged frozen benchmark. CEO remains paused and live #308 unchanged.
 
+
+
+## Shared adaptive-read boundary
+
+The [existing Universe wake coordinator](../src/reality-governed-auto-trigger-v1.0.js) now owns the exact, one-attempt fresh-read handoff rather than embedding it in the business-event queue. It asks the provider binding only after Ledger offers the selected option on a reserved inquiry, checks the source's receipt against durable Ledger readback, and never reacquires during the final consent/evidence check. Earlier deadline advice remains distinct from new evidence and no longer blocks a separately permitted follow-up. [Provider-free integration](../test/reality-external-universe-inquiry-queue-v1.test.js) covers both business and time, including abstention, no budget, mismatched receipt, and loss of read standing before recording.
+
+This refactors an existing boundary; it does not grant a deadline or manual inquiry a provider allowance. In the current isolate the saved-request Ledger still has no fresh-option reserve/access/commit phases, and manual Chat still uses the saved-work advisory route. The exact Chat grant writer, source-neutral durable admission and independent outcome host remain internal gaps. No hosted behavior or transfer is certified by these fixtures.

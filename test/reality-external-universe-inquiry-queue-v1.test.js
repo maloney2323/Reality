@@ -301,3 +301,68 @@ test('provider-neutral delivery reads only the exact receipt persisted by Ledger
  }
 });
 
+
+test('a deadline can retain its prior advice while safely selecting, declining or losing a scoped fresh read',async()=>{
+ const {stimulateStandaloneUniverse}=await import('../src/reality-governed-auto-trigger-v1.0.js');
+ const sourceId=uuid(34),event_id=uuid(35),source_ref='supabase:reality_chat_messages:'+sourceId;
+ const deliveryScope={kind:'TEMPORAL_OBSERVATION',event_id,source_ref,
+  owner_id:delivery.owner_id,evidence_receipt_sha256:sha('b')};
+ const fences={...common,...deliveryScope};
+ const providerSource='provider:receipts:delivery-completion';
+ const candidate={id:'read_1',owner_id:delivery.owner_id,source_ref:providerSource,read_only:true,
+  exact_read_authorized:true,basis_sha256:sha('c'),description:'Independently check the recorded delivery',max_cost_units:1};
+ const temporal={expectation_id:event_id,source_id:sourceId,source_current:true,
+  source_head_sha256:sha('3'),expectation_receipt_sha256:sha('9'),observation_receipt_sha256:sha('b'),
+  due_at:'2026-03-01T23:59:00.000Z',known_at:at};
+ const anchor={owner_id:delivery.owner_id,source_ref,source_read_authorized:true,
+  observation_receipt_sha256:sha('b'),evidence_basis_sha256:sha('3'),known_at:at,temporal};
+ const prior={source_ref,decision_receipt_sha256:sha('d'),known_at:'2026-03-01T23:00:00Z',
+  findings:[{kind:'MATERIAL_UNCERTAINTY',finding:'Delivery was not yet confirmed.',
+   reconsider_if:'An independent receipt becomes available.',evidence_ids:['evidence_1']}]};
+ for(const mode of ['select','abstain','revoke','unbudgeted']){
+  let choices=0,reads=0,records=0,acquisitions=0;
+  const result=await stimulateStandaloneUniverse({delivery:deliveryScope,now:()=>Date.parse(at)+1000,
+   claimExact:async()=>({...fences,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',
+    scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true,follow_up_model_reserved:mode!=='unbudgeted'}),
+   async readExact(req){
+    const selected=Boolean(req.evidence_option_id);
+    if(selected){assert.equal(req.evidence_option_sha256,candidate.basis_sha256);reads++;}
+    if(selected&&(!acquisitions||mode==='revoke'&&reads>2))
+     return {...fences,status:'UNIVERSE_FRESH_READ_REQUIRED'};
+    return {...fences,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
+     observations:[anchor],prior_findings:prior,authorized_read_options:[candidate],
+     ...(selected?{selected_option_id:candidate.id,selected_option_sha256:candidate.basis_sha256,
+      selected_observation:{owner_id:delivery.owner_id,source_ref:providerSource,source_read_authorized:true,
+       known_at:at,evidence_basis_sha256:sha('4'),observation_receipt_sha256:sha('a'),
+       observation:'Receipt register recorded the delivery.'}}:{})};
+   },
+   async readFreshEvidence(req){
+    acquisitions++;assert.equal(req.claim_id,fences.claim_id);return sha('a');
+   },
+   async selectEvidence({evidence,options}){
+    choices++;assert.match(evidence[1].observation,/not yet confirmed/);
+    assert.deepEqual(options,[{id:'read_1',description:candidate.description,max_cost_units:1}]);
+    return {choice:mode==='abstain'?'none':'read_1'};
+   },
+   async review({evidence}){
+    if(['select','revoke'].includes(mode)){
+     assert.match(evidence[1].observation,/Receipt register/);
+     assert.match(evidence[2].observation,/not yet confirmed/);
+    }else assert.equal(evidence.length,2);
+    return {mode:'defer',reason:'Retain the timing observation and the evidence available to this inquiry.',
+     next_step:'',evidence_ids:['evidence_1']};
+   },
+   async recordExact(req){
+    records++;assert.equal(req.prior_advisory_receipt_sha256,prior.decision_receipt_sha256);
+    assert.equal(req.evidence_option_sha256,mode==='select'?candidate.basis_sha256:undefined);
+    return {...fences,status:'UNIVERSE_WAKE_DECISION_RECORDED',
+     model_inquiry_authorized:false,basis_sha256:req.basis_sha256,decision_sha256:req.decision_sha256,
+     decision_receipt_sha256:sha('5'),decision:req.decision,prior_advisory_receipt_sha256:prior.decision_receipt_sha256};
+   }});
+  assert.equal(result.status,mode==='revoke'?'UNIVERSE_WAKE_BASIS_CHANGED':'UNIVERSE_WAKE_DECISION_RECORDED');
+  assert.equal(choices,mode==='unbudgeted'?0:1);
+  assert.equal(reads,['select','revoke'].includes(mode)?3:0);
+  assert.equal(acquisitions,['select','revoke'].includes(mode)?1:0);
+  assert.equal(records,mode==='revoke'?0:1);
+ }
+});

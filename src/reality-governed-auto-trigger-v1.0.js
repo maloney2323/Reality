@@ -772,7 +772,7 @@ export async function returnConfirmedEvidenceRead({
 // claimExact must claim the persisted event against the current owner grant
 // and model budget in one transaction; receipt flags do not grant authority.
 export async function stimulateStandaloneUniverse({
- delivery,claimExact,readExact,recordExact,claimReconsideration,review,selectEvidence,now=Date.now
+ delivery,claimExact,readExact,recordExact,claimReconsideration,review,selectEvidence,readFreshEvidence,now=Date.now
 }={}){
  const hold=status=>Object.freeze({status,execution_authorized:false});
  const keys=['event_id','owner_id','kind','source_ref','evidence_receipt_sha256'];
@@ -785,7 +785,8 @@ export async function stimulateStandaloneUniverse({
     [claimExact,readExact,recordExact,now].some(fn=>typeof fn!=='function')||
     (claimReconsideration!==undefined&&typeof claimReconsideration!=='function')||
     (review!==undefined&&typeof review!=='function')||
-    (selectEvidence!==undefined&&typeof selectEvidence!=='function'))
+    (selectEvidence!==undefined&&typeof selectEvidence!=='function')||
+    (readFreshEvidence!==undefined&&typeof readFreshEvidence!=='function'))
   return hold('UNIVERSE_WAKE_SCOPE_UNVERIFIED');
  const scope=Object.freeze(Object.fromEntries(keys.map(k=>[k,delivery[k]])));
  const matches=r=>keys.every(k=>r?.[k]===scope[k]);
@@ -814,9 +815,20 @@ export async function stimulateStandaloneUniverse({
     !signedShiftUUID.test(lease.claim_id||''))
   return hold('UNIVERSE_EVIDENCE_WAKE_NOT_ADMITTED');
  const request=Object.freeze({...scope,claim_id:lease.claim_id});
- const read=async(option=null)=>{
-  const snapshot=await readExact(option?Object.freeze({...request,evidence_option_id:option.id,
-   evidence_option_sha256:option.basis_sha256}):request);
+ const read=async(option=null,{acquire=false}={})=>{
+  const exact=option?Object.freeze({...request,evidence_option_id:option.id,
+   evidence_option_sha256:option.basis_sha256}):request;
+  let snapshot=await readExact(exact);
+  if(snapshot?.status==='UNIVERSE_FRESH_READ_REQUIRED'){
+   // A selector may request one named option, never extra authorization.
+   // Any later read is a fence check: it cannot reissue the provider read.
+   if(!option||!acquire||!readFreshEvidence||!matches(snapshot)||!confined(snapshot)||
+      snapshot.claim_id!==lease.claim_id)return null;
+   const freshReceipt=await readFreshEvidence(exact);
+   if(!signedShiftSHA.test(freshReceipt??''))return null;
+   snapshot=await readExact(exact);
+   if(snapshot?.selected_observation?.observation_receipt_sha256!==freshReceipt)return null;
+  }
   if(!matches(snapshot)||!confined(snapshot)||snapshot.status!=='UNIVERSE_EVIDENCE_WAKE_CURRENT'||
      snapshot.model_inquiry_authorized!==true||snapshot.claim_id!==lease.claim_id||
      !Array.isArray(snapshot.observations)||!snapshot.observations.length||snapshot.observations.length>8)return null;
@@ -897,7 +909,9 @@ export async function stimulateStandaloneUniverse({
    if(prior.source_ref!==scope.source_ref||!signedShiftSHA.test(prior.decision_receipt_sha256||'')||
       !Number.isFinite(known)||known>previousAnchor)return null;
    if(scope.kind==='TEMPORAL_OBSERVATION'){
-    if(options.length||option||rows.length!==1)return null;
+    // The temporal anchor stays first. An exact authorized follow-up can
+    // coexist with earlier advice; advice itself cannot grant that read.
+    if(snapshot.observations.length!==1||rows.length!==(option?2:1))return null;
    }else if(prior.owner_id!==scope.owner_id||prior.read_only!==true||
       prior.execution_authorized!==false||prior.independently_verified!==false||
       !signedShiftSHA.test(prior.anchor_receipt_sha256||'')||
@@ -937,7 +951,7 @@ export async function stimulateStandaloneUniverse({
   selected=initial.options.find(o=>o.id===pick?.choice)??null;
   if(!selected&&pick?.choice!=='none')return hold('UNIVERSE_FOLLOW_UP_CHOICE_UNVERIFIED');
   if(selected){
-   result=await read(selected);
+   result=await read(selected,{acquire:true});
    const anchors=result?.rows.filter((_,i)=>i!==result.anchorCount).map((row,i)=>({...row,id:'evidence_'+(i+1)}));
    if(!anchors||result.anchorCount!==initial.anchorCount||
       digest([anchors,result.options])!==digest([initial.rows,initial.options]))
