@@ -358,3 +358,44 @@ test('the exact saved-turn endpoint reads evidence without replaying Chat or sta
  await assert.rejects(run({...args,req:{...post,headers:{}},session:{hasSource:true}}),{status:403});
 });
 }
+
+test('Reality Chat distinguishes opening evidence choices from explicitly allowing one read',async()=>{
+ const html=readFileSync(new URL('../reality-chat-simple.html',import.meta.url),'utf8');
+ const script=html.slice(html.indexOf('function attachUniverseReadback('),html.indexOf('async function refreshHistory('));
+ const element=()=>({children:[],append(...x){this.children.push(...x)},value:'',
+  replaceChildren(...x){this.children=x},setAttribute(){},addEventListener(type,f){this[type]=f}});
+ const root=element(),attempts=[];
+ const target='33333333-3333-4333-8333-333333333333';
+ const approval='44444444-4444-4444-8444-444444444444';
+ const digest='sha256:'+'a'.repeat(64);
+ const basic={conversation_id:'conversation',request_id:id};
+ const json=async(url,{method,body})=>{
+  const query=new URL(url,'https://example.invalid');
+  attempts.push({method,params:query.searchParams,body:body?JSON.parse(body):null});
+  if(method==='POST')return {...basic,status:'EXACT_SAVED_WORK_FRESH_APPROVED',approval_id:approval,
+   entry_id:id,entry_kind:'SAVED_CHAT_INQUIRY',target_event_id:target,execution_authorized:false};
+  if(query.searchParams.has('universe_fresh_evidence_choices'))return {...basic,
+   status:'EXACT_SAVED_WORK_FRESH_CHOICES',source_head_sha256:digest,provider_read_authorized:false,
+   execution_authorized:false,entries:[{entry_kind:'SAVED_CHAT_INQUIRY',entry_id:id,state:'AVAILABLE'}],
+   targets:[{target_event_id:target,target_receipt_sha256:digest,
+    observation_preview:'Fixture only',observed_at:'2026-12-17T12:00:00Z'}]};
+  return {...basic,universe_readback:{status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',execution_authorized:false,installation_authorized:false,past:'Known',present:'Current'},fresh_evidence_approval_available:true};
+ };
+ const attach=runInNewContext(script+'\nattachUniverseReadback',{document:{createElement:element},
+  textNode:(tag,textContent)=>Object.assign(element(),{tag,textContent}),json,API:'/api/reality/personal-chat',
+  uuid:v=>/^[a-f0-9-]{36}$/.test(v),crypto:{randomUUID:()=>approval},URLSearchParams,AbortSignal});
+ attach(root,'conversation',id);
+ const [read,,,,,manage,panel]=root.children;
+ await read.click();assert.equal(manage.hidden,false);
+ await manage.click();assert.equal(attempts.length,2);
+ assert.equal(attempts[1].params.get('universe_fresh_evidence_choices'),'1');
+ const [,select,allow]=panel.children[1].children;
+ assert.equal(allow.disabled,true);
+ await allow.click();assert.equal(attempts.length,2);
+ select.value='0';select.change();
+ await allow.click();
+ assert.deepEqual(attempts[2].body,{...basic,universe_fresh_evidence_approval:{
+  action:'approve',approval_id:approval,entry_kind:'SAVED_CHAT_INQUIRY',entry_id:id,
+  source_head_sha256:digest,target_event_id:target,target_receipt_sha256:digest}});
+ assert.equal(attempts.filter(x=>x.method==='POST').length,1);
+});

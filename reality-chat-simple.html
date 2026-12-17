@@ -2740,7 +2740,7 @@ function attachUniverseReadback(node,conversationId,requestId){
   };
   button.addEventListener('click',()=>refresh(false));
   adviceButton.addEventListener('click',()=>refresh(true));
-  node.append(button,adviceButton,evidenceButton,freshButton,report,evidencePanel,freshPanel);
+  node.append(button,adviceButton,evidenceButton,report,evidencePanel,freshButton,freshPanel);
 }
 async function refreshHistory(id=active){
   if(pending)return;
