@@ -1,0 +1,106 @@
+import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
+import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
+import {bindLedgerIndependentExternalOutcomeReadback} from './reality-independent-external-outcome-readback-v1.js';
+
+const isolate='txqgqqievsttobujcsli';
+const branch='reality/isolated-openai-governance-gateway-20261108';
+const uuid=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const sha=/^sha256:[0-9a-f]{64}$/;
+const provider=/^[a-z][a-z0-9-]{1,63}$/;
+export const EXTERNAL_OUTCOME_TOPIC='reality-universe-independent-outcome-v1';
+const queries=new Map([
+ ['select reality_internal.read_external_outcome_verification_target_v1($1,$2,$3) as value','target'],
+ ['select reality_internal.read_exact_external_outcome_allowance_v1($1,$2,$3) as value','allowance'],
+ ['select reality_internal.read_external_outcome_verifier_replay_v1($1,$2,$3,$4::jsonb) as value','replay'],
+ ['select reality_internal.record_external_outcome_under_allowance_v1($1,$2,$3::jsonb,$4::jsonb) as value','record']
+]);
+const noEffect=status=>({status,execution_authorized:false});
+const json=async(r,limit)=>{
+ if(typeof r?.body?.getReader!=='function')throw Error('OUTCOME_READBACK_UNAVAILABLE');
+ const reader=r.body.getReader();const decoder=new TextDecoder('utf-8',{fatal:true});
+ let count=0,out='';
+ try{
+  for(;;){
+   const {done,value}=await reader.read();
+   if(done)break;
+   if((count+=value.byteLength)>limit)throw Error('OUTCOME_READBACK_TOO_LARGE');
+   out+=decoder.decode(value,{stream:true});
+  }
+  return JSON.parse(out+decoder.decode());
+ }finally{void reader.cancel().catch(()=>{});}
+};
+
+// The outcome source is preconfigured on the independently controlled
+// verifier deployment. The exact HTTPS read endpoint and scoped credential
+// never come from a notice, the model, Calendar or an observation.
+export async function configureIsolatedIndependentOutcomeVerifier({
+ env=process.env,fetchImpl=fetch,now=Date.now,makeQueue,readDatabase=resolvePrivateConversationDatabase
+}={}){
+ const unavailable=()=>Error('ISOLATED_EXTERNAL_OUTCOME_VERIFIER_NOT_CONFIGURED');
+ if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
+    env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
+    env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();
+ let cfg,url;
+ try{
+  cfg=JSON.parse(env.REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER||'null');
+  url=new URL(cfg?.proof_url);
+ }catch{throw unavailable();}
+ const {owner,target,receipt,allowance,source_system,source_ref,attestation,access_token}=cfg;
+ const until=Date.parse(cfg.expires_at);
+ if(!uuid.test(owner)||!uuid.test(target)||!sha.test(receipt)||!uuid.test(allowance)||
+    !(/^[a-f0-9]{64}$/).test(attestation)||!provider.test(source_system)||source_system==='google-calendar'||
+    typeof source_ref!=='string'||source_ref.length>1024||/[\x00-\x1f\x7f]/.test(source_ref)||
+    !source_ref.startsWith('provider:'+source_system+':')||source_ref.length<=10+source_system.length||
+    url.protocol!=='https:'||url.username||url.password||url.hash||
+    typeof access_token!=='string'||!(/^[\x21-\x7e]{1,4096}$/).test(access_token)||
+    !Number.isFinite(until)||until<=now())throw unavailable();
+ const auth=privateChatConfig(env);
+ const db=readDatabase({user_id:owner,config:auth},env);
+ if(db?.strictSecrets!==true||db.project!==isolate||db.url!==auth.url||!db.secretKey||
+    url.origin===new URL(auth.url).origin)throw unavailable();
+ const ledger={async query(sql,args){
+  const phase=queries.get(sql);
+  if(!phase||args[0]!==owner||args[1]!==target||until<=now())return {rows:[]};
+  let payload={};
+  if(phase==='record'){
+   const proof=JSON.parse(args[2]),current=JSON.parse(args[3]);
+   if(proof.target_receipt_sha256!==receipt||current.source_grant_id!==allowance)return {rows:[]};
+   payload={proof,allowance:current};
+  }else{
+   if(args[2]!==receipt)return {rows:[]};
+   if(phase==='replay'){
+    payload=JSON.parse(args[3]);
+    if(payload.source_grant_id!==allowance)return {rows:[]};
+   }
+  }
+  const r=await fetchImpl(auth.url+'/rest/v1/rpc/reality_isolate_external_outcome_verifier_v1',{
+   method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
+   headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,'content-type':'application/json'},
+   body:JSON.stringify({p_capability:attestation,p_owner:owner,p_target:target,p_receipt:receipt,p_phase:phase,p_payload:payload})
+  });
+  if(!r?.ok)throw Error('EXTERNAL_OUTCOME_VERIFIER_LEDGER_UNAVAILABLE');
+  return {rows:[{value:await json(r,16384)}]};
+ }};
+ const readers=new Map([[source_system,async scope=>{
+  if(scope.owner_id!==owner||scope.target_observation_id!==target||scope.target_receipt_sha256!==receipt||
+     scope.source_grant_id!==allowance||scope.source_system!==source_system||scope.source_ref!==source_ref||
+     until<=now())return null;
+  const r=await fetchImpl(url.href,{
+   method:'GET',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
+   headers:{authorization:'Bearer '+access_token,accept:'application/json'}
+  });
+  if(!r?.ok){
+   if([401,403,404,410].includes(r?.status))return null;
+   throw Error('INDEPENDENT_OUTCOME_SOURCE_UNAVAILABLE');
+  }
+  return json(r,8192);
+ }]]);
+ const run=bindLedgerIndependentExternalOutcomeReadback({ledger,sourceReaders:readers,now});
+ const queue=makeQueue?await makeQueue():new (await import('@vercel/queue')).QueueClient();
+ return {callback:queue.handleNodeCallback((notice,metadata)=>{
+  if(metadata?.topicName!==EXTERNAL_OUTCOME_TOPIC||notice?.owner_id!==owner||
+     notice?.target_observation_id!==target||notice?.target_receipt_sha256!==receipt)
+   return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
+  return run(notice);
+ },{retry:()=>({afterSeconds:35})})};
+}

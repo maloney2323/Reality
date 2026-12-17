@@ -410,3 +410,108 @@ export function validateStandaloneUniverseDecision(answer,validId){
  }
  return Object.freeze({...decision,findings:Object.freeze(clean)});
 }
+
+export async function generateExactSignedEmployeeTemporalInquiry({
+ scope,claimExact,readExact,review=reviewExactEmployeeInquiry,recordExact
+}={}){
+ const identity=['event_id','owner_id','shift_id','worker_run_id','original_work_id','employee',
+  'source_ref','continuity_revision','continuity_head_sha256','source_receipt_sha256'];
+ const matches=value=>identity.every(key=>value?.[key]===scope?.[key]);
+ const blocked=(why)=>safe('EXACT_EMPLOYEE_INQUIRY_WITHHELD',{reason:why,external_actions_authorized:false});
+ if(!scope||!['event_id','owner_id','shift_id','worker_run_id'].every(key=>UUID.test(scope[key]||''))||
+    !boundedText(scope.employee,1,100)||!boundedText(scope.original_work_id,1,240)||!boundedText(scope.source_ref,1,1024)||
+    !Number.isSafeInteger(scope.continuity_revision)||scope.continuity_revision<1||
+    !SHA.test(scope.continuity_head_sha256||'')||!SHA.test(scope.source_receipt_sha256||'')||
+    [claimExact,readExact,review,recordExact].some(fn=>typeof fn!=='function'))
+  return blocked('EXACT_INQUIRY_SCOPE_OR_ADAPTER_UNAVAILABLE');
+ const requested=Object.freeze(Object.fromEntries(identity.map(key=>[key,scope[key]])));
+ scope=requested;
+ const advisory=value=>value?.execution_authorized===false&&value?.installation_authorized===false&&
+  value?.external_actions_authorized===false&&value?.production_changed===false;
+ // claimExact is the atomic boundary: verify the current signed delivery,
+ // then either return the settled receipt for this exact event and revision,
+ // grant its first model lease, or withhold. Never lease a settled event.
+
+ const result=(receipt,decision,recovered)=>safe(
+  decision.mode==='defer'?'EXACT_EMPLOYEE_INQUIRY_DEFERRED':'EXACT_EMPLOYEE_INQUIRY_PROPOSED',{
+   event_id:scope.event_id,source_ref:scope.source_ref,original_work_id:scope.original_work_id,
+   receipt_sha256:receipt.receipt_sha256,basis_sha256:receipt.basis_sha256,
+   decision,recovered_from_ledger:recovered,independently_verified:false,external_actions_authorized:false
+  });
+ try{
+  const lease=await claimExact(requested);
+  if(lease?.status==='EXACT_EMPLOYEE_INQUIRY_LEDGER_READBACK'){
+   // A validated delivery can read the historical receipt, but cannot take
+   // over the writing lease. Bind the envelope to this run and the inner
+   // receipt to the run that actually recorded the decision.
+   const saved=lease.recorded_receipt;
+   const decision=validateEvidenceOnlyInquiryDecision(saved?.decision,id=>/^(objective|evidence_[1-8])$/.test(id));
+   if(!matches(lease)||!advisory(lease)||lease.model_inquiry_authorized!==false||
+      !UUID.test(saved?.worker_run_id||'')||
+      !identity.filter(key=>key!=='worker_run_id').every(key=>saved?.[key]===requested[key])||
+      !advisory(saved)||saved.status!=='EXACT_EMPLOYEE_INQUIRY_DURABLY_RECORDED'||
+      !UUID.test(saved.claim_id||'')||!SHA.test(saved.basis_sha256||'')||
+      !SHA.test(saved.receipt_sha256||'')||!decision||saved.mode!==decision.mode||
+      saved.decision_sha256!==hash(JSON.stringify(decision)))
+    return blocked('EXACT_INQUIRY_LEDGER_READBACK_UNVERIFIED');
+   return result(saved,decision,true);
+  }
+  if(!matches(lease)||!advisory(lease)||lease.status!=='EXACT_EMPLOYEE_INQUIRY_LEASED'||
+     !UUID.test(lease.claim_id||'')||lease.model_inquiry_authorized!==true)
+   return blocked('EXACT_ONE_USE_INQUIRY_LEASE_UNVERIFIED');
+  const leaseId=lease.claim_id;
+  const read=async()=>{
+   const snapshot=await readExact(Object.freeze({...requested,claim_id:leaseId}));
+   if(!matches(snapshot)||!advisory(snapshot)||snapshot.status!=='EXACT_EMPLOYEE_INQUIRY_EVIDENCE_CURRENT'||
+      snapshot.claim_id!==leaseId||snapshot.model_inquiry_authorized!==true||
+      !Array.isArray(snapshot.observations)||snapshot.observations.length<1||snapshot.observations.length>8||
+      !boundedText(snapshot.objective,1,4000))return null;
+   if(!snapshot.observations.every(row=>matches(row)&&boundedText(row.observation,1,1800)))return null;
+   return Object.freeze([
+    Object.freeze({id:'objective',observation:snapshot.objective}),
+    ...snapshot.observations.map((row,index)=>Object.freeze({id:'evidence_'+(index+1),observation:row.observation}))
+   ]);
+  };
+  const rows=await read();
+  if(!rows)return blocked('EXACT_INQUIRY_EVIDENCE_UNVERIFIED');
+  const basis=hash(JSON.stringify(rows));
+  const universePPF=projectSignedQualifierInquiryHorizon({scope,evidence:rows,binding:basis});
+  const decision=validateEvidenceOnlyInquiryDecision(await review({evidence:rows,universePPF}),id=>rows.some(row=>row.id===id));
+  if(!decision)return blocked('ADVISORY_RESULT_NOT_EVIDENCE_BOUND');
+  const current=await read();
+  if(!current||hash(JSON.stringify(current))!==basis)
+   return blocked('INQUIRY_BASIS_CHANGED_DURING_REVIEW');
+  // The writer must compare current scope and basis atomically and settle
+  // this lease once, including a valid defer. A model result is never proof.
+  const decisionSha=hash(JSON.stringify(decision));
+  let receipt;
+  try{
+   receipt=await recordExact(Object.freeze({...requested,claim_id:leaseId,
+    basis_sha256:basis,decision_sha256:decisionSha,decision}));
+  }catch{return blocked('EXACT_INQUIRY_RESULT_UNCONFIRMED_NO_REPLAY')}
+  if(!matches(receipt)||!advisory(receipt)||receipt.status!=='EXACT_EMPLOYEE_INQUIRY_DURABLY_RECORDED'||
+     receipt.claim_id!==leaseId||receipt.basis_sha256!==basis||receipt.mode!==decision.mode||
+     receipt.decision_sha256!==decisionSha||
+     !SHA.test(receipt.receipt_sha256||''))
+   return blocked('EXACT_INQUIRY_RESULT_UNCONFIRMED_NO_REPLAY');
+  return result(receipt,decision,false);
+ }catch{
+  return blocked('EXACT_INQUIRY_UNCONFIRMED_NO_REPLAY');
+ }
+}
+
+
+// Both autonomous wakes and saved manual inquiries reuse the same projection.
+// Strip prior packet IDs: those are not citations in the present inquiry.
+export function projectStandalonePriorAdvisory({findings,sourceRef,receipt,knownAt}={}){
+ if(typeof sourceRef!=='string'||!sourceRef||sourceRef.length>1024||
+    !SHA.test(receipt??'')||!Number.isFinite(Date.parse(knownAt??'')))return null;
+ const prior=validateStandaloneUniverseDecision({mode:'defer',reason:'Historical advisory only',
+  next_step:'',evidence_ids:['evidence_1'],findings},id=>/^evidence_[1-8]$/.test(id));
+ if(!prior?.findings?.length)return null;
+ return {kind:'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED',source_ref:sourceRef,
+  decision_receipt_sha256:receipt,known_at:knownAt,
+  findings:prior.findings.map(({kind,finding,reconsider_if,temporal_links})=>({kind,finding,reconsider_if,
+   ...(temporal_links?{temporal_links:temporal_links.map(({from,to,assessment})=>({from,to,assessment}))}:{})})),
+  current_applicability_verified:false,execution_authorized:false};
+}

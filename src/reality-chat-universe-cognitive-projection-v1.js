@@ -1,3 +1,4 @@
+import {isSavedInquiryDecisionBasis} from './reality-universe-cognition-v0.1.js';
 // Reality Chat -> existing Universe cognitive read model.
 // This adapter is NOT a memory store, independent truth ledger or new engine.
 // Durable Continuity is reconstructed from the existing owner-bound Spine;
@@ -5,7 +6,7 @@
 // The pluggable LLM receives the SAME Universe projection as Reality does.
 import {
  createUniverseSnapshot,materializeCognitiveState,
- deriveCognitiveConsequences,buildReasonerContext
+ deriveCognitiveConsequences,buildReasonerContext,reasonOverUniverse
 } from './reality-universe-cognition-v0.1.js';
 import {projectCanonicalContinuityIntoUniverse}
  from './reality-continuity-universe-projection-v1.js';
@@ -98,7 +99,8 @@ export function projectOwnerRealityUniverseForChat({
  const legacyAudit=current.find(e=>e.event_kind==='reality_owner_scoped_existing_capability_audit'&&
   e.source_kind==='AUTHENTICATED_OWNER_SHIFT_AND_CAPABILITY_LEDGER');
  const ownerRegistry=current.find(e=>e.event_kind==='reality_owner_bound_capability_registry'&&
-  e.source_kind==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK');
+  e.source_kind==='OWNER_BOUND_CAPABILITY_REGISTRY_READBACK'&&
+  e.source_ref==='supabase:universe_capabilities:owner-scoped'&&Array.isArray(e.registrations));
  const architecture=projectArchitectureSelfKnowledge({census:source?.architecture_census,
   capabilityAudit:legacyAudit?.capabilities,registry:ownerRegistry?{
    status:'OWNER_BOUND_CAPABILITY_REGISTRY_READBACK',registrations:ownerRegistry.registrations,
@@ -137,7 +139,8 @@ export function projectOwnerRealityUniverseForChat({
    id:e.entry_id,kind:'VERIFIED_OUTCOME',
    claim:'Independently settled original job '+e.original_work_id,
    source_refs:[e.source_ref],worldline_id:worldlineId,
-   continuity_root_id:rootId,status:'EXACT_ORIGINAL_TERMINAL_RECEIPT'
+   continuity_root_id:rootId,status:'EXACT_ORIGINAL_TERMINAL_RECEIPT',
+   evidence_window:'HISTORICAL_LINEAGE',effective_time:e.effective_time??null,assertion_time:e.assertion_time??null
   }));
  // Use only the bounded, receipt-linked evidence passed by the authenticated
  // Final Loop return adapter. This is recall, not policy mutation or new proof.
@@ -162,6 +165,11 @@ export function projectOwnerRealityUniverseForChat({
    signal_cleaner_transformation_receipt_id:x.signal_cleaner_transformation_receipt_id,
    expectation_comparison:projectComparisonEvidence({kind:'EXPECTATION_OUTCOME',observationRef:'independent-settlement:'+x.parent_settlement_receipt_id}),
    learning_status:x.learning_status,policy_mutation_authorized:false,
+   ...(e.verified_original_acceptance?.status==='EXACT_FROZEN_ACCEPTANCE_EFFECT_VERIFIED'&&
+     e.verified_original_acceptance.receipt_id===x.parent_settlement_receipt_id&&
+     e.verified_original_acceptance.outcome_event_id===x.source_outcome_event_id&&
+     e.verified_original_acceptance.execution_authorized===false?
+      {verified_original_acceptance:e.verified_original_acceptance}:{}),
    capability_improvement_measured:false,execution_authorized:false,
    ...(x.learning_chain_projection?.status==='LEARNING_DELTA_DERIVED_FROM_DURABLE_VERIFIED_SETTLEMENT'&&
      x.learning_chain_projection.learning_delta?.source_outcome_id===x.source_outcome_event_id&&
@@ -177,6 +185,15 @@ export function projectOwnerRealityUniverseForChat({
  const state=materializeCognitiveState(snapshot);
  const consequences=deriveCognitiveConsequences(state);
  const reasoner=buildReasonerContext(state,consequences);
+ // A successful scoped registry read describes its returned entries only.
+ // Source inventory can still be useful when the runtime registry is unavailable.
+ const registryEvidence=Object.freeze({
+  status:ownerRegistry?'OWNER_SCOPED_REGISTRATION_READBACK':'UNAVAILABLE_NOT_ABSENCE',
+  source_ref:ownerRegistry?.source_ref??null,
+  returned_registration_count:ownerRegistry?.registrations.length??null,
+  coverage:ownerRegistry?.registry_coverage??null,
+  implementation_absence_proven:false,execution_authorized:false
+ });
  const projection=Object.freeze({
   entry_id:'reality:universe:owner-cognitive-state:'+state.state_id,
   event_kind:'reality_owner_universe_cognitive_projection',
@@ -214,7 +231,8 @@ export function projectOwnerRealityUniverseForChat({
    existing_capabilities:caps,
    verified_operational_experiences:verifiedExperiences,
    persistent_learning_improvement_verified:false,
-   capability_coverage:current.some(x=>x.event_kind==='reality_owner_bound_capability_registry')?
+   capability_registry_evidence:registryEvidence,
+   capability_coverage:ownerRegistry?
     'REGISTERED_CHAT_ADAPTERS_OWNER_DATABASE_REGISTRATIONS_AND_AVAILABLE_SOURCE_EVIDENCE':
     'REGISTERED_CHAT_ADAPTERS_AND_AVAILABLE_OWNER_EVIDENCE_ONLY',
    conversational_knowledge_reconciliation:knowledge,
@@ -421,5 +439,288 @@ export function projectUniverseClaimSnapshot({worldId,ownerContext,horizon,obser
   source_receipt_ids:[...new Set(sharedFacts.map(f=>f.evidence_ref))],
   coverage:'BOUNDED_AUTHENTICATED_UNIVERSE_PROJECTION_NOT_COMPLETE_INVENTORY',
   conflicting_fact_keys:[...conflicted]};
+}
+
+
+/** Project evidence for one saved request, not eligibility or authorization. */
+export function projectSavedWorkEvidence({source,requestId,handoff,registry}={}){
+ if(source?.role!=='user'||!UUID.test(requestId||'')||source.request_id!==requestId||
+    !/^supabase:reality_chat_messages:[a-f0-9-]{36}$/i.test(source.source_ref||''))return null;
+ const observed=projectOwnerCapabilityRegistry(registry)[0];
+ const complete=observed?.registry_coverage==='RETURNED_OWNER_BOUND_REGISTRATIONS';
+ const partial=observed?.registry_coverage==='BOUNDED_MORE_REGISTRATIONS_EXIST';
+ const count=complete||partial?observed.registrations.length:null;
+ const registryFinding=partial?'Only part of the scoped registry was read; other registrations may exist.':
+  !complete?'The scoped registry could not be verified. Capability availability is unknown.':
+  count===0?'The checked owner-scoped registry returned no registrations.':
+  'Registrations were found, but their applicability to this request has not been verified.';
+ const available=handoff?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK'&&Array.isArray(handoff.items);
+ const matches=available?handoff.items.filter(row=>row.request_id===requestId&&row.source_ref===source.source_ref):[];
+ const workKnown=available&&matches.length<=1;
+ const found=workKnown&&matches.length===1;
+ const item=found?matches[0]:null;
+ const workFinding=!workKnown?'The exact work handoff could not be verified.':
+  found?'A matching work handoff was found; it does not establish execution or settlement.':
+   'No matching handoff was found in the returned work records.';
+ const condition=(value)=>typeof value==='string'&&/^[A-Z][A-Z0-9_]{2,95}$/.test(value)?value:null;
+ const handoffFacts=item?Object.freeze({
+  recorded_handoff_status:condition(item.status),
+  worker_claim_observed:typeof item.worker_invocation_claimed==='boolean'?item.worker_invocation_claimed:null,
+  work_evidence_stages:Object.freeze((Array.isArray(item.work_chain)?item.work_chain:[])
+   .filter(row=>row?.shift_id===item.shift_id&&WORK.test(row?.original_work_id||''))
+   .map(row=>condition(row.current_evidence_stage)).filter(Boolean).slice(0,4)),
+  claim_or_stage_does_not_establish_settlement:true
+ }):null;
+ const observedCapabilities=(observed?.registrations??[]).slice(0,8).map(x=>Object.freeze({
+  purpose:typeof x?.purpose==='string'?x.purpose.slice(0,250):null,
+  recorded_status:condition(x?.registration_status)
+ }));
+ return Object.freeze({
+  status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',
+  past:'The original request is saved in this conversation.',
+  present:workFinding+' '+registryFinding,
+  evidence_window:Object.freeze([
+   Object.freeze({id:'handoff',observation:workFinding,detail:handoffFacts}),
+   Object.freeze({id:'registry',observation:registryFinding,detail:Object.freeze({
+    returned_count:count,registration_details:Object.freeze(observedCapabilities),
+    details_truncated:count!==null&&count>observedCapabilities.length})})
+  ]),
+  evidence_refs:Object.freeze([source.source_ref,...(count!==null?[observed.source_ref]:[])]),
+  registry_coverage:complete||partial?observed.registry_coverage:null,
+  returned_registration_count:count,execution_authorized:false,installation_authorized:false
+ });
+}
+
+/** Evaluate the evidence from the exact saved request using the existing
+ * pluggable Universe reasoner. Nothing here publishes proof or runs work. */
+// A private binding may offer an exact fresh read under a separate,
+// already reserved saved-turn grant. This never consumes a learning link
+// as permission. No binding means no provider IO or additional model call.
+async function prepareSavedWorkFollowUp({binding,ownerId,requestId,source,rows,now}){
+ if(!binding)return {row:null};
+ const invalid=()=>null;
+ const {claimExact,readExact,readFreshEvidence,selectEvidence}=binding;
+ if(![claimExact,readExact,readFreshEvidence,selectEvidence].every(fn=>typeof fn==='function')||
+    !UUID.test(ownerId??''))return invalid();
+ const [{createHash},{readExactUniverseInquiryEvidence},{inspectSignalIntegrity}]=await Promise.all([
+  import('node:crypto'),import('./reality-governed-auto-trigger-v1.0.js'),
+  import('./reality-governed-fragmented-signal-cleaner-v0.1.js')]);
+ const receipt=/^sha256:[0-9a-f]{64}$/;
+ const digest=value=>'sha256:'+createHash('sha256').update(JSON.stringify(value)).digest('hex');
+ const scope=Object.freeze({kind:'SAVED_CHAT_INQUIRY',owner_id:ownerId,request_id:requestId,
+  source_ref:source.source_ref,source_basis_sha256:digest([source.source_ref,source.text])});
+ const confined=r=>r?.read_only===true&&r.execution_authorized===false&&
+  r.installation_authorized===false&&r.external_actions_authorized===false&&r.production_changed===false&&
+  Object.keys(scope).every(k=>r[k]===scope[k]);
+ const claim=await claimExact(scope);
+ if(claim===null)return {row:null};
+ if(!confined(claim)||claim.status!=='SAVED_WORK_FRESH_INQUIRY_RESERVED'||
+    claim.follow_up_model_reserved!==true||!UUID.test(claim.claim_id??''))return invalid();
+ const req=Object.freeze({...scope,claim_id:claim.claim_id});
+ const current=r=>confined(r)&&r.claim_id===req.claim_id;
+ const valid=r=>current(r)&&r.status==='SAVED_WORK_FRESH_INQUIRY_CURRENT'&&receipt.test(r.snapshot_sha256??'');
+ const initial=await readExact(req);
+ if(!valid(initial)||initial.selected_observation!=null||initial.selected_option_id!=null)return invalid();
+ const options=initial.authorized_read_options;
+ if(!Array.isArray(options)||!options.length||options.length>4||
+  options.some((o,i)=>o?.id!=='read_'+(i+1)||o.owner_id!==ownerId||o.read_only!==true||
+   o.exact_read_authorized!==true||typeof o.source_ref!=='string'||!o.source_ref||o.source_ref.length>1024||
+   o.source_ref===scope.source_ref||!receipt.test(o.basis_sha256??'')||
+   typeof o.description!=='string'||!o.description.trim()||o.description.length>240||
+   !Number.isInteger(o.max_cost_units)||o.max_cost_units<0||o.max_cost_units>1000))return invalid();
+ const sealOptions=digest(options);
+ const option=await selectEvidence({evidence:structuredClone(rows.slice(0,7)),
+  options:options.map(({id,description,max_cost_units})=>({id,description,max_cost_units}))});
+ if(option?.choice==='none')return {row:null};
+ const selected=options.find(o=>o.id===option?.choice);
+ if(!selected)return invalid();
+ const exact=Object.freeze({...req,evidence_option_id:selected.id,evidence_option_sha256:selected.basis_sha256});
+ const result=await readExactUniverseInquiryEvidence({request:exact,readExact,readFreshEvidence,current,acquire:true});
+ const validSelected=r=>valid(r)&&r.snapshot_sha256===initial.snapshot_sha256&&
+  digest(r.authorized_read_options)===sealOptions&&r.selected_option_id===selected.id&&
+  r.selected_option_sha256===selected.basis_sha256&&r.selected_observation?.owner_id===ownerId&&
+  r.selected_observation.source_ref===selected.source_ref&&r.selected_observation.source_read_authorized===true;
+ if(!validSelected(result))return invalid();
+ const observed=result.selected_observation;
+ const known=Date.parse(observed.known_at??''),effective=observed.effective_at==null?null:Date.parse(observed.effective_at);
+ if(!receipt.test(observed.observation_receipt_sha256??'')||!receipt.test(observed.evidence_basis_sha256??'')||
+    !Number.isFinite(known)||known>now()||(effective!==null&&!Number.isFinite(effective))||
+    typeof observed.observation!=='string'||!observed.observation.trim()||observed.observation.length>1600)return invalid();
+ const clean=inspectSignalIntegrity({message:observed.observation,source:'PROVIDER_OBSERVATION',
+  sourceRef:observed.source_ref,observedAt:observed.known_at});
+ if(!clean||clean.execution_authorized!==false)return invalid();
+ const selectedSeal=digest(observed);
+ return {
+  row:{id:'fresh_observation',observation:observed.observation,detail:{
+   known_at:observed.known_at,effective_time:observed.effective_at??null,source_ref:observed.source_ref,
+   receipt_sha256:observed.observation_receipt_sha256,evidence_basis_sha256:observed.evidence_basis_sha256,
+   content_digest:clean.raw_content_digest}},
+  async stillCurrent(){
+   const reread=await readExactUniverseInquiryEvidence({request:exact,readExact});
+   return validSelected(reread)&&digest(reread.selected_observation)===selectedSeal;
+  }
+ };
+}
+
+export async function reasonAboutSavedWork({source,requestId,readback,memory=null,timeObservations=null,deadlineAdvisories=null,rereadDeadlineAdvisories,ownerId,review,freshEvidenceBinding,now=Date.now}={}){
+ if(source?.role!=='user'||source.request_id!==requestId||!UUID.test(requestId||'')||
+    readback?.status!=='UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY'||
+    readback.execution_authorized!==false||readback.evidence_refs?.[0]!==source.source_ref||
+    typeof source.text!=='string'||!source.text.trim()||source.text.length>6000||
+    !Array.isArray(readback.evidence_window)||typeof review!=='function')return null;
+ const scope='saved-request:'+requestId;
+ // Only a current, observed expectation for the exact authenticated turn
+ // contributes to this inquiry. Missing and superseded observations are
+ // not a business outcome or evidence that nothing happened.
+ const scopedDeadline=timeObservations?.status==='OWNER_UNIVERSE_TIME_OBSERVATIONS_READ_ONLY'&&
+  timeObservations.execution_authorized===false&&timeObservations.model_inquiry_authorized===false&&
+  Array.isArray(timeObservations.observations)?timeObservations.observations
+   .filter(t=>'supabase:reality_chat_messages:'+t?.source_id===source.source_ref&&
+    t.source_current===true&&t.standing==='DUE_OBSERVED_OUTCOME_UNKNOWN'&&t.outcome_status==='UNKNOWN'&&
+    t.non_occurrence_verified===false&&t.execution_authorized===false&&
+    Number.isFinite(Date.parse(t.known_at??''))&&Number.isFinite(Date.parse(t.due_at??''))&&
+    /^sha256:[a-f0-9]{64}$/.test(t.observation_receipt_sha256||''))
+   .sort((a,b)=>Date.parse(b.known_at)-Date.parse(a.known_at))[0]:null;
+ const currentDeadline=scopedDeadline?[{id:'deadline_observation',
+  observation:JSON.stringify(scopedDeadline),detail:{known_at:scopedDeadline.known_at,effective_time:scopedDeadline.due_at}}]:[];
+ const readPrior=async packet=>{
+  if(!scopedDeadline||typeof rereadDeadlineAdvisories!=='function'||
+     packet?.status!=='EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES'||packet.owner_id!==timeObservations.owner_id||
+     packet.source_id!==scopedDeadline.source_id||packet.read_only!==true||packet.execution_authorized!==false||
+     !Array.isArray(packet.advisories)||packet.advisories.length>2)return null;
+  const exact=packet.advisories.filter(row=>row?.event_id===scopedDeadline.expectation_id&&
+   row.observation_receipt_sha256===scopedDeadline.observation_receipt_sha256);
+  if(exact.length!==1||
+     !(Date.parse(exact[0].known_at)>=Date.parse(scopedDeadline.known_at)&&Date.parse(exact[0].known_at)<=now()))
+   return null;
+  const {projectStandalonePriorAdvisory}=await import('./reality-dynamic-employee-inquiry-worker-v1.js');
+  return projectStandalonePriorAdvisory({findings:exact[0].findings,sourceRef:source.source_ref,
+   receipt:exact[0].decision_receipt_sha256,knownAt:exact[0].known_at});
+ };
+ const prior=await readPrior(deadlineAdvisories);
+ const priorRows=prior?[{id:'deadline_prior_advisory',observation:JSON.stringify(prior),
+  detail:{known_at:prior.known_at,effective_time:null}}]:[];
+ const unavailableExperiencePacket=packet=>packet?.status!=='EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES'||
+     packet.owner_id!==(ownerId??timeObservations?.owner_id)||
+     source.source_ref!=='supabase:reality_chat_messages:'+packet.source_id||
+     packet.read_only!==true||packet.execution_authorized!==false||
+     typeof rereadDeadlineAdvisories!=='function'||
+     !Array.isArray(packet.external_experiences)||packet.external_experiences.length>2;
+ const readExperiences=async packet=>{
+  if(unavailableExperiencePacket(packet))return null;
+  const {projectExternalOutcomeExperience}=await import('./reality-learning-chain-v0.1.js');
+  const items=packet.external_experiences.map(item=>
+   projectExternalOutcomeExperience({...item,ownerId:packet.owner_id,asOf:now()}));
+  return items.every(Boolean)&&new Set(items.map(item=>item.verification_id)).size===items.length?items:null;
+ };
+ const verifiedBasis=await readExperiences(deadlineAdvisories);
+ const experiences=verifiedBasis??[];
+ const externalRows=experiences.map((item,i)=>({id:'verified_experience_'+(i+1),
+  observation:JSON.stringify(item),detail:{known_at:item.verification_known_at??item.verified_at,effective_time:item.effective_at,
+   observation_known_at:item.known_at,verified_at:item.verified_at}}));
+ const historical=memory?.execution_authorized===false&&Array.isArray(memory.entries)?
+  memory.entries.slice(0,8-currentDeadline.length-priorRows.length-externalRows.length).map((row,index)=>({id:'past_'+(index+1),observation:row.observation,detail:row.detail})):[]; 
+ const validMemory=memory?.execution_authorized===false;
+ const history_coverage={
+  continuity:validMemory&&memory.coverage?.continuity==='BOUNDED_READ'?'BOUNDED_READ':'UNAVAILABLE',
+  verified_outcomes:externalRows.length||(validMemory&&memory.coverage?.verified_outcomes==='BOUNDED_READ')?'BOUNDED_READ':'UNAVAILABLE'
+ };
+ const coreRows=[{id:'objective',observation:source.text,detail:null},...readback.evidence_window,...currentDeadline,...priorRows,...externalRows];
+ let followUp;
+ try{
+  followUp=await prepareSavedWorkFollowUp({binding:freshEvidenceBinding,ownerId,requestId,source,
+   rows:[...coreRows,...historical],now});
+ }catch{return null;}
+ if(!followUp)return null;
+ const rows=followUp.row?[...coreRows,followUp.row,...historical.slice(0,Math.max(0,10-coreRows.length))]:
+  [...coreRows,...historical];
+ const byId=new Map(rows.map(row=>[row.id,row]));
+ const state=materializeCognitiveState(createUniverseSnapshot({
+  worldId:scope,worldlineId:scope,continuityRootId:scope,
+  evidence:rows.map(row=>({kind:'OBSERVED',id:row.id,source_refs:[row.id],
+   claim:JSON.stringify({statement:row.observation,details:row.detail}),
+   continuity_root_id:scope,worldline_id:scope,
+   evidence_window:row.id==='objective'||(row.id.startsWith('past_')||row.id.startsWith('verified_experience_'))?'HISTORICAL_LINEAGE':'CURRENT_SOURCE_WINDOW'}))
+ }));
+ try{
+  const proposal=await reasonOverUniverse({state,reasoner:{reason:async context=>{
+   const evidence=context.observations.map(observation=>byId.get(observation.id)).filter(Boolean);
+   const answer=await review({evidence,history_coverage});
+   return {decisions:answer?[answer]:[]};
+  }}});
+  const decision=proposal.decisions[0];
+  if(prior||verifiedBasis!==null){
+   const current=await rereadDeadlineAdvisories();
+   if((prior&&JSON.stringify(await readPrior(current))!==JSON.stringify(prior))||
+      (verifiedBasis!==null&&JSON.stringify(await readExperiences(current))!==JSON.stringify(verifiedBasis)))return null;
+  }
+  if(!decision||!['suggest','defer'].includes(decision.mode)||
+     !Object.keys(decision).every(key=>['mode','reason','next_step','evidence_ids','kind'].includes(key))||
+     typeof decision.reason!=='string'||!decision.reason.trim()||decision.reason.length>440||
+     typeof decision.next_step!=='string'||decision.next_step.length>360||
+     (decision.mode==='defer'?decision.next_step!=='' : !decision.next_step.trim())||
+     !Array.isArray(decision.evidence_ids)||!decision.evidence_ids.some(isSavedInquiryDecisionBasis)||
+     new Set(decision.evidence_ids).size!==decision.evidence_ids.length||
+     decision.evidence_ids.some(id=>!byId.has(id)))return null;
+  if(followUp.stillCurrent&&!await followUp.stillCurrent())return null;
+  return Object.freeze({status:decision.mode==='defer'?'UNIVERSE_REVIEW_DEFERRED':'UNIVERSE_INQUIRY_SUGGESTED',
+   basis_id:proposal.context.state_id,reason:decision.reason, next_step:decision.next_step||null,
+   evidence_ids:Object.freeze([...decision.evidence_ids]),
+   independently_verified:false,execution_authorized:false,installation_authorized:false});
+ }catch{return null}
+}
+
+// Carry a bounded, source-linked historical window, not prior model answers,
+// raw provider payloads, or authority. Relevance within it is a model decision.
+export function projectSavedWorkMemory({rootId,worldlineId,continuityHistory,
+ outcomes=null,knownAt}={}){
+ const unavailable=()=>Object.freeze({status:'SCOPED_MEMORY_UNAVAILABLE_NOT_ABSENCE',
+  coverage:Object.freeze({continuity:'UNAVAILABLE',verified_outcomes:'UNAVAILABLE'}),
+  entries:Object.freeze([]),execution_authorized:false});
+ if(!UUID.test(rootId||'')||!UUID.test(worldlineId||'')||!Number.isFinite(Date.parse(knownAt||'')))
+  return unavailable();
+ let durable=null;
+ try{
+  if(Array.isArray(continuityHistory)&&continuityHistory.length<=1000)
+   durable=projectCanonicalContinuityIntoUniverse({history:continuityHistory,rootId,worldlineId,limit:12});
+ }catch{/* No mixed scope, missing parent, or invalid content enters memory. */}
+ const rows=[];
+ for(const e of durable?.entries??[]){
+  if(!Number.isFinite(Date.parse(e.assertion_time||''))||Date.parse(e.assertion_time)>Date.parse(knownAt))continue;
+  const candidates=e.conversational_signal_lineage?.knowledge_candidates??[];
+  const statements=candidates.slice(0,2).map(x=>x.exact_source_text.slice(0,220));
+  const revisions=(durable.knowledge_reconciliation?.possible_corrections??[])
+   .filter(r=>r.source?.event_id===e.event_id)
+   .slice(0,2).map(r=>Object.freeze({status:r.status,
+    correction_text:r.text.slice(0,220),supersession_verified:false}));
+  rows.push(Object.freeze({source_ref:e.source_ref,observation:e.summary,
+   detail:Object.freeze({known_at:e.assertion_time,effective_time:e.effective_time??null,
+    recorded_type:e.event_type,prior_owner_statements:Object.freeze(statements),
+    possible_corrections:Object.freeze(revisions),
+    epistemic_standing:'RECORDED_CONVERSATION_OR_LINEAGE_NOT_EXTERNAL_TRUTH'})}));
+ }
+ // A separate, already reconciled owner/shift/root guard supplies these
+ // exact settlements. An empty returned window is not global absence.
+ const outcomesRead=outcomes?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY'&&
+  outcomes.execution_authorized===false&&Array.isArray(outcomes.verified_experiences);
+ if(outcomesRead){
+  for(const row of outcomes.verified_experiences.slice(0,4)){
+   if(!UUID.test(row.source_outcome_event_id||'')||!UUID.test(row.parent_settlement_receipt_id||'')||
+      row.disposition!=='HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY'||row.execution_authorized!==false||
+      !Number.isFinite(Date.parse(row.known_at||''))||Date.parse(row.known_at)>Date.parse(knownAt))continue;
+   rows.push(Object.freeze({source_ref:'independent-settlement:'+row.parent_settlement_receipt_id,
+    observation:'An original objective in this authorized operating context was independently settled.',
+    detail:Object.freeze({known_at:row.known_at??null,effective_time:null,
+     acceptance_effect:row.operational_signal_integrity?.verified_original_acceptance?.status??null,
+     frozen_effect_comparison:row.operational_signal_integrity?.verified_original_acceptance?.frozen_effect_comparison?.status??null,
+     current_applicability_verified:false,replay_authorized:false,
+     next_qualification_application_verified:row.next_qualification_application_verified===true})}));
+  }
+ }
+ return Object.freeze({status:durable||outcomesRead?
+   'BOUNDED_SCOPED_MEMORY_READ':'SCOPED_MEMORY_UNAVAILABLE_NOT_ABSENCE',
+  coverage:Object.freeze({continuity:durable?'BOUNDED_READ':'UNAVAILABLE',
+   verified_outcomes:outcomesRead?'BOUNDED_READ':'UNAVAILABLE'}),
+  entries:Object.freeze(rows.slice(-8)),execution_authorized:false});
 }
 

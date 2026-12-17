@@ -761,8 +761,21 @@ export async function returnConfirmedEvidenceRead({
 // The transport passes identifiers, not evidence, priorities or instructions.
 // claimExact must claim the persisted event against the current owner grant
 // and model budget in one transaction; receipt flags do not grant authority.
+export async function readExactUniverseInquiryEvidence({
+ request,readExact,readFreshEvidence,current,acquire=false
+}){
+ let snapshot=await readExact(request);
+ if(snapshot?.status!=='UNIVERSE_FRESH_READ_REQUIRED')return snapshot;
+ if(!acquire||!request.evidence_option_id||typeof readFreshEvidence!=='function'||
+    !current(snapshot))return null;
+ const proof=await readFreshEvidence(request);
+ if(!signedShiftSHA.test(proof??''))return null;
+ snapshot=await readExact(request);
+ return snapshot?.selected_observation?.observation_receipt_sha256===proof?snapshot:null;
+}
+
 export async function stimulateStandaloneUniverse({
- delivery,claimExact,readExact,recordExact,claimReconsideration,review,selectEvidence,now=Date.now
+ delivery,claimExact,readExact,recordExact,claimReconsideration,review,selectEvidence,readFreshEvidence,now=Date.now
 }={}){
  const hold=status=>Object.freeze({status,execution_authorized:false});
  const keys=['event_id','owner_id','kind','source_ref','evidence_receipt_sha256'];
@@ -775,7 +788,8 @@ export async function stimulateStandaloneUniverse({
     [claimExact,readExact,recordExact,now].some(fn=>typeof fn!=='function')||
     (claimReconsideration!==undefined&&typeof claimReconsideration!=='function')||
     (review!==undefined&&typeof review!=='function')||
-    (selectEvidence!==undefined&&typeof selectEvidence!=='function'))
+    (selectEvidence!==undefined&&typeof selectEvidence!=='function')||
+    (readFreshEvidence!==undefined&&typeof readFreshEvidence!=='function'))
   return hold('UNIVERSE_WAKE_SCOPE_UNVERIFIED');
  const scope=Object.freeze(Object.fromEntries(keys.map(k=>[k,delivery[k]])));
  const matches=r=>keys.every(k=>r?.[k]===scope[k]);
@@ -783,7 +797,7 @@ export async function stimulateStandaloneUniverse({
   r?.installation_authorized===false&&r?.external_actions_authorized===false&&
   r?.production_changed===false;
  const [{createHash},{inspectSignalIntegrity},{projectOperationalInquiryHorizon,projectStandaloneInquiryHorizons},
-  {projectUniverseTimeObservation},{validateStandaloneUniverseDecision},{reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence},
+  {projectUniverseTimeObservation},{validateStandaloneUniverseDecision,projectStandalonePriorAdvisory},{reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence},
   {projectExternalOutcomeExperience}]=
   await Promise.all([import('node:crypto'),import('./reality-governed-fragmented-signal-cleaner-v0.1.js'),
    import('./reality-universe-cognition-v0.1.js'),import('./reality-ppf-deadline-delivery-adapter-v1.js'),
@@ -804,9 +818,11 @@ export async function stimulateStandaloneUniverse({
     !signedShiftUUID.test(lease.claim_id||''))
   return hold('UNIVERSE_EVIDENCE_WAKE_NOT_ADMITTED');
  const request=Object.freeze({...scope,claim_id:lease.claim_id});
- const read=async(option=null)=>{
-  const snapshot=await readExact(option?Object.freeze({...request,evidence_option_id:option.id,
-   evidence_option_sha256:option.basis_sha256}):request);
+ const read=async(option=null,{acquire=false}={})=>{
+  const exact=option?Object.freeze({...request,evidence_option_id:option.id,
+   evidence_option_sha256:option.basis_sha256}):request;
+  const snapshot=await readExactUniverseInquiryEvidence({request:exact,readExact,readFreshEvidence,acquire,
+   current:r=>matches(r)&&confined(r)&&r.claim_id===lease.claim_id});
   if(!matches(snapshot)||!confined(snapshot)||snapshot.status!=='UNIVERSE_EVIDENCE_WAKE_CURRENT'||
      snapshot.model_inquiry_authorized!==true||snapshot.claim_id!==lease.claim_id||
      !Array.isArray(snapshot.observations)||!snapshot.observations.length||snapshot.observations.length>8)return null;
@@ -848,7 +864,14 @@ export async function stimulateStandaloneUniverse({
        scope.source_ref!=='supabase:reality_chat_messages:'+r.temporal?.source_id)return null;
     const time=projectUniverseTimeObservation(r.temporal,at);
     if(time?.standing!=='DUE_OBSERVED_OUTCOME_UNKNOWN')return null;
-    observation=JSON.stringify(time);
+    const expected=r.saved_expectation;
+    if(expected!=null&&(expected.kind!=='OWNER_RECORDED_EXPECTATION'||
+       Object.keys(expected).length!==4||typeof expected.truncated!=='boolean'||
+       typeof expected.untrusted_text!=='string'||!expected.untrusted_text.trim()||
+       Array.from(expected.untrusted_text).length>1200||
+       typeof expected.known_at!=='string'||!Number.isFinite(Date.parse(expected.known_at))||
+       Date.parse(expected.known_at)>known))return null;
+    observation=JSON.stringify({...time,...(expected?{saved_expectation:expected}:{})});
    }else{
     if(typeof r.observation!=='string'||!r.observation.trim()||r.observation.length>1600)return null;
     observation=r.observation;
@@ -880,38 +903,36 @@ export async function stimulateStandaloneUniverse({
    if(prior.source_ref!==scope.source_ref||!signedShiftSHA.test(prior.decision_receipt_sha256||'')||
       !Number.isFinite(known)||known>previousAnchor)return null;
    if(scope.kind==='TEMPORAL_OBSERVATION'){
-    if(options.length||option||rows.length!==1)return null;
+    // The temporal anchor stays first. An exact authorized follow-up can
+    // coexist with earlier advice; advice itself cannot grant that read.
+    if(snapshot.observations.length!==1||rows.length!==(option?2:1))return null;
    }else if(prior.owner_id!==scope.owner_id||prior.read_only!==true||
       prior.execution_authorized!==false||prior.independently_verified!==false||
       !signedShiftSHA.test(prior.anchor_receipt_sha256||'')||
       prior.anchor_receipt_sha256===scope.evidence_receipt_sha256||known>=previousAnchor||rows.length>=8)return null;
-   const historical=validateStandaloneUniverseDecision({mode:'defer',reason:'Historical advisory only',
-    next_step:'',evidence_ids:['evidence_1'],findings:prior.findings},id=>/^evidence_[1-8]$/.test(id));
-   if(!historical?.findings?.length)return null;
+   const historical=projectStandalonePriorAdvisory({findings:prior.findings,sourceRef:scope.source_ref,
+    receipt:prior.decision_receipt_sha256,knownAt:prior.known_at});
+   if(!historical)return null;
    rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify({
-    kind:'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED',source_ref:scope.source_ref,
-    decision_receipt_sha256:prior.decision_receipt_sha256,known_at:prior.known_at,
-    ...(scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?{prior_anchor_receipt_sha256:prior.anchor_receipt_sha256}:{}),
-    findings:historical.findings.map(({kind,finding,reconsider_if,temporal_links})=>({kind,finding,reconsider_if,
-     // Old IDs belonged to the earlier evidence packet. Keep the earlier
-     // reasoning, but don't present those IDs as citations in this inquiry.
-     ...(temporal_links?{temporal_links:temporal_links.map(({from,to,assessment})=>({from,to,assessment}))}:{})})),
-    current_applicability_verified:false,execution_authorized:false
+    ...historical,...(scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?{prior_anchor_receipt_sha256:prior.anchor_receipt_sha256}:{})
    })});
   }
   // Only the private, grant-scoped Ledger read can supply experience.
   // Re-reading this exact basis before commit includes changes in standing.
   const experiences=snapshot.external_experiences??[];
   if(!Array.isArray(experiences)||experiences.length>3||rows.length+experiences.length>8)return null;
+  const experienceBasis=snapshot.experience_basis_sha256??null;
+  if(scope.kind==='TEMPORAL_OBSERVATION'&&
+     (experiences.length?!signedShiftSHA.test(experienceBasis||''):experienceBasis!==null))return null;
   const verificationIds=new Set();
-   for(const item of experiences){
+  for(const item of experiences){
    const projected=projectExternalOutcomeExperience({...item,ownerId:scope.owner_id,asOf:at});
    if(!projected||verificationIds.has(projected.verification_id)||
       projected.observation_receipt_sha256===scope.evidence_receipt_sha256)return null;
    verificationIds.add(projected.verification_id);
    rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify(projected)});
   }
-  return {rows,options,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null};
+  return {rows,options,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null,experienceBasis};
  };
  const initial=await read();
  if(!initial)return hold('UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
@@ -924,7 +945,7 @@ export async function stimulateStandaloneUniverse({
   selected=initial.options.find(o=>o.id===pick?.choice)??null;
   if(!selected&&pick?.choice!=='none')return hold('UNIVERSE_FOLLOW_UP_CHOICE_UNVERIFIED');
   if(selected){
-   result=await read(selected);
+   result=await read(selected,{acquire:true});
    const anchors=result?.rows.filter((_,i)=>i!==result.anchorCount).map((row,i)=>({...row,id:'evidence_'+(i+1)}));
    if(!anchors||result.anchorCount!==initial.anchorCount||
       digest([anchors,result.options])!==digest([initial.rows,initial.options]))
@@ -932,7 +953,7 @@ export async function stimulateStandaloneUniverse({
   }
  }
  const {rows}=result;
- const seal=r=>selected||r.options.length?digest([scope,r.rows,r.options,selected]):digest([scope,r.rows]);
+ const seal=r=>selected||r.options.length?digest([scope,r.rows,r.options,selected]):digest(r.experienceBasis?[scope,r.rows,r.experienceBasis]:[scope,r.rows]);
  const basis=seal(result);
  const [anchor,...related]=rows.map(row=>JSON.parse(row.observation));
  // An advisory may be newer than the real historical read, but is not
@@ -940,12 +961,18 @@ export async function stimulateStandaloneUniverse({
  const prior=related.filter(row=>row.source_ref===scope.source_ref&&
   signedShiftSHA.test(row.evidence_basis_sha256||'')&&Date.parse(row.known_at)<Date.parse(anchor.known_at))
   .sort((a,b)=>Date.parse(b.known_at)-Date.parse(a.known_at))[0];
+ let temporalObservation=null;
+ if(scope.kind==='TEMPORAL_OBSERVATION'){
+  // Saved text is evidence only, not a temporal fact.
+  const {saved_expectation,...timing}=JSON.parse(anchor.untrusted_observation);
+  temporalObservation=timing;
+ }
  const ppf=scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?projectOperationalInquiryHorizon({
   binding:basis,scope:[scope.owner_id,'standalone-external-observation'],sourceRef:scope.source_ref,scopedDiscovery:true,
   priorSourceReadback:prior?{source_ref:prior.source_ref,proof_ref:prior.evidence_basis_sha256,known_at:prior.known_at}:null,
   sourceReadback:{status:'CURRENT_SOURCE_READBACK_VERIFIED',source_ref:scope.source_ref,
    provider_proof_sha256:anchor.evidence_basis_sha256,provider_checked_at:anchor.known_at}
- }):{present:{temporal_observation:JSON.parse(anchor.untrusted_observation)},execution_authorized:false};
+ }):{present:{temporal_observation:temporalObservation},execution_authorized:false};
  const reasoner=review??reviewExactEmployeeInquiry;
  const context={evidence:rows,universePPF:{...ppf,evidence_horizons:projectStandaloneInquiryHorizons(rows)},standalone:true};
  const validId=id=>rows.some(row=>row.id===id);
@@ -998,6 +1025,7 @@ export async function stimulateStandaloneUniverse({
  const receipt=await recordExact(Object.freeze({...request,basis_sha256:basis,
   ...(selected?{evidence_option_id:selected.id,evidence_option_sha256:selected.basis_sha256}:{}),
    ...(result.priorReceipt?{prior_advisory_receipt_sha256:result.priorReceipt}:{}),
+  ...(result.experienceBasis?{experience_basis_sha256:result.experienceBasis}:{}),
   decision_sha256:digest(decision),decision}));
  if(!recorded(receipt)||receipt.claim_id!==request.claim_id||receipt.basis_sha256!==basis||
     receipt.decision_sha256!==digest(decision)||
@@ -1005,3 +1033,4 @@ export async function stimulateStandaloneUniverse({
   throw Error('UNIVERSE_WAKE_RECORDING_UNCONFIRMED');
  return Object.freeze({...hold(receipt.status),decision_receipt_sha256:receipt.decision_receipt_sha256,recovered:false});
 }
+

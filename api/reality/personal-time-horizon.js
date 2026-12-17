@@ -1,3 +1,4 @@
+import {projectOwnerUniverseTimeObservations} from '../../src/reality-ppf-deadline-delivery-adapter-v1.js';
 import {resolvePrivateConversationDatabase} from '../../src/reality-private-chat-store-v0.1.js';
 // One owner-scoped Past / Present / Future projection of Reality's EXISTING
 // durable ledgers. This read cannot approve, create, dispatch or settle work.
@@ -538,6 +539,29 @@ export async function readOwnerTimeHorizonEvidence({
 // Chat has one bounded deadline, including all downstream reads. Retain
 // the core projection if optional proof enrichment does not finish in time.
 // The same underlying read calls are shared; no duplicate dashboard fetch.
+export async function readChatOwnerUniverseTimeObservations({
+ ownerId,db,env=process.env,call=shiftRpc,now=Date.now(),timeoutMs=2500
+}={}){
+ if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||!db.project||
+    db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||!UUID.test(ownerId||''))return null;
+ const value=await call(db,'reality_read_owner_universe_time_observations_v1',
+  {p_owner_id:ownerId},{timeoutMs});
+ return projectOwnerUniverseTimeObservations(value,{ownerId,now});
+}
+
+// Exact preview-only read behind the authenticated saved-turn advisory.
+export async function readSavedRequestUniverseAdvisories({
+ ownerId,sourceId,db,env=process.env,call=shiftRpc,timeoutMs=2200
+}={}){
+ if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||!db.project||
+    db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||
+    !UUID.test(ownerId||'')||!UUID.test(sourceId||''))return null;
+ const v=await call(db,'reality_read_saved_request_universe_advisories_v1',
+  {p_owner:ownerId,p_source:sourceId},{timeoutMs});
+ return v?.status==='EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES'&&v.owner_id===ownerId&&v.source_id===sourceId&&
+  v.read_only===true&&v.execution_authorized===false&&Array.isArray(v.advisories)&&v.advisories.length<=2?v:null;
+}
+
 export async function readChatOwnerTimeHorizonEvidence({
  ownerId,db,call=shiftRpc,now=Date.now(),env=process.env,budgetMs=4400
 }={}){
