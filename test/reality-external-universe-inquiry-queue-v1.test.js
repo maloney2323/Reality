@@ -1,3 +1,4 @@
+import {bindIndependentExternalOutcomeReadback} from '../src/reality-independent-external-outcome-readback-v1.js';
 import {bindCalendarUniverseInquiry} from '../src/reality-calendar-evidence-queue-binding-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -106,12 +107,39 @@ test('a business wake uses fresh Calendar evidence and independent learning in t
   source_read_authorized:true,observation_receipt_sha256:scope.evidence_receipt_sha256,
   evidence_basis_sha256:sha('c'),observation:'The upcoming handover is scheduled.'};
  const claim='The old handover was completed.';
- const external_experiences=[{observation:{owner_id:scope.owner_id,source_ref:'provider:prior-event',
-  observation_id:uuid(11),receipt_sha256:sha('4'),claim,known_at:'2026-03-01T00:00:00Z',
-  source_read_authorized:true},verification:{owner_id:scope.owner_id,source_ref:'independent:receipt-register',
-  verification_id:uuid(12),receipt_sha256:sha('5'),target_observation_id:uuid(11),target_receipt_sha256:sha('4'),
-  target_claim_sha256:hash(claim),verified_at:'2026-03-01T00:00:01Z',schema:'reality-independent-external-outcome-readback-v1',
-  standing:'CURRENT_VERIFIED',source_read_authorized:true,read_only:true,execution_authorized:false,disposition:'DISPROVEN'}}];
+ const independentObservation={owner_id:scope.owner_id,source_ref:'provider:google-calendar:prior-event',
+  observation_id:uuid(11),receipt_sha256:sha('4'),claim,known_at:'2026-03-01T00:00:00Z',source_read_authorized:true};
+ const notice={owner_id:scope.owner_id,target_observation_id:independentObservation.observation_id,
+  target_receipt_sha256:independentObservation.receipt_sha256};
+ const safe={read_only:true,execution_authorized:false};
+ const target={...notice,...safe,status:'EXACT_EXTERNAL_VERIFICATION_TARGET_CURRENT',
+  target_claim_sha256:hash(claim),target_source_system:'google-calendar',
+  target_source_ref:independentObservation.source_ref,target_known_at:independentObservation.known_at};
+ const allowance={...notice,...safe,status:'CURRENT_EXACT_INDEPENDENT_OUTCOME_SOURCE_ALLOWANCE',
+  source_grant_id:uuid(15),source_system:'receipt-register',source_ref:'provider:receipt-register:receiving-record',
+  source_read_authorized:true,target_claim_sha256:target.target_claim_sha256,expires_at:'2026-03-03T00:00:00Z'};
+ const external_experiences=[];
+ const verify=bindIndependentExternalOutcomeReadback({
+  now:()=>Date.parse(at),ledger:{async query(sql,args){
+   assert.match(sql,/read_external_outcome_verification_target_v1/);
+   assert.deepEqual(args,Object.values(notice));return {rows:[{value:target}]};
+  }},
+  async readCurrentAllowance(input){assert.deepEqual(input,notice);return allowance;},
+  sourceReaders:new Map([['receipt-register',async exact=>({...exact,...safe,
+   source_read_authorized:true,source_receipt_sha256:sha('7'),outcome_check:'CONTRADICTS',
+   schema:'reality-independent-outcome-source-readback-v1',verified_at:'2026-03-01T00:00:01Z'})]]),
+  async withLockedAllowance(_exact,write){return write({lockedAllowance:allowance,async query(sql,[owner,id,proofText]){
+   assert.match(sql,/record_independent_external_outcome_v1/);
+   assert.equal(owner,notice.owner_id);assert.equal(id,notice.target_observation_id);
+   const proof=JSON.parse(proofText);
+   assert.equal(proof.source_receipt_sha256,sha('7'));
+   const verification={...proof,schema:'reality-independent-external-outcome-readback-v1',
+    standing:'CURRENT_VERIFIED',disposition:'DISPROVEN',verification_id:uuid(12),receipt_sha256:sha('5')};
+   external_experiences.push({observation:independentObservation,verification});
+   return {rows:[{value:verification}]};
+  }});}
+ });
+ assert.equal((await verify(notice)).status,'EXTERNAL_OUTCOME_VERIFICATION_RECORDED');
  for(const [take,withdraw] of [[true,false],[false,false],[true,true]]){
   let saved=null,fetches=0,recorded=0,reads=0;
   const calendar=bindCalendarUniverseInquiry({now:()=>Date.parse(at)+500,

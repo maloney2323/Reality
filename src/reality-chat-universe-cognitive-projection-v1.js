@@ -492,7 +492,7 @@ export function projectSavedWorkEvidence({source,requestId,handoff,registry}={})
 
 /** Evaluate the evidence from the exact saved request using the existing
  * pluggable Universe reasoner. Nothing here publishes proof or runs work. */
-export async function reasonAboutSavedWork({source,requestId,readback,memory=null,timeObservations=null,review}={}){
+export async function reasonAboutSavedWork({source,requestId,readback,memory=null,timeObservations=null,deadlineAdvisories=null,rereadDeadlineAdvisories,review,now=Date.now}={}){
  if(source?.role!=='user'||source.request_id!==requestId||!UUID.test(requestId||'')||
     readback?.status!=='UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY'||
     readback.execution_authorized!==false||readback.evidence_refs?.[0]!==source.source_ref||
@@ -513,14 +513,31 @@ export async function reasonAboutSavedWork({source,requestId,readback,memory=nul
    .sort((a,b)=>Date.parse(b.known_at)-Date.parse(a.known_at))[0]:null;
  const currentDeadline=scopedDeadline?[{id:'deadline_observation',
   observation:JSON.stringify(scopedDeadline),detail:{known_at:scopedDeadline.known_at,effective_time:scopedDeadline.due_at}}]:[];
+ const readPrior=async packet=>{
+  if(!scopedDeadline||typeof rereadDeadlineAdvisories!=='function'||
+     packet?.status!=='EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES'||packet.owner_id!==timeObservations.owner_id||
+     packet.source_id!==scopedDeadline.source_id||packet.read_only!==true||packet.execution_authorized!==false||
+     !Array.isArray(packet.advisories)||packet.advisories.length>2)return null;
+  const exact=packet.advisories.filter(row=>row?.event_id===scopedDeadline.expectation_id&&
+   row.observation_receipt_sha256===scopedDeadline.observation_receipt_sha256);
+  if(exact.length!==1||
+     !(Date.parse(exact[0].known_at)>=Date.parse(scopedDeadline.known_at)&&Date.parse(exact[0].known_at)<=now()))
+   return null;
+  const {projectStandalonePriorAdvisory}=await import('./reality-dynamic-employee-inquiry-worker-v1.js');
+  return projectStandalonePriorAdvisory({findings:exact[0].findings,sourceRef:source.source_ref,
+   receipt:exact[0].decision_receipt_sha256,knownAt:exact[0].known_at});
+ };
+ const prior=await readPrior(deadlineAdvisories);
+ const priorRows=prior?[{id:'deadline_prior_advisory',observation:JSON.stringify(prior),
+  detail:{known_at:prior.known_at,effective_time:null}}]:[];
  const historical=memory?.execution_authorized===false&&Array.isArray(memory.entries)?
-  memory.entries.slice(0,8-currentDeadline.length).map((row,index)=>({id:'past_'+(index+1),observation:row.observation,detail:row.detail})):[]; 
+  memory.entries.slice(0,8-currentDeadline.length-priorRows.length).map((row,index)=>({id:'past_'+(index+1),observation:row.observation,detail:row.detail})):[]; 
  const validMemory=memory?.execution_authorized===false;
  const history_coverage={
   continuity:validMemory&&memory.coverage?.continuity==='BOUNDED_READ'?'BOUNDED_READ':'UNAVAILABLE',
   verified_outcomes:validMemory&&memory.coverage?.verified_outcomes==='BOUNDED_READ'?'BOUNDED_READ':'UNAVAILABLE'
  };
- const rows=[{id:'objective',observation:source.text,detail:null},...readback.evidence_window,...currentDeadline,...historical];
+ const rows=[{id:'objective',observation:source.text,detail:null},...readback.evidence_window,...currentDeadline,...priorRows,...historical];
  const byId=new Map(rows.map(row=>[row.id,row]));
  const state=materializeCognitiveState(createUniverseSnapshot({
   worldId:scope,worldlineId:scope,continuityRootId:scope,
@@ -536,6 +553,7 @@ export async function reasonAboutSavedWork({source,requestId,readback,memory=nul
    return {decisions:answer?[answer]:[]};
   }}});
   const decision=proposal.decisions[0];
+  if(prior&&JSON.stringify(await readPrior(await rereadDeadlineAdvisories()))!==JSON.stringify(prior))return null;
   if(!decision||!['suggest','defer'].includes(decision.mode)||
      !Object.keys(decision).every(key=>['mode','reason','next_step','evidence_ids','kind'].includes(key))||
      typeof decision.reason!=='string'||!decision.reason.trim()||decision.reason.length>440||

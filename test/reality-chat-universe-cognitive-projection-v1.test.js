@@ -583,3 +583,61 @@ test('exact saved Chat advisory reads the same due observation as the deadline p
  assert.deepEqual(result?.evidence_ids,['deadline_observation']);
  assert.equal(result?.execution_authorized,false);
 });
+
+test('authenticated manual inquiry reconsiders the exact autonomous wake advisory, not another owner or stale source',async()=>{
+ const {reasonAboutSavedWork}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const {projectOwnerUniverseTimeObservations}=await import('../src/reality-ppf-deadline-delivery-adapter-v1.js');
+ const {reviewSavedWorkInquiry}=await import('../src/reality-model-gateway-v0.1.js');
+ const due='2026-12-16T17:00:00.000Z',known='2026-12-16T17:00:01.000Z',seen='2026-12-16T17:00:02.000Z';
+ const now=()=>Date.parse('2026-12-16T17:05:00.000Z');
+ const sha=c=>'sha256:'+c.repeat(64);
+ const source={role:'user',request_id:ownerRoot,source_ref:'supabase:reality_chat_messages:'+ownerRoot,text:'Wait for confirmation.'};
+ const anchor={owner_id:ownerRoot,source_id:ownerRoot,
+  expectation_id:'99999999-9999-4999-8999-999999999999',source_head_sha256:sha('a'),
+  expectation_receipt_sha256:sha('b'),observation_receipt_sha256:sha('c'),due_at:due,known_at:known,source_current:true};
+ const readback={status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',execution_authorized:false,
+  evidence_refs:[source.source_ref],evidence_window:[
+   {id:'handoff',observation:'No exact handoff observed.',detail:null},
+   {id:'registry',observation:'Registry unavailable.',detail:null}]};
+ const timeObservations=projectOwnerUniverseTimeObservations({
+  status:'OWNER_UNIVERSE_TIME_OBSERVATIONS_READ_ONLY',owner_id:ownerRoot,
+  execution_authorized:false,model_inquiry_authorized:false,observations:[anchor]
+ },{ownerId:ownerRoot,now:now()});
+ const advisory={event_id:anchor.expectation_id,observation_receipt_sha256:sha('c'),decision_receipt_sha256:sha('d'),
+  known_at:seen,findings:[{kind:'MATERIAL_UNCERTAINTY',finding:'An earlier wake did not observe acceptance.',
+   reconsider_if:'A separate source confirms receipt.',evidence_ids:['evidence_1'],
+   temporal_links:[{from:'PRESENT',to:'FUTURE',assessment:'Acceptance is open.',evidence_ids:['evidence_1']}]}]};
+ const packet={status:'EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES',owner_id:ownerRoot,source_id:ownerRoot,
+  read_only:true,execution_authorized:false,advisories:[advisory]};
+ const foreign={...packet,owner_id:'66666666-6666-4666-8666-666666666666'};
+ const mismatched={...packet,advisories:[{...advisory,observation_receipt_sha256:sha('e')}]};
+ for(const [initial,fresh,expectsPrior,expectsResult] of [
+  [packet,packet,true,true],[packet,mismatched,true,false],[foreign,packet,false,true],
+  [mismatched,packet,false,true],[{...packet,advisories:[advisory,advisory]},packet,false,true]
+ ]){
+  let reviewed=0,rereads=0;
+  const result=await reasonAboutSavedWork({source,requestId:ownerRoot,readback,timeObservations,now,
+   deadlineAdvisories:initial,rereadDeadlineAdvisories:async()=>{rereads++;return fresh;},
+   review:input=>reviewSavedWorkInquiry({...input,now,apiKey:'fixture',fetchImpl:async(_url,opts)=>{
+    reviewed++;
+    const sent=JSON.parse(JSON.parse(opts.body).input[1].content);
+    assert.equal(sent.evidence.length,expectsPrior?4:3);
+    if(expectsPrior){
+     const prior=JSON.parse(sent.evidence[3].source.untrusted_observation);
+     assert.equal(prior.kind,'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED');
+     assert.equal(prior.current_applicability_verified,false);
+     assert.equal(prior.decision_receipt_sha256,sha('d'));
+     assert.equal('evidence_ids' in prior.findings[0].temporal_links[0],false);
+    }
+    const answer={reason:'The deadline elapsed; the actual outcome is unknown.',evidence_ids:['evidence_3'],
+     materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+     check_basis:{mode:'defer',value:'NO_MATERIAL_CHANGE',next_step:'',if_confirmed:'',
+      if_not_confirmed:'',evidence_ids:['evidence_3']}};
+    return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})};
+   }})});
+  assert.equal(reviewed,1);
+  assert.equal(rereads,expectsPrior?1:0);
+  assert.equal(Boolean(result),expectsResult);
+  if(result)assert.equal(result.independently_verified,false);
+ }
+});

@@ -886,7 +886,7 @@ export async function reviewSavedWorkInquiry({evidence,history_coverage,model=DE
  const ids=Array.isArray(evidence)?evidence.map(row=>row?.id):null;
  if(!ids||ids.length<3||ids.length>11||new Set(ids).size!==ids.length||
     !['objective','handoff','registry'].every(id=>ids.includes(id))||
-    ids.some(id=>!['objective','handoff','registry','deadline_observation'].includes(id)&&!/^past_[1-8]$/.test(id||''))||
+    ids.some(id=>!['objective','handoff','registry','deadline_observation','deadline_prior_advisory'].includes(id)&&!/^past_[1-8]$/.test(id||''))||
     JSON.stringify(evidence).length>22000||typeof now!=='function')return null;
  const ms=now();
  if(!Number.isFinite(ms)||Math.abs(ms)>8.64e15)return null;
@@ -899,10 +899,10 @@ export async function reviewSavedWorkInquiry({evidence,history_coverage,model=DE
   verified_outcomes:history_coverage?.verified_outcomes==='BOUNDED_READ'?'BOUNDED_READ':'UNAVAILABLE'
  };
  const sources=['handoff','registry',...(byId.has('deadline_observation')?['deadline_observation']:[]),
-  ...ids.filter(id=>id.startsWith('past_'))];
+  ...(byId.has('deadline_prior_advisory')?['deadline_prior_advisory']:[]),...ids.filter(id=>id.startsWith('past_'))];
  const normalized=[];
  for(const [i,id] of sources.entries()){
-  const row=byId.get(id),dated=id.startsWith('past_')||id==='deadline_observation';
+  const row=byId.get(id),dated=id.startsWith('past_')||id==='deadline_observation'||id==='deadline_prior_advisory';
   const known=dated?row.detail?.known_at:observedAt;
   if(!Number.isFinite(Date.parse(known||''))||Date.parse(known)>ms||
      typeof row.observation!=='string'||!row.observation.trim())return null;

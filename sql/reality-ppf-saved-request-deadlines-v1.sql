@@ -328,6 +328,45 @@ END $fn$;
 REVOKE ALL ON FUNCTION reality_internal.ppf_saved_request_universe_inquiry_v1(text,uuid,uuid,text,text,uuid,text,text)
  FROM PUBLIC,anon,authenticated,service_role;
 
+-- Only an authenticated exact saved turn can recover its matching wake's
+-- advisory. The owner-wide time view stays time-only. This read issues no
+-- claim and does not authorize replay, verification, or access to any feed.
+CREATE OR REPLACE FUNCTION public.reality_read_saved_request_universe_advisories_v1(
+ p_owner uuid,p_source uuid
+) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $fn$
+ SELECT pg_catalog.jsonb_build_object('status','EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES',
+  'owner_id',p_owner,'source_id',p_source,'read_only',true,'execution_authorized',false,
+  'advisories',COALESCE((
+   SELECT pg_catalog.jsonb_agg(x.value ORDER BY x.known_at DESC)
+   FROM (
+    SELECT pg_catalog.jsonb_build_object(
+      'event_id',a.expectation_id,
+      'observation_receipt_sha256',a.observation->>'receipt_sha256',
+      'decision_receipt_sha256',a.universe_decision->>'decision_receipt_sha256',
+      'known_at',a.universe_decision->>'recorded_at',
+      'findings',a.universe_decision->'decision'->'findings') AS value,
+     (a.universe_decision->>'recorded_at')::timestamptz AS known_at
+    FROM reality_internal.ppf_saved_request_deadlines_v1 a
+    WHERE a.owner_id=p_owner AND a.source_id=p_source
+     AND a.source_head=reality_internal.ppf_saved_request_deadline_head_v1(p_owner,p_source)
+     AND a.universe_decision->>'status'='UNIVERSE_WAKE_DECISION_RECORDED'
+     AND a.universe_decision->>'owner_id'=p_owner::text
+     AND a.universe_decision->>'event_id'=a.expectation_id::text
+     AND a.universe_decision->>'source_ref'='supabase:reality_chat_messages:'||p_source::text
+     AND a.universe_decision->>'evidence_receipt_sha256'=a.observation->>'receipt_sha256'
+     AND CASE WHEN pg_catalog.jsonb_typeof(a.universe_decision->'decision'->'findings')='array'
+          THEN pg_catalog.jsonb_array_length(a.universe_decision->'decision'->'findings') BETWEEN 1 AND 2 ELSE false END
+    ORDER BY (a.universe_decision->>'recorded_at')::timestamptz DESC,a.expectation_id
+    LIMIT 2
+   ) x
+  ),'[]'::jsonb))
+ WHERE p_owner IS NOT NULL AND p_source IS NOT NULL
+$fn$;
+REVOKE ALL ON FUNCTION public.reality_read_saved_request_universe_advisories_v1(uuid,uuid)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_saved_request_universe_advisories_v1(uuid,uuid)
+ TO service_role;
+
 -- Delivery credential for one already confirmed expectation in the isolate.
 -- No row is seeded by this draft, and this record never grants model work.
 CREATE TABLE IF NOT EXISTS reality_internal.isolate_universe_deadline_delivery_v1(

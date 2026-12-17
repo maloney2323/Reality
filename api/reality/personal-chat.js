@@ -16,7 +16,7 @@ import {readOwnerRegisteredCapabilities} from '../../src/reality-general-preview
 import {Universe} from '../../src/reality-universe-interface-v1.js';
 const {forConversation:createUniverseInterface,projectOwnerCapabilityRegistry,
  projectUniverseAdmissionObservations}=Universe;
-import {readChatOwnerTimeHorizonEvidence,readChatOwnerUniverseTimeObservations}
+import {readChatOwnerTimeHorizonEvidence,readChatOwnerUniverseTimeObservations,readSavedRequestUniverseAdvisories}
  from './personal-time-horizon.js';
 import {resolveReliabilityBenchmarkDb} from '../../src/reality-reliability-db-boundary-v0.1.js';
 import {readVerifiedMarketStageForChat}
@@ -58,6 +58,7 @@ import {readFreshPersonalAccountMissionState}
 // This optional projection never calls a model or writes an operational record.
 async function readSavedWorkUniverse({session,conversationId,source,requestId,advisory=false}){
    const db=resolvePrivateConversationDatabase(session);
+   const sourceId=/^supabase:reality_chat_messages:([0-9a-f-]+)$/i.exec(source.source_ref??'')?.[1];
    const reads=await collectOptionalChatEvidence([
     {id:'handoff',read:()=>readOwnerChatWorkHandoff({session,conversationId,dbFactory:()=>db}),
      validate:v=>v?.source==='AUTHENTICATED_OWNER_SCOPED_SERVICE_READBACK',fallback:null},
@@ -78,7 +79,12 @@ async function readSavedWorkUniverse({session,conversationId,source,requestId,ad
  const matches=handoff?.items?.filter(x=>x.request_id===requestId&&x.source_ref===source.source_ref)??[];
  const exactShift=matches.length===1&&validUuid(matches[0].shift_id)?matches[0].shift_id:null;
  const bounded=AbortSignal.timeout(2200);
+ const readAdvisories=validUuid(sourceId)?()=>readSavedRequestUniverseAdvisories({
+  ownerId:session.user_id,sourceId,db
+ }):null;
  const memory=await collectOptionalChatEvidence([
+  ...(readAdvisories?[{id:'deadlineAdvice',read:readAdvisories,
+   validate:v=>v?.status==='EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES',fallback:null}]:[]),
   {id:'deadline',read:()=>readChatOwnerUniverseTimeObservations({ownerId:session.user_id,db,
    now:Date.parse(knownAt),timeoutMs:2200}),
    validate:v=>v?.status==='OWNER_UNIVERSE_TIME_OBSERVATIONS_READ_ONLY',fallback:null},
@@ -97,7 +103,9 @@ async function readSavedWorkUniverse({session,conversationId,source,requestId,ad
   },validate:v=>v?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY',fallback:null}])
  ],{timeoutMs:2300});
  return {evidence,memory:Universe.projectSavedWorkMemory({...scope,continuityHistory:memory.values.history,
-  outcomes:memory.values.outcomes}),timeObservations:memory.values.deadline};
+  outcomes:memory.values.outcomes}),timeObservations:memory.values.deadline,
+  deadlineAdvisories:memory.values.deadlineAdvice,
+  rereadDeadlineAdvisories:readAdvisories};
 }
 export const maxDuration=90;
 function fail(code,status){const e=new Error(code);e.status=status;throw e}
@@ -189,10 +197,10 @@ export default async function handler(req,res){
     work_handoff:null,execution_authorized_by_chat:false,
     installation_authorized:false,production_changed:false});
    if(savedWorkAdvisory||String(req.query?.universe_readback||'')==='1'){
-    const {evidence:readback,memory,timeObservations}=await readSavedWorkUniverse({session,conversationId,source,
+    const {evidence:readback,memory,timeObservations,deadlineAdvisories,rereadDeadlineAdvisories}=await readSavedWorkUniverse({session,conversationId,source,
      requestId:targetRequestId,advisory:savedWorkAdvisory});
     const apiKey=savedWorkAdvisory?(process.env.REALITY_STANDALONE_OPENAI_API_KEY||process.env.OPENAI_API_KEY):null;
-    const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,memory,timeObservations,
+    const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,memory,timeObservations,deadlineAdvisories,rereadDeadlineAdvisories,
      review:context=>reviewSavedWorkInquiry({...context,apiKey,model:process.env.REALITY_CHAT_OPENAI_MODEL})}):null;
     return res.status(200).json({ok:true,conversation_id:conversationId,request_id:targetRequestId,
      universe_readback:readback,...(savedWorkAdvisory?{universe_advisory:advisory,

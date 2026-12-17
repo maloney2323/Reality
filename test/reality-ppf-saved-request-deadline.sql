@@ -119,6 +119,17 @@ BEGIN
   OR out IS DISTINCT FROM reality_internal.ppf_saved_request_universe_inquiry_v1('claim',o,id,ref,obs,NULL,NULL,NULL)
   OR (SELECT daily_reserved FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id=o)<>1
  THEN RAISE EXCEPTION 'decisions are not durable or charged once'; END IF;
+ p:=public.reality_read_saved_request_universe_advisories_v1(o,s);
+ IF p #>> '{advisories,0,decision_receipt_sha256}' IS DISTINCT FROM out->>'decision_receipt_sha256'
+  OR p #>> '{advisories,0,observation_receipt_sha256}' IS DISTINCT FROM obs
+  OR p #>> '{advisories,0,findings,0,kind}' IS DISTINCT FROM 'MATERIAL_UNCERTAINTY'
+  OR p->>'execution_authorized' IS DISTINCT FROM 'false'
+  OR public.reality_read_saved_request_universe_advisories_v1(stale,s)->'advisories' IS DISTINCT FROM '[]'::jsonb
+  OR public.reality_read_saved_request_universe_advisories_v1(o,stale)->'advisories' IS DISTINCT FROM '[]'::jsonb
+  OR has_function_privilege('authenticated','public.reality_read_saved_request_universe_advisories_v1(uuid,uuid)','execute')
+  OR NOT has_function_privilege('service_role','public.reality_read_saved_request_universe_advisories_v1(uuid,uuid)','execute')
+ THEN RAISE EXCEPTION 'manual readback was not exact or escaped its owner boundary'; END IF;
+
  -- Native cross-wake proof: separately delivered later deadline, same exact
  -- source version, prior receipt returned as advisory context, not authority.
  p:=reality_internal.confirm_ppf_saved_request_deadline_v1(o,s,later,due,h,t);
@@ -141,6 +152,8 @@ BEGIN
  THEN RAISE EXCEPTION 'later observation did not record against both receipts'; END IF;
  p:=reality_internal.confirm_ppf_saved_request_deadline_v1(o,s,stale,due,h,t);
  UPDATE public.reality_chat_messages AS m SET content='a revised objective' WHERE m.id=s;
+ IF public.reality_read_saved_request_universe_advisories_v1(o,s)->'advisories' IS DISTINCT FROM '[]'::jsonb
+ THEN RAISE EXCEPTION 'manual path reused an automatic advisory about a superseded revision'; END IF;
  IF (reality_internal.read_exact_ppf_saved_request_deadline_v1(stale)->>'status') IS DISTINCT FROM 'SUPERSEDED' OR
    (reality_internal.observe_ppf_saved_request_deadline_v1(stale,p->>'expectation_receipt_sha256')->>'status')
      IS DISTINCT FROM 'EXPECTATION_SUPERSEDED' OR

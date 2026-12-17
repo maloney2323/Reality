@@ -57,7 +57,7 @@ export function projectOwnerUniverseTimeObservations(value,{ownerId,now}={}){
   ids.add(row.expectation_id);
   result.push(projection);
  }
- return Object.freeze({status:value.status,observations:Object.freeze(result),
+ return Object.freeze({status:value.status,owner_id:ownerId,observations:Object.freeze(result),
   execution_authorized:false,model_inquiry_authorized:false});
 }
 

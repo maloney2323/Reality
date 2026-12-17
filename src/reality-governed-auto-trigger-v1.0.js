@@ -793,7 +793,7 @@ export async function stimulateStandaloneUniverse({
   r?.installation_authorized===false&&r?.external_actions_authorized===false&&
   r?.production_changed===false;
  const [{createHash},{inspectSignalIntegrity},{projectOperationalInquiryHorizon,projectStandaloneInquiryHorizons},
-  {projectUniverseTimeObservation},{validateStandaloneUniverseDecision},{reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence},
+  {projectUniverseTimeObservation},{validateStandaloneUniverseDecision,projectStandalonePriorAdvisory},{reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence},
   {projectExternalOutcomeExperience}]=
   await Promise.all([import('node:crypto'),import('./reality-governed-fragmented-signal-cleaner-v0.1.js'),
    import('./reality-universe-cognition-v0.1.js'),import('./reality-ppf-deadline-delivery-adapter-v1.js'),
@@ -902,18 +902,11 @@ export async function stimulateStandaloneUniverse({
       prior.execution_authorized!==false||prior.independently_verified!==false||
       !signedShiftSHA.test(prior.anchor_receipt_sha256||'')||
       prior.anchor_receipt_sha256===scope.evidence_receipt_sha256||known>=previousAnchor||rows.length>=8)return null;
-   const historical=validateStandaloneUniverseDecision({mode:'defer',reason:'Historical advisory only',
-    next_step:'',evidence_ids:['evidence_1'],findings:prior.findings},id=>/^evidence_[1-8]$/.test(id));
-   if(!historical?.findings?.length)return null;
+   const historical=projectStandalonePriorAdvisory({findings:prior.findings,sourceRef:scope.source_ref,
+    receipt:prior.decision_receipt_sha256,knownAt:prior.known_at});
+   if(!historical)return null;
    rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify({
-    kind:'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED',source_ref:scope.source_ref,
-    decision_receipt_sha256:prior.decision_receipt_sha256,known_at:prior.known_at,
-    ...(scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?{prior_anchor_receipt_sha256:prior.anchor_receipt_sha256}:{}),
-    findings:historical.findings.map(({kind,finding,reconsider_if,temporal_links})=>({kind,finding,reconsider_if,
-     // Old IDs belonged to the earlier evidence packet. Keep the earlier
-     // reasoning, but don't present those IDs as citations in this inquiry.
-     ...(temporal_links?{temporal_links:temporal_links.map(({from,to,assessment})=>({from,to,assessment}))}:{})})),
-    current_applicability_verified:false,execution_authorized:false
+    ...historical,...(scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?{prior_anchor_receipt_sha256:prior.anchor_receipt_sha256}:{})
    })});
   }
   // Only the private, grant-scoped Ledger read can supply experience.

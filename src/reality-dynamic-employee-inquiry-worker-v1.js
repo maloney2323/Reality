@@ -578,3 +578,19 @@ export async function generateExactSignedEmployeeTemporalInquiry({
   return blocked('EXACT_INQUIRY_UNCONFIRMED_NO_REPLAY');
  }
 }
+
+
+// Both autonomous wakes and saved manual inquiries reuse the same projection.
+// Strip prior packet IDs: those are not citations in the present inquiry.
+export function projectStandalonePriorAdvisory({findings,sourceRef,receipt,knownAt}={}){
+ if(typeof sourceRef!=='string'||!sourceRef||sourceRef.length>1024||
+    !SHA.test(receipt??'')||!Number.isFinite(Date.parse(knownAt??'')))return null;
+ const prior=validateStandaloneUniverseDecision({mode:'defer',reason:'Historical advisory only',
+  next_step:'',evidence_ids:['evidence_1'],findings},id=>/^evidence_[1-8]$/.test(id));
+ if(!prior?.findings?.length)return null;
+ return {kind:'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED',source_ref:sourceRef,
+  decision_receipt_sha256:receipt,known_at:knownAt,
+  findings:prior.findings.map(({kind,finding,reconsider_if,temporal_links})=>({kind,finding,reconsider_if,
+   ...(temporal_links?{temporal_links:temporal_links.map(({from,to,assessment})=>({from,to,assessment}))}:{})})),
+  current_applicability_verified:false,execution_authorized:false};
+}
