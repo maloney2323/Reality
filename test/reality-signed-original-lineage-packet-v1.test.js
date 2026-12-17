@@ -268,7 +268,7 @@ test('a signed original-lineage wake stages only its exact original and re-reads
  const scopeReader='reality_read_exact_signed_original_lineage_scope_v1',
   packetReader='reality_read_exact_signed_original_lineage_packet_v1',
   writer='reality_stage_exact_signed_original_lineage_packet_v1';
- let foreignGate=false,foreignPacket=false,hasPacket=false;
+ let foreignGate=false,foreignPacket=false,hasPacket=false,loseWriteReply=false;
  const opts={db,env:config,direction,delivery,claim,release,guard,runId:runner,leaseId:lease_id,
   fetchImpl:async()=>assert.fail('unexpected provider call'),
   call:async(_db,name,args)=>{
@@ -276,7 +276,9 @@ test('a signed original-lineage wake stages only its exact original and re-reads
    methods.push(name);
    if(name===scopeReader)return foreignGate?{...native,original_work_id:'work:'+'f'.repeat(32)}:native;
    if(name===packetReader)return foreignPacket?{...read,original_work_id:'work:'+'f'.repeat(32)}:hasPacket?read:empty;
-   assert.equal(name,writer);hasPacket=true;return stage;
+   assert.equal(name,writer);hasPacket=true;
+   if(loseWriteReply)throw Error('SHIFT_DATABASE_RPC_'+writer+'_UNAVAILABLE');
+   return stage;
   }};
  for(const bad of [
   {guard:{...guard,revision:23}},{claim:{...claim,event_id:lease_id}},
@@ -303,5 +305,15 @@ test('a signed original-lineage wake stages only its exact original and re-reads
  assert.equal(result.customer_original_verified,false);
  const reused=await Universe.stageClaimedOriginalLineage(opts);
  assert.equal(reused.existing_packet_reused,true);
- assert.deepEqual(methods,[scopeReader,packetReader]);
+ assert.deepEqual(methods.splice(0),[scopeReader,packetReader]);
+ hasPacket=false;loseWriteReply=true;
+ const recovered=await Universe.stageClaimedOriginalLineage(opts);
+ assert.deepEqual(methods.splice(0),[scopeReader,packetReader,writer,packetReader]);
+ assert.equal(recovered.packet_id,result.packet_id);
+ assert.equal(recovered.write_response_recovered,true);
+ assert.equal(recovered.source_reconciled,true);
+ assert.equal(recovered.original_claim_admitted,false);
+ assert.equal(recovered.original_job_completed,false);
+ assert.equal(recovered.installation_authorized,false);
+ assert.equal(recovered.new_shift_started,false);
 });
