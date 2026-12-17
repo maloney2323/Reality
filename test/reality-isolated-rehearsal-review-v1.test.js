@@ -16,9 +16,11 @@ const row=fixture.messages[0];
 const digest=createHash('sha256').update([
  fixture.session.user_id,fixture.conversationId,row.request_id,row.source_ref,row.text].join('|')).digest('hex');
 const raw=readFileSync(new URL('../src/reality-isolated-rehearsal-review-v1.js',import.meta.url),'utf8');
-const fixtureModule=raw.replace(/const fingerprint='[a-f0-9]{64}'/,"const fingerprint='"+digest+"'");
+const ownerDigest=createHash('sha256').update('reality:rlt-01:scope-owner:v1|'+fixture.session.user_id).digest('hex');
+const fixtureModule=raw.replace(/const scopeOwnerBinding='[a-f0-9]{64}'/,"const scopeOwnerBinding='"+ownerDigest+"'")
+ .replace(/const fingerprint='[a-f0-9]{64}'/,"const fingerprint='"+digest+"'");
 assert.notEqual(fixtureModule,raw);
-const {isolatedRehearsalReview:review}=await import('data:text/javascript,'+encodeURIComponent(fixtureModule));
+const {isolatedRehearsalReview:review,directIsolatedRehearsalScope:direct}=await import('data:text/javascript,'+encodeURIComponent(fixtureModule));
 test('exact saved row yields one scope card without authority',()=>{
  const c=review(fixture);
  assert.equal(c.job_id,'RLT-01');
@@ -62,4 +64,55 @@ test('UI renders only an exact scope card with no button or mutation and dedupes
  assert.match(host.children[0].label.textContent,/RLT-01 scope review/);
  assert.match(html,/appendIsolatedRehearsalReview\(notice,message,data\.isolated_rehearsal_review\)/);
  assert.match(html,/appendIsolatedRehearsalReview\(notice,message,outcome\.isolated_rehearsal_review\)/);
+});
+
+test('direct scope matches the pinned plan without conversation identifiers or authority',()=>{
+ const {request_id,source_ref,...pinned}=review(fixture);
+ const scope=direct({session:fixture.session,env:fixture.env});
+ assert.deepEqual(scope,pinned);
+ assert.equal(Object.isFrozen(scope),true);
+ assert.equal(scope.request_id,undefined);
+ assert.equal(scope.source_ref,undefined);
+});
+test('direct scope rejects another owner, missing session, production and wrong project',()=>{
+ assert.equal(direct({session:null,env:fixture.env}),null);
+ assert.equal(direct({session:{...fixture.session,user_id:'10000000-0000-4000-8000-000000000009'},env:fixture.env}),null);
+ assert.equal(direct({session:fixture.session,env:{...fixture.env,VERCEL_ENV:'production'}}),null);
+ assert.equal(direct({session:fixture.session,env:{...fixture.env,REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:'other'}}),null);
+ assert.equal(direct({session:{...fixture.session,config:{url:'https://other.supabase.co'}},env:fixture.env}),null);
+});
+test('direct route is GET-only, authenticated, and returns before conversation or work handling',()=>{
+ const api=readFileSync(new URL('../api/reality/personal-chat.js',import.meta.url),'utf8');
+ const start=api.indexOf("if(req.method==='GET'&&req.query?.scope_review==='RLT-01')");
+ const end=api.indexOf("if(req.method==='GET'&&String(req.query?.list",start);
+ assert.ok(api.indexOf("if(!session)fail('CHAT_SIGN_IN_REQUIRED',401)")<start && start>0);
+ assert.ok(end>start&&end<api.indexOf("const conversationId=",end));
+ const block=api.slice(start,end);
+ assert.match(block,/directIsolatedRehearsalScope\(\{session\}\)/);
+ assert.match(block,/CHAT_SCOPE_REVIEW_UNAVAILABLE/);
+ assert.doesNotMatch(block,/await|request_id|execute|assertSameOrigin|body/);
+});
+test('mobile deep link has its own read-only render, and never renders an approval',async()=>{
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const script=html.slice(html.indexOf(' let pinnedRehearsalRead=0;'),html.indexOf(' function showSignedIn(yes){'));
+ const els=new Map(),calls=[];
+ const sandbox={el:id=>{if(!els.has(id))els.set(id,{removeAttribute(attr){delete this[attr]}});return els.get(id)},
+  AbortSignal,URLSearchParams,location:{search:'?review=RLT-01'},realityCurrentRoute:()=>'chat',
+  fetch:async(...args)=>{calls.push(args);return {ok:true,json:async()=>out}}};
+ let out={ok:true,scope:direct(fixture)};
+ vm.runInNewContext(script,sandbox);
+ await sandbox.loadPinnedRehearsal(false);
+ assert.equal(calls.length,0);
+ await sandbox.loadPinnedRehearsal(true);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0][0],'/api/reality/personal-chat?scope_review=RLT-01');
+ assert.equal(calls[0][1].method,undefined);
+ assert.equal(calls[0][1].body,undefined);
+ assert.equal(els.get('privatePinnedRehearsalTitle').textContent,'RLT-01 scope review');
+ assert.match(els.get('privatePinnedRehearsalBody').textContent,/Nothing was approved or started/);
+ out={...out,scope:{...out.scope,signed_approval_ready:true}};
+ await sandbox.loadPinnedRehearsal(true);
+ assert.equal(els.get('privatePinnedRehearsalPlan').hidden,true);
+ assert.equal(els.get('privatePinnedRehearsalPlan').href,undefined);
+ assert.match(els.get('privatePinnedRehearsalBody').textContent,/could not verify/);
 });

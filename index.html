@@ -1637,6 +1637,14 @@ body.reality-archive-open #realitySimpleHome > :not(#simpleArchivePanel){display
   <button id="privateSignIn" type="button">Sign in to continuous chat</button>
  </div>
  <div id="privateReady" style="display:none">
+  <section id="privatePinnedRehearsal" class="reality-chat-shift-brief" aria-live="polite" hidden>
+   <div>
+    <strong id="privatePinnedRehearsalTitle">Isolated rehearsal scope</strong>
+    <p id="privatePinnedRehearsalBody"></p>
+    <a id="privatePinnedRehearsalPlan" hidden>Open the pinned rehearsal plan</a>
+    <button type="button" id="privatePinnedRehearsalRetry" class="simple-secondary" hidden>Check scope again</button>
+   </div>
+  </section>
   <div id="privateAccountMissionBanner" role="status" aria-live="polite" style="padding:12px;margin:8px 0;border:1px solid #42637b;border-radius:12px;background:#11283c;font-size:13px;line-height:1.6">
    <strong>Permanent business mission</strong>
    <p id="privateMissionBannerText" style="margin:6px 0">Checking your account-wide mission…</p>
@@ -7056,6 +7064,35 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
   else{clearTimeout(liveActivityTimer);liveActivityTimer=null}
  });
 
+ let pinnedRehearsalRead=0;
+ async function loadPinnedRehearsal(yes){
+  const panel=el('privatePinnedRehearsal'),body=el('privatePinnedRehearsalBody');
+  const title=el('privatePinnedRehearsalTitle'),link=el('privatePinnedRehearsalPlan');
+  const retry=el('privatePinnedRehearsalRetry'),read=++pinnedRehearsalRead;
+  panel.hidden=true;link.hidden=true;link.removeAttribute('href');retry.hidden=true;
+  title.textContent='Isolated rehearsal scope';body.textContent='';
+  if(!yes||realityCurrentRoute()!=='chat'||new URLSearchParams(location.search).get('review')!=='RLT-01')return;
+  panel.hidden=false;body.textContent='Checking the pinned scope…';
+  try{
+   const r=await fetch('/api/reality/personal-chat?scope_review=RLT-01',{
+    credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(12000)});
+   const out=await r.json(),s=out?.scope;
+   if(read!==pinnedRehearsalRead)return;
+   if(!r.ok||out?.ok!==true||s?.status!=='ISOLATED_REHEARSAL_SCOPE_REVIEW_ONLY'||s.job_id!=='RLT-01'||
+      s.shift_started!==false||s.execution_authorized!==false||s.installation_authorized!==false||
+      s.signed_approval_ready!==false||typeof s.scope!=='string'||typeof s.finish!=='string'||
+      s.plan_url!=='https://github.com/maloney2323/Reality/blob/31507c66c3593638b75aeddc0d93cefcda064b50/docs/reality-isolated-same-shift-rehearsal-v1.md')
+    throw Error('RLT_SCOPE_UNVERIFIED');
+   title.textContent='RLT-01 scope review';
+   body.textContent=s.scope+' '+s.finish+' Review only. Nothing was approved or started.';
+   link.href=s.plan_url;link.hidden=false;
+  }catch{
+   if(read!==pinnedRehearsalRead)return;
+   body.textContent='This account or preview could not verify the pinned scope. Nothing was approved or started.';
+   retry.hidden=false;
+  }
+ }
+ el('privatePinnedRehearsalRetry').onclick=()=>{void loadPinnedRehearsal(guidedSetup.authenticated===true)};
  function showSignedIn(yes){
   const previouslySignedIn=el('privateReady').style.display==='block';
   el('accountShortcut').textContent=yes?'Account · Signed in':'Account · Sign in';
@@ -7069,6 +7106,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
   if(yes&&!liveActivitySignedIn)startLiveActivity();
   if(!yes)stopLiveActivity();
   guidedSetup.authenticated=yes;
+  if(previouslySignedIn!==yes)void loadPinnedRehearsal(yes);
   guidedSetup.accountError='';
   realitySimpleAccount(yes);
   if(!yes){++wcGapFeedSerial;wcGapFeedReady=false;wcGapFeed=[];wcGapHistory=[];
@@ -7403,7 +7441,7 @@ function appendIsolatedRehearsalReview(host,m,review){
     !/^https:\/\/github\.com\/maloney2323\/Reality\/blob\/[a-f0-9]{40}\/docs\/reality-isolated-same-shift-rehearsal-v1\.md$/.test(review.plan_url||''))return false;
  if(host.querySelector('.reality-isolated-rehearsal-review'))return true;
  const card=bubble('assistant',review.scope+' '+review.finish+
-   ' Scope only. This is not a signed approval and does not start a shift.');
+   ' Scope only. This is not a signed approval. No shift was started.');
  card.classList.add('reality-isolated-rehearsal-review');
  card.querySelector('.label').textContent='Reality · '+review.job_id+' scope review';
  card.setAttribute('role','status');
