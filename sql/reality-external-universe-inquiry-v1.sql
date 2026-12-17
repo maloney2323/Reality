@@ -634,6 +634,11 @@ BEGIN
    AND (h.receipt->>'recorded_at')::timestamptz<anchor.known_at
    AND h.receipt->>'status'='UNIVERSE_WAKE_DECISION_RECORDED'
    AND h.receipt->>'decision_receipt_sha256' ~ '^sha256:[a-f0-9]{64}$'
+   -- Do not reuse advice when the verified experience it used is no longer current.
+   -- An unstamped legacy advisory has no independently checkable learning basis.
+   AND h.receipt->>'experience_basis_sha256'=
+    'sha256:'||encode(sha256(convert_to(reality_internal.read_ppf_verified_experiences_v1(
+     e.owner_id,e.known_at,old_wake.scope_id,old_wake.scope_revision,NULL,NULL,e.source_provider)::text,'UTF8')),'hex')
    AND CASE WHEN jsonb_typeof(h.receipt->'decision'->'findings')='array'
        THEN jsonb_array_length(h.receipt->'decision'->'findings') BETWEEN 1 AND 2 ELSE false END
  ORDER BY (h.receipt->>'recorded_at')::timestamptz DESC,e.event_id LIMIT 1;
@@ -716,6 +721,7 @@ BEGIN
  common:=common||jsonb_build_object('status','UNIVERSE_WAKE_DECISION_RECORDED','claim_id',review.claim_id,
   'model_inquiry_authorized',false,'basis_sha256',p->>'basis_sha256','decision_sha256',p->>'decision_sha256',
   'decision_receipt_sha256',receipt,'decision',decision,
+  'experience_basis_sha256','sha256:'||encode(sha256(convert_to(experiences::text,'UTF8')),'hex'),
   'recorded_at',to_char(at_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
   'prior_advisory_receipt_sha256',prior->>'decision_receipt_sha256')
   ||CASE WHEN requested_option THEN jsonb_build_object('selected_option_sha256',follow_up_sha,

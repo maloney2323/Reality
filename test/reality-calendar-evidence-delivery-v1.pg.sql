@@ -498,6 +498,9 @@ DECLARE
  base_time timestamptz:=clock_timestamp();
  notice jsonb; grant_time timestamptz;
  target jsonb; proof jsonb; claim jsonb; verified jsonb; packet jsonb; allowance jsonb;
+ successor_id uuid:='20000000-0000-0000-0000-000000000007';
+ successor_receipt text:='sha256:'||repeat('e',64);
+ advice jsonb; successor jsonb; decision_text text;
  independent_grant uuid:='20000000-0000-0000-0000-000000000006';
 BEGIN
  INSERT INTO reality_internal.owner_routine_delegations_v1(owner_id,enabled,activated_at,expires_at)
@@ -615,6 +618,38 @@ BEGIN
  IF has_table_privilege('service_role','reality_internal.external_observation_source_scope_v1','INSERT') OR
     has_function_privilege('authenticated','reality_internal.read_external_observation_source_scope_v1(uuid,uuid,text)','EXECUTE')
  THEN RAISE EXCEPTION 'shared external source scope was exposed to client writers'; END IF;
+ -- Preserve the previous advisory, but withhold it from later reasoning
+ -- if the previously verified experience behind it is withdrawn.
+ decision_text:='{"mode":"defer","reason":"Wait for current evidence.","next_step":"","evidence_ids":["evidence_1"],"findings":[{"kind":"MATERIAL_UNCERTAINTY","finding":"The next arrival is not yet established.","reconsider_if":"A receiving record appears.","evidence_ids":["evidence_1"]}]}';
+ advice:=reality_internal.external_universe_inquiry_v1('record',notice||
+  jsonb_build_object('basis_sha256',revision,'decision_sha256','sha256:'||encode(sha256(convert_to(decision_text,'UTF8')),'hex'),
+   'decision_text',decision_text));
+ IF advice->>'experience_basis_sha256' IS NULL THEN RAISE EXCEPTION 'derived advice not sealed to experience'; END IF;
+ INSERT INTO reality_internal.external_business_observation_outbox_v1(
+   event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+ VALUES(successor_id,revision,'operations-log',own,scoped_ref,successor_receipt,successor_receipt,clock_timestamp(),
+  'The next arrival is being discussed.');
+ INSERT INTO reality_internal.external_observation_source_scope_v1(
+   event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
+ VALUES(successor_id,own,'operations-log',scoped_ref,successor_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
+ successor:=(notice-'claim_id')||jsonb_build_object('event_id',successor_id,'evidence_receipt_sha256',successor_receipt);
+ claim:=reality_internal.external_universe_inquiry_v1('claim',successor);
+ successor:=successor||jsonb_build_object('claim_id',claim->>'claim_id');
+ BEGIN
+  packet:=reality_internal.external_universe_inquiry_v1('read',successor);
+  IF packet#>>'{prior_findings,decision_receipt_sha256}' IS DISTINCT FROM advice->>'decision_receipt_sha256'
+  THEN RAISE EXCEPTION 'current prior advice did not reach a subsequent inquiry'; END IF;
+  RAISE EXCEPTION 'synthetic control read rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic control read rollback' THEN RAISE; END IF;
+ END;
+ UPDATE reality_internal.external_universe_verified_readback_v1
+ SET verifier_readback=verifier_readback||'{"standing":"WITHDRAWN"}'::jsonb WHERE target_event_id=prior_id;
+ packet:=reality_internal.external_universe_inquiry_v1('read',successor);
+ IF packet->>'status' IS DISTINCT FROM 'UNIVERSE_EVIDENCE_WAKE_CURRENT' OR
+    packet->'prior_findings' IS DISTINCT FROM 'null'::jsonb OR packet->'external_experiences' IS DISTINCT FROM '[]'::jsonb
+    OR (SELECT x.receipt FROM reality_internal.external_universe_inquiry_v1 x WHERE x.event_id=current_id) IS DISTINCT FROM advice
+ THEN RAISE EXCEPTION 'withdrawal leaked derived findings into current reasoning or altered history'; END IF;
  UPDATE reality_internal.external_observation_source_scope_v1 SET revoked_at=clock_timestamp() WHERE event_id=current_id;
  IF reality_internal.external_universe_inquiry_v1('read',notice) IS NOT NULL OR
     reality_internal.read_external_outcome_verification_target_v1(own,current_id,current_receipt) IS NOT NULL
