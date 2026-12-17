@@ -128,6 +128,7 @@ test('latest user readback rejects another owner and a spoofed row role',async()
 
 import {runInNewContext} from 'node:vm';
 import {Universe} from '../src/reality-universe-interface-v1.js';
+import {chatVerifiedExperienceAvailable} from '../src/reality-chat-verified-experience-approval-v1.js';
 import {createContinuitySpine,appendContinuityNode} from '../src/reality-continuity-spine-v2.0.js';
 import {reviewSavedWorkInquiry} from '../src/reality-model-gateway-v0.1.js';
 {
@@ -184,7 +185,9 @@ test('the signed-in Chat control renders server evidence and refreshes without r
  const attach=runInNewContext(script+'\nattachUniverseReadback',{document:{createElement:element},
   textNode:(tag,textContent)=>Object.assign(element(),{tag,textContent}),json,API:'/api/reality/personal-chat',URLSearchParams,AbortSignal});
  attach(root,'conversation',id);
- const [button,ask,report]=root.children;
+ const [button,ask,share,report]=root.children;
+ assert.equal(share.hidden,true);
+ assert.equal(requested,undefined);
  await button.click();
  assert.equal(requested.method,undefined);
  assert.equal(requested.url.searchParams.get('universe_readback'),'1');
@@ -192,6 +195,7 @@ test('the signed-in Chat control renders server evidence and refreshes without r
  assert.equal(requested.url.searchParams.has('message'),false);
  assert.equal(report.children[1].textContent,'Present: '+value.present);
  assert.equal(report.children.length,2);
+ assert.equal(share.hidden,true);
  value=project(registry('RETURNED_OWNER_BOUND_REGISTRATIONS'));
  await button.click();
  assert.match(report.children[1].textContent,/no registrations/);
@@ -316,6 +320,7 @@ test('the exact saved-turn endpoint reads evidence without replaying Chat or sta
  assert.ok(helperStart>=0&&helperEnd>helperStart&&start>=0&&end>start);
  const run=runInNewContext(api.slice(helperStart,helperEnd)+'\n(async ({req,res,session,conversationId})=>{'+api.slice(start,end)+'})',{
   process:{env:{VERCEL_ENV:'preview',OPENAI_API_KEY:'mock'}},
+  chatVerifiedExperienceAvailable:()=>chatVerifiedExperienceAvailable({VERCEL_ENV:'preview'}),
   reviewSavedWorkInquiry:async()=>({mode:'suggest',reason:'One reason.',next_step:'Read the registry again.',evidence_ids:['registry']}),
   validUuid:value=>value===id,
   readPrivateChatRequest:async(s,args)=>{
@@ -344,6 +349,7 @@ test('the exact saved-turn endpoint reads evidence without replaying Chat or sta
  assert.match(result.body.universe_readback.present,/availability is unknown/);
  assert.equal(result.body.execution_authorized_by_chat,false);
  assert.equal(result.body.production_changed,false);
+ assert.equal(result.body.verified_experience_approval_available,false);
  const post={method:'POST',headers:{origin:'https://example.invalid','content-type':'application/json'},
   body:{saved_work_advisory:true,conversation_id:'owner-conversation',request_id:id}};
  const advised=await run({...args,req:post,session:{hasSource:true}});
