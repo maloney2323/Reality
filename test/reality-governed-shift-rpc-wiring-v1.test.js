@@ -61,6 +61,8 @@ test('RPC allowlist retains distinct exact function names with no empty regex br
  const file=readFileSync(new URL('../src/reality-governed-shift-boundary-v1.js',
   import.meta.url),'utf8');
  assert.match(file,/\|read_chat_work_for_owner_v1\|record_current_shift_weekly_investigation_v1\|/);
- assert.doesNotMatch(file,/\|\|/);
+ const allowlist=file.split('\n').find(line=>line.startsWith(' if(!/^reality_(?:'));
+ assert.ok(allowlist,'inspect the actual RPC name regex, not unrelated JavaScript OR operators');
+ assert.doesNotMatch(allowlist,/\|\||\(\?:\||\|\)/);
  assert.doesNotMatch(file,/read_chat_work_for_owner_v1record_current_shift_weekly_investigation_v1/);
 });

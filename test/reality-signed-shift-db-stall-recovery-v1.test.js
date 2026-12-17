@@ -90,3 +90,15 @@ test('real lower-case signed shift RPC timeout is recognized without another wri
  assert.match(worker,/shiftDbTransportUnreachable=isShiftDatabaseTransportUnreachable\(error\)/);
  assert.match(worker,/!shiftDbTransportUnreachable/);
 });
+
+
+test('a stalled response body is bounded even if a transport does not observe abort',async()=>{
+ let calls=0,signal;
+ await assert.rejects(shiftRpc(db,rpc,{},{timeoutMs:25,fetchImpl:async (_url,options)=>{
+  calls++;
+  signal=options.signal;
+  return {ok:true,json:()=>new Promise(()=>{})};
+ }}),new RegExp('SHIFT_DATABASE_RPC_'+rpc+'_TIMEOUT'));
+ assert.equal(calls,1);
+ assert.equal(signal.aborted,true);
+});

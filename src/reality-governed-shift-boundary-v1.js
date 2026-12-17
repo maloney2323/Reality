@@ -76,16 +76,26 @@ export async function shiftRpc(db,rpc,payload,{
   throw Error('SHIFT_DATABASE_RPC_TIMEOUT_BUDGET_INVALID');
  // Do not retry unknown server-side writes. Timeout may mean the RPC committed
  // while its response was lost. The existing owner-scoped readback resolves it.
- const signal=AbortSignal.timeout(timeoutMs);
- let response,result;
+ const controller=new AbortController();
+ const signal=controller.signal;
+ let timer,response,result;
+ const deadline=new Promise((_,reject)=>{
+  timer=setTimeout(()=>{
+   const timeout=new DOMException('Database response deadline expired','TimeoutError');
+   reject(timeout);
+   controller.abort(timeout);
+  },timeoutMs);
+ });
  try{
-  response=await fetchImpl(db.url+'/rest/v1/rpc/'+rpc,{
-   method:'POST',redirect:'error',cache:'no-store',signal,
-   headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,
-     'content-type':'application/json',accept:'application/json'},
-   body:JSON.stringify(payload)
-  });
-  result=await response.json();
+  result=await Promise.race([deadline,(async()=>{
+   response=await fetchImpl(db.url+'/rest/v1/rpc/'+rpc,{
+    method:'POST',redirect:'error',cache:'no-store',signal,
+    headers:{apikey:db.secretKey,authorization:'Bearer '+db.secretKey,
+      'content-type':'application/json',accept:'application/json'},
+    body:JSON.stringify(payload)
+   });
+   return response.json();
+  })()]);
  }catch(error){
   if(signal.aborted||error?.name==='TimeoutError'||
      error?.name==='AbortError'){
@@ -98,7 +108,7 @@ export async function shiftRpc(db,rpc,payload,{
    console.warn('REALITY_EXACT_APPROVAL_DB_NO_RESPONSE');
   // No internal provider errors or secrets are surfaced.
   throw Error('SHIFT_DATABASE_RPC_'+rpc+'_UNAVAILABLE');
- }
+ }finally{clearTimeout(timer);}
  if(response.ok&&result===null&&PREPARED_CI_NULLABLE_RPC.has(rpc))return null;
  if(!response.ok||result===null||typeof result!=='object'){
   // A failed owner decision must not be ambiguously reported as a generic
