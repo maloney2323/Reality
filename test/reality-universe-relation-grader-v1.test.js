@@ -46,3 +46,14 @@ test('provider failure may retry the very same grade once, but never upgrades a 
  assert.equal(out.attempts,2);
  assert.deepEqual(sent[0],sent[1]);
 });
+
+
+test('an unsupported claim must be a real excerpt; valid unsupported conclusions are not retried',async()=>{
+ const invalid={...correct,unsupported:[{answer_field:'reason',exact_claim:'There were no unsupported claims.',why:'No issue found.'}]};
+ const valid={...correct,unsupported:[{answer_field:'reason',exact_claim:'covers the order',why:'The support is not present in this hypothetical grade.'}]};
+ const {sent,fetchImpl}=transport(invalid,valid,correct);
+ const a=await grade([],{},criteria,indexed,{fetchImpl,apiKey:'fixture'});
+ assert.equal(a.attempts,2);
+ assert.equal(a.unsupported.length,1);
+ assert.deepEqual(sent[0],sent[1]);
+});

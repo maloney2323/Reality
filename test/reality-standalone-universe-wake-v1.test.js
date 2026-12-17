@@ -462,6 +462,10 @@ test('one Universe inquiry preserves all relevant directions as one evidence-lin
  assert.equal(immaterial.properties.findings.maxItems,0);
  assert.equal(material.properties.findings.minItems,1);
  assert.ok(material.properties.findings.items.required.includes('temporal_links'));
+ for(const {properties} of material.properties.findings.items.properties.temporal_links.items.anyOf){
+  assert.equal(properties.from.enum.length,1);
+  assert.deepEqual(properties.to.enum,['PAST','PRESENT','FUTURE'].filter(h=>h!==properties.from.enum[0]));
+ }
  assert.deepEqual(Object.keys(sent.text.format.schema.properties),
   ['reason','materiality','check_basis','evidence_ids']);
  assert.match(sent.input[0].content,/not as three summaries/);
