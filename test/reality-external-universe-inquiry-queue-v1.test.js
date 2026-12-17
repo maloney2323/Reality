@@ -52,3 +52,43 @@ test('queue binds an external observation to existing reasoning and recovers its
  assert.equal((await handler(delivery,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC})).recovered,true);
  assert.deepEqual(calls,['claim','read','review','read','record','claim']);
 });
+
+test('external queue uses scoped follow-up or abstains without a prompt, objective, or shift',async()=>{
+ const option={id:'read_1',owner_id:delivery.owner_id,source_ref:delivery.source_ref,read_only:true,
+  exact_read_authorized:true,basis_sha256:sha('e'),description:'Earlier version',max_cost_units:1};
+ const makeRow=(observation,ref)=>({owner_id:delivery.owner_id,source_ref:delivery.source_ref,
+  source_read_authorized:true,observation_receipt_sha256:ref,evidence_basis_sha256:sha('c'),known_at:at,observation});
+ for(const take of [true,false]){
+  const selectedRequests=[];
+  const handler=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn},now:()=>Date.parse(at),
+   async invokeLedger(phase,request){
+    assert.equal('shift_id' in request,false);
+    if(phase==='claim')return {...common,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',
+     scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true,follow_up_model_reserved:true};
+    if(phase==='read'){
+     const basis={...common,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
+      observations:[makeRow('Updated installation window',delivery.evidence_receipt_sha256)],authorized_read_options:[option]};
+     if(!request.evidence_option_id)return basis;
+     selectedRequests.push(request.evidence_option_id);
+     assert.equal(request.evidence_option_sha256,option.basis_sha256);
+     return {...basis,selected_option_id:option.id,selected_option_sha256:option.basis_sha256,
+      selected_observation:makeRow('Original availability',sha('f'))};
+    }
+    assert.equal(request.evidence_option_id,take?'read_1':undefined);
+    return {...common,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
+     basis_sha256:request.basis_sha256,decision_sha256:request.decision_sha256,decision_receipt_sha256:sha('a'),
+     decision:JSON.parse(request.decision_text)};
+   },async selectEvidence({evidence,options}){
+    assert.equal(evidence.length,1);
+    assert.deepEqual(options,[{id:'read_1',description:'Earlier version',max_cost_units:1}]);
+    return {choice:take?'read_1':'none'};
+   },async review({evidence,objective}){
+    assert.equal(objective,undefined);
+    assert.equal(evidence.length,take?2:1);
+    if(take)assert.match(evidence[1].observation,/Original availability/);
+    return {mode:'defer',reason:'No immediate action is supported.',next_step:'',evidence_ids:['evidence_1']};
+   }});
+  assert.equal((await handler(delivery,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC})).status,'UNIVERSE_WAKE_DECISION_RECORDED');
+  assert.deepEqual(selectedRequests,take?['read_1','read_1']:[]);
+ }
+});

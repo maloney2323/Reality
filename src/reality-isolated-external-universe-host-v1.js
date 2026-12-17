@@ -1,7 +1,7 @@
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
 import {bindExternalUniverseEvidenceQueue} from './reality-external-universe-inquiry-queue-v1.js';
-import {reviewExactEmployeeInquiry} from './reality-model-gateway-v0.1.js';
+import {reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence} from './reality-model-gateway-v0.1.js';
 
 const isolate='txqgqqievsttobujcsli';
 const branch='reality/isolated-openai-governance-gateway-20261108';
@@ -36,5 +36,6 @@ export async function configureIsolatedExternalUniverse({
   return response.json();
  };
  return {callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,now,
+  selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.OPENAI_API_KEY,fetchImpl}),
   review:context=>reviewExactEmployeeInquiry({...context,apiKey:env.OPENAI_API_KEY,fetchImpl})})};
 }
