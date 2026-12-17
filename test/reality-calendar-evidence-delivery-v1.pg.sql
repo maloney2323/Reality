@@ -150,6 +150,23 @@ BEGIN
   OR inquiry->>'execution_authorized' IS DISTINCT FROM 'false'
   OR reality_internal.external_universe_inquiry_v1('claim',delivery) IS DISTINCT FROM inquiry
  THEN RAISE EXCEPTION 'advisory not committed or not recoverable'; END IF;
+ -- The earlier fixture already leased this wake, so expire only its synthetic lease.
+ UPDATE reality_internal.calendar_evidence_wake_v1 SET claim_until=now()-interval '1 second' WHERE wake_sha256=other;
+ lease:=reality_internal.calendar_evidence_delivery_v1('lease',channel,wake2);
+ act:=wake2||jsonb_build_object('claim_id',lease->>'claim_id','cursor_basis_sha256',lease->>'cursor_basis_sha256');
+ IF public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'calendar','cursor_expired',
+     act||jsonb_build_object('claim_id',connection)) IS NOT NULL
+ THEN RAISE EXCEPTION 'stale claim created a baseline hold'; END IF;
+ result:=public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'calendar','cursor_expired',act);
+ IF result->>'status' IS DISTINCT FROM 'CALENDAR_EXACT_BASELINE_RECHECK_REQUIRED'
+  OR result->>'baseline_hold_receipt_sha256' IS NULL
+  OR reality_internal.calendar_evidence_delivery_v1('lease',channel,wake2)->>'baseline_hold_receipt_sha256'
+    IS DISTINCT FROM result->>'baseline_hold_receipt_sha256'
+  OR reality_internal.calendar_evidence_delivery_v1('enqueue',channel,wake2)->>'status'
+    IS DISTINCT FROM 'CALENDAR_EXACT_BASELINE_RECHECK_REQUIRED'
+  OR (SELECT sync_token FROM reality_internal.calendar_evidence_watch_v1 WHERE channel_id=channel) IS DISTINCT FROM 'final'
+  OR (SELECT count(*) FROM reality_internal.external_business_observation_outbox_v1)<>1
+ THEN RAISE EXCEPTION 'cursor hold was not durable or altered prior evidence'; END IF;
  UPDATE reality_internal.owner_routine_delegations_v1 SET activated_at=now()+interval '1 second' WHERE owner_id=owner;
  IF reality_internal.calendar_evidence_delivery_v1('read',channel,'{}') IS NOT NULL
  THEN RAISE EXCEPTION 'new grant silently revived prior watch'; END IF;

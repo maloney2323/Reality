@@ -69,7 +69,7 @@ export function bindCalendarEvidenceQueue({invokeLedger,queue,readScopedProvider
     const fence=await call('access',op);
     return matches(fence,op)&&fence.status==='CALENDAR_PAGE_READ_FENCE_CURRENT'?secrets:null;
    },
-   commitExact:op=>call('commit',op)});
+   recordCursorHold:op=>call('cursor_expired',op),commitExact:op=>call('commit',op)});
   if(['CALENDAR_EVIDENCE_LEASE_BUSY','CALENDAR_READ_ACCESS_UNVERIFIED','CALENDAR_PROVIDER_PAGE_UNVERIFIED'].includes(page.status))
    throw Error(page.status);
   if(page.status!=='CALENDAR_EVIDENCE_PAGE_COMMITTED')return page;

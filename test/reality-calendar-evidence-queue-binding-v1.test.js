@@ -14,9 +14,9 @@ const channel={channel_id:uuid(1),connection_id:uuid(2),owner_id:uuid(3),resourc
 const headers={'x-goog-channel-id':channel.channel_id,'x-goog-resource-id':channel.resource_id,'x-goog-channel-token':token,
  'x-goog-message-number':'1234','x-goog-resource-state':'exists'};
 
-function make({pages=1}={}){
+function make({pages=1,expired=false}={}){
  const sends=[],phases=[],requests=[],acks=[];
- let wake,delivery,page=0,failTopic=null,active=true,freed=false;
+ let wake,delivery,page=0,failTopic=null,active=true,freed=false,held=false;
  const queue={handleNodeCallback:fn=>fn,async send(topic,payload,options){
   if(failTopic===topic){failTopic=null;throw Error('SYNTHETIC_PUBLISH_LOST');}
   sends.push({topic,payload,options});return {messageId:'test-message'};
@@ -31,6 +31,11 @@ function make({pages=1}={}){
   }
   assert.equal(payload.wake_sha256,wake.wake_sha256);
   if(phase==='dispatch')return {...flags,...wake,status:'CALENDAR_DURABLE_OBSERVATIONS_READY',deliveries:delivery?[delivery]:[]};
+  if(phase==='cursor_expired'){
+   held=true;
+   return {...flags,...payload,status:'CALENDAR_EXACT_BASELINE_RECHECK_REQUIRED',baseline_hold_receipt_sha256:sha('b')};
+  }
+  if(phase==='lease'&&held)return {...flags,...wake,status:'CALENDAR_EXACT_BASELINE_RECHECK_REQUIRED',baseline_hold_receipt_sha256:sha('b')};
   if(phase==='lease')return {...flags,...wake,status:freed?'CALENDAR_EVIDENCE_PAGE_ALREADY_COMMITTED':'CALENDAR_EVIDENCE_PAGE_LEASED',
    page_receipt_sha256:sha('e'),claim_id:uuid(4),cursor_basis_sha256:sha('c'),sync_token:'baseline',page_token:page?'second':null};
   if(phase==='access')return {...flags,...payload,status:'CALENDAR_PAGE_READ_FENCE_CURRENT'};
@@ -92,4 +97,15 @@ test('revoked authority does not fetch or publish an observation',async()=>{
  const h=make();await h.notify(headers);h.revoke();
  assert.equal((await h.work()).status,'CALENDAR_DURABLE_WAKE_NOT_CURRENT');
  assert.equal(h.requests.length,0);assert.equal(h.sends.length,1);
+});
+
+test('a provider-expired cursor is held durably and redelivery never rereads it',async()=>{
+ const h=make({expired:true});await h.notify(headers);
+ const first=await h.work(),replayed=await h.work();
+ assert.equal(first.status,'CALENDAR_EXACT_BASELINE_RECHECK_REQUIRED');
+ assert.deepEqual(replayed,first);
+ assert.equal(h.requests.length,1);
+ assert.equal(h.phases.filter(p=>p==='cursor_expired').length,1);
+ assert.equal(h.phases.includes('commit'),false);
+ assert.equal(h.sends.length,1);
 });

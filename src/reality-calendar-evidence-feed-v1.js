@@ -68,12 +68,14 @@ function normalizeEvent(item,scope,known){
 // on a callback body. The lease must be backed by the exact stored wake.
 // One incremental page at a time; the durable commit must advance its cursor
 // and append generic observation wakes atomically, or neither may advance.
-export async function consumeCalendarEvidencePage({wake,leaseExact,readAccess,commitExact,fetchImpl=fetch,now=Date.now}={}){
+export async function consumeCalendarEvidencePage({wake,leaseExact,readAccess,commitExact,recordCursorHold,fetchImpl=fetch,now=Date.now}={}){
  if(!isVerifiedCalendarEvidenceWake(wake)||[leaseExact,readAccess,commitExact,fetchImpl].some(f=>typeof f!=='function'))
   return safe('CALENDAR_EVIDENCE_SCOPE_UNVERIFIED');
  const lease=await leaseExact(Object.freeze({...wake}));
  if(!confined(lease)||!shape.every(k=>lease[k]===wake[k]))return safe('CALENDAR_EVIDENCE_NOT_ADMITTED');
  if(lease.status==='CALENDAR_EVIDENCE_LEASE_BUSY')return safe(lease.status);
+ if(lease.status==='CALENDAR_EXACT_BASELINE_RECHECK_REQUIRED')return sha.test(lease.baseline_hold_receipt_sha256||'')?
+  safe(lease.status,{baseline_hold_receipt_sha256:lease.baseline_hold_receipt_sha256}):safe('CALENDAR_EVIDENCE_NOT_ADMITTED');
  if(lease.status==='CALENDAR_EVIDENCE_PAGE_ALREADY_COMMITTED')
   return sha.test(lease.page_receipt_sha256||'')?safe(lease.status,{page_receipt_sha256:lease.page_receipt_sha256}):
    safe('CALENDAR_EVIDENCE_NOT_ADMITTED');
@@ -97,7 +99,14 @@ export async function consumeCalendarEvidencePage({wake,leaseExact,readAccess,co
   signal:AbortSignal.timeout(6000),headers:{Authorization:'Bearer '+access.access_token,Accept:'application/json'}});
  // Never invent removals, silently discard history, or full-sync with broad
  // credentials when the saved cursor expires.
- if(response.status===410)return safe('CALENDAR_EXACT_BASELINE_RECHECK_REQUIRED');
+ if(response.status===410){
+  if(typeof recordCursorHold!=='function')return safe('CALENDAR_EXACT_BASELINE_RECHECK_REQUIRED');
+  const held=await recordCursorHold(operation);
+  if(!confined(held)||held.status!=='CALENDAR_EXACT_BASELINE_RECHECK_REQUIRED'||
+    !Object.keys(operation).every(k=>held[k]===operation[k])||!sha.test(held.baseline_hold_receipt_sha256||''))
+   throw Error('CALENDAR_CURSOR_HOLD_UNCONFIRMED');
+  return safe(held.status,{baseline_hold_receipt_sha256:held.baseline_hold_receipt_sha256});
+ }
  if(!response.ok)throw Error('CALENDAR_PROVIDER_READ_UNAVAILABLE');
  const page=await response.json(),at=now();
  const next=page?.nextPageToken??null,sync=page?.nextSyncToken??null,items=page?.items??[];

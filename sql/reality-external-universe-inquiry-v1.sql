@@ -148,7 +148,7 @@ BEGIN
  WHERE w.channel_id=scope.channel_id AND w.owner_id=scope.owner_id
   AND w.channel_revision=scope.channel_revision AND w.revoked_at IS NULL FOR UPDATE;
  IF NOT FOUND THEN RETURN NULL; END IF;
- IF p_path='calendar' AND p_phase IN ('read','enqueue','lease','access','commit','dispatch','ack') THEN
+ IF p_path='calendar' AND p_phase IN ('read','enqueue','lease','access','commit','dispatch','ack','cursor_expired') THEN
   RETURN reality_internal.calendar_evidence_delivery_v1(p_phase,p_channel,p_payload);
  END IF;
  IF p_path='universe' AND p_phase IN ('claim','read','record')
