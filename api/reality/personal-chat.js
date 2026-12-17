@@ -246,7 +246,7 @@ export default async function handler(req,res){
     const {evidence:readback,memory,timeObservations,deadlineAdvisories,rereadDeadlineAdvisories}=await readSavedWorkUniverse({session,conversationId,source,
      requestId:targetRequestId,advisory:savedWorkAdvisory});
     const apiKey=savedWorkAdvisory?(process.env.REALITY_STANDALONE_OPENAI_API_KEY||process.env.OPENAI_API_KEY):null;
-    const freshEvidenceBinding=apiKey?await bindChatFreshEvidence({session,db:resolvePrivateConversationDatabase(session),
+    const freshEvidenceBinding=apiKey&&process.env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS?await bindChatFreshEvidence({session,db:resolvePrivateConversationDatabase(session),
      conversationId,requestId:targetRequestId,source,apiKey}):undefined;
     const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,memory,timeObservations,deadlineAdvisories,rereadDeadlineAdvisories,ownerId:session.user_id,freshEvidenceBinding,
      review:context=>reviewSavedWorkInquiry({...context,apiKey,model:process.env.REALITY_CHAT_OPENAI_MODEL})}):null;
