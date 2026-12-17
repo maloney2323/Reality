@@ -1032,3 +1032,10 @@ export async function discoverLearningInUniverse({snapshot, asOf, reasoner, deci
   }
   return reviewResult('PROVISIONAL_ASSESSMENT_COMPLETE',output);
 }
+
+
+// An exact, current verifier read can support a saved-request advisory without
+// an unrelated handoff. Unverified historical rows and prior advice cannot.
+export function isSavedInquiryDecisionBasis(id){
+ return ['handoff','registry','deadline_observation','verified_experience_1','verified_experience_2'].includes(id);
+}

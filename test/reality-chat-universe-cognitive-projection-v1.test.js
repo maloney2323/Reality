@@ -641,3 +641,51 @@ test('authenticated manual inquiry reconsiders the exact autonomous wake advisor
   if(result)assert.equal(result.independently_verified,false);
  }
 });
+
+test('manual PPF accepts an exact independently verified outcome without requiring an irrelevant citation',async()=>{
+ const {createHash}=await import('node:crypto');
+ const {reasonAboutSavedWork}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const {reviewSavedWorkInquiry}=await import('../src/reality-model-gateway-v0.1.js');
+ const sha=c=>'sha256:'+c.repeat(64);
+ const known='2026-12-16T17:01:00.000Z',verified='2026-12-16T17:02:00.000Z';
+ const now=()=>Date.parse('2026-12-16T17:03:00.000Z');
+ const source={role:'user',request_id:ownerRoot,source_ref:'supabase:reality_chat_messages:'+ownerRoot,text:'Has the warehouse accepted the delivery?'};
+ const readback={status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',execution_authorized:false,
+  evidence_refs:[source.source_ref],evidence_window:[
+   {id:'handoff',observation:'No exact handoff observed.',detail:null},
+   {id:'registry',observation:'Registry unavailable.',detail:null}]};
+ const observation={owner_id:ownerRoot,observation_id:'11111111-1111-4111-8111-111111111111',
+  source_ref:'fixture:receiving-event',receipt_sha256:sha('a'),source_read_authorized:true,
+  claim:'The warehouse reported accepting the delivery.',known_at:known};
+ const verification={owner_id:ownerRoot,verification_id:'22222222-2222-4222-8222-222222222222',
+  target_observation_id:observation.observation_id,target_receipt_sha256:observation.receipt_sha256,
+  source_ref:'fixture:independent-acceptance',receipt_sha256:sha('b'),source_read_authorized:true,
+  target_claim_sha256:'sha256:'+createHash('sha256').update(JSON.stringify(observation.claim)).digest('hex'),
+  schema:'reality-independent-external-outcome-readback-v1',read_only:true,execution_authorized:false,
+  standing:'CURRENT_VERIFIED',disposition:'CONFIRMED',verified_at:verified};
+ const packet={status:'EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES',owner_id:ownerRoot,source_id:ownerRoot,
+  read_only:true,execution_authorized:false,advisories:[],external_experiences:[{observation,verification}]};
+ for(const revoked of [false,true]){
+  let calls=0,rereads=0;
+  const result=await reasonAboutSavedWork({source,requestId:ownerRoot,readback,now,ownerId:ownerRoot,
+   deadlineAdvisories:packet,rereadDeadlineAdvisories:async()=>{rereads++;return revoked?{...packet,external_experiences:[]}:packet;},
+   review:input=>reviewSavedWorkInquiry({...input,now,apiKey:'fixture',fetchImpl:async(_url,opts)=>{
+    calls++;
+    const sent=JSON.parse(JSON.parse(opts.body).input[1].content);
+    const seen=JSON.parse(sent.evidence[2].source.untrusted_observation);
+    assert.equal(seen.verification_receipt_sha256,verification.receipt_sha256);
+    assert.equal(seen.causal_explanation_verified,false);
+    const answer={reason:'The independent receipt confirms the earlier reported acceptance.',evidence_ids:['evidence_3'],
+     materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+     check_basis:{mode:'defer',value:'NO_MATERIAL_CHANGE',next_step:'',if_confirmed:'',
+      if_not_confirmed:'',evidence_ids:['evidence_3']}};
+    return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})};
+   }})});
+  assert.equal(calls,1);
+  assert.equal(rereads,1);
+  if(revoked){assert.equal(result,null);continue;}
+  assert.deepEqual(result?.evidence_ids,['verified_experience_1']);
+  assert.equal(result?.independently_verified,false);
+  assert.equal(result?.execution_authorized,false);
+ }
+});

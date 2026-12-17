@@ -1,3 +1,4 @@
+import {isSavedInquiryDecisionBasis} from './reality-universe-cognition-v0.1.js';
 // Reality Chat -> existing Universe cognitive read model.
 // This adapter is NOT a memory store, independent truth ledger or new engine.
 // Durable Continuity is reconstructed from the existing owner-bound Spine;
@@ -581,7 +582,7 @@ export async function reasonAboutSavedWork({source,requestId,readback,memory=nul
      typeof decision.reason!=='string'||!decision.reason.trim()||decision.reason.length>440||
      typeof decision.next_step!=='string'||decision.next_step.length>360||
      (decision.mode==='defer'?decision.next_step!=='' : !decision.next_step.trim())||
-     !Array.isArray(decision.evidence_ids)||!decision.evidence_ids.some(id=>['handoff','registry','deadline_observation'].includes(id))||
+     !Array.isArray(decision.evidence_ids)||!decision.evidence_ids.some(isSavedInquiryDecisionBasis)||
      new Set(decision.evidence_ids).size!==decision.evidence_ids.length||
      decision.evidence_ids.some(id=>!byId.has(id)))return null;
   return Object.freeze({status:decision.mode==='defer'?'UNIVERSE_REVIEW_DEFERRED':'UNIVERSE_INQUIRY_SUGGESTED',
