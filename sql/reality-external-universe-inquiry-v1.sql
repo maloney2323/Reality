@@ -12,7 +12,10 @@ ALTER TABLE reality_internal.external_universe_inquiry_v1
  ADD COLUMN IF NOT EXISTS selected_read_sha256 text,
  ADD COLUMN IF NOT EXISTS offer_fresh_read boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS fresh_read_id uuid,
- ADD COLUMN IF NOT EXISTS fresh_read_observation jsonb;
+ ADD COLUMN IF NOT EXISTS fresh_read_observation jsonb,
+ ADD COLUMN IF NOT EXISTS source_scope_id uuid,
+ ADD COLUMN IF NOT EXISTS source_scope_revision text,
+ ADD COLUMN IF NOT EXISTS grant_activated_at timestamptz;
 REVOKE ALL ON TABLE reality_internal.external_universe_inquiry_v1 FROM PUBLIC,anon,authenticated,service_role;
 
 -- Only the independently controlled verifier may populate this private
@@ -30,6 +33,58 @@ ALTER TABLE reality_internal.external_universe_verified_readback_v1 ENABLE ROW L
 REVOKE ALL ON TABLE reality_internal.external_universe_verified_readback_v1 FROM PUBLIC,anon,authenticated,service_role;
 
 
+-- Durable source binding for already authorized, non-Calendar observations.
+-- Only a trusted intake transaction may populate this relation. It is not
+-- an approval endpoint, credentials store, or fallback for Calendar.
+CREATE TABLE IF NOT EXISTS reality_internal.external_observation_source_scope_v1(
+ event_id uuid PRIMARY KEY REFERENCES reality_internal.external_business_observation_outbox_v1(event_id),
+ owner_id uuid NOT NULL,
+ source_system text NOT NULL CHECK(source_system ~ '^[a-z][a-z0-9-]{1,63}$' AND source_system<>'google-calendar'),
+ source_ref text NOT NULL CHECK(length(source_ref) BETWEEN 12 AND 1024),
+ evidence_receipt_sha256 text NOT NULL CHECK(evidence_receipt_sha256 ~ '^sha256:[0-9a-f]{64}$'),
+ scope_id uuid NOT NULL,
+ scope_revision text NOT NULL CHECK(scope_revision ~ '^sha256:[0-9a-f]{64}$'),
+ grant_activated_at timestamptz NOT NULL,
+ expires_at timestamptz NOT NULL,
+ revoked_at timestamptz
+);
+ALTER TABLE reality_internal.external_observation_source_scope_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.external_observation_source_scope_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+-- Resolve exact evidence admission at the same boundary for inquiry,
+-- verifier read/write, and learning. Lock the live source basis before
+-- taking the owner grant lock; Calendar page delivery uses that order.
+CREATE OR REPLACE FUNCTION reality_internal.read_external_observation_source_scope_v1(
+ p_event uuid,p_owner uuid,p_receipt text
+) RETURNS TABLE(scope_id uuid,scope_revision text,grant_activated_at timestamptz,
+ expires_at timestamptz,calendar_connection_id uuid)
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $src$
+DECLARE a reality_internal.external_business_observation_outbox_v1%rowtype;
+BEGIN
+ SELECT * INTO a FROM reality_internal.external_business_observation_outbox_v1 e
+ WHERE e.event_id=p_event AND e.owner_id=p_owner AND e.evidence_receipt_sha256=p_receipt
+  AND e.known_at<=pg_catalog.clock_timestamp();
+ IF NOT FOUND THEN RETURN; END IF;
+ IF a.source_provider='google-calendar' THEN
+  RETURN QUERY SELECT w.channel_id,w.channel_revision,w.grant_activated_at,w.expires_at,w.connection_id
+  FROM reality_internal.calendar_evidence_wake_v1 q
+  JOIN reality_internal.calendar_evidence_watch_v1 w ON w.channel_id=q.channel_id
+  WHERE q.wake_sha256=a.intake_wake_sha256 AND w.owner_id=a.owner_id
+   AND q.envelope->>'channel_revision'=w.channel_revision AND w.revoked_at IS NULL
+   AND w.expires_at>pg_catalog.clock_timestamp() FOR SHARE OF w NOWAIT;
+ ELSE
+  RETURN QUERY SELECT b.scope_id,b.scope_revision,b.grant_activated_at,b.expires_at,NULL::uuid
+  FROM reality_internal.external_observation_source_scope_v1 b
+  WHERE b.event_id=a.event_id AND b.owner_id=a.owner_id AND b.source_system=a.source_provider
+   AND b.source_ref=a.source_ref AND b.evidence_receipt_sha256=a.evidence_receipt_sha256
+   AND pg_catalog.starts_with(a.source_ref,'provider:'||b.source_system||':')
+   AND pg_catalog.length(a.source_ref)>pg_catalog.length('provider:'||b.source_system||':')
+   AND b.revoked_at IS NULL AND b.expires_at>pg_catalog.clock_timestamp() FOR SHARE OF b NOWAIT;
+ END IF;
+END $src$;
+REVOKE ALL ON FUNCTION reality_internal.read_external_observation_source_scope_v1(uuid,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 -- Exact target read for the independently controlled verifier. This is
 -- evidence about the observation, not authorization to query another source.
 CREATE OR REPLACE FUNCTION reality_internal.read_external_outcome_verification_target_v1(
@@ -42,16 +97,16 @@ CREATE OR REPLACE FUNCTION reality_internal.read_external_outcome_verification_t
   'target_source_system',a.source_provider,'target_source_ref',a.source_ref,
   'target_known_at',a.known_at,'read_only',true,'execution_authorized',false)
  FROM reality_internal.external_business_observation_outbox_v1 a
- JOIN reality_internal.calendar_evidence_wake_v1 wake ON wake.wake_sha256=a.intake_wake_sha256
- JOIN reality_internal.calendar_evidence_watch_v1 w ON w.channel_id=wake.channel_id AND w.owner_id=a.owner_id
-  AND wake.envelope->>'channel_revision'=w.channel_revision
+ JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+   a.event_id,a.owner_id,a.evidence_receipt_sha256) w ON true
  JOIN reality_internal.owner_routine_delegations_v1 g ON g.owner_id=a.owner_id
   AND g.activated_at=w.grant_activated_at AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
  WHERE a.owner_id=p_owner AND a.event_id=p_event AND a.evidence_receipt_sha256=p_receipt
   AND a.known_at<=pg_catalog.clock_timestamp()
   AND pg_catalog.length(pg_catalog.btrim(a.observation)) BETWEEN 1 AND 500
   AND pg_catalog.length(a.observation)<=500 AND g.enabled AND g.expires_at>pg_catalog.clock_timestamp()
-  AND w.revoked_at IS NULL AND w.expires_at>pg_catalog.clock_timestamp()
+  AND w.expires_at>pg_catalog.clock_timestamp()
+ FOR SHARE OF g NOWAIT
 $target$;
 REVOKE ALL ON FUNCTION reality_internal.read_external_outcome_verification_target_v1(uuid,uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
@@ -63,7 +118,7 @@ CREATE OR REPLACE FUNCTION reality_internal.record_independent_external_outcome_
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $verify$
 DECLARE
  a reality_internal.external_business_observation_outbox_v1%rowtype;
- w reality_internal.calendar_evidence_watch_v1%rowtype;
+ w record;
  o jsonb; v jsonb; saved jsonb; checked timestamptz; claim_sha text;
 BEGIN
  IF p_owner IS NULL OR p_event IS NULL OR jsonb_typeof(p_proof) IS DISTINCT FROM 'object'
@@ -92,12 +147,9 @@ BEGIN
  THEN RETURN NULL; END IF;
  claim_sha:='sha256:'||encode(sha256(convert_to(to_json(a.observation)::text,'UTF8')),'hex');
  IF claim_sha IS DISTINCT FROM p_proof->>'target_claim_sha256' THEN RETURN NULL; END IF;
- SELECT watch.* INTO w FROM reality_internal.calendar_evidence_watch_v1 watch
- JOIN reality_internal.calendar_evidence_wake_v1 wake ON wake.channel_id=watch.channel_id
- WHERE wake.wake_sha256=a.intake_wake_sha256 AND watch.owner_id=a.owner_id
-  AND wake.envelope->>'channel_revision'=watch.channel_revision
- FOR UPDATE OF watch;
- IF NOT FOUND OR w.revoked_at IS NOT NULL OR w.expires_at<=pg_catalog.clock_timestamp() THEN RETURN NULL; END IF;
+ SELECT * INTO w FROM reality_internal.read_external_observation_source_scope_v1(
+  a.event_id,a.owner_id,a.evidence_receipt_sha256);
+ IF NOT FOUND OR w.expires_at<=pg_catalog.clock_timestamp() THEN RETURN NULL; END IF;
  PERFORM 1 FROM reality_internal.owner_routine_delegations_v1
  WHERE owner_id=p_owner AND scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND enabled
   AND activated_at=w.grant_activated_at AND expires_at>pg_catalog.clock_timestamp() FOR SHARE;
@@ -146,7 +198,7 @@ REVOKE ALL ON reality_internal.ppf_verified_experience_scope_v1 FROM PUBLIC,anon
 -- link. Both enforce live source consent as well as historical visibility.
 CREATE OR REPLACE FUNCTION reality_internal.read_ppf_verified_experiences_v1(
  p_owner uuid,p_known_before timestamptz,p_channel uuid,p_revision text,
- p_chat_source uuid,p_chat_head text
+ p_chat_source uuid,p_chat_head text,p_provider text
 ) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $scope$
  SELECT coalesce(jsonb_agg(x.item ORDER BY x.known_at DESC,x.event_id),'[]'::jsonb)
  FROM (
@@ -154,17 +206,17 @@ CREATE OR REPLACE FUNCTION reality_internal.read_ppf_verified_experiences_v1(
     'verification',v.verifier_readback||jsonb_build_object('known_at',v.recorded_at)) AS item
   FROM reality_internal.external_universe_verified_readback_v1 v
   JOIN reality_internal.external_business_observation_outbox_v1 e ON e.event_id=v.target_event_id
-  JOIN reality_internal.calendar_evidence_wake_v1 ew ON ew.wake_sha256=e.intake_wake_sha256
-  JOIN reality_internal.calendar_evidence_watch_v1 w ON w.channel_id=ew.channel_id
-    AND w.owner_id=e.owner_id AND w.channel_revision=ew.envelope->>'channel_revision'
+  JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+    e.event_id,e.owner_id,e.evidence_receipt_sha256) w ON true
   JOIN reality_internal.owner_routine_delegations_v1 g ON g.owner_id=e.owner_id
     AND g.activated_at=w.grant_activated_at AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
   WHERE e.owner_id=p_owner AND e.known_at<p_known_before
     AND v.recorded_at<=p_known_before
     AND (v.verifier_readback->>'verified_at')::timestamptz<=p_known_before
-    AND w.revoked_at IS NULL AND w.expires_at>clock_timestamp() AND g.enabled AND g.expires_at>clock_timestamp()
+    AND w.expires_at>clock_timestamp() AND g.enabled AND g.expires_at>clock_timestamp()
     AND ((p_channel IS NOT NULL AND p_chat_source IS NULL
-      AND w.channel_id=p_channel AND w.channel_revision=p_revision)
+      AND w.scope_id=p_channel AND w.scope_revision=p_revision
+      AND e.source_provider=coalesce(p_provider,'google-calendar'))
      OR (p_channel IS NULL AND p_chat_source IS NOT NULL AND EXISTS(
       SELECT 1 FROM reality_internal.ppf_verified_experience_scope_v1 link
       WHERE link.owner_id=p_owner AND link.chat_source_id=p_chat_source
@@ -184,9 +236,18 @@ CREATE OR REPLACE FUNCTION reality_internal.read_ppf_verified_experiences_v1(
     AND v.verifier_readback->>'target_claim_sha256'=
       'sha256:'||encode(sha256(convert_to(to_json(e.observation)::text,'UTF8')),'hex')
     AND v.verifier_readback->>'standing'='CURRENT_VERIFIED'
-  ORDER BY e.known_at DESC,e.event_id LIMIT 2 FOR SHARE OF v,w,g NOWAIT
+  ORDER BY e.known_at DESC,e.event_id LIMIT 2 FOR SHARE OF v,g NOWAIT
  ) x
 $scope$;
+REVOKE ALL ON FUNCTION reality_internal.read_ppf_verified_experiences_v1(uuid,timestamptz,uuid,text,uuid,text,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.read_ppf_verified_experiences_v1(
+ p_owner uuid,p_known_before timestamptz,p_channel uuid,p_revision text,p_chat_source uuid,p_chat_head text
+) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $compat$
+ SELECT reality_internal.read_ppf_verified_experiences_v1(
+  p_owner,p_known_before,p_channel,p_revision,p_chat_source,p_chat_head,NULL::text)
+$compat$;
 REVOKE ALL ON FUNCTION reality_internal.read_ppf_verified_experiences_v1(uuid,timestamptz,uuid,text,uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
 
@@ -194,7 +255,7 @@ CREATE OR REPLACE FUNCTION reality_internal.external_universe_inquiry_v1(p_phase
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $fn$
 DECLARE
  anchor reality_internal.external_business_observation_outbox_v1%rowtype;
- w reality_internal.calendar_evidence_watch_v1%rowtype;
+ w record;
  review reality_internal.external_universe_inquiry_v1%rowtype;
  common jsonb; snapshot jsonb; prior jsonb; fingerprint text; decision_text text; decision jsonb;
  claimed uuid; id uuid; at_time timestamptz; receipt text;
@@ -210,15 +271,11 @@ BEGIN
  IF NOT FOUND OR p->>'owner_id' IS DISTINCT FROM anchor.owner_id::text
   OR p->>'source_ref' IS DISTINCT FROM anchor.source_ref
   OR p->>'evidence_receipt_sha256' IS DISTINCT FROM anchor.evidence_receipt_sha256
-  OR anchor.source_provider<>'google-calendar' THEN RETURN NULL; END IF;
- -- Same lock order as the page-acceptance transaction. Recheck both the
- -- ongoing source consent and the evidence-only model grant on every phase.
- SELECT watch.* INTO w FROM reality_internal.calendar_evidence_watch_v1 watch
- JOIN reality_internal.calendar_evidence_wake_v1 wake ON wake.channel_id=watch.channel_id
- WHERE wake.wake_sha256=anchor.intake_wake_sha256 AND watch.owner_id=anchor.owner_id
-  AND wake.envelope->>'channel_revision'=watch.channel_revision
- FOR UPDATE OF watch;
- IF NOT FOUND OR w.revoked_at IS NOT NULL THEN RETURN NULL; END IF;
+   THEN RETURN NULL; END IF;
+ -- The same private source boundary validates all admitted adapters.
+ SELECT * INTO w FROM reality_internal.read_external_observation_source_scope_v1(
+  anchor.event_id,anchor.owner_id,anchor.evidence_receipt_sha256);
+ IF NOT FOUND THEN RETURN NULL; END IF;
 
  SELECT g.max_daily_inquiries-(CASE WHEN g.daily_date=current_date THEN g.daily_reserved ELSE 0 END)
  INTO remaining FROM reality_internal.owner_routine_delegations_v1 g
@@ -233,26 +290,33 @@ BEGIN
   'production_changed',false);
  SELECT * INTO review FROM reality_internal.external_universe_inquiry_v1 WHERE event_id=id FOR UPDATE;
  IF review.receipt IS NOT NULL THEN
-  IF p_phase='claim' THEN RETURN review.receipt; END IF;
+  IF p_phase='claim' AND review.source_scope_id=w.scope_id
+    AND review.source_scope_revision=w.scope_revision AND review.grant_activated_at=w.grant_activated_at
+  THEN RETURN review.receipt; END IF;
   RETURN NULL;
  END IF;
  -- An older delivery remains history, not a basis for new current advice.
  IF EXISTS(SELECT 1 FROM reality_internal.external_business_observation_outbox_v1 e
-  WHERE e.owner_id=anchor.owner_id AND e.source_ref=anchor.source_ref AND e.known_at>anchor.known_at)
+   JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+     e.event_id,e.owner_id,e.evidence_receipt_sha256) current_scope ON true
+   WHERE e.owner_id=anchor.owner_id AND e.source_ref=anchor.source_ref AND e.source_provider=anchor.source_provider
+    AND e.known_at>anchor.known_at AND current_scope.scope_id=w.scope_id
+    AND current_scope.scope_revision=w.scope_revision AND current_scope.grant_activated_at=w.grant_activated_at)
  THEN RETURN common||jsonb_build_object('status','UNIVERSE_EXTERNAL_OBSERVATION_SUPERSEDED'); END IF;
 
  IF p_phase='claim' THEN
   IF review.claim_until>at_time THEN RETURN common||jsonb_build_object('status','UNIVERSE_EXTERNAL_INQUIRY_BUSY'); END IF;
   -- The current and immediately preceding versions are available up front.
   -- At most one older version on this exact watch may be offered separately.
-  fresh:=coalesce(remaining>=2 AND p->'fresh_calendar_available'='true'::jsonb AND anchor.private_provider_event_id IS NOT NULL,false);
+  fresh:=coalesce(remaining>=2 AND anchor.source_provider='google-calendar' AND w.calendar_connection_id IS NOT NULL AND p->'fresh_calendar_available'='true'::jsonb AND anchor.private_provider_event_id IS NOT NULL,false);
   IF remaining>=2 AND NOT fresh THEN
    SELECT e.event_id INTO potentially_useful
    FROM reality_internal.external_business_observation_outbox_v1 e
-   JOIN reality_internal.calendar_evidence_wake_v1 e_wake ON e_wake.wake_sha256=e.intake_wake_sha256
+   JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(e.event_id,e.owner_id,e.evidence_receipt_sha256) e_wake ON true
    WHERE e.owner_id=anchor.owner_id AND e.source_ref=anchor.source_ref
     AND e.source_provider=anchor.source_provider AND e.known_at<anchor.known_at
-    AND e_wake.channel_id=w.channel_id AND e_wake.envelope->>'channel_revision'=w.channel_revision
+    AND e_wake.scope_id=w.scope_id AND e_wake.scope_revision=w.scope_revision
+     AND e_wake.grant_activated_at=w.grant_activated_at
    ORDER BY e.known_at DESC,e.event_id OFFSET 1 LIMIT 1;
   END IF;
   reserve_count:=CASE WHEN potentially_useful IS NULL AND NOT fresh THEN 1 ELSE 2 END;
@@ -267,6 +331,8 @@ BEGIN
   VALUES(id,claimed,at_time+interval '2 minutes',potentially_useful,fresh)
   ON CONFLICT (event_id) DO UPDATE SET claim_id=excluded.claim_id,claim_until=excluded.claim_until,
    offered_event_id=excluded.offered_event_id,offer_fresh_read=excluded.offer_fresh_read,
+   source_scope_id=excluded.source_scope_id,source_scope_revision=excluded.source_scope_revision,
+   grant_activated_at=excluded.grant_activated_at,
    snapshot_sha256=NULL,selected_read_sha256=NULL,fresh_read_id=NULL,fresh_read_observation=NULL;
   RETURN common||jsonb_build_object('status','UNIVERSE_EVIDENCE_WAKE_LEASED','claim_id',claimed,
    'scope','EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1','model_inquiry_authorized',true,
@@ -274,6 +340,8 @@ BEGIN
  END IF;
 
  IF review.claim_id IS NULL OR p->>'claim_id' IS DISTINCT FROM review.claim_id::text OR review.claim_until<=at_time
+   OR review.source_scope_id IS DISTINCT FROM w.scope_id OR review.source_scope_revision IS DISTINCT FROM w.scope_revision
+   OR review.grant_activated_at IS DISTINCT FROM w.grant_activated_at
   THEN RETURN NULL; END IF;
  requested_option:=(p ? 'evidence_option_id' OR p ? 'evidence_option_sha256');
  -- Bind to the same source history. Other calendars and sources need their
@@ -285,16 +353,17 @@ BEGIN
   'effective_at',to_char(o.effective_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
   ORDER BY o.known_at DESC,o.event_id) INTO snapshot
  FROM (SELECT e.* FROM reality_internal.external_business_observation_outbox_v1 e
-  JOIN reality_internal.calendar_evidence_wake_v1 e_wake ON e_wake.wake_sha256=e.intake_wake_sha256
+  JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(e.event_id,e.owner_id,e.evidence_receipt_sha256) e_wake ON true
   WHERE e.owner_id=anchor.owner_id AND e.source_ref=anchor.source_ref AND e.source_provider=anchor.source_provider
    AND (e.event_id=id OR e.known_at<anchor.known_at)
-   AND e_wake.channel_id=w.channel_id AND e_wake.envelope->>'channel_revision'=w.channel_revision
+   AND e_wake.scope_id=w.scope_id AND e_wake.scope_revision=w.scope_revision
+     AND e_wake.grant_activated_at=w.grant_activated_at
    AND e.event_id IS DISTINCT FROM review.offered_event_id
   ORDER BY e.known_at DESC,e.event_id LIMIT CASE WHEN review.offer_fresh_read OR review.offered_event_id IS NOT NULL THEN 2 ELSE 4 END) o;
  IF review.offer_fresh_read THEN
-  IF anchor.private_provider_event_id IS NULL THEN RETURN NULL; END IF;
+  IF anchor.source_provider<>'google-calendar' OR w.calendar_connection_id IS NULL OR anchor.private_provider_event_id IS NULL THEN RETURN NULL; END IF;
   follow_up_sha:='sha256:'||encode(sha256(convert_to(jsonb_build_array('calendar-exact-read-v1',review.claim_id,
-   anchor.evidence_receipt_sha256,w.channel_revision,anchor.private_provider_event_id)::text,'UTF8')),'hex');
+   anchor.evidence_receipt_sha256,w.scope_revision,anchor.private_provider_event_id)::text,'UTF8')),'hex');
   listed_option:=jsonb_build_object('id','read_1','owner_id',anchor.owner_id,'source_ref',anchor.source_ref,
    'read_only',true,'exact_read_authorized',true,'basis_sha256',follow_up_sha,'max_cost_units',1,
    'description','Read the current provider record again. Use only if it could change the understanding.');
@@ -306,10 +375,11 @@ BEGIN
    'effective_at',to_char(e.effective_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
   INTO follow_up
   FROM reality_internal.external_business_observation_outbox_v1 e
-  JOIN reality_internal.calendar_evidence_wake_v1 e_wake ON e_wake.wake_sha256=e.intake_wake_sha256
+  JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(e.event_id,e.owner_id,e.evidence_receipt_sha256) e_wake ON true
   WHERE e.event_id=review.offered_event_id AND e.owner_id=anchor.owner_id AND e.source_ref=anchor.source_ref
     AND e.source_provider=anchor.source_provider AND e.known_at<anchor.known_at
-    AND e_wake.channel_id=w.channel_id AND e_wake.envelope->>'channel_revision'=w.channel_revision;
+    AND e_wake.scope_id=w.scope_id AND e_wake.scope_revision=w.scope_revision
+     AND e_wake.grant_activated_at=w.grant_activated_at;
   IF follow_up IS NULL THEN RETURN NULL; END IF;
   follow_up_sha:='sha256:'||encode(sha256(convert_to(jsonb_build_array(review.claim_id,
    anchor.evidence_receipt_sha256,follow_up)::text,'UTF8')),'hex');
@@ -331,9 +401,10 @@ BEGIN
  INTO prior
  FROM reality_internal.external_business_observation_outbox_v1 e
  JOIN reality_internal.external_universe_inquiry_v1 h ON h.event_id=e.event_id
- JOIN reality_internal.calendar_evidence_wake_v1 old_wake ON old_wake.wake_sha256=e.intake_wake_sha256
+ JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(e.event_id,e.owner_id,e.evidence_receipt_sha256) old_wake ON true
  WHERE e.owner_id=anchor.owner_id AND e.source_ref=anchor.source_ref AND e.source_provider=anchor.source_provider
-   AND old_wake.channel_id=w.channel_id AND old_wake.envelope->>'channel_revision'=w.channel_revision
+   AND old_wake.scope_id=w.scope_id AND old_wake.scope_revision=w.scope_revision
+     AND old_wake.grant_activated_at=w.grant_activated_at
    AND e.known_at<anchor.known_at
    AND (h.receipt->>'recorded_at')::timestamptz<anchor.known_at
    AND h.receipt->>'status'='UNIVERSE_WAKE_DECISION_RECORDED'
@@ -345,15 +416,15 @@ BEGIN
  -- Only independently written readbacks for earlier, source-scoped events
  -- enter a later inquiry. A withdrawn result changes the recorded basis.
  experiences:=reality_internal.read_ppf_verified_experiences_v1(
-  anchor.owner_id,anchor.known_at,w.channel_id,w.channel_revision,NULL,NULL);
+  anchor.owner_id,anchor.known_at,w.scope_id,w.scope_revision,NULL,NULL,anchor.source_provider);
  fingerprint:='sha256:'||encode(sha256(convert_to(jsonb_build_array(snapshot,prior,listed_option,experiences)::text,'UTF8')),'hex');
 
  IF p_phase IN ('fresh_reserve','fresh_current','fresh_access','fresh_commit') THEN
   IF NOT review.offer_fresh_read OR NOT requested_option OR review.snapshot_sha256 IS DISTINCT FROM fingerprint
    OR review.fresh_read_observation IS NOT NULL THEN RETURN NULL; END IF;
   exact_scope:=(common-'kind')||jsonb_build_object('claim_id',review.claim_id,'evidence_option_id','read_1',
-   'evidence_option_sha256',follow_up_sha,'connection_id',w.connection_id,'channel_id',w.channel_id,
-   'channel_revision',w.channel_revision);
+   'evidence_option_sha256',follow_up_sha,'connection_id',w.calendar_connection_id,'channel_id',w.scope_id,
+   'channel_revision',w.scope_revision);
   IF p_phase='fresh_reserve' THEN
    IF review.fresh_read_id IS NOT NULL OR review.selected_read_sha256 IS NOT NULL THEN RETURN NULL; END IF;
    claimed:=pg_catalog.gen_random_uuid();
@@ -362,9 +433,9 @@ BEGIN
    RETURN exact_scope||jsonb_build_object('status','CALENDAR_EXACT_READ_RESERVED','read_id',claimed);
   END IF;
   IF review.fresh_read_id IS NULL OR review.selected_read_sha256 IS DISTINCT FROM follow_up_sha
-   OR p->>'read_id' IS DISTINCT FROM review.fresh_read_id::text OR p->>'channel_id' IS DISTINCT FROM w.channel_id::text
-   OR p->>'connection_id' IS DISTINCT FROM w.connection_id::text
-   OR p->>'channel_revision' IS DISTINCT FROM w.channel_revision THEN RETURN NULL; END IF;
+   OR p->>'read_id' IS DISTINCT FROM review.fresh_read_id::text OR p->>'channel_id' IS DISTINCT FROM w.scope_id::text
+   OR p->>'connection_id' IS DISTINCT FROM w.calendar_connection_id::text
+   OR p->>'channel_revision' IS DISTINCT FROM w.scope_revision THEN RETURN NULL; END IF;
   exact_scope:=exact_scope||jsonb_build_object('read_id',review.fresh_read_id);
   IF p_phase='fresh_current' THEN
    RETURN exact_scope||jsonb_build_object('status','CALENDAR_EXACT_READ_CURRENT');

@@ -436,5 +436,78 @@ BEGIN
  IF reality_internal.calendar_evidence_delivery_v1('read',channel,'{}') IS NOT NULL
  THEN RAISE EXCEPTION 'new grant silently revived prior watch'; END IF;
 END $$;
+-- A different source uses the same durable inquiry and verifier path.
+-- Direct inserts represent previously authorized intake in this offline test;
+-- no Calendar watch or privileged client RPC admits the generic observation.
+DO $$
+DECLARE
+ own uuid:='20000000-0000-0000-0000-000000000001';
+ foreign_owner uuid:='20000000-0000-0000-0000-000000000002';
+ prior_id uuid:='20000000-0000-0000-0000-000000000003';
+ current_id uuid:='20000000-0000-0000-0000-000000000004';
+ source_scope uuid:='20000000-0000-0000-0000-000000000005';
+ revision text:='sha256:'||repeat('a',64);
+ stored_receipt text:='sha256:'||repeat('b',64);
+ current_receipt text:='sha256:'||repeat('c',64);
+ scoped_ref text:='provider:operations-log:receiving-dock';
+ base_time timestamptz:=clock_timestamp();
+ notice jsonb; grant_time timestamptz;
+ target jsonb; proof jsonb; claim jsonb; verified jsonb; packet jsonb;
+BEGIN
+ INSERT INTO reality_internal.owner_routine_delegations_v1(owner_id,enabled,activated_at,expires_at)
+ VALUES(own,true,base_time-interval '2 days',base_time+interval '2 days') RETURNING activated_at INTO grant_time;
+ INSERT INTO reality_internal.external_business_observation_outbox_v1(
+   event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+ VALUES(prior_id,revision,'operations-log',own,scoped_ref,stored_receipt,stored_receipt,base_time-interval '1 day','Arrival was recorded.');
+ notice:=jsonb_build_object('kind','EXTERNAL_BUSINESS_OBSERVATION','owner_id',own,'event_id',prior_id,
+   'source_ref',scoped_ref,'evidence_receipt_sha256',stored_receipt,'fresh_calendar_available',true);
+ IF reality_internal.external_universe_inquiry_v1('claim',notice) IS NOT NULL OR
+    reality_internal.read_external_outcome_verification_target_v1(own,prior_id,stored_receipt) IS NOT NULL
+ THEN RAISE EXCEPTION 'unbound external event entered inquiry or verification'; END IF;
+
+ INSERT INTO reality_internal.external_observation_source_scope_v1(
+   event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
+ VALUES(prior_id,own,'operations-log',scoped_ref,stored_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
+ target:=reality_internal.read_external_outcome_verification_target_v1(own,prior_id,stored_receipt);
+ IF target->>'target_source_system' IS DISTINCT FROM 'operations-log' OR
+    reality_internal.read_external_outcome_verification_target_v1(foreign_owner,prior_id,stored_receipt) IS NOT NULL
+ THEN RAISE EXCEPTION 'generic verifier target did not match exact owner and source'; END IF;
+ proof:=jsonb_build_object('schema','reality-independent-outcome-source-readback-v1',
+   'owner_id',own,'target_observation_id',prior_id,'target_receipt_sha256',stored_receipt,
+   'target_claim_sha256',target->>'target_claim_sha256','outcome_check','MATCH','read_only',true,
+   'source_read_authorized',true,'execution_authorized',false,'source_system','warehouse-receipts',
+   'source_ref','provider:warehouse-receipts:arrival-signed','source_receipt_sha256','sha256:'||repeat('d',64),
+   'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
+ IF reality_internal.record_independent_external_outcome_v1(own,prior_id,
+    proof||jsonb_build_object('source_system','operations-log','source_ref','provider:operations-log:self')) IS NOT NULL
+ THEN RAISE EXCEPTION 'same source was accepted as independent'; END IF;
+ verified:=reality_internal.record_independent_external_outcome_v1(own,prior_id,proof);
+ IF verified->>'disposition' IS DISTINCT FROM 'CONFIRMED'
+ THEN RAISE EXCEPTION 'generic external outcome not independently recorded'; END IF;
+
+ INSERT INTO reality_internal.external_business_observation_outbox_v1(
+   event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
+ VALUES(current_id,revision,'operations-log',own,scoped_ref,current_receipt,current_receipt,clock_timestamp(),'A separate arrival is now expected.');
+ INSERT INTO reality_internal.external_observation_source_scope_v1(
+   event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
+ VALUES(current_id,own,'operations-log',scoped_ref,current_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
+ notice:=notice||jsonb_build_object('event_id',current_id,'evidence_receipt_sha256',current_receipt);
+ claim:=reality_internal.external_universe_inquiry_v1('claim',notice);
+ IF claim->>'status' IS DISTINCT FROM 'UNIVERSE_EVIDENCE_WAKE_LEASED' OR
+    (claim->>'follow_up_model_reserved')::boolean IS DISTINCT FROM false
+ THEN RAISE EXCEPTION 'authorized non-Calendar event did not enter the existing inquiry'; END IF;
+ notice:=notice||jsonb_build_object('claim_id',claim->>'claim_id');
+ packet:=reality_internal.external_universe_inquiry_v1('read',notice);
+ IF packet->>'status' IS DISTINCT FROM 'UNIVERSE_EVIDENCE_WAKE_CURRENT' OR
+    packet#>>'{external_experiences,0,verification,receipt_sha256}' IS DISTINCT FROM verified->>'receipt_sha256'
+ THEN RAISE EXCEPTION 'non-Calendar inquiry lost an independently verified experience'; END IF;
+ IF has_table_privilege('service_role','reality_internal.external_observation_source_scope_v1','INSERT') OR
+    has_function_privilege('authenticated','reality_internal.read_external_observation_source_scope_v1(uuid,uuid,text)','EXECUTE')
+ THEN RAISE EXCEPTION 'shared external source scope was exposed to client writers'; END IF;
+ UPDATE reality_internal.external_observation_source_scope_v1 SET revoked_at=clock_timestamp() WHERE event_id=current_id;
+ IF reality_internal.external_universe_inquiry_v1('read',notice) IS NOT NULL OR
+    reality_internal.read_external_outcome_verification_target_v1(own,current_id,current_receipt) IS NOT NULL
+ THEN RAISE EXCEPTION 'revoked provider scope remained usable'; END IF;
+END $$;
 ROLLBACK;
 
