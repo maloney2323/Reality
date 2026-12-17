@@ -4,8 +4,10 @@ import {readFileSync} from 'node:fs';
 import {buildFullEmployeeShiftDraft} from '../src/reality-full-employee-shift-draft-v1.js';
 import {buildRealityWorkdayOpportunityBrief} from '../src/reality-workday-opportunity-brief-v1.js';
 const repo='https://github.com/maloney2323/Reality/';
+const roles={bugs:'software_engineering',operations:'infrastructure_operations',security:'quality_security_reliability'};
 const issue=(id,category='bugs',score=85)=>({
- title:'Provider issue '+id,category,finding_id:'catalog:'+id.toString(16).padStart(32,'0'),
+ title:'Provider issue '+id,category,source_category_ids:[category],
+ source_label_ids:[roles[category]],finding_id:'catalog:'+id.toString(16).padStart(32,'0'),
  finding_type:'OPEN_ISSUE',source:'github_issues',state:'TRACKED_NEEDS_REVIEW',
  evidence_refs:[repo+'issues/'+id],value_assessment:{triage_score:score}
 });
@@ -52,4 +54,16 @@ test('the view is confined to GET and does not change the authorization request'
  assert.match(api,/req\.method==='POST'&&queryKeys\.length\)/);
  assert.match(api,/if\(req\.method==='GET'\)\{[\s\S]*if\(fullReview\)\{[\s\S]*full_employee_shift_draft:draft/);
  assert.match(api,/NO_COMBINED_RILEY_TAYLOR_SOURCE_WORK_IN_APPROVED_PLAN/);
+});
+
+test('does not staff a record with missing or conflicting provider role evidence',()=>{
+ const missing={...issue(44),source_label_ids:[]};
+ const conflicting={...issue(45),source_label_ids:['software_engineering','infrastructure_operations']};
+ const ambiguous={...issue(46),source_category_ids:['bugs','operations']};
+ const d=buildFullEmployeeShiftDraft(catalog([missing,conflicting,ambiguous,issue(47)]),{settledSourceRefs:[]});
+ assert.equal(d.catalog_records_reviewed,4);
+ assert.deepEqual(d.assignments.map(a=>a.source_url),[repo+'issues/47']);
+ assert.equal(d.awaiting_classification,3);
+ assert.equal(d.qualified_executable_jobs,0);
+ assert.equal(d.shift_authorized,false);
 });
