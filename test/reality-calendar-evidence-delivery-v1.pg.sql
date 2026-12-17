@@ -66,7 +66,8 @@ BEGIN
  IF reality_internal.calendar_evidence_delivery_v1('access',channel,act)->>'status' IS DISTINCT FROM 'CALENDAR_PAGE_READ_FENCE_CURRENT'
   OR reality_internal.calendar_evidence_delivery_v1('access',channel,act||jsonb_build_object('cursor_basis_sha256',other)) IS NOT NULL
  THEN RAISE EXCEPTION 'provider read fence'; END IF;
- obs:=jsonb_build_object('owner_id',owner,'source_ref','provider:google-calendar:'||repeat('a',64),
+ obs:=jsonb_build_object('owner_id',owner,'source_ref','provider:google-calendar:5669756c98eb25a55ac642819687ae449f01e08d08b71390f84ca239716638f3',
+  'private_provider_event_id','business_event-1',
   'provider_revision_sha256',hash,'known_at',now(),'effective_at',NULL,'observation','{"event_status":"confirmed"}');
  pag:=act||jsonb_build_object('previous_page_token',NULL,'next_page_token','page-two','next_sync_token',NULL);
  BEGIN
@@ -75,6 +76,13 @@ BEGIN
   RAISE EXCEPTION 'invalid page did not throw';
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'CALENDAR_OBSERVATION_REJECTED' THEN RAISE; END IF;
+ END;
+ BEGIN
+  PERFORM reality_internal.calendar_evidence_delivery_v1('commit',channel,pag||jsonb_build_object('observations',
+   jsonb_build_array(obs,obs||'{"private_provider_event_id":"another_event"}')));
+  RAISE EXCEPTION 'incorrect exact locator accepted';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'CALENDAR_EXACT_LOCATOR_REJECTED' THEN RAISE; END IF;
  END;
  IF EXISTS(SELECT 1 FROM reality_internal.external_business_observation_outbox_v1)
   OR EXISTS(SELECT 1 FROM reality_internal.calendar_evidence_watch_v1 WHERE page_token IS NOT NULL)
@@ -85,6 +93,10 @@ BEGIN
   OR reality_internal.calendar_evidence_delivery_v1('commit',channel,pag||'{"observations":[]}') IS NOT NULL
  THEN RAISE EXCEPTION 'first page'; END IF;
  delivery:=result->'deliveries'->0;
+ IF delivery ? 'private_provider_event_id' OR NOT EXISTS (
+  SELECT 1 FROM reality_internal.external_business_observation_outbox_v1
+  WHERE event_id=(delivery->>'event_id')::uuid AND private_provider_event_id='business_event-1')
+ THEN RAISE EXCEPTION 'exact locator not confined to the private row'; END IF;
  IF reality_internal.calendar_evidence_delivery_v1('dispatch',channel,wake)->'deliveries' IS DISTINCT FROM
     jsonb_build_array(delivery)
   OR reality_internal.calendar_evidence_delivery_v1('dispatch',channel,wake2)->'deliveries' IS DISTINCT FROM '[]'::jsonb
@@ -123,6 +135,8 @@ BEGIN
  THEN RAISE EXCEPTION 'concurrent or missing Universe claim'; END IF;
  act:=delivery||jsonb_build_object('claim_id',inquiry->>'claim_id');
  evidence:=reality_internal.external_universe_inquiry_v1('read',act)->'observations';
+ IF evidence::text LIKE '%private_provider_event_id%' OR evidence::text LIKE '%business_event-1%'
+ THEN RAISE EXCEPTION 'provider locator leaked into Universe evidence'; END IF;
  IF jsonb_array_length(evidence) IS DISTINCT FROM 1 OR evidence->0->>'source_ref' IS DISTINCT FROM delivery->>'source_ref'
   OR evidence->0->>'observation_receipt_sha256' IS DISTINCT FROM delivery->>'evidence_receipt_sha256'
  THEN RAISE EXCEPTION 'source observation not available under lease'; END IF;

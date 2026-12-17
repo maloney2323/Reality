@@ -167,7 +167,14 @@ export async function consumeCalendarEvidencePage({wake,leaseExact,readAccess,co
     (next===null) === (sync===null)||
     (next!==null&&(!string(next,4096)||next===lease.page_token))||(sync!==null&&!string(sync,4096)))
   return safe('CALENDAR_PROVIDER_PAGE_UNVERIFIED');
- const known=new Date(at).toISOString(),observations=items.map(x=>normalizeEvent(x,wake,known));
+ const known=new Date(at).toISOString(),observations=items.map(x=>{
+  const normalized=normalizeEvent(x,wake,known);
+  if(!normalized)return null;
+  // The exact locator is private to the transactional intake; it never goes
+  // on the Universe delivery or into the normalized observation.
+  return /^[A-Za-z0-9_-]{1,1024}$/.test(x.id)?
+   Object.freeze({...normalized,private_provider_event_id:x.id}):normalized;
+ });
  if(observations.some(x=>x===null)||new Set(observations.map(x=>x.source_ref)).size!==observations.length)
   return safe('CALENDAR_PROVIDER_PAGE_UNVERIFIED');
  // Persistence must CAS the lease, grant, channel revision and old cursor.
