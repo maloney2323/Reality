@@ -64,6 +64,14 @@
           "topic": "reality-ppf-deadline-confirmation-qualification-v1"
         }
       ]
+    },
+    "api/reality/universe-external-evidence-queue.js": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "reality-universe-external-evidence-v1"
+        }
+      ]
     }
   }
 }
