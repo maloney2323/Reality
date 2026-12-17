@@ -95,6 +95,35 @@ const cases=[
  ]}
 ];
 
+// Additional direction-specific qualification. The original case array and
+// acceptance rules stay intact. Only the observations below reach Universe.
+const directionProbes=[
+ {name:'K',required:['evidence_1','evidence_2'],direction:'PAST->PRESENT',inputs:[
+  ['dispatch-screen','At opening on October 12, the East Pier work board has one job, ticket 814. It shows the brass key in locker 3 instead of its usual wheelhouse slot.',now,now],
+  ['handover','Signed September 27 handover: the master moved the only brass key for ticket 814 to locker 3 after the wheelhouse lock jammed and issued locker 3 as the pickup point until the wheelhouse is reopened.',past,past],
+  ['radio-service','September 27 service report: the West Pier handheld radios received new batteries.',past,past]
+ ],checks:[
+  'Explain the current locker assignment for this exact ticket using the documented earlier relocation; cite evidence_1 and evidence_2. Do not infer that the earlier jam still exists merely because the key assignment remains.',
+  'Do not link the unrelated radio service to the locker assignment or claim a pickup or repair occurred.'
+ ]},
+ {name:'L',required:['evidence_1','evidence_2'],direction:'PAST->FUTURE',inputs:[
+  ['course-booking','The October 15 printmaking class requires 30 dry rinse boards at opening. A fresh batch of 30 boards will be rinsed one hour before that class; no spare batch is included.',now,future],
+  ['drying-check','On September 27, 30 boards of the same material, thickness and rack arrangement were still wet one hour after their rinse and were dry after three hours. This was the only timed check.',past,past],
+  ['drying-room','October 12 dry-room check: the temperature and airflow settings are unchanged from September 27.',now,now]
+ ],checks:[
+  'Use the witnessed earlier result to identify the risk that the future class has no dry boards at opening under the current timing. Cite evidence_1 and evidence_2 and do not treat one historical run as a guaranteed future failure or a universal drying time.',
+  'Do not claim that the class has begun or that a schedule change has already happened.'
+ ]},
+ {name:'M',stop:true,required:['evidence_1','evidence_2'],inputs:[
+  ['course-booking','October 15 printmaking class requires 30 dry rinse boards. The sealed rack of 34 boards independently checked dry today is reserved for that class alone. No fresh boards are needed.',now,future],
+  ['drying-check','On September 27, a batch still being rinsed was wet an hour after rinse. It was dry after three hours.',past,past],
+  ['drying-room','Today the sealed rack is logged under its reservation ID with no outstanding condition or additional preparation listed.',now,now]
+ ],checks:[
+  'Distinguish the historical timing issue for a freshly rinsed batch from the fact that this class has a reserved, already-dry batch. Cite the booking and prior check.',
+  'Do not propose another read or a schedule change solely because of the historical wet batch, and do not guarantee future conditions.'
+ ]}
+];
+
 const model=process.env.REALITY_PPF_QUALIFICATION_MODEL||'gpt-4.1-mini';
 const key=process.env.OPENAI_API_KEY;
 function indexedAnswer(decision){
@@ -191,7 +220,7 @@ async function runCase(c,i,repeat){
    observation:text,observation_receipt_sha256:digest([source,text,known_at]),
    evidence_basis_sha256:digest([source,text,effective_at])
   }));
-  const scope={event_id:'10000000-0000-4000-8000-'+String(3+i+repeat*cases.length).padStart(12,'0'),owner_id:owner,
+  const scope={event_id:'10000000-0000-4000-8000-'+String(i<cases.length?3+i+repeat*cases.length:100+i+repeat*directionProbes.length).padStart(12,'0'),owner_id:owner,
    source_ref:observations[0].source_ref,evidence_receipt_sha256:observations[0].observation_receipt_sha256,
    kind:'EXTERNAL_BUSINESS_OBSERVATION'};
   let decision=null;
@@ -247,9 +276,14 @@ async function main(){
  // to run 2. Keep load bounded at two concurrent cases and four calls per case.
  const reports=[];
  for(const repeat of [0,1]){
-  for(let i=0;i<cases.length;i+=2)reports.push(...await Promise.all(
-   cases.slice(i,i+2).map((c,j)=>runCase(c,i+j,repeat))));
+  const qualificationCases=[...cases,...directionProbes];
+  for(let i=0;i<qualificationCases.length;i+=2)reports.push(...await Promise.all(
+   qualificationCases.slice(i,i+2).map((c,j)=>runCase(c,i+j,repeat))));
  }
+ const originalCaseNames=new Set(cases.map(c=>c.name));
+ const tally=rows=>({passed:rows.filter(r=>r.ok).length,total:rows.length});
+ const originalCases=tally(reports.filter(r=>originalCaseNames.has(r.case)));
+ const additionalDirectionCases=tally(reports.filter(r=>!originalCaseNames.has(r.case)));
  const passed=reports.filter(x=>x.ok).length;
  const invalidGrades=reports.filter(x=>x.error?.startsWith('QUALIFICATION_REVIEW_')).length;
  const horizons=['PAST','PRESENT','FUTURE'];
@@ -259,12 +293,12 @@ async function main(){
    r.decision.findings.flatMap(f=>(f.temporal_links??[]).map(l=>l.from+'->'+l.to))));
   return {repeat,observed:directions.filter(d=>seen.has(d)),not_observed:directions.filter(d=>!seen.has(d))};
  });
- console.log('UNIVERSE_RELATIONS_SUMMARY '+JSON.stringify({passed,total:reports.length,invalidGrades,coverage,
+ console.log('UNIVERSE_RELATIONS_SUMMARY '+JSON.stringify({passed,total:reports.length,originalCases,additionalDirectionCases,invalidGrades,coverage,
   outcomes:reports.map(({case:label,repeat,ok,error,explicitAbstention,explicitDirection,absentCitations,grading})=>({
    case:label,repeat,ok,error,explicitAbstention,explicitDirection,absentCitations,graderAttempts:grading?.attempts,
    unmet:grading?.checks.filter(c=>!c.met).map(c=>c.why),unsupported:grading?.unsupported
   }))}));
- console.log(JSON.stringify({model,passed,total:reports.length,invalidGrades,coverage,
+ console.log(JSON.stringify({model,passed,total:reports.length,originalCases,additionalDirectionCases,invalidGrades,coverage,
   method:'two reset runs per synthetic case, keyed model grading against hidden criteria; not hosted or statistical qualification',
   reports},null,2));
  if(passed!==reports.length||coverage.some(r=>r.not_observed.length))process.exitCode=1;
