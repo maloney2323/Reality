@@ -1521,6 +1521,19 @@ async function deliverExactOwnerApprovedOriginal({
    return held();
  }
  settlement??=await settleExactSignedGeneralOriginal(args);
+ if(commitContinuityReturn&&settlement.status==='GENERAL_POSTINSTALL_PROVIDER_UNAVAILABLE'){
+  // The verifier can commit settlement before its reply reaches this worker.
+  // Re-observe under this same wake and lease; never invoke the verifier again.
+  let observed;
+  try{observed=await call(db,'reality_read_general_original_postinstall_scope_v1',wakeArgs,opt);}
+  catch{observed=null;}
+  if(observed?.status==='GENERAL_POSTINSTALL_ALREADY_SETTLED'&&
+   observed.original_job_completed===true&&observed.original_work_id===scope.original_work_id&&
+   UUID.test(observed.final_receipt_id||'')&&observed.production_changed===false)
+   settlement=observed;
+  // The exact final-receipt reader below still verifies owner, shift, source
+  // and digest before the existing Continuity writer can append a return.
+ }
  if(settlement.original_job_completed!==true)
   return freeze({...settlement,continuity_return_committed:false});
  if(!settlement.final_receipt_sha256&&!commitContinuityReturn)return held();

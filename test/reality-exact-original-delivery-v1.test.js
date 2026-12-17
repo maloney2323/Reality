@@ -273,3 +273,67 @@ test('current signed install wake cannot use acceptance-push evidence as the sep
   assert.deepEqual(calls,['reality_read_general_original_install_scope_v1']);
  }
 });
+
+test('lost postinstall verifier reply re-observes one exact settlement and returns it without a second dispatch',async()=>{
+ const f=fixture('SETTLE');
+ const lookup='reality_read_general_original_postinstall_scope_v1';
+ const read='reality_read_exact_general_original_final_receipt_v1';
+ const advance='reality_reconcile_exact_general_original_universe_return_v1';
+ const eligible={status:'GENERAL_POSTINSTALL_EXACT_ORIGINAL_PROVIDER_VERIFICATION_ELIGIBLE',
+  owner_id:f.scope.owner_id,shift_id:f.scope.shift_id,original_work_id:work,source_ref:origSource,
+  original_job_completed:false,production_changed:false};
+ const settled={status:'GENERAL_POSTINSTALL_ALREADY_SETTLED',final_receipt_id:id(9),
+  original_work_id:work,original_job_completed:true,production_changed:false};
+ const observed={status:'EXACT_GENERAL_FINAL_RECEIPT_VERIFIED_FOR_CONTINUITY_RETURN',
+  owner_id:f.scope.owner_id,shift_id:f.scope.shift_id,source_ref:origSource,original_work_id:work,
+  final_receipt_id:id(9),final_receipt_sha256:hash,original_job_completed:true,production_changed:false,
+  read_only:true,execution_authorized:false,continuity_return_committed:false};
+ const returned={...observed,status:'EXACT_GENERAL_ORIGINAL_RETURN_COMMITTED',continuity_return_committed:true,
+  continuity_root_id:f.scope.continuity_root_id,universe_return_event_id:id(10),
+  new_effect_executed:false,new_authority_granted:false};
+ let calls;
+ const run=async (after,receipt=observed)=>{
+  calls=[];let scopeReads=0;
+  return Universe.runClaimedOriginalDeliveryWake({...f,leaseId:id(3),runId:id(2),
+   fetchImpl:async(url,req)=>{
+    calls.push('verify');
+    assert.match(url,/general-original-postinstall-verifier-v1$/);
+    assert.deepEqual(parseExactGeneralOriginalDeliveryBody(req.body,
+     'verify_and_settle_exact_signed_owner_approved_original'),exactArgs);
+    throw Error('transport closed without reply');
+   },
+   call:async(_db,name,args)=>{
+    calls.push(name);
+    if(name===lookup){
+     assert.deepEqual(args,exactArgs);
+     return ++scopeReads===1?eligible:after();
+    }
+    if(name===read){
+     assert.deepEqual(args,{...exactArgs,p_receipt_id:id(9),p_evidence_sha256:null});
+     return receipt;
+    }
+    assert.equal(name,advance);
+    assert.deepEqual(args,{...exactArgs,p_receipt_id:id(9),p_evidence_sha256:hash});
+    return returned;
+   }});
+ };
+ for(const after of [()=>eligible,()=>{throw Error('ledger unavailable');},
+  ()=>({...settled,final_receipt_id:'invalid'}),()=>({...settled,original_work_id:'work:'+'c'.repeat(32)})]){
+  const pending=await run(after);
+  assert.equal(pending.original_job_completed,false);
+  assert.equal(pending.continuity_return_committed,false);
+  assert.deepEqual(calls,[lookup,'verify',lookup]);
+ }
+ for(const mismatch of [{owner_id:id(99)},{shift_id:id(99)},{source_ref:origSource+'-different'},
+  {final_receipt_id:id(99)},{final_receipt_sha256:'unverified'}]){
+  const pending=await run(()=>settled,{...observed,...mismatch});
+  assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(pending),false);
+  assert.deepEqual(calls,[lookup,'verify',lookup,read]);
+ }
+ const completed=await run(()=>settled);
+ assert.deepEqual(calls,[lookup,'verify',lookup,read,advance]);
+ assert.equal(Universe.isVerifiedOriginalDeliveryWakeResult(completed),true);
+ assert.equal(completed.final_receipt_id,id(9));
+ assert.equal(completed.new_effect_executed,false);
+ assert.equal(completed.new_authority_granted,false);
+});
