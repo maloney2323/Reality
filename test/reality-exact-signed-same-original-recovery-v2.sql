@@ -199,6 +199,18 @@ BEGIN
  THEN RAISE EXCEPTION 'EXACT_PATCH_NOT_RECORDED: %',patch;END IF;
  IF NOT EXISTS(SELECT FROM reality_internal.final_loop_resume_events_v1 WHERE event_id=e AND state='SHADOW_OBSERVED')
  THEN RAISE EXCEPTION 'EXACT_DRAFT_NOT_RETURNED_TO_EVENT_LEDGER';END IF;
+ IF NOT coalesce(public.reality_read_exact_same_original_recovery_patch_v2(e,r,l,
+  (claim->>'attempt_id')::uuid,(claim->>'request_id')::uuid) @> (patch||'{"read_only":true,"model_invocation_authorized":false}'::jsonb),false)
+ THEN RAISE EXCEPTION 'EXACT_DRAFT_READBACK_REQUIRED';END IF;
+ IF public.reality_read_exact_same_original_recovery_patch_v2(e,r,l,
+  (claim->>'attempt_id')::uuid,gen_random_uuid()) IS NOT NULL OR
+  public.reality_read_exact_same_original_recovery_patch_v2(e,r,gen_random_uuid(),
+  (claim->>'attempt_id')::uuid,(claim->>'request_id')::uuid) IS NOT NULL
+ THEN RAISE EXCEPTION 'EXACT_DRAFT_SIBLING_READBACK_ACCEPTED';END IF;
+ UPDATE reality_internal.governed_preview_shift_worker_leases_v1 SET released_at=now() WHERE claim_id=l;
+ IF public.reality_read_exact_same_original_recovery_patch_v2(e,r,l,
+  (claim->>'attempt_id')::uuid,(claim->>'request_id')::uuid) IS NOT NULL
+ THEN RAISE EXCEPTION 'EXACT_DRAFT_STALE_LEASE_READBACK_ACCEPTED';END IF;
 END $case$;
 -- Storage-only fixture. It exercises the identity constraints, not a claim
 -- or authority assertion. The existing GitHub claim was tested above.

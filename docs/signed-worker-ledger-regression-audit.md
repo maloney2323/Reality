@@ -31,3 +31,24 @@ delivery/lease boundary, not changes to old string assertions in bulk.
 The old homepage polling check and v0.1 hidden-world fixture conflict with
 newer behavior. Neither is evidence that the frozen PPF benchmark changed.
 Do not add polling, change frozen benchmark cases or reuse live #308 for proof.
+
+## Follow-up: same-original signed return and legacy identity
+
+The active `PREPARE_EXACT_SAME_ORIGINAL_RECOVERY` adapter now reads a
+committed draft receipt if its write reply is lost. The database independently
+matches the observed event, attempt, request, the signed release, and its live
+worker lease. The adapter additionally checks the exact original, source
+and prior failure evidence, model response and proposed bytes. An unverified
+read stays pending without repeating the write or model call. This returns an
+uninstalled proposal to existing Continuity, not a retest or settlement.
+
+Do not wire the old owner-wide incident selector back into this signed lane.
+`observe_owner_worker_cron_failures_v1` reads PostgreSQL cron job/run IDs,
+while `reality_record_genuine_worker_failure_v1` records GitHub Actions
+job/run IDs verified by the broker. The legacy incident reconciler compares
+those raw integers. Matching numbers, owner and proximity cannot prove
+the same failure across provider namespaces. An independently verified link
+between the specific scheduler execution and its corresponding GitHub run
+is required before treating that old incident as evidence for an original.
+The old incident path and one-use business-effect observation are still
+separate; this commit does not restore them or touch any live work.

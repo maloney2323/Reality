@@ -363,3 +363,52 @@ BEGIN
 END $patch$;
 REVOKE ALL ON FUNCTION public.reality_record_exact_same_original_recovery_patch_v2(uuid,uuid,uuid,uuid,uuid,text,text,text,text,text,text,text,text,text,integer) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_record_exact_same_original_recovery_patch_v2(uuid,uuid,uuid,uuid,uuid,text,text,text,text,text,text,text,text,text,integer) TO service_role;
+
+-- Recover the receipt for a lost reply, not an execution lease. An observed
+-- event and its locked-in attempt are independent evidence of the save.
+CREATE OR REPLACE FUNCTION public.reality_read_exact_same_original_recovery_patch_v2(
+ p_event_id uuid,p_worker_run_id uuid,p_lease_id uuid,p_attempt_id uuid,p_request_id uuid
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $read_receipt$
+DECLARE receipt jsonb;
+BEGIN
+ IF current_user<>'service_role' THEN RAISE EXCEPTION 'RECOVERY_SERVICE_ROLE_ONLY';END IF;
+ SELECT pg_catalog.jsonb_build_object(
+  'status','SAME_ORIGINAL_RECOVERY_PATCH_RECORDED','canonical_recovery_event_id',e.event_id,
+  'owner_id',e.owner_id,'shift_id',e.shift_id,'original_work_id',e.original_work_id,
+  'source_ref',e.source_ref,'source_proof_sha256',x.source_proof_sha256,
+  'failed_recovery_evidence_sha256',e.source_receipt_sha256,'running_release_sha',w.running_release_sha,
+  'attempt_id',x.attempt_id,'attempt_number',x.attempt_number,
+  'model_response_id',x.model_response_id,'proposed_sha256',x.proposed_source_sha256,
+  'read_only',true,'model_invocation_authorized',false,'independent_tests_passed',false,
+  'new_shift_started',false,'installation_authorized',false,'original_job_completed',false,'production_changed',false)
+ INTO receipt
+ FROM reality_internal.final_loop_resume_events_v1 e
+ JOIN reality_internal.riley_same_original_recovery_attempts_v2 x
+  ON x.canonical_recovery_event_id=e.event_id AND x.owner_id=e.owner_id AND x.shift_id=e.shift_id
+  AND x.original_work_id=e.original_work_id AND x.source_ref=e.source_ref
+ JOIN reality_internal.governed_signed_worker_release_wakes_v1 w
+  ON w.worker_run_id=e.governed_wake_worker_run_id AND w.owner_id=e.owner_id
+  AND w.shift_id=e.shift_id AND w.release_claim_id=e.release_continuation_claim_id
+  AND w.worker_lease_id=p_lease_id
+ JOIN reality_internal.governed_preview_shift_worker_leases_v1 l ON l.claim_id=w.worker_lease_id
+ JOIN reality_internal.signed_worker_actual_runs_v1 runner ON runner.run_id=w.worker_run_id
+ JOIN reality_internal.governed_worker_release_approvals_v1 a ON a.claim_id=w.release_claim_id
+  AND a.owner_id=e.owner_id AND a.shift_id=e.shift_id AND a.release_sha=w.running_release_sha
+ WHERE e.event_id=p_event_id AND w.worker_run_id=p_worker_run_id
+  AND x.attempt_id=p_attempt_id AND x.request_id=p_request_id AND x.phase='MODEL_PATCH_RECORDED'
+  AND x.model_completed_at IS NOT NULL AND x.model_response_id IS NOT NULL AND x.proposed_source_sha256 IS NOT NULL
+  AND e.state='SHADOW_OBSERVED' AND e.observed_at>=x.model_completed_at
+  AND e.signal_next_action='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'
+  AND l.worker_key='preview-governed-employee-shift-worker' AND l.released_at IS NULL
+  AND l.lease_expires_at>pg_catalog.clock_timestamp() AND runner.status='STARTED' AND runner.finished_at IS NULL
+  AND runner.started_at>=l.claimed_at AND w.recorded_at>=runner.started_at
+  AND a.state='CLAIMED_ONCE' AND a.capability_key='PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'
+  AND a.capability_key=ANY(w.registered_capabilities)
+  AND a.runtime_scope @> pg_catalog.jsonb_build_object('target_environment','CANONICAL_BENCHMARK_PREVIEW',
+   'child_execution_enabled',false,'parent_delivery_enabled',false,'production_changed',false,
+   'original_work_id',e.original_work_id,'source_ref',e.source_ref,
+   'source_proof_sha256',x.source_proof_sha256,'failed_recovery_evidence_sha256',e.source_receipt_sha256);
+ RETURN receipt;
+END $read_receipt$;
+REVOKE ALL ON FUNCTION public.reality_read_exact_same_original_recovery_patch_v2(uuid,uuid,uuid,uuid,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.reality_read_exact_same_original_recovery_patch_v2(uuid,uuid,uuid,uuid,uuid) TO service_role;

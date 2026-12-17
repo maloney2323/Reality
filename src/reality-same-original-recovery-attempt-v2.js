@@ -194,7 +194,8 @@ async function runRecoveryDraft({
   const patch=validateCandidate(outputText(data),source.text);
   const proposed=digest(Buffer.from(patch.proposed,'utf8'));
   stage='PATCH_DATABASE_READBACK_UNVERIFIED';
-  const receipt=await callRpc(db,exactScope?'reality_record_exact_same_original_recovery_patch_v2':
+  let receipt, reobserved=false;
+  try{receipt=await callRpc(db,exactScope?'reality_record_exact_same_original_recovery_patch_v2':
    'reality_record_same_original_recovery_patch_v2',{
    ...eventArgs,p_attempt_id:claim.attempt_id,p_request_id:claim.request_id,
    p_source_path:sourcePath,p_base_sha:sourceCommit,p_blob_sha:source.blob,
@@ -204,6 +205,25 @@ async function runRecoveryDraft({
    p_output_tokens:Number.isSafeInteger(data.usage?.output_tokens)?
     data.usage.output_tokens:0
   },{fetchImpl});
+  }catch(error){
+   if(!exactScope)throw error;
+   // A transaction can commit both the patch and wake before losing its reply.
+   // Only the native receipt reader may reconcile it; never repeat the write.
+   try{
+    receipt=await callRpc(db,'reality_read_exact_same_original_recovery_patch_v2',{
+     ...eventArgs,p_attempt_id:claim.attempt_id,p_request_id:claim.request_id
+    },{fetchImpl,timeoutMs:4000});
+   }catch{receipt=null;}
+   reobserved=receipt?.canonical_recovery_event_id===exactScope.event_id&&
+    receipt?.owner_id===exactScope.owner_id&&receipt?.source_ref===exactScope.source_ref&&
+    receipt?.running_release_sha===commit&&receipt?.source_proof_sha256===exactScope.source_proof_sha256&&
+    receipt?.failed_recovery_evidence_sha256===exactScope.failed_recovery_evidence_sha256&&
+    receipt?.read_only===true&&receipt?.model_invocation_authorized===false;
+   if(!reobserved||receipt?.original_work_id!==work||receipt?.shift_id!==shift||
+    receipt?.attempt_id!==claim.attempt_id||receipt?.model_response_id!==data.id||receipt?.proposed_sha256!==proposed)
+    return safe('RECOVERY_PATCH_READBACK_PENDING_NO_REPLAY',{original_work_id:work,
+     attempt_id:claim.attempt_id,attempt_number:claim.attempt_number});
+  }
   if(receipt?.status!=='SAME_ORIGINAL_RECOVERY_PATCH_RECORDED'||
    receipt.attempt_id!==claim.attempt_id||
    receipt.attempt_number!==claim.attempt_number||
@@ -221,6 +241,7 @@ async function runRecoveryDraft({
    original_work_id:work,shift_id:shift,
    attempt_id:claim.attempt_id,attempt_number:claim.attempt_number,
    proposed_sha256:proposed,model_response_id:data.id,
+   ...(reobserved?{durable_patch_reobserved_after_lost_reply:true}:{}),
    ...(learnedFailure?{verified_failure_basis:{
     assertion_receipt_sha256:learnedFailure.assertion_receipt_sha256,
     evidence_fingerprint_sha256:learnedFailure.evidence_fingerprint_sha256,

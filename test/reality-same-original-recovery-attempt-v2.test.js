@@ -490,3 +490,59 @@ test('the existing builder consumes a private attempt only after a fresh one-use
   }else assert.equal(result.verified_failure_basis,undefined);
  }
 });
+
+test('the signed same-original lane reads a lost patch receipt without a second save or model call',async()=>{
+ const {Universe}=await import('../src/reality-universe-interface-v1.js');
+ const scope={event_id:attempt,worker_run_id:request,lease_id:shift,owner_id:owner,shift_id:shift,
+  original_work_id:work,source_ref:'https://github.com/maloney2323/Reality/issues/87',source_proof_sha256:digest,
+  continuity_root_id:owner,continuity_head_sha256:digest,continuity_revision:2,failed_recovery_evidence_sha256:digest};
+ for(const mismatch of [null,{owner_id:request},
+  {original_work_id:'work:'+'f'.repeat(32)},{proposed_sha256:'sha256:'+'a'.repeat(64)}]){
+  const f=setup(),calls=[];let saved=null;
+  const run={
+   db,claim:{...scope,exact_recovery_scope:scope,status:'CANONICAL_GOVERNED_WAKE_DURABLY_CLAIMED',
+    execution_authorized:false,original_job_completed:false,production_changed:false},
+   delivery:{...scope,kind:'RESUME',release_sha:commit},
+   release:{...scope,status:'SIGNED_WORKER_RELEASE_WAKE_DURABLY_RECORDED',release_sha:commit,release_activated:false},
+   guard:{...scope,status:'FINAL_LOOP_SHARED_CONTINUITY_GUARD_VERIFIED_READ_ONLY',revision:2,
+    execution_authorized:false,original_job_completed:false},
+   runId:request,leaseId:shift,env:{...env,
+    REALITY_RELEASE_CONTROL_RUNTIME_TOPOLOGY:'CANONICAL_BENCHMARK_PREVIEW',
+    REALITY_SIGNED_WORKER_TARGET_CAPABILITY_KEY:'PREPARE_EXACT_SAME_ORIGINAL_RECOVERY'},
+   fetchImpl:f.fetchImpl,callRpc:async(_db,name,args)=>{
+    calls.push(name);
+    assert.deepEqual([args.p_event_id,args.p_worker_run_id,args.p_lease_id],[attempt,request,shift]);
+    if(name==='reality_claim_exact_same_original_recovery_v2'){
+     if(saved)return {status:'EXACT_SAME_ORIGINAL_RECOVERY_EVENT_ALREADY_USED',model_invocation_authorized:false,
+      installation_authorized:false,original_job_completed:false,production_changed:false};
+     return {...await f.callRpc(_db,'reality_claim_same_original_recovery_attempt_v2',{}),
+      ...scope,canonical_recovery_event_id:attempt,running_release_sha:commit};
+    }
+    if(name==='reality_record_exact_same_original_recovery_patch_v2'){
+     assert.equal(saved,null);
+     saved=await f.callRpc(_db,'reality_record_same_original_recovery_patch_v2',args);
+     throw Error('LOST_COMMITTED_REPLY');
+    }
+    assert.equal(name,'reality_read_exact_same_original_recovery_patch_v2');
+    assert.deepEqual(Object.keys(args).sort(),
+     ['p_attempt_id','p_event_id','p_lease_id','p_request_id','p_worker_run_id']);
+    assert.equal(args.p_attempt_id,attempt);
+    assert.equal(args.p_request_id,request);
+    return {...saved,owner_id:owner,source_ref:scope.source_ref,source_proof_sha256:digest,
+     failed_recovery_evidence_sha256:digest,canonical_recovery_event_id:attempt,
+     running_release_sha:commit,read_only:true,model_invocation_authorized:false,...mismatch};
+   }
+  };
+  const result=await Universe.runClaimedRecoveryWake(run);
+  assert.equal(result.status,mismatch?'RECOVERY_PATCH_READBACK_PENDING_NO_REPLAY':'SAME_ORIGINAL_RECOVERY_PATCH_RECORDED');
+  assert.equal(result.durable_patch_reobserved_after_lost_reply,mismatch?undefined:true);
+  assert.equal(result.installation_authorized,false);
+  assert.equal(result.original_job_completed,false);
+  assert.deepEqual(calls,[
+   'reality_claim_exact_same_original_recovery_v2','reality_record_exact_same_original_recovery_patch_v2',
+   'reality_read_exact_same_original_recovery_patch_v2']);
+  assert.equal((await Universe.runClaimedRecoveryWake(run)).status,'EXACT_SAME_ORIGINAL_RECOVERY_EVENT_ALREADY_USED');
+  assert.equal(f.models,1);
+  assert.equal(calls.filter(x=>x==='reality_record_exact_same_original_recovery_patch_v2').length,1);
+ }
+});
