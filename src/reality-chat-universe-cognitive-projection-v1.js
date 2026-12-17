@@ -492,21 +492,35 @@ export function projectSavedWorkEvidence({source,requestId,handoff,registry}={})
 
 /** Evaluate the evidence from the exact saved request using the existing
  * pluggable Universe reasoner. Nothing here publishes proof or runs work. */
-export async function reasonAboutSavedWork({source,requestId,readback,memory=null,review}={}){
+export async function reasonAboutSavedWork({source,requestId,readback,memory=null,timeObservations=null,review}={}){
  if(source?.role!=='user'||source.request_id!==requestId||!UUID.test(requestId||'')||
     readback?.status!=='UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY'||
     readback.execution_authorized!==false||readback.evidence_refs?.[0]!==source.source_ref||
     typeof source.text!=='string'||!source.text.trim()||source.text.length>6000||
     !Array.isArray(readback.evidence_window)||typeof review!=='function')return null;
  const scope='saved-request:'+requestId;
+ // Only a current, observed expectation for the exact authenticated turn
+ // contributes to this inquiry. Missing and superseded observations are
+ // not a business outcome or evidence that nothing happened.
+ const scopedDeadline=timeObservations?.status==='OWNER_UNIVERSE_TIME_OBSERVATIONS_READ_ONLY'&&
+  timeObservations.execution_authorized===false&&timeObservations.model_inquiry_authorized===false&&
+  Array.isArray(timeObservations.observations)?timeObservations.observations
+   .filter(t=>'supabase:reality_chat_messages:'+t?.source_id===source.source_ref&&
+    t.source_current===true&&t.standing==='DUE_OBSERVED_OUTCOME_UNKNOWN'&&t.outcome_status==='UNKNOWN'&&
+    t.non_occurrence_verified===false&&t.execution_authorized===false&&
+    Number.isFinite(Date.parse(t.known_at??''))&&Number.isFinite(Date.parse(t.due_at??''))&&
+    /^sha256:[a-f0-9]{64}$/.test(t.observation_receipt_sha256||''))
+   .sort((a,b)=>Date.parse(b.known_at)-Date.parse(a.known_at))[0]:null;
+ const currentDeadline=scopedDeadline?[{id:'deadline_observation',
+  observation:JSON.stringify(scopedDeadline),detail:{known_at:scopedDeadline.known_at,effective_time:scopedDeadline.due_at}}]:[];
  const historical=memory?.execution_authorized===false&&Array.isArray(memory.entries)?
-  memory.entries.slice(0,8).map((row,index)=>({id:'past_'+(index+1),observation:row.observation,detail:row.detail})):[]; 
+  memory.entries.slice(0,8-currentDeadline.length).map((row,index)=>({id:'past_'+(index+1),observation:row.observation,detail:row.detail})):[]; 
  const validMemory=memory?.execution_authorized===false;
  const history_coverage={
   continuity:validMemory&&memory.coverage?.continuity==='BOUNDED_READ'?'BOUNDED_READ':'UNAVAILABLE',
   verified_outcomes:validMemory&&memory.coverage?.verified_outcomes==='BOUNDED_READ'?'BOUNDED_READ':'UNAVAILABLE'
  };
- const rows=[{id:'objective',observation:source.text,detail:null},...readback.evidence_window,...historical];
+ const rows=[{id:'objective',observation:source.text,detail:null},...readback.evidence_window,...currentDeadline,...historical];
  const byId=new Map(rows.map(row=>[row.id,row]));
  const state=materializeCognitiveState(createUniverseSnapshot({
   worldId:scope,worldlineId:scope,continuityRootId:scope,
@@ -527,7 +541,7 @@ export async function reasonAboutSavedWork({source,requestId,readback,memory=nul
      typeof decision.reason!=='string'||!decision.reason.trim()||decision.reason.length>440||
      typeof decision.next_step!=='string'||decision.next_step.length>360||
      (decision.mode==='defer'?decision.next_step!=='' : !decision.next_step.trim())||
-     !Array.isArray(decision.evidence_ids)||!decision.evidence_ids.some(id=>id==='handoff'||id==='registry')||
+     !Array.isArray(decision.evidence_ids)||!decision.evidence_ids.some(id=>['handoff','registry','deadline_observation'].includes(id))||
      new Set(decision.evidence_ids).size!==decision.evidence_ids.length||
      decision.evidence_ids.some(id=>!byId.has(id)))return null;
   return Object.freeze({status:decision.mode==='defer'?'UNIVERSE_REVIEW_DEFERRED':'UNIVERSE_INQUIRY_SUGGESTED',

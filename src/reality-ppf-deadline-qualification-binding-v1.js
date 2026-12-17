@@ -21,9 +21,11 @@ const savedRequestSql = {
 // For the isolated deployment entry points only. The caller binds the already
 // authenticated owner session (not req.body), an isolated exact Ledger
 // connection, and the official QueueClient. No production route is registered.
-export function bindDeadlineQualification({ environment, enabled, ledger, queue, now, scope = 'shift', onExecutiveReviewEvidence = null, executiveReviewDb = null, standaloneUniverseBindings = null }) {
+export function bindDeadlineQualification({ environment, enabled, ledger, queue, now, scope = 'shift', onExecutiveReviewEvidence = null, executiveReviewDb = null, standaloneUniverseBindings = null, standaloneUniverseReview = undefined }) {
  if (!['shift','saved-request'].includes(scope)) throw new Error('UNKNOWN_DEADLINE_SCOPE');
  const standalone = scope === 'saved-request';
+ if(standaloneUniverseReview!==undefined&&(!standalone||!standaloneUniverseBindings||typeof standaloneUniverseReview!=='function'))
+  throw Error('EXACT_STANDALONE_UNIVERSE_BINDINGS_REQUIRED');
  if(standaloneUniverseBindings!==null&&standaloneUniverseBindings!==true&&(!standalone||
     ['claimExact','readExact','recordExact'].some(k=>typeof standaloneUniverseBindings?.[k]!=='function')))
   throw Error('EXACT_STANDALONE_UNIVERSE_BINDINGS_REQUIRED');
@@ -102,7 +104,7 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
      expectation?.continuityHead!==evidence.source_head_sha256)
    throw Error('UNIVERSE_WAKE_EXPECTATION_READBACK_UNCONFIRMED');
   const {stimulateStandaloneUniverse}=await import('./reality-governed-auto-trigger-v1.0.js');
-  const wake=await stimulateStandaloneUniverse({now,...universeBindings,delivery:{
+  const wake=await stimulateStandaloneUniverse({now,...universeBindings,...(standaloneUniverseReview?{review:standaloneUniverseReview}:{}),delivery:{
    event_id:evidence.expectation_id,owner_id:expectation.ownerId,kind:'TEMPORAL_OBSERVATION',
    source_ref:'supabase:reality_chat_messages:'+evidence.source_id,
    evidence_receipt_sha256:evidence.observation_receipt_sha256

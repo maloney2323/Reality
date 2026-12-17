@@ -858,7 +858,14 @@ export async function stimulateStandaloneUniverse({
        scope.source_ref!=='supabase:reality_chat_messages:'+r.temporal?.source_id)return null;
     const time=projectUniverseTimeObservation(r.temporal,at);
     if(time?.standing!=='DUE_OBSERVED_OUTCOME_UNKNOWN')return null;
-    observation=JSON.stringify(time);
+    const expected=r.saved_expectation;
+    if(expected!=null&&(expected.kind!=='OWNER_RECORDED_EXPECTATION'||
+       Object.keys(expected).length!==4||typeof expected.truncated!=='boolean'||
+       typeof expected.untrusted_text!=='string'||!expected.untrusted_text.trim()||
+       Array.from(expected.untrusted_text).length>1200||
+       typeof expected.known_at!=='string'||!Number.isFinite(Date.parse(expected.known_at))||
+       Date.parse(expected.known_at)>known))return null;
+    observation=JSON.stringify({...time,...(expected?{saved_expectation:expected}:{})});
    }else{
     if(typeof r.observation!=='string'||!r.observation.trim()||r.observation.length>1600)return null;
     observation=r.observation;
@@ -950,12 +957,18 @@ export async function stimulateStandaloneUniverse({
  const prior=related.filter(row=>row.source_ref===scope.source_ref&&
   signedShiftSHA.test(row.evidence_basis_sha256||'')&&Date.parse(row.known_at)<Date.parse(anchor.known_at))
   .sort((a,b)=>Date.parse(b.known_at)-Date.parse(a.known_at))[0];
+ let temporalObservation=null;
+ if(scope.kind==='TEMPORAL_OBSERVATION'){
+  // Saved text is evidence only, not a temporal fact.
+  const {saved_expectation,...timing}=JSON.parse(anchor.untrusted_observation);
+  temporalObservation=timing;
+ }
  const ppf=scope.kind==='EXTERNAL_BUSINESS_OBSERVATION'?projectOperationalInquiryHorizon({
   binding:basis,scope:[scope.owner_id,'standalone-external-observation'],sourceRef:scope.source_ref,scopedDiscovery:true,
   priorSourceReadback:prior?{source_ref:prior.source_ref,proof_ref:prior.evidence_basis_sha256,known_at:prior.known_at}:null,
   sourceReadback:{status:'CURRENT_SOURCE_READBACK_VERIFIED',source_ref:scope.source_ref,
    provider_proof_sha256:anchor.evidence_basis_sha256,provider_checked_at:anchor.known_at}
- }):{present:{temporal_observation:JSON.parse(anchor.untrusted_observation)},execution_authorized:false};
+ }):{present:{temporal_observation:temporalObservation},execution_authorized:false};
  const reasoner=review??reviewExactEmployeeInquiry;
  const context={evidence:rows,universePPF:{...ppf,evidence_horizons:projectStandaloneInquiryHorizons(rows)},standalone:true};
  const validId=id=>rows.some(row=>row.id===id);

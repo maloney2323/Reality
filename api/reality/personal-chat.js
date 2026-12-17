@@ -16,7 +16,7 @@ import {readOwnerRegisteredCapabilities} from '../../src/reality-general-preview
 import {Universe} from '../../src/reality-universe-interface-v1.js';
 const {forConversation:createUniverseInterface,projectOwnerCapabilityRegistry,
  projectUniverseAdmissionObservations}=Universe;
-import {readChatOwnerTimeHorizonEvidence}
+import {readChatOwnerTimeHorizonEvidence,readChatOwnerUniverseTimeObservations}
  from './personal-time-horizon.js';
 import {resolveReliabilityBenchmarkDb} from '../../src/reality-reliability-db-boundary-v0.1.js';
 import {readVerifiedMarketStageForChat}
@@ -79,6 +79,9 @@ async function readSavedWorkUniverse({session,conversationId,source,requestId,ad
  const exactShift=matches.length===1&&validUuid(matches[0].shift_id)?matches[0].shift_id:null;
  const bounded=AbortSignal.timeout(2200);
  const memory=await collectOptionalChatEvidence([
+  {id:'deadline',read:()=>readChatOwnerUniverseTimeObservations({ownerId:session.user_id,db,
+   now:Date.parse(knownAt),timeoutMs:2200}),
+   validate:v=>v?.status==='OWNER_UNIVERSE_TIME_OBSERVATIONS_READ_ONLY',fallback:null},
   {id:'history',read:()=>createUniversePostgresPersistence({...db,
    fetchImpl:(url,options={})=>fetch(url,{...options,
     signal:options.signal?AbortSignal.any([options.signal,bounded]):bounded})
@@ -94,7 +97,7 @@ async function readSavedWorkUniverse({session,conversationId,source,requestId,ad
   },validate:v=>v?.status==='GUARDED_UNIVERSE_EXPERIENCE_READ_ONLY',fallback:null}])
  ],{timeoutMs:2300});
  return {evidence,memory:Universe.projectSavedWorkMemory({...scope,continuityHistory:memory.values.history,
-  outcomes:memory.values.outcomes})};
+  outcomes:memory.values.outcomes}),timeObservations:memory.values.deadline};
 }
 export const maxDuration=90;
 function fail(code,status){const e=new Error(code);e.status=status;throw e}
@@ -186,10 +189,10 @@ export default async function handler(req,res){
     work_handoff:null,execution_authorized_by_chat:false,
     installation_authorized:false,production_changed:false});
    if(savedWorkAdvisory||String(req.query?.universe_readback||'')==='1'){
-    const {evidence:readback,memory}=await readSavedWorkUniverse({session,conversationId,source,
+    const {evidence:readback,memory,timeObservations}=await readSavedWorkUniverse({session,conversationId,source,
      requestId:targetRequestId,advisory:savedWorkAdvisory});
     const apiKey=savedWorkAdvisory?(process.env.REALITY_STANDALONE_OPENAI_API_KEY||process.env.OPENAI_API_KEY):null;
-    const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,memory,
+    const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,memory,timeObservations,
      review:context=>reviewSavedWorkInquiry({...context,apiKey,model:process.env.REALITY_CHAT_OPENAI_MODEL})}):null;
     return res.status(200).json({ok:true,conversation_id:conversationId,request_id:targetRequestId,
      universe_readback:readback,...(savedWorkAdvisory?{universe_advisory:advisory,

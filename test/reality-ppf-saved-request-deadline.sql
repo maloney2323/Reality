@@ -18,9 +18,9 @@ CREATE TABLE reality_internal.owner_routine_delegations_v1 (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 \ir ../sql/reality-ppf-saved-request-deadlines-v1.sql
-INSERT INTO public.reality_chat_messages(id,user_id,conversation_id,request_id,role,content) VALUES
+INSERT INTO public.reality_chat_messages(id,user_id,conversation_id,request_id,role,content,created_at) VALUES
  ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',
-  '00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000004','user','synthetic saved objective');
+  '00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000004','user','synthetic saved objective',statement_timestamp()-interval '3 minutes');
 DO $check$
 DECLARE o uuid:='00000000-0000-0000-0000-000000000002'; s uuid:='00000000-0000-0000-0000-000000000001';
  id uuid:='00000000-0000-0000-0000-000000000005'; stale uuid:='00000000-0000-0000-0000-000000000006';
@@ -84,6 +84,8 @@ BEGIN
  THEN RAISE EXCEPTION 'claim not exact'; END IF;
  p:=reality_internal.ppf_saved_request_universe_inquiry_v1('read',o,id,ref,obs,claim,NULL,NULL);
  IF p #>> '{observations,0,temporal,observation_receipt_sha256}' IS DISTINCT FROM obs
+  OR p #>> '{observations,0,saved_expectation,untrusted_text}' IS DISTINCT FROM 'synthetic saved objective'
+  OR p #>> '{observations,0,saved_expectation,kind}' IS DISTINCT FROM 'OWNER_RECORDED_EXPECTATION'
   OR p->>'execution_authorized' IS DISTINCT FROM 'false'
  THEN RAISE EXCEPTION 'read is not exact or read-only'; END IF;
  UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false WHERE owner_id=o;

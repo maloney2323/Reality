@@ -540,3 +540,46 @@ test('saved-work model input distinguishes unreadable, empty, and partially avai
   assert.equal(decision?.execution_authorized,false);
  }
 });
+
+test('exact saved Chat advisory reads the same due observation as the deadline path without adopting a stale or unrelated observation',async()=>{
+ const {reasonAboutSavedWork}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const {reviewSavedWorkInquiry}=await import('../src/reality-model-gateway-v0.1.js');
+ const {projectOwnerUniverseTimeObservations}=await import('../src/reality-ppf-deadline-delivery-adapter-v1.js');
+ const due='2026-12-16T17:00:00.000Z',known='2026-12-16T17:00:01.000Z';
+ const now=()=>Date.parse('2026-12-16T17:05:00.000Z');
+ const hash='sha256:'+'b'.repeat(64), receipt='sha256:'+'c'.repeat(64);
+ const source={role:'user',request_id:ownerRoot,source_ref:'supabase:reality_chat_messages:'+ownerRoot,text:'Wait for the independent confirmation.'};
+ const readback={status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',execution_authorized:false,
+  evidence_refs:[source.source_ref],evidence_window:[
+   {id:'handoff',observation:'No exact handoff observed.',detail:null},
+   {id:'registry',observation:'Registry unavailable.',detail:null}]};
+ const base={owner_id:ownerRoot,source_id:ownerRoot,
+  expectation_id:'99999999-9999-4999-8999-999999999999',source_head_sha256:hash,
+  expectation_receipt_sha256:hash,observation_receipt_sha256:receipt,due_at:due,known_at:known,source_current:true};
+ const observations=[base,
+  {...base,expectation_id:'88888888-8888-4888-8888-888888888888',source_current:false,known_at:'2026-12-16T17:03:00.000Z'},
+  {...base,expectation_id:'77777777-7777-4777-8777-777777777777',
+   source_id:'66666666-6666-4666-8666-666666666666',known_at:'2026-12-16T17:04:00.000Z'}];
+ const timeObservations=projectOwnerUniverseTimeObservations({
+  status:'OWNER_UNIVERSE_TIME_OBSERVATIONS_READ_ONLY',owner_id:ownerRoot,
+  execution_authorized:false,model_inquiry_authorized:false,observations
+ },{ownerId:ownerRoot,now:now()});
+ let sent;
+ const result=await reasonAboutSavedWork({source,requestId:ownerRoot,readback,timeObservations,
+  review:input=>reviewSavedWorkInquiry({...input,now,apiKey:'fixture',fetchImpl:async(_url,opts)=>{
+   sent=JSON.parse(JSON.parse(opts.body).input[1].content);
+   const answer={reason:'The deadline elapsed; the actual outcome is unknown.',evidence_ids:['evidence_3'],
+    materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+    check_basis:{mode:'defer',value:'NO_MATERIAL_CHANGE',next_step:'',if_confirmed:'',
+     if_not_confirmed:'',evidence_ids:['evidence_3']}};
+   return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})};
+  }})});
+ assert.equal(sent.evidence.length,3);
+ const seen=JSON.parse(sent.evidence[2].source.untrusted_observation);
+ assert.equal(seen.expectation_id,base.expectation_id);
+ assert.equal(seen.observation_receipt_sha256,receipt);
+ assert.equal(seen.non_occurrence_verified,false);
+ assert.equal(seen.outcome_status,'UNKNOWN');
+ assert.deepEqual(result?.evidence_ids,['deadline_observation']);
+ assert.equal(result?.execution_authorized,false);
+});

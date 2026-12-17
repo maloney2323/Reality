@@ -48,8 +48,14 @@ export async function configureIsolatedUniverseDeadline({
   if(!r?.ok)throw Error('UNIVERSE_DEADLINE_LEDGER_UNAVAILABLE');
   return {rows:[{value:await r.json()}]};
  }};
+ const apiKey=String(env.OPENAI_API_KEY||'').trim();
+ const review=apiKey?async context=>{
+  const {reviewExactEmployeeInquiry}=await import('./reality-model-gateway-v0.1.js');
+  return reviewExactEmployeeInquiry({...context,apiKey,fetchImpl});
+ }:undefined;
  const ingress=bindRecoverableDeadlineIngress({environment:'preview',enabled:true,
-  scope:'saved-request',standaloneUniverseBindings:true,deploymentId:env.VERCEL_DEPLOYMENT_ID,
+  scope:'saved-request',standaloneUniverseBindings:apiKey?true:null,standaloneUniverseReview:review,
+  deploymentId:env.VERCEL_DEPLOYMENT_ID,
   attestationKey:createHmac('sha256',attestation).update('isolated-universe-deadline-v1').digest(),ledger,queue,now});
  return {callback:ingress.queueCallback};
 }

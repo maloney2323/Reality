@@ -168,12 +168,9 @@ export async function readOwnerTimeHorizonEvidence({
    env.VERCEL_ENV==='preview'&&env.REALITY_FINAL_LOOP_UNIVERSE_FEEDBACK_ENABLED==='true'?
     call(db,'reality_read_owner_universe_admission_inventory_v1',{p_owner_id:ownerId},{timeoutMs:3500}):null,
    Universe.readOwnerCustomerMission({ownerId,db,env}),
-   env.VERCEL_ENV==='preview'&&db.strictSecrets===true&&db.project===env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF?
-    Promise.resolve().then(()=>call(db,'reality_read_owner_universe_time_observations_v1',
-     {p_owner_id:ownerId},{timeoutMs:2500})):null
+   readChatOwnerUniverseTimeObservations({ownerId,db,env,call,now})
   ]);
-  const timeObservations=checks[5]?.status==='fulfilled'?
-   projectOwnerUniverseTimeObservations(checks[5].value,{ownerId,now}):null;
+  const timeObservations=checks[5]?.status==='fulfilled'?checks[5].value:null;
   const customerMission=checks[4].status==='fulfilled'?checks[4].value:null;
   const past=checks[0].status==='fulfilled'?
    pastReceiptProjection(checks[0].value):null;
@@ -672,6 +669,17 @@ export async function readOwnerTimeHorizonEvidence({
 // Chat has one bounded deadline, including all downstream reads. Retain
 // the core projection if optional proof enrichment does not finish in time.
 // The same underlying read calls are shared; no duplicate dashboard fetch.
+// The owner time view and the saved Chat inquiry use the same Ledger reader.
+export async function readChatOwnerUniverseTimeObservations({
+ ownerId,db,env=process.env,call=shiftRpc,now=Date.now(),timeoutMs=2500
+}={}){
+ if(env.VERCEL_ENV!=='preview'||db?.strictSecrets!==true||!db.project||
+    db.project!==env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF||!UUID.test(ownerId||''))return null;
+ const value=await call(db,'reality_read_owner_universe_time_observations_v1',
+  {p_owner_id:ownerId},{timeoutMs});
+ return projectOwnerUniverseTimeObservations(value,{ownerId,now});
+}
+
 export async function readChatOwnerTimeHorizonEvidence({
  ownerId,db,call=shiftRpc,now=Date.now(),env=process.env,budgetMs=4400
 }={}){

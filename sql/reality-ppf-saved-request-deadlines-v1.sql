@@ -170,6 +170,7 @@ DECLARE
  at_time timestamptz;
  common jsonb;
  temporal jsonb;
+ saved_expectation jsonb;
  d jsonb;
  finding jsonb;
  link jsonb;
@@ -231,6 +232,14 @@ BEGIN
  ORDER BY (q.universe_decision->>'recorded_at')::timestamptz DESC,q.expectation_id
  LIMIT 1;
  IF p_phase='read' THEN
+  -- The source head above locked the exact owner-authored revision. This is
+  -- context about what was expected, never evidence that it happened.
+  SELECT pg_catalog.jsonb_build_object('kind','OWNER_RECORDED_EXPECTATION',
+   'known_at',pg_catalog.to_char(m.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+   'untrusted_text',pg_catalog.left(m.content,1200),'truncated',pg_catalog.length(m.content)>1200)
+   INTO saved_expectation FROM public.reality_chat_messages m
+   WHERE m.id=a.source_id AND m.user_id=p_owner AND m.role='user' AND m.request_id IS NOT NULL
+   AND m.created_at<=(a.observation->>'observed_at')::timestamptz AND pg_catalog.btrim(m.content)<>'';
   temporal:=pg_catalog.jsonb_build_object('source_id',a.source_id,'expectation_id',p_id,
    'source_head_sha256',a.source_head,'expectation_receipt_sha256',a.receipt,
    'observation_receipt_sha256',p_observation,'source_current',true,
@@ -240,7 +249,8 @@ BEGIN
    'claim_id',p_claim,'model_inquiry_authorized',true,'observations',pg_catalog.jsonb_build_array(
     pg_catalog.jsonb_build_object('owner_id',p_owner,'source_read_authorized',true,'source_ref',p_ref,
      'observation_receipt_sha256',p_observation,'evidence_basis_sha256',a.source_head,
-     'known_at',temporal->>'known_at','effective_at',temporal->>'due_at','temporal',temporal)),
+     'known_at',temporal->>'known_at','effective_at',temporal->>'due_at','temporal',temporal,
+     'saved_expectation',saved_expectation)),
     'prior_findings',CASE WHEN prior IS NULL THEN NULL ELSE pg_catalog.jsonb_build_object(
      'decision_receipt_sha256',prior->>'decision_receipt_sha256','source_ref',p_ref,
      'known_at',prior->>'recorded_at','findings',prior->'decision'->'findings') END);
