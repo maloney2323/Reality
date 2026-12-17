@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS reality_internal.external_business_observation_outbox
 -- Exact locators stay in this private table, not in the queue or model evidence.
 ALTER TABLE reality_internal.external_business_observation_outbox_v1
  ADD COLUMN IF NOT EXISTS private_provider_event_id text
- CHECK (private_provider_event_id ~ '^[A-Za-z0-9_-]{1,1024}$');
+ CHECK (length(private_provider_event_id) BETWEEN 1 AND 1024 AND private_provider_event_id ~ '^[A-Za-z0-9_-]+$');
 
 CREATE INDEX IF NOT EXISTS external_business_observation_unpublished_v1
  ON reality_internal.external_business_observation_outbox_v1(source_provider,intake_wake_sha256,owner_id,known_at,event_id)
@@ -203,7 +203,8 @@ BEGIN
     OR event->>'known_at' IS NULL THEN RAISE EXCEPTION 'CALENDAR_OBSERVATION_REJECTED'; END IF;
   IF event ? 'private_provider_event_id' AND (
     jsonb_typeof(event->'private_provider_event_id') IS DISTINCT FROM 'string'
-    OR (event->>'private_provider_event_id') !~ '^[A-Za-z0-9_-]{1,1024}$'
+    OR length(event->>'private_provider_event_id') NOT BETWEEN 1 AND 1024
+    OR (event->>'private_provider_event_id') !~ '^[A-Za-z0-9_-]+$'
     OR event->>'source_ref' IS DISTINCT FROM
       ('provider:google-calendar:'||encode(sha256(convert_to(
        '['||to_json(w.owner_id)::text||','||to_json(w.connection_id)::text||','||
