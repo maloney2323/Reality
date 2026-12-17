@@ -142,3 +142,34 @@ test('saved Chat and deadline scopes translate into the same exact authenticated
   assert.deepEqual(calls,['fresh_reserve','fresh_current','fresh_access','fresh_current','provider','fresh_current','fresh_commit']);
  }
 });
+
+test('a verified learning share is not accepted as the explicit fresh-read approval action',async()=>{
+ const {setChatFreshEvidenceScope}=await import('../src/reality-chat-verified-experience-approval-v1.js');
+ const project='txqgqqievsttobujcsli',url='https://'+project+'.supabase.co';
+ const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-governance-gateway-20261108',
+  REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project};
+ const body={action:'approve',entry_kind:'SAVED_CHAT_INQUIRY',entry_id:requestId,
+  approval_id:claim,source_head_sha256:sha('a'),target_event_id:claim,target_receipt_sha256:sha('b')};
+ let requests=0;
+ const binding={env,session:{user_id:owner,config:{url}},db:{url,project,strictSecrets:true,secretKey:'fixture-only'},
+  conversationId:claim,requestId,source:{role:'user',source_ref:sourceRef},
+  async fetchImpl(url,options){
+   requests++;
+   assert.match(url,/\/reality_set_saved_work_fresh_approval_v1$/);
+   const args=JSON.parse(options.body);
+   assert.equal(args.p_owner,owner);
+   assert.equal(args.p_entry,requestId);
+   assert.equal(args.p_target_receipt,body.target_receipt_sha256);
+   return {ok:true,async json(){return {status:'EXACT_SAVED_WORK_FRESH_APPROVED',owner_id:owner,
+    source_id:args.p_source,source_head:args.p_head,entry_kind:args.p_kind,entry_id:args.p_entry,
+    approval_id:args.p_approval,target_event_id:args.p_target,target_receipt_sha256:args.p_target_receipt,
+    execution_authorized:false};}};
+  }
+ };
+ assert.equal(await setChatFreshEvidenceScope({...binding,body:{...body,verifier_receipt_sha256:sha('c')}}),null);
+ assert.equal(await setChatFreshEvidenceScope({...binding,body:{...body,entry_id:claim}}),null);
+ assert.equal(await setChatFreshEvidenceScope({...binding,env:{...env,VERCEL_ENV:'production'},body}),null);
+ assert.equal(requests,0);
+ assert.equal((await setChatFreshEvidenceScope({...binding,body})).status,'EXACT_SAVED_WORK_FRESH_APPROVED');
+ assert.equal(requests,1);
+});

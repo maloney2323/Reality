@@ -394,6 +394,52 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'synthetic link rollback' THEN RAISE; END IF;
  END;
+ DECLARE conv uuid; req uuid; approval uuid:=gen_random_uuid(); packet jsonb;
+  native jsonb; reserved jsonb; option text; after_read jsonb; scoped_basis text;
+ BEGIN
+  SELECT conversation_id,request_id INTO conv,req FROM public.reality_chat_messages WHERE id=chat;
+  UPDATE reality_internal.owner_routine_delegations_v1 SET max_daily_inquiries=daily_reserved+4 WHERE owner_id=owner;
+  packet:=jsonb_build_object('kind','TEMPORAL_OBSERVATION','owner_id',owner,'event_id',deadline,
+   'source_ref',deadline_ref,'evidence_receipt_sha256',deadline_receipt,'claim_id',deadline_claim);
+  IF reality_internal.ppf_saved_work_fresh_read_v1('claim',packet) IS NOT NULL
+  THEN RAISE EXCEPTION 'deadline authority leaked into fresh source approval'; END IF;
+  IF public.reality_set_saved_work_fresh_approval_v1(owner,conv,req,chat,head,'TEMPORAL_OBSERVATION',deadline,
+   target,proof->>'target_receipt_sha256',approval,'approve')->>'status' IS DISTINCT FROM 'EXACT_SAVED_WORK_FRESH_APPROVED'
+  THEN RAISE EXCEPTION 'separate deadline fresh-read approval not saved'; END IF;
+  native:=reality_internal.ppf_saved_work_fresh_read_v1('claim',packet);
+  IF native->>'status' IS DISTINCT FROM 'SAVED_WORK_FRESH_INQUIRY_RESERVED'
+   OR native->>'claim_id' IS DISTINCT FROM deadline_claim::text
+  THEN RAISE EXCEPTION 'deadline extra reading budget not attached to the same claim'; END IF;
+  option:=reality_internal.ppf_saved_work_fresh_read_v1('read',packet)#>>'{authorized_read_options,0,basis_sha256}';
+  packet:=packet||jsonb_build_object('evidence_option_id','read_1','evidence_option_sha256',option);
+  reserved:=reality_internal.ppf_saved_work_fresh_read_v1('fresh_reserve',packet);
+  IF reserved->>'status' IS DISTINCT FROM 'CALENDAR_EXACT_READ_RESERVED'
+  THEN RAISE EXCEPTION 'deadline fresh read could not reserve an exact provider record'; END IF;
+  packet:=packet||jsonb_build_object('read_id',reserved->>'read_id','connection_id',reserved->>'connection_id',
+   'channel_id',reserved->>'channel_id','channel_revision',reserved->>'channel_revision',
+   'observation',jsonb_build_object('owner_id',owner,'source_ref',reserved->>'source_ref',
+    'provider_revision_sha256',other,'observation','Provider fixture received after the deadline.',
+    'known_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')));
+  after_read:=reality_internal.ppf_saved_work_fresh_read_v1('fresh_commit',packet);
+  IF after_read->>'status' IS DISTINCT FROM 'CALENDAR_EXACT_READ_RECORDED'
+  THEN RAISE EXCEPTION 'deadline fresh receipt failed to commit'; END IF;
+  IF reality_internal.ppf_saved_request_universe_inquiry_v1('record',owner,deadline,deadline_ref,
+   deadline_receipt,deadline_claim,deadline_basis,d) IS NOT NULL
+  THEN RAISE EXCEPTION 'deadline omitted the durable receipt basis'; END IF;
+  scoped_basis:=concat(deadline_basis,'|',option);
+  native:=reality_internal.ppf_saved_request_universe_inquiry_v1('record',owner,deadline,deadline_ref,
+   deadline_receipt,deadline_claim,scoped_basis,replace(d,'["evidence_1"]','["evidence_1","evidence_2"]'));
+  IF native->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
+   OR native->>'fresh_observation_receipt_sha256' IS DISTINCT FROM after_read->>'observation_receipt_sha256'
+  THEN RAISE EXCEPTION 'deadline decision did not retain the exact fresh proof'; END IF;
+  PERFORM public.reality_set_saved_work_fresh_approval_v1(owner,conv,req,chat,head,'TEMPORAL_OBSERVATION',deadline,
+   target,proof->>'target_receipt_sha256',approval,'revoke');
+  IF jsonb_array_length(public.reality_read_saved_request_universe_advisories_v1(owner,chat)->'advisories')<>0
+  THEN RAISE EXCEPTION 'revoked fresh evidence leaked through deadline advice'; END IF;
+  RAISE EXCEPTION 'synthetic deadline allowance rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic deadline allowance rollback' THEN RAISE; END IF;
+ END;
  IF reality_internal.ppf_saved_request_universe_inquiry_v1('record',owner,deadline,deadline_ref,
   deadline_receipt,deadline_claim,deadline_basis,replace(d,'["evidence_1"]','["evidence_1","evidence_2"]'))
   ->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
