@@ -602,20 +602,21 @@ DECLARE
  revision text:='sha256:'||repeat('a',64);
  stored_receipt text:='sha256:'||repeat('b',64);
  current_receipt text:='sha256:'||repeat('c',64);
- scoped_ref text:='provider:operations-log:receiving-dock';
+ scoped_ref text:='provider:reality-release:acceptance-fixture';
  base_time timestamptz:=clock_timestamp();
  notice jsonb; grant_time timestamptz;
  target jsonb; proof jsonb; claim jsonb; verified jsonb; packet jsonb; allowance jsonb;
  successor_id uuid:='20000000-0000-0000-0000-000000000007';
  successor_receipt text:='sha256:'||repeat('e',64);
  advice jsonb; successor jsonb; decision_text text;
+ release_token text:=repeat('d',64);
  independent_grant uuid:='20000000-0000-0000-0000-000000000006';
 BEGIN
  INSERT INTO reality_internal.owner_routine_delegations_v1(owner_id,enabled,activated_at,expires_at)
  VALUES(own,true,base_time-interval '2 days',base_time+interval '2 days') RETURNING activated_at INTO grant_time;
  INSERT INTO reality_internal.external_business_observation_outbox_v1(
    event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
- VALUES(prior_id,revision,'operations-log',own,scoped_ref,stored_receipt,stored_receipt,base_time-interval '1 day','Arrival was recorded.');
+ VALUES(prior_id,revision,'reality-release',own,scoped_ref,stored_receipt,stored_receipt,base_time-interval '1 day','Release preparation was recorded; test success was expected.');
  notice:=jsonb_build_object('kind','EXTERNAL_BUSINESS_OBSERVATION','owner_id',own,'event_id',prior_id,
    'source_ref',scoped_ref,'evidence_receipt_sha256',stored_receipt,'fresh_calendar_available',true);
  IF reality_internal.external_universe_inquiry_v1('claim',notice) IS NOT NULL OR
@@ -624,26 +625,26 @@ BEGIN
 
  INSERT INTO reality_internal.external_observation_source_scope_v1(
    event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
- VALUES(prior_id,own,'operations-log',scoped_ref,stored_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
+ VALUES(prior_id,own,'reality-release',scoped_ref,stored_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
  target:=reality_internal.read_external_outcome_verification_target_v1(own,prior_id,stored_receipt);
- IF target->>'target_source_system' IS DISTINCT FROM 'operations-log' OR
+ IF target->>'target_source_system' IS DISTINCT FROM 'reality-release' OR
     reality_internal.read_external_outcome_verification_target_v1(foreign_owner,prior_id,stored_receipt) IS NOT NULL
  THEN RAISE EXCEPTION 'generic verifier target did not match exact owner and source'; END IF;
  proof:=jsonb_build_object('schema','reality-independent-outcome-source-readback-v1',
    'owner_id',own,'target_observation_id',prior_id,'target_receipt_sha256',stored_receipt,
    'target_claim_sha256',target->>'target_claim_sha256','outcome_check','MATCH','read_only',true,
-   'source_read_authorized',true,'execution_authorized',false,'source_system','warehouse-receipts',
-   'source_ref','provider:warehouse-receipts:arrival-signed','source_receipt_sha256','sha256:'||repeat('d',64),
+   'source_read_authorized',true,'execution_authorized',false,'source_system','github-actions',
+   'source_ref','provider:github-actions:exact-job-fixture','source_receipt_sha256','sha256:'||repeat('d',64),
    'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'));
  IF reality_internal.record_independent_external_outcome_v1(own,prior_id,
-    proof||jsonb_build_object('source_system','operations-log','source_ref','provider:operations-log:self')) IS NOT NULL
+    proof||jsonb_build_object('source_system','reality-release','source_ref','provider:operations-log:self')) IS NOT NULL
  THEN RAISE EXCEPTION 'same source was accepted as independent'; END IF;
  IF reality_internal.record_external_outcome_under_allowance_v1(own,prior_id,proof,'{}') IS NOT NULL
  THEN RAISE EXCEPTION 'verifier recorded without a real independent allowance'; END IF;
  INSERT INTO reality_internal.external_outcome_source_allowance_v1(
   source_grant_id,owner_id,target_observation_id,target_receipt_sha256,target_claim_sha256,source_system,source_ref,expires_at)
  VALUES(independent_grant,own,prior_id,stored_receipt,target->>'target_claim_sha256',
-   'warehouse-receipts','provider:warehouse-receipts:arrival-signed',base_time+interval '1 day');
+   'github-actions','provider:github-actions:exact-job-fixture',base_time+interval '1 day');
  allowance:=reality_internal.read_exact_external_outcome_allowance_v1(own,prior_id,stored_receipt);
  IF allowance->>'source_grant_id' IS DISTINCT FROM independent_grant::text OR
    reality_internal.read_exact_external_outcome_allowance_v1(own,prior_id,current_receipt) IS NOT NULL OR
@@ -701,25 +702,40 @@ BEGIN
 
  INSERT INTO reality_internal.external_business_observation_outbox_v1(
    event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
- VALUES(current_id,revision,'operations-log',own,scoped_ref,current_receipt,current_receipt,clock_timestamp(),'A separate arrival is now expected.');
+ VALUES(current_id,revision,'reality-release',own,scoped_ref,current_receipt,current_receipt,clock_timestamp(),'A separate release is now expected.');
  INSERT INTO reality_internal.external_observation_source_scope_v1(
    event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
- VALUES(current_id,own,'operations-log',scoped_ref,current_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
+ VALUES(current_id,own,'reality-release',scoped_ref,current_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
  notice:=notice||jsonb_build_object('event_id',current_id,'evidence_receipt_sha256',current_receipt);
- claim:=reality_internal.external_universe_inquiry_v1('claim',notice);
+ IF public.reality_isolate_exact_release_observation_v1(release_token,revision,'claim',notice) IS NOT NULL
+ THEN RAISE EXCEPTION 'unbound release host entered inquiry'; END IF;
+ UPDATE reality_internal.external_observation_source_scope_v1
+ SET release_delivery_capability_sha256='sha256:'||encode(sha256(convert_to(release_token,'UTF8')),'hex')
+ WHERE event_id=current_id;
+ IF has_function_privilege('authenticated','public.reality_isolate_exact_release_observation_v1(text,text,text,jsonb)','EXECUTE')
+  OR NOT has_function_privilege('service_role','public.reality_isolate_exact_release_observation_v1(text,text,text,jsonb)','EXECUTE')
+  OR public.reality_isolate_exact_release_observation_v1(repeat('e',64),revision,'claim',notice) IS NOT NULL
+  OR public.reality_isolate_exact_release_observation_v1(release_token,current_receipt,'claim',notice) IS NOT NULL
+  OR public.reality_isolate_exact_release_observation_v1(release_token,revision,'claim',
+       notice||jsonb_build_object('owner_id',foreign_owner)) IS NOT NULL
+  OR public.reality_isolate_exact_release_observation_v1(release_token,revision,'claim',
+       notice||jsonb_build_object('event_id',prior_id,'evidence_receipt_sha256',stored_receipt)) IS NOT NULL
+  OR public.reality_isolate_exact_release_observation_v1(release_token,revision,'fresh_access',notice) IS NOT NULL
+ THEN RAISE EXCEPTION 'release host widened identity, role, or phase'; END IF;
+ claim:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'claim',notice);
  IF claim->>'status' IS DISTINCT FROM 'UNIVERSE_EVIDENCE_WAKE_LEASED' OR
     (claim->>'follow_up_model_reserved')::boolean IS DISTINCT FROM false
  THEN RAISE EXCEPTION 'authorized non-Calendar event did not enter the existing inquiry'; END IF;
  notice:=notice||jsonb_build_object('claim_id',claim->>'claim_id');
  BEGIN
   UPDATE reality_internal.external_observation_source_scope_v1 SET scope_revision=current_receipt WHERE event_id=current_id;
-  IF reality_internal.external_universe_inquiry_v1('read',notice) IS NOT NULL
+  IF public.reality_isolate_exact_release_observation_v1(release_token,revision,'read',notice) IS NOT NULL
   THEN RAISE EXCEPTION 'the existing claim silently switched source scope revision'; END IF;
   RAISE EXCEPTION 'synthetic scope rotation rollback';
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'synthetic scope rotation rollback' THEN RAISE; END IF;
  END;
- packet:=reality_internal.external_universe_inquiry_v1('read',notice);
+ packet:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'read',notice);
  IF packet->>'status' IS DISTINCT FROM 'UNIVERSE_EVIDENCE_WAKE_CURRENT' OR
     packet#>>'{external_experiences,0,verification,receipt_sha256}' IS DISTINCT FROM verified->>'receipt_sha256'
  THEN RAISE EXCEPTION 'non-Calendar inquiry lost an independently verified experience'; END IF;
@@ -728,18 +744,18 @@ BEGIN
  THEN RAISE EXCEPTION 'shared external source scope was exposed to client writers'; END IF;
  -- Preserve the previous advisory, but withhold it from later reasoning
  -- if the previously verified experience behind it is withdrawn.
- decision_text:='{"mode":"defer","reason":"Wait for current evidence.","next_step":"","evidence_ids":["evidence_1"],"findings":[{"kind":"MATERIAL_UNCERTAINTY","finding":"The next arrival is not yet established.","reconsider_if":"A receiving record appears.","evidence_ids":["evidence_1"]}]}';
- advice:=reality_internal.external_universe_inquiry_v1('record',notice||
+ decision_text:='{"mode":"defer","reason":"Wait for current evidence.","next_step":"","evidence_ids":["evidence_1"],"findings":[{"kind":"MATERIAL_UNCERTAINTY","finding":"The next release outcome is not yet established.","reconsider_if":"A new independently verified receipt appears.","evidence_ids":["evidence_1"]}]}';
+ advice:=public.reality_isolate_exact_release_observation_v1(release_token,revision,'record',notice||
   jsonb_build_object('basis_sha256',revision,'decision_sha256','sha256:'||encode(sha256(convert_to(decision_text,'UTF8')),'hex'),
    'decision_text',decision_text));
  IF advice->>'experience_basis_sha256' IS NULL THEN RAISE EXCEPTION 'derived advice not sealed to experience'; END IF;
  INSERT INTO reality_internal.external_business_observation_outbox_v1(
    event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)
- VALUES(successor_id,revision,'operations-log',own,scoped_ref,successor_receipt,successor_receipt,clock_timestamp(),
-  'The next arrival is being discussed.');
+ VALUES(successor_id,revision,'reality-release',own,scoped_ref,successor_receipt,successor_receipt,clock_timestamp(),
+  'The next release is being discussed.');
  INSERT INTO reality_internal.external_observation_source_scope_v1(
    event_id,owner_id,source_system,source_ref,evidence_receipt_sha256,scope_id,scope_revision,grant_activated_at,expires_at)
- VALUES(successor_id,own,'operations-log',scoped_ref,successor_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
+ VALUES(successor_id,own,'reality-release',scoped_ref,successor_receipt,source_scope,revision,grant_time,base_time+interval '1 day');
  successor:=(notice-'claim_id')||jsonb_build_object('event_id',successor_id,'evidence_receipt_sha256',successor_receipt);
  claim:=reality_internal.external_universe_inquiry_v1('claim',successor);
  successor:=successor||jsonb_build_object('claim_id',claim->>'claim_id');
@@ -759,7 +775,7 @@ BEGIN
     OR (SELECT x.receipt FROM reality_internal.external_universe_inquiry_v1 x WHERE x.event_id=current_id) IS DISTINCT FROM advice
  THEN RAISE EXCEPTION 'withdrawal leaked derived findings into current reasoning or altered history'; END IF;
  UPDATE reality_internal.external_observation_source_scope_v1 SET revoked_at=clock_timestamp() WHERE event_id=current_id;
- IF reality_internal.external_universe_inquiry_v1('read',notice) IS NOT NULL OR
+ IF public.reality_isolate_exact_release_observation_v1(release_token,revision,'read',notice) IS NOT NULL OR
     reality_internal.read_external_outcome_verification_target_v1(own,current_id,current_receipt) IS NOT NULL
  THEN RAISE EXCEPTION 'revoked provider scope remained usable'; END IF;
 END $$;
