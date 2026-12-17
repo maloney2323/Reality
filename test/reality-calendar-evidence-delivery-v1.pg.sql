@@ -16,6 +16,7 @@ DECLARE
  connection uuid:='10000000-0000-0000-0000-000000000003';
  hash text:='sha256:'||repeat('a',64);
  other text:='sha256:'||repeat('b',64);
+ proof jsonb; produced jsonb; target uuid;
  wake jsonb; wake2 jsonb; lease jsonb; delivery jsonb; act jsonb; obs jsonb; pag jsonb; result jsonb;
 BEGIN
  IF has_function_privilege('service_role','reality_internal.calendar_evidence_delivery_v1(text,uuid,jsonb)','EXECUTE')
@@ -261,19 +262,35 @@ BEGIN
  DELETE FROM reality_internal.external_universe_inquiry_v1 WHERE event_id IN (next_event,third_event);
  DELETE FROM reality_internal.external_business_observation_outbox_v1 WHERE event_id=third_event;
  DELETE FROM reality_internal.external_business_observation_outbox_v1 WHERE event_id=next_event;
- -- A separate trusted receipt, a new ordinary event, the exact provider read
- -- and a later decision share the real SQL boundary (no model or OAuth).
- INSERT INTO reality_internal.external_universe_verified_readback_v1(target_event_id,external_observation,verifier_readback)
- VALUES((delivery->>'event_id')::uuid,
-   jsonb_build_object('owner_id',owner,'source_ref',delivery->>'source_ref','observation_id',delivery->>'event_id',
-    'receipt_sha256',delivery->>'evidence_receipt_sha256','claim','The prior event was confirmed.',
-    'known_at',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'source_read_authorized',true),
-   jsonb_build_object('owner_id',owner,'source_ref','independent:receiving','standing','CURRENT_VERIFIED',
-    'verification_id',pg_catalog.gen_random_uuid(),'receipt_sha256',other,'target_observation_id',delivery->>'event_id',
-    'target_receipt_sha256',delivery->>'evidence_receipt_sha256','disposition','DISPROVEN','read_only',true,
-    'target_claim_sha256','sha256:'||encode(sha256(convert_to(to_json('The prior event was confirmed.'::text)::text,'UTF8')),'hex'),
-    'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-    'execution_authorized',false,'source_read_authorized',true,'schema','reality-independent-external-outcome-readback-v1'));
+ -- Produce the receipt from separate source evidence, not a seeded verdict.
+ target:=(delivery->>'event_id')::uuid;
+ proof:=jsonb_build_object('owner_id',owner,'schema','reality-independent-outcome-source-readback-v1',
+  'source_system','receiving-register','source_ref','provider:receiving-register:external-77',
+  'source_receipt_sha256',other,'target_observation_id',target,
+  'target_receipt_sha256',delivery->>'evidence_receipt_sha256',
+  'target_claim_sha256','sha256:'||encode(sha256(convert_to(to_json((SELECT observation FROM
+    reality_internal.external_business_observation_outbox_v1 WHERE event_id=target))::text,'UTF8')),'hex'),
+  'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+  'outcome_check','CONTRADICTS','read_only',true,'source_read_authorized',true,'execution_authorized',false);
+ IF has_function_privilege('service_role','reality_internal.record_independent_external_outcome_v1(uuid,uuid,jsonb)','EXECUTE')
+  OR has_function_privilege('authenticated','reality_internal.record_independent_external_outcome_v1(uuid,uuid,jsonb)','EXECUTE')
+  OR reality_internal.record_independent_external_outcome_v1(owner,target,proof||'{"source_read_authorized":false}') IS NOT NULL
+  OR reality_internal.record_independent_external_outcome_v1(connection,target,proof) IS NOT NULL
+  OR reality_internal.record_independent_external_outcome_v1(owner,target,proof||'{"outcome_check":"UNKNOWN"}') IS NOT NULL
+  OR reality_internal.record_independent_external_outcome_v1(owner,target,proof||'{"target_claim_sha256":"wrong"}') IS NOT NULL
+  OR reality_internal.record_independent_external_outcome_v1(owner,target,proof||
+      '{"source_system":"google-calendar","source_ref":"provider:google-calendar:another-observation"}') IS NOT NULL
+ THEN RAISE EXCEPTION 'unverified source or target reached verifier'; END IF;
+ UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false WHERE owner_id=owner;
+ IF reality_internal.record_independent_external_outcome_v1(owner,target,proof) IS NOT NULL
+ THEN RAISE EXCEPTION 'revoked evidence allowance reached verifier'; END IF;
+ UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=true WHERE owner_id=owner;
+ produced:=reality_internal.record_independent_external_outcome_v1(owner,target,proof);
+ IF produced->>'disposition' IS DISTINCT FROM 'DISPROVEN'
+  OR produced->>'source_receipt_sha256' IS DISTINCT FROM other
+  OR reality_internal.record_independent_external_outcome_v1(owner,target,proof) IS DISTINCT FROM produced
+  OR reality_internal.record_independent_external_outcome_v1(owner,target,proof||'{"outcome_check":"MATCH"}') IS NOT NULL
+ THEN RAISE EXCEPTION 'verifier did not issue one exact immutable receipt'; END IF;
  UPDATE reality_internal.owner_routine_delegations_v1 SET max_daily_inquiries=daily_reserved+2 WHERE owner_id=owner;
  INSERT INTO reality_internal.external_business_observation_outbox_v1(intake_wake_sha256,source_provider,owner_id,
    source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation,private_provider_event_id)
@@ -320,7 +337,9 @@ BEGIN
   'decision_sha256','sha256:'||encode(sha256(convert_to(d,'UTF8')),'hex'));
  BEGIN
   UPDATE reality_internal.external_universe_verified_readback_v1 SET verifier_readback=jsonb_set(verifier_readback,'{standing}','"WITHDRAWN"');
-  IF reality_internal.external_universe_inquiry_v1('record',act) IS NOT NULL THEN RAISE EXCEPTION 'withdrawn learning recorded'; END IF;
+  IF reality_internal.external_universe_inquiry_v1('record',act) IS NOT NULL
+   OR reality_internal.record_independent_external_outcome_v1(owner,target,proof) IS NOT NULL
+  THEN RAISE EXCEPTION 'withdrawn learning recorded or reinstated'; END IF;
   RAISE EXCEPTION 'synthetic verification rollback';
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM IS DISTINCT FROM 'synthetic verification rollback' THEN RAISE; END IF;

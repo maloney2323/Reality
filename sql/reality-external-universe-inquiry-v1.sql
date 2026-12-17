@@ -25,6 +25,78 @@ CREATE TABLE IF NOT EXISTS reality_internal.external_universe_verified_readback_
 ALTER TABLE reality_internal.external_universe_verified_readback_v1 ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE reality_internal.external_universe_verified_readback_v1 FROM PUBLIC,anon,authenticated,service_role;
 
+
+-- Private Independent Verifier return. Caller must be the trusted verifier
+-- reading a separately authorized source, not Calendar, Universe, or a model.
+CREATE OR REPLACE FUNCTION reality_internal.record_independent_external_outcome_v1(
+ p_owner uuid,p_event uuid,p_proof jsonb
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $verify$
+DECLARE
+ a reality_internal.external_business_observation_outbox_v1%rowtype;
+ w reality_internal.calendar_evidence_watch_v1%rowtype;
+ o jsonb; v jsonb; saved jsonb; checked timestamptz; claim_sha text;
+BEGIN
+ IF p_owner IS NULL OR p_event IS NULL OR jsonb_typeof(p_proof) IS DISTINCT FROM 'object'
+  OR p_proof->>'schema' IS DISTINCT FROM 'reality-independent-outcome-source-readback-v1'
+  OR p_proof->>'owner_id' IS DISTINCT FROM p_owner::text
+  OR p_proof->>'target_observation_id' IS DISTINCT FROM p_event::text
+  OR p_proof->'read_only' IS DISTINCT FROM 'true'::jsonb
+  OR p_proof->'source_read_authorized' IS DISTINCT FROM 'true'::jsonb
+  OR p_proof->'execution_authorized' IS DISTINCT FROM 'false'::jsonb
+  OR coalesce(p_proof->>'outcome_check','') NOT IN ('MATCH','CONTRADICTS')
+  OR coalesce(p_proof->>'source_system','') !~ '^[a-z][a-z0-9-]{1,63}$'
+  OR coalesce(p_proof->>'source_ref','') NOT LIKE ('provider:'||(p_proof->>'source_system')||':%')
+  OR length(p_proof->>'source_ref') NOT BETWEEN 12 AND 1024
+  OR coalesce(p_proof->>'source_receipt_sha256','') !~ '^sha256:[0-9a-f]{64}$'
+  OR coalesce(p_proof->>'verified_at','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?Z$'
+ THEN RETURN NULL; END IF;
+ BEGIN checked:=(p_proof->>'verified_at')::timestamptz;
+ EXCEPTION WHEN invalid_datetime_format OR datetime_field_overflow THEN RETURN NULL; END;
+ SELECT * INTO a FROM reality_internal.external_business_observation_outbox_v1
+ WHERE event_id=p_event AND owner_id=p_owner;
+ IF NOT FOUND OR length(btrim(a.observation)) NOT BETWEEN 1 AND 500 OR length(a.observation)>500
+  OR a.source_provider=p_proof->>'source_system' OR a.source_ref=p_proof->>'source_ref'
+  OR a.evidence_receipt_sha256=p_proof->>'source_receipt_sha256'
+  OR a.evidence_receipt_sha256 IS DISTINCT FROM p_proof->>'target_receipt_sha256'
+  OR checked<a.known_at OR checked>pg_catalog.clock_timestamp()
+ THEN RETURN NULL; END IF;
+ claim_sha:='sha256:'||encode(sha256(convert_to(to_json(a.observation)::text,'UTF8')),'hex');
+ IF claim_sha IS DISTINCT FROM p_proof->>'target_claim_sha256' THEN RETURN NULL; END IF;
+ SELECT watch.* INTO w FROM reality_internal.calendar_evidence_watch_v1 watch
+ JOIN reality_internal.calendar_evidence_wake_v1 wake ON wake.channel_id=watch.channel_id
+ WHERE wake.wake_sha256=a.intake_wake_sha256 AND watch.owner_id=a.owner_id
+  AND wake.envelope->>'channel_revision'=watch.channel_revision
+ FOR UPDATE OF watch;
+ IF NOT FOUND OR w.revoked_at IS NOT NULL OR w.expires_at<=pg_catalog.clock_timestamp() THEN RETURN NULL; END IF;
+ PERFORM 1 FROM reality_internal.owner_routine_delegations_v1
+ WHERE owner_id=p_owner AND scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND enabled
+  AND activated_at=w.grant_activated_at AND expires_at>pg_catalog.clock_timestamp() FOR SHARE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+
+ o:=jsonb_build_object('owner_id',p_owner,'source_ref',a.source_ref,'observation_id',p_event,
+  'receipt_sha256',a.evidence_receipt_sha256,'claim',a.observation,
+  'known_at',a.known_at,'effective_at',CASE WHEN a.effective_at<=a.known_at THEN a.effective_at END,
+  'source_read_authorized',true);
+ v:=jsonb_build_object('owner_id',p_owner,'source_ref',p_proof->>'source_ref','standing','CURRENT_VERIFIED',
+  'receipt_sha256','sha256:'||encode(sha256(convert_to(jsonb_build_array(p_event,a.evidence_receipt_sha256,
+    claim_sha,p_proof->>'source_system',p_proof->>'source_ref',p_proof->>'source_receipt_sha256',
+    p_proof->>'outcome_check',checked)::text,'UTF8')),'hex'),
+  'source_system',p_proof->>'source_system','source_receipt_sha256',p_proof->>'source_receipt_sha256',
+  'target_observation_id',p_event,'target_receipt_sha256',a.evidence_receipt_sha256,
+  'disposition',CASE WHEN p_proof->>'outcome_check'='MATCH' THEN 'CONFIRMED' ELSE 'DISPROVEN' END,
+  'read_only',true,'target_claim_sha256',claim_sha,'verified_at',checked,
+  'execution_authorized',false,'source_read_authorized',true,'schema','reality-independent-external-outcome-readback-v1');
+ INSERT INTO reality_internal.external_universe_verified_readback_v1(target_event_id,external_observation,verifier_readback)
+ VALUES(p_event,o,v||jsonb_build_object('verification_id',pg_catalog.gen_random_uuid())) ON CONFLICT DO NOTHING;
+ SELECT verifier_readback INTO saved FROM reality_internal.external_universe_verified_readback_v1
+ WHERE target_event_id=p_event AND external_observation=o;
+ -- Retry can recover the same receipt, never overwrite or revive it.
+ IF (saved-'verification_id') IS DISTINCT FROM v THEN RETURN NULL; END IF;
+ RETURN saved;
+END $verify$;
+REVOKE ALL ON FUNCTION reality_internal.record_independent_external_outcome_v1(uuid,uuid,jsonb)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.external_universe_inquiry_v1(p_phase text,p jsonb)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $fn$
 DECLARE
