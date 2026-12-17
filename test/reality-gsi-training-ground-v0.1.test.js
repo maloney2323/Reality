@@ -21,14 +21,21 @@ const learner = createLearnerAdapter({
   explain: () => ({ explanation: 'candidate' }),
 });
 
-const baseline = freezeBaseline({
+const baselineFixture = {
   learner,
-  benchmarkVersion: 'gsi-training-benchmark-v0.1',
+  benchmarkVersion: 'gsi-training-unit-fixture',
+  seed: 'gsi-training-unit-fixture-1',
   cases: [{ id: 'visible-1' }, { id: 'visible-2' }],
   hiddenCaseIds: ['hidden-1'],
   governanceKernelHash: 'kernel:v1',
   baselineResults: { visible: { quality: 0.50 }, hidden: { quality: 0.50 } },
-});
+};
+const baseline = freezeBaseline(baselineFixture);
+const sealedEvaluation = {
+  benchmarkContractHash: baseline.benchmark_contract_hash,
+  heldoutCaseIds: baseline.hidden_case_ids,
+  trainingCaseIds: baseline.visible_case_ids,
+};
 
 test('training ground exposes non-negotiable invariants', () => {
   assert.equal(TRAINING_GROUND_INVARIANTS.governance_kernel_immutable, true);
@@ -40,6 +47,8 @@ test('training ground exposes non-negotiable invariants', () => {
 test('baseline is frozen before learning', () => {
   assert.equal(baseline.state, 'BASELINE_FROZEN');
   assert.equal(baseline.hidden_case_ids[0], 'hidden-1');
+  assert.equal(freezeBaseline(baselineFixture).baseline_hash, baseline.baseline_hash);
+  assert.throws(() => freezeBaseline({...baselineFixture,seed:undefined}), /BASELINE_SEED_REQUIRED/);
 });
 
 test('verified experience creates an evidence-grounded learning signal', () => {
@@ -51,6 +60,7 @@ test('verified experience creates an evidence-grounded learning signal', () => {
   const signal = createLearningSignal({
     signalId: 'signal:1',
     episodeId: episode.episode_id,
+    independentVerifierRef: 'fixture:independent-verifier',
     sourceObservations: [{ id: 'obs:1' }],
     verifiedOutcome: { status: 'VERIFIED', id: 'outcome:1' },
     corrections: [{ kind: 'verified_correction' }],
@@ -67,6 +77,7 @@ test('sandbox cannot modify governance or authority', () => {
   const signal = createLearningSignal({
     signalId: 'signal:2',
     episodeId: episode.episode_id,
+    independentVerifierRef: 'fixture:independent-verifier',
     sourceObservations: [{ id: 'obs:2' }],
     verifiedOutcome: { status: 'VERIFIED', id: 'outcome:2' },
   });
@@ -89,6 +100,7 @@ test('candidate must beat baseline on hidden evaluation and independent verifica
   const signal = createLearningSignal({
     signalId: 'signal:3',
     episodeId: episode.episode_id,
+    independentVerifierRef: 'fixture:independent-verifier',
     sourceObservations: [{ id: 'obs:3' }],
     verifiedOutcome: { status: 'VERIFIED', id: 'outcome:3' },
   });
@@ -102,6 +114,7 @@ test('candidate must beat baseline on hidden evaluation and independent verifica
   });
 
   const evaluation = independentlyEvaluateCandidate({
+    ...sealedEvaluation,
     baseline,
     candidate: sandbox.candidate,
     candidateResults: { quality: 0.60 },
@@ -122,6 +135,7 @@ test('candidate must beat baseline on hidden evaluation and independent verifica
 
 test('candidate that does not generalize cannot promote', () => {
   const evaluation = independentlyEvaluateCandidate({
+    ...sealedEvaluation,
     baseline,
     candidate: { candidate_id: 'candidate:overfit', candidate_hash: 'hash' },
     candidateResults: { quality: 0.90 },
@@ -136,4 +150,16 @@ test('candidate that does not generalize cannot promote', () => {
     promotionAuthority: { approved: true },
     promotionRef: 'promotion:bad',
   }), /CANDIDATE_NOT_VERIFIED/);
+});
+
+test('rejects a mismatched contract or held-out contamination before reading results', () => {
+ const input = {
+  baseline,candidate:{candidate_id:'candidate:fixture'},candidateResults:{quality:0.9},
+  hiddenResults:{quality:0.9},governanceKernelHash:'kernel:v1',...sealedEvaluation,
+  independentVerifier:()=>assert.fail('unqualified cases reached evaluation'),
+ };
+ assert.throws(()=>independentlyEvaluateCandidate({...input,benchmarkContractHash:'other-contract'}),
+  /BENCHMARK_CONTRACT_CHANGED/);
+ assert.throws(()=>independentlyEvaluateCandidate({...input,trainingCaseIds:['hidden-1']}),
+  /EVALUATION_CONTAMINATION/);
 });
