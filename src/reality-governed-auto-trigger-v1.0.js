@@ -771,6 +771,21 @@ export async function returnConfirmedEvidenceRead({
 // The transport passes identifiers, not evidence, priorities or instructions.
 // claimExact must claim the persisted event against the current owner grant
 // and model budget in one transaction; receipt flags do not grant authority.
+// Only a previously reserved inquiry can acquire one Ledger-selected
+// option. Fence checks (including publication checks) can never acquire it.
+export async function readExactUniverseInquiryEvidence({
+ request,readExact,readFreshEvidence,current,acquire=false
+}){
+ let snapshot=await readExact(request);
+ if(snapshot?.status!=='UNIVERSE_FRESH_READ_REQUIRED')return snapshot;
+ if(!acquire||!request.evidence_option_id||typeof readFreshEvidence!=='function'||
+    !current(snapshot))return null;
+ const proof=await readFreshEvidence(request);
+ if(!signedShiftSHA.test(proof??''))return null;
+ snapshot=await readExact(request);
+ return snapshot?.selected_observation?.observation_receipt_sha256===proof?snapshot:null;
+}
+
 export async function stimulateStandaloneUniverse({
  delivery,claimExact,readExact,recordExact,claimReconsideration,review,selectEvidence,readFreshEvidence,now=Date.now
 }={}){
@@ -818,17 +833,8 @@ export async function stimulateStandaloneUniverse({
  const read=async(option=null,{acquire=false}={})=>{
   const exact=option?Object.freeze({...request,evidence_option_id:option.id,
    evidence_option_sha256:option.basis_sha256}):request;
-  let snapshot=await readExact(exact);
-  if(snapshot?.status==='UNIVERSE_FRESH_READ_REQUIRED'){
-   // A selector may request one named option, never extra authorization.
-   // Any later read is a fence check: it cannot reissue the provider read.
-   if(!option||!acquire||!readFreshEvidence||!matches(snapshot)||!confined(snapshot)||
-      snapshot.claim_id!==lease.claim_id)return null;
-   const freshReceipt=await readFreshEvidence(exact);
-   if(!signedShiftSHA.test(freshReceipt??''))return null;
-   snapshot=await readExact(exact);
-   if(snapshot?.selected_observation?.observation_receipt_sha256!==freshReceipt)return null;
-  }
+  const snapshot=await readExactUniverseInquiryEvidence({request:exact,readExact,readFreshEvidence,acquire,
+   current:r=>matches(r)&&confined(r)&&r.claim_id===lease.claim_id});
   if(!matches(snapshot)||!confined(snapshot)||snapshot.status!=='UNIVERSE_EVIDENCE_WAKE_CURRENT'||
      snapshot.model_inquiry_authorized!==true||snapshot.claim_id!==lease.claim_id||
      !Array.isArray(snapshot.observations)||!snapshot.observations.length||snapshot.observations.length>8)return null;

@@ -493,7 +493,76 @@ export function projectSavedWorkEvidence({source,requestId,handoff,registry}={})
 
 /** Evaluate the evidence from the exact saved request using the existing
  * pluggable Universe reasoner. Nothing here publishes proof or runs work. */
-export async function reasonAboutSavedWork({source,requestId,readback,memory=null,timeObservations=null,deadlineAdvisories=null,rereadDeadlineAdvisories,ownerId,review,now=Date.now}={}){
+// A private binding may offer an exact fresh read under a separate,
+// already reserved saved-turn grant. This never consumes a learning link
+// as permission. No binding means no provider IO or additional model call.
+async function prepareSavedWorkFollowUp({binding,ownerId,requestId,source,rows,now}){
+ if(!binding)return {row:null};
+ const invalid=()=>null;
+ const {claimExact,readExact,readFreshEvidence,selectEvidence}=binding;
+ if(![claimExact,readExact,readFreshEvidence,selectEvidence].every(fn=>typeof fn==='function')||
+    !UUID.test(ownerId??''))return invalid();
+ const [{createHash},{readExactUniverseInquiryEvidence},{inspectSignalIntegrity}]=await Promise.all([
+  import('node:crypto'),import('./reality-governed-auto-trigger-v1.0.js'),
+  import('./reality-governed-fragmented-signal-cleaner-v0.1.js')]);
+ const receipt=/^sha256:[0-9a-f]{64}$/;
+ const digest=value=>'sha256:'+createHash('sha256').update(JSON.stringify(value)).digest('hex');
+ const scope=Object.freeze({kind:'SAVED_CHAT_INQUIRY',owner_id:ownerId,request_id:requestId,
+  source_ref:source.source_ref,source_basis_sha256:digest([source.source_ref,source.text])});
+ const confined=r=>r?.read_only===true&&r.execution_authorized===false&&
+  r.installation_authorized===false&&r.external_actions_authorized===false&&r.production_changed===false&&
+  Object.keys(scope).every(k=>r[k]===scope[k]);
+ const claim=await claimExact(scope);
+ if(claim===null)return {row:null};
+ if(!confined(claim)||claim.status!=='SAVED_WORK_FRESH_INQUIRY_RESERVED'||
+    claim.follow_up_model_reserved!==true||!UUID.test(claim.claim_id??''))return invalid();
+ const req=Object.freeze({...scope,claim_id:claim.claim_id});
+ const current=r=>confined(r)&&r.claim_id===req.claim_id;
+ const valid=r=>current(r)&&r.status==='SAVED_WORK_FRESH_INQUIRY_CURRENT'&&receipt.test(r.snapshot_sha256??'');
+ const initial=await readExact(req);
+ if(!valid(initial)||initial.selected_observation!=null||initial.selected_option_id!=null)return invalid();
+ const options=initial.authorized_read_options;
+ if(!Array.isArray(options)||!options.length||options.length>4||
+  options.some((o,i)=>o?.id!=='read_'+(i+1)||o.owner_id!==ownerId||o.read_only!==true||
+   o.exact_read_authorized!==true||typeof o.source_ref!=='string'||!o.source_ref||o.source_ref.length>1024||
+   o.source_ref===scope.source_ref||!receipt.test(o.basis_sha256??'')||
+   typeof o.description!=='string'||!o.description.trim()||o.description.length>240||
+   !Number.isInteger(o.max_cost_units)||o.max_cost_units<0||o.max_cost_units>1000))return invalid();
+ const sealOptions=digest(options);
+ const option=await selectEvidence({evidence:structuredClone(rows.slice(0,7)),
+  options:options.map(({id,description,max_cost_units})=>({id,description,max_cost_units}))});
+ if(option?.choice==='none')return {row:null};
+ const selected=options.find(o=>o.id===option?.choice);
+ if(!selected)return invalid();
+ const exact=Object.freeze({...req,evidence_option_id:selected.id,evidence_option_sha256:selected.basis_sha256});
+ const result=await readExactUniverseInquiryEvidence({request:exact,readExact,readFreshEvidence,current,acquire:true});
+ const validSelected=r=>valid(r)&&r.snapshot_sha256===initial.snapshot_sha256&&
+  digest(r.authorized_read_options)===sealOptions&&r.selected_option_id===selected.id&&
+  r.selected_option_sha256===selected.basis_sha256&&r.selected_observation?.owner_id===ownerId&&
+  r.selected_observation.source_ref===selected.source_ref&&r.selected_observation.source_read_authorized===true;
+ if(!validSelected(result))return invalid();
+ const observed=result.selected_observation;
+ const known=Date.parse(observed.known_at??''),effective=observed.effective_at==null?null:Date.parse(observed.effective_at);
+ if(!receipt.test(observed.observation_receipt_sha256??'')||!receipt.test(observed.evidence_basis_sha256??'')||
+    !Number.isFinite(known)||known>now()||(effective!==null&&!Number.isFinite(effective))||
+    typeof observed.observation!=='string'||!observed.observation.trim()||observed.observation.length>1600)return invalid();
+ const clean=inspectSignalIntegrity({message:observed.observation,source:'PROVIDER_OBSERVATION',
+  sourceRef:observed.source_ref,observedAt:observed.known_at});
+ if(!clean||clean.execution_authorized!==false)return invalid();
+ const selectedSeal=digest(observed);
+ return {
+  row:{id:'fresh_observation',observation:observed.observation,detail:{
+   known_at:observed.known_at,effective_time:observed.effective_at??null,source_ref:observed.source_ref,
+   receipt_sha256:observed.observation_receipt_sha256,evidence_basis_sha256:observed.evidence_basis_sha256,
+   content_digest:clean.raw_content_digest}},
+  async stillCurrent(){
+   const reread=await readExactUniverseInquiryEvidence({request:exact,readExact});
+   return validSelected(reread)&&digest(reread.selected_observation)===selectedSeal;
+  }
+ };
+}
+
+export async function reasonAboutSavedWork({source,requestId,readback,memory=null,timeObservations=null,deadlineAdvisories=null,rereadDeadlineAdvisories,ownerId,review,freshEvidenceBinding,now=Date.now}={}){
  if(source?.role!=='user'||source.request_id!==requestId||!UUID.test(requestId||'')||
     readback?.status!=='UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY'||
     readback.execution_authorized!==false||readback.evidence_refs?.[0]!==source.source_ref||
@@ -556,7 +625,15 @@ export async function reasonAboutSavedWork({source,requestId,readback,memory=nul
   continuity:validMemory&&memory.coverage?.continuity==='BOUNDED_READ'?'BOUNDED_READ':'UNAVAILABLE',
   verified_outcomes:externalRows.length||(validMemory&&memory.coverage?.verified_outcomes==='BOUNDED_READ')?'BOUNDED_READ':'UNAVAILABLE'
  };
- const rows=[{id:'objective',observation:source.text,detail:null},...readback.evidence_window,...currentDeadline,...priorRows,...externalRows,...historical];
+ const coreRows=[{id:'objective',observation:source.text,detail:null},...readback.evidence_window,...currentDeadline,...priorRows,...externalRows];
+ let followUp;
+ try{
+  followUp=await prepareSavedWorkFollowUp({binding:freshEvidenceBinding,ownerId,requestId,source,
+   rows:[...coreRows,...historical],now});
+ }catch{return null;}
+ if(!followUp)return null;
+ const rows=followUp.row?[...coreRows,followUp.row,...historical.slice(0,Math.max(0,10-coreRows.length))]:
+  [...coreRows,...historical];
  const byId=new Map(rows.map(row=>[row.id,row]));
  const state=materializeCognitiveState(createUniverseSnapshot({
   worldId:scope,worldlineId:scope,continuityRootId:scope,
@@ -585,6 +662,7 @@ export async function reasonAboutSavedWork({source,requestId,readback,memory=nul
      !Array.isArray(decision.evidence_ids)||!decision.evidence_ids.some(isSavedInquiryDecisionBasis)||
      new Set(decision.evidence_ids).size!==decision.evidence_ids.length||
      decision.evidence_ids.some(id=>!byId.has(id)))return null;
+  if(followUp.stillCurrent&&!await followUp.stillCurrent())return null;
   return Object.freeze({status:decision.mode==='defer'?'UNIVERSE_REVIEW_DEFERRED':'UNIVERSE_INQUIRY_SUGGESTED',
    basis_id:proposal.context.state_id,reason:decision.reason, next_step:decision.next_step||null,
    evidence_ids:Object.freeze([...decision.evidence_ids]),
