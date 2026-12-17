@@ -913,15 +913,18 @@ export async function stimulateStandaloneUniverse({
   // Re-reading this exact basis before commit includes changes in standing.
   const experiences=snapshot.external_experiences??[];
   if(!Array.isArray(experiences)||experiences.length>3||rows.length+experiences.length>8)return null;
+  const experienceBasis=snapshot.experience_basis_sha256??null;
+  if(scope.kind==='TEMPORAL_OBSERVATION'&&
+     (experiences.length?!signedShiftSHA.test(experienceBasis||''):experienceBasis!==null))return null;
   const verificationIds=new Set();
-   for(const item of experiences){
+  for(const item of experiences){
    const projected=projectExternalOutcomeExperience({...item,ownerId:scope.owner_id,asOf:at});
    if(!projected||verificationIds.has(projected.verification_id)||
       projected.observation_receipt_sha256===scope.evidence_receipt_sha256)return null;
    verificationIds.add(projected.verification_id);
    rows.push({id:'evidence_'+(rows.length+1),observation:JSON.stringify(projected)});
   }
-  return {rows,options,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null};
+  return {rows,options,anchorCount:snapshot.observations.length,priorReceipt:prior?.decision_receipt_sha256??null,experienceBasis};
  };
  const initial=await read();
  if(!initial)return hold('UNIVERSE_WAKE_EVIDENCE_UNVERIFIED');
@@ -942,7 +945,7 @@ export async function stimulateStandaloneUniverse({
   }
  }
  const {rows}=result;
- const seal=r=>selected||r.options.length?digest([scope,r.rows,r.options,selected]):digest([scope,r.rows]);
+ const seal=r=>selected||r.options.length?digest([scope,r.rows,r.options,selected]):digest(r.experienceBasis?[scope,r.rows,r.experienceBasis]:[scope,r.rows]);
  const basis=seal(result);
  const [anchor,...related]=rows.map(row=>JSON.parse(row.observation));
  // An advisory may be newer than the real historical read, but is not
@@ -1014,6 +1017,7 @@ export async function stimulateStandaloneUniverse({
  const receipt=await recordExact(Object.freeze({...request,basis_sha256:basis,
   ...(selected?{evidence_option_id:selected.id,evidence_option_sha256:selected.basis_sha256}:{}),
    ...(result.priorReceipt?{prior_advisory_receipt_sha256:result.priorReceipt}:{}),
+  ...(result.experienceBasis?{experience_basis_sha256:result.experienceBasis}:{}),
   decision_sha256:digest(decision),decision}));
  if(!recorded(receipt)||receipt.claim_id!==request.claim_id||receipt.basis_sha256!==basis||
     receipt.decision_sha256!==digest(decision)||
@@ -1021,3 +1025,4 @@ export async function stimulateStandaloneUniverse({
   throw Error('UNIVERSE_WAKE_RECORDING_UNCONFIRMED');
  return Object.freeze({...hold(receipt.status),decision_receipt_sha256:receipt.decision_receipt_sha256,recovered:false});
 }
+

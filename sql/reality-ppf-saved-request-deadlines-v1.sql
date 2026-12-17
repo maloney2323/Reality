@@ -161,6 +161,28 @@ ALTER TABLE reality_internal.ppf_saved_request_deadlines_v1
  ADD COLUMN IF NOT EXISTS universe_claim_until timestamptz,
  ADD COLUMN IF NOT EXISTS universe_decision jsonb;
 
+-- Same read basis for an authenticated saved Chat turn and its deadline.
+-- Resolve the optional external Ledger binding only when both are installed.
+CREATE OR REPLACE FUNCTION reality_internal.read_ppf_saved_request_experiences_v1(
+ p_owner uuid,p_source uuid,p_head text,p_known_before timestamptz
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $fn$
+BEGIN
+ IF p_head IS NULL OR p_head IS DISTINCT FROM
+    reality_internal.ppf_saved_request_deadline_head_v1(p_owner,p_source)
+ OR pg_catalog.to_regprocedure('reality_internal.read_ppf_verified_experiences_v1(uuid,timestamptz,uuid,text,uuid,text)') IS NULL
+ THEN RETURN '[]'::jsonb; END IF;
+ RETURN reality_internal.read_ppf_verified_experiences_v1(p_owner,p_known_before,NULL,NULL,p_source,p_head);
+END $fn$;
+REVOKE ALL ON FUNCTION reality_internal.read_ppf_saved_request_experiences_v1(uuid,uuid,text,timestamptz)
+ FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.ppf_experience_basis_v1(p_items jsonb)
+RETURNS text LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path TO '' AS $fn$
+ SELECT CASE WHEN p_items<>'[]'::jsonb THEN
+  'sha256:'||encode(sha256(convert_to(p_items::text,'UTF8')),'hex') END
+$fn$;
+REVOKE ALL ON FUNCTION reality_internal.ppf_experience_basis_v1(jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.ppf_saved_request_universe_inquiry_v1(
  p_phase text,p_owner uuid,p_id uuid,p_ref text,p_observation text,p_claim uuid,
  p_basis text,p_decision_text text
@@ -177,6 +199,9 @@ DECLARE
  direction text;
  directions text[];
  prior jsonb;
+ experiences jsonb;
+ experience_basis text;
+ evidence_count integer;
  reply jsonb;
 BEGIN
  IF p_phase IS NULL OR p_phase NOT IN ('claim','read','record')
@@ -226,11 +251,19 @@ BEGIN
  FROM reality_internal.ppf_saved_request_deadlines_v1 q
  WHERE q.owner_id=p_owner AND q.source_id=a.source_id AND q.source_head=a.source_head
   AND q.expectation_id<>p_id
+  AND (q.universe_decision->>'experience_basis_sha256' IS NULL OR
+   q.universe_decision->>'experience_basis_sha256'=reality_internal.ppf_experience_basis_v1(
+    reality_internal.read_ppf_saved_request_experiences_v1(p_owner,a.source_id,a.source_head,
+      (q.observation->>'observed_at')::timestamptz)))
   AND q.universe_decision->'decision'->'findings' IS NOT NULL
   AND pg_catalog.jsonb_array_length(q.universe_decision->'decision'->'findings')>0
   AND (q.universe_decision->>'recorded_at')::timestamptz < (a.observation->>'observed_at')::timestamptz
  ORDER BY (q.universe_decision->>'recorded_at')::timestamptz DESC,q.expectation_id
  LIMIT 1;
+ experiences:=reality_internal.read_ppf_saved_request_experiences_v1(
+  p_owner,a.source_id,a.source_head,(a.observation->>'observed_at')::timestamptz);
+ experience_basis:=reality_internal.ppf_experience_basis_v1(experiences);
+ evidence_count:=1+(CASE WHEN prior IS NULL THEN 0 ELSE 1 END)+jsonb_array_length(experiences);
  IF p_phase='read' THEN
   -- The source head above locked the exact owner-authored revision. This is
   -- context about what was expected, never evidence that it happened.
@@ -246,7 +279,8 @@ BEGIN
    'due_at',pg_catalog.to_char(a.due_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
    'known_at',pg_catalog.to_char((a.observation->>'observed_at')::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
   RETURN common||pg_catalog.jsonb_build_object('status','UNIVERSE_EVIDENCE_WAKE_CURRENT',
-   'claim_id',p_claim,'model_inquiry_authorized',true,'observations',pg_catalog.jsonb_build_array(
+   'claim_id',p_claim,'model_inquiry_authorized',true,
+   'external_experiences',experiences,'experience_basis_sha256',experience_basis,'observations',pg_catalog.jsonb_build_array(
     pg_catalog.jsonb_build_object('owner_id',p_owner,'source_read_authorized',true,'source_ref',p_ref,
      'observation_receipt_sha256',p_observation,'evidence_basis_sha256',a.source_head,
      'known_at',temporal->>'known_at','effective_at',temporal->>'due_at','temporal',temporal,
@@ -255,7 +289,8 @@ BEGIN
      'decision_receipt_sha256',prior->>'decision_receipt_sha256','source_ref',p_ref,
      'known_at',prior->>'recorded_at','findings',prior->'decision'->'findings') END);
  END IF;
- IF p_basis IS NULL OR p_basis !~ '^sha256:[a-f0-9]{64}([|]sha256:[a-f0-9]{64})?$'
+ IF p_basis IS NULL OR p_basis !~ '^sha256:[a-f0-9]{64}([|](sha256:[a-f0-9]{64})?([|]sha256:[a-f0-9]{64})?)?$'
+  OR NULLIF(pg_catalog.split_part(p_basis,'|',3),'') IS DISTINCT FROM experience_basis
   OR NULLIF(pg_catalog.split_part(p_basis,'|',2),'') IS DISTINCT FROM prior->>'decision_receipt_sha256'
   OR coalesce(pg_catalog.octet_length(p_decision_text),0) NOT BETWEEN 2 AND 10000 THEN RETURN NULL; END IF;
  d:=p_decision_text::jsonb;
@@ -268,9 +303,12 @@ BEGIN
   OR pg_catalog.jsonb_typeof(d->'next_step') IS DISTINCT FROM 'string'
   OR (CASE WHEN d->>'mode'='defer' THEN d->>'next_step'<>''
       ELSE length(d->>'next_step') NOT BETWEEN 1 AND 360 END)
-  OR NOT (d->'evidence_ids'='["evidence_1"]'::jsonb OR (prior IS NOT NULL AND
-  d->'evidence_ids' IN ('["evidence_1","evidence_2"]'::jsonb,'["evidence_2","evidence_1"]'::jsonb)))
-  OR d->'evidence_ids' IS NULL THEN RETURN NULL; END IF;
+  OR pg_catalog.jsonb_typeof(d->'evidence_ids') IS DISTINCT FROM 'array'
+  OR NOT (d->'evidence_ids' @> '["evidence_1"]'::jsonb)
+  OR EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(d->'evidence_ids') ids(value)
+   WHERE value NOT IN (SELECT pg_catalog.to_jsonb('evidence_'||n) FROM pg_catalog.generate_series(1,evidence_count) n))
+  OR (SELECT count(DISTINCT value) FROM pg_catalog.jsonb_array_elements(d->'evidence_ids'))
+     <>pg_catalog.jsonb_array_length(d->'evidence_ids') THEN RETURN NULL; END IF;
  IF d ? 'findings' THEN
   IF pg_catalog.jsonb_typeof(d->'findings') IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
   IF pg_catalog.jsonb_array_length(d->'findings')>2 THEN RETURN NULL; END IF;
@@ -284,9 +322,12 @@ BEGIN
     OR pg_catalog.length(pg_catalog.btrim(finding->>'finding')) NOT BETWEEN 1 AND 320
     OR pg_catalog.jsonb_typeof(finding->'reconsider_if') IS DISTINCT FROM 'string'
     OR pg_catalog.length(pg_catalog.btrim(finding->>'reconsider_if')) NOT BETWEEN 1 AND 240
-    OR NOT (finding->'evidence_ids'='["evidence_1"]'::jsonb OR (prior IS NOT NULL AND
-     finding->'evidence_ids' IN ('["evidence_1","evidence_2"]'::jsonb,'["evidence_2","evidence_1"]'::jsonb)))
-    OR finding->'evidence_ids' IS NULL
+    OR pg_catalog.jsonb_typeof(finding->'evidence_ids') IS DISTINCT FROM 'array'
+  OR NOT (finding->'evidence_ids' @> '["evidence_1"]'::jsonb)
+  OR EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(finding->'evidence_ids') ids(value)
+   WHERE value NOT IN (SELECT pg_catalog.to_jsonb('evidence_'||n) FROM pg_catalog.generate_series(1,evidence_count) n))
+  OR (SELECT count(DISTINCT value) FROM pg_catalog.jsonb_array_elements(finding->'evidence_ids'))
+     <>pg_catalog.jsonb_array_length(finding->'evidence_ids')
    THEN RETURN NULL; END IF;
    IF finding ? 'temporal_links' THEN
     IF pg_catalog.jsonb_typeof(finding->'temporal_links') IS DISTINCT FROM 'array' THEN RETURN NULL; END IF;
@@ -318,6 +359,7 @@ BEGIN
  reply:=common||pg_catalog.jsonb_build_object('status','UNIVERSE_WAKE_DECISION_RECORDED',
   'claim_id',p_claim,'model_inquiry_authorized',false,'basis_sha256',pg_catalog.split_part(p_basis,'|',1),'decision',d,
   'prior_advisory_receipt_sha256',prior->>'decision_receipt_sha256',
+  'experience_basis_sha256',experience_basis,
   'recorded_at',pg_catalog.to_char(at_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
   'decision_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_decision_text,'UTF8')),'hex'));
  reply:=reply||pg_catalog.jsonb_build_object('decision_receipt_sha256',
@@ -333,9 +375,11 @@ REVOKE ALL ON FUNCTION reality_internal.ppf_saved_request_universe_inquiry_v1(te
 -- claim and does not authorize replay, verification, or access to any feed.
 CREATE OR REPLACE FUNCTION public.reality_read_saved_request_universe_advisories_v1(
  p_owner uuid,p_source uuid
-) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $fn$
+) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO '' AS $fn$
  SELECT pg_catalog.jsonb_build_object('status','EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES',
   'owner_id',p_owner,'source_id',p_source,'read_only',true,'execution_authorized',false,
+  'external_experiences',reality_internal.read_ppf_saved_request_experiences_v1(
+   p_owner,p_source,reality_internal.ppf_saved_request_deadline_head_v1(p_owner,p_source),clock_timestamp()),
   'advisories',COALESCE((
    SELECT pg_catalog.jsonb_agg(x.value ORDER BY x.known_at DESC)
    FROM (
@@ -354,6 +398,10 @@ CREATE OR REPLACE FUNCTION public.reality_read_saved_request_universe_advisories
      AND a.universe_decision->>'event_id'=a.expectation_id::text
      AND a.universe_decision->>'source_ref'='supabase:reality_chat_messages:'||p_source::text
      AND a.universe_decision->>'evidence_receipt_sha256'=a.observation->>'receipt_sha256'
+     AND (a.universe_decision->>'experience_basis_sha256' IS NULL OR
+      a.universe_decision->>'experience_basis_sha256'=reality_internal.ppf_experience_basis_v1(
+       reality_internal.read_ppf_saved_request_experiences_v1(p_owner,p_source,a.source_head,
+        (a.observation->>'observed_at')::timestamptz)))
      AND CASE WHEN pg_catalog.jsonb_typeof(a.universe_decision->'decision'->'findings')='array'
           THEN pg_catalog.jsonb_array_length(a.universe_decision->'decision'->'findings') BETWEEN 1 AND 2 ELSE false END
     ORDER BY (a.universe_decision->>'recorded_at')::timestamptz DESC,a.expectation_id
@@ -414,3 +462,4 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION public.reality_isolate_universe_deadline_delivery_v1(text,uuid,text,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_isolate_universe_deadline_delivery_v1(text,uuid,text,jsonb) TO service_role;
+

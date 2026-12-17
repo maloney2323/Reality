@@ -140,6 +140,58 @@ test('a business wake uses fresh Calendar evidence and independent learning in t
   }});}
  });
  assert.equal((await verify(notice)).status,'EXTERNAL_OUTCOME_VERIFICATION_RECORDED');
+ // Carry the same verifier-produced receipt into the other real reasoning
+ // entry points. Only the private Ledger and model I/O are substituted.
+ const {reasonAboutSavedWork}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const {stimulateStandaloneUniverse}=await import('../src/reality-governed-auto-trigger-v1.0.js');
+ const ownerId=scope.owner_id,sourceId=uuid(30),requestId=uuid(31),expectationId=uuid(32);
+ const source_ref='supabase:reality_chat_messages:'+sourceId;
+ const now=()=>Date.parse(at)+1000;
+ const packet={status:'EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES',owner_id:ownerId,
+  source_id:sourceId,advisories:[],...safe,external_experiences};
+ for(const withdrawn of [false,true]){
+  const result=await reasonAboutSavedWork({source:{source_ref,role:'user',request_id:requestId,text:'Does the new shift plan need a separate handover check?'},
+   requestId,ownerId,now,readback:{status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',execution_authorized:false,
+    evidence_refs:[source_ref],evidence_window:[{id:'handoff',observation:'Revised plan'}]},
+   deadlineAdvisories:packet,rereadDeadlineAdvisories:async()=>({...packet,external_experiences:withdrawn?[]:external_experiences}),
+   review:async({evidence})=>{
+    const lesson=JSON.parse(evidence.find(x=>x.id==='verified_experience_1').observation);
+    assert.equal(lesson.verification_id,uuid(12));
+    assert.equal(lesson.current_applicability_verified,false);
+    return {mode:'defer',reason:'The earlier report was disproven.',next_step:'',
+     evidence_ids:['handoff','verified_experience_1']};
+   }});
+  assert.equal(Boolean(result),!withdrawn);
+  const temporalScope={...common,kind:'TEMPORAL_OBSERVATION',owner_id:ownerId,event_id:expectationId,
+   source_ref,evidence_receipt_sha256:sha('b')};
+  const temporal={expectation_id:expectationId,source_id:sourceId,source_current:true,
+   source_head_sha256:sha('3'),expectation_receipt_sha256:sha('9'),observation_receipt_sha256:sha('b'),
+   due_at:'2026-03-01T23:59:00.000Z',known_at:at};
+  let checked=0,records=0;
+  const wake=await stimulateStandaloneUniverse({delivery:{kind:temporalScope.kind,event_id:expectationId,owner_id:ownerId,source_ref,evidence_receipt_sha256:sha('b')},now,
+   claimExact:async()=>({...temporalScope,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',
+    scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true}),
+   readExact:async()=>{const active=++checked===1||!withdrawn;
+    return {...temporalScope,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
+     observations:[{owner_id:ownerId,source_read_authorized:true,source_ref,
+      observation_receipt_sha256:sha('b'),evidence_basis_sha256:sha('3'),known_at:at,temporal}],
+     external_experiences:active?external_experiences:[],experience_basis_sha256:active?sha('f'):null};
+   },
+   review:async({evidence})=>{
+    assert.equal(JSON.parse(evidence[1].observation).verification_id,uuid(12));
+    return {mode:'defer',reason:'The elapsed deadline and earlier contradiction do not prove this outcome.',
+     next_step:'',evidence_ids:['evidence_1','evidence_2']};
+   },
+   recordExact:async request=>{
+    records++;
+    assert.equal(request.experience_basis_sha256,sha('f'));
+    return {...temporalScope,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
+     basis_sha256:request.basis_sha256,decision_sha256:request.decision_sha256,
+     decision_receipt_sha256:sha('d'),decision:request.decision};
+   }});
+  assert.equal(wake.status,withdrawn?'UNIVERSE_WAKE_BASIS_CHANGED':'UNIVERSE_WAKE_DECISION_RECORDED');
+  assert.equal(records,withdrawn?0:1);
+ }
  for(const [take,withdraw] of [[true,false],[false,false],[true,true]]){
   let saved=null,fetches=0,recorded=0,reads=0;
   const calendar=bindCalendarUniverseInquiry({now:()=>Date.parse(at)+500,
@@ -243,3 +295,4 @@ test('provider-neutral delivery reads only the exact receipt persisted by Ledger
   assert.equal(records,admitted?1:0);
  }
 });
+

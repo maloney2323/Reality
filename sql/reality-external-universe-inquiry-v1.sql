@@ -123,6 +123,68 @@ END $verify$;
 REVOKE ALL ON FUNCTION reality_internal.record_independent_external_outcome_v1(uuid,uuid,jsonb)
  FROM PUBLIC,anon,authenticated,service_role;
 
+-- Private Ledger links capture the exact approved relationship; no caller
+-- of Chat, a delivery, or a reasoner can create one. No links are seeded.
+CREATE TABLE IF NOT EXISTS reality_internal.ppf_verified_experience_scope_v1(
+ owner_id uuid NOT NULL, chat_source_id uuid NOT NULL, chat_source_head text NOT NULL,
+ target_event_id uuid NOT NULL, target_receipt_sha256 text NOT NULL,
+ verifier_source_ref text NOT NULL, valid_until timestamptz NOT NULL,
+ revoked_at timestamptz,
+ PRIMARY KEY(owner_id,chat_source_id,chat_source_head,target_event_id),
+ CHECK(chat_source_head ~ '^sha256:[a-f0-9]{64}$'),
+ CHECK(target_receipt_sha256 ~ '^sha256:[a-f0-9]{64}$')
+);
+ALTER TABLE reality_internal.ppf_verified_experience_scope_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON reality_internal.ppf_verified_experience_scope_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+-- One projection for all entries. A business adapter supplies its already
+-- established channel and revision; Chat and deadlines need an exact scope
+-- link. Both enforce live source consent as well as historical visibility.
+CREATE OR REPLACE FUNCTION reality_internal.read_ppf_verified_experiences_v1(
+ p_owner uuid,p_known_before timestamptz,p_channel uuid,p_revision text,
+ p_chat_source uuid,p_chat_head text
+) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $scope$
+ SELECT coalesce(jsonb_agg(x.item ORDER BY x.known_at DESC,x.event_id),'[]'::jsonb)
+ FROM (
+  SELECT e.known_at,e.event_id,jsonb_build_object('observation',v.external_observation,
+    'verification',v.verifier_readback) AS item
+  FROM reality_internal.external_universe_verified_readback_v1 v
+  JOIN reality_internal.external_business_observation_outbox_v1 e ON e.event_id=v.target_event_id
+  JOIN reality_internal.calendar_evidence_wake_v1 ew ON ew.wake_sha256=e.intake_wake_sha256
+  JOIN reality_internal.calendar_evidence_watch_v1 w ON w.channel_id=ew.channel_id
+    AND w.owner_id=e.owner_id AND w.channel_revision=ew.envelope->>'channel_revision'
+  JOIN reality_internal.owner_routine_delegations_v1 g ON g.owner_id=e.owner_id
+    AND g.activated_at=w.grant_activated_at AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+  WHERE e.owner_id=p_owner AND e.known_at<p_known_before
+    AND (v.verifier_readback->>'verified_at')::timestamptz<=p_known_before
+    AND w.revoked_at IS NULL AND w.expires_at>clock_timestamp() AND g.enabled AND g.expires_at>clock_timestamp()
+    AND ((p_channel IS NOT NULL AND p_chat_source IS NULL
+      AND w.channel_id=p_channel AND w.channel_revision=p_revision)
+     OR (p_channel IS NULL AND p_chat_source IS NOT NULL AND EXISTS(
+      SELECT 1 FROM reality_internal.ppf_verified_experience_scope_v1 link
+      WHERE link.owner_id=p_owner AND link.chat_source_id=p_chat_source
+       AND link.chat_source_head=p_chat_head AND link.target_event_id=e.event_id
+       AND link.target_receipt_sha256=e.evidence_receipt_sha256
+       AND link.verifier_source_ref=v.verifier_readback->>'source_ref'
+       AND link.revoked_at IS NULL AND link.valid_until>clock_timestamp()
+      FOR SHARE OF link NOWAIT)))
+    AND v.external_observation->>'owner_id'=p_owner::text
+    AND v.external_observation->>'source_ref'=e.source_ref
+    AND v.external_observation->>'observation_id'=e.event_id::text
+    AND v.external_observation->>'receipt_sha256'=e.evidence_receipt_sha256
+    AND v.verifier_readback->>'owner_id'=p_owner::text
+    AND v.verifier_readback->>'target_observation_id'=e.event_id::text
+    AND v.verifier_readback->>'target_receipt_sha256'=e.evidence_receipt_sha256
+    AND v.external_observation->>'claim'=e.observation
+    AND v.verifier_readback->>'target_claim_sha256'=
+      'sha256:'||encode(sha256(convert_to(to_json(e.observation)::text,'UTF8')),'hex')
+    AND v.verifier_readback->>'standing'='CURRENT_VERIFIED'
+  ORDER BY e.known_at DESC,e.event_id LIMIT 2 FOR SHARE OF v,w,g NOWAIT
+ ) x
+$scope$;
+REVOKE ALL ON FUNCTION reality_internal.read_ppf_verified_experiences_v1(uuid,timestamptz,uuid,text,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE OR REPLACE FUNCTION reality_internal.external_universe_inquiry_v1(p_phase text,p jsonb)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $fn$
 DECLARE
@@ -277,21 +339,8 @@ BEGIN
 
  -- Only independently written readbacks for earlier, source-scoped events
  -- enter a later inquiry. A withdrawn result changes the recorded basis.
- SELECT coalesce(jsonb_agg(x.item ORDER BY x.known_at DESC,x.event_id),'[]'::jsonb) INTO experiences
- FROM (SELECT e.known_at,e.event_id,
-  jsonb_build_object('observation',v.external_observation,'verification',v.verifier_readback) AS item
-  FROM reality_internal.external_universe_verified_readback_v1 v
-  JOIN reality_internal.external_business_observation_outbox_v1 e ON e.event_id=v.target_event_id
-  JOIN reality_internal.calendar_evidence_wake_v1 ew ON ew.wake_sha256=e.intake_wake_sha256
-  WHERE e.owner_id=anchor.owner_id AND e.known_at<anchor.known_at
-    AND ew.channel_id=w.channel_id AND ew.envelope->>'channel_revision'=w.channel_revision
-    AND v.external_observation->>'owner_id'=anchor.owner_id::text
-    AND v.external_observation->>'source_ref'=e.source_ref
-    AND v.external_observation->>'observation_id'=e.event_id::text
-    AND v.external_observation->>'receipt_sha256'=e.evidence_receipt_sha256
-    AND v.verifier_readback->>'owner_id'=anchor.owner_id::text
-    AND v.verifier_readback->>'standing'='CURRENT_VERIFIED'
-  ORDER BY e.known_at DESC,e.event_id LIMIT 2) x;
+ experiences:=reality_internal.read_ppf_verified_experiences_v1(
+  anchor.owner_id,anchor.known_at,w.channel_id,w.channel_revision,NULL,NULL);
  fingerprint:='sha256:'||encode(sha256(convert_to(jsonb_build_array(snapshot,prior,listed_option,experiences)::text,'UTF8')),'hex');
 
  IF p_phase IN ('fresh_reserve','fresh_current','fresh_access','fresh_commit') THEN
@@ -430,3 +479,4 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION public.reality_isolate_external_universe_delivery_v1(text,uuid,uuid,text,text,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_isolate_external_universe_delivery_v1(text,uuid,uuid,text,text,jsonb) TO service_role;
+

@@ -200,7 +200,7 @@ export default async function handler(req,res){
     const {evidence:readback,memory,timeObservations,deadlineAdvisories,rereadDeadlineAdvisories}=await readSavedWorkUniverse({session,conversationId,source,
      requestId:targetRequestId,advisory:savedWorkAdvisory});
     const apiKey=savedWorkAdvisory?(process.env.REALITY_STANDALONE_OPENAI_API_KEY||process.env.OPENAI_API_KEY):null;
-    const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,memory,timeObservations,deadlineAdvisories,rereadDeadlineAdvisories,
+    const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,memory,timeObservations,deadlineAdvisories,rereadDeadlineAdvisories,ownerId:session.user_id,
      review:context=>reviewSavedWorkInquiry({...context,apiKey,model:process.env.REALITY_CHAT_OPENAI_MODEL})}):null;
     return res.status(200).json({ok:true,conversation_id:conversationId,request_id:targetRequestId,
      universe_readback:readback,...(savedWorkAdvisory?{universe_advisory:advisory,
@@ -960,3 +960,4 @@ export default async function handler(req,res){
   }
  }
 }
+

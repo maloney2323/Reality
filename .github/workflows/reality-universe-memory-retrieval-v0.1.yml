@@ -16,6 +16,7 @@ on:
       - 'test/reality-calendar-evidence-queue-binding-v1.test.js'
       - 'sql/reality-calendar-evidence-delivery-v1.sql'
       - 'sql/reality-external-universe-inquiry-v1.sql'
+      - 'sql/reality-ppf-saved-request-deadlines-v1.sql'
       - 'src/reality-independent-external-outcome-readback-v1.js'
       - 'test/reality-independent-external-outcome-readback-v1.test.js'
       - 'src/reality-external-universe-inquiry-queue-v1.js'
@@ -43,6 +44,7 @@ on:
       - 'test/reality-calendar-evidence-queue-binding-v1.test.js'
       - 'sql/reality-calendar-evidence-delivery-v1.sql'
       - 'sql/reality-external-universe-inquiry-v1.sql'
+      - 'sql/reality-ppf-saved-request-deadlines-v1.sql'
       - 'src/reality-independent-external-outcome-readback-v1.js'
       - 'test/reality-independent-external-outcome-readback-v1.test.js'
       - 'src/reality-external-universe-inquiry-queue-v1.js'
@@ -90,7 +92,7 @@ jobs:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           mkdir -p "$RUNNER_TEMP/calendar-db"/{sql,test,supabase/migrations}
-          cp sql/reality-calendar-evidence-delivery-v1.sql sql/reality-external-universe-inquiry-v1.sql "$RUNNER_TEMP/calendar-db/sql/"
+          cp sql/reality-calendar-evidence-delivery-v1.sql sql/reality-external-universe-inquiry-v1.sql sql/reality-ppf-saved-request-deadlines-v1.sql "$RUNNER_TEMP/calendar-db/sql/"
           cp test/reality-calendar-evidence-delivery-v1.pg.sql "$RUNNER_TEMP/calendar-db/test/"
           cp supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql "$RUNNER_TEMP/calendar-db/supabase/migrations/"
           docker cp "$RUNNER_TEMP/calendar-db" "$POSTGRES_CONTAINER:/tmp/calendar-db"
@@ -142,3 +144,4 @@ jobs:
           REALITY_PPF_QUALIFICATION_MODEL: gpt-4.1-mini
           REALITY_PPF_COMPARISON_MODEL: gpt-6.3-astra
         run: node scripts/qualify-reality-universe-relations-v1.mjs
+

@@ -55,8 +55,10 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
   // Keep the installed private signature. The record-only basis argument
   // carries the asserted predecessor separately; the Ledger checks both
   // while holding the exact source and inquiry grant.
-  const recordingBasis=phase==='record'&&r.prior_advisory_receipt_sha256?
-   r.basis_sha256+'|'+r.prior_advisory_receipt_sha256:r.basis_sha256??null;
+  const recordingBasis=phase==='record'&&r.experience_basis_sha256?
+   [r.basis_sha256,r.prior_advisory_receipt_sha256??'',r.experience_basis_sha256].join('|'):
+   phase==='record'&&r.prior_advisory_receipt_sha256?
+    r.basis_sha256+'|'+r.prior_advisory_receipt_sha256:r.basis_sha256??null;
   const value=(await ledger.query(
    'select reality_internal.ppf_saved_request_universe_inquiry_v1($1,$2,$3,$4,$5,$6,$7,$8) as value',
    [phase,r.owner_id,r.event_id,r.source_ref,r.evidence_receipt_sha256,
@@ -157,3 +159,4 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
   queueCallback: queue.handleNodeCallback(deliverAuthenticated)
  };
 }
+

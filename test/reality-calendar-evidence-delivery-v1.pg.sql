@@ -7,6 +7,12 @@ CREATE ROLE service_role;
 \ir ../supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql
 \ir ../sql/reality-calendar-evidence-delivery-v1.sql
 \ir ../sql/reality-external-universe-inquiry-v1.sql
+CREATE TABLE public.reality_chat_messages (
+ id uuid PRIMARY KEY, user_id uuid NOT NULL, conversation_id uuid NOT NULL,
+ request_id uuid NOT NULL, role text NOT NULL, content text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+\ir ../sql/reality-ppf-saved-request-deadlines-v1.sql
 
 DO $$
 DECLARE
@@ -17,6 +23,9 @@ DECLARE
  hash text:='sha256:'||repeat('a',64);
  other text:='sha256:'||repeat('b',64);
  proof jsonb; produced jsonb; target uuid;
+ chat uuid:=gen_random_uuid(); deadline uuid:=gen_random_uuid();
+ head text; expectation jsonb; deadline_receipt text; deadline_claim uuid;
+ deadline_basis text; deadline_window jsonb; manual_window jsonb; deadline_ref text;
  wake jsonb; wake2 jsonb; lease jsonb; delivery jsonb; act jsonb; obs jsonb; pag jsonb; result jsonb;
 BEGIN
  IF has_function_privilege('service_role','reality_internal.calendar_evidence_delivery_v1(text,uuid,jsonb)','EXECUTE')
@@ -299,6 +308,52 @@ BEGIN
   OR reality_internal.record_independent_external_outcome_v1(owner,target,proof) IS DISTINCT FROM produced
   OR reality_internal.record_independent_external_outcome_v1(owner,target,proof||'{"outcome_check":"MATCH"}') IS NOT NULL
  THEN RAISE EXCEPTION 'verifier did not issue one exact immutable receipt'; END IF;
+ -- The same independent receipt reaches business, deadline, and manual entry.
+ INSERT INTO public.reality_chat_messages VALUES(chat,owner,gen_random_uuid(),gen_random_uuid(),
+  'user','A revised expectation for the same arrival.',clock_timestamp()-interval '3 minutes');
+ head:=reality_internal.ppf_saved_request_deadline_head_v1(owner,chat);
+ IF public.reality_read_saved_request_universe_advisories_v1(owner,chat)->'external_experiences'<>'[]'
+ THEN RAISE EXCEPTION 'same owner alone exposed business evidence'; END IF;
+ INSERT INTO reality_internal.ppf_verified_experience_scope_v1(owner_id,chat_source_id,chat_source_head,
+  target_event_id,target_receipt_sha256,verifier_source_ref,valid_until)
+ VALUES(owner,chat,head,target,proof->>'target_receipt_sha256',proof->>'source_ref',clock_timestamp()+interval '1 hour');
+ manual_window:=public.reality_read_saved_request_universe_advisories_v1(owner,chat)->'external_experiences';
+ IF manual_window #>> '{0,verification,verification_id}' IS DISTINCT FROM produced->>'verification_id'
+  OR public.reality_read_saved_request_universe_advisories_v1(connection,chat)->'external_experiences'<>'[]'
+  OR reality_internal.read_ppf_saved_request_experiences_v1(owner,chat,head,
+    (proof->>'verified_at')::timestamptz-interval '1 microsecond')<>'[]'
+ THEN RAISE EXCEPTION 'shared receipt unavailable, foreign, or appeared before verification'; END IF;
+ expectation:=reality_internal.confirm_ppf_saved_request_deadline_v1(owner,chat,deadline,
+  clock_timestamp()-interval '1 minute',head,clock_timestamp()-interval '2 minutes');
+ deadline_receipt:=reality_internal.observe_ppf_saved_request_deadline_v1(deadline,
+  expectation->>'expectation_receipt_sha256')->>'receipt';
+ deadline_ref:='supabase:reality_chat_messages:'||chat;
+ UPDATE reality_internal.owner_routine_delegations_v1 SET max_daily_inquiries=daily_reserved+1 WHERE owner_id=owner;
+ deadline_claim:=(reality_internal.ppf_saved_request_universe_inquiry_v1('claim',owner,deadline,deadline_ref,
+  deadline_receipt,NULL,NULL,NULL)->>'claim_id')::uuid;
+ deadline_window:=reality_internal.ppf_saved_request_universe_inquiry_v1('read',owner,deadline,deadline_ref,
+  deadline_receipt,deadline_claim,NULL,NULL);
+ deadline_basis:=other||'||'||(deadline_window->>'experience_basis_sha256');
+ IF deadline_window->'external_experiences' IS DISTINCT FROM manual_window
+  OR reality_internal.ppf_saved_request_universe_inquiry_v1('record',owner,deadline,deadline_ref,
+   deadline_receipt,deadline_claim,other,d) IS NOT NULL
+ THEN RAISE EXCEPTION 'deadline missed shared verified basis or recorded without it'; END IF;
+ BEGIN
+  UPDATE reality_internal.ppf_verified_experience_scope_v1 SET revoked_at=clock_timestamp() WHERE chat_source_id=chat;
+  IF public.reality_read_saved_request_universe_advisories_v1(owner,chat)->'external_experiences'<>'[]'
+   OR reality_internal.ppf_saved_request_universe_inquiry_v1('record',owner,deadline,deadline_ref,
+    deadline_receipt,deadline_claim,deadline_basis,d) IS NOT NULL
+  THEN RAISE EXCEPTION 'revoked cross-entry link still in use'; END IF;
+  RAISE EXCEPTION 'synthetic link rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic link rollback' THEN RAISE; END IF;
+ END;
+ IF reality_internal.ppf_saved_request_universe_inquiry_v1('record',owner,deadline,deadline_ref,
+  deadline_receipt,deadline_claim,deadline_basis,replace(d,'["evidence_1"]','["evidence_1","evidence_2"]'))
+  ->>'status' IS DISTINCT FROM 'UNIVERSE_WAKE_DECISION_RECORDED'
+ THEN RAISE EXCEPTION 'shared receipt could not be cited in deadline decision'; END IF;
+ IF jsonb_array_length(public.reality_read_saved_request_universe_advisories_v1(owner,chat)->'advisories')<>1
+ THEN RAISE EXCEPTION 'manual could not recover the current deadline advice'; END IF;
  UPDATE reality_internal.owner_routine_delegations_v1 SET max_daily_inquiries=daily_reserved+2 WHERE owner_id=owner;
  INSERT INTO reality_internal.external_business_observation_outbox_v1(intake_wake_sha256,source_provider,owner_id,
    source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation,private_provider_event_id)
@@ -310,7 +365,8 @@ BEGIN
  act:=result||jsonb_build_object('claim_id',inquiry->>'claim_id');
  evidence:=reality_internal.external_universe_inquiry_v1('read',act);
  option_sha:=evidence->'authorized_read_options'->0->>'basis_sha256';
- IF option_sha IS NULL OR evidence->'external_experiences'->0->'verification'->>'disposition' IS DISTINCT FROM 'DISPROVEN'
+ IF option_sha IS NULL OR evidence->'external_experiences' IS DISTINCT FROM manual_window
+  OR evidence->'external_experiences'->0->'verification'->>'disposition' IS DISTINCT FROM 'DISPROVEN'
   OR evidence::text LIKE '%business_event-1%' OR has_table_privilege('service_role',
    'reality_internal.external_universe_verified_readback_v1','INSERT')
   OR public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'universe','verify',act) IS NOT NULL
@@ -346,6 +402,8 @@ BEGIN
  BEGIN
   UPDATE reality_internal.external_universe_verified_readback_v1 SET verifier_readback=jsonb_set(verifier_readback,'{standing}','"WITHDRAWN"');
   IF reality_internal.external_universe_inquiry_v1('record',act) IS NOT NULL
+   OR public.reality_read_saved_request_universe_advisories_v1(owner,chat)->'external_experiences'<>'[]'
+   OR public.reality_read_saved_request_universe_advisories_v1(owner,chat)->'advisories'<>'[]'
    OR reality_internal.record_independent_external_outcome_v1(owner,target,proof) IS NOT NULL
   THEN RAISE EXCEPTION 'withdrawn learning recorded or reinstated'; END IF;
   RAISE EXCEPTION 'synthetic verification rollback';
@@ -378,3 +436,4 @@ BEGIN
  THEN RAISE EXCEPTION 'new grant silently revived prior watch'; END IF;
 END $$;
 ROLLBACK;
+
