@@ -66,3 +66,17 @@ test('RPC allowlist retains distinct exact function names with no empty regex br
  assert.doesNotMatch(allowlist,/\|\||\(\?:\||\|\)/);
  assert.doesNotMatch(file,/read_chat_work_for_owner_v1record_current_shift_weekly_investigation_v1/);
 });
+
+test('the exact owner temporal and saved-turn advisory reads cross the trusted RPC boundary',async()=>{
+ for(const name of ['reality_read_owner_universe_time_observations_v1','reality_read_saved_request_universe_advisories_v1']){
+  let read=0;
+  const receipt=await shiftRpc(db,name,{},{fetchImpl:async(url,opts)=>{
+   read++;
+   assert.equal(url,db.url+'/rest/v1/rpc/'+name);
+   assert.equal(opts.redirect,'error');
+   return {ok:true,json:async()=>({read_only:true,execution_authorized:false})};
+  }});
+  assert.equal(read,1);
+  assert.deepEqual(receipt,{read_only:true,execution_authorized:false});
+ }
+});
