@@ -40,11 +40,37 @@ export async function configureIsolatedIndependentOutcomeVerifier({
  if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
     env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
     env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();
- let cfg,url;
- try{
-  cfg=JSON.parse(env.REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER||'null');
-  url=new URL(cfg?.proof_url);
- }catch{throw unavailable();}
+ let configured;
+ try{configured=JSON.parse(env.REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER||'null');}
+ catch{throw unavailable();}
+ // Keep the original single-target form. A deployment can also carry a
+ // bounded set of separately attested scopes, without rebinding it for each
+ // outcome. The notice can only select an already configured exact target.
+ const bindings=Array.isArray(configured)?configured:[configured];
+ if(bindings.length===0||bindings.length>16)throw unavailable();
+ const auth=privateChatConfig(env);
+ const byTarget=new Map();
+ for(const cfg of bindings){
+  const binding=bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable});
+  if(byTarget.has(binding.key))throw unavailable();
+  byTarget.set(binding.key,binding);
+ }
+ const queue=makeQueue?await makeQueue():new (await import('@vercel/queue')).QueueClient();
+ return {callback:queue.handleNodeCallback((notice,metadata)=>{
+  if(metadata?.topicName!==EXTERNAL_OUTCOME_TOPIC||!uuid.test(notice?.owner_id??'')||
+     !uuid.test(notice?.target_observation_id??'')||!sha.test(notice?.target_receipt_sha256??''))
+   return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
+  const binding=byTarget.get(targetKey(notice.owner_id,notice.target_observation_id));
+  if(!binding||binding.receipt!==notice.target_receipt_sha256||binding.until<=now())
+   return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
+  return binding.run(notice);
+ },{retry:()=>({afterSeconds:35})})};
+}
+
+const targetKey=(owner,target)=>owner+':'+target;
+function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
+ let url;
+ try{url=new URL(cfg?.proof_url);}catch{throw unavailable();}
  const {owner,target,receipt,allowance,source_system,source_ref,attestation,access_token}=cfg;
  const until=Date.parse(cfg.expires_at);
  if(!uuid.test(owner)||!uuid.test(target)||!sha.test(receipt)||!uuid.test(allowance)||
@@ -53,8 +79,7 @@ export async function configureIsolatedIndependentOutcomeVerifier({
     !source_ref.startsWith('provider:'+source_system+':')||source_ref.length<=10+source_system.length||
     url.protocol!=='https:'||url.username||url.password||url.hash||
     typeof access_token!=='string'||!(/^[\x21-\x7e]{1,4096}$/).test(access_token)||
-    !Number.isFinite(until)||until<=now())throw unavailable();
- const auth=privateChatConfig(env);
+    !Number.isFinite(until))throw unavailable();
  const db=readDatabase({user_id:owner,config:auth},env);
  if(db?.strictSecrets!==true||db.project!==isolate||db.url!==auth.url||!db.secretKey||
     url.origin===new URL(auth.url).origin)throw unavailable();
@@ -96,11 +121,5 @@ export async function configureIsolatedIndependentOutcomeVerifier({
   return json(r,8192);
  }]]);
  const run=bindLedgerIndependentExternalOutcomeReadback({ledger,sourceReaders:readers,now});
- const queue=makeQueue?await makeQueue():new (await import('@vercel/queue')).QueueClient();
- return {callback:queue.handleNodeCallback((notice,metadata)=>{
-  if(metadata?.topicName!==EXTERNAL_OUTCOME_TOPIC||notice?.owner_id!==owner||
-     notice?.target_observation_id!==target||notice?.target_receipt_sha256!==receipt)
-   return noEffect('EXTERNAL_OUTCOME_NOTICE_NOT_ADMITTED');
-  return run(notice);
- },{retry:()=>({afterSeconds:35})})};
+ return {key:targetKey(owner,target),receipt,until,run};
 }
