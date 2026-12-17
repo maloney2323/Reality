@@ -7394,6 +7394,26 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
    panel.setAttribute('role','status');
    if(workReadbackHost!==thread)workReadbackHost.append(panel);
   }
+function appendIsolatedRehearsalReview(host,m,review){
+ if(m.role!=='user'||review?.status!=='ISOLATED_REHEARSAL_SCOPE_REVIEW_ONLY'||
+    review.request_id!==m.request_id||review.source_ref!==m.source_ref||
+    review.shift_started!==false||review.execution_authorized!==false||
+    review.installation_authorized!==false||review.signed_approval_ready!==false||
+    typeof review.scope!=='string'||typeof review.finish!=='string'||
+    !/^https:\/\/github\.com\/maloney2323\/Reality\/blob\/[a-f0-9]{40}\/docs\/reality-isolated-same-shift-rehearsal-v1\.md$/.test(review.plan_url||''))return false;
+ if(host.querySelector('.reality-isolated-rehearsal-review'))return true;
+ const card=bubble('assistant',review.scope+' '+review.finish+
+   ' Scope only. This is not a signed approval and does not start a shift.');
+ card.classList.add('reality-isolated-rehearsal-review');
+ card.querySelector('.label').textContent='Reality · '+review.job_id+' scope review';
+ card.setAttribute('role','status');
+ const link=document.createElement('a');
+ link.href=review.plan_url;
+ link.textContent='Open the pinned rehearsal plan';
+ card.append(link);
+ host.append(card);
+ return true;
+}
   // Only show missing replies reported by the authenticated owner-scoped
   // readback. These notices are NOT model answers or work receipts.
   const replyReadback=data.reply_readback;
@@ -7812,6 +7832,8 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
       if(source&&answer){
        status('Saved answer retrieved.');
        await loadSaved();
+      }else if(source&&appendIsolatedRehearsalReview(notice,message,outcome.isolated_rehearsal_review)){
+       explanation.textContent='Your request is saved. The rehearsal scope is available below.';
       }else{
        explanation.textContent=source?'No saved answer is available. Your message remains saved.':
         'Saved conversation could not be checked. Your message has not been resubmitted.';
@@ -7821,6 +7843,7 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
      }finally{retry.disabled=false;}
     };
     notice.append(heading,explanation,retry);
+    appendIsolatedRehearsalReview(notice,message,data.isolated_rehearsal_review);
     thread.append(notice);
    }
   }

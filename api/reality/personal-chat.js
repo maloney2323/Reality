@@ -1,3 +1,4 @@
+import {isolatedRehearsalReview} from '../../src/reality-isolated-rehearsal-review-v1.js';
 import {readChatOwnerUniverseTimeObservations,readSavedRequestUniverseAdvisories} from './personal-time-horizon.js';
 import {chatVerifiedExperienceAvailable,readChatVerifiedExperienceChoices,readChatFreshEvidenceChoices,setChatVerifiedExperienceScope,setChatFreshEvidenceScope,bindChatFreshEvidence} from '../../src/reality-chat-verified-experience-approval-v1.js';
 import {reviewSavedWorkInquiry} from '../../src/reality-model-gateway-v0.1.js';
@@ -172,6 +173,7 @@ export default async function handler(req,res){
    return res.status(200).json({ok:true,conversation_id:conversationId,
     request_id:targetRequestId,messages:exact.messages,
     reply_readback:summarizeSavedChatReplyReadback(exact.messages),
+     isolated_rehearsal_review:isolatedRehearsalReview({session,conversationId,messages:exact.messages}),
     continuity:{history_source:'AUTHENTICATED_SUPABASE_RLS',
      recovered_messages:exact.messages.length,coverage:'EXACT_SAVED_REQUEST',
      older_messages_may_be_missing:null},
@@ -328,6 +330,7 @@ export default async function handler(req,res){
    return res.status(200).json({ok:true,conversation_id:conversationId,
     messages:history.messages,
     reply_readback:summarizeSavedChatReplyReadback(history.messages),
+     isolated_rehearsal_review:isolatedRehearsalReview({session,conversationId,messages:history.messages}),
     work_handoff:context.values.work_handoff,
     operational_incidents_readback:context.values.operational_incidents,
     original_work_readback:context.values.owner_originals,
