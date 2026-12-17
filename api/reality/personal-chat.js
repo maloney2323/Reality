@@ -9,7 +9,7 @@ import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigg
 import {collectOptionalChatEvidence,incidentReadCheck} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readMaintenanceChatProgress} from '../../src/reality-maintenance-chat-progress-v1.js';
 import {shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
-import {setChatVerifiedExperienceScope} from '../../src/reality-chat-verified-experience-approval-v1.js';
+import {chatVerifiedExperienceAvailable,readChatVerifiedExperienceChoices,setChatVerifiedExperienceScope} from '../../src/reality-chat-verified-experience-approval-v1.js';
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
  reconcileOwnerOriginalStatesForChat}
  from '../../src/reality-chat-self-visibility-v1.js';
@@ -177,6 +177,17 @@ export default async function handler(req,res){
     readback_scope:exact.status,
     work_execution_authorized:false,installation_authorized:false});
   }
+  if(req.method==='GET'&&String(req.query?.universe_verified_experience_choices||'')==='1'){
+   const requestId=String(req.query?.request_id||'');
+   if(!validUuid(requestId))fail('CHAT_REQUEST_ID_INVALID',400);
+   const exact=await readPrivateChatRequest(session,{conversationId,requestId});
+   const users=exact.messages.filter(x=>x.role==='user');
+   const result=users.length===1?await readChatVerifiedExperienceChoices({
+    session,db:resolvePrivateConversationDatabase(session),conversationId,requestId,source:users[0]
+   }):null;
+   return result?res.status(200).json({ok:true,conversation_id:conversationId,request_id:requestId,...result}):
+    res.status(409).json({ok:false,error:'UNIVERSE_VERIFIED_EXPERIENCE_CHOICES_UNAVAILABLE'});
+  }
   // A dedicated, explicit owner action. Do not interpret a message or a
   // model response as authority to use an independently verified receipt.
   if(req.method==='POST'&&Object.hasOwn(req.body??{},'universe_verified_experience_approval')){
@@ -223,7 +234,8 @@ export default async function handler(req,res){
     const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,memory,timeObservations,deadlineAdvisories,rereadDeadlineAdvisories,ownerId:session.user_id,
      review:context=>reviewSavedWorkInquiry({...context,apiKey,model:process.env.REALITY_CHAT_OPENAI_MODEL})}):null;
     return res.status(200).json({ok:true,conversation_id:conversationId,request_id:targetRequestId,
-     universe_readback:readback,...(savedWorkAdvisory?{universe_advisory:advisory,
+     universe_readback:readback,verified_experience_approval_available:chatVerifiedExperienceAvailable(),
+     ...(savedWorkAdvisory?{universe_advisory:advisory,
       universe_memory_status:memory?.status??'SCOPED_MEMORY_UNAVAILABLE_NOT_ABSENCE'}:{}),execution_authorized_by_chat:false,
      installation_authorized:false,production_changed:false});
    }

@@ -220,6 +220,33 @@ END $allowance$;
 REVOKE ALL ON FUNCTION reality_internal.read_exact_external_outcome_allowance_v1(uuid,uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
 
+-- Existing verifier receipts are terminal for this exact target. A replay
+-- does not reread the provider, even if the receipt was subsequently withdrawn.
+CREATE OR REPLACE FUNCTION reality_internal.read_external_outcome_verifier_replay_v1(
+ p_owner uuid,p_event uuid,p_receipt text,p_allowance jsonb
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $replay$
+DECLARE a jsonb; v jsonb; shape jsonb;
+BEGIN
+ a:=reality_internal.read_exact_external_outcome_allowance_v1(p_owner,p_event,p_receipt);
+ IF a IS NULL OR a IS DISTINCT FROM p_allowance THEN RETURN NULL; END IF;
+ shape:=a-'status'-'expires_at';
+ SELECT r.verifier_readback INTO v
+ FROM reality_internal.external_universe_verified_readback_v1 r
+ WHERE r.target_event_id=p_event FOR SHARE;
+ IF NOT FOUND THEN RETURN shape||jsonb_build_object('status','EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION'); END IF;
+ IF v->>'standing' IS DISTINCT FROM 'CURRENT_VERIFIED'
+   OR v->>'owner_id' IS DISTINCT FROM p_owner::text
+   OR v->>'target_receipt_sha256' IS DISTINCT FROM p_receipt
+   OR v->>'target_claim_sha256' IS DISTINCT FROM a->>'target_claim_sha256'
+   OR v->>'source_system' IS DISTINCT FROM a->>'source_system'
+   OR v->>'source_ref' IS DISTINCT FROM a->>'source_ref'
+ THEN RETURN NULL; END IF;
+ RETURN shape||jsonb_build_object('status','EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED',
+  'receipt_sha256',v->>'receipt_sha256','verification_id',v->>'verification_id');
+END $replay$;
+REVOKE ALL ON FUNCTION reality_internal.read_external_outcome_verifier_replay_v1(uuid,uuid,text,jsonb)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 -- The host never keeps a transaction open across provider I/O. The verified
 -- result is admitted only while the exact allowance is held in this write.
 CREATE OR REPLACE FUNCTION reality_internal.record_external_outcome_under_allowance_v1(
@@ -334,6 +361,55 @@ END $link$;
 REVOKE ALL ON FUNCTION public.reality_set_saved_chat_verified_experience_scope_v1(uuid,uuid,uuid,uuid,text,uuid,text,text,uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.reality_set_saved_chat_verified_experience_scope_v1(uuid,uuid,uuid,uuid,text,uuid,text,text,uuid,text)
+ TO service_role;
+
+-- Owner-only picker for an exact saved Reality Chat turn. This does not
+-- admit evidence to the model. The separate owner action records that link.
+CREATE OR REPLACE FUNCTION public.reality_read_saved_chat_verified_experience_choices_v1(
+ p_owner uuid,p_conversation uuid,p_request uuid,p_source uuid
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $choices$
+DECLARE head text; choices jsonb;
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.reality_chat_messages m
+   WHERE m.id=p_source AND m.user_id=p_owner AND m.conversation_id=p_conversation
+    AND m.request_id=p_request AND m.role='user') THEN RETURN NULL; END IF;
+ head:=reality_internal.ppf_saved_request_deadline_head_v1(p_owner,p_source);
+ IF head IS NULL THEN RETURN NULL; END IF;
+ SELECT coalesce(jsonb_agg(c.item ORDER BY c.recorded_at DESC,c.event_id),'[]'::jsonb) INTO choices
+ FROM (
+  SELECT v.recorded_at,e.event_id,jsonb_build_object(
+   'target_event_id',e.event_id,'target_receipt_sha256',e.evidence_receipt_sha256,
+   'verifier_receipt_sha256',v.verifier_readback->>'receipt_sha256',
+   'source_system',e.source_provider,'observation_preview',left(e.observation,160),
+   'disposition',v.verifier_readback->>'disposition','recorded_at',v.recorded_at,
+   'approval_id',l.approval_id) AS item
+  FROM reality_internal.external_business_observation_outbox_v1 e
+  JOIN reality_internal.external_universe_verified_readback_v1 v ON v.target_event_id=e.event_id
+  JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+   e.event_id,e.owner_id,e.evidence_receipt_sha256) w ON true
+  JOIN reality_internal.owner_routine_delegations_v1 g ON g.owner_id=p_owner AND g.enabled
+    AND g.activated_at=w.grant_activated_at AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+    AND least(g.expires_at,w.expires_at)>clock_timestamp()
+  LEFT JOIN reality_internal.ppf_verified_experience_scope_v1 l ON l.owner_id=p_owner
+   AND l.chat_source_id=p_source AND l.chat_source_head=head AND l.target_event_id=e.event_id
+  WHERE e.owner_id=p_owner AND v.external_observation->>'owner_id'=p_owner::text
+   AND v.verifier_readback->>'owner_id'=p_owner::text
+   AND v.verifier_readback->>'target_receipt_sha256'=e.evidence_receipt_sha256
+   AND v.verifier_readback->>'standing'='CURRENT_VERIFIED'
+   AND v.verifier_readback->>'disposition' IN ('CONFIRMED','DISPROVEN')
+   AND (l.target_event_id IS NULL OR (l.approval_id IS NOT NULL AND l.revoked_at IS NULL
+    AND l.valid_until>clock_timestamp() AND l.approval_source_scope_id=w.scope_id
+    AND l.approval_source_scope_revision=w.scope_revision AND l.approval_grant_activated_at=g.activated_at
+    AND l.approval_verifier_receipt_sha256=v.verifier_readback->>'receipt_sha256'))
+  ORDER BY v.recorded_at DESC,e.event_id LIMIT 5
+ ) c;
+ RETURN jsonb_build_object('status','EXACT_CHAT_VERIFIED_EXPERIENCE_CHOICES',
+  'owner_id',p_owner,'chat_source_id',p_source,'source_head_sha256',head,'choices',choices,
+  'provider_read_authorized',false,'execution_authorized',false);
+END $choices$;
+REVOKE ALL ON FUNCTION public.reality_read_saved_chat_verified_experience_choices_v1(uuid,uuid,uuid,uuid)
+ FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.reality_read_saved_chat_verified_experience_choices_v1(uuid,uuid,uuid,uuid)
  TO service_role;
 
 -- One projection for all entries. A business adapter supplies its already

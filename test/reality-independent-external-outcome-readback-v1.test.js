@@ -96,6 +96,11 @@ test('the native verifier binding sends the exact read allowance back to the ato
     assert.deepEqual(args,Object.values(scope));f.calls.push('allowance');
     return {rows:[{value:f.allowance}]};
    }
+   if(sql.includes('read_external_outcome_verifier_replay_v1')){
+    assert.deepEqual(args.slice(0,3),Object.values(scope));
+    assert.deepEqual(JSON.parse(args[3]),f.allowance);f.calls.push('replay lookup');
+    return {rows:[{value:{...f.allowance,status:'EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION'}}]};
+   }
    assert.match(sql,/record_external_outcome_under_allowance_v1/);
    assert.deepEqual(JSON.parse(args[3]),f.allowance);
    f.calls.push('atomic write');
@@ -106,6 +111,25 @@ test('the native verifier binding sends the exact read allowance back to the ato
   }};
   const run=bindLedgerIndependentExternalOutcomeReadback({ledger,now,sourceReaders:f.params.sourceReaders});
   assert.equal((await run(scope)).status,revoked?'EXTERNAL_OUTCOME_READ_BASIS_CHANGED':'EXTERNAL_OUTCOME_VERIFICATION_RECORDED');
-  assert.deepEqual(f.calls,['target','allowance','source','atomic write']);
+  assert.deepEqual(f.calls,['target','allowance','replay lookup','source','atomic write']);
+ }
+});
+
+test('handled or withdrawn native outcomes do not repeat the provider read',async()=>{
+ for(const recovered of [true,false]){
+  const f=createFixture();
+  const prior={...exact,...confined,status:'EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED',
+   verification_id:uuid(4),receipt_sha256:sha('d')};
+  const ledger={async query(sql,args){
+   if(sql.includes('read_external_outcome_verification_target_v1'))return f.params.ledger.query(sql,args);
+   if(sql.includes('read_exact_external_outcome_allowance_v1'))return {rows:[{value:f.allowance}]};
+   if(sql.includes('read_external_outcome_verifier_replay_v1'))return {rows:[{value:recovered?prior:null}]};
+   assert.fail('terminal target must not write a new outcome');
+  }};
+  const run=bindLedgerIndependentExternalOutcomeReadback({ledger,now,sourceReaders:f.params.sourceReaders});
+  const result=await run(scope);
+  assert.equal(result.status,recovered?'EXTERNAL_OUTCOME_VERIFICATION_RECORDED':'EXTERNAL_OUTCOME_NOT_OPEN_FOR_VERIFICATION');
+  assert.equal(result.recovered,recovered?true:undefined);
+  assert.deepEqual(f.calls,['target']);
  }
 });

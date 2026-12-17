@@ -11,10 +11,11 @@ const matches=(r,s,keys)=>keys.every(k=>r?.[k]===s[k]);
 const confined=r=>r?.read_only===true&&r.execution_authorized===false;
 const held=status=>Object.freeze({status,execution_authorized:false});
 
-export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowance,sourceReaders,withLockedAllowance,recordUnderAllowance,now=Date.now}={}){
+export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowance,sourceReaders,withLockedAllowance,recordUnderAllowance,readPriorOutcome,now=Date.now}={}){
  const atomicWrite=typeof recordUnderAllowance==='function'&&withLockedAllowance===undefined;
  const transactionWrite=typeof withLockedAllowance==='function'&&recordUnderAllowance===undefined;
  if(typeof ledger?.query!=='function'||typeof readCurrentAllowance!=='function'||!(atomicWrite||transactionWrite)||
+    (readPriorOutcome!==undefined&&typeof readPriorOutcome!=='function')||
     !(sourceReaders instanceof Map)||
     [...sourceReaders].some(([k,v])=>!provider.test(k)||typeof v!=='function')||typeof now!=='function')
   throw Error('EXTERNAL_OUTCOME_VERIFIER_BINDINGS_REQUIRED');
@@ -45,6 +46,18 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
   const allowance=await readCurrentAllowance(scope);
   if(!authorized(allowance))return held('EXTERNAL_OUTCOME_SOURCE_NOT_AUTHORIZED');
   const exact=Object.freeze({...scope,...Object.fromEntries(sourceFields.map(k=>[k,allowance[k]]))});
+  // Deliveries can be repeated after a lost response. A prior verified
+  // outcome is already the learning record, not a request to reread a provider.
+  if(readPriorOutcome){
+   const prior=await readPriorOutcome(scope,allowance);
+   if(prior?.status==='EXTERNAL_OUTCOME_PREVIOUSLY_VERIFIED'&&matches(prior,exact,[...fields,...sourceFields])&&
+      confined(prior)&&uuid.test(prior.verification_id??'')&&sha.test(prior.receipt_sha256??'')){
+    return Object.freeze({status:'EXTERNAL_OUTCOME_VERIFICATION_RECORDED',verification_id:prior.verification_id,
+     receipt_sha256:prior.receipt_sha256,recovered:true,execution_authorized:false});
+   }
+   if(prior?.status!=='EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION'||!confined(prior)||
+      !matches(prior,exact,[...fields,...sourceFields]))return held('EXTERNAL_OUTCOME_NOT_OPEN_FOR_VERIFICATION');
+  }
   const proof=await readers.get(exact.source_system)(exact);
   // A reported event, future expectation, unavailable source, or mere
   // same-provider echo cannot produce an independently checked outcome.
@@ -98,6 +111,11 @@ export function bindLedgerIndependentExternalOutcomeReadback({ledger,sourceReade
    return (await ledger.query(
     'select reality_internal.read_exact_external_outcome_allowance_v1($1,$2,$3) as value',
     fields.map(k=>scope[k])))?.rows?.[0]?.value;
+  },
+  async readPriorOutcome(scope,allowance){
+   return (await ledger.query(
+    'select reality_internal.read_external_outcome_verifier_replay_v1($1,$2,$3,$4::jsonb) as value',
+    [...fields.map(k=>scope[k]),JSON.stringify(allowance)]))?.rows?.[0]?.value;
   },
   async recordUnderAllowance({proof,allowance}){
    const result=await ledger.query(

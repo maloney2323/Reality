@@ -318,6 +318,13 @@ BEGIN
   approved_at timestamptz;
  BEGIN
   SELECT conversation_id,request_id INTO conv,req FROM public.reality_chat_messages WHERE id=chat;
+  IF public.reality_read_saved_chat_verified_experience_choices_v1(owner,conv,req,chat)
+      #>>'{choices,0,target_event_id}' IS DISTINCT FROM target::text
+   OR public.reality_read_saved_chat_verified_experience_choices_v1(connection,conv,req,chat) IS NOT NULL
+   OR public.reality_read_saved_chat_verified_experience_choices_v1(owner,conv,gen_random_uuid(),chat) IS NOT NULL
+   OR has_function_privilege('authenticated',
+    'public.reality_read_saved_chat_verified_experience_choices_v1(uuid,uuid,uuid,uuid)','EXECUTE')
+  THEN RAISE EXCEPTION 'authenticated owner did not get an exact separate picker'; END IF;
   IF has_function_privilege('authenticated',
     'public.reality_set_saved_chat_verified_experience_scope_v1(uuid,uuid,uuid,uuid,text,uuid,text,text,uuid,text)','EXECUTE')
    OR public.reality_set_saved_chat_verified_experience_scope_v1(connection,conv,req,chat,head,
@@ -335,6 +342,9 @@ BEGIN
    OR link_result IS DISTINCT FROM public.reality_set_saved_chat_verified_experience_scope_v1(owner,conv,req,chat,head,
       target,proof->>'target_receipt_sha256',produced->>'receipt_sha256',approval,'approve')
   THEN RAISE EXCEPTION 'exact evidence link was not non-authorizing and idempotent'; END IF;
+  IF public.reality_read_saved_chat_verified_experience_choices_v1(owner,conv,req,chat)
+      #>>'{choices,0,approval_id}' IS DISTINCT FROM approval::text
+  THEN RAISE EXCEPTION 'Chat picker could not independently read back the exact approval'; END IF;
   SELECT z.approved_at INTO approved_at FROM reality_internal.ppf_verified_experience_scope_v1 z
    WHERE z.approval_id=approval;
   IF reality_internal.read_ppf_saved_request_experiences_v1(owner,chat,head,approved_at-interval '1 microsecond')<>'[]'
@@ -540,6 +550,20 @@ BEGIN
  verified:=reality_internal.record_external_outcome_under_allowance_v1(own,prior_id,proof,allowance);
  IF verified->>'disposition' IS DISTINCT FROM 'CONFIRMED'
  THEN RAISE EXCEPTION 'generic external outcome not independently recorded'; END IF;
+ IF reality_internal.read_external_outcome_verifier_replay_v1(own,prior_id,stored_receipt,allowance)->>'receipt_sha256'
+    IS DISTINCT FROM verified->>'receipt_sha256'
+  OR reality_internal.read_external_outcome_verifier_replay_v1(own,prior_id,stored_receipt,allowance||
+      jsonb_build_object('source_grant_id',gen_random_uuid())) IS NOT NULL
+ THEN RAISE EXCEPTION 'verifier replay did not recover the exact authorized receipt'; END IF;
+ BEGIN
+  UPDATE reality_internal.external_universe_verified_readback_v1
+   SET verifier_readback=verifier_readback||'{"standing":"WITHDRAWN"}'::jsonb WHERE target_event_id=prior_id;
+  IF reality_internal.read_external_outcome_verifier_replay_v1(own,prior_id,stored_receipt,allowance) IS NOT NULL
+  THEN RAISE EXCEPTION 'the withdrawn outcome qualified for replay'; END IF;
+  RAISE EXCEPTION 'synthetic terminal-outcome rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic terminal-outcome rollback' THEN RAISE; END IF;
+ END;
 
  INSERT INTO reality_internal.external_business_observation_outbox_v1(
    event_id,intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation)

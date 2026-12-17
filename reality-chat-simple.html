@@ -2559,7 +2559,68 @@ async function authorizeShiftFromChat(command){
 function attachUniverseReadback(node,conversationId,requestId){
   const button=textNode('button','Check current evidence');
   const adviceButton=textNode('button','Ask Universe what to investigate');
-  button.type=adviceButton.type='button';
+  const evidenceButton=textNode('button','Choose a verified outcome to share');
+  button.type=adviceButton.type=evidenceButton.type='button';
+  evidenceButton.hidden=true;
+  const evidencePanel=document.createElement('div');
+  evidencePanel.setAttribute('aria-live','polite');
+  const loadChoices=async()=>{
+    evidenceButton.disabled=true;
+    evidencePanel.textContent='Checking verified outcomes…';
+    try{
+      const query=new URLSearchParams({conversation_id:conversationId,request_id:requestId,
+        universe_verified_experience_choices:'1'});
+      const data=await json(API+'?'+query,{signal:AbortSignal.timeout(10000)});
+      const digest=value=>typeof value==='string'&&/^sha256:[a-f0-9]{64}$/.test(value);
+      if(data.conversation_id!==conversationId||data.request_id!==requestId||
+         data.status!=='EXACT_CHAT_VERIFIED_EXPERIENCE_CHOICES'||data.provider_read_authorized!==false||
+         data.execution_authorized!==false||!digest(data.source_head_sha256)||
+         !Array.isArray(data.choices)||data.choices.length>5||
+         data.choices.some(c=>!uuid(c?.target_event_id)||!digest(c?.target_receipt_sha256)||
+           !digest(c?.verifier_receipt_sha256)||!['CONFIRMED','DISPROVEN'].includes(c?.disposition)||
+           typeof c.observation_preview!=='string'||typeof c.source_system!=='string'||
+           !(c.approval_id===null||uuid(c.approval_id))))throw Error('Universe choices unverified');
+      evidencePanel.replaceChildren(textNode('p',data.choices.length?
+        'Choose an independently verified outcome to share with this saved request and its deadline inquiries. This does not authorize new data collection or business actions.':
+        'No eligible verified outcomes are available to share for this request.'));
+      for(const item of data.choices){
+        const row=document.createElement('div');
+        const state=textNode('p',item.approval_id?'Shared with this request.':'Not shared with this request.');
+        const choice=textNode('button',item.approval_id?'Revoke sharing':'Share this outcome');
+        choice.type='button';
+        row.append(textNode('p',item.source_system+' · '+(item.disposition==='CONFIRMED'?'Confirmed':'Disproven')+
+          ': '+item.observation_preview),state,choice);
+        evidencePanel.append(row);
+        choice.addEventListener('click',async()=>{
+          if(choice.disabled)return;
+          choice.disabled=true;
+          const action=item.approval_id?'revoke':'approve';
+          const approvalId=item.approval_id||crypto.randomUUID();
+          try{
+            const result=await json(API,{method:'POST',signal:AbortSignal.timeout(10000),
+              headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({conversation_id:conversationId,request_id:requestId,
+                universe_verified_experience_approval:{action,approval_id:approvalId,
+                 source_head_sha256:data.source_head_sha256,target_event_id:item.target_event_id,
+                 target_receipt_sha256:item.target_receipt_sha256,verifier_receipt_sha256:item.verifier_receipt_sha256}})});
+            if(result.conversation_id!==conversationId||result.request_id!==requestId||
+               result.approval_id!==approvalId||result.target_event_id!==item.target_event_id||
+               result.provider_read_authorized!==false||result.execution_authorized!==false||
+               result.status!==(action==='approve'?'EXACT_CHAT_VERIFIED_EXPERIENCE_APPROVED':'EXACT_CHAT_VERIFIED_EXPERIENCE_REVOKED'))
+              throw Error('Universe link receipt unconfirmed');
+            item.approval_id=action==='approve'?approvalId:null;
+            state.textContent=action==='approve'?'Shared with this request.':'Sharing revoked.';
+            if(action==='approve'){choice.textContent='Revoke sharing';choice.disabled=false;}
+          }catch{
+            state.textContent='The result could not be confirmed. Refresh the outcomes before trying again.';
+          }
+        });
+      }
+    }catch{
+      evidencePanel.textContent='Verified outcomes could not be read.';
+    }finally{evidenceButton.disabled=false;}
+  };
+  evidenceButton.addEventListener('click',loadChoices);
   const report=document.createElement('div');
   report.setAttribute('role','status');
   const refresh=async(requestAdvice)=>{
@@ -2580,6 +2641,7 @@ function attachUniverseReadback(node,conversationId,requestId){
          ![v.past,v.present].every(value=>typeof value==='string'&&value.trim()))
         throw Error('Universe readback unavailable');
       report.replaceChildren(textNode('p','Past: '+v.past),textNode('p','Present: '+v.present));
+      evidenceButton.hidden=data.verified_experience_approval_available!==true;
       if(requestAdvice){
         const advice=data.universe_advisory;
         if(advice?.execution_authorized===false&&advice.installation_authorized===false&&advice.independently_verified===false&&
@@ -2598,7 +2660,7 @@ function attachUniverseReadback(node,conversationId,requestId){
   };
   button.addEventListener('click',()=>refresh(false));
   adviceButton.addEventListener('click',()=>refresh(true));
-  node.append(button,adviceButton,report);
+  node.append(button,adviceButton,evidenceButton,report,evidencePanel);
 }
 async function refreshHistory(id=active){
   if(pending)return;
