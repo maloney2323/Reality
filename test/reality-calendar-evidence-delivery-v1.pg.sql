@@ -452,12 +452,23 @@ BEGIN
  VALUES(hash,'google-calendar',owner,delivery->>'source_ref','sha256:'||repeat('5',64),'sha256:'||repeat('6',64),
    clock_timestamp(),'New event update.','business_event-1') RETURNING event_id INTO next_event;
  DECLARE conv uuid; req uuid; approval uuid:=gen_random_uuid(); rq jsonb; selected jsonb;
-  provider_req jsonb; committed jsonb; original_text text; exact_receipt text:='sha256:'||repeat('6',64);
+  provider_req jsonb; committed jsonb; choices jsonb; original_text text; exact_receipt text:='sha256:'||repeat('6',64);
  BEGIN
   SELECT conversation_id,request_id,content INTO conv,req,original_text FROM public.reality_chat_messages WHERE id=chat;
   rq:=jsonb_build_object('kind','SAVED_CHAT_INQUIRY','owner_id',owner,'request_id',req,
    'source_ref',deadline_ref,'source_basis_sha256','sha256:'||encode(sha256(convert_to(
     '['||to_json(deadline_ref)::text||','||to_json(original_text)::text||']','UTF8')),'hex'));
+  choices:=public.reality_read_saved_work_fresh_choices_v1(owner,conv,req,chat);
+  IF choices->>'status' IS DISTINCT FROM 'EXACT_SAVED_WORK_FRESH_CHOICES'
+   OR choices->'provider_read_authorized' IS DISTINCT FROM 'false'::jsonb
+   OR choices#>>'{entries,0,entry_id}' IS DISTINCT FROM req::text
+   OR choices#>>'{entries,0,state}' IS DISTINCT FROM 'AVAILABLE'
+   OR NOT EXISTS(SELECT FROM jsonb_array_elements(choices->'targets') n
+       WHERE n->>'target_event_id'=next_event::text AND n->>'target_receipt_sha256'=exact_receipt)
+   OR choices::text LIKE '%business_event-1%'
+   OR has_function_privilege('authenticated','public.reality_read_saved_work_fresh_choices_v1(uuid,uuid,uuid,uuid)','EXECUTE')
+   OR public.reality_read_saved_work_fresh_choices_v1(owner,gen_random_uuid(),req,chat) IS NOT NULL
+  THEN RAISE EXCEPTION 'picker omitted or exposed an exact eligible record'; END IF;
   IF public.reality_saved_chat_fresh_read_v1('claim',owner,rq) IS NOT NULL
    OR has_function_privilege('authenticated','public.reality_saved_chat_fresh_read_v1(text,uuid,jsonb)','EXECUTE')
    OR public.reality_set_saved_work_fresh_approval_v1(owner,gen_random_uuid(),req,chat,head,
@@ -492,6 +503,9 @@ BEGIN
   THEN RAISE EXCEPTION 'saved turn fresh evidence was not durable'; END IF;
   PERFORM public.reality_set_saved_work_fresh_approval_v1(owner,conv,req,chat,head,
      'SAVED_CHAT_INQUIRY',req,next_event,exact_receipt,approval,'revoke');
+  IF public.reality_read_saved_work_fresh_choices_v1(owner,conv,req,chat)#>>'{entries,0,state}'
+     IS DISTINCT FROM 'REVOKED'
+  THEN RAISE EXCEPTION 'picker could reoffer a revoked read'; END IF;
   IF public.reality_saved_chat_fresh_read_v1('read',owner,rq) IS NOT NULL
    OR public.reality_saved_chat_fresh_read_v1('claim',owner,rq) IS NOT NULL
   THEN RAISE EXCEPTION 'revoked fresh approval was reusable'; END IF;

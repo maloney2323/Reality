@@ -2621,6 +2621,85 @@ function attachUniverseReadback(node,conversationId,requestId){
     }finally{evidenceButton.disabled=false;}
   };
   evidenceButton.addEventListener('click',loadChoices);
+  const freshButton=textNode('button','Manage one-time evidence reads');
+  freshButton.type='button';
+  freshButton.hidden=true;
+  const freshPanel=document.createElement('div');
+  freshPanel.setAttribute('aria-live','polite');
+  const loadFreshChoices=async()=>{
+    freshButton.disabled=true;
+    freshPanel.textContent='Checking saved inquiry and deadline choices…';
+    try{
+      const query=new URLSearchParams({conversation_id:conversationId,request_id:requestId,
+        universe_fresh_evidence_choices:'1'});
+      const data=await json(API+'?'+query,{signal:AbortSignal.timeout(10000)});
+      const digest=value=>typeof value==='string'&&/^sha256:[a-f0-9]{64}$/.test(value);
+      if(data.conversation_id!==conversationId||data.request_id!==requestId||
+         data.status!=='EXACT_SAVED_WORK_FRESH_CHOICES'||data.provider_read_authorized!==false||
+         data.execution_authorized!==false||!digest(data.source_head_sha256)||
+         !Array.isArray(data.entries)||data.entries.length>6||!Array.isArray(data.targets)||data.targets.length>5)
+        throw Error('Evidence read choices unconfirmed');
+      freshPanel.replaceChildren(textNode('p','Allow one read of the selected Calendar record for this inquiry or deadline. This does not start work or authorize changes to Calendar.'));
+      if(!data.targets.length)freshPanel.append(textNode('p','No eligible records are available for a new read.'));
+      for(const entry of data.entries){
+        const inquiry=entry.entry_kind==='SAVED_CHAT_INQUIRY'&&entry.entry_id===requestId;
+        if(!inquiry&&entry.entry_kind!=='TEMPORAL_OBSERVATION')throw Error('Unconfirmed inquiry');
+        const title=inquiry?'This saved inquiry':'Deadline: '+new Date(entry.due_at).toLocaleString();
+        const row=document.createElement('div');
+        row.append(textNode('p',title));
+        freshPanel.append(row);
+        if(entry.state==='REVOKED'||entry.state==='CLOSED'){
+          row.append(textNode('p',entry.state==='REVOKED'?'Revoked. This approval cannot be reused.':'This deadline was already observed.'));
+          continue;
+        }
+        const revoke=entry.state==='APPROVED';
+        if(!revoke&&(entry.state!=='AVAILABLE'||!data.targets.length))continue;
+        const select=document.createElement('select');
+        select.setAttribute('aria-label','Calendar record for '+title);
+        const initial=textNode('option','Select a Calendar record');
+        initial.value='';
+        select.append(initial);
+        data.targets.forEach((item,i)=>{
+          const option=textNode('option',new Date(item.observed_at).toLocaleString()+' · '+item.observation_preview);
+          option.value=String(i);
+          select.append(option);
+        });
+        if(!revoke)row.append(select);
+        const actionButton=textNode('button',revoke?'Revoke this read approval':'Allow one read');
+        actionButton.type='button';
+        actionButton.disabled=!revoke;
+        select.addEventListener('change',()=>{actionButton.disabled=select.value==='';});
+        const state=textNode('p',revoke?'A read approval was recorded.':'');
+        row.append(actionButton,state);
+        actionButton.addEventListener('click',async()=>{
+          if(actionButton.disabled)return;
+          const target=revoke?entry:select.value!==''?data.targets[Number(select.value)]:null;
+          if(!target||!uuid(target.target_event_id)||!digest(target.target_receipt_sha256))return;
+          actionButton.disabled=select.disabled=true;
+          const approvalId=revoke?entry.approval_id:crypto.randomUUID();
+          try{
+            const r=await json(API,{method:'POST',signal:AbortSignal.timeout(10000),
+              headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({conversation_id:conversationId,request_id:requestId,
+                universe_fresh_evidence_approval:{action:revoke?'revoke':'approve',approval_id:approvalId,
+                 entry_kind:entry.entry_kind,entry_id:entry.entry_id,source_head_sha256:data.source_head_sha256,
+                 target_event_id:target.target_event_id,target_receipt_sha256:target.target_receipt_sha256}})});
+            if(r.conversation_id!==conversationId||r.request_id!==requestId||r.approval_id!==approvalId||
+               r.entry_id!==entry.entry_id||r.entry_kind!==entry.entry_kind||r.target_event_id!==target.target_event_id||
+               r.execution_authorized!==false||
+               r.status!==(revoke?'EXACT_SAVED_WORK_FRESH_REVOKED':'EXACT_SAVED_WORK_FRESH_APPROVED'))
+              throw Error('Read approval receipt unconfirmed');
+            await loadFreshChoices();
+          }catch{
+            state.textContent='The result could not be confirmed. Refresh the choices before trying again.';
+          }
+        });
+      }
+    }catch{
+      freshPanel.textContent='Evidence read choices could not be confirmed.';
+    }finally{freshButton.disabled=false;}
+  };
+  freshButton.addEventListener('click',loadFreshChoices);
   const report=document.createElement('div');
   report.setAttribute('role','status');
   const refresh=async(requestAdvice)=>{
@@ -2642,6 +2721,7 @@ function attachUniverseReadback(node,conversationId,requestId){
         throw Error('Universe readback unavailable');
       report.replaceChildren(textNode('p','Past: '+v.past),textNode('p','Present: '+v.present));
       evidenceButton.hidden=data.verified_experience_approval_available!==true;
+      freshButton.hidden=data.fresh_evidence_approval_available!==true;
       if(requestAdvice){
         const advice=data.universe_advisory;
         if(advice?.execution_authorized===false&&advice.installation_authorized===false&&advice.independently_verified===false&&
@@ -2660,7 +2740,7 @@ function attachUniverseReadback(node,conversationId,requestId){
   };
   button.addEventListener('click',()=>refresh(false));
   adviceButton.addEventListener('click',()=>refresh(true));
-  node.append(button,adviceButton,evidenceButton,report,evidencePanel);
+  node.append(button,adviceButton,evidenceButton,freshButton,report,evidencePanel,freshPanel);
 }
 async function refreshHistory(id=active){
   if(pending)return;

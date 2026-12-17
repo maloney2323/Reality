@@ -83,6 +83,44 @@ export async function setChatVerifiedExperienceScope({
 
 // Reuse the authenticated Chat owner-action and exact saved-turn checks,
 // but use a distinct action, approval, and Ledger record for fresh reads.
+// Supplies exact existing records to the authenticated owner only. Never sent
+// to the model or used as proof of approval.
+export async function readChatFreshEvidenceChoices({
+ session,db,env=process.env,conversationId,requestId,source,fetchImpl=fetch
+}={}){
+ const sourceId=sourceFor({session,db,env,conversationId,requestId,source,fetchImpl});
+ if(!sourceId||!env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS)return null;
+ const r=await requestLedger(db,fetchImpl,'reality_read_saved_work_fresh_choices_v1',
+  {p_owner:session.user_id,p_conversation:conversationId,p_request:requestId,p_source:sourceId});
+ if(r?.status!=='EXACT_SAVED_WORK_FRESH_CHOICES'||r.owner_id!==session.user_id||
+    r.source_id!==sourceId||!sha.test(r.source_head_sha256??'')||
+    r.provider_read_authorized!==false||r.execution_authorized!==false||
+    !Array.isArray(r.entries)||r.entries.length>6||!Array.isArray(r.targets)||r.targets.length>5)return null;
+ const entries=[],targets=[];
+ for(const row of r.entries){
+  if(!uuid.test(row?.entry_id??'')||
+     !['SAVED_CHAT_INQUIRY','TEMPORAL_OBSERVATION'].includes(row.entry_kind)||
+     (row.entry_kind==='SAVED_CHAT_INQUIRY'?(row.entry_id!==requestId||row.due_at!==null):
+      !Number.isFinite(Date.parse(row.due_at)))||
+     !['AVAILABLE','CLOSED','APPROVED','REVOKED'].includes(row.state))return null;
+  const attached=['APPROVED','REVOKED'].includes(row.state);
+  if(attached?(!uuid.test(row.approval_id??'')||!uuid.test(row.target_event_id??'')||
+     !sha.test(row.target_receipt_sha256??'')):
+     (row.approval_id!==null||row.target_event_id!==null||row.target_receipt_sha256!==null))return null;
+  const {entry_kind,entry_id,due_at,state,approval_id,target_event_id,target_receipt_sha256}=row;
+  entries.push({entry_kind,entry_id,due_at,state,approval_id,target_event_id,target_receipt_sha256});
+ }
+ for(const row of r.targets){
+  if(!uuid.test(row?.target_event_id??'')||!sha.test(row.target_receipt_sha256??'')||
+     !Number.isFinite(Date.parse(row.observed_at))||typeof row.observation_preview!=='string'||
+     Array.from(row.observation_preview).length>160)return null;
+  const {target_event_id,target_receipt_sha256,observed_at,observation_preview}=row;
+  targets.push({target_event_id,target_receipt_sha256,observed_at,observation_preview});
+ }
+ return {status:r.status,source_head_sha256:r.source_head_sha256,entries,targets,
+  provider_read_authorized:false,execution_authorized:false};
+}
+
 export async function setChatFreshEvidenceScope({
  session,db,env=process.env,body,conversationId,requestId,source,fetchImpl=fetch
 }={}){

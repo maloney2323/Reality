@@ -173,3 +173,35 @@ test('a verified learning share is not accepted as the explicit fresh-read appro
  assert.equal((await setChatFreshEvidenceScope({...binding,body})).status,'EXACT_SAVED_WORK_FRESH_APPROVED');
  assert.equal(requests,1);
 });
+
+test('Chat offers exact saved and deadline read choices without authorizing or exposing provider data',async()=>{
+ const {readChatFreshEvidenceChoices}=await import('../src/reality-chat-verified-experience-approval-v1.js');
+ const project='txqgqqievsttobujcsli',url='https://'+project+'.supabase.co';
+ const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-governance-gateway-20261108',
+  REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,REALITY_ISOLATE_CALENDAR_EXACT_ACCESS:'fixture-only'};
+ const sourceId=sourceRef.split(':').at(-1);
+ const target={target_event_id:claim,target_receipt_sha256:sha('c'),
+  observed_at:'2026-12-17T12:00:00Z',observation_preview:'Fixture event'};
+ const row={approval_id:null,target_event_id:null,target_receipt_sha256:null,state:'AVAILABLE'};
+ const input={env,session:{user_id:owner,config:{url}},db:{url,project,strictSecrets:true,secretKey:'fixture-only'},
+  conversationId:claim,requestId,source:{role:'user',source_ref:sourceRef}};
+ const result={status:'EXACT_SAVED_WORK_FRESH_CHOICES',owner_id:owner,source_id:sourceId,source_head_sha256:sha('a'),
+  entries:[{...row,entry_kind:'SAVED_CHAT_INQUIRY',entry_id:requestId,due_at:null},
+   {...row,entry_kind:'TEMPORAL_OBSERVATION',entry_id:claim,due_at:'2026-12-18T12:00:00Z'}],
+  targets:[{...target,provider_event_id:'should never be disclosed'}],provider_read_authorized:false,execution_authorized:false};
+ let calls=0;
+ input.fetchImpl=async(path,opts)=>{
+  calls++;
+  assert.equal(path,url+'/rest/v1/rpc/reality_read_saved_work_fresh_choices_v1');
+  assert.deepEqual(JSON.parse(opts.body),{p_owner:owner,p_conversation:claim,p_request:requestId,p_source:sourceId});
+  return {ok:true,json:async()=>result};
+ };
+ const choices=await readChatFreshEvidenceChoices(input);
+ assert.deepEqual(choices.targets,[target]);
+ assert.deepEqual(choices.entries,result.entries);
+ assert.equal(choices.provider_read_authorized,false);
+ assert.equal(await readChatFreshEvidenceChoices({...input,env:{...env,VERCEL_ENV:'production'}}),null);
+ assert.equal(calls,1);
+ result.owner_id=claim;
+ assert.equal(await readChatFreshEvidenceChoices(input),null);
+});

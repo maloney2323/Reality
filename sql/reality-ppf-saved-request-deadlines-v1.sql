@@ -591,6 +591,54 @@ REVOKE ALL ON FUNCTION public.reality_set_saved_work_fresh_approval_v1(uuid,uuid
 GRANT EXECUTE ON FUNCTION public.reality_set_saved_work_fresh_approval_v1(uuid,uuid,uuid,uuid,text,text,uuid,uuid,text,uuid,text)
  TO service_role;
 
+
+-- Read-only choices from current, owner-scoped records. The owner must still
+-- select one in Chat; this never reserves a read or returns a provider locator.
+CREATE OR REPLACE FUNCTION public.reality_read_saved_work_fresh_choices_v1(
+ p_owner uuid,p_conversation uuid,p_request uuid,p_source uuid
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO '' AS $fresh_choices$
+DECLARE h text; entries jsonb; targets jsonb;
+BEGIN
+ IF NOT EXISTS(SELECT FROM public.reality_chat_messages m WHERE m.id=p_source AND m.user_id=p_owner
+  AND m.conversation_id=p_conversation AND m.request_id=p_request AND m.role='user') THEN RETURN NULL; END IF;
+ h:=reality_internal.ppf_saved_request_deadline_head_v1(p_owner,p_source);
+ IF h IS NULL OR to_regprocedure('reality_internal.read_external_observation_source_scope_v1(uuid,uuid,text)') IS NULL
+  THEN RETURN NULL; END IF;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('entry_kind',p.kind,'entry_id',p.id,'due_at',p.due,
+  'approval_id',a.approval_id,'target_event_id',a.target_event_id,'target_receipt_sha256',a.target_receipt,
+  'state',CASE WHEN a.revoked_at IS NOT NULL THEN 'REVOKED' WHEN a.approval_id IS NOT NULL THEN 'APPROVED'
+   WHEN NOT p.eligible THEN 'CLOSED' ELSE 'AVAILABLE' END) ORDER BY p.due NULLS FIRST,p.id),'[]'::jsonb)
+ INTO entries
+ FROM (
+  SELECT 'SAVED_CHAT_INQUIRY'::text kind,p_request id,NULL::timestamptz due,true eligible
+  UNION ALL
+  SELECT 'TEMPORAL_OBSERVATION', d.expectation_id,d.due_at,d.observation IS NULL
+  FROM (SELECT x.expectation_id,x.due_at,x.observation FROM reality_internal.ppf_saved_request_deadlines_v1 x
+   WHERE x.owner_id=p_owner AND x.source_id=p_source AND x.source_head=h
+   ORDER BY x.due_at DESC,x.expectation_id LIMIT 5) d
+ ) p
+ LEFT JOIN reality_internal.ppf_saved_work_fresh_approval_v1 a ON a.owner_id=p_owner AND a.source_id=p_source
+  AND a.source_head=h AND a.entry_kind=p.kind AND a.entry_id=p.id;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('target_event_id',c.event_id,
+  'target_receipt_sha256',c.evidence_receipt_sha256,'observed_at',c.known_at,
+  'observation_preview',c.preview) ORDER BY c.known_at DESC,c.event_id),'[]'::jsonb) INTO targets
+ FROM (SELECT e.event_id,e.evidence_receipt_sha256,e.known_at,left(e.observation,160) preview
+  FROM reality_internal.external_business_observation_outbox_v1 e
+  JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+   e.event_id,p_owner,e.evidence_receipt_sha256) w ON true
+  JOIN reality_internal.owner_routine_delegations_v1 g ON g.owner_id=p_owner AND g.enabled
+   AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND g.activated_at=w.grant_activated_at
+   AND least(g.expires_at,w.expires_at)>clock_timestamp()
+  WHERE e.owner_id=p_owner AND e.source_provider='google-calendar' AND e.known_at<=clock_timestamp()
+  ORDER BY e.known_at DESC,e.event_id LIMIT 5) c;
+ RETURN jsonb_build_object('status','EXACT_SAVED_WORK_FRESH_CHOICES','owner_id',p_owner,'source_id',p_source,
+  'source_head_sha256',h,'entries',entries,'targets',targets,'provider_read_authorized',false,'execution_authorized',false);
+END $fresh_choices$;
+REVOKE ALL ON FUNCTION public.reality_read_saved_work_fresh_choices_v1(uuid,uuid,uuid,uuid)
+ FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.reality_read_saved_work_fresh_choices_v1(uuid,uuid,uuid,uuid)
+ TO service_role;
+
 -- Read only. Provider access is exchanged by the trusted host after
 -- reserve; neither ingress nor model can create an approval or a locator.
 CREATE OR REPLACE FUNCTION reality_internal.ppf_saved_work_fresh_read_v1(p_phase text,p jsonb)
