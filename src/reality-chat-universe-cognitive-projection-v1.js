@@ -530,21 +530,24 @@ export async function reasonAboutSavedWork({source,requestId,readback,memory=nul
  const prior=await readPrior(deadlineAdvisories);
  const priorRows=prior?[{id:'deadline_prior_advisory',observation:JSON.stringify(prior),
   detail:{known_at:prior.known_at,effective_time:null}}]:[];
- const readExperiences=async packet=>{
-  if(packet?.status!=='EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES'||
+ const unavailableExperiencePacket=packet=>packet?.status!=='EXACT_SAVED_REQUEST_UNIVERSE_ADVISORIES'||
      packet.owner_id!==(ownerId??timeObservations?.owner_id)||
      source.source_ref!=='supabase:reality_chat_messages:'+packet.source_id||
      packet.read_only!==true||packet.execution_authorized!==false||
      typeof rereadDeadlineAdvisories!=='function'||
-     !Array.isArray(packet.external_experiences)||packet.external_experiences.length>2)return [];
+     !Array.isArray(packet.external_experiences)||packet.external_experiences.length>2;
+ const readExperiences=async packet=>{
+  if(unavailableExperiencePacket(packet))return null;
   const {projectExternalOutcomeExperience}=await import('./reality-learning-chain-v0.1.js');
   const items=packet.external_experiences.map(item=>
    projectExternalOutcomeExperience({...item,ownerId:packet.owner_id,asOf:now()}));
-  return items.every(Boolean)&&new Set(items.map(item=>item.verification_id)).size===items.length?items:[];
+  return items.every(Boolean)&&new Set(items.map(item=>item.verification_id)).size===items.length?items:null;
  };
- const experiences=await readExperiences(deadlineAdvisories);
+ const verifiedBasis=await readExperiences(deadlineAdvisories);
+ const experiences=verifiedBasis??[];
  const externalRows=experiences.map((item,i)=>({id:'verified_experience_'+(i+1),
-  observation:JSON.stringify(item),detail:{known_at:item.known_at,effective_time:item.effective_at,verified_at:item.verified_at}}));
+  observation:JSON.stringify(item),detail:{known_at:item.verification_known_at??item.verified_at,effective_time:item.effective_at,
+   observation_known_at:item.known_at,verified_at:item.verified_at}}));
  const historical=memory?.execution_authorized===false&&Array.isArray(memory.entries)?
   memory.entries.slice(0,8-currentDeadline.length-priorRows.length-externalRows.length).map((row,index)=>({id:'past_'+(index+1),observation:row.observation,detail:row.detail})):[]; 
  const validMemory=memory?.execution_authorized===false;
@@ -568,10 +571,10 @@ export async function reasonAboutSavedWork({source,requestId,readback,memory=nul
    return {decisions:answer?[answer]:[]};
   }}});
   const decision=proposal.decisions[0];
-  if(prior||experiences.length){
+  if(prior||verifiedBasis!==null){
    const current=await rereadDeadlineAdvisories();
    if((prior&&JSON.stringify(await readPrior(current))!==JSON.stringify(prior))||
-      JSON.stringify(await readExperiences(current))!==JSON.stringify(experiences))return null;
+      (verifiedBasis!==null&&JSON.stringify(await readExperiences(current))!==JSON.stringify(verifiedBasis)))return null;
   }
   if(!decision||!['suggest','defer'].includes(decision.mode)||
      !Object.keys(decision).every(key=>['mode','reason','next_step','evidence_ids','kind'].includes(key))||

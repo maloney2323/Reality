@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS reality_internal.external_universe_verified_readback_
  verifier_readback jsonb NOT NULL CHECK(jsonb_typeof(verifier_readback)='object'),
  external_observation jsonb NOT NULL CHECK(jsonb_typeof(external_observation)='object')
 );
+-- Provider verification time is not the time Universe could first know it.
+-- Backfilled receipts become available now, never in a historical replay.
+ALTER TABLE reality_internal.external_universe_verified_readback_v1
+ ADD COLUMN IF NOT EXISTS recorded_at timestamptz NOT NULL DEFAULT clock_timestamp();
 ALTER TABLE reality_internal.external_universe_verified_readback_v1 ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE reality_internal.external_universe_verified_readback_v1 FROM PUBLIC,anon,authenticated,service_role;
 
@@ -147,7 +151,7 @@ CREATE OR REPLACE FUNCTION reality_internal.read_ppf_verified_experiences_v1(
  SELECT coalesce(jsonb_agg(x.item ORDER BY x.known_at DESC,x.event_id),'[]'::jsonb)
  FROM (
   SELECT e.known_at,e.event_id,jsonb_build_object('observation',v.external_observation,
-    'verification',v.verifier_readback) AS item
+    'verification',v.verifier_readback||jsonb_build_object('known_at',v.recorded_at)) AS item
   FROM reality_internal.external_universe_verified_readback_v1 v
   JOIN reality_internal.external_business_observation_outbox_v1 e ON e.event_id=v.target_event_id
   JOIN reality_internal.calendar_evidence_wake_v1 ew ON ew.wake_sha256=e.intake_wake_sha256
@@ -156,6 +160,7 @@ CREATE OR REPLACE FUNCTION reality_internal.read_ppf_verified_experiences_v1(
   JOIN reality_internal.owner_routine_delegations_v1 g ON g.owner_id=e.owner_id
     AND g.activated_at=w.grant_activated_at AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
   WHERE e.owner_id=p_owner AND e.known_at<p_known_before
+    AND v.recorded_at<=p_known_before
     AND (v.verifier_readback->>'verified_at')::timestamptz<=p_known_before
     AND w.revoked_at IS NULL AND w.expires_at>clock_timestamp() AND g.enabled AND g.expires_at>clock_timestamp()
     AND ((p_channel IS NOT NULL AND p_chat_source IS NULL

@@ -323,6 +323,7 @@ export function projectExternalOutcomeExperience({observation:o,verification:v,o
     v.target_claim_sha256!=='sha256:'+digest(o.claim)||
     !Number.isFinite(at(o.known_at))||!Number.isFinite(at(v.verified_at))||
     at(o.known_at)>at(v.verified_at)||at(v.verified_at)>asOf||
+    (v.known_at!=null&&(!Number.isFinite(at(v.known_at))||at(v.known_at)<at(v.verified_at)||at(v.known_at)>asOf))||
     (o.effective_at!=null&&(!Number.isFinite(at(o.effective_at))||at(o.effective_at)>at(o.known_at))))return null;
  return freeze({
   kind:'INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME',
@@ -331,7 +332,9 @@ export function projectExternalOutcomeExperience({observation:o,verification:v,o
   observation_receipt_sha256:o.receipt_sha256,verification_receipt_sha256:v.receipt_sha256,
   externally_reported_claim:o.claim,disposition:v.disposition,
   effective_at:o.effective_at??null,known_at:o.known_at,verified_at:v.verified_at,
+  ...(v.known_at==null?{}:{verification_known_at:v.known_at}),
   current_applicability_verified:false,causal_explanation_verified:false,
   execution_authorized:false
  });
 }
+

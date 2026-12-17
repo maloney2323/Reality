@@ -143,6 +143,7 @@ test('a business wake uses fresh Calendar evidence and independent learning in t
  // Carry the same verifier-produced receipt into the other real reasoning
  // entry points. Only the private Ledger and model I/O are substituted.
  const {reasonAboutSavedWork}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
+ const {reviewSavedWorkInquiry}=await import('../src/reality-model-gateway-v0.1.js');
  const {stimulateStandaloneUniverse}=await import('../src/reality-governed-auto-trigger-v1.0.js');
  const ownerId=scope.owner_id,sourceId=uuid(30),requestId=uuid(31),expectationId=uuid(32);
  const source_ref='supabase:reality_chat_messages:'+sourceId;
@@ -152,15 +153,19 @@ test('a business wake uses fresh Calendar evidence and independent learning in t
  for(const withdrawn of [false,true]){
   const result=await reasonAboutSavedWork({source:{source_ref,role:'user',request_id:requestId,text:'Does the new shift plan need a separate handover check?'},
    requestId,ownerId,now,readback:{status:'UNIVERSE_SAVED_REQUEST_EVIDENCE_READ_ONLY',execution_authorized:false,
-    evidence_refs:[source_ref],evidence_window:[{id:'handoff',observation:'Revised plan'}]},
+    evidence_refs:[source_ref],evidence_window:[{id:'handoff',observation:'Revised plan'},{id:'registry',observation:'Partial authority records'}]},
    deadlineAdvisories:packet,rereadDeadlineAdvisories:async()=>({...packet,external_experiences:withdrawn?[]:external_experiences}),
-   review:async({evidence})=>{
-    const lesson=JSON.parse(evidence.find(x=>x.id==='verified_experience_1').observation);
+   review:context=>reviewSavedWorkInquiry({...context,now,apiKey:'fixture',fetchImpl:async(_url,opts)=>{
+    const sent=JSON.parse(JSON.parse(opts.body).input[1].content);
+    const lesson=JSON.parse(sent.evidence[2].source.untrusted_observation);
     assert.equal(lesson.verification_id,uuid(12));
     assert.equal(lesson.current_applicability_verified,false);
-    return {mode:'defer',reason:'The earlier report was disproven.',next_step:'',
-     evidence_ids:['handoff','verified_experience_1']};
-   }});
+    const answer={reason:'The earlier report was disproven.',evidence_ids:['evidence_1','evidence_3'],
+     materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+     check_basis:{mode:'defer',value:'NO_MATERIAL_CHANGE',next_step:'',if_confirmed:'',
+      if_not_confirmed:'',evidence_ids:['evidence_1','evidence_3']}};
+    return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(answer)})};
+   }})});
   assert.equal(Boolean(result),!withdrawn);
   const temporalScope={...common,kind:'TEMPORAL_OBSERVATION',owner_id:ownerId,event_id:expectationId,
    source_ref,evidence_receipt_sha256:sha('b')};

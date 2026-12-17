@@ -321,7 +321,8 @@ BEGIN
  IF manual_window #>> '{0,verification,verification_id}' IS DISTINCT FROM produced->>'verification_id'
   OR public.reality_read_saved_request_universe_advisories_v1(connection,chat)->'external_experiences'<>'[]'
   OR reality_internal.read_ppf_saved_request_experiences_v1(owner,chat,head,
-    (proof->>'verified_at')::timestamptz-interval '1 microsecond')<>'[]'
+    (SELECT recorded_at FROM reality_internal.external_universe_verified_readback_v1 WHERE target_event_id=target)
+     -interval '1 microsecond')<>'[]'
  THEN RAISE EXCEPTION 'shared receipt unavailable, foreign, or appeared before verification'; END IF;
  expectation:=reality_internal.confirm_ppf_saved_request_deadline_v1(owner,chat,deadline,
   clock_timestamp()-interval '1 minute',head,clock_timestamp()-interval '2 minutes');
