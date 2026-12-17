@@ -72,3 +72,20 @@ test('migration targets existing qualification only, with collision and role fen
  ['reality_internal.owner_continuous_qualification_inbox_v1']);
  assert.doesNotMatch(sql,/\b(update|delete from)\s+reality_internal\./i);
 });
+test('RLT-01 uses the real allowlisted transport for both exact requests',async()=>{
+ const {shiftRpc}=await import('../src/reality-governed-shift-boundary-v1.js');
+ const seen=[];
+ const call=(db,rpc,payload,options)=>shiftRpc(db,rpc,payload,{...options,fetchImpl:async(target,request)=>{
+  assert.equal(target,url+'/rest/v1/rpc/reality_read_stage_rlt01_qualification_intake_v1');
+  assert.equal(request.method,'POST');
+  const body=JSON.parse(request.body);
+  assert.equal(body.p_owner_id,owner);
+  seen.push(body.p_expected_scope);
+  return {ok:true,json:async()=>proof()};
+ }});
+ assert.equal((await request({...submit,call})).status,registered);
+ assert.deepEqual(seen,[fp,null]);
+ await assert.rejects(shiftRpc(base.db,'reality_unregistered_rpc_v1',{},{
+  fetchImpl:async()=>assert.fail('unknown database call reached transport')
+ }),/SHIFT_RPC_NOT_ALLOWLISTED/);
+});
