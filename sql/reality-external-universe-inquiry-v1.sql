@@ -26,6 +26,32 @@ ALTER TABLE reality_internal.external_universe_verified_readback_v1 ENABLE ROW L
 REVOKE ALL ON TABLE reality_internal.external_universe_verified_readback_v1 FROM PUBLIC,anon,authenticated,service_role;
 
 
+-- Exact target read for the independently controlled verifier. This is
+-- evidence about the observation, not authorization to query another source.
+CREATE OR REPLACE FUNCTION reality_internal.read_external_outcome_verification_target_v1(
+ p_owner uuid,p_event uuid,p_receipt text
+) RETURNS jsonb LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $target$
+ SELECT pg_catalog.jsonb_build_object('status','EXACT_EXTERNAL_VERIFICATION_TARGET_CURRENT',
+  'owner_id',a.owner_id,'target_observation_id',a.event_id,'target_receipt_sha256',a.evidence_receipt_sha256,
+  'target_claim_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+    pg_catalog.to_json(a.observation)::text,'UTF8')),'hex'),
+  'target_source_system',a.source_provider,'target_source_ref',a.source_ref,
+  'target_known_at',a.known_at,'read_only',true,'execution_authorized',false)
+ FROM reality_internal.external_business_observation_outbox_v1 a
+ JOIN reality_internal.calendar_evidence_wake_v1 wake ON wake.wake_sha256=a.intake_wake_sha256
+ JOIN reality_internal.calendar_evidence_watch_v1 w ON w.channel_id=wake.channel_id AND w.owner_id=a.owner_id
+  AND wake.envelope->>'channel_revision'=w.channel_revision
+ JOIN reality_internal.owner_routine_delegations_v1 g ON g.owner_id=a.owner_id
+  AND g.activated_at=w.grant_activated_at AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+ WHERE a.owner_id=p_owner AND a.event_id=p_event AND a.evidence_receipt_sha256=p_receipt
+  AND a.known_at<=pg_catalog.clock_timestamp()
+  AND pg_catalog.length(pg_catalog.btrim(a.observation)) BETWEEN 1 AND 500
+  AND pg_catalog.length(a.observation)<=500 AND g.enabled AND g.expires_at>pg_catalog.clock_timestamp()
+  AND w.revoked_at IS NULL AND w.expires_at>pg_catalog.clock_timestamp()
+$target$;
+REVOKE ALL ON FUNCTION reality_internal.read_external_outcome_verification_target_v1(uuid,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 -- Private Independent Verifier return. Caller must be the trusted verifier
 -- reading a separately authorized source, not Calendar, Universe, or a model.
 CREATE OR REPLACE FUNCTION reality_internal.record_independent_external_outcome_v1(

@@ -272,6 +272,13 @@ BEGIN
     reality_internal.external_business_observation_outbox_v1 WHERE event_id=target))::text,'UTF8')),'hex'),
   'verified_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
   'outcome_check','CONTRADICTS','read_only',true,'source_read_authorized',true,'execution_authorized',false);
+ IF has_function_privilege('service_role','reality_internal.read_external_outcome_verification_target_v1(uuid,uuid,text)','EXECUTE')
+  OR has_function_privilege('authenticated','reality_internal.read_external_outcome_verification_target_v1(uuid,uuid,text)','EXECUTE')
+  OR reality_internal.read_external_outcome_verification_target_v1(connection,target,proof->>'target_receipt_sha256') IS NOT NULL
+  OR reality_internal.read_external_outcome_verification_target_v1(owner,target,other) IS NOT NULL
+  OR reality_internal.read_external_outcome_verification_target_v1(owner,target,proof->>'target_receipt_sha256')->>'target_claim_sha256'
+      IS DISTINCT FROM proof->>'target_claim_sha256'
+ THEN RAISE EXCEPTION 'independent verifier target is not private and exact'; END IF;
  IF has_function_privilege('service_role','reality_internal.record_independent_external_outcome_v1(uuid,uuid,jsonb)','EXECUTE')
   OR has_function_privilege('authenticated','reality_internal.record_independent_external_outcome_v1(uuid,uuid,jsonb)','EXECUTE')
   OR reality_internal.record_independent_external_outcome_v1(owner,target,proof||'{"source_read_authorized":false}') IS NOT NULL
@@ -283,6 +290,7 @@ BEGIN
  THEN RAISE EXCEPTION 'unverified source or target reached verifier'; END IF;
  UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false WHERE owner_id=owner;
  IF reality_internal.record_independent_external_outcome_v1(owner,target,proof) IS NOT NULL
+  OR reality_internal.read_external_outcome_verification_target_v1(owner,target,proof->>'target_receipt_sha256') IS NOT NULL
  THEN RAISE EXCEPTION 'revoked evidence allowance reached verifier'; END IF;
  UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=true WHERE owner_id=owner;
  produced:=reality_internal.record_independent_external_outcome_v1(owner,target,proof);

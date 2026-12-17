@@ -16,6 +16,8 @@ on:
       - 'test/reality-calendar-evidence-queue-binding-v1.test.js'
       - 'sql/reality-calendar-evidence-delivery-v1.sql'
       - 'sql/reality-external-universe-inquiry-v1.sql'
+      - 'src/reality-independent-external-outcome-readback-v1.js'
+      - 'test/reality-independent-external-outcome-readback-v1.test.js'
       - 'src/reality-external-universe-inquiry-queue-v1.js'
       - 'src/reality-isolated-external-universe-host-v1.js'
       - 'test/reality-isolated-external-universe-host-v1.test.js'
@@ -41,6 +43,8 @@ on:
       - 'test/reality-calendar-evidence-queue-binding-v1.test.js'
       - 'sql/reality-calendar-evidence-delivery-v1.sql'
       - 'sql/reality-external-universe-inquiry-v1.sql'
+      - 'src/reality-independent-external-outcome-readback-v1.js'
+      - 'test/reality-independent-external-outcome-readback-v1.test.js'
       - 'src/reality-external-universe-inquiry-queue-v1.js'
       - 'src/reality-isolated-external-universe-host-v1.js'
       - 'test/reality-isolated-external-universe-host-v1.test.js'
@@ -60,7 +64,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test test/reality-calendar-exact-read-v1.test.js test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-isolated-external-universe-host-v1.test.js
+      - run: node --test test/reality-calendar-exact-read-v1.test.js test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-isolated-external-universe-host-v1.test.js test/reality-independent-external-outcome-readback-v1.test.js
 
   calendar-evidence-postgres:
     runs-on: ubuntu-latest
