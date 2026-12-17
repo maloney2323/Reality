@@ -15,7 +15,7 @@ DECLARE
  anchor reality_internal.external_business_observation_outbox_v1%rowtype;
  w reality_internal.calendar_evidence_watch_v1%rowtype;
  review reality_internal.external_universe_inquiry_v1%rowtype;
- common jsonb; snapshot jsonb; fingerprint text; decision_text text; decision jsonb;
+ common jsonb; snapshot jsonb; prior jsonb; fingerprint text; decision_text text; decision jsonb;
  claimed uuid; id uuid; at_time timestamptz; receipt text;
 BEGIN
  IF coalesce(p_phase,'') NOT IN ('claim','read','record') OR jsonb_typeof(p) IS DISTINCT FROM 'object'
@@ -86,26 +86,50 @@ BEGIN
   WHERE e.owner_id=anchor.owner_id AND e.source_ref=anchor.source_ref AND e.source_provider=anchor.source_provider
    AND (e.event_id=id OR e.known_at<anchor.known_at)
   ORDER BY e.known_at DESC,e.event_id LIMIT 4) o;
- fingerprint:='sha256:'||encode(sha256(convert_to(snapshot::text,'UTF8')),'hex');
+ -- An earlier model advisory can be reconsidered, not promoted to evidence.
+ -- Same live watch revision, exact source and owner, and recorded before the
+ -- current observation was known. Untimestamped legacy advisories stay out.
+ SELECT jsonb_build_object('owner_id',e.owner_id,'source_ref',e.source_ref,
+  'read_only',true,'execution_authorized',false,'independently_verified',false,
+  'anchor_receipt_sha256',e.evidence_receipt_sha256,
+  'decision_receipt_sha256',h.receipt->>'decision_receipt_sha256',
+  'known_at',h.receipt->>'recorded_at','findings',h.receipt->'decision'->'findings')
+ INTO prior
+ FROM reality_internal.external_business_observation_outbox_v1 e
+ JOIN reality_internal.external_universe_inquiry_v1 h ON h.event_id=e.event_id
+ JOIN reality_internal.calendar_evidence_wake_v1 old_wake ON old_wake.wake_sha256=e.intake_wake_sha256
+ WHERE e.owner_id=anchor.owner_id AND e.source_ref=anchor.source_ref AND e.source_provider=anchor.source_provider
+   AND old_wake.channel_id=w.channel_id AND old_wake.envelope->>'channel_revision'=w.channel_revision
+   AND e.known_at<anchor.known_at
+   AND (h.receipt->>'recorded_at')::timestamptz<anchor.known_at
+   AND h.receipt->>'status'='UNIVERSE_WAKE_DECISION_RECORDED'
+   AND h.receipt->>'decision_receipt_sha256' ~ '^sha256:[a-f0-9]{64}$'
+   AND CASE WHEN jsonb_typeof(h.receipt->'decision'->'findings')='array'
+       THEN jsonb_array_length(h.receipt->'decision'->'findings') BETWEEN 1 AND 2 ELSE false END
+ ORDER BY (h.receipt->>'recorded_at')::timestamptz DESC,e.event_id LIMIT 1;
+ fingerprint:='sha256:'||encode(sha256(convert_to(jsonb_build_array(snapshot,prior)::text,'UTF8')),'hex');
 
  IF p_phase='read' THEN
   IF review.snapshot_sha256 IS NOT NULL AND review.snapshot_sha256<>fingerprint THEN RETURN NULL; END IF;
   UPDATE reality_internal.external_universe_inquiry_v1 SET snapshot_sha256=fingerprint WHERE event_id=id;
   RETURN common||jsonb_build_object('status','UNIVERSE_EVIDENCE_WAKE_CURRENT','claim_id',review.claim_id,
-   'model_inquiry_authorized',true,'observations',snapshot);
+   'model_inquiry_authorized',true,'observations',snapshot,'prior_findings',prior);
  END IF;
 
  decision_text:=p->>'decision_text';
- IF review.snapshot_sha256 IS DISTINCT FROM fingerprint OR coalesce(p->>'basis_sha256','') !~ '^sha256:[a-f0-9]{64}$'
+ IF p->>'prior_advisory_receipt_sha256' IS DISTINCT FROM prior->>'decision_receipt_sha256'
+  OR review.snapshot_sha256 IS DISTINCT FROM fingerprint OR coalesce(p->>'basis_sha256','') !~ '^sha256:[a-f0-9]{64}$'
   OR coalesce(octet_length(decision_text),0) NOT BETWEEN 2 AND 10000 THEN RETURN NULL; END IF;
  decision:=decision_text::jsonb;
  IF jsonb_typeof(decision) IS DISTINCT FROM 'object' OR coalesce(decision->>'mode','') NOT IN ('suggest','defer')
   OR 'sha256:'||encode(sha256(convert_to(decision_text,'UTF8')),'hex') IS DISTINCT FROM p->>'decision_sha256' THEN RETURN NULL; END IF;
  receipt:='sha256:'||encode(sha256(convert_to(jsonb_build_array('external-universe-inquiry-v1',anchor.evidence_receipt_sha256,
-  fingerprint,p->>'basis_sha256',p->>'decision_sha256')::text,'UTF8')),'hex');
+  fingerprint,p->>'basis_sha256',p->>'decision_sha256',at_time)::text,'UTF8')),'hex');
  common:=common||jsonb_build_object('status','UNIVERSE_WAKE_DECISION_RECORDED','claim_id',review.claim_id,
   'model_inquiry_authorized',false,'basis_sha256',p->>'basis_sha256','decision_sha256',p->>'decision_sha256',
-  'decision_receipt_sha256',receipt,'decision',decision);
+  'decision_receipt_sha256',receipt,'decision',decision,
+  'recorded_at',to_char(at_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+  'prior_advisory_receipt_sha256',prior->>'decision_receipt_sha256');
  UPDATE reality_internal.external_universe_inquiry_v1 SET receipt=common WHERE event_id=id;
  RETURN common;
 END $fn$;

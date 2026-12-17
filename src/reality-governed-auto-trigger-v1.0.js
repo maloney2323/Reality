@@ -894,7 +894,7 @@ export async function stimulateStandaloneUniverse({
    }else if(prior.owner_id!==scope.owner_id||prior.read_only!==true||
       prior.execution_authorized!==false||prior.independently_verified!==false||
       !signedShiftSHA.test(prior.anchor_receipt_sha256||'')||
-      refs.has(prior.anchor_receipt_sha256)||known>=previousAnchor||rows.length>=8)return null;
+      prior.anchor_receipt_sha256===scope.evidence_receipt_sha256||known>=previousAnchor||rows.length>=8)return null;
    const historical=validateStandaloneUniverseDecision({mode:'defer',reason:'Historical advisory only',
     next_step:'',evidence_ids:['evidence_1'],findings:prior.findings},id=>/^evidence_[1-8]$/.test(id));
    if(!historical?.findings?.length)return null;

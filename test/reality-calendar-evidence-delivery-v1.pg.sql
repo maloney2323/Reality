@@ -11,7 +11,7 @@ CREATE ROLE service_role;
 DO $$
 DECLARE
  capability text:=repeat('d',64);
- d text; inquiry jsonb; evidence jsonb; owner uuid:='10000000-0000-0000-0000-000000000001';
+ d text; inquiry jsonb; evidence jsonb; previous jsonb; next_event uuid; owner uuid:='10000000-0000-0000-0000-000000000001';
  channel uuid:='10000000-0000-0000-0000-000000000002';
  connection uuid:='10000000-0000-0000-0000-000000000003';
  hash text:='sha256:'||repeat('a',64);
@@ -126,7 +126,7 @@ BEGIN
  IF jsonb_array_length(evidence) IS DISTINCT FROM 1 OR evidence->0->>'source_ref' IS DISTINCT FROM delivery->>'source_ref'
   OR evidence->0->>'observation_receipt_sha256' IS DISTINCT FROM delivery->>'evidence_receipt_sha256'
  THEN RAISE EXCEPTION 'source observation not available under lease'; END IF;
- d:='{"mode":"defer","reason":"No further read needed.","next_step":"","evidence_ids":["evidence_1"]}';
+ d:='{"mode":"defer","reason":"No further read needed.","next_step":"","evidence_ids":["evidence_1"],"findings":[{"kind":"CONDITIONAL_POSSIBILITY","finding":"The delivery window may change.","reconsider_if":"A revised window is reported.","evidence_ids":["evidence_1"]}]}';
  act:=act||jsonb_build_object('decision_text',d,'basis_sha256',other,'decision_sha256',
   'sha256:'||encode(sha256(convert_to(d,'UTF8')),'hex'));
  BEGIN
@@ -150,6 +150,45 @@ BEGIN
   OR inquiry->>'execution_authorized' IS DISTINCT FROM 'false'
   OR reality_internal.external_universe_inquiry_v1('claim',delivery) IS DISTINCT FROM inquiry
  THEN RAISE EXCEPTION 'advisory not committed or not recoverable'; END IF;
+ previous:=inquiry;
+ PERFORM pg_catalog.pg_sleep(0.002);
+ INSERT INTO reality_internal.external_business_observation_outbox_v1
+   (intake_wake_sha256,source_provider,owner_id,source_ref,provider_revision_sha256,
+    evidence_receipt_sha256,known_at,observation)
+ VALUES(hash,'google-calendar',owner,delivery->>'source_ref','sha256:'||repeat('e',64),
+    'sha256:'||repeat('f',64),clock_timestamp(),'A revised arrival window.')
+ RETURNING event_id INTO next_event;
+ result:=delivery||jsonb_build_object('event_id',next_event,'evidence_receipt_sha256','sha256:'||repeat('f',64));
+ inquiry:=reality_internal.external_universe_inquiry_v1('claim',result);
+ act:=result||jsonb_build_object('claim_id',inquiry->>'claim_id');
+ evidence:=reality_internal.external_universe_inquiry_v1('read',act);
+ IF jsonb_array_length(evidence->'observations') IS DISTINCT FROM 2
+  OR evidence->'prior_findings'->>'decision_receipt_sha256' IS DISTINCT FROM previous->>'decision_receipt_sha256'
+  OR evidence->'prior_findings'->>'independently_verified' IS DISTINCT FROM 'false'
+  OR evidence->'prior_findings'->>'execution_authorized' IS DISTINCT FROM 'false'
+ THEN RAISE EXCEPTION 'earlier advisory missing, unscoped, or promoted'; END IF;
+ act:=act||jsonb_build_object('decision_text',d,'basis_sha256',other,'decision_sha256',
+  'sha256:'||encode(sha256(convert_to(d,'UTF8')),'hex'));
+ IF reality_internal.external_universe_inquiry_v1('record',act) IS NOT NULL
+  OR reality_internal.external_universe_inquiry_v1('record',act||jsonb_build_object(
+         'prior_advisory_receipt_sha256',other)) IS NOT NULL
+ THEN RAISE EXCEPTION 'record accepted absent or wrong prior basis'; END IF;
+ act:=act||jsonb_build_object('prior_advisory_receipt_sha256',previous->>'decision_receipt_sha256');
+ BEGIN
+  UPDATE reality_internal.external_universe_inquiry_v1 SET receipt=jsonb_set(receipt,
+    '{decision,findings,0,finding}','"Different stored finding."'::jsonb) WHERE event_id=(delivery->>'event_id')::uuid;
+  IF reality_internal.external_universe_inquiry_v1('record',act) IS NOT NULL
+  THEN RAISE EXCEPTION 'changed prior basis accepted'; END IF;
+  RAISE EXCEPTION 'synthetic prior rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic prior rollback' THEN RAISE; END IF;
+ END;
+ inquiry:=reality_internal.external_universe_inquiry_v1('record',act);
+ IF inquiry->>'prior_advisory_receipt_sha256' IS DISTINCT FROM previous->>'decision_receipt_sha256'
+  OR reality_internal.external_universe_inquiry_v1('claim',delivery) IS DISTINCT FROM previous
+ THEN RAISE EXCEPTION 'reconsideration did not preserve prior receipt'; END IF;
+ DELETE FROM reality_internal.external_universe_inquiry_v1 WHERE event_id=next_event;
+ DELETE FROM reality_internal.external_business_observation_outbox_v1 WHERE event_id=next_event;
  -- The earlier fixture already leased this wake, so expire only its synthetic lease.
  UPDATE reality_internal.calendar_evidence_wake_v1 SET claim_until=now()-interval '1 second' WHERE wake_sha256=other;
  lease:=reality_internal.calendar_evidence_delivery_v1('lease',channel,wake2);

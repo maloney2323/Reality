@@ -97,7 +97,12 @@ test('external changes can reconsider a same-owner advisory without importing ol
    finding:'The earlier quantity may suffice.',reconsider_if:'An updated count changes availability.',
    evidence_ids:['evidence_1']}]};
  let rec;
- const opts={...f.args,async readExact(s){return {...await f.args.readExact(s),prior_findings:prior};},
+ const opts={...f.args,async readExact(s){
+  const saved=await f.args.readExact(s);
+  // The earlier raw observation can still be in the history window.
+  return {...saved,observations:[saved.observations[0],{...saved.observations[1],
+   observation_receipt_sha256:prior.anchor_receipt_sha256}],prior_findings:prior};
+ },
   async review({evidence,universePPF}){
    const saved=JSON.parse(evidence[2].observation);
    assert.equal(saved.kind,'PRIOR_ADVISORY_FINDINGS_NOT_VERIFIED');
