@@ -25,13 +25,28 @@ export async function configureIsolatedExternalUniverse({
  if(!calendarIngress&&env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null){
   // Hosts are configured out of band. A delivery cannot pick the release
   // path, switch providers, or fall back to a Calendar grant.
-  let exact;
-  try{exact=JSON.parse(env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION)}catch{throw unavailable()}
-  if(!uuid.test(exact?.owner??''))throw unavailable();
+  let configured;
+  try{configured=JSON.parse(env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION)}catch{throw unavailable()}
+  const bindings=Array.isArray(configured)?configured:[configured];
+  if(bindings.length===0||bindings.length>16)throw unavailable();
   const auth=privateChatConfig(env);
-  const db=readDatabase({user_id:exact.owner,config:auth},env);
-  const invokeLedger=bindIsolatedExactOperationLedger({config:exact,auth,db,fetchImpl,now});
-  if(!invokeLedger)throw unavailable();
+  const byEvent=new Map();
+  // A later observation can reuse verified experience without rotating the
+  // first observation out of the host. No notice can add or widen a binding.
+  for(const exact of bindings){
+   if(!uuid.test(exact?.owner??'')||!uuid.test(exact?.event??''))throw unavailable();
+   const key=exact.owner+':'+exact.event;
+   if(byEvent.has(key))throw unavailable();
+   const db=readDatabase({user_id:exact.owner,config:auth},env);
+   const bound=bindIsolatedExactOperationLedger({config:exact,auth,db,fetchImpl,now});
+   if(!bound)throw unavailable();
+   byEvent.set(key,bound);
+  }
+  const invokeLedger=(phase,payload)=>{
+   if(!uuid.test(payload?.owner_id??'')||!uuid.test(payload?.event_id??''))return null;
+   const bound=byEvent.get(payload.owner_id+':'+payload.event_id);
+   return bound?bound(phase,payload):null;
+  };
   return {callback:bindExternalUniverseEvidenceQueue({queue:await createQueue(),invokeLedger,now,
    selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.OPENAI_API_KEY,fetchImpl}),
    review:context=>reviewExactEmployeeInquiry({...context,apiKey:env.OPENAI_API_KEY,fetchImpl})})};

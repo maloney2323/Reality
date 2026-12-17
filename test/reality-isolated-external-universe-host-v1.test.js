@@ -142,3 +142,49 @@ test('authenticated Calendar ingress uses scoped read-only delivery without a mo
  assert.equal(providerReads,1);assert.equal(output.length,2);
  assert.equal(published,true);
 });
+
+
+test('two exact release observations can arrive on one isolate without widening either grant',async()=>{
+ const epoch=Date.parse('2026-12-17T18:00:00Z');
+ let at=epoch;
+ const next='10000000-0000-4000-8000-000000000006';
+ const config=(event,h,seconds)=>({owner,event,source_ref:'provider:reality-release:isolated-check',
+  receipt:'sha256:'+h.repeat(64),scope_revision:'sha256:'+'b'.repeat(64),attestation:h.repeat(64),
+  expires_at:new Date(epoch+seconds*1000).toISOString()});
+ const first=config(event_id,'c',5),second=config(next,'d',60);
+ const notice=b=>({kind:'EXTERNAL_BUSINESS_OBSERVATION',owner_id:b.owner,event_id:b.event,
+  source_ref:b.source_ref,evidence_receipt_sha256:b.receipt});
+ const topic={topicName:'reality-universe-external-evidence-v1'};
+ const calls=[];
+ const bind=exact=>configureIsolatedExternalUniverse({env:{...env,
+  REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION:JSON.stringify(exact)},now:()=>at,
+  makeQueue:()=>({handleNodeCallback:fn=>fn}),
+  readDatabase:session=>{
+   assert.equal(session.user_id,owner);
+   return {strictSecrets:true,project,url,secretKey:'fixture'};
+  },
+  fetchImpl:async(u,options)=>{
+   assert.equal(u,url+'/rest/v1/rpc/reality_isolate_exact_release_observation_v1');
+   calls.push(JSON.parse(options.body));return Response.json(null);
+  }
+ });
+ const host=await bind([first,second]);
+ for(const payload of [{...notice(first),evidence_receipt_sha256:second.receipt},
+  {...notice(second),source_ref:'provider:reality-release:other'},
+  {...notice(second),owner_id:channel},{...notice(second),event_id:channel}])await host.callback(payload,topic);
+ assert.deepEqual(calls,[]);
+ await host.callback(notice(first),topic);
+ at=epoch+5000;
+ await host.callback(notice(first),topic);
+ await host.callback(notice(second),topic);
+ const afterColdStart=await bind([first,second]);
+ await afterColdStart.callback(notice(second),topic);
+ assert.deepEqual(calls.map(c=>[c.p_phase,c.p_payload.event_id,c.p_capability]),
+  [['claim',first.event,first.attestation],['claim',second.event,second.attestation],
+   ['claim',second.event,second.attestation]]);
+ const singleton=await bind(second);
+ await singleton.callback(notice(second),topic);
+ assert.equal(calls.length,4);
+ for(const bad of [[],[first,{...first,receipt:second.receipt}],[first,{...second,expires_at:'unknown'}],
+  Array.from({length:17},()=>second)])await assert.rejects(bind(bad),/NOT_CONFIGURED/);
+});

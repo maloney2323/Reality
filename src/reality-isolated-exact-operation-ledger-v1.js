@@ -11,7 +11,7 @@ export function bindIsolatedExactOperationLedger({config,auth,db,fetchImpl,now=D
  if(!uuid.test(owner??'')||!uuid.test(event??'')||!sha.test(receipt??'')||!sha.test(scope_revision??'')||
   !/^[a-f0-9]{64}$/.test(attestation??'')||typeof source_ref!=='string'||
   !/^provider:reality-release:[a-zA-Z0-9._:/-]{1,160}$/.test(source_ref)||
-  !Number.isFinite(until)||until<=now()||db?.strictSecrets!==true||db.url!==auth?.url||
+  !Number.isFinite(until)||db?.strictSecrets!==true||db.url!==auth?.url||
   db.project!=='txqgqqievsttobujcsli'||auth?.url!=='https://'+db.project+'.supabase.co'||
   !db.secretKey||typeof fetchImpl!=='function')return null;
  return async(phase,payload)=>{
