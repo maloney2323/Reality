@@ -497,6 +497,14 @@ BEGIN
     (claim->>'follow_up_model_reserved')::boolean IS DISTINCT FROM false
  THEN RAISE EXCEPTION 'authorized non-Calendar event did not enter the existing inquiry'; END IF;
  notice:=notice||jsonb_build_object('claim_id',claim->>'claim_id');
+ BEGIN
+  UPDATE reality_internal.external_observation_source_scope_v1 SET scope_revision=current_receipt WHERE event_id=current_id;
+  IF reality_internal.external_universe_inquiry_v1('read',notice) IS NOT NULL
+  THEN RAISE EXCEPTION 'the existing claim silently switched source scope revision'; END IF;
+  RAISE EXCEPTION 'synthetic scope rotation rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic scope rotation rollback' THEN RAISE; END IF;
+ END;
  packet:=reality_internal.external_universe_inquiry_v1('read',notice);
  IF packet->>'status' IS DISTINCT FROM 'UNIVERSE_EVIDENCE_WAKE_CURRENT' OR
     packet#>>'{external_experiences,0,verification,receipt_sha256}' IS DISTINCT FROM verified->>'receipt_sha256'

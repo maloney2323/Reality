@@ -326,8 +326,9 @@ BEGIN
    AND (CASE WHEN daily_date=current_date THEN daily_reserved ELSE 0 END)+reserve_count<=max_daily_inquiries;
   IF NOT FOUND THEN RETURN NULL; END IF;
   claimed:=pg_catalog.gen_random_uuid();
-  INSERT INTO reality_internal.external_universe_inquiry_v1(event_id,claim_id,claim_until,offered_event_id,offer_fresh_read)
-  VALUES(id,claimed,at_time+interval '2 minutes',potentially_useful,fresh)
+  INSERT INTO reality_internal.external_universe_inquiry_v1(
+   event_id,claim_id,claim_until,offered_event_id,offer_fresh_read,source_scope_id,source_scope_revision,grant_activated_at)
+  VALUES(id,claimed,at_time+interval '2 minutes',potentially_useful,fresh,w.scope_id,w.scope_revision,w.grant_activated_at)
   ON CONFLICT (event_id) DO UPDATE SET claim_id=excluded.claim_id,claim_until=excluded.claim_until,
    offered_event_id=excluded.offered_event_id,offer_fresh_read=excluded.offer_fresh_read,
    source_scope_id=excluded.source_scope_id,source_scope_revision=excluded.source_scope_revision,
