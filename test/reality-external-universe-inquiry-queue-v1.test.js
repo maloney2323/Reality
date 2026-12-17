@@ -1,4 +1,4 @@
-import {bindIndependentExternalOutcomeReadback} from '../src/reality-independent-external-outcome-readback-v1.js';
+import {configureIsolatedIndependentOutcomeVerifier,EXTERNAL_OUTCOME_TOPIC} from '../src/reality-isolated-external-outcome-verifier-host-v1.js';
 import {bindCalendarUniverseInquiry} from '../src/reality-calendar-evidence-queue-binding-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -95,7 +95,7 @@ test('external queue uses scoped follow-up or abstains without a prompt, objecti
  }
 });
 
-test('a business wake uses fresh Calendar evidence and independent learning in the same inquiry',async()=>{
+test('an authenticated outcome callback returns independent learning to all three entry points',async()=>{
  const hash=x=>'sha256:'+createHash('sha256').update(JSON.stringify(x)).digest('hex');
  const connection_id=uuid(8),channel_id=uuid(9),channel_revision=sha('0'),read_id=uuid(10);
  const event='work-event-1';
@@ -119,27 +119,52 @@ test('a business wake uses fresh Calendar evidence and independent learning in t
   source_grant_id:uuid(15),source_system:'receipt-register',source_ref:'provider:receipt-register:receiving-record',
   source_read_authorized:true,target_claim_sha256:target.target_claim_sha256,expires_at:'2026-03-03T00:00:00Z'};
  const external_experiences=[];
- const verify=bindIndependentExternalOutcomeReadback({
-  now:()=>Date.parse(at),ledger:{async query(sql,args){
-   assert.match(sql,/read_external_outcome_verification_target_v1/);
-   assert.deepEqual(args,Object.values(notice));return {rows:[{value:target}]};
-  }},
-  async readCurrentAllowance(input){assert.deepEqual(input,notice);return allowance;},
-  sourceReaders:new Map([['receipt-register',async exact=>({...exact,...safe,
-   source_read_authorized:true,source_receipt_sha256:sha('7'),outcome_check:'CONTRADICTS',
-   schema:'reality-independent-outcome-source-readback-v1',verified_at:'2026-03-01T00:00:01Z'})]]),
-  async withLockedAllowance(_exact,write){return write({lockedAllowance:allowance,async query(sql,[owner,id,proofText]){
-   assert.match(sql,/record_independent_external_outcome_v1/);
-   assert.equal(owner,notice.owner_id);assert.equal(id,notice.target_observation_id);
-   const proof=JSON.parse(proofText);
+ const proofUrl='https://receiving.example.test/records/handover-11';
+ const project='txqgqqievsttobujcsli',dbUrl='https://'+project+'.supabase.co';
+ const phases=[];
+ const {callback:verify}=await configureIsolatedIndependentOutcomeVerifier({
+  now:()=>Date.parse(at),makeQueue:()=>({handleNodeCallback:fn=>fn}),
+  env:{VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'reality/isolated-openai-governance-gateway-20261108',
+   VERCEL_DEPLOYMENT_ID:'test-deployment',REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF:project,
+   REALITY_PERSONAL_CHAT_SUPABASE_URL:dbUrl,REALITY_PERSONAL_CHAT_PUBLISHABLE_KEY:'sb_publishable_test',
+   REALITY_CHAT_RECEIPT_HMAC_KEY:'test-receipt-composition-only',
+   REALITY_ISOLATE_INDEPENDENT_OUTCOME_VERIFIER:JSON.stringify({
+    owner:notice.owner_id,target:notice.target_observation_id,receipt:notice.target_receipt_sha256,
+    allowance:allowance.source_grant_id,source_system:allowance.source_system,source_ref:allowance.source_ref,
+    proof_url:proofUrl,attestation:'8'.repeat(64),access_token:'scoped-outcome-fixture',
+    expires_at:allowance.expires_at
+   })},
+  readDatabase:()=>({strictSecrets:true,project,url:dbUrl,secretKey:'db-fixture'}),
+  async fetchImpl(url,opts){
+   if(url===proofUrl){
+    phases.push('separate outcome source');
+    assert.equal(opts.headers.authorization,'Bearer scoped-outcome-fixture');
+    return Response.json({...allowance,...safe,
+     source_read_authorized:true,source_receipt_sha256:sha('7'),outcome_check:'CONTRADICTS',
+     schema:'reality-independent-outcome-source-readback-v1',verified_at:'2026-03-01T00:00:01Z'});
+   }
+   assert.equal(url,dbUrl+'/rest/v1/rpc/reality_isolate_external_outcome_verifier_v1');
+   assert.equal(opts.headers.authorization,'Bearer db-fixture');
+   const {p_phase,p_owner,p_target,p_receipt,p_payload}=JSON.parse(opts.body);
+   assert.equal(p_owner,notice.owner_id);assert.equal(p_target,notice.target_observation_id);
+   assert.equal(p_receipt,notice.target_receipt_sha256);phases.push(p_phase);
+   if(p_phase==='target')return Response.json(target);
+   if(p_phase==='allowance')return Response.json(allowance);
+   if(p_phase==='replay'){
+    assert.deepEqual(p_payload,allowance);
+    return Response.json({...allowance,status:'EXTERNAL_OUTCOME_NO_RECORDED_VERIFICATION'});
+   }
+   assert.equal(p_phase,'record');assert.deepEqual(p_payload.allowance,allowance);
+   const {proof}=p_payload;
    assert.equal(proof.source_receipt_sha256,sha('7'));
    const verification={...proof,schema:'reality-independent-external-outcome-readback-v1',
     standing:'CURRENT_VERIFIED',disposition:'DISPROVEN',verification_id:uuid(12),receipt_sha256:sha('5')};
    external_experiences.push({observation:independentObservation,verification});
-   return {rows:[{value:verification}]};
-  }});}
+   return Response.json(verification);
+  }
  });
- assert.equal((await verify(notice)).status,'EXTERNAL_OUTCOME_VERIFICATION_RECORDED');
+ assert.equal((await verify(notice,{topicName:EXTERNAL_OUTCOME_TOPIC})).status,'EXTERNAL_OUTCOME_VERIFICATION_RECORDED');
+ assert.deepEqual(phases,['target','allowance','replay','separate outcome source','record']);
  // Carry the same verifier-produced receipt into the other real reasoning
  // entry points. Only the private Ledger and model I/O are substituted.
  const {reasonAboutSavedWork}=await import('../src/reality-chat-universe-cognitive-projection-v1.js');
