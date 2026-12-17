@@ -133,7 +133,19 @@ test('actual historical Git source and current source classify corrected asserti
  const {execFileSync}=await import('node:child_process');
  const {classifyOriginalRepairAcceptance}=await import('../src/reality-original-job-acceptance-v0.1.js');
  const sourcePath='test/reality-personal-discovered-work-handoff-v0.1.test.js';
- const historical=execFileSync('git',['show','c8f0b861e1fac6cda7826aed9f36a2666d124eda:'+sourcePath],{encoding:'utf8'});
+ // Keep a byte-exact witness for CI checkouts that cannot resolve the source
+ // path at the merge. Do not treat another branch's current source as history.
+ const {createHash}=await import('node:crypto');
+ let pinned;
+ try{
+  pinned=execFileSync('git',['show','c8f0b861e1fac6cda7826aed9f36a2666d124eda:'+sourcePath],{stdio:['ignore','pipe','pipe']});
+ }catch(error){
+  if(error.status!==128)throw error;
+  pinned=readFileSync(new URL('./fixtures/reality-personal-discovered-work-handoff-c8f0b86.txt',import.meta.url));
+ }
+ const gitBlob=createHash('sha1').update('blob '+pinned.length+'\0').update(pinned).digest('hex');
+ assert.equal(gitBlob,'aa5255dc668d3f5c739c85820703b0eeefb315aa','pinned historical source blob changed');
+ const historical=pinned.toString('utf8');
  const current=readFileSync(new URL('../'+sourcePath,import.meta.url),'utf8');
  const report={
   original_work_id:'work:24cda9611404e9bcb47909976067605c',
