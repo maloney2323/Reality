@@ -314,9 +314,44 @@ BEGIN
  head:=reality_internal.ppf_saved_request_deadline_head_v1(owner,chat);
  IF public.reality_read_saved_request_universe_advisories_v1(owner,chat)->'external_experiences'<>'[]'
  THEN RAISE EXCEPTION 'same owner alone exposed business evidence'; END IF;
- INSERT INTO reality_internal.ppf_verified_experience_scope_v1(owner_id,chat_source_id,chat_source_head,
-  target_event_id,target_receipt_sha256,verifier_source_ref,valid_until)
- VALUES(owner,chat,head,target,proof->>'target_receipt_sha256',proof->>'source_ref',clock_timestamp()+interval '1 hour');
+ DECLARE conv uuid; req uuid; approval uuid:=gen_random_uuid(); link_result jsonb;
+  approved_at timestamptz;
+ BEGIN
+  SELECT conversation_id,request_id INTO conv,req FROM public.reality_chat_messages WHERE id=chat;
+  IF has_function_privilege('authenticated',
+    'public.reality_set_saved_chat_verified_experience_scope_v1(uuid,uuid,uuid,uuid,text,uuid,text,text,uuid,text)','EXECUTE')
+   OR public.reality_set_saved_chat_verified_experience_scope_v1(connection,conv,req,chat,head,
+      target,proof->>'target_receipt_sha256',produced->>'receipt_sha256',approval,'approve') IS NOT NULL
+   OR public.reality_set_saved_chat_verified_experience_scope_v1(owner,gen_random_uuid(),req,chat,head,
+      target,proof->>'target_receipt_sha256',produced->>'receipt_sha256',approval,'approve') IS NOT NULL
+   OR public.reality_set_saved_chat_verified_experience_scope_v1(owner,conv,req,chat,head,
+      target,proof->>'target_receipt_sha256',other,approval,'approve') IS NOT NULL
+  THEN RAISE EXCEPTION 'nonowner, foreign conversation or wrong verifier proof authorized a Chat link'; END IF;
+  link_result:=public.reality_set_saved_chat_verified_experience_scope_v1(owner,conv,req,chat,head,
+      target,proof->>'target_receipt_sha256',produced->>'receipt_sha256',approval,'approve');
+  IF link_result->>'status' IS DISTINCT FROM 'EXACT_CHAT_VERIFIED_EXPERIENCE_APPROVED'
+   OR link_result->>'provider_read_authorized' IS DISTINCT FROM 'false'
+   OR link_result->>'execution_authorized' IS DISTINCT FROM 'false'
+   OR link_result IS DISTINCT FROM public.reality_set_saved_chat_verified_experience_scope_v1(owner,conv,req,chat,head,
+      target,proof->>'target_receipt_sha256',produced->>'receipt_sha256',approval,'approve')
+  THEN RAISE EXCEPTION 'exact evidence link was not non-authorizing and idempotent'; END IF;
+  SELECT z.approved_at INTO approved_at FROM reality_internal.ppf_verified_experience_scope_v1 z
+   WHERE z.approval_id=approval;
+  IF reality_internal.read_ppf_saved_request_experiences_v1(owner,chat,head,approved_at-interval '1 microsecond')<>'[]'
+   THEN RAISE EXCEPTION 'historical inquiry saw a Chat link that was not yet approved'; END IF;
+  BEGIN
+   IF public.reality_set_saved_chat_verified_experience_scope_v1(owner,conv,req,chat,head,
+       target,proof->>'target_receipt_sha256',produced->>'receipt_sha256',approval,'revoke')->>'status'
+        IS DISTINCT FROM 'EXACT_CHAT_VERIFIED_EXPERIENCE_REVOKED'
+    OR public.reality_set_saved_chat_verified_experience_scope_v1(owner,conv,req,chat,head,
+       target,proof->>'target_receipt_sha256',produced->>'receipt_sha256',approval,'approve') IS NOT NULL
+    OR public.reality_read_saved_request_universe_advisories_v1(owner,chat)->'external_experiences'<>'[]'
+   THEN RAISE EXCEPTION 'revocation was not durable against approval replay'; END IF;
+   RAISE EXCEPTION 'synthetic explicit revocation rollback';
+  EXCEPTION WHEN raise_exception THEN
+   IF SQLERRM IS DISTINCT FROM 'synthetic explicit revocation rollback' THEN RAISE; END IF;
+  END;
+ END;
  manual_window:=public.reality_read_saved_request_universe_advisories_v1(owner,chat)->'external_experiences';
  IF manual_window #>> '{0,verification,verification_id}' IS DISTINCT FROM produced->>'verification_id'
   OR public.reality_read_saved_request_universe_advisories_v1(connection,chat)->'external_experiences'<>'[]'

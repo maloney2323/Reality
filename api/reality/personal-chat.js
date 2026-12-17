@@ -9,6 +9,7 @@ import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigg
 import {collectOptionalChatEvidence,incidentReadCheck} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readMaintenanceChatProgress} from '../../src/reality-maintenance-chat-progress-v1.js';
 import {shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
+import {setChatVerifiedExperienceScope} from '../../src/reality-chat-verified-experience-approval-v1.js';
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
  reconcileOwnerOriginalStatesForChat}
  from '../../src/reality-chat-self-visibility-v1.js';
@@ -175,6 +176,25 @@ export default async function handler(req,res){
      older_messages_may_be_missing:null},
     readback_scope:exact.status,
     work_execution_authorized:false,installation_authorized:false});
+  }
+  // A dedicated, explicit owner action. Do not interpret a message or a
+  // model response as authority to use an independently verified receipt.
+  if(req.method==='POST'&&Object.hasOwn(req.body??{},'universe_verified_experience_approval')){
+   if(!req.headers?.origin||req.headers?.['sec-fetch-site']==='cross-site'||
+      !String(req.headers?.['content-type']||'').includes('application/json')||
+      Object.keys(req.body).some(k=>!['conversation_id','request_id','universe_verified_experience_approval'].includes(k)))
+    fail('UNIVERSE_VERIFIED_EXPERIENCE_APPROVAL_NOT_ALLOWED',403);
+   const requestId=String(req.body.request_id||'');
+   if(!validUuid(requestId))fail('CHAT_REQUEST_ID_INVALID',400);
+   const exact=await readPrivateChatRequest(session,{conversationId,requestId});
+   const users=exact.messages.filter(x=>x.role==='user');
+   const link=users.length===1?await setChatVerifiedExperienceScope({
+    session,db:resolvePrivateConversationDatabase(session),conversationId,requestId,source:users[0],
+    body:req.body.universe_verified_experience_approval
+   }):null;
+   return link?res.status(200).json({ok:true,conversation_id:conversationId,request_id:requestId,...link}):
+    res.status(409).json({ok:false,error:'EXACT_UNIVERSE_VERIFIED_EXPERIENCE_NOT_CURRENT',
+     provider_read_authorized:false,execution_authorized:false});
   }
   // Exact saved Chat request -> existing governed work inbox readback.
   // This is evidence only: neither a model answer nor a browser poll can

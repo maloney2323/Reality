@@ -254,6 +254,88 @@ CREATE TABLE IF NOT EXISTS reality_internal.ppf_verified_experience_scope_v1(
 ALTER TABLE reality_internal.ppf_verified_experience_scope_v1 ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON reality_internal.ppf_verified_experience_scope_v1 FROM PUBLIC,anon,authenticated,service_role;
 
+-- A Chat consent can share one already verified receipt with one immutable
+-- saved turn. It does not create source access or a provider-read allowance.
+ALTER TABLE reality_internal.ppf_verified_experience_scope_v1
+ ADD COLUMN IF NOT EXISTS approval_id uuid,
+ ADD COLUMN IF NOT EXISTS approval_verifier_receipt_sha256 text,
+ ADD COLUMN IF NOT EXISTS approved_at timestamptz,
+ ADD COLUMN IF NOT EXISTS approval_source_scope_id uuid,
+ ADD COLUMN IF NOT EXISTS approval_source_scope_revision text,
+ ADD COLUMN IF NOT EXISTS approval_grant_activated_at timestamptz;
+
+CREATE OR REPLACE FUNCTION public.reality_set_saved_chat_verified_experience_scope_v1(
+ p_owner uuid,p_conversation uuid,p_request uuid,p_source uuid,p_head text,
+ p_target uuid,p_target_receipt text,p_verifier_receipt text,p_approval uuid,p_action text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $link$
+DECLARE w record; g record; v record; l reality_internal.ppf_verified_experience_scope_v1%rowtype;
+ stamp timestamptz; link_source text; finish text;
+BEGIN
+ IF coalesce(p_action,'') NOT IN ('approve','revoke')
+  OR p_owner IS NULL OR p_conversation IS NULL OR p_request IS NULL OR p_source IS NULL
+  OR p_target IS NULL OR p_approval IS NULL
+  OR coalesce(p_head,'') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(p_target_receipt,'') !~ '^sha256:[a-f0-9]{64}$'
+  OR coalesce(p_verifier_receipt,'') !~ '^sha256:[a-f0-9]{64}$'
+ THEN RETURN NULL; END IF;
+ PERFORM 1 FROM public.reality_chat_messages m
+ WHERE m.id=p_source AND m.user_id=p_owner AND m.conversation_id=p_conversation
+   AND m.request_id=p_request AND m.role='user' FOR UPDATE;
+ IF NOT FOUND OR p_head IS DISTINCT FROM
+    reality_internal.ppf_saved_request_deadline_head_v1(p_owner,p_source) THEN RETURN NULL; END IF;
+ IF p_action='approve' THEN
+  SELECT * INTO w FROM reality_internal.read_external_observation_source_scope_v1(p_target,p_owner,p_target_receipt);
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT x.expires_at,x.activated_at INTO g FROM reality_internal.owner_routine_delegations_v1 x
+   WHERE x.owner_id=p_owner AND x.enabled AND x.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+    AND x.activated_at=w.grant_activated_at AND x.expires_at>clock_timestamp() FOR UPDATE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT r.verifier_readback INTO v FROM reality_internal.external_universe_verified_readback_v1 r
+    WHERE r.target_event_id=p_target AND r.external_observation->>'owner_id'=p_owner::text
+     AND r.external_observation->>'receipt_sha256'=p_target_receipt
+     AND r.verifier_readback->>'owner_id'=p_owner::text
+     AND r.verifier_readback->>'target_receipt_sha256'=p_target_receipt
+     AND r.verifier_readback->>'receipt_sha256'=p_verifier_receipt
+     AND r.verifier_readback->>'standing'='CURRENT_VERIFIED' FOR UPDATE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  stamp:=clock_timestamp();
+  link_source:=v.verifier_readback->>'source_ref';
+  IF link_source IS NULL OR least(g.expires_at,w.expires_at)<=stamp THEN RETURN NULL; END IF;
+  INSERT INTO reality_internal.ppf_verified_experience_scope_v1(
+   owner_id,chat_source_id,chat_source_head,target_event_id,target_receipt_sha256,verifier_source_ref,
+   valid_until,approval_id,approval_verifier_receipt_sha256,approved_at,approval_source_scope_id,approval_source_scope_revision,approval_grant_activated_at)
+  VALUES(p_owner,p_source,p_head,p_target,p_target_receipt,link_source,least(g.expires_at,w.expires_at),
+   p_approval,p_verifier_receipt,stamp,w.scope_id,w.scope_revision,g.activated_at)
+  ON CONFLICT (owner_id,chat_source_id,chat_source_head,target_event_id) DO NOTHING;
+ END IF;
+ SELECT * INTO l FROM reality_internal.ppf_verified_experience_scope_v1 z
+ WHERE z.owner_id=p_owner AND z.chat_source_id=p_source AND z.chat_source_head=p_head
+  AND z.target_event_id=p_target AND z.target_receipt_sha256=p_target_receipt
+  AND z.approval_id=p_approval AND z.approval_verifier_receipt_sha256=p_verifier_receipt FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ IF p_action='revoke' THEN
+  UPDATE reality_internal.ppf_verified_experience_scope_v1 z SET revoked_at=coalesce(z.revoked_at,clock_timestamp())
+   WHERE z.owner_id=p_owner AND z.chat_source_id=p_source AND z.chat_source_head=p_head
+    AND z.target_event_id=p_target AND z.approval_id=p_approval;
+  finish:='EXACT_CHAT_VERIFIED_EXPERIENCE_REVOKED';
+ ELSE
+  IF l.revoked_at IS NOT NULL OR l.valid_until<=clock_timestamp()
+    OR l.verifier_source_ref IS DISTINCT FROM link_source
+    OR l.approval_source_scope_id IS DISTINCT FROM w.scope_id
+    OR l.approval_source_scope_revision IS DISTINCT FROM w.scope_revision
+    OR l.approval_grant_activated_at IS DISTINCT FROM g.activated_at THEN RETURN NULL; END IF;
+  finish:='EXACT_CHAT_VERIFIED_EXPERIENCE_APPROVED';
+ END IF;
+ RETURN jsonb_build_object('status',finish,'owner_id',p_owner,'chat_source_id',p_source,
+  'chat_source_head',p_head,'target_event_id',p_target,'target_receipt_sha256',p_target_receipt,
+  'approval_id',p_approval,'provider_read_authorized',false,'execution_authorized',false,
+  'installation_authorized',false,'production_changed',false);
+END $link$;
+REVOKE ALL ON FUNCTION public.reality_set_saved_chat_verified_experience_scope_v1(uuid,uuid,uuid,uuid,text,uuid,text,text,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.reality_set_saved_chat_verified_experience_scope_v1(uuid,uuid,uuid,uuid,text,uuid,text,text,uuid,text)
+ TO service_role;
+
 -- One projection for all entries. A business adapter supplies its already
 -- established channel and revision; Chat and deadlines need an exact scope
 -- link. Both enforce live source consent as well as historical visibility.
@@ -285,6 +367,11 @@ CREATE OR REPLACE FUNCTION reality_internal.read_ppf_verified_experiences_v1(
        AND link.target_receipt_sha256=e.evidence_receipt_sha256
        AND link.verifier_source_ref=v.verifier_readback->>'source_ref'
        AND link.revoked_at IS NULL AND link.valid_until>clock_timestamp()
+       AND link.approved_at<=p_known_before
+       AND link.approval_verifier_receipt_sha256=v.verifier_readback->>'receipt_sha256'
+       AND link.approval_source_scope_id=w.scope_id
+       AND link.approval_source_scope_revision=w.scope_revision
+       AND link.approval_grant_activated_at=g.activated_at
       FOR SHARE OF link NOWAIT)))
     AND v.external_observation->>'owner_id'=p_owner::text
     AND v.external_observation->>'source_ref'=e.source_ref

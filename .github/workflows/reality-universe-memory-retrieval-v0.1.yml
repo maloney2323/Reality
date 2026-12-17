@@ -6,6 +6,8 @@ on:
       - 'src/reality-universe-memory-retrieval-v0.1.js'
       - 'src/reality-universe-bitemporal-ledger-v0.1.js'
       - 'test/reality-universe-memory-retrieval-v0.1.test.js'
+      - 'test/reality-chat-verified-experience-approval-v1.test.js'
+      - 'src/reality-chat-verified-experience-approval-v1.js'
       - 'scripts/qualify-reality-universe-relations-v1.mjs'
       - 'src/reality-model-gateway-v0.1.js'
       - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
@@ -34,6 +36,8 @@ on:
       - 'src/reality-universe-memory-retrieval-v0.1.js'
       - 'src/reality-universe-bitemporal-ledger-v0.1.js'
       - 'test/reality-universe-memory-retrieval-v0.1.test.js'
+      - 'test/reality-chat-verified-experience-approval-v1.test.js'
+      - 'src/reality-chat-verified-experience-approval-v1.js'
       - 'scripts/qualify-reality-universe-relations-v1.mjs'
       - 'src/reality-model-gateway-v0.1.js'
       - 'src/reality-dynamic-employee-inquiry-worker-v1.js'
@@ -66,7 +70,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test test/reality-calendar-exact-read-v1.test.js test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-isolated-external-universe-host-v1.test.js test/reality-independent-external-outcome-readback-v1.test.js
+      - run: node --test test/reality-chat-verified-experience-approval-v1.test.js test/reality-calendar-exact-read-v1.test.js test/reality-universe-memory-retrieval-v0.1.test.js test/reality-standalone-universe-wake-v1.test.js test/reality-universe-relation-grader-v1.test.js test/reality-calendar-evidence-feed-v1.test.js test/reality-calendar-evidence-queue-binding-v1.test.js test/reality-external-universe-inquiry-queue-v1.test.js test/reality-isolated-external-universe-host-v1.test.js test/reality-independent-external-outcome-readback-v1.test.js
 
   calendar-evidence-postgres:
     runs-on: ubuntu-latest
