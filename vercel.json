@@ -72,6 +72,14 @@
           "topic": "reality-universe-external-evidence-v1"
         }
       ]
+    },
+    "api/reality/universe-calendar-evidence-queue.js": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "reality-calendar-evidence-delivery-v1"
+        }
+      ]
     }
   }
 }

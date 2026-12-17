@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {configureIsolatedExternalUniverse} from '../src/reality-isolated-external-universe-host-v1.js';
@@ -49,4 +50,95 @@ test('queue consumer sends only an exact owner observation to the restricted Led
  assert.equal(calls[0].body.p_owner,owner);
  assert.equal(calls[0].body.p_channel,channel);
  assert.equal(calls[0].body.p_payload.event_id,event_id);
+});
+
+test('authenticated Calendar ingress uses scoped read-only delivery without a model or authority change',async()=>{
+ const connection='10000000-0000-4000-8000-000000000004';
+ const claim='10000000-0000-4000-8000-000000000005';
+ const now=()=>Date.parse('2026-12-16T12:00:00.000Z');
+ const expires_at='2026-12-16T12:05:00.000Z';
+ const scope='https://www.googleapis.com/auth/calendar.events.readonly';
+ const sha='sha256:'+'1'.repeat(64),resource='fixture-resource',token='fixture-channel-token';
+ const readOnly={read_only:true,execution_authorized:false,installation_authorized:false,
+  external_actions_authorized:false,production_changed:false};
+ const delivery={kind:'EXTERNAL_BUSINESS_OBSERVATION',owner_id:owner,event_id,
+  source_ref:'provider:google-calendar:'+'f'.repeat(64),evidence_receipt_sha256:sha};
+ const signedHeaders={'x-goog-channel-id':channel,'x-goog-resource-id':resource,
+  'x-goog-channel-token':token,'x-goog-resource-state':'exists','x-goog-message-number':'2'};
+ const config={owner_id:owner,connection_id:connection,channel_id:channel,channel_revision:sha,
+  calendar_id:'isolate-only@example.invalid',access_token:'fixture-readonly-token',scope,expires_at};
+ const calendarEnv={...env,OPENAI_API_KEY:'',REALITY_ISOLATE_CALENDAR_PAGE_ACCESS:JSON.stringify(config)};
+ const output=[],operations=[];
+ let saved=null,seenPage=false,published=false,providerReads=0;
+ const options={mode:'calendar',env:calendarEnv,now,readDatabase:()=>({strictSecrets:true,project,url,secretKey:'fixture'}),
+  makeQueue:()=>({
+   handleNodeCallback:fn=>fn,
+   async send(topic,payload){
+    assert.equal(JSON.stringify(payload).includes(token),false);
+    assert.equal(JSON.stringify(payload).includes(config.access_token),false);
+    output.push({topic,payload});
+    return {messageId:'synthetic'};
+   }
+  }),
+  async fetchImpl(target,options){
+   if(target.startsWith('https://www.googleapis.com/')){
+    providerReads++;
+    assert.equal(options.method,'GET');assert.equal(options.redirect,'error');
+    assert.equal(options.headers.Authorization,'Bearer '+config.access_token);
+    assert.equal(new URL(target).searchParams.get('syncToken'),'prior-checkpoint');
+    return {ok:true,json:async()=>({items:[{id:'fixture-event',status:'confirmed',summary:'Receiving window revised'}],
+     nextSyncToken:'new-checkpoint'})};
+   }
+   assert.equal(target,url+'/rest/v1/rpc/reality_isolate_external_universe_delivery_v1');
+   const {p_phase,p_path,p_owner,p_channel,p_capability,p_payload}=JSON.parse(options.body);
+   assert.deepEqual([p_path,p_owner,p_channel,p_capability],['calendar',owner,channel,attestation]);
+   operations.push(p_phase);
+   let result;
+   if(p_phase==='read')result={...readOnly,status:'CURRENT_OWNER_CALENDAR_WATCH',provider:'google-calendar',
+    owner_id:owner,channel_id:channel,connection_id:connection,channel_revision:sha,resource_id:resource,
+    channel_token_sha256:'sha256:'+createHash('sha256').update(token).digest('hex'),expires_at};
+   else if(p_phase==='enqueue'){
+    assert.equal(p_payload.resource_id,resource);saved=p_payload;
+    result={...readOnly,...saved,status:'CALENDAR_WAKE_RECORDED'};
+   }else if(p_phase==='dispatch')result={...readOnly,...saved,status:'CALENDAR_DURABLE_OBSERVATIONS_READY',
+    deliveries:seenPage&&!published?[delivery]:[]};
+   else if(p_phase==='lease')result={...readOnly,...saved,...(seenPage?
+    {status:'CALENDAR_EVIDENCE_PAGE_ALREADY_COMMITTED',page_receipt_sha256:sha}:
+    {status:'CALENDAR_EVIDENCE_PAGE_LEASED',claim_id:claim,cursor_basis_sha256:sha,
+     sync_token:'prior-checkpoint',page_token:null})};
+   else if(p_phase==='access')result={...readOnly,...p_payload,status:'CALENDAR_PAGE_READ_FENCE_CURRENT'};
+   else if(p_phase==='commit'){
+    assert.equal(JSON.parse(p_payload.observations[0].observation).calendar_title,'Receiving window revised');
+    assert.equal(p_payload.observations[0].owner_id,owner);
+    delivery.source_ref=p_payload.observations[0].source_ref;
+    seenPage=true;result={...readOnly,...saved,status:'CALENDAR_EVIDENCE_PAGE_COMMITTED',page_receipt_sha256:sha,
+     claim_id:claim,cursor_basis_sha256:sha,more_pages_queued:false,deliveries:[delivery]};
+   }else if(p_phase==='ack'){
+    assert.equal(p_payload.event_id,event_id);published=true;
+    result={...readOnly,...saved,status:'CALENDAR_DURABLE_OBSERVATION_ACKNOWLEDGED',
+     event_id,evidence_receipt_sha256:sha};
+   }else assert.fail('unexpected phase '+p_phase);
+   return {ok:true,json:async()=>result};
+  }
+ };
+ for(const bad of [{calendar_id:'primary'},{channel_id:owner},{scope:'unscoped'},
+   {expires_at:'2026-12-16T11:59:59.000Z'}]){
+  await assert.rejects(configureIsolatedExternalUniverse({...options,env:{...calendarEnv,
+   REALITY_ISOLATE_CALENDAR_PAGE_ACCESS:JSON.stringify({...config,...bad})}}),/NOT_CONFIGURED/);
+ }
+ const host=await configureIsolatedExternalUniverse(options);
+ assert.equal((await host.notify({...signedHeaders,'x-goog-channel-id':owner})).status,'CALENDAR_NOTIFICATION_UNVERIFIED');
+ assert.deepEqual(operations,[]);
+ assert.equal((await host.notify({...signedHeaders,'x-goog-channel-token':'wrong'})).status,'CALENDAR_NOTIFICATION_UNVERIFIED');
+ assert.deepEqual(operations,['read']);
+ assert.equal((await host.notify(signedHeaders)).status,'CALENDAR_WAKE_RECORDED');
+ assert.equal(output.length,1);
+ const wake=output[0];assert.equal(wake.topic,'reality-calendar-evidence-delivery-v1');
+ assert.equal((await host.callback(wake.payload,{topicName:'foreign'})).status,'CALENDAR_EVIDENCE_QUEUE_INPUT_REJECTED');
+ assert.equal((await host.callback(wake.payload,{topicName:wake.topic})).status,'CALENDAR_EVIDENCE_PAGE_COMMITTED');
+ assert.deepEqual(output[1],{topic:'reality-universe-external-evidence-v1',payload:delivery});
+ assert.equal(providerReads,1);
+ assert.equal((await host.callback(wake.payload,{topicName:wake.topic})).status,'CALENDAR_EVIDENCE_PAGE_ALREADY_COMMITTED');
+ assert.equal(providerReads,1);assert.equal(output.length,2);
+ assert.equal(published,true);
 });
