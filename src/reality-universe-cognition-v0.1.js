@@ -1,4 +1,37 @@
 import crypto from 'node:crypto';
+const effectUuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const effectHash=/^sha256:[a-f0-9]{64}$/;
+
+// Give decision makers the verified operational comparison, not a raw
+// provider packet, a forecast score, or a claim about why it worked.
+// The input is a row from projectGuardedUniverseExperience, whose signal
+// integrity projection was reconstructed from the same independent guard.
+export function summarizeVerifiedEffectExperience(row){
+ const signal=row?.operational_signal_integrity;
+ const acceptance=signal?.verified_original_acceptance;
+ const comparison=acceptance?.frozen_effect_comparison;
+ if(row?.disposition!=='HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY'||
+    row.execution_authorized!==false||!/^connector:[a-z][a-z0-9_-]{2,63}:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(row.source_ref||'')||!effectUuid.test(row.parent_settlement_receipt_id||'')||
+    !effectUuid.test(row.source_outcome_event_id||'')||!Number.isFinite(Date.parse(row.known_at||''))||
+    signal?.independent_settlement_receipt_linked!==true||
+    acceptance?.status!=='EXACT_FROZEN_ACCEPTANCE_EFFECT_VERIFIED'||
+    acceptance.receipt_id!==row.parent_settlement_receipt_id||
+    acceptance.outcome_event_id!==row.source_outcome_event_id||
+    acceptance.forecast_accuracy_measured!==false||acceptance.broader_objective_verified!==false||
+    acceptance.causal_influence_verified!==false||acceptance.execution_authorized!==false||
+    comparison?.status!=='FROZEN_EFFECT_EXPECTATION_MATCHED_INDEPENDENT_OBSERVATION'||
+    !effectHash.test(comparison.expectation_ref||'')||!effectHash.test(comparison.decision_evidence_ref||'')||
+    comparison.expected_state!=='COMMITTED'||comparison.observed_state!=='COMMITTED'||
+    comparison.expected_effect_count!==1||comparison.observed_effect_count!==1||
+    acceptance.verified_effect_count!==comparison.observed_effect_count||
+    comparison.not_a_model_forecast!==true||comparison.causal_influence_verified!==false||
+    comparison.execution_authorized!==false)return null;
+ return Object.freeze({kind:'FROZEN_OPERATIONAL_EXPECTATION_MATCHED',known_at:row.known_at,
+  expected_effect_count:comparison.expected_effect_count,observed_effect_count:comparison.observed_effect_count,
+  applies_to_current_work:null,broader_objective_verified:false,causal_influence_verified:false,
+  forecast_accuracy_measured:false,execution_authorized:false});
+}
+
 
 export const UNIVERSE_COGNITION_VERSION = '0.1.0';
 
@@ -435,3 +468,174 @@ export const COGNITION_INVARIANTS = Object.freeze({
   modelProviderIsReplaceable: true,
   universeIsTheCanonicalCognitiveState: true,
 });
+
+// Same model judgment for both entry points; authority is checked separately.
+export const OPERATIONAL_INQUIRY_COURSE_GUIDANCE =
+  'Distinguish past evidence from current observations and conditional future consequences. ' +
+  'Compare keeping the current approach with any credible alternative. A working approach can warrant reconsideration if the potential benefit justifies switching; otherwise retain it. ' +
+  'Identify uncertainty that could change the judgment. An unexpected result or a constraint no longer observed may reveal a better option, but surprise alone does not justify another read. ' +
+  'Judge inquiry by whether it could change a consequential decision enough to justify its cost and timing. A change in evidence does not establish its cause. ' +
+  'Past results do not prove present applicability, future outcomes, or authority.';
+
+// Shared temporal comparison for already scoped, read-only evidence. This
+// describes how the knowledge basis changed, not why the world changed.
+export function projectInquiryTemporalRelation({sourceRef,current,prior}={}){
+ const timestamp=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
+ const valid=row=>row?.source_ref===sourceRef&&effectHash.test(row.proof_ref||'')&&
+  (row.known_at==null||timestamp(row.known_at))&&
+  (row.head_sha==null||/^[a-f0-9]{40}$/.test(row.head_sha));
+ if(typeof sourceRef!=='string'||!valid(current)||!timestamp(current.known_at))return null;
+ const previous=valid(prior)&&(!prior.known_at||Date.parse(prior.known_at)<=Date.parse(current.known_at))?prior:null;
+ const view=row=>Object.freeze({
+  source_ref:sourceRef,proof_ref:row.proof_ref,head_sha:row.head_sha??null,
+  known_at:row.known_at??null,
+  // A provider's last-edit marker is not the time the underlying business event occurred.
+  provider_updated_at:timestamp(row.provider_updated_at)&&
+   (!row.known_at||Date.parse(row.provider_updated_at)<=Date.parse(row.known_at))?row.provider_updated_at:null,
+  effective_at:null
+ });
+ const material=previous?(previous.proof_ref!==current.proof_ref||
+  (previous.head_sha??null)!==(current.head_sha??null)):null;
+ return Object.freeze({
+  status:material===null?'PRIOR_OBSERVATION_UNAVAILABLE':
+   material?'SOURCE_EVIDENCE_CHANGED':'NO_SOURCE_EVIDENCE_CHANGE',
+  past:previous?view(previous):null,present:view(current),
+  future:Object.freeze({
+   reconsider_source_dependent_conclusions:material,
+   preserve_unrelated_conclusions:true,
+   possibilities_remain_conditional:true,
+  }),
+  change_cause_verified:false,outcome_verified:false,execution_authorized:false
+ });
+}
+
+// Advisory index over the already authenticated, receipt-bound wake rows.
+// It separates when something was learned from when it reportedly took
+// effect. It deliberately does not infer relevance, relationships or cause.
+export function projectStandaloneInquiryHorizons(rows) {
+ const [anchor,...related]=rows.map(({id,observation})=>({...JSON.parse(observation),id}));
+ if(!anchor)return null;
+ const cutoff=Date.parse(anchor.known_at);
+ const past=[],present=[anchor.id],unknownEffective=[],earlierEffective=[],futureEffectiveClaims=[];
+ const independentlyChecked=[],lateIndependentChecks=[];
+ for(const row of [anchor,...related]){
+  const known=Date.parse(row.known_at);
+  const effective=Date.parse(row.effective_at);
+  if(row!==anchor)(known<cutoff?past:present).push(row.id);
+  if(!Number.isFinite(effective))unknownEffective.push(row.id);
+  else if(effective<cutoff)earlierEffective.push(row.id);
+  else if(effective>cutoff)futureEffectiveClaims.push(row.id);
+  if(row.kind==='INDEPENDENTLY_CHECKED_EXTERNAL_OUTCOME'){
+   const verified=Date.parse(row.verified_at);
+   const check={id:row.id,disposition:row.disposition,verified_at:row.verified_at};
+   // A late check may change our present interpretation of a historical
+   // observation, but cannot be credited as knowledge available at the wake.
+   (verified>cutoff?lateIndependentChecks:independentlyChecked).push(check);
+  }
+ }
+ return {
+  anchor_id:anchor.id,anchor_known_at:anchor.known_at,
+  past:{known_before_anchor:past,earlier_effective_time:earlierEffective,
+   independently_checked_outcomes:independentlyChecked},
+  present:{known_at_or_after_anchor:present,independent_checks_after_anchor:lateIndependentChecks,
+   effective_time_unknown:unknownEffective,
+   source_window_is_bounded:true},
+  future:{future_effective_claims:futureEffectiveClaims,possibilities_are_conditional:true},
+  missing_evidence_is_not_non_occurrence:true,
+  causation_established_by_this_index:false,execution_authorized:false
+ };
+}
+
+export function projectOperationalInquiryHorizon({
+  binding, scope, sourceRef, sourceReadback, qualifierReadback, mission, constraint, proofGates=[], guardedHistory=[],
+  scopedDiscovery=false, priorSourceReadback=null,
+} = {}) {
+  const sha = /^sha256:[a-f0-9]{64}$/;
+  if (!sha.test(binding || '')) return null;
+  const provider = !!sourceRef && sourceReadback?.source_ref === sourceRef &&
+    sourceReadback.status === 'CURRENT_SOURCE_READBACK_VERIFIED' &&
+    sha.test(sourceReadback.provider_proof_sha256 || '') &&
+    Number.isFinite(Date.parse(sourceReadback.provider_checked_at || ''));
+  const qualifier = !provider && !!sourceRef && qualifierReadback?.source === sourceRef &&
+    qualifierReadback.kind === 'CURRENT_INDEPENDENT_QUALIFIER_OBSERVATION' &&
+    sha.test(qualifierReadback.current_qualifier_receipt || '') &&
+    Number.isFinite(Date.parse(qualifierReadback.observed_at || ''));
+  const exact = provider || qualifier;
+  // Only the already authorized owner-discovery lane can reason without a
+  // goal. An absent goal does not upgrade a qualifier hint or unverified read.
+  const discovery = scopedDiscovery === true && provider;
+  const head = provider ? sourceReadback.source_head_sha : qualifierReadback?.source_head;
+  const expectedContract = qualifier && sha.test(qualifierReadback.expected_acceptance_contract_sha256 || '') ?
+    qualifierReadback.expected_acceptance_contract_sha256 : null;
+  const source = Object.freeze({
+    status: provider ? 'CURRENT_SOURCE_READBACK_VERIFIED' :
+      qualifier ? 'CURRENT_QUALIFIER_READBACK_VERIFIED' : 'CURRENT_SOURCE_READBACK_UNVERIFIED',
+    proof_ref: provider ? sourceReadback.provider_proof_sha256 :
+      qualifier ? qualifierReadback.current_qualifier_receipt : null,
+    head_sha: exact && /^[a-f0-9]{40}$/.test(head || '') ? head : null,
+    checked_at: provider ? sourceReadback.provider_checked_at :
+      qualifier ? qualifierReadback.observed_at : null,
+  });
+  const temporalRelation=exact?projectInquiryTemporalRelation({
+    sourceRef,current:{source_ref:sourceRef,proof_ref:source.proof_ref,head_sha:source.head_sha,
+     known_at:source.checked_at,provider_updated_at:sourceReadback?.provider_updated_at},
+    prior:priorSourceReadback,
+  }):null;
+  const basis = Object.freeze([binding, source.proof_ref, source.head_sha,
+    mission?.goal_transition_receipt_id || null, ...(qualifier ? [expectedContract] : [])]);
+  const condition = constraint || (discovery ? 'AUTHORIZED_OBSERVATION_OPEN_TO_NEW_POSSIBILITIES' :
+    exact ? 'INDEPENDENT_PROOF_GATES_REMAIN' : 'EXACT_CURRENT_SOURCE_UNVERIFIED');
+  // An exact past outcome can inform a forecast, not certify it. Use only
+  // observations already known by the current observation, from this source.
+  // The caller is the existing guarded Universe experience projection.
+  const history = (Array.isArray(guardedHistory) ? guardedHistory : [])
+    .filter(row => row?.source_ref === sourceRef &&
+      row.disposition === 'HISTORICAL_VERIFIED_SETTLEMENT_DO_NOT_REPLAY' &&
+      row.execution_authorized === false &&
+      /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(row.parent_settlement_receipt_id || '') &&
+      Number.isFinite(Date.parse(row.known_at || '')) &&
+      exact && Date.parse(row.known_at) <= Date.parse(source.checked_at))
+    .map(row => {
+      const effect=summarizeVerifiedEffectExperience(row);
+      return Object.freeze({
+        receipt_ref: row.parent_settlement_receipt_id,
+        known_at: row.known_at,
+        original_work_id: row.original_work_id,
+        historical_result_only: true,
+        ...(effect?{verified_operational_comparison:effect}:{}),
+      });
+    })
+    .sort((a,b) => Date.parse(b.known_at) - Date.parse(a.known_at) || a.receipt_ref.localeCompare(b.receipt_ref))
+    .slice(0,4);
+  const basisId = 'sha256:' + digest([basis, scope, sourceRef, condition, proofGates]);
+  // Scope the reasoning to one objective, observation and evidence set.
+  // The existing signed-work basis stays unchanged; this is advisory context.
+  const comparison = exact && !constraint && (discovery || mission?.goal_transition_receipt_id || expectedContract) ?
+    Object.freeze({
+      basis_id: 'sha256:' + digest([basisId, history, ...(temporalRelation?.past?[temporalRelation.past.proof_ref,temporalRelation.past.head_sha]:[])]),
+      current_source_proof: source.proof_ref,
+      current_source_head: source.head_sha,
+      current_source_observed_at: source.checked_at,
+      objective_receipt_ref: mission?.goal_transition_receipt_id || null,
+      ...(discovery ? {scope: 'OWNER_SOURCE_DISCOVERY', existing_objective_required:false, goal_mutation_authorized:false} : {}),
+      ...(expectedContract ? {expected_acceptance_contract_sha256: expectedContract} : {}),
+      prior_verified_outcomes: Object.freeze(history),
+      current_applicability_verified: false,
+      forecast_verified: false,
+      execution_authorized: false,
+    }) : null;
+  return Object.freeze({
+    basis_id: basisId,
+    course_comparison: comparison,
+    present: Object.freeze({ source, objective: mission || null, ...(temporalRelation?{temporal_relation:temporalRelation}:{}) }),
+    future: Object.freeze({
+      kind: 'PREDICTION', status: 'CONDITIONAL_NOT_VERIFIED', condition, basis,
+      open_proof_gates: Object.freeze([...proofGates]),
+      ...(qualifier ? {expected_acceptance_contract_sha256: expectedContract,
+        exact_acceptance_outcome_verified: false} : {}),
+      assumed_provider_effect: false, assumed_job_completion: false,
+      // A consumer must recompute against its own current readback before use.
+      invalidated_when_basis_changes: true, execution_authorized: false,
+    }),
+  });
+}

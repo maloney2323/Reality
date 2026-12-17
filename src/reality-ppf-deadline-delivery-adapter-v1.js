@@ -98,3 +98,46 @@ export function createDeadlineQualificationAdapter({
   }
  };
 }
+
+export function projectUniverseTimeObservation(row, now) {
+ if(!row||!UUID.test(row.source_id??'')||!UUID.test(row.expectation_id??'')||
+    !SHA.test(row.source_head_sha256??'')||!SHA.test(row.expectation_receipt_sha256??'')||
+    typeof row.source_current!=='boolean'||!Number.isFinite(now))return null;
+ const due=timestamp(row.due_at),observed=timestamp(row.known_at);
+ if(!Number.isFinite(due))return null;
+ const recorded=row.observation_receipt_sha256!==null||row.known_at!==null;
+ if(recorded&&(!SHA.test(row.observation_receipt_sha256??'')||
+    !Number.isFinite(observed)||observed<due||observed>now))return null;
+ return Object.freeze({
+  kind:recorded?'EXPECTED_OBSERVATION_WINDOW_ELAPSED':'EXPECTED_OBSERVATION_NOT_RECORDED',
+  source_id:row.source_id,expectation_id:row.expectation_id,
+  source_head_sha256:row.source_head_sha256,
+  expectation_receipt_sha256:row.expectation_receipt_sha256,
+  observation_receipt_sha256:row.observation_receipt_sha256,
+  due_at:row.due_at,known_at:row.known_at,actual_event_at:null,
+  source_current:row.source_current,
+  standing:!row.source_current?'HISTORICAL_SOURCE_SUPERSEDED':
+   recorded?'DUE_OBSERVED_OUTCOME_UNKNOWN':due<=now?'DUE_OBSERVATION_MISSING':'NOT_YET_DUE',
+  outcome_status:'UNKNOWN',non_occurrence_verified:false,
+  reconsider_source_dependent_conclusions:recorded&&row.source_current,
+  execution_authorized:false
+ });
+}
+
+export function projectOwnerUniverseTimeObservations(value,{ownerId,now}={}){
+ if(!UUID.test(ownerId??'')||!Number.isFinite(now)||
+    value?.status!=='OWNER_UNIVERSE_TIME_OBSERVATIONS_READ_ONLY'||
+    value.owner_id!==ownerId||value.execution_authorized!==false||
+    value.model_inquiry_authorized!==false||
+    !Array.isArray(value.observations)||value.observations.length>16)return null;
+ const result=[],ids=new Set();
+ for(const row of value.observations){
+  if(row?.owner_id!==ownerId||ids.has(row?.expectation_id))return null;
+  const projection=projectUniverseTimeObservation(row,now);
+  if(!projection)return null;
+  ids.add(row.expectation_id);
+  result.push(projection);
+ }
+ return Object.freeze({status:value.status,observations:Object.freeze(result),
+  execution_authorized:false,model_inquiry_authorized:false});
+}

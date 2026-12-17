@@ -355,3 +355,58 @@ export async function generateOneEmployeeTemporalInquiry({
   });
  }
 }
+
+// Signed-event inquiry deliberately does not use the owner-wide selector above.
+// Only the existing worker's trusted adapters may supply the one-use claim,
+// exact evidence reread and compare-and-record. No adapter is inferred from a
+// signed transport envelope: the envelope alone is not an inquiry grant.
+export function validateEvidenceOnlyInquiryDecision(answer,validId){
+  if(!answer||Object.keys(answer).sort().join(',')!=='evidence_ids,mode,next_step,reason'||
+     !['suggest','defer'].includes(answer.mode)||!boundedText(answer.reason,1,440)||
+     (answer.mode==='defer'?answer.next_step!=='':!boundedText(answer.next_step,1,360))||
+     !Array.isArray(answer.evidence_ids)||answer.evidence_ids.length>4||
+     !answer.evidence_ids.some(id=>id!=='objective')||
+     new Set(answer.evidence_ids).size!==answer.evidence_ids.length||
+     answer.evidence_ids.some(id=>typeof id!=='string'||!validId(id)))return null;
+  return Object.freeze({mode:answer.mode,reason:answer.reason,
+   next_step:answer.next_step,evidence_ids:Object.freeze([...answer.evidence_ids])});
+ }
+
+// Backwards-compatible extension of the standalone receipt only. The model
+// cannot choose a standing, authority, causal verdict, or a durable ID.
+export function validateStandaloneUniverseDecision(answer,validId){
+ if(!answer||!Object.hasOwn(answer,'findings'))return validateEvidenceOnlyInquiryDecision(answer,validId);
+ const {findings,...base}=answer;
+ const decision=validateEvidenceOnlyInquiryDecision(base,validId);
+ if(!decision||!Array.isArray(findings)||findings.length>2)return null;
+ const exact='evidence_ids,finding,kind,reconsider_if';
+ const horizons=['PAST','PRESENT','FUTURE'];
+ const clean=[];
+ for(const row of findings){
+  if(!row||![exact,exact+',temporal_links'].includes(Object.keys(row).sort().join(','))||
+    !['RELATIONSHIP_HYPOTHESIS','CONDITIONAL_POSSIBILITY','MATERIAL_UNCERTAINTY'].includes(row.kind)||
+    !boundedText(row.finding,1,320)||!boundedText(row.reconsider_if,1,240)||
+    !Array.isArray(row.evidence_ids)||row.evidence_ids.length<1||row.evidence_ids.length>4||
+    new Set(row.evidence_ids).size!==row.evidence_ids.length||
+    row.evidence_ids.some(id=>typeof id!=='string'||!validId(id)))return null;
+  const links=[];
+  if(Object.hasOwn(row,'temporal_links')){
+   if(!Array.isArray(row.temporal_links)||row.temporal_links.length>3)return null;
+   for(const link of row.temporal_links){
+    if(!link||Object.keys(link).sort().join(',')!=='assessment,evidence_ids,from,to'||
+       !horizons.includes(link.from)||!horizons.includes(link.to)||link.from===link.to||
+       !boundedText(link.assessment,1,180)||!Array.isArray(link.evidence_ids)||
+       !link.evidence_ids.length||link.evidence_ids.length>4||
+       new Set(link.evidence_ids).size!==link.evidence_ids.length||
+       link.evidence_ids.some(id=>!row.evidence_ids.includes(id))||
+       links.some(prior=>prior.from===link.from&&prior.to===link.to))return null;
+    links.push(Object.freeze({from:link.from,to:link.to,assessment:link.assessment,
+     evidence_ids:Object.freeze([...link.evidence_ids])}));
+   }
+  }
+  clean.push(Object.freeze({kind:row.kind,finding:row.finding,reconsider_if:row.reconsider_if,
+   evidence_ids:Object.freeze([...row.evidence_ids]),
+   ...(Object.hasOwn(row,'temporal_links')?{temporal_links:Object.freeze(links)}:{})}));
+ }
+ return Object.freeze({...decision,findings:Object.freeze(clean)});
+}
