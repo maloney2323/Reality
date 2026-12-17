@@ -31,6 +31,7 @@ on:
       - 'test/reality-saved-work-fresh-evidence-v1.test.js'
       - 'src/reality-chat-universe-cognitive-projection-v1.js'
       - 'test/reality-calendar-evidence-delivery-v1.pg.sql'
+      - 'test/reality-ppf-owner-time-observations-v1.sql'
       - 'test/reality-calendar-evidence-feed-v1.test.js'
       - 'test/reality-calendar-exact-read-v1.test.js'
       - 'test/reality-universe-relation-grader-v1.test.js'
@@ -65,6 +66,7 @@ on:
       - 'test/reality-saved-work-fresh-evidence-v1.test.js'
       - 'src/reality-chat-universe-cognitive-projection-v1.js'
       - 'test/reality-calendar-evidence-delivery-v1.pg.sql'
+      - 'test/reality-ppf-owner-time-observations-v1.sql'
       - 'test/reality-calendar-evidence-feed-v1.test.js'
       - 'test/reality-calendar-exact-read-v1.test.js'
       - 'test/reality-universe-relation-grader-v1.test.js'
@@ -105,9 +107,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/calendar-db"/{sql,test,supabase/migrations}
           cp sql/reality-calendar-evidence-delivery-v1.sql sql/reality-external-universe-inquiry-v1.sql sql/reality-ppf-saved-request-deadlines-v1.sql "$RUNNER_TEMP/calendar-db/sql/"
-          cp test/reality-calendar-evidence-delivery-v1.pg.sql "$RUNNER_TEMP/calendar-db/test/"
+          cp test/reality-calendar-evidence-delivery-v1.pg.sql test/reality-ppf-owner-time-observations-v1.sql "$RUNNER_TEMP/calendar-db/test/"
           cp supabase/migrations/20261117_standing_routine_discovery_delegation_v1.sql "$RUNNER_TEMP/calendar-db/supabase/migrations/"
           docker cp "$RUNNER_TEMP/calendar-db" "$POSTGRES_CONTAINER:/tmp/calendar-db"
+          docker exec "$POSTGRES_CONTAINER" psql -X -U postgres -v ON_ERROR_STOP=1 -f /tmp/calendar-db/test/reality-ppf-owner-time-observations-v1.sql
           docker exec "$POSTGRES_CONTAINER" psql -X -U postgres -v ON_ERROR_STOP=1 -f /tmp/calendar-db/test/reality-calendar-evidence-delivery-v1.pg.sql
 
   bounded-real-universe-reasoning:

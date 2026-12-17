@@ -414,8 +414,10 @@ REVOKE ALL ON TABLE reality_internal.ppf_saved_work_fresh_approval_v1 FROM PUBLI
 
 CREATE OR REPLACE FUNCTION reality_internal.is_current_ppf_saved_fresh_receipt_v1(
  p_owner uuid,p_source uuid,p_head text,p_entry uuid,p_receipt text
-) RETURNS boolean LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $fresh_current$
- SELECT EXISTS(
+) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $fresh_current$
+BEGIN
+ IF to_regprocedure('reality_internal.read_external_observation_source_scope_v1(uuid,uuid,text)') IS NULL THEN RETURN false; END IF;
+ RETURN EXISTS(
   SELECT FROM reality_internal.ppf_saved_work_fresh_approval_v1 a
   JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
    a.target_event_id,a.owner_id,a.target_receipt) src ON true
@@ -425,8 +427,8 @@ CREATE OR REPLACE FUNCTION reality_internal.is_current_ppf_saved_fresh_receipt_v
    AND a.read_receipt->>'observation_receipt_sha256'=p_receipt
    AND a.target_scope_id=src.scope_id AND a.target_scope_revision=src.scope_revision
    AND a.grant_generation=src.grant_activated_at AND a.grant_generation=g.activated_at
-   AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND g.enabled AND g.expires_at>clock_timestamp())
-$fresh_current$;
+   AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND g.enabled AND g.expires_at>clock_timestamp());
+END $fresh_current$;
 REVOKE ALL ON FUNCTION reality_internal.is_current_ppf_saved_fresh_receipt_v1(uuid,uuid,text,uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
 
@@ -595,7 +597,7 @@ CREATE OR REPLACE FUNCTION reality_internal.ppf_saved_work_fresh_read_v1(p_phase
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $fresh_read$
 DECLARE a reality_internal.ppf_saved_work_fresh_approval_v1%rowtype;
  m public.reality_chat_messages%rowtype; d reality_internal.ppf_saved_request_deadlines_v1%rowtype;
- anchor reality_internal.external_business_observation_outbox_v1%rowtype;
+ anchor record;
  w record; stamp timestamptz; k text; ref text; event_id uuid; edge text;
  packet jsonb; option jsonb; finding jsonb; result jsonb; read_uuid uuid; read_sha text;
 BEGIN
@@ -603,6 +605,8 @@ BEGIN
   OR jsonb_typeof(p) IS DISTINCT FROM 'object'
   OR coalesce(p->>'owner_id','') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
   OR coalesce(p->>'source_ref','') !~ '^supabase:reality_chat_messages:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+ THEN RETURN NULL; END IF;
+ IF to_regprocedure('reality_internal.read_external_observation_source_scope_v1(uuid,uuid,text)') IS NULL
  THEN RETURN NULL; END IF;
  k:=p->>'kind';
  ref:=p->>'source_ref';
