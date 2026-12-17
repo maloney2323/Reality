@@ -36,7 +36,7 @@ function preview({status='GOVERNED_MARKET_RESEARCH_RECORDED',findings}={}){
    createElement(tag){return {tag,children:[],className:'',
     textContent:'',href:'',target:'',rel:'',
     append(...items){this.children.push(...items)}}},
-   createTextNode(text){return {text}}
+   createTextNode(text){return {textContent:String(text)}}
   },
   $(id){return nodes[id]},
   fetch:async(path,options)=>{requests.push({path,options});
@@ -125,11 +125,17 @@ test('saved source research shows Morgan review ownership only with independentl
  assert.ok(card.children.some(child=>child.href==='/employees'));
  assert.match(x.nodes.wcMarketResearchStatus.textContent,/source-review candidate/);
  assert.equal(x.requests.length,1,'review rendering never starts or approves work');
- const without=preview({findings:[{...item,
-  employee_investigation:{...item.employee_investigation,installation_authorized:true}}]});
- await vm.runInContext('wcInvestigateMarket({restore:true})',without.context);
- assert.ok(!without.nodes.wcMarketResearchFindings.children[0].children.some(
-  child=>child.textContent.includes('Morgan · Saved research-source investigation assigned')));
+ for(const patch of [
+  {installation_authorized:true},{execution_authorized:true},
+  {assessment_receipt_sha256:'unverified'},{assignment_id:'not-a-receipt'}
+ ]){
+  const without=preview({findings:[{...item,employee_investigation:{...item.employee_investigation,...patch}}]});
+  await vm.runInContext('wcInvestigateMarket({restore:true})',without.context);
+  const children=without.nodes.wcMarketResearchFindings.children[0].children;
+  assert.ok(!children.some(child=>child.textContent.includes('Morgan · Saved research-source investigation assigned')));
+  assert.ok(!children.some(child=>child.href==='/employees'));
+  assert.deepEqual(without.requests.map(r=>r.options.method),['GET']);
+ }
 });
 test('source assignment changes the existing assessment receipt metadata, not research proof hash or shift authority',()=>{
  const sql=readFileSync(new URL('../supabase/migrations/20261116162000_market_research_to_employee_source_review_v1.sql',import.meta.url),'utf8');
@@ -143,3 +149,4 @@ test('source assignment changes the existing assessment receipt metadata, not re
  assert.match(sql,/'production_changed',false/);
  assert.doesNotMatch(sql,/CREATE TABLE|START_SHIFT|INSTALL_APPROVED/);
 });
+
