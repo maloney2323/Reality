@@ -179,7 +179,12 @@ export async function grade(inputs,decision,checks,indexed,{fetchImpl=fetch,apiK
   }
   const b=await r.json();
   const raw=b.output_text??b.output?.flatMap(o=>o.content??[]).find(x=>x.type==='output_text')?.text;
-  if(b.status!=='completed'||!raw){faults.push('GRADE_UNAVAILABLE');continue;}
+  if(b.status!=='completed'||!raw){
+   const reason=b.incomplete_details?.reason;
+   faults.push(reason==='max_output_tokens'?'GRADE_OUTPUT_LIMIT':
+    reason==='content_filter'?'GRADE_FILTERED':b.status==='failed'?'GRADE_PROVIDER_FAILED':'GRADE_UNAVAILABLE');
+   continue;
+  }
   let out;
   try{out=JSON.parse(raw)}catch{/* structurally invalid; retry the same grade once */}
   const structure=out&&Array.isArray(out.unsupported)&&out.unsupported.length<=5&&
