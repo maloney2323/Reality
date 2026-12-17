@@ -447,6 +447,10 @@ BEGIN
    IF pg_catalog.jsonb_array_length(p_args) <> (CASE WHEN p_op='read' THEN 1 ELSE 2 END)
     THEN RETURN NULL; END IF;
    p_id:=(p_args->>0)::uuid;
+  WHEN 'fresh' THEN
+   IF pg_catalog.jsonb_array_length(p_args)<>2 OR p_args->1->>'owner_id' IS DISTINCT FROM p_owner::text
+    OR p_args->1->>'kind' IS DISTINCT FROM 'TEMPORAL_OBSERVATION' THEN RETURN NULL; END IF;
+   p_id:=(p_args->1->>'event_id')::uuid;
   WHEN 'universe' THEN
    IF pg_catalog.jsonb_array_length(p_args) <> 8 OR (p_args->>1)::uuid IS DISTINCT FROM p_owner
     THEN RETURN NULL; END IF;
@@ -460,6 +464,7 @@ BEGIN
  CASE p_op
   WHEN 'read' THEN RETURN reality_internal.read_exact_ppf_saved_request_deadline_v1(p_id);
   WHEN 'observe' THEN RETURN reality_internal.observe_ppf_saved_request_deadline_v1(p_id,p_args->>1);
+  WHEN 'fresh' THEN RETURN reality_internal.ppf_saved_work_fresh_read_v1(p_args->>0,p_args->1);
   WHEN 'universe' THEN RETURN reality_internal.ppf_saved_request_universe_inquiry_v1(
    p_args->>0,p_owner,p_id,p_args->>3,p_args->>4,(p_args->>5)::uuid,p_args->>6,p_args->>7);
  END CASE;
@@ -468,3 +473,223 @@ END $fn$;
 REVOKE ALL ON FUNCTION public.reality_isolate_universe_deadline_delivery_v1(text,uuid,text,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_isolate_universe_deadline_delivery_v1(text,uuid,text,jsonb) TO service_role;
 
+
+-- A fresh read is a separate, one-use approval for one saved turn, entry
+-- point and already admitted external record. It is not a learned receipt.
+CREATE TABLE IF NOT EXISTS reality_internal.ppf_saved_work_fresh_approval_v1(
+ approval_id uuid PRIMARY KEY, owner_id uuid NOT NULL, source_id uuid NOT NULL,
+ source_head text NOT NULL, entry_kind text NOT NULL
+  CHECK(entry_kind IN ('SAVED_CHAT_INQUIRY','TEMPORAL_OBSERVATION')),
+ entry_id uuid NOT NULL, target_event_id uuid NOT NULL, target_receipt text NOT NULL,
+ target_scope_id uuid NOT NULL, target_scope_revision text NOT NULL, grant_generation timestamptz NOT NULL,
+ expires_at timestamptz NOT NULL, revoked_at timestamptz,
+ claim_id uuid, claim_until timestamptz, read_id uuid, read_receipt jsonb,
+ UNIQUE(owner_id,source_id,source_head,entry_kind,entry_id)
+);
+ALTER TABLE reality_internal.ppf_saved_work_fresh_approval_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.ppf_saved_work_fresh_approval_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+-- Called only by the authenticated Chat owner-action route. Record IDs
+-- match an existing source observation and never supply provider locators.
+CREATE OR REPLACE FUNCTION public.reality_set_saved_work_fresh_approval_v1(
+ p_owner uuid,p_conversation uuid,p_request uuid,p_source uuid,p_head text,
+ p_kind text,p_entry uuid,p_target uuid,p_target_receipt text,p_approval uuid,p_action text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $fresh_approval$
+DECLARE w record; t timestamptz; g record; a reality_internal.ppf_saved_work_fresh_approval_v1%rowtype;
+BEGIN
+ IF p_owner IS NULL OR p_entry IS NULL OR p_approval IS NULL
+  OR coalesce(p_action,'') NOT IN ('approve','revoke')
+  OR coalesce(p_kind,'') NOT IN ('SAVED_CHAT_INQUIRY','TEMPORAL_OBSERVATION') THEN RETURN NULL; END IF;
+ PERFORM 1 FROM public.reality_chat_messages WHERE id=p_source AND user_id=p_owner
+  AND conversation_id=p_conversation AND request_id=p_request AND role='user' FOR SHARE;
+ IF NOT FOUND OR coalesce(p_head,'') !~ '^sha256:[0-9a-f]{64}$'
+  OR p_head IS DISTINCT FROM reality_internal.ppf_saved_request_deadline_head_v1(p_owner,p_source)
+  OR (p_kind='SAVED_CHAT_INQUIRY' AND p_entry IS DISTINCT FROM p_request) THEN RETURN NULL; END IF;
+ IF p_action='approve' THEN
+  IF p_kind='TEMPORAL_OBSERVATION' AND NOT EXISTS(
+   SELECT FROM reality_internal.ppf_saved_request_deadlines_v1 d WHERE d.expectation_id=p_entry
+    AND d.owner_id=p_owner AND d.source_id=p_source AND d.source_head=p_head)
+  THEN RETURN NULL; END IF;
+  SELECT * INTO w FROM reality_internal.read_external_observation_source_scope_v1(p_target,p_owner,p_target_receipt);
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT activated_at,expires_at INTO g FROM reality_internal.owner_routine_delegations_v1
+   WHERE owner_id=p_owner AND enabled AND scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
+    AND activated_at=w.grant_activated_at AND expires_at>clock_timestamp() FOR UPDATE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  t:=clock_timestamp();
+  IF least(g.expires_at,w.expires_at)<=t THEN RETURN NULL; END IF;
+  INSERT INTO reality_internal.ppf_saved_work_fresh_approval_v1(
+   approval_id,owner_id,source_id,source_head,entry_kind,entry_id,target_event_id,target_receipt,
+   target_scope_id,target_scope_revision,grant_generation,expires_at)
+  VALUES(p_approval,p_owner,p_source,p_head,p_kind,p_entry,p_target,p_target_receipt,
+   w.scope_id,w.scope_revision,g.activated_at,least(g.expires_at,w.expires_at))
+  ON CONFLICT DO NOTHING;
+ END IF;
+ SELECT * INTO a FROM reality_internal.ppf_saved_work_fresh_approval_v1
+ WHERE approval_id=p_approval AND owner_id=p_owner AND source_id=p_source AND source_head=p_head
+  AND entry_kind=p_kind AND entry_id=p_entry AND target_event_id=p_target AND target_receipt=p_target_receipt
+ FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ IF p_action='revoke' THEN
+  UPDATE reality_internal.ppf_saved_work_fresh_approval_v1 SET revoked_at=coalesce(revoked_at,clock_timestamp())
+   WHERE approval_id=a.approval_id;
+ ELSIF a.revoked_at IS NOT NULL OR a.expires_at<=clock_timestamp()
+  OR a.target_scope_id IS DISTINCT FROM w.scope_id OR a.target_scope_revision IS DISTINCT FROM w.scope_revision
+  OR a.grant_generation IS DISTINCT FROM g.activated_at THEN RETURN NULL; END IF;
+ RETURN jsonb_build_object('status',CASE WHEN p_action='approve' THEN 'EXACT_SAVED_WORK_FRESH_APPROVED'
+  ELSE 'EXACT_SAVED_WORK_FRESH_REVOKED' END,'approval_id',p_approval,'owner_id',p_owner,
+  'source_id',p_source,'source_head',p_head,'entry_kind',p_kind,'entry_id',p_entry,
+  'target_event_id',p_target,'target_receipt_sha256',p_target_receipt,'execution_authorized',false);
+END $fresh_approval$;
+REVOKE ALL ON FUNCTION public.reality_set_saved_work_fresh_approval_v1(uuid,uuid,uuid,uuid,text,text,uuid,uuid,text,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.reality_set_saved_work_fresh_approval_v1(uuid,uuid,uuid,uuid,text,text,uuid,uuid,text,uuid,text)
+ TO service_role;
+
+-- Read only. Provider access is exchanged by the trusted host after
+-- reserve; neither ingress nor model can create an approval or a locator.
+CREATE OR REPLACE FUNCTION reality_internal.ppf_saved_work_fresh_read_v1(p_phase text,p jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO '' AS $fresh_read$
+DECLARE a reality_internal.ppf_saved_work_fresh_approval_v1%rowtype;
+ m public.reality_chat_messages%rowtype; d reality_internal.ppf_saved_request_deadlines_v1%rowtype;
+ anchor reality_internal.external_business_observation_outbox_v1%rowtype;
+ w record; stamp timestamptz; k text; ref text; event_id uuid; edge text;
+ packet jsonb; option jsonb; finding jsonb; result jsonb; read_uuid uuid; read_sha text;
+BEGIN
+ IF coalesce(p_phase,'') NOT IN ('claim','read','fresh_reserve','fresh_access','fresh_current','fresh_commit')
+  OR jsonb_typeof(p) IS DISTINCT FROM 'object'
+  OR coalesce(p->>'owner_id','') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+  OR coalesce(p->>'source_ref','') !~ '^supabase:reality_chat_messages:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+ THEN RETURN NULL; END IF;
+ k:=p->>'kind';
+ ref:=p->>'source_ref';
+ SELECT * INTO m FROM public.reality_chat_messages
+ WHERE id=split_part(ref,':',3)::uuid AND user_id=(p->>'owner_id')::uuid AND role='user' FOR SHARE;
+ IF NOT FOUND OR m.request_id IS NULL THEN RETURN NULL; END IF;
+ IF k='SAVED_CHAT_INQUIRY' THEN
+  event_id:=m.request_id;
+  -- This is the JS JSON.stringify tuple of two strings; JSON (not JSONB)
+  -- preserves string escapes without inserting whitespace in the tuple.
+  edge:='sha256:'||encode(sha256(convert_to(
+    '['||to_json(ref)::text||','||to_json(m.content)::text||']','UTF8')),'hex');
+  IF p->>'request_id' IS DISTINCT FROM event_id::text OR p->>'source_basis_sha256' IS DISTINCT FROM edge
+  THEN RETURN NULL; END IF;
+  packet:=jsonb_build_object('request_id',event_id,'source_basis_sha256',edge);
+ ELSIF k='TEMPORAL_OBSERVATION' THEN
+  IF coalesce(p->>'event_id','') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN RETURN NULL; END IF;
+  event_id:=(p->>'event_id')::uuid;
+  SELECT * INTO d FROM reality_internal.ppf_saved_request_deadlines_v1
+   WHERE expectation_id=event_id AND owner_id=m.user_id AND source_id=m.id
+    AND observation->>'receipt_sha256'=p->>'evidence_receipt_sha256'
+    AND universe_claim_id::text=p->>'claim_id' AND universe_decision IS NULL
+    AND universe_claim_until>clock_timestamp() FOR SHARE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  packet:=jsonb_build_object('event_id',event_id,'evidence_receipt_sha256',p->>'evidence_receipt_sha256');
+ ELSE RETURN NULL; END IF;
+ SELECT * INTO a FROM reality_internal.ppf_saved_work_fresh_approval_v1 s
+ WHERE s.owner_id=m.user_id AND s.source_id=m.id AND s.entry_kind=k AND s.entry_id=event_id
+  AND s.source_head=reality_internal.ppf_saved_request_deadline_head_v1(m.user_id,m.id)
+  AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp();
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT * INTO w FROM reality_internal.read_external_observation_source_scope_v1(a.target_event_id,a.owner_id,a.target_receipt);
+ IF NOT FOUND OR w.scope_id IS DISTINCT FROM a.target_scope_id OR w.scope_revision IS DISTINCT FROM a.target_scope_revision
+    OR w.grant_activated_at IS DISTINCT FROM a.grant_generation THEN RETURN NULL; END IF;
+ PERFORM 1 FROM reality_internal.owner_routine_delegations_v1 g WHERE g.owner_id=a.owner_id
+  AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND g.enabled AND g.activated_at=a.grant_generation
+  AND g.expires_at>clock_timestamp() FOR UPDATE;
+ IF NOT FOUND OR (k='TEMPORAL_OBSERVATION' AND (d.source_head IS DISTINCT FROM a.source_head
+   OR d.universe_claim_grant_activated_at IS DISTINCT FROM a.grant_generation)) THEN RETURN NULL; END IF;
+ SELECT * INTO a FROM reality_internal.ppf_saved_work_fresh_approval_v1 s
+ WHERE s.approval_id=a.approval_id AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT * INTO anchor FROM reality_internal.external_business_observation_outbox_v1 o
+  WHERE o.event_id=a.target_event_id AND o.owner_id=a.owner_id AND o.evidence_receipt_sha256=a.target_receipt;
+ -- Only a transport with an installed exact-record adapter can be offered;
+ -- Calendar remains data transport, not the definition of relevance.
+ IF NOT FOUND OR anchor.source_provider<>'google-calendar' OR w.calendar_connection_id IS NULL
+  OR anchor.private_provider_event_id IS NULL THEN RETURN NULL; END IF;
+ stamp:=clock_timestamp();
+ packet:=packet||jsonb_build_object('kind',k,'owner_id',a.owner_id,'source_ref',ref,'read_only',true,
+  'execution_authorized',false,'installation_authorized',false,'external_actions_authorized',false,'production_changed',false);
+ IF p_phase='claim' THEN
+  IF a.claim_id IS NOT NULL THEN RETURN NULL; END IF;
+  UPDATE reality_internal.owner_routine_delegations_v1 SET
+   daily_reserved=CASE WHEN daily_date=current_date THEN daily_reserved+1 ELSE 1 END,
+   daily_date=current_date,last_reserved_at=stamp,updated_at=stamp
+  WHERE owner_id=m.user_id AND (CASE WHEN daily_date=current_date THEN daily_reserved ELSE 0 END)<max_daily_inquiries;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  a.claim_id:=CASE WHEN k='TEMPORAL_OBSERVATION' THEN d.universe_claim_id ELSE gen_random_uuid() END;
+  UPDATE reality_internal.ppf_saved_work_fresh_approval_v1 SET claim_id=a.claim_id,
+   claim_until=least(a.expires_at,stamp+interval '2 minutes') WHERE approval_id=a.approval_id;
+  RETURN packet||jsonb_build_object('status','SAVED_WORK_FRESH_INQUIRY_RESERVED',
+   'claim_id',a.claim_id,'follow_up_model_reserved',true);
+ END IF;
+ IF a.claim_id IS NULL OR p->>'claim_id' IS DISTINCT FROM a.claim_id::text OR a.claim_until<=stamp THEN RETURN NULL; END IF;
+ packet:=packet||jsonb_build_object('claim_id',a.claim_id);
+ read_sha:='sha256:'||encode(sha256(convert_to(jsonb_build_array(a.approval_id,a.claim_id,a.source_head,
+  a.target_event_id,a.target_receipt,a.target_scope_revision,a.grant_generation)::text,'UTF8')),'hex');
+ option:=jsonb_build_object('id','read_1','owner_id',a.owner_id,'source_ref',anchor.source_ref,
+  'read_only',true,'exact_read_authorized',true,'basis_sha256',read_sha,'max_cost_units',1,
+  'description','Read the latest version of the separately approved provider record.');
+ IF p_phase='read' THEN
+  IF p ? 'evidence_option_id' OR p ? 'evidence_option_sha256' THEN
+   IF p->>'evidence_option_id' IS DISTINCT FROM 'read_1' OR p->>'evidence_option_sha256' IS DISTINCT FROM read_sha
+   THEN RETURN NULL; END IF;
+   IF a.read_receipt IS NULL THEN RETURN packet||jsonb_build_object('status','UNIVERSE_FRESH_READ_REQUIRED'); END IF;
+   packet:=packet||jsonb_build_object('selected_observation',a.read_receipt,
+    'selected_option_id','read_1','selected_option_sha256',read_sha);
+  END IF;
+  RETURN packet||jsonb_build_object('status','SAVED_WORK_FRESH_INQUIRY_CURRENT',
+   'snapshot_sha256',read_sha,'authorized_read_options',jsonb_build_array(option));
+ END IF;
+ IF p->>'evidence_option_id' IS DISTINCT FROM 'read_1' OR p->>'evidence_option_sha256' IS DISTINCT FROM read_sha
+  OR a.read_receipt IS NOT NULL THEN RETURN NULL; END IF;
+ result:=(packet-'kind'-'source_ref'-'request_id'-'source_basis_sha256')||
+  jsonb_build_object('event_id',a.entry_id,'source_ref',anchor.source_ref,'evidence_receipt_sha256',a.target_receipt,
+   'channel_id',w.scope_id,'channel_revision',w.scope_revision,'connection_id',w.calendar_connection_id,
+   'evidence_option_id','read_1','evidence_option_sha256',read_sha);
+ IF p_phase='fresh_reserve' THEN
+  IF a.read_id IS NOT NULL THEN RETURN NULL; END IF;
+  read_uuid:=gen_random_uuid();
+  UPDATE reality_internal.ppf_saved_work_fresh_approval_v1 SET read_id=read_uuid WHERE approval_id=a.approval_id;
+  RETURN result||jsonb_build_object('status','CALENDAR_EXACT_READ_RESERVED','read_id',read_uuid);
+ END IF;
+ IF a.read_id IS NULL OR p->>'read_id' IS DISTINCT FROM a.read_id::text
+  OR p->>'connection_id' IS DISTINCT FROM w.calendar_connection_id::text
+  OR p->>'channel_id' IS DISTINCT FROM w.scope_id::text OR p->>'channel_revision' IS DISTINCT FROM w.scope_revision
+ THEN RETURN NULL; END IF;
+ result:=result||jsonb_build_object('read_id',a.read_id);
+ IF p_phase='fresh_current' THEN RETURN result||jsonb_build_object('status','CALENDAR_EXACT_READ_CURRENT'); END IF;
+ IF p_phase='fresh_access' THEN RETURN result||jsonb_build_object('status','CALENDAR_EXACT_PRIVATE_LOCATOR',
+  'provider_event_id',anchor.private_provider_event_id); END IF;
+ finding:=p->'observation';
+ IF jsonb_typeof(finding) IS DISTINCT FROM 'object' OR finding->>'owner_id' IS DISTINCT FROM a.owner_id::text
+  OR finding->>'source_ref' IS DISTINCT FROM anchor.source_ref
+  OR coalesce(finding->>'provider_revision_sha256','') !~ '^sha256:[0-9a-f]{64}$'
+  OR coalesce(length(finding->>'observation'),0) NOT BETWEEN 1 AND 1600
+  OR coalesce(finding->>'known_at','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+  OR (finding->>'known_at')::timestamptz<anchor.known_at
+  OR (finding->>'known_at')::timestamptz>stamp+interval '5 seconds' THEN RETURN NULL; END IF;
+ edge:='sha256:'||encode(sha256(convert_to(jsonb_build_array(a.read_id,finding)::text,'UTF8')),'hex');
+ UPDATE reality_internal.ppf_saved_work_fresh_approval_v1 SET read_receipt=jsonb_build_object(
+  'owner_id',a.owner_id,'source_ref',anchor.source_ref,'source_read_authorized',true,
+  'observation_receipt_sha256',edge,'evidence_basis_sha256',finding->>'provider_revision_sha256',
+  'observation',finding->>'observation','known_at',finding->>'known_at','effective_at',finding->>'effective_at')
+ WHERE approval_id=a.approval_id;
+ RETURN result||jsonb_build_object('status','CALENDAR_EXACT_READ_RECORDED',
+  'observation_receipt_sha256',edge,'provider_revision_sha256',finding->>'provider_revision_sha256');
+END $fresh_read$;
+REVOKE ALL ON FUNCTION reality_internal.ppf_saved_work_fresh_read_v1(text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
+-- The authenticated Chat service resolves the saved turn before calling
+-- this wrapper. Deadline workers use their separate exact expectation RPC.
+CREATE OR REPLACE FUNCTION public.reality_saved_chat_fresh_read_v1(p_phase text,p_owner uuid,p jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $fresh_chat$
+BEGIN
+ IF p_owner IS NULL OR p->>'kind' IS DISTINCT FROM 'SAVED_CHAT_INQUIRY'
+  OR p->>'owner_id' IS DISTINCT FROM p_owner::text THEN RETURN NULL; END IF;
+ RETURN reality_internal.ppf_saved_work_fresh_read_v1(p_phase,p);
+END $fresh_chat$;
+REVOKE ALL ON FUNCTION public.reality_saved_chat_fresh_read_v1(text,uuid,jsonb)
+ FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.reality_saved_chat_fresh_read_v1(text,uuid,jsonb) TO service_role;
