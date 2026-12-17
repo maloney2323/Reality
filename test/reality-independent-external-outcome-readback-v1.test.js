@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {bindIndependentExternalOutcomeReadback} from '../src/reality-independent-external-outcome-readback-v1.js';
+import {bindIndependentExternalOutcomeReadback,bindLedgerIndependentExternalOutcomeReadback} from '../src/reality-independent-external-outcome-readback-v1.js';
 
 const uuid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const sha=x=>'sha256:'+x.repeat(64);
@@ -83,5 +83,29 @@ test('a grant revoked or changed after the read cannot write the independent rec
   f.params.withLockedAllowance=(_input,visit)=>visit({
    lockedAllowance:{...f.allowance,...updated},query:async()=>assert.fail('stale approval wrote a receipt')});
   assert.equal((await bindIndependentExternalOutcomeReadback(f.params)(scope)).status,'EXTERNAL_OUTCOME_READ_BASIS_CHANGED');
+ }
+});
+
+
+test('the native verifier binding sends the exact read allowance back to the atomic recorder',async()=>{
+ for(const revoked of [false,true]){
+  const f=createFixture();const target=f.params.ledger;
+  const ledger={async query(sql,args){
+   if(sql.includes('read_external_outcome_verification_target_v1'))return target.query(sql,args);
+   if(sql.includes('read_exact_external_outcome_allowance_v1')){
+    assert.deepEqual(args,Object.values(scope));f.calls.push('allowance');
+    return {rows:[{value:f.allowance}]};
+   }
+   assert.match(sql,/record_external_outcome_under_allowance_v1/);
+   assert.deepEqual(JSON.parse(args[3]),f.allowance);
+   f.calls.push('atomic write');
+   const proof=JSON.parse(args[2]);
+   assert.equal(proof.target_claim_sha256,f.allowance.target_claim_sha256);
+   return {rows:[{value:revoked?null:{...proof,schema:'reality-independent-external-outcome-readback-v1',
+    standing:'CURRENT_VERIFIED',disposition:'CONFIRMED',verification_id:uuid(4),receipt_sha256:sha('d')}}]};
+  }};
+  const run=bindLedgerIndependentExternalOutcomeReadback({ledger,now,sourceReaders:f.params.sourceReaders});
+  assert.equal((await run(scope)).status,revoked?'EXTERNAL_OUTCOME_READ_BASIS_CHANGED':'EXTERNAL_OUTCOME_VERIFICATION_RECORDED');
+  assert.deepEqual(f.calls,['target','allowance','source','atomic write']);
  }
 });

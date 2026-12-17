@@ -178,6 +178,68 @@ END $verify$;
 REVOKE ALL ON FUNCTION reality_internal.record_independent_external_outcome_v1(uuid,uuid,jsonb)
  FROM PUBLIC,anon,authenticated,service_role;
 
+-- Independently scoped source consent for the existing verifier. This table
+-- has no delivery or approval RPC; a trusted owner approval path provisions
+-- it before runtime. Evidence readers cannot manufacture a grant.
+CREATE TABLE IF NOT EXISTS reality_internal.external_outcome_source_allowance_v1(
+ source_grant_id uuid PRIMARY KEY,
+ owner_id uuid NOT NULL,
+ target_observation_id uuid NOT NULL REFERENCES reality_internal.external_business_observation_outbox_v1(event_id),
+ target_receipt_sha256 text NOT NULL CHECK(target_receipt_sha256 ~ '^sha256:[0-9a-f]{64}$'),
+ target_claim_sha256 text NOT NULL CHECK(target_claim_sha256 ~ '^sha256:[0-9a-f]{64}$'),
+ source_system text NOT NULL CHECK(source_system ~ '^[a-z][a-z0-9-]{1,63}$'),
+ source_ref text NOT NULL CHECK(length(source_ref) BETWEEN 12 AND 1024
+   AND starts_with(source_ref,'provider:'||source_system||':')),
+ expires_at timestamptz NOT NULL,
+ revoked_at timestamptz
+);
+ALTER TABLE reality_internal.external_outcome_source_allowance_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.external_outcome_source_allowance_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.read_exact_external_outcome_allowance_v1(
+ p_owner uuid,p_event uuid,p_receipt text
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $allowance$
+DECLARE target jsonb; matched jsonb;
+BEGIN
+ target:=reality_internal.read_external_outcome_verification_target_v1(p_owner,p_event,p_receipt);
+ IF target IS NULL THEN RETURN NULL; END IF;
+ -- Ambiguous active allowances do not let the verifier choose a source.
+ SELECT CASE WHEN count(*)=1 THEN (jsonb_agg(a.item)->0) END INTO matched
+ FROM (SELECT jsonb_build_object('owner_id',g.owner_id,'target_observation_id',g.target_observation_id,
+   'target_receipt_sha256',g.target_receipt_sha256,'source_grant_id',g.source_grant_id,
+   'source_system',g.source_system,'source_ref',g.source_ref,'target_claim_sha256',g.target_claim_sha256,
+   'expires_at',g.expires_at,'status','CURRENT_EXACT_INDEPENDENT_OUTCOME_SOURCE_ALLOWANCE',
+   'read_only',true,'source_read_authorized',true,'execution_authorized',false) AS item
+  FROM reality_internal.external_outcome_source_allowance_v1 g
+  WHERE g.owner_id=p_owner AND g.target_observation_id=p_event AND g.target_receipt_sha256=p_receipt
+   AND g.target_claim_sha256=target->>'target_claim_sha256' AND g.source_system<>target->>'target_source_system'
+   AND g.source_ref<>target->>'target_source_ref' AND g.revoked_at IS NULL AND g.expires_at>clock_timestamp()
+  LIMIT 2 FOR SHARE OF g NOWAIT) a;
+ RETURN matched;
+END $allowance$;
+REVOKE ALL ON FUNCTION reality_internal.read_exact_external_outcome_allowance_v1(uuid,uuid,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
+-- The host never keeps a transaction open across provider I/O. The verified
+-- result is admitted only while the exact allowance is held in this write.
+CREATE OR REPLACE FUNCTION reality_internal.record_external_outcome_under_allowance_v1(
+ p_owner uuid,p_event uuid,p_proof jsonb,p_allowance jsonb
+) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO '' AS $under_scope$
+DECLARE current_allowance jsonb;
+BEGIN
+ IF jsonb_typeof(p_proof) IS DISTINCT FROM 'object' OR jsonb_typeof(p_allowance) IS DISTINCT FROM 'object'
+ THEN RETURN NULL; END IF;
+ current_allowance:=reality_internal.read_exact_external_outcome_allowance_v1(p_owner,p_event,p_proof->>'target_receipt_sha256');
+ IF current_allowance IS NULL OR current_allowance IS DISTINCT FROM p_allowance
+  OR current_allowance->>'source_system' IS DISTINCT FROM p_proof->>'source_system'
+  OR current_allowance->>'source_ref' IS DISTINCT FROM p_proof->>'source_ref'
+  OR current_allowance->>'target_claim_sha256' IS DISTINCT FROM p_proof->>'target_claim_sha256'
+ THEN RETURN NULL; END IF;
+ RETURN reality_internal.record_independent_external_outcome_v1(p_owner,p_event,p_proof);
+END $under_scope$;
+REVOKE ALL ON FUNCTION reality_internal.record_external_outcome_under_allowance_v1(uuid,uuid,jsonb,jsonb)
+ FROM PUBLIC,anon,authenticated,service_role;
+
 -- Private Ledger links capture the exact approved relationship; no caller
 -- of Chat, a delivery, or a reasoner can create one. No links are seeded.
 CREATE TABLE IF NOT EXISTS reality_internal.ppf_verified_experience_scope_v1(

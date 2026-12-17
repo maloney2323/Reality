@@ -11,8 +11,11 @@ const matches=(r,s,keys)=>keys.every(k=>r?.[k]===s[k]);
 const confined=r=>r?.read_only===true&&r.execution_authorized===false;
 const held=status=>Object.freeze({status,execution_authorized:false});
 
-export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowance,sourceReaders,withLockedAllowance,now=Date.now}={}){
- if(typeof ledger?.query!=='function'||typeof readCurrentAllowance!=='function'||typeof withLockedAllowance!=='function'||!(sourceReaders instanceof Map)||
+export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowance,sourceReaders,withLockedAllowance,recordUnderAllowance,now=Date.now}={}){
+ const atomicWrite=typeof recordUnderAllowance==='function'&&withLockedAllowance===undefined;
+ const transactionWrite=typeof withLockedAllowance==='function'&&recordUnderAllowance===undefined;
+ if(typeof ledger?.query!=='function'||typeof readCurrentAllowance!=='function'||!(atomicWrite||transactionWrite)||
+    !(sourceReaders instanceof Map)||
     [...sourceReaders].some(([k,v])=>!provider.test(k)||typeof v!=='function')||typeof now!=='function')
   throw Error('EXTERNAL_OUTCOME_VERIFIER_BINDINGS_REQUIRED');
  const readers=new Map(sourceReaders);
@@ -59,7 +62,9 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
   });
   // The verifier host must atomically lock the actual approved source
   // allowance and use that same transaction for the private receipt write.
-  const committed=await withLockedAllowance(exact,async({lockedAllowance,query})=>{
+  const committed=atomicWrite?
+   await recordUnderAllowance({proof:proposed,allowance}):
+   await withLockedAllowance(exact,async({lockedAllowance,query})=>{
    if(typeof query!=='function'||!authorized(lockedAllowance)||!matches(lockedAllowance,exact,sourceFields)||
       lockedAllowance.expires_at!==allowance.expires_at)return null;
    // The private write also revalidates the observation identity, current
@@ -81,4 +86,25 @@ export function bindIndependentExternalOutcomeReadback({ledger,readCurrentAllowa
    verification_id:receipt.verification_id,receipt_sha256:receipt.receipt_sha256,
    execution_authorized:false});
  };
+}
+
+// Use the existing private Ledger in the verifier host. No external source
+// or credential is provisioned here. SQL rechecks and locks its own current
+// source allowance at the write, including revocation after the source read.
+export function bindLedgerIndependentExternalOutcomeReadback({ledger,sourceReaders,now=Date.now}={}){
+ if(typeof ledger?.query!=='function')throw Error('EXTERNAL_OUTCOME_VERIFIER_LEDGER_REQUIRED');
+ return bindIndependentExternalOutcomeReadback({ledger,sourceReaders,now,
+  async readCurrentAllowance(scope){
+   return (await ledger.query(
+    'select reality_internal.read_exact_external_outcome_allowance_v1($1,$2,$3) as value',
+    fields.map(k=>scope[k])))?.rows?.[0]?.value;
+  },
+  async recordUnderAllowance({proof,allowance}){
+   const result=await ledger.query(
+    'select reality_internal.record_external_outcome_under_allowance_v1($1,$2,$3::jsonb,$4::jsonb) as value',
+    [proof.owner_id,proof.target_observation_id,JSON.stringify(proof),JSON.stringify(allowance)]);
+   const receipt=result?.rows?.[0]?.value;
+   return receipt?{receipt}:null;
+  }
+ });
 }

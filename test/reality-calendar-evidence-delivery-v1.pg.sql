@@ -452,7 +452,8 @@ DECLARE
  scoped_ref text:='provider:operations-log:receiving-dock';
  base_time timestamptz:=clock_timestamp();
  notice jsonb; grant_time timestamptz;
- target jsonb; proof jsonb; claim jsonb; verified jsonb; packet jsonb;
+ target jsonb; proof jsonb; claim jsonb; verified jsonb; packet jsonb; allowance jsonb;
+ independent_grant uuid:='20000000-0000-0000-0000-000000000006';
 BEGIN
  INSERT INTO reality_internal.owner_routine_delegations_v1(owner_id,enabled,activated_at,expires_at)
  VALUES(own,true,base_time-interval '2 days',base_time+interval '2 days') RETURNING activated_at INTO grant_time;
@@ -481,7 +482,27 @@ BEGIN
  IF reality_internal.record_independent_external_outcome_v1(own,prior_id,
     proof||jsonb_build_object('source_system','operations-log','source_ref','provider:operations-log:self')) IS NOT NULL
  THEN RAISE EXCEPTION 'same source was accepted as independent'; END IF;
- verified:=reality_internal.record_independent_external_outcome_v1(own,prior_id,proof);
+ IF reality_internal.record_external_outcome_under_allowance_v1(own,prior_id,proof,'{}') IS NOT NULL
+ THEN RAISE EXCEPTION 'verifier recorded without a real independent allowance'; END IF;
+ INSERT INTO reality_internal.external_outcome_source_allowance_v1(
+  source_grant_id,owner_id,target_observation_id,target_receipt_sha256,target_claim_sha256,source_system,source_ref,expires_at)
+ VALUES(independent_grant,own,prior_id,stored_receipt,target->>'target_claim_sha256',
+   'warehouse-receipts','provider:warehouse-receipts:arrival-signed',base_time+interval '1 day');
+ allowance:=reality_internal.read_exact_external_outcome_allowance_v1(own,prior_id,stored_receipt);
+ IF allowance->>'source_grant_id' IS DISTINCT FROM independent_grant::text OR
+   reality_internal.read_exact_external_outcome_allowance_v1(own,prior_id,current_receipt) IS NOT NULL OR
+   has_function_privilege('service_role','reality_internal.record_external_outcome_under_allowance_v1(uuid,uuid,jsonb,jsonb)','EXECUTE')
+ THEN RAISE EXCEPTION 'independent source allowance leaked or was not exact'; END IF;
+ BEGIN
+  UPDATE reality_internal.external_outcome_source_allowance_v1 SET revoked_at=clock_timestamp()
+   WHERE source_grant_id=independent_grant;
+  IF reality_internal.record_external_outcome_under_allowance_v1(own,prior_id,proof,allowance) IS NOT NULL
+  THEN RAISE EXCEPTION 'verification used an allowance revoked after the provider read'; END IF;
+  RAISE EXCEPTION 'synthetic outcome source revocation rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic outcome source revocation rollback' THEN RAISE; END IF;
+ END;
+ verified:=reality_internal.record_external_outcome_under_allowance_v1(own,prior_id,proof,allowance);
  IF verified->>'disposition' IS DISTINCT FROM 'CONFIRMED'
  THEN RAISE EXCEPTION 'generic external outcome not independently recorded'; END IF;
 
