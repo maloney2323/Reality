@@ -10,6 +10,7 @@ CREATE ROLE service_role;
 
 DO $$
 DECLARE
+ capability text:=repeat('d',64);
  d text; inquiry jsonb; evidence jsonb; owner uuid:='10000000-0000-0000-0000-000000000001';
  channel uuid:='10000000-0000-0000-0000-000000000002';
  connection uuid:='10000000-0000-0000-0000-000000000003';
@@ -26,6 +27,28 @@ BEGIN
  IF reality_internal.calendar_evidence_delivery_v1('read',channel,'{}') IS NOT NULL THEN RAISE EXCEPTION 'missing grant accepted'; END IF;
  INSERT INTO reality_internal.owner_routine_delegations_v1(owner_id,enabled,activated_at,expires_at)
  VALUES(owner,true,now(),now()+interval '1 hour');
+
+ INSERT INTO reality_internal.isolate_external_universe_delivery_v1(capability_sha256,owner_id,channel_id,channel_revision,expires_at)
+ VALUES('sha256:'||encode(sha256(convert_to(capability,'UTF8')),'hex'),owner,channel,hash,now()+interval '30 minutes');
+ IF has_function_privilege('authenticated','public.reality_isolate_external_universe_delivery_v1(text,uuid,uuid,text,text,jsonb)','EXECUTE')
+  OR has_table_privilege('service_role','reality_internal.isolate_external_universe_delivery_v1','SELECT')
+  OR NOT has_function_privilege('service_role','public.reality_isolate_external_universe_delivery_v1(text,uuid,uuid,text,text,jsonb)','EXECUTE')
+  OR public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'calendar','read','{}')->>'status'
+      IS DISTINCT FROM 'CURRENT_OWNER_CALENDAR_WATCH'
+  OR public.reality_isolate_external_universe_delivery_v1(repeat('a',64),owner,channel,'calendar','read','{}') IS NOT NULL
+  OR public.reality_isolate_external_universe_delivery_v1(capability,connection,channel,'calendar','read','{}') IS NOT NULL
+  OR public.reality_isolate_external_universe_delivery_v1(capability,owner,connection,'calendar','read','{}') IS NOT NULL
+  OR public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'calendar','register','{}') IS NOT NULL
+ THEN RAISE EXCEPTION 'isolated delivery binding failed its least-authority checks'; END IF;
+
+ UPDATE reality_internal.isolate_external_universe_delivery_v1 SET expires_at=now()-interval '1 second';
+ IF public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'calendar','read','{}') IS NOT NULL
+ THEN RAISE EXCEPTION 'expired isolate capability was reused'; END IF;
+ UPDATE reality_internal.isolate_external_universe_delivery_v1
+  SET expires_at=now()+interval '30 minutes',channel_revision=other;
+ IF public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'calendar','read','{}') IS NOT NULL
+ THEN RAISE EXCEPTION 'wrong watch revision was admitted'; END IF;
+ UPDATE reality_internal.isolate_external_universe_delivery_v1 SET channel_revision=hash;
  wake:=jsonb_build_object('kind','GOOGLE_CALENDAR_EVIDENCE_WAKE','owner_id',owner,'connection_id',connection,
   'channel_id',channel,'resource_id','resource','message_number','12345678901234567890','channel_revision',hash,'wake_sha256',hash);
  wake2:=wake||jsonb_build_object('message_number','12','wake_sha256',other);
@@ -91,7 +114,10 @@ BEGIN
  THEN RAISE EXCEPTION 'outbox acknowledgement was not durable and repeatable'; END IF;
  IF reality_internal.external_universe_inquiry_v1('claim',delivery||jsonb_build_object('evidence_receipt_sha256',other)) IS NOT NULL
  THEN RAISE EXCEPTION 'mismatched model evidence was admitted'; END IF;
- inquiry:=reality_internal.external_universe_inquiry_v1('claim',delivery);
+ IF public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'universe','claim',
+     delivery||jsonb_build_object('event_id',connection)) IS NOT NULL
+ THEN RAISE EXCEPTION 'foreign observation crossed isolated delivery binding'; END IF;
+ inquiry:=public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'universe','claim',delivery);
  IF inquiry->>'status' IS DISTINCT FROM 'UNIVERSE_EVIDENCE_WAKE_LEASED'
   OR reality_internal.external_universe_inquiry_v1('claim',delivery)->>'status' IS DISTINCT FROM 'UNIVERSE_EXTERNAL_INQUIRY_BUSY'
  THEN RAISE EXCEPTION 'concurrent or missing Universe claim'; END IF;
@@ -116,7 +142,7 @@ BEGIN
   IF SQLERRM IS DISTINCT FROM 'synthetic rollback' THEN RAISE; END IF;
  END;
  UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false WHERE owner_id=owner;
- IF reality_internal.external_universe_inquiry_v1('record',act) IS NOT NULL
+ IF public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'universe','record',act) IS NOT NULL
  THEN RAISE EXCEPTION 'inquiry recorded after revocation'; END IF;
  UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=true WHERE owner_id=owner;
  inquiry:=reality_internal.external_universe_inquiry_v1('record',act);
