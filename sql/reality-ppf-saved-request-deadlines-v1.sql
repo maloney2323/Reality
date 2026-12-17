@@ -159,6 +159,7 @@ GRANT EXECUTE ON FUNCTION public.reality_read_owner_universe_time_observations_v
 ALTER TABLE reality_internal.ppf_saved_request_deadlines_v1
  ADD COLUMN IF NOT EXISTS universe_claim_id uuid,
  ADD COLUMN IF NOT EXISTS universe_claim_until timestamptz,
+ ADD COLUMN IF NOT EXISTS universe_claim_grant_activated_at timestamptz,
  ADD COLUMN IF NOT EXISTS universe_decision jsonb;
 
 -- Same read basis for an authenticated saved Chat turn and its deadline.
@@ -190,6 +191,7 @@ CREATE OR REPLACE FUNCTION reality_internal.ppf_saved_request_universe_inquiry_v
 DECLARE
  a reality_internal.ppf_saved_request_deadlines_v1%rowtype;
  at_time timestamptz;
+ grant_activated_at timestamptz;
  common jsonb;
  temporal jsonb;
  saved_expectation jsonb;
@@ -218,14 +220,15 @@ BEGIN
   'execution_authorized',false,'installation_authorized',false,'external_actions_authorized',false,
   'production_changed',false);
  IF p_phase='claim' AND a.universe_decision IS NOT NULL THEN RETURN a.universe_decision; END IF;
- PERFORM 1 FROM reality_internal.owner_routine_delegations_v1 g
+ SELECT g.activated_at INTO grant_activated_at FROM reality_internal.owner_routine_delegations_v1 g
  WHERE g.owner_id=p_owner AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1'
-  AND g.enabled AND g.expires_at>pg_catalog.clock_timestamp()
+  AND g.enabled AND g.activated_at IS NOT NULL AND g.expires_at>pg_catalog.clock_timestamp()
  FOR UPDATE;
  IF NOT FOUND THEN RETURN NULL; END IF;
  at_time:=pg_catalog.clock_timestamp();
  IF p_phase='claim' THEN
-  IF a.universe_claim_until>at_time THEN
+  IF a.universe_claim_until>at_time
+   AND a.universe_claim_grant_activated_at IS NOT DISTINCT FROM grant_activated_at THEN
    RETURN common||pg_catalog.jsonb_build_object('status','UNIVERSE_WAKE_LEASE_BUSY');
   END IF;
   UPDATE reality_internal.owner_routine_delegations_v1
@@ -236,13 +239,15 @@ BEGIN
   IF NOT FOUND THEN RETURN NULL; END IF;
   a.universe_claim_id:=pg_catalog.gen_random_uuid();
   UPDATE reality_internal.ppf_saved_request_deadlines_v1
-  SET universe_claim_id=a.universe_claim_id,universe_claim_until=at_time+interval '2 minutes'
+  SET universe_claim_id=a.universe_claim_id,universe_claim_until=at_time+interval '2 minutes',
+   universe_claim_grant_activated_at=grant_activated_at
   WHERE expectation_id=p_id;
   RETURN common||pg_catalog.jsonb_build_object('status','UNIVERSE_EVIDENCE_WAKE_LEASED',
    'claim_id',a.universe_claim_id,'scope','EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1','model_inquiry_authorized',true);
  END IF;
  IF p_claim IS NULL OR p_claim IS DISTINCT FROM a.universe_claim_id
   OR a.universe_claim_until IS NULL OR a.universe_claim_until<=at_time OR a.universe_decision IS NOT NULL
+  OR a.universe_claim_grant_activated_at IS DISTINCT FROM grant_activated_at
  THEN RETURN NULL; END IF;
  -- A later wake may see one earlier advisory receipt for exactly the
  -- same version of the owner's source. Exclude findings recorded after this

@@ -13,7 +13,7 @@ CREATE TABLE public.reality_chat_messages (
 );
 CREATE TABLE reality_internal.owner_routine_delegations_v1 (
  owner_id uuid PRIMARY KEY, scope text NOT NULL, enabled boolean NOT NULL,
- expires_at timestamptz, daily_date date, daily_reserved integer NOT NULL DEFAULT 0,
+ expires_at timestamptz, activated_at timestamptz NOT NULL DEFAULT clock_timestamp(), daily_date date, daily_reserved integer NOT NULL DEFAULT 0,
  max_daily_inquiries integer NOT NULL DEFAULT 2, last_reserved_at timestamptz,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -25,6 +25,7 @@ DO $check$
 DECLARE o uuid:='00000000-0000-0000-0000-000000000002'; s uuid:='00000000-0000-0000-0000-000000000001';
  id uuid:='00000000-0000-0000-0000-000000000005'; stale uuid:='00000000-0000-0000-0000-000000000006';
  later uuid:='00000000-0000-0000-0000-000000000007';
+ grant_generation timestamptz;
  h text; p jsonb; r text; first jsonb; replay jsonb; later_obs text; later_claim uuid;
  ref text:='supabase:reality_chat_messages:'||s::text; obs text; claim uuid; out jsonb;
  basis text:='sha256:'||repeat('a',64);
@@ -91,7 +92,14 @@ BEGIN
  UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=false WHERE owner_id=o;
  IF reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,decision) IS NOT NULL
  THEN RAISE EXCEPTION 'revocation did not block persistence'; END IF;
- UPDATE reality_internal.owner_routine_delegations_v1 SET enabled=true WHERE owner_id=o;
+ SELECT activated_at INTO grant_generation FROM reality_internal.owner_routine_delegations_v1 WHERE owner_id=o;
+ UPDATE reality_internal.owner_routine_delegations_v1
+ SET enabled=true,activated_at=grant_generation+interval '1 microsecond' WHERE owner_id=o;
+ IF reality_internal.ppf_saved_request_universe_inquiry_v1('read',o,id,ref,obs,claim,NULL,NULL) IS NOT NULL
+  OR reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,decision) IS NOT NULL
+ THEN RAISE EXCEPTION 'a replacement grant revived the previous inquiry claim'; END IF;
+ -- Restore the fixture generation for remaining assertions about this lease.
+ UPDATE reality_internal.owner_routine_delegations_v1 SET activated_at=grant_generation WHERE owner_id=o;
  IF reality_internal.ppf_saved_request_universe_inquiry_v1('record',o,id,ref,obs,claim,basis,
   replace(decision,'evidence_1','evidence_2')) IS NOT NULL
  THEN RAISE EXCEPTION 'unauthorized citation accepted'; END IF;

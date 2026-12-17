@@ -96,16 +96,22 @@ jobs:
             done
             node --test --test-reporter=tap "${tests[@]}" >"$log" 2>&1 || result=$?
           fi
-          cat "$log"
           if [ "$result" -ne 0 ]; then
+            # Keep failure evidence accessible even when the full TAP output
+            # exceeds the job-log reader limit. Do not change any test or exit status.
+            awk '/^[[:space:]]*not ok [0-9]+/ { lines=12 }
+                 lines>0 { print substr($0,1,400); lines-- }
+                 /^# (tests|pass|fail|skipped) / { print }' "$log"
             first="$(grep -m 1 -E '^[[:space:]]*not ok [0-9]+' "$log" \
               | LC_ALL=C tr -cd '[:alnum:] _.,:/()-' | cut -c 1-160 || true)"
             printf 'first_failure=%s\n' "${first:-npm test exited before reporting a test name}" >>"$GITHUB_OUTPUT"
+          else
+            tail -n 12 "$log"
           fi
           exit "$result"
       - name: 'First failing test: ${{ steps.node_tests.outputs.first_failure }}'
         if: ${{ failure() && steps.node_tests.outputs.first_failure != '' }}
-        run: echo "Full output is in the preceding test step."
+        run: echo "Failure details are in the preceding test step."
       - run: node --test test/reality-governed-operation-proof-v1.0.test.js
       - run: node --test test/reality-universe-context-handoff-v1.0.test.js
       - run: node --test test/reality-native-universe-persistence-v1.0.test.js

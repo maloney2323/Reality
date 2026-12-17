@@ -75,8 +75,15 @@ test('trusted owner source creates a nonauthorizing model observation',async()=>
  assert.equal(requests[0].url,db.url+'/rest/v1/rpc/reality_read_owner_market_repair_proofs_v1');
  assert.equal(JSON.parse(requests[0].opt.body).p_owner_id,owner);
  assert.match(api,/readVerifiedResearchUpgradeForChat/);
- assert.match(api,/connected_world_observations:\[/);
- assert.match(api,/action_authorized:false,execution_authorized:false/);
+ assert.equal(r[0].owner_install_authorized,false);
+ assert.equal(r[0].original_job_completed,false);
+ assert.equal(r[0].production_changed,false);
+ // The exact same verified candidate now enters the shared, owner-bound
+ // Universe projection rather than a separate connected-world array.
+ assert.match(api,/upgrade:verifiedUpgradeObservations/);
+ assert.match(api,/const ownerCurrentUniverseObservations=[\s\S]*?\.\.\.verifiedUpgradeObservations/);
+ assert.match(api,/makeOwnerUniverseReadModel\(\{observations:ownerCurrentUniverseObservations/);
+ assert.match(api,/verifiedUniverseObservations:ownerUniverse\.observations/);
 });
 test('forged source, claimed installation or wrong owner fail closed',async()=>{
  for(const bad of [
