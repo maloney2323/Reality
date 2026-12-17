@@ -1,5 +1,6 @@
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
+import {bindCalendarUniverseInquiry} from './reality-calendar-evidence-queue-binding-v1.js';
 import {bindExternalUniverseEvidenceQueue} from './reality-external-universe-inquiry-queue-v1.js';
 import {reviewExactEmployeeInquiry,selectStandaloneUniverseEvidence} from './reality-model-gateway-v0.1.js';
 
@@ -49,7 +50,8 @@ export async function configureIsolatedExternalUniverse({
   if(!response?.ok)throw Error('ISOLATED_EXTERNAL_UNIVERSE_LEDGER_UNAVAILABLE');
   return response.json();
  };
- return {callback:bindExternalUniverseEvidenceQueue({queue,invokeLedger,now,fetchImpl,readScopedProviderAccess,
+ const calendar=bindCalendarUniverseInquiry({invokeLedger,now,fetchImpl,readScopedProviderAccess});
+ return {callback:bindExternalUniverseEvidenceQueue({queue,...calendar,now,
   selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.OPENAI_API_KEY,fetchImpl}),
   review:context=>reviewExactEmployeeInquiry({...context,apiKey:env.OPENAI_API_KEY,fetchImpl})})};
 }

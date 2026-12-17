@@ -1,3 +1,4 @@
+import {bindCalendarUniverseInquiry} from '../src/reality-calendar-evidence-queue-binding-v1.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -113,7 +114,7 @@ test('a business wake uses fresh Calendar evidence and independent learning in t
   standing:'CURRENT_VERIFIED',source_read_authorized:true,read_only:true,execution_authorized:false,disposition:'DISPROVEN'}}];
  for(const [take,withdraw] of [[true,false],[false,false],[true,true]]){
   let saved=null,fetches=0,recorded=0,reads=0;
-  const handler=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn},now:()=>Date.parse(at)+500,
+  const calendar=bindCalendarUniverseInquiry({now:()=>Date.parse(at)+500,
    async invokeLedger(phase,request){
     if(phase==='claim'){
      assert.equal(request.fresh_calendar_available,true);
@@ -152,7 +153,9 @@ test('a business wake uses fresh Calendar evidence and independent learning in t
    },async fetchImpl(url){
     fetches++;assert.match(url,/work-event-1/);
     return {ok:true,json:async()=>({id:event,etag:'rev-1',status:'confirmed',summary:'Handover moved to Thursday'})};
-   },async selectEvidence({options,evidence}){
+   }});
+  const handler=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn},...calendar,now:()=>Date.parse(at)+500,
+   async selectEvidence({options,evidence}){
     assert.equal(options[0].id,'read_1');assert.equal(evidence.length,2);
     return {choice:take?'read_1':'none'};
    },async review({evidence,objective}){
@@ -166,5 +169,49 @@ test('a business wake uses fresh Calendar evidence and independent learning in t
    const result=await handler(scope,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC});
    assert.equal(result.status,withdraw?'UNIVERSE_WAKE_BASIS_CHANGED':'UNIVERSE_WAKE_DECISION_RECORDED');
    assert.equal(fetches,take?1:0);assert.equal(recorded,withdraw?0:1);
+ }
+});
+
+test('provider-neutral delivery reads only the exact receipt persisted by Ledger',async()=>{
+ const scope={...delivery,source_ref:'provider:operations-ledger:arrival-8'};
+ const base={...common,...scope};
+ const option={id:'read_1',owner_id:scope.owner_id,source_ref:scope.source_ref,read_only:true,
+  exact_read_authorized:true,basis_sha256:sha('e'),description:'Read the separate arrival record',max_cost_units:1};
+ const item=(observation,receipt)=>({owner_id:scope.owner_id,source_ref:scope.source_ref,
+  known_at:at,source_read_authorized:true,observation_receipt_sha256:receipt,evidence_basis_sha256:sha('a'),observation});
+ for(const [wrongOwner,wrongReceipt] of [[false,false],[true,false],[false,true]]){
+  let read=false,reviews=0,records=0;
+  const handler=bindExternalUniverseEvidenceQueue({queue:{handleNodeCallback:fn=>fn},now:()=>Date.parse(at),
+   async invokeLedger(phase,request){
+    assert.ok(!Object.hasOwn(request,'fresh_calendar_available'));
+    if(phase==='claim')return {...base,status:'UNIVERSE_EVIDENCE_WAKE_LEASED',
+     scope:'EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1',model_inquiry_authorized:true,follow_up_model_reserved:true};
+    if(phase==='read'){
+     if(request.evidence_option_id&&!read)return {...base,status:'UNIVERSE_FRESH_READ_REQUIRED',
+      owner_id:wrongOwner?uuid(99):scope.owner_id};
+     return {...base,status:'UNIVERSE_EVIDENCE_WAKE_CURRENT',model_inquiry_authorized:true,
+      observations:[item('Arrival scheduled',scope.evidence_receipt_sha256)],authorized_read_options:[option],
+      ...(read?{selected_option_id:option.id,selected_option_sha256:option.basis_sha256,
+       selected_observation:item('Dock recorded arrival',sha('f'))}:{})};
+    }
+    assert.equal(phase,'record'); records++;
+    return {...base,status:'UNIVERSE_WAKE_DECISION_RECORDED',model_inquiry_authorized:false,
+     basis_sha256:request.basis_sha256,decision_sha256:request.decision_sha256,decision_receipt_sha256:sha('d'),
+     decision:JSON.parse(request.decision_text)};
+   },async readFreshEvidence(request){
+    assert.equal(request.evidence_option_sha256,option.basis_sha256);
+    read=true;return sha(wrongReceipt?'e':'f');
+   },async selectEvidence(){return {choice:'read_1'};},
+   async review({evidence}){
+    reviews++;
+    assert.match(evidence[1].observation,/Dock recorded arrival/);
+    return {mode:'defer',reason:'No additional check is needed.',next_step:'',evidence_ids:['evidence_1','evidence_2']};
+   }});
+  const result=await handler(scope,{topicName:EXTERNAL_UNIVERSE_EVIDENCE_TOPIC});
+  const admitted=!wrongOwner&&!wrongReceipt;
+  assert.equal(result.status,admitted?'UNIVERSE_WAKE_DECISION_RECORDED':'UNIVERSE_WAKE_BASIS_CHANGED');
+  assert.equal(read,!wrongOwner);
+  assert.equal(reviews,admitted?1:0);
+  assert.equal(records,admitted?1:0);
  }
 });

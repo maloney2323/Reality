@@ -524,12 +524,17 @@ test('saved-work model input distinguishes unreadable, empty, and partially avai
     assert.equal(request.store,false);
     assert.equal(request.tools,undefined);
     assert.deepEqual(request.text.format.schema.properties.evidence_ids.items.enum,
-     ['objective','handoff','registry']);
+     ['evidence_1','evidence_2']);
     return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify({
-     mode:'defer',reason:'Current evidence is insufficient.',next_step:'',evidence_ids:['handoff']})})};
+     reason:'Current evidence is insufficient.',evidence_ids:['evidence_1'],
+     materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+     check_basis:{mode:'defer',value:'NO_MATERIAL_CHANGE',next_step:'',if_confirmed:'',
+      if_not_confirmed:'',evidence_ids:['evidence_1']}})})};
    }})});
-  assert.deepEqual(delivered.history_coverage,{continuity,verified_outcomes});
-  assert.equal(delivered.evidence.length,3);
+  assert.deepEqual(delivered.saved_work_context.history_coverage,{continuity,verified_outcomes});
+  assert.equal(delivered.saved_work_context.objective,source.text);
+  assert.equal(delivered.evidence.length,2);
+  assert.deepEqual(decision?.evidence_ids,['handoff']);
   assert.equal(decision?.status,'UNIVERSE_REVIEW_DEFERRED');
   assert.equal(decision?.independently_verified,false);
   assert.equal(decision?.execution_authorized,false);

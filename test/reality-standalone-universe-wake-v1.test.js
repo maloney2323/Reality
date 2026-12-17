@@ -633,3 +633,46 @@ test('a contradictory no-read response cannot become a standalone finding receip
  assert.equal(Object.hasOwn(r,'mode'),false);
  assert.ok(Object.hasOwn(r,'check_basis'));
 });
+
+test('saved Chat uses the same multidirectional PPF judgment as a standalone wake',async()=>{
+ const {reviewSavedWorkInquiry,reviewExactEmployeeInquiry}=await import('../src/reality-model-gateway-v0.1.js');
+ const now=()=>Date.parse('2026-12-15T15:00:00Z');
+ const calls=[];
+ const response={reason:'The current record warrants no change.',materiality:{
+  significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+  check_basis:{value:'NO_MATERIAL_CHANGE',mode:'defer',next_step:'',if_confirmed:'',
+   if_not_confirmed:'',evidence_ids:['evidence_1']},evidence_ids:['evidence_1']};
+ const fetchImpl=async(url,request)=>{
+  assert.equal(url,'https://api.openai.com/v1/responses');
+  calls.push(JSON.parse(request.body));
+  return {ok:true,json:async()=>({status:'completed',output_text:JSON.stringify(response)})};
+ };
+ const evidence=[
+  {id:'objective',observation:'Assess the current arrangement.',detail:null},
+  {id:'handoff',observation:'No matching handoff in the scoped read.',detail:null},
+  {id:'registry',observation:'Registration unavailable.',detail:null},
+  {id:'past_1',observation:'Prior observation.',detail:{known_at:'2026-12-14T10:00:00Z',effective_time:null}}
+ ];
+ assert.deepEqual(await reviewSavedWorkInquiry({evidence,now,apiKey:'fixture',fetchImpl,
+  history_coverage:{continuity:'BOUNDED_READ'}}),{
+   mode:'defer',reason:response.reason,next_step:'',evidence_ids:['handoff']});
+ await reviewExactEmployeeInquiry({evidence:[{id:'evidence_1',observation:'Current observation.'}],
+  standalone:true,apiKey:'fixture',fetchImpl});
+ assert.equal(calls.length,2);
+ assert.equal(calls[0].text.format.name,calls[1].text.format.name);
+ assert.match(calls[0].input[0].content,/Explain the horizons together/);
+ assert.ok(calls[0].input[0].content.startsWith(calls[1].input[0].content));
+ const data=JSON.parse(calls[0].input[1].content);
+ assert.equal(data.saved_work_context.objective,evidence[0].observation);
+ assert.equal(data.saved_work_context.history_coverage.verified_outcomes,'UNAVAILABLE');
+ assert.deepEqual(data.universe_ppf.evidence_horizons.past.known_before_anchor,['evidence_3']);
+ assert.deepEqual(data.universe_ppf.evidence_horizons.present.effective_time_unknown,
+  ['evidence_1','evidence_2','evidence_3']);
+ response.evidence_ids=['evidence_3'];
+ response.check_basis.evidence_ids=['evidence_3'];
+ assert.equal(await reviewSavedWorkInquiry({evidence,now,apiKey:'fixture',fetchImpl}),null);
+ const before=calls.length;
+ evidence[3].detail.known_at='2026-12-16T10:00:00Z';
+ assert.equal(await reviewSavedWorkInquiry({evidence,now,apiKey:'fixture',fetchImpl}),null);
+ assert.equal(calls.length,before);
+});
