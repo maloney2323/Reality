@@ -125,6 +125,23 @@ const directionProbes=[
 ];
 
 const model=process.env.REALITY_PPF_QUALIFICATION_MODEL||'gpt-4.1-mini';
+// Optional, separately reported comparison. The grading model, inputs,
+// model timeout, output cap, repetitions and original gates stay unchanged.
+const compareModel=process.env.REALITY_PPF_COMPARISON_MODEL||'';
+if(compareModel&&compareModel!=='gpt-6.3-astra')throw Error('UNSUPPORTED_UNIVERSE_COMPARISON_MODEL');
+const reasonerReceipts=new Map();
+async function comparisonFetch(url,options){
+ const request=JSON.parse(options.body);
+ const response=await fetch(url,{...options,body:JSON.stringify({...request,reasoning:{effort:'low'}})});
+ const body=await response.clone().json().catch(()=>null);
+ const modelId=typeof body?.model==='string'&&/^[a-z0-9.-]{1,80}$/.test(body.model)?body.model:null;
+ const code=body?.error?.code??body?.incomplete_details?.reason??null;
+ const receipt={model:modelId,http_status:response.status,status:body?.status??null,
+  code:typeof code==='string'&&/^[a-z0-9_]{1,60}$/.test(code)?code:null};
+ const receiptKey=JSON.stringify(receipt);
+ reasonerReceipts.set(receiptKey,(reasonerReceipts.get(receiptKey)??0)+1);
+ return response;
+}
 const key=process.env.OPENAI_API_KEY;
 function indexedAnswer(decision){
  const entries=[['reason',decision.reason],['next_step',decision.next_step]];
@@ -242,7 +259,8 @@ async function runCase(c,i,repeat){
     return {...s,...readOnly,status:'UNIVERSE_RECONSIDERATION_CLAIMED',model_inquiry_authorized:true};
    },
    review:async context=>{
-    rawModelDecision=await reviewExactEmployeeInquiry({...context,apiKey:key,model});
+    rawModelDecision=await reviewExactEmployeeInquiry({...context,apiKey:key,model:compareModel||model,
+     ...(compareModel?{fetchImpl:comparisonFetch}:{})});
     return rawModelDecision;
    },
    recordExact:async p=>{
@@ -289,6 +307,8 @@ async function main(){
  const tally=rows=>({passed:rows.filter(r=>r.ok).length,total:rows.length});
  const originalCases=tally(reports.filter(r=>originalCaseNames.has(r.case)));
  const additionalDirectionCases=tally(reports.filter(r=>!originalCaseNames.has(r.case)));
+ if(compareModel)console.log('UNIVERSE_COMPARISON_MODELS '+JSON.stringify({reasoner:compareModel,grader:model,
+  effort:'low',provider_receipts:Array.from(reasonerReceipts,([k,count])=>({...JSON.parse(k),count}))}));
  const passed=reports.filter(x=>x.ok).length;
  const invalidGrades=reports.filter(x=>x.error?.startsWith('QUALIFICATION_REVIEW_')).length;
  const horizons=['PAST','PRESENT','FUTURE'];

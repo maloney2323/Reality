@@ -112,3 +112,27 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           REALITY_PPF_QUALIFICATION_MODEL: gpt-4.1-mini
         run: node scripts/qualify-reality-universe-relations-v1.mjs
+
+  astra-universe-comparison:
+    needs: test
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/refactor/universe-thin-worker-20261208' &&
+      contains(github.event.head_commit.message, '[compare-universe-astra]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Compare Astra on identical fictional cases using the unchanged Mini grader
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REALITY_PPF_QUALIFICATION_MODEL: gpt-4.1-mini
+          REALITY_PPF_COMPARISON_MODEL: gpt-6.3-astra
+        run: node scripts/qualify-reality-universe-relations-v1.mjs
