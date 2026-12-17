@@ -169,7 +169,8 @@ BEGIN
  END IF;
 
  decision_text:=p->>'decision_text';
- IF review.selected_read_sha256 IS DISTINCT FROM CASE WHEN requested_option THEN follow_up_sha ELSE NULL END
+ IF (requested_option AND review.selected_read_sha256 IS DISTINCT FROM follow_up_sha)
+  OR (NOT requested_option AND review.selected_read_sha256 IS NOT NULL)
   OR p->>'prior_advisory_receipt_sha256' IS DISTINCT FROM prior->>'decision_receipt_sha256'
   OR review.snapshot_sha256 IS DISTINCT FROM fingerprint OR coalesce(p->>'basis_sha256','') !~ '^sha256:[a-f0-9]{64}$'
   OR coalesce(octet_length(decision_text),0) NOT BETWEEN 2 AND 10000 THEN RETURN NULL; END IF;
