@@ -96,3 +96,49 @@ test('shared read helper only acquires once and cannot acquire while checking th
  await readExactUniverseInquiryEvidence({...f,acquire:true});
  assert.equal(fetches,1);
 });
+
+test('saved Chat and deadline scopes translate into the same exact authenticated provider reader',async()=>{
+ const {bindSavedWorkCalendarFreshEvidence}=await import('../src/reality-calendar-evidence-queue-binding-v1.js');
+ const {createHash}=await import('node:crypto');
+ const connection='55555555-5555-4555-8555-555555555555';
+ const channel='66666666-6666-4666-8666-666666666666';
+ const read_id='77777777-7777-4777-8777-777777777777';
+ const object='provider-event-a';
+ const provider='provider:google-calendar:'+createHash('sha256').update(JSON.stringify([owner,connection,object])).digest('hex');
+ const now=()=>Date.parse('2026-12-17T13:00:00Z');
+ const access={owner_id:owner,connection_id:connection,channel_id:channel,channel_revision:sha('b'),
+  access_token:'fixture-only',calendar_id:'isolated-calendar',expires_at:'2026-12-17T14:00:00Z',
+  scope:'https://www.googleapis.com/auth/calendar.events.readonly'};
+ for(const kind of ['SAVED_CHAT_INQUIRY','TEMPORAL_OBSERVATION']){
+  const calls=[];
+  const r={kind,owner_id:owner,claim_id:claim,source_ref:sourceRef,
+   ...(kind==='SAVED_CHAT_INQUIRY'?{request_id:requestId}:{event_id:requestId,evidence_receipt_sha256:sha('2')}),
+   evidence_option_id:'read_1',evidence_option_sha256:sha('c')};
+  const echo={...safe,owner_id:owner,claim_id:claim,event_id:requestId,source_ref:provider,
+   evidence_receipt_sha256:sha('1'),evidence_option_id:'read_1',evidence_option_sha256:sha('c'),
+   connection_id:connection,channel_id:channel,channel_revision:sha('b'),read_id};
+  const binding=bindSavedWorkCalendarFreshEvidence({owner,now,access,
+   async invokeLedger(phase,request){
+    calls.push(phase);
+    assert.equal(request.source_ref,sourceRef);
+    assert.equal(request.kind,kind);
+    if(phase==='fresh_reserve')return {...echo,status:'CALENDAR_EXACT_READ_RESERVED'};
+    assert.equal(request.read_id,read_id);
+    if(phase==='fresh_current')return {...echo,status:'CALENDAR_EXACT_READ_CURRENT'};
+    if(phase==='fresh_access')return {...echo,status:'CALENDAR_EXACT_PRIVATE_LOCATOR',provider_event_id:object};
+    assert.equal(phase,'fresh_commit');
+    return {...echo,status:'CALENDAR_EXACT_READ_RECORDED',observation_receipt_sha256:sha('a'),
+     provider_revision_sha256:request.observation.provider_revision_sha256};
+   },
+   async fetchImpl(url,options){
+    calls.push('provider');
+    assert.match(url,/^https:\/\/www\.googleapis\.com\/calendar\/v3\/calendars\/isolated-calendar\/events\/provider-event-a\?/);
+    assert.equal(options.method,'GET');
+    return {ok:true,async json(){return {id:object,etag:'proof',status:'confirmed',summary:'Scheduled observation',
+     start:{date:'2026-12-17'},end:{date:'2026-12-18'},updated:'2026-12-17T12:00:00Z'};}};
+   }
+  });
+  assert.equal(await binding.readFreshEvidence(r),sha('a'));
+  assert.deepEqual(calls,['fresh_reserve','fresh_current','fresh_access','fresh_current','provider','fresh_current','fresh_commit']);
+ }
+});

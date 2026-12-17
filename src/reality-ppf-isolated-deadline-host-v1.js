@@ -1,3 +1,4 @@
+import {bindSavedWorkCalendarFreshEvidence} from './reality-calendar-evidence-queue-binding-v1.js';
 import {createHmac} from 'node:crypto';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
@@ -7,6 +8,7 @@ import {DEADLINE_TOPIC} from './reality-ppf-deadline-delivery-adapter-v1.js';
 const isolate='txqgqqievsttobujcsli';
 const branch='reality/isolated-openai-governance-gateway-20261108';
 const commands=new Map([
+ ['saved-work-fresh','fresh'],
  ['select reality_internal.read_exact_ppf_saved_request_deadline_v1($1) as value','read'],
  ['select reality_internal.observe_ppf_saved_request_deadline_v1($1,$2) as value','observe'],
  ['select reality_internal.ppf_saved_request_universe_inquiry_v1($1,$2,$3,$4,$5,$6,$7,$8) as value','universe']
@@ -53,8 +55,18 @@ export async function configureIsolatedUniverseDeadline({
   const {reviewExactEmployeeInquiry}=await import('./reality-model-gateway-v0.1.js');
   return reviewExactEmployeeInquiry({...context,apiKey,fetchImpl});
  }:undefined;
+ // Separate isolated transport credential; a deadline or learning link is
+ // not authority to read a provider. The native gate still requires exact approval.
+ let exactAccess;
+ try{exactAccess=JSON.parse(env.REALITY_ISOLATE_CALENDAR_EXACT_ACCESS??'null')}catch{throw unavailable();}
+ const transport=apiKey?bindSavedWorkCalendarFreshEvidence({owner,access:exactAccess,fetchImpl,now,
+  invokeLedger:async(phase,payload)=>(await ledger.query('saved-work-fresh',[phase,payload])).rows[0].value}):undefined;
+ const standaloneUniverseFresh=transport?{...transport,selectEvidence:async context=>{
+  const {selectStandaloneUniverseEvidence}=await import('./reality-model-gateway-v0.1.js');
+  return selectStandaloneUniverseEvidence({...context,apiKey,fetchImpl});
+ }}:undefined;
  const ingress=bindRecoverableDeadlineIngress({environment:'preview',enabled:true,
-  scope:'saved-request',standaloneUniverseBindings:apiKey?true:null,standaloneUniverseReview:review,
+  scope:'saved-request',standaloneUniverseBindings:apiKey?true:null,standaloneUniverseReview:review,standaloneUniverseFresh,
   deploymentId:env.VERCEL_DEPLOYMENT_ID,
   attestationKey:createHmac('sha256',attestation).update('isolated-universe-deadline-v1').digest(),ledger,queue,now});
  return {callback:ingress.queueCallback};

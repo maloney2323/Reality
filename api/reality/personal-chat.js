@@ -9,7 +9,7 @@ import {returnConfirmedEvidenceRead} from '../../src/reality-governed-auto-trigg
 import {collectOptionalChatEvidence,incidentReadCheck} from '../../src/reality-chat-optional-evidence-v1.js';
 import {readMaintenanceChatProgress} from '../../src/reality-maintenance-chat-progress-v1.js';
 import {shiftRpc} from '../../src/reality-governed-shift-boundary-v1.js';
-import {chatVerifiedExperienceAvailable,readChatVerifiedExperienceChoices,setChatVerifiedExperienceScope} from '../../src/reality-chat-verified-experience-approval-v1.js';
+import {chatVerifiedExperienceAvailable,readChatVerifiedExperienceChoices,setChatVerifiedExperienceScope,setChatFreshEvidenceScope,bindChatFreshEvidence} from '../../src/reality-chat-verified-experience-approval-v1.js';
 import {readOperationalSelfVisibilityForChat,projectChatOperationalHorizon,
  reconcileOwnerOriginalStatesForChat}
  from '../../src/reality-chat-self-visibility-v1.js';
@@ -207,6 +207,21 @@ export default async function handler(req,res){
     res.status(409).json({ok:false,error:'EXACT_UNIVERSE_VERIFIED_EXPERIENCE_NOT_CURRENT',
      provider_read_authorized:false,execution_authorized:false});
   }
+  if(req.method==='POST'&&Object.hasOwn(req.body??{},'universe_fresh_evidence_approval')){
+   if(!req.headers?.origin||req.headers?.['sec-fetch-site']==='cross-site'||
+      !String(req.headers?.['content-type']||'').includes('application/json')||
+      Object.keys(req.body).some(k=>!['conversation_id','request_id','universe_fresh_evidence_approval'].includes(k)))
+    fail('UNIVERSE_FRESH_EVIDENCE_APPROVAL_NOT_ALLOWED',403);
+   const requestId=String(req.body.request_id||'');
+   if(!validUuid(requestId))fail('CHAT_REQUEST_ID_INVALID',400);
+   const exact=await readPrivateChatRequest(session,{conversationId,requestId});
+   const users=exact.messages.filter(x=>x.role==='user');
+   const approval=users.length===1?await setChatFreshEvidenceScope({session,
+    db:resolvePrivateConversationDatabase(session),conversationId,requestId,source:users[0],
+    body:req.body.universe_fresh_evidence_approval}):null;
+   return approval?res.status(200).json({ok:true,conversation_id:conversationId,request_id:requestId,...approval}):
+    res.status(409).json({ok:false,error:'EXACT_UNIVERSE_FRESH_EVIDENCE_NOT_CURRENT',execution_authorized:false});
+  }
   // Exact saved Chat request -> existing governed work inbox readback.
   // This is evidence only: neither a model answer nor a browser poll can
   // authorize execution, claim a job or fabricate a worker completion.
@@ -231,7 +246,9 @@ export default async function handler(req,res){
     const {evidence:readback,memory,timeObservations,deadlineAdvisories,rereadDeadlineAdvisories}=await readSavedWorkUniverse({session,conversationId,source,
      requestId:targetRequestId,advisory:savedWorkAdvisory});
     const apiKey=savedWorkAdvisory?(process.env.REALITY_STANDALONE_OPENAI_API_KEY||process.env.OPENAI_API_KEY):null;
-    const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,memory,timeObservations,deadlineAdvisories,rereadDeadlineAdvisories,ownerId:session.user_id,
+    const freshEvidenceBinding=apiKey?await bindChatFreshEvidence({session,db:resolvePrivateConversationDatabase(session),
+     conversationId,requestId:targetRequestId,source,apiKey}):undefined;
+    const advisory=apiKey?await Universe.reasonAboutSavedWork({source,requestId:targetRequestId,readback,memory,timeObservations,deadlineAdvisories,rereadDeadlineAdvisories,ownerId:session.user_id,freshEvidenceBinding,
      review:context=>reviewSavedWorkInquiry({...context,apiKey,model:process.env.REALITY_CHAT_OPENAI_MODEL})}):null;
     return res.status(200).json({ok:true,conversation_id:conversationId,request_id:targetRequestId,
      universe_readback:readback,verified_experience_approval_available:chatVerifiedExperienceAvailable(),

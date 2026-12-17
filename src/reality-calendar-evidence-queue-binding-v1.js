@@ -103,3 +103,46 @@ export function bindCalendarUniverseInquiry({invokeLedger,readScopedProviderAcce
  }:undefined;
  return {invokeLedger:call,readFreshEvidence};
 }
+
+// Translate the saved work trigger identity to the provider identity only
+// from the trusted freshly reserved Ledger envelope; not from the model.
+export function bindSavedWorkCalendarFreshEvidence({invokeLedger,access,owner,fetchImpl=fetch,now=Date.now}={}){
+ const readonly='https://www.googleapis.com/auth/calendar.events.readonly';
+ const current=()=>uuid.test(owner??'')&&access?.owner_id===owner&&
+  uuid.test(access.channel_id??'')&&uuid.test(access.connection_id??'')&&sha.test(access.channel_revision??'')&&
+  access.scope===readonly&&Date.parse(access.expires_at)>now()&&
+  typeof access.calendar_id==='string'&&typeof access.access_token==='string';
+ if(typeof invokeLedger!=='function'||!current())return undefined;
+ const admitted=r=>current()&&r?.owner_id===owner&&['SAVED_CHAT_INQUIRY','TEMPORAL_OBSERVATION'].includes(r.kind);
+ const call=(phase,request)=>admitted(request)?invokeLedger(phase,request):null;
+ return {
+  claimExact:r=>call('claim',r),
+  readExact:r=>call('read',r),
+  async readFreshEvidence(request){
+   const reserved=await call('fresh_reserve',request);
+   if(!confined(reserved)||reserved.status!=='CALENDAR_EXACT_READ_RESERVED'||reserved.owner_id!==owner||
+    reserved.claim_id!==request.claim_id||reserved.event_id!==(request.request_id??request.event_id)||
+    reserved.evidence_option_id!==request.evidence_option_id||
+    reserved.evidence_option_sha256!==request.evidence_option_sha256||
+    reserved.connection_id!==access.connection_id||reserved.channel_id!==access.channel_id||
+    reserved.channel_revision!==access.channel_revision)return null;
+   const providerKeys=['owner_id','event_id','claim_id','source_ref','evidence_receipt_sha256',
+    'evidence_option_id','evidence_option_sha256'];
+   const provider=Object.freeze(Object.fromEntries(providerKeys.map(k=>[k,reserved[k]])));
+   const operation=(phase,op)=>call(phase,{...request,read_id:op.read_id,
+    connection_id:op.connection_id,channel_id:op.channel_id,channel_revision:op.channel_revision,
+    ...(op.observation?{observation:op.observation}:{})});
+   const result=await readExactCalendarEvidence({request:provider,now,fetchImpl,
+    claimRead:()=>reserved,recheckClaim:op=>operation('fresh_current',op),
+    readAccess:async op=>{
+     const locator=await operation('fresh_access',op);
+     if(!current()||locator?.status!=='CALENDAR_EXACT_PRIVATE_LOCATOR'||!matches(locator,op))return null;
+     return {...op,...Object.fromEntries(['read_only','execution_authorized','installation_authorized','external_actions_authorized','production_changed']
+      .map(k=>[k,locator[k]])),status:'CURRENT_OWNER_CALENDAR_EXACT_READ_ACCESS',
+      scope:readonly,calendar_id:access.calendar_id,access_token:access.access_token,provider_event_id:locator.provider_event_id};
+    },
+    commitRead:op=>operation('fresh_commit',op)});
+   return result.status==='CALENDAR_EXACT_READ_RECORDED'?result.observation_receipt_sha256:null;
+  }
+ };
+}

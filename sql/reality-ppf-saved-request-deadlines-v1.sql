@@ -203,6 +203,8 @@ DECLARE
  prior jsonb;
  experiences jsonb;
  experience_basis text;
+ fresh_basis text;
+ fresh jsonb;
  evidence_count integer;
  reply jsonb;
 BEGIN
@@ -260,6 +262,9 @@ BEGIN
    q.universe_decision->>'experience_basis_sha256'=reality_internal.ppf_experience_basis_v1(
     reality_internal.read_ppf_saved_request_experiences_v1(p_owner,a.source_id,a.source_head,
       (q.observation->>'observed_at')::timestamptz)))
+  AND (q.universe_decision->>'fresh_observation_receipt_sha256' IS NULL OR
+   reality_internal.is_current_ppf_saved_fresh_receipt_v1(p_owner,q.source_id,q.source_head,q.expectation_id,
+    q.universe_decision->>'fresh_observation_receipt_sha256'))
   AND q.universe_decision->'decision'->'findings' IS NOT NULL
   AND pg_catalog.jsonb_array_length(q.universe_decision->'decision'->'findings')>0
   AND (q.universe_decision->>'recorded_at')::timestamptz < (a.observation->>'observed_at')::timestamptz
@@ -294,7 +299,23 @@ BEGIN
      'decision_receipt_sha256',prior->>'decision_receipt_sha256','source_ref',p_ref,
      'known_at',prior->>'recorded_at','findings',prior->'decision'->'findings') END);
  END IF;
- IF p_basis IS NULL OR p_basis !~ '^sha256:[a-f0-9]{64}([|](sha256:[a-f0-9]{64})?([|]sha256:[a-f0-9]{64})?)?$'
+ fresh_basis:=NULLIF(pg_catalog.split_part(p_basis,'|',4),'');
+ IF fresh_basis IS NULL AND EXISTS(
+  SELECT FROM reality_internal.ppf_saved_work_fresh_approval_v1 f
+  WHERE f.owner_id=p_owner AND f.source_id=a.source_id AND f.source_head=a.source_head
+   AND f.entry_kind='TEMPORAL_OBSERVATION' AND f.entry_id=p_id AND f.claim_id=p_claim
+   AND f.read_id IS NOT NULL) THEN RETURN NULL; END IF;
+
+ IF fresh_basis IS NOT NULL THEN
+  fresh:=reality_internal.ppf_saved_work_fresh_read_v1('read',common||pg_catalog.jsonb_build_object(
+   'claim_id',p_claim,'evidence_option_id','read_1','evidence_option_sha256',fresh_basis));
+  IF fresh->>'status' IS DISTINCT FROM 'SAVED_WORK_FRESH_INQUIRY_CURRENT'
+   OR fresh->>'selected_option_sha256' IS DISTINCT FROM fresh_basis
+   OR coalesce(fresh#>>'{selected_observation,observation_receipt_sha256}','') !~ '^sha256:[a-f0-9]{64}$'
+  THEN RETURN NULL; END IF;
+  evidence_count:=evidence_count+1;
+ END IF;
+ IF p_basis IS NULL OR p_basis !~ '^sha256:[a-f0-9]{64}([|](sha256:[a-f0-9]{64})?([|](sha256:[a-f0-9]{64})?([|]sha256:[a-f0-9]{64})?)?)?$'
   OR NULLIF(pg_catalog.split_part(p_basis,'|',3),'') IS DISTINCT FROM experience_basis
   OR NULLIF(pg_catalog.split_part(p_basis,'|',2),'') IS DISTINCT FROM prior->>'decision_receipt_sha256'
   OR coalesce(pg_catalog.octet_length(p_decision_text),0) NOT BETWEEN 2 AND 10000 THEN RETURN NULL; END IF;
@@ -365,6 +386,7 @@ BEGIN
   'claim_id',p_claim,'model_inquiry_authorized',false,'basis_sha256',pg_catalog.split_part(p_basis,'|',1),'decision',d,
   'prior_advisory_receipt_sha256',prior->>'decision_receipt_sha256',
   'experience_basis_sha256',experience_basis,
+  'fresh_observation_receipt_sha256',fresh#>>'{selected_observation,observation_receipt_sha256}',
   'recorded_at',pg_catalog.to_char(at_time AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
   'decision_sha256','sha256:'||pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_decision_text,'UTF8')),'hex'));
  reply:=reply||pg_catalog.jsonb_build_object('decision_receipt_sha256',
@@ -373,6 +395,39 @@ BEGIN
  RETURN reply;
 END $fn$;
 REVOKE ALL ON FUNCTION reality_internal.ppf_saved_request_universe_inquiry_v1(text,uuid,uuid,text,text,uuid,text,text)
+ FROM PUBLIC,anon,authenticated,service_role;
+
+-- A fresh read is a separate, one-use approval for one saved turn, entry
+-- point and already admitted external record. It is not a learned receipt.
+CREATE TABLE IF NOT EXISTS reality_internal.ppf_saved_work_fresh_approval_v1(
+ approval_id uuid PRIMARY KEY, owner_id uuid NOT NULL, source_id uuid NOT NULL,
+ source_head text NOT NULL, entry_kind text NOT NULL
+  CHECK(entry_kind IN ('SAVED_CHAT_INQUIRY','TEMPORAL_OBSERVATION')),
+ entry_id uuid NOT NULL, target_event_id uuid NOT NULL, target_receipt text NOT NULL,
+ target_scope_id uuid NOT NULL, target_scope_revision text NOT NULL, grant_generation timestamptz NOT NULL,
+ expires_at timestamptz NOT NULL, revoked_at timestamptz,
+ claim_id uuid, claim_until timestamptz, read_id uuid, read_receipt jsonb,
+ UNIQUE(owner_id,source_id,source_head,entry_kind,entry_id)
+);
+ALTER TABLE reality_internal.ppf_saved_work_fresh_approval_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE reality_internal.ppf_saved_work_fresh_approval_v1 FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE OR REPLACE FUNCTION reality_internal.is_current_ppf_saved_fresh_receipt_v1(
+ p_owner uuid,p_source uuid,p_head text,p_entry uuid,p_receipt text
+) RETURNS boolean LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path TO '' AS $fresh_current$
+ SELECT EXISTS(
+  SELECT FROM reality_internal.ppf_saved_work_fresh_approval_v1 a
+  JOIN LATERAL reality_internal.read_external_observation_source_scope_v1(
+   a.target_event_id,a.owner_id,a.target_receipt) src ON true
+  JOIN reality_internal.owner_routine_delegations_v1 g ON g.owner_id=a.owner_id
+  WHERE a.owner_id=p_owner AND a.source_id=p_source AND a.source_head=p_head AND a.entry_id=p_entry
+   AND a.entry_kind='TEMPORAL_OBSERVATION' AND a.revoked_at IS NULL AND a.expires_at>clock_timestamp()
+   AND a.read_receipt->>'observation_receipt_sha256'=p_receipt
+   AND a.target_scope_id=src.scope_id AND a.target_scope_revision=src.scope_revision
+   AND a.grant_generation=src.grant_activated_at AND a.grant_generation=g.activated_at
+   AND g.scope='EVIDENCE_ONLY_EMPLOYEE_DISCOVERY_V1' AND g.enabled AND g.expires_at>clock_timestamp())
+$fresh_current$;
+REVOKE ALL ON FUNCTION reality_internal.is_current_ppf_saved_fresh_receipt_v1(uuid,uuid,text,uuid,text)
  FROM PUBLIC,anon,authenticated,service_role;
 
 -- Only an authenticated exact saved turn can recover its matching wake's
@@ -407,6 +462,9 @@ CREATE OR REPLACE FUNCTION public.reality_read_saved_request_universe_advisories
       a.universe_decision->>'experience_basis_sha256'=reality_internal.ppf_experience_basis_v1(
        reality_internal.read_ppf_saved_request_experiences_v1(p_owner,p_source,a.source_head,
         (a.observation->>'observed_at')::timestamptz)))
+     AND (a.universe_decision->>'fresh_observation_receipt_sha256' IS NULL OR
+      reality_internal.is_current_ppf_saved_fresh_receipt_v1(p_owner,p_source,a.source_head,a.expectation_id,
+       a.universe_decision->>'fresh_observation_receipt_sha256'))
      AND CASE WHEN pg_catalog.jsonb_typeof(a.universe_decision->'decision'->'findings')='array'
           THEN pg_catalog.jsonb_array_length(a.universe_decision->'decision'->'findings') BETWEEN 1 AND 2 ELSE false END
     ORDER BY (a.universe_decision->>'recorded_at')::timestamptz DESC,a.expectation_id
@@ -473,21 +531,6 @@ END $fn$;
 REVOKE ALL ON FUNCTION public.reality_isolate_universe_deadline_delivery_v1(text,uuid,text,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reality_isolate_universe_deadline_delivery_v1(text,uuid,text,jsonb) TO service_role;
 
-
--- A fresh read is a separate, one-use approval for one saved turn, entry
--- point and already admitted external record. It is not a learned receipt.
-CREATE TABLE IF NOT EXISTS reality_internal.ppf_saved_work_fresh_approval_v1(
- approval_id uuid PRIMARY KEY, owner_id uuid NOT NULL, source_id uuid NOT NULL,
- source_head text NOT NULL, entry_kind text NOT NULL
-  CHECK(entry_kind IN ('SAVED_CHAT_INQUIRY','TEMPORAL_OBSERVATION')),
- entry_id uuid NOT NULL, target_event_id uuid NOT NULL, target_receipt text NOT NULL,
- target_scope_id uuid NOT NULL, target_scope_revision text NOT NULL, grant_generation timestamptz NOT NULL,
- expires_at timestamptz NOT NULL, revoked_at timestamptz,
- claim_id uuid, claim_until timestamptz, read_id uuid, read_receipt jsonb,
- UNIQUE(owner_id,source_id,source_head,entry_kind,entry_id)
-);
-ALTER TABLE reality_internal.ppf_saved_work_fresh_approval_v1 ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE reality_internal.ppf_saved_work_fresh_approval_v1 FROM PUBLIC,anon,authenticated,service_role;
 
 -- Called only by the authenticated Chat owner-action route. Record IDs
 -- match an existing source observation and never supply provider locators.

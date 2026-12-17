@@ -182,54 +182,6 @@ BEGIN
  VALUES(hash,'google-calendar',owner,delivery->>'source_ref','sha256:'||repeat('e',64),
     'sha256:'||repeat('f',64),clock_timestamp(),'A revised arrival window.')
  RETURNING event_id INTO next_event;
- DECLARE conv uuid; req uuid; approval uuid:=gen_random_uuid(); rq jsonb; selected jsonb;
-  provider_req jsonb; committed jsonb; original_text text; exact_receipt text:='sha256:'||repeat('6',64);
- BEGIN
-  SELECT conversation_id,request_id,content INTO conv,req,original_text FROM public.reality_chat_messages WHERE id=chat;
-  rq:=jsonb_build_object('kind','SAVED_CHAT_INQUIRY','owner_id',owner,'request_id',req,
-   'source_ref',deadline_ref,'source_basis_sha256','sha256:'||encode(sha256(convert_to(
-    '['||to_json(deadline_ref)::text||','||to_json(original_text)::text||']','UTF8')),'hex'));
-  IF public.reality_saved_chat_fresh_read_v1('claim',owner,rq) IS NOT NULL
-   OR has_function_privilege('authenticated','public.reality_saved_chat_fresh_read_v1(text,uuid,jsonb)','EXECUTE')
-   OR public.reality_set_saved_work_fresh_approval_v1(owner,gen_random_uuid(),req,chat,head,
-      'SAVED_CHAT_INQUIRY',req,next_event,exact_receipt,approval,'approve') IS NOT NULL
-  THEN RAISE EXCEPTION 'a saved turn or learning share granted a fresh read'; END IF;
-  IF public.reality_set_saved_work_fresh_approval_v1(owner,conv,req,chat,head,
-     'SAVED_CHAT_INQUIRY',req,next_event,exact_receipt,approval,'approve')->>'status'
-      IS DISTINCT FROM 'EXACT_SAVED_WORK_FRESH_APPROVED' THEN RAISE EXCEPTION 'exact fresh approval not saved'; END IF;
-  rq:=rq||jsonb_build_object('claim_id',public.reality_saved_chat_fresh_read_v1('claim',owner,rq)->>'claim_id');
-  selected:=public.reality_saved_chat_fresh_read_v1('read',owner,rq);
-  IF selected->>'status' IS DISTINCT FROM 'SAVED_WORK_FRESH_INQUIRY_CURRENT'
-    OR selected::text LIKE '%business_event-1%' OR public.reality_saved_chat_fresh_read_v1('claim',owner,rq) IS NOT NULL
-  THEN RAISE EXCEPTION 'fresh option was not exact or it leaked the locator'; END IF;
-  rq:=rq||jsonb_build_object('evidence_option_id','read_1',
-   'evidence_option_sha256',selected#>>'{authorized_read_options,0,basis_sha256}');
-  provider_req:=public.reality_saved_chat_fresh_read_v1('fresh_reserve',owner,rq);
-  IF provider_req->>'status' IS DISTINCT FROM 'CALENDAR_EXACT_READ_RESERVED'
-   OR public.reality_saved_chat_fresh_read_v1('fresh_reserve',owner,rq) IS NOT NULL
-  THEN RAISE EXCEPTION 'saved turn fresh read not reserved exactly once'; END IF;
-  rq:=rq||jsonb_build_object('read_id',provider_req->>'read_id','connection_id',provider_req->>'connection_id',
-   'channel_id',provider_req->>'channel_id','channel_revision',provider_req->>'channel_revision');
-  IF public.reality_saved_chat_fresh_read_v1('fresh_access',owner,rq)->>'provider_event_id' IS DISTINCT FROM 'business_event-1'
-   OR public.reality_saved_chat_fresh_read_v1('fresh_access',owner,rq||jsonb_build_object('connection_id',owner)) IS NOT NULL
-  THEN RAISE EXCEPTION 'exact source locator or fence incorrect'; END IF;
-  rq:=rq||jsonb_build_object('observation',jsonb_build_object('owner_id',owner,'source_ref',delivery->>'source_ref',
-    'provider_revision_sha256',other,'observation','Authenticated provider fixture.',
-    'known_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')));
-  committed:=public.reality_saved_chat_fresh_read_v1('fresh_commit',owner,rq);
-  IF committed->>'status' IS DISTINCT FROM 'CALENDAR_EXACT_READ_RECORDED'
-   OR public.reality_saved_chat_fresh_read_v1('read',owner,rq)#>>'{selected_observation,observation_receipt_sha256}'
-      IS DISTINCT FROM committed->>'observation_receipt_sha256'
-  THEN RAISE EXCEPTION 'saved turn fresh evidence was not durable'; END IF;
-  PERFORM public.reality_set_saved_work_fresh_approval_v1(owner,conv,req,chat,head,
-     'SAVED_CHAT_INQUIRY',req,next_event,exact_receipt,approval,'revoke');
-  IF public.reality_saved_chat_fresh_read_v1('read',owner,rq) IS NOT NULL
-   OR public.reality_saved_chat_fresh_read_v1('claim',owner,rq) IS NOT NULL
-  THEN RAISE EXCEPTION 'revoked fresh approval was reusable'; END IF;
-  RAISE EXCEPTION 'synthetic fresh allowance rollback';
- EXCEPTION WHEN raise_exception THEN
-  IF SQLERRM IS DISTINCT FROM 'synthetic fresh allowance rollback' THEN RAISE; END IF;
- END;
  result:=delivery||jsonb_build_object('event_id',next_event,'evidence_receipt_sha256','sha256:'||repeat('f',64));
  inquiry:=reality_internal.external_universe_inquiry_v1('claim',result);
  act:=result||jsonb_build_object('claim_id',inquiry->>'claim_id');
@@ -453,6 +405,54 @@ BEGIN
    source_ref,provider_revision_sha256,evidence_receipt_sha256,known_at,observation,private_provider_event_id)
  VALUES(hash,'google-calendar',owner,delivery->>'source_ref','sha256:'||repeat('5',64),'sha256:'||repeat('6',64),
    clock_timestamp(),'New event update.','business_event-1') RETURNING event_id INTO next_event;
+ DECLARE conv uuid; req uuid; approval uuid:=gen_random_uuid(); rq jsonb; selected jsonb;
+  provider_req jsonb; committed jsonb; original_text text; exact_receipt text:='sha256:'||repeat('6',64);
+ BEGIN
+  SELECT conversation_id,request_id,content INTO conv,req,original_text FROM public.reality_chat_messages WHERE id=chat;
+  rq:=jsonb_build_object('kind','SAVED_CHAT_INQUIRY','owner_id',owner,'request_id',req,
+   'source_ref',deadline_ref,'source_basis_sha256','sha256:'||encode(sha256(convert_to(
+    '['||to_json(deadline_ref)::text||','||to_json(original_text)::text||']','UTF8')),'hex'));
+  IF public.reality_saved_chat_fresh_read_v1('claim',owner,rq) IS NOT NULL
+   OR has_function_privilege('authenticated','public.reality_saved_chat_fresh_read_v1(text,uuid,jsonb)','EXECUTE')
+   OR public.reality_set_saved_work_fresh_approval_v1(owner,gen_random_uuid(),req,chat,head,
+      'SAVED_CHAT_INQUIRY',req,next_event,exact_receipt,approval,'approve') IS NOT NULL
+  THEN RAISE EXCEPTION 'a saved turn or learning share granted a fresh read'; END IF;
+  IF public.reality_set_saved_work_fresh_approval_v1(owner,conv,req,chat,head,
+     'SAVED_CHAT_INQUIRY',req,next_event,exact_receipt,approval,'approve')->>'status'
+      IS DISTINCT FROM 'EXACT_SAVED_WORK_FRESH_APPROVED' THEN RAISE EXCEPTION 'exact fresh approval not saved'; END IF;
+  rq:=rq||jsonb_build_object('claim_id',public.reality_saved_chat_fresh_read_v1('claim',owner,rq)->>'claim_id');
+  selected:=public.reality_saved_chat_fresh_read_v1('read',owner,rq);
+  IF selected->>'status' IS DISTINCT FROM 'SAVED_WORK_FRESH_INQUIRY_CURRENT'
+    OR selected::text LIKE '%business_event-1%' OR public.reality_saved_chat_fresh_read_v1('claim',owner,rq) IS NOT NULL
+  THEN RAISE EXCEPTION 'fresh option was not exact or it leaked the locator'; END IF;
+  rq:=rq||jsonb_build_object('evidence_option_id','read_1',
+   'evidence_option_sha256',selected#>>'{authorized_read_options,0,basis_sha256}');
+  provider_req:=public.reality_saved_chat_fresh_read_v1('fresh_reserve',owner,rq);
+  IF provider_req->>'status' IS DISTINCT FROM 'CALENDAR_EXACT_READ_RESERVED'
+   OR public.reality_saved_chat_fresh_read_v1('fresh_reserve',owner,rq) IS NOT NULL
+  THEN RAISE EXCEPTION 'saved turn fresh read not reserved exactly once'; END IF;
+  rq:=rq||jsonb_build_object('read_id',provider_req->>'read_id','connection_id',provider_req->>'connection_id',
+   'channel_id',provider_req->>'channel_id','channel_revision',provider_req->>'channel_revision');
+  IF public.reality_saved_chat_fresh_read_v1('fresh_access',owner,rq)->>'provider_event_id' IS DISTINCT FROM 'business_event-1'
+   OR public.reality_saved_chat_fresh_read_v1('fresh_access',owner,rq||jsonb_build_object('connection_id',owner)) IS NOT NULL
+  THEN RAISE EXCEPTION 'exact source locator or fence incorrect'; END IF;
+  rq:=rq||jsonb_build_object('observation',jsonb_build_object('owner_id',owner,'source_ref',delivery->>'source_ref',
+    'provider_revision_sha256',other,'observation','Authenticated provider fixture.',
+    'known_at',to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')));
+  committed:=public.reality_saved_chat_fresh_read_v1('fresh_commit',owner,rq);
+  IF committed->>'status' IS DISTINCT FROM 'CALENDAR_EXACT_READ_RECORDED'
+   OR public.reality_saved_chat_fresh_read_v1('read',owner,rq)#>>'{selected_observation,observation_receipt_sha256}'
+      IS DISTINCT FROM committed->>'observation_receipt_sha256'
+  THEN RAISE EXCEPTION 'saved turn fresh evidence was not durable'; END IF;
+  PERFORM public.reality_set_saved_work_fresh_approval_v1(owner,conv,req,chat,head,
+     'SAVED_CHAT_INQUIRY',req,next_event,exact_receipt,approval,'revoke');
+  IF public.reality_saved_chat_fresh_read_v1('read',owner,rq) IS NOT NULL
+   OR public.reality_saved_chat_fresh_read_v1('claim',owner,rq) IS NOT NULL
+  THEN RAISE EXCEPTION 'revoked fresh approval was reusable'; END IF;
+  RAISE EXCEPTION 'synthetic fresh allowance rollback';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM IS DISTINCT FROM 'synthetic fresh allowance rollback' THEN RAISE; END IF;
+ END;
  result:=delivery||jsonb_build_object('event_id',next_event,'evidence_receipt_sha256','sha256:'||repeat('6',64));
  inquiry:=public.reality_isolate_external_universe_delivery_v1(capability,owner,channel,'universe','claim',
    result||'{"fresh_calendar_available":true}');

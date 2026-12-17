@@ -21,7 +21,7 @@ const savedRequestSql = {
 // For the isolated deployment entry points only. The caller binds the already
 // authenticated owner session (not req.body), an isolated exact Ledger
 // connection, and the official QueueClient. No production route is registered.
-export function bindDeadlineQualification({ environment, enabled, ledger, queue, now, scope = 'shift', onExecutiveReviewEvidence = null, executiveReviewDb = null, standaloneUniverseBindings = null, standaloneUniverseReview = undefined }) {
+export function bindDeadlineQualification({ environment, enabled, ledger, queue, now, scope = 'shift', onExecutiveReviewEvidence = null, executiveReviewDb = null, standaloneUniverseBindings = null, standaloneUniverseReview = undefined, standaloneUniverseFresh = undefined }) {
  if (!['shift','saved-request'].includes(scope)) throw new Error('UNKNOWN_DEADLINE_SCOPE');
  const standalone = scope === 'saved-request';
  if(standaloneUniverseReview!==undefined&&(!standalone||!standaloneUniverseBindings||typeof standaloneUniverseReview!=='function'))
@@ -55,10 +55,14 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
   // Keep the installed private signature. The record-only basis argument
   // carries the asserted predecessor separately; the Ledger checks both
   // while holding the exact source and inquiry grant.
-  const recordingBasis=phase==='record'&&r.experience_basis_sha256?
+  let recordingBasis=phase==='record'&&r.experience_basis_sha256?
    [r.basis_sha256,r.prior_advisory_receipt_sha256??'',r.experience_basis_sha256].join('|'):
    phase==='record'&&r.prior_advisory_receipt_sha256?
     r.basis_sha256+'|'+r.prior_advisory_receipt_sha256:r.basis_sha256??null;
+  if(phase==='record'&&r.evidence_option_sha256){
+   const parts=recordingBasis.split('|');
+   recordingBasis=[parts[0],parts[1]??'',parts[2]??'',r.evidence_option_sha256].join('|');
+  }
   const value=(await ledger.query(
    'select reality_internal.ppf_saved_request_universe_inquiry_v1($1,$2,$3,$4,$5,$6,$7,$8) as value',
    [phase,r.owner_id,r.event_id,r.source_ref,r.evidence_receipt_sha256,
@@ -66,10 +70,31 @@ export function bindDeadlineQualification({ environment, enabled, ledger, queue,
   if(value?.status==='UNIVERSE_WAKE_LEASE_BUSY')throw Error(value.status);
   return value;
  };
+ if(standaloneUniverseFresh&&(!standalone||standaloneUniverseBindings!==true||
+   ['claimExact','readExact','readFreshEvidence','selectEvidence'].some(k=>typeof standaloneUniverseFresh[k]!=='function')))
+  throw Error('EXACT_STANDALONE_UNIVERSE_FRESH_BINDING_REQUIRED');
  const universeBindings=standaloneUniverseBindings===true?{
-  claimExact:r=>standaloneLedger('claim',r),
-  readExact:r=>standaloneLedger('read',r),
-  recordExact:r=>standaloneLedger('record',r)
+  claimExact:async r=>{
+   const lease=await standaloneLedger('claim',r);
+   if(!standaloneUniverseFresh||lease?.status!=='UNIVERSE_EVIDENCE_WAKE_LEASED')return lease;
+   const fresh=await standaloneUniverseFresh.claimExact({...r,claim_id:lease.claim_id});
+   return fresh?.status==='SAVED_WORK_FRESH_INQUIRY_RESERVED'&&fresh.claim_id===lease.claim_id&&
+    fresh.follow_up_model_reserved===true?{...lease,follow_up_model_reserved:true}:lease;
+  },
+  readExact:async r=>{
+   const snapshot=await standaloneLedger('read',r);
+   if(!standaloneUniverseFresh||snapshot?.status!=='UNIVERSE_EVIDENCE_WAKE_CURRENT')return snapshot;
+   const fresh=await standaloneUniverseFresh.readExact(r);
+   if(!fresh)return r.evidence_option_id?null:snapshot;
+   if(fresh.status==='UNIVERSE_FRESH_READ_REQUIRED')return fresh;
+   if(fresh.status!=='SAVED_WORK_FRESH_INQUIRY_CURRENT'||fresh.claim_id!==r.claim_id)return null;
+   return {...snapshot,authorized_read_options:fresh.authorized_read_options,
+    ...(r.evidence_option_id?{selected_observation:fresh.selected_observation,
+     selected_option_id:fresh.selected_option_id,selected_option_sha256:fresh.selected_option_sha256}:{})};
+  },
+  recordExact:r=>standaloneLedger('record',r),
+  ...(standaloneUniverseFresh?{readFreshEvidence:standaloneUniverseFresh.readFreshEvidence,
+   selectEvidence:standaloneUniverseFresh.selectEvidence}:{})
  }:standaloneUniverseBindings;
  const read = id => call('read',[id]);
  const adapter = createDeadlineQualificationAdapter({
