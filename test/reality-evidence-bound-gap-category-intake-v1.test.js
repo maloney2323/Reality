@@ -79,7 +79,10 @@ test('returning to visible, signed-in Work refreshes the read-only feed; other r
  const document={hidden:false,body:{dataset:{realityRoute:'work'}},addEventListener};
  const context={document,window:{addEventListener},homeOwnerSignedIn:()=>signedIn,
   wcLoadGapFeed:()=>{reads++;},setInterval:()=>{polls++;}};
- vm.runInNewContext(routeReader,context);
+ const handlersStart=inline.indexOf('// This read-only feed refreshes on return to Work');
+ const handlersEnd=inline.indexOf('function showSignedIn',handlersStart);
+ assert.ok(handlersStart>0&&handlersEnd>handlersStart);
+ vm.runInNewContext(routeReader+inline.slice(handlersStart,handlersEnd),context);
  assert.equal(reads,0);
  const initialPolls=polls;
  assert.equal(typeof events.visibilitychange,'function');

@@ -4480,9 +4480,6 @@ const onRoute=(...routes)=>routes.includes(visibleRoute());
 setInterval(()=>{if(onRoute('work','shifts')&&!wcEasyRepairBusy)void wcEasyRefresh();},60000);
 setInterval(()=>{if(onRoute('home','work','shifts'))void homeOwnerRefresh();},60000);
 setInterval(()=>{if(onRoute('home','value'))void realityBusinessRefresh();},60000);
-// This read-only feed refreshes on return to Work, not on a timer.
-document.addEventListener('visibilitychange',()=>{if(onRoute('work'))void wcLoadGapFeed();});
-window.addEventListener('pageshow',event=>{if(event.persisted&&onRoute('work'))void wcLoadGapFeed();});
 let lastChatWorkRead=0,chatWorkReading=false;
 window.addEventListener('reality:chat-work-opened',async()=>{
  if(!onRoute('chat')||chatWorkReading||Date.now()-lastChatWorkRead<30000)return;
@@ -7084,6 +7081,10 @@ if(['/','/work','/shifts'].includes(window.location.pathname)){
   if(document.visibilityState==='visible')void refreshLiveActivity();
   else{clearTimeout(liveActivityTimer);liveActivityTimer=null}
  });
+
+ // This read-only feed refreshes on return to Work, not on a timer.
+ document.addEventListener('visibilitychange',()=>{if(onRoute('work'))void wcLoadGapFeed();});
+ window.addEventListener('pageshow',event=>{if(event.persisted&&onRoute('work'))void wcLoadGapFeed();});
 
  function showSignedIn(yes){
   const previouslySignedIn=el('privateReady').style.display==='block';
