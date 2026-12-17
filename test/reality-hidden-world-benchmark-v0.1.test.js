@@ -6,7 +6,7 @@ import {
   PRIOR_KNOWLEDGE,
   runBenchmark,
   assertBenchmarkInvariants,
-} from './reality-hidden-world-benchmark-v0.1.js';
+} from './reality-hidden-world-benchmark-legacy-v0.1.js';
 
 test('hidden-world benchmark is deterministic and ground-truth bounded', () => {
   assert.equal(BENCHMARK_VERSION, 'reality-hidden-world-benchmark-v0.1');
