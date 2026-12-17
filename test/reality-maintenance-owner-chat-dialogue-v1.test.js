@@ -83,7 +83,7 @@ function fetchFor(readMaintenance=maintenance,readShift=readShifts){
   return {ok:true,json:async()=>lookup[rpc]};
  }};
 }
-const base={session,env,db,now:new Date('2026-11-18T15:39:00Z')};
+const base={session,env,db,includeEvidence:true,now:new Date('2026-11-18T15:39:00Z')};
 test('Reality can answer a conversational follow-up about the ALREADY authorized shift from independently checked source data',async()=>{
  const {calls,fetchImpl}=fetchFor();
  const observations=await readVerifiedEmployeeShiftForChat({
@@ -173,4 +173,10 @@ test('operational conversation is read-only; the original owner-click signed shi
  assert.match(source,/Plain Chat words cannot/);
  assert.doesNotMatch(source,/reality_authorize_employee_maintenance_continuation_v1/);
  assert.doesNotMatch(source,/reality_admit_signed/);
+});
+
+test('maintenance context is not fetched without a separately qualified read',async()=>{
+ const {fetchImpl,calls}=fetchFor();
+ assert.deepEqual(await readVerifiedEmployeeShiftForChat({...base,includeEvidence:false,message:'okay',fetchImpl}),[]);
+ assert.deepEqual(calls,[]);
 });
