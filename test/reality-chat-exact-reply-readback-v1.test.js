@@ -241,8 +241,11 @@ test('existing Universe reasoning receives materially different observed facts f
 
 test('saved-work review uses one bounded tool-free provider request and binds evidence',async()=>{
  const objective={...source,text:'Review what remains unknown.'};
- const response={mode:'suggest',reason:'Only partial evidence is available.',
-  next_step:'Read the exact provider record.',evidence_ids:['handoff']};
+ const response={reason:'Only partial evidence is available.',evidence_ids:['evidence_1'],
+  materiality:{significance:'NO_SUPPORTED_OPERATIONAL_IMPLICATION',findings:[]},
+  check_basis:{mode:'suggest',value:'MATERIAL_DECISION_CHANGE',next_step:'Read the exact provider record.',
+   if_confirmed:'Treat the exact record as support.',if_not_confirmed:'Keep the conclusion unresolved.',
+   evidence_ids:['evidence_1']}};
  let calls=0;
  const advice=await Universe.reasonAboutSavedWork({source:objective,requestId:id,readback:project(null),
   review:context=>reviewSavedWorkInquiry({...context,apiKey:'mock-key',model:'gpt-4.1-mini',
@@ -251,17 +254,21 @@ test('saved-work review uses one bounded tool-free provider request and binds ev
     const sent=JSON.parse(body);
     assert.equal(url,'https://api.openai.com/v1/responses');
     assert.equal(sent.store,false);
-    assert.equal(sent.max_output_tokens,300);
+    assert.equal(sent.max_output_tokens,1100);
+    assert.equal(sent.text.format.name,'reality_standalone_universe_inquiry');
     assert.equal(sent.tools,undefined);
     assert.ok(signal instanceof AbortSignal);
     assert.equal(body.includes(ref),false);
-    assert.equal(JSON.parse(sent.input[1].content).evidence.length,3);
+    const data=JSON.parse(sent.input[1].content);
+    assert.deepEqual(data.evidence.map(record=>record.id),['evidence_1','evidence_2']);
+    assert.equal(data.saved_work_context.objective,objective.text);
     return {ok:true,json:async()=>({status:'completed',output:[{type:'message',content:[
      {type:'output_text',text:JSON.stringify(response)}
     ]}]})};
    }})});
  assert.equal(calls,1);
- assert.equal(advice.next_step,response.next_step);
+ assert.equal(advice.next_step,response.check_basis.next_step);
+ assert.deepEqual(advice.evidence_ids,['handoff']);
  assert.equal(advice.execution_authorized,false);
 });
 
