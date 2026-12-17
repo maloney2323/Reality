@@ -64,6 +64,59 @@ function normalizeEvent(item,scope,known){
   known_at:known,effective_at:timeInstant(item.start?.dateTime),observation:JSON.stringify(content)});
 }
 
+
+// A private Ledger adapter must reserve the read for an existing Universe
+// claim before providing access. No caller/model may supply a URL, calendar
+// selector, provider event ID, or token in the inquiry request.
+export async function readExactCalendarEvidence({request,claimRead,readAccess,recheckClaim,commitRead,fetchImpl=fetch,now=Date.now}={}){
+ const hold=()=>safe('CALENDAR_EXACT_EVIDENCE_UNVERIFIED');
+ const keys=['owner_id','event_id','claim_id','source_ref','evidence_receipt_sha256','evidence_option_id','evidence_option_sha256'];
+ if(!request||Object.keys(request).length!==keys.length||!keys.every(k=>Object.hasOwn(request,k))||
+    ![request.owner_id,request.event_id,request.claim_id].every(x=>uuid.test(x||''))||
+    !/^provider:google-calendar:[a-f0-9]{64}$/.test(request.source_ref||'')||
+    !/^read_[1-4]$/.test(request.evidence_option_id||'')||
+    ![request.evidence_receipt_sha256,request.evidence_option_sha256].every(x=>sha.test(x||''))||
+    [claimRead,readAccess,recheckClaim,commitRead,fetchImpl,now].some(x=>typeof x!=='function'))return hold();
+ const scope=Object.freeze({...request});
+ const matches=(r,obj)=>confined(r)&&Object.keys(obj).every(k=>r[k]===obj[k]);
+ const lease=await claimRead(scope);
+ if(!matches(lease,scope)||lease.status!=='CALENDAR_EXACT_READ_RESERVED'||
+    ![lease.connection_id,lease.channel_id,lease.read_id].every(x=>uuid.test(x||''))||
+    !sha.test(lease.channel_revision||''))return hold();
+ const op=Object.freeze({...scope,connection_id:lease.connection_id,channel_id:lease.channel_id,
+  channel_revision:lease.channel_revision,read_id:lease.read_id});
+ const current=async()=>{const r=await recheckClaim(op);return matches(r,op)&&r.status==='CALENDAR_EXACT_READ_CURRENT';};
+ if(!await current())return hold();
+ const access=await readAccess(op);
+ const segment=(v,max)=>string(v,max)&&v!=='.'&&v!=='..'&&!/[/?#\\]/.test(v);
+ if(!matches(access,op)||access.status!=='CURRENT_OWNER_CALENDAR_EXACT_READ_ACCESS'||
+    access.scope!=='https://www.googleapis.com/auth/calendar.events.readonly'||
+    !segment(access.calendar_id,512)||access.calendar_id==='primary'||!segment(access.provider_event_id,1024)||
+    !string(access.access_token,4096)||
+    'provider:google-calendar:'+digest([scope.owner_id,op.connection_id,access.provider_event_id]).slice(7)!==scope.source_ref)
+  return hold();
+ if(!await current())return hold();
+ const url=new URL('https://www.googleapis.com/calendar/v3/calendars/'+encodeURIComponent(access.calendar_id)+
+  '/events/'+encodeURIComponent(access.provider_event_id));
+ url.searchParams.set('fields','id,etag,status,summary,start,end,updated');
+ const response=await fetchImpl(url.toString(),{method:'GET',redirect:'error',cache:'no-store',
+  signal:AbortSignal.timeout(6000),headers:{Authorization:'Bearer '+access.access_token,Accept:'application/json'}});
+ // Provider silence, missing records, and denied access are not proof of cancellation.
+ if(!response?.ok)return hold();
+ const item=await response.json();
+ const known=now();
+ if(item?.id!==access.provider_event_id||!Number.isFinite(known)||!await current())return hold();
+ const observation=normalizeEvent(item,op,new Date(known).toISOString());
+ if(!observation||observation.source_ref!==scope.source_ref)return hold();
+ const saved=await commitRead(Object.freeze({...op,observation}));
+ if(!matches(saved,op)||saved.status!=='CALENDAR_EXACT_READ_RECORDED'||
+    saved.provider_revision_sha256!==observation.provider_revision_sha256||
+    !sha.test(saved.observation_receipt_sha256||'')||
+    saved.observation_receipt_sha256===scope.evidence_receipt_sha256)return hold();
+ return safe(saved.status,{observation_receipt_sha256:saved.observation_receipt_sha256,
+  provider_revision_sha256:observation.provider_revision_sha256});
+}
+
 // Called only by the existing authenticated queue consumer, never directly
 // on a callback body. The lease must be backed by the exact stored wake.
 // One incremental page at a time; the durable commit must advance its cursor
