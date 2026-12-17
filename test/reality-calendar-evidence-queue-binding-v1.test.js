@@ -61,6 +61,7 @@ function make({pages=1,expired=false}={}){
   fetchImpl:async(url,options)=>{
    const params=new URL(url).searchParams;assert.equal(params.get('pageToken'),page?'second':null);
    assert.equal(options.headers.Authorization,'Bearer synthetic-bearer');requests.push(url);
+   if(expired)return {status:410,ok:false};
    return {ok:true,json:async()=>({items:[{id:'event-'+page,status:'confirmed',summary:'Test observation'}],
     ...(page+1===pages?{nextSyncToken:'completed'}:{nextPageToken:'second'})})};
   }});
