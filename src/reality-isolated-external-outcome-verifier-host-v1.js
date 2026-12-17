@@ -1,3 +1,4 @@
+import {bindGitHubActionsTestOutcome} from './reality-github-actions-test-outcome-v1.js';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
 import {bindLedgerIndependentExternalOutcomeReadback} from './reality-independent-external-outcome-readback-v1.js';
@@ -69,20 +70,22 @@ export async function configureIsolatedIndependentOutcomeVerifier({
 
 const targetKey=(owner,target)=>owner+':'+target;
 function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
+ const github=cfg?.source_system==='github-actions';
  let url;
- try{url=new URL(cfg?.proof_url);}catch{throw unavailable();}
+ if(github&&cfg.proof_url!=null)throw unavailable();
+ if(!github){try{url=new URL(cfg?.proof_url);}catch{throw unavailable();}}
  const {owner,target,receipt,allowance,source_system,source_ref,attestation,access_token}=cfg;
  const until=Date.parse(cfg.expires_at);
  if(!uuid.test(owner)||!uuid.test(target)||!sha.test(receipt)||!uuid.test(allowance)||
     !(/^[a-f0-9]{64}$/).test(attestation)||!provider.test(source_system)||source_system==='google-calendar'||
     typeof source_ref!=='string'||source_ref.length>1024||/[\x00-\x1f\x7f]/.test(source_ref)||
     !source_ref.startsWith('provider:'+source_system+':')||source_ref.length<=10+source_system.length||
-    url.protocol!=='https:'||url.username||url.password||url.hash||
+    (!github&&(url.protocol!=='https:'||url.username||url.password||url.hash))||
     typeof access_token!=='string'||!(/^[\x21-\x7e]{1,4096}$/).test(access_token)||
     !Number.isFinite(until))throw unavailable();
  const db=readDatabase({user_id:owner,config:auth},env);
  if(db?.strictSecrets!==true||db.project!==isolate||db.url!==auth.url||!db.secretKey||
-    url.origin===new URL(auth.url).origin)throw unavailable();
+    (!github&&url.origin===new URL(auth.url).origin))throw unavailable();
  const ledger={async query(sql,args){
   const phase=queries.get(sql);
   if(!phase||args[0]!==owner||args[1]!==target||until<=now())return {rows:[]};
@@ -106,10 +109,14 @@ function bindExactTarget(cfg,{auth,env,fetchImpl,now,readDatabase,unavailable}){
   if(!r?.ok)throw Error('EXTERNAL_OUTCOME_VERIFIER_LEDGER_UNAVAILABLE');
   return {rows:[{value:await json(r,16384)}]};
  }};
+ const githubReader=github?bindGitHubActionsTestOutcome({sourceRef:source_ref,
+  expectedConclusion:cfg.github_expected_conclusion,accessToken:access_token,fetchImpl,now,json}):null;
+ if(github&&!githubReader)throw unavailable();
  const readers=new Map([[source_system,async scope=>{
   if(scope.owner_id!==owner||scope.target_observation_id!==target||scope.target_receipt_sha256!==receipt||
      scope.source_grant_id!==allowance||scope.source_system!==source_system||scope.source_ref!==source_ref||
      until<=now())return null;
+  if(githubReader)return githubReader(scope);
   const r=await fetchImpl(url.href,{
    method:'GET',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6500),
    headers:{authorization:'Bearer '+access_token,accept:'application/json'}

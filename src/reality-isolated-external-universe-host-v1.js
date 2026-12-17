@@ -1,3 +1,4 @@
+import {bindIsolatedExactOperationLedger} from './reality-isolated-exact-operation-ledger-v1.js';
 import {privateChatConfig} from './reality-private-chat-auth-v0.1.js';
 import {resolvePrivateConversationDatabase} from './reality-private-chat-store-v0.1.js';
 import {bindCalendarEvidenceQueue,bindCalendarUniverseInquiry} from './reality-calendar-evidence-queue-binding-v1.js';
@@ -20,6 +21,36 @@ export async function configureIsolatedExternalUniverse({
  if(env.VERCEL_ENV!=='preview'||env.VERCEL_GIT_COMMIT_REF!==branch||
     env.REALITY_PERSONAL_CHAT_EXPECTED_PROJECT_REF!==isolate||!env.VERCEL_DEPLOYMENT_ID||
     (!calendarIngress&&(mode!=='universe'||!env.REALITY_STANDALONE_OPENAI_API_KEY))||env.REALITY_ISOLATE_CEO_REVIEW_REHEARSAL)throw unavailable();
+ const createQueue=async()=>makeQueue?makeQueue():new (await import('@vercel/queue')).QueueClient();
+ if(!calendarIngress&&env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION!=null){
+  // Hosts are configured out of band. A delivery cannot pick the release
+  // path, switch providers, or fall back to a Calendar grant.
+  let configured;
+  try{configured=JSON.parse(env.REALITY_ISOLATE_EXACT_RELEASE_OBSERVATION)}catch{throw unavailable()}
+  const bindings=Array.isArray(configured)?configured:[configured];
+  if(bindings.length===0||bindings.length>16)throw unavailable();
+  const auth=privateChatConfig(env);
+  const byEvent=new Map();
+  // A later observation can reuse verified experience without rotating the
+  // first observation out of the host. No notice can add or widen a binding.
+  for(const exact of bindings){
+   if(!uuid.test(exact?.owner??'')||!uuid.test(exact?.event??''))throw unavailable();
+   const key=exact.owner+':'+exact.event;
+   if(byEvent.has(key))throw unavailable();
+   const db=readDatabase({user_id:exact.owner,config:auth},env);
+   const bound=bindIsolatedExactOperationLedger({config:exact,auth,db,fetchImpl,now});
+   if(!bound)throw unavailable();
+   byEvent.set(key,bound);
+  }
+  const invokeLedger=(phase,payload)=>{
+   if(!uuid.test(payload?.owner_id??'')||!uuid.test(payload?.event_id??''))return null;
+   const bound=byEvent.get(payload.owner_id+':'+payload.event_id);
+   return bound?bound(phase,payload):null;
+  };
+  return {callback:bindExternalUniverseEvidenceQueue({queue:await createQueue(),invokeLedger,now,
+   selectEvidence:context=>selectStandaloneUniverseEvidence({...context,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl}),
+   review:context=>reviewExactEmployeeInquiry({...context,apiKey:env.REALITY_STANDALONE_OPENAI_API_KEY,fetchImpl})})};
+ }
  let config;
  try{config=JSON.parse(env.REALITY_ISOLATE_EXTERNAL_UNIVERSE_DELIVERY||'{}')}catch{throw unavailable()}
  const {owner,channel,attestation}=config??{};
@@ -36,7 +67,6 @@ export async function configureIsolatedExternalUniverse({
   if(!response?.ok)throw Error('ISOLATED_EXTERNAL_UNIVERSE_LEDGER_UNAVAILABLE');
   return response.json();
  };
- const createQueue=async()=>makeQueue?makeQueue():new (await import('@vercel/queue')).QueueClient();
  if(calendarIngress){
   // A page grant is separate from the exact-event grant. Never fall back to
   // a different administrator, a broad credential, or a primary calendar.
